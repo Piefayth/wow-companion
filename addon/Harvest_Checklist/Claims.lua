@@ -1,9 +1,11 @@
 -- What other players recorded, as claims beside Harvest's own records (the player, 2026-12-04:
 -- "sort it out into our data addons and integrate them, though the compendium still should
--- distinguish between seen/unseen, even if subtly"). Today one source: EG Link's Forever data, the
--- data addon Compendium_EGLink (tools/data/eglink_pack.py; Efficient Games, CC BY 4.0), read through
--- Sources.lua (S.EGLink). A record there is one string of tab-separated fields; it is parsed the
--- first time it is asked for and kept. No game calls (pure, as Book.lua's rules).
+-- distinguish between seen/unseen, even if subtly"). Two sources, each a data addon read through
+-- Sources.lua: EG Link's Forever data (Compendium_EGLink, tools/data/eglink_pack.py; Efficient
+-- Games, CC BY 4.0; S.EGLink) and Forever Drop Tables' drop counts (Compendium_DropTables,
+-- tools/data/droptables_pack.py; CC BY-SA 4.0; S.DropTables). A record there is one string of
+-- tab-separated fields; it is parsed the first time it is asked for and kept. No game calls (pure,
+-- as Book.lua's rules).
 --
 -- A claim is never a record of ours: Book.lua keeps it beside an entry (e.claims) and an entry
 -- known from claims alone is "unseen" until Harvest records it. Every claim says where it came from
@@ -12,20 +14,30 @@
 -- was read from at the pinned commit (the game cannot open a link; the words can be copied).
 --
 --   Cl.Has()            whether any source is loaded
---   Cl.Npc(id), Cl.Object(id), Cl.Quest(id), Cl.Vendor(id), Cl.Trainer(id), Cl.Loot(key), Cl.Flight(id)
---   Cl.Item(id)         who the records say sells it and what gave it: { vendors = { npc }, loot = { key } }
+--   Cl.Npc(id)          a creature's claim: EG Link's record (empty fields where it has none), with
+--                       `drops` Drop Tables' counts of it (Cl.Drops) when it has them
+--   Cl.Drops(id)        Drop Tables' counts of a creature: { lo, hi, kills, lootable, opened, copper,
+--                       coin (corpses with coin), items = { { item, drops, qty } }, skinned, skins (as
+--                       items), cells = { [map] = { { x0, y0, x1, y1, kills } } } (the cells of its 50 x 50
+--                       grid it was killed in, thousandths of the map), maps = { [map] = kills }, beta (its
+--                       corpses counted on the Forever beta), corpses (all its sources' corpses) }
+--   Cl.Object(id), Cl.Quest(id), Cl.Vendor(id), Cl.Trainer(id), Cl.Loot(key), Cl.Flight(id)
+--   Cl.Item(id)         who the records say sells it and what gave it: { vendors = { npc }, loot = { key },
+--                       dropped = { npc }, skinned = { npc } (the last two Drop Tables') }
 --   Cl.Routes(node)     the flights recorded from a node: { { to, cost = { [standing] = copper }, seconds,
 --                       hops = { node, ... }, build, sources } }, by destination
 --   Cl.Master(node)     the flight master recorded at a node (an NPC ID), nil when none was
---   Cl.Ids(kind)        every ID a kind holds ("npc", "object"), unsorted
---   Cl.Source(build, dataset)   { name, build, link } for a claim's build index
+--   Cl.Ids(kind)        every ID a kind holds ("npc", "object"), unsorted, each once
+--   Cl.Source(build, dataset)   { name, build, link } for an EG Link claim's build index
+--   Cl.DropSource()     { name, link, built } of Drop Tables' counts
 --   Cl.CREDITS()        the credit lines of every source loaded: { { name, line, link, licence } }
 local Cl = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Claims = Cl
 
 local function data() return HarvestChecklist.Sources.EGLink() end
-function Cl.Has() return data() ~= nil end
+local function dt() return HarvestChecklist.Sources.DropTables() end
+function Cl.Has() return data() ~= nil or dt() ~= nil end
 
 local function fields(s)
 	local out, n = {}, 0
@@ -55,29 +67,75 @@ end
 -- the game's classification numbers (creature cache) as Harvest's words (UnitClassification's)
 local CLASS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worldboss", [4] = "rare", [5] = "trivial", [6] = "minus" }
 
-local cache = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {} }
-local function cached(kind, id, parse)
-	local c = cache[kind][id]
+local cache = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {}, mob = {}, dtitem = {} }
+local function cached(kind, id, parse, from, as)
+	local c = cache[as or kind][id]
 	if c ~= nil then return c or nil end
-	local d = data()
+	local d = (from or data)()
 	local s = d and d[kind] and d[kind][id]
 	c = s and parse(fields(s)) or false
-	cache[kind][id] = c
+	cache[as or kind][id] = c
 	return c or nil
 end
 
+-- "a,b;c,d" as { { a, b }, { c, d } } of numbers
+local function rows(f)
+	local out = {}
+	for r in (f or ""):gmatch("[^;]+") do
+		local p = {}
+		for v in r:gmatch("[^,]+") do p[#p + 1] = tonumber(v) end
+		out[#out + 1] = p
+	end
+	return out
+end
+local GRID = 50 -- Drop Tables' cells a side of the map: cell c is column floor(c / 50), row c % 50
+function Cl.Drops(id)
+	return cached("mob", id, function(f)
+		local n = rows(f[3])[1] or {}
+		local function items(field)
+			local out = {}
+			for _, r in ipairs(rows(field)) do out[#out + 1] = { item = r[1], drops = r[2], qty = r[3] } end
+			return out
+		end
+		local cells, maps = {}, {}
+		for _, r in ipairs(rows(f[7])) do
+			local l = cells[r[1]] or {}
+			cells[r[1]] = l
+			local col, row = math.floor(r[2] / GRID), r[2] % GRID
+			l[#l + 1] = { x0 = col * 1000 / GRID, y0 = row * 1000 / GRID, x1 = (col + 1) * 1000 / GRID, y1 = (row + 1) * 1000 / GRID, kills = r[3] }
+		end
+		for _, r in ipairs(rows(f[8])) do maps[r[1]] = r[2] end
+		local from = rows(f[9])[1] or {}
+		return { lo = num(f[1]), hi = num(f[2]), kills = n[1] or 0, lootable = n[2] or 0, opened = n[3] or 0, copper = n[4] or 0,
+			coin = n[5] or 0, items = items(f[4]), skinned = num(f[5]), skins = items(f[6]), cells = cells, maps = maps,
+			beta = from[1] or 0, corpses = from[2] or 0 }
+	end, dt)
+end
+
 function Cl.Npc(id)
-	return cached("npc", id, function(f)
+	local c = cache.npc[id]
+	if c ~= nil then return c or nil end
+	local d = data()
+	local s = d and d.npc and d.npc[id]
+	local drops = dt() and Cl.Drops(id)
+	if s then
+		local f = fields(s)
 		local react = {}
 		for side, r in (f[17] or ""):gmatch("(%a)(%d+)") do react[side] = tonumber(r) end
 		local class = num(f[6])
-		return { name = f[1] ~= "" and f[1] or nil, title = f[2] ~= "" and f[2] or nil, side = f[3] ~= "" and f[3] or nil,
+		c = { name = f[1] ~= "" and f[1] or nil, title = f[2] ~= "" and f[2] or nil, side = f[3] ~= "" and f[3] or nil,
 			lo = num(f[4]), hi = num(f[5]), class = class and CLASS[class] or (f[6] ~= "" and f[6] or nil), ctype = num(f[7]),
 			windows = set(f[8]), points = points(f[9]), offers = set(f[10]), takes = set(f[11]),
 			repairs = f[12] == "1" and true or (f[12] == "0" and false or nil), trainerType = num(f[13]),
-			build = num(f[14]), sources = num(f[15]), died = points(f[16] or ""), react = react }
-	end)
+			build = num(f[14]), sources = num(f[15]), died = points(f[16] or ""), react = react, drops = drops }
+	elseif drops then
+		-- known to Drop Tables alone: its levels and where it died, nothing of EG Link's
+		c = { windows = {}, points = {}, offers = {}, takes = {}, died = {}, react = {}, lo = drops.lo, hi = drops.hi, drops = drops }
+	end
+	cache.npc[id] = c or false
+	return c or nil
 end
+
 
 function Cl.Object(id)
 	return cached("object", id, function(f)
@@ -118,13 +176,25 @@ function Cl.Quest(id)
 	end)
 end
 
+local function ids(f)
+	local out = {}
+	for n in (f or ""):gmatch("%d+") do out[#out + 1] = tonumber(n) end
+	return out
+end
 function Cl.Item(id)
-	return cached("item", id, function(f)
-		local vendors, loot = {}, {}
-		for n in (f[1] or ""):gmatch("%d+") do vendors[#vendors + 1] = tonumber(n) end
+	local c = cache.item[id]
+	if c ~= nil then return c or nil end
+	local d, t = data(), dt()
+	local s = d and d.item[id]
+	local s2 = t and t.item[id]
+	if s or s2 then
+		local f, f2 = fields(s or "\t"), fields(s2 or "\t")
+		local loot = {}
 		for key in (f[2] or ""):gmatch("[^;]+") do loot[#loot + 1] = key end
-		return { vendors = vendors, loot = loot }
-	end)
+		c = { vendors = ids(f[1]), loot = loot, dropped = ids(f2[1]), skinned = ids(f2[2]) }
+	end
+	cache.item[id] = c or false
+	return c or nil
 end
 
 function Cl.Routes(node)
@@ -218,9 +288,14 @@ function Cl.Flight(id)
 end
 
 function Cl.Ids(kind)
-	local d = data()
+	local d, t = data(), dt()
 	local out = {}
 	for id in pairs(d and d[kind] or {}) do out[#out + 1] = id end
+	if kind == "npc" then
+		for id in pairs(t and t.mob or {}) do
+			if not (d and d.npc[id]) then out[#out + 1] = id end
+		end
+	end
 	return out
 end
 
@@ -235,11 +310,27 @@ function Cl.Source(build, dataset)
 			or ("https://github.com/%s/tree/%s"):format(d.repo, d.commit) }
 end
 
+function Cl.DropSource()
+	local t = dt()
+	if not t then return nil end
+	return { name = "Forever Drop Tables", built = t.built, link = ("https://github.com/%s/blob/%s/data/shared.json"):format(t.repo, t.commit) }
+end
+
 function Cl.CREDITS()
-	local d = data()
-	if not d then return {} end
-	return { { name = "Efficient Games: EG Link output for World of Warcraft: Forever", line = d.credit, licence = "CC BY 4.0",
-		link = ("https://github.com/%s/tree/%s"):format(d.repo, d.commit) } }
+	local d, t, out = data(), dt(), {}
+	if d then
+		out[#out + 1] = { name = "Efficient Games: EG Link output for World of Warcraft: Forever", line = d.credit, licence = "CC BY 4.0",
+			link = ("https://github.com/%s/tree/%s"):format(d.repo, d.commit) }
+	end
+	if t then
+		out[#out + 1] = { name = "Forever Drop Tables: players' drop counts on World of Warcraft: Forever", line = t.credit, licence = "CC BY-SA 4.0",
+			link = ("https://github.com/%s/tree/%s"):format(t.repo, t.commit) }
+		for _, i in ipairs(t.imports or {}) do
+			out[#out + 1] = { name = "In Forever Drop Tables: " .. i.name, line = i.name .. ", imported by Forever Drop Tables", licence = i.licence,
+				link = ("https://github.com/%s/blob/%s/LICENSE-DATA"):format(t.repo, t.commit) }
+		end
+	end
+	return out
 end
 
 -- the records parsed so far, by kind (a memory probe through the strip walks it)

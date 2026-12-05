@@ -43,8 +43,9 @@ generator, with edges, object sightings and the game's other interaction windows
      vendor repairs, a trainer's kind) is the newest record's that carries it, in its three states
      (known yes, known no or a kind, not known: B.Fact nil), whatever list that record's rows are in
   8. B.ObjectSpots makes one object of the points whose reaches overlap: as many spots as groups
-  13. other players' claims (Claims.lua over the real data addon, addon/Compendium_EGLink): every
-      record parses; a claim makes an unseen entry on its claims' maps, a record of Harvest's makes
+  13. other players' claims (Claims.lua over the real data addons, addon/Compendium_EGLink and
+      addon/Compendium_DropTables): every record parses; Drop Tables' item index names only mobs
+      whose counts hold the item; a claim makes an unseen entry on its claims' maps, a record of Harvest's makes
       it seen with its maps Harvest's alone, a claim never adds maps to a seen entry; an unseen
       thing's kind comes from its claims, its one gap is a visit (none for a creature or an
       object), and it has no kill or walk to-do; B.Claimed says the claim's facts
@@ -720,11 +721,14 @@ def main():
     data = os.path.join(HERE, "..", "addon", "Compendium_EGLink")
     if os.path.exists(os.path.join(data, "Compendium_EGLink.toc")):
         import time
-        files = [l.strip() for l in open(os.path.join(data, "Compendium_EGLink.toc"), encoding="utf-8") if l.strip().endswith(".lua")]
-        t0 = time.perf_counter()
-        for f in files:
-            lua.execute(open(os.path.join(data, f), encoding="utf-8").read())
-        load_ms = (time.perf_counter() - t0) * 1000
+        load_ms = {}
+        for name in ("Compendium_EGLink", "Compendium_DropTables"):
+            folder = os.path.join(HERE, "..", "addon", name)
+            files = [l.strip() for l in open(os.path.join(folder, name + ".toc"), encoding="utf-8") if l.strip().endswith(".lua")]
+            t0 = time.perf_counter()
+            for f in files:
+                lua.execute(open(os.path.join(folder, f), encoding="utf-8").read())
+            load_ms[name] = (time.perf_counter() - t0) * 1000
         lua.execute(open(os.path.join(ADDON, "Sources.lua"), encoding="utf-8").read())
         Cl = lua.execute(open(os.path.join(ADDON, "Claims.lua"), encoding="utf-8").read())
         ids = {k: lua_list(Cl.Ids(k)) for k in ("npc", "object")}
@@ -783,7 +787,20 @@ def main():
         check(routes > 0 and wrong_r == 0, "claims: %d routes, %d disagree with their nodes or masters" % (routes, wrong_r))
         src = Cl.Source(1, "vendors")
         check(src is not None and src.link.startswith("https://github.com/JIVESCORP/eg-link-output-wowf/blob/"), "claims: a source's link %s" % (src and src.link))
-        check(len(lua_list(Cl.CREDITS())) == 1, "claims: one credit")
+        dt = lua.globals().CompendiumDropTables
+        check(len(lua_list(Cl.CREDITS())) == 2 + len(lua_list(dt.imports)), "claims: a credit for each source and Drop Tables' imports")
+        t0 = time.perf_counter()
+        mobs = list(plain(dt.mob).keys())
+        check(all(Cl.Drops(i) is not None for i in mobs), "claims: a Drop Tables record parses to nothing")
+        dt_ms = (time.perf_counter() - t0) * 1000
+        wrong_dt = 0
+        for it in list(plain(dt.item).keys())[:600]:
+            ci = Cl.Item(it)
+            for field, items in (("dropped", "items"), ("skinned", "skins")):
+                for npc in lua_list(ci[field]):
+                    if not any(x.get("item") == it for x in lua_list(Cl.Drops(npc)[items])):
+                        wrong_dt += 1
+        check(wrong_dt == 0, "claims: %d Drop Tables index entries name a mob whose counts lack the item" % wrong_dt)
         def keyset(v):
             v = plain(v)
             return set(v.keys()) if isinstance(v, dict) else set(range(1, len(v or []) + 1))
@@ -795,7 +812,7 @@ def main():
             for i in sample:
                 e, c = b.npcs[i], Cl.Npc(i)
                 maps = set()
-                for pts in (c.points, c.died):
+                for pts in (c.points, c.died, c.drops and c.drops.maps):
                     maps |= keyset(pts)
                 check(e.unseen and keyset(e.maps) == maps, "claims run %d: npc %d unseen %s maps %s, want %s" % (run, i, e.unseen, plain(e.maps), maps))
                 kind = B.KindOf(e)
@@ -834,8 +851,8 @@ def main():
                         cx, cy = (c + 0.5) * S, (j + 0.5) * S
                         near = min(math.hypot(cx - p0["x"], cy - p0["y"]) for p0 in pts)
                         check(near <= r + S * 0.75, "discs run %d: square %d,%d %.1f yd from every point, r %.1f" % (run, c, j, near, r))
-        print("claims: %d creatures, %d objects; the data addon read in %.0f ms, every record parsed in %.0f ms (Lua 5.1, lupa)"
-              % (len(ids["npc"]), len(ids["object"]), load_ms, parse_ms))
+        print("claims: %d creatures, %d objects; EG Link's addon read in %.0f ms, Drop Tables' in %.0f ms; every record parsed in %.0f ms, Drop Tables' %d mobs in %.0f ms (Lua 5.1, lupa)"
+              % (len(ids["npc"]), len(ids["object"]), load_ms["Compendium_EGLink"], load_ms["Compendium_DropTables"], parse_ms, len(mobs), dt_ms))
 
     print("%d runs, seed %d: %s" % (runs, seed, "ok" if not problems else "%d problems" % len(problems)))
     for p in problems:

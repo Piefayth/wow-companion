@@ -493,13 +493,14 @@ do
 	-- small fixed interface named by its job:
 	--   price: auction(itemID) -> copper per item | nil, vendor(itemID) -> copper | nil (what a vendor pays), merchant(itemID) -> copper | nil (what one charges)
 	--   nav:   aim(map, x, y, label) -> true | nil (x, y the 0-100 coordinates
-	--          players quote), nearest(kind, line) -> place { name, npc, map, x, y }, seconds | nil,
-	--          clear()
+	--          players quote), release(), clear() (Providers/Nav.lua); nearest(kind, line) -> place
+	--          { name, npc | object, map, x, y } | nil, find{...} (the Compendium's,
+	--          Harvest_Checklist/Provide.lua); travel(fromMap, fromX, fromY, toMap, toX, toY) seconds,
+	--          jumps(), world(map, x, y) / here() -> continent, a, b yards
 	--   gear:  slots(), upgrades(slotName, n)          (Providers/Gear.lua)
-	--   itemSource: sources(itemID), npcName(id), npc(id), questName(id) (Providers/ItemSource.lua)
-	--   guide: current() -> { title, step, steps, stepTitle }, upcoming(n), places(n) (Providers/Guide.lua)
-	--   nav also: travel(fromMap, fromX, fromY, toMap, toX, toY) seconds, world(map, x, y, f) / here() -> continent, a, b yards
-	--   pins:  set(layer, points), clear(layer); point { map, x, y, f, label } (Providers/Pins.lua)
+	--   itemSource: sources(itemID), npcName(id), npc(id), object(id) (the Compendium's, Provide.lua)
+	--   guide: current() -> { title, step, steps, stepTitle }, upcoming(n) (Providers/Guide.lua)
+	--   pins:  set(layer, points), clear(layer); point { map, x, y, label } (Providers/Pins.lua)
 	-- A module may declare WC.Module("Name", { wants = { "nav" } }): when nothing
 	-- provides one, the board says what it needs, and WC.List() shows it.
 	-- A provider is one file in Providers/ (WC.Provide below); one tied to an
@@ -517,9 +518,9 @@ do
 	-- what to tell the player when a module wants a capability nothing provides
 	WC.CapabilityNeeds = {
 		price = "WowCompanion_Market (prices from the house's reads)",
-		nav = "a navigation addon (such as Polestar)",
+		nav = "an arrow addon (such as Polestar), or Harvest: Compendium for places",
 		gear = "a gear addon (such as GearQuest Forever)",
-		itemSource = "an item database addon (such as Polestar)",
+		itemSource = "Harvest: Compendium (what Harvest and other players recorded)",
 		guide = "a levelling guide addon (such as Polestar)",
 		pins = "a map addon (such as Polestar); our own minimap pins work without one",
 	}

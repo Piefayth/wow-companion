@@ -4,7 +4,6 @@
 ## Dependencies: WowCompanion, Harvest
 ## SavedVariables: WowCompanionLootDB
 ## Group: WowCompanion
-## OptionalDeps: Polestar
 
 Loot.lua
 LootData.lua

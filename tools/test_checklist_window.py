@@ -226,6 +226,7 @@ MOUSE = false
 WC = {
 	Mouse = function() return MOUSE end,
 	Has = function() return false end, Use = function() return {} end,
+	Provide = function(cap, _, impl) PROVIDED[cap] = impl end,
 	Safely = function(_, fn, ...) return fn(...) end,
 	HasAtlas = function() return { width = 32, height = 32 } end, Module = function() return { On = function() end } end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
@@ -240,6 +241,7 @@ WC = {
 }
 TABS = {}
 SAID = {}
+PROVIDED = {} -- the capabilities the addon provides (Provide.lua)
 UnitGUID = function(unit) return UNITGUIDS and UNITGUIDS[unit] end
 -- the Agent's row of views (WindowKeys.lua): its body under it, the chosen one lit
 function WC.Window.Views(p, names, pick)
@@ -1885,6 +1887,15 @@ CompendiumEGLink.loot["npc:901"] = "5,0,0,5\t159,2,2\t1\t2"
 CompendiumEGLink.flight[900] = "5"
 CompendiumEGLink.flight[8] = "6"
 CompendiumEGLink.route[5] = "6,100////,95,5-6,1,2"
+-- Forever Drop Tables' counts (tools/data/droptables_pack.py's fields): the wolf 901 too, 2 of its 10
+-- corpses from the beta; 902 a creature only they counted, killed in one cell of their grid, skinned
+CompendiumDropTables = { mob = {}, item = {}, repo = "valcheffnet/DropTables", commit = "c0ffee", built = 0, submissions = 1,
+	imports = { { id = "blackthornes-mit", name = "A beta harvest", licence = "MIT" } },
+	credit = "Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables; CC BY-SA 4.0" }
+CompendiumDropTables.mob[901] = "10	12	10,9,8,50,6	159,3,3			" .. m .. ",1260,10	" .. m .. ",10	2,10"
+CompendiumDropTables.mob[902] = "5	6	4,4,4,0,0	159,1,1	2	2934,2,2	" .. m .. ",1275,4	" .. m .. ",4	0,4"
+CompendiumDropTables.item[159] = "901;902	"
+CompendiumDropTables.item[2934] = "	902"
 """
 
 CLAIMS_CHECK = r"""
@@ -2006,6 +2017,42 @@ local flies, flown = rowsOf("npc:900", "Flies to (others)")
 if not (flies and #flies.rows == 1 and flown:find("cflight:6", 1, true) and flown:find("1:35", 1, true)) then problem("the claimed vendor's Flies to (others): %s", flown) end
 -- a seen thing: where other players saw it, hints beside its own places
 if #C.BookFind.othersAt(s8, MAP) ~= 1 then problem("the seen vendor's others' places: %d, want 1", #C.BookFind.othersAt(s8, MAP)) end
+-- Drop Tables' counts: their own sections beside EG Link's, the beta's share said, never summed
+local _, dtDrops = rowsOf("npc:901", "Drops (Drop Tables)")
+if not dtDrops:find("=3 of 8", 1, true) then problem("the wolf's Drops (Drop Tables): %s", dtDrops) end
+local _, dtSrc = rowsOf("npc:901", "Source (Drop Tables)")
+if not dtSrc:find("cdt:beta=2 of 10 corpses", 1, true) then problem("the wolf's Source (Drop Tables): %s", dtSrc) end
+local only = book.npcs[902]
+if not (only and only.unseen and B.KindOf(only) == "creature") then problem("Drop Tables' creature 902: unseen %s", tostring(only and only.unseen)) end
+local oit = only and M.thingRow(only, MAP, true, 500, 500)
+if not (oit and oit.placed and oit.placed.claimed and #oit.placed.areas == 1) then problem("Drop Tables' creature 902's place: %s", tostring(oit and oit.placed)) end
+local _, dtBy = rowsOf("item:159", "Dropped by (Drop Tables)")
+if not (dtBy:find("1 of 4 opened", 1, true) and dtBy:find("3 of 8 opened", 1, true)) then problem("item 159's Dropped by (Drop Tables): %s", dtBy) end
+local _, dtSkin = rowsOf("item:2934", "Skinned from (Drop Tables)")
+if not dtSkin:find("2 of 2 skinned", 1, true) then problem("item 2934's Skinned from (Drop Tables): %s", dtSkin) end
+local dtCredit = false
+for _, sec in ipairs(M.sectionsOf("credits:1")) do
+	if sec.label:find("Forever Drop Tables", 1, true) and sec.right == "CC BY-SA 4.0" then dtCredit = true end
+end
+if not dtCredit then problem("the Credits page lists no Forever Drop Tables under CC BY-SA 4.0") end
+-- the capabilities the Compendium provides (Provide.lua): who sells and drops an item, where a
+-- thing stands, a search by name
+local SRC, NAV = PROVIDED.itemSource, PROVIDED.nav
+local ways = {}
+for _, s in ipairs(SRC.sources(159) or {}) do ways[#ways + 1] = s.type .. ":" .. s.npc end
+local said = table.concat(ways, ",")
+for _, want in ipairs({ "vendor:900", "drop:901", "drop:902" }) do
+	if not said:find(want, 1, true) then problem("itemSource.sources(159) lacks %s: %s", want, said) end
+end
+local rec = SRC.npc(900)
+if not (rec and rec.spawns[1] and rec.spawns[1].map == MAP and math.abs(rec.spawns[1].x - 55) < 1) then
+	problem("itemSource.npc(900): %s", rec and tostring(rec.spawns[1] and rec.spawns[1].x) or "nil")
+end
+if SRC.npcName(900) ~= (C.NpcNamed(900) and C.NpcName(900) or "Claimed Vendor") then problem("itemSource.npcName(900): %s", tostring(SRC.npcName(900))) end
+local found = NAV.find({ name = "claimed vendor", any = true })
+if not (found[1] and found[1].id == 900 and found[1].map == MAP) then problem("nav.find: %s", tostring(found[1] and found[1].id)) end
+local near = NAV.nearest("vendor")
+if not (near and (near.npc == 900 or near.npc == 8)) then problem("nav.nearest('vendor'): %s", tostring(near and near.npc)) end
 return problems
 """
 

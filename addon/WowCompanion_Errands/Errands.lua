@@ -2,8 +2,9 @@
 -- player and every conversation share, per character, in WowCompanionErrandsDB; an
 -- errand added with `everyone = true` is the account's, on every character's list
 -- (its `done` is checked on whichever character is playing). Ids are account wide.
--- It uses capabilities, each optional: pins (where), nav (take me there),
--- itemSource (where to get it), price (what it is worth).
+-- It uses capabilities, each optional: pins (where), nav (take me there, the nearest
+-- service), itemSource (where a thing stands, who sells an item: the Compendium's), price
+-- (what it is worth).
 --
 -- Every errand completes itself: Add refuses one without a `done` condition from
 -- the kinds below, each checked here, and refuses one already true. Adding,
@@ -12,13 +13,13 @@
 --                   press={ label, macro }, plan=, step=, after=, needs=, due=, everyone= } -> id | nil, why
 --     due: { from = time(), to = time() }, a deadline: the tracker draws the
 --     time left as a draining bar (not minutes, which read as travel time).
---     place: { npc = id }, that NPC (any of its spawns, from itemSource.npc), or
+--     place: { npc = id }, that NPC (any of its places, from itemSource.npc), or
 --     { object = id }, that object (a wanted poster; itemSource.object); { sells =
 --     itemID }, any vendor of the player's faction or neutral that sells it (the
 --     route picks the one on the way, Route.lua); a kind
 --     of service, the nearest one from wherever the player is: { nearest = "auction" }
 --     (nav.nearest's kinds; line = a trainer's skill line); or, from our own code
---     only, a point { map, x, y, f } (0-100).
+--     only, a point { map, x, y } (0-100).
 --     press: the step's button, Cross in the Errands tab while it is chosen
 --     (ErrandsRoute.lua); it stays until the errand completes. plan and step: a
 --     plan's errands show in step order, before the rest, as one plan.
@@ -28,7 +29,7 @@
 --     (a quest accepted before it is completed): Route keeps each step after them.
 --   WC.Errands.Get(id) -> the errand with that id, done or not | nil
 --   WC.Errands.Plan(name) -> all its errands, done ones too, in step order
---   WC.Errands.Where(errand) -> { map, x, y, f, name } | nil: the spot the route picked
+--   WC.Errands.Where(errand) -> { map, x, y, name } | nil: the spot the route picked
 --     (`e.at`), else the nearest of its spots (nil: none found yet)
 --   WC.Errands.Spots(errand) -> every spot it can be done at
 --   WC.Errands.Aim(errand) -> true | nil: the arrow on it; a plan's step makes the
@@ -131,11 +132,11 @@ local function yardsBetween(c1, a1, b1, c2, a2, b2)
 	local da, db = a1 - a2, b1 - b2
 	return math.sqrt(da * da + db * db)
 end
--- yards from the player to a map point { map, x, y, f }, or nil off its continent
+-- yards from the player to a map point { map, x, y }, or nil off its continent
 local function yardsTo(p)
 	local nav = WC.Use("nav")
 	local hc, ha, hb = nav.here()
-	local c, a, b = nav.world(p.map, p.x, p.y, p.f)
+	local c, a, b = nav.world(p.map, p.x, p.y)
 	return yardsBetween(hc, ha, hb, c, a, b)
 end
 -- the player is on that map, or on one inside it
@@ -268,37 +269,23 @@ local function checkDone(done)
 end
 
 -- where each errand can be done: a point is itself; an NPC or object at any of
--- its spawns; an item sold (`sells`) at any spawn of any seller of the player's
--- faction or neutral (Polestar's Codex and every vendor the player opened); a
--- nearest service the nearest one. The route picks among them (`e.at`, Route.lua);
--- until it has, an errand is at the nearest, looked up as the player moves (at
--- login, on entering a zone, while not found yet)
+-- its places; an item sold (`sells`) at any place of any seller of the player's
+-- faction or neutral (every shop a read of ours or of other players' holds it: the
+-- Compendium's); a nearest service the nearest one. The route picks among them
+-- (`e.at`, Route.lua); until it has, an errand is at the nearest, looked up as the
+-- player moves (at login, on entering a zone, while not found yet)
 local found = {} -- errand id -> the nearest of its spots now
-local function liveSpot(s, name)
-	local p = { map = s.map, x = s.x, y = s.y, f = s.f, name = name }
-	-- in the live map's frame where it can be, which the travel times take
-	local nav = p.f and WC.Use("nav")
-	if nav and nav.live then
-		local x, y = nav.live(p.map, p.x, p.y, p.f)
-		if x and y then p.x, p.y, p.f = x, y, nil end
-	end
-	return p
-end
 local function spawnsOf(kind, id, out)
 	local src = WC.Use("itemSource")
 	local rec = src and src[kind] and src[kind](id)
-	for _, s in ipairs(rec and rec.spawns or {}) do out[#out + 1] = liveSpot(s, rec.name) end
+	for _, s in ipairs(rec and rec.spawns or {}) do out[#out + 1] = { map = s.map, x = s.x, y = s.y, name = rec.name } end
 	return rec
 end
--- every npc that sells the item, from the Codex and the vendors the player opened
--- (Sellers.lua), that the player's faction may buy from
+-- every npc that sells the item that the player's faction may buy from
 local function sellers(item)
 	local src, ids, out = WC.Use("itemSource"), {}, {}
 	for _, s in ipairs(src and src.sources and src.sources(item) or {}) do
 		if s.type == "vendor" and s.npc then ids[s.npc] = true end
-	end
-	for npc, items in pairs(E.Sells()) do
-		if items[item] then ids[npc] = true end
 	end
 	local mine = UnitFactionGroup("player") == "Horde" and "H" or "A"
 	for npc in pairs(ids) do
@@ -308,7 +295,7 @@ local function sellers(item)
 	table.sort(out)
 	return out
 end
--- -> every spot the errand can be done at: { { map, x, y, f, name }, ... }
+-- -> every spot the errand can be done at: { { map, x, y, name }, ... }
 function E.Spots(e)
 	local p, out = e.place, {}
 	if not p then return out end
@@ -342,24 +329,13 @@ function E.Where(e)
 	return p
 end
 
--- distance, travel time and "on your route", to decide by: straight-line yards
--- (nav.world/here), travel time from nav.travel, the route flag from the guide's next
--- steps' places. Measured every few seconds; never part of the route itself.
-local NEAR_ROUTE = 300 -- yards between an errand and a coming step's goal
-local measured = {} -- errand id -> { yards, eta, etaAt, step, stepTitle }
+-- distance and travel time, to decide by: straight-line yards (nav.world/here), travel
+-- time from nav.travel. Measured every few seconds; never part of the route itself.
+local measured = {} -- errand id -> { yards, eta, etaAt }
 local function measure(full)
 	local nav = WC.Use("nav")
 	if not nav then return end
 	local hc, ha, hb = nav.here()
-	local route = full and WC.Use("guide") and WC.Use("guide").places(6) or nil
-	local routePts
-	if route then
-		routePts = {}
-		for _, p in ipairs(route) do
-			local c, a, b = nav.world(p.map, p.x, p.y, p.f)
-			if c then routePts[#routePts + 1] = { c = c, a = a, b = b, step = p.step, title = p.title } end
-		end
-	end
 	for _, e in ipairs(E.List()) do
 		if full and e.place and not e.at and not found[e.id] then resolve(e) end
 		local p = E.Where(e)
@@ -367,7 +343,7 @@ local function measure(full)
 			local m = measured[e.id] or {}
 			if m.p ~= p then m = { p = p } end -- another place: its time is asked anew
 			measured[e.id] = m
-			local c, a, b = nav.world(p.map, p.x, p.y, p.f)
+			local c, a, b = nav.world(p.map, p.x, p.y)
 			m.yards = c and yardsBetween(hc, ha, hb, c, a, b) or nil
 			if full then
 				-- Polestar plans the trip in the background and answers "busy" until
@@ -375,13 +351,6 @@ local function measure(full)
 				local wait = m.eta and 20 or 3
 				if not InCombatLockdown() and (not m.etaAt or GetTime() - m.etaAt > wait) then
 					m.eta, m.etaAt = nav.travel(nil, nil, nil, p.map, p.x, p.y) or m.eta, GetTime()
-				end
-				m.step, m.stepTitle = nil, nil
-				for _, p in ipairs(routePts or {}) do
-					local d = c and yardsBetween(c, a, b, p.c, p.a, p.b)
-					if d and d <= NEAR_ROUTE and (not m.step or p.step < m.step) then
-						m.step, m.stepTitle = p.step, p.title
-					end
 				end
 			end
 		end
@@ -451,7 +420,7 @@ local function drawPins()
 	for _, e in ipairs(E.List()) do
 		local p = E.Where(e)
 		if p and e.pinned ~= false then
-			points[#points + 1] = { map = p.map, x = p.x, y = p.y, f = p.f, label = e.text, color = GOLD }
+			points[#points + 1] = { map = p.map, x = p.x, y = p.y, label = e.text, color = GOLD }
 		end
 	end
 	pins.set("errands", points)

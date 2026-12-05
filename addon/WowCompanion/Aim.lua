@@ -2,9 +2,8 @@
 -- which page set it (the Compendium's critique, 2026-12-04: the Compendium and Loot each
 -- kept their own "I hold the arrow" over the one arrow, so aiming in one left another's button
 -- saying "Stop aiming" and its let-go dropped the other's aim; three pairs of words for one act).
---   WC.Aim.Set(owner, key, points, label)   points { { map, x, y, label?, color?, f? }, ... } (x, y
---       0-100; f "e" for a point in Polestar's Era frame, which only a pin takes): the arrow at the
---       first in the live frame (the caller puts the nearest first), every point pinned
+--   WC.Aim.Set(owner, key, points, label)   points { { map, x, y, label?, color? }, ... } (x, y
+--       0-100): the arrow at the first (the caller puts the nearest first), every point pinned
 --   WC.Aim.Holds(owner, key)                whether owner's key is aimed at now (key nil: anything of owner's)
 --   WC.Aim.Hold(owner, key)                 owner holds the aim with no point: the arrow and pins give way
 --                                           (a guide standing inside the area it led to)
@@ -35,14 +34,11 @@ end
 
 function WC.Aim.Set(owner, key, points, label)
 	if not (points and points[1]) then return end
-	local first
-	for _, p in ipairs(points) do
-		if not p.f then first = p break end
-	end
-	if first and WC.Has("nav", "aim") then WC.Use("nav").aim(first.map, first.x, first.y, first.label or label) end
+	local first = points[1]
+	if WC.Has("nav", "aim") then WC.Use("nav").aim(first.map, first.x, first.y, first.label or label) end
 	if WC.Has("pins", "set") then
 		local pins = {}
-		for i, p in ipairs(points) do pins[i] = { map = p.map, x = p.x, y = p.y, f = p.f, color = p.color, label = p.label or label } end
+		for i, p in ipairs(points) do pins[i] = { map = p.map, x = p.x, y = p.y, color = p.color, label = p.label or label } end
 		WC.Use("pins").set(LAYER, pins)
 	end
 	held = { owner = owner, key = key }

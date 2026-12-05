@@ -101,11 +101,11 @@ local function section(label, tally, corpses)
 	return { label = label, times = tally.n, coin = coin, drops = drops, worth = coin + worth }
 end
 
--- a creature's name from Polestar's database: the record keeps none of its own
+-- a creature's name (the record keeps none of its own): the game's, else other players' record of
+-- it, through the itemSource capability (the Compendium's, when it is loaded); nil without one
 function D.NpcName(id)
-	local C = D.Codex()
-	local r = C and C.Npc(id)
-	return r and r.name
+	local src = WC.Has("itemSource", "npcName") and WC.Use("itemSource")
+	return src and src.npcName(id) or nil
 end
 
 local function model(id, m)
@@ -192,12 +192,6 @@ function D.GroupMob(id)
 		end
 		return by
 	end)[id]
-end
-
--- Polestar's database, nil without it
-function D.Codex()
-	local C = Polestar and Polestar.Codex
-	if C and C.Load() then return C end
 end
 
 -- What play gave, by what gave it (the Compendium's Haul): scope "session" (since the login,

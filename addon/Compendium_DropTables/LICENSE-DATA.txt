@@ -1,0 +1,55 @@
+Compendium: Forever Drop Tables' data
+
+The data files of this addon are adapted from Forever Drop Tables' shared database,
+data/shared.json of https://github.com/valcheffnet/DropTables at commit 1ff0c57f709fecb7d167042684f79f0aa5727738.
+
+Credit: Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables
+
+Licence: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0),
+https://creativecommons.org/licenses/by-sa/4.0/. These data files are shared under the same licence.
+
+Changes: the counts of each mob's group sizes added together; its levels, kills, corpses, coin,
+drops, skinning and kill cells kept; its names and its installs' ids left out; reshaped into Lua
+strings, one a mob, and an index of the mobs each item came from.
+
+Drop Tables' data imports these sources, whose credit and notices follow:
+
+Blackthornes Farmer, harvested on the WoW Forever beta (MIT), https://github.com/Blackthornes/Blackthornes_Farmer/blob/43bc5ee7dada13896b358b33e6533182c36dbff0/Data/Data_Harvested.lua
+Copyright (c) 2026 Blackthornes
+
+MIT License
+
+Copyright (c) 2026 Blackthornes
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+EG Link output, recorded by players on WoW Forever (CC BY 4.0), https://github.com/JIVESCORP/eg-link-output-wowf/tree/0b2a341c4e28f2a8a1e1bced558f52327f9ed82c/data/wowf
+Efficient Games, https://efficient.games
+
+Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/). Drop Tables changed it: only corpses looted solo and
+corpses skinned without the Bountiful Harvest perk on the live servers, without quest items and items
+the server doesn't show, summed over the builds and turned into Drop Tables counts.
+
+Everloot's public corpus, recorded by players on WoW Forever (CC BY-SA 4.0), https://everloot.app/database
+Everloot contributors, https://everloot.app
+
+Data from Everloot (https://everloot.app), CC BY-SA 4.0. Drop Tables changed it: only the loot and
+skinning windows of creatures, without quest items, counted per install and turned into Drop Tables
+counts, with names, levels and places from the NPC sightings.

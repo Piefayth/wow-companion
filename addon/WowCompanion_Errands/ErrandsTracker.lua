@@ -57,7 +57,7 @@ local function here(e)
 end
 -- The tracker as Blizzard's objective tracker lays out a quest: an icon, the title in the tracker's
 -- title colour, then short indented "- " lines in its objective grey, one fact
--- each and never wrapped: what is left, where and how far, the route flag.
+-- each and never wrapped: what is left, where and how far.
 local T_TITLE, T_OBJ = { 1, 0.82, 0 }, { 0.8, 0.8, 0.8 }
 -- what is left, always saying of what ("3/20 Wrathtail Head"), as a quest does
 local function objectiveLine(e)
@@ -99,9 +99,8 @@ end
 local FACT_GLYPHS = {
 	where = "Waypoint-MapPin-Untracked", -- the title pin's quiet twin: same family, full size (the minimap one drew half as big as the clock)
 	time = "auctionhouse-icon-clock",
-	route = "QuestNormal",
 }
-local FACT_KEYS = { "where", "time", "route" }
+local FACT_KEYS = { "where", "time" }
 -- the arrow: the minimap's own player arrow (Interface/Minimap/MinimapArrow)
 local ARROW, ARROW_SIZE, ARROW_TURN = "Interface/Minimap/MinimapArrow", 20, 0
 -- the tracker's measures, Blizzard's own (Blizzard_ObjectiveTracker: module header
@@ -111,7 +110,7 @@ local MX = 6                          -- module origin; room for the hanging ico
 local T, RIGHT = MX + 20, MX + 260    -- title edge; module width
 local LINE_SPACING, BLOCK_SPACING, FIRST_BLOCK = 4, 10, 26 + 10
 local GLYPH, GLYPH_GAP, FACT_GAP = 14, 3, 12
-local FACT_COL = { time = 52, route = 120 } -- glyph lefts, from the value column
+local FACT_COL = { time = 52 } -- glyph lefts, from the value column
 local function facts(e)
 	local p = E.Where(e)
 	if not p then return nil end
@@ -124,7 +123,6 @@ local function facts(e)
 		out.where = E.C_PLACE .. (info and info.name or "") .. "|r"
 	end
 	if m and m.eta then out.time = E.C_TIME .. E.MinutesText(m.eta) .. "|r" end
-	if m and m.step then out.route = ("|cff6ee06eStep %d|r"):format(m.step) end
 	return out
 end
 -- a deadline (e.due) as one of our bars (WC.Style.Bar), the blue fill draining as the time runs
@@ -306,14 +304,13 @@ local function drawTracker()
 end
 
 -- The live arrow and yards beside each distance. Positions come from the nav
--- capability, which honours a place's frame f; facing is 0 at north and grows
--- counter-clockwise, as SetRotation does.
-local targets = {} -- errand id -> { c, n, w, map, x, y, f }
+-- capability; facing is 0 at north and grows counter-clockwise, as SetRotation does.
+local targets = {} -- errand id -> { c, n, w, map, x, y }
 local function targetOf(e, nav)
 	local p, t = E.Where(e), targets[e.id]
-	if t and t.map == p.map and t.x == p.x and t.y == p.y and t.f == p.f then return t end
-	t = { map = p.map, x = p.x, y = p.y, f = p.f }
-	local ok, c, n, w = pcall(nav.world, p.map, p.x, p.y, p.f)
+	if t and t.map == p.map and t.x == p.x and t.y == p.y then return t end
+	t = { map = p.map, x = p.x, y = p.y }
+	local ok, c, n, w = pcall(nav.world, p.map, p.x, p.y)
 	if ok and c then t.c, t.n, t.w = c, n, w end
 	targets[e.id] = t
 	return t

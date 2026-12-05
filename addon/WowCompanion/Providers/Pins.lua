@@ -1,8 +1,7 @@
 -- The pins capability (see Engine.lua, Capabilities): points on the world map
 -- and the minimap, in named layers, so features never fight over one list.
---   set(layer, points) -> true   replaces the layer; point { map, x, y, f, label, color }
---     map is a uiMapID, x and y the 0-100 coordinates players quote, f = "e" when
---     they come from Polestar's data (its Era frame), color { r, g, b } optional
+--   set(layer, points) -> true   replaces the layer; point { map, x, y, label, color }
+--     map is a uiMapID, x and y the 0-100 coordinates players quote, color { r, g, b } optional
 --   clear(layer) -> true
 
 -- Polestar: its pin layers, world map and minimap (Polestar/Nav/Pins.lua,
@@ -16,7 +15,7 @@ WC.Provide("pins", "Polestar", {
 		local pins = {}
 		for _, pt in ipairs(points or {}) do
 			local c = pt.color or GOLD
-			pins[#pins + 1] = { map = pt.map, x = pt.x, y = pt.y, f = pt.f, icon = "map:pin",
+			pins[#pins + 1] = { map = pt.map, x = pt.x, y = pt.y, icon = "map:pin",
 				color = { r = c[1], g = c[2], b = c[3], a = 1 }, tooltip = pt.label }
 		end
 		P().SetLayer("WowCompanion." .. layer, pins, { world = true, minimap = true })

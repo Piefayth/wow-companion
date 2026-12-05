@@ -139,21 +139,26 @@ local restale = {}           -- npc:map key -> { e, map, key }: a stale place a 
 -- game names no zone at stays on its continent.
 local WIDE = { [Enum.UIMapType.Cosmic] = true, [Enum.UIMapType.World] = true, [Enum.UIMapType.Continent] = true }
 local zoneAt = {} -- continent -> { "x y" -> { map, x, y } or false }
-local function onZone(rec)
-	local info = rec.map and rec.map > 0 and rec.x and R.MapInfo(rec.map)
-	if not (info and WIDE[info.mapType]) then return rec end
-	local key = math.floor(rec.x) .. " " .. math.floor(rec.y)
-	local at = zoneAt[rec.map] or {}
-	zoneAt[rec.map] = at
+-- the zone the game puts at point x, y (thousandths) of a continent map: { map, x0, x1, y0, y1 (its
+-- rectangle on the continent, 0-1) }, nil for none or a map that is no continent
+function FX.zoneOf(map, x, y)
+	local info = map and map > 0 and x and R.MapInfo(map)
+	if not (info and WIDE[info.mapType]) then return nil end
+	local key = math.floor(x) .. " " .. math.floor(y)
+	local at = zoneAt[map] or {}
+	zoneAt[map] = at
 	if at[key] == nil then
 		at[key] = false
-		local z = R.MapAt(rec.map, rec.x / 1000, rec.y / 1000)
-		if z and z.mapID ~= rec.map and z.mapType and not WIDE[z.mapType] then
-			local x0, x1, y0, y1 = R.MapRect(z.mapID, rec.map)
+		local z = R.MapAt(map, x / 1000, y / 1000)
+		if z and z.mapID ~= map and z.mapType and not WIDE[z.mapType] then
+			local x0, x1, y0, y1 = R.MapRect(z.mapID, map)
 			if x0 and x1 > x0 and y1 > y0 then at[key] = { map = z.mapID, x0 = x0, x1 = x1, y0 = y0, y1 = y1 } end
 		end
 	end
-	local z = at[key]
+	return at[key] or nil
+end
+local function onZone(rec)
+	local z = FX.zoneOf(rec.map, rec.x, rec.y)
 	if not z then return rec end
 	return setmetatable({ map = z.map, x = (rec.x / 1000 - z.x0) / (z.x1 - z.x0) * 1000, y = (rec.y / 1000 - z.y0) / (z.y1 - z.y0) * 1000 },
 		{ __index = rec })
@@ -294,10 +299,11 @@ local objectSpots = {} -- object:map -> { n, place }
 -- An unseen thing's place (Claims.lua: what other players recorded), made once a map and marked
 -- claimed (drawn subtly, said as theirs): where they stood at its window, each within a window's
 -- reach of it (its spots, joined as an object's points are, B.ObjectSpots), else where they walked
--- up to it (an object's), else where they stood as it died (an area: within FX.DIED yards of each,
--- their union: a spell reads in range up to 2.3 yd past its 40, measured,
--- player/research/plate-triangulation-results.md). Never a place of ours: a record of Harvest's
--- makes it seen and T.Places' answers take over.
+-- up to it (an object's), else where it died: within FX.DIED yards of where EG Link's players stood
+-- as it died (a spell reads in range up to 2.3 yd past its 40, measured,
+-- player/research/plate-triangulation-results.md) and the cells of Drop Tables' grid its kills were
+-- counted in (the cell is what that claim says, no reach added), one area, their union. Never a
+-- place of ours: a record of Harvest's makes it seen and T.Places' answers take over.
 FX.DIED = 42.3
 FX.SHOWN = 100 -- a search's rows made, in its order (findRows)
 -- the name the search's index holds for key (FX.fields' name as indexed): no game call a hit
@@ -325,6 +331,36 @@ function FX.claimZones(c)
 		end
 		if was then c[field] = now end
 	end
+	-- Drop Tables' cells on a continent: each on the zone the game puts at its middle, its corners
+	-- carried by that zone's rectangle, and its kills to that zone
+	local d = c.drops
+	if d and not d.zoned then
+		d.zoned = true
+		local cells, maps = {}, {}
+		for map, n in pairs(d.maps) do maps[map] = n end
+		for map, list in pairs(d.cells) do
+			for _, cell in ipairs(list) do
+				local mid = FX.cellMiddle(cell)
+				local z = FX.zoneOf(map, mid.x, mid.y)
+				local to, put = map, cell
+				if z then
+					local function cx(x) return (x / 1000 - z.x0) / (z.x1 - z.x0) * 1000 end
+					local function cy(y) return (y / 1000 - z.y0) / (z.y1 - z.y0) * 1000 end
+					to, put = z.map, { x0 = cx(cell.x0), y0 = cy(cell.y0), x1 = cx(cell.x1), y1 = cy(cell.y1), kills = cell.kills }
+					maps[z.map] = (maps[z.map] or 0) + cell.kills
+				end
+				local l = cells[to] or {}
+				cells[to] = l
+				l[#l + 1] = put
+			end
+		end
+		-- a continent none of its cells stayed on is no map it was counted on
+		for map in pairs(d.maps) do
+			local info = R.MapInfo(map)
+			if info and WIDE[info.mapType] and not cells[map] then maps[map] = nil end
+		end
+		d.cells, d.maps = cells, maps
+	end
 	return c
 end
 -- where other players' records put entry e on map (where they stood at it, walked up to it, or saw
@@ -341,20 +377,25 @@ function FX.othersAt(e, map)
 	local c, m = e.claims, C.Map(map)
 	if c and m then
 		FX.claimZones(c)
+		local pts = {}
 		for _, field in ipairs({ "points", "near", "died" }) do
-			for _, p in ipairs(c[field] and c[field][map] or {}) do
-				local x, y = p.x / 1000 * m.w, p.y / 1000 * m.h
-				local sq = math.floor(x / FX.OTHERS_YD) .. ":" .. math.floor(y / FX.OTHERS_YD)
-				if not seen[sq] then
-					seen[sq] = true
-					out[#out + 1] = { x = x, y = y }
-				end
+			for _, p in ipairs(c[field] and c[field][map] or {}) do pts[#pts + 1] = p end
+		end
+		for _, cell in ipairs(c.drops and c.drops.cells[map] or {}) do pts[#pts + 1] = FX.cellMiddle(cell) end
+		for _, p in ipairs(pts) do
+			local x, y = p.x / 1000 * m.w, p.y / 1000 * m.h
+			local sq = math.floor(x / FX.OTHERS_YD) .. ":" .. math.floor(y / FX.OTHERS_YD)
+			if not seen[sq] then
+				seen[sq] = true
+				out[#out + 1] = { x = x, y = y }
 			end
 		end
 	end
 	FX.others[key] = out
 	return out
 end
+-- a cell of Drop Tables' grid's middle, thousandths of the map
+function FX.cellMiddle(cell) return { x = (cell.x0 + cell.x1) / 2, y = (cell.y0 + cell.y1) / 2 } end
 FX.claimPlaces = {}
 function FX.claimPlace(e, map, m)
 	local key = keyOf(e) .. ":" .. map
@@ -369,15 +410,22 @@ function FX.claimPlace(e, map, m)
 	local place = false
 	local at = c and ((c.points and c.points[map]) or (c.near and c.near[map]))
 	local died = c and c.died and c.died[map]
+	local cells = c and c.drops and c.drops.cells[map]
 	if at then
 		place = { spots = B.ObjectSpots(yd(at), T.WINDOW, C.Grid.Region), areas = {}, claimed = true }
-	elseif died then
-		local pts = yd(died)
-		local u = G.Discs(pts, FX.DIED)
-		-- its ground is drawn as where its killers stood (faint dots: their records' facts), never a
-		-- shape traced round the discs (an edge and an inside of a hundred discs made each frame of
-		-- the map's ease 15 ms on the real journal, 3 ms without); the shape answers how far and
-		-- whether inside (apart and drawn false: nothing traced)
+	elseif died or cells then
+		local pts = yd(died or {})
+		local shapes = { G.Discs(pts, FX.DIED) }
+		for _, cell in ipairs(cells or {}) do
+			shapes[#shapes + 1] = G.BoxShape(cell.x0 / 1000 * m.w, cell.y0 / 1000 * m.h, cell.x1 / 1000 * m.w, cell.y1 / 1000 * m.h)
+			local mid = FX.cellMiddle(cell)
+			pts[#pts + 1] = { x = mid.x / 1000 * m.w, y = mid.y / 1000 * m.h }
+		end
+		local u = #shapes > 1 and G.Union(shapes) or shapes[1]
+		-- its ground is drawn as where its killers stood and its cells' middles (faint dots: their
+		-- records' facts), never a shape traced round the discs (an edge and an inside of a hundred
+		-- discs made each frame of the map's ease 15 ms on the real journal, 3 ms without); the shape
+		-- answers how far and whether inside (apart and drawn false: nothing traced)
 		if u then
 			place = { spots = {}, areas = { { shape = u, x = pts[1].x, y = pts[1].y, r = FX.DIED } }, claimed = true,
 				killed = pts, apart = false, drawn = false }
@@ -2141,6 +2189,19 @@ end
 -- their corpses of it gave, their counts beside ours, never a rate confirmed; the source last, with
 -- its build, how many players' files, and the file's link.
 local CLAIM = " (others)"
+local DT = " (Drop Tables)"
+-- Drop Tables' source rows: whose, its corpses counted on the beta (its one import not from the live
+-- servers: the counts never say which drops were), and the credits
+function M.dropSourceRows(dt, prefix)
+	local src = C.Claims.DropSource()
+	if not src then return {} end
+	local out = { { key = prefix .. ":src", name = src.name, right = ("%d corpses"):format(dt.corpses), dim = true } }
+	if dt.beta > 0 then
+		out[#out + 1] = { key = prefix .. ":beta", name = "Counted on the beta", right = ("%d of %d corpses"):format(dt.beta, dt.corpses), dim = true }
+	end
+	out[#out + 1] = { key = prefix .. ":credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" }
+	return out
+end
 function M.claimSections(e)
 	local c = e.claims
 	local out = {}
@@ -2208,6 +2269,24 @@ function M.claimSections(e)
 		end
 		section("Drops" .. CLAIM, ("of %d looted"):format(l.windows), rows)
 	end
+	-- Drop Tables' counts of its corpses: each item's corpses of those opened, skinning's of those
+	-- skinned; a section of its own under its own name, never added to EG Link's
+	local dt = c.drops
+	if dt and (dt.opened > 0 or (dt.skinned or 0) > 0) then
+		local function counts(label, list, of, verbWord)
+			rows = {}
+			table.sort(list, function(a, b) return a.drops > b.drops or (a.drops == b.drops and a.item < b.item) end)
+			for _, it in ipairs(list) do
+				local r = itemRow(it.item, ("%d of %d"):format(it.drops, of))
+				r.dim = true
+				rows[#rows + 1] = r
+			end
+			section(label .. DT, ("of %d %s"):format(of, verbWord), rows)
+		end
+		if dt.opened > 0 then counts("Drops", dt.items, dt.opened, "opened") end
+		if (dt.skinned or 0) > 0 then counts("Skinned", dt.skins, dt.skinned, "skinned") end
+		out[#out + 1] = { label = "Source" .. DT, right = "", rows = M.dropSourceRows(dt, "cdt") }
+	end
 	local node = e.npc and CL.Flight(e.npc)
 	if node then
 		rows = {}
@@ -2225,7 +2304,7 @@ function M.claimSections(e)
 		table.sort(rows, function(a, b) return (a.name or "") < (b.name or "") or (a.name == b.name and a.key < b.key) end)
 		section("Flies to" .. CLAIM, tostring(#rows), rows)
 	end
-	local src = CL.Source(c.build, "npcs")
+	local src = c.build and CL.Source(c.build, "npcs")
 	if src and #out > 0 or (src and e.unseen) then
 		out[#out + 1] = { label = "Source", right = "", rows = {
 			{ key = "csrc:name", name = src.name, right = c.sources and ("%s+ players"):format(c.sources) or "", dim = true },
@@ -2439,6 +2518,30 @@ function M.claimItemSections(id)
 	table.sort(order)
 	for _, label in ipairs(order) do section(label, ways[label]) end
 	if #out > 0 then out[#out + 1] = { label = "Source", right = "", rows = M.sourceRows(build, nil, "loot", "ci") } end
+	-- Drop Tables' corpses that held it, under its own name: each creature's corpses with it of those
+	-- opened (skinned)
+	local beta, corpses, dts = 0, 0, 0
+	for _, way in ipairs({ { list = ci.dropped, label = "Dropped by", of = "opened", items = "items" },
+		{ list = ci.skinned, label = "Skinned from", of = "skinned", items = "skins" } }) do
+		local rows = {}
+		for _, npc in ipairs(way.list) do
+			local dt = C.Claims.Drops(npc)
+			local of = dt and (way.of == "opened" and dt.opened or dt.skinned) or 0
+			for _, it in ipairs(dt and dt[way.items] or {}) do
+				if it.item == id and of > 0 then
+					local row = M.claimThingRow({ npc = npc }, ("%d of %d %s"):format(it.drops, of, way.of))
+					row.key = "cdt:" .. way.of .. ":" .. npc
+					rows[#rows + 1] = row
+					beta, corpses, dts = beta + dt.beta, corpses + dt.corpses, dts + 1
+				end
+			end
+		end
+		if #rows > 0 then
+			table.sort(rows, byDistance)
+			out[#out + 1] = { label = way.label .. DT, right = tostring(#rows), rows = rows }
+		end
+	end
+	if dts > 0 then out[#out + 1] = { label = "Source" .. DT, right = "", rows = M.dropSourceRows({ beta = beta, corpses = corpses }, "cidt") } end
 	return out
 end
 
@@ -5782,6 +5885,7 @@ C.BookPlaceOf = function(e, map) return placeOf(e, map) end -- the replay times 
 C.BookFind = FX
 C.BookUI = UI
 C.BookM = M
+M.SERVICE = SERVICE -- the services' names (Provide.lua's roles)
 function C.BookMode(i)
 	local m = C.BookModes[i]
 	nav:Reset()

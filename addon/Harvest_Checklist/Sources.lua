@@ -1,9 +1,9 @@
 -- What other addons tell the checklist, behind one small interface of our own: the only file
--- here that names another addon. Two, both data addons of ours: the walking maps
+-- here that names another addon. All data addons of ours: the walking maps
 -- (Compendium_Walk<instance map>, load on demand, built by tools/nav/ from the game client's own
--- terrain, buildings and models and written by tools/nav/pack.py), and EG Link's records
--- (Compendium_EGLink). Where no walking maps are installed (an instance map they do not cover),
--- the ground functions answer nothing, and every cell is ground.
+-- terrain, buildings and models and written by tools/nav/pack.py), and other players' records
+-- (Compendium_EGLink, Compendium_DropTables). Where no walking maps are installed (an instance
+-- map they do not cover), the ground functions answer nothing, and every cell is ground.
 --   S.HasGround(inst)  whether walking maps of instance map inst are installed
 --   S.Ground(inst, x, y, reach, ms)  the walking maps' tile holding world point x, y (x north,
 --                    y west) of instance map inst: s (C * C bytes: 1 ground, 2 water swum, 0 neither:
@@ -25,6 +25,8 @@
 --   S.EGLink()       EG Link's Forever data (Compendium_EGLink, Efficient Games' players' records,
 --                    CC BY 4.0): its raw table of one string a record (Claims.lua reads it); nil when
 --                    that addon is not loaded. A claim of other players', never a record of ours.
+--   S.DropTables()   Forever Drop Tables' counts (Compendium_DropTables, its players' corpses,
+--                    CC BY-SA 4.0), the same way; nil when that addon is not loaded
 local S = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Sources = S
@@ -33,6 +35,10 @@ S.Maps = {}
 function S.EGLink()
 	local d = CompendiumEGLink
 	if type(d) == "table" and type(d.npc) == "table" and type(d.builds) == "table" then return d end
+end
+function S.DropTables()
+	local d = CompendiumDropTables
+	if type(d) == "table" and type(d.mob) == "table" and type(d.item) == "table" then return d end
 end
 
 local byte, char, floor, concat = string.byte, string.char, math.floor, table.concat

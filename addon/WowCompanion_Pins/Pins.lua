@@ -3,9 +3,8 @@
 -- a lua step; they live in WowCompanionPinsDB.pins, so they survive a reload.
 --   WCPins.Set({ { map = 1440, x = 72.5, y = 69.5, r = 40, label = "Outrunners" }, ... })
 --   WCPins.Add({ ... })    WCPins.Clear()
--- map is a uiMapID, x and y are the 0-100 map coordinates players quote, f = "e"
--- for a point from Polestar's data (its Era frame), r is a radius in yards (0 or
--- nil for a dot alone), color an optional { r, g, b }. On the minimap, drawn only
+-- map is a uiMapID, x and y are the 0-100 map coordinates players quote, r is a
+-- radius in yards (0 or nil for a dot alone), color an optional { r, g, b }. On the minimap, drawn only
 -- while the player is on the pin's continent.
 WCPins = WCPins or {}
 WC.Pins = WCPins
@@ -75,7 +74,7 @@ do
 		local hc, pn, pw = nav.here()
 		for _, pin in ipairs(pins) do
 			local c, n, wv
-			if hc and pin.map then c, n, wv = nav.world(pin.map, pin.x or 0, pin.y or 0, pin.f) end
+			if hc and pin.map then c, n, wv = nav.world(pin.map, pin.x or 0, pin.y or 0) end
 			if c and c == hc then
 				local east, north = -(wv - pw), n - pn
 				local ox, oy = east * scale, north * scale
@@ -178,7 +177,7 @@ do
 		end
 	end
 	local function onMap(pin, shown)
-		local cont, n, w = WC.Use("nav").world(pin.map, pin.x or 0, pin.y or 0, pin.f)
+		local cont, n, w = WC.Use("nav").world(pin.map, pin.x or 0, pin.y or 0)
 		if not cont then return end
 		local okPos, mapID, pos = pcall(C_Map.GetMapPosFromWorldPos, cont, CreateVector2D(n, w), shown)
 		if not (okPos and pos and mapID == shown) then return end

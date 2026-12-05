@@ -22,7 +22,6 @@ Popups.lua
 Providers\Price.lua
 Providers\Nav.lua
 Providers\Gear.lua
-Providers\ItemSource.lua
 Providers\Guide.lua
 Providers\Pins.lua
 Providers\DungeonNav.lua

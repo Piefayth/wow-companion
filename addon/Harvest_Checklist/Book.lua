@@ -59,9 +59,10 @@
 --             (the research pass, 2026-12-04: 71 gossip lines named services no window had)
 --   points    an object's: uiMapID -> { { x, y }, ... }, where the player stood as it was opened
 --             or stood at (thousandths of the map, one per whole thousandth): within reach of it
---   claims    what other players recorded of it (Claims.lua: EG Link's records, B.Claim), never a
---             record of ours: names, services, quests given and taken, wares, lessons, where they
---             stood; kept beside, never folded into the fields above
+--   claims    what other players recorded of it (Claims.lua: EG Link's records and Drop Tables'
+--             counts, B.Claim), never a record of ours: names, services, quests given and taken,
+--             wares, lessons, where they stood, what its corpses held; kept beside, never folded
+--             into the fields above
 --   unseen    true while claims alone know it: no record of Harvest's has named it. Its maps are
 --             the claims' until a record of ours comes, which makes it seen and its maps ours
 local B = {}
@@ -189,8 +190,8 @@ end
 
 -- Claims of a thing (Claims.lua's npc or object claim: what other players recorded) kept beside its
 -- entry; one Harvest never recorded is made, unseen, on the maps the claims put it on (where its
--- players stood at it: its window's, else where it died, else where they walked up to it). Returns
--- the entry.
+-- players stood at it: its window's, else where it died, else where they walked up to it, and the maps
+-- Drop Tables counted its kills on). Returns the entry.
 function B.Claim(b, kind, id, c)
 	local t = kind == "npc" and b.npcs or b.objects
 	local e = t[id]
@@ -202,7 +203,7 @@ function B.Claim(b, kind, id, c)
 	end
 	e.claims = c
 	if e.unseen then
-		for _, pts in ipairs({ c.points or {}, c.died or {}, c.near or {} }) do
+		for _, pts in ipairs({ c.points or {}, c.died or {}, c.near or {}, c.drops and c.drops.maps or {} }) do
 			for map in pairs(pts) do e.maps[map] = e.maps[map] or 0 end
 		end
 	end

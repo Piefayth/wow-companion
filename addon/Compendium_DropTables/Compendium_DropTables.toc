@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: Compendium: Forever Drop Tables' data
+## Notes: What Forever Drop Tables' players' corpses held on World of Warcraft: Forever (drops, coin, skinning, where they were killed), for the Compendium. Data from Forever Drop Tables contributors (https://github.com/valcheffnet/DropTables), CC BY-SA 4.0.
+## Group: WowCompanion
+## Author: data: Forever Drop Tables contributors (CC BY-SA 4.0); packed by WoW Companion
+
+Data.lua
+Data_mob1.lua
+Data_item1.lua

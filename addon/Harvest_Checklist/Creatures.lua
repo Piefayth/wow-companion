@@ -14,14 +14,14 @@ T.Floor(function(map, x, y) return C.Ground(map, x, y, 1) end)
 function C.Facts() return facts end
 C.OnRecord(function(rec, time, _, reach, scope, events) T.Add(facts, rec, time, scope, reach, events) end)
 
--- A creature's name as the game's own cache has it (the tooltip of its unit link), else the
--- item source provider's, else its ID; a name found is kept, and one not found is not looked up
+-- A creature's name as the game's own cache has it (the tooltip of its unit link), else EG Link's
+-- players' record of it (Claims.lua), else its ID; a name found is kept, and one not found is not looked up
 -- again for RETRY seconds (a list drawn twice a second asked the tooltip for every unnamed row).
 -- Its title is the same tooltip's second line ("Stable Master", "Leatherworking Supplies": this
 -- client's creature cache holds one for 59 of 62 vendors seen, the critique's sixth round; read
 -- as Questie reads it, player/research/data-harvest/fields.md; unconfirmed in game): a plain line
 -- (the tooltip's line type None), never the level line (the game's own TOOLTIP_UNIT_LEVEL words).
--- What the game says of the creature, never a database's.
+-- What the game or a player's record says of the creature, never a database's.
 local names, titles = {}, {}
 local missed = {} -- id -> the server's time a lookup last found no name: asked again after RETRY
 local RETRY = 5
@@ -44,7 +44,8 @@ local function look(id)
 		names[id], titles[id] = name, plainLine(lines[2]) or false
 		return true
 	end
-	if WC.Has("itemSource", "npcName") then name = R.Text(WC.Use("itemSource").npcName(id)) end
+	local c = C.Claims.Npc(id)
+	name = c and c.name
 	if name then
 		names[id] = name
 		return true

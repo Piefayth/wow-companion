@@ -3,7 +3,9 @@
 -- of the last reload).
 --   current() -> { title, step, steps, stepTitle } | nil   nil: no guide open
 --   upcoming(n) -> { stepTitle, ... }   the next n step titles after the current
--- Name a guide by its title, never an id: ids are file slugs and can mislead.
+-- Name a guide by its title, never an id: ids are file slugs and can mislead. Its steps' places
+-- are never read: Polestar compiles them from QuestieDB and the Forever TrinityCore database, which
+-- the project bans (CLAUDE.md).
 -- A guide addon that only has waypoints (TomTom) is nav, not guide.
 
 -- Polestar (Polestar/Core/Engine.lua; GPL: called, never copied).
@@ -38,24 +40,6 @@ WC.Provide("guide", "Polestar", {
 			local t = stepTitle(guide, i)
 			if not t then break end
 			out[#out + 1] = t
-		end
-		return out
-	end,
-	-- the places the next n steps go: { { step, title, map, x, y, f }, ... }
-	places = function(n)
-		local E = engine()
-		if not (E and E.GetGuide and E.GetStepIndex) then return nil end
-		local ok, guide = pcall(E.GetGuide)
-		local okI, step = pcall(E.GetStepIndex)
-		if not (ok and okI and type(guide) == "table" and step and guide.steps) then return nil end
-		local out = {}
-		for i = step, math.min(#guide.steps, step + (n or 5)) do
-			local s = guide.steps[i]
-			for _, g in ipairs(type(s) == "table" and s.goals or {}) do
-				if type(g) == "table" and g.map and g.x and g.y then
-					out[#out + 1] = { step = i, title = s.title, map = g.map, x = g.x, y = g.y, f = g.f }
-				end
-			end
 		end
 		return out
 	end,
