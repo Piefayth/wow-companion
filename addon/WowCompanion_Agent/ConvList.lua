@@ -4,14 +4,16 @@
 -- its state ("12s", "new", the mic). The pad's d-pad left and right change conversation
 -- (WindowKeys.lua; the legend says so); each is a button for the mouse, a right click opening
 -- its menu. With the keyboard and mouse the chords are not drawn and a name under the mouse lights.
--- Nothing moves when the view changes but the two that trade places: every conversation has its
--- own place at the right, kept empty while it is the title.
+-- Nothing moves when the view changes: every conversation keeps its own place at the right, the
+-- one in view lit there, and the title's words change.
 local S = WC.Style
 local PAD = S.HEAD_PAD
 local GAP, MARK_GAP = 20, 5 -- between two conversations; a name and its chord or state
 local IDLE = 0.6 -- a resting conversation's chord, sunk
 
+-- Main's is the talk button alone, which every conversation's chord is held with: not drawn
 local function chordText(key)
+	if key == "" then return "" end
 	local glyphs = {}
 	for i, name in ipairs(WC.Pad.Chord(key)) do glyphs[i] = WowCompanion_Glyph(name) end
 	return table.concat(glyphs, " ")
@@ -22,9 +24,17 @@ function WC.Companion.ConvList(frame, well)
 	frame.convButtons = {}
 	local keys = WC.Conversations.list
 	local buttons, open, hovered = {}, nil, nil
-	-- a name's width in the resting face, whichever face it is drawn in now
-	local measure = well:CreateFontString(nil, "OVERLAY", S.FONT.row)
-	measure:Hide()
+	-- the title: the conversation in view, where a tool page names its place (a right click
+	-- its menu; Rename.lua's box stands on it)
+	local title = CreateFrame("Button", nil, well)
+	title:SetPoint("LEFT", well, "LEFT", PAD, 0)
+	title.name = S.Font(title, S.FONT.title)
+	title.name:SetPoint("LEFT")
+	title.name:SetWordWrap(false)
+	title:RegisterForClicks("RightButtonUp")
+	title:SetScript("OnClick", function() WC.Window.Menu() end)
+	WC.MarkIgnored(title)
+	frame.convTitle = title
 
 	local function markOf(b)
 		if b.word ~= "" then return b.word, 1 end
@@ -39,29 +49,25 @@ function WC.Companion.ConvList(frame, well)
 		local rest, marks = {}, {}
 		for _, key in ipairs(keys) do
 			local b = buttons[key]
-			local isOpen = key == open
-			b.name:SetFontObject(isOpen and S.FONT.title or S.FONT.row)
-			if not isOpen then b.name:SetTextColor(unpack(WC.Mouse() and hovered == key and S.NAME_HL or S.NAME)) end
+			b.name:SetTextColor(unpack(key == open and S.NAME_LIT or WC.Mouse() and hovered == key and S.NAME_HL or S.NAME))
 			b.name:SetWidth(0)
 			b.name:SetText(b.label)
 			local text, alpha = markOf(b)
 			b.mark:SetText(text)
 			b.mark:SetAlpha(alpha)
 			marks[key] = text ~= "" and (MARK_GAP + b.mark:GetStringWidth()) or 0
-			measure:SetText(b.label)
-			rest[key] = measure:GetStringWidth()
+			rest[key] = b.name:GetStringWidth()
 		end
-		-- the title at the left
-		local title = open and buttons[open]
+		-- the title at the left: the one in view
 		local taken = PAD
-		if title then
-			title:ClearAllPoints()
-			title:SetPoint("LEFT", well, "LEFT", PAD, 0)
-			title:SetSize(title.name:GetStringWidth() + marks[open], well:GetHeight())
+		title:SetShown(open ~= nil)
+		if open then
+			title.name:SetText(buttons[open].label)
+			title:SetSize(title.name:GetStringWidth(), well:GetHeight())
 			taken = PAD + title:GetWidth() + GAP
 		end
-		-- every conversation's place at the right, in order, as if none were the title; names
-		-- too long for the room between the title and the right end are cut alike
+		-- every conversation's place at the right, in order; names too long for the room between
+		-- the title and the right end are cut alike
 		local total = -GAP
 		for _, key in ipairs(keys) do total = total + rest[key] + marks[key] + GAP end
 		local over = math.max(0, total - (W - PAD - taken))
@@ -73,12 +79,10 @@ function WC.Companion.ConvList(frame, well)
 			local nameW = math.max(12, rest[key] - cut)
 			local w = nameW + marks[key]
 			x = x - w
-			if key ~= open then
-				if cut > 0 then b.name:SetWidth(nameW) end
-				b:ClearAllPoints()
-				b:SetPoint("LEFT", well, "LEFT", x, 0)
-				b:SetSize(w, well:GetHeight())
-			end
+			if cut > 0 then b.name:SetWidth(nameW) end
+			b:ClearAllPoints()
+			b:SetPoint("LEFT", well, "LEFT", x, 0)
+			b:SetSize(w, well:GetHeight())
 			x = x - GAP
 		end
 	end
@@ -106,7 +110,7 @@ function WC.Companion.ConvList(frame, well)
 			b.painted, b.label, b.word = true, label, word
 			layout()
 		end
-		-- the one in view is the title (Agent.lua shows it with SetShown)
+		-- the one in view is lit, and the title's (Agent.lua shows it with SetShown)
 		local selected = {}
 		function selected:SetShown(on)
 			on = on and true or false

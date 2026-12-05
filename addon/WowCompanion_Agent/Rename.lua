@@ -34,7 +34,8 @@ end
 
 function WC.Companion.Rename(slot)
 	local window = WC.Companion.built()
-	local tab = window and window.convButtons and window.convButtons[slot]
+	-- on the title for the conversation in view, else on its name at the right
+	local tab = window and window.convButtons and (slot == WowCompanion_ViewSlot() and window.convTitle or window.convButtons[slot])
 	if not tab then return end
 	finish(false)
 	-- the window closing lets it go
@@ -47,7 +48,7 @@ function WC.Companion.Rename(slot)
 	box:SetFrameStrata(window:GetFrameStrata())
 	box:SetFrameLevel(window:GetFrameLevel() + 40)
 	box:ClearAllPoints()
-	box:SetPoint("LEFT", tab, "LEFT", 8, 0)
+	box:SetPoint("LEFT", tab, "LEFT", 0, 0)
 	box:SetText(WC.Conversations.Label(slot))
 	box:Show()
 	box:SetFocus()
