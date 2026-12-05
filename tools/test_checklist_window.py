@@ -995,7 +995,7 @@ end
 -- nearest point; inside it the arrow gives way (the aim held, no
 -- point) and a line says so once, with the area's width (with no heat counted there: the old way); its
 -- nameplate appearing says it is in view and, its one place reached, lets go. With heat planted in
--- its area (T.Occupancy's kept answer): the arrow at the hottest square looked at T.NEVER times or
+-- its area (T.Occupancy's kept answer): the arrow at the hottest square looked at UI.OCC_EMPTY times or
 -- more (a tie the nearest), the line saying here and there; reaching it, then its plate, each go on
 -- to the next hottest; none left, the old way. At a thing of several spots (planted creature 13, spoken to at
 -- two places far apart): the nearest first, then the other once the first is reached, then let go.
@@ -1100,7 +1100,7 @@ do
 					if #picked == 5 then
 						-- the hottest (6 of 10), two the same (4 of 10), one hotter on too few looks (5 of
 						-- 5: never taken), one looked at often and never there
-						local counts = { { 6, 10 }, { 4, 10 }, { 4, 10 }, { 5, P.NEVER - 5 }, { 0, 30 } }
+						local counts = { { 6, 10 }, { 4, 10 }, { 4, 10 }, { 5, C.BookUI.OCC_EMPTY - 5 }, { 0, 30 } }
 						local cells = {}
 						for n, q in ipairs(picked) do
 							cells[q.j] = cells[q.j] or {}
@@ -1213,14 +1213,7 @@ local function heatInside(who)
 	for j, row in pairs(heat.rows) do
 		for q = 1, #row, 3 do
 			-- a square where it was (bin 1 and up) lies in the ground drawn; the empty ones (bin 0, where
-			-- it was looked for often and never was) are cut from it (T.Places' carve): only round it
-			if row[q + 2] == 0 and d then
-				for i = row[q], row[q + 1] do
-					if G.InShape(d, (i + 0.5) * heat.step, (j + 0.5) * heat.step) then
-						return problem(("%s's ground drawn holds a square looked at often and never holding it, %d, %d"):format(who, i, j))
-					end
-				end
-			end
+			-- it was looked for often and never was) are information only, inside it or round it
 			for i = row[q], row[q + 2] > 0 and row[q + 1] or row[q] - 1 do
 				if not (d and G.InShape(d, (i + 0.5) * heat.step, (j + 0.5) * heat.step)) then
 					return problem(("%s's heat map lies past its drawn ground at square %d, %d"):format(who, i, j))
@@ -1273,8 +1266,8 @@ do
 			end
 			if not most then problem("the heat map's preview does not say its counts (there of looks)") end
 			for _, f in ipairs(UI.facts) do
-				if f.shown and type(f.text) == "string" and f.text:find("^Grey") and not f.text:find("^Grey: %d+ spots? looked at %d+%+ times, never there: cut$") then
-					problem("the heat map's grey is not said as cut: " .. f.text)
+				if f.shown and type(f.text) == "string" and f.text:find("^Grey") and not f.text:find("^Grey: %d+ spots? looked at %d+%+ times, never there$") then
+					problem("the heat map's grey is not said with its counts: " .. f.text)
 				end
 			end
 			local said = false

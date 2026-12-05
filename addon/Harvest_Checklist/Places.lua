@@ -63,7 +63,7 @@ function T.Facts()
 		rungs = {},    -- scope -> { [spell] = { min, max } }: the spell ranges its edges read (Harvest's rungs)
 		scopes = {},   -- scope -> { schema, trust, rounded (its places in whole thousandths), stretch, k (its path points so far), open = { [life] =
 		               -- run }, ring (its latest plate edges, for bursts), last and lastI (its last path point: its map's paths and index), pending }
-		paths = {},    -- map -> { x, y, t (the server's second), sk (scope and stretch), k, ok (trusted), rd (rounded): where the player walked, one
+		paths = {},    -- map -> { x, y, sk (scope and stretch), k, ok (trusted), rd (rounded): where the player walked, one
 		               -- array a field (a table a point made the collector's work show in the replay's
 		               -- frames), by = { [bucket] = { index, ... } }, of = { [stretch] = { index, ... } } };
 		               -- a stretch is one layer and instance between moves
@@ -77,8 +77,6 @@ function T.Facts()
 		looks = {},    -- map -> { n (its path points counted), cells = { [j] = { [i] = looks } } }: T.Occupancy's
 		touched = {},  -- npc -> a count of its edges folded (T.Occupancy's answer made again when it grew)
 		occ = {},      -- npc:map -> { touched, n, answer }: T.Occupancy's, kept while neither grew
-		speeds = {},   -- npc -> the most yards a second any edge of it read (Harvest's speed and runspeed, schema
-		               -- 21): how far it can move between two of a life's readings (T.Occupancy)
 	}
 end
 -- a UI session's state as its records are folded in order (its header first)
@@ -180,7 +178,7 @@ local function plate(sc, l, rec)
 	end
 	return true
 end
--- the header's nameplate settings under which a plate's showing and its absence were measured, and
+-- the header's nameplate settings under which a plate's showing was measured, and
 -- the only ones a nameplate's reading places a creature under (the player, 2026-12-04: old readings
 -- under other settings blown away): Grid.lua's G.Trusted, the same test "walked" reads
 local function trusted(rec) return Grid.Trusted(Grid.Plates(rec)) end
@@ -189,9 +187,8 @@ local function trusted(rec) return Grid.Trusted(Grid.Plates(rec)) end
 -- (a party tags it far off and drags it to the player, whose plate sees it first) is seen where it was
 -- dragged (the player, 2026-12-04: "the undisturbed state has much higher confidence"). Having a
 -- target is not disturbance: idle town creatures out of a fight have one (2 of 10 plates in
--- Orgrimmar, read 2026-12-04; the orphans' made every one of their stretches "disturbed", so no
--- absence of theirs was ever read). A record without the fields (before schema 19) or with one
--- unread is not.
+-- Orgrimmar, read 2026-12-04; the orphans' made every one of their stretches "disturbed"). A record
+-- without the fields (before schema 19) or with one unread is not.
 local function calm(rec)
 	return rec.combat == false and rec.threat == -1 and rec.tap == false
 end
@@ -448,11 +445,6 @@ function add(f, rec, time, scope, reach)
 		-- the plates' reach while it has a plate (every edge but its going), the interaction
 		-- distances' and the spell ranges' bounds as read (T.NEAR, T.RANGE: a range with a minimum
 		-- bounds only from within, being beyond it two places at once)
-		local fast = math.max(rec.speed or 0, rec.runspeed or 0)
-		if rec.npc and fast > (f.speeds[rec.npc] or 0) then
-			f.speeds[rec.npc] = fast
-			f.touched[rec.npc] = (f.touched[rec.npc] or 0) + 1
-		end
 		local sc = scope and f.scopes[scope]
 		if not (sc and sc.trust) then return false end -- placed only under trusted settings (trusted)
 		if rec.loading then
@@ -556,12 +548,11 @@ function add(f, rec, time, scope, reach)
 		sc.k = sc.k + 1
 		local P = f.paths[rec.map]
 		if not P then
-			P = { x = {}, y = {}, t = {}, sk = {}, k = {}, ok = {}, ev = {}, rd = {}, by = {}, of = {} }
+			P = { x = {}, y = {}, sk = {}, k = {}, ok = {}, ev = {}, rd = {}, by = {}, of = {} }
 			f.paths[rec.map] = P
 		end
 		local i = #P.x + 1
 		P.x[i], P.y[i], P.sk[i], P.k[i] = rec.x, rec.y, sc.sk, sc.k
-		P.t[i] = time or false
 		P.ok[i] = sc.trust and not rec.as and not sc.pending or false
 		P.ev[i] = heldEvents or false -- the holidays on as it was walked (false: unknown)
 		P.rd[i] = sc.rounded or false
@@ -661,52 +652,6 @@ local function within(a, b, pace)
 	return sa and sb and HarvestChecklist.Grid.ShapeWithin(sa, sb) or false
 end
 
--- An area's and where it roams' ground less the squares looked at T.NEVER times or more with it never
--- there (T.Occupancy; the player, 2026-12-04: "orphan circle so big still; heat map proves we have the
--- data"): where it could be and repeated looking has not ruled it out. Presence trumps: a square it
--- was there at any look of, or inside a place a sighting with no life put it (a moment's presence
--- occupancy cannot count), is never cut. An area left with no square is gone; a spot is never cut.
--- areas, roams as they stand after the cut.
-T.NEVER = 10
-local function carve(f, map, m, id, areas, roams, sighted, pace)
-	if #areas == 0 and not roams then return areas, roams end
-	local occ = T.Occupancy(f, map, m, id, pace)
-	if not occ then return areas, roams end
-	local G = HarvestChecklist.Grid
-	local S = occ.step
-	local holes, any = {}, false
-	for j, row in pairs(occ.cells) do
-		for i, c in pairs(row) do
-			if c[2] == 0 and c[1] >= T.NEVER then
-				local x, y, kept = (i + 0.5) * S, (j + 0.5) * S, false
-				for _, p in ipairs(sighted) do
-					local sp = T.Shape(p, pace)
-					if sp and G.InShape(sp, x, y) then kept = true break end
-				end
-				if not kept then
-					holes[j] = holes[j] or {}
-					holes[j][i] = true
-					any = true
-				end
-			end
-		end
-		if pace then pace() end
-	end
-	if not any then return areas, roams end
-	local out = {}
-	for _, a in ipairs(areas) do
-		local s = T.Shape(a, pace)
-		local left = s and G.Less(s, holes)
-		if left == s then
-			out[#out + 1] = a
-		elseif left then
-			local x, y, r = G.Encircle(left)
-			out[#out + 1] = { x = x, y = y, r = math.min(r, a.r), cons = a.cons, e = a.e, shape = left }
-		end
-	end
-	return out, roams and G.Less(roams, holes)
-end
-
 -- Where creature id stands on map (m: its size in yards, { w, h }), from Harvest's records alone:
 -- each life's place, where all its bounds hold (G.Region), and each sighting no life names its
 -- own. A place holding a smaller one of the same creature says nothing that one does not, and is
@@ -754,19 +699,15 @@ local function atOnce(lives)
 end
 function T.Places(f, map, m, id, pace)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
-	local places, patches, sighted = {}, {}, {}
+	local places, patches = {}, {}
 	local function placed(bounds, l)
 		local s = placeOf(bounds, m, pace, l)
 		if not s.tight or s.tight.hi == math.huge then return end -- no bound on how far: no place
 		if not s.p then
-			for _, r in ipairs(s.patches) do
-				patches[#patches + 1] = r
-				if not l then sighted[#sighted + 1] = r end
-			end
+			for _, r in ipairs(s.patches) do patches[#patches + 1] = r end
 			return true
 		end
 		places[#places + 1] = s.p
-		if not l then sighted[#sighted + 1] = s.p end
 	end
 	local moved = false
 	local mine = {}
@@ -879,33 +820,24 @@ function T.Places(f, map, m, id, pace)
 		end
 		roams = HarvestChecklist.Grid.Union(shapes, pace)
 	end
-	areas, roams = carve(f, map, m, id, areas, roams, sighted, pace)
 	return { spots = spots, areas = areas, patches = whole, roams = roams, moved = moved, atOnce = moved and atOnce(mine) or nil }
 end
 
 -- Occupancy (the player, 2026-12-04: "if I've walked in places x y z and almost never see an orphan
 -- in place a from distance b, surely you can narrow it down"): for each square of the map (Grid.lua's
 -- G.SHAPE yards), how many times it was looked at and how many of those an id was there. A look is a
--- path point Harvest trusts (the header's settings an absence was measured under, on foot, away from a
--- burst: the absences' own test) within Grid.REACH of the square: had one of it stood there, its plate
--- would have shown. It was there at a look when a plate of one of its lives showed then and that life's
+-- path point Harvest trusts (the header's settings the plates were measured under, on foot, away from a
+-- burst) within Grid.REACH of the square: had one of it stood there, its plate would most often have
+-- shown (measured: not always, 13% to 53% of the time none did; Places' header), so the counts are what
+-- the heat map and the guide show, never a cut of where it may stand. It was there at a look when a plate of one of its lives showed then and that life's
 -- state (Places' runs: the calm edges' interaction distances, spell ranges and the plate's reach, held
 -- round wherever the player stood until an edge changed them) puts the square's middle in its ring. A
 -- stretch where a life of it was seen disturbed counts neither (in a fight it can be anywhere); a
--- holiday's creature only counts the looks made while its holiday was on. With the creature's speed
--- measured (f.speeds: the most yards a second any edge of it read), one life's readings bound each
--- other: at a look it stood within each other reading's ring of that life widened by how far it can
--- move between the two (speed x (the seconds apart + T.LAG)), so a presence marks only the squares
--- every such ring allows, the life's track; with no speed read, each look's own ring alone (as before
--- schema 21). Counts, never a probability
+-- holiday's creature only counts the looks made while its holiday was on. Counts, never a probability
 -- without its sample: { step, cells = { [j] = { [i] = { looks, there } } } } (squares looked at only),
 -- nil when nothing was looked at. pace as T.Places'. Kept (f.occ) until its edges or the path grow:
 -- the looks of the map's path are counted once for every creature (f.looks), each new point added.
 local OCC_PACE = 64 -- path points between paces
--- seconds two readings' times may differ from the moments they hold: the journal's times are whole
--- seconds (1), the interaction distances and ranges are asked every 0.2 s (Edges.lua), and a path
--- point waits for its height fix's frames before it is written (Height.lua: four, 0.3 s at 15 fps)
-T.LAG = 1 + 0.2 + 0.3
 local function squaresOf(px, py, R, S, fn)
 	local r2 = R * R
 	for j = math.floor((py - R) / S), math.floor((py + R) / S) do
@@ -973,13 +905,9 @@ function T.Occupancy(f, map, m, id, pace)
 			if pace and i % (OCC_PACE * 16) == 0 then pace() end
 		end
 	end
-	-- where it was at each look its plates showed: each point's rings, every life's, each with the other
-	-- readings of its life that narrow it (speed known)
-	local v = f.speeds[id]
+	-- where it was at each look its plates showed: each point's rings, every life's
 	local rings, order = {}, {}
 	for _, l in ipairs(lives) do
-		-- the life's readings: its state at each trusted path point while its plate showed
-		local ri, rlo, rhi = {}, {}, {}
 		for sk, list in pairs(l.runs or {}) do
 			local pts = P.of[sk]
 			if pts and not out[sk] then
@@ -998,9 +926,14 @@ function T.Occupancy(f, map, m, id, pace)
 							local k = P.k[i]
 							if run.to and k > run.to then break end
 							while s + 3 <= #st and st[s + 3] < k do s = s + 3 end
-							if st[s] < k and P.ok[i] then
-								local n = #ri + 1
-								ri[n], rlo[n], rhi[n] = i, st[s + 1], st[s + 2]
+							if st[s] < k and counts(i) then
+								local r = rings[i]
+								if not r then
+									r = {}
+									rings[i] = r
+									order[#order + 1] = i
+								end
+								r[#r + 1], r[#r + 2] = st[s + 1], st[s + 2]
 							end
 						end
 						if pace then pace() end
@@ -1008,68 +941,17 @@ function T.Occupancy(f, map, m, id, pace)
 				end
 			end
 		end
-		for a = 1, #ri do
-			local i = ri[a]
-			if counts(i) then
-				local r = rings[i]
-				if not r then
-					r = {}
-					rings[i] = r
-					order[#order + 1] = i
-				end
-				-- the other readings that cut ground within this one's ring and reach: each widened by
-				-- how far the life could move between them; one that cuts nothing there is left out
-				local cons = false
-				local ti = P.t[i]
-				if v and v > 0 and ti then
-					local xi, yi = P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h
-					local Rc = math.min(R, rhi[a])
-					for b = 1, #ri do
-						local j = ri[b]
-						local tj = P.t[j]
-						if b ~= a and tj then
-							local w = v * (math.abs(ti - tj) + T.LAG)
-							local xj, yj = P.x[j] / 1000 * m.w, P.y[j] / 1000 * m.h
-							local d = math.sqrt((xi - xj) ^ 2 + (yi - yj) ^ 2)
-							local lo, hi = rlo[b] - w, rhi[b] + w
-							if hi < d + Rc or (lo > 0 and lo > d - Rc) then
-								cons = cons or {}
-								local c = #cons
-								lo = lo > 0 and lo or 0
-								cons[c + 1], cons[c + 2], cons[c + 3], cons[c + 4] = xj, yj, lo * lo, hi * hi
-							end
-						end
-					end
-				end
-				r[#r + 1], r[#r + 2], r[#r + 3] = rlo[a], rhi[a], cons
-			end
-			if pace and a % OCC_PACE == 0 then pace() end
-		end
 	end
 	local there = {}
 	for n, i in ipairs(order) do
 		local r = rings[i]
-		local px, py = P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h
-		squaresOf(px, py, R, S, function(a, b, d2)
-			for q = 1, #r, 3 do
+		squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, function(a, b, d2)
+			for q = 1, #r, 2 do
 				local lo = r[q]
 				local hi = r[q + 1]
 				if d2 >= lo * lo and d2 <= hi * hi then
-					local cons, fits = r[q + 2], true
-					if cons then
-						local sx, sy = (a + 0.5) * S, (b + 0.5) * S
-						for c = 1, #cons, 4 do
-							local e2 = (sx - cons[c]) ^ 2 + (sy - cons[c + 1]) ^ 2
-							if e2 < cons[c + 2] or e2 > cons[c + 3] then
-								fits = false
-								break
-							end
-						end
-					end
-					if fits then
-						bump(there, a, b, 1)
-						return
-					end
+					bump(there, a, b, 1)
+					return
 				end
 			end
 		end)

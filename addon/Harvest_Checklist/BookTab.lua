@@ -274,8 +274,6 @@ local function heatWork()
 	end
 	if coroutine.status(heatJob.co) ~= "dead" then return false end
 	heats[heatJob.key] = h or false
-	-- its place cut again by the looks counted now (T.Places' carve reads the answer kept)
-	if places[heatJob.key] ~= nil then stale[heatJob.key] = true end
 	heatJob = nil
 	return true
 end
@@ -3098,14 +3096,16 @@ end
 -- The occupancy drawn (T.Occupancy's counts, never a share without its sample): a square where it was
 -- there at some looks by its share of them, in OCC_BINS steps from rarely to always, held to the
 -- ground drawn when there is one (the player, 2026-12-04: "sometimes the heat map is outside of the
--- shape"); a square looked at T.NEVER times or more and never holding it faintly grey ("empty",
--- the preview names the count: T.Places cuts such squares from its ground), round the ground drawn (two plates' reach past it: where it is
+-- shape"); a square looked at OCC_EMPTY times or more and never holding it faintly grey ("empty",
+-- the preview names the count; information only: a plate missing rules nothing out, Places.lua), round the ground drawn (two plates' reach past it: where it is
 -- not, beside where it is); one looked at fewer times says nothing and is not drawn. { step, rows
 -- = { [j] = { c0, c1, bin, ... } } (bin 0 empty), top = OCC_BINS, most = { there, looks }, empty
 -- (its squares), looked (squares looked at) }, kept per answer and ground drawn.
 UI.OCC_BINS = 4 -- (UI's field: the main chunk is at Lua's 200 locals)
+-- the looks a square needs before its counts are shown (grey) or the guide aims at it
+UI.OCC_EMPTY = 10
 function UI.occView(a, d)
-	local OCC_BINS, OCC_EMPTY = UI.OCC_BINS, T.NEVER
+	local OCC_BINS, OCC_EMPTY = UI.OCC_BINS, UI.OCC_EMPTY
 	a.views = a.views or {}
 	local k = d or false
 	if a.views[k] ~= nil then return a.views[k] or nil end
@@ -3405,7 +3405,7 @@ local function factLines(it)
 				out[#out + 1] = ("Heat: there at most %d of %d looks at one spot"):format(v.most[1], v.most[2])
 			end
 			if v.empty > 0 then
-				out[#out + 1] = ("Grey: %s looked at %d+ times, never there: cut"):format(plural(v.empty, "spot", "spots"), T.NEVER)
+				out[#out + 1] = ("Grey: %s looked at %d+ times, never there"):format(plural(v.empty, "spot", "spots"), UI.OCC_EMPTY)
 			end
 		elseif a == nil then
 			out[#out + 1] = "Heat: counting where it was looked for"
@@ -4733,8 +4733,8 @@ end
 -- Inside an area whose ground holds heat (the player, 2026-12-04: "once you get into the heat map we
 -- could literally show how hot/cold you are"), the arrow goes on to its hottest square instead
 -- (GD.hottest: of T.Occupancy's answer kept for it, the square in the area it was there at the
--- greatest share of its looks, among the squares looked at T.NEVER times or more, the bar the cut
--- trusts; a tie the nearest), and a line says the ground under the player and that square ("here 3
+-- greatest share of its looks, among the squares looked at UI.OCC_EMPTY times or more; a tie the
+-- nearest), and a line says the ground under the player and that square ("here 3
 -- of 12 looks; hottest 4 of 10, 12 yd"); reaching it (within T.WINDOW of its middle) or the thing's
 -- plate appearing goes on to the next hottest not yet gone to; with none, the arrow gives way as above.
 -- When the thing's nameplate appears (NAME_PLATE_UNIT_ADDED with its creature ID, read through
@@ -4794,7 +4794,7 @@ function GD.hottest(g, p, px, py)
 		for i, c in pairs(row) do
 			local k = i .. " " .. j
 			local x, y = (i + 0.5) * S, (j + 0.5) * S
-			if c[2] > 0 and c[1] >= T.NEVER and not g.hot[k] and G.InShape(p.shape, x, y) then
+			if c[2] > 0 and c[1] >= UI.OCC_EMPTY and not g.hot[k] and G.InShape(p.shape, x, y) then
 				local d = math.sqrt((x - px) ^ 2 + (y - py) ^ 2)
 				local more = best and c[2] * best.looks - best.there * c[1]
 				if not best or more > 0 or (more == 0 and d < best.d) then

@@ -379,7 +379,6 @@ def main():
     regions(lua, G, Rules, rnd, check)
     absences(lua, G, Rules, rnd, check)
     occupancy(lua, G, Rules, rnd, check)
-    track(lua, G, Rules, rnd, check)
     inside(check)
     states = set()
     for run in range(max(10, runs // 10)):
@@ -1099,7 +1098,7 @@ def occupancy(lua, G, T, rnd, check):
     """15b: occupancy (the player, 2026-12-04: "if I've walked in places x y z and almost never see an
     orphan in place a from distance b, surely you can narrow it down"): a roamer that spends most
     moments in a room and some at its door, the player walking round the room, round ground far
-    off and round ground beside it that its rings reach (its place is cut there). Each square's looks (trusted path points within Grid.REACH of it) and moments it was there
+    off and round ground beside it that its rings reach. Each square's looks (trusted path points within Grid.REACH of it) and moments it was there
     (a plate of it showing, the square's middle within its ring round the player then: the calm
     edges' interaction distances held until the next changed them, the plate's reach) are exactly a
     model's; the room is held more than the door, and the far ground looked at often never. Odd runs are
@@ -1110,7 +1109,6 @@ def occupancy(lua, G, T, rnd, check):
     near = [(T.NEAR[i][1], T.NEAR[i][2]) for i in range(1, 5)]
     plate_hi = reach + T.PLATE
     R, S = G.REACH, G.SHAPE
-    carved = [0]
     for run in range(6):
         r = random.Random(rnd.randrange(1 << 30))
         m = G.Map(1000, 1000)  # a yard a thousandth
@@ -1191,132 +1189,12 @@ def occupancy(lua, G, T, rnd, check):
         check(same(T.Occupancy(f, 7, m, 9), occ), "15b run %d: asked again with nothing new, made again" % run)
         T.Add(f, lua.table_from({"kind": "at", "map": 7, "x": 500, "y": 500}), 999, "s", reach)
         check(not same(T.Occupancy(f, 7, m, 9), occ), "15b run %d: a point more, the old answer kept" % run)
-        # its place cut by them (the player, 2026-12-04: "orphan circle so big still; heat map proves we
-        # have the data"): where it roams, the union of its moments' rings, holds no square looked at
-        # T.NEVER times or more with it never there, and keeps every square it was there at
-        occ = T.Occupancy(f, 7, m, 9)
-        cells = {(i, j): (c[1], c[2]) for j, row in occ.cells.items() for i, c in row.items()}
+        # where it roams is every moment's ring, whatever the looks counted (a look with no plate rules
+        # nothing out, measured: Places.lua's header): no square it was there at left out
         p = T.Places(f, 7, m, 9)
         check(p.moved, "15b run %d: the roamer never proved it moved" % run)
         whole = G.Union(lua.table_from([T.Shape(a) for a in p.patches.values()])) if p.patches else None
-        final = [p.roams] if p.roams else []
-        final += [a.shape for a in p.areas.values()]
-
-        def inside(shapes, i, j):
-            return any(G.InShape(s, (i + 0.5) * S, (j + 0.5) * S) for s in shapes)
-        kept = [k for k, (n, h) in cells.items() if h == 0 and n >= T.NEVER and inside(final, *k)]
-        check(not kept, "15b run %d: %d squares looked at %d+ times, never there, still drawn (%s)" % (run, len(kept), T.NEVER, kept[:1]))
-        lost = [k for k, (n, h) in cells.items() if h > 0 and whole and inside([whole], *k) and not inside(final, *k)]
-        check(not lost, "15b run %d: %d squares it was there at cut (%s)" % (run, len(lost), lost[:1]))
-        carved[0] += (whole.n if whole else 0) - (p.roams.n if p.roams else 0)
-    check(carved[0] > 0, "15b: no roamer's ground was cut in any run")
-
-
-def track(lua, G, T, rnd, check):
-    """15c: a life's track (schema 21's speed): a creature walking a line back and forth at a speed
-    its edges read, the player wandering beside it. With the speed, each look's presence is the
-    squares its own ring holds that every other reading of the life allows once widened by how far it
-    could move between them (speed x (seconds apart + T.LAG)): exactly a model's, the truth inside
-    every such ring, fewer squares there than with each ring alone. With no speed read, or one the
-    game kept secret (unread: nil), the answer is each ring alone, as before."""
-    reach = 45
-    near = [(T.NEAR[i][1], T.NEAR[i][2]) for i in range(1, 5)]
-    plate_hi = reach + T.PLATE
-    R, S = G.REACH, G.SHAPE
-    for run in range(4):
-        r = random.Random(rnd.randrange(1 << 30))
-        m = G.Map(1000, 1000)  # a yard a thousandth
-        T.Sizes(lambda _map: m)
-        v = r.choice([2.5, 4.0, 7.0])
-        head = {"kind": "session", "schema": 21, "time": 1, "start": "login"}
-        head.update({"nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1",
-                     "nameplateShowAll": "1", "nameplateShowOffscreen": "1", "nameplateMaxDistance": "45"})
-        recs, truth = [], []
-        shown, bits, ms = False, None, 0
-        x0, length = 480.0, 60.0
-        for t in range(240):
-            # it: along the line at its speed, turning at each end
-            s = (v * t) % (2 * length)
-            cx, cy = x0 + (s if s <= length else 2 * length - s), 500.0
-            # the player: wandering round the line's middle
-            px, py = 510 + r.uniform(-30, 30), 500 + r.uniform(-30, 30)
-            d = math.hypot(cx - px, cy - py)
-            b = sum(1 << i for i, (lo, hi) in enumerate(near) if d <= (lo + hi) / 2)
-            ms += 1000
-            rec = dict(CALM, npc=9, life=1, dead=False, loading=False, map=7, x=px, y=py, ms=ms, kind="edge", near=b,
-                       speed=v * 0.5, runspeed=v)
-            if d <= 40 and not shown:
-                recs.append((dict(rec, edge="in"), t))
-                shown, bits = True, b
-            elif d <= 40 and b != bits:
-                recs.append((dict(rec, edge="near"), t))
-                bits = b
-            elif d > 40 and shown:
-                recs.append((dict(rec, edge="out"), t))
-                shown = False
-            recs.append(({"kind": "at", "map": 7, "x": px, "y": py}, t))
-            lo, hi = 0.0, float(plate_hi)
-            for i, (a, z) in enumerate(near):
-                if bits is not None and bits & (1 << i):
-                    hi = min(hi, z)
-                else:
-                    lo = max(lo, a)
-            truth.append((t, px, py, cx, cy, shown, lo, hi))
-
-        def fold(speed):
-            f = T.Facts()
-            T.Add(f, lua.table_from(head), 1, "s", reach)
-            for rec, t in recs:
-                if rec["kind"] == "edge":
-                    rec = dict(rec)
-                    if speed == "none":
-                        rec.pop("speed"), rec.pop("runspeed")
-                    elif speed == "secret":
-                        rec["speed"], rec["runspeed"] = None, None
-                T.Add(f, lua.table_from(rec), t, "s", reach)
-            occ = T.Occupancy(f, 7, m, 9)
-            return {(i, j): (c[1], c[2]) for j, row in occ.cells.items() for i, c in row.items()} if occ else {}
-
-        # the model: every look at a point where its plate showed, each reading of the life a ring
-        reads = [(t, px, py, lo, hi) for (t, px, py, _cx, _cy, sh, lo, hi) in truth if sh]
-        lag = T.LAG
-        there = {}
-        loose = {}
-        for a, (ta, xa, ya, loa, hia) in enumerate(reads):
-            cons = []
-            for b2, (tb, xb, yb, lob, hib) in enumerate(reads):
-                if b2 != a:
-                    w = v * (abs(ta - tb) + lag)
-                    cons.append((xb, yb, max(lob - w, 0), hib + w))
-            for j in range(math.floor((ya - R) / S), math.floor((ya + R) / S) + 1):
-                for i in range(math.floor((xa - R) / S), math.floor((xa + R) / S) + 1):
-                    sx, sy = (i + 0.5) * S, (j + 0.5) * S
-                    d2 = (sx - xa) ** 2 + (sy - ya) ** 2
-                    if d2 <= R * R and loa * loa <= d2 <= hia * hia:
-                        loose[(i, j)] = loose.get((i, j), 0) + 1
-                        if all(c[2] ** 2 <= (sx - c[0]) ** 2 + (sy - c[1]) ** 2 <= c[3] ** 2 for c in cons):
-                            there[(i, j)] = there.get((i, j), 0) + 1
-        # the truth is inside every widened ring at every reading
-        missed = 0
-        for (t, px, py, cx, cy, sh, lo, hi) in truth:
-            if not sh:
-                continue
-            for (tb, xb, yb, lob, hib) in reads:
-                w = v * (abs(t - tb) + lag)
-                d = math.hypot(cx - xb, cy - yb)
-                if not (lob - w <= d <= hib + w):
-                    missed += 1
-        check(missed == 0, "15c run %d: the walker stood outside %d of its widened rings" % (run, missed))
-        got = fold("read")
-        bad = [k for k in set(got) | set(there) if got.get(k, (0, 0))[1] != there.get(k, 0)]
-        check(not bad, "15c run %d: %d squares' presences differ from the model's track (%s: %s, the model %s)"
-              % (run, len(bad), bad[:1], bad and got.get(bad[0]), bad and there.get(bad[0])))
-        for kind in ("none", "secret"):
-            alone = fold(kind)
-            bad = [k for k in set(alone) | set(loose) if alone.get(k, (0, 0))[1] != loose.get(k, 0)]
-            check(not bad, "15c run %d: speed %s, %d squares' presences are not each ring's alone" % (run, kind, len(bad)))
-        check(sum(there.values()) < sum(loose.values()),
-              "15c run %d: the track narrowed nothing (%d presences, %d ring alone)" % (run, sum(there.values()), sum(loose.values())))
+        check(whole and p.roams and whole.n == p.roams.n, "15b run %d: where it roams is not every moment's ring" % run)
 
 
 def facts(lua, M, Rec, T, rnd, run, check):

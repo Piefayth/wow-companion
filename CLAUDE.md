@@ -409,7 +409,7 @@ extras a player may use, never required (the player, 2026-11-11).
     the Compendium reads a thing seen only while one was on, and looked for while none was (a trusted point walked
     within `Grid.REACH` of where it was seen, or its shop read whole: Places' `T.When`; a week's Call to Arms on
     through every record makes nothing its), as that holiday's: "during Children's Week", the guide
-    never sent there while it is off, an absence from outside it never cutting its ground), `Skills` (each profession's rank as it changes),
+    never sent there while it is off), `Skills` (each profession's rank as it changes),
     `Units` (each creature seen: its level, reaction both ways, whether the player could attack it, tagged,
     unit class, sex, PvP flag, creature type, which interaction distances it was within out of a fight, a plate's unit behind
     the camera or not (whether a unit off the screen gets a plate: unmeasured), the player's drunkenness, whether it bears on
@@ -476,8 +476,8 @@ extras a player may use, never required (the player, 2026-11-11).
     `Harvest_Checklist` (titled "Harvest: Compendium"; needs Harvest, Core and the Agent, reads Loot's tallies when loaded;
     in the WowCompanion group, so install and the release take it): the Companion window's Compendium tab, no key of its own,
     all of it computed in game, no PC step. `Grid.lua` the ground's cells, REACH /√2 a side (pure, `python -I tools/test_checklist.py`;
-    REACH 25.6 yd, the nearest a plate was ever measured to come in: every creature within it of a path point got a plate,
-    the same yards Places.lua's absences read; `G.Trusted` the one test of the plate settings both use),
+    REACH 25.6 yd, the nearest a plate was ever measured to come in: every creature within it of a path point got a plate;
+    `G.Trusted` the one test of the plate settings "walked" and Places.lua's readings use),
     `Checklist.lua` each map's grid from `C_Map.GetMapWorldSize` and what is seen (every chunk of HarvestDB, read 4 ms a
     frame out of a fight from the first entering of the world, `C.ReadProgress`, `C.LoadLog`; the path live through
     `Harvest.On`; no saved table): a cell walked (`C.Whole`) when wholly within REACH of a path point walked with friendly,
@@ -492,20 +492,20 @@ extras a player may use, never required (the player, 2026-11-11).
     (pure: where a creature stands from Harvest's records alone, each bounding its distance from where the player stood,
     `T.Add`: a nameplate within the plates' reach, the interaction distances and spell ranges as read (`T.NEAR`, `T.RANGE`,
     measured, player/research/plate-triangulation-results.md), a window within its reach (`T.WINDOW`); a life is one GUID;
-    a standing life's plate missing where the player walked cuts `T.ABSENT` (25.6 yd, the nearest a plate was seen to
-    come in) round each such path point from its place, read only between two runs of its plate the first of which ended
-    at a distance, or all the stretch for a creature the player can never attack, under trusted plate settings, never
-    in a burst, never a window's spot or a roamer; a cut that would leave nothing is overruled, presence winning (counted
-    in `f.stats`; the player, 2026-12-04); a nameplate's readings (unit lines, edges) place a creature only under trusted
+    a plate missing where the player walked rules nothing out (measured on the plate probe's runs: a creature standing
+    within 25.6 yd of the player had none 13% of the time in Orgrimmar, 53% in Booty Bay, and nothing in the records
+    tells those apart; `tools/sim_places.py` showed the absence cut and the occupancy carve built on it cutting true
+    places, 2026-12-04); a life its own edge read moving (Harvest's speed above 0, schema 21) is never one place, its
+    bounds where it roams; a nameplate's readings (unit lines, edges) place a creature only under trusted
     plate settings (every plate kind, offscreen ones on, schema 13 on: older readings were blown away, the player,
     2026-12-04), and only undisturbed (out of a fight, off the player's threat list, untagged by others: a pulled
     creature is seen where it was dragged, "the undisturbed state has much higher confidence", the player, 2026-12-04;
     a target alone is no disturbance, idle town creatures have one; schema 19 on, older readings place nothing; a
-    stretch it was seen disturbed on reads no absence of it), a plate's sighting being its life's "in" edge, never a
+    stretch it was seen disturbed on counts no look of it), a plate's sighting being its life's "in" edge, never a
     place of its own, and a target, mouse or soft sighting going on the life its unit line names (schema 20); which places were written in
     whole thousandths (before schema 14, widened by their rounding) is their session's schema;
     `T.Places`: a spot (no wider than `T.SPOT`; the spots of one ID that overlap one), an area, or where it roams when one
-    life's bounds share no point, with how many were seen at once; never a database's spawn: its spawns are claims about
+    life's bounds share no point or its edges read it moving, with how many were seen at once; never a database's spawn: its spawns are claims about
     a world that changes by season, quest state and phase, the player, 2026-12-03), `Creatures.lua` (the facts folded,
     `C.Facts`, and what the game calls a creature, `C.NpcName`, `C.NpcTitle`: its tooltip's lines), `Book.lua` (pure, the
     entries the Compendium lists), `Find.lua` (the search's index), `MapArt.lua` (a map's
@@ -550,14 +550,14 @@ extras a player may use, never required (the player, 2026-11-11).
     chosen creature's heat map over it: its occupancy (`T.Occupancy`, the player, 2026-12-04: "if I've walked in
     places x y z and almost never see an orphan in place a from distance b, surely you can narrow it down"), for
     each 4 yd square how many times it was looked at (a trusted path point within `G.REACH`: had it stood there,
-    its plate would have shown) and how many of those it was there (a plate of one of its lives showing, the
+    its plate would most often have shown) and how many of those it was there (a plate of one of its lives showing, the
     square's middle within that life's ring round the player then: the calm edges' interaction distances and spell
-    ranges held until the next changed them, `runs.st`; with its speed read, only where every other reading of the life, widened by its speed times the seconds between plus `T.LAG`, allows it too), counts never a share without its sample; a stretch it was
+    ranges held until the next changed them, `runs.st`), information only, never a cut of where it may stand; counts never a share without its sample; a stretch it was
     seen disturbed counts neither, a holiday's creature only its holiday's looks; the map's looks counted once for
     all creatures (`f.looks`), each creature's kept until its edges or the path grow (`f.occ`), made in the solver's
     slice, the last shown meanwhile. Drawn (`UI.occView`) by its share in four steps where it was there, held to
     the ground drawn (`B.Drawn`: never past the shapes' edges), ground looked at `UI.OCC_EMPTY` (10) times or
-    more and never holding it faintly grey round its ground, fewer looks no claim; the preview says the counts. Whether a point is in a place and how far it is from one are its shape's (`G.InShape`, `G.ShapeNear`,
+    more and never holding it faintly grey, fewer looks no claim; the preview says the counts. Whether a point is in a place and how far it is from one are its shape's (`G.InShape`, `G.ShapeNear`,
     `G.ShapeFar`). The page is one stop for Blizzard's cursor and walks its own: d-pad
     up and down the rows (Home's tiles by line), left and right a List's chips (a tile on Home), cross in (or the
     row's one action: the search box types), circle out, square is the guide (one owner over `WC.Aim`): the cursor's thing's places (its spots, reached within a window's
@@ -589,8 +589,8 @@ extras a player may use, never required (the player, 2026-11-11).
     player's pace, the preview framing its thing, every creature a window placed a spot, a thing's page under 8 ms).
     The solver against ground truth: `python -I tools/sim_places.py [seed] [minutes]` (a simulated city walk, sensed only as
     measured, written by Harvest's Model.lua and folded as the game folds it: each creature's true places while seen and
-    over its lives in the drawn ground, the ground drawn over the ground stood on, today's rules against others; its
-    fast case is `tools/test_sim_places.py`).
+    over its lives in the drawn ground, the ground drawn over the ground stood on; `tools/test_sim_places.py` runs the
+    seeds it once got wrong and fails unless every creature's true places are all drawn).
     **Every read of another addon is `Sources.lua`'s** (Polestar's walking maps behind an interface of ours; without them every cell is ground; and `S.EGLink`, below; the test holds every other file to it). **Other players' records are claims beside Harvest's, never folded into them** (the player, 2026-12-04: "integrate them, though the compendium still should distinguish between seen/unseen, even if subtly"): `Compendium_EGLink`, a data addon of our own in the WowCompanion group (install lays it down; loaded at login, 2.6 MB, read in 31 ms in Lua 5.1), holds EG Link's Forever data (Efficient Games, CC BY 4.0, credited in its `LICENSE-DATA.txt` and the Compendium's Credits page), made by `python -I tools/data/eglink_pack.py` (`tools/data/eglink.py` fetches the source at a pinned commit, cached in `%LOCALAPPDATA%\wow-companion\data\`; every build combined as EG Link combines contributions: facts the newest, counts added, positions unions), one string a record, parsed when first asked (`Claims.lua`). `Book.lua`'s `B.Claim` keeps a thing's claims beside its entry (`e.claims`) and makes one Harvest never recorded `unseen` (its maps the claims'; a record of ours makes it seen and its maps ours alone); its kind, services and quests count its claims, its one gap is a visit (none for a creature or an object: To do never floods with every mob others killed), `B.Claimed` says a fact of theirs (a need answered by it, as Repair's). The tab folds them a slice a frame once the journal is read; an unseen thing's row is a little greyer with its icon fainter, its pins fainter, its place theirs (`FX.claimPlace`: spots within a window's reach of where they stood at it, drawn fainter; else the ground within 42.3 yd of where it died, `G.Discs`, which answers how far and whether inside, drawn as faint dots where its killers stood, never a traced shape: a hundred discs' edge made each frame of the map's ease 15 ms); the search holds no creature or object only others saw (thousands: each letter's list was 52 ms), its rows made for its first 100 hits in its order (`FX.SHOWN`); a page shows theirs under "(others)" labels (services and quests ours lack, their shop or lessons, each ware confirmed or not by a whole read of ours, their corpses' counts beside ours, never a rate confirmed) and a Source section last (the build, how many players' files, the file's link at the commit). A quest's page has
     theirs too (its levels, the quests before and after it, what it asks and gives, who gives and takes it), an item's
     who sells it and each way it came with its sample ("2 of 5 looted"), a flight master's where they flew from its
