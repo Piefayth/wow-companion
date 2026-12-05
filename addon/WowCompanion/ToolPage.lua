@@ -20,7 +20,7 @@
 -- "split", the default), panel = fn(tool, item) (the reason: tool:Lines, tool.chart, a picture of its
 -- own above tool.linesTop), head = fn(tool) -> the band's right words, icon = fn(tool) -> icon, atlas
 -- (the title's), progress = fn(tool) -> done, total, words (a bar under the band while something is
--- read), note = fn(tool) -> words (a line under the band: "away from the house"), enter = fn(tool)
+-- read), enter = fn(tool)
 -- (pushed), leave = fn(tool) (popped or left), empty = words when it has no rows, clear = fn(tool) ->
 -- { words, fn } (circle clears something of the place's first: Buying's search words) }. A place may also
 -- have indent (room left of the rows: a spine) and decorate = fn(tool) (its own drawing over the rows,
@@ -37,7 +37,7 @@
 -- tool.linesTop down in the picture column (under a picture of the panel's own, Errands' route), or
 -- under the rows on a full page; tool.chart (WC.Chart at the picture column's top, tool:ShowChart(on)).
 local S = WC.Style
-local NOTE, PROGRESS = 22, 18 -- the note's height and the bar's, at the well's top
+local PROGRESS = 18 -- the bar's height, at the well's top
 local PAD = S.HEAD_PAD -- the header's words from the band's ends
 local SPLIT = 0.55 -- the rows' share of a split page
 local BLOCK = 340 -- a block of facts: its values' column at most this far in
@@ -100,15 +100,11 @@ function WC.ToolPage(p, home, name)
 	state:SetWordWrap(false)
 	tool.crumbs, tool.title, tool.state, tool.back = crumbs, title, state, back
 
-	-- the well's first lines: the note and the bar
-	local note = S.Font(p, S.FONT.caption)
-	note:SetPoint("TOPLEFT", 6, -4)
-	note:SetPoint("RIGHT", -6, 0)
-	note:SetWordWrap(false)
+	-- the well's first line: the bar
 	local progress = S.Progress(p)
 	progress:SetHeight(PROGRESS)
 	progress:Hide()
-	tool.note, tool.progress = note, progress
+	tool.progress = progress
 
 	-- the body: the rows' column, a thin vine, the picture column
 	local body = CreateFrame("Frame", nil, p)
@@ -425,13 +421,9 @@ function WC.ToolPage(p, home, name)
 		local place = self:Top()
 		self.layout = place.layout or "split"
 		local full = self.layout == "full"
-		-- the header, then the note and the bar at the well's top
+		-- the header, then the bar at the well's top
 		header(place)
 		local top = 0
-		local words = place.note and place.note(self) or nil
-		note:SetText(words or "")
-		note:SetShown(words ~= nil)
-		if words then top = top + NOTE end
 		local done, total, said
 		if place.progress then done, total, said = place.progress(self) end
 		progress:SetShown(done ~= nil)
@@ -480,7 +472,7 @@ function WC.ToolPage(p, home, name)
 		self.rowsBottom = bottom
 		content:SetHeight(math.max(1, -bottom + 8))
 		empty:SetShown(#items == 0)
-		empty:SetText(#items == 0 and (place.empty or "Nothing here.") or "")
+		empty:SetText(#items == 0 and (place.empty or "None") or "")
 		if self.decorated and self.decorated ~= place and self.decorated.undecorate then self.decorated.undecorate(self) end
 		self.decorated = place.decorate and place or nil
 		if place.decorate then place.decorate(self) end

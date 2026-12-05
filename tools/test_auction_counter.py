@@ -606,10 +606,10 @@ def main():
         problems.append("away from the house Selling still offers %r" % o["away_words"])
     if o["away_buy"] and re.match(r"(Price|Buy)", str(o["away_buy"])):
         problems.append("away from the house the Buy page still offers %r" % o["away_buy"])
-    want("the Scan door counts down", o["count_first"], "your scan 10 min ago; next scan in 12:34")
-    want("a second later, a second less", o["count_next"], "your scan 10 min ago; next scan in 12:33")
+    want("the Scan door counts down", o["count_first"], "10 min ago   next in 12:34")
+    want("a second later, a second less", o["count_next"], "10 min ago   next in 12:33")
     want("the countdown's seconds draw nothing", o["count_draws"], 0)
-    want("at zero, ready", o["count_ready"], "your scan 10 min ago; ready, scan now")
+    want("at zero, ready", o["count_ready"], "10 min ago")
     want("at zero the door presses", o["count_press"], True)
     want("the events and the bus draw nothing in the frame they fire", o["draws_before_frame"], 0)
     want("however many asked, one Draw on the next frame", o["draws_in_frame"], 1)

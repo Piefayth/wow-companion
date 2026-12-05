@@ -169,13 +169,12 @@ local MAX = 100 -- rows a list shows: the first hundred in its order
 local function progress()
 	local n, total = X.Reading()
 	-- no bar before its first step: an empty "0 of N" read as stuck (visual critique r3)
-	if n and n > 0 then return n, total, ("Reading the house's scan: %s of %s"):format(WC.Style.Count(n), WC.Style.Count(total)) end
+	if n and n > 0 then return n, total, ("%s of %s"):format(WC.Style.Count(n), WC.Style.Count(total)) end
 end
-local function away() if not open() then return "Away from the house: read-only, every sum what it would be" end end
--- the newest read's age, said once ("read 56 min ago"; "never read")
+-- the newest read's age, said once ("56 min ago"; "never read")
 local function readAge()
 	local scan = Mk().Latest(house())
-	return scan and ("read " .. ago(scan.taken)) or "never read"
+	return scan and ago(scan.taken) or "never read"
 end
 local function listPlace(id, title, set)
 	return { id = id, title = title, head = readAge, progress = progress,
@@ -187,7 +186,7 @@ local function listPlace(id, title, set)
 			out[#out + 1] = row
 		end
 		return out
-	end, empty = "Nothing in the house's read matches.", panel = function(tool, item)
+	end, empty = "No matches", panel = function(tool, item)
 		X.Preview(tool, item and item.key and tonumber(item.key:match("^item:(%d+)$")))
 	end }
 end
@@ -324,9 +323,7 @@ local shelvesPlace = listPlace("shelves", "Shelves", function()
 	end
 	return out
 end)
-shelvesPlace.panel = function(tool, item)
-	tool:Lines({ { text = item and ("Opens the %s the read holds."):format(item.name) or "", kind = "dim" } })
-end
+
 
 -- An item's picture: its chart over the read's top rungs
 function X.Preview(tool, id)
@@ -403,7 +400,7 @@ function X.BuyPlace(id, opts)
 	opts = opts or {}
 	local sel -- the commodity's choice { r, k }
 	local taken -- the item listing taken: { auctionID, each }
-	local place = { id = "buy:" .. id, title = itemName(id) or WAIT, enter = function() remember(id) end, note = away, upDown = "Through",
+	local place = { id = "buy:" .. id, title = itemName(id) or WAIT, enter = function() remember(id) end, upDown = "Through",
 		icon = function() return itemIcon(id) end }
 	local function leave()
 		local p = T().Pending()
