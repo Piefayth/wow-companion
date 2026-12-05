@@ -58,14 +58,17 @@ local function stepName(e)
 	return e.text or "A step"
 end
 
--- A stop's joint, on the vine and on the route alike: Blizzard's talent node ring (grey ahead, gold for
--- the stop headed to, green and ticked when done), its number inside on the stone, no disc behind it
+-- A stop's joint, on the vine and on the route alike: Blizzard's talent node ring in the window's
+-- bronze (gold for the stop headed to; ticked in bronze when done: no green, visual critique r3), its
+-- number inside on the stone, no disc behind it
 local JOINT = 24
 local function joint(parent)
 	local j = { ring = parent:CreateTexture(nil, "OVERLAY", nil, 1), num = S.Font(parent, S.FONT.row),
 		tick = parent:CreateTexture(nil, "OVERLAY", nil, 2) }
 	j.ring:SetSize(JOINT, JOINT)
 	j.tick:SetAtlas("common-icon-checkmark")
+	j.tick:SetDesaturated(true)
+	j.tick:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3])
 	j.tick:SetSize(14, 14)
 	j.num:SetJustifyH("CENTER")
 	return j
@@ -73,7 +76,9 @@ end
 local function setJoint(j, parent, x, y, s, lit)
 	j.ring:ClearAllPoints()
 	j.ring:SetPoint("CENTER", parent, "TOPLEFT", x, y)
-	j.ring:SetAtlas(s.done and "talents-node-circle-green" or lit and "talents-node-circle-yellow" or "talents-node-circle-gray")
+	j.ring:SetAtlas(lit and "talents-node-circle-yellow" or "talents-node-circle-gray")
+	j.ring:SetDesaturated(not lit)
+	j.ring:SetVertexColor(lit and 1 or S.BRONZE[1], lit and 1 or S.BRONZE[2], lit and 1 or S.BRONZE[3], 1)
 	j.ring:Show()
 	j.num:ClearAllPoints()
 	j.num:SetPoint("CENTER", parent, "TOPLEFT", x, y)
@@ -185,13 +190,16 @@ local function planPlace(plan)
 		local out = {}
 		for _, s in ipairs(stops) do
 			for i, e in ipairs(s.steps) do
-				-- a step unboxed: a tick when done, an open ring while not
+				-- a step unboxed: a tick when done, an open ring while not, both in the joints' bronze
 				local row = { key = "step:" .. e.id, name = stepName(e), e = e, stop = s, dim = e.doneAt ~= nil, menu = menu(),
-					icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14 }
+					icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14,
+					tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 } }
 				if i == 1 then
-					local d = s.where and E.Measured(e.id) and yards(e)
-					-- the stop: in the title face, larger than its steps, its distance on its line
-					row.label = { text = ("%s%s"):format(s.name or "A stop", d and ("   " .. d) or (s.where and "" or "   place not read yet")), big = true }
+					-- the stop: in the title face, larger than its steps, its distance at its line's end
+					-- (any of its steps' measure: they stand at one place)
+					local d
+					for _, x in ipairs(s.steps) do d = d or yards(x) end
+					row.label = { text = s.name or "A stop", right = d or (s.where and "" or "place not read yet"), big = true }
 				end
 				if not e.doneAt and e.press and e.press.macro then
 					row.press = { words = e.press.label or "Do it", secure = true, macro = e.press.macro }
@@ -224,9 +232,10 @@ local function planPlace(plan)
 			local foot = nxt and (nxt.y + JOINT / 2 + 1) or (last and (last.y - last.h) or a.y - JOINT)
 			local run = spine.runs[k]
 			if not run then
-				run = WC.ChildFrame("Frame", content, true)
-				run:SetWidth(16)
-				S.VineLine(run, "Thin", true, false, true)
+				-- 2 px in the joints' bronze: wire has weight, never a hairline (visual critique r3)
+				run = content:CreateTexture(nil, "ARTWORK")
+				run:SetWidth(2)
+				run:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 1)
 				spine.runs[k] = run
 			end
 			run:ClearAllPoints()

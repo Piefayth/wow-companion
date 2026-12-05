@@ -80,19 +80,23 @@ end
 
 -- why an item is not advised: its verdict and the verdict's reason when its price
 -- passes the rule, else the price
+-- why an item stays: a few words for its row (a sentence cut off at the number it exists to show,
+-- visual critique r3), and the lines behind them for the page's column -> words, lines
 local function whyNot(e, verdict, reason)
 	if e.worth and verdict ~= "auction" then
 		local title = (E.TITLE[verdict] or verdict):lower()
-		return type(reason) == "string" and (title .. ": " .. reason) or title
+		return title, type(reason) == "string" and { { text = reason } } or {}
 	end
-	return ("nets %s; a vendor pays %s"):format(money(e.p * (1 - E.Cut())), money(e.v))
+	return "vendor pays more", { { text = "Nets at the house", value = money(e.p * (1 - E.Cut())) },
+		{ text = "A vendor pays", value = money(e.v) } }
 end
 
 -- the plan: the posts first, then what stays though its price passes the
 -- rule (worth), then the rest, each group by value: { key (the kind), id, link, name, bag, slot, q
 -- (what one post lists), copies, p, v (each), commodity, length, lengthWhy (nil
 -- at the settings page's), deposit (the whole post's, at the house; else nil),
--- post (advised), why (when not), blocked (why the house cannot take it now),
+-- post (advised), why (when not: a few words), whyLines (the lines behind them), blocked (why the
+-- house cannot take it now),
 -- worth (the rule passes) }
 function WC.AuctionPlan()
 	local price = WC.Use("price")
@@ -145,23 +149,23 @@ function WC.AuctionPlan()
 		if open then e.deposit = depositFor(e.length) end
 		e.worth = E.Worth(e.p, e.v, e.q)
 		if failed[e.key] then
-			e.blocked = "the house refused it this visit"
+			e.blocked = "refused this visit"
 		elseif not e.commodity and (up[e.key] or up[e.id]) then
-			e.blocked = "one is already listed"
+			e.blocked = "already listed"
 		elseif open and not e.deposit then
-			e.blocked = "the house names no deposit for it"
+			e.blocked = "no deposit named"
 		end
 		if e.blocked then
 			e.why = e.blocked
 		elseif verdict ~= "auction" or not e.worth then
-			e.why = whyNot(e, verdict, reason)
+			e.why, e.whyLines = whyNot(e, verdict, reason)
 		else
 			e.post = true
 		end
 	end
 	for _, e in ipairs(plan) do
 		if marks[e.key] == "hold" and e.post then
-			e.post, e.why, e.held = false, "you held it back", true
+			e.post, e.why, e.held = false, "held by you", true
 		elseif marks[e.key] == "post" and not e.post and not e.blocked then
 			e.post, e.why = true, nil
 		end

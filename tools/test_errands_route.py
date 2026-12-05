@@ -195,7 +195,7 @@ def main():
     rings = [r for r in regions if r["kind"] == "Texture" and str(r["atlas"]).startswith("talents-node-circle") and shown_up(r)]
     lit = [r for r in rings if r["atlas"] == "talents-node-circle-yellow"]
     want("the stop headed to lit, on the vine and on the route", len(lit), 2)
-    runs = [r for r in regions if r["kind"] == "Texture" and "Vine-ThinVMid" in str(r["texture"]) and shown_up(r)]
+    runs = [r for r in regions if r["kind"] == "Texture" and r["colour"] and r["w"] == 2 and shown_up(r)]
     # the plan's spine: a run under each of the five stops' joints (the last down past its steps)
     want("the spine's runs, one from each stop", len(runs), 5)
     legs = [r for r in regions if r["kind"] == "Line" and shown_up(r)]

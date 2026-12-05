@@ -133,6 +133,7 @@ function selling.panel(t, item)
 	local e = item.e
 	local asking = WC.AuctionAsking(e.key) or e.p
 	local lines = reason(e.id, e.post and asking or nil, {})
+	for _, l in ipairs(e.whyLines or {}) do lines[#lines + 1] = l end
 	if e.deposit then lines[#lines + 1] = { text = "Deposit", value = money(e.deposit) } end
 	if e.post then
 		lines[#lines + 1] = { text = "If it sells you get", value = money(asking * e.q * (1 - (Mk().Cut(house()) or 0.05))) }

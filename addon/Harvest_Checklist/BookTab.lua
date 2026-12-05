@@ -49,9 +49,10 @@ local B, T = C.Book, C.Places
 local S = WC.Style
 local ROW_H, HEAD_H, TRAIL_H, CHIP_H = 30, 30, 40, 22 -- a row, a heading, the trail's band, the chips' strip
 -- Home's tiles: a tile's height, its least width, the gap between tiles (as many across as fit, up
--- to five: their width the page's, UI.tileW), its icon's socket and the icon in it. A tile reads
--- down its middle: the socket, the need's name (two lines' room), the nearest's distance at its foot
-local TILE = { h = 112, min = 100, gap = 8, most = 5, socket = 38, icon = 28 }
+-- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
+-- the need's name (two lines' room, never cut: a word too long for its tile has a short name, p.short),
+-- the nearest's distance at its foot (none while the journal is read: the status line says so)
+local TILE = { h = 112, min = 100, gap = 8, most = 5, icon = 22 }
 local STATUS_H = 26 -- Home's status line under the search: the journal's bar while it is read, then what is known
 local SHOW = 5          -- a thing's section shows this many rows, then "All n"
 local NEAR = 100        -- Nearby's first heading: within this many yards
@@ -1084,7 +1085,7 @@ FX.PICKS = {
 	{ key = "bank", name = "Bank", atlas = "Banker", services = { banker = true, characterBanker = true, accountBanker = true } },
 	{ key = "flight", name = "Flight master", atlas = "FlightMaster", services = { taxiNode = true } },
 	{ key = "inn", name = "Innkeeper", atlas = "Innkeeper", services = { binder = true } },
-	{ key = "auction", name = "Auctioneer", atlas = "Auctioneer", services = { auctioneer = true } },
+	{ key = "auction", name = "Auctioneer", short = "Auction", atlas = "Auctioneer", services = { auctioneer = true } },
 	{ key = "stable", name = "Stable master", atlas = "StableMaster", services = { stableMaster = true } },
 	{ key = "class", name = "Class and weapon trainers", short = "Class trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.general },
 	{ key = "profession", name = "Profession trainers", atlas = "Profession", of = "trainer", fact = "trainerType", want = TRAINER.profession },
@@ -2633,9 +2634,12 @@ local function homeItems()
 		local best, _, all, near, unchecked = M.nearest(p)
 		local sub = best or near
 		local tile = { key = "pick:" .. p.key, tile = true, pick = p, name = p.short or p.name, atlas = p.atlas, go = P.list("pick", p.key, p.name),
-			e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed, dim = all == 0 and unchecked == 0 }
+			e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed,
+			-- dim only once read and found empty: while the journal is read a tile is "not known yet",
+			-- never "none" (visual critique r3)
+			dim = C.Ready() and all == 0 and unchecked == 0 }
 		if not best and near then tile.unchecked, tile.lead = true, "?" end
-		tile.right = (not C.Ready() and "reading") or (sub and M.led(tile, yards(sub.dist)))
+		tile.right = (not C.Ready() and "") or (sub and M.led(tile, yards(sub.dist)))
 			or (all > 0 and "elsewhere") or (unchecked > 0 and "unchecked") or "--"
 		out[#out + 1] = tile
 	end
@@ -2959,7 +2963,16 @@ local function frame(map, box)
 	else
 		cx, cy, span = m.w / 2, m.h / 2, m.w
 	end
-	E.target = { map = map, m = m, layer = layer, VW = VW, VH = VH, cx = cx, cy = cy, px = math.max(whole, VW / span) }
+	local px = math.max(whole, VW / span)
+	-- the view kept on the art: never past the map's edge into blank parchment (visual critique r3:
+	-- half the map was the art's empty margin), centred when the view is wider than the map
+	local function keep(c, size, extent)
+		local half = size / px / 2
+		if 2 * half >= extent then return extent / 2 end
+		return math.max(half, math.min(extent - half, c))
+	end
+	cx, cy = keep(cx, VW, m.w), keep(cy, VH, m.h)
+	E.target = { map = map, m = m, layer = layer, VW = VW, VH = VH, cx = cx, cy = cy, px = px }
 	if E.cur and sameMap and E.cur.VW == VW and E.cur.VH == VH and E.cur.layer == layer then
 		E.frame:SetScript("OnUpdate", E.step)
 	else
@@ -3492,7 +3505,13 @@ local function drawPreview()
 	end
 	if not sub then sub = { map = player(), set = UI.items } end
 	if top.place.kind == "home" and not UI.homeRoom then noMap() else drawMap(sub) end
-	local lines = factLines(it or (top.place.kind == "thing" and { e = M.thingOf(top.place.key), map = sub and sub.map, placed = sub and sub.placed }) or nil)
+	local lines
+	if top.place.kind == "home" and not (it and it.e) then
+		-- Home's picture names what it shows (the place), never the row's own words ("Find anything")
+		lines = { ("|cffffd100%s|r"):format(zoneName(sub.map) or "") }
+	else
+		lines = factLines(it or (top.place.kind == "thing" and { e = M.thingOf(top.place.key), map = sub and sub.map, placed = sub and sub.placed }) or nil)
+	end
 	local y = -(UI.mini:IsShown() and UI.mini:GetHeight() + 8 or 4)
 	for i = 1, 8 do
 		local f = UI.facts[i]
@@ -3508,6 +3527,16 @@ local function drawPreview()
 			f:Hide()
 		end
 	end
+	if not UI.previewRule then
+		UI.previewRule = UI.preview:CreateTexture(nil, "ARTWORK")
+		UI.previewRule:SetHeight(1)
+		local c = S.BRONZE
+		UI.previewRule:SetColorTexture(c[1], c[2], c[3], 0.6)
+	end
+	UI.previewRule:ClearAllPoints()
+	UI.previewRule:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y - 6)
+	UI.previewRule:SetPoint("TOPRIGHT", UI.preview, "TOPRIGHT", -4, y - 6)
+	UI.previewRule:SetShown(top.place.kind == "home")
 end
 UI.drawPreview = drawPreview -- (the heat map's switch, above it, says its counts there)
 
@@ -3789,32 +3818,27 @@ function UI.solid(owner, layer, sub)
 	return t
 end
 -- A tile's own art (Home's needs), made on the row that first shows one: a slab of the lighter
--- stone raised from the rows' dark in the bark rim (the map's, the bar's and our buttons'), and on
--- it an action button's socket in Blizzard's own art (ActionButtonTemplate.xml: the slot's ground,
--- the frame 46 x 45 over a 45 icon, the same frame's glow over it while chosen), the need's icon in it
+-- stone outlined in full bronze, the need's icon on the stone itself (no socket behind it: a box in
+-- a box, the dark square behind icons the player names; visual critique r3), its selection the
+-- rows' bronze wash inside the outline
 function UI.tileArt(b)
 	if b.art then return b.art end
-	local art = { rim = S.BarkRim(b, 0, 0, 0, 0) }
+	local art = { all = {} }
 	art.slab = b:CreateTexture(nil, "BACKGROUND", nil, 1)
 	art.slab:SetPoint("TOPLEFT", 1, -1)
 	art.slab:SetPoint("BOTTOMRIGHT", -1, 1)
 	S.Stone(art.slab, "claude", 0.9)
-	art.ground = b:CreateTexture(nil, "BACKGROUND", nil, 4)
-	art.ground:SetSize(TILE.socket, TILE.socket)
-	art.ground:SetPoint("TOP", 0, -10)
-	if WC.HasAtlas("UI-HUD-ActionBar-IconFrame-Background") then art.ground:SetAtlas("UI-HUD-ActionBar-IconFrame-Background")
-	else art.ground:SetColorTexture(0, 0, 0, 0.5) end
-	art.frame = b:CreateTexture(nil, "OVERLAY", nil, 1)
-	art.glow = b:CreateTexture(nil, "OVERLAY", nil, 2)
-	art.glow:SetBlendMode("ADD")
-	for k, atlas in pairs({ frame = "UI-HUD-ActionBar-IconFrame", glow = "UI-HUD-ActionBar-IconFrame-Mouseover" }) do
-		art[k]:SetSize(TILE.socket * 46 / 45, TILE.socket)
-		art[k]:SetPoint("TOPLEFT", art.ground)
-		if WC.HasAtlas(atlas) then art[k]:SetAtlas(atlas) end
+	art.all[1] = art.slab
+	local c = S.BRONZE
+	for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
+		{ "TOPLEFT", "BOTTOMLEFT", false }, { "TOPRIGHT", "BOTTOMRIGHT", false } }) do
+		local t = b:CreateTexture(nil, "BORDER")
+		t:SetColorTexture(c[1], c[2], c[3], 1)
+		t:SetPoint(side[1])
+		t:SetPoint(side[2])
+		if side[3] then t:SetHeight(1) else t:SetWidth(1) end
+		art.all[#art.all + 1] = t
 	end
-	art.glow:Hide()
-	art.all = { art.slab, art.ground, art.frame }
-	for _, t in ipairs(art.rim) do art.all[#art.all + 1] = t end
 	b.art = art
 	return art
 end
@@ -4056,7 +4080,6 @@ function UI.setLit(b, on)
 	b.lit:SetShown(on)
 	b.litTop:SetShown(on)
 	b.litFoot:SetShown(on)
-	if b.art then b.art.glow:SetShown(on and b.item ~= nil and b.item.tile == true) end
 	local c = on and S.GOLD or b.base or S.PARCHMENT
 	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 end
@@ -4123,9 +4146,9 @@ function UI.paintItem(it, s, nh, nr)
 		if tile then
 			b:SetSize(UI.tileW, TILE.h)
 			b.icon:SetSize(TILE.icon, TILE.icon)
-			b.icon:SetPoint("CENTER", art.ground)
+			b.icon:SetPoint("TOP", 0, -14)
 			b.chev:Hide()
-			b.name:SetPoint("TOPLEFT", 6, -(10 + TILE.socket + 4))
+			b.name:SetPoint("TOPLEFT", 6, -(14 + TILE.icon + 6))
 			b.name:SetPoint("BOTTOMRIGHT", -6, 26)
 			b.right:SetPoint("BOTTOMLEFT", 6, 9)
 			b.right:SetPoint("BOTTOMRIGHT", -6, 9)
@@ -5381,8 +5404,8 @@ WC.Companion.AddTab("Compendium", function(p)
 			end
 			if nav:Top().place.kind == "chart" then
 				out[1] = { "PAD2", M.name(nav:Under().place) }
-				out[2] = { "PADDLEFT", "Time" }
-				out[3] = { "PADDUP", nav:Top().place.house or MK.house() or "House" }
+				out[2] = { "PADDLEFTRIGHT", "Time" }
+				out[3] = { "PADDUPDOWN", nav:Top().place.house or MK.house() or "House" }
 				out[4] = { "PAD4", ("Range: %s"):format(UI.CHART_RANGES[nav:Top().range or 3][2]) }
 				return out
 			end
@@ -5392,8 +5415,8 @@ WC.Companion.AddTab("Compendium", function(p)
 			elseif it and it.go then out[1] = { "PAD1", M.name(it.go) } end
 			local under = nav:Under()
 			out[#out + 1] = { "PAD2", under and M.name(under.place) or "Close" }
-			if UI.model and UI.model.chips then out[#out + 1] = { "PADDLEFT", "Kind" }
-			elseif UI.previewChartable then out[#out + 1] = { "PADDLEFT", UI.previewMap and "Prices" or "Map" } end
+			if UI.model and UI.model.chips then out[#out + 1] = { "PADDLEFTRIGHT", "Kind" }
+			elseif UI.previewChartable then out[#out + 1] = { "PADDLEFTRIGHT", UI.previewMap and "Prices" or "Map" } end
 			if nav:Top().place.kind ~= "home" then out[#out + 1] = { "PAD4", "Map" } end
 			if E.heatKey and UI.mini:IsShown() then out[#out + 1] = { "PADRSTICK", UI.heat and "Heat off" or "Heat" } end
 			return out

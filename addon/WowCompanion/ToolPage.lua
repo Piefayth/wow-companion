@@ -172,7 +172,9 @@ function WC.ToolPage(p, home, name)
 		local x0 = full and 12 or 0
 		local y = full and ((self.rowsBottom or 0) - 18)
 			or self.linesTop or (self.chart:IsShown() and -(self.chart:GetHeight() + 12) or 0)
-		local block = math.min(width - 8, BLOCK)
+		-- a block's values at most BLOCK in, but on a full-width page the names run to the page's
+		-- middle (a bought name wrapped beside 280 px of nothing, visual critique r3)
+		local block = full and math.min(width - 8, math.max(BLOCK, math.floor(width / 2))) or math.min(width - 8, BLOCK)
 		for i, l in ipairs(list) do
 			local f = pool[i]
 			if not f then
@@ -409,8 +411,8 @@ function WC.ToolPage(p, home, name)
 		if sq then out[#out + 1] = { "PAD3", sq.words } end
 		if it and it.menu and #it.menu > 0 then out[#out + 1] = { "PAD4", "Menu" } end
 		-- up and down: the place's own words where they mean more than moving (a ladder: "Through")
-		if place.upDown and #tool.items > 1 then out[#out + 1] = { "PADDUP", place.upDown } end
-		if it and it.step then out[#out + 1] = { "PADDLEFT", it.stepWords or "Change" } end
+		if place.upDown and #tool.items > 1 then out[#out + 1] = { "PADDUPDOWN", place.upDown } end
+		if it and it.step then out[#out + 1] = { "PADDLEFTRIGHT", it.stepWords or "Change" } end
 		return out
 	end
 	tool.Prompts = prompts
@@ -468,6 +470,13 @@ function WC.ToolPage(p, home, name)
 		self.items = items
 		local keys = {}
 		for i, it in ipairs(items) do keys[i] = it.key end
+		-- a place entered afresh opens on its first row with work behind it (a press, or a door not
+		-- dim), never a dead stop (the Counter opened on Scan away from the house, visual critique r3)
+		if self.chosen == nil and list.pickAt == nil then
+			for _, it in ipairs(items) do
+				if it.press or (it.go and not it.dim) then self.chosen = it.key break end
+			end
+		end
 		local at = list:Pick(keys, self.chosen)
 		self.chosen = at and keys[at] or nil
 		list.moved = nil
@@ -476,7 +485,7 @@ function WC.ToolPage(p, home, name)
 			local row = list:Row(i)
 			row.entry = it
 			row:SetLines(it.name or "", it.detail)
-			row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize)
+			row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
 			row:SetRight(it.right)
 			row:SetChevron(it.go ~= nil and not it.press)
 			row:SetField(it.field)

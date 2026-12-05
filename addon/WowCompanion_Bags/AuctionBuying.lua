@@ -159,7 +159,8 @@ local MAX = 100 -- rows a list shows: the first hundred in its order
 -- the read being built, as a bar under the band
 local function progress()
 	local n, total = X.Reading()
-	if n then return n, total, ("Reading the house's scan: %s of %s"):format(WC.Style.Count(n), WC.Style.Count(total)) end
+	-- no bar before its first step: an empty "0 of N" read as stuck (visual critique r3)
+	if n and n > 0 then return n, total, ("Reading the house's scan: %s of %s"):format(WC.Style.Count(n), WC.Style.Count(total)) end
 end
 local function away() if not open() then return "Away from the house: read-only, every sum what it would be" end end
 -- the newest read's age, said once ("read 56 min ago"; "never read")

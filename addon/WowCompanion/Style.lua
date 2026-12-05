@@ -83,7 +83,13 @@ end
 -- atlas in its own glyph string: KEY_PAD2_SHP is |A:Gamepad_Shp_Circle_64:24:24|a).
 -- Style.Legend(foot, left, right) -> legend, its prompts from left in the band, right its room's
 -- end; legend:Set({ { key, words }, ... }); legend.prompts what it shows.
-local LEGEND = { box = 24, past = 5, gap = 5, between = 20 }
+local LEGEND = { box = 24, past = 5, gap = 5, between = 20, dpad = 1.4 }
+-- The d-pad's two axes as legend keys of their own: "PADDUPDOWN" (up and down) and "PADDLEFTRIGHT"
+-- (left and right), each drawn as the game's d-pad art with both arms of the axis lit (the art of
+-- one arm, twice, the second added over the first) and larger than one arm's art alone, which is
+-- drawn small and dark in its box: one direction's speck could not tell "Through" from "Fewer /
+-- more" (visual critique r3)
+local AXIS = { PADDUPDOWN = { "PADDUP", "PADDDOWN" }, PADDLEFTRIGHT = { "PADDLEFT", "PADDRIGHT" } }
 Style.LEGEND = LEGEND
 function Style.Legend(foot, left, right)
 	local legend = { prompts = {}, left = left, right = right }
@@ -94,7 +100,29 @@ function Style.Legend(foot, left, right)
 		local a = arts[i]
 		if not a then
 			a = { tex = foot:CreateTexture(nil, "ARTWORK"), text = foot:CreateFontString(nil, "OVERLAY", Style.FONT.row) }
+			a.second = foot:CreateTexture(nil, "ARTWORK", nil, 1)
+			a.second:SetBlendMode("ADD")
 			arts[i] = a
+		end
+		a.second:Hide()
+		local axis = AXIS[key]
+		if axis then
+			local one, two = setArt(axis[1]), setArt(axis[2])
+			if one and two then
+				local size = math.floor(LEGEND.box * LEGEND.dpad + 0.5)
+				a.tex:SetTexCoord(0, 1, 0, 1)
+				a.tex:SetAtlas(one)
+				a.second:SetAtlas(two)
+				for _, t in ipairs({ a.tex, a.second }) do
+					t:SetSize(size, size)
+					t:ClearAllPoints()
+					t:SetPoint("CENTER", foot, "LEFT", x + size / 2, 0)
+					t:Show()
+				end
+				a.text:Hide()
+				return size
+			end
+			key = axis[1]
 		end
 		local atlas, info, padded = setArt(key)
 		local stick = padded and (key == "PADLSTICK" or key == "PADRSTICK") and type(info.file) == "number"
@@ -157,6 +185,7 @@ function Style.Legend(foot, left, right)
 		for i = #prompts + 1, #labels do
 			labels[i]:Hide()
 			arts[i].tex:Hide()
+			arts[i].second:Hide()
 			arts[i].text:Hide()
 		end
 	end
@@ -642,7 +671,8 @@ end
 -- parchment, its icon at 70%. A run's label is no band and no stop: its words in small gold capitals
 -- on a thin vine across the list, room above it, the rows under it set in.
 -- WC.Style.List(content, onEnter, onPress, onMenu): list:Row(i) the i-th row, made once
--- (row:SetLines(name, detail), row:SetChosen(on), row:SetDim(on), row:SetIcon(icon, atlas, size),
+-- (row:SetLines(name, detail), row:SetChosen(on), row:SetDim(on), row:SetIcon(icon, atlas, size, tint)
+-- (tint: { r, g, b, a } the art greyed and coloured, the window's palette over a game's green),
 -- row:SetRight(text), row:SetChevron(on), row:SetBar(share, colour) a bar behind the row as long as
 -- its share of the run (a rung's quantity), row:SetMark(colour) a 2 wide bar down the row's left
 -- (bought through, yours), row:SetField(on) a sunk field with the magnifier (a box to type in);
@@ -659,7 +689,6 @@ local PAD, GAP, INSET = 8, 2, 12 -- the words' inset top and bottom, between the
 local ICON = 22 -- a row's icon
 local CHEVRON = 16
 local LABEL_ROOM, UNDER = 14, 10 -- a label's room above its words; the rows' set-in under a label
-local INLINE_AT = 0.46 -- an inline detail's column, the share of the row's width
 local LIT = { wash = 0.24, line = 0.85 }
 Style.LIT = LIT -- the one selection's strengths, for a page that draws its own rows (the Compendium)
 local function fill(owner, layer, sub)
@@ -673,17 +702,21 @@ local function makeLabel(content)
 	l.text = l:CreateFontString(nil, "OVERLAY", Style.FONT.caps)
 	l.text:SetPoint("LEFT", 0, 0)
 	l.text:SetJustifyH("LEFT")
+	l.right = l:CreateFontString(nil, "OVERLAY", Style.FONT.row)
+	l.right:SetPoint("RIGHT", 0, 0)
+	l.right:SetJustifyH("RIGHT")
 	l.vine = CreateFrame("Frame", nil, l)
 	l.vine:SetHeight(16)
 	l.vine:SetPoint("LEFT", l.text, "RIGHT", 8, 0)
-	l.vine:SetPoint("RIGHT", l, "RIGHT", 0, 0)
+	l.vine:SetPoint("RIGHT", l.right, "LEFT", -8, 0)
 	Style.VineLine(l.vine, "Thin", false, true, true)
 	return l
 end
 
 function Style.List(content, onEnter, onPress, onMenu)
 	local list = { rows = {}, labels = {}, pool = {}, tops = {}, labelTops = {} }
-	-- a label is its words, or { text = ..., big = true } (a stop's name: the title face)
+	-- a label is its words, or { text = ..., big = true (a stop's name: the title face), right = words
+	-- at its right end (the stop's distance) }
 	function list:Label(i, text) self.labels[i] = text end
 	-- the labels are the draw's: kept through every Lay of it (a second Lay when the scroll bar came
 	-- or went dropped them: Selling's TO POST, Buying's RECENT and THE HOUSE, 2026-12-04)
@@ -771,7 +804,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 		end
 		-- an icon at the row's left (a texture path or file ID; an atlas name when atlas), the
 		-- words moved right of it; nil takes it away
-		function row:SetIcon(icon, atlas, size)
+		function row:SetIcon(icon, atlas, size, tint)
 			if icon and not self.icon then
 				self.icon = self.face:CreateTexture(nil, "ARTWORK")
 				self.icon:SetPoint("LEFT", INSET - 4, 0)
@@ -780,6 +813,9 @@ function Style.List(content, onEnter, onPress, onMenu)
 			if self.icon then
 				self.icon:SetSize(self.iconSize, self.iconSize)
 				if icon and atlas then self.icon:SetAtlas(icon) elseif icon then self.icon:SetTexture(icon) end
+				self.icon:SetDesaturated(tint ~= nil)
+				local c = tint or { 1, 1, 1, 1 }
+				self.icon:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
 				self.icon:SetShown(icon ~= nil)
 			end
 			self.iconed = icon ~= nil
@@ -874,6 +910,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 			else
 				local text = self.labels[i]
 				local big = type(text) == "table" and text.big
+				local right = type(text) == "table" and text.right or ""
 				if type(text) == "table" then text = text.text end
 				if text then
 					-- the label: small gold capitals on a thin vine, room above, the rows under it set in
@@ -885,6 +922,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 					end
 					l.text:SetFontObject(big and Style.FONT.title or Style.FONT.caps)
 					l.text:SetText(text)
+					l.right:SetText(right)
 					l:SetHeight(big and 24 or 16)
 					l:ClearAllPoints()
 					l:SetPoint("TOPLEFT", content, "TOPLEFT", indent + 4, y - LABEL_ROOM)
@@ -913,13 +951,16 @@ function Style.List(content, onEnter, onPress, onMenu)
 				row.detail:ClearAllPoints()
 				local one = inline or row.inline
 				if one and (row.detail:GetText() or "") ~= "" then
-					-- the detail in its own column on the name's line, one line each
-					local at = math.max(lead + 80, math.floor(w * INLINE_AT))
+					-- the detail right-aligned on the name's line, one line each, the name taking what
+					-- it leaves (a few words beside a whole name, visual critique r3)
 					row.text:SetMaxLines(1)
 					row.detail:SetMaxLines(1)
+					row.detail:SetWidth(0)
+					local dw = math.min(math.ceil(row.detail:GetStringWidth()), math.floor((w - lead - tail - rw) / 2))
+					local at = w - tail - rw - dw
 					row.text:SetWidth(math.max(1, at - lead - 10))
 					row.detail:SetPoint("LEFT", row, "TOPLEFT", at, -PAD - row.text:GetStringHeight() / 2)
-					row.detail:SetWidth(math.max(1, w - at - tail - rw))
+					row.detail:SetWidth(math.max(1, dw))
 				else
 					row.text:SetMaxLines(2)
 					row.detail:SetMaxLines(2)

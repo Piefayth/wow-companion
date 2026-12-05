@@ -60,6 +60,7 @@ local methods = {
 	IsVisible = function(s) local f = s while f do if not f.shown then return false end f = f.parent end return true end,
 	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
 	SetTexture = function(s, t) s.texture = t end, SetAtlas = function(s, a) s.atlas = a end,
+	SetColorTexture = function(s, r, g, b, a) s.colour = { r, g, b, a } end,
 	CreateTexture = function(s) return region(s, "Texture") end, CreateFontString = function(s) return region(s, "FontString") end,
 	CreateLine = function(s) return region(s, "Line") end,
 	GetNormalTexture = function(s) return region(s) end, GetPushedTexture = function(s) return region(s) end,
