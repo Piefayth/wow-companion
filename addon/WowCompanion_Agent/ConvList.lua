@@ -5,12 +5,18 @@
 -- (WindowKeys.lua; the legend says so); each is a button for the mouse, a right click opening
 -- its menu. With the keyboard and mouse the chords are not drawn and a name under the mouse lights.
 -- Nothing moves when the view changes: every conversation keeps its own place at the right, the
--- one in view lit there, and the title's words change.
+-- one in view lit there, and the title's words change. Nor when a state comes, ticks or goes: a
+-- conversation's place is as wide as its name and the widest thing that may stand after it (its
+-- chord, a state's "999s" or "new", the mic), measured from the faces, never what it shows now
+-- (a ticking "35s" moved every name after it each second: the player, 2026-12-05;
+-- tools/test_window_frames.py holds it).
 local S = WC.Style
 local PAD, END = S.HEAD_PAD, S.HEAD_END
 local GAP, MARK_GAP = 20, 5 -- between two conversations; a name and its chord or state
 local IDLE = 0.6 -- a resting conversation's chord, sunk
 local CHORD = 16 -- a chord's glyph's box, asked
+-- what may stand after a name besides its chord: the widest of these keeps its room
+local STATES = { "999s", "new", "|A:voicechat-icon-mic:16:16|a" }
 
 -- Main's is the talk button alone, which every conversation's chord is held with: not drawn
 local function chordText(key)
@@ -48,6 +54,14 @@ function WC.Companion.ConvList(frame, well)
 		return chordText(b.key), b.key == open and 1 or IDLE
 	end
 
+	-- a mark's width in its face, whatever is shown now
+	local probe = well:CreateFontString(nil, "OVERLAY", S.FONT.caption)
+	probe:Hide()
+	local function width(said)
+		probe:SetText(said)
+		return probe:GetStringWidth()
+	end
+
 	local function layout()
 		local W = well:GetWidth() or 0
 		if W <= 0 then return end
@@ -62,6 +76,8 @@ function WC.Companion.ConvList(frame, well)
 		-- the words: their widths place everything; with the chords, or without them where the
 		-- band has no room for all
 		local rest, marks, total = {}, {}, 0
+		local stateRoom = 0
+		for _, said in ipairs(STATES) do stateRoom = math.max(stateRoom, width(said)) end
 		local function words(chords)
 			total = -GAP
 			for _, key in ipairs(keys) do
@@ -75,7 +91,7 @@ function WC.Companion.ConvList(frame, well)
 				b.mark:SetPoint("LEFT", b.name, "RIGHT", MARK_GAP, word and -S.Baseline(S.SIZE.row, S.SIZE.caption) or 0)
 				b.mark:SetText(text)
 				b.mark:SetAlpha(alpha)
-				marks[key] = text ~= "" and (MARK_GAP + b.mark:GetStringWidth()) or 0
+				marks[key] = MARK_GAP + math.max(stateRoom, chords and not WC.Mouse() and width(chordText(key)) or 0)
 				rest[key] = b.name:GetStringWidth()
 				total = total + rest[key] + marks[key] + GAP
 			end

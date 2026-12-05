@@ -40,7 +40,8 @@ local methods = {
 	SetSize = function(s, w, h) s.w, s.h = w, h end,
 	GetFrameLevel = function() return 1 end, GetEffectiveScale = function() return 1 end,
 	GetVerticalScroll = function() return 0 end, GetVerticalScrollRange = function() return 0 end,
-	GetStringHeight = function() return 12 end, GetStringWidth = function() return 50 end,
+	GetStringHeight = function() return 12 end, GetStringWidth = function(s) return #tostring(s.text or "") * 6 end,
+	SetPoint = function(s, ...) s.point = { ... } end,
 	GetUnboundedStringWidthForText = function(_, t) return #t * 6 end,
 	GetText = function(s) return s.text end, SetText = function(s, t) s.text = t end,
 	GetTextColor = function() return 1, 1, 1 end,
@@ -141,6 +142,35 @@ return MADE
 """
 
 
+# The Chat tab's header (ConvList.lua): a conversation's place never moves as a state comes, ticks or
+# goes after any name (the player, 2026-12-05: "when a timer is ticking all the tabs move around")
+CONV = r"""
+DRAWING = false
+WC.Conversations = { list = { "", "l1", "l2", "r1", "r2", "quick" }, Label = function(k) return k == "" and "Main" or ("Conv " .. k) end }
+WC.Pad = { Chord = function(k) return k == "" and { "PADSOCIAL" } or { "PAD" .. k } end }
+WowCompanion_Glyph = function() return "[g]" end
+WowCompanion_SetConversation = function() end
+WC.Window = { Menu = function() end }
+local frame, well = {}, CreateFrame("Frame")
+well.w, well.h = 900, 28
+WC.Companion.ConvList(frame, well)
+local function places()
+	local out = {}
+	for key, b in pairs(frame.convButtons) do out[key] = b.point and b.point[4] end
+	return out
+end
+local before = places()
+for _, key in ipairs({ "l2", "", "quick" }) do
+	for _, word in ipairs({ "1s", "35s", "999s", "new", "|A:voicechat-icon-mic:16:16|a", "" }) do
+		frame.convButtons[key].Paint(WC.Conversations.Label(key), word)
+		for k, x in pairs(places()) do
+			assert(x == before[k], ("the conversation %q moved from %s to %s as %q showed %q"):format(k, tostring(before[k]), tostring(x), key, word))
+		end
+	end
+end
+"""
+
+
 def main():
     lua = luagame.runtime()
     luagame.strict(lua)
@@ -154,6 +184,8 @@ def main():
                  os.path.join(AGENT, "Transcript.lua")):
         lua.execute(open(path, encoding="utf-8").read())
     made = lua.execute(DRAW)
+    lua.execute(open(os.path.join(AGENT, "ConvList.lua"), encoding="utf-8").read())
+    lua.execute(CONV)
     print(f"window frames: {made} made while drawing, none with a parent")
     return 0
 
