@@ -559,14 +559,24 @@ extras a player may use, never required (the player, 2026-11-11).
     ranges held until the next changed them, `runs.st`), information only, never a cut of where it may stand; counts never a share without its sample; a stretch it was
     seen disturbed counts neither, a holiday's creature only its holiday's looks; the map's looks counted once for
     all creatures (`f.looks`), each creature's kept until its edges or the path grow (`f.occ`), made in the solver's
-    slice, the last shown meanwhile. Drawn (`UI.occView`) by its share in four steps where it was there, held to
-    the ground drawn (`B.Drawn`: never past the shapes' edges), ground looked at `UI.OCC_EMPTY` (10) times or
-    more and never holding it faintly grey, fewer looks no claim; the preview says the counts. Whether a point is in a place and how far it is from one are its shape's (`G.InShape`, `G.ShapeNear`,
+    slice, the last shown meanwhile. Drawn (`UI.occView`) by its share in four steps where it was there, each square at the weight its
+    sample earns, looks / (looks + `UI.OCC_EMPTY`), in four steps too (a 1 of 1 never as sure as 42 of 72),
+    held to the ground drawn (`B.Drawn`: never past the shapes' edges), ground looked at `UI.OCC_EMPTY` (10)
+    times or more and never holding it faintly grey, fewer looks no claim; the preview says the counts.
+    **Never-looked ground is shown, never read as "not there"** (`UI.unknownOf`, the heat map on or off; the
+    player, 2026-12-05: the journal is biased to where the player walks): the squares beside a creature's
+    drawn ground it could walk into unseen, square by square through squares looked at fewer than
+    `UI.OCC_EMPTY` times (off-ground cells and its drawn ground stop it), no farther than the plates' reach
+    (`G.SETTING` + `T.PLATE`, counted along the squares) from its drawn ground, in the fog's colour under
+    its shapes (unbounded it ran into 73,696 squares round Orgrimmar; by the fog's cells, 3,837 cells); made
+    in the heat map's slice after its occupancy (`T.Occupancy`, now made whenever a creature's map shows). Whether a point is in a place and how far it is from one are its shape's (`G.InShape`, `G.ShapeNear`,
     `G.ShapeFar`). The page is one stop for Blizzard's cursor and walks its own: d-pad
     up and down the rows (Home's tiles by line), left and right a List's chips (a tile on Home), cross in (or the
     row's one action: the search box types), circle out, square is the guide (one owner over `WC.Aim`): the cursor's thing's places (its spots, reached within a window's
     reach; the areas apart from them and where it roams, reached by walking out of one unseen; a cell of unwalked
-    ground, reached once walked), the nearest not reached first and then the next; outside an area the arrow at its
+    ground, reached once walked; and the fog's cells where its drawn ground's edge meets its never-looked
+    ground, each reached standing within `G.REACH` / 2 of its middle, `GD.unknown`), the nearest not reached
+    first and then the next; outside an area the arrow at its
     shape's nearest point, inside it the arrow gives way (`WC.Aim.Hold`, never the middle) and one line says "you're in its
     area, N yd across"; its nameplate appearing (`R.UnitNpc`) says "<name> in view" and reaches every place within the
     plates' reach; none left, it lets go; with the mouse rows are hovered (the preview follows) and clicked, the trail's "<" and

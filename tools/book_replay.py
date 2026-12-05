@@ -541,7 +541,7 @@ if PREREAD then
 				squares, looked = squares + 1, looked + c[1]
 				if c[2] > 0 then
 					there = there + 1
-					if not best or c[2] / c[1] > best[1] / best[2] then best = { c[2], c[1] } end
+					if not best or c[2] * best[2] > best[1] * c[1] or (c[2] * best[2] == best[1] * c[1] and c[1] > best[2]) then best = { c[2], c[1] } end
 				elseif c[1] >= 10 then
 					empty = empty + 1
 				end
@@ -549,6 +549,29 @@ if PREREAD then
 		end
 		say("  the Horde Orphan's occupancy in Orgrimmar: %d squares looked at (%d looks), %d where it was (most %s), %d looked at 10+ times and never",
 			squares, looked, there, best and ("%d of %d"):format(best[1], best[2]) or "none", empty)
+		-- its never-looked ground (BookTab's UI.unknownOf): no square of it looked at enough to say
+		-- never (there the heat answers), none inside its ground drawn, none on ground the game puts
+		-- nowhere (C.Off); made in slices in game, its whole time said
+		local d = B.Drawn(T.Places(f, 1454, mm, 14499))
+		local t0 = os.clock()
+		local v = d and C.BookUnknown(occ, d, 1454)
+		local ms = (os.clock() - t0) * 1000
+		local n, bad, edge = 0, 0, 0
+		local off, S, CELL = C.Off(1454), occ.step, G.CELL
+		for j, row in pairs(v and v.rows or {}) do
+			for q = 1, #row, 2 do
+				for i = row[q], row[q + 1] do
+					n = n + 1
+					local c = occ.cells[j] and occ.cells[j][i]
+					local x, y = (i + 0.5) * S, (j + 0.5) * S
+					local cell = math.floor(y / CELL) * mm.cols + math.floor(x / CELL)
+					if (c and c[1] >= 10) or G.InShape(d, x, y) or off[cell] then bad = bad + 1 end
+				end
+			end
+		end
+		for _ in pairs(v and v.cells or {}) do edge = edge + 1 end
+		say("  the Horde Orphan's never-looked ground beside it: %d squares, %d cells at its edge for the guide, made in %.0f ms (in slices in game)", n, edge, ms)
+		if bad > 0 then wrong("%s: %d never-looked squares the journal could speak for", TAG, bad) end
 	else
 		say("  the Horde Orphan's occupancy in Orgrimmar: none (no trusted path there yet)")
 	end
