@@ -68,8 +68,27 @@ function G.BuildAuras(c)
 	local dis = container(c, 'TOPRIGHT', D.Left, D.Down)
 	dis:AddAuraGroup('dispels', 'HARMFUL|RAID_PLAYER_DISPELLABLE', { maxFrameCount = 3,
 		initializeFrame = icon(DISPEL, true), layout = { elementSpacing = 1 } })
-	-- No whole-cell dispel edge: the slot's frame can come out forbidden (moving it threw
-	-- 'forbidden object' at Auras.lua:82 in a raid, 12-04 21:38); the dispel icons keep their border.
+	-- The whole-cell dispel tint: its own container at the cell's top left holding one button,
+	-- sized to the cell inside initializeFrame (the game's own hook for building a button; moving
+	-- a slot frame from outside threw 'forbidden object', Auras.lua:82, 12-04 21:38). The game
+	-- tints our highlight by the dispel type (PreserveAsset).
+	local STYLE = Enum.CustomAuraButtonDispelTypeTextureStyle
+	if STYLE then
+		local w, h = c.health:GetWidth(), c.health:GetHeight()
+		local edge = container(c, 'TOPLEFT', D.Right, D.Down)
+		edge:ClearAllPoints()
+		edge:SetPoint('TOPLEFT', c.health, 'TOPLEFT')
+		edge:AddAuraGroup('edge', 'HARMFUL|RAID_PLAYER_DISPELLABLE', { maxFrameCount = 1,
+			initializeFrame = function(f)
+				f:SetSize(w, h)
+				local e = f:CreateTexture(nil, 'OVERLAY')
+				e:SetAllPoints()
+				e:SetTexture('Interface/RaidFrame/Raid-FrameHighlights')
+				e:SetTexCoord(0.00781250, 0.55468750, 0.00781250, 0.27343750)
+				e:SetBlendMode('ADD')
+				f:AddDispelTypeTexture(e, { style = STYLE.PreserveAsset })
+			end })
+	end
 	c.auraUnit = c.unit
 end
 
