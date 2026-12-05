@@ -711,29 +711,70 @@ function Style.Container(owner)
 	end
 	return box
 end
--- A field to type in: sunk (dark, a shadow under its top edge) in a one-pixel grey line; its word
--- grey while it only says what it is for; under the cursor the lamp is in it, as in a row.
--- Style.Field(owner, l, t, r, b) -> field (the box l, t, r, b in from owner's sides);
--- field:SetShown(on). Style.FIELD_HINT is the resting word's colour.
-Style.FIELD_HINT = { 0.62, 0.60, 0.56 }
-function Style.Field(owner, l, t, r, b)
-	local field = {}
-	field.fill = owner:CreateTexture(nil, "BACKGROUND", nil, 2)
-	field.fill:SetColorTexture(0, 0, 0, 0.6)
-	field.fill:SetPoint("TOPLEFT", l or 0, -(t or 0))
-	field.fill:SetPoint("BOTTOMRIGHT", -(r or 0), b or 0)
-	field.shade = owner:CreateTexture(nil, "BACKGROUND", nil, 3)
-	field.shade:SetColorTexture(1, 1, 1, 1)
-	field.shade:SetPoint("TOPLEFT", field.fill)
-	field.shade:SetPoint("TOPRIGHT", field.fill)
-	field.shade:SetHeight(6)
-	if field.shade.SetGradient and CreateColor then field.shade:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, 0.7)) end
-	field.hair = Style.Hairframe(owner, field.fill, { 0.60, 0.56, 0.50, 0.55 })
-	function field:SetShown(on)
-		self.fill:SetShown(on and true or false)
-		self.shade:SetShown(on and true or false)
-		self.hair:SetShown(on)
+-- A field to type in, set into the page (the box of the mock the player circled, "search box kinda
+-- sexy", which was three of our own materials): the darker stone sunk FIELD_IN under its row's top
+-- and over its foot, a soft shadow inside its top and left, the bark rim round it, its lens at its
+-- right. Its word is its owner's: Style.FIELD_HINT while it only says what the field is for.
+-- Under the cursor the field itself is lit, never a lamp laid in it: the same rim added over
+-- itself, the inside lifted (measured in game: rim 60-96 to 115-183, inside 11 to 32).
+-- Style.Field(owner) -> field; field:SetShown(on), field:Lit(on).
+Style.FIELD_HINT = { 0.5, 0.5, 0.5 }
+local FIELD_IN = 3
+function Style.Field(owner)
+	local field = { all = {}, lit = {} }
+	local function keep(t, lit)
+		local list = lit and field.lit or field.all
+		list[#list + 1] = t
+		return t
 	end
+	local stone = keep(owner:CreateTexture(nil, "BACKGROUND", nil, 2))
+	Style.Stone(stone, "you", 0.6)
+	stone:SetPoint("TOPLEFT", 0, -FIELD_IN)
+	stone:SetPoint("BOTTOMRIGHT", 0, FIELD_IN)
+	local top = keep(Style.Unsnapped(owner:CreateTexture(nil, "BACKGROUND", nil, 3)))
+	top:SetTexture([[Interface\Common\ShadowOverlay-Top]], "CLAMP", "CLAMP")
+	top:SetPoint("TOPLEFT", stone)
+	top:SetPoint("TOPRIGHT", stone)
+	top:SetHeight(12)
+	top:SetAlpha(0.7)
+	local left = keep(Style.Unsnapped(owner:CreateTexture(nil, "BACKGROUND", nil, 3)))
+	left:SetTexture([[Interface\Common\ShadowOverlay-Left]], "CLAMP", "CLAMP")
+	left:SetPoint("TOPLEFT", stone)
+	left:SetPoint("BOTTOMLEFT", stone)
+	left:SetWidth(12)
+	left:SetAlpha(0.7)
+	-- the rim's line on the stone's edge (its art is drawn 4 round the box it is given)
+	for _, t in ipairs(Style.BarkRim(owner, 1, FIELD_IN + 1, 1, FIELD_IN + 1)) do keep(Style.Unsnapped(t)) end
+	for _, t in ipairs(Style.BarkRim(owner, 1, FIELD_IN + 1, 1, FIELD_IN + 1)) do
+		keep(Style.Unsnapped(t), true)
+		t:SetBlendMode("ADD")
+		t:SetDrawLayer("BORDER", 2)
+		t:SetAlpha(0.9)
+	end
+	local lift = keep(owner:CreateTexture(nil, "BACKGROUND", nil, 4), true)
+	lift:SetColorTexture(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.10)
+	lift:SetBlendMode("ADD")
+	lift:SetPoint("TOPLEFT", stone, 1, -1)
+	lift:SetPoint("BOTTOMRIGHT", stone, -1, 1)
+	local lens = keep(owner:CreateTexture(nil, "OVERLAY"))
+	lens:SetSize(13, 13)
+	lens:SetPoint("RIGHT", -9, 0)
+	lens:SetAtlas("common-search-magnifyingglass")
+	local shown, lit = true, false
+	local function paint()
+		for _, t in ipairs(field.all) do t:SetShown(shown) end
+		for _, t in ipairs(field.lit) do t:SetShown(shown and lit) end
+		if lit then lens:SetVertexColor(1, 0.9, 0.6) else lens:SetVertexColor(1, 1, 1) end
+	end
+	function field:SetShown(on)
+		shown = on and true or false
+		paint()
+	end
+	function field:Lit(on)
+		lit = on and true or false
+		paint()
+	end
+	paint()
 	return field
 end
 -- Every icon of ours (the player, 2026-12-05: the game's icon files carry a grey bevel of their
@@ -1384,15 +1425,10 @@ function Style.List(content, onEnter, onPress, onMenu)
 		end
 		function row:SetField(on)
 			if on and not self.field then
-				self.field = Style.Field(self, 0, 1, 0, 1)
-				self.lens = self.face:CreateTexture(nil, "OVERLAY")
-				self.lens:SetSize(18, 18)
-				self.lens:SetPoint("RIGHT", -12, 0)
-				self.lens:SetAtlas("common-search-magnifyingglass")
+				self.field = Style.Field(self)
 			end
 			if self.field then
 				self.field:SetShown(on)
-				self.lens:SetShown(on and true or false)
 			end
 			self.isField = on and true or false
 		end
@@ -1494,11 +1530,12 @@ function Style.List(content, onEnter, onPress, onMenu)
 		end
 		function row:Paint()
 			local on = self.chosen
-			-- a field under the cursor is lit as a row is, its hint staying grey
-			self.lamp:SetShown(on)
+			-- a field under the cursor is lit by its own rim (Style.Field), its word bright; a row by the lamp
+			self.lamp:SetShown(on and not self.isField)
+			if self.field then self.field:Lit(on and self.isField) end
 			-- its number to set: gold between lit arrows while the row is the cursor's
 			if self.number then self.number:SetStepped(on and self.number:IsShown(), true) end
-			local c = (self.isField and self.dim) and Style.FIELD_HINT or (on and not self.isField) and Style.GOLD
+			local c = self.isField and ((self.dim and not on) and Style.FIELD_HINT or Style.PARCHMENT) or on and Style.GOLD
 				or (self.dim or self.slab) and Style.NAME or Style.PARCHMENT
 			self.text:SetTextColor(c[1], c[2], c[3])
 			if self.icon then Style.IconAlpha(self.icon, self.dim and not on and 0.7 or 1) end

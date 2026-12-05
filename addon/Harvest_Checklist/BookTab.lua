@@ -4402,15 +4402,10 @@ local function makeRow(i)
 	b:SetHeight(ROW_H)
 	-- the search's field (Home's Find, a box to type in), every list's (Style.Field), the magnifier
 	-- at its right
-	b.field = S.Field(b, 0, 1, 0, 1)
-	b.lens = b:CreateTexture(nil, "ARTWORK")
-	b.lens:SetSize(18, 18)
-	b.lens:SetPoint("RIGHT", -12, 0)
-	b.lens:SetAtlas("common-search-magnifyingglass")
+	b.field = S.Field(b)
 	-- lit, the window's one selection (Style.Lamp)
 	b.lit = S.Lamp(b)
 	b.field:SetShown(false)
-	b.lens:Hide()
 	-- the hairline under a row, as every list's (Style.lua)
 	b.rule = solid(b, "BACKGROUND", 3)
 	b.rule:SetPoint("BOTTOMLEFT", 10, 0)
@@ -4602,13 +4597,15 @@ function UI.paintRow(b, it)
 	if b.shownRight ~= right then b.shownRight = right b.right:SetText(right) end
 	b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
 end
--- a row lit or not: the lamp, its name in gold over its own colour; the search's field lit the
--- same, its words as they were
+-- a row lit or not: the lamp, its name in gold over its own colour; the search's field by its own
+-- rim (Style.Field), its words bright
 function UI.setLit(b, on)
 	on = on and true or false
 	b.isLit = on
-	b.lit:SetShown(on)
-	local c = (on and b.form ~= "box") and S.GOLD or b.base or S.PARCHMENT
+	local box = b.form == "box"
+	b.lit:SetShown(on and not box)
+	b.field:Lit(on and box)
+	local c = on and (box and S.PARCHMENT or S.GOLD) or b.base or S.PARCHMENT
 	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 end
 -- one item given its frame: a heading or a note, else a row or a tile
@@ -4657,12 +4654,11 @@ function UI.paintItem(it, s, nh, nr)
 		local art = tile and UI.tileArt(b) or b.art
 		for _, t in ipairs(art and art.all or {}) do t:SetShown(tile) end
 		b.field:SetShown(box)
-		b.lens:SetShown(box)
 		b.icon:ClearAllPoints()
 		b.name:ClearAllPoints()
 		b.right:ClearAllPoints()
-		-- the selection: a row's across it, a tile's and the field's inside their lines
-		local inset = tile and 3 or box and 1 or 0
+		-- the selection: a row's across it, a tile's inside its line
+		local inset = tile and 3 or 0
 		b.lit:ClearAllPoints()
 		b.lit:SetPoint("TOPLEFT", inset, -inset)
 		b.lit:SetPoint("BOTTOMRIGHT", -inset, inset)
