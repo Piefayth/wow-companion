@@ -63,10 +63,9 @@ end
 -- it shows. With a room, words too wide for it are cut: the longest first, down to one width that
 -- lets all fit (a row's long name gives way before "Map" does), each cut ending in the game's "...",
 -- and never under LEGEND.word (a cut shorter than that says nothing): prompts that still do not
--- fit are left out, the last in the order given first. Its words are the Small face at full
--- parchment, its glyphs 18 (about 1.4 of the words, as Blizzard's own persistent legend sets them:
--- 11 px words by 14 px glyphs): at the row face and a 24 glyph the strip was fat and a descender
--- swung the space under the keys from tab to tab (the player, 2026-12-05).
+-- fit are left out, the last in the order given first. Its words are the Body face, as the rest
+-- of the window's are (in Small they looked odd beside everything TV-sized, the player,
+-- 2026-12-05), its glyphs 18 (at 24 the strip under them was fat).
 local LEGEND_BOX, LEGEND_PAST = 18, 4
 local LEGEND = { box = LEGEND_BOX, past = LEGEND_PAST, glyph = LEGEND_BOX + 2 * LEGEND_PAST, gap = 4, between = 20, word = 60 }
 Style.LEGEND = LEGEND
@@ -77,8 +76,7 @@ function Style.Legend(foot, left, right)
 	local function glyph(i, key, x)
 		local a = arts[i]
 		if not a then
-			a = { tex = foot:CreateTexture(nil, "ARTWORK"), text = foot:CreateFontString(nil, "OVERLAY", Style.FONT.caption) }
-			a.text:SetTextColor(Style.PARCHMENT[1], Style.PARCHMENT[2], Style.PARCHMENT[3])
+			a = { tex = foot:CreateTexture(nil, "ARTWORK"), text = foot:CreateFontString(nil, "OVERLAY", Style.FONT.row) }
 			arts[i] = a
 		end
 		local atlas, padded = setArt(key)
@@ -94,7 +92,7 @@ function Style.Legend(foot, left, right)
 		end
 		a.text:SetText(abbreviation(key))
 		a.text:ClearAllPoints()
-		a.text:SetPoint("LEFT", foot, "LEFT", x, Style.Line(Style.SIZE.caption))
+		a.text:SetPoint("LEFT", foot, "LEFT", x, Style.Line(Style.SIZE.row))
 		return math.max(LEGEND.box, a.text:GetStringWidth())
 	end
 	function legend:Set(prompts, room)
@@ -109,8 +107,7 @@ function Style.Legend(foot, left, right)
 		for i, pr in ipairs(prompts) do
 			local label = labels[i]
 			if not label then
-				label = foot:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
-				label:SetTextColor(Style.PARCHMENT[1], Style.PARCHMENT[2], Style.PARCHMENT[3])
+				label = foot:CreateFontString(nil, "OVERLAY", Style.FONT.row)
 				label:SetWordWrap(false)
 				label:SetJustifyH("LEFT")
 				labels[i] = label
@@ -153,7 +150,7 @@ function Style.Legend(foot, left, right)
 			local w = math.min(widths[i], cap)
 			if w < widths[i] then label:SetWidth(w) end
 			label:ClearAllPoints()
-			label:SetPoint("LEFT", foot, "LEFT", x, Style.Line(Style.SIZE.caption))
+			label:SetPoint("LEFT", foot, "LEFT", x, Style.Line(Style.SIZE.row))
 			label:Show()
 			x = x + w + LEGEND.between
 		end

@@ -144,10 +144,11 @@ local BAND = 34 -- the band's foot, where the art's rule begins (28 inside the r
 -- ascenders and descenders Style.CLEAR from its edges)
 local GAP = 7
 -- RULE_FOOT: the band's rule's foot; FOOT: the legend's strip under the well, a prompt's glyph as
--- drawn (Style.LEGEND's 18) with at least Style.CLEAR over and under it (at 20 with 24 glyphs every
--- tab's stood over the well's border and the rim; at 40 the strip was fat, the player, 2026-12-05;
+-- drawn (Style.LEGEND's 18) and its Body words with at least Style.CLEAR over and under them (at 20
+-- with 24 glyphs every tab's stood over the well's border and the rim; at 40 the strip was fat; at
+-- 28 with Small words it looked odd beside everything TV-sized, the player, 2026-12-05;
 -- tools/test_tabs.py holds the clearance)
-local RULE_FOOT, FOOT = 37, 28
+local RULE_FOOT, FOOT = 37, 32
 local WELL_TOP = RULE_FOOT + GAP
 
 -- The window's foot, with the keyboard and mouse: what the window offers to
