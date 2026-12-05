@@ -100,7 +100,6 @@ local function shoulder(name, key, dir)
 			local w = window()
 			if tap and w and WC.IsFocused(w) then
 				w.SelectTab(w.currentTab + dir)
-				aim(w)
 			end
 		end
 	end)
@@ -371,7 +370,6 @@ keys:SetScript("OnEvent", function(_, event)
 	for i, tab in ipairs(w.Tabs) do tab:SetAlpha(i == 1 and 1 or DIM_TAB) end
 	if not WC.IsFocused(w) then return end
 	for _, k in ipairs(FIGHT_KEYS) do SetOverrideBindingClick(w, true, k[1], k[2]) end
-	aim(w)
 end)
 
 -- The page's button: square's action as a button at the bottom left of the

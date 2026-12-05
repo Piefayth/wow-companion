@@ -89,6 +89,15 @@ def titles(window):
     return out
 
 
+def aims(window):
+    """Every tab change, a shoulder's or WC.Companion.ShowTab's, moves Blizzard's cursor onto the new
+    page: left on a button the change hid, any QUEST_LOG_UPDATE focuses the world map (QuestMapFrame.lua's
+    full update), a Lua error and the controller's cursor suspended (2026-12-05)."""
+    select = re.search(r"(?ms)^\tfunction frame\.SelectTab\(.*?^\tend$", window)
+    if select and "WC.Window.AimPage()" in select.group(0):
+        return []
+    return ["choosing a tab leaves Blizzard's cursor where it was, on a page now hidden"]
+
 STAND_IN = r"""
 local hooks = {}
 local function obj()
@@ -202,6 +211,7 @@ def main():
                     if px == 1 and names is sets[0] and o.scale < 0.6:
                         problems.append("%d wide: %r drawn at %.2f of its size, too small to read" % (w, n, o.scale))
     problems += titles(text)
+    problems += aims(text)
     problems += foot(text)
     problems += labels(text)
     problems += scrolls()

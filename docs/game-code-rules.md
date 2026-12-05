@@ -179,3 +179,9 @@ refused, so circle is bound the same way (measured 2026-11-27).
 
 - **Never `SetIsFrameBuffer` on a window** (2026-12-04, measured on the Companion window):
   it stripped every texture from the whole game's UI (GPU errors) until a reload.
+
+- **Blizzard's controller cursor never stays on a hidden frame of ours**: hide what it is on and
+  move it first (our window's tabs aim it at the new page; a page that is one stop makes its stop a
+  frame shown at every place). With a hidden current button, Blizzard's quest log update focuses the
+  world map whether it is open or not; unopened that session, it is a Lua error and every window's
+  cursor suspended until a reload (2026-12-05, after an agent's `WC.Companion.ShowTab`).

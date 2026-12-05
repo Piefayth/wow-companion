@@ -5716,10 +5716,13 @@ local function build(p)
 	UI.mini:SetScript("OnMouseUp", function(_, button)
 		if button == "LeftButton" and nav:Top().place.kind == "map" and not UI.dragFrom then UI.mapClick() end
 	end)
-	-- the page is one stop for Blizzard's cursor: the rows column, walked by the page's own cursor
-	WC.MarkFocusable(UI.scroll)
-	-- the page walks its own cursor: Blizzard's stays on this one stop, never up onto the tabs
-	WC.HoldCursor(UI.scroll)
+	-- the page is one stop for Blizzard's cursor, walked by the page's own cursor: the page's
+	-- whole body, shown at every place (the rows column hides on the Map and the Chart, and a
+	-- hidden current button makes any QUEST_LOG_UPDATE focus the world map: a Lua error and the
+	-- controller's cursor suspended, 2026-12-05)
+	WC.MarkFocusable(UI.shift)
+	-- Blizzard's stays on this one stop, never up onto the tabs
+	WC.HoldCursor(UI.shift)
 	-- the layout at every size (the design, section 6: rows = clamp(width x 0.55, 240, 340), the
 	-- preview the rest, its map the preview's width and the panel's height less its lines' room: a window onto the map's art at the art's own scale both ways, never the art stretched).
 	-- Home's rows hold its tiles, so its preview is the narrower side (UI.homeSplit); where there is
@@ -5920,7 +5923,7 @@ WC.Companion.AddTab("Compendium", function(p)
 			if WC.Aim.Holds("compendium", keyOf(r.e)) then return WC.Aim.Words(true) end
 			return #GD.places(r.placed or placeOf(r.e, r.map)) > 0 and WC.Aim.Words(false) or nil
 		end,
-		first = function() return UI.scroll end,
+		first = function() return UI.shift end,
 		-- the foot's words: cross names the row it goes into (or its action), circle the place behind
 		prompts = function()
 			if WC.Mouse() then return {} end
