@@ -170,9 +170,9 @@ B.REFUSED = {
 	ItemNotFound = "Gone: sold or cancelled",
 	NotEnoughMoney = "Not enough gold",
 	HigherBid = "Someone bid more", BidIncrement = "Someone bid more", MinBid = "Someone bid more",
-	BidOwn = "That is your own auction",
-	IsBusy = "The house is busy: cross asks again", Unavailable = "The house is busy: cross asks again",
-	DatabaseError = "The house is busy: cross asks again",
+	BidOwn = "your own",
+	IsBusy = "busy", Unavailable = "busy",
+	DatabaseError = "busy",
 }
 -- an error number the house sent, in words (nil names: the house's own number)
 function B.Refused(err, names)

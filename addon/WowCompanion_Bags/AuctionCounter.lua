@@ -64,29 +64,28 @@ local function reason(id, asking, lines)
 		shown = shown + 1
 	end
 	if asking and not placed then lines[#lines + 1] = yoursLine() end
-	if #rungs == 0 then lines[#lines + 1] = { text = "None up at the read", kind = "dim" } end
+	if #rungs == 0 then lines[#lines + 1] = { text = "none up", kind = "dim" } end
 	if asking then
 		local ahead = B.Ahead(rungs, asking)
 		local _, _, e = band(id)
 		local perDay = e and e.perDay or 0
-		lines[#lines + 1] = { text = perDay > 0 and ("%s ahead of you: about %s at %s a day"):format(WC.Style.Count(ahead),
+		lines[#lines + 1] = { text = perDay > 0 and ("%s ahead, about %s at %s a day"):format(WC.Style.Count(ahead),
 			ahead / perDay < 1 and (function(h) return h == 1 and "1 hour" or ("%d hours"):format(h) end)(math.max(1, math.floor(ahead / perDay * 24 + 0.5)))
 				or ("%d days"):format(math.floor(ahead / perDay + 0.5)), WC.Style.Count(perDay))
-			or ("%s ahead of you"):format(WC.Style.Count(ahead)) }
+			or ("%s ahead"):format(WC.Style.Count(ahead)) }
 	end
 	return lines
 end
 
 -- Selling ---------------------------------------------------------------------------------------
-local function away() if not open() then return "Away from the house: the prices hold until you post there." end end
-local selling = { id = "selling", title = "Selling", empty = "Nothing in your bags has a price at the house.", note = away,
+local selling = { id = "selling", title = "Selling", empty = "nothing to post",
 	icon = function() return "Auctioneer", true end }
 function selling.head()
 	local n, total = 0, 0
 	for _, e in ipairs(WC.AuctionPlan()) do
 		if e.post then n, total = n + 1, total + (WC.AuctionAsking(e.key) or e.p) * e.q end
 	end
-	return n > 0 and ("%d to post   about %s"):format(n, money(total)) or "Nothing left to post"
+	return n > 0 and ("%d to post   about %s"):format(n, money(total)) or "none to post"
 end
 function selling.items()
 	local plan = WC.AuctionPlan()
@@ -124,7 +123,7 @@ function selling.items()
 	end
 	for i, v in ipairs(WC.AuctionVisit()) do
 		out[#out + 1] = { key = "posted:" .. i, name = v.link or WAIT, detail = v.ok and ("posted x%d at %s"):format(v.q or 1, money(v.each))
-			or "the house refused it", dim = true, label = i == 1 and "POSTED THIS VISIT" or nil }
+			or "refused", dim = true, label = i == 1 and "POSTED THIS VISIT" or nil }
 	end
 	return out
 end
@@ -136,7 +135,7 @@ function selling.panel(t, item)
 	for _, l in ipairs(e.whyLines or {}) do lines[#lines + 1] = l end
 	if e.deposit then lines[#lines + 1] = { text = "Deposit", value = money(e.deposit) } end
 	if e.post then
-		lines[#lines + 1] = { text = "If it sells you get", value = money(asking * e.q * (1 - (Mk().Cut(house()) or 0.05))) }
+		lines[#lines + 1] = { text = "If sold", value = money(asking * e.q * (1 - (Mk().Cut(house()) or 0.05))) }
 		local lengths = T().Lengths()
 		if e.length and lengths[e.length] then lines[#lines + 1] = { text = ("Up for %s"):format(tostring(lengths[e.length]):lower()), kind = "dim" } end
 	end
@@ -144,7 +143,7 @@ function selling.panel(t, item)
 end
 
 -- Yours -------------------------------------------------------------------------------------------
-local yours = { id = "yours", title = "Yours", empty = "No auctions of yours are up: the house tells them as it opens.",
+local yours = { id = "yours", title = "Yours", empty = "none up",
 	icon = function() return [[Interface\Icons\INV_Scroll_03]] end }
 local function beaten(a)
 	local rungs = ladder(a.id)
@@ -154,7 +153,7 @@ local function beaten(a)
 	return false
 end
 function yours.head()
-	return open() and "as the house tells them" or "as the house last told them"
+	return open() and "live" or "as last seen"
 end
 function yours.items()
 	local runs = { beaten = {}, first = {}, out = {} }
@@ -186,18 +185,17 @@ function yours.panel(t, item)
 		lines[#lines + 1] = { text = a.left < 3600 and ("%d min left"):format(math.floor(a.left / 60)) or ("%d hours left"):format(math.floor(a.left / 3600)) }
 	end
 	local cost = open() and C_AuctionHouse.GetCancelCost and C_AuctionHouse.GetCancelCost(a.auction)
-	lines[#lines + 1] = { text = cost and ("Cancelling returns it by mail and costs %s"):format(money(cost))
-		or "Cancelling returns it by mail; the house names its cost there", kind = cost and nil or "dim" }
+	if cost then lines[#lines + 1] = { text = "Cancel costs", value = money(cost) } end
 	t:Lines(lines)
 end
 
 -- Collect -------------------------------------------------------------------------------------------
-local collect = { id = "collect", title = "Collect", empty = "Nothing of the house's waits in the mail.",
+local collect = { id = "collect", title = "Collect", empty = "nothing waiting",
 	icon = function() return "Mailbox", true end }
 function collect.head()
 	local w = T().Waiting()
 	if w.unknown then return ("unknown since %s"):format(ago(w.asOf)) end
-	return w.live and "the mailbox now" or ("as of the mailbox %s"):format(ago(w.asOf))
+	return w.live and "live" or ("mailbox %s"):format(ago(w.asOf))
 end
 function collect.items()
 	local w = T().Waiting()
@@ -217,25 +215,17 @@ function collect.items()
 	end
 	return out
 end
-function collect.panel(t)
-	local w = T().Waiting()
-	local lines = { { text = w.live and "Read from the mailbox, now" or ("From the record, as of the mailbox %s"):format(ago(w.asOf)), kind = "dim" } }
-	if not T().MailOpen() then lines[#lines + 1] = { text = "Open a mailbox to take it.", kind = "dim" } end
-	t:Lines(lines)
-end
+function collect.panel(t) t:Lines({}) end
 
 -- The Counter -------------------------------------------------------------------------------------
 local counter = { id = "counter", title = "Counter", layout = "full" }
 -- the Scan door's words, and whether it presses now: the server's 15 minutes counted down to the
 -- second (WC.Market.ScanWait, Market's own record of the last scan asked, across the account)
 local function scanWords()
-	local own = Mk().Latest(house(), true)
 	local wait = math.ceil(Mk().ScanWait())
-	local mine = own and ("your scan " .. ago(own.taken)) or "you have never scanned"
-	if Mk().Reading() then return "reading the house", false end
-	if wait > 0 then return ("%s; next scan in %d:%02d"):format(mine, math.floor(wait / 60), wait % 60), false end
-	if not open() then return mine .. "; ready, scan at the house", false end
-	return mine .. "; ready, scan now", true
+	if Mk().Reading() then return "reading", false end
+	if wait > 0 then return ("next in %d:%02d"):format(math.floor(wait / 60), wait % 60), false end
+	return "ready", open()
 end
 local function scanRow()
 	local row = { key = "scan", name = "Scan", icon = [[Interface\Icons\INV_Misc_Spyglass_02]] }
@@ -245,18 +235,14 @@ local function scanRow()
 	return row
 end
 function counter.head()
-	-- one age: the newest read of the house, whoever made it (the Scan door says yours)
+	-- the house and one age: its newest read, whoever made it (the Scan door says yours); open, "open"
 	local any = Mk().Latest(house())
-	return any and ("read " .. ago(any.taken)) or "never read"
-end
-function counter.note()
-	local h = house()
-	return open() and ("%s, the house is open"):format(h) or ("%s house, away from it: every number as last read"):format(h)
+	return ("%s   %s"):format(house(), open() and "open" or any and ("read " .. ago(any.taken)) or "never read")
 end
 -- a scan being read: how far along
 function counter.progress()
 	local n, total = Mk().Reading()
-	if n then return n, total or 0, total and ("Reading the scan: %s of %s"):format(WC.Style.Count(n), WC.Style.Count(total)) or "Scan asked" end
+	if n then return n, total or 0, total and ("%s of %s"):format(WC.Style.Count(n), WC.Style.Count(total)) or "asked" end
 end
 function counter.items()
 	local plan = WC.AuctionPlan()
@@ -274,13 +260,13 @@ function counter.items()
 	local w = T().Waiting()
 	local out = { scanRow() }
 	out[1].label = "AT THE HOUSE"
-	out[#out + 1] = { key = "selling", name = "Selling", detail = post > 0 and ("%d to post"):format(post) or "nothing to post",
+	out[#out + 1] = { key = "selling", name = "Selling", detail = post > 0 and ("%d to post"):format(post) or "none",
 		right = post > 0 and money(about) or nil, icon = "Auctioneer", atlas = true, go = selling, dim = post == 0 }
 	out[#out + 1] = { key = "yours", name = "Yours", detail = active > 0 and ("%d up, %d beaten"):format(active, beat) or "none up",
 		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = active == 0 }
-	out[#out + 1] = { key = "buying", name = "Buying", detail = "find and buy anything on the house",
+	out[#out + 1] = { key = "buying", name = "Buying",
 		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = X.front }
-	out[#out + 1] = { key = "collect", name = "Collect", detail = w.unknown and ("unknown since %s"):format(ago(w.asOf)) or #w.rows > 0 and ("%d waiting"):format(#w.rows) or "nothing waiting",
+	out[#out + 1] = { key = "collect", name = "Collect", detail = w.unknown and ("unknown since %s"):format(ago(w.asOf)) or #w.rows > 0 and ("%d waiting"):format(#w.rows) or "none",
 		right = w.money > 0 and money(w.money) or nil, icon = "Mailbox", atlas = true, go = collect, dim = #w.rows == 0, label = "AT THE MAILBOX" }
 	return out
 end
@@ -289,13 +275,13 @@ function counter.panel(t, item)
 	local own, any = Mk().Latest(h, true), Mk().Latest(h)
 	local lines = {}
 	if item and item.key == "scan" then
-		lines[#lines + 1] = { text = ("YOUR NEWEST SCAN  %s"):format(own and ago(own.taken) or "never"), kind = "head" }
+		lines[#lines + 1] = { text = ("YOUR SCAN  %s"):format(own and ago(own.taken) or "never"), kind = "head" }
 		if own and own.items then
 			local n = 0
 			for _ in pairs(own.items) do n = n + 1 end
-			lines[#lines + 1] = { text = ("%s items up then"):format(WC.Style.Count(n)) }
+			lines[#lines + 1] = { text = "Items", value = WC.Style.Count(n) }
 		end
-		if any and any ~= own then lines[#lines + 1] = { text = ("Blizzard's hourly prices %s, fetched on your PC even with the game closed"):format(ago(any.taken)) } end
+		if any and any ~= own then lines[#lines + 1] = { text = "Blizzard's prices", value = ago(any.taken) } end
 		return t:Lines(lines)
 	end
 	-- since the mailbox was last opened: what sold and what ran out
@@ -304,14 +290,22 @@ function counter.panel(t, item)
 	for _, r in ipairs(w.rows) do
 		if r.kind == "sold" then sold = sold + 1 elseif r.kind == "back" then back = back + 1 end
 	end
-	lines[#lines + 1] = { text = "SINCE YOU LAST TOOK THE MAIL", kind = "head" }
-	lines[#lines + 1] = { text = ("Sold %d for %s"):format(sold, money(w.money)) }
-	lines[#lines + 1] = { text = ("Came back %d"):format(back) }
+	lines[#lines + 1] = { text = "SINCE THE MAIL", kind = "head" }
+	lines[#lines + 1] = { text = ("Sold %d"):format(sold), value = money(w.money) }
+	lines[#lines + 1] = { text = "Came back", value = tostring(back) }
 	t:Lines(lines)
 end
 
 -- the tab lives in the Agent's window (OptionalDeps): with the Agent off there is no tab, never an error
 if WC.Companion and WC.Companion.AddTab then
+	-- the tab's count: the rows to post
+	if WC.Companion.TabCount then
+		WC.Companion.TabCount("Auction", function()
+			local n = 0
+			for _, e in ipairs(WC.AuctionPlan()) do if e.post then n = n + 1 end end
+			return n
+		end)
+	end
 	WC.Companion.AddTab("Auction", function(p)
 		tool = WC.ToolPage(p, counter, "Auction")
 		X.tool = tool

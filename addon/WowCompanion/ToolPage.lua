@@ -2,13 +2,14 @@
 -- (player/research/window-information-design-2026-12-04.md, section 1: the trail, the back prompt that
 -- names where circle goes, cross in and circle out, square as "Guide me there", headings as labels that
 -- are never stops, nothing that opens or closes, a wait that says how far along it is), drawn as the
--- visual critique of 2026-12-04 asked (player/research/visual-critique-auction-errands-r1.md): a
--- header band across the page (inside: a back chevron, the earlier crumbs small, the place's title large
--- in gold with its icon; the front page: its title alone, unbanded; at the band's right the place's
--- state, its age then gold), the body as the place draws it ("full": rows across the whole page, what
--- they say written under them; "split": the rows 55%, a thin vine, then the picture and the reason for
--- them 45%), and a legend band at the foot (S.Legend: the game's pad glyphs as Blizzard's own prompts size
--- them, left-aligned, a prompt with no press here absent). The scroll bar shows only when the rows overflow.
+-- visual critique of 2026-12-04 asked (player/research/visual-critique-auction-errands-r1.md), on the
+-- one page every tab of the window shares (player/research/companion-unity-concepts.md, A): its header
+-- in the window's header band (p.host.head, the page's own frame there; p.host.left the page's left
+-- edge in it): a back chevron, the earlier crumbs small, the place's title large in gold with its icon,
+-- the place's state at the right; the body as the place draws it ("full": rows across the whole page,
+-- what they say written under them; "split": the rows 55%, a thin vine, then the picture and the
+-- reason for them 45%); what the pad does here is pad.prompts(), said in the window's one legend on its
+-- foot (sent "PAGE_LEGEND" when it changes). The scroll bar shows only when the rows overflow.
 -- The page is one stop for Blizzard's cursor (held there, WC.HoldCursor, so it never wanders up onto
 -- the window's tabs) and walks its own: d-pad up and down along the rows, left and right the row's own
 -- sideways value (Selling's price), cross the row's one thing, circle out. One cursor: the chosen row is
@@ -38,7 +39,7 @@
 -- tool.linesTop down in the picture column (under a picture of the panel's own, Errands' route), or
 -- under the rows on a full page; tool.chart (WC.Chart at the picture column's top, tool:ShowChart(on)).
 local S = WC.Style
-local HEAD, LEGEND, NOTE, PROGRESS = 40, 36, 22, 18 -- the bands' heights; the note's and the bar's
+local NOTE, PROGRESS = 22, 18 -- the note's height and the bar's
 local SPLIT = 0.55 -- the rows' share of a split page
 local BLOCK = 340 -- a block of facts: its values' column at most this far in
 local tools = {}
@@ -71,33 +72,19 @@ function WC.ToolPage(p, home, name)
 	tools[name] = tool
 	local BX, BY = S.BLEED_X, S.BLEED_Y
 
-	-- the ground: one stone, the bands a shade darker over it
+	-- the ground: one stone
 	S.PageRock(p)
 	local stone = S.Well(p, "claude", nil, false, { "Top" })
 	stone:SetPoint("TOPLEFT", -BX, BY)
 	stone:SetPoint("BOTTOMRIGHT", BX, -BY)
-	local function band(top)
-		local b = CreateFrame("Frame", nil, p)
-		b:SetHeight(top and HEAD or LEGEND)
-		b:SetPoint(top and "TOPLEFT" or "BOTTOMLEFT", -BX, top and BY or -BY)
-		b:SetPoint(top and "TOPRIGHT" or "BOTTOMRIGHT", BX, top and BY or -BY)
-		b.shade = b:CreateTexture(nil, "BACKGROUND")
-		b.shade:SetAllPoints()
-		b.shade:SetColorTexture(0, 0, 0, 0.32)
-		b.rule = b:CreateTexture(nil, "BORDER")
-		b.rule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.7)
-		b.rule:SetHeight(1)
-		b.rule:SetPoint(top and "BOTTOMLEFT" or "TOPLEFT")
-		b.rule:SetPoint(top and "BOTTOMRIGHT" or "TOPRIGHT")
-		return b
-	end
-	local head, foot = band(true), band(false)
-	tool.head, tool.foot = head, foot
+	-- the header, in the window's header band
+	local head, LEFT = p.host.head, p.host.left
+	tool.head = head
 
 	-- the header: back chevron, crumbs, icon and title; the state at the right
 	local back = CreateFrame("Button", nil, head)
 	back:SetSize(24, 24)
-	back:SetPoint("LEFT", BX + 6, 0)
+	back:SetPoint("LEFT", LEFT - 4, 0)
 	back.art = back:CreateTexture(nil, "ARTWORK")
 	back.art:SetAllPoints()
 	back.art:SetAtlas("common-icon-backarrow")
@@ -111,13 +98,13 @@ function WC.ToolPage(p, home, name)
 	title:SetWordWrap(false)
 	local state = S.Font(head, S.FONT.row)
 	state:SetJustifyH("RIGHT")
-	state:SetPoint("RIGHT", -BX - 12, 0)
+	state:SetPoint("RIGHT", -12, 0)
 	state:SetWordWrap(false)
 	tool.crumbs, tool.title, tool.state, tool.back = crumbs, title, state, back
 
-	-- under the band: the note and the bar
+	-- at the page's top: the note and the bar
 	local note = S.Font(p, S.FONT.caption)
-	note:SetPoint("TOPLEFT", 6, -(HEAD - BY) - 4)
+	note:SetPoint("TOPLEFT", 6, -4)
 	note:SetPoint("RIGHT", -6, 0)
 	note:SetWordWrap(false)
 	local progress = S.Progress(p)
@@ -127,7 +114,7 @@ function WC.ToolPage(p, home, name)
 
 	-- the body: the rows' column, a thin vine, the picture column
 	local body = CreateFrame("Frame", nil, p)
-	body:SetPoint("BOTTOMRIGHT", 0, LEGEND - BY + 4)
+	body:SetPoint("BOTTOMRIGHT")
 	local rows = CreateFrame("Frame", nil, body)
 	rows:SetPoint("TOPLEFT")
 	rows:SetPoint("BOTTOMLEFT")
@@ -274,10 +261,6 @@ function WC.ToolPage(p, home, name)
 	empty:SetPoint("RIGHT", -10, 0)
 	empty:SetJustifyH("LEFT")
 
-	-- the legend: what each key does here, the game's glyphs, left to right in a fixed order
-	local legend = S.Legend(foot, BX + 12, BX + 30)
-	tool.legend = legend
-
 	function tool:Top() return self.nav:Top().place end
 	function tool:Chosen()
 		for _, it in ipairs(self.items) do
@@ -359,16 +342,15 @@ function WC.ToolPage(p, home, name)
 	end
 
 	-- the header band's words: inside, the chevron, the earlier crumbs folded from the front until they
-	-- fit, the icon and the title; the front, its title alone on the bare stone
+	-- fit, the icon and the title; the front, its title alone at the page's left edge
 	local function header(place)
 		local names = trail()
 		local n = #names
 		local inside = n > 1
-		head.shade:SetShown(inside)
 		back:SetShown(inside)
 		state:SetText(place.head and place.head(tool) or "")
-		local x = inside and (BX + 36) or (BX + 12)
-		local room = p:GetWidth() + 2 * BX - x - (state:GetStringWidth() + BX + 30)
+		local x = inside and (LEFT + 26) or LEFT
+		local room = head:GetWidth() - x - (state:GetStringWidth() + 30)
 		local earlier = {}
 		for i = 1, n - 1 do earlier[i] = names[i] end
 		local folded = 0
@@ -399,7 +381,7 @@ function WC.ToolPage(p, home, name)
 		title:SetWidth(math.max(20, room - (after - x) - iconRoom))
 	end
 
-	-- the legend's prompts: cross, circle, square, triangle, then the d-pad's sideways
+	-- the legend's prompts (the window's legend orders them: cross, circle, square, triangle, the d-pad)
 	local function prompts()
 		if WC.Mouse() then return {} end
 		local out, it, place = {}, tool:Chosen(), tool:Top()
@@ -416,13 +398,12 @@ function WC.ToolPage(p, home, name)
 		return out
 	end
 	tool.Prompts = prompts
-	local function drawLegend() legend:Set(prompts()) end
 
 	-- the body's columns, by the place's layout
 	local function layoutBody(full, top)
 		body:ClearAllPoints()
 		body:SetPoint("TOPLEFT", 0, -top)
-		body:SetPoint("BOTTOMRIGHT", 0, (foot:IsShown() and (LEGEND - BY + 4) or 0))
+		body:SetPoint("BOTTOMRIGHT")
 		-- widths from the page's own (the body spans it), never a frame's anchors resolved later
 		local w = p:GetWidth()
 		local split = full and w or math.floor(w * SPLIT)
@@ -445,9 +426,9 @@ function WC.ToolPage(p, home, name)
 		local place = self:Top()
 		self.layout = place.layout or "split"
 		local full = self.layout == "full"
-		-- the band, the note and the bar under it
+		-- the header, the note and the bar
 		header(place)
-		local top = HEAD - BY
+		local top = 0
 		local words = place.note and place.note(self) or nil
 		note:SetText(words or "")
 		note:SetShown(words ~= nil)
@@ -462,7 +443,6 @@ function WC.ToolPage(p, home, name)
 			progress:Set(done, total or 1, said)
 			top = top + PROGRESS + 8
 		end
-		foot:SetShown(not WC.Mouse())
 		layoutBody(full, top + 6)
 		content:SetWidth(math.max(1, rows:GetWidth() - (barWell:IsShown() and WC.ScrollBar.ROOM or 0)))
 		-- the rows
@@ -520,8 +500,8 @@ function WC.ToolPage(p, home, name)
 			if place.decorate then place.decorate(self) end
 		end
 		if at then inView(at) end
-		-- the legend from the rows just drawn and the one chosen among them
-		drawLegend()
+		-- the window's legend says the keys of the row just chosen
+		WC.Send("PAGE_LEGEND")
 	end
 
 	-- the secure button cross presses for what the game takes only from a hardware press
@@ -540,8 +520,6 @@ function WC.ToolPage(p, home, name)
 		if place.hidden then place.hidden(tool) end
 	end)
 	p.pad = {
-		-- the page draws its own legend (its band): the window's legend leaves its keys to it
-		legend = true,
 		move = function(dx, dy)
 			-- up is -1, down 1 (WindowKeys' move keys)
 			if dy ~= 0 then return tool:Move(dy) end

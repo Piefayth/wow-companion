@@ -323,8 +323,7 @@ end
 -- height is told by what is round it, as light from the top left would. The
 -- page's lower well beside it takes its shadow over whatever lies
 -- there (WC.Style.CastOn, drawn in a frame of the caller's over the lower
--- well's contents and under the vines); the window's top shadow is cut over
--- it (Window.lua, page.raised); its own stone lighter, nearer
+-- well's contents and under the vines); its own stone lighter, nearer
 -- the light, a faint lit line along its top and left edges. RAISED: the stone's shade;
 -- the shadow a 1-wide solid line fading over 12 at half dark.
 local RAISED = { shade = 0.8, cast = 1, soft = 12, alpha = 0.5, rim = 0.08 }
@@ -623,6 +622,30 @@ local function fill(owner, layer, sub)
 	t:SetColorTexture(1, 1, 1, 1)
 	return t
 end
+-- The one selection's look, on any frame of ours: the bronze wash and its two lines (a list's chosen
+-- row, the Chat page's lit conversation, the settings row under the cursor). Style.Lit(owner) -> lit;
+-- lit:Set(on).
+function Style.Lit(owner)
+	local lit = { wash = fill(owner, "BACKGROUND", 2), top = fill(owner, "BORDER"), foot = fill(owner, "BORDER") }
+	lit.wash:SetAllPoints()
+	lit.wash:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], LIT.wash)
+	lit.top:SetPoint("TOPLEFT")
+	lit.top:SetPoint("TOPRIGHT")
+	lit.foot:SetPoint("BOTTOMLEFT")
+	lit.foot:SetPoint("BOTTOMRIGHT")
+	for _, t in ipairs({ lit.top, lit.foot }) do
+		t:SetHeight(1)
+		t:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], LIT.line)
+	end
+	function lit:Set(on)
+		on = on and true or false
+		self.wash:SetShown(on)
+		self.top:SetShown(on)
+		self.foot:SetShown(on)
+	end
+	lit:Set(false)
+	return lit
+end
 local function makeLabel(content)
 	local l = WC.ChildFrame("Frame", content, true)
 	l:SetHeight(16)
@@ -683,18 +706,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 		row.rule:SetPoint("BOTTOMRIGHT")
 		row.rule:SetHeight(1)
 		row.rule:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 0.16)
-		row.wash = fill(row, "BACKGROUND", 2)
-		row.wash:SetAllPoints()
-		row.wash:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], LIT.wash)
-		row.top = fill(row, "BORDER")
-		row.top:SetPoint("TOPLEFT")
-		row.top:SetPoint("TOPRIGHT")
-		row.top:SetHeight(1)
-		row.foot = fill(row, "BORDER")
-		row.foot:SetPoint("BOTTOMLEFT")
-		row.foot:SetPoint("BOTTOMRIGHT")
-		row.foot:SetHeight(1)
-		for _, t in ipairs({ row.top, row.foot }) do t:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], LIT.line) end
+		row.lit = Style.Lit(row)
 		-- a bar behind the row (a rung's quantity) and a mark down its left (bought through, yours)
 		row.bar = fill(row, "BACKGROUND", 3)
 		row.bar:SetPoint("TOPRIGHT", 0, -4)
@@ -797,9 +809,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 		end
 		function row:Paint()
 			local on = self.chosen
-			self.wash:SetShown(on)
-			self.top:SetShown(on)
-			self.foot:SetShown(on)
+			self.lit:Set(on)
 			local c = on and Style.GOLD or self.dim and Style.NAME or Style.PARCHMENT
 			self.text:SetTextColor(c[1], c[2], c[3])
 			if self.icon then self.icon:SetAlpha(self.dim and not on and 0.7 or 1) end

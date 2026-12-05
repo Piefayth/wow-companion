@@ -47,7 +47,7 @@ if not (WC.Companion and WC.Companion.AddTab) then return end
 local C = HarvestChecklist
 local B, T = C.Book, C.Places
 local S = WC.Style
-local ROW_H, HEAD_H, TRAIL_H, CHIP_H = 30, 30, 40, 22 -- a row, a heading, the trail's band, the chips' strip
+local ROW_H, HEAD_H, TRAIL_H, CHIP_H = 30, 30, 40, 22 -- a row, a heading, the header band (the window's), the chips' strip
 -- Home's tiles: a tile's height, its least width, the gap between tiles (as many across as fit, up
 -- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
 -- the need's name (two lines' room, never cut: a word too long for its tile has a short name, p.short),
@@ -1068,11 +1068,6 @@ function FX.keep(h, it)
 end
 -- whether typing is possible now: the keys with the mouse, the controller's keyboard addon with the pad
 function FX.canType() return WC.Mouse() or SimpleControllerKeyboard ~= nil end
-function FX.help()
-	local how = FX.canType() and "Cross types (with the mouse, a click and the keys)."
-		or "Typing needs Simple Controller: Keyboard; the needs below need none."
-	return ("Searches what Harvest saw: names, titles, services, what is sold, taught or dropped, what an object gave, quests and zones, by the start of each word. %s"):format(how)
-end
 
 -- The quick picks: a need, and what answers it: a service, or a fact of a kind of thing (Book's
 -- B.FACTS: a vendor that repairs; a trainer of a kind the game gave, C_Trainer.GetTrainerType, 0
@@ -1371,7 +1366,7 @@ local function haulRows(t, scope, hours)
 end
 local function haulList(ent)
 	local D = WC.LootData
-	if not (D and D.Haul) then return { { note = "Loot's tallies are not loaded.", key = "note" } }, false, "" end
+	if not (D and D.Haul) then return { { note = "Loot not loaded", key = "note" } }, false, "" end
 	local scope = (ent.filter or "all") == "all" and "session" or "all"
 	local h = D.Haul(scope)
 	local hours = scope == "session" and h.at and math.max(1 / 60, (time() - h.at) / 3600) or nil
@@ -1537,9 +1532,9 @@ function MK.yours()
 	return out
 end
 function MK.list(ent)
-	if not WC.Market then return { { note = "Market's prices are not loaded.", key = "note" } }, false end
+	if not WC.Market then return { { note = "Market not loaded", key = "note" } }, false end
 	local latest = MK.fresh()
-	if not latest then return { { note = "No read of the house yet: a scan at the auction house starts it.", key = "note" } }, false end
+	if not latest then return { { note = "never read", key = "note" } }, false end
 	if not MK.queue then MK.queue, MK.qi = WC.Market.Items(MK.house()), 1 end
 	local filter = ent.filter or "all"
 	local out = {}
@@ -1585,7 +1580,7 @@ function MK.list(ent)
 				out[#out + 1] = r
 			end
 		end
-		if #out == 0 then out[1] = { note = "Nothing of yours the house has read: what you carry, post or the fund holds shows here.", key = "note" } end
+		if #out == 0 then out[1] = { note = "none", key = "note" } end
 		return out, false, ("%s, read %s"):format(MK.house(), MK.ago(latest.taken))
 	end
 	-- every item's facts not made yet: nothing shown but the page's one status (the market's reader)
@@ -1628,7 +1623,7 @@ function MK.list(ent)
 		out[#out + 1] = MK.row(id, S_[id])
 		byId[id] = out[#out]
 	end
-	if #out == 0 then out[1] = { note = "None at the newest read.", key = "note" } end
+	if #out == 0 then out[1] = { note = "none", key = "note" } end
 	MK.made[filter] = { rows = out, byId = byId }
 	return out, false, right
 end
@@ -1900,7 +1895,8 @@ local function findList(ent)
 	local pmap, px, py = player()
 	-- the box: cross types where typing is possible (its words in the preview say how, or why not)
 	local typed = FX.want or FX.query
-	local box = { key = "find:box", box = true, name = typed ~= "" and typed or "Find anything", right = "", why = FX.help(),
+	local box = { key = "find:box", box = true, name = typed ~= "" and typed or "Search", right = "",
+		why = not FX.canType() and "needs Simple Controller: Keyboard" or nil,
 		act = function(b) FX.type(b) end, actWords = "Type", atlas = "common-search-magnifyingglass" }
 	if not (C.Ready() and FX.built) then return { box }, true end
 	if FX.query == "" then
@@ -2564,7 +2560,7 @@ local function thingList(ent)
 			out[#out + 1] = r
 		end
 	end
-	if #out == 0 then out[1] = { note = "Nothing more is known of it yet.", key = "note" } end
+	if #out == 0 then out[1] = { note = "nothing more known", key = "note" } end
 	return out, false
 end
 
@@ -2586,7 +2582,7 @@ end
 local function homeItems()
 	local pmap = player()
 	local out = {}
-	out[1] = { key = "home:find", name = FX.query ~= "" and FX.query or "Find anything", go = P.list("find", nil, "Find"), box = true, placeholder = FX.query == "" }
+	out[1] = { key = "home:find", name = FX.query ~= "" and FX.query or "Search", go = P.list("find", nil, "Find"), box = true, placeholder = FX.query == "" }
 	local status = { key = "home:status", note = "", status = true }
 	out[2] = status
 	local nHere, nearest, nd = 0, nil, nil
@@ -2606,7 +2602,8 @@ local function homeItems()
 				end
 			end
 		end
-		status.note = ("%s things known"):format(S.Count(known))
+		-- the header's fact (drawTrail)
+		FX.known = ("%s known"):format(S.Count(known))
 	end
 	local so = C.Ready() and "" or " so far"
 	out[#out + 1] = { heading = pmap and zoneName(pmap) or "Here", key = "head:here" }
@@ -2737,7 +2734,6 @@ end
 -- 5.1's 60 upvalues each otherwise). The rows column's items as drawn (UI.items), the stops among
 -- them (UI.stops: index into UI.items, in order), the page's own cursor (UI.sel: a stop's index).
 local UI = { rowPool = {}, headPool = {}, crumbs = {}, chips = {}, facts = {}, items = {}, stops = {}, sel = 1 }
-UI.LEGEND_H = 36 -- the legend's band (the tool pages')
 local page
 
 local function window() return WC.Companion.window and WC.Companion.window() end
@@ -3731,7 +3727,7 @@ function UI.drawMapPlace(ent)
 	if ground then
 		local _, px, py = player()
 		local d = px and math.sqrt((px - ground.x) ^ 2 + (py - ground.y) ^ 2)
-		lines = { "|cffffd100Ground never walked|r", d and ("%s from you; walk it with Harvest mode on (every nameplate, off the screen too)"):format(yards(d)) or "Walk it with Harvest mode on (every nameplate, off the screen too)" }
+		lines = { "|cffffd100Ground never walked|r", d and yards(d) or nil }
 	elseif chosen then
 		local all = factLines(chosen)
 		lines = { join({ all[1], all[2] }, "  "), join({ all[3], all[#all] ~= all[3] and all[#all] or nil }, "  ") }
@@ -3961,7 +3957,9 @@ local function drawTrail()
 	local room = UI.trail:GetWidth() - 40
 	-- laid out again only when its words, its room or the back button changed: a draw that leaves
 	-- the trail as it was touches none of its frames (the player saw the head stutter)
-	local count = UI.model and nav:Top().place.kind == "list" and (UI.model.right or (UI.model.count and tostring(UI.model.count))) or ""
+	local kind = nav:Top().place.kind
+	local count = UI.model and (kind == "list" and (UI.model.right or (UI.model.count and tostring(UI.model.count)))
+		or kind == "home" and FX.known) or ""
 	if count ~= UI.countText then
 		UI.countText = count
 		UI.count:SetText(count)
@@ -3979,7 +3977,7 @@ local function drawTrail()
 		end
 		return w <= room
 	end)
-	local x = UI.back:IsShown() and 34 or 10
+	local x = UI.left + (UI.back:IsShown() and 26 or 0)
 	for i = 1, math.max(#crumbs, #UI.crumbs) do
 		local b = UI.crumbs[i]
 		local c = crumbs[i]
@@ -4389,17 +4387,16 @@ local function draw()
 	UI.relay = model.items ~= UI.laid or UI.content:GetWidth() ~= UI.laidW
 	-- rowSaid: what each entry's rows say now in the place shown (the record handler compares what
 	-- a record makes them say with this)
-	-- Home looks like no inner page (the design, section 3): its top line is the search, no trail;
-	-- every place inside has the trail's band
+	-- the header (the window's header band): Home its name and what is known, every place inside the
+	-- back chevron and the trail
 	local home = nav:Depth() == 1
 	UI.back:SetShown(not home)
-	UI.trail:SetShown(not home)
 	drawTrail()
 	drawChips(model)
-	-- the body under the trail and the chips
+	-- the body under the chips
 	UI.body:ClearAllPoints()
-	UI.body:SetPoint("TOPLEFT", 0, -((home and 0 or TRAIL_H) + (model.chips and CHIP_H or 0) + 2))
-	UI.body:SetPoint("BOTTOMRIGHT", 0, UI.foot:IsShown() and (UI.LEGEND_H - S.BLEED_Y) or 0)
+	UI.body:SetPoint("TOPLEFT", 0, -((model.chips and CHIP_H or 0) + 2))
+	UI.body:SetPoint("BOTTOMRIGHT")
 	L.W.log(C.BookFinding())
 	-- the one status (L): a list with nothing yet, the bar; Home, the bar in its status line (drawn
 	-- with the line, UI.paintItem); a list with rows says it on its last line (M.of)
@@ -5072,48 +5069,18 @@ function FX.type(b)
 	end
 end
 
--- the legend: cross, circle, square, triangle, then the sticks and the d-pad, the game's glyphs
-UI.LEGEND_ORDER = { PAD1 = 1, PAD2 = 2, PAD3 = 3, PAD4 = 4, PADRSTICK = 5, PADDLEFT = 6, PADDUP = 7 }
-function UI.drawLegend()
-	local pad = page and page.pad
-	local list = {}
-	if pad and not WC.Mouse() then
-		for _, pr in ipairs(pad.prompts and pad.prompts() or {}) do list[#list + 1] = pr end
-		local sq = pad.squareLabel and pad.squareLabel()
-		if sq then list[#list + 1] = { "PAD3", sq } end
-	end
-	table.sort(list, function(a, b) return (UI.LEGEND_ORDER[a[1]] or 9) < (UI.LEGEND_ORDER[b[1]] or 9) end)
-	UI.legend:Set(list)
-	local show = #list > 0
-	if UI.foot:IsShown() ~= show then
-		UI.foot:SetShown(show)
-		UI.body:SetPoint("BOTTOMRIGHT", 0, show and (UI.LEGEND_H - S.BLEED_Y) or 0)
-	end
-end
-
--- the page's frames: the trail's band along the top (the tool pages' header: the back arrow, the
--- crumbs, the place's name in the title face, the count at the right), the chips' strip under it on
--- a List with a filter, the legend's band at the foot, and the body: the rows column on the dark
--- stone, the preview beside it on the light (Home's rows wider, for its tiles; a page too narrow
--- for a map worth reading beside them has the rows alone)
+-- the page's frames: the header in the window's header band (p.host.head: the back arrow, the crumbs,
+-- the place's name in the title face, the count at the right), the chips' strip at the page's top on
+-- a List with a filter, and the body: the rows column on the dark stone, the preview beside it on the
+-- light (Home's rows wider, for its tiles; a page too narrow for a map worth reading beside them has
+-- the rows alone). What the pad does is the window's one legend's (pad.prompts, "PAGE_LEGEND").
 local function build(p)
 	page = p
 	S.PageRock(p)
-	UI.trail = CreateFrame("Frame", nil, p)
-	UI.trail:SetPoint("TOPLEFT")
-	UI.trail:SetPoint("TOPRIGHT")
-	UI.trail:SetHeight(TRAIL_H)
-	local band = UI.trail:CreateTexture(nil, "BACKGROUND")
-	band:SetAllPoints()
-	band:SetColorTexture(0, 0, 0, 0.32)
-	local rule = UI.trail:CreateTexture(nil, "BORDER")
-	rule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.7)
-	rule:SetHeight(1)
-	rule:SetPoint("BOTTOMLEFT")
-	rule:SetPoint("BOTTOMRIGHT")
+	UI.trail, UI.left = p.host.head, p.host.left
 	UI.back = CreateFrame("Button", nil, UI.trail)
 	UI.back:SetSize(26, 26)
-	UI.back:SetPoint("LEFT", 4, 0)
+	UI.back:SetPoint("LEFT", UI.left - 4, 0)
 	local lt = UI.back:CreateTexture(nil, "ARTWORK")
 	lt:SetAllPoints()
 	lt:SetAtlas("common-icon-backarrow")
@@ -5133,28 +5100,15 @@ local function build(p)
 	UI.measure = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.title)
 	UI.measure:Hide()
 	UI.chipBar = CreateFrame("Frame", nil, p)
-	UI.chipBar:SetPoint("TOPLEFT", 0, -TRAIL_H)
-	UI.chipBar:SetPoint("TOPRIGHT", 0, -TRAIL_H)
+	UI.chipBar:SetPoint("TOPLEFT")
+	UI.chipBar:SetPoint("TOPRIGHT")
 	UI.chipBar:SetHeight(CHIP_H)
 	local cb = UI.chipBar:CreateTexture(nil, "BACKGROUND")
 	cb:SetAllPoints()
 	cb:SetColorTexture(0, 0, 0, 0.25)
-	UI.foot = CreateFrame("Frame", nil, p)
-	UI.foot:SetHeight(UI.LEGEND_H)
-	UI.foot:SetPoint("BOTTOMLEFT", -S.BLEED_X, -S.BLEED_Y)
-	UI.foot:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
-	local fshade = UI.foot:CreateTexture(nil, "BACKGROUND")
-	fshade:SetAllPoints()
-	fshade:SetColorTexture(0, 0, 0, 0.32)
-	local frule = UI.foot:CreateTexture(nil, "BORDER")
-	frule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.7)
-	frule:SetHeight(1)
-	frule:SetPoint("TOPLEFT")
-	frule:SetPoint("TOPRIGHT")
-	UI.legend = S.Legend(UI.foot, S.BLEED_X + 12, S.BLEED_X + 12)
 	UI.body = CreateFrame("Frame", nil, p)
-	UI.body:SetPoint("TOPLEFT", 0, -TRAIL_H)
-	UI.body:SetPoint("BOTTOMRIGHT", 0, UI.LEGEND_H - S.BLEED_Y)
+	UI.body:SetPoint("TOPLEFT")
+	UI.body:SetPoint("BOTTOMRIGHT")
 	-- the slide moves this, inside the body
 	UI.shift = CreateFrame("Frame", nil, UI.body)
 	UI.shift:SetPoint("TOPLEFT")
@@ -5437,8 +5391,6 @@ end
 WC.Companion.AddTab("Compendium", function(p)
 	build(p) -- while hidden, where making frames costs the cursor nothing
 	p.pad = {
-		-- the page says its keys on its own legend band (the tool pages'); the window's leaves them to it
-		legend = true,
 		move = function(dx, dy) UI.move(dx, dy) end,
 		triangle = function() UI.triangle() end,
 		-- R3: the chosen creature's heat map on or off
@@ -5511,7 +5463,7 @@ WC.Companion.AddTab("Compendium", function(p)
 		setCircle()
 		E.follow()
 		drawArrow()
-		UI.drawLegend()
+		WC.Send("PAGE_LEGEND")
 		-- each reader's slice (L: the one owner of what is arriving); one that brought something the
 		-- page shows draws it: places found patch their rows (below), anything else the list anew
 		for _, r in ipairs(L.R) do

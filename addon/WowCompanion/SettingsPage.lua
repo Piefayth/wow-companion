@@ -1,17 +1,15 @@
 -- The settings page: one column of settings rows in our window, each row one
 -- controller stop (Rows.lua: left and right change it, confirm opens a
 -- dropdown's menu or presses a button, up and down move between rows). The
--- page is three sunk wells (below): the section names down the left beside
--- their rows; the rows from there to the right edge, name at the left,
--- control at the edge, the chat's vine between sections; the focused
--- row's note in the well under them, its name in gold, where Blizzard shows
--- a tooltip.
+-- window's one page (below): each section's name a label over its rows, a row's
+-- name at the left and its control at the edge, the focused row's note in the
+-- page's one well at its foot.
 -- Owned by Core so it works without the Agent; each addon adds its own rows.
 -- Shown in a window of its own (the minimap mark, Blizzard's AddOns settings)
 -- or inside another frame (the Companion window's Settings tab).
 --
 --   WC.SettingsPage.Add(row)     row: { kind = "dropdown" | "slider" | "button" | "key" | "fact",
---                                section (its name in the names well), label and text
+--                                section (its label over its rows), label and text
 --                                (its note; each a string or a function giving it), order (lower
 --                                first; a section goes where its first row does),
 --                                and by kind:
@@ -36,49 +34,42 @@ WC.SettingsPage = Page
 local rows = {}    -- every row added: { row = the caller's table, frame = once made }
 local refreshers = {} -- one per made row whose shown value can change
 local facts = {}      -- one per made fact row: its name and value read again
-local headers = {} -- section name -> its name in the names well
+local headers = {} -- section name -> its label
 -- the controls 200 wide: Blizzard's 250 is for a 920-wide Settings window;
 -- in ours it took half of each row and dwarfed the names
-local ROW_H, GAP, CONTROL_W = 36, 24, 200
--- the names well's width from the page's left; a row's name inset from it;
--- the control's inset from the right edge (a slider's value text after it)
-local SPINE, LABEL_X, EDGE, VALUE_W = 170, 10, 8, 32
+local ROW_H, CONTROL_W = 36, 200
+-- a row's name in from the page's left; the control's inset from the right edge (a slider's value
+-- text after it)
+local LABEL_X, EDGE, VALUE_W = 12, 8, 32
 
 local page = CreateFrame("Frame", "WowCompanionSettingsPage", UIParent)
 page:Hide()
 
--- Three wells (WC.Style.Well), as the Chat tab is made of wells: the section
--- names down the left on the dark stone, the settings on the light stone, the
--- focused row's note under them on the dark (its name in gold), so the note
--- has a place of its own. Out to the page well's floor; fixed while the rows scroll.
-local FOOT, SEAM = 58, WC.Style.SEAM
+-- The window's one page (player/research/companion-unity-concepts.md, A): the rows on the page's
+-- stone, each section's name a label over its rows (small gold capitals on a vine, never a stop), the
+-- row under the cursor lit as every list's chosen row is (WC.Style.Lit); the focused row's note in the
+-- page's one well at its foot, its name in gold. The note is fixed while the rows scroll.
+local FOOT = 58
+local LABEL_H, LABEL_GAP = 16, 14 -- a section's label, and the room over it
 local BX, BY = WC.Style.BLEED_X, WC.Style.BLEED_Y
 local band = CreateFrame("Frame", nil, page)
-band:SetPoint("BOTTOMLEFT", SPINE, 0)
-band:SetPoint("BOTTOMRIGHT", 0, 0)
+band:SetPoint("BOTTOMLEFT")
+band:SetPoint("BOTTOMRIGHT")
 band:SetHeight(FOOT)
 WC.Style.PageRock(page)
-local function well(which, left, top, right, bottom, shade, raised, sunk)
-	local t = WC.Style.Well(page, which, shade, raised, sunk)
-	t:SetPoint("TOPLEFT", left[1], left[2], left[3], top)
-	t:SetPoint("BOTTOMRIGHT", right[1], right[2], right[3], bottom)
-	return t
-end
--- names: the left edge to the seam; settings: the seam to the right edge,
--- down to the note's seam; the note: under the settings
--- The dark wells raised (Style.lua's Well): the settings well lies lower,
--- between them, and takes the names well's shadow down its left edge in
--- place of its own
-local names = well("you", { page, "TOPLEFT", -BX }, BY, { page, "BOTTOMLEFT", SPINE - 2 - SEAM }, -BY, WC.Style.DEEPER, true)
-local settings = well("claude", { page, "TOPLEFT", SPINE - 2 }, BY, { band, "TOPRIGHT", BX }, SEAM, nil, false, { "Top" })
-well("you", { band, "TOPLEFT", -2 }, 0, { band, "BOTTOMRIGHT", BX }, -BY, WC.Style.DEEPER, true)
--- a setting's name and the note's title in LABEL; the section names in HEAD (WC.Style.Heading)
+local stone = WC.Style.Well(page, "claude", nil, false, { "Top" })
+stone:SetPoint("TOPLEFT", -BX, BY)
+stone:SetPoint("BOTTOMRIGHT", BX, -BY)
+local note = WC.Style.Well(page, "you", WC.Style.DEEPER, false, { "Top" })
+note:SetPoint("TOPLEFT", band, "TOPLEFT", -BX, 0)
+note:SetPoint("BOTTOMRIGHT", band, "BOTTOMRIGHT", BX, -BY)
+-- a setting's name and the note's title in LABEL
 local LABEL = WC.Style.LABEL
 local bandName = band:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
-bandName:SetPoint("TOPLEFT", 14, -10)
+bandName:SetPoint("TOPLEFT", LABEL_X, -10)
 bandName:SetPoint("RIGHT", -EDGE, 0)
 bandName:SetJustifyH("LEFT")
-bandName:SetTextColor(unpack(LABEL))
+bandName:SetTextColor(unpack(WC.Style.GOLD))
 local bandText = band:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 bandText:SetPoint("TOPLEFT", bandName, "BOTTOMLEFT", 0, -4)
 bandText:SetPoint("BOTTOMRIGHT", -EDGE, 2)
@@ -89,33 +80,23 @@ local function textOf(v)
 	if type(v) == "function" then return v() end
 	return v
 end
--- with no row under the cursor, what the band is for, dimmed
+-- with no row under the cursor, the well is empty: how to use the page is the legend's to say
 local described
 local function describe(row)
 	described = row
-	if row and row.text then
-		bandName:SetText(textOf(row.label))
-		bandText:SetText(textOf(row.text))
-		bandText:SetTextColor(1, 1, 1)
-	else
-		bandName:SetText("")
-		bandText:SetText("Move onto a setting to read what it does.")
-		bandText:SetTextColor(0.5, 0.5, 0.5)
-	end
+	bandName:SetText(row and row.text and textOf(row.label) or "")
+	bandText:SetText(row and row.text and textOf(row.text) or "")
 end
 
--- the rows and section names above it, in a scroll frame the controller's
--- cursor scrolls as it moves (SmartNavigation's HandleScroll), as wide
--- on the left as the wells, so the names reach the edge, and out to the
--- well's right edge so the section bands run under the chat's scroll bar
--- (WC.ScrollBar), the rows keeping clear of it as the turns do
+-- the rows and their labels, in a scroll frame the controller's cursor scrolls as it moves
+-- (SmartNavigation's HandleScroll); the scroll bar at its right (WC.ScrollBar)
 local barWell = CreateFrame("Frame", nil, page)
 barWell:SetPoint("TOPRIGHT", BX, BY)
-barWell:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", BX, SEAM)
+barWell:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", BX, 0)
 barWell:SetWidth(40)
 local scroll = CreateFrame("ScrollFrame", nil, page)
-scroll:SetPoint("TOPLEFT", -BX, 0)
-scroll:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", BX, SEAM + 3)
+scroll:SetPoint("TOPLEFT")
+scroll:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", 0, 4)
 local content = CreateFrame("Frame", nil, scroll)
 content:SetSize(1, 1)
 scroll:SetScrollChild(content)
@@ -125,14 +106,6 @@ scroll:SetScript("OnMouseWheel", function(self, delta)
 	local most = math.max(0, content:GetHeight() - self:GetHeight())
 	self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * ROW_H)))
 end)
--- the section names scroll with the rows but down the whole names well, past
--- the note's seam where the rows stop: their own clip, following the scroll child
-local namesClip = CreateFrame("Frame", nil, page)
-namesClip:SetClipsChildren(true)
-namesClip:SetPoint("TOPLEFT", -BX, 0)
-namesClip:SetPoint("BOTTOMRIGHT", page, "BOTTOMLEFT", SPINE - 2 - SEAM, 0)
-local heads = CreateFrame("Frame", nil, namesClip)
-heads:SetAllPoints(content)
 local column = WC.ScrollBar.Build(barWell, scroll, 3, page:GetFrameLevel())
 WC.MarkIgnored(column)
 -- each of the bar's frames' level over its column's, kept as built: the bar is
@@ -146,40 +119,10 @@ local function collect(f)
 end
 collect(column)
 
--- The seams between the wells are the thick vine (WC.Style.VineLine): down
--- between the names and the settings, across between the settings and the
--- note, a T where they meet; over the scrolling rows, under the scroll bar
-local seams = CreateFrame("Frame", nil, page)
-seams:SetAllPoints()
-local down = WC.Style.Spine(seams, page, SPINE - 2 - SEAM / 2)
-local across = CreateFrame("Frame", nil, seams)
-across:SetHeight(16)
-across:SetPoint("LEFT", band, "TOPLEFT", -2 - SEAM / 2, SEAM / 2)
-across:SetPoint("RIGHT", band, "TOPRIGHT", BX, SEAM / 2)
-WC.Style.VineLine(across, "Thick", false, false, true)
-WC.Style.VineJoin(across, "Thick", "TRightBigPlain", "LEFT")
--- the section joints' frame: each joint carries its own stretch of the spine,
--- which near the page's top or foot reached past the spine's end, up through
--- the floor to the title rule (seen on screen, 2026-11-13); cut to the spine,
--- short of the spine's covers (WC.Style.SpineCovers)
-local joins = CreateFrame("Frame", nil, seams)
-joins:SetClipsChildren(true)
-joins:SetPoint("LEFT", page, -BX, 0)
-joins:SetPoint("RIGHT", page, BX, 0)
--- the names well's shadow on the settings, over their rows, dividers and
--- joints, under the spine
-local cast = CreateFrame("Frame", nil, seams)
-cast:SetAllPoints()
-WC.Style.CastOn(cast, settings, "LEFT")
-
-local capped = WC.Style.SpineCovers(seams, down)
-joins:SetPoint("TOP", down, 0, -WC.Style.COVER_CUT)
-joins:SetPoint("BOTTOM", down, 0, WC.Style.COVER_CUT)
-
--- One setting: a row from the names well to the right edge, its name at the left
+-- One setting: a row across the page, its name at the left
 -- and its control at the edge; the row is the one stop, the cursor just left
--- of its name. While the cursor or the mouse is on it, its control lights
--- (r.OnRowLit, set by each kind; Rows.lua): no shade of its own. The control
+-- of its name. While the cursor or the mouse is on it, the row is lit and its
+-- control lights (r.OnRowLit, set by each kind and wrapped in makeRows; Rows.lua). The control
 -- inside is out of the cycle, as in Blizzard's Settings.
 local function settingRow(row, step, prompt)
 	local r = CreateFrame("Button", nil, content)
@@ -450,71 +393,50 @@ local function fact(row)
 end
 local KINDS = { dropdown = dropdown, slider = slider, button = button, key = key, fact = fact }
 
--- a section's name in the names well, right-aligned beside its first row, and the
--- divider over the section (shown for every section but the first), from the
--- spine between the wells to the backing's right edge
+-- a section's label over its first row: small gold capitals on a thin vine, never a stop
 local function header(name)
 	if headers[name] then return headers[name] end
-	local h = WC.Style.Heading(heads)
-	h:SetWidth(SPINE - 24)
-	h:SetJustifyH("RIGHT")
-	h:SetText(name)
-	-- grown out of the thick spine between the wells, forged into it
-	-- (WC.Style.VineJoin). The joint is the seams' (joins: over the spine, following
-	-- the divider), never the scroll child's: what a scroll frame holds draws
-	-- at the scroll frame's level, under the spine whatever its own level, and
-	-- the spine then cut across every joint (seen on screen, 2026-11-12)
-	-- every other section on the dark stone
-	h.band = content:CreateTexture(nil, "BACKGROUND")
-	WC.Style.Stone(h.band, "you")
-	h.divider = CreateFrame("Frame", nil, content)
-	h.divider:SetHeight(16)
-	WC.Style.VineLine(h.divider, "", false, false, true)
-	h.join = CreateFrame("Frame", nil, joins)
-	h.join:SetSize(1, 1)
-	h.join:SetPoint("CENTER", h.divider, "LEFT")
-	WC.Style.VineJoin(h.join, "Thick", "TRightFromMediumPlain", "CENTER")
+	local h = CreateFrame("Frame", nil, content)
+	h:SetHeight(LABEL_H)
+	h.text = h:CreateFontString(nil, "OVERLAY", WC.Style.FONT.caps)
+	h.text:SetPoint("LEFT")
+	h.text:SetText(name)
+	h.text:SetTextColor(unpack(WC.Style.GOLD))
+	h.vine = CreateFrame("Frame", nil, h)
+	h.vine:SetHeight(16)
+	h.vine:SetPoint("LEFT", h.text, "RIGHT", 8, 0)
+	h.vine:SetPoint("RIGHT")
+	WC.Style.VineLine(h.vine, "Thin", false, true, true)
 	headers[name] = h
 	return h
 end
 
 -- Every row made once; the page laid out again whenever one is added:
--- sections in the order of their first row, rows in order within each, a gap
--- and a divider between sections.
+-- sections in the order of their first row, rows in order within each, each
+-- section under its label.
 local function sectionOf(e) return e.row.section or "General" end
 local function orderOf(e) return e.row.order or 50 end
--- The vines and the scroll bar above the drop shadow of whatever window shows
--- the page (the Companion's page well casts one from its top, its level + 20),
--- so the vines' joints read as joined; set on each show, as the page is moved
--- into another frame, which resets levels set before
+-- the scroll bar above the drop shadow of whatever window shows the page (the Companion's page
+-- well casts one from its top, its level + 20); set on each show, as the page is moved into another
+-- frame, which resets levels set before
 local function lift()
 	local base = page:GetFrameLevel() + WC.Style.OVER_SHADE
-	-- the joints, the shadow over them, the spine over both
-	seams:SetFrameLevel(base)
-	joins:SetFrameLevel(base)
-	cast:SetFrameLevel(base + 1)
-	down:SetFrameLevel(base + 2)
-	for _, h in pairs(headers) do h.join:SetFrameLevel(joins:GetFrameLevel()) end
-	across:SetFrameLevel(base + 3)
-	capped:SetFrameLevel(base + 4)
-	column:SetFrameLevel(base + 5)
-	for f, over in pairs(barLevels) do f:SetFrameLevel(base + 5 + over) end
+	column:SetFrameLevel(base)
+	for f, over in pairs(barLevels) do f:SetFrameLevel(base + over) end
 end
--- the joints, outside the scroll frame, shown only while their divider is
--- shown and inside it
-local function joints()
-	local top, bottom = scroll:GetTop(), scroll:GetBottom()
-	for _, h in pairs(headers) do
-		local y = h.divider:IsShown() and top and select(2, h.divider:GetCenter())
-		h.join:SetShown(y and y <= top and y >= bottom or false)
-	end
-end
-scroll:HookScript("OnVerticalScroll", joints)
 local function makeRows()
 	for _, e in ipairs(rows) do
 		if not e.frame then
 			local ok, made = pcall(KINDS[e.row.kind] or button, e.row)
-			if ok then e.frame = made
+			if ok then
+				e.frame = made
+				-- lit under the cursor as every list's chosen row is, its name gold
+				local look, own = WC.Style.Lit(made), made.OnRowLit
+				made.OnRowLit = function(on)
+					look:Set(on)
+					made.name:SetTextColor(unpack(on and WC.Style.GOLD or LABEL))
+					if own then own(on) end
+				end
 			else geterrorhandler()(("settings row %s: %s"):format(tostring(e.row.label), tostring(made))) end
 		end
 	end
@@ -534,41 +456,25 @@ local function layout()
 		end
 		return orderOf(a) < orderOf(b)
 	end)
-	local y, section, open, count = 6, nil, nil, 0
-	-- a section's band from the divider over it to the one under it
-	local function close(bottom)
-		if not open then return end
-		open.band:ClearAllPoints()
-		open.band:SetPoint("TOPLEFT", content, "TOPLEFT", BX + SPINE - 2, -open.top)
-		open.band:SetPoint("BOTTOMRIGHT", content, "TOPRIGHT", 0, -bottom)
-		open.band:SetShown(count % 2 == 0)
-	end
+	local y, section = 4, nil
 	for _, e in ipairs(rows) do
 		if e.frame then
 			local s = sectionOf(e)
 			if s ~= section then
+				if section then y = y + LABEL_GAP end
 				local h = header(s)
-				close(y + GAP / 2)
-				if section then y = y + GAP end
-				count = count + 1
-				h.top = section and (y - GAP / 2) or -7
-				open = h
-				h.divider:SetShown(section ~= nil)
-				h.divider:ClearAllPoints()
-				h.divider:SetPoint("LEFT", content, "TOPLEFT", BX + SPINE - 2 - SEAM / 2, -y + GAP / 2)
-				h.divider:SetPoint("RIGHT", content, "TOPRIGHT", 0, -y + GAP / 2)
+				h:ClearAllPoints()
+				h:SetPoint("TOPLEFT", content, "TOPLEFT", LABEL_X, -y)
+				h:SetPoint("RIGHT", content, "RIGHT", -(12 + WC.ScrollBar.ROOM), 0)
+				y = y + LABEL_H + 2
 				section = s
-				h:SetPoint("TOPRIGHT", content, "TOPLEFT", BX + SPINE - 18, -y - 10)
 			end
-			e.frame:SetPoint("TOPLEFT", BX + SPINE, -y)
+			e.frame:SetPoint("TOPLEFT", 0, -y)
 			y = y + ROW_H
 		end
 	end
-	close(math.max(y + GAP / 2, scroll:GetHeight() or 0))
 	content:SetHeight(math.max(y, 1))
 	lift()
-	joints()
-	C_Timer.After(0, joints) -- once the new layout's positions are resolved
 end
 -- the facts read fresh while the page is shown: at once, then every second
 local function readFacts()
@@ -602,7 +508,6 @@ end
 -- frame is the page's area: its holder decides the margin (the Companion
 -- window's pages already sit 12 px inside their well)
 function Page.ShowIn(frame)
-	frame.raised = names
 	page:SetParent(frame)
 	page:ClearAllPoints()
 	page:SetAllPoints()

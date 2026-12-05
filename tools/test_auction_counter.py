@@ -100,21 +100,24 @@ CreateColor = function() return {} end
 -- held to the room it is given.
 local function width(fs) return #(fs.text or "") * 6 end
 function FIT(tool, pageWidth)
-	local p = tool.head.parent
+	local p = PAGE
 	p.w = pageWidth
+	-- the window's header band: the page's width and its inset each side, less the close button's room
+	tool.head.w = pageWidth + 2 * WC.Style.PAGE_X - 22
 	tool:Draw()
 	local bad = {}
 	local where = tool:TrailWords() .. " at " .. pageWidth
 	if width(tool.title) > tool.title.w then bad[#bad + 1] = ("%s: the title %q is cut"):format(where, tool.title.text) end
-	-- the legend in its room in the band: each prompt its glyph's box, its words, the gap between prompts
+	-- the page's prompts in the window's legend band: from the page's left edge to the band's quiet
+	-- fact (Context, at most 90) at its right
 	local LEGEND = WC.Style.LEGEND
-	local room = pageWidth + 2 * WC.Style.BLEED_X - tool.legend.left - tool.legend.right
+	local room = pageWidth - 90
 	local wide, words = -LEGEND.between, {}
-	for i, pr in ipairs(tool.legend.prompts) do
+	for i, pr in ipairs(tool.Prompts()) do
 		wide = wide + LEGEND.glyph + LEGEND.gap + #pr[2] * 6 + LEGEND.between
 		words[i] = pr[2]
 	end
-	if tool.foot.shown and wide > room then
+	if wide > room then
 		bad[#bad + 1] = ("%s: the legend %q is %d wide in %d"):format(where, table.concat(words, ", "), wide, room)
 	end
 	-- each row: its name in its room, its value beside it
@@ -180,7 +183,7 @@ WC = {
 	HoldCursor = function(f) HELD = f end,
 	AfterCombat = function(f) f() end, Use = function() end, Has = function() end,
 	AuctionMoney = function(c) return math.floor(c) .. "c" end,
-	Companion = { LOG_KEEP = 300, AddTab = function(name, fill) TAB = fill end,
+	Companion = { LOG_KEEP = 300, AddTab = function(name, fill) TAB = fill end, TabCount = function(name, fn) COUNT = fn end,
 		Opens = function(kind, fn) OPENS = OPENS or {} OPENS[kind] = fn end, CanOpen = function() return true end,
 		Open = function() end, ShowTab = function() end },
 	Market = {
@@ -508,7 +511,7 @@ def page_widths():
     window = open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "Window.lua"), encoding="utf-8").read()
     style = open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read()
     sizes = [int(w) for w, _ in re.findall(r"\{ (\d+), (\d+) \}", re.search(r"local SIZES = \{(.*?)\n", window).group(1))]
-    rim = int(re.search(r"local RIM, TOP = (\d+)", window).group(1))
+    rim = int(re.search(r"local RIM, HEAD, FOOT = (\d+)", window).group(1))
     gap = int(re.search(r"local GAP = (\d+)", window).group(1))
     page_x = int(re.search(r"Style\.PAGE_X, Style\.PAGE_Y = (\d+)", style).group(1))
     return [w - 2 * (rim + gap) - 2 * page_x for w in sizes]
@@ -528,7 +531,7 @@ def main():
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
                  os.path.join(BAGS, "AuctionCounter.lua")):
         lua.execute(open(path, encoding="utf-8").read())
-    lua.execute("PAGE = CreateFrame('Frame')")
+    lua.execute("PAGE = CreateFrame('Frame') PAGE.host = { head = CreateFrame('Frame'), left = 19 }")
     lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
     o = lua.execute(WALK)
     problems = []
@@ -583,10 +586,10 @@ def main():
         problems.append("away from the house Selling still offers %r" % o["away_words"])
     if o["away_buy"] and re.match(r"(Price|Buy)", str(o["away_buy"])):
         problems.append("away from the house the Buy page still offers %r" % o["away_buy"])
-    want("the Scan door counts down", o["count_first"], "your scan 10 min ago; next scan in 12:34")
-    want("a second later, a second less", o["count_next"], "your scan 10 min ago; next scan in 12:33")
+    want("the Scan door counts down", o["count_first"], "next in 12:34")
+    want("a second later, a second less", o["count_next"], "next in 12:33")
     want("the countdown's seconds draw nothing", o["count_draws"], 0)
-    want("at zero, ready", o["count_ready"], "your scan 10 min ago; ready, scan now")
+    want("at zero, ready", o["count_ready"], "ready")
     want("at zero the door presses", o["count_press"], True)
     want("the events and the bus draw nothing in the frame they fire", o["draws_before_frame"], 0)
     want("however many asked, one Draw on the next frame", o["draws_in_frame"], 1)

@@ -182,7 +182,7 @@ end
 -- A plan --------------------------------------------------------------------------------------------
 local spine = { joints = {}, runs = {} }
 local function planPlace(plan)
-	local place = { id = "plan:" .. plan, title = plan, indent = SPINE, empty = "Every step of this plan is done." }
+	local place = { id = "plan:" .. plan, title = plan, indent = SPINE, empty = "all done" }
 	function place.head() return stopsDone(stopsOf(plan)) end
 	function place.items()
 		local stops = stopsOf(plan)
@@ -273,7 +273,7 @@ end
 
 -- The plans: rows across the page, each its stops done of all and where the next is; what the row is
 -- written under the rows ------------------------------------------------------------------------------
-local front = { id = "plans", title = "Errands", layout = "full", empty = "No errands: ask a conversation for a plan, or add one.",
+local front = { id = "plans", title = "Plans", layout = "full", empty = "no plans",
 	icon = function() return "Waypoint-MapPin-Untracked", true end }
 local function plans()
 	local order, seen = {}, {}
@@ -298,7 +298,7 @@ function front.items()
 		local to = headedTo(stops)
 		local d = to and yards(to.steps[1])
 		return { key = "plan:" .. plan, name = plan, right = stopsDone(stops), inline = true, icon = "Waypoint-MapPin-Untracked", atlas = true,
-			detail = to and ("next: %s%s"):format(to.name or "a stop", d and (", " .. d) or "") or "every stop done",
+			detail = to and ("next: %s%s"):format(to.name or "a stop", d and (", " .. d) or "") or "all done",
 			go = planPlace(plan), menu = menu(), square = plan ~= fol and { words = "Follow", fn = function()
 				for _, e in ipairs(E.Plan(plan)) do
 					if not e.doneAt and E.Where(e) then return E.Aim(e) end
@@ -339,6 +339,8 @@ function front.panel(t, item)
 	t:Lines(lines)
 end
 
+-- the tab's count: the plans
+WC.Companion.TabCount("Errands", function() return #plans() end)
 WC.Companion.AddTab("Errands", function(p)
 	tool = WC.ToolPage(p, front, "Errands")
 	routeFrame()

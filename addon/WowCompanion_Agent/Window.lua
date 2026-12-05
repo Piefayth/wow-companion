@@ -47,6 +47,11 @@ local showTab -- set once the window is built
 function WC.Companion.ShowTab(name)
 	if showTab and not InCombatLockdown() then return showTab(name) end
 end
+-- A tab's count after its name ("Errands 2": what waits there), from whoever fills the tab:
+-- WC.Companion.TabCount(name, fn() -> a number, or nil for none), read once a second while the
+-- window is shown
+local counts = {}
+function WC.Companion.TabCount(name, fn) counts[name] = fn end
 -- Status, the settings page's last section: what is running and the problems, as facts
 -- read fresh while the page is shown (SettingsPage.lua), a short colour-blind-safe word
 -- for good or bad and grey detail (WC.Style.GOOD...)
@@ -132,16 +137,22 @@ do
 	end)
 end
 
--- The window's layout, every margin decided here (the art carries none):
--- the rim stands on the frame's own bounds; every well is GAP inside the
--- rim's inner edge, GAP below the title rule's foot (three sides alike), and GAP
--- apart; their feet leave room for the legend's strip (FOOT, Jobs.lua).
--- tools/make_frame_art.py draws the window at these numbers to check them.
-local RIM, TOP = 6, 28 -- the rim's width; the top pieces' height (title band and rule)
-local BAND = 22.6 -- the title band's foot, where the art's rule begins
+-- The window's layout, every margin decided here (the art carries none), one page for every tab
+-- (player/research/companion-unity-concepts.md, A): the rim stands on the frame's own bounds; inside
+-- its top the header band (HEAD tall, a bronze rule under it), where each page says where it is
+-- (its own frame there, page.host.head); inside its bottom the legend band (FOOT tall, a rule over
+-- it), where the one legend says what the pad does (Jobs.lua); every well is GAP inside the rim's
+-- inner edge, GAP below the header's rule and GAP above the legend's, and GAP apart.
+-- tools/make_frame_art.py draws the bands at these numbers.
+local RIM, HEAD, FOOT = 6, 40, 36 -- the rim's width; the header band's and the legend band's heights
+local RULE = 3 -- either band's rule
+local TOP, BOTTOM = RIM + HEAD + 2 * RULE, RIM + FOOT + RULE -- the top pieces' height (to the rule's shadow); the bottom's
 local GAP = 7
-local RULE_FOOT, FOOT = 25.6, 20 -- RULE_FOOT: the title rule's foot
-local WELL_TOP = RULE_FOOT + GAP
+local RULE_FOOT = RIM + HEAD + RULE -- the header rule's foot
+local WELL_TOP, WELL_FOOT = RULE_FOOT + GAP, BOTTOM + GAP
+-- the page's left edge, from the frame's: the header's words, the legend and the page's own rows
+-- all start here (page wells at RIM + GAP, a page Style.PAGE_X inside its well)
+local LEFT = RIM + GAP + WC.Style.PAGE_X
 
 -- The window's foot, with the keyboard and mouse: what the window offers to
 -- press (the agent's offer, Cancel newest; Jobs.lua) hangs below its bottom rim
@@ -152,7 +163,7 @@ local WELL_TOP = RULE_FOOT + GAP
 -- pixel column fell between): the joins reach FOOT_SIDE outside the drawer's
 -- sides and FOOT_INNER inside them, and each runs from the rim's inner edge
 -- (RIM over the window's bottom) to the drawer's foot, FOOT_DEPTH under it.
-local FOOT_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Foot-%s-1]]
+local FOOT_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Foot-%s-2]]
 local FOOT_DEPTH, FOOT_SIDE, FOOT_INNER = 24, 9, 11
 local FOOT_H = RIM + FOOT_DEPTH + 0.5 -- the art's height
 -- the drawer's right side FOOT_RIGHT in from the window's, its buttons
@@ -170,7 +181,7 @@ local FOOT_DIVIDER = { 4, 14 }
 -- stretched; JOIN_H tall, down to the title rule's foot). The first piece is
 -- TABS_X in; each next its width and TAB_GAP on. The focus glow (FocusArt.lua) is drawn for
 -- these numbers.
-local TAB_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Tab-%s-4]]
+local TAB_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Tab-%s-5]]
 local PLAQUE_W, PLAQUE_H, PLAQUE_UP = 80, 34, 30
 local IDLE_HEAD = 7
 local RISE, JOIN_SIDE, JOIN_INNER = 26, 8, 12.5
@@ -227,21 +238,23 @@ local function nameFont(name, colour)
 end
 local TAB_FONT = nameFont("WowCompanionTabFont", NAME)
 local TAB_FONT_HL = nameFont("WowCompanionTabFontHighlight", NAME_HL)
-local TAB_FONT_LIT = nameFont("WowCompanionTabFontChosen", NAME_LIT)
+-- the chosen tab's name in gold and the idle plaques sunk: at a TV's distance the strip says where you
+-- are (the unity concepts: the chosen tab barely differed)
+local TAB_FONT_LIT = nameFont("WowCompanionTabFontChosen", WC.Style.GOLD)
+local IDLE_SHADE = 0.7
 local INSET = 4 -- the wells' border, as wide as its art
 -- every well's floor (its stone) starts WC.Style.FLOOR in; started at INSET,
 -- the border's fade lay on the dark panel and drew a dark line along the
 -- wells' inner edge (measured, 2026-11-12)
 local FLOOR = WC.Style.FLOOR
--- the title: a soft old gold, not Blizzard's bright yellow: the window's bronze lit
-local TITLE = { 0.90, 0.79, 0.55 }
-local CLOSE, CLOSE_PAD = 14, 3 -- the close button, inside the title band, CLOSE_PAD from the rim
+local CLOSE, CLOSE_PAD = 14, 8 -- the close button, at the header band's right end, CLOSE_PAD from the rim
 
 -- Our own frame art (tools/make_frame_art.py) on an owner's NineSlice pieces,
 -- on the owner's bounds: every piece rim wide, the top corners and edge top
--- tall, so a corner and the edge beside it share their pixels on screen.
-local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-%s-22]]
-local function dress(owner, art, rim, top)
+-- tall and the bottom ones bottom tall, so a corner and the edge beside it
+-- share their pixels on screen.
+local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-%s-23]]
+local function dress(owner, art, rim, top, bottom)
 	local slice = owner.NineSlice
 	if not slice then return end
 	local p = {}
@@ -262,8 +275,8 @@ local function dress(owner, art, rim, top)
 	p.BottomRightCorner:SetPoint("BOTTOMRIGHT", owner)
 	p.TopLeftCorner:SetSize(rim, top)
 	p.TopRightCorner:SetSize(rim, top)
-	p.BottomLeftCorner:SetSize(rim, rim)
-	p.BottomRightCorner:SetSize(rim, rim)
+	p.BottomLeftCorner:SetSize(rim, bottom)
+	p.BottomRightCorner:SetSize(rim, bottom)
 	p.TopEdge:SetPoint("TOPLEFT", p.TopLeftCorner, "TOPRIGHT")
 	p.TopEdge:SetPoint("BOTTOMRIGHT", p.TopRightCorner, "BOTTOMLEFT")
 	p.BottomEdge:SetPoint("TOPLEFT", p.BottomLeftCorner, "TOPRIGHT")
@@ -279,7 +292,7 @@ end
 local function inset(parent)
 	local made, well = pcall(CreateFrame, "Frame", nil, parent, "InsetFrameTemplate")
 	if not made or not well then well = CreateFrame("Frame", nil, parent) end
-	dress(well, "Inset", INSET, INSET)
+	dress(well, "Inset", INSET, INSET, INSET)
 	return well
 end
 
@@ -328,20 +341,55 @@ local function chatInsides(chatWell, messages)
 	return column, up, down, lip
 end
 
+-- A page's header: its own frame in the window's header band, shown while it is (p.host.head); a page
+-- that says only a title and a fact has them made here (title, fact)
+local function header(frame)
+	local h = CreateFrame("Frame", nil, frame.head)
+	h:SetAllPoints()
+	h:Hide()
+	h.title = WC.Style.Font(h, WC.Style.FONT.title, WC.Style.GOLD)
+	h.title:SetPoint("LEFT", LEFT - RIM, 0)
+	h.title:SetWordWrap(false)
+	h.fact = WC.Style.Font(h, WC.Style.FONT.row)
+	h.fact:SetPoint("RIGHT", -12, 0)
+	h.fact:SetJustifyH("RIGHT")
+	h.fact:SetWordWrap(false)
+	h.title:SetPoint("RIGHT", h.fact, "LEFT", -12, 0)
+	return h
+end
+
 local function buildTabs(frame, messages)
 	local pages = {}
 	-- every page but Chat stands in a page well of its own, an inset over
-	-- both wells' area (anchored below, once the wells exist)
+	-- both wells' area (anchored below, once the wells exist); its header in the
+	-- header band (p.host: head, its frame there; left, the page's left edge in it)
 	local function page()
 		local p = CreateFrame("Frame", nil, frame)
 		p:Hide()
+		local head = header(frame)
+		p.host = { head = head, left = LEFT - RIM }
+		p:HookScript("OnShow", function() head:Show() end)
+		p:HookScript("OnHide", function() head:Hide() end)
 		return p
 	end
 	pages[2] = page()
 
 	-- Settings: Core's page (SettingsPage.lua), shown in this tab; the
-	-- window's own rows are added here. It is the last tab: a tab added takes its place and it moves on
-	pages[2]:SetScript("OnShow", function(self) WC.SettingsPage.ShowIn(self) end)
+	-- window's own rows are added here. It is the last tab: a tab added takes its place and it moves on.
+	-- Its header names the place, never the tab's own word (tools/test_tabs.py), and says whether the
+	-- companion on the PC is heard from
+	pages[2].host.head.title:SetText("Setup")
+	local function companionUp()
+		local up = WowCompanion_IsUp and WowCompanion_IsUp()
+		pages[2].host.head.fact:SetText(up and "companion connected" or WC.Style.BAD .. "companion not heard from|r")
+	end
+	pages[2]:HookScript("OnUpdate", function(self, elapsed)
+		self.since = (self.since or 1) + elapsed
+		if self.since < 1 then return end
+		self.since = 0
+		companionUp()
+	end)
+	pages[2]:HookScript("OnShow", function(self) WC.SettingsPage.ShowIn(self) end)
 	WC.SettingsPage.Add({ kind = "dropdown", section = "Companion window", order = 10, label = "Window size",
 		text = "The size the Companion window opens at. Its corner grip changes it just for now.",
 		options = function() return frame.SIZE_NAMES or { "Small", "Medium", "Large" } end,
@@ -361,18 +409,20 @@ local function buildTabs(frame, messages)
 		text = "Empty the chat of the conversation in view. The agent remembers it all, and the other conversations' chats stay.",
 		onClick = function() WC.Companion.clear() end })
 
-	-- The conversations' tabs, a strip standing on the chat's border, no well
-	-- of its own. Chat tab only.
-	local well = CreateFrame("Frame", nil, frame)
-	well:SetPoint("TOPLEFT", RIM + GAP, -WELL_TOP)
-	well:SetPoint("TOPRIGHT", -(RIM + GAP), -WELL_TOP)
-	well:SetHeight(WC.ConvLooks.HEIGHT)
+	-- The Chat page: its header (the conversation in view and its state), the conversations as its
+	-- views row under the header band (ConvList.lua), the transcript its one well.
 	frame.chatParts = frame.chatParts or {}
-	table.insert(frame.chatParts, well)
+	local chatHead = header(frame)
+	table.insert(frame.chatParts, chatHead)
+	local views = CreateFrame("Frame", nil, frame)
+	views:SetPoint("TOPLEFT", RIM, -RULE_FOOT)
+	views:SetPoint("TOPRIGHT", -RIM, -RULE_FOOT)
+	views:SetHeight(WC.Companion.VIEWS_H)
+	table.insert(frame.chatParts, views)
 	-- The transcript sits in a well of its own under them, with its scroll
 	-- arrows inside it; the raised frame around them keeps only the waiting line.
 	local chatWell = inset(frame)
-	chatWell:SetPoint("TOPLEFT", well, "BOTTOMLEFT")
+	chatWell:SetPoint("TOPLEFT", RIM + GAP, -(RULE_FOOT + WC.Companion.VIEWS_H + GAP))
 	table.insert(frame.chatParts, chatWell)
 	-- with the mouse, a right click on the chat opens its menu, as triangle does
 	-- (the window under it takes the mouse already, so this takes nothing new)
@@ -385,8 +435,8 @@ local function buildTabs(frame, messages)
 	-- read it; one it never reads (no companion) stays, and a problem says so.
 	local ASK_H = 28
 	local askWell = inset(frame)
-	askWell:SetPoint("BOTTOMLEFT", RIM + GAP, RIM + FOOT)
-	askWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
+	askWell:SetPoint("BOTTOMLEFT", RIM + GAP, WELL_FOOT)
+	askWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), WELL_FOOT)
 	askWell:SetHeight(ASK_H)
 	local askFloor = askWell:CreateTexture(nil, "BACKGROUND", nil, 1)
 	WC.Style.Stone(askFloor, "you")
@@ -413,7 +463,7 @@ local function buildTabs(frame, messages)
 	hint:SetWordWrap(false)
 	hint:SetTextColor(unpack(WC.Style.DIM))
 	local function paintHint()
-		hint:SetText(("Ask %s: type, then Enter (Tab: another conversation)"):format(WC.Conversations.Label(WowCompanion_ViewSlot())))
+		hint:SetText(("Ask %s"):format(WC.Conversations.Label(WowCompanion_ViewSlot())))
 		hint:SetShown(box:GetText() == "" and not box:HasFocus())
 	end
 	box:SetScript("OnEditFocusGained", paintHint)
@@ -446,26 +496,26 @@ local function buildTabs(frame, messages)
 		local mouse = WC.Mouse()
 		askWell:SetShown(mouse and (frame.currentTab or 1) == 1)
 		WC.AfterCombat(function()
-			chatWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT + (mouse and ASK_H + GAP or 0))
+			chatWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), WELL_FOOT + (mouse and ASK_H + GAP or 0))
 		end)
 	end
-	chatWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
+	chatWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), WELL_FOOT)
 	WC.Module("RequestBox"):On("INPUT_MODE", frame.placeAsk)
 	local column, up, down, lip = chatInsides(chatWell, messages)
 	for _, part in ipairs({ column, up, down, lip }) do table.insert(frame.chatParts, part) end
 	-- the d-pad scrolls the chat (WindowKeys.lua): the arrows are the mouse's
 	WC.MarkIgnored(up)
 	WC.MarkIgnored(down)
-	-- the conversations in their well (ConvList.lua)
-	WC.Companion.ConvList(frame, well)
+	-- the conversations in their row (ConvList.lua)
+	WC.Companion.ConvList(frame, views, chatHead)
 
 	-- each message's own panel (Jobs.lua) docks at the bottom of the chat well
 	frame.chatWell = chatWell
 
 	-- the page well, over both wells' area, for the other tabs
 	local pageWell = inset(frame)
-	pageWell:SetPoint("TOPLEFT", well, "TOPLEFT")
-	pageWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
+	pageWell:SetPoint("TOPLEFT", RIM + GAP, -WELL_TOP)
+	pageWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), WELL_FOOT)
 	pageWell:Hide()
 	local function place(p)
 		p:SetParent(pageWell)
@@ -487,20 +537,6 @@ local function buildTabs(frame, messages)
 	pageLip:SetPoint("TOPRIGHT", -INSET, -INSET)
 	pageLip:SetHeight(24)
 	pageLip:SetFrameLevel(pageWell:GetFrameLevel() + 20)
-	-- over a page's raised well (p.raised, its stone, set as the page is
-	-- shown) the window's top shadow is cut
-	function frame.placeLip()
-		local p = pages[frame.currentTab or 1]
-		local raised = p and p.raised
-		pageLip:ClearAllPoints()
-		pageLip:SetPoint("TOPRIGHT", -INSET, -INSET)
-		pageLip:SetHeight(24)
-		if not raised then
-			pageLip:SetPoint("TOPLEFT", INSET, -INSET)
-			return
-		end
-		pageLip:SetPoint("TOPLEFT", raised, "TOPRIGHT", 0, FLOOR - INSET)
-	end
 	local pageShade = pageLip:CreateTexture(nil, "OVERLAY")
 	pageShade:SetTexture([[Interface\Common\ShadowOverlay-Top]])
 	pageShade:SetAllPoints()
@@ -531,6 +567,7 @@ local function buildTabs(frame, messages)
 		for _, t in ipairs(tab.TabTextures or {}) do t:SetTexture(nil) end
 		tab.plaque = tab:CreateTexture(nil, "BACKGROUND")
 		tab.plaque:SetTexture(TAB_ART:format("Idle"))
+		tab.plaque:SetVertexColor(IDLE_SHADE, IDLE_SHADE, IDLE_SHADE)
 		-- placed and sized by layTabs, as is its chosen art below: shown when chosen, never
 		-- re-anchored then (SelectTab runs as a fight begins)
 		tab.joined = {}
@@ -607,10 +644,33 @@ local function buildTabs(frame, messages)
 		end
 	end
 	frame.LayTabs = layTabs
-	-- every tab's label from names, the one ordered truth for labels, pages and the lit index
+	-- every tab's label from names, the one ordered truth for labels, pages and the lit index, with
+	-- its count after it; laid again when a label changed
+	local said = {}
 	local function relabel()
-		for i, tab in ipairs(frame.Tabs or {}) do tab.Text:SetText(names[i]) end
+		local changed = false
+		for i, tab in ipairs(frame.Tabs or {}) do
+			local n
+			if counts[names[i]] then
+				local ok, got = pcall(counts[names[i]])
+				n = ok and got or nil
+			end
+			local text = names[i] .. ((type(n) == "number" and n > 0) and ("  |cffb39b72%d|r"):format(n) or "")
+			if said[i] ~= text then
+				said[i] = text
+				tab.Text:SetText(text)
+				changed = true
+			end
+		end
+		if changed then layTabs() end
 	end
+	local since = 0
+	frame:HookScript("OnUpdate", function(_, elapsed)
+		since = since + elapsed
+		if since < 1 then return end
+		since = 0
+		relabel()
+	end)
 	frame:HookScript("OnSizeChanged", function() layTabs() end)
 	for _, name in ipairs(TAB_NAMES) do makeTab(name) end
 	addTab = function(name, fill)
@@ -656,7 +716,6 @@ local function buildTabs(frame, messages)
 		frame.placeAsk()
 		pageWell:SetShown(not chat)
 		for i, p in pairs(pages) do p:SetShown(i == id) end
-		frame.placeLip()
 	end
 	frame.pages = pages
 	layTabs()
@@ -703,9 +762,24 @@ local function buildLog()
 	WC.Style.NoPortrait(frame)
 	-- our wells take the template's inset's place
 	if frame.Inset then frame.Inset:Hide() end
-	if frame.SetTitle then frame:SetTitle("Companion") end
-	-- our border and title bar over the template's, on the frame's bounds
-	dress(frame, "Frame", RIM, TOP)
+	-- no title bar: the header band says where the page is, the tabs which page (the unity concepts:
+	-- "Companion" on every tab, a word the player already knows)
+	if frame.TitleContainer then frame.TitleContainer:Hide() end
+	-- our border, header band and legend band over the template's, on the frame's bounds
+	dress(frame, "Frame", RIM, TOP, BOTTOM)
+	-- the bands' frames, a level over the art: each page's header in the one (WC.Window.Host), the
+	-- legend in the other (Jobs.lua)
+	local over = (frame.NineSlice or frame):GetFrameLevel() + 1
+	local head = CreateFrame("Frame", nil, frame)
+	head:SetPoint("TOPLEFT", RIM, -RIM)
+	head:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", -(RIM + CLOSE_PAD + CLOSE + 6), -(RIM + HEAD))
+	head:SetFrameLevel(over)
+	frame.head = head
+	local legendBand = CreateFrame("Frame", nil, frame)
+	legendBand:SetPoint("BOTTOMLEFT", RIM, RIM)
+	legendBand:SetPoint("TOPRIGHT", frame, "BOTTOMRIGHT", -RIM, RIM + FOOT)
+	legendBand:SetFrameLevel(over)
+	frame.legendBand = legendBand
 	-- The panel's body: the chat's slate, darker, so the window is one stone
 	-- trimmed in bronze; to the rim's inner edge on every side (the template
 	-- set it 7 in on the left for Blizzard's wider border, which left a strip
@@ -716,20 +790,7 @@ local function buildLog()
 		frame.Bg:SetPoint("TOPLEFT", RIM, -RIM)
 		frame.Bg:SetPoint("BOTTOMRIGHT", -RIM, RIM)
 	end
-	-- the title centred in the band, between the close button and its mirror
-	local bar = frame.TitleContainer
-	if bar then
-		bar:ClearAllPoints()
-		bar:SetPoint("TOPLEFT", frame, "TOPLEFT", RIM + CLOSE_PAD + CLOSE, -RIM)
-		bar:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", -(RIM + CLOSE_PAD + CLOSE), -BAND)
-		if bar.TitleText then
-			bar.TitleText:ClearAllPoints()
-			bar.TitleText:SetPoint("LEFT")
-			bar.TitleText:SetPoint("RIGHT")
-			bar.TitleText:SetTextColor(unpack(TITLE))
-		end
-	end
-	-- our close button inside the title band's right end, centred in it; the
+	-- our close button at the header band's right end, centred in it; the
 	-- controller's back button (circle) closes a focused window by clicking its
 	-- frame.CloseButton (SmartNavigation:AttemptClose), out of a fight (in one,
 	-- WindowKeys binds circle). The gamepad template hides it whenever the pad
@@ -738,7 +799,8 @@ local function buildLog()
 		local close = frame.CloseButton
 		close:SetSize(CLOSE, CLOSE)
 		close:ClearAllPoints()
-		close:SetPoint("TOPRIGHT", -(RIM + CLOSE_PAD), -(RIM + BAND - CLOSE) / 2)
+		close:SetPoint("TOPRIGHT", -(RIM + CLOSE_PAD), -(RIM + (HEAD - CLOSE) / 2))
+		close:SetFrameLevel(over + 1)
 		close:SetNormalTexture(ART:format("Close", "Normal"))
 		close:SetPushedTexture(ART:format("Close", "Pushed"))
 		close:SetDisabledTexture(ART:format("Close", "Disabled"))
@@ -746,22 +808,20 @@ local function buildLog()
 		close:SetScript("OnClick", function() WC.HidePanel(frame) end)
 		hooksecurefunc(close, "Hide", function(self) if not InCombatLockdown() then self:Show() end end)
 	end
-	-- the title bar is the drag handle, so a drag inside the transcript stays free
+	-- the header band is the drag handle, so a drag inside the transcript stays free
 	frame:SetMovable(true)
-	if bar then
-		bar:EnableMouse(true)
-		bar:RegisterForDrag("LeftButton")
-		bar:SetScript("OnDragStart", function() if not InCombatLockdown() then frame:StartMoving() end end)
-		bar:SetScript("OnDragStop", function()
-			frame:StopMovingOrSizing()
-			-- dropped on whole pixels, as the tabs are laid (a half-pixel window seams their art)
-			local left, top, p = frame:GetLeft(), frame:GetTop(), pixel(frame)
-			if left and top and not InCombatLockdown() then
-				frame:ClearAllPoints()
-				frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", math.floor(left / p + 0.5) * p, math.floor(top / p + 0.5) * p)
-			end
-		end)
-	end
+	head:EnableMouse(true)
+	head:RegisterForDrag("LeftButton")
+	head:SetScript("OnDragStart", function() if not InCombatLockdown() then frame:StartMoving() end end)
+	head:SetScript("OnDragStop", function()
+		frame:StopMovingOrSizing()
+		-- dropped on whole pixels, as the tabs are laid (a half-pixel window seams their art)
+		local left, top, p = frame:GetLeft(), frame:GetTop(), pixel(frame)
+		if left and top and not InCombatLockdown() then
+			frame:ClearAllPoints()
+			frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", math.floor(left / p + 0.5) * p, math.floor(top / p + 0.5) * p)
+		end
+	end)
 
 	local messages = newTranscript(frame)
 	frame.messages = messages
@@ -980,7 +1040,12 @@ function WC.Window.Foot(window, buttons)
 end
 
 WC.Window.buildLog = buildLog
--- the middle of the strip under the wells, for the legend (Jobs.lua)
-WC.Window.FOOT_MID = RIM + FOOT / 2
--- the chat well's left edge, the outside of its border
-WC.Window.CHAT_LEFT = RIM + GAP
+-- the page's left edge in the legend band (Jobs.lua's legend starts there)
+WC.Window.LEGEND_X = LEFT - RIM
+-- A page's quiet fact at the legend band's right end (Chat's context), clear of the corner grip
+function WC.Window.FootFact(window)
+	local fs = WC.Style.Font(window.legendBand, WC.Style.FONT.caption)
+	fs:SetPoint("RIGHT", -24, 0)
+	fs:SetJustifyH("RIGHT")
+	return fs
+end

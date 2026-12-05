@@ -20,16 +20,12 @@ LETTER = 7.5
 
 
 def titles(window):
-    """The window's title is set once, as it is built, never as a tab is chosen or a page draws (the
-    player saw the title bar stutter, 2026-12-04); and no tab's page heads itself with the tab's own
-    name ("auction tab says auction beneath it"): a heading or circle's word says where inside the tab."""
+    """The window has no title bar (the header band says where each page is: the unity concepts, A,
+    2026-12-04: "Companion" on every tab, a word the player already knows); and no tab's page heads
+    itself with the tab's own name ("auction tab says auction beneath it"): its header names the place."""
     out = []
-    calls = re.findall(r"SetTitle\(", window)
-    if len(calls) != 1:
-        out.append("Window.lua sets the title %d times; once, as it is built" % len(calls))
-    select = re.search(r"(?ms)^\tfunction frame\.SelectTab\(.*?^\tend$", window)
-    if select and "SetTitle" in select.group(0):
-        out.append("choosing a tab sets the title")
+    if re.findall(r"SetTitle\(", window):
+        out.append("Window.lua sets a title: the header band says where the page is")
     addon = os.path.join(ROOT, "addon")
     for dirpath, _, files in os.walk(addon):
         for f in files:
@@ -38,7 +34,7 @@ def titles(window):
             path = os.path.join(dirpath, f)
             src = open(path, encoding="utf-8").read()
             for name in re.findall(r'WC\.Companion\.AddTab\("([^"]+)"', src):
-                for m in re.finditer(r'(?:header:SetText\(|drawRuns\(|"PAD2", )\(?"%s(?:"|  )' % re.escape(name), src):
+                for m in re.finditer(r'(?:header:SetText\(|title:SetText\(|drawRuns\(|"PAD2", |title = )\(?"%s(?:"|  )' % re.escape(name), src):
                     line = src.count("\n", 0, m.start()) + 1
                     out.append("%s:%d: the %s tab heads itself or names its way back with its own name" % (os.path.relpath(path, ROOT), line, name))
     return out
@@ -98,8 +94,9 @@ def labels(src):
     rest = src.replace(make.group(0), "")
     for m in re.finditer(r"(?m)^.*\b(tab|tabs\[[^]]*\]|Tabs\[[^]]*\]):SetText\(.*$", rest):
         out.append("a tab's label set on the button after makeTab: %s" % m.group(0).strip())
-    if not re.search(r"local function relabel\(\)\n\t\tfor i, tab in ipairs\(frame\.Tabs or \{\}\) do tab\.Text:SetText\(names\[i\]\) end", src):
-        out.append("relabel, every label from names, is missing")
+    relabel = re.search(r"(?ms)local function relabel\(\)\n(.*?)\n\tend\n", src)
+    if not relabel or "tab.Text:SetText(text)" not in relabel.group(1) or "names[i]" not in relabel.group(1):
+        out.append("relabel, every label from names (and its count), is missing")
     add = re.search(r"(?ms)addTab = function\(name, fill\)\n(.*?)\n\tend\n", src)
     if not add or "relabel()" not in add.group(1):
         out.append("addTab must write the labels again from names after moving Settings last")

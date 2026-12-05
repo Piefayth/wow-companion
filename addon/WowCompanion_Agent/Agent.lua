@@ -187,30 +187,32 @@ local function paintConversations()
 	for key, button in pairs(frame.convButtons) do
 		-- each conversation shows its own progress in its chord's place: the
 		-- mic while it is talked to, the seconds while its agent works, "new"
-		-- once it answered
+		-- once it answered; and in words, for the page's header when it is in view
 		local heard, running = work(key)
-		local word
+		local word, said
 		if talking.on and talking.slot == key then
 			-- the Companion key is held with this conversation's chord: the
 			-- board's mark for talking (Board.lua), Blizzard's voice chat mic
 			word = "|A:voicechat-icon-mic:16:16|a"
+			said = word .. " listening"
 		elseif heard then
 			-- Whisper still has this conversation's clip
 			word = "|cff9ad5ff" .. WC.Jobs.Age(heard.since) .. "s|r"
+			said = "|cff9ad5ffhearing " .. WC.Jobs.Age(heard.since) .. "s|r"
 		elseif running then
 			word = "|cffb0b0b0" .. WC.Jobs.Age(running.since) .. "s|r"
+			said = "working " .. WC.Jobs.Age(running.since) .. "s"
 		elseif unreadSet()[key] then
 			word = WC.Style.GOOD .. "new|r"
+			said = WC.Style.GOOD .. "answered|r"
 		end
-		button.Paint(slotLabel(key), word)
+		button.Paint(slotLabel(key), word, said)
 		if button.selected then button.selected:SetShown(key == viewSlot) end
 	end
-	-- the open conversation's context, in the strip under the chat at the
-	-- left, opposite the legend (Jobs.lua), in its font, flush with the chat
-	-- well's border; a Chat tab part (Window.lua)
+	-- the open conversation's context: the page's quiet fact at the legend band's right end
+	-- (Window.lua's WC.Window.FootFact); a Chat tab part
 	if not frame.contextText then
-		frame.contextText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-		frame.contextText:SetPoint("LEFT", frame, "BOTTOMLEFT", WC.Window.CHAT_LEFT, WC.Window.FOOT_MID)
+		frame.contextText = WC.Window.FootFact(frame)
 		frame.contextText:SetShown((frame.currentTab or 1) == 1)
 		table.insert(frame.chatParts, frame.contextText)
 	end
