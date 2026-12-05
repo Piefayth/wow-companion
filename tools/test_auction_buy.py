@@ -201,6 +201,7 @@ def main():
     game = re.search(r'GAME = r"""(.*?)"""', errands, re.S).group(1)
     game = game.split("-- the Compendium's map art, standing in")[0]
     lua = luagame.runtime()
+    luagame.strict(lua)
     lua.execute(game)
     lua.execute(MARKET)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
