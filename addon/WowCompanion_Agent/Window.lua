@@ -139,6 +139,7 @@ end
 -- well, GAP inside the rim's inner edge, its foot leaving room for the legend's strip (FOOT,
 -- Jobs.lua: every page's keys).
 -- tools/make_frame_art.py draws the window at these numbers to check them.
+local LEVEL = 20 -- the window's own frame level in its strata (over Blizzard's timer bars: below)
 local RIM, TOP = 6, 39.4 -- the rim's width; the top pieces' height (the band and its rule)
 local BAND = 34 -- the band's foot, where the art's rule begins (28 inside the rim: a title's
 -- ascenders and descenders Style.CLEAR from its edges)
@@ -734,6 +735,11 @@ local function buildLog()
 	-- the spellbook); the panel manager places it there on every open
 	frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116)
 	frame:SetFrameStrata("DIALOG")
+	-- every layer of ours over Blizzard's timer bars, which share this strata at levels 1 and 2
+	-- (TimerTracker, a battleground's countdown at the screen's top: measured, ours began at 1 and
+	-- the window's rim is the template's 500, so the bar showed over our wells and under our band,
+	-- cut in two; the player, 2026-12-05). Whole, it is under the window where they overlap.
+	frame:SetFrameLevel(LEVEL)
 	-- on screen with its tabs, the chosen one standing this far over the top,
 	-- and its foot, hanging this far under the bottom
 	frame:SetClampedToScreen(true)

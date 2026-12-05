@@ -5668,8 +5668,11 @@ local function build(p)
 		UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
 		local PW = W - LW - S.SEAM - 12
 		-- the map takes the panel's height less its lines' room (UI.FACTS_ROOM; at three fifths of its
-		-- width the panel's lower half stood empty); a panel too low for that keeps the old share
-		UI.mini:SetSize(math.max(1, PW - 4), math.max(1, math.min(math.floor(PW * 3 / 5), math.floor(H / 2)), H - 12 - UI.FACTS_ROOM))
+		-- width the panel's lower half stood empty), never taller than the art can fill at its own
+		-- shape (a map's art is 3 wide by 2 high: a taller frame showed a whole zone between bands of
+		-- bare stone); a panel too low for that keeps the old share
+		local MW = math.max(1, PW - 4)
+		UI.mini:SetSize(MW, math.max(1, math.min(math.floor(PW * 3 / 5), math.floor(H / 2)), math.min(H - 12 - UI.FACTS_ROOM, math.floor(MW * 2 / 3))))
 		UI.chart:SetSize(UI.mini:GetWidth(), UI.mini:GetHeight())
 		if nav:Top().place.kind == "chart" then
 			UI.light:ClearAllPoints()
