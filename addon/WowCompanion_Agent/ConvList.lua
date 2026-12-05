@@ -36,28 +36,17 @@ function WC.Companion.ConvList(frame, well)
 	WC.MarkIgnored(title)
 	frame.convTitle = title
 
-	local function markOf(b)
+	-- a conversation's mark: its state, else its chord (never with the mouse; nor in a band too
+	-- narrow for them all, where the names come first)
+	local function markOf(b, chords)
 		if b.word ~= "" then return b.word, 1 end
-		if WC.Mouse() then return "", 1 end
+		if WC.Mouse() or not chords then return "", 1 end
 		return chordText(b.key), b.key == open and 1 or IDLE
 	end
 
 	local function layout()
 		local W = well:GetWidth() or 0
 		if W <= 0 then return end
-		-- the words first: their widths place everything
-		local rest, marks = {}, {}
-		for _, key in ipairs(keys) do
-			local b = buttons[key]
-			b.name:SetTextColor(unpack(key == open and S.GOLD or WC.Mouse() and hovered == key and S.NAME_HL or S.NAME))
-			b.name:SetWidth(0)
-			b.name:SetText(b.label)
-			local text, alpha = markOf(b)
-			b.mark:SetText(text)
-			b.mark:SetAlpha(alpha)
-			marks[key] = text ~= "" and (MARK_GAP + b.mark:GetStringWidth()) or 0
-			rest[key] = b.name:GetStringWidth()
-		end
 		-- the title at the left: the one in view
 		local taken = PAD
 		title:SetShown(open ~= nil)
@@ -66,10 +55,28 @@ function WC.Companion.ConvList(frame, well)
 			title:SetSize(title.name:GetStringWidth(), well:GetHeight())
 			taken = PAD + title:GetWidth() + GAP
 		end
-		-- every conversation's place at the right, in order; names too long for the room between
-		-- the title and the right end are cut alike
-		local total = -GAP
-		for _, key in ipairs(keys) do total = total + rest[key] + marks[key] + GAP end
+		-- the words: their widths place everything; with the chords, or without them where the
+		-- band has no room for all
+		local rest, marks, total = {}, {}, 0
+		local function words(chords)
+			total = -GAP
+			for _, key in ipairs(keys) do
+				local b = buttons[key]
+				b.name:SetTextColor(unpack(key == open and S.GOLD or WC.Mouse() and hovered == key and S.NAME_HL or S.NAME))
+				b.name:SetWidth(0)
+				b.name:SetText(b.label)
+				local text, alpha = markOf(b, chords)
+				b.mark:SetText(text)
+				b.mark:SetAlpha(alpha)
+				marks[key] = text ~= "" and (MARK_GAP + b.mark:GetStringWidth()) or 0
+				rest[key] = b.name:GetStringWidth()
+				total = total + rest[key] + marks[key] + GAP
+			end
+		end
+		words(true)
+		if total > W - PAD - taken then words(false) end
+		-- every conversation's place at the right, in order; names still too long for the room
+		-- between the title and the right end are cut alike
 		local over = math.max(0, total - (W - PAD - taken))
 		local cut = over / #keys
 		local x = W - PAD
