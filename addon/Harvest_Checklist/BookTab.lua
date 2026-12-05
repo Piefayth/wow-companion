@@ -3486,6 +3486,8 @@ local function drawPreview()
 		for i = 1, 8 do
 			local fs = UI.facts[i]
 			if lines[i] then
+				-- the thing's name, in gold, is the preview's heading: Body; its lines Small
+				fs:SetFontObject(lines[i]:find("^|cffffd100") and S.FONT.row or S.FONT.caption)
 				fs:SetText(lines[i])
 				fs:ClearAllPoints()
 				fs:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y)
@@ -3527,6 +3529,8 @@ local function drawPreview()
 		local f = UI.facts[i]
 		local line = lines[i]
 		if line then
+			-- the thing's name, in gold, is the preview's heading: Body; its lines Small
+			f:SetFontObject(line:find("^|cffffd100") and S.FONT.row or S.FONT.caption)
 			f:SetText(line)
 			f:ClearAllPoints()
 			f:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y)
@@ -3730,6 +3734,8 @@ function UI.drawMapPlace(ent)
 	for i = 1, 8 do
 		local f = UI.facts[i]
 		if lines[i] then
+			-- the thing's name, in gold, is the preview's heading: Body; its lines Small
+			f:SetFontObject(lines[i]:find("^|cffffd100") and S.FONT.row or S.FONT.caption)
 			f:SetText(lines[i])
 			f:ClearAllPoints()
 			f:SetPoint("TOPLEFT", UI.mini, "BOTTOMLEFT", 4, -4 - (i - 1) * 16)
