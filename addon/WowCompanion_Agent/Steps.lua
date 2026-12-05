@@ -15,7 +15,7 @@ function handlers.macro(inbox)
 	end
 	local index = GetMacroIndexByName(inbox.name)
 	if index and index > 0 then
-		EditMacro(index, inbox.name, inbox.icon, inbox.body)
+		EditMacro(index, inbox.name, inbox.icon, inbox.body) -- rules: ok known (code review 1.8): measured, then the rule or this line changes, stage 2
 		return ("edited macro %s at %d"):format(inbox.name, index)
 	end
 	index = CreateMacro(inbox.name, inbox.icon or "INV_MISC_QUESTIONMARK", inbox.body, false)

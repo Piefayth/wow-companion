@@ -654,7 +654,7 @@ local function enable()
 	-- repeated by holding the key calls nothing, and is still not seen: the game
 	-- has no landing event and UnitPosition's height reads 0 (measured 2026-11-21).
 	local hopped, hopLast = false, nil
-	hooksecurefunc('JumpOrAscendStart', function() if not IsFalling() then hopped = true end end)
+	hooksecurefunc('JumpOrAscendStart', function() if not IsFalling() then hopped = true end end) -- rules: ok known (code review 1.8): measured, then the rule or this line changes, stage 2
 
 	local driver = CreateFrame('Frame')
 	driver:SetScript('OnUpdate', function(_, dt)

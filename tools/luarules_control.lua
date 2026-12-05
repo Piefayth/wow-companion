@@ -24,6 +24,11 @@ local function fine()
 	SlashCmdList.WCCONTROL = function() end              -- sanctioned: not reported
 end
 hooksecurefunc(C_AuctionHouse, "ConfirmCommoditiesPurchase", function() end) -- api-hook
+hooksecurefunc("JumpOrAscendStart", function() end)     -- api-hook
+hooksecurefunc("StaticPopupSpecial_Show", function() end) -- Blizzard's Lua: not reported
+EditMacro(1, "x", nil, "/wave")                         -- macro-edit
+local bad = CreateFrame("CheckButton", nil, UIParent, "ActionBarButtonTemplate") -- bar-template
+local fine = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate") -- a press: not reported
 local name = C_Item.GetItemNameByID(25)                 -- game-read
 local hidden = issecretvalue                             -- game-read
 local _, class = UnitClass("player")                     -- game-read

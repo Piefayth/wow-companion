@@ -86,6 +86,7 @@ READS_THROUGH = {"addon/Harvest_Checklist/": "addon/Harvest_Checklist/Game.lua"}
 GAME_READ = re.compile(r"(?<![\w.:])(C_(?!Timer\b)\w+\s*\.\s*\w+|Unit[A-Z]\w*|GetPlayerFacing|issecretvalue)\b")
 CHAT_WRITERS = {"addon/WowCompanion/Board.lua", "addon/SimpleController/Core.lua"}
 UI_SOURCE = os.path.join(ROOT, "docs", "wow-ui-source", "Interface", "AddOns")
+C_API = set()  # c_api(), read in main
 
 
 def locked_api():
@@ -111,6 +112,17 @@ def locked_api():
             if "SecureHelper:SetSecureValue" in body or "CheckProtectedFunctionsAllowed()" in body:
                 globals_.add(m.group(1))
     return globals_, methods
+
+
+def c_api():
+    """The game's own functions (the client's, in C): every global name the client lists
+    (docs/api-1.60.1.txt) that Blizzard's Lua does not define. A post-hook on one of these runs
+    an addon's call through our wrapper (the api-hook rule); one on Blizzard's Lua is fine."""
+    listed = set(open(os.path.join(ROOT, "docs", "api-1.60.1.txt"), encoding="utf-8", errors="replace").read().split())
+    lua = set()
+    for path in glob.glob(os.path.join(UI_SOURCE, "**", "*.lua"), recursive=True):
+        lua.update(re.findall(r"(?m)^function ([A-Za-z_]\w*)\(", open(path, encoding="utf-8", errors="replace").read()))
+    return listed - lua
 
 
 def ours_globals(files):
@@ -196,6 +208,15 @@ def check(path, ours, locked, reads=None):
         m = re.search(r"\bhooksecurefunc\s*\(\s*(C_\w+)\s*,", line)
         if m:
             report(index, "error", "api-hook", f"hooks a function of {m.group(1)}: an addon's call then goes through our wrapper (blocked or refused); read the game's events")
+        m = re.search(r"\bhooksecurefunc\s*\(\s*[\"']([A-Za-z_]\w*)[\"']", rawline)
+        if m and m.group(1) in C_API:
+            report(index, "error", "api-hook", f"hooks the game's own {m.group(1)}: an addon's call then goes through our wrapper; read the game's events")
+        m = re.search(r"(?<![\w.:])(EditMacro|SetMacroSpell|SetMacroItem)\s*\(", line)
+        if m:
+            report(index, "error", "macro-edit", f"{m.group(1)}() at runtime: Blizzard's bars update inside the call, which runs as ours (game-code-rules: nothing of ours in Blizzard's shared state)")
+        m = re.search(r"CreateFrame\s*\([^\n]*[\"'][^\"']*(ActionBarButton\w*Template|(?<!Secure)ActionButtonTemplate)[^\"']*[\"']", rawline)
+        if m and "SimpleController" not in rel:
+            report(index, "error", "bar-template", f"a frame from {m.group(1)}: it joins Blizzard's button lists (game-code-rules), use the suite's ActionButton")
         m = reads and GAME_READ.search(line)
         if m:
             report(index, "error", "game-read", f"{m.group(1)}: a read of the game outside the addon's Game.lua, which turns hidden (secret) answers into unknown")
@@ -210,7 +231,8 @@ def self_test(ours, locked):
     and nothing else."""
     control = os.path.join(ROOT, "tools", "luarules_control.lua")
     rules = {"open-blizzard", "blizzard-write", "blizzard-call", "custom-nav", "panel-event",
-             "click-edge", "chat-print", "module-window", "engine-only", "api-hook", "game-read"}
+             "click-edge", "chat-print", "module-window", "engine-only", "api-hook", "game-read",
+             "macro-edit", "bar-template"}
     want = set()
     for number, line in enumerate(open(control, encoding="utf-8").read().split("\n"), 1):
         m = re.search(r"--\s*([a-z-]+)", line)
@@ -231,6 +253,8 @@ def main(argv):
                    + glob.glob(os.path.join(game.DATA, "modules", "*.lua")))
     every = [p for p in every if not os.path.basename(p) == "Modules.lua" and "WowCompanion_S" not in p]
     ours = ours_globals(every)
+    global C_API
+    C_API = c_api()
     names, methods = locked_api()
     # a method on WC is one of Engine's helpers (WC.FrameHidden), never Blizzard's
     locked = re.compile(r"(?<![\w.:])(" + "|".join(sorted(names)) + r")\s*\(|(?<!\bWC)[:.]\s*(" + "|".join(sorted(methods)) + r")\s*\(")
