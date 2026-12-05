@@ -132,10 +132,11 @@ do
 	end)
 end
 
--- The window's layout, every margin decided here (the art carries none):
--- the rim stands on the frame's own bounds; every well is GAP inside the
--- rim's inner edge, GAP below the title rule's foot (three sides alike), and GAP
--- apart; their feet leave room for the legend's strip (FOOT, Jobs.lua).
+-- The window's layout, every margin decided here (the art carries none), one shape for every tab:
+-- the rim stands on the frame's own bounds; under the title rule the header band (WC.Style.HEAD_H:
+-- the Chat tab's conversations, each other page's own words in its p.host.head), under it the one
+-- well, GAP inside the rim's inner edge, its foot leaving room for the legend's strip (FOOT,
+-- Jobs.lua: every page's keys).
 -- tools/make_frame_art.py draws the window at these numbers to check them.
 local RIM, TOP = 6, 28 -- the rim's width; the top pieces' height (title band and rule)
 local BAND = 22.6 -- the title band's foot, where the art's rule begins
@@ -330,14 +331,26 @@ end
 
 local function buildTabs(frame, messages)
 	local pages = {}
-	-- every page but Chat stands in a page well of its own, an inset over
-	-- both wells' area (anchored below, once the wells exist)
+	-- the header band, across the window over its well on every tab
+	local band = CreateFrame("Frame", nil, frame)
+	band:SetPoint("TOPLEFT", RIM + GAP, -WELL_TOP)
+	band:SetPoint("TOPRIGHT", -(RIM + GAP), -WELL_TOP)
+	band:SetHeight(WC.Style.HEAD_H)
+	-- every page but Chat stands in the page well (placed below, once the wells exist), its
+	-- header's words in a frame of its own over the band: p.host.head
 	local function page()
 		local p = CreateFrame("Frame", nil, frame)
 		p:Hide()
+		p.host = { head = CreateFrame("Frame", nil, p) }
+		p.host.head:SetAllPoints(band)
 		return p
 	end
 	pages[2] = page()
+	-- Settings' header: the section the cursor is in (SettingsPage.lua says it), where a tool's
+	-- page names its place
+	local settingsTitle = WC.Style.Font(pages[2].host.head, WC.Style.FONT.title)
+	settingsTitle:SetPoint("LEFT", WC.Style.HEAD_PAD, 0)
+	WC.Module("SettingsHead"):On("SETTINGS_WHERE", function(section) settingsTitle:SetText(section or "") end)
 
 	-- Settings: Core's page (SettingsPage.lua), shown in this tab; the
 	-- window's own rows are added here. It is the last tab: a tab added takes its place and it moves on
@@ -361,18 +374,16 @@ local function buildTabs(frame, messages)
 		text = "Empty the chat of the conversation in view. The agent remembers it all, and the other conversations' chats stay.",
 		onClick = function() WC.Companion.clear() end })
 
-	-- The conversations' tabs, a strip standing on the chat's border, no well
-	-- of its own. Chat tab only.
-	local well = CreateFrame("Frame", nil, frame)
-	well:SetPoint("TOPLEFT", RIM + GAP, -WELL_TOP)
-	well:SetPoint("TOPRIGHT", -(RIM + GAP), -WELL_TOP)
-	well:SetHeight(WC.ConvLooks.HEIGHT)
+	-- The conversations' tabs, the Chat tab's header: a strip in the band, standing on the
+	-- chat's border, no well of its own.
+	local well = CreateFrame("Frame", nil, band)
+	well:SetAllPoints()
 	frame.chatParts = frame.chatParts or {}
 	table.insert(frame.chatParts, well)
 	-- The transcript sits in a well of its own under them, with its scroll
 	-- arrows inside it; the raised frame around them keeps only the waiting line.
 	local chatWell = inset(frame)
-	chatWell:SetPoint("TOPLEFT", well, "BOTTOMLEFT")
+	chatWell:SetPoint("TOPLEFT", band, "BOTTOMLEFT")
 	table.insert(frame.chatParts, chatWell)
 	-- with the mouse, a right click on the chat opens its menu, as triangle does
 	-- (the window under it takes the mouse already, so this takes nothing new)
@@ -462,9 +473,9 @@ local function buildTabs(frame, messages)
 	-- each message's own panel (Jobs.lua) docks at the bottom of the chat well
 	frame.chatWell = chatWell
 
-	-- the page well, over both wells' area, for the other tabs
+	-- the page well, where the chat's is, for the other tabs
 	local pageWell = inset(frame)
-	pageWell:SetPoint("TOPLEFT", well, "TOPLEFT")
+	pageWell:SetPoint("TOPLEFT", band, "BOTTOMLEFT")
 	pageWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
 	pageWell:Hide()
 	local function place(p)

@@ -18,7 +18,7 @@
 --                                  Compendium's Map), never a drawer
 --   pad.stick()                    R3, the right stick's click (the map's zoom mode)
 --   pad.prompts()                  the legend's { { key, words }, ... } for the page's own keys
---   pad.legend                     true: the page draws its own legend (a tool page's band)
+
 --   pad.circle                     circle, while the page sets it (a mode of the page's
 --                                  to leave); unset, circle is Blizzard's close
 --   pad.cross                      cross, while the page sets it (a page that is one stop for
@@ -482,8 +482,6 @@ end)
 function WC.Window.KeyPrompts(w)
 	local out = {}
 	local pad = page(w) and page(w).pad
-	-- a page with its own legend band (WC.ToolPage) says its keys there
-	if pad and pad.legend then return out end
 	if pad and pad.scroll then out[#out + 1] = { "DIRPADVERTICAL", "Scroll" } end
 	-- square's own words are on the page's button (WC.Window.PageButton)
 	if not (pad and pad.spot) then

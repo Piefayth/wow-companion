@@ -436,17 +436,36 @@ end
 local keyOwner = CreateFrame("Frame", "WCJobsKeys", UIParent)
 local bound = nil
 local elapsed = 0
-local lastTab
+local lastTab, lastKeys
 local keysUpdate
 local keysTimed = WC.Perf.Wrap("Jobs keys", function() keysUpdate() end)
+-- the legend's one order, whatever page gives the keys: cross, circle, square, triangle, the
+-- sticks, the d-pad
+local LEGEND_ORDER = { PAD1 = 1, PAD2 = 2, PAD3 = 3, PAD4 = 4, PADLSTICK = 5, PADRSTICK = 6,
+	DIRPADVERTICAL = 7, DIRPADHORIZONTAL = 8 }
+local function inOrder(parts)
+	for i, pr in ipairs(parts) do pr.at = i end
+	table.sort(parts, function(a, b)
+		local x, y = LEGEND_ORDER[a[1]] or 9, LEGEND_ORDER[b[1]] or 9
+		if x ~= y then return x < y end
+		return a.at < b.at
+	end)
+	return parts
+end
 keyOwner:SetScript("OnUpdate", function(_, dt)
 	elapsed = elapsed + dt
-	-- a tab change redraws at once, in step with the tab; otherwise five times
-	-- a second
+	-- a tab change, or the page's keys reading differently (a row moved onto, a place entered),
+	-- redraws at once; otherwise five times a second
 	local frame = WC.Companion.window()
 	local tab = frame and WC.PanelShown(frame) and frame.currentTab or 0
-	if elapsed < 0.2 and tab == lastTab then return end
-	lastTab = tab
+	local keys = ""
+	if tab ~= 0 and not InCombatLockdown() then
+		local said = {}
+		for i, pr in ipairs(WC.Window.KeyPrompts(frame)) do said[i] = pr[1] .. pr[2] end
+		keys = table.concat(said, "|")
+	end
+	if elapsed < 0.2 and tab == lastTab and keys == lastKeys then return end
+	lastTab, lastKeys = tab, keys
 	elapsed = 0
 	if InCombatLockdown() then return end
 	keysTimed()
@@ -473,8 +492,8 @@ keysUpdate = function()
 	-- the legend: what square and triangle do right now, shown only while
 	-- they work
 	if window then
-		-- every page's legend (WC.Style.Legend) in the panel's bottom strip, at the
-		-- window's right, where Blizzard's panels keep their buttons, centred in the
+		-- the one legend, every page's keys (WC.Style.Legend) in the panel's bottom strip,
+		-- at the window's right, where Blizzard's panels keep their buttons, centred in the
 		-- strip between the wells and the rim (Window.lua), clear of the size grip
 		if not window.jobsLegend then
 			local foot = WC.ChildFrame("Frame", window)
@@ -514,7 +533,7 @@ keysUpdate = function()
 		end
 		WC.Window.PageButton(window)
 		local legend = window.jobsLegend
-		legend.foot:SetWidth(math.max(1, legend.legend:Set(parts)))
+		legend.foot:SetWidth(math.max(1, legend.legend:Set(inOrder(parts))))
 		legend.foot:SetShown(#parts > 0)
 	end
 	-- what is bound follows what the legend shows; rebound only on a change

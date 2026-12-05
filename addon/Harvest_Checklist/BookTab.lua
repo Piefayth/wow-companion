@@ -48,7 +48,8 @@ if not (WC.Companion and WC.Companion.AddTab) then return end
 local C = HarvestChecklist
 local B, T = C.Book, C.Places
 local S = WC.Style
-local ROW_H, HEAD_H, TRAIL_H, CHIP_H = 30, 30, 40, 22 -- a row, a heading, the trail's band, the chips' strip
+local ROW_H, HEAD_H, CHIP_H = 30, 30, 22 -- a row, a heading, the chips' strip
+local PAD = S.HEAD_PAD -- the trail's words from the header band's ends
 -- Home's tiles: a tile's height, its least width, the gap between tiles (as many across as fit, up
 -- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
 -- the need's name (two lines' room, never cut: a word too long for its tile has a short name, p.short),
@@ -2725,7 +2726,7 @@ end
 -- 5.1's 60 upvalues each otherwise). The rows column's items as drawn (UI.items), the stops among
 -- them (UI.stops: index into UI.items, in order), the page's own cursor (UI.sel: a stop's index).
 local UI = { rowPool = {}, headPool = {}, crumbs = {}, chips = {}, facts = {}, items = {}, stops = {}, sel = 1 }
-UI.LEGEND_H = 36 -- the legend's band (the tool pages')
+
 local page
 
 local function window() return WC.Companion.window and WC.Companion.window() end
@@ -3946,7 +3947,7 @@ local function drawTrail()
 			names[#names + 1], at[#names + 1] = M.name(place), i
 		end
 	end
-	local room = UI.trail:GetWidth() - 40
+	local room = UI.trail:GetWidth() - PAD - 28
 	-- laid out again only when its words, its room or the back button changed: a draw that leaves
 	-- the trail as it was touches none of its frames (the player saw the head stutter)
 	local count = UI.model and nav:Top().place.kind == "list" and (UI.model.right or (UI.model.count and tostring(UI.model.count))) or ""
@@ -3967,7 +3968,7 @@ local function drawTrail()
 		end
 		return w <= room
 	end)
-	local x = UI.back:IsShown() and 34 or 10
+	local x = UI.back:IsShown() and (PAD + 24) or PAD
 	for i = 1, math.max(#crumbs, #UI.crumbs) do
 		local b = UI.crumbs[i]
 		local c = crumbs[i]
@@ -3985,7 +3986,7 @@ local function drawTrail()
 			b.text:SetFontObject(last and S.FONT.title or S.FONT.caption)
 			b.text:SetText(c.text)
 			b.at = (not last) and c.at and at[c.at] or nil
-			b:SetSize(math.max(8, b.text:GetStringWidth()), TRAIL_H)
+			b:SetSize(math.max(8, b.text:GetStringWidth()), S.HEAD_H)
 			b:ClearAllPoints()
 			b:SetPoint("LEFT", UI.trail, "LEFT", x, 0)
 			b:Show()
@@ -4378,17 +4379,14 @@ local function draw()
 	UI.relay = model.items ~= UI.laid or UI.content:GetWidth() ~= UI.laidW
 	-- rowSaid: what each entry's rows say now in the place shown (the record handler compares what
 	-- a record makes them say with this)
-	-- Home looks like no inner page (the design, section 3): its top line is the search, no trail;
-	-- every place inside has the trail's band
-	local home = nav:Depth() == 1
-	UI.back:SetShown(not home)
-	UI.trail:SetShown(not home)
+	-- the trail in the window's header band: Home its name alone, every place inside behind the back arrow
+	UI.back:SetShown(nav:Depth() > 1)
 	drawTrail()
 	drawChips(model)
-	-- the body under the trail and the chips
+	-- the body under the chips
 	UI.body:ClearAllPoints()
-	UI.body:SetPoint("TOPLEFT", 0, -((home and 0 or TRAIL_H) + (model.chips and CHIP_H or 0) + 2))
-	UI.body:SetPoint("BOTTOMRIGHT", 0, UI.foot:IsShown() and (UI.LEGEND_H - S.BLEED_Y) or 0)
+	UI.body:SetPoint("TOPLEFT", 0, -((model.chips and CHIP_H or 0) + 2))
+	UI.body:SetPoint("BOTTOMRIGHT")
 	L.W.log(C.BookFinding())
 	-- the one status (L): a list with nothing yet, the bar; Home, the bar in its status line (drawn
 	-- with the line, UI.paintItem); a list with rows says it on its last line (M.of)
@@ -5066,48 +5064,21 @@ function FX.type(b)
 	box:SetCursorPosition(#(FX.want or FX.query))
 end
 
--- the legend: cross, circle, square, triangle, then the sticks and the d-pad, the game's glyphs
-UI.LEGEND_ORDER = { PAD1 = 1, PAD2 = 2, PAD3 = 3, PAD4 = 4, PADRSTICK = 5, PADDLEFT = 6, PADDUP = 7 }
-function UI.drawLegend()
-	local pad = page and page.pad
-	local list = {}
-	if pad and not WC.Mouse() then
-		for _, pr in ipairs(pad.prompts and pad.prompts() or {}) do list[#list + 1] = pr end
-		local sq = pad.squareLabel and pad.squareLabel()
-		if sq then list[#list + 1] = { "PAD3", sq } end
-	end
-	table.sort(list, function(a, b) return (UI.LEGEND_ORDER[a[1]] or 9) < (UI.LEGEND_ORDER[b[1]] or 9) end)
-	UI.legend:Set(list)
-	local show = #list > 0
-	if UI.foot:IsShown() ~= show then
-		UI.foot:SetShown(show)
-		UI.body:SetPoint("BOTTOMRIGHT", 0, show and (UI.LEGEND_H - S.BLEED_Y) or 0)
-	end
-end
 
--- the page's frames: the trail's band along the top (the tool pages' header: the back arrow, the
--- crumbs, the place's name in the title face, the count at the right), the chips' strip under it on
--- a List with a filter, the legend's band at the foot, and the body: the rows column on the dark
+
+-- the page's frames: the trail in the window's header band (p.host.head, as the tool pages' header:
+-- the back arrow, the crumbs, the place's name in the title face, the count at the right), the
+-- chips' strip at the well's top on a List with a filter, and the body: the rows column on the dark
 -- stone, the preview beside it on the light (Home's rows wider, for its tiles; a page too narrow
--- for a map worth reading beside them has the rows alone)
+-- for a map worth reading beside them has the rows alone). Its keys are said by the window's one
+-- legend (pad.prompts).
 local function build(p)
 	page = p
 	S.PageRock(p)
-	UI.trail = CreateFrame("Frame", nil, p)
-	UI.trail:SetPoint("TOPLEFT")
-	UI.trail:SetPoint("TOPRIGHT")
-	UI.trail:SetHeight(TRAIL_H)
-	local band = UI.trail:CreateTexture(nil, "BACKGROUND")
-	band:SetAllPoints()
-	band:SetColorTexture(0, 0, 0, 0.32)
-	local rule = UI.trail:CreateTexture(nil, "BORDER")
-	rule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.7)
-	rule:SetHeight(1)
-	rule:SetPoint("BOTTOMLEFT")
-	rule:SetPoint("BOTTOMRIGHT")
+	UI.trail = p.host.head
 	UI.back = CreateFrame("Button", nil, UI.trail)
-	UI.back:SetSize(26, 26)
-	UI.back:SetPoint("LEFT", 4, 0)
+	UI.back:SetSize(24, 24)
+	UI.back:SetPoint("LEFT", PAD - 6, 0)
 	local lt = UI.back:CreateTexture(nil, "ARTWORK")
 	lt:SetAllPoints()
 	lt:SetAtlas("common-icon-backarrow")
@@ -5123,32 +5094,19 @@ local function build(p)
 	end)
 	UI.back:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	UI.count = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.row)
-	UI.count:SetPoint("RIGHT", -12, 0)
+	UI.count:SetPoint("RIGHT", -PAD, 0)
 	UI.measure = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.title)
 	UI.measure:Hide()
 	UI.chipBar = CreateFrame("Frame", nil, p)
-	UI.chipBar:SetPoint("TOPLEFT", 0, -TRAIL_H)
-	UI.chipBar:SetPoint("TOPRIGHT", 0, -TRAIL_H)
+	UI.chipBar:SetPoint("TOPLEFT")
+	UI.chipBar:SetPoint("TOPRIGHT")
 	UI.chipBar:SetHeight(CHIP_H)
 	local cb = UI.chipBar:CreateTexture(nil, "BACKGROUND")
 	cb:SetAllPoints()
 	cb:SetColorTexture(0, 0, 0, 0.25)
-	UI.foot = CreateFrame("Frame", nil, p)
-	UI.foot:SetHeight(UI.LEGEND_H)
-	UI.foot:SetPoint("BOTTOMLEFT", -S.BLEED_X, -S.BLEED_Y)
-	UI.foot:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
-	local fshade = UI.foot:CreateTexture(nil, "BACKGROUND")
-	fshade:SetAllPoints()
-	fshade:SetColorTexture(0, 0, 0, 0.32)
-	local frule = UI.foot:CreateTexture(nil, "BORDER")
-	frule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.7)
-	frule:SetHeight(1)
-	frule:SetPoint("TOPLEFT")
-	frule:SetPoint("TOPRIGHT")
-	UI.legend = S.Legend(UI.foot, S.BLEED_X + 12, S.BLEED_X + 12)
 	UI.body = CreateFrame("Frame", nil, p)
-	UI.body:SetPoint("TOPLEFT", 0, -TRAIL_H)
-	UI.body:SetPoint("BOTTOMRIGHT", 0, UI.LEGEND_H - S.BLEED_Y)
+	UI.body:SetPoint("TOPLEFT")
+	UI.body:SetPoint("BOTTOMRIGHT")
 	-- the slide moves this, inside the body
 	UI.shift = CreateFrame("Frame", nil, UI.body)
 	UI.shift:SetPoint("TOPLEFT")
@@ -5430,8 +5388,7 @@ end
 WC.Companion.AddTab("Compendium", function(p)
 	build(p) -- while hidden, where making frames costs the cursor nothing
 	p.pad = {
-		-- the page says its keys on its own legend band (the tool pages'); the window's leaves them to it
-		legend = true,
+
 		move = function(dx, dy) UI.move(dx, dy) end,
 		triangle = function() UI.triangle() end,
 		-- R3: the chosen creature's heat map on or off
@@ -5505,7 +5462,6 @@ WC.Companion.AddTab("Compendium", function(p)
 		setCircle()
 		E.follow()
 		drawArrow()
-		UI.drawLegend()
 		-- each reader's slice (L: the one owner of what is arriving); one that brought something the
 		-- page shows draws it: places found patch their rows (below), anything else the list anew
 		for _, r in ipairs(L.R) do

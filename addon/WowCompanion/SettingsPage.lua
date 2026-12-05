@@ -89,10 +89,14 @@ local function textOf(v)
 	if type(v) == "function" then return v() end
 	return v
 end
--- with no row under the cursor, what the band is for, dimmed
+-- with no row under the cursor, what the band is for, dimmed. Which section the cursor is in
+-- (none: the page's first) is told on the bus, SETTINGS_WHERE: the Companion window's header says it.
 local described
+local sectionOf
 local function describe(row)
 	described = row
+	local at = row and { row = row } or rows[1]
+	WC.Send("SETTINGS_WHERE", at and sectionOf(at))
 	if row and row.text then
 		bandName:SetText(textOf(row.label))
 		bandText:SetText(textOf(row.text))
@@ -481,7 +485,7 @@ end
 -- Every row made once; the page laid out again whenever one is added:
 -- sections in the order of their first row, rows in order within each, a gap
 -- and a divider between sections.
-local function sectionOf(e) return e.row.section or "General" end
+sectionOf = function(e) return e.row.section or "General" end
 local function orderOf(e) return e.row.order or 50 end
 -- The vines and the scroll bar above the drop shadow of whatever window shows
 -- the page (the Companion's page well casts one from its top, its level + 20),

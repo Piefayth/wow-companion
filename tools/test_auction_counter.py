@@ -106,15 +106,21 @@ function FIT(tool, pageWidth)
 	local bad = {}
 	local where = tool:TrailWords() .. " at " .. pageWidth
 	if width(tool.title) > tool.title.w then bad[#bad + 1] = ("%s: the title %q is cut"):format(where, tool.title.text) end
-	-- the legend in its room in the band: each prompt its glyph's box, its words, the gap between prompts
+	-- the page's keys in their room in the window's legend (the well's width, less the size grip's
+	-- corner): each prompt its glyph's box, its words, the gap between prompts
 	local LEGEND = WC.Style.LEGEND
-	local room = pageWidth + 2 * WC.Style.BLEED_X - tool.legend.left - tool.legend.right
+	local room = pageWidth + 2 * WC.Style.PAGE_X - 26
 	local wide, words = -LEGEND.between, {}
-	for i, pr in ipairs(tool.legend.prompts) do
+	local prompts = tool.Prompts()
+	local it = tool:Chosen()
+	local sq = (it and it.square) or tool:Top().square
+	if sq then prompts[#prompts + 1] = { "PAD3", sq.words } end
+	if it and it.menu and #it.menu > 0 then prompts[#prompts + 1] = { "PAD4", "Menu" } end
+	for i, pr in ipairs(prompts) do
 		wide = wide + LEGEND.glyph + LEGEND.gap + #pr[2] * 6 + LEGEND.between
 		words[i] = pr[2]
 	end
-	if tool.foot.shown and wide > room then
+	if wide > room then
 		bad[#bad + 1] = ("%s: the legend %q is %d wide in %d"):format(where, table.concat(words, ", "), wide, room)
 	end
 	-- each row: its name in its room, its value beside it
@@ -545,7 +551,7 @@ def main():
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
                  os.path.join(BAGS, "AuctionCounter.lua")):
         lua.execute(open(path, encoding="utf-8").read())
-    lua.execute("PAGE = CreateFrame('Frame')")
+    lua.execute("PAGE = CreateFrame('Frame') PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
     lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
     o = lua.execute(WALK)
     problems = []

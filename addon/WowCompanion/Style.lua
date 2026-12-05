@@ -295,6 +295,9 @@ end
 -- border's inner edge, which fades out over it: a page's wells reach BLEED_X,
 -- BLEED_Y past the page, to that floor.
 Style.FLOOR = 3
+-- The window's header band, over its well on every tab (Window.lua: a page's p.host.head): HEAD_H
+-- tall, a page's words HEAD_PAD in from its ends.
+Style.HEAD_H, Style.HEAD_PAD = 30, 12
 Style.PAGE_X, Style.PAGE_Y = 12, 10
 Style.BLEED_X = Style.PAGE_X - Style.FLOOR
 Style.BLEED_Y = Style.PAGE_Y - Style.FLOOR

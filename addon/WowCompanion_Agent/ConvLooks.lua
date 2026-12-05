@@ -21,7 +21,7 @@ WC.ConvLooks = C
 C.IDLE_GLYPH = 0.6 -- a resting tab's chord, sunk
 -- the strip's art over the chat well's top
 C.OVER = 6
-C.HEIGHT = 30 -- the strip
+C.HEIGHT = WC.Style.HEAD_H -- the strip: the window's header band
 
 local CAP = 28 -- the d-pad glyph's room at each end
 local NAME_X, CHORD_RIGHT = 10, 24 -- a name's left, a chord's centre from the right
