@@ -1,7 +1,6 @@
 """tools/plates.py against a simulated probe save: a creature at a known spot, a player walking
 spokes round it and past it at two speeds, plates that come at one reach and go at another a
-fixed latency late, interaction rings, and a camera putting the plate on the screen. The
-analysis must give back what the simulation was built with.
+fixed latency late, and interaction rings. The analysis must give back what the simulation was built with.
 
     python -I tools/test_plates.py
 """
@@ -17,8 +16,6 @@ GUID = "Creature-0-1-1454-1-3296-0000AAAA01"
 SPOT = (500.0, 400.0, 10.0)
 REACH_IN, REACH_OUT, LATENCY = 45.0, 46.5, 0.12
 RING1, RING2 = 28.0, 9.0
-CAM = (960.0, 8.0, 0.25, 0.0, 1.5)
-SCREEN = (1920.0, 1080.0)
 LADDER = [(1251, 15.0), (835, 30.0)]  # item range rungs: id, yards
 UI = 0.7111  # UIParent's effective scale
 
@@ -40,7 +37,7 @@ def walk(legs, speed_of):
 
 def lines_of(path, who):
     """The probe's lines for the path: P each poll, A/R at the reach crossing plus the latency,
-    N while the plate is up, S each poll while it is on the screen."""
+    N while the plate is up."""
     out = []
     up, bits, ranges, look = False, None, None, None
     pending = None  # (time, kind)
@@ -81,9 +78,6 @@ def lines_of(path, who):
             if v != look:
                 look = v
                 out.append("V %d %s %s" % (ms, GUID, v))
-            q = plates.project(CAM, (e, s, z, f), SPOT, None)
-            if q and abs(q[0]) < SCREEN[0] / 2 and abs(q[1]) < SCREEN[1] / 2:
-                out.append("S %d %s %.1f %.1f 0" % (ms, GUID, q[0] + SCREEN[0] / 2, q[1] + SCREEN[1] / 2))
     if who == "all":
         out.append("D %s 3296 %.2f,%.2f;%.2f,%.2f" % (GUID, SPOT[0] + 0.5, SPOT[1], SPOT[0] + 40, SPOT[1]))
     return out
@@ -91,7 +85,7 @@ def lines_of(path, who):
 
 def raw(step, who, path):
     return {"step": step, "who": who, "map": 1454, "w": 1403.0, "h": 935.0,
-            "screen": {"w": SCREEN[0], "h": SCREEN[1]}, "cvars": {"nameplateMaxDistance": "45"},
+            "cvars": {"nameplateMaxDistance": "45"},
             "checks": [{"kind": "item", "id": i, "max": y} for i, y in LADDER], "lines": lines_of(path, who)}
 
 
@@ -131,8 +125,7 @@ def check(what, ok, got=""):
 
 def main():
     truth_run = raw(1, GUID, spokes([2.5, 7.0]))
-    # step 7: walking past it at 15 and 30 yd, the plate sweeping the screen (walking at it
-    # keeps the plate in the middle, which fits any camera)
+    # step 7: walking past it at 15 and 30 yd
     sweep = raw(7, GUID, walk([((SPOT[0] - 60, SPOT[1] + 15), (SPOT[0] + 60, SPOT[1] + 15)),
                                ((SPOT[0] + 60, SPOT[1] - 30), (SPOT[0] - 60, SPOT[1] - 30))], [2.5, 2.5]))
     past = walk([((SPOT[0] - 70, SPOT[1] + 20), (SPOT[0] + 70, SPOT[1] + 20))], [7.0])
@@ -171,11 +164,7 @@ def main():
     count, inside = plates.causes(runs, truth, fit)
     check("every plate went at the reach", set(count) == {"at the reach"} and not inside, count)
 
-    cam = plates.camera_fit(plates.views(measured, truth))
-    check("a camera fit", cam is not None)
-    check("bearing error under 0.3 deg", cam["bearing"] < 0.3, cam)
-
-    rows = plates.fixes(runs, truth, fit, {"r": t["r"], "rms": t["rms"]}, cam)
+    rows = plates.fixes(runs, truth, fit, {"r": t["r"], "rms": t["rms"]})
     row = [r for r in rows if r["run"] == 3 and r["guid"] == GUID]
     check("the walk-by is placed", bool(row))
     together = row[0]["by"].get("together")
@@ -188,7 +177,7 @@ def main():
     check("thousandths lose under 1 yd on this map", p and p[2] < 1.0, p)
     text = plates.report(runs)
     check("the report gives the effective scale by distance", "effective scale by true distance" in text and "%.4f" % UI in text)
-    check("the report says every part", all(k in text for k in ("TRUTH", "REACH", "WHY PLATES WENT", "BEARINGS", "FIXES", "PRECISION")))
+    check("the report says every part", all(k in text for k in ("TRUTH", "REACH", "WHY PLATES WENT", "FIXES", "PRECISION")))
     print("%d failed" % len(FAILS) if FAILS else "all passed")
     return 1 if FAILS else 0
 

@@ -1,7 +1,8 @@
 """The nameplate triangulation analysis: reads the plate probe's save (tools/plate_probe, the
 addon Harvest_PlateProbe; its lines are described at the top of its Probe.lua) and says what
-nameplates, interaction distances, range checks and a plate's place on the screen tell of
-where a creature stands.
+nameplates, interaction distances and range checks tell of where a creature stands. A plate's
+place on the screen is none of them: the game refuses to measure a nameplate, or any frame
+anchored to one ("Can't measure restricted regions", 2026-12-03 and 2026-12-04).
 
     python -I tools/plates.py install|remove   put the probe in the game's AddOns folder, or take it
                                                out (a new folder: the game needs a full restart)
@@ -22,11 +23,8 @@ What it solves, from nothing assumed but the probe's lines:
   reach going and the latency (seconds) that best explain them (d = R + latency * radial speed);
 - why each plate went: dead, a loading screen, a fight, at the reach, or nearer than it (a cause
   that is not distance), and for creatures with no truth whether an interaction distance held;
-- bearings: the camera (focal length in pixels, its distance behind the player, its pitch, its yaw
-  against the player's facing, the plate's height above the camera's pivot) fitted to every
-  screen place of a creature with a truth, and the bearing error that is left, in degrees;
 - fixes: each creature of an "all" run placed from its plate edges alone, its ring crossings
-  alone, its plate's screen places alone (with the camera fitted above), and all together;
+  alone, and both together;
   scored against its own truth when it has one, else the database's spawns (the nearest and the
   second nearest are both said: a spawn list is no truth);
 - precision: what saving a place in thousandths of the map (Harvest's journal) loses.
@@ -164,15 +162,12 @@ class Run:
         self.who = raw.get("who")
         self.map = raw.get("map")
         self.w, self.h = raw.get("w"), raw.get("h")
-        scr = raw.get("screen") or {}
-        self.screen = (scr.get("w"), scr.get("h"))
         self.cvars = raw.get("cvars") or {}
         self.checks = as_list(raw.get("checks"))
         self.track = []  # (ms, east, south, z, facing)
         self.plates = []  # (ms, guid, "A"|"R", dead, sx, sy)
         self.bits = {}  # guid -> [(ms, bits)]
         self.ranges = {}  # guid -> [(ms, results)]
-        self.screens = {}  # guid -> [(ms, sx, sy, behind)]
         self.spawns = {}  # guid -> [(east, south)]
         self.loading = []  # (ms, 1|0)
         self.fights = []  # (ms, 1|0)
@@ -198,8 +193,6 @@ class Run:
                 self.plates.append((int(p[1]), p[2], "A", p[6] == "1", num(p[3]), num(p[4])))
                 # bits are read only while a plate is up: a change across its gap is no crossing
                 self.bits.setdefault(p[2], []).append((int(p[1]), None))
-                if p[3] != "-":
-                    self.screens.setdefault(p[2], []).append((int(p[1]), num(p[3]), num(p[4]), p[5] == "1"))
             elif k == "R":
                 self.plates.append((int(p[1]), p[2], "R", p[3] == "1", None, None))
             elif k == "E":
@@ -208,9 +201,6 @@ class Run:
                 self.bits.setdefault(p[2], []).append((int(p[1]), int(p[3])))
             elif k == "K":
                 self.ranges.setdefault(p[2], []).append((int(p[1]), p[3]))
-            elif k == "S":
-                if p[3] != "-":
-                    self.screens.setdefault(p[2], []).append((int(p[1]), num(p[3]), num(p[4]), p[5] == "1"))
             elif k == "D":
                 self.spawns[p[1]] = [tuple(float(v) for v in pair.split(",")) for pair in p[3].split(";") if pair]
             elif k == "L":
@@ -528,77 +518,6 @@ def causes(runs, truth, fit):
     return count, inside
 
 
-# ---------- the camera ----------
-
-def project(cam, player, point, screen):
-    """Where point (east, south, z) shows on the screen from player (east, south, z, facing) with
-    cam (f, D, pitch, yaw offset, h): pixels (u right of the centre, v above it), None behind."""
-    f, D, pitch, dyaw, h = cam
-    pe, ps, pz, facing = player
-    psi = facing + dyaw
-    fwd = (-math.sin(psi), math.cos(psi), 0.0)  # east, north, up
-    right = (math.cos(psi), math.sin(psi), 0.0)
-    d = (math.cos(pitch) * fwd[0], math.cos(pitch) * fwd[1], -math.sin(pitch))
-    up = (right[1] * d[2] - right[2] * d[1], right[2] * d[0] - right[0] * d[2], right[0] * d[1] - right[1] * d[0])
-    cam_at = (pe - D * d[0], -ps - D * d[1], (pz or 0) - D * d[2])
-    x = (point[0] - cam_at[0], -point[1] - cam_at[1], (point[2] or 0) + h - cam_at[2])
-    depth = x[0] * d[0] + x[1] * d[1] + x[2] * d[2]
-    if depth <= 0.1:
-        return None
-    return (f * (x[0] * right[0] + x[1] * right[1] + x[2] * right[2]) / depth,
-            f * (x[0] * up[0] + x[1] * up[1] + x[2] * up[2]) / depth)
-
-
-def views(runs, truth):
-    """Every screen place of a creature with a truth: (player, point, observed u, v, screen)."""
-    out = []
-    for run in runs:
-        w, h = run.screen
-        if not w:
-            continue
-        for guid, rows in run.screens.items():
-            t = truth.get(guid)
-            if not t or t["map"] != run.map:
-                continue
-            for ms, sx, sy, behind in rows:
-                p = run.at(ms)
-                if not p or p[3] is None or sx is None:
-                    continue
-                out.append((p, (t["x"], t["y"], t.get("z") if t.get("z") is not None else p[2]), sx - w / 2, sy - h / 2, (w, h)))
-    return out
-
-
-def camera_fit(vs):
-    """The camera that best puts each truth's plate where the screen showed it: dict with f, D,
-    pitch, yaw, h, the pixel rms and the bearing rms in degrees; None with too few."""
-    if len(vs) < 8:
-        return None
-    w = vs[0][4][0]
-
-    def resid(c):
-        out = []
-        for p, x, u, v, _ in vs:
-            q = project(c, p, x, None)
-            if q is None:
-                out += [1000.0, 1000.0]
-            else:
-                out += [q[0] - u, q[1] - v]
-        return out
-
-    best = None
-    for pitch in (0.0, 0.3, 0.6):
-        for D in (5.0, 15.0):
-            x, cost, r = lm(resid, [w / 2, D, pitch, 0.0, 2.0])
-            if best is None or cost < best[1]:
-                best = (x, cost, r)
-    x, cost, r = best
-    us = r[0::2]
-    bearing = [math.degrees(math.atan(abs(e) / x[0])) for e in us]
-    return {"f": x[0], "D": x[1], "pitch": x[2], "yaw": x[3], "h": x[4], "px": math.sqrt(cost / len(r)),
-            "bearing": math.sqrt(sum(b * b for b in bearing) / len(bearing)), "n": len(vs),
-            "fov": math.degrees(2 * math.atan(w / 2 / x[0]))}
-
-
 # ---------- fixes ----------
 
 def place(resid, starts):
@@ -620,13 +539,13 @@ def starts_round(pts, r):
     return [(cx + r * math.cos(a * math.pi / 4), cy + r * math.sin(a * math.pi / 4)) for a in range(8)] + [(cx, cy)]
 
 
-def fixes(runs, truth, fit, ring_r, cam):
+def fixes(runs, truth, fit, ring_r):
     """Each creature of an "all" run (step 8) placed by each source alone and all together."""
     out = []
     for run in runs:
         if run.who != "all":
             continue
-        guids = {g for _, g, *_ in run.plates} | set(run.bits) | set(run.screens)
+        guids = {g for _, g, *_ in run.plates} | set(run.bits)
         for guid in sorted(guids):
             row = {"run": run.index, "guid": guid, "by": {}}
             terms = {}
@@ -659,24 +578,6 @@ def fixes(runs, truth, fit, ring_r, cam):
                 terms["ring"] = ring_res
                 row["by"]["ring"] = place(ring_res, starts_round(pr, ring_r["r"]))
                 row["n_ring"] = len(pr)
-            # the plate's places on the screen through the fitted camera
-            ps = []
-            for ms, sx, sy, behind in run.screens.get(guid, []):
-                p = run.at(ms)
-                if p and p[3] is not None and run.screen[0]:
-                    ps.append((p, sx - run.screen[0] / 2, sy - run.screen[1] / 2))
-            if cam and len(ps) >= 2:
-                c = (cam["f"], cam["D"], cam["pitch"], cam["yaw"], cam["h"])
-
-                def view_res(v, ps=ps, c=c):
-                    out_ = []
-                    for p, u, _ in ps:
-                        q = project(c, p, (v[0], v[1], p[2]), None)
-                        out_.append(1000.0 if q is None else (q[0] - u) / max(cam["px"], 1.0))
-                    return out_
-                terms["bearings"] = view_res
-                row["by"]["bearings"] = place(view_res, starts_round([p for p, _, _ in ps], 20.0))
-                row["n_views"] = len(ps)
             if len(terms) > 1:
                 fns = list(terms.values())
                 seeds = [f[0][:2] for f in row["by"].values() if f]
@@ -938,23 +839,14 @@ def report(runs):
     if not any_h:
         say("  none: no H lines (a probe before 2026-12-03, or Harvest not loaded)")
     say("")
-    say("BEARINGS (the camera fitted to every screen place of a creature with a truth)")
-    cam = camera_fit(views(measured, truth))
-    if cam:
-        say("  focal %.0f px (field of view %.1f deg), %.2f yd behind, pitch %.1f deg, yaw against facing %.2f deg, plate %.2f yd over the pivot"
-            % (cam["f"], cam["fov"], cam["D"], math.degrees(cam["pitch"]), math.degrees(cam["yaw"]), cam["h"]))
-        say("  residual %.1f px rms; bearing error %.2f deg rms over %d places" % (cam["px"], cam["bearing"], cam["n"]))
-    else:
-        say("  too few screen places of a creature with a truth (8 needed)")
-    say("")
     say("FIXES (each creature of an 'all' run, by each source alone and together)")
-    rows = fixes(runs, truth, fit, ring_r, cam)
+    rows = fixes(runs, truth, fit, ring_r)
     if not rows:
         say("  none: no 'all' run, or nothing to place from")
     for row in rows:
-        say("  run %d %s (edges %d, ring crossings %d, screen places %d)" % (
-            row["run"], row["guid"], row.get("n_edges", 0), row.get("n_ring", 0), row.get("n_views", 0)))
-        for name in ("edges", "ring", "bearings", "together"):
+        say("  run %d %s (edges %d, ring crossings %d)" % (
+            row["run"], row["guid"], row.get("n_edges", 0), row.get("n_ring", 0)))
+        for name in ("edges", "ring", "together"):
             found = row["by"].get(name)
             if found:
                 best = found[0]

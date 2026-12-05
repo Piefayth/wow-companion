@@ -469,8 +469,9 @@ extras a player may use, never required (the player, 2026-11-11).
     (`Harvest_PlateProbe`, put in the AddOns folder by `python -I tools/plates.py install`, driven through
     the strip: `HarvestPlateProbe.Start/Status/Note/Stop/Discover`; the player's protocol is
     `player/research/plate-triangulation.md`) and `python -I tools/plates.py` (a creature's truth from its
-    28-yard ring, the plates' reach coming and going, latency, why plates went, the camera from plates'
-    screen places, walk-by fixes scored; `tools/test_plates.py` on a simulated save).
+    28-yard ring, the plates' reach coming and going, latency, why plates went, walk-by fixes scored;
+    a plate's place on the screen is none of them: the game refuses to measure a nameplate or any frame
+    anchored to one, and its behind-the-camera flag never flipped for creatures behind the player, 2026-12-04; `tools/test_plates.py` on a simulated save).
     `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies (read on the Compendium's pages: a creature's drops with their counts, an object's, the Haul of a session or all time, `WC.LootData`), tooltips
     and `WowCompanion_LootText` are written from Harvest's records; a group's kills and corpses apart from lone ones (`party`).
     `Harvest_Checklist` (titled "Harvest: Compendium"; needs Harvest, Core and the Agent, reads Loot's tallies when loaded;
