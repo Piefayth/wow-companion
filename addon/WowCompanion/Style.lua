@@ -1002,35 +1002,54 @@ end
 -- field.onWheel(i, dir) at the mouse's wheel over one.
 local MONEY_COINS = { { [[Interface\MoneyFrame\UI-GoldIcon]], 84 }, { [[Interface\MoneyFrame\UI-SilverIcon]], 62 },
 	{ [[Interface\MoneyFrame\UI-CopperIcon]], 62 } }
+-- one cell of a field: sunk, in the bark rim, its number at its right (before its coin when it has one)
+local function fieldCell(parent, width, icon)
+	local c = CreateFrame("Button", nil, parent)
+	c:SetSize(width, 26)
+	c.back = c:CreateTexture(nil, "BACKGROUND")
+	c.back:SetAllPoints()
+	c.back:SetColorTexture(0, 0, 0, 0.45)
+	c.lit = c:CreateTexture(nil, "BORDER")
+	c.lit:SetAllPoints()
+	c.lit:SetColorTexture(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.22)
+	c.lit:Hide()
+	c.rim = CreateFrame("Frame", nil, c)
+	c.rim:SetAllPoints()
+	Style.BarkRim(c.rim, -1, -1, -1, -1)
+	c.n = Style.Font(c, Style.FONT.row)
+	c.n:SetJustifyH("RIGHT")
+	c.n:SetPoint("LEFT", 6, 0)
+	if icon then
+		c.icon = c:CreateTexture(nil, "ARTWORK")
+		c.icon:SetSize(14, 14)
+		c.icon:SetPoint("RIGHT", -6, 0)
+		c.icon:SetTexture(icon)
+		c.n:SetPoint("RIGHT", c.icon, "LEFT", -4, 0)
+	else
+		c.n:SetPoint("RIGHT", -8, 0)
+	end
+	c:EnableMouseWheel(true)
+	return c
+end
+-- A number to set, in one such cell (a Buy page's and a Sell page's quantity): Style.NumberField(parent)
+-- -> its cell (a button: .n its number); cell.onClick() at a click, cell.onWheel(dir) at the wheel.
+function Style.NumberField(parent)
+	local c = fieldCell(parent, 76)
+	c.n:SetTextColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3])
+	c:SetScript("OnClick", function() if c.onClick then c.onClick() end end)
+	c:SetScript("OnMouseWheel", function(_, dir) if c.onWheel then c.onWheel(dir) end end)
+	return c
+end
 function Style.MoneyField(parent)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetHeight(26)
 	f.cells = {}
 	local x = 0
 	for i = #MONEY_COINS, 1, -1 do
-		local c = CreateFrame("Button", nil, f)
-		c:SetSize(MONEY_COINS[i][2], 26)
+		local c = fieldCell(f, MONEY_COINS[i][2], MONEY_COINS[i][1])
 		c:SetPoint("RIGHT", f, "RIGHT", -x, 0)
 		x = x + MONEY_COINS[i][2] + 4
-		c.back = c:CreateTexture(nil, "BACKGROUND")
-		c.back:SetAllPoints()
-		c.back:SetColorTexture(0, 0, 0, 0.45)
-		c.lit = c:CreateTexture(nil, "BORDER")
-		c.lit:SetAllPoints()
-		c.lit:SetColorTexture(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.22)
-		c.rim = CreateFrame("Frame", nil, c)
-		c.rim:SetAllPoints()
-		Style.BarkRim(c.rim, -1, -1, -1, -1)
-		c.icon = c:CreateTexture(nil, "ARTWORK")
-		c.icon:SetSize(14, 14)
-		c.icon:SetPoint("RIGHT", -6, 0)
-		c.icon:SetTexture(MONEY_COINS[i][1])
-		c.n = Style.Font(c, Style.FONT.row)
-		c.n:SetJustifyH("RIGHT")
-		c.n:SetPoint("RIGHT", c.icon, "LEFT", -4, 0)
-		c.n:SetPoint("LEFT", 6, 0)
 		c:SetScript("OnClick", function() if f.onCell then f.onCell(i) end end)
-		c:EnableMouseWheel(true)
 		c:SetScript("OnMouseWheel", function(_, dir) if f.onWheel then f.onWheel(i, dir) end end)
 		f.cells[i] = c
 	end
@@ -1068,7 +1087,7 @@ function Style.FieldBox(name)
 		cell.n:SetAlpha(0)
 		self:ClearAllPoints()
 		self:SetPoint("LEFT", cell, "LEFT", 6, 0)
-		self:SetPoint("RIGHT", cell.icon, "LEFT", -4, 0)
+		if cell.icon then self:SetPoint("RIGHT", cell.icon, "LEFT", -4, 0) else self:SetPoint("RIGHT", cell, "RIGHT", -8, 0) end
 		self:SetHeight(24)
 	end
 	box:HookScript("OnHide", function(self)
@@ -1258,6 +1277,24 @@ function Style.List(content, onEnter, onPress, onMenu)
 			self.money:Set(money.copper, money.active)
 			self.money:Show()
 			self.right:Hide()
+		end
+		-- the row's value as a number in a field cell (Style.NumberField), before its right word
+		-- ("25" before "of 6,332"): number = { text, onClick, onWheel }; nil none
+		function row:SetNumber(number)
+			if not number then
+				if self.number then self.number:Hide() end
+				return
+			end
+			if not self.number then self.number = Style.NumberField(self.face) end
+			self.number.onClick, self.number.onWheel = number.onClick, number.onWheel
+			self.number.n:SetText(number.text)
+			self.number:ClearAllPoints()
+			if self.right:IsShown() then
+				self.number:SetPoint("RIGHT", self.face, "RIGHT", -(math.ceil(self.right:GetStringWidth()) + 20), 0)
+			else
+				self.number:SetPoint("RIGHT", -8, 0)
+			end
+			self.number:Show()
 		end
 		function row:SetChevron(on) self.chevron:SetShown(on and true or false) end
 		function row:SetBar(share, colour)

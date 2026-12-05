@@ -48,7 +48,8 @@ local function band(id)
 end
 
 -- the chart and the ladder beside a row: the reason for its price
-local function reason(id, asking, lines)
+-- bare: the ladder alone (a page that sets the post: no heading, nothing worked out from it)
+local function reason(id, asking, lines, bare)
 	local reads = {}
 	for _, r in ipairs(Mk().Series(house(), id)) do reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
 	tool:ShowChart(#reads > 0)
@@ -56,7 +57,7 @@ local function reason(id, asking, lines)
 		tool.chart:Plot(reads, asking, nil, 14 * 86400, time(), false)
 	end
 	local rungs, age = ladder(id)
-	lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" }
+	if not bare then lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" } end
 	local most = 1
 	for i = 1, math.min(6, #rungs) do most = math.max(most, rungs[i].count) end
 	local shown, placed = 0, false
@@ -73,7 +74,7 @@ local function reason(id, asking, lines)
 	end
 	if asking and not placed then lines[#lines + 1] = yoursLine() end
 	if #rungs == 0 then lines[#lines + 1] = { text = "None up", kind = "dim" } end
-	if asking then
+	if asking and not bare then
 		local ahead = B.Ahead(rungs, asking)
 		local _, _, e = band(id)
 		local perDay = e and e.perDay or 0
@@ -128,10 +129,12 @@ local function postNews(e, lines)
 		lines[#lines + 1] = { text = last.said, kind = "bad" }
 	end
 end
--- the reason beside a kind: the chart and the ladder with its price in them, what the post costs and pays
+-- the reason beside a kind: the chart and the ladder with its price in them, what the post costs
+-- and pays; nothing that only repeats them (the player, 2026-12-05: "I dare you not to spam every
+-- panel with text")
 local function sellPanel(t, e)
 	local asking = WC.AuctionAsking(e.key) or e.p
-	local lines = reason(e.id, (e.post or e.unpriced) and asking or nil, {})
+	local lines = reason(e.id, (e.post or e.unpriced) and asking or nil, {}, true)
 	postNews(e, lines)
 	for _, l in ipairs(e.whyLines or {}) do lines[#lines + 1] = l end
 	if e.up then lines[#lines + 1] = { text = "One up already", kind = "dim" } end
@@ -139,8 +142,6 @@ local function sellPanel(t, e)
 	if asking and (e.post or e.unpriced) then
 		lines[#lines + 1] = { text = "You get", value = money(asking * e.q * (1 - (Mk().Cut(house()) or 0.05))) }
 	end
-	local lengths = T().Lengths()
-	if e.post and e.length and lengths[e.length] then lines[#lines + 1] = { text = ("Up for %s"):format(tostring(lengths[e.length]):lower()), kind = "dim" } end
 	t:Lines(lines)
 end
 local function planEntry(key)

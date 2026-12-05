@@ -35,7 +35,8 @@
 -- the row) },
 -- square = { words, fn }, step = fn(dir) (left and right), stepWords, menu = { { name, fn }, ... },
 -- more = { words, fn } (triangle, or a right click: the row's own second thing, a row whose cross
--- is taken: Selling's row posts, its Sell page is its more), money = { copper, active, onCell,
+-- is taken: Selling's row posts, its Sell page is its more), number = { text, onClick, onWheel } (its
+-- value a number in a field cell, Style.NumberField, before its right word), money = { copper, active, onCell,
 -- onWheel } (its value as a money field, Style.MoneyField, while it is being set), edit = { move =
 -- fn(dx, dy), leftRight, upDown (the legend's words) } (a row with more than one value to set: while
 -- tool.editing is its key, set by tool:Edit(key) from its press, all four ways of the d-pad are
@@ -486,8 +487,6 @@ function WC.ToolPage(p, home, name)
 			return out
 		end
 		out[#out + 1] = { "PAD2", clear and clear.words or under and under.place.title or "Close" }
-		-- up and down: the place's own words where they mean more than moving (a ladder: "Through")
-		if place.upDown and #tool.items > 1 then out[#out + 1] = { "DIRPADVERTICAL", place.upDown } end
 		if it and it.step then out[#out + 1] = { "DIRPADHORIZONTAL", it.stepWords or "Change" } end
 		if it and it.more then out[#out + 1] = { "PAD4", it.more.words } end
 		return out
@@ -563,6 +562,7 @@ function WC.ToolPage(p, home, name)
 			row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
 			row:SetRight(it.right)
 			row:SetMoney(it.money)
+			row:SetNumber(it.number)
 			row:SetChevron(it.go ~= nil and not it.press and not it.slab)
 			row:SetField(it.field)
 			row:SetSlab(it.slab)

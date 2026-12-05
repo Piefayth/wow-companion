@@ -11,9 +11,10 @@ presses, then walks the jobs with the pad as the window would press it:
     kind), left and right move the price along the ladder of the other sellers, square holds a row
     back, a held row's cross only puts it back (never posts);
   - one cursor: a row that leaves gives the choice to the row now at its place, never the first;
-  - buy N of X: a commodity's Buy page, its rows the ladder, the cursor's rung bought through,
-    "Price n" then "Buy n for <the house's sum>"; no press past the gold;
-  - a gear buy: Take, then "Buy for <sum>" on that very listing (WCAHBuyListing with its auction);
+  - buy N of X: a commodity's Buy page, a buy panel: Quantity (stepped, typed) and one Buy press,
+    the ladder beside them; a dearer quote held on the row; no press past the gold;
+  - a gear buy: its listings each a row, one Buy press on that very listing (WCAHBuyListing);
+  - Yours: a cancel is held, a tap does nothing;
   - collect: Take all only with a mailbox open;
   - away from the house: no press anywhere, the sums say "would be";
   - the cursor held on the page's one stop (WC.HoldCursor) and no raw IDs in any text; a row's words
@@ -168,7 +169,7 @@ C_Item = {
 C_AuctionHouse = { GetCancelCost = function() return 12 end, IsThrottledMessageSystemReady = function() return not THROTTLED end }
 PRESSED = {}
 function WCAuctionPost(key) PRESSED[#PRESSED + 1] = "post " .. tostring(key) end
-function WCAHPrice(id, n) PRESSED[#PRESSED + 1] = ("price %d %d"):format(id, n) end
+function WCAHPrice(id, n, limit, expect) PRESSED[#PRESSED + 1] = ("price %d %d %s"):format(id, n, tostring(expect)) end
 function WCAHBuyListing(a, b, id) PRESSED[#PRESSED + 1] = ("listing %d %d"):format(a, b) end
 function WCAHCancel(a) PRESSED[#PRESSED + 1] = "cancel " .. a end
 function WCMailCollect() PRESSED[#PRESSED + 1] = "collect" end
@@ -485,76 +486,91 @@ out.buy_trail = header()
 local front = rows()
 out.front_labels_shown = onScreen("RECENT", "THE HOUSE")
 out.front_first = tool.items[1] and tool.items[1].key
+-- A commodity's Buy page: a buy panel. Its stops are Quantity and Buy; the ladder is information
+-- beside them. Quantity steps with left and right and is typed with cross; Buy is one press, the
+-- secure one, asking the house for that many with the sum the page showed (the model buys when the
+-- quote is within it)
 LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 }, { each = 186, units = 40 } } }
-tool:Push(WC.AuctionBuying.BuyPlace(4234))
-out.ladder = rows()
-pad.move(0, 1) -- through the second rung
-tool:Draw()
-out.price_words = prompt("PAD1")
-out.price_button = pad.crossButton()
-WCToolPress("Auction")
-out.pressed_price = PRESSED[#PRESSED]
-PENDING = { id = 4234, n = 32, state = "priced", total = 5920 }
-tool:Draw()
-out.buy_words = prompt("PAD1")
-GOLD = 100
-PENDING = nil
-tool:Draw()
-out.poor_words = prompt("PAD1")
-GOLD = 100000
-PENDING = { id = 4234, n = 32, state = "priced", total = 5920 }
-tool:Pop()
-PENDING = nil
-out.cancelled = CANCELLED
--- a gear buy: Take, then Buy for its sum, the same listing
-LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 1, auctionID = 501, link = "cinch-monkey" },
-	{ each = 110, units = 1, auctionID = 502, link = "cinch-monkey" } } }
-tool:Push(WC.AuctionBuying.BuyPlace(9999))
-out.gear_rows = rows()
-out.take_words = prompt("PAD1")
-pad.cross()
-tool:Draw()
-out.gear_buy_words = prompt("PAD1")
-WCToolPress("Auction")
-out.pressed_listing = PRESSED[#PRESSED]
--- a listing's own facts beside it: how many alike, its time left, its seller
-LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionID = 501, link = "cinch-monkey", left = 2, owner = "Grukk", owners = 2 } } }
-AUCTION_TIME_LEFT3 = "Long"
-tool:Draw()
 local function shown(want)
 	for _, r in ipairs(REGIONS) do
 		if r.kind == "FontString" and r.text == want and r:IsVisible() then return true end
 	end
 	return false
 end
-out.listing_facts = table.concat({ tostring(shown("Alike")), tostring(shown("Long")), tostring(shown("Grukk +1")) }, ",")
-tool:Home()
--- an exact number on a ladder: triangle types it on the rung under the cursor; the house's answer to
--- a purchase is the page's own line; a ladder the house has more of says so, never as a stop
-LOOK = { id = 4234, commodity = true, full = false, total = 900,
-	rows = { { each = 179, units = 12 }, { each = 185, units = 20 }, { each = 186, units = 40 } } }
 tool:Push(WC.AuctionBuying.BuyPlace(4234))
-out.ladder_more = rows()
+out.ladder = rows()
+out.buy_first = tool.chosen
+out.qty_right = rowOf("units").right
+out.qty_number = rowOf("units").number.text
+pad.move(1, 0)
+pad.move(1, 0)
+out.qty_stepped = rowOf("units").number.text
 SimpleControllerKeyboard = { Edit = function() end }
 local after3 = C_Timer.After
 C_Timer.After = function(_, fn) fn() end
 tool:Draw()
-out.qty_words = prompt("PAD4")
-pad.triangle()
+out.qty_words = prompt("PAD1")
+pad.cross()
 local qb = _G.WowCompanionAuctionFindBox
-qb:SetText("25")
+qb:SetText("32")
 qb.scripts.OnTextChanged(qb)
 qb.scripts.OnEnterPressed(qb)
 tool:Draw()
-out.qty_price = prompt("PAD1")
+out.qty_typed = rowOf("units").number.text
+qb:SetText("9999")
 SimpleControllerKeyboard = nil
 C_Timer.After = after3
-RECORD = { { ev = "bought", id = 4234, units = 25, total = 4553, at = NOW + 1 } }
+-- the ladder beside the rows: the rungs 32 reach lit (179 x12 and 185 x20), the third not
+out.ladder_shown = table.concat({ tostring(shown("179c")), tostring(shown("x12")), tostring(shown("186c")) }, ",")
+tool.chosen = "buy"
 tool:Draw()
-out.bought_shown = shown("Bought 25")
+out.buy_sum = rowOf("buy").right
+out.price_words = prompt("PAD1")
+out.price_button = pad.crossButton()
+WCToolPress("Auction")
+out.pressed_price = PRESSED[#PRESSED]
+-- the house asked more than was shown: the row's sum is the house's, with the seconds it is held;
+-- cross still buys (the next press)
+C_AuctionHouse.GetQuoteDurationRemaining = function() return 12 end
+PENDING = { id = 4234, n = 32, state = "priced", total = 5920 }
+tool:Draw()
+out.held_right = rowOf("buy").right
+out.buy_words = prompt("PAD1")
+out.quoted_button = pad.crossButton()
+-- sent: no press until the house answers
+PENDING = { id = 4234, n = 32, state = "sent", total = 5920 }
+tool:Draw()
+out.sent_right, out.sent_button = rowOf("buy").right, pad.crossButton()
+-- bought: the row says so for a moment
+PENDING = nil
+RECORD = { { ev = "bought", id = 4234, units = 32, total = 5920, at = NOW } }
+tool:Draw()
+out.bought_right, out.bought_button = rowOf("buy").right, pad.crossButton()
 RECORD = nil
-for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
+-- short of gold: the Buy row dim, no press
+GOLD = 100
+tool:Draw()
+out.poor_dim, out.poor_button = rowOf("buy").dim, pad.crossButton()
+GOLD = 100000
+PENDING = { id = 4234, n = 32, state = "priced", total = 5920 }
+tool:Pop()
+PENDING = nil
+out.cancelled = CANCELLED
+-- an item that is not a commodity: its actual listings, each a row with what is its own; one press
+-- buys the one chosen
+AUCTION_TIME_LEFT3 = "Long"
+LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionID = 501, link = "cinch-monkey", left = 2, owner = "Grukk", owners = 2 },
+	{ each = 110, units = 1, auctionID = 502, link = "cinch-bear", left = 2 } } }
+tool:Push(WC.AuctionBuying.BuyPlace(9999))
+out.gear_rows = rows()
+out.gear_row = ("%s|%s|%s"):format(rowOf("listing:501").name, tostring(rowOf("listing:501").detail), tostring(rowOf("listing:501").right))
+out.gear_buy_words = prompt("PAD1")
+out.gear_button = pad.crossButton()
+WCToolPress("Auction")
+out.pressed_listing = PRESSED[#PRESSED]
+out.listing_facts = table.concat({ tostring(shown("Alike")), tostring(shown("Grukk +1")) }, ",")
 tool:Home()
+for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 -- Yours: a cancel is held, never a tap. Cross is the hold button; the press notes the time, the
 -- release cancels only when the hold lasted; the legend's prompt says it is a hold. With the mouse
 -- the button is held on the row as long
@@ -939,11 +955,6 @@ def main():
     want("no post with no price", o["unpriced_post"], None)
     want("a price typed: the post is pressable", o["priced_post"], "WCToolCrossAuction")
     want("a coin typed on an unpriced kind is its price", o["unpriced_typed"], 85)
-    want("a listing's facts: alike, time left, seller", o["listing_facts"], "true,true,true")
-    want("a ladder the house has more of says so after its rungs", o["ladder_more"], "rung:1,rung:2,rung:3,more-up,about")
-    want("triangle on a rung types a number", o["qty_words"], "Type")
-    want("a typed number is the quantity priced", o["qty_price"], "Price 25")
-    want("a purchase's answer is the page's own line", o["bought_shown"], True)
     want("a cancel's cross is the hold button", o["cancel_button"], "WCToolHoldAuction")
     want("the legend says the cancel is held", o["cancel_prompt"], "Cancel held")
     want("a tap cancels nothing", o["cancel_tapped"], 0)
@@ -953,17 +964,26 @@ def main():
     want("the mouse held on the row cancels", o["cancel_mouse_held"], 1)
     want("the trail in Buying", o["buy_trail"], "Counter  >  Buying")
     want("Buying opens on Find", o["front_first"], "find")
-    want("a commodity's rows are its ladder", o["ladder"], "rung:1,rung:2,rung:3,about")
-    want("through the second rung: Price 32", o["price_words"], "Price 32")
-    want("Price is the secure press", o["price_button"], "WCToolCrossAuction")
-    want("Price asks the house for 32", o["pressed_price"], "price 4234 32")
-    want("priced: the press says the house's sum", o["buy_words"], "Buy 32 for 5920c")
-    if o["poor_words"] and str(o["poor_words"]).startswith("Price"):
-        problems.append("short of gold, cross still says %r" % o["poor_words"])
-    want("leaving the Buy page lets a held price go", o["cancelled"], "left")
-    want("a gear item's rows are its listings", o["gear_rows"], "listing:501,listing:502,about")
-    want("a listing: cross takes it first", o["take_words"], "Take")
-    want("taken: the press says its sum", o["gear_buy_words"], "Buy for 95c")
+    want("a commodity's Buy page: how many, and the buy", o["ladder"], "units,buy")
+    want("the cursor starts on Quantity", o["buy_first"], "units")
+    want("Quantity: one of all that are up", (o["qty_number"], o["qty_right"]), ("1", "of 72"))
+    want("right twice on Quantity", o["qty_stepped"], "3")
+    want("cross on Quantity types", o["qty_words"], "Type")
+    want("a typed quantity", o["qty_typed"], "32")
+    want("the ladder beside the rows", o["ladder_shown"], "true,true,true")
+    want("Buy says the sum for 32 (179 x12 and 185 x20)", o["buy_sum"], "5848c")
+    want("cross on Buy says Buy", o["price_words"], "Buy")
+    want("Buy is the secure press", o["price_button"], "WCToolCrossAuction")
+    want("the press asks the house for 32 with the sum shown", o["pressed_price"], "price 4234 32 5848")
+    want("the house asked more: its sum and the seconds it is held", o["held_right"], "12 s   5920c")
+    want("held: cross still buys", (o["buy_words"], o["quoted_button"]), ("Buy", "WCToolCrossAuction"))
+    want("sent: the row says so, no press", (o["sent_right"], o["sent_button"]), ("Buying", None))
+    want("bought: the row says so, no press", (o["bought_right"], o["bought_button"]), ("Bought 32   5920c", None))
+    want("short of gold: the Buy row dim, no press", (o["poor_dim"], o["poor_button"]), (True, None))
+    want("a gear item's rows are its listings", o["gear_rows"], "listing:501,listing:502")
+    want("a listing's row: its price, its version, its time left", o["gear_row"], "95c|cinch-monkey|Long")
+    want("a listing: one press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy", "WCToolCrossAuction"))
+    want("a listing's own facts beside it", o["listing_facts"], "true,true")
     want("the buy is that very listing", o["pressed_listing"], "listing 501 95")
     if o["collect_closed"] == "Take all":
         problems.append("Take all is offered with no mailbox open")
@@ -991,7 +1011,7 @@ def main():
     if "item:7777" not in str(o["kb_rows_named"]):
         problems.append("a name arriving while words are asked is not matched: %s" % o["kb_rows_named"])
     want("the box goes when the window closes", o["kb_gone_with_window"], True)
-    want("a match's ladder opens on its cheapest rung away from the house", o["kb_opened_on"], "rung:1")
+    want("a match's Buy page opens on its Quantity away from the house", o["kb_opened_on"], "units")
     want("Enter lets the box go", o["kb_hidden"], True)
     want("letting the box go keeps the words", o["kb_kept"], "Heavy")
     want("circle's word with words asked", o["kb_circle_words"], "Clear")
@@ -1015,7 +1035,7 @@ def main():
         print("FAIL", p)
     if problems:
         return 1
-    print("auction counter: doors, Selling, one cursor, held rows, the ladder's two presses, a gear buy, collect and away all held")
+    print("auction counter: doors, Selling, one cursor, held rows, the buy panel's one press, a listing's buy, a held cancel, collect and away all held")
     return 0
 
 

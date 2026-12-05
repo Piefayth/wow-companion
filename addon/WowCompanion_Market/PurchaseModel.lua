@@ -3,10 +3,12 @@
 --
 -- One purchase is open at a time, its state forward only:
 --   asking -> priced -> sent -> ended     a commodity: Price n (StartCommoditiesPurchase), the
---                                         house's quote, Buy (ConfirmCommoditiesPurchase), its answer
+--                                         house's quote, Buy (ConfirmCommoditiesPurchase), its answer;
+--                                         with the sum the page showed (expect), a quote within it
+--                                         is bought by the same press, a dearer one held
 --   looking -> priced -> sent -> ended    an item of unknown kind (WCAHBuy): the search finds its
 --                                         cheapest listing, the next press bids on it
---   sent -> ended                         one listing at its buyout (Take, then Buy: PlaceBid)
+--   sent -> ended                         one listing at its buyout (the Buy page's one press: PlaceBid)
 -- A press is never sent twice: once sent, a press answers "still buying" until the house answers.
 -- A quote ends as a state: its time out (GetQuoteDurationRemaining 0, asked by Tick), the page left
 -- or circle pressed (Cancel), the house closed: each cancels the house's purchase and is recorded.
@@ -64,10 +66,11 @@ function P.New(g)
 		end
 	end
 
-	local function new(id, n, limit, onDone, hold, state)
+	local function new(id, n, limit, onDone, hold, state, expect)
 		m.serial = m.serial + 1
 		m.refusal = nil
-		local b = { n_ = m.serial, id = id, n = n, limit = limit, onDone = onDone, hold = hold, state = state, at = g.clock() }
+		local b = { n_ = m.serial, id = id, n = n, limit = limit, onDone = onDone, hold = hold, state = state, at = g.clock(),
+			expect = expect }
 		m.buy = b
 		return b
 	end
@@ -85,8 +88,10 @@ function P.New(g)
 	end
 
 	-- Price n (hold: the quote waits for the next press even under a limit), or Buy what is priced.
+	-- expect (with hold): the sum the page showed for that many; a quote no more than it is bought
+	-- by this same press (the one Buy of the Buy page), a dearer one is held for the next.
 	-- Returns true when something was sent.
-	function m.Buy(id, n, limit, onDone, hold)
+	function m.Buy(id, n, limit, onDone, hold, expect)
 		local b = m.buy
 		if b and b.state == "sent" then
 			g.say(("Still buying %s: the house has not answered."):format(g.name(b.id)))
@@ -110,8 +115,8 @@ function P.New(g)
 			if info then commodity[id] = info.isCommodity end
 		end
 		if commodity[id] then
-			b = new(id, n, limit, onDone, hold, "asking")
-			step(b, "asked", { limit = limit })
+			b = new(id, n, limit, onDone, hold, "asking", expect)
+			step(b, "asked", { limit = limit, expect = expect })
 			g.ah.StartCommoditiesPurchase(id, n)
 			g.send("AH_BUY")
 			return true
@@ -220,7 +225,9 @@ function P.New(g)
 			b.total = total
 			advance(b, "priced")
 			step(b, "quoted", { total = total })
-			if b.limit and not b.hold then
+			if b.expect and total <= b.expect then
+				confirm(b)
+			elseif b.limit and not b.hold then
 				confirm(b)
 			elseif not b.hold then
 				g.say(("%s x%d for %s. Press again to buy."):format(g.name(b.id), b.n, g.coins(total)))

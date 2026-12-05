@@ -4,8 +4,8 @@
 --
 -- A ladder is its rungs, cheapest first: { { each, count, mine } }, one rung a price (and owner).
 -- A choice on it is { r, k }: every unit of the rungs above r and k of rung r (1..its count), what
--- the house would sell for that many (it sells cheapest first). Up and down put the choice through
--- a rung (all of it); left and right trim one unit, past a rung's end onto the next.
+-- the house would sell for that many (it sells cheapest first): B.ForUnits makes the choice a
+-- quantity reaches, B.Sum says what it costs.
 local B = {}
 WC.AuctionBuy = B
 
@@ -49,29 +49,6 @@ function B.Sum(rungs, sel)
 		n, total, dearest = n + take, total + take * rungs[i].each, rungs[i].each
 	end
 	return n, total, dearest
-end
-
--- through rung r: all of it and every rung above (r clamped to the ladder, at most `last`)
-function B.Through(rungs, r, last)
-	local top = math.min(#rungs, last or #rungs)
-	if top < 1 then return nil end
-	r = math.max(1, math.min(r, top))
-	return { r = r, k = rungs[r].count }
-end
-
--- one unit fewer (dir -1) or more (dir 1): past a rung's end onto the next, its first unit; before
--- its first onto the one above, its last; never past the ladder's (or `last` rung's) ends
-function B.Trim(rungs, sel, dir, last)
-	local top = math.min(#rungs, last or #rungs)
-	if top < 1 then return nil end
-	if not sel then return { r = 1, k = 1 } end
-	local r, k = math.min(sel.r, top), sel.k + dir
-	if k > rungs[r].count then
-		if r < top then r, k = r + 1, 1 else k = rungs[r].count end
-	elseif k < 1 then
-		if r > 1 then r, k = r - 1, rungs[r - 1].count else k = 1 end
-	end
-	return { r = r, k = k }
 end
 
 -- the choice that buys n units (the whole ladder's, or the first `last` rungs', when fewer are up)
