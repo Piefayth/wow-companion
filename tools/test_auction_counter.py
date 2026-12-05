@@ -242,6 +242,17 @@ local labels = {}
 for _, it in ipairs(tool.items) do if it.label then labels[#labels + 1] = it.label end end
 out.labels = table.concat(labels, ",")
 out.held = HELD == tool.page.scroll
+out.counter_back = prompt("PAD2")
+-- the words shown on screen now, among those asked for (a label the draw's second Lay dropped is absent)
+local function onScreen(...)
+	local found = {}
+	for _, want in ipairs({ ... }) do
+		for _, r in ipairs(REGIONS) do
+			if r.kind == "FontString" and r.text == want and r:IsVisible() then found[#found + 1] = want break end
+		end
+	end
+	return table.concat(found, ",")
+end
 -- into Selling
 PLAN = {
 	{ key = "4234", id = 4234, name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 },
@@ -256,6 +267,7 @@ pad.cross()
 out.trail = header()
 out.back = prompt("PAD2")
 out.sell_rows = rows()
+out.sell_labels_shown = onScreen("TO POST", "HELD BACK")
 out.sell_button = pad.crossButton()
 out.sell_words = prompt("PAD1")
 WCToolPress("Auction")
@@ -294,6 +306,7 @@ tool:Draw()
 pad.cross()
 out.buy_trail = header()
 local front = rows()
+out.front_labels_shown = onScreen("RECENT", "THE HOUSE")
 out.front_first = tool.items[1] and tool.items[1].key
 LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 }, { each = 186, units = 40 } } }
 tool:Push(WC.AuctionBuying.BuyPlace(4234))
@@ -411,6 +424,9 @@ def main():
         problems.append("fit: " + m)
     want("the Counter's doors, in a visit's order", o["counter"], "scan,selling,yours,buying,collect")
     want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX")
+    want("circle at the Counter closes the window", o["counter_back"], "Close")
+    want("Selling's headings on screen", o["sell_labels_shown"], "TO POST,HELD BACK")
+    want("Buying's headings on screen", o["front_labels_shown"], "THE HOUSE")
     want("the cursor held on the page's one stop", o["held"], True)
     want("cross on Selling names it", o["selling_prompt"], "Selling")
     want("the trail in Selling", o["trail"], "Counter  >  Selling")

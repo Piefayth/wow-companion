@@ -68,7 +68,9 @@ local function items(t)
 	local k, labels = {}, {}
 	for _, it in ipairs(t.items) do
 		k[#k + 1] = it.key
-		if it.label then labels[#labels + 1] = it.label end
+		local l = it.label
+		if type(l) == "table" then l = (l.big and "big:" or "") .. l.text end
+		if l then labels[#labels + 1] = l end
 	end
 	return table.concat(k, ","), table.concat(labels, "|")
 end
@@ -78,6 +80,7 @@ local function prompt(key)
 end
 return function(t)
 	out.front, out.front_labels = items(t)
+	out.front_back = prompt("PAD2")
 	out.plan_right = t.items[1].right
 	out.plan_detail = t.items[1].detail
 	out.plan_square = t.items[1].square
@@ -164,6 +167,7 @@ def main():
         problems.append("fit: " + m)
     want("the plans' rows", o["front"], "plan:Town run,errand:9")
     want("the plans' labels", o["front_labels"], "FOLLOWING|STANDING")
+    want("circle on the plans closes the window", o["front_back"], "Close")
     want("a plan says its stops done of all", o["plan_right"], "2 of 5 stops")
     want("a plan says where the next stop is", o["plan_detail"], "next: Mailbox, 105 yd")
     want("the plan followed has no Follow", o["plan_square"], None)
@@ -172,8 +176,8 @@ def main():
     want("circle in a plan names the plans", o["back"], "Errands")
     want("a row a step", o["steps"], "step:1,step:2,step:3,step:4,step:5,step:6")
     stops = str(o["stops"]).split("|")
-    if len(stops) != 5 or not stops[2].startswith("Mailbox"):
-        problems.append("a label at each of the five stops, naming it: %r" % o["stops"])
+    if len(stops) != 5 or not all(x.startswith("big:") for x in stops) or not stops[2].startswith("big:Mailbox"):
+        problems.append("a label at each of the five stops, naming it in the title face: %r" % o["stops"])
     want("square on a step is Guide here", o["square"], "Guide here")
     want("Guide here aims at that step", o["aimed"], 3)
     want("a step's own button: cross is the secure button", o["cross_button"], "WCToolCrossErrands")
@@ -191,6 +195,9 @@ def main():
     rings = [r for r in regions if r["kind"] == "Texture" and str(r["atlas"]).startswith("talents-node-circle") and shown_up(r)]
     lit = [r for r in rings if r["atlas"] == "talents-node-circle-yellow"]
     want("the stop headed to lit, on the vine and on the route", len(lit), 2)
+    runs = [r for r in regions if r["kind"] == "Texture" and "Vine-ThinVMid" in str(r["texture"]) and shown_up(r)]
+    # the plan's spine: a run under each of the five stops' joints (the last down past its steps)
+    want("the spine's runs, one from each stop", len(runs), 5)
     legs = [r for r in regions if r["kind"] == "Line" and shown_up(r)]
     want("legs between the four stops on the Mailbox's map", len(legs), 3)
     raw = [t for t in texts if re.search(r"\b(quest|item|NPC) \d+", t)]

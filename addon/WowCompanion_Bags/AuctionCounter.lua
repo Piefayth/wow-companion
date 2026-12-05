@@ -21,7 +21,7 @@ local function open() return Mk().Open() ~= nil end
 local function house() return Mk().Open() or Mk().Home() end
 local itemName, WAIT = X.itemName, X.WAIT
 local tool
-local GREEN = { 0.45, 0.85, 0.4 } -- the player's own price on a ladder
+local MINE = WC.Style.GOLD -- the player's own auction on a ladder: gold, never a colour box
 
 -- the ladder of one item as the house was last seen: a live look in the last minute, else the read
 local function ladder(id)
@@ -52,7 +52,7 @@ local function reason(id, asking, lines)
 	local most = 1
 	for i = 1, math.min(6, #rungs) do most = math.max(most, rungs[i].count) end
 	local shown, placed = 0, false
-	local function yoursLine() return { text = ("%s   yours"):format(money(asking)), lit = true, mark = GREEN } end
+	local function yoursLine() return { text = ("%s   yours"):format(money(asking)), lit = true } end
 	for _, r in ipairs(rungs) do
 		if shown >= 6 then break end
 		if asking and not placed and asking <= r.each then
@@ -60,7 +60,7 @@ local function reason(id, asking, lines)
 			placed, shown = true, shown + 1
 		end
 		lines[#lines + 1] = { text = ("%s   x%s%s"):format(money(r.each), WC.Style.Count(r.count), r.mine and "   yours, up now" or ""),
-			bar = r.count / most, mark = r.mine and GREEN or nil }
+			bar = r.count / most, mark = r.mine and MINE or nil }
 		shown = shown + 1
 	end
 	if asking and not placed then lines[#lines + 1] = yoursLine() end
@@ -70,7 +70,7 @@ local function reason(id, asking, lines)
 		local _, _, e = band(id)
 		local perDay = e and e.perDay or 0
 		lines[#lines + 1] = { text = perDay > 0 and ("%s ahead of you: about %s at %s a day"):format(WC.Style.Count(ahead),
-			ahead / perDay < 1 and ("%d hours"):format(math.max(1, math.floor(ahead / perDay * 24 + 0.5)))
+			ahead / perDay < 1 and (function(h) return h == 1 and "1 hour" or ("%d hours"):format(h) end)(math.max(1, math.floor(ahead / perDay * 24 + 0.5)))
 				or ("%d days"):format(math.floor(ahead / perDay + 0.5)), WC.Style.Count(perDay))
 			or ("%s ahead of you"):format(WC.Style.Count(ahead)) }
 	end
@@ -135,9 +135,9 @@ function selling.panel(t, item)
 	local lines = reason(e.id, e.post and asking or nil, {})
 	if e.deposit then lines[#lines + 1] = { text = "Deposit", value = money(e.deposit) } end
 	if e.post then
-		lines[#lines + 1] = { text = "If it sells you get", value = money(asking * e.q * (1 - (Mk().Cut(house()) or 0.05))), kind = "title" }
+		lines[#lines + 1] = { text = "If it sells you get", value = money(asking * e.q * (1 - (Mk().Cut(house()) or 0.05))) }
 		local lengths = T().Lengths()
-		if e.length and lengths[e.length] then lines[#lines + 1] = { text = ("For %s"):format(lengths[e.length]), kind = "dim" } end
+		if e.length and lengths[e.length] then lines[#lines + 1] = { text = ("Up for %s"):format(tostring(lengths[e.length]):lower()), kind = "dim" } end
 	end
 	t:Lines(lines)
 end
@@ -223,28 +223,30 @@ function collect.panel(t)
 end
 
 -- The Counter -------------------------------------------------------------------------------------
-local counter = { id = "counter", title = "Counter", layout = "full", icon = function() return "Auctioneer", true end }
+local counter = { id = "counter", title = "Counter", layout = "full" }
 local function scanRow()
 	local h = house()
 	local own = Mk().Latest(h, true)
 	local wait = Mk().ScanWait()
 	local n, total = Mk().Reading()
-	local row = { key = "scan", name = "Scan", right = own and ago(own.taken) or "never", icon = [[Interface\Icons\INV_Misc_Spyglass_02]] }
+	local row = { key = "scan", name = "Scan", icon = [[Interface\Icons\INV_Misc_Spyglass_02]] }
+	local mine = own and ("your scan " .. ago(own.taken)) or "you have never scanned"
 	if n then
 		row.detail = "reading the house"
 	elseif not open() then
-		row.detail = "scan at the house"
+		row.detail = mine .. "; scan at the house"
 	elseif wait > 0 then
-		row.detail = ("next scan in %d min"):format(math.ceil(wait / 60))
+		row.detail = ("%s; next scan in %d min"):format(mine, math.ceil(wait / 60))
 	else
-		row.detail = "scan now"
+		row.detail = mine .. "; scan now"
 		row.press = { words = "Scan", secure = true, fn = function() WCMarketScan() end }
 	end
 	return row
 end
 function counter.head()
+	-- one age: the newest read of the house, whoever made it (the Scan door says yours)
 	local any = Mk().Latest(house())
-	return ("prices %s   %s"):format(ago(any and any.taken), money(GetMoney()))
+	return any and ("read " .. ago(any.taken)) or "never read"
 end
 function counter.note()
 	local h = house()
@@ -276,7 +278,7 @@ function counter.items()
 	out[#out + 1] = { key = "yours", name = "Yours", detail = active > 0 and ("%d up, %d beaten"):format(active, beat) or "none up",
 		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = active == 0 }
 	out[#out + 1] = { key = "buying", name = "Buying", detail = "find and buy anything on the house",
-		icon = [[Interface\Icons\INV_Misc_Coin_02]], go = X.front }
+		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = X.front }
 	out[#out + 1] = { key = "collect", name = "Collect", detail = #w.rows > 0 and ("%d waiting"):format(#w.rows) or "nothing waiting",
 		right = w.money > 0 and money(w.money) or nil, icon = "Mailbox", atlas = true, go = collect, dim = #w.rows == 0, label = "AT THE MAILBOX" }
 	return out
@@ -293,8 +295,6 @@ function counter.panel(t, item)
 			lines[#lines + 1] = { text = ("%s items up then"):format(WC.Style.Count(n)) }
 		end
 		if any and any ~= own then lines[#lines + 1] = { text = ("Blizzard's hourly prices %s, fetched on your PC even with the game closed"):format(ago(any.taken)) } end
-		lines[#lines + 1] = { text = "A scan reads every auction: prices now, and what sold since the last.", kind = "dim" }
-		lines[#lines + 1] = { text = "The server allows one in 15 minutes across your characters.", kind = "dim" }
 		return t:Lines(lines)
 	end
 	-- since the mailbox was last opened: what sold and what ran out

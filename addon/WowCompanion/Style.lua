@@ -36,6 +36,7 @@ end
 local FLAT = { PAD1 = true, PAD2 = true, PAD3 = true, PAD4 = true }
 -- size: the glyph's side in the text (default GLYPH_SIZE; a tool page's legend band draws them larger)
 function WowCompanion_Glyph(key, size)
+	local explicit = size ~= nil
 	size = size or GLYPH_SIZE
 	-- a key or mouse button: its name as Key Bindings shows it ("Mouse Button 4")
 	if not key:find("^PAD") then return GetBindingText(key) end
@@ -58,7 +59,14 @@ function WowCompanion_Glyph(key, size)
 		local state = C_GamePad.GetDeviceMappedState(C_GamePad.GetActiveDeviceID())
 		style = state and state.labelStyle
 	end)
-	return _G["KEY_ABBR_" .. key .. (GLYPH_SUFFIX[style or ""] or "")] or _G["KEY_ABBR_" .. key] or key
+	local suffix = GLYPH_SUFFIX[style or ""] or ""
+	-- a size asked (a tool page's legend): the game's full art (KEY_PAD2_SHP is
+	-- |A:Gamepad_Shp_Circle_64:24:24|a) at that size; the abbreviation is 14 whatever is asked
+	local full = explicit and (_G["KEY_" .. key .. suffix] or _G["KEY_" .. key])
+	if type(full) == "string" and full:find("|a$") then
+		return (full:gsub(":%d+:%d+|a$", (":%d:%d|a"):format(size, size)))
+	end
+	return _G["KEY_ABBR_" .. key .. suffix] or _G["KEY_ABBR_" .. key] or key
 end
 
 -- A ButtonFrameTemplate window of ours without its portrait. Blizzard's
@@ -508,7 +516,9 @@ function Style.Yards(d) return Style.Count(d) .. " yd" end
 -- name, every number in a row, every fact beside the rows, in parchment; CAPTION a row's second line,
 -- hints and ages, parchment at 70%, never a mid-grey. Fonts of ours on the game's face.
 Style.PARCHMENT = { 0.96, 0.92, 0.82 }
-Style.CAPTION = { 0.96, 0.92, 0.82, 0.72 }
+Style.CAPTION = { 0.96, 0.92, 0.82, 0.86 }
+-- how many: the chart's volume strip and a rung's depth bar (cool, never the selection's bronze)
+Style.VOLUME = { 0.55, 0.68, 0.82 }
 Style.GOLD = { 1, 0.82, 0 }
 Style.FONT = { title = "WowCompanionFontTitle", row = "WowCompanionFontRow", caption = "WowCompanionFontCaption",
 	caps = "WowCompanionFontCaps" }
@@ -521,10 +531,12 @@ do
 		if f.SetShadowOffset then f:SetShadowOffset(1, -1) end
 		if f.SetShadowColor then f:SetShadowColor(0, 0, 0, 0.9) end
 	end
-	font(Style.FONT.title, 18, Style.GOLD)
-	font(Style.FONT.row, 14, Style.PARCHMENT)
-	font(Style.FONT.caption, 12, Style.CAPTION)
-	font(Style.FONT.caps, 12, Style.GOLD)
+	-- at the readable floor (the visual critique, round 2: captions at 12 read 6 px on the player's
+	-- screen while carrying meaning: "away from it", "2 to post", "next: ...")
+	font(Style.FONT.title, 20, Style.GOLD)
+	font(Style.FONT.row, 16, Style.PARCHMENT)
+	font(Style.FONT.caption, 15, Style.CAPTION)
+	font(Style.FONT.caps, 14, Style.GOLD)
 end
 
 -- A scrolling list's rows, each a name (row.text, up to two lines) over a line of detail (row.detail)
@@ -576,7 +588,11 @@ end
 
 function Style.List(content, onEnter, onPress, onMenu)
 	local list = { rows = {}, labels = {}, pool = {}, tops = {}, labelTops = {} }
+	-- a label is its words, or { text = ..., big = true } (a stop's name: the title face)
 	function list:Label(i, text) self.labels[i] = text end
+	-- the labels are the draw's: kept through every Lay of it (a second Lay when the scroll bar came
+	-- or went dropped them: Selling's TO POST, Buying's RECENT and THE HOUSE, 2026-12-04)
+	function list:ClearLabels() wipe(self.labels) end
 	-- One cursor (the Auction tab's critique, 2026-12-04: a cancel then a cross cancelled another
 	-- auction): what is chosen survives by position. list:Pick(keys, key) -> the index of key among
 	-- the rows' keys in their order, else (key gone) the row now at the chosen one's last position,
@@ -626,8 +642,8 @@ function Style.List(content, onEnter, onPress, onMenu)
 		for _, t in ipairs({ row.top, row.foot }) do t:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], LIT.line) end
 		-- a bar behind the row (a rung's quantity) and a mark down its left (bought through, yours)
 		row.bar = fill(row, "BACKGROUND", 3)
-		row.bar:SetPoint("TOPLEFT", 0, -3)
-		row.bar:SetPoint("BOTTOMLEFT", 0, 3)
+		row.bar:SetPoint("TOPRIGHT", 0, -4)
+		row.bar:SetPoint("BOTTOMRIGHT", 0, 4)
 		row.bar:Hide()
 		row.mark = fill(row, "ARTWORK")
 		row.mark:SetPoint("TOPLEFT")
@@ -682,8 +698,9 @@ function Style.List(content, onEnter, onPress, onMenu)
 		function row:SetBar(share, colour)
 			self.barShare = share
 			if share then
-				local c = colour or Style.BRONZE
-				self.bar:SetVertexColor(c[1], c[2], c[3], 0.22)
+				-- the chart's volume tone: a quantity is "how many", never the selection's bronze
+				local c = colour or Style.VOLUME
+				self.bar:SetVertexColor(c[1], c[2], c[3], 0.28)
 			end
 			self.bar:SetShown(share ~= nil)
 		end
@@ -761,6 +778,8 @@ function Style.List(content, onEnter, onPress, onMenu)
 				row:Hide()
 			else
 				local text = self.labels[i]
+				local big = type(text) == "table" and text.big
+				if type(text) == "table" then text = text.text end
 				if text then
 					-- the label: small gold capitals on a thin vine, room above, the rows under it set in
 					used = used + 1
@@ -769,12 +788,14 @@ function Style.List(content, onEnter, onPress, onMenu)
 						l = makeLabel(content)
 						self.pool[used] = l
 					end
+					l.text:SetFontObject(big and Style.FONT.title or Style.FONT.caps)
 					l.text:SetText(text)
+					l:SetHeight(big and 24 or 16)
 					l:ClearAllPoints()
 					l:SetPoint("TOPLEFT", content, "TOPLEFT", indent + 4, y - LABEL_ROOM)
 					l:SetPoint("RIGHT", content, "RIGHT", -6, 0)
 					l:Show()
-					self.labelTops[i] = { y = y, h = LABEL_ROOM + 16 + 2 }
+					self.labelTops[i] = { y = y, h = LABEL_ROOM + (big and 24 or 16) + 2 }
 					y = y - self.labelTops[i].h
 					under = UNDER
 				end
@@ -815,14 +836,14 @@ function Style.List(content, onEnter, onPress, onMenu)
 				if not one and (row.detail:GetText() or "") ~= "" then h = h + GAP + row.detail:GetStringHeight() end
 				if row.iconed then h = math.max(h, row.iconSize + 8) end
 				row:SetHeight(math.floor(h + 0.5))
-				if row.barShare then row.bar:SetWidth(math.max(2, (w - 4) * math.min(1, row.barShare))) end
+				-- from the row's right, at most 40% of it: never under the name or the price
+				if row.barShare then row.bar:SetWidth(math.max(2, w * 0.4 * math.min(1, row.barShare))) end
 				self.tops[i] = { y = y, h = row:GetHeight() }
 				row:Show()
 				y = y - row:GetHeight() - (i < n and gap or 0)
 			end
 		end
 		for j = used + 1, #self.pool do self.pool[j]:Hide() end
-		wipe(self.labels)
 		if self.added then
 			self.added = nil
 			WC.RereadCursor(content)

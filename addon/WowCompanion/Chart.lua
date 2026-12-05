@@ -91,7 +91,7 @@ function WC.Chart(parent)
 	local left, right = text("LEFT"), text("RIGHT")
 	left:SetPoint("TOPLEFT", plot, "BOTTOMLEFT", 0, -3)
 	right:SetPoint("TOPRIGHT", plot, "BOTTOMRIGHT", 0, -3)
-	-- the price line's own price, in a small lit tag at its right end inside the plot
+	-- the price line's own price, in gold in the axis' gutter on its line: never over the dots
 	local tag = c:CreateFontString(nil, "OVERLAY", S.FONT.caps)
 	tag:SetJustifyH("RIGHT")
 	local ticks = {}
@@ -125,7 +125,8 @@ function WC.Chart(parent)
 		words:SetText(say)
 		for i, t in ipairs(ticks) do
 			local k = lay.ticks[i]
-			t:SetShown(has and k ~= nil)
+			-- a tick the line's price would overlap gives way to it
+			t:SetShown(has and k ~= nil and not (lay.lineY and math.abs(k.y - lay.lineY) < 12))
 			if k then
 				t:ClearAllPoints()
 				t:SetPoint("RIGHT", plot, "BOTTOMLEFT", -4, k.y)
@@ -136,12 +137,12 @@ function WC.Chart(parent)
 		left:SetText(date("%b %d", from) or "")
 		right:SetText(to >= time() - 600 and "now" or date("%b %d", to) or "")
 		-- what left, a second series in a cooler tone
-		for _, b in ipairs(lay.bars) do rect(b.x - 1, 0, 3, b.h, { 0.55, 0.68, 0.8 }, 0.7, "ARTWORK") end
+		for _, b in ipairs(lay.bars) do rect(b.x - 1, 0, 3, b.h, S.VOLUME, 0.7, "ARTWORK") end
 		tag:SetShown(lay.lineY ~= nil)
 		if lay.lineY then
 			rect(0, lay.lineY - 0.5, w, 1, S.GOLD, 1, "ARTWORK")
 			tag:ClearAllPoints()
-			tag:SetPoint("BOTTOMRIGHT", plot, "BOTTOMLEFT", w - 2, lay.lineY + 2)
+			tag:SetPoint("RIGHT", plot, "BOTTOMLEFT", -4, lay.lineY)
 			tag:SetText(short(line))
 		end
 		local newest = lay.dots[#lay.dots]

@@ -229,18 +229,18 @@ function WC.ToolPage(p, home, name)
 				local top, bottom = y + 3, y - h - 3
 				if l.bar then
 					f.bar:ClearAllPoints()
-					f.bar:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
-					f.bar:SetSize(math.max(2, block * math.min(1, l.bar)), top - bottom)
-					f.bar:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.22)
+					f.bar:SetPoint("TOPRIGHT", parent, "TOPLEFT", x0 + block, top - 3)
+					f.bar:SetSize(math.max(2, block * 0.4 * math.min(1, l.bar)), top - bottom - 6)
+					f.bar:SetVertexColor(S.VOLUME[1], S.VOLUME[2], S.VOLUME[3], 0.28)
 					f.bar:Show()
 				end
 				if l.lit then
 					f.wash:ClearAllPoints()
 					f.wash:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
 					f.wash:SetSize(block, top - bottom)
-					local lc = l.mark or S.BRONZE
-					f.wash:SetVertexColor(lc[1], lc[2], lc[3], 0.2)
+					f.wash:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.16)
 					f.wash:Show()
+					f.left:SetTextColor(S.GOLD[1], S.GOLD[2], S.GOLD[3])
 				end
 				if l.mark then
 					f.mark:ClearAllPoints()
@@ -404,13 +404,16 @@ function WC.ToolPage(p, home, name)
 	-- the legend's prompts: cross, circle, square, triangle, then the d-pad's sideways
 	local function prompts()
 		if WC.Mouse() then return {} end
-		local out, it = {}, tool:Chosen()
+		local out, it, place = {}, tool:Chosen(), tool:Top()
 		if it and it.press and it.press.words then out[#out + 1] = { "PAD1", it.press.words }
 		elseif it and it.go then out[#out + 1] = { "PAD1", it.go.title } end
 		local under = tool.nav:Under()
-		if under then out[#out + 1] = { "PAD2", under.place.title } end
-		if it and it.square then out[#out + 1] = { "PAD3", it.square.words } end
+		out[#out + 1] = { "PAD2", under and under.place.title or "Close" }
+		local sq = (it and it.square) or place.square
+		if sq then out[#out + 1] = { "PAD3", sq.words } end
 		if it and it.menu and #it.menu > 0 then out[#out + 1] = { "PAD4", "Menu" } end
+		-- up and down: the place's own words where they mean more than moving (a ladder: "Through")
+		if place.upDown and #tool.items > 1 then out[#out + 1] = { "PADDUP", place.upDown } end
 		if it and it.step then out[#out + 1] = { "PADDLEFT", it.stepWords or "Change" } end
 		return out
 	end
@@ -419,7 +422,6 @@ function WC.ToolPage(p, home, name)
 		local parts = {}
 		for _, pr in ipairs(prompts()) do parts[#parts + 1] = WowCompanion_Glyph(pr[1], GLYPH) .. " " .. pr[2] end
 		legend:SetText(table.concat(parts, "      "))
-		foot:SetShown(not WC.Mouse() and #parts > 0)
 	end
 
 	-- the body's columns, by the place's layout
@@ -466,7 +468,7 @@ function WC.ToolPage(p, home, name)
 			progress:Set(done, total or 1, said)
 			top = top + PROGRESS + 8
 		end
-		drawLegend()
+		foot:SetShown(not WC.Mouse())
 		layoutBody(full, top + 6)
 		content:SetWidth(math.max(1, rows:GetWidth() - (barWell:IsShown() and WC.ScrollBar.ROOM or 0)))
 		-- the rows
@@ -477,6 +479,7 @@ function WC.ToolPage(p, home, name)
 		local at = list:Pick(keys, self.chosen)
 		self.chosen = at and keys[at] or nil
 		list.moved = nil
+		list:ClearLabels()
 		for i, it in ipairs(items) do
 			local row = list:Row(i)
 			row.entry = it
@@ -505,13 +508,19 @@ function WC.ToolPage(p, home, name)
 		if place.panel then place.panel(self, at and items[at] or nil) else self:Lines({}) end
 		-- the bar beside the rows only when they overflow
 		local over = content:GetHeight() > scroll:GetHeight() + 1
+		divider:SetShown(not full and not over)
 		if barWell:IsShown() ~= over then
 			barWell:SetShown(over)
 			content:SetWidth(math.max(1, rows:GetWidth() - (over and WC.ScrollBar.ROOM or 0)))
-			list:Lay(#items, 0, 2, place.indent, full)
+			-- narrower rows may wrap taller: the content measured again, or the last row is cut off
+			self.rowsBottom = list:Lay(#items, 0, 2, place.indent, full)
+			if full and place.panel then place.panel(self, at and items[at] or nil)
+			else content:SetHeight(math.max(1, -self.rowsBottom + 8)) end
 			if place.decorate then place.decorate(self) end
 		end
 		if at then inView(at) end
+		-- the legend from the rows just drawn and the one chosen among them
+		drawLegend()
 	end
 
 	-- the secure button cross presses for what the game takes only from a hardware press
@@ -559,14 +568,16 @@ function WC.ToolPage(p, home, name)
 		end,
 		square = function()
 			local it = tool:Chosen()
-			if it and it.square then
-				it.square.fn(it)
+			local sq = (it and it.square) or tool:Top().square
+			if sq then
+				sq.fn(it)
 				tool:Draw()
 			end
 		end,
 		squareLabel = function()
 			local it = tool:Chosen()
-			return it and it.square and it.square.words or nil
+			local sq = (it and it.square) or tool:Top().square
+			return sq and sq.words or nil
 		end,
 		menu = function()
 			local it = tool:Chosen()

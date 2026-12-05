@@ -162,8 +162,13 @@ local function progress()
 	if n then return n, total, ("Reading the house's scan: %s of %s"):format(WC.Style.Count(n), WC.Style.Count(total)) end
 end
 local function away() if not open() then return "Away from the house: read-only, every sum what it would be" end end
+-- the newest read's age, said once ("read 56 min ago"; "never read")
+local function readAge()
+	local scan = Mk().Latest(house())
+	return scan and ("read " .. ago(scan.taken)) or "never read"
+end
 local function listPlace(id, title, set)
-	return { id = id, title = title, head = function() return ("read %s"):format(ago(cat.at)) end, progress = progress,
+	return { id = id, title = title, head = readAge, progress = progress,
 	items = function()
 		if X.Reading() then return {} end
 		local out = {}
@@ -356,7 +361,7 @@ local function against(link)
 	return out, worn
 end
 
-local GREEN, BRONZE = { 0.45, 0.85, 0.4 }, WC.Style.BRONZE_LIT -- yours; a rung bought through
+local MINE, BRONZE = WC.Style.GOLD, WC.Style.BRONZE_LIT -- yours; a rung bought through
 local REFUSED_NAMES = {}
 for k, v in pairs(Enum.AuctionHouseError or {}) do REFUSED_NAMES[v] = k end
 
@@ -364,7 +369,7 @@ function X.BuyPlace(id, opts)
 	opts = opts or {}
 	local sel -- the commodity's choice { r, k }
 	local taken -- the item listing taken: { auctionID, each }
-	local place = { id = "buy:" .. id, title = itemName(id) or WAIT, enter = function() remember(id) end, note = away,
+	local place = { id = "buy:" .. id, title = itemName(id) or WAIT, enter = function() remember(id) end, note = away, upDown = "Through",
 		icon = function() return itemIcon(id) end }
 	local function leave()
 		local p = T().Pending()
@@ -435,8 +440,8 @@ function X.BuyPlace(id, opts)
 			local through = sel and i <= sel.r
 			local row = { key = "rung:" .. i, name = ("%s   x%s"):format(money(r.each), WC.Style.Count(r.count)), inline = true,
 				right = (sel and i == sel.r) and ("<  %d of %d  >"):format(sel.k, r.count) or (r.mine and "yours" or nil),
-				bar = r.count / most, mark = r.mine and GREEN or through and BRONZE or nil,
-				label = i == 1 and (l and "ON THE HOUSE  live" or ("ON THE HOUSE  " .. ago(scan and scan.taken))) or nil,
+				bar = r.count / most, mark = r.mine and MINE or through and BRONZE or nil,
+				label = i == 1 and "ON THE HOUSE" or nil,
 				dim = sel and i > sel.r }
 			row.step = function(dir) sel = B.Trim(rungs, sel, dir, last) end
 			row.stepWords = "Fewer / more"
@@ -516,13 +521,14 @@ end
 
 -- The Buying front ----------------------------------------------------------------------------------
 X.front = { id = "buying", title = "Buying", layout = "full", empty = "Nothing to buy from yet: scan the house first.",
-	head = function() return ("read %s   %s"):format(ago(cat.at), money(GetMoney())) end, progress = progress, note = away,
-	icon = function() return [[Interface\Icons\INV_Misc_Coin_02]] end }
+	head = function() return ("%s   %s"):format(readAge(), money(GetMoney())) end, progress = progress, note = away,
+	icon = function() return [[Interface\Icons\INV_Misc_Bag_10]] end }
 function X.front.items(tool)
 	X.tool = tool
 	startCatalogue()
 	local out = {}
-	out[#out + 1] = { key = "find", name = X.query ~= "" and X.query or "Find on the house", field = true, press = { words = "Find", fn = function()
+	out[#out + 1] = { key = "find", name = X.query ~= "" and X.query or "Find on the house", field = true,
+		detail = "type a name: the list narrows at every letter", press = { words = "Find", fn = function()
 			type_()
 			tool:Push(findPlace)
 		end } }
@@ -541,9 +547,13 @@ function X.front.items(tool)
 			go = X.BuyPlace(r[i]), label = i == 1 and "RECENT" or nil }
 	end
 	if #r > 5 then out[#out + 1] = { key = "recent:all", name = ("All %d recent"):format(#r), go = recentPlace } end
-	out[#out + 1] = { key = "shelves", name = "Shelves", detail = "the house's own kinds", go = shelvesPlace, label = "THE HOUSE" }
-	out[#out + 1] = { key = "under", name = "Under usual", detail = "listed under the price they usually stand at", go = underPlace }
-	out[#out + 1] = { key = "sold", name = "Most sold", detail = "by units leaving a day", go = soldPlace }
+	-- the house's doors, each with an icon so every name starts on one edge
+	out[#out + 1] = { key = "shelves", name = "Shelves", detail = "the house's own kinds", go = shelvesPlace, label = "THE HOUSE",
+		icon = [[Interface\Icons\INV_Misc_Bag_10]] }
+	out[#out + 1] = { key = "under", name = "Under usual", detail = "listed under the price they usually stand at", go = underPlace,
+		icon = [[Interface\Icons\INV_Misc_Coin_02]] }
+	out[#out + 1] = { key = "sold", name = "Most sold", detail = "by units leaving a day", go = soldPlace,
+		icon = [[Interface\Icons\INV_Scroll_03]] }
 	return out
 end
 function X.front.panel(tool, item)
@@ -553,10 +563,9 @@ function X.front.panel(tool, item)
 	if #got == 0 then lines[#lines + 1] = { text = "Nothing yet", kind = "dim" } end
 	for i = 1, math.min(8, #got) do
 		local t = got[i]
-		lines[#lines + 1] = { text = ("%s x%d"):format(itemName(t.id) or WAIT, t.units or 1), value = money(t.total), icon = itemIcon(t.id) }
-	end
-	if item and item.key == "find" then
-		lines[#lines + 1] = { text = "Type a name: the list narrows at every letter, from the house's read.", kind = "dim" }
+		-- a name the game has not sent yet: the icon and the count alone, the name arriving in place
+		local name = itemName(t.id)
+		lines[#lines + 1] = { text = name and ("%s x%d"):format(name, t.units or 1) or ("x%d"):format(t.units or 1), value = money(t.total), icon = itemIcon(t.id) }
 	end
 	tool:Lines(lines)
 end

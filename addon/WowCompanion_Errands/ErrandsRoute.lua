@@ -123,7 +123,8 @@ local function drawRoute(stops, chosen, to)
 	local h = f:GetHeight()
 	local layer = route.art and route.art:Draw(map)
 	local aw, ah = layer and layer.layerWidth or 1002, layer and layer.layerHeight or 668
-	local scale = math.min(w / aw, h / ah)
+	-- the art covers its frame (cropped by the frame's clip, never letterboxed)
+	local scale = math.max(w / aw, h / ah)
 	if route.art then
 		route.art:Layout(scale)
 		route.art:Shade()
@@ -189,7 +190,8 @@ local function planPlace(plan)
 					icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14 }
 				if i == 1 then
 					local d = s.where and E.Measured(e.id) and yards(e)
-					row.label = ("%s%s"):format(s.name or "A stop", d and ("   " .. d) or (s.where and "" or "   place not read yet"))
+					-- the stop: in the title face, larger than its steps, its distance on its line
+					row.label = { text = ("%s%s"):format(s.name or "A stop", d and ("   " .. d) or (s.where and "" or "   place not read yet")), big = true }
 				end
 				if not e.doneAt and e.press and e.press.macro then
 					row.press = { words = e.press.label or "Do it", secure = true, macro = e.press.macro }
@@ -210,31 +212,30 @@ local function planPlace(plan)
 		local at = {}
 		for i, it in ipairs(t.items) do
 			local lt = list.labelTops[i]
-			if lt and it.stop then at[#at + 1] = { y = lt.y - lt.h + 8, s = it.stop } end
+			if lt and it.stop then at[#at + 1] = { y = lt.y - lt.h + 14, s = it.stop } end -- the stop name's middle
 		end
 		local x = 16
 		for k, a in ipairs(at) do
 			spine.joints[k] = spine.joints[k] or joint(content)
 			setJoint(spine.joints[k], content, x, a.y, a.s, a.s == place.to)
+			-- the vine from under this joint to the next one's; from the last, down past its last step
 			local nxt = at[k + 1]
+			local last = list.tops[#t.items]
+			local foot = nxt and (nxt.y + JOINT / 2 + 1) or (last and (last.y - last.h) or a.y - JOINT)
 			local run = spine.runs[k]
-			if nxt then
-				if not run then
-					run = CreateFrame("Frame", nil, content)
-					run:SetWidth(16)
-					S.VineLine(run, "Thin", true, false, false)
-					spine.runs[k] = run
-				end
-				run:ClearAllPoints()
-				run:SetPoint("TOP", content, "TOPLEFT", x, a.y - JOINT / 2 + 3)
-				run:SetPoint("BOTTOM", content, "TOPLEFT", x, nxt.y + JOINT / 2 - 3)
-				run:Show()
-			elseif run then
-				run:Hide()
+			if not run then
+				run = WC.ChildFrame("Frame", content, true)
+				run:SetWidth(16)
+				S.VineLine(run, "Thin", true, false, true)
+				spine.runs[k] = run
 			end
+			run:ClearAllPoints()
+			run:SetPoint("TOP", content, "TOPLEFT", x, a.y - JOINT / 2 - 1)
+			run:SetPoint("BOTTOM", content, "TOPLEFT", x, math.min(foot, a.y - JOINT / 2 - 8))
+			run:Show()
 		end
 		for k = #at + 1, #spine.joints do hideJoint(spine.joints[k]) end
-		for k = math.max(#at, 1), #spine.runs do spine.runs[k]:Hide() end
+		for k = #at + 1, #spine.runs do spine.runs[k]:Hide() end
 	end
 	function place.undecorate()
 		for _, j in ipairs(spine.joints) do hideJoint(j) end
@@ -263,7 +264,8 @@ end
 
 -- The plans: rows across the page, each its stops done of all and where the next is; what the row is
 -- written under the rows ------------------------------------------------------------------------------
-local front = { id = "plans", title = "Errands", layout = "full", empty = "No errands: ask a conversation for a plan, or add one." }
+local front = { id = "plans", title = "Errands", layout = "full", empty = "No errands: ask a conversation for a plan, or add one.",
+	icon = function() return "Waypoint-MapPin-Untracked", true end }
 local function plans()
 	local order, seen = {}, {}
 	for _, e in ipairs(E.List()) do
@@ -286,7 +288,7 @@ function front.items()
 		local stops = stopsOf(plan)
 		local to = headedTo(stops)
 		local d = to and yards(to.steps[1])
-		return { key = "plan:" .. plan, name = plan, right = stopsDone(stops), inline = true,
+		return { key = "plan:" .. plan, name = plan, right = stopsDone(stops), inline = true, icon = "Waypoint-MapPin-Untracked", atlas = true,
 			detail = to and ("next: %s%s"):format(to.name or "a stop", d and (", " .. d) or "") or "every stop done",
 			go = planPlace(plan), menu = menu(), square = plan ~= fol and { words = "Follow", fn = function()
 				for _, e in ipairs(E.Plan(plan)) do
@@ -318,9 +320,8 @@ function front.items()
 end
 function front.panel(t, item)
 	local lines = {}
-	if item and item.go then
-		lines[#lines + 1] = { text = item.key == "plan:" .. tostring(following()) and "The arrow follows this plan." or "Square follows this plan instead.", kind = "dim" }
-	elseif item and item.e then
+	-- a plan row says itself (FOLLOWING over it; square's word in the legend): nothing floats under it
+	if item and item.e then
 		local e = item.e
 		if e.note then lines[#lines + 1] = { text = e.note } end
 		local w = E.Where(e)
