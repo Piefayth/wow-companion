@@ -605,7 +605,7 @@ def main():
         check(t is not None and t.filtered == want_filtered and not t.whole,
               "schema %d trainer read with filtered 1: filtered %s, whole %s" % (schema, t and t.filtered, t and t.whole))
         words = [g.words for g in B.Gaps(b.npcs[7]).values()]
-        check(words == (["Open its lessons to read them whole"] if want_filtered is None else ["Open its lessons with the default filters"]),
+        check(words == (["Lessons: partly read"] if want_filtered is None else ["Lessons: read filtered"]),
               "schema %d trainer's gap: %s" % (schema, words))
 
     # 10: an offer lapses when a later whole list by the same character lacks it, never by a detail

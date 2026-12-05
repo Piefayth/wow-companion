@@ -1832,12 +1832,13 @@ end
 local sells = section("npc:900", "Sells (others)")
 if not sells then problem("the claimed vendor's page has no Sells (others)") end
 local src = section("npc:900", "Source")
-if not (src and src.rows[1].name:find("Efficient Games", 1, true) and src.rows[2].name:find("https://github.com/JIVESCORP/eg-link-output-wowf/blob/c0ffee/", 1, true)) then
+-- the source by name, then the door to Credits (where its link is): never a URL as a row
+if not (src and src.rows[1].name:find("Efficient Games", 1, true) and src.rows[2].name == "Credits") then
 	problem("the claimed vendor's source: %s", src and (src.rows[1].name .. " | " .. src.rows[2].name) or "none")
 end
 local gapped = false
 for _, sec in ipairs(M.sectionsOf("npc:900")) do
-	for _, r in ipairs(sec.rows) do if r.name == "Not seen by you yet: visit it" then gapped = true end end
+	for _, r in ipairs(sec.rows) do if r.name == "Not seen yet" then gapped = true end end
 end
 if not gapped then problem("the claimed vendor's page has no visit to do") end
 local theirs = section("npc:8", "Sells (others)")

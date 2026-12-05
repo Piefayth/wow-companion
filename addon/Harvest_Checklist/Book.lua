@@ -254,10 +254,10 @@ end
 -- at a schema): known (its value; false a known no) or not known (nil), never guessed from what
 -- lacks it. The newest record that carries it says it, whichever list that record's rows are kept
 -- in (a shop read with a row hidden still says whether its keeper repairs). Each fact: the record
--- kind and field it comes from, what would check it where it is not known, and what that tells.
+-- kind and field it comes from, and what would check it where it is not known.
 B.FACTS = {
-	repair = { kind = "vendor", field = "repair", check = "Open its shop", ask = "whether it repairs" },       -- schema 16
-	trainerType = { kind = "trainer", field = "type", check = "Open its lessons", ask = "what it trains" }, -- schema 17
+	repair = { kind = "vendor", field = "repair", check = "Open its shop" },       -- schema 16
+	trainerType = { kind = "trainer", field = "type", check = "Open its lessons" }, -- schema 17
 }
 local function fact(e, rec, time)
 	for name, f in pairs(B.FACTS) do
@@ -611,32 +611,31 @@ function B.Gaps(e, title)
 	if e.unseen then
 		local kind = B.KindOf(e)
 		if kind and kind ~= "creature" and kind ~= "object" then
-			out[1] = { key = "unseen", words = "Not seen by you yet: visit it" }
+			out[1] = { key = "unseen", words = "Not seen yet" }
 		end
 		return out
 	end
 	if e.npc and title and B.Standing(e) == "friendly" and not next(e.windows) and not e.vendor and not e.trainer
 		and not next(e.offers) and not next(e.handins) then
-		out[#out + 1] = { key = "talk", words = "Talk to it: never spoken to" }
+		out[#out + 1] = { key = "talk", words = "Never spoken to" }
 	end
 	if e.npc then
 		if offers(e, "merchant") and not (e.vendor and e.vendor.whole) then
-			out[#out + 1] = { key = "sells", words = e.vendor and "Open its shop: some wares went unread"
-				or "Open its shop to see what it sells" }
+			out[#out + 1] = { key = "sells", words = e.vendor and "Shop: partly read" or "Shop: not read" }
 		end
 		if e.trainer and not e.trainer.whole then
 			-- a filter seen off: the two a whole list needs on; not known (an old read): again
 			out[#out + 1] = { key = "teaches", words = e.trainer.filtered
-				and "Open its lessons with the default filters" or "Open its lessons to read them whole" }
+				and "Lessons: read filtered" or "Lessons: partly read" }
 		elseif not e.trainer and offers(e, "trainer") then
-			out[#out + 1] = { key = "teaches", words = "Open its lessons to see what it teaches" }
+			out[#out + 1] = { key = "teaches", words = "Lessons: not read" }
 		end
 	end
 	if not e.fish and giver(e) and not e.read then
-		out[#out + 1] = { key = "quests", words = e.object and "Open it to read its quests" or "Talk to it to read its quests" }
+		out[#out + 1] = { key = "quests", words = "Quests: not read" }
 	end
 	if not next(e.maps) then
-		out[#out + 1] = { key = "place", words = "See it once to record its place" }
+		out[#out + 1] = { key = "place", words = "Place: not recorded" }
 	end
 	return out
 end

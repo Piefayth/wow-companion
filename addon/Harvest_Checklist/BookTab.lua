@@ -1756,7 +1756,7 @@ function M.pickRow(e, p, pmap, px, py)
 		local f = B.FACTS[p.fact]
 		it.unchecked, it.lead = true, f.check:lower()
 		it.right = M.led(it, it.right)
-		it.why = ("? %s to see %s"):format(f.check, f.ask)
+		it.why = ("? %s"):format(f.check)
 	end
 	return it
 end
@@ -2192,7 +2192,6 @@ function M.claimSections(e)
 	if src and #out > 0 or (src and e.unseen) then
 		out[#out + 1] = { label = "Source", right = "", rows = {
 			{ key = "csrc:name", name = ("%s, build %s"):format(src.name, src.build or "?"), right = c.sources and ("%s+ players"):format(c.sources) or "", dim = true },
-			{ key = "csrc:link", name = src.link, right = "", dim = true },
 			{ key = "csrc:credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" } } }
 	end
 	return out
@@ -2446,7 +2445,6 @@ function M.sourceRows(build, sources, dataset, prefix)
 	local src = C.Claims.Source(build, dataset)
 	if not src then return {} end
 	return { { key = prefix .. ":src", name = ("%s, build %s"):format(src.name, src.build or "?"), right = sources and ("%s+ players"):format(sources) or "", dim = true },
-		{ key = prefix .. ":link", name = src.link, right = "", dim = true },
 		{ key = prefix .. ":credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" } }
 end
 -- What other players recorded of quest q (Claims.lua), under labels saying whose: its levels and
@@ -3352,12 +3350,12 @@ local function factLines(it)
 		if e and it.unchecked then
 			local d = B.Distance(it.placed, px, py)
 			out[#out + 1] = ("Nearest unchecked: %s%s"):format(nameOf(e), d and (", " .. yards(d)) or "")
-			out[#out + 1] = ("? %s to see %s"):format(f.check, f.ask)
+			out[#out + 1] = ("? %s"):format(f.check)
 		elseif e then
 			out[#out + 1] = ("Nearest: %s, %s"):format(nameOf(e), it.right)
 		elseif it.right == "unchecked" then
 			out[#out + 1] = "None checked here yet"
-			out[#out + 1] = ("? %s to see %s"):format(f.check, f.ask)
+			out[#out + 1] = ("? %s"):format(f.check)
 		else
 			out[#out + 1] = it.right == "--" and "None seen yet" or it.right == "elsewhere" and "None seen here" or it.right
 		end
