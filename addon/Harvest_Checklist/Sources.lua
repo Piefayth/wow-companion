@@ -43,9 +43,10 @@ local FLOOR = 2 -- yards: a cell's surfaces closer than this are one floor
 local function Game() return HarvestChecklist.Game end
 
 -- The maps of inst: its table, true while it cannot be loaded now (a fight), nil when none is
--- installed. Each map is one addon, Compendium_Walk<inst> (its reach, drops, and which part
--- holds each tile), and its tiles a few more, Compendium_Walk<inst>_<part>, about 2 MB each
--- (one loaded at a time, when a tile in it is first asked for: a load is one frame's work).
+-- installed (its addon loaded, then its map-wide part unpacked: each a call of its own). Each
+-- map is one addon, Compendium_Walk<inst> (its reach, drops, and which part holds each tile),
+-- and its tiles a few more, Compendium_Walk<inst>_<part>, about 2 MB each (one loaded at a
+-- time, when a tile in it is first asked for: a load is one frame's work).
 local none = {}
 local function maps(inst)
 	local d = S.Maps[inst]
@@ -71,6 +72,8 @@ local function maps(inst)
 			return nil
 		end
 		d.fixed, d.dropBytes, d.dropCount, d.partOf, d.tried = fixed, drops, #drops / 8, parts, {}
+		-- a call of its own: unpacked with a part's load after it, one call took 15 ms in game (2026-12-05)
+		return true
 	end
 	return d
 end
