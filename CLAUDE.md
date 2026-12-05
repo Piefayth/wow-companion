@@ -119,7 +119,7 @@ extras a player may use, never required (the player, 2026-11-11).
   jobs are its one run's and end together; cancels and replies race there; a
   clip's job is named to the game by `heard` when it is let go),
   `context.rs` (the export, Lua errors and integrations the agent reads),
-  `session.rs` (the game's UI session, read once from Link's save: the inbox's writes and their bell set come from it; one watcher of it, `session::subscribe`, hands each new session to its subscribers on their own threads: the idle bell sets emptied, a look resumed as a request, the save that landed kept (ledger, backups, Harvest, Market), the vocabulary the voice loop's prompts carry), `runs.rs` (an
+  `session.rs` (the game's UI session, read once from Link's save: the inbox's writes and their bell set come from it; one watcher of it, `session::subscribe`, hands each new session to its subscribers on their own threads: the inbox made that session's (`inbox::settle`) and the idle bell sets emptied, a look resumed as a request, the save that landed kept (ledger, backups, Harvest, Market), the vocabulary the voice loop's prompts carry), `runs.rs` (an
   agent's run on disk, any copy follows it), `settings_page.rs`
   (the settings page's half here: `status` with the settings and the mics
   Windows lists, its `bind`/`set` commands; a change is written to settings.toml and the voice loop takes it between
@@ -795,7 +795,10 @@ character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and reread by
   whole at every send and ledger change (written beside, renamed over): the game
   reports an empty or half-written Lua file as a Lua error, which opens its error
   window. The session's writes are kept in `inbox.json`, so a companion that
-  takes over goes on numbering.
+  takes over goes on numbering. They are one game process's: a game killed saves
+  no count, so its relaunch has the dead session's number, and at each new session
+  the inbox keeps only the dead one's count, never its messages (a relaunch re-ran
+  writes 1-15 and heard none of the new companion's until 16, 2026-12-05).
 - **Slots**: 512 load-on-demand addons, `WowCompanion_S001…`, each its .toc and
   a Slot.xml naming `..\WowCompanion_Mailbox\Mail.lua` (a path from the game's
   root is taken inside the slot's folder and fails). Each loads once per UI

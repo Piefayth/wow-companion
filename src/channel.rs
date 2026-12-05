@@ -337,24 +337,28 @@ fn empty_idle_sets(signals: &Path, keep: Option<u64>) -> io::Result<()> {
 }
 
 /// For the running companion: at every new session (a reload, the game closing
-/// or starting, the companion starting) the sets the game is not using are
-/// emptied, tried again until that has worked.
+/// or starting, the companion starting) the inbox becomes that session's
+/// (`inbox::settle`) and the sets the game is not using are emptied, each tried
+/// again until it has worked.
 pub(crate) fn tend_bells(addons: &Path) {
     let signals = addons.join(LINK).join("Signals");
     let sessions = crate::session::subscribe();
-    let mut want: Option<Option<u64>> = None;
-    let mut tended: Option<Option<u64>> = None;
+    let mut want: Option<crate::session::Session> = None;
+    let mut tended: Option<crate::session::Session> = None;
     loop {
         let wait = if want != tended { Duration::from_millis(250) } else { Duration::from_secs(3600) };
         match sessions.recv_timeout(wait) {
-            Ok(session) => want = Some(session.game.map(|_| session.set())),
+            Ok(session) => want = Some(session),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
         }
-        if let Some(set) = want.filter(|set| tended != Some(*set)) {
-            match empty_idle_sets(&signals, set) {
-                Ok(()) => tended = Some(set),
-                Err(err) => println!("slot bells: {err}"),
+        if let Some(session) = want.clone().filter(|session| tended.as_ref() != Some(session)) {
+            let done = crate::inbox::settle(addons, &session)
+                .map_err(|err| format!("the inbox: {err}"))
+                .and_then(|()| empty_idle_sets(&signals, session.game.map(|_| session.set())).map_err(|err| format!("slot bells: {err}")));
+            match done {
+                Ok(()) => tended = Some(session),
+                Err(err) => println!("{err}"),
             }
         }
     }

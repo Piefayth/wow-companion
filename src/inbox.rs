@@ -18,6 +18,15 @@
 //!
 //! The session's writes are kept in `inbox.json` in the companion's folder, so a
 //! companion that takes over goes on numbering where the last one stopped.
+//!
+//! The writes are one game process's. A game killed or crashed saves nothing, so
+//! its relaunch loads with the same count and the same session number: the game
+//! would take a dead process's writes as its own and run them again (its Lua,
+//! its presses), then wait for bells past them (2026-12-05: a relaunched game
+//! re-ran writes 1-15 at its load, and the new companion's 1-15 went unheard).
+//! So at every new session, as the session watcher sees it (`settle`), the inbox
+//! keeps no other session's messages, only a dead process's count when the next
+//! session has its number.
 
 use std::{fs, io, path::{Path, PathBuf}, sync::{atomic::Ordering, Mutex}, time::{SystemTime, UNIX_EPOCH}};
 use crate::{bells, channel::{self, SLOTS}, context::LINK, restart::companion_dir};
@@ -50,6 +59,21 @@ struct Writes {
 }
 
 impl Writes {
+    /// The writes for `key`, numbered `number`, from those kept: the same
+    /// session's as they are; another's with its number (the game relaunched
+    /// after a crash, or closed: the next process loads with that number) its
+    /// count with every message dropped, so the game runs none again and goes on
+    /// from there; else none.
+    fn for_session(kept: Option<Writes>, key: &str, number: u64) -> Writes {
+        match kept {
+            Some(writes) if writes.session == key => writes,
+            Some(writes) if writes.number == number => {
+                Writes { session: key.to_string(), number, writes: vec![Vec::new(); writes.writes.len()] }
+            }
+            _ => Writes { session: key.to_string(), number, writes: Vec::new() },
+        }
+    }
+
     /// Add a batch as the next write, and return its number. A progress line
     /// leaves every earlier write: the newer one says all it said.
     fn add(&mut self, messages: &[Msg]) -> u32 {
@@ -149,15 +173,7 @@ pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
     }
     let signals = addons.join(LINK).join("Signals");
     let set = session.set();
-    let mut writes = match kept() {
-        Some(writes) if writes.session == session.key() => writes,
-        _ => {
-            // a new session, and nothing sent in it yet: its set starts empty. A
-            // ring left there by a send across a reload would be heard as a write.
-            channel::empty_rung(&signals, (1..=SLOTS).map(|n| channel::bell_name(set, n)), "left rung at the session's start").map_err(Refused::Later)?;
-            Writes { session: session.key(), number: session.number(), writes: Vec::new() }
-        }
-    };
+    let mut writes = settled(addons, &session).map_err(Refused::Later)?;
     if writes.writes.len() as u32 >= SLOTS {
         // nothing can reach the game to say so; the pad can
         voice::ALERT.store(true, Ordering::SeqCst);
@@ -186,6 +202,32 @@ pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
     }
     crate::audit::note("bell", "", &format!("ring {} (write {n})", channel::bell_name(set, n)));
     Ok(n)
+}
+
+/// The inbox made `session`'s (`Writes::for_session`), written at once when that
+/// changed it: before the game loads, so it never reads a dead process's writes.
+/// A new session's set starts empty: a ring left there by a send across a reload
+/// would be heard as a write. Holds the inbox; returns the writes.
+fn settled(addons: &Path, session: &Session) -> io::Result<Writes> {
+    let kept = kept();
+    if kept.as_ref().is_some_and(|writes| writes.session == session.key()) {
+        return Ok(kept.expect("checked above"));
+    }
+    let writes = Writes::for_session(kept, &session.key(), session.number());
+    let signals = addons.join(LINK).join("Signals");
+    channel::empty_rung(&signals, (1..=SLOTS).map(|n| channel::bell_name(session.set(), n)), "left rung at the session's start")?;
+    // published first: a failure leaves the kept writes another session's, and
+    // the next call does it all again
+    let (lines, jobs) = crate::ledger::running_mail();
+    publish(addons, &writes, &lines, &jobs)?;
+    keep(&writes)?;
+    Ok(writes)
+}
+
+/// For the session watcher: the inbox is `session`'s from its start (`settled`).
+pub(crate) fn settle(addons: &Path, session: &Session) -> io::Result<()> {
+    let _one = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    settled(addons, session).map(|_| ())
 }
 
 /// The ledger changed: the inbox rewritten with its lines and jobs (`mail`,
@@ -264,6 +306,70 @@ mod tests {
              jobs = { { job = 5, slot = \"l1\", state = \"running\" } } }\n"
         );
         assert!(Writes::default().lua(&[], &[]).contains("WowCompanion_Mail = { written = "));
+    }
+
+    /// A session's writes, as `Session::key` and `number` name it: `loads` in
+    /// Link's save, the game started at `game` (None: closed).
+    fn session(loads: u64, game: Option<u64>) -> Session {
+        Session { loads, began: 0, game }
+    }
+
+    fn settle(kept: &Writes, now: &Session) -> Writes {
+        Writes::for_session(Some(kept.clone()), &now.key(), now.number())
+    }
+
+    fn sent_in(at: &Session, count: u64) -> Writes {
+        let mut writes = Writes::for_session(None, &at.key(), at.number());
+        for job in 1..=count {
+            writes.add(&[Msg::new("lua").text("code", "x").int("job", job)]);
+        }
+        writes
+    }
+
+    fn messages(writes: &Writes) -> usize {
+        writes.writes.iter().map(Vec::len).sum()
+    }
+
+    #[test]
+    fn a_relaunch_after_a_crash_runs_none_of_the_dead_process_writes_and_goes_on_from_its_count() {
+        let crashed = session(7, Some(100));
+        let old = sent_in(&crashed, 15);
+        // killed: no save, so the relaunch loads with the same count and number
+        let relaunched = session(7, Some(200));
+        assert_eq!(relaunched.number(), crashed.number());
+        let now = settle(&old, &relaunched);
+        assert_eq!((now.session.as_str(), now.number, now.writes.len(), messages(&now)), (relaunched.key().as_str(), 8, 15, 0));
+        assert!(now.lua(&[], &[]).contains("session = 8, bell = 15,"), "the game takes the count and runs nothing");
+        let mut next = now;
+        assert_eq!(next.add(&[Msg::new("stopped")]), 16, "the next write is one the game asks for");
+    }
+
+    #[test]
+    fn a_reload_starts_its_writes_anew() {
+        let before = sent_in(&session(7, Some(100)), 15);
+        let now = settle(&before, &session(8, Some(100)));
+        assert_eq!((now.number, now.writes.len()), (9, 0));
+    }
+
+    #[test]
+    fn a_companion_taking_over_the_same_game_keeps_every_write() {
+        let at = session(7, Some(100));
+        let before = sent_in(&at, 15);
+        assert_eq!(settle(&before, &at), before);
+    }
+
+    #[test]
+    fn a_game_closed_then_opened_again_runs_no_write_of_the_last() {
+        // a crash, then the game closed: the next process loads with the same number
+        let crashed = session(7, Some(100));
+        let closed = settle(&sent_in(&crashed, 15), &session(7, None));
+        assert_eq!((messages(&closed), closed.writes.len()), (0, 15));
+        let reopened = settle(&closed, &session(7, Some(300)));
+        assert_eq!((reopened.number, reopened.writes.len(), messages(&reopened)), (8, 15, 0));
+        // a logout saves the count: the next process is a new number, its writes anew
+        let logged_out = settle(&sent_in(&crashed, 15), &session(8, None));
+        let opened = settle(&logged_out, &session(8, Some(300)));
+        assert_eq!((opened.number, opened.writes.len()), (9, 0));
     }
 
     #[test]
