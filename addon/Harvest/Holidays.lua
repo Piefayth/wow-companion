@@ -5,7 +5,8 @@
 -- "HOLIDAY", on when the time now lies between its start and end): { [eventID] = icon file ID (0
 -- with none) }, IDs only. The calendar holds nothing until the server has sent it: C_Calendar.
 -- OpenCalendar asks once, as Blizzard's guild news does, and CALENDAR_UPDATE_EVENT_LIST says it came
--- (never Blizzard's calendar window); until then the set is unknown (nil), never "none".
+-- (never Blizzard's calendar window), once a login (a reload remembers it: below); until then the set
+-- is unknown (nil), never "none".
 --
 -- The session header holds the set at each chunk's start (Journal.lua's session: events), and an
 -- "events" record is written whenever it changes after: the calendar's first answer, a holiday
@@ -67,14 +68,24 @@ H.On(function(rec)
 end)
 
 local asked
+-- The calendar answers once a login: after a /reload OpenCalendar fires no CALENDAR_UPDATE_EVENT_LIST,
+-- the client already holding what the server sent (measured 2026-12-04: no event in 3 s, every
+-- holiday unknown for the whole UI session). So the answer is remembered for the login
+-- (HarvestDB.calendarKnown, cleared at each login) and a reload reads the calendar at once.
 H.Events({
-	PLAYER_ENTERING_WORLD = function()
+	PLAYER_ENTERING_WORLD = function(isLogin, isReload)
+		if isLogin then HarvestDB.calendarKnown = nil end
+		if isReload and HarvestDB.calendarKnown then
+			known = true
+			look()
+		end
 		if asked then return end
 		asked = true
 		C_Calendar.OpenCalendar()
 	end,
 	CALENDAR_UPDATE_EVENT_LIST = function()
 		known = true
+		HarvestDB.calendarKnown = true
 		look()
 	end,
 })

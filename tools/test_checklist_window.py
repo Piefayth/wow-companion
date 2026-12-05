@@ -1474,6 +1474,8 @@ def planted(lua, M):
         {"kind": "events", "events": {141: 235469}},
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 60, "map": MAP, "x": 560, "y": 440},
         {"kind": "events", "events": {}},
+        # looked for where it was seen with the holiday off (Places' T.When: only then is it the holiday's)
+        {"kind": "at", "map": MAP, "x": 560, "y": 441},
         {"kind": "at", "map": MAP, "x": 500, "y": 500},
         # a vein mined: an object Loot has a tally of (its page: what it gave, a rate an opening)
         {"kind": "loot", "window": "mine", "src": "object", "id": 31, "map": MAP, "x": 480, "y": 460, "items": {104: 2}},

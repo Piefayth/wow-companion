@@ -5,6 +5,8 @@ local T = C.Places
 local R = C.Game -- every read of the game's (Game.lua)
 
 local facts = T.Facts()
+-- the maps' sizes T.When measures a holiday's chances in (Checklist.lua's, false for none)
+T.Sizes(C.Map)
 -- what Harvest's records say of where creatures stood: the Compendium's places (T.Places) read them
 function C.Facts() return facts end
 C.OnRecord(function(rec, time, _, reach, scope, events) T.Add(facts, rec, time, scope, reach, events) end)

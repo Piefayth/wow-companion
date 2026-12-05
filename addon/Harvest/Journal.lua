@@ -1,4 +1,5 @@
--- The journal: HarvestDB = { install, schema, seq, on, chunks = { [n] = text }, live, unsummoned },
+-- The journal: HarvestDB = { install, schema, seq, on, chunks = { [n] = text }, live, unsummoned,
+-- calendarKnown (Holidays.lua) },
 -- account wide. A chunk is plain lines (Model.lua's Line), the first a session header,
 -- the last the chunk's counts; it closes after 15 minutes or at logout and is then never
 -- changed, but for Model.lua's Unsummon, once (`unsummoned`). `install` is a random ID made at first run, and HarvestCharacterDB.id one

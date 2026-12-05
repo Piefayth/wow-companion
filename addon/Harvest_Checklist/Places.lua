@@ -75,6 +75,10 @@ function T.Facts()
 		when = {},     -- "npc:id" | "object:id" | "ware:npc:item" -> the holidays on at every sighting of it
 		               -- whose holidays are known (their intersection, { [eventID] = true }), false when
 		               -- some known sighting had none of them in common (T.When)
+		seenAt = {},   -- "npc:id" | "object:id" -> map -> { x, y, n, by = { [bucket] = { index, ... } }, has }:
+		               -- where the player stood at each sighting of it (T.When's chances outside its holidays)
+		reads = {},    -- npc -> { events, ... }: the holidays on at each read of its shop whole (T.When's for a ware)
+		chance = {},   -- key -> { [map] = { pos, pts } } how far T.When has looked, or true once a chance was found
 		stats = { cut = 0, overruled = 0, lives = 0 }, -- absences applied, overruled by presence, lives cut
 		looks = {},    -- map -> { n (its path points counted), cells = { [j] = { [i] = looks } } }: T.Occupancy's
 		touched = {},  -- npc -> a count of its edges folded (T.Occupancy's answer made again when it grew)
@@ -269,11 +273,41 @@ local function keysOf(rec)
 		if rec.src == "object" and rec.id then return { "object:" .. rec.id } end
 	end
 end
+-- where the player stood at a sighting of key (once a place: thousandths to the place's own digits)
+local function seenAt(f, key, rec)
+	if key:sub(1, 5) == "ware:" or not (rec.map and rec.x and rec.y) then return end
+	local maps = f.seenAt[key] or {}
+	f.seenAt[key] = maps
+	local at = maps[rec.map]
+	if not at then
+		at = { x = {}, y = {}, by = {}, has = {} }
+		maps[rec.map] = at
+	end
+	local text = rec.x .. " " .. rec.y
+	if at.has[text] then return false end
+	at.has[text] = true
+	local i = #at.x + 1
+	at.x[i], at.y[i] = rec.x, rec.y
+	local b = math.floor(rec.x / PATH_BUCKET) .. " " .. math.floor(rec.y / PATH_BUCKET)
+	local list = at.by[b] or {}
+	at.by[b] = list
+	list[#list + 1] = i
+	return true
+end
 local function seenWhen(f, rec, events)
-	if not events then return false end
 	local keys = keysOf(rec)
 	if not keys then return false end
-	local changed = false
+	local placed = false
+	for _, key in ipairs(keys) do placed = seenAt(f, key, rec) or placed end
+	if not events then return placed end
+	-- a shop read whole: a chance for each of its wares not on it to have been seen (T.When)
+	if rec.kind == "vendor" and rec.npc and rec.rows and not rec.hid then
+		local list = f.reads[rec.npc] or {}
+		f.reads[rec.npc] = list
+		list[#list + 1] = events
+		placed = true
+	end
+	local changed = placed
 	for _, key in ipairs(keys) do
 		local was = f.when[key]
 		if was == nil then
@@ -304,11 +338,6 @@ local function seenWhen(f, rec, events)
 	end
 	return changed
 end
--- the holidays a thing ("npc:id", "object:id", "ware:npc:item") was only ever seen during, {
--- [eventID] = true }; nil when it was seen outside them all or its times are unknown
-function T.When(f, key)
-	return f.when[key] or nil
-end
 -- whether any of the holidays in set were on in events ({ [eventID] = icon }; nil: unknown, never on)
 function T.During(set, events)
 	if not events then return false end
@@ -316,6 +345,91 @@ function T.During(set, events)
 		if events[id] then return true end
 	end
 	return false
+end
+-- map -> { w, h } yards (Checklist's C.Map), for T.When's chances; set by the checklist, a test's own
+local sizeOf
+function T.Sizes(fn) sizeOf = fn end
+-- whether path point n of P (trusted, its holidays known, none of set on) lies within REACH yards of
+-- sighting place q of at, on a map of size m
+local function outside(P, n, set)
+	local ev = P.ev[n]
+	return P.ok[n] and type(ev) == "table" and not T.During(set, ev)
+end
+local function near(P, n, at, q, m)
+	local dx, dy = (P.x[n] - at.x[q]) / 1000 * m.w, (P.y[n] - at.y[q]) / 1000 * m.h
+	return dx * dx + dy * dy <= Grid.REACH * Grid.REACH
+end
+-- whether key had a chance to be seen outside set: for a creature or object, a trusted point walked
+-- with its holidays known and none of set on, within a plate's reach (REACH, the nearest a plate was
+-- measured to come in) of a place the player stood at a sighting of it; for a ware, a whole read of
+-- its shop with none of set on. Without one, being seen only during set proves nothing: a holiday on
+-- through every record (a week's Call to Arms: every creature seen that week was "its") is no
+-- holiday's creature. Looked for incrementally (f.chance: the places and points already compared),
+-- and once found it holds (a point outside a set is outside every narrower one).
+local function chance(f, key, set)
+	local c = f.chance[key]
+	if c == true then return true end
+	if key:sub(1, 5) == "ware:" then
+		local npc = tonumber(key:match("^ware:(%d+):"))
+		for _, ev in ipairs(f.reads[npc] or {}) do
+			if not T.During(set, ev) then
+				f.chance[key] = true
+				return true
+			end
+		end
+		return false
+	end
+	if not sizeOf then return false end
+	c = c or {}
+	f.chance[key] = c
+	for map, at in pairs(f.seenAt[key] or {}) do
+		local P, m = f.paths[map], sizeOf(map)
+		if P and m then
+			local done = c[map] or { pos = 0, pts = 0 }
+			c[map] = done
+			local rx, ry = Grid.REACH / m.w * 1000, Grid.REACH / m.h * 1000
+			-- each new place against every point near it
+			for q = done.pos + 1, #at.x do
+				for i = math.floor((at.x[q] - rx) / PATH_BUCKET), math.floor((at.x[q] + rx) / PATH_BUCKET) do
+					for j = math.floor((at.y[q] - ry) / PATH_BUCKET), math.floor((at.y[q] + ry) / PATH_BUCKET) do
+						for _, n in ipairs(P.by[i .. " " .. j] or {}) do
+							if n <= done.pts and outside(P, n, set) and near(P, n, at, q, m) then
+								f.chance[key] = true
+								return true
+							end
+						end
+					end
+				end
+			end
+			done.pos = #at.x
+			-- each new point against every place near it
+			for n = done.pts + 1, #P.x do
+				if outside(P, n, set) then
+					for i = math.floor((P.x[n] - rx) / PATH_BUCKET), math.floor((P.x[n] + rx) / PATH_BUCKET) do
+						for j = math.floor((P.y[n] - ry) / PATH_BUCKET), math.floor((P.y[n] + ry) / PATH_BUCKET) do
+							for _, q in ipairs(at.by[i .. " " .. j] or {}) do
+								if near(P, n, at, q, m) then
+									f.chance[key] = true
+									return true
+								end
+							end
+						end
+					end
+				end
+			end
+			done.pts = #P.x
+		end
+	end
+	return false
+end
+-- the holidays a thing ("npc:id", "object:id", "ware:npc:item") was only ever seen during, {
+-- [eventID] = true }: seen at every sighting whose holidays are known while one of them was on, and
+-- looked for at least once while none was (chance); nil otherwise (seen outside them, its times
+-- unknown, or never looked for outside them)
+function T.When(f, key)
+	local set = f.when[key]
+	if not set then return nil end
+	return chance(f, key, set) and set or nil
 end
 
 local heldEvents -- the holidays T.Add's record was written under (its caller's), for the path's points

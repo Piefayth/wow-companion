@@ -402,7 +402,10 @@ extras a player may use, never required (the player, 2026-11-11).
     `Containers` (an opening while a window that moves money or items is open records neither), `Company` (each change of instance, difficulty or group as a record; the session
     header holds them at a chunk's start), `Holidays` (the holidays on, by the game's calendar: the session header's
     `events` and an `events` line at each change, IDs and icons only; unknown until the calendar answers, never "none";
-    the Compendium reads a thing seen only while one was on as that holiday's: "during Children's Week", the guide
+    the calendar answers once a login, so a reload reads it at once, `HarvestDB.calendarKnown`;
+    the Compendium reads a thing seen only while one was on, and looked for while none was (a trusted point walked
+    within `Grid.REACH` of where it was seen, or its shop read whole: Places' `T.When`; a week's Call to Arms on
+    through every record makes nothing its), as that holiday's: "during Children's Week", the guide
     never sent there while it is off, an absence from outside it never cutting its ground), `Skills` (each profession's rank as it changes),
     `Units` (each creature seen: its level, reaction both ways, whether the player could attack it, tagged,
     unit class, sex, PvP flag, creature type, which interaction distances it was within out of a fight, a plate's unit behind

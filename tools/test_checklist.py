@@ -953,6 +953,7 @@ def absences(lua, G, T, rnd, check):
     in a burst, never a roamer, never a window's spot, and a cut that would leave nothing is
     overruled (presence wins)."""
     m = G.Map(1000, 1000)
+    T.Sizes(lambda _map: m)  # the checklist's C.Map in the game: T.When's chances measured on it
     plates = {"nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1",
               "nameplateShowAll": "1", "nameplateShowOffscreen": "1", "nameplateMaxDistance": "45"}
 
@@ -1021,6 +1022,10 @@ def absences(lua, G, T, rnd, check):
         cur[0] = walk_ev
         for _ in range(12):
             at(*ring(42, 70))
+        if holiday:
+            # back where it was first seen from (T.When's chance: a look from there with the holiday
+            # off shows whether it stands there outside it)
+            at(x + 1, y)
         cur[0] = seen_ev
         if pinned:
             at(tx + 1, ty + 1)
@@ -1093,9 +1098,13 @@ def absences(lua, G, T, rnd, check):
             on, f = world(seed, tx, ty, kind=kind, holiday="on", **args)
             off, f_off = world(seed, tx, ty, kind=kind, holiday="off", **args)
             bare, _ = world(seed, tx, ty, kind=kind, foot=False, holiday="off", **args)
-            when = T.When(f, "npc:9")
+            # known as the holiday's only once looked for while it was off (the off world's walk); a
+            # holiday on through every record (the on world: a week's Call to Arms, 2026-12-04, made
+            # every creature seen that week "its" and left the orphans' heat empty) proves nothing
+            when = T.When(f_off, "npc:9")
             check(when is not None and dict(when.items()) == {141: True}, "15 run %d (%s): a holiday's creature not known as one (%s)"
                   % (run, kind, when and dict(when.items())))
+            check(T.When(f, "npc:9") is None, "15 run %d (%s): a holiday on through every record made it the holiday's" % (run, kind))
             check(squares(on) < squares(bare), "15 run %d (%s): a walk during its holiday cut nothing" % (run, kind))
             check(squares(off) == squares(bare), "15 run %d (%s): a walk after its holiday cut a holiday creature's ground (%d of %d)"
                   % (run, kind, squares(off), squares(bare)))
@@ -1104,10 +1113,10 @@ def absences(lua, G, T, rnd, check):
         T.Add(f, lua.table_from({"kind": "unit", "via": "target", "npc": 9, "map": 7, "x": tx, "y": ty}), 1, "s", 45,
               lua.table_from({141: 1}))
         T.Add(f, lua.table_from({"kind": "unit", "via": "target", "npc": 9, "map": 7, "x": tx, "y": ty}), 2, "s", 45, None)
-        check(T.When(f, "npc:9") is not None, "15 run %d: a sighting with its holidays unknown unmade a holiday's creature" % run)
+        check(f.when["npc:9"], "15 run %d: a sighting with its holidays unknown unmade a holiday's creature" % run)
         T.Add(f, lua.table_from({"kind": "unit", "via": "target", "npc": 9, "map": 7, "x": tx, "y": ty}), 3, "s", 45,
               lua.table_from({}))
-        check(T.When(f, "npc:9") is None, "15 run %d: seen with no holiday on, still a holiday's creature" % run)
+        check(not f.when["npc:9"] and T.When(f, "npc:9") is None, "15 run %d: seen with no holiday on, still a holiday's creature" % run)
         # a wrong absence right by where its plate's interaction distances pinned it: presence wins
         p, f = world(seed, tx, ty, kind="gap", pinned=True)
         check(holds(p, tx, ty) and f.stats.overruled >= 1,
@@ -1121,7 +1130,10 @@ def occupancy(lua, G, T, rnd, check):
     off. Each square's looks (trusted path points within Grid.REACH of it) and moments it was there
     (a plate of it showing, the square's middle within its ring round the player then: the calm
     edges' interaction distances held until the next changed them, the plate's reach) are exactly a
-    model's; the room is held more than the door, and the far ground looked at often never."""
+    model's; the room is held more than the door, and the far ground looked at often never. Odd runs are
+    the live shape of 2026-12-04: every sighting while a week-long event was on (Call to Arms), the
+    path's points with their holidays unknown (the calendar unread after a reload): never looked for
+    outside the event, so it is no holiday's creature and every look counts (its heat was empty)."""
     reach = 45
     near = [(T.NEAR[i][1], T.NEAR[i][2]) for i in range(1, 5)]
     plate_hi = reach + T.PLATE
@@ -1134,6 +1146,8 @@ def occupancy(lua, G, T, rnd, check):
         head.update({"nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1",
                      "nameplateShowAll": "1", "nameplateShowOffscreen": "1", "nameplateMaxDistance": "45"})
         T.Add(f, lua.table_from(head), 1, "s", reach)
+        T.Sizes(lambda _map: m)
+        week = lua.table_from({1842: 0}) if run % 2 == 1 else None  # the edges' holidays (odd runs)
         looks, there = {}, {}
         shown, bits, ms = False, None, 0
         room, door, far = (500.0, 500.0), (520.0, 500.0), (620.0, 500.0)
@@ -1156,13 +1170,13 @@ def occupancy(lua, G, T, rnd, check):
             ms += 1000
             rec = dict(CALM, npc=9, life=1, dead=False, loading=False, map=7, x=px, y=py, ms=ms, kind="edge", near=b)
             if d <= 40 and not shown:
-                T.Add(f, lua.table_from(dict(rec, edge="in")), t, "s", reach)
+                T.Add(f, lua.table_from(dict(rec, edge="in")), t, "s", reach, week)
                 shown, bits = True, b
             elif d <= 40 and b != bits:
-                T.Add(f, lua.table_from(dict(rec, edge="near")), t, "s", reach)
+                T.Add(f, lua.table_from(dict(rec, edge="near")), t, "s", reach, week)
                 bits = b
             elif d > 40 and shown:
-                T.Add(f, lua.table_from(dict(rec, edge="out")), t, "s", reach)
+                T.Add(f, lua.table_from(dict(rec, edge="out")), t, "s", reach, week)
                 shown = False
             T.Add(f, lua.table_from({"kind": "at", "map": 7, "x": px, "y": py}), t, "s", reach)
             # the model: a look at every square within reach; there where its ring holds the middle
@@ -1177,6 +1191,9 @@ def occupancy(lua, G, T, rnd, check):
                 if shown and lo * lo <= d2 <= hi * hi:
                     there[(i, j)] = there.get((i, j), 0) + 1
         occ = T.Occupancy(f, 7, m, 9)
+        check(occ is not None, "15b run %d: no square counted a look (the live shape: every look dropped)" % run)
+        if occ is None:
+            continue
         got = {}
         for j, row in occ.cells.items():
             for i, c in row.items():
