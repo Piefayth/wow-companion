@@ -335,6 +335,10 @@ local function buildTabs(frame, messages)
 	band:SetPoint("TOPLEFT", RIM, -RIM)
 	band:SetPoint("TOPRIGHT", -(RIM + 2 * CLOSE_PAD + CLOSE), -RIM)
 	band:SetHeight(WC.Style.HEAD_H)
+	-- the band's art is the border's (the NineSlice, a level over the window): the header's words
+	-- stand a level over that, or the slate covers them
+	local over = (frame.NineSlice or frame):GetFrameLevel() + 1
+	band:SetFrameLevel(over)
 	-- every page but Chat stands in the page well (placed below, once the wells exist), its
 	-- header's words in a frame of its own over the band: p.host.head
 	local function page()
@@ -342,6 +346,7 @@ local function buildTabs(frame, messages)
 		p:Hide()
 		p.host = { head = CreateFrame("Frame", nil, p) }
 		p.host.head:SetAllPoints(band)
+		p.host.head:SetFrameLevel(over)
 		return p
 	end
 	pages[2] = page()
@@ -488,6 +493,8 @@ local function buildTabs(frame, messages)
 	pageWell:Hide()
 	local function place(p)
 		p:SetParent(pageWell)
+		-- a new parent gives its children their levels again
+		p.host.head:SetFrameLevel(over)
 		p:SetPoint("TOPLEFT", WC.Style.PAGE_X, -WC.Style.PAGE_Y)
 		p:SetPoint("BOTTOMRIGHT", -WC.Style.PAGE_X, WC.Style.PAGE_Y)
 	end
