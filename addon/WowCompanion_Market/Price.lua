@@ -26,14 +26,15 @@ local function versionOf(id, link)
 	return Mk.Bonuses(link) or ""
 end
 
-WC.Provide("price", "Market", {
-	auction = function(item)
-		local id = idOf(item)
-		if not id then return nil end
-		local want = type(item) == "string" and versionOf(id, item) or nil
-		local h = Mk.Open() or Mk.Home()
-		local latest = h and Mk.Latest(h)
-		local low
+-- each read's cheapest per item and version, worked out once per read (the auction plan asks every
+-- bag item at every draw: 0.3 ms each, parsing the item's listings, 2026-12-04)
+local lows = { scan = nil }
+local function cheapest(latest, id, want)
+	if lows.scan ~= latest then lows = { scan = latest } end
+	local key = want and (id .. ":" .. want) or id
+	local low = lows[key]
+	if low == nil then
+		low = false
 		for count, buyout, bonuses in ((latest and latest.items[id]) or ""):gmatch(ROW) do
 			count, buyout = tonumber(count), tonumber(buyout)
 			if count and buyout and count > 0 and buyout > 0 and (want == nil or bonuses == want) then
@@ -41,6 +42,19 @@ WC.Provide("price", "Market", {
 				if not low or each < low then low = each end
 			end
 		end
+		lows[key] = low
+	end
+	return low or nil
+end
+
+WC.Provide("price", "Market", {
+	auction = function(item)
+		local id = idOf(item)
+		if not id then return nil end
+		local want = type(item) == "string" and versionOf(id, item) or nil
+		local h = Mk.Open() or Mk.Home()
+		local latest = h and Mk.Latest(h)
+		local low = latest and cheapest(latest, id, want)
 		if low then return low end
 		if want and want ~= "" then return nil end
 		local ev = h and Mk.Evidence(h, id)

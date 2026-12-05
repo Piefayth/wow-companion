@@ -591,6 +591,26 @@ function WC.ToolPage(p, home, name)
 	setmetatable(pad, { __index = function(_, k)
 		if k == "circle" and tool.nav:Depth() > 1 then return function() tool:Pop() end end
 	end })
+	-- What changes outside a press (the house's events, the bus) asks tool:Later(): one Draw on the
+	-- next frame however many asked (a scan's reading fired the house's events hundreds of times a
+	-- frame, each a whole Draw: 6 to 8 s frames until the game stopped the script, 2026-12-04). While
+	-- the place shown has a bar, the bar alone follows it each frame, the rows untouched.
+	local ticker = CreateFrame("Frame")
+	local later, said = false, nil
+	ticker:SetScript("OnUpdate", function()
+		if not scroll:IsVisible() then return end
+		if later then
+			later = false
+			return tool:Draw()
+		end
+		local place = tool:Top()
+		if not (place.progress and progress:IsShown()) then return end
+		local done, total, words = place.progress(tool)
+		if done == nil then return tool:Draw() end
+		local key = ("%s/%s/%s"):format(done, total or 1, words or "")
+		if key ~= said then said = key progress:Set(done, total or 1, words) end
+	end)
+	function tool:Later() later = true end
 	return tool
 end
 

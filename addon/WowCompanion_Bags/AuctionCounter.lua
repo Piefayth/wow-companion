@@ -333,14 +333,14 @@ if WC.Companion and WC.Companion.AddTab then
 end
 
 local M = WC.Module("AuctionCounter")
-for _, ev in ipairs({ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AUCTION_POSTED", "AUCTION_POST_ENDED" }) do
-	M:On(ev, function() if tool then tool:Draw() end end)
+for _, ev in ipairs({ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AUCTION_POSTED", "AUCTION_POST_ENDED", "MARKET_SCAN" }) do
+	M:On(ev, function() if tool then tool:Later() end end)
 end
 local events = CreateFrame("Frame")
 for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE",
-	"COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "REPLICATE_ITEM_LIST_UPDATE" }) do
+	"COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED" }) do
 	events:RegisterEvent(e)
 end
 events:SetScript("OnEvent", function()
-	if tool then C_Timer.After(0, function() tool:Draw() end) end
+	if tool then tool:Later() end
 end)

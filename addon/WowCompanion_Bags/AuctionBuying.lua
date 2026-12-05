@@ -195,7 +195,7 @@ function X.Box(parent)
 	box:SetAlpha(0)
 	box:SetScript("OnTextChanged", function(self)
 		X.query = self:GetText() or ""
-		if X.tool then X.tool:Draw() end
+		if X.tool then X.tool:Later() end
 	end)
 	box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 	box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
@@ -334,7 +334,7 @@ local function live(id)
 		looking[id] = true
 		T().Look(id, function()
 			looking[id] = nil
-			if X.tool then X.tool:Draw() end
+			if X.tool then X.tool:Later() end
 		end)
 	end
 end
@@ -573,5 +573,5 @@ end
 
 -- the purchase's answers and the house's reads redraw the page in view
 local M = WC.Module("AuctionBuying")
-M:On("AH_BUY", function() if X.tool then X.tool:Draw() end end)
-M:On("AUCTION_PLAN_CHANGED", function() if X.tool then X.tool:Draw() end end)
+M:On("AH_BUY", function() if X.tool then X.tool:Later() end end)
+M:On("AUCTION_PLAN_CHANGED", function() if X.tool then X.tool:Later() end end)

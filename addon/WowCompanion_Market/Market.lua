@@ -47,9 +47,9 @@
 WC.Saved("WowCompanion_Market", "WowCompanionMarketDB")
 
 local KEEP = 2
-local STEP = 2000 -- listings read per frame
 local WINDOW = 7 * 86400 -- seconds of history that trust is measured over
 local BUDGET = 3 -- ms a frame of working out the history
+local READ = 6 -- ms a frame of reading a scan's listings (2,000 a frame took 23 ms, 2026-12-04)
 
 local house       -- the house open now: the player's faction, or "Neutral"
 local reading     -- a scan being read or recorded
@@ -331,9 +331,12 @@ local function settle(scan)
 	end
 end
 
+-- a slice of the listings each frame, READ ms of it
 local function read(scan, from, total)
-	local last = math.min(from + STEP, total) - 1
-	for i = from, last do
+	local stop, last = debugprofilestop() + READ, from - 1
+	for i = from, total - 1 do
+		if debugprofilestop() > stop then break end
+		last = i
 		local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(i)
 		if itemID then
 			local band = C_AuctionHouse.GetReplicateItemTimeLeft(i) or -1

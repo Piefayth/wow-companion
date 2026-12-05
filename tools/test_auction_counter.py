@@ -160,6 +160,7 @@ function WCAHCancel(a) PRESSED[#PRESSED + 1] = "cancel " .. a end
 function WCMailCollect() PRESSED[#PRESSED + 1] = "collect" end
 function WCMarketScan() PRESSED[#PRESSED + 1] = "scan" end
 
+BUS = {}
 WowCompanionBagsDB = {}
 WowCompanionMarketDB = { trades = {} }
 OPEN = "Horde"
@@ -170,7 +171,7 @@ SCAN = { taken = NOW - 600, items = {
 	[9999] = "1,95,2,1001;1,110,2,1001;1,120,2,1002",
 } }
 WC = {
-	Module = function() return { On = function() end } end,
+	Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {} table.insert(BUS[ev], fn) end } end,
 	Send = function() end, Say = function(t) SAID = t end,
 	HasAtlas = function() return true end, Mouse = function() return false end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
@@ -382,6 +383,45 @@ for _, r in ipairs(REGIONS) do
 	if r.kind == "FontString" and r.shown and r.text and r.text ~= "" then texts[#texts + 1] = r.text end
 end
 out.texts = table.concat(texts, "\n")
+-- a scan being read: the house's events and the bus fire hundreds of times a frame (6 to 8 s frames,
+-- every one a whole Draw, 2026-12-04); every one of them asks for one Draw on the next frame
+tool:Home()
+local draws, draw = 0, tool.Draw
+tool.Draw = function(self) draws = draws + 1 return draw(self) end
+for _ = 1, 500 do
+	for _, fns in pairs(BUS) do for _, fn in ipairs(fns) do fn() end end
+	for _, r in ipairs(REGIONS) do
+		local on = r.scripts.OnEvent
+		if on then on(r, "AUCTION_HOUSE_SHOW") on(r, "OWNED_AUCTIONS_UPDATED") end
+	end
+end
+out.draws_before_frame = draws
+for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
+out.draws_in_frame = draws
+tool.Draw = draw
+-- a whole house read (7,000 items, a ladder each) and a big bag: every place's Draw within a frame's room
+local big = { taken = NOW - 60, items = {} }
+for id = 100000, 107000 do big.items[id] = "5,500,2;10,1100,2;20,2400,1" end
+for id, v in pairs(SCAN.items) do big.items[id] = v end
+SCAN = big
+for i = 1, 120 do PLAN[#PLAN + 1] = { key = tostring(100000 + i), id = 100000 + i, name = "Thing " .. i, q = 5, p = 100, post = i % 3 > 0, deposit = 2 } end
+local slow, took = {}, {}
+local function timed(name, push)
+	tool:Home()
+	if push then push() end
+	draw(tool)
+	local t = debugprofilestop()
+	draw(tool)
+	local ms = debugprofilestop() - t
+	took[#took + 1] = ("%s %.1f"):format(name, ms)
+	if ms > 8 then slow[#slow + 1] = ("%s %.1f ms"):format(name, ms) end
+end
+timed("Counter", nil)
+timed("Selling", function() tool:Push(tool.items[2].go) end)
+timed("Buying", function() tool:Push(WC.AuctionBuying.front) end)
+timed("Buy page", function() tool:Push(WC.AuctionBuying.BuyPlace(4234)) end)
+out.slow = table.concat(slow, ", ")
+out.took = table.concat(took, ", ")
 return out
 """
 
@@ -467,6 +507,11 @@ def main():
         problems.append("away from the house Selling still offers %r" % o["away_words"])
     if o["away_buy"] and re.match(r"(Price|Buy)", str(o["away_buy"])):
         problems.append("away from the house the Buy page still offers %r" % o["away_buy"])
+    want("the events and the bus draw nothing in the frame they fire", o["draws_before_frame"], 0)
+    want("however many asked, one Draw on the next frame", o["draws_in_frame"], 1)
+    print("Draw ms on a whole house read:", o["took"])
+    if o["slow"]:
+        problems.append("a Draw over 8 ms on a whole house read: %s" % o["slow"])
     raw = re.findall(r"\b(?:item|quest|npc) \d+", str(o["texts"]))
     if raw:
         problems.append("raw IDs shown: %s" % raw[:3])
