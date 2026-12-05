@@ -347,17 +347,22 @@ do
 			if frame:IsShown() then m:HandlePopupShown(frame) end
 		end)
 	end
-	-- The controller's focus onto a shown window: FrameShown, a manager call
-	-- Blizzard wraps for insecure callers. Out of combat only, where it is refused.
-	function WC.ReturnFocus(frame)
-		local m = manager()
-		if not (m and frame and frame:IsShown()) or InCombatLockdown() then return end
-		pcall(m.FrameShown, m, frame, false, true)
-	end
 	-- read only: whether the controller's focus is on frame now
 	function WC.IsFocused(frame)
 		local m = manager()
 		return m and m.isUIFocused and m.focusedFrame == frame and frame:IsShown() or false
+	end
+	-- The controller's focus onto a shown window: FrameShown, a manager call
+	-- Blizzard wraps for insecure callers. Out of combat only, where it is refused.
+	-- FrameShown returns at once for a window already in the cycle (FrameControlsManager.lua: an
+	-- open window of ours asked to take the focus from the bags kept none, the player, 2026-12-05),
+	-- so one that is there without the focus is taken out first, by the manager's own FrameHidden
+	-- (wrapped too), and comes back in with it.
+	function WC.ReturnFocus(frame)
+		local m = manager()
+		if not (m and frame and frame:IsShown()) or InCombatLockdown() or WC.IsFocused(frame) then return end
+		pcall(m.FrameHidden, m, frame)
+		pcall(m.FrameShown, m, frame, false, true)
 	end
 
 	function WC.Send(msg, ...)
