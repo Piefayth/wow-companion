@@ -133,22 +133,23 @@ do
 end
 
 -- The window's layout, every margin decided here (the art carries none), one shape for every tab:
--- the rim stands on the frame's own bounds; under the title rule the header band (WC.Style.HEAD_H:
--- the Chat tab's conversations, each other page's own words in its p.host.head), under it the one
+-- the rim stands on the frame's own bounds; inside its top the slate band the chosen tab joins
+-- holds the page's header (WC.Style.HEAD_H tall: the Chat tab's conversations, each other page's
+-- own words in its p.host.head; the close button at its right end), under the band's rule the one
 -- well, GAP inside the rim's inner edge, its foot leaving room for the legend's strip (FOOT,
 -- Jobs.lua: every page's keys).
 -- tools/make_frame_art.py draws the window at these numbers to check them.
-local RIM, TOP = 6, 28 -- the rim's width; the top pieces' height (title band and rule)
-local BAND = 22.6 -- the title band's foot, where the art's rule begins
+local RIM, TOP = 6, 36.4 -- the rim's width; the top pieces' height (the band and its rule)
+local BAND = 31 -- the band's foot, where the art's rule begins
 local GAP = 7
-local RULE_FOOT, FOOT = 25.6, 20 -- RULE_FOOT: the title rule's foot
+local RULE_FOOT, FOOT = 34, 20 -- RULE_FOOT: the band's rule's foot
 local WELL_TOP = RULE_FOOT + GAP
 
 -- The window's foot, with the keyboard and mouse: what the window offers to
 -- press (the agent's offer, Cancel newest; Jobs.lua) hangs below its bottom rim
 -- on a drawer of the window's own make (tools/make_foot_art.py, Foot-*): the
 -- rim runs on straight across it, the drawer's own rim bends up into it at
--- each side, inside it the title band's dark slate. Shown only while there is
+-- each side, inside it the header band's dark slate. Shown only while there is
 -- something to press. Three pieces, each anchored to the next (placed apart, a
 -- pixel column fell between): the joins reach FOOT_SIDE outside the drawer's
 -- sides and FOOT_INNER inside them, and each runs from the rim's inner edge
@@ -166,12 +167,12 @@ local FOOT_DIVIDER = { 4, 14 }
 -- stretched to its tab's width and TAB_GAP, its top PLAQUE_UP above the window's
 -- top; the tab itself spans it but TAB_GAP / 2 at each side. An idle tab is a plaque behind the rim, its head IDLE_HEAD down the
 -- piece, its foot under the rim. The chosen tab is the rim itself rising RISE
--- over the window's top round the title band (Tab-Chosen-*: its joins reach
+-- over the window's top round the header band (Tab-Chosen-*: its joins reach
 -- JOIN_SIDE outside its sides and JOIN_INNER inside them, its middle
--- stretched; JOIN_H tall, down to the title rule's foot). The first piece is
+-- stretched; JOIN_H tall, down to the band's rule's foot). The first piece is
 -- TABS_X in; each next its width and TAB_GAP on. The focus glow (FocusArt.lua) is drawn for
 -- these numbers.
-local TAB_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Tab-%s-4]]
+local TAB_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Tab-%s-5]]
 local PLAQUE_W, PLAQUE_H, PLAQUE_UP = 80, 34, 30
 local IDLE_HEAD = 7
 local RISE, JOIN_SIDE, JOIN_INNER = 26, 8, 12.5
@@ -234,14 +235,12 @@ local INSET = 4 -- the wells' border, as wide as its art
 -- the border's fade lay on the dark panel and drew a dark line along the
 -- wells' inner edge (measured, 2026-11-12)
 local FLOOR = WC.Style.FLOOR
--- the title: a soft old gold, not Blizzard's bright yellow: the window's bronze lit
-local TITLE = { 0.90, 0.79, 0.55 }
-local CLOSE, CLOSE_PAD = 14, 3 -- the close button, inside the title band, CLOSE_PAD from the rim
+local CLOSE, CLOSE_PAD = 14, 3 -- the close button, inside the band, CLOSE_PAD from the rim
 
 -- Our own frame art (tools/make_frame_art.py) on an owner's NineSlice pieces,
 -- on the owner's bounds: every piece rim wide, the top corners and edge top
 -- tall, so a corner and the edge beside it share their pixels on screen.
-local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-%s-22]]
+local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-%s-23]]
 local function dress(owner, art, rim, top)
 	local slice = owner.NineSlice
 	if not slice then return end
@@ -305,7 +304,7 @@ local function chatInsides(chatWell, messages)
 	messages.scroll:SetFrameLevel(level + 1)
 	messages.content:SetFrameLevel(level + 2)
 	local column, up, down = WC.ScrollBar.Build(chatWell, messages.scroll, EDGE, level)
-	-- A shadow cast down from the chat well's top edge, under the title rule, so the
+	-- A shadow cast down from the chat well's top edge, under the band's rule, so the
 	-- well reads as sunk into the panel: Blizzard's own ShadowOverlay-Top
 	-- (SharedUIPanelTemplates.xml:195), above the scrolling text and its
 	-- dividers so they slide under it. It covers the turns only, fading out
@@ -331,10 +330,10 @@ end
 
 local function buildTabs(frame, messages)
 	local pages = {}
-	-- the header band, across the window over its well on every tab
+	-- the header band: the slate band inside the rim's top, from the rim to the close button
 	local band = CreateFrame("Frame", nil, frame)
-	band:SetPoint("TOPLEFT", RIM + GAP, -WELL_TOP)
-	band:SetPoint("TOPRIGHT", -(RIM + GAP), -WELL_TOP)
+	band:SetPoint("TOPLEFT", RIM, -RIM)
+	band:SetPoint("TOPRIGHT", -(RIM + 2 * CLOSE_PAD + CLOSE), -RIM)
 	band:SetHeight(WC.Style.HEAD_H)
 	-- every page but Chat stands in the page well (placed below, once the wells exist), its
 	-- header's words in a frame of its own over the band: p.host.head
@@ -396,7 +395,7 @@ local function buildTabs(frame, messages)
 	-- The transcript sits in a well of its own under them, with its scroll
 	-- arrows inside it; the raised frame around them keeps only the waiting line.
 	local chatWell = inset(frame)
-	chatWell:SetPoint("TOPLEFT", band, "BOTTOMLEFT")
+	chatWell:SetPoint("TOPLEFT", RIM + GAP, -WELL_TOP)
 	table.insert(frame.chatParts, chatWell)
 	-- with the mouse, a right click on the chat opens its menu, as triangle does
 	-- (the window under it takes the mouse already, so this takes nothing new)
@@ -484,7 +483,7 @@ local function buildTabs(frame, messages)
 
 	-- the page well, where the chat's is, for the other tabs
 	local pageWell = inset(frame)
-	pageWell:SetPoint("TOPLEFT", band, "BOTTOMLEFT")
+	pageWell:SetPoint("TOPLEFT", RIM + GAP, -WELL_TOP)
 	pageWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
 	pageWell:Hide()
 	local function place(p)
@@ -528,7 +527,7 @@ local function buildTabs(frame, messages)
 	-- The tabs: the idle ones slate plaques behind the window's top rim, apart
 	-- from the chat (its stone is shaded to sit back and scrolls, so no tab
 	-- can join it); the chosen one the rim itself
-	-- rising round the title band, its name lit. Each tab is at the window's own level, so its
+	-- rising round the header band, its name lit. Each tab is at the window's own level, so its
 	-- border (the NineSlice, a level up) covers the plaques' feet; the chosen
 	-- tab's art is on the NineSlice, over its rim, and every name over that. PanelTemplates_SetNumTabs
 	-- then sets the controller's focus glow a level under the first tab
@@ -723,8 +722,9 @@ local function buildLog()
 	WC.Style.NoPortrait(frame)
 	-- our wells take the template's inset's place
 	if frame.Inset then frame.Inset:Hide() end
-	if frame.SetTitle then frame:SetTitle("Companion") end
-	-- our border and title bar over the template's, on the frame's bounds
+	-- no title: the band says each page's own header
+	if frame.SetTitle then frame:SetTitle("") end
+	-- our border and band over the template's, on the frame's bounds
 	dress(frame, "Frame", RIM, TOP)
 	-- The panel's body: the chat's slate, darker, so the window is one stone
 	-- trimmed in bronze; to the rim's inner edge on every side (the template
@@ -736,20 +736,14 @@ local function buildLog()
 		frame.Bg:SetPoint("TOPLEFT", RIM, -RIM)
 		frame.Bg:SetPoint("BOTTOMRIGHT", -RIM, RIM)
 	end
-	-- the title centred in the band, between the close button and its mirror
+	-- the template's title bar across the band, under the header's words: the drag handle
 	local bar = frame.TitleContainer
 	if bar then
 		bar:ClearAllPoints()
-		bar:SetPoint("TOPLEFT", frame, "TOPLEFT", RIM + CLOSE_PAD + CLOSE, -RIM)
-		bar:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", -(RIM + CLOSE_PAD + CLOSE), -BAND)
-		if bar.TitleText then
-			bar.TitleText:ClearAllPoints()
-			bar.TitleText:SetPoint("LEFT")
-			bar.TitleText:SetPoint("RIGHT")
-			bar.TitleText:SetTextColor(unpack(TITLE))
-		end
+		bar:SetPoint("TOPLEFT", frame, "TOPLEFT", RIM, -RIM)
+		bar:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", -(RIM + 2 * CLOSE_PAD + CLOSE), -BAND)
 	end
-	-- our close button inside the title band's right end, centred in it; the
+	-- our close button inside the header band's right end, centred in it; the
 	-- controller's back button (circle) closes a focused window by clicking its
 	-- frame.CloseButton (SmartNavigation:AttemptClose), out of a fight (in one,
 	-- WindowKeys binds circle). The gamepad template hides it whenever the pad

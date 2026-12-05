@@ -215,7 +215,7 @@ extras a player may use, never required (the player, 2026-11-11).
     since a module's AuraContainer ran Blizzard's buff frame tainted until the game disabled the Agent, 2026-12-04;
     `python -I tools/test_sandbox.py`). `TaintAudit.lua` the developers' taint audit (every value an
     addon wrote that Blizzard's globals reach, run live: `python -I tools/taint_audit.py`). `Window.lua` (the window and its tabs: Chat, then the tools' tabs, Settings last showing Core's page, Status its last section;
-    one shape for every tab: the header band over the one well (the Chat tab's conversations in it, each other page's own words in its `p.host.head`), and under the well the one legend every tab's keys go to (Jobs.lua, in one order);
+    one shape for every tab: the header in the slate band the chosen tab joins, inside the rim's top (no window title; the Chat tab's conversations in it, ConvList.lua: the one in view its title, the others at its right; each other page's own words in its `p.host.head`), the one well under it, and under the well the one legend every tab's keys go to (Jobs.lua, in one order);
     other addons add theirs with `WC.Companion.AddTab`; with the keyboard and mouse, the
     request box under the chat: Enter draws `ask <conversation> <words>` on the strip,
     which the companion begins as it does a heard clip's words, `begin` in main.rs), `Transcript.lua` (lines

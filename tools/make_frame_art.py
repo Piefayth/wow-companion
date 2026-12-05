@@ -32,7 +32,7 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 from make_scrollbar_art import write_tga, LIGHT, HALF, FOCUS_GLOW
 
-VERSION = 22
+VERSION = 23
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 K = 32  # px a unit drawn; every piece is averaged down from this
@@ -40,8 +40,8 @@ K = 32  # px a unit drawn; every piece is averaged down from this
 # the frame, in units from the rim's outer edge
 RIM = 6.0  # the rim's width
 CHAMFER = 4.0  # its corners cut at 45 degrees
-RULE = (22.6, 25.6)  # the rule under the title band
-TOP_H = 28.0  # the top pieces' height: rim, band, rule and its shadow
+RULE = (31.0, 34.0)  # the rule under the title band (the band holds each page's header: 25 units)
+TOP_H = 36.4  # the top pieces' height: rim, band, rule and its shadow
 N = 60.0  # the drawn frame's side, the pieces cut from it
 
 # the washed-out bronze of the chat's scroll bar and dividers (make_scrollbar_art.py's
@@ -466,11 +466,11 @@ SIZE = (760.0, 520.0)
 SHOT = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "shots", "full4.png")
 SLATE = os.path.join(ROOT, "addon", "WowCompanion", "Art", "%s-6.tga")  # Style.lua's STONE
 GLOW_ART = os.path.join(OUT, "Focus-%s-2.tga")  # make_focus_art.py's: Glow and Tab, -<style> after either
-TAB_ART = os.path.join(OUT, "Tab-%s-4.tga")  # make_tab_art.py's
+TAB_ART = os.path.join(OUT, "Tab-%s-5.tga")  # make_tab_art.py's
 
 # Window.lua's layout, in units
 RIM, GAP, FOOT, WELL = 6.0, 7.0, 20.0, 130.0
-WELL_TOP = 25.6 + GAP  # the rule's foot, then GAP, as at the sides
+WELL_TOP = RULE[1] + GAP  # the rule's foot, then GAP, as at the sides
 CLOSE_PAD = 3.0  # the close button's gap from the rim
 PLAQUE_W, PLAQUE_H, PLAQUE_UP, TABS_X, STEP = 80.0, 34.0, 30.0, 32.0, 80.0
 IDLE_HEAD = 7.0
@@ -591,7 +591,7 @@ def mock(art, backdrop, chosen=0, style=""):
     m.im.alpha_composite(Image.fromarray(lip.astype(np.uint8), "RGBA"), (a, b))
     m.nine(art, "Inset-", wells[0], top, wells[1], foot, INSET, INSET)
     m.nine(art, "Inset-", wells[2], top, wells[3], foot, INSET, INSET)
-    cx, cy = w - RIM - CLOSE_PAD - CLOSE, (RIM + 22.6 - CLOSE) / 2
+    cx, cy = w - RIM - CLOSE_PAD - CLOSE, (RIM + RULE[0] - CLOSE) / 2
     m.put(art["Close-Normal"], cx, cy, cx + CLOSE, cy + CLOSE)
     draw = ImageDraw.Draw(m.im)
     # GameFontNormal at 12 units, its 1-unit drop shadow (Arial for Friz Quadrata)
@@ -600,7 +600,7 @@ def mock(art, backdrop, chosen=0, style=""):
         sx, sy = m.px(x, y)
         draw.text((sx + PX, sy + PX), text, font=font, fill=(0, 0, 0, 255), anchor="mm")
         draw.text((sx, sy), text, font=font, fill=col + (255,), anchor="mm")
-    title = m.px(w / 2, (RIM + 22.6) / 2)
+    title = m.px(w / 2, (RIM + RULE[0]) / 2)
     draw.text(title, "Companion", font=font, fill=(230, 201, 140, 255), anchor="mm")
     return m.im.convert("RGB")
 

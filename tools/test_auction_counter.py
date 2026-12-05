@@ -102,6 +102,8 @@ local function width(fs) return #(fs.text or "") * 6 end
 function FIT(tool, pageWidth)
 	local p = tool.head.parent
 	p.w = pageWidth
+	-- the header band: the window's width inside its rim less the close button's room
+	tool.head.w = pageWidth + 2 * WC.Style.PAGE_X + 14 - 20
 	tool:Draw()
 	local bad = {}
 	local where = tool:TrailWords() .. " at " .. pageWidth

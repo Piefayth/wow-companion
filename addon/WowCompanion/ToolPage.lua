@@ -345,8 +345,7 @@ function WC.ToolPage(p, home, name)
 		back:SetShown(inside)
 		state:SetText(place.head and place.head(tool) or "")
 		local x = inside and (PAD + 24) or PAD
-		-- the band is the well's width: the page's and its margins
-		local room = p:GetWidth() + 2 * S.PAGE_X - x - (state:GetStringWidth() + PAD + 18)
+		local room = head:GetWidth() - x - (state:GetStringWidth() + PAD + 18)
 		local earlier = {}
 		for i = 1, n - 1 do earlier[i] = names[i] end
 		local folded = 0
