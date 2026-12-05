@@ -24,15 +24,15 @@ import numpy as np
 
 import artout
 
-VERSION = 1
+VERSION = 2
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion", "Art")
 PX = 2          # texture pixels a unit
 BLOOM = 6       # units the bloom reaches outside the edge
-REACH = 18      # units the glow reaches inside it
+REACH = 22      # units the glow reaches inside it
 CORNER = BLOOM + REACH   # a corner piece's side, in units (Style.Ember's)
 MID = 16        # units of stretched middle in the texture
-CORE = np.array([255, 224, 150]) / 255.0
+CORE = np.array([255, 216, 138]) / 255.0
 AMBER = np.array([230, 160, 60]) / 255.0
 DEEP = np.array([168, 100, 28]) / 255.0
 
@@ -47,9 +47,10 @@ def light(inside, outside, top):
     core = np.where(isin, np.clip(1 - inside, 0, 1), 0)
     flank = np.where(isin, np.clip(1 - np.abs(inside - 1.5), 0, 1), np.clip(1 - outside, 0, 1)) * 0.6
     rgb += core[..., None] * CORE + flank[..., None] * AMBER
-    # the glow inside: 0.45 at the edge, about 0.15 at 6, none at REACH
-    tail = np.exp(-REACH / 5.1)
-    glow = np.where(isin, np.clip(0.45 * (np.exp(-inside / 5.1) - tail) / (1 - tail), 0, 1), 0) * lit
+    # the glow inside carries the light (the frame alone read as "a lit frame"): 0.55 at the edge,
+    # about 0.22 at 6, none at REACH
+    tail = np.exp(-REACH / 6.6)
+    glow = np.where(isin, np.clip(0.55 * (np.exp(-inside / 6.6) - tail) / (1 - tail), 0, 1), 0) * lit
     t = np.clip(inside / REACH, 0, 1)[..., None]
     rgb += glow[..., None] * (AMBER * (1 - t) ** 1.5 + DEEP * (1 - (1 - t) ** 1.5))
     # the bloom outside
