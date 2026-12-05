@@ -610,16 +610,18 @@ Style.FONT = { title = "WowCompanionFontTitle", row = "WowCompanionFontRow", cap
 	caps = "WowCompanionFontCaps" }
 do
 	local face = GameFontNormal and GameFontNormal.GetFont and GameFontNormal:GetFont() or [[Fonts\FRIZQT__.TTF]]
-	local function font(name, size, colour, flags)
+	-- struck: lettering cut into its band, its shadow above it (the title band's, the morning's
+	-- foot words, 2026-12-02), not cast below as raised words' are
+	local function font(name, size, colour, struck)
 		local f = CreateFont(name)
-		if f.SetFont then f:SetFont(face, size, flags or "") end
+		if f.SetFont then f:SetFont(face, size, "") end
 		if f.SetTextColor then f:SetTextColor(colour[1], colour[2], colour[3], colour[4] or 1) end
-		if f.SetShadowOffset then f:SetShadowOffset(1, -1) end
-		if f.SetShadowColor then f:SetShadowColor(0, 0, 0, 0.9) end
+		if f.SetShadowOffset then f:SetShadowOffset(struck and -0.8 or 1, struck and 0.9 or -1) end
+		if f.SetShadowColor then f:SetShadowColor(0, 0, 0, struck and 1 or 0.9) end
 	end
 	-- at the readable floor (the visual critique, round 2: captions at 12 read 6 px on the player's
 	-- screen while carrying meaning: "away from it", "2 to post", "next: ...")
-	font(Style.FONT.title, 20, Style.TITLE)
+	font(Style.FONT.title, 20, Style.TITLE, true)
 	font(Style.FONT.row, 16, Style.NAME_HL)
 	font(Style.FONT.caption, 15, Style.NAME)
 	font(Style.FONT.caps, 14, Style.LABEL)

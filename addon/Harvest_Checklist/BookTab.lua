@@ -53,7 +53,7 @@ local ROW_H, HEAD_H, TRAIL_H, CHIP_H = 30, 30, 40, 22 -- a row, a heading, the h
 -- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
 -- the need's name (two lines' room, never cut: a word too long for its tile has a short name, p.short),
 -- the nearest's distance at its foot (none while the journal is read: the status line says so)
-local TILE = { h = 112, min = 100, gap = 8, most = 5, icon = 22 }
+local TILE = { h = 112, min = 100, gap = 8, most = 5, socket = 38, icon = 28 }
 local STATUS_H = 26 -- Home's status line under the search: the journal's bar while it is read, then what is known
 local SHOW = 5          -- a thing's section shows this many rows, then "All n"
 local NEAR = 100        -- Nearby's first heading: within this many yards
@@ -3830,24 +3830,32 @@ end
 -- stone outlined in full bronze, the need's icon on the stone itself (no socket behind it: a box in
 -- a box, the dark square behind icons the player names; visual critique r3), its selection the
 -- rows' bronze wash inside the outline
+-- a tile's art (e4dac04, the player: "main screen dashboard is amazing, what a hit"): a slab of the
+-- lighter stone in the bark rim, its icon in Blizzard's action-button socket; chosen, the socket's
+-- own mouseover glow
 function UI.tileArt(b)
 	if b.art then return b.art end
-	local art = { all = {} }
+	local art = { rim = S.BarkRim(b, 0, 0, 0, 0) }
 	art.slab = b:CreateTexture(nil, "BACKGROUND", nil, 1)
 	art.slab:SetPoint("TOPLEFT", 1, -1)
 	art.slab:SetPoint("BOTTOMRIGHT", -1, 1)
 	S.Stone(art.slab, "claude", 0.9)
-	art.all[1] = art.slab
-	local c = S.BRONZE
-	for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
-		{ "TOPLEFT", "BOTTOMLEFT", false }, { "TOPRIGHT", "BOTTOMRIGHT", false } }) do
-		local t = b:CreateTexture(nil, "BORDER")
-		t:SetColorTexture(c[1], c[2], c[3], 1)
-		t:SetPoint(side[1])
-		t:SetPoint(side[2])
-		if side[3] then t:SetHeight(1) else t:SetWidth(1) end
-		art.all[#art.all + 1] = t
+	art.ground = b:CreateTexture(nil, "BACKGROUND", nil, 4)
+	art.ground:SetSize(TILE.socket, TILE.socket)
+	art.ground:SetPoint("TOP", 0, -10)
+	if WC.HasAtlas("UI-HUD-ActionBar-IconFrame-Background") then art.ground:SetAtlas("UI-HUD-ActionBar-IconFrame-Background")
+	else art.ground:SetColorTexture(0, 0, 0, 0.5) end
+	art.frame = b:CreateTexture(nil, "OVERLAY", nil, 1)
+	art.glow = b:CreateTexture(nil, "OVERLAY", nil, 2)
+	art.glow:SetBlendMode("ADD")
+	for k, atlas in pairs({ frame = "UI-HUD-ActionBar-IconFrame", glow = "UI-HUD-ActionBar-IconFrame-Mouseover" }) do
+		art[k]:SetSize(TILE.socket * 46 / 45, TILE.socket)
+		art[k]:SetPoint("TOPLEFT", art.ground)
+		if WC.HasAtlas(atlas) then art[k]:SetAtlas(atlas) end
 	end
+	art.glow:Hide()
+	art.all = { art.slab, art.ground, art.frame }
+	for _, t in ipairs(art.rim) do art.all[#art.all + 1] = t end
 	b.art = art
 	return art
 end
@@ -4082,6 +4090,7 @@ function UI.setLit(b, on)
 	on = on and true or false
 	b.isLit = on
 	b.lit:Set(on)
+	if b.art then b.art.glow:SetShown(on and b.item ~= nil and b.item.tile == true) end
 	local c = on and S.NAME_LIT or b.base or S.NAME_HL
 	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 end
@@ -4141,9 +4150,9 @@ function UI.paintItem(it, s, nh, nr)
 		if tile then
 			b:SetSize(UI.tileW, TILE.h)
 			b.icon:SetSize(TILE.icon, TILE.icon)
-			b.icon:SetPoint("TOP", 0, -14)
+			b.icon:SetPoint("CENTER", art.ground)
 			b.chev:Hide()
-			b.name:SetPoint("TOPLEFT", 6, -(14 + TILE.icon + 6))
+			b.name:SetPoint("TOPLEFT", 6, -(10 + TILE.socket + 4))
 			b.name:SetPoint("BOTTOMRIGHT", -6, 26)
 			b.right:SetPoint("BOTTOMLEFT", 6, 9)
 			b.right:SetPoint("BOTTOMRIGHT", -6, 9)
