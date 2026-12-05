@@ -179,3 +179,40 @@ function B.Refused(err, names)
 	local key = names and names[err]
 	return key and B.REFUSED[key] or (key and ("The house says %s"):format(key)) or ("The house refused (%s)"):format(tostring(err))
 end
+
+-- Selling's price along the ladder (the window design, 3.3: left and right put "yours" just under the
+-- next seller up or down, past the ladder's ends onto the bottom and top of the usual band). The
+-- places a price can take: a copper under each other seller's price, and the usual band's two ends;
+-- sorted, distinct, over nothing.
+function B.AskPlaces(rungs, lo, hi)
+	local set, out = {}, {}
+	for _, r in ipairs(rungs or {}) do
+		if not r.mine and r.each > 1 then set[r.each - 1] = true end
+	end
+	if lo and lo > 0 then set[math.floor(lo)] = true end
+	if hi and hi > 0 then set[math.floor(hi)] = true end
+	for v in pairs(set) do out[#out + 1] = v end
+	table.sort(out)
+	return out
+end
+-- the next place up (dir 1) or down (dir -1) from the asking price; the asking price at an end
+function B.AskStep(places, asking, dir)
+	if dir > 0 then
+		for _, v in ipairs(places) do
+			if v > asking then return v end
+		end
+	else
+		for i = #places, 1, -1 do
+			if places[i] < asking then return places[i] end
+		end
+	end
+	return asking
+end
+-- the other sellers' units at or under a price: ahead of a post at it (the house sells cheapest first)
+function B.Ahead(rungs, each)
+	local n = 0
+	for _, r in ipairs(rungs or {}) do
+		if not r.mine and r.each <= each then n = n + r.count end
+	end
+	return n
+end

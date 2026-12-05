@@ -1572,6 +1572,7 @@ def setup(seed, plant=False, claims=False):
     child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
     lua.execute(child.group(0))
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(CORE, "Nav.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Chart.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Aim.lua"), encoding="utf-8").read())
     M = lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())

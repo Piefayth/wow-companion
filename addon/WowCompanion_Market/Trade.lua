@@ -199,6 +199,11 @@ local purchase = WC.PurchaseModel.New({
 	after = function(s_, fn) C_Timer.After(s_, fn) end,
 })
 
+-- "First Last", the character logged in, as the record keys them; and a character's record, read
+-- only (nil: the one logged in): the other addons read the record through these, never the save
+function T.Me() return me() end
+function T.Record(who) return trades(who) end
+
 -- the purchase open: { id, n, limit, total (once priced), auctionID (a listing), state, at }
 function T.Pending() return purchase.Pending() end
 -- the house's last refusal of a purchase: { auctionID, id, err, at }

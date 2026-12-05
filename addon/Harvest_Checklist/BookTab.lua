@@ -443,7 +443,7 @@ function P.map(from) return { id = "map:" .. from.place.id, kind = "map", from =
 function P.tool(from) return { id = "tool:" .. from.key, kind = "tool", from = from } end
 -- an item's prices over time, given the whole page (the window design, 2.2)
 function P.chart(id) return { id = "chart:" .. id, kind = "chart", item = id } end
-local nav = C.Nav.New(P.home())
+local nav = WC.Nav.New(P.home())
 C.BookNav = nav -- the window test walks the stack
 
 
@@ -3859,7 +3859,7 @@ local function drawTrail()
 	if key == UI.trailKey then return end
 	UI.trailKey = key
 	local measure = UI.measure
-	local crumbs = C.Nav.Fold(names, function(texts)
+	local crumbs = WC.Nav.Fold(names, function(texts)
 		local w = 0
 		for i, t in ipairs(texts) do
 			measure:SetFontObject(i == #texts and "GameFontNormal" or "GameFontHighlightSmall")

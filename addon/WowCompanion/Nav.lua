@@ -1,4 +1,5 @@
--- The Compendium's places as a stack (player/research/compendium-navigation-design-2026-12-04.md,
+-- The window's places as a stack: the Compendium's, Auction's and Errands' (the window's grammar,
+-- player/research/compendium-navigation-design-2026-12-04.md and window-information-design-2026-12-04.md,
 -- section 2: the player, 2026-12-04, "there is no notion of depth in these nested menus. if you are
 -- in an inner menu there's no back really, there's no visual cue it's inner"). Pure: no game call,
 -- tested by tools/test_nav.py. The bottom is Home; cross pushes the place a row names, circle pops
@@ -22,8 +23,7 @@
 -- an ellipsis, which reads as words cut off, the player, 2026-12-02; Blizzard's NavBar folds its
 -- overflow the same way), and when even that does not fit, the parent folded too.
 local N = {}
-HarvestChecklist = HarvestChecklist or {}
-HarvestChecklist.Nav = N
+WC.Nav = N
 
 local Nav = {}
 Nav.__index = Nav

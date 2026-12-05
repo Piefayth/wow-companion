@@ -1,0 +1,400 @@
+"""The Auction tab, from its design (python -I tools/test_auction_counter.py; needs lupa).
+
+player/research/window-information-design-2026-12-04.md (section 3) and
+ah-browse-buy-design-2026-12-04.md: loads the real Style.lua, ScrollBar.lua, Chart.lua, Nav.lua and
+ToolPage.lua (Core) and AuctionBuy.lua, AuctionBuying.lua and AuctionCounter.lua (Bags) on a stand-in
+of the game's frames (luagame.strict: a method no frame has reads nil) and of Market's reads and
+presses, then walks the jobs with the pad as the window would press it:
+  - the Counter: its doors in a visit's order under "AT THE HOUSE" and "AT THE MAILBOX" labels, never
+    a label as a stop; cross on a door goes in, the trail names where, circle names the Counter;
+  - post my stuff: on Selling cross is the secure post press of the row lit (WCAuctionPost with its
+    kind), left and right move the price along the ladder of the other sellers, square holds a row
+    back, a held row's cross only puts it back (never posts);
+  - one cursor: a row that leaves gives the choice to the row now at its place, never the first;
+  - buy N of X: a commodity's Buy page, its rows the ladder, the cursor's rung bought through,
+    "Price n" then "Buy n for <the house's sum>"; no press past the gold;
+  - a gear buy: Take, then "Buy for <sum>" on that very listing (WCAHBuyListing with its auction);
+  - collect: Take all only with a mailbox open;
+  - away from the house: no press anywhere, the sums say "would be";
+  - the cursor held on the page's one stop (WC.HoldCursor) and no raw IDs in any text; a row's words
+    stop short of its value.
+"""
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+CORE = os.path.join(ROOT, "addon", "WowCompanion")
+BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
+
+GAME = r"""
+REGIONS = {}
+local Region = {}
+local function region(parent, kind)
+	local r = setmetatable({ parent = parent, kind = kind, w = 400, h = 300, text = "", shown = true, scripts = {}, hooks = {},
+		points = {}, attrs = {} }, Region)
+	REGIONS[#REGIONS + 1] = r
+	return r
+end
+local methods = {
+	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
+	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
+	SetSize = function(s, w, h) s.w, s.h = w, h end,
+	GetFrameLevel = function() return 1 end, GetEffectiveScale = function() return 1 end,
+	GetVerticalScroll = function(s) return s.vs or 0 end, SetVerticalScroll = function(s, v) s.vs = v end,
+	GetVerticalScrollRange = function() return 0 end,
+	GetStringHeight = function() return 12 end, GetStringWidth = function(s) return #(s.text or "") * 6 end,
+	GetUnboundedStringWidthForText = function(_, t) return #t * 6 end,
+	GetText = function(s) return s.text end, SetText = function(s, t) s.text = t end,
+	GetTextColor = function() return 1, 1, 1 end, GetAlpha = function(s) return s.alpha or 1 end,
+	SetAlpha = function(s, a) s.alpha = a end,
+	GetTop = function() return 100 end, GetBottom = function() return 0 end,
+	SetPoint = function(s, ...) s.points[#s.points + 1] = { ... } end,
+	ClearAllPoints = function(s) s.points = {} end,
+	Show = function(s) s.shown = true end, Hide = function(s) s.shown = false end,
+	SetShown = function(s, on) s.shown = on and true or false end,
+	IsShown = function(s) return s.shown end,
+	IsVisible = function(s) local f = s while f do if not f.shown then return false end f = f.parent end return true end,
+	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
+	SetTexture = function(s, t) s.texture = t end, SetAtlas = function(s, a) s.atlas = a end,
+	CreateTexture = function(s) return region(s, "Texture") end, CreateFontString = function(s) return region(s, "FontString") end,
+	CreateLine = function(s) return region(s, "Line") end,
+	GetNormalTexture = function(s) return region(s) end, GetPushedTexture = function(s) return region(s) end,
+	GetHighlightTexture = function(s) return region(s) end, GetDisabledTexture = function(s) return region(s) end,
+	IsEnabled = function() return true end,
+	SetScript = function(s, k, f) s.scripts[k] = f end, GetScript = function(s, k) return s.scripts[k] end,
+	HookScript = function(s, k, f) s.hooks[k] = s.hooks[k] or {} table.insert(s.hooks[k], f) end,
+	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
+	SetScrollChild = function(s, c) s.child = c end,
+}
+Region.__index = function(_, k)
+	if methods[k] then return methods[k] end
+	if type(k) == "string" and Known(k) then return function() end end
+end
+function CreateFrame(kind, name, parent, template)
+	local f = region(parent, kind)
+	f.template = template
+	if name then _G[name] = f end
+	return f
+end
+function CreateFont(name) local f = region() _G[name] = f return f end
+for _, font in ipairs({ "GameFontHighlight", "GameFontHighlightSmall", "GameFontNormal", "GameFontNormalSmall",
+	"GameFontNormalLarge", "ChatFontNormal", "GameFontDisableSmall", "GameFontHighlightMed2" }) do
+	_G[font] = region()
+end
+GameTooltip = region()
+UIParent = region()
+wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
+BreakUpLargeNumbers = function(n)
+	local s = tostring(n)
+	local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+	return (out:gsub("^,", ""))
+end
+CreateColor = function() return {} end
+hooksecurefunc = function() end
+date, time = os.date, function() return NOW end
+NOW = 1800000000
+debugprofilestop = function() return os.clock() * 1000 end
+GetMoney = function() return GOLD end
+GOLD = 100000
+UnitName = function() return "Penny", "Fayth" end
+GetInventoryItemLink = function() return "worn-belt" end
+C_Timer = { After = function() end }
+Enum = { ItemClass = { Weapon = 2, Armor = 4 }, AuctionHouseError = { ItemNotFound = 1, NotEnoughMoney = 2 } }
+local NAMES = { [2318] = "Light Leather", [4234] = "Heavy Leather", [9999] = "Bandit Cinch", [3820] = "Stranglekelp" }
+C_Item = {
+	GetItemInfo = function(id) return NAMES[id] end,
+	GetItemIconByID = function() return 134400 end,
+	GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, id == 9999 and 4 or 7, 0 end,
+	GetItemCount = function() return 0 end,
+	GetItemStats = function(link) return link == "worn-belt" and { ITEM_MOD_AGILITY_SHORT = 2 } or { ITEM_MOD_AGILITY_SHORT = 4 } end,
+	GetItemClassInfo = function(c) return c == 7 and "Trade Goods" or "Armor" end,
+	GetItemInventoryTypeByID = function() return 6 end,
+}
+C_AuctionHouse = { GetCancelCost = function() return 12 end }
+PRESSED = {}
+function WCAuctionPost(key) PRESSED[#PRESSED + 1] = "post " .. tostring(key) end
+function WCAHPrice(id, n) PRESSED[#PRESSED + 1] = ("price %d %d"):format(id, n) end
+function WCAHBuyListing(a, b, id) PRESSED[#PRESSED + 1] = ("listing %d %d"):format(a, b) end
+function WCAHCancel(a) PRESSED[#PRESSED + 1] = "cancel " .. a end
+function WCMailCollect() PRESSED[#PRESSED + 1] = "collect" end
+function WCMarketScan() PRESSED[#PRESSED + 1] = "scan" end
+
+WowCompanionBagsDB = {}
+WowCompanionMarketDB = { trades = {} }
+OPEN = "Horde"
+SCAN = { taken = NOW - 600, items = {
+	[4234] = "12,2148,2;20,3700,2;40,7440,2",   -- 179 x12, 185 x20, 186 x40
+	[2318] = "5,500,2;10,1100,2",                -- 100 x5, 110 x10
+	[3820] = "3,300,2",
+	[9999] = "1,95,2,1001;1,110,2,1001;1,120,2,1002",
+} }
+WC = {
+	Module = function() return { On = function() end } end,
+	Send = function() end, Say = function(t) SAID = t end,
+	HasAtlas = function() return true end, Mouse = function() return false end,
+	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
+	HoldCursor = function(f) HELD = f end,
+	AfterCombat = function(f) f() end, Use = function() end, Has = function() end,
+	AuctionMoney = function(c) return math.floor(c) .. "c" end,
+	Companion = { LOG_KEEP = 300, AddTab = function(name, fill) TAB = fill end,
+		Opens = function(kind, fn) OPENS = OPENS or {} OPENS[kind] = fn end, CanOpen = function() return true end,
+		Open = function() end, ShowTab = function() end },
+	Market = {
+		Open = function() return OPEN end, Home = function() return "Horde" end,
+		Latest = function() return SCAN end, ScanWait = function() return 0 end, Reading = function() return nil end,
+		Evidence = function(_, id) return id == 3820 and { normal = 200, perDay = 30 } or { normal = 180, sold = 190, perDay = 60 } end,
+		Series = function() return {} end, Cut = function() return 0.05 end,
+	},
+	TradeLedger = { Positions = function() return {} end },
+}
+PLAN = {}
+ASK, MARKS = {}, {}
+WC.AuctionPlan = function()
+	local out = {}
+	for _, e in ipairs(PLAN) do
+		local c = {}
+		for k, v in pairs(e) do c[k] = v end
+		if MARKS[c.key] == "hold" and c.post then c.post, c.why = false, "you held it back" end
+		if MARKS[c.key] == "post" and not c.post then c.post, c.why = true, nil end
+		out[#out + 1] = c
+	end
+	local sorted = {}
+	for _, e in ipairs(out) do if e.post then sorted[#sorted + 1] = e end end
+	for _, e in ipairs(out) do if not e.post then sorted[#sorted + 1] = e end end
+	return sorted
+end
+WC.AuctionAsking = function(key, each) if each then ASK[key] = each end return ASK[key] end
+WC.AuctionMark = function(key, how) MARKS[key] = how end
+WC.AuctionVisit = function() return {} end
+LOOK = nil
+PENDING = nil
+MAILOPEN = false
+WC.Trade = {
+	Fresh = function(id) return LOOK and LOOK.id == id and LOOK or nil end, Look = function() end,
+	Listings = function() return LISTINGS or {} end,
+	Waiting = function() return { live = MAILOPEN, rows = { { kind = "sold", id = 2318, units = 10, money = 1045 } }, money = 1045 } end,
+	MailOpen = function() return MAILOPEN end, Pending = function() return PENDING end, Refusal = function() return nil end,
+	CancelPurchase = function(why) CANCELLED = why end, Fund = function() return nil end,
+	Me = function() return "Penny Fayth" end, Record = function() return {} end,
+	Lengths = function() return { "12 Hours", "24 Hours", "48 Hours" } end,
+}
+"""
+
+WALK = r"""
+TAB(PAGE)
+local pad = PAGE.pad
+local function show() for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end end
+show()
+local tool = WC.AuctionBuying.tool
+local out = {}
+local function rows()
+	local t = {}
+	for _, it in ipairs(tool.items) do t[#t + 1] = it.key end
+	return table.concat(t, ",")
+end
+local function prompt(key)
+	for _, p in ipairs(pad.prompts()) do if p[1] == key then return p[2] end end
+end
+local function header() return tool.page.list.header:GetText() end
+-- the Counter
+out.counter = rows()
+local labels = {}
+for _, it in ipairs(tool.items) do if it.label then labels[#labels + 1] = it.label end end
+out.labels = table.concat(labels, ",")
+out.held = HELD == tool.page.scroll
+-- into Selling
+PLAN = {
+	{ key = "4234", id = 4234, name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 },
+	{ key = "2318", id = 2318, name = "Light Leather", q = 10, p = 110, post = true, deposit = 6 },
+	{ key = "3820", id = 3820, name = "Stranglekelp", q = 3, p = 100, post = true, deposit = 2 },
+	{ key = "9", id = 9, name = "Old Boots", q = 1, p = 50, post = false, why = "keep: worn" },
+}
+tool:Draw()
+pad.move(0, 1) -- down to Selling
+out.selling_prompt = prompt("PAD1")
+pad.cross()
+out.trail = header()
+out.back = prompt("PAD2")
+out.sell_rows = rows()
+out.sell_button = pad.crossButton()
+out.sell_words = prompt("PAD1")
+WCToolPress("Auction")
+out.pressed1 = PRESSED[#PRESSED]
+-- the price along the ladder: Heavy Leather at 185, others at 179, 185, 186: up is under 186, i.e. 185? the
+-- place over 185 is 189? (the usual band's top 190): the next place up is 190 - no: under 186 is 185, the
+-- asking 185 is that place; up from it is the band's top 190
+pad.move(1, 0)
+out.up = WC.AuctionAsking("4234")
+pad.move(-1, 0)
+pad.move(-1, 0)
+out.down = WC.AuctionAsking("4234")
+-- one cursor: choose the second row, then it leaves
+pad.move(0, 1)
+out.chosen_before = tool.chosen
+table.remove(PLAN, 2)
+tool:Draw()
+out.chosen_after = tool.chosen
+-- square holds the row back; then its cross only puts it back
+pad.square()
+tool:Draw()
+out.held_key = MARKS["3820"]
+local heldRow
+for _, it in ipairs(tool.items) do if it.key == "sell:3820" then heldRow = it end end
+tool.chosen = "sell:3820"
+tool:Draw()
+out.held_button = pad.crossButton()
+local n = #PRESSED
+pad.cross()
+out.held_posted = #PRESSED ~= n
+out.put_back = MARKS["3820"]
+-- back to the Counter, into Buying, a commodity's Buy page
+tool:Home()
+tool.chosen = "buying"
+tool:Draw()
+pad.cross()
+out.buy_trail = header()
+local front = rows()
+out.front_first = tool.items[1] and tool.items[1].key
+LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 }, { each = 186, units = 40 } } }
+tool:Push(WC.AuctionBuying.BuyPlace(4234))
+out.ladder = rows()
+pad.move(0, 1) -- through the second rung
+tool:Draw()
+out.price_words = prompt("PAD1")
+out.price_button = pad.crossButton()
+WCToolPress("Auction")
+out.pressed_price = PRESSED[#PRESSED]
+PENDING = { id = 4234, n = 32, state = "priced", total = 5920 }
+tool:Draw()
+out.buy_words = prompt("PAD1")
+GOLD = 100
+PENDING = nil
+tool:Draw()
+out.poor_words = prompt("PAD1")
+GOLD = 100000
+PENDING = { id = 4234, n = 32, state = "priced", total = 5920 }
+tool:Pop()
+PENDING = nil
+out.cancelled = CANCELLED
+-- a gear buy: Take, then Buy for its sum, the same listing
+LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 1, auctionID = 501, link = "cinch-monkey" },
+	{ each = 110, units = 1, auctionID = 502, link = "cinch-monkey" } } }
+tool:Push(WC.AuctionBuying.BuyPlace(9999))
+out.gear_rows = rows()
+out.take_words = prompt("PAD1")
+pad.cross()
+tool:Draw()
+out.gear_buy_words = prompt("PAD1")
+WCToolPress("Auction")
+out.pressed_listing = PRESSED[#PRESSED]
+tool:Home()
+-- collect: Take all only at an open mailbox
+tool:Push({ id = "dummy", title = "x", items = function() return {} end })
+tool:Home()
+for _, it in ipairs(tool.items) do if it.key == "collect" then tool.chosen = "collect" end end
+tool:Draw()
+pad.cross()
+out.collect_closed = prompt("PAD1")
+MAILOPEN = true
+tool:Draw()
+out.collect_open = prompt("PAD1")
+tool:Home()
+-- away from the house: no press anywhere
+OPEN = nil
+tool.chosen = "selling"
+tool:Draw()
+pad.cross()
+out.away_button = pad.crossButton()
+out.away_words = prompt("PAD1")
+tool:Home()
+tool:Push(WC.AuctionBuying.BuyPlace(4234))
+out.away_buy = prompt("PAD1")
+local texts = {}
+for _, r in ipairs(REGIONS) do
+	if r.kind == "FontString" and r.shown and r.text and r.text ~= "" then texts[#texts + 1] = r.text end
+end
+out.texts = table.concat(texts, "\n")
+return out
+"""
+
+
+def main():
+    lua = luagame.runtime()
+    luagame.strict(lua)
+    lua.execute(GAME)
+    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
+    child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
+    if not child:
+        sys.exit("WC.ChildFrame not found in Engine.lua")
+    lua.execute(child.group(0))
+    for path in (os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
+                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"),
+                 os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
+                 os.path.join(BAGS, "AuctionCounter.lua")):
+        lua.execute(open(path, encoding="utf-8").read())
+    lua.execute("PAGE = CreateFrame('Frame')")
+    o = lua.execute(WALK)
+    problems = []
+
+    def want(name, got, expect):
+        if got != expect:
+            problems.append("%s: %r, wanted %r" % (name, got, expect))
+
+    want("the Counter's doors, in a visit's order", o["counter"], "scan,selling,yours,buying,collect")
+    want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX")
+    want("the cursor held on the page's one stop", o["held"], True)
+    want("cross on Selling names it", o["selling_prompt"], "Selling")
+    want("the trail in Selling", o["trail"], "Counter  >  Selling")
+    want("circle in Selling names the Counter", o["back"], "Counter")
+    want("Selling's rows", o["sell_rows"], "sell:4234,sell:2318,sell:3820,sell:9")
+    want("a row to post: cross is the secure button", o["sell_button"], "WCToolCrossAuction")
+    if not str(o["sell_words"]).startswith("Post for "):
+        problems.append("a row to post: cross says %r, wanted 'Post for <sum>'" % o["sell_words"])
+    want("the post press posts the row lit", o["pressed1"], "post 4234")
+    want("right: the next place up the ladder (the usual band's top)", o["up"], 190)
+    want("left twice: a copper under the next seller down", o["down"], 184)
+    want("one cursor: the chosen row before it leaves", o["chosen_before"], "sell:2318")
+    want("one cursor: the row now at its place, never the first", o["chosen_after"], "sell:3820")
+    want("square holds the row back", o["held_key"], "hold")
+    want("a held row's cross is no secure press", o["held_button"], None)
+    want("a held row's cross never posts", o["held_posted"], False)
+    want("a held row's cross puts it back", o["put_back"], "post")
+    want("the trail in Buying", o["buy_trail"], "Counter  >  Buying")
+    want("Buying opens on Find", o["front_first"], "find")
+    want("a commodity's rows are its ladder", o["ladder"], "rung:1,rung:2,rung:3,about")
+    want("through the second rung: Price 32", o["price_words"], "Price 32")
+    want("Price is the secure press", o["price_button"], "WCToolCrossAuction")
+    want("Price asks the house for 32", o["pressed_price"], "price 4234 32")
+    want("priced: the press says the house's sum", o["buy_words"], "Buy 32 for 5920c")
+    if o["poor_words"] and str(o["poor_words"]).startswith("Price"):
+        problems.append("short of gold, cross still says %r" % o["poor_words"])
+    want("leaving the Buy page lets a held price go", o["cancelled"], "left")
+    want("a gear item's rows are its listings", o["gear_rows"], "listing:501,listing:502,about")
+    want("a listing: cross takes it first", o["take_words"], "Take")
+    want("taken: the press says its sum", o["gear_buy_words"], "Buy for 95c")
+    want("the buy is that very listing", o["pressed_listing"], "listing 501 95")
+    if o["collect_closed"] == "Take all":
+        problems.append("Take all is offered with no mailbox open")
+    want("Take all at an open mailbox", o["collect_open"], "Take all")
+    want("away: no secure press on Selling", o["away_button"], None)
+    if o["away_words"] and str(o["away_words"]).startswith("Post"):
+        problems.append("away from the house Selling still offers %r" % o["away_words"])
+    if o["away_buy"] and re.match(r"(Price|Buy)", str(o["away_buy"])):
+        problems.append("away from the house the Buy page still offers %r" % o["away_buy"])
+    raw = re.findall(r"\b(?:item|quest|npc) \d+", str(o["texts"]))
+    if raw:
+        problems.append("raw IDs shown: %s" % raw[:3])
+    for p in problems:
+        print("FAIL", p)
+    if problems:
+        return 1
+    print("auction counter: doors, Selling, one cursor, held rows, the ladder's two presses, a gear buy, collect and away all held")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

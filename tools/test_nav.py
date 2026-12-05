@@ -1,4 +1,4 @@
-"""Property tests for the Compendium's stack of places (addon/Harvest_Checklist/Nav.lua).
+"""Property tests for the Compendium's stack of places (addon/WowCompanion/Nav.lua).
 
     python -I tools/test_nav.py [runs] [seed]      (needs `pip install lupa`)
 
@@ -28,9 +28,10 @@ def main():
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
     rnd = random.Random(seed)
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
-    with open(os.path.join(ROOT, "addon", "Harvest_Checklist", "Nav.lua"), encoding="utf-8") as f:
+    lua.execute("WC = {}")
+    with open(os.path.join(ROOT, "addon", "WowCompanion", "Nav.lua"), encoding="utf-8") as f:
         lua.execute(f.read())
-    N = lua.eval("HarvestChecklist.Nav")
+    N = lua.eval("WC.Nav")
     problems = []
     places = ["home"] + ["p%d" % i for i in range(12)]
     for run in range(runs):

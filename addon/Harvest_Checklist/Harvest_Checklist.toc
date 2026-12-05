@@ -15,6 +15,5 @@ Places.lua
 Creatures.lua
 Book.lua
 Find.lua
-Nav.lua
 MapArt.lua
 BookTab.lua

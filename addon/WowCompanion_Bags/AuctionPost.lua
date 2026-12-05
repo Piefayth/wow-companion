@@ -28,6 +28,13 @@ local posted = {} -- kind -> true: posted this visit (only a non-commodity holds
 -- the asking price each kind was set to on Selling (left and right along the ladder), kind -> each
 local visit, asking = {}, {}
 function WC.AuctionVisit() return visit end
+-- the player's own marks this visit, kind -> "hold" (square on a row to post: held back) or "post"
+-- (cross on a held row: moved up to post, never posted by that press); a blocked kind stays blocked
+local marks = {}
+function WC.AuctionMark(key, how)
+	marks[key] = how
+	WC.Send("AUCTION_PLAN_CHANGED")
+end
 function WC.AuctionAsking(key, each)
 	if each then asking[key] = each end
 	return asking[key]
@@ -55,7 +62,7 @@ events:SetScript("OnEvent", function(_, event)
 	E.house = open and WC.House.Here() or nil
 	wipe(failed)
 	wipe(posted)
-	if open then wipe(visit) wipe(asking) end
+	if open then wipe(visit) wipe(asking) wipe(marks) end
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
 
@@ -150,6 +157,13 @@ function WC.AuctionPlan()
 			e.why = whyNot(e, verdict, reason)
 		else
 			e.post = true
+		end
+	end
+	for _, e in ipairs(plan) do
+		if marks[e.key] == "hold" and e.post then
+			e.post, e.why, e.held = false, "you held it back", true
+		elseif marks[e.key] == "post" and not e.post and not e.blocked then
+			e.post, e.why = true, nil
 		end
 	end
 	table.sort(plan, function(a, b)
