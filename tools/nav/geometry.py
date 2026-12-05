@@ -1,0 +1,294 @@
+"""A map tile's collision geometry from the client's own files: terrain, liquids, buildings, doodads.
+
+Read as wowdev.wiki documents the formats (WDT, ADT v18 split files, WMO v17, M2), all by
+FileDataID: the WDT's MAID names every tile's files, a tile's placements name their models,
+a building's GFID its groups and MODI its doodads. No listfile, no other project's code.
+
+World frame throughout: UnitPosition's (x north, y west, z up), yards.
+
+    tiles(storage, wdt)          {(tx, ty): (root, obj0)} FileDataIDs; a tile's file is <map>_<tx>_<ty>
+    Tile(storage, ids, models)   .heights (16,16,145), .base (16,16,3), .holes (128,128) bool,
+                                 .liquid (129,129 heights, 128,128 kind: 0 none, 1 water, 2 deep
+                                 (the game tires you), 3 magma, 4 slime), .placements: its buildings
+                                 and doodads
+    triangles(models, placements, lo, hi)   their collision triangles (n,3,3) in world yards
+"""
+import math
+import struct
+
+import numpy as np
+
+from casc import chunks
+
+TILE = 1600.0 / 3
+CHUNK = TILE / 16
+UNIT = CHUNK / 8
+HALF = 32 * TILE
+
+
+def tiles(storage, wdt):
+    maid = np.frombuffer(dict(chunks(storage.read(wdt)))["MAID"], dtype="<u4").reshape(64, 64, 8)
+    return {(tx, ty): (int(maid[ty, tx, 0]), int(maid[ty, tx, 1])) for ty in range(64) for tx in range(64) if maid[ty, tx, 0]}
+
+
+def corner(tx, ty):
+    """A tile's greatest x and y (its north-west corner): rows run south from it, columns east."""
+    return (32 - ty) * TILE, (32 - tx) * TILE
+
+
+# -- models
+
+def _m2(b):
+    """An M2's collision triangles (n,3,3) in its own frame."""
+    md = None
+    for tag, data in chunks(b):
+        if tag == "12DM":  # an M2's tags are written forward
+            md = data
+            break
+    if md is None:
+        md = b
+    if md[:4] != b"MD20":
+        return np.zeros((0, 3, 3), np.float32)
+    nt, ot, nv, ov = struct.unpack_from("<4I", md, 0xD8)
+    if nt < 3 or nv < 3:
+        return np.zeros((0, 3, 3), np.float32)
+    idx = np.frombuffer(md, dtype="<u2", count=nt // 3 * 3, offset=ot).reshape(-1, 3)
+    v = np.frombuffer(md, dtype="<f4", count=nv * 3, offset=ov).reshape(-1, 3)
+    return v[idx]
+
+
+def _quat(x, y, z, w):
+    return np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]], np.float64)
+
+
+class Models:
+    """Each model read once: its collision triangles in its own frame."""
+
+    def __init__(self, storage):
+        self.storage = storage
+        self.m2s, self.wmos = {}, {}
+        self.missing = 0
+
+    def m2(self, fdid):
+        t = self.m2s.get(fdid)
+        if t is None:
+            b = self.storage.read(fdid)
+            if b is None:
+                self.missing += 1
+            t = self.m2s[fdid] = _m2(b) if b else np.zeros((0, 3, 3), np.float32)
+        return t
+
+    def wmo(self, fdid, doodad_set):
+        """A building's triangles with its doodads of the always-on set 0 and of doodad_set."""
+        w = self.wmos.get(fdid)
+        if w is None:
+            w = self.wmos[fdid] = self._wmo(fdid)
+        groups, sets, defs, ids = w
+        key = ("set", fdid, doodad_set)
+        t = self.wmos.get(key)
+        if t is None:
+            parts = [groups]
+            wanted = [0] if doodad_set == 0 else [0, doodad_set]
+            for s in wanted:
+                if s < len(sets):
+                    start, count = sets[s]
+                    for d in defs[start:start + count]:
+                        name, pos, rot, scale = d
+                        if name >= len(ids):
+                            continue
+                        tris = self.m2(ids[name])
+                        if len(tris):
+                            parts.append((tris.astype(np.float64) * scale) @ rot.T + pos)
+            t = self.wmos[key] = np.concatenate(parts).astype(np.float32) if parts else groups
+        return t
+
+    def _wmo(self, fdid):
+        b = self.storage.read(fdid)
+        empty = (np.zeros((0, 3, 3), np.float32), [], [], [])
+        if b is None:
+            self.missing += 1
+            return empty
+        c = {}
+        for tag, data in chunks(b):
+            c.setdefault(tag, data)
+        if "MOHD" not in c:
+            return empty
+        n_groups = struct.unpack_from("<I", c["MOHD"], 4)[0]
+        gfid = np.frombuffer(c.get("GFID", b""), dtype="<u4")
+        parts = []
+        for g in gfid[:n_groups]:  # the first n are the full-detail groups
+            gb = self.storage.read(int(g)) if g else None
+            if gb is None:
+                if g:
+                    self.missing += 1
+                continue
+            t = _group(gb)
+            if len(t):
+                parts.append(t)
+        sets = [struct.unpack_from("<II", c["MODS"], i * 32 + 20) for i in range(len(c.get("MODS", b"")) // 32)]
+        ids = np.frombuffer(c.get("MODI", b""), dtype="<u4").tolist()
+        defs = []
+        modd = c.get("MODD", b"")
+        for i in range(len(modd) // 40):
+            name, px, py, pz, qx, qy, qz, qw, scale = struct.unpack_from("<I3f4ff", modd, i * 40)
+            defs.append((name & 0xFFFFFF, np.array([px, py, pz], np.float64), _quat(qx, qy, qz, qw), scale))
+        return (np.concatenate(parts) if parts else empty[0], sets, defs, ids)
+
+
+def _group(b):
+    """A building group's collision triangles: the faces marked collision, and the drawn ones not marked detail."""
+    for tag, data in chunks(b):
+        if tag == "MOGP":
+            c = {}
+            for t, d in chunks(data[68:]):
+                c.setdefault(t, d)
+            if "MPY2" in c:  # the newer buildings': 16-bit flags and material
+                flags = np.frombuffer(c["MPY2"], dtype="<u2").reshape(-1, 2)[:, 0]
+            elif "MOPY" in c:
+                flags = np.frombuffer(c["MOPY"], dtype=np.uint8).reshape(-1, 2)[:, 0]
+            else:
+                break
+            if "MOVI" not in c or "MOVT" not in c:
+                break
+            idx = np.frombuffer(c["MOVI"], dtype="<u2").reshape(-1, 3)
+            v = np.frombuffer(c["MOVT"], dtype="<f4").reshape(-1, 3)
+            keep = ((flags & 0x08) != 0) | (((flags & 0x20) != 0) & ((flags & 0x04) == 0))
+            return v[idx[keep[:len(idx)]]]
+    return np.zeros((0, 3, 3), np.float32)
+
+
+def _rot(axis, deg):
+    a = math.radians(deg)
+    c, s = math.cos(a), math.sin(a)
+    if axis == "x":
+        return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+    if axis == "y":
+        return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+
+
+# a placement's frame (y up: x, height, z from the map's corner) to the world's
+_WORLD = np.array([[0.0, 0, 1], [1, 0, 0], [0, 1, 0]])
+
+
+def placement(pos, rot, scale):
+    """The matrix and offset taking a model's own frame to the world, for an ADT placement."""
+    m = _WORLD @ _rot("y", rot[1] - 270) @ _rot("z", -rot[0]) @ _rot("x", rot[2] - 90) * scale
+    return m, np.array([HALF - pos[2], HALF - pos[0], pos[1]])
+
+
+# -- a tile
+
+class Tile:
+    def __init__(self, storage, ids, models, kinds):
+        root, obj = ids
+        self.heights = np.zeros((16, 16, 145), np.float32)
+        self.base = np.zeros((16, 16, 3), np.float32)
+        self.holes = np.zeros((128, 128), bool)
+        self.has = np.zeros((16, 16), bool)
+        self.liquid_z = np.full((129, 129), np.nan, np.float32)
+        self.liquid = np.zeros((128, 128), np.uint8)
+        b = storage.read(root)
+        mh2o = None
+        for tag, data in chunks(b):
+            if tag == "MH2O":
+                mh2o = data
+            elif tag == "MCNK":
+                flags, ix, iy = struct.unpack_from("<3I", data, 0)
+                self.base[iy, ix] = struct.unpack_from("<3f", data, 0x68)
+                if flags & 0x10000:
+                    rows = np.frombuffer(data, dtype=np.uint8, count=8, offset=0x14)
+                    h = (rows[:, None] >> np.arange(8)[None, :]) & 1
+                else:
+                    low = struct.unpack_from("<H", data, 0x3C)[0]
+                    h = np.array([[(low >> (r // 2 * 4 + c // 2)) & 1 for c in range(8)] for r in range(8)])
+                self.holes[iy * 8:iy * 8 + 8, ix * 8:ix * 8 + 8] = h.astype(bool)
+                for t, d in chunks(data[128:]):
+                    if t == "MCVT":
+                        self.heights[iy, ix] = np.frombuffer(d, dtype="<f4", count=145)
+                        self.has[iy, ix] = True
+                        break
+        if mh2o:
+            self._liquid(mh2o, kinds)
+        self.placements = {}  # (kind, the placement's unique ID): (file, position, rotation, scale, doodad set)
+        b = storage.read(obj) if obj else None
+        for tag, data in chunks(b) if b else ():
+            if tag == "MDDF":
+                for i in range(len(data) // 36):
+                    name, uid, px, py, pz, rx, ry, rz, scale, flags = struct.unpack_from("<II6fHH", data, i * 36)
+                    if flags & 0x40:
+                        self.placements["m2", uid] = (name, (px, py, pz), (rx, ry, rz), scale / 1024.0, 0)
+            elif tag == "MODF":
+                for i in range(len(data) // 64):
+                    name, uid, px, py, pz, rx, ry, rz = struct.unpack_from("<II6f", data, i * 64)
+                    flags, doodads, _, scale = struct.unpack_from("<4H", data, i * 64 + 56)
+                    if flags & 0x8:
+                        self.placements["wmo", uid] = (name, (px, py, pz), (rx, ry, rz), scale / 1024.0 if flags & 0x4 else 1.0, doodads)
+
+    def _liquid(self, d, kinds):
+        for i in range(256):
+            oi, layers, oa = struct.unpack_from("<3I", d, i * 12)
+            if not layers:
+                continue
+            cy, cx = divmod(i, 16)
+            # the sea tires a swimmer where its "deep" bit is set; a chunk with no attributes is deep all over
+            deep = struct.unpack_from("<Q", d, oa + 8)[0] if oa else (1 << 64) - 1
+            for layer in range(layers):
+                kind, lvf, lo, hi, xo, yo, w, h, oe, ov = struct.unpack_from("<HH2f4B2I", d, oi + layer * 24)
+                if oe:
+                    bits = np.unpackbits(np.frombuffer(d, dtype=np.uint8, count=(w * h + 7) // 8, offset=oe), bitorder="little")[:w * h].reshape(h, w).astype(bool)
+                else:
+                    bits = np.ones((h, w), bool)
+                z = np.full((h + 1, w + 1), lo, np.float32)
+                fmt = kinds.format(kind, lvf)
+                if ov and fmt in (0, 1, 3):
+                    z = np.frombuffer(d, dtype="<f4", count=(w + 1) * (h + 1), offset=ov).reshape(h + 1, w + 1)
+                k = kinds.kind(kind)
+                r0, c0 = cy * 8 + yo, cx * 8 + xo
+                cells = self.liquid[r0:r0 + h, c0:c0 + w]
+                zs = self.liquid_z[r0:r0 + h + 1, c0:c0 + w + 1]
+                for r in range(h):
+                    for c in range(w):
+                        if bits[r, c]:
+                            cells[r, c] = 2 if k == 1 and (deep >> ((yo + r) * 8 + xo + c)) & 1 else k
+                            zs[r:r + 2, c:c + 2] = z[r:r + 2, c:c + 2]
+
+
+class Liquids:
+    """LiquidType's rows: a liquid's kind (water, magma, slime) and how its heights are stored."""
+
+    def __init__(self, types, materials, objects):
+        self.types = {int(r["ID"]): r for r in types}
+        self.materials = {int(r["ID"]): int(r["LVF"]) for r in materials}
+        self.objects = {int(r["ID"]): int(r["LiquidTypeID"]) for r in objects}
+
+    def kind(self, type_id):
+        r = self.types.get(type_id)
+        sound = int(r["SoundBank"]) if r else 0
+        return {0: 1, 1: 1, 2: 3, 3: 4}.get(sound, 1)
+
+    def format(self, type_id, obj):
+        if obj < 42:
+            return obj
+        t = self.types.get(self.objects.get(obj, type_id))
+        return self.materials.get(int(t["MaterialID"]), 0) if t else 0
+
+
+def triangles(models, placements, lo, hi):
+    """The collision triangles (n,3,3; world yards) of placements ({key: a Tile's placement}) that reach into the
+    world box lo..hi (x, y)."""
+    parts = []
+    for (kind, _), (name, pos, rot, scale, doodads) in placements.items():
+        t = models.m2(name) if kind == "m2" else models.wmo(name, doodads)
+        if not len(t):
+            continue
+        m, o = placement(pos, rot, scale)
+        w = t.astype(np.float64) @ m.T + o
+        a, b = w[:, :, :2].min(1), w[:, :, :2].max(1)
+        keep = (b[:, 0] >= lo[0]) & (b[:, 1] >= lo[1]) & (a[:, 0] <= hi[0]) & (a[:, 1] <= hi[1])
+        if keep.any():
+            parts.append(w[keep])
+    return np.concatenate(parts).astype(np.float32) if parts else np.zeros((0, 3, 3), np.float32)
