@@ -7,7 +7,8 @@ local R = C.Game -- every read of the game's (Game.lua)
 local facts = T.Facts()
 -- the maps' sizes T.When measures a holiday's chances in (Checklist.lua's, false for none)
 T.Sizes(C.Map)
--- the walking maps' ground for the solver's tiers (Places' T.Floor): false only where they say none
+-- the walking maps' ground for the solver's tiers (Places' T.Floor): false only where they say none,
+-- nil while its tile is read (a millisecond of reading a call)
 T.Floor(function(map, x, y) return C.Ground(map, x, y, 1) end)
 -- what Harvest's records say of where creatures stood: the Compendium's places (T.Places) read them
 function C.Facts() return facts end

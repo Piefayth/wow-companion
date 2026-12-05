@@ -1063,11 +1063,19 @@ function T.Tiers(f, map, m, id, movers, pace)
 	local least = math.floor(math.pi * (T.NEAR[2][2] - T.NEAR[2][1]) ^ 2 / (S * S))
 	local function clean(set, within)
 		if floorOf then
+			-- a square whose walking-map tile is still read is asked again once it is (kept unread,
+			-- the orphan's Weakly held 2 squares of wall, 2026-12-05)
 			local n = 0
 			for q in pairs(set) do
-				if floorOf(map, (q % nx + 0.5) * S, (math.floor(q / nx) + 0.5) * S) == false then set[q] = nil end
+				local x, y = (q % nx + 0.5) * S, (math.floor(q / nx) + 0.5) * S
+				local g = floorOf(map, x, y)
+				while g == nil do
+					if pace then pace() end -- a walking-map tile read in steps
+					g = floorOf(map, x, y)
+				end
+				if g == false then set[q] = nil end
 				n = n + 1
-				if pace and n % 64 == 0 then pace() end -- a walking-map tile read in steps
+				if pace and n % 64 == 0 then pace() end
 			end
 		end
 		local seen = {}
