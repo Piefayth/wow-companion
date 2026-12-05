@@ -29,6 +29,10 @@
 -- client's clock (GetTime) in milliseconds, to order edges inside a second. tap, combat, target and
 -- threat say whether the creature was disturbed at the edge (schema 19: Core.lua's H.Disturbed): a
 -- pulled creature's edges are where it was dragged, so only an undisturbed edge places it.
+-- speed and runspeed are the creature's GetUnitSpeed at the edge, yards a second, two decimals (schema
+-- 21): how fast it moves then and its running speed, the most it can cover between two of its
+-- readings (Harvest_Checklist's Places.lua joins one life's readings by them); secret while unit
+-- stats are restricted, then unread.
 --
 -- range is { [spell] = 1 within, 0 beyond } for the rungs that answered for this unit (a heal
 -- answers only for a friend, a harmful spell only for a foe; one that answers nothing is left
@@ -104,18 +108,21 @@ local function alpha(unit)
 	return a and math.floor(a * 100 + 0.5) / 100
 end
 
+local function hundredths(v) return v and math.floor(v * 100 + 0.5) / 100 end
 -- near, range and dead as read at the edge (nil: unread); with the unit, whether it was disturbed
 -- (tap, combat, target, threat: Core.lua's H.Disturbed), unread without it
 local function edge(what, p, unit, near, range, dead)
 	local map, x, y = H.Place()
-	local tap, combat, target, threat
+	local tap, combat, target, threat, speed, runspeed
 	if unit then
 		tap = H.Read("edge.tap", UnitIsTapDenied(unit))
 		combat, target, threat = H.Disturbed(unit, "edge")
+		speed, runspeed = GetUnitSpeed(unit)
+		speed, runspeed = H.Read("edge.speed", speed), H.Read("edge.runspeed", runspeed)
 	end
 	H.Write({ kind = "edge", edge = what, npc = p.npc, life = p.life, near = near, dead = dead, loading = loading,
 		map = map, x = x, y = y, ms = math.floor(GetTime() * 1000 + 0.5), alpha = unit and alpha(unit), range = range,
-		tap = tap, combat = combat, target = target, threat = threat })
+		tap = tap, combat = combat, target = target, threat = threat, speed = hundredths(speed), runspeed = hundredths(runspeed) })
 end
 
 H.Events({

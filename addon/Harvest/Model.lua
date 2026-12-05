@@ -405,7 +405,7 @@ M.FIELDS = {
 		"pvp", "uclass", "behind", "drunk", "ctype", "related", "quests", "combat", "target", "threat", "life" },
 	dialog ={ "what", "source", "map", "x", "y", "life" },
 	edge = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range", "tap", "combat", "target",
-		"threat" },
+		"threat", "speed", "runspeed" },
 	life = { "life", "npc", "guid" },
 	rungs = { "rows" },
 	gossip = { "source", "rows" },
@@ -533,6 +533,13 @@ for schema = 1, 19 do
 	M.BEFORE[schema].unit = M.BEFORE[schema].unit or { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead",
 		"attack", "near", "tap", "them", "sex", "pvp", "uclass", "behind", "drunk", "ctype", "related", "quests", "combat", "target",
 		"threat" }
+end
+-- schema 21 gave edge the creature's speed and runspeed: every older schema with no entry of its own had
+-- schema 20's
+for schema = 1, 20 do
+	M.BEFORE[schema] = M.BEFORE[schema] or {}
+	M.BEFORE[schema].edge = M.BEFORE[schema].edge or { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
+		"alpha", "range", "tap", "combat", "target", "threat" }
 end
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies", "purchasable", "queststart" },

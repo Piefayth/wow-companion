@@ -44,7 +44,7 @@ local M = H.Model
 -- unit's and edge's combat, target and threat, and edge's tap (Core.lua's H.Disturbed: a pulled
 -- creature is seen where it was dragged, so only an undisturbed one says where it stands); 20
 -- unit's life (Edges.lua's number once its plate had shown: a target sighting goes on that life)
-local SCHEMA = 20
+local SCHEMA = 21
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}

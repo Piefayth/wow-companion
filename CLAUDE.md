@@ -420,7 +420,7 @@ extras a player may use, never required (the player, 2026-11-11).
     flight master, innkeeper, trainer...) as dialog lines; gossip option IDs and icons), `Edges` (each creature's edges: its plate coming and going and each interaction distance or range of the
     character's own spells crossed while it has one (the rungs: one spell per distinct range in the spellbook, a "rungs"
     line with their yards; items not held answer no range), out of a fight, asked every 0.2 s as Blizzard's own range checks
-    are, with the player's place, the client's clock in ms, the plate's alpha (0.4 times out of sight) and what the game told
+    are, with the player's place, the client's clock in ms, the plate's alpha (0.4 times out of sight), the creature's speed and running speed (`GetUnitSpeed`, schema 21: how far it can move between two readings, which Places.lua joins a life's readings by) and what the game told
     of a plate's going (dead, a loading screen, within an interaction distance); a creature's life
     a number within the UI session, which its dialog lines carry too, its GUID written once by a "life" line (a GUID
     survives logins on one layer, each layer's copy its own: one GUID across reloads is one life): for a creature standing
@@ -552,7 +552,7 @@ extras a player may use, never required (the player, 2026-11-11).
     each 4 yd square how many times it was looked at (a trusted path point within `G.REACH`: had it stood there,
     its plate would have shown) and how many of those it was there (a plate of one of its lives showing, the
     square's middle within that life's ring round the player then: the calm edges' interaction distances and spell
-    ranges held until the next changed them, `runs.st`), counts never a share without its sample; a stretch it was
+    ranges held until the next changed them, `runs.st`; with its speed read, only where every other reading of the life, widened by its speed times the seconds between plus `T.LAG`, allows it too), counts never a share without its sample; a stretch it was
     seen disturbed counts neither, a holiday's creature only its holiday's looks; the map's looks counted once for
     all creatures (`f.looks`), each creature's kept until its edges or the path grow (`f.occ`), made in the solver's
     slice, the last shown meanwhile. Drawn (`UI.occView`) by its share in four steps where it was there, held to
