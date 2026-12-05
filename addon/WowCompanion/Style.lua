@@ -73,11 +73,49 @@ function Style.Legend(foot, left, right)
 	local legend = { prompts = {}, left = left, right = right }
 	local arts, labels, said = {}, {}, nil
 	-- prompt i's glyph from x: the set's art, else the game's letters; -> its width
-	local function glyph(i, key, x)
+	-- A press that must be held (a prompt whose third value is true: Yours' cancel) has Blizzard's own
+	-- press-and-hold icon for its glyph (InputIconTextureFrameTemplate, a frame of ours made from it:
+	-- the key with the ring round it, the ring filling as legend:Hold(seconds) runs, emptying at
+	-- legend:Hold(nil)); a build without the template draws the plain glyph.
+	local holdIcon, holdTried
+	local function holdGlyph(key, x)
+		if not holdTried then
+			holdTried = true
+			local ok, f = pcall(CreateFrame, "Frame", nil, foot, "InputIconTextureFrameTemplate")
+			if ok and f and f.SetInputKey and f.SetIsHoldAction and f.BeginHold then
+				f:SetSize(LEGEND.box, LEGEND.box)
+				holdIcon = f
+			end
+		end
+		if not holdIcon then return false end
+		-- theirs to draw: one that will not take the key is not asked again
+		if not pcall(function()
+			holdIcon:SetInputKey(key)
+			holdIcon:SetIsHoldAction(true)
+		end) then
+			holdIcon:Hide()
+			holdIcon = nil
+			return false
+		end
+		holdIcon:ClearAllPoints()
+		holdIcon:SetPoint("CENTER", foot, "LEFT", x + LEGEND.glyph / 2, 0)
+		holdIcon:Show()
+		return true
+	end
+	function legend:Hold(seconds)
+		if not (holdIcon and holdIcon:IsShown()) then return end
+		if seconds then holdIcon:BeginHold(seconds) else holdIcon:EndHold() end
+	end
+	local function glyph(i, key, x, hold)
 		local a = arts[i]
 		if not a then
 			a = { tex = foot:CreateTexture(nil, "ARTWORK"), text = foot:CreateFontString(nil, "OVERLAY", Style.FONT.row) }
 			arts[i] = a
+		end
+		if hold and holdGlyph(key, x) then
+			a.tex:Hide()
+			a.text:Hide()
+			return LEGEND.glyph
 		end
 		local atlas, padded = setArt(key)
 		a.tex:SetShown(atlas ~= nil)
@@ -97,7 +135,7 @@ function Style.Legend(foot, left, right)
 	end
 	function legend:Set(prompts, room)
 		local parts = {}
-		for i, pr in ipairs(prompts) do parts[i] = pr[1] .. " " .. pr[2] end
+		for i, pr in ipairs(prompts) do parts[i] = pr[1] .. " " .. pr[2] .. (pr[3] and " held" or "") end
 		local now = table.concat(parts, "|") .. "|" .. tostring(room and math.floor(room))
 		self.prompts = prompts
 		if now == said then return self.width end
@@ -115,7 +153,8 @@ function Style.Legend(foot, left, right)
 			label:SetWidth(0)
 			label:SetText(pr[2])
 			widths[i] = label:GetStringWidth()
-			glyphs[i] = glyph(i, pr[1], 0)
+			glyphs[i] = LEGEND.glyph
+			if not pr[3] then glyphs[i] = glyph(i, pr[1], 0) end
 		end
 		-- the one width the longest words are cut to, so that all fit the room; of as many
 		-- prompts, from the first, as fit with no word cut under LEGEND.word
@@ -143,10 +182,12 @@ function Style.Legend(foot, left, right)
 			arts[i].text:Hide()
 		end
 		local x = left
+		local holds = false
 		for i = 1, shown do
 			local pr = prompts[i]
 			local label = labels[i]
-			x = x + glyph(i, pr[1], x) + LEGEND.gap
+			holds = holds or pr[3] == true
+			x = x + glyph(i, pr[1], x, pr[3]) + LEGEND.gap
 			local w = math.min(widths[i], cap)
 			if w < widths[i] then label:SetWidth(w) end
 			label:ClearAllPoints()
@@ -159,6 +200,7 @@ function Style.Legend(foot, left, right)
 			arts[i].tex:Hide()
 			arts[i].text:Hide()
 		end
+		if holdIcon and not holds then holdIcon:Hide() end
 		self.width = shown > 0 and x - LEGEND.between - left or 0
 		return self.width
 	end

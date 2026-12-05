@@ -327,6 +327,7 @@ SET_UP = { words = "Set up", fn = function(it) tool:Push(sellPlace(it.e.key)) en
 -- Yours -------------------------------------------------------------------------------------------
 local yours = { id = "yours", title = "Yours", empty = "None up",
 	icon = function() return [[Interface\Icons\INV_Scroll_03]] end }
+local CANCEL_HOLD = 0.8 -- seconds cross is held to cancel an auction
 local function beaten(a)
 	local rungs = ladder(a.id)
 	for _, r in ipairs(rungs) do
@@ -344,7 +345,8 @@ function yours.items()
 			local row = { key = "auction:" .. a.auction, name = (a.units > 1 and "%s x%d" or "%s"):format(itemName(a.id) or WAIT, a.units),
 				right = money(a.each), icon = C_Item.GetItemIconByID(a.id), a = a }
 			if open() then
-				row.press = { words = "Cancel", secure = true, fn = function() WCAHCancel(a.auction) end }
+				-- held, never a tap (the player, 2026-12-05): the legend's ring fills, the release cancels
+				row.press = { words = "Cancel", secure = true, hold = CANCEL_HOLD, fn = function() WCAHCancel(a.auction) end }
 			end
 			local run = (a.left and a.left < 1800) and runs.out or (beaten(a) and runs.beaten or runs.first)
 			run[#run + 1] = row

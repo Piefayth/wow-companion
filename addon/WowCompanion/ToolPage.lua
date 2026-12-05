@@ -29,7 +29,10 @@
 -- dim, inline (its detail on its name's line), slab (a slab, Style.lua's row:SetSlab: a plan and its
 -- route), bar (a share: a bar behind it), mark (a colour: a bar
 -- down its left), field (a box to type in), go = place (cross pushes it; a chevron at its right),
--- press = { words, fn, secure, macro (the press is that macro's text: an errand step's own button) },
+-- press = { words, fn, secure, macro (the press is that macro's text: an errand step's own button),
+-- hold (seconds the press must be held: it acts on the release, the legend's glyph Blizzard's
+-- press-and-hold ring filling meanwhile; let go early, nothing; with the mouse the button held on
+-- the row) },
 -- square = { words, fn }, step = fn(dir) (left and right), stepWords, menu = { { name, fn }, ... },
 -- more = { words, fn } (triangle, or a right click: the row's own second thing, a row whose cross
 -- is taken: Selling's row posts, its Sell page is its more), money = { copper, active, onCell,
@@ -302,7 +305,17 @@ function WC.ToolPage(p, home, name)
 		tool.chosen = item.key
 		tool:Draw()
 	end
-	local function press(item) tool:Press(item) end
+	-- with the mouse a press that must be held is the button held down on its row that long (the
+	-- row's bar fills meanwhile); let go early, nothing
+	local function press(item)
+		local need = item.press and item.press.hold
+		if need then
+			local h = tool.mouseHold
+			tool.mouseHold = nil
+			if not (h and h.key == item.key and GetTime() - h.at >= need) then return tool:Draw() end
+		end
+		tool:Press(item)
+	end
 	list = S.List(content, enter, press, function()
 		local it = tool:Chosen()
 		if it and it.more then it.more.fn(it) end
@@ -462,7 +475,7 @@ function WC.ToolPage(p, home, name)
 	local function prompts()
 		if WC.Mouse() then return {} end
 		local out, it, place = {}, tool:Chosen(), tool:Top()
-		if it and it.press and it.press.words then out[#out + 1] = { "PAD1", it.press.words }
+		if it and it.press and it.press.words then out[#out + 1] = { "PAD1", it.press.words, it.press.hold and true or nil }
 		elseif it and it.go then out[#out + 1] = { "PAD1", it.go.title } end
 		local under = tool.nav:Under()
 		local clear = place.clear and place.clear(tool)
@@ -558,6 +571,14 @@ function WC.ToolPage(p, home, name)
 			row:SetDim(it.dim)
 			row:SetChosen(i == at)
 			row.inline = it.inline
+			if not row.holdHooked then
+				row.holdHooked = true
+				row:HookScript("OnMouseDown", function(r, button)
+					local e = r.entry
+					local need = button == "LeftButton" and e and e.press and e.press.hold
+					tool.mouseHold = need and { key = e.key, at = GetTime(), need = need, row = r } or nil
+				end)
+			end
 			if it.label then list:Label(i, it.label) end
 		end
 		local bottom = list:Lay(#items, 0, 0, place.indent, full)
@@ -602,6 +623,24 @@ function WC.ToolPage(p, home, name)
 	b:RegisterForClicks("AnyDown")
 	b:SetAttribute("type", "macro")
 	b:SetAttribute("macrotext", ("/run WCToolPress(%q)"):format(name))
+	-- and the one for a press that must be held (press.hold, seconds: Yours' cancel). The game takes
+	-- such a call only inside a hardware event, and a hold has two: the press and the release. So it
+	-- acts on the release: with useOnKeyDown off the macro runs on the up edge alone (the offer's
+	-- button, Offer.lua), the down edge only notes the time and starts the legend's ring (the bus's
+	-- LEGEND_HOLD), and the release does the row's thing when the hold lasted, else nothing.
+	local holdButton = "WCToolHold" .. name
+	local hb = CreateFrame("Button", holdButton, UIParent, "SecureActionButtonTemplate")
+	hb:SetAttribute("type", "macro")
+	hb:SetAttribute("useOnKeyDown", false)
+	hb:RegisterForClicks("AnyDown", "AnyUp")
+	hb:SetAttribute("macrotext", ("/run WCToolRelease(%q)"):format(name))
+	hb:SetScript("PreClick", function(_, _, down)
+		if not down then return end
+		local it = tool:Chosen()
+		local need = it and it.press and it.press.hold
+		tool.holding = need and { key = it.key, at = GetTime(), need = need } or nil
+		if need then WC.Send("LEGEND_HOLD", need) end
+	end)
 
 	WC.MarkFocusable(scroll)
 	WC.HoldCursor(scroll)
@@ -631,6 +670,7 @@ function WC.ToolPage(p, home, name)
 		crossButton = function()
 			local it = tool:Chosen()
 			if not (it and it.press and it.press.secure) then return nil end
+			if it.press.hold then return holdButton end
 			-- the button's macro: the step's own, else the tab's press; set only out of a fight
 			local text = it.press.macro or ("/run WCToolPress(%q)"):format(name)
 			if b:GetAttribute("macrotext") ~= text then
@@ -696,6 +736,16 @@ function WC.ToolPage(p, home, name)
 			later = false
 			return tool:Draw()
 		end
+		-- the mouse held on a row whose press must be held: its bar fills
+		local h = tool.mouseHold
+		if h then
+			if h.row.entry and h.row.entry.key == h.key and IsMouseButtonDown("LeftButton") then
+				h.row:SetBar(math.min(1, (GetTime() - h.at) / h.need))
+			else
+				tool.mouseHold = nil
+				return tool:Draw()
+			end
+		end
 		local place = tool:Top()
 		if not (place.progress and progress:IsShown()) then return end
 		local done, total, words = place.progress(tool)
@@ -707,6 +757,19 @@ function WC.ToolPage(p, home, name)
 	return tool
 end
 
+-- the hold button's release: the chosen row's thing when it was held its time, else nothing
+function WCToolRelease(name)
+	local tool = tools[name]
+	local h = tool and tool.holding
+	if not tool then return end
+	tool.holding = nil
+	WC.Send("LEGEND_HOLD", nil)
+	local it = tool:Chosen()
+	if h and it and it.key == h.key and it.press and it.press.hold and GetTime() - h.at >= h.need then
+		it.press.fn(it)
+		C_Timer.After(0.2, function() if tool.page.scroll:IsVisible() then tool:Draw() end end)
+	end
+end
 -- the secure button's press: the chosen row's, on the tab named
 function WCToolPress(name)
 	local tool = tools[name]

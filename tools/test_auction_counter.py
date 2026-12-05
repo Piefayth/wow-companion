@@ -555,6 +555,50 @@ out.bought_shown = shown("Bought 25")
 RECORD = nil
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 tool:Home()
+-- Yours: a cancel is held, never a tap. Cross is the hold button; the press notes the time, the
+-- release cancels only when the hold lasted; the legend's prompt says it is a hold. With the mouse
+-- the button is held on the row as long
+LISTINGS = { { auction = 7, id = 4234, units = 20, each = 185, status = "active", left = 7000 } }
+local realTime = GetTime
+CLOCK = 100
+GetTime = function() return CLOCK end
+tool:Home()
+tool.chosen = "yours"
+tool:Draw()
+pad.cross()
+tool:Draw()
+out.cancel_button = pad.crossButton()
+local holdPrompt
+for _, p in ipairs(pad.prompts()) do if p[1] == "PAD1" then holdPrompt = p end end
+out.cancel_prompt = holdPrompt and (holdPrompt[2] .. (holdPrompt[3] and " held" or "")) or nil
+local hb, n0 = _G.WCToolHoldAuction, #PRESSED
+hb.scripts.PreClick(hb, "LeftButton", true)
+CLOCK = CLOCK + 0.3
+WCToolRelease("Auction")
+out.cancel_tapped = #PRESSED - n0
+hb.scripts.PreClick(hb, "LeftButton", true)
+CLOCK = CLOCK + 1
+WCToolRelease("Auction")
+out.cancel_held = PRESSED[#PRESSED]
+WCToolRelease("Auction") -- a release with no press before it
+out.cancel_once = #PRESSED - n0
+local yrow
+for _, r in ipairs(tool.list.rows) do if r.entry and r.entry.key == "auction:7" and r:IsShown() then yrow = r end end
+local function mouse(seconds)
+	for _, h in ipairs(yrow.hooks.OnMouseDown or {}) do h(yrow, "LeftButton") end
+	CLOCK = CLOCK + seconds
+	yrow.scripts.OnClick(yrow, "LeftButton")
+end
+n0 = #PRESSED
+mouse(0.2)
+out.cancel_clicked = #PRESSED - n0
+mouse(1)
+out.cancel_mouse_held = #PRESSED - n0
+GetTime = realTime
+LISTINGS = nil
+tool.mouseHold = nil
+for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
+tool:Home()
 -- collect: Take all only at an open mailbox
 tool:Push({ id = "dummy", title = "x", items = function() return {} end })
 tool:Home()
@@ -900,6 +944,13 @@ def main():
     want("triangle on a rung types a number", o["qty_words"], "Type")
     want("a typed number is the quantity priced", o["qty_price"], "Price 25")
     want("a purchase's answer is the page's own line", o["bought_shown"], True)
+    want("a cancel's cross is the hold button", o["cancel_button"], "WCToolHoldAuction")
+    want("the legend says the cancel is held", o["cancel_prompt"], "Cancel held")
+    want("a tap cancels nothing", o["cancel_tapped"], 0)
+    want("held its time, the release cancels", o["cancel_held"], "cancel 7")
+    want("one cancel a hold", o["cancel_once"], 1)
+    want("a click cancels nothing", o["cancel_clicked"], 0)
+    want("the mouse held on the row cancels", o["cancel_mouse_held"], 1)
     want("the trail in Buying", o["buy_trail"], "Counter  >  Buying")
     want("Buying opens on Find", o["front_first"], "find")
     want("a commodity's rows are its ladder", o["ladder"], "rung:1,rung:2,rung:3,about")
