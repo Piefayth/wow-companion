@@ -57,11 +57,11 @@ reloads; the Errands tab's menu has the same switch.
 **A plan the player walks through is errands, not a string of offers**: each step one
 errand with `plan='<name>'`, `step=n` (`after='<plan>'` when it waits on another plan:
 plans list in that order, never alphabetical or by when made), and, where the step is a
-press, `press={label=, macro=}`. The Errands tab shows the plan in order, and Square there
-does the chosen step's press (as many times as it takes) until the step completes;
-nothing is lost on a reload. Square on a step with no press (the menu's Follow plan
-otherwise) aims the arrow there and on to each next open step as one completes
-(`WC.Errands.Aim(e)`).
+press, `press={label=, macro=}`. The Errands tab shows the plan as a route, its stops in
+order with their steps under each, and Cross there does the chosen step's press (as many
+times as it takes) until the step completes; nothing is lost on a reload. Square on a step
+is Guide here: it aims the arrow there and on to each next open step as one completes
+(`WC.Errands.Aim(e)`); Square on a plan in the tab's front follows that plan.
 A step bought at the auction house: `done={bought={item=id,count=n}}` (done when the
 house confirms it, before the mail comes), `press={label='Buy 20 Heavy Leather',
 macro='/run WCAHBuy(4234, 20)'}`; a `WCAHBuyEach` list step:

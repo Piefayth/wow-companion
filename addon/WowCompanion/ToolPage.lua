@@ -15,11 +15,16 @@
 -- A place: { id, title (its crumb), items = fn(tool) -> { item, ... }, panel = fn(tool, item)
 -- (the right column, through tool:Lines and tool.chart), head = fn(tool) -> the trail's right words,
 -- enter = fn(tool) (pushed), leave = fn(tool) (popped or left), empty = words when it has no rows }.
+-- A place may also have indent (room left of the rows: a spine) and decorate = fn(tool) (its own drawing
+-- over the rows, after they are laid: list.tops, list.labelTops; undecorate = fn(tool) when another
+-- place is shown).
 -- An item: { key, name, detail, right, icon, atlas (icon is an atlas), label (a run's label over it),
--- dim, go = place (cross pushes it), press = { words, fn, secure }, square = { words, fn },
+-- dim, go = place (cross pushes it), press = { words, fn, secure, macro (the press is that macro's
+-- text: an errand step's own button) }, square = { words, fn },
 -- step = fn(dir) (left and right), menu = { { name, fn }, ... } (triangle) }.
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Top() the place shown, tool:Lines(lines) the right column's lines: { { text, value, kind } }
+-- (from tool.linesTop down when a panel set it: under a picture of its own, Errands' route)
 -- (kind "head" a heading, "dim" greyed, "good"/"bad" coloured; value at the right), tool.chart
 -- (WC.Chart in the right column, shown by tool:ShowChart(on)).
 local S = WC.Style
@@ -50,7 +55,7 @@ function WC.ToolPage(p, home, name)
 	function tool:ShowChart(on) self.chart:SetShown(on and true or false) end
 	function tool:Title(text) title:SetText(text or "") end
 	function tool:Lines(list)
-		local y = self.chart:IsShown() and -152 or -34
+		local y = self.linesTop or (self.chart:IsShown() and -152 or -34)
 		for i, l in ipairs(list) do
 			local f = lines[i]
 			if not f then
@@ -194,7 +199,7 @@ function WC.ToolPage(p, home, name)
 			row:SetAlpha(it.dim and 0.55 or 1)
 			if it.label then list:Label(i, it.label) end
 		end
-		local bottom = list:Lay(#items, 0, 4)
+		local bottom = list:Lay(#items, 0, 4, place.indent)
 		page.content:SetHeight(math.max(1, -bottom + 8))
 		empty:SetShown(#items == 0)
 		empty:SetText(#items == 0 and (place.empty or "Nothing here.") or "")
@@ -203,7 +208,11 @@ function WC.ToolPage(p, home, name)
 		local names = trail()
 		local n = #names
 		page.list.header:SetText(n > 1 and (names[n - 1] .. "  >  " .. names[n]) or names[1])
+		if self.decorated and self.decorated ~= place and self.decorated.undecorate then self.decorated.undecorate(self) end
+		self.decorated = place.decorate and place or nil
+		if place.decorate then place.decorate(self) end
 		self:ShowChart(false)
+		self.linesTop = nil
 		self:Title(place.head and place.head(self) or "")
 		if place.panel then place.panel(self, at and items[at] or nil) else self:Lines({}) end
 	end
@@ -235,7 +244,14 @@ function WC.ToolPage(p, home, name)
 		first = function() return page.scroll end,
 		crossButton = function()
 			local it = tool:Chosen()
-			return it and it.press and it.press.secure and button or nil
+			if not (it and it.press and it.press.secure) then return nil end
+			-- the button's macro: the step's own, else the tab's press; set only out of a fight
+			local text = it.press.macro or ("/run WCToolPress(%q)"):format(name)
+			if b:GetAttribute("macrotext") ~= text then
+				if InCombatLockdown() then return nil end
+				b:SetAttribute("macrotext", text)
+			end
+			return button
 		end,
 		cross = function()
 			local it = tool:Chosen()

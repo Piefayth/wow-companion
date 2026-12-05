@@ -36,7 +36,7 @@
 --     the house's price confirmed only when within it; with no limit the first
 --     press shows the price and the second buys at it. Anything else: units 1,
 --     its cheapest buyout (refused over the limit), the second press buys.
---   WCAHPrice(itemID, units, limit) the Auction tab's Buy page (AuctionBuyTab.lua): a commodity's
+--   WCAHPrice(itemID, units, limit) the Auction tab's Buy page (AuctionBuying.lua): a commodity's
 --     first press asks the house's price for that many, the next press buys at it; nothing is
 --     confirmed by itself (a limit refuses a quote over it). WC.Trade.Pending() is the purchase
 --     open (its total once quoted); the bus says AH_BUY at each change

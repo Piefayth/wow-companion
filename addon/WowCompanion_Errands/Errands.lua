@@ -19,8 +19,8 @@
 --     of service, the nearest one from wherever the player is: { nearest = "auction" }
 --     (nav.nearest's kinds; line = a trainer's skill line); or, from our own code
 --     only, a point { map, x, y, f } (0-100).
---     press: the step's button, Square in the Errands tab while it is chosen
---     (ErrandsTab.lua); it stays until the errand completes. plan and step: a
+--     press: the step's button, Cross in the Errands tab while it is chosen
+--     (ErrandsRoute.lua); it stays until the errand completes. plan and step: a
 --     plan's errands show in step order, before the rest, as one plan.
 --     after: the plan this one waits on (any of its steps may say so); plans show
 --     in that order, each after the plans it waits on, else in the order made.
@@ -56,7 +56,7 @@
 --                                             saved after that time, by any character (WowCompanion_Market's scans)
 --   currency = { id = currencyID, count = n }  that much held (Merchant's Favor, 3402, after a hand-in)
 -- This file is the list and its conditions. What shows it: ErrandsTracker.lua
--- (under the board), ErrandsTab.lua (the tab, and the press).
+-- (under the board), ErrandsRoute.lua (the tab, and the press).
 WC.Errands = WC.Errands or {}
 local E = WC.Errands
 local GOLD = { 1, 0.82, 0 }

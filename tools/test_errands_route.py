@@ -1,0 +1,193 @@
+"""The Errands tab, from its design (python -I tools/test_errands_route.py; needs lupa).
+
+player/research/window-information-design-2026-12-04.md (section 4): loads the real Style.lua,
+ScrollBar.lua, Chart.lua, Nav.lua and ToolPage.lua (Core) and ErrandsRoute.lua on the Auction test's
+stand-in of the game's frames (tools/test_auction_counter.py's GAME), with a stand-in of WC.Errands
+holding one plan, "Town run", of six steps at five stops (two done; Trak'gen on another map) and one
+standing errand with a button of its own, and walks it with the pad:
+  - the plans: the plan followed under FOLLOWING, its stops done of all at its right ("2/5") and
+    where the next is under its name; the standing errand under STANDING; labels never stops;
+  - follow a plan: cross on it goes in, the trail names it, circle names "Errands";
+  - the itinerary: one row a step, indented right of the vine, a label at each stop naming it, a
+    number on the vine at each stop not done (3, 4, 5) and a tick at each done one;
+  - the route: with the cursor on the Mailbox's step, the stops on its map as numbered pins (the
+    done ones ticked) with a leg between each two, three legs for four stops;
+  - a step's own button: cross is the secure button, its macro the errand's;
+  - square is Guide here, and nothing shows a raw ID.
+"""
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402
+from test_auction_counter import GAME  # noqa: E402
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+CORE = os.path.join(ROOT, "addon", "WowCompanion")
+
+ERRANDS = r"""
+C_Map = { GetPlayerMapPosition = function() return { x = 0.5, y = 0.6 } end }
+GetPlayerFacing = function() return 1 end
+InCombatLockdown = function() return false end
+HarvestChecklist = { MapArt = { New = function() return {
+	Draw = function() return { layerWidth = 1002, layerHeight = 668 } end, Layout = function() end, Shade = function() end } end } }
+local function place(name, map, x, y, npc) return { name = name, map = map, x = x, y = y, npc = npc } end
+local A, B, C, D, F = place("Smith", 1454, 40, 50, 1), place("Innkeeper", 1454, 45, 55, 2), place("Mailbox", 1454, 52, 60, 3),
+	place("Auction house", 1454, 60, 48, 4), place("Trak'gen", 1411, 30, 30, 5)
+STEPS = {}
+for i, s in ipairs({ { A, true }, { B, true }, { C }, { C }, { D }, { F } }) do
+	STEPS[i] = { id = i, step = i, plan = "Town run", text = ("Step %d at %s"):format(i, s[1].name),
+		place = { npc = s[1].npc }, at = s[1], done = {}, doneAt = s[2] and 1 or nil, added = 0 }
+end
+STEPS[4].press = { label = "Collect 3 sales", macro = "/run WCMailCollect()" }
+STANDING = { id = 9, text = "Scan the Orgrimmar house", place = { nearest = "auction" }, at = D, done = {}, added = 1 }
+AIMED = nil
+WC.Errands = {
+	Views = {}, Plan = function(name) return name == "Town run" and STEPS or {} end,
+	List = function()
+		local out = {}
+		for _, e in ipairs(STEPS) do if not e.doneAt then out[#out + 1] = e end end
+		out[#out + 1] = STANDING
+		return out
+	end,
+	Where = function(e) return e.at end, Measured = function(id) return { yards = 35 * id } end,
+	Store = function() return { following = "Town run" } end, Aim = function(e) AIMED = e.id return true end,
+	RouteText = function() return "Whole route 640 yd" end,
+}
+"""
+
+WALK = r"""
+TAB(PAGE)
+local pad = PAGE.pad
+for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
+local tool
+for _, r in ipairs(REGIONS) do if r.entry then tool = tool end end
+local out = {}
+local function items(t)
+	local k, labels = {}, {}
+	for _, it in ipairs(t.items) do
+		k[#k + 1] = it.key
+		if it.label then labels[#labels + 1] = it.label end
+	end
+	return table.concat(k, ","), table.concat(labels, "|")
+end
+-- the tool behind the page: the one ToolPage made for "Errands"
+local function prompt(key)
+	for _, p in ipairs(pad.prompts()) do if p[1] == key then return p[2] end end
+end
+return function(t)
+	out.front, out.front_labels = items(t)
+	out.plan_right = t.items[1].right
+	out.plan_detail = t.items[1].detail
+	out.plan_square = t.items[1].square
+	t.chosen = "errand:9"
+	t:Draw()
+	out.standing_square = prompt("PAD3") or (t:Chosen().square and t:Chosen().square.words)
+	t.chosen = "plan:Town run"
+	t:Draw()
+	pad.cross()
+	out.trail = t.page.list.header:GetText()
+	out.back = prompt("PAD2")
+	out.steps, out.stops = items(t)
+	-- the cursor on the Mailbox's first step
+	t.chosen = "step:3"
+	t:Draw()
+	out.square = t:Chosen().square and t:Chosen().square.words
+	pad.square()
+	out.aimed = AIMED
+	t.chosen = "step:4"
+	t:Draw()
+	out.cross_button = pad.crossButton()
+	out.macro = _G["WCToolCrossErrands"]:GetAttribute("macrotext")
+	out.cross_words = prompt("PAD1")
+	t.chosen = "step:3"
+	t:Draw()
+	-- the rows' indent
+	local xs = {}
+	for i = 1, #t.items do
+		local row = t.list.rows[i]
+		for _, p in ipairs(row.points) do if p[1] == "TOPLEFT" then xs[p[4]] = true end end
+	end
+	local xl = {}
+	for x in pairs(xs) do xl[#xl + 1] = tostring(x) end
+	out.indent = table.concat(xl, ",")
+	return out
+end
+"""
+
+
+def shown_up(r):
+    while r is not None:
+        if not r["shown"]:
+            return False
+        r = r["parent"]
+    return True
+
+
+def main():
+    lua = luagame.runtime()
+    luagame.strict(lua)
+    lua.execute(GAME)
+    lua.execute(ERRANDS)
+    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
+    child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
+    if not child:
+        sys.exit("WC.ChildFrame not found in Engine.lua")
+    lua.execute(child.group(0))
+    for path in (os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
+                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"),
+                 os.path.join(ROOT, "addon", "WowCompanion_Errands", "ErrandsRoute.lua")):
+        lua.execute(open(path, encoding="utf-8").read())
+    # the ToolPage's tool: WC.ToolPage is wrapped to keep what it returns
+    lua.execute("local make = WC.ToolPage function WC.ToolPage(...) TOOL = make(...) return TOOL end")
+    lua.execute("PAGE = CreateFrame('Frame')")
+    walk = lua.execute(WALK)
+    o = walk(lua.eval("TOOL"))
+    problems = []
+
+    def want(name, got, expect):
+        if got != expect:
+            problems.append("%s: %r, wanted %r" % (name, got, expect))
+
+    want("the plans' rows", o["front"], "plan:Town run,errand:9")
+    want("the plans' labels", o["front_labels"], "FOLLOWING|STANDING")
+    want("a plan says its stops done of all", o["plan_right"], "2/5")
+    want("a plan says where the next stop is", o["plan_detail"], "next: Mailbox, 105 yd")
+    want("the plan followed has no Follow", o["plan_square"], None)
+    want("a standing errand's square", o["standing_square"], "Guide here")
+    want("the trail in a plan", o["trail"], "Errands  >  Town run")
+    want("circle in a plan names the plans", o["back"], "Errands")
+    want("a row a step", o["steps"], "step:1,step:2,step:3,step:4,step:5,step:6")
+    stops = str(o["stops"]).split("|")
+    if len(stops) != 5 or not stops[2].startswith("Mailbox"):
+        problems.append("a label at each of the five stops, naming it: %r" % o["stops"])
+    want("square on a step is Guide here", o["square"], "Guide here")
+    want("Guide here aims at that step", o["aimed"], 3)
+    want("a step's own button: cross is the secure button", o["cross_button"], "WCToolCrossErrands")
+    want("the button's macro is the errand's", o["macro"], "/run WCMailCollect()")
+    want("cross says the step's button", o["cross_words"], "Collect 3 sales")
+    want("the steps indented right of the vine", o["indent"], "34")
+    regions = list(lua.eval("REGIONS").values())
+    texts = [str(r["text"]) for r in regions if r["kind"] == "FontString" and shown_up(r) and r["text"]]
+    numbers = sorted(t for t in texts if t in ("1", "2", "3", "4", "5"))
+    # on the vine: 3, 4, 5 (two done stops ticked); on the route's map of 1454: 3 and 4 (Trak'gen elsewhere)
+    want("numbers on the vine and the route", numbers, ["3", "3", "4", "4", "5"])
+    tick = r"Interface\RaidFrame\ReadyCheck-Ready"
+    ticks = [r for r in regions if r["kind"] == "Texture" and r["texture"] == tick and shown_up(r)]
+    want("ticks: two done stops, on the vine and on the route", len(ticks), 4)
+    legs = [r for r in regions if r["kind"] == "Line" and shown_up(r)]
+    want("legs between the four stops on the Mailbox's map", len(legs), 3)
+    raw = [t for t in texts if re.search(r"\b(quest|item|NPC) \d+", t)]
+    if raw:
+        problems.append("a raw ID shown: %s" % raw[:3])
+    for p in problems:
+        print("FAIL", p)
+    if problems:
+        return 1
+    print("errands route: plans, the itinerary's vine and numbers, the route's pins and legs, a step's own button held")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,6 +1,6 @@
 -- The Counter's buying side, its rules (the AH browse and buy design,
--- player/research/ah-browse-buy-design-2026-12-04.md): pure, held by tools/test_auction_buy.py.
--- AuctionBuyTab.lua draws them; the presses are Market's (Trade.lua).
+-- player/research/ah-browse-buy-design-2026-12-04.md): pure, held by tools/test_auction_counter.py.
+-- AuctionBuying.lua and AuctionCounter.lua draw them; the presses are Market's (Trade.lua).
 --
 -- A ladder is its rungs, cheapest first: { { each, count, mine } }, one rung a price (and owner).
 -- A choice on it is { r, k }: every unit of the rungs above r and k of rung r (1..its count), what
