@@ -259,7 +259,7 @@ WC.Trade = {
 	Waiting = function() return { live = MAILOPEN, rows = { { kind = "sold", id = 2318, units = 10, money = 1045 } }, money = 1045 } end,
 	MailOpen = function() return MAILOPEN end, Pending = function() return PENDING end, Refusal = function() return nil end,
 	CancelPurchase = function(why) CANCELLED = why end, Fund = function() return nil end,
-	Me = function() return "Penny Fayth" end, Record = function() return RECORD or {} end,
+	Me = function() return "Test Character" end, Record = function() return RECORD or {} end,
 	Lengths = function() return { "12 Hours", "24 Hours", "48 Hours" } end,
 }
 """
