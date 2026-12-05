@@ -28,7 +28,7 @@ They run under Lua 5.1 (as the game's). For random maps and path points:
   11. Lifted calls a level's patch seen from a path point only when all of the patch lies within
      the reach, in 3D, of anywhere the player stood (the point's rounding, the height's error),
      and does call it seen from a point standing on it; schema 8's at line reads with its height
-  12. Checklist.lua, on stand-ins of the game and of Polestar's walking maps giving the levels'
+  12. Checklist.lua, on stand-ins of the game and of the walking maps (Sources.Ground) giving the levels'
      heights: a stacked cell's patches are each seen exactly when a path point with a height,
      read back from the journal or live, came within reach of it (Lifted), its levels answered
      when the last is, at that point's time; without heights in the walking maps, levels unknown
@@ -48,8 +48,8 @@ For random records of what Harvest saw:
      holiday is known as one (T.When) once looked for outside it
   9. T.Add (Places.lua) says a change exactly when the facts changed, and the facts from the
      records as Harvest hands them over equal those from the same records written and read back;
-     Sources.lua with no Polestar answers nothing (no ground, no reach)
-  10. no Lua file of the addon but Sources.lua names Polestar (the .toc declares what Sources.lua
+     Sources.lua with no walking maps installed answers nothing (no ground, no reach)
+  10. no Lua file of the addon but Sources.lua names another addon (the .toc declares what Sources.lua
      reads, tools/check_deps.py; what the tab shows, never "complete",
      is tools/test_checklist_window.py's)
 """
@@ -385,17 +385,19 @@ def main():
     for run in range(max(10, runs // 10)):
         states |= stacked(random.Random(rnd.randrange(1 << 30)), run, check)
     check(states == {"open", "answered", "unknown"}, "12: the stacked cells drawn were only %s" % sorted(states))
-    # 8: the adapter with no Polestar answers nothing
-    lua.execute("issecretvalue = nil Polestar = nil Polestar_NavEngine = nil")
+    # 8: Sources with no walking maps installed answers nothing
+    lua.execute("issecretvalue = nil C_AddOns = { GetAddOnInfo = function(name) return name, nil, nil, false, 'MISSING' end }")
     lua.execute(open(os.path.join(ADDON, "Game.lua"), encoding="utf-8").read())
     S = lua.execute(open(os.path.join(ADDON, "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
-    check(not S.HasGround() and S.Ground(1, 0, 0) is None and S.Reach(1, lua.table()) is None,
-          "Sources answers without Polestar")
-    # 10: Polestar is named only by the adapter
+    check(not S.HasGround(1) and S.Ground(1, 0, 0) is None and S.Reach(1, lua.table()) is None,
+          "Sources answers without walking maps")
+    # 10: another addon is named only by Sources.lua
     for path in glob.glob(os.path.join(ADDON, "*.lua")):
         name = os.path.basename(path)
         if name != "Sources.lua":
-            check("Polestar" not in open(path, encoding="utf-8").read(), "%s names Polestar" % name)
+            text = open(path, encoding="utf-8").read()
+            for other in ("Compendium_Walk", "CompendiumEGLink", "Polestar"):
+                check(other not in text, "%s names %s" % (name, other))
     for p in problems:
         print("FAIL", p)
     print("%d runs, seed %d: %s" % (runs, seed, "ok" if not problems else "%d problems" % len(problems)))
@@ -497,8 +499,6 @@ def stacked(rnd, run, check):
                     stack[(i, j, a * C + b)] = (e, so)
         return (bytes([1]) * (C * C), x0, y0, cs, C, bytes(spread)) + ((to_lua(lua, floors),) if heights else ())
 
-    lua.execute("""return function(ground) Polestar_NavEngine = { Ground = function(...) return ground(...) end,
-        Reach = function() return { Step = function() return true end } end } end""")(ground)
     points = []
     if heights and run % 5 == 1:
         # every walking cell of both levels walked over: each patch is seen, the cells answered
@@ -524,6 +524,11 @@ def stacked(rnd, run, check):
     g.NOW = 1000
     for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua"):
         lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
+    # the walking maps' stand-in in Sources.lua's place (their reader is tools/test_walkmaps.py's)
+    lua.execute("""return function(ground) local S = HarvestChecklist.Sources
+        S.HasGround = function() return true end
+        S.Ground = function(...) return ground(...) end
+        S.Reach = function() return { Step = function() return true end } end end""")(ground)
     Cl = g.HarvestChecklist
     Cl.Read()
     g.RUN()

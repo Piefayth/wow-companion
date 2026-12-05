@@ -3,7 +3,7 @@
 -- save keeps every chunk) and this session's path as Harvest writes it (Harvest.On), each
 -- walked (seen whole: every creature's nameplate could show) or only visited (the nameplate
 -- settings of its session's header lacked something), and what the
--- walking maps Sources.lua gives (when it has any) say of each cell: ground, water swum, none,
+-- walking maps Sources.lua gives (ours, tools/nav; none in instances) say of each cell: ground, water swum, none,
 -- none a walk from where players are reaches, levels further apart than a nameplate reaches
 -- (each seen once a path point with a height came within that reach of all of it, in 3D).
 -- Every record, read back or live, goes on to C.OnRecord's takers (Creatures.lua, BookTab.lua). The checklist
@@ -26,7 +26,7 @@ local lifted = {}   -- uiMapID -> { { x, y, z, ze, reach, time }, ... }: the pat
                     -- height, walked under trusted plates (G.Trusted)
 local clear = {}    -- uiMapID -> the cells under no fog: walked, or off
 local stamps = {}   -- uiMapID -> a count grown at each change of its clear cells (C.ClearStamp)
-local points = {}   -- uiMapID -> { [cell] = { x, y } }: the first walked point in each cell (a reach's seeds)
+local points = {}   -- uiMapID -> { [cell] = { x, y, z, ze } }: the first walked point in each cell, or its first with a height (a reach's seeds)
 local listeners = {}
 
 -- fn() runs whenever a cell is walked or visited, and once the journal is read
@@ -111,7 +111,9 @@ local function see(map, x, y, plates, time, z, ze)
 	local shut, full, part, none = clear[map], whole[map], visited[map], off[map] or {}
 	points[map] = points[map] or {}
 	local here = G.Cell(m, x / 1000 * m.w, y / 1000 * m.h)
-	if here and not points[map][here] then points[map][here] = { x = x, y = y } end
+	-- a cell's first point, or its first with a height (it tells which floor it was on)
+	local was = here and points[map][here]
+	if here and (not was or (z and not was.z)) then points[map][here] = { x = x, y = y, z = z, ze = ze } end
 	local changed = false
 	G.Visit(m, x, y, plates, function(cell, missing)
 		if full[cell] or none[cell] then return end
@@ -287,7 +289,8 @@ end)
 -- sea the game tires you in left out), each map read once a session when first asked, after
 -- the journal (its walked points seed the reach), tile by tile in slices, out of a fight. First,
 -- once a session for each instance map, where walks from where players are get to
--- (Sources.Reach: the database's fixed places and every cell's first walked point). A cell is
+-- (Sources.Reach: the flight and transport nodes the maps were built with, and every cell's
+-- first walked point, its first with a height where one has it). A cell is
 -- then ground, water (swum), "none" (no ground or water), "unreachable" (only what no walk
 -- gets to) or "elsewhere" (only ground the game puts on another map, C.Elsewhere: a child map's
 -- rectangle holds its parent's and neighbours' ground, where the player stands on those maps;
@@ -295,8 +298,8 @@ end)
 -- Azshara's), none of the last three asked about; and a cell of ground or water may have levels further apart
 -- than G.REACH (a plate's reach counts height), each level's patches seen by the path's points with a height (lift) when the
 -- walking maps give the levels' heights. Where the walking maps
--- cannot tell (not in memory, instances, other maps), cells stay as they are and the map is
--- read again when next asked. Without walking maps, nothing is read and every cell is ground.
+-- cannot tell (a part that would not load), cells stay as they are and the map is read again
+-- when next asked. Where none are installed (instances), nothing is read and every cell is ground.
 local reads = {}   -- uiMapID -> "reading", "read", or "partial" (some tiles unread)
 local jobs = {}    -- { map, m, inst, top, left, tiles, found, unknown, partial, own }, oldest first
 local reaches = {} -- instance map -> { handle (Sources.Reach's), done }
@@ -310,7 +313,7 @@ local function seedsOn(inst)
 		local i, top, left = R.MapOrigin(map)
 		if m and i == inst then
 			for _, p in pairs(cells) do
-				out[#out + 1] = { x = top - p.y * m.h / 1000, y = left - p.x * m.w / 1000 }
+				out[#out + 1] = { x = top - p.y * m.h / 1000, y = left - p.x * m.w / 1000, z = p.z, ze = p.ze }
 			end
 		end
 	end
@@ -381,10 +384,10 @@ local function readTiles(self)
 	if not jobs[1] then self:SetScript("OnUpdate", nil) end
 end
 function C.Walk(map)
-	if reads[map] == "reading" or reads[map] == "read" or not C.Map(map) or not C.Sources.HasGround() then return end
+	if reads[map] == "reading" or reads[map] == "read" or not C.Map(map) then return end
 	-- the map's top left in the world (x north, y west) and the instance map it lies on
 	local inst, top, left = R.MapOrigin(map)
-	if not inst then return end
+	if not inst or not C.Sources.HasGround(inst) then return end
 	local m = C.Map(map)
 	-- the map the game puts a point on (H.Place's GetBestMapForUnit reads the same assignments):
 	-- nil when it is this one
@@ -412,9 +415,8 @@ end
 -- 2026-12-05). Their tiles' cells are 4.17 yd, the Compendium's squares' size; C.Off is
 -- of whole cells (G.CELL) only, and Orgrimmar has none of them (2026-12-05).
 function C.Ground(map, east, south, ms)
-	if not C.Sources.HasGround() then return true end
 	local inst, top, left = R.MapOrigin(map)
-	if not inst then return true end
+	if not inst or not C.Sources.HasGround(inst) then return true end
 	local x, y = top - south, left - east
 	-- a tile read once is kept and answers every point on it (each point read its tile again, 25 ms
 	-- of decoding a call; and two callers reading in slices dropped each other's read, so a moving

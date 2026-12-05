@@ -98,7 +98,7 @@ def pack(lv, whole):
     return out, head
 
 
-NAMES = {0: "Eastern Kingdoms", 1: "Kalimdor"}
+NAMES = {0: "the Eastern Kingdoms", 1: "Kalimdor"}
 
 
 def addon(map_id, part=None):
@@ -112,7 +112,8 @@ def toc(title, notes, needs, files):
 
 def sources(map_id, tiles, head):
     """The addons: {addon name: [(file name, text)]}: the map's (its reach, drops and which part holds each tile)
-    and its parts (the tiles, about FILE bytes each), each loaded on demand: a part when a tile in it is first asked."""
+    and its parts (the tiles, about FILE bytes each), each loaded on demand by Sources.lua: the map's when the map is
+    first asked about, a part (into the map's table) when a tile in it is."""
     parts, part, size = [], [], 0
     which = np.zeros(4096, np.uint8)
     for (tx, ty), s in sorted(tiles.items()):
@@ -135,8 +136,8 @@ def sources(map_id, tiles, head):
                       map_id, head["reach"], head["drops"], text(which.tobytes())))]}
     for i, part in enumerate(parts, 1):
         out[addon(map_id, i)] = [(addon(map_id, i) + ".toc", toc("Compendium: walking maps, %s, part %d" % (name, i),
-                                                                "The tiles of a stretch of %s's walking maps, loaded when the Compendium first asks about one." % name,
-                                                                main, ["Tiles.lua"])),
+                                                                "A stretch of the walking maps of %s, loaded when the Compendium first asks about a tile in it." % name,
+                                                                "Harvest_Checklist", ["Tiles.lua"])),
                                  ("Tiles.lua", "local T=HarvestChecklist.Sources.Maps[%d].tiles\n" % map_id + "".join(part))]
     return out
 

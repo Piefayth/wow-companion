@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: Compendium: walking maps, Kalimdor
+## Notes: Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for the Compendium. Loaded when the Compendium first asks about this map.
+## Group: WowCompanion
+## LoadOnDemand: 1
+## Dependencies: Harvest_Checklist
+## Author: WoW Companion
+
+Map.lua

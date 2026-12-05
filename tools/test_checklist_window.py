@@ -217,6 +217,11 @@ C_Map = {
 	GetMapRectOnMap = function() return 0.2, 0.4, 0.2, 0.4 end,
 	GetWorldPosFromMapPos = function() return 0, { x = 0, y = 0 } end,
 }
+-- no walking maps installed (the planted world stands in for them in Sources.lua's place)
+C_AddOns = {
+	GetAddOnInfo = function(name) return name, nil, nil, false, "MISSING" end,
+	LoadAddOn = function() return false, "MISSING" end,
+}
 MOUSE = false
 WC = {
 	Mouse = function() return MOUSE end,
@@ -1351,23 +1356,24 @@ do
 		problem("planted creature 4's area is not listed apart from a spot")
 	end
 end
--- A tile the walking maps cannot tell (Polestar's engine answering nil) is ground, as with no
+-- A tile the walking maps cannot tell (Sources.Ground answering nil) is ground, as with no
 -- walking maps at all, never "no ground" (that cut every square of Bounty Hunter Kolark's tiers in
 -- Orgrimmar, his own spot too, live, 2026-12-05); a tile with nothing (false) is none
-if Polestar_NavEngine then
-	local was = Polestar_NavEngine.Ground
+if WALK then
+	local Src = HarvestChecklist.Sources
+	local was = Src.Ground
 	-- (points far off every tile read before: a tile read is kept)
-	Polestar_NavEngine.Ground = function() return nil end
+	Src.Ground = function() return nil end
 	if C.Ground(MAP, -90000, -90000, 1) ~= true then problem("a tile the walking maps cannot tell is not ground") end
-	Polestar_NavEngine.Ground = function(_, x, y) return false, x - 1, y - 1, 2, 1 end
+	Src.Ground = function(_, x, y) return false, x - 1, y - 1, 2, 1 end
 	if C.Ground(MAP, -80000, -80000, 1) ~= false then problem("a tile the walking maps hold nothing on is ground") end
 	-- a tile read once answers the points on it without reading it again
 	local reads = 0
-	Polestar_NavEngine.Ground = function(_, x, y) reads = reads + 1 return string.rep("\1", 16), x - 50, y - 50, 25, 4 end
+	Src.Ground = function(_, x, y) reads = reads + 1 return string.rep("\1", 16), x - 50, y - 50, 25, 4 end
 	C.Ground(MAP, -70000, -70000, 1)
 	C.Ground(MAP, -70010, -70010, 1)
 	if reads ~= 1 then problem("the walking maps' tile read %d times for two points on it", reads) end
-	Polestar_NavEngine.Ground = was
+	Src.Ground = was
 end
 -- A creature's own page shows where it may be whatever row the cursor is on, unless the row is a
 -- thing with a place of its own or an item's price chart (the cursor's thing, else the page's
@@ -1826,7 +1832,8 @@ def setup(seed, plant=False, claims=False):
         chunks, now = planted(lua, M)
         # walking maps: ground everywhere, the game putting MAP's west on a neighbouring map
         g.WEST = WEST
-        lua.execute(r"""Polestar_NavEngine = {
+        lua.execute(r"""WALK = {
+            HasGround = function() return true end,
             Ground = function(inst, x, y)
                 local C, T = 64, HarvestChecklist.Grid.TILE
                 return string.rep("\1", C * C), x - T / 2, y - T / 2, T / C, C, string.rep("\0", C * C)
@@ -1847,6 +1854,8 @@ def setup(seed, plant=False, claims=False):
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         lua.execute(text)
+    # the walking maps' stand-in in Sources.lua's place (their reader is tools/test_walkmaps.py's)
+    lua.execute("if WALK then for k, v in pairs(WALK) do HarvestChecklist.Sources[k] = v end end")
     lua.execute(BUILD)
     return lua, hidden
 

@@ -32,7 +32,7 @@ KNOWN = os.path.join(HERE, "deps_known.txt")
 
 # globals of other authors' addons we may read, and the addon that owns each
 THEIRS = {
-    "Polestar": "Polestar", "Polestar_NavEngine": "Polestar_Nav", "DungeonNav": "DungeonNav",
+    "Polestar": "Polestar", "DungeonNav": "DungeonNav",
     "DungeonNavFrame": "DungeonNav", "DungeonNavLocator": "DungeonNav", "DungeonNavUrlBox": "DungeonNav",
     "GearQuest": "GearQuestForever", "GearQuestForever": "GearQuestForever", "Questie": "Questie",
     "QuestieTrace": "QuestieTrace", "TomTom": "TomTom", "Auctionator": "Auctionator", "LayerSwap": "LayerSwap",

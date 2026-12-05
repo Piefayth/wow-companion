@@ -1,35 +1,42 @@
-# Our own walking maps (a design note; the engine is not built)
+# Our own walking maps
 
 Walking maps built by us from the game client's own terrain, buildings and doodads
-(`tools/nav/`), so the Compendium's ground questions need no other addon's maps. What is
-measured is in the player's research note of 2026-12-04; this is the design that follows from
-it. Nothing here ships yet.
+(`tools/nav/`), so the Compendium's ground questions need no other addon's maps. What was
+measured is in the player's research note of 2026-12-04 (player/research/own-walking-maps-2026-12-04.md).
+Built and read since 2026-12-05; this note says what the maps are and how the Compendium reads them.
 
 ## What the maps are
 
-For each map tile (533.33 yd, 128 x 128 cells of 4.17 yd, the cell `Sources.lua` already
-answers in): every surface a player can stand on in each cell, with
+For each map tile (533.33 yd, 128 x 128 cells of 4.17 yd, the cell `Sources.lua` answers in):
+every surface a player can stand on in each cell, with
 
 - its **height** (quarter yards),
 - its **kind**: ground, or water swum (the sea that tires is no surface),
 - its **component**: the set of surfaces joined by walking (steps of a jump's height at most,
   under the game's 50 degree slope limit, through no wall).
 
-And for the map: which components hold a fixed place (a flight or transport node), and the
-**drops**: pairs of components, a fall of at most 14.57 yd leading one way from the first to the
-second.
+And for the map: which components a walk from a fixed place (the client's flight and transport
+nodes, `TaxiNodes`) reaches, and the **drops**: pairs of components, a fall of at most 14.57 yd
+leading one way from the first to the second.
+
+Every surface is kept, reached from a fixed place or not: the player's own walked points seed the
+reach in game, and the ground only they reach (Hyjal's side) must be there.
 
 Reach is therefore never a flood over cells in the game. "Where can a walk from these points
-get to" is: the components those points stand on, and what the drops lead to from them. A
-few thousand table steps, against seconds of Lua for a flood over surfaces.
+get to" is: the components those points stand on, and what the drops lead to from them, over
+the fixed places' reach the maps carry. A few thousand table steps.
 
 ## The files
 
-`tools/nav/pack.py` writes, per map, `Nav<map>.lua` (the map's part) and `Nav<map>_<n>.lua`
-(the tiles, about 2 MB a file); `tools/nav/reader.lua` reads them, and
-`tools/test_walkmaps.py` holds the two to each other under Lua 5.1. A tile is one string,
-zlib in base64 (`C_EncodingUtil.DecodeBase64`, `DecompressString`), decoded when first asked
-for:
+`python tools/nav/pack.py <map>` writes, per map, load-on-demand data addons in the WowCompanion
+group, each needing `Harvest_Checklist` (so a dictation install, without the Agent, leaves them out):
+
+- `Compendium_Walk<map>`: `Map.lua`, `HarvestChecklist.Sources.Maps[<map>] = { reach, drops, parts, tiles = {} }`
+  (reach a byte a component: 2 walked to from a fixed place, 1 by a drop only, 0 not; drops pairs of
+  uint32 as byte planes, sorted by the component left; parts a byte a tile, the part holding it);
+- `Compendium_Walk<map>_<n>`: `Tiles.lua`, about 2 MB of tiles into that table.
+
+A tile is one string, zlib in base64 (`C_EncodingUtil.DecodeBase64`, `DecompressString`):
 
     n         uint32            surfaces, in order of cell (I * 128 + J) then height
     counts    16384 x uint8     surfaces of each cell
@@ -38,38 +45,27 @@ for:
     comp      n x uint16        an index into the tile's components (two byte planes)
     comps     uint16, then that many uint32 (four byte planes): the map's component numbers
 
-Measured: Kalimdor 5.3 MB and Eastern Kingdoms 4.3 MB with only what a walk from a fixed place
-reaches (15.7 MB for Kalimdor with every surface); loaded in 0.04 s; a tile's answer in 4.6 ms
-of Lua 5.1.
+Kalimdor 15.7 MB in 9 addons, the Eastern Kingdoms 12.2 MB in 7 (build 1.60.1.71139).
 
-## The engine addon
+## The reader
 
-One addon, load on demand, with one more per continent for its tiles (a new folder needs a
-game restart; a continent's files load when the player is first on it). It answers what
-`addon/Harvest_Checklist/Sources.lua` asks today, so `Sources.lua` stays the only file that
-names a walking engine and loses its Polestar parts in the same change:
+`addon/Harvest_Checklist/Sources.lua` is the only reader (`tools/test_walkmaps.py` holds it to
+`pack.py` under Lua 5.1):
 
-- `Ground(inst, x, y, reach, ms)` -> `s, x0, y0, cs, C, spread, floors` exactly as
-  `Sources.lua` documents them: `reader.lua`'s `Ground` is already this, per tile. A tile's
-  decode is under a frame's budget, so `ms` needs no slicing; the decoded tiles are kept in a
-  small cache (the last dozen: a decoded tile is four tables of its surfaces, some thousands of entries each).
-- `Reach(inst, points)` -> a handle whose `Step` is done at once: each point's component (its
-  tile read, the surface nearest the point's height, or the highest when it has none), then
-  the drops from those and from the fixed places.
-- A surface's reach has three answers, and the caller chooses which it shows: walked to (its
-  component holds a fixed place or one of the player's points), by a drop only, not at all.
-  `Sources.lua`'s 3 ("surfaces here, none reached") stays; "by a drop only" is a new fact a
-  cell can carry.
+- the map's addon is loaded when the map is first asked about, a part when a tile in it is: one
+  load a call (the caller asks again), never in a fight;
+- `Ground(inst, x, y, reach, ms)` -> `s, x0, y0, cs, C, spread, floors`, read in slices of `ms`;
+  the last 32 tiles read are kept, and a read under way is resumed by whoever asks next;
+- `Reach(inst, points)` -> a handle whose `Step(ms)` reads the points' tiles in slices: a point
+  seeds the components of the floor it stood on (the cell's one floor its height allows, within
+  its error; every floor when it has no height), and a cell where more than one floor is allowed
+  seeds nothing; then the drops from those;
+- an instance map with no maps installed answers nothing (every cell ground), as does a tile
+  whose part would not load.
 
-Nothing class- or player-specific is in the maps; they are the same for every player of a
-build. They are rebuilt per client build (`tools/nav/build.py`, about four minutes a
-continent) and would ship as the addon's data.
+## Open
 
-## What must be true before it is built
-
-- The reach question of the research note is settled in game (whether the ground Polestar's
-  maps hold beyond slopes steeper than 50 degrees is walked): it decides the step and slope
-  rules, and so every component.
-- What is kept beyond the fixed places' reach is decided (ground only the player's own points
-  reach exists: Hyjal's side): every surface (three times the size), or a stated rule.
+- Whether the ground Polestar's maps hold beyond slopes steeper than 50 degrees is walked (the
+  research note's four test spots): it decides the step and slope rules, and so every component.
 - Insides like Blackrock Mountain's join to the outside.
+- Instances and Zephras Isle are not built.

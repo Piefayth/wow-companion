@@ -22,8 +22,10 @@ on what the critiques found by this replay, which the planted and random worlds 
     python -I tools/book_replay.py [uiMapID x y ...] [--character ID]   (needs `pip install lupa`)
 
 Each map is stood on at x, y (0-1 of the map; default Orgrimmar 1454 at 0.5, 0.6). The character
-is the one with the most sessions in the journal unless named. Map sizes are the stand-in's
-(Orgrimmar's approximate, others 5000 by 3333 yd): yards and pixels are indicative, counts exact.
+is the one with the most sessions in the journal unless named. The map stood on is placed where the
+client puts it (its size, instance map and corner, from the client's tables, tools/gamedata.py) with
+our walking maps loaded on demand from addon/Compendium_Walk* as the game loads them, and what they
+said of its cells counted; other maps' sizes are the stand-in's (5000 by 3333 yd).
 """
 import collections
 import glob
@@ -558,7 +560,7 @@ if PREREAD then
 			squares, looked, there, best and ("%d of %d"):format(best[1], best[2]) or "none", empty)
 		-- the open edge of where it Weakly may be (BookTab's UI.openEdge), the orphan's and Bounty Hunter
 		-- Kolark's (the player's shadow walk, 2026-12-05): each side's neighbour outside the shape and
-		-- looked at fewer than 10 times (no walking maps here: every square ground, as Sources says);
+		-- looked at fewer than 10 times on ground the walking maps hold;
 		-- made in slices in game, its whole time said
 		for _, who in ipairs({ { 14499, "the Horde Orphan" }, { 14182, "Bounty Hunter Kolark" } }) do
 			local pl = T.Places(f, 1454, mm, who[1])
@@ -864,6 +866,17 @@ if MARKET then
 		end
 	end
 end
+-- what the walking maps (ours, when the map stood on is placed where the client puts it) said of its cells
+do
+	local kinds, swum, cells = {}, 0, C.Map(MAP) and C.Map(MAP).cols * C.Map(MAP).rows or 0
+	for _, kind in pairs(C.Off(MAP)) do kinds[kind] = (kinds[kind] or 0) + 1 end
+	for _ in pairs(C.Swim(MAP)) do swum = swum + 1 end
+	local maps = HarvestChecklist.Sources.Maps[WALK_INST or -1]
+	local tiles = 0
+	for _ in pairs(maps and maps.tiles or {}) do tiles = tiles + 1 end
+	say("  the walking maps on %d: %s; of its %d cells %d none, %d unreachable, %d elsewhere, %d water; %d tiles loaded",
+		MAP, maps and "ours" or "none", cells, kinds.none or 0, kinds.unreachable or 0, kinds.elsewhere or 0, swum, tiles)
+end
 return out, bad
 """
 
@@ -909,6 +922,52 @@ def market_files():
     return saved[-1], sales if os.path.exists(sales) else None, game.faction() or "Horde"
 
 
+def walking(lua, map_):
+    """Our walking maps as the game has them (addon/Compendium_Walk*, loaded on demand), with the map stood on
+    put where the client puts it (UiMapAssignment: its instance map, its top left and size), so the journal's
+    points and the maps meet; without the client's tables, none (every square ground, as Sources says)."""
+    import base64
+    import zlib
+    try:
+        import gamedata
+        rows = gamedata.by(gamedata.table("UiMapAssignment"), "UiMapID").get(str(map_))
+    except Exception:  # noqa: BLE001 (no client tables on this PC: the replay goes without walking maps)
+        rows = None
+    if not rows or len(rows) != 1:
+        return
+    a = rows[0]
+    r = [float(a["Region_%d" % i]) for i in range(6)]
+    if [float(a[k]) for k in ("UiMin_0", "UiMin_1", "UiMax_0", "UiMax_1")] != [0, 0, 1, 1]:
+        return
+    addons = os.path.join(ROOT, "addon")
+
+    def files(name):
+        toc = os.path.join(addons, name, name + ".toc")
+        if not os.path.exists(toc):
+            return None
+        return [os.path.join(addons, name, line.strip()) for line in open(toc, encoding="utf-8") if line.strip().endswith(".lua")]
+
+    def load(name):
+        for f in files(name) or ():
+            lua.execute(open(f, encoding="ascii").read())
+        return files(name) is not None
+    wrap = lua.eval("function(f) return function(...) return f(...) end end")
+    g = lua.globals()
+    g.C_AddOns = lua.table(GetAddOnInfo=wrap(lambda name: (name, None, None, True, None if files(name) else "MISSING")),
+                           LoadAddOn=wrap(load))
+    # the stand-in's base64 is the identity and its zlib takes base64: Python's bytes never pass through Lua as text
+    g.C_EncodingUtil = lua.table(DecodeBase64=wrap(lambda s: s), DecompressString=wrap(lambda s, _=None: zlib.decompress(base64.b64decode(s))))
+    g.WALK_MAP, g.WALK_INST, g.WALK_TOP, g.WALK_LEFT, g.WALK_W, g.WALK_H = map_, int(a["MapID"]), r[3], r[4], r[4] - r[1], r[3] - r[0]
+    lua.execute("""
+        Enum.CompressionMethod = { Zlib = 1 }
+        local size, pos = C_Map.GetMapWorldSize, C_Map.GetWorldPosFromMapPos
+        C_Map.GetMapWorldSize = function(map) if map == WALK_MAP then return WALK_W, WALK_H end return size(map) end
+        C_Map.GetWorldPosFromMapPos = function(map, p)
+            if map == WALK_MAP then return WALK_INST, { x = WALK_TOP - p.y * WALK_H, y = WALK_LEFT - p.x * WALK_W } end
+            return pos(map, p)
+        end""")
+
+
 def run(texts, character, map_, x, y, preread, hide=(), market=None):
     lua = luagame.runtime()
     luagame.strict(lua)  # the stand-in's Known/Unknown (test_checklist_window's setup does the same)
@@ -922,6 +981,7 @@ def run(texts, character, map_, x, y, preread, hide=(), market=None):
     g.CLOCK = time.perf_counter
     g.PX, g.PY = x, y
     lua.execute(SETUP)
+    walking(lua, map_)
     engine = open(os.path.join(tcw.CORE, "Engine.lua"), encoding="utf-8").read()
     lua.execute(re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine).group(0))
     for name in ("Style.lua", "Nav.lua", "Chart.lua", "Aim.lua"):

@@ -142,9 +142,9 @@ def packed():
     root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "addon", "Harvest_Checklist")
     S = lua.execute(open(os.path.join(root, "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
     main = addons["Compendium_Walk9"][0][1]
-    check("pack: the map's addon loads on demand and needs the Compendium, a part needs the map's",
+    check("pack: the map's addon and its parts load on demand and need the Compendium",
           "## LoadOnDemand: 1" in main and "## Dependencies: Harvest_Checklist" in main and len(addons) >= 2
-          and all("## Dependencies: Compendium_Walk9\n" in files[0][1] for name, files in addons.items() if name != "Compendium_Walk9"))
+          and all("## Dependencies: Harvest_Checklist\n" in files[0][1] for name, files in addons.items() if name != "Compendium_Walk9"))
     check("Sources: maps where they are installed, none elsewhere", S.HasGround(9) and not S.HasGround(8) and S.Ground(8, 0, 0) is None)
     x0, y0 = (31 - 7) * TILE, (31 - 3) * TILE
     mine = lv[3, 7]
