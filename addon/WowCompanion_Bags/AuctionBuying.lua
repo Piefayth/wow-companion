@@ -933,8 +933,7 @@ function X.BuyPlace(id, opts)
 			-- a listing: its price on the chart, and what is its own
 			local r = item.listing
 			if #reads > 0 then
-				tool.chart:Plot(reads, r.each)
-				tool.chart:Range(14 * 86400, time(), false)
+				tool.chart:Plot(reads, r.each, nil, 14 * 86400, time(), false)
 			end
 			lines[#lines + 1] = { text = r.link or itemName(id) or WAIT, kind = "title" }
 			if isGear(id) then
@@ -950,8 +949,7 @@ function X.BuyPlace(id, opts)
 			-- the ladder, the rungs the quantity reaches lit
 			local rungs, reach = place.rungs or {}, place.reach or 0
 			if #reads > 0 then
-				tool.chart:Plot(reads, rungs[reach] and rungs[reach].each or nil)
-				tool.chart:Range(14 * 86400, time(), false)
+				tool.chart:Plot(reads, rungs[reach] and rungs[reach].each or nil, nil, 14 * 86400, time(), false)
 			end
 			local most = 1
 			local shown = math.min(#rungs, math.max(6, reach))
