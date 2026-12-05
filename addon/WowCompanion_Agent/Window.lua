@@ -301,8 +301,9 @@ end
 -- the wall) the transcript fills the well, and the scroll bar (Core's
 -- ScrollBar.lua) stands over its right end, so each turn's stone runs on behind
 -- the bar to the edge. Returns the bar's column, its arrows and the top shadow.
-local function chatInsides(chatWell, messages)
+local function chatInsides(chatWell, messages, top)
 	local EDGE = INSET
+	top = top or 0
 	local level = chatWell:GetFrameLevel()
 	-- the floor under the wall's foot, where the turns' stone (from EDGE) does
 	-- not reach: the darker slate, as the player's turns are
@@ -312,7 +313,7 @@ local function chatInsides(chatWell, messages)
 	floor:SetPoint("TOPLEFT", FLOOR, -FLOOR)
 	floor:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
 	messages.scroll:ClearAllPoints()
-	messages.scroll:SetPoint("TOPLEFT", chatWell, "TOPLEFT", EDGE, -EDGE)
+	messages.scroll:SetPoint("TOPLEFT", chatWell, "TOPLEFT", EDGE, -(EDGE + top))
 	messages.scroll:SetPoint("BOTTOMRIGHT", chatWell, "BOTTOMRIGHT", -EDGE, EDGE)
 	messages.scroll:SetFrameLevel(level + 1)
 	messages.content:SetFrameLevel(level + 2)
@@ -325,7 +326,7 @@ local function chatInsides(chatWell, messages)
 	-- with no edge where the shadow stops.
 	local FADE = 48
 	local lip = CreateFrame("Frame", nil, chatWell)
-	lip:SetPoint("TOPLEFT", chatWell, "TOPLEFT", INSET, -INSET)
+	lip:SetPoint("TOPLEFT", chatWell, "TOPLEFT", INSET, -(INSET + top))
 	lip:SetPoint("TOPRIGHT", column, "TOPLEFT", -6, 0)
 	lip:SetHeight(24)
 	lip:SetFrameLevel(level + 5)
@@ -407,21 +408,29 @@ local function buildTabs(frame, messages)
 		text = "Empty the chat of the conversation in view. The agent remembers it all, and the other conversations' chats stay.",
 		onClick = function() WC.Companion.clear() end })
 
-	-- The Chat page: its header (the conversation in view and its state), the conversations as its
-	-- views row under the header band (ConvList.lua), the transcript its one well.
+	-- The Chat page: its header (the conversation in view and its state) and its well, the same box
+	-- as every tab's page well; inside it, first, the conversations as its views row
+	-- (ConvList.lua: the tapered tabs) standing on a rail, the thick vine across the well into its
+	-- border at both ends, and under the rail the transcript, so no tab touches the scrolling stone
+	-- (the art direction, player/research/companion-art-direction.md, section 2).
 	frame.chatParts = frame.chatParts or {}
 	local chatHead = header(frame)
 	table.insert(frame.chatParts, chatHead)
-	local views = CreateFrame("Frame", nil, frame)
-	views:SetPoint("TOPLEFT", RIM, -RULE_FOOT)
-	views:SetPoint("TOPRIGHT", -RIM, -RULE_FOOT)
-	views:SetHeight(WC.Companion.VIEWS_H)
-	table.insert(frame.chatParts, views)
-	-- The transcript sits in a well of its own under them, with its scroll
-	-- arrows inside it; the raised frame around them keeps only the waiting line.
 	local chatWell = inset(frame)
-	chatWell:SetPoint("TOPLEFT", RIM + GAP, -(RULE_FOOT + WC.Companion.VIEWS_H + GAP))
+	chatWell:SetPoint("TOPLEFT", RIM + GAP, -WELL_TOP)
 	table.insert(frame.chatParts, chatWell)
+	local views = CreateFrame("Frame", nil, chatWell)
+	views:SetPoint("TOPLEFT", INSET, -INSET)
+	views:SetPoint("TOPRIGHT", -INSET, -INSET)
+	views:SetHeight(WC.Companion.VIEWS_H)
+	views:SetFrameLevel(chatWell:GetFrameLevel() + 6)
+	local RAIL = 16 -- the vine's strip, centred on the tabs' feet
+	local rail = CreateFrame("Frame", nil, chatWell)
+	rail:SetHeight(RAIL)
+	rail:SetPoint("LEFT", views, "BOTTOMLEFT", -INSET, 0)
+	rail:SetPoint("RIGHT", views, "BOTTOMRIGHT", INSET, 0)
+	rail:SetFrameLevel(views:GetFrameLevel() + WC.ConvLooks.OVER + 4)
+	WC.Style.VineLine(rail, "Thick", false, false, false)
 	-- with the mouse, a right click on the chat opens its menu, as triangle does
 	-- (the window under it takes the mouse already, so this takes nothing new)
 	chatWell:EnableMouse(true)
@@ -499,7 +508,7 @@ local function buildTabs(frame, messages)
 	end
 	chatWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), WELL_FOOT)
 	WC.Module("RequestBox"):On("INPUT_MODE", frame.placeAsk)
-	local column, up, down, lip = chatInsides(chatWell, messages)
+	local column, up, down, lip = chatInsides(chatWell, messages, WC.Companion.VIEWS_H + RAIL / 2)
 	for _, part in ipairs({ column, up, down, lip }) do table.insert(frame.chatParts, part) end
 	-- the d-pad scrolls the chat (WindowKeys.lua): the arrows are the mouse's
 	WC.MarkIgnored(up)
