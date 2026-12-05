@@ -54,7 +54,7 @@ local PAD = S.HEAD_PAD -- the trail's words from the header band's left end
 -- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
 -- the need's name (two lines' room, never cut: a word too long for its tile has a short name, p.short),
 -- the nearest's distance at its foot (none while the journal is read: the status line says so)
-local TILE = { h = 112, min = 100, gap = 8, most = 5, icon = 24 }
+local TILE = { h = 120, min = 100, gap = 8, most = 5, icon = 36 } -- its picture large enough for the bark rim (Style.Icon)
 local STATUS_H = 26 -- Home's status line under the search: the journal's bar while it is read, then what is known
 local SHOW = 5          -- a thing's section shows this many rows, then "All n"
 local NEAR = 100        -- Nearby's first heading: within this many yards
@@ -4163,13 +4163,13 @@ function UI.tileArt(b)
 	art.slab = b:CreateTexture(nil, "BACKGROUND", nil, 1)
 	art.slab:SetPoint("TOPLEFT", 1, -1)
 	art.slab:SetPoint("BOTTOMRIGHT", -1, 1)
-	S.Stone(art.slab, "claude", 0.9)
+	S.Stone(art.slab, "claude")
 	art.all[1] = art.slab
 	local c = S.BRONZE
 	for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
 		{ "TOPLEFT", "BOTTOMLEFT", false }, { "TOPRIGHT", "BOTTOMRIGHT", false } }) do
 		local t = b:CreateTexture(nil, "BORDER")
-		t:SetColorTexture(c[1], c[2], c[3], 1)
+		t:SetColorTexture(c[1], c[2], c[3], S.CONTAINER_LINE)
 		t:SetPoint(side[1])
 		t:SetPoint(side[2])
 		if side[3] then t:SetHeight(1) else t:SetWidth(1) end
@@ -4179,35 +4179,26 @@ function UI.tileArt(b)
 	return art
 end
 local function makeRow(i)
-	local solid, LIT = UI.solid, S.LIT
+	local solid = UI.solid
 	local b = WC.ChildFrame("Button", UI.content, true)
 	b:SetHeight(ROW_H)
-	-- the search's field (Home's Find, a box to type in), as every list's (Style.lua's row:SetField):
-	-- sunk in a bark rim, its words from the field's left, the magnifier at its right
-	b.field = solid(b, "BACKGROUND", 2)
-	b.field:SetPoint("TOPLEFT", 2, -3)
-	b.field:SetPoint("BOTTOMRIGHT", -2, 3)
-	b.field:SetVertexColor(0, 0, 0, 0.45)
+	-- the search's field (Home's Find, a box to type in), every list's (Style.Field), the magnifier
+	-- at its right
+	b.field = S.Field(b, 0, 1, 0, 1)
 	b.lens = b:CreateTexture(nil, "ARTWORK")
-	b.lens:SetSize(20, 20)
+	b.lens:SetSize(18, 18)
 	b.lens:SetPoint("RIGHT", -12, 0)
 	b.lens:SetAtlas("common-search-magnifyingglass")
-	-- lit, the window's one selection (Style.List's): a bronze wash, a bright bronze line at its top
-	-- and foot, its name in gold
-	b.lit = solid(b, "BACKGROUND", 3)
-	b.lit:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], LIT.wash)
-	b.litTop = solid(b, "BORDER", 2)
-	b.litTop:SetHeight(1)
-	b.litFoot = solid(b, "BORDER", 2)
-	b.litFoot:SetHeight(1)
-	for _, t in ipairs({ b.litTop, b.litFoot }) do t:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], LIT.line) end
-	for _, t in ipairs({ b.field, b.lens, b.lit, b.litTop, b.litFoot }) do t:Hide() end
+	-- lit, the window's one selection (Style.Lamp)
+	b.lit = S.Lamp(b)
+	b.field:SetShown(false)
+	b.lens:Hide()
 	-- the hairline under a row, as every list's (Style.lua)
-	b.rule = solid(b, "BACKGROUND", 1)
-	b.rule:SetPoint("BOTTOMLEFT")
-	b.rule:SetPoint("BOTTOMRIGHT")
-	b.rule:SetHeight(1)
-	b.rule:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.16)
+	b.rule = solid(b, "BACKGROUND", 3)
+	b.rule:SetPoint("BOTTOMLEFT", 10, 0)
+	b.rule:SetPoint("BOTTOMRIGHT", -10, 0)
+	b.rule:SetHeight(S.Pixel(b))
+	b.rule:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.14)
 	b.icon = b:CreateTexture(nil, "ARTWORK")
 	b.icon:SetPoint("CENTER", b, "LEFT", 20, 0)
 	b.chev = b:CreateTexture(nil, "OVERLAY")
@@ -4412,21 +4403,22 @@ function UI.paintRow(b, it)
 	if it.placeholder then dim = "hint" end
 	if b.shownDim ~= dim then
 		b.shownDim = dim
-		b.base = dim == "dim" and UI.DIM or dim == "unseen" and UI.UNSEEN or dim == "hint" and S.CAPTION or S.PARCHMENT
+		b.base = dim == "dim" and UI.DIM or dim == "unseen" and UI.UNSEEN or dim == "hint" and S.FIELD_HINT or S.PARCHMENT
 		UI.setLit(b, b.isLit)
 	end
 	if b.shownUnseen ~= unseen then b.shownUnseen = unseen S.IconAlpha(b.icon, unseen and 0.6 or 1) end
 	if b.shownRight ~= right then b.shownRight = right b.right:SetText(right) end
 	b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
 end
--- a row lit or not: the wash and its lines, its name in gold over its own colour
+-- a row lit or not: the lamp, its name in gold over its own colour; the search's field by its own
+-- line, its words as they were
 function UI.setLit(b, on)
 	on = on and true or false
 	b.isLit = on
-	b.lit:SetShown(on)
-	b.litTop:SetShown(on)
-	b.litFoot:SetShown(on)
-	local c = on and S.GOLD or b.base or S.PARCHMENT
+	local box = b.form == "box"
+	b.lit:SetShown(on and not box)
+	b.field:Lit(on and box)
+	local c = (on and not box) and S.GOLD or b.base or S.PARCHMENT
 	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 end
 -- one item given its frame: a heading or a note, else a row or a tile
@@ -4476,12 +4468,6 @@ function UI.paintItem(it, s, nh, nr)
 		for _, t in ipairs(art and art.all or {}) do t:SetShown(tile) end
 		b.field:SetShown(box)
 		b.lens:SetShown(box)
-		if box and not b.fieldRim then
-			b.fieldRim = WC.ChildFrame("Frame", b, true)
-			b.fieldRim:SetAllPoints(b.field)
-			S.BarkRim(b.fieldRim, -1, -1, -1, -1)
-		end
-		if b.fieldRim then b.fieldRim:SetShown(box) end
 		b.icon:ClearAllPoints()
 		b.name:ClearAllPoints()
 		b.right:ClearAllPoints()
@@ -4490,12 +4476,6 @@ function UI.paintItem(it, s, nh, nr)
 		b.lit:ClearAllPoints()
 		b.lit:SetPoint("TOPLEFT", inset, -inset)
 		b.lit:SetPoint("BOTTOMRIGHT", -inset, inset)
-		b.litTop:ClearAllPoints()
-		b.litTop:SetPoint("TOPLEFT", inset, -inset)
-		b.litTop:SetPoint("TOPRIGHT", -inset, -inset)
-		b.litFoot:ClearAllPoints()
-		b.litFoot:SetPoint("BOTTOMLEFT", inset, inset)
-		b.litFoot:SetPoint("BOTTOMRIGHT", -inset, inset)
 		b.name:SetJustifyH(tile and "CENTER" or "LEFT")
 		b.right:SetJustifyH(tile and "CENTER" or "RIGHT")
 		b.name:SetWordWrap(tile)
@@ -4530,7 +4510,10 @@ function UI.paintItem(it, s, nh, nr)
 			b:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
 		end
 	end
-	if not it.tile then b.chev:SetShown(it.go ~= nil and not it.box) end
+	if not it.tile then
+		b.chev:SetShown(it.go ~= nil and not it.box)
+		b.rule:SetShown(not it.box and not s.last) -- none under its run's last row (its container's foot)
+	end
 	UI.paintRow(b, it)
 	UI.setLit(b, s.stop == UI.sel)
 	b:Show()
@@ -4544,6 +4527,17 @@ function UI.paint()
 	local slots, items = UI.slots, UI.items
 	wipe(UI.painted)
 	UI.fade:SetShown(UI.vscroll < UI.most() - 1)
+	-- the runs' containers in and near the view
+	UI.boxes = UI.boxes or {}
+	local boxes = 0
+	for _, run in ipairs(UI.runs or {}) do
+		if run.top <= hi and run.top + run.h >= lo then
+			boxes = boxes + 1
+			UI.boxes[boxes] = UI.boxes[boxes] or S.Container(UI.content)
+			UI.boxes[boxes]:Set(0, -(run.top - UI.vscroll), UI.content:GetWidth(), run.h)
+		end
+	end
+	for j = boxes + 1, #UI.boxes do UI.boxes[j]:Hide() end
 	UI.homeBar:Hide()
 	-- the first slot that may reach the window (slots are in order of their top)
 	local a, z = 1, #slots
@@ -4597,6 +4591,17 @@ local function layRows()
 	local items = UI.items
 	local y = 0
 	UI.stops, UI.slots, UI.slotOf, UI.lines = {}, {}, {}, {}
+	-- each run of rows (between headings, the field and the tiles): its container's top and height
+	UI.runs = {}
+	local run, lastRow
+	local function close()
+		if run then
+			run.h = y - run.top
+			UI.runs[#UI.runs + 1] = run
+			lastRow.last = true
+		end
+		run = nil
+	end
 	local W = UI.content:GetWidth()
 	local tileCol, tileLine = 0, 0
 	local perLine = math.max(1, math.min(TILE.most, math.floor((W - 12 + TILE.gap) / (TILE.min + TILE.gap))))
@@ -4605,6 +4610,7 @@ local function layRows()
 	for i, it in ipairs(items) do
 		local s = { item = i }
 		if it.heading or it.note then
+			close()
 			if tileCol > 0 then y = y + TILE.h + TILE.gap tileCol = 0 end
 			-- a heading that opens the list has nothing over it to stand apart from: its words level
 			-- with the preview's top (at HEAD_H the rows began 23 under the map beside them)
@@ -4614,6 +4620,7 @@ local function layRows()
 			UI.stops[#UI.stops + 1] = i
 			s.stop = #UI.stops
 			if it.tile then
+				close()
 				if tileCol == 0 then line = line + 1 tileLine = line end
 				s.top, s.h, s.x = y, TILE.h, 6 + tileCol * (UI.tileW + TILE.gap)
 				s.line, s.col = tileLine, tileCol + 1
@@ -4622,8 +4629,10 @@ local function layRows()
 			else
 				if tileCol > 0 then y = y + TILE.h + TILE.gap tileCol = 0 end
 				line = line + 1
+				if it.box then close() elseif not run then run = { top = y } end
 				s.top, s.h, s.line, s.col = y, ROW_H, line, 1
 				y = y + ROW_H
+				if not it.box then lastRow = s end
 			end
 			UI.slotOf[s.stop] = s
 			UI.lines[s.line] = UI.lines[s.line] or {}
@@ -4631,6 +4640,7 @@ local function layRows()
 		end
 		UI.slots[#UI.slots + 1] = s
 	end
+	close()
 	if tileCol > 0 then y = y + TILE.h + TILE.gap end
 	UI.total = y
 	UI.vscroll = math.min(UI.vscroll, UI.most())

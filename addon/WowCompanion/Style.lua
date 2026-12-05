@@ -582,17 +582,125 @@ local function nine(frame, piece, l, t, r, b)
 end
 -- the bark rim round the box l, t, r, b in from frame's sides
 function Style.BarkRim(frame, l, t, r, b) return nine(frame, "Slab-Rim", l, t, r, b) end
--- Every icon of ours (the player's pick, 2026-12-05: the game's icon files carry a grey bevel of
--- their own, "the ugly default icon border"): Style.Icon(owner, tex, icon, atlas, box) sets tex, a
+-- One screen pixel in region's units: a line this wide is one whole pixel at every window scale
+-- (a 1-unit line at the window's 1.2 was a blurred pixel and a bit)
+function Style.Pixel(region)
+	local high = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize()) or 768
+	return 768 / high / (region.GetEffectiveScale and region:GetEffectiveScale() or 1)
+end
+-- A one-pixel frame round anchor, drawn by owner: Style.Hairframe(owner, anchor, colour, out) ->
+-- its four lines (out: how far outside anchor); hair:Colour(r, g, b, a), hair:SetShown(on)
+function Style.Hairframe(owner, anchor, colour, out)
+	local hair = {}
+	out = out or 0
+	local px = Style.Pixel(owner)
+	for i, side in ipairs({ { "TOPLEFT", "TOPRIGHT", -1, 1, 1, 1 }, { "BOTTOMLEFT", "BOTTOMRIGHT", -1, -1, 1, -1 },
+		{ "TOPLEFT", "BOTTOMLEFT", -1, 1, -1, -1 }, { "TOPRIGHT", "BOTTOMRIGHT", 1, 1, 1, -1 } }) do
+		local t = owner:CreateTexture(nil, "OVERLAY")
+		t:SetColorTexture(1, 1, 1, 1)
+		t:SetPoint(side[1], anchor, side[1], side[3] * out, side[4] * out)
+		t:SetPoint(side[2], anchor, side[2], side[5] * out, side[6] * out)
+		if i <= 2 then t:SetHeight(px) else t:SetWidth(px) end
+		hair[i] = t
+	end
+	function hair:Colour(r, g, b, a)
+		for i = 1, 4 do self[i]:SetVertexColor(r, g, b, a or 1) end
+	end
+	function hair:SetShown(on)
+		for i = 1, 4 do self[i]:SetShown(on and true or false) end
+	end
+	function hair:SetAlpha(a)
+		for i = 1, 4 do self[i]:SetAlpha(a) end
+	end
+	hair:Colour(colour[1], colour[2], colour[3], colour[4])
+	return hair
+end
+-- The chosen thing is lit, never painted (the player, 2026-12-05, from the art director's mocks: "a
+-- lamp held to a row"): Blizzard's own selection light in our bronze, two soft lines and a glow
+-- fading toward their ends. Style.Lamp(owner, sub) -> the texture, laid over owner, hidden.
+function Style.Lamp(owner, sub)
+	local lamp = owner:CreateTexture(nil, "BACKGROUND", nil, sub or 5)
+	lamp:SetAtlas("Options_List_Active")
+	lamp:SetAllPoints()
+	lamp:SetDesaturated(true)
+	lamp:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3])
+	lamp:SetBlendMode("ADD")
+	lamp:SetAlpha(0.9)
+	lamp:Hide()
+	return lamp
+end
+-- A run of rows sits in a container: the lighter stone in a one-pixel bronze frame, a faint light
+-- along its top. Style.Container(owner) -> box, drawn by owner under its children;
+-- box:Set(x, top, w, h) from owner's top left, box:Hide().
+local CONTAINER_LINE = 0.55
+Style.CONTAINER_LINE = CONTAINER_LINE -- for what is a container of one (a tile)
+function Style.Container(owner)
+	local box = {}
+	box.stone = owner:CreateTexture(nil, "BACKGROUND", nil, 1)
+	Style.Stone(box.stone, "claude")
+	box.top = owner:CreateTexture(nil, "BACKGROUND", nil, 2)
+	box.top:SetColorTexture(1, 1, 1, 0.05)
+	box.top:SetPoint("TOPLEFT", box.stone)
+	box.top:SetPoint("TOPRIGHT", box.stone)
+	box.top:SetHeight(Style.Pixel(owner))
+	box.hair = Style.Hairframe(owner, box.stone, { Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], CONTAINER_LINE })
+	function box:Set(x, top, w, h)
+		self.stone:ClearAllPoints()
+		self.stone:SetPoint("TOPLEFT", owner, "TOPLEFT", x, top)
+		self.stone:SetSize(w, h)
+		self.stone:Show()
+		self.top:Show()
+		self.hair:SetShown(true)
+	end
+	function box:Hide()
+		self.stone:Hide()
+		self.top:Hide()
+		self.hair:SetShown(false)
+	end
+	return box
+end
+-- A field to type in: sunk (dark, a shadow under its top edge) in a one-pixel line, grey at rest,
+-- lit bronze under the cursor; its word grey while it only says what it is for.
+-- Style.Field(owner, l, t, r, b) -> field (the box l, t, r, b in from owner's sides);
+-- field:SetShown(on), field:Lit(on). Style.FIELD_HINT is the resting word's colour.
+Style.FIELD_HINT = { 0.62, 0.60, 0.56 }
+function Style.Field(owner, l, t, r, b)
+	local field = {}
+	field.fill = owner:CreateTexture(nil, "BACKGROUND", nil, 2)
+	field.fill:SetColorTexture(0, 0, 0, 0.6)
+	field.fill:SetPoint("TOPLEFT", l or 0, -(t or 0))
+	field.fill:SetPoint("BOTTOMRIGHT", -(r or 0), b or 0)
+	field.shade = owner:CreateTexture(nil, "BACKGROUND", nil, 3)
+	field.shade:SetColorTexture(1, 1, 1, 1)
+	field.shade:SetPoint("TOPLEFT", field.fill)
+	field.shade:SetPoint("TOPRIGHT", field.fill)
+	field.shade:SetHeight(6)
+	if field.shade.SetGradient and CreateColor then field.shade:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, 0.7)) end
+	field.hair = Style.Hairframe(owner, field.fill, { 0.60, 0.56, 0.50, 0.55 })
+	function field:SetShown(on)
+		self.fill:SetShown(on and true or false)
+		self.shade:SetShown(on and true or false)
+		self.hair:SetShown(on)
+	end
+	function field:Lit(on)
+		if on then self.hair:Colour(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.9)
+		else self.hair:Colour(0.60, 0.56, 0.50, 0.55) end
+	end
+	return field
+end
+-- Every icon of ours (the player, 2026-12-05: the game's icon files carry a grey bevel of their
+-- own, "the ugly default icon border"): Style.Icon(owner, tex, icon, atlas, box) sets tex, a
 -- texture of owner's anchored by its CENTER, to icon in a box `box` square: an icon file cropped
--- of its bevel inside the bark rim, the rim's outside the box's (so what held a box-sized icon
--- clear of its container holds the rim clear); a glyph (an atlas, or a file that is no icon art:
+-- of its bevel, at a row's size in one clean pixel line of dim bronze (the bark rim read busy
+-- there), from ICON_RIMMED up inside the bark rim; line and rim inside the box (so what held a
+-- box-sized icon clear of its container holds them clear); a glyph (an atlas, or a file that is no icon art:
 -- a mailbox, a quest's mark) as it is, the box whole; nil hides it. Style.IconAlpha(tex, a) fades
 -- both. Style.IconKind(icon, atlas) -> "art" (an item's or a spell's picture: a file ID, or a file
 -- of Interface\Icons), "glyph", or nil. One set never holds both (the player, 2026-12-05: rimmed
 -- pictures beside bare glyphs on the Counter's doors looked bad): a list's run, a tile grid;
 -- list.mixed says a run of a Style.List's that does, and the pages' tests fail on it.
-local ICON_CROP, ICON_RIM = 0.07, 2
+local ICON_CROP, ICON_RIM, ICON_RIMMED = 0.07, 2, 32
+local ICON_LINE = { 0.42, 0.31, 0.18, 1 }
 function Style.IconKind(icon, atlas)
 	if not icon then return nil end
 	if atlas then return "glyph" end
@@ -603,15 +711,18 @@ function Style.Icon(owner, tex, icon, atlas, box)
 	if not icon then
 		tex:Hide()
 		if tex.rim then tex.rim:Hide() end
+		if tex.line then tex.line:SetShown(false) end
 		return
 	end
-	local rimmed = Style.IconKind(icon, atlas) == "art"
+	local art = Style.IconKind(icon, atlas) == "art"
+	local rimmed, lined = art and box >= ICON_RIMMED, art and box < ICON_RIMMED
 	if atlas then tex:SetAtlas(icon)
 	else
 		tex:SetTexture(icon)
-		if rimmed then tex:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP) else tex:SetTexCoord(0, 1, 0, 1) end
+		if art then tex:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP) else tex:SetTexCoord(0, 1, 0, 1) end
 	end
-	local size = box - (rimmed and 2 * ICON_RIM or 0)
+	local px = Style.Pixel(owner)
+	local size = box - (rimmed and 2 * ICON_RIM or lined and 2 * px or 0)
 	tex:SetSize(size, size)
 	tex:Show()
 	if rimmed and not tex.rim then
@@ -619,14 +730,20 @@ function Style.Icon(owner, tex, icon, atlas, box)
 		tex.rim:SetAllPoints(tex)
 		Style.BarkRim(tex.rim, -ICON_RIM, -ICON_RIM, -ICON_RIM, -ICON_RIM)
 	end
+	if lined and not tex.line then tex.line = Style.Hairframe(owner, tex, ICON_LINE, px) end
 	if tex.rim then
 		tex.rim:SetShown(rimmed)
 		tex.rim:SetAlpha(tex:GetAlpha())
+	end
+	if tex.line then
+		tex.line:SetShown(lined)
+		tex.line:SetAlpha(tex:GetAlpha())
 	end
 end
 function Style.IconAlpha(tex, a)
 	tex:SetAlpha(a)
 	if tex.rim then tex.rim:SetAlpha(a) end
+	if tex.line then tex.line:SetAlpha(a) end
 end
 -- Every bar of ours (tools/make_bar_art.py, round 2's pick, Silk in Cut): Style.Bar(parent,
 -- height, spark) -> bar, a frame `height` tall placed by its maker; bar.fill the StatusBar (tint it,
@@ -818,8 +935,7 @@ local LABEL_OPEN = 0 -- the room over a label that opens its list: nothing is ov
 -- it stands level with the top of the panel beside it
 local LABEL_ROOM, LABEL_X = 20, 8 -- a label's room above its words (it belongs to the run under it: 20 over, 4 under); its words from the rows' left edge (the icons' line)
 local EDGE = 12 -- a row's value from its right edge; a label's own right-hand words too
-local LIT = { wash = 0.24, line = 0.85 }
-Style.LIT = LIT -- the one selection's strengths, for a page that draws its own rows (the Compendium)
+local RULE_IN = 10 -- a row's hairline in from its container's sides
 local function fill(owner, layer, sub)
 	local t = owner:CreateTexture(nil, layer, nil, sub)
 	t:SetColorTexture(1, 1, 1, 1)
@@ -970,24 +1086,14 @@ function Style.List(content, onEnter, onPress, onMenu)
 		row = WC.ChildFrame("Button", content, true)
 		row.face = WC.ChildFrame("Frame", row, true)
 		self.added = true
-		-- the hairline under it; lit: the wash and its two lines
-		row.rule = fill(row, "BACKGROUND", 1)
-		row.rule:SetPoint("BOTTOMLEFT")
-		row.rule:SetPoint("BOTTOMRIGHT")
-		row.rule:SetHeight(1)
-		row.rule:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 0.16)
-		row.wash = fill(row, "BACKGROUND", 2)
-		row.wash:SetAllPoints()
-		row.wash:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], LIT.wash)
-		row.top = fill(row, "BORDER")
-		row.top:SetPoint("TOPLEFT")
-		row.top:SetPoint("TOPRIGHT")
-		row.top:SetHeight(1)
-		row.foot = fill(row, "BORDER")
-		row.foot:SetPoint("BOTTOMLEFT")
-		row.foot:SetPoint("BOTTOMRIGHT")
-		row.foot:SetHeight(1)
-		for _, t in ipairs({ row.top, row.foot }) do t:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], LIT.line) end
+		-- the hairline under it, inside its container (none under a run's last row: Lay); chosen,
+		-- the lamp
+		row.rule = fill(row, "BACKGROUND", 3)
+		row.rule:SetPoint("BOTTOMLEFT", RULE_IN, 0)
+		row.rule:SetPoint("BOTTOMRIGHT", -RULE_IN, 0)
+		row.rule:SetHeight(Style.Pixel(row))
+		row.rule:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 0.14)
+		row.lamp = Style.Lamp(row)
 		-- a bar behind the row (a rung's quantity) and a mark down its left (bought through, yours)
 		row.bar = fill(row, "BACKGROUND", 3)
 		row.bar:SetPoint("TOPRIGHT", 0, -4)
@@ -1058,21 +1164,14 @@ function Style.List(content, onEnter, onPress, onMenu)
 		end
 		function row:SetField(on)
 			if on and not self.field then
-				self.field = fill(self, "BACKGROUND", 4)
-				self.field:SetPoint("TOPLEFT", 2, -3)
-				self.field:SetPoint("BOTTOMRIGHT", -2, 3)
-				self.field:SetVertexColor(0, 0, 0, 0.45)
-				self.fieldRim = CreateFrame("Frame", nil, self)
-				self.fieldRim:SetAllPoints(self.field)
-				Style.BarkRim(self.fieldRim, -1, -1, -1, -1)
+				self.field = Style.Field(self, 0, 1, 0, 1)
 				self.lens = self.face:CreateTexture(nil, "OVERLAY")
-				self.lens:SetSize(20, 20)
+				self.lens:SetSize(18, 18)
 				self.lens:SetPoint("RIGHT", -12, 0)
 				self.lens:SetAtlas("common-search-magnifyingglass")
 			end
 			if self.field then
-				self.field:SetShown(on and true or false)
-				self.fieldRim:SetShown(on and true or false)
+				self.field:SetShown(on)
 				self.lens:SetShown(on and true or false)
 			end
 			self.isField = on and true or false
@@ -1108,7 +1207,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 			for _, t in ipairs(art.sides) do t:SetShown(slab ~= nil) end
 			self.text:SetFontObject(slab and Style.FONT.title or Style.FONT.row)
 			self.right:SetFontObject(slab and Style.FONT.caption or Style.FONT.row)
-			self.rule:SetShown(slab == nil)
+			if slab then self.rule:Hide() end
 			if not slab then
 				for _, j in ipairs(art.joints) do j:Hide() end
 				for _, w in ipairs(art.wires) do w:Hide() end
@@ -1166,10 +1265,11 @@ function Style.List(content, onEnter, onPress, onMenu)
 		end
 		function row:Paint()
 			local on = self.chosen
-			self.wash:SetShown(on)
-			self.top:SetShown(on)
-			self.foot:SetShown(on)
-			local c = on and Style.GOLD or (self.dim or self.slab) and Style.NAME or Style.PARCHMENT
+			-- a field under the cursor is lit by its own line, its hint staying grey
+			self.lamp:SetShown(on and not self.isField)
+			if self.field then self.field:Lit(on) end
+			local c = (self.isField and self.dim) and Style.FIELD_HINT or (on and not self.isField) and Style.GOLD
+				or (self.dim or self.slab) and Style.NAME or Style.PARCHMENT
 			self.text:SetTextColor(c[1], c[2], c[3])
 			if self.icon then Style.IconAlpha(self.icon, self.dim and not on and 0.7 or 1) end
 			-- a slab's outline: full bronze under the cursor, resting dimmer
@@ -1329,6 +1429,30 @@ function Style.List(content, onEnter, onPress, onMenu)
 			end
 		end
 		for j = used + 1, #self.pool do self.pool[j]:Hide() end
+		-- each run of rows in its container (a label, a field or a slab ends a run: a field and a
+		-- slab are their own), no hairline under a run's last row
+		self.boxes = self.boxes or {}
+		local boxes, first = 0, nil
+		local shown = math.min(n, #self.rows)
+		for i = 1, shown + 1 do
+			local row = self.rows[i]
+			local alone = i > shown or row.slab or row.isField
+			if first and (alone or self.labels[i]) then
+				local a, z = self.tops[first], self.tops[i - 1]
+				boxes = boxes + 1
+				self.boxes[boxes] = self.boxes[boxes] or Style.Container(content)
+				self.boxes[boxes]:Set(indent, a.y, width, a.y - z.y + z.h)
+				self.rows[i - 1].rule:Hide()
+				first = nil
+			end
+			if not alone then
+				first = first or i
+				row.rule:Show()
+			elseif row then
+				row.rule:Hide()
+			end
+		end
+		for j = boxes + 1, #self.boxes do self.boxes[j]:Hide() end
 		if self.added then
 			self.added = nil
 			WC.RereadCursor(content)
