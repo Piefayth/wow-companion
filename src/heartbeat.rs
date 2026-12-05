@@ -23,7 +23,7 @@ const EVERY: Duration = Duration::from_secs(4);
 const TICK: Duration = Duration::from_millis(250);
 
 fn bells(addons: &Path) -> [PathBuf; 2] {
-    let signals = addons.join(crate::LINK).join("Signals");
+    let signals = addons.join(crate::context::LINK).join("Signals");
     [signals.join("pulse-a.wav"), signals.join("pulse-b.wav")]
 }
 

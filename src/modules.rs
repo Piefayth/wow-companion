@@ -21,7 +21,7 @@ pub fn dir() -> PathBuf {
 
 /// The generated file in the companion's folder's copy of the addon.
 fn generated_in_repo() -> PathBuf {
-    crate::home().join("addon").join(crate::AGENT).join("Modules.lua")
+    crate::home().join("addon").join(crate::context::AGENT).join("Modules.lua")
 }
 
 /// A module name the addon accepts: letters, digits and underscores.
@@ -53,7 +53,7 @@ pub fn regenerate(addons: Option<&Path>) -> io::Result<()> {
     let lua = render(&read_all(&dir())?);
     fs::write(generated_in_repo(), &lua)?;
     if let Some(addons) = addons {
-        let installed = addons.join(crate::AGENT);
+        let installed = addons.join(crate::context::AGENT);
         if installed.is_dir() {
             fs::write(installed.join("Modules.lua"), &lua)?;
         }

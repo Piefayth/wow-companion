@@ -25,11 +25,11 @@
 //! states on disk and in the mailbox; a job leaves this table when a save shows
 //! the game has its end (`forget`).
 
+use std::{sync::{atomic::Ordering, Mutex}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use std::collections::BTreeMap;
 
 use crate::agent::Sender;
 
-use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum State {

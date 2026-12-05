@@ -7,7 +7,7 @@
 //! apart by its prefix: a field added in front would break a reader elsewhere.
 
 use crate::jobs::State;
-use crate::lua_string;
+use crate::channel::lua_string;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Value {

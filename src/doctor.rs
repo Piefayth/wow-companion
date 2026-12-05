@@ -10,9 +10,9 @@ fn line(ok: bool, what: &str, detail: &str) {
 
 pub fn run(addons: &Path) -> std::io::Result<()> {
     line(true, "version", wow_companion_settings::VERSION);
-    let signals = addons.join(crate::LINK).join("Signals");
+    let signals = addons.join(crate::context::LINK).join("Signals");
 
-    let clients = crate::game_clients();
+    let clients = crate::channel::game_clients();
     line(clients > 0, "game", if clients > 0 { "running" } else { "not running" });
     if clients > 1 {
         line(false, "game clients", &format!("{clients} running: every message goes to all of them; one client per install for now"));
@@ -49,7 +49,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     }
     // the last line of each of our logs that is not this process's output
     for (name, what) in [(crate::logfile::CRASHES, "crashes"), (crate::logfile::FAILURES, "failures")] {
-        let Some(log) = crate::companion_dir().ok().map(|dir| dir.join(name)).filter(|path| path.exists()) else { continue };
+        let Some(log) = crate::restart::companion_dir().ok().map(|dir| dir.join(name)).filter(|path| path.exists()) else { continue };
         let last = fs::read_to_string(&log)
             .unwrap_or_default()
             .lines()
@@ -59,7 +59,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
             .unwrap_or_default();
         line(true, what, &format!("last: {last} ({})", log.display()));
     }
-    let pending = crate::companion_dir().map(|dir| dir.join("restart.request").exists()).unwrap_or(false);
+    let pending = crate::restart::companion_dir().map(|dir| dir.join("restart.request").exists()).unwrap_or(false);
     line(!pending, "restart", if pending { "a restart is waiting for the companion to go idle" } else { "none pending" });
     // every conversation line until the game has saved it, and every request's
     // state (src/ledger.rs); dictation only has no conversation, so no ledger
@@ -97,8 +97,8 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     let sent = crate::inbox::sent(addons);
     let used = sent.unwrap_or(0);
     match sent {
-        Some(sent) => line(sent + 16 < crate::SLOTS, "inbox", &format!("{sent} of {} writes this session{}", crate::SLOTS,
-            if sent + 16 >= crate::SLOTS { ": nearly out, a Reload starts them again" } else { "" })),
+        Some(sent) => line(sent + 16 < crate::channel::SLOTS, "inbox", &format!("{sent} of {} writes this session{}", crate::channel::SLOTS,
+            if sent + 16 >= crate::channel::SLOTS { ": nearly out, a Reload starts them again" } else { "" })),
         None => line(false, "inbox", "unknown: Link's save does not read"),
     }
 
@@ -252,7 +252,7 @@ fn current_bell(name: &str) -> bool {
 fn bell(name: &str) -> Option<(u64, u32)> {
     let (set, n) = name.strip_prefix('g')?.strip_suffix(".wav")?.split_once('-')?;
     let (set, n) = (set.parse::<u64>().ok()?, n.parse::<u32>().ok()?);
-    (set < crate::SETS && (1..=crate::SLOTS).contains(&n) && crate::bell_name(set, n) == name).then_some((set, n))
+    (set < crate::channel::SETS && (1..=crate::channel::SLOTS).contains(&n) && crate::channel::bell_name(set, n) == name).then_some((set, n))
 }
 
 #[cfg(test)]

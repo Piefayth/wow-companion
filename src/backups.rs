@@ -201,7 +201,7 @@ pub(crate) fn restore(addons: &Path, chosen: Option<&Path>) -> io::Result<()> {
     if crate::game_running() {
         return Err(io::Error::other("close the game first: it would overwrite the restored file at logout"));
     }
-    let save = crate::saved_variables(addons, crate::LINK).ok_or_else(|| io::Error::other("no WowCompanion_Link.lua save file found"))?;
+    let save = crate::context::saved_variables(addons, crate::context::LINK).ok_or_else(|| io::Error::other("no WowCompanion_Link.lua save file found"))?;
     let folder = folder_for(&save);
     let pick = match chosen {
         Some(path) => path.to_path_buf(),

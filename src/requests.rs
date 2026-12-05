@@ -1,7 +1,9 @@
 //! Requests to the agent: asking, progress, auto-continue, cancels and stops,
 //! typed requests.
 
-use super::*;
+use std::{env, fs, io, path::{Path, PathBuf}, sync::{atomic::AtomicUsize, atomic::Ordering, Mutex}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use crate::{agent, channel::{post, send}, context::agent_context_for, jobs, modules, restart::companion_dir};
+use wow_companion_voice as voice;
 use crate::message::{job_entry, Line, Msg};
 
 // how often the window hears what the agent is doing, and how many times per

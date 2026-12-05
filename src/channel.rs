@@ -1,7 +1,9 @@
 //! The message channel to the game: the sender, the slots and the bells. What
 //! is sent goes into the one inbox (src/inbox.rs), which every slot reads.
 
-use super::*;
+use std::{fs, io, path::Path, sync::Mutex, thread, time::{Duration, UNIX_EPOCH}};
+use crate::{ADDON, bells, context::LINK};
+use wow_companion_voice as voice;
 use crate::message::{Line, Msg, Out};
 use wow_companion_settings::platform::Process;
 

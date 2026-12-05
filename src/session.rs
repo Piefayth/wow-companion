@@ -7,7 +7,8 @@
 //! (docs/history.md, 2026-11-12): sends began a session in one set and went on
 //! in the next, and the game waited a whole session on a bell that never rang.
 
-use super::*;
+use std::{env, fs, io, path::Path, sync::Mutex, thread};
+use crate::{ADDON, channel::{self, modified_millis, SETS}, context::{LINK, saved_variables}};
 use crate::savedvars::{self, Lua};
 
 #[derive(Clone, Debug, PartialEq)]

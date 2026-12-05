@@ -13,7 +13,8 @@
 //! C code that captured the console at startup (Whisper's own prints) still
 //! reaches the console only.
 
-use super::*;
+use std::{fs, path::PathBuf, sync::{Arc, Mutex}, thread, time::{SystemTime, UNIX_EPOCH}};
+use crate::restart::companion_dir;
 use std::io::Write;
 
 const ROTATE_AT: u64 = 4 * 1024 * 1024;

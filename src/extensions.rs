@@ -6,7 +6,7 @@
 //! watcher restart). One that exits is started again, at most once a minute.
 //! Empty or missing folder: nothing runs.
 
-use super::*;
+use std::{fs, path::{Path, PathBuf}, thread, time::{Duration, Instant}};
 
 pub(crate) const PARENT: &str = "WOW_COMPANION_PARENT";
 

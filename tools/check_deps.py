@@ -12,8 +12,9 @@ Three graphs:
     at all (its API is); the declared graph among ours has no cycle; a declared addon of ours
     that nothing reads is a dependency we could cleanly have without. Other authors' addons
     read (Polestar, DungeonNav...) must be declared too (OptionalDeps).
-  Rust (src/*.rs): the module graph (crate::x and use paths); a cycle not in the known list
-    fails, so the cycles there are only ever the intrinsic ones listed.
+  Rust (src/*.rs): the module graph (`crate::x` paths and use trees); a glob of the crate root or
+    of a module of ours hides it, so one fails; a cycle not in the known list fails, so the
+    cycles there are only ever the intrinsic ones listed.
   tools (tools/*.py): the import graph among our tools has no cycle; a tool importing another
     only for its constants (names in capitals) could own them, and is reported.
 
@@ -203,16 +204,30 @@ def cycles(graph):
 
 
 def rust():
+    """Each module's uses of another: `crate::x` in a path or a use tree (`use crate::{x::y, z}`).
+    A glob of the crate root or of a module of ours (`use super::*` outside a nested module,
+    `use crate::*`, `use x::*` in main.rs) hides what is used, so it is a violation."""
     mods = {os.path.basename(p)[:-3]: open(p, encoding="utf-8", errors="replace").read()
             for p in glob.glob(os.path.join(ROOT, "src", "*.rs"))}
-    graph = {}
+    graph, out = {}, []
     for name, text in mods.items():
         text = re.sub(r"//[^\n]*", "", text)
-        refs = set(re.findall(rf"\bcrate::({IDENT})", text)) | set(re.findall(rf"\bsuper::({IDENT})", text))
-        # a bare `module::item` path, used after `use super::*`
-        refs |= {m for m in re.findall(rf"(?<![:\w])({IDENT})::", text) if m in mods}
+        refs = set(re.findall(rf"\bcrate::({IDENT})", text))
+        for m in re.finditer(r"\bcrate::\{", text):
+            # the tree's first level: what stands before each of its commas, nested braces skipped
+            depth, i, level = 1, m.end(), ""
+            while depth:
+                c = text[i]
+                depth += {"{": 1, "}": -1}.get(c, 0)
+                if depth == 1 and c != "}":
+                    level += c
+                i += 1
+            refs |= set(re.findall(rf"(?:^|,)\s*({IDENT})", level))
         graph[name] = {r for r in refs if r in mods and r != name and r != "main"}
-    return [f"cycle rust {' -> '.join(c)}" for c in cycles(graph)], graph
+        if re.search(r"^use (super|crate)::\*;", text, re.M) or (
+                name == "main" and any(m in mods for m in re.findall(rf"^use ({IDENT})::\*;", text, re.M))):
+            out.append(f"glob rust {name}")
+    return [f"cycle rust {' -> '.join(c)}" for c in cycles(graph)] + sorted(out), graph
 
 
 def tools():

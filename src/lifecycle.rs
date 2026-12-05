@@ -15,7 +15,9 @@
 //!   button does nothing (voice::PAUSED).
 //! - Two game clients at once (multiboxing): said once in the window.
 
-use super::*;
+use std::{env, fs, io, path::{Path, PathBuf}, sync::{atomic::AtomicBool, atomic::Ordering}, thread, time::{Duration, Instant}};
+use crate::{channel::{game_clients, modified_millis, post}, requests::IN_FLIGHT, restart::companion_dir};
+use wow_companion_voice as voice;
 use wow_companion_settings::platform;
 
 /// Set by the watcher on the `run` it starts.

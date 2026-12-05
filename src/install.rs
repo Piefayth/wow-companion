@@ -1,6 +1,8 @@
 //! Install: the addons, the slots and the bells laid down in the game's folder.
 
-use super::*;
+
+use std::{fs, io, path::{Path, PathBuf}};
+use crate::{ADDON, bells, channel::{bell_name, SETS, slot_name, slot_toc, SLOT_XML, SLOTS}, context::{AGENT, LINK}, inbox, modules};
 
 pub(crate) fn install(addons: &Path) -> io::Result<()> {
     let suite = crate::home().join("addon");
@@ -176,7 +178,7 @@ fn generated(addon: &str) -> &'static [&'static str] {
         // Blizzard's sales for the item tooltip, written by tools/auctions.py
         "WowCompanion_Market" => &["Sales.lua"],
         // pictures an agent cropped for the chat, written by tools/chatshot.py
-        crate::AGENT => &["Shots"],
+        crate::context::AGENT => &["Shots"],
         _ => &[],
     }
 }

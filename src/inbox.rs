@@ -19,7 +19,9 @@
 //! The session's writes are kept in `inbox.json` in the companion's folder, so a
 //! companion that takes over goes on numbering where the last one stopped.
 
-use super::*;
+use std::{env, fs, io, path::{Path, PathBuf}, sync::{atomic::Ordering, Mutex}, time::{SystemTime, UNIX_EPOCH}};
+use crate::{bells, channel::{self, SLOTS}, context::LINK, restart::companion_dir};
+use wow_companion_voice as voice;
 use crate::message::Msg;
 use crate::session::Session;
 use serde_json::{json, Value};

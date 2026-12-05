@@ -8,7 +8,7 @@
 //! screen: no GUI library to compile. Elsewhere `run` says "not supported yet"
 //! and the watcher works without an icon.
 
-use super::*;
+use std::{io, sync::{atomic::Ordering, Mutex}};
 use std::sync::mpsc::Sender;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

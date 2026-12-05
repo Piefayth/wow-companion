@@ -19,7 +19,8 @@
 //! agent's `strip --chat`, a developer's `strip --send <lua>`, put through this
 //! companion's channel), or an agent's detached reader (`strip --watch`).
 
-use super::*;
+use std::{fs, io, path::{Path, PathBuf}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use crate::channel;
 use wow_companion_settings::platform;
 
 pub(crate) const CELL: usize = 4;

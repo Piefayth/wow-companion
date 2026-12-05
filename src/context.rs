@@ -1,10 +1,12 @@
 //! What the agent is given: the saved export, its sections, the player
 //! profile and the integrations.
 
-use super::*;
 
 /// The PC bridge's addon: its Signals (bells) and its saved table
 /// (`WowCompanionLinkDB`: channel, loads).
+use std::{fs, io, path::{Path, PathBuf}};
+use crate::{agent, channel::modified_millis};
+
 pub(crate) const LINK: &str = "WowCompanion_Link";
 /// The agent's addon: its saved table (`WowCompanionAgentDB`: the export,
 /// lines, jobModel, links) and the generated Modules.lua.

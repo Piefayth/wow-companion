@@ -21,9 +21,10 @@
 //! `status.txt` for the setup window. It runs from a copy in the companion's
 //! bin folder, as `run` does, so the build stays free to rebuild.
 
-use super::*;
+use std::{env, fs, io, path::{Path, PathBuf}, thread, time::{Duration, Instant}};
+use crate::{crash, jobs, lifecycle, logfile, restart::companion_dir, tray};
 use std::sync::mpsc;
-use tray::{Choice, Look};
+use crate::tray::{Choice, Look};
 use wow_companion_settings::platform;
 
 /// Set on the watcher process (the copy `start` launches).
@@ -63,7 +64,7 @@ pub(crate) fn start() -> io::Result<()> {
             return Ok(());
         }
         let source = env::current_exe()?;
-        let copy = crate::copy_aside(&source, &format!("watch-{}", std::process::id()))?;
+        let copy = crate::restart::copy_aside(&source, &format!("watch-{}", std::process::id()))?;
         let mut command = std::process::Command::new(&copy);
         command.arg("start").env(WATCHER, "1").env(WATCH_SOURCE, &source);
         platform::hide_window(&mut command).spawn()?;

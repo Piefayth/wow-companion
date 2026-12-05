@@ -17,9 +17,10 @@
 //! so neither is ever half written. A failure is reported (the window, `doctor`,
 //! the tray), never retried in the dark.
 
+use std::{env, fs, io, path::{Path, PathBuf}, sync::Mutex};
+use crate::{context::{AGENT, saved_variables_text}, jobs, restart::companion_dir};
 use std::collections::BTreeMap;
 
-use super::*;
 use crate::jobs::State;
 use crate::message::{job_entry, Line, Msg};
 use crate::savedvars::{self, Lua};

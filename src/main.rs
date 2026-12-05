@@ -2,6 +2,8 @@
 //! game's AddOns folder, `send` delivers one message through a slot and its bell,
 //! `run` is the companion itself.
 
+use crate::{channel::{game_running, post, send, send_out, tend_bells}, context::{agent_context, pull, vocabulary}, install::install, requests::{ask, follow, InFlight, leaving, look_after_reload, run_queued, stop_looking, tell, tell_failure, think, typed_dir, typed_request, Waiting, watch_commands, watch_for_looks}, restart::{request_restart, run_from_copy, SOURCE_EXE, watch_for_restart}};
+
 mod agent;
 mod bells;
 mod doctor;
@@ -41,11 +43,6 @@ mod extensions;
 mod settings_page;
 mod runs;
 mod hook;
-use channel::*;
-use requests::*;
-use context::*;
-use restart::*;
-use install::*;
 use message::{Line, Msg, Out};
 
 use wow_companion_pad as pad;
@@ -57,11 +54,11 @@ use std::{
     env, fs, io,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
     },
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 const ADDON: &str = "WowCompanion";

@@ -7,7 +7,9 @@
 //! on it only when no request is in flight and no button is held: it starts the
 //! newest build (which copies itself in turn) and exits.
 
-use super::*;
+use std::{env, fs, io, path::{Path, PathBuf}, sync::atomic::Ordering, thread, time::{Duration, Instant}};
+use crate::lifecycle;
+use wow_companion_voice as voice;
 
 pub(crate) fn companion_dir() -> io::Result<PathBuf> {
     let base = env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("no LOCALAPPDATA"))?;

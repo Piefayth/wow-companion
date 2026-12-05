@@ -134,7 +134,7 @@ pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
 }
 
 fn send(addons: &Path, msg: Msg) {
-    if let Err(err) = crate::send(addons, &msg) {
+    if let Err(err) = crate::channel::send(addons, &msg) {
         eprintln!("  settings page: not delivered: {err}");
     }
 }
