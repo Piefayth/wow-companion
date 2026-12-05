@@ -770,6 +770,8 @@ end
 local PAD, GAP, INSET = 8, 2, 12 -- the words' inset top and bottom, between the lines, from the left
 local ICON = 24 -- a row's icon
 local CHEVRON = 16
+local LABEL_OPEN = 8 -- the room over a label that opens its list: nothing is over it to stand apart from (at
+-- LABEL_ROOM a split page's rows began 23 under its panel's top)
 local LABEL_ROOM, LABEL_X = 20, 8 -- a label's room above its words (it belongs to the run under it: 20 over, 4 under); its words from the rows' left edge (the icons' line)
 local EDGE = 12 -- a row's value from its right edge; a label's own right-hand words too
 local LIT = { wash = 0.24, line = 0.85 }
@@ -1199,12 +1201,13 @@ function Style.List(content, onEnter, onPress, onMenu)
 					else l.vine:SetPoint("RIGHT", l.right, "LEFT", -8, 0) end
 					l:SetHeight(big and 24 or 16)
 					l:ClearAllPoints()
-					l:SetPoint("TOPLEFT", content, "TOPLEFT", indent + LABEL_X, y - LABEL_ROOM)
+					local room = i == 1 and LABEL_OPEN or LABEL_ROOM
+					l:SetPoint("TOPLEFT", content, "TOPLEFT", indent + LABEL_X, y - room)
 					-- its own right-hand words on the rows' values' edge
 					l:SetPoint("RIGHT", content, "RIGHT", -(chevrons and (8 + CHEVRON + 4) or EDGE), 0)
 					l:Show()
 					-- a small label stands 4 clear of its first row (lit, the row's line touched it)
-					self.labelTops[i] = { y = y, h = LABEL_ROOM + (big and 26 or 20) }
+					self.labelTops[i] = { y = y, h = room + (big and 26 or 20) }
 					y = y - self.labelTops[i].h
 				end
 				local x = indent

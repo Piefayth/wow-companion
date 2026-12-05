@@ -708,21 +708,15 @@ function X.front.items(tool)
 		icon = [[Interface\Icons\INV_Misc_Coin_02]] }
 	out[#out + 1] = { key = "sold", name = "Most sold", go = soldPlace,
 		icon = [[Interface\Icons\INV_Scroll_03]] }
-	return out
-end
-function X.front.panel(tool, item)
-	local lines = {}
+	-- what was bought this visit: rows as the rest are, each the door to its item
 	local got = boughtThisVisit()
-	if #got > 0 then lines[#lines + 1] = { text = "BOUGHT THIS VISIT", kind = "head" } end
 	for i = 1, math.min(8, #got) do
 		local t = got[i]
-		-- a name the game has not sent yet: the icon and the count alone, the name arriving in place
-		local name = itemName(t.id)
-		lines[#lines + 1] = { text = name and ("%s x%d"):format(name, t.units or 1) or ("x%d"):format(t.units or 1), value = money(t.total), icon = itemIcon(t.id) }
+		out[#out + 1] = { key = "bought:" .. i, name = ("%s x%d"):format(itemName(t.id) or WAIT, t.units or 1), right = money(t.total),
+			icon = itemIcon(t.id), go = X.BuyPlace(t.id), label = i == 1 and "BOUGHT THIS VISIT" or nil }
 	end
-	tool:Lines(lines)
+	return out
 end
-
 -- the purchase's answers and the house's reads redraw the page in view
 local M = WC.Module("AuctionBuying")
 M:On("AH_BUY", function() if X.tool then X.tool:Later() end end)

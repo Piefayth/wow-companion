@@ -79,7 +79,7 @@ function WC.Chart(parent)
 		if i <= 2 then r:SetHeight(1) else r:SetWidth(1) end
 	end
 	local plot = CreateFrame("Frame", nil, c)
-	plot:SetPoint("TOPLEFT", 44, -10)
+	plot:SetPoint("TOPLEFT", 44, -12) -- the axis' top label, centred on the plot's top, Style.CLEAR under the frame
 	plot:SetPoint("BOTTOMRIGHT", -10, 22)
 	local function text(justify)
 		local fs = c:CreateFontString(nil, "OVERLAY", S.FONT.caption)

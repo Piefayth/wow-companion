@@ -52,14 +52,14 @@ local function reason(id, asking, lines)
 	local most = 1
 	for i = 1, math.min(6, #rungs) do most = math.max(most, rungs[i].count) end
 	local shown, placed = 0, false
-	local function yoursLine() return { text = money(asking), value = "yours", lit = true } end
+	local function yoursLine() return { text = money(asking), count = "yours", lit = true, mark = MINE } end
 	for _, r in ipairs(rungs) do
 		if shown >= 6 then break end
 		if asking and not placed and asking <= r.each then
 			lines[#lines + 1] = yoursLine()
 			placed, shown = true, shown + 1
 		end
-		lines[#lines + 1] = { text = money(r.each), value = ("%sx%s"):format(r.mine and "yours   " or "", WC.Style.Count(r.count)),
+		lines[#lines + 1] = { text = money(r.each), count = "x" .. WC.Style.Count(r.count),
 			bar = r.count / most, mark = r.mine and MINE or nil }
 		shown = shown + 1
 	end

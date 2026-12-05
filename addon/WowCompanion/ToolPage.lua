@@ -43,7 +43,8 @@ local PAD, END = S.HEAD_PAD, S.HEAD_END -- the header's title from the band's le
 local SPLIT = 0.55 -- the rows' share of a split page
 local tools = {}
 
--- a line of the reason: its words at the left, its value in a column, a bar behind it, a lit wash
+-- a line of the reason: its words at the left, its value in a column, a lit wash; a ladder's line
+-- (count): its price, its count in a column of its own, then its bar on a track of its own
 local function lineParts(parent)
 	local f = { left = S.Font(parent, S.FONT.row), right = S.Font(parent, S.FONT.row) }
 	f.left:SetJustifyH("LEFT")
@@ -158,9 +159,30 @@ function WC.ToolPage(p, home, name)
 	-- the lines by where they are drawn: the picture column's, the full page's
 	local pools = { [detail] = {}, [content] = {} }
 	function tool:ShowChart(on) self.chart:SetShown(on and true or false) end
+	local probe = S.Font(detail, S.FONT.row)
+	probe:Hide()
+	local function wide(text)
+		probe:SetText(text or "")
+		return probe:GetStringWidth()
+	end
+	local layLines
 	function tool:Lines(list)
 		local full = self.layout == "full"
 		local parent = full and content or detail
+		-- the chart over a panel's lines takes the height they leave (a third of the panel, it left
+		-- the panel's lower half empty): the lines laid, then the chart sized and the lines laid under it
+		local fits = not full and not self.linesTop and self.chart:IsShown()
+		if fits then self.chart:SetHeight(110) end
+		local foot = layLines(self, list, full, parent)
+		if fits then
+			local spare = detail:GetHeight() + foot - S.CLEAR
+			if spare > 1 then
+				self.chart:SetHeight(110 + spare)
+				layLines(self, list, full, parent)
+			end
+		end
+	end
+	function layLines(self, list, full, parent)
 		local pool = pools[parent]
 		-- a full page's lines hang from the rows' own edges: their words on the labels' line, their
 		-- values on the rows' values' edge; a panel's from the pane's (its chart's)
@@ -169,6 +191,12 @@ function WC.ToolPage(p, home, name)
 		local y = full and ((self.rowsBottom or 0) - 18)
 			or self.linesTop or (self.chart:IsShown() and -(self.chart:GetHeight() + 12) or 0)
 		local block = width
+		-- a ladder's columns: the widest price, the widest count
+		local priceW, countW = 0, 0
+		for _, l in ipairs(list) do
+			if l.count then priceW, countW = math.max(priceW, wide(l.text)), math.max(countW, wide(l.count)) end
+		end
+		local countEnd = x0 + 10 + priceW + 16 + countW
 		for i, l in ipairs(list) do
 			local f = pool[i]
 			if not f then
@@ -204,7 +232,7 @@ function WC.ToolPage(p, home, name)
 				-- a panel's heading ("title") is the Body face in gold: Title is the band's alone
 				local font = kind == "dim" and S.FONT.caption or S.FONT.row
 				f.left:SetFontObject(font)
-				local lead = x0 + (l.mark and 10 or 0)
+				local lead = x0 + (l.count and 10 or 0)
 				if l.icon then
 					f.icon:ClearAllPoints()
 					f.icon:SetPoint("TOPLEFT", parent, "TOPLEFT", lead + (full and 3 or 0), y)
@@ -214,9 +242,10 @@ function WC.ToolPage(p, home, name)
 				end
 				f.right:SetFontObject(S.FONT.row)
 				f.right:ClearAllPoints()
-				f.right:SetPoint("TOPRIGHT", parent, "TOPLEFT", x0 + block, y)
-				f.right:SetText(l.value or "")
-				local rw = (l.value and l.value ~= "") and (f.right:GetStringWidth() + 14) or 0
+				f.right:SetPoint("TOPRIGHT", parent, "TOPLEFT", l.count and countEnd or (x0 + block), y)
+				f.right:SetText(l.count or l.value or "")
+				local rw = l.count and (x0 + block - lead - priceW - 2)
+					or (l.value and l.value ~= "") and (f.right:GetStringWidth() + 14) or 0
 				f.left:ClearAllPoints()
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
 				f.left:SetWidth(math.max(40, (rw > 0 and block or width) - (lead - x0) - rw))
@@ -232,8 +261,8 @@ function WC.ToolPage(p, home, name)
 				local top, bottom = y + 3, y - h - 3
 				if l.bar then
 					f.bar:ClearAllPoints()
-					f.bar:SetPoint("TOPRIGHT", parent, "TOPLEFT", x0 + block, top - 3)
-					f.bar:SetSize(math.max(2, block * 0.4 * math.min(1, l.bar)), top - bottom - 6)
+					f.bar:SetPoint("TOPLEFT", parent, "TOPLEFT", countEnd + 12, top - 3)
+					f.bar:SetSize(math.max(2, (x0 + block - countEnd - 12) * math.min(1, l.bar)), top - bottom - 6)
 					f.bar:SetVertexColor(S.VOLUME[1], S.VOLUME[2], S.VOLUME[3], 0.28)
 					f.bar:Show()
 				end
@@ -260,6 +289,7 @@ function WC.ToolPage(p, home, name)
 			if other ~= parent then for _, f in ipairs(op) do hideLine(f) end end
 		end
 		if full then content:SetHeight(math.max(1, -y + 8)) end
+		return y
 	end
 
 	-- the rows
@@ -446,7 +476,6 @@ function WC.ToolPage(p, home, name)
 		detail:SetPoint("TOPLEFT", body, "TOPLEFT", split + 24, 0)
 		detail:SetPoint("BOTTOMRIGHT")
 		detail:SetShown(not full)
-		tool.chart:SetHeight(math.max(110, math.min(220, math.floor(body:GetHeight() * 0.38))))
 	end
 
 	function tool:Draw()
