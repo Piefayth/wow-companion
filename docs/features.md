@@ -57,7 +57,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 ## Loot and farming
 
 - **Loot tallies and tooltips** (SHIPS, `WowCompanion_Loot`). What your kills, skinning, gathering and fishing gave, read on the Compendium's pages (a creature's drops, an object's, a zone's, the Haul of a session or all time).
-- **Farm ranking** (SHIPS, Python, network). `tools/farm.py` ranks farms from your kills plus the cmangos Classic database, downloaded once.
+- **Farm ranking** (SHIPS, Python, network). `tools/farm.py` ranks farms from your kills plus other players' kills on Forever (EG Link, CC BY 4.0), downloaded once.
 - **Game data tables** (SHIPS, Python, network). `tools/gamedata.py` fetches the client's DB2s from wago.tools once per build.
 
 ## Data collection (Harvest)
@@ -90,7 +90,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 ## Privacy
 
 - **Stays local**: audio and transcription; Harvest, loot, market archives; logs.
-- **Leaves the PC**: your words, character export, bags, recent chat lines and anything the agent reads go to Anthropic through Claude Code; the agent's web searches and fetches; Blizzard API calls (opt-in); one-time downloads (models, PyPI, cmangos, wago.tools).
+- **Leaves the PC**: your words, character export, bags, recent chat lines and anything the agent reads go to Anthropic through Claude Code; the agent's web searches and fetches; Blizzard API calls (opt-in); one-time downloads (models, PyPI, EG Link from GitHub, wago.tools).
 - **Agent-written files**: `player/profile.md` (your preferences), notes and journals in the release folder.
 
 ## Not shipped (this PC only)

@@ -167,7 +167,7 @@ DBRegion values, TSM's sale rate and sold per day, and TUJ's global statistics a
 | Fact | Value | Status |
 |---|---|---|
 | Cut | 5% faction, 15% neutral | Agreed by guides, and Auctioneer's arbitrage searcher uses `0.95` and `0.85`. Read it from the client (`WC.House.Cut`) |
-| Deposit | Vendor price x count x duration multiple x house percent | Emulator source `[cmangos-ah, Checked]`, not Blizzard's |
+| Deposit | Computed by the server; the client asks it (`C_AuctionHouse.CalculateItemDeposit`, `CalculateCommodityDeposit`, as Blizzard's sell frame does) | Read it from the client, never a formula |
 | Neutral deposit rate | Sources say 3x, 5x, or a table fitting neither | **Unverified.** Read the real deposit from the client |
 | On sale | Deposit returned | `[wiki-ah]` `[wowx5]` |
 | On expiry or cancel | Deposit lost | `[wiki-ah]` `[wowx5]` |
@@ -385,7 +385,6 @@ TSM's port computes profit as `avgSell - avgBuy` with no lots `[tsm-accounting-p
 - `[augsteam-low]` https://raw.githubusercontent.com/IsThereAnyDeal/AugmentedSteam/develop/src/js/Content/Features/Community/MarketHome/FMarketLowestPrice.ts
 
 **Game mechanics and practice**
-- `[cmangos-ah]` https://raw.githubusercontent.com/cmangos/mangos-classic/master/src/game/AuctionHouse/AuctionHouseMgr.cpp
 - `[wiki-ah]` https://warcraft.wiki.gg/wiki/Auction_House
 - `[wowx5]` https://wowx5.ru/en/help/auction-house-guide
 - `[blizz-29162]` https://us.support.blizzard.com/en/article/29162

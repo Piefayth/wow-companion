@@ -106,15 +106,14 @@ end
 
 A farm is worth what its goods fetch at the house; `tools/farm.py` reads both ends (its
 docstring says what it reads and how a figure is made). Rates come from the player's own
-loot record where a creature has 20+ corpses, else the Classic database corrected by how
-their kills compared with it (`farm.py calibrate`); quote the header's measure of how far a
-corrected estimate has landed with any database figure. Name the character (`--character`):
-its level, side and Skinning price the skins.
+loot record and other players' on Forever (EG Link) counted together, every corpse with a
+known result; a row says how many corpses its figure rests on and marks fewer than 20 as few.
+Name the character (`--character`): its level, side and Skinning price the skins.
 
 - Pace is the player's own (their runs of kills); a creature that hits back or stands
   apart is slower. Say which pace a figure used.
-- A creature in no database (Forever's own: Mount Hyjal, Riverglades) has no figure until
-  the player's 20 kills there measure it.
+- A creature with no corpse recorded by the player or other players has no figure until
+  kills there measure it; one with few corpses has a figure that a handful more can move.
 - A claim about how the game works needs a test or a good source. Never delete or
   merge data on an inference, since that destroys the means of checking it.
 

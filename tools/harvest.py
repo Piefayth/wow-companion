@@ -7,7 +7,7 @@
     python -I tools/harvest.py path       the ground walked, per map
     python -I tools/harvest.py compare    its kills beside WowCompanion_Loot's kill log, and its
                                           creature rates beside Loot's tallies
-                                          (what tools/farm.py reads) for the same creatures
+                                          (tools/farm.py) for the same creatures
     python -I tools/harvest.py vendors [id]   what each vendor opened sells (id: an npc or an item)
     python -I tools/harvest.py stock [id]     each limited item's stock at every visit, and what that
                                           bounds its restock to (id: an npc or an item)
@@ -616,12 +616,12 @@ def print_measure(recs):
           " IsQuestFlaggedCompleted then; reads that answered nothing: %d" % (
               total["m20.turnin"], total["m20.set"], total["m20.flag"], total["done.none"]))
     dropped = [q for r in recs if r["kind"] == "done" for q in r["drop"]]
-    again = repeatable()
+    again = repeatable(recs)
     bad = bad_drops(recs, again or set())
     print("    quests that left a completed set: %d; %s" % (len(dropped), (
-        "none of them" if not bad else "%d of them never offered again by Polestar's Codex, each a set read before the"
-        " game had loaded it: %s" % (len(bad), " ".join(map(str, bad)))) if again is not None else
-        "which were repeatable is unknown (no Polestar_Codex installed)"))
+        "none of them" if not bad else "%d of them never seen offered again (Harvest's offer rows), each a set read"
+        " before the game had loaded it: %s" % (len(bad), " ".join(map(str, bad)))) if again is not None else
+        "which were repeatable is unknown (no offer line carries the game's repeatable flag yet)"))
     print("m25 logins whose set grew from PLAYER_ENTERING_WORLD to the first QUEST_LOG_UPDATE after it: %d of %d" % (
         total["m25.grew"], total["m25.logins"]))
     print("m24 reputation list: collapsed headers met (one a header a read): %d; reads with no faction (not loaded): %d" % (
@@ -662,13 +662,14 @@ def path_tracking(recs):
     return [s for s in out if s[2]]
 
 
-def repeatable():
-    """The quests the game offers again once handed in (their completed flag can be taken off),
-    by Polestar's Codex (a record's field "y"); None without the Codex installed."""
-    import farm
-    if not os.path.isdir(farm.CODEX):
+def repeatable(recs):
+    """The quests the game said a giver offers again (an offer row's repeatable flag or a
+    frequency, Harvest's own offer lines since schema 17); None while no offer line carries them."""
+    rows = [row for r in recs if r["kind"] == "offer" for row in r["rows"]
+            if row.get("repeatable") is not None or row.get("frequency") is not None]
+    if not rows:
         return None
-    return {q for q, (_, rec) in farm.codex_group("Quests", "quest").items() if "y" in rec.split(";")[15:]}
+    return {row["quest"] for row in rows if row.get("repeatable") or (row.get("frequency") or 0) > 0}
 
 
 def bad_drops(recs, again):

@@ -89,6 +89,12 @@ may still call an integration directly, guarded. Another addon's state (its
 SavedVariables files on disk) is as of the last reload, not now: read what the player is
 doing in it live, through its API and the strip.
 
+**Never private-server code or data** (the player's ban, 2026-12-04): no code, database, formula
+or figure from a server emulator or a private server's project (TrinityCore, CMaNGOS/MaNGOS and
+their classic-db, VMaNGOS, AnoCore, AzerothCore, or anything built from them), not to read, port,
+cite or check against. The game's own API, its client tables, Blizzard's UI, what play records
+(Harvest) and other players' records on the real servers (EG Link) are the sources.
+
 ## Speed and errors
 
 **Speed of our Lua** (Perf.lua, `WC.Perf`): `WC.Perf.Text()` read through the strip (or

@@ -34,6 +34,14 @@ workflow, `.github/workflows/release.yml`, builds the tag and makes the GitHub r
 Nothing private is ever tracked: it is the player's data, `player/` (a test,
 `data::tests::the_source_holds_none_of_the_players_data`, fails on a tracked path under
 it or a tracked file naming one of this PC's game accounts or characters).
+**No private-server code or data, ever** (the player, 2026-12-04: "permanently ban all private
+server code and data"): nothing from a server emulator or a private server's project
+(TrinityCore, CMaNGOS and MaNGOS with their classic-db, VMaNGOS, AnoCore, AzerothCore, and
+anything built from them) is fetched, imported, packed, ported, cited as a source or used to
+derive a figure, whatever its licence. Facts come from what play shows (Harvest), other
+players' records on the real servers (EG Link), the game client's own tables and Blizzard's
+own UI and API. `data::tests::the_source_holds_no_private_server_code_or_data` fails on a
+tracked file naming one of those projects.
 
 ## The player
 
@@ -678,14 +686,14 @@ Tests: `python -I tools/test_all.py` runs every check side by side, each timed (
   each house's newest; their bands narrowed by how late each was fetched), beside the
   game's, a scan and a snapshot within a minute counted once; a scan's items are read
   when a tool first asks for them; `tools/test_scans.py`.
-  Farms for a level are listed by `python -I tools/farm.py` (`calibrate`, `mob`; the
+  Farms for a level are listed by `python -I tools/farm.py` (`mob`; the
   character named with `--character`, its export's Skinning; each farm's expected gold an
   hour with and without gear and recipe drops, an hour's standard deviation and kills per
-  rare drop, sorted on any column with `--sort`): the
-  loot recorder's own rates and pace first, the Classic database (cmangos classic-db,
-  fetched once into `%LOCALAPPDATA%\wow-companion\farm\`) corrected by them second;
+  rare drop, sorted on any column with `--sort`): every corpse with a known result counted
+  together, the loot recorder's and other players' on Forever (EG Link, `eglink_pack.Pack`'s
+  combination, cached in `%LOCALAPPDATA%\wow-companion\farm\`), and the player's own pace;
   `farm.py sources` goes from the market back: what gold left the house and every way
-  each item comes (drops, skins, nodes, fishing, containers, vendors, recipes).
+  each item comes (drops, skins, nodes, fishing, containers, vendors: EG Link's; recipes: the game's).
   The client's own data tables (DB2s) for the running build are read offline by
   `python -I tools/gamedata.py` (`recipe`, `item`, `table`): fetched from
   wago.tools once per build into `%LOCALAPPDATA%\wow-companion\gamedata\`. What

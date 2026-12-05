@@ -229,4 +229,37 @@ mod tests {
         assert!(hits.is_empty(), "tracked files name the player's accounts or characters ({names:?}):
 {hits}");
     }
+
+    // No private-server code or data, ever (the player, 2026-12-04): a tracked file naming a
+    // server emulator's project fails, but for the paragraphs that state this ban (CLAUDE.md,
+    // agent/code.md) and this test's own words.
+    #[test]
+    fn the_source_holds_no_private_server_code_or_data() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let pattern = r"(trinity ?core|c?mangos|vmangos|anocore|azeroth ?core|classic-?db)";
+        let out = git_status(root, &["grep", "-n", "-I", "-i", "-w", "-E", pattern]).unwrap();
+        let hits = String::from_utf8_lossy(&out.stdout);
+        let mut bad = Vec::new();
+        for hit in hits.lines() {
+            let mut parts = hit.splitn(3, ':');
+            let (Some(path), Some(line)) = (parts.next(), parts.next().and_then(|n| n.parse::<usize>().ok())) else { continue };
+            let stating = matches!(path, "CLAUDE.md" | "agent/code.md" | "src/data.rs") && {
+                let text = fs::read_to_string(root.join(path)).unwrap_or_default();
+                let lines: Vec<&str> = text.lines().collect();
+                let (mut a, mut b) = (line - 1, line - 1);
+                while a > 0 && !lines[a - 1].trim().is_empty() {
+                    a -= 1;
+                }
+                while b + 1 < lines.len() && !lines[b + 1].trim().is_empty() {
+                    b += 1;
+                }
+                lines[a..=b].join("\n").to_lowercase().contains("private-server code or data")
+            };
+            if !stating {
+                bad.push(hit.to_string());
+            }
+        }
+        assert!(bad.is_empty(), "tracked files name a server emulator's project (the player's ban on private-server code and data):
+{}", bad.join("\n"));
+    }
 }

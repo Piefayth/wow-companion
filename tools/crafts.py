@@ -25,8 +25,8 @@ item, a trainer Harvest saw, with the profession, or by using an item), cooldown
 Prices, copper each, from the house's newest scan (tools/market.py: the game's scans and
 Blizzard's snapshots): out_floor (the product's cheapest listing), out_listed (units listed);
 cost (one craft's reagents, each at the cheaper of the book walked for its count and a vendor
-with unlimited stock: Harvest's lists, seen on Forever, else the Classic database's,
-unverified on Forever; `inputs` names which, ? where neither has it and cost is blank);
+with unlimited stock: Harvest's lists, seen on Forever, else other players' shop reads on Forever
+(EG Link, Efficient Games, CC BY 4.0); `inputs` names which, ? where neither has it and cost is blank);
 margin = qty x out_floor x (1 - the house's cut) - cost, before the deposit; margin_bc the same
 at bc_mean; margin_day = margin x 24 / cooldown_h, the most the cooldown lets one character make
 a day, for a cooldown longer than the global cooldown (1.5 s, which every cast waits anyway).
@@ -72,7 +72,7 @@ def walk(levels, n):
 
 def vendors():
     """{item: (copper each, where)}: the cheapest unlimited offer for gold alone, Harvest's lists
-    (seen on Forever) first, the Classic database's where Harvest saw none."""
+    (seen on Forever) first, other players' shop reads (EG Link) where Harvest saw none."""
     out = {}
     for npc, rows in harvest.vendors(harvest.read()).items():
         for item, r in rows.items():
@@ -80,11 +80,9 @@ def vendors():
                 each = r["price"] / max(1, r["stack"])
                 if str(item) not in out or each < out[str(item)][0]:
                     out[str(item)] = (each, "vendor npc %d" % npc)
-    sparse = gd.sparse()
-    for npc, item, stock in farm.classic_db()["vendor"]:
-        r = sparse.get(str(item))
-        if stock == 0 and r and str(item) not in out and int(r["BuyPrice"]) > 0:
-            out[str(item)] = (int(r["BuyPrice"]) / max(1, int(r["VendorStackCount"] or 1)), "vendor (Classic db)")
+    for npc, item, stock, each, _ in farm.vendors():
+        if stock == 0 and each > 0 and (str(item) not in out or out[str(item)][1].endswith("(EG Link)") and each < out[str(item)][0]):
+            out[str(item)] = (each, "vendor npc %d (EG Link)" % npc)
     return out
 
 

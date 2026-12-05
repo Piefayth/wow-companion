@@ -64,9 +64,9 @@ answered by their tool below.
 - What is killing or gathering worth? Creatures near a level for a named character (its
   level, side and Skinning), sorted on any column, each with its expected gold an hour, the
   spread of an hour's gold and its gear and recipe drops with kills per drop:
-  `farm.py [level] --character <name> --sort <gph|steady_gph|sd_h|per_kill|kills_h|spawns>`;
+  `farm.py [level] --character <name> --sort <gph|steady_gph|sd_h|per_kill|kills_h|corpses>`;
   what gold leaves the house and every way each item comes: `farm.py sources [item]`; one
-  creature, theirs beside the Classic database: `farm.py mob <name>`.
+  creature, your corpses beside other players': `farm.py mob <name>`.
 - What have we learned about making gold? The money journal, every conversation's to read
   and write: `journal.py show --of money` (`money.md`); a trading conversation's own:
   `journal.py show --of <its key>`.

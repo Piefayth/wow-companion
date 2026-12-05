@@ -219,15 +219,20 @@ class Pack:
         d = eglink.dataset(b, "loot")
         if d:
             for key, v in (d.get("sources") or {}).items():
-                l = self.loot.setdefault(key, {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0})
+                l = self.loot.setdefault(key, {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0,
+                                                 "copper": 0, "copperWindows": 0})
                 l["windows"] += v.get("windows", 0)
+                # coin, which the addon's records leave out: tools/farm.py's worth of a corpse
+                l["copper"] += v.get("copper", 0)
+                l["copperWindows"] += v.get("copperWindows", 0)
                 for it, iv in (v.get("items") or {}).items():
                     got = l["items"].setdefault(int(it), [0, 0])
                     got[0] += iv.get("drops", 0)
                     got[1] += iv.get("quantity", 0)
                 l["build"], l["sources"] = bi, max(l.get("sources", 0), v.get("sources", 0))
             for key, v in (d.get("kills") or {}).items():
-                l = self.loot.setdefault(key, {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0})
+                l = self.loot.setdefault(key, {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0,
+                                                 "copper": 0, "copperWindows": 0})
                 l["deaths"] += v.get("deaths", 0)
                 l["empty"] += v.get("empty", 0)
                 l["unknown"] += v.get("unknown", 0)

@@ -1,14 +1,12 @@
-"""Farms for a level: what killing each creature is worth, from the player's own kills first
-and the Classic database second.
+"""Farms for a level: what killing each creature is worth, from the player's own kills and other
+players' kills on Forever (EG Link), never a server emulator's database.
 
     python -I tools/farm.py [level] [--character NAME] [--band N] [--top N] [--zone TEXT] [--sort COLUMN]
                                          creatures within N levels (default 3) of the level
                                          (default the character's), sorted on a column (SORTS,
                                          default gph), most first
-    python -I tools/farm.py calibrate    how the player's kills compare with the database, by
-                                         kind of drop: the corrections the ranking applies
     python -I tools/farm.py mob <npc id | name>
-                                         one creature, measured and database side by side
+                                         one creature: your corpses and other players' side by side
     python -I tools/farm.py sources [item id | name] [--top N] [--days N]
                                          the other way round: what gold left the house in its
                                          scans of the last days, most first, and where each item
@@ -16,81 +14,69 @@ and the Classic database second.
                                          containers, vendors, the game's recipes); one item: all
                                          of its sources
 
-Each creature is named with its type (beast, elemental, undead...) from the Classic database.
-
-What it reads, every time (nothing remembered but the database download):
+What it reads, every time (nothing remembered but EG Link's download, combined once a commit):
   - the loot recorder (WowCompanion_Loot's saved variables, as of the last reload): kills,
-    corpses opened or found empty with their coin and items, skins, herbs and ore taken from
-    corpses, and when each kill was (the pace)
-  - Polestar's Codex (the installed addon's files): each creature's levels, flags, side and
-    spawn points on Forever, the Forever-only creatures too
-  - the Classic 1.12 server database (cmangos classic-db, fetched once into
-    %LOCALAPPDATA%\\wow-companion\\farm\\): loot and skinning tables, coin, respawn times. It
-    is Classic's, not Forever's: Forever changed some of it (no Turtle Scale in 12 skins where
-    it says 25%, 2026-11-20)
-  - the game's tables (tools/gamedata.py): each item's class, quality and vendor price
-  - the scans of the character's faction's house (ranking; else the house played), the last 3 days (tools/market.py): an item's auction value is
-    the lower of its lowest price each in the newest scan and the mean price each of what
-    left the house between scans (sold or cancelled), after the 5% cut. An item not both
-    listed now and seen leaving is worth its vendor price only (`mob` says which each is)
+    corpses opened or found empty with their coin and items, skins, and when each kill was (the pace)
+  - EG Link's Forever data (tools/data/eglink.py, pinned; Efficient Games, CC BY 4.0): what other
+    players' corpses gave (items, coin, skins), how many they opened or found empty, where each
+    creature died, its levels, kind (normal, elite, rare), creature type and reaction to each
+    side; the vendors' wares; what nodes, chests, fishing and containers gave. Every build of the
+    live product combined as the Compendium's data addon combines them (eglink_pack.Pack)
+  - the game's tables (tools/gamedata.py): each item's class, quality and vendor price, the
+    creature types' and zones' names, the recipes
+  - the scans of the character's faction's house, the last 3 days (tools/market.py): an item's
+    auction value is the lower of its lowest price each in the newest scan and the mean price
+    each of what left the house between scans (sold or cancelled), after the 5% cut. An item not
+    both listed now and seen leaving is worth its vendor price only (`mob` says which each is)
   - the character: the newest export of the one named (--character, its first name), else the
-    newest export of any; the companion keeps an export per conversation (character.txt,
-    character-<slot>.txt), so a character played earlier may be there. Its level, side and
-    Skinning, the export's time, and the other characters found are printed
+    newest export of any (character.txt, character-<slot>.txt); its level, side and Skinning
 
-A creature's worth per kill:
-  - measured: 20 or more corpses with a known result recorded. What its corpses gave, per
-    corpse; its skins per skin, counted on every kill (the player skins what they kill)
-  - database, corrected: the database's expected drops per kill, each kind of drop (coin,
-    greys, cloth, trade goods, gear, recipes, other, skins) scaled by how the player's own
-    kills of every recorded creature compared with the database for that kind (calibrate)
-  - unknown: in neither (Forever's own creatures): listed apart, with their spawns, as the
-    ones worth 20 kills to measure
-Each farm's columns: gph, the expected gold an hour of every drop; steady_gph, the same
-without gear and recipe drops; sd_h, the standard deviation of one hour's gold (each item's
-drops taken as independent counts whose variance is their mean, Poisson: an hour's variance
-is kills x the sum of each item's expected count a kill x its value squared); per_kill;
-kills_h; spawns; and its gear and recipe drops, each with kills per drop and its value.
-Per hour: the creature's own measured pace, else the player's usual pace (all their runs of
-kills, one kill within 2 minutes of the last), capped by what its spawns supply (spawns x
-3600 / respawn). The usual pace is an assumption the output names: a creature that hits back
-or stands far apart can halve it.
+A creature's worth per kill: every corpse with a known result, yours and other players', counted
+together (coin and each item per corpse; skins per skin taken, counted on every kill when the
+character's Skinning reaches the creature). Fewer than 20 corpses: the row says so. None anywhere:
+listed apart, as the ones worth 20 kills to measure. What no player's record holds is not known:
+respawn times and spawn counts are the server's, so a farm's pace is never capped by them.
+
+Each farm's columns: gph, the expected gold an hour of every drop; steady_gph, the same without
+gear and recipe drops; sd_h, the standard deviation of one hour's gold (each item's drops taken as
+independent counts whose variance is their mean, Poisson); per_kill; kills_h; corpses (how many
+corpses the worth rests on). Per hour: the creature's own measured pace, else the player's usual
+pace (their runs of kills, one kill within 2 minutes of the last). The usual pace is an
+assumption the output names: a creature that hits back or stands far apart can halve it.
 """
 import collections
 import glob
-import gzip
 import os
 import pickle
 import re
 import statistics
 import sys
 import time
-import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 import gamedata as gd  # noqa: E402
+import items as census  # noqa: E402
 import market  # noqa: E402
-
 import game  # noqa: E402
+import eglink  # noqa: E402
+import eglink_pack  # noqa: E402
 
 GAME = game.need()
-CODEX = os.path.join(GAME, "Interface", "AddOns", "Polestar_Codex")
 SAVED = os.path.join(GAME, "WTF", "Account")
 FOLDER = os.path.join(gd.HOME, "farm")
-DB_URL = "https://raw.githubusercontent.com/cmangos/classic-db/master/Full_DB/ClassicDB_1_12_1_z2815.sql.gz"
 CUT, PRICE_DAYS = 0.05, 3
-MEASURED = 20     # corpses with a known result before a creature's own record is its worth
+MEASURED = 20     # corpses with a known result before a creature's worth is called measured
 RUN_GAP = 120     # seconds between kills that still make one run
 RUN_KILLS = 10    # kills before a run counts toward a pace
 PACE_DAYS = 7     # the usual pace is the runs of these last days: the level and gear of now
-DB_FORM = 2       # what classic_db keeps: a change makes a new cache
-TYPES = {1: "beast", 2: "dragonkin", 3: "demon", 4: "elemental", 5: "giant", 6: "undead", 7: "humanoid",
-         8: "critter", 9: "mechanical", 11: "totem"}  # cmangos CreatureType
-CRITTER = 8
+FORM = 1          # what others() keeps: a change makes a new cache
+CRITTER = 8       # the game's CreatureType for critters
+ZONE = "3"        # the game's UiMap type of a zone (an instance's map is another)
 KINDS = ("coin", "grey", "cloth", "trade goods", "gear", "recipe", "other", "skin")
-GEAR_RECIPE = ("gear", "recipe")  # left out of steady_gph, and of the backtest (too few over 20 corpses)
-TELLS = 5  # items a kind must be expected over the recorded kills before its ratio is used
-SORTS = ("gph", "steady_gph", "sd_h", "per_kill", "kills_h", "spawns")
+GEAR_RECIPE = ("gear", "recipe")  # left out of steady_gph
+SORTS = ("gph", "steady_gph", "sd_h", "per_kill", "kills_h", "corpses")
+NORMAL = ("normal", 0)  # EG's classification: the creatures dataset's word, the details' number
 
 
 def gold(c):
@@ -188,205 +174,112 @@ def loot_record():
     return lua_tables(open(path, encoding="utf-8").read()).get("WowCompanionLootDB", {}), os.path.getmtime(path)
 
 
-# --- Polestar's Codex ---------------------------------------------------------------------------
+# --- other players' records: EG Link ------------------------------------------------------------
 
-def codex_args(src, start):
-    """The arguments of a C.Register( call: strings (Lua escapes undone) or bare tokens."""
-    i, out = start, []
-    while True:
-        c = src[i]
-        if c in " ,\t\r\n":
-            i += 1
-        elif c == ")":
-            return out
-        elif c == '"':
-            i += 1
-            buf = []
-            while src[i] != '"':
-                if src[i] == "\\":
-                    digits = re.match(r"\d{1,3}", src[i + 1:i + 4])
-                    if digits:
-                        buf.append(chr(int(digits.group())))
-                        i += 1 + len(digits.group())
-                        continue
-                    buf.append(LUA_ESC.get(src[i + 1], src[i + 1]))
-                    i += 2
-                    continue
-                buf.append(src[i])
-                i += 1
-            i += 1
-            out.append("".join(buf))
-        else:
-            m = re.match(r"[^,)\s]+", src[i:])
-            out.append(m.group())
-            i += len(m.group())
-
-
-def codex_group(prefix, group):
-    """{id: (name, record)} of every Codex file starting with prefix."""
-    out = {}
-    for fn in sorted(os.listdir(CODEX)):
-        if not (fn.startswith(prefix) and fn.endswith(".lua")):
-            continue
-        src = open(os.path.join(CODEX, fn), encoding="latin-1").read()
-        args = codex_args(src, src.index('C.Register("%s",' % group) + len("C.Register("))
-        names = dict(ln.partition("\t")[::2] for ln in (args[1] or "").split("\n") if ln)
-        recs = dict(ln.partition("\t")[::2] for ln in (args[2] if len(args) > 2 else "").split("\n") if ln)
-        for k, rec in recs.items():
-            if k.isdigit():
-                out[int(k)] = (names.get(k, "").split("\t", 1)[-1], rec)
-    return out
-
-
-def unescape(s):
-    return re.sub(r"%([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), s) if s else None
-
-
-def codex_npcs():
-    """{id: creature}: name, levels, side, flags, instance, spawns [(zone, x, y)]."""
-    out = {}
-    for prefix, group in (("Npcs", "npc"), ("Rares", "rare")):
-        for nid, (name, rec) in codex_group(prefix, group).items():
-            t = rec.split(";")
-            if t and t[-1][:1] == "t":
-                t = t[:-1]
-            if t and t[-1][:1] == "z":
-                t = t[:-1]
-            flags = t[3] if len(t) > 3 else ""
-            spawns = []
-            for g in t[7:]:
-                p = g.split(",")
-                zone = int(p[0]) if p[0].isdigit() else None
-                for k in range(2, len(p) - 1, 2):
-                    try:
-                        spawns.append((zone, float(p[k]) / 10, float(p[k + 1]) / 10))
-                    except ValueError:
-                        pass
-            out.setdefault(nid, {
-                "name": name, "level": int(t[0]) if t[0].isdigit() else None,
-                "levelMax": int(t[1]) if len(t) > 1 and t[1].isdigit() else None,
-                "side": t[2] if len(t) > 2 else "", "elite": "e" in flags, "boss": "b" in flags,
-                "rare": "r" in flags or group == "rare", "instance": unescape(t[4]) if len(t) > 4 else None,
-                "roles": bool(len(t) > 5 and t[5]), "spawns": spawns})
-    return out
-
-
-def codex_zones():
-    src = open(os.path.join(CODEX, "Zones1.lua"), encoding="latin-1").read()
-    args = codex_args(src, src.index('C.Register("zone",') + len("C.Register("))
-    return {int(k): v.split("\t", 1)[-1] for k, _, v in (ln.partition("\t") for ln in args[1].split("\n")) if k.isdigit()}
-
-
-# --- the Classic database -----------------------------------------------------------------------
-
-def classic_db():
-    """creature templates, loot tables (creature, reference, skinning) and respawns, parsed once
-    per download into a pickle beside it."""
+def others():
+    """EG Link's Forever data, every build of the live product combined (eglink_pack.Pack, the
+    Compendium's own combination), cached once a pinned commit."""
     os.makedirs(FOLDER, exist_ok=True)
-    gz = os.path.join(FOLDER, "classicdb.sql.gz")
-    if not os.path.exists(gz):
-        print("fetching the Classic database (13 MB, once): " + DB_URL, file=sys.stderr)
-        with urllib.request.urlopen(urllib.request.Request(DB_URL, headers=gd.UA), timeout=300) as r:
-            open(gz + ".part", "wb").write(r.read())
-        os.replace(gz + ".part", gz)
-    cache = os.path.join(FOLDER, "classicdb-%d-%d.pkl" % (DB_FORM, os.path.getsize(gz)))
+    cache = os.path.join(FOLDER, "eglink-%s-%d.pkl" % (eglink.COMMIT[:12], FORM))
     if os.path.exists(cache):
         return pickle.load(open(cache, "rb"))
-    print("reading the Classic database (once per download, a minute)...", file=sys.stderr)
-    s = gzip.open(gz, "rt", encoding="latin-1").read()
-    row = re.compile(r"\(((?:[^()']|'(?:[^'\\]|\\.)*')*)\)")
-    field = re.compile(r"'((?:[^'\\]|\\.)*)'|([^,]+)")
-
-    def rows(table):
-        i = s.find("CREATE TABLE `%s`" % table)
-        cols = re.findall(r"^\s+`(\w+)`", s[i:s.find(";", i)], re.M)
-        tag, pos = "INSERT INTO `%s` VALUES " % table, 0
-        while True:
-            i = s.find(tag, pos)
-            if i < 0:
-                return
-            j = s.find(";\n", i)
-            for m in row.finditer(s, i + len(tag), j):
-                vals = [f.group(1) if f.group(1) is not None else f.group(2).strip() for f in field.finditer(m.group(1))]
-                yield dict(zip(cols, vals))
-            pos = j
-
-    def loot(table):
-        out = collections.defaultdict(list)
-        for r in rows(table):
-            out[int(r["entry"])].append((int(r["item"]), float(r["ChanceOrQuestChance"]), int(r["groupid"]),
-                                         int(r["mincountOrRef"]), int(r["maxcount"])))
-        return dict(out)
-
-    templates = {int(r["Entry"]): {"type": int(r["CreatureType"]), "rank": int(r["Rank"]),
-                                   "coin": (int(r["MinLootGold"]) + int(r["MaxLootGold"])) / 2,
-                                   "loot": int(r["LootId"]), "skin": int(r["SkinningLootId"]),
-                                   "name": re.sub(r"\\(.)", r"\1", r["Name"]),
-                                   "levels": (int(r["MinLevel"]), int(r["MaxLevel"]))}
-                 for r in rows("creature_template")}
-    respawn = collections.defaultdict(list)
-    for r in rows("creature"):
-        respawn[int(r["id"])].append((int(r["spawntimesecsmin"]) + int(r["spawntimesecsmax"])) / 2)
-    db = {"ct": templates, "loot": loot("creature_loot_template"), "ref": loot("reference_loot_template"),
-          "items": {int(r["entry"]): (int(r["class"]), int(r["subclass"]), int(r["Quality"]), int(r["SellPrice"]),
-                                      re.sub(r"\\(.)", r"\1", r["name"]))
-                    for r in rows("item_template")},
-          "skin": loot("skinning_loot_template"),
-          "node": loot("gameobject_loot_template"), "fish": loot("fishing_loot_template"),
-          "container": loot("item_loot_template"),
-          # chests, herbs and ore (type 3) and fishing pools (25): their loot table is data1
-          "objects": {int(r["entry"]): (re.sub(r"\\(.)", r"\1", r["name"]), int(r["data1"]))
-                      for r in rows("gameobject_template") if r["type"] in ("3", "25")},
-          "vendor": [(int(r["entry"]), int(r["item"]), int(r["maxcount"])) for r in rows("npc_vendor")],
-          "respawn": {k: statistics.median(v) for k, v in respawn.items()},
-          "spawns": {k: len(v) for k, v in respawn.items()}}
-    pickle.dump(db, open(cache, "wb"))
-    return db
+    print("combining EG Link's builds (once a commit)...", file=sys.stderr)
+    pack = eglink_pack.Pack()
+    for b in eglink.builds():
+        pack.add(b)
+    pickle.dump(pack, open(cache, "wb"))
+    return pack
 
 
-def expected(db, table, entry, memo):
-    """{item: expected count} from one roll of a loot table, by cmangos's rules: a group gives
-    at most one item, its explicit chances first and its chance-0 items sharing what is left;
-    group 0's items roll each on their own; a negative count is a reference rolled `max` times;
-    a negative chance is a quest drop (left out)."""
-    key = (table, entry)
-    if key in memo:
-        return memo[key]
-    memo[key] = {}
-    out = collections.defaultdict(float)
-    groups = collections.defaultdict(list)
-    for r in db[table].get(entry, []):
-        groups[r[2]].append(r)
-    for group, rs in groups.items():
-        explicit = sum(r[1] for r in rs if r[1] > 0)
-        equal = [r for r in rs if r[1] == 0]
-        share = max(0.0, 100 - explicit) / len(equal) if group and equal else 0.0
-        for item, chance, _, low, high in rs:
-            p = (chance if chance > 0 else share) / 100
-            if chance < 0 or p <= 0:
-                continue
-            if low < 0:
-                for it, q in expected(db, "ref", -low, memo).items():
-                    out[it] += p * high * q
-            else:
-                out[item] += p * (low + high) / 2
-    memo[key] = dict(out)
-    return memo[key]
+def parse_key(key):
+    """A loot source's key ("npc:123|quest|spell:10768|bountifulHarvest:2|group") as
+    (kind, id, {flag: value or True})."""
+    head, *rest = key.split("|")
+    kind, _, ident = head.partition(":")
+    flags = {}
+    for part in rest:
+        name, _, value = part.partition(":")
+        flags[name] = value or True
+    return kind, int(ident) if ident.isdigit() else ident, flags
+
+
+def gather_line(spell, names):
+    """The profession a gathering spell is ("skin", "herb", "mine", "open"), None for another."""
+    name = (names.get(str(spell)) or "").lower()
+    for word, line in (("skinning", "skin"), ("herbalism", "herb"), ("mining", "mine"), ("opening", "open")):
+        if name.startswith(word):
+            return line
+    return None
+
+
+def their_totals(pack, names):
+    """{npc: totals} of other players' solo corpses (a group's are another kill: shared loot):
+    corpses with a known result (opened or found empty), coin, {item: quantity}, and skins
+    ({"n": skins taken, "i": {item: quantity}})."""
+    out = {}
+    for key, l in pack.loot.items():
+        kind, ident, flags = parse_key(key)
+        if kind != "npc" or "group" in flags:
+            continue
+        t = out.setdefault(ident, {"corpses": 0, "coin": 0, "items": collections.Counter(),
+                                   "skin": {"n": 0, "i": collections.Counter()}})
+        spell = flags.get("spell")
+        if spell:
+            if gather_line(spell, names) == "skin":
+                t["skin"]["n"] += l["windows"]
+                for item, (_, q) in l["items"].items():
+                    t["skin"]["i"][item] += q
+            continue
+        t["corpses"] += l["windows"] + l["empty"]
+        t["coin"] += l["copper"]
+        for item, (_, q) in l["items"].items():
+            t["items"][item] += q
+    return out
+
+
+def my_totals(m):
+    """The same totals from a creature's entry in the loot record."""
+    t = {"corpses": m.get("n", 0) + m.get("e", 0), "coin": m.get("c", 0),
+         "items": collections.Counter({item: r["q"] for item, r in (m.get("i") or {}).items()}),
+         "skin": {"n": 0, "i": collections.Counter()}}
+    sk = (m.get("g") or {}).get("skin") or {}
+    t["skin"]["n"] = sk.get("n", 0)
+    for item, r in (sk.get("i") or {}).items():
+        t["skin"]["i"][item] += r["q"]
+    return t
+
+
+def pooled(*totals):
+    out = {"corpses": 0, "coin": 0, "items": collections.Counter(), "skin": {"n": 0, "i": collections.Counter()}}
+    for t in totals:
+        if not t:
+            continue
+        out["corpses"] += t["corpses"]
+        out["coin"] += t["coin"]
+        out["items"].update(t["items"])
+        out["skin"]["n"] += t["skin"]["n"]
+        out["skin"]["i"].update(t["skin"]["i"])
+    return out
 
 
 # --- items and prices ---------------------------------------------------------------------------
 
-def items(db):
-    """{item id: (class, subclass, quality, vendor copper, name)}: the game's own tables, and
-    the Classic database's for what they lack (Forever's client holds no sparse row for many
-    Classic items: Nocturnal Cloak, 15153)"""
+def items():
+    """{item id: (class, subclass, quality, vendor copper, name)}: the game's own tables; an item
+    the shipped ItemSparse lacks (the server's hotfix rows: Twig of the World Tree, 13047) takes
+    its class from the Item table, its quality from the item census's probe and its name from the
+    game's own cache (tools/items.py), its vendor price unknown (0)."""
     sparse = {r["ID"]: r for r in gd.table("ItemSparse")}
-    out = dict(db["items"])
+    cache, probe = census.read_cache()[0], census.read_probe()[0]
+    out = {}
     for r in gd.table("Item"):
-        s = sparse.get(r["ID"])
+        s, i = sparse.get(r["ID"]), int(r["ID"])
         if s:
-            out[int(r["ID"])] = (int(r["ClassID"] or 0), int(r["SubclassID"] or 0), int(s["OverallQualityID"] or 0),
-                                 int(s["SellPrice"] or 0), s["Display_lang"])
+            out[i] = (int(r["ClassID"] or 0), int(r["SubclassID"] or 0), int(s["OverallQualityID"] or 0),
+                      int(s["SellPrice"] or 0), s["Display_lang"])
+        elif probe.get(i, -1) >= 0:
+            out[i] = (int(r["ClassID"] or 0), int(r["SubclassID"] or 0), probe[i], 0,
+                      (cache.get(i) or (0, None))[1] or "item %d" % i)
     return out
 
 
@@ -449,8 +342,8 @@ def prices(house=None):
 
 
 class Values:
-    def __init__(self, db, house=None):
-        self.items = items(db)
+    def __init__(self, house=None):
+        self.items = items()
         self.auction, self.scanned = prices(house)
 
     def each(self, item):
@@ -463,6 +356,25 @@ class Values:
 
     def name(self, item):
         return self.items.get(item, (0, 0, 0, 0, "item %d" % item))[4]
+
+
+def vendors(pack=None):
+    """[(npc, item, limited stock or 0, copper each at a neutral standing, stack)] of other players'
+    shop reads (EG Link), the wares bought for gold alone (one costing items or a currency is
+    left out): what crafts.py prices a reagent bought from a vendor at."""
+    pack = pack or others()
+    out = []
+    for npc, v in pack.vendor.items():
+        for row in v["rows"].split(";"):
+            if not row.startswith("i"):
+                continue
+            f = row[1:].split(",")
+            costs = [c for c in (f[4].split("/") if len(f) > 4 else []) if c]
+            if not costs or (len(f) > 5 and f[5]):
+                continue
+            stack = int(f[1] or 1)
+            out.append((npc, int(f[0]), int(f[3] or 0) if f[2] else 0, int(costs[0]) / max(1, stack), stack))
+    return out
 
 
 # --- the player ---------------------------------------------------------------------------------
@@ -506,7 +418,7 @@ def character(name=None):
 
 
 def skin_needed(level):
-    """The Skinning a creature of this level needs (Classic's rule)."""
+    """The Skinning a creature of this level needs (the game's rule)."""
     if level <= 10:
         return 1
     if level <= 20:
@@ -544,115 +456,77 @@ def paces(log):
 
 # --- worth --------------------------------------------------------------------------------------
 
-def measured(m, v):
-    """(copper a kill, {kind: copper}, drops [(copper a kill, item, count a kill, kind)]) from a
-    creature's record (skins, herbs and ore per gathering, every kill gathered)."""
-    corpses = m.get("n", 0) + m.get("e", 0)
+def worth(t, v, skins):
+    """(copper a kill, {kind: copper}, drops [(copper a kill, item, count a kill, kind)]) from
+    totals: per corpse with a known result; skins per skin taken, counted on every kill."""
     by, top = collections.defaultdict(float), []
-    by["coin"] = m.get("c", 0) / corpses
-    for item, r in (m.get("i") or {}).items():
-        k = kind(v.items.get(item))
-        if k:
-            each = r["q"] * v.each(item)[0] / corpses
-            by[k] += each
-            top.append((each, item, r["q"] / corpses, k))
-    for g in ("skin", "herb", "mine"):
-        t = (m.get("g") or {}).get(g)
-        if t and t.get("n"):
-            for item, r in (t.get("i") or {}).items():
-                k = "skin" if g == "skin" else "other"
-                each = r["q"] * v.each(item)[0] / t["n"]
+    if t["corpses"]:
+        by["coin"] = t["coin"] / t["corpses"]
+        for item, q in t["items"].items():
+            k = kind(v.items.get(item))
+            if k:
+                each = q * v.each(item)[0] / t["corpses"]
                 by[k] += each
-                top.append((each, item, r["q"] / t["n"], k))
+                top.append((each, item, q / t["corpses"], k))
+    if skins and t["skin"]["n"]:
+        for item, q in t["skin"]["i"].items():
+            each = q * v.each(item)[0] / t["skin"]["n"]
+            by["skin"] += each
+            top.append((each, item, q / t["skin"]["n"], "skin"))
     return sum(by.values()), dict(by), sorted(top, reverse=True)
 
 
-class Classic:
-    """The Classic server database's expectation of a kill: its loot and skinning tables
-    and coin."""
-
-    def __init__(self, db, v):
-        self.db, self.v, self.memo = db, v, {}
-
-    def kill(self, nid, skins):
-        """({kind: expected copper}, {kind: expected count}, top drops [(copper, item, count,
-        kind)]) of one kill; None for a creature the database lacks."""
-        t = self.db["ct"].get(nid)
-        if not t:
-            return None
-        drops = [(i, q, False) for i, q in expected(self.db, "loot", t["loot"], self.memo).items()] if t["loot"] else []
-        if skins and t["skin"]:
-            drops += [(i, q, True) for i, q in expected(self.db, "skin", t["skin"], self.memo).items()]
-        worth, count, top = collections.defaultdict(float), collections.defaultdict(float), []
-        worth["coin"] = count["coin"] = t["coin"]
-        for item, q, as_skin in drops:
-            k = "skin" if as_skin else kind(self.v.items.get(item))
-            if k:
-                each = q * self.v.each(item)[0]
-                worth[k] += each
-                count[k] += q
-                top.append((each, item, q, k))
-        return dict(worth), dict(count), sorted(top, reverse=True)
+def zones():
+    """{uiMap: (name, type)} from the game's tables."""
+    return {int(r["ID"]): (r["Name_lang"], r["Type"]) for r in gd.table("UiMap")}
 
 
-def codex_droppers():
-    """Every creature the Codex has an item dropping from: what can be killed and looted. The
-    Codex has no hostility, and Forever's townsfolk have no drops. (Its drop chances are not
-    used for worth: with no coin or skins in them they came out at a median 0.15 of what the
-    player got, over 31 creatures, 2026-11-29.)"""
-    out = set()
-    for _, rec in codex_group("Items", "item").values():
-        for f in rec.split(";")[7:]:
-            npc = f[1:].split(",")[0] if f[:1] == "d" else ""
-            if npc.isdigit():
-                out.add(int(npc))
-    return out
+def creature_types():
+    return {int(r["ID"]): r["Name_lang"] for r in gd.table("CreatureType")}
 
 
-def calibration(record, src):
-    """{kind: (ratio, corpses, creatures)}: what the player's kills gave of each kind, over what
-    the database expected of the same kills (counts; coin in copper; skins over skins taken). A
-    kind expected fewer than TELLS times over them all is left out: its ratio is noise, and the
-    database's figure stands uncorrected."""
-    obs, exp = collections.defaultdict(float), collections.defaultdict(float)
-    corpses_by, mobs_by = collections.defaultdict(int), collections.defaultdict(int)
-    for nid, m in (record.get("mobs") or {}).items():
-        corpses = m.get("n", 0) + m.get("e", 0)
-        sk = (m.get("g") or {}).get("skin") or {}
-        e = corpses >= MEASURED and src.kill(nid, skins=bool(sk.get("n")))
-        if not e:
+def normal(r):
+    cls = r.get("class", r.get("cls"))
+    return cls in NORMAL or cls is None
+
+
+def attackable(r, side):
+    """By the reaction other players of the character's side read (the game's UnitReaction: 4
+    neutral and below can be attacked); unknown when none of that side read it."""
+    got = (r.get("react") or {}).get((side or "?")[:1])
+    return got is None or int(got) <= 4
+
+
+def where(points, maps):
+    """(zone name, (x, y) the densest tenth of the map's points' middle, in percent) of the zone
+    most points are on; None when it is no zone (an instance's map, or none known)."""
+    if not points:
+        return None
+    zone = collections.Counter(m for m, _, _ in points).most_common(1)[0][0]
+    name, kind_ = maps.get(zone, ("map %d" % zone, ""))
+    if kind_ != ZONE:
+        return None
+    pts = [(x / 10, y / 10) for m, x, y in points if m == zone]
+    cell = collections.Counter((int(x // 10), int(y // 10)) for x, y in pts).most_common(1)[0][0]
+    dense = [(x, y) for x, y in pts if (int(x // 10), int(y // 10)) == cell]
+    return name, (sum(x for x, _ in dense) / len(dense), sum(y for _, y in dense) / len(dense))
+
+
+def candidates(level, band, zone_text, pack, maps, side):
+    """Creatures other players killed in the open world (a zone's map), of normal kind, not
+    critters, that the character's side can attack, within the levels."""
+    for nid, r in pack.npc.items():
+        lv = sorted(r["levels"])
+        if not lv or lv[-1] < level - band or lv[0] > level + band:
             continue
-        seen = {"coin": m.get("c", 0), "skin": sum(r["q"] for r in (sk.get("i") or {}).values())}
-        for item, r in (m.get("i") or {}).items():
-            k = kind(src.v.items.get(item))
-            if k:
-                seen[k] = seen.get(k, 0) + r["q"]
-        for k, q in e[1].items():
-            times = sk["n"] if k == "skin" else corpses
-            exp[k] += q * times
-            obs[k] += seen.get(k, 0)
-            corpses_by[k] += times
-            mobs_by[k] += 1
-    return {k: (obs[k] / exp[k], corpses_by[k], mobs_by[k]) for k in KINDS if exp[k] >= TELLS}
-
-
-def candidates(level, band, zone_text, npcs, zones):
-    """Open-world creatures of no side and no role (a side marks a faction's people, A or H:
-    guards and townsfolk, never a farm), not elite, rare or a boss, within the levels."""
-    for nid, n in npcs.items():
-        lo, hi = n["level"], n["levelMax"] or n["level"]
-        if lo is None or n["instance"] or not n["spawns"] or n["elite"] or n["boss"] or n["rare"]:
+        if not normal(r) or r.get("ctype") == CRITTER or not attackable(r, side):
             continue
-        if n["side"] or n["roles"] or hi < level - band or lo > level + band:
+        at = where(r["died"], maps)
+        if not at:
             continue
-        zone = collections.Counter(s[0] for s in n["spawns"]).most_common(1)[0][0]
-        name = zones.get(zone, "zone %s" % zone)
-        if zone_text and zone_text.lower() not in name.lower():
+        if zone_text and zone_text.lower() not in at[0].lower():
             continue
-        pts = [(x, y) for z, x, y in n["spawns"] if z == zone]
-        cell = collections.Counter((int(x // 10), int(y // 10)) for x, y in pts).most_common(1)[0][0]
-        dense = [(x, y) for x, y in pts if (int(x // 10), int(y // 10)) == cell]
-        yield nid, n, name, (sum(x for x, _ in dense) / len(dense), sum(y for _, y in dense) / len(dense))
+        yield nid, r, lv, at
 
 
 def rank(args):
@@ -677,82 +551,58 @@ def rank(args):
     (at, name, own_level, cls, side, skinning, file), found = character(who)
     level = int(rest[0]) if rest else own_level
     record, saved = loot_record()
-    db = classic_db()
-    v = Values(db, side)
-    npcs, zones = codex_npcs(), codex_zones()
-    src = Classic(db, v)
-    cal = calibration(record, src)
-    test = [r for r, _ in backtest(record, src, cal)]
+    v = Values(side)
+    pack, maps, types = others(), zones(), creature_types()
+    theirs = their_totals(pack, gd.names("spell"))
     pace, usual, runs = paces(record.get("log") or {})
     mobs = record.get("mobs") or {}
     rows, unknown = [], []
-    for nid, n, zone, centre in candidates(level, band, zone_text, npcs, zones):
-        t = db["ct"].get(nid)
-        count = db["spawns"].get(nid, 0)
-        if t and t["type"] == CRITTER:
+    for nid, r, lv, (zone, centre) in candidates(level, band, zone_text, pack, maps, side):
+        mine = my_totals(mobs[nid]) if nid in mobs else None
+        t = pooled(mine, theirs.get(nid))
+        if not t["corpses"]:
+            unknown.append((r, lv, zone, centre))
             continue
-        hi = n["levelMax"] or n["level"]
-        skins = skinning >= skin_needed(hi)
-        m = mobs.get(nid)
-        corpses = (m.get("n", 0) + m.get("e", 0)) if m else 0
-        if corpses >= MEASURED:
-            worth, by, drops = measured(m, v)
-            basis = "measured, %d corpses" % corpses
-        else:
-            e = src.kill(nid, skins)
-            if not e:
-                unknown.append((n, zone, centre, corpses, nid))
-                continue
-            by = {k: c * cal.get(k, (1.0,))[0] for k, c in e[0].items()}
-            worth = sum(by.values())
-            basis = "database, corrected" + (" (%d corpses of yours so far)" % corpses if corpses else "")
-            drops = sorted(((c * cal.get(k, (1.0,))[0], i, q * cal.get(k, (1.0,))[0], k) for c, i, q, k in e[2]), reverse=True)
+        skins = skinning >= skin_needed(lv[-1])
+        each, by, drops = worth(t, v, skins)
+        yours = mine["corpses"] if mine else 0
+        basis = "%d corpses (%d yours, %d other players')%s" % (
+            t["corpses"], yours, t["corpses"] - yours, "" if t["corpses"] >= MEASURED else ", few")
         own = pace.get(nid)
         if own and own[0] >= RUN_KILLS:
             per_hour, pace_basis = own[0] / own[1], "your pace here"
         else:
             per_hour, pace_basis = usual or 0, "your usual pace"
-        respawn = db["respawn"].get(nid, 300)
-        supply = count * 3600 / max(respawn, 60)
-        if per_hour > supply:
-            per_hour, pace_basis = supply, "capped by %d spawns at %.0f min" % (count, respawn / 60)
-        steady = worth - sum(by.get(k, 0) for k in GEAR_RECIPE)
+        steady = each - sum(by.get(k, 0) for k in GEAR_RECIPE)
         # each drop's value squared times its expected count: an hour's variance (Poisson), over the kills
         spread = sum(c * c / q for c, _, q, _ in drops if q > 0)
-        rows.append({"gph": worth * per_hour, "steady_gph": steady * per_hour, "sd_h": (spread * per_hour) ** 0.5,
-                     "per_kill": worth, "kills_h": per_hour, "spawns": count, "pace": pace_basis, "basis": basis,
-                     "n": n, "zone": zone, "centre": centre, "drops": drops,
-                     "rare": [d for d in drops if d[3] in GEAR_RECIPE and d[2] > 0],
-                     "type": TYPES.get(t["type"], "no type") if t else "type unknown"})
+        rows.append({"gph": each * per_hour, "steady_gph": steady * per_hour, "sd_h": (spread * per_hour) ** 0.5,
+                     "per_kill": each, "kills_h": per_hour, "corpses": t["corpses"], "pace": pace_basis,
+                     "basis": basis, "name": r.get("name") or "creature %d" % nid, "levels": lv, "zone": zone,
+                     "centre": centre, "drops": drops, "rare": [d for d in drops if d[3] in GEAR_RECIPE and d[2] > 0],
+                     "type": types.get(r.get("ctype"), "type unknown")})
     rows.sort(key=lambda r: -r[order])
     age = (time.time() - v.scanned) / 3600
     print("Farms for level %d (creatures %d-%d), %s. The character: %s (level %d %s, %s, Skinning %d), its export of %s"
           % (level, level - band, level + band, side, name, own_level, cls, file, skinning,
              time.strftime("%Y-%m-%d %H:%M", time.localtime(at))))
-    others = [f for k, f in sorted(found.items()) if f[1] != name]
-    if others:
+    others_ = [f for k, f in sorted(found.items()) if f[1] != name]
+    if others_:
         print("Other characters exported: " + "; ".join("%s (level %d %s, Skinning %d, %s)" % (
-            f[1], f[2], f[3], f[5], time.strftime("%Y-%m-%d %H:%M", time.localtime(f[0]))) for f in others)
+            f[1], f[2], f[3], f[5], time.strftime("%Y-%m-%d %H:%M", time.localtime(f[0]))) for f in others_)
               + ". --character NAME takes one.")
     print("Columns: gph (expected gold an hour, every drop), steady_gph (without gear and recipe drops), sd_h (one hour's")
-    print("standard deviation), per_kill, kills_h, spawns. Sorted on %s (--sort: %s)." % (order, ", ".join(SORTS)))
-    print("Prices: the %s house, newest scan %.0f h old; the loot record as of %s."
+    print("standard deviation), per_kill, kills_h, corpses (what the worth rests on). Sorted on %s (--sort: %s)."
+          % (order, ", ".join(SORTS)))
+    print("Prices: the %s house, newest scan %.0f h old; your loot record as of %s; other players' corpses from EG Link"
           % (side, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
+    print("(Efficient Games, CC BY 4.0). Respawn times and spawn counts are the server's: no pace here is capped by them.")
     print("Your usual pace: %s (%d runs of kills in the last %d days)." % (
         "%.0f kills an hour" % usual if usual else "unknown", runs, PACE_DAYS))
-    print("Database corrections (your kills over the Classic database, per kind): " + ", ".join(
-        "%s x%.2f" % (k, r) for k, (r, c, _) in cal.items()))
-    if test:
-        print("Checked on %d creatures you have killed, a corrected estimate of the steady part came out at a median x%.2f"
-              % (len(test), statistics.median(test)))
-        print("of what you got (middle half x%.2f to x%.2f): read every database figure below as about that much high."
-              % (test[len(test) // 4], test[(3 * len(test)) // 4]))
     print()
     for r in rows[:top]:
-        n, centre = r["n"], r["centre"]
-        print("%s (%d-%d %s), %s around %.0f,%.0f: %s spawns" % (
-            n["name"], n["level"], n["levelMax"] or n["level"], r["type"], r["zone"], centre[0], centre[1],
-            r["spawns"] or "no count of"))
+        lv, centre = r["levels"], r["centre"]
+        print("%s (%d-%d %s), %s around %.0f,%.0f" % (r["name"], lv[0], lv[-1], r["type"], r["zone"], centre[0], centre[1]))
         print("   gph %s, steady_gph %s, sd_h %s, per_kill %s, kills_h %.0f (%s; %s)" % (
             gold(r["gph"]), gold(r["steady_gph"]), gold(r["sd_h"]), gold(r["per_kill"]), r["kills_h"], r["basis"], r["pace"]))
         if r["rare"]:
@@ -761,88 +611,38 @@ def rank(args):
                 for c, i, q, _ in r["rare"][:3]))
         print("   top drops: " + "; ".join("%s %.2g a kill %s" % (v.name(i), q, gold(c)) for c, i, q, _ in r["drops"][:4]))
     if unknown:
-        droppers = codex_droppers()
-        named, others = {}, set()
-        for u in unknown:
-            if u[3] or u[4] in droppers:
-                named.setdefault((u[0]["name"], u[1]), u)
-            else:
-                others.add(u[0]["name"])
         print()
-        print("Not in the database (Forever's own), known to drop something: 20 kills of one measures it")
-        for n, zone, centre, corpses, _ in sorted(named.values(), key=lambda u: (-u[3], u[0]["name"]))[:20]:
-            print("  %s (%d-%d), %s around %.0f,%.0f%s" % (n["name"], n["level"], n["levelMax"] or n["level"], zone,
-                  centre[0], centre[1], ", %d corpses of yours" % corpses if corpses else ""))
-        print("  and %d more with nothing recorded dropping from them: townsfolk among them, so not listed" % len(others))
-
-
-def backtest(record, src, cal):
-    """[(estimate / measured, name)] of a kill's steady worth, for every creature recorded
-    enough that the database knows: how far a corrected estimate lands from what was got."""
-    out = []
-    for nid, m in (record.get("mobs") or {}).items():
-        corpses = m.get("n", 0) + m.get("e", 0)
-        sk = (m.get("g") or {}).get("skin") or {}
-        e = corpses >= MEASURED and src.kill(nid, skins=bool(sk.get("n")))
-        if not e:
-            continue
-        got = measured(m, src.v)[1]
-        steady = sum(c for k, c in got.items() if k not in GEAR_RECIPE)
-        guess = sum(c * cal.get(k, (1.0,))[0] for k, c in e[0].items() if k not in GEAR_RECIPE)
-        if steady > 0:
-            out.append((guess / steady, m.get("name") or str(nid)))
-    return sorted(out)
-
-
-def calibrate():
-    record, _ = loot_record()
-    db = classic_db()
-    v = Values(db)
-    src = Classic(db, v)
-    cal = calibration(record, src)
-    print("Your kills over what the Classic database expects, per kind of drop (1.00: it is right):")
-    for k, (r, corpses, mobs) in cal.items():
-        print("  %-12s x%.2f   over %d corpses of %d creatures" % (k, r, corpses, mobs))
-    test = backtest(record, src, cal)
-    if test:
-        q = [r for r, _ in test]
-        print("Checked on %d of your creatures, the corrected steady worth a kill over what you got:" % len(q))
-        print("  median x%.2f, middle half x%.2f to x%.2f; furthest: %s" % (
-            statistics.median(q), q[len(q) // 4], q[(3 * len(q)) // 4],
-            ", ".join("%s x%.2f" % (n, r) for r, n in (test[:2] + test[-2:]))))
-    print("Counts, not value; coin in copper. Each creature with %d+ corpses counts; skins over skins taken." % MEASURED)
-    print("A kind missing was expected fewer than %d times over your kills: left uncorrected." % TELLS)
+        print("Killed but no corpse recorded opened or found empty, by you or other players: 20 kills of one measures it")
+        for r, lv, zone, centre in sorted(unknown, key=lambda u: u[0].get("name") or "")[:20]:
+            print("  %s (%d-%d), %s around %.0f,%.0f" % (r.get("name") or "?", lv[0], lv[-1], zone, centre[0], centre[1]))
 
 
 def one(what):
     record, _ = loot_record()
-    db = classic_db()
-    v = Values(db)
-    npcs = codex_npcs()
+    v = Values()
+    pack = others()
     if what.isdigit():
         nid = int(what)
     else:
-        hits = [i for i, n in npcs.items() if n["name"].lower() == what.lower()]
+        hits = [i for i, r in pack.npc.items() if (r.get("name") or "").lower() == what.lower()]
+        hits += [i for i, m in (record.get("mobs") or {}).items() if (m.get("name") or "").lower() == what.lower()]
         if not hits:
             sys.exit("no creature named %r" % what)
         nid = hits[0]
-    n = npcs.get(nid, {"name": "creature %d" % nid})
+    r = pack.npc.get(nid, {})
     m = (record.get("mobs") or {}).get(nid)
-    t = db["ct"].get(nid)
-    print("%s (%d), %s" % (n["name"], nid, TYPES.get(t["type"], "no type") if t else "type unknown"))
-    if m:
-        worth, by, drops = measured(m, v)
-        corpses = m.get("n", 0) + m.get("e", 0)
-        print("measured: %d kills, %d corpses (%d empty): %s a kill" % (m.get("k", 0), corpses, m.get("e", 0), gold(worth)))
+    print("%s (%d), %s" % (r.get("name") or (m or {}).get("name") or "creature %d" % nid, nid,
+                           creature_types().get(r.get("ctype"), "type unknown")))
+    mine = my_totals(m) if m else None
+    theirs = their_totals(pack, gd.names("spell")).get(nid)
+    for label, t in (("yours", mine), ("other players' (EG Link)", theirs), ("together", pooled(mine, theirs))):
+        if not t or not t["corpses"]:
+            print("%s: no corpse recorded" % label)
+            continue
+        each, _, drops = worth(t, v, skins=True)
+        print("%s: %d corpses, %s a kill" % (label, t["corpses"], gold(each)))
         for c, i, q, _ in drops[:10]:
             print("  %s %.2g a kill %s (%s)" % (v.name(i), q, gold(c), v.each(i)[1]))
-    e = Classic(db, v).kill(nid, skins=True)
-    if not e:
-        print("the Classic database: not in it")
-        return
-    print("the Classic database: %s a kill, uncorrected" % gold(sum(e[0].values())))
-    for c, i, q, _ in e[2][:10]:
-        print("  %s %.2g a kill %s (%s)" % (v.name(i), q, gold(c), v.each(i)[1]))
 
 
 HOW = (("drop", "dropped by", "a kill"), ("skin", "skinned from", "a skin"), ("node", "gathered from", "an opening"),
@@ -850,27 +650,30 @@ HOW = (("drop", "dropped by", "a kill"), ("skin", "skinned from", "a skin"), ("n
        ("craft", "made by", ""))
 
 
-def whence(db):
-    """{item: [(how, source, amount)]}: every way the Classic database and the game's recipes
-    say an item comes, the amount the expected count of one kill, skin, opening or catch (a
+def whence(pack, names):
+    """{item: [(how, source, amount)]}: every way other players' records (EG Link) and the game's
+    recipes say an item comes, the amount the count of one kill, skin, opening or catch (a
     vendor's: its limited stock, 0 for none; a craft's: (skill line, rank))."""
-    out, memo = collections.defaultdict(list), {}
-    for nid, t in db["ct"].items():
-        if t["type"] == CRITTER:
+    out = collections.defaultdict(list)
+    for key, l in pack.loot.items():
+        kind_, ident, flags = parse_key(key)
+        if "group" in flags:
             continue
-        for table, how in (("loot", "drop"), ("skin", "skin")):
-            if t[table]:
-                for item, q in expected(db, table, t[table], memo).items():
-                    out[item].append((how, nid, q))
-    for oid, (_, loot_id) in db["objects"].items():
-        if loot_id:
-            for item, q in expected(db, "node", loot_id, memo).items():
-                out[item].append(("node", oid, q))
-    for how, table in (("fish", "fish"), ("container", "container")):
-        for entry in db[table]:
-            for item, q in expected(db, table, entry, memo).items():
-                out[item].append((how, entry, q))
-    for npc, item, stock in db["vendor"]:
+        line = gather_line(flags["spell"], names) if flags.get("spell") else None
+        if kind_ == "npc":
+            how, n = ("skin", l["windows"]) if line == "skin" else ("drop", l["windows"] + l["empty"])
+        elif kind_ == "object":
+            how, n = "node", l["windows"]
+        elif kind_ == "fishing":
+            how, n = "fish", l["windows"]
+        elif kind_ == "item":
+            how, n = "container", l["windows"]
+        else:
+            continue
+        if n:
+            for item, (_, q) in l["items"].items():
+                out[item].append((how, ident, q / n))
+    for npc, item, stock, _, _ in vendors(pack):
         out[item].append(("vendor", npc, stock))
     makes = {r["SpellID"]: int(r["EffectItemType"]) for r in gd.table("SpellEffect")
              if r["Effect"] == "24" and r["EffectItemType"] not in ("0", "")}
@@ -890,16 +693,14 @@ def sources(args):
             days = int(next(it))
         else:
             wanted.append(a)
-    db = classic_db()
-    info = items(db)
-    npcs, zones = codex_npcs(), codex_zones()
+    info = items()
+    pack, maps, types = others(), zones(), creature_types()
     scans, left = left_house(days)
     low = lowest(scans[-1])
     # what left at its own prices, each capped by the lowest listed now (prices(): one joke
     # listing gone, a Moist Cornbread at 1,000,000 g, would otherwise top it)
-    worth = {i: min(c, n * low[i]) if i in low else c for i, (n, c, _) in left.items()}
-    known = whence(db)
-    areas = {int(r["ID"]): r["AreaName_lang"] for r in gd.table("AreaTable")}
+    value = {i: min(c, n * low[i]) if i in low else c for i, (n, c, _) in left.items()}
+    known = whence(pack, gd.names("spell"))
     spells = gd.names("spell")
     if wanted:
         what = " ".join(wanted)
@@ -908,27 +709,28 @@ def sources(args):
             sys.exit("no item named %r" % what)
         shown = 10
     else:
-        chosen = sorted((i for i in left if kind(info.get(i)) not in (None, "grey")), key=lambda i: -worth[i])[:top]
+        chosen = sorted((i for i in left if kind(info.get(i)) not in (None, "grey")), key=lambda i: -value[i])[:top]
         shown = 3
 
     def creature(nid):
-        t, n = db["ct"].get(nid), npcs.get(nid)
-        if not n:
-            lo, hi = t["levels"]
-            return "%s (%d-%d %s, not in the Codex: not on Forever's map)" % (t["name"], lo, hi, TYPES.get(t["type"], "no type"))
-        where = "in " + n["instance"] if n["instance"] else (
-            zones.get(collections.Counter(s[0] for s in n["spawns"]).most_common(1)[0][0], "?") if n["spawns"] else "no spawn")
-        return "%s (%s-%s %s%s, %s)" % (n["name"], n["level"], n["levelMax"] or n["level"],
-                                       "elite " if n["elite"] else "", TYPES.get(t["type"], "no type") if t else "?", where)
+        r = pack.npc.get(nid)
+        if not r:
+            return "creature %d" % nid
+        lv = sorted(r["levels"])
+        at = where(r["died"] or r["pts"], maps) if (r["died"] or r["pts"]) else None
+        cls = r.get("class", r.get("cls"))
+        about = ["%d-%d" % (lv[0], lv[-1]) if lv else "", "" if cls in NORMAL or cls is None else str(cls),
+                 types.get(r.get("ctype"), "type unknown")]
+        return "%s (%s, %s)" % (r.get("name") or "creature %d" % nid, " ".join(a for a in about if a),
+                                at[0] if at else "no zone known")
 
     def source(how, s, amount):
         if how in ("drop", "skin", "vendor"):
-            name = creature(s) if s in db["ct"] else "creature %d" % s
-            return name + (", %d in stock" % amount if how == "vendor" and amount else "")
+            return creature(s) + (", %d in stock" % amount if how == "vendor" and amount else "")
         if how == "node":
-            return db["objects"][s][0]
+            return (pack.obj.get(s) or {}).get("name") or "object %d" % s
         if how == "fish":
-            return areas.get(s, "area %d" % s)
+            return maps.get(s, ("map %s" % s,))[0]
         if how == "container":
             return info.get(s, (0, 0, 0, 0, "item %d" % s))[4]
         skill, yellow, grey = amount
@@ -937,18 +739,18 @@ def sources(args):
     print("What left the %s house between its scans of the last %d days (%d pairs; sold or cancelled, never an"
           % (game.house(), days, len(scans) - 1))
     print("auction that could have expired), most gold first (at its own prices, capped by the lowest listed now), and where")
-    print("each comes from: the Classic database (Classic's, not Forever's: Forever's own creatures and changes are")
-    print("missing) and the game's own recipes.")
+    print("each comes from: other players' records on Forever (EG Link, Efficient Games, CC BY 4.0: what they looted,")
+    print("skinned, gathered, fished and opened, and the shops they read) and the game's own recipes.")
     for item in chosen:
         units, copper, pairs = left.get(item, (0, 0.0, 0))
         name = info.get(item, (0, 0, 0, 0, "item %d" % item))[4]
         print()
         print("%s (%d): %d left in %d of %d pairs, %s%s; lowest now %s" % (
-            name, item, units, pairs, len(scans) - 1, gold(worth.get(item, 0)),
+            name, item, units, pairs, len(scans) - 1, gold(value.get(item, 0)),
             " at %s each" % gold(copper / units) if units else "", gold(low[item]) if item in low else "none listed"))
         ways = known.get(item, [])
         if not ways:
-            print("   no source in either: a Forever item, a quest's, or one this tool cannot see (disenchanting, pickpockets)")
+            print("   no source in either: no player's record holds one (disenchanting, pickpockets, a quest's)")
         for how, said, per in HOW:
             these = [w for w in ways if w[0] == how]
             if not these:
@@ -969,9 +771,7 @@ def sources(args):
 
 if __name__ == "__main__":
     argv = sys.argv[1:]
-    if argv[:1] == ["calibrate"]:
-        calibrate()
-    elif argv[:1] == ["sources"]:
+    if argv[:1] == ["sources"]:
         sources(argv[1:])
     elif argv[:1] == ["mob"] and len(argv) > 1:
         one(" ".join(argv[1:]))
