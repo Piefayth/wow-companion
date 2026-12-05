@@ -11,8 +11,8 @@
 -- own while it is open, MailModel.lua); Buying is AuctionBuying.lua. Every place is on the tab's
 -- stack (WC.ToolPage), so the trail says where, circle says where it goes, and the cursor is the one
 -- every press reads. A row's Sell page (triangle on Selling's row; cross on one the reads have no
--- price for) is the post's own values, each a row: the price (stepped along the sellers) and its
--- three coins (each stepped, or typed), how many, how
+-- price for) is the post's own values, each a row: the price (stepped along the sellers, or set
+-- coin by coin in its money field), how many, how
 -- long, then the post; a post's states (reading the house, posting, the house's warning, its
 -- refusal) are said on the row, never in chat.
 local B = WC.AuctionBuy
@@ -48,7 +48,8 @@ local function band(id)
 end
 
 -- the chart and the ladder beside a row: the reason for its price
-local function reason(id, asking, lines)
+-- bare: the ladder alone (a page that sets the post: no heading, nothing worked out from it)
+local function reason(id, asking, lines, bare)
 	local reads = {}
 	for _, r in ipairs(Mk().Series(house(), id)) do reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
 	tool:ShowChart(#reads > 0)
@@ -56,7 +57,7 @@ local function reason(id, asking, lines)
 		tool.chart:Plot(reads, asking, nil, 14 * 86400, time(), false)
 	end
 	local rungs, age = ladder(id)
-	lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" }
+	if not bare then lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" } end
 	local most = 1
 	for i = 1, math.min(6, #rungs) do most = math.max(most, rungs[i].count) end
 	local shown, placed = 0, false
@@ -73,7 +74,7 @@ local function reason(id, asking, lines)
 	end
 	if asking and not placed then lines[#lines + 1] = yoursLine() end
 	if #rungs == 0 then lines[#lines + 1] = { text = "None up", kind = "dim" } end
-	if asking then
+	if asking and not bare then
 		local ahead = B.Ahead(rungs, asking)
 		local _, _, e = band(id)
 		local perDay = e and e.perDay or 0
@@ -128,10 +129,12 @@ local function postNews(e, lines)
 		lines[#lines + 1] = { text = last.said, kind = "bad" }
 	end
 end
--- the reason beside a kind: the chart and the ladder with its price in them, what the post costs and pays
+-- the reason beside a kind: the chart and the ladder with its price in them, what the post costs
+-- and pays; nothing that only repeats them (the player, 2026-12-05: "I dare you not to spam every
+-- panel with text")
 local function sellPanel(t, e)
 	local asking = WC.AuctionAsking(e.key) or e.p
-	local lines = reason(e.id, (e.post or e.unpriced) and asking or nil, {})
+	local lines = reason(e.id, (e.post or e.unpriced) and asking or nil, {}, true)
 	postNews(e, lines)
 	for _, l in ipairs(e.whyLines or {}) do lines[#lines + 1] = l end
 	if e.up then lines[#lines + 1] = { text = "One up already", kind = "dim" } end
@@ -139,8 +142,6 @@ local function sellPanel(t, e)
 	if asking and (e.post or e.unpriced) then
 		lines[#lines + 1] = { text = "You get", value = money(asking * e.q * (1 - (Mk().Cut(house()) or 0.05))) }
 	end
-	local lengths = T().Lengths()
-	if e.post and e.length and lengths[e.length] then lines[#lines + 1] = { text = ("Up for %s"):format(tostring(lengths[e.length]):lower()), kind = "dim" } end
 	t:Lines(lines)
 end
 local function planEntry(key)
@@ -155,13 +156,13 @@ local function stepPrice(e, from, dir)
 end
 
 -- One kind's Sell page: what its post is, each a row with its value (left and right change it; cross
--- on a coin and on Quantity types its number), then the post itself. The page of a row whose cross
+-- on Price sets it coin by coin, on Quantity types its number), then the post itself. The page of a row whose cross
 -- is taken (Selling's row posts): triangle there; and the only way to post what the reads have no
 -- price for.
-local COINS = { { key = "gold", name = "Gold", worth = 10000 }, { key = "silver", name = "Silver", worth = 100, top = 100 },
-	{ key = "copper", name = "Copper", worth = 1, top = 100 } }
+local WORTH = { 10000, 100, 1 } -- a gold, a silver, a copper
 local function sellPlace(key)
 	local place = { id = "sell:" .. key, title = WAIT, empty = "None left in your bags", head = gold }
+	local coin = 3 -- the coin chosen while the price is being set
 	local icon
 	place.icon = function() return icon end
 	function place.items(tool_)
@@ -170,33 +171,51 @@ local function sellPlace(key)
 		place.title, icon = e.name or itemName(e.id) or WAIT, C_Item.GetItemIconByID(e.id)
 		local asking = WC.AuctionAsking(key) or e.p
 		local rows = {}
-		rows[#rows + 1] = { key = "price", name = "Price", right = asking and money(asking) or "none", inline = true, e = e,
-			stepWords = "Price",
-			step = function(dir)
-				local to = stepPrice(e, asking or 0, dir)
-				if to > 0 then WC.AuctionAsking(key, to) end
-			end }
-		-- any price: its three coins, each a row (the coin is the row, never a way of writing it:
-		-- the player, 2026-12-05, of a typed "1g 20s"); left and right a coin fewer or more, cross
-		-- types that coin's number
+		-- the price: along the other sellers with left and right; pressed, its three coins side by
+		-- side (Style.MoneyField) and the d-pad its own until circle: left and right the coin, up and
+		-- down one fewer or more of it, cross types its number
 		local have = asking or 0
-		for _, coin in ipairs(COINS) do
-			local part = math.floor(have / coin.worth)
-			if coin.top then part = part % coin.top end
-			local function set(n)
-				local to = have + (n - part) * coin.worth
-				if to >= 1 then WC.AuctionAsking(key, to) end
-			end
-			rows[#rows + 1] = { key = coin.key, name = coin.name, right = tostring(part), inline = true, e = e,
-				stepWords = "Fewer / more",
-				step = function(dir) set(part + dir) end,
-				press = X.CanType() and { words = "Type", fn = function()
-					X.Type(tool_, coin.key, "", function(text)
-						local n = tonumber(text)
-						if n and n >= 0 and n == math.floor(n) then set(n) end
-					end)
-				end } or nil }
+		local price = { key = "price", name = "Price", right = asking and money(asking) or "none", inline = true, e = e }
+		local function part(i) return i == 1 and math.floor(have / 10000) or math.floor(have / WORTH[i]) % 100 end
+		local function set(i, n)
+			local to = have + (n - part(i)) * WORTH[i]
+			if to >= 1 then WC.AuctionAsking(key, to) end
 		end
+		local function typeCoin()
+			X.Type(tool_, "price", "", function(text)
+				local n = tonumber(text)
+				if n and n >= 0 and n == math.floor(n) then set(coin, n) end
+			end, function(row) return row.money and row.money.cells[coin] end)
+		end
+		if tool_.editing == "price" then
+			price.money = { copper = have, active = coin,
+				onCell = function(i)
+					coin = i
+					tool_:Draw()
+					typeCoin()
+				end,
+				onWheel = function(i, dir)
+					coin = i
+					set(i, part(i) + dir)
+					tool_:Draw()
+				end }
+			price.edit = { leftRight = "Coin", upDown = "Fewer / more", move = function(dx, dy)
+				if dx ~= 0 then coin = math.max(1, math.min(3, coin + dx)) else set(coin, part(coin) - dy) end
+			end }
+			if X.CanType() then price.press = { words = "Type", fn = typeCoin } end
+		else
+			price.stepWords = "Price"
+			price.step = function(dir)
+				local to = stepPrice(e, have, dir)
+				if to > 0 then WC.AuctionAsking(key, to) end
+			end
+			price.press = { words = "Set", fn = function()
+				-- the coin the price is counted in: its largest
+				coin = have >= 10000 and 1 or have >= 100 and 2 or 3
+				tool_:Edit("price")
+			end }
+		end
+		rows[#rows + 1] = price
 		local max = e.max or e.q
 		if max > 1 then
 			rows[#rows + 1] = { key = "units", name = "Quantity", right = ("%d of %d"):format(e.q, max), inline = true, e = e,
@@ -309,6 +328,7 @@ SET_UP = { words = "Set up", fn = function(it) tool:Push(sellPlace(it.e.key)) en
 -- Yours -------------------------------------------------------------------------------------------
 local yours = { id = "yours", title = "Yours", empty = "None up",
 	icon = function() return [[Interface\Icons\INV_Scroll_03]] end }
+local CANCEL_HOLD = 0.8 -- seconds cross is held to cancel an auction
 local function beaten(a)
 	local rungs = ladder(a.id)
 	for _, r in ipairs(rungs) do
@@ -326,7 +346,8 @@ function yours.items()
 			local row = { key = "auction:" .. a.auction, name = (a.units > 1 and "%s x%d" or "%s"):format(itemName(a.id) or WAIT, a.units),
 				right = money(a.each), icon = C_Item.GetItemIconByID(a.id), a = a }
 			if open() then
-				row.press = { words = "Cancel", secure = true, fn = function() WCAHCancel(a.auction) end }
+				-- held, never a tap (the player, 2026-12-05): the legend's ring fills, the release cancels
+				row.press = { words = "Cancel", secure = true, hold = CANCEL_HOLD, fn = function() WCAHCancel(a.auction) end }
 			end
 			local run = (a.left and a.left < 1800) and runs.out or (beaten(a) and runs.beaten or runs.first)
 			run[#run + 1] = row

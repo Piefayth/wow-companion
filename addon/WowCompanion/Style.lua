@@ -73,11 +73,49 @@ function Style.Legend(foot, left, right)
 	local legend = { prompts = {}, left = left, right = right }
 	local arts, labels, said = {}, {}, nil
 	-- prompt i's glyph from x: the set's art, else the game's letters; -> its width
-	local function glyph(i, key, x)
+	-- A press that must be held (a prompt whose third value is true: Yours' cancel) has Blizzard's own
+	-- press-and-hold icon for its glyph (InputIconTextureFrameTemplate, a frame of ours made from it:
+	-- the key with the ring round it, the ring filling as legend:Hold(seconds) runs, emptying at
+	-- legend:Hold(nil)); a build without the template draws the plain glyph.
+	local holdIcon, holdTried
+	local function holdGlyph(key, x)
+		if not holdTried then
+			holdTried = true
+			local ok, f = pcall(CreateFrame, "Frame", nil, foot, "InputIconTextureFrameTemplate")
+			if ok and f and f.SetInputKey and f.SetIsHoldAction and f.BeginHold then
+				f:SetSize(LEGEND.box, LEGEND.box)
+				holdIcon = f
+			end
+		end
+		if not holdIcon then return false end
+		-- theirs to draw: one that will not take the key is not asked again
+		if not pcall(function()
+			holdIcon:SetInputKey(key)
+			holdIcon:SetIsHoldAction(true)
+		end) then
+			holdIcon:Hide()
+			holdIcon = nil
+			return false
+		end
+		holdIcon:ClearAllPoints()
+		holdIcon:SetPoint("CENTER", foot, "LEFT", x + LEGEND.glyph / 2, 0)
+		holdIcon:Show()
+		return true
+	end
+	function legend:Hold(seconds)
+		if not (holdIcon and holdIcon:IsShown()) then return end
+		if seconds then holdIcon:BeginHold(seconds) else holdIcon:EndHold() end
+	end
+	local function glyph(i, key, x, hold)
 		local a = arts[i]
 		if not a then
 			a = { tex = foot:CreateTexture(nil, "ARTWORK"), text = foot:CreateFontString(nil, "OVERLAY", Style.FONT.row) }
 			arts[i] = a
+		end
+		if hold and holdGlyph(key, x) then
+			a.tex:Hide()
+			a.text:Hide()
+			return LEGEND.glyph
 		end
 		local atlas, padded = setArt(key)
 		a.tex:SetShown(atlas ~= nil)
@@ -97,7 +135,7 @@ function Style.Legend(foot, left, right)
 	end
 	function legend:Set(prompts, room)
 		local parts = {}
-		for i, pr in ipairs(prompts) do parts[i] = pr[1] .. " " .. pr[2] end
+		for i, pr in ipairs(prompts) do parts[i] = pr[1] .. " " .. pr[2] .. (pr[3] and " held" or "") end
 		local now = table.concat(parts, "|") .. "|" .. tostring(room and math.floor(room))
 		self.prompts = prompts
 		if now == said then return self.width end
@@ -115,7 +153,8 @@ function Style.Legend(foot, left, right)
 			label:SetWidth(0)
 			label:SetText(pr[2])
 			widths[i] = label:GetStringWidth()
-			glyphs[i] = glyph(i, pr[1], 0)
+			glyphs[i] = LEGEND.glyph
+			if not pr[3] then glyphs[i] = glyph(i, pr[1], 0) end
 		end
 		-- the one width the longest words are cut to, so that all fit the room; of as many
 		-- prompts, from the first, as fit with no word cut under LEGEND.word
@@ -143,10 +182,12 @@ function Style.Legend(foot, left, right)
 			arts[i].text:Hide()
 		end
 		local x = left
+		local holds = false
 		for i = 1, shown do
 			local pr = prompts[i]
 			local label = labels[i]
-			x = x + glyph(i, pr[1], x) + LEGEND.gap
+			holds = holds or pr[3] == true
+			x = x + glyph(i, pr[1], x, pr[3]) + LEGEND.gap
 			local w = math.min(widths[i], cap)
 			if w < widths[i] then label:SetWidth(w) end
 			label:ClearAllPoints()
@@ -159,6 +200,7 @@ function Style.Legend(foot, left, right)
 			arts[i].tex:Hide()
 			arts[i].text:Hide()
 		end
+		if holdIcon and not holds then holdIcon:Hide() end
 		self.width = shown > 0 and x - LEGEND.between - left or 0
 		return self.width
 	end
@@ -951,6 +993,79 @@ end
 -- row's own word stands, which it hides while it is shown. UIParent's, never a child of the
 -- protected window. Style.FieldBox(name) -> box; box:Over(row, word, right): over row, in place
 -- of its font string word, ending right short of the row's right edge.
+-- A sum of money as its three coins side by side, to set coin by coin (the player, 2026-12-05: the
+-- coin is where the number stands, never a way of writing it, and never three rows for one value):
+-- gold, silver, copper, each a sunk cell in the field's bark rim holding its number and its coin;
+-- the chosen coin is the same cell, lit, its number gold. Style.MoneyField(parent) -> field, its
+-- right edge the anchor; field:Set(copper, active) (active 1 gold, 2 silver, 3 copper, nil none);
+-- field.cells[i] (a button: .n its number, .icon its coin); field.onCell(i) at a click on a cell,
+-- field.onWheel(i, dir) at the mouse's wheel over one.
+local MONEY_COINS = { { [[Interface\MoneyFrame\UI-GoldIcon]], 84 }, { [[Interface\MoneyFrame\UI-SilverIcon]], 62 },
+	{ [[Interface\MoneyFrame\UI-CopperIcon]], 62 } }
+-- one cell of a field: sunk, in the bark rim, its number at its right (before its coin when it has one)
+local function fieldCell(parent, width, icon)
+	local c = CreateFrame("Button", nil, parent)
+	c:SetSize(width, 26)
+	c.back = c:CreateTexture(nil, "BACKGROUND")
+	c.back:SetAllPoints()
+	c.back:SetColorTexture(0, 0, 0, 0.45)
+	c.lit = c:CreateTexture(nil, "BORDER")
+	c.lit:SetAllPoints()
+	c.lit:SetColorTexture(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.22)
+	c.lit:Hide()
+	c.rim = CreateFrame("Frame", nil, c)
+	c.rim:SetAllPoints()
+	Style.BarkRim(c.rim, -1, -1, -1, -1)
+	c.n = Style.Font(c, Style.FONT.row)
+	c.n:SetJustifyH("RIGHT")
+	c.n:SetPoint("LEFT", 6, 0)
+	if icon then
+		c.icon = c:CreateTexture(nil, "ARTWORK")
+		c.icon:SetSize(14, 14)
+		c.icon:SetPoint("RIGHT", -6, 0)
+		c.icon:SetTexture(icon)
+		c.n:SetPoint("RIGHT", c.icon, "LEFT", -4, 0)
+	else
+		c.n:SetPoint("RIGHT", -8, 0)
+	end
+	c:EnableMouseWheel(true)
+	return c
+end
+-- A number to set, in one such cell (a Buy page's and a Sell page's quantity): Style.NumberField(parent)
+-- -> its cell (a button: .n its number); cell.onClick() at a click, cell.onWheel(dir) at the wheel.
+function Style.NumberField(parent)
+	local c = fieldCell(parent, 76)
+	c.n:SetTextColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3])
+	c:SetScript("OnClick", function() if c.onClick then c.onClick() end end)
+	c:SetScript("OnMouseWheel", function(_, dir) if c.onWheel then c.onWheel(dir) end end)
+	return c
+end
+function Style.MoneyField(parent)
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetHeight(26)
+	f.cells = {}
+	local x = 0
+	for i = #MONEY_COINS, 1, -1 do
+		local c = fieldCell(f, MONEY_COINS[i][2], MONEY_COINS[i][1])
+		c:SetPoint("RIGHT", f, "RIGHT", -x, 0)
+		x = x + MONEY_COINS[i][2] + 4
+		c:SetScript("OnClick", function() if f.onCell then f.onCell(i) end end)
+		c:SetScript("OnMouseWheel", function(_, dir) if f.onWheel then f.onWheel(i, dir) end end)
+		f.cells[i] = c
+	end
+	f:SetWidth(x - 4)
+	function f:Set(copper, active)
+		local parts = { math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100 }
+		for i, c in ipairs(self.cells) do
+			c.n:SetText(tostring(parts[i]))
+			c.lit:SetShown(i == active)
+			local colour = i == active and Style.GOLD or Style.BRONZE
+			c.n:SetTextColor(colour[1], colour[2], colour[3])
+		end
+	end
+	return f
+end
+
 function Style.FieldBox(name)
 	local box = CreateFrame("EditBox", name, UIParent)
 	box:SetFontObject(_G[Style.FONT.row])
@@ -963,6 +1078,16 @@ function Style.FieldBox(name)
 		self:ClearAllPoints()
 		self:SetPoint("LEFT", word, "LEFT", 0, 0)
 		self:SetPoint("RIGHT", row, "RIGHT", -right, 0)
+		self:SetHeight(24)
+	end
+	-- over one cell of a money field (Style.MoneyField), in place of its number
+	function box:OverCell(cell)
+		if self.covers then self.covers:SetAlpha(1) end
+		self.covers = cell.n
+		cell.n:SetAlpha(0)
+		self:ClearAllPoints()
+		self:SetPoint("LEFT", cell, "LEFT", 6, 0)
+		if cell.icon then self:SetPoint("RIGHT", cell.icon, "LEFT", -4, 0) else self:SetPoint("RIGHT", cell, "RIGHT", -8, 0) end
 		self:SetHeight(24)
 	end
 	box:HookScript("OnHide", function(self)
@@ -1136,6 +1261,40 @@ function Style.List(content, onEnter, onPress, onMenu)
 		function row:SetRight(text)
 			self.right:SetText(text or "")
 			self.right:SetShown(text ~= nil and text ~= "")
+		end
+		-- the row's value as a money field (Style.MoneyField) in place of its right word, while it is
+		-- being set: money = { copper, active, onCell, onWheel }; nil the right word back
+		function row:SetMoney(money)
+			if not money then
+				if self.money then self.money:Hide() end
+				return
+			end
+			if not self.money then
+				self.money = Style.MoneyField(self.face)
+				self.money:SetPoint("RIGHT", -8, 0)
+			end
+			self.money.onCell, self.money.onWheel = money.onCell, money.onWheel
+			self.money:Set(money.copper, money.active)
+			self.money:Show()
+			self.right:Hide()
+		end
+		-- the row's value as a number in a field cell (Style.NumberField), before its right word
+		-- ("25" before "of 6,332"): number = { text, onClick, onWheel }; nil none
+		function row:SetNumber(number)
+			if not number then
+				if self.number then self.number:Hide() end
+				return
+			end
+			if not self.number then self.number = Style.NumberField(self.face) end
+			self.number.onClick, self.number.onWheel = number.onClick, number.onWheel
+			self.number.n:SetText(number.text)
+			self.number:ClearAllPoints()
+			if self.right:IsShown() then
+				self.number:SetPoint("RIGHT", self.face, "RIGHT", -(math.ceil(self.right:GetStringWidth()) + 20), 0)
+			else
+				self.number:SetPoint("RIGHT", -8, 0)
+			end
+			self.number:Show()
 		end
 		function row:SetChevron(on) self.chevron:SetShown(on and true or false) end
 		function row:SetBar(share, colour)

@@ -36,9 +36,10 @@
 --     the house's price confirmed only when within it; with no limit the first
 --     press shows the price and the second buys at it. Anything else: units 1,
 --     its cheapest buyout (refused over the limit), the second press buys.
---   WCAHPrice(itemID, units, limit) the Auction tab's Buy page (AuctionBuying.lua): a commodity's
---     first press asks the house's price for that many, the next press buys at it; nothing is
---     confirmed by itself (a limit refuses a quote over it). WC.Trade.Pending() is the purchase
+--   WCAHPrice(itemID, units, limit, expect) the Auction tab's Buy page (AuctionBuying.lua): the
+--     press asks the house's price for that many and buys when it is no more than expect, the sum
+--     the page showed; a dearer quote is held, and the next press buys at it (a limit refuses a
+--     quote over it; with no expect nothing is confirmed by itself). WC.Trade.Pending() is the purchase
 --     open (its total once quoted); the bus says AH_BUY at each change
 --   WCAHBuyListing(auctionID, buyout, itemID)  one listing at its buyout (the Buy page's second
 --     press, after Take); the house's refusal is WC.Trade.Refusal()
@@ -220,9 +221,9 @@ function T.CancelPurchase(why) purchase.Cancel(why) end
 -- onDone(ok) when the house answers: true bought, false not, nil the house closed or it was let
 -- go. hold: the quote waits for the next press even under the limit (the Buy page's two presses).
 -- Returns true when something was sent.
-function T.Buy(itemID, units, limit, onDone, hold)
+function T.Buy(itemID, units, limit, onDone, hold, expect)
 	if not house then return WC.Say("Open the auction house first.") end
-	return purchase.Buy(itemID, units, limit, onDone, hold)
+	return purchase.Buy(itemID, units, limit, onDone, hold, expect)
 end
 
 -- One of each not owned, a press at a time: a press prices the next missing one,
@@ -758,7 +759,7 @@ end
 
 function WCAHBuy(itemID, units, limit) T.Buy(itemID, units or 1, limit) end
 function WCAHBuyEach(ids) T.BuyEach(ids) end
-function WCAHPrice(itemID, units, limit) if itemID then T.Buy(itemID, units or 1, limit, nil, true) end end
+function WCAHPrice(itemID, units, limit, expect) if itemID then T.Buy(itemID, units or 1, limit, nil, true, expect) end end
 function WCAHBuyListing(auctionID, buyout, itemID) if auctionID then T.BuyListing(auctionID, buyout, itemID) end end
 -- the last post's steps, one line each, from the record (`who`: nil, the character logged in)
 function T.PostTrace(who)

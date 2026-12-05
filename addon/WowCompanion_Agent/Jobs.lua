@@ -572,3 +572,11 @@ keyOwner:SetScript("OnEvent", function()
 	ClearOverrideBindings(keyOwner)
 	bound = nil
 end)
+
+-- a press being held on a tool page (ToolPage.lua's hold button: the bus's LEGEND_HOLD, its seconds;
+-- nil at the release): the legend's press-and-hold ring fills meanwhile (Style.Legend's Hold)
+WC.Module("LegendHold"):On("LEGEND_HOLD", function(seconds)
+	local frame = WC.Companion.window()
+	local legend = frame and frame.jobsLegend
+	if legend then legend.legend:Hold(seconds) end
+end)

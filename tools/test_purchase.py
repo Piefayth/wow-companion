@@ -138,6 +138,32 @@ def scenarios():
     check("the purchase did not end", g.M.Pending() is None)
     invariants(lua, "price then buy")
 
+    # the Buy page's one press (expect, the sum the page showed): a quote within it is bought by that
+    # press; a dearer one is held, bought by the next press, and never by itself
+    lua = world()
+    g = lua.globals()
+    g.M.Buy(4234, 25, None, None, True, 75)
+    g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 75)
+    check("a quote at the sum shown was not bought by the press", calls(lua).count("Confirm") == 1 and g.M.Sending())
+    g.M.Event("COMMODITY_PURCHASE_SUCCEEDED")
+    check("the one-press purchase left no bought record", any(t.get("ev") == "bought" and t.get("total") == 75 for t in record(lua)))
+    invariants(lua, "one press, within the sum")
+    lua = world()
+    g = lua.globals()
+    g.M.Buy(4234, 25, None, None, True, 75)
+    g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 78)
+    check("a dearer quote was bought by itself", "Confirm" not in calls(lua))
+    check("a dearer quote is not held for the next press", g.M.Quote(4234, 25) == 78)
+    g.M.Buy(4234, 25, None, None, True, 75)
+    check("the next press did not buy the held quote once", calls(lua).count("Confirm") == 1)
+    invariants(lua, "one press, a dearer quote")
+    lua = world()
+    g = lua.globals()
+    g.M.Buy(4234, 25, None, None, True, 80)
+    g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 76)
+    check("a quote under the sum shown was not bought", calls(lua).count("Confirm") == 1)
+    invariants(lua, "one press, a cheaper quote")
+
     # a quote that runs out: cancelled at the house, recorded as expired
     lua = world()
     g = lua.globals()

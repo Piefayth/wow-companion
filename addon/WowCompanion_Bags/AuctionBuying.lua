@@ -2,8 +2,8 @@
 -- find from what was read, buy from what is live. Its places are pushed on the Auction tab's stack
 -- (AuctionCounter.lua, WC.ToolPage): the front (Find, offered by the fund, wanted, recent, the house's
 -- shelves, under usual, most sold, bought this visit), a list of items, and one item's Buy page: a
--- commodity's ladder (up and down buy through a rung, left and right trim one unit; Price n, then
--- Buy n for <the house's sum>) or an item's listings (Take, then Buy for <sum>). The rules are
+-- buy panel (a commodity: how many, and Buy with its sum, the ladder beside them; an item: its
+-- actual listings, each a row; one press buys). The rules are
 -- AuctionBuy.lua's (pure); every spend is the player's press through Market's one purchase path
 -- (Trade.lua's PurchaseModel: one purchase open, never sent twice, never past the gold).
 -- Away from the house every screen is the same and read-only.
@@ -226,7 +226,8 @@ end
 -- focused box keeps the pad's buttons).
 -- One box for every row of the tab that is typed into (Find's words, a Sell page's price and
 -- quantity): X.Type(tool, key, text, change) lays it over the row whose key that is, holding text;
--- change(text) at each letter. X.CanType() whether anything can type now.
+-- change(text) at each letter; a fifth argument, cell(row) -> a money field's cell, lays it over
+-- that cell instead (the coin being typed). X.CanType() whether anything can type now.
 X.query = ""
 local typing -- { key, change } while the box is over a row
 -- the box is the shared field box (Style.FieldBox: no art of its own, in place of the row's word;
@@ -261,7 +262,7 @@ end
 -- typing is possible: the keys with the mouse, the keyboard addon with the pad; never in a fight
 local function canType() return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil) end
 X.CanType = canType
-function X.Type(tool, key, text, change)
+function X.Type(tool, key, text, change, cell)
 	if not canType() or box:IsShown() then return end
 	local row
 	for _, r in ipairs(tool.list.rows) do if r:IsShown() and r.entry and r.entry.key == key then row = r end end
@@ -273,7 +274,8 @@ function X.Type(tool, key, text, change)
 		box:SetFrameStrata(w:GetFrameStrata())
 		box:SetFrameLevel(w:GetFrameLevel() + 40)
 	end
-	box:Over(row, row.text, 40)
+	local over = cell and cell(row)
+	if over then box:OverCell(over) else box:Over(row, row.text, 40) end
 	X.boxRow = row
 	box:SetText(text)
 	box:Show()
@@ -466,9 +468,6 @@ function X.Preview(tool, id)
 end
 
 -- One item's Buy page ---------------------------------------------------------------------------
--- The ladder or the listings: live when a look at the house answered in the last minute, else the
--- read's (dimmed, its age said). opts: { units (opened at that many), limit (a plan's: the ladder
--- stops there, the fund's gold) }
 local looking = {} -- id -> true while a look is out
 local function live(id)
 	local l = open() and T().Fresh(id, 60)
@@ -509,12 +508,21 @@ local MINE, BRONZE = WC.Style.GOLD, WC.Style.BRONZE_LIT -- yours; a rung bought 
 local REFUSED_NAMES = {}
 for k, v in pairs(Enum.AuctionHouseError or {}) do REFUSED_NAMES[v] = k end
 
+-- One item's Buy page: a buy panel, the same for the pad and the mouse (the player, 2026-12-05: the
+-- ladder as rows, a unit a press, was "a controller-only trick"). A commodity: Quantity (a number
+-- in a field: left and right one fewer or more, cross types it; the mouse clicks and wheels it) and
+-- Buy with its sum; the ladder is information beside them, the rungs that many reach lit. One press
+-- buys: it asks the house's price and buys when it is no more than the sum shown (PurchaseModel's
+-- expect); a dearer price is held, the row's sum the house's with its seconds, and the next press
+-- buys at it. An item that is not a commodity: its actual listings, each a row to pick with what
+-- is its own (its version, its time left), the same one press on the one chosen. Few words: the
+-- sum is on the Buy row, short of gold is that row dim, a purchase's answer the row's own for a
+-- moment. opts: { units (opened at that many), limit (a plan's: the ladder stops there) }
 function X.BuyPlace(id, opts)
 	opts = opts or {}
-	local sel -- the commodity's choice { r, k }
-	local taken -- the item listing taken: { auctionID, each }
+	local n = opts.units or 1 -- how many of a commodity
 	local since = time() -- the page's own purchases are those from its opening on
-	local place = { id = "buy:" .. id, title = itemName(id) or WAIT, upDown = "Through",
+	local place = { id = "buy:" .. id, title = itemName(id) or WAIT,
 		enter = function()
 			since = time()
 			remember(id)
@@ -523,7 +531,6 @@ function X.BuyPlace(id, opts)
 	local function leave()
 		local p = T().Pending()
 		if p and p.id == id and p.state ~= "sent" then T().CancelPurchase("left") end
-		taken = nil
 	end
 	place.leave, place.hidden = leave, leave
 	local function state()
@@ -534,168 +541,144 @@ function X.BuyPlace(id, opts)
 	place.head = function()
 		local l, scan = state()
 		local gold = money(GetMoney())
-		if l then return ("live   %s"):format(gold) end
+		if l then return gold, "live" end
 		return gold, ago(scan and scan.taken)
+	end
+	-- what was just bought here, for a moment: the purchase's answer, on the row it was pressed on
+	local function bought()
+		local record = T().Record()
+		for i = #record, 1, -1 do
+			local t = record[i]
+			if t.at < since then return end
+			if t.ev == "bought" and t.id == id then return time() - t.at <= 4 and t or nil end
+		end
+	end
+	-- the house's last refusal of a purchase here, while it is news
+	local function refused()
+		local r = T().Refusal()
+		if r and r.id == id and r.at and time() - r.at < 60 then return B.Refused(r.err, REFUSED_NAMES) end
 	end
 	place.items = function(tool)
 		local l, scan = state()
 		place.title = itemName(id) or place.title
-		local gear = (l and not l.commodity) or (not l and isGear(id))
-		if gear then
+		local pend = T().Pending()
+		local mine = pend and pend.id == id and pend or nil
+		local got = bought()
+		if (l and not l.commodity) or (not l and isGear(id)) then
+			-- the actual listings, each its own row
 			local rows = {}
 			for i, r in ipairs(l and l.rows or {}) do
-				local mine = r.mine and "yours" or nil
-				rows[#rows + 1] = { key = "listing:" .. (r.auctionID or i), name = money(r.each), detail = mine or r.link,
-					listing = r, label = i == 1 and "BUYOUT" or nil }
+				local band = r.left and _G["AUCTION_TIME_LEFT" .. (r.left + 1)]
+				local row = { key = "listing:" .. (r.auctionID or i), name = money(r.each), detail = r.link, inline = true,
+					right = r.mine and "yours" or band, listing = r }
+				if mine and mine.auctionID == r.auctionID then
+					row.right = "Buying"
+				elseif not r.mine and r.auctionID and open() then
+					if GetMoney() < r.each then row.dim = true
+					else row.press = { words = "Buy", secure = true, fn = function() WCAHBuyListing(r.auctionID, r.each, id) end } end
+				end
+				rows[#rows + 1] = row
 			end
 			if not l then
 				for i, v in ipairs(B.Versions(scan and scan.items[id])) do
-					rows[#rows + 1] = { key = "version:" .. i, name = money(v.cheapest), detail = ("%d up at the read, %s"):format(v.count,
-						v.bonus == "" and "plain" or "a version"), label = i == 1 and ("ON THE HOUSE  " .. ago(scan and scan.taken)) or nil, dim = true }
+					rows[#rows + 1] = { key = "version:" .. i, name = money(v.cheapest), right = WC.Style.Count(v.count), dim = true }
 				end
 			end
-			for _, r in ipairs(rows) do
-				local lr = r.listing
-				if lr and not lr.mine and lr.auctionID and open() then
-					local can = GetMoney() >= lr.each
-					if taken and taken.auctionID == lr.auctionID then
-						r.press = { words = ("Buy for %s"):format(money(lr.each)), secure = true, fn = function()
-							WCAHBuyListing(lr.auctionID, lr.each, id)
-						end }
-					elseif can then
-						r.press = { words = "Take", fn = function() taken = { auctionID = lr.auctionID, each = lr.each } end }
-					end
-				end
-			end
-			rows[#rows + 1] = { key = "about", name = "About " .. (itemName(id) or "this item"), label = "ABOUT",
-				press = WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("thing") and { words = "Its page", fn = function()
-					WC.Companion.Open("thing", "item:" .. id, { key = "buy:" .. id, tab = "Auction", trail = { "Auction", "Buying" },
-						back = function() if X.tool then WC.Companion.ShowTab("Auction") end end })
-				end } or nil }
+			if got then rows[#rows + 1] = { key = "bought", name = "Bought", right = money(got.total), dim = true } end
 			return rows
 		end
-		-- a commodity: the ladder
+		-- a commodity: how many, and the buy
 		local rungs = l and B.FromLook(l.rows) or B.FromScan(scan and scan.items[id])
 		local last = opts.limit and B.Upto(rungs, opts.limit) or #rungs
-		if not sel then sel = B.ForUnits(rungs, opts.units or 1, last) end
+		local up = 0
+		for i = 1, last do up = up + rungs[i].count end
+		n = math.max(1, math.min(n, math.max(1, up)))
+		local sel = B.ForUnits(rungs, n, last)
+		local _, total = B.Sum(rungs, sel)
+		local function set(to)
+			if mine and mine.state ~= "sent" then T().CancelPurchase("changed") end
+			n = math.max(1, math.min(math.max(1, up), math.floor(to)))
+		end
+		local function typeIt()
+			X.Type(tool, "units", "", function(text)
+				local to = tonumber(text)
+				if to and to >= 1 then set(to) end
+			end, function(row) return row.number end)
+		end
 		local rows = {}
-		local pend = T().Pending()
-		local quoted = pend and pend.id == id and pend.state == "priced" and pend.total
-		local n, total = B.Sum(rungs, sel)
-		local most = 1
-		for i = 1, last do most = math.max(most, rungs[i].count) end
-		for i = 1, (last > 0 and last or 0) do
-			local r = rungs[i]
-			local through = sel and i <= sel.r
-			local row = { key = "rung:" .. i, name = ("%s   x%s"):format(money(r.each), WC.Style.Count(r.count)), inline = true,
-				right = (sel and i == sel.r) and ("<  %d of %d  >"):format(sel.k, r.count) or (r.mine and "yours" or nil),
-				bar = r.count / most, mark = r.mine and MINE or through and BRONZE or nil,
-				label = i == 1 and "ON THE HOUSE" or nil,
-				dim = sel and i > sel.r }
-			row.step = function(dir) sel = B.Trim(rungs, sel, dir, last) end
-			row.stepWords = "Fewer / more"
-			-- an exact number: triangle types it on the rung under the cursor
-			if canType() then
-				row.more = { words = "Type", fn = function()
-					X.Type(tool, row.key, "", function(text)
-						local n = tonumber(text)
-						if not (n and n >= 1) then return end
-						-- the cursor goes to the rung that many reach: the cursor's rung is what is bought through
-						sel = B.ForUnits(rungs, math.floor(n), last)
-						tool.chosen = "rung:" .. sel.r
-					end)
-				end }
-			end
-			row.onChosen = function() sel = B.Through(rungs, i, last) end
-			if open() and l and n > 0 then
-				if quoted then
-					row.press = { words = ("Buy %d for %s"):format(n, money(quoted)), secure = true,
-						fn = function() WCAHPrice(id, n, opts.limit) end }
-				elseif total <= GetMoney() and not (pend and pend.state == "sent") then
-					row.press = { words = ("Price %d"):format(n), secure = true, fn = function() WCAHPrice(id, n, opts.limit) end }
-				end
-			end
-			rows[i] = row
+		rows[1] = { key = "units", name = "Quantity", inline = true, right = ("of %s"):format(WC.Style.Count(up)),
+			number = { text = WC.Style.Count(n), onClick = canType() and typeIt or nil,
+				onWheel = function(dir)
+					set(n + dir)
+					tool:Draw()
+				end },
+			step = function(dir) set(n + dir) end, stepWords = "Fewer / more",
+			press = canType() and { words = "Type", fn = typeIt } or nil }
+		local buy = { key = "buy", name = "Buy", inline = true, right = up > 0 and money(total) or "none up" }
+		local quoted = mine and mine.state == "priced" and mine.n == n and mine.total
+		if got then
+			buy.right = ("Bought %s   %s"):format(WC.Style.Count(got.units or 1), money(got.total))
+		elseif mine and mine.state == "sent" then
+			buy.right = "Buying"
+		elseif quoted then
+			-- the house asks more than was shown: its sum, and the seconds it is held
+			buy.right = ("%d s   %s"):format(C_AuctionHouse.GetQuoteDurationRemaining(), money(quoted))
+		elseif mine then
+			buy.right = "Asking"
 		end
-		if opts.limit and last < #rungs then
-			rows[#rows + 1] = { key = "plan-stops", name = "Plan's limit", dim = true }
-		elseif l and l.full == false then
-			-- the house has dearer rungs than were read (Trade.lua reads a few batches)
-			rows[#rows + 1] = { key = "more-up", name = "More up", dim = true,
-				right = l.total and WC.Style.Count(l.total) or nil }
+		if open() and l and up > 0 and not got and not (mine and mine.state ~= "priced") then
+			if (quoted or total) > GetMoney() then
+				buy.dim = true
+			else
+				buy.press = { words = "Buy", secure = true, fn = function() WCAHPrice(id, n, opts.limit, total) end }
+			end
+		elseif not (open() and l) then
+			buy.dim = true
 		end
-		rows[#rows + 1] = { key = "about", name = "About " .. (itemName(id) or "this item"), label = "ABOUT",
-			press = WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("thing") and { words = "Its page", fn = function()
-				WC.Companion.Open("thing", "item:" .. id, { key = "buy:" .. id, tab = "Auction", trail = { "Auction", "Buying" },
-					back = function() WC.Companion.ShowTab("Auction") end })
-			end } or nil }
-		place.rungs, place.sel, place.n, place.total, place.quoted = rungs, sel, n, total, quoted
+		rows[2] = buy
+		place.rungs, place.reach = rungs, sel and sel.r or 0
 		return rows
 	end
 	place.panel = function(tool, item)
-		local l = live(id)
-		-- the cursor's rung is what is bought through
-		if item and item.onChosen and not (place.sel and item.key == "rung:" .. place.sel.r) then
-			item.onChosen()
-			return tool:Draw()
-		end
-		local lines = {}
-		-- the chart: the item's prices, the price bought through on it
-		local reads = {}
+		live(id)
+		local lines, reads = {}, {}
 		for _, r in ipairs(Mk().Series(house(), id)) do reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
 		tool:ShowChart(#reads > 0)
-		if #reads > 0 then
-			local at = place.sel and place.rungs and place.rungs[place.sel.r]
-			tool.chart:Plot(reads, item and item.listing and item.listing.each or at and at.each or nil, nil, 14 * 86400, time(), false)
-		end
 		if item and item.listing then
+			-- a listing: its price on the chart, and what is its own
 			local r = item.listing
-			local diffs, worn = against(r.link)
+			if #reads > 0 then
+				tool.chart:Plot(reads, r.each)
+				tool.chart:Range(14 * 86400, time(), false)
+			end
 			lines[#lines + 1] = { text = r.link or itemName(id) or WAIT, kind = "title" }
 			if isGear(id) then
-				lines[#lines + 1] = { text = worn and ("Against worn: " .. (#diffs > 0 and table.concat(diffs, ", ") or "the same"))
-					or "Nothing worn in its slot" }
+				local diffs, worn = against(r.link)
+				if worn and #diffs > 0 then lines[#lines + 1] = { text = table.concat(diffs, ", ") } end
 			end
-			lines[#lines + 1] = { text = "Buyout", value = money(r.each) }
-			if r.bid then lines[#lines + 1] = { text = "Bid", value = money(r.bid) } end
 			if (r.units or 1) > 1 then lines[#lines + 1] = { text = "Alike", value = WC.Style.Count(r.units) } end
-			local band = r.left and _G["AUCTION_TIME_LEFT" .. (r.left + 1)]
-			if band then lines[#lines + 1] = { text = "Left", value = band } end
+			if r.bid then lines[#lines + 1] = { text = "Bid", value = money(r.bid) } end
 			if r.owner then
-				lines[#lines + 1] = { text = "Seller", value = (r.owners or 1) > 1 and ("%s +%d"):format(r.owner, r.owners - 1) or r.owner }
+				lines[#lines + 1] = { text = (r.owners or 1) > 1 and ("%s +%d"):format(r.owner, r.owners - 1) or r.owner, kind = "dim" }
 			end
-			lines[#lines + 1] = { text = "You have", value = money(GetMoney()) }
-			if GetMoney() < r.each then lines[#lines + 1] = { text = "Short by", value = money(r.each - GetMoney()), kind = "bad" } end
-		elseif place.rungs then
-			local n, total = place.n or 0, place.total or 0
-			local verb = (open() and l) and "for" or "would be"
-			lines[#lines + 1] = { text = ("%d %s"):format(n, verb), value = money(place.quoted or total), kind = "title" }
-			if n > 0 then lines[#lines + 1] = { text = "Each", value = money(math.floor((place.quoted or total) / n)) } end
-			if place.quoted and place.quoted > total then
-				lines[#lines + 1] = { text = ("%s more than shown"):format(money(place.quoted - total)), kind = "bad" }
+		else
+			-- the ladder, the rungs the quantity reaches lit
+			local rungs, reach = place.rungs or {}, place.reach or 0
+			if #reads > 0 then
+				tool.chart:Plot(reads, rungs[reach] and rungs[reach].each or nil)
+				tool.chart:Range(14 * 86400, time(), false)
 			end
-			local e = Mk().Evidence(house(), id)
-			if e and e.normal then lines[#lines + 1] = { text = "Usual", value = money(e.normal) } end
-			lines[#lines + 1] = { text = "You have", value = money(GetMoney()) }
-			if total > GetMoney() then lines[#lines + 1] = { text = "Short by", value = money(total - GetMoney()), kind = "bad" } end
-			if opts.limit then lines[#lines + 1] = { text = ("Plan: %d"):format(opts.units or 0), value = "under " .. money(opts.limit) } end
+			local most = 1
+			local shown = math.min(#rungs, math.max(6, reach))
+			for i = 1, shown do most = math.max(most, rungs[i].count) end
+			for i = 1, shown do
+				local r = rungs[i]
+				lines[#lines + 1] = { text = money(r.each), count = "x" .. WC.Style.Count(r.count), bar = r.count / most,
+					lit = i <= reach, mark = r.mine and MINE or (i <= reach and BRONZE or nil) }
+			end
 		end
-		if place.quoted and C_AuctionHouse.GetQuoteDurationRemaining then
-			lines[#lines + 1] = { text = "Price held", value = ("%d s"):format(C_AuctionHouse.GetQuoteDurationRemaining()) }
-		end
-		-- what was bought here since the page opened: the purchase's own answer, on the page
-		local units, paid = 0, 0
-		local record = T().Record()
-		for i = #record, 1, -1 do
-			local t = record[i]
-			if t.at < since then break end
-			if t.ev == "bought" and t.id == id then units, paid = units + (t.units or 1), paid + (t.total or 0) end
-		end
-		if units > 0 then lines[#lines + 1] = { text = ("Bought %d"):format(units), value = money(paid), kind = "good" } end
-		local refused = T().Refusal()
-		if refused and refused.id == id and refused.at and time() - refused.at < 60 then
-			lines[#lines + 1] = { text = B.Refused(refused.err, REFUSED_NAMES), kind = "bad" }
-		end
+		local no = refused()
+		if no then lines[#lines + 1] = { text = no, kind = "bad" } end
 		tool:Lines(lines)
 	end
 	return place
