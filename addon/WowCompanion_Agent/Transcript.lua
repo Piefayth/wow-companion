@@ -50,7 +50,11 @@ local function take(pool, make)
 	return make()
 end
 local function fontString(t, font)
-	local fs = take(t.pool.text, function() return t.content:CreateFontString(nil, "OVERLAY") end)
+	local fs = take(t.pool.text, function()
+		local made = t.content:CreateFontString(nil, "OVERLAY")
+		made:SetTextScale(WC.Companion.CHAT_TEXT)
+		return made
+	end)
 	fs:SetFontObject(font)
 	fs:SetTextColor(_G[font]:GetTextColor())
 	return fs

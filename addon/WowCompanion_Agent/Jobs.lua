@@ -201,8 +201,10 @@ refresh = function()
 		local body = ChatFontNormal and "ChatFontNormal" or "GameFontHighlight"
 		for i = 1, 4 do
 			local head = transcript0.content:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+			head:SetTextScale(WC.Companion.CHAT_TEXT)
 			head:SetJustifyH("LEFT")
 			local line = transcript0.content:CreateFontString(nil, "OVERLAY", body)
+			line:SetTextScale(WC.Companion.CHAT_TEXT)
 			line:SetJustifyH("LEFT")
 			line:SetWordWrap(false)
 			line:SetTextColor(0.6, 0.6, 0.6)

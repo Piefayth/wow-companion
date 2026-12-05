@@ -12,7 +12,8 @@ This loads the real Style.lua, ScrollBar.lua and Transcript.lua (and
 WC.ChildFrame cut from Engine.lua) under LuaJIT, on a stand-in of the game's
 frames whose CreateFrame fails when given a parent while drawing; builds the
 transcript, then draws every kind of line the transcript knows (headings,
-bullets, links, quotes, dividers, code, pictures, notes, the work entry), a
+bullets, links, quotes, dividers, code, pictures, notes, the work entry), each
+of its words at the Chat tab's size (Agent.lua's CHAT_TEXT), a
 clear and a replay, the pending lines' turn backing, a list's rows, a vine
 and a button. A positive control first proves the stand-in does fail.
 """
@@ -46,7 +47,9 @@ local methods = {
 	GetTop = function() return 100 end, GetBottom = function() return 0 end,
 	IsVisible = function() return true end, IsShown = function() return true end,
 	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
-	CreateTexture = function(s) return region(s) end, CreateFontString = function(s) return region(s) end,
+	CreateTexture = function(s) return region(s) end,
+	CreateFontString = function(s) local fs = region(s) if CHAT then CHAT[#CHAT + 1] = fs end return fs end,
+	SetTextScale = function(s, scale) s.scale = scale end,
 	GetNormalTexture = function(s) return region(s) end, GetPushedTexture = function(s) return region(s) end,
 	GetHighlightTexture = function(s) return region(s) end, GetDisabledTexture = function(s) return region(s) end,
 	IsEnabled = function() return true end,
@@ -86,7 +89,7 @@ WC = {
 	Module = function() return { On = function() end } end,
 	HasAtlas = function() end, Mouse = function() return false end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
-	Companion = { LOG_KEEP = 300 },
+	Companion = { LOG_KEEP = 300, CHAT_TEXT = 1.12 },
 	FadeStacked = function(tex) return tex end, -- Window.lua's (the faded window's stacked stones)
 }
 """
@@ -115,7 +118,14 @@ local function conversation()
 	t:Add("error", "nothing heard")
 	t:EndLive(t:AddLive("Claude", "working"), "cancelled", false)
 end
+CHAT = {}
 conversation()
+-- every word the transcript drew at the Chat tab's size (Agent.lua's CHAT_TEXT)
+assert(#CHAT > 0, "the transcript drew no words")
+for _, fs in ipairs(CHAT) do
+	assert(fs.scale == WC.Companion.CHAT_TEXT, "a transcript line not at the Chat tab's size: " .. tostring(fs.text))
+end
+CHAT = nil
 t:Clear()
 t:Hold(true)
 conversation()

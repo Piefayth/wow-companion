@@ -8,6 +8,10 @@ WC.Saved("WowCompanion_Agent", "WowCompanionAgentDB")
 
 -- how much conversation to keep; it rides in SavedVariables, so not unbounded
 local LOG_KEEP = 300
+-- every word in the Chat tab's content (the transcript, the waiting lines, the conversations'
+-- tabs, the request box) this much over its font, the font kept so a live change of it shows
+-- (the player, 2026-12-04: "just a little bigger")
+local CHAT_TEXT = 1.12
 
 local logWindow
 local pendingTicker
@@ -556,6 +560,7 @@ end)
 -- locals: a file that needs something here calls one of these.
 WC.Companion = {
 	LOG_KEEP = LOG_KEEP,
+	CHAT_TEXT = CHAT_TEXT,           -- the Chat tab's words over their fonts (FontString:SetTextScale)
 	remember = remember,            -- a line in the conversation window (a problem is WC.Problem's)
 	window = logFrame,              -- the Companion window, built on first use
 	modules = effectiveModules,     -- every agent module, name -> code

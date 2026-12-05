@@ -103,6 +103,7 @@ function WC.Companion.ConvList(frame, well)
 		b.name:SetWordWrap(false)
 		b.chord = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 		b.state = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		for _, fs in ipairs({ b.name, b.chord, b.state }) do fs:SetTextScale(WC.Companion.CHAT_TEXT) end
 		local function hover(on)
 			if on then hovered = key elseif hovered == key then hovered = nil end
 			layout()
