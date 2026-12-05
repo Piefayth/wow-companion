@@ -467,7 +467,17 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	if elapsed < 0.2 and tab == lastTab and keys == lastKeys then return end
 	lastTab, lastKeys = tab, keys
 	elapsed = 0
-	if InCombatLockdown() then return end
+	if InCombatLockdown() then
+		-- in a fight the window is the Chat tab's reading alone (WindowKeys.lua): the legend says
+		-- its keys, never the keys of the tab the fight found open
+		local legend = frame and tab ~= 0 and frame.jobsLegend
+		if legend then
+			local parts = WC.Mouse() and {} or inOrder(WC.Window.KeyPrompts(frame))
+			legend.foot:SetWidth(math.max(1, legend.legend:Set(parts)))
+			legend.foot:SetShown(#parts > 0)
+		end
+		return
+	end
 	keysTimed()
 end)
 keysUpdate = function()
