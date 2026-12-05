@@ -484,7 +484,7 @@ function WC.Window.KeyPrompts(w)
 	local pad = page(w) and page(w).pad
 	-- a page with its own legend band (WC.ToolPage) says its keys there
 	if pad and pad.legend then return out end
-	if pad and pad.scroll then out[#out + 1] = { "PADDUPDOWN", "Scroll" } end
+	if pad and pad.scroll then out[#out + 1] = { "DIRPADVERTICAL", "Scroll" } end
 	-- square's own words are on the page's button (WC.Window.PageButton)
 	if not (pad and pad.spot) then
 		local label = pad and pad.squareLabel and pad.squareLabel()

@@ -5404,8 +5404,8 @@ WC.Companion.AddTab("Compendium", function(p)
 			end
 			if nav:Top().place.kind == "chart" then
 				out[1] = { "PAD2", M.name(nav:Under().place) }
-				out[2] = { "PADDLEFTRIGHT", "Time" }
-				out[3] = { "PADDUPDOWN", nav:Top().place.house or MK.house() or "House" }
+				out[2] = { "DIRPADHORIZONTAL", "Time" }
+				out[3] = { "DIRPADVERTICAL", nav:Top().place.house or MK.house() or "House" }
 				out[4] = { "PAD4", ("Range: %s"):format(UI.CHART_RANGES[nav:Top().range or 3][2]) }
 				return out
 			end
@@ -5415,8 +5415,8 @@ WC.Companion.AddTab("Compendium", function(p)
 			elseif it and it.go then out[1] = { "PAD1", M.name(it.go) } end
 			local under = nav:Under()
 			out[#out + 1] = { "PAD2", under and M.name(under.place) or "Close" }
-			if UI.model and UI.model.chips then out[#out + 1] = { "PADDLEFTRIGHT", "Kind" }
-			elseif UI.previewChartable then out[#out + 1] = { "PADDLEFTRIGHT", UI.previewMap and "Prices" or "Map" } end
+			if UI.model and UI.model.chips then out[#out + 1] = { "DIRPADHORIZONTAL", "Kind" }
+			elseif UI.previewChartable then out[#out + 1] = { "DIRPADHORIZONTAL", UI.previewMap and "Prices" or "Map" } end
 			if nav:Top().place.kind ~= "home" then out[#out + 1] = { "PAD4", "Map" } end
 			if E.heatKey and UI.mini:IsShown() then out[#out + 1] = { "PADRSTICK", UI.heat and "Heat off" or "Heat" } end
 			return out

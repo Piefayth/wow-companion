@@ -90,6 +90,6 @@ function WC.RowPrompt(window)
 	local parent = row:GetParent()
 	while parent and parent ~= window do parent = parent:GetParent() end
 	if parent then
-		return { "PADDLEFTRIGHT", row.rowPrompt or "Change" }
+		return { "DIRPADHORIZONTAL", row.rowPrompt or "Change" }
 	end
 end

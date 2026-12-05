@@ -111,7 +111,7 @@ function FIT(tool, pageWidth)
 	local room = pageWidth + 2 * WC.Style.BLEED_X - tool.legend.left - tool.legend.right
 	local wide, words = -LEGEND.between, {}
 	for i, pr in ipairs(tool.legend.prompts) do
-		wide = wide + LEGEND.box + LEGEND.gap + #pr[2] * 6 + LEGEND.between
+		wide = wide + LEGEND.glyph + LEGEND.gap + #pr[2] * 6 + LEGEND.between
 		words[i] = pr[2]
 	end
 	if tool.foot.shown and wide > room then

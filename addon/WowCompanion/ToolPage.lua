@@ -411,8 +411,8 @@ function WC.ToolPage(p, home, name)
 		if sq then out[#out + 1] = { "PAD3", sq.words } end
 		if it and it.menu and #it.menu > 0 then out[#out + 1] = { "PAD4", "Menu" } end
 		-- up and down: the place's own words where they mean more than moving (a ladder: "Through")
-		if place.upDown and #tool.items > 1 then out[#out + 1] = { "PADDUPDOWN", place.upDown } end
-		if it and it.step then out[#out + 1] = { "PADDLEFTRIGHT", it.stepWords or "Change" } end
+		if place.upDown and #tool.items > 1 then out[#out + 1] = { "DIRPADVERTICAL", place.upDown } end
+		if it and it.step then out[#out + 1] = { "DIRPADHORIZONTAL", it.stepWords or "Change" } end
 		return out
 	end
 	tool.Prompts = prompts
