@@ -48,7 +48,7 @@ postButton:SetAttribute("type", "macro")
 postButton:SetAttribute("macrotext", "/run WCAuctionPost(WCAuctionTabChosen())")
 postButton:RegisterForClicks("AnyDown")
 
-local draw
+local draw, newPlace
 function WCAuctionTabChosen() return chosenEntry and chosenEntry.key end
 function WCAuctionTabAuction() return chosenEntry and chosenEntry.auction end
 
@@ -132,7 +132,7 @@ local function build(p)
 			M.scan()
 		elseif e.door then
 			at = e.door
-			chosen = nil
+			newPlace()
 			if at == "buying" then WC.AuctionBuyTab.open() end
 			draw()
 		elseif e.take then
@@ -335,6 +335,10 @@ local function drawCounter()
 		line = offers + wanted > 0 and ("%d offered by the fund, %d wanted"):format(offers, wanted) or "find and buy anything on the house" },
 		{ door = "collect", key = "door:collect", name = "Collect", icon = "collect", count = #mail,
 		line = #mail > 0 and ("to take, %s"):format(money(mailMoney)) or "nothing waiting" } }
+	local keys = {}
+	for i, d in ipairs(doors) do keys[i] = d.key end
+	local at_ = rows:Pick(keys, chosen)
+	chosen = doors[at_].key
 	local found
 	for i, d in ipairs(doors) do
 		local b = rows:Row(i)
@@ -346,7 +350,7 @@ local function drawCounter()
 		b:SetLines(idle and (S.GREY .. d.name .. "|r") or d.name, S.GREY .. d.line .. "|r")
 		b:SetRight(d.work and (S.GREY .. d.count .. "|r") or (idle and "" or tostring(d.count)))
 		b:SetChosen(chosen == d.key)
-		if chosen == d.key or (not chosen and i == 1) then found = b end
+		if chosen == d.key then found = b end
 	end
 	rows:Label(1, "At the house")
 	rows:Label(5, "At the mailbox")
@@ -370,13 +374,20 @@ end
 local function drawSelling()
 	list.header:SetText(from and ("%s  >  Selling"):format(from.trail[#from.trail]) or "Counter  >  Selling")
 	-- the runs: to post, held back, posted this visit; each a label, never a stop
-	local toPost, held = {}, {}
+	local toPost, held, done = {}, {}, {}
 	for _, e in ipairs(plan) do
 		if e.post then toPost[#toPost + 1] = e else held[#held + 1] = e end
 	end
-	local found
-	for _, e in ipairs(plan) do if e.key == chosen then found = e end end
-	found = found or toPost[1] or held[1]
+	for k = #WC.AuctionVisit(), 1, -1 do
+		local v = WC.AuctionVisit()[k]
+		done[#done + 1] = { key = "posted:" .. k, link = v.link, name = v.link, posted = v }
+	end
+	-- the rows in their order, the choice by key, else by position (one cursor)
+	local order, keys = {}, {}
+	for _, run in ipairs({ toPost, held, done }) do
+		for _, e in ipairs(run) do order[#order + 1] = e keys[#keys + 1] = e.key end
+	end
+	local found = order[rows:Pick(keys, chosen) or 0]
 	chosen = found and found.key
 	chosenRow, chosenEntry = nil, found
 	local i = 0
@@ -398,10 +409,9 @@ local function drawSelling()
 	for _, e in ipairs(held) do row(e, S.GREY .. (e.why or "") .. "|r") end
 	if i >= first then rows:Label(first, "Held back") end
 	first = i + 1
-	for k = #WC.AuctionVisit(), 1, -1 do
-		local v = WC.AuctionVisit()[k]
-		row({ key = "posted:" .. k, link = v.link, name = v.link, posted = v },
-			(v.ok and S.GOOD .. "posted|r " or S.BAD .. "refused|r ") .. S.GREY .. ("x%d  %s"):format(v.q or 0, money(v.each or 0)) .. "|r")
+	for _, e in ipairs(done) do
+		local v = e.posted
+		row(e, (v.ok and S.GOOD .. "posted|r " or S.BAD .. "refused|r ") .. S.GREY .. ("x%d  %s"):format(v.q or 0, money(v.each or 0)) .. "|r")
 	end
 	if i >= first then rows:Label(first, "Posted this visit") end
 	content:SetHeight(math.max(1, -rows:Lay(i, 0, 2)))
@@ -443,11 +453,11 @@ end
 -- a page of rows in runs beside a panel: runs { { label, rows = { entry } } }, panel(e) its lines
 local function drawRuns(title, runs, empty, panel)
 	list.header:SetText(title)
-	local found
+	local order, keys = {}, {}
 	for _, run in ipairs(runs) do
-		for _, e in ipairs(run.rows) do if e.key == chosen then found = e end end
+		for _, e in ipairs(run.rows) do order[#order + 1] = e keys[#keys + 1] = e.key end
 	end
-	for _, run in ipairs(runs) do if not found then found = run.rows[1] end end
+	local found = order[rows:Pick(keys, chosen) or 0]
 	chosen, chosenEntry, chosenRow = found and found.key, found, nil
 	local i = 0
 	for _, run in ipairs(runs) do
@@ -510,23 +520,16 @@ function M.offers()
 	end
 	return out
 end
--- what the mail holds of the house's since the last collect: { { key, kind, name, total, at } }, its money
+-- what the mail holds of the house's (WC.Trade.Waiting: the mailbox's own while it is open, else
+-- the record's): { { key, kind, name, units, total } }, its money, whether it is the mailbox's own
 function M.mail()
-	local db = WowCompanionMarketDB
-	local first, last = UnitName("player")
-	local me = last and last ~= "" and (first .. " " .. last) or first
-	local list_ = db and db.trades and db.trades[me] or {}
-	local since = 0
-	for _, t in ipairs(list_) do if t.ev == "collected" then since = math.max(since, t.at or 0) end end
-	local out, total = {}, 0
-	for k, t in ipairs(list_) do
-		if (t.at or 0) > since and (t.ev == "sold" or t.ev == "expired" or t.ev == "cancelled") then
-			local name = select(2, C_Item.GetItemInfo(t.id)) or ("item " .. tostring(t.id))
-			out[#out + 1] = { key = "mail:" .. k, kind = t.ev, name = name, units = t.units, total = t.ev == "sold" and (t.total or 0) or 0, at = t.at }
-			if t.ev == "sold" then total = total + (t.total or 0) end
-		end
+	local w = WC.Trade.Waiting()
+	local out = {}
+	for k, r in ipairs(w.rows) do
+		local name_ = r.name or (r.id and select(2, C_Item.GetItemInfo(r.id))) or ("item " .. tostring(r.id))
+		out[#out + 1] = { key = "mail:" .. k, kind = r.kind, name = name_, units = r.units, total = r.money or 0, at = w.asOf }
 	end
-	return out, total
+	return out, w.money, w.live
 end
 
 local function drawYours()
@@ -570,7 +573,7 @@ local function drawCollect()
 			m.line = S.GREY .. ("x%d  %s  %s"):format(m.units or 0, money(m.total), ago(m.at)) .. "|r"
 			sold[#sold + 1] = m
 		else
-			m.line = S.GREY .. (m.kind == "expired" and "ran out" or "cancelled") .. "  " .. ago(m.at) .. "|r"
+			m.line = S.GREY .. (m.kind == "bought" and ("bought x%d"):format(m.units or 0) or ("came back x%d"):format(m.units or 0)) .. "|r"
 			back[#back + 1] = m
 		end
 	end
@@ -584,6 +587,13 @@ local function drawCollect()
 	end)
 end
 
+local function drawPlace()
+	if at == "counter" then return drawCounter() end
+	if at == "yours" then return drawYours() end
+	if at == "collect" then return drawCollect() end
+	if at == "buying" then return WC.AuctionBuyTab.Draw() end
+	drawSelling()
+end
 draw = function()
 	if not (page and page:IsVisible()) then return end
 	plan = WC.AuctionPlan()
@@ -592,11 +602,18 @@ draw = function()
 		r:SetIcon(nil)
 		r:SetRight(nil)
 	end
-	if at == "counter" then return drawCounter() end
-	if at == "yours" then return drawYours() end
-	if at == "collect" then return drawCollect() end
-	if at == "buying" then return WC.AuctionBuyTab.Draw() end
-	drawSelling()
+	drawPlace()
+	-- the choice moved without the cursor (its row left, a new place): the pointer follows it, so
+	-- cross is only ever the press of the row it is on
+	if rows.moved then
+		rows.moved = nil
+		if WC.Window and WC.Window.AimPage then WC.Window.AimPage() end
+	end
+end
+-- a new place: its first row chosen, the pointer sent there
+newPlace = function()
+	chosen = nil
+	rows:Reset()
 end
 
 -- the asking price along the ladder (left and right on Selling)
@@ -616,7 +633,8 @@ local function back()
 		from, at = nil, "counter"
 		return f.back()
 	end
-	at, chosen = "counter", nil
+	at = "counter"
+	newPlace()
 	draw()
 end
 
@@ -624,7 +642,7 @@ end
 if WC.Companion.Opens then
 	WC.Companion.Opens("selling", function(id, came)
 		at, from = "selling", came
-		chosen = nil
+		newPlace()
 		for _, e in ipairs(WC.AuctionPlan()) do if e.id == id then chosen = e.key break end end
 		if WC.Companion.ShowTab then WC.Companion.ShowTab("Auction") end
 		draw()
@@ -675,7 +693,8 @@ WC.Companion.AddTab("Auction", function(p)
 		step = step,
 		crossButton = function()
 			local e = chosenEntry
-			if at == "selling" then return e and not e.posted and not e.blocked and POST or nil end
+			-- only a row to post, and only at the house: a held row's cross puts it back (pad.cross)
+			if at == "selling" then return e and e.post and not e.posted and not e.blocked and WC.Market.Open() and POST or nil end
 			if at == "yours" then return e and e.auction and CANCEL or nil end
 			if at == "buying" then return WC.AuctionBuyTab.CrossButton() end
 		end,
@@ -693,7 +712,8 @@ WC.Companion.AddTab("Auction", function(p)
 			local out = {}
 			local e = chosenEntry
 			if at == "selling" then
-				if e and not e.posted and not e.blocked then out[#out + 1] = { "PAD1", e.post and "Post" or "Post anyway" } end
+				if e and e.post and not e.posted and not e.blocked and WC.Market.Open() then out[#out + 1] = { "PAD1", "Post" }
+				elseif e and not e.post and not e.posted and not e.blocked and e.worth then out[#out + 1] = { "PAD1", "Put back" } end
 				out[#out + 1] = { "PAD2", from and from.trail[#from.trail] or "Counter" }
 				if e and not e.posted then out[#out + 1] = { "PADDLEFT", "Price" } end
 			elseif at == "yours" then
@@ -704,14 +724,29 @@ WC.Companion.AddTab("Auction", function(p)
 			elseif at == "counter" then
 				if (chosen or "door:scan") == "door:scan" and WC.Market.Open() then out[#out + 1] = { "PAD1", "Scan" } end
 			elseif at == "collect" then
-				if e and e.take then out[#out + 1] = { "PAD1", "Take all" } end
+				if e and e.take and WC.Trade.MailOpen() then out[#out + 1] = { "PAD1", "Take all" } end
 				out[#out + 1] = { "PAD2", "Counter" }
 			end
 			return out
 		end,
 	}
-	local function setCircle() p.pad.circle = at ~= "counter" and back or nil end
+	-- circle back off the Counter; cross on a held row puts it back, never posts it (one press
+	-- never posts what Selling holds back)
+	local function putBack()
+		local e = chosenEntry
+		if at == "selling" and e and not e.post and not e.posted and not e.blocked and e.worth then hold() end
+	end
+	local function setCircle()
+		p.pad.circle = at ~= "counter" and back or nil
+		local e = chosenEntry
+		p.pad.cross = at == "selling" and e and not e.post and not e.posted and not e.blocked and e.worth and putBack or nil
+	end
 	p:HookScript("OnShow", function() draw() end)
+	-- the page left (the window closed, another tab): a price held is let go at the house
+	p:HookScript("OnHide", function()
+		local b = WC.Trade.Pending and WC.Trade.Pending()
+		if b and b.hold then WC.Trade.CancelPurchase("left the page") end
+	end)
 	p:HookScript("OnUpdate", setCircle)
 end)
 
@@ -719,7 +754,10 @@ end)
 WC.AuctionTabParts = setmetatable({
 	say = function(lines) say(lines) end, ago = ago, facts = facts, offers = function() return M.offers() end,
 	draw = function() draw() end, at = function() return at end, setAt = function(v) at = v end,
-	chosen = function() return chosen end, choose = function(k) chosen = k end, entry = function() return chosenEntry end,
+	chosen = function() return chosen end, entry = function() return chosenEntry end,
+	choose = function(k) chosen = k if k == nil then rows:Reset() end end, pick = function(keys, key) return rows:Pick(keys, key) end,
+	-- the cursor moved off the row the page holds (a taken listing, a held price): the pointer goes back to it
+	reaim = function() rows.moved = true end,
 	setChosen = function(e, b) chosenEntry, chosenRow = e, b if e then chosen = e.key end end,
 }, { __index = function(_, k)
 	if k == "rows" then return rows elseif k == "list" then return list elseif k == "content" then return content

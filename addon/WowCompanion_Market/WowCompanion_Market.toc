@@ -10,6 +10,8 @@ Market.lua
 Price.lua
 Ledger.lua
 PostModel.lua
+PurchaseModel.lua
+MailModel.lua
 Trade.lua
 Sales.lua
 Tips.lua

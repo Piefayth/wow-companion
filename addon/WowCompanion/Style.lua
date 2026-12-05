@@ -559,6 +559,28 @@ local LABEL_PAD = 16 -- a label's room above its row beyond its words' height
 function Style.List(content, onEnter, onPress, onMenu)
 	local list = { rows = {}, labels = {}, pool = {}, tops = {}, labelTops = {} }
 	function list:Label(i, text) self.labels[i] = text end
+	-- One cursor (the Auction tab's critique, 2026-12-04: a cancel then a cross cancelled another
+	-- auction): what is chosen survives by position. list:Pick(keys, key) -> the index of key among
+	-- the rows' keys in their order, else (key gone) the row now at the chosen one's last position,
+	-- the last row past the end, nil with no rows; list.moved is then true, for the page to send the
+	-- controller's pointer to the row it chose (its pad.first). list:Reset() forgets the position:
+	-- a new place starts at its first row, and the pointer is sent there too.
+	function list:Pick(keys, key)
+		local at
+		for i, k in ipairs(keys) do
+			if k == key then at = i break end
+		end
+		if not at and #keys > 0 then
+			at = math.min(self.pickAt or 1, #keys)
+			if key ~= nil then self.moved = true end
+		end
+		if at then self.pickAt = at end
+		return at
+	end
+	function list:Reset()
+		self.pickAt = nil
+		self.moved = true
+	end
 	function list:Row(i)
 		local row = self.rows[i]
 		if row then return row end

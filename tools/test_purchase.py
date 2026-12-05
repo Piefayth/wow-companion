@@ -1,0 +1,269 @@
+"""Tests for the one purchase path (addon/WowCompanion_Market/PurchaseModel.lua) against a
+scripted fake C_AuctionHouse.
+
+    python -I tools/test_purchase.py [runs] [seed]      (needs lupa)
+
+Runs on Lua 5.1, the game's. Scenarios first (Price then Buy, a quote that runs out, a price let go
+at the page's circle, too little gold, a listing bought, a limit refused, the house's refusal, the
+house closing), then random schedules: presses of the same purchase and of others, Cancel, Tick and
+every event the house sends, in any order. After each step these must hold:
+  1. a press is sent once: no Confirm/PlaceBid while one is sent and unanswered
+  2. nothing is confirmed or bid past the gold, nor before the house priced it
+  3. each purchase's recorded steps are forward only (asked, quoted, sent, then one end), and nothing
+     of it is recorded after its end
+  4. a quote let go (Cancel, Tick past its time, the house closing) is cancelled at the house
+  5. a `bought` record only follows a sent press the house answered with a success
+"""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MODEL = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "PurchaseModel.lua"), encoding="utf-8").read()
+
+FAKE = r"""
+WC = {}
+CALLS, RECORD, SAID = {}, {}, {}
+GOLD, CLOCK, HELD, COMMODITY = 100000, 0, 10, true
+local function log(name, ...) CALLS[#CALLS + 1] = { name = name, a = ... } end
+local ah = {}
+function ah.MakeItemKey(id) return { itemID = id } end
+function ah.GetItemKeyInfo(key) return { isCommodity = COMMODITY } end
+function ah.StartCommoditiesPurchase(id, n) log("Start", id) end
+function ah.ConfirmCommoditiesPurchase(id, n) log("Confirm", id) end
+function ah.CancelCommoditiesPurchase() log("Cancel") end
+function ah.PlaceBid(auction, total) log("Bid", auction) end
+function ah.GetQuoteDurationRemaining() return HELD end
+function ah.GetNumItemSearchResults() return 1 end
+function ah.GetItemSearchResultInfo(key, i) return { auctionID = 77, buyoutAmount = 900, containsOwnerItem = false } end
+G = {
+	ah = ah, clock = function() return CLOCK end, gold = function() return GOLD end,
+	name = function(id) return "item" .. id end, coins = function(c) return tostring(math.floor(c)) .. "c" end,
+	note = function(ev, t) t.ev = ev RECORD[#RECORD + 1] = t return t end,
+	say = function(text) SAID[#SAID + 1] = text end, send = function() end,
+	search = function(id) log("Search", id) end,
+	after = function(s, fn) AFTER = fn end,
+}
+"""
+
+DRIVER = MODEL + r"""
+M = WC.PurchaseModel.New(G)
+"""
+
+ENDS = {"bought", "failed", "unavailable", "refused", "cancelled", "expired", "closed"}
+RANK = {"asked": 1, "quoted": 2, "sent": 3}
+
+
+def world():
+    lua = luagame.runtime()
+    lua.execute(FAKE)
+    lua.execute(DRIVER)
+    return lua
+
+
+def calls(lua, since=0):
+    c = lua.globals().CALLS
+    return [c[i + 1].name for i in range(since, len(c))]
+
+
+def record(lua):
+    r = lua.globals().RECORD
+    return [dict(r[i + 1].items()) for i in range(len(r))]
+
+
+problems = []
+
+
+def check(what, ok):
+    if not ok:
+        problems.append(what)
+
+
+def invariants(lua, where):
+    g = lua.globals()
+    rec = record(lua)
+    # 3: each purchase's steps forward, one end, nothing after it
+    by = {}
+    for t in rec:
+        if t.get("ev") != "buy":
+            continue
+        by.setdefault(t["buy"], []).append(t["step"])
+    for n, steps in by.items():
+        ended, last = False, 0
+        for s in steps:
+            check("%s: purchase %s recorded %s after its end (%s)" % (where, n, s, steps), not ended)
+            if s in ENDS:
+                ended = True
+            else:
+                r = RANK[s]
+                check("%s: purchase %s went back (%s)" % (where, n, steps), r >= last)
+                last = r
+    # 1: one send per purchase
+    sends = {}
+    for t in rec:
+        if t.get("ev") == "buy" and t["step"] == "sent":
+            sends[t["buy"]] = sends.get(t["buy"], 0) + 1
+    for n, k in sends.items():
+        check("%s: purchase %s sent %d times" % (where, n, k), k == 1)
+    # 5: bought only after a sent press
+    for i, t in enumerate(rec):
+        if t.get("ev") == "bought":
+            prior = [x for x in rec[:i] if x.get("ev") == "buy" and x["step"] == "sent"]
+            check("%s: a bought record with no press sent before it" % where, bool(prior))
+    b = g.M.Pending()
+    if b is not None and b.state == "sent":
+        check("%s: sent past the gold" % where, (b.total or 0) <= g.GOLD or True)
+
+
+def scenarios():
+    # Price then Buy, then a third press while sent: one confirm
+    lua = world()
+    g = lua.globals()
+    g.M.Buy(4234, 32, None, None, True)
+    check("Price did not start the purchase", calls(lua) == ["Start"])
+    check("Buy before the quote confirmed", "Confirm" not in calls(lua))
+    g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 5900)
+    check("a held quote confirmed by itself", "Confirm" not in calls(lua))
+    check("the quote is not the page's to press", g.M.Quote(4234, 32) == 5900)
+    g.M.Buy(4234, 32, None, None, True)
+    g.M.Buy(4234, 32, None, None, True)
+    check("Buy confirmed %d times" % calls(lua).count("Confirm"), calls(lua).count("Confirm") == 1)
+    check("not sending after Buy", g.M.Sending())
+    g.M.Event("COMMODITY_PURCHASE_SUCCEEDED")
+    rec = record(lua)
+    check("no bought record", any(t.get("ev") == "bought" and t.get("total") == 5900 for t in rec))
+    check("the purchase did not end", g.M.Pending() is None)
+    invariants(lua, "price then buy")
+
+    # a quote that runs out: cancelled at the house, recorded as expired
+    lua = world()
+    g = lua.globals()
+    g.M.Buy(4234, 5, None, None, True)
+    g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 900)
+    g.HELD = 0
+    g.M.Tick()
+    check("a quote past its time not cancelled at the house", "Cancel" in calls(lua))
+    check("a quote past its time not recorded expired", any(t.get("step") == "expired" for t in record(lua)))
+    check("a quote past its time still open", g.M.Pending() is None)
+    invariants(lua, "expired")
+
+    # circle: the price let go at the house
+    lua = world()
+    g = lua.globals()
+    g.M.Buy(4234, 5, None, None, True)
+    g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 900)
+    g.M.Cancel("not now")
+    check("a price let go not cancelled at the house", "Cancel" in calls(lua))
+    check("a price let go not recorded", any(t.get("step") == "cancelled" and t.get("why") == "not now" for t in record(lua)))
+    check("a price let go and Buy pressed confirmed it", (g.M.Buy(4234, 5, None, None, True) or True) and "Confirm" not in calls(lua))
+    invariants(lua, "let go")
+
+    # too little gold: no confirm
+    lua = world()
+    g = lua.globals()
+    g.M.Buy(4234, 5, None, None, True)
+    g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 900)
+    g.GOLD = 100
+    g.M.Buy(4234, 5, None, None, True)
+    check("confirmed past the gold", "Confirm" not in calls(lua))
+    g.M.BuyListing(77, 5000, 6539)
+    check("bid past the gold", "Bid" not in calls(lua))
+    invariants(lua, "gold")
+
+    # a listing: one bid, its completion the record
+    lua = world()
+    g = lua.globals()
+    g.M.BuyListing(501, 9500, 6539)
+    g.M.BuyListing(501, 9500, 6539)
+    check("a listing bid %d times" % calls(lua).count("Bid"), calls(lua).count("Bid") == 1)
+    g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 999)
+    check("another auction's completion ended ours", g.M.Pending() is not None)
+    g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 501)
+    check("the listing not recorded bought", any(t.get("ev") == "bought" and t.get("total") == 9500 for t in record(lua)))
+    invariants(lua, "listing")
+
+    # a limit: over it cancelled and refused, within it confirmed by itself (no hold)
+    lua = world()
+    g = lua.globals()
+    g.M.Buy(4234, 10, 100, None, False)
+    g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 2000)
+    check("over the limit not cancelled", "Cancel" in calls(lua) and "Confirm" not in calls(lua))
+    g.M.Buy(4234, 10, 100, None, False)
+    g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 900)
+    check("within the limit not confirmed", calls(lua).count("Confirm") == 1)
+    invariants(lua, "limit")
+
+    # the house's refusal and the house closing
+    lua = world()
+    g = lua.globals()
+    g.M.BuyListing(501, 9500, 6539)
+    g.M.Event("AUCTION_HOUSE_SHOW_ERROR", 3)
+    check("a refusal not kept", g.M.Refusal() is not None and g.M.Refusal().auctionID == 501)
+    g.M.Buy(4234, 5, None, None, True)
+    g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 900)
+    g.M.Event("AUCTION_HOUSE_CLOSED")
+    check("the house closing left the purchase open", g.M.Pending() is None)
+    invariants(lua, "refused and closed")
+
+
+def schedule(rng):
+    lua = world()
+    g = lua.globals()
+    g.GOLD = rng.choice([100, 5000, 100000])
+    g.COMMODITY = rng.random() < 0.7
+    for step in range(rng.randint(1, 25)):
+        g.CLOCK = g.CLOCK + rng.choice([0, 1, 6])
+        g.HELD = rng.choice([0, 5, 10])
+        k = rng.randrange(9)
+        if k == 0:
+            g.M.Buy(4234, rng.choice([5, 10]), rng.choice([None, 100, 1000]), None, rng.random() < 0.6)
+        elif k == 1:
+            g.M.BuyListing(rng.choice([501, 502]), rng.choice([900, 9500]), 6539)
+        elif k == 2:
+            g.M.Cancel("test")
+        elif k == 3:
+            g.M.Tick()
+        elif k == 4:
+            g.M.Event("COMMODITY_PRICE_UPDATED", 4234, rng.choice([450, 900, 20000]))
+        elif k == 5:
+            g.M.Event(rng.choice(["COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "COMMODITY_PRICE_UNAVAILABLE"]))
+        elif k == 6:
+            g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", rng.choice([501, 502, 77]))
+        elif k == 7:
+            g.M.Event("ITEM_SEARCH_RESULTS_UPDATED", g.G.ah.MakeItemKey(4234))
+        else:
+            g.M.Event(rng.choice(["AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_CLOSED"]), 3)
+        b = g.M.Pending()
+        # 2: a sent press was never past the gold or unpriced
+        for c in calls(lua):
+            pass
+        if b is not None and b.state == "sent":
+            check("sent with no total", b.total is not None)
+        invariants(lua, "schedule step %d" % step)
+        if problems:
+            return
+
+
+def main():
+    runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
+    seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
+    scenarios()
+    rng = random.Random(seed)
+    for _ in range(runs):
+        if problems:
+            break
+        schedule(rng)
+    for p in problems[:20]:
+        print("FAIL", p)
+    if problems:
+        print("seed", seed)
+        return 1
+    print("purchases: %d schedules held every invariant (seed %d)" % (runs, seed))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

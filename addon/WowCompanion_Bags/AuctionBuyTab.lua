@@ -170,6 +170,13 @@ end
 -- circle: one place back; false when the stack is empty (the Counter's then)
 function X.pop()
 	local p = top()
+	-- a price held or asked for is let go at the house, the page kept (the design: back to choosing)
+	local buy = WC.Trade.Pending and WC.Trade.Pending()
+	if p and p.kind == "buy" and buy and buy.id == p.id and buy.state ~= "sent" then
+		WC.Trade.CancelPurchase("not now")
+		P().draw()
+		return true
+	end
 	if p and p.kind == "buy" and p.taken then
 		p.taken = nil
 		P().draw()
@@ -244,30 +251,39 @@ end
 
 -- Drawing ---------------------------------------------------------------
 
-local function row(i, e, title, line, right, chosenKey, icon)
+-- A place's rows from specs { { e, title, line, right, icon, label } } in their order: the choice
+-- by its key, else the row now at its position (one cursor, Style.List:Pick), the page told which
+-- (its entry and row: what cross and the panel read). Returns the chosen entry and its row.
+local function lay(specs, chosenKey)
 	local P_ = P()
-	local b = P_.rows:Row(i)
-	b.entry = e
-	b:SetIcon(icon)
-	b:SetLines(title, line)
-	b:SetRight(right)
-	local on = e.key == chosenKey
-	b:SetChosen(on)
-	return b, on
+	local keys = {}
+	for i, sp in ipairs(specs) do keys[i] = sp.e.key end
+	local at = P_.pick(keys, chosenKey)
+	local found, foundRow
+	for i, sp in ipairs(specs) do
+		if sp.label then P_.rows:Label(i, sp.label) end
+		local b = P_.rows:Row(i)
+		b.entry = sp.e
+		b:SetIcon(sp.icon)
+		b:SetLines(sp.title, sp.line)
+		b:SetRight(sp.right)
+		b:SetChosen(i == at)
+		if i == at then found, foundRow = sp.e, b end
+	end
+	P_.content:SetHeight(math.max(1, -P_.rows:Lay(#specs, 0, 2)))
+	P_.setChosen(found, foundRow)
+	return found, foundRow
 end
 
 function X.drawFront()
 	local P_ = P()
 	P_.list.header:SetText(trail())
-	local chosenKey = P_.chosen()
-	local i, found, foundRow, first = 0, nil, nil, nil
+	local specs, pending = {}, nil
 	local function add(e, title, line, right, icon)
-		i = i + 1
-		local b, on = row(i, e, title, line, right, chosenKey, icon)
-		first = first or e
-		if on then found, foundRow = e, b end
+		specs[#specs + 1] = { e = e, title = title, line = line, right = right, icon = icon, label = pending }
+		pending = nil
 	end
-	local function label(text) P_.rows:Label(i + 1, text) end
+	local function label(text) pending = text end
 	add({ key = "find", find = true }, "Find on the house", S.GREY .. (X.ready() and ("%d items read %s"):format(#X.cat.order, ago(X.cat.taken)) or "reading the read") .. "|r")
 	local offers = P_.offers()
 	if #offers > 0 then
@@ -297,10 +313,7 @@ function X.drawFront()
 	add({ key = "shelves", shelves = true }, "Shelves", S.GREY .. (X.ready() and ("%d items"):format(#X.cat.order) or "reading the read") .. "|r")
 	add({ key = "list:under", list = { set = "under", title = "Under usual" } }, "Under usual", S.GREY .. "cheapest under its usual low" .. "|r")
 	add({ key = "list:sold", list = { set = "sold", title = "Most sold" } }, "Most sold", S.GREY .. "by units leaving a day" .. "|r")
-	P_.content:SetHeight(math.max(1, -P_.rows:Lay(i, 0, 2)))
-	found = found or first
-	if not foundRow then foundRow = P_.rows.rows[1] end
-	P_.setChosen(found, foundRow)
+	lay(specs, P_.chosen())
 	local d = P_.detail
 	d.chart:Hide()
 	d:ShowHead(true)
@@ -332,14 +345,12 @@ function X.drawShelves()
 	local classes = {}
 	for class in pairs(count) do classes[#classes + 1] = class end
 	table.sort(classes, B.ShelfOrder)
-	local found, foundRow
-	for i, class in ipairs(classes) do
-		local e = { key = "shelf:" .. class, shelf = class }
-		local b, on = row(i, e, C_Item.GetItemClassInfo(class) or ("Class " .. class), nil, tostring(count[class]), chosenKey)
-		if on or not found then found, foundRow = e, b end
+	local specs = {}
+	for _, class in ipairs(classes) do
+		specs[#specs + 1] = { e = { key = "shelf:" .. class, shelf = class }, title = C_Item.GetItemClassInfo(class) or ("Class " .. class),
+			right = tostring(count[class]) }
 	end
-	P_.content:SetHeight(math.max(1, -P_.rows:Lay(#classes, 0, 2)))
-	P_.setChosen(found, foundRow)
+	local found = lay(specs, chosenKey)
 	local d = P_.detail
 	d.chart:Hide()
 	d:ShowHead(found ~= nil)
@@ -380,15 +391,13 @@ function X.drawShelf(place)
 		end
 	end
 	table.sort(subs)
-	local found, foundRow
-	for i, sub in ipairs(subs) do
+	local specs = {}
+	for _, sub in ipairs(subs) do
 		local title = C_Item.GetItemSubClassInfo(place.class, sub) or ("Kind " .. sub)
-		local e = { key = "sub:" .. sub, list = { set = "shelf", class = place.class, sub = sub, title = title } }
-		local b, on = row(i, e, title, nil, tostring(n[sub]), chosenKey)
-		if on or not found then found, foundRow = e, b end
+		specs[#specs + 1] = { e = { key = "sub:" .. sub, list = { set = "shelf", class = place.class, sub = sub, title = title } },
+			title = title, right = tostring(n[sub]) }
 	end
-	P_.content:SetHeight(math.max(1, -P_.rows:Lay(#subs, 0, 2)))
-	P_.setChosen(found, foundRow)
+	lay(specs, chosenKey)
 	P_.detail.chart:Hide()
 	P_.detail:ShowHead(false)
 	P_.say({})
@@ -421,31 +430,23 @@ end
 function X.drawList(place)
 	local P_ = P()
 	P_.list.header:SetText(trail())
-	local chosenKey = P_.chosen()
-	local i, found, foundRow = 0, nil, nil
+	local specs = {}
 	if place.set == "find" then
-		i = 1
-		local b, on = row(1, { key = "type", type = true }, place.query ~= "" and ("Find: %s"):format(place.query) or "Type to find",
-			S.GREY .. (X.ready() and "on the newest read" or "reading the read") .. "|r", nil, chosenKey)
-		if on then found, foundRow = b.entry, b end
-		X.typeRow = b
+		specs[1] = { e = { key = "type", type = true }, title = place.query ~= "" and ("Find: %s"):format(place.query) or "Type to find",
+			line = S.GREY .. (X.ready() and "on the newest read" or "reading the read") .. "|r" }
 	end
 	local set = (place.set ~= "find" or (place.query or "") ~= "") and members(place) or {}
-	if #set > 0 then P_.rows:Label(i + 1, ("On the house  %s"):format(ago(X.cat.taken))) end
 	for k = 1, math.min(LIST_ROWS, #set) do
 		local e = set[k]
-		i = i + 1
 		local line = place.set == "under" and e.usual and ("usual about %s"):format(money(e.usual))
 			or e.versions and e.versions > 1 and ("%d up, %d versions"):format(e.units, e.versions)
 			or ("%d up"):format(e.units or 0)
-		local b, on = row(i, { key = "item:" .. e.id, id = e.id }, e.name or name(e.id), S.GREY .. line .. "|r",
-			e.cheapest and ((e.versions or 1) > 1 and "from " or "") .. money(e.cheapest) or nil, chosenKey)
-		if on then found, foundRow = b.entry, b end
-		if not found and k == 1 and place.set ~= "find" then found, foundRow = b.entry, b end
+		specs[#specs + 1] = { e = { key = "item:" .. e.id, id = e.id }, title = e.name or name(e.id), line = S.GREY .. line .. "|r",
+			right = e.cheapest and ((e.versions or 1) > 1 and "from " or "") .. money(e.cheapest) or nil,
+			label = k == 1 and ("On the house  %s"):format(ago(X.cat.taken)) or nil }
 	end
-	if place.set == "find" and not found then found, foundRow = P_.rows.rows[1].entry, P_.rows.rows[1] end
-	P_.content:SetHeight(math.max(1, -P_.rows:Lay(i, 0, 2)))
-	P_.setChosen(found, foundRow)
+	local found = lay(specs, P_.chosen())
+	if place.set == "find" then X.typeRow = P_.rows.rows[1] end
 	if found and found.id then return preview(found.id) end
 	local d = P_.detail
 	d.chart:Hide()
@@ -752,7 +753,7 @@ function X.Press(e)
 	end
 	if e.listing and p and p.kind == "buy" then
 		local l = e.listing
-		if l.auctionID and not l.mine and WC.Market.Open() and p.live then
+		if l.auctionID and not l.mine and WC.Market.Open() and p.live and l.each <= GetMoney() then
 			p.taken = { auctionID = l.auctionID, each = l.each }
 			P().draw()
 		end
@@ -786,7 +787,7 @@ function X.CrossButton()
 		if n < 1 or total > GetMoney() then return nil end
 		return PRICE
 	end
-	if p.taken then return LISTING end
+	if p.taken and p.taken.each <= GetMoney() then return LISTING end
 	return nil
 end
 function WCAuctionBuyArgs()
@@ -833,7 +834,7 @@ function X.Prompts()
 				out[#out + 1] = { "PAD1", ("Buy for %s"):format(money(p.taken.each)) }
 				out[#out + 1] = { "PAD2", "Put back" }
 			else
-				if e and e.listing and e.listing.auctionID and not e.listing.mine and WC.Market.Open() then out[#out + 1] = { "PAD1", "Take" } end
+				if e and e.listing and e.listing.auctionID and not e.listing.mine and WC.Market.Open() and e.listing.each <= GetMoney() then out[#out + 1] = { "PAD1", "Take" } end
 				if e and e.about then out[#out + 1] = { "PAD1", "Its page" } end
 				out[#out + 1] = { "PAD2", back }
 				if p.versions and #p.versions > 2 then out[#out + 1] = { "PADDLEFT", "Version" } end

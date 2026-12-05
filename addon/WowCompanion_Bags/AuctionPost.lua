@@ -7,8 +7,8 @@
 -- Selling set for it (WC.AuctionAsking), else the house's price, one
 -- a press: PostItem/PostCommodity need a hardware press, so its callers are a
 -- /run macro the player presses and the Auction tab's secure Post button (the
--- item the player is looking at, advised or not). Only what the house cannot
--- take (blocked) is refused. Posted at the house's price (the price
+-- item the player is looking at). What the house cannot take (blocked) and what the
+-- plan holds back are refused: a held kind is put back first, never posted by one press. Posted at the house's price (the price
 -- capability), for the length WC.AuctionLength picks.
 --
 -- A kind is one exact version (price.kind: gear of another suffix is another
@@ -169,6 +169,10 @@ function WCAuctionPost(key)
 	end
 	if not e then return WC.Say(key == nil and "Nothing left worth posting." or "That item is no longer in your bags.") end
 	if e.blocked then return WC.Say(("%s: %s."):format(e.link, e.blocked)) end
+	-- what the plan holds back is never posted by one press: put it back first (the player's mark),
+	-- then it posts as any other (the Auction critique, 2026-12-04: the end of the list handed cross
+	-- to a kept item as "Post anyway")
+	if not e.post then return WC.Say(("%s is held back (%s): put it back first."):format(e.link, e.why or "held")) end
 	local each = asking[e.key] or e.p
 	sent = { link = e.link, q = e.q, each = each }
 	WCAHPost(e.link, e.q, each, e.length)

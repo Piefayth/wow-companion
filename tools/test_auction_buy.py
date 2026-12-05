@@ -73,6 +73,8 @@ PENDING, REFUSAL = nil, nil
 WC.Trade = {
 	Look = function(id, fn) fn("", LIVE[id]) end, Pending = function() return PENDING end,
 	Refusal = function() return REFUSAL end, Listings = function() return {} end,
+	Waiting = function() return { rows = {}, money = 0, live = false } end, MailOpen = function() return false end,
+	CancelPurchase = function() PENDING = nil end,
 }
 WC.AuctionMoney = function(c) return tostring(math.floor(c)) .. "c" end
 WC.AuctionPlan = function() return {} end
