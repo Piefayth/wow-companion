@@ -142,7 +142,11 @@ end
 local RIM, TOP = 6, 36.4 -- the rim's width; the top pieces' height (the band and its rule)
 local BAND = 31 -- the band's foot, where the art's rule begins
 local GAP = 7
-local RULE_FOOT, FOOT = 34, 20 -- RULE_FOOT: the band's rule's foot
+-- RULE_FOOT: the band's rule's foot; FOOT: the legend's strip under the well, tall enough for a
+-- prompt's glyph as drawn (Style.LEGEND's box and the art past it: about 30) with room over and
+-- under it (at 20, every tab's glyphs stood over the well's border and the rim, the player,
+-- 2026-12-05; tools/test_tabs.py holds it)
+local RULE_FOOT, FOOT = 34, 36
 local WELL_TOP = RULE_FOOT + GAP
 
 -- The window's foot, with the keyboard and mouse: what the window offers to
@@ -351,12 +355,13 @@ local function buildTabs(frame, messages)
 		return p
 	end
 	pages[2] = page()
-	-- Settings' header: the section the cursor is in (SettingsPage.lua says it), where a tool's
-	-- page names its place; at its right, as a tool's state, whether the companion is heard from
+	-- Settings' header: the section the cursor is in (SettingsPage.lua says it), "Settings" at rest
+	-- (the player, 2026-12-05: fine there), where a tool's page names its place; at its right, as a
+	-- tool's state, whether the companion is heard from
 	local settingsHead = pages[2].host.head
 	local settingsTitle = WC.Style.Font(settingsHead, WC.Style.FONT.title)
 	settingsTitle:SetPoint("LEFT", WC.Style.HEAD_PAD, 0)
-	WC.Module("SettingsHead"):On("SETTINGS_WHERE", function(section) settingsTitle:SetText(section or "") end)
+	WC.Module("SettingsHead"):On("SETTINGS_WHERE", function(section) settingsTitle:SetText(section or "Settings") end)
 	local settingsState = WC.Style.Font(settingsHead, WC.Style.FONT.row)
 	settingsState:SetPoint("RIGHT", -WC.Style.HEAD_END, -WC.Style.Baseline(WC.Style.SIZE.title, WC.Style.SIZE.row))
 	local stateSince = 1

@@ -5,8 +5,8 @@ every place and width is whole pixels and the chosen art's three columns meet ed
 unit left the Auction tab's chosen art a thin bright seam, 2026-12-04); the tabs
 share the window's width and stay inside it, each a gap from the next; every name, at its scale,
 fits its tab with room at each side, never cut off (Blizzard's tab text truncates; the player,
-2026-12-04: "Compendium" did not fit), and the window's own tabs at no less than 0.6 of their size. A name is measured at 7.5 units a letter, wider than the
-game's tab font draws them.
+2026-12-04: "Compendium" did not fit), and the window's own tabs at no less than 0.6 of their size. A name is measured at 10 units a letter, wider than the
+window's Body face draws them.
 """
 import os
 import re
@@ -16,7 +16,35 @@ from lupa import lua51
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SRC = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Window.lua")
-LETTER = 7.5
+LETTER = 10
+
+
+def foot(window):
+    """The legend's strip under the well holds a prompt's glyph as drawn, with room over and under it
+    (the player, 2026-12-05: "the input prompts are spilling out from their containers everywhere":
+    the strip was 20 tall under glyphs drawn about 30)."""
+    style = open(os.path.join(ROOT, "addon", "WowCompanion", "Style.lua"), encoding="utf-8").read()
+    strip = float(re.search(r"local RULE_FOOT, FOOT = [\d.]+, ([\d.]+)", window).group(1))
+    box, past = (float(v) for v in re.search(r"local LEGEND_BOX, LEGEND_PAST = ([\d.]+), ([\d.]+)", style).groups())
+    w, scale_n, scale_d = re.search(r"local PADDED = \{ width = (\d+), height = \d+, scale = (\d+) / (\d+) \}", style).groups()
+    drawn = (box + 2 * past) * float(scale_d) / float(scale_n)  # the padded art's own glyph inside its texture
+    out = []
+    if strip < drawn + 4:
+        out.append("the legend's strip is %.1f tall under a glyph drawn %.1f: a prompt stands outside it" % (strip, drawn))
+    # a glyph inside text (the conversations' chords in the header band) is drawn by its face's size:
+    # measured, 26 asked beside 16 point words stood 33 tall (Style.lua), so asked x face / 12.6
+    glyph = float(re.search(r"local GLYPH_SIZE = ([\d.]+)", style).group(1))
+    band = float(re.search(r"Style\.HEAD_H, Style\.HEAD_PAD, Style\.HEAD_END = ([\d.]+)", style).group(1))
+    faces = dict((k, float(v)) for k, v in re.findall(r"(title|row|caption) = (\d+)", re.search(r"Style\.SIZE = \{(.*?)\}", style).group(1)))
+    conv = open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "ConvList.lua"), encoding="utf-8").read()
+    face = re.search(r'b\.mark = b:CreateFontString\(nil, "OVERLAY", S\.FONT\.(\w+)\)', conv).group(1)
+    if "b.mark:SetFontObject" in conv:
+        out.append("ConvList.lua changes a chord's face as it draws: the band's glyphs are held to one face here")
+    asked = round(glyph * float(scale_n) / float(scale_d))
+    tall = asked * faces[face] / 12.6
+    if tall > band:
+        out.append("a conversation's chord is drawn %.1f tall in a band of %.0f" % (tall, band))
+    return out
 
 
 def titles(window):
@@ -157,6 +185,7 @@ def main():
                     if px == 1 and names is sets[0] and o.scale < 0.6:
                         problems.append("%d wide: %r drawn at %.2f of its size, too small to read" % (w, n, o.scale))
     problems += titles(text)
+    problems += foot(text)
     problems += labels(text)
     problems += scrolls()
     for p in problems:
