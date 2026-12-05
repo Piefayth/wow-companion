@@ -559,11 +559,11 @@ extras a player may use, never required (the player, 2026-11-11).
     larger with Blizzard's gold ring pulsing once as the camera arrives; where a creature may stand apart from its
     spots its true shape (`Places.lua`'s `T.Shape`: Grid.lua's `G.Shape`, every 4 yd square some point its bounds allow
     may lie in, never the circle round them), and where a moving one may be its two tiers (`T.Tiers`; `G.Cells`) by fill, one edge only: Sure a
-    stronger fill with the one bright edge, Weakly the same blue much fainter with none, fading past one plate's circle
-    (508 squares) by how much wider it is (the critic, 2026-12-05: Kolark's two outlines read as "cracked ice"); a spot or
+    stronger fill with the one bright edge, Weakly the same pale ice, lighter than any water (a deeper blue read as Orgrimmar's pond), fainter with none, fading past one plate's circle
+    (508 squares) by the square root of how much wider it is (the critic, 2026-12-05: Kolark's two outlines read as "cracked ice"); a spot or
     area with
     an opaque edge round a translucent inside (the player, 2026-12-04): the edge round every square, never through one
-    (`G.Outline`: marching squares over the squares' corners, thinned and rounded only by less than the clearance), the
+    (`G.Outline`: marching squares over the squares' corners, thinned and rounded only by less than the clearance; a concave corner, where a cut only moves the edge out, rounded twice), the
     inside exactly what the edge holds (`G.Fill`'s trapezoids, a texture each with its corners moved), the heat the
     shapes' own squares, so neither spills past the edge; each inside, edge, open edge and heat map a layer laid once,
     in yards, into a frame of its own, in the page's slice (`UI.layWork`, first in it), then only shown or hidden, the
