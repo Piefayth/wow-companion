@@ -62,7 +62,7 @@ end
 -- and never under LEGEND.word (a cut shorter than that says nothing): prompts that still do not
 -- fit are left out, the last in the order given first.
 local LEGEND_BOX, LEGEND_PAST = 24, 5
-local LEGEND = { box = LEGEND_BOX, past = LEGEND_PAST, glyph = LEGEND_BOX + 2 * LEGEND_PAST, gap = 4, between = 18, word = 60 }
+local LEGEND = { box = LEGEND_BOX, past = LEGEND_PAST, glyph = LEGEND_BOX + 2 * LEGEND_PAST, gap = 4, between = 20, word = 60 }
 Style.LEGEND = LEGEND
 function Style.Legend(foot, left, right)
 	local legend = { prompts = {}, left = left, right = right }
@@ -705,9 +705,10 @@ end
 -- detail on the name's line; a row whose row.inline is set has its own so), gap apart, each label's room above its row, hides the rest, and returns
 -- the y under them; list.tops[i] and list.labelTops[i] are then each laid row's and label's { y, h }.
 local PAD, GAP, INSET = 8, 2, 12 -- the words' inset top and bottom, between the lines, from the left
-local ICON = 22 -- a row's icon
+local ICON = 24 -- a row's icon
 local CHEVRON = 16
-local LABEL_ROOM, UNDER = 14, 10 -- a label's room above its words; the rows' set-in under a label
+local LABEL_ROOM, UNDER = 16, 12 -- a label's room above its words; the rows' set-in under a label
+local EDGE = 12 -- a row's value from its right edge; a label's own right-hand words too
 local LIT = { wash = 0.24, line = 0.85 }
 Style.LIT = LIT -- the one selection's strengths, for a page that draws its own rows (the Compendium)
 local function fill(owner, layer, sub)
@@ -793,7 +794,7 @@ end
 -- joints on a bronze wire SLAB_PITCH apart, then what comes next at the right. A route too long for
 -- the wire's room keeps the room: its stops draw closer and, under SLAB_BEADS apart, as beads, the
 -- stop headed to alone a whole numbered joint.
-local SLAB, SLAB_X, SLAB_PITCH, SLAB_BEADS = 84, 14, 44, 30
+local SLAB, SLAB_X, SLAB_PITCH, SLAB_BEADS = 84, 16, 44, 30
 Style.SLAB = SLAB
 
 function Style.List(content, onEnter, onPress, onMenu)
@@ -877,7 +878,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 		row.right:SetJustifyH("RIGHT")
 		row.chevron = row.face:CreateTexture(nil, "OVERLAY")
 		row.chevron:SetSize(CHEVRON, CHEVRON)
-		row.chevron:SetPoint("RIGHT", -6, 0)
+		row.chevron:SetPoint("RIGHT", -8, 0)
 		row.chevron:SetAtlas("uitools-icon-chevron-right")
 		row.chevron:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3])
 		row.chevron:Hide()
@@ -962,7 +963,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 				art.next = self.face:CreateFontString(nil, "OVERLAY", Style.FONT.row)
 				art.next:SetJustifyH("RIGHT")
 				art.next:SetWordWrap(false)
-				art.next:SetPoint("BOTTOMRIGHT", -SLAB_X, 14)
+				art.next:SetPoint("BOTTOMRIGHT", -SLAB_X, 12)
 				art.next:SetTextColor(Style.PARCHMENT[1], Style.PARCHMENT[2], Style.PARCHMENT[3])
 				self.slabArt = art
 			end
@@ -989,7 +990,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 			local pitch = n > 1 and math.min(SLAB_PITCH, room / (n - 1)) or 0
 			local whole = pitch >= SLAB_BEADS or n == 1
 			local bead = math.max(4, math.min(10, pitch - 3))
-			local y = -(SLAB - 26)
+			local y = -(SLAB - 20) -- level with the words of what comes next
 			local edge
 			for k = 1, n do
 				local j = art.joints[k]
@@ -1070,6 +1071,12 @@ function Style.List(content, onEnter, onPress, onMenu)
 		indent = indent or 0
 		local width = math.max(1, content:GetWidth() - indent)
 		local used, under = 0, 0
+		-- one right edge for the rows' values: where any row of the list has a chevron, every row
+		-- keeps the chevron's column (a value beside a chevron stood 20 left of one without)
+		local chevrons = false
+		for i = 1, math.min(n, #self.rows) do
+			if self.rows[i].chevron:IsShown() then chevrons = true end
+		end
 		wipe(self.tops)
 		wipe(self.labelTops)
 		for i, row in ipairs(self.rows) do
@@ -1099,10 +1106,10 @@ function Style.List(content, onEnter, onPress, onMenu)
 					l:SetHeight(big and 24 or 16)
 					l:ClearAllPoints()
 					l:SetPoint("TOPLEFT", content, "TOPLEFT", indent + 4, y - LABEL_ROOM)
-					l:SetPoint("RIGHT", content, "RIGHT", -6, 0)
+					l:SetPoint("RIGHT", content, "RIGHT", -EDGE, 0)
 					l:Show()
-					-- a small label stands clear of its first row (lit, the row's line touched it)
-					self.labelTops[i] = { y = y, h = LABEL_ROOM + (big and 26 or 21) }
+					-- a small label stands 8 clear of its first row (lit, the row's line touched it)
+					self.labelTops[i] = { y = y, h = LABEL_ROOM + (big and 26 or 24) }
 					y = y - self.labelTops[i].h
 					under = UNDER
 				end
@@ -1115,10 +1122,10 @@ function Style.List(content, onEnter, onPress, onMenu)
 					-- a slab: its name and its count along the top, its route along the foot, a
 					-- little air under it
 					row.text:ClearAllPoints()
-					row.text:SetPoint("TOPLEFT", SLAB_X, -10)
+					row.text:SetPoint("TOPLEFT", SLAB_X, -12)
 					row.text:SetMaxLines(1)
 					row.right:ClearAllPoints()
-					row.right:SetPoint("TOPRIGHT", -SLAB_X, -12)
+					row.right:SetPoint("TOPRIGHT", -SLAB_X, -15) -- on the name's baseline
 					local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0
 					row.text:SetWidth(math.max(1, w - 2 * SLAB_X - rw))
 					row.detail:ClearAllPoints()
@@ -1132,8 +1139,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 					row.text:ClearAllPoints()
 					row.text:SetPoint("TOPLEFT", lead, -PAD)
 					-- the value and the chevron at the right; the words stop short of them
-					local tail = 10
-					if row.chevron:IsShown() then tail = tail + CHEVRON + 4 end
+					local tail = chevrons and (8 + CHEVRON + 4) or EDGE
 					if row.isField then tail = tail + 28 end
 					row.right:ClearAllPoints()
 					row.right:SetPoint("RIGHT", -tail, 0)

@@ -233,7 +233,7 @@ function WC.ToolPage(p, home, name)
 					f.mark:Show()
 				end
 			end
-			y = y - h - (kind == "head" and 6 or kind == "title" and 8 or 6)
+			y = y - h - (kind == "title" and 12 or 8)
 		end
 		for i = #list + 1, #pool do hideLine(pool[i]) end
 		for other, op in pairs(pools) do
