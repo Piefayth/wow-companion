@@ -2741,12 +2741,14 @@ local function homeItems(ent)
 		FX.homeKnown = ("%s known"):format(S.Count(known))
 	end
 	local so = C.Ready() and "" or " so far"
+	-- what the preview says under this map (UI.zoneFacts)
+	FX.homeFacts = C.Ready() and { { "Things", S.Count(nHere) }, { "Nearest", nd and yards(nd) or "--" }, { "To do", S.Count(todo) } } or nil
 	out[#out + 1] = { heading = pmap and zoneName(pmap) or "Here", key = "head:here" }
-	out[#out + 1] = { key = "home:nearby", name = "Nearby", go = P.list("nearby", nil, "Nearby"), icon = [[Interface\Icons\INV_Misc_Bag_10]],
-		right = nearest and ("%d, nearest %s"):format(nHere, yards(nd)) or ("%d things%s"):format(nHere, so) }
-	out[#out + 1] = { key = "home:todo", name = "To do", go = P.list("todo", nil, "To do"), icon = [[Interface\Icons\INV_Misc_Note_01]], right = ("%d here%s"):format(todo, so) }
+	out[#out + 1] = { key = "home:nearby", name = "Nearby", go = P.list("nearby", nil, "Nearby"), icon = [[Interface\Icons\INV_Misc_Map_01]],
+		right = nearest and ("%d   %s"):format(nHere, yards(nd)) or ("%d%s"):format(nHere, so) }
+	out[#out + 1] = { key = "home:todo", name = "To do", go = P.list("todo", nil, "To do"), icon = [[Interface\Icons\INV_Misc_Note_01]], right = ("%d%s"):format(todo, so) }
 	out[#out + 1] = { heading = "Everywhere", key = "head:everywhere" }
-	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), icon = [[Interface\Icons\INV_Misc_Book_09]], right = "" }
+	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), icon = [[Interface\Icons\INV_Misc_Map02]], right = "" }
 	if WC.Market then
 		local latest = WC.Market.Latest(WC.Market.Home())
 		out[#out + 1] = { key = "home:market", name = "Market", go = P.list("market", nil, "Market"), icon = [[Interface\Icons\INV_Misc_Coin_02]],
@@ -2769,9 +2771,9 @@ local function homeItems(ent)
 		local sub = best or near
 		local tile = { key = "pick:" .. p.key, tile = true, pick = p, name = p.short or p.name, icon = p.icon, go = P.list("pick", p.key, p.name),
 			e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed,
-			-- dim only once read and found empty: while the journal is read a tile is "not known yet",
-			-- never "none" (visual critique r3)
-			dim = C.Ready() and all == 0 and unchecked == 0 }
+			-- dim once read with no answer on this map (elsewhere, unchecked, none: the mock's): while
+			-- the journal is read a tile is "not known yet", never "none" (visual critique r3)
+			dim = C.Ready() and not sub }
 		if not best and near then tile.unchecked, tile.lead = true, "?" end
 		tile.right = (not C.Ready() and "") or (sub and M.led(tile, yards(sub.dist)))
 			or (all > 0 and "elsewhere") or (unchecked > 0 and "unchecked") or "--"
@@ -3896,6 +3898,60 @@ function UI.chartLines(ent, f)
 	end
 	return out, r and r.t
 end
+-- Under Home's map, the zone's facts (the player's pick of three: the mock's): how much of it is
+-- walked, with its bar, then what Home counted there (FX.homeFacts); values on one edge. The
+-- walked share is of the cells with ground to walk, counted again only when the map's clear
+-- cells change. map nil hides them.
+function UI.zoneFacts(map, y)
+	UI.zoneRows = UI.zoneRows or {}
+	local rows = {}
+	local m = map and C.Map(map)
+	if m then
+		local memo = UI.zoneWalked
+		if not (memo and memo.map == map and memo.stamp == C.ClearStamp(map)) then
+			local walked, off = 0, 0
+			for _ in pairs(C.Whole(map)) do walked = walked + 1 end
+			for _ in pairs(C.Off(map)) do off = off + 1 end
+			memo = { map = map, stamp = C.ClearStamp(map), share = walked / math.max(1, m.cols * m.rows - off) }
+			UI.zoneWalked = memo
+		end
+		rows[1] = { "Walked", ("%d%%"):format(math.floor(memo.share * 100 + 0.5)), memo.share }
+		for _, f in ipairs(map == player() and FX.homeFacts or {}) do rows[#rows + 1] = f end
+	end
+	local W = UI.preview:GetWidth() - 8
+	for i = 1, math.max(#rows, #UI.zoneRows) do
+		local r, f = rows[i], UI.zoneRows[i]
+		if r and not f then
+			f = { label = UI.preview:CreateFontString(nil, "OVERLAY", S.FONT.caption), value = UI.preview:CreateFontString(nil, "OVERLAY", S.FONT.caption) }
+			f.value:SetJustifyH("RIGHT")
+			UI.zoneRows[i] = f
+		end
+		if r then
+			f.label:SetText(r[1])
+			f.value:SetText(r[2])
+			f.label:ClearAllPoints()
+			f.label:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y)
+			f.value:ClearAllPoints()
+			f.value:SetPoint("TOPRIGHT", UI.preview, "TOPLEFT", 4 + W, y)
+			f.label:Show()
+			f.value:Show()
+			y = y - 20
+			if r[3] then
+				UI.walkBar:SetHeight(12)
+				UI.walkBar:ClearAllPoints()
+				UI.walkBar:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y)
+				UI.walkBar:SetWidth(W)
+				UI.walkBar:Set(r[3] * 100, 100, "")
+				y = y - 22
+			end
+		elseif f then
+			f.label:Hide()
+			f.value:Hide()
+		end
+	end
+	UI.walkBar:SetShown(rows[1] ~= nil)
+end
+
 local function drawPreview()
 	local it = UI.items[UI.stops[UI.sel] or 0]
 	local top = nav:Top()
@@ -3906,6 +3962,7 @@ local function drawPreview()
 	UI.previewChartable = hasReads and top.place.kind == "thing"
 	if hasReads and (top.place.kind == "chart" or not UI.previewMap) then
 		noMap()
+		UI.zoneFacts(nil, 0)
 		local lines, cursor
 		if top.place.kind == "chart" then
 			lines, cursor = UI.chartLines(top, f)
@@ -3989,6 +4046,7 @@ local function drawPreview()
 	UI.previewRule:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y - 3)
 	UI.previewRule:SetPoint("TOPRIGHT", UI.preview, "TOPRIGHT", -4, y - 3)
 	UI.previewRule:SetShown(top.place.kind == "home")
+	UI.zoneFacts(top.place.kind == "home" and not (it and it.e) and sub.map, y - 14)
 end
 -- the picture shown drawn again: the Map's, else the preview
 function UI.drawShown()
@@ -4698,8 +4756,9 @@ local function layRows()
 	end
 	local W = UI.content:GetWidth()
 	local tileCol, tileLine = 0, 0
-	local perLine = math.max(1, math.min(TILE.most, math.floor((W - 12 + TILE.gap) / (TILE.min + TILE.gap))))
-	UI.tileW = math.floor((W - 12 - (perLine - 1) * TILE.gap) / perLine)
+	-- the grid's edges are the containers' and the field's (it stood 6 inside them)
+	local perLine = math.max(1, math.min(TILE.most, math.floor((W + TILE.gap) / (TILE.min + TILE.gap))))
+	UI.tileW = math.floor((W - (perLine - 1) * TILE.gap) / perLine)
 	local line = 0
 	for i, it in ipairs(items) do
 		local s = { item = i }
@@ -4716,7 +4775,7 @@ local function layRows()
 			if it.tile then
 				close()
 				if tileCol == 0 then line = line + 1 tileLine = line end
-				s.top, s.h, s.x = y, TILE.h, 6 + tileCol * (UI.tileW + TILE.gap)
+				s.top, s.h, s.x = y, TILE.h, tileCol * (UI.tileW + TILE.gap)
 				s.line, s.col = tileLine, tileCol + 1
 				tileCol = tileCol + 1
 				if tileCol >= perLine then y = y + TILE.h + TILE.gap tileCol = 0 end
@@ -5631,6 +5690,8 @@ local function build(p)
 	UI.bar:SetPoint("TOPLEFT", UI.scroll, "TOPLEFT", 10, -60)
 	UI.bar:SetPoint("TOPRIGHT", UI.scroll, "TOPRIGHT", -10, -60)
 	UI.bar:Hide()
+	UI.walkBar = S.Progress(UI.preview) -- the zone's walked share, under Home's map (UI.zoneFacts)
+	UI.walkBar:Hide()
 	UI.homeBar = S.Progress(UI.content)
 	UI.homeBar:SetHeight(STATUS_H - 8)
 	UI.homeBar:Hide()

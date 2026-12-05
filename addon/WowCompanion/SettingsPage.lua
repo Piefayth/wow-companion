@@ -538,7 +538,8 @@ local function joints()
 	for _, h in pairs(headers) do
 		local y = h.divider:IsShown() and top and select(2, h.divider:GetCenter())
 		h.join:SetShown(y and y <= top and y >= bottom or false)
-		local foot = h:GetBottom()
+		-- by its first line: a name on two lines (a narrow well) is still beside its row
+		local foot = h:GetTop() and (h:GetTop() - 14)
 		h:SetAlpha((not foot or not bottom or foot >= bottom) and 1 or 0)
 	end
 end

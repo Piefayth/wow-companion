@@ -585,6 +585,12 @@ function Style.Chips(parent)
 					b = WC.ChildFrame("Button", bar, true)
 					b.text = b:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
 					b.text:SetPoint("CENTER", 0, Style.Line(Style.SIZE.caption))
+					-- the chosen chip: gold on a lit line under its word (a chip's own state)
+					b.under = b:CreateTexture(nil, "ARTWORK")
+					b.under:SetColorTexture(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.9)
+					b.under:SetHeight(2 * Style.Pixel(b))
+					b.under:SetPoint("TOPLEFT", b.text, "BOTTOMLEFT", 0, -3)
+					b.under:SetPoint("TOPRIGHT", b.text, "BOTTOMRIGHT", 0, -3)
 					b:SetScript("OnClick", function(self) if self.pick then self.pick(self.key) end end)
 					Style.Hover(b)
 					made[i] = b
@@ -592,7 +598,8 @@ function Style.Chips(parent)
 				b.key, b.pick = c.key, pick
 				b.text:SetText(c.name)
 				local on = c.key == chosen
-				b.text:SetTextColor(unpack(on and Style.HEAD or c.dim and { 0.45, 0.43, 0.4 } or { 0.7, 0.68, 0.62 }))
+				b.text:SetTextColor(unpack(on and Style.GOLD or c.dim and { 0.45, 0.43, 0.4 } or { 0.7, 0.68, 0.62 }))
+				b.under:SetShown(on)
 				b:SetSize(b.text:GetStringWidth() + 12, Style.CHIP_H)
 				b:ClearAllPoints()
 				b:SetPoint("LEFT", bar, "LEFT", x, 0)
@@ -1175,6 +1182,7 @@ end
 -- the wire's room keeps the room: its stops draw closer and, under SLAB_BEADS apart, as beads, the
 -- stop headed to alone a whole numbered joint.
 local SLAB, SLAB_X, SLAB_PITCH, SLAB_BEADS = 76, 16, 44, 30
+local SLAB_CLOSE = 7 -- beads at their closest: the least a bead (4) and its gap
 Style.SLAB = SLAB
 
 function Style.List(content, onEnter, onPress, onMenu)
@@ -1391,7 +1399,9 @@ function Style.List(content, onEnter, onPress, onMenu)
 			if slab then self.rule:Hide() end
 			if not slab then
 				for _, j in ipairs(art.joints) do j:Hide() end
-				for _, w in ipairs(art.wires) do w:Hide() end
+				-- pairs: the wires begin at the second joint (ipairs hid none, and a plan's wires stood
+				-- under the words of the step that took its row: "Accept Field of", 2026-12-05)
+				for _, w in pairs(art.wires) do w:Hide() end
 			end
 			self:Paint()
 		end
@@ -1399,7 +1409,12 @@ function Style.List(content, onEnter, onPress, onMenu)
 		function row:LaySlab(w)
 			local art, slab = self.slabArt, self.slab
 			local n = #slab.stops
-			local room = w - 2 * SLAB_X - Style.JOINT - art.next:GetStringWidth() - 24
+			-- the words of what comes next give way to the route: cut to what its beads at their
+			-- closest leave (in a narrow slab long words ran over the joints: Small, 2026-12-05)
+			art.next:SetWidth(0)
+			local words = math.min(art.next:GetStringWidth(), math.max(40, w - 2 * SLAB_X - 24 - Style.JOINT - (n - 1) * SLAB_CLOSE))
+			art.next:SetWidth(words)
+			local room = w - 2 * SLAB_X - Style.JOINT - words - 24
 			local pitch = n > 1 and math.min(SLAB_PITCH, room / (n - 1)) or 0
 			local whole = pitch >= SLAB_BEADS or n == 1
 			local bead = math.max(4, math.min(10, pitch - 3))
