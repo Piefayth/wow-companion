@@ -99,8 +99,8 @@ fn source() -> PathBuf {
 }
 
 fn setup_exe() -> Option<PathBuf> {
-    let beside = source().with_file_name("wow-companion-setup.exe");
-    let checkout = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates").join("setup").join("target");
+    let beside = crate::home().join("wow-companion-setup.exe");
+    let checkout = crate::home().join("crates").join("setup").join("target");
     [beside, checkout.join("release").join("wow-companion-setup.exe"), checkout.join("debug").join("wow-companion-setup.exe")]
         .into_iter()
         .find(|exe| exe.exists())

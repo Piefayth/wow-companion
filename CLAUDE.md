@@ -222,7 +222,8 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
 ## Building and checking
 
 Build with `CUDAARCHS` set to the GPU's generation (the profile says which); libclang is in
-`C:\Program Files\LLVM`. No Lua here: check addon files with `python -I tools/luacheck.py
+`C:\Program Files\LLVM`. A checkout's `target/` holds only its own builds (build.rs refuses a
+worktree's): the companion's files are the nearest folder holding its exe (`home()`, main.rs). No Lua here: check addon files with `python -I tools/luacheck.py
 [file]` (Lua 5.1, the game's: syntax and the compiler's limits, 60 upvalues a function; no
 file: every addon, player addon and module file), `python -I tools/luaglobals.py` (globals
 nothing defines) and `python -I tools/luarules.py` (the game-code rules below, checked in our

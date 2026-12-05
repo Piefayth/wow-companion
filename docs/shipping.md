@@ -165,10 +165,11 @@ and their DLLs, and the empty folders player/ and models/.
 - src/video.rs
 - src/watcher.rs
 
-## Other (5)
+## Other (6)
 
 - CONTRIBUTING.md
 - LICENSE
 - README.md
 - assets/sample.wav
+- build.rs
 - player/profile.template.md

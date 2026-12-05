@@ -1616,13 +1616,10 @@ fn pad_label(vid: u16, name: &str) -> String {
     }
 }
 
-/// Whisper model files in the usual places: the models folder beside this
-/// program, the checkout's, and %LOCALAPPDATA%\wow-companion\models.
+/// Whisper model files in the usual places: the companion's folder's models, and
+/// %LOCALAPPDATA%\wow-companion\models.
 fn find_models() -> Vec<String> {
-    let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("models")];
-    if let Some(beside) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("models"))) {
-        dirs.insert(0, beside);
-    }
+    let mut dirs = vec![home().join("models")];
     if let Some(base) = std::env::var_os("LOCALAPPDATA") {
         dirs.push(PathBuf::from(base).join("wow-companion").join("models"));
     }
@@ -1683,26 +1680,28 @@ fn start_watcher() {
     }
 }
 
-/// The companion's folder, which holds its tools: the unzipped release this window
-/// runs from, or in development the checkout.
+/// The companion's folder, which holds its tools: the nearest folder holding this
+/// window's exe that has them, the unzipped release it runs from, or in development
+/// the checkout whose crates/setup/target/ holds it; never a path written in at build
+/// time (src/main.rs's home()).
 fn home() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-        .filter(|dir| dir.join("tools").join("game.py").is_file())
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."))
+    let exe = std::env::current_exe().unwrap_or_default();
+    exe.ancestors()
+        .skip(1)
+        .find(|dir| dir.join("tools").join("game.py").is_file())
+        .unwrap_or_else(|| exe.parent().unwrap_or(Path::new(".")))
+        .to_path_buf()
 }
 
 fn tools() -> PathBuf {
     home().join("tools")
 }
 
-/// wow-companion.exe, beside this window's exe.
+/// wow-companion.exe in the companion's folder: beside this window's exe in a release,
+/// the checkout's build in development (the two are built in different target folders).
 fn companion() -> Option<PathBuf> {
-    let beside = std::env::current_exe().ok()?.with_file_name("wow-companion.exe");
-    // in development the two are built in different target folders
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/wow-companion.exe");
-    [beside, checkout].into_iter().find(|exe| exe.exists())
+    let home = home();
+    [home.join("wow-companion.exe"), home.join("target").join("debug").join("wow-companion.exe")].into_iter().find(|exe| exe.exists())
 }
 
 #[cfg(test)]
