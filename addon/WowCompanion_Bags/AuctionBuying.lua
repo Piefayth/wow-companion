@@ -125,32 +125,35 @@ function sortOrders()
 	if sorting or not cat.done then return end
 	if cat.orders and cat.orders.named == #cat.named then return end
 	local jobs = {}
-	for _, o in ipairs(ORDERS) do
-		local list = {}
-		for _, id in ipairs(cat.order) do
-			local it = cat.items[id]
-			if not o[3] or o[3](it) then list[#list + 1] = it end
-		end
-		jobs[#jobs + 1] = { key = o[1], job = B.Sorting(list, o[2]) }
-	end
-	sorting = { jobs = jobs, named = #cat.named, version = cat.version }
+	for i, o in ipairs(ORDERS) do jobs[i] = { key = o[1], o = o } end
+	sorting = { jobs = jobs, named = #cat.named, version = cat.version, orders = { named = #cat.named } }
 	WC.Background(build)
 end
+-- each order's items gathered, sorted, then read off as IDs, a step at a time within stop
 local function sortSome(stop)
 	local s = sorting
 	for _, j in ipairs(s.jobs) do
+		if not j.job then
+			if debugprofilestop() >= stop then return end
+			local list, keep = {}, j.o[3]
+			for _, id in ipairs(cat.order) do
+				local it = cat.items[id]
+				if not keep or keep(it) then list[#list + 1] = it end
+			end
+			j.job = B.Sorting(list, j.o[2])
+		end
 		while not j.job.out do
 			if debugprofilestop() >= stop then return end
 			B.SortSome(j.job, 400)
 		end
+		if not s.orders[j.key] then
+			if debugprofilestop() >= stop then return end
+			local ids = {}
+			for i, it in ipairs(j.job.out) do ids[i] = it.id end
+			s.orders[j.key] = ids
+		end
 	end
-	local orders = { named = s.named }
-	for _, j in ipairs(s.jobs) do
-		local ids = {}
-		for i, it in ipairs(j.job.out) do ids[i] = it.id end
-		orders[j.key] = ids
-	end
-	sorting, cat.orders, cat.ordered = nil, orders, cat.ordered + 1
+	sorting, cat.orders, cat.ordered = nil, s.orders, cat.ordered + 1
 	X.Lists()
 	sortOrders()
 end
@@ -210,7 +213,7 @@ function X.Reading()
 	local total = pending and #pending.ids or #cat.order
 	if not cat.done then return cat.n, 2 * total end
 	local share = 0
-	for _, j in ipairs(sorting and sorting.jobs or {}) do share = share + j.job.share / #sorting.jobs end
+	for _, j in ipairs(sorting and sorting.jobs or {}) do share = share + (j.job and j.job.share or 0) / #sorting.jobs end
 	return total + math.floor(share * total), 2 * total
 end
 
@@ -905,6 +908,13 @@ function X.front.items(tool)
 	X.tool = tool
 	startCatalogue()
 	local out = {}
+	-- the front with words is the same list while its matches, words and field are (a draw for each
+	-- cursor move then lays nothing again: Style.List keeps a list it was given before)
+	local said = ("%s|%d|%s"):format(X.query, cat.waiting, tostring(canType()))
+	if X.query ~= "" and not X.Reading() then
+		local found = matches()
+		if X.found and X.found.rows == found and X.found.said == said then return X.found.out end
+	end
 	-- the names the game has still to send, what Find cannot match yet, said on the field
 	out[#out + 1] = { key = "find", name = X.query ~= "" and X.query or "Search", dim = X.query == "", field = true,
 		right = cat.waiting > 0 and ("%s unnamed"):format(WC.Style.Count(cat.waiting)) or nil,
@@ -917,6 +927,7 @@ function X.front.items(tool)
 		for i, row in ipairs(found) do
 			out[#out + 1] = i == 1 and setmetatable({ label = ("%s FOUND"):format(WC.Style.Count(#found)) }, { __index = row }) or row
 		end
+		X.found = { rows = found, said = said, out = out }
 		return out
 	end
 	for i, o in ipairs(offered()) do

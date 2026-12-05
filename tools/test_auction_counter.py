@@ -965,6 +965,14 @@ local t = debugprofilestop()
 tool:Move(#tool.items)
 out.whole_end_ms = debugprofilestop() - t
 out.whole_end = tool.chosen == last and tool.list:RowOf(last) ~= nil
+-- each draw there (a press, a name come) within a frame's room: the list laid is kept
+local worstEnd = 0
+for _ = 1, 10 do
+	local t1 = debugprofilestop()
+	tool:Draw()
+	worstEnd = math.max(worstEnd, debugprofilestop() - t1)
+end
+out.whole_end_draw = worstEnd
 out.whole_frames_end = #tool.list.rows
 tool:Home()
 tool:Push(WC.AuctionBuying.front)
@@ -1168,6 +1176,8 @@ def main():
     if (o["whole_frames_end"] or 99) > 60:
         problems.append("a shelf of %s rows made %s row frames" % (o["whole_rows"], o["whole_frames_end"]))
     want("the cursor walks to the shelf's last row, painted", o["whole_end"], True)
+    if o["whole_end_draw"] > 8:
+        problems.append("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"])
     if o["whole_end_ms"] > 8:
         problems.append("the cursor to the end of the shelf took %.1f ms" % o["whole_end_ms"])
     if (o["sold_rows"] or 0) < 7000:

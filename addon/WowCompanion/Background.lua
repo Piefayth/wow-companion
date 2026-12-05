@@ -5,7 +5,7 @@
 -- they take turns within WC.SLICE ms, the first job of a frame the one after the last frame's last.
 -- WC.Background(job) adds job (once: a job already waiting is not added again); job(stop) -> true
 -- when it has nothing left. Out of a fight only: a fight's frames are the player's.
-WC.SLICE = 4
+WC.SLICE = 3
 local jobs, turn = {}, 1
 local runner = CreateFrame("Frame")
 runner:Hide()

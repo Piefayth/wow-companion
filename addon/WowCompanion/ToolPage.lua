@@ -623,8 +623,13 @@ function WC.ToolPage(p, home, name)
 		-- the rows
 		local items = place.items(self) or {}
 		self.items = items
-		local keys = {}
-		for i, it in ipairs(items) do keys[i] = it.key end
+		-- the rows' keys, kept with a list given again (a long list's draw does no work a row)
+		local keys = self.keysOf == items and self.keys
+		if not keys then
+			keys = {}
+			for i, it in ipairs(items) do keys[i] = it.key end
+			self.keysOf, self.keys = items, keys
+		end
 		-- a place entered afresh opens on its first row with work behind it (a press, a door not dim,
 		-- or a choice the d-pad changes: a ladder's rung), never a dead stop (the Counter opened on Scan
 		-- away from the house, visual critique r3; a ladder away from the house, its rungs pressing

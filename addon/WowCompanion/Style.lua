@@ -1574,9 +1574,26 @@ function Style.List(content, onEnter, onPress, onMenu)
 	local layOn
 	function list:Lay(entries, y, gap, indent, inline, fill, chevrons)
 		indent = indent or 0
-		self.entries, self.fill, self.indent, self.inline, self.gap = entries, fill, indent, inline, gap
-		self.width = math.max(1, content:GetWidth() - indent)
-		self.chevrons = chevrons and true or false
+		local width = math.max(1, content:GetWidth() - indent)
+		chevrons = chevrons and true or false
+		self.fill = fill
+		-- the same list again (a draw for the cursor's move): what is laid stands, each row's words
+		-- checked as it is painted (a long list re-laid to the cursor at every move was 3 to 4 ms)
+		if entries == self.entries and #entries == self.n and width == self.width and indent == self.indent
+			and inline == self.inline and gap == self.gap and y == self.top and chevrons == self.chevrons then
+			self:Through(nil, debugprofilestop() + LAY_BUDGET, (self.at or 0) + 2 * math.max(1, self.h or 0))
+			self.lo = nil
+			self:Paint()
+			return self.y
+		end
+		self:Relay(entries, y, gap, indent, inline, width, chevrons)
+		return self.y
+	end
+	-- every entry laid anew from the top, what the view reaches now
+	function list:Relay(entries, y, gap, indent, inline, width, chevrons)
+		self.entries, self.n, self.indent, self.inline, self.gap = entries, #entries, indent, inline, gap
+		self.width = width
+		self.chevrons = chevrons
 		-- the values' edge from the list's right, for what else hangs from it (a page's facts)
 		self.tail = chevrons and (8 + CHEVRON + 4) or EDGE
 		wipe(self.labelTops)
@@ -1588,7 +1605,6 @@ function Style.List(content, onEnter, onPress, onMenu)
 		self:Through(nil, debugprofilestop() + LAY_BUDGET, (self.at or 0) + 2 * math.max(1, self.h or 0))
 		self.lo = nil
 		self:Paint()
-		return self.y
 	end
 	-- entries laid on through entry upto (nil: all), or until the clock passes stop, or past below
 	-- (how far down the content)
@@ -1774,6 +1790,10 @@ function Style.List(content, onEnter, onPress, onMenu)
 				-- its own right-hand words on the rows' values' edge
 				l:SetPoint("RIGHT", content, "RIGHT", -self.tail, 0)
 				l:Show()
+			end
+			if -s.y + s.h >= lo and measure(e, self.width, self.tail, self.inline) ~= s.h then
+				-- its words changed since it was laid (a name come): the list laid anew
+				return self:Relay(entries, self.top, self.gap, indent, self.inline, self.width, self.chevrons)
 			end
 			if -s.y + s.h >= lo then
 				nr = nr + 1
