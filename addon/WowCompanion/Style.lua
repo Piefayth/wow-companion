@@ -730,6 +730,72 @@ local function makeLabel(content)
 	return l
 end
 
+-- A stop's joint, wherever a route is drawn (a plan's vine, its map, a plan's slab): Blizzard's
+-- talent node ring in the window's bronze, its number inside on the stone, no disc behind it; gold
+-- for the stop headed to, ticked in bronze when done. Style.Joint(parent) -> joint;
+-- joint:Set(anchor, x, y, n, state, size): its middle x, y from anchor's top left; state "done",
+-- "next" or nil (to come); size nil for the full joint (Style.JOINT), else a bead that wide, with no
+-- number: done filled bronze, to come a dim ring. Ring and number stand on whole pixels, the number
+-- in a box the ring's width (a number placed by its own middle sat off the ring's, the player,
+-- 2026-12-05). joint:Hide().
+Style.JOINT = 24
+function Style.Joint(parent)
+	local j = { ring = parent:CreateTexture(nil, "OVERLAY", nil, 1), num = Style.Font(parent, Style.FONT.caption),
+		tick = parent:CreateTexture(nil, "OVERLAY", nil, 2), dot = parent:CreateTexture(nil, "OVERLAY", nil, 1) }
+	j.tick:SetAtlas("common-icon-checkmark")
+	j.tick:SetDesaturated(true)
+	j.tick:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3])
+	j.num:SetJustifyH("CENTER")
+	j.num:SetWordWrap(false)
+	j.dot:SetColorTexture(1, 1, 1, 1)
+	function j:Set(anchor, x, y, n, state, size)
+		local scale = anchor:GetEffectiveScale()
+		local p = (scale and scale > 0 and PixelUtil and PixelUtil.GetPixelToUIUnitFactor) and PixelUtil.GetPixelToUIUnitFactor() / scale or 1
+		local function snap(v) return math.floor(v / p + 0.5) * p end
+		local full = size == nil
+		local lit, done = state == "next", state == "done"
+		local w = snap(full and Style.JOINT or size)
+		x, y = snap(x), snap(y)
+		self.ring:ClearAllPoints()
+		self.ring:SetPoint("CENTER", anchor, "TOPLEFT", x, y)
+		self.ring:SetSize(w, w)
+		self.ring:SetAtlas(lit and "talents-node-circle-yellow" or "talents-node-circle-gray")
+		self.ring:SetDesaturated(not lit)
+		local c = lit and { 1, 1, 1 } or done and Style.BRONZE_LIT or Style.BRONZE
+		self.ring:SetVertexColor(c[1], c[2], c[3], (full or done) and 1 or 0.75)
+		self.ring:Show()
+		-- a done bead is filled: at its size a ring alone reads as one to come
+		self.dot:ClearAllPoints()
+		self.dot:SetPoint("CENTER", anchor, "TOPLEFT", x, y)
+		self.dot:SetSize(snap(w * 0.4), snap(w * 0.4))
+		self.dot:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 1)
+		self.dot:SetShown(done and not full)
+		self.num:ClearAllPoints()
+		self.num:SetPoint("CENTER", anchor, "TOPLEFT", x, y)
+		self.num:SetWidth(w)
+		self.num:SetText(tostring(n or ""))
+		local nc = lit and Style.GOLD or Style.PARCHMENT
+		self.num:SetTextColor(nc[1], nc[2], nc[3])
+		self.num:SetShown(full and not done)
+		self.tick:ClearAllPoints()
+		self.tick:SetPoint("CENTER", anchor, "TOPLEFT", x, y)
+		self.tick:SetSize(snap(14), snap(14))
+		self.tick:SetShown(full and done)
+	end
+	function j:Hide()
+		self.ring:Hide() self.num:Hide() self.tick:Hide() self.dot:Hide()
+	end
+	return j
+end
+
+-- A row as a slab (row:SetSlab, below): a plan on the Errands tab's front. SLAB tall, its name in
+-- the title face, its count at the top right, and along its foot its route small: the stops as
+-- joints on a bronze wire SLAB_PITCH apart, then what comes next at the right. A route too long for
+-- the wire's room keeps the room: its stops draw closer and, under SLAB_BEADS apart, as beads, the
+-- stop headed to alone a whole numbered joint.
+local SLAB, SLAB_X, SLAB_PITCH, SLAB_BEADS = 84, 14, 44, 30
+Style.SLAB = SLAB
+
 function Style.List(content, onEnter, onPress, onMenu)
 	local list = { rows = {}, labels = {}, pool = {}, tops = {}, labelTops = {} }
 	-- a label is its words, or { text = ..., big = true (a stop's name: the title face), right = words
@@ -877,6 +943,85 @@ function Style.List(content, onEnter, onPress, onMenu)
 			end
 			self.isField = on and true or false
 		end
+		-- the row as a slab: slab = { stops = { each stop's state in order: "done", "next" (the one
+		-- headed to) or false }, next = words for what comes next }, nil a plain row again
+		function row:SetSlab(slab)
+			if slab and not self.slabArt then
+				local art = { joints = {}, wires = {}, sides = {} }
+				art.stone = self:CreateTexture(nil, "BACKGROUND", nil, 0)
+				art.stone:SetPoint("TOPLEFT", 1, -1)
+				art.stone:SetPoint("BOTTOMRIGHT", -1, 1)
+				Style.Stone(art.stone, "claude", 0.9)
+				for i, side in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+					local t = fill(self, "BORDER")
+					t:SetPoint(side[1])
+					t:SetPoint(side[2])
+					if i <= 2 then t:SetHeight(1) else t:SetWidth(1) end
+					art.sides[i] = t
+				end
+				art.next = self.face:CreateFontString(nil, "OVERLAY", Style.FONT.row)
+				art.next:SetJustifyH("RIGHT")
+				art.next:SetWordWrap(false)
+				art.next:SetPoint("BOTTOMRIGHT", -SLAB_X, 14)
+				art.next:SetTextColor(Style.PARCHMENT[1], Style.PARCHMENT[2], Style.PARCHMENT[3])
+				self.slabArt = art
+			end
+			self.slab = slab
+			local art = self.slabArt
+			if not art then return end
+			art.stone:SetShown(slab ~= nil)
+			art.next:SetShown(slab ~= nil)
+			art.next:SetText(slab and slab.next or "")
+			for _, t in ipairs(art.sides) do t:SetShown(slab ~= nil) end
+			self.text:SetFontObject(slab and Style.FONT.title or Style.FONT.row)
+			self.rule:SetShown(slab == nil)
+			if not slab then
+				for _, j in ipairs(art.joints) do j:Hide() end
+				for _, w in ipairs(art.wires) do w:Hide() end
+			end
+			self:Paint()
+		end
+		-- the slab's route along its foot, in the room `w` wide the row has (Lay)
+		function row:LaySlab(w)
+			local art, slab = self.slabArt, self.slab
+			local n = #slab.stops
+			local room = w - 2 * SLAB_X - Style.JOINT - art.next:GetStringWidth() - 24
+			local pitch = n > 1 and math.min(SLAB_PITCH, room / (n - 1)) or 0
+			local whole = pitch >= SLAB_BEADS or n == 1
+			local bead = math.max(4, math.min(10, pitch - 3))
+			local y = -(SLAB - 26)
+			local edge
+			for k = 1, n do
+				local j = art.joints[k]
+				if not j then
+					j = Style.Joint(self.face)
+					art.joints[k] = j
+				end
+				local state = slab.stops[k] or nil
+				local full = whole or state == "next"
+				local size = full and Style.JOINT or bead
+				local cx = SLAB_X + Style.JOINT / 2 + (k - 1) * pitch
+				j:Set(self, cx, y, k, state, not full and bead or nil)
+				-- the wire from the joint before to this one, never through either
+				local wire = art.wires[k]
+				if edge and cx - size / 2 > edge then
+					if not wire then
+						wire = fill(self.face, "ARTWORK")
+						wire:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 0.9)
+						art.wires[k] = wire
+					end
+					wire:ClearAllPoints()
+					wire:SetPoint("LEFT", self, "TOPLEFT", edge, y)
+					wire:SetSize(cx - size / 2 - edge, 2)
+					wire:Show()
+				elseif wire then
+					wire:Hide()
+				end
+				edge = cx + size / 2
+			end
+			for k = n + 1, #art.joints do art.joints[k]:Hide() end
+			for k, wire in pairs(art.wires) do if k > n then wire:Hide() end end
+		end
 		function row:SetDim(on)
 			self.dim = on and true or false
 			self:Paint()
@@ -890,9 +1035,15 @@ function Style.List(content, onEnter, onPress, onMenu)
 			self.wash:SetShown(on)
 			self.top:SetShown(on)
 			self.foot:SetShown(on)
-			local c = on and Style.GOLD or self.dim and Style.NAME or Style.PARCHMENT
+			local c = on and Style.GOLD or (self.dim or self.slab) and Style.NAME or Style.PARCHMENT
 			self.text:SetTextColor(c[1], c[2], c[3])
 			if self.icon then self.icon:SetAlpha(self.dim and not on and 0.7 or 1) end
+			-- a slab's outline: full bronze under the cursor, resting dimmer
+			if self.slab then
+				for _, t in ipairs(self.slabArt.sides) do
+					t:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], on and 1 or 0.55)
+				end
+			end
 		end
 		row:SetChosen(false)
 		Style.Hover(row)
@@ -960,46 +1111,64 @@ function Style.List(content, onEnter, onPress, onMenu)
 				row:SetPoint("TOPLEFT", content, "TOPLEFT", x, y)
 				row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
 				local w = math.max(1, width - under)
-				local lead = INSET + (row.iconed and row.iconSize + 8 or 0)
-				row.text:ClearAllPoints()
-				row.text:SetPoint("TOPLEFT", lead, -PAD)
-				-- the value and the chevron at the right; the words stop short of them
-				local tail = 10
-				if row.chevron:IsShown() then tail = tail + CHEVRON + 4 end
-				if row.isField then tail = tail + 28 end
-				row.right:ClearAllPoints()
-				row.right:SetPoint("RIGHT", -tail, 0)
-				local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0
-				local room = math.max(1, w - lead - tail - rw)
-				row.detail:ClearAllPoints()
-				local one = inline or row.inline
-				if one and (row.detail:GetText() or "") ~= "" then
-					-- the detail right-aligned on the name's line, one line each, the name taking what
-					-- it leaves (a few words beside a whole name, visual critique r3)
+				if row.slab then
+					-- a slab: its name and its count along the top, its route along the foot, a
+					-- little air under it
+					row.text:ClearAllPoints()
+					row.text:SetPoint("TOPLEFT", SLAB_X, -10)
 					row.text:SetMaxLines(1)
-					row.detail:SetMaxLines(1)
-					row.detail:SetWidth(0)
-					local dw = math.min(math.ceil(row.detail:GetStringWidth()), math.floor((w - lead - tail - rw) / 2))
-					local at = w - tail - rw - dw
-					row.text:SetWidth(math.max(1, at - lead - 10))
-					row.detail:SetPoint("LEFT", row, "TOPLEFT", at, -PAD - row.text:GetStringHeight() / 2)
-					row.detail:SetWidth(math.max(1, dw))
+					row.right:ClearAllPoints()
+					row.right:SetPoint("TOPRIGHT", -SLAB_X, -12)
+					local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0
+					row.text:SetWidth(math.max(1, w - 2 * SLAB_X - rw))
+					row.detail:ClearAllPoints()
+					row:SetHeight(SLAB)
+					row:LaySlab(w)
+					self.tops[i] = { y = y, h = SLAB }
+					row:Show()
+					y = y - SLAB - (i < n and gap + 6 or 0)
 				else
-					row.text:SetMaxLines(2)
-					row.detail:SetMaxLines(2)
-					row.text:SetWidth(room)
-					row.detail:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
-					row.detail:SetWidth(room)
+					local lead = INSET + (row.iconed and row.iconSize + 8 or 0)
+					row.text:ClearAllPoints()
+					row.text:SetPoint("TOPLEFT", lead, -PAD)
+					-- the value and the chevron at the right; the words stop short of them
+					local tail = 10
+					if row.chevron:IsShown() then tail = tail + CHEVRON + 4 end
+					if row.isField then tail = tail + 28 end
+					row.right:ClearAllPoints()
+					row.right:SetPoint("RIGHT", -tail, 0)
+					local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0
+					local room = math.max(1, w - lead - tail - rw)
+					row.detail:ClearAllPoints()
+					local one = inline or row.inline
+					if one and (row.detail:GetText() or "") ~= "" then
+						-- the detail right-aligned on the name's line, one line each, the name taking what
+						-- it leaves (a few words beside a whole name, visual critique r3)
+						row.text:SetMaxLines(1)
+						row.detail:SetMaxLines(1)
+						row.detail:SetWidth(0)
+						local dw = math.min(math.ceil(row.detail:GetStringWidth()), math.floor((w - lead - tail - rw) / 2))
+						local at = w - tail - rw - dw
+						row.text:SetWidth(math.max(1, at - lead - 10))
+						row.detail:SetPoint("LEFT", row, "TOPLEFT", at, -PAD - row.text:GetStringHeight() / 2)
+						row.detail:SetWidth(math.max(1, dw))
+					else
+						row.text:SetMaxLines(2)
+						row.detail:SetMaxLines(2)
+						row.text:SetWidth(room)
+						row.detail:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
+						row.detail:SetWidth(room)
+					end
+					local h = 2 * PAD + row.text:GetStringHeight()
+					if not one and (row.detail:GetText() or "") ~= "" then h = h + GAP + row.detail:GetStringHeight() end
+					if row.iconed then h = math.max(h, row.iconSize + 8) end
+					row:SetHeight(math.floor(h + 0.5))
+					-- from the row's right, at most 40% of it: never under the name or the price
+					if row.barShare then row.bar:SetWidth(math.max(2, w * 0.4 * math.min(1, row.barShare))) end
+					self.tops[i] = { y = y, h = row:GetHeight() }
+					row:Show()
+					y = y - row:GetHeight() - (i < n and gap or 0)
 				end
-				local h = 2 * PAD + row.text:GetStringHeight()
-				if not one and (row.detail:GetText() or "") ~= "" then h = h + GAP + row.detail:GetStringHeight() end
-				if row.iconed then h = math.max(h, row.iconSize + 8) end
-				row:SetHeight(math.floor(h + 0.5))
-				-- from the row's right, at most 40% of it: never under the name or the price
-				if row.barShare then row.bar:SetWidth(math.max(2, w * 0.4 * math.min(1, row.barShare))) end
-				self.tops[i] = { y = y, h = row:GetHeight() }
-				row:Show()
-				y = y - row:GetHeight() - (i < n and gap or 0)
 			end
 		end
 		for j = used + 1, #self.pool do self.pool[j]:Hide() end

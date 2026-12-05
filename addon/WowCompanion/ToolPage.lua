@@ -26,7 +26,8 @@
 -- have indent (room left of the rows: a spine) and decorate = fn(tool) (its own drawing over the rows,
 -- after they are laid: list.tops, list.labelTops; undecorate = fn(tool) when another place is shown).
 -- An item: { key, name, detail, right, icon, atlas (icon is an atlas), label (a run's label over it),
--- dim, inline (its detail on its name's line), bar (a share: a bar behind it), mark (a colour: a bar
+-- dim, inline (its detail on its name's line), slab (a slab, Style.lua's row:SetSlab: a plan and its
+-- route), bar (a share: a bar behind it), mark (a colour: a bar
 -- down its left), field (a box to type in), go = place (cross pushes it; a chevron at its right),
 -- press = { words, fn, secure, macro (the press is that macro's text: an errand step's own button) },
 -- square = { words, fn }, step = fn(dir) (left and right), stepWords, menu = { { name, fn }, ... } }.
@@ -250,10 +251,24 @@ function WC.ToolPage(p, home, name)
 	local function press(item) tool:Press(item) end
 	list = S.List(content, enter, press, function() end)
 	tool.list = list
-	local empty = S.Font(content, S.FONT.row)
-	empty:SetPoint("TOPLEFT", 14, -12)
-	empty:SetPoint("RIGHT", -10, 0)
-	empty:SetJustifyH("LEFT")
+	-- a place with no rows: a resting slab saying so (its icon, its words), never a blank well
+	local empty = CreateFrame("Frame", nil, content)
+	empty:SetPoint("TOPLEFT", 10, -10)
+	empty:SetPoint("RIGHT", -6, 0)
+	empty:SetHeight(S.SLAB)
+	for i, side in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+		local t = empty:CreateTexture(nil, "BORDER")
+		t:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.35)
+		t:SetPoint(side[1])
+		t:SetPoint(side[2])
+		if i <= 2 then t:SetHeight(1) else t:SetWidth(1) end
+	end
+	empty.icon = empty:CreateTexture(nil, "ARTWORK")
+	empty.icon:SetSize(28, 28)
+	empty.icon:SetPoint("LEFT", 16, 0)
+	empty.icon:SetAlpha(0.6)
+	empty.words = S.Font(empty, S.FONT.title, S.NAME)
+	empty.words:SetWordWrap(false)
 
 
 	function tool:Top() return self.nav:Top().place end
@@ -460,6 +475,7 @@ function WC.ToolPage(p, home, name)
 			row:SetRight(it.right)
 			row:SetChevron(it.go ~= nil and not it.press)
 			row:SetField(it.field)
+			row:SetSlab(it.slab)
 			row:SetBar(it.bar)
 			row:SetMark(it.mark)
 			row:SetDim(it.dim)
@@ -471,7 +487,16 @@ function WC.ToolPage(p, home, name)
 		self.rowsBottom = bottom
 		content:SetHeight(math.max(1, -bottom + 8))
 		empty:SetShown(#items == 0)
-		empty:SetText(#items == 0 and (place.empty or "None") or "")
+		if #items == 0 then
+			local ic, atlas
+			if place.icon then ic, atlas = place.icon(self) end
+			if ic and atlas then empty.icon:SetAtlas(ic) elseif ic then empty.icon:SetTexture(ic) end
+			empty.icon:SetShown(ic ~= nil)
+			empty.words:ClearAllPoints()
+			empty.words:SetPoint("LEFT", ic and 54 or 16, 0)
+			empty.words:SetPoint("RIGHT", -12, 0)
+			empty.words:SetText(place.empty or "None")
+		end
 		if self.decorated and self.decorated ~= place and self.decorated.undecorate then self.decorated.undecorate(self) end
 		self.decorated = place.decorate and place or nil
 		if place.decorate then place.decorate(self) end

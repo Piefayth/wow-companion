@@ -82,7 +82,8 @@ return function(t)
 	out.front, out.front_labels = items(t)
 	out.front_back = prompt("PAD2")
 	out.plan_right = t.items[1].right
-	out.plan_detail = t.items[1].detail
+	out.plan_detail = t.items[1].slab.next
+	out.plan_route = table.concat((function() local o = {} for i, st in ipairs(t.items[1].slab.stops) do o[i] = tostring(st) end return o end)(), ",")
 	out.plan_square = t.items[1].square
 	t.chosen = "errand:9"
 	t:Draw()
@@ -168,8 +169,9 @@ def main():
     want("the plans' rows", o["front"], "plan:Town run,errand:9")
     want("the plans' labels", o["front_labels"], "FOLLOWING|STANDING")
     want("circle on the plans closes the window", o["front_back"], "Close")
-    want("a plan says its stops done of all", o["plan_right"], "2 of 5 stops")
+    want("a plan says its stops done of all", o["plan_right"], "2 of 5")
     want("a plan says where the next stop is", o["plan_detail"], "Mailbox   105 yd")
+    want("a plan's slab draws its route: two done, the next, two to come", o["plan_route"], "done,done,next,false,false")
     want("the plan followed has no Follow", o["plan_square"], None)
     want("a standing errand's square", o["standing_square"], "Guide here")
     want("the trail in a plan", o["trail"], "Plans  >  Town run")
