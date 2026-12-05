@@ -103,6 +103,8 @@ local now = { serial = 0 }
 -- hi, rd, speed }, the record's least and most), before a bound the same as one held is dropped: two
 -- the same at different times are two moments of a creature that moves (T.Tiers reads them)
 local events = setmetatable({}, { __mode = "k" })
+-- the events kept (a memory probe through the strip walks them)
+function T.Stores() return { events = events } end
 local function bound(l, has, rec, lo, hi, rd)
 	local ev = events[l] or {}
 	events[l] = ev
@@ -282,9 +284,11 @@ local function seenAt(f, key, rec)
 		at = { x = {}, y = {}, by = {}, has = {} }
 		maps[rec.map] = at
 	end
-	local text = rec.x .. " " .. rec.y
-	if at.has[text] then return false end
-	at.has[text] = true
+	-- the place as one number (thousandths to three decimals: under 2^21 each way), never a string a
+	-- place (a string and its slot for every point a thing was seen from, 2026-12-05)
+	local q = math.floor(rec.x * 1000 + 0.5) * 4194304 + math.floor(rec.y * 1000 + 0.5)
+	if at.has[q] then return false end
+	at.has[q] = true
 	local i = #at.x + 1
 	at.x[i], at.y[i] = rec.x, rec.y
 	local b = math.floor(rec.x / PATH_BUCKET) .. " " .. math.floor(rec.y / PATH_BUCKET)
