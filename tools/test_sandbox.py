@@ -68,11 +68,14 @@ CASES = [
     ("a status bar", 'return CreateFrame("StatusBar").kind', False, "StatusBar"),
     ("Blizzard's AuraContainer", 'CreateFrame("AuraContainer") return "made"', True, "AuraContainer"),
     ("an intrinsic type", 'CreateFrame("ItemButton") return "made"', True, "ItemButton"),
-    ("a secure template", 'CreateFrame("Button", nil, nil, "SecureActionButtonTemplate") return "made"', True, "SecureActionButtonTemplate"),
-    ("a secure template among several", 'CreateFrame("Button", nil, nil, "UIPanelButtonTemplate, SecureHandlerClickTemplate") return "made"', True, "SecureHandlerClickTemplate"),
+    # secure templates and protected frames are allowed: modules made at login build secure
+    # handler frames on purpose (the group frames' targeting); refusing them broke the player's
+    # group frames in a battleground (2026-12-04 19:50)
+    ("a secure template", 'CreateFrame("Button", nil, nil, "SecureActionButtonTemplate") return "made"', False, "made"),
+    ("a secure handler state frame", 'CreateFrame("Frame", "X", nil, "SecureHandlerStateTemplate") return "made"', False, "made"),
     ("an action-bar template", 'CreateFrame("CheckButton", nil, nil, "ActionBarButtonTemplate") return "made"', True, "ActionBarButtonTemplate"),
-    ("a protected XML template the names miss", 'CreateFrame("Frame", nil, nil, "SomeProtectedXmlTemplate") return "made"', True, "protected"),
-    ("a frame under a protected parent", 'local p = CreateFrame("Frame") p.protected = true CreateFrame("Frame", nil, p) return "made"', True, "protected"),
+    ("a protected XML template", 'CreateFrame("Frame", nil, nil, "SomeProtectedXmlTemplate") return "made"', False, "made"),
+    ("a frame under a protected parent", 'local p = CreateFrame("Frame") p.protected = true CreateFrame("Frame", nil, p) return "made"', False, "made"),
     ("the aura container's setup", 'C_AuraContainerUtil.ProcessAuraTooltipBackdropOptions({}) return "made"', True, "C_AuraContainerUtil"),
     ("a frame's own scripts still guarded", 'local f = CreateFrame("Frame") f:SetScript("OnUpdate", function() end) return type(f.OnUpdate)', False, "function"),
 ]

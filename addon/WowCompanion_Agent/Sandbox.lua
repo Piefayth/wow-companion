@@ -93,7 +93,7 @@ local REFUSED = {
 	-- a scan spends the server's one in 15 minutes across the account: the player's press too
 	WCMarketScan = true,
 	-- the aura container's setup: only Blizzard's untainted code may build aura display
-	-- (AllowedWhenUntainted; see protectedFrame below)
+	-- (AllowedWhenUntainted; see forbiddenFrame below)
 	C_AuraContainerUtil = true,
 }
 -- inside namespaces we otherwise allow
@@ -198,13 +198,13 @@ end
 -- An agent module made Blizzard's intrinsic AuraContainer (a forbidden frame); made from
 -- tainted code, it ran Blizzard's buff frame tainted, which threw on secret aura IDs every
 -- few seconds until the game came back with WowCompanion_Agent disabled for every character
--- (2026-12-04, Logs\General.log 19:04-19:33). Three checks, each exact for what it covers:
--- the frame type against the plain widget types (no intrinsic type: AuraContainer,
--- ItemButton, EventFrame... are Blizzard's own, defined with their code); the template
--- against the secure and action-button templates (docs/game-code-rules.md), refused before
--- anything is made; and the made frame itself: IsProtected (explicitly, or through a
--- template's XML or its parent) or IsForbidden (or a method that throws) means a protected
--- frame, which is hidden, cut loose and refused, its creation never returned.
+-- (2026-12-04, Logs\General.log 19:04-19:33). Two checks, each exact for what it covers: the
+-- frame type against the plain widget types (no intrinsic type: AuraContainer, ItemButton,
+-- EventFrame... are Blizzard's own, defined with their code), and the made frame itself:
+-- IsForbidden (or a method that throws) means a forbidden frame, hidden, cut loose and refused.
+-- Secure templates and protected frames stay allowed: a module made at login (combat "wait",
+-- WC.StartSecureModules) builds secure handler frames on purpose (the group frames' targeting,
+-- the wheels); refusing them broke the player's group frames in a battleground (19:50).
 local PLAIN = {}
 for _, kind in ipairs({ "Frame", "Button", "CheckButton", "EditBox", "ScrollFrame", "Slider",
 	"StatusBar", "Cooldown", "GameTooltip", "MessageFrame", "ScrollingMessageFrame", "Model",
@@ -212,37 +212,36 @@ for _, kind in ipairs({ "Frame", "Button", "CheckButton", "EditBox", "ScrollFram
 	"SimpleHTML" }) do
 	PLAIN[kind:lower()] = true
 end
-local function deniedTemplate(template)
+-- Blizzard's action-button templates join its button lists, walked by its own secure code
+-- (docs/game-code-rules.md: never from our code); refused by name, before anything is made
+local function actionTemplate(template)
 	if type(template) ~= "string" then return nil end
 	for name in template:gmatch("[^,%s]+") do
 		local low = name:lower()
-		if low:find("secure", 1, true) or low:find("actionbuttontemplate", 1, true)
-			or low:find("actionbarbuttontemplate", 1, true) then
-			return name
-		end
+		-- Blizzard's bar buttons (ActionButtonTemplate, ActionBarButtonTemplate and what inherits them);
+		-- SecureActionButtonTemplate is the secure click button, not a bar button: allowed
+		if low:sub(1, 12) == "actionbutton" or low:find("actionbarbuttontemplate", 1, true) then return name end
 	end
 end
-local function protectedFrame(frame)
+local function forbiddenFrame(frame)
 	local okF, forbidden = pcall(frame.IsForbidden, frame)
-	if not okF or forbidden == true then return true end
-	local okP, protected = pcall(frame.IsProtected, frame)
-	return not okP or protected == true
+	return not okF or forbidden == true
 end
 local function create(run)
 	return function(kind, name, parent, template, ...)
 		if type(kind) ~= "string" or not PLAIN[kind:lower()] then
 			return refuse(("CreateFrame(%q), a frame type of Blizzard's own (only plain widgets),"):format(tostring(kind)))()
 		end
-		local bad = deniedTemplate(template)
+		local bad = actionTemplate(template)
 		if bad then
-			return refuse(("CreateFrame with %s, a secure or action-button template,"):format(bad))()
+			return refuse(("CreateFrame with %s, an action-button template,"):format(bad))()
 		end
 		local frame = CreateFrame(kind, name, parent, template, ...)
-		if protectedFrame(frame) then
+		if forbiddenFrame(frame) then
 			pcall(frame.Hide, frame)
 			pcall(frame.ClearAllPoints, frame)
 			pcall(frame.SetParent, frame, nil)
-			return refuse(("CreateFrame(%q, %s), which made a protected frame,"):format(kind, tostring(template)))()
+			return refuse(("CreateFrame(%q, %s), which made a forbidden frame,"):format(kind, tostring(template)))()
 		end
 		return guardFrame(frame, run)
 	end

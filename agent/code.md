@@ -41,18 +41,15 @@ show Blizzard frames (the chat box, panels): that taints the controller focus ma
 whose protected calls are then refused until a reload. Agent Lua runs in a sandbox that
 refuses deleting items, sending chat, trading, spending gold, leaving groups, and
 `C_AuctionHouse`, `C_Mail`, `C_TradeInfo` (that is addon code); do not try them.
-Agent code makes plain frames only (Frame, Button, CheckButton, EditBox, ScrollFrame,
+Agent code makes plain widget types only (Frame, Button, CheckButton, EditBox, ScrollFrame,
 Slider, StatusBar, Cooldown, GameTooltip, the message frames, the models, ColorSelect,
-SimpleHTML): the sandbox refuses Blizzard's own frame types (AuraContainer, ItemButton,
-EventFrame...), any secure or action-button template, any frame that comes out protected
-(its template's XML or its parent), and `C_AuraContainerUtil`. The fact behind it
-(2026-12-04): agent code runs tainted, so a protected frame it makes is tainted; a module's
-AuraContainer ran Blizzard's buff frame tainted, it threw on secret aura IDs every few
+SimpleHTML; secure templates on them are fine, as the group frames' targeting uses): the
+sandbox refuses Blizzard's own frame types (AuraContainer, ItemButton, EventFrame...),
+Blizzard's action-bar button templates, any frame that comes out forbidden, and
+`C_AuraContainerUtil`. The fact behind it (2026-12-04): a module's AuraContainer, made by
+tainted agent code, ran Blizzard's buff frame tainted; it threw on secret aura IDs every few
 seconds, and the game came back with the companion's Agent addon disabled for every
-character. What needs a protected frame (auras shown in a fight, secure buttons) belongs in
-an addon of ours loaded untainted, never in a module.
-Insecure code cannot cast, target or move, so do not write code that tries. Keep chunks
-small and say in `say` what the code will do.
+character. Auras shown in a fight belong in an addon of ours, not a module.
 
 ## Modules
 
