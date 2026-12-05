@@ -14,6 +14,8 @@ addon/WowCompanion_Bags/AuctionHouse.lua on a stand-in of the game, the window a
   - in a fight nothing of ours is asked (their frame is played seen); when the fight ends with the
     house still open, ours stands in;
   - each opening asks theirs out of the cycle again;
+  - a bag item used at the house (their unseen Sell tab takes and locks it): unlocked by the game's
+    call and Selling opened on its kind, once a hand-over; never while ours does not stand in;
   - with no Companion window the file does nothing.
 """
 import os
@@ -33,6 +35,10 @@ FIGHT, OPEN, FRAMES, EVENTS = false, nil, 0, nil
 InCombatLockdown = function() return FIGHT end
 C_Timer = { After = function(_, fn) fn() end }
 C_AuctionHouse = { CloseAuctionHouse = function() log("CloseAuctionHouse") end }
+C_Item = { UnlockItem = function(loc) log("unlock " .. loc.name) end, GetItemLink = function(loc) return loc.name end }
+-- their Sell tab's two forms: what each holds (a location of theirs, made at each hand-over)
+THEIRS_ITEM, THEIRS_COMMODITY = nil, nil
+function LOC(name) return { name = name, IsValid = function() return true end } end
 function SetUIPanelAttribute(f, name, value) log(("attr %s %s"):format(name, tostring(value))) end
 function GetUIPanelLayoutAttribute(name) return name == "PANEl_SPACING_X" and 32 or nil end
 function CreateFrame()
@@ -62,6 +68,8 @@ function THEIRS:IsShown() return self.shown end
 function THEIRS:GetWidth() return 800 end
 function THEIRS:GetHeight() return 538 end
 function THEIRS:GetScale() return 1 end
+THEIRS.ItemSellFrame = { GetItem = function() return THEIRS_ITEM end }
+THEIRS.CommoditiesSellFrame = { GetItem = function() return THEIRS_COMMODITY end }
 WINDOW = { shown = false, hooks = {} }
 function WINDOW:HookScript(name, fn) self.hooks[name] = fn log("hook " .. name) end
 function WINDOW:Hide() if self.shown then self.shown = false log("window:Hide") self.hooks.OnHide(self) end end
@@ -69,7 +77,8 @@ function WINDOW.AtLeast(w, h) log(w and ("AtLeast %d %d"):format(w, h) or "AtLea
 local owed = {}
 function FIGHT_ENDS() FIGHT = false local run = owed owed = {} for _, fn in ipairs(run) do fn() end end
 function COMPANION()
-	return { window = function() return WINDOW end, ShowTab = function(name) log("tab " .. name) end }
+	return { window = function() return WINDOW end, ShowTab = function(name) log("tab " .. name) end,
+		Open = function(kind, key) log(("open %s %s"):format(kind, tostring(key))) end }
 end
 WC = {
 	Market = { Open = function() return OPEN end },
@@ -79,7 +88,9 @@ WC = {
 	PanelShown = function(f) return f.shown end,
 	OutOfCycle = function(f) log("OutOfCycle " .. f.name) end,
 	AfterCombat = function(fn) if FIGHT then owed[#owed + 1] = fn else fn() end end,
+	Use = function() return { kind = function(link) return "kind:" .. link end } end,
 }
+function LOCKED() EVENTS(nil, "ITEM_LOCK_CHANGED") end
 function HOUSE(open)
 	OPEN = open and "Horde" or nil
 	THEIRS.shown = open
@@ -128,6 +139,21 @@ def main():
     want("ours closing asks the house to close, once", take(), "window:Hide | CloseAuctionHouse")
     lua.execute("HOUSE(false)")
     want("the house's answer: given back, nothing closed twice", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel")
+
+    # a bag item used at the house: their unseen Sell tab took it; unlocked, and Selling on its kind
+    lua.execute("HOUSE(true)")
+    take()
+    lua.execute("THEIRS_COMMODITY = LOC('Dew') LOCKED()")
+    want("a bag item used at the house", take(), "unlock Dew | open selling kind:Dew")
+    lua.execute("LOCKED()")
+    want("another lock change (a pick-up) is no hand-over", take(), "")
+    lua.execute("THEIRS_COMMODITY = nil THEIRS_ITEM = LOC('Ring') LOCKED()")
+    want("the next item used", take(), "unlock Ring | open selling kind:Ring")
+    lua.execute("HOUSE(false)")
+    take()
+    lua.execute("THEIRS_ITEM = LOC('Late') LOCKED()")
+    want("with the house closed nothing is answered", take(), "")
+    lua.execute("THEIRS_ITEM = nil")
 
     # a window the player had open: laid again beside theirs, and left open when the house closes
     lua.execute("WINDOW.shown = true HOUSE(true)")

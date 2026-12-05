@@ -72,7 +72,7 @@ function S.set(k, v)
 end
 function S.tick(dt) now = now + dt end
 S.m, S.calls, S.record, S.said, S.sent = m, calls, record, said, sent
-function S.press(item, units, each, length) m.Press(item, units, each, length) end
+function S.press(item, units, each, length, quiet) m.Press(item, units, each, length, quiet) end
 function S.event(e, a, b) return m.Event(e, a, b) end
 function S.outstanding() return m.post and m.post.state or nil end
 return S
@@ -123,6 +123,26 @@ def scenarios():
     S.set("house", False)
     S.press(2672, 20, 124, 1)
     check("closed house: nothing sent", names(S).count("PostCommodity") == 1)
+
+    # a quiet press (the page it is pressed on says its states): nothing in chat, the same post, and
+    # what the page reads: the post outstanding, the one ended last with the house's words, a press
+    # that sent nothing with why; the bus says each change
+    _, S = fresh_world()
+    S.press(2672, 20, 124, 1, True)
+    check("quiet: the post is sent", names(S).count("PostCommodity") == 1)
+    check("quiet: nothing said", len(S.said) == 0)
+    check("quiet: the post outstanding is read", S.m.post is not None and S.m.post.state == "sent")
+    check("quiet: the bus says the change", any(S.sent[i][1] == "AUCTION_POST" for i in range(1, len(S.sent) + 1)))
+    S.event("AUCTION_HOUSE_POST_ERROR")
+    check("quiet: the refusal's words are kept, unsaid",
+          S.m.post is None and S.m.last.how == "failed" and "refused" in S.m.last.said and len(S.said) == 0)
+    S.set("money", 0)
+    S.press(2672, 20, 124, 1, True)
+    check("quiet: a press that sent nothing says why to the page alone",
+          names(S).count("PostCommodity") == 1 and S.m.refusal is not None and "deposit" in S.m.refusal.text and len(S.said) == 0)
+    S.set("money", 100000)
+    S.press(2672, 20, 124, 1)
+    check("a press that is not quiet is said again", len(S.said) > 0)
 
     # a warning: waits for the same press; another press does not confirm
     _, S = fresh_world()

@@ -23,6 +23,7 @@
 -- The house closing (walking away) closes ours when the house opened it. In a fight nothing of
 -- ours is asked: Blizzard's window shows, and ours stands in when the fight ends if the house is
 -- still open (the player: rare, and Blizzard's window showing then is fine).
+-- A bag item used at the house goes to Selling (below): their unseen Sell tab never keeps it.
 -- With the agents off there is no Companion window: none of this runs.
 if not (WC.Companion and WC.Companion.window and WC.Companion.ShowTab) then return end
 
@@ -94,10 +95,39 @@ local function standIn()
 	WC.OutOfCycle(theirs)
 end
 
+-- A bag item used at the house (square in our bags, a right click): Blizzard's click code hands it
+-- to their Sell tab (ContainerFrame.lua), whose slot locks it (C_Item.LockItem) until the slot is
+-- emptied or the house closes. Unseen, the item only went grey (the player, 2026-12-05). So while
+-- ours stands in, what their slot was just handed is unlocked again by the game's own call, and
+-- Selling opens with the cursor on that item's row. Their slot is read (its GetItem), never set;
+-- each hand-over is a location of theirs made for it, answered once.
+local answered = setmetatable({}, { __mode = "k" })
+local function handed()
+	local theirs = AuctionHouseFrame
+	if not (standing and theirs) then return end
+	for _, name in ipairs({ "ItemSellFrame", "CommoditiesSellFrame" }) do
+		local form = theirs[name]
+		local loc = form and form:GetItem()
+		if loc and not answered[loc] and loc:IsValid() then
+			answered[loc] = true
+			C_Item.UnlockItem(loc)
+			local link, price = C_Item.GetItemLink(loc), WC.Use("price")
+			local key = link and price and price.kind(link)
+			if key and WC.Companion.Open then WC.Companion.Open("selling", key) end
+		end
+	end
+end
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("AUCTION_HOUSE_SHOW")
 events:RegisterEvent("AUCTION_HOUSE_CLOSED")
+events:RegisterEvent("ITEM_LOCK_CHANGED")
 events:SetScript("OnEvent", function(_, event)
+	if event == "ITEM_LOCK_CHANGED" then
+		-- a frame on: their slot holds the item by then
+		if standing then C_Timer.After(0, handed) end
+		return
+	end
 	if event == "AUCTION_HOUSE_SHOW" then
 		-- a frame on: Blizzard has shown and focused theirs by then, whichever heard the event first
 		C_Timer.After(0, function()

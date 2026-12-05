@@ -55,7 +55,10 @@ now: no reload. **The Companion window's Auction tab** opens on its Counter; its
 history, the sellers up now with the asking price standing among them, how many units are ahead of
 it and how long they take to leave. Cross there posts the row (the cursor stays, so the next is under
 the thumb), left and right move the asking price along the sellers (`WC.AuctionAsking(key)`, which
-`WCAuctionPost(key)` posts at), square holds a row back or puts it back. Its Yours lists the player's auctions (beaten,
+`WCAuctionPost(key)` posts at), square holds a row back or puts it back; triangle opens the row's Sell page, where
+the player sets an exact price, how many (`WC.AuctionUnits(key)`) and how long (`WC.AuctionLasts(key)`), and where an
+item the reads have no price for (listed under NO PRICE) gets one. A post pressed there says its states on the row,
+not in chat (`WC.Trade.Posting()`, `WC.Trade.Posted()`, `WC.Trade.PostRefusal()` read them). Its Yours lists the player's auctions (beaten,
 first in line, running out; cross cancels, the cost said first), Buying the fund's open plans with
 room left (cross buys up to the plan's limit), Collect what the mail holds of the house's: point the player there
 instead of reading it for them.
