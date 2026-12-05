@@ -55,6 +55,7 @@ end
 
 local chat = { pad = {
 	step = WC.Window.StepConversation,
+	prompts = function() return { { "DIRPADHORIZONTAL", "Conversation" } } end,
 	scroll = function(pixels)
 		local s = window().messages.scroll
 		s:SetVerticalScroll(math.max(0, math.min(s:GetVerticalScrollRange(), s:GetVerticalScroll() + pixels)))

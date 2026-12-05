@@ -81,7 +81,7 @@ function WowCompanion_Recent(slot, text, opts)
 	recent[slot or ""] = text and { text = text, at = GetTime(), state = opts.state, keep = opts.keep } or nil
 	if renderPending then renderPending() end
 end
-local paintHook -- the conversation tabs' painter, set once they exist
+local paintHook -- the conversations' painter, set once they exist
 local function work(slot)
 	if WC.Jobs and WC.Jobs.Work then return WC.Jobs.Work(slot) end
 end

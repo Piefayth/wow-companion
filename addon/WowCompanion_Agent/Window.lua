@@ -388,8 +388,7 @@ local function buildTabs(frame, messages)
 		text = "Empty the chat of the conversation in view. The agent remembers it all, and the other conversations' chats stay.",
 		onClick = function() WC.Companion.clear() end })
 
-	-- The conversations' tabs, the Chat tab's header: a strip in the band, standing on the
-	-- chat's border, no well of its own.
+	-- The conversations, the Chat tab's header: a strip in the band (ConvList.lua).
 	local well = CreateFrame("Frame", nil, band)
 	well:SetAllPoints()
 	frame.chatParts = frame.chatParts or {}
@@ -477,7 +476,7 @@ local function buildTabs(frame, messages)
 	-- the d-pad scrolls the chat (WindowKeys.lua): the arrows are the mouse's
 	WC.MarkIgnored(up)
 	WC.MarkIgnored(down)
-	-- the conversations in their well (ConvList.lua)
+	-- the conversations in the band (ConvList.lua)
 	WC.Companion.ConvList(frame, well)
 
 	-- each message's own panel (Jobs.lua) docks at the bottom of the chat well
