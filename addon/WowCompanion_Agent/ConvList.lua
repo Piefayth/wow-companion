@@ -10,12 +10,14 @@ local S = WC.Style
 local PAD, END = S.HEAD_PAD, S.HEAD_END
 local GAP, MARK_GAP = 20, 5 -- between two conversations; a name and its chord or state
 local IDLE = 0.6 -- a resting conversation's chord, sunk
+local CHORD = 16 -- a chord's glyph's box, asked
 
 -- Main's is the talk button alone, which every conversation's chord is held with: not drawn
 local function chordText(key)
 	if key == "" then return "" end
 	local glyphs = {}
-	for i, name in ipairs(WC.Pad.Chord(key)) do glyphs[i] = WowCompanion_Glyph(name) end
+	-- asked small enough to stand clear inside the band (a glyph in text is drawn by its face's size)
+	for i, name in ipairs(WC.Pad.Chord(key)) do glyphs[i] = WowCompanion_Glyph(name, CHORD) end
 	return table.concat(glyphs, " ")
 end
 

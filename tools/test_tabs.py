@@ -20,31 +20,45 @@ LETTER = 10
 
 
 def foot(window):
-    """The legend's strip under the well holds a prompt's glyph as drawn, with room over and under it
-    (the player, 2026-12-05: "the input prompts are spilling out from their containers everywhere":
-    the strip was 20 tall under glyphs drawn about 30)."""
+    """Nothing spills, nothing touches (the player, 2026-12-05): what a container holds stands at
+    least Style.CLEAR inside it, held here by the numbers for the containers whose content's drawn
+    size is known: the legend's strip and a prompt's glyph, the header band and a conversation's
+    chord, the band and its title, a row and its icon, a chip and its word, a top tab and its name.
+    A glyph inside text is drawn by its face's size (measured, 26 asked beside 16 point words stood
+    33 tall: asked x face / 12.6); a word's ink is its capitals', 0.69 of its size (measured:
+    15 px of a 22 px box at 20)."""
     style = open(os.path.join(ROOT, "addon", "WowCompanion", "Style.lua"), encoding="utf-8").read()
-    strip = float(re.search(r"local RULE_FOOT, FOOT = [\d.]+, ([\d.]+)", window).group(1))
-    box, past = (float(v) for v in re.search(r"local LEGEND_BOX, LEGEND_PAST = ([\d.]+), ([\d.]+)", style).groups())
-    w, scale_n, scale_d = re.search(r"local PADDED = \{ width = (\d+), height = \d+, scale = (\d+) / (\d+) \}", style).groups()
-    drawn = (box + 2 * past) * float(scale_d) / float(scale_n)  # the padded art's own glyph inside its texture
-    out = []
-    if strip < drawn + 4:
-        out.append("the legend's strip is %.1f tall under a glyph drawn %.1f: a prompt stands outside it" % (strip, drawn))
-    # a glyph inside text (the conversations' chords in the header band) is drawn by its face's size:
-    # measured, 26 asked beside 16 point words stood 33 tall (Style.lua), so asked x face / 12.6
-    glyph = float(re.search(r"local GLYPH_SIZE = ([\d.]+)", style).group(1))
-    band = float(re.search(r"Style\.HEAD_H, Style\.HEAD_PAD, Style\.HEAD_END = ([\d.]+)", style).group(1))
-    faces = dict((k, float(v)) for k, v in re.findall(r"(title|row|caption) = (\d+)", re.search(r"Style\.SIZE = \{(.*?)\}", style).group(1)))
     conv = open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "ConvList.lua"), encoding="utf-8").read()
+    book = open(os.path.join(ROOT, "addon", "Harvest_Checklist", "BookTab.lua"), encoding="utf-8").read()
+
+    def num(pattern, text, group=1):
+        return float(re.search(pattern, text).group(group))
+    clear = num(r"Style\.CLEAR = ([\d.]+)", style)
+    strip = num(r"local RULE_FOOT, FOOT = [\d.]+, ([\d.]+)", window)
+    box, past = num(r"local LEGEND_BOX, LEGEND_PAST = ([\d.]+), ([\d.]+)", style), num(r"local LEGEND_BOX, LEGEND_PAST = ([\d.]+), ([\d.]+)", style, 2)
+    scale_n, scale_d = num(r"scale = (\d+) / (\d+) \}", style), num(r"scale = (\d+) / (\d+) \}", style, 2)
+    band = num(r"Style\.HEAD_H, Style\.HEAD_PAD, Style\.HEAD_END = ([\d.]+)", style)
+    faces = dict((k, float(v)) for k, v in re.findall(r"(title|row|caption) = (\d+)", re.search(r"Style\.SIZE = \{(.*?)\}", style).group(1)))
+    ink = lambda size: size * 0.69
+    held = []
+
+    def inside(what, content, container):
+        if (container - content) / 2 < clear - 1e-9:
+            held.append("%s: %.1f tall in %.1f, %.1f clear each side (at least %.0f)" % (what, content, container, (container - content) / 2, clear))
+    inside("a prompt's glyph in the legend's strip", (box + 2 * past) * scale_d / scale_n, strip)
     face = re.search(r'b\.mark = b:CreateFontString\(nil, "OVERLAY", S\.FONT\.(\w+)\)', conv).group(1)
     if "b.mark:SetFontObject" in conv:
-        out.append("ConvList.lua changes a chord's face as it draws: the band's glyphs are held to one face here")
-    asked = round(glyph * float(scale_n) / float(scale_d))
-    tall = asked * faces[face] / 12.6
-    if tall > band:
-        out.append("a conversation's chord is drawn %.1f tall in a band of %.0f" % (tall, band))
-    return out
+        held.append("ConvList.lua changes a chord's face as it draws: the band's glyphs are held to one face here")
+    chord = round(num(r"local CHORD = ([\d.]+)", conv) * scale_n / scale_d) * faces[face] / 12.6 * scale_d / scale_n
+    inside("a conversation's chord in the band", chord, band)
+    inside("the band's title", ink(faces["title"]), band)
+    pad, icon = num(r"local PAD, GAP, INSET = ([\d.]+)", style), num(r"local ICON = ([\d.]+)", style)
+    inside("a row's icon", icon, 2 * pad + faces["row"])
+    inside("a Compendium row's icon", 24, num(r"local ROW_H, HEAD_H, CHIP_H = ([\d.]+)", book))
+    inside("a chip's word", ink(faces["caption"]), num(r"local ROW_H, HEAD_H, CHIP_H = [\d.]+, [\d.]+, ([\d.]+)", book))
+    up, head = num(r"local PLAQUE_W, PLAQUE_H, PLAQUE_UP = [\d.]+, [\d.]+, ([\d.]+)", window), num(r"local IDLE_HEAD = ([\d.]+)", window)
+    inside("a top tab's name", ink(faces["row"]), up - head)
+    return held
 
 
 def titles(window):

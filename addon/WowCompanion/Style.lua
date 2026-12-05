@@ -38,12 +38,15 @@ end
 -- A key inside text. A texture inside text is drawn larger with the text's face (26 asked beside
 -- 16 point words measured 33 on screen, 2026-12-04): a glyph whose size must hold is a texture of
 -- its own, Style.Legend's.
-function WowCompanion_Glyph(key)
+-- WowCompanion_Glyph(key, box): box the glyph's box asked for (GLYPH_SIZE unless given: a
+-- container shorter than a line of chat asks for less, so the glyph stands clear inside it).
+function WowCompanion_Glyph(key, box)
 	-- a key or mouse button: its name as Key Bindings shows it ("Mouse Button 4")
 	if not key:find("^PAD") and not key:find("^DIRPAD") then return GetBindingText(key) end
 	local atlas, padded = setArt(key)
 	if not atlas then return abbreviation(key) end
-	local size = padded and math.floor(GLYPH_SIZE * PADDED.scale + 0.5) or GLYPH_SIZE
+	box = box or GLYPH_SIZE
+	local size = padded and math.floor(box * PADDED.scale + 0.5) or box
 	return ("|A:%s:%d:%d|a"):format(atlas, size, size)
 end
 
@@ -336,6 +339,12 @@ end
 -- border's inner edge, which fades out over it: a page's wells reach BLEED_X,
 -- BLEED_Y past the page, to that floor.
 Style.FLOOR = 3
+-- Nothing spills, nothing touches (the player, 2026-12-05): every word's and every icon's ink
+-- stands at least CLEAR, one spacing unit, inside its container's inner edge (a row, a slab, a
+-- tab, the band, the foot, a chip, a button, a field), unless meant and said (a lit row's wash and
+-- a label's vine run edge to edge; a map fills its frame). tools/test_tabs.py holds the containers
+-- it can by their numbers.
+Style.CLEAR = 4
 -- The window's header band, the slate band inside its rim's top on every tab (Window.lua: a page's
 -- p.host.head): HEAD_H tall; a page's title HEAD_PAD in from its left end, on the line the
 -- pages' labels and icons start on (the well's inset, the page's, a label's: 7 + 12 + 8), its
