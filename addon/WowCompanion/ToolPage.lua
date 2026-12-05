@@ -33,10 +33,11 @@
 -- square = { words, fn }, step = fn(dir) (left and right), stepWords, menu = { { name, fn }, ... } }.
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
--- reason's lines: { { text, value, kind, icon, bar, lit, mark } } (kind "head" a run's label, "title" in
--- the title face, "dim" a caption, "good"/"bad" coloured; value in a column at the block's right), from
--- tool.linesTop down in the picture column (under a picture of the panel's own, Errands' route), or
--- under the rows on a full page; tool.chart (WC.Chart at the picture column's top, tool:ShowChart(on)).
+-- reason's lines: { { text, value, count, kind, icon, bar, lit, mark } } (kind "head" a run's label, "title" the
+-- Body face in gold, "dim" a caption, "good"/"bad" coloured; value in a column at the block's right; count
+-- a ladder's line: its price, its count in a column, its bar on a track), from tool.linesTop down in the
+-- picture column (under a picture of the panel's own, Errands' route); tool.chart (WC.Chart at the picture
+-- column's top, over the lines, as tall as they leave; tool:ShowChart(on)).
 local S = WC.Style
 local PROGRESS = 18 -- the bar's height, at the well's top
 local PAD, END = S.HEAD_PAD, S.HEAD_END -- the header's title from the band's left end, its state from the right
@@ -156,8 +157,7 @@ function WC.ToolPage(p, home, name)
 	tool.chart:SetPoint("TOPLEFT", 0, 0)
 	tool.chart:SetPoint("TOPRIGHT", -6, 0)
 	tool.chart:Hide()
-	-- the lines by where they are drawn: the picture column's, the full page's
-	local pools = { [detail] = {}, [content] = {} }
+	local pool = {} -- the picture column's lines
 	function tool:ShowChart(on) self.chart:SetShown(on and true or false) end
 	local probe = S.Font(detail, S.FONT.row)
 	probe:Hide()
@@ -167,29 +167,24 @@ function WC.ToolPage(p, home, name)
 	end
 	local layLines
 	function tool:Lines(list)
-		local full = self.layout == "full"
-		local parent = full and content or detail
-		-- the chart over a panel's lines takes the height they leave (a third of the panel, it left
-		-- the panel's lower half empty): the lines laid, then the chart sized and the lines laid under it
-		local fits = not full and not self.linesTop and self.chart:IsShown()
+		-- the chart over the lines takes the height they leave (a third of the panel, it left the
+		-- panel's lower half empty): the lines laid, then the chart sized and the lines laid under it
+		local fits = not self.linesTop and self.chart:IsShown()
 		if fits then self.chart:SetHeight(110) end
-		local foot = layLines(self, list, full, parent)
+		local foot = layLines(self, list)
 		if fits then
 			local spare = detail:GetHeight() + foot - S.CLEAR
 			if spare > 1 then
 				self.chart:SetHeight(110 + spare)
-				layLines(self, list, full, parent)
+				layLines(self, list)
 			end
 		end
 	end
-	function layLines(self, list, full, parent)
-		local pool = pools[parent]
-		-- a full page's lines hang from the rows' own edges: their words on the labels' line, their
-		-- values on the rows' values' edge; a panel's from the pane's (its chart's)
-		local width = parent == detail and (tool.detailWidth - 6) or (content:GetWidth() - 8 - (self.list.tail or 12))
-		local x0 = full and 8 or 0
-		local y = full and ((self.rowsBottom or 0) - 18)
-			or self.linesTop or (self.chart:IsShown() and -(self.chart:GetHeight() + 12) or 0)
+	function layLines(self, list)
+		local parent, x0 = detail, 0
+		-- the lines hang from the pane's edges (its chart's)
+		local width = tool.detailWidth - 6
+		local y = self.linesTop or (self.chart:IsShown() and -(self.chart:GetHeight() + 12) or 0)
 		local block = width
 		-- a ladder's columns: the widest price, the widest count
 		local priceW, countW = 0, 0
@@ -225,7 +220,7 @@ function WC.ToolPage(p, home, name)
 				f.right:SetShown(said ~= "")
 				f.vine:ClearAllPoints()
 				f.vine:SetPoint("LEFT", f.left, "RIGHT", 8, 0)
-				f.vine:SetPoint("RIGHT", parent, "LEFT", said ~= "" and (x0 + width - f.right:GetStringWidth() - 8) or (full and content:GetWidth() or x0 + width), 0)
+				f.vine:SetPoint("RIGHT", parent, "LEFT", said ~= "" and (x0 + width - f.right:GetStringWidth() - 8) or (x0 + width), 0)
 				f.vine:Show()
 				h = 16
 			else
@@ -235,10 +230,10 @@ function WC.ToolPage(p, home, name)
 				local lead = x0 + (l.count and 10 or 0)
 				if l.icon then
 					f.icon:ClearAllPoints()
-					f.icon:SetPoint("TOPLEFT", parent, "TOPLEFT", lead + (full and 3 or 0), y)
+					f.icon:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
 					f.icon:SetTexture(l.icon)
 					f.icon:Show()
-					lead = lead + (full and 32 or 24)
+					lead = lead + 24
 				end
 				f.right:SetFontObject(S.FONT.row)
 				f.right:ClearAllPoints()
@@ -285,10 +280,6 @@ function WC.ToolPage(p, home, name)
 			y = y - h - (kind == "title" and 12 or 8)
 		end
 		for i = #list + 1, #pool do hideLine(pool[i]) end
-		for other, op in pairs(pools) do
-			if other ~= parent then for _, f in ipairs(op) do hideLine(f) end end
-		end
-		if full then content:SetHeight(math.max(1, -y + 8)) end
 		return y
 	end
 
@@ -564,8 +555,7 @@ function WC.ToolPage(p, home, name)
 			content:SetWidth(math.max(1, rows:GetWidth() - (over and WC.ScrollBar.ROOM or 0)))
 			-- narrower rows may wrap taller: the content measured again, or the last row is cut off
 			self.rowsBottom = list:Lay(#items, 0, 0, place.indent, full)
-			if full and place.panel then place.panel(self, at and items[at] or nil)
-			else content:SetHeight(math.max(1, -self.rowsBottom + 8)) end
+			content:SetHeight(math.max(1, -self.rowsBottom + 8))
 			if place.decorate then place.decorate(self) end
 		end
 		if at then inView(at) end

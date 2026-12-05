@@ -657,6 +657,7 @@ function X.BuyPlace(id, opts)
 	return place
 end
 
+X.offered, X.wanted = offered, wanted -- the Counter's Buying door says them beside it
 -- The Buying front ----------------------------------------------------------------------------------
 X.front = { id = "buying", title = "Buying", layout = "full", empty = "never read",
 	head = function() return ("%s   %s"):format(readAge(), money(GetMoney())) end, progress = progress,

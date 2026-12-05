@@ -220,7 +220,7 @@ end
 
 
 -- The Counter -------------------------------------------------------------------------------------
-local counter = { id = "counter", title = "Counter", layout = "full" }
+local counter = { id = "counter", title = "Counter" }
 -- the Scan door's words, and whether it presses now: the server's 15 minutes counted down to the
 -- second (WC.Market.ScanWait, Market's own record of the last scan asked, across the account)
 local function scanWords()
@@ -275,31 +275,84 @@ function counter.items()
 		right = w.money > 0 and money(w.money) or nil, icon = "Mailbox", atlas = true, go = collect, dim = #w.rows == 0, label = "AT THE MAILBOX" }
 	return out
 end
-function counter.panel(t, item)
+-- beside the doors, what is behind the one under the cursor (the Counter alone was barren, the
+-- player, 2026-12-05): Scan's state, Selling's rows to post and their total, Yours' auctions up,
+-- Buying's offers and wants, Collect's waiting mail; at most SHOWN of each
+local SHOWN = 8
+local behind = {}
+function behind.scan(lines)
 	local h = house()
 	local own, any = Mk().Latest(h, true), Mk().Latest(h)
-	local lines = {}
-	if item and item.key == "scan" then
-		lines[#lines + 1] = { text = ("YOUR NEWEST SCAN  %s"):format(own and ago(own.taken) or "never"), kind = "head" }
-		if own and own.items then
-			local n = 0
-			for _ in pairs(own.items) do n = n + 1 end
-			lines[#lines + 1] = { text = "Items up", value = WC.Style.Count(n) }
+	lines[#lines + 1] = { text = "YOURS", value = own and ago(own.taken) or "never", kind = "head" }
+	if own and own.items then
+		local n = 0
+		for _ in pairs(own.items) do n = n + 1 end
+		lines[#lines + 1] = { text = "Items up", value = WC.Style.Count(n) }
+	end
+	if any and any ~= own then lines[#lines + 1] = { text = "Hourly prices", value = ago(any.taken) } end
+end
+function behind.selling(lines)
+	local n, total = 0, 0
+	for _, e in ipairs(WC.AuctionPlan()) do
+		if e.post then
+			local sum = (WC.AuctionAsking(e.key) or e.p) * e.q
+			n, total = n + 1, total + sum
+			if n == 1 then lines[#lines + 1] = { text = "TO POST", kind = "head" } end
+			if n <= SHOWN then
+				lines[#lines + 1] = { text = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id) or WAIT, e.q), value = money(sum) }
+			end
 		end
-		if any and any ~= own then lines[#lines + 1] = { text = "Hourly prices", value = ago(any.taken) } end
-		return t:Lines(lines)
 	end
-	-- in the mail since it was last opened: what sold and what ran out (nothing: no block)
+	if n > SHOWN then lines[#lines + 1] = { text = ("%d more"):format(n - SHOWN), kind = "dim" } end
+	if n > 1 then lines[#lines + 1] = { text = "Total", value = money(total), kind = "title" } end
+end
+function behind.yours(lines)
+	local n = 0
+	for _, a in ipairs(T().Listings()) do
+		if a.status == "active" then
+			n = n + 1
+			if n == 1 then lines[#lines + 1] = { text = "UP", kind = "head" } end
+			if n <= SHOWN then
+				lines[#lines + 1] = { text = (a.units > 1 and "%s x%d" or "%s"):format(itemName(a.id) or WAIT, a.units), value = money(a.each),
+					kind = beaten(a) and "bad" or nil }
+			end
+		end
+	end
+	if n > SHOWN then lines[#lines + 1] = { text = ("%d more"):format(n - SHOWN), kind = "dim" } end
+end
+function behind.buying(lines)
+	for _, run in ipairs({ { X.offered(), "OFFERED BY THE FUND", function(o) return ("x%d"):format(o.units), o.limit end },
+		{ X.wanted(), "WANTED", function(w) return ("x%d"):format(w.units) end } }) do
+		for i, o in ipairs(run[1]) do
+			if i == 1 then lines[#lines + 1] = { text = run[2], kind = "head" } end
+			if i <= SHOWN then
+				local units, limit = run[3](o)
+				lines[#lines + 1] = { text = ("%s %s"):format(itemName(o.id) or WAIT, units), value = limit and money(limit) or nil }
+			end
+		end
+	end
+end
+function behind.collect(lines)
 	local w = T().Waiting()
-	local sold, back = 0, 0
-	for _, r in ipairs(w.rows) do
-		if r.kind == "sold" then sold = sold + 1 elseif r.kind == "back" then back = back + 1 end
+	local LABEL = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK" }
+	local last
+	for i, r in ipairs(w.rows) do
+		if i > SHOWN then
+			lines[#lines + 1] = { text = ("%d more"):format(#w.rows - SHOWN), kind = "dim" }
+			break
+		end
+		if r.kind ~= last then
+			lines[#lines + 1] = { text = LABEL[r.kind] or r.kind, kind = "head" }
+			last = r.kind
+		end
+		lines[#lines + 1] = { text = (r.units and r.units > 1 and "%s x%d" or "%s"):format(r.name or (r.id and itemName(r.id)) or WAIT, r.units or 1),
+			value = r.money and r.money > 0 and money(r.money) or nil }
 	end
-	if sold + back > 0 then
-		lines[#lines + 1] = { text = "IN THE MAIL", kind = "head" }
-		if sold > 0 then lines[#lines + 1] = { text = ("Sold %d"):format(sold), value = money(w.money) } end
-		if back > 0 then lines[#lines + 1] = { text = "Came back", value = tostring(back) } end
-	end
+	if w.money > 0 and #w.rows > 1 then lines[#lines + 1] = { text = "Total", value = money(w.money), kind = "title" } end
+end
+function counter.panel(t, item)
+	local lines = {}
+	if item and behind[item.key] then behind[item.key](lines) end
 	t:Lines(lines)
 end
 
