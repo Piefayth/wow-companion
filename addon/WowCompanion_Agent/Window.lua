@@ -700,7 +700,7 @@ local function buildTabs(frame, messages)
 		-- Blizzard's cursor never stays on a button the switch just hid: with a hidden current
 		-- button, any QUEST_LOG_UPDATE focuses the world map, unopened or not (QuestMapFrame.lua's
 		-- full update), a Lua error and the controller's cursor suspended (2026-12-05)
-		WC.Window.AimPage()
+		WC.Window.AimPage(frame)
 	end
 	frame.pages = pages
 	layTabs()

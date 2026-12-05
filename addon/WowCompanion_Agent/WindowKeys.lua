@@ -83,8 +83,10 @@ local function aim(w)
 	WC.AimCursor(w, p and p.pad and p.pad.first and p.pad.first() or w.Tabs[w.currentTab])
 	WC.FocusArt.Sync()
 end
-function WC.Window.AimPage()
-	local w = window()
+-- w: the window, given by its own tab switch (asking window() there rebuilt the window while it was
+-- being built, a loop the game ended by stopping the addon at every load, 2026-12-05)
+function WC.Window.AimPage(w)
+	w = w or window()
 	if w and WC.IsFocused(w) then aim(w) end
 end
 
