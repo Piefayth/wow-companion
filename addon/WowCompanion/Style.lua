@@ -87,7 +87,7 @@ function Style.Legend(foot, left, right)
 		end
 		a.text:SetText(abbreviation(key))
 		a.text:ClearAllPoints()
-		a.text:SetPoint("LEFT", foot, "LEFT", x, 0)
+		a.text:SetPoint("LEFT", foot, "LEFT", x, Style.Line(Style.SIZE.row))
 		return math.max(LEGEND.box, a.text:GetStringWidth())
 	end
 	function legend:Set(prompts, room)
@@ -145,7 +145,7 @@ function Style.Legend(foot, left, right)
 			local w = math.min(widths[i], cap)
 			if w < widths[i] then label:SetWidth(w) end
 			label:ClearAllPoints()
-			label:SetPoint("LEFT", foot, "LEFT", x, 0)
+			label:SetPoint("LEFT", foot, "LEFT", x, Style.Line(Style.SIZE.row))
 			label:Show()
 			x = x + w + LEGEND.between
 		end
@@ -716,6 +716,17 @@ Style.SIZE = { title = 20, row = 16, caption = 13 }
 -- how far under a larger word's middle a smaller one's middle stands on the same baseline: the
 -- game's face sets its baseline about 0.29 of its size over its box's foot, its box 1.0 of its size
 function Style.Baseline(larger, smaller) return (larger - smaller) * 0.21 end
+-- Words centred in a container by their box sit high: the face's box leaves more under its
+-- capitals than over them (measured on a test frame at the player's scale, 2026-12-05: the
+-- capitals' ink 1.5 px over the box's middle at 20, 1.0 at 16 and at 13, in the UI face and the
+-- chat's alike: about 0.065 of the size). The optical centre is the capitals' and figures' (a
+-- line's descenders hang under it, its x-height sits a little low, as in any set line).
+-- Style.Line(size, smaller) -> the y to anchor a word at so its line stands optically centred on
+-- its container's middle: size the line's largest word's, smaller this word's when it is a
+-- smaller one on that line (on its baseline).
+function Style.Line(size, smaller)
+	return -(size * 0.065 + (smaller and Style.Baseline(size, smaller) or 0))
+end
 
 -- A scrolling list's rows, each a name (row.text, up to two lines) over a line of detail (row.detail)
 -- or, inline (a page's full-width rows), the detail in a column of its own on the name's line; an icon
@@ -835,7 +846,7 @@ function Style.Joint(parent)
 		self.dot:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 1)
 		self.dot:SetShown(done and not full)
 		self.num:ClearAllPoints()
-		self.num:SetPoint("CENTER", anchor, "TOPLEFT", x, y)
+		self.num:SetPoint("CENTER", anchor, "TOPLEFT", x, y + Style.Line(Style.SIZE.caption))
 		self.num:SetWidth(w)
 		self.num:SetText(tostring(n or ""))
 		local nc = lit and Style.GOLD or Style.PARCHMENT
@@ -933,7 +944,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 		row.text:SetMaxLines(2)
 		-- its width set by Lay: a width from two anchors is resolved only at
 		-- the next layout, so a height measured at once wrapped at the old one
-		row.text:SetPoint("TOPLEFT", INSET, -PAD)
+		row.text:SetPoint("TOPLEFT", INSET, -PAD + Style.Line(Style.SIZE.row))
 		row.detail = row.face:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
 		row.detail:SetJustifyH("LEFT")
 		row.detail:SetMaxLines(2)
@@ -1204,12 +1215,12 @@ function Style.List(content, onEnter, onPress, onMenu)
 				else
 					local lead = INSET + (row.iconed and row.iconSize + 8 or 0)
 					row.text:ClearAllPoints()
-					row.text:SetPoint("TOPLEFT", lead, -PAD)
+					row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
 					-- the value and the chevron at the right; the words stop short of them
 					local tail = chevrons and (8 + CHEVRON + 4) or EDGE
 					if row.isField then tail = tail + 28 end
 					row.right:ClearAllPoints()
-					row.right:SetPoint("RIGHT", -tail, 0)
+					row.right:SetPoint("RIGHT", -tail, Style.Line(Style.SIZE.row))
 					local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0
 					local room = math.max(1, w - lead - tail - rw)
 					row.detail:ClearAllPoints()
@@ -1224,7 +1235,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 						local at = w - tail - rw - dw
 						row.text:SetWidth(math.max(1, at - lead - 10))
 						-- on the name's baseline
-						row.detail:SetPoint("LEFT", row, "TOPLEFT", at, -PAD - row.text:GetStringHeight() / 2 - Style.Baseline(Style.SIZE.row, Style.SIZE.caption))
+						row.detail:SetPoint("LEFT", row, "TOPLEFT", at, -PAD - row.text:GetStringHeight() / 2 + Style.Line(Style.SIZE.row, Style.SIZE.caption))
 						row.detail:SetWidth(math.max(1, dw))
 					else
 						row.text:SetMaxLines(2)

@@ -360,10 +360,10 @@ local function buildTabs(frame, messages)
 	-- tool's state, whether the companion is heard from
 	local settingsHead = pages[2].host.head
 	local settingsTitle = WC.Style.Font(settingsHead, WC.Style.FONT.title)
-	settingsTitle:SetPoint("LEFT", WC.Style.HEAD_PAD, 0)
+	settingsTitle:SetPoint("LEFT", WC.Style.HEAD_PAD, WC.Style.Line(WC.Style.SIZE.title))
 	WC.Module("SettingsHead"):On("SETTINGS_WHERE", function(section) settingsTitle:SetText(section or "Settings") end)
 	local settingsState = WC.Style.Font(settingsHead, WC.Style.FONT.row)
-	settingsState:SetPoint("RIGHT", -WC.Style.HEAD_END, -WC.Style.Baseline(WC.Style.SIZE.title, WC.Style.SIZE.row))
+	settingsState:SetPoint("RIGHT", -WC.Style.HEAD_END, WC.Style.Line(WC.Style.SIZE.title, WC.Style.SIZE.row))
 	local stateSince = 1
 	settingsHead:SetScript("OnUpdate", function(_, dt)
 		stateSince = stateSince + dt
@@ -673,7 +673,7 @@ local function buildTabs(frame, messages)
 			-- after PanelTemplates_SelectTab's own font and place: the name
 			-- centred in the face over the rim (the chosen tab's inside its rim)
 			tab:SetDisabledFontObject(TAB_FONT_LIT)
-			tab.Text:SetPoint("CENTER", tab, "CENTER", 0, chosen and (RISE - RIM - TAB_H) / 2 or 0)
+			tab.Text:SetPoint("CENTER", tab, "CENTER", 0, (chosen and (RISE - RIM - TAB_H) / 2 or 0) + WC.Style.Line(WC.Style.SIZE.row))
 			tab.keyNext:SetShown(i == #frame.Tabs)
 		end
 		WC.FocusArt.Dress(frame, frame.Tabs[id].plaque)
