@@ -58,7 +58,7 @@ def foot(window):
     pad, icon = num(r"local PAD, GAP, INSET = ([\d.]+)", style), num(r"local ICON = ([\d.]+)", style)
     inside("a row's icon", icon, 2 * pad + faces["row"])
     inside("a Compendium row's icon", 24, num(r"local ROW_H, HEAD_H, CHIP_H = ([\d.]+)", book))
-    inside("a chip's word", ink(faces["caption"]), num(r"local ROW_H, HEAD_H, CHIP_H = [\d.]+, [\d.]+, ([\d.]+)", book))
+    inside("a chip's word", ink(faces["caption"]), num(r"Style\.CHIP_H = ([\d.]+)", style))
     up, head = num(r"local PLAQUE_W, PLAQUE_H, PLAQUE_UP = [\d.]+, [\d.]+, ([\d.]+)", window), num(r"local IDLE_HEAD = ([\d.]+)", window)
     inside("a top tab's name", ink(faces["row"]), up - head)
     return held

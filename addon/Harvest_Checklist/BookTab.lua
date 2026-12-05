@@ -48,7 +48,7 @@ if not (WC.Companion and WC.Companion.AddTab) then return end
 local C = HarvestChecklist
 local B, T = C.Book, C.Places
 local S = WC.Style
-local ROW_H, HEAD_H, CHIP_H = 32, 36, 24 -- a row, a heading (16 over its words, 8 under), the chips' strip: the window's spacing (Style.lua's lists)
+local ROW_H, HEAD_H, CHIP_H = 32, 36, S.CHIP_H -- a row, a heading (16 over its words, 8 under), the chips' strip: the window's spacing (Style.lua's lists)
 local PAD = S.HEAD_PAD -- the trail's words from the header band's left end
 -- Home's tiles: a tile's height, its least width, the gap between tiles (as many across as fit, up
 -- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
@@ -2880,7 +2880,7 @@ end
 -- UI: the page's frames and state (one table: the functions below would close over more than Lua
 -- 5.1's 60 upvalues each otherwise). The rows column's items as drawn (UI.items), the stops among
 -- them (UI.stops: index into UI.items, in order), the page's own cursor (UI.sel: a stop's index).
-local UI = { rowPool = {}, headPool = {}, crumbs = {}, chips = {}, facts = {}, items = {}, stops = {}, sel = 1,
+local UI = { rowPool = {}, headPool = {}, crumbs = {}, facts = {}, items = {}, stops = {}, sel = 1,
 	HEAD_OPEN = 22, -- a heading that opens its list
 	FACTS_ROOM = 8 + 8 * 17 } -- under the preview's map: its eight lines of Small words, 4 between
 
@@ -4455,37 +4455,10 @@ local function drawTrail()
 	end
 end
 
--- the chips (a List's filter), the one on gold
+-- the chips (a List's filter, Style.Chips), the one on gold
 local function drawChips(model)
-	local chips = model.chips
-	UI.chipBar:SetShown(chips ~= nil)
-	if not chips then return end
-	local x = 6
-	for i = 1, math.max(#chips, #UI.chips) do
-		local b = UI.chips[i]
-		local c = chips[i]
-		if c then
-			if not b then
-				b = WC.ChildFrame("Button", UI.chipBar, true)
-				b.text = b:CreateFontString(nil, "OVERLAY", S.FONT.caption)
-				b.text:SetPoint("CENTER", 0, S.Line(S.SIZE.caption))
-				b:SetScript("OnClick", function(self) UI.setFilter(self.key) end)
-				S.Hover(b)
-				UI.chips[i] = b
-			end
-			b.key = c.key
-			b.text:SetText(c.name)
-			local on = c.key == model.chip
-			b.text:SetTextColor(unpack(on and S.HEAD or { 0.7, 0.68, 0.62 }))
-			b:SetSize(b.text:GetStringWidth() + 12, CHIP_H)
-			b:ClearAllPoints()
-			b:SetPoint("LEFT", UI.chipBar, "LEFT", x, 0)
-			b:SetShown(x + b:GetWidth() < UI.chipBar:GetWidth())
-			x = x + b:GetWidth() + 2
-		elseif b then
-			b:Hide()
-		end
-	end
+	UI.chipBar:SetShown(model.chips ~= nil)
+	if model.chips then UI.chipBar:Set(model.chips, model.chip, UI.setFilter) end
 end
 
 -- The rows column, Home's tiles. A list is laid out as numbers first (UI.slots: each item's top,
@@ -5166,12 +5139,7 @@ function UI.move(dx, dy)
 		drawPreview()
 	end
 end
-function UI.turnChip(dx)
-	local chips = UI.model.chips
-	local at = 1
-	for i, c in ipairs(chips) do if c.key == UI.model.chip then at = i end end
-	UI.setFilter(chips[(at - 1 + dx) % #chips + 1].key)
-end
+function UI.turnChip(dx) UI.setFilter(UI.chipBar:Turn(UI.model.chips, UI.model.chip, dx)) end
 
 -- triangle: the Map of what the page holds; on the Map, the nearest unwalked ground
 function UI.triangle()
@@ -5618,13 +5586,9 @@ local function build(p)
 	UI.count:SetPoint("RIGHT", -S.HEAD_END, S.Line(S.SIZE.title, S.SIZE.row))
 	UI.measure = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.title)
 	UI.measure:Hide()
-	UI.chipBar = CreateFrame("Frame", nil, p)
+	UI.chipBar = S.Chips(p)
 	UI.chipBar:SetPoint("TOPLEFT")
 	UI.chipBar:SetPoint("TOPRIGHT")
-	UI.chipBar:SetHeight(CHIP_H)
-	local cb = UI.chipBar:CreateTexture(nil, "BACKGROUND")
-	cb:SetAllPoints()
-	cb:SetColorTexture(0, 0, 0, 0.25)
 	UI.body = CreateFrame("Frame", nil, p)
 	UI.body:SetPoint("TOPLEFT")
 	UI.body:SetPoint("BOTTOMRIGHT")

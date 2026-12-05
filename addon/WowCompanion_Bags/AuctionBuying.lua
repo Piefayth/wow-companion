@@ -46,8 +46,10 @@ local function itemIcon(id) return C_Item.GetItemIconByID(id) end
 local cat = { at = nil, items = {}, order = {}, done = false, n = 0, unnamed = {}, waiting = 0, unloadable = 0, named = {}, version = 0,
 	orders = nil, ordered = 0 }
 X.cat = cat
+-- named: its words, and what the game says of it with the name (the level it needs, its quality)
 local function named(it, name)
-	it.name, it.words = name, B.Words(name)
+	local _, _, quality, _, level = C_Item.GetItemInfo(it.id)
+	it.name, it.words, it.level, it.quality = name, B.Words(name), level, quality
 	cat.named[#cat.named + 1] = it.id
 	it.namedAt = #cat.named
 end
@@ -63,6 +65,10 @@ local function under(it) return it.normal and it.low and it.low < it.normal end
 local ORDERS = {
 	{ "name", byName },
 	{ "sold", bySold },
+	{ "cheap", function(a, b)
+		if a.low ~= b.low then return a.low < b.low end
+		return byName(a, b)
+	end },
 	{ "under", function(a, b)
 		local ra, rb = a.low / a.normal, b.low / b.normal
 		if ra ~= rb then return ra < rb end
@@ -277,7 +283,7 @@ local function buyPlace(id)
 end
 -- An item's row is made as its key and how it speaks (says(id) -> detail, right); its words, icon
 -- and Buy page are made when first asked, which is when it is laid or drawn (a list of thousands
--- made every row's words at once: 25 ms in a frame). Its name is asked each time: it arrives late.
+-- made every row's words at once: 25 ms in a frame). A name still to come is asked each time.
 local ASK = {
 	name = function(r)
 		local it = cat.items[r.id]
@@ -292,7 +298,8 @@ local ROW = { __index = function(r, k)
 	local ask = ASK[k]
 	if not ask then return nil end
 	local v = ask(r)
-	if k ~= "name" then rawset(r, k, v) end
+	-- a name still to come is asked again; once come, kept
+	if v ~= WAIT then rawset(r, k, v) end
 	return v
 end }
 local function itemRow(id, says)
@@ -302,7 +309,18 @@ local function upSays(id)
 	local it = cat.items[id]
 	return ("%s up"):format(WC.Style.Count(it.up)), money(it.low)
 end
-local function upRow(it) return itemRow(it.id, upSays) end
+-- one row an item says "N up" with, made once a catalogue and shared by every list that shows it
+-- (thousands made again at each letter typed were a collector's pause in the frame)
+local upRows = {}
+local function upRow(it)
+	if upRows.version ~= cat.version then upRows = { version = cat.version } end
+	local row = upRows[it.id]
+	if not row then
+		row = itemRow(it.id, upSays)
+		upRows[it.id] = row
+	end
+	return row
+end
 -- the read being built and its orders sorted, as a bar under the band
 local function progress()
 	local n, total = X.Reading()
@@ -846,9 +864,10 @@ function X.front.items(tool)
 	if X.query ~= "" then
 		if X.Reading() then return out end
 		local found = matches()
+		-- the rows are shared with the lists: the first carries the count's label on a row of its own
+		-- standing for it
 		for i, row in ipairs(found) do
-			row.label = i == 1 and ("%s FOUND"):format(WC.Style.Count(#found)) or nil
-			out[#out + 1] = row
+			out[#out + 1] = i == 1 and setmetatable({ label = ("%s FOUND"):format(WC.Style.Count(#found)) }, { __index = row }) or row
 		end
 		return out
 	end

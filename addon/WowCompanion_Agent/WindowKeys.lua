@@ -173,55 +173,14 @@ moveKey("WCWindowMoveRight", 1, 0)
 moveKey("WCWindowMoveUp", 0, -1)
 moveKey("WCWindowMoveDown", 0, 1)
 
--- A key's glyph on the thing it changes (L1 and R1 on the end tabs, the d-pad on
--- a row of views): lit while the window holds the keys
+-- A key's glyph on the thing it changes (L1 and R1 on the end tabs): lit while the window holds
+-- the keys
 function WC.Window.KeyGlyph(parent, key)
 	local g = parent:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 	g:SetText(WowCompanion_Glyph(key))
 	g:SetAlpha(glyphAlpha())
 	glyphs[#glyphs + 1] = g
 	return g
-end
-
--- A row of views along a page's top, stepped by the d-pad's left and right
--- (the page's pad.step), never by the cursor. WC.Window.Views(page, names, pick)
--- -> views: views.body, the page below the row; views:Paint(i, dim) lights view i
--- (dim[j] true: view j dimmed, nothing in it, so a step there is not spent finding
--- that out); a press on one calls pick(i).
-local VIEW_STRIP, VIEW_KEY_ROOM = 36, 28 -- the d-pad's glyph, outside each end
-function WC.Window.Views(p, names, pick)
-	local views = { tabs = {} }
-	local body = CreateFrame("Frame", nil, p)
-	body:SetPoint("TOPLEFT", 0, -VIEW_STRIP - WC.Style.BLEED_Y)
-	body:SetPoint("BOTTOMRIGHT")
-	views.body = body
-	local strip = CreateFrame("Frame", nil, p)
-	strip:SetPoint("TOPLEFT")
-	strip:SetPoint("TOPRIGHT")
-	strip:SetHeight(VIEW_STRIP - 4)
-	for i, name in ipairs(names) do
-		local b = WC.Style.ChoiceRow(strip)
-		b.text:SetPoint("LEFT", 2, 0)
-		b.text:SetPoint("RIGHT", -2, 0)
-		b.text:SetJustifyH("CENTER")
-		b:SetText(name)
-		b:SetScript("OnClick", function() pick(i) end)
-		views.tabs[i] = b
-	end
-	WC.Window.KeyGlyph(strip, "PADDLEFT"):SetPoint("CENTER", strip, "LEFT", VIEW_KEY_ROOM / 2, 0)
-	WC.Window.KeyGlyph(strip, "PADDRIGHT"):SetPoint("CENTER", strip, "RIGHT", -VIEW_KEY_ROOM / 2, 0)
-	WC.MarkIgnored(strip)
-	function views:Paint(chosen, dim)
-		local w = (strip:GetWidth() - 2 * VIEW_KEY_ROOM) / #self.tabs
-		for i, b in ipairs(self.tabs) do
-			b:ClearAllPoints()
-			b:SetPoint("TOPLEFT", VIEW_KEY_ROOM + (i - 1) * w, 0)
-			b:SetSize(w, VIEW_STRIP - 4)
-			b:SetChosen(i == chosen)
-			b:SetAlpha(dim and dim[i] and i ~= chosen and 0.45 or 1)
-		end
-	end
-	return views
 end
 
 -- The d-pad is all the page's: the cursor cannot move, so it is not drawn

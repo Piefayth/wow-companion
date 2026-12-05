@@ -562,43 +562,53 @@ WC.Module("Style"):On("INPUT_MODE", function(mouse)
 	for _, p in ipairs(pressed) do p:SetAlpha(mouse and PRESSED or 0) end
 end)
 
--- A choice in a page's strip of views (WC.Window.Views): its name in NAME on the well's
--- stone; the chosen one a plate of the replies' slate between two of the
--- chat's vines, its name lit. row:SetChosen(on); row.text its name.
-function Style.ChoiceRow(parent)
-	local b = CreateFrame("Button", nil, parent)
-	Style.Hover(b)
-	local plate = b:CreateTexture(nil, "BACKGROUND")
-	Style.Stone(plate, "claude")
-	plate:SetAllPoints()
-	local parts = { plate }
-	for _, edge in ipairs({ "TOP", "BOTTOM" }) do
-		local f = CreateFrame("Frame", nil, b)
-		f:SetHeight(16)
-		f:SetPoint("LEFT", b, edge .. "LEFT")
-		f:SetPoint("RIGHT", b, edge .. "RIGHT")
-		Style.VineLine(f, "", false, true, true)
-		parts[#parts + 1] = f
+-- A list's views (the Compendium's filter, the Auction tab's ways of reading a list): one strip of
+-- chips across the page's top, small words on a dark band, the chosen one pale bronze, a dim one (it
+-- holds nothing) darker; left and right step along it (the page's), a click picks one. Style.Chips(
+-- parent) -> bar (Style.CHIP_H tall, anchored by its owner); bar:Set(chips, chosen, pick) with chips
+-- { { key, name, dim } }, chosen a key, pick(key) at a click; bar:Turn(chips, chosen, dx) -> the key
+-- dx along from chosen, round the ends.
+Style.CHIP_H = 24
+function Style.Chips(parent)
+	local bar = CreateFrame("Frame", nil, parent)
+	bar:SetHeight(Style.CHIP_H)
+	local band = bar:CreateTexture(nil, "BACKGROUND")
+	band:SetAllPoints()
+	band:SetColorTexture(0, 0, 0, 0.25)
+	local made = {}
+	function bar:Set(chips, chosen, pick)
+		local x = 6
+		for i = 1, math.max(#chips, #made) do
+			local b, c = made[i], chips[i]
+			if c then
+				if not b then
+					b = WC.ChildFrame("Button", bar, true)
+					b.text = b:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
+					b.text:SetPoint("CENTER", 0, Style.Line(Style.SIZE.caption))
+					b:SetScript("OnClick", function(self) if self.pick then self.pick(self.key) end end)
+					Style.Hover(b)
+					made[i] = b
+				end
+				b.key, b.pick = c.key, pick
+				b.text:SetText(c.name)
+				local on = c.key == chosen
+				b.text:SetTextColor(unpack(on and Style.HEAD or c.dim and { 0.45, 0.43, 0.4 } or { 0.7, 0.68, 0.62 }))
+				b:SetSize(b.text:GetStringWidth() + 12, Style.CHIP_H)
+				b:ClearAllPoints()
+				b:SetPoint("LEFT", bar, "LEFT", x, 0)
+				b:SetShown(x + b:GetWidth() < bar:GetWidth())
+				x = x + b:GetWidth() + 2
+			elseif b then
+				b:Hide()
+			end
+		end
 	end
-	-- the words over the vines, which reach 8 into the row
-	local face = CreateFrame("Frame", nil, b)
-	face:SetAllPoints()
-	face:SetFrameLevel(b:GetFrameLevel() + 2)
-	b.face = face
-	local text = face:CreateFontString(nil, "OVERLAY", Style.FONT.row)
-	text:SetPoint("LEFT", 12, 0)
-	text:SetPoint("RIGHT", -8, 0)
-	text:SetJustifyH("LEFT")
-	text:SetWordWrap(false)
-	b:SetFontString(text)
-	b.text = text
-	function b:SetChosen(on)
-		for _, t in ipairs(parts) do t:SetShown(on) end
-		text:SetTextColor(unpack(on and Style.NAME_LIT or Style.NAME))
-		self.chosen = on
+	function bar:Turn(chips, chosen, dx)
+		local at = 1
+		for i, c in ipairs(chips) do if c.key == chosen then at = i end end
+		return chips[(at - 1 + dx) % #chips + 1].key
 	end
-	b:SetChosen(false)
-	return b
+	return bar
 end
 
 -- The bark rim's art (tools/make_listitem_art.py): a nine-slice, corners 8
