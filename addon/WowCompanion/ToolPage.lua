@@ -227,6 +227,8 @@ function WC.ToolPage(p, home, name)
 				f.right:ClearAllPoints()
 				f.right:SetPoint("TOPRIGHT", parent, "TOPLEFT", x0 + block, y)
 				f.right:SetText(l.value or "")
+				-- a fact: its name in NAME at the left, its value in HEAD at the right (the art direction)
+				f.right:SetTextColor(S.HEAD[1], S.HEAD[2], S.HEAD[3])
 				local rw = (l.value and l.value ~= "") and (f.right:GetStringWidth() + 14) or 0
 				f.left:ClearAllPoints()
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
@@ -236,6 +238,7 @@ function WC.ToolPage(p, home, name)
 					or kind == "title" and S.TITLE or nil
 				if c then f.left:SetTextColor(c[1], c[2], c[3])
 				elseif kind == "dim" then f.left:SetTextColor(S.NAME[1], S.NAME[2], S.NAME[3])
+				elseif l.value and l.value ~= "" then f.left:SetTextColor(S.NAME[1], S.NAME[2], S.NAME[3])
 				else f.left:SetTextColor(S.NAME_HL[1], S.NAME_HL[2], S.NAME_HL[3]) end
 				f.left:Show()
 				f.right:SetShown(rw > 0)

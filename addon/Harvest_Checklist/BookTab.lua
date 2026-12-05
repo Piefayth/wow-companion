@@ -3826,10 +3826,6 @@ function UI.solid(owner, layer, sub)
 	t:SetColorTexture(1, 1, 1, 1)
 	return t
 end
--- A tile's own art (Home's needs), made on the row that first shows one: a slab of the lighter
--- stone outlined in full bronze, the need's icon on the stone itself (no socket behind it: a box in
--- a box, the dark square behind icons the player names; visual critique r3), its selection the
--- rows' bronze wash inside the outline
 -- a tile's art (e4dac04, the player: "main screen dashboard is amazing, what a hit"): a slab of the
 -- lighter stone in the bark rim, its icon in Blizzard's action-button socket; chosen, the socket's
 -- own mouseover glow
