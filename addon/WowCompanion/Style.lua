@@ -349,7 +349,7 @@ Style.CLEAR = 4
 -- p.host.head): HEAD_H tall; a page's title HEAD_PAD in from its left end, on the line the
 -- pages' labels and icons start on (the well's inset, the page's, a label's: 7 + 12 + 8), its
 -- state HEAD_END in from its right end, on the rows' values' edge.
-Style.HEAD_H, Style.HEAD_PAD, Style.HEAD_END = 25, 27, 12
+Style.HEAD_H, Style.HEAD_PAD, Style.HEAD_END = 28, 27, 12
 Style.PAGE_X, Style.PAGE_Y = 12, 10
 Style.BLEED_X = Style.PAGE_X - Style.FLOOR
 Style.BLEED_Y = Style.PAGE_Y - Style.FLOOR
@@ -725,16 +725,18 @@ Style.SIZE = { title = 20, row = 16, caption = 13 }
 -- how far under a larger word's middle a smaller one's middle stands on the same baseline: the
 -- game's face sets its baseline about 0.29 of its size over its box's foot, its box 1.0 of its size
 function Style.Baseline(larger, smaller) return (larger - smaller) * 0.21 end
--- Words centred in a container by their box sit high: the face's box leaves more under its
--- capitals than over them (measured on a test frame at the player's scale, 2026-12-05: the
--- capitals' ink 1.5 px over the box's middle at 20, 1.0 at 16 and at 13, in the UI face and the
--- chat's alike: about 0.065 of the size). The optical centre is the capitals' and figures' (a
--- line's descenders hang under it, its x-height sits a little low, as in any set line).
--- Style.Line(size, smaller) -> the y to anchor a word at so its line stands optically centred on
--- its container's middle: size the line's largest word's, smaller this word's when it is a
--- smaller one on that line (on its baseline).
+-- Words centred in a container: the eye centres a word on its lowercase body, its ascenders and
+-- descenders balanced over and under it, never on its capitals (centred on the capitals' middle, the
+-- first rule here, every title, name and state read low and a title's descender touched the band's
+-- foot: the player, 2026-12-05). A font string centred by its box stands with that body under the
+-- box's middle: measured at the player's scale, a word's ascender-to-descender middle is 1.5 px
+-- under its box's at 20, 1.0 at 16, 0.5 at 13 (the chat's face at 16 as the UI's). So a centred
+-- word is raised by that: OPTICAL, in units. Style.Line(size, smaller) -> the y to anchor a word at
+-- so its line stands optically centred on its container's middle: size the line's largest word's,
+-- smaller this word's when it is a smaller one on that line (on its baseline).
+local OPTICAL = { [20] = 1.4, [16] = 0.9, [13] = 0.5 }
 function Style.Line(size, smaller)
-	return -(size * 0.065 + (smaller and Style.Baseline(size, smaller) or 0))
+	return (OPTICAL[size] or size * 0.06) - (smaller and Style.Baseline(size, smaller) or 0)
 end
 
 -- A scrolling list's rows, each a name (row.text, up to two lines) over a line of detail (row.detail)

@@ -139,14 +139,15 @@ end
 -- well, GAP inside the rim's inner edge, its foot leaving room for the legend's strip (FOOT,
 -- Jobs.lua: every page's keys).
 -- tools/make_frame_art.py draws the window at these numbers to check them.
-local RIM, TOP = 6, 36.4 -- the rim's width; the top pieces' height (the band and its rule)
-local BAND = 31 -- the band's foot, where the art's rule begins
+local RIM, TOP = 6, 39.4 -- the rim's width; the top pieces' height (the band and its rule)
+local BAND = 34 -- the band's foot, where the art's rule begins (28 inside the rim: a title's
+-- ascenders and descenders Style.CLEAR from its edges)
 local GAP = 7
 -- RULE_FOOT: the band's rule's foot; FOOT: the legend's strip under the well, tall enough for a
 -- prompt's glyph as drawn (Style.LEGEND's box and the art past it: about 30) with Style.CLEAR over
 -- and under it (at 20, every tab's glyphs stood over the well's border and the rim, the player,
 -- 2026-12-05; tools/test_tabs.py holds it)
-local RULE_FOOT, FOOT = 34, 40
+local RULE_FOOT, FOOT = 37, 40
 local WELL_TOP = RULE_FOOT + GAP
 
 -- The window's foot, with the keyboard and mouse: what the window offers to
@@ -176,7 +177,7 @@ local FOOT_DIVIDER = { 4, 14 }
 -- stretched; JOIN_H tall, down to the band's rule's foot). The first piece is
 -- TABS_X in; each next its width and TAB_GAP on. The focus glow (FocusArt.lua) is drawn for
 -- these numbers.
-local TAB_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Tab-%s-5]]
+local TAB_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Tab-%s-6]]
 local PLAQUE_W, PLAQUE_H, PLAQUE_UP = 80, 34, 30
 local IDLE_HEAD = 7
 local RISE, JOIN_SIDE, JOIN_INNER = 26, 8, 12.5
@@ -245,7 +246,7 @@ local CLOSE, CLOSE_PAD = 14, 3 -- the close button, inside the band, CLOSE_PAD f
 -- Our own frame art (tools/make_frame_art.py) on an owner's NineSlice pieces,
 -- on the owner's bounds: every piece rim wide, the top corners and edge top
 -- tall, so a corner and the edge beside it share their pixels on screen.
-local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-%s-23]]
+local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-%s-24]]
 local function dress(owner, art, rim, top)
 	local slice = owner.NineSlice
 	if not slice then return end
@@ -673,7 +674,9 @@ local function buildTabs(frame, messages)
 			-- after PanelTemplates_SelectTab's own font and place: the name
 			-- centred in the face over the rim (the chosen tab's inside its rim)
 			tab:SetDisabledFontObject(TAB_FONT_LIT)
-			tab.Text:SetPoint("CENTER", tab, "CENTER", 0, (chosen and (RISE - RIM - TAB_H) / 2 or 0) + WC.Style.Line(WC.Style.SIZE.row))
+			-- every tab's name on one line, the chosen one's too (its face is taller: its name
+			-- stays on the row's baseline)
+			tab.Text:SetPoint("CENTER", tab, "CENTER", 0, WC.Style.Line(WC.Style.SIZE.row))
 			tab.keyNext:SetShown(i == #frame.Tabs)
 		end
 		WC.FocusArt.Dress(frame, frame.Tabs[id].plaque)

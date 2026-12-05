@@ -32,7 +32,7 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 from make_scrollbar_art import write_tga, LIGHT, HALF, FOCUS_GLOW
 
-VERSION = 23
+VERSION = 24
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 K = 32  # px a unit drawn; every piece is averaged down from this
@@ -40,8 +40,8 @@ K = 32  # px a unit drawn; every piece is averaged down from this
 # the frame, in units from the rim's outer edge
 RIM = 6.0  # the rim's width
 CHAMFER = 4.0  # its corners cut at 45 degrees
-RULE = (31.0, 34.0)  # the rule under the title band (the band holds each page's header: 25 units)
-TOP_H = 36.4  # the top pieces' height: rim, band, rule and its shadow
+RULE = (34.0, 37.0)  # the rule under the band (the band holds each page's header: 28 units, a 20-unit title's ascenders and descenders 4 clear of its edges)
+TOP_H = 39.4  # the top pieces' height: rim, band, rule and its shadow
 N = 60.0  # the drawn frame's side, the pieces cut from it
 
 # the washed-out bronze of the chat's scroll bar and dividers (make_scrollbar_art.py's
@@ -466,7 +466,7 @@ SIZE = (760.0, 520.0)
 SHOT = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "shots", "full4.png")
 SLATE = os.path.join(ROOT, "addon", "WowCompanion", "Art", "%s-6.tga")  # Style.lua's STONE
 GLOW_ART = os.path.join(OUT, "Focus-%s-2.tga")  # make_focus_art.py's: Glow and Tab, -<style> after either
-TAB_ART = os.path.join(OUT, "Tab-%s-5.tga")  # make_tab_art.py's
+TAB_ART = os.path.join(OUT, "Tab-%s-6.tga")  # make_tab_art.py's
 
 # Window.lua's layout, in units
 RIM, GAP, FOOT, WELL = 6.0, 7.0, 20.0, 130.0

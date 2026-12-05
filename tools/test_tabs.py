@@ -51,7 +51,8 @@ def foot(window):
         held.append("ConvList.lua changes a chord's face as it draws: the band's glyphs are held to one face here")
     chord = round(num(r"local CHORD = ([\d.]+)", conv) * scale_n / scale_d) * faces[face] / 12.6 * scale_d / scale_n
     inside("a conversation's chord in the band", chord, band)
-    inside("the band's title", ink(faces["title"]), band)
+    # a title's ink from its ascenders to its descenders: 20 px of a 22 px box at 20 (measured)
+    inside("the band's title", faces["title"] * 20 / 22, band)
     pad, icon = num(r"local PAD, GAP, INSET = ([\d.]+)", style), num(r"local ICON = ([\d.]+)", style)
     inside("a row's icon", icon, 2 * pad + faces["row"])
     inside("a Compendium row's icon", 24, num(r"local ROW_H, HEAD_H, CHIP_H = ([\d.]+)", book))
