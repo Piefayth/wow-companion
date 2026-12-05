@@ -594,6 +594,16 @@ function Style.Progress(parent)
 	return bar
 end
 
+-- How long ago a time was, as every page of ours says it: "just now", "40 min ago", "10 h ago",
+-- "3 d ago"
+function Style.Ago(t)
+	local s = math.max(0, time() - t)
+	if s < 90 then return "just now" end
+	if s < 5400 then return ("%d min ago"):format(math.floor(s / 60 + 0.5)) end
+	if s < 172800 then return ("%d h ago"):format(math.floor(s / 3600 + 0.5)) end
+	return ("%d d ago"):format(math.floor(s / 86400 + 0.5))
+end
+
 -- A distance in yards and a count, as every page of ours says them: whole yards, thousands
 -- grouped as the game groups them (BreakUpLargeNumbers), never another unit
 function Style.Count(n)

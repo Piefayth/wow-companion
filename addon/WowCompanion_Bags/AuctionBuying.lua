@@ -14,14 +14,7 @@ WC.AuctionBuying = X
 local function T() return WC.Trade end
 local function Mk() return WC.Market end
 local function money(c) return WC.AuctionMoney(c or 0) end
-local function ago(t)
-	if not t then return "never read" end
-	local s = time() - t
-	if s < 90 then return "just now" end
-	if s < 5400 then return ("%d min ago"):format(math.floor(s / 60 + 0.5)) end
-	if s < 172800 then return ("%d h ago"):format(math.floor(s / 3600 + 0.5)) end
-	return ("%d days ago"):format(math.floor(s / 86400 + 0.5))
-end
+local function ago(t) return t and WC.Style.Ago(t) or "never read" end
 X.ago = ago
 local function house() return Mk().Open() or Mk().Home() end
 local function open() return Mk().Open() ~= nil end

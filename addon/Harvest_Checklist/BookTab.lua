@@ -1454,13 +1454,8 @@ function MK.facts(house, id, withReads)
 	f.perDay = ev and ev.perDay
 	return f
 end
--- a read's age in words ("40 min ago", "17 hours ago", "3 days ago")
-function MK.ago(t)
-	local s = math.max(0, time() - t)
-	if s < 3600 then return ("%d min ago"):format(math.floor(s / 60 + 0.5)) end
-	if s < 2 * 86400 then return plural(math.floor(s / 3600 + 0.5), "hour ago", "hours ago") end
-	return plural(math.floor(s / 86400 + 0.5), "day ago", "days ago")
-end
+-- a read's age, as every page says one
+MK.ago = S.Ago
 -- an item's price facts as the preview's lines
 function MK.priceLines(f)
 	local out = {}
@@ -1468,7 +1463,7 @@ function MK.priceLines(f)
 	elseif f.read then out[#out + 1] = "None up at the newest read" end
 	if f.usualLo then out[#out + 1] = ("Usual %s to %s"):format(money(f.usualLo), money(f.usualHi)) end
 	if f.perDay then out[#out + 1] = f.perDay >= 1 and ("Leaves about %d a day"):format(math.floor(f.perDay + 0.5)) or "Leaves under 1 a day" end
-	if f.read then out[#out + 1] = ("%s, read %s"):format(f.house, MK.ago(f.read)) end
+	if f.read then out[#out + 1] = ("%s   %s"):format(f.house, MK.ago(f.read)) end
 	return out
 end
 -- every item of the house's history made into facts, a few milliseconds a frame; true once all are
@@ -1582,12 +1577,12 @@ function MK.list(ent)
 			end
 		end
 		if #out == 0 then out[1] = { note = "Nothing of yours the house has read: what you carry, post or the fund holds shows here.", key = "note" } end
-		return out, false, ("%s, read %s"):format(MK.house(), MK.ago(latest.taken))
+		return out, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
 	end
 	-- every item's facts not made yet: nothing shown but the page's one status (the market's reader)
 	if MK.qi <= #MK.queue then return {}, true end
 	-- made once for this read of the house and this filter: a draw shows the same rows again
-	local right = ("%s, read %s"):format(MK.house(), MK.ago(latest.taken))
+	local right = ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
 	if MK.made[filter] then return MK.made[filter].rows, false, right end
 	local ids = {}
 	for id, f in pairs(MK.summary) do
@@ -2255,7 +2250,7 @@ function M.itemSections(id)
 		end
 		local sell = R.ItemSellPrice(id)
 		if sell and sell > 0 then rows[#rows + 1] = { key = "price:vendor", name = "Vendor", right = money(sell) } end
-		if #rows > 0 then out[#out + 1] = { label = "Price", right = f.read and ("read %s"):format(MK.ago(f.read)) or "", rows = rows } end
+		if #rows > 0 then out[#out + 1] = { label = "Price", right = f.read and MK.ago(f.read) or "", rows = rows } end
 		-- when it sells: the units seen leaving the house, by the part of the day of the read that saw
 		-- them gone (a read sees what left since the one before, so a part of the day is when it was seen)
 		local parts, gone = { 0, 0, 0, 0 }, 0
@@ -2596,7 +2591,7 @@ local function homeItems(ent)
 				end
 			end
 		end
-		status.note = ("%s things known"):format(S.Count(known))
+		status.note = ("%s known"):format(S.Count(known))
 	end
 	local so = C.Ready() and "" or " so far"
 	out[#out + 1] = { heading = pmap and zoneName(pmap) or "Here", key = "head:here" }
@@ -2608,14 +2603,14 @@ local function homeItems(ent)
 	if WC.Market then
 		local latest = WC.Market.Latest(WC.Market.Home())
 		out[#out + 1] = { key = "home:market", name = "Market", go = P.list("market", nil, "Market"), atlas = "Auctioneer",
-			right = latest and ("read %s"):format(MK.ago(latest.taken)) or "not read yet" }
+			right = latest and MK.ago(latest.taken) or "never read" }
 	end
 	local D = WC.LootData
 	if D and D.Haul then
 		local _, _, worth = haulList({ filter = "all" })
 		local k = D.Haul("session").k or 0
 		out[#out + 1] = { key = "home:haul", name = "Haul", go = P.list("haul", nil, "Haul"), atlas = "VignetteLoot",
-			right = ("%s, %s this session"):format(worth ~= "" and worth or money(0), plural(k, "kill", "kills")) }
+			right = ("%s   %s"):format(worth ~= "" and worth or money(0), plural(k, "kill", "kills")) }
 	end
 	out[#out + 1] = { heading = "Nearest", key = "head:nearest" }
 	-- a tile: the nearest answer here; else the nearest thing here that might answer but no record
