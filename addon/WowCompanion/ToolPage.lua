@@ -144,6 +144,9 @@ function WC.ToolPage(p, home, name)
 	local detail = CreateFrame("Frame", nil, body)
 	detail:SetPoint("TOPRIGHT")
 	detail:SetPoint("BOTTOMRIGHT")
+	-- what the panel holds never runs on past the well (at Small a ladder's lines stood over the
+	-- legend and under the window)
+	detail:SetClipsChildren(true)
 	tool.body, tool.detail, tool.divider = body, detail, divider
 	tool.page = { scroll = scroll, content = content, detail = detail, rows = rows }
 

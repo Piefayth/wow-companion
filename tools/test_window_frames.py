@@ -151,23 +151,35 @@ WC.Pad = { Chord = function(k) return k == "" and { "PADSOCIAL" } or { "PAD" .. 
 WowCompanion_Glyph = function() return "[g]" end
 WowCompanion_SetConversation = function() end
 WC.Window = { Menu = function() end }
-local frame, well = {}, CreateFrame("Frame")
-well.w, well.h = 900, 28
-WC.Companion.ConvList(frame, well)
-local function places()
+local function build(w)
+	local frame, well = {}, CreateFrame("Frame")
+	well.w, well.h = w, 28
+	WC.Companion.ConvList(frame, well)
+	return frame
+end
+local function places(frame)
 	local out = {}
 	for key, b in pairs(frame.convButtons) do out[key] = b.point and b.point[4] end
 	return out
 end
-local before = places()
-for _, key in ipairs({ "l2", "", "quick" }) do
-	for _, word in ipairs({ "1s", "35s", "999s", "new", "|A:voicechat-icon-mic:16:16|a", "" }) do
-		frame.convButtons[key].Paint(WC.Conversations.Label(key), word)
-		for k, x in pairs(places()) do
-			assert(x == before[k], ("the conversation %q moved from %s to %s as %q showed %q"):format(k, tostring(before[k]), tostring(x), key, word))
-		end
+local function still(frame, before, key, word)
+	frame.convButtons[key].Paint(WC.Conversations.Label(key), word)
+	for k, x in pairs(places(frame)) do
+		assert(x == before[k], ("the conversation %q moved from %s to %s as %q showed %q"):format(k, tostring(before[k]), tostring(x), key, word))
 	end
 end
+-- a band with room: nothing moves as a state comes, ticks or goes (the stand-in draws a letter 6
+-- wide and the mic's escape as its letters, so "room" here is wide)
+local wide = build(2400)
+local before = places(wide)
+for _, key in ipairs({ "l2", "", "quick" }) do
+	for _, word in ipairs({ "1s", "35s", "999s", "new", "|A:voicechat-icon-mic:16:16|a", "" }) do still(wide, before, key, word) end
+end
+-- a band too narrow for every place's room: a place may move as a state comes or goes, never as it ticks
+local narrow = build(900)
+narrow.convButtons["l2"].Paint(WC.Conversations.Label("l2"), "1s")
+local ticking = places(narrow)
+for _, word in ipairs({ "2s", "35s", "999s" }) do still(narrow, ticking, "l2", word) end
 """
 
 

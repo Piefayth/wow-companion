@@ -78,7 +78,7 @@ function WC.Companion.ConvList(frame, well)
 		local rest, marks, total = {}, {}, 0
 		local stateRoom = 0
 		for _, said in ipairs(STATES) do stateRoom = math.max(stateRoom, width(said)) end
-		local function words(chords)
+		local function words(chords, rooms)
 			total = -GAP
 			for _, key in ipairs(keys) do
 				local b = buttons[key]
@@ -91,13 +91,18 @@ function WC.Companion.ConvList(frame, well)
 				b.mark:SetPoint("LEFT", b.name, "RIGHT", MARK_GAP, word and -S.Baseline(S.SIZE.row, S.SIZE.caption) or 0)
 				b.mark:SetText(text)
 				b.mark:SetAlpha(alpha)
-				marks[key] = MARK_GAP + math.max(stateRoom, chords and not WC.Mouse() and width(chordText(key)) or 0)
+				-- its room after its name: for a chord or any state; in a band too narrow for
+				-- that, for a state only where one stands (a place then moves as a state comes
+				-- or goes, never as it ticks)
+				local room = math.max((rooms or b.word ~= "") and stateRoom or 0, chords and not WC.Mouse() and width(chordText(key)) or 0)
+				marks[key] = room > 0 and (MARK_GAP + room) or 0
 				rest[key] = b.name:GetStringWidth()
 				total = total + rest[key] + marks[key] + GAP
 			end
 		end
-		words(true)
-		if total > W - END - taken then words(false) end
+		words(true, true)
+		if total > W - END - taken then words(false, true) end
+		if total > W - END - taken then words(false, false) end
 		-- every conversation's place at the right, in order; names still too long for the room
 		-- between the title and the right end are cut alike
 		local over = math.max(0, total - (W - END - taken))
