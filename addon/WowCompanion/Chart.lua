@@ -19,7 +19,7 @@
 local S = WC.Style
 
 local PAD = 0.1 -- the share of the prices' span left above and below them
-local DOT = 5
+local DOT = 6 -- a read; the newest larger and bright
 
 function WC.ChartLayout(reads, from, to, line, w, h, strip)
 	local out = { dots = {}, bars = {}, ticks = {} }
@@ -63,27 +63,37 @@ local function short(c)
 end
 
 local EASE = 12 -- how quickly the range comes to its target, a second's share (exponential)
-local STRIP = 18
+local STRIP = 28 -- the strip of what left, under the prices on the same time axis
 
 function WC.Chart(parent)
 	local c = CreateFrame("Frame", nil, parent)
 	local back = c:CreateTexture(nil, "BACKGROUND")
 	back:SetAllPoints()
 	back:SetColorTexture(0, 0, 0, 0.35)
+	-- a thin bronze frame closes the plot, so it sits in the page's structure
+	for i, edge in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+		local r = c:CreateTexture(nil, "BORDER")
+		r:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.55)
+		r:SetPoint(edge[1])
+		r:SetPoint(edge[2])
+		if i <= 2 then r:SetHeight(1) else r:SetWidth(1) end
+	end
 	local plot = CreateFrame("Frame", nil, c)
-	plot:SetPoint("TOPLEFT", 34, -6)
-	plot:SetPoint("BOTTOMRIGHT", -6, 14)
+	plot:SetPoint("TOPLEFT", 44, -10)
+	plot:SetPoint("BOTTOMRIGHT", -10, 22)
 	local function text(justify)
-		local fs = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		fs:SetTextColor(unpack(S.DIM))
+		local fs = c:CreateFontString(nil, "OVERLAY", S.FONT.caption)
 		fs:SetJustifyH(justify)
 		return fs
 	end
 	local words = text("CENTER")
 	words:SetPoint("CENTER", plot)
 	local left, right = text("LEFT"), text("RIGHT")
-	left:SetPoint("TOPLEFT", plot, "BOTTOMLEFT", 0, -1)
-	right:SetPoint("TOPRIGHT", plot, "BOTTOMRIGHT", 0, -1)
+	left:SetPoint("TOPLEFT", plot, "BOTTOMLEFT", 0, -3)
+	right:SetPoint("TOPRIGHT", plot, "BOTTOMRIGHT", 0, -3)
+	-- the price line's own price, in a small lit tag at its right end inside the plot
+	local tag = c:CreateFontString(nil, "OVERLAY", S.FONT.caps)
+	tag:SetJustifyH("RIGHT")
 	local ticks = {}
 	for i = 1, 3 do ticks[i] = text("RIGHT") end
 	local pool, n = {}, 0
@@ -125,14 +135,21 @@ function WC.Chart(parent)
 		end
 		left:SetText(date("%b %d", from) or "")
 		right:SetText(to >= time() - 600 and "now" or date("%b %d", to) or "")
-		for _, b in ipairs(lay.bars) do rect(b.x - 1, 0, 3, b.h, S.BRONZE, 0.6, "ARTWORK") end
+		-- what left, a second series in a cooler tone
+		for _, b in ipairs(lay.bars) do rect(b.x - 1, 0, 3, b.h, { 0.55, 0.68, 0.8 }, 0.7, "ARTWORK") end
+		tag:SetShown(lay.lineY ~= nil)
 		if lay.lineY then
-			for px = 0, w - 8, 12 do rect(px, lay.lineY - 1, 8, 2, S.HEAD, 0.9, "ARTWORK") end
+			rect(0, lay.lineY - 0.5, w, 1, S.GOLD, 1, "ARTWORK")
+			tag:ClearAllPoints()
+			tag:SetPoint("BOTTOMRIGHT", plot, "BOTTOMLEFT", w - 2, lay.lineY + 2)
+			tag:SetText(short(line))
 		end
+		local newest = lay.dots[#lay.dots]
 		for _, d in ipairs(lay.dots) do
-			local lit = cursor and d.t == cursor
-			rect(d.x - DOT / 2, d.y - DOT / 2, DOT, DOT, lit and S.HEAD or { 0.82, 0.62, 0.36 }, 1, "OVERLAY")
-			if lit then rect(d.x, 0, 1, h, S.HEAD, 0.5, "ARTWORK") end
+			local lit = (cursor and d.t == cursor) or d == newest
+			local size = lit and DOT + 2 or DOT
+			rect(d.x - size / 2, d.y - size / 2, size, size, lit and S.HEAD or { 0.82, 0.62, 0.36 }, 1, "OVERLAY")
+			if cursor and d.t == cursor then rect(d.x, 0, 1, h, S.HEAD, 0.5, "ARTWORK") end
 		end
 	end
 	local function ease(_, dt)
