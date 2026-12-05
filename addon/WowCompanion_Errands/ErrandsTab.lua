@@ -412,7 +412,7 @@ local function build(p)
 		else
 			choose(entry.id)
 		end
-	end)
+	end, function() WC.Window.Menu() end)
 	detail.added = S.Font(detail, "GameFontHighlightSmall", S.DIM)
 	detail.added:SetPoint("TOPRIGHT", 0, -7)
 	detail.added:SetJustifyH("RIGHT")

@@ -5,6 +5,7 @@
 ## IconTexture: Interface\Icons\UI_Chat
 ## Group: WowCompanion
 ## Category: WoW Companion
+## OptionalDeps: Polestar, GearQuestForever, DungeonNav
 
 Engine.lua
 Perf.lua

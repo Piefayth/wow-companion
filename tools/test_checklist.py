@@ -49,7 +49,8 @@ For random records of what Harvest saw:
   9. T.Add (Places.lua) says a change exactly when the facts changed, and the facts from the
      records as Harvest hands them over equal those from the same records written and read back;
      Sources.lua with no Polestar answers nothing (no ground, no reach)
-  10. no file of the addon but Sources.lua names Polestar (what the tab shows, never "complete",
+  10. no Lua file of the addon but Sources.lua names Polestar (the .toc declares what Sources.lua
+     reads, tools/check_deps.py; what the tab shows, never "complete",
      is tools/test_checklist_window.py's)
 """
 import glob
@@ -390,7 +391,7 @@ def main():
     check(not S.HasGround() and S.Ground(1, 0, 0) is None and S.Reach(1, lua.table()) is None,
           "Sources answers without Polestar")
     # 10: Polestar is named only by the adapter
-    for path in glob.glob(os.path.join(ADDON, "*.lua")) + glob.glob(os.path.join(ADDON, "*.toc")):
+    for path in glob.glob(os.path.join(ADDON, "*.lua")):
         name = os.path.basename(path)
         if name != "Sources.lua":
             check("Polestar" not in open(path, encoding="utf-8").read(), "%s names Polestar" % name)

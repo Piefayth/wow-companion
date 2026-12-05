@@ -150,6 +150,11 @@ refused, so circle is bound the same way (measured 2026-11-27).
   `PlaceAction` from our editor was measured clean (the slot event comes after the call).
   `python -I tools/taint_audit.py` before and after a change says which. **`docs/taint-model.md`
   is the whole model**: how taint spreads, and every thing measured safe or not.
+- **Another addon is read through its API, never its saved table** (`WowCompanionMarketDB`,
+  `HarvestDB`...): a save's shape is its owner's to change. Read another addon's globals only
+  when it is loaded (`if Polestar then`, or the owner's own API), and our addons declare in their
+  .toc every addon they read (`tools/check_deps.py`, the player's rule of 2026-12-04: clean module
+  separation, no cycles, nothing depended on that could be done without).
 - **Look before calling.** `docs/api-surface.md` and `.tsv` give every one of the
   10,957 names a tier and its terms (protected, press only, out of combat, secret
   results in combat, read, change, dormant, Blizzard's own Lua). `docs/wow-ui-source`

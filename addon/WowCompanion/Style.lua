@@ -448,11 +448,12 @@ end
 -- (RAISED): a faint lit line along its top and left, a dark one along its
 -- right and bottom closing it there, and a
 -- shadow cast down onto what it lies on; chosen, the light stone, the same.
--- WC.Style.List(content, onEnter, onPress): list:Row(i) the i-th row, made once
+-- WC.Style.List(content, onEnter, onPress, onMenu): list:Row(i) the i-th row, made once
 -- (row:SetLines(name, detail), row:SetChosen(on), row.face for the caller's own
 -- marks, row.entry what onEnter and onPress are given, onEnter again on a press
 -- without onPress). onEnter is the row being chosen: as the cursor arrives, or
--- with the mouse at a click (its hover only lights the row).
+-- with the mouse at a click (its hover only lights the row). onMenu: a right click's, after
+-- choosing the row (the page's menu; Core reads no window of the Agent's).
 -- list:Label(i, text) puts a label over row i at the next Lay: where a run of rows changes (a
 -- plan's steps, "Price too low"), never a stop and never opened or closed (the player,
 -- 2026-12-04: a group is never a row; CLAUDE.md). list:Lay(n, y, gap, indent) stacks rows 1..n
@@ -555,7 +556,7 @@ end
 function Style.Yards(d) return Style.Count(d) .. " yd" end
 
 local LABEL_PAD = 16 -- a label's room above its row beyond its words' height
-function Style.List(content, onEnter, onPress)
+function Style.List(content, onEnter, onPress, onMenu)
 	local list = { rows = {}, labels = {}, pool = {}, tops = {}, labelTops = {} }
 	function list:Label(i, text) self.labels[i] = text end
 	function list:Row(i)
@@ -621,14 +622,14 @@ function Style.List(content, onEnter, onPress)
 		row:SetChosen(false)
 		Style.Hover(row)
 		-- with the mouse, a hover lights the row (Style.Hover) and a click chooses
-		-- it; a right click chooses it and opens the page's menu, as triangle does
+		-- it; a right click chooses it and opens the page's menu (onMenu), as triangle does
 		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 		row:SetScript("OnEnter", function(b) if b.entry and not WC.Mouse() then onEnter(b.entry, b) end end)
 		row:SetScript("OnClick", function(b, button)
 			if not b.entry then return end
 			if button == "RightButton" then
 				onEnter(b.entry, b)
-				if WC.Window and WC.Window.Menu then WC.Window.Menu() end
+				if onMenu then onMenu() end
 				return
 			end
 			if WC.Mouse() and onPress then onEnter(b.entry, b) end

@@ -2,7 +2,7 @@
 ## Title: WoW Companion: Bags
 ## Notes: A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room.
 ## Dependencies: WowCompanion, WowCompanion_Market
-## OptionalDeps: WowCompanion_Agent, SimpleController_Bags
+## OptionalDeps: WowCompanion_Agent, SimpleController_Bags, SimpleController_Keyboard, WowCompanion_Errands
 ## SavedVariables: WowCompanionBagsDB
 ## Group: WowCompanion
 

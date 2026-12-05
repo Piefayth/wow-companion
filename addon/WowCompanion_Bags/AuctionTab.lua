@@ -138,7 +138,7 @@ local function build(p)
 		elseif e.take then
 			WCMailCollect()
 		end
-	end)
+	end, function() if WC.Window then WC.Window.Menu() end end)
 	S.DetailHead(detail)
 	detail.chart = WC.Chart(detail)
 	detail.chart:SetPoint("TOPLEFT", detail.state, "BOTTOMLEFT", 0, -6)

@@ -5,6 +5,7 @@
 ## SavedVariables: SimpleControllerBagsDB
 ## IconTexture: Interface\Icons\INV_Misc_Bag_08
 ## Category: Simple Controller
+## OptionalDeps: SimpleController_Keyboard
 
 Sections.lua
 Lock.lua

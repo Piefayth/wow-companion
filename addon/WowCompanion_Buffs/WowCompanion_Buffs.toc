@@ -3,6 +3,7 @@
 ## Notes: Buffs you ask to watch: the bar button that casts one glows while it is missing.
 ## Dependencies: WowCompanion
 ## SavedVariablesPerCharacter: WowCompanionBuffsDB
+## OptionalDeps: SimpleController_Wheels
 
 BuffWatch.lua
 BuffGlow.lua
