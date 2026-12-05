@@ -129,6 +129,24 @@ def labels(src):
     return out
 
 
+def heads(src):
+    """One page's header in the header band at a time: each page's header frame (p.host.head) shown
+    exactly when its tab is chosen, by SelectTab, never by its page's OnShow/OnHide, which never fire
+    for a tab chosen while the window is closed (2026-12-04: Setup's "companion connected" left shown
+    under the Compendium's "8,288 known", the two drawn over each other). The band holds nothing but
+    the page headers (made by header()) and the Chat's own (a chat part, shown by SelectTab too)."""
+    out = []
+    select = re.search(r"(?ms)function frame\.SelectTab\(id\)\n(.*?)\n\tend\n", src)
+    if not select or "p.host.head:SetShown(i == id)" not in select.group(1):
+        out.append("SelectTab does not show each page's header exactly when its tab is chosen")
+    for m in re.finditer(r'(?m)^.*HookScript\("On(?:Show|Hide)", function\(\) head:(?:Show|Hide)\(\).*$', src):
+        out.append("a page's header shown by its page's visibility: %s" % m.group(0).strip())
+    for m in re.finditer(r"(?m)^.*CreateFrame\([^)]*frame\.head.*$", src):
+        if "local h = CreateFrame(\"Frame\", nil, frame.head)" not in m.group(0):
+            out.append("something besides a page's header made in the header band: %s" % m.group(0).strip())
+    return out
+
+
 def whole(v, p):
     return abs(v / p - round(v / p)) < 1e-6
 
@@ -182,6 +200,7 @@ def main():
     problems += titles(text)
     problems += labels(text)
     problems += legend_clear(text)
+    problems += heads(text)
     problems += scrolls()
     for p in problems:
         print("FAIL", p)

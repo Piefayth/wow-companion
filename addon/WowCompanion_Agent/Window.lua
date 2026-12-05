@@ -341,7 +341,7 @@ local function chatInsides(chatWell, messages)
 	return column, up, down, lip
 end
 
--- A page's header: its own frame in the window's header band, shown while it is (p.host.head); a page
+-- A page's header: its own frame in the window's header band, shown while its tab is chosen (p.host.head); a page
 -- that says only a title and a fact has them made here (title, fact)
 local function header(frame)
 	local h = CreateFrame("Frame", nil, frame.head)
@@ -368,8 +368,6 @@ local function buildTabs(frame, messages)
 		p:Hide()
 		local head = header(frame)
 		p.host = { head = head, left = LEFT - RIM }
-		p:HookScript("OnShow", function() head:Show() end)
-		p:HookScript("OnHide", function() head:Hide() end)
 		return p
 	end
 	pages[2] = page()
@@ -715,7 +713,12 @@ local function buildTabs(frame, messages)
 		for _, part in ipairs(frame.chatParts or {}) do part:SetShown(chat) end
 		frame.placeAsk()
 		pageWell:SetShown(not chat)
-		for i, p in pairs(pages) do p:SetShown(i == id) end
+		-- a page's header follows the choice itself, never its page's OnShow/OnHide: those never
+		-- fire for a tab chosen while the window is closed, and a header left shown lay under the next
+		for i, p in pairs(pages) do
+			p:SetShown(i == id)
+			p.host.head:SetShown(i == id)
+		end
 	end
 	frame.pages = pages
 	layTabs()
