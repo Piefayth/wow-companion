@@ -993,8 +993,11 @@ end
 -- The guide at a thing known only by an area (planted creature 4, seen by its plate alone): its
 -- area is its true shape (never the circle round it); outside it the arrow points at the shape's
 -- nearest point; inside it the arrow gives way (the aim held, no
--- point) and a line says so once, with the area's width; its nameplate appearing says it is in view
--- and, its one place reached, lets go. At a thing of several spots (planted creature 13, spoken to at
+-- point) and a line says so once, with the area's width (with no heat counted there: the old way); its
+-- nameplate appearing says it is in view and, its one place reached, lets go. With heat planted in
+-- its area (T.Occupancy's kept answer): the arrow at the hottest square looked at T.NEVER times or
+-- more (a tie the nearest), the line saying here and there; reaching it, then its plate, each go on
+-- to the next hottest; none left, the old way. At a thing of several spots (planted creature 13, spoken to at
 -- two places far apart): the nearest first, then the other once the first is reached, then let go.
 do
 	local GD = C.BookGuide
@@ -1077,6 +1080,73 @@ do
 				if WC.Aim.Holds("compendium") ~= beyond then problem("the guide after its plate in view: held %s, a place beyond its reach %s", tostring(WC.Aim.Holds("compendium")), tostring(beyond)) end
 				UNITGUIDS = nil
 				GD.stop()
+				if t.kind == "area" then
+					-- heat in the area: squares of it far enough apart that reaching one reaches no other
+					local P, S = C.Places, t.shape.step
+					local picked = {}
+					for j = t.shape.j0, t.shape.j1 do
+						local row = t.shape.rows[j]
+						for q = 1, row and #row or 0, 2 do
+							for i = row[q], row[q + 1] do
+								local x, y = (i + 0.5) * S, (j + 0.5) * S
+								local ok = #picked < 5
+								for _, o in ipairs(picked) do
+									if (o.x - x) ^ 2 + (o.y - y) ^ 2 < (2 * P.WINDOW + S) ^ 2 then ok = false end
+								end
+								if ok then picked[#picked + 1] = { i = i, j = j, x = x, y = y } end
+							end
+						end
+					end
+					if #picked == 5 then
+						-- the hottest (6 of 10), two the same (4 of 10), one hotter on too few looks (5 of
+						-- 5: never taken), one looked at often and never there
+						local counts = { { 6, 10 }, { 4, 10 }, { 4, 10 }, { 5, P.NEVER - 5 }, { 0, 30 } }
+						local cells = {}
+						for n, q in ipairs(picked) do
+							cells[q.j] = cells[q.j] or {}
+							cells[q.j][q.i] = { counts[n][2], counts[n][1] }
+						end
+						local f = C.Facts()
+						local kept = f.occ["4:" .. MAP]
+						f.occ["4:" .. MAP] = { answer = { step = S, cells = cells } }
+						local sx, sy = picked[5].x, picked[5].y -- inside, on the cold square
+						stand(sx, sy)
+						SAID = {}
+						GD.start({ e = e4, map = MAP, name = "Four" })
+						GD.step()
+						local h = GD.cur and GD.cur.heat
+						if not (h and h.x == picked[1].x and h.y == picked[1].y) then
+							problem("the guide in an area with heat did not aim at its hottest square")
+						else
+							if not said("Four: here 0 of 30 looks; hottest 6 of 10, %d+ yd") then
+								problem("the guide's heat line is not said (said %s)", table.concat(SAID, " | "))
+							end
+							-- reached: the next is the nearer of the two at 4 of 10, from there
+							stand(picked[1].x, picked[1].y)
+							GD.step()
+							local d2 = (picked[2].x - picked[1].x) ^ 2 + (picked[2].y - picked[1].y) ^ 2
+							local d3 = (picked[3].x - picked[1].x) ^ 2 + (picked[3].y - picked[1].y) ^ 2
+							local near, far = picked[2], picked[3]
+							if d3 < d2 then near, far = far, near end
+							h = GD.cur and GD.cur.heat
+							if not (h and h.x == near.x and h.y == near.y) then problem("the guide, its hottest square reached, did not go on to the nearest of the next hottest") end
+							-- its plate: on to the other
+							UNITGUIDS = { nameplate1 = "Creature-0-1-1-1-4-0000000001" }
+							GD.plate("nameplate1")
+							UNITGUIDS = nil
+							h = GD.cur and GD.cur.heat
+							if not (h and h.x == far.x and h.y == far.y) then problem("the guide, its plate in view on a hot square, did not go on to the next hottest") end
+							-- the last reached: none left (5 of 5 too few looks), the old way
+							stand(far.x, far.y)
+							GD.step()
+							if not GD.cur or GD.cur.heat then problem("the guide, every hot square reached, still aims at heat")
+							elseif not WC.Aim.Holds("compendium", "npc:4") then problem("the guide, every hot square reached, let go inside the area") end
+							HEATED = (HEATED or 0) + 1
+						end
+						GD.stop()
+						f.occ["4:" .. MAP] = kept
+					end
+				end
 			end
 		end
 	elseif WEST then
@@ -1108,6 +1178,7 @@ do
 		problem("planted creature 13 is not two spots")
 	end
 	if WEST and (GUIDED or 0) < 2 then problem("the guide's area and spots were not both walked through") end
+	if WEST and (HEATED or 0) < 1 then problem("the guide never walked an area's heat") end
 	C_Map.GetPlayerMapPosition = was
 	frames(1)
 end
