@@ -1,14 +1,13 @@
 """Ember: the light a square button of ours holds while it is the cursor's (the player, 2026-12-05:
 a list row's lamp laid on a tile cut through its words, a lit hairline was "sooo subtle", a
 gradient inside it "a glow in a frame"; "a glow would be good if it wasn't shit"). Drawn as the
-game's own ready glows are: warm, shaped to the thing, its brightness on the button's
+game's own ready glows are: additive, warm, shaped to the thing, its brightness on the button's
 own frame and just inside it, never a line added and never a bloom that needs room outside (the
 tiles stand 8 apart).
 
     python tools/make_glow_art.py      writes addon/WowCompanion/Art/Ember-<v>.tga
 
-One square texture, nine-sliced (Style.Ember), laid over the button (never added: over a pale frame
-the sum went white): colour in its RGB, strength in its alpha.
+One square texture, nine-sliced (Style.Ember), blend ADD: colour in its RGB, strength in its alpha.
 In units from the button's edge (the texture is PX pixels a unit):
 - the frame heats: a pale gold core a unit wide on the edge, amber a unit either side of it;
 - inside, a glow that drops fast and tails long, amber going to a deep orange-brown, gone by

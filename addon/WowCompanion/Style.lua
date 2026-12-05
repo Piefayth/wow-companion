@@ -691,10 +691,10 @@ end
 -- A square button of ours under the cursor holds Ember (tools/make_glow_art.py; the player, 2026-12-05:
 -- a row's lamp on a tile cut through its words, a lit hairline was "sooo subtle"; "a glow would be
 -- good if it wasn't shit"; this one "good" at EMBER, the glow alone marking it, its name as at
--- rest): one nine-slice, the button's own frame heating, a glow inside it that drops fast
--- and tails long, a small bloom outside, lit from above; its face a breath warmer. Laid over what is
--- under it, never added to it: no point is brighter than the art's own colour there, so a pale frame
--- or picture under it warms and never whitens (added, "parts are almost all the way white").
+-- rest): one additive nine-slice, the button's own frame heating, a glow inside it that drops fast
+-- and tails long, a small bloom outside, lit from above; its face a breath warmer. Additive is the
+-- glow: laid over with a normal blend it was a yellow paint, at any strength or tint (the player,
+-- 2026-12-05).
 -- Style.Ember(owner) -> ember, drawn by owner (hidden); ember:SetShown(on).
 local EMBER = 0.45          -- its strength (the art at 1 was "a little too strong")
 local EMBER_ART = { corner = 28, out = 6, cut = 56 / 144 } -- the texture's own (make_glow_art.py: CORNER, BLOOM, its corner's share)
@@ -709,6 +709,7 @@ function Style.Ember(owner)
 			local t = Style.Unsnapped(owner:CreateTexture(nil, "BORDER", nil, 7))
 			t:SetTexture(ART .. "Ember-2", "CLAMP", "CLAMP")
 			t:SetTexCoord(cut[j], cut[j + 1], cut[i], cut[i + 1])
+			t:SetBlendMode("ADD")
 			t:SetAlpha(EMBER)
 			t:SetPoint("TOPLEFT", owner, ys[i][1] .. xs[j][1], xs[j][2], ys[i][2])
 			t:SetPoint("BOTTOMRIGHT", owner, ys[i + 1][1] .. xs[j + 1][1], xs[j + 1][2], ys[i + 1][2])
@@ -717,6 +718,7 @@ function Style.Ember(owner)
 	end
 	local face = owner:CreateTexture(nil, "BACKGROUND", nil, 2)
 	face:SetColorTexture(1, 0.86, 0.62, 0.045 * EMBER)
+	face:SetBlendMode("ADD")
 	face:SetAllPoints()
 	ember[#ember + 1] = face
 	function ember:SetShown(on)
