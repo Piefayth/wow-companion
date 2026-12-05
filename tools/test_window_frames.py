@@ -57,9 +57,10 @@ local methods = {
 }
 -- a method of the game's (luagame.strict) this does not keep is a no-op, a name no frame has
 -- reads nil, so calling a misspelt one fails as in the game; a field never set reads nil, as on the game's frames
-Region.__index = function(_, k)
+Region.__index = function(s, k)
 	if methods[k] then return methods[k] end
-	if type(k) == "string" and Known(k) then return function() end end
+	-- a bare widget answers the client's widget methods; a frame made from a template its mixins' too
+	if type(k) == "string" and (Widget(k) or (rawget(s, "template") and Known(k))) then return function() end end
 end
 function CreateFrame(kind, name, parent, template)
 	if parent ~= nil and DRAWING then

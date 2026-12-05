@@ -691,8 +691,10 @@ end
 -- A square button of ours under the cursor holds Ember (tools/make_glow_art.py; the player, 2026-12-05:
 -- a row's lamp on a tile cut through its words, a lit hairline was "sooo subtle"; "a glow would be
 -- good if it wasn't shit"; this one "good" at EMBER, the glow alone marking it, its name as at
--- rest): one additive nine-slice, the button's own frame heating, a glow inside it that drops fast
--- and tails long, a small bloom outside, lit from above; its face a breath warmer.
+-- rest): one nine-slice, the button's own frame heating, a glow inside it that drops fast
+-- and tails long, a small bloom outside, lit from above; its face a breath warmer. Laid over what is
+-- under it, never added to it: no point is brighter than the art's own colour there, so a pale frame
+-- or picture under it warms and never whitens (added, "parts are almost all the way white").
 -- Style.Ember(owner) -> ember, drawn by owner (hidden); ember:SetShown(on).
 local EMBER = 0.45          -- its strength (the art at 1 was "a little too strong")
 local EMBER_ART = { corner = 28, out = 6, cut = 56 / 144 } -- the texture's own (make_glow_art.py: CORNER, BLOOM, its corner's share)
@@ -707,7 +709,6 @@ function Style.Ember(owner)
 			local t = Style.Unsnapped(owner:CreateTexture(nil, "BORDER", nil, 7))
 			t:SetTexture(ART .. "Ember-2", "CLAMP", "CLAMP")
 			t:SetTexCoord(cut[j], cut[j + 1], cut[i], cut[i + 1])
-			t:SetBlendMode("ADD")
 			t:SetAlpha(EMBER)
 			t:SetPoint("TOPLEFT", owner, ys[i][1] .. xs[j][1], xs[j][2], ys[i][2])
 			t:SetPoint("BOTTOMRIGHT", owner, ys[i + 1][1] .. xs[j + 1][1], xs[j + 1][2], ys[i + 1][2])
@@ -716,7 +717,6 @@ function Style.Ember(owner)
 	end
 	local face = owner:CreateTexture(nil, "BACKGROUND", nil, 2)
 	face:SetColorTexture(1, 0.86, 0.62, 0.045 * EMBER)
-	face:SetBlendMode("ADD")
 	face:SetAllPoints()
 	ember[#ember + 1] = face
 	function ember:SetShown(on)
@@ -1605,6 +1605,15 @@ function Style.List(content, onEnter, onPress, onMenu)
 		return row
 	end
 
+	-- A row's full height: a name over one line of detail. A row with a value at its right and no
+	-- detail under it is as tall (a page's Quantity and Buy beside a list's items: the player,
+	-- 2026-12-05, "thinner than the rest looks bad"), its words in its middle.
+	local full
+	local function fullHigh()
+		full = full or math.floor(2 * PAD + high("row", "X", 1000, 1) + GAP + high("caption", "X", 1000, 1) + 0.5)
+		return full
+	end
+
 	-- an entry's height at the list's width, from its words alone (kept on it while they and the width
 	-- are the same: a list of thousands is measured once, never at every draw)
 	local function measure(e, w, tail0, inline)
@@ -1628,6 +1637,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 			if detail ~= "" then h = h + GAP + high("caption", detail, room, 2) end
 		end
 		if size then h = math.max(h, size + 8) end
+		if e.right or e.money or e.number then h = math.max(h, fullHigh()) end
 		h = math.floor(h + 0.5)
 		e._mw, e._mt, e._mi, e._mn, e._md, e._mr, e._mh = w, tail0, inline, e.name, e.detail, e.right, h
 		return h
@@ -1782,7 +1792,6 @@ function Style.List(content, onEnter, onPress, onMenu)
 		end
 		local lead = INSET + (row.iconed and row.iconSize + 8 or 0)
 		row.text:ClearAllPoints()
-		row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
 		-- the value and the chevron at the right; the words stop short of them
 		local tail = list.tail
 		if row.isField then tail = tail + 28 end
@@ -1801,7 +1810,8 @@ function Style.List(content, onEnter, onPress, onMenu)
 			local at = w - tail - rw - dw
 			row.text:SetWidth(math.max(1, at - lead - 10))
 			-- on the name's baseline
-			row.detail:SetPoint("LEFT", row, "TOPLEFT", at, -PAD - row.text:GetStringHeight() / 2 + Style.Line(Style.SIZE.row, Style.SIZE.caption))
+			row.text:SetPoint("LEFT", lead, Style.Line(Style.SIZE.row))
+			row.detail:SetPoint("LEFT", row, "LEFT", at, Style.Line(Style.SIZE.row, Style.SIZE.caption))
 			row.detail:SetWidth(math.max(1, dw))
 		else
 			row.text:SetMaxLines(2)
@@ -1809,6 +1819,12 @@ function Style.List(content, onEnter, onPress, onMenu)
 			row.text:SetWidth(room)
 			row.detail:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
 			row.detail:SetWidth(room)
+			-- a name alone in its row's middle; over its detail from the top
+			if (row.detail:GetText() or "") == "" then
+				row.text:SetPoint("LEFT", lead, Style.Line(Style.SIZE.row))
+			else
+				row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
+			end
 		end
 		-- from the row's right, at most 40% of it: never under the name or the price
 		if row.barShare then row.bar:SetWidth(math.max(2, w * 0.4 * math.min(1, row.barShare))) end

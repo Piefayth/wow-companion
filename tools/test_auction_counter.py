@@ -73,9 +73,10 @@ local methods = {
 	SetScrollChild = function(s, c) s.child = c end,
 	RegisterEvent = function(s, e) s.events = s.events or {} s.events[e] = true end,
 }
-Region.__index = function(_, k)
+Region.__index = function(s, k)
 	if methods[k] then return methods[k] end
-	if type(k) == "string" and Known(k) then return function() end end
+	-- a bare widget answers the client's widget methods; a frame made from a template its mixins' too
+	if type(k) == "string" and (Widget(k) or (rawget(s, "template") and Known(k))) then return function() end end
 end
 function CreateFrame(kind, name, parent, template)
 	local f = region(parent, kind)
@@ -216,7 +217,8 @@ WC = {
 		Open = function() return OPEN end, Home = function() return "Horde" end,
 		Latest = function() return SCAN end, ScanWait = function() return 0 end, Reading = function() return nil end,
 		Evidence = function(_, id) return id == 3820 and { normal = 200, perDay = 30 } or { normal = 180, sold = 190, perDay = 60 } end,
-		Series = function() return {} end, Cut = function() return 0.05 end,
+		-- every item has a history, so each page's chart is drawn (with none, a removed chart method passed, 2026-12-05)
+		Series = function() return { { taken = NOW - 2 * 86400, low = 170, gone = 4 }, { taken = NOW - 86400, low = 190, gone = 9 }, { taken = NOW - 3600, low = 180, gone = 2 } } end, Cut = function() return 0.05 end,
 	},
 	TradeLedger = { Positions = function() return {} end },
 }

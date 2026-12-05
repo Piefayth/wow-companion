@@ -103,7 +103,27 @@ def _known():
     return names
 
 
+def _widget():
+    """The methods the client's own widgets have (its generated API documentation's script objects):
+    what a frame, texture or font string made with no template answers. A method of Blizzard's Lua
+    mixins is not among them, nor one of our own parts (a removed chart:Range passed a test as "a
+    method some frame of the game has", 2026-12-05)."""
+    names = set()
+    for path in glob.glob(os.path.join(ROOT, "docs", "wow-ui-source", "Interface", "AddOns", "Blizzard_APIDocumentationGenerated", "*.lua")):
+        text = open(path, encoding="utf-8", errors="replace").read()
+        if 'Type = "ScriptObject"' in text:
+            names.update(re.findall(r'Name = "([A-Za-z_][A-Za-z0-9_]*)",\s*\n\s*Type = "Function"', text))
+    return names
+
+
 _KNOWN = []
+_WIDGET = []
+
+
+def widget():
+    if not _WIDGET:
+        _WIDGET.append(_widget())
+    return _WIDGET[0]
 
 
 def known():
@@ -114,13 +134,17 @@ def known():
 
 # Known(name) in Lua; a stand-in's __index answers an unknown name with an error naming it
 STRICT = """
-local KNOWN = ...
+local KNOWN, WIDGET = ...
 function Known(name) return KNOWN[name] == true end
+function Widget(name) return WIDGET[name] == true end
 function Unknown(name) error("no frame of the game has a method " .. tostring(name), 3) end
 """
 
 
 def strict(lua):
-    """Define Known/Unknown in `lua` from KNOWN."""
+    """Define Known, Widget and Unknown in `lua`: Known, a method some frame of the game has (its
+    widgets' and Blizzard's mixins'); Widget, one its bare widgets have (what a stand-in for a
+    frame made with no template answers)."""
     table = lua.table_from({name: True for name in known()})
-    lua.execute("return function(...) " + STRICT + " end")(table)
+    bare = lua.table_from({name: True for name in widget()})
+    lua.execute("return function(...) " + STRICT + " end")(table, bare)
