@@ -65,6 +65,16 @@ UI_SOURCE_MISSING = ("Blizzard's UI source is not cloned: git clone --depth 1 -b
                      "https://github.com/Gethe/wow-ui-source docs/wow-ui-source (in the main checkout)")
 
 
+def rel(path, root):
+    """path relative to root when it lies under root, else whole: the player's data read from a worktree
+    lies outside the worktree, maybe on another drive, where a relative path does not exist
+    (os.path.relpath across drives raised, and luacheck stopped, 2026-12-05)."""
+    whole, base = os.path.abspath(path), os.path.abspath(root)
+    if os.path.normcase(whole) == os.path.normcase(base) or os.path.normcase(whole).startswith(os.path.normcase(base) + os.sep):
+        return os.path.relpath(whole, base)
+    return whole
+
+
 def data_dir(root):
     """The player's data for a checkout at root: (its player/, False); a worktree with none (player/ is
     never tracked, it lives in the main checkout) reads the main checkout's: (that one, True), read only."""

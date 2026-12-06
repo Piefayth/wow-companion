@@ -90,7 +90,7 @@ def every():
     found = []
     for top in (os.path.join(root, "addon"), os.path.join(game.DATA, "addons"), os.path.join(game.DATA, "modules")):
         for folder, _, files in os.walk(top):
-            found += [os.path.relpath(os.path.join(folder, name), root) for name in files if name.endswith(".lua")]
+            found += [game.rel(os.path.join(folder, name), root) for name in files if name.endswith(".lua")]
     return sorted(found)
 
 

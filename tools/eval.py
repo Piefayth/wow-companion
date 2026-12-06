@@ -75,7 +75,7 @@ def worktree(rev):
     root = tempfile.mkdtemp(prefix="wc-eval-")
     tree = os.path.join(root, "repo")
     subprocess.run(["git", "-C", REPO, "worktree", "add", "--detach", tree, rev], check=True, capture_output=True)
-    shutil.copytree(game.DATA, os.path.join(tree, os.path.relpath(game.DATA, REPO)), ignore=shutil.ignore_patterns(".git", "evals"))
+    shutil.copytree(game.DATA, os.path.join(tree, "player"), ignore=shutil.ignore_patterns(".git", "evals"))
     return root, tree
 
 

@@ -241,14 +241,14 @@ def main(args):
                 continue
             if line in guarded.get(name, ()):
                 if (name, "dead") not in seen and verbose:
-                    print(f"{os.path.relpath(path, ROOT)}:{line}: note: {name} is checked for but defined nowhere (a dead branch?)")
+                    print(f"{game.rel(path, ROOT)}:{line}: note: {name} is checked for but defined nowhere (a dead branch?)")
                 seen.add((name, "dead"))
                 continue
             seen.add((name, line))
             hint = ""
             if name in declared:
                 hint = f" (a local of that name is declared at line {declared[name]}: used above it, or outside its block?)"
-            print(f"{os.path.relpath(path, ROOT)}:{line}: global {name} is defined nowhere{hint}")
+            print(f"{game.rel(path, ROOT)}:{line}: global {name} is defined nowhere{hint}")
             problems += 1
     print("no undefined globals" if not problems else f"{problems} undefined global(s)")
     return 1 if problems else 0

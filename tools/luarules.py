@@ -159,10 +159,7 @@ def check(path, ours, locked, reads=None):
     raw = open(path, encoding="utf-8", errors="replace").read()
     code, _ = strip(raw)
     raw_lines, lines = raw.split("\n"), code.split("\n")
-    try:
-        rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
-    except ValueError:  # another drive
-        rel = path.replace(os.sep, "/")
+    rel = game.rel(path, ROOT).replace(os.sep, "/")
     if reads is None:
         reads = any(rel.startswith(d) and rel != f for d, f in READS_THROUGH.items())
     in_module = os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(os.path.join(game.DATA, "modules"))

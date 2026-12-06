@@ -64,6 +64,17 @@ def main():
         data, ro = game.data_dir(wt)
         if (os.path.normcase(data), ro) != (os.path.normcase(os.path.join(wt, "player")), False):
             fails.append(f"a worktree with its own player/ reads {data}, read only {ro}")
+        # a path under the data, from a worktree on another drive: whole, never relative (none exists)
+        inside = os.path.join(wt, "addon", "x.lua")
+        if game.rel(inside, wt) != os.path.join("addon", "x.lua"):
+            fails.append(f"a path under the checkout is {game.rel(inside, wt)}, not relative to it")
+        if os.name == "nt":
+            other = ("Q:" if not wt.upper().startswith("Q:") else "R:") + os.sep + os.path.join("player", "modules", "M.lua")
+            try:
+                if game.rel(other, wt) != other:
+                    fails.append(f"a path on another drive is {game.rel(other, wt)}, not whole")
+            except ValueError as e:
+                fails.append(f"a path on another drive raised: {e}")
         elsewhere = os.path.join(tmp, "elsewhere")
         os.makedirs(elsewhere)
         open(os.path.join(elsewhere, "mine.txt"), "w").write("x")
