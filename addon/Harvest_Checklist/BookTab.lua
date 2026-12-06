@@ -5532,6 +5532,8 @@ local function makeRow(i)
 	b.dot:SetPoint("LEFT", b.icon, "TOPRIGHT", -3, -1)
 	if WC.HasAtlas(ART.mark) then b.dot:SetAtlas(ART.mark) end
 	S.Hover(b)
+	-- the press's cover lets go of a row that leaves (UI.cover)
+	b:HookScript("OnHide", function(self) if UI.press.over == self then UI.uncover() end end)
 	b:RegisterForClicks("LeftButtonUp")
 	b:SetScript("OnEnter", function(self)
 		if not WC.Mouse() or not self.stop then return end
@@ -5681,9 +5683,11 @@ UI.UNSEEN = { 0.76, 0.73, 0.66 }
 -- made at load, parented to UIParent (never a frame made inside the window once built). Cross clicks
 -- it through the window's binding (pad.crossButton), armed with the chosen row's macro. With the mouse
 -- it covers the press row while the pointer is on it, anchored there only then (a protected frame
--- anchored to a row would hold the row still in a fight), and lets go as the pointer leaves, the page
--- hides or a fight begins (ADDON_RESTRICTION_STATE_CHANGED, Activating: the call is still taken then).
--- Its macro is set only out of a fight
+-- anchored to a row would hold the row still in a fight), the row's hover light held meanwhile, and
+-- lets go as the pointer leaves, the row is painted with anything else or hidden (a scroll, a redraw:
+-- a click never lands on another row), the page hides or a fight begins
+-- (ADDON_RESTRICTION_STATE_CHANGED, Activating: the call is still taken then). Its macro is set only
+-- out of a fight
 UI.press = CreateFrame("Button", "WCBookPress", UIParent, "SecureActionButtonTemplate")
 UI.press:RegisterForClicks("AnyDown")
 UI.press:SetAttribute("type", "macro")
@@ -5691,7 +5695,8 @@ UI.press:Hide()
 UI.pressFight = CreateFrame("Frame")
 function UI.uncover()
 	if InCombatLockdown() and not UI.pressFight.activating then return end
-	UI.press.over = nil
+	if UI.press.over then UI.press.over:UnlockHighlight() end
+	UI.press.over, UI.press.item = nil, nil
 	UI.press:Hide()
 	UI.press:ClearAllPoints()
 end
@@ -5716,7 +5721,8 @@ end
 -- the pointer come onto row b, a press: the button over it
 function UI.cover(b)
 	if InCombatLockdown() or not UI.armPress(b.item.secure) then return end
-	UI.press.over = b
+	UI.press.over, UI.press.item = b, b.item
+	b:LockHighlight()
 	UI.press:ClearAllPoints()
 	UI.press:SetAllPoints(b)
 	UI.press:SetFrameStrata(b:GetFrameStrata())
@@ -5724,6 +5730,7 @@ function UI.cover(b)
 	UI.press:Show()
 end
 function UI.paintRow(b, it)
+	if UI.press.over == b and UI.press.item ~= it then UI.uncover() end
 	if it.wordsStale then UI.reword(it) end
 	local atlas = it.atlas and WC.HasAtlas(it.atlas) and it.atlas or nil
 	local icon = atlas or it.icon or false

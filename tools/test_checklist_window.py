@@ -2906,6 +2906,26 @@ do
 	local said
 	for _, p in ipairs(BOOKPAGE.pad.prompts()) do if p[1] == "PAD1" then said = p[2] end end
 	if said ~= "Target and mark" then problem("the legend's cross on Target and mark says %s", tostring(said)) end
+	-- with the mouse the button covers the row while the pointer is on it, and lets go of a row
+	-- painted with another item or hidden (a scroll, a redraw): a click never lands on another row
+	local row, other
+	for _, b in pairs(UI.painted) do
+		if b.item and b.item.key == "target" then row = b elseif b.item and not other then other = b.item end
+	end
+	if not (row and other) then problem("npc 900's page painted no Target and mark row") else
+		UI.cover(row)
+		if not (WCBookPress:IsShown() and WCBookPress.over == row) then problem("the pointer on Target and mark: no cover") end
+		UI.paintRow(row, row.item)
+		if WCBookPress.over ~= row then problem("the cover let go of its row painted again the same") end
+		UI.paintRow(row, other)
+		if WCBookPress:IsShown() or WCBookPress.over then problem("the cover stayed on a row painted with %s", tostring(other.key)) end
+		UI.paintRow(row, UI.items[UI.stops[UI.sel]])
+		UI.cover(row)
+		row:Hide()
+		if row.scripts.OnHide then row.scripts.OnHide(row) end
+		if WCBookPress:IsShown() or WCBookPress.over then problem("the cover stayed on a hidden row") end
+		row:Show()
+	end
 	WCBookPress:SetAttribute("macrotext", "/other")
 	InCombatLockdown = function() return true end
 	if BOOKPAGE.pad.crossButton() ~= nil or WCBookPress:GetAttribute("macrotext") ~= "/other" then problem("the press's macro set in a fight") end
