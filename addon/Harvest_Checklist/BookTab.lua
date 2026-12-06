@@ -1103,7 +1103,7 @@ function FX.work()
 		listDirty = true
 	end
 	-- the items other players' records name (sold, dropped, opened: Claims' ItemIds), each by the
-	-- client's name of it (the packs'), indexed a slice a frame: "item:ID" an item's own page, found by
+	-- game's name of it (WowCompanion_Items'), indexed a slice a frame: "item:ID" an item's own page, found by
 	-- its name (an item seen only in others' shops or corpses was found by nothing)
 	if not FX.itemsDone then
 		FX.itemIds, FX.itemAt = FX.itemIds or C.Claims.ItemIds(), FX.itemAt or 1

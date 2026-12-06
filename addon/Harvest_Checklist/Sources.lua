@@ -1,5 +1,6 @@
 -- What other addons tell the checklist, behind one small interface of our own: the only file
--- here that names another addon. All data addons of ours: the walking maps
+-- here that names another addon. All data addons of ours: the items' names (WowCompanion_Items), the
+-- walking maps
 -- (Compendium_Walk<instance map>, load on demand, built by tools/nav/ from the game client's own
 -- terrain, buildings and models and written by tools/nav/pack.py), and other players' records
 -- (Compendium_EGLink, Compendium_DropTables). Where no walking maps are installed (an instance
@@ -32,6 +33,9 @@
 --                    that addon is not loaded. A claim of other players', never a record of ours.
 --   S.DropTables()   Forever Drop Tables' counts (Compendium_DropTables, its players' corpses,
 --                    CC BY-SA 4.0), the same way; nil when that addon is not loaded
+--   S.ItemName(id)   an item's name as WowCompanion_Items packs it (the game's own, in English: the
+--                    server's row, else the client's table; tools/items.py); nil for one it does not
+--                    hold, or when that addon is not loaded
 local S = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Sources = S
@@ -44,6 +48,10 @@ end
 function S.DropTables()
 	local d = CompendiumDropTables
 	if type(d) == "table" and type(d.mob) == "table" and type(d.item) == "table" then return d end
+end
+function S.ItemName(id)
+	local d = WowCompanionItems
+	if type(d) == "table" and type(d.Get) == "function" then return (d.Get(id)) end
 end
 
 local byte, char, floor, concat = string.byte, string.char, math.floor, table.concat

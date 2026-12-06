@@ -590,7 +590,7 @@ return function(a, b, path) local out = {} diff(a, b, path, out) return out end
 PARSER = {
     "eglink:npc": "Npc", "eglink:object": "Object", "eglink:quest": "Quest", "eglink:vendor": "Vendor",
     "eglink:trainer": "Trainer", "eglink:loot": "Loot", "eglink:route": "Routes", "eglink:item": "Item",
-    "eglink:flight": "Flight", "eglink:lootOf": "LootOf", "eglink:builds": "Source", "eglink:zoneQuests": "QuestsOn", "eglink:itemName": "ItemName", "droptables:itemName": "ItemName", "eglink:currencyName": "CurrencyName",
+    "eglink:flight": "Flight", "eglink:lootOf": "LootOf", "eglink:builds": "Source", "eglink:zoneQuests": "QuestsOn", "eglink:currencyName": "CurrencyName",
     "droptables:mob": "Drops",
     "droptables:item": "Item",
 }
@@ -834,8 +834,6 @@ def things(table, id, Cl):
         out.append(("npc:%s" if name == "mob" else "item:%s") % id)
     elif name in ("npc", "vendor", "trainer", "flight"):
         out.append("npc:%s" % id)
-    elif name == "itemName":
-        out.append("item:%s" % id)
     elif name in ("object", "quest", "item"):
         out.append("%s:%s" % (name, id))
     elif name == "route":

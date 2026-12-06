@@ -22,7 +22,7 @@
 --                       grid it was killed in, thousandths of the map), maps = { [map] = kills }, beta (its
 --                       corpses counted on the Forever beta), corpses (all its sources' corpses) }
 --   Cl.Object(id), Cl.Quest(id), Cl.Vendor(id), Cl.Trainer(id), Cl.Flight(id)
---   Cl.ItemName(id), Cl.ItemIds()   an item others' records name, by the client's name of it; all of them
+--   Cl.ItemName(id), Cl.ItemIds()   an item's name (WowCompanion_Items', through Sources); every item others' records name
 --   Cl.CurrencyName(id) a currency a ware costs, by the name others' records give it
 --   Cl.QuestsOn(map)    the quests whose log zone is on map (the pack's index, from the client's tables:
 --                       tools/data/eglink_pack.py's area_maps): { { quest, area } }, area the quest's
@@ -324,23 +324,20 @@ function Cl.LootOf(side, id)
 	return out
 end
 
--- an item other players' records name (an item index's: sold, dropped, opened), by its name
--- as the packs give it (tools/items.py: the server's row, else the client's shipped one); nil for one none names
-function Cl.ItemName(id)
-	local d, t = data(), dt()
-	return (d and d.itemName and d.itemName[id]) or (t and t.itemName and t.itemName[id]) or nil
-end
+-- an item's name as WowCompanion_Items packs it (Sources.ItemName: the game's own, in English); nil
+-- for one it does not hold
+function Cl.ItemName(id) return HarvestChecklist.Sources.ItemName(id) end
 -- a currency a ware costs, by the name EG Link's records give it; nil for one they do not name
 function Cl.CurrencyName(id)
 	local d = data()
 	return d and d.currencyName and d.currencyName[id] or nil
 end
--- every item other players' records name (Cl.ItemName's), unsorted, each once
+-- every item other players' records name (their item indexes': sold, dropped, opened), unsorted, each once
 function Cl.ItemIds()
 	local d, t = data(), dt()
 	local out, has = {}, {}
-	for _, names in ipairs({ d and d.itemName or {}, t and t.itemName or {} }) do
-		for id in pairs(names) do
+	for _, index in ipairs({ d and d.item or {}, t and t.item or {} }) do
+		for id in pairs(index) do
 			if not has[id] then has[id], out[#out + 1] = true, id end
 		end
 	end

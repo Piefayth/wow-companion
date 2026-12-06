@@ -1992,9 +1992,13 @@ CompendiumEGLink.npc[900] = "Claimed Vendor\tGeneral Goods\tH\t30\t30\t0\tHumano
 -- Leatherworking (line 165) 15
 -- (limited, 7 at most in stock, and costing two of item 2589 and ten of currency 5 besides coin)
 CompendiumEGLink.vendor[900] = "i159,5,1,7,30/27/25//,i2589x2+c5x10+c6x3+i77x1\t1\t3"
--- the items the index names, by their names (the pack's, from tools/items.py)
--- (and 200, the seen vendor's ware "Ware 200": a thing named by the words, and its seller selling them)
-CompendiumEGLink.itemName = { [159] = "Claimed Cloth", [2589] = "Claimed Clam Bag", [200] = "Ware 200" }
+-- items by their names, as WowCompanion_Items packs the game's (tools/items.py)
+-- (and 200, the seen vendor's ware "Ware 200", in their records too: a thing named by the words, and its
+-- seller selling them)
+WowCompanionItems = { Get = function(id)
+	return ({ [159] = "Claimed Cloth", [2589] = "Claimed Clam Bag", [200] = "Ware 200", [2934] = "Wolf Pelt" })[id]
+end }
+CompendiumEGLink.item[200] = "8\t"
 CompendiumEGLink.currencyName = { [6] = "Badge" } -- a currency the game does not name, theirs named
 -- creatures 3 and 4 seen by us too: theirs a Beast (ours a Humanoid, named, and one the game names
 -- nothing for)
@@ -2037,7 +2041,7 @@ CompendiumEGLink.flight[8] = "6"
 CompendiumEGLink.route[5] = "6,100////,95,5-6,1,2"
 -- Forever Drop Tables' counts (tools/data/droptables_pack.py's fields): the wolf 901 too, 2 of its 10
 -- corpses from the beta; 902 a creature only they counted, killed in one cell of their grid, skinned
-CompendiumDropTables = { mob = {}, item = {}, itemName = { [2934] = "Wolf Pelt" }, repo = "valcheffnet/DropTables", commit = "c0ffee", built = 0, submissions = 1,
+CompendiumDropTables = { mob = {}, item = {}, repo = "valcheffnet/DropTables", commit = "c0ffee", built = 0, submissions = 1,
 	imports = { { id = "blackthornes-mit", name = "A beta harvest", licence = "MIT" } },
 	credit = "Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables; CC BY-SA 4.0" }
 CompendiumDropTables.mob[901] = "10	12	10,9,8,50,6	159,3,3			" .. m .. ",1260,10	" .. m .. ",10	2,10"
