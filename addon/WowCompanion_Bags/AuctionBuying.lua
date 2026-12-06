@@ -354,6 +354,7 @@ local ASK = {
 		return (it and it.name) or itemName(r.id) or WAIT
 	end,
 	icon = function(r) return itemIcon(r.id) end,
+	tip = function(r) return "item:" .. r.id end,
 	go = function(r) return buyPlace(r.id) end,
 	detail = function(r) return (r.says(r.id)) end,
 	right = function(r) return select(2, r.says(r.id)) end,
@@ -881,7 +882,7 @@ function X.BuyPlace(id, opts)
 			for i, r in ipairs(l and l.rows or {}) do
 				local band = r.left and _G["AUCTION_TIME_LEFT" .. (r.left + 1)]
 				local row = { key = "listing:" .. (r.auctionID or i), name = money(r.each), detail = r.link, inline = true,
-					right = r.mine and "yours" or band, listing = r }
+					tip = r.link or "item:" .. id, right = r.mine and "yours" or band, listing = r }
 				if mine and mine.auctionID == r.auctionID then
 					row.right = "Buying"
 				elseif not r.mine and r.auctionID and open() then
@@ -892,7 +893,8 @@ function X.BuyPlace(id, opts)
 			end
 			if not l then
 				for i, v in ipairs(B.Versions(scan and scan.items[id])) do
-					rows[#rows + 1] = { key = "version:" .. i, name = money(v.cheapest), right = WC.Style.Count(v.count), dim = true }
+					rows[#rows + 1] = { key = "version:" .. i, name = money(v.cheapest), right = WC.Style.Count(v.count), dim = true,
+					tip = "item:" .. id }
 				end
 			end
 			if got then rows[#rows + 1] = { key = "bought", name = "Bought", right = money(got.total), dim = true } end
@@ -1034,17 +1036,17 @@ function X.front.items(tool)
 	end
 	for i, o in ipairs(offered()) do
 		out[#out + 1] = { key = "offer:" .. o.id, name = itemName(o.id) or WAIT, detail = ("up to %d at %s"):format(o.units, money(o.limit)),
-			icon = itemIcon(o.id), go = X.BuyPlace(o.id, { units = o.units, limit = o.limit }),
+			icon = itemIcon(o.id), tip = "item:" .. o.id, go = X.BuyPlace(o.id, { units = o.units, limit = o.limit }),
 			label = i == 1 and "OFFERED BY THE FUND" or nil }
 	end
 	for i, w in ipairs(wanted()) do
 		out[#out + 1] = { key = "want:" .. w.id, name = itemName(w.id) or WAIT, detail = ("%d still wanted, for %s"):format(w.units, w.text),
-			icon = itemIcon(w.id), go = X.BuyPlace(w.id, { units = w.units }), label = i == 1 and "WANTED" or nil }
+			icon = itemIcon(w.id), tip = "item:" .. w.id, go = X.BuyPlace(w.id, { units = w.units }), label = i == 1 and "WANTED" or nil }
 	end
 	local r = recent()
 	for i = 1, math.min(5, #r) do
 		out[#out + 1] = { key = "recent:" .. r[i], name = itemName(r[i]) or WAIT, icon = itemIcon(r[i]),
-			go = X.BuyPlace(r[i]), label = i == 1 and "RECENT" or nil }
+			tip = "item:" .. r[i], go = X.BuyPlace(r[i]), label = i == 1 and "RECENT" or nil }
 	end
 	if #r > 5 then out[#out + 1] = { key = "recent:all", name = ("All %d recent"):format(#r), go = recentPlace } end
 	-- the house's doors, each with an icon so every name starts on one edge
@@ -1059,7 +1061,7 @@ function X.front.items(tool)
 	for i = 1, math.min(8, #got) do
 		local t = got[i]
 		out[#out + 1] = { key = "bought:" .. i, name = ("%s x%d"):format(itemName(t.id) or WAIT, t.units or 1), right = money(t.total),
-			icon = itemIcon(t.id), go = X.BuyPlace(t.id), label = i == 1 and "BOUGHT THIS VISIT" or nil }
+			icon = itemIcon(t.id), tip = "item:" .. t.id, go = X.BuyPlace(t.id), label = i == 1 and "BOUGHT THIS VISIT" or nil }
 	end
 	return out
 end

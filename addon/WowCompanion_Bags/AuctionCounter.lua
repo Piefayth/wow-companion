@@ -10,7 +10,8 @@
 -- auctions with cancel (its cost said first); Collect what the mail holds of the house's (the mailbox's
 -- own while it is open, MailModel.lua); Buying is AuctionBuying.lua. Every place is on the tab's
 -- stack (WC.ToolPage), so the trail says where, circle says where it goes, and the cursor is the one
--- every press reads. A row's Sell page (triangle on Sell's row; cross on one the reads have no
+-- every press reads. Every row that is an item carries it (ToolPage's tip): the game's tooltip for it
+-- while lit or hovered, a listing's own link where the house gave one. A row's Sell page (triangle on Sell's row; cross on one the reads have no
 -- price for) is the post's own values, each a row: the price (stepped along the sellers, or set
 -- coin by coin in its money field), how many, how
 -- long, then the post; a post's states (reading the house, posting, the house's warning, its
@@ -291,7 +292,7 @@ function selling.items()
 	for _, e in ipairs(plan) do
 		local asking = WC.AuctionAsking(e.key) or e.p
 		local row = { key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id) or WAIT, e.q),
-			icon = C_Item.GetItemIconByID(e.id), e = e }
+			icon = C_Item.GetItemIconByID(e.id), tip = e.link or "item:" .. e.id, e = e }
 		if e.post then
 			row.right = money(asking)
 			row.label = first.post and "TO POST" or nil
@@ -325,7 +326,7 @@ function selling.items()
 		out[#out + 1] = row
 	end
 	for i, v in ipairs(WC.AuctionVisit()) do
-		out[#out + 1] = { key = "posted:" .. i, name = v.link or WAIT, detail = v.ok and ("posted x%d at %s"):format(v.q or 1, money(v.each))
+		out[#out + 1] = { key = "posted:" .. i, name = v.link or WAIT, tip = v.link, detail = v.ok and ("posted x%d at %s"):format(v.q or 1, money(v.each))
 			or "refused", dim = true, label = i == 1 and "POSTED THIS VISIT" or nil }
 	end
 	return out
@@ -360,10 +361,10 @@ function yours.items()
 	for _, a in ipairs(T().Listings()) do
 		if a.status == "sold" then
 			runs.sold[#runs.sold + 1] = { key = "auction:" .. a.auction, name = named(a), detail = a.left and span(a.left) or nil,
-				right = money(pays(a)), icon = C_Item.GetItemIconByID(a.id), a = a }
+				right = money(pays(a)), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a }
 		elseif a.status == "active" then
 			local row = { key = "auction:" .. a.auction, name = named(a),
-				right = money(a.each), icon = C_Item.GetItemIconByID(a.id), a = a }
+				right = money(a.each), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a }
 			if open() then
 				-- held, never a tap (the player, 2026-12-05): the legend's ring fills, the release cancels
 				row.press = { words = "Cancel", secure = true, hold = CANCEL_HOLD, fn = function() WCAHCancel(a.auction) end }
@@ -417,7 +418,8 @@ function collect.items()
 	local LABEL = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK" }
 	for i, r in ipairs(w.rows) do
 		local row = { key = "mail:" .. i, name = (r.units and r.units > 1 and "%s x%d" or "%s"):format(r.name or (r.id and itemName(r.id)) or WAIT, r.units or 1),
-			right = r.money and r.money > 0 and money(r.money) or nil, icon = r.id and C_Item.GetItemIconByID(r.id) or nil }
+			right = r.money and r.money > 0 and money(r.money) or nil, icon = r.id and C_Item.GetItemIconByID(r.id) or nil,
+			tip = r.id and "item:" .. r.id or nil }
 		if not first[r.kind] then row.label, first[r.kind] = LABEL[r.kind] or r.kind, true end
 		out[#out + 1] = row
 	end

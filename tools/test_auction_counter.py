@@ -14,6 +14,7 @@ presses, then walks the jobs with the pad as the window would press it:
   - buy N of X: a commodity's Buy page, a buy panel: Quantity (stepped, typed) and one Buy press,
     the ladder beside them; a dearer quote held on the row; no press past the gold;
   - a gear buy: its listings each a row, one Buy press on that very listing (WCAHBuyListing);
+  - an item's tooltip on the lit row (a listing's own link) and, with the mouse, the hovered row's;
   - Yours: a cancel is held, a tap does nothing;
   - collect: Take all only with a mailbox open;
   - away from the house: no press anywhere, the sums say "would be";
@@ -52,7 +53,8 @@ local methods = {
 	GetText = function(s) return s.text end, SetText = function(s, t) s.text = t end,
 	GetTextColor = function() return 1, 1, 1 end, GetAlpha = function(s) return s.alpha or 1 end,
 	SetAlpha = function(s, a) s.alpha = a end,
-	GetTop = function() return 100 end, GetBottom = function() return 0 end,
+	GetTop = function() return 100 end, GetBottom = function() return 0 end, GetRight = function(s) return s.w end,
+	IsMouseOver = function(s) return s == HOVER end,
 	SetPoint = function(s, ...) s.points[#s.points + 1] = { ... } end,
 	ClearAllPoints = function(s) s.points = {} end,
 	Show = function(s) s.shown = true end, Hide = function(s) s.shown = false end,
@@ -89,7 +91,18 @@ for _, font in ipairs({ "GameFontHighlight", "GameFontHighlightSmall", "GameFont
 	"GameFontNormalLarge", "ChatFontNormal", "GameFontDisableSmall", "GameFontHighlightMed2" }) do
 	_G[font] = region()
 end
+-- the game's tooltip: whose it is and what item it shows
 GameTooltip = region()
+GameTooltip.shown = false
+function GameTooltip:SetOwner(owner) self.owner, self.link, self.points = owner, nil, {} end
+function GameTooltip:IsOwned(f) return self.owner == f end
+function GameTooltip:SetHyperlink(link) self.link = link end
+-- what the tooltip shows on the row lit (or with the mouse, hovered): its item, else why not
+function TIP(row)
+	if not GameTooltip.shown then return "hidden" end
+	if GameTooltip.owner ~= row then return "not its row's" end
+	return GameTooltip.link
+end
 UIParent = region()
 wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
 BreakUpLargeNumbers = function(n)
@@ -633,6 +646,7 @@ LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionI
 	{ each = 110, units = 1, auctionID = 502, link = "cinch-bear", left = 2 } } }
 tool:Push(WC.AuctionBuying.BuyPlace(9999))
 out.gear_rows = rows()
+out.gear_tip = TIP(tool.list:RowOf(tool.chosen))
 out.gear_row = ("%s|%s|%s"):format(rowOf("listing:501").name, tostring(rowOf("listing:501").detail), tostring(rowOf("listing:501").right))
 out.gear_buy_words = prompt("PAD1")
 out.gear_button = pad.crossButton()
@@ -783,6 +797,16 @@ tool.chosen = "shelves:7:6"
 tool:Draw()
 pad.cross()
 out.shelf_items = rows()
+out.shelf_tip = TIP(tool.list:RowOf(tool.chosen))
+-- with the mouse: the row under the pointer has it, and loses it as the pointer leaves
+WC.Mouse = function() return true end
+HOVER = tool.list:RowOf("item:2318")
+for _, h in ipairs(HOVER.hooks.OnEnter or {}) do h(HOVER) end
+out.hover_tip = TIP(HOVER)
+for _, h in ipairs(HOVER.hooks.OnLeave or {}) do h(HOVER) end
+HOVER = nil
+out.left_tip = TIP(tool.list:RowOf("item:2318"))
+WC.Mouse = function() return false end
 tool:Pop()
 tool:Pop()
 tool.chosen = "shelves:4"
@@ -1346,6 +1370,9 @@ def main():
     want("a class's kinds", o["shelf_kinds"], "shelves:7:6,shelves:7:0")
     want("the trail in a class", o["shelf_trail"], "Counter  >  Buying  >  Shelves  >  Trade Goods")
     want("a kind's items, by name", o["shelf_items"], "item:4234,item:2318")
+    want("the lit search row's tooltip is its item", o["shelf_tip"], "item:4234")
+    want("with the mouse, the hovered row's tooltip is its item", o["hover_tip"], "item:2318")
+    want("with the mouse, the tooltip goes as the pointer leaves", o["left_tip"], "hidden")
     want("a class of one kind opens as its items, gear on what this character can use", o["shelf_one"], "item:9999")
     want("at the house: Blizzard's classes in its order", o["house_classes"], "shelves:2,shelves:4,shelves:1,shelves:0,shelves:7,shelves:6,shelves:9,shelves:12,shelves:15")
     want("at the house: a class's kinds, Blizzard's", o["house_kinds"], "shelves:7:6,shelves:7:0,shelves:7:5")
@@ -1377,6 +1404,7 @@ def main():
     want("bought: the row says so, no press", (o["bought_right"], o["bought_button"]), ("Bought 32   5920c", None))
     want("short of gold: the Buy row dim, no press", (o["poor_dim"], o["poor_button"]), (True, None))
     want("a gear item's rows are its listings", o["gear_rows"], "listing:501,listing:502")
+    want("the lit listing's tooltip is its own link", o["gear_tip"], "cinch-monkey")
     want("a listing's row: its price, its version, its time left", o["gear_row"], "95c|cinch-monkey|Long")
     want("a listing: one press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy", "WCToolCrossAuction"))
     want("a listing's own facts beside it", o["listing_facts"], "true,true")

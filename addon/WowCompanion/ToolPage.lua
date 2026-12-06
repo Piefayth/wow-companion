@@ -33,7 +33,8 @@
 -- have indent (room left of the rows: a spine) and decorate = fn(tool) (its own drawing over the rows,
 -- after they are laid: list.tops, list.labelTops; undecorate = fn(tool) when another place is shown).
 -- An item: { key, name, detail, right, icon, atlas (icon is an atlas), label (a run's label over it),
--- dim, inline (its detail on its name's line), slab (a slab, Style.lua's row:SetSlab: a plan and its
+-- dim, tip (an item's link, or "item:<id>": the game's tooltip for it while the row is lit or hovered),
+-- inline (its detail on its name's line), slab (a slab, Style.lua's row:SetSlab: a plan and its
 -- route), bar (a share: a bar behind it), mark (a colour: a bar
 -- down its left), field (a box to type in), go = place (cross pushes it; a chevron at its right),
 -- press = { words, fn, secure, macro (the press is that macro's text: an errand step's own button),
@@ -65,6 +66,7 @@ local PAD, END = S.HEAD_PAD, S.HEAD_END -- the header's title from the band's le
 local SPLIT = 0.55 -- the rows' share of a split page
 local CHART_LEAST = 110 -- the least a panel's chart is worth drawing at
 local LINE_PITCH = 24 -- a panel's line and the room under it
+local TIP_GAP = 24 -- a row's item tooltip from the header band's right end: clear of the window's border
 local tools = {}
 
 -- a line of the reason: its words at the left, its value in a column, a lit wash; a ladder's line
@@ -485,6 +487,28 @@ function WC.ToolPage(p, home, name, messages, events)
 		if it and it.more then it.more.fn(it) end
 	end)
 	tool.list = list
+	-- a row's item (it.tip, its link): the game's own tooltip for it, on the row the cursor lights or,
+	-- with the mouse, the row under the pointer; beside the window at the row's top, clear of the
+	-- reason beside the rows, and owned by the row, so it goes as the row does
+	local function tip(row)
+		local it = row.entry
+		local mouse = WC.Mouse()
+		if not (it and it.tip and (mouse and row:IsMouseOver() or not mouse and row.chosen)) then
+			if GameTooltip:IsOwned(row) then GameTooltip:Hide() end
+			return
+		end
+		if not (GameTooltip:IsOwned(row) and GameTooltip:IsShown() and row.tipShown == it.tip) then
+			GameTooltip:SetOwner(row, "ANCHOR_NONE")
+			GameTooltip:SetHyperlink(it.tip)
+			row.tipShown = it.tip
+		end
+		-- the band's end past the row's, in the tooltip's units (a rect not yet laid reads nil: none)
+		local bandEnd, rowEnd = head:GetRight(), row:GetRight()
+		local dx = bandEnd and rowEnd and (bandEnd - rowEnd) * row:GetEffectiveScale() / GameTooltip:GetEffectiveScale() or 0
+		GameTooltip:ClearAllPoints()
+		GameTooltip:SetPoint("TOPLEFT", row, "TOPRIGHT", dx + TIP_GAP, 0)
+		GameTooltip:Show()
+	end
 	-- a row opening a place has a chevron
 	local function chevron(it) return it.go ~= nil and not it.press and not it.slab end
 	-- a row given the content of item i as it comes into view (Style.List paints only those)
@@ -501,9 +525,12 @@ function WC.ToolPage(p, home, name, messages, events)
 		row:SetMark(it.mark)
 		row:SetDim(it.dim)
 		row:SetChosen(i == tool.chosenAt)
+		tip(row)
 		row.inline = it.inline
 		if not row.holdHooked then
 			row.holdHooked = true
+			row:HookScript("OnEnter", tip)
+			row:HookScript("OnLeave", function(r) if WC.Mouse() and GameTooltip:IsOwned(r) then GameTooltip:Hide() end end)
 			row:HookScript("OnMouseDown", function(r, button)
 				local e = r.entry
 				local need = button == "LeftButton" and e and e.press and e.press.hold
