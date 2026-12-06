@@ -1699,7 +1699,10 @@ local pad = PAGE.pad
 local out = {}
 WC.Mouse = function() return true end
 local sent = {}
-WC.Send = function(msg) sent[#sent + 1] = msg end
+WC.Send = function(msg, ...)
+	sent[#sent + 1] = msg
+	for _, fn in ipairs(BUS[msg] or {}) do fn(...) end
+end
 local realTime = GetTime
 CLOCK = 100
 GetTime = function() return CLOCK end
@@ -1788,8 +1791,7 @@ tool:Top().panel = panel
 -- a right click is triangle's, the row chosen first: the bus's PAGE_MENU, which the window hears
 -- (WindowKeys) and clicks triangle with (Sell's row: its Sell page)
 click("sell:4234", "RightButton")
-out.right_click = tostring(sent[#sent]) .. " " .. tool.chosen
-for _, fn in ipairs(BUS.PAGE_MENU or {}) do fn() end
+out.right_click = tostring(sent[#sent])
 out.menu_opened = tool:Top().id
 tool:Pop()
 -- with the CVar off (cast on key up) a foot button of a key that is not secure still acts: square's
@@ -1842,6 +1844,19 @@ press("Cancel", 0.3)
 out.cancel_tapped = #PRESSED - n0
 press("Cancel", 1)
 out.cancel_held = PRESSED[#PRESSED]
+-- the foot button held draws the one hold's record (Style.Charge); let go off it, the hold is let go
+-- early: nothing cancels, and the button's own release that never comes is not waited on
+do
+	local b
+	for _, f in ipairs(foot()) do if f:GetText() == "Cancel" and f.template then b = f end end
+	local n1 = #PRESSED
+	b:Click("LeftButton", true)
+	local drawn = b.holding ~= nil and b.holding == tool.hold
+	CLOCK = CLOCK + 2
+	HOVER = nil
+	for _, h in ipairs(b.hooks.OnMouseUp or {}) do h(b, "LeftButton") end
+	out.foot_hold = ("%s %s %s %d"):format(tostring(drawn), tostring(tool.hold.upAt ~= nil), tostring(tool.hold.done), #PRESSED - n1)
+end
 LISTINGS = nil
 -- a gear item's listings: no click buys; the foot buys the one chosen; a listing of yours does nothing
 -- and takes no light
@@ -2127,8 +2142,8 @@ def main():
     want("with the mouse, the foot's arrows step the row's value", mo["price_stepped"], True)
     want("with the mouse, the reason reads the row under the pointer", mo["hover_panel"], "sell:3820 sell:2318")
     want("with the mouse, the reason reads the chosen row as the pointer leaves", mo["left_panel"], "sell:2318")
-    want("with the mouse, a right click is triangle's on the row it chose", mo["right_click"], "PAGE_MENU sell:4234")
-    want("the window hears a right click and opens the row's triangle", mo["menu_opened"], "sell:4234")
+    want("with the mouse, a right click says triangle on the bus", mo["right_click"], "PAGE_MENU")
+    want("the window hears it and opens the triangle of the row the click chose", mo["menu_opened"], "sell:4234")
     want("with keys cast on their release, the foot's square still holds a row back", mo["held_back_up"], "hold")
     want("a shift-click puts the row's link in the open chat box, choosing nothing", mo["shift_click"], "|Hitem:2318:0|h[Light Leather]|h sell:4234")
     want("a shift-click with no chat box open puts nothing in and chooses the row", mo["shift_no_box"], "1 sell:2318")
@@ -2139,6 +2154,7 @@ def main():
     want("with the mouse, no click on a listing of yours cancels", mo["yours_clicks"], 0)
     want("with the mouse, a cancel's foot button let go early cancels nothing", mo["cancel_tapped"], 0)
     want("with the mouse, a cancel's foot button held its time cancels", mo["cancel_held"], "cancel 7")
+    want("the foot button held draws the hold; let go off it, the hold ends unspent", mo["foot_hold"], "true true false 0")
     want("with the mouse, no click on a listing buys", mo["gear_clicks"], 0)
     want("with the mouse, a listing's Buy let go early buys nothing", mo["gear_tapped"], 0)
     want("with the mouse, the foot's Buy held buys the listing chosen", mo["gear_bought"], "listing 502 110")

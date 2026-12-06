@@ -443,8 +443,8 @@ WC.Module("WindowMenu"):On("PAGE_MENU", function() WC.Window.Menu() end)
 -- on (a secure one's SecureActionButton_ShouldUseOnKeyDown; ours that are not secure act on the
 -- down edge, AnyDown, whatever the CVar), run as the left mouse button comes up, as Blizzard's
 -- buttons act. A press that must be held is held on its button: the key's button goes down with the
--- mouse button (the hold's clock) and is let go with it, a fill crossing the foot button meanwhile
--- (LEGEND_HOLD's seconds). A d-pad axis (a value to step) is its words between two arrows, each the
+-- mouse button (the hold's clock) and is let go with it, the foot button drawing the hold as its row
+-- does (Style.Charge, from LEGEND_HOLD's record). A d-pad axis (a value to step) is its words between two arrows, each the
 -- key's way, held while the mouse button is (a held move repeats as the key's does). Made at load (a
 -- secure frame, and never a frame made with a parent once the window is built); set out of a fight.
 local FOOT_MOST = 6
@@ -458,11 +458,14 @@ for i = 1, FOOT_MOST do
 	b:HookScript("PreClick", function(self, _, down)
 		if down and self.hold and self.target then _G[self.target]:Click("LeftButton", true) end
 	end)
-	b.fill = b:CreateTexture(nil, "BACKGROUND", nil, 1)
-	b.fill:SetColorTexture(WC.Style.BRONZE[1], WC.Style.BRONZE[2], WC.Style.BRONZE[3], 0.35)
-	b.fill:SetPoint("TOPLEFT")
-	b.fill:SetPoint("BOTTOMLEFT")
-	b.fill:Hide()
+	b.charge = WC.Style.Charge(b, nil, true)
+	-- let go off the button no click comes: the hold is let go early (its row's light unwinds too)
+	b:HookScript("OnMouseUp", function(self)
+		local h = self.holding
+		if not h or h.upAt or self:IsMouseOver() then return end
+		h.upAt, h.done = GetTime(), false
+		self.charge:Set(h)
+	end)
 	presses[i] = b
 	local s = CreateFrame("Button", nil, UIParent)
 	s:Hide()
@@ -494,27 +497,14 @@ for i = 1, FOOT_MOST do
 	end
 	steppers[i] = s
 end
--- a hold's fill across its foot button, from the hold's press (LEGEND_HOLD, its seconds) until the
--- mouse button is let go
-local filling
-WC.Module("FootHold"):On("LEGEND_HOLD", function(seconds)
+-- the one hold's record (LEGEND_HOLD's, at its press and its release) drawn on the foot button held
+WC.Module("FootHold"):On("LEGEND_HOLD", function(_, hold)
 	for _, b in ipairs(presses) do
 		if b.hold and b:IsShown() then
-			filling = seconds and { b = b, at = GetTime(), need = seconds } or nil
-			b.fill:SetWidth(0.1)
-			b.fill:SetShown(seconds ~= nil)
+			b.holding = hold
+			b.charge:Set(hold)
 		end
 	end
-end)
-CreateFrame("Frame"):SetScript("OnUpdate", function()
-	if not filling then return end
-	local b = filling.b
-	if not (b:IsShown() and IsMouseButtonDown("LeftButton")) then
-		b.fill:Hide()
-		filling = nil
-		return
-	end
-	b.fill:SetWidth(math.max(0.1, b:GetWidth() * math.min(1, (GetTime() - filling.at) / filling.need)))
 end)
 local function placed(f, window)
 	if f:GetParent() ~= window then f:SetParent(window) end
