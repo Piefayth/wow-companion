@@ -74,8 +74,14 @@ end
 --
 --  * Things an addon may do that are not ours to do: delete items, send chat as the
 --    player, spend gold, leave groups. Those names are refused in the environment
---    the code runs in. This is a guard against mistakes, not an adversary: Lua has
---    ways around an environment, and getfenv/loadstring, the obvious ones, are shut.
+--    the code runs in. This is a guard against mistakes, not an adversary. The
+--    environment itself is never handed out: every door the language or the client
+--    gives to an environment, to a global by name or to code from text is refused (the doors
+--    in REFUSED), securecall's by-name form resolves through this environment, and what the
+--    chunk defines (scripts, timers, hooks) keeps it whoever calls it. What stays open
+--    is Blizzard's own Lua, which agent code may call and which runs in the real one: a
+--    function of theirs can do a refused thing for it (ChatEdit_SendText with "/run",
+--    a popup's OnAccept), which no list of names can close.
 --  * Taint and crashes. Nothing runs in combat, and an action Blizzard refuses is
 --    recorded with its stack (the blocked-action record above). A C-level crash
 --    cannot be caught.
@@ -92,7 +98,6 @@ local REFUSED = {
 	PlaceAuctionBid = true, Logout = true, Quit = true, ForceQuit = true,
 	LeaveParty = true, GuildLeave = true, GuildDisband = true, GuildUninvite = true,
 	AbandonQuest = true, SetAbandonQuest = true,
-	RunScript = true, loadstring = true, load = true, getfenv = true, setfenv = true,
 	C_TradeInfo = true, C_Mail = true,
 	-- the auction presses: each acts only from the player's press (an offer's macro)
 	WCAHPost = true, WCAuctionPost = true, WCAHBuy = true, WCAHBuyEach = true, WCAHCancel = true,
@@ -101,6 +106,13 @@ local REFUSED = {
 	-- the aura container's setup: only Blizzard's untainted code may build aura display
 	-- (AllowedWhenUntainted; see forbiddenFrame below)
 	C_AuraContainerUtil = true,
+	-- the doors: what reaches the real environment, a global by name, or code from text (which
+	-- runs in the real environment). The caller-asking ones answer the real environment when
+	-- their caller is a C function: securecallfunction(GetCurrentEnvironment) did, from agent
+	-- code (2026-12-05). debug is refused whether or not the client has it.
+	getfenv = true, setfenv = true, GetCurrentEnvironment = true, GetGlobalEnvironment = true,
+	SwapToGlobalEnvironment = true, getglobal = true, setglobal = true, debug = true,
+	loadstring = true, load = true, RunScript = true,
 }
 -- inside namespaces we otherwise allow
 local REFUSED_IN = {
@@ -310,6 +322,12 @@ local function sandbox(run)
 	local env = {}
 	rawset(env, "CreateFrame", create(run))
 	rawset(env, "C_Timer", guardedTimers(run))
+	-- securecall takes a function or a global's name, which the client resolves in the real
+	-- environment: a name is resolved here
+	rawset(env, "securecall", function(f, ...)
+		if type(f) == "string" then f = env[f] end
+		return securecall(f, ...)
+	end)
 	-- C functions that take or return a vector or a color look its mixin up in
 	-- the calling code's environment directly, so the proxy below is not
 	-- enough: "unable to find mixin or metatable (Vector2DMixin)". Put the

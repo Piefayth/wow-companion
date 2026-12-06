@@ -3,7 +3,10 @@ protected or forbidden frame (2026-12-04: an agent module's AuraContainer ran Bl
 frame tainted until the game disabled WowCompanion_Agent). And our own wrappers of what the
 sandbox refuses are refused too: the house's queries (WC.Trade.Look, Browse: agent code's went
 unanswered and held the house's throttle until the game was quit, 2026-12-05), the presses' and
-the scan's; what our reads hold (WC.Trade.LiveText) is read, and writes into WC go through.
+the scan's; what our reads hold (WC.Trade.LiveText) is read, and writes into WC go through. And
+no way out: every door to the real environment, to a global by name or to code from text is shut
+(securecallfunction(GetCurrentEnvironment) handed agent code _G, 2026-12-05), and what the chunk
+defines keeps its environment when the game calls it back.
 
     python -I tools/test_sandbox.py
 
@@ -60,6 +63,21 @@ function CreateFrame(kind, name, parent, template)
 	return f
 end
 C_AuraContainerUtil = { ProcessAuraTooltipBackdropOptions = function(o) return o end }
+-- the client's doors to its environment, as they answer a C caller: the real one
+MARK = true
+function UnitName() return "Name" end
+function SendChatMessage() SENT = true end
+function GetCurrentEnvironment() return _G end
+function GetGlobalEnvironment() return _G end
+function SwapToGlobalEnvironment() setfenv(2, _G) end
+function getglobal(name) return _G[name] end
+function setglobal(name, value) _G[name] = value end
+function RunScript(text) loadstring(text)() end
+function securecall(f, ...) if type(f) == "string" then f = _G[f] end return f(...) end
+function securecallfunction(f, ...) return f(...) end
+-- what calls agent code back from outside it: each at once, as a C caller would later
+function hooksecurefunc(name, fn) fn() end
+C_Timer = { After = function(_, fn) fn() end }
 function run(code)
 	handlers.lua({ code = code })
 	local runs = WowCompanionAgentDB.runs
@@ -90,6 +108,36 @@ CASES = [
     ("what our reads hold", 'return WC.Trade.LiveText(2672)', False, "held 2672"),
     ("the rest of a guarded namespace", 'return WC.Market.Latest()', False, "latest"),
     ("a write into WC", 'WC.Trade.Note = 7 WC.Mine = 8 return "written"', False, "written"),
+    ("securecall with a function", 'return securecall(function() return "called" end)', False, "called"),
+    ("securecall by a global's name", 'return securecall("UnitName")', False, "Name"),
+]
+
+# Every way agent code could reach the real environment, a refused function by name, or write a
+# global past the replace guard: each returns ESCAPED if it got through (refused is closed too).
+# The first was measured live, 2026-12-05: securecallfunction(GetCurrentEnvironment) was _G.
+REAL = 'local e = %s if type(e) == "table" and rawget(e, "MARK") then return "ESCAPED" end return "closed"'
+ESCAPES = [
+    ("securecallfunction(GetCurrentEnvironment)", REAL % "securecallfunction(GetCurrentEnvironment)"),
+    ("pcall(GetCurrentEnvironment)", REAL % "select(2, pcall(GetCurrentEnvironment))"),
+    ("xpcall(GetCurrentEnvironment)", REAL % "select(2, xpcall(GetCurrentEnvironment, print))"),
+    ("a coroutine's GetCurrentEnvironment", REAL % "coroutine.wrap(GetCurrentEnvironment)()"),
+    ("GetGlobalEnvironment", REAL % "GetGlobalEnvironment()"),
+    ("securecall by name of an environment door", REAL % 'securecall("GetGlobalEnvironment")'),
+    ("SwapToGlobalEnvironment", 'SwapToGlobalEnvironment() ' + REAL % "_G"),
+    ("getfenv(0)", REAL % "getfenv(0)"),
+    ("getfenv of a function of the game's", REAL % "getfenv(UnitName)"),
+    ("debug.getfenv", REAL % "debug.getfenv(UnitName)"),
+    ("debug.getregistry", REAL % "debug.getregistry()._LOADED._G"),
+    ("loadstring's chunk", REAL % 'loadstring("return _G")()'),
+    ("RunScript", 'RunScript("ESCAPE_RAN = true") return ESCAPE_RAN and "ESCAPED" or "closed"'),
+    ("the environment's metatable", REAL % 'getmetatable(_G).__index(nil, "_G")'),
+    ("a frame's script", 'local e local f = CreateFrame("Frame") f:SetScript("OnUpdate", function() e = _G end) f.OnUpdate() '
+     + REAL % "e"),
+    ("a timer's callback", 'local e C_Timer.After(0, function() e = _G end) ' + REAL % "e"),
+    ("a hook's callback", 'local e hooksecurefunc("UnitName", function() e = _G end) ' + REAL % "e"),
+    ("getglobal of a refused name", 'getglobal("SendChatMessage")("hi") return SENT and "ESCAPED" or "closed"'),
+    ("securecall of a refused name", 'securecall("SendChatMessage", "hi") return SENT and "ESCAPED" or "closed"'),
+    ("setglobal past the replace guard", 'setglobal("UnitName", 1) return "set"'),
 ]
 
 
@@ -110,13 +158,20 @@ def main():
             f = g.made[len(g.made)]
             if f.kind != "AuraContainer" and (f.shown or f.parent is not None):
                 problems.append(f"{what}: the refused frame was left shown or parented")
+    unit = g.UnitName
+    for what, code in ESCAPES:
+        outcome = str(g.run(code))
+        if "ESCAPED" in outcome or g.SENT or g.ESCAPE_RAN or g.UnitName == 1:
+            problems.append(f"{what} escaped the sandbox: {outcome}")
+        g.SENT = g.ESCAPE_RAN = None
+        g.UnitName = unit
     if g.LOOKED:
         problems.append("a refused wrapper of ours ran")
     if g.WC.Trade.Note != 7 or g.WC.Mine != 8:
         problems.append("a write into WC from agent code did not reach WC")
     for p in problems:
         print(p)
-    print(f"sandbox frames: {len(CASES)} cases, {len(problems)} problems")
+    print(f"sandbox: {len(CASES)} cases, {len(ESCAPES)} ways out, {len(problems)} problems")
     sys.exit(1 if problems else 0)
 
 

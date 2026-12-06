@@ -172,7 +172,9 @@ refused, so circle is bound the same way (measured 2026-11-27).
 - Agent Lua runs out of combat and out of the game's restrictions, which outlast a fight with secret values (sent then, it waits; a read is told WAITING at once) in a sandbox that refuses a short list by name
   (deleting items, sending chat, trading, gold, leaving groups, the auction house's actions and
   queries: a browse sent from agent code was never answered and held the house's message throttle
-  until the game was quit, while addon code's was answered, 2026-12-05); an action Blizzard
+  until the game was quit, while addon code's was answered, 2026-12-05; and every door to the real
+  environment, a global by name or code from text: getfenv, GetCurrentEnvironment, getglobal,
+  loadstring...); an action Blizzard
   refuses is recorded with its stack (blocked notices). `PlaceAction` was measured clean.
   Agent code makes plain widget types only (secure templates on them allowed): the sandbox
   refuses Blizzard's own frame types (AuraContainer, ItemButton...), its action-bar button
