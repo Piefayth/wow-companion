@@ -4,6 +4,4 @@
 ## Group: WowCompanion
 
 Items.lua
-Data1.lua
-Data2.lua
-Data3.lua
+Data.lua

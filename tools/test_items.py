@@ -9,6 +9,9 @@
   each name says whether it is the server's row's or the client's table's;
 - on this PC, when the game's cache is here: every row both the cache and the shipped table hold
   reads the same name (the layout read right);
+- the in-game pack (addon/WowCompanion_Items): Get finds every item of a made-up pack by halving its
+  long string, first, last and lone ones too, and nothing for an ID between or past them; and finds
+  every item of the real pack as items.py named it;
 - no other tool answers an item question itself: gamedata.table refuses an item table (Item,
   ItemSparse, ItemSearchName, any Item*) to any caller but items.py, and a file under tools/, src/ or
   crates/ other than items.py and gamedata.py that names the game's cache or the probe's save fails.
@@ -127,6 +130,34 @@ def real():
     check(both and not wrong, "%d of %d rows both hold read another name: %r" % (len(wrong), len(both), wrong[:5]))
 
 
+def pack_reads():
+    import luagame
+    root = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Items")
+    source = open(os.path.join(root, "Items.lua"), encoding="utf-8").read()
+    for ids in ([7], [3, 9], [1, 2, 3, 40, 41, 1000, 99999], list(range(5, 400, 7))):
+        lua = luagame.runtime()
+        lua.execute(source)
+        lines = ["%d\tItem %d\t%s\t%d" % (i, i, "" if i % 2 else str(i % 5), i % 60) for i in ids]
+        lua.globals().WowCompanionItems.data = "\n" + "\n".join(lines) + "\n"
+        get = lua.globals().WowCompanionItems.Get
+        for i in ids:
+            got = get(i)
+            want = ("Item %d" % i, None if i % 2 else i % 5, i % 60)
+            check(tuple(got) == want, "Get(%d) of %r: %r" % (i, ids, got))
+        for i in set(range(0, max(ids) + 3)) - set(ids):
+            check(get(i) is None, "Get(%d) of %r: %r, want nothing" % (i, ids, get(i)))
+    # the real pack, every item it holds found as written
+    lua = luagame.runtime()
+    lua.execute(source)
+    data = open(os.path.join(root, "Data.lua"), encoding="utf-8").read()
+    lua.execute(data)
+    get = lua.globals().WowCompanionItems.Get
+    rows = re.findall(r"^(\d+)\t([^\t\n]*)\t", data, re.M)
+    check(len(rows) > 20000, "the real pack holds %d items" % len(rows))
+    wrong = [(i, n, get(int(i))) for i, n in rows if (get(int(i)) or (None,))[0] != n]
+    check(not wrong, "%d of the real pack's items read another name: %r" % (len(wrong), wrong[:3]))
+
+
 def item_tables():
     """gamedata.table refuses an item table to any caller but items.py (this file is one)."""
     for name in ("ItemSparse", "Item", "ItemSearchName", "ItemEffect"):
@@ -160,6 +191,7 @@ def no_other_source():
 layouts()
 census()
 item_tables()
+pack_reads()
 no_other_source()
 real()
 for p in problems:

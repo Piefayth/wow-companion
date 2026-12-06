@@ -1,17 +1,42 @@
 -- Every item a source names, as the game's answer would give it: written by `python -I tools/items.py
 -- pack` from the items' census (the client's shipped tables, the server's rows the client cached over
--- them, and what the server answered when asked), in the client's English. Our addons read an item's
--- name here at once instead of asking the server for each (Buying's catalogue: thousands of items, most
--- not in the client's cache); a client in another language, or an item this holds no answer for, asks
--- the game as before.
+-- them, and what the server answered when asked), in the client's English. A reader takes an item's
+-- name here at once instead of asking the server for it (Buying's catalogue: thousands of items, most
+-- not in the client's cache); the game's own answer, when it holds one, comes first, and a client in
+-- another language, or an item this holds no answer for, asks the game.
 --   WowCompanionItems.Get(id)   name, quality, the level it needs (nil each when none is known);
 --                               nil alone for an item no source names
-WowCompanionItems = { item = {} }
-local item = WowCompanionItems.item
+-- The data is one long string (Data.lua), a line an item, "\n<id>\t<name>\t<quality>\t<level>", sorted
+-- by id: a string constant loads in a few ms where 25,000 table assignments took 36 to 50, and an item
+-- is found by halving the string's bytes, no index built.
+WowCompanionItems = { data = "" }
+
+local find, sub, floor = string.find, string.sub, math.floor
 
 function WowCompanionItems.Get(id)
-	local s = item[id]
-	if not s then return nil end
-	local name, quality, level = s:match("^([^\t]*)\t([^\t]*)\t([^\t]*)$")
-	return name, tonumber(quality), tonumber(level)
+	local s = WowCompanionItems.data
+	-- the item's line, if any, starts within [lo, hi]
+	local lo, hi = 1, #s
+	while lo <= hi do
+		local mid = floor((lo + hi) / 2)
+		-- the first line starting at or after mid: the newline before it is at or after mid - 1
+		local nl = find(s, "\n", mid - 1, true)
+		local start = nl and nl + 1
+		if not start or start > hi then
+			hi = mid - 1
+		else
+			local tab = find(s, "\t", start, true)
+			local key = tonumber(sub(s, start, tab - 1))
+			if key == id then
+				local stop = find(s, "\n", tab, true) or #s + 1
+				local name, quality, level = sub(s, tab + 1, stop - 1):match("^([^\t]*)\t([^\t]*)\t([^\t]*)$")
+				return name, tonumber(quality), tonumber(level)
+			elseif key < id then
+				lo = start + 1
+			else
+				hi = mid - 1
+			end
+		end
+	end
+	return nil
 end

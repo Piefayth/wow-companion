@@ -24,15 +24,22 @@ local function ago(t) return t and WC.Style.Ago(t) or "never read" end
 X.ago = ago
 local function house() return Mk().Open() or Mk().Home() end
 local function open() return Mk().Open() ~= nil end
--- an item's name, quality and the level it needs: the packed answer (WowCompanion_Items, the game's
--- own in English) for a client in English, else what the game has sent (nil until it has)
-local function nameOf(id)
+-- the packed answer (WowCompanion_Items: the game's own, in English) on a client in English
+local function packed(id)
 	local locale = GetLocale()
-	if WowCompanionItems and (locale == "enUS" or locale == "enGB") then
-		local name, quality, level = WowCompanionItems.Get(id)
+	if WowCompanionItems and (locale == "enUS" or locale == "enGB") then return WowCompanionItems.Get(id) end
+end
+-- an item's name, quality and the level it needs: the game's answer when it holds the item (asked
+-- with nothing sent to the server), else the packed one, else what the game says now (its asking the
+-- server for it, as an uncached item's GetItemInfo does; nil until it has sent it)
+local function nameOf(id)
+	if C_Item.IsItemDataCachedByID(id) then
+		local name, _, quality, _, level = C_Item.GetItemInfo(id)
 		if name then return name, quality, level end
 	end
-	local name, _, quality, _, level = C_Item.GetItemInfo(id)
+	local name, quality, level = packed(id)
+	if name then return name, quality, level end
+	name, _, quality, _, level = C_Item.GetItemInfo(id)
 	return name, quality, level
 end
 -- an item's name; one the game has not sent is asked for, and the page drawn again when it arrives (a

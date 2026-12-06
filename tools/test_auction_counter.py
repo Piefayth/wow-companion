@@ -162,6 +162,7 @@ NAMES = { [2318] = "Light Leather", [4234] = "Heavy Leather", [9999] = "Bandit C
 NEEDS = { [9999] = 20, [9998] = 10, [9997] = 30 }
 UnitLevel = function() return 20 end
 GetLocale = function() return LOCALE or "enUS" end
+
 C_PlayerInfo = { CanUseItem = function(id) return id ~= 9998 end }
 C_Item = {
 	-- a name the client has cached; the whole read's items named once BIG is set
@@ -171,6 +172,7 @@ C_Item = {
 	end,
 	-- every ask kept: Find must never ask the game per letter
 	RequestLoadItemDataByID = function(id) ASKS = (ASKS or 0) + 1 end,
+	IsItemDataCachedByID = function(id) return NAMES[id] ~= nil or (BIG and id >= 100000) or false end,
 	GetItemIconByID = function() return 134400 end,
 	-- class 7 (trade goods) in two kinds, leather (2318, 4234) and the rest; the belt a worn thing
 	GetItemInfoInstant = function(id) return id, nil, nil, id == 9999 and "INVTYPE_WAIST" or "", nil, NEEDS[id] and 4 or 7, (id == 2318 or id == 4234 or id == 5555) and 6 or 0 end,
@@ -1131,7 +1133,12 @@ into("sold")
 out.sold_rows = #tool.items
 -- the packed answer (WowCompanion_Items) names an item the game has not sent, asking nothing; a client
 -- in another language, or an item it lacks, asks the game
-WowCompanionItems = { Get = function(id) if id == 6666 then return "Packed Pelt", 3, 12 end end }
+WowCompanionItems = { Get = function(id)
+	if id == 6666 then return "Packed Pelt", 3, 12 end
+	if id == 4234 then return "Packed Leather", 1, 1 end
+end }
+-- the game's answer wins where it holds the item: 4234 is "Heavy Leather" in the game's cache
+out.packed_game_first = WC.AuctionBuying.itemName(4234)
 local asks0 = ASKS or 0
 out.packed_name = WC.AuctionBuying.itemName(6666)
 out.packed_asks = (ASKS or 0) - asks0
@@ -1367,6 +1374,7 @@ def main():
     if (o["whole_rows"] or 0) < 7000:
         problems.append("a shelf of the whole read is cut: %s rows" % o["whole_rows"])
     want("the whole shelf is laid, a slice a frame", o["whole_laid"], o["whole_rows"])
+    want("the game's answer wins where it holds the item", o["packed_game_first"], "Heavy Leather")
     want("the packed answer names an item at once", o["packed_name"], "Packed Pelt")
     want("a packed name asks the game nothing", o["packed_asks"], 0)
     want("an item the pack lacks waits on the game", o["packed_lacks"], "nil")
