@@ -880,7 +880,13 @@ function X.BuyPlace(id, opts)
 		local r = T().Refusal()
 		if r and r.id == id and r.at and time() - r.at < 60 then return B.Refused(r.err, REFUSED_NAMES) end
 	end
+	-- square at the house: the house asked again now (its last look dropped, a new one sent)
+	local refresh = { words = "Refresh", fn = function()
+		T().Stale(id)
+		live(id)
+	end }
 	place.items = function(tool)
+		place.square = open() and refresh or nil
 		local l, scan = state()
 		place.title = itemName(id) or place.title
 		local pend = T().Pending()

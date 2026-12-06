@@ -292,6 +292,7 @@ WC.Trade = {
 		if not NOLOOKS and not seconds then return { id = id, rows = {} } end
 	end,
 	Look = function(id) ASKED_LOOKS[#ASKED_LOOKS + 1] = id end,
+	Stale = function(id) STALED = id if LOOK and LOOK.id == id then LOOK = nil end end,
 	-- the house asked what it lists (a kind's place entered, Find's words let go of), and its answers
 	Browse = function(q) BROWSES[#BROWSES + 1] = q end,
 	Browsed = function() return OPEN and BROWSED or {} end,
@@ -723,6 +724,15 @@ out.listing_tapped = #PRESSED - g0
 HOLD_CROSS(1)
 out.pressed_listing = PRESSED[#PRESSED]
 out.listing_facts = table.concat({ tostring(shown("Alike")), tostring(shown("Grukk +1")) }, ",")
+-- square at the house: the house asked again now
+out.refresh_words = tool:Top().square and tool:Top().square.words
+local looked = #ASKED_LOOKS
+pad.square()
+out.refreshed = ("%s %s"):format(tostring(STALED), tostring(ASKED_LOOKS[#ASKED_LOOKS] ~= nil and #ASKED_LOOKS > looked and ASKED_LOOKS[#ASKED_LOOKS]))
+OPEN = nil
+tool:Draw()
+out.refresh_away = tool:Top().square == nil
+OPEN = "Horde"
 tool:Home()
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 -- the Counter's column beside Yours is a table: an item once with its listings under it and their
@@ -1685,6 +1695,9 @@ def main():
     want("a tap on a listing buys nothing", o["listing_tapped"], 0)
     want("a listing's own facts beside it", o["listing_facts"], "true,true")
     want("the buy is that very listing", o["pressed_listing"], "listing 501 95")
+    want("square on a Buy page at the house refreshes it", o["refresh_words"], "Refresh")
+    want("Refresh drops the look and asks the house again", o["refreshed"], "9999 9999")
+    want("no Refresh away from the house", o["refresh_away"], True)
     want("away, Collect's door goes in", o["collect_in"], "collect")
     want("Collect presses nothing: the mail is taken on the Mail tab", o["collect_presses"], 0)
     want("at a mailbox, Collect's door says Mail", o["collect_open"], "Mail")

@@ -251,6 +251,11 @@ local function sellPlace(key)
 	function place.items(tool_)
 		local e = planEntry(key)
 		if not e then return {} end
+		-- square at the house: the other sellers asked again now
+		place.square = open() and { words = "Refresh", fn = function()
+			T().Stale(e.id)
+			wantLook(e.id)
+		end } or nil
 		place.title, icon = e.name or itemName(e.id) or WAIT, C_Item.GetItemIconByID(e.id)
 		local asking = WC.AuctionAsking(key) or e.p
 		local rows = {}
