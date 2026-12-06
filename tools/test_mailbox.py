@@ -381,6 +381,11 @@ def main():
     # WCMailCollect: the house's alone
     run("FILL() WowCompanionMarketDB.trades = {} WCMailCollect() TICK(40)")
     want("WCMailCollect takes the house's mail alone", calls(), "money Auction successful: Dew | item Auction won: Tangy:5504")
+    # an outbid's refund is the house's to collect (a bid's gold back, no invoice in it), noted as it lands
+    run("FILL() WowCompanionMarketDB.trades = {} table.insert(INBOX, { sender = 'House', system = true, subject = 'Outbid on Tangy', money = 250 }) "
+        "WCMailCollect() TICK(40)")
+    want("an outbid's refund is taken with the house's mail", calls().split(" | ")[-1], "money Outbid on Tangy")
+    want("and noted: outbid, its gold", lua.eval("COLLECTED()").split(" | ")[-1], "outbid nil xnil 250")
 
     # one take: a COD attachment, taken inside the press that asks, paid by it
     run("FILL() ONE = 'unanswered' local inbox = WC.Mail.Inbox() "

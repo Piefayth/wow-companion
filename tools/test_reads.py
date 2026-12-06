@@ -27,6 +27,7 @@ MODEL = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "ReadModel.lua")
 
 FAKE = r"""
 local S = { calls = {}, ended = {}, sent = {}, violations = {} }
+local m
 local house, ready = "Horde", true
 local now, timers = 1000, {}
 local db = {}
@@ -87,10 +88,24 @@ function ah.GetBrowseResults()
 	return out
 end
 function ah.HasFullBrowseResults() return browse.full end
+-- the player's bids as the house lists them: { auctionID, itemID, bid, bidder }; the IDs each query gave
+local bidList = {}
+function ah.QueryBids(sorts, ids) S.bidIDs = ids query("QueryBids") end
+function ah.GetNumBids() return #bidList end
+function ah.GetBidInfo(i)
+	local r = bidList[i]
+	return { auctionID = r[1], itemKey = { itemID = r[2] }, bidAmount = r[3], bidder = r[4], minBid = r[3] + 5, timeLeft = 2 }
+end
+function S.bidList(rows) bidList = rows end
+function S.bids(ids)
+	S.bidsEnded = S.bidsEnded or {}
+	m.Bids(ids, function(why) S.bidsEnded[#S.bidsEnded + 1] = why or "in" end)
+end
+function S.bidsRead(h) return m.BidsRead(h) end
 function wipe(t) for k in pairs(t) do t[k] = nil end return t end
 function date() return "12-05 20:00:00" end
 
-local m = WC.ReadModel.New({
+m = WC.ReadModel.New({
 	ah = ah, order = { Price = 0, Name = 1 },
 	house = function() return house end,
 	home = function() return "Horde" end,
@@ -102,6 +117,8 @@ local m = WC.ReadModel.New({
 	plainName = function(id) return id == 11970 and "Spinel Ring" or nil end,
 	send = function(msg) S.sent[#S.sent + 1] = msg end,
 	fail = function(err) error(err) end,
+	bids = function(h) db.bids = db.bids or {} db.bids[h] = db.bids[h] or {} return db.bids[h] end,
+	me = function() return "Player-1" end,
 })
 S.m, S.ah = m, ah
 function S.set(k, v)
@@ -169,7 +186,47 @@ def violations(S):
     return [S.violations[i + 1] for i in range(len(S.violations))]
 
 
+def bid_scenarios():
+    """The player's bids: one query through the same pump, behind a look out, never into a busy
+    throttle; the list kept as read, each row the player's or another's; unanswered, or the house
+    closed, its asker is told why and nothing is kept."""
+    lua, S = fresh_world()
+    a = S.look(2672)
+    S.bids(lua.table(501, 502))
+    S.bids(lua.table(501, 502, 503))
+    check("bids: wait behind the look out", calls(S) == ["SendSearchQuery"])
+    S.commodity(2672, lua.table(lua.table(69, 40)), True)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2672)
+    check("bids: one query, after the look's answer", calls(S) == ["SendSearchQuery", "QueryBids"])
+    check("bids: the auction IDs last asked go with it", list(S.bidIDs.values()) == [501, 502, 503])
+    S.bidList(lua.table(lua.table(501, 9999, 120, "Player-1"), lua.table(502, 9998, 300, "Player-7")))
+    S.answer("BIDS_UPDATED")
+    read = S.bidsRead()
+    rows = [(read.rows[i + 1].auctionID, read.rows[i + 1].id, read.rows[i + 1].bid, read.rows[i + 1].mine) for i in range(len(read.rows))]
+    check(f"bids: the list kept, each row the player's or another's ({rows})", rows == [(501, 9999, 120, True), (502, 9998, 300, False)])
+    check("bids: both askers told once it is in", list(S.bidsEnded.values()) == ["in", "in"])
+    check("bids: the bus says so", "AH_BIDS" in list(S.sent.values()))
+    check("bids: nothing left out, nothing sent into a busy throttle", S.out()[0] is None and not violations(S))
+    # the house's own update of the list, unasked: kept as read, no query of ours
+    S.bidList(lua.table(lua.table(501, 9999, 150, "Player-7")))
+    S.event("BIDS_UPDATED")
+    check("bids: an update unasked is kept", S.bidsRead().rows[1].mine is False and calls(S).count("QueryBids") == 1)
+    # unanswered: its asker told, the last list stands; then the house closing ends one waiting
+    S.bids(lua.table(501))
+    S.tick(6)
+    check("bids: unanswered in time, its asker told why", "did not answer" in list(S.bidsEnded.values())[-1])
+    check("bids: the list last read stands", S.bidsRead().rows[1].bid == 150)
+    S.bids(lua.table(501))
+    S.event("AUCTION_HOUSE_CLOSED")
+    S.set("house", None)
+    check("bids: the house closing ends the one waiting", "closed" in list(S.bidsEnded.values())[-1])
+    S.bids(lua.table(501))
+    check("bids: asked with the house closed, told so, nothing sent", "closed" in list(S.bidsEnded.values())[-1] and not violations(S))
+    check("bids: away, the list as last read at the player's house", S.bidsRead().rows[1].auctionID == 501)
+
+
 def scenarios():
+    bid_scenarios()
     lua, S = fresh_world()
     R = lua.globals().WC.ReadModel
 

@@ -44,6 +44,70 @@ local P = {}
 WC.PurchaseModel = P
 
 local RANK = { looking = 1, asking = 1, priced = 2, sent = 3, ended = 4 }
+
+-- The player's open bids, from the record alone (pure: a list of its lines in, nothing asked of the
+-- game). A `bid` line opens the bid on its auction (a later one on the same auction is the bid there
+-- now); it is over at a `bidEnd` line for that auction (how: "outbid", the house's list or its word
+-- said another's bid is the high one; "ended", the auction is gone from the house's list and how it
+-- ended was not seen), or at a `bought` line naming the auction (won, the house's word; or bought out).
+-- P.OpenBids(list) -> rows { auction, id, total, at, house }, oldest first, and their sum: the gold
+-- out on bids that may still win.
+function P.OpenBids(list)
+	local open, order = {}, {}
+	for _, t in ipairs(list) do
+		if t.auction then
+			if t.ev == "bid" then
+				order[#order + 1] = t.auction
+				open[t.auction] = t
+			elseif t.ev == "bidEnd" or t.ev == "bought" then
+				open[t.auction] = nil
+			end
+		end
+	end
+	local rows, total = {}, 0
+	for _, auction in ipairs(order) do
+		local t = open[auction]
+		if t then
+			open[auction] = nil
+			rows[#rows + 1] = { auction = auction, id = t.id, total = t.total, at = t.at, house = t.house }
+			total = total + t.total
+		end
+	end
+	return rows, total
+end
+-- What a read of the house's bids list ends (read: ReadModel's { rows }; asked: the auction IDs given
+-- with its query, as a set; house: where it was read): of the open bids made at that house and asked
+-- of, one whose high bid is another's is "outbid", one the list no longer holds "ended"; one the list
+-- holds as the player's stays open. -> the `bidEnd` lines to note, { auction, id, total, how }
+function P.BidEnds(list, read, asked, house)
+	local at = {}
+	for _, r in ipairs(read and read.rows or {}) do at[r.auctionID] = r end
+	local ends = {}
+	for _, o in ipairs((P.OpenBids(list))) do
+		if o.house == house and asked[o.auction] then
+			local r = at[o.auction]
+			if not r then ends[#ends + 1] = { auction = o.auction, id = o.id, total = o.total, how = "ended" }
+			elseif not r.mine then ends[#ends + 1] = { auction = o.auction, id = o.id, total = o.total, how = "outbid" } end
+		end
+	end
+	return ends
+end
+-- The house's word on one auction (how: "won" or "outbid"; auction: its ID, nil when the house named
+-- none): the line to note for the open bid on it, ev and its fields ("won": a `bought`, one of the
+-- item at the bid, naming the auction; "outbid": a `bidEnd`), and the house the bid was made at; nil
+-- when no open bid is on that auction
+function P.BidNoticed(list, how, auction)
+	if not auction then return nil end
+	for _, o in ipairs((P.OpenBids(list))) do
+		if o.auction == auction then
+			if how == "won" then
+				return "bought", { id = o.id, units = 1, total = o.total, commodity = false, auction = auction, won = true }, o.house
+			elseif how == "outbid" then
+				return "bidEnd", { auction = auction, id = o.id, total = o.total, how = "outbid" }, o.house
+			end
+		end
+	end
+end
 local BUSY = "Busy"
 local ASKING = 5 -- seconds an ask of the house holds off the next press
 
@@ -298,7 +362,7 @@ function P.New(g)
 			return true
 		elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
 			if not (b.auctionID and b.auctionID == a and b.state == "sent" and not b.bid) then return false end
-			g.note("bought", { id = b.id, units = 1, total = b.total, commodity = false, by = b.by, link = b.link })
+			g.note("bought", { id = b.id, units = 1, total = b.total, commodity = false, by = b.by, link = b.link, auction = b.auctionID })
 			finish(b, "bought", true, ("Bought %s for %s; it comes by mail."):format(b.link or g.name(b.id), g.coins(b.total)))
 			return true
 		end

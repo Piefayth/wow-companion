@@ -50,7 +50,12 @@ cloth, herbs) takes any quantity; any other item (gear, revealed writs) is one l
 quantity 1, its cheapest buyout of every version, quoted by its own link (refused over `limit`).
 A bid on one auction (one with no buyout, or one that takes bids: a look's `bids` and rows' `minBid`):
 a press, `/run WCAHBid(auctionID, amount, itemID)`, at least its `minBid`; at or over its buyout
-(as the item's look read it) it buys outright; the house's word that it took it is recorded as `bid`. One of each of several items (a
+(as the item's look read it) it buys outright; the house's word that it took it is recorded as `bid`.
+The bids still open and their sum are `WC.Trade.OpenBids()` (from the record: a bid is over at a
+`bidEnd`, outbid or ended unseen, or at a `bought` naming its auction, won); the house's own list of
+them as last read, each the player's or another's high bid, is `WC.Trade.Bids()` (our files ask the
+house for it as it opens and after each bid; agent code never does). A post of an item that is not
+a commodity may carry a starting bid: `WCAHPost(item, units, each, length, quiet, bid)`. One of each of several items (a
 quest's pages): a press, `times` 0, `/run WCAHBuyEach({id, ...})`: each press prices the
 next one not owned, the next buys it. Posting one item: `/run WCAHPost(itemID, units,
 each, length)`, the one way to post (length 1..3, 2 h/8 h/24 h; Blizzard's sell-frame

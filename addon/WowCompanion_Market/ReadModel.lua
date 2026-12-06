@@ -23,6 +23,13 @@
 -- version's key as a browse this visit listed it (a browse row is an item key; equipment not browsed yet
 -- is browsed for by its name first), a look of each, read together (m.FreshItem): the bare key's look of
 -- a random-suffix item read its plain version alone (Spinel Ring, 2026-12-06).
+-- The player's bids (m.Bids) are the house's own list of them, Blizzard's Bids tab's one query
+-- (QueryBids), sent through the same pump, one query of ours at a time: the auction IDs given with it
+-- are those the player's bids were last on (Blizzard's tab passes its own tab's), so an auction the
+-- player has been outbid on still comes back, its high bid another's. The list comes whole (the game
+-- has no next batch of it to ask for); BIDS_UPDATED says it is in, asked by us or not, and it is kept
+-- as read: g.bids(house).read = { at, rows = { { auctionID, id, link, left, minBid, bid (the high
+-- bid), buyout, mine (the high bid is the player's) } ... } }, the bus saying AH_BIDS.
 -- What was read is kept: each look in g.looks(house)[as] (as: the item ID for its bare key, else
 -- "id:level:suffix"; the save, read back by Live at any time with its age), each browse's items for
 -- this visit.
@@ -37,7 +44,8 @@
 -- closed), home() (the player's faction's house), looks(house) (that house's kept looks), now() (time(),
 -- what a look's `at` is), clock() (GetTime), after(s, fn), name(id) (its link, for text), plainName(id) (its
 -- plain name, nil while the game has not sent it: what a browse for it searches), coins(copper) (money as the agents
--- read it, Coins.lua's), send(msg) (the bus), fail(err).
+-- read it, Coins.lua's), send(msg) (the bus), fail(err), bids(house) (that house's kept bids), me() (the
+-- player's GUID, as the house names a bidder).
 
 local R = {}
 WC.ReadModel = R
@@ -68,6 +76,7 @@ function R.New(g)
 	local out          -- the query of ours the house is answering: { look = as, item, key } or { browse = query };
 	                   -- .more: its next batch is to be asked; .token: the send its answer is awaited for
 	local nextBrowse   -- the newest browse asked while another query was out
+	local nextBids     -- the bids asked while another query was out: { ids, onDone = { fn ... } }
 	local browsed = {} -- itemID -> { up, low, at } this visit
 	local moved = -math.huge -- g.clock() when a query of ours last went out or was answered
 
@@ -135,6 +144,13 @@ function R.New(g)
 			if not ok then g.fail(err) end
 		end
 	end
+	-- a bids query ended: its askers told (why: when it was not answered)
+	local function endBids(q, why)
+		for _, fn in ipairs(q.onDone) do
+			local ok, err = pcall(fn, why)
+			if not ok then g.fail(err) end
+		end
+	end
 	-- the query out: unanswered (or its next batch unsent) in ANSWER seconds it ends, a look with what it
 	-- read, and the next waits for the throttle
 	local function arm()
@@ -149,6 +165,8 @@ function R.New(g)
 				if l and w.over then publish(g.house(), o.look, l) end
 				endLook(o.look, l and m.LookText(l)
 					or ("LOOK %s: the house did not answer in %d s."):format(tostring(o.look), R.ANSWER), l)
+			elseif o.bids then
+				endBids(o.bids, ("the house did not answer in %d s"):format(R.ANSWER))
 			else
 				endBrowse(o)
 			end
@@ -183,6 +201,12 @@ function R.New(g)
 			out = { look = as, item = w.item, key = w.key }
 			w.sent = true
 			g.ah.SendSearchQuery(w.key, { { sortOrder = g.order.Price, reverseSort = false } }, true)
+			return sent()
+		end
+		if nextBids then
+			local q = nextBids
+			out, nextBids = { bids = q }, nil
+			g.ah.QueryBids({}, q.ids)
 			return sent()
 		end
 		if nextBrowse then
@@ -238,6 +262,37 @@ function R.New(g)
 				if left == 0 then done() end
 			end)
 		end
+	end
+
+	-- The player's bids asked of the house: ids, the auction IDs their bids were last on; onDone(why)
+	-- once the list is in (why nil) or with why not. One asked while another waits its turn takes its
+	-- place in the line, both askers told.
+	function m.Bids(ids, onDone)
+		if not g.house() then
+			if onDone then onDone("the auction house is closed") end
+			return
+		end
+		if nextBids then
+			nextBids.ids = ids
+		else
+			nextBids = { ids = ids, onDone = {} }
+		end
+		if onDone then nextBids.onDone[#nextBids.onDone + 1] = onDone end
+		pump()
+	end
+	-- the bids as last read at a house (default the one open, else the player's faction's): { at, rows }, nil never read
+	function m.BidsRead(house) return g.bids(house or g.house() or g.home()).read end
+	local function readBids()
+		local rows, me = {}, g.me()
+		for i = 1, g.ah.GetNumBids() do
+			local b = g.ah.GetBidInfo(i)
+			if b then
+				rows[#rows + 1] = { auctionID = b.auctionID, id = b.itemKey and b.itemKey.itemID, link = b.itemLink, left = b.timeLeft,
+					minBid = b.minBid, bid = b.bidAmount, buyout = b.buyoutAmount, mine = b.bidder ~= nil and b.bidder == me }
+			end
+		end
+		g.bids(g.house()).read = { at = g.now(), rows = rows }
+		g.send("AH_BIDS")
 	end
 
 	-- every item the house lists for query = { words, filters } (filters: Blizzard's itemClassFilters, a
@@ -481,9 +536,11 @@ function R.New(g)
 		if event == "AUCTION_HOUSE_SHOW" then
 			wipe(browsed)
 		elseif event == "AUCTION_HOUSE_CLOSED" then
-			local o, q = out, nextBrowse
-			out, nextBrowse = nil, nil
+			local o, q, b = out, nextBrowse, nextBids
+			out, nextBrowse, nextBids = nil, nil, nil
 			if o and o.browse then dropBrowse(o.browse, "the auction house closed first") end
+			if o and o.bids then endBids(o.bids, "the auction house closed first") end
+			if b then endBids(b, "the auction house closed first") end
 			dropBrowse(q, "the auction house closed first")
 			wipe(failed)
 			for as in pairs(looking) do endLook(as, ("LOOK %s: the auction house closed first."):format(tostring(as))) end
@@ -505,6 +562,16 @@ function R.New(g)
 				arm()
 			end
 			pump()
+		elseif event == "BIDS_UPDATED" then
+			if not g.house() then return end
+			readBids()
+			if out and out.bids then
+				local o = out
+				out = nil
+				moved = g.clock()
+				endBids(o.bids)
+				pump()
+			end
 		elseif event == "AUCTION_HOUSE_BROWSE_FAILURE" then
 			if out and out.browse then
 				local o = out

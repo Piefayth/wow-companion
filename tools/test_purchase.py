@@ -132,7 +132,76 @@ def failures(lua):
     return [(f[i + 1].by, f[i + 1].why) for i in range(len(f))]
 
 
+BIDS = r"""
+local P = WC.PurchaseModel
+local out = {}
+local function said(rows, total)
+	local t = {}
+	for _, r in ipairs(rows) do t[#t + 1] = ("%d:%d@%s"):format(r.auction, r.total, tostring(r.house)) end
+	return table.concat(t, " ") .. " =" .. total
+end
+local function ends(list)
+	local t = {}
+	for _, e in ipairs(list) do t[#t + 1] = ("%d %s %d"):format(e.auction, e.how, e.total) end
+	return table.concat(t, ", ")
+end
+-- the record: a bid raised on its own auction, a bid at another house, one outbid, one won, one bought out
+local rec = {
+	{ ev = "bid", auction = 1, id = 10, total = 100, at = 1, house = "Horde" },
+	{ ev = "bid", auction = 2, id = 20, total = 300, at = 2, house = "Horde" },
+	{ ev = "bid", auction = 1, id = 10, total = 150, at = 3, house = "Horde" },
+	{ ev = "bid", auction = 3, id = 30, total = 50, at = 4, house = "Neutral" },
+	{ ev = "bid", auction = 4, id = 40, total = 70, at = 5, house = "Horde" },
+	{ ev = "bidEnd", auction = 4, id = 40, total = 70, how = "outbid", at = 6 },
+	{ ev = "bid", auction = 5, id = 50, total = 90, at = 7, house = "Horde" },
+	{ ev = "bought", auction = 5, id = 50, units = 1, total = 90, won = true, at = 8 },
+	{ ev = "bid", auction = 6, id = 60, total = 40, at = 9, house = "Horde" },
+	{ ev = "bought", auction = 6, id = 60, units = 1, total = 400, at = 10 },
+	{ ev = "bought", id = 10, units = 5, total = 55, commodity = true, at = 11 },
+}
+out.open = said(P.OpenBids(rec))
+-- the house's list at Horde, asked of auctions 1 and 2: 1 another's now, 2 gone; the Neutral bid not its to end
+local read = { rows = { { auctionID = 1, mine = false } } }
+out.ends = ends(P.BidEnds(rec, read, { [1] = true, [2] = true, [3] = true }, "Horde"))
+-- still the player's: stays open; one not asked of: left alone though the list lacks it
+out.stays = ends(P.BidEnds(rec, { rows = { { auctionID = 1, mine = true } } }, { [1] = true }, "Horde"))
+-- no list read: nothing ends
+out.unread = ends(P.BidEnds(rec, nil, {}, "Horde"))
+-- the house's word with the auction's ID
+local ev, t, house = P.BidNoticed(rec, "won", 2)
+out.won = ("%s %s x%s %s auction %s won %s at %s"):format(tostring(ev), tostring(t and t.id), tostring(t and t.units), tostring(t and t.total),
+	tostring(t and t.auction), tostring(t and t.won), tostring(house))
+ev, t = P.BidNoticed(rec, "outbid", 1)
+out.outbid = ("%s %s %s"):format(tostring(ev), tostring(t and t.how), tostring(t and t.total))
+out.noID = tostring((P.BidNoticed(rec, "won", nil)))
+out.notOurs = tostring((P.BidNoticed(rec, "won", 77)))
+out.over = tostring((P.BidNoticed(rec, "won", 4)))
+-- noted, each is over: a win is a purchase naming its auction
+rec[#rec + 1] = { ev = "bought", auction = 2, id = 20, units = 1, total = 300, won = true }
+rec[#rec + 1] = { ev = "bidEnd", auction = 1, id = 10, total = 150, how = "outbid" }
+out.after = said(P.OpenBids(rec))
+return out
+"""
+
+
+def bid_record():
+    """The open bids from the record alone, what a read of the house's list ends, and the house's word
+    on one auction (PurchaseModel's OpenBids, BidEnds, BidNoticed)."""
+    lua = world()
+    o = dict(lua.execute(BIDS).items())
+    for name, expect in (
+            ("open", "1:150@Horde 2:300@Horde 3:50@Neutral =500"),
+            ("ends", "1 outbid 150, 2 ended 300"),
+            ("stays", ""), ("unread", ""),
+            ("won", "bought 20 x1 300 auction 2 won true at Horde"),
+            ("outbid", "bidEnd outbid 150"),
+            ("noID", "nil"), ("notOurs", "nil"), ("over", "nil"),
+            ("after", "3:50@Neutral =50")):
+        check("the bids' record, %s: %r, wanted %r" % (name, o[name], expect), o[name] == expect)
+
+
 def scenarios():
+    bid_record()
     # a bid: one press, PlaceBid at its sum; the house's word that it took it ends it, recorded as a bid;
     # one at or over the buyout is that buyout; past the gold, nothing sent
     lua = world()

@@ -144,7 +144,8 @@ local function owed()
 	return out
 end
 function M.House(m, it, due)
-	if not it then return m.invoice ~= nil end
+	-- its money: an invoice's, and an outbid's refund (the house's by its subject, no invoice in it)
+	if not it then return m.invoice ~= nil or m.houseKind == "outbid" end
 	return m.invoice == "buyer" or m.returned or (due[it.id] or 0) > 0
 end
 
@@ -170,7 +171,8 @@ local function moneyKey(m) return "money\0" .. tostring(m.sender) .. "\0" .. tos
 local function take(c, m, it, due)
 	local l = { index = m.index, sender = m.sender, subject = m.subject }
 	if not it then
-		l.key, l.rec = moneyKey(m), m.invoice and { kind = m.invoice, name = m.name, count = m.count, money = m.money }
+		l.key, l.rec = moneyKey(m), (m.invoice or m.houseKind == "outbid")
+			and { kind = m.invoice or "outbid", name = m.name, count = m.count, money = m.money }
 		c.land = l
 		TakeInboxMoney(m.index)
 	else
