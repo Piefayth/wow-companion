@@ -18,6 +18,6 @@ function WCMailTake(errandID)
 			if (C_Item.GetItemCount(id) or 0) == 0 then left[#left + 1] = C_Item.GetItemNameByID(id) or ("item " .. id) end
 		end
 		if #left > 0 then WC.Say("Not in the mail: " .. table.concat(left, ", ") .. ".") end
-		E.Show()
+		E.Changed()
 	end)
 end

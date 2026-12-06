@@ -511,19 +511,18 @@ local function drawPins()
 	pins.set("errands", points)
 end
 
--- what shows the list adds its draw here
-E.Views = {}
-function E.Redraw()
-	for _, view in ipairs(E.Views) do WC.Safely("an errands view", view) end
+-- Every change to the errands (added, removed, edited, done, their places found again, the plan
+-- followed, the tracker shown or hidden) is told here, once, as ERRANDS_CHANGED on the bus; what shows
+-- them listens (the tracker, the Errands tab, Buying's wanted). Their distances, measured every few
+-- seconds, are ERRANDS_MEASURED.
+function E.Changed()
+	WC.Safely("errand pins", drawPins)
+	WC.Send("ERRANDS_CHANGED")
 end
 -- the tracker hidden or shown again, per character, through reloads
 function E.SetTracker(shown)
 	store().trackerHidden = not shown or nil
-	E.Redraw()
-end
-function E.Show()
-	WC.Safely("errand pins", drawPins)
-	E.Redraw()
+	E.Changed()
 end
 
 -- the agent's calls ------------------------------------------------------------------
@@ -598,14 +597,14 @@ function E.Add(e)
 		everyone = e.everyone and true or nil }
 	list[#list + 1] = item
 	resolve(item)
-	E.Show()
+	E.Changed()
 	return item.id
 end
 function E.Remove(what)
 	local list, i = find(what)
 	if not list then return nil, "no errand like " .. tostring(what) end
 	table.remove(list, i)
-	E.Show()
+	E.Changed()
 	return true
 end
 function E.Edit(what, fields)
@@ -621,7 +620,7 @@ function E.Edit(what, fields)
 		e.place, e.at, found[e.id] = fields.place, nil, nil
 		resolve(e)
 	end
-	E.Show()
+	E.Changed()
 	return true
 end
 
@@ -631,6 +630,7 @@ function E.Aim(e)
 	if not (nav and nav.aim and p and nav.aim(p.map, p.x, p.y, e.text)) then return end
 	store().following, store().aimed = e.plan, e.id
 	WC.Say("Arrow: " .. e.text)
+	E.Changed()
 	return true
 end
 -- the followed plan's next open step after the one just done, else its first open one
@@ -697,7 +697,7 @@ watch:SetScript("OnEvent", function(_, event)
 		end
 		local changed = sweep()
 		if changed or event == "PLAYER_LOGIN" or event == "BAG_UPDATE_DELAYED" or event:find("^ZONE_CHANGED") then
-			if event == "PLAYER_LOGIN" then C_Timer.After(2, E.Show) else E.Show() end
+			if event == "PLAYER_LOGIN" then C_Timer.After(2, E.Changed) else E.Changed() end
 		end
 	end)
 	if not ok then WC.Errands.lastError = event end
@@ -713,14 +713,14 @@ watch:SetScript("OnUpdate", function(_, dt)
 		local full = fullAt >= (owed and 3 or 10)
 		measureAt = 0
 		if full then fullAt = 0 end
-		if pcall(measure, full) then E.Redraw() end
+		if pcall(measure, full) then WC.Send("ERRANDS_MEASURED") end
 	end
 	since = since + dt
 	if since < 2 then return end
 	since = 0
 	if not WowCompanionErrandsDB then return end
 	WC.Safely("errands reach", function()
-		if tell("TICK") and sweep() then E.Show() end
+		if tell("TICK") and sweep() then E.Changed() end
 	end)
 end)
 
@@ -783,7 +783,7 @@ function Bought:Enable()
 			end
 		end
 		sweep()
-		E.Show()
+		E.Changed()
 	end)
 	-- units posted by WCAHPost, counted toward the pressed errand first, then the rest
 	self:On("AUCTION_POSTED", function(_, id, _, n)
@@ -802,12 +802,12 @@ function Bought:Enable()
 			if take > 0 then c.got = (c.got or 0) + take; n = n - take end
 		end
 		sweep()
-		E.Show()
+		E.Changed()
 	end)
 	self:On("MARKET_SCAN", function()
 		if not WowCompanionErrandsDB then return end
 		sweep()
-		E.Show()
+		E.Changed()
 	end)
 end
 

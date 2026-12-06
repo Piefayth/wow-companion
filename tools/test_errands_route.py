@@ -14,7 +14,10 @@ standing errand with a button of its own, and walks it with the pad:
   - the route: with the cursor on the Mailbox's step, the stops on its map as the same joints with a
     leg between each two, three legs for four stops;
   - a step's own button: cross is the secure button, its macro the errand's;
-  - square is Guide here, and nothing shows a raw ID.
+  - square is Guide here, and nothing shows a raw ID;
+  - the errands changing while the tab is open (ERRANDS_CHANGED on the bus, as Errands.lua's E.Changed
+    sends it): an errand added shows among the plans' rows in the next frame, a step removed leaves the
+    plan's rows with the cursor on the row now at its position, all without leaving the place.
 """
 import os
 import re
@@ -44,8 +47,10 @@ end
 STEPS[4].press = { label = "Collect 3 sales", macro = "/run WCMailCollect()" }
 STANDING = { id = 9, text = "Scan the Orgrimmar house", place = { nearest = "auction" }, at = D, done = {}, added = 1 }
 AIMED = nil
+-- the bus as Engine.lua's: a message to every listener
+WC.Send = function(msg, ...) for _, fn in ipairs(BUS[msg] or {}) do fn(...) end end
 WC.Errands = {
-	Views = {}, Plan = function(name) return name == "Town run" and STEPS or {} end,
+	Plan = function(name) return name == "Town run" and STEPS or {} end,
 	List = function()
 		local out = {}
 		for _, e in ipairs(STEPS) do if not e.doneAt then out[#out + 1] = e end end
@@ -129,16 +134,54 @@ return function(t)
 end
 """
 
+# the errands changed while the tab is open: told on the bus, drawn in the next frame, never by leaving
+CHANGES = r"""
+TAB(PAGE)
+for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
+local t = TOOL
+local function frame() for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end end
+-- the rows drawn: the painted rows' entries in order, and the words on them
+local function drawn()
+	local k, words = {}, {}
+	for i = 1, #t.items do
+		local row = t.list.painted[i]
+		if row and row.entry then
+			k[#k + 1] = row.entry.key
+			words[#words + 1] = row.text:GetText()
+		end
+	end
+	return table.concat(k, ","), table.concat(words, "|")
+end
+local out = {}
+frame()
+-- an errand added while the plans show
+STANDING2 = { id = 10, text = "Repair the axe", place = { nearest = "repair" }, at = { name = "Smith", map = 1454, x = 40, y = 50 }, done = {}, added = 2 }
+local list = WC.Errands.List
+WC.Errands.List = function() local o = list() o[#o + 1] = STANDING2 return o end
+WC.Send("ERRANDS_CHANGED")
+frame()
+out.added, out.added_words = drawn()
+out.added_trail = t:TrailWords()
+-- a step removed under the cursor while its plan shows
+t.chosen = "plan:Town run"
+t:Draw()
+PAGE.pad.cross()
+t.chosen = "step:3"
+t:Draw()
+table.remove(STEPS, 3)
+WC.Send("ERRANDS_CHANGED")
+frame()
+out.removed = drawn()
+out.removed_trail = t:TrailWords()
+out.chosen = t.chosen
+local lit = {}
+for i, row in pairs(t.list.painted) do if i == t.chosenAt then lit[#lit + 1] = row.entry.key end end
+out.lit = table.concat(lit, ",")
+return out
+"""
 
-def shown_up(r):
-    while r is not None:
-        if not r["shown"]:
-            return False
-        r = r["parent"]
-    return True
 
-
-def main():
+def load():
     lua = luagame.runtime()
     luagame.strict(lua)
     lua.execute(GAME)
@@ -156,6 +199,19 @@ def main():
     lua.execute("local make = WC.ToolPage function WC.ToolPage(...) TOOL = make(...) return TOOL end")
     lua.execute("PAGE = CreateFrame('Frame') PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
     lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
+    return lua
+
+
+def shown_up(r):
+    while r is not None:
+        if not r["shown"]:
+            return False
+        r = r["parent"]
+    return True
+
+
+def main():
+    lua = load()
     walk = lua.execute(WALK)
     o = walk(lua.eval("TOOL"))
     problems = []
@@ -206,11 +262,20 @@ def main():
     raw = [t for t in texts if re.search(r"\b(quest|item|NPC) \d+", t)]
     if raw:
         problems.append("a raw ID shown: %s" % raw[:3])
+    c = load().execute(CHANGES)
+    want("an errand added while the plans show is drawn among them", c["added"], "plan:Town run,errand:9,errand:10")
+    if "Repair the axe" not in str(c["added_words"]).split("|"):
+        problems.append("the errand added has no row saying its words: %r" % c["added_words"])
+    want("the plans stay shown as an errand is added", c["added_trail"], "Plans")
+    want("a step removed leaves the plan's drawn rows", c["removed"], "step:1,step:2,step:4,step:5,step:6")
+    want("the plan stays shown as its step is removed", c["removed_trail"], "Plans  >  Town run")
+    want("the cursor on the removed step goes to the row now at its place", c["chosen"], "step:4")
+    want("that row is the one lit", c["lit"], "step:4")
     for p in problems:
         print("FAIL", p)
     if problems:
         return 1
-    print("errands route: plans, the itinerary's vine and numbers, the route's pins and legs, a step's own button held")
+    print("errands route: plans, the itinerary's vine and numbers, the route's pins and legs, a step's own button, a change drawn while open held")
     return 0
 
 

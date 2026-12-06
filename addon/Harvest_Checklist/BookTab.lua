@@ -6354,6 +6354,16 @@ WC.Companion.AddTab("Compendium", function(p)
 		draw()
 		setCircle()
 	end)
+	-- what the Market's reads, the trades and the bags say changes while the page is open (a scan, a
+	-- purchase, a post, an auction up or gone, what is carried): a Market list's rows and an item's
+	-- page say it, so the page again at the next tick
+	local function again() if p:IsVisible() then listDirty = true end end
+	local bus = WC.Module("Compendium")
+	for _, msg in ipairs({ "MARKET_SCAN", "AH_BOUGHT", "AUCTION_POSTED" }) do bus:On(msg, again) end
+	local changes = CreateFrame("Frame")
+	changes:RegisterEvent("BAG_UPDATE_DELAYED")
+	changes:RegisterEvent("OWNED_AUCTIONS_UPDATED")
+	changes:SetScript("OnEvent", again)
 end)
 
 -- What the tab keeps for the session, by name (a memory probe through the strip walks it)

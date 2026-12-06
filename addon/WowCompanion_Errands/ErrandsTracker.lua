@@ -351,4 +351,6 @@ liveTick = function()
 		end
 	end
 end
-E.Views[#E.Views + 1] = drawTracker
+local bus = WC.Module("ErrandsTracker")
+bus:On("ERRANDS_CHANGED", drawTracker)
+bus:On("ERRANDS_MEASURED", drawTracker)

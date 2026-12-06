@@ -1046,9 +1046,8 @@ function X.front.items(tool)
 	end
 	return out
 end
--- the purchase's answers and the house's reads redraw the page in view
+-- a new read: the catalogue made again (the page in view is drawn again by the tab's own messages,
+-- AuctionCounter.lua)
 local M = WC.Module("AuctionBuying")
-M:On("AH_BUY", function() if X.tool then X.tool:Later() end end)
-M:On("AUCTION_PLAN_CHANGED", function() if X.tool then X.tool:Later() end end)
 M:On("MARKET_SCAN", function() startCatalogue() end)
 M:On("AH_BROWSED", joinBrowsed)

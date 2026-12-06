@@ -15,9 +15,12 @@
 -- the one every press reads; a row that leaves gives the choice to the row now at its place
 -- (Style.List:Pick), so a press never acts on a row other than the one lit.
 --
--- WC.ToolPage(p, home, name) -> tool. p: the tab's page; home: the bottom place; name: the tab's
--- (its secure button, WCToolCross<name>, for presses the game takes only from a hardware press:
--- posting, bidding, cancelling, buying; its macro is /run WCToolPress("<name>")).
+-- WC.ToolPage(p, home, name, messages, events) -> tool. p: the tab's page; home: the bottom place; name:
+-- the tab's (its secure button, WCToolCross<name>, for presses the game takes only from a hardware
+-- press: posting, bidding, cancelling, buying; its macro is /run WCToolPress("<name>")); messages: the
+-- bus messages its data's owners send as it changes (ERRANDS_CHANGED, AH_BUY...), events: the game's
+-- events that change it (OWNED_AUCTIONS_UPDATED...). Every one of them draws the place shown again in
+-- the next frame, however many came (tool:Later), so what a page shows never waits for it to be left.
 -- A place: { id, title (its crumb and its title), items = fn(tool) -> { item, ... }, layout ("full" or
 -- "split", the default), panel = fn(tool, item) (the reason: tool:Lines, tool.chart, a picture of its
 -- own above tool.linesTop), head = fn(tool) -> the band's right words, an age (Small, left of them), icon = fn(tool) -> icon, atlas
@@ -90,7 +93,7 @@ local function hideLine(f)
 	S.Icon(f.owner, f.icon)
 end
 
-function WC.ToolPage(p, home, name)
+function WC.ToolPage(p, home, name, messages, events)
 	local tool = { nav = WC.Nav.New(home), name = name, items = {} }
 	tools[name] = tool
 	local BX, BY = S.BLEED_X, S.BLEED_Y
@@ -806,12 +809,17 @@ function WC.ToolPage(p, home, name)
 		if clear then return clear.fn end
 		if tool.nav:Depth() > 1 then return function() tool:Pop() end end
 	end })
-	-- What changes outside a press (the house's events, the bus) asks tool:Later(): one Draw on the
-	-- next frame however many asked (a scan's reading fired the house's events hundreds of times a
-	-- frame, each a whole Draw: 6 to 8 s frames until the game stopped the script, 2026-12-04). While
-	-- the place shown has a bar, the bar alone follows it each frame, the rows untouched.
+	-- What changes outside a press (the page's messages and events, a look answered) asks
+	-- tool:Later(): one Draw on the next frame however many asked (a scan's reading fired the house's
+	-- events hundreds of times a frame, each a whole Draw: 6 to 8 s frames until the game stopped the
+	-- script, 2026-12-04). While the place shown has a bar, the bar alone follows it each frame, the
+	-- rows untouched.
 	local ticker = CreateFrame("Frame")
 	local later, said = false, nil
+	local bus = WC.Module("ToolPage" .. name)
+	for _, msg in ipairs(messages or {}) do bus:On(msg, function() later = true end) end
+	for _, ev in ipairs(events or {}) do ticker:RegisterEvent(ev) end
+	ticker:SetScript("OnEvent", function() later = true end)
 	ticker:SetScript("OnUpdate", function()
 		if not scroll:IsVisible() then return end
 		if later then

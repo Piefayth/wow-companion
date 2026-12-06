@@ -177,7 +177,7 @@ local function finish()
 	E.Store().routes = E.Store().routes or {}
 	E.Store().routes[j.plan] = { at = time(), legs = legs, total = total, given = given, stops = at,
 		from = ("%d %.1f,%.1f"):format(j.here.map, j.here.x, j.here.y) }
-	E.Show()
+	E.Changed()
 	E.Aim(j.groups[j.G[order[1].stop]][1])
 	if j.say then WC.Say(("%s: %d stops, about %s."):format(j.plan, n, E.MinutesText(total))) end
 end

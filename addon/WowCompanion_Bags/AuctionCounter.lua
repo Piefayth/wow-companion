@@ -598,7 +598,12 @@ end
 -- the tab lives in the Agent's window (OptionalDeps): with the Agent off there is no tab, never an error
 if WC.Companion and WC.Companion.AddTab then
 	WC.Companion.AddTab("Auction", function(p)
-		tool = WC.ToolPage(p, counter, "Auction")
+		-- what the tab's places show changes with the plans, the purchases and posts, the reads, the
+		-- errands (Buying's wanted), the house, the mail, the bags (Selling's rows) and the gold
+		tool = WC.ToolPage(p, counter, "Auction",
+			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN", "ERRANDS_CHANGED" },
+			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
+				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" })
 		X.tool = tool
 		-- a link from the Compendium's item page into Selling with the cursor on that item
 		if WC.Companion.Opens then
@@ -638,15 +643,3 @@ countdown:SetScript("OnUpdate", function(_, elapsed)
 	end
 end)
 
-local M = WC.Module("AuctionCounter")
-for _, ev in ipairs({ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN" }) do
-	M:On(ev, function() if tool then tool:Later() end end)
-end
-local events = CreateFrame("Frame")
-for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
-	"COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" }) do
-	events:RegisterEvent(e)
-end
-events:SetScript("OnEvent", function()
-	if tool then tool:Later() end
-end)

@@ -15,7 +15,7 @@ L.execute("""
 local E=WC.Errands
 -- points on a line: A at 0, B at 10, C at 20. Chain: accept@A(1) -> kill@C(2) -> turnin@A(3); other: x@B(4) any time
 local es={{id=1,text='acc',p=0,place={}},{id=2,text='kill',p=20,needs={1},place={}},{id=3,text='turn',p=0,needs={2},place={}},{id=4,text='other',p=10,place={}}}
-local st={} function E.Store() return st end function E.Show() end function E.Aim(e) AIMED=e.text end
+local st={} function E.Store() return st end function E.Changed() end function E.Aim(e) AIMED=e.text end
 function E.Plan() return es end function E.Spots(e) return {{map=1,x=e.p,y=0}} end
 function E.Get(id) return es[id] end
 function E.MinutesText(s) return s..'' end

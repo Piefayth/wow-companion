@@ -3,9 +3,10 @@
 Loads the real Errands.lua on a stand-in of the game and holds its one table of kinds to what
 reads it: an errand with no `done` is refused with every kind named; each kind's wrong shape is
 refused with its own words and its right shape accepted; the events registered are the kinds'
-own; a visit is seen at the window it names and a point reached on the two-second look; and every
-kind is named, `kind=`, in the agents' rules (agent/*.md), so a kind the agents cannot learn of
-fails here.
+own; a visit is seen at the window it names and a point reached on the two-second look; every
+change (an errand added, edited, removed, done) is told on the bus as ERRANDS_CHANGED, which what
+shows the errands draws from; and every kind is named, `kind=`, in the agents' rules (agent/*.md),
+so a kind the agents cannot learn of fails here.
 """
 import glob
 import os
@@ -27,10 +28,12 @@ function CreateFrame()
 	}
 end
 WowCompanionErrandsDB = {}
+SENT = {}
 NPC, MAP, LEVEL, HERE = 0, 1, 10, { 1, 0, 0 }
 WC = {
 	Saved = function() end,
 	Module = function() return { On = function() end } end,
+	Send = function(msg) SENT[msg] = (SENT[msg] or 0) + 1 end,
 	Export = { Section = function() end },
 	Say = function() end,
 	Safely = function(_, f) return f() end,
@@ -133,6 +136,18 @@ def main():
     want("a point reached", "reach" in open_kinds(), False)
     lua.execute("LEVEL = 20 SCRIPTS.OnEvent(nil, 'PLAYER_LEVEL_UP')")
     want("a level reached", "level" in open_kinds(), False)
+
+    def told(what, code):
+        before = lua.eval("SENT.ERRANDS_CHANGED or 0")
+        lua.execute(code)
+        if lua.eval("SENT.ERRANDS_CHANGED or 0") <= before:
+            fails.append(f"{what} sends no ERRANDS_CHANGED: a page showing the errands is never drawn again")
+
+    told("an errand added", "WC.Errands.Add{ text = 'told', done = { level = 30 } }")
+    told("an errand edited", "WC.Errands.Edit('told', { text = 'told again' })")
+    told("an errand removed", "WC.Errands.Remove('told again')")
+    lua.execute("WC.Errands.Add{ text = 'done soon', done = { level = 30 } }")
+    told("an errand done", "LEVEL = 30 SCRIPTS.OnEvent(nil, 'PLAYER_LEVEL_UP')")
 
     rules = "".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(ROOT, "agent", "*.md")))
     for kind in CASES:

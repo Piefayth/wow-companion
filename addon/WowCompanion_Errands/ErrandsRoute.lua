@@ -342,9 +342,8 @@ function front.panel(t, item)
 	t:Lines(lines)
 end
 WC.Companion.AddTab("Errands", function(p)
-	tool = WC.ToolPage(p, front, "Errands")
+	-- the errands changed or were measured again: the place shown drawn again
+	tool = WC.ToolPage(p, front, "Errands", { "ERRANDS_CHANGED", "ERRANDS_MEASURED" })
 	routeFrame()
 	route.frame:Hide()
 end)
--- the list changed: the page in view drawn again
-E.Views[#E.Views + 1] = function() if tool then tool:Draw() end end
