@@ -233,9 +233,14 @@ local function setAll()
 	-- where its copy there is (`spread`, from the addon that adds it)
 	local compact = GamepadMainActionBarFrame.useCompactLayout == true and GamepadActionBarEditFrame ~= nil
 	local laid = compact and GamepadActionBarEditFrame.PageUnit.actionBars or played
-	local stance = played.stanceBar:IsShown()
-	local right = stance and played.stanceBar or played.rightBar
-	local blizzard = { { played.topBar, 4, "topBar" }, { played.leftBar, 8, "leftBar" }, { right, 8, stance and "stanceBar" or "rightBar" }, { played.bottomBar, 8, "bottomBar" } }
+	-- in a form, the form's bar stands in for the bar Blizzard's override setting names, as
+	-- Blizzard asks it (IsBarActivelyOverridingActionBar): never whether a bar is shown,
+	-- which the suite's own bars make false for all of them
+	local stance = played.stanceBar
+	local blizzard = { { played.topBar, 4, "topBar" }, { played.leftBar, 8, "leftBar" }, { played.rightBar, 8, "rightBar" }, { played.bottomBar, 8, "bottomBar" } }
+	for _, bar in ipairs(blizzard) do
+		if stance:IsBarActivelyOverridingActionBar(bar[1]) then bar[1], bar[3] = stance, "stanceBar" end
+	end
 	for n, bar in ipairs(blizzard) do
 		local entry, slots = entries[n], {}
 		for i = 1, bar[2] do
