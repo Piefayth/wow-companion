@@ -215,9 +215,10 @@ kind("posted", {
 	end,
 	holds = function(c) return (c.got or 0) >= c.count end,
 })
--- mail sent to one of the player's characters since it was added (Mail.lua's MAIL_SENT, a send of ours
--- or from Blizzard's own Send tab; the player, 2026-12-06: "generally useful"): every item in items as
--- many as said, and money copper, gone to that name (as the To field took it, any case)
+-- mail sent to a name since it was added (Mail.lua's MAIL_SENT, a send of ours or from Blizzard's own
+-- Send tab; the player, 2026-12-06: "generally useful"): every item in items as many as said, and money
+-- copper, gone to that name (as the To field took it, any case); a send's units counted once, toward the
+-- errands to that name in list order, as a purchase's are
 kind("sent", {
 	usage = 'sent needs { to = "First Last", items = { [itemID] = n, ... } } and/or money = copper',
 	check = function(c)
@@ -228,7 +229,7 @@ kind("sent", {
 			if not C_Item.GetItemInfoInstant(id) then return "sent: no item " .. tostring(id) end
 		end
 		if c.money ~= nil and not (num(c.money) and c.money >= 1) then return "sent: money must be copper, 1 or more" end
-		if not c.items and not c.money then return KIND.sent.usage end
+		if (not c.items or next(c.items) == nil) and not c.money then return KIND.sent.usage end
 		c.got, c.gotMoney = {}, 0
 	end,
 	holds = function(c)
@@ -898,17 +899,22 @@ function Bought:Enable()
 		sweep()
 		E.Changed()
 	end)
-	-- a mail sent (Mail.lua): counted toward every open errand sending to that name
+	-- a mail sent (Mail.lua): its units and money counted once, toward the open errands sending to that
+	-- name in list order (one send never ticks two errands' same items, as one purchase never does)
 	self:On("MAIL_SENT", function(s)
 		if not WowCompanionErrandsDB or type(s) ~= "table" or not s.to then return end
 		local to = s.to:lower()
+		local left, money = {}, s.money or 0
+		for id, n in pairs(s.items or {}) do left[id] = n end
 		for _, e in ipairs(E.List()) do
 			local c = e.done.sent
 			if c and c.to:lower() == to then
-				for id, n in pairs(s.items or {}) do
-					if c.items and c.items[id] then c.got[id] = (c.got[id] or 0) + n end
+				for id, want in pairs(c.items or {}) do
+					local take = math.min(left[id] or 0, want - (c.got[id] or 0))
+					if take > 0 then c.got[id], left[id] = (c.got[id] or 0) + take, left[id] - take end
 				end
-				c.gotMoney = (c.gotMoney or 0) + (s.money or 0)
+				local takeMoney = math.min(money, (c.money or 0) - (c.gotMoney or 0))
+				if takeMoney > 0 then c.gotMoney, money = (c.gotMoney or 0) + takeMoney, money - takeMoney end
 			end
 		end
 		sweep()

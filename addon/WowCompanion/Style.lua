@@ -1537,7 +1537,8 @@ end
 -- wrapping, Enter a new line, scrolling within its height to keep the cursor in view. UIParent's,
 -- never a child of the protected window (Simple Controller: Keyboard names it safe).
 -- Style.AreaBox(name) -> box (an EditBox, multi-line, in its own scroll frame box.scroll);
--- box:Over(row, word, right) over the row's words, its height the row's less its pads.
+-- box:Over(row, word) over the row's words, as wide as they wrap, down to the row's foot less its pad.
+-- Enter is a new line on a keyboard; the controller keyboard has no new line (its Done lets go).
 Style.AREA_LINES = 4
 function Style.AreaBox(name)
 	local scroll = CreateFrame("ScrollFrame", nil, UIParent)
@@ -1549,21 +1550,23 @@ function Style.AreaBox(name)
 	scroll:Hide()
 	box:Hide()
 	box.scroll = scroll
-	-- the cursor kept in view: the frame scrolled to the line it is on
-	box:SetScript("OnCursorChanged", function(_, _, y, _, h)
-		local top, view = -y, scroll:GetHeight()
+	-- the cursor kept in view: the frame scrolled to the line it is on (its view as Over measured it: a
+	-- height from two anchors resolves only at the next layout)
+	box:SetScript("OnCursorChanged", function(self, _, y, _, h)
+		local top, view = -y, self.view or scroll:GetHeight()
 		if top < scroll:GetVerticalScroll() then scroll:SetVerticalScroll(top)
 		elseif top + h > scroll:GetVerticalScroll() + view then scroll:SetVerticalScroll(top + h - view) end
 	end)
-	function box:Over(row, word, right)
+	function box:Over(row, word)
 		if self.covers then self.covers:SetAlpha(1) end
 		self.covers = word
 		word:SetAlpha(0)
+		local width = math.max(40, word:GetWidth())
+		self.view = math.max(1, (word:GetTop() or 0) - (row:GetBottom() or 0) - PAD)
 		scroll:ClearAllPoints()
 		scroll:SetPoint("TOPLEFT", word, "TOPLEFT", 0, 0)
-		scroll:SetPoint("RIGHT", row, "RIGHT", -right, 0)
-		scroll:SetPoint("BOTTOM", row, "BOTTOM", 0, 6)
-		self:SetWidth(math.max(40, row:GetWidth() - right - 20))
+		scroll:SetSize(width, self.view)
+		self:SetWidth(width)
 		scroll:SetVerticalScroll(0)
 	end
 	-- shown and hidden as one with its scroll frame
@@ -1812,7 +1815,6 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 		end
 		-- a box to type in several lines tall (a row's `area`: a mail's body), its words wrapping
 		function row:SetArea(on)
-			self.text:SetMaxLines(on and Style.AREA_LINES or 2)
 			self.isArea = on and true or false
 		end
 		-- a box to type in: on true, or "search" (with the magnifier: Buying's find)
@@ -2201,6 +2203,11 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			row.text:SetPoint("LEFT", lead, Style.Line(Style.SIZE.row))
 			row.detail:SetPoint("LEFT", row, "LEFT", at, Style.Line(Style.SIZE.row, Style.SIZE.caption))
 			row.detail:SetWidth(math.max(1, dw))
+		elseif row.isArea then
+			-- a text area: its words from its top, as many lines as it is tall
+			row.text:SetMaxLines(Style.AREA_LINES)
+			row.text:SetWidth(room)
+			row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
 		else
 			row.text:SetMaxLines(2)
 			row.detail:SetMaxLines(2)

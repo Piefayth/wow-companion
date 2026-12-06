@@ -1,10 +1,10 @@
--- Typing into a tool page's row (WC.ToolPage): one box for every row of every tab that is typed into
+-- Typing into a tool page's row (WC.ToolPage): one box for every line of every tab that is typed into
 -- (the Counter tab's search words, a Sell page's price and quantity; the mailbox's To, Subject and
 -- Body), laid in place over the row (UIParent's, never a child of the protected window: Simple
 -- Controller: Keyboard refuses a box inside a protected frame, and names this one safe). The press
 -- focuses it, nothing more: the player types with what types into a focused box (the keyboard addon's
--- own key, or the keys). It lets go of the focus at Enter, Escape, a click away, the keyboard addon
--- closing on it (a focused box keeps the pad's buttons), or its row leaving the screen (the window
+-- own key, or the keys). It lets go of the focus at Enter, Escape, the row pressed again, the keyboard
+-- addon closing on it (a focused box keeps the pad's buttons), or its row leaving the screen (the window
 -- closed, another tab or place, the row scrolled or redrawn as another, a fight's hide: it stood alone
 -- over the world when the window closed, 2026-12-05).
 --   WC.ToolType(tool, key, text, change, cell, done, most) lays it over the row whose key that is,
@@ -12,23 +12,25 @@
 --     lays it over that cell instead (the coin being typed); done() as it lets go; most the letters it
 --     takes (60 unless said: a mail's body takes Blizzard's 500). Over a row that is an area (its
 --     `area`, Style.AreaBox) the box is the area's: several lines, Enter a new line, scrolling within
---     its height; it lets go at Escape, a click away or the keyboard addon closing on it.
+--     its height (a new line from a keyboard alone: the controller keyboard's Done lets go); it lets go
+--     at Escape, the row pressed again or the keyboard addon closing on it.
 --   WC.CanType() whether anything can type now: the keys with the mouse, the keyboard addon with the
 --     pad; never in a fight.
--- The box is the shared field box (Style.FieldBox: no art of its own, in place of the row's word;
--- InputBoxTemplate's border sat inside the field over its hint, "[earch", 2026-12-05).
+-- The line's box is the shared field box (Style.FieldBox: no art of its own, in place of the row's word;
+-- InputBoxTemplate's border sat inside the field over its hint, "[earch", 2026-12-05); an area's,
+-- Style.AreaBox.
 local typing -- { tool, key, change, done, row, box } while a box is over a row
 local line = WC.Style.FieldBox("WowCompanionToolBox")
 local area = WC.Style.AreaBox("WowCompanionToolArea")
 line.Open, line.Shut = line.Show, line.Hide
 local function letGo()
-	local box = typing and typing.box
-	if not (box and box:IsShown()) then return end
-	box:ClearFocus()
-	box:Shut()
 	local t = typing
-	if t and t.done then t.done() end
-	if t then t.tool:Later() end
+	if not (t and t.box:IsShown()) then return end
+	typing = nil
+	t.box:ClearFocus()
+	t.box:Shut()
+	if t.done then t.done() end
+	t.tool:Later()
 end
 for _, box in ipairs({ line, area }) do
 	box:SetScript("OnTextChanged", function(self)
@@ -52,6 +54,8 @@ if SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
 end
 function WC.CanType() return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil) end
 function WC.ToolType(tool, key, text, change, cell, done, most)
+	-- the row pressed again while it is typed into: done
+	if typing and typing.tool == tool and typing.key == key then return letGo() end
 	if not WC.CanType() or line:IsShown() or area:IsShown() then return end
 	local row = tool.list:RowOf(key)
 	if not row then return end

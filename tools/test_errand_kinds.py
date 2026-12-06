@@ -186,14 +186,19 @@ OTHER = WC.Errands.Add{ text = 'Buy 200 more', done = { bought = { item = 3730, 
     want("the other errand for that item untouched", lua.eval("WC.Errands.Get(OTHER).doneAt"), None)
 
     # a mail sent: counted toward the errand sending to that name, any case; done when all has gone
-    lua.execute("MAILED = WC.Errands.Add{ text = 'Mail leather to the bank', done = { sent = { to = 'Bank Alt', items = { [25] = 20 }, money = 100 } }, "
+    lua.execute("MAILED = WC.Errands.Add{ text = 'Mail leather to the bank', done = { sent = { to = 'Mule Alt', items = { [25] = 20 }, money = 100 } }, "
                 "place = { nearest = 'mailbox' } }")
-    lua.execute("HEARS.MAIL_SENT({ to = 'bank alt', items = { [25] = 12 }, money = 100 })")
+    lua.execute("HEARS.MAIL_SENT({ to = 'mule alt', items = { [25] = 12 }, money = 100 })")
     want("a part sent: not done", lua.eval("WC.Errands.Get(MAILED).doneAt"), None)
     lua.execute("HEARS.MAIL_SENT({ to = 'Someone Else', items = { [25] = 8 }, money = 0 })")
     want("a send to another name counts nothing", lua.eval("WC.Errands.Get(MAILED).doneAt"), None)
-    lua.execute("HEARS.MAIL_SENT({ to = 'Bank Alt', items = { [25] = 8 }, money = 0 })")
+    lua.execute("HEARS.MAIL_SENT({ to = 'Mule Alt', items = { [25] = 8 }, money = 0 })")
     want("all of it sent: done", lua.eval("WC.Errands.Get(MAILED).doneAt ~= nil"), True)
+    # one send's units counted once: two errands to one name share it, never both ticked by it
+    lua.execute("ONE = WC.Errands.Add{ text = 'a', done = { sent = { to = 'Pack Alt', items = { [25] = 5 } } } } "
+                "TWO = WC.Errands.Add{ text = 'b', done = { sent = { to = 'Pack Alt', items = { [25] = 5 } } } } "
+                "HEARS.MAIL_SENT({ to = 'Pack Alt', items = { [25] = 5 }, money = 0 })")
+    want("one send of 5 does one errand of 5, not both", lua.eval("(WC.Errands.Get(ONE).doneAt ~= nil) ~= (WC.Errands.Get(TWO).doneAt ~= nil)"), True)
 
     rules = "".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(ROOT, "agent", "*.md")))
     for kind in CASES:
