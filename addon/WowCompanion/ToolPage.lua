@@ -54,7 +54,7 @@
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Linked(came, place) a link from another tab: place pushed with that tab's place beneath it,
 -- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
--- reason's lines: { cols (a table: { { title, small }, ... }, a line's `cells` its values by column, a head's `cols` naming them; Style.TABLE), striped (a table: every other group of a run a shade darker, a line and the lines under it one group; a counted line's value is a third column), { text, value, count, kind, icon, bar, lit, mark, under (set in under the line it belongs to) } } (kind "head" a run's label, "title" the
+-- reason's lines: { cols (a table: { { title }, ... }, a line's `cells` its values by column, a head's `cols` naming them, every line one line; Style.TABLE), striped (a table: every other group of a run a shade darker, a line and the lines under it one group; a counted line's value is a third column), { text, value, count, kind, icon, bar, lit, mark, under (set in under the line it belongs to) } } (kind "head" a run's label, "title" the
 -- Body face in gold, "dim" a caption, "good"/"bad" coloured; value in a column at the block's right; count
 -- a ladder's line: its price, its count in a column, its bar on a track), from tool.linesTop down in the
 -- picture column (under a picture of the panel's own, Errands' route); tool.chart (WC.Chart at the picture
@@ -260,7 +260,7 @@ function WC.ToolPage(p, home, name, messages, events)
 				local w = wideSmall(cols[j].title)
 				for _, l in ipairs(list) do
 					local said = l.cells and l.cells[j]
-					if said then w = math.max(w, cols[j].small and wideSmall(said) or wide(said)) end
+					if said then w = math.max(w, wide(said)) end
 				end
 				colEnd[j] = x
 				x = x - w - COL_GAP
@@ -341,7 +341,10 @@ function WC.ToolPage(p, home, name, messages, events)
 				local font = kind == "dim" and S.FONT.caption or S.FONT.row
 				f.left:SetFontObject(font)
 				local lead = x0 + pad + (l.count and 10 or 0) + ((l.under and not cols) and UNDER or 0)
-				if cols and mode == "rule" and not boxTop then boxTop = y + 6 end
+				if cols and mode == "rule" then
+					-- in a container, with a little room over each item after the first
+					if not boxTop then boxTop = y + 6 elseif not l.under and kind ~= "title" then y = y - 5 end
+				end
 				if l.icon then
 					f.icon:ClearAllPoints()
 					f.icon:SetPoint("CENTER", parent, "TOPLEFT", lead + 9, y - 9)
@@ -364,6 +367,10 @@ function WC.ToolPage(p, home, name, messages, events)
 				f.left:ClearAllPoints()
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
 				f.left:SetWidth(math.max(40, l.cells and (nameEnd - lead) or ((rw > 0 and block or width) - (lead - x0) - rw - pad)))
+				-- a table's line is one line (a name wrapped beside its columns put every value after
+				-- it on the wrong row); elsewhere words wrap as they did
+				f.left:SetWordWrap(not cols)
+				f.left:SetMaxLines(cols and 1 or 0)
 				f.left:SetText(l.text or "")
 				local c = kind == "bad" and { 1, 0.5, 0.42 } or kind == "good" and { 0.55, 0.92, 0.55 }
 					or kind == "title" and S.GOLD or nil
@@ -377,8 +384,8 @@ function WC.ToolPage(p, home, name, messages, events)
 				f.right:SetShown(rw > 0)
 				-- a table line's cells: the last column leads, the others a step quieter
 				if l.cells then
-					for j, c in ipairs(cols) do
-						if l.cells[j] then cell(f, j, l.cells[j], y, j == #cols and S.PARCHMENT or S.CAPTION, c.small) end
+					for j = 1, #cols do
+						if l.cells[j] then cell(f, j, l.cells[j], y, j == #cols and S.PARCHMENT or S.CAPTION) end
 					end
 				end
 				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())

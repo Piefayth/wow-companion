@@ -554,11 +554,11 @@ local function ahead(id, each)
 	end
 	return n
 end
--- a table (the player, 2026-12-05: "an upgrade over what we have"): UP, a line for each price of an
--- item, its name once: the price, how many are up at it, how many are ahead of it, what it asks in
--- all; the sum of all that is up. SOLD apart, each sale with what it pays: one is asked, the other
--- is coming.
-local UP_COLS = { { title = "each", small = true }, { title = "up" }, { title = "ahead" }, { title = "asking" } }
+-- a table: UP, each item on a line of its own (its picture and its whole name: beside the columns
+-- a name had a third of the panel and wrapped, the player's photo, 2026-12-05), under it a line for
+-- each price of it: the price, how many are up at it, how many are ahead of it, what it asks in all;
+-- the sum of all that is up. SOLD apart, each sale with what it pays: one is asked, the other coming.
+local UP_COLS = { { title = "each" }, { title = "up" }, { title = "ahead" }, { title = "asking" } }
 function behind.yours(lines)
 	lines.striped, lines.cols = true, UP_COLS
 	local items, by, sold = {}, {}, {}
@@ -585,13 +585,13 @@ function behind.yours(lines)
 	if #items == 0 then none(lines) end
 	for _, of in ipairs(items) do
 		table.sort(of, function(a, b) return a.each < b.each end)
-		local shown = #lines + #of <= room
-		if not shown then left = left + #of end
-		for i, p in ipairs(of) do
+		local shown = #lines + 1 + #of <= room
+		if shown then lines[#lines + 1] = { text = itemName(of.id) or WAIT, icon = C_Item.GetItemIconByID(of.id) } else left = left + #of end
+		for _, p in ipairs(of) do
 			up = up + p.each * p.units
 			if shown then
 				local before = ahead(of.id, p.each)
-				lines[#lines + 1] = { text = i == 1 and (itemName(of.id) or WAIT) or "", under = i > 1,
+				lines[#lines + 1] = { text = "", under = true,
 					cells = { money(p.each), WC.Style.Count(p.units), before == 0 and "first" or WC.Style.Count(before), money(p.each * p.units) } }
 			end
 		end
@@ -602,7 +602,8 @@ function behind.yours(lines)
 	for i, a in ipairs(sold) do
 		if i == 1 then lines[#lines + 1] = { text = "SOLD", value = "pays", kind = "head" } end
 		coming = coming + pays(a)
-		lines[#lines + 1] = { text = itemName(a.id) or WAIT, cells = { nil, WC.Style.Count(a.units), nil, money(pays(a)) } }
+		lines[#lines + 1] = { text = itemName(a.id) or WAIT, icon = C_Item.GetItemIconByID(a.id) }
+		lines[#lines + 1] = { text = "", under = true, cells = { nil, WC.Style.Count(a.units), nil, money(pays(a)) } }
 	end
 	if #sold > 1 then lines[#lines + 1] = { text = "Total", value = money(coming), kind = "title" } end
 end

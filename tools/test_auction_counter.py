@@ -1216,9 +1216,9 @@ def main():
     want("each run's container whole", o["containers"], "")
     want("what errands still want, a list's and one item's", o["wanted"], "2319x1,4234x3")
     want("the Buying door's count", o["buying_door"], "2 wanted")
-    want("beside Yours, a table: a line a price, the item's name once, each, up, ahead, asking; the totals apart",
+    want("beside Yours, a table: an item's name on its own line, under it a line a price (each, up, ahead, asking); the totals apart",
          (o["up_table"], o["up_striped"]),
-         ("UP|Heavy Leather [180c 10 12 1800c]|> [190c 4 72 760c]|Stranglekelp [40c 5 first 200c]|Total=2760c|SOLD=pays|Heavy Leather [nil 2 nil 950c]", True))
+         ("UP|Heavy Leather|> [180c 10 12 1800c]|> [190c 4 72 760c]|Stranglekelp|> [40c 5 first 200c]|Total=2760c|SOLD=pays|Heavy Leather|> [nil 2 nil 950c]", True))
     want("the table drawn each way a group can be told apart", o["table_modes"], "band,inset,rule")
     want("a panel's label over nothing", o["up_empty"], "UP|none")
     want("Scan's panel: the house's reads, newest first, whose, how many items where kept",
