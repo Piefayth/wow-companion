@@ -2552,18 +2552,29 @@ function M.corpseRows(key, l)
 	if l.unknown > 0 then rows[#rows + 1] = { key = "cunknown:" .. key, name = "Unknown", right = tostring(l.unknown), dim = true } end
 	return rows
 end
--- Drop Tables' corpses of a creature: their share with loot from its solo kills alone (a group's corpse
--- meant for another member is not lootable to the one counting), nil with none; the corpses as rows
--- of values (alone with loot, in groups) and its coin a kill (copper over the corpses opened, times the
--- share) and the corpses opened with coin
-function M.dropShare(dt) return dt.soloKills > 0 and dt.soloLootable / dt.soloKills or nil end
+-- Drop Tables' corpses of a creature, its solo kills apart from its groups' (a group's corpse meant for
+-- another member is not lootable to the one counting): dt.solo, and the groups' as the whole less it
+function M.dropGroups(dt)
+	local s, held = dt.solo, {}
+	for _, it in ipairs(s.items) do held[it.item] = it end
+	local items = {}
+	for _, it in ipairs(dt.items) do
+		local mine = held[it.item]
+		local d, q = it.drops - (mine and mine.drops or 0), it.qty - (mine and mine.qty or 0)
+		if d > 0 then items[#items + 1] = { item = it.item, drops = d, qty = q } end
+	end
+	return { kills = dt.kills - s.kills, lootable = dt.lootable - s.lootable, opened = dt.opened - s.opened, items = items }
+end
+-- the solo kills' share with loot, nil with none
+function M.dropShare(dt) return dt.solo.kills > 0 and dt.solo.lootable / dt.solo.kills or nil end
+-- the solo corpses as rows of values: with loot, and its coin a kill (its copper over its corpses opened,
+-- times the share) and its corpses opened with coin
 function M.dropCorpseRows(dt)
-	local rows, share = {}, M.dropShare(dt)
-	if dt.soloKills > 0 then rows[1] = { key = "cdt:kills", name = "With loot, alone", right = ("%d of %d"):format(dt.soloLootable, dt.soloKills), dim = true } end
-	if dt.kills > dt.soloKills then rows[#rows + 1] = { key = "cdt:groups", name = "In groups", right = tostring(dt.kills - dt.soloKills), dim = true } end
-	if share and dt.opened > 0 and dt.copper > 0 then
-		rows[#rows + 1] = { key = "cdt:coin", name = "Coin a kill", icon = COIN_ICON, dim = true, right = money(dt.copper / dt.opened * share) }
-		rows[#rows + 1] = { key = "cdt:withcoin", name = "With coin", dim = true, right = ("%d of %d"):format(dt.coin, dt.opened) }
+	local s, rows, share = dt.solo, {}, M.dropShare(dt)
+	if s.kills > 0 then rows[1] = { key = "cdt:kills", name = "With loot", right = ("%d of %d"):format(s.lootable, s.kills), dim = true } end
+	if share and s.opened > 0 and s.copper > 0 then
+		rows[#rows + 1] = { key = "cdt:coin", name = "Coin a kill", icon = COIN_ICON, dim = true, right = money(s.copper / s.opened * share) }
+		rows[#rows + 1] = { key = "cdt:withcoin", name = "With coin", dim = true, right = ("%d of %d"):format(s.coin, s.opened) }
 	end
 	return rows
 end
@@ -2614,7 +2625,7 @@ function M.claimLootSections(side, id, base)
 	local function way(label)
 		local w = by[label]
 		if not w then
-			w = { windows = 0, drops = {}, units = {}, counted = {}, keys = 0, corpses = {} }
+			w = { windows = 0, drops = {}, units = {}, counted = {}, keys = 0, corpses = {}, flagged = {} }
 			by[label], order[#order + 1] = w, label
 		end
 		return w
@@ -2639,6 +2650,8 @@ function M.claimLootSections(side, id, base)
 			w.keys = w.keys + 1
 			w.share, w.corpses = M.lootShare(key, l), M.corpseRows(key, l)
 			add(w, l.windows, l.items, asked)
+			-- an item EG Link flagged a quest item and no quest's own counts here hold: no share a kill
+			for _, it in ipairs(l.items) do if it.quest and not asked[it.item] then w.flagged[it.item] = true end end
 			-- each quest's items by its own counts
 			local qs = C.Claims.LootQuests(key) or {}
 			local quests = {}
@@ -2668,7 +2681,8 @@ function M.claimLootSections(side, id, base)
 		local rows = {}
 		if w.keys == 1 then for _, r in ipairs(w.corpses) do rows[#rows + 1] = r end end
 		for _, item in ipairs(items) do
-			rows[#rows + 1] = itemRow(item, "", { dim = true, cols = { ("%d of %d"):format(w.drops[item], w.windows), M.perKill(share, w.drops[item], w.windows),
+			rows[#rows + 1] = itemRow(item, "", { dim = true, cols = { ("%d of %d"):format(w.drops[item], w.windows),
+				M.perKill(not w.flagged[item] and share or nil, w.drops[item], w.windows),
 				M.each(w.counted[item], w.units[item]) } })
 		end
 		if #rows > 0 then out[#out + 1] = { label = label .. CLAIM, right = "", cols = M.columns(M.LOOT_COLS, rows), rows = rows } end
@@ -2759,7 +2773,12 @@ function M.claimSections(e)
 			if #rows > 0 then out[#out + 1] = { label = label .. DT, right = "", cols = M.columns({ title, "A kill", "Each" }, rows), rows = rows } end
 		end
 		-- its corpses and coin over the drops; skinning's windows are the skinned, no share a kill
-		if dt.opened > 0 then counts("Drops", dt.items, dt.opened, "Opened", M.dropShare(dt), M.dropCorpseRows(dt)) end
+		-- solo and in groups apart, a group's no share a kill (its corpses' share unknown)
+		if dt.solo.opened > 0 then counts("Drops", dt.solo.items, dt.solo.opened, "Opened", M.dropShare(dt), M.dropCorpseRows(dt)) end
+		local g = M.dropGroups(dt)
+		if g.opened > 0 then
+			counts("Drops, in groups", g.items, g.opened, "Opened", nil, { { key = "cdt:groups", name = "Corpses", right = tostring(g.kills), dim = true } })
+		end
 		if (dt.skinned or 0) > 0 then counts("Skinned", dt.skins, dt.skinned, "Skinned") end
 		out[#out + 1] = { label = "Source" .. DT, right = "", rows = M.dropSourceRows(dt, "cdt") }
 	end
@@ -3017,7 +3036,8 @@ function M.claimItemSections(id)
 						end
 					end
 				else
-					counts[1] = { label = label, got = got, windows = l.windows, share = M.lootShare(key, l), suffix = "" }
+					-- (a quest item no quest's counts here hold: no share a kill, never the key's mixed one)
+					counts[1] = { label = label, got = got, windows = l.windows, share = not got.quest and M.lootShare(key, l) or nil, suffix = "" }
 				end
 				for _, k in ipairs(counts) do
 					if not ways[k.label] then ways[k.label], order[#order + 1] = {}, k.label end
@@ -3061,16 +3081,21 @@ function M.claimItemSections(id)
 	-- Drop Tables' corpses that held it, under its own name: each creature's corpses with it of those
 	-- opened (skinned)
 	local beta, corpses, dts = 0, 0, 0
-	for _, way in ipairs({ { list = ci.dropped, label = "Dropped by", of = "opened", items = "items" },
-		{ list = ci.skinned, label = "Skinned from", of = "skinned", items = "skins", title = "Skinned" } }) do
+	-- each way: its list of creatures, and of each its counts (solo, in groups, skinning)
+	for _, way in ipairs({
+		{ list = ci.dropped, label = "Dropped by", of = "opened", counts = function(dt) return dt.solo end, share = M.dropShare },
+		{ list = ci.dropped, label = "Dropped by, in groups", of = "groups", counts = M.dropGroups },
+		{ list = ci.skinned, label = "Skinned from", of = "skinned", title = "Skinned",
+			counts = function(dt) return { opened = dt.skinned or 0, items = dt.skins } end } }) do
 		local rows = {}
 		for _, npc in ipairs(way.list) do
 			local dt = C.Claims.Drops(npc)
-			local of = dt and (way.of == "opened" and dt.opened or dt.skinned) or 0
-			for _, it in ipairs(dt and dt[way.items] or {}) do
+			local c = dt and way.counts(dt)
+			local of = c and c.opened or 0
+			for _, it in ipairs(c and c.items or {}) do
 				if it.item == id and of > 0 then
 					local row = M.valuesRow(M.claimThingRow({ npc = npc }), { ("%d of %d"):format(it.drops, of),
-						way.of == "opened" and M.perKill(M.dropShare(dt), it.drops, of) or "", M.each(it.drops, it.qty) })
+						way.share and M.perKill(way.share(dt), it.drops, of) or "", M.each(it.drops, it.qty) })
 					row.key = "cdt:" .. way.of .. ":" .. npc
 					rows[#rows + 1] = row
 					beta, corpses, dts = beta + dt.beta, corpses + dt.corpses, dts + 1
@@ -5396,19 +5421,22 @@ end
 -- the row's drawing may differ by less), else two runs of lines, the name wrapped over the whole row
 -- and the words wrapped under it (it.two). A list's rows are made anew at each draw, so the sizes are
 -- kept by what decides them (the words, the faces' sizes, the width), the most recently used
--- A row of values in columns (it.cols, its section's widths it.colW: UI.layCols) keeps them on its
--- first line, the name wrapped in what they leave.
+-- A row of values in columns (it.cols; its section's columns it.colG: UI.layCols) lays them as its
+-- section's mode says (UI.colRows); its height is the name's lines and the lines under it.
 UI.sizes = UI.memo(4000)
 function UI.rowSize(it, W)
 	local name, right = it.name or "", it.right or ""
-	local cols = it.colW and table.concat(it.colW, ",") or ""
+	local g = it.colG
+	local cols = g and (table.concat(g.w, ",") .. "m" .. g.mode .. "u" .. tostring(g.under) .. "\0" .. table.concat(it.cols or {}, "\1")) or ""
 	local key = name .. "\0" .. right .. "\0" .. W .. "\0" .. cols .. "\0" .. tostring(select(2, UI.probe("row"):GetFont()))
 		.. "\0" .. tostring(select(2, UI.probe("caption"):GetFont()))
 	local size = UI.recall(UI.sizes, key)
-	if not size and it.colW then
-		local room = W - UI.ROW_LEAD - UI.ROW_TAIL - UI.colsWidth(it.colW)
-		size = ROW_H * 2
-		if UI.gauge("row", name, 0) + 1 > room then size = math.max(ROW_H, math.ceil(UI.gauge("row", name, math.max(1, room)) + 2 * UI.ROW_PAD)) * 2 end
+	if not size and g then
+		local lay = UI.colRows(it, W)
+		local h = lay.nameH + 2 * UI.ROW_PAD
+		if lay.numsBelow then h = h + UI.ROW_UNDER + lay.capH end
+		if lay.underH > 0 then h = h + UI.ROW_UNDER + lay.underH end
+		size = math.max(ROW_H, math.ceil(h)) * 2
 		UI.keep(UI.sizes, key, size)
 	elseif not size then
 		local room = W - UI.ROW_LEAD - UI.ROW_TAIL
@@ -5441,28 +5469,83 @@ function UI.colWidth(text)
 	end
 	return w
 end
+-- the room columns of widths w take beside a name (a column of width 0 is not laid: none)
 function UI.colsWidth(w)
 	local s = 0
-	for _, x in ipairs(w) do s = s + x + UI.COL_GAP end
+	for _, x in ipairs(w) do if x > 0 then s = s + x + UI.COL_GAP end end
 	return s
 end
--- each section's columns' widths, shared by its heading and its rows (it.colW)
-function UI.layCols(items)
-	local g
+-- the width of a name's longest word: the least room it is ever given beside columns (a word is
+-- never cut, the player's photo)
+function UI.longestWord(name)
+	local most = 0
+	for word in (name or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gmatch("%S+") do
+		local key = "row\0" .. tostring(select(2, UI.probe("row"):GetFont())) .. "\0" .. word
+		local w = UI.recall(UI.colWides, key)
+		if not w then
+			w = math.ceil(UI.gauge("row", word, 0))
+			UI.keep(UI.colWides, key, w)
+		end
+		most = math.max(most, w)
+	end
+	return most
+end
+M.WHERE = "Where" -- the column that may go under a row's name (its values' length varies most)
+-- each section's columns, shared by its heading and its rows (it.colG): their widths (w), the column
+-- that may go under the name (under: Where's), and the section's mode, the first whose names' room
+-- holds every row's longest word: 1 every column beside the name; 2 Where under the name, the others
+-- beside it; 3 the name over the whole row, the other columns on a line under it, Where under them
+function UI.layCols(items, W)
+	local g, rows
+	local function close()
+		if not g then return end
+		local floor = 0
+		for _, it in ipairs(rows) do floor = math.max(floor, UI.longestWord(it.name)) end
+		local room = W - UI.ROW_LEAD - UI.ROW_TAIL
+		local all = UI.colsWidth(g.w)
+		local nums = all - (g.under and (g.w[g.under] + UI.COL_GAP) or 0)
+		g.mode = room - all >= floor and 1 or (g.under and room - nums >= floor) and 2 or 3
+		g.floor = floor
+	end
 	for _, it in ipairs(items) do
 		if it.heading or it.note then
-			g = nil
+			close()
+			g, rows = nil, {}
 			if it.cols then
-				g = {}
-				for j, title in ipairs(it.cols) do g[j] = UI.colWidth(title) end
-				it.colW = g
+				g = { w = {} }
+				for j, title in ipairs(it.cols) do
+					g.w[j] = UI.colWidth(title)
+					if title == M.WHERE then g.under = j end
+				end
+				it.colG, it.colW = g, g.w
 			end
 		elseif it.cols then
-			g = g or {}
-			for j, v in ipairs(it.cols) do g[j] = math.max(g[j] or 0, UI.colWidth(v)) end
-			it.colW = g
+			if not g then g, rows = { w = {} }, {} end
+			for j, v in ipairs(it.cols) do g.w[j] = math.max(g.w[j] or 0, UI.colWidth(v)) end
+			it.colG, it.colW = g, g.w
+			rows[#rows + 1] = it
 		end
 	end
+	close()
+end
+-- a row's columns as its section's mode lays them: { texts, w (those beside or under the name, the
+-- others ""), nameRoom, nameH, numsBelow (the columns on a line under the name), under (Where's text
+-- under), underH, capH (a line of Small words) }
+function UI.colRows(it, W)
+	local g = it.colG
+	local room = W - UI.ROW_LEAD - UI.ROW_TAIL
+	local texts, w = {}, {}
+	for j, x in ipairs(g.w) do
+		local away = g.mode > 1 and j == g.under
+		texts[j], w[j] = away and "" or (it.cols[j] or ""), away and 0 or x
+	end
+	local under = g.mode > 1 and g.under and it.cols[g.under] or ""
+	local beside = g.mode == 3 and 0 or UI.colsWidth(w)
+	local nameRoom = math.max(1, room - beside)
+	local lay = { texts = texts, w = w, nameRoom = nameRoom, numsBelow = g.mode == 3, under = under, capH = UI.gauge("caption", "0", room) }
+	lay.nameH = UI.gauge("row", it.name or "", nameRoom)
+	lay.underH = under ~= "" and UI.gauge("caption", under, g.mode == 2 and nameRoom or room) or 0
+	return lay
 end
 -- a frame's column font strings (f.colFs) set to texts at the widths w, right-aligned from the rows'
 -- values' edge, each on y below the frame's top (or above its bottom); the leftmost's, or nil
@@ -5478,10 +5561,15 @@ function UI.setCols(f, texts, w, point, y)
 			f.colFs[j] = fs
 		end
 		fs:ClearAllPoints()
-		fs:SetPoint(point, -x, y)
-		fs:SetText(texts[j] or "")
-		fs:Show()
-		x, left = x + w[j] + UI.COL_GAP, fs
+		if w[j] > 0 then
+			fs:SetPoint(point, -x, y)
+			fs:SetText(texts[j] or "")
+			fs:Show()
+			x, left = x + w[j] + UI.COL_GAP, fs
+		else
+			fs:SetText("")
+			fs:Hide()
+		end
 	end
 	for j = #(w or {}) + 1, #f.colFs do f.colFs[j]:Hide() end
 	return left
@@ -5496,7 +5584,12 @@ function UI.paintItem(it, s, nh, nr)
 		h.text:SetText(bar and "" or it.note or it.heading:upper())
 		h.text:SetFontObject(it.note and S.FONT.caption or S.FONT.caps)
 		h.right:SetText(it.colW and "" or it.right or "")
-		local titles = UI.setCols(h, it.cols or {}, it.colW, "BOTTOMRIGHT", 4)
+		local tt, tw = it.cols or {}, it.colW
+		if it.colG and it.colG.mode > 1 and it.colG.under then
+			tt, tw = {}, {}
+			for j, x in ipairs(it.colG.w) do tt[j], tw[j] = j == it.colG.under and "" or it.cols[j], j == it.colG.under and 0 or x end
+		end
+		local titles = UI.setCols(h, tt, tw, "BOTTOMRIGHT", 4)
 		-- with no count the vine runs to the rows' edge; with one (or columns' titles), to a gap before it
 		h.line:ClearAllPoints()
 		h.line:SetPoint("LEFT", h.text, "RIGHT", 8, 0)
@@ -5588,15 +5681,34 @@ function UI.paintItem(it, s, nh, nr)
 			b:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
 		end
 	end
-	-- the columns on the name's first line, the name short of them
-	UI.setCols(b, it.cols or {}, it.colW, "TOPRIGHT", -(UI.ROW_PAD + S.SIZE.row - S.SIZE.caption))
-	if it.colW then b.name:SetPoint("TOPRIGHT", -(UI.ROW_TAIL + UI.colsWidth(it.colW)), -UI.ROW_PAD) end
+	-- the columns as the section's mode lays them (UI.colRows): beside the name's first line, or on a
+	-- line under the name; Where under the name (or under the columns' line), wrapped
+	if it.colG then
+		local W = UI.content:GetWidth()
+		local lay = UI.colRows(it, W)
+		local colsY = lay.numsBelow and -(UI.ROW_PAD + lay.nameH + UI.ROW_UNDER) or -(UI.ROW_PAD + S.SIZE.row - S.SIZE.caption)
+		UI.setCols(b, lay.texts, lay.w, "TOPRIGHT", colsY)
+		b.name:SetPoint("TOPRIGHT", -(W - UI.ROW_LEAD - lay.nameRoom), -UI.ROW_PAD)
+		b.right:ClearAllPoints()
+		b.right:SetJustifyH("LEFT")
+		b.right:SetWordWrap(true)
+		b.right:SetMaxLines(0)
+		local underY = -(UI.ROW_PAD + lay.nameH + UI.ROW_UNDER + (lay.numsBelow and lay.capH + UI.ROW_UNDER or 0))
+		b.right:SetPoint("TOPLEFT", UI.ROW_LEAD, underY)
+		b.right:SetPoint("TOPRIGHT", -(lay.numsBelow and UI.ROW_TAIL or (W - UI.ROW_LEAD - lay.nameRoom)), underY)
+		b.under = lay.under
+	else
+		UI.setCols(b, {}, nil, "TOPRIGHT", 0)
+		b.under = nil
+	end
 	if not it.tile then
 		b:SetHeight(s.h)
 		b.chev:SetShown(it.go ~= nil and not it.box)
 		b.rule:SetShown(not it.box and not s.last) -- none under its run's last row (its container's foot)
 	end
 	UI.paintRow(b, it)
+	-- Where's text under the name (a row of values' own words at its right are none)
+	if b.under and b.shownRight ~= b.under then b.shownRight = b.under b.right:SetText(b.under) end
 	UI.setLit(b, s.stop == UI.sel)
 	b:Show()
 	UI.painted[s.stop] = b
@@ -5677,7 +5789,7 @@ local function layRows()
 	UI.turn(UI.sizes)
 	UI.turn(UI.filled)
 	UI.turn(UI.colWides)
-	UI.layCols(UI.items)
+	UI.layCols(UI.items, UI.content:GetWidth())
 	local items = UI.items
 	local y = 0
 	UI.stops, UI.slots, UI.slotOf, UI.lines = {}, {}, {}, {}

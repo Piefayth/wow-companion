@@ -102,6 +102,7 @@ local methods = {
 	SetTexture = function(s, file) s.atlas, s.texture = nil, file end,
 	SetPoint = function(s, point, rel, _, x, y)
 		if type(rel) == "table" then s.anchor = rel end
+		if point == "TOPRIGHT" and type(rel) == "number" then s.rx, s.ry = rel, _ end
 		if point == "CENTER" and type(x) == "number" then s.cx, s.cy = x, y end
 		if point == "TOPLEFT" and type(x) == "number" then s.ox, s.oy = x, y end
 	end,
@@ -2035,7 +2036,8 @@ CompendiumEGLink.loot["fishing:" .. m] = "0,0,0,6\t159,2,2\t1\t2"
 CompendiumEGLink.loot["fishing:" .. m .. "|luremaster:2"] = "0,0,0,3\t159,1,1\t1\t2"
 -- (on its quests: 20 corpses over two quests; 777 asks for 159, its own counts 6 died, 1 empty, 1
 -- unknown, 3 of 4 windows held 159; 778 asks for nothing)
-CompendiumEGLink.loot["npc:901|quest"] = "20,0,0,20\t159,8,8;2934,5,5\t1\t2"
+-- (and 3000, a quest item by EG Link's flag that no quest's own counts here hold)
+CompendiumEGLink.loot["npc:901|quest"] = "20,0,0,20\t159,8,8;2934,5,5;3000,2,2,0,1\t1\t2"
 CompendiumEGLink.lootQuest = { ["npc:901|quest"] = "777:6,1,1,4:159,3,3/778:14,0,0,16:159,5,5" }
 CompendiumEGLink.lootOf["npc:901"] = ";|group;|quest"
 CompendiumEGLink.lootOf["object:903"] = ""
@@ -2050,8 +2052,9 @@ CompendiumEGLink.route[5] = "6,100////,95,5-6,1,2"
 CompendiumDropTables = { mob = {}, item = {}, repo = "valcheffnet/DropTables", commit = "c0ffee", built = 0, submissions = 1,
 	imports = { { id = "blackthornes-mit", name = "A beta harvest", licence = "MIT" } },
 	credit = "Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables; CC BY-SA 4.0" }
-CompendiumDropTables.mob[901] = "10	12	10,9,8,50,6,7,6	159,3,6			" .. m .. ",1260,10	" .. m .. ",10	2,10"
-CompendiumDropTables.mob[902] = "5	6	4,4,4,0,0,4,4	159,1,1	2	2934,2,2	" .. m .. ",1275,4	" .. m .. ",4	0,4"
+-- (alone: 7 killed, 6 lootable, 6 opened, 40 copper in 5 of them, 159 twice, 4 in all; the rest in groups)
+CompendiumDropTables.mob[901] = "10	12	10,9,8,50,6,7,6,6,40,5	159,3,6			" .. m .. ",1260,10	" .. m .. ",10	2,10	159,2,4"
+CompendiumDropTables.mob[902] = "5	6	4,4,4,0,0,4,4,4,0,0	159,1,1	2	2934,2,2	" .. m .. ",1275,4	" .. m .. ",4	0,4	159,1,1"
 CompendiumDropTables.item[159] = "901;902	"
 CompendiumDropTables.item[2934] = "	902"
 """
@@ -2465,6 +2468,41 @@ local function sized(w, h)
 	UI.lay()
 	frames(1)
 end
+-- a row of values in columns: each column as wide as its widest value and never cut, every value drawn
+-- (beside the name, on a line under it, or Where under it, wrapped); the name's room never less than
+-- its longest word (unless one word is wider than the whole row), wrapped when it must; the row as high
+-- as its lines
+local function checkCols(b, s, where)
+	local it = b.item
+	local room = UI.content:GetWidth() - 40 - 28
+	local floor = 0
+	for word in tostring(it.name or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gmatch("%S+") do floor = math.max(floor, wide(word)) end
+	local colsW, below, drawn = 0, false, {}
+	for j, w in ipairs(it.colW) do
+		local fs = b.colFs[j]
+		if fs and fs.shown and (fs.text or "") ~= "" then
+			colsW = colsW + w + 12
+			drawn[fs.text] = true
+			if (fs.w or 0) > 0 or wide(fs.text) > w then problem("%s: row %s's column %d cut: %s in %d", where, tostring(it.key), j, tostring(fs.text), w) end
+			if (fs.ry or 0) < -(8 + 12) then below = true end
+		end
+	end
+	local under = b.right.text or ""
+	drawn[under] = true
+	for _, v in ipairs(it.cols or {}) do
+		if v ~= "" and not drawn[v] then problem("%s: row %s draws no %s", where, tostring(it.key), v) end
+	end
+	local nameRoom = room - (below and 0 or colsW)
+	if nameRoom < floor and not (below and floor > room) then
+		problem("%s: row %s's name has %d beside its columns, under its longest word's %d", where, tostring(it.key), nameRoom, floor)
+	end
+	local nameW = wide(b.name.text)
+	if nameW + 1 > nameRoom and (b.name.nowrap or (b.name.maxLines or 0) > 0) then problem("%s: row %s's name cut", where, tostring(it.key)) end
+	if under ~= "" and (b.right.nowrap or (b.right.maxLines or 0) > 0 or (b.right.w or 0) > 0) then problem("%s: row %s's Where cut", where, tostring(it.key)) end
+	local underRoom = below and room or nameRoom
+	local lines = math.ceil(math.max(nameW, 1) / math.max(1, nameRoom)) + (below and 1 or 0) + (under ~= "" and math.ceil(wide(under) / math.max(1, underRoom)) or 0)
+	if not s or s.h < lines * 12 then problem("%s: row %s %s high for %d lines", where, tostring(it.key), tostring(s and s.h), lines) end
+end
 for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
 	sized(size[1], size[2])
 	for _, key in ipairs({ "item:159", "item:99999", "npc:900", "npc:901" }) do
@@ -2490,20 +2528,7 @@ for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
 					end
 					if b.form == "cols" then
 						colRows = colRows + 1
-						-- values in columns: each column as wide as its widest value, never cut; the name
-						-- in what they leave, wrapped when it must
-						local colsW, values = 0, {}
-						for j, w in ipairs(it.colW) do
-							colsW = colsW + w + 12
-							local fs = b.colFs[j]
-							values[#values + 1] = fs.text
-							if (fs.w or 0) > 0 or wide(fs.text) > w then problem("%s: row %s's column %d cut: %s in %d", where, tostring(it.key), j, tostring(fs.text), w) end
-						end
-						if #values ~= #(it.cols or {}) then problem("%s: row %s draws %d of its %d values", where, tostring(it.key), #values, #(it.cols or {})) end
-						local nameRoom = room - colsW
-						if nameW + 1 > nameRoom and (b.name.nowrap or (b.name.maxLines or 0) > 0 or not s or s.h < math.ceil(nameW / nameRoom) * 12) then
-							problem("%s: row %s's name (%d) cut beside its columns (%d left)", where, tostring(it.key), nameW, nameRoom)
-						end
+						checkCols(b, s, where)
 					elseif b.form == "two" then
 						local lines = math.ceil(nameW / room) + math.ceil(rightW / room)
 						if b.name.nowrap or b.right.nowrap or (b.name.maxLines or 0) > 0 or (b.right.maxLines or 0) > 0 or (b.name.w or 0) > 0 or (b.right.w or 0) > 0 then
@@ -2522,6 +2547,25 @@ for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
 		if checked == 0 then problem("%s painted no rows", where) end
 		if key == "npc:901" and colRows == 0 then problem("%s painted no row of values in columns", where) end
 	end
+end
+-- a long creature name and a long zone at the smallest size: Where goes under the name, or the
+-- columns on a line of their own, never a name squeezed past its longest word
+sized(530, 254)
+do
+	local keptItems = UI.items
+	UI.items = { { heading = "Dropped by (others)", key = "head:long", cols = { "Looted", "A kill", "Each", "Where" } },
+		{ key = "long:1", name = "Thunderhead Hippogryph", cols = { "12 of 120", "33%", "2.5", "The Southern Barrens of the Farthest East" } },
+		{ key = "long:2", name = "Supercalifragilisticexpialidocious Brute", cols = { "1 of 2", "50%", "", "Durotar" } } }
+	UI.layRows()
+	local n = 0
+	for _, b in pairs(UI.painted) do
+		if b:IsShown() and b.item and b.item.cols then
+			n = n + 1
+			checkCols(b, UI.slotOf[b.stop], "a long name and zone at 530x254")
+		end
+	end
+	if n ~= 2 then problem("a long name and zone at 530x254: %d rows of values drawn", n) end
+	UI.items = keptItems
 end
 sized(740, 400)
 -- a list longer than the size memo's generation (7,500 rows, each its own words) laid twice: the
@@ -2590,12 +2634,25 @@ local _, fromWords = rowsOf("item:159", "Comes from (others)")
 if fromWords:find("%%") or not fromWords:find("ci:object:904=3 of 3|2|", 1, true) then
 	problem("item 159's Comes from (others), no kills there, a shared slot's units uncounted: %s", fromWords)
 end
+-- Drop Tables' solo kills throughout (with loot, coin, looted, a kill), its groups' apart with no share
 local _, dtDrops = rowsOf("npc:901", "Drops (Drop Tables)")
-for _, want in ipairs({ "cdt:kills=6 of 7", "cdt:groups=3", "cdt:coin=5c", "cdt:withcoin=6 of 8", "item:159=3 of 8|32%|2" }) do
+for _, want in ipairs({ "cdt:kills=6 of 7", "cdt:coin=6c", "cdt:withcoin=5 of 6", "item:159=2 of 6|29%|2" }) do
 	if not dtDrops:find(want, 1, true) then problem("the wolf's Drops (Drop Tables) lack %s: %s", want, dtDrops) end
 end
+local _, dtGroups = rowsOf("npc:901", "Drops, in groups (Drop Tables)")
+if not (dtGroups:find("cdt:groups=3", 1, true) and (dtGroups .. ","):find("item:159=1 of 2|2,", 1, true)) then
+	problem("the wolf's Drops, in groups (Drop Tables): %s", dtGroups)
+end
 local _, dtBy2 = rowsOf("item:159", "Dropped by (Drop Tables)")
-if not dtBy2:find("cdt:opened:901=3 of 8|32%|2|", 1, true) then problem("item 159's Dropped by (Drop Tables): %s", dtBy2) end
+if not dtBy2:find("cdt:opened:901=2 of 6|29%|2|", 1, true) then problem("item 159's Dropped by (Drop Tables): %s", dtBy2) end
+local _, dtByGroups = rowsOf("item:159", "Dropped by, in groups (Drop Tables)")
+if not dtByGroups:find("cdt:groups:901=1 of 2|2|", 1, true) then problem("item 159's Dropped by, in groups (Drop Tables): %s", dtByGroups) end
+-- a quest item by EG Link's flag with no quest's own counts: no share a kill, never the key's mixed one
+local flagged
+for _, r in ipairs((section("npc:901", "Drops, on its quest (others)") or { rows = {} }).rows) do
+	if r.key == "item:3000" then flagged = r.cols end
+end
+if not (flagged and flagged[1] == "2 of 20" and flagged[2] == "") then problem("the quest-flagged item 3000: %s", flagged and table.concat(flagged, "|") or "none") end
 -- values, never phrases (others', Drop Tables' and our own counts)
 for _, key in ipairs({ "npc:901", "item:159" }) do
 	for _, s in ipairs(M.sectionsOf(key)) do
@@ -2607,7 +2664,7 @@ for _, key in ipairs({ "npc:901", "item:159" }) do
 		end
 	end
 end
-if not dtDrops:find("=3 of 8", 1, true) then problem("the wolf's Drops (Drop Tables): %s", dtDrops) end
+if not dtDrops:find("=2 of 6", 1, true) then problem("the wolf's Drops (Drop Tables): %s", dtDrops) end
 local _, dtSrc = rowsOf("npc:901", "Source (Drop Tables)")
 if not dtSrc:find("cdt:beta=2 of 10 corpses", 1, true) then problem("the wolf's Source (Drop Tables): %s", dtSrc) end
 local only = book.npcs[902]
@@ -2615,7 +2672,7 @@ if not (only and only.unseen and B.KindOf(only) == "creature") then problem("Dro
 local oit = only and M.thingRow(only, MAP, true, 500, 500)
 if not (oit and oit.placed and oit.placed.claimed and #oit.placed.areas == 1) then problem("Drop Tables' creature 902's place: %s", tostring(oit and oit.placed)) end
 local _, dtBy = rowsOf("item:159", "Dropped by (Drop Tables)")
-if not (dtBy:find("1 of 4|", 1, true) and dtBy:find("3 of 8|", 1, true)) then problem("item 159's Dropped by (Drop Tables): %s", dtBy) end
+if not (dtBy:find("1 of 4|", 1, true) and dtBy:find("2 of 6|", 1, true)) then problem("item 159's Dropped by (Drop Tables): %s", dtBy) end
 local _, dtSkin = rowsOf("item:2934", "Skinned from (Drop Tables)")
 if not dtSkin:find("2 of 2|", 1, true) then problem("item 2934's Skinned from (Drop Tables): %s", dtSkin) end
 local dtCredit = false

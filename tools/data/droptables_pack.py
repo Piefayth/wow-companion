@@ -66,9 +66,10 @@ def reduce(shared):
         npc = int(i)
         kills = lootable = opened = copper = coin = 0
         items = {}
-        # the solo bucket's kills and lootable corpses apart (a group's corpse meant for another member
-        # is not lootable to the one counting)
+        # the solo bucket apart too, its counts and what its corpses held (a group's corpse meant for
+        # another member is not lootable to the one counting: its share is the solo kills' alone)
         solo = (m.get("buckets") or {}).get("1") or {}
+        smo = solo.get("money") or {}
         for b in (m.get("buckets") or {}).values():
             kills += b.get("kills", 0)
             lootable += b.get("lootable", 0)
@@ -89,10 +90,11 @@ def reduce(shared):
         beta = round(corpses(frm[BETA])) if BETA in frm else 0
         total = round(sum(corpses(v) for v in frm.values()))
         mobs[npc] = "\t".join([str(m.get("minLevel", "")), str(m.get("maxLevel", "")),
-                               "%d,%d,%d,%d,%d,%d,%d" % (round(kills), round(lootable), round(opened), round(copper), round(coin),
-                                                         round(solo.get("kills", 0)), round(solo.get("lootable", 0))),
+                               "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d" % (round(kills), round(lootable), round(opened), round(copper), round(coin),
+                                                                   round(solo.get("kills", 0)), round(solo.get("lootable", 0)),
+                                                                   round(solo.get("opened", 0)), round(smo.get("copper", 0)), round(smo.get("drops", 0))),
                                counted(items), str(round(sk.get("skinned", 0))) if sk else "", counted(sk.get("items") or {}),
-                               spots, maps, "%d,%d" % (beta, total)])
+                               spots, maps, "%d,%d" % (beta, total), counted(solo.get("items") or {})])
         for it in items:
             dropped.setdefault(int(it), []).append(npc)
         for it in (sk.get("items") or {}):

@@ -17,7 +17,7 @@
 --   Cl.Npc(id)          a creature's claim: EG Link's record (empty fields where it has none), with
 --                       `drops` Drop Tables' counts of it (Cl.Drops) when it has them
 --   Cl.Drops(id)        Drop Tables' counts of a creature: { lo, hi, kills, lootable, opened, copper,
---                       coin (corpses with coin), soloKills, soloLootable (its solo kills alone), items = { { item, drops, qty } }, skinned, skins (as
+--                       coin (corpses with coin), solo (the same of its solo kills alone, items too), items = { { item, drops, qty } }, skinned, skins (as
 --                       items), cells = { [map] = { { x0, y0, x1, y1, kills } } } (the cells of its 50 x 50
 --                       grid it was killed in, thousandths of the map), maps = { [map] = kills }, beta (its
 --                       corpses counted on the Forever beta), corpses (all its sources' corpses) }
@@ -28,7 +28,7 @@
 --                       tools/data/eglink_pack.py's area_maps): { { quest, area } }, area the quest's
 --                       own when it is an area within the map's (a subzone, a dungeon's), else nil
 --   Cl.Loot(key)        what a loot source's windows held: { windows, deaths, empty, unknown, items = {
---                       { item, drops, quantity, shared } }, build, sources }, and its key read once: side ("npc",
+--                       { item, drops, quantity, shared, quest } }, build, sources }, and its key read once: side ("npc",
 --                       "object", "item", "fishing"), id, the way (spell: a gathering, skinning or opening
 --                       spell's ID; quest: its quest's drops; group: a group's corpses; harvest: Bountiful
 --                       Harvest's rank; luremaster: Luremaster's rank, a fishing talent)
@@ -118,8 +118,10 @@ function Cl.Drops(id)
 		end
 		for _, r in ipairs(rows(f[8])) do maps[r[1]] = r[2] end
 		local from = rows(f[9])[1] or {}
+		local soloItems = items(f[10])
 		return { lo = num(f[1]), hi = num(f[2]), kills = n[1] or 0, lootable = n[2] or 0, opened = n[3] or 0, copper = n[4] or 0,
-			coin = n[5] or 0, soloKills = n[6] or 0, soloLootable = n[7] or 0, items = items(f[4]), skinned = num(f[5]), skins = items(f[6]), cells = cells, maps = maps,
+			coin = n[5] or 0, solo = { kills = n[6] or 0, lootable = n[7] or 0, opened = n[8] or 0, copper = n[9] or 0, coin = n[10] or 0,
+				items = soloItems }, items = items(f[4]), skinned = num(f[5]), skins = items(f[6]), cells = cells, maps = maps,
 			beta = from[1] or 0, corpses = from[2] or 0 }
 	end, dt)
 end
@@ -293,12 +295,15 @@ function Cl.Trainer(id)
 	end)
 end
 
--- "item,drops,quantity[,shared];..." as { { item, drops, quantity, shared } }
+-- "item,drops,quantity[,shared[,quest]];..." as { { item, drops, quantity, shared, quest (EG Link flagged it
+-- a quest item) } }
 local function lootItems(f)
 	local items = {}
 	for r in (f or ""):gmatch("[^;]+") do
-		local it, d, q, s = r:match("^(%d+),(%d+),(%d+),?(%d*)$")
-		if it then items[#items + 1] = { item = tonumber(it), drops = tonumber(d), quantity = tonumber(q), shared = tonumber(s) or 0 } end
+		local it, d, q, s, f = r:match("^(%d+),(%d+),(%d+),?(%d*),?(%d*)$")
+		if it then
+			items[#items + 1] = { item = tonumber(it), drops = tonumber(d), quantity = tonumber(q), shared = tonumber(s) or 0, quest = f == "1" }
+		end
 	end
 	return items
 end

@@ -361,11 +361,13 @@ class Pack:
                 l["copper"] += v.get("copper", 0)
                 l["copperWindows"] += v.get("copperWindows", 0)
                 for it, iv in (v.get("items") or {}).items():
-                    # drops, units, and the drops whose units went uncounted (a slot several sources shared)
-                    got = l["items"].setdefault(int(it), [0, 0, 0])
+                    # drops, units, the drops whose units went uncounted (a slot several sources shared), and
+                    # whether EG Link flagged it a quest item (its chance is its quest's own)
+                    got = l["items"].setdefault(int(it), [0, 0, 0, 0])
                     got[0] += iv.get("drops", 0)
                     got[1] += iv.get("quantity", 0)
                     got[2] += iv.get("shared", 0)
+                    got[3] = got[3] or (1 if iv.get("quest") else 0)
                 # a |quest key's loot counted per quest the creature was tied to (a quest item's chance
                 # is its quest's own, DATASETS.md)
                 for q, qv in (v.get("quests") or {}).items():
@@ -466,7 +468,7 @@ class Pack:
                 if kind == "item" and oid.isdigit():
                     asked.setdefault(q, set()).add(int(oid))
         for key, l in sorted(self.loot.items()):
-            looted = ";".join("%d,%d,%d" % (it, d, q) + (",%d" % s if s else "") for it, (d, q, s) in sorted(l["items"].items()))
+            looted = ";".join("%d,%d,%d" % (it, d, q) + (",%d,1" % s if f else (",%d" % s if s else "")) for it, (d, q, s, f) in sorted(l["items"].items()))
             # per quest: "quest:deaths,empty,unknown,windows:items" joined by "/"; only the quests that ask
             # for an item their windows held, here or under the key's |group twin (a quest item's chance
             # is its quest's own; a group key's share comes from its lone twin's count for the quest)
