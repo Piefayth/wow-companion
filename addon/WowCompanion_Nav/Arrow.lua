@@ -326,7 +326,7 @@ local function plan(height)
 		local north, west, _, cont = UnitPosition("player")
 		local _, run, _, swim = GetUnitSpeed("player")
 		if InCombatLockdown() or not known(north, west, cont, run, swim) or run <= 0 or swim <= 0 then
-			a.planning, a.want = false, true
+			a.planning, a.want = false, height and true or "again"
 			return
 		end
 		local job = T.Plan({ c = cont, x = north, y = west, z = z }, { c = a.cont, x = a.north, y = a.west },
@@ -374,9 +374,12 @@ end
 
 -- the furthest point of the way in sight from where the player stands, looked for in the background from
 -- the leg the last was on: on along each leg whose end is in sight, over a drop once they stand in the cell
--- of its top, to the first leg only part in sight (T.Furthest). Written (aim.to, the way's leg, its drawing)
--- only when done. No point of the leg in sight: a way wanted again, unless one is being planned, the player
--- is falling down the way's drop to the leg, or stands where the maps hold no surface (nothing written)
+-- of its top, to the first leg only part in sight (T.Furthest); a leg with no point in sight: the leg before
+-- it, and so back (the player stepped back round a corner; never back up a drop). Written (aim.to, the way's
+-- leg, its drawing) only when done. No point of any leg in sight: a way wanted again, unless one is being
+-- planned or the player is falling down the way's drop to the leg. Where the player stands on no surface of
+-- the maps nothing is written (a way not yet shown shows nothing of the way before it: the aim itself). A
+-- look that throws is over (the next place looks again).
 local function look(north, west, cont)
 	local a, T = aim, WC.Travel
 	local way = a.way
@@ -385,7 +388,8 @@ local function look(north, west, cont)
 	local here = { c = cont, x = north, y = west }
 	local path, k = way.path, way.k
 	local cx, cy = cellOf(north), cellOf(west)
-	WC.Background(function(stop)
+	local back -- a leg gone back to: its end in sight is its furthest point, not the leg after's start
+	local function work(stop)
 		if aim ~= a or a.way ~= way then return true end
 		local more = function() return debugprofilestop() < stop end
 		local t, vx, vy = 0, nil, nil
@@ -404,17 +408,32 @@ local function look(north, west, cont)
 				if f == nil then return false end
 			end
 			if not f then
-				way.looking = false
-				if x == "nowhere" then return true end
-				if p.drop and falling(path[k - 1], p, cx, cy) then break end
-				if not a.planning then a.want = a.want or "again" end
-				return true
-			end
-			if f < 1 then
+				if x == "nowhere" then
+					way.looking = false
+					if not way.drawn and a.to then
+						a.to = nil
+						drawWay(nil)
+					end
+					return true
+				end
+				if p.drop then
+					way.looking = false
+					if falling(path[k - 1], p, cx, cy) then break end
+					if not a.planning then a.want = a.want or "again" end
+					return true
+				end
+				if k == 1 then
+					way.looking = false
+					if not a.planning then a.want = a.want or "again" end
+					return true
+				end
+				k, back = k - 1, true
+			elseif f < 1 or back then
 				t, vx, vy = f, x, y
 				break
+			else
+				k = k + 1
 			end
-			k = k + 1
 		end
 		way.looking, way.k = false, k
 		local p, q = path[k], path[k + 1]
@@ -428,6 +447,12 @@ local function look(north, west, cont)
 		a.to = to
 		drawWay(way, k, to.hx, to.hy)
 		return true
+	end
+	WC.Background(function(stop)
+		local ok, done = pcall(work, stop)
+		if ok then return done end
+		way.looking = false
+		error(done, 0)
 	end)
 end
 

@@ -109,8 +109,10 @@ do
 		local half = Minimap:GetWidth() / 2
 		if not (lines and pn and yards and yards > 0 and half > 0) then p.hideFrom(1, 1) return end
 		local scale = half / yards
+		-- (a turning minimap with no facing to turn by shows no way, never one unturned)
 		local rotate = GetCVar("rotateMinimap") == "1"
 		local facing = rotate and GetPlayerFacing() or 0
+		if rotate and not GetPlayerFacing() then p.hideFrom(1, 1) return end
 		local on = WCPins.OnMinimap
 		local r = half - 2
 		local n, k = 0, 0
@@ -143,22 +145,26 @@ do
 		end
 		p.hideFrom(n + 1, k + 1)
 	end
+	local function tick()
+		local ok, err = pcall(draw)
+		WCPins.routeError = not ok and tostring(err) or nil
+		if not ok then p.hideFrom(1, 1) end
+	end
+	-- a new way (or none) drawn at once, then at each tick while there is one
 	function route.minimap()
 		if ticker then ticker:Cancel() ticker = nil end
 		if not layer then return end
 		if not route.lines then p.hideFrom(1, 1) return end
-		ticker = C_Timer.NewTicker(0.05, function()
-			local ok, err = pcall(draw)
-			WCPins.routeError = not ok and tostring(err) or nil
-			if not ok then p.hideFrom(1, 1) end
-		end)
+		tick()
+		ticker = C_Timer.NewTicker(0.05, tick)
 	end
-	-- the layer made once, at login (never later, in a fight)
+	-- the layer made once, at login, with no parent and parented after (WC.ChildFrame: a frame made with
+	-- one runs SmartNavigation's hook)
 	local f = CreateFrame("Frame")
 	f:RegisterEvent("PLAYER_LOGIN")
 	f:SetScript("OnEvent", function()
 		if layer or not Minimap then return end
-		layer = CreateFrame("Frame", nil, Minimap)
+		layer = WC.ChildFrame("Frame", Minimap, true)
 		layer:SetAllPoints(Minimap)
 		layer:SetFrameLevel(Minimap:GetFrameLevel() + 4)
 		p = pool(layer)
@@ -218,14 +224,16 @@ do
 		if not scale or scale <= 0 then scale = 1 end
 		-- the player's place, where a line from them begins
 		local pn, pw, _, hc = UnitPosition("player")
-		if not here or here.n ~= pn or here.w ~= pw or here.c ~= hc or here.map ~= shown then
-			here = { n = pn, w = pw, c = hc, map = shown }
+		here = here or {}
+		if here.n ~= pn or here.w ~= pw or here.c ~= hc or here.map ~= shown then
+			here.n, here.w, here.c, here.map, here.x, here.y = pn, pw, hc, shown, nil, nil
 			if pn then here.x, here.y = place(hc, pn, pw, shown) end
 		end
 		local px, py = here.x, here.y
 		if drawn and drawn.placed == placed and drawn.w == w and drawn.h == h and drawn.scale == scale
 			and drawn.px == px and drawn.py == py then return end
-		drawn = { placed = placed, w = w, h = h, scale = scale, px = px, py = py }
+		drawn = drawn or {}
+		drawn.placed, drawn.w, drawn.h, drawn.scale, drawn.px, drawn.py = placed, w, h, scale, px, py
 		local n, k = 0, 0
 		for i, line in ipairs(lines) do
 			local list = placed.lines[i]
@@ -252,10 +260,13 @@ do
 	local function attach()
 		if layer or not (WorldMapFrame and WorldMapFrame.GetCanvas) then return end
 		local canvas = WorldMapFrame:GetCanvas()
-		layer = CreateFrame("Frame", nil, canvas)
+		layer = WC.ChildFrame("Frame", canvas, true)
 		layer:SetAllPoints(canvas)
 		p = pool(layer)
 		local elapsed = 0
+		-- the map opened, or a new way: drawn at the next frame, not a tenth of a second on
+		function route.world() elapsed = 0.1 end
+		layer:SetScript("OnShow", route.world)
 		layer:SetScript("OnUpdate", function(_, dt)
 			elapsed = elapsed + dt
 			if elapsed < 0.1 then return end
@@ -285,5 +296,6 @@ function WCPins.Route(lines, marks)
 	route.marks = route.lines and marks or nil
 	route.version = route.version + 1
 	route.minimap()
+	if route.world then route.world() end
 	return true
 end

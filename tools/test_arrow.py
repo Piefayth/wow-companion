@@ -33,7 +33,9 @@ Random players, facings and aims, the arrow's one frame after each:
      look; any other place, looked at again, the same place, not; out of sight of the way, planned again;
      Harvest's height, when its fix gives one, the start of the walk, nothing planned before it; over a
      drop, its landing aimed at from its top without a new way, and walked away from its top, a new one
-     (the real T.Walk, T.Sight and T.Furthest under the arrow: tools/test_walk.py)
+     (the real T.Walk, T.Sight and T.Furthest under the arrow: tools/test_walk.py); stepped back so that
+     no point of the leg under way is in sight: the leg before it, no new way; a look that throws is over
+     and the next place looks again
 The stand-in's conventions are the game's as Providers/Nav.lua's world and here read them (north and west
 yards, facing 0 north growing toward the west, SetRotation counterclockwise): the test holds the arrow to
 them, not them to the game, which only the game can.
@@ -619,6 +621,29 @@ def main():
     drawn = G.ROUTES[len(G.ROUTES)].lines
     if not drawn or [(p.x, p.y) for p in drawn[1].pts.values()] != [(-1100, 30)]:
         problems.append("11 past the corner, the way drawn from it: %s" % (drawn and [(p.x, p.y) for p in drawn[1].pts.values()]))
+    # stepped back round the corner: nothing of the last leg in sight, the first leg's end is: no new way
+    p0 = G.PLANS
+    lua.execute("local f = FURTHEST_FN FURTHEST_FN = function(a, p, q) if BACK and q.x == AIMX and q.y == AIMY then return false end return f(a, p, q) end")
+    lua.execute("local s = SIGHT_FN SIGHT_FN = function(a, b) if BACK and b.x == AIMX and b.y == AIMY then return false end return s(a, b) end")
+    G.BACK = True
+    G.Player.north = cx - 2
+    settle()
+    if not at(cx, cy) or G.PLANS != p0 or words.text != "%d yd" % (math.dist((cx - 2, cy), (cx, cy)) + math.dist((cx, cy), (-1100, 30))):
+        problems.append("10 stepped back out of sight of the leg: %d new plans, %s" % (G.PLANS - p0, words.text))
+    G.BACK = False
+    # a look that throws is over: the next place looks again
+    lua.execute("THROW = FURTHEST_FN FURTHEST_FN = function() error('thrown') end")
+    G.Player.north = cx - 3
+    step()
+    try:
+        G.RunJobs()
+    except Exception:
+        pass
+    lua.execute("FURTHEST_FN = THROW Jobs = {}")
+    G.Player.north = cx - 1
+    settle()
+    if not at(-1100, 30):
+        problems.append("10 after a look that threw, no look again: %s" % words.text)
     G.FAR = True
     p0 = G.PLANS
     G.Player.north = cx - 20

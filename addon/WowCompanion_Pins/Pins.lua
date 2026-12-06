@@ -25,7 +25,7 @@ do
 	local layer, pool = nil, {}
 	local function makeLayer()
 		if layer or not Minimap then return layer end
-		layer = CreateFrame("Frame", nil, Minimap)
+		layer = WC.ChildFrame("Frame", Minimap, true) -- (made with no parent: Engine.lua says why)
 		layer:SetAllPoints(Minimap)
 		layer:SetFrameLevel(Minimap:GetFrameLevel() + 5)
 		-- the minimap is round: anything past its edge is masked away
@@ -241,7 +241,7 @@ do
 	local function attach()
 		if layer or not (WorldMapFrame and WorldMapFrame.GetCanvas) then return end
 		local canvas = WorldMapFrame:GetCanvas()
-		layer = CreateFrame("Frame", nil, canvas)
+		layer = WC.ChildFrame("Frame", canvas, true)
 		layer:SetAllPoints(canvas)
 		local elapsed = 0
 		layer:SetScript("OnUpdate", function(_, dt)

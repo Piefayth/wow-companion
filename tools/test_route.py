@@ -13,6 +13,9 @@
      new way or another map; the first point of the line from the player moved in place by its owner: that
      point alone placed again, both maps drawing from it
   4. no way: nothing drawn on either
+  5. the layers are made with no parent and parented after (WC.ChildFrame; the stand-in's CreateFrame throws
+     on a parent); a new way is on the minimap at once and on the world map at its next frame, as is the map
+     opened again; a turning minimap with no facing shows no way
 """
 import math
 import os
@@ -58,7 +61,13 @@ LINES, TEXTURES, FRAMES, DRAWS, PLACED = {}, {}, {}, 0, 0
 function frameOf(parent) for _, f in ipairs(FRAMES) do if f.parent == parent then return f end end end
 function linesOf(frame) local out = {} for _, l in ipairs(LINES) do if l.parent == frame and l.shown and l.thick then out[#out + 1] = l end end return out end
 function marksOf(frame, size) local out = {} for _, t in ipairs(TEXTURES) do if t.parent == frame and t.shown and t.at and t.size and t.size[1] == size then out[#out + 1] = t end end return out end
-function CreateFrame(kind, name, parent) local f = widget(kind, parent) FRAMES[#FRAMES + 1] = f return f end
+function CreateFrame(kind, name, parent)
+    if parent then error("a frame made with a parent (docs/game-code-rules.md: WC.ChildFrame)", 2) end
+    local f = widget(kind)
+    FRAMES[#FRAMES + 1] = f
+    return f
+end
+WC = { ChildFrame = function(kind, parent) local f = CreateFrame(kind) f.parent = parent return f end }
 Minimap = widget("Frame")
 Minimap.width = 140
 RADIUS, ROTATE, FACING = 200, "0", 0
@@ -251,6 +260,30 @@ def main():
     if shown(world)[0]:
         problems.append("3 another map (where none is placed): drawn")
     G.SHOWN = 900
+
+    # 5: a new way drawn on the minimap at once, on the world map at its next frame however soon; the map
+    # opened again draws at its first frame; a turning minimap with no facing shows nothing
+    G.WCPins.Route(table([walk]), None)
+    if len(shown(mini)[0]) != 2:
+        problems.append("5 a new way not on the minimap at once: %d" % len(shown(mini)[0]))
+    world.OnUpdate(world, 0.001)
+    if len(shown(world)[0]) != 2:
+        problems.append("5 a new way not on the world map at its next frame: %d" % len(shown(world)[0]))
+    world.OnUpdate(world, 0.05)
+    G.WCPins.Route(None, None)
+    G.WCPins.Route(table([walk, later]), None)
+    lua.execute("local d = WorldMapFrame.IsShown MAPSHOWN = false")
+    world.OnUpdate(world, 0.2)
+    G.MAPSHOWN = True
+    world.OnShow(world)
+    world.OnUpdate(world, 0.001)
+    if len(shown(world)[0]) != 3:
+        problems.append("5 the map opened again: the way not drawn at its first frame: %d" % len(shown(world)[0]))
+    G.ROTATE, G.FACING = "1", None
+    G.TICK()
+    if shown(mini)[0]:
+        problems.append("5 a turning minimap with no facing: the way drawn")
+    G.ROTATE, G.FACING = "0", 0
 
     # 4: no way
     G.WCPins.Route(None, None)
