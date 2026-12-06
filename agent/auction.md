@@ -47,7 +47,10 @@ Buying: a press, `/run WCAHBuy(itemID, quantity, limit)`: with `limit` (copper e
 press, bought only if the house's price is within it, else nothing and why; without,
 `times` 2, the first press shows the price, the second buys. A commodity (leather,
 cloth, herbs) takes any quantity; any other item (gear, revealed writs) is one listing,
-quantity 1, its cheapest buyout (refused over `limit`). One of each of several items (a
+quantity 1, its cheapest buyout of every version, quoted by its own link (refused over `limit`).
+A bid on one auction (one with no buyout, or one that takes bids: a look's `bids` and rows' `minBid`):
+a press, `/run WCAHBid(auctionID, amount, itemID, buyout)`, at least its `minBid`; at or over its
+buyout it buys outright; the house's word that it took it is recorded as `bid`. One of each of several items (a
 quest's pages): a press, `times` 0, `/run WCAHBuyEach({id, ...})`: each press prices the
 next one not owned, the next buys it. Posting one item: `/run WCAHPost(itemID, units,
 each, length)`, the one way to post (length 1..3, 2 h/8 h/24 h; Blizzard's sell-frame

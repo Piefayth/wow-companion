@@ -280,6 +280,7 @@ PRESSED = {}
 function WCAuctionPost(key) PRESSED[#PRESSED + 1] = "post " .. tostring(key) end
 function WCAHPrice(id, n, limit, expect) PRESSED[#PRESSED + 1] = ("price %d %d %s"):format(id, n, tostring(expect)) end
 function WCAHBuyListing(a, b, id) PRESSED[#PRESSED + 1] = ("listing %d %d"):format(a, b) end
+function WCAHBid(a, amount, id, buyout) PRESSED[#PRESSED + 1] = ("bid %d %d %s"):format(a, amount, tostring(buyout)) end
 function WCAHCancel(a) PRESSED[#PRESSED + 1] = "cancel " .. a end
 function WCMarketScan() PRESSED[#PRESSED + 1] = "scan" end
 
@@ -859,6 +860,44 @@ out.listing_tapped = #PRESSED - g0
 HOLD_CROSS(1)
 out.pressed_listing = PRESSED[#PRESSED]
 out.listing_facts = table.concat({ tostring(shown("Alike")), tostring(shown("Grukk +1")) }, ",")
+-- a bid: a bid-only auction's row opens its Bid page: the bid from the least the house takes, set coin
+-- by coin; the bid held as a buy is; a tap bids nothing
+do
+	local depth = tool.nav:Depth()
+	tool.chosen = "bid:601"
+	tool:Draw()
+	pad.cross()
+	local keys = {}
+	for _, it in ipairs(tool.items) do keys[#keys + 1] = it.key .. "=" .. tostring(it.right) end
+	out.bid_page = keys and table.concat(keys, ",")
+	tool.chosen = "place"
+	tool:Draw()
+	out.bid_button = pad.crossButton()
+	local b0 = #PRESSED
+	HOLD_CROSS(0.3)
+	out.bid_tapped = #PRESSED - b0
+	HOLD_CROSS(1)
+	out.bid_pressed = PRESSED[#PRESSED]
+	-- up one silver: 50c + 1s
+	tool.chosen = "amount"
+	tool:Draw()
+	pad.cross()
+	pad.move(-1, 0) -- to the silver
+	pad.move(0, -1) -- one more
+	pad.circle()
+	tool.chosen = "place"
+	tool:Draw()
+	HOLD_CROSS(1)
+	out.bid_raised = PRESSED[#PRESSED]
+	while tool.nav:Depth() > depth do tool:Pop() end
+	-- a listing that also takes bids: triangle is its Bid page
+	LOOK.rows[2].minBid = 100
+	tool:Draw()
+	tool.chosen = "listing:502"
+	tool:Draw()
+	out.listing_more = tostring(rowOf("listing:502").more and rowOf("listing:502").more.words)
+	LOOK.rows[2].minBid = nil
+end
 -- square at the house: the house asked again now, the listings shown kept meanwhile
 out.refresh_words = tool:Top().square and tool:Top().square.words
 local looked = #ASKED_LOOKS
@@ -2371,6 +2410,12 @@ def main():
     want("a tap on a listing buys nothing", o["listing_tapped"], 0)
     want("a listing's own facts beside it", o["listing_facts"], "true,true")
     want("the buy is that very listing", o["pressed_listing"], "listing 501 95")
+    want("a bid-only auction's Bid page: the bid from the least the house takes, then the bid", o["bid_page"], "amount=50c,place=50c")
+    want("the bid is held", o["bid_button"], "WCToolHoldCounter")
+    want("a tap bids nothing", o["bid_tapped"], 0)
+    want("held, the bid is placed at its sum", o["bid_pressed"], "bid 601 50 nil")
+    want("the sum set coin by coin: a silver more", o["bid_raised"], "bid 601 150 nil")
+    want("a listing that takes bids: triangle is its Bid page", o["listing_more"], "Bid")
     want("bid only in the read: in the catalogue, every unit up, no price", o["bid_cat"], "3 nil")
     want("bid only: last by cheapest, said so", o["bid_last"], "item:9996 bid only")
     want("bid only: its Buy page away counts them", o["bid_away"], "bidonly=3")

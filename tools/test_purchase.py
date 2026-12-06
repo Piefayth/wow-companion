@@ -132,6 +132,35 @@ def failures(lua):
 
 
 def scenarios():
+    # a bid: one press, PlaceBid at its sum; the house's word that it took it ends it, recorded as a bid;
+    # one at or over the buyout is that buyout; past the gold, nothing sent
+    lua = world()
+    g = lua.globals()
+    g.M.Bid(601, 150, 9999, None)
+    bids = [g.CALLS[i + 1].a for i in range(len(g.CALLS)) if g.CALLS[i + 1].name == "Bid"]
+    check("a bid sent at its sum (%s)" % bids, bids == [601] and g.M.Pending() is not None and g.M.Pending().state == "sent")
+    g.M.Bid(602, 150, 9999, None)
+    check("a second bid while one is out: nothing sent", len([1 for i in range(len(g.CALLS)) if g.CALLS[i + 1].name == "Bid"]) == 1)
+    g.M.Event("BID_ADDED", 601)
+    rec = [t for t in record(lua) if t.get("ev") == "bid"]
+    check("the house took it: recorded as a bid, ended", len(rec) == 1 and rec[0].get("total") == 150 and g.M.Pending() is None)
+    lua = world()
+    g = lua.globals()
+    g.G.bidPlaced = lua.eval("function() return 'Bid accepted.' end")
+    g.M.Bid(601, 150, 9999, None)
+    g.M.Event("CHAT_MSG_SYSTEM", "Bid accepted.")
+    check("the house's \"Bid accepted.\" ends it", g.M.Pending() is None and any(t.get("ev") == "bid" for t in record(lua)))
+    lua = world()
+    g = lua.globals()
+    g.M.Bid(601, 900, 9999, 800)
+    rec = [t for t in record(lua) if t.get("ev") == "buy" and t.get("step") == "sent"]
+    check("a bid at or over the buyout is that buyout", len(rec) == 1 and rec[0].get("total") == 800 and not g.M.Pending().bid)
+    lua = world()
+    g = lua.globals()
+    g.GOLD = 100
+    g.M.Bid(601, 150, 9999, None)
+    check("a bid past the gold: nothing sent", calls(lua) == [])
+
     # a purchase by item ID through the real reads: every version, its cheapest quoted by its own link
     lua, S = test_reads.fresh_world()
     g = lua.globals()

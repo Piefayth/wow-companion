@@ -336,6 +336,54 @@ function X.Reading()
 	return total + math.floor(share * total), 2 * total
 end
 
+-- A sum of money to set, a row (a Sell page's price, a bid): its value on the row (opts.right, else
+-- the sum), left and right its own step when it has one (opts.step, opts.stepWords); cross Sets it,
+-- its three coins side by side (Style.MoneyField) and the d-pad its own until circle: left and right
+-- the coin, up and down one fewer or more of it, cross types the coin's number. X.MoneyRow(tool, key,
+-- name, have, set, coin, opts) -> the row; set(copper) at a change; coin a table { i } the place keeps,
+-- the coin chosen
+local WORTH = { 10000, 100, 1 } -- a gold, a silver, a copper
+function X.MoneyRow(tool_, key, name, have, set, coin, opts)
+	opts = opts or {}
+	local row = { key = key, name = name, right = opts.right or money(have), inline = true }
+	local function part(i) return i == 1 and math.floor(have / 10000) or math.floor(have / WORTH[i]) % 100 end
+	local function setCoin(i, n)
+		local to = have + (n - part(i)) * WORTH[i]
+		if to >= 1 then set(to) end
+	end
+	local function typeCoin()
+		WC.ToolType(tool_, key, "", function(text)
+			local n = tonumber(text)
+			if n and n >= 0 and n == math.floor(n) then setCoin(coin[1], n) end
+		end, function(r) return r.money and r.money.cells[coin[1]] end)
+	end
+	if tool_.editing == key then
+		row.money = { copper = have, active = coin[1],
+			onCell = function(i)
+				coin[1] = i
+				tool_:Draw()
+				typeCoin()
+			end,
+			onWheel = function(i, dir)
+				coin[1] = i
+				setCoin(i, part(i) + dir)
+				tool_:Draw()
+			end }
+		row.edit = { leftRight = "Coin", upDown = "Fewer / more", move = function(dx, dy)
+			if dx ~= 0 then coin[1] = math.max(1, math.min(3, coin[1] + dx)) else setCoin(coin[1], part(coin[1]) - dy) end
+		end }
+		if WC.CanType() then row.press = { words = "Type", fn = typeCoin } end
+	else
+		row.step, row.stepWords = opts.step, opts.stepWords
+		row.press = { words = "Set", fn = function()
+			-- the coin the sum is counted in: its largest
+			coin[1] = have >= 10000 and 1 or have >= 100 and 2 or 3
+			tool_:Edit(key)
+		end }
+	end
+	return row
+end
+
 -- what was bought this visit (the trade record's, since the house last opened), newest first
 local visitAt = 0
 local ev = CreateFrame("Frame")
@@ -923,6 +971,64 @@ function X.BuyPlace(id, opts)
 	-- An item sold a listing at a time: its listings, each its own row (version: a gear version's bonuses,
 	-- its listings alone; nil every one): those with a buyout, then those with bids alone; away, the
 	-- read's prices for it
+	-- One auction's Bid page (Blizzard's bid frame): the bid, a sum set as Sell's price is (X.MoneyRow),
+	-- from the least the house takes (its minBid); then the bid itself, held as a buy is, at or over the
+	-- buyout that buyout (WCAHBid); beside them the high bid, the least next and the buyout. The auction
+	-- is read again from the item's look at each draw: gone, it says so.
+	local bidPlaces, bidAmounts = {}, {}
+	local function auctionOf(auctionID)
+		local l = live(id)
+		for _, r in ipairs(l and l.rows or {}) do if r.auctionID == auctionID then return r, r.each end end
+		for _, b in ipairs(l and l.bids or {}) do if b.auctionID == auctionID then return b, nil end end
+	end
+	local function bidPlace(auctionID)
+		local bp = bidPlaces[auctionID]
+		if bp then return bp end
+		local coin = { 3 }
+		bp = { id = "bid:" .. auctionID, title = "Bid", head = place.head, leave = place.leave, hidden = place.hidden,
+			icon = place.icon, empty = "Gone: sold or ended" }
+		function bp.items(tool_)
+			local a, buyout = auctionOf(auctionID)
+			if not a then return {} end
+			bp.title = a.link or itemName(id) or WAIT
+			local least = a.minBid or 0
+			local amount = math.max(least, bidAmounts[auctionID] or least)
+			local rows = { X.MoneyRow(tool_, "amount", "Bid", amount, function(to) bidAmounts[auctionID] = math.max(least, to) end, coin) }
+			local pend = T().Pending()
+			local sending = pend and pend.auctionID == auctionID and pend.state == "sent"
+			local outright = buyout and amount >= buyout
+			local press = { key = "place", name = outright and "Buy" or "Place bid", inline = true,
+				right = sending and "Bidding" or money(outright and buyout or amount), wait = sending or nil }
+			if a.mine then
+				press.right, press.dim = "yours", true
+			elseif open() and not sending then
+				if (outright and buyout or amount) > GetMoney() then press.dim = true
+				else press.press = { words = outright and "Buy" or "Bid", secure = true, hold = WC.HOLD,
+					fn = function() WCAHBid(auctionID, amount, id, buyout) end } end
+			end
+			rows[2] = press
+			return rows
+		end
+		function bp.panel(t)
+			local a, buyout = auctionOf(auctionID)
+			local lines = {}
+			if a then
+				lines[#lines + 1] = { text = a.link or itemName(id) or WAIT, kind = "title" }
+				if a.bid then lines[#lines + 1] = { text = "High bid", value = money(a.bid) } end
+				if a.bidder and a.bidder == UnitGUID("player") then lines[#lines + 1] = { text = "Yours", kind = "good" } end
+				lines[#lines + 1] = { text = "Least bid", value = money(a.minBid or 0) }
+				if buyout then lines[#lines + 1] = { text = "Buyout", value = money(buyout) } end
+				local band = a.left and _G["AUCTION_TIME_LEFT" .. (a.left + 1)]
+				if band then lines[#lines + 1] = { text = "Left", value = band } end
+			end
+			local no = refused()
+			if no then lines[#lines + 1] = { text = no, kind = "bad" } end
+			t:Lines(lines)
+		end
+		bidPlaces[auctionID] = bp
+		return bp
+	end
+	local BID = { words = "Bid", fn = function(it) X.tool:Push(bidPlace(it.listing.auctionID)) end }
 	local function listingRows(l, scan, version, mine)
 		local function ours(link) return version == nil or (link and Mk().Version(link) or "") == version end
 		local rows = {}
@@ -938,6 +1044,8 @@ function X.BuyPlace(id, opts)
 					if GetMoney() < r.each then row.dim = true
 					else row.press = { words = "Buy", secure = true, hold = WC.HOLD, fn = function() WCAHBuyListing(r.auctionID, r.each, id) end } end
 				end
+				-- a listing that also takes bids: triangle is its Bid page
+				if r.minBid and r.auctionID and not r.mine and open() then row.more = BID end
 				rows[#rows + 1] = row
 			end
 		end
@@ -947,7 +1055,8 @@ function X.BuyPlace(id, opts)
 			if ours(b.link) then
 				local band = b.left and _G["AUCTION_TIME_LEFT" .. (b.left + 1)]
 				rows[#rows + 1] = { key = "bid:" .. (b.auctionID or i), name = money(b.minBid), detail = b.link, inline = true,
-					tip = b.link or "item:" .. id, right = b.mine and "yours" or band, label = first and "BID ONLY" or nil, bidding = b }
+					tip = b.link or "item:" .. id, right = b.mine and "yours" or band, label = first and "BID ONLY" or nil, bidding = b,
+					go = b.auctionID and open() and not b.mine and bidPlace(b.auctionID) or nil }
 				first = false
 			end
 		end

@@ -239,7 +239,6 @@ end
 -- on Price sets it coin by coin, on Quantity types its number), then the post itself. The page of a row whose cross
 -- is taken (Sell's row posts): triangle there; and the only way to post what the reads have no
 -- price for.
-local WORTH = { 10000, 100, 1 } -- a gold, a silver, a copper
 -- An unpriced version's other versions, a level from its Sell page: every one the read lists, each a row
 -- with its cheapest and how many are up; cross prices this one at that version's cheapest and goes
 -- back to the Sell page (a list is whole: the panel's five and "N more" could not show them all)
@@ -262,7 +261,7 @@ local function versionsPlace(key)
 end
 local function sellPlace(key)
 	local place = { id = "sell:" .. key, title = WAIT, empty = "None left in your bags", head = gold }
-	local coin = 3 -- the coin chosen while the price is being set
+	local coin = { 3 } -- the coin chosen while the price is being set (X.MoneyRow's)
 	local icon
 	place.icon = function() return icon end
 	function place.items(tool_)
@@ -274,50 +273,15 @@ local function sellPlace(key)
 		place.title, icon = e.name or itemName(e.id) or WAIT, C_Item.GetItemIconByID(e.id)
 		local asking = WC.AuctionAsking(key) or e.p
 		local rows = {}
-		-- the price: along the other sellers with left and right; pressed, its three coins side by
-		-- side (Style.MoneyField) and the d-pad its own until circle: left and right the coin, up and
-		-- down one fewer or more of it, cross types its number
+		-- the price (X.MoneyRow): along the other sellers with left and right; pressed, set coin by coin
 		local have = asking or 0
-		local price = { key = "price", name = "Price", right = asking and money(asking) or "none", inline = true, e = e }
-		local function part(i) return i == 1 and math.floor(have / 10000) or math.floor(have / WORTH[i]) % 100 end
-		local function set(i, n)
-			local to = have + (n - part(i)) * WORTH[i]
-			if to >= 1 then WC.AuctionAsking(key, to) end
-		end
-		local function typeCoin()
-			WC.ToolType(tool_, "price", "", function(text)
-				local n = tonumber(text)
-				if n and n >= 0 and n == math.floor(n) then set(coin, n) end
-			end, function(row) return row.money and row.money.cells[coin] end)
-		end
-		if tool_.editing == "price" then
-			price.money = { copper = have, active = coin,
-				onCell = function(i)
-					coin = i
-					tool_:Draw()
-					typeCoin()
-				end,
-				onWheel = function(i, dir)
-					coin = i
-					set(i, part(i) + dir)
-					tool_:Draw()
-				end }
-			price.edit = { leftRight = "Coin", upDown = "Fewer / more", move = function(dx, dy)
-				if dx ~= 0 then coin = math.max(1, math.min(3, coin + dx)) else set(coin, part(coin) - dy) end
-			end }
-			if WC.CanType() then price.press = { words = "Type", fn = typeCoin } end
-		else
-			price.stepWords = "Price"
-			price.step = function(dir)
+		local price = X.MoneyRow(tool_, "price", "Price", have, function(to) WC.AuctionAsking(key, to) end, coin, {
+			right = asking and money(asking) or "none", stepWords = "Price",
+			step = function(dir)
 				local to = stepPrice(e, have, dir)
 				if to > 0 then WC.AuctionAsking(key, to) end
-			end
-			price.press = { words = "Set", fn = function()
-				-- the coin the price is counted in: its largest
-				coin = have >= 10000 and 1 or have >= 100 and 2 or 3
-				tool_:Edit("price")
-			end }
-		end
+			end })
+		price.e = e
 		rows[#rows + 1] = price
 		local max = e.max or e.q
 		if max > 1 then

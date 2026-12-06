@@ -45,6 +45,8 @@
 --     open (its total once quoted); the bus says AH_BUY at each change
 --   WCAHBuyListing(auctionID, buyout, itemID)  one listing at its buyout (the Buy page's second
 --     press, after Take); the house's refusal is WC.Trade.Refusal()
+--   WCAHBid(auctionID, amount, itemID, buyout)  a bid on one auction (the Bid page's press); the
+--     house's word that it took it ends it, its refusal is WC.Trade.Refusal()
 --   WCAHBuyEach({id, ...})         one of each not owned (held anywhere, or bought
 --     since this character's mail was last seen), a WCAHBuy press at a time
 --   WCAHPost(item, units, each, length)   the one way to post (PostModel.lua): one post
@@ -116,6 +118,7 @@ function T.Gate(key, fn) gates[key] = fn end
 local purchase = WC.PurchaseModel.New({
 	ah = C_AuctionHouse, clock = GetTime, gold = GetMoney, name = name, coins = money, by = pressedBy,
 	open = function() return house ~= nil end,
+	bidPlaced = function() return ERR_AUCTION_BID_PLACED end,
 	note = function(ev, t)
 		local r = note(ev, t)
 		if ev == "bought" then
@@ -175,6 +178,7 @@ local function owns(id)
 end
 -- one listing at its buyout (its auction ID from a look this visit): a press; the answer is
 -- AUCTION_HOUSE_PURCHASE_COMPLETED, or the house's refusal (T.Refusal)
+function T.Bid(auctionID, amount, itemID, buyout) return purchase.Bid(auctionID, amount, itemID, buyout) end
 function T.BuyListing(auctionID, buyout, itemID)
 	listed[auctionID] = nil -- ours: recorded by the purchase, not as a listing bought elsewhere
 	return purchase.BuyListing(auctionID, buyout, itemID)
@@ -460,6 +464,8 @@ function WCAHBuy(itemID, units, limit) T.Buy(itemID, units or 1, limit) end
 function WCAHBuyEach(ids) T.BuyEach(ids) end
 function WCAHPrice(itemID, units, limit, expect) if itemID then T.Buy(itemID, units or 1, limit, nil, true, expect) end end
 function WCAHBuyListing(auctionID, buyout, itemID) if auctionID then T.BuyListing(auctionID, buyout, itemID) end end
+-- a bid of amount on one auction (the Bid page's held press); at or over its buyout, that buyout
+function WCAHBid(auctionID, amount, itemID, buyout) if auctionID and amount then T.Bid(auctionID, amount, itemID, buyout) end end
 -- the last post's steps, one line each, from the record (`who`: nil, the character logged in)
 function T.PostTrace(who)
 	local list, n = trades(who), nil
@@ -501,7 +507,7 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "ITEM_SEARCH_
 	"AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED",
 	"AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "OWNED_AUCTIONS_UPDATED",
 	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_MONEY",
-	"AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE" }) do
+	"AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE", "BID_ADDED" }) do
 	f:RegisterEvent(e)
 end
 -- the game's other answers a post may draw, recorded while one is outstanding
@@ -509,6 +515,8 @@ f:RegisterEvent("UI_ERROR_MESSAGE")
 f:RegisterEvent("CHAT_MSG_SYSTEM")
 f:SetScript("OnEvent", function(_, event, a, b)
 	local answered = posting.Event(event, a, b)
+	-- the house's "Bid accepted." ends a bid sent
+	if event == "CHAT_MSG_SYSTEM" then purchase.Event(event, a) end
 	if event == "UI_ERROR_MESSAGE" or event == "CHAT_MSG_SYSTEM" then return end
 	if event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()
