@@ -77,7 +77,10 @@ end
 -- a mail emptied of what it carried, with no text of its own, goes (the house's do)
 local function emptied(i)
 	local m = INBOX[i]
-	if m.money == 0 and not itemCount(m) then table.remove(INBOX, i) end
+	if m.money == 0 and not itemCount(m) then
+		table.remove(INBOX, i)
+		FIRE("CLOSE_INBOX_ITEM", i)
+	end
 end
 function GetInboxNumItems() return #INBOX, #INBOX end
 function GetInboxHeaderInfo(i)
@@ -261,6 +264,13 @@ def main():
     out = calls()
     want("a silent refusal asked once, the collect ends", (out.count("Auction won: Tangy:5504"), lua.eval("WC.Mail.Taking() == nil")), (1, True))
     want("a silent refusal not noted", "5504" in lua.eval("COLLECTED()"), False)
+    # more mail shown mid-take (the server's next page, after the shown ones) with the same item: the
+    # take still lands, read off its own mail
+    run("FILL() WowCompanionMarketDB.trades = {} local m = WC.Mail.Inbox()[4] WC.Mail.Take(m, m.items[1]) "
+        "INBOX[#INBOX + 1] = { sender = 'House', subject = 'Auction won: Tangy', money = 5, invoice = { kind = 'buyer' }, "
+        "items = { [1] = { id = 5504, n = 20 } } } TICK(5)")
+    want("mail shown mid-take leaves the take landed", "buyer 5504 x20" in lua.eval("COLLECTED()"), True)
+    calls()
     # a MAIL_FAILED naming another item is not this take's
     run("FILL() WowCompanionMarketDB.trades = {} local m = WC.Mail.Inbox()[4] WC.Mail.Take(m, m.items[1]) FIRE('MAIL_FAILED', 999) TICK(5)")
     want("a failure naming another item leaves this take landed", "buyer 5504 x20" in lua.eval("COLLECTED()"), True)
@@ -311,8 +321,9 @@ def main():
     want("return called on it", calls(), "return stuff")
 
     # the mailbox closing ends a collect
-    run("FILL() WC.Mail.Collect() TICK(1) FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', %s) TICK(2)" % MAIL)
-    want("the mailbox closing ends a collect", lua.eval("SAID[#SAID]"), "Mail: took 1. The mailbox closed.")
+    run("FILL() WowCompanionMarketDB.trades = {} WC.Mail.Collect() TICK(1) FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', %s) TICK(2)" % MAIL)
+    want("the mailbox closing ends a collect, a take not read back not counted nor noted",
+         (lua.eval("SAID[#SAID]"), lua.eval("COLLECTED()")), ("Mail: took 0. The mailbox closed.", ""))
 
     if problems:
         for p in problems:
