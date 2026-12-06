@@ -521,7 +521,7 @@ function WC.Window.FootFor(window, parts)
 			np = np + 1
 			local b = presses[np]
 			if not b.footed then
-				WC.Window.FootButton(b)
+				WC.Style.ButtonLook(b)
 				b.footed = true
 			end
 			local hold = part[3] and true or false
@@ -533,7 +533,8 @@ function WC.Window.FootFor(window, parts)
 				b.hold = hold
 			end
 			b.target = target
-			b:SetLabel(part[2])
+			-- one width whatever it says: a held one says Release at full
+			b:SetLabel(part[2], hold and (part.rest or WC.Style.RELEASE) or nil)
 			out[#out + 1] = placed(b, window)
 		elseif type(target) == "table" and ns < FOOT_MOST then
 			ns = ns + 1

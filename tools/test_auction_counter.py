@@ -1207,6 +1207,13 @@ end
 local cue = { said(), tostring(held.release == nil), tostring(held.right:GetAlpha()) }
 -- full is come to by a swell: the even tone from its steady strength up a third and back, in 0.4 s
 local sw = held.charge
+-- and it is the whole row, solid: a tone of the charge's covers the row from edge to edge at full
+local solid = "none"
+for _, r in ipairs(REGIONS) do
+	local p = r.kind == "Texture" and r.parent == held and r:IsShown() and r.points
+	if p and #p == 2 and p[1][1] == "TOPLEFT" and p[1][2] == nil and p[2][1] == "BOTTOMRIGHT" and p[2][2] == nil then solid = "whole" end
+end
+out.hold_solid = solid
 out.hold_swell = ("%.2f %.2f %.2f %.2f"):format(sw:Swell(0), sw:Swell(0.12), sw:Swell(0.26), sw:Swell(0.4))
 WCToolRelease("Counter")
 seen[#seen + 1] = tick(0.01) .. (held.lamp:IsShown() and " lit" or " dark")
@@ -2140,7 +2147,19 @@ do
 	local n1 = #PRESSED
 	b:Click("LeftButton", true)
 	local drawn = b.holding ~= nil and b.holding == tool.hold
-	CLOCK = CLOCK + 2
+	-- the button is our own (Style.ButtonLook) and keeps one width whatever it says: held its time
+	-- it says Release, as wide as it was; and its light is its own face lit (ChargeFace), no texture
+	-- of the charge's laid over it
+	local wide, lit = b:GetWidth(), {}
+	local face = b.ChargeFace
+	b.ChargeFace = function(self, p, ...) lit[#lit + 1] = p return face(self, p, ...) end
+	CLOCK = CLOCK + 0.4
+	b.charge:Draw(CLOCK)
+	CLOCK = CLOCK + 1.6
+	b.charge:Draw(CLOCK)
+	local now
+	for _, f in ipairs(foot()) do if f == b then now = f end end
+	out.foot_look = ("%s %s %s %.1f %.0f"):format(tostring(now and now:GetText()), tostring(now and now:GetWidth() == wide), tostring(face ~= nil), lit[1] or -1, lit[#lit] or -1)
 	HOVER = nil
 	for _, h in ipairs(b.hooks.OnMouseUp or {}) do h(b, "LeftButton") end
 	out.foot_hold = ("%s %s %s %d"):format(tostring(drawn), tostring(tool.hold.upAt ~= nil), tostring(tool.hold.done), #PRESSED - n1)
@@ -2247,7 +2266,7 @@ def main():
     lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
     o = lua.execute(WALK)
     # the window's keys and foot (WindowKeys.lua), the page the window shows
-    lua.execute("WC.Window = { FootButton = function(b) function b:SetLabel(t) self:SetText(t) end return b end } "
+    lua.execute("WC.Window = {} "
                 "WINDOW = { currentTab = 2, pages = { [2] = PAGE } } "
                 "WC.Companion.window = function() return WINDOW end "
                 "WC.Perf = { Wrap = function(_, fn) return fn end } "
@@ -2441,6 +2460,7 @@ def main():
          "full, unwind, nil, full, unwind nil, full, true, 0")
     want("held its time, the key's prompt says Release and the row keeps its value, no word on it; let go, the key's word is back", o["hold_cue"],
          "Release lit held, true, 1, Cancel held")
+    want("at full the tone covers the whole row, set in from no edge", o["hold_solid"], "whole")
     want("full swells: from the steady tone to a third over it and back", o["hold_swell"], "1.00 1.30 1.15 1.00")
     want("a buy sent: its key's word stays, dim, a prompt and no button", o["sent_prompt"], "Buy dim shown")
     want("a buy sent: its row waits", o["sent_light"], "waiting")
@@ -2475,6 +2495,8 @@ def main():
     want("with the mouse, a cancel's foot button let go early cancels nothing", mo["cancel_tapped"], 0)
     want("with the mouse, a cancel's foot button held its time cancels", mo["cancel_held"], "cancel 7")
     want("the foot button held draws the hold; let go off it, the hold ends unspent", mo["foot_hold"], "true true false 0")
+    want("a held foot button is ours: Release at full at the same width, its own face lit half way then whole", mo["foot_look"],
+         "Release true true 0.5 1")
     want("with the mouse, no click on a listing buys", mo["gear_clicks"], 0)
     want("with the mouse, a listing's Buy let go early buys nothing", mo["gear_tapped"], 0)
     want("with the mouse, the foot's Buy held buys the listing chosen", mo["gear_bought"], "listing 502 110")

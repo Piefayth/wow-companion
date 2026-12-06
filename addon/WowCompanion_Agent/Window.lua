@@ -169,15 +169,12 @@ local WELL_TOP = RULE_FOOT + GAP
 -- pixel column fell between): the joins reach FOOT_SIDE outside the drawer's
 -- sides and FOOT_INNER inside them, and each runs from the rim's inner edge
 -- (RIM over the window's bottom) to the drawer's foot, FOOT_DEPTH under it.
-local FOOT_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Foot-%s-2]]
-local FOOT_DEPTH, FOOT_SIDE, FOOT_INNER = 24, 9, 11
+local FOOT_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Foot-%s-3]]
+local FOOT_DEPTH, FOOT_SIDE, FOOT_INNER = 40, 9, 11
 local FOOT_H = RIM + FOOT_DEPTH + 0.5 -- the art's height
--- the drawer's right side FOOT_RIGHT in from the window's, its buttons
--- FOOT_MARGIN in from its sides, each its words' width and FOOT_PAD each side,
--- FOOT_GAP apart with a divider (Foot-Divider, FOOT_DIVIDER wide and long)
--- hanging from the rim between each two
-local FOOT_RIGHT, FOOT_MARGIN, FOOT_PAD, FOOT_GAP = 30, RIM + 5, 9, 10
-local FOOT_DIVIDER = { 4, 14 }
+-- the drawer's right side FOOT_RIGHT in from the window's, its buttons (ours: Style.ButtonLook,
+-- 28 tall in a band of 34) FOOT_MARGIN in from its sides, FOOT_GAP apart
+local FOOT_RIGHT, FOOT_MARGIN, FOOT_GAP = 30, RIM + 8, 10
 -- The tabs (tools/make_tab_art.py), each on a plaque drawn PLAQUE_W wide and
 -- stretched to its tab's width and TAB_GAP, its top PLAQUE_UP above the window's
 -- top; the tab itself spans it but TAB_GAP / 2 at each side. An idle tab is a plaque behind the rim, its head IDLE_HEAD down the
@@ -965,44 +962,6 @@ end
 
 
 WC.Window = WC.Window or {}
--- A button of the foot: its words struck into the band, as the close button's
--- cross is (no plate of its own); under the mouse the window's focus glow
--- behind them and the words lit; held down the band under them pressed in
--- (Foot-Press), the words sunk and dimmed. b: any button (the foot's presses
--- are secure ones, made before the window)
-function WC.Window.FootButton(b)
-	b:SetHeight(FOOT_DEPTH - RIM)
-	local glow = b:CreateTexture(nil, "BACKGROUND")
-	glow:SetTexture(FOOT_ART:format("Glow"))
-	glow:SetBlendMode("ADD")
-	glow:SetPoint("TOPLEFT", 0, -1)
-	glow:SetPoint("BOTTOMRIGHT", 0, 1)
-	local press = b:CreateTexture(nil, "BACKGROUND")
-	press:SetTexture(FOOT_ART:format("Press"))
-	press:SetAllPoints()
-	local words = b:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
-	b:SetFontString(words)
-	local over, held = false, false
-	local function paint()
-		glow:SetShown(over and not held)
-		press:SetShown(held)
-		words:SetTextColor(unpack(over and not held and NAME_LIT or NAME))
-		words:SetAlpha(held and 0.8 or 1)
-		words:ClearAllPoints()
-		words:SetPoint("CENTER", 0, held and -1 or 0)
-	end
-	b:HookScript("OnEnter", function() over = true paint() end)
-	b:HookScript("OnLeave", function() over, held = false, false paint() end)
-	b:HookScript("OnMouseDown", function() held = true paint() end)
-	b:HookScript("OnMouseUp", function() held = false paint() end)
-	function b:SetLabel(text)
-		self:SetText(text)
-		self:SetWidth(words:GetStringWidth() + 2 * FOOT_PAD)
-	end
-	paint()
-	return b
-end
-
 -- The foot under window holding buttons (FootButtons, right to left), or
 -- nothing: hidden. Out of combat only (its presses are secure).
 function WC.Window.Foot(window, buttons)
@@ -1023,7 +982,6 @@ function WC.Window.Foot(window, buttons)
 		end
 		foot.pieces[1]:SetWidth(FOOT_INNER + FOOT_SIDE)
 		foot.pieces[3]:SetWidth(FOOT_SIDE + FOOT_INNER)
-		foot.dividers = {}
 		window.foot = foot
 	end
 	-- laid out again only when what it holds changes
@@ -1037,21 +995,8 @@ function WC.Window.Foot(window, buttons)
 		b:SetFrameLevel((window.NineSlice or window):GetFrameLevel() + 2)
 		b:ClearAllPoints()
 		b:SetPoint("RIGHT", window, "BOTTOMRIGHT", -x, -(FOOT_DEPTH - RIM) / 2)
-		x = x + b:GetWidth()
-		if i < #buttons then
-			local d = foot.dividers[i]
-			if not d then
-				d = WC.Style.Unsnapped((window.NineSlice or window):CreateTexture(nil, "OVERLAY", nil, 1))
-				d:SetTexture(FOOT_ART:format("Divider"))
-				d:SetSize(FOOT_DIVIDER[1], FOOT_DIVIDER[2])
-				foot.dividers[i] = d
-			end
-			d:ClearAllPoints()
-			d:SetPoint("TOP", window, "BOTTOMRIGHT", -(x + FOOT_GAP / 2), 0.5)
-			x = x + FOOT_GAP
-		end
+		x = x + b:GetWidth() + (i < #buttons and FOOT_GAP or 0)
 	end
-	for i, d in ipairs(foot.dividers) do d:SetShown(i < #buttons) end
 	local inner = x - FOOT_RIGHT + FOOT_MARGIN
 	foot.pieces[2]:SetWidth(math.max(1, inner - 2 * FOOT_INNER))
 	for _, t in ipairs(foot.pieces) do t:SetShown(#buttons > 0) end

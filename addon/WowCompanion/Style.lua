@@ -1358,7 +1358,7 @@ end
 -- A refusal is the row at rest again, its words the page's. Low in strength: at twice this the wash
 -- was a khaki slab under the name (measured on a test frame).
 -- Style.Charge(owner, onState, button) -> charge. owner: a row (its lamp's lines carry it) or, button,
--- a button (its frame does: the window's foot buttons, held with the mouse). onState(state): the
+-- a button of ours (Style.ButtonLook: its own face is lit, ChargeFace; the window's foot buttons, held with the mouse). onState(state): the
 -- state as it changes (nil at rest), for the owner's own words. charge:Set(hold, wait, landedAt):
 -- hold = { at, need, upAt, done } (GetTime's; upAt once let go, done when it had lasted), wait a
 -- boolean, landedAt the instant an answer was first seen.
@@ -1382,20 +1382,21 @@ function Style.Charge(owner, onState, button)
 	local charge, art = {}, nil
 	local function build()
 		art = { glints = {} }
-		art.wash = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
-		art.front = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
-		for _, t in ipairs({ art.wash, art.front }) do
-			t:SetColorTexture(1, 1, 1, 1)
-			t:SetBlendMode("ADD")
-		end
-		art.wash:SetPoint("TOPLEFT", button and 1 or 0, button and -1 or -2)
-		art.wash:SetPoint("BOTTOMLEFT", button and 1 or 0, button and 1 or 2)
-		art.even = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
-		art.even:SetColorTexture(1, 1, 1, 1)
-		art.even:SetBlendMode("ADD")
-		art.even:SetPoint("TOPLEFT", button and 1 or 0, button and -1 or -2)
-		art.even:SetPoint("BOTTOMRIGHT", button and -1 or 0, button and 1 or 2)
 		if not button then
+			art.wash = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
+			art.front = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
+			art.even = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
+			for _, t in ipairs({ art.wash, art.front, art.even }) do
+				t:SetColorTexture(1, 1, 1, 1)
+				t:SetBlendMode("ADD")
+			end
+			-- the whole row, edge to edge and end to end: set in from its top and foot, the stone
+			-- showed between the tone and the row's lines, and as a notch where the lines fade at
+			-- the row's ends (the player, of the confirmed state on a capture, 2026-12-06)
+			art.wash:SetPoint("TOPLEFT")
+			art.wash:SetPoint("BOTTOMLEFT")
+			art.even:SetPoint("TOPLEFT")
+			art.even:SetPoint("BOTTOMRIGHT")
 			art.gold, art.flash = Style.Lamp(owner, 6), Style.Lamp(owner, 7)
 			for _, t in ipairs({ art.gold, art.flash }) do t:SetVertexColor(unpack(CHARGE.gold)) end
 			for i = 1, 2 do
@@ -1412,15 +1413,11 @@ function Style.Charge(owner, onState, button)
 	-- the light as far as p of the owner, at strength k
 	local function light(p, k)
 		local r, g, b = unpack(CHARGE.wash)
+		-- a button's light is its own face lit (Style.ButtonLook's ChargeFace), never a box over it
+		if button then return owner:ChargeFace(p, r * k, g * k, b * k) end
 		local w = owner:GetWidth() * p
 		art.front:ClearAllPoints()
-		if button then
-			art.wash:Hide()
-			art.front:SetPoint("TOPLEFT", 1, -1)
-			art.front:SetPoint("BOTTOMLEFT", 1, 1)
-			art.front:SetWidth(math.max(0.01, w - 2))
-			art.front:SetGradient("HORIZONTAL", CreateColor(r, g, b, k), CreateColor(r, g, b, k * 0.25))
-		elseif w > CHARGE.soft then
+		if w > CHARGE.soft then
 			art.wash:SetWidth(w - CHARGE.soft)
 			art.wash:SetVertexColor(r, g, b, k)
 			art.wash:Show()
@@ -1430,8 +1427,8 @@ function Style.Charge(owner, onState, button)
 			art.front:SetGradient("HORIZONTAL", CreateColor(r, g, b, k), CreateColor(r, g, b, 0))
 		else
 			art.wash:Hide()
-			art.front:SetPoint("TOPLEFT", 0, -2)
-			art.front:SetPoint("BOTTOMLEFT", 0, 2)
+			art.front:SetPoint("TOPLEFT")
+			art.front:SetPoint("BOTTOMLEFT")
 			art.front:SetWidth(math.max(0.01, w))
 			art.front:SetGradient("HORIZONTAL", CreateColor(r, g, b, k * w / CHARGE.soft), CreateColor(r, g, b, 0))
 		end
@@ -1467,15 +1464,20 @@ function Style.Charge(owner, onState, button)
 		if not art then return false end
 		local holding = state == "holding" or state == "unwind"
 		local full = state == "full"
-		if holding then light(k, 1) else light(0, 1) art.wash:Hide() end
+		if holding then light(k, 1) elseif not (full and button) then light(0, 1) end
+		if art.wash and not holding then art.wash:Hide() end
 		-- held its time: the spreading light is one even tone from end to end, come to by a swell
 		-- (the player's pick of three arrivals, 2026-12-06: "C good"; a blink of the whole row, a
 		-- crest rolling back and one running the lines were the others)
-		art.even:SetShown(full)
 		if full then
 			local lit = self:Swell(k)
-			art.even:SetVertexColor(CHARGE.steady[1] * lit, CHARGE.steady[2] * lit, CHARGE.steady[3] * lit, 1)
+			if button then
+				owner:ChargeFace(1, CHARGE.steady[1] * lit, CHARGE.steady[2] * lit, CHARGE.steady[3] * lit)
+			else
+				art.even:SetVertexColor(CHARGE.steady[1] * lit, CHARGE.steady[2] * lit, CHARGE.steady[3] * lit, 1)
+			end
 		end
+		if art.even then art.even:SetShown(full) end
 		if not button then
 			-- the row's own lines as the charge left them: no line added or brightened at full ("lose
 			-- the thin bright extra borders in the confirmed state", the player)
@@ -2567,7 +2569,15 @@ local BUTTON_FONT_OFF = controlFont("WowCompanionButtonFontOff", Style.DIM)
 local BUTTON_VERSION = 1 -- make_button_art.py's VERSION
 local BUTTON_SLICES = { { 0, 28 }, { 28, 132 }, { 132, 160 } }
 function Style.Button(parent)
-	local b = WC.ChildFrame("Button", parent, false)
+	return Style.ButtonLook(WC.ChildFrame("Button", parent, false))
+end
+-- Our button's look and manners on any button b (the window's foot's are secure ones, made before
+-- the window): Style.Button's. b:SetLabel(text, also): as wide as its word, or as the wider of its
+-- word and `also`, a word it changes to (a held button says Release at full: "a button can't change
+-- size when the text changes", the player, 2026-12-06). b:ChargeFace(p, r, g, b): the light a hold
+-- fills it with (Style.Charge), its own face lit from its left as far as p (0 none), in that
+-- colour: the face's shape inside the rim and its cut corners (Button-Charge), never a box over it.
+function Style.ButtonLook(b)
 	b:SetSize(128, 28)
 	local parts = {}
 	for i, cut in ipairs(BUTTON_SLICES) do
@@ -2608,9 +2618,45 @@ function Style.Button(parent)
 		lit = on
 		paint()
 	end
-	function b:SetLabel(text)
+	function b:SetLabel(text, also)
+		local wide = 0
+		if also then
+			self:SetText(also)
+			wide = word:GetStringWidth()
+		end
 		self:SetText(text)
-		self:SetWidth(word:GetStringWidth() + 2 * 16 + 16)
+		self:SetWidth(math.max(wide, word:GetStringWidth()) + 2 * 16 + 16)
+	end
+	-- the face's light: the charge's three pieces, laid as the button's own are, inside a frame
+	-- that cuts them at p of the button
+	local light
+	function b:ChargeFace(p, red, green, blue)
+		if not light then
+			if p <= 0 then return end
+			light = { clip = WC.ChildFrame("Frame", b, true), parts = {} }
+			light.clip:SetClipsChildren(true)
+			light.clip:SetPoint("TOPLEFT", -16, 4)
+			light.clip:SetPoint("BOTTOMLEFT", -16, -4)
+			for i, cut in ipairs(BUTTON_SLICES) do
+				local t = light.clip:CreateTexture(nil, "ARTWORK")
+				t:SetTexture(ART .. "Button-Charge-" .. BUTTON_VERSION)
+				t:SetTexCoord(cut[1] / 160, cut[2] / 160, 0, 1)
+				t:SetBlendMode("ADD")
+				t:SetPoint("TOP", b, "TOP", 0, 4)
+				t:SetPoint("BOTTOM", b, "BOTTOM", 0, -4)
+				light.parts[i] = t
+			end
+			light.parts[1]:SetWidth(28)
+			light.parts[1]:SetPoint("LEFT", b, "LEFT", -16, 0)
+			light.parts[3]:SetWidth(28)
+			light.parts[3]:SetPoint("RIGHT", b, "RIGHT", 16, 0)
+			light.parts[2]:SetPoint("LEFT", light.parts[1], "RIGHT")
+			light.parts[2]:SetPoint("RIGHT", light.parts[3], "LEFT")
+		end
+		light.clip:SetShown(p > 0)
+		if p <= 0 then return end
+		light.clip:SetWidth(16 + self:GetWidth() * p + (p >= 1 and 16 or 0))
+		for _, t in ipairs(light.parts) do t:SetVertexColor(red, green, blue, 1) end
 	end
 	paint()
 	return b

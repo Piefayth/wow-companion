@@ -821,7 +821,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		local mine = h and it and h.key == it.key
 		if it and it.press and it.press.words then
 			local full = it.press.hold and mine and not h.upAt and GetTime() - h.at >= h.need
-			out[#out + 1] = { "PAD1", full and S.RELEASE or it.press.words, it.press.hold and true or nil, lit = full or nil }
+			out[#out + 1] = { "PAD1", full and S.RELEASE or it.press.words, it.press.hold and true or nil, lit = full or nil,
+				rest = full and it.press.words or nil }
 		elseif it and it.wait and mine and h.done and h.words then
 			out[#out + 1] = { "PAD1", h.words, dim = true, shown = true }
 		elseif it and it.go then out[#out + 1] = { "PAD1", it.go.title } end
