@@ -596,9 +596,9 @@ byKind.questmap = function(b, rec, time, character, kind)
 	return nil
 end
 byKind.questline = byKind.questmap
--- What a world object refused (Harvest's balk line: the game's error at the soft target, the number its
--- words named, a skill's rank, and from schema 26 the game's whole message): e.balks[error] = { n, need
--- (the highest named), text (the newest message) }, where the player stood one of its points
+-- What a world object refused (Harvest's balk line: the game's error at the soft target and the number its
+-- words named, a skill's rank): e.balks[error] = { n, need (the highest named) }, where the player stood
+-- one of its points
 byKind.balk = function(b, rec, time)
 	if rec.src ~= "object" or not rec.id then return nil end
 	local e = entry(b, nil, rec.id)
@@ -610,7 +610,6 @@ byKind.balk = function(b, rec, time)
 	e.balks[k] = was
 	was.n = was.n + 1
 	if rec.need and (not was.need or rec.need > was.need) then was.need = rec.need end
-	if rec.text and newer(was, time) then was.text, was.t = rec.text, time end
 	return "object", rec.id
 end
 -- What each character crafted (Harvest's craft line: the recipe's spell, its colour then, the

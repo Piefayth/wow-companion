@@ -488,8 +488,7 @@ def fixed():
                                                                {"option": 51522, "icon": None, "override": None}]},
         {"kind": "gossip", "src": "object", "id": 7, "rows": []},
         {"kind": "object", "src": "object", "id": 1731, "map": 1411, "x": 400, "y": 600},
-        {"kind": "balk", "src": "object", "id": 1732, "error": "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI", "need": 175, "map": 1411, "x": 1, "y": 2,
-         "text": "Requires_Herbalism_175"},
+        {"kind": "balk", "src": "object", "id": 1732, "error": "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI", "need": 175, "map": 1411, "x": 1, "y": 2},
         {"kind": "gain", "xp": 312, "rows": [], "pool": 4800, "rested": 4488},
         {"kind": "drunk", "degree": 0},
         {"kind": "turnin", "quest": 91234, "xp": 450, "coin": 3500},
@@ -1100,10 +1099,12 @@ WINDOWS = os.path.join(HERE, "..", "addon", "Harvest", "Windows.lua")
 
 
 def empty_source():
-    """Windows.lua on a stand-in of the game: a herb cast whose window opens with nothing in it writes an
-    empty line naming what the cast was aimed at (the soft target, else the target), its kind and its
-    Bountiful Harvest rank; a UI error at a world object writes the balk line with the game's whole
-    message (schema 26)."""
+    """Windows.lua on a stand-in of the game: an empty window names what its cast was aimed at only when
+    that is sure: the soft target or the target as the cast was sent, whose name is the name the cast was
+    sent at, still the same at the window, of the kind the cast opens. A herb cast at the soft target node
+    names it with its rank; the target changed before the window, a skinning cast at an object, and a
+    herb gathered with the mouse while the soft target was another node name nothing. A UI error at a
+    world object writes the balk line with the error's name and its number, never its words."""
     p = []
     lua = luagame.runtime()
     lua.execute("""
@@ -1118,7 +1119,7 @@ def empty_source():
         function H.Place() return 1454, 500, 600 end
         function H.Group() return 0 end
         function H.HarvestRank() return 2 end
-        function H.Professions(fn) fn(182, nil, 1, 0) end
+        function H.Professions(fn) fn(182, nil, 1, 0) fn(393, nil, 1, 1) end
         function H.Parse(guid)
             if not guid then return nil end
             local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)")
@@ -1128,40 +1129,54 @@ def empty_source():
         Fire = function(event, ...) if handlers[event] then handlers[event](...) end end
         wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
         Enum = { SpellBookSpellBank = { Player = 0 } }
-        C_SpellBook = { GetSpellBookItemInfo = function() return { spellID = 2366 } end }
-        GUIDS = { softinteract = "GameObject-0-1-1-1-1617-0000000001" }
+        C_SpellBook = { GetSpellBookItemInfo = function(i) return { spellID = i == 1 and 2366 or 8613 } end }
+        GUIDS, NAMES = {}, {}
         UnitGUID = function(unit) return GUIDS[unit] end
+        UnitName = function(unit) return NAMES[unit] end
         GetNumLootItems = function() return 0 end
         IsFishingLoot = function() return false end
         GetTime = function() return 10 end
         GetServerTime = function() return 100 end
         GetGameMessageInfo = function() return "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI" end
         CanLootUnit = function() return false end
+        -- a cast sent at a name, with these units then; the units at the window; the empty window's record
+        Cast = function(spell, at, soft, softName, target, targetName, nowSoft, nowTarget)
+            WRITTEN = {}
+            GUIDS, NAMES = { softinteract = soft, target = target }, { softinteract = softName, target = targetName }
+            Fire("UNIT_SPELLCAST_SENT", "player", at, "Cast-1", spell)
+            Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-1", spell)
+            GUIDS = { softinteract = nowSoft, target = nowTarget }
+            Fire("LOOT_READY")
+            Fire("LOOT_OPENED")
+            Fire("LOOT_CLOSED")
+            return WRITTEN[1]
+        end
     """)
     lua.execute(open(WINDOWS, encoding="utf-8").read())
     g = lua.globals()
     g.Fire("PLAYER_LOGIN")
-    g.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-1", 2366)
-    g.Fire("LOOT_READY")
-    g.Fire("LOOT_OPENED")
-    got = [dict(r.items()) for r in g.WRITTEN.values()]
-    want = {"kind": "empty", "window": "herb", "src": "object", "id": 1617, "rank": 2}
-    if not any(all(r.get(k) == v for k, v in want.items()) for r in got):
-        p.append(f"empty source: {got}, wanted an empty herb window on object 1617 at rank 2")
-    g.Fire("LOOT_CLOSED")
-    g.WRITTEN = lua.table()
-    g.GUIDS = lua.eval("{ target = 'Creature-0-1-1-1-2956-0000000002' }")
-    g.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-2", 2366)
-    g.Fire("LOOT_OPENED")
-    got = [dict(r.items()) for r in g.WRITTEN.values()]
-    if not any(r.get("src") == "npc" and r.get("id") == 2956 for r in got):
-        p.append(f"empty source from the target: {got}")
+    node, other, wolf = "GameObject-0-1-1-1-1617-0000000001", "GameObject-0-1-1-1-1618-0000000002", "Creature-0-1-1-1-2956-0000000003"
+    cases = [
+        ("the soft target node", (2366, "Peacebloom", node, "Peacebloom", None, None, node, None), ("object", 1617, 2)),
+        ("the target creature skinned", (8613, "Wolf", None, None, wolf, "Wolf", None, wolf), ("npc", 2956, None)),
+        ("the target changed before the window", (8613, "Wolf", None, None, wolf, "Wolf", None, "Creature-0-1-1-1-2957-0000000004"), None),
+        ("a skinning cast at an object", (8613, "Peacebloom", node, "Peacebloom", None, None, node, None), None),
+        ("a mouse gather, the soft target another node", (2366, "Silverleaf", other, "Peacebloom", None, None, other, None), None),
+    ]
+    for what, args, want in cases:
+        rec = g.Cast(*args)
+        got = (rec["src"], rec["id"], rec["rank"]) if rec and rec["src"] else None
+        if rec is None or rec["kind"] != "empty":
+            p.append(f"empty source, {what}: no empty line written")
+        elif (got[:2] if got and want and want[2] is None else got) != (want[:2] if want and want[2] is None else want):
+            p.append(f"empty source, {what}: {got}, wanted {want}")
     g.WRITTEN = lua.table()
     g.GUIDS = lua.eval("{ softinteract = 'GameObject-0-1-1-1-1732-0000000003' }")
     g.Fire("UI_ERROR_MESSAGE", 1, "Requires Herbalism 175")
     got = [dict(r.items()) for r in g.WRITTEN.values()]
-    if not (got and got[0].get("kind") == "balk" and got[0].get("text") == "Requires Herbalism 175" and got[0].get("need") == 175):
-        p.append(f"balk: {got}, wanted the game's whole message")
+    if not (got and got[0].get("kind") == "balk" and got[0].get("need") == 175 and got[0].get("error") == "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI"
+            and "text" not in got[0]):
+        p.append(f"balk: {got}, wanted the error's name and its number alone")
     return p
 
 

@@ -239,7 +239,8 @@ function on.corpse(rec)
 end
 
 function on.loot(rec)
-	if rec.hid or rec.taken then return end
+	-- (a window naming no source is no thing's: a catch's alone is its map's, unnamed)
+	if rec.hid or rec.taken or (rec.id == nil and rec.window ~= "fish") then return end
 	local d, map = db(), rec.map or 0
 	local e = { items = rec.items, copper = rec.copper }
 	local run

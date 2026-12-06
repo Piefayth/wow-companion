@@ -2411,12 +2411,17 @@ function M.sections(e)
 			rows[1] = { key = "trainer:partial", name = why, right = "", dim = true }
 		end
 		-- each lesson's values: what it needs, its cost, and whether the character playing knows its spell
-		-- (the game's answer; no column where the game says nothing)
+		-- (the game's answer; no column where the game says nothing). A profession's recipe says nothing:
+		-- measured 2026-12-05 through the strip on a character with no profession, C_SpellBook.IsSpellKnown,
+		-- IsPlayerSpell and C_TradeSkillUI.GetRecipeInfo's learned were all false for ten recipe spells
+		-- (true there: it knows none) and both true for a spell of its spellbook; which answers truly for a
+		-- recipe a character knows is not measured yet, so no recipe gets a value
 		local lessons = {}
 		for _, w in ipairs(e.trainer.rows) do
 			local need = (w.rank and w.rank > 0 and ("rank %d"):format(w.rank)) or (w.level and w.level > 0 and ("level %d"):format(w.level)) or ""
 			local cost = (w.cost or 0) > 0 and (B.Fact(e, "trainerType") == TRAINER.pet and plural(w.cost, "point", "points") or money(w.cost)) or ""
-			local known = w.spell and R.SpellKnown(w.spell)
+			local known
+			if w.spell and not (C.ProfessionSpells or {})[w.spell] then known = R.SpellKnown(w.spell) end
 			known = known == true and "Yes" or known == false and "No" or ""
 			if w.item then
 				lessons[#lessons + 1] = itemRow(w.item, "", { cols = { need, cost, "" } })
@@ -2429,17 +2434,14 @@ function M.sections(e)
 		for _, r in ipairs(lessons) do rows[#rows + 1] = r end
 		section("Teaches", tostring(#e.trainer.rows), rows, cols)
 	end
-	-- the game's errors at it (Harvest's balk lines): each as the game's whole message (schema 26; read
-	-- back its words joined by "_"), else the game's text of the error with the number it carried in its
-	-- blank and a blank it carried nothing for shown as one; how many times
+	-- the game's errors at it (Harvest's balk lines, IDs and numbers only): each the game's own text of
+	-- the error, its blank the number it carried and a blank it carried nothing for shown as "…"; how
+	-- many times
 	if e.balks then
 		rows = {}
 		for err, f in pairs(e.balks) do
-			local words = f.text and tostring(f.text):gsub("_", " ")
-			if not words then
-				words = R.GameText(err)
-				words = words and words:gsub("%%[sd]", f.need and tostring(f.need) or "…")
-			end
+			local words = R.GameText(err)
+			words = words and words:gsub("%%[sd]", f.need and tostring(f.need) or "…")
 			rows[#rows + 1] = { key = "balk:" .. err, name = words or "…", right = "", cols = { tostring(f.n) } }
 		end
 		table.sort(rows, function(a, b) return a.key < b.key end)

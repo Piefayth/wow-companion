@@ -428,7 +428,7 @@ M.FIELDS = {
 	turnin = { "quest", "xp", "coin" },
 	progress = { "quest", "objective", "have", "need", "map", "x", "y" },
 	refuse = { "quest", "error" },
-	balk = { "source", "error", "need", "map", "x", "y", "text" },
+	balk = { "source", "error", "need", "map", "x", "y" },
 	questmap = { "map", "rows" },
 	craft = { "spell", "color", "line", "rank", "map", "x", "y" },
 	made ={ "item", "quantity" },
@@ -553,12 +553,11 @@ for schema = 1, 21 do
 	M.BEFORE[schema].edge = M.BEFORE[schema].edge or { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
 		"alpha", "range", "tap", "combat", "target", "threat", "speed", "runspeed" }
 end
--- schema 26 gave empty its source (the soft target or target the cast was aimed at) and balk the game's
--- whole message (text): every older schema with no entry of its own had schema 25's
+-- schema 26 gave empty its source (what the cast was aimed at, Windows.lua): every older schema with no
+-- entry of its own had schema 25's
 for schema = 1, 25 do
 	M.BEFORE[schema] = M.BEFORE[schema] or {}
 	M.BEFORE[schema].empty = M.BEFORE[schema].empty or { "window", "map", "x", "y", "rank" }
-	M.BEFORE[schema].balk = M.BEFORE[schema].balk or { "source", "error", "need", "map", "x", "y" }
 end
 -- schema 25 wrote no entrance line (the dungeon entrances' reader answered nothing on Forever: Pois.lua):
 -- the schemas that wrote it, 17 to 24, each keep it (its rows' values, ROWS.entrance)

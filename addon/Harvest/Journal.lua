@@ -50,8 +50,7 @@ local M = H.Model
 -- arc and range it was chosen within); 24 the flew, jump, ride, speed and bound lines (Travel.lua) and the
 -- flight line's hops (Taxis.lua): our own navigation's measurements; 25 the graveyard line only once the
 -- server's list has answered (an empty one now the server's: Pois.lua), and no entrance line (its reader
--- answered nothing on Forever); 26 the empty line's source (the soft target or target the cast was aimed
--- at: Windows.lua) and the balk line's whole message (text)
+-- answered nothing on Forever); 26 the empty line's source (what the cast was aimed at: Windows.lua)
 local SCHEMA = 26
 local CHUNK = 900 -- seconds a chunk stays open
 

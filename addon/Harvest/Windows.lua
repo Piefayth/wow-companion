@@ -74,6 +74,8 @@ end
 local cast       -- the cast waiting for its window: a kind of window
 local castGUID   -- and its cast GUID
 local castAt     -- and when it succeeded (GetTime)
+local aim        -- what the cast was sent at (UNIT_SPELLCAST_SENT): its target's name, and the soft
+                 -- target's and the target's GUIDs and names then
 -- the source each cast kind opens
 local OPENS = { skin = "npc", pick = "npc", herb = "object", mine = "object", disenchant = "item" }
 
@@ -97,6 +99,23 @@ end
 local windowRead -- this window has been recorded
 local windowItem -- and its loot came out of an item (a container)
 
+-- What the cast that opened an empty window was aimed at: the soft target or the target as the cast
+-- was sent, the one whose name is the name the cast was sent at (a gathering clicked with the mouse is
+-- sent at what was clicked, whatever the soft target), still the same unit at the window, and of the
+-- kind the cast opens (OPENS: a node or chest an object, skinning or a pocket a creature); else none
+-- (a guess is no source)
+local function aimed()
+	local want = OPENS[cast or ""]
+	if not (aim and aim.name and want) then return nil end
+	for _, u in ipairs({ { "softinteract", aim.soft, aim.softName }, { "target", aim.target, aim.targetName } }) do
+		local guid, name = u[2], u[3]
+		if guid and name == aim.name and H.Read("empty.now", UnitGUID(u[1])) == guid then
+			local src, id = H.Parse(guid)
+			if src == want then return src, id end
+		end
+	end
+end
+
 -- final: the window has opened (LOOT_OPENED), so no slots is an empty window, not one not filled yet
 local function read(final)
 	local count = H.Read("loot.slots", GetNumLootItems())
@@ -104,9 +123,7 @@ local function read(final)
 	if not count or count < 1 then
 		if not final or not count then return false end
 		local map, x, y = H.Place()
-		-- what the cast was aimed at, as the balk line reads it: the soft target, else the target
-		local src, id = H.Parse(H.Read("empty.guid", UnitGUID("softinteract")))
-		if not src then src, id = H.Parse(H.Read("empty.target", UnitGUID("target"))) end
+		local src, id = aimed()
 		local rec = { kind = "empty", window = fishing and "fish" or cast, map = map, x = x, y = y,
 			rank = HARVESTED[cast] and H.HarvestRank() or nil, src = src, id = id }
 		if rec.window then H.Write(rec) else M.EmptyWindow(H.model, rec, can) end
@@ -222,8 +239,7 @@ local function balk(kind, message)
 	local name = H.Read("balk.name", (GetGameMessageInfo(H.Read("balk.type", kind) or -1)))
 	message = H.Read("balk.message", message)
 	local map, x, y = H.Place()
-	H.Write({ kind = "balk", src = src, id = id, error = name, need = message and tonumber(message:match("%d+")), map = map, x = x, y = y,
-		text = message })
+	H.Write({ kind = "balk", src = src, id = id, error = name, need = message and tonumber(message:match("%d+")), map = map, x = x, y = y })
 end
 
 H.Events({
@@ -240,7 +256,12 @@ H.Events({
 			facing = f and math.floor(f * 1000 + 0.5) / 1000
 		end
 	end,
-	UNIT_SPELLCAST_SENT = function() cast, castGUID = nil, nil end,
+	UNIT_SPELLCAST_SENT = function(_, target)
+		cast, castGUID = nil, nil
+		aim = { name = H.Read("aim.name", target),
+			soft = H.Read("aim.soft", UnitGUID("softinteract")), softName = H.Read("aim.softname", (UnitName("softinteract"))),
+			target = H.Read("aim.target", UnitGUID("target")), targetName = H.Read("aim.targetname", (UnitName("target"))) }
+	end,
 	UNIT_SPELLCAST_FAILED = failed,
 	UNIT_SPELLCAST_INTERRUPTED = failed,
 	LOOT_READY = ready,
