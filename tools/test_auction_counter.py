@@ -372,7 +372,7 @@ WC = {
 		end,
 		Evidence = function(_, id) return id == 3820 and { normal = 200, perDay = 30 } or { normal = 180, sold = 190, perDay = 60 } end,
 		-- every item has a history, so each page's chart is drawn (with none, a removed chart method passed, 2026-12-05)
-		Reads = function() return { { taken = NOW - 3600, hourly = true, items = 7000 }, { taken = NOW - 7200, hourly = false, items = 6900 }, { taken = NOW - 90000, hourly = false }, { taken = NOW - 91000, hourly = true }, { taken = NOW - 3 * 86400 - 100, hourly = false } } end,
+		Reads = function() return { { taken = NOW - 3600, hourly = true, items = 7000 }, { taken = NOW - 7200, hourly = false, items = 6900 }, { taken = NOW - 90000, hourly = false }, { taken = NOW - 91000, hourly = true }, { taken = NOW - 3 * 86400 - 100, hourly = false }, { taken = NOW - 5 * 86400 - 100, hourly = true } } end,
 		Series = function() return { { taken = NOW - 2 * 86400, low = 170, gone = 4 }, { taken = NOW - 86400, low = 190, gone = 9 }, { taken = NOW - 3600, low = 180, gone = 2 } } end, Cut = function() return 0.05 end,
 	},
 }
@@ -1541,8 +1541,11 @@ do
 	out.ages = table.concat(ages, "|")
 	-- a panel too short for every earlier day: the rest are one line, their reads summed
 	local fit = tool.TableFit
-	tool.TableFit = function() return 5.5, 0.3 end
+	tool.TableFit = function() return 9.5, 0.3 end
 	out.scan_short = panelOf("scan")
+	-- and one today's reads have filled: no EARLIER begun with no room for a line of it
+	tool.TableFit = function() return 5.5, 0.3 end
+	out.scan_full = panelOf("scan")
 	tool.TableFit = fit
 	-- a line's cells go with it: the next panel shows none of this one's figures (a line with no
 	-- first cell kept its later ones on screen under the next door's panel, seen live)
@@ -1613,9 +1616,12 @@ local sw = held.charge
 local solid = "none"
 for _, r in ipairs(REGIONS) do
 	local p = r.kind == "Texture" and r.parent == held and r:IsShown() and r.points
-	if p and #p == 2 and p[1][1] == "TOPLEFT" and p[1][2] == nil and p[2][1] == "BOTTOMRIGHT" and p[2][2] == nil then solid = "whole" end
+	if p and #p == 2 and p[1][1] == "TOPLEFT" and p[1][3] == 0 and p[2][1] == "BOTTOMRIGHT" and p[2][3] == 0 then solid = "whole" end
 end
 out.hold_solid = solid
+-- and the lamp is its two lines alone then, each band its line's own pixels (4), no wash beside them
+local lb, lpx = held.lamp.bands, WC.Style.Pixel(held)
+out.hold_lamp = ("%s %.0f %.0f"):format(tostring(lb[2]:IsShown()), lb[1]:GetHeight() / lpx, lb[3]:GetHeight() / lpx)
 out.hold_swell = ("%.2f %.2f %.2f %.2f"):format(sw:Swell(0), sw:Swell(0.12), sw:Swell(0.26), sw:Swell(0.4))
 WCToolRelease("Counter")
 seen[#seen + 1] = tick(0.01) .. (held.lamp:IsShown() and " lit" or " dark")
@@ -3094,7 +3100,7 @@ def main():
     import time as clock
     now = 1800000000
     made = [(now - 3600, True, "7,000"), (now - 7200, False, "6,900"), (now - 90000, False, None), (now - 91000, True, None),
-            (now - 3 * 86400 - 100, False, None)]
+            (now - 3 * 86400 - 100, False, None), (now - 5 * 86400 - 100, True, None)]
 
     def day(t):
         return (t + clock.localtime(t).tm_gmtoff) // 86400
@@ -3109,22 +3115,30 @@ def main():
             groups[-1][2 if hourly else 3] += 1
     if len(lines) == 1:
         lines.append("none")
-    short, room = list(lines), 5 - (len(lines) + 1) - 3
+    today_lines = list(lines)
     if groups:
         lines.append("EARLIER{-,-,hourly,scans}")
-        short.append(lines[-1])
-    for i, (d, t, hourly, scans) in enumerate(groups):
+
+    def label(d, t):
         back = today - d
-        label = "Yesterday" if back == 1 else clock.strftime("%A" if back < 7 else "%b %d", clock.localtime(t))
-        lines.append("[%s,-,%s,%s]" % (label, hourly or "-", scans or "-"))
-        if i + 1 > room and i + 1 < len(groups):
-            if len(short) < 90:
-                rest = groups[i:]
-                short.append("[%s to %s,-,%s,%s]" % (clock.strftime("%b %d", clock.localtime(rest[-1][1])), clock.strftime("%b %d", clock.localtime(t)),
-                                                      sum(g[2] for g in rest) or "-", sum(g[3] for g in rest) or "-"))
-                short.extend([None] * 90)
-        elif len(short) < 90:
-            short.append(lines[-1])
+        return "Yesterday" if back == 1 else clock.strftime("%A" if back < 7 else "%b %d", clock.localtime(t))
+    for d, t, hourly, scans in groups:
+        lines.append("[%s,-,%s,%s]" % (label(d, t), hourly or "-", scans or "-"))
+
+    def cut(fits):
+        """The panel with room for `fits` table rows: the earlier days it has lines for, the rest one line."""
+        out, room = list(today_lines), fits - (len(today_lines) + 1) - 3
+        if not groups or room < 1:
+            return out
+        out.append("EARLIER{-,-,hourly,scans}")
+        for i, (d, t, hourly, scans) in enumerate(groups, 1):
+            if i >= room and i < len(groups):
+                rest = groups[i - 1:]
+                out.append("[%s to %s,-,%s,%s]" % (clock.strftime("%b %d", clock.localtime(rest[-1][1])), clock.strftime("%b %d", clock.localtime(t)),
+                                                    sum(g[2] for g in rest) or "-", sum(g[3] for g in rest) or "-"))
+                break
+            out.append("[%s,-,%s,%s]" % (label(d, t), hourly or "-", scans or "-"))
+        return out
     want("Scan's panel: today's reads, then the earlier ones by calendar day, each fact in its column", o["scan_panel"], "|".join(lines))
     want("an age is said to the nearest minute, hour, day", o["ages"], "just now|90 min ago|8 h ago|8 h ago|10 h ago|3 d ago")
     want("a time of day by the 12-hour clock when the game's is", o["clock12"],
@@ -3132,8 +3146,8 @@ def main():
     want("the reads' figures leave with their panel", o["scan_gone"], "true false")
     want("its columns: when and whose as words from the left, the counts as figures from the right", o["scan_cols"],
          "<words <words >figures >figures")
-    want("too short for every day: the rest one line, their reads summed, none left out", o["scan_short"],
-         "|".join(s for s in short if s))
+    want("too short for every day: the rest one line, their reads summed, none left out", o["scan_short"], "|".join(cut(9)))
+    want("today's reads filling the panel: no EARLIER begun under them", o["scan_full"], "|".join(cut(5)))
     want("the band at the house: its banner, the house's light on", o["band_house"], "nil Interface\\Icons\\INV_BannerPVP_01 true false")
     want("the band at the mailbox: the read's age and the banner, the mailbox's light on", o["band_mail"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false true")
     want("the band at neither: both lights off", o["band_neither"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false false")
@@ -3233,7 +3247,8 @@ def main():
          "full, unwind, nil, full, unwind nil, full, true, 0")
     want("held its time, the key's prompt says Release and the row keeps its value, no word on it; let go, the key's word is back", o["hold_cue"],
          "Release lit held, true, 1, Cancel held")
-    want("at full the tone covers the whole row, set in from no edge", o["hold_solid"], "whole")
+    want("at full the tone covers the whole row, top to foot", o["hold_solid"], "whole")
+    want("at full the lamp is its two lines alone", o["hold_lamp"], "false 4 4")
     want("full swells: from the steady tone to a third over it and back", o["hold_swell"], "1.00 1.30 1.15 1.00")
     want("a buy sent: its key's word stays, dim, a prompt and no button", o["sent_prompt"], "Buy dim shown")
     want("a buy sent: its row waits", o["sent_light"], "waiting")

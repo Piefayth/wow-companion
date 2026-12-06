@@ -782,25 +782,37 @@ function Style.Lamp(owner, sub)
 	end
 	bands[1]:SetPoint("TOPLEFT")
 	bands[1]:SetPoint("TOPRIGHT")
-	bands[3]:SetPoint("BOTTOMLEFT")
-	bands[3]:SetPoint("BOTTOMRIGHT")
 	bands[2]:SetPoint("TOPLEFT", bands[1], "BOTTOMLEFT")
 	bands[2]:SetPoint("BOTTOMRIGHT", bands[3], "TOPRIGHT")
 	local r, g, b, a = Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 1
+	-- the bands as they stand: whole, or (plain) its two lines alone, each band cut to its line's own
+	-- pixels (a band holds the wash beside its line too)
+	local function fit()
+		local px, high = Style.Pixel(owner), LAMP.high
+		local plain = lamp.plain
+		local top = plain and LAMP.line or LAMP.top
+		bands[1]:SetTexCoord(0, 1, 0, top / high)
+		bands[1]:SetHeight(top * px)
+		local from, to = high - LAMP.foot, high
+		if plain then from, to = high - LAMP.footIn - LAMP.line, high - LAMP.footIn end
+		bands[3]:SetTexCoord(0, 1, from / high, to / high)
+		bands[3]:SetHeight((to - from) * px)
+		bands[3]:ClearAllPoints()
+		bands[3]:SetPoint("BOTTOMLEFT", 0, (high - to) * px)
+		bands[3]:SetPoint("BOTTOMRIGHT", 0, (high - to) * px)
+		for i, t in ipairs(bands) do t:SetShown(lamp.shown and not (i == 2 and plain)) end
+	end
 	function lamp:SetShown(on)
 		self.shown = on and true or false
-		if on then
-			local px = Style.Pixel(owner)
-			bands[1]:SetHeight(LAMP.top * px)
-			bands[3]:SetHeight(LAMP.foot * px)
-		end
-		for i, t in ipairs(bands) do t:SetShown(self.shown and not (i == 2 and self.plain)) end
+		fit()
 	end
-	-- its wash between the lines, or the lines alone (a row held its time is one even tone from end
-	-- to end: the wash, strongest at the row's middle, made its ends read as fading)
+	-- its wash, or its two lines alone (a row held its time is one even tone from end to end: the
+	-- lamp's wash over it, strongest at the row's middle, made its ends read as fading and stood as
+	-- a brighter strip beside each line: on a capture)
 	function lamp:Wash(on)
+		if self.plain == not on then return end
 		self.plain = not on
-		bands[2]:SetShown(self.shown and on)
+		fit()
 	end
 	function lamp:Show() self:SetShown(true) end
 	function lamp:Hide() self:SetShown(false) end
@@ -1504,8 +1516,9 @@ function Style.Charge(owner, onState, button)
 			-- the row's ends (the player, of the confirmed state on a capture, 2026-12-06)
 			art.wash:SetPoint("TOPLEFT")
 			art.wash:SetPoint("BOTTOMLEFT")
-			art.even:SetPoint("TOPLEFT")
-			art.even:SetPoint("BOTTOMRIGHT")
+			-- (inside its container's side lines, as a row's band is: over them it lit them)
+			art.even:SetPoint("TOPLEFT", 1, 0)
+			art.even:SetPoint("BOTTOMRIGHT", -1, 0)
 			art.gold, art.flash = Style.Lamp(owner, 6), Style.Lamp(owner, 7)
 			for _, t in ipairs({ art.gold, art.flash }) do t:SetVertexColor(unpack(CHARGE.gold)) end
 			for i = 1, 2 do

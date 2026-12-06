@@ -828,6 +828,9 @@ function behind.scan(lines)
 	-- (the room in the table's rows: today's label and its titles are two, EARLIER's with the gap
 	-- over it three)
 	local room = math.floor((tool:TableFit())) - (#lines + 1) - 3
+	-- today's reads have filled the panel: no label of EARLIER cut off at the well's foot (seen
+	-- live, late in a day of sixteen reads)
+	if room < 1 then return end
 	local function day(g)
 		local back = today - g.day
 		return back == 1 and "Yesterday" or back < 7 and date("%A", g.at) or date("%b %d", g.at)
@@ -835,7 +838,7 @@ function behind.scan(lines)
 	local function count(n) return n > 0 and WC.Style.Count(n) or nil end
 	for i, g in ipairs(older) do
 		if i == 1 then lines[#lines + 1] = { text = "EARLIER", kind = "head", cols = { nil, nil, "hourly", "scans" } } end
-		if i > room and i < #older then
+		if i >= room and i < #older then
 			local hourly, scans = 0, 0
 			for k = i, #older do hourly, scans = hourly + older[k].hourly, scans + older[k].scans end
 			lines[#lines + 1] = { text = "", cells = { ("%s to %s"):format(date("%b %d", older[#older].at), date("%b %d", g.at)), nil, count(hourly), count(scans) } }
