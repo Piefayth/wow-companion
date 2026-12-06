@@ -397,13 +397,27 @@ local function ShowPage()
     look:Pages(page, ring:GetAttribute(key .. "-pages") or 1)
 end
 
+-- Other addons may show something beside the slot aimed at (the menu wheel's queue time
+-- on Group Finder): WCWheel.OnAim(fn(key, entry, frame)), called when the aim changes and
+-- with no entry when the wheel closes. Insecure display only; the pick stays secure.
+local aimHooks, aimed = {}, nil
+function W.OnAim(fn) aimHooks[#aimHooks + 1] = fn end
+local function Aim(entry)
+    if entry == aimed then return end
+    aimed = entry
+    local key = ring:GetAttribute("wc-active")
+    for _, fn in ipairs(aimHooks) do pcall(fn, key, entry, look.frame) end
+end
+
 -- the look shows the secure pick and page themselves, never a reading of its own
 ring:SetScript("OnUpdate", function()
     if (ring:GetAttribute("wc-page") or 1) ~= shown.page then ShowPage() end
     local pick = ring:GetAttribute("wc-sticky")
     local lit = pick and pick > shown.first and pick - shown.first or nil
     if lit ~= look.lit then look:Light(lit, shown.entries) end
+    Aim(lit and shown.entries[lit] or nil)
 end)
+ring:HookScript("OnHide", function() Aim(nil) end)
 -- An item slot shows how many are carried, as a bar button does: a stack or a
 -- consumable (its charges counted), never a single thing like the Hearthstone.
 -- Read at each opening, so a fight's use is counted too.
