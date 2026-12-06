@@ -13,8 +13,8 @@
 -- WC.Mail.Inbox() -> mails, more: every mail the game shows now, in its order, and how many the server
 --   has not shown yet. A mail: { index, sender, subject, icon, money, cod, days, read, gm, canDelete,
 --   attached (how many attachments), items = { { slot, id, n, name, icon } }, invoice ("seller", "buyer"...),
---   name and count (the invoice's item), returned (an auction's return by its subject), house (the
---   house's: an invoice or a return) }.
+--   name and count (the invoice's item), returned (an auction's return), house (the house's, by
+--   the header alone: below) }.
 -- WC.Mail.Text(mail) -> its letter's text, asked of the game once a mail (kept until the inbox changes):
 --   reading it marks it read, as Blizzard's window does as a mail is opened (the Counter's Inbox preview: the
 --   player's choice, 2026-12-06).
@@ -51,34 +51,45 @@ local open = false
 local sending -- the last send: { to, items, money, cod, state = "out" | "sent" | "failed", why, at }
 local function me() return WC.Trade.Me() end
 
--- the house's own returns ("Auction expired: %s", "Auction cancelled: %s"), by the game's own
--- subjects: taken whether or not the record saw the post end (an expiry while logged out is never
--- noted, so the record owes nothing for it: 394 Tangy were left in the mail, 2026-12-04)
-local returnSubjects = {}
-for _, fmt in ipairs({ AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_REMOVED_MAIL_SUBJECT }) do
-	if type(fmt) == "string" then
-		local pat = fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
-		returnSubjects[#returnSubjects + 1] = "^" .. (pat:gsub("%%s", ".+"))
+-- The house's mail, told from the header alone, so a mail is never opened to learn whose it is (opening
+-- one, GetInboxText, marks it read: every mail of the player's was marked read by our reader until
+-- 2026-12-06). Blizzard's own window never tells them apart unopened; the game's own words do: the
+-- subject is one the game writes for the house (its AUCTION_*_MAIL_SUBJECT formats, "Auction won:
+-- %s"...) and the mail cannot be replied to, which no letter a player sends is. Only the house's
+-- mail that carries an invoice (a sale, a purchase, a sale pending) is opened, as Blizzard's window
+-- opens it to show the invoice; a return (expired, canceled) and an outbid are known by their subject.
+-- The returns are taken whether or not the record saw the post end (an expiry while logged out is
+-- never noted, so the record owes nothing for it: 394 Tangy were left in the mail, 2026-12-04).
+local HOUSE = { -- the game's subject format -> what the mail is
+	{ AUCTION_SOLD_MAIL_SUBJECT, "invoice" }, { AUCTION_WON_MAIL_SUBJECT, "invoice" },
+	{ AUCTION_INVOICE_MAIL_SUBJECT, "invoice" }, { AUCTION_EXPIRED_MAIL_SUBJECT, "returned" },
+	{ AUCTION_REMOVED_MAIL_SUBJECT, "returned" }, { AUCTION_OUTBID_MAIL_SUBJECT, "outbid" },
+}
+local houseSubjects = {}
+for _, h in ipairs(HOUSE) do
+	if type(h[1]) == "string" then
+		local pat = h[1]:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
+		houseSubjects[#houseSubjects + 1] = { "^" .. (pat:gsub("%%s", ".+")) .. "$", h[2] }
 	end
 end
-local function isReturn(subject)
-	if type(subject) ~= "string" then return false end
-	for _, p in ipairs(returnSubjects) do if subject:find(p) then return true end end
-	return false
+-- what a mail of the house's is by its header ("invoice", "returned", "outbid"), nil when it is not one
+local function houseKind(subject, canReply)
+	if canReply or type(subject) ~= "string" then return nil end
+	for _, h in ipairs(houseSubjects) do if subject:find(h[1]) then return h[2] end end
 end
 
--- one mail as the game shows it at index
+-- one mail as the game shows it at index; only the house's invoices opened
 local function read(i)
-	local packageIcon, stationeryIcon, sender, subject, money, cod, days, count, wasRead, _, _, _, isGM = GetInboxHeaderInfo(i)
+	local packageIcon, stationeryIcon, sender, subject, money, cod, days, count, wasRead, _, _, canReply, isGM = GetInboxHeaderInfo(i)
+	local kind = houseKind(subject, canReply)
 	local m = { index = i, sender = sender, subject = subject, money = money or 0, cod = cod or 0, days = days,
-		read = wasRead, gm = isGM, attached = count, items = {}, returned = isReturn(subject),
+		read = wasRead, gm = isGM, attached = count, items = {}, returned = kind == "returned", house = kind ~= nil,
 		icon = (packageIcon and not isGM) and packageIcon or stationeryIcon, canDelete = InboxItemCanDelete(i) }
 	-- as Blizzard's mail window reads an invoice: its text first
-	if select(5, GetInboxText(i)) then
-		local kind, itemName, _, _, _, _, _, _, _, _, n = GetInboxInvoiceInfo(i)
-		m.invoice, m.name, m.count = kind, itemName, n
+	if kind == "invoice" and select(5, GetInboxText(i)) then
+		local invoice, itemName, _, _, _, _, _, _, _, _, n = GetInboxInvoiceInfo(i)
+		m.invoice, m.name, m.count = invoice, itemName, n
 	end
-	m.house = m.invoice ~= nil or m.returned
 	for slot = 1, count and ATTACHMENTS_MAX_RECEIVE or 0 do
 		local name, id, icon, n = GetInboxItem(i, slot)
 		if id then m.items[#m.items + 1] = { slot = slot, id = id, n = n, name = name, icon = icon } end

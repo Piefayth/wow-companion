@@ -52,7 +52,10 @@ WC = {
 		Pays = function(total) return math.floor(total * 0.95) end },
 }
 C_AuctionHouse, C_Item, C_Timer = quiet(), quiet(), quiet()
-AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_REMOVED_MAIL_SUBJECT = "Auction expired: %s", "Auction cancelled: %s"
+-- this client's own subjects (read live 2026-12-06)
+AUCTION_SOLD_MAIL_SUBJECT, AUCTION_WON_MAIL_SUBJECT = "Auction successful: %s", "Auction won: %s"
+AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_REMOVED_MAIL_SUBJECT = "Auction expired: %s", "Auction canceled: %s"
+AUCTION_OUTBID_MAIL_SUBJECT, AUCTION_INVOICE_MAIL_SUBJECT = "Outbid on %s", "Sale Pending: %s"
 ATTACHMENTS_MAX_RECEIVE = 16
 Enum = { PlayerInteractionType = { MailInfo = 17, Auctioneer = 21, Banker = 8 },
 	AuctionStatus = { Active = 0, Sold = 1 }, AuctionHouseTimeLeftBand = {}, AuctionHouseError = {},
@@ -86,7 +89,7 @@ function GetInboxNumItems() return #INBOX, #INBOX end
 function GetInboxHeaderInfo(i)
 	local m = INBOX[i]
 	if not m then return end
-	return "pkg", "note", m.sender, m.subject, m.money, m.cod or 0, 3, itemCount(m), false, false, false, true, m.gm == true
+	return "pkg", "note", m.sender, m.subject, m.money, m.cod or 0, 3, itemCount(m), m.read == true, false, false, not m.system, m.gm == true
 end
 function GetInboxText(i)
 	local m = INBOX[i]
@@ -181,10 +184,10 @@ BUSHEARD = {}
 WC.Send = function(m, x) SENT[#SENT + 1] = m if m == "MAIL_SENT" then BUSHEARD.sent = x end end
 function FILL()
 	INBOX = {
-		{ sender = "House", subject = "Auction successful: Dew", money = 950, invoice = { kind = "seller", name = "Dew", count = 5 } },
+		{ sender = "House", system = true, subject = "Auction successful: Dew", money = 950, invoice = { kind = "seller", name = "Dew", count = 5 } },
 		{ sender = "Friend", subject = "COD", money = 0, cod = 500, items = { [1] = { id = 7, n = 1 } } },
 		{ sender = "GM", subject = "Restored", money = 0, gm = true, items = { [1] = { id = 8, n = 1 } } },
-		{ sender = "House", subject = "Auction won: Tangy", money = 0, invoice = { kind = "buyer", name = "Tangy", count = 20 },
+		{ sender = "House", system = true, subject = "Auction won: Tangy", money = 0, invoice = { kind = "buyer", name = "Tangy", count = 20 },
 			items = { [1] = { id = 5504, n = 20 } } },
 		{ sender = "Alt", subject = "stuff", money = 100, items = { [2] = { id = 9, n = 3 }, [5] = { id = 10, n = 1 } } },
 	}
@@ -255,6 +258,17 @@ def main():
     calls = lua.eval("TAKECALLS")
     MAIL = "Enum.PlayerInteractionType.MailInfo"
 
+    # the player's own mail is never opened by a read: only the house's invoices, told from the header
+    run("FILL() INBOX[#INBOX + 1] = { sender = 'Prankster', subject = 'Auction won: Free Gold', money = 0, items = {} } "
+        "INBOX[#INBOX + 1] = { sender = 'House', system = true, subject = 'Auction canceled: Tangy', money = 0, items = { [1] = { id = 5504, n = 5 } } } "
+        "READ_INBOX = WC.Mail.Inbox()")
+    want("the player's letters stay unread through an inbox read", lua.eval(
+        "(function() local t = {} for _, m in ipairs(INBOX) do if not m.system then t[#t + 1] = tostring(m.read == true) end end return table.concat(t, ',') end)()"),
+         "false,false,false,false")
+    want("a player's letter titled as the house's is not the house's", (lua.eval("READ_INBOX[6].house"), lua.eval("READ_INBOX[6].invoice")), (False, None))
+    want("the house's invoices opened, read", (lua.eval("INBOX[1].read"), lua.eval("READ_INBOX[1].invoice")), (True, "seller"))
+    want("a return known by its subject, never opened", (lua.eval("READ_INBOX[7].returned"), lua.eval("INBOX[7].read == true")), (True, False))
+
     # shut: nothing taken, said so
     run("FILL() SAID = {} WC.Mail.Collect()")
     want("a collect with the mailbox shut", lua.eval("SAID[1]"), "Mail: open a mailbox first.")
@@ -292,7 +306,7 @@ def main():
     # take still lands, read off its own mail
     run("FILL() WowCompanionMarketDB.trades = {} local m = WC.Mail.Inbox()[4] WC.Mail.Take(m, m.items[1]) "
         "INBOX[#INBOX + 1] = { sender = 'House', subject = 'Auction won: Tangy', money = 5, invoice = { kind = 'buyer' }, "
-        "items = { [1] = { id = 5504, n = 20 } } } TICK(5)")
+        "items = { [1] = { id = 5504, n = 20 } }, system = true } TICK(5)")
     want("mail shown mid-take leaves the take landed", "buyer 5504 x20" in lua.eval("COLLECTED()"), True)
     calls()
     # a MAIL_FAILED naming another item is not this take's
