@@ -7,7 +7,9 @@ the work stopped with nothing on the page saying so. Here the real Background.lu
 is a problem (WC.Problem) naming where it was made and its error, it is run no more until its owner
 adds it again, the other jobs go on in the same frame, and a fight runs none.
 WC.First: a page's draw at the start of the next frame, once however often asked, in a fight too, what
-it takes counted against the frame's slice (a slice and a whole shelf's draw stacked: 7.7 to 9 ms).
+it takes counted against the frame's slice (a slice and a whole shelf's draw stacked: 7.7 to 9 ms);
+a page asked to draw every frame, each draw longer than the slice, never stops the jobs: the two take
+turns, the jobs a whole slice every other frame and the draws the frames between.
 """
 import os
 import sys
@@ -63,7 +65,7 @@ out.afterFight = fought
 -- First: once however often asked, before the frame's jobs, in a fight too; its time the slice's
 local drew, sliced = 0, 0
 local function draw() drew = drew + 1 for _ = 1, 25 do debugprofilestop() end end -- 2.5 ms
-WC.Background(function(stop) while debugprofilestop() < stop do sliced = sliced + 1 end return false end)
+WC.Background(function(stop) while debugprofilestop() < stop do sliced = sliced + 1 end return SLICED end)
 WC.First(draw) WC.First(draw)
 local before = CLOCK
 frame()
@@ -74,6 +76,25 @@ WC.First(draw)
 frame()
 out.drewInFight = drew
 FIGHT = false
+-- a draw asked every frame, each longer than the slice, with a job waiting: they take turns
+SLICED = true
+for _ = 1, 3 do frame() end
+local worked, drawn, frames, worst = 0, 0, 100, 0
+local function long() drawn = drawn + 1 for _ = 1, 40 do debugprofilestop() end end -- 4 ms
+local function job(stop)
+	local did = false
+	while debugprofilestop() < stop do did = true end
+	if did then worked = worked + 1 end
+	return false
+end
+WC.Background(job)
+for _ = 1, frames do
+	WC.First(long)
+	local t = CLOCK
+	frame()
+	worst = math.max(worst, CLOCK - t)
+end
+out.turnsWorked, out.turnsDrawn, out.turnsWorst = worked, drawn, worst
 return out
 """
 
@@ -104,6 +125,10 @@ def main():
         fails.append(f"a draw and the frame's slice took {r.frameMs:.1f} ms together, past the slice")
     if r.drewInFight != 2:
         fails.append("a draw asked in a fight did not run")
+    if r.turnsWorked < 50 or r.turnsDrawn < 50:
+        fails.append(f"a draw every frame and a job: the job worked {r.turnsWorked} of 100 frames, the draw ran {r.turnsDrawn}")
+    if r.turnsWorst > 4 + lua.globals().WC.SLICE:
+        fails.append(f"a frame took {r.turnsWorst:.1f} ms: a draw and a whole slice stacked")
     if r.fought != 0 or r.afterFight != 1:
         fails.append(f"a fight ran {r.fought} jobs, after it {r.afterFight}")
     for f in fails:
