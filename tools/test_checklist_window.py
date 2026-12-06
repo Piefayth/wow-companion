@@ -2502,7 +2502,7 @@ end
 UI.push(C.BookPlaces.thing("item:159"))
 local stops, doors = 0, 0
 for _, it in ipairs(UI.items) do
-	if it.tip and not (it.note and UI.tipHigh(it, 300) > #it.tip * UI.TIP_LINE) then problem("item 159's block is a stop or has no height for its lines") end
+	if it.tip and not (it.note and UI.tipHigh(it, 300) > #it.tip * WC.Style.TIP_LINE) then problem("item 159's block is a stop or has no height for its lines") end
 	if (it.key or ""):find("^it:") and not it.note then stops = stops + 1 end
 	if (it.key or "") == "all:Item" then doors = doors + 1 end
 end
@@ -3114,7 +3114,7 @@ Enum.TooltipDataLineType = { None = 0, Blank = 1, SellPrice = 11, ItemBinding = 
 	FlavorText = 37 }
 ITEM_QUALITY2_DESC, INVTYPE_HEAD = "Uncommon", "Head"
 C_Item.GetItemInfo = function(id)
-	if id == 159 then return "Claimed Cloth", "link", 2, 25, 20, "Armor", "Leather", 1, "INVTYPE_HEAD", 1, 3129 end
+	if id == 159 or id == "item:159" then return "Claimed Cloth", "link", 2, 25, 20, "Armor", "Leather", 1, "INVTYPE_HEAD", 1, 3129 end
 end
 ITEM_QUALITY_COLORS[2] = { hex = "|cff1eff00" }
 -- the map's own lists: its flight points as the game lists them for the character playing (node 12

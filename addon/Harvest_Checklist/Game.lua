@@ -223,28 +223,9 @@ function R.ItemInfo(id)
 end
 -- a quality's name ("Uncommon": ITEM_QUALITYn_DESC), nil when unknown
 function R.QualityName(q) return q and str(_G["ITEM_QUALITY" .. q .. "_DESC"]) or nil end
--- an item's tooltip as the game gives it (C_TooltipInfo.GetHyperlink, its vendor price left out), its
--- lines in order: { left, right, kind, colour, rightColour } (left and right the line's words, nil
--- when hidden or none; kind the line's type by its name in Enum.TooltipDataLineType, "ItemBinding",
--- "EquipSlot"..., nil when unknown; colour and rightColour the game's own for each side, { r, g, b },
--- nil when it gives none); {} when the game has none
-function R.ItemTooltip(id)
-	local out, kinds = {}, {}
-	for name, v in pairs(Enum and Enum.TooltipDataLineType or {}) do kinds[v] = name end
-	local data = tab((ask(C_TooltipInfo.GetHyperlink, ("item:%d"):format(id), nil, nil, true)))
-	for i, line in ipairs(data and tab(data.lines) or {}) do
-		line = tab(line)
-		local kind = line and num(line.type)
-		local function colour(c)
-			c = tab(c)
-			local r, g, b = c and num(c.r), c and num(c.g), c and num(c.b)
-			return r and g and b and { r, g, b } or nil
-		end
-		out[i] = { left = line and str(line.leftText), right = line and str(line.rightText), kind = kind and kinds[kind],
-			colour = line and colour(line.leftColor), rightColour = line and colour(line.rightColor) }
-	end
-	return out
-end
+-- an item as the game shows it, its tooltip's lines (Core's Style.ItemTip, which leaves out what the
+-- game hides, as this file does): {} until the game has sent the item
+function R.ItemTip(id) return WC.Style.ItemTip(("item:%d"):format(id)) end
 -- The map's own lists (the world map's providers'): its flight points as the game lists them for the
 -- character playing (C_TaxiMap.GetTaxiNodesForMap): { [node] = { name, known (not isUndiscovered) } },
 -- each part nil when hidden; a point of interest's name (C_AreaPoiInfo.GetAreaPOIInfo); each nil when

@@ -37,7 +37,9 @@
 -- have indent (room left of the rows: a spine) and decorate = fn(tool) (its own drawing over the rows,
 -- after they are laid: list.tops, list.labelTops; undecorate = fn(tool) when another place is shown).
 -- An item: { key, name, detail, right, icon, atlas (icon is an atlas), label (a run's label over it),
--- dim, tip (an item's link, or "item:<id>": the game's tooltip for it while the row is lit or hovered),
+-- dim, tip (an item's link, or "item:<id>": while the row is lit or hovered, the item as the game shows
+-- it, Style.ItemTip's block, under the panel's lines; on a place with no panel (layout "full") the
+-- game's own tooltip beside the window),
 -- inline (its detail on its name's line), slab (a slab, Style.lua's row:SetSlab: a plan and its
 -- route), bar (a share: a bar behind it), mark (a colour: a bar
 -- down its left), field (a box to type in: true, or "search" with the magnifier), area (the field several
@@ -76,6 +78,7 @@ local SPLIT = 0.55 -- the rows' share of a split page
 local CHART_LEAST = 110 -- the least a panel's chart is worth drawing at
 local LINE_PITCH = 24 -- a panel's line and the room under it
 local TIP_GAP = 24 -- a row's item tooltip from the header band's right end: clear of the window's border
+local ITEM_GAP = 12 -- the panel's item block under its lines
 local tools = {}
 -- seconds cross is held for a press that spends or undoes at the house: a buy, an errand's buy, a
 -- cancel (the player: the cancel 2026-12-05, every buy 2026-12-06: never a tap)
@@ -234,6 +237,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		return probe:GetStringWidth()
 	end
 	local layLines
+	local tipBlock = S.TipBlock(detail)
+	tool.itemBlock = tipBlock
 	-- how many lines the panel holds at a line's pitch (a place cuts what matters least to fit:
 	-- Sell's ladder its far rungs, so what the post pays never falls off the panel)
 	function tool:LinesFit() return math.floor(detail:GetHeight() / LINE_PITCH) end
@@ -483,6 +488,15 @@ function WC.ToolPage(p, home, name, messages, events)
 		closeBox(y + 2)
 		for j = boxes + 1, #tableBoxes do tableBoxes[j]:Hide() end
 		for i = #list + 1, #pool do hideLine(pool[i]) end
+		-- the shown row's item under the lines: its tooltip's own lines, Core's block
+		local lines = self.itemTip and S.ItemTip(self.itemTip)
+		if lines and #lines > 0 then
+			if #list > 0 then y = y - ITEM_GAP end
+			tipBlock:Set(lines, x0, y, width)
+			y = y - S.TipHeight(lines, width)
+		else
+			tipBlock:Hide()
+		end
 		return y
 	end
 
@@ -504,13 +518,13 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 	list = S.List(content, choose, open, function() WC.Send("PAGE_MENU") end, hover)
 	tool.list = list
-	-- a row's item (it.tip, its link): the game's own tooltip for it, on the row the cursor lights or,
-	-- with the mouse, the row under the pointer; beside the window at the row's top, clear of the
-	-- reason beside the rows, and owned by the row, so it goes as the row does
+	-- a row's item (it.tip, its link) on a place with no panel: the game's own tooltip for it, on the
+	-- row the cursor lights or, with the mouse, the row under the pointer; beside the window at the
+	-- row's top, and owned by the row, so it goes as the row does (with a panel, the panel holds it)
 	local function tip(row)
 		local it = row.entry
 		local mouse = WC.Mouse()
-		if not (it and it.tip and (mouse and row:IsMouseOver() or not mouse and row.chosen)) then
+		if not (it and it.tip and tool.layout == "full" and (mouse and row:IsMouseOver() or not mouse and row.chosen)) then
 			if GameTooltip:IsOwned(row) then GameTooltip:Hide() end
 			return
 		end
@@ -532,11 +546,12 @@ function WC.ToolPage(p, home, name, messages, events)
 			if GameTooltip:IsOwned(row) then return row end
 		end
 	end
-	-- an item the game had not sent when its tooltip was set ("Retrieving item information") set again
-	-- as it arrives
+	-- an item the game had not sent when it was shown ("Retrieving item information") shown again as it
+	-- arrives: the panel's drawn again, the tooltip set again
 	local arrivals = CreateFrame("Frame")
 	arrivals:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 	arrivals:SetScript("OnEvent", function(_, _, id)
+		if tool.itemTip and tonumber(tool.itemTip:match("item:(%d+)")) == id then tool:Later() end
 		local row = tipRow()
 		if row and row.tipShown and tonumber(row.tipShown:match("item:(%d+)")) == id then
 			row.tipShown = nil
@@ -963,6 +978,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		if self.hovered and WC.Mouse() then
 			for _, it in ipairs(items) do if it.key == self.hovered then shown = it break end end
 		end
+		self.itemTip = self.layout ~= "full" and shown and shown.tip or nil
 		if place.panel then place.panel(self, shown) else self:Lines({}) end
 		overflow()
 		if at then inView(at) end

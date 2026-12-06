@@ -835,6 +835,124 @@ function Style.Container(owner)
 	end
 	return box
 end
+-- An item as the game shows it, a block that is read (the Compendium's item page, a tool page's
+-- panel under its facts): its tooltip's own lines in the tooltip's order and colours, every one of
+-- them, never a row a line and never behind a door (the player, 2026-12-06: "more WoW-idiomatic ...
+-- not hide most of them behind another click"; "our frame would own the item details"), in a
+-- container. The item level stands beside the name; what a vendor pays for one is the last line.
+-- Style.ItemTip(link) -> its lines, { left, right, colour, rightColour, quiet } ({} until the game
+-- has sent the item: asked for it, GET_ITEM_INFO_RECEIVED tells); what the game hides (secret, in
+-- a fight or an instance) is left out, never compared. Style.TipHeight(lines, w) -> the block's
+-- height w wide; Style.TipBlock(owner) -> block, block:Set(lines, x, top, w) from owner's top left,
+-- block:Hide().
+Style.TIP_LINE, Style.TIP_PAD = 20, 8
+Style.TIP_QUIET = 0.82 -- the game's colours toward the page's own level (pure tooltip green is the loudest thing on a page)
+local TIP_SKIP = { SellPrice = true, Blank = true, Separator = true } -- lines that are no words of the item's own
+local secret = issecretvalue or function() return false end
+local function shown(v) if v ~= nil and not secret(v) then return v end end
+local function tipText(v)
+	v = shown(v)
+	return type(v) == "string" and v ~= "" and v or nil
+end
+local function tipColour(c)
+	c = shown(c)
+	if type(c) ~= "table" then return nil end
+	local r, g, b = shown(c.r), shown(c.g), shown(c.b)
+	return type(r) == "number" and type(g) == "number" and type(b) == "number" and { r, g, b } or nil
+end
+function Style.ItemTip(link)
+	local lines = {}
+	local ok, name, _, _, level, _, _, _, _, _, _, sell = pcall(C_Item.GetItemInfo, link)
+	if not (ok and tipText(name)) then
+		pcall(C_Item.RequestLoadItemDataByID, link)
+		return lines
+	end
+	local kinds = {}
+	for name, v in pairs(Enum and Enum.TooltipDataLineType or {}) do kinds[v] = name end
+	-- its vendor price left out of the tooltip: the block's own last line says it
+	local got, data = pcall(C_TooltipInfo.GetHyperlink, link, nil, nil, true)
+	data = got and shown(data)
+	local list = type(data) == "table" and shown(data.lines)
+	for _, line in ipairs(type(list) == "table" and list or {}) do
+		line = shown(line)
+		local left = type(line) == "table" and tipText(line.leftText)
+		local kind = left and shown(line.type)
+		if left and not (kind and TIP_SKIP[kinds[kind]]) then
+			lines[#lines + 1] = { left = left, right = tipText(line.rightText), colour = tipColour(line.leftColor),
+				rightColour = tipColour(line.rightColor) }
+		end
+	end
+	if #lines == 0 then return lines end
+	level, sell = shown(level), shown(sell)
+	if type(level) == "number" and level > 0 and not lines[1].right then
+		lines[1].right, lines[1].quiet = ("Item Level %d"):format(level), true
+	end
+	local coins = type(sell) == "number" and sell > 0 and tipText(select(2, pcall(C_CurrencyInfo.GetCoinTextureString, sell)))
+	if coins then lines[#lines + 1] = { left = "Sells for", right = coins, quiet = true } end
+	return lines
+end
+local tipProbe
+local function tipLineHigh(l, w)
+	if not tipProbe then
+		tipProbe = CreateFrame("Frame"):CreateFontString(nil, "OVERLAY", Style.FONT.row)
+		tipProbe:Hide()
+	end
+	tipProbe:SetWordWrap(not l.right)
+	tipProbe:SetWidth(l.right and 0 or w - 24)
+	tipProbe:SetText(l.left)
+	return math.max(Style.TIP_LINE, math.ceil(tipProbe:GetStringHeight()) + 4)
+end
+function Style.TipHeight(lines, w)
+	local h = 2 * Style.TIP_PAD
+	for _, l in ipairs(lines) do h = h + tipLineHigh(l, w) end
+	return h
+end
+function Style.TipBlock(owner)
+	local block = { left = {}, right = {} }
+	local function words(set, i, face)
+		local fs = set[i]
+		if not fs then
+			fs = owner:CreateFontString(nil, "OVERLAY", face)
+			set[i] = fs
+		end
+		fs:SetFontObject(face)
+		fs:ClearAllPoints()
+		fs:Show()
+		return fs
+	end
+	function block:Set(lines, x, top, w)
+		self:Hide()
+		self.box = self.box or Style.Container(owner)
+		self.box:Set(x, top, w, Style.TipHeight(lines, w))
+		local y, q = top - Style.TIP_PAD, Style.TIP_QUIET
+		for i, l in ipairs(lines) do
+			local c, rc = l.colour or Style.PARCHMENT, l.rightColour or l.colour or Style.PARCHMENT
+			local left = words(self.left, i, Style.FONT.row)
+			left:SetJustifyH("LEFT")
+			left:SetWordWrap(not l.right)
+			left:SetPoint("TOPLEFT", owner, "TOPLEFT", x + 12, y)
+			left:SetWidth(l.right and 0 or w - 24)
+			left:SetText(l.left)
+			left:SetTextColor(c[1] * q, c[2] * q, c[3] * q)
+			if l.right then
+				local right = words(self.right, i, l.quiet and Style.FONT.caption or Style.FONT.row)
+				right:SetJustifyH("RIGHT")
+				right:SetPoint("TOPRIGHT", owner, "TOPLEFT", x + w - 12, y - (l.quiet and Style.Baseline(Style.SIZE.row, Style.SIZE.caption) or 0))
+				right:SetText(l.right)
+				if l.quiet then right:SetTextColor(Style.CAPTION[1], Style.CAPTION[2], Style.CAPTION[3], Style.CAPTION[4])
+				else right:SetTextColor(rc[1] * q, rc[2] * q, rc[3] * q) end
+			end
+			y = y - tipLineHigh(l, w)
+		end
+	end
+	function block:Hide()
+		for _, set in ipairs({ self.left, self.right }) do
+			for _, fs in ipairs(set) do fs:Hide() end
+		end
+		if self.box then self.box:Hide() end
+	end
+	return block
+end
 -- A field to type in, set into the page (the box of the mock the player circled, "search box kinda
 -- sexy", which was three of our own materials): the darker stone sunk FIELD_IN under its row's top
 -- and over its foot, a soft shadow inside its top and left, the bark rim round it, a search's lens at

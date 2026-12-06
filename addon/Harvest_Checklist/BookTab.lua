@@ -2929,14 +2929,9 @@ function M.recipe(spell)
 	if M.recipes[spell] == nil then M.recipes[spell] = R.Recipe(spell) or false end
 	return M.recipes[spell] or nil
 end
--- the tooltip's lines the item's own rows already say (its name, slot, level, quality, price), and
--- those that say nothing (blank, a rule)
-M.TIP_SKIP = { SellPrice = true, Blank = true, Separator = true } -- lines that are no words of the item's own
 -- what an item is, as the game says it (the design: what it is first, as a creature's or a quest's):
--- its quality (its name in the quality's colour), its kind (class, subclass), slot and item level
--- (GetItemInfo's), then every other line of its tooltip as the game words it (binding, unique, stats,
--- what it needs, what it does), then what a vendor pays for one; {} while the game has not answered
--- (it was asked; its arrival draws the page again)
+-- its tooltip, Core's block (Style.ItemTip); {} while the game has not answered (it was asked; its
+-- arrival draws the page again)
 function M.itemRows(id)
 	local rows = {}
 	local info = R.ItemInfo(id)
@@ -2945,19 +2940,8 @@ function M.itemRows(id)
 		M.askedItems[id] = true
 		return rows
 	end
-	-- the item as the game shows it: its tooltip's own lines in the tooltip's order and colours, all
-	-- of them on the page as one block that is read, never a row a line and never behind a door
-	-- (the player, 2026-12-06: "more WoW-idiomatic ... not hide most of them behind another click").
-	-- The item level stands beside the name; what it sells for to a vendor is the block's last line.
-	local lines = {}
-	for _, l in ipairs(R.ItemTooltip(id)) do
-		if l.left and not (l.kind and M.TIP_SKIP[l.kind]) then
-			lines[#lines + 1] = { left = l.left, right = l.right, colour = l.colour, rightColour = l.rightColour }
-		end
-	end
+	local lines = R.ItemTip(id)
 	if #lines == 0 then return rows end
-	if (info.level or 0) > 0 and not lines[1].right then lines[1].right, lines[1].quiet = ("Item Level %d"):format(info.level), true end
-	if (info.sell or 0) > 0 then lines[#lines + 1] = { left = "Sells for", right = money(info.sell), quiet = true } end
 	rows[1] = { note = "", tip = lines, key = "it:tip" }
 	return rows
 end
@@ -5984,25 +5968,18 @@ function UI.setCols(f, texts, w, point, y)
 	for j = #(w or {}) + 1, #f.colFs do f.colFs[j]:Hide() end
 	return left
 end
--- A block: a non-stop item that is more than a line of words, drawn in a heading's frame inside a
--- container: an item's tooltip (it.tip: the game's lines, each side in the game's own colour a step
--- quieter, since pure tooltip green is the loudest thing on the page) or the day's four bars
--- (it.bars: units by six hours on a 0 to 24 axis, each bar's count over it, an empty span a foot only).
-UI.TIP_LINE, UI.TIP_PAD, UI.BARS_H = 20, 8, 104
-UI.TIP_QUIET = 0.82 -- the game's colours toward the page's own level
-function UI.tipHigh(it, W)
-	local h = 2 * UI.TIP_PAD
-	for _, l in ipairs(it.tip) do
-		h = h + math.max(UI.TIP_LINE, math.ceil(UI.gauge("row", l.left, l.right and 0 or W - 24)) + 4)
-	end
-	return h + 6
-end
+-- A block: a non-stop item that is more than a line of words, drawn in a heading's frame: an item's
+-- tooltip (it.tip: Core's block, Style.TipBlock) or, inside a container, the day's four bars (it.bars:
+-- units by six hours on a 0 to 24 axis, each bar's count over it, an empty span a foot only).
+UI.BARS_H = 104
+function UI.tipHigh(it, W) return S.TipHeight(it.tip, W) + 6 end
 function UI.paintBlock(h, it, s)
-	h.block = h.block or { left = {}, right = {}, bars = {}, counts = {}, hours = {} }
+	h.block = h.block or { bars = {}, counts = {}, hours = {} }
 	local k = h.block
-	for _, set in ipairs({ k.left, k.right, k.counts, k.hours }) do
+	for _, set in ipairs({ k.counts, k.hours }) do
 		for _, r in ipairs(set) do r:Hide() end
 	end
+	if k.tip then k.tip:Hide() end
 	for _, bar in ipairs(k.bars) do
 		bar.foot:Hide()
 		bar.body:Hide()
@@ -6010,8 +5987,13 @@ function UI.paintBlock(h, it, s)
 	end
 	if k.box then k.box:Hide() end
 	if not (it.tip or it.bars) then return end
-	k.box = k.box or S.Container(h)
 	local W = UI.content:GetWidth()
+	if it.tip then
+		k.tip = k.tip or S.TipBlock(h)
+		k.tip:Set(it.tip, 0, 0, W)
+		return
+	end
+	k.box = k.box or S.Container(h)
 	k.box:Set(0, 0, W, s.h - 6)
 	local function words(set, i, face)
 		local fs = set[i]
@@ -6023,70 +6005,46 @@ function UI.paintBlock(h, it, s)
 		fs:Show()
 		return fs
 	end
-	if it.tip then
-		local y = -UI.TIP_PAD
-		for i, l in ipairs(it.tip) do
-			local c, rc = l.colour or S.PARCHMENT, l.rightColour or l.colour or S.PARCHMENT
-			local q = UI.TIP_QUIET
-			local left = words(k.left, i, S.FONT.row)
-			left:SetJustifyH("LEFT")
-			left:SetWordWrap(not l.right)
-			left:SetPoint("TOPLEFT", 12, y)
-			left:SetWidth(l.right and 0 or W - 24)
-			left:SetText(l.left)
-			left:SetTextColor(c[1] * q, c[2] * q, c[3] * q)
-			if l.right then
-				local right = words(k.right, i, l.quiet and S.FONT.caption or S.FONT.row)
-				right:SetJustifyH("RIGHT")
-				right:SetPoint("TOPRIGHT", -12, y - (l.quiet and S.Baseline(S.SIZE.row, S.SIZE.caption) or 0))
-				right:SetText(l.right)
-				if l.quiet then right:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
-				else right:SetTextColor(rc[1] * q, rc[2] * q, rc[3] * q) end
-			end
-			y = y - math.max(UI.TIP_LINE, math.ceil(left:GetStringHeight()) + 4)
+	local most = 1
+	for _, n in ipairs(it.bars) do most = math.max(most, n) end
+	local x0, x1, base, tall = 18, W - 18, s.h - 6 - 26, 44
+	local wide = (x1 - x0) / #it.bars
+	for i, n in ipairs(it.bars) do
+		local bar = k.bars[i]
+		if not bar then
+			bar = { foot = h:CreateTexture(nil, "ARTWORK"), body = h:CreateTexture(nil, "ARTWORK"), top = h:CreateTexture(nil, "OVERLAY") }
+			k.bars[i] = bar
 		end
-	else
-		local most = 1
-		for _, n in ipairs(it.bars) do most = math.max(most, n) end
-		local x0, x1, base, tall = 18, W - 18, s.h - 6 - 26, 44
-		local wide = (x1 - x0) / #it.bars
-		for i, n in ipairs(it.bars) do
-			local bar = k.bars[i]
-			if not bar then
-				bar = { foot = h:CreateTexture(nil, "ARTWORK"), body = h:CreateTexture(nil, "ARTWORK"), top = h:CreateTexture(nil, "OVERLAY") }
-				k.bars[i] = bar
-			end
-			local l, r = x0 + (i - 1) * wide + 3, x0 + i * wide - 3
-			local high = math.floor(tall * n / most + 0.5)
-			bar.foot:SetColorTexture(S.BRONZE[1] * 0.45, S.BRONZE[2] * 0.45, S.BRONZE[3] * 0.45, 1)
-			bar.foot:ClearAllPoints()
-			bar.foot:SetPoint("TOPLEFT", h, "TOPLEFT", l, -(base - 3))
-			bar.foot:SetSize(r - l, 3)
-			bar.foot:Show()
-			bar.body:SetColorTexture(S.BRONZE[1] * 0.7, S.BRONZE[2] * 0.7, S.BRONZE[3] * 0.7, 1)
-			bar.body:ClearAllPoints()
-			bar.body:SetPoint("BOTTOMLEFT", h, "TOPLEFT", l, -base)
-			bar.body:SetSize(r - l, math.max(1, high))
-			bar.body:SetShown(high > 0)
-			bar.top:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.8)
-			bar.top:ClearAllPoints()
-			bar.top:SetPoint("BOTTOMLEFT", bar.body, "TOPLEFT", 0, -1)
-			bar.top:SetSize(r - l, 1)
-			bar.top:SetShown(high > 0)
-			local count = words(k.counts, i, S.FONT.caption)
-			count:SetJustifyH("CENTER")
-			count:SetPoint("BOTTOM", h, "TOPLEFT", (l + r) / 2, -(base - high - 4))
-			count:SetText(tostring(n))
-			local lit = n == most and S.PARCHMENT or S.CAPTION
-			count:SetTextColor(lit[1], lit[2], lit[3], lit[4] or 1)
-		end
-		for i = 0, #it.bars do
-			local hour = words(k.hours, i + 1, S.FONT.caption)
-			hour:SetJustifyH("CENTER")
-			hour:SetPoint("TOP", h, "TOPLEFT", x0 + i * wide, -(base + 5))
-			hour:SetText(tostring(i * 24 / #it.bars))
-			hour:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], 0.6)
-		end
+		local l, r = x0 + (i - 1) * wide + 3, x0 + i * wide - 3
+		local high = math.floor(tall * n / most + 0.5)
+		bar.foot:SetColorTexture(S.BRONZE[1] * 0.45, S.BRONZE[2] * 0.45, S.BRONZE[3] * 0.45, 1)
+		bar.foot:ClearAllPoints()
+		bar.foot:SetPoint("TOPLEFT", h, "TOPLEFT", l, -(base - 3))
+		bar.foot:SetSize(r - l, 3)
+		bar.foot:Show()
+		bar.body:SetColorTexture(S.BRONZE[1] * 0.7, S.BRONZE[2] * 0.7, S.BRONZE[3] * 0.7, 1)
+		bar.body:ClearAllPoints()
+		bar.body:SetPoint("BOTTOMLEFT", h, "TOPLEFT", l, -base)
+		bar.body:SetSize(r - l, math.max(1, high))
+		bar.body:SetShown(high > 0)
+		bar.top:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.8)
+		bar.top:ClearAllPoints()
+		bar.top:SetPoint("BOTTOMLEFT", bar.body, "TOPLEFT", 0, -1)
+		bar.top:SetSize(r - l, 1)
+		bar.top:SetShown(high > 0)
+		local count = words(k.counts, i, S.FONT.caption)
+		count:SetJustifyH("CENTER")
+		count:SetPoint("BOTTOM", h, "TOPLEFT", (l + r) / 2, -(base - high - 4))
+		count:SetText(tostring(n))
+		local lit = n == most and S.PARCHMENT or S.CAPTION
+		count:SetTextColor(lit[1], lit[2], lit[3], lit[4] or 1)
+	end
+	for i = 0, #it.bars do
+		local hour = words(k.hours, i + 1, S.FONT.caption)
+		hour:SetJustifyH("CENTER")
+		hour:SetPoint("TOP", h, "TOPLEFT", x0 + i * wide, -(base + 5))
+		hour:SetText(tostring(i * 24 / #it.bars))
+		hour:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], 0.6)
 	end
 end
 -- one item given its frame: a heading or a note, else a row or a tile

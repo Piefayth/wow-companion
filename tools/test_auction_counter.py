@@ -230,7 +230,20 @@ C_Timer = { After = function() end }
 FIGHT = false
 InCombatLockdown = function() return FIGHT end
 Enum = { ItemClass = { Weapon = 2, Armor = 4 }, AuctionHouseError = { ItemNotFound = 1, NotEnoughMoney = 2 },
-	InventoryType = { IndexChestType = 5, IndexWaistType = 6, IndexFingerType = 11, IndexRobeType = 20 } }
+	InventoryType = { IndexChestType = 5, IndexWaistType = 6, IndexFingerType = 11, IndexRobeType = 20 },
+	TooltipDataLineType = { Blank = 1, SellPrice = 11, ItemName = 22, Separator = 23 } }
+-- an item's tooltip: its first line its link, then a blank and its vendor price (never shown: the
+-- block leaves them out)
+C_TooltipInfo = { GetHyperlink = function(link)
+	return { lines = { { leftText = link, type = 22 }, { leftText = "", type = 1 }, { leftText = "Sell Price:", type = 11 } } }
+end }
+C_CurrencyInfo = C_CurrencyInfo or { GetCoinTextureString = function(c) return c .. "c" end }
+-- what the panel's item block shows: its first line (the stand-in's tooltip names its link), or hidden
+function ITEM()
+	local l = WC.AuctionBuying.tool.itemBlock.left[1]
+	if not (l and l.shown) then return "hidden" end
+	return l.text
+end
 -- a shelf's ask as the house was sent it: each filter "class/sub/inventoryType", ";" between
 function ASKED(q)
 	local t = {}
@@ -251,7 +264,11 @@ C_Item = {
 		-- a version's link (AuctionBuy's VersionLink): named by its bonus
 		if type(id) == "string" then
 			local bonus = id:match("^item:%d+:+%d+:(%d+)$")
-			return bonus and ("V" .. bonus) or nil
+			if bonus then return "V" .. bonus end
+			-- an item by "item:<id>", or a listing's own link (a test's word) named by itself
+			local plain = tonumber(id:match("^item:(%d+)$") or "")
+			if plain then return (C_Item.GetItemInfo(plain)) end
+			return id
 		end
 		local name = NAMES[id] or (BIG and id >= 100000 and ("Bolt of Cloth " .. id)) or nil
 		if name then return name, nil, 2, nil, NEEDS[id] or 1 end
@@ -566,6 +583,16 @@ PLAN = {
 MARKS, ASK = {}, {}
 local function rowOf(key) for _, it in ipairs(tool.items) do if it.key == key then return it end end end
 NOLOOKS, ASKED_LOOKS = true, {}
+-- this visit's posts: each named as a row to post is (its name, how many; its price at its right, or
+-- refused), and lit, its item in the panel (the player's photo, 2026-12-06: a posted row's link and a
+-- smaller line, its tooltip floating outside the window)
+WC.AuctionVisit = function() return { { link = "item:2318", q = 3, each = 40, ok = true }, { link = "item:4234", q = 1, each = 90, ok = false } } end
+tool.chosen = "posted:1"
+tool:Draw()
+out.posted = ("%s|%s|%s|%s"):format(rowOf("posted:1").name, tostring(rowOf("posted:1").detail), tostring(rowOf("posted:1").right ~= nil and rowOf("posted:1").right ~= "refused"), rowOf("posted:2").right)
+out.posted_item = ITEM()
+out.posted_floats = GameTooltip.shown and "shown" or "hidden"
+WC.AuctionVisit = function() return {} end
 -- the row's bag item a version (its exact item key): its look is that key's (the buy search of that
 -- version), kept as its own
 PLAN[1].bag, PLAN[1].slot = 0, 1
@@ -854,7 +881,7 @@ LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionI
 	bids = { { auctionID = 601, minBid = 50, bid = 45, units = 1, left = 2, link = "cinch-owl" } } }
 tool:Push(WC.AuctionBuying.BuyPlace(9999))
 out.gear_rows = rows()
-out.gear_tip = TIP(tool.list:RowOf(tool.chosen))
+out.gear_tip = ITEM()
 out.bid_row = ("%s|%s"):format(rowOf("bid:601").name, tostring(rowOf("bid:601").label))
 out.gear_row = ("%s|%s|%s"):format(rowOf("listing:501").name, tostring(rowOf("listing:501").detail), tostring(rowOf("listing:501").right))
 out.gear_buy_words = prompt("PAD1")
@@ -1171,15 +1198,18 @@ tool.chosen = "shelves:7:6"
 tool:Draw()
 pad.cross()
 out.shelf_items = rows()
-out.shelf_tip = TIP(tool.list:RowOf(tool.chosen))
--- with the mouse: the row under the pointer has it, and loses it as the pointer leaves
+out.shelf_tip = ITEM()
+out.shelf_floats = GameTooltip.shown and "shown" or "hidden"
+-- with the mouse: the row under the pointer's item, and the lit row's again as the pointer leaves
 WC.Mouse = function() return true end
 HOVER = tool.list:RowOf("item:2318")
-for _, h in ipairs(HOVER.hooks.OnEnter or {}) do h(HOVER) end
-out.hover_tip = TIP(HOVER)
-for _, h in ipairs(HOVER.hooks.OnLeave or {}) do h(HOVER) end
+tool.hovered = "item:2318"
+tool:Draw()
+out.hover_tip = ITEM()
+tool.hovered = nil
+tool:Draw()
 HOVER = nil
-out.left_tip = TIP(tool.list:RowOf("item:2318"))
+out.left_tip = ITEM()
 WC.Mouse = function() return false end
 tool:Pop()
 tool:Pop()
@@ -1734,39 +1764,30 @@ for _ = 1, 10 do
 	worstEnd = math.max(worstEnd, debugprofilestop() - t1)
 end
 out.whole_end_draw = worstEnd
--- the tooltip on the controller's path: the lit row's at the shelf's end; a scroll that takes its row
--- from the view; an item the game sends later set again; a row with no item; a place left; the page
--- hidden
-out.whole_tip = TIP(tool.list:RowOf(last))
-local function scrolled(to)
-	local sc = tool.page.scroll
-	sc.vs = to
-	for _, h in ipairs(sc.hooks.OnVerticalScroll or {}) do h(sc, to) end
-end
-scrolled(0)
-out.scrolled_tip = TIP(tool.list:RowOf(last))
-tool:Move(-1)
-tool:Move(1)
+-- the panel's item on the controller's path: the lit row's at the shelf's end (an item the game has
+-- not sent: none yet), shown as it arrives
+-- (another's arrival draws nothing); a place with no items left
+out.whole_tip = ITEM()
 local arrivals
 for _, r in ipairs(REGIONS) do if r.events and r.events.GET_ITEM_INFO_RECEIVED and r.scripts.OnEvent then arrivals = r end end
-local sets0 = GameTooltip.sets
 local lastID = tonumber(last:match("%d+"))
 if arrivals then
+	local before = ITEM()
+	NAMES[lastID] = "Late Ware"
 	arrivals.scripts.OnEvent(arrivals, "GET_ITEM_INFO_RECEIVED", lastID + 1, true)
-	local other = GameTooltip.sets - sets0
+	frames(2, "arrival")
+	local other = ITEM()
 	arrivals.scripts.OnEvent(arrivals, "GET_ITEM_INFO_RECEIVED", lastID, true)
-	out.arrived_tip = ("%d %d %s"):format(other, GameTooltip.sets - sets0, TIP(tool.list:RowOf(last)))
+	frames(2, "arrival")
+	out.arrived_tip = ("%s %s %s"):format(before, other, ITEM())
 else
 	out.arrived_tip = "nothing hears an item arrive"
 end
 tool:Pop()
-out.left_place_tip = GameTooltip.shown and "shown" or "hidden"
+out.left_place_tip = ITEM()
 into("shelves:7:0")
 tool:Move(1)
-out.again_tip = TIP(tool.list:RowOf(tool.chosen)) ~= "hidden"
-for _, h in ipairs(PAGE.hooks.OnHide or {}) do h(PAGE) end
-out.hidden_page_tip = GameTooltip.shown and "shown" or "hidden"
-for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
+out.again_tip = ITEM() ~= "hidden"
 tool:Home()
 tool:Push(WC.AuctionBuying.front)
 local recentKey
@@ -2335,9 +2356,10 @@ def main():
     want("a class's kinds", o["shelf_kinds"], "shelves:7:6,shelves:7:0")
     want("the trail in a class", o["shelf_trail"], "Counter  >  Buy  >  Shelves  >  Trade Goods")
     want("a kind's items, by name", o["shelf_items"], "item:4234,item:2318")
-    want("the lit search row's tooltip is its item", o["shelf_tip"], "item:4234")
-    want("with the mouse, the hovered row's tooltip is its item", o["hover_tip"], "item:2318")
-    want("with the mouse, the tooltip goes as the pointer leaves", o["left_tip"], "hidden")
+    want("the lit search row's item is in the panel", o["shelf_tip"], "item:4234")
+    want("a place with a panel floats no tooltip", o["shelf_floats"], "hidden")
+    want("with the mouse, the hovered row's item is in the panel", o["hover_tip"], "item:2318")
+    want("with the mouse, the pointer gone: the lit row's item again", o["left_tip"], "item:4234")
     want("a class of one kind opens as its items, gear on what this character can use", o["shelf_one"], "item:9999")
     want("with the mouse, a door clicked is entered", mo["door"], "selling")
     want("with the mouse, no click on a Sell row posts", mo["sell_clicks"], 0)
@@ -2421,12 +2443,14 @@ def main():
     want("cross on a version: its prices alone, the page named for it", o["version_prices"], "V1001|95cx1,110cx1")
     want("live: the look's listings grouped by version", o["live_versions"], "version:1001,version:1002")
     want("live: a version's listings alone, each its own row", o["live_version_rows"], "listing:701,listing:703")
-    want("the lit listing's tooltip is its own link", o["gear_tip"], "cinch-monkey")
+    want("the lit listing's item in the panel is its own link", o["gear_tip"], "cinch-monkey")
     want("a listing's row: its price, its version, its time left", o["gear_row"], "95c|cinch-monkey|Long")
     want("a listing: one held press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy", "WCToolHoldCounter"))
     want("a tap on a listing buys nothing", o["listing_tapped"], 0)
     want("a listing's own facts beside it", o["listing_facts"], "true,true")
     want("the buy is that very listing", o["pressed_listing"], "listing 501 95")
+    want("a posted row named as a row to post is, its price at its right", o["posted"], "Light Leather x3|nil|true|refused")
+    want("a posted row lit: its item in the panel, no tooltip floating", (o["posted_item"], o["posted_floats"]), ("item:2318", "hidden"))
     want("a bid-only auction's Bid page: the bid from the least the house takes, then the bid", o["bid_page"], "amount=50c,place=50c")
     want("the bid is held", o["bid_button"], "WCToolHoldCounter")
     want("a tap bids nothing", o["bid_tapped"], 0)
@@ -2505,12 +2529,11 @@ def main():
     if (o["whole_frames_end"] or 99) > 60:
         problems.append("a shelf of %s rows made %s row frames" % (o["whole_rows"], o["whole_frames_end"]))
     want("the cursor walks to the shelf's last row, painted", o["whole_end"], True)
-    want("the lit row at the shelf's end has its item's tooltip", str(o["whole_tip"]).startswith("item:"), True)
-    want("a scroll taking the lit row from the view takes its tooltip", o["scrolled_tip"], "hidden")
-    want("an item arriving: its tooltip set again, another item's not", str(o["arrived_tip"]).split(" ")[:2], ["0", "1"])
-    want("a place left: its row's tooltip gone", o["left_place_tip"], "hidden")
-    want("the tooltip back on a row of the shelf", o["again_tip"], True)
-    want("the page hidden: its tooltip gone", o["hidden_page_tip"], "hidden")
+    want("the lit row at the shelf's end: an item the game has not sent, none yet", o["whole_tip"], "hidden")
+    want("an item arriving: shown as it comes, another's arrival draws nothing", str(o["arrived_tip"]).split(" ")[:2], ["hidden", "hidden"])
+    want("an item arriving: shown as it comes", str(o["arrived_tip"]).split(" ")[2].startswith("item:"), True)
+    want("a place with no items left: no item in the panel", o["left_place_tip"], "hidden")
+    want("the panel's item back on a row of the shelf", o["again_tip"], True)
     want("a recent row on Buy's front has its item's tooltip", o["front_tip"], "item:" + str(o["front_tip"]).split(":")[-1])
     want("the cursor on a row with no item: no tooltip", o["no_item_tip"], "hidden")
     want("the quantity cell's arrow clears the right word", o["qty_clear"] >= 12 + 3 + 2, True)

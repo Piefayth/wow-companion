@@ -15,8 +15,8 @@
 -- Errands, last, the open errands done at the house (a buy, a post, a scan), each its own press and
 -- its state or why it failed. Every place is on the tab's
 -- stack (WC.ToolPage), so the trail says where, circle says where it goes, and the cursor is the one
--- every press reads. Every row that is an item carries it (ToolPage's tip): the game's tooltip for it
--- while lit or hovered, a listing's own link where the house gave one. A row's Sell page (triangle on Sell's row; cross on one the reads have no
+-- every press reads. Every row that is an item carries it (ToolPage's tip): lit or hovered, the item as
+-- the game shows it under the panel's facts, a listing's own link where the house gave one. A row's Sell page (triangle on Sell's row; cross on one the reads have no
 -- price for) is the post's own values, each a row: the price (stepped along the sellers, or set
 -- coin by coin in its money field), how many, how
 -- long, then the post; a post's states (reading the house, posting, the house's warning, its
@@ -390,9 +390,13 @@ function selling.items()
 		end
 		out[#out + 1] = row
 	end
+	-- each named as a row to post is, its price, or that the house refused it
 	for i, v in ipairs(WC.AuctionVisit()) do
-		out[#out + 1] = { key = "posted:" .. i, name = v.link or WAIT, tip = v.link, detail = v.ok and ("posted x%d at %s"):format(v.q or 1, money(v.each))
-			or "refused", dim = true, label = i == 1 and "POSTED THIS VISIT" or nil }
+		local id = v.link and tonumber(v.link:match("item:(%d+)"))
+		local q = v.q or 1
+		out[#out + 1] = { key = "posted:" .. i, name = (q > 1 and "%s x%d" or "%s"):format(v.link and C_Item.GetItemInfo(v.link) or WAIT, q),
+			icon = id and C_Item.GetItemIconByID(id), tip = v.link, right = v.ok and money(v.each) or "refused", dim = true,
+			label = i == 1 and "POSTED THIS VISIT" or nil }
 	end
 	return out
 end
