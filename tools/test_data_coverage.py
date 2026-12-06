@@ -408,8 +408,9 @@ return keys
     read = reads(g)
     # the journal's read skips every kind no taker declared (Checklist's C.RecordKinds): each kind a
     # reader of the journal reads a field of (here every kind reached them: this read is unfiltered)
-    # must be declared, or the game's read would never hand it on (a kind used by its name alone, as
-    # Places' layer is, reads no field: its declaration is its handler's word)
+    # must be declared, or the game's read would never hand it on. The takers' kinds are their dispatch
+    # tables' keys (Book's, Places', the checklist's own), so a handler declares its kind; this holds
+    # what reads a field outside them (a kind used by its name alone, as Places' layer, reads none)
     declared = set(tc.plain(g.HarvestChecklist.RecordKinds()))
     handled = {}
     for path, where in read.items():

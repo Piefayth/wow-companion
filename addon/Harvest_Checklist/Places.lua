@@ -272,21 +272,27 @@ local function keyList(side, id)
 	end
 	return l
 end
-local function keysOf(rec)
-	local kind = rec.kind
-	if kind == "unit" or kind == "kill" or (kind == "edge" and not rec.loading) or kind == "trainer" then
-		return rec.npc and keyList("npc", rec.npc)
-	elseif kind == "vendor" then
-		if not rec.npc then return nil end
-		local out = { "npc:" .. rec.npc }
-		for _, row in ipairs(rec.rows or {}) do
-			if row.item then out[#out + 1] = ("ware:%s:%s"):format(rec.npc, row.item) end
-		end
-		return out
-	elseif kind == "dialog" or kind == "vignette" or kind == "object" or kind == "loot" then
-		if rec.src == "npc" and rec.id then return keyList("npc", rec.id) end
-		if rec.src == "object" and rec.id then return keyList("object", rec.id) end
+-- the keys a record of each kind is a sighting of (SEEN[kind](rec) -> a list, or nil)
+local SEEN = {}
+local function creature(rec) return rec.npc and keyList("npc", rec.npc) end
+SEEN.unit, SEEN.kill, SEEN.trainer = creature, creature, creature
+function SEEN.edge(rec) return not rec.loading and creature(rec) or nil end
+function SEEN.vendor(rec)
+	if not rec.npc then return nil end
+	local out = { "npc:" .. rec.npc }
+	for _, row in ipairs(rec.rows or {}) do
+		if row.item then out[#out + 1] = ("ware:%s:%s"):format(rec.npc, row.item) end
 	end
+	return out
+end
+local function source(rec)
+	if rec.src == "npc" and rec.id then return keyList("npc", rec.id) end
+	if rec.src == "object" and rec.id then return keyList("object", rec.id) end
+end
+SEEN.dialog, SEEN.vignette, SEEN.object, SEEN.loot = source, source, source, source
+local function keysOf(rec)
+	local keys = SEEN[rec.kind]
+	return keys and keys(rec)
 end
 -- where the player stood at a sighting of key (once a place: thousandths to the place's own digits)
 local function seenAt(f, key, rec)
@@ -453,9 +459,6 @@ function T.When(f, key)
 	return chance(f, key, set) and set or nil
 end
 
--- the record kinds T.Add reads (its add, and keysOf's sightings)
-T.KINDS = { "unit", "edge", "life", "rungs", "dialog", "session", "layer", "instance", "at", "vendor", "trainer",
-	"vignette", "kill", "object", "loot" }
 local heldEvents -- the holidays T.Add's record was written under (its caller's), for the path's points
 local add
 function T.Add(f, rec, time, scope, reach, events)
@@ -467,161 +470,188 @@ function T.Add(f, rec, time, scope, reach, events)
 	heldEvents = nil
 	return changed or when
 end
-function add(f, rec, time, scope, reach)
-	local kind = rec.kind
-	if kind == "unit" then
-		-- placed only under trusted settings (trusted), where a plate's sighting is its life's "in"
-		-- edge too (Harvest's Units.lua and Edges.lua read the same NAME_PLATE_UNIT_ADDED): the edge
-		-- places it, with its life. Another way of seeing it (target, mouse, soft) bounds it by the
-		-- interaction distances when read (T.NEAR): on its life when the record names one (schema 20:
-		-- its plate had shown), so one moment of a creature that walks never stands as a spot of its
-		-- own beside its life's roaming; else a sighting no life names. Nothing without a bound
-		local sc = scope and f.scopes[scope]
-		if rec.via == "plate" or not (sc and sc.trust) or not rec.near or not calm(rec) then return false end
-		if rec.life then
-			local l, wider = life(f, scope, rec.life, rec.npc, rec, time)
-			if not l then return false end
-			local changed = wider
-			nearBounds(rec.near, function(lo, hi) changed = bound(l.bounds, l.has, rec, lo, hi, sc.rounded) or changed end)
-			return changed
-		end
-		local lo, hi = 0, math.huge
-		nearBounds(rec.near, function(x, z) lo, hi = math.max(lo, x), math.min(hi, z) end)
-		return hi < math.huge and sight(f, rec.npc, rec, lo, hi, scope) or false
-	elseif kind == "edge" then
-		-- one life's bounds at an edge (Harvest's Edges.lua), none during a loading screen: within
-		-- the plates' reach while it has a plate (every edge but its going), the interaction
-		-- distances' and the spell ranges' bounds as read (T.NEAR, T.RANGE: a range with a minimum
-		-- bounds only from within, being beyond it two places at once)
-		local sc = scope and f.scopes[scope]
-		if not (sc and sc.trust) then return false end -- placed only under trusted settings (trusted)
-		if rec.loading then
-			-- no bound, but a run it ends is ended
-			local id = scope and rec.life and ("%s:%s"):format(scope, rec.life)
-			local l = id and rec.map and f.lives[("%s:%s"):format(f.guids[id] or id, rec.map)]
-			if l and sc.open[l] then
-				sc.open[l].to = sc.k
-				sc.open[l] = nil
-				return true
-			end
-			return false
-		end
+-- What T.Add folds of each record kind: byKind[kind](f, rec, time, scope, reach) -> whether the facts
+-- changed. The table, with SEEN's (where a thing was seen), is the kinds Places reads (T.KINDS): a
+-- kind it handles is declared by having a handler, so the journal's read never skips one it reads.
+local byKind = {}
+byKind.unit = function(f, rec, time, scope, reach)
+	-- placed only under trusted settings (trusted), where a plate's sighting is its life's "in"
+	-- edge too (Harvest's Units.lua and Edges.lua read the same NAME_PLATE_UNIT_ADDED): the edge
+	-- places it, with its life. Another way of seeing it (target, mouse, soft) bounds it by the
+	-- interaction distances when read (T.NEAR): on its life when the record names one (schema 20:
+	-- its plate had shown), so one moment of a creature that walks never stands as a spot of its
+	-- own beside its life's roaming; else a sighting no life names. Nothing without a bound
+	local sc = scope and f.scopes[scope]
+	if rec.via == "plate" or not (sc and sc.trust) or not rec.near or not calm(rec) then return false end
+	if rec.life then
 		local l, wider = life(f, scope, rec.life, rec.npc, rec, time)
 		if not l then return false end
-		f.touched[l.npc] = (f.touched[l.npc] or 0) + 1
-		sc.sk = sc.sk or scope .. "#" .. sc.stretch
-		local ran = plate(sc, l, rec)
-		if not calm(rec) then
-			-- a disturbed creature (calm) bounds nothing, and on this stretch its looks count nothing
-			-- either (T.Occupancy): in a fight it may stand anywhere, before and after
-			l.disturbed = l.disturbed or {}
-			l.disturbed[sc.sk] = true
-			return wider or ran
+		local changed = wider
+		nearBounds(rec.near, function(lo, hi) changed = bound(l.bounds, l.has, rec, lo, hi, sc.rounded) or changed end)
+		return changed
+	end
+	local lo, hi = 0, math.huge
+	nearBounds(rec.near, function(x, z) lo, hi = math.max(lo, x), math.min(hi, z) end)
+	return hi < math.huge and sight(f, rec.npc, rec, lo, hi, scope) or false
+end
+byKind.edge = function(f, rec, time, scope, reach)
+	-- one life's bounds at an edge (Harvest's Edges.lua), none during a loading screen: within
+	-- the plates' reach while it has a plate (every edge but its going), the interaction
+	-- distances' and the spell ranges' bounds as read (T.NEAR, T.RANGE: a range with a minimum
+	-- bounds only from within, being beyond it two places at once)
+	local sc = scope and f.scopes[scope]
+	if not (sc and sc.trust) then return false end -- placed only under trusted settings (trusted)
+	if rec.loading then
+		-- no bound, but a run it ends is ended
+		local id = scope and rec.life and ("%s:%s"):format(scope, rec.life)
+		local l = id and rec.map and f.lives[("%s:%s"):format(f.guids[id] or id, rec.map)]
+		if l and sc.open[l] then
+			sc.open[l].to = sc.k
+			sc.open[l] = nil
+			return true
 		end
-		-- a life its own edge read moving (Harvest's speed, schema 21: GetUnitSpeed's current speed) stood in
-		-- no one place while watched: its bounds are moments apart, never one place (T.Tiers: where it may be)
-		local moved = (rec.speed or 0) > 0 and not l.moving
-		if moved then l.moving = true end
-		edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi = l, rec, wider or ran or moved, sc.rounded, 0, math.huge
-		if rec.edge ~= "out" and reach and reach > 0 and rec.mine ~= true then
-			addEdge(0, reach + (rec.mine == false and T.PLATE or T.PLATE_ANY))
-		end
-		if rec.near then nearBounds(rec.near, addEdge) end
-		local rungs = f.rungs[scope]
-		if rungs then
-			for spell, n in pairs(ranges(rec.range)) do
-				local r = rungs[spell]
-				if r and n == 1 then
-					addEdge(r.min > 0 and r.min + T.RANGE[1] or 0, r.max + T.RANGE[2])
-				elseif r and n == 0 and r.min == 0 then
-					addEdge(r.max + T.RANGE[1], math.huge)
-				end
+		return false
+	end
+	local l, wider = life(f, scope, rec.life, rec.npc, rec, time)
+	if not l then return false end
+	f.touched[l.npc] = (f.touched[l.npc] or 0) + 1
+	sc.sk = sc.sk or scope .. "#" .. sc.stretch
+	local ran = plate(sc, l, rec)
+	if not calm(rec) then
+		-- a disturbed creature (calm) bounds nothing, and on this stretch its looks count nothing
+		-- either (T.Occupancy): in a fight it may stand anywhere, before and after
+		l.disturbed = l.disturbed or {}
+		l.disturbed[sc.sk] = true
+		return wider or ran
+	end
+	-- a life its own edge read moving (Harvest's speed, schema 21: GetUnitSpeed's current speed) stood in
+	-- no one place while watched: its bounds are moments apart, never one place (T.Tiers: where it may be)
+	local moved = (rec.speed or 0) > 0 and not l.moving
+	if moved then l.moving = true end
+	edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi = l, rec, wider or ran or moved, sc.rounded, 0, math.huge
+	if rec.edge ~= "out" and reach and reach > 0 and rec.mine ~= true then
+		addEdge(0, reach + (rec.mine == false and T.PLATE or T.PLATE_ANY))
+	end
+	if rec.near then nearBounds(rec.near, addEdge) end
+	local rungs = f.rungs[scope]
+	if rungs then
+		for spell, n in pairs(ranges(rec.range)) do
+			local r = rungs[spell]
+			if r and n == 1 then
+				addEdge(r.min > 0 and r.min + T.RANGE[1] or 0, r.max + T.RANGE[2])
+			elseif r and n == 0 and r.min == 0 then
+				addEdge(r.max + T.RANGE[1], math.huge)
 			end
 		end
-		edgeLife, edgeRec = nil, nil
-		-- its state from here on while its plate shows: a ring round wherever the player stands (the
-		-- interaction distances and spell ranges are the game's from the player's own place)
-		local run = rec.edge ~= "out" and sc.open[l]
-		if run then
-			local st = run.st
-			st[#st + 1], st[#st + 2], st[#st + 3] = sc.k, edgeLo, edgeHi
-		end
-		return edgeChanged
-	elseif kind == "life" then
-		-- the GUID of a life Harvest numbered in this UI session: its edges and windows from here
-		-- on go on the GUID's life (Edges.lua writes it before the life's first edge)
-		if not (scope and rec.life and rec.guid) then return false end
-		f.guids[("%s:%s"):format(scope, rec.life)] = rec.guid
-		return false
-	elseif kind == "rungs" then
-		-- read only as later edges are folded: no question changes with it
-		if not scope then return false end
-		local rungs = {}
-		for _, row in ipairs(rec.rows or {}) do
-			if row.spell and row.min and row.max then rungs[row.spell] = { min = row.min, max = row.max } end
-		end
-		f.rungs[scope] = rungs
-		return false
-	elseif kind == "dialog" then
-		-- within a window's reach (T.WINDOW): of its life when the line names one, else a sighting
-		if rec.src ~= "npc" then return false end
-		local l, wider = life(f, scope, rec.life, rec.id, rec, time)
-		if l then
-			return bound(l.bounds, l.has, rec, 0, T.WINDOW, roundedIn(f, scope)) or wider
-		end
-		return sight(f, rec.id, rec, 0, T.WINDOW, scope)
-	elseif kind == "session" then
-		-- its header: the schema and nameplate settings the records after it were written under
-		if not scope then return false end
-		local had = f.scopes[scope]
-		local sc = scopeOf(f, scope)
-		local schema, trust = tonumber(rec.schema) or 0, trusted(rec)
-		local changed = not had or sc.schema ~= schema or sc.trust ~= trust or not sc.sk
-		sc.schema, sc.trust, sc.rounded = schema, trust, schema < 14
-		sc.sk = sc.sk or scope .. "#" .. sc.stretch
-		if rec.instance ~= nil and rec.instance ~= "none" then
-			stretch(sc, scope)
-			changed = true
-		end
-		return changed
-	elseif kind == "layer" or kind == "instance" then
-		if not scope then return false end
-		stretch(scopeOf(f, scope), scope)
-		return true
-	elseif kind == "at" then
-		-- where the player walked, kept for T.Occupancy's looks: trusted only on foot, under the
-		-- header's settings the plates were measured under, and away from a burst. (A plate shown is no bound along the path: a target's plate reaches past
-		-- T.PLATE by an unmeasured amount, and walking out with Runthak targeted made him "moved".)
-		if not (scope and rec.map and rec.x and rec.y) then return false end
-		local sc = scopeOf(f, scope)
-		sc.sk = sc.sk or scope .. "#" .. sc.stretch
-		sc.k = sc.k + 1
-		local P = f.paths[rec.map]
-		if not P then
-			P = { x = {}, y = {}, sk = {}, k = {}, ok = {}, ev = {}, rd = {}, by = {}, of = {} }
-			f.paths[rec.map] = P
-		end
-		local i = #P.x + 1
-		P.x[i], P.y[i], P.sk[i], P.k[i] = rec.x, rec.y, sc.sk, sc.k
-		P.ok[i] = sc.trust and not rec.as and not sc.pending or false
-		P.ev[i] = heldEvents or false -- the holidays on as it was walked (false: unknown)
-		P.rd[i] = sc.rounded or false
-		sc.pending = false
-		sc.last, sc.lastI = P, i
-		local key = math.floor(rec.x / PATH_BUCKET) .. " " .. math.floor(rec.y / PATH_BUCKET)
-		local list = P.by[key] or {}
-		P.by[key] = list
-		list[#list + 1] = i
-		local ofSk = P.of[sc.sk] or {} -- the stretch's points on this map, in their order (k grows)
-		P.of[sc.sk] = ofSk
-		ofSk[#ofSk + 1] = i
-		return true
-	elseif kind == "vendor" or kind == "trainer" then
-		return sight(f, rec.npc, rec, 0, T.WINDOW, scope)
-	elseif kind == "vignette" then
-		return rec.src == "npc" and sight(f, rec.id, rec, 0, 0, scope) or false
 	end
+	edgeLife, edgeRec = nil, nil
+	-- its state from here on while its plate shows: a ring round wherever the player stands (the
+	-- interaction distances and spell ranges are the game's from the player's own place)
+	local run = rec.edge ~= "out" and sc.open[l]
+	if run then
+		local st = run.st
+		st[#st + 1], st[#st + 2], st[#st + 3] = sc.k, edgeLo, edgeHi
+	end
+	return edgeChanged
+end
+byKind.life = function(f, rec, time, scope, reach)
+	-- the GUID of a life Harvest numbered in this UI session: its edges and windows from here
+	-- on go on the GUID's life (Edges.lua writes it before the life's first edge)
+	if not (scope and rec.life and rec.guid) then return false end
+	f.guids[("%s:%s"):format(scope, rec.life)] = rec.guid
 	return false
+end
+byKind.rungs = function(f, rec, time, scope, reach)
+	-- read only as later edges are folded: no question changes with it
+	if not scope then return false end
+	local rungs = {}
+	for _, row in ipairs(rec.rows or {}) do
+		if row.spell and row.min and row.max then rungs[row.spell] = { min = row.min, max = row.max } end
+	end
+	f.rungs[scope] = rungs
+	return false
+end
+byKind.dialog = function(f, rec, time, scope, reach)
+	-- within a window's reach (T.WINDOW): of its life when the line names one, else a sighting
+	if rec.src ~= "npc" then return false end
+	local l, wider = life(f, scope, rec.life, rec.id, rec, time)
+	if l then
+		return bound(l.bounds, l.has, rec, 0, T.WINDOW, roundedIn(f, scope)) or wider
+	end
+	return sight(f, rec.id, rec, 0, T.WINDOW, scope)
+end
+byKind.session = function(f, rec, time, scope, reach)
+	-- its header: the schema and nameplate settings the records after it were written under
+	if not scope then return false end
+	local had = f.scopes[scope]
+	local sc = scopeOf(f, scope)
+	local schema, trust = tonumber(rec.schema) or 0, trusted(rec)
+	local changed = not had or sc.schema ~= schema or sc.trust ~= trust or not sc.sk
+	sc.schema, sc.trust, sc.rounded = schema, trust, schema < 14
+	sc.sk = sc.sk or scope .. "#" .. sc.stretch
+	if rec.instance ~= nil and rec.instance ~= "none" then
+		stretch(sc, scope)
+		changed = true
+	end
+	return changed
+end
+byKind.layer = function(f, rec, time, scope, reach)
+	if not scope then return false end
+	stretch(scopeOf(f, scope), scope)
+	return true
+end
+byKind.instance = byKind.layer
+byKind.at = function(f, rec, time, scope, reach)
+	-- where the player walked, kept for T.Occupancy's looks: trusted only on foot, under the
+	-- header's settings the plates were measured under, and away from a burst. (A plate shown is no bound along the path: a target's plate reaches past
+	-- T.PLATE by an unmeasured amount, and walking out with Runthak targeted made him "moved".)
+	if not (scope and rec.map and rec.x and rec.y) then return false end
+	local sc = scopeOf(f, scope)
+	sc.sk = sc.sk or scope .. "#" .. sc.stretch
+	sc.k = sc.k + 1
+	local P = f.paths[rec.map]
+	if not P then
+		P = { x = {}, y = {}, sk = {}, k = {}, ok = {}, ev = {}, rd = {}, by = {}, of = {} }
+		f.paths[rec.map] = P
+	end
+	local i = #P.x + 1
+	P.x[i], P.y[i], P.sk[i], P.k[i] = rec.x, rec.y, sc.sk, sc.k
+	P.ok[i] = sc.trust and not rec.as and not sc.pending or false
+	P.ev[i] = heldEvents or false -- the holidays on as it was walked (false: unknown)
+	P.rd[i] = sc.rounded or false
+	sc.pending = false
+	sc.last, sc.lastI = P, i
+	local key = math.floor(rec.x / PATH_BUCKET) .. " " .. math.floor(rec.y / PATH_BUCKET)
+	local list = P.by[key] or {}
+	P.by[key] = list
+	list[#list + 1] = i
+	local ofSk = P.of[sc.sk] or {} -- the stretch's points on this map, in their order (k grows)
+	P.of[sc.sk] = ofSk
+	ofSk[#ofSk + 1] = i
+	return true
+end
+byKind.vendor = function(f, rec, time, scope, reach)
+	return sight(f, rec.npc, rec, 0, T.WINDOW, scope)
+end
+byKind.trainer = byKind.vendor
+byKind.vignette = function(f, rec, time, scope, reach)
+	return rec.src == "npc" and sight(f, rec.id, rec, 0, 0, scope) or false
+end
+function add(f, rec, time, scope, reach)
+	local h = byKind[rec.kind]
+	if h then return h(f, rec, time, scope, reach) or false end
+	return false
+end
+-- the record kinds T.Add reads: its handlers' and where-seen's
+T.KINDS = {}
+do
+	local has = {}
+	for _, t in ipairs({ byKind, SEEN }) do
+		for kind in pairs(t) do
+			if not has[kind] then has[kind], T.KINDS[#T.KINDS + 1] = true, kind end
+		end
+	end
+	table.sort(T.KINDS)
 end
 
 -- A list of bounds in yards on map m (yards(b) each: cons), the tightest, and the place where

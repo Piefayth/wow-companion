@@ -63,7 +63,7 @@ local takers = {}
 -- before its fields are read (a soft target, a craft, a gain: a quarter of the journal's lines,
 -- which nothing here reads). tools/test_data_coverage.py fails on a kind some reader reads that is
 -- not here, so a taker cannot forget one.
-local KINDS = { session = true, events = true, instance = true, edge = true, at = true }
+local KINDS = { session = true }
 -- fn(...) for every record; kinds: the record kinds fn reads, a list (the journal's read skips
 -- every kind no taker names; a live record reaches every taker)
 function C.OnRecord(fn, kinds)
@@ -173,12 +173,17 @@ local function path()
 end
 -- one record of a stream at time under plates: its plate edge or path point to the stream's path,
 -- and the points now old enough seen; true when a cell changed
+local WALK = {
+	edge = function(stream, rec, time) stream.edge(time, rec.ms) end,
+	at = function(stream, rec, time, plates, inside)
+		if not inside and rec.x and walking(rec.as) then
+			stream.point(time, { map = rec.map, x = rec.x, y = rec.y, plates = plates, time = time, z = rec.z, ze = rec.ze })
+		end
+	end,
+}
 local function walk(stream, rec, time, plates, inside)
-	if rec.kind == "edge" then
-		stream.edge(time, rec.ms)
-	elseif rec.kind == "at" and not inside and rec.x and walking(rec.as) then
-		stream.point(time, { map = rec.map, x = rec.x, y = rec.y, plates = plates, time = time, z = rec.z, ze = rec.ze })
-	end
+	local w = WALK[rec.kind]
+	if w then w(stream, rec, time, plates, inside) end
 	local before = stream.seen
 	stream.flush(time)
 	return stream.seen ~= before
@@ -197,9 +202,19 @@ local function settings(get)
 end
 local plates = G.Plates(settings(R.CVar))
 -- whether a record of this kind says the player is now inside an instance (nil: it says nothing)
+local WITHIN = {
+	session = function(rec) return rec.instance ~= nil and rec.instance ~= "none" end,
+	instance = function(rec) return rec.type ~= nil and rec.type ~= "none" end,
+}
 local function within(rec)
-	if rec.kind == "session" then return rec.instance ~= nil and rec.instance ~= "none" end
-	if rec.kind == "instance" then return rec.type ~= nil and rec.type ~= "none" end
+	local w = WITHIN[rec.kind]
+	if w then return w(rec) end
+end
+-- the kinds that say the holidays on (their events)
+local HOLIDAYS = { session = true, events = true }
+-- the checklist's own kinds (KINDS, above): its tables'
+for _, t in ipairs({ WALK, WITHIN, HOLIDAYS }) do
+	for kind in pairs(t) do KINDS[kind] = true end
 end
 local inside -- the live session's
 local events -- the live session's holidays (nil: unknown)
@@ -218,7 +233,7 @@ end
 Harvest.On(function(rec)
 	local now = within(rec)
 	if now ~= nil then inside = now end
-	if rec.kind == "session" or rec.kind == "events" then events = rec.events end
+	if HOLIDAYS[rec.kind] then events = rec.events end
 	if rec.kind == "session" then plates = G.Plates(rec) end
 	if walk(live, rec, GetServerTime(), plates, inside) then tell() end
 	if live.held() > 0 then clock:SetScript("OnUpdate", tick) end
@@ -263,7 +278,7 @@ function C.Read()
 	local function each(rec, time)
 		local now = within(rec)
 		if now ~= nil then indoors = now end
-		if rec.kind == "session" or rec.kind == "events" then held = rec.events end
+		if HOLIDAYS[rec.kind] then held = rec.events end
 		if rec.kind == "session" then
 			chunk, whose = G.Plates(rec), rec.character
 			if rec.start == "login" or rec.start == "reload" or not scope then scope = rec.time end

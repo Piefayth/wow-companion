@@ -367,171 +367,185 @@ local function held(v)
 	return type(v) == "string" and v:find("%d") ~= nil
 end
 
--- the record kinds B.Add reads (and its facts', B.FACTS)
-B.RECORD_KINDS = { "unit", "edge", "vignette", "dialog", "recipes", "vendor", "trainer", "offer", "handin", "turnin",
-	"progress", "questmap", "questline", "gossip", "kill", "loot", "object" }
--- Fold one of Harvest's records (Model.lua's shape, live or read back) written at the server's
--- time into b, by the character whose session it is (HarvestCharacterDB's ID; "?" when none).
--- Returns what it changed: "npc" or "object" and its ID, "quest" and the quest a quest's own record
--- (a turn-in, an objective's tick) names; nil for none.
-function B.Add(b, rec, time, character)
-	character = character or "?"
-	local kind = rec.kind
-	if kind == "unit" then
-		if not rec.npc then return nil end
-		local e = entry(b, rec.npc)
+-- What B.Add does with each record kind: byKind[kind](b, rec, time, character, kind) -> what it changed.
+-- The table is the kinds it reads (B.RECORD_KINDS, below): a kind it handles is declared by having
+-- a handler here, so the journal's read never skips one it reads.
+local byKind = {}
+byKind.unit = function(b, rec, time, character, kind)
+	if not rec.npc then return nil end
+	local e = entry(b, rec.npc)
+	seen(e, rec, time)
+	if type(rec.level) == "number" and rec.level > 0 then
+		local l = e.level
+		if not l then e.level = { lo = rec.level, hi = rec.level }
+		else l.lo, l.hi = math.min(l.lo, rec.level), math.max(l.hi, rec.level) end
+	end
+	if rec.class then e.class = rec.class end
+	if rec.reaction then e.reaction = rec.reaction end
+	reacted(e, rec, time, character)
+	-- the quests its tooltip named (none read when the game said it bears on none)
+	if rec.related ~= false and rec.quests then
+		for q in tostring(rec.quests):gmatch("%d+") do questOf(b, tonumber(q)).creatures[rec.npc] = true end
+	end
+	if rec.them then e.them = rec.them end
+	-- what it is, as last read: its creature type and unit class (the game's IDs), PvP flag
+	if rec.ctype then e.ctype = rec.ctype end
+	if rec.uclass then e.uclass = rec.uclass end
+	if rec.pvp ~= nil then e.pvp = rec.pvp end
+	if rec.attack then e.attack = true end
+	return "npc", rec.npc
+end
+byKind.edge = function(b, rec, time, character, kind)
+	local id = rec.npc or rec.id
+	if not id then return nil end
+	seen(entry(b, id), rec, time)
+	return "npc", id
+end
+-- a vignette of a creature's: where it stood, as an edge says
+byKind.vignette = function(b, rec, time, character, kind)
+	if rec.src ~= "npc" then return nil end
+	return byKind.edge(b, rec, time, character, kind)
+end
+byKind.dialog = function(b, rec, time, character, kind)
+	if not rec.id then return nil end
+	if rec.src == "object" then
+		local e = entry(b, nil, rec.id)
 		seen(e, rec, time)
-		if type(rec.level) == "number" and rec.level > 0 then
-			local l = e.level
-			if not l then e.level = { lo = rec.level, hi = rec.level }
-			else l.lo, l.hi = math.min(l.lo, rec.level), math.max(l.hi, rec.level) end
-		end
-		if rec.class then e.class = rec.class end
-		if rec.reaction then e.reaction = rec.reaction end
-		reacted(e, rec, time, character)
-		-- the quests its tooltip named (none read when the game said it bears on none)
-		if rec.related ~= false and rec.quests then
-			for q in tostring(rec.quests):gmatch("%d+") do questOf(b, tonumber(q)).creatures[rec.npc] = true end
-		end
-		if rec.them then e.them = rec.them end
-		-- what it is, as last read: its creature type and unit class (the game's IDs), PvP flag
-		if rec.ctype then e.ctype = rec.ctype end
-		if rec.uclass then e.uclass = rec.uclass end
-		if rec.pvp ~= nil then e.pvp = rec.pvp end
-		if rec.attack then e.attack = true end
-		return "npc", rec.npc
-	elseif kind == "edge" or kind == "vignette" and rec.src == "npc" then
-		local id = rec.npc or rec.id
-		if not id then return nil end
-		seen(entry(b, id), rec, time)
-		return "npc", id
-	elseif kind == "dialog" then
-		if not rec.id then return nil end
-		if rec.src == "object" then
-			local e = entry(b, nil, rec.id)
-			seen(e, rec, time)
-			point(e, rec)
-			e.opened = e.opened + 1
-			if rec.what and not e.windows[rec.what] then e.windows[rec.what] = time or 0 end
-			return "object", rec.id
-		end
-		if rec.src ~= "npc" then return nil end
-		local e = entry(b, rec.id)
-		seen(e, rec, time)
+		point(e, rec)
+		e.opened = e.opened + 1
 		if rec.what and not e.windows[rec.what] then e.windows[rec.what] = time or 0 end
-		return "npc", rec.id
-	elseif kind == "recipes" then
-		-- the recipes each character knows (a profession window's list): b.recipes[character][spell]
-		b.recipes = b.recipes or {}
-		local known = b.recipes[character] or {}
-		b.recipes[character] = known
-		for _, r in ipairs(type(rec.rows) == "table" and rec.rows or {}) do
-			if type(r) == "table" and r.spell then known[r.spell] = true end
+		return "object", rec.id
+	end
+	if rec.src ~= "npc" then return nil end
+	local e = entry(b, rec.id)
+	seen(e, rec, time)
+	if rec.what and not e.windows[rec.what] then e.windows[rec.what] = time or 0 end
+	return "npc", rec.id
+end
+byKind.recipes = function(b, rec, time, character, kind)
+	-- the recipes each character knows (a profession window's list): b.recipes[character][spell]
+	b.recipes = b.recipes or {}
+	local known = b.recipes[character] or {}
+	b.recipes[character] = known
+	for _, r in ipairs(type(rec.rows) == "table" and rec.rows or {}) do
+		if type(r) == "table" and r.spell then known[r.spell] = true end
+	end
+	return nil
+end
+byKind.vendor = function(b, rec, time, character, kind)
+	if not rec.npc then return nil end
+	local e = entry(b, rec.npc)
+	seen(e, rec, time)
+	local whole = rec.hid == nil and (kind == "vendor" or rec.filtered == false)
+	list(e, kind, rec, time, whole, character)
+	reacted(e, rec, time, character)
+	fact(e, rec, time)
+	return "npc", rec.npc
+end
+byKind.trainer = byKind.vendor
+byKind.offer = function(b, rec, time, character, kind)
+	local e, side = giverOf(b, rec)
+	if not e then return nil end
+	seen(e, rec, time)
+	if rec.rows ~= nil then read(e, time, character) end
+	local shows = {}
+	for _, row in ipairs(rec.rows or {}) do
+		if row.quest then
+			local qf = questOf(b, row.quest)
+			if row.frequency ~= nil then qf.frequency = row.frequency end
+			if row.repeatable ~= nil then qf.repeatable = row.repeatable end
+			if row.trivial ~= nil then qf.trivial[character] = row.trivial end
+			shows[row.quest] = true
+			local by = e.offers[row.quest] or {}
+			e.offers[row.quest] = by
+			by[character] = row.state or "offer"
 		end
-		return nil
-	elseif kind == "vendor" or kind == "trainer" then
-		if not rec.npc then return nil end
-		local e = entry(b, rec.npc)
-		seen(e, rec, time)
-		local whole = rec.hid == nil and (kind == "vendor" or rec.filtered == false)
-		list(e, kind, rec, time, whole, character)
-		reacted(e, rec, time, character)
-		fact(e, rec, time)
-		return "npc", rec.npc
-	elseif kind == "offer" then
-		local e, side = giverOf(b, rec)
-		if not e then return nil end
-		seen(e, rec, time)
-		if rec.rows ~= nil then read(e, time, character) end
-		local shows = {}
-		for _, row in ipairs(rec.rows or {}) do
-			if row.quest then
-				local qf = questOf(b, row.quest)
-				if row.frequency ~= nil then qf.frequency = row.frequency end
-				if row.repeatable ~= nil then qf.repeatable = row.repeatable end
-				if row.trivial ~= nil then qf.trivial[character] = row.trivial end
-				shows[row.quest] = true
-				local by = e.offers[row.quest] or {}
-				e.offers[row.quest] = by
-				by[character] = row.state or "offer"
+	end
+	-- a whole list (the gossip window or the quest greeting, nothing hidden) is all the giver had
+	-- for this character then: an offer to them it lacks has lapsed (taken, done, or withdrawn; the
+	-- critique's sixth round: 13 of 64 offers outlived a later whole list). A detail, progress or
+	-- reward window shows one quest and proves nothing of the others
+	if WHOLE[rec.window] and rec.rows ~= nil and not rec.hid then
+		for q, by in pairs(e.offers) do
+			if by[character] == "offer" and not shows[q] then
+				by[character] = nil
+				if not next(by) then e.offers[q] = nil end
 			end
 		end
-		-- a whole list (the gossip window or the quest greeting, nothing hidden) is all the giver had
-		-- for this character then: an offer to them it lacks has lapsed (taken, done, or withdrawn; the
-		-- critique's sixth round: 13 of 64 offers outlived a later whole list). A detail, progress or
-		-- reward window shows one quest and proves nothing of the others
-		if WHOLE[rec.window] and rec.rows ~= nil and not rec.hid then
-			for q, by in pairs(e.offers) do
-				if by[character] == "offer" and not shows[q] then
-					by[character] = nil
-					if not next(by) then e.offers[q] = nil end
-				end
-			end
+	end
+	return side, rec.id
+end
+byKind.handin = function(b, rec, time, character, kind)
+	if not rec.quest then return nil end
+	local e, side = giverOf(b, rec)
+	if not e then return nil end
+	seen(e, rec, time)
+	read(e, time, character)
+	local by = e.handins[rec.quest] or {}
+	e.handins[rec.quest] = by
+	local was = by[character]
+	if not was or (time and time < was) then by[character] = time or was or 0 end
+	local qf = questOf(b, rec.quest)
+	if newer(qf.handin[character], time) then
+		qf.handin[character] = { took = counts(rec.items), currencies = counts(rec.currencies), rewards = counts(rec.rewards),
+			choices = counts(rec.choices), coin = rec.coin, xp = rec.xp, spells = rec.spells, skill = rec.skill, t = time }
+	end
+	return side, rec.id
+end
+byKind.turnin = function(b, rec, time, character, kind)
+	if not rec.quest then return nil end
+	local qf = questOf(b, rec.quest)
+	if newer(qf.turnin[character], time) then qf.turnin[character] = { coin = rec.coin, xp = rec.xp, t = time } end
+	return "quest", rec.quest
+end
+byKind.progress = function(b, rec, time, character, kind)
+	if not (rec.quest and rec.objective) then return nil end
+	local qf = questOf(b, rec.quest)
+	local mine = qf.ticks[character] or {}
+	qf.ticks[character] = mine
+	local tick = mine[rec.objective] or {}
+	mine[rec.objective] = tick
+	if newer(tick, time) then tick.have, tick.need, tick.t = rec.have, rec.need, time end
+	qf.done[rec.objective] = qf.done[rec.objective] or {}
+	pointInto(qf.done[rec.objective], rec.map, rec.x, rec.y)
+	return "quest", rec.quest
+end
+byKind.questmap = function(b, rec, time, character, kind)
+	-- where a map put each quest: its quest areas (questmap), its quest lines' offers (questline)
+	if not (rec.map and type(rec.rows) == "table") then return nil end
+	for _, row in ipairs(rec.rows) do
+		if row.quest then
+			local qf = questOf(b, row.quest)
+			pointInto(kind == "questmap" and qf.areas or qf.lines, rec.map, row.x, row.y)
+			if kind == "questline" and row.line then qf.line, qf.lineMap = row.line, rec.map end
 		end
-		return side, rec.id
-	elseif kind == "handin" then
-		if not rec.quest then return nil end
-		local e, side = giverOf(b, rec)
-		if not e then return nil end
-		seen(e, rec, time)
-		read(e, time, character)
-		local by = e.handins[rec.quest] or {}
-		e.handins[rec.quest] = by
-		local was = by[character]
-		if not was or (time and time < was) then by[character] = time or was or 0 end
-		local qf = questOf(b, rec.quest)
-		if newer(qf.handin[character], time) then
-			qf.handin[character] = { took = counts(rec.items), currencies = counts(rec.currencies), rewards = counts(rec.rewards),
-				choices = counts(rec.choices), coin = rec.coin, xp = rec.xp, spells = rec.spells, skill = rec.skill, t = time }
-		end
-		return side, rec.id
-	elseif kind == "turnin" then
-		if not rec.quest then return nil end
-		local qf = questOf(b, rec.quest)
-		if newer(qf.turnin[character], time) then qf.turnin[character] = { coin = rec.coin, xp = rec.xp, t = time } end
-		return "quest", rec.quest
-	elseif kind == "progress" then
-		if not (rec.quest and rec.objective) then return nil end
-		local qf = questOf(b, rec.quest)
-		local mine = qf.ticks[character] or {}
-		qf.ticks[character] = mine
-		local tick = mine[rec.objective] or {}
-		mine[rec.objective] = tick
-		if newer(tick, time) then tick.have, tick.need, tick.t = rec.have, rec.need, time end
-		qf.done[rec.objective] = qf.done[rec.objective] or {}
-		pointInto(qf.done[rec.objective], rec.map, rec.x, rec.y)
-		return "quest", rec.quest
-	elseif kind == "questmap" or kind == "questline" then
-		-- where a map put each quest: its quest areas (questmap), its quest lines' offers (questline)
-		if not (rec.map and type(rec.rows) == "table") then return nil end
-		for _, row in ipairs(rec.rows) do
-			if row.quest then
-				local qf = questOf(b, row.quest)
-				pointInto(kind == "questmap" and qf.areas or qf.lines, rec.map, row.x, row.y)
-				if kind == "questline" and row.line then qf.line, qf.lineMap = row.line, rec.map end
-			end
-		end
-		return nil
-	elseif kind == "gossip" then
-		-- the services its options offer, as its last list showed them (a list of unknown rows: none)
-		if rec.rows == nil then return nil end
-		local e, side = giverOf(b, rec)
-		if not e then return nil end
-		seen(e, rec, time)
-		local now = {}
-		for _, row in ipairs(rec.rows) do
-			local what = B.GOSSIP[row.override or row.icon or 0]
-			if what then now[what] = true end
-		end
-		e.gossip = now
-		return side, rec.id
-	elseif kind == "kill" then
-		if not rec.npc then return nil end
-		local e = entry(b, rec.npc)
-		seen(e, rec, time)
-		e.kills = e.kills + 1
-		return "npc", rec.npc
-	elseif kind == "loot" and rec.src == "npc" and rec.window == "kill" then
+	end
+	return nil
+end
+byKind.questline = byKind.questmap
+byKind.gossip = function(b, rec, time, character, kind)
+	-- the services its options offer, as its last list showed them (a list of unknown rows: none)
+	if rec.rows == nil then return nil end
+	local e, side = giverOf(b, rec)
+	if not e then return nil end
+	seen(e, rec, time)
+	local now = {}
+	for _, row in ipairs(rec.rows) do
+		local what = B.GOSSIP[row.override or row.icon or 0]
+		if what then now[what] = true end
+	end
+	e.gossip = now
+	return side, rec.id
+end
+byKind.kill = function(b, rec, time, character, kind)
+	if not rec.npc then return nil end
+	local e = entry(b, rec.npc)
+	seen(e, rec, time)
+	e.kills = e.kills + 1
+	return "npc", rec.npc
+end
+byKind.loot = function(b, rec, time, character, kind)
+	if rec.src == "npc" and rec.window == "kill" then
 		-- a corpse's loot window: opened, and whether it held nothing (no coin, no item, no currency)
 		if not rec.id then return nil end
 		local e = entry(b, rec.id)
@@ -540,30 +554,67 @@ function B.Add(b, rec, time, character)
 		-- empty: its items known to be none (an unknown list, "-", says nothing), and no coin or currency
 		if rec.items ~= nil and not held(rec.items) and not held(rec.currencies) and not ((rec.copper or 0) > 0) then e.empty = e.empty + 1 end
 		return "npc", rec.id
-	elseif kind == "loot" or kind == "object" then
-		if rec.src ~= "object" or not rec.id then return nil end
-		local e = entry(b, nil, rec.id)
-		seen(e, rec, time)
-		point(e, rec)
-		if kind == "loot" and rec.window == "fish" then
-			e.fish = true
-		elseif kind == "loot" then
-			e.opened = e.opened + 1
-			if GATHER[rec.window] then e.gather = GATHER[rec.window] end
-			-- live, a table; read back, Harvest's "id:n,id:n" text
-			if type(rec.items) == "table" then
-				for item, n in pairs(rec.items) do
-					if type(item) == "number" and type(n) == "number" then e.gave[item] = (e.gave[item] or 0) + n end
-				end
-			elseif type(rec.items) == "string" then
-				for item, n in rec.items:gmatch("(%d+):(%d+)") do
-					item = tonumber(item)
-					e.gave[item] = (e.gave[item] or 0) + tonumber(n)
-				end
+	end
+	if rec.src ~= "object" or not rec.id then return nil end
+	local e = entry(b, nil, rec.id)
+	seen(e, rec, time)
+	point(e, rec)
+	if kind == "loot" and rec.window == "fish" then
+		e.fish = true
+	elseif kind == "loot" then
+		e.opened = e.opened + 1
+		if GATHER[rec.window] then e.gather = GATHER[rec.window] end
+		-- live, a table; read back, Harvest's "id:n,id:n" text
+		if type(rec.items) == "table" then
+			for item, n in pairs(rec.items) do
+				if type(item) == "number" and type(n) == "number" then e.gave[item] = (e.gave[item] or 0) + n end
+			end
+		elseif type(rec.items) == "string" then
+			for item, n in rec.items:gmatch("(%d+):(%d+)") do
+				item = tonumber(item)
+				e.gave[item] = (e.gave[item] or 0) + tonumber(n)
 			end
 		end
-		return "object", rec.id
 	end
+	return "object", rec.id
+end
+byKind.object = function(b, rec, time, character, kind)
+	if rec.src ~= "object" or not rec.id then return nil end
+	local e = entry(b, nil, rec.id)
+	seen(e, rec, time)
+	point(e, rec)
+	if kind == "loot" and rec.window == "fish" then
+		e.fish = true
+	elseif kind == "loot" then
+		e.opened = e.opened + 1
+		if GATHER[rec.window] then e.gather = GATHER[rec.window] end
+		-- live, a table; read back, Harvest's "id:n,id:n" text
+		if type(rec.items) == "table" then
+			for item, n in pairs(rec.items) do
+				if type(item) == "number" and type(n) == "number" then e.gave[item] = (e.gave[item] or 0) + n end
+			end
+		elseif type(rec.items) == "string" then
+			for item, n in rec.items:gmatch("(%d+):(%d+)") do
+				item = tonumber(item)
+				e.gave[item] = (e.gave[item] or 0) + tonumber(n)
+			end
+		end
+	end
+	return "object", rec.id
+end
+-- the record kinds B.Add reads: its handlers' (and its facts', B.FACTS, which are its vendor's and
+-- trainer's)
+B.RECORD_KINDS = {}
+for kind in pairs(byKind) do B.RECORD_KINDS[#B.RECORD_KINDS + 1] = kind end
+table.sort(B.RECORD_KINDS)
+-- Fold one of Harvest's records (Model.lua's shape, live or read back) written at the server's
+-- time into b, by the character whose session it is (HarvestCharacterDB's ID; "?" when none).
+-- Returns what it changed: "npc" or "object" and its ID, "quest" and the quest a quest's own record
+-- (a turn-in, an objective's tick) names; nil for none.
+function B.Add(b, rec, time, character)
+	character = character or "?"
+	local add = byKind[rec.kind]
+	if add then return add(b, rec, time, character, rec.kind) end
 	return nil
 end
 
