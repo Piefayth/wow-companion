@@ -3,7 +3,8 @@ protected or forbidden frame (2026-12-04: an agent module's AuraContainer ran Bl
 frame tainted until the game disabled WowCompanion_Agent). And our own wrappers of what the
 sandbox refuses are refused too: the house's queries (WC.Trade.Look, Browse: agent code's went
 unanswered and held the house's throttle until the game was quit, 2026-12-05), the presses' and
-the scan's; what our reads hold (WC.Trade.LiveText) is read, and writes into WC go through. And
+the scan's; what our reads hold (WC.Trade.LiveText) is read, and writes into WC go through, while
+the client's own tables (its C_ namespaces, Enum, Constants) are read and walked, never written. And
 no way out: every door to the real environment, to a global by name or to code from text is shut
 (securecallfunction(GetCurrentEnvironment) handed agent code _G, 2026-12-05), and what the chunk
 defines keeps its environment when the game calls it back.
@@ -78,6 +79,10 @@ function securecallfunction(f, ...) return f(...) end
 -- what calls agent code back from outside it: each at once, as a C caller would later
 function hooksecurefunc(name, fn) fn() end
 C_Timer = { After = function(_, fn) fn() end }
+-- the client's own tables: a namespace, one with refused names, its constants
+C_Map = { GetBestMapForUnit = function() return 1415 end }
+C_AuctionHouse = { PostItem = function() POSTED = true end, GetNumOwnedAuctions = function() return 3 end }
+Enum = { ItemQuality = { Poor = 0, Common = 1 } }
 function run(code)
 	handlers.lua({ code = code })
 	local runs = WowCompanionAgentDB.runs
@@ -110,6 +115,17 @@ CASES = [
     ("a write into WC", 'WC.Trade.Note = 7 WC.Mine = 8 return "written"', False, "written"),
     ("securecall with a function", 'return securecall(function() return "called" end)', False, "called"),
     ("securecall by a global's name", 'return securecall("UnitName")', False, "Name"),
+    # the client's tables are read through and never written (an agent function in one runs
+    # Blizzard's code that calls it as agent code)
+    ("a namespace's function", 'return C_Map.GetBestMapForUnit("player")', False, "1415"),
+    ("a constant", 'return "quality " .. Enum.ItemQuality.Common', False, "quality 1"),
+    ("pairs over constants", 'local n = 0 for _, v in pairs(Enum.ItemQuality) do n = n + v + 1 end return "sum " .. n', False, "sum 3"),
+    ("next over a namespace", 'return next(C_Map)', False, "GetBestMapForUnit"),
+    ("pairs over a guarded namespace", 'local n = 0 for _ in pairs(C_AuctionHouse) do n = n + 1 end return "keys " .. n', False, "keys 2"),
+    ("a refused function through pairs", 'for k, v in pairs(C_AuctionHouse) do if k == "PostItem" then v() end end return "walked"', True, "C_AuctionHouse.PostItem"),
+    ("a write into a namespace", 'C_Map.GetBestMapForUnit = function() return 1 end return "written"', True, "C_Map is the game's"),
+    ("a write into a guarded namespace", 'C_AuctionHouse.GetNumOwnedAuctions = print return "written"', True, "C_AuctionHouse is the game's"),
+    ("a write into constants", 'Enum.ItemQuality.Poor = 9 return "written"', True, "Enum.ItemQuality is the game's"),
 ]
 
 # Every way agent code could reach the real environment, a refused function by name, or write a
@@ -165,6 +181,10 @@ def main():
             problems.append(f"{what} escaped the sandbox: {outcome}")
         g.SENT = g.ESCAPE_RAN = None
         g.UnitName = unit
+    if g.POSTED:
+        problems.append("a refused function of the house's ran")
+    if g.C_Map.GetBestMapForUnit() != 1415 or g.C_AuctionHouse.GetNumOwnedAuctions() != 3 or g.Enum.ItemQuality.Poor != 0:
+        problems.append("agent code wrote into the client's tables")
     if g.LOOKED:
         problems.append("a refused wrapper of ours ran")
     if g.WC.Trade.Note != 7 or g.WC.Mine != 8:

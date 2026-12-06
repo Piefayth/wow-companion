@@ -336,20 +336,47 @@ local function sandbox(run)
 		"ItemTransmogInfoMixin", "PlayerLocationMixin", "TransmogLocationMixin" }) do
 		if _G[name] ~= nil then rawset(env, name, _G[name]) end
 	end
-	-- a namespace with refused names in it (REFUSED_IN), a table within it so too; writes go through
-	local wrapped = {}
-	local function guarded(path, value, blocked)
-		wrapped[path] = wrapped[path] or setmetatable({}, {
-			__index = function(_, name)
-				local b = blocked[name]
-				if b == true then return refuse(path .. "." .. name) end
-				local v = value[name]
-				if type(b) == "table" and type(v) == "table" then return guarded(path .. "." .. name, v, b) end
-				return v
-			end,
-			__newindex = function(_, name, v) value[name] = v end,
-		})
+	-- A table handed out through a proxy: a namespace with refused names in it (REFUSED_IN), and
+	-- every one of the client's own (its namespaces, each named C_..., and its constants, Enum and
+	-- Constants), which is read-only with every table within it: a function of agent code put into
+	-- one runs Blizzard's code that calls it as agent code (docs/game-code-rules.md: never replace
+	-- their globals). Into ours (WC) writes go through. pairs and next walk a proxy's table, each
+	-- value read through the proxy.
+	local wrapped, reals = {}, setmetatable({}, { __mode = "k" })
+	local function guarded(path, value, blocked, readOnly)
+		if not wrapped[path] then
+			local proxy = setmetatable({}, {
+				__index = function(_, name)
+					local b = blocked and blocked[name]
+					if b == true then return refuse(path .. "." .. name) end
+					local v = value[name]
+					if type(v) == "table" and (readOnly or type(b) == "table") then
+						return guarded(path .. "." .. tostring(name), v, type(b) == "table" and b or nil, readOnly)
+					end
+					return v
+				end,
+				__newindex = function(_, name, v)
+					if readOnly then error(("%s is the game's: companion code never writes into it"):format(path), 2) end
+					value[name] = v
+				end,
+			})
+			wrapped[path], reals[proxy] = proxy, value
+		end
 		return wrapped[path]
+	end
+	local function walk(t, k)
+		local real = reals[t]
+		if not real then return next(t, k) end
+		local key = next(real, k)
+		if key ~= nil then return key, t[key] end
+	end
+	rawset(env, "next", walk)
+	rawset(env, "pairs", function(t)
+		if reals[t] then return walk, t, nil end
+		return pairs(t)
+	end)
+	local function clients(key)
+		return type(key) == "string" and (key:sub(1, 2) == "C_" or key == "Enum" or key == "Constants")
 	end
 	setmetatable(env, {
 		__index = function(_, key)
@@ -369,8 +396,8 @@ local function sandbox(run)
 				return refuse(key)
 			end
 			local value = _G[key]
-			local blocked = REFUSED_IN[key]
-			if blocked and type(value) == "table" then return guarded(key, value, blocked) end
+			local blocked, readOnly = REFUSED_IN[key], clients(key)
+			if (blocked or readOnly) and type(value) == "table" then return guarded(key, value, blocked, readOnly) end
 			return value
 		end,
 		__newindex = function(_, key, value)
