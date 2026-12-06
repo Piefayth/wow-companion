@@ -215,16 +215,27 @@ def scenarios():
     S.tick(R.WAIT + 0.1)
     check("unknown: never said, it ends unsent, saying so", S.ended[a].times == 1 and "did not say" in S.ended[a].text and calls(S) == [])
 
-    # a deep ladder: the rest asked batch by batch, at most MORE, then the look ends with what was read
+    # a deep ladder: the rest asked batch by batch while the throttle allows, past six, until full
     lua, S = fresh_world()
     n = S.look(2672)
     S.commodity(2672, lua.table(lua.table(69, 40)), False)
     for _ in range(10):
         S.answer("COMMODITY_SEARCH_RESULTS_ADDED", 2672)
     more = calls(S).count("RequestMoreCommoditySearchResults")
-    check(f"ladder: {more} more batches asked, MORE - 1 at most", more == R.MORE - 1)
-    check("ladder: ended once, short of full", S.ended[n].times == 1 and S.ended[n].look.full is False)
+    check(f"ladder: {more} more batches asked, every one the house had (10)", more == 10 and S.ended[n].times == 0)
+    S.commodity(2672, lua.table(lua.table(69, 40)), True)
+    S.answer("COMMODITY_SEARCH_RESULTS_ADDED", 2672)
+    check("ladder: ended once, full", S.ended[n].times == 1 and S.ended[n].look.full is True)
     check("ladder: nothing into a busy throttle", not violations(S))
+    # another look asked meanwhile: the deep one ends at the batch it has read, the other goes out
+    lua, S = fresh_world()
+    n = S.look(2672)
+    S.commodity(2672, lua.table(lua.table(69, 40)), False)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2672)
+    o = S.look(2318)
+    S.answer("COMMODITY_SEARCH_RESULTS_ADDED", 2672)
+    check(f"ladder: ended short for the look waiting ({calls(S)})", S.ended[n].times == 1 and S.ended[n].look.full is False
+          and calls(S)[-1] == "SendSearchQuery" and S.lastQuery()[1] == 2318)
 
     # a browse asked while a look is out waits for it; the look's answer lets it go
     lua, S = fresh_world()

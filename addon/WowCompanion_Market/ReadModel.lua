@@ -36,9 +36,11 @@
 local R = {}
 WC.ReadModel = R
 
--- a look asks for the rest of its rows MORE batches at most (each is a message to the house, and a
--- deep ladder has hundreds): one that stopped short says so (look.full false, look.total every unit)
-R.MORE, R.ANSWER, R.WAIT = 6, 5, 10
+-- a look asks for the rest of its rows batch by batch, each only while the throttle is ready, until
+-- the house has sent them all; when another query of ours waits (a look, a browse) it ends at the
+-- batch it has read and that one goes out (six batches at most had cut a deep ladder short whatever
+-- the throttle allowed). One that stopped short says so (look.full false, look.total every unit)
+R.ANSWER, R.WAIT = 5, 10
 local LOOK_ROWS = 15
 
 -- the one way an item's listings are asked (a look, and the purchase's own search, PurchaseModel.lua):
@@ -290,7 +292,7 @@ function R.New(g)
 		moved = g.clock()
 		local w = looking[id]
 		w.got = (w.got or 0) + 1
-		if not l.full and w.got < R.MORE then
+		if not l.full and #waiting == 0 and not nextBrowse then
 			out.more = true
 			arm()
 		else
