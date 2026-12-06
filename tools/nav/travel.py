@@ -5,50 +5,58 @@ dungeons' entrances, written as addon/WowCompanion_Nav/TravelData.lua (read by T
     python -I tools/nav/travel.py          builds and writes it, and prints what it holds
     build() -> the data as Python values (tools/test_travel.py holds the written file to it)
 
-From the tables of the client's running build (gamedata.py, wago.tools), nothing else:
-  TaxiNodes      a node's continent, place and height, and side: a node with Alliance's mount only is
-                 Alliance's (MountCreatureID_0), Horde's only Horde's (_1), both both, neither a
-                 transport's (no master stands there)
+From the tables of the client's running build (gamedata.py, wago.tools):
+  TaxiNodes      a node's continent, place and height, and side by the mount its masters give: the
+                 gryphon's (MountCreatureID_1) Alliance's, the wind rider's (_0) Horde's, both both
+                 (Stormwind is 2, Orgrimmar 23); a node no kept flight path names is left out (old,
+                 quest-only and transports' nodes)
   TaxiPath, TaxiPathNode
-                 every path's points, in order. A flight path (both ends masters' nodes) is kept as its
-                 length, its base cost, its second and next to last points (a flight through a node
-                 joins its paths there, Travel.lua) and its track for drawing (TRACK yards off the
-                 points at most, its ends whole). A path
-                 with stops (a point flagged STOP, with its Delay in seconds: only transports' paths
-                 have them) is a transport's loop: its course, a leg a continent (a boat crossing to
-                 another continent jumps from one leg to the next), and its stops with their waits.
-                 How fast a transport goes is the server's, so its loop's period is not here: Harvest's
-                 ride records measure it (player/research/own-navigation-plan-2026-12-05.md)
+                 every path's points, in order. A flight path (two masters' nodes, not one node to
+                 itself: those are quests' scripted flights) is kept as its length, its base cost, its
+                 second and next to last points (a flight through a node joins its paths there,
+                 Travel.lua) and its track for drawing (TRACK yards off the points at most, its ends
+                 whole). A path with stops (a point flagged STOP, with its Delay in seconds: only
+                 transports' paths have them) at two places or more is a boat's or zeppelin's loop: its
+                 course in legs (a new leg at another continent, and after a point flagged TELEPORT,
+                 where the transport is moved: Orgrimmar to Grom'gol's 13,685 yd) and its stops with
+                 their waits. How fast a transport goes is the server's, so its loop's period is not
+                 here: Harvest's ride records measure it (player/research/own-navigation-plan-2026-12-05.md)
   TransportAnimation
                  each lift's (and the tram's) frames: the time into its cycle and its offset from its
                  place, so its period and its rise; where it stands is the server's, learned from play
   Map            each instance's entrance outside: the place a ghost walks to (Corpse_0, Corpse_1 on
-                 CorpseMapID)
-And one thing play shows: how long a flight takes, as EG Link's players timed it (CC BY 4.0: the
-Compendium's pack of their routes, addon/Compendium_EGLink/Data_route1.lua, its most often timed seconds
-and how many players' files): a flight path a player timed flown direct keeps their seconds (`seconds`,
-`players`), since the server's track is not always the client's (The Sepulcher to Tarren Mill: 74 s by
-three players, 95.7 s along the client's track). Credited in the addon's LICENSE-DATA.txt.
+                 CorpseMapID), but a map the client names "<unused>"
+And from play, EG Link's players' flights (CC BY 4.0: eglink_pack.combined(), their most often timed
+seconds of each path flown direct, and how many players' files timed it):
+  speed          the median of their direct flights' tracks' yards over their seconds (29.96 yd/s)
+  seconds        a path's own, where theirs is off its track's yards at that speed by more than DIRECT:
+                 the server flies another track there (The Sepulcher to Tarren Mill: 74 s by three
+                 players, 95.7 along the client's track); credited in the addon's LICENSE-DATA.txt
 Names are the client's English ones (enUS), for the words a planner says until the game names them.
 """
 import math
 import os
+import statistics
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data"))
+import eglink_pack  # noqa: E402
 import gamedata  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ROUTES = os.path.join(ROOT, "addon", "Compendium_EGLink", "Data_route1.lua")
 
+TELEPORT = 1     # TaxiPathNode.Flags bit: the transport is moved from here to the next point
 STOP = 2         # TaxiPathNode.Flags bit: the transport waits here, Delay seconds
+DIRECT = 1.5     # seconds: a timed flight off its track by more is another track (a timing is whole seconds, its
+                 # start and end each a moment of the game's: the 127 others' worst is 1.2)
 TRACK = 5.0      # yards: a drawn track's greatest distance from the path's own points
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Nav", "TravelData.lua")
 LICENSE = os.path.join(ROOT, "addon", "WowCompanion_Nav", "LICENSE-DATA.txt")
 
 
 def _side(r):
-    a, h = r["MountCreatureID_0"] != "0", r["MountCreatureID_1"] != "0"
+    h, a = r["MountCreatureID_0"] != "0", r["MountCreatureID_1"] != "0"
     return {(True, False): "A", (False, True): "H", (True, True): "B"}.get((a, h))
 
 
@@ -86,14 +94,14 @@ def simplify(pts, tol=TRACK):
 
 
 def routes():
-    """EG Link's routes as the Compendium's pack holds them: (hops as node ids, seconds or None, players)."""
-    import re
+    """EG Link's players' routes, every build combined: (hops as node ids from the start, their most often
+    timed seconds or None, how many players' files)."""
     out = []
-    for _, body in re.findall(r'd\[(\d+)\]="([^"]*)"', open(ROUTES, encoding="utf-8").read()):
-        for part in body.split(";"):
-            f = part.split(",")
-            if f[3]:
-                out.append(([int(h) for h in f[3].split("-")], int(f[2]) if f[2] else None, int(f[5] or 0)))
+    for a, tos in sorted(eglink_pack.combined().route.items()):
+        for b, r in sorted(tos.items()):
+            if r["hops"]:
+                seconds = max(r["seconds"].items(), key=lambda kv: (kv[1], -kv[0]))[0] if r["seconds"] else None
+                out.append((list(r["hops"]), seconds, r.get("sources", 0)))
     return out
 
 
@@ -114,28 +122,34 @@ def build():
         if not rows:
             continue
         if any(int(p["Flags"]) & STOP for p in rows):
-            legs, stops = [], []
+            legs, stops, moved = [], [], False
             for p in rows:
                 c = int(p["ContinentID"])
-                if not legs or legs[-1]["c"] != c:
+                if moved or not legs or legs[-1]["c"] != c:
                     legs.append({"c": c, "points": []})
                 legs[-1]["points"].append(_point(p))
                 if int(p["Flags"]) & STOP:
                     stops.append({"c": c, "at": _point(p), "wait": int(p["Delay"])})
+                moved = bool(int(p["Flags"]) & TELEPORT)
+            if len(stops) < 2:
+                continue  # a loop that stops at one place carries nobody anywhere (Naxxramas's)
             for leg in legs:
                 leg["yards"] = _length(leg["points"])
                 leg["points"] = simplify(leg["points"])
             transports[pid] = {"legs": legs, "stops": stops}
             continue
-        if a not in nodes or b not in nodes or not nodes[a]["side"] or not nodes[b]["side"]:
+        if a == b or a not in nodes or b not in nodes or not nodes[a]["side"] or not nodes[b]["side"]:
             continue
         pts = [_point(p) for p in rows]
         flights.setdefault(a, {})[b] = {"yards": _length(pts), "cost": int(r["Cost"]), "track": simplify(pts),
                                         "second": pts[1], "penult": pts[-2]}
-    for hops, seconds, players in routes():
-        f = flights.get(hops[0], {}).get(hops[-1]) if len(hops) == 2 else None
-        if f and seconds:
-            f["seconds"], f["players"] = seconds, players
+    timed = [(flights[h[0]][h[1]], t, n) for h, t, n in routes() if t and len(h) == 2 and h[1] in flights.get(h[0], {})]
+    speed = statistics.median(f["yards"] / t for f, t, _ in timed)
+    for f, t, n in timed:
+        if abs(f["yards"] / speed - t) > DIRECT:
+            f["seconds"], f["players"] = t, n
+    used = {a for a in flights} | {b for tos in flights.values() for b in tos}
+    nodes = {i: n for i, n in nodes.items() if i in used}
     lifts = {}
     for r in gamedata.table("TransportAnimation"):
         lifts.setdefault(int(r["TransportID"]), []).append((int(r["TimeIndex"]), float(r["Pos_0"]), float(r["Pos_1"]),
@@ -143,10 +157,11 @@ def build():
     lifts = {t: {"period": max(f[0] for f in frames), "frames": sorted(frames)} for t, frames in lifts.items()}
     entrances = {}
     for r in gamedata.table("Map"):
-        if r["InstanceType"] in ("1", "2") and r["CorpseMapID"] not in ("", "-1") and (r["Corpse_0"], r["Corpse_1"]) != ("0", "0"):
+        if r["InstanceType"] in ("1", "2") and r["CorpseMapID"] not in ("", "-1") and (r["Corpse_0"], r["Corpse_1"]) != ("0", "0") \
+                and not r["MapName_lang"].startswith("<unused>"):
             entrances[int(r["ID"])] = {"c": int(r["CorpseMapID"]), "x": float(r["Corpse_0"]), "y": float(r["Corpse_1"]),
                                        "name": r["MapName_lang"]}
-    return {"build": gamedata.game_build(), "nodes": nodes, "flights": flights, "transports": transports, "lifts": lifts,
+    return {"build": gamedata.game_build(), "speed": round(speed, 2), "nodes": nodes, "flights": flights, "transports": transports, "lifts": lifts,
             "entrances": entrances}
 
 
@@ -156,11 +171,12 @@ CREDIT = """WoW Companion: Navigation, its data
 TravelData.lua is made by tools/nav/travel.py in the WoW Companion repository from the game client's
 own tables (World of Warcraft (c) Blizzard Entertainment: names, places and tracks are Blizzard's).
 
-The flights' `seconds` and `players` are from Efficient Games (https://efficient.games), licensed under
-CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/): EG Link output for World of Warcraft: Forever,
-https://github.com/JIVESCORP/eg-link-output-wowf, as the Compendium's pack of it holds them
-(addon/Compendium_EGLink, whose LICENSE-DATA.txt names the commit). Changes made: of each flight its
-players flew direct, the most often timed seconds and how many players' files timed it, nothing else.
+The flights' `speed`, and `seconds` and `players` where a flight is off its client track, are from Efficient
+Games (https://efficient.games), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/):
+EG Link output for World of Warcraft: Forever, https://github.com/JIVESCORP/eg-link-output-wowf, at the
+commit tools/data/eglink.py pins, every build combined as the Compendium's pack combines them. Changes
+made: of each flight its players flew direct, the most often timed seconds and how many players' files
+timed it; the speed is their median over the client's tracks.
 """
 
 
@@ -177,9 +193,9 @@ def _flat(pts):
 
 
 def lua(d):
-    out = ["-- Generated by tools/nav/travel.py from the game client's own tables (build %s); never edited by hand." % d["build"],
-           "-- What each table holds is Travel.lua's header.",
-           "WowCompanionNavData = {", "build = %s," % _str(d["build"]), "nodes = {"]
+    out = ["-- Generated by tools/nav/travel.py from the game client's own tables (build %s) and EG Link's players' timed" % d["build"],
+           "-- flights (CC BY 4.0: LICENSE-DATA.txt); never edited by hand. What each table holds is Travel.lua's header.",
+           "WowCompanionNavData = {", "build = %s," % _str(d["build"]), "speed = %s," % _num(d["speed"]), "nodes = {"]
     for i, n in sorted(d["nodes"].items()):
         out.append("[%d]={c=%d,x=%s,y=%s,z=%s,side=%s,name=%s}," % (i, n["c"], _num(n["x"]), _num(n["y"]), _num(n["z"]),
                                                                     _str(n["side"]) if n["side"] else "nil", _str(n["name"])))

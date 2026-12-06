@@ -4,8 +4,9 @@ WoW Companion: Navigation, its data
 TravelData.lua is made by tools/nav/travel.py in the WoW Companion repository from the game client's
 own tables (World of Warcraft (c) Blizzard Entertainment: names, places and tracks are Blizzard's).
 
-The flights' `seconds` and `players` are from Efficient Games (https://efficient.games), licensed under
-CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/): EG Link output for World of Warcraft: Forever,
-https://github.com/JIVESCORP/eg-link-output-wowf, as the Compendium's pack of it holds them
-(addon/Compendium_EGLink, whose LICENSE-DATA.txt names the commit). Changes made: of each flight its
-players flew direct, the most often timed seconds and how many players' files timed it, nothing else.
+The flights' `speed`, and `seconds` and `players` where a flight is off its client track, are from Efficient
+Games (https://efficient.games), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/):
+EG Link output for World of Warcraft: Forever, https://github.com/JIVESCORP/eg-link-output-wowf, at the
+commit tools/data/eglink.py pins, every build combined as the Compendium's pack combines them. Changes
+made: of each flight its players flew direct, the most often timed seconds and how many players' files
+timed it; the speed is their median over the client's tracks.

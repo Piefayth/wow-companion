@@ -1,24 +1,25 @@
 """Our travel facts and flight rules against what players recorded (python -I tools/test_travel.py; needs lupa).
 
-  1. addon/WowCompanion_Nav/TravelData.lua is what tools/nav/travel.py makes of the client's tables now
-     (never stale, never edited by hand), and loads under Lua 5.1 with Travel.lua
-  2. every flight EG Link's players timed direct, against its track's yards at WC.Travel.SPEED: the
-     speed their times give is SPEED (to SPEED_TO), and the legs off it by more than DIRECT are the
-     ones Travel.lua's header names (the server flies another track), whose players' seconds the data keeps
-  3. every flight they timed through nodes, against WC.Travel.FlightSeconds of their hops (the paths
-     joined without the nodes' own points): none recorded longer than ours by more than DIRECT (a
-     timing begun late is shorter, one ended late never happened), and those within LATE of it
-     within JOINED of it on the median
-  4. every route they flew through nodes is WC.Travel.Flight's shortest over some set of nodes they
-     knew (the nodes our route takes that theirs does not, left out until it is theirs), but the ones
-     flown from Thunder Bluff to the Crossroads through Camp Taurajo (the finding in Travel.lua's
-     header): those, and no others, are not
-  5. every transport's loop has stops with waits, on its legs' continents; every lift a period and a
-     rise; every entrance is on a continent
-EG Link's routes are read from the Compendium's pack of them (addon/Compendium_EGLink/Data_route1.lua).
+  1. addon/WowCompanion_Nav/TravelData.lua is what tools/nav/travel.py makes now (never stale, never edited
+     by hand), and loads under Lua 5.1 with Travel.lua; sides by anchors (Stormwind 2 Alliance's,
+     Orgrimmar 23 Horde's); no node no flight names, no flight from a node to itself
+  2. EG Link's players' timed direct flights: every one within travel.DIRECT of its track's yards at the
+     data's speed but the ones Travel.lua's header names (FASTER: flown off their tracks), whose players'
+     seconds, and only theirs, the data keeps
+  3. their timed flights through nodes, against WC.Travel.FlightSeconds of their hops: none recorded
+     longer than ours by more than travel.DIRECT (a timing begun late is shorter, one ended late never
+     happened); of the joinings at a node (dropping 0, 1 or 2 points each side), the data's (1) is the
+     nearest their times on the median, over the flights within LATE of it and of no leg off its track
+  4. every route they flew through nodes is WC.Travel.Flight's shortest over some set of nodes they knew
+     (the nodes our route takes that theirs does not, left out until it is theirs), but the ones flown
+     from Thunder Bluff to the Crossroads through Camp Taurajo (DETOUR, Travel.lua's header): those, and
+     no others; printed: how many are ours with their whole side known
+  5. every transport's loop stops at two places or more with waits, on its legs' continents, and no leg
+     jumps (a step longer than the loop's own longest between stops at a continent's ordinary spacing,
+     JUMP); every lift a period and a rise; every entrance on a continent
 """
+import math
 import os
-import re
 import statistics
 import sys
 
@@ -26,17 +27,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "nav"))
 import luagame  # noqa: E402  (contained)
+import gamedata  # noqa: E402
 import travel  # noqa: E402
 
-ROOT = os.path.dirname(HERE)
-NAV = os.path.join(ROOT, "addon", "WowCompanion_Nav")
-ROUTES = os.path.join(ROOT, "addon", "Compendium_EGLink", "Data_route1.lua")
-DIRECT = 1.5   # seconds: a direct flight's recorded time from ours, at most
-SPEED_TO = 0.05  # yards a second
-FASTER = {(10, 13), (13, 10), (11, 21), (53, 3242), (3242, 53)}  # flown faster than their client tracks
-LATE = 5.0     # seconds: a multi-hop time recorded shorter than ours by more is a timing begun late
-JOINED = 1.0   # seconds: the median of the rest from ours, at most
-DETOUR = ("22", "77", "25")  # Thunder Bluff through Camp Taurajo to the Crossroads
+NAV = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Nav")
+LATE = 5.0      # seconds: a multi-hop time recorded shorter than ours by more is a timing begun late
+JUMP = 2000.0   # yards: no transport's course steps farther between two points of one leg (the client's
+                # spacing is under 2,000; the moves it marks TELEPORT are 4,500 and 13,685)
+FASTER = {(10, 13), (13, 10), (11, 21), (53, 3242), (3242, 53)}  # flown off their client tracks
+DETOUR = (22, 77, 25)  # Thunder Bluff through Camp Taurajo to the Crossroads
 
 problems = []
 
@@ -46,84 +45,113 @@ def check(what, ok):
         problems.append(what)
 
 
-def routes():
-    """EG Link's routes: (hops as node ids, seconds or None, sources)."""
-    text = open(ROUTES, encoding="utf-8").read()
+def tracks():
+    """Every path's whole points, from the client's tables: {(from, to): [(x, y, z), ...]}."""
+    pts, ends = {}, {}
+    for r in gamedata.table("TaxiPath"):
+        ends[r["ID"]] = (int(r["FromTaxiNode"]), int(r["ToTaxiNode"]))
+    for r in gamedata.table("TaxiPathNode"):
+        pts.setdefault(r["PathID"], []).append((int(r["NodeIndex"]), (float(r["Loc_0"]), float(r["Loc_1"]), float(r["Loc_2"]))))
+    return {ends[p]: [q for _, q in sorted(v)] for p, v in pts.items() if p in ends}
+
+
+def joined(paths, k):
     out = []
-    for _, body in re.findall(r'd\[(\d+)\]="([^"]*)"', text):
-        for part in body.split(";"):
-            f = part.split(",")
-            if f[3]:
-                out.append((f[3].split("-"), int(f[2]) if f[2] else None, int(f[5] or 0)))
-    return out
+    for i, p in enumerate(paths):
+        out += p[k if i else 0:len(p) - k if i < len(paths) - 1 else len(p)]
+    return sum(math.dist(a, b) for a, b in zip(out, out[1:]))
 
 
 def main():
     data = travel.build()
     written = open(os.path.join(NAV, "TravelData.lua"), encoding="utf-8").read()
     check("1 TravelData.lua is not what tools/nav/travel.py makes now: run it", written == travel.lua(data))
+    check("1 sides: Stormwind %s, Orgrimmar %s" % (data["nodes"][2]["side"], data["nodes"][23]["side"]),
+          data["nodes"][2]["side"] == "A" and data["nodes"][23]["side"] == "H")
+    named = {a for a in data["flights"]} | {b for tos in data["flights"].values() for b in tos}
+    check("1 nodes no flight names", set(data["nodes"]) == named)
+    check("1 a flight from a node to itself", all(a not in tos for a, tos in data["flights"].items()))
     lua = luagame.runtime()
     lua.execute("WC = {}")
     lua.execute(written)
     lua.execute(open(os.path.join(NAV, "Travel.lua"), encoding="utf-8").read())
     T = lua.eval("WC.Travel")
-    flights = sum(len(v) for v in data["flights"].values())
-    check("1 the flights read back", sum(1 for a in T.Data.flights.values() for _ in a.values()) == flights)
+    speed = float(T.Data.speed)
 
     def seconds(hops):
-        s, _ = T.FlightSeconds(int(hops[0]), lua.table_from([int(h) for h in hops[1:]]))
+        s, _ = T.FlightSeconds(hops[0], lua.table_from(hops[1:]))
         return s
 
-    rs = routes()
-    speed = float(T.SPEED)
-    direct = [(h, t, data["flights"][int(h[0])][int(h[1])]["yards"]) for h, t, _ in rs if t and len(h) == 2]
-    check("2 the timed direct flights' speed is %.2f, Travel.lua says %.2f" % (statistics.median(y / t for h, t, y in direct), speed),
-          abs(statistics.median(y / t for h, t, y in direct) - speed) <= SPEED_TO)
-    off = {(int(h[0]), int(h[1])): y / speed - t for h, t, y in direct}
-    faster = {k for k, v in off.items() if abs(v) > DIRECT}
+    rs = travel.routes()
+    direct = [(h, t) for h, t, _ in rs if t and len(h) == 2 and h[1] in data["flights"].get(h[0], {})]
+    off = {(h[0], h[1]): data["flights"][h[0]][h[1]]["yards"] / speed - t for h, t in direct}
+    faster = {k for k, v in off.items() if abs(v) > travel.DIRECT}
     check("2 the legs off their tracks are %s, Travel.lua's header names %s" % (sorted(faster), sorted(FASTER)), faster == FASTER)
-    worst = max((abs(v) for k, v in off.items() if k not in faster), default=0)
-    timed = {(a, b) for a, tos in data["flights"].items() for b, f in tos.items() if "seconds" in f}
-    check("2 every timed direct flight's seconds are in the data", {(int(h[0]), int(h[1])) for h, t, _ in rs if t and len(h) == 2} <= timed)
-    multi = [(h, t, seconds(h)) for h, t, _ in rs if t and len(h) > 2]
-    longer = [(h, t, round(ours, 1)) for h, t, ours in multi if t - ours > DIRECT]
-    check("3 multi-hop flights recorded longer than ours: %s" % longer, not longer)
-    near = [ours - t for h, t, ours in multi if ours - t <= LATE]
-    late = len(multi) - len(near)
-    check("3 the multi-hop flights' median %.2f s from ours (at most %.1f)" % (statistics.median(near), JOINED),
-          abs(statistics.median(near)) <= JOINED)
+    kept = {(a, b) for a, tos in data["flights"].items() for b, f in tos.items() if "seconds" in f}
+    check("2 the legs whose players' seconds the data keeps are %s" % sorted(kept), kept == faster)
+    worst = max(abs(v) for k, v in off.items() if k not in faster)
 
-    def flies(hops):
-        side = data["nodes"][int(hops[0])]["side"]
-        known = {n for n, v in data["nodes"].items() if v["side"] in ("B", side) or side == "B"} | {int(h) for h in hops}
-        want = [int(h) for h in hops[1:]]
-        for _ in range(10):
-            got = T.Flight(int(hops[0]), int(hops[-1]), lambda n: n in known)
-            got = list(got[1].values()) if got and got[1] else None
-            if got == want or got is None:
-                return got == want
-            known -= set(got) - set(want)
-        return False
+    multi = [(h, t, seconds(h)) for h, t, _ in rs if t and len(h) > 2]
+    longer = [(h, t, round(ours, 1)) for h, t, ours in multi if t - ours > travel.DIRECT]
+    check("3 multi-hop flights recorded longer than ours: %s" % longer, not longer)
+    paths = tracks()
+    fair = [(h, t) for h, t, ours in multi if ours - t <= LATE and not any((a, b) in faster for a, b in zip(h, h[1:]))]
+    medians = {k: statistics.median(joined([paths[(a, b)] for a, b in zip(h, h[1:])], k) / speed - t for h, t in fair)
+               for k in (0, 1, 2)}
+    check("3 the joining nearest the players' times drops %s points (medians %s), the data's 1" % (
+        min(medians, key=lambda k: abs(medians[k])), {k: round(v, 2) for k, v in medians.items()}),
+        min(medians, key=lambda k: abs(medians[k])) == 1)
+    near = [ours - t for h, t, ours in multi if ours - t <= LATE]
+
+    def side_known(start):
+        side = data["nodes"][start]["side"]
+        return {n for n, v in data["nodes"].items() if v["side"] == "B" or v["side"] == side or side == "B"}
+
+    def route(start, end, known):
+        got = T.Flight(start, end, lambda n: n in known)
+        return list(got[1].values()) if got and got[1] else None
+
+    whole = removed = 0
+    unexplained = []
     multi_routes = [h for h, _, _ in rs if len(h) > 2]
-    unexplained = [h for h in multi_routes if not flies(h)]
-    detour = [h for h in unexplained if "-".join(DETOUR) in "-".join(h)]
-    check("4 routes no set of known nodes explains: %s" % [h for h in unexplained if h not in detour], len(detour) == len(unexplained))
-    check("4 the Thunder Bluff detour is no longer flown through Camp Taurajo: Travel.lua's finding is stale", detour)
+    for h in multi_routes:
+        known = side_known(h[0]) | set(h)
+        got = route(h[0], h[-1], known)
+        if got == h[1:]:
+            whole += 1
+            continue
+        for _ in range(10):
+            if got is None or got == h[1:]:
+                break
+            known -= set(got) - set(h)
+            got = route(h[0], h[-1], known)
+        if got == h[1:]:
+            removed += 1
+        else:
+            unexplained.append(h)
+    detour = [h for h in unexplained if any(tuple(h[i:i + 3]) == DETOUR for i in range(len(h) - 2))]
+    check("4 routes no set of known nodes explains: %s" % [h for h in unexplained if h not in detour], detour == unexplained)
+    check("4 no route is flown through Camp Taurajo any more: Travel.lua's finding is stale", detour)
 
     for pid, t in data["transports"].items():
         conts = {leg["c"] for leg in t["legs"]}
-        check("5 transport %d: stops %s" % (pid, t["stops"]), len(t["stops"]) >= 1 and all(s["wait"] > 0 and s["c"] in conts for s in t["stops"]))
+        check("5 transport %d: stops %s" % (pid, t["stops"]), len(t["stops"]) >= 2 and all(s["wait"] > 0 and s["c"] in conts for s in t["stops"]))
+        for leg in t["legs"]:
+            step = max((math.dist(a, b) for a, b in zip(leg["points"], leg["points"][1:])), default=0)
+            check("5 transport %d: a leg steps %.0f yd" % (pid, step), step <= JUMP)
     for tid, l in data["lifts"].items():
         rise = max(f[3] for f in l["frames"]) - min(f[3] for f in l["frames"])
-        check("5 lift %d: period %d, rise %.1f" % (tid, l["period"], rise), l["period"] > 0 and len(l["frames"]) >= 2)
+        check("5 lift %d: period %d, rise %.1f" % (tid, l["period"], rise), l["period"] > 0 and rise > 0)
     check("5 entrances on continents", data["entrances"] and all(e["c"] in (0, 1) for e in data["entrances"].values()))
 
-    print("travel: %d nodes, %d flights, %d transports, %d lifts, %d entrances; EG Link's %d direct flights within %.2f s "
-          "(%d flown off their tracks), %d multi-hop within %.1f s of ours (median %.2f, %d timed late), %d of %d multi-hop routes flown as ours "
-          "(%d through Camp Taurajo)" % (
-              len(data["nodes"]), flights, len(data["transports"]), len(data["lifts"]), len(data["entrances"]), len(direct),
-              worst, len(faster), len(near), LATE, statistics.median(near), late,
-              len(multi_routes) - len(unexplained), len(multi_routes), len(detour)))
+    print("travel: %d nodes, %d flights, %d transports, %d lifts, %d entrances; speed %.2f yd/s; EG Link's %d timed direct "
+          "flights, %d on their tracks within %.2f s, %d off them; %d multi-hop within %.1f s of ours (median %.2f, %d timed "
+          "late), joinings' medians %s; %d multi-hop routes: %d ours with the side known, %d with nodes they did not know, "
+          "%d through Camp Taurajo" % (
+              len(data["nodes"]), sum(len(v) for v in data["flights"].values()), len(data["transports"]), len(data["lifts"]),
+              len(data["entrances"]), speed, len(direct), len(direct) - len(faster), worst, len(faster), len(near), LATE,
+              statistics.median(near), len(multi) - len(near), {k: round(v, 2) for k, v in medians.items()},
+              len(multi_routes), whole, removed, len(detour)))
     for p in problems:
         print("FAILED:", p)
     sys.exit(1 if problems else 0)

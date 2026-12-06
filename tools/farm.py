@@ -15,7 +15,7 @@ players' kills on Forever (EG Link), never a server emulator's database.
                                          of its sources
 
 What it reads, every time (nothing remembered but EG Link's download, combined once a commit,
-cached in FOLDER, farm/ in the companion's folder):
+eglink_pack.combined's cache):
   - the loot recorder (WowCompanion_Loot's saved variables, as of the last reload): kills,
     corpses opened or found empty with their coin and items, skins, and when each kill was (the pace)
   - EG Link's Forever data (tools/data/eglink.py, pinned; Efficient Games, CC BY 4.0): what other
@@ -48,7 +48,6 @@ assumption the output names: a creature that hits back or stands far apart can h
 import collections
 import glob
 import os
-import pickle
 import re
 import statistics
 import sys
@@ -61,18 +60,15 @@ import items  # noqa: E402
 import recipes  # noqa: E402
 import market  # noqa: E402
 import game  # noqa: E402
-import eglink  # noqa: E402
 import eglink_pack  # noqa: E402
 
 GAME = game.need()
 SAVED = os.path.join(GAME, "WTF", "Account")
-FOLDER = os.path.join(gd.HOME, "farm")
 CUT, PRICE_DAYS = 0.05, 3
 MEASURED = 20     # corpses with a known result before a creature's worth is called measured
 RUN_GAP = 120     # seconds between kills that still make one run
 RUN_KILLS = 10    # kills before a run counts toward a pace
 PACE_DAYS = 7     # the usual pace is the runs of these last days: the level and gear of now
-FORM = 1          # what others() keeps: a change makes a new cache
 CRITTER = 8       # the game's CreatureType for critters
 ZONE = "3"        # the game's UiMap type of a zone (an instance's map is another)
 KINDS = ("coin", "grey", "cloth", "trade goods", "gear", "recipe", "other", "skin")
@@ -173,21 +169,6 @@ def loot_record():
 
 
 # --- other players' records: EG Link ------------------------------------------------------------
-
-def others():
-    """EG Link's Forever data, every build of the live product combined (eglink_pack.Pack, the
-    Compendium's own combination), cached once a pinned commit."""
-    os.makedirs(FOLDER, exist_ok=True)
-    cache = os.path.join(FOLDER, "eglink-%s-%d.pkl" % (eglink.COMMIT[:12], FORM))
-    if os.path.exists(cache):
-        return pickle.load(open(cache, "rb"))
-    print("combining EG Link's builds (once a commit)...", file=sys.stderr)
-    pack = eglink_pack.Pack()
-    for b in eglink.builds():
-        pack.add(b)
-    pickle.dump(pack, open(cache, "wb"))
-    return pack
-
 
 def parse_key(key):
     """A loot source's key ("npc:123|quest|spell:10768|bountifulHarvest:2|group") as
@@ -348,7 +329,7 @@ def vendors(pack=None):
     """[(npc, item, limited stock or 0, copper each at a neutral standing, stack)] of other players'
     shop reads (EG Link), the wares bought for gold alone (one costing items or a currency is
     left out): what crafts.py prices a reagent bought from a vendor at."""
-    pack = pack or others()
+    pack = pack or eglink_pack.combined()
     out = []
     for npc, v in pack.vendor.items():
         for row in v["rows"].split(";"):
@@ -546,7 +527,7 @@ def rank(args):
     level = int(rest[0]) if rest else own_level
     record, saved = loot_record()
     v = Values(side)
-    pack, maps, types = others(), zones(), creature_types()
+    pack, maps, types = eglink_pack.combined(), zones(), creature_types()
     theirs = their_totals(pack, gd.spell_names())
     pace, usual, runs = paces(record.get("log") or {})
     mobs = record.get("mobs") or {}
@@ -619,7 +600,7 @@ def rank(args):
 def one(what):
     record, _ = loot_record()
     v = Values()
-    pack = others()
+    pack = eglink_pack.combined()
     if what.isdigit():
         nid = int(what)
     else:
@@ -690,7 +671,7 @@ def sources(args):
             days = int(next(it))
         else:
             wanted.append(a)
-    pack, maps, types = others(), zones(), creature_types()
+    pack, maps, types = eglink_pack.combined(), zones(), creature_types()
     scans, left = left_house(days)
     low = lowest(scans[-1])
     # what left at its own prices, each capped by the lowest listed now (prices(): one joke

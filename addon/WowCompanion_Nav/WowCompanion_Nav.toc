@@ -3,6 +3,7 @@
 ## Notes: Travel facts from the game client's own tables (flight paths and their times, boats' and zeppelins' courses, lifts, dungeon entrances), for finding the way.
 ## Group: WowCompanion
 ## Dependencies: WowCompanion
+## LoadOnDemand: 1
 ## Author: WoW Companion
 
 TravelData.lua

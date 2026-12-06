@@ -573,5 +573,29 @@ def main(argv):
     print("total %.0f KB in %s" % (total / 1024, OUT))
 
 
+COMBINED_FORM = 1  # what combined() keeps: a change makes a new cache
+
+
+def combined():
+    """Every build of the live product combined (a Pack with each build added, as the Compendium's pack
+    combines them), for the tools that read EG Link's records whole (farm.py, nav/travel.py): cached once
+    a pinned commit in the data folder (fetch.py's)."""
+    import pickle
+    folder = os.path.join(gamedata.HOME, "data", "eglink")
+    os.makedirs(folder, exist_ok=True)
+    cache = os.path.join(folder, "combined-%s-%d.pkl" % (eglink.COMMIT[:12], COMBINED_FORM))
+    if os.path.exists(cache):
+        with open(cache, "rb") as f:
+            return pickle.load(f)
+    print("combining EG Link's builds (once a commit)...", file=sys.stderr)
+    pack = Pack()
+    for b in eglink.builds():
+        pack.add(b)
+    with open(cache + ".part", "wb") as f:
+        pickle.dump(pack, f)
+    os.replace(cache + ".part", cache)
+    return pack
+
+
 if __name__ == "__main__":
     main(sys.argv[1:])
