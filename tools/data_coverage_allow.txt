@@ -21,6 +21,7 @@ harvest:session.addon harvest:session.build harvest:session.class harvest:sessio
 harvest:soft.*	deliberate: the soft target cone's measurement: tools/soft_cone.py
 harvest:vendor.rows.usable	deliberate: whether the reading character could use the ware: the page asks the game for the one playing
 harvest:flight.* harvest:taxi.*	gap: G6 our own flight map reads (the nodes, where a master flies and what it costs): only other players' routes are shown
+harvest:bound.* harvest:flew.* harvest:jump.* harvest:ride.* harvest:speed.*	gap: G6 the travel records (6c948785: a hearth or portal's jump, a flight flown, a ride's path, the speeds, a hearth's bind): no page shows them yet
 harvest:entrance.* harvest:graveyard.* harvest:poi.*	gap: G7 the map's points of interest, graveyards and dungeon entrances, on no map
 harvest:vignette.quest harvest:vignette.type harvest:vignette.vignette	gap: G8 a vignette's own ID, kind (rare, treasure) and quest: its thing is folded, the marker is not said
 harvest:balk.*	gap: G9 what a world object refused ("requires Herbalism 150"): no object page says what opening it needs
