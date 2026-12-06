@@ -84,7 +84,17 @@ def main():
     datasets = {
         "quest_scan": {"described": {"500": {"title": "Alliance errand", "factions": {"Alliance": 3, "Horde": 2}}}},
         "quests.enUS": {"quests": {"500": {"title": "Alliance errand", "level": 10, "raceMask": "0000000100000001",
-                                           "rewards": {"xpDifficulty": 4, "xpMultiplier": 1}}}},
+                                           "rewards": {"xpDifficulty": 4, "xpMultiplier": 1},
+                                           "objectives": [{"type": "item", "objectId": 700, "amount": 2}]}}},
+        # a |quest key: its loot over every quest the wolf was tied to, and per quest (500 asks for 700; 501
+        # asks for nothing, so its counts are not carried); 701 in a slot several sources shared
+        "loot": {"sources": {"npc:600|quest": {"windows": 5, "items": {"700": {"drops": 3, "quantity": 3},
+                                                                      "701": {"drops": 1, "quantity": 0, "shared": 1}},
+                                               "quests": {"500": {"windows": 4, "items": {"700": {"drops": 3, "quantity": 6}}},
+                                                          "501": {"windows": 1, "items": {"701": {"drops": 1, "quantity": 0}}}}}},
+                 "kills": {"npc:600|quest": {"deaths": 6, "empty": 1, "unknown": 0,
+                                             "quests": {"500": {"deaths": 5, "empty": 1, "unknown": 0},
+                                                        "501": {"deaths": 1, "empty": 0, "unknown": 0}}}}},
         "npcs": {"npcs": {"600": {"name": "Wolf"}}},
         "creature_details.enUS": {"creatures": {"600": {"type": 1}}},
     }
@@ -103,6 +113,12 @@ def main():
     npc = dict(recs["npc"]).get(600, "").split("\t")
     if len(npc) < 7 or npc[6] != "Beast":
         problems.append("a creature's type %r, want the client's name Beast" % (npc[6] if len(npc) > 6 else None))
+    loot = dict(recs["loot"]).get("npc:600|quest", "").split("\t")
+    if loot[:2] != ["6,1,0,5", "700,3,3;701,1,0,1"]:
+        problems.append("a |quest key's loot %r" % loot[:2])
+    per = dict(recs["lootQuest"]).get("npc:600|quest")
+    if per != "500:5,1,0,4:700,3,6":
+        problems.append("a |quest key's counts per quest %r, want only the quest asking for an item it held" % per)
     for p in problems:
         print("FAIL", p)
     print("eglink pack: %d problems" % len(problems))

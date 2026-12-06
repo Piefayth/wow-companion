@@ -8,7 +8,7 @@ Credit: Forever Drop Tables contributors, https://github.com/valcheffnet/DropTab
 Licence: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0),
 https://creativecommons.org/licenses/by-sa/4.0/. These data files are shared under the same licence.
 
-Changes: the counts of each mob's group sizes added together; its levels, kills, corpses, coin,
+Changes: the counts of each mob's group sizes added together (its solo kills' kept apart too); its levels, kills, corpses, coin,
 drops, skinning and kill cells kept; its names and its installs' ids left out; reshaped into Lua
 strings, one a mob, and an index of the mobs each item came from.
 

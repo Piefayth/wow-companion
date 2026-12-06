@@ -11,7 +11,7 @@ players' own `/dt export`s, Everloot's public corpus (CC BY-SA 4.0) and EG Link'
 Forever beta: the merge sums them into one set of counts a mob, so a mob's counts say how many of its
 corpses came from the beta import (`from`), never which of its drops did.
 
-Kept: each mob's levels, its kills, lootable and opened corpses and what they held (the group sizes
+Kept: each mob's levels, its kills, lootable and opened corpses (its solo kills' apart too) and what they held (the group sizes
 added, as Drop Tables' README says to), its coin, what skinning gave, the cells of the map it was killed
 in (Drop Tables' 50 x 50 grid, kills a cell) and the kills a map. Never its names: a mob no player
 named takes the name QuestieDB has for it, and nothing in the file says which those are, so none is
@@ -66,6 +66,9 @@ def reduce(shared):
         npc = int(i)
         kills = lootable = opened = copper = coin = 0
         items = {}
+        # the solo bucket's kills and lootable corpses apart (a group's corpse meant for another member
+        # is not lootable to the one counting)
+        solo = (m.get("buckets") or {}).get("1") or {}
         for b in (m.get("buckets") or {}).values():
             kills += b.get("kills", 0)
             lootable += b.get("lootable", 0)
@@ -86,7 +89,8 @@ def reduce(shared):
         beta = round(corpses(frm[BETA])) if BETA in frm else 0
         total = round(sum(corpses(v) for v in frm.values()))
         mobs[npc] = "\t".join([str(m.get("minLevel", "")), str(m.get("maxLevel", "")),
-                               "%d,%d,%d,%d,%d" % (round(kills), round(lootable), round(opened), round(copper), round(coin)),
+                               "%d,%d,%d,%d,%d,%d,%d" % (round(kills), round(lootable), round(opened), round(copper), round(coin),
+                                                         round(solo.get("kills", 0)), round(solo.get("lootable", 0))),
                                counted(items), str(round(sk.get("skinned", 0))) if sk else "", counted(sk.get("items") or {}),
                                spots, maps, "%d,%d" % (beta, total)])
         for it in items:
@@ -154,7 +158,7 @@ def write(shared, mobs, index):
         "Licence: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0),",
         "https://creativecommons.org/licenses/by-sa/4.0/. These data files are shared under the same licence.",
         "",
-        "Changes: the counts of each mob's group sizes added together; its levels, kills, corpses, coin,",
+        "Changes: the counts of each mob's group sizes added together (its solo kills' kept apart too); its levels, kills, corpses, coin,",
         "drops, skinning and kill cells kept; its names and its installs' ids left out; reshaped into Lua",
         "strings, one a mob, and an index of the mobs each item came from.",
         "",

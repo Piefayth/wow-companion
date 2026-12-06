@@ -34,3 +34,4 @@ eglink:object.f2 eglink:object.f2.*	gap: G15 an object's type in other players' 
 harvest:trainer.rows.state	gap: G16 whether a lesson was learned already (used) by the character who read it
 eglink:loot.f4 eglink:loot.f4.* eglink:route.f1.p5 eglink:route.f1.p6 eglink:trainer.f2 eglink:trainer.f2.* eglink:trainer.f3 eglink:trainer.f3.*	gap: G22 a read's own build and players (a shop's, lessons', route's, loot key's): the Source section says the creature's record's
 harvest:questmap.rows.type	deliberate: a quest pin's kind (the game's QuestPOI type): the quest's page says where its areas are, the pin's art is the game's own map's
+droptables:mob.f3.p2	deliberate: a group's lootable counts corpses meant for another member (Drop Tables sums every group size): the share with loot is the solo bucket's (f3.p6, f3.p7), groups said apart

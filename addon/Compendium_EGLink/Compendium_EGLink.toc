@@ -17,3 +17,4 @@ Data_route1.lua
 Data_item1.lua
 Data_zoneQuests1.lua
 Data_currencyName1.lua
+Data_lootQuest1.lua

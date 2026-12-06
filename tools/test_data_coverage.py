@@ -591,12 +591,13 @@ PARSER = {
     "eglink:npc": "Npc", "eglink:object": "Object", "eglink:quest": "Quest", "eglink:vendor": "Vendor",
     "eglink:trainer": "Trainer", "eglink:loot": "Loot", "eglink:route": "Routes", "eglink:item": "Item",
     "eglink:flight": "Flight", "eglink:lootOf": "LootOf", "eglink:builds": "Source", "eglink:zoneQuests": "QuestsOn", "eglink:currencyName": "CurrencyName",
+    "eglink:lootQuest": "LootQuests",
     "droptables:mob": "Drops",
     "droptables:item": "Item",
 }
 # the Claims functions a consumer calls, each answer a proxy
 ANSWERS = ["Npc", "Object", "Quest", "Vendor", "Trainer", "Loot", "Drops", "Item", "Routes", "Master", "Flight", "LootOf",
-           "Source", "DropSource", "CREDITS", "QuestsOn", "ItemName", "ItemIds", "CurrencyName"]
+           "Source", "DropSource", "CREDITS", "QuestsOn", "ItemName", "ItemIds", "CurrencyName", "LootQuests"]
 
 
 def atom(shape):

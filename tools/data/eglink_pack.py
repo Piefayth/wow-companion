@@ -366,6 +366,16 @@ class Pack:
                     got[0] += iv.get("drops", 0)
                     got[1] += iv.get("quantity", 0)
                     got[2] += iv.get("shared", 0)
+                # a |quest key's loot counted per quest the creature was tied to (a quest item's chance
+                # is its quest's own, DATASETS.md)
+                for q, qv in (v.get("quests") or {}).items():
+                    lq = l.setdefault("quests", {}).setdefault(int(q), {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0})
+                    lq["windows"] += qv.get("windows", 0)
+                    for it, iv in (qv.get("items") or {}).items():
+                        got = lq["items"].setdefault(int(it), [0, 0, 0])
+                        got[0] += iv.get("drops", 0)
+                        got[1] += iv.get("quantity", 0)
+                        got[2] += iv.get("shared", 0)
                 l["build"], l["sources"] = bi, max(l.get("sources", 0), v.get("sources", 0))
             for key, v in (d.get("kills") or {}).items():
                 l = self.loot.setdefault(key, {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0,
@@ -373,6 +383,10 @@ class Pack:
                 l["deaths"] += v.get("deaths", 0)
                 l["empty"] += v.get("empty", 0)
                 l["unknown"] += v.get("unknown", 0)
+                for q, qv in (v.get("quests") or {}).items():
+                    lq = l.setdefault("quests", {}).setdefault(int(q), {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0})
+                    for f in ("deaths", "empty", "unknown"):
+                        lq[f] += qv.get(f, 0)
                 l["build"], l["sources"] = bi, max(l.get("sources", 0), v.get("sources", 0))
         d = eglink.dataset(b, "quest_scan")
         if d:
@@ -399,7 +413,7 @@ class Pack:
     def records(self):
         """kind -> [(id, string)]"""
         out = {"npc": [], "object": [], "quest": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": [],
-               "zoneQuests": [], "currencyName": []}
+               "zoneQuests": [], "currencyName": [], "lootQuest": []}
         # who gives and takes each quest, and what comes before it: the reverse of the NPCs' and
         # objects' own lists and of each quest's next
         givers, enders, prev = {}, {}, {}
@@ -443,8 +457,29 @@ class Pack:
             out["vendor"].append((i, "%s\t%s\t%s" % (v["rows"], v["build"], v["sources"])))
         for i, t in sorted(self.trainer.items()):
             out["trainer"].append((i, "%s\t%s\t%s" % (";".join(t["rows"][s] for s in sorted(t["rows"])), t["build"], t["sources"])))
+        # the items each quest asks for (its objectives of kind item)
+        asked = {}
+        for q, v in self.quest.items():
+            for part in (v.get("obj") or "").split(";"):
+                kind, _, rest = part.partition(",")
+                oid = rest.partition(",")[0]
+                if kind == "item" and oid.isdigit():
+                    asked.setdefault(q, set()).add(int(oid))
         for key, l in sorted(self.loot.items()):
             looted = ";".join("%d,%d,%d" % (it, d, q) + (",%d" % s if s else "") for it, (d, q, s) in sorted(l["items"].items()))
+            # per quest: "quest:deaths,empty,unknown,windows:items" joined by "/"; only the quests that ask
+            # for an item their windows held, here or under the key's |group twin (a quest item's chance
+            # is its quest's own; a group key's share comes from its lone twin's count for the quest)
+            twin = self.loot.get(key[:-len("|group")] if key.endswith("|group") else key + "|group") or {}
+            kept = []
+            for q, lq in sorted((l.get("quests") or {}).items()):
+                held = set(lq["items"]) | set(((twin.get("quests") or {}).get(q) or {}).get("items") or {})
+                if held & asked.get(q, set()):
+                    kept.append("%d:%d,%d,%d,%d:%s" % (q, lq["deaths"], lq["empty"], lq["unknown"], lq["windows"],
+                                                       ";".join("%d,%d,%d" % (it, d, n) + (",%d" % s if s else "")
+                                                                for it, (d, n, s) in sorted(lq["items"].items()))))
+            if kept:
+                out["lootQuest"].append((key, "/".join(kept)))
             out["loot"].append((key, "%d,%d,%d,%d\t%s\t%s\t%s" % (l["deaths"], l["empty"], l["unknown"], l["windows"],
                                                                   looted, l.get("build", ""), l.get("sources", ""))))
         # a thing's loot keys, each its way past the thing ("", "|group", "|spell:8613|quest"...): a

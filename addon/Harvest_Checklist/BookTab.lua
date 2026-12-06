@@ -2356,7 +2356,7 @@ function M.typeName(e)
 end
 function M.sections(e)
 	local out = {}
-	local function section(label, right, rows) if #rows > 0 then out[#out + 1] = { label = label, right = right or "", rows = rows } end end
+	local function section(label, right, rows, cols) if #rows > 0 then out[#out + 1] = { label = label, right = right or "", rows = rows, cols = cols } end end
 	local rows = e.npc and M.creatureRows(e) or {}
 	section("Creature", nil, rows)
 	rows = {}
@@ -2435,7 +2435,7 @@ function M.sections(e)
 		for _, id in ipairs(gave) do rows[#rows + 1] = itemRow(id, ("%d in all"):format(e.gave[id])) end
 		section("Gave", e.opened == 1 and "opened once" or ("opened %d times"):format(e.opened), rows)
 	end
-	for _, cs in ipairs(M.claimSections(e)) do section(cs.label, cs.right, cs.rows) end
+	for _, cs in ipairs(M.claimSections(e)) do section(cs.label, cs.right, cs.rows, cs.cols) end
 	rows = {}
 	for _, g in ipairs(gapsOf(e)) do rows[#rows + 1] = { key = "gap:" .. g.words, name = g.words, right = "?", aimHere = true } end
 	local looted = e.npc and select(4, M.killWorth(e.npc))
@@ -2479,48 +2479,91 @@ function M.dropSourceRows(dt, prefix)
 	out[#out + 1] = { key = prefix .. ":credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" }
 	return out
 end
--- the share of a corpse key's corpses that had loot on them, by EG Link's own rule (DATASETS.md):
--- (deaths - empty - unknown) / (deaths - unknown); a |group key's from the same key without it (a
--- group's empty counts corpses meant for another member) and only with 10 corpses looked at; nil
--- where there is none to say (a key with no kills: a node, skinning, a container)
-function M.lootShare(key, l)
-	local base = l
-	if l.group then base = C.Claims.Loot((key:gsub("|group", ""))) end
-	local looked = base and base.deaths - base.unknown or 0
-	if looked <= 0 or (l.group and looked < 10) then return nil end
-	return (looked - base.empty) / looked
+-- the share of a count of corpses that had loot on them, by EG Link's own rule (DATASETS.md):
+-- (deaths - empty - unknown) / (deaths - unknown), and how many were looked at; nil with none
+function M.shareOf(c)
+	local looked = c and c.deaths - c.unknown or 0
+	if looked <= 0 then return nil, 0 end
+	return (looked - c.empty) / looked, looked
+end
+-- a corpse key's share, by EG Link's rule: its own; a |group key's (a group's empty counts corpses meant
+-- for another member) from the same key without it, only with 10 corpses looked at. With quest q, the
+-- counts for that quest (a quest item's chance is its quest's own): the key's for q; a |group key's from
+-- the lone key's for q, else its whole count, each only with 10 looked at. nil where there is none to
+-- say (a key with no kills: a node, skinning, a container)
+function M.lootShare(key, l, q)
+	if not l.group then
+		if not q then return (M.shareOf(l)) end
+		local qs = C.Claims.LootQuests(key)
+		return (M.shareOf(qs and qs[q]))
+	end
+	local lone = key:gsub("|group", "")
+	if q then
+		local qs = C.Claims.LootQuests(lone)
+		local share, looked = M.shareOf(qs and qs[q])
+		if looked >= 10 then return share end
+	end
+	local share, looked = M.shareOf(C.Claims.Loot(lone))
+	return looked >= 10 and share or nil
 end
 -- an item's expected drops a kill (the share of corpses with loot times its drops of the windows
--- opened), "31% a kill"; nil with no share
+-- opened), "31%"; "" with no share
 function M.perKill(share, drops, windows)
-	return share and windows > 0 and (pct(share * drops / windows) .. " a kill") or nil
+	return share and windows > 0 and pct(share * drops / windows) or ""
 end
--- how many of an item a drop held, when more than one: its units over the drops whose units were
--- counted ("3 each", "2.5 each"); nil for one each or none counted
+-- how many of an item a drop held: its units over the drops whose units were counted ("3", "2.5");
+-- "" for one each or none counted
 function M.each(drops, quantity)
-	if not (quantity and drops and drops > 0 and quantity > drops) then return nil end
+	if not (quantity and drops and drops > 0 and quantity > drops) then return "" end
 	local n = quantity / drops
-	return (n == math.floor(n) and "%d each" or "%.1f each"):format(n)
+	return (n == math.floor(n) and "%d" or "%.1f"):format(n)
 end
--- a corpse key's corpses as a row over its drops: how many had loot of those looked at, and those the
--- game said nothing of; a group's only how many died (its empty overcounts); nil with no kills
-function M.corpseRow(key, l)
-	if l.deaths <= 0 then return nil end
-	local looked = l.deaths - l.unknown
-	local words = l.group and ("%d died"):format(l.deaths)
-		or join({ looked > 0 and ("%d of %d with loot"):format(looked - l.empty, looked) or nil,
-			l.unknown > 0 and ("%d not said"):format(l.unknown) or nil }, "  ")
-	return { key = "ckills:" .. key, name = "Corpses", right = words, dim = true }
+-- a section's columns (titles) and its rows' values (each row's cols), the columns no row has a value in
+-- left out
+function M.columns(titles, rows)
+	local keep = {}
+	for j in ipairs(titles) do
+		for _, r in ipairs(rows) do if r.cols and (r.cols[j] or "") ~= "" then keep[#keep + 1] = j break end end
+	end
+	local out = {}
+	for _, j in ipairs(keep) do out[#out + 1] = titles[j] end
+	for _, r in ipairs(rows) do
+		if r.cols then
+			local v = {}
+			for _, j in ipairs(keep) do v[#v + 1] = r.cols[j] or "" end
+			r.cols = v
+		end
+	end
+	return out
 end
--- Drop Tables' corpses of a creature: their share with loot (lootable of killed, nil with none killed),
--- the corpses row and its coin a kill (copper over the corpses opened, times the share)
-function M.dropShare(dt) return dt.kills > 0 and dt.lootable / dt.kills or nil end
+-- a row of another's thing as values in columns: the values, then where it is (the row's own words)
+function M.valuesRow(row, values)
+	values[#values + 1] = row.right or ""
+	row.cols, row.right = values, ""
+	return row
+end
+-- a corpse key's corpses as rows of values over its drops: with loot of those looked at, and those the
+-- game said nothing of; a group's only its corpses (its empty overcounts)
+function M.corpseRows(key, l)
+	if l.deaths <= 0 then return {} end
+	if l.group then return { { key = "ckills:" .. key, name = "Corpses", right = tostring(l.deaths), dim = true } } end
+	local rows, looked = {}, l.deaths - l.unknown
+	if looked > 0 then rows[1] = { key = "ckills:" .. key, name = "With loot", right = ("%d of %d"):format(looked - l.empty, looked), dim = true } end
+	if l.unknown > 0 then rows[#rows + 1] = { key = "cunknown:" .. key, name = "Unknown", right = tostring(l.unknown), dim = true } end
+	return rows
+end
+-- Drop Tables' corpses of a creature: their share with loot from its solo kills alone (a group's corpse
+-- meant for another member is not lootable to the one counting), nil with none; the corpses as rows
+-- of values (alone with loot, in groups) and its coin a kill (copper over the corpses opened, times the
+-- share) and the corpses opened with coin
+function M.dropShare(dt) return dt.soloKills > 0 and dt.soloLootable / dt.soloKills or nil end
 function M.dropCorpseRows(dt)
 	local rows, share = {}, M.dropShare(dt)
-	if dt.kills > 0 then rows[1] = { key = "cdt:kills", name = "Corpses", right = ("%d of %d with loot"):format(dt.lootable, dt.kills), dim = true } end
+	if dt.soloKills > 0 then rows[1] = { key = "cdt:kills", name = "With loot, alone", right = ("%d of %d"):format(dt.soloLootable, dt.soloKills), dim = true } end
+	if dt.kills > dt.soloKills then rows[#rows + 1] = { key = "cdt:groups", name = "In groups", right = tostring(dt.kills - dt.soloKills), dim = true } end
 	if share and dt.opened > 0 and dt.copper > 0 then
-		rows[#rows + 1] = { key = "cdt:coin", name = "Coin", icon = COIN_ICON, dim = true,
-			right = join({ ("%s a kill"):format(money(dt.copper / dt.opened * share)), ("in %d of %d opened"):format(dt.coin, dt.opened) }, "  ") }
+		rows[#rows + 1] = { key = "cdt:coin", name = "Coin a kill", icon = COIN_ICON, dim = true, right = money(dt.copper / dt.opened * share) }
+		rows[#rows + 1] = { key = "cdt:withcoin", name = "With coin", dim = true, right = ("%d of %d"):format(dt.coin, dt.opened) }
 	end
 	return rows
 end
@@ -2531,31 +2574,87 @@ function M.lootWay(l)
 		.. (l.harvest and (", Bountiful Harvest %d"):format(l.harvest) or "")
 		.. (l.luremaster and (", Luremaster %d"):format(l.luremaster) or "")
 end
+-- the quest items of a |quest key: { [item] = { quest... } }, each item a quest the creature was tied to
+-- asks for (its objectives, others' records) and whose own counts hold it; {} for any other key
+function M.questItems(key, l)
+	local out = {}
+	local qs = l.quest and C.Claims.LootQuests(key)
+	for q, lq in pairs(qs or {}) do
+		local c = C.Claims.Quest(q)
+		for _, o in ipairs(c and c.objectives or {}) do
+			if o.kind == "item" and o.id then
+				for _, it in ipairs(lq.items) do
+					if it.item == o.id then
+						out[o.id] = out[o.id] or {}
+						table.insert(out[o.id], q)
+					end
+				end
+			end
+		end
+	end
+	for _, list in pairs(out) do table.sort(list) end
+	return out
+end
+-- a quest's name for a label: the game's, else others' records', else "a quest"
+function M.questLabel(q)
+	local c = C.Claims.Quest(q)
+	return questTitle(q) or (c and c.title) or "a quest"
+end
+M.LOOT_COLS = { "Looted", "A kill", "Each" }
 -- What other players' windows of one thing held (Claims.lua's loot keys of it: a creature's corpses,
 -- an object's or a container's windows, each gathering, skinning or opening spell's), a section a way
--- (base: what the thing's own windows are called, "Drops"): its corpses first (M.corpseRow), then each
--- item's windows of those opened, what that is a kill (M.perKill) and how many a drop held (M.each).
--- Ways the words cannot tell apart (two ranks of one spell) are one section, their windows added (and
--- then no share a kill: each key's corpses are its own). Returns the sections and the build of the first
+-- (base: what the thing's own windows are called, "Drops"): its corpses first (M.corpseRows), then each
+-- item's values: its windows of those opened, what that is a kill (M.perKill) and how many a drop held
+-- (M.each). A quest item of a |quest key (M.questItems) is under its quest's own section, by that
+-- quest's counts, never the key's, which mix every quest's kills. Ways the words cannot tell apart (two
+-- ranks of one spell) are one section, their windows added (and then no share a kill: each key's
+-- corpses are its own). Returns the sections and the build of the first
 function M.claimLootSections(side, id, base)
 	local by, order, build = {}, {}, nil
+	local function way(label)
+		local w = by[label]
+		if not w then
+			w = { windows = 0, drops = {}, units = {}, counted = {}, keys = 0, corpses = {} }
+			by[label], order[#order + 1] = w, label
+		end
+		return w
+	end
+	local function add(w, windows, items, skip)
+		w.windows = w.windows + windows
+		for _, it in ipairs(items) do
+			if not (skip and skip[it.item]) then
+				w.drops[it.item] = (w.drops[it.item] or 0) + it.drops
+				w.units[it.item] = (w.units[it.item] or 0) + it.quantity
+				w.counted[it.item] = (w.counted[it.item] or 0) + it.drops - it.shared
+			end
+		end
+	end
 	for _, key in ipairs(C.Claims.LootOf(side, id)) do
 		local l = C.Claims.Loot(key)
 		if l and l.windows > 0 then
 			build = build or l.build
 			local label = (l.spell and verb(R.SpellName(l.spell) or "Gathered") or base) .. M.lootWay(l)
-			local w = by[label]
-			if not w then
-				w = { windows = 0, drops = {}, units = {}, keys = 0 }
-				by[label], order[#order + 1] = w, label
-			end
-			w.windows, w.keys = w.windows + l.windows, w.keys + 1
-			w.share, w.corpses = M.lootShare(key, l), M.corpseRow(key, l)
-			for _, it in ipairs(l.items) do
-				w.drops[it.item] = (w.drops[it.item] or 0) + it.drops
-				w.units[it.item] = (w.units[it.item] or 0) + it.quantity
-				w.counted = w.counted or {}
-				w.counted[it.item] = (w.counted[it.item] or 0) + it.drops - it.shared
+			local asked = M.questItems(key, l)
+			local w = way(label)
+			w.keys = w.keys + 1
+			w.share, w.corpses = M.lootShare(key, l), M.corpseRows(key, l)
+			add(w, l.windows, l.items, asked)
+			-- each quest's items by its own counts
+			local qs = C.Claims.LootQuests(key) or {}
+			local quests = {}
+			for _, list in pairs(asked) do for _, q in ipairs(list) do quests[q] = true end end
+			for q in pairs(quests) do
+				local lq = qs[q]
+				local only = {}
+				for _, it in ipairs(lq.items) do
+					local wanted = false
+					for _, aq in ipairs(asked[it.item] or {}) do if aq == q then wanted = true end end
+					if wanted then only[#only + 1] = it end
+				end
+				local qw = way(("%s, for %s"):format(label, M.questLabel(q)))
+				qw.keys = qw.keys + 1
+				qw.share = M.lootShare(key, l, q)
+				add(qw, lq.windows, only)
 			end
 		end
 	end
@@ -2567,12 +2666,12 @@ function M.claimLootSections(side, id, base)
 		for item in pairs(w.drops) do items[#items + 1] = item end
 		table.sort(items, function(a, b) return w.drops[a] > w.drops[b] or (w.drops[a] == w.drops[b] and a < b) end)
 		local rows = {}
-		if w.keys == 1 and w.corpses then rows[1] = w.corpses end
+		if w.keys == 1 then for _, r in ipairs(w.corpses) do rows[#rows + 1] = r end end
 		for _, item in ipairs(items) do
-			rows[#rows + 1] = itemRow(item, join({ ("%d of %d"):format(w.drops[item], w.windows), M.perKill(share, w.drops[item], w.windows),
-				M.each(w.counted[item], w.units[item]) }, "  "), { dim = true })
+			rows[#rows + 1] = itemRow(item, "", { dim = true, cols = { ("%d of %d"):format(w.drops[item], w.windows), M.perKill(share, w.drops[item], w.windows),
+				M.each(w.counted[item], w.units[item]) } })
 		end
-		if #rows > 0 then out[#out + 1] = { label = label .. CLAIM, right = ("of %d looted"):format(w.windows), rows = rows } end
+		if #rows > 0 then out[#out + 1] = { label = label .. CLAIM, right = "", cols = M.columns(M.LOOT_COLS, rows), rows = rows } end
 	end
 	return out, build
 end
@@ -2650,19 +2749,18 @@ function M.claimSections(e)
 	-- skinned; a section of its own under its own name, never added to EG Link's
 	local dt = c.drops
 	if dt and (dt.opened > 0 or (dt.skinned or 0) > 0) then
-		local function counts(label, list, of, verbWord, share, top)
+		local function counts(label, list, of, title, share, top)
 			rows = top or {}
 			table.sort(list, function(a, b) return a.drops > b.drops or (a.drops == b.drops and a.item < b.item) end)
 			for _, it in ipairs(list) do
-				local r = itemRow(it.item, join({ ("%d of %d"):format(it.drops, of), M.perKill(share, it.drops, of), M.each(it.drops, it.qty) }, "  "))
-				r.dim = true
-				rows[#rows + 1] = r
+				rows[#rows + 1] = itemRow(it.item, "", { dim = true,
+					cols = { ("%d of %d"):format(it.drops, of), M.perKill(share, it.drops, of), M.each(it.drops, it.qty) } })
 			end
-			section(label .. DT, ("of %d %s"):format(of, verbWord), rows)
+			if #rows > 0 then out[#out + 1] = { label = label .. DT, right = "", cols = M.columns({ title, "A kill", "Each" }, rows), rows = rows } end
 		end
 		-- its corpses and coin over the drops; skinning's windows are the skinned, no share a kill
-		if dt.opened > 0 then counts("Drops", dt.items, dt.opened, "opened", M.dropShare(dt), M.dropCorpseRows(dt)) end
-		if (dt.skinned or 0) > 0 then counts("Skinned", dt.skins, dt.skinned, "skinned") end
+		if dt.opened > 0 then counts("Drops", dt.items, dt.opened, "Opened", M.dropShare(dt), M.dropCorpseRows(dt)) end
+		if (dt.skinned or 0) > 0 then counts("Skinned", dt.skins, dt.skinned, "Skinned") end
 		out[#out + 1] = { label = "Source" .. DT, right = "", rows = M.dropSourceRows(dt, "cdt") }
 	end
 	local node = e.npc and CL.Flight(e.npc)
@@ -2870,10 +2968,10 @@ M.LOOT_FROM = { npc = "Dropped by", object = "Comes from", item = "Contained in"
 function M.claimItemSections(id)
 	local out = {}
 	local ci = C.Claims.Item(id) or { vendors = {}, loot = {}, dropped = {}, skinned = {} }
-	local function section(label, rows)
+	local function section(label, rows, titles)
 		if #rows == 0 then return end
 		table.sort(rows, byDistance)
-		out[#out + 1] = { label = label .. CLAIM, right = tostring(#rows), rows = rows }
+		out[#out + 1] = { label = label .. CLAIM, right = tostring(#rows), rows = rows, cols = titles and M.columns(titles, rows) }
 	end
 	-- each seller's read its own Source row: the seller, how many players' files, its build
 	local sells, reads, builds = {}, {}, {}
@@ -2905,26 +3003,43 @@ function M.claimItemSections(id)
 				-- spell's (skinning, gathering, opening) by the game's own name of the spell; a quest's
 				-- drops and a group's corpses apart
 				local label = (l.spell and (verb(R.SpellName(l.spell) or "Gathered") .. " from") or M.LOOT_FROM[l.side]) .. M.lootWay(l)
-				if not ways[label] then ways[label], order[#order + 1] = {}, label end
-				local words = join({ ("%d of %d looted"):format(got.drops, l.windows), M.perKill(M.lootShare(key, l), got.drops, l.windows),
-					M.each(got.drops - got.shared, got.quantity) }, "  ")
-				local row
-				if l.side == "item" then
-					row = itemRow(l.id, words, { dim = true, key = "ci:" .. key })
-				elseif l.side == "fishing" then
-					row = { key = "ci:" .. key, name = zoneName(l.id), right = words, go = P.list("zone", l.id, zoneName(l.id)),
-						atlas = "poi-town", map = l.id, dim = true }
+				-- a quest item of a |quest key by each quest's own counts, never the key's
+				local counts = {}
+				local asked = M.questItems(key, l)[id]
+				if asked then
+					local qs = C.Claims.LootQuests(key)
+					for _, q in ipairs(asked) do
+						for _, it in ipairs(qs[q].items) do
+							if it.item == id then
+								counts[#counts + 1] = { label = ("%s, for %s"):format(label, M.questLabel(q)), got = it, windows = qs[q].windows,
+									share = M.lootShare(key, l, q), suffix = "|q" .. q }
+							end
+						end
+					end
 				else
-					row = M.claimThingRow(l.side == "npc" and { npc = l.id } or { object = l.id }, words)
-					row.key = "ci:" .. key
+					counts[1] = { label = label, got = got, windows = l.windows, share = M.lootShare(key, l), suffix = "" }
 				end
-				local w = ways[label]
-				w[#w + 1] = row
+				for _, k in ipairs(counts) do
+					if not ways[k.label] then ways[k.label], order[#order + 1] = {}, k.label end
+					local values = { ("%d of %d"):format(k.got.drops, k.windows), M.perKill(k.share, k.got.drops, k.windows),
+						M.each(k.got.drops - k.got.shared, k.got.quantity) }
+					local row
+					if l.side == "item" then
+						row = itemRow(l.id, "", { dim = true })
+					elseif l.side == "fishing" then
+						row = { name = zoneName(l.id), right = "", go = P.list("zone", l.id, zoneName(l.id)), atlas = "poi-town", map = l.id, dim = true }
+					else
+						row = M.claimThingRow(l.side == "npc" and { npc = l.id } or { object = l.id })
+					end
+					row.key = "ci:" .. key .. k.suffix
+					local w = ways[k.label]
+					w[#w + 1] = M.valuesRow(row, values)
+				end
 			end
 		end
 	end
 	table.sort(order)
-	for _, label in ipairs(order) do section(label, ways[label]) end
+	for _, label in ipairs(order) do section(label, ways[label], { "Looted", "A kill", "Each", "Where" }) end
 	-- a container's: what its windows held
 	local holds, held = M.claimLootSections("item", id, "Contains")
 	for _, s2 in ipairs(holds) do out[#out + 1] = s2 end
@@ -2947,15 +3062,15 @@ function M.claimItemSections(id)
 	-- opened (skinned)
 	local beta, corpses, dts = 0, 0, 0
 	for _, way in ipairs({ { list = ci.dropped, label = "Dropped by", of = "opened", items = "items" },
-		{ list = ci.skinned, label = "Skinned from", of = "skinned", items = "skins" } }) do
+		{ list = ci.skinned, label = "Skinned from", of = "skinned", items = "skins", title = "Skinned" } }) do
 		local rows = {}
 		for _, npc in ipairs(way.list) do
 			local dt = C.Claims.Drops(npc)
 			local of = dt and (way.of == "opened" and dt.opened or dt.skinned) or 0
 			for _, it in ipairs(dt and dt[way.items] or {}) do
 				if it.item == id and of > 0 then
-					local row = M.claimThingRow({ npc = npc }, join({ ("%d of %d %s"):format(it.drops, of, way.of),
-						way.of == "opened" and M.perKill(M.dropShare(dt), it.drops, of) or nil, M.each(it.drops, it.qty) }, "  "))
+					local row = M.valuesRow(M.claimThingRow({ npc = npc }), { ("%d of %d"):format(it.drops, of),
+						way.of == "opened" and M.perKill(M.dropShare(dt), it.drops, of) or "", M.each(it.drops, it.qty) })
 					row.key = "cdt:" .. way.of .. ":" .. npc
 					rows[#rows + 1] = row
 					beta, corpses, dts = beta + dt.beta, corpses + dt.corpses, dts + 1
@@ -2964,7 +3079,8 @@ function M.claimItemSections(id)
 		end
 		if #rows > 0 then
 			table.sort(rows, byDistance)
-			out[#out + 1] = { label = way.label .. DT, right = tostring(#rows), rows = rows }
+			out[#out + 1] = { label = way.label .. DT, right = tostring(#rows), rows = rows,
+				cols = M.columns({ way.title or "Opened", "A kill", "Each", "Where" }, rows) }
 		end
 	end
 	if dts > 0 then out[#out + 1] = { label = "Source" .. DT, right = "", rows = M.dropSourceRows({ beta = beta, corpses = corpses }, "cidt") } end
@@ -3250,7 +3366,7 @@ local function thingList(ent)
 	local key = ent.place.key
 	local out = {}
 	for _, s in ipairs(M.sectionsOf(key)) do
-		out[#out + 1] = { heading = s.label, right = s.right, key = "head:" .. s.label }
+		out[#out + 1] = { heading = s.label, right = s.right, key = "head:" .. s.label, cols = s.cols }
 		for i, r in ipairs(s.rows) do
 			if i > SHOW and #s.rows > SHOW + 1 then
 				out[#out + 1] = { key = "all:" .. s.label, name = ("All %d %s"):format(#s.rows, s.label:lower()), right = "",
@@ -3269,7 +3385,7 @@ local function sectionList(ent)
 	local key, label = ent.place.arg:match("^(.-)|(.*)$")
 	for _, s in ipairs(M.sectionsOf(key)) do
 		if s.label == label then
-			local out = { { heading = s.label, right = s.right, key = "head:" .. s.label } }
+			local out = { { heading = s.label, right = s.right, key = "head:" .. s.label, cols = s.cols } }
 			for _, r in ipairs(s.rows) do out[#out + 1] = r end
 			return out, false
 		end
@@ -5280,13 +5396,21 @@ end
 -- the row's drawing may differ by less), else two runs of lines, the name wrapped over the whole row
 -- and the words wrapped under it (it.two). A list's rows are made anew at each draw, so the sizes are
 -- kept by what decides them (the words, the faces' sizes, the width), the most recently used
+-- A row of values in columns (it.cols, its section's widths it.colW: UI.layCols) keeps them on its
+-- first line, the name wrapped in what they leave.
 UI.sizes = UI.memo(4000)
 function UI.rowSize(it, W)
 	local name, right = it.name or "", it.right or ""
-	local key = name .. "\0" .. right .. "\0" .. W .. "\0" .. tostring(select(2, UI.probe("row"):GetFont()))
+	local cols = it.colW and table.concat(it.colW, ",") or ""
+	local key = name .. "\0" .. right .. "\0" .. W .. "\0" .. cols .. "\0" .. tostring(select(2, UI.probe("row"):GetFont()))
 		.. "\0" .. tostring(select(2, UI.probe("caption"):GetFont()))
 	local size = UI.recall(UI.sizes, key)
-	if not size then
+	if not size and it.colW then
+		local room = W - UI.ROW_LEAD - UI.ROW_TAIL - UI.colsWidth(it.colW)
+		size = ROW_H * 2
+		if UI.gauge("row", name, 0) + 1 > room then size = math.max(ROW_H, math.ceil(UI.gauge("row", name, math.max(1, room)) + 2 * UI.ROW_PAD)) * 2 end
+		UI.keep(UI.sizes, key, size)
+	elseif not size then
 		local room = W - UI.ROW_LEAD - UI.ROW_TAIL
 		size = ROW_H * 2
 		if UI.gauge("row", name, 0) + (right ~= "" and UI.gauge("caption", right, 0) + UI.ROW_GAP or 0) + 1 > room then
@@ -5301,6 +5425,67 @@ function UI.rowSize(it, W)
 	return math.floor(size / 2), it.two
 end
 UI.filled = UI.memo(4000)
+-- Columns: a section whose rows are values side by side (a creature's drops: looted, a kill, each)
+-- gives its heading the columns' titles (cols) and each row its values (cols); every column as wide as
+-- the widest of its title and its values, right-aligned at the rows' values' edge, UI.COL_GAP apart:
+-- never cut, the same place on every row of the section
+UI.COL_GAP = 12
+UI.colWides = UI.memo(4000)
+function UI.colWidth(text)
+	if (text or "") == "" then return 0 end
+	local key = tostring(select(2, UI.probe("caption"):GetFont())) .. "\0" .. text
+	local w = UI.recall(UI.colWides, key)
+	if not w then
+		w = math.ceil(UI.gauge("caption", text, 0))
+		UI.keep(UI.colWides, key, w)
+	end
+	return w
+end
+function UI.colsWidth(w)
+	local s = 0
+	for _, x in ipairs(w) do s = s + x + UI.COL_GAP end
+	return s
+end
+-- each section's columns' widths, shared by its heading and its rows (it.colW)
+function UI.layCols(items)
+	local g
+	for _, it in ipairs(items) do
+		if it.heading or it.note then
+			g = nil
+			if it.cols then
+				g = {}
+				for j, title in ipairs(it.cols) do g[j] = UI.colWidth(title) end
+				it.colW = g
+			end
+		elseif it.cols then
+			g = g or {}
+			for j, v in ipairs(it.cols) do g[j] = math.max(g[j] or 0, UI.colWidth(v)) end
+			it.colW = g
+		end
+	end
+end
+-- a frame's column font strings (f.colFs) set to texts at the widths w, right-aligned from the rows'
+-- values' edge, each on y below the frame's top (or above its bottom); the leftmost's, or nil
+function UI.setCols(f, texts, w, point, y)
+	f.colFs = f.colFs or {}
+	local x, left = UI.ROW_TAIL, nil
+	for j = #(w or {}), 1, -1 do
+		local fs = f.colFs[j]
+		if not fs then
+			fs = f:CreateFontString(nil, "OVERLAY", S.FONT.caption)
+			fs:SetJustifyH("RIGHT")
+			fs:SetWordWrap(false)
+			f.colFs[j] = fs
+		end
+		fs:ClearAllPoints()
+		fs:SetPoint(point, -x, y)
+		fs:SetText(texts[j] or "")
+		fs:Show()
+		x, left = x + w[j] + UI.COL_GAP, fs
+	end
+	for j = #(w or {}) + 1, #f.colFs do f.colFs[j]:Hide() end
+	return left
+end
 -- one item given its frame: a heading or a note, else a row or a tile
 function UI.paintItem(it, s, nh, nr)
 	local y = -(s.top - UI.vscroll)
@@ -5310,11 +5495,13 @@ function UI.paintItem(it, s, nh, nr)
 		local bar = it.status and UI.homeLoading
 		h.text:SetText(bar and "" or it.note or it.heading:upper())
 		h.text:SetFontObject(it.note and S.FONT.caption or S.FONT.caps)
-		h.right:SetText(it.right or "")
-		-- with no count the vine runs to the rows' edge; with one, to a gap before it
+		h.right:SetText(it.colW and "" or it.right or "")
+		local titles = UI.setCols(h, it.cols or {}, it.colW, "BOTTOMRIGHT", 4)
+		-- with no count the vine runs to the rows' edge; with one (or columns' titles), to a gap before it
 		h.line:ClearAllPoints()
 		h.line:SetPoint("LEFT", h.text, "RIGHT", 8, 0)
-		if (it.right or "") == "" then h.line:SetPoint("RIGHT", h, "RIGHT", 0, 0)
+		if titles then h.line:SetPoint("RIGHT", titles, "LEFT", -8, 0)
+		elseif (it.right or "") == "" then h.line:SetPoint("RIGHT", h, "RIGHT", 0, 0)
 		else h.line:SetPoint("RIGHT", h.right, "LEFT", -8, 0) end
 		h.line:SetShown(not it.note)
 		h:SetHeight(s.h)
@@ -5342,7 +5529,7 @@ function UI.paintItem(it, s, nh, nr)
 	b.line, b.col = s.line, s.col
 	-- its form set only when it changes (a tile, or a row), its place only when it moved (a page
 	-- drawn again, or scrolled by a row, set every painted row's anchors and texts each time)
-	local form = it.tile and ("tile" .. UI.tileW) or it.box and "box" or it.two and "two" or "row"
+	local form = it.tile and ("tile" .. UI.tileW) or it.box and "box" or it.colW and "cols" or it.two and "two" or "row"
 	if b.form ~= form then
 		b.form, b.at = form, nil
 		local tile, box = it.tile and true or false, it.box and true or false
@@ -5355,11 +5542,11 @@ function UI.paintItem(it, s, nh, nr)
 		-- a tile's name is Small, as the mock's (its picture and its distance carry it); a row's Body
 		b.name:SetFontObject(tile and S.FONT.caption or S.FONT.row)
 		b.name:SetJustifyH(tile and "CENTER" or "LEFT")
-		local two = form == "two"
+		local two, cols = form == "two", form == "cols"
 		b.right:SetJustifyH(tile and "CENTER" or two and "LEFT" or "RIGHT")
-		b.name:SetWordWrap(tile or two)
+		b.name:SetWordWrap(tile or two or cols)
 		b.right:SetWordWrap(two)
-		b.name:SetMaxLines(tile and 2 or two and 0 or 1)
+		b.name:SetMaxLines(tile and 2 or (two or cols) and 0 or 1)
 		b.right:SetMaxLines(two and 0 or 1)
 		b.rule:SetShown(not tile and not box)
 		if tile then
@@ -5370,6 +5557,10 @@ function UI.paintItem(it, s, nh, nr)
 			b.name:SetPoint("BOTTOMRIGHT", -6, 24)
 			b.right:SetPoint("BOTTOMLEFT", 8, 8)
 			b.right:SetPoint("BOTTOMRIGHT", -8, 8)
+		elseif cols then
+			-- the name from the top, wrapped short of the columns (UI.paintItem sets its right edge)
+			b.icon:SetPoint("CENTER", b, "LEFT", 20, 0)
+			b.name:SetPoint("TOPLEFT", UI.ROW_LEAD, -UI.ROW_PAD)
 		elseif two then
 			-- the name over the whole row, the words under it, both wrapped
 			b.icon:SetPoint("CENTER", b, "LEFT", 20, 0)
@@ -5397,6 +5588,9 @@ function UI.paintItem(it, s, nh, nr)
 			b:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
 		end
 	end
+	-- the columns on the name's first line, the name short of them
+	UI.setCols(b, it.cols or {}, it.colW, "TOPRIGHT", -(UI.ROW_PAD + S.SIZE.row - S.SIZE.caption))
+	if it.colW then b.name:SetPoint("TOPRIGHT", -(UI.ROW_TAIL + UI.colsWidth(it.colW)), -UI.ROW_PAD) end
 	if not it.tile then
 		b:SetHeight(s.h)
 		b.chev:SetShown(it.go ~= nil and not it.box)
@@ -5482,6 +5676,8 @@ end
 local function layRows()
 	UI.turn(UI.sizes)
 	UI.turn(UI.filled)
+	UI.turn(UI.colWides)
+	UI.layCols(UI.items)
 	local items = UI.items
 	local y = 0
 	UI.stops, UI.slots, UI.slotOf, UI.lines = {}, {}, {}, {}
