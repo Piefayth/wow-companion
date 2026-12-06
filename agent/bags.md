@@ -9,10 +9,10 @@ mail and the other characters' come from an addon of the player's when one is in
 
 
 **What is in the bags**: the export's `== bag contents ==` lists every item (stacks
-summed, bag:slot, flags quest, spare bag, grey, soulbound) as of the last reload. Read
-them live: `strip --send 'WowCompanion_Strip.Send(WowCompanion_ExportText("bag contents"))'`
-within your turn, or the detached reader with `WowCompanion_ExportText("bag contents")` as
-its text. Never say you cannot see the bags.
+summed, bag:slot, flags quest, spare bag, grey, soulbound) as of its read;
+`WowCompanion_ExportText("bag contents")` is the same list as it is now, through
+`strip --send 'WowCompanion_Strip.Send(WowCompanion_ExportText("bag contents"))'` within
+your turn or as the detached reader's text.
 
 **Our verdicts** (addon/WowCompanion_Bags/BagsEvaluate.lua) say what each item is for;
 the bag window showing them as sections is an integration.

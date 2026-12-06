@@ -137,8 +137,8 @@ can be offered, and put it last. Each step has a `kind`:
   before it, so an answer that asks them not to reload yet offers none.
 - `bar`: put something on an action bar slot, or empty one (below).
 - `lua`: run Lua once in their client. `code` is the chunk. What it prints and
-  returns is in the character file under 'code runs' after their next reload
-  (their window shows none of it). Use it to answer questions from live game state or to
+  returns is under 'code runs': in the character file after their next reload, and
+  in `WowCompanion_ExportText("code runs")` once it has run (their window shows none of it). Use it to answer questions from live game state or to
   make a one-off change.
 - `module`: Lua that stays. `name` is letters, digits and underscores; `code` runs
   now and again at every login: a frame, a slash command, an event handler. Same
@@ -146,8 +146,10 @@ can be offered, and put it last. Each step has a `kind`:
   reload). Read `code.md` first.
 - no steps: they asked a question, or nothing needs to change in game.
 
-**Looking.** Your steps run blind: what Lua printed, whether a placement landed,
-reaches you only in the character file after a reload. When you need that before
+**Looking.** Your steps run after your answer: what Lua printed, whether a placement
+landed, is in the character file after a reload, and in the live reads
+(`WowCompanion_ExportText("code runs")`, `("action slots")`) once they have run, after
+your turn. When you need that before
 you can finish (exploring an API, checking code worked, a change that depends on a
 result), set `look`. In Main the player is offered a Reload button; when they press
 it you are called again with the character file refreshed and carry on, so say in

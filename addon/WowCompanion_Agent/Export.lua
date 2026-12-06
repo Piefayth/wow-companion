@@ -1,7 +1,11 @@
--- WowCompanion_Agent: the context export the agent reads after a reload, its sections
--- written by one writer for the save and for a live read alike
--- (WowCompanion_ExportText(name): that section as it is now, for the strip); an addon
--- that needs the Agent adds a section with WC.Export.Section.
+-- WowCompanion_Agent: the context export the agent reads after a reload, written into
+-- SavedVariables at every reload and logout, its sections written by one writer for the
+-- save and for a live read alike (WowCompanion_ExportText(name): that section as it is
+-- now, for the strip); and the form notes the reach section rests on
+-- (WowCompanionAgentDB.spellForms, per character by GUID). It reads Chords and Companion
+-- through their named functions; Agent.lua calls WC.Export.Context() and
+-- WC.Export.NoteForms(); an addon that needs the Agent adds a section with
+-- WC.Export.Section.
 
 -- the character's forms or stances, from the game (none for most classes):
 -- names in bar order, and a set of the names
@@ -15,11 +19,6 @@ local function shapeshiftForms()
 	return names, set
 end
 
--- The context export: what the agent
--- reads after every reload, written into SavedVariables at logout, and the form
--- notes it rests on (WowCompanionAgentDB.spellForms, per character by GUID). It reads Chords and Companion through their named
--- functions; Agent.lua calls WC.Export.Context() / WC.Export.NoteForms().
-
 local chords = WC.Chords
 local LAST_ACTION_SLOT = chords.LAST_ACTION_SLOT
 local actionFrames = chords.actionFrames
@@ -32,7 +31,7 @@ local spellName = chords.spellName
 local effectiveModules = WC.Companion.modules
 local newline = string.char(10)
 -- every section in order, the Agent's then those added (WC.Export.Section):
--- { name, fn(line, part, heading) }
+-- { name, fn(line, part) }
 local sections = {}
 local function section(name, fn) sections[#sections + 1] = { name = name, fn = fn } end
 
@@ -326,9 +325,9 @@ section("bags", function(line, part)
 	part(function()
 		for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 			local slots = C_Container.GetContainerNumSlots(bag) or 0
-		if bag == 0 and slots == 0 then
-			error({ released = "the backpack reports no slots" })
-		end
+			if bag == 0 and slots == 0 then
+				error({ released = "the backpack reports no slots" })
+			end
 			local free = C_Container.GetContainerNumFreeSlots(bag) or 0
 			local name = C_Container.GetBagName(bag)
 			line(("%d: %s, %d slots, %d free"):format(bag, slots > 0 and (name or "?") or "EMPTY BAG SLOT", slots, free))
@@ -384,7 +383,7 @@ section("quest log", function(line, part)
 	end)
 end)
 
-section("action slots", function(line, part, heading)
+section("action slots", function(line)
 	line("-- addressed by number; empty slots omitted. 'on screen' names the bar that")
 	line("-- draws it now; anything without it is stored but not shown")
 	if HasAction and GetActionInfo then
@@ -424,8 +423,7 @@ section("action slots", function(line, part, heading)
 		end
 		line(("-- %d filled"):format(filled))
 
-		heading("empty slots on screen")
-		line("-- where a new action can go and be seen")
+		line("-- empty slots on screen: where a new action can go and be seen")
 		local open = {}
 		for slot = 1, LAST_ACTION_SLOT do
 			local drawn = frames[slot]
@@ -437,10 +435,9 @@ section("action slots", function(line, part, heading)
 		end
 		line(#open > 0 and table.concat(open, ", ") or "none")
 
-		heading("controller")
-		line("-- the chord for each bar, fixed by the game. Buttons 1-4 are the d-pad left,")
-		line("-- up, right, down; 5-8 the face buttons square, triangle, circle, cross")
-		line("-- (X, Y, B, A on an Xbox pad)")
+		line("-- the controller: the chord for each bar, fixed by the game. Buttons 1-4 are")
+		line("-- the d-pad left, up, right, down; 5-8 the face buttons square, triangle,")
+		line("-- circle, cross (X, Y, B, A on an Xbox pad)")
 		for _, bar in ipairs(chords.BARS) do
 			if bar.name ~= "StanceBar" then
 				line(("%s: %s"):format(bar.name, bar.held == "" and "no modifier" or bar.held))
@@ -605,19 +602,12 @@ local function write(list, stamp)
 		end
 		return ok
 	end
-	-- a heading; one inside a section (the empty slots and the controller, inside the
-	-- action slots) shares its section's reading, so its live read is the section's
-	local read
-	local function heading(name)
-		current = name
-		if #out > 0 then line("") end
-		line("== " .. name .. " ==")
-		line(("-- read %s; as it is now: WowCompanion_ExportText(%q)"):format(stamp, read))
-	end
 	for _, s in ipairs(list) do
-		read = s.name
-		heading(s.name)
-		part(s.fn, line, part, heading)
+		current = s.name
+		if #out > 0 then line("") end
+		line("== " .. s.name .. " ==")
+		line(("-- read %s; as it is now: WowCompanion_ExportText(%q)"):format(stamp, s.name))
+		part(s.fn, line, part)
 	end
 	return out, failures, released
 end
@@ -652,7 +642,6 @@ local function exportContext()
 	return #out
 end
 
-
 WC.Export = {
 	-- the export written to the save; one that fails keeps the last, marked, and
 	-- goes to the game's error handler
@@ -664,7 +653,7 @@ WC.Export = {
 		return 0
 	end,
 	NoteForms = noteForms,
-	-- an addon's own section, fn(line), written after the Agent's in the order added
+	-- an addon's own section, fn(line, part), written after the Agent's in the order added
 	Section = section,
 }
 
