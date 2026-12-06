@@ -133,7 +133,7 @@ end
 """
 
 OPENED = ("unseen Pointer | hook OnHide | attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | fresh pick | tab Counter | ShowPanel | "
-          "unseen AuctionHouseFrame | OutOfCycle AuctionHouseFrame")
+          "unseen AuctionHouseFrame | OutOfCycle AuctionHouseFrame | given back Pointer")
 
 
 def main():
@@ -174,23 +174,9 @@ def main():
     want("the house opens", take(), OPENED)
     # the house closes (walking away): given back, and our window closed, the house not asked again
     lua.execute("HOUSE(false)")
-    want("the house closes", take(), "given back Pointer | attr xoffset nil | attr width nil | AtLeast nil | HidePanel | window:Hide | unseen AuctionHouseFrame")
+    want("the house closes", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel | window:Hide | unseen AuctionHouseFrame")
 
-    # the pointer, unseen from the opening, given back as ours holds the focus, or after a second at most
-    lua.execute("HOUSE(true)")
-    take()
-    lua.execute("FOCUS(THEIRS) TICK() TICK(5)")
-    want("not given back while the focus is on theirs, however long", take(), "")
-    lua.execute("FOCUS(WINDOW) TICK() FOCUS(nil)")
-    want("given back as ours holds the focus", take(), "given back Pointer")
-    lua.execute("HOUSE(false)")
-    take()
-    lua.execute("HOUSE(true)")
-    take()
-    lua.execute("FOCUS(THEIRS) TICK() FOCUS({}) TICK() FOCUS(nil)")
-    want("given back as the focus leaves theirs for another (the bags)", take(), "given back Pointer")
-    lua.execute("HOUSE(false)")
-    take()
+    # the pointer, unseen from the opening's own event, given back as the next frame's stand-in ends (OPENED); with the mouse none
     lua.execute("MOUSE = true HOUSE(true)")
     want("with the mouse, no pointer hidden", take().startswith("unseen Pointer"), False)
     lua.execute("HOUSE(false) MOUSE = false")
@@ -203,7 +189,7 @@ def main():
     lua.execute("WINDOW:Hide() WINDOW.hooks.OnHide(WINDOW)")
     want("ours closing asks the house to close, once", take(), "window:Hide | CloseAuctionHouse")
     lua.execute("HOUSE(false)")
-    want("the house's answer: given back, nothing closed twice", take(), "given back Pointer | attr xoffset nil | attr width nil | AtLeast nil | HidePanel | unseen AuctionHouseFrame")
+    want("the house's answer: given back, nothing closed twice", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel | unseen AuctionHouseFrame")
 
     # a bag item used at the house: their unseen Sell tab took it; unlocked, and Sell on its kind
     lua.execute("HOUSE(true)")
@@ -225,16 +211,17 @@ def main():
     lua.execute("WINDOW.shown = true HOUSE(true)")
     want("a window open already", take(),
          "unseen Pointer | attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | fresh pick | tab Counter | window:Hide | ShowPanel | "
-         "unseen AuctionHouseFrame | OutOfCycle AuctionHouseFrame")
+         "unseen AuctionHouseFrame | OutOfCycle AuctionHouseFrame | given back Pointer")
     lua.execute("HOUSE(false)")
-    want("the house closing leaves a window the player opened", take(), "given back Pointer | attr xoffset nil | attr width nil | AtLeast nil | unseen AuctionHouseFrame")
+    want("the house closing leaves a window the player opened", take(), "attr xoffset nil | attr width nil | AtLeast nil | unseen AuctionHouseFrame")
     lua.execute("WINDOW.shown = false")
 
     # in a fight: nothing of ours asked, theirs seen; ours stands in when it ends
     lua.execute("FIGHT = true HOUSE(true)")
     want("the house opening in a fight", take(), "seen AuctionHouseFrame | seen AuctionHouseFrame")
     lua.execute("FIGHT_ENDS()")
-    want("the fight's end, the house still open", take(), OPENED.replace("hook OnHide | ", ""))
+    want("the fight's end, the house still open (the stand-in at once, its pointer as it is)", take(),
+         OPENED.replace("hook OnHide | ", "").replace("unseen Pointer | ", "").replace(" | given back Pointer", ""))
     lua.execute("HOUSE(false)")
     take()
     # ... and not when the house closed during the fight
@@ -244,7 +231,7 @@ def main():
     # theirs shown with the place not open to us: ours does not stand in, and theirs is seen, never an
     # unseen window holding the place open
     lua.execute("OPEN = nil THEIRS.shown = true EVENTS(nil, 'AUCTION_HOUSE_SHOW')")
-    want("the place not open to us: theirs seen, the pointer given back", take(), "unseen Pointer | seen AuctionHouseFrame | given back Pointer")
+    want("the place not open to us: theirs seen, the pointer given back", take(), "unseen Pointer | given back Pointer | seen AuctionHouseFrame")
     lua.execute("THEIRS.shown = false EVENTS(nil, 'AUCTION_HOUSE_CLOSED')")
     take()
 
@@ -269,11 +256,11 @@ end""")
     want("MailFrame (loaded with the game) unseen at our load, before it is ever shown", take(), "unseen MailFrame")
     lua.execute("MAILBOX(true)")
     want("the mailbox opens", take(), "unseen Pointer | hook OnHide | attr xoffset -416 | attr width 1 | AtLeast 384 512 | Home | tab Counter | "
-         "ShowPanel | unseen MailFrame | OutOfCycle MailFrame")
+         "ShowPanel | unseen MailFrame | OutOfCycle MailFrame | given back Pointer")
     lua.execute("WINDOW:Hide()")
     want("ours closing closes the mailbox, once", take(), "window:Hide | CloseMail")
     lua.execute("MAILBOX(false)")
-    want("the mailbox's answer: given back, theirs unseen for the next opening", take(), "given back Pointer | attr xoffset nil | attr width nil | AtLeast nil | HidePanel | unseen MailFrame")
+    want("the mailbox's answer: given back, theirs unseen for the next opening", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel | unseen MailFrame")
     lua.execute("MailFrame.shown = true EVENTS(nil, 'PLAYER_INTERACTION_MANAGER_FRAME_SHOW', 8) "
                 "EVENTS(nil, 'PLAYER_INTERACTION_MANAGER_FRAME_HIDE', 8) MailFrame.shown = false")
     want("another interaction does nothing", take(), "")

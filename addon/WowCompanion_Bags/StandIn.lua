@@ -29,44 +29,28 @@
 --   s.Opened() at the place's opening; s.Closed() at its closing; s.Standing() whether ours stands in
 if not (WC.Companion and WC.Companion.window and WC.Companion.ShowTab) then return end
 
--- The controller's pointer is unseen from the opening until ours holds the focus (the player, 2026-12-06:
--- "a flash of our custom controller cursor" on the first opening: the pointer drawn on theirs before the
--- focus came to ours): an animation of ours holding SmartNavigation.Pointer at alpha 0 (Simple
--- Controller's editor does the same), stopped, giving its alpha back, as the controller's manager
--- focuses ours, or moves the focus off theirs to anything else (the bags), as ours gives way, or as a
--- fight begins: what the manager says, never a clock. With the mouse there is no pointer to hide.
-local pointer = {}
-local watch = CreateFrame("Frame")
-watch:Hide()
-local function manager() return GamepadMode and GamepadMode.FrameControlsManager end
-local function pointerSeen()
-	watch:Hide()
-	if pointer.hold then pointer.hold:Stop() end
-end
-watch:SetScript("OnUpdate", function()
-	local m = manager()
-	local f = m and m.isUIFocused and m.focusedFrame
-	if InCombatLockdown() or not m or f == pointer.window then return pointerSeen() end
-	if f == pointer.theirs then pointer.onTheirs = true
-	elseif pointer.onTheirs then pointerSeen() end
-end)
-local function pointerUnseen(theirs)
+-- The controller's pointer is unseen from the opening until ours has stood in (the player, 2026-12-06:
+-- "a flash of our custom controller cursor" on the first opening: the pointer drawn on theirs the frame
+-- before ours took the focus): an animation of ours holding SmartNavigation.Pointer at alpha 0 (Simple
+-- Controller's editor does the same) from the opening's event to the end of the next frame's stand-in,
+-- stopped there on every way out, giving its alpha back: by then the manager has put the focus where it
+-- will be (FrameShown focuses synchronously). Out of a fight only; with the mouse there is no pointer.
+local hold
+local function pointerSeen() if hold then hold:Stop() end end
+local function pointerUnseen()
 	local p = SmartNavigation and SmartNavigation.Pointer
-	if not p or InCombatLockdown() or WC.Mouse() or not manager() then return end
-	if not pointer.hold then
+	if not p or InCombatLockdown() or WC.Mouse() then return end
+	if not hold then
 		-- a shown frame of ours owns it (a hidden one's animations never play)
-		local group = CreateFrame("Frame"):CreateAnimationGroup()
-		group:SetLooping("REPEAT")
-		local a = group:CreateAnimation("Alpha")
+		hold = CreateFrame("Frame"):CreateAnimationGroup()
+		hold:SetLooping("REPEAT")
+		local a = hold:CreateAnimation("Alpha")
 		a:SetTarget(p)
 		a:SetFromAlpha(0)
 		a:SetToAlpha(0)
 		a:SetDuration(1)
-		pointer.hold = group
 	end
-	pointer.window, pointer.theirs, pointer.onTheirs = WC.Companion.window(), theirs, false
-	pointer.hold:Play()
-	watch:Show()
+	hold:Play()
 end
 
 function WC.StandIn(def)
@@ -126,8 +110,6 @@ function WC.StandIn(def)
 				def.close()
 			end)
 		end
-		-- the pointer unseen till ours holds the focus (here too: a stand-in after a fight's end)
-		pointerUnseen(theirs)
 		opened = not WC.PanelShown(w)
 		place(theirs)
 		def.show()
@@ -160,21 +142,22 @@ function WC.StandIn(def)
 	function s.Opened()
 		-- in a fight theirs shows, seen at once (Blizzard's window then: the player's choice)
 		if InCombatLockdown() then seen(true) end
-		pointerUnseen(def.frame())
+		if not standing then pointerUnseen() end
 		-- a frame on: Blizzard has shown and focused theirs by then, whichever heard the event first
 		C_Timer.After(0, function()
 			local theirs = def.frame()
 			if not (theirs and theirs:IsShown()) then return pointerSeen() end
-			-- a fight begun since: theirs seen
-			if InCombatLockdown() then seen(true) end
+			-- a fight begun since: theirs seen, and the pointer
+			if InCombatLockdown() then
+				seen(true)
+				pointerSeen()
+			end
 			WC.AfterCombat(function()
 				local ok, err = pcall(standIn)
+				pointerSeen()
 				-- ours did not stand in (the place not open to us, or an error): theirs seen, never an
 				-- unseen window holding the place open; the error still said
-				if theirs:IsShown() and not standing then
-					seen(true)
-					pointerSeen()
-				end
+				if theirs:IsShown() and not standing then seen(true) end
 				if not ok then geterrorhandler()(err) end
 			end)
 		end)
