@@ -733,6 +733,20 @@ function E.HaveOf(c)
 	return n, next
 end
 
+-- what a bought errand still wants, each item with how many: a list buy's items not yet bought or
+-- held (one each), else the one item's count less what was bought since it was added
+function E.Wanted(c)
+	local out = {}
+	if c.items then
+		for _, id in ipairs(c.items) do
+			if not (c.got[id] or (C_Item.GetItemCount(id, true) or 0) > 0) then out[#out + 1] = { id = id, units = 1 } end
+		end
+	elseif c.count > (c.got or 0) then
+		out[1] = { id = c.item, units = c.count - (c.got or 0) }
+	end
+	return out
+end
+
 -- a list buy's progress: how many of its items are bought or held, and the
 -- first still missing
 function E.BoughtOf(c)

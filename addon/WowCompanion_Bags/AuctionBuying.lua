@@ -299,9 +299,8 @@ local function wanted()
 	if not E then return out end
 	for _, e in ipairs(E.List()) do
 		local b = e.done and e.done.bought
-		if b and b.item then
-			local left = (b.count or 1) - (E.BoughtOf and E.BoughtOf(b) or 0)
-			if left > 0 then out[#out + 1] = { id = b.item, units = left, text = e.plan or e.text } end
+		if b then
+			for _, w in ipairs(E.Wanted(b)) do out[#out + 1] = { id = w.id, units = w.units, text = e.plan or e.text } end
 		end
 	end
 	return out
