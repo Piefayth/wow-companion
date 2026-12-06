@@ -932,7 +932,7 @@ local function says(e, k)
 		local others = -1
 		for _ in pairs(e.gave) do others = others + 1 end
 		return join({ others > 0 and plural(others, "more item", "more items") or nil,
-			e.opened == 1 and "opened once" or ("opened %d times"):format(e.opened) }, ", ")
+			e.opened == 1 and "opened once" or e.opened > 1 and ("opened %d times"):format(e.opened) or nil }, ", ")
 	end
 	if k == "service" then
 		-- the services it gave, in words (an object's name is its service already)
@@ -1230,7 +1230,7 @@ end
 -- game names it; else the field's verb and the text ("sells Linen Cloth"), a drop with its tally
 FX.WHY = { ware = "sells", lesson = "teaches", drop = "drops", gave = "gave", quest = "quest", zone = "seen in" }
 function FX.why(e, hit)
-	if hit.field == "name" then return says(e, B.KindOf(e) or "creature") end
+	if hit.field == "name" then return says(e, B.Word(e)) end
 	if hit.field == "title" or hit.field == "service" then return hit.why end
 	local words = ("%s %s"):format(FX.WHY[hit.field], hit.why)
 	if hit.field == "drop" then
@@ -1289,7 +1289,7 @@ local M = {}
 local REPAIR_ATLAS = "crosshair_repairnpc_32"
 local function entryAtlas(e)
 	if e.gather and NODES[e.gather] then return NODES[e.gather] end
-	local kind = B.KindOf(e) or "creature"
+	local kind = B.Word(e)
 	local repairs = B.Fact(e, "repair")
 	if repairs == nil then repairs = B.Claimed(e, "repair") end
 	if kind == "vendor" and repairs then return REPAIR_ATLAS end
@@ -2232,7 +2232,8 @@ end
 -- What other players recorded of entry e (Claims.lua), each section under a label saying whose it
 -- is, never mixed into ours: services and quests ours lack; their read of its shop or lessons where
 -- we have none, and where we have a whole read of ours, each of their wares we confirm or not; what
--- their corpses of it gave, their counts beside ours, never a rate confirmed; the source last, with
+-- its windows gave them by each way (M.claimLootSections), their counts beside ours, never a rate
+-- confirmed; the source last, with
 -- its build, how many players' files, and the file's link.
 local CLAIM = " (others)"
 local DT = " (Drop Tables)"
@@ -2247,6 +2248,45 @@ function M.dropSourceRows(dt, prefix)
 	end
 	out[#out + 1] = { key = prefix .. ":credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" }
 	return out
+end
+-- a loot claim's way past what it is ("Dropped by", "Drops"): its quest's drops, a group's corpses
+-- and a Bountiful Harvest rank apart (each key of Claims.lua's a way of its own)
+function M.lootWay(l)
+	return (l.quest and ", on its quest" or "") .. (l.group and ", in groups" or "")
+		.. (l.harvest and (", Bountiful Harvest %d"):format(l.harvest) or "")
+end
+-- What other players' windows of one thing held (Claims.lua's loot keys of it: a creature's corpses,
+-- an object's or a container's windows, each gathering, skinning or opening spell's), a section a way
+-- (base: what the thing's own windows are called, "Drops"): each item's windows of those opened. Ways
+-- the words cannot tell apart (two ranks of one spell) are one section, their windows added. Returns
+-- the sections and the build of the first
+function M.claimLootSections(side, id, base)
+	local by, order, build = {}, {}, nil
+	for _, key in ipairs(C.Claims.LootOf(side, id)) do
+		local l = C.Claims.Loot(key)
+		if l and l.windows > 0 then
+			build = build or l.build
+			local label = (l.spell and verb(R.SpellName(l.spell) or "Gathered") or base) .. M.lootWay(l)
+			local w = by[label]
+			if not w then
+				w = { windows = 0, drops = {} }
+				by[label], order[#order + 1] = w, label
+			end
+			w.windows = w.windows + l.windows
+			for _, it in ipairs(l.items) do w.drops[it.item] = (w.drops[it.item] or 0) + it.drops end
+		end
+	end
+	table.sort(order)
+	local out = {}
+	for _, label in ipairs(order) do
+		local w, items = by[label], {}
+		for item in pairs(w.drops) do items[#items + 1] = item end
+		table.sort(items, function(a, b) return w.drops[a] > w.drops[b] or (w.drops[a] == w.drops[b] and a < b) end)
+		local rows = {}
+		for _, item in ipairs(items) do rows[#rows + 1] = itemRow(item, ("%d of %d"):format(w.drops[item], w.windows), { dim = true }) end
+		if #rows > 0 then out[#out + 1] = { label = label .. CLAIM, right = ("of %d looted"):format(w.windows), rows = rows } end
+	end
+	return out, build
 end
 function M.claimSections(e)
 	local c = e.claims
@@ -2305,16 +2345,7 @@ function M.claimSections(e)
 			atlas = it.w == "takes" and ART.ready or ART.quest, right = it.w, link = { quest = it.q }, go = P.thing("quest:" .. it.q), dim = true }
 	end
 	section("Quests" .. CLAIM, nil, rows)
-	local l = e.npc and CL.Loot("npc:" .. e.npc)
-	if l and l.windows > 0 then
-		rows = {}
-		table.sort(l.items, function(a, b) return a.drops > b.drops or (a.drops == b.drops and a.item < b.item) end)
-		for _, it in ipairs(l.items) do
-			rows[#rows + 1] = itemRow(it.item, ("%d of %d"):format(it.drops, l.windows))
-			rows[#rows].dim = true
-		end
-		section("Drops" .. CLAIM, ("of %d looted"):format(l.windows), rows)
-	end
+	for _, s2 in ipairs(M.claimLootSections(e.npc and "npc" or "object", e.npc or e.object, e.npc and "Drops" or "Gave")) do out[#out + 1] = s2 end
 	-- Drop Tables' counts of its corpses: each item's corpses of those opened, skinning's of those
 	-- skinned; a section of its own under its own name, never added to EG Link's
 	local dt = c.drops
@@ -2508,12 +2539,11 @@ end
 -- What other players recorded of item id (Claims.lua's item index): who sells it (at the price
 -- they read, the first standing they recorded), and each way it came (a corpse, skinning or
 -- gathering, an object, a container), each with its sample beside it (how many of how many, never
--- a rate made of it alone); under labels saying whose, the source last
+-- a rate made of it alone), and a container's own windows (what it holds); under labels saying
+-- whose, the source last
 function M.claimItemSections(id)
 	local out = {}
-	local ci = C.Claims.Item(id)
-	if not ci then return out end
-	local CLAIM = " (others)"
+	local ci = C.Claims.Item(id) or { vendors = {}, loot = {}, dropped = {}, skinned = {} }
 	local function section(label, rows)
 		if #rows == 0 then return end
 		table.sort(rows, byDistance)
@@ -2533,27 +2563,23 @@ function M.claimItemSections(id)
 	section("Sold by", sells)
 	local ways, order, build = {}, {}, nil
 	for _, key in ipairs(ci.loot) do
-		local side, n, rest = key:match("^(%a+):(%d+)(.*)$")
 		local l = C.Claims.Loot(key)
-		if side and l and l.windows > 0 then
+		if l and l.id and l.windows > 0 then
 			local got
 			for _, it in ipairs(l.items) do if it.item == id then got = it end end
 			if got then
 				build = build or l.build
 				-- the way: a corpse, an object, a container; a spell's (skinning, gathering, opening) by
 				-- the game's own name of the spell; a quest's drops and a group's corpses apart
-				local spell = tonumber(rest:match("|spell:(%d+)") or "")
-				local label = spell and (verb(R.SpellName(spell) or "Gathered") .. " from")
-					or (side == "npc" and "Dropped by" or side == "object" and "Comes from" or "Contained in")
-				if rest:find("|quest") then label = label .. ", on its quest" end
-				if rest:find("|group") then label = label .. ", in groups" end
+				local label = (l.spell and (verb(R.SpellName(l.spell) or "Gathered") .. " from")
+					or (l.side == "npc" and "Dropped by" or l.side == "object" and "Comes from" or "Contained in")) .. M.lootWay(l)
 				if not ways[label] then ways[label], order[#order + 1] = {}, label end
 				local words = ("%d of %d looted"):format(got.drops, l.windows)
 				local row
-				if side == "item" then
-					row = itemRow(tonumber(n), words, { dim = true, key = "ci:" .. key })
+				if l.side == "item" then
+					row = itemRow(l.id, words, { dim = true, key = "ci:" .. key })
 				else
-					row = M.claimThingRow(side == "npc" and { npc = tonumber(n) } or { object = tonumber(n) }, words)
+					row = M.claimThingRow(l.side == "npc" and { npc = l.id } or { object = l.id }, words)
 					row.key = "ci:" .. key
 				end
 				local w = ways[label]
@@ -2563,6 +2589,10 @@ function M.claimItemSections(id)
 	end
 	table.sort(order)
 	for _, label in ipairs(order) do section(label, ways[label]) end
+	-- a container's: what its windows held
+	local holds, held = M.claimLootSections("item", id, "Contains")
+	for _, s2 in ipairs(holds) do out[#out + 1] = s2 end
+	build = build or held
 	if #out > 0 then out[#out + 1] = { label = "Source", right = "", rows = M.sourceRows(build, nil, "loot", "ci") } end
 	-- Drop Tables' corpses that held it, under its own name: each creature's corpses with it of those
 	-- opened (skinned)
@@ -3896,7 +3926,7 @@ local function factLines(it)
 		local n = #FX.othersAt(e, it.map)
 		if n > 0 then out[#out + 1] = ("|cff9d9d9dOthers: %s|r"):format(plural(n, "place", "places")) end
 	end
-	local about = says(e, B.KindOf(e) or "creature")
+	local about = says(e, B.Word(e))
 	if about ~= "" then out[#out + 1] = about end
 	local when, on = FX.during(e)
 	if when then out[#out + 1] = ("Seen only during %s, %s"):format(when, on and "on now" or "not on now") end

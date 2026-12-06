@@ -11,6 +11,7 @@ Data_quest1.lua
 Data_vendor1.lua
 Data_trainer1.lua
 Data_loot1.lua
+Data_lootOf1.lua
 Data_flight1.lua
 Data_route1.lua
 Data_item1.lua

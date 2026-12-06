@@ -140,6 +140,9 @@ function B.KindOf(e)
 	end
 	return nil
 end
+-- what entry e is called, in one word: its kind (B.KindOf), else what it is, a creature or an object
+-- (one no list holds still has a page: an object only other players opened, a bobber)
+function B.Word(e) return B.KindOf(e) or (e.npc and "creature" or "object") end
 -- whether Nearby's filter holds entry e: "all" every entry some kind holds, else that kind's
 function B.Holds(e, filter)
 	if filter == "all" then return B.KindOf(e) ~= nil end
@@ -177,12 +180,16 @@ local GATHER = { herb = 182, mine = 186 }
 -- nothing hidden is whole
 local WHOLE = { gossip = true, greeting = true }
 
+-- a new entry, a creature's or an object's: every field a record or a claim may fill, empty
+local function blank(npc, object)
+	return npc and { npc = npc, maps = {}, windows = {}, offers = {}, handins = {}, kills = 0, corpses = 0, empty = 0 }
+		or { object = object, maps = {}, opened = 0, points = {}, gave = {}, windows = {}, offers = {}, handins = {} }
+end
 local function entry(b, npc, object)
 	local t, id = npc and b.npcs or b.objects, npc or object
 	local e = t[id]
 	if not e then
-		e = npc and { npc = npc, maps = {}, windows = {}, offers = {}, handins = {}, kills = 0, corpses = 0, empty = 0 }
-			or { object = object, maps = {}, opened = 0, points = {}, gave = {}, windows = {}, offers = {}, handins = {} }
+		e = blank(npc, object)
 		t[id] = e
 	elseif e.unseen then
 		-- a record of ours names one only claims knew: seen now, its maps ours alone
@@ -199,8 +206,7 @@ function B.Claim(b, kind, id, c)
 	local t = kind == "npc" and b.npcs or b.objects
 	local e = t[id]
 	if not e then
-		e = kind == "npc" and { npc = id, maps = {}, windows = {}, offers = {}, handins = {}, kills = 0, corpses = 0, empty = 0 }
-			or { object = id, maps = {}, opened = 0, points = {}, gave = {}, windows = {}, offers = {}, handins = {} }
+		e = kind == "npc" and blank(id) or blank(nil, id)
 		e.unseen = true
 		t[id] = e
 	end

@@ -111,11 +111,13 @@ WC.Provide("itemSource", "Compendium", {
 				if d.id == item then add({ type = "drop", npc = id, drops = d.n, of = s.times }) end
 			end
 		end
+		-- (a lone corpse's, its quest's drops and a group's apart, as Loot's tallies are)
 		for _, key in ipairs(ci and ci.loot or {}) do
-			local npc = tonumber(key:match("^npc:(%d+)$") or "")
-			local l = npc and C.Claims.Loot(key)
-			for _, it in ipairs(l and l.items or {}) do
-				if it.item == item and l.windows > 0 then add({ type = "drop", npc = npc, drops = it.drops, of = l.windows }) end
+			local l = C.Claims.Loot(key)
+			if l and l.side == "npc" and not (l.spell or l.quest or l.group or l.harvest) and l.windows > 0 then
+				for _, it in ipairs(l.items) do
+					if it.item == item then add({ type = "drop", npc = l.id, drops = it.drops, of = l.windows }) end
+				end
 			end
 		end
 		for _, way in ipairs({ { list = ci and ci.dropped, type = "drop", items = "items", of = "opened" },

@@ -1877,7 +1877,7 @@ def setup(seed, plant=False, claims=False):
 # (where they stood as it died), never seen by us; 8 the planted journal's vendor (seen, its shop
 # read whole by us), their read of it holding one ware ours lacks and one ours holds
 CLAIMS = r"""
-CompendiumEGLink = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, flight = {}, route = {}, item = {},
+CompendiumEGLink = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, lootOf = {}, flight = {}, route = {}, item = {},
 	builds = { "1.60.1.71139" }, repo = "JIVESCORP/eg-link-output-wowf", commit = "c0ffee", product = "wowf",
 	credit = "Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)." }
 local m = MAP
@@ -1890,9 +1890,21 @@ CompendiumEGLink.vendor[8] = "WARES\t1\t4"
 -- wolf and two of an item, giving an item, before quest 778
 CompendiumEGLink.quest[777] = "Claimed Errand\t12\t9\t\t778\t\tmonster,901,3;item,159,2\t250\t5\t2589,1\t\tH\t1\tn900\tn8\t"
 CompendiumEGLink.quest[778] = "Claimed Errand Two\t13\t9\t\t\t\t\t\t\t\t\tH\t1\t\t\t777"
--- item 159: sold by the claimed vendor, dropped by the wolf (2 of 5 looted)
-CompendiumEGLink.item[159] = "900\tnpc:901"
+-- item 159: sold by the claimed vendor, dropped by the wolf (2 of 5 looted), from a clam they
+-- opened (an object Harvest never saw: it becomes an unseen entry no list holds), from an object
+-- they record nothing else of (no entry: a row with its ID), and from a container item; the wolf's
+-- corpses in groups a way of their own
+CompendiumEGLink.item[159] = "900\tnpc:901;npc:901|group;object:903;object:904;item:2589"
+CompendiumEGLink.loot["npc:901|group"] = "3,0,0,3\t159,1,1\t1\t2"
 CompendiumEGLink.loot["npc:901"] = "5,0,0,5\t159,2,2\t1\t2"
+CompendiumEGLink.object[903] = "Claimed Clam\t3\t\t" .. m .. ",450,450\t\t\t1\t2"
+CompendiumEGLink.loot["object:903"] = "0,0,0,7\t159,1,1\t1\t2"
+CompendiumEGLink.loot["object:904"] = "0,0,0,3\t159,3,1\t1\t2"
+CompendiumEGLink.loot["item:2589"] = "0,0,0,4\t159,4,1\t1\t2"
+CompendiumEGLink.lootOf["npc:901"] = ";|group"
+CompendiumEGLink.lootOf["object:903"] = ""
+CompendiumEGLink.lootOf["object:904"] = ""
+CompendiumEGLink.lootOf["item:2589"] = ""
 -- flight masters: the claimed vendor at node 5, the seen vendor at node 6; one route between them
 CompendiumEGLink.flight[900] = "5"
 CompendiumEGLink.flight[8] = "6"
@@ -2022,6 +2034,50 @@ local sold, soldWords = rowsOf("item:159", "Sold by (others)")
 if not (sold and soldWords:find("npc:900", 1, true)) then problem("item 159's Sold by (others): %s", soldWords) end
 local dropped, dropWords = rowsOf("item:159", "Dropped by (others)")
 if not (dropped and dropWords:find("2 of 5 looted", 1, true)) then problem("item 159's Dropped by (others): %s", dropWords) end
+local clam = book.objects[903]
+if not (clam and clam.unseen) then problem("the claimed clam 903: %s", tostring(clam and clam.unseen)) end
+local _, opened = rowsOf("item:159", "Comes from (others)")
+if not (opened:find("ci:object:903", 1, true) and opened:find("ci:object:904", 1, true)) then problem("item 159's Comes from (others): %s", opened) end
+-- each thing's own page holds every way its windows gave (a creature's group corpses, an object's, a
+-- container's), as the item's page names them
+for _, want in ipairs({ { "npc:901", "Drops (others)", "item:159=2 of 5" }, { "npc:901", "Drops, in groups (others)", "item:159=1 of 3" },
+	{ "object:903", "Gave (others)", "item:159=1 of 7" }, { "item:2589", "Contains (others)", "item:159=4 of 4" } }) do
+	local _, words = rowsOf(want[1], want[2])
+	if not words:find(want[3], 1, true) then problem("%s's %s: %s", want[1], want[2], words) end
+end
+-- the item's page through the window: the cursor down every row (the preview drawn for each), each
+-- row pressed and its place walked the same way, then circle back: nothing throws, no list is empty
+local page = BOOKPAGE
+local function walk(where, depth)
+	local ok, err = pcall(frames, 1)
+	if not ok then problem("%s: %s", where, tostring(err)) return end
+	local n = #UI.stops
+	if n == 0 then problem("%s: a list with no rows", where) return end
+	for i = 1, n do
+		ok, err = pcall(UI.choose, i)
+		if ok then ok, err = pcall(frames, 1) end
+		if not ok then problem("%s, row %d (%s): %s", where, i, tostring(UI.items[UI.stops[i]].key), tostring(err)) end
+	end
+	if depth > 1 then return end
+	for i = 1, n do
+		local it = UI.items[UI.stops[i]]
+		if it.go then
+			local top = C.BookNav:Top().place.id
+			ok, err = pcall(function() UI.choose(i) page.pad.cross() end)
+			if not ok then problem("%s, row %d (%s) pressed: %s", where, i, tostring(it.key), tostring(err))
+			elseif C.BookNav:Top().place.id ~= top then
+				walk(where .. " > " .. tostring(it.key), depth + 1)
+				page.pad.circle()
+				frames(1)
+			end
+		end
+	end
+end
+for _, key in ipairs({ "item:159", "item:2934", "item:2589", "object:903", "npc:901", "npc:902" }) do
+	UI.push(C.BookPlaces.thing(key))
+	walk(key, 1)
+	while C.BookNav:Depth() > 1 do UI.pop() end
+end
 -- a flight master: where they flew from its node, the master at the other end named
 local flies, flown = rowsOf("npc:900", "Flies to (others)")
 if not (flies and #flies.rows == 1 and flown:find("cflight:6", 1, true) and flown:find("1:35", 1, true)) then problem("the claimed vendor's Flies to (others): %s", flown) end
