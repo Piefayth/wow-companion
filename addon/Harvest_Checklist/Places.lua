@@ -453,6 +453,9 @@ function T.When(f, key)
 	return chance(f, key, set) and set or nil
 end
 
+-- the record kinds T.Add reads (its add, and keysOf's sightings)
+T.KINDS = { "unit", "edge", "life", "rungs", "dialog", "session", "layer", "instance", "at", "vendor", "trainer",
+	"vignette", "kill", "object", "loot" }
 local heldEvents -- the holidays T.Add's record was written under (its caller's), for the path's points
 local add
 function T.Add(f, rec, time, scope, reach, events)

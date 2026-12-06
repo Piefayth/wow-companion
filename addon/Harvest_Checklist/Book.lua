@@ -367,6 +367,9 @@ local function held(v)
 	return type(v) == "string" and v:find("%d") ~= nil
 end
 
+-- the record kinds B.Add reads (and its facts', B.FACTS)
+B.RECORD_KINDS = { "unit", "edge", "vignette", "dialog", "recipes", "vendor", "trainer", "offer", "handin", "turnin",
+	"progress", "questmap", "questline", "gossip", "kill", "loot", "object" }
 -- Fold one of Harvest's records (Model.lua's shape, live or read back) written at the server's
 -- time into b, by the character whose session it is (HarvestCharacterDB's ID; "?" when none).
 -- Returns what it changed: "npc" or "object" and its ID, "quest" and the quest a quest's own record

@@ -58,7 +58,19 @@ end
 -- header or the last events line gave them: { [eventID] = icon }, nil when unknown (before schema
 -- 18, or before the calendar answered)); a record reaches each taker once
 local takers = {}
-function C.OnRecord(fn) takers[#takers + 1] = fn end
+-- the record kinds the journal's read hands on: the checklist's own (its headers, holidays,
+-- instances, the path and the plates' edges) and each taker's. A line of another kind is skipped
+-- before its fields are read (a soft target, a craft, a gain: a quarter of the journal's lines,
+-- which nothing here reads). tools/test_data_coverage.py fails on a kind some reader reads that is
+-- not here, so a taker cannot forget one.
+local KINDS = { session = true, events = true, instance = true, edge = true, at = true }
+-- fn(...) for every record; kinds: the record kinds fn reads, a list (the journal's read skips
+-- every kind no taker names; a live record reaches every taker)
+function C.OnRecord(fn, kinds)
+	takers[#takers + 1] = fn
+	for _, k in ipairs(kinds) do KINDS[k] = true end
+end
+function C.RecordKinds() return KINDS end
 -- inside an instance (the session header's or the last instance line's type is not "none"):
 -- what is recorded there stands on no open-world map's cells, so the takers get it unplaced
 local function take(rec, time, character, reach, inside, scope, events)
@@ -266,7 +278,7 @@ function C.Read()
 		while (read or #queue > 0) and not spent() do
 			if not read then
 				local text = HarvestDB.chunks[table.remove(queue)]
-				read, at = C.Records.Reader(text)
+				read, at = C.Records.Reader(text, KINDS)
 				size, chunk, whose, indoors, stream = #text, nil, nil, nil, path()
 			end
 			if read(each, spent) then

@@ -13,7 +13,7 @@ T.Sizes(C.Map)
 T.Floor(function(map, x, y) return C.Ground(map, x, y, 1) end)
 -- what Harvest's records say of where creatures stood: the Compendium's places (T.Places) read them
 function C.Facts() return facts end
-C.OnRecord(function(rec, time, _, reach, scope, events) T.Add(facts, rec, time, scope, reach, events) end)
+C.OnRecord(function(rec, time, _, reach, scope, events) T.Add(facts, rec, time, scope, reach, events) end, T.KINDS)
 
 -- A creature's name as the game's own cache has it (the tooltip of its unit link), else EG Link's
 -- players' record of it (Claims.lua), else its ID; a name found is kept, and one not found is not looked up

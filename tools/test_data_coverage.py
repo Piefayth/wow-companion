@@ -377,6 +377,7 @@ def harvest_reads(shapes, chunks, lives):
     lua.execute(r"""
 local R = HarvestChecklist.Records
 local reader = R.Reader
+-- (every kind, whatever the takers declared: what each reader reads is what is measured)
 R.Reader = function(text)
 	local read, at = reader(text)
 	return function(fn, stop) return read(function(rec, time) fn(RECORD(rec), time) end, stop) end, at
@@ -405,6 +406,19 @@ return keys
     g.IDS = lua.table()
     problems = run_consumers(lua)
     read = reads(g)
+    # the journal's read skips every kind no taker declared (Checklist's C.RecordKinds): each kind a
+    # reader of the journal reads a field of (here every kind reached them: this read is unfiltered)
+    # must be declared, or the game's read would never hand it on (a kind used by its name alone, as
+    # Places' layer is, reads no field: its declaration is its handler's word)
+    declared = set(tc.plain(g.HarvestChecklist.RecordKinds()))
+    handled = {}
+    for path, where in read.items():
+        kind, _, field = path.partition(":")[2].partition(".")
+        if path.startswith("harvest:") and field and field != "kind":
+            handled.setdefault(kind, set()).update(where)
+    for kind in sorted(set(handled) - declared):
+        problems.append("the journal's kind %r is read (%s) but no taker declares it (C.OnRecord's kinds): "
+                        "the read would skip it" % (kind, ", ".join(sorted(handled[kind]))))
     loot = luagame.runtime()
     loot.execute(LOOT_LIVE)
     loot.execute(PROXY)

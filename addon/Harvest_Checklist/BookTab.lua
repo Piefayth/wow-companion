@@ -578,7 +578,7 @@ C.OnRecord(function(rec, time, character)
 		end
 	end
 	if REACHED[rec.kind] and C.BookGuide and C.BookGuide.cur and C.BookGuide.cur.key == key then C.BookGuide.found() end
-end)
+end, B.RECORD_KINDS)
 
 -- The wait (the player, 2026-12-04: "the loading process providing no feedback hurts"; then "why
 -- is there both 'reading the marketplace' and 'finding where things stand'?"): one owner of what is

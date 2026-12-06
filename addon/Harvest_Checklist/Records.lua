@@ -67,7 +67,7 @@ end
 
 -- one line of a chunk: fn(rec, time) when it is a record; the session header it is under is
 -- head = { start (its time), schema }, which a header line sets
-local function line(text, head, fn)
+local function line(text, head, fn, kinds)
 	-- its words in one pass, the offset and kind first (no copy of the rest of the line made)
 	local words = text:gmatch("%S+")
 	local dt, kind = tonumber(words()), words()
@@ -79,7 +79,7 @@ local function line(text, head, fn)
 		rec.events = tableOf(rec.events)
 		head.start, head.schema = rec.time, rec.schema or 1
 		fn(rec, head.start)
-	elseif kind then
+	elseif kind and (not kinds or kinds[kind]) then
 		local older = M.BEFORE[head.schema or 1]
 		local fields = older and older[kind] or M.FIELDS[kind]
 		if not fields then return end
@@ -109,9 +109,10 @@ end
 -- as src and id; "-" as nil), time the server's when the line was written (its session
 -- header's time and the line's offset; nil before a header). A session header is a record
 -- too (kind "session", its key=value words as the text the game gave, as a live one's, time
--- and schema as numbers). Kinds this schema does not know are passed over.
+-- and schema as numbers). Kinds this schema does not know are passed over, and with kinds
+-- ({ [kind] = true }) every kind it does not hold but the session header.
 local EVERY = 16 -- lines between asks of stop()
-function R.Reader(text)
+function R.Reader(text, kinds)
 	local at, head = 1, {}
 	return function(fn, stop)
 		local n = 0
@@ -119,7 +120,7 @@ function R.Reader(text)
 			n = n + 1
 			if stop and n % EVERY == 0 and stop() then return false end
 			local e = text:find("\n", at, true) or #text + 1
-			if e > at then line(text:sub(at, e - 1), head, fn) end
+			if e > at then line(text:sub(at, e - 1), head, fn, kinds) end
 			at = e + 1
 		end
 		return true
