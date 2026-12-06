@@ -34,9 +34,10 @@ local function call(s) CALLS[#CALLS + 1] = s end
 function TAKECALLS() local s = table.concat(CALLS, " | ") CALLS = {} return s end
 INBOX = {
 	{ sender = "Horde Auction House", subject = "Auction successful: Light Leather", money = 1045, cod = 0, days = 29.5,
-		invoice = "seller", name = "Light Leather", count = 10, house = true, items = {}, canDelete = true, icon = 1 },
+		invoice = "seller", name = "Light Leather", count = 10, house = true, items = {}, canDelete = true, icon = 1,
+		other = "Buyer Bo", bid = 1100, deposit = 20, cut = 55 },
 	{ sender = "Horde Auction House", subject = "Auction won: Heavy Leather", money = 0, cod = 0, days = 29.5,
-		invoice = "buyer", name = "Heavy Leather", count = 20, house = true, canDelete = true, icon = 1,
+		invoice = "buyer", name = "Heavy Leather", count = 20, house = true, canDelete = true, icon = 1, other = "Seller Sam", bid = 4000,
 		items = { { slot = 1, id = 4234, n = 20, name = "Heavy Leather", icon = 2 } } },
 	{ sender = "Horde Auction House", subject = "Auction expired: Stranglekelp", money = 0, cod = 0, days = 29.5,
 		returned = true, house = true, canDelete = true, icon = 1,
@@ -84,6 +85,8 @@ BAG = { [1] = { itemID = 2318, stackCount = 20, itemName = "Light Leather", icon
 C_Container = { GetContainerNumSlots = function() return 2 end, GetContainerItemInfo = function(_, slot) return BAG[slot] end }
 C_Mail = { IsCODEnabled = function() return true end }
 GetMoney = function() return GOLD end
+-- the item table: one id for Light Leather's exact name
+WowCompanionItems = { Named = function(name) return name == "Light Leather" and { 2318 } or name == "Twin" and { 1, 2 } or {} end }
 GetTime = function() return 0 end
 """
 
@@ -125,8 +128,10 @@ out.inbox = rows()
 local all = item("all")
 out.all_right, out.all_detail = all.right, all.detail
 do
-	local lay = tool.Lines
+	local lay, show = tool.Lines, tool.ShowChart
 	tool.Lines = function(self, l) LAST_LINES = l return lay(self, l) end
+	-- the panel asks for its chart (it may give way to the lines where the panel is short)
+	tool.ShowChart = function(self, on) CHART_ASKED = on return show(self, on) end
 end
 choose("all")
 do
@@ -135,6 +140,32 @@ do
 		t[#t + 1] = (l.text or "") .. (l.cells and ("[" .. tostring(l.cells[1]) .. " " .. tostring(l.cells[2]) .. "]") or "") .. (l.value and ("=" .. l.value) or "")
 	end
 	out.all_preview = table.concat(t, "|")
+end
+-- a mail's side, as each kind shows it
+local function said()
+	local t = {}
+	for _, l in ipairs(LAST_LINES or {}) do
+		t[#t + 1] = (l.text or "") .. (l.cells and ("[" .. tostring(l.cells[1]) .. " " .. tostring(l.cells[2]) .. "]") or "") .. (l.value and ("=" .. l.value) or "")
+	end
+	return table.concat(t, "|")
+end
+do
+	choose("mail:2:Horde Auction House:Auction won: Heavy Leather")
+	out.side_bought, out.side_bought_chart = said(), CHART_ASKED
+	choose("mail:1:Horde Auction House:Auction successful: Light Leather")
+	out.side_sold = said()
+	INBOX[1].invoice = "seller_temp_invoice" INBOX[1].etaHour, INBOX[1].etaMin = 14, 5
+	tool:Draw()
+	out.side_pending = said()
+	INBOX[1].invoice, INBOX[1].name = "seller", "Twin"
+	tool:Draw()
+	out.side_twin = said()
+	INBOX[1].name, INBOX[1].etaHour = "Light Leather", nil
+	choose("mail:3:Horde Auction House:Auction expired: Stranglekelp")
+	out.side_back = said()
+	choose("mail:6:Bank Alt:gold")
+	out.side_letter = said()
+	choose("all")
 end
 out.all_words = prompt("PAD1")
 pad.cross()
@@ -329,6 +360,16 @@ def main():
          "mail:4:Trader Joe:Your belt[MAIL],mail:5:Game Master:Restored,mail:6:Bank Alt:gold")
     want("Take all counts what Open All takes: no COD, no GM", (o["all_right"], o["all_detail"]), ("1345c", "4 items"))
     want("Take all's press", (o["all_words"], o["all_call"]), ("Take all", "collect all"))
+    want("a bought mail's side: what, how many, worth, the seller, each and paid; its chart", (o["side_bought"], o["side_bought_chart"]),
+         ("BOUGHT=29 d|Heavy Leather[20 3600c]|Seller=Seller Sam|Each=200c|Paid=4000c", True))
+    want("a sold mail's side: Blizzard's invoice in its order", o["side_sold"],
+         "SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Received=1065c")
+    want("a sale pending: Coming and At", o["side_pending"],
+         "SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Coming=1065c|At=14:05")
+    want("a name two items share: its name and units alone", o["side_twin"].split("|")[1], "Twin[10 nil]")
+    want("a return: what came back, its kind the head", o["side_back"], "EXPIRED=29 d|Stranglekelp[3 600c]")
+    want("a letter: from, its subject, money, what it carries and a total, its text", o["side_letter"],
+         "MAIL=30 d|From=Bank Alt|gold|Money=300c|ATTACHED|Light Leather[5 900c]|Silk Gloves[1 180c]|Total=1080c|LETTER|for the auction house")
     want("beside Take all, what it takes and what it leaves", o["all_preview"],
          "TAKES|Heavy Leather[20 nil]|Stranglekelp[3 nil]|Light Leather[5 nil]|Silk Gloves[1 nil]|Money[nil 1345c]|LEAVES|Trader Joe[nil COD 500c]|Game Master[nil GM]")
     want("an errand's cross is its own button", o["errand_button"], "WCToolCrossCounter")
@@ -367,6 +408,14 @@ def main():
     want("leaving the Send page stops composing", o["composing_after"], False)
     if o["fits"]:
         problems.append("texts out of their room:\n    " + o["fits"].replace("\n", "\n    "))
+
+    # a sold item's id from its exact name, through the real item table
+    items = luagame.runtime()
+    for f in ("Items.lua", "Data.lua"):
+        items.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Items", f), encoding="utf-8").read())
+    want("the item table names Light Leather's one id", items.eval("table.concat(WowCompanionItems.Named('Light Leather'), ',')"), "2318")
+    want("a name no item has: none", items.eval("#WowCompanionItems.Named('No Such Thing Here')"), 0)
+    want("a name's part is no name", items.eval("#WowCompanionItems.Named('Light Leat')"), 0)
 
     for p in problems:
         print("FAIL", p)

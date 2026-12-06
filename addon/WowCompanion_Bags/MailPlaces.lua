@@ -47,23 +47,106 @@ end
 local function itemWords(name, n) return (n and n > 1 and "%s x%d" or "%s"):format(name or "?", n or 1) end
 local function keyOf(m) return ("mail:%d:%s:%s"):format(m.index, tostring(m.sender), tostring(m.subject)) end
 
--- A mail as the side shows it, whole (the player, 2026-12-06: "probably could preview the whole mail"):
--- who, what, how long it stays, its money and COD, what it carries, then its letter, a paragraph (a
--- panel's line wraps). Reading the letter marks it read, as Blizzard's window does as a mail is
--- opened: the player's choice, for the preview.
-function mailLines(m)
-	local lines = { { text = "From", value = m.sender or "?" }, { text = "Subject", value = m.subject or "" },
-		{ text = "Left", value = days(m.days) } }
-	if m.money > 0 then lines[#lines + 1] = { text = "Money", value = money(m.money) } end
-	if m.cod > 0 then lines[#lines + 1] = { text = "COD", value = money(m.cod), kind = m.cod > GetMoney() and "bad" or nil } end
-	for i, it in ipairs(m.items) do
-		if i == 1 then lines[#lines + 1] = { text = "ATTACHED", kind = "head" } end
-		lines[#lines + 1] = { text = itemWords(it.name, it.n), icon = it.icon }
+-- A mail as the side shows it, whole (the player, 2026-12-06: "probably could preview the whole mail";
+-- "right side needs work": redesigned with a Fable critic), in the Counter's own table part (units and
+-- worth, striped, in its container), headed by what the mail is, its days left at the head's right:
+--   BOUGHT: the item, its units and worth; Seller; Each (more than one); Paid, ruled.
+--   SOLD: the item; Buyer; Sale; Deposit; Cut (red); Received, ruled. A sale pending: Coming and At in
+--     place of Received. Blizzard's own invoice, in its order (MailFrame.lua's OpenMail_Update).
+--   EXPIRED, CANCELED: each item with its units and worth; a Total for more than one.
+--   OUTBID: the subject; Returned, ruled.
+--   A letter (MAIL): From; its subject, a line of its own that wraps; Money; COD (red when the gold is
+--     short); ATTACHED with units and worth and a Total; LETTER, its text, a paragraph.
+-- Over the house's mail stands the item's chart (Sell's part), the price a unit marked on it. A sold
+-- item is named by its invoice alone: its id is the one the item table gives that exact name
+-- (WowCompanion_Items' Named), and where none or more than one has it the line is its name and units.
+-- Worth is the house's usual price a unit (Market's evidence). Reading the letter marks it read, as
+-- Blizzard's window does as a mail is opened: the player's choice, for the preview.
+local function house() return WC.Market.Open() or WC.Market.Home() end
+local function usual(id)
+	local e = id and WC.Market.Evidence(house(), id)
+	return e and e.normal or nil
+end
+-- an item named only by its invoice: the one id with that exact name, or nil
+local function namedId(name)
+	if not (name and WowCompanionItems and WowCompanionItems.Named) then return nil end
+	local locale = GetLocale()
+	if locale ~= "enUS" and locale ~= "enGB" then return nil end
+	local ids = WowCompanionItems.Named(name)
+	return #ids == 1 and ids[1] or nil
+end
+local function itemLine(id, name, icon, n)
+	local each = usual(id)
+	return { text = name or (id and C_Item.GetItemNameByID(id)) or "?", icon = icon or (id and C_Item.GetItemIconByID(id)) or nil,
+		cells = { WC.Style.Count(n or 1), each and money(each * (n or 1)) or nil } }, each and each * (n or 1) or 0
+end
+-- the item's chart over the lines, the price a unit marked (Sell's part, AuctionCounter's reason)
+local function chart(t, id, each)
+	local reads = {}
+	for _, r in ipairs(id and WC.Market.Series(house(), id) or {}) do
+		reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone }
 	end
-	local text = WC.Mail.Text(m)
-	if text and text ~= "" then
-		lines[#lines + 1] = { text = "LETTER", kind = "head" }
-		lines[#lines + 1] = { text = text }
+	t:ShowChart(#reads > 0)
+	if #reads > 0 then t.chart:Plot(reads, each, nil, 14 * 86400, time(), false) end
+end
+local function items(lines, m, head)
+	local sum = 0
+	for i, it in ipairs(m.items) do
+		local line, worth = itemLine(it.id, it.name, it.icon, it.n)
+		if i == 1 and head then lines[#lines + 1] = { text = head, kind = "head", cols = true } end
+		lines[#lines + 1] = line
+		sum = sum + worth
+	end
+	if #m.items > 1 and sum > 0 then lines[#lines + 1] = { text = "Total", value = money(sum), kind = "title" } end
+end
+function mailLines(t, m)
+	local lines = { striped = true, cols = { { title = "units" }, { title = "worth" } } }
+	local left = days(m.days)
+	local first = m.items[1]
+	if m.invoice == "buyer" then
+		local n = m.count or (first and first.n) or 1
+		lines[1] = { text = "BOUGHT", kind = "head", cols = true, value = left }
+		lines[2] = (itemLine(first and first.id, m.name, first and first.icon, n))
+		lines[#lines + 1] = { text = "Seller", value = m.other or AUCTION_HOUSE_MAIL_MULTIPLE_SELLERS or "?" }
+		if n > 1 and m.bid then lines[#lines + 1] = { text = "Each", value = money(math.floor(m.bid / n)) } end
+		if m.bid then lines[#lines + 1] = { text = "Paid", value = money(m.bid), kind = "title" } end
+		if first then chart(t, first.id, m.bid and math.floor(m.bid / n)) end
+	elseif m.invoice == "seller" or m.invoice == "seller_temp_invoice" then
+		local n, id = m.count or 1, namedId(m.name)
+		lines[1] = { text = "SOLD", kind = "head", cols = true, value = left }
+		lines[2] = (itemLine(id, m.name, nil, n))
+		if m.other then lines[#lines + 1] = { text = "Buyer", value = m.other } end
+		local bid, deposit, cut = m.bid or 0, m.deposit or 0, m.cut or 0
+		lines[#lines + 1] = { text = "Sale", value = money(bid) }
+		lines[#lines + 1] = { text = "Deposit", value = money(deposit) }
+		lines[#lines + 1] = { text = "Cut", value = "-" .. money(cut), kind = "bad" }
+		if m.invoice == "seller" then
+			lines[#lines + 1] = { text = "Received", value = money(bid + deposit - cut), kind = "title" }
+		else
+			lines[#lines + 1] = { text = "Coming", value = money(bid + deposit - cut), kind = "title" }
+			if m.etaHour then lines[#lines + 1] = { text = "At", value = ("%d:%02d"):format(m.etaHour, m.etaMin or 0) } end
+		end
+		if id then chart(t, id, math.floor(bid / n)) end
+	elseif m.returned then
+		items(lines, m, m.houseKind == "canceled" and "CANCELED" or "EXPIRED")
+		if lines[1] then lines[1].value = left end
+		if first then chart(t, first.id, usual(first.id)) end
+	elseif m.houseKind == "outbid" then
+		lines[1] = { text = "OUTBID", kind = "head", value = left }
+		lines[2] = { text = m.subject or "" }
+		if m.money > 0 then lines[3] = { text = "Returned", value = money(m.money), kind = "title" } end
+	else
+		lines[1] = { text = "MAIL", kind = "head", value = left }
+		lines[2] = { text = "From", value = m.sender or "?" }
+		lines[3] = { text = m.subject or "" }
+		if m.money > 0 then lines[#lines + 1] = { text = "Money", value = money(m.money) } end
+		if m.cod > 0 then lines[#lines + 1] = { text = "COD", value = money(m.cod), kind = m.cod > GetMoney() and "bad" or nil } end
+		items(lines, m, "ATTACHED")
+		local text = WC.Mail.Text(m)
+		if text and text ~= "" then
+			lines[#lines + 1] = { text = "LETTER", kind = "head" }
+			lines[#lines + 1] = { text = text }
+		end
 	end
 	return lines
 end
@@ -144,7 +227,7 @@ local function mailPlace(first)
 	function place.panel(t)
 		local m = current(place)
 		if not m then return t:Lines({}) end
-		t:Lines(mailLines(m))
+		t:Lines(mailLines(t, m))
 	end
 	return place
 end
@@ -288,7 +371,7 @@ function inbox.panel(t, item)
 	if item and item.key == "all" then return t:Lines(takeAllLines()) end
 	if item and item.e then return t:Lines({ { text = item.e.text or "", kind = "title" } }) end
 	if not m then return t:Lines({}) end
-	t:Lines(mailLines(m))
+	t:Lines(mailLines(t, m))
 end
 
 -- Send ---------------------------------------------------------------------------------------------

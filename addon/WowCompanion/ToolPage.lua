@@ -408,9 +408,11 @@ function WC.ToolPage(p, home, name, messages, events)
 				f.left:SetWidth(math.max(40, (l.cells and (l.text or "") ~= "") and (nameEnd - lead)
 					or ((rw > 0 and block or width) - (lead - x0) - rw - pad)))
 				-- a table's line is one line (a name wrapped beside its columns put every value after
-				-- it on the wrong row); elsewhere words wrap as they did
-				f.left:SetWordWrap(not cols)
-				f.left:SetMaxLines(cols and 1 or 0)
+				-- it on the wrong row); a line with nothing beside it (a mail's subject, its letter) and
+				-- every line elsewhere wrap
+				local wraps = not cols or (not l.cells and not l.value)
+				f.left:SetWordWrap(wraps)
+				f.left:SetMaxLines(wraps and 0 or 1)
 				f.left:SetText(l.text or "")
 				local c = kind == "bad" and { 1, 0.5, 0.42 } or kind == "good" and { 0.55, 0.92, 0.55 }
 					or kind == "title" and S.GOLD or nil

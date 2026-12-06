@@ -6,12 +6,33 @@
 -- another language, or an item this holds no answer for, asks the game.
 --   WowCompanionItems.Get(id)   name, quality, the level it needs (nil each when none is known);
 --                               nil alone for an item no source names
+--   WowCompanionItems.Named(name) every id whose name is exactly that ({} for none), in the client's
+--                               English: a sale's invoice names its item and nothing else
 -- The data is one long string (Data.lua), a line an item, "\n<id>\t<name>\t<quality>\t<level>", sorted
 -- by id: a string constant loads in a few ms where 25,000 table assignments took 36 to 50, and an item
 -- is found by halving the string's bytes, no index built.
 WowCompanionItems = { data = "" }
 
 local find, sub, floor = string.find, string.sub, math.floor
+
+local named = {} -- a name -> its ids, asked once
+function WowCompanionItems.Named(name)
+	if named[name] then return named[name] end
+	local s, out, at = WowCompanionItems.data, {}, 1
+	local field = "\t" .. name .. "\t"
+	while true do
+		local p = find(s, field, at, true)
+		if not p then break end
+		-- the name's field: an id alone between the line's start and it
+		local nl = p
+		while nl > 1 and sub(s, nl - 1, nl - 1) ~= "\n" do nl = nl - 1 end
+		local id = tonumber(sub(s, nl, p - 1))
+		if id and sub(s, nl, p - 1):match("^%d+$") then out[#out + 1] = id end
+		at = p + 1
+	end
+	named[name] = out
+	return out
+end
 
 function WowCompanionItems.Get(id)
 	local s = WowCompanionItems.data
