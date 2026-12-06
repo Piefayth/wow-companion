@@ -26,9 +26,13 @@ local SECTION = "Companion"
 local BIND_SECONDS = 30
 -- the game keeps these to itself: Focus UI and the game menu
 local REFUSED = { PADBACK = true, PADFORWARD = true }
--- the mouse's buttons by WoW's names; left and right are the pointer's, and
--- cancel the press, as Escape does
-local MOUSE = { MiddleButton = "BUTTON3", Button4 = "BUTTON4", Button5 = "BUTTON5" }
+-- a mouse button by WoW's name for it (Key Bindings': the middle one BUTTON3, ButtonN BUTTONN); left
+-- and right are the pointer's, and cancel the press, as Escape does
+local function mouseName(button)
+	if button == "MiddleButton" then return "BUTTON3" end
+	local n = button:match("^Button(%d+)$")
+	return n and "BUTTON" .. n or button
+end
 local LET_GO = { LeftButton = true, RightButton = true, ESCAPE = true }
 -- the keys a talk key may be held with
 local MODIFIER = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true }
@@ -130,8 +134,8 @@ capture:SetScript("OnGamePadButtonDown", function(_, name) down(name) end)
 capture:SetScript("OnGamePadButtonUp", function(_, name) up(name) end)
 capture:SetScript("OnKeyDown", function(_, name) down(name) end)
 capture:SetScript("OnKeyUp", function(_, name) up(name) end)
-capture:SetScript("OnMouseDown", function(_, button) down(MOUSE[button] or button) end)
-capture:SetScript("OnMouseUp", function(_, button) up(MOUSE[button] or button) end)
+capture:SetScript("OnMouseDown", function(_, button) down(mouseName(button)) end)
+capture:SetScript("OnMouseUp", function(_, button) up(mouseName(button)) end)
 
 local function buttonText(key)
 	return function()
@@ -213,8 +217,9 @@ local function valueRow(key, order, label, what, options)
 		end,
 	})
 end
+-- rumble is a controller's: with none connected, beeps alone
 valueRow("feedback", 110, "Talk feedback", "What you feel or hear when the companion starts and stops listening.",
-	function() return { "rumble", "beep", "both" } end)
+	function() return WC.Pad.State() and { "rumble", "beep", "both" } or { "beep" } end)
 valueRow("speech", 111, "Speech engine", "Whisper is more accurate; streaming is much faster; none: no speech, requests are typed.",
 	function()
 		local now = settings()

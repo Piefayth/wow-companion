@@ -27,7 +27,7 @@
 --                                    the one queue a fight holds back
 --   WC.Safely(label, fn, ...)        -- caught, a failure to the game's error handler once
 --   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.HoldCursor(f), WC.MarkTextScroll(s),
---   WC.CrossPress(b), WC.ShowPanel(f), WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.OutOfCycle(f), WC.PopupShown(f), WC.IsFocused(f): the
+--   WC.ShowPanel(f), WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.OutOfCycle(f), WC.PopupShown(f), WC.IsFocused(f): the
 --   controller's focus API, safe in a fight
 --
 -- Re-registering a name (a module step replacing its code) disables the old
@@ -102,6 +102,22 @@ do
 	-- glyph. INPUT_MODE(mouse) goes out on a change.
 	function WC.Mouse()
 		return C_InputInterfaceStyle.GetCurrentStyle() == Enum.InputDeviceInterfaceType.Mkb
+	end
+	-- A shift-click on a thing's row (Blizzard's CHATLINK modifier) puts its link in the chat box the
+	-- player has open, as Blizzard's item buttons do; with none open, nothing (our code never opens
+	-- the box). link: a hyperlink, or "item:<id>", "spell:<id>", "quest:<id>". -> whether it went in
+	function WC.ChatLink(link)
+		if not (link and IsModifiedClick("CHATLINK")) then return false end
+		local box = ChatFrameUtil and ChatFrameUtil.GetActiveWindow()
+		if not (box and box:HasFocus() and box:IsVisible()) then return false end
+		local kind, id = link:match("^(%a+):(%d+)$")
+		id = tonumber(id)
+		if kind == "item" then link = select(2, C_Item.GetItemInfo(id))
+		elseif kind == "spell" then link = C_Spell.GetSpellLink(id)
+		elseif kind == "quest" then link = GetQuestLink(id) end
+		if not (link and link:find("|H")) then return false end
+		box:Insert(link)
+		return true
 	end
 	local mode = CreateFrame("Frame")
 	mode:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")
@@ -213,28 +229,7 @@ do
 			SmartNavigation:SetTargetButtonForFrame(frame, nil)
 		end)
 	end
-	-- a named secure button the cursor's cross presses. The cross presses a
-	-- button from Lua (MouseDown, MouseUp), and a secure macro does not run from
-	-- that (measured 2026-11-14: PostClick fired, no macro); a key bound to the
-	-- button does. So while the cursor is on it, cross is bound to it, the way
-	-- Blizzard's InputButtonBinding binds a key to a button. Bindings change out
-	-- of combat only; windows opened by WC.ShowPanel leave the controller's focus
-	-- in a fight.
-	function WC.CrossPress(button)
-		local cross = CreateFrame("Frame")
-		local function unbind()
-			if not InCombatLockdown() then ClearOverrideBindings(cross) end
-		end
-		button:HookScript("OnEnter", function(self)
-			if not InCombatLockdown() then
-				SetOverrideBindingClick(cross, true, "PAD1", self:GetName(), "LeftButton")
-			end
-		end)
-		button:HookScript("OnLeave", unbind)
-		button:HookScript("OnHide", unbind)
-		cross:RegisterEvent("PLAYER_REGEN_DISABLED")
-		cross:SetScript("OnEvent", unbind)
-	end
+
 	-- Our windows in a fight. SmartNavigation hooks the hide of every window it
 	-- has focused, and that hook is one of the wrapped calls: a window of ours
 	-- hidden in a fight said "Interface action failed" and left the pad on it,

@@ -3,7 +3,9 @@
 -- ends, a heartwood thumb riding in it, and each divider between turns joining
 -- its left border. The turns' stone runs on behind it to the well's edge.
 -- Drawn by tools/make_scrollbar_art.py. WC.ScrollBar.Build(well, scroll, edge, level) the bar,
--- WC.ScrollBar.Divider(content) a divider.
+-- WC.ScrollBar.Divider(content) a divider. With the mouse it is Blizzard's scroll bar: an arrow
+-- held repeats, an arrow at its end is greyed, the thumb is dragged, a click on the groove moves a
+-- view toward it.
 
 local ART = [[Interface\AddOns\WowCompanion\Art\Scroll-]]
 local VERSION = 19 -- the generator's VERSION
@@ -62,11 +64,35 @@ function WC.ScrollBar.Build(well, scroll, edge, level)
 
 	-- Scrolling on a controller without the right stick (the camera): the
 	-- arrows, which the cursor reaches like any button. Each press moves most
-	-- of a view.
+	-- of a view; held down with the mouse, again after REPEAT_WAIT and every
+	-- REPEAT_EVERY while the arrow stays pushed (Blizzard's arrows repeat).
+	local REPEAT_WAIT, REPEAT_EVERY = 0.4, 0.15
 	local function by(pages)
 		local step = math.max(40, (scroll:GetHeight() or 200) * 0.75)
 		local range = scroll:GetVerticalScrollRange()
 		scroll:SetVerticalScroll(math.max(0, math.min(range, scroll:GetVerticalScroll() + pages * step)))
+	end
+	local function repeating(b, dir)
+		b:SetScript("OnMouseDown", function(self, button)
+			if button ~= "LeftButton" then return end
+			self.wait, self.repeated = REPEAT_WAIT, false
+			self:SetScript("OnUpdate", function(me, dt)
+				if me:GetButtonState() ~= "PUSHED" or not me:IsEnabled() then return me:SetScript("OnUpdate", nil) end
+				me.wait = me.wait - dt
+				if me.wait > 0 then return end
+				me.wait, me.repeated = REPEAT_EVERY, true
+				by(dir)
+			end)
+		end)
+		b:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
+		-- the press's one step, unless holding it already stepped
+		b:SetScript("OnClick", function(self)
+			if self.repeated then
+				self.repeated = false
+				return
+			end
+			by(dir)
+		end)
 	end
 	local caps = {}
 	for _, spec in ipairs({ { "Up", "TOP", -1 }, { "Down", "BOTTOM", 1 } }) do
@@ -81,7 +107,7 @@ function WC.ScrollBar.Build(well, scroll, edge, level)
 		b:SetDisabledTexture(art(spec[1] .. "-Disabled"))
 		WC.Style.UnsnappedButton(b)
 		b:SetFrameLevel(level + 6)
-		b:SetScript("OnClick", function() by(spec[3]) end)
+		repeating(b, spec[3])
 		caps[spec[1]] = b
 	end
 	local groove = WC.Style.Run(column, art("Mid"), true, 8, "BACKGROUND")
@@ -109,19 +135,51 @@ function WC.ScrollBar.Build(well, scroll, edge, level)
 		shaft:SetPoint("BOTTOMRIGHT", span[2], "TOPRIGHT")
 	end
 
+	-- The mouse's: the thumb dragged with the left button (the scroll follows the pointer's travel,
+	-- the groove's room being the whole range), and a click on the groove a view toward it. Neither is
+	-- a stop for the controller's cursor.
+	local function pointerY() return select(2, GetCursorPosition()) / column:GetEffectiveScale() end
+	thumb:EnableMouse(true)
+	WC.MarkIgnored(thumb)
+	thumb:SetScript("OnMouseDown", function(self, button)
+		if button ~= "LeftButton" then return end
+		local from, at = pointerY(), scroll:GetVerticalScroll()
+		self:SetScript("OnUpdate", function()
+			if not IsMouseButtonDown("LeftButton") then return self:SetScript("OnUpdate", nil) end
+			local travel = column:GetHeight() - 2 * INSET - self:GetHeight()
+			local range = scroll:GetVerticalScrollRange()
+			if travel <= 0 or range <= 0 then return end
+			scroll:SetVerticalScroll(math.max(0, math.min(range, at + (from - pointerY()) * range / travel)))
+		end)
+	end)
+	thumb:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
+	local track = CreateFrame("Frame", nil, column)
+	track:SetPoint("TOPLEFT", caps.Up, "BOTTOMLEFT", 6, 0)
+	track:SetPoint("BOTTOMRIGHT", caps.Down, "TOPRIGHT", -6, 0)
+	track:SetFrameLevel(level + 5)
+	track:EnableMouse(true)
+	WC.MarkIgnored(track)
+	track:SetScript("OnMouseDown", function(_, button)
+		if button ~= "LeftButton" then return end
+		by(pointerY() > (thumb:GetTop() or 0) and -1 or 1)
+	end)
+
 	-- Its share of the groove is the share of the conversation in view, its
 	-- place the scroll's: whatever moves the turns (arrows, wheel, stick), the
-	-- thumb follows from here.
+	-- thumb follows from here; an arrow with nowhere left to go is greyed.
 	local function paint()
 		local view = scroll:GetHeight() or 0
 		local range = scroll:GetVerticalScrollRange() or 0
 		local room = column:GetHeight() - 2 * INSET
 		if view <= 0 or room <= 0 then return end
 		local size = math.max(24, room * view / (view + range))
-		local at = range > 0 and math.min(1, scroll:GetVerticalScroll() / range) or 0
+		local now = scroll:GetVerticalScroll()
+		local at = range > 0 and math.min(1, now / range) or 0
 		thumb:SetHeight(size)
 		thumb:ClearAllPoints()
 		thumb:SetPoint("TOP", column, "TOP", 0, -(INSET + (room - size) * at))
+		caps.Up:SetEnabled(now > 0)
+		caps.Down:SetEnabled(now < range)
 	end
 	scroll:HookScript("OnVerticalScroll", paint)
 	-- a range that shrank under the scroll (a list of fewer rows than the one

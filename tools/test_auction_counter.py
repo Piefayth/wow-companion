@@ -73,6 +73,7 @@ local methods = {
 	HookScript = function(s, k, f) s.hooks[k] = s.hooks[k] or {} table.insert(s.hooks[k], f) end,
 	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
 	RegisterForClicks = function(s, ...) s.clicks = { ... } end,
+	IsProtected = function(s) return s.template == "SecureActionButtonTemplate" end,
 	-- a click as the game makes it (Button:Click, a binding's or /click's): PreClick, then a secure
 	-- macro button's macro on the edge it acts on (SecureActionButton_OnClick), else OnClick; PostClick
 	Click = function(s, button, down)
@@ -199,9 +200,10 @@ function FIT(tool, pageWidth)
 end
 hooksecurefunc = function() end
 -- the game's: a button's own useOnKeyDown, else the CVar (on: keys act as they go down)
+KEYDOWN = true
 function SecureActionButton_ShouldUseOnKeyDown(s)
 	local u = s.attrs and s.attrs.useOnKeyDown
-	if u == nil then return true end
+	if u == nil then return KEYDOWN end
 	return u
 end
 -- a press with the mouse on a foot button, held this long: the down edge when it takes one, then the up
@@ -291,7 +293,7 @@ WC = {
 	House = { Pays = function(total) return math.floor(total * 0.95) end },
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {} table.insert(BUS[ev], fn) end } end,
 	Send = function() end, Say = function(t) SAID = t end,
-	HasAtlas = function() return true end, Mouse = function() return false end,
+	HasAtlas = function() return true end, Mouse = function() return false end, ChatLink = function() return false end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
 	HoldCursor = function(f) HELD = f end,
 	AfterCombat = function(f) f() end, Use = function() end, Has = function() end,
@@ -1654,7 +1656,7 @@ local function clickEvery()
 end
 PLAN = {
 	{ key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 },
-	{ key = "2318", id = 2318, link = "L2318", name = "Light Leather", q = 10, p = 110, post = true, deposit = 6 },
+	{ key = "2318", id = 2318, link = "|Hitem:2318:0|h[Light Leather]|h", name = "Light Leather", q = 10, p = 110, post = true, deposit = 6 },
 	{ key = "3820", id = 3820, link = "L3820", name = "Stranglekelp", q = 3, p = 100, post = true, deposit = 2 },
 	{ key = "9", id = 9, name = "Old Boots", q = 1, p = 50, post = false, why = "keep: worn" },
 }
@@ -1691,9 +1693,48 @@ hover.scripts.OnLeave(hover)
 tool:Draw()
 out.left_panel = read
 tool:Top().panel = panel
--- a right click is triangle's, the row chosen first
+-- a right click is triangle's, the row chosen first: the bus's PAGE_MENU, which the window hears
+-- (WindowKeys) and clicks triangle with (Sell's row: its Sell page)
 click("sell:4234", "RightButton")
 out.right_click = tostring(sent[#sent]) .. " " .. tool.chosen
+for _, fn in ipairs(BUS.PAGE_MENU or {}) do fn() end
+out.menu_opened = tool:Top().id
+tool:Pop()
+-- with the CVar off (cast on key up) a foot button of a key that is not secure still acts: square's
+-- Hold back
+KEYDOWN = false
+click("sell:4234")
+press("Hold back")
+out.held_back_up = MARKS["4234"]
+MARKS["4234"] = nil
+KEYDOWN = true
+-- shift held, a click puts the row's link in the chat box the player has open (Engine's WC.ChatLink,
+-- loaded here) and chooses nothing; with no box open, or no shift, nothing goes in
+local linkWas = WC.ChatLink
+WC.ChatLink = CHATLINK
+local box = { focus = true, shown = true, said = {} }
+function box:HasFocus() return self.focus end
+function box:IsVisible() return self.shown end
+function box:Insert(t) self.said[#self.said + 1] = t end
+ChatFrameUtil = { GetActiveWindow = function() return box end }
+C_Item.GetItemInfo = (function(real) return function(id, ...)
+	if type(id) == "number" and id == 2318 then return "Light Leather", "|Hitem:2318|h[Light Leather]|h" end
+	return real(id, ...)
+end end)(C_Item.GetItemInfo)
+SHIFT = true
+IsModifiedClick = function(what) return what == "CHATLINK" and SHIFT end
+click("sell:2318")
+out.shift_click = (box.said[1] or "nothing") .. " " .. tool.chosen
+box.focus = false
+click("sell:2318")
+out.shift_no_box = #box.said .. " " .. tool.chosen
+box.focus, SHIFT = true, false
+out.plain_link = tostring(WC.ChatLink("item:2318")) .. " " .. #box.said
+SHIFT = true
+WC.ChatLink("item:2318")
+out.item_link = tostring(box.said[2])
+SHIFT = false
+WC.ChatLink = linkWas
 -- Yours: a cancel is held on its foot button, a click cancels nothing
 LISTINGS = { { auction = 7, id = 4234, units = 20, each = 185, status = "active", left = 7000 } }
 tool:Home()
@@ -1808,6 +1849,10 @@ def main():
                 "WC.Perf = { Wrap = function(_, fn) return fn end } "
                 "function WCAHBuy(id, n) PRESSED[#PRESSED + 1] = ('errand buy %d %d'):format(id, n) end")
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "WindowKeys.lua"), encoding="utf-8").read())
+    link = re.search(r"(?ms)^(\s*)function WC\.ChatLink\(.*?^\1end$", open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read())
+    if not link:
+        sys.exit("WC.ChatLink not found in Engine.lua")
+    lua.execute("local WC = { } " + link.group(0) + " CHATLINK = WC.ChatLink")
     mo = lua.execute(MOUSE_WALK)
     problems = []
 
@@ -1977,6 +2022,12 @@ def main():
     want("with the mouse, the reason reads the row under the pointer", mo["hover_panel"], "sell:3820 sell:2318")
     want("with the mouse, the reason reads the chosen row as the pointer leaves", mo["left_panel"], "sell:2318")
     want("with the mouse, a right click is triangle's on the row it chose", mo["right_click"], "PAGE_MENU sell:4234")
+    want("the window hears a right click and opens the row's triangle", mo["menu_opened"], "sell:4234")
+    want("with keys cast on their release, the foot's square still holds a row back", mo["held_back_up"], "hold")
+    want("a shift-click puts the row's link in the open chat box, choosing nothing", mo["shift_click"], "|Hitem:2318:0|h[Light Leather]|h sell:4234")
+    want("a shift-click with no chat box open puts nothing in and chooses the row", mo["shift_no_box"], "1 sell:2318")
+    want("with no shift a link goes nowhere", mo["plain_link"], "false 1")
+    want("an item's ID shift-clicked goes in as the game's link for it", mo["item_link"], "|Hitem:2318|h[Light Leather]|h")
     want("with the mouse, no click on a listing of yours cancels", mo["yours_clicks"], 0)
     want("with the mouse, a cancel's foot button let go early cancels nothing", mo["cancel_tapped"], 0)
     want("with the mouse, a cancel's foot button held its time cancels", mo["cancel_held"], "cancel 7")

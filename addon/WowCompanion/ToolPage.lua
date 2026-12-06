@@ -561,11 +561,18 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 	end
 	-- the rows in view painted for the scroll as it stands (whatever moved it: the cursor, the wheel,
-	-- the bar); a row the view no longer holds takes its tooltip with it
+	-- the bar); a row the view no longer holds takes its tooltip with it, and the row now under a
+	-- still pointer is the one the reason reads (rows dealt anew fire no OnEnter)
 	local function viewed()
 		list:View(scroll:GetVerticalScroll(), scroll:GetHeight())
 		local row = tipRow()
 		if row and not row:IsShown() then GameTooltip:Hide() end
+		if not WC.Mouse() then return end
+		local over
+		for _, r in pairs(list.painted) do
+			if r:IsShown() and r:IsMouseOver() and r.entry then over = r.entry.key end
+		end
+		if over ~= tool.hovered then hover(over and { key = over }) end
 	end
 	local overflow
 	scroll:HookScript("OnVerticalScroll", viewed)
@@ -1003,7 +1010,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		first = function() return scroll end,
 		crossButton = function()
 			local it = tool:Chosen()
-			if not (it and it.press and it.press.secure) then return nil end
+			-- a press that must be held is the hold button's, whatever it does (a fn's or a macro's)
+			if not (it and it.press and (it.press.secure or it.press.hold)) then return nil end
 			if it.press.hold then return holdButton end
 			-- the button's macro: the step's own, else the tab's press; set only out of a fight
 			local text = it.press.macro or ("/run WCToolPress(%q)"):format(name)
@@ -1015,7 +1023,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		end,
 		cross = function()
 			local it = tool:Chosen()
-			if it and not (it.press and it.press.secure) then tool:Press(it) end
+			if it and not (it.press and (it.press.secure or it.press.hold)) then tool:Press(it) end
 		end,
 		square = function()
 			local it = tool:Chosen()

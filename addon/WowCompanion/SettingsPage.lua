@@ -23,8 +23,7 @@
 --                                change; read again every second while the page is shown }
 --   WC.SettingsPage.Refresh()    the rows' values and notes drawn again, for rows
 --                                whose values change by themselves
---   WC.SettingsPage.Open()       the page in its own window
---   WC.SettingsPage.Toggle()     that window opened, or closed when open
+--   WC.SettingsPage.Toggle()     the page in its own window, or that window closed when open
 --   WC.SettingsPage.BindingRow(def)  a key row for a WoW binding: def = { action
 --                                (the binding's name), section, order, label,
 --                                what (its note) }; set by pressing (below)
@@ -334,7 +333,7 @@ end
 -- A number in a range: the scroll bar on its side, the heartwood thumb riding
 -- its groove, the value after it in bronze. Under it, invisible, Blizzard's
 -- slider with steppers keeps the value; left and right step it as their
--- footer does (OnStepperClicked).
+-- footer does (OnStepperClicked), and with the mouse the track is dragged.
 local function slider(row)
 	local s
 	local r = settingRow(row, function(dir) s:OnStepperClicked(dir > 0) end, "Adjust")
@@ -378,6 +377,23 @@ local function slider(row)
 	WC.MarkIgnored(s)
 	WC.MarkIgnored(face)
 	face:SetScript("OnShow", function() paint() end)
+	-- with the mouse the track is a slider: pressed or dragged, the thumb to the pointer, at the
+	-- row's steps
+	face:EnableMouse(true)
+	face:SetScript("OnMouseDown", function(self, button)
+		if button ~= "LeftButton" then return end
+		local function toPointer()
+			local x = GetCursorPosition() / self:GetEffectiveScale() - (self:GetLeft() or 0)
+			local frac = math.min(1, math.max(0, (x - INSET - 18) / (CONTROL_W - 2 * INSET - 36)))
+			local step = (row.max - row.min) / row.steps
+			s:SetValue(row.min + math.floor(frac * row.steps + 0.5) * step)
+		end
+		toPointer()
+		self:SetScript("OnUpdate", function()
+			if IsMouseButtonDown("LeftButton") then toPointer() else self:SetScript("OnUpdate", nil) end
+		end)
+	end)
+	face:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
 	onFit(function()
 		s:SetWidth(CONTROL_W)
 		face:SetWidth(CONTROL_W)
@@ -725,13 +741,11 @@ local function buildWindow()
 	return f
 end
 
-function Page.Open()
+function Page.Toggle()
+	if window and WC.PanelShown(window) then return WC.HidePanel(window) end
 	window = window or buildWindow()
 	Page.ShowIn(window.well)
 	WC.ShowPanel(window)
-end
-function Page.Toggle()
-	if window and WC.PanelShown(window) then WC.HidePanel(window) else Page.Open() end
 end
 
 -- A row for one of our WoW bindings: press it, then the button. The press is

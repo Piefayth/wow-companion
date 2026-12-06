@@ -273,7 +273,7 @@ C_AddOns = {
 }
 MOUSE = false
 WC = {
-	Mouse = function() return MOUSE end,
+	Mouse = function() return MOUSE end, ChatLink = function() return false end,
 	Has = function() return false end, Use = function() return {} end,
 	Provide = function(cap, _, impl) PROVIDED[cap] = impl end,
 	Safely = function(_, fn, ...) return fn(...) end,

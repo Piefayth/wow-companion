@@ -5573,12 +5573,16 @@ local function makeRow(i)
 			GameTooltip:Show()
 		end
 	end)
-	b:SetScript("OnLeave", function(self)
+	b:SetScript("OnLeave", function()
 		GameTooltip:Hide()
-		if UI.hoverAt == self.stop then UI.hover(nil) end
+		UI.hover(UI.pointerStop())
 	end)
 	b:SetScript("OnClick", function(self, button)
 		if not self.stop then return end
+		-- shift-clicked, the thing's link into the chat box the player has open
+		local l = self.item and self.item.link
+		local link = l and (l.item and "item:" .. l.item or l.spell and "spell:" .. l.spell or l.quest and "quest:" .. l.quest)
+		if button == "LeftButton" and WC.ChatLink(link) then return end
 		UI.choose(self.stop)
 		if button == "RightButton" then return WC.Send("PAGE_MENU") end
 		UI.cross()
@@ -6268,6 +6272,8 @@ function UI.paint()
 		UI.added = nil
 		WC.RereadCursor(UI.content)
 	end
+	-- rows dealt anew under a still pointer (a scroll, a list laid again) fire no OnEnter
+	UI.hover(UI.pointerStop())
 end
 
 -- the scroll set (kept within the list) and the rows painted for it
@@ -6536,8 +6542,8 @@ local function draw()
 	end
 	if not want then want = math.max(1, math.min(ent.row or 1, #UI.stops)) end
 	UI.sel = #UI.stops > 0 and want or 0
-	-- the rows laid anew: the pointer's stop is read again as it moves
-	UI.hoverAt = nil
+	-- the rows laid anew: the pointer's stop read again (the preview is drawn below)
+	UI.hoverAt = UI.pointerStop()
 	ent.taken = nil
 	for _, b in ipairs(UI.rowPool) do if b:IsShown() then UI.setLit(b, b.stop == UI.sel) end end
 	local it = UI.items[UI.stops[UI.sel] or 0]
@@ -6623,6 +6629,13 @@ function UI.reword(it)
 	end
 end
 
+-- the stop of the row under the pointer, with the mouse, else nil
+function UI.pointerStop()
+	if not WC.Mouse() then return nil end
+	for _, b in pairs(UI.painted) do
+		if b.stop and b:IsShown() and b:IsMouseOver() then return b.stop end
+	end
+end
 -- the pointer over stop i (nil: off the rows): the preview follows it, the cursor stays (the foot's
 -- buttons act on the cursor's row, and the pointer crosses rows on its way to them)
 function UI.hover(i)
@@ -7368,7 +7381,6 @@ local function build(p)
 	UI.marks = CreateFrame("Frame", nil, UI.canvas)
 	UI.marks:SetAllPoints()
 	UI.marks:SetFrameLevel(artFrame:GetFrameLevel() + 3)
-
 	UI.arrow = UI.marks:CreateTexture(nil, "OVERLAY", nil, 7)
 	if R.Atlas("UI-WorldMapArrow") then UI.arrow:SetAtlas("UI-WorldMapArrow") else UI.arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
 	UI.arrow:SetSize(ARROW, ARROW)

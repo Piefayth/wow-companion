@@ -45,8 +45,12 @@ release: a rule here stands without them.
   offer uses to act on release). The
   cursor's cross presses from Lua, which runs PostClick but never the macro
   (measured 2026-11-14); a key bound to the button runs it, so cross is bound
-  to the button while the cursor is on it (`WC.CrossPress`). `ReloadUI()`
-  is protected.
+  to the button while the page holds the pad (a page's `pad.crossButton`,
+  WindowKeys.lua). With the mouse a press is a button of the window's foot whose
+  macro is `/click` of that button on the edge it acts on, run as the left mouse
+  button comes up (SecureActionButton_OnClick acts on a mouse press's up edge
+  whatever the CVar: read in Blizzard's source, not yet measured). `ReloadUI()` is
+  protected.
 - **A window of ours the controller can focus**: `SmartNavigation_MarkFrameFocusable`,
   an entry in `UIPanelWindows`, shown with `ShowUIPanel`, and `OnHide` calling
   `GamepadMode.FrameControlsManager:FrameHidden(self)`, or the bars stay dead after

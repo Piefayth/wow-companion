@@ -25,7 +25,7 @@ local key = CreateFrame("Button", BUTTON, UIParent, "SecureActionButtonTemplate"
 key:Hide()
 key:SetAttribute("type", "macro")
 -- it acts as the key is let go: with useOnKeyDown off a key's macro runs on the
--- up edge alone, and a mouse click always does (SecureActionButton_OnClick)
+-- up edge alone (SecureActionButton_OnClick), as does the foot's /click of it
 key:SetAttribute("useOnKeyDown", false)
 key:RegisterForClicks("AnyDown", "AnyUp")
 -- a press uses one of the offer's presses; the last one ends it (left 0: it

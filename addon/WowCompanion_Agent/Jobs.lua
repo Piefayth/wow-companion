@@ -427,6 +427,7 @@ local function sendable()
 	if job and not job.sending and model:Running(job.slot) then return job end
 end
 local cancelKey = CreateFrame("Button", "WCJobsCancelKey", UIParent)
+cancelKey:RegisterForClicks("AnyDown")
 cancelKey:SetScript("OnClick", function() cancel(newest()) end)
 function WC.Jobs.Sendable() return sendable() ~= nil end
 function WC.Jobs.SendNow()
@@ -481,12 +482,13 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	keysTimed()
 end)
 -- the Chat tab's keys, each with the button it clicks (the foot's with the mouse): L3 the offer
--- (offered: on every tab), square Cancel newest and triangle the menu (focused: the Chat tab)
-local function chatParts(offered, focused, menuOpen)
+-- (offered: on every tab), square Cancel newest (focused: the Chat tab) and triangle the menu
+-- (menu: the Chat tab, its menu not open, and out of a fight, where it cannot open)
+local function chatParts(offered, focused, menu)
 	local parts = {}
 	if offered then parts[#parts + 1] = { "PADLSTICK", WC.Offer.Waiting(), button = WC.Offer.BUTTON } end
 	if focused and newest() then parts[#parts + 1] = { "PAD3", "Cancel newest", button = "WCJobsCancelKey" } end
-	if focused and not menuOpen then parts[#parts + 1] = { "PAD4", "Menu", button = WC.ConvMenu.BUTTON } end
+	if menu then parts[#parts + 1] = { "PAD4", "Menu", button = WC.ConvMenu.BUTTON } end
 	return parts
 end
 keysUpdate = function()
@@ -520,7 +522,7 @@ keysUpdate = function()
 			foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -37, WC.Window.FOOT_MID)
 			window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
 		end
-		local parts = chatParts(offered and not menuOpen and anyTab, focused, menuOpen)
+		local parts = chatParts(offered and not menuOpen and anyTab, focused, focused and not menuOpen)
 		-- a settings row under the cursor, on any tab (WC.RowStop binds the keys)
 		local adjust = WC.RowPrompt(window)
 		if adjust then parts[#parts + 1] = adjust end
@@ -529,7 +531,7 @@ keysUpdate = function()
 		end
 		parts = inOrder(parts)
 		-- with the keyboard and mouse the keys are the foot's buttons, the legend empty
-		WC.Window.Foot(window, mouse and WC.Window.FootFor(window, parts) or {})
+		WC.Window.Foot(window, WC.Window.FootFor(window, mouse and parts or {}))
 		if mouse then parts = {} end
 		local legend = window.jobsLegend
 		-- its room: the foot strip from the context's words (the Chat tab's, at the left) to

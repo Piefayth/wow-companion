@@ -5,7 +5,8 @@
 -- companion's `compact` command) and Start over (its chat emptied and the agent forgets the
 -- conversation: the companion's `fresh` command, src/requests.rs). While it is
 -- open it has the pad (WC.ConvMenu.Open()). With the keyboard and mouse it has
--- no legend: a click picks a row, Close (the last row) or a right click closes it.
+-- no legend and stands level with the pointer: a click picks a row, Close (the
+-- last row) or a right click closes it.
 
 -- A drawer of the window: it slides out of the
 -- window's right side, level with its row, and has its own rim on its three
@@ -190,8 +191,16 @@ local function show(list, row)
 	menu:SetFrameStrata(window:GetFrameStrata())
 	menu:SetFrameLevel(window:GetFrameLevel() + 30)
 	menu:ClearAllPoints()
-	menu:SetPoint("LEFT", window, "RIGHT", -RIM, 0)
-	menu:SetPoint("TOP", row, "TOP", 0, RIM + PAD)
+	if mouse then
+		-- with the mouse, on the window's rim level with the pointer (where the right click was),
+		-- kept on the screen
+		local y = select(2, GetCursorPosition()) - window:GetTop() * window:GetEffectiveScale()
+		menu:SetPoint("TOPLEFT", window, "TOPRIGHT", -RIM, y / menu:GetEffectiveScale() + RIM + PAD)
+		menu:SetClampedToScreen(true)
+	else
+		menu:SetPoint("LEFT", window, "RIGHT", -RIM, 0)
+		menu:SetPoint("TOP", row, "TOP", 0, RIM + PAD)
+	end
 	paint()
 	menu:Show()
 	SetOverrideBindingClick(keys, true, "PADDUP", "WCConvMenuUp")

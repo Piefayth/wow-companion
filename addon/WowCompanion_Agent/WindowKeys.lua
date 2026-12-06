@@ -142,8 +142,8 @@ end)
 function WC.Window.Menu()
 	local w = window()
 	if not w or InCombatLockdown() then return end
-	if (w.currentTab or 1) == 1 then return _G[WC.ConvMenu.BUTTON]:Click() end
-	_G.WCWindowTriangle:Click()
+	if (w.currentTab or 1) == 1 then return _G[WC.ConvMenu.BUTTON]:Click("LeftButton", true) end
+	_G.WCWindowTriangle:Click("LeftButton", true)
 end
 
 local function scrollKey(name, dir)
@@ -440,7 +440,8 @@ WC.Module("WindowMenu"):On("PAGE_MENU", function() WC.Window.Menu() end)
 -- form on the page already (`shown`), in the legend's order from the right. A press is a secure
 -- button of ours, so what the game takes only from a hardware press (posting, buying, the offer's
 -- macro) is the click itself: its macro is /click of the key's button on the edge that button acts
--- on (SecureActionButton_ShouldUseOnKeyDown), run as the left mouse button comes up, as Blizzard's
+-- on (a secure one's SecureActionButton_ShouldUseOnKeyDown; ours that are not secure act on the
+-- down edge, AnyDown, whatever the CVar), run as the left mouse button comes up, as Blizzard's
 -- buttons act. A press that must be held is held on its button: the key's button goes down with the
 -- mouse button (the hold's clock) and is let go with it, a fill crossing the foot button meanwhile
 -- (LEGEND_HOLD's seconds). A d-pad axis (a value to step) is its words between two arrows, each the
@@ -534,8 +535,8 @@ function WC.Window.FootFor(window, parts)
 				b.footed = true
 			end
 			local hold = part[3] and true or false
-			local macro = ("/click %s LeftButton %s"):format(target,
-				SecureActionButton_ShouldUseOnKeyDown(_G[target]) and "true" or "")
+			local down = not _G[target]:IsProtected() or SecureActionButton_ShouldUseOnKeyDown(_G[target])
+			local macro = ("/click %s LeftButton %s"):format(target, down and "true" or "")
 			if b:GetAttribute("macrotext") ~= macro then b:SetAttribute("macrotext", macro) end
 			if b.hold ~= hold then
 				if hold then b:RegisterForClicks("LeftButtonDown", "LeftButtonUp") else b:RegisterForClicks("LeftButtonUp") end

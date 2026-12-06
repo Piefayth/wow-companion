@@ -1,6 +1,8 @@
 -- Is the companion on the PC up? Shown the way addons show themselves: a button
 -- on the minimap's rim, and an entry in the minimap's addon drawer (the one a
--- controller can reach). Either opens the settings page (Core's SettingsPage.lua). The button is in
+-- controller can reach). Either is the Companion button's tap (Core's Tap.lua): the
+-- Companion window, whose Settings tab has the settings (with the agents off, the
+-- settings window). The button is in
 -- full colour while the companion is up, yellow while it runs
 -- without a microphone (gone: unplugged, or the headset taken by a phone), and
 -- greyed with a red edge when it is not running, so nobody talks into a
@@ -20,8 +22,6 @@ local STALE = 12
 local ICON = "Interface\\Icons\\UI_Chat"
 
 local up = false
-
-local function openSettings() WC.SettingsPage.Open() end
 
 -- the conversations with news not yet looked at, as the Agent announces them
 -- (UNREAD on the bus); none without the Agent
@@ -53,14 +53,14 @@ local function describe(tooltip)
 	if #news > 0 then
 		tooltip:AddLine("New replies: " .. table.concat(news, ", "), 0.25, 1, 0.25)
 	end
-	tooltip:AddLine("Click for settings.", 0.8, 0.8, 0.8)
+
 	-- the build this UI session loaded, as install stamped it (Build.lua)
 	if WowCompanion_Build then tooltip:AddLine("Build " .. WowCompanion_Build, 0.5, 0.5, 0.5) end
 end
 
 -- the addon drawer (## AddonCompartmentFunc in the .toc): reachable by controller
 function WowCompanion_OnCompartmentClick()
-	openSettings()
+	WC.Tap.Fire()
 end
 
 function WowCompanion_OnCompartmentEnter(_, button)
@@ -78,7 +78,7 @@ local button = CreateFrame("Button", "WowCompanionMinimapButton", Minimap)
 button:SetSize(31, 31)
 button:SetFrameStrata("MEDIUM")
 button:SetFrameLevel(8)
-button:RegisterForClicks("AnyUp")
+button:RegisterForClicks("LeftButtonUp")
 button:RegisterForDrag("LeftButton")
 button:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
 
@@ -129,7 +129,7 @@ end)
 button:SetScript("OnDragStop", function(self)
 	self:SetScript("OnUpdate", nil)
 end)
-button:SetScript("OnClick", openSettings)
+button:SetScript("OnClick", function() WC.Tap.Fire() end)
 button:SetScript("OnEnter", function(self)
 	GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 	describe(GameTooltip)

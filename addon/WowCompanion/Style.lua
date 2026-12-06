@@ -1682,7 +1682,10 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 		end)
 		row:SetScript("OnLeave", function(b) if WC.Mouse() and onHover then onHover(nil) end end)
 		row:SetScript("OnClick", function(b, button)
-			if not b.entry or b.inert then return end
+			if not b.entry then return end
+			-- shift-clicked, its link into the chat box the player has open (WC.ChatLink)
+			if button == "LeftButton" and WC.ChatLink(b.entry.tip) then return end
+			if b.inert then return end
 			onChoose(b.entry, b)
 			if button == "RightButton" then
 				if onMenu then onMenu(b.entry) end
@@ -1725,7 +1728,8 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 
 	-- Every entry laid as numbers: its top and height (list.tops[i]), its label's (list.labelTops[i]),
 	-- each run's container (list.runs); frames only for what is in view (list:View). entries: { name,
-	-- detail, icon, atlas, iconSize, right, money, chevron, field, slab, inline, label (its words, or
+	-- detail, icon, atlas, iconSize, right, money, chevron, field, slab, inline, tip (its link: a
+-- shift-click puts it in the chat box the player has open), label (its words, or
 	-- { text, big (a stop's name: the title face), right (words at its right end) }) }; fill(row, entry,
 	-- i) sets a row's content as it is given entry i; chevrons: whether any row has a chevron (every
 	-- row's value then keeps its column). Returns the y under what is laid.
@@ -2043,12 +2047,11 @@ local BUTTON_FONT_OFF = controlFont("WowCompanionButtonFontOff", Style.DIM)
 -- and the word a brighter bronze (button:SetLit(on) for a row that holds the
 -- cursor for it); pressed, its face and word sink; unavailable, greyed. The art
 -- is 160 x 36 with the 128 x 28 body in its middle, cut in three so the ends
--- keep their cuts and the middle stretches. A name and template make it from
--- those (S.MacroButton, the Prices tab's Buy).
+-- keep their cuts and the middle stretches.
 local BUTTON_VERSION = 1 -- make_button_art.py's VERSION
 local BUTTON_SLICES = { { 0, 28 }, { 28, 132 }, { 132, 160 } }
-function Style.Button(parent, name, template)
-	local b = WC.ChildFrame("Button", parent, false, name, template)
+function Style.Button(parent)
+	local b = WC.ChildFrame("Button", parent, false)
 	b:SetSize(128, 28)
 	local parts = {}
 	for i, cut in ipairs(BUTTON_SLICES) do
@@ -2094,16 +2097,5 @@ function Style.Button(parent, name, template)
 		self:SetWidth(word:GetStringWidth() + 2 * 16 + 16)
 	end
 	paint()
-	return b
-end
--- A Button that runs a macro when the player presses it, cross included while
--- the cursor is on it. Secure: make it out of combat.
-function Style.MacroButton(parent, name, label, macro)
-	local b = Style.Button(parent, name, "SecureActionButtonTemplate")
-	b:SetLabel(label)
-	b:SetAttribute("type", "macro")
-	b:SetAttribute("macrotext", macro)
-	b:RegisterForClicks("AnyDown")
-	WC.CrossPress(b)
 	return b
 end
