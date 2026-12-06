@@ -300,6 +300,10 @@ end
 local function header() return tool:TrailWords() end
 -- the Counter
 out.counter = rows()
+for _, it in ipairs(tool.items) do if it.key == "buying" then out.buying_door = it.detail end end
+local wants = {}
+for _, w in ipairs(WC.AuctionBuying.wanted()) do wants[#wants + 1] = w.id .. "x" .. w.units end
+out.wanted = table.concat(wants, ",")
 local labels = {}
 for _, it in ipairs(tool.items) do if it.label then labels[#labels + 1] = it.label end end
 out.labels = table.concat(labels, ",")
@@ -1059,6 +1063,17 @@ def main():
     if not child:
         sys.exit("WC.ChildFrame not found in Engine.lua")
     lua.execute(child.group(0))
+    # the errands Buying reads: a bought errand of each shape, a list of items and one item with a
+    # count, read by Errands' own functions (a list-only reader threw on the one-item one, 2026-12-05)
+    errands = open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua"), encoding="utf-8").read()
+    lua.execute("local E = {} WC.Errands = E "
+                "function E.List() return { { text = 'a list', done = { bought = { items = { 2318, 2319 }, got = { [2318] = true } } } }, "
+                "{ text = 'one item', done = { bought = { item = 4234, count = 5, got = 2 } } }, { text = 'no purchase', done = {} } } end")
+    for name in ("Wanted", "BoughtOf"):
+        fn = re.search(r"(?ms)^function E\.%s\(.*?^end$" % name, errands)
+        if not fn:
+            sys.exit("E.%s not found in Errands.lua" % name)
+        lua.execute("local E = WC.Errands " + fn.group(0))
     for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
                  os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
@@ -1078,6 +1093,8 @@ def main():
     want("the Counter's doors, in a visit's order", o["counter"], "scan,selling,yours,buying,collect")
     want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX")
     want("circle at the Counter closes the window", o["counter_back"], "Close")
+    want("what errands still want, a list's and one item's", o["wanted"], "2319x1,4234x3")
+    want("the Buying door's count", o["buying_door"], "2 wanted")
     want("Selling's headings on screen", o["sell_labels_shown"], "TO POST,HELD BACK")
     want("no run of rows mixes pictures and glyphs", o["mixed"], "")
     want("Buying's headings on screen", o["front_labels_shown"], "THE HOUSE")
