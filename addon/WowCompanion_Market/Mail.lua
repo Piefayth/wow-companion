@@ -19,8 +19,9 @@
 -- WC.Mail.Collect(pick, onDone, errand) takes, one thing at a time, every attachment and money
 --   pick(mail, item, owed) says (item nil: its money; pick nil: everything), as Blizzard's Open All
 --   takes: COD and GM mail passed over, the next only once the last command is done (C_Mail.
---   IsCommandPending) and 0.15 s on, a thing the game answered MAIL_FAILED for not asked again,
---   stopped at full bags. A take the game did not fail landed: what was the house's, an errand's
+--   IsCommandPending) and 0.15 s on, a thing the game refused (MAIL_FAILED, or the mail still holding
+--   it) not asked again, stopped at full bags. A take landed when the mail holds that much less of
+--   it: what was the house's, an errand's
 --   (MailTake.lua: "taken") or an item the record owes is noted in the trade record then, never
 --   before. onDone(why) as it ends. WC.Mail.Taking() -> the collect running ({ took }) | nil; the bus
 --   says MAIL_TAKE at each change.
@@ -127,15 +128,32 @@ local function finish(why)
 end
 local function moneyKey(m) return "money\0" .. tostring(m.sender) .. "\0" .. tostring(m.subject) end
 
--- takes one thing of mail m (it nil: its money) and waits for its answer: what to note if it lands
+-- how much of a thing the shown mail holds in all: an item's units, or (id nil) its money
+local function holds(id)
+	local n = 0
+	for i = 1, (GetInboxNumItems()) do
+		if id then
+			for slot = 1, ATTACHMENTS_MAX_RECEIVE do
+				local _, x, _, units = GetInboxItem(i, slot)
+				if x == id then n = n + (units or 0) end
+			end
+		else
+			n = n + (select(5, GetInboxHeaderInfo(i)) or 0)
+		end
+	end
+	return n
+end
+-- takes one thing of mail m (it nil: its money) and waits for its answer: what to note if it lands,
+-- and how much of it the mail held before (it landed when the mail holds that much less after)
 local function take(c, m, it, due)
 	if not it then
-		c.land = { key = moneyKey(m), rec = m.house and { kind = m.invoice, name = m.name, count = m.count, money = m.money } }
+		c.land = { key = moneyKey(m), before = holds(nil), less = m.money,
+			rec = m.house and { kind = m.invoice, name = m.name, count = m.count, money = m.money } }
 		TakeInboxMoney(m.index)
 	else
 		local rec = (m.house or c.errand or (due[it.id] or 0) > 0)
 			and { kind = m.invoice or (m.returned and "returned") or (c.errand and "taken") or "returned", id = it.id, count = it.n }
-		c.land = { key = it.id, rec = rec }
+		c.land = { key = it.id, id = it.id, before = holds(it.id), less = it.n, rec = rec }
 		TakeInboxItem(m.index, it.slot)
 	end
 end
@@ -166,11 +184,14 @@ local function takeNext(c)
 	end
 end
 
--- the last take answered: it landed unless the game said MAIL_FAILED for it meanwhile
+-- the last take answered: it landed when the mail holds that much less of it than before, as the
+-- mailbox itself reads (never the bags' or the gold's count, which can update late); a take the game
+-- refused, whether it said MAIL_FAILED or not, is never asked again this collect, so Take all cannot
+-- take one thing forever
 local function settle(c)
 	local l = c.land
 	c.land = nil
-	if l.failed then
+	if l.failed or holds(l.id) > l.before - l.less then
 		c.failed[l.key] = true
 		return false
 	end
@@ -184,6 +205,7 @@ loop:SetScript("OnUpdate", function()
 	local c = job
 	if not c then return loop:Hide() end
 	if not open then
+		-- a take still out as the mailbox closed is not known to have landed, and is not noted
 		if c.land and not C_Mail.IsCommandPending() then settle(c) end
 		return finish("The mailbox closed.")
 	end
@@ -197,7 +219,6 @@ loop:SetScript("OnUpdate", function()
 		local landed = settle(c)
 		if c.one then return finish(not landed and "Failed" or nil) end
 	end
-	if c.one then return end
 	if takeNext(c) then c.refreshes = 0 return end
 	if job ~= c then return end
 	-- nothing to take in the shown mails: more past them, once the server lets us ask
@@ -271,8 +292,10 @@ f:SetScript("OnEvent", function(_, event, a)
 		if open then keepReading() end
 		return
 	elseif event == "MAIL_FAILED" then
-		-- the take out failed (Blizzard's Open All skips the item it names from then on)
-		if job and job.land then job.land.failed = true end
+		-- the take out failed (Blizzard's Open All skips the item it names from then on); one naming
+		-- another item is not this take's
+		local l = job and job.land
+		if l and (a == nil or a == l.id) then l.failed = true end
 		return
 	elseif event == "CLOSE_INBOX_ITEM" then
 		WC.Send("MAIL_CLOSED_ITEM", a)

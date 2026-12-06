@@ -65,7 +65,7 @@ function InCombatLockdown() return false end
 time, date = os.time, os.date
 
 -- the inbox: { sender, subject, money, cod, gm, invoice = { kind, name, count }, items = { [slot] = { id, n } } }
-INBOX, BAGS, FAILS, CALLS = {}, {}, {}, {}
+INBOX, BAGS, FAILS, CALLS, SILENT = {}, {}, {}, {}, {}
 PENDING = nil -- the command the server has not answered yet: a function that answers it
 local function call(s) CALLS[#CALLS + 1] = s end
 function TAKECALLS() local s = table.concat(CALLS, " | ") CALLS = {} return s end
@@ -114,6 +114,7 @@ function TakeInboxItem(i, slot)
 	call(("item %s:%d"):format(m.subject, it.id))
 	PENDING = function()
 		if FAILS[it.id] then FIRE("MAIL_FAILED", it.id) return end
+		if SILENT[it.id] then return end -- refused with no word
 		MONEY = MONEY - (m.cod or 0)
 		m.cod = 0
 		BAGS[it.id] = (BAGS[it.id] or 0) + it.n
@@ -160,7 +161,7 @@ function FILL()
 			items = { [1] = { id = 5504, n = 20 } } },
 		{ sender = "Alt", subject = "stuff", money = 100, items = { [2] = { id = 9, n = 3 }, [5] = { id = 10, n = 1 } } },
 	}
-	BAGS, FAILS, CALLS, MONEY, FREE, PENDING = {}, {}, {}, 1000, 10, nil
+	BAGS, FAILS, CALLS, SILENT, MONEY, FREE, PENDING = {}, {}, {}, {}, 1000, 10, nil
 end
 """
 
@@ -255,6 +256,15 @@ def main():
     want("a failed attachment asked once", out.count("item stuff:9"), 1)
     want("the rest still taken", "item stuff:10" in out, True)
     want("the failed one not noted", "9 x3" in lua.eval("COLLECTED()"), False)
+    # a take the game refuses with no MAIL_FAILED (the mail still holds it): asked once, never noted
+    run("FILL() WowCompanionMarketDB.trades = {} SILENT[5504] = true WC.Mail.Collect() TICK(60)")
+    out = calls()
+    want("a silent refusal asked once, the collect ends", (out.count("Auction won: Tangy:5504"), lua.eval("WC.Mail.Taking() == nil")), (1, True))
+    want("a silent refusal not noted", "5504" in lua.eval("COLLECTED()"), False)
+    # a MAIL_FAILED naming another item is not this take's
+    run("FILL() WowCompanionMarketDB.trades = {} local m = WC.Mail.Inbox()[4] WC.Mail.Take(m, m.items[1]) FIRE('MAIL_FAILED', 999) TICK(5)")
+    want("a failure naming another item leaves this take landed", "buyer 5504 x20" in lua.eval("COLLECTED()"), True)
+    calls()
     # an item the record owes, taken from a mail that is not the house's, is noted (as a return)
     run("FILL() WowCompanionMarketDB.trades = { ['Tester Realm'] = { { ev = 'bought', id = 9, units = 3, at = 0 } } } "
         "WC.Mail.Collect() TICK(40)")
