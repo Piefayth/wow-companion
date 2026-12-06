@@ -13,11 +13,14 @@
 --   * a look the house took none of our queries for WAIT seconds ends, saying so, never sent;
 --   * only our files call it: agent code is refused Look, Read and Browse (Sandbox.lua) and asks
 --     through the channel's `look` message (Trade.lua), so even its query is sent from a file of ours.
--- A look at gear (a weapon or armour) asks every version of the item: the sell search, which Blizzard's
--- Sell tab asks for gear with its suffix and level cleared, "so you can compare to similar items"
+-- A look at equipment (its item key's isEquipment, as Blizzard's Sell tab reads it) asks every version
+-- of the item: the sell search, which Blizzard's Sell tab asks for equipment with its suffix and level
+-- cleared, "so you can compare to similar items"
 -- (AuctionHouseUtil.ConvertItemSellItemKey). The buy search by the bare item ID asks only the version
 -- with no suffix: a random-suffix item's look read none of its listings (Spinel Ring, 72 up in the read,
--- "None" live; Celestial Crown's look, 0 listed, 2026-12-06). Each row's link names its version.
+-- "None" live; Celestial Crown's look, 0 listed, 2026-12-06). Each row's link names its version. A look
+-- waits until the game has said what its item is (GetItemKeyInfo; ITEM_KEY_ITEM_INFO_RECEIVED), the
+-- looks behind it going first.
 -- What was read is kept: each look in g.looks(house)[id] (the save, read back by Live at any time
 -- with its age), each browse's items for this visit.
 --
@@ -26,7 +29,7 @@
 --   sellers), and an item's auctionID, link, left, bid, minBid } ... } cheapest first }
 --
 -- g: ah (C_AuctionHouse), order (Enum.AuctionHouseSortOrder), house() (the house open, nil when
--- closed), home() (the player's faction's house), gear(id) (a weapon or armour), looks(house) (that house's kept looks), now() (time(),
+-- closed), home() (the player's faction's house), looks(house) (that house's kept looks), now() (time(),
 -- what a look's `at` is), clock() (GetTime), after(s, fn), name(id), coins(copper) (money as the agents
 -- read it, Ledger.lua's Coins), send(msg) (the bus), fail(err).
 
@@ -38,11 +41,17 @@ WC.ReadModel = R
 R.MORE, R.ANSWER, R.WAIT = 6, 5, 10
 local LOOK_ROWS = 15
 
--- the one way an item's listings are asked (a look, and the purchase's own search, Trade.lua): gear
--- (gear(id): a weapon or armour) by the sell search, every version; anything else by the buy search
-function R.SearchItem(ah, gear, id, sorts, separate)
-	if gear(id) then ah.SendSellSearchQuery(ah.MakeItemKey(id), sorts, separate)
-	else ah.SendSearchQuery(ah.MakeItemKey(id), sorts, separate) end
+-- the one way an item's listings are asked (a look, and the purchase's own search, PurchaseModel.lua):
+-- equipment by the sell search, every version; anything else by the buy search. Nothing is sent, and
+-- false returned, while the game has not said what the item is (GetItemKeyInfo nil: it asks, and says
+-- ITEM_KEY_ITEM_INFO_RECEIVED)
+function R.SearchItem(ah, id, sorts, separate)
+	local key = ah.MakeItemKey(id)
+	local info = ah.GetItemKeyInfo(key)
+	if not info then return false end
+	if info.isEquipment then ah.SendSellSearchQuery(key, sorts, separate)
+	else ah.SendSearchQuery(key, sorts, separate) end
+	return true
 end
 
 local function ago(s)
@@ -117,6 +126,13 @@ function R.New(g)
 
 	function pump()
 		if not g.house() or not g.ah.IsThrottledMessageSystemReady() then return end
+		-- a browse with a newer one waiting ends at the batch it has read (the place it was asked for
+		-- was left), and the newer goes out
+		if out and out.browse and out.more and nextBrowse then
+			local o = out
+			out = nil
+			endBrowse(o)
+		end
 		if out then
 			if not out.more then return end
 			out.more = nil
@@ -125,12 +141,14 @@ function R.New(g)
 			else g.ah.RequestMoreBrowseResults() end
 			return sent()
 		end
-		local id = table.remove(waiting, 1)
-		if id then
-			out = { look = id }
-			looking[id].sent = true
-			R.SearchItem(g.ah, g.gear, id, { { sortOrder = g.order.Price, reverseSort = false } }, true)
-			return sent()
+		-- the first look waiting whose item the game has said what it is
+		for i, id in ipairs(waiting) do
+			if R.SearchItem(g.ah, id, { { sortOrder = g.order.Price, reverseSort = false } }, true) then
+				table.remove(waiting, i)
+				out = { look = id }
+				looking[id].sent = true
+				return sent()
+			end
 		end
 		if nextBrowse then
 			local q = nextBrowse
@@ -153,6 +171,9 @@ function R.New(g)
 		local function wait()
 			g.after(R.WAIT, function()
 				if looking[id] ~= w or w.sent then return end
+				if not g.ah.GetItemKeyInfo(g.ah.MakeItemKey(id)) then
+					return endLook(id, ("LOOK %d: not asked: the game did not say what the item is in %d s."):format(id, R.WAIT))
+				end
 				if g.clock() - moved < R.WAIT then return wait() end
 				endLook(id, ("LOOK %d: not asked: the house took none of our queries for %d s (its throttle not ready)."):format(id, R.WAIT))
 			end)
@@ -184,7 +205,8 @@ function R.New(g)
 	end
 
 	-- every item the house lists for query = { words, class, sub } (Blizzard's item class and subclass),
-	-- read into Browsed() once it has ended (every batch read); the newest waits while another query of ours is out
+	-- read into Browsed() once it has ended (every batch read, or the batch it had read when a newer browse
+	-- was asked); the newest waits while another query of ours is out
 	function m.Browse(query)
 		if not g.house() then return end
 		nextBrowse = query
@@ -309,7 +331,7 @@ function R.New(g)
 			local o = out
 			readBrowse(o)
 			moved = g.clock()
-			if g.ah.HasFullBrowseResults() then
+			if g.ah.HasFullBrowseResults() or nextBrowse then
 				out = nil
 				endBrowse(o)
 			else
@@ -324,7 +346,7 @@ function R.New(g)
 				endBrowse(o)
 			end
 			pump()
-		elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
+		elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" or event == "ITEM_KEY_ITEM_INFO_RECEIVED" then
 			pump()
 		end
 	end

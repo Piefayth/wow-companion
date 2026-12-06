@@ -31,14 +31,17 @@ GOLD, CLOCK, HELD, COMMODITY, OPEN, BY = 100000, 0, 10, true, true, nil
 local function log(name, ...) CALLS[#CALLS + 1] = { name = name, a = ... } end
 local ah = {}
 function ah.MakeItemKey(id) return { itemID = id } end
-function ah.GetItemKeyInfo(key) return { isCommodity = COMMODITY } end
+function ah.GetItemKeyInfo(key) if not UNKNOWN then return { isCommodity = COMMODITY } end end
 function ah.StartCommoditiesPurchase(id, n) log("Start", id) end
 function ah.ConfirmCommoditiesPurchase(id, n) log("Confirm", id) end
 function ah.CancelCommoditiesPurchase() log("Cancel") end
 function ah.PlaceBid(auction, total) log("Bid", auction) end
 function ah.GetQuoteDurationRemaining() return HELD end
-function ah.GetNumItemSearchResults() return 1 end
-function ah.GetItemSearchResultInfo(key, i) return { auctionID = 77, buyoutAmount = 900, containsOwnerItem = false } end
+-- an item's listings as the search answers them (LISTINGS, else one): gear's are every version's
+function ah.GetNumItemSearchResults() return LISTINGS and #LISTINGS or 1 end
+function ah.GetItemSearchResultInfo(key, i)
+	return LISTINGS and LISTINGS[i] or { auctionID = 77, buyoutAmount = 900, containsOwnerItem = false }
+end
 G = {
 	ah = ah, clock = function() return CLOCK end, gold = function() return GOLD end, open = function() return OPEN end,
 	by = function() local b = BY BY = nil return b end,
@@ -126,6 +129,33 @@ def failures(lua):
 
 
 def scenarios():
+    # a buy by item ID of gear: the cheapest of every version, its quote naming that listing's own
+    # link, the press bidding on that very auction, the record keeping the version
+    lua = world()
+    g = lua.globals()
+    g.COMMODITY = False
+    lua.execute('LISTINGS = { { auctionID = 501, buyoutAmount = 3000, itemLink = "[Spinel Ring of the Monkey]" },'
+                ' { auctionID = 502, buyoutAmount = 1990, itemLink = "[Spinel Ring of the Owl]" },'
+                ' { auctionID = 503, buyoutAmount = 2099, itemLink = "[Spinel Ring of the Bear]" } }')
+    g.M.Buy(11970, 1)
+    g.M.Event("ITEM_SEARCH_RESULTS_UPDATED", g.G.ah.MakeItemKey(11970))
+    said = g.SAID[len(g.SAID)]
+    check("a version's quote names its link (%s)" % said, "[Spinel Ring of the Owl]" in said and "1990c" in said)
+    g.M.Buy(11970, 1)
+    bids = [g.CALLS[i + 1].a for i in range(len(g.CALLS)) if g.CALLS[i + 1].name == "Bid"]
+    check("the press bids on the quoted auction (%s)" % bids, bids == [502])
+    g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 502)
+    got = [t for t in record(lua) if t.get("ev") == "bought"]
+    check("the bought record keeps the version", len(got) == 1 and got[0].get("link") == "[Spinel Ring of the Owl]")
+    g.LISTINGS = None
+
+    # an item the game has not said what it is: refused, nothing sent, why said
+    lua = world()
+    g = lua.globals()
+    g.UNKNOWN = True
+    g.M.Buy(11970, 1)
+    check("unknown: nothing sent", calls(lua) == [] and failures(lua) == [(None, "not known yet")])
+
     # an errand step's press (WCAHBuy(3730, 200, 149) from its button: by 832) whose quote came over
     # its limit: the step that pressed it is told why, at once, and the record keeps why and by
     lua = world()

@@ -6,8 +6,10 @@
 --                                         house's quote, Buy (ConfirmCommoditiesPurchase), its answer;
 --                                         with the sum the page showed (expect), a quote within it
 --                                         is bought by the same press, a dearer one held
---   looking -> priced -> sent -> ended    an item of unknown kind (WCAHBuy): the search finds its
---                                         cheapest listing, the next press bids on it
+--   looking -> priced -> sent -> ended    an item sold by the listing (WCAHBuy): the search finds its
+--                                         cheapest listing of any version (gear's search asks every
+--                                         one, ReadModel.SearchItem), the quote names that listing's
+--                                         own link, and the next press bids on that very auction
 --   sent -> ended                         one listing at its buyout (the Buy page's one press: PlaceBid)
 -- A press is never sent twice: once sent, a press answers "still buying" until the house answers.
 -- A quote ends as a state: its time out (GetQuoteDurationRemaining 0, asked by Tick), the page left
@@ -31,7 +33,6 @@ local RANK = { looking = 1, asking = 1, priced = 2, sent = 3, ended = 4 }
 
 function P.New(g)
 	local m = { buy = nil, refusal = nil, serial = 0 }
-	local commodity = {} -- itemID -> whether the house sells it by quantity
 
 	local function step(b, name, t)
 		t = t or {}
@@ -63,7 +64,7 @@ function P.New(g)
 		g.send("AH_BUY")
 	end
 
-	-- the purchase open: { id, n, limit, total (once priced), auctionID (a listing), state, at }
+	-- the purchase open: { id, n, limit, total (once priced), auctionID (a listing), link (its version), state, at }
 	function m.Pending() return m.buy end
 	-- the house's last refusal of a purchase: { auctionID, id, err, at }
 	function m.Refusal() return m.refusal end
@@ -126,11 +127,16 @@ function P.New(g)
 			if not ok then return refuse(by, ("Not bought: %s: %s."):format(g.name(id), why), why) end
 		end
 		if b then m.Cancel("another") end
-		if commodity[id] == nil then
-			local info = g.ah.GetItemKeyInfo(g.ah.MakeItemKey(id))
-			if info then commodity[id] = info.isCommodity end
+		-- what the item is, as the house keys it (commodity or not, equipment or not): nothing is sent
+		-- before the game has said (it asks as this is read)
+		local info = g.ah.GetItemKeyInfo(g.ah.MakeItemKey(id))
+		if not info then
+			return refuse(by, ("%s: the game has not said what it is yet; press again."):format(g.name(id)), "not known yet")
 		end
-		if commodity[id] then
+		if not info.isCommodity and n ~= 1 then
+			return refuse(by, ("%s is sold one listing at a time: buy it one at a time."):format(g.name(id)), "sold one listing at a time")
+		end
+		if info.isCommodity then
 			b = new(id, n, limit, onDone, hold, "asking", expect, by)
 			step(b, "asked", { limit = limit, expect = expect })
 			g.ah.StartCommoditiesPurchase(id, n)
@@ -212,11 +218,6 @@ function P.New(g)
 			return true
 		elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then
 			if b.state ~= "looking" or not a or a.itemID ~= b.id then return false end
-			commodity[b.id] = false
-			if b.n ~= 1 then
-				return finish(b, "failed", false, ("%s is sold one listing at a time: buy it one at a time."):format(g.name(b.id)),
-					"sold one listing at a time")
-			end
 			local best
 			for i = 1, g.ah.GetNumItemSearchResults(a) do
 				local r = g.ah.GetItemSearchResultInfo(a, i)
@@ -228,17 +229,11 @@ function P.New(g)
 					g.name(b.id), g.coins(best.buyoutAmount), g.coins(b.limit)),
 					("cheapest %s, limit %s"):format(g.coins(best.buyoutAmount), g.coins(b.limit)))
 			end
-			b.auctionID, b.total = best.auctionID, best.buyoutAmount
+			b.auctionID, b.total, b.link = best.auctionID, best.buyoutAmount, best.itemLink
 			advance(b, "priced")
-			step(b, "quoted", { total = b.total, auction = b.auctionID })
-			g.say(("%s for %s. Press again to buy."):format(g.name(b.id), g.coins(b.total)))
+			step(b, "quoted", { total = b.total, auction = b.auctionID, link = b.link })
+			g.say(("%s for %s. Press again to buy."):format(b.link or g.name(b.id), g.coins(b.total)))
 			g.send("AH_BUY")
-			return true
-		elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
-			if b.state ~= "looking" or a ~= b.id then return false end
-			commodity[a] = true
-			finish(b, "failed", false, ("%s is sold by quantity: press again for the price."):format(g.name(a)),
-				"sold by quantity: press again")
 			return true
 		elseif event == "COMMODITY_PRICE_UPDATED" then
 			if b.state ~= "asking" and b.state ~= "priced" then return false end
@@ -277,8 +272,8 @@ function P.New(g)
 			return true
 		elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
 			if not (b.auctionID and b.auctionID == a and b.state == "sent") then return false end
-			g.note("bought", { id = b.id, units = 1, total = b.total, commodity = false, by = b.by })
-			finish(b, "bought", true, ("Bought %s for %s; it comes by mail."):format(g.name(b.id), g.coins(b.total)))
+			g.note("bought", { id = b.id, units = 1, total = b.total, commodity = false, by = b.by, link = b.link })
+			finish(b, "bought", true, ("Bought %s for %s; it comes by mail."):format(b.link or g.name(b.id), g.coins(b.total)))
 			return true
 		end
 		return false

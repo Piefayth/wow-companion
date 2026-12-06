@@ -43,6 +43,12 @@ local function query(name, ...)
 end
 function ah.IsThrottledMessageSystemReady() return ready end
 function ah.MakeItemKey(id) return { itemID = id } end
+-- what the game has said of an item's key: 11970 (a ring) is equipment; an item in UNKNOWN not yet said
+local unknown = {}
+function ah.GetItemKeyInfo(key)
+	if unknown[key.itemID] then return nil end
+	return { isEquipment = key.itemID == 11970 }
+end
 local every = false -- the last item query was the sell search
 function ah.SendSearchQuery(key, sorts, separate) every = false query("SendSearchQuery", key.itemID) end
 function ah.SendSellSearchQuery(key, sorts, separate) every = true query("SendSellSearchQuery", key.itemID) end
@@ -79,7 +85,6 @@ local m = WC.ReadModel.New({
 	ah = ah, order = { Price = 0, Name = 1 },
 	house = function() return house end,
 	home = function() return "Horde" end,
-	gear = function(id) return id == 11970 end,
 	looks = function(h) db[h] = db[h] or {} return db[h] end,
 	now = function() return now end, clock = function() return now end,
 	after = function(s, fn) timers[#timers + 1] = { at = now + s, fn = fn } end,
@@ -88,6 +93,7 @@ local m = WC.ReadModel.New({
 	fail = function(err) error(err) end,
 })
 S.m = m
+function S.unknown(id, on) unknown[id] = on end
 function S.set(k, v)
 	if k == "house" then house = v elseif k == "ready" then ready = v end
 end
@@ -192,6 +198,23 @@ def scenarios():
     links = sorted(got.rows[i + 1].link for i in range(len(got.rows))) if got else []
     check(f"gear: every version's listings read ({links})", links == ["item:11970:suffix5", "item:11970:suffix5", "item:11970:suffix9"])
 
+    # an item the game has not said what it is: its look waits, the one behind it goes first; said, it goes
+    lua, S = fresh_world()
+    S.unknown(777, True)
+    a, b = S.look(777), S.look(2318)
+    check("unknown: the known look goes first", calls(S) == ["SendSearchQuery"] and S.lastQuery()[1] == 2318)
+    S.commodity(2318, lua.table(), True)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2318)
+    check("unknown: nothing sent for it while unknown", len(calls(S)) == 1)
+    S.unknown(777, False)
+    S.event("ITEM_KEY_ITEM_INFO_RECEIVED", 777)
+    check("unknown: sent once said", calls(S) == ["SendSearchQuery", "SendSearchQuery"] and S.lastQuery()[1] == 777)
+    lua, S = fresh_world()
+    S.unknown(778, True)
+    a = S.look(778)
+    S.tick(R.WAIT + 0.1)
+    check("unknown: never said, it ends unsent, saying so", S.ended[a].times == 1 and "did not say" in S.ended[a].text and calls(S) == [])
+
     # a deep ladder: the rest asked batch by batch, at most MORE, then the look ends with what was read
     lua, S = fresh_world()
     n = S.look(2672)
@@ -239,6 +262,23 @@ def scenarios():
     S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     S.tick(R.ANSWER + 0.1)
     check("batches: unanswered, it ends with what it read", len(S.sent) == 1 and S.m.Browsed()[11970].up == 3)
+
+    # a browse with a newer one asked: it ends at the batch it has read, and the newer goes out
+    lua, S = fresh_world()
+    S.m.Browse(lua.table(**{"class": 4, "sub": 0}))
+    S.set("ready", False)
+    S.browse(lua.table(lua.table(11970, 3, 2000)), False)
+    S.event("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    S.m.Browse(lua.table(**{"class": 4, "sub": 1}))
+    S.set("ready", True)
+    S.event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+    check(f"newer: the older ended at its batch, the newer sent ({calls(S)})", calls(S) == ["SendBrowseQuery", "SendBrowseQuery"]
+          and len(S.sent) == 1 and S.m.Browsed()[11970].up == 3)
+    S.browse(lua.table(lua.table(14312, 1, 40000)), False)
+    S.m.Browse(lua.table(words="ring"))
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    check(f"newer: a batch landing with a newer waiting ends it there ({calls(S)})", calls(S)[-1] == "SendBrowseQuery"
+          and len(calls(S)) == 3 and S.m.Browsed()[14312].up == 1)
 
     # a silent house: the look ends after ANSWER seconds; the next waits for the throttle, then ends
     # unsent after WAIT seconds of nothing moving

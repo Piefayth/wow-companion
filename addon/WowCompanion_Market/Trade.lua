@@ -197,11 +197,6 @@ local function bought(id, units, total, isCommodity)
 	WC.Send("AH_BOUGHT", id, units)
 end
 
--- a weapon or armour: its listings are asked by the sell search, every version (ReadModel.SearchItem)
-local function gear(id)
-	local class = select(6, C_Item.GetItemInfoInstant(id))
-	return class == Enum.ItemClass.Weapon or class == Enum.ItemClass.Armor
-end
 -- The one purchase path (PurchaseModel.lua): one purchase open at a time, every step in the record
 local purchase = WC.PurchaseModel.New({
 	ah = C_AuctionHouse, clock = GetTime, gold = GetMoney, name = name, coins = money, by = pressedBy,
@@ -221,7 +216,7 @@ local purchase = WC.PurchaseModel.New({
 		return Ledger.Fits(trades(), id, units, limit)
 	end,
 	search = function(id)
-		WC.ReadModel.SearchItem(C_AuctionHouse, gear, id, { { sortOrder = Enum.AuctionHouseSortOrder.Buyout, reverseSort = false } }, false)
+		return WC.ReadModel.SearchItem(C_AuctionHouse, id, { { sortOrder = Enum.AuctionHouseSortOrder.Buyout, reverseSort = false } }, false)
 	end,
 	after = function(s_, fn) C_Timer.After(s_, fn) end,
 })
@@ -309,7 +304,6 @@ local reads = WC.ReadModel.New({
 	ah = C_AuctionHouse, order = Enum.AuctionHouseSortOrder,
 	house = function() return house end,
 	home = function() return UnitFactionGroup("player") end,
-	gear = gear,
 	looks = function(h)
 		local db = WowCompanionMarketDB
 		db.looks = db.looks or {}
@@ -721,7 +715,7 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "PLAYER_INTER
 	"AUCTION_MULTISELL_START", "AUCTION_MULTISELL_UPDATE", "AUCTION_MULTISELL_FAILURE",
 	"AUCTION_HOUSE_THROTTLED_MESSAGE_SENT", "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED",
 	"AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED",
-	"AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "OWNED_AUCTIONS_UPDATED",
+	"AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "ITEM_KEY_ITEM_INFO_RECEIVED", "OWNED_AUCTIONS_UPDATED",
 	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_MONEY", "MAIL_INBOX_UPDATE",
 	"AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE" }) do
 	f:RegisterEvent(e)
