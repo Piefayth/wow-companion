@@ -97,6 +97,8 @@ def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
     rnd = random.Random(seed)
+    # said first: a run stopped part way (its memory limit, a hang) is run again by its seed
+    print("test_checklist: %d runs, seed %d (python -I tools/test_checklist.py %d %d)" % (runs, seed, runs, seed), flush=True)
     lua = luagame.runtime()
     lua.execute("Harvest = {}")
     M = lua.execute(open(MODEL, encoding="utf-8").read())
