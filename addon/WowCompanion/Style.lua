@@ -1137,7 +1137,8 @@ end
 -- art greyed and coloured, the window's palette over a game's green), row:SetRight(text),
 -- row:SetChevron(on), row:SetBar(share, colour) a bar behind the row as long as its share of the run
 -- (a rung's quantity), row:SetMark(colour) a 2 wide bar down the row's left (bought through, yours),
--- row:SetField(on) a sunk field (a box to type in; on "search": with the magnifier), row:SetSlots(slots,
+-- row:SetField(on) a sunk field (a box to type in; on "search": with the magnifier), row:SetArea(on)
+-- the field several lines tall (Style.AREA_LINES, its words wrapping), row:SetSlots(slots,
 -- chosen) a grid of item slots in place of its words (Style.SlotGrid); row.face for the caller's own
 -- marks; row:SetInert(on) a row that does nothing (no light under the pointer, a click ignored);
 -- row:SetHold(hold, wait, landedAt) the hold on it and its answer (Style.Charge);
@@ -1531,6 +1532,50 @@ function Style.FieldBox(name)
 	return box
 end
 
+-- A text area to type in (the player, 2026-12-06: a mail's body, "textarea please"): the field box's
+-- kind over a row several lines tall (a row's `area`, Style.AREA_LINES of the row face), its words
+-- wrapping, Enter a new line, scrolling within its height to keep the cursor in view. UIParent's,
+-- never a child of the protected window (Simple Controller: Keyboard names it safe).
+-- Style.AreaBox(name) -> box (an EditBox, multi-line, in its own scroll frame box.scroll);
+-- box:Over(row, word, right) over the row's words, its height the row's less its pads.
+Style.AREA_LINES = 4
+function Style.AreaBox(name)
+	local scroll = CreateFrame("ScrollFrame", nil, UIParent)
+	local box = CreateFrame("EditBox", name, scroll)
+	box:SetFontObject(_G[Style.FONT.row])
+	box:SetMultiLine(true)
+	box:SetAutoFocus(false)
+	scroll:SetScrollChild(box)
+	scroll:Hide()
+	box:Hide()
+	box.scroll = scroll
+	-- the cursor kept in view: the frame scrolled to the line it is on
+	box:SetScript("OnCursorChanged", function(_, _, y, _, h)
+		local top, view = -y, scroll:GetHeight()
+		if top < scroll:GetVerticalScroll() then scroll:SetVerticalScroll(top)
+		elseif top + h > scroll:GetVerticalScroll() + view then scroll:SetVerticalScroll(top + h - view) end
+	end)
+	function box:Over(row, word, right)
+		if self.covers then self.covers:SetAlpha(1) end
+		self.covers = word
+		word:SetAlpha(0)
+		scroll:ClearAllPoints()
+		scroll:SetPoint("TOPLEFT", word, "TOPLEFT", 0, 0)
+		scroll:SetPoint("RIGHT", row, "RIGHT", -right, 0)
+		scroll:SetPoint("BOTTOM", row, "BOTTOM", 0, 6)
+		self:SetWidth(math.max(40, row:GetWidth() - right - 20))
+		scroll:SetVerticalScroll(0)
+	end
+	-- shown and hidden as one with its scroll frame
+	function box:Open() scroll:Show() self:Show() end
+	function box:Shut() self:Hide() scroll:Hide() end
+	box:HookScript("OnHide", function(self)
+		if self.covers then self.covers:SetAlpha(1) end
+		self.covers = nil
+	end)
+	return box
+end
+
 -- A stop's joint, wherever a route is drawn (a plan's vine, its map, a plan's slab): Blizzard's
 -- talent node ring in the window's bronze, its number inside on the stone, no disc behind it; gold
 -- for the stop headed to, ticked in bronze when done. Style.Joint(parent) -> joint;
@@ -1765,6 +1810,11 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			if colour then self.mark:SetVertexColor(colour[1], colour[2], colour[3], 1) end
 			self.mark:SetShown(colour ~= nil)
 		end
+		-- a box to type in several lines tall (a row's `area`: a mail's body), its words wrapping
+		function row:SetArea(on)
+			self.text:SetMaxLines(on and Style.AREA_LINES or 2)
+			self.isArea = on and true or false
+		end
 		-- a box to type in: on true, or "search" (with the magnifier: Buying's find)
 		function row:SetField(on)
 			if on and not self.field then
@@ -1952,6 +2002,8 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 	local function measure(e, w, tail0, inline)
 		if e.slab then return SLAB end
 		if e.slots then return Style.SlotGridHeight(#e.slots.items, w - 2 * INSET + 4) + 2 * SLOT_PAD end
+		-- a text area: always its lines tall, whatever it holds
+		if e.area then return 2 * PAD + math.ceil(Style.AREA_LINES * Style.SIZE.row * 1.25) end
 		if e._mw == w and e._mt == tail0 and e._mi == inline and e._mn == e.name and e._md == e.detail and e._mr == e.right then
 			return e._mh
 		end
@@ -1978,7 +2030,7 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 
 	-- Every entry laid as numbers: its top and height (list.tops[i]), its label's (list.labelTops[i]),
 	-- each run's container (list.runs); frames only for what is in view (list:View). entries: { name,
-	-- detail, icon, atlas, iconSize, right, money, chevron, field, slots, slab, inline, tip (its link: a
+	-- detail, icon, atlas, iconSize, right, money, chevron, field, area, slots, slab, inline, tip (its link: a
 	-- shift-click puts it in the chat box the player has open), label (its words, or
 	-- { text, big (a stop's name: the title face), right (words at its right end) }) }; fill(row, entry,
 	-- i) sets a row's content as it is given entry i; chevrons: whether any row has a chevron (every

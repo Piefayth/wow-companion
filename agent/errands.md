@@ -80,7 +80,8 @@ the bags) with `press={label='Take mail', macro='/run WCMailTake(<errand id>)'}`
 (MailTake.lua: at an open mailbox, one of each not carried, nothing else). A step done at a
 mailbox with `place={nearest='mailbox'}` is also a row of the Counter's Inbox, first, its cross the step's button.
 Mailing items to one of the player's characters: `press={label='Mail to Bank', macro='/run WCMailSend("First Last", {[itemID]=keep, ...})'}`
-(Mail.lua; the full name): at an open mailbox the press fills one mail with up to 12 whole stacks,
+(Mail.lua; the full name), done with `done={sent={to="First Last", items={[itemID]=n, ...}}}` (and/or
+`money=copper`; done when that much has gone to that name, by any send): at an open mailbox the press fills one mail with up to 12 whole stacks,
 leaving at least `keep` of each, and opens the Counter's Send page; the send is the player's own
 press there. Mail on its way counts on the receiver in `WC.Alts` when that addon is installed.
 A post step: `done={posted={item=id,count=n}}` (done when that many are posted through

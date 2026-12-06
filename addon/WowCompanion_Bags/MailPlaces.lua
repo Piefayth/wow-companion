@@ -326,7 +326,8 @@ function sendPlace.items(t)
 	if WC.CanType() then to.press = { words = "Type", fn = typed("to", "to") } end
 	out[#out + 1] = to
 	for _, f in ipairs({ { "subject", "SUBJECT" }, { "body", "BODY" } }) do
-		local row = { key = f[1], name = d[f[1]] ~= "" and d[f[1]] or "None", dim = d[f[1]] == "", field = true, label = f[2] }
+		local row = { key = f[1], name = d[f[1]] ~= "" and d[f[1]] or "None", dim = d[f[1]] == "", field = true, label = f[2],
+			area = f[1] == "body" or nil }
 		if WC.CanType() then row.press = { words = "Type", fn = typed(f[1], f[1]) } end
 		out[#out + 1] = row
 	end

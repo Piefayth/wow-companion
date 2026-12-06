@@ -208,6 +208,13 @@ out.left_place = tool:Top().id
 tool:Home()
 tool:Push(WC.MailPlaces.send)
 out.send_rows = rows()
+out.body_area = item("body").area == true and item("subject").area == nil
+do
+	local list, keys = tool.list, {}
+	for i, it in ipairs(tool.items) do keys[it.key] = i end
+	local function tall(k) local t = list.tops[keys[k]] return t and t.h or 0 end
+	out.body_taller = tall("body") > tall("subject")
+end
 out.composing = COMPOSING
 fit()
 -- To: left and right through this account's characters
@@ -329,6 +336,7 @@ def main():
     want("the preview reads the whole mail, its letter too", o["preview_opened"], True)
     want("the Send page: To, Subject, Body each labelled, the slots, Money, Amount, Send", o["send_rows"],
          "to[TO],subject[SUBJECT],body[BODY],slots[ATTACHED],how[MONEY],amount,send[SEND]")
+    want("Body is a text area, several lines tall; Subject a line", (o["body_area"], o["body_taller"]), (True, True))
     want("composing while the Send page shows (a bag item used goes into the mail)", o["composing"], True)
     want("To steps through this account's characters", o["to"], "Crafter Two")
     want("the slots: the first lit, the d-pad walks them", (o["slot_first"], o["slot_moved"]), (1, 2))

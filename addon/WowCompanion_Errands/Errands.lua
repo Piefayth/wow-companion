@@ -215,6 +215,27 @@ kind("posted", {
 	end,
 	holds = function(c) return (c.got or 0) >= c.count end,
 })
+-- mail sent to one of the player's characters since it was added (Mail.lua's MAIL_SENT, a send of ours
+-- or from Blizzard's own Send tab; the player, 2026-12-06: "generally useful"): every item in items as
+-- many as said, and money copper, gone to that name (as the To field took it, any case)
+kind("sent", {
+	usage = 'sent needs { to = "First Last", items = { [itemID] = n, ... } } and/or money = copper',
+	check = function(c)
+		if type(c) ~= "table" or type(c.to) ~= "string" or c.to == "" then return KIND.sent.usage end
+		if c.items ~= nil and type(c.items) ~= "table" then return KIND.sent.usage end
+		for id, n in pairs(c.items or {}) do
+			if not (num(id) and num(n) and n >= 1) then return KIND.sent.usage end
+			if not C_Item.GetItemInfoInstant(id) then return "sent: no item " .. tostring(id) end
+		end
+		if c.money ~= nil and not (num(c.money) and c.money >= 1) then return "sent: money must be copper, 1 or more" end
+		if not c.items and not c.money then return KIND.sent.usage end
+		c.got, c.gotMoney = {}, 0
+	end,
+	holds = function(c)
+		for id, n in pairs(c.items or {}) do if (c.got[id] or 0) < n then return false end end
+		return (c.gotMoney or 0) >= (c.money or 0)
+	end,
+})
 -- a window opened with that NPC: kind merchant, trainer, gossip, bank or any
 local VISIT_EVENTS = { MERCHANT_SHOW = "merchant", TRAINER_SHOW = "trainer", GOSSIP_SHOW = "gossip", BANKFRAME_OPENED = "bank" }
 local VISITS = { any = true }
@@ -874,6 +895,22 @@ function Bought:Enable()
 	end)
 	self:On("MARKET_SCAN", function()
 		if not WowCompanionErrandsDB then return end
+		sweep()
+		E.Changed()
+	end)
+	-- a mail sent (Mail.lua): counted toward every open errand sending to that name
+	self:On("MAIL_SENT", function(s)
+		if not WowCompanionErrandsDB or type(s) ~= "table" or not s.to then return end
+		local to = s.to:lower()
+		for _, e in ipairs(E.List()) do
+			local c = e.done.sent
+			if c and c.to:lower() == to then
+				for id, n in pairs(s.items or {}) do
+					if c.items and c.items[id] then c.got[id] = (c.got[id] or 0) + n end
+				end
+				c.gotMoney = (c.gotMoney or 0) + (s.money or 0)
+			end
+		end
 		sweep()
 		E.Changed()
 	end)

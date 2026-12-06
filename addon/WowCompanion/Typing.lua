@@ -10,52 +10,64 @@
 --   WC.ToolType(tool, key, text, change, cell, done, most) lays it over the row whose key that is,
 --     holding text; change(text) at each letter, the page drawn again; cell(row) -> a money field's cell
 --     lays it over that cell instead (the coin being typed); done() as it lets go; most the letters it
---     takes (60 unless said: a mail's body takes Blizzard's 500).
+--     takes (60 unless said: a mail's body takes Blizzard's 500). Over a row that is an area (its
+--     `area`, Style.AreaBox) the box is the area's: several lines, Enter a new line, scrolling within
+--     its height; it lets go at Escape, a click away or the keyboard addon closing on it.
 --   WC.CanType() whether anything can type now: the keys with the mouse, the keyboard addon with the
 --     pad; never in a fight.
 -- The box is the shared field box (Style.FieldBox: no art of its own, in place of the row's word;
 -- InputBoxTemplate's border sat inside the field over its hint, "[earch", 2026-12-05).
-local typing -- { tool, key, change, done, row } while the box is over a row
-local box = WC.Style.FieldBox("WowCompanionToolBox")
+local typing -- { tool, key, change, done, row, box } while a box is over a row
+local line = WC.Style.FieldBox("WowCompanionToolBox")
+local area = WC.Style.AreaBox("WowCompanionToolArea")
+line.Open, line.Shut = line.Show, line.Hide
 local function letGo()
-	if not box:IsShown() then return end
+	local box = typing and typing.box
+	if not (box and box:IsShown()) then return end
 	box:ClearFocus()
-	box:Hide()
+	box:Shut()
 	local t = typing
 	if t and t.done then t.done() end
 	if t then t.tool:Later() end
 end
-box:SetScript("OnTextChanged", function(self)
-	if not (self:IsShown() and typing) then return end
-	typing.change((self:GetText() or ""):match("^%s*(.-)%s*$"))
-	typing.tool:Later()
-end)
-box:SetScript("OnEnterPressed", letGo)
-box:SetScript("OnEscapePressed", letGo)
-box:HookScript("OnEditFocusLost", letGo)
-box:SetScript("OnUpdate", function()
-	local row = typing and typing.row
-	if not (row and row:IsVisible() and row.entry and row.entry.key == typing.key) then letGo() end
-end)
+for _, box in ipairs({ line, area }) do
+	box:SetScript("OnTextChanged", function(self)
+		if not (self:IsShown() and typing and typing.box == self) then return end
+		typing.change((self:GetText() or ""):match("^%s*(.-)%s*$"))
+		typing.tool:Later()
+	end)
+	box:SetScript("OnEscapePressed", function(self) if typing and typing.box == self then letGo() end end)
+	box:HookScript("OnEditFocusLost", function(self) if typing and typing.box == self then letGo() end end)
+	-- the box lives while its row does
+	box:SetScript("OnUpdate", function(self)
+		if not (typing and typing.box == self) then return end
+		local row = typing.row
+		if not (row and row:IsVisible() and row.entry and row.entry.key == typing.key) then letGo() end
+	end)
+end
+-- Enter lets the line go; in an area it is a new line
+line:SetScript("OnEnterPressed", letGo)
 if SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
-	SimpleControllerKeyboard.OnClosed(function(served) if served == box then letGo() end end)
+	SimpleControllerKeyboard.OnClosed(function(served) if typing and served == typing.box then letGo() end end)
 end
 function WC.CanType() return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil) end
 function WC.ToolType(tool, key, text, change, cell, done, most)
-	if not WC.CanType() or box:IsShown() then return end
+	if not WC.CanType() or line:IsShown() or area:IsShown() then return end
 	local row = tool.list:RowOf(key)
 	if not row then return end
-	typing = { tool = tool, key = key, change = change, done = done, row = row }
+	local box = row.isArea and area or line
+	typing = { tool = tool, key = key, change = change, done = done, row = row, box = box }
 	-- at the page's own scale, over it
 	local page = tool.page.scroll
-	box:SetScale(page:GetEffectiveScale() / UIParent:GetEffectiveScale())
-	box:SetFrameStrata(page:GetFrameStrata())
-	box:SetFrameLevel(page:GetFrameLevel() + 40)
+	local holder = box.scroll or box
+	holder:SetScale(page:GetEffectiveScale() / UIParent:GetEffectiveScale())
+	holder:SetFrameStrata(page:GetFrameStrata())
+	holder:SetFrameLevel(page:GetFrameLevel() + 40)
 	local over = cell and cell(row)
 	if over then box:OverCell(over) else box:Over(row, row.text, 40) end
 	box:SetMaxLetters(most or 60)
 	box:SetText(text)
-	box:Show()
+	box:Open()
 	box:SetFocus()
 	box:SetCursorPosition(#text)
 end
