@@ -56,7 +56,14 @@ local methods = {
 	SetSize = function(s, w, h) s.w, s.h = w, h end,
 	GetFrameLevel = function() return 1 end, GetEffectiveScale = function() return 1 end,
 	GetVerticalScroll = function() return 0 end, GetVerticalScrollRange = function() return 0 end,
-	GetStringHeight = function() return 12 end, GetStringWidth = function() return 50 end,
+	GetStringHeight = function() return 12 end,
+	-- a font string's drawn width: its words' own, cut at the width it was given (none: never cut);
+	-- other regions 50
+	GetStringWidth = function(s)
+		if not s.fontString then return 50 end
+		local u = s:GetUnboundedStringWidth()
+		return (s.w or 0) > 0 and math.min(u, s.w) or u
+	end,
 	GetUnboundedStringWidthForText = function(_, t) return #t * 6 end,
 	-- a line's own width, 6 a letter (colour codes and a letter's UTF-8 tail bytes none)
 	GetUnboundedStringWidth = function(s)
@@ -89,7 +96,7 @@ local methods = {
 	end,
 	AddLine = function(_, t) if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end end,
 	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
-	CreateTexture = function(s) return region(s) end, CreateFontString = function(s, _, _, font) local f = region(s) f.font = font f.fontString = true return f end,
+	CreateTexture = function(s) return region(s) end, CreateFontString = function(s, _, _, font) local f = region(s) f.font, f.fontString, f.w = font, true, 0 return f end,
 	CreateLine = function(s) local l = region(s) l.line = true return l end,
 	SetVertexColor = function(s, r, g, b, a) s.colour = { r, g, b, a } end,
 	CreateAnimationGroup = function(s) return region(s) end, CreateAnimation = function(s) return region(s) end,
@@ -2200,8 +2207,6 @@ frames(1)
 -- the claimed vendor's prices, all named (no standing of ours) and each for its stack of five; its
 -- lessons' needs, a level and a rank each by its skill line's name, a line the game does not name
 -- its rank alone; its black market a service; a zone's fishing a way of its own, Luremaster's apart
-local _, soldAt = rowsOf("item:159", "Sold by (others)")
-if not soldAt:find("npc:900=Neutral 30c for 5  Friendly 27c for 5  Honored 25c for 5", 1, true) then problem("item 159's Sold by (others) prices: %s", soldAt) end
 local _, wares = rowsOf("npc:900", "Sells (others)")
 if not wares:find("=Neutral 30c for 5  Friendly 27c for 5  Honored 25c for 5", 1, true) then problem("the claimed vendor's Sells (others) prices: %s", wares) end
 local _, lessons = rowsOf("npc:900", "Teaches (others)")
@@ -2382,6 +2387,77 @@ for _, key in ipairs({ "item:159", "item:2934", "item:2589", "object:903", "npc:
 	walk(key, 1)
 	while C.BookNav:Depth() > 1 do UI.pop() end
 end
+-- an item's page: what it is first, as the game says it (its tooltip's lines in its words, the rows of
+-- the info already said never twice), what a vendor pays labelled so, never "Vendor"
+local own, ownWords = rowsOf("item:159", "Item")
+local want = "it:quality=|cff1eff00Uncommon|r,it:kind=Armor, Leather,it:slot=Head,it:level=25,it:tip:2=,it:tip:4=,it:tip:6=,it:sell=3129c"
+if M.sectionsOf("item:159")[1].label ~= "Item" or ownWords ~= want then problem("item 159's own section: %s, want %s", ownWords, want) end
+local tipNames = {}
+for _, r in ipairs(own and own.rows or {}) do tipNames[#tipNames + 1] = r.name end
+if table.concat(tipNames, "|") ~= "Quality|Kind|Slot|Item level|Binds when equipped|+5 Agility|Requires Level 20|Sells for" then
+	problem("item 159's own rows named: %s", table.concat(tipNames, "|"))
+end
+for _, sec in ipairs(M.sectionsOf("item:159")) do
+	for _, r in ipairs(sec.rows) do
+		if r.name == "Vendor" or (r.key or ""):find("^price:vendor") then problem("item 159's vendor price still a Vendor row in %s", sec.label) end
+	end
+end
+-- what is still to read: values, never sentences ("Horde house  never read")
+local _, toFill = rowsOf("item:159", "To fill in")
+for k, words in toFill:gmatch("(gap:house:[^=]+)=([^,]*)") do
+	if words ~= "never read" then problem("item 159's To fill in %s says %s", k, words) end
+end
+for _, r in ipairs((section("item:159", "To fill in") or { rows = {} }).rows) do
+	if not r.name:find("^%a+ house$") then problem("item 159's To fill in row named %s", r.name) end
+end
+-- others' sellers: the seller's name, then the price at this character's standing (none: lowest to
+-- highest), never every standing's (they are on the seller's page)
+local _, soldTerse = rowsOf("item:159", "Sold by (others)")
+if not soldTerse:find("npc:900=25c to 30c for 5", 1, true) then problem("item 159's Sold by (others), its price at the standing: %s", soldTerse) end
+-- a source's build only when known, never "?" (item 99999 only others sold: its source the vendor's)
+local src99999 = section("item:99999", "Source")
+if not (src99999 and src99999.rows[1].right == "4+ players" and src99999.rows[2] and src99999.rows[2].name == "Build"
+	and src99999.rows[2].right == "1.60.1.71139") then
+	problem("item 99999's Source: %s", src99999 and tostring(src99999.rows[2] and src99999.rows[2].right) or "none")
+end
+for _, key in ipairs({ "item:159", "item:99999", "npc:900", "quest:777" }) do
+	for _, sec in ipairs(M.sectionsOf(key)) do
+		for _, r in ipairs(sec.rows) do
+			if r.name == "Build" and (r.right == "?" or r.right == "") then problem("%s's %s says Build %s", key, sec.label, tostring(r.right)) end
+		end
+	end
+end
+-- the page drawn: every row's words fit its room, the name whole first, the words at its right only
+-- in what the name leaves (the player's photo: a seller's name cut to "J...", a price's standing cut
+-- off the row's left edge); and the preview frames the page's first placed thing, never only the
+-- player's own map
+while C.BookNav:Depth() > 1 do UI.pop() end
+UI.push(C.BookPlaces.thing("item:159"))
+frames(2)
+local function wide(fs, text) return #(tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[\128-\191]", "")) * 6 end
+local checked = 0
+for _, b in pairs(UI.painted) do
+	local it = b.item
+	if b:IsShown() and it and not it.tile and not it.box and not it.heading then
+		checked = checked + 1
+		local room = UI.content:GetWidth() - 40 - 28 - 8
+		local nameW, rightW = wide(b.name, b.name.text), b.right:GetStringWidth()
+		if nameW > room - rightW then
+			problem("item 159's row %s: its name (%d) and its words at the right (%d) past its room %d: %s | %s", tostring(it.key), nameW, rightW, room,
+				tostring(b.name.text), tostring(b.right.text))
+		end
+		if (b.name.text or "") == "" then problem("item 159's row %s has no name: %s", tostring(it.key), tostring(b.right.text)) end
+	end
+end
+if checked == 0 then problem("item 159's page painted no rows") end
+-- its name, the page's title, in its quality's colour
+C.BookRedraw()
+local title
+for _, b in ipairs(UI.crumbs) do if b:IsShown() then title = b.text.text end end
+if not (title or ""):find("^|cff1eff00") then problem("item 159's title not in its quality's colour: %s", tostring(title)) end
+local sub = C.BookEase.sub and C.BookEase.sub()
+if not (sub and sub.e) then problem("item 159's preview frames %s, not its first placed thing", sub and tostring(sub.map) or "nothing") end
+while C.BookNav:Depth() > 1 do UI.pop() end
 -- a flight master: where they flew from its node, the master at the other end named
 local flies, flown = rowsOf("npc:900", "Flies to (others)")
 if not (flies and #flies.rows == 1 and flown:find("cflight:6", 1, true) and flown:find("1:35", 1, true)) then problem("the claimed vendor's Flies to (others): %s", flown) end
@@ -2438,6 +2514,28 @@ for _, text in ipairs(HarvestDB.chunks) do
 	end)
 end
 CompendiumEGLink.vendor[8] = CompendiumEGLink.vendor[8]:gsub("WARES", "i" .. first .. ",1,,,10////,;i99999,1,,,10////,")
+CompendiumEGLink.item[99999] = "8\t" -- a ware only others read, sold by vendor 8 alone
+""")
+    # what the game says item 159 is: its info and its tooltip in the game's shapes (the line types by
+    # Enum.TooltipDataLineType's names); every other item unanswered
+    lua.execute("""
+Enum.TooltipDataLineType = { None = 0, Blank = 1, SellPrice = 11, ItemBinding = 20, EquipSlot = 21, ItemName = 22, Separator = 23, ItemLevel = 31 }
+ITEM_QUALITY2_DESC, INVTYPE_HEAD = "Uncommon", "Head"
+C_Item.GetItemInfo = function(id)
+	if id == 159 then return "Claimed Cloth", "link", 2, 25, 20, "Armor", "Leather", 1, "INVTYPE_HEAD", 1, 3129 end
+end
+ITEM_QUALITY_COLORS[2] = { hex = "|cff1eff00" }
+local quality = C_Item.GetItemQualityByID
+C_Item.GetItemQualityByID = function(id) if id == 159 then return 2 end return quality(id) end
+local hyperlink = C_TooltipInfo.GetHyperlink
+C_TooltipInfo.GetHyperlink = function(link, a, b, hidePrice)
+	if link == "item:159" then
+		return { lines = { { leftText = "Claimed Cloth", type = 22 }, { leftText = "Binds when equipped", type = 20 },
+			{ leftText = "Head", rightText = "Leather", type = 21 }, { leftText = "+5 Agility", type = 0 }, { leftText = "", type = 1 },
+			{ leftText = "Requires Level 20", type = 0 }, { leftText = "Sell Price:", type = 11 } } }
+	end
+	return hyperlink(link, a, b, hidePrice)
+end
 """)
     out = lua.execute(CLAIMS_CHECK)
     return ["claims: " + p for p in out.values()]
@@ -2489,7 +2587,7 @@ def world(seed, plant=False):
                      # the Haul (the window design, 2.5): Home's row, its runs, a zone's haul, an object's openings
                      "Haul", "FROM KILLS", "GATHERED", "This session", "All time", "an hour", "YOUR HAUL HERE", "MINED",
                      # the market (the window design, 2.1 to 2.3): Home's row, the Market list, an item's prices
-                     "Market", "IN YOUR BAGS", "Most sold", "PRICE", "History", "Usual", "Cheapest now", "never read it"):
+                     "Market", "IN YOUR BAGS", "Most sold", "PRICE", "History", "Usual", "Cheapest now", "never read"):
             if not any(isinstance(t, str) and want in t for t in uniq):
                 problems.append("no creature page said %r" % want)
     return uniq, problems, set(book_views.keys()), int(count)

@@ -1318,7 +1318,7 @@ end
 -- dim }. A heading: { heading = words, right = words }. A note: { note = words } (no stop: what is
 -- still arriving). M.of(entry) -> { items, chips (a List's filter: { { key, name } }), chip (the
 -- one on), waiting (nothing to show yet: the bar alone), count }.
-local M = {}
+local M = { askedItems = askedItems }
 
 -- this character's standing with creature npc: its reaction to them as their newest record of it read
 -- it (Book's B.ReactionOf); nil when none of theirs did (never another's, nor other players')
@@ -1329,8 +1329,8 @@ end
 -- what others' ware w costs: its coin at each standing (M.prices) and what it costs besides coin, each
 -- by its count and its name ("2 Alterac Valley Mark of Honor": the game's, else the packs'), never a
 -- bare icon or number ("unnamed" while no source names it)
-function M.wareCost(w, own)
-	local parts = { M.prices(w.cost, own, w.stack) }
+function M.wareCost(w, own, one)
+	local parts = { (one and M.priceAt or M.prices)(w.cost, own, w.stack) }
 	for _, c in ipairs(w.costs or {}) do
 		local name = c.item and (R.ItemName(c.item) or C.Claims.ItemName(c.item))
 			or c.currency and (R.CurrencyName(c.currency) or C.Claims.CurrencyName(c.currency))
@@ -1343,6 +1343,19 @@ end
 function M.wareStock(w)
 	if not w.limited then return nil end
 	return w.stockMax and ("limited, at most %d"):format(w.stockMax) or "limited"
+end
+-- one price of a ware, lesson or flight (cost as M.prices'), for a row with a name beside it: the price
+-- at this character's standing, else, their standing not known or unpriced, the lowest to the highest
+-- recorded ("25c to 30c for 5"); nil when none was recorded
+function M.priceAt(cost, own, stack)
+	if own and (cost[own] or 0) > 0 then return M.forStack(cost[own], stack) end
+	local lo, hi
+	for st = 4, 8 do
+		local c = cost[st] or 0
+		if c > 0 then lo, hi = math.min(lo or c, c), math.max(hi or c, c) end
+	end
+	if not lo then return nil end
+	return lo == hi and M.forStack(lo, stack) or (money(lo) .. " to " .. M.forStack(hi, stack))
 end
 -- copper as a price of stack (a ware sold several at once: "10c for 5")
 function M.forStack(copper, stack)
@@ -2238,7 +2251,7 @@ end
 -- what it gives, what it takes, what is still unknown; empty sections not drawn), a section longer
 -- than SHOW its first rows and "All n", and the facts the preview says
 local function itemRow(id, right, extra)
-	local it = { key = "item:" .. id, name = itemName(id) or "An item the game has not sent yet", icon = R.ItemIcon(id) or NO_ICON,
+	local it = { key = "item:" .. id, name = itemName(id) or C.Claims.ItemName(id) or "An item the game has not sent yet", icon = R.ItemIcon(id) or NO_ICON,
 		right = right or "", link = { item = id }, go = P.thing("item:" .. id) }
 	for k, v in pairs(extra or {}) do it[k] = v end
 	return it
@@ -2609,10 +2622,7 @@ function M.claimSections(e)
 	end
 	local src = c.build and CL.Source(c.build, "npcs")
 	if src and #out > 0 or (src and e.unseen) then
-		out[#out + 1] = { label = "Source", right = "", rows = {
-			{ key = "csrc:name", name = src.name, right = c.sources and ("%s+ players"):format(c.sources) or "", dim = true },
-			{ key = "csrc:build", name = "Build", right = tostring(src.build or "?"), dim = true },
-			{ key = "csrc:credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" } } }
+		out[#out + 1] = { label = "Source", right = "", rows = M.sourceRows(c.build, c.sources, "npcs", "csrc") }
 	end
 	return out
 end
@@ -2637,10 +2647,40 @@ function M.recipe(spell)
 	if M.recipes[spell] == nil then M.recipes[spell] = R.Recipe(spell) or false end
 	return M.recipes[spell] or nil
 end
--- an item's page: who sells it, who drops it, what gave it, who teaches it (all of Harvest's
--- records: the book's entries and Loot's tallies)
+-- the tooltip's lines the item's own rows already say (its name, slot, level, quality, price), and
+-- those that say nothing (blank, a rule)
+M.TIP_SAID = { ItemName = true, EquipSlot = true, ItemLevel = true, ItemQuality = true, SellPrice = true, Blank = true, Separator = true }
+-- what an item is, as the game says it (the design: what it is first, as a creature's or a quest's):
+-- its quality (its name in the quality's colour), its kind (class, subclass), slot and item level
+-- (GetItemInfo's), then every other line of its tooltip as the game words it (binding, unique, stats,
+-- what it needs, what it does), then what a vendor pays for one; {} while the game has not answered
+-- (it was asked; its arrival draws the page again)
+function M.itemRows(id)
+	local rows = {}
+	local info = R.ItemInfo(id)
+	if not info then
+		R.LoadItem(id)
+		M.askedItems[id] = true
+		return rows
+	end
+	local qname, colour = R.QualityName(info.quality), info.quality and ITEM_QUALITY_COLORS[info.quality]
+	if qname then rows[#rows + 1] = { key = "it:quality", name = "Quality", right = colour and (colour.hex .. qname .. "|r") or qname } end
+	local kind = info.kind and (info.subKind and info.subKind ~= info.kind and (info.kind .. ", " .. info.subKind) or info.kind)
+	if kind then rows[#rows + 1] = { key = "it:kind", name = "Kind", right = kind } end
+	if info.slot then rows[#rows + 1] = { key = "it:slot", name = "Slot", right = info.slot } end
+	if (info.level or 0) > 0 then rows[#rows + 1] = { key = "it:level", name = "Item level", right = tostring(info.level) } end
+	for i, l in ipairs(R.ItemTooltip(id)) do
+		if l.left and not (l.kind and M.TIP_SAID[l.kind]) and i > 1 then rows[#rows + 1] = { key = "it:tip:" .. i, name = l.left, right = l.right or "" } end
+	end
+	if (info.sell or 0) > 0 then rows[#rows + 1] = { key = "it:sell", name = "Sells for", right = money(info.sell) } end
+	return rows
+end
+-- an item's page: what it is, then who sells it, who drops it, what gave it, who teaches it (all of
+-- Harvest's records: the book's entries and Loot's tallies)
 function M.itemSections(id)
 	local out = {}
+	local own = M.itemRows(id)
+	if #own > 0 then out[1] = { label = "Item", right = "", rows = own } end
 	local pmap, px, py = player()
 	local function section(label, rows, before)
 		if #rows == 0 then return end
@@ -2672,8 +2712,6 @@ function M.itemSections(id)
 				why = ("The middle half of its cheapest prices over the last %d days"):format(MK.USUAL_DAYS) } end
 			if f.perDay then rows[#rows + 1] = { key = "price:leaves", name = "Leaves", right = f.perDay >= 1 and ("about %d a day"):format(math.floor(f.perDay + 0.5)) or "under 1 a day" } end
 		end
-		local sell = R.ItemSellPrice(id)
-		if sell and sell > 0 then rows[#rows + 1] = { key = "price:vendor", name = "Vendor", right = money(sell) } end
 		if #rows > 0 then out[#out + 1] = { label = "Price", right = f.read and MK.ago(f.read) or "", rows = rows } end
 		-- when it sells: the units seen leaving the house, by the part of the day of the read that saw
 		-- them gone (a read sees what left since the one before, so a part of the day is when it was seen)
@@ -2696,7 +2734,7 @@ function M.itemSections(id)
 		end
 		local gaps = {}
 		for _, h in ipairs(MK.houses()) do
-			if #WC.Market.Series(h, id) == 0 then gaps[#gaps + 1] = { key = "gap:house:" .. h, name = ("The %s house never read it"):format(h), right = "?" } end
+			if #WC.Market.Series(h, id) == 0 then gaps[#gaps + 1] = { key = "gap:house:" .. h, name = ("%s house"):format(h), right = "never read" } end
 		end
 		MK.gaps = gaps
 	end
@@ -2764,8 +2802,8 @@ end
 
 -- a loot key's side (Claims.Loot's) as the way an item came from it
 M.LOOT_FROM = { npc = "Dropped by", object = "Comes from", item = "Contained in", fishing = "Fished in" }
--- What other players recorded of item id (Claims.lua's item index): who sells it (at the prices
--- they read, the player's standing's first: M.prices), and each way it came (a corpse, skinning or
+-- What other players recorded of item id (Claims.lua's item index): who sells it (the price at the
+-- player's standing, M.priceAt; every standing's on the seller's page), and each way it came (a corpse, skinning or
 -- gathering, an object, a container, a zone's fishing), each with its sample beside it (how many of how many, never
 -- a rate made of it alone), and a container's own windows (what it holds); under labels saying
 -- whose, the source last
@@ -2777,24 +2815,27 @@ function M.claimItemSections(id)
 		table.sort(rows, byDistance)
 		out[#out + 1] = { label = label .. CLAIM, right = tostring(#rows), rows = rows }
 	end
-	local sells = {}
+	-- the first seller's read: its build and how many players' files (the Source's when nothing was looted)
+	local sells, sold, soldBy = {}, nil, nil
 	for _, npc in ipairs(ci.vendors) do
 		local v = C.Claims.Vendor(npc)
+		if v and not sold then sold, soldBy = v.build, v.sources end
 		local prices
 		for _, w in ipairs(v and v.rows or {}) do
-			if w.item == id then prices = M.wareCost(w, M.standingWith(npc)) end
+			if w.item == id then prices = M.wareCost(w, M.standingWith(npc), true) end
 		end
-		sells[#sells + 1] = M.claimThingRow({ npc = npc }, join({ prices, v and v.sources and ("%d+ players"):format(v.sources) or nil }, "  "))
+		sells[#sells + 1] = M.claimThingRow({ npc = npc }, prices)
 	end
 	section("Sold by", sells)
-	local ways, order, build = {}, {}, nil
+	local ways, order, build, looted = {}, {}, sold, false
 	for _, key in ipairs(ci.loot) do
 		local l = C.Claims.Loot(key)
 		if l and l.id and l.windows > 0 then
 			local got
 			for _, it in ipairs(l.items) do if it.item == id then got = it end end
 			if got and M.LOOT_FROM[l.side] then
-				build = build or l.build
+				-- the source's build: the first way's, else the first seller's
+				if not looted then build, looted = l.build or build, true end
 				-- the way: a corpse, an object, a container, a zone's fishing (its ID a map's); a
 				-- spell's (skinning, gathering, opening) by the game's own name of the spell; a quest's
 				-- drops and a group's corpses apart
@@ -2822,7 +2863,7 @@ function M.claimItemSections(id)
 	local holds, held = M.claimLootSections("item", id, "Contains")
 	for _, s2 in ipairs(holds) do out[#out + 1] = s2 end
 	build = build or held
-	if #out > 0 then out[#out + 1] = { label = "Source", right = "", rows = M.sourceRows(build, nil, "loot", "ci") } end
+	if #out > 0 then out[#out + 1] = { label = "Source", right = "", rows = M.sourceRows(build, not looted and soldBy or nil, "loot", "ci") } end
 	-- Drop Tables' corpses that held it, under its own name: each creature's corpses with it of those
 	-- opened (skinned)
 	local beta, corpses, dts = 0, 0, 0
@@ -3028,9 +3069,10 @@ end
 function M.sourceRows(build, sources, dataset, prefix)
 	local src = C.Claims.Source(build, dataset)
 	if not src then return {} end
-	return { { key = prefix .. ":src", name = src.name, right = sources and ("%s+ players"):format(sources) or "", dim = true },
-		{ key = prefix .. ":build", name = "Build", right = tostring(src.build or "?"), dim = true },
-		{ key = prefix .. ":credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" } }
+	local rows = { { key = prefix .. ":src", name = src.name, right = sources and ("%s+ players"):format(sources) or "", dim = true } }
+	if src.build then rows[#rows + 1] = { key = prefix .. ":build", name = "Build", right = tostring(src.build), dim = true } end
+	rows[#rows + 1] = { key = prefix .. ":credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" }
+	return rows
 end
 -- What other players recorded of quest q (Claims.lua), under labels saying whose: its levels and
 -- the quests before and after it, what it asks (each objective's thing and count), what it gives,
@@ -3561,7 +3603,7 @@ function E.step(_, dt)
 	-- the chosen pin's ring pulses once as the camera arrives
 	if settled and UI.ring and UI.ring:IsShown() and UI.ring.pulse then UI.ring.pulse:Play() end
 end
-C.BookEase = { frame = E.frame, framing = function() return E.cur, E.target end } -- the window test steps it
+C.BookEase = { frame = E.frame, framing = function() return E.cur, E.target end, sub = function() return E.sub end } -- the window test steps it and reads what it frames
 
 -- the view of map framing box (yards: x0, y0, x1, y1, or nil for the whole map): the box with a
 -- fifth of margin, never closer than the art's own pixels, never wider than the whole map; eased to
@@ -4510,6 +4552,15 @@ local function drawPreview()
 		local e = M.thingOf(top.place.key)
 		local at = e and (e.maps[player() or 0] and player() or lastMap(e))
 		if e and at then sub = { e = e, map = at, placed = placeOf(e, at) } end
+		-- a page of no place of its own (an item's, a quest's: where it is sold, dropped, given): the
+		-- page's first thing with a place (the player, 2026-12-05: an item sold in Alterac framed
+		-- Orgrimmar)
+		for _, x in ipairs(e and {} or UI.items) do
+			if x.e and x.map then
+				sub = { e = x.e, map = x.map, placed = x.placed or placeOf(x.e, x.map), set = UI.items }
+				break
+			end
+		end
 	end
 	if not sub and top.place.kind == "list" and top.place.set == "zone" and type(top.place.arg) == "number" then
 		sub = { map = top.place.arg, whole = true, set = UI.items }
@@ -4951,6 +5002,9 @@ local function drawTrail()
 			for _, t in ipairs(place.from.trail) do names[#names + 1], at[#names + 1] = t, i end
 		else
 			names[#names + 1], at[#names + 1] = M.name(place), i
+			local item = place.kind == "thing" and tonumber(place.key:match("^item:(%d+)$"))
+			local colour = item and ITEM_QUALITY_COLORS[R.ItemQuality(item) or -1]
+			if colour then names[#names] = colour.hex .. names[#names] .. "|r" end
 		end
 	end
 	local room = UI.trail:GetWidth() - PAD - S.HEAD_END - 16
@@ -5065,6 +5119,25 @@ function UI.paintRow(b, it)
 	end
 	if b.shownUnseen ~= unseen then b.shownUnseen = unseen S.IconAlpha(b.icon, unseen and 0.6 or 1) end
 	if b.shownRight ~= right then b.shownRight = right b.right:SetText(right) end
+	-- the name first (the player, 2026-12-05: a seller's name cut to "J..." by its price and zone, a
+	-- price's standing cut off the row's left): the words at the right take only what the whole name
+	-- leaves of the row, never the name's room
+	if not it.tile and not it.box then
+		local rowW = UI.content:GetWidth() -- a row's width is the rows column's (its two anchors)
+		local fit = name .. "\0" .. right .. "\0" .. math.floor(rowW + 0.5)
+		if b.shownFit ~= fit then
+			b.shownFit = fit
+			UI.probe = UI.probe or b:CreateFontString(nil, "OVERLAY", S.FONT.row)
+			UI.probe:Hide()
+			UI.probe:SetWidth(0)
+			UI.probe:SetText(name)
+			local nameW = math.ceil(UI.probe:GetStringWidth())
+			b.right:SetWidth(0)
+			local rightW = math.ceil(b.right:GetStringWidth())
+			local room = rowW - 40 - 28 - 8
+			b.right:SetWidth(nameW + rightW > room and math.max(1, room - nameW) or 0)
+		end
+	end
 	b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
 end
 -- a row lit or not: the lamp, its name in gold over its own colour; the search's field by its own

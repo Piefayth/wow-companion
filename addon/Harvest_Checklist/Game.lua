@@ -188,6 +188,34 @@ function R.ItemType(id) return str((select(2, ask(C_Item.GetItemInfoInstant, id)
 function R.LoadItem(id) ask(C_Item.RequestLoadItemDataByID, id) end
 -- how many of an item the character holds, bags and bank (GetItemCount's), nil when hidden
 function R.ItemCount(id) return num((ask(C_Item.GetItemCount, id, true))) end
+-- what the game says an item is (C_Item.GetItemInfo's answers): { quality, level (item level), minLevel,
+-- kind, subKind (its class and subclass names), slot (the equip slot's name, as the game names
+-- INVTYPE_*), sell (what a vendor pays for one) }, each nil when hidden or none; nil while the game
+-- has not answered (its data not loaded yet)
+function R.ItemInfo(id)
+	local name, _, quality, level, minLevel, kind, subKind, _, equipLoc, _, sell = ask(C_Item.GetItemInfo, id)
+	if not str(name) then return nil end
+	local loc = str(equipLoc)
+	return { quality = num(quality), level = num(level), minLevel = num(minLevel), kind = str(kind), subKind = str(subKind),
+		slot = loc and str(_G[loc]) or nil, sell = num(sell) }
+end
+-- a quality's name ("Uncommon": ITEM_QUALITYn_DESC), nil when unknown
+function R.QualityName(q) return q and str(_G["ITEM_QUALITY" .. q .. "_DESC"]) or nil end
+-- an item's tooltip as the game gives it (C_TooltipInfo.GetHyperlink, its vendor price left out), its
+-- lines in order: { left, right, kind } (left and right the line's words, nil when hidden or none;
+-- kind the line's type by its name in Enum.TooltipDataLineType, "ItemBinding", "EquipSlot"..., nil
+-- when unknown); {} when the game has none
+function R.ItemTooltip(id)
+	local out, kinds = {}, {}
+	for name, v in pairs(Enum and Enum.TooltipDataLineType or {}) do kinds[v] = name end
+	local data = tab((ask(C_TooltipInfo.GetHyperlink, ("item:%d"):format(id), nil, nil, true)))
+	for i, line in ipairs(data and tab(data.lines) or {}) do
+		line = tab(line)
+		local kind = line and num(line.type)
+		out[i] = { left = line and str(line.leftText), right = line and str(line.rightText), kind = kind and kinds[kind] }
+	end
+	return out
+end
 -- what a vendor pays for one (GetItemInfo's eleventh), nil when unknown
 function R.ItemSellPrice(id) return num((select(11, ask(C_Item.GetItemInfo, id)))) end
 function R.SpellName(id) return str((ask(C_Spell.GetSpellName, id))) end
