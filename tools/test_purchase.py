@@ -20,6 +20,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
+import test_reads  # noqa: E402 (its stand-in of the house, for a purchase through the real reads)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "PurchaseModel.lua"), encoding="utf-8").read()
@@ -131,6 +132,33 @@ def failures(lua):
 
 
 def scenarios():
+    # a purchase by item ID through the real reads: every version, its cheapest quoted by its own link
+    lua, S = test_reads.fresh_world()
+    g = lua.globals()
+    g.S_AH, g.S_M = S.ah, S.m
+    lua.execute(MODEL)
+    lua.execute("""
+        BIDS, SAID = {}, {}
+        S_AH.PlaceBid = function(auction) BIDS[#BIDS + 1] = auction end
+        M2 = WC.PurchaseModel.New({
+            ah = S_AH, clock = function() return 0 end, gold = function() return 100000 end, open = function() return true end,
+            name = function(id) return "item" .. id end, coins = function(c) return c .. "c" end,
+            note = function(_, t) return t end, say = function(text) SAID[#SAID + 1] = text end, send = function() end,
+            search = function(id, done) S_M.LookItem(id, function(l, why) done(l and l.rows, why) end) end,
+            after = function() end })
+    """)
+    S.listings(11970, lua.table(lua.table(2099, 5), lua.table(1990, 9), lua.table(3000, 5)), True)
+    g.M2.Buy(11970, 1)
+    S.browse(lua.table(lua.table(11970, 2, 2099, 5), lua.table(11970, 1, 1990, 9)), True)
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    for suffix in (5, 9):
+        S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=11970, itemLevel=0, itemSuffix=suffix))
+    said = g.SAID[len(g.SAID)] if len(g.SAID) else ""
+    check("through the reads: browsed for its versions by its plain name", S.browseSent and S.browseSent.searchString == "Spinel Ring")
+    check(f"through the reads: the cheapest of every version quoted by its own link ({said})", "item:11970:suffix9" in said and "1990c" in said)
+    g.M2.Buy(11970, 1)
+    check("through the reads: the press bids on that auction", len(g.BIDS) == 1)
+
     # a buy by item ID of gear: the cheapest of every version, its quote naming that listing's own
     # link, the press bidding on that very auction, the record keeping the version
     lua = world()

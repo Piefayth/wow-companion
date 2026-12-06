@@ -44,7 +44,7 @@ end
 function ah.IsThrottledMessageSystemReady() return ready end
 function ah.MakeItemKey(id) return { itemID = id } end
 -- 11970 (a ring) is equipment
-function ah.GetItemKeyInfo(key) return { isEquipment = key.itemID == 11970 } end
+function ah.GetItemKeyInfo(key) return { isEquipment = key.itemID == 11970 or key.itemID == 11971 } end
 local asked -- the key of the last item search
 function ah.SendSearchQuery(key, sorts, separate) asked = key query("SendSearchQuery", key.itemID) end
 local function answered(key)
@@ -55,7 +55,11 @@ local function answered(key)
 end
 function ah.SendBrowseQuery(q) S.browseSent = q query("SendBrowseQuery", q.searchString) end
 function ah.RequestMoreCommoditySearchResults(id) query("RequestMoreCommoditySearchResults", id) end
-function ah.RequestMoreItemSearchResults(key) query("RequestMoreItemSearchResults", key.itemID) end
+function ah.RequestMoreItemSearchResults(key)
+	local it = items[key.itemID]
+	if it and it.batches then it.batches = it.batches - 1 end
+	query("RequestMoreItemSearchResults", key.itemID)
+end
 function ah.RequestMoreBrowseResults() query("RequestMoreBrowseResults") end
 function ah.GetCommoditySearchResultsQuantity(id) local c = commodity[id] or { rows = {} } local n = 0 for _, r in ipairs(c.rows) do n = n + r[2] end return n end
 function ah.GetNumCommoditySearchResults(id) return #((commodity[id] or { rows = {} }).rows) end
@@ -69,7 +73,13 @@ function ah.GetItemSearchResultInfo(key, i)
 	return { buyoutAmount = r[1] ~= 0 and r[1] or nil, quantity = 1, auctionID = i, minBid = r[3], bidAmount = r[4],
 		itemLink = r[2] and ("item:%d:suffix%d"):format(key.itemID, r[2]) }
 end
-function ah.HasFullItemSearchResults(key) return (items[key.itemID] or {}).full ~= false end
+-- a listing of several batches: items[id].batches more ADDED answers before it is whole
+function ah.HasFullItemSearchResults(key)
+	local it = items[key.itemID] or {}
+	if it.batches and it.batches > 0 then return false end
+	return it.full ~= false
+end
+function S.batches(id, n) items[id].batches = n end
 function ah.GetBrowseResults()
 	local out = {}
 	-- { itemID, quantity, minPrice, suffix }: a row an item key, a version its own
@@ -88,10 +98,12 @@ local m = WC.ReadModel.New({
 	now = function() return now end, clock = function() return now end,
 	after = function(s, fn) timers[#timers + 1] = { at = now + s, fn = fn } end,
 	name = function(id) return "item " .. id end, coins = function(c) return c .. "c" end,
+	-- its plain name: the ring's; any other item's not sent yet
+	plainName = function(id) return id == 11970 and "Spinel Ring" or nil end,
 	send = function(msg) S.sent[#S.sent + 1] = msg end,
 	fail = function(err) error(err) end,
 })
-S.m = m
+S.m, S.ah = m, ah
 function S.set(k, v)
 	if k == "house" then house = v elseif k == "ready" then ready = v end
 end
@@ -214,17 +226,41 @@ def scenarios():
     S.listings(11970, lua.table(lua.table(2099, 5), lua.table(1990, 9), lua.table(3000, 5), lua.table(1500)), True)
     got = []
     S.m.LookItem(11970, lambda l, why: got.append((l, why)))
-    check(f"an item's look: browsed for by name first ({calls(S)})", calls(S) == ["SendBrowseQuery"] and S.browseSent.searchString == "item 11970")
+    check(f"an item's look: browsed for by its plain name first ({calls(S)})", calls(S) == ["SendBrowseQuery"]
+          and S.browseSent.searchString == "Spinel Ring")
     S.browse(lua.table(lua.table(11970, 2, 2099, 5), lua.table(11970, 1, 1990, 9), lua.table(11970, 1, 1500)), True)
     S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-    for suffix in (5, 9, 0):
+    # the first version read in two batches, its siblings waiting: it is read whole (they are its own)
+    S.batches(11970, 1)
+    key5 = lua.table(itemID=11970, itemLevel=0, itemSuffix=5)
+    S.answer("ITEM_SEARCH_RESULTS_UPDATED", key5)
+    partial = S.m.FreshItem(11970)
+    check("an item's look: the first version's listings shown as it lands", partial is not None and partial.partial is True)
+    S.answer("ITEM_SEARCH_RESULTS_ADDED", key5)
+    for suffix in (9, 0):
         key = lua.table(itemID=11970, itemLevel=0, itemSuffix=suffix)
         S.answer("ITEM_SEARCH_RESULTS_UPDATED", key)
     sent = [S.calls[i + 1].name for i in range(len(S.calls))]
     l = got[0][0] if got else None
     each = sorted(l.rows[i + 1].each for i in range(len(l.rows))) if l else []
-    check(f"an item's look: a look a version, read together ({sent}, {each})", sent.count("SendSearchQuery") == 3
-          and each == [1500, 1990, 2099, 3000] and S.m.FreshItem(11970) is not None)
+    check(f"an item's look: a look a version, each read whole, read together ({sent}, {each})", sent.count("SendSearchQuery") == 3
+          and sent.count("RequestMoreItemSearchResults") == 1 and each == [1500, 1990, 2099, 3000] and l.full is True)
+    # equipment whose name the game has not sent: no browse of a placeholder, no look of its plain
+    # version alone; why said
+    lua, S = fresh_world()
+    S.m.Event("AUCTION_HOUSE_SHOW")
+    got = []
+    S.m.LookItem(11971, lambda l, why: got.append(why))
+    check(f"an item's look: an unnamed item's versions not asked ({calls(S)}, {got})", calls(S) == [] and got
+          and "name" in str(got[0]) and S.m.FailedItem(11971) is not None)
+    # its name browse dropped for a newer browse: why said, never its plain version alone
+    lua, S = fresh_world()
+    got = []
+    S.set("ready", False)
+    S.m.LookItem(11970, lambda l, why: got.append(why))
+    S.m.Browse(lua.table(words="linen"))
+    check(f"an item's look: a dropped name browse says why ({got})", got and "another browse" in str(got[0])
+          and S.m.FailedItem(11970) is not None)
 
     # a deep ladder: the rest asked batch by batch while the throttle allows, past six, until full;
     # each batch the item's look at once, the bus told
@@ -436,4 +472,5 @@ def main():
     print(f"ok: scenarios and {runs} random schedules (seed {seed})")
 
 
-main()
+if __name__ == "__main__":
+    main()

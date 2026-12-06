@@ -1120,6 +1120,9 @@ function X.BuyPlace(id, opts)
 		end
 		local no = refused()
 		if no then lines[#lines + 1] = { text = no, kind = "bad" } end
+		-- why the house was not read (its versions not asked, no answer), as the reads say it
+		local failed = open() and not T().FreshItem(id, 60) and T().FailedItem(id)
+		if failed then lines[#lines + 1] = { text = failed.why, kind = "bad" } end
 		tool:Lines(lines)
 	end
 	return place

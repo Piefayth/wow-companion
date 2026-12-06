@@ -311,6 +311,7 @@ local reads = WC.ReadModel.New({
 		return db.looks[h]
 	end,
 	now = time, clock = GetTime, after = C_Timer.After, name = name, coins = money, send = WC.Send,
+	plainName = function(id) return (C_Item.GetItemInfo(id)) end,
 	fail = function(err) geterrorhandler()(err) end,
 })
 -- T.Look(itemID, onDone, key): onDone(text, look) once the house answered, or (text) with why not; key

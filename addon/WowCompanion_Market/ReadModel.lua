@@ -35,7 +35,8 @@
 --
 -- g: ah (C_AuctionHouse), order (Enum.AuctionHouseSortOrder), house() (the house open, nil when
 -- closed), home() (the player's faction's house), looks(house) (that house's kept looks), now() (time(),
--- what a look's `at` is), clock() (GetTime), after(s, fn), name(id), coins(copper) (money as the agents
+-- what a look's `at` is), clock() (GetTime), after(s, fn), name(id) (its link, for text), plainName(id) (its
+-- plain name, nil while the game has not sent it: what a browse for it searches), coins(copper) (money as the agents
 -- read it, Ledger.lua's Coins), send(msg) (the bus), fail(err).
 
 local R = {}
@@ -127,9 +128,10 @@ function R.New(g)
 		end
 	end
 	-- a browse asked and never sent (a newer one asked in its place, the house closed): its asker told
-	local function dropBrowse(q)
+	-- why (onDone's first value)
+	local function dropBrowse(q, why)
 		if q and q.onDone then
-			local ok, err = pcall(q.onDone)
+			local ok, err = pcall(q.onDone, why)
 			if not ok then g.fail(err) end
 		end
 	end
@@ -249,7 +251,7 @@ function R.New(g)
 			return
 		end
 		query.onDone = onDone
-		dropBrowse(nextBrowse)
+		dropBrowse(nextBrowse, "another browse was asked in its place")
 		nextBrowse = query
 		pump()
 	end
@@ -265,9 +267,18 @@ function R.New(g)
 		return { g.ah.MakeItemKey(id) }
 	end
 	-- An item's listings now, every version: onDone(look, why) once each version's look has ended, the
-	-- look m.FreshItem's (nil when none read), why the first that read nothing said
+	-- look m.FreshItem's (nil when none read), why the first that read nothing said. Equipment no browse
+	-- has listed is browsed for by its plain name first; one whose name the game has not sent, or whose
+	-- browse was dropped, is not looked at by its bare key alone (that reads its plain version only), and
+	-- says why (m.FailedItem)
+	local itemFailed = {} -- itemID -> { why, at }: why its versions were not looked at
 	function m.LookItem(id, onDone)
 		if not g.house() then return onDone(nil, "LOOK closed: open the auction house first.") end
+		itemFailed[id] = nil
+		local function fail(why)
+			itemFailed[id] = { why = why, at = g.now() }
+			onDone(nil, why)
+		end
 		local function looks()
 			local keys = keysOf(id)
 			local left, why = #keys, nil
@@ -281,26 +292,36 @@ function R.New(g)
 		end
 		local info = g.ah.GetItemKeyInfo(g.ah.MakeItemKey(id))
 		if not m.Keys(id) and info and info.isEquipment then
-			return m.Browse({ words = g.name(id) }, function()
-				if g.house() then looks() else onDone(nil, "LOOK closed: the auction house closed first.") end
+			local named = g.plainName(id)
+			if not named then return fail(("LOOK %d: its versions not asked: the game has not sent its name yet."):format(id)) end
+			return m.Browse({ words = named }, function(dropped)
+				if dropped then return fail(("LOOK %d: its versions not asked: %s."):format(id, dropped)) end
+				if g.house() then looks() else fail(("LOOK %d: the auction house closed first."):format(id)) end
 			end)
 		end
 		looks()
 	end
-	-- the item's newest looks within `seconds`, every version's read together: one look (its rows and
-	-- bids every version's, cheapest first; at its oldest; full when every one was), nil unless each has one
+	-- the item's newest looks within `seconds`, every version's read together as each lands: one look
+	-- (its rows and bids every version's read so far, cheapest first; at its oldest; full when every one
+	-- was read whole; partial while a version has none yet), nil while none has
 	function m.FreshItem(id, seconds)
 		local keys = keysOf(id)
 		if #keys == 1 then return m.Fresh(R.As(keys[1]), seconds) end
 		local out = { id = id, rows = {}, bids = {}, commodity = false, full = true, total = 0 }
+		local any = false
 		for _, key in ipairs(keys) do
 			local l = m.Fresh(R.As(key), seconds)
-			if not l then return nil end
-			out.house, out.at = l.house, math.min(out.at or l.at, l.at)
+			if not l then
+				out.partial, out.full = true, false
+			else
+				any = true
+				out.house, out.at = l.house, math.min(out.at or l.at, l.at)
 			out.full, out.total = out.full and l.full, out.total + (l.total or 0)
 			for _, r in ipairs(l.rows) do out.rows[#out.rows + 1] = r end
 			for _, b in ipairs(l.bids or {}) do out.bids[#out.bids + 1] = b end
+			end
 		end
+		if not any then return nil end
 		table.sort(out.rows, function(x, y) return x.each < y.each end)
 		table.sort(out.bids, function(x, y) return x.minBid < y.minBid end)
 		return out
@@ -311,6 +332,7 @@ function R.New(g)
 		return false
 	end
 	function m.FailedItem(id)
+		if itemFailed[id] then return itemFailed[id] end
 		local why
 		for _, key in ipairs(keysOf(id)) do
 			local f = failed[R.As(key)]
@@ -417,7 +439,12 @@ function R.New(g)
 		if not w.over then publish(h, as, l) end
 		moved = g.clock()
 		w.got = (w.got or 0) + 1
-		if not l.full and #waiting == 0 and not nextBrowse then
+		-- read on while nothing else of ours waits (the item's own other versions are its: they wait)
+		local others = nextBrowse ~= nil
+		for _, as2 in ipairs(waiting) do
+			if looking[as2] and looking[as2].item ~= w.item then others = true end
+		end
+		if not l.full and not others then
 			out.more = true
 			arm()
 		else
@@ -456,8 +483,8 @@ function R.New(g)
 		elseif event == "AUCTION_HOUSE_CLOSED" then
 			local o, q = out, nextBrowse
 			out, nextBrowse = nil, nil
-			if o and o.browse then dropBrowse(o.browse) end
-			dropBrowse(q)
+			if o and o.browse then dropBrowse(o.browse, "the auction house closed first") end
+			dropBrowse(q, "the auction house closed first")
 			wipe(failed)
 			for as in pairs(looking) do endLook(as, ("LOOK %s: the auction house closed first."):format(tostring(as))) end
 			wipe(waiting)
