@@ -6,8 +6,10 @@
         addon/WowCompanion_Travel/Walk.lua (a part when a tile in it is first asked), and prints what they weigh.
         Every surface is kept, reached from a fixed place or not: the player's own walked points seed the
         reach in game (the Compendium's Sources.lua, S.Reach), and the ground only they reach must be there.
-        Kalimdor is 34.0 MB in 18 addons, the Eastern Kingdoms 26.8 MB in 14 (build 71309): the samples' data
-        (held, parted, the steps' bits, the drops' samples) is 0.39 of it, 1.65 times the maps without. Each
+        Kalimdor is 34.0 MB in 18 addons, the Eastern Kingdoms 26.8 MB in 14 (build 71309). Of that the
+        samples' data is 12.8 and 10.2 MB (measured by packing without each: held 5.9 and 4.7, parted 0.3 and
+        0.3, the edge steps' bits 2.6 and 2.0, the steps inside cells 0.2 and 0.2, the drops' samples and
+        lengths, a row a sample that drops, 3.9 and 3.1); a tile's bytes inflated are 270 KB on average. Each
         addon needs WowCompanion_Travel and is in the WowCompanion group.
 
     tile_bytes(cell, z, kind, comp, held, along_u, along_v, walks, falls) -> a tile's bytes before compression; read
