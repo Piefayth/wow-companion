@@ -23,7 +23,7 @@
 -- the next frame, however many came (tool:Later), so what a page shows never waits for it to be left.
 -- A place: { id, title (its crumb and its title), items = fn(tool) -> { item, ... }, layout ("full" or
 -- "split", the default), panel = fn(tool, item) (the reason: tool:Lines, tool.chart, a picture of its
--- own above tool.linesTop), head = fn(tool) -> the band's right words, an age (Small, left of them), icon = fn(tool) -> icon, atlas
+-- own above tool.linesTop), head = fn(tool) -> the band's right words, an age (Small, left of them), a picture (between them: a house's banner), icon = fn(tool) -> icon, atlas
 -- (the resting slab's, when the place has no rows), progress = fn(tool) -> done, total, words (a bar under the band while something is
 -- read), enter = fn(tool)
 -- (pushed), leave = fn(tool) (popped or left), views = fn(tool) -> { chips = { { key, name, dim } },
@@ -48,10 +48,12 @@
 -- fn(dx, dy), leftRight, upDown (the legend's words) } (a row with more than one value to set: while
 -- tool.editing is its key, set by tool:Edit(key) from its press, all four ways of the d-pad are
 -- its own and circle is done) }.
+-- tool.lights = fn() -> { { icon, on }, ... }: the tool's lights at the band's left end on every place
+-- (Auction's: at the house, at the mailbox), a picture each, whole when on.
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Linked(came, place) a link from another tab: place pushed with that tab's place beneath it,
 -- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
--- reason's lines: { striped (a table: every other line of a run a shade lighter), { text, value, count, kind, icon, bar, lit, mark, under (set in under the line it belongs to) } } (kind "head" a run's label, "title" the
+-- reason's lines: { striped (a table: every other group of a run a shade warmer, a line and the lines under it one group; a counted line's value is a third column), { text, value, count, kind, icon, bar, lit, mark, under (set in under the line it belongs to) } } (kind "head" a run's label, "title" the
 -- Body face in gold, "dim" a caption, "good"/"bad" coloured; value in a column at the block's right; count
 -- a ladder's line: its price, its count in a column, its bar on a track), from tool.linesTop down in the
 -- picture column (under a picture of the panel's own, Errands' route); tool.chart (WC.Chart at the picture
@@ -66,7 +68,8 @@ local tools = {}
 
 -- a line of the reason: its words at the left, its value in a column, a lit wash; a ladder's line
 -- (count): its price, its count in a column of its own, then its bar on a track of its own
-local STRIPE = 0.035 -- a table's every other line, a shade lighter (lines.striped)
+local LIGHT, LIGHT_OFF = 22, 0.4 -- a light in the header band: its box, and how faint when off
+local STRIPE = 0.06 -- a table's every other group (a line and the lines under it), a shade warmer (lines.striped)
 local UNDER = 14 -- a line under the one it belongs to (its `under`), set in
 local function lineParts(parent)
 	local f = { left = S.Font(parent, S.FONT.row), right = S.Font(parent, S.FONT.row) }
@@ -77,7 +80,9 @@ local function lineParts(parent)
 	f.wash = parent:CreateTexture(nil, "BACKGROUND", nil, 2)
 	f.wash:SetColorTexture(1, 1, 1, 1)
 	f.stripe = parent:CreateTexture(nil, "BACKGROUND", nil, 1)
-	f.stripe:SetColorTexture(1, 1, 1, STRIPE)
+	f.stripe:SetColorTexture(S.PARCHMENT[1], S.PARCHMENT[2], S.PARCHMENT[3], STRIPE)
+	f.sum = S.Font(parent, S.FONT.row)
+	f.sum:SetJustifyH("RIGHT")
 	f.mark = parent:CreateTexture(nil, "ARTWORK")
 	f.mark:SetColorTexture(1, 1, 1, 1)
 	f.mark:SetWidth(2)
@@ -89,7 +94,7 @@ local function lineParts(parent)
 	return f
 end
 local function hideLine(f)
-	for _, k in ipairs({ "left", "right", "bar", "wash", "stripe", "mark", "vine" }) do f[k]:Hide() end
+	for _, k in ipairs({ "left", "right", "sum", "bar", "wash", "stripe", "mark", "vine" }) do f[k]:Hide() end
 	S.Icon(f.owner, f.icon)
 end
 
@@ -109,7 +114,6 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- the header: back chevron, crumbs and title; the state at the right
 	local back = CreateFrame("Button", nil, head)
 	back:SetSize(24, 24)
-	back:SetPoint("LEFT", PAD - 6, 0)
 	back.art = back:CreateTexture(nil, "ARTWORK")
 	back.art:SetAllPoints()
 	back.art:SetAtlas("common-icon-backarrow")
@@ -128,6 +132,8 @@ function WC.ToolPage(p, home, name, messages, events)
 	age:SetJustifyH("RIGHT")
 	age:SetWordWrap(false)
 	tool.crumbs, tool.title, tool.state, tool.back = crumbs, title, state, back
+	local mark = head:CreateTexture(nil, "ARTWORK")
+	local lights = {} -- the tool's lights at the band's left end (tool.lights), a picture each
 
 	-- the well's first line: a list's views (place.views), then the bar
 	local chips = S.Chips(p)
@@ -226,7 +232,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			if l.count then priceW, countW = math.max(priceW, wide(l.text)), math.max(countW, wide(l.count)) end
 		end
 		local countEnd = x0 + 10 + priceW + 16 + countW
-		local nth = 0 -- the line's place in its run, for a striped table
+		local nth = 0 -- the line's group's place in its run, for a striped table
 		for i, l in ipairs(list) do
 			local f = pool[i]
 			if not f then
@@ -252,6 +258,7 @@ function WC.ToolPage(p, home, name, messages, events)
 				f.right:SetFontObject(S.FONT.caption)
 				f.right:ClearAllPoints()
 				f.right:SetText(said)
+				f.right:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
 				f.right:SetShown(said ~= "")
 				-- beside its label with a vine between; where the pane has no room for that, under it
 				-- (at Small "ON THE HOUSE" ran into its age)
@@ -275,7 +282,14 @@ function WC.ToolPage(p, home, name, messages, events)
 				end
 				f.right:SetFontObject(S.FONT.row)
 				f.right:ClearAllPoints()
-				f.right:SetPoint("TOPRIGHT", parent, "TOPLEFT", l.count and countEnd or (x0 + block), y)
+				f.right:SetPoint("TOPRIGHT", parent, "TOPLEFT", l.count and (countEnd + (l.under and UNDER or 0)) or (x0 + block), y)
+				-- a counted line's own value past its columns, at the block's right
+				if l.count and l.value then
+					f.sum:ClearAllPoints()
+					f.sum:SetPoint("TOPRIGHT", parent, "TOPLEFT", x0 + block, y)
+					f.sum:SetText(l.value)
+					f.sum:Show()
+				end
 				f.right:SetText(l.count or l.value or "")
 				local rw = l.count and (x0 + block - lead - priceW - 2)
 					or (l.value and l.value ~= "") and (f.right:GetStringWidth() + 14) or 0
@@ -285,6 +299,9 @@ function WC.ToolPage(p, home, name, messages, events)
 				f.left:SetText(l.text or "")
 				local c = kind == "bad" and { 1, 0.5, 0.42 } or kind == "good" and { 0.55, 0.92, 0.55 }
 					or kind == "title" and S.GOLD or nil
+				local v = (kind == "bad" or kind == "good") and c or S.PARCHMENT
+				f.right:SetTextColor(v[1], v[2], v[3])
+				f.sum:SetTextColor(v[1], v[2], v[3])
 				if c then f.left:SetTextColor(c[1], c[2], c[3])
 				elseif kind == "dim" then f.left:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
 				else f.left:SetTextColor(S.PARCHMENT[1], S.PARCHMENT[2], S.PARCHMENT[3]) end
@@ -292,8 +309,9 @@ function WC.ToolPage(p, home, name, messages, events)
 				f.right:SetShown(rw > 0)
 				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())
 				local top, bottom = y + 3, y - h - 3
-				nth = nth + 1
-				if list.striped and nth % 2 == 0 then
+				-- a line and the lines under it are one group, striped or not together; a total never
+				if not l.under then nth = nth + 1 end
+				if list.striped and nth % 2 == 0 and kind ~= "title" then
 					f.stripe:ClearAllPoints()
 					f.stripe:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
 					f.stripe:SetSize(block, top - bottom)
@@ -507,15 +525,45 @@ function WC.ToolPage(p, home, name, messages, events)
 		local n = #names
 		local inside = n > 1
 		back:SetShown(inside)
-		local words, old
-		if place.head then words, old = place.head(tool) end
+		local words, old, picture
+		if place.head then words, old, picture = place.head(tool) end
 		state:SetText(words or "")
 		age:SetText(old or "")
 		local stateW = state:GetStringWidth()
-		local taken = stateW + (old and (age:GetStringWidth() + (stateW > 0 and 12 or 0)) or 0)
+		local taken = stateW + (stateW > 0 and 12 or 0)
+		-- the place's picture (a house's banner) left of the state, the age left of that
+		mark:ClearAllPoints()
+		mark:SetPoint("CENTER", head, "RIGHT", -(END + taken + LIGHT / 2), 0)
+		S.Icon(head, mark, picture, false, LIGHT)
+		if picture then taken = taken + LIGHT + 10 end
 		age:ClearAllPoints()
-		age:SetPoint("RIGHT", head, "RIGHT", -(END + stateW + (stateW > 0 and 12 or 0)), S.Line(S.SIZE.title, S.SIZE.caption))
-		local x = inside and (PAD + 24) or PAD
+		age:SetPoint("RIGHT", head, "RIGHT", -(END + taken), S.Line(S.SIZE.title, S.SIZE.caption))
+		taken = taken + (old and age:GetStringWidth() or 0)
+		-- the tool's lights first, on every place: each a picture, whole when on, grey and faint when off
+		local x = PAD
+		local now = tool.lights and tool.lights() or {}
+		for i, l in ipairs(now) do
+			local t = lights[i] or head:CreateTexture(nil, "ARTWORK")
+			lights[i] = t
+			t:ClearAllPoints()
+			t:SetPoint("CENTER", head, "LEFT", x + LIGHT / 2, 0)
+			S.Icon(head, t, l.icon, false, LIGHT)
+			-- on adds (its colour and a gold line), off takes away (grey, faint, no line)
+			t.lit = t.lit or S.Hairframe(head, t, S.GOLD, S.Pixel(head))
+			t.lit:SetShown(l.on)
+			t.line:SetShown(not l.on)
+			t:SetDesaturated(not l.on)
+			S.IconAlpha(t, l.on and 1 or LIGHT_OFF)
+			x = x + LIGHT + 6
+		end
+		for i = #now + 1, #lights do
+			S.Icon(head, lights[i])
+			lights[i].lit:SetShown(false)
+		end
+		if #now > 0 then x = x + 6 end
+		back:ClearAllPoints()
+		back:SetPoint("LEFT", x - 6, 0)
+		if inside then x = x + 24 end
 		local room = head:GetWidth() - x - (taken + END + 18)
 		local earlier = {}
 		for i = 1, n - 1 do earlier[i] = names[i] end

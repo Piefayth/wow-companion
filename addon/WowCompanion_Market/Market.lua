@@ -177,6 +177,7 @@ end
 -- The two are never merged into one table (copying every item's history took
 -- 13 ms in one frame, 2026-12-02): a house's history is a view, its times both's
 -- and an item's records joined when it is read (rawOf).
+local listed = setmetatable({}, { __mode = "k" }) -- a kept scan's count of items, counted once
 local views = {} -- per house: the view read, and the evidence worked out on it
 local function api(h)
 	return WowCompanionMarketAPI and WowCompanionMarketAPI.houses and WowCompanionMarketAPI.houses[h]
@@ -545,6 +546,31 @@ WC.Market = {
 		end
 		if api(h) and api(h).scan then out[#out + 1] = api(h).scan end
 		table.sort(out, function(a, b) return a.taken < b.taken end)
+		return out
+	end,
+	-- every read of a house the history holds, newest first: { taken, hourly (Blizzard's snapshot,
+	-- else a scan made in the game), items (how many it listed: of the reads still kept whole) }
+	Reads = function(h)
+		local out, at = {}, {}
+		local hist = historyOf(h)
+		for i, t in ipairs(hist and hist.times or {}) do
+			at[t] = { taken = t, hourly = i > hist.n }
+			out[#out + 1] = at[t]
+		end
+		for _, s in ipairs(WC.Market.Scans(h)) do
+			local r = at[s.taken]
+			if not r then
+				r = { taken = s.taken, hourly = s.api == true }
+				at[s.taken], out[#out + 1] = r, r
+			end
+			if not listed[s] then
+				local n = 0
+				for _ in pairs(s.items) do n = n + 1 end
+				listed[s] = n
+			end
+			r.items = listed[s]
+		end
+		table.sort(out, function(a, b) return a.taken > b.taken end)
 		return out
 	end,
 	Times = function(h)

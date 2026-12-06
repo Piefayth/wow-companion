@@ -219,6 +219,7 @@ WC = {
 		Latest = function() return SCAN end, ScanWait = function() return 0 end, Reading = function() return nil end,
 		Evidence = function(_, id) return id == 3820 and { normal = 200, perDay = 30 } or { normal = 180, sold = 190, perDay = 60 } end,
 		-- every item has a history, so each page's chart is drawn (with none, a removed chart method passed, 2026-12-05)
+		Reads = function() return { { taken = NOW - 3600, hourly = true, items = 7000 }, { taken = NOW - 7200, hourly = false, items = 6900 }, { taken = NOW - 90000, hourly = false } } end,
 		Series = function() return { { taken = NOW - 2 * 86400, low = 170, gone = 4 }, { taken = NOW - 86400, low = 190, gone = 9 }, { taken = NOW - 3600, low = 180, gone = 2 } } end, Cut = function() return 0.05 end,
 	},
 	TradeLedger = { Positions = function() return {} end },
@@ -615,7 +616,7 @@ do
 	tool:Draw()
 	tool.Lines = real
 	local t = {}
-	for _, l in ipairs(said or {}) do t[#t + 1] = (l.under and ">" or "") .. tostring(l.text) .. (l.value and "=" .. l.value or "") end
+	for _, l in ipairs(said or {}) do t[#t + 1] = (l.under and ">" or "") .. tostring(l.text) .. (l.count and " " .. l.count or "") .. (l.value and "=" .. l.value or "") end
 	out.up_table, out.up_striped = table.concat(t, "|"), said and said.striped
 	out.yours_door = rowOf("yours").detail
 	pad.cross()
@@ -623,6 +624,36 @@ do
 	local labels = {}
 	for _, it in ipairs(tool.items) do labels[#labels + 1] = (it.label or "") .. ":" .. it.name .. ":" .. tostring(it.right) .. ":" .. tostring(it.press and it.press.words) end
 	out.yours_rows = table.concat(labels, "|")
+	tool:Home()
+	-- a panel's label stands over nothing too; Scan's panel is the house's reads, newest first; the
+	-- band says the house by its banner and, away from it, its newest read's age; the tab's lights
+	-- say where the player stands
+	local function panelOf(key)
+		local real, said = tool.Lines, nil
+		tool.Lines = function(self, lines) said = lines return real(self, lines) end
+		tool.chosen = key
+		tool:Draw()
+		tool.Lines = real
+		local t = {}
+		for _, l in ipairs(said or {}) do t[#t + 1] = tostring(l.text) .. (l.value and "=" .. l.value or "") end
+		return table.concat(t, "|")
+	end
+	local kept = LISTINGS
+	LISTINGS = {}
+	out.up_empty = panelOf("yours")
+	LISTINGS = kept
+	out.scan_panel = panelOf("scan")
+	local function band()
+		local _, age, picture = tool:Top().head(tool)
+		local l = tool.lights()
+		return tostring(age) .. " " .. picture .. " " .. tostring(l[1].on) .. " " .. tostring(l[2].on)
+	end
+	local wasOpen, wasMail = OPEN, MAILOPEN
+	OPEN, MAILOPEN = "Horde", false
+	out.band_house = band()
+	OPEN, MAILOPEN = nil, true
+	out.band_mail = band()
+	OPEN, MAILOPEN = wasOpen, wasMail
 	tool:Home()
 end
 -- Yours: a cancel is held, never a tap. Cross is the hold button; the press notes the time, the
@@ -1123,7 +1154,12 @@ def main():
     want("the Buying door's count", o["buying_door"], "2 wanted")
     want("beside Yours, a table: an item once, its listings under it with their sums, the totals apart",
          (o["up_table"], o["up_striped"]),
-         ("UP|Heavy Leather|>x10   100c=1000c|>x4   150c=600c|Stranglekelp|>x5   40c=200c|Total=1800c|SOLD|Heavy Leather x2=950c", True))
+         ("UP|Heavy Leather|>x10 100c=1000c|>x4 150c=600c|Stranglekelp|>x5 40c=200c|Total=1800c|SOLD|Heavy Leather x2=950c", True))
+    want("a panel's label over nothing", o["up_empty"], "UP|none")
+    want("Scan's panel: the house's reads, newest first, whose, how many items where kept",
+         o["scan_panel"], "READS=items|60 min ago   hourly=7,000|2 h ago   scan=6,900|25 h ago   scan")
+    want("the band at the house: its banner, the house's light on", o["band_house"], "nil Interface\\Icons\\INV_BannerPVP_01 true false")
+    want("the band at the mailbox: the read's age and the banner, the mailbox's light on", o["band_mail"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false true")
     want("the Yours door counts what sold", o["yours_door"], "3 up, 0 beaten, 1 sold")
     want("Yours: the sold under their own label, what each pays, no cancel", o["yours_rows"],
          "FIRST IN LINE:Heavy Leather x10:100c:Cancel|:Stranglekelp x5:40c:Cancel|:Heavy Leather x4:150c:Cancel|SOLD:Heavy Leather x2:950c:nil")

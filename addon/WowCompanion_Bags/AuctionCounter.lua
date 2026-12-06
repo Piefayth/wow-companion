@@ -31,6 +31,14 @@ local tool
 local MINE = WC.Style.GOLD -- the player's own auction on a ladder: gold, never a colour box
 -- the doors' pictures are all icon art (Style.IconKind: a set never mixes pictures and glyphs)
 local SELLING_ICON, COLLECT_ICON = [[Interface\Icons\INV_Misc_Coin_01]], [[Interface\Icons\INV_Letter_15]]
+-- a house by its faction's banner, the band's (the word "Horde" was the band's longest)
+local HOUSE_ICON = { Horde = [[Interface\Icons\INV_BannerPVP_01]], Alliance = [[Interface\Icons\INV_BannerPVP_02]],
+	Neutral = [[Interface\Icons\INV_Misc_Coin_02]] }
+-- the tab's lights, on every place: at the house, at the mailbox
+local HOUSE_LIGHT = [[Interface\Icons\INV_Hammer_15]]
+local function lights()
+	return { { icon = HOUSE_LIGHT, on = open() }, { icon = COLLECT_ICON, on = T().MailOpen() } }
+end
 
 -- the ladder of one item as the house was last seen: a live look in the last minute, else the read
 local function ladder(id)
@@ -437,10 +445,10 @@ local function scanRow()
 	return row
 end
 function counter.head()
-	-- the house, and one age: its newest read, whoever made it (the Scan door says yours); at the
-	-- house, that it is open
+	-- the house by its banner; away from it, the age of its newest read, whoever made it (that the
+	-- house is open is the band's light)
 	local any = Mk().Latest(house())
-	return gold(), ("%s   %s"):format(house(), open() and "open" or any and ago(any.taken) or "never read")
+	return gold(), not open() and (any and ago(any.taken) or "never") or nil, HOUSE_ICON[house()]
 end
 -- a scan being read: how far along
 function counter.progress()
@@ -487,26 +495,33 @@ end
 -- player, 2026-12-05): Scan's state, Selling's rows to post and their total, Yours' auctions up,
 -- Buying's offers and wants, Collect's waiting mail; at most SHOWN of each
 local SHOWN = 8
+-- Each panel's label stands whether or not anything is under it; an empty run says so in one word.
 local behind = {}
-local NONE = { selling = "None to post", yours = "None up", buying = "None offered or wanted", collect = "None waiting" }
+local function none(lines) lines[#lines + 1] = { text = "none", kind = "dim" } end
+-- the house's reads the history holds, newest first: when, whose (a scan made in the game, or
+-- Blizzard's hourly), how many items it listed where the read is still kept whole
 function behind.scan(lines)
-	local h = house()
-	local own, any = Mk().Latest(h, true), Mk().Latest(h)
-	lines[#lines + 1] = { text = "YOURS", value = own and ago(own.taken) or "never", kind = "head" }
-	if own and own.items then
-		local n = 0
-		for _ in pairs(own.items) do n = n + 1 end
-		lines[#lines + 1] = { text = "Items up", value = WC.Style.Count(n) }
+	lines.striped = true
+	lines[#lines + 1] = { text = "READS", value = "items", kind = "head" }
+	local reads = Mk().Reads(house())
+	local room = tool:LinesFit() - 2
+	for i, r in ipairs(reads) do
+		if i > room then
+			lines[#lines + 1] = { text = ("%d more"):format(#reads - room), kind = "dim" }
+			break
+		end
+		lines[#lines + 1] = { text = ("%s   %s"):format(ago(r.taken), r.hourly and "hourly" or "scan"),
+			value = r.items and WC.Style.Count(r.items) or nil }
 	end
-	if any and any ~= own then lines[#lines + 1] = { text = "Hourly prices", value = ago(any.taken) } end
+	if #reads == 0 then none(lines) end
 end
 function behind.selling(lines)
+	lines[#lines + 1] = { text = "TO POST", kind = "head" }
 	local n, total = 0, 0
 	for _, e in ipairs(WC.AuctionPlan()) do
 		if e.post then
 			local sum = (WC.AuctionAsking(e.key) or e.p) * e.q
 			n, total = n + 1, total + sum
-			if n == 1 then lines[#lines + 1] = { text = "TO POST", kind = "head" } end
 			if n <= SHOWN then
 				lines[#lines + 1] = { text = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id) or WAIT, e.q), value = money(sum) }
 			end
@@ -514,6 +529,7 @@ function behind.selling(lines)
 	end
 	if n > SHOWN then lines[#lines + 1] = { text = ("%d more"):format(n - SHOWN), kind = "dim" } end
 	if n > 1 then lines[#lines + 1] = { text = "Total", value = money(total), kind = "title" } end
+	if n == 0 then none(lines) end
 end
 -- a table: UP, each item once with its listings under it (how many at what each, the listing's
 -- sum; a beaten one red) and the sum of all that is up; SOLD, each sale with what it pays and its
@@ -535,14 +551,15 @@ function behind.yours(lines)
 	end
 	-- what the panel has room for: the label, the total and a line for what is left out
 	local room, up, left = tool:LinesFit() - (#sold > 0 and #sold + 5 or 3), 0, 0
-	for i, of in ipairs(items) do
-		if i == 1 then lines[#lines + 1] = { text = "UP", kind = "head" } end
+	lines[#lines + 1] = { text = "UP", kind = "head" }
+	if #items == 0 then none(lines) end
+	for _, of in ipairs(items) do
 		local shown = #lines + 1 + #of <= room
 		if shown then lines[#lines + 1] = { text = itemName(of.id) or WAIT } else left = left + #of end
 		for _, a in ipairs(of) do
 			up = up + a.each * a.units
 			if shown then
-				lines[#lines + 1] = { text = ("x%d   %s"):format(a.units, money(a.each)), value = money(a.each * a.units),
+				lines[#lines + 1] = { text = ("x%d"):format(a.units), count = money(a.each), value = money(a.each * a.units),
 					kind = beaten(a) and "bad" or nil, under = true }
 			end
 		end
@@ -560,8 +577,9 @@ end
 function behind.buying(lines)
 	for _, run in ipairs({ { X.offered(), "OFFERED BY THE FUND", function(o) return ("x%d"):format(o.units), o.limit end },
 		{ X.wanted(), "WANTED", function(w) return ("x%d"):format(w.units) end } }) do
+		lines[#lines + 1] = { text = run[2], kind = "head" }
+		if #run[1] == 0 then none(lines) end
 		for i, o in ipairs(run[1]) do
-			if i == 1 then lines[#lines + 1] = { text = run[2], kind = "head" } end
 			if i <= SHOWN then
 				local units, limit = run[3](o)
 				lines[#lines + 1] = { text = ("%s %s"):format(itemName(o.id) or WAIT, units), value = limit and money(limit) or nil }
@@ -573,6 +591,10 @@ function behind.collect(lines)
 	local w = T().Waiting()
 	local LABEL = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK" }
 	local last
+	if #w.rows == 0 then
+		lines[#lines + 1] = { text = "WAITING", kind = "head" }
+		none(lines)
+	end
 	for i, r in ipairs(w.rows) do
 		if i > SHOWN then
 			lines[#lines + 1] = { text = ("%d more"):format(#w.rows - SHOWN), kind = "dim" }
@@ -590,8 +612,6 @@ end
 function counter.panel(t, item)
 	local lines = {}
 	if item and behind[item.key] then behind[item.key](lines) end
-	-- nothing behind it: said, never a blank column (it read as a failed load)
-	if item and #lines == 0 then lines[1] = { text = NONE[item.key] or "None", kind = "dim" } end
 	t:Lines(lines)
 end
 
@@ -604,6 +624,7 @@ if WC.Companion and WC.Companion.AddTab then
 			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN", "ERRANDS_CHANGED" },
 			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
 				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" })
+		tool.lights = lights
 		X.tool = tool
 		-- a link from the Compendium's item page into Selling with the cursor on that item
 		if WC.Companion.Opens then
