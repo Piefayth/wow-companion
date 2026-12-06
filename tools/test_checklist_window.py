@@ -2648,7 +2648,7 @@ def world(seed, plant=False):
                      # the Haul (the window design, 2.5): Home's row, its runs, a zone's haul, an object's openings
                      "Haul", "FROM KILLS", "GATHERED", "This session", "All time", "an hour", "YOUR HAUL HERE", "MINED",
                      # the market (the window design, 2.1 to 2.3): Home's row, the Market list, an item's prices
-                     "Market", "IN YOUR BAGS", "Most sold", "PRICE", "History", "Usual", "Cheapest now", "never read"):
+                     "Market", "IN YOUR BAGS", "Most sold", "PRICE", "History", "Usual", "Cheapest", "never read"):
             if not any(isinstance(t, str) and want in t for t in uniq):
                 problems.append("no creature page said %r" % want)
     return uniq, problems, set(book_views.keys()), int(count)
@@ -2697,6 +2697,27 @@ for _, r in ipairs(C.BookReaders) do
 	if name and work then r.work = function() if held[name] then return false end return work() end end
 end
 local MK = C.BookM.market
+-- an item's price facts are the preview's own rows, made in one place: a Market row carries none of
+-- them (it carried them too and the preview said every fact twice), each fact has one row, and laid
+-- twice the preview shows them once
+do
+	local f = { cheapest = 1900, up = 10, usualLo = 1985, usualHi = 5100, perDay = 4, read = time() - 2500, house = "Horde" }
+	local row = MK.row(5001, f)
+	MK.fill(row)
+	if row.whyLines then problem("a Market row carries %d lines of its own beside the preview's facts", #row.whyLines) end
+	local rows, seen = MK.priceRows(f), {}
+	for _, r in ipairs(rows) do
+		if seen[r[1]] then problem("the price facts say %s twice", r[1]) end
+		seen[r[1]] = true
+	end
+	if not (seen.Cheapest and seen.Usual and seen.Leaves and seen.Read) then problem("the price facts lack a row") end
+	UI.factRows(rows, 0)
+	UI.factRows(rows, 0)
+	local shown = 0
+	for _, z in ipairs(UI.zoneRows) do if z.label:IsShown() then shown = shown + 1 end end
+	if shown ~= #rows then problem("laid twice, the preview shows %d fact rows for %d facts", shown, #rows) end
+	UI.factRows({}, 0)
+end
 local done = {
 	journal = function() return C.Ready() end,
 	-- (the search's index and the places are made from the journal: let go before it is read, each

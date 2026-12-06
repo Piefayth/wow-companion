@@ -1664,14 +1664,16 @@ function MK.facts(house, id, withReads)
 end
 -- a read's age, as every page says one
 MK.ago = S.Ago
--- an item's price facts as the preview's lines
-function MK.priceLines(f)
+-- an item's price facts as the preview's rows, a label and its value each (UI.factRows). They are
+-- the preview's own, made from the item's facts when it is drawn, never a row's words as well (a
+-- Market row carried them too and the preview said them twice, the player's photo, 2026-12-05).
+function MK.priceRows(f)
 	local out = {}
-	if f.cheapest then out[#out + 1] = ("Cheapest now %s, %d up"):format(money(f.cheapest), f.up)
-	elseif f.read then out[#out + 1] = "None up at the newest read" end
-	if f.usualLo then out[#out + 1] = ("Usual %s to %s"):format(money(f.usualLo), money(f.usualHi)) end
-	if f.perDay then out[#out + 1] = f.perDay >= 1 and ("Leaves about %d a day"):format(math.floor(f.perDay + 0.5)) or "Leaves under 1 a day" end
-	if f.read then out[#out + 1] = ("%s   %s"):format(f.house, MK.ago(f.read)) end
+	if f.cheapest then out[#out + 1] = { "Cheapest", ("%s   %d up"):format(money(f.cheapest), f.up) }
+	elseif f.read then out[#out + 1] = { "Cheapest", "none up" } end
+	if f.usualLo then out[#out + 1] = { "Usual", ("%s to %s"):format(money(f.usualLo), money(f.usualHi)) } end
+	if f.perDay then out[#out + 1] = { "Leaves", f.perDay >= 1 and ("%d a day"):format(math.floor(f.perDay + 0.5)) or "under 1 a day" } end
+	if f.read then out[#out + 1] = { "Read", ("%s   %s"):format(f.house, MK.ago(f.read)) } end
 	return out
 end
 -- every item of the house's history made into facts, a few milliseconds a frame; true once all are
@@ -1709,8 +1711,8 @@ function MK.row(id, f)
 end
 function MK.fill(it)
 	local f = it.facts
-	local full = M.itemRow(it.item, f.cheapest and money(f.cheapest) or "none up", { whyLines = MK.priceLines(f), item = it.item })
-	it.name, it.icon, it.right, it.whyLines = full.name, full.icon, full.right, full.whyLines
+	local full = M.itemRow(it.item, f.cheapest and money(f.cheapest) or "none up", { item = it.item })
+	it.name, it.icon, it.right = full.name, full.icon, full.right
 end
 -- the player's own: what the bags hold of items the house has read, their auctions up, the fund's
 function MK.yours()
@@ -4467,7 +4469,6 @@ end
 -- walked share is of the cells with ground to walk, counted again only when the map's clear
 -- cells change. map nil hides them.
 function UI.zoneFacts(map, y)
-	UI.zoneRows = UI.zoneRows or {}
 	local rows = {}
 	local m = map and C.Map(map)
 	if m then
@@ -4482,7 +4483,15 @@ function UI.zoneFacts(map, y)
 		rows[1] = { "Walked", ("%d%%"):format(math.floor(memo.share * 100 + 0.5)), memo.share }
 		for _, f in ipairs(map == player() and FX.homeFacts or {}) do rows[#rows + 1] = f end
 	end
+	UI.factRows(rows, y)
+end
+-- the preview's facts as rows, a label at the left and its value at the right edge (a third thing
+-- in a row: a share, drawn as a bar under it); -> where they end. One set of rows, laid again at
+-- every draw, the rows no longer wanted hidden.
+function UI.factRows(rows, y)
+	UI.zoneRows = UI.zoneRows or {}
 	local W = UI.preview:GetWidth() - 8
+	local bar = false
 	for i = 1, math.max(#rows, #UI.zoneRows) do
 		local r, f = rows[i], UI.zoneRows[i]
 		if r and not f then
@@ -4501,6 +4510,7 @@ function UI.zoneFacts(map, y)
 			f.value:Show()
 			y = y - 20
 			if r[3] then
+				bar = true
 				UI.walkBar:SetHeight(12)
 				UI.walkBar:ClearAllPoints()
 				UI.walkBar:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y)
@@ -4513,7 +4523,8 @@ function UI.zoneFacts(map, y)
 			f.value:Hide()
 		end
 	end
-	UI.walkBar:SetShown(rows[1] ~= nil)
+	UI.walkBar:SetShown(bar)
+	return y
 end
 
 local function drawPreview()
@@ -4526,20 +4537,20 @@ local function drawPreview()
 	UI.previewChartable = hasReads and top.place.kind == "thing"
 	if hasReads and (top.place.kind == "chart" or not UI.previewMap) then
 		noMap()
-		UI.zoneFacts(nil, 0)
-		local lines, cursor
+		-- under the chart: the item's price facts as rows, then the row's own words (a bag item's
+		-- count and worth); on the Chart level, the read under the cursor
+		local lines, cursor, rows = {}, nil, {}
 		if top.place.kind == "chart" then
 			lines, cursor = UI.chartLines(top, f)
 		else
-			lines = {}
-			for _, l in ipairs(MK.priceLines(f)) do lines[#lines + 1] = l end
+			rows = MK.priceRows(f)
 			for _, l in ipairs(it and not it.e and it.whyLines or {}) do lines[#lines + 1] = l end
 		end
 		UI.chart:Show()
 		local span = UI.CHART_RANGES[top.place.kind == "chart" and (top.range or 3) or 3]
 		UI.chart:Plot(f.reads, nil, cursor, span[1], nil, UI.chartShown == top.place.id)
 		UI.chartShown = top.place.id
-		local y = -(UI.chart:GetHeight() + 8)
+		local y = UI.factRows(rows, -(UI.chart:GetHeight() + 8))
 		for i = 1, 8 do
 			local fs = UI.facts[i]
 			if lines[i] then
