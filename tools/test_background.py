@@ -6,6 +6,8 @@ The Compendium's job, the journal's read and the walking maps' tiles became WC.B
 the work stopped with nothing on the page saying so. Here the real Background.lua: a job that throws
 is a problem (WC.Problem) naming where it was made and its error, it is run no more until its owner
 adds it again, the other jobs go on in the same frame, and a fight runs none.
+WC.First: a page's draw at the start of the next frame, once however often asked, in a fight too, what
+it takes counted against the frame's slice (a slice and a whole shelf's draw stacked: 7.7 to 9 ms).
 """
 import os
 import sys
@@ -58,6 +60,20 @@ out.fought = fought
 FIGHT = false
 frame()
 out.afterFight = fought
+-- First: once however often asked, before the frame's jobs, in a fight too; its time the slice's
+local drew, sliced = 0, 0
+local function draw() drew = drew + 1 for _ = 1, 25 do debugprofilestop() end end -- 2.5 ms
+WC.Background(function(stop) while debugprofilestop() < stop do sliced = sliced + 1 end return false end)
+WC.First(draw) WC.First(draw)
+local before = CLOCK
+frame()
+out.drewOnce = drew
+out.frameMs = CLOCK - before
+FIGHT = true
+WC.First(draw)
+frame()
+out.drewInFight = drew
+FIGHT = false
 return out
 """
 
@@ -82,6 +98,12 @@ def main():
         fails.append(f"the other job did not finish ({r.goodDone} turns) or the runner did not sleep")
     if r.badAgain != r.badRuns + 1:
         fails.append("a stopped job added again by its owner did not run again")
+    if r.drewOnce != 1:
+        fails.append(f"a draw asked twice ran {r.drewOnce} times")
+    if r.frameMs > lua.globals().WC.SLICE + 1:
+        fails.append(f"a draw and the frame's slice took {r.frameMs:.1f} ms together, past the slice")
+    if r.drewInFight != 2:
+        fails.append("a draw asked in a fight did not run")
     if r.fought != 0 or r.afterFight != 1:
         fails.append(f"a fight ran {r.fought} jobs, after it {r.afterFight}")
     for f in fails:

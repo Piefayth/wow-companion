@@ -443,7 +443,10 @@ local function listPlace(id, title, set, viewed)
 				co = coroutine.create(function() return set(view) end) }
 			kept[view or 1] = m
 			maker.m = m
-			make(m)
+			-- a first list has its first slice in this draw, to show rows at once; a list made again
+			-- behind its rows waits for the background's turn (its slice in the draw too stacked two
+			-- budgets in one frame: 7.7 ms as an answer joined, 2026-12-06)
+			if last then WC.Background(makeOn) else make(m) end
 		end
 		return m.rows and m or m.last or m
 	end

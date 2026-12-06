@@ -1030,22 +1030,20 @@ function WC.ToolPage(p, home, name, messages, events)
 		if tool.nav:Depth() > 1 then return function() tool:Pop() end end
 	end })
 	-- What changes outside a press (the page's messages and events, a look answered) asks
-	-- tool:Later(): one Draw on the next frame however many asked (a scan's reading fired the house's
-	-- events hundreds of times a frame, each a whole Draw: 6 to 8 s frames until the game stopped the
-	-- script, 2026-12-04). While the place shown has a bar, the bar alone follows it each frame, the
+	-- tool:Later(): one Draw at the start of the next frame however many asked (a scan's reading fired
+	-- the house's events hundreds of times a frame, each a whole Draw: 6 to 8 s frames until the game
+	-- stopped the script, 2026-12-04), in the frame's one budget (WC.First: the background's slice gets
+	-- what the draw left). While the place shown has a bar, the bar alone follows it each frame, the
 	-- rows untouched.
 	local ticker = CreateFrame("Frame")
-	local later, said = false, nil
+	local said = nil
+	local function drawLater() if scroll:IsVisible() then tool:Draw() end end
 	local bus = WC.Module("ToolPage" .. name)
-	for _, msg in ipairs(messages or {}) do bus:On(msg, function() later = true end) end
+	for _, msg in ipairs(messages or {}) do bus:On(msg, function() tool:Later() end) end
 	for _, ev in ipairs(events or {}) do ticker:RegisterEvent(ev) end
-	ticker:SetScript("OnEvent", function() later = true end)
+	ticker:SetScript("OnEvent", function() tool:Later() end)
 	ticker:SetScript("OnUpdate", function()
 		if not scroll:IsVisible() then return end
-		if later then
-			later = false
-			return tool:Draw()
-		end
 		-- the mouse held on a row whose press must be held: its bar fills
 		local h = tool.mouseHold
 		if h then
@@ -1063,7 +1061,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local key = ("%s/%s/%s"):format(done, total or 1, words or "")
 		if key ~= said then said = key progress:Set(done, total or 1, words) end
 	end)
-	function tool:Later() later = true end
+	function tool:Later() WC.First(drawLater) end
 	return tool
 end
 

@@ -7,7 +7,7 @@
 -- the other sellers (AuctionBuy.lua's AskPlaces), square holds a row back or puts it back, and beside
 -- the rows the reason for the price: the chart with the asking price through it, the ladder, how many
 -- are ahead and how long they take to leave, the deposit and what the post pays. A gear version the
--- read lists none of says so on its row, its item's other versions' cheapest beside it. Yours is the player's
+-- read lists none of says "none up" on its row, its item's other versions' cheapest beside it. Yours is the player's
 -- auctions with cancel (its cost said first); Collect what the mail holds of the house's (the mailbox's
 -- own while it is open, MailModel.lua); Buying is AuctionBuying.lua; Errands, last, the open errands
 -- done at the house (a buy, a post, a scan), each its own press and its state or why it failed. Every place is on the tab's
@@ -146,17 +146,42 @@ end
 -- a gear version the reads have no price for (Price.lua prices a version by its own listings): its
 -- item's other versions in the newest read, each { bonus, count, cheapest }, cheapest first; nil for
 -- what is no version (a plain item, a commodity)
+-- Worked out once an item a read (Sell drew them at every draw: 2.5 to 5.7 ms, 2026-12-06), and a
+-- version's name the game had not sent asked again as it arrives.
+local versionsOf = { scan = nil }
 local function otherVersions(e)
-	local mine = e.link and Mk().Bonuses(e.link)
-	if not mine then return nil end
 	local scan = Mk().Latest(house())
-	local out = {}
-	for _, v in ipairs(B.Versions(scan and scan.items[e.id])) do
-		if v.bonus ~= mine then out[#out + 1] = v end
+	if versionsOf.scan ~= scan then versionsOf = { scan = scan } end
+	local key = e.link or e.id
+	local got = versionsOf[key]
+	if got == nil then
+		local mine = e.link and Mk().Bonuses(e.link)
+		got = false
+		if mine then
+			got = {}
+			for _, v in ipairs(B.Versions(scan and scan.items[e.id])) do
+				if v.bonus ~= mine then got[#got + 1] = v end
+			end
+		end
+		versionsOf[key] = got
 	end
-	return out
+	return got or nil
 end
 local VERSIONS_SHOWN = 5
+local naming = {} -- itemID -> true: a version's name asked of the game, the page drawn again when it comes
+local names = CreateFrame("Frame")
+names:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+names:SetScript("OnEvent", function(_, _, id)
+	if naming[id] then
+		naming[id] = nil
+		if tool then tool:Later() end
+	end
+end)
+local function versionName(id, bonus)
+	local name = C_Item.GetItemInfo(B.VersionLink(id, bonus))
+	if not name then naming[id] = true end
+	return name or WAIT
+end
 -- the reason beside a kind: the chart and the ladder with its price in them, what the post costs
 -- and pays; nothing that only repeats them (the player, 2026-12-05: "I dare you not to spam every
 -- panel with text")
@@ -171,7 +196,7 @@ local function sellPanel(t, e)
 		lines[#lines + 1] = { text = "OTHER VERSIONS", kind = "head" }
 		for i = 1, math.min(VERSIONS_SHOWN, #others) do
 			local v = others[i]
-			lines[#lines + 1] = { text = C_Item.GetItemInfo(B.VersionLink(e.id, v.bonus)) or WAIT, value = money(v.cheapest) }
+			lines[#lines + 1] = { text = versionName(e.id, v.bonus), value = money(v.cheapest) }
 		end
 		if #others > VERSIONS_SHOWN then lines[#lines + 1] = { text = ("%d more"):format(#others - VERSIONS_SHOWN), kind = "dim" } end
 	end
@@ -340,7 +365,7 @@ function selling.items()
 			row.label = first.unpriced and "NO PRICE" or nil
 			first.unpriced = false
 			-- a version: none of it in the read, whatever its other versions are
-			if otherVersions(e) then row.detail = "this version: none listed" end
+			if otherVersions(e) then row.right = "none up" end
 			row.go = sellPlace(e.key)
 		else
 			-- held back: one compact line, the reason beside the name

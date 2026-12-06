@@ -564,7 +564,7 @@ tool:Pop()
 -- what the reads have no price for: a row of its own run, cross into its Sell page; no post until a price
 out.unpriced_label = rowOf("sell:77").label
 out.unpriced_plain = tostring(rowOf("sell:77").detail)
-out.version_row = tostring(rowOf("sell:9999:1003").detail)
+out.version_row = tostring(rowOf("sell:9999:1003").right)
 do
 	local real, said = tool.Lines, nil
 	tool.Lines = function(self, lines) said = lines return real(self, lines) end
@@ -895,11 +895,14 @@ pad.cross()
 tool.chosen = "shelves"
 tool:Draw()
 pad.cross()
+-- a list made again (the house opened) is made behind the rows shown, on the frames after
+frames(10)
 out.house_classes = rows()
 local classAsked = #BROWSES
 tool.chosen = "shelves:7"
 tool:Draw()
 pad.cross()
+frames(10)
 out.house_kinds = rows()
 out.house_class_asked = #BROWSES - classAsked == 1 and ASKED(BROWSES[#BROWSES]) or "none"
 local asked0 = #BROWSES
@@ -1549,7 +1552,7 @@ def main():
     want("words that are no number change nothing", o["typed_bad"], 12089)
     want("an unpriced kind's run", o["unpriced_label"], "NO PRICE")
     want("an unpriced plain item says nothing of versions", o["unpriced_plain"], "nil")
-    want("an unpriced gear version says its version is not listed", o["version_row"], "this version: none listed")
+    want("an unpriced gear version says none of it is up", o["version_row"], "none up")
     want("beside it, the other versions' cheapest", "|".join(x for x in str(o["version_panel"]).split("|") if x.startswith("V")),
          "V1001=95c|V1002=120c")
     want("an unpriced row's cross is no secure press", o["unpriced_button"], None)
