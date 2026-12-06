@@ -2443,16 +2443,53 @@ for _, key in ipairs({ "item:159", "item:2934", "item:2589", "object:903", "npc:
 	walk(key, 1)
 	while C.BookNav:Depth() > 1 do UI.pop() end
 end
--- an item's page: what it is first, as the game says it (its tooltip's lines in its words, the rows of
--- the info already said never twice), what a vendor pays labelled so, never "Vendor"
-local own, ownWords = rowsOf("item:159", "Item")
-local want = "it:quality=|cff1eff00Uncommon|r,it:kind=Armor, Leather,it:slot=Head,it:level=25,it:tip:2=,it:tip:4=,it:tip:6=,it:tip:7=Speed 2.60,"
-	.. "it:tip:8=,it:tip:9=,it:tip:10=,it:tip:11=,it:sell=3129c"
-if M.sectionsOf("item:159")[1].label ~= "Item" or ownWords ~= want then problem("item 159's own section: %s, want %s", ownWords, want) end
-local tipNames = {}
-for _, r in ipairs(own and own.rows or {}) do tipNames[#tipNames + 1] = r.name end
-if not table.concat(tipNames, "|"):find("^Quality|Kind|Slot|Item level|Binds when equipped|%+5 Agility|Requires Level 20|3 %- 7 Damage|Use: .*|Sells for$") then
-	problem("item 159's own rows named: %s", table.concat(tipNames, "|"))
+-- an item's page: what it is first, as the game shows it: its tooltip's own lines in the tooltip's
+-- order, all of them in one block that is no stop (never a row a line, never behind an "All n" door),
+-- the item level beside its name, what a vendor pays its last line and labelled so, never "Vendor";
+-- the tooltip's blank line and its own price line are no lines of the block
+local itemSec = M.sectionsOf("item:159")[1]
+local block = itemSec and itemSec.rows[1]
+if not (itemSec and itemSec.label == "Item" and #itemSec.rows == 1 and block.tip and block.note) then
+	problem("item 159's own section is not one block of its tooltip: %d rows", itemSec and #itemSec.rows or -1)
+else
+	local said = {}
+	for _, l in ipairs(block.tip) do said[#said + 1] = l.left:sub(1, 22) .. (l.right and ("=" .. l.right) or "") end
+	local want = "Claimed Cloth=Item Level 25|Binds when equipped|Head=Leather|+5 Agility|Requires Level 20|3 - 7 Damage=Speed 2.60|"
+		.. "Use: Restores 1000 hea|Equip: Improves your c|(3) Set: Increases dam|\"A cloth claimed from |Sells for=3129c"
+	if table.concat(said, "|") ~= want then problem("item 159's tooltip block: %s, want %s", table.concat(said, "|"), want) end
+end
+UI.push(C.BookPlaces.thing("item:159"))
+local stops, doors = 0, 0
+for _, it in ipairs(UI.items) do
+	if it.tip and not (it.note and UI.tipHigh(it, 300) > #it.tip * UI.TIP_LINE) then problem("item 159's block is a stop or has no height for its lines") end
+	if (it.key or ""):find("^it:") and not it.note then stops = stops + 1 end
+	if (it.key or "") == "all:Item" then doors = doors + 1 end
+end
+if stops > 0 or doors > 0 then problem("item 159's page: %d stops of the item's own lines, %d doors to the rest of them", stops, doors) end
+while C.BookNav:Depth() > 1 do UI.pop() end
+-- an item with a price history (101): its usual range is two exact prices, one a row, never one
+-- line of "x to y"; when it sells is the day's four counts as one block that is no stop, the counts
+-- adding up to the units its heading says
+do
+	local usual, to, when = nil, nil, nil
+	for _, sec in ipairs(M.sectionsOf("item:101")) do
+		for _, r in ipairs(sec.rows) do
+			if r.key == "price:usual" then usual = r elseif r.key == "price:usual:to" then to = r end
+		end
+		if sec.label == "When it sells" then when = sec end
+	end
+	if not (usual and to and usual.right:find("^from ") and to.right:find("^to ") and not usual.right:find(" to ")) then
+		problem("item 101's usual range: %s / %s", tostring(usual and usual.right), tostring(to and to.right))
+	end
+	if when then
+		local block, sum = when.rows[1], 0
+		for _, n in ipairs(block and block.bars or {}) do sum = sum + n end
+		if not (#when.rows == 1 and block.note and block.bars and #block.bars == 4 and sum == tonumber(when.right:match("^(%d+)"))) then
+			problem("item 101's when it sells: %d rows, bars adding to %d under '%s'", #when.rows, sum, when.right)
+		end
+	else
+		problem("item 101 has no When it sells section")
+	end
 end
 for _, sec in ipairs(M.sectionsOf("item:159")) do
 	for _, r in ipairs(sec.rows) do
