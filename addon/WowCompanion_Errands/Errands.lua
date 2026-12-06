@@ -629,11 +629,13 @@ function E.Edit(what, fields)
 end
 
 -- the arrow ------------------------------------------------------------------------------
-function E.Aim(e)
-	local nav, p = WC.Use("nav"), E.Where(e)
-	if not (nav and nav.aim and p and nav.aim(p.map, p.x, p.y, e.text)) then return end
+-- quiet: no chat line (the aim set again after a reload, which forgets the arrow's)
+function E.Aim(e, quiet)
+	local p = E.Where(e)
+	if not (p and WC.Aim.Can()) then return end
+	WC.Aim.Set("errands", e.id, { { map = p.map, x = p.x, y = p.y, label = e.text } }, e.text)
 	store().following, store().aimed = e.plan, e.id
-	WC.Say("Arrow: " .. e.text)
+	if not quiet then WC.Say("Arrow: " .. e.text) end
 	E.Changed()
 	return true
 end
@@ -674,12 +676,10 @@ local function sweep()
 	if followed then
 		if E.Routed(store().following) then E.Route(store().following, true) else followOn(followed) end
 	end
-	-- the aim outlives arriving (the nav provider), so a done errand with nothing
-	-- after it lets the arrow go back to the guide
+	-- the aim outlives arriving, so a done errand with nothing after it lets the arrow go
 	if aimedDone and not openStep(store().following) then
 		store().aimed = nil
-		local nav = WC.Use("nav")
-		if nav and nav.release then nav.release() end
+		WC.Aim.Release("errands")
 	end
 	return changed
 end
@@ -698,6 +698,11 @@ watch:SetScript("OnEvent", function(_, event)
 		tell(event)
 		if event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_LOGIN" then
 			for _, e in ipairs(E.List()) do resolve(e) end
+		end
+		if event == "PLAYER_LOGIN" and store().aimed then
+			for _, e in ipairs(E.List()) do
+				if e.id == store().aimed and not e.doneAt then E.Aim(e, true) end
+			end
 		end
 		local changed = sweep()
 		if changed or event == "PLAYER_LOGIN" or event == "BAG_UPDATE_DELAYED" or event:find("^ZONE_CHANGED") then

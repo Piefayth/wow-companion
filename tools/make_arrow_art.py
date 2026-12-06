@@ -7,12 +7,13 @@ light from one side of the screen).
     python tools/make_arrow_art.py            writes addon/WowCompanion_Nav/Art/<Look>-<v>.tga and
                                               a sheet of every look over the slate (SHEET)
 
-Round 1 (docs/looks.md), three looks:
+Round 1 (docs/looks.md), three looks (drawn again as version 2 before the player saw them: the tips pulled
+in, as the halo at them reached the texture's edge and its cut turned with the arrow):
   Needle   a slim kite, its front half gold and its back half dark bronze, a lit spine: a compass's
   Head     a broad arrowhead notched at the back, gold with a bronze rim and a lit ridge
   Dart     a small arrowhead turning inside Ring, a fixed bronze ring on a disc of the slate, ticked
            at its four quarters
-Each is SIDE pixels square (the game shows it at about 48 to 64 units).
+Each is SIDE pixels square (the game shows it at 56 units: Arrow.lua's SIDE), its halo inside it at every turn.
 The game keeps a texture for the session under its path, so a change bumps VERSION.
 """
 import math
@@ -27,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import artout  # noqa: E402
 
-VERSION = 1
+VERSION = 2
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Nav", "Art")
 SHEET = os.environ.get("ARROW_SHEET") or os.path.join(tempfile.gettempdir(), "arrow-sheet.png")  # never shipped
@@ -96,7 +97,7 @@ def finish(img):
 
 def needle():
     x, y = grid()
-    tip, tail, half = 56, -50, 13
+    tip, tail, half = 50, -44, 12
     kite = [(0, tip), (half, 0), (0, tail), (-half, 0)]
     d = sdf_polygon(x, y, kite)
     img = np.zeros(x.shape + (4,))
@@ -116,13 +117,13 @@ def needle():
 
 def head():
     x, y = grid()
-    shape = [(0, 54), (40, -30), (0, -12), (-40, -30)]
+    shape = [(0, 48), (38, -30), (0, -12), (-38, -30)]
     d = sdf_polygon(x, y, shape)
     img = np.zeros(x.shape + (4,))
     halo(img, d, 8, 0.6)
     over(img, LINE, cover(d - 1.8))
     over(img, BRONZE, cover(d))
-    inner = sdf_polygon(x, y, [(0, 44), (32, -23), (0, -6), (-32, -23)])
+    inner = sdf_polygon(x, y, [(0, 38), (30, -23), (0, -6), (-30, -23)])
     lit = ridge(x, y, 30)[..., None]
     fill = GOLD * (0.7 + 0.3 * lit) + (GOLD_LIT - GOLD) * lit ** 4
     over(img, fill, cover(inner))
@@ -152,7 +153,6 @@ def ring():
     over(img, LINE, cover(band - 1.2))
     lit = np.clip(1 - np.abs(r - 56) / 3.2, 0, 1)[..., None]
     over(img, BRONZE * (0.75 + 0.35 * lit), cover(band))
-    ang = np.arctan2(x, y)
     for q in range(4):
         a = q * math.pi / 2
         dx, dy = math.sin(a), math.cos(a)
@@ -160,7 +160,6 @@ def ring():
         across = np.abs(-x * dy + y * dx)
         tick = np.maximum(np.maximum(48 - along, along - 53), across - 1.3)
         over(img, BRONZE, cover(tick))
-    del ang
     return finish(img)
 
 
@@ -207,7 +206,7 @@ def sheet(art):
                 a = pil[look].rotate(deg, resample=Image.BICUBIC).resize((size, size), Image.LANCZOS)
                 img.paste(a, (cx - size // 2, cy - size // 2), a)
                 if h == 0:
-                    words = "214 yd  0:31"
+                    words = "214 yd"
                     tw = draw.textlength(words, font=font)
                     draw.text((cx - tw / 2, cy + size // 2 + 4), words, fill=(237, 217, 173), font=font)
         draw.text((20, 60 + r * cell + 4), look, fill=(255, 209, 0), font=font)

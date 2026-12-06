@@ -1,13 +1,16 @@
 """Our arrow (addon/WowCompanion_Nav/Arrow.lua) on a stand-in of the game (python -I tools/test_arrow.py; needs lupa).
 
 Random players, facings and aims, the arrow's one frame after each:
-  1. on the aim's continent, farther than HERE: the needle shown, turned so that the way the player faces
-     turned by it points at the aim (to a thousandth of a radian), the words its yards, whole
-  2. within HERE yards: no needle, "Here"
-  3. on another continent, in an instance (no place), with no facing or a secret one: no needle, the
-     aim's map's name
-  4. on a taxi: the whole arrow unseen (alpha 0), shown again after
-  5. release: the arrow hidden; aim again: shown
+  1. on the aim's continent: the arrow shown with the aim's words, the needle turned so that the way the
+     player faces turned by it points at the aim (to a thousandth of a radian), the words its yards, whole
+  2. on another continent, in an instance (no place), with no facing or a secret one: no needle, the
+     aim's map's name ("" when the game names none)
+  3. on a taxi: the whole arrow unseen (alpha 0), seen again after
+  4. release: the arrow hidden; the next aim shows it again
+  5. an aim at a map with no place in the world: refused (nil), and the last aim let go
+The stand-in's conventions are the game's as Providers/Nav.lua's world and here read them (north and west
+yards, facing 0 north growing toward the west, SetRotation counterclockwise): the test holds the arrow to
+them, not them to the game, which only the game can.
 The frames, textures and font strings are strict stand-ins: a method no bare widget of the game has fails.
 """
 import math
@@ -25,7 +28,7 @@ local made = {}
 local function widget(kind)
 	local w = { kind = kind, shown = true, alpha = 1, text = nil, rotation = 0 }
 	local methods = {
-		SetSize = function() end, SetPoint = function() end, SetFrameStrata = function() end,
+		SetSize = function() end, SetWidth = function() end, SetPoint = function() end, SetFrameStrata = function() end,
 		SetAllPoints = function() end, SetTexture = function(self, t) self.texture = t end,
 		SetJustifyH = function() end, SetJustifyV = function() end, SetTextColor = function() end,
 		Show = function(self) self.shown = true end, Hide = function(self) self.shown = false end,
@@ -57,9 +60,10 @@ Maps = {}
 C_Map = {
 	GetWorldPosFromMapPos = function(map, v)
 		local m = Maps[map]
+		if not m then return nil end
 		return m.cont, { GetXY = function() return m.north0 - v.y * 1000, m.west0 - v.x * 1000 end }
 	end,
-	GetMapInfo = function(map) return { name = Maps[map].name } end,
+	GetMapInfo = function(map) return Maps[map].name and { name = Maps[map].name } or nil end,
 }
 """
 
@@ -73,30 +77,34 @@ def main():
     impl, frame = G.PROVIDED, G.ARROW_FRAME
     made = list(G.Made.values())
     needle = next(w for w in made if w.kind == "Texture")
-    words = next(w for w in made if w.kind == "FontString")
-    here = 11.6
+    words, label = [w for w in made if w.kind == "FontString"][:2]
     problems = []
     rng = random.Random(7)
     G.Maps[1440] = lua.table_from({"cont": 1, "north0": 3000, "west0": 2000, "name": "Ashenvale"})
     G.Maps[1429] = lua.table_from({"cont": 0, "north0": -9000, "west0": 500, "name": "Elwynn Forest"})
+    G.Maps[2000] = lua.table_from({"cont": 2, "north0": 0, "west0": 0})  # a map the game names nothing
 
     def step():
         frame.OnUpdate(frame, 0.016)
 
     for case in range(2000):
-        map_ = 1440 if rng.random() < 0.85 else 1429
+        map_ = rng.choice([1440] * 17 + [1429, 1429, 2000])
         x, y = rng.uniform(0, 100), rng.uniform(0, 100)
-        if not impl.aim(map_, x, y, "a place"):
-            problems.append("aim refused")
+        text = "place %d" % case
+        if rng.random() < 0.03:
+            if impl.aim(999, x, y, text) is not None or frame.shown:
+                problems.append("5 case %d: an aim at a map with no place: answered %s, shown %s" % (case, impl.aim(999, x, y, text), frame.shown))
+            continue
+        if not impl.aim(map_, x, y, text) or not frame.shown or label.text != text:
+            problems.append("1 case %d: aimed, the arrow %s with words %r" % (case, frame.shown, label.text))
             break
-        tn, tw = (3000 - y / 100 * 1000, 2000 - x / 100 * 1000) if map_ == 1440 else None, None
         P = G.Player
         P.cont, P.taxi = 1, False
         near = rng.random() < 0.1
         if map_ == 1440:
             tn, tw = 3000 - y / 100 * 1000, 2000 - x / 100 * 1000
             if near:
-                a, r = rng.uniform(0, 2 * math.pi), rng.uniform(0, here - 0.01)
+                a, r = rng.uniform(0, 2 * math.pi), rng.uniform(0.5, 12)  # close by: the turn holds there too
                 P.north, P.west = tn + r * math.cos(a), tw + r * math.sin(a)
             else:
                 P.north, P.west = tn + rng.uniform(-3000, 3000), tw + rng.uniform(-3000, 3000)
@@ -113,16 +121,12 @@ def main():
         step()
         lost = map_ != 1440 or odd < 0.11
         if lost:
-            want = "Elwynn Forest" if map_ == 1429 else "Ashenvale"
+            want = {1440: "Ashenvale", 1429: "Elwynn Forest", 2000: ""}[map_]
             if needle.shown or words.text != want:
-                problems.append("3 case %d: needle %s, words %r, want none and %r" % (case, needle.shown, words.text, want))
+                problems.append("2 case %d: needle %s, words %r, want none and %r" % (case, needle.shown, words.text, want))
             continue
         dn, dw = tn - P.north, tw - P.west
         yards = math.hypot(dn, dw)
-        if yards <= here:
-            if needle.shown or words.text != "Here":
-                problems.append("2 case %d: %.1f yd: needle %s, words %r" % (case, yards, needle.shown, words.text))
-            continue
         want = math.atan2(dw, dn)
         got = P.facing + needle.rotation
         off = math.atan2(math.sin(got - want), math.cos(got - want))
@@ -132,15 +136,15 @@ def main():
             P.taxi = True
             step()
             if frame.alpha != 0:
-                problems.append("4 case %d: on a taxi the arrow is seen" % case)
+                problems.append("3 case %d: on a taxi the arrow is seen" % case)
             P.taxi = False
             step()
             if frame.alpha != 1:
-                problems.append("4 case %d: off the taxi the arrow is not seen again" % case)
+                problems.append("3 case %d: off the taxi the arrow is not seen again" % case)
         if rng.random() < 0.05:
             impl.release()
             if frame.shown:
-                problems.append("5 case %d: released, the arrow is shown" % case)
+                problems.append("4 case %d: released, the arrow is shown" % case)
         if len(problems) > 8:
             break
     for p in problems:

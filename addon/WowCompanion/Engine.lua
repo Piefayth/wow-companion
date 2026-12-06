@@ -502,7 +502,7 @@ do
 	-- small fixed interface named by its job:
 	--   price: auction(itemID) -> copper per item | nil, vendor(itemID) -> copper | nil (what a vendor pays), merchant(itemID) -> copper | nil (what one charges)
 	--   nav:   aim(map, x, y, label) -> true | nil (x, y the 0-100 coordinates
-	--          players quote), release(), clear() (Providers/Nav.lua); nearest(kind, line) -> place
+	--          players quote), release() (WowCompanion_Nav's Arrow.lua); nearest(kind, line) -> place
 	--          { name, npc | object, map, x, y } | nil, find{...} (the Compendium's,
 	--          Harvest_Checklist/Provide.lua); travel(fromMap, fromX, fromY, toMap, toX, toY) seconds,
 	--          jumps(), world(map, x, y) / here() -> continent, a, b yards

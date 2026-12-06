@@ -1,5 +1,5 @@
--- The pins and nav capabilities from our own pins (Pins.lua), minimap and
--- world map, each pin tagged with its layer so other pins stay.
+-- The pins capability from our own pins (Pins.lua), minimap and world map, each pin
+-- tagged with its layer so other pins stay.
 local GOLD = { 1, 0.82, 0 }
 local function builtinSet(layer, points)
 	local keep = {}
@@ -16,14 +16,4 @@ end
 WC.Provide("pins", "builtin", {
 	set = builtinSet,
 	clear = function(layer) return builtinSet(layer, {}) end,
-}, { rank = 0 })
-
--- nav: a pin on the minimap and the world map. No arrow, no service lookup.
-WC.Provide("nav", "minimap pins", {
-	aim = function(map, x, y, label)
-		if not (map and x and y) then return nil end
-		WCPins.Add({ map = map, x = x, y = y, label = label })
-		return true
-	end,
-	clear = function() WCPins.Clear() return true end,
 }, { rank = 0 })

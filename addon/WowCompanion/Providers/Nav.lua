@@ -3,7 +3,7 @@
 -- find are the Compendium's (Harvest_Checklist/Provide.lua). x and y are the 0-100 map coordinates
 -- players quote.
 
--- Built in: positions from the game alone (aiming is WowCompanion_Nav's arrow, or a pins addon's).
+-- Built in: positions from the game alone (aiming is WowCompanion_Nav's arrow).
 WC.Provide("nav", "builtin", {
 	-- world(map, x, y) -> continent, north, west in yards; here() -> the player's the same way
 	world = function(map, x, y)
