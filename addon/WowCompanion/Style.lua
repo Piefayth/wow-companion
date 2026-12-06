@@ -1392,7 +1392,7 @@ end
 -- a hairline under each; the chosen one lit as the profile asks, "the same structure, only lit": a
 -- bronze wash across it, a bronze line at its top and foot, its name in gold, findable at a glance
 -- (the visual critique, round 1). A dim row is quieter, never unreadable: its name in a darker
--- parchment, its icon at 70%. A run's label is no band and no stop: its words in small gold capitals
+-- parchment, its icon at 70%, under the cursor too (dim says "cannot act now": lit, it still says so). A run's label is no band and no stop: its words in small gold capitals
 -- on a thin vine across the list, room above it, starting on the rows' icons' line.
 -- WC.Style.List(content, onChoose, onOpen, onMenu, onHover). A list of any length is whole: list:Lay(entries,
 -- y, gap, indent, inline, fill) lays every entry as numbers from y down (each its height from its words
@@ -1402,7 +1402,8 @@ end
 -- the view, list:View(at, h) (how far down the content is scrolled, the view's height), a pool of rows
 -- as many as that holds (the Compendium's lists, UI.slots: a shelf of thousands made a frame a row).
 -- fill(row, entry, i) gives a row its content as it is painted: row:SetLines(name, detail),
--- row:SetChosen(on), row:SetDim(on), row:SetIcon(icon, atlas, size, tint) (tint: { r, g, b, a } the
+-- row:SetChosen(on), row:SetDim(on), row:SetHint(on) (a field's words are its hint: nothing typed),
+-- row:SetIcon(icon, atlas, size, tint) (tint: { r, g, b, a } the
 -- art greyed and coloured, the window's palette over a game's green), row:SetRight(text),
 -- row:SetChevron(on), row:SetBar(share, colour) a bar behind the row as long as its share of the run
 -- (a rung's quantity), row:SetMark(colour) a 2 wide bar down the row's left (bought through, yours),
@@ -1446,14 +1447,20 @@ end
 -- Style.Charge(owner, onState, button) -> charge. owner: a row (its lamp's lines carry it) or, button,
 -- a button of ours (Style.ButtonLook: its own face is lit, ChargeFace; the window's foot buttons, held with the mouse). onState(state): the
 -- state as it changes (nil at rest), for the owner's own words. charge:Set(hold, wait, landedAt):
--- hold = { at, need, upAt, done } (GetTime's; upAt once let go, done when it had lasted), wait a
--- boolean, landedAt the instant an answer was first seen.
+-- hold = { at, need, upAt, done, ready } (GetTime's; upAt once let go, done when it had lasted; ready,
+-- optional, fn() -> whether what it acts on takes it now: held its time, a hold is "full" only once
+-- it does, lit to its end and waiting meanwhile: Style.Held), wait a boolean, landedAt the instant an
+-- answer was first seen.
 local CHARGE = { wash = { 0.13, 0.092, 0.02 }, gold = { 1, 0.8, 0.32 }, glint = { 0.9, 0.7, 0.3 }, soft = 130,
 	unwind = 0.15, spent = 0.35, flash = 0.7, glintW = 150, lap = 1.0,
 	-- held its time: one even tone from end to end, come to by a swell (a third over it, 0.12 s up, 0.28 down)
 	steady = { 0.19, 0.14, 0.035 }, swell = 0.3, rise = 0.12, fall = 0.28 }
 Style.CHARGE_WHITE = { 1, 0.97, 0.9 } -- a name at full and landed: gold to near white
 Style.RELEASE = "Release" -- what a hold held its time says where its key is said: the legend, the foot's button (never on its row: "It should not use words", the player, 2026-12-06)
+-- a hold held its time and what it acts on ready for it: it may be let go
+function Style.Held(hold, now)
+	return now - hold.at >= hold.need and (hold.ready == nil or hold.ready() == true)
+end
 local charging = {}
 local chargeDriver = CreateFrame("Frame")
 chargeDriver:Hide()
@@ -1525,8 +1532,10 @@ function Style.Charge(owner, onState, button)
 		local h = self.hold
 		if h and not h.upAt then
 			local p = math.min(1, (now - h.at) / h.need)
-			if p < 1 then return "holding", p end
-			return "full", now - (h.at + h.need)
+			if p < 1 or not Style.Held(h, now) then return "holding", p end
+			-- full from the instant it first was (its time's end, or what it waited on come ready)
+			h.fullAt = h.fullAt or (h.ready and now or h.at + h.need)
+			return "full", now - h.fullAt
 		elseif h and not h.done and now - h.upAt < CHARGE.unwind then
 			return "unwind", math.min(1, (h.upAt - h.at) / h.need) * (1 - (now - h.upAt) / CHARGE.unwind)
 		elseif h and h.done and now - h.upAt < CHARGE.spent then
@@ -2238,6 +2247,10 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			self.dim = on and true or false
 			self:Paint()
 		end
+		function row:SetHint(on)
+			self.hint = on and true or false
+			self:Paint()
+		end
 		function row:SetChosen(on)
 			self.chosen = on and true or false
 			self:Paint()
@@ -2262,11 +2275,11 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			if self.field then self.field:Lit(on and self.isField) end
 			-- its number to set: gold between lit arrows while the row is the cursor's
 			if self.number then self.number:SetStepped(on and self.number:IsShown(), true) end
-			local c = self.isField and ((self.dim and not on) and Style.FIELD_HINT or Style.PARCHMENT) or on and Style.GOLD
-				or (self.dim or self.slab) and Style.NAME or Style.PARCHMENT
+			local c = self.isField and ((self.hint and not on) and Style.FIELD_HINT or Style.PARCHMENT)
+				or (self.dim or self.slab and not on) and Style.NAME or on and Style.GOLD or Style.PARCHMENT
 			if held == "full" or held == "landed" then c = Style.CHARGE_WHITE end
 			self.text:SetTextColor(c[1], c[2], c[3], away and 0.55 or 1)
-			if self.icon then Style.IconAlpha(self.icon, self.dim and not on and 0.7 or 1) end
+			if self.icon then Style.IconAlpha(self.icon, self.dim and 0.7 or 1) end
 			-- a slab's outline: full bronze under the cursor, resting dimmer
 			if self.slab then
 				for _, t in ipairs(self.slabArt.sides) do

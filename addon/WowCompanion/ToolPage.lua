@@ -51,7 +51,22 @@
 -- before (fn(item), run as the secure button is clicked, just before its macro: an errand naming itself),
 -- hold (seconds the press must be held, a fn's or a macro's: it acts on the release, its row charging
 -- meanwhile and snapping to gold when it may be let go (Style.Charge), the legend's glyph
--- Blizzard's press-and-hold ring filling meanwhile, with the mouse its foot button; let go early, nothing) },
+-- Blizzard's press-and-hold ring filling meanwhile, with the mouse its foot button; let go early, nothing),
+-- ready (fn() -> whether what a hold acts on takes it now: held its time, it may be let go only once
+-- it does; Sell's post waits so on the house's throttle, under a second, where a row that followed
+-- the throttle would blink) },
+-- cant (a word: the row's press cannot act now. The one rule of every tool page, the player's,
+-- 2026-12-06, "dim means can't act now", the same everywhere: the row is dim and has no press (cross
+-- does nothing), and where its key is said the word stands in the press's place, dim: the legend's
+-- cross, with the mouse a foot button that cannot be clicked. The row keeps its own value: the word
+-- at its right would take Sell's and Posts' prices away from the house and turn every value on a
+-- page to "Busy" for the moment a purchase is out. The page asks the press's own question for the
+-- word (WC.Trade.CanBuy, WC.Mail.CanTake...), the one the press asks first, so the row and the press
+-- cannot disagree. A dim row never presses, nor one whose own press is out (wait); a row that can
+-- act is never dim. A press that is a macro cannot act in a fight, which the page says itself:
+-- "Fight"), hint (a field's words are its hint: nothing typed yet), late (fn(item), called once, as the
+-- row is first drawn or first read for a key: sets what is costly to know of it, its press, cant and
+-- wait, so a list of a hundred rows asks only for those it shows),
 -- wait (the press's answer has not come: a glint along the row), landed (it has come: what tells this
 -- landing from the last, a time; one flash), both the page's to say while it knows them,
 -- slots = { items, active, onCell } (its value a grid of item slots, Style.SlotGrid, in place of its words),
@@ -66,6 +81,7 @@
 -- its own and circle is done) }.
 -- tool.lights = fn() -> { { icon, on }, ... }: the tool's lights at the band's left end on every place
 -- (Auction's: at the house, at the mailbox), a picture each, whole when on.
+-- tool.PressOf(item) -> its press while it can act (the one every key reads), tool.CantOf(item) -> why it cannot, in a word.
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Linked(came, place) a link from another tab: place pushed with that tab's place beneath it,
 -- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
@@ -83,6 +99,29 @@ local LINE_PITCH = 24 -- a panel's line and the room under it
 local TIP_GAP = 24 -- a row's item tooltip from the header band's right end: clear of the window's border
 local ITEM_GAP = 12 -- the panel's item block under its lines
 local tools = {}
+-- why a row's press cannot act now, in a word: the page's own (item.cant), or a macro's in a fight
+-- (its text is set on the secure button only out of one)
+-- what a row left to be asked late (item.late) is asked now, once
+local function settled(it)
+	local late = it.late
+	if late then
+		it.late = nil
+		late(it)
+	end
+end
+local function cantOf(it)
+	settled(it)
+	if it.wait then return nil end -- its own press is out: the wait light says so, never the dim
+	if it.cant then return it.cant end
+	if it.press and it.press.macro and InCombatLockdown() then return "Fight" end
+end
+-- a row's press, while it can act: the one every key, prompt and click reads
+local function pressOf(it)
+	settled(it)
+	if it.dim or it.wait or cantOf(it) then return nil end
+	return it.press
+end
+local held = S.Held -- a hold held its time, what it acts on ready
 -- seconds cross is held for a press that spends or undoes at the house: a buy, an errand's buy, a
 -- cancel (the player: the cancel 2026-12-05, every buy 2026-12-06: never a tap)
 WC.HOLD = 0.8
@@ -128,7 +167,7 @@ local function hideLine(f)
 end
 
 function WC.ToolPage(p, home, name, messages, events)
-	local tool = { nav = WC.Nav.New(home), name = name, items = {} }
+	local tool = { nav = WC.Nav.New(home), name = name, items = {}, PressOf = pressOf, CantOf = cantOf }
 	tools[name] = tool
 	local BX, BY = S.BLEED_X, S.BLEED_Y
 
@@ -584,7 +623,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		tool:Draw()
 	end
 	local function open(item)
-		if item.go and not item.press then tool:Push(item.go) end
+		if item.go and not pressOf(item) then tool:Push(item.go) end
 	end
 	local function hover(item)
 		-- the pointer gone from a row onto the item's area: that row's item stays (to be scrolled)
@@ -636,13 +675,14 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 	end)
 	-- a row opening a place has a chevron
-	local function chevron(it) return it.go ~= nil and not it.press and not it.slab end
+	local function chevron(it) return it.go ~= nil and not pressOf(it) and not it.slab end
 	-- a row that does something: a press, a place, a value to step, square's, triangle's, a menu
 	local function live(it)
-		return (it.press or it.go or it.step or it.edit or it.square or it.more or it.menu) ~= nil
+		return (pressOf(it) or it.go or it.step or it.edit or it.square or it.more or it.menu) ~= nil
 	end
 	-- a row given the content of item i as it comes into view (Style.List paints only those)
 	local function fillRow(row, it, i)
+		settled(it)
 		row:SetLines(it.name or "", it.detail)
 		row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
 		row:SetRight(it.right)
@@ -655,7 +695,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		row:SetSlab(it.slab)
 		row:SetBar(it.bar)
 		row:SetMark(it.mark)
-		row:SetDim(it.dim)
+		row:SetDim(it.dim or cantOf(it) ~= nil)
+		row:SetHint(it.hint)
 		row:SetChosen(i == tool.chosenAt)
 		-- the hold on it (Style.Charge), its answer awaited (it.wait) or come (it.landed: what tells
 		-- one landing from the next, its instant noted as it is first drawn)
@@ -779,8 +820,9 @@ function WC.ToolPage(p, home, name, messages, events)
 	function tool:Press(item)
 		item = item or self:Chosen()
 		if not item then return end
-		if item.press and item.press.fn then
-			item.press.fn(item)
+		local press = pressOf(item)
+		if press and press.fn then
+			press.fn(item)
 			C_Timer.After(0.2, function() if scroll:IsVisible() then tool:Draw() end end)
 		elseif item.go then
 			self:Push(item.go)
@@ -895,13 +937,16 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- word again, dim, until the page's answer comes
 		local h = tool.hold
 		local mine = h and it and h.key == it.key
-		if it and it.press and it.press.words then
-			local full = it.press.hold and mine and not h.upAt and GetTime() - h.at >= h.need
-			out[#out + 1] = { "PAD1", full and S.RELEASE or it.press.words, it.press.hold and true or nil, lit = full or nil,
-				rest = full and it.press.words or nil }
+		local press = it and pressOf(it)
+		if press and press.words then
+			local full = press.hold and mine and not h.upAt and held(h, GetTime())
+			out[#out + 1] = { "PAD1", full and S.RELEASE or press.words, press.hold and true or nil, lit = full or nil,
+				rest = full and press.words or nil }
 		elseif it and it.wait and mine and h.done and h.words then
 			out[#out + 1] = { "PAD1", h.words, dim = true, shown = true }
-		elseif it and it.go then out[#out + 1] = { "PAD1", it.go.title } end
+		elseif it and it.go then out[#out + 1] = { "PAD1", it.go.title }
+		-- a press that cannot act now: why, where its word would stand (cant: no key, no button)
+		elseif it and cantOf(it) then out[#out + 1] = { "PAD1", cantOf(it), dim = true, cant = true } end
 		local under = tool.nav:Under()
 		local clear = place.clear and place.clear(tool)
 		if it and it.edit and tool.editing == it.key then
@@ -1008,7 +1053,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- shows something (a dim door that opens read only: the Counter away from every service)
 		if self.chosen == nil and list.pickAt == nil then
 			for _, it in ipairs(items) do
-				if it.press or (it.go and not it.dim) or it.step then self.chosen = it.key break end
+				if pressOf(it) or (it.go and not it.dim) or it.step then self.chosen = it.key break end
 			end
 			if self.chosen == nil then
 				for _, it in ipairs(items) do
@@ -1075,7 +1120,8 @@ function WC.ToolPage(p, home, name, messages, events)
 	b:SetAttribute("macrotext", ("/run WCToolPress(%q)"):format(name))
 	b:HookScript("PreClick", function()
 		local it = tool:Chosen()
-		if it and it.press and it.press.before then it.press.before(it) end
+		local press = it and pressOf(it)
+		if press and press.before then press.before(it) end
 	end)
 	-- and the one for a press that must be held (press.hold, seconds: Posts' cancel, every buy). The game takes
 	-- such a call only inside a hardware event, and a hold has two: the press and the release. So it
@@ -1088,7 +1134,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- tool.hold is the one hold's record, { key, at, need } from its press, upAt and done from its
 	-- release (done: it had lasted, on the row it began on): what its row draws (Style.Charge) and,
 	-- with the mouse, the foot's button (the bus's LEGEND_HOLD carries it: seconds at the press, nil at
-	-- the release, the record after either)
+	-- the release, the record after either); ready, its press's own: what it acts on takes it now
 	function tool:ShowHold()
 		local h = self.hold
 		local row = h and list:RowOf(h.key)
@@ -1100,7 +1146,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local h = self.hold
 		if not h or h.upAt then return false end
 		h.upAt = GetTime()
-		h.done = it ~= nil and it.key == h.key and h.upAt - h.at >= h.need
+		h.done = it ~= nil and it.key == h.key and held(h, h.upAt)
 		WC.Send("LEGEND_HOLD", nil, h)
 		self:ShowHold()
 		return h.done
@@ -1108,9 +1154,14 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- a hold whose release never reaches its button is let go, not done, where it can no longer be
 	-- finished: the place changed (Push, Pop), the page hidden, a fight begun (it stood "full" for
 	-- good otherwise, its light running on)
+	-- and what a fight changes of the rows (a macro's press) is drawn as it begins and ends
 	local fights = CreateFrame("Frame")
 	fights:RegisterEvent("PLAYER_REGEN_DISABLED")
-	fights:SetScript("OnEvent", function() tool:LetGo(nil) end)
+	fights:RegisterEvent("PLAYER_REGEN_ENABLED")
+	fights:SetScript("OnEvent", function(_, event)
+		if event == "PLAYER_REGEN_DISABLED" then tool:LetGo(nil) end
+		tool:Later()
+	end)
 	local holdButton = "WCToolHold" .. name
 	local hb = CreateFrame("Button", holdButton, UIParent, "SecureActionButtonTemplate")
 	local releaseText = ("/run WCToolRelease(%q)"):format(name)
@@ -1121,8 +1172,10 @@ function WC.ToolPage(p, home, name, messages, events)
 	hb:SetScript("PreClick", function(self, _, down)
 		local it = tool:Chosen()
 		if down then
-			local need = it and it.press and it.press.hold
-			tool.hold = need and { key = it.key, at = GetTime(), need = need, words = it.press.words } or nil
+			-- a row that cannot act now begins no hold: nothing fills for nothing
+			local press = it and pressOf(it)
+			local need = press and press.hold
+			tool.hold = need and { key = it.key, at = GetTime(), need = need, words = press.words, ready = press.ready } or nil
 			if need then
 				WC.Send("LEGEND_HOLD", need, tool.hold)
 				tool:ShowHold()
@@ -1130,10 +1183,11 @@ function WC.ToolPage(p, home, name, messages, events)
 			if not InCombatLockdown() and self:GetAttribute("macrotext") ~= releaseText then self:SetAttribute("macrotext", releaseText) end
 			return
 		end
-		local macro = it and it.press and it.press.macro
-		if not macro or InCombatLockdown() then return end
+		local press = it and pressOf(it)
+		local macro = press and press.macro
+		if not macro then return end
 		local lasted = tool:LetGo(it)
-		if lasted and it.press.before then it.press.before(it) end
+		if lasted and press.before then press.before(it) end
 		self:SetAttribute("macrotext", lasted and macro or "")
 	end)
 	-- the release done, the button back to the release's text: never left armed with a row's macro
@@ -1177,10 +1231,11 @@ function WC.ToolPage(p, home, name, messages, events)
 		crossButton = function()
 			local it = tool:Chosen()
 			-- a press that must be held is the hold button's, whatever it does (a fn's or a macro's)
-			if not (it and it.press and (it.press.secure or it.press.hold)) then return nil end
-			if it.press.hold then return holdButton end
+			local press = it and pressOf(it)
+			if not (press and (press.secure or press.hold)) then return nil end
+			if press.hold then return holdButton end
 			-- the button's macro: the step's own, else the tab's press; set only out of a fight
-			local text = it.press.macro or ("/run WCToolPress(%q)"):format(name)
+			local text = press.macro or ("/run WCToolPress(%q)"):format(name)
 			if b:GetAttribute("macrotext") ~= text then
 				if InCombatLockdown() then return nil end
 				b:SetAttribute("macrotext", text)
@@ -1189,7 +1244,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		end,
 		cross = function()
 			local it = tool:Chosen()
-			if it and not (it.press and (it.press.secure or it.press.hold)) then tool:Press(it) end
+			local press = it and pressOf(it)
+			if it and not (press and (press.secure or press.hold)) then tool:Press(it) end
 		end,
 		square = function()
 			local it = tool:Chosen()
@@ -1264,8 +1320,9 @@ function WCToolRelease(name)
 	local tool = tools[name]
 	if not tool then return end
 	local it = tool:Chosen()
-	if tool:LetGo(it) and it.press and it.press.hold then
-		it.press.fn(it)
+	local press = it and pressOf(it)
+	if tool:LetGo(it) and press and press.hold then
+		press.fn(it)
 		C_Timer.After(0.2, function() if tool.page.scroll:IsVisible() then tool:Draw() end end)
 	end
 end
@@ -1274,8 +1331,9 @@ function WCToolPress(name)
 	local tool = tools[name]
 	local it = tool and tool:Chosen()
 	-- a press that must be held is the hold button's alone (WCToolRelease), never this one's
-	if it and it.press and it.press.secure and it.press.fn and not it.press.hold then
-		it.press.fn(it)
+	local press = it and pressOf(it)
+	if press and press.secure and press.fn and not press.hold then
+		press.fn(it)
 		C_Timer.After(0.2, function() if tool.page.scroll:IsVisible() then tool:Draw() end end)
 	end
 end

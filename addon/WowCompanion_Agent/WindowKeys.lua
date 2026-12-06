@@ -17,7 +17,9 @@
 --                                  Compendium's Map), never a drawer
 --   pad.stick()                    R3, the right stick's click (the map's zoom mode)
 --   pad.prompts()                  the legend's { { key, words, hold }, ... } for the page's own
---                                  keys; `shown` on one whose mouse form is on the page already
+--                                  keys; `shown` on one whose mouse form is on the page already;
+--                                  `cant` on one whose press cannot act now (its words why, dim):
+--                                  no key clicks it, the foot's button for it cannot be clicked
 
 --   pad.circle                     circle, while the page sets it (a mode of the page's
 --                                  to leave); unset, circle is Blizzard's close
@@ -428,7 +430,9 @@ function WC.Window.KeyPrompts(w)
 	if menu and #menu > 0 then out[#out + 1] = { "PAD4", "Menu" } end
 	for _, p in ipairs(pad and pad.prompts and pad.prompts() or {}) do out[#out + 1] = p end
 	local map = keyMap(pad)
-	for _, p in ipairs(out) do p.button = p.button or map[p[1]] end
+	for _, p in ipairs(out) do
+		if not p.cant then p.button = p.button or map[p[1]] end
+	end
 	return out
 end
 
@@ -444,10 +448,12 @@ WC.Module("WindowMenu"):On("PAGE_MENU", function() WC.Window.Menu() end)
 -- down edge, AnyDown, whatever the CVar), run as the left mouse button comes up, as Blizzard's
 -- buttons act. A press that must be held is held on its button: the key's button goes down with the
 -- mouse button (the hold's clock) and is let go with it, the foot button drawing the hold as its row
--- does (Style.Charge, from LEGEND_HOLD's record). A d-pad axis (a value to step) is its words between two arrows, each the
+-- does (Style.Charge, from LEGEND_HOLD's record). A press that cannot act now (`cant`) keeps its
+-- place as a button that cannot be clicked, dim, its word why. A d-pad axis (a value to step) is its words between two arrows, each the
 -- key's way, held while the mouse button is (a held move repeats as the key's does). Made at load (a
 -- secure frame, and never a frame made with a parent once the window is built); set out of a fight.
 local FOOT_MOST = 6
+local CANT = 0.45 -- a foot button whose press cannot act now
 local presses, steppers = {}, {}
 for i = 1, FOOT_MOST do
 	local b = CreateFrame("Button", "WCFootPress" .. i, UIParent, "SecureActionButtonTemplate")
@@ -517,7 +523,24 @@ function WC.Window.FootFor(window, parts)
 	local out, np, ns = {}, 0, 0
 	for _, part in ipairs(parts) do
 		local target = not part.shown and part.button
-		if type(target) == "string" and _G[target] and np < FOOT_MOST then
+		if part.cant and np < FOOT_MOST then
+			np = np + 1
+			local b = presses[np]
+			if not b.footed then
+				WC.Style.ButtonLook(b)
+				b.footed = true
+			end
+			if b:GetAttribute("macrotext") ~= "" then b:SetAttribute("macrotext", "") end
+			if b.hold then
+				b:RegisterForClicks("LeftButtonUp")
+				b.hold = false
+			end
+			b.target = nil
+			b:EnableMouse(false)
+			b:SetAlpha(CANT)
+			b:SetLabel(part[2])
+			out[#out + 1] = placed(b, window)
+		elseif type(target) == "string" and _G[target] and np < FOOT_MOST then
 			np = np + 1
 			local b = presses[np]
 			if not b.footed then
@@ -533,6 +556,8 @@ function WC.Window.FootFor(window, parts)
 				b.hold = hold
 			end
 			b.target = target
+			b:EnableMouse(true)
+			b:SetAlpha(1)
 			-- one width whatever it says: a held one says Release at full
 			b:SetLabel(part[2], hold and (part.rest or WC.Style.RELEASE) or nil)
 			out[#out + 1] = placed(b, window)
