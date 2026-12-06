@@ -2958,26 +2958,43 @@ do
 	local said
 	for _, p in ipairs(BOOKPAGE.pad.prompts()) do if p[1] == "PAD1" then said = p[2] end end
 	if said ~= "Target and mark" then problem("the legend's cross on Target and mark says %s", tostring(said)) end
-	-- with the mouse the button covers the row while the pointer is on it, and lets go of a row
-	-- painted with another item or hidden (a scroll, a redraw): a click never lands on another row
+	-- with the mouse: the press is the window's foot's (the legend's cross, said as with the pad), never
+	-- a click on the row, which chooses it; the pointer over another row moves the preview, never the
+	-- cursor; a right click is triangle's (the bus's PAGE_MENU); circle out is the back arrow's
+	-- (shown), never a foot button (a function of its own: the chunk is at Lua's 200 locals)
+	MOUSE = true
+	;(function()
 	local row, other
 	for _, b in pairs(UI.painted) do
-		if b.item and b.item.key == "target" then row = b elseif b.item and not other then other = b.item end
+		if b.item and b.item.key == "target" then row = b elseif b.item and b.stop and not other then other = b end
 	end
 	if not (row and other) then problem("npc 900's page painted no Target and mark row") else
-		UI.cover(row)
-		if not (WCBookPress:IsShown() and WCBookPress.over == row) then problem("the pointer on Target and mark: no cover") end
-		UI.paintRow(row, row.item)
-		if WCBookPress.over ~= row then problem("the cover let go of its row painted again the same") end
-		UI.paintRow(row, other)
-		if WCBookPress:IsShown() or WCBookPress.over then problem("the cover stayed on a row painted with %s", tostring(other.key)) end
-		UI.paintRow(row, UI.items[UI.stops[UI.sel]])
-		UI.cover(row)
-		row:Hide()
-		if row.scripts.OnHide then row.scripts.OnHide(row) end
-		if WCBookPress:IsShown() or WCBookPress.over then problem("the cover stayed on a hidden row") end
-		row:Show()
+		local sentWas, sent = WC.Send, {}
+		WC.Send = function(msg) sent[#sent + 1] = msg end
+		local shownWas = WCBookPress:IsShown()
+		row.scripts.OnClick(row, "LeftButton")
+		if WCBookPress:IsShown() ~= shownWas or UI.items[UI.stops[UI.sel]].key ~= "target" then
+			problem("a click on Target and mark: the cursor on %s, the press shown %s", tostring(UI.items[UI.stops[UI.sel]].key), tostring(WCBookPress:IsShown()))
+		end
+		local cross, back
+		for _, p in ipairs(BOOKPAGE.pad.prompts()) do
+			if p[1] == "PAD1" then cross = p[2] elseif p[1] == "PAD2" then back = p end
+		end
+		if cross ~= "Target and mark" or BOOKPAGE.pad.crossButton() ~= "WCBookPress" then
+			problem("with the mouse the foot's cross on Target and mark: %s, its button %s", tostring(cross), tostring(BOOKPAGE.pad.crossButton()))
+		end
+		if not (back and back.shown) then problem("with the mouse circle out is a foot button, not the back arrow's") end
+		local sel = UI.sel
+		other.scripts.OnEnter(other)
+		if UI.sel ~= sel or UI.hoverAt ~= other.stop then problem("the pointer over another row: the cursor %d (was %d), the preview's %s", UI.sel, sel, tostring(UI.hoverAt)) end
+		other.scripts.OnLeave(other)
+		if UI.hoverAt ~= nil then problem("the pointer gone from the rows, the preview still on %s", tostring(UI.hoverAt)) end
+		row.scripts.OnClick(row, "RightButton")
+		if sent[#sent] ~= "PAGE_MENU" then problem("a right click on a row: %s, not triangle's", tostring(sent[#sent])) end
+		WC.Send = sentWas
 	end
+	end)()
+	MOUSE = false
 	WCBookPress:SetAttribute("macrotext", "/other")
 	InCombatLockdown = function() return true end
 	if BOOKPAGE.pad.crossButton() ~= nil or WCBookPress:GetAttribute("macrotext") ~= "/other" then problem("the press's macro set in a fight") end

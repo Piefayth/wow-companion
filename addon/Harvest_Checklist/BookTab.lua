@@ -33,8 +33,10 @@
 -- axis: up and down along the page's rows, left and right sideways (a List's filter chips, Home's
 -- tiles), cross in (or the row's one action), circle out a level (at Home the window's own), square
 -- Guide me (the one aim, WC.Aim, at the thing under the cursor), triangle the Map of what the page
--- holds. With the mouse a row is hovered (the preview follows) and clicked (in); the trail's back
--- arrow and every crumb pop to their place.
+-- holds. With the mouse a row is hovered (the preview follows it, the cursor staying where it is) and
+-- clicked (chosen, then in, or its box to type in; never a press, which with every other key the
+-- legend would say is a button in the window's foot, WindowKeys.lua), a right click is triangle; the
+-- trail's back arrow and every crumb pop to their place.
 -- Lists that depend on where the player stands are sorted when entered and when popped back to;
 -- while looked at, distances tick in place and rows never move under the cursor: a thing new to
 -- the list goes after the rows held. Loading never blocks: Home's status line (a line of its own
@@ -4759,10 +4761,6 @@ function UI.layShapes()
 	end
 	laid.show()
 	if k then UI.scaleShapes(k) end
-	if UI.heatButton then
-		UI.heatButton:SetShown(WC.Mouse() and E.heatKey ~= nil)
-		UI.heatButton:SetText(UI.heat and "Heat: on" or "Heat: off")
-	end
 end
 -- the canvas at k pixels a yard: the layers scaled to it; their lines set again once the camera
 -- has settled past laid.SPAN from the scale they were set at
@@ -5104,7 +5102,7 @@ function UI.factRows(rows, y)
 end
 
 local function drawPreview()
-	local it = UI.items[UI.stops[UI.sel] or 0]
+	local it = UI.items[UI.stops[WC.Mouse() and UI.hoverAt or UI.sel] or 0]
 	local top = nav:Top()
 	local item = WC.Market and UI.previewItem(it, top)
 	local f = item and MK.facts(top.place.house or MK.house(), item, true)
@@ -5563,13 +5561,10 @@ local function makeRow(i)
 	b.dot:SetPoint("LEFT", b.icon, "TOPRIGHT", -3, -1)
 	if WC.HasAtlas(ART.mark) then b.dot:SetAtlas(ART.mark) end
 	S.Hover(b)
-	-- the press's cover lets go of a row that leaves (UI.cover)
-	b:HookScript("OnHide", function(self) if UI.press.over == self then UI.uncover() end end)
-	b:RegisterForClicks("LeftButtonUp")
+	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	b:SetScript("OnEnter", function(self)
 		if not WC.Mouse() or not self.stop then return end
-		UI.choose(self.stop)
-		if self.item and self.item.secure then UI.cover(self) end
+		UI.hover(self.stop)
 		if self.item and self.item.link then
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 			local l = self.item.link
@@ -5578,10 +5573,14 @@ local function makeRow(i)
 			GameTooltip:Show()
 		end
 	end)
-	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	b:SetScript("OnClick", function(self)
+	b:SetScript("OnLeave", function(self)
+		GameTooltip:Hide()
+		if UI.hoverAt == self.stop then UI.hover(nil) end
+	end)
+	b:SetScript("OnClick", function(self, button)
 		if not self.stop then return end
 		UI.choose(self.stop)
+		if button == "RightButton" then return WC.Send("PAGE_MENU") end
 		UI.cross()
 	end)
 	UI.rowPool[i] = b
@@ -5711,36 +5710,13 @@ local function rowOf(i) return UI.painted[i] end
 UI.DIM = { 0.55, 0.53, 0.5 }
 UI.UNSEEN = { 0.76, 0.73, 0.66 }
 -- The page's secure button (WCBookPress) for a row that is the player's press (it.secure, its macro):
--- made at load, parented to UIParent (never a frame made inside the window once built). Cross clicks
--- it through the window's binding (pad.crossButton), armed with the chosen row's macro. With the mouse
--- it covers the press row while the pointer is on it, anchored there only then (a protected frame
--- anchored to a row would hold the row still in a fight), the row's hover light held meanwhile, and
--- lets go as the pointer leaves, the row is painted with anything else or hidden (a scroll, a redraw:
--- a click never lands on another row), the page hides or a fight begins
--- (ADDON_RESTRICTION_STATE_CHANGED, Activating: the call is still taken then). Its macro is set only
--- out of a fight
+-- made at load, parented to UIParent (never a frame made inside the window once built), never shown.
+-- Cross clicks it through the window's binding (pad.crossButton), and with the mouse the window's
+-- foot, armed with the chosen row's macro. Its macro is set only out of a fight
 UI.press = CreateFrame("Button", "WCBookPress", UIParent, "SecureActionButtonTemplate")
 UI.press:RegisterForClicks("AnyDown")
 UI.press:SetAttribute("type", "macro")
 UI.press:Hide()
-UI.pressFight = CreateFrame("Frame")
-function UI.uncover()
-	if InCombatLockdown() and not UI.pressFight.activating then return end
-	if UI.press.over then UI.press.over:UnlockHighlight() end
-	UI.press.over, UI.press.item = nil, nil
-	UI.press:Hide()
-	UI.press:ClearAllPoints()
-end
-UI.press:HookScript("OnLeave", function() UI.uncover() end)
-if Enum.AddOnRestrictionType and Enum.AddOnRestrictionState
-	and pcall(UI.pressFight.RegisterEvent, UI.pressFight, "ADDON_RESTRICTION_STATE_CHANGED") then
-	UI.pressFight:SetScript("OnEvent", function(self, _, kind, state)
-		if kind ~= Enum.AddOnRestrictionType.Combat or state ~= Enum.AddOnRestrictionState.Activating then return end
-		self.activating = true
-		UI.uncover()
-		self.activating = nil
-	end)
-end
 -- the button's macro set to macro (out of a fight only): its name, or nil when it cannot be now
 function UI.armPress(macro)
 	if UI.press:GetAttribute("macrotext") ~= macro then
@@ -5749,19 +5725,7 @@ function UI.armPress(macro)
 	end
 	return "WCBookPress"
 end
--- the pointer come onto row b, a press: the button over it
-function UI.cover(b)
-	if InCombatLockdown() or not UI.armPress(b.item.secure) then return end
-	UI.press.over, UI.press.item = b, b.item
-	b:LockHighlight()
-	UI.press:ClearAllPoints()
-	UI.press:SetAllPoints(b)
-	UI.press:SetFrameStrata(b:GetFrameStrata())
-	UI.press:SetFrameLevel(b:GetFrameLevel() + 5)
-	UI.press:Show()
-end
 function UI.paintRow(b, it)
-	if UI.press.over == b and UI.press.item ~= it then UI.uncover() end
 	if it.wordsStale then UI.reword(it) end
 	local atlas = it.atlas and WC.HasAtlas(it.atlas) and it.atlas or nil
 	local icon = atlas or it.icon or false
@@ -6572,6 +6536,8 @@ local function draw()
 	end
 	if not want then want = math.max(1, math.min(ent.row or 1, #UI.stops)) end
 	UI.sel = #UI.stops > 0 and want or 0
+	-- the rows laid anew: the pointer's stop is read again as it moves
+	UI.hoverAt = nil
 	ent.taken = nil
 	for _, b in ipairs(UI.rowPool) do if b:IsShown() then UI.setLit(b, b.stop == UI.sel) end end
 	local it = UI.items[UI.stops[UI.sel] or 0]
@@ -6657,6 +6623,13 @@ function UI.reword(it)
 	end
 end
 
+-- the pointer over stop i (nil: off the rows): the preview follows it, the cursor stays (the foot's
+-- buttons act on the cursor's row, and the pointer crosses rows on its way to them)
+function UI.hover(i)
+	if UI.hoverAt == i then return end
+	UI.hoverAt = i
+	drawPreview()
+end
 -- the cursor onto stop i (its row lit, the preview following)
 function UI.choose(i)
 	if i < 1 or i > #UI.stops then return end
@@ -7395,13 +7368,7 @@ local function build(p)
 	UI.marks = CreateFrame("Frame", nil, UI.canvas)
 	UI.marks:SetAllPoints()
 	UI.marks:SetFrameLevel(artFrame:GetFrameLevel() + 3)
-	-- the heat map's switch for the mouse (R3 on the pad)
-	UI.heatButton = CreateFrame("Button", nil, UI.mini, "UIPanelButtonTemplate")
-	UI.heatButton:SetSize(72, 18)
-	UI.heatButton:SetPoint("TOPRIGHT", -4, -4)
-	UI.heatButton:SetFrameLevel(artFrame:GetFrameLevel() + 6)
-	UI.heatButton:SetScript("OnClick", function() UI.toggleHeat() end)
-	UI.heatButton:Hide()
+
 	UI.arrow = UI.marks:CreateTexture(nil, "OVERLAY", nil, 7)
 	if R.Atlas("UI-WorldMapArrow") then UI.arrow:SetAtlas("UI-WorldMapArrow") else UI.arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
 	UI.arrow:SetSize(ARROW, ARROW)
@@ -7665,18 +7632,19 @@ WC.Companion.AddTab("Compendium", function(p)
 		end,
 		first = function() return UI.shift end,
 		-- the foot's words: cross names the row it goes into (or its action), circle the place behind
+		-- (with the mouse the trail's back arrow and the window's close: `shown`), the chips' Kind
+		-- (clicked) too
 		prompts = function()
-			if WC.Mouse() then return {} end
 			local out = {}
 			if nav:Top().place.kind == "map" then
 				if UI.mapChosen then out[1] = { "PAD1", nameOf(UI.mapChosen.e) } end
-				out[#out + 1] = { "PAD2", M.name(nav:Under().place) }
+				out[#out + 1] = { "PAD2", M.name(nav:Under().place), shown = true }
 				out[#out + 1] = { "PAD4", "Unwalked" }
 				if E.heatKey then out[#out + 1] = { "PADRSTICK", UI.heat and "Heat off" or "Heat" } end
 				return out
 			end
 			if nav:Top().place.kind == "chart" then
-				out[1] = { "PAD2", M.name(nav:Under().place) }
+				out[1] = { "PAD2", M.name(nav:Under().place), shown = true }
 				out[2] = { "DIRPADHORIZONTAL", "Time" }
 				out[3] = { "DIRPADVERTICAL", nav:Top().place.house or MK.house() or "House" }
 				out[4] = { "PAD4", ("Range: %s"):format(UI.CHART_RANGES[nav:Top().range or 3][2]) }
@@ -7689,8 +7657,9 @@ WC.Companion.AddTab("Compendium", function(p)
 				if not it.box or FX.canType() then out[1] = { "PAD1", it.actWords or "Open" } end
 			elseif it and it.go then out[1] = { "PAD1", M.name(it.go) } end
 			local under = nav:Under()
-			out[#out + 1] = { "PAD2", under and M.name(under.place) or (FX.asked() and "Clear") or "Close" }
-			if UI.model and UI.model.chips then out[#out + 1] = { "DIRPADHORIZONTAL", "Kind" }
+			out[#out + 1] = { "PAD2", under and M.name(under.place) or (FX.asked() and "Clear") or "Close",
+				shown = under ~= nil or not FX.asked() }
+			if UI.model and UI.model.chips then out[#out + 1] = { "DIRPADHORIZONTAL", "Kind", shown = true }
 			elseif UI.previewChartable then out[#out + 1] = { "DIRPADHORIZONTAL", UI.previewMap and "Prices" or "Map" } end
 			if nav:Top().place.kind ~= "home" then out[#out + 1] = { "PAD4", "Map" } end
 			if E.heatKey and UI.mini:IsShown() then out[#out + 1] = { "PADRSTICK", UI.heat and "Heat off" or "Heat" } end
@@ -7760,7 +7729,7 @@ WC.Companion.AddTab("Compendium", function(p)
 		if moved then UI.retext(map, x, y) end
 	end))
 	p:HookScript("OnHide", function()
-		UI.uncover()
+		UI.hoverAt = nil
 		L.W.reset()
 		FX.done(true)
 		C.BookWork()
