@@ -1133,7 +1133,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		local place = tool:Top()
 		if not (place.progress and progress:IsShown()) then return end
 		local done, total, words = place.progress(tool)
-		if done == nil then return tool:Draw() end
+		-- the bar done: the page drawn in the next frame's one budget (a draw here stacked on a slice)
+		if done == nil then return tool:Later() end
 		local key = ("%s/%s/%s"):format(done, total or 1, words or "")
 		if key ~= said then said = key progress:Set(done, total or 1, words) end
 	end)

@@ -61,8 +61,9 @@ local function versionOf(link) return link and Mk().Version(link) or nil end
 -- and how many units are up with no buyout (bid only). version (a gear version's bonuses, "" the
 -- plain one): that version's alone (its price is that version's: other versions' rungs beside it
 -- read as its competition, the player, 2026-12-06)
-local function ladder(id, version)
-	local l = open() and T().Fresh(id, 60)
+-- as: a version's own look (Sell's: T.As of its bag item's key), read before the item's
+local function ladder(id, version, as)
+	local l = open() and (as and T().Fresh(as, 60) or T().Fresh(id, 60))
 	if l then
 		local bids = 0
 		for _, b in ipairs(l.bids or {}) do bids = bids + b.units end
@@ -88,14 +89,14 @@ end
 
 -- the chart and the ladder beside a row: the reason for its price
 -- bare: the ladder alone (a page that sets the post: no heading, nothing worked out from it)
-local function reason(id, asking, lines, bare, version)
+local function reason(id, asking, lines, bare, version, as)
 	local reads = {}
 	for _, r in ipairs(Mk().Series(house(), id)) do reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
 	tool:ShowChart(#reads > 0)
 	if #reads > 0 then
 		tool.chart:Plot(reads, asking, nil, 14 * 86400, time(), false)
 	end
-	local rungs, age, bidOnly = ladder(id, version)
+	local rungs, age, bidOnly = ladder(id, version, as)
 	if not bare then lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" } end
 	-- six rungs where the panel has the lines for them and the facts under them (its label, yours,
 	-- up to six facts); in a lower panel the far rungs go first, never the facts
@@ -135,13 +136,22 @@ end
 -- the house's listings of an item, asked once a row wants them and none is fresh: one look out at
 -- a time (looks sent together lose answers, Trade.lua); the page draws again as it answers
 local asked
-local function wantLook(id, again)
-	if asked or not open() or (not again and T().Fresh(id)) then return end
-	asked = id
-	T().Look(id, function()
+-- a kind's look: its bag item's exact item key (the house's buy search of that version: Blizzard's Sell
+-- tab's sell search is never answered on Forever), kept as T.As(key); away, none
+local function lookOf(e)
+	if not open() then return nil, e.id end
+	local ok, key = pcall(C_AuctionHouse.GetItemKeyFromItem, ItemLocation:CreateFromBagAndSlot(e.bag, e.slot))
+	if not (ok and key) then return nil, e.id end
+	return key, T().As(key)
+end
+local function wantLook(e, again)
+	local key, as = lookOf(e)
+	if asked or not open() or (not again and T().Fresh(as)) then return end
+	asked = as
+	T().Look(e.id, function()
 		asked = nil
 		if tool then tool:Later() end
-	end)
+	end, key)
 end
 -- where a kind's post stands, said on the page it is pressed on (never in chat: the press is a
 -- quiet one): whether cross posts now, its words, and the state's word when it is not "ready".
@@ -157,10 +167,11 @@ local function postState(e, asking, chosen)
 	if not open() then return false end
 	if p then return false, nil, "Waiting" end
 	if not C_AuctionHouse.IsThrottledMessageSystemReady() then return false, nil, "House busy" end
-	if chosen and not T().Fresh(e.id) then
+	local _, as = lookOf(e)
+	if chosen and not T().Fresh(as) then
 		-- its last look read nothing: said, and asked again only by Refresh (square)
-		if T().LookFailed(e.id) and not T().Looking(e.id) then return false, nil, "No answer" end
-		wantLook(e.id)
+		if T().LookFailed(as) and not T().Looking(as) then return false, nil, "No answer" end
+		wantLook(e)
 		return false, nil, "Reading"
 	end
 	return true, ("Post for %s"):format(sum)
@@ -205,7 +216,7 @@ local versionName = X.VersionName
 -- panel with text")
 local function sellPanel(t, e)
 	local asking = WC.AuctionAsking(e.key) or e.p
-	local lines = reason(e.id, (e.post or e.unpriced) and asking or nil, {}, true, versionOf(e.link))
+	local lines = reason(e.id, (e.post or e.unpriced) and asking or nil, {}, true, versionOf(e.link), select(2, lookOf(e)))
 	postNews(e, lines)
 	for _, l in ipairs(e.whyLines or {}) do lines[#lines + 1] = l end
 	if e.up then lines[#lines + 1] = { text = "One up already", kind = "dim" } end
@@ -223,7 +234,7 @@ end
 -- the price a step from another (0: none yet) along the other sellers and the usual band
 local function stepPrice(e, from, dir)
 	local lo, hi = band(e.id)
-	return B.AskStep(B.AskPlaces((ladder(e.id, versionOf(e.link))), lo, hi), from, dir)
+	return B.AskStep(B.AskPlaces((ladder(e.id, versionOf(e.link), select(2, lookOf(e)))), lo, hi), from, dir)
 end
 
 -- One kind's Sell page: what its post is, each a row with its value (left and right change it; cross
@@ -261,7 +272,7 @@ local function sellPlace(key)
 		if not e then return {} end
 		-- square at the house: the other sellers asked again now, what is shown kept whole until the new
 		-- look has ended
-		place.square = open() and { words = "Refresh", fn = function() wantLook(e.id, true) end } or nil
+		place.square = open() and { words = "Refresh", fn = function() wantLook(e, true) end } or nil
 		place.title, icon = e.name or itemName(e.id) or WAIT, C_Item.GetItemIconByID(e.id)
 		local asking = WC.AuctionAsking(key) or e.p
 		local rows = {}

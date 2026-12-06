@@ -215,7 +215,7 @@ local purchase = WC.PurchaseModel.New({
 		return Ledger.Fits(trades(), id, units, limit)
 	end,
 	search = function(id)
-		return WC.ReadModel.SearchItem(C_AuctionHouse, id, { { sortOrder = Enum.AuctionHouseSortOrder.Buyout, reverseSort = false } }, false)
+		C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(id), { { sortOrder = Enum.AuctionHouseSortOrder.Buyout, reverseSort = false } }, false)
 	end,
 	after = function(s_, fn) C_Timer.After(s_, fn) end,
 })
@@ -314,14 +314,16 @@ local reads = WC.ReadModel.New({
 	now = time, clock = GetTime, after = C_Timer.After, name = name, coins = money, send = WC.Send,
 	fail = function(err) geterrorhandler()(err) end,
 })
--- T.Look(itemID, onDone): onDone(text, look) once the house answered, or (text) with why not; the bus
--- says AH_LOOK(itemID) as a look is the item's: at each batch of a first look, at the end of one asked
--- again over a look held (that one shown whole meanwhile); T.Looking(itemID) while one is being read.
+-- T.Look(itemID, onDone, key): onDone(text, look) once the house answered, or (text) with why not; key
+-- (optional) one version's exact item key (a bag item's), its look kept as T.As(key) (else the item's
+-- ID); the bus says AH_LOOK(as) as a look is kept: at each batch of a first look, at the end of one
+-- asked again over a look held (that one shown whole meanwhile); T.Looking(as) while one is being read.
 -- T.Browse({ words, filters }): the house asked what it lists (filters: a category's itemClassFilters); T.Browsed() -> { [itemID] = { up, low,
 -- at } } this visit, the bus saying AH_BROWSED as each browse ends. T.Fresh(itemID, seconds), T.Stale(itemID).
 -- T.Live(itemID, house) -> the newest look (any age), this visit's browse of it; T.LiveText(itemID, house)
 -- the same as text, each with its age.
 T.Look, T.Browse, T.Browsed, T.Fresh, T.Stale, T.Looking = reads.Look, reads.Browse, reads.Browsed, reads.Fresh, reads.Stale, reads.Looking
+T.As = WC.ReadModel.As
 -- T.LookFailed(itemID) -> { why, at } when its last look this visit read nothing (unanswered, not sent)
 T.LookFailed = reads.Failed
 T.Live, T.LiveText, T.LookText = reads.Live, reads.LiveText, reads.LookText
@@ -562,7 +564,7 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "ITEM_SEARCH_
 	"AUCTION_MULTISELL_START", "AUCTION_MULTISELL_UPDATE", "AUCTION_MULTISELL_FAILURE",
 	"AUCTION_HOUSE_THROTTLED_MESSAGE_SENT", "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED",
 	"AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED",
-	"AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "ITEM_KEY_ITEM_INFO_RECEIVED", "OWNED_AUCTIONS_UPDATED",
+	"AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "OWNED_AUCTIONS_UPDATED",
 	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_MONEY",
 	"AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE" }) do
 	f:RegisterEvent(e)

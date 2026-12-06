@@ -6,10 +6,10 @@
 --                                         house's quote, Buy (ConfirmCommoditiesPurchase), its answer;
 --                                         with the sum the page showed (expect), a quote within it
 --                                         is bought by the same press, a dearer one held
---   looking -> priced -> sent -> ended    an item sold by the listing (WCAHBuy): the search finds its
---                                         cheapest listing of any version (gear's search asks every
---                                         one, ReadModel.SearchItem), the quote names that listing's
---                                         own link, and the next press bids on that very auction
+--   looking -> priced -> sent -> ended    an item sold by the listing (WCAHBuy): the search (its bare
+--                                         key's: a random-suffix item's plain version alone) finds its
+--                                         cheapest listing, the quote names that listing's own link,
+--                                         and the next press bids on that very auction
 --   sent -> ended                         one listing at its buyout (the Buy page's one press: PlaceBid)
 -- A press is never sent twice: once sent, a press answers "still buying" until the house answers.
 -- A quote ends as a state: its time out (GetQuoteDurationRemaining 0, asked by Tick), the page left

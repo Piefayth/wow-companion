@@ -271,7 +271,10 @@ C_Item = {
 	GetItemInventoryTypeByID = function() return 6 end,
 }
 C_AuctionHouse = { GetCancelCost = function() return 12 end,
-	GetAuctionItemSubClasses = function(c) return c == 7 and { 6, 0, 5 } or {} end, IsThrottledMessageSystemReady = function() return not THROTTLED end }
+	GetAuctionItemSubClasses = function(c) return c == 7 and { 6, 0, 5 } or {} end, IsThrottledMessageSystemReady = function() return not THROTTLED end,
+	-- a bag item's exact key: a version's (KEYS[bag..":"..slot]: { itemID, itemLevel, itemSuffix }), else its bare one
+	GetItemKeyFromItem = function(loc) return KEYS and KEYS[loc[1] .. ":" .. loc[2]] or nil end }
+ItemLocation = { CreateFromBagAndSlot = function(_, bag, slot) return { bag, slot } end }
 PRESSED = {}
 function WCAuctionPost(key) PRESSED[#PRESSED + 1] = "post " .. tostring(key) end
 function WCAHPrice(id, n, limit, expect) PRESSED[#PRESSED + 1] = ("price %d %d %s"):format(id, n, tostring(expect)) end
@@ -358,9 +361,13 @@ WC.Trade = {
 		if LOOK and LOOK.id == id then return LOOK end
 		if not NOLOOKS and not seconds then return { id = id, rows = {} } end
 	end,
-	Look = function(id) ASKED_LOOKS[#ASKED_LOOKS + 1] = id end,
+	Look = function(id, _, key) ASKED_LOOKS[#ASKED_LOOKS + 1] = key and WC.Trade.As(key) or id end,
 	Stale = function(id) STALED = id if LOOK and LOOK.id == id then LOOK = nil end end,
 	Looking = function(id) return LOOKING == id end,
+	As = function(key)
+		if (key.itemLevel or 0) == 0 and (key.itemSuffix or 0) == 0 then return key.itemID end
+		return ("%d:%d:%d"):format(key.itemID, key.itemLevel or 0, key.itemSuffix or 0)
+	end,
 	LookFailed = function(id) return FAILED and FAILED[id] end,
 	-- the house asked what it lists (a kind's place entered, Find's words let go of), and its answers
 	Browse = function(q) BROWSES[#BROWSES + 1] = q end,
@@ -542,6 +549,10 @@ PLAN = {
 MARKS, ASK = {}, {}
 local function rowOf(key) for _, it in ipairs(tool.items) do if it.key == key then return it end end end
 NOLOOKS, ASKED_LOOKS = true, {}
+-- the row's bag item a version (its exact item key): its look is that key's (the buy search of that
+-- version), kept as its own
+PLAN[1].bag, PLAN[1].slot = 0, 1
+KEYS = { ["0:1"] = { itemID = 4234, itemLevel = 0, itemSuffix = 7 } }
 tool.chosen = "sell:4234"
 tool:Draw()
 out.reading_right = rowOf("sell:4234").right
@@ -549,7 +560,7 @@ out.reading_button = pad.crossButton()
 out.reading_other = rowOf("sell:2318").right
 out.reading_asked = table.concat(ASKED_LOOKS, ",")
 -- its look read nothing (the house never answered): said, never asked again at each draw; Refresh asks
-FAILED = { [4234] = { why = "LOOK 4234: the house did not answer in 5 s." } }
+FAILED = { ["4234:0:7"] = { why = "LOOK 4234:0:7: the house did not answer in 5 s." } }
 local asked1 = #ASKED_LOOKS
 tool:Draw()
 tool:Draw()
@@ -2130,7 +2141,7 @@ def main():
     want("a held row's cross puts it back", o["put_back"], "post")
     want("the row under the cursor with no look: reading, no press", (o["reading_right"], o["reading_button"]), ("Reading", None))
     want("another row says its price meanwhile", o["reading_other"], "110c")
-    want("one look asked, the cursor's row's", o["reading_asked"], "4234")
+    want("one look asked, the cursor's row's, its bag item's exact key", o["reading_asked"], "4234:0:7")
     if not str(o["ready_words"]).startswith("Post for "):
         problems.append("the look in: cross says %r, wanted 'Post for <sum>'" % o["ready_words"])
     want("a post outstanding: its row says so, no press", (o["posting_right"], o["posting_button"]), ("Posting", None))

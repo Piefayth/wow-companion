@@ -31,8 +31,8 @@ local house, ready = "Horde", true
 local now, timers = 1000, {}
 local db = {}
 -- the house's answers as the test sets them: commodity[id] = { rows = { {unitPrice, quantity} }, full };
--- items[id] = { rows = { {buyout, suffix} }, full }: the buy search by the bare ID answers the rows with
--- no suffix, the sell search every row (gear's versions)
+-- items[id] = { rows = { {buyout, suffix} }, full }: the buy search answers the rows of its key's suffix
+-- (the bare key's: those with none)
 local commodity, items, browse = {}, {}, { rows = {}, full = true }
 local ah = {}
 local function query(name, ...)
@@ -43,18 +43,12 @@ local function query(name, ...)
 end
 function ah.IsThrottledMessageSystemReady() return ready end
 function ah.MakeItemKey(id) return { itemID = id } end
--- what the game has said of an item's key: 11970 (a ring) is equipment; an item in UNKNOWN not yet said
-local unknown = {}
-function ah.GetItemKeyInfo(key)
-	if unknown[key.itemID] then return nil end
-	return { isEquipment = key.itemID == 11970 }
-end
-local every = false -- the last item query was the sell search
-function ah.SendSearchQuery(key, sorts, separate) every = false query("SendSearchQuery", key.itemID) end
-function ah.SendSellSearchQuery(key, sorts, separate) every = true S.sellSeparate = separate query("SendSellSearchQuery", key.itemID) end
+local asked -- the key of the last item search
+function ah.SendSearchQuery(key, sorts, separate) asked = key query("SendSearchQuery", key.itemID) end
 local function answered(key)
 	local out = {}
-	for _, r in ipairs((items[key.itemID] or { rows = {} }).rows) do if every or (r[2] or 0) == 0 then out[#out + 1] = r end end
+	local suffix = (asked and asked.itemID == key.itemID and asked.itemSuffix) or 0
+	for _, r in ipairs((items[key.itemID] or { rows = {} }).rows) do if (r[2] or 0) == suffix then out[#out + 1] = r end end
 	return out
 end
 function ah.SendBrowseQuery(q) S.browseSent = q query("SendBrowseQuery", q.searchString) end
@@ -95,7 +89,6 @@ local m = WC.ReadModel.New({
 	fail = function(err) error(err) end,
 })
 S.m = m
-function S.unknown(id, on) unknown[id] = on end
 function S.set(k, v)
 	if k == "house" then house = v elseif k == "ready" then ready = v end
 end
@@ -123,10 +116,11 @@ function S.answer(event, a)
 	m.Event(event, a)
 end
 function S.event(e, a) m.Event(e, a) end
-function S.look(id)
+function S.look(id, suffix)
 	local n = #S.ended + 1
 	S.ended[n] = { id = id, times = 0 }
-	m.Look(id, function(text, l) S.ended[n].times = S.ended[n].times + 1 S.ended[n].text = text S.ended[n].look = l end)
+	m.Look(id, function(text, l) S.ended[n].times = S.ended[n].times + 1 S.ended[n].text = text S.ended[n].look = l end,
+		suffix and { itemID = id, itemLevel = 0, itemSuffix = suffix } or nil)
 	return n
 end
 function S.read(ids, fn) m.Read(ids, fn) end
@@ -194,34 +188,22 @@ def scenarios():
     S.m.LiveText(2672)
     check("live: reading asks the house nothing", len(S.calls) == before)
 
-    # gear: every version asked (the sell search), each row its version's link; a random-suffix ring
-    # whose listings all have a suffix read none by the bare ID's buy search
+    # one look path, the buy search of an item key: the bare key's the rows with no suffix; a version's
+    # exact key (a bag item's) its own, kept as its own; never the sell search, which Forever never answers
     lua, S = fresh_world()
-    n = S.look(11970)
-    check("gear: the sell search asked, as Blizzard's Sell tab asks it (its owner's not apart)",
-          calls(S) == ["SendSellSearchQuery"] and S.sellSeparate is False)
-    S.listings(11970, lua.table(lua.table(2099, 5), lua.table(1990, 9), lua.table(3000, 5)), True)
-    S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=11970))
+    S.listings(11970, lua.table(lua.table(2099, 5), lua.table(1990, 9), lua.table(3000, 5), lua.table(1500)), True)
+    n = S.look(11970, 5)
+    S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=11970, itemLevel=0, itemSuffix=5))
     got = S.ended[n].look
-    links = sorted(got.rows[i + 1].link for i in range(len(got.rows))) if got else []
-    check(f"gear: every version's listings read ({links})", links == ["item:11970:suffix5", "item:11970:suffix5", "item:11970:suffix9"])
-
-    # an item the game has not said what it is: its look waits, the one behind it goes first; said, it goes
-    lua, S = fresh_world()
-    S.unknown(777, True)
-    a, b = S.look(777), S.look(2318)
-    check("unknown: the known look goes first", calls(S) == ["SendSearchQuery"] and S.lastQuery()[1] == 2318)
-    S.commodity(2318, lua.table(), True)
-    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2318)
-    check("unknown: nothing sent for it while unknown", len(calls(S)) == 1)
-    S.unknown(777, False)
-    S.event("ITEM_KEY_ITEM_INFO_RECEIVED", 777)
-    check("unknown: sent once said", calls(S) == ["SendSearchQuery", "SendSearchQuery"] and S.lastQuery()[1] == 777)
-    lua, S = fresh_world()
-    S.unknown(778, True)
-    a = S.look(778)
-    S.tick(R.WAIT + 0.1)
-    check("unknown: never said, it ends unsent, saying so", S.ended[a].times == 1 and "did not say" in S.ended[a].text and calls(S) == [])
+    each = sorted(got.rows[i + 1].each for i in range(len(got.rows))) if got else []
+    check(f"a version's look: its own listings, by its exact key ({each})", each == [2099, 3000] and calls(S) == ["SendSearchQuery"]
+          and S.m.Fresh("11970:0:5") is not None and S.m.Fresh(11970) is None)
+    b = S.look(11970)
+    S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=11970))
+    got = S.ended[b].look
+    each = sorted(got.rows[i + 1].each for i in range(len(got.rows))) if got else []
+    check(f"the bare key's look: the listings with no suffix, kept as the item's ({each})", each == [1500]
+          and S.m.Fresh(11970) is not None and "SendSellSearchQuery" not in calls(S))
 
     # a deep ladder: the rest asked batch by batch while the throttle allows, past six, until full;
     # each batch the item's look at once, the bus told
