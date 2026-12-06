@@ -760,17 +760,54 @@ function Style.Hairframe(owner, anchor, colour, out)
 	return hair
 end
 -- The chosen thing is lit, never painted (the player, 2026-12-05, from the art director's mocks: "a
--- lamp held to a row"): Blizzard's own selection light in our bronze, two soft lines and a glow
--- fading toward their ends. Style.Lamp(owner, sub) -> the texture, laid over owner, hidden.
+-- lamp held to a row"): two lines and a wash between them, in our lit bronze, falling from the
+-- row's middle to nothing at its ends. Our own art (tools/make_lamp_art.py; the player, 2026-12-06,
+-- of round 3 beside the game's: "new highlight looks good, keep it"): it was Blizzard's
+-- Options_List_Active laid over the row, 21 pixels stretched to a two-line row's 96, its lines five
+-- soft pixels ("a little stretched"). Three bands of one texture: the top line's and the foot
+-- line's each a pixel a pixel at any row height (measured again at every showing, never snapped),
+-- the wash between stretched. Style.Lamp(owner, sub) -> the lamp, laid over owner, hidden:
+-- lamp:SetShown(on), Show, Hide, IsShown, SetAlpha(a), SetVertexColor(r, g, b).
+local LAMP = { art = ART .. "Lamp-3", high = 128, top = 8, foot = 16, alpha = 0.92 } -- make_lamp_art.py's bands
 function Style.Lamp(owner, sub)
-	local lamp = owner:CreateTexture(nil, "BACKGROUND", nil, sub or 5)
-	lamp:SetAtlas("Options_List_Active")
-	lamp:SetAllPoints()
-	lamp:SetDesaturated(true)
-	lamp:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3])
-	lamp:SetBlendMode("ADD")
-	lamp:SetAlpha(0.9)
-	lamp:Hide()
+	local lamp, bands = { shown = false }, {}
+	for i, v in ipairs({ { 0, LAMP.top }, { LAMP.top, LAMP.high - LAMP.foot }, { LAMP.high - LAMP.foot, LAMP.high } }) do
+		local t = Style.Unsnapped(owner:CreateTexture(nil, "BACKGROUND", nil, sub or 5))
+		t:SetTexture(LAMP.art)
+		t:SetTexCoord(0, 1, v[1] / LAMP.high, v[2] / LAMP.high)
+		t:SetBlendMode("ADD")
+		t:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], LAMP.alpha)
+		t:Hide()
+		bands[i] = t
+	end
+	bands[1]:SetPoint("TOPLEFT")
+	bands[1]:SetPoint("TOPRIGHT")
+	bands[3]:SetPoint("BOTTOMLEFT")
+	bands[3]:SetPoint("BOTTOMRIGHT")
+	bands[2]:SetPoint("TOPLEFT", bands[1], "BOTTOMLEFT")
+	bands[2]:SetPoint("BOTTOMRIGHT", bands[3], "TOPRIGHT")
+	local r, g, b, a = Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 1
+	function lamp:SetShown(on)
+		self.shown = on and true or false
+		if on then
+			local px = Style.Pixel(owner)
+			bands[1]:SetHeight(LAMP.top * px)
+			bands[3]:SetHeight(LAMP.foot * px)
+		end
+		for _, t in ipairs(bands) do t:SetShown(self.shown) end
+	end
+	function lamp:Show() self:SetShown(true) end
+	function lamp:Hide() self:SetShown(false) end
+	function lamp:IsShown() return self.shown end
+	function lamp:SetAlpha(alpha)
+		a = alpha
+		for _, t in ipairs(bands) do t:SetVertexColor(r, g, b, LAMP.alpha * a) end
+	end
+	function lamp:SetVertexColor(red, green, blue)
+		r, g, b = red, green, blue
+		self:SetAlpha(a)
+	end
+	lamp.bands = bands
 	return lamp
 end
 -- A square button of ours under the cursor holds Ember (tools/make_glow_art.py; the player, 2026-12-05:

@@ -1003,6 +1003,21 @@ do
 		if r.snapped ~= false or r.bias ~= 0 or math.abs(r:GetHeight() - WC.Style.Pixel(row)) > 1e-6 then snapped = snapped + 1 end
 	end
 	out.rules_snapped = snapped
+	-- the lit row's light is our own art in three bands: its two lines' bands a pixel a pixel (8 and
+	-- 16 of the screen's, whatever the row's height), never snapped, the wash between them
+	local lit
+	for _, row in pairs(tool.list.painted) do if row.lamp:IsShown() then lit = row end end
+	local px, bands = WC.Style.Pixel(lit), lit.lamp.bands
+	local faults = {}
+	for i, t in ipairs(bands) do
+		if not tostring(t.texture):find("Lamp%-3$") then faults[#faults + 1] = "band " .. i .. " is " .. tostring(t.texture) end
+		if t.snapped ~= false or t.bias ~= 0 then faults[#faults + 1] = "band " .. i .. " is snapped" end
+		if not t:IsShown() then faults[#faults + 1] = "band " .. i .. " is hidden" end
+	end
+	if math.abs(bands[1]:GetHeight() - 8 * px) > 1e-6 or math.abs(bands[3]:GetHeight() - 16 * px) > 1e-6 then
+		faults[#faults + 1] = ("the lines' bands are %s and %s, not 8 and 16 pixels"):format(bands[1]:GetHeight(), bands[3]:GetHeight())
+	end
+	out.lamp_faults = table.concat(faults, "; ")
 	pad.cross()
 	tool:Draw()
 	local labels = {}
@@ -2210,6 +2225,10 @@ def main():
     want("and who it is to and what it carries", o["send_draft"], "Ana   2 attached")
     want("no door without its line of state", o["doors_bare"], "")
     want("every row's divider is an unsnapped one-pixel hairline", o["rules_snapped"], 0)
+    want("the lit row's light: our art in three bands, its lines' bands a pixel a pixel", o["lamp_faults"], "")
+    stretched = [os.path.relpath(os.path.join(d, f), ROOT) for d, _, fs in os.walk(os.path.join(ROOT, "addon")) for f in fs
+                 if f.endswith(".lua") and '"Options_List_Active"' in open(os.path.join(d, f), encoding="utf-8", errors="replace").read()]
+    want("no row of ours is lit by the game's stretched Options_List_Active", stretched, [])
     want("a panel's label over nothing", o["up_empty"], "UP|none")
     want("beside Sell: the one table part (columns, pictures, cells, bands), the total on its rule", o["sell_table"],
          "striped units,asking|TO POST|@Heavy Leather[18 217602c]|@Light Leather[10 1100c]|@Odd Trinket[1 85c]|Total=218787c")
