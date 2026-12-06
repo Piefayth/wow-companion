@@ -282,6 +282,7 @@ SCAN = { taken = NOW - 600, items = {
 	[9998] = "1,80,2",
 	[9997] = "1,70,2",
 	[7777] = "4,400,2",                          -- not in the client's cache: named only when the game sends it
+	[9996] = "1,0,2;2,0,3",                      -- bid only: no buyout, three up
 } }
 WC = {
 	House = { Pays = function(total) return math.floor(total * 0.95) end },
@@ -770,10 +771,12 @@ out.cancelled = CANCELLED
 -- buys the one chosen
 AUCTION_TIME_LEFT3 = "Long"
 LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionID = 501, link = "cinch-monkey", left = 2, owner = "Grukk", owners = 2 },
-	{ each = 110, units = 1, auctionID = 502, link = "cinch-bear", left = 2 } } }
+	{ each = 110, units = 1, auctionID = 502, link = "cinch-bear", left = 2 } },
+	bids = { { auctionID = 601, minBid = 50, bid = 45, units = 1, left = 2, link = "cinch-owl" } } }
 tool:Push(WC.AuctionBuying.BuyPlace(9999))
 out.gear_rows = rows()
 out.gear_tip = TIP(tool.list:RowOf(tool.chosen))
+out.bid_row = ("%s|%s"):format(rowOf("bid:601").name, tostring(rowOf("bid:601").label))
 out.gear_row = ("%s|%s|%s"):format(rowOf("listing:501").name, tostring(rowOf("listing:501").detail), tostring(rowOf("listing:501").right))
 out.gear_buy_words = prompt("PAD1")
 out.gear_button = pad.crossButton()
@@ -1541,6 +1544,30 @@ out.packed_asks_after = (ASKS or 0) - asks0
 LOCALE, WowCompanionItems = nil, nil
 out.slow = table.concat(slow, ", ")
 out.took = table.concat(took, ", ")
+-- bid only in the read: in the catalogue with no price, last by cheapest and said so; its Buy page away
+-- a row counting them; its preview saying how many
+do
+	local X = WC.AuctionBuying
+	local it = X.cat.items[9996]
+	out.bid_cat = it and ("%d %s"):format(it.up, tostring(it.low)) or "not in the catalogue"
+	local rows = X.viewRows("cheap", function(i) return i.class == 7 and i.sub == 0 end)
+	local last = rows[#rows]
+	out.bid_last = last and ("%s %s"):format(last.key, tostring(last.right)) or "none"
+	OPEN = nil
+	tool:Home()
+	tool:Push(X.BuyPlace(9996))
+	local keys = {}
+	for _, r in ipairs(tool.items) do keys[#keys + 1] = r.key .. "=" .. tostring(r.right) end
+	out.bid_away = table.concat(keys, ",")
+	local real, said = tool.Lines, nil
+	tool.Lines = function(self, lines) said = lines return real(self, lines) end
+	X.Preview(tool, 9996)
+	tool.Lines = real
+	local t = {}
+	for _, l in ipairs(said or {}) do if l.text == "Bid only" then t[#t + 1] = l.value end end
+	out.bid_preview = table.concat(t, ",")
+	OPEN = "Horde"
+end
 return out
 """
 
@@ -1978,7 +2005,8 @@ def main():
     want("sent: the row says so, no press", (o["sent_right"], o["sent_button"]), ("Buying", None))
     want("bought: the row says so, no press", (o["bought_right"], o["bought_button"]), ("Bought 32   5920c", None))
     want("short of gold: the Buy row dim, no press", (o["poor_dim"], o["poor_button"]), (True, None))
-    want("a gear item's rows are its listings", o["gear_rows"], "listing:501,listing:502")
+    want("a gear item's rows are its listings, its bid-only auctions after them", o["gear_rows"], "listing:501,listing:502,bid:601")
+    want("a bid-only auction's row: the least next bid, its run labelled", o["bid_row"], "50c|BID ONLY")
     want("away, each version row's tooltip is that version", o["version_tips"], "item:9999::::::::::::1:1001,item:9999::::::::::::1:1002")
     want("the lit listing's tooltip is its own link", o["gear_tip"], "cinch-monkey")
     want("a listing's row: its price, its version, its time left", o["gear_row"], "95c|cinch-monkey|Long")
@@ -1986,9 +2014,13 @@ def main():
     want("a tap on a listing buys nothing", o["listing_tapped"], 0)
     want("a listing's own facts beside it", o["listing_facts"], "true,true")
     want("the buy is that very listing", o["pressed_listing"], "listing 501 95")
+    want("bid only in the read: in the catalogue, every unit up, no price", o["bid_cat"], "3 nil")
+    want("bid only: last by cheapest, said so", o["bid_last"], "item:9996 bid only")
+    want("bid only: its Buy page away counts them", o["bid_away"], "bidonly=3")
+    want("bid only: its preview says how many", o["bid_preview"], "x3")
     want("square on a Buy page at the house refreshes it", o["refresh_words"], "Refresh")
     want("Refresh asks the house again, dropping nothing", o["refreshed"], "nil 9999")
-    want("the listings stay while the house is asked again", o["refresh_kept"], "listing:501,listing:502")
+    want("the listings stay while the house is asked again", o["refresh_kept"], "listing:501,listing:502,bid:601")
     want("the band says the listings shown are being read again", o["refresh_band"], "reading")
     want("no Refresh away from the house", o["refresh_away"], True)
     want("away, Collect's door goes in", o["collect_in"], "collect")

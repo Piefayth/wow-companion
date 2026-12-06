@@ -54,12 +54,17 @@ local function lights()
 	return { { icon = HOUSE_LIGHT, on = open() }, { icon = COLLECT_ICON, on = WC.Mail.Open() } }
 end
 
--- the ladder of one item as the house was last seen: a live look in the last minute, else the read
+-- the ladder of one item as the house was last seen: a live look in the last minute, else the read;
+-- and how many units are up with no buyout (bid only)
 local function ladder(id)
 	local l = open() and T().Fresh(id, 60)
-	if l then return B.FromLook(l.rows), "live" end
+	if l then
+		local bids = 0
+		for _, b in ipairs(l.bids or {}) do bids = bids + b.units end
+		return B.FromLook(l.rows), "live", bids
+	end
 	local scan = Mk().Latest(house())
-	return B.FromScan(scan and scan.items[id]), ago(scan and scan.taken)
+	return B.FromScan(scan and scan.items[id]), ago(scan and scan.taken), B.BidOnly(scan and scan.items[id])
 end
 local function band(id)
 	local e = Mk().Evidence(house(), id)
@@ -78,7 +83,7 @@ local function reason(id, asking, lines, bare)
 	if #reads > 0 then
 		tool.chart:Plot(reads, asking, nil, 14 * 86400, time(), false)
 	end
-	local rungs, age = ladder(id)
+	local rungs, age, bidOnly = ladder(id)
 	if not bare then lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" } end
 	-- six rungs where the panel has the lines for them and the facts under them (its label, yours,
 	-- up to six facts); in a lower panel the far rungs go first, never the facts
@@ -99,6 +104,7 @@ local function reason(id, asking, lines, bare)
 	end
 	if asking and not placed then lines[#lines + 1] = yoursLine() end
 	if #rungs == 0 then lines[#lines + 1] = { text = "None up", kind = "dim" } end
+	if bidOnly > 0 then lines[#lines + 1] = { text = "Bid only", count = "x" .. WC.Style.Count(bidOnly) } end
 	if asking and not bare then
 		local ahead = B.Ahead(rungs, asking)
 		local _, _, e = band(id)

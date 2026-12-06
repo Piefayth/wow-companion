@@ -26,6 +26,16 @@ function B.FromScan(raw, mineAt)
 	return out
 end
 
+-- how many units of a read's listings have no buyout (bid only: the read keeps their buyout 0)
+function B.BidOnly(raw)
+	local n = 0
+	for count, buyout in (raw or ""):gmatch("([^,;]+),([^,;]+),[^;]*") do
+		count, buyout = tonumber(count), tonumber(buyout)
+		if count and buyout and count > 0 and buyout == 0 then n = n + count end
+	end
+	return n
+end
+
 -- the rungs of a live read (Trade.lua's look rows: { each, units, mine }, cheapest first)
 function B.FromLook(rows)
 	local out = {}

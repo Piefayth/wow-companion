@@ -121,8 +121,10 @@ local function under(it) return it.normal and it.low and it.low < it.normal end
 local ORDERS = {
 	{ "name", byName },
 	{ "sold", bySold },
+	-- cheapest buyout first; bid only (no buyout) last
 	{ "cheap", function(a, b)
-		if a.low ~= b.low then return a.low < b.low end
+		local la, lb = a.low or math.huge, b.low or math.huge
+		if la ~= lb then return la < lb end
 		return byName(a, b)
 	end },
 	-- the level it needs, lowest first (one whose level the game has not sent last), then by name
@@ -190,12 +192,12 @@ local function joinBrowsed()
 	local changed = false
 	for id, b in pairs(T().Browsed()) do
 		local it = cat.items[id]
-		-- an item with no buyout (bids alone) has no price to list it by: not entered until bids are
-		if not it and b.low then
+		-- an item with no buyout (bids alone) entered as one: up, its low nil
+		if not it then
 			it = enter(id, b.up, b.low, house())
 			it.live, changed = b.at, true
-		elseif it and it.live ~= b.at then
-			it.up, it.low, it.live, changed = b.up, b.low or it.low, b.at, true
+		elseif it.live ~= b.at then
+			it.up, it.low, it.live, changed = b.up, b.low, b.at, true
 		end
 	end
 	if changed then
@@ -276,13 +278,16 @@ function build(stop)
 	end
 	while p.i <= #p.ids and debugprofilestop() < stop do
 		local id = p.ids[p.i]
+		-- every unit up; the cheapest of those with a buyout (none: bid only, low nil)
 		local up, low = 0, nil
 		for count, buyout in (p.scan.items[id] or ""):gmatch("([^,;]+),([^,;]+),[^;]*") do
 			count, buyout = tonumber(count), tonumber(buyout)
-			if count and buyout and count > 0 and buyout > 0 then
+			if count and buyout and count > 0 and buyout >= 0 then
 				up = up + count
-				local each = math.floor(buyout / count)
-				if not low or each < low then low = each end
+				if buyout > 0 then
+					local each = math.floor(buyout / count)
+					if not low or each < low then low = each end
+				end
 			end
 		end
 		if up > 0 then enter(id, up, low, p.h) end
@@ -407,7 +412,7 @@ local function itemRow(id, says)
 end
 local function upSays(id)
 	local it = cat.items[id]
-	return ("%s up"):format(WC.Style.Count(it.up)), money(it.low)
+	return ("%s up"):format(WC.Style.Count(it.up)), it.low and money(it.low) or "bid only"
 end
 -- one row an item says "N up" with, made once a catalogue (and again when the house's answers change
 -- it) and shared by every list that shows it
@@ -517,7 +522,8 @@ local function listPlace(id, title, set, viewed)
 	return place
 end
 -- what each order cannot place, last in it: an item whose level, or name, the game has not sent
-local UNKNOWN = { needs = function(it) return it.level == nil end, name = function(it) return it.name == nil end }
+local UNKNOWN = { needs = function(it) return it.level == nil end, name = function(it) return it.name == nil end,
+	cheap = function(it) return it.low == nil end }
 -- the items of an order (cat.orders) that keep(it) holds, as rows (row(it) makes one); reversed, the
 -- placed ones from its end, what it cannot place still last (B.Backwards)
 local function walk(order, keep, row, reversed)
@@ -609,7 +615,7 @@ local function underSays(id)
 end
 local function soldSays(id)
 	local it = cat.items[id]
-	return ("about %s a day"):format(WC.Style.Count(it.perDay)), money(it.low)
+	return ("about %s a day"):format(WC.Style.Count(it.perDay)), it.low and money(it.low) or "bid only"
 end
 local function recentSays(id)
 	local it = cat.items[id]
@@ -772,6 +778,8 @@ function X.Preview(tool, id)
 		lines[#lines + 1] = { text = ("%s   x%s"):format(money(rungs[i].each), WC.Style.Count(rungs[i].count)) }
 	end
 	if #rungs > 3 then lines[#lines + 1] = { text = ("%d more prices"):format(#rungs - 3), kind = "dim" } end
+	local bidOnly = B.BidOnly(scan and scan.items[id])
+	if bidOnly > 0 then lines[#lines + 1] = { text = "Bid only", value = "x" .. WC.Style.Count(bidOnly) } end
 	local e = Mk().Evidence(h, id)
 	if e and e.normal then lines[#lines + 1] = { text = "Usual", value = money(e.normal) } end
 	if e and e.perDay and e.perDay > 0 then lines[#lines + 1] = { text = "Leaving a day", value = WC.Style.Count(e.perDay) } end
@@ -886,7 +894,9 @@ function X.BuyPlace(id, opts)
 		local pend = T().Pending()
 		local mine = pend and pend.id == id and pend or nil
 		local got = bought()
-		if (l and not l.commodity) or (not l and isGear(id)) then
+		-- an item sold a listing at a time: the look says so; away, gear, or what the read holds with
+		-- no buyout (only such an item can be bid on)
+		if (l and not l.commodity) or (not l and (isGear(id) or B.BidOnly(scan and scan.items[id]) > 0)) then
 			-- the actual listings, each its own row
 			local rows = {}
 			for i, r in ipairs(l and l.rows or {}) do
@@ -901,10 +911,20 @@ function X.BuyPlace(id, opts)
 				end
 				rows[#rows + 1] = row
 			end
+			-- the auctions with no buyout, each a row: the least the next bid may be, the high bid under it
+			for i, b in ipairs(l and l.bids or {}) do
+				local band = b.left and _G["AUCTION_TIME_LEFT" .. (b.left + 1)]
+				rows[#rows + 1] = { key = "bid:" .. (b.auctionID or i), name = money(b.minBid), detail = b.link, inline = true,
+					tip = b.link or "item:" .. id, right = b.mine and "yours" or band, label = i == 1 and "BID ONLY" or nil, bidding = b }
+			end
 			if not l then
 				for i, v in ipairs(B.Versions(scan and scan.items[id])) do
 					rows[#rows + 1] = { key = "version:" .. i, name = money(v.cheapest), right = WC.Style.Count(v.count), dim = true,
 					tip = B.VersionLink(id, v.bonus) }
+				end
+				local bidOnly = B.BidOnly(scan and scan.items[id])
+				if bidOnly > 0 then
+					rows[#rows + 1] = { key = "bidonly", name = "Bid only", right = WC.Style.Count(bidOnly), dim = true, tip = "item:" .. id }
 				end
 			end
 			if got then rows[#rows + 1] = { key = "bought", name = "Bought", right = money(got.total), dim = true } end

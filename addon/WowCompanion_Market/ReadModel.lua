@@ -26,7 +26,9 @@
 --
 -- look = { id, house, at, commodity, total (units listed), full (every row the house has was read),
 --   rows = { { each, units, mine, owner (a seller's name, when the house gives one), owners (how many
---   sellers), and an item's auctionID, link, left, bid, minBid } ... } cheapest first }
+--   sellers), and an item's auctionID, link, left, bid, minBid } ... } cheapest first, bids (an item's
+--   auctions with no buyout: { auctionID, link, left, units, bid (the high bid, nil with none), minBid
+--   (the least the next bid may be), bidder, mine, owner } ... }, least next bid first }
 --
 -- g: ah (C_AuctionHouse), order (Enum.AuctionHouseSortOrder), house() (the house open, nil when
 -- closed), home() (the player's faction's house), looks(house) (that house's kept looks), now() (time(),
@@ -89,9 +91,15 @@ function R.New(g)
 			local r = l.rows[i]
 			rows[i] = ("%s x%d%s"):format(g.coins(r.each), r.units, r.mine and " (ours)" or "")
 		end
-		return ("LOOK %s %s %d (%s) %s: %d listed, %s; each, cheapest first: %s"):format(l.house, date("%m-%d %H:%M:%S", l.at),
+		local bids = {}
+		for i = 1, math.min(#(l.bids or {}), LOOK_ROWS) do
+			local b = l.bids[i]
+			bids[i] = ("next bid %s x%d%s"):format(g.coins(b.minBid), b.units, b.bid and (" (high bid " .. g.coins(b.bid) .. ")") or "")
+		end
+		return ("LOOK %s %s %d (%s) %s: %d listed, %s; each, cheapest first: %s%s"):format(l.house, date("%m-%d %H:%M:%S", l.at),
 			l.id, g.name(l.id), l.commodity and "by quantity" or "single listings", l.total, #l.rows .. " prices",
-			#rows > 0 and table.concat(rows, ", ") or "none listed")
+			#rows > 0 and table.concat(rows, ", ") or "none listed",
+			#bids > 0 and ("; bid only, least next bid first: " .. table.concat(bids, ", ")) or "")
 	end
 
 	local pump
@@ -287,11 +295,16 @@ function R.New(g)
 			id = a and a.itemID
 			if not (id and out and out.look == id) then return end
 			out.key = a
-			l = { id = id, house = h, at = g.now(), commodity = false, rows = {},
+			l = { id = id, house = h, at = g.now(), commodity = false, rows = {}, bids = {},
 				total = g.ah.GetItemSearchResultsQuantity(a) or 0 }
 			for i = 1, g.ah.GetNumItemSearchResults(a) do
 				local r = g.ah.GetItemSearchResultInfo(a, i)
-				if r and r.buyoutAmount and (r.quantity or 0) > 0 then
+				-- an auction with no buyout: a bid is the only way to it (Blizzard's bid frame)
+				if r and (r.buyoutAmount or 0) == 0 and r.minBid and (r.quantity or 0) > 0 then
+					l.bids[#l.bids + 1] = { auctionID = r.auctionID, link = r.itemLink, left = r.timeLeft, units = r.quantity,
+						bid = r.bidAmount, minBid = r.minBid, bidder = r.bidder, mine = r.containsOwnerItem or false,
+						owner = r.owners and r.owners[1] }
+				elseif r and r.buyoutAmount and (r.quantity or 0) > 0 then
 					-- one row is a group of like auctions: buyoutAmount is one auction's price and
 					-- quantity how many there are (measured 12-02: 3 at 2g19s18c read 21918 / 3)
 					l.rows[#l.rows + 1] = { each = r.buyoutAmount, units = r.quantity,
@@ -301,6 +314,7 @@ function R.New(g)
 				end
 			end
 			table.sort(l.rows, function(x, y) return x.each < y.each end)
+			table.sort(l.bids, function(x, y) return x.minBid < y.minBid end)
 			l.full = g.ah.HasFullItemSearchResults(a)
 		end
 		local w = looking[id]

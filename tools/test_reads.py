@@ -69,7 +69,9 @@ function ah.GetItemSearchResultsQuantity(key) return #answered(key) end
 function ah.GetNumItemSearchResults(key) return #answered(key) end
 function ah.GetItemSearchResultInfo(key, i)
 	local r = answered(key)[i]
-	return { buyoutAmount = r[1], quantity = 1, auctionID = i, itemLink = r[2] and ("item:%d:suffix%d"):format(key.itemID, r[2]) }
+	-- { buyout, suffix, minBid, bid }: a buyout of 0 an auction with none (bid only), as the game's nil
+	return { buyoutAmount = r[1] ~= 0 and r[1] or nil, quantity = 1, auctionID = i, minBid = r[3], bidAmount = r[4],
+		itemLink = r[2] and ("item:%d:suffix%d"):format(key.itemID, r[2]) }
 end
 function ah.HasFullItemSearchResults(key) return (items[key.itemID] or {}).full ~= false end
 function ah.GetBrowseResults()
@@ -171,10 +173,15 @@ def scenarios():
     check("in a row: the second sent after", calls(S) == ["SendSearchQuery"] * 2 and S.lastQuery()[1] == 2318)
     S.commodity(2318, lua.table(), True)
     S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2318)
-    S.listings(4306, lua.table(lua.table(500), lua.table(300)), True)
+    S.listings(4306, lua.table(lua.table(500), lua.table(300), lua.table(0, None, 120, 100), lua.table(0, None, 80)), True)
     S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=4306))
     check("in a row: all three ended once", all(S.ended[n].times == 1 for n in (a, b, c)))
     check("in a row: a single listing's rows cheapest first", "300c x1, 500c x1" in S.ended[c].text)
+    # an auction with no buyout: kept apart, a bid only, least next bid first
+    lk = S.ended[c].look
+    bids = [(lk.bids[i + 1].minBid, lk.bids[i + 1].bid) for i in range(len(lk.bids))] if lk and lk.bids else []
+    check(f"bid only: read apart ({bids})", bids == [(80, None), (120, 100)] and len(lk.rows) == 2)
+    check("bid only: said in the look's text", "bid only, least next bid first: next bid 80c x1, next bid 120c x1 (high bid 100c)" in S.ended[c].text)
     check("in a row: nothing sent into a busy throttle", not violations(S))
 
     # what the reads hold, asked nothing: the look with its age; an item never read says so
