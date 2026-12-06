@@ -302,6 +302,39 @@ end
 local function header() return tool:TrailWords() end
 -- the Counter
 out.counter = rows()
+-- every run's container is whole: inside the rows' content, its foot at its last row's foot (no row
+-- across it), its four lines shown with a thickness
+do
+	local faults = {}
+	local list = tool.list
+	-- every entry laid and the whole list in view (the rest is laid on later frames)
+	list:Through()
+	list.lo = nil
+	list:View(0, 2000)
+	local shown = 0
+	for _, box in ipairs(list.boxes or {}) do
+		if box.stone.shown then
+			shown = shown + 1
+			local p = box.stone.points[1]
+			local top, h = p[5], box.stone.h
+			if -top < 0 or -top + h > -list.y then faults[#faults + 1] = "a container runs out of the rows laid" end
+			for i = 1, 4 do
+				local line = box.hair[i]
+				if not line.shown or ((i <= 2 and line.h or line.w) or 0) <= 0 then faults[#faults + 1] = "a container's line " .. i .. " is not drawn" end
+			end
+			local foot, ends = -top + h, false
+			for _, row in pairs(list.painted) do
+				local rp = row.points[1]
+				local rt = -rp[#rp]
+				if rt < foot and rt + row.h > foot then faults[#faults + 1] = "a row lies across a container's foot" end
+				if rt + row.h == foot then ends = true end
+			end
+			if not ends then faults[#faults + 1] = "no row ends at a container's foot" end
+		end
+	end
+	if shown ~= 2 then faults[#faults + 1] = "the Counter's two runs have " .. shown .. " containers" end
+	out.containers = table.concat(faults, "; ")
+end
 for _, it in ipairs(tool.items) do if it.key == "buying" then out.buying_door = it.detail end end
 local wants = {}
 for _, w in ipairs(WC.AuctionBuying.wanted()) do wants[#wants + 1] = w.id .. "x" .. w.units end
@@ -1150,6 +1183,7 @@ def main():
     want("the Counter's doors, in a visit's order", o["counter"], "scan,selling,yours,buying,collect")
     want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX")
     want("circle at the Counter closes the window", o["counter_back"], "Close")
+    want("each run's container whole", o["containers"], "")
     want("what errands still want, a list's and one item's", o["wanted"], "2319x1,4234x3")
     want("the Buying door's count", o["buying_door"], "2 wanted")
     want("beside Yours, a table: an item once, its listings under it with their sums, the totals apart",

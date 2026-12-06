@@ -648,24 +648,34 @@ function Style.Pixel(region)
 	return 768 / high / (region.GetEffectiveScale and region:GetEffectiveScale() or 1)
 end
 -- A one-pixel frame round anchor, drawn by owner: Style.Hairframe(owner, anchor, colour, out) ->
--- its four lines (out: how far outside anchor); hair:Colour(r, g, b, a), hair:SetShown(on)
+-- its four lines (out: how far outside anchor); hair:Colour(r, g, b, a), hair:SetShown(on).
+-- Its lines are a pixel of the scale they are shown at, measured again at every showing: one made
+-- before its window took its scale stayed a little under a pixel, and such a line is not drawn at
+-- all where its two edges round to the same pixel row (a container's foot missing under Collect,
+-- its sides ending half way down that row: the player's shot, 2026-12-05).
 function Style.Hairframe(owner, anchor, colour, out)
 	local hair = {}
 	out = out or 0
-	local px = Style.Pixel(owner)
 	for i, side in ipairs({ { "TOPLEFT", "TOPRIGHT", -1, 1, 1, 1 }, { "BOTTOMLEFT", "BOTTOMRIGHT", -1, -1, 1, -1 },
 		{ "TOPLEFT", "BOTTOMLEFT", -1, 1, -1, -1 }, { "TOPRIGHT", "BOTTOMRIGHT", 1, 1, 1, -1 } }) do
 		local t = owner:CreateTexture(nil, "OVERLAY")
 		t:SetColorTexture(1, 1, 1, 1)
 		t:SetPoint(side[1], anchor, side[1], side[3] * out, side[4] * out)
 		t:SetPoint(side[2], anchor, side[2], side[5] * out, side[6] * out)
-		if i <= 2 then t:SetHeight(px) else t:SetWidth(px) end
 		hair[i] = t
 	end
+	local function fit()
+		local px = Style.Pixel(owner)
+		for i = 1, 4 do
+			if i <= 2 then hair[i]:SetHeight(px) else hair[i]:SetWidth(px) end
+		end
+	end
+	fit()
 	function hair:Colour(r, g, b, a)
 		for i = 1, 4 do self[i]:SetVertexColor(r, g, b, a or 1) end
 	end
 	function hair:SetShown(on)
+		if on then fit() end
 		for i = 1, 4 do self[i]:SetShown(on and true or false) end
 	end
 	function hair:SetAlpha(a)
