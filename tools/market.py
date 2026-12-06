@@ -549,8 +549,8 @@ def records(text):
     if start < 0:
         return []
     every = lua_table(text, text.index("{", start))
-    return sorted((t for who in (every.values() if isinstance(every, dict) else [every]) for t in who),
-                  key=lambda t: t.get("at", 0))
+    rows = (t for who in every.values() for t in (who.values() if isinstance(who, dict) else who))
+    return sorted((t for t in rows if isinstance(t, dict)), key=lambda t: t.get("at", 0))
 
 
 def visit(of=None):

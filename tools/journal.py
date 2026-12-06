@@ -151,8 +151,6 @@ def settle(claim, made, by, scans, record):
         hours = sum(b["taken"] - a["taken"] for a, b in pairs) / 3600
         value = sum(market.buyers(a, b, item) or 0 for a, b in pairs) / hours * 24 if hours else None
     else:
-        if record is None:
-            return None, False
         # seen as sold on the house, or paid by invoice, whichever is more:
         # a commodity auction bought in several purchases shows as sold only once
         seen = sum(t.get("units", 0) for t in record if t.get("ev") == "sold" and t.get("id") == item
@@ -178,6 +176,9 @@ def resolve(of, record=None):
     if record is None and not market.AS_OF:
         record = market.records(market.saved("WowCompanion_Market") or "")
     for key, p in due:
+        if record is None and claim_of(p["claim"])[0] == "sold":
+            print(f"{key}: no trade record of this moment to settle it by")
+            continue
         value, ready = settle(p["claim"], p["made"], p["by"], scans, record)
         if not ready:
             print(f"{key}: waiting for a scan after {time.strftime('%m-%d %H:%M', time.localtime(p['by']))}")

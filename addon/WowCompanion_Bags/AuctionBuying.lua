@@ -365,17 +365,21 @@ local function remember(id)
 	for i = #r, 15, -1 do r[i] = nil end
 end
 
--- what other addons offer to buy (X.Offer), each source's rows under its label
-local offers = {}
--- An addon offers items to buy on the front, under its label (said as given): rows() -> { { id, units,
--- limit (copper each, the most its Buy page will pay; nil: none) } ... }, asked at each draw
-function X.Offer(label, rows) offers[#offers + 1] = { label = label, rows = rows } end
+-- what other addons offer to buy (X.Offer), each source's rows under its label, in the order offered
+local offers, labels = {}, {}
+-- An addon offers items to buy on the front, under its label (said as given; offered again, it
+-- replaces that label's source; rows nil removes it): rows() -> { { id, units, limit (copper each,
+-- the most its Buy page will pay; nil: none) } ... }, asked at each draw
+function X.Offer(label, rows)
+	if not offers[label] then labels[#labels + 1] = label end
+	offers[label] = rows
+end
 -- every source's rows now: { { label, rows } ... }, a source with none left out
 local function offered()
 	local out = {}
-	for _, o in ipairs(offers) do
-		local ok, rows = pcall(o.rows)
-		if ok and type(rows) == "table" and #rows > 0 then out[#out + 1] = { label = o.label, rows = rows } end
+	for _, label in ipairs(labels) do
+		local rows = offers[label] and offers[label]()
+		if rows and #rows > 0 then out[#out + 1] = { label = label, rows = rows } end
 	end
 	return out
 end
@@ -1167,9 +1171,9 @@ function X.front.items(tool)
 		X.found = { rows = found, said = said, out = out }
 		return out
 	end
-	for k, run in ipairs(offered()) do
+	for _, run in ipairs(offered()) do
 		for i, o in ipairs(run.rows) do
-			out[#out + 1] = { key = ("offer:%d:%d"):format(k, o.id), name = itemName(o.id) or WAIT,
+			out[#out + 1] = { key = ("offer:%s:%d"):format(run.label, o.id), name = itemName(o.id) or WAIT,
 				detail = o.limit and ("up to %d at %s"):format(o.units, money(o.limit)) or ("up to %d"):format(o.units),
 				icon = itemIcon(o.id), tip = "item:" .. o.id, go = X.BuyPlace(o.id, { units = o.units, limit = o.limit }),
 				label = i == 1 and run.label or nil }

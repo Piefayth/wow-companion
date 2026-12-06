@@ -963,11 +963,11 @@ do
 		end
 		return table.concat(t, "|")
 	end
-	-- another addon's offer (X.Offer) stands over what errands want; a source with none, or one that
-	-- throws, is left out
-	WC.AuctionBuying.Offer("ON OFFER", function() return { { id = 2318, units = 4, limit = 150 } } end)
+	-- another addon's offer (X.Offer) stands over what errands want; a source with none is left out,
+	-- and one offered again replaces itself (an agent's step run twice stacks nothing)
+	WC.AuctionBuying.Offer("ON OFFER", function() return { { id = 2318, units = 9 } } end)
 	WC.AuctionBuying.Offer("NOTHING", function() return {} end)
-	WC.AuctionBuying.Offer("BROKEN", function() error("a source that throws") end)
+	WC.AuctionBuying.Offer("ON OFFER", function() return { { id = 2318, units = 4, limit = 150 } } end)
 	out.sell_table, out.buy_table, out.collect_table = tableOf("selling"), tableOf("buying"), tableOf("inbox")
 	tool:Draw()
 	for _, it in ipairs(tool.items) do if it.key == "buying" then out.buying_door_offered = it.detail end end

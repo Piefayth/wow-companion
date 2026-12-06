@@ -16,7 +16,7 @@
 -- or circle pressed (Cancel), the house closed: each cancels the house's purchase and is recorded.
 -- Every step goes into the trade record as `buy` with `step` (asked, quoted, sent, and how it ended:
 -- bought, failed, unavailable, refused, cancelled, expired, closed); a purchase made is also the
--- `bought` record the ledger reads. A press that fails (refused before anything is sent, or ended
+-- `bought` record. A press that fails (refused before anything is sent, or ended
 -- failed, unavailable, refused or expired) says why in few words: its record's `why`, and the bus's
 -- AH_PRESS_FAILED(by, why), `by` naming who pressed (g.by: an errand step's button), so the step
 -- pressed shows it.

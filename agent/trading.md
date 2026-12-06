@@ -152,4 +152,4 @@ price. To have the player at the house when you judge the time right, an errand 
 4. The mailbox: `WCMailCollect()`, then the posts (the record says which lengths sell).
 5. Tell the player only what needs them now ("log on <the trading character>": why, and what to
    press), and what trading is worth: gold, plus what is held and listed at the floor less the
-   cut, against its start.
+   cut.

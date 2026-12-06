@@ -45,7 +45,8 @@ pub(crate) fn keep(addons: &Path) -> Option<Vec<String>> {
 /// A conversation woken by every scan kept (`scan_watch` in settings.toml, a
 /// conversation's name): a note from `Sender::Think`, so its run begins with the
 /// conversation's thinking time on the new data, then its own turn (requests.rs `ask`).
-/// Both start from `python tools/market.py visit`: what came due, scored, and the journal; the turn is also handed the brief its thinking left (requests.rs `with_brief`).
+/// Both start from `python tools/market.py visit`: what came due, scored, and the journal;
+/// the turn is also handed the brief its thinking left (requests.rs `with_brief`).
 pub(crate) fn tell_watcher(ids: &[String]) {
     let Some(slot) = wow_companion_settings::Settings::load().get("scan_watch").map(str::to_string) else { return };
     let words = format!(

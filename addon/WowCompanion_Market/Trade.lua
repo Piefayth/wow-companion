@@ -24,11 +24,11 @@
 --             written by Mail.lua as each take lands
 --             (a seller's invoice is the sale: money after the cut, with the deposit back; a
 --             commodity listing sold out may never show as `sold`, measured 2026-11-30)
---   any other addon's own lines, written through WC.Trade.Note(ev, t)
 -- Its money fields (MONEY, below) hold copper; every text of ours says them in coins, "3s10c".
 --
--- Another addon may refuse a purchase before anything is sent: WC.Trade.Gate(fn), fn(itemID, units,
--- limit) -> ok, why; refused, the press is told why as any other refusal.
+-- Another addon may refuse a purchase before anything is sent: WC.Trade.Gate(key, fn), fn(itemID,
+-- units, limit) -> ok, why (a key given again replaces its gate; fn nil removes it); refused, the
+-- press is told why as any other refusal.
 --
 -- Presses (agents offer them; the record is read with WC.Trade.Text(n, who)). Whoever runs a press's
 -- macro may name itself first, in the same frame (WC.Trade.By(who): an errand step's button, its
@@ -108,9 +108,9 @@ local function bought(id, units, total, isCommodity)
 	WC.Send("AH_BOUGHT", id, units)
 end
 
--- what may refuse a purchase before anything is sent (T.Gate)
+-- what may refuse a purchase before anything is sent (T.Gate), by key
 local gates = {}
-function T.Gate(fn) gates[#gates + 1] = fn end
+function T.Gate(key, fn) gates[key] = fn end
 
 -- The one purchase path (PurchaseModel.lua): one purchase open at a time, every step in the record
 local purchase = WC.PurchaseModel.New({
@@ -127,7 +127,7 @@ local purchase = WC.PurchaseModel.New({
 	say = function(text) WC.Say(text) end,
 	send = WC.Send,
 	gate = function(id, units, limit)
-		for _, fn in ipairs(gates) do
+		for _, fn in pairs(gates) do
 			local ok, why = fn(id, units, limit)
 			if not ok then return false, why end
 		end
@@ -142,7 +142,7 @@ local purchase = WC.PurchaseModel.New({
 -- only (nil: the one logged in): the other addons read the record through these, never the save
 function T.Me() return me() end
 function T.Record(who) return trades(who) end
--- a line in this character's record, forward only (Mail.lua's collected; any addon's own lines)
+-- a line in this character's record (Mail.lua's collected)
 function T.Note(ev, t) return note(ev, t) end
 
 -- the purchase open: { id, n, limit, total (once priced), auctionID (a listing), state, at }
