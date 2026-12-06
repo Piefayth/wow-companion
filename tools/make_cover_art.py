@@ -15,6 +15,9 @@ at x 22.5 and at the texture's top (bottom).
 import os
 import numpy as np
 import make_scrollbar_art as sb
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 U = sb.U
 TW, TH = 48, 16

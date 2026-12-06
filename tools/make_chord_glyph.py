@@ -18,6 +18,9 @@ import os
 import artout
 import struct
 import numpy as np
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 VERSION = 6
 SIZE = 64

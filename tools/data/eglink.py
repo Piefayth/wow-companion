@@ -13,6 +13,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fetch  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 REPO = "JIVESCORP/eg-link-output-wowf"
 COMMIT = "a7aa4e03b3c371c0f7f3f099531f38fe0ce2f417"

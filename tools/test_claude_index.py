@@ -10,6 +10,8 @@ import glob
 import os
 import re
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 REPO_PATH = re.compile(r"`((?:addon|crates|src|tools|docs|agent|packaging|integrations)/[^`\s]*)`")

@@ -42,6 +42,9 @@ import make_frame_art as fa
 from make_frame_art import (BAND, BRONZE, LINE, RULE, Layers, bar, brushed, fit, outward, rim_dark, rim_height,
                             rim_metal, streaks)
 from make_scrollbar_art import U, Pen, ribbon, shadow, ucanvas, write_tga
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")

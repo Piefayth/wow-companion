@@ -30,6 +30,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fetch  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 REPO = "valcheffnet/DropTables"
 COMMIT = "1ff0c57f709fecb7d167042684f79f0aa5727738"

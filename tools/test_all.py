@@ -1,5 +1,7 @@
-"""Every check of the repository at once: each tools/test_*.py, the three Lua checkers, the
-dependency checker and `cargo test`, run side by side, each timed.
+"""Every check of the repository: each tools/test_*.py, the three Lua checkers, the dependency
+checker and `cargo test` (through tools/cargo.py), SIDE_BY_SIDE at a time, each timed. All of them
+run inside this process's job (tools/guard.py): below-normal priority, PROCESS_GB a process and
+TOTAL_GB together, so a check that leaks stops alone with its memory limit said.
 
     python -I tools/test_all.py            everything
     python -I tools/test_all.py --no-cargo the Python and Lua checks only (seconds, not a build)
@@ -23,6 +25,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import game  # noqa: E402 (Blizzard's UI source, the main checkout's from a worktree)
+import guard  # noqa: E402
+
+SIDE_BY_SIDE = 3  # checks at once: the player's game keeps the rest of the machine
+TOTAL_GB = 8  # every check together (each at most guard.PROCESS_GB)
 # what a suite imports that may be missing (pip): the suite is skipped without it
 NEEDS = {"lupa": "lupa", "numpy": "numpy", "scipy": "scipy"}
 
@@ -59,7 +65,7 @@ def checks():
                 None if game.UI_SOURCE else game.UI_SOURCE_MISSING))
     out.append(("deps", py + [os.path.join(HERE, "check_deps.py")], None))
     cargo = shutil.which("cargo")
-    argv = [cargo or "cargo", "test", "--workspace", "--quiet"] + (["--no-default-features"] if "--cargo-cpu" in sys.argv else [])
+    argv = py + [os.path.join(HERE, "cargo.py"), "test", "--workspace", "--quiet"] + (["--no-default-features"] if "--cargo-cpu" in sys.argv else [])
     out.append(("cargo test", argv, None if cargo else "cargo is not installed"))
     return out
 
@@ -76,15 +82,14 @@ def run(argv):
 
 
 def main():
+    guard.contain(total_gb=TOTAL_GB)
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     todo = [c for c in checks() if not args or any(a in c[0] for a in args)]
     if "--no-cargo" in sys.argv:
         todo = [c for c in todo if c[0] != "cargo test"]
     start = time.perf_counter()
     results = {}
-    # cargo builds with every core; the Python checks share the rest
-    workers = max(2, (os.cpu_count() or 4) // 2)
-    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+    with concurrent.futures.ThreadPoolExecutor(SIDE_BY_SIDE) as pool:
         futures = {pool.submit(run, argv): name for name, argv, why in todo if not why}
         for name, argv, why in todo:
             if why:

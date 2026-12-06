@@ -12,6 +12,8 @@ import os
 import subprocess
 import sys
 import time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 PAGE = 6000  # characters a strip carries comfortably (measured 7.8 KB)
 

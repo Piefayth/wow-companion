@@ -1,0 +1,126 @@
+"""Every Python process of ours runs contained: a hard memory limit and below-normal priority, so a
+leak or a busy loop stops that process alone, never the player's game or the machine (the player's
+rule, 2026-12-05: agents may work while they play, but never crash an application; a test's leak
+grew one Python to 16 GB and Windows killed the desktop's compositor, the browser and Battle.net).
+
+Imported by game.py and luagame.py, so every tool and test that uses either is contained from its
+first line; a script that imports neither imports this (tools/test_guard.py fails one that does not).
+
+    import guard                    contained: PROCESS_GB a process, below-normal priority
+    guard.contain(total_gb=8)       the same, and every process started from here sharing total_gb
+                                    (test_all.py: its checks and their children, cargo's too)
+
+On Windows the process joins a Job Object of its own (a process already in one, test_all's, nests
+inside it): the job's per-process limit makes an allocation past it fail (Python's MemoryError,
+lupa's LuaMemoryError), said by the excepthook below as the memory limit it is; its priority class
+is BELOW_NORMAL for this process and every one it starts. Elsewhere RLIMIT_AS and nice do the same.
+"""
+import os
+import sys
+
+PROCESS_GB = 4  # one process's most: four times the largest a check of ours needs (book_replay, about 1 GB)
+_job = None
+_limits = {}
+
+
+def _say_limit(kind, value, tb):
+    if kind is MemoryError or kind.__name__.endswith("MemoryError"):
+        sys.stderr.write("memory limit: this process reached its %s GB (tools/guard.py) and stopped alone: %s\n"
+                         % (_limits.get("process_gb", PROCESS_GB), value))
+    _excepthook(kind, value, tb)
+
+
+_excepthook = sys.excepthook
+
+
+def _windows(process_gb, total_gb):
+    import ctypes
+    from ctypes import wintypes
+
+    class BASIC(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
+
+    class IO(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_uint64) for name in ("r", "w", "o", "rb", "wb", "ob")]
+
+    class EXTENDED(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", BASIC), ("IoInfo", IO), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    k32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    BELOW_NORMAL = 0x4000
+    PROCESS_MEMORY, JOB_MEMORY, PRIORITY_CLASS = 0x100, 0x200, 0x20
+    global _job
+    first = _job is None
+    if first:
+        _job = k32.CreateJobObjectW(None, None)
+        if not _job:
+            raise OSError("tools/guard.py: no job object: %d" % ctypes.get_last_error())
+    info = EXTENDED()
+    info.BasicLimitInformation.LimitFlags = PROCESS_MEMORY | PRIORITY_CLASS | (JOB_MEMORY if total_gb else 0)
+    info.BasicLimitInformation.PriorityClass = BELOW_NORMAL
+    info.ProcessMemoryLimit = int(process_gb * 2 ** 30)
+    if total_gb:
+        info.JobMemoryLimit = int(total_gb * 2 ** 30)
+    if not k32.SetInformationJobObject(_job, 9, ctypes.byref(info), ctypes.sizeof(info)):  # JobObjectExtendedLimitInformation
+        raise OSError("tools/guard.py: the job's limits refused: %d" % ctypes.get_last_error())
+    if first and not k32.AssignProcessToJobObject(_job, k32.GetCurrentProcess()):
+        raise OSError("tools/guard.py: this process not put in its job: %d" % ctypes.get_last_error())
+    k32.SetPriorityClass(k32.GetCurrentProcess(), BELOW_NORMAL)
+
+
+def _posix(process_gb):
+    import resource
+    limit = int(process_gb * 2 ** 30)
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    if hard != resource.RLIM_INFINITY:
+        limit = min(limit, hard)
+    resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+    if "niced" not in _limits:
+        os.nice(10)
+
+
+def used_mb():
+    """This process's memory in use now (committed: what the job's limit counts), in MB."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class COUNTERS(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+                (name, ctypes.c_size_t) for name in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                                                     "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                                                     "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+        k32 = ctypes.WinDLL("kernel32")
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        psapi = ctypes.WinDLL("psapi")
+        psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(COUNTERS), wintypes.DWORD]
+        c = COUNTERS()
+        c.cb = ctypes.sizeof(c)
+        psapi.GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(c), c.cb)
+        return c.PagefileUsage / 2 ** 20
+    with open("/proc/self/statm") as f:
+        return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2 ** 20
+
+
+def contain(process_gb=PROCESS_GB, total_gb=None):
+    """This process (and every one it starts) at most process_gb, all of them together at most
+    total_gb when given, below-normal priority. Called again, the limits are changed."""
+    if os.name == "nt":
+        _windows(process_gb, total_gb)
+    else:
+        _posix(process_gb)
+    _limits.update(process_gb=process_gb, total_gb=total_gb, niced=True)
+    sys.excepthook = _say_limit
+
+
+contain()

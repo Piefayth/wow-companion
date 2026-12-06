@@ -45,6 +45,9 @@ from make_scrollbar_art import write_tga, LIGHT, HALF, FOCUS_GLOW
 from make_frame_art import RIM, CHAMFER, LINE, octagon_depth
 import make_frame_art as frame_art
 import make_tab_art as tabs
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 VERSION = 2
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

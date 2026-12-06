@@ -30,6 +30,7 @@ import make_scrollbar_art as M  # noqa: E402
 import make_tab_art as tab  # noqa: E402
 from make_listitem_art import cast  # noqa: E402
 from make_scrollbar_art import Pen, U, WEIGHTS, LIGHT, ucanvas  # noqa: E402
+import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 VERSION = 1
 W, H = 160, 36

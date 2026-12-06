@@ -16,6 +16,9 @@ import struct
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 S = 16  # supersampling
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

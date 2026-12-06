@@ -31,6 +31,8 @@ import os
 import re
 import sys
 
+import guard  # noqa: F401 (every tool contained: a memory limit and below-normal priority)
+
 HOME = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
 # the player's data (src/data.rs): a git repository of its own, which the companion
 # commits after every agent run and the watcher every 5 minutes

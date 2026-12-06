@@ -11,6 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from taint_audit import send  # noqa: E402
+import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 PAGE = 6000
 
