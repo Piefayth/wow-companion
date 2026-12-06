@@ -16,7 +16,12 @@
 --                                         it took it (BID_ADDED, its notification BidPlaced, g.bidPlaced,
 --                                         or the auction's purchase completed) or its refusal; recorded
 --                                         as `bid` (id, total, auction)
--- A press is never sent twice: once sent, a press answers "still buying" until the house answers.
+-- A press is never sent twice: once sent, no press buys until the house answers.
+-- m.Can(id, units, total, limit) is the one question of whether a press may buy now: true, or false and
+-- why in a word ("Not here", "Busy", "Gold", a gate's own); total what it would spend (a quote's, a
+-- listing's buyout, a bid; nil: not known until the house prices it). A page asks it for its row and
+-- every press here asks it first, so the two cannot disagree: a refusal is said only when what was
+-- shown changed under the press.
 -- A quote ends as a state: its time out (GetQuoteDurationRemaining 0, asked by Tick), the page left
 -- or circle pressed (Cancel), the house closed: each cancels the house's purchase and is recorded.
 -- Every step goes into the trade record as `buy` with `step` (asked, quoted, sent, and how it ended:
@@ -24,18 +29,21 @@
 -- `bought` record, a bid taken the `bid` record. A press that fails (refused before anything is sent, or ended
 -- failed, unavailable, refused or expired) says why in few words: its record's `why`, and the bus's
 -- AH_PRESS_FAILED(by, why), `by` naming who pressed (g.by: an errand step's button), so the step
--- pressed shows it.
+-- pressed shows it; a press refused only for now ("Busy") is no failure.
 --
 -- g: ah (C_AuctionHouse), open() (the house), clock() (GetTime), gold() (GetMoney: nothing is sent past it), note(ev, t) (into the record, returns t), say(text),
 -- send(msg, ...) (the bus: AH_BUY at each change), name(id), coins(c), gate(id, units, limit) -> ok, why
 -- (refused before anything is sent, why told; nil: anyone may buy), search(id, done) (the item's listings, every version's:
 -- done(rows, why), rows { each, units, mine, auctionID, link } or nil with why), after(s, fn),
--- by() (who pressed, named in this press's frame; nil: not said).
+-- by() (who pressed, named in this press's frame; nil: not said), busy() (another press of ours the
+-- house has not answered: a post, a cancel; nil: none such).
 
 local P = {}
 WC.PurchaseModel = P
 
 local RANK = { looking = 1, asking = 1, priced = 2, sent = 3, ended = 4 }
+local BUSY = "Busy"
+local ASKING = 5 -- seconds an ask of the house holds off the next press
 
 function P.New(g)
 	local m = { buy = nil, refusal = nil, serial = 0 }
@@ -50,6 +58,11 @@ function P.New(g)
 	local function refuse(by, said, why)
 		g.say(said)
 		failed(by, why)
+	end
+	-- a press the question refused (m.Can): said; a failure of the press unless it is only for now
+	local function refused(by, id, why)
+		g.say(("%s: %s."):format(g.name(id), why))
+		if why ~= BUSY then failed(by, why) end
 	end
 	local function advance(b, state)
 		if RANK[state] <= RANK[b.state] then return false end
@@ -86,6 +99,19 @@ function P.New(g)
 		end
 	end
 
+	function m.Can(id, units, total, limit)
+		if not g.open() then return false, "Not here" end
+		local b = m.buy
+		if (b and b.state == "sent") or (g.busy and g.busy()) then return false, BUSY end
+		if b and (b.state == "asking" or b.state == "looking") and g.clock() - b.at < ASKING then return false, BUSY end
+		if g.gate then
+			local ok, why = g.gate(id, units, limit)
+			if not ok then return false, why end
+		end
+		if total and total > g.gold() then return false, "Gold" end
+		return true
+	end
+
 	local function new(id, n, limit, onDone, hold, state, expect, by)
 		m.serial = m.serial + 1
 		m.refusal = nil
@@ -113,24 +139,14 @@ function P.New(g)
 	-- Returns true when something was sent.
 	function m.Buy(id, n, limit, onDone, hold, expect)
 		local by = g.by and g.by()
-		if not g.open() then return refuse(by, "Open the auction house first.", "the house is not open") end
+		local quote = m.Quote(id, n)
+		local ok, why = m.Can(id, n, quote or expect, limit)
+		if not ok then return refused(by, id, why) end
 		local b = m.buy
-		if b and b.state == "sent" then
-			g.say(("Still buying %s: the house has not answered."):format(g.name(b.id)))
-			return
-		end
-		if m.Quote(id, n) then
+		if quote then
 			b.by = by or b.by
 			confirm(b)
 			return true
-		end
-		if b and (b.state == "asking" or b.state == "looking") and g.clock() - b.at < 5 then
-			g.say(("Still asking the house about %s."):format(g.name(b.id)))
-			return
-		end
-		if g.gate then
-			local ok, why = g.gate(id, n, limit)
-			if not ok then return refuse(by, ("Not bought: %s: %s."):format(g.name(id), why), why) end
 		end
 		if b then m.Cancel("another") end
 		-- what the item is, as the house keys it (commodity or not, equipment or not): nothing is sent
@@ -181,22 +197,10 @@ function P.New(g)
 	-- one listing at its buyout: one press
 	function m.BuyListing(auctionID, buyout, id)
 		local by = g.by and g.by()
-		if not g.open() then return refuse(by, "Open the auction house first.", "the house is not open") end
-		local b = m.buy
-		if b and b.state == "sent" then
-			g.say(("Still buying %s: the house has not answered."):format(g.name(b.id)))
-			return
-		end
-		if g.gate then
-			local ok, why = g.gate(id, 1, buyout)
-			if not ok then return refuse(by, ("Not bought: %s: %s."):format(g.name(id), why), why) end
-		end
-		if buyout > g.gold() then
-			return refuse(by, ("%s costs %s; you have %s."):format(g.name(id), g.coins(buyout), g.coins(g.gold())),
-				("costs %s, you have %s"):format(g.coins(buyout), g.coins(g.gold())))
-		end
-		if b then m.Cancel("another") end
-		b = new(id, 1, nil, nil, true, "priced", nil, by)
+		local ok, why = m.Can(id, 1, buyout, buyout)
+		if not ok then return refused(by, id, why) end
+		if m.buy then m.Cancel("another") end
+		local b = new(id, 1, nil, nil, true, "priced", nil, by)
 		b.auctionID, b.total = auctionID, buyout
 		confirm(b)
 		return true
@@ -206,22 +210,10 @@ function P.New(g)
 	function m.Bid(auctionID, amount, id, buyout)
 		if buyout and buyout > 0 and amount >= buyout then return m.BuyListing(auctionID, buyout, id) end
 		local by = g.by and g.by()
-		if not g.open() then return refuse(by, "Open the auction house first.", "the house is not open") end
-		local b = m.buy
-		if b and b.state == "sent" then
-			g.say(("Still buying %s: the house has not answered."):format(g.name(b.id)))
-			return
-		end
-		if g.gate then
-			local ok, why = g.gate(id, 1, amount)
-			if not ok then return refuse(by, ("No bid: %s: %s."):format(g.name(id), why), why) end
-		end
-		if amount > g.gold() then
-			return refuse(by, ("A bid of %s on %s; you have %s."):format(g.coins(amount), g.name(id), g.coins(g.gold())),
-				("bid %s, you have %s"):format(g.coins(amount), g.coins(g.gold())))
-		end
-		if b then m.Cancel("another") end
-		b = new(id, 1, nil, nil, true, "priced", nil, by)
+		local ok, why = m.Can(id, 1, amount, amount)
+		if not ok then return refused(by, id, why) end
+		if m.buy then m.Cancel("another") end
+		local b = new(id, 1, nil, nil, true, "priced", nil, by)
 		b.auctionID, b.total, b.bid = auctionID, amount, true
 		confirm(b)
 		return true
@@ -236,9 +228,11 @@ function P.New(g)
 		finish(b, "cancelled", nil, nil, nil, { why = why })
 	end
 
-	-- once a second while a quote is held: its time out ends it, and the page is told each second
+	-- once a second: an ask out, the page is told (it holds off the next press ASKING seconds); a quote
+	-- held, its time out ends it, and the page is told each second
 	function m.Tick()
 		local b = m.buy
+		if b and (b.state == "asking" or b.state == "looking") then return g.send("AH_BUY") end
 		if not (b and b.state == "priced" and not b.auctionID) then return end
 		if g.ah.GetQuoteDurationRemaining() <= 0 then
 			g.ah.CancelCommoditiesPurchase()

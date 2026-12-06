@@ -276,7 +276,7 @@ def main():
 
     # shut: nothing taken, said so
     run("FILL() SAID = {} WC.Mail.Collect()")
-    want("a collect with the mailbox shut", lua.eval("SAID[1]"), "Mail: open a mailbox first.")
+    want("a collect with the mailbox shut", lua.eval("SAID[1]"), "Mail: Not here.")
 
     # Take all: Blizzard's Open All, one command at a time
     run("FILL() FIRE('PLAYER_INTERACTION_MANAGER_FRAME_SHOW', %s) WC.Mail.Collect()" % MAIL)
@@ -377,7 +377,7 @@ def main():
     first = lua.eval("(function() local x = SENDSLOTS[1] return ('item %d (%d)'):format(x.itemID, x.stackCount) end)()")
     want("a send: a press, sent once", lua.eval("WC.Mail.Send()"), True)
     want("its subject the first item's, as Blizzard's; the COD set, no money", lua.eval("SENT_ARGS"), "Bank Alt|%s||0|500" % first)
-    want("a second press while it is out", lua.eval("select(2, WC.Mail.Send())"), "Sending")
+    want("a second press while it is out", lua.eval("select(2, WC.Mail.Send())"), "Busy")
     run("PENDING = nil FIRE('MAIL_SEND_SUCCESS')")
     want("sent: the bus says what went", lua.eval("BUSHEARD.sent and (BUSHEARD.sent.to .. ' ' .. BUSHEARD.sent.cod .. ' ' .. BUSHEARD.sent.items[4304])"), "Bank Alt 500 25")
     want("and the draft is cleared but its receiver", (lua.eval("WC.Mail.draft.to"), lua.eval("WC.Mail.draft.money")), ("Bank Alt", 0))
@@ -385,7 +385,7 @@ def main():
     want("money sent as money", lua.eval("SENT_ARGS"), "Bank Alt|item 2318 (10)||200|0")
     want("a refused send says so", (lua.eval("WC.Mail.Sending().state"), lua.eval("WC.Mail.Sending().why")), ("failed", "Failed"))
     run("WC.Mail.draft.money = 0 MONEY = 10")
-    want("short of postage", lua.eval("select(2, WC.Mail.Send())"), "Short of gold")
+    want("short of postage", lua.eval("select(2, WC.Mail.Send())"), "Gold")
     run("MONEY = 1000 WC.Mail.draft.to = ''")
     want("no receiver", lua.eval("select(2, WC.Mail.Send())"), "No name")
     # attaching: refused by the game, full, taken back

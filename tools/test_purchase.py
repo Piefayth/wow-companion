@@ -261,7 +261,7 @@ def scenarios():
     g = lua.globals()
     g.OPEN, g.BY = False, 833
     g.M.Buy(3730, 1, 149)
-    check("a press away from the house not told: %r" % failures(lua), failures(lua) == [(833, "the house is not open")])
+    check("a press away from the house not told: %r" % failures(lua), failures(lua) == [(833, "Not here")])
     check("a press away from the house started something", calls(lua) == [])
     lua = world()
     g = lua.globals()

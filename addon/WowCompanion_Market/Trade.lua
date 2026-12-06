@@ -60,11 +60,21 @@
 --   WC.Trade.Live(itemID, house)  what our pages' reads of the house hold of an item (asks nothing);
 --     LiveText the same as text; a look now is our files' alone (ReadModel.lua, the `look` message)
 --   WCAHCancel(auctionID)          one of the player's listings
+-- Whether a press may act now is one question beside each, asked by the page for its row and by the
+-- press as its first line, so the two cannot disagree: WC.Trade.CanBuy(itemID, units, total, limit),
+-- CanPost(item, units, each, length), CanCancel(auctionID) -> true | false, why in a word ("Not here",
+-- "Busy", "Gold"...). One press of ours is out at the house at a time (a purchase sent, a post, a
+-- cancel): the house's AUCTION_CANCELED answers a purchase and a cancel alike and its error whichever
+-- press waits, so two out could not be told apart; while one is out every other answers "Busy". The
+-- bus says AH_CANCEL as a cancel goes out and is answered.
 
 local T = WC.Trade -- begun by Coins.lua
 
 local house
 local cancel   -- { auction, id, units, total, cost, at } until the house answers
+local CANCEL_WAIT = 5 -- seconds a cancel waits on the house's answer before another may be asked
+local function cancelling() return cancel ~= nil and GetTime() - cancel.at < CANCEL_WAIT end
+local posting -- the one post path (below)
 local commodity = {} -- itemID -> whether the house sells it by quantity
 local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach)
 local listed = {}    -- auctionID -> { id, buyout } seen in a search this visit
@@ -121,6 +131,7 @@ local purchase = WC.PurchaseModel.New({
 	ah = C_AuctionHouse, clock = GetTime, gold = GetMoney, name = name, coins = money, by = pressedBy,
 	open = function() return house ~= nil end,
 	bidPlaced = function() return Enum.AuctionHouseNotification and Enum.AuctionHouseNotification.BidPlaced end,
+	busy = function() return posting.Sending() or cancelling() end,
 	note = function(ev, t)
 		local r = note(ev, t)
 		-- the house changed under the look: a buy took a listing, a bid raised the least next
@@ -157,6 +168,8 @@ function T.Refusal() return purchase.Refusal() end
 function T.Quote(itemID, units) return purchase.Quote(itemID, units) end
 -- let the purchase go (the Buy page left, circle): a held quote is cancelled at the house
 function T.CancelPurchase(why) purchase.Cancel(why) end
+-- whether a press may buy now (PurchaseModel's Can): total what it would spend, when known
+function T.CanBuy(itemID, units, total, limit) return purchase.Can(itemID, units, total, limit) end
 
 -- onDone(ok) when the house answers: true bought, false not, nil the house closed or it was let
 -- go. hold: the quote waits for the next press even under the limit (the Buy page's two presses).
@@ -301,9 +314,11 @@ local function inBags(item)
 		end
 	end
 end
-local posting = WC.PostModel.New({
+posting = WC.PostModel.New({
 	ah = C_AuctionHouse, status = Enum.ItemCommodityStatus, find = inBags, coins = money, now = time, by = pressedBy,
 	open = function() return house ~= nil end,
+	busy = function() return purchase.Sending() or cancelling() end,
+	looking = function(id, loc) return T.Looking(select(2, T.LookKey(id, loc))) end,
 	gold = GetMoney,
 	note = function(ev, t)
 		if ev == "posted" then T.Stale(t.id) end
@@ -351,16 +366,26 @@ local function onOwned()
 	end
 end
 
-function T.Cancel(auctionID)
-	if not house then return WC.Say("Open the auction house first.") end
-	if cancel and GetTime() - cancel.at < 5 then return WC.Say("Still cancelling the last one.") end
+-- whether a press may cancel that listing now: true, nil, the listing, its cost | false, why
+function T.CanCancel(auctionID)
+	if not house then return false, "Not here" end
+	if cancelling() or purchase.Sending() or posting.Sending() then return false, "Busy" end
 	local a
 	for _, x in ipairs(owned) do if x.auction == auctionID then a = x end end
-	if not a then return WC.Say(("No listing %s of yours: read the listings again."):format(tostring(auctionID))) end
-	if not C_AuctionHouse.CanCancelAuction(auctionID) then return WC.Say(("%s cannot be cancelled."):format(a.link or name(a.id))) end
-	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total,
-		cost = C_AuctionHouse.GetCancelCost(auctionID), at = GetTime() }
+	if not a then return false, "Gone" end
+	if not C_AuctionHouse.CanCancelAuction(auctionID) then return false, "No cancel" end
+	local cost = C_AuctionHouse.GetCancelCost(auctionID)
+	if cost > GetMoney() then return false, "Gold" end
+	return true, nil, a, cost
+end
+function T.Cancel(auctionID)
+	local ok, why, a, cost = T.CanCancel(auctionID)
+	if not ok then return WC.Say(("Cancel: %s."):format(why)) end
+	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total, cost = cost, at = GetTime() }
 	C_AuctionHouse.CancelAuction(auctionID)
+	WC.Send("AH_CANCEL")
+	-- unanswered, it stops holding the house's presses off: the pages told then
+	C_Timer.After(CANCEL_WAIT, function() WC.Send("AH_CANCEL") end)
 end
 
 -- the event's argument is not the auction (0 in a purchase, 114 for a cancel,
@@ -369,6 +394,7 @@ local function onCancelled()
 	local c = cancel
 	if not c or purchase.Sending() then return end
 	cancel = nil
+	WC.Send("AH_CANCEL")
 	note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost })
 	T.Stale(c.id)
 	WC.Say(("Cancelled %s x%d (cost %s; the deposit is lost); it comes back by mail."):format(
@@ -498,6 +524,11 @@ function WCAHPost(item, units, each, length, quiet) posting.Press(item, units, e
 -- ({ ..., how: created, failed, closed; said, ended }), and the last press that sent nothing
 -- ({ item, text, at }); the bus says AUCTION_POST at each change
 function T.Posting() return posting.post end
+-- whether a press of that post would do anything now (PostModel's Can)
+function T.CanPost(item, units, each, length) return posting.Can(item, units, each, length) end
+-- the house takes a message now (its throttle: not ready for under a second after each message,
+-- PostModel.lua): what a post's held press waits on before it may be let go
+function T.Ready() return C_AuctionHouse.IsThrottledMessageSystemReady() end
 function T.Posted() return posting.last end
 function T.PostRefusal() return posting.refusal end
 function WCAHCancel(auctionID) T.Cancel(auctionID) end
@@ -541,8 +572,11 @@ f:SetScript("OnEvent", function(_, event, a, b)
 		WowCompanionMarketDB.gold = WowCompanionMarketDB.gold or {}
 		WowCompanionMarketDB.gold[me()] = GetMoney()
 	elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
-		-- the house's refusal answers whichever press is waiting, an outstanding post first
-		if not answered then purchase.Event(event, a) end
+		-- the house's refusal answers the one press waiting: a post, a purchase, else a cancel
+		if not answered and not purchase.Event(event, a) and cancel then
+			cancel = nil
+			WC.Send("AH_CANCEL")
+		end
 	elseif event == "OWNED_AUCTIONS_UPDATED" then
 		onOwned()
 	elseif event == "AUCTION_CANCELED" then

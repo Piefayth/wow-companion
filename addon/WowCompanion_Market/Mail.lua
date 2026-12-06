@@ -31,16 +31,21 @@
 --   says MAIL_TAKE at each change.
 -- WC.Mail.Take(mail, item, onDone) one attachment (item nil: its money), taken inside the press that
 --   asks (a COD's paid by it: the game's terms for a COD take from code are not measured yet); false,
---   "Changed" when that mail is no longer at its place as read, false, "Busy" while a command or a
---   collect is out. onDone(why) once the game answered: why nil when it landed.
+--   why when it cannot (CanTake). onDone(why) once the game answered: why nil when it landed.
 -- WC.Mail.House(mail, item, owed) whether a thing is the house's to collect (WCMailCollect's pick).
--- WC.Mail.Return(mail), WC.Mail.Delete(mail): a press; false, "Changed" or "Busy" as Take.
+-- WC.Mail.Return(mail), WC.Mail.Delete(mail): a press; false, why when it cannot (CanAct).
+-- Whether a press may act now is one question beside each, asked by the page for its row and by the
+--   press as its first line, so the two cannot disagree: WC.Mail.CanCollect(), CanTake(mail, item),
+--   CanAct(mail) (Return, Delete), CanSend(), CanAttach(bag, slot) -> true | false, why in a word:
+--   "Not here" (no mailbox), "Changed" (that mail is no longer at its place as read), "Busy" (a
+--   collect or a take running, a send out, a command the game has not finished), "Bags full", "Gold"...
+--   The bus says MAIL_COMMAND as a return or a delete goes out and as the game is done with it.
 -- WC.Mail.Waiting() what the mail holds of the house's (MailModel.lua): the mailbox's own while it is
 --   open, else its last reading and what the record says came since.
 -- Sending (the Counter's Send page): WC.Mail.draft { to, subject, body, money, cod }, Attached() ->
 --   { { slot, id, name, icon, n } }, Attach(bag, slot), Detach(i), Postage(), Composing(on) (a bag item
 --   used goes into the mail while on), Characters() (this account's others), Send() a press: false, why
---   when it cannot; Sending() the last send's state, the bus's MAIL_SEND at each change and MAIL_SENT
+--   when it cannot (CanSend); Sending() the last send's state, the bus's MAIL_SEND at each change and MAIL_SENT
 --   { to, items, money, cod } as it is sent. WCMailSend(to, keep) fills the mail with stacks (below).
 -- WCMailCollect(): at a mailbox, every auction invoice's money and items, and the items of this
 --   character's cancelled or expired posts.
@@ -264,19 +269,41 @@ loop:SetScript("OnUpdate", function()
 end)
 
 local function sendOut() return sending ~= nil and sending.state == "out" end
+-- a return or a delete out: the bus told as the game is done with it (nothing else says so)
+local commands = CreateFrame("Frame")
+commands:Hide()
+commands:SetScript("OnUpdate", function(self)
+	if C_Mail.IsCommandPending() then return end
+	self:Hide()
+	WC.Send("MAIL_COMMAND")
+end)
+-- nothing of ours or the game's is out at the mailbox
+local function busy() return job ~= nil or sendOut() or C_Mail.IsCommandPending() end
+function M.CanCollect()
+	if not open then return false, "Not here" end
+	if job or sendOut() then return false, "Busy" end
+	return true
+end
 function M.Collect(pick, onDone, errand)
-	if not open then return WC.Say("Mail: open a mailbox first.") end
-	if job or sendOut() then return end
+	local ok, why = M.CanCollect()
+	if not ok then return WC.Say(("Mail: %s."):format(why)) end
 	job = { pick = pick or function() return true end, onDone = onDone, errand = errand,
 		took = 0, failed = {}, refreshes = 0, next = 0 }
 	loop:Show()
 	WC.Send("MAIL_TAKE")
 end
 function M.Taking() return job and { took = job.took } or nil end
-function M.Take(m, it, onDone)
+function M.CanTake(m, it)
+	if not open then return false, "Not here" end
 	if not same(m) then return false, "Changed" end
-	if job or sendOut() or C_Mail.IsCommandPending() then return false, "Busy" end
+	if busy() then return false, "Busy" end
+	if it and m.cod > GetMoney() then return false, "Gold" end
 	if it and C_Container.CalculateTotalNumberOfFreeBagSlots() == 0 then return false, "Bags full" end
+	return true
+end
+function M.Take(m, it, onDone)
+	local ok, why = M.CanTake(m, it)
+	if not ok then return false, why end
 	-- taken now, inside the press; the loop waits for the game's answer
 	job = { one = true, onDone = onDone, took = 0, failed = {}, next = GetTime() + MIN_DELAY }
 	take(job, read(m.index), it and { slot = it.slot, id = it.id, n = it.n }, owed())
@@ -306,17 +333,26 @@ function M.Attached()
 end
 -- a bag item into an attachment slot (at: that one, else the first free): true, the slot taken; false,
 -- why when it cannot be
-function M.Attach(bag, slot, at)
-	if not open then return false, "No mailbox" end
-	if InCombatLockdown() then return false, "In a fight" end
-	-- the slot asked filled meanwhile (a bag item used while the bags were open): the first free
-	if at and HasSendMailItem(at) then at = nil end
-	if not at then
-		for i = ATTACHMENTS_MAX_SEND, 1, -1 do
-			if not HasSendMailItem(i) then at = i end
-		end
+-- the first attachment slot free
+local function freeSlot()
+	for i = 1, ATTACHMENTS_MAX_SEND do
+		if not HasSendMailItem(i) then return i end
 	end
-	if not at then return false, "Full" end
+end
+function M.CanAttach(bag, slot)
+	if not open then return false, "Not here" end
+	if InCombatLockdown() then return false, "Fight" end
+	if not freeSlot() then return false, "Full" end
+	local x = C_Container.GetContainerItemInfo(bag, slot)
+	if not x then return false, "Gone" end
+	if x.isLocked then return false, "Locked" end
+	return true
+end
+function M.Attach(bag, slot, at)
+	local ok, why = M.CanAttach(bag, slot)
+	if not ok then return false, why end
+	-- the slot asked filled meanwhile (a bag item used while the bags were open): the first free
+	if not at or HasSendMailItem(at) then at = freeSlot() end
 	C_Container.PickupContainerItem(bag, slot)
 	ClickSendMailItemButton(at)
 	if CursorHasItem() then
@@ -339,19 +375,26 @@ function M.Characters()
 	table.sort(out)
 	return out
 end
--- the draft sent: a press. Its subject the first item's name when none is given, as Blizzard's
-function M.Send()
+-- whether a press may send the draft now: true, nil, its items, its subject | false, why. Its subject
+-- the first item's name when none is given, as Blizzard's
+function M.CanSend()
 	local d = M.draft
-	if not open then return false, "No mailbox" end
-	if sending and sending.state == "out" then return false, "Sending" end
-	if job or C_Mail.IsCommandPending() then return false, "Busy" end
+	if not open then return false, "Not here" end
+	if busy() then return false, "Busy" end
 	if d.to == "" then return false, "No name" end
 	local items = M.Attached()
 	local subject = d.subject
 	if subject == "" and items[1] then subject = items[1].n > 1 and ("%s (%d)"):format(items[1].name, items[1].n) or items[1].name end
 	if subject == "" then return false, "No subject" end
-	if M.Postage() + (d.cod and 0 or d.money) > GetMoney() then return false, "Short of gold" end
+	if M.Postage() + (d.cod and 0 or d.money) > GetMoney() then return false, "Gold" end
 	if d.cod and d.money > MAX_COD_AMOUNT * COPPER_PER_GOLD then return false, "COD too high" end
+	return true, nil, items, subject
+end
+-- the draft sent: a press
+function M.Send()
+	local d = M.draft
+	local ok, why, items, subject = M.CanSend()
+	if not ok then return false, why end
 	SetSendMailCOD(0)
 	SetSendMailMoney(0)
 	if d.money > 0 then
@@ -446,10 +489,18 @@ function WCMailSend(to, keep)
 end
 
 -- Returning and deleting: Blizzard's own calls, a press each -----------------------------------
-local function act(m, fn)
+function M.CanAct(m)
+	if not open then return false, "Not here" end
 	if not same(m) then return false, "Changed" end
-	if job or (sending and sending.state == "out") or C_Mail.IsCommandPending() then return false, "Busy" end
+	if busy() then return false, "Busy" end
+	return true
+end
+local function act(m, fn)
+	local ok, why = M.CanAct(m)
+	if not ok then return false, why end
 	fn(m.index)
+	commands:Show()
+	WC.Send("MAIL_COMMAND")
 	return true
 end
 function M.Return(m) return act(m, ReturnInboxItem) end

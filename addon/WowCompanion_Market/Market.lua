@@ -506,12 +506,19 @@ WC.Market = {
 	-- listings; exact and local, nothing asked of the game (an item key's isEquipment was nil for an item
 	-- not yet cached, which left it unpriced, 2026-12-06)
 	Version = function(link) return bonusesOf(link) or "" end,
+	-- whether a press may scan now: true | false, why in a word (the server's wait as what is left of
+	-- it, "14:32"); the page asks it for its row and Scan asks it first, so the two cannot disagree
+	CanScan = function()
+		if not house then return false, "Not here" end
+		if reading or asked then return false, "Reading" end
+		local wait = math.ceil(WC.Market.ScanWait())
+		if wait > 0 then return false, ("%d:%02d"):format(math.floor(wait / 60), wait % 60) end
+		return true
+	end,
 	-- a scan of the house open now, the player's press: true, or nil and why not
 	Scan = function()
-		if not house then return nil, "Open the auction house to scan it." end
-		if reading or asked then return nil, "A scan is being read." end
-		local wait = WC.Market.ScanWait()
-		if wait > 0 then return nil, ("The server allows the next scan in %d min."):format(math.ceil(wait / 60)) end
+		local ok, why = WC.Market.CanScan()
+		if not ok then return nil, why end
 		asked = true
 		WowCompanionMarketDB.scanAsked = time()
 		C_AuctionHouse.ReplicateItems()
@@ -640,6 +647,6 @@ WC.Market = {
 -- the Scan press (the Counter tab's, an agent's offered `/run WCMarketScan()`): scans, or says why not
 function WCMarketScan()
 	local ok, why = WC.Market.Scan()
-	if not ok then WC.Say(why) end
+	if not ok then WC.Say(("Scan: %s."):format(why)) end
 	return ok
 end
