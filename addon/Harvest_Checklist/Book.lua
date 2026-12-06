@@ -18,7 +18,7 @@
 --   class     its classification as last read ("normal", "elite", "rare", "rareelite", ...)
 --   reaction, them   its reaction to the player and the player's to it, as last read
 --   ctype, uclass, pvp   its creature type and unit class (the game's IDs) and whether it was PvP
---             flagged, as last read
+--             flagged, each as last read (its level is the range of every one read)
 --   reactions   character -> { r, t }: its reaction to that character as that character's newest
 --             record of it read (a unit, a shop, lessons): the standing the prices it gives are at
 --   attack    some character could attack it (a unit read with UnitCanAttack's yes)

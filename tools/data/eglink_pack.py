@@ -118,6 +118,21 @@ def area_maps():
     return lambda area: of(str(area), set())
 
 
+def creature_types():
+    """{ creature type ID: its name }: the client's CreatureType table"""
+    return {int(r["ID"]): r["Name_lang"] for r in gamedata.table("CreatureType")}
+
+
+def type_name(ctype, types):
+    """a creature's type (EG Link's ID) by the client's name of it; "" for none, and the pack stops on
+    an ID the client has no type of"""
+    if ctype in (None, ""):
+        return ""
+    if int(ctype) not in types:
+        sys.exit("creature type %s is no type of the client's CreatureType table" % ctype)
+    return types[int(ctype)]
+
+
 def race_ids():
     """(the bit of each playable race: { race ID: ChrRaces.PlayableRaceBit }), from the client's table"""
     return {int(r["ID"]): int(r["PlayableRaceBit"]) for r in gamedata.table("ChrRaces")
@@ -132,6 +147,23 @@ def races_of(mask, bits):
     m = int(mask, 16)
     ids = sorted(race for race, bit in bits.items() if (m >> bit) & 1)
     return "*" if len(ids) == len(bits) else ";".join(map(str, ids))
+
+
+def race_sides():
+    """{ race ID: "A" | "H" | None }: each playable race's side (ChrRaces' Alliance column: 0 the
+    Alliance, 1 the Horde; a neutral race, such as a Pandaren before it chose, None)"""
+    return {int(r["ID"]): {"0": "A", "1": "H"}.get(r.get("Alliance")) for r in gamedata.table("ChrRaces")
+            if r.get("PlayableRaceBit") not in (None, "", "-1")}
+
+
+def side_of(races, sides):
+    """The side a quest is for, from its races (races_of's): "A" when every race of a side it is for is
+    the Alliance's, "H" the Horde's; "" for both, every race, or none known. Never the side whose scans
+    the server answered (quest_scan's factions: both sides see the other's quests there)."""
+    if not races or races == "*":
+        return ""
+    found = {sides.get(int(r)) for r in races.split(";")} - {None}
+    return found.pop() if len(found) == 1 else ""
 
 
 def quest_xp():
@@ -338,8 +370,6 @@ class Pack:
             for i, v in (d.get("described") or {}).items():
                 q = self.quest.setdefault(int(i), {})
                 q["title"] = v.get("title") or q.get("title")
-                f = v.get("factions") or {}
-                q["side"] = "".join(s[:1] for s in ("Alliance", "Horde") if f.get(s))
                 q["build"] = bi
         d = eglink.dataset(b, "quests.enUS")
         if d:
@@ -374,12 +404,13 @@ class Pack:
             nx = q.get("nextQuestId")
             if nx:
                 prev.setdefault(int(nx), []).append(str(i))
+        types = creature_types()
         for i, r in sorted(self.npc.items()):
             lv = sorted(r["levels"])
             react = ",".join("%s%s" % (k, v) for k, v in sorted(r["react"].items()))
             out["npc"].append((i, "\t".join([clean(r.get("name")), clean(r.get("title")), (r.get("side") or "")[:1],
                                              str(lv[0]) if lv else "", str(lv[-1]) if lv else "",
-                                             str(r.get("cls", r.get("class", ""))), str(r.get("ctype", "")),
+                                             str(r.get("cls", r.get("class", ""))), type_name(r.get("ctype"), types),
                                              ";".join(sorted(r["windows"])), pts_str(r["pts"]),
                                              ";".join(map(str, sorted(r["offers"]))), ";".join(map(str, sorted(r["takes"]))),
                                              str(r.get("repairs", "")), str(r.get("ttype", "")),
@@ -389,13 +420,14 @@ class Pack:
                                                 pts_str(r["pts"]), ";".join(map(str, sorted(r["offers"]))),
                                                 ";".join(map(str, sorted(r["takes"]))), str(r.get("build", "")),
                                                 str(r.get("sources", "")), pts_str(r["near"])])))
-        bits, xps = race_ids(), quest_xp()
+        bits, xps, sides = race_ids(), quest_xp(), race_sides()
         for i, q in sorted(self.quest.items()):
+            races = races_of(q.get("raceMask"), bits)
             out["quest"].append((i, "\t".join([clean(q.get("title")), str(q.get("level", "")), str(q.get("minLevel", "")),
                                                str(q.get("zoneAreaId", "")), str(q.get("nextQuestId", "")),
-                                               races_of(q.get("raceMask"), bits), q.get("obj", ""), str(q.get("money", "")),
+                                               races, q.get("obj", ""), str(q.get("money", "")),
                                                xp_of(q, xps), q.get("items", ""), q.get("choices", ""),
-                                               q.get("side", ""), str(q.get("build", "")),
+                                               side_of(races, sides), str(q.get("build", "")),
                                                ";".join(sorted(givers.get(i, []))), ";".join(sorted(enders.get(i, []))),
                                                ";".join(sorted(prev.get(i, []), key=int))])))
         for i, v in sorted(self.vendor.items()):

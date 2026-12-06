@@ -133,7 +133,7 @@ function Cl.Npc(id)
 		for side, r in (f[17] or ""):gmatch("(%a)(%d+)") do react[side] = tonumber(r) end
 		local class = num(f[6])
 		c = { name = f[1] ~= "" and f[1] or nil, title = f[2] ~= "" and f[2] or nil, side = f[3] ~= "" and f[3] or nil,
-			lo = num(f[4]), hi = num(f[5]), class = class and CLASS[class] or (f[6] ~= "" and f[6] or nil), ctype = num(f[7]),
+			lo = num(f[4]), hi = num(f[5]), class = class and CLASS[class] or (f[6] ~= "" and f[6] or nil), ctype = f[7] ~= "" and f[7] or nil,
 			windows = set(f[8]), points = points(f[9]), offers = set(f[10]), takes = set(f[11]),
 			repairs = f[12] == "1" and true or (f[12] == "0" and false or nil), trainerType = num(f[13]),
 			build = num(f[14]), sources = num(f[15]), died = points(f[16] or ""), react = react, drops = drops }

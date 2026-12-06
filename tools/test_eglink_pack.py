@@ -37,8 +37,11 @@ GAME = {
                   {"ID": "103", "ParentAreaID": "0"}],
     "UiMapAssignment": [{"UiMapID": "10", "AreaID": "100"}, {"UiMapID": "1", "AreaID": "100"}, {"UiMapID": "20", "AreaID": "102"},
                         {"UiMapID": "21", "AreaID": "102"}],
-    "ChrRaces": [{"ID": "1", "PlayableRaceBit": "0"}, {"ID": "2", "PlayableRaceBit": "1"}, {"ID": "95", "PlayableRaceBit": "32"},
-                 {"ID": "96", "PlayableRaceBit": "33"}, {"ID": "15", "PlayableRaceBit": "-1"}],
+    "ChrRaces": [{"ID": "1", "PlayableRaceBit": "0", "Alliance": "0"}, {"ID": "2", "PlayableRaceBit": "1", "Alliance": "1"},
+                 {"ID": "95", "PlayableRaceBit": "32", "Alliance": "0"}, {"ID": "96", "PlayableRaceBit": "33", "Alliance": "1"},
+                 {"ID": "15", "PlayableRaceBit": "-1", "Alliance": "0"}, {"ID": "24", "PlayableRaceBit": "23", "Alliance": "2"}],
+    "CreatureType": [{"ID": "1", "Name_lang": "Beast"}, {"ID": "7", "Name_lang": "Humanoid"}],
+    "SkillLine": [], "SkillLineAbility": [],
     "QuestXP": [{"ID": "10", **{"Difficulty_%d" % i: str(100 * (i + 1)) for i in range(10)}}],
 }
 
@@ -63,7 +66,7 @@ def main():
         if maps(area) != want:
             problems.append("area %d: maps %s, want %s" % (area, maps(area), want))
     bits = eglink_pack.race_ids()
-    for mask, want in (("0000000100000000", "95"), ("0000000300000002", "2;95;96"), ("0000000300000003", "*"), ("", "")):
+    for mask, want in (("0000000100000000", "95"), ("0000000300000002", "2;95;96"), ("0000000300800003", "*"), ("", "")):
         if eglink_pack.races_of(mask, bits) != want:
             problems.append("race mask %r: %r, want %r" % (mask, eglink_pack.races_of(mask, bits), want))
     xps = eglink_pack.quest_xp()
@@ -71,6 +74,32 @@ def main():
                     ({"level": 10, "xpDifficulty": 4}, "")):
         if eglink_pack.xp_of(q, xps) != want:
             problems.append("quest %s: xp %r, want %r" % (q, eglink_pack.xp_of(q, xps), want))
+    # a quest's side is from its races (ChrRaces' Alliance: a neutral race no side), never which side's
+    # scans the server answered: a quest both sides scanned, for the Alliance's races alone, is the
+    # Alliance's (a race list as races_of gives it)
+    sides = eglink_pack.race_sides()
+    for races, want in (("1;95", "A"), ("2;96", "H"), ("1;2", ""), ("*", ""), ("1;24", "A"), ("24", ""), ("", "")):
+        if eglink_pack.side_of(races, sides) != want:
+            problems.append("races %r: side %r, want %r" % (races, eglink_pack.side_of(races, sides), want))
+    datasets = {
+        "quest_scan": {"described": {"500": {"title": "Alliance errand", "factions": {"Alliance": 3, "Horde": 2}}}},
+        "quests.enUS": {"quests": {"500": {"title": "Alliance errand", "level": 10, "raceMask": "0000000100000001",
+                                           "rewards": {"xpDifficulty": 4, "xpMultiplier": 1}}}},
+        "npcs": {"npcs": {"600": {"name": "Wolf"}}},
+        "creature_details.enUS": {"creatures": {"600": {"type": 1}}},
+    }
+    eglink_pack.eglink.dataset = lambda build, name: datasets.get(name)
+    pack = eglink_pack.Pack()
+    pack.add("1.60.1.1")
+    recs = pack.records()
+    quest = dict(recs["quest"])[500].split("\t")
+    if quest[11] != "A":
+        problems.append("a quest both sides scanned, for the Alliance's races: side %r" % quest[11])
+    if quest[8] != "500":
+        problems.append("a quest's experience %r, want 500" % quest[8])
+    npc = dict(recs["npc"]).get(600, "").split("\t")
+    if len(npc) < 7 or npc[6] != "Beast":
+        problems.append("a creature's type %r, want the client's name Beast" % (npc[6] if len(npc) > 6 else None))
     for p in problems:
         print("FAIL", p)
     print("eglink pack: %d problems" % len(problems))

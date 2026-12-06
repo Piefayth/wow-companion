@@ -1756,7 +1756,8 @@ def planted(lua, M):
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 1, "map": MAP, "x": 300, "y": 300},
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
         {"kind": "dialog", "what": "banker", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
-        dict(sighted(3, 300, 700), ctype=7, uclass=1, pvp=True), sighted(4, 700, 700), sighted(6, 150, 500, reaction=2, attack=True),
+        dict(sighted(3, 300, 700), ctype=7, uclass=1, pvp=True), dict(sighted(4, 700, 700), ctype=99, uclass=99),
+        sighted(6, 150, 500, reaction=2, attack=True),
         # creature 4's plate came (its life's "in" edge, within interaction distances 1 and 4, past 2
         # and 3): it is known by an area alone; the player stood there a while with its plate up (its
         # heat: where it was, of the looks)
@@ -1945,13 +1946,13 @@ CompendiumEGLink = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {
 	builds = { "1.60.1.71139" }, repo = "JIVESCORP/eg-link-output-wowf", commit = "c0ffee", product = "wowf",
 	credit = "Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)." }
 local m = MAP
-CompendiumEGLink.npc[900] = "Claimed Vendor\tGeneral Goods\tH\t30\t30\t0\t7\tblackMarketAuctioneer;merchant;trainer\t" .. m .. ",550,560\t\t\t1\t\t1\t3\t\tH5"
+CompendiumEGLink.npc[900] = "Claimed Vendor\tGeneral Goods\tH\t30\t30\t0\tHumanoid\tblackMarketAuctioneer;merchant;trainer\t" .. m .. ",550,560\t\t\t1\t\t1\t3\t\tH5"
 -- its ware priced at three standings (friendly, ours by its reaction H5, cheaper), its lesson needing
 -- Leatherworking (line 165) 15
 CompendiumEGLink.vendor[900] = "i159,5,,,30/27/25//,\t1\t3"
 CompendiumEGLink.trainer[900] = "2153,0,165,15,/50///;2094,34,40,1,////\t1\t3"
-CompendiumEGLink.npc[901] = "Claimed Wolf\t\t\t10\t12\t1\t1\t\t\t\t\t\t\t1\t2\t" .. m .. ",400,400;" .. m .. ",420,410\tH2"
-CompendiumEGLink.npc[8] = "Seen Vendor\t\tH\t30\t30\t0\t7\tmerchant;binder\t" .. m .. ",520,520\t\t\t1\t\t1\t4\t\tH5"
+CompendiumEGLink.npc[901] = "Claimed Wolf\t\t\t10\t12\t1\tBeast\t\t\t\t\t\t\t1\t2\t" .. m .. ",400,400;" .. m .. ",420,410\tH2"
+CompendiumEGLink.npc[8] = "Seen Vendor\t\tH\t30\t30\t0\tHumanoid\tmerchant;binder\t" .. m .. ",520,520\t\t\t1\t\t1\t4\t\tH5"
 CompendiumEGLink.vendor[8] = "WARES\t1\t4"
 -- a quest of theirs: given at the claimed vendor, handed in at the seen one, asking three of the
 -- wolf and two of an item, giving an item, before quest 778
@@ -2172,6 +2173,9 @@ if offered ~= "q:offer:" .. MAP .. "=Test Zone" then problem("quest 5's Where: %
 -- (levels, kind, type, the side it is for), Drop Tables' levels with its own counts; a quest's side
 local _, ours3 = rowsOf("npc:3", "Creature")
 if ours3 ~= "cr:level=5,cr:type=Humanoid,cr:uclass=Warrior,cr:pvp=flagged" then problem("creature 3's Creature: %s", ours3) end
+-- a type or class the game does not name: no row, never its number
+local _, ours4 = rowsOf("npc:4", "Creature")
+if ours4 ~= "cr:level=5" then problem("creature 4's Creature, its type and class unnamed: %s", ours4) end
 local _, wolf = rowsOf("npc:901", "Creature (others)")
 if wolf ~= "ccr:level=10-12,ccr:class=elite,ccr:type=Beast" then problem("the claimed wolf's Creature (others): %s", wolf) end
 local _, vend = rowsOf("npc:900", "Creature (others)")

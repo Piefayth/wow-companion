@@ -2163,15 +2163,17 @@ M.unseenUnder = unseenUnder
 
 -- an entry's sections: { { label, right, rows } }
 M.SIDE = { A = "Alliance", H = "Horde" }
--- what a creature is, as our records read it: its level, classification, creature type, unit class
--- and PvP flag (each as last read)
+-- what a creature is, as our records read it: its levels (the range of every one read), and its
+-- classification, creature type, unit class and PvP flag as last read; a type or class the game
+-- does not name, no row (never its bare number)
 function M.creatureRows(e)
 	local rows = {}
 	local lv = levels(e)
 	if lv then rows[#rows + 1] = { key = "cr:level", name = "Level", right = lv:gsub("^level ", "") } end
 	if CLASS[e.class or ""] then rows[#rows + 1] = { key = "cr:class", name = "Kind", right = CLASS[e.class] } end
-	if e.ctype then rows[#rows + 1] = { key = "cr:type", name = "Type", right = R.CreatureTypeName(e.ctype) or ("type %d"):format(e.ctype) } end
-	if e.uclass then rows[#rows + 1] = { key = "cr:uclass", name = "Class", right = R.ClassName(e.uclass) or ("class %d"):format(e.uclass) } end
+	local ctype, uclass = e.ctype and R.CreatureTypeName(e.ctype), e.uclass and R.ClassName(e.uclass)
+	if ctype then rows[#rows + 1] = { key = "cr:type", name = "Type", right = ctype } end
+	if uclass then rows[#rows + 1] = { key = "cr:uclass", name = "Class", right = uclass } end
 	if e.pvp then rows[#rows + 1] = { key = "cr:pvp", name = "PvP", right = "flagged" } end
 	return rows
 end
@@ -2352,9 +2354,8 @@ function M.claimSections(e)
 			rows[#rows + 1] = { key = "ccr:level", name = "Level", right = c.hi and c.hi ~= c.lo and ("%d-%d"):format(c.lo, c.hi) or tostring(c.lo), dim = true }
 		end
 		if CLASS[c.class or ""] and not e.class then rows[#rows + 1] = { key = "ccr:class", name = "Kind", right = CLASS[c.class], dim = true } end
-		if c.ctype and not e.ctype then
-			rows[#rows + 1] = { key = "ccr:type", name = "Type", right = R.CreatureTypeName(c.ctype) or ("type %d"):format(c.ctype), dim = true }
-		end
+		-- (its type the client's name of it, the pack's)
+		if c.ctype and not e.ctype then rows[#rows + 1] = { key = "ccr:type", name = "Type", right = c.ctype, dim = true } end
 		if M.SIDE[c.side or ""] then rows[#rows + 1] = { key = "ccr:side", name = "Side", right = M.SIDE[c.side], dim = true } end
 	end
 	section("Creature" .. CLAIM, nil, rows)
