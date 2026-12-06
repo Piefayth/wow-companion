@@ -696,7 +696,7 @@ function WCMailCollect() T.Collect() end
 -- The events ---------------------------------------------------------------
 
 local f = CreateFrame("Frame")
-for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MAIL_SHOW", "MAIL_CLOSED",
+for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
 	"ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED", "COMMODITY_SEARCH_RESULTS_UPDATED",
 	"COMMODITY_SEARCH_RESULTS_ADDED", "AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
 	"COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_SHOW_ERROR",
@@ -732,8 +732,12 @@ f:SetScript("OnEvent", function(_, event, a, b)
 		WowCompanionMarketDB.postTrace = nil -- the one-post trace before the record held every step
 		WowCompanionMarketDB.gold = WowCompanionMarketDB.gold or {}
 		WowCompanionMarketDB.gold[me()] = GetMoney()
-	elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
-		mailOpen = event == "MAIL_SHOW"
+	elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" or event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
+		-- the mailbox open and shut as Blizzard's own mail frame learns it (MailFrame.lua registers
+		-- this interaction, never MAIL_SHOW and MAIL_CLOSED: on those our truth stayed open at the
+		-- auction house with the mailbox long shut, read live 2026-12-05)
+		if a ~= Enum.PlayerInteractionType.MailInfo then return end
+		mailOpen = event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW"
 		if mailOpen then
 			WowCompanionMarketDB.mailAt = WowCompanionMarketDB.mailAt or {}
 			WowCompanionMarketDB.mailAt[me()] = time()

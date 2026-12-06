@@ -498,22 +498,35 @@ local SHOWN = 8
 -- Each panel's label stands whether or not anything is under it; an empty run says so in one word.
 local behind = {}
 local function none(lines) lines[#lines + 1] = { text = "none", kind = "dim" } end
--- the house's reads the history holds, newest first: when, whose (a scan made in the game, or
--- Blizzard's hourly), how many items it listed where the read is still kept whole
+-- the house's reads the history holds, newest first. The last day's each on a line: when, whose (a
+-- scan made in the game, or Blizzard's hourly), how many items it listed where the read is still
+-- kept whole. The older ones by their age's words, how many each (70 lines of "4 d ago   scan" were
+-- noise, the player, 2026-12-05).
 function behind.scan(lines)
 	lines.striped = true
 	lines[#lines + 1] = { text = "READS", value = "items", kind = "head" }
 	local reads = Mk().Reads(house())
-	local room = tool:LinesFit() - 2
-	for i, r in ipairs(reads) do
+	local now, older = time(), {}
+	for _, r in ipairs(reads) do
+		if now - r.taken < 86400 then
+			lines[#lines + 1] = { text = ("%s   %s"):format(ago(r.taken), r.hourly and "hourly" or "scan"),
+				value = r.items and WC.Style.Count(r.items) or nil }
+		else
+			local words = ago(r.taken)
+			local last = older[#older]
+			if last and last.words == words then last.n = last.n + 1 else older[#older + 1] = { words = words, n = 1 } end
+		end
+	end
+	if #lines == 1 then none(lines) end
+	local room = tool:LinesFit() - #lines - 2
+	for i, g in ipairs(older) do
+		if i == 1 then lines[#lines + 1] = { text = "EARLIER", value = "reads", kind = "head" } end
 		if i > room then
-			lines[#lines + 1] = { text = ("%d more"):format(#reads - room), kind = "dim" }
+			lines[#lines + 1] = { text = ("%d more"):format(#older - room), kind = "dim" }
 			break
 		end
-		lines[#lines + 1] = { text = ("%s   %s"):format(ago(r.taken), r.hourly and "hourly" or "scan"),
-			value = r.items and WC.Style.Count(r.items) or nil }
+		lines[#lines + 1] = { text = g.words, value = tostring(g.n) }
 	end
-	if #reads == 0 then none(lines) end
 end
 function behind.selling(lines)
 	lines[#lines + 1] = { text = "TO POST", kind = "head" }
@@ -622,7 +635,7 @@ if WC.Companion and WC.Companion.AddTab then
 		-- errands (Buying's wanted), the house, the mail, the bags (Selling's rows) and the gold
 		tool = WC.ToolPage(p, counter, "Auction",
 			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN", "ERRANDS_CHANGED" },
-			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
+			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
 				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" })
 		tool.lights = lights
 		X.tool = tool

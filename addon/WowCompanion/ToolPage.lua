@@ -53,7 +53,7 @@
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Linked(came, place) a link from another tab: place pushed with that tab's place beneath it,
 -- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
--- reason's lines: { striped (a table: every other group of a run in a darker blue, a line and the lines under it one group; a counted line's value is a third column), { text, value, count, kind, icon, bar, lit, mark, under (set in under the line it belongs to) } } (kind "head" a run's label, "title" the
+-- reason's lines: { striped (a table: every other group of a run a shade darker, a line and the lines under it one group; a counted line's value is a third column), { text, value, count, kind, icon, bar, lit, mark, under (set in under the line it belongs to) } } (kind "head" a run's label, "title" the
 -- Body face in gold, "dim" a caption, "good"/"bad" coloured; value in a column at the block's right; count
 -- a ladder's line: its price, its count in a column, its bar on a track), from tool.linesTop down in the
 -- picture column (under a picture of the panel's own, Errands' route); tool.chart (WC.Chart at the picture
@@ -69,9 +69,11 @@ local tools = {}
 -- a line of the reason: its words at the left, its value in a column, a lit wash; a ladder's line
 -- (count): its price, its count in a column of its own, then its bar on a track of its own
 local LIGHT, LIGHT_OFF = 22, 0.4 -- a light in the header band: its box, and how faint when off
--- a table's every other group (a line and the lines under it) lies in a darker blue of the slate's
--- own family (lines.striped; a lighter warm wash read as grey, the player, 2026-12-05)
-local STRIPE = { 0.03, 0.07, 0.17, 0.65 }
+-- a table's every other group (a line and the lines under it) lies in the stone's own hue, darker
+-- (lines.striped; over the panel's 23,24,27 it reads 14,16,21 on screen, the player's "it's fine" on
+-- their TV, 2026-12-05). Never a saturated colour: a lighter warm wash read as grey, and a dark
+-- saturated blue (13,20,37 as sent) showed as royal blue on the TV, which no screen capture sees.
+local STRIPE = { 0.02, 0.031, 0.059, 0.5 }
 local UNDER = 14 -- a line under the one it belongs to (its `under`), set in
 local function lineParts(parent)
 	local f = { left = S.Font(parent, S.FONT.row), right = S.Font(parent, S.FONT.row) }
