@@ -1213,6 +1213,21 @@ pad.cross()
 out.send_here = tool:Top().id
 MAILOPEN = false
 tool:Home()
+-- away from every service a fresh Counter rests on its first door that shows something, never a dim Scan
+do
+	local was, errands = OPEN, WC.Errands
+	OPEN, WC.Errands = nil, nil
+	tool:Home()
+	tool.chosen = nil
+	tool.list:Reset()
+	tool:Draw()
+	local it
+	for _, x in ipairs(tool.items) do if x.key == tool.chosen then it = x end end
+	out.away_cursor = tostring(tool.chosen) .. ":" .. tostring(it and it.go ~= nil)
+	OPEN, WC.Errands = was, errands
+	tool:Home()
+	tool:Draw()
+end
 -- the house's doors: lit at the house, dim away
 do
 	local function dims() local t = {} for _, k in ipairs({ "scan", "selling", "yours", "buying" }) do t[#t + 1] = tostring(door(k).dim) end return table.concat(t, ",") end
@@ -2320,6 +2335,7 @@ def main():
          ("true,true,false", "AT THE MAILBOX"))
     want("away, the Inbox still opens, read as last read", o["inbox_away"], "inbox")
     want("at a mailbox both lit, Send opening its page", (o["box_here"], o["send_here"]), ("false,false", "send"))
+    want("away from every service the cursor rests on a door that shows something", (o["away_cursor"] or "").split(":")[1:] + [(o["away_cursor"] or "").startswith("scan")], ["true", False])
     want("the house's doors lit at the house, dim away", (o["house_here"], o["house_away"]),
          ("false,false,false,false", "true,true,true,true"))
     want("away: no secure press on Sell", o["away_button"], None)

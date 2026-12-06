@@ -900,10 +900,16 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- a place entered afresh opens on its first row with work behind it (a press, a door not dim,
 		-- or a choice the d-pad changes: a ladder's rung), never a dead stop (the Counter opened on Scan
 		-- away from the house, visual critique r3; a ladder away from the house, its rungs pressing
-		-- nothing, opened on its last row, About, 2026-12-05)
+		-- nothing, opened on its last row, About, 2026-12-05); with none, its first door that still
+		-- shows something (a dim door that opens read only: the Counter away from every service)
 		if self.chosen == nil and list.pickAt == nil then
 			for _, it in ipairs(items) do
 				if it.press or (it.go and not it.dim) or it.step then self.chosen = it.key break end
+			end
+			if self.chosen == nil then
+				for _, it in ipairs(items) do
+					if it.go then self.chosen = it.key break end
+				end
 			end
 		end
 		local at = list:Pick(keys, self.chosen)
