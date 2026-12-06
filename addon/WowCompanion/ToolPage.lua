@@ -286,8 +286,8 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- within its area (the wheel; a shade at its foot while more is under it), and none where that
 	-- is under the block's least (Style.TipLeast). A long tooltip takes no line from the panel and
 	-- never the chart's least (the player's photo of a pattern on Sell, 2026-12-06: "big tooltips
-	-- explode your layout"). With the mouse the row hovered stays the one shown while the pointer is
-	-- over the item's area, so its item can be scrolled.
+	-- explode your layout"). With the mouse the row last pointed at stays the one shown while the
+	-- pointer is anywhere on the page's body (the gap, the panel), so its item can be scrolled.
 	local itemArea = CreateFrame("ScrollFrame", nil, detail)
 	local itemPage = CreateFrame("Frame", nil, itemArea)
 	itemPage:SetSize(1, 1)
@@ -312,10 +312,10 @@ function WC.ToolPage(p, home, name, messages, events)
 		itemMore:SetShown(to < most)
 	end
 	itemArea:EnableMouseWheel(true)
-	-- the pointer gone from the item's area: no row is hovered (a row it goes onto says so itself)
+	-- the pointer gone from the item's area and off the body: no row is hovered
 	itemArea:EnableMouse(true)
 	itemArea:SetScript("OnLeave", function()
-		if tool.hovered then
+		if tool.hovered and not body:IsMouseOver() then
 			tool.hovered = nil
 			tool:Later()
 		end
@@ -345,8 +345,11 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- how many lines the panel holds at a line's pitch (a place cuts what matters least to fit:
 	-- Sell's ladder its far rungs, so what the post pays never falls off the panel)
 	function tool:LinesFit() return math.floor(detail:GetHeight() / LINE_PITCH) end
-	-- the same for a table's rows, and what a ruled line's room costs of one
-	function tool:TableFit() return detail:GetHeight() / TABLE_PITCH, TABLE_GAP / TABLE_PITCH end
+	-- the same for a table's rows, what a ruled line's room costs of one, and what a line with a
+	-- picture is of one (its picture is taller than its words)
+	function tool:TableFit()
+		return detail:GetHeight() / TABLE_PITCH, TABLE_GAP / TABLE_PITCH, (20 + 2 * TABLE_AIR + 2) / TABLE_PITCH
+	end
 	function tool:Lines(list)
 		-- the chart over the lines takes the height they and the item leave (a third of the panel, it
 		-- left the panel's lower half empty): the lines laid, then the chart sized and the lines laid
@@ -626,8 +629,9 @@ function WC.ToolPage(p, home, name, messages, events)
 		if item.go and not pressOf(item) then tool:Push(item.go) end
 	end
 	local function hover(item)
-		-- the pointer gone from a row onto the item's area: that row's item stays (to be scrolled)
-		if not item and tool.itemArea:IsShown() and tool.itemArea:IsMouseOver() then return end
+		-- the pointer gone from a row and still on the body (the gap beside the rows, the panel, the
+		-- item's area): the row last pointed at stays the one read, until another is or it leaves
+		if not item and body:IsMouseOver() then return end
 		tool.hovered = item and item.key or nil
 		tool:Later()
 	end
@@ -639,7 +643,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	local function tip(row)
 		local it = row.entry
 		local mouse = WC.Mouse()
-		if not (it and it.tip and tool.layout == "full" and (mouse and row:IsMouseOver() or not mouse and row.chosen)) then
+		if not (it and it.tip and tool.layout == "full" and list:Seen(row) and (mouse and row:IsMouseOver() or not mouse and row.chosen)) then
 			if GameTooltip:IsOwned(row) then GameTooltip:Hide() end
 			return
 		end
@@ -723,8 +727,16 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- still pointer is the one the reason reads (rows dealt anew fire no OnEnter)
 	local function viewed()
 		list:View(scroll:GetVerticalScroll(), scroll:GetHeight())
-		local row = tipRow()
-		if row and not row:IsShown() then GameTooltip:Hide() end
+		-- the floating tooltip is its row's while any of the row is in sight (a row scrolled just out of
+		-- the view is still painted, and kept it), and its row's again as it comes back
+		if tool.layout == "full" then
+			for _, row in pairs(list.painted) do
+				if row.entry and row.entry.tip then tip(row) end
+			end
+			-- and gone with a row no longer painted at all
+			local row = tipRow()
+			if row and not list:Seen(row) then GameTooltip:Hide() end
+		end
 		local over = WC.Pointed(list.painted)
 		over = over and over.entry and over.entry.key
 		if over ~= tool.hovered then hover(over and { key = over }) end
@@ -1098,6 +1110,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		self.linesTop = nil
 		-- the reason for the row under the pointer, else the chosen one
 		local shown = at and items[at] or nil
+		-- the pointer off the body: no row is hovered (nothing says so as it goes from the gap)
+		if self.hovered and not body:IsMouseOver() then self.hovered = nil end
 		if self.hovered and WC.Mouse() then
 			for _, it in ipairs(items) do if it.key == self.hovered then shown = it break end end
 		end

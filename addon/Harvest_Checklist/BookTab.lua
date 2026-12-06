@@ -7482,11 +7482,16 @@ do
 	names:RegisterEvent("ITEM_DATA_LOAD_RESULT")
 	names:RegisterEvent("QUEST_DATA_LOAD_RESULT")
 	names:RegisterEvent("QUEST_LOG_UPDATE")
-	names:SetScript("OnEvent", function(_, event, id)
+	names:SetScript("OnEvent", function(_, event, id, success)
 		if event == "ITEM_DATA_LOAD_RESULT" then
 			FX.arrived(FX.waitItem, id)
 			MK.arrived(id)
-			if askedItems[id] then soon() end
+			-- the answer ends the wait: an item that came draws the page again; one the game cannot
+			-- send draws nothing (drawn, it was asked for again, answered again, every 0.2 s)
+			if askedItems[id] then
+				askedItems[id] = nil
+				if success then soon() end
+			end
 		elseif event == "QUEST_DATA_LOAD_RESULT" then
 			FX.arrived(FX.waitQuest, id)
 			if askedQuests[id] then soon() end

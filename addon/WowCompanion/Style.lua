@@ -894,9 +894,9 @@ end
 -- tooltip, a sum's coins), outside the Compendium's Game.lua and so outside tools/luarules.py's
 -- game-read rule, by that file's rule: every answer passes shown(), tipText() or tipColour() before
 -- any use, so what the game hides (secret, in a fight or an instance) is unknown and left out, never
--- compared, joined or indexed (no name: no item, and none asked for, a hidden name being no item
--- still to come; no level, picture or price: none said; a kind or slot unknown: the tooltip's line
--- saying it stays a line). tools/test_checklist_window.py (HIDDEN_ITEM) hides each answer in turn.
+-- compared (with nil neither), joined or indexed (no name: no item, and none asked for, a hidden
+-- name being no item still to come; a name with its tooltip withheld: its head alone; no level,
+-- picture or price: none said; a kind or slot unknown: the tooltip's line saying it stays a line). tools/test_checklist_window.py (HIDDEN_ITEM) hides each answer in turn.
 -- Style.TipHeight(lines, w) -> the block's height w wide; Style.TipLeast(lines, w) -> the least of
 -- it that says anything, its head and the two lines under it (a room lower than that shows none);
 -- Style.TipBlock(owner) -> block, block:Set(lines, x, top, w) from owner's top left, block:Hide().
@@ -906,7 +906,12 @@ Style.TIP_BRICK = { 0.72, 0.36, 0.30 } -- a requirement not met
 local TIP_ICON, TIP_GAP, TIP_HEAD = 36, 10, 10 -- the head's picture, its words from it, the facts under the head
 local TIP_SKIP = { SellPrice = true, Blank = true, Separator = true } -- lines that are no words of the item's own
 local secret = issecretvalue or function() return false end
-local function shown(v) if v ~= nil and not secret(v) then return v end end
+-- v itself when the game shows it: asked whether it is secret before anything else is done with it,
+-- a comparison with nil too (nil is no secret, and comes back as itself)
+local function shown(v)
+	if secret(v) then return nil end
+	return v
+end
 local function tipText(v)
 	v = shown(v)
 	return type(v) == "string" and v ~= "" and v or nil
@@ -917,21 +922,25 @@ local function tipColour(c)
 	local r, g, b = shown(c.r), shown(c.g), shown(c.b)
 	return type(r) == "number" and type(g) == "number" and type(b) == "number" and { r, g, b } or nil
 end
--- the game's own red, exactly (RED_FONT_COLOR: what a tooltip writes an unmet requirement in)
+-- the game's own red (RED_FONT_COLOR: what a tooltip writes an unmet requirement in), the same
+-- numbers exactly (measured 2026-12-06 on a pattern's "Requires Level 56" and "Requires Tailoring
+-- (260)": 1, 0.12549020349979401, 0.12549020349979401 in the line and in the constant)
 local function isRed(c)
 	local red = RED_FONT_COLOR
-	return c ~= nil and red ~= nil and math.abs(c[1] - red.r) < 0.01 and math.abs(c[2] - red.g) < 0.01 and math.abs(c[3] - red.b) < 0.01
+	return c ~= nil and red ~= nil and c[1] == red.r and c[2] == red.g and c[3] == red.b
 end
 function Style.ItemTip(link)
 	local lines = {}
 	local ok, name, _, _, level, _, _, kind, _, slot, icon, sell = pcall(C_Item.GetItemInfo, link)
-	local given = name
-	name = ok and tipText(given)
+	-- none given yet (nil, and no secret): asked for; a name the game hides is no item still to come
+	local absent = ok and not secret(name) and name == nil
+	name = ok and tipText(name)
 	if not name then
-		-- asked for only when the game has none to give yet (nil), never when it hides the one it has
-		if ok and given == nil then pcall(C_Item.RequestLoadItemDataByID, link) end
+		if absent then pcall(C_Item.RequestLoadItemDataByID, link) end
 		return lines
 	end
+	-- the head: the name the game gave for the item, whatever of its tooltip it shows
+	lines[1] = { left = name }
 	local kinds = {}
 	for name, v in pairs(Enum and Enum.TooltipDataLineType or {}) do kinds[v] = name end
 	-- what the head's small line says in place of a tooltip line: the item's slot and kind as the
@@ -952,20 +961,19 @@ function Style.ItemTip(link)
 		local left = type(line) == "table" and tipText(line.leftText)
 		local what = left and shown(line.type)
 		if i == 1 then
-			-- the tooltip's first line is the item's name: the head says the name the game gave for the
-			-- item, in that line's colour (the line hidden, the next is never taken for the name)
-			lines[1] = { left = name, colour = type(line) == "table" and tipColour(line.leftColor) or nil }
+			-- the tooltip's first line is the item's name: the head takes its colour (the line hidden,
+			-- the next is never taken for the name)
+			lines[1].colour = type(line) == "table" and tipColour(line.leftColor) or nil
 		elseif left and not (what and TIP_SKIP[kinds[what]]) then
-			local right, colour = tipText(line.rightText), tipColour(line.leftColor)
-			if #lines > 0 and heads[left] and (right == nil or heads[right]) then
+			local right = tipText(line.rightText)
+			if heads[left] and (right == nil or heads[right]) then
 				said[#said + 1] = left
 				said[#said + 1] = right
 			else
-				lines[#lines + 1] = { left = left, right = right, colour = #lines == 0 and colour or nil, red = #lines > 0 and isRed(colour) or nil }
+				lines[#lines + 1] = { left = left, right = right, red = isRed(tipColour(line.leftColor)) or nil }
 			end
 		end
 	end
-	if #lines == 0 then return lines end
 	level, sell, icon = shown(level), shown(sell), shown(icon)
 	if type(level) == "number" and level > 0 then table.insert(said, 1, ("Item Level %d"):format(level)) end
 	lines.kind = #said > 0 and table.concat(said, "   ") or nil
@@ -2640,6 +2648,17 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			self.added = nil
 			WC.RereadCursor(content)
 		end
+	end
+	-- whether any of a painted row lies in the view itself (rows are painted a view's height past it
+	-- each way, so one shown may be out of sight)
+	function list:Seen(row)
+		for i, r in pairs(self.painted) do
+			if r == row then
+				local s = self.tops[i]
+				return -s.y + s.h > (self.at or 0) and -s.y < (self.at or 0) + (self.h or 0)
+			end
+		end
+		return false
 	end
 	-- the row painted for the entry whose key is key, if it is in view
 	function list:RowOf(key)

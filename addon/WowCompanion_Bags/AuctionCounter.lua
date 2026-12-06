@@ -374,7 +374,9 @@ function selling.head()
 end
 function selling.items()
 	local plan = WC.AuctionPlan()
-	local out, first = {}, { post = true, held = true, unpriced = true }
+	-- each row under its own heading: grouped by what the heading says (the plan's order is by post,
+	-- worth and value, in which a blocked kind with no price stood among the unpriced, under NO PRICE)
+	local runs = { post = {}, unpriced = {}, held = {} }
 	-- the row the cursor is on: the one chosen, else the first (the page's own choice when none is)
 	local chosen = tool and tool.chosen or (plan[1] and "sell:" .. plan[1].key)
 	for _, e in ipairs(plan) do
@@ -382,8 +384,7 @@ function selling.items()
 		local row = { key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id) or WAIT, e.q),
 			icon = C_Item.GetItemIconByID(e.id), tip = e.link or "item:" .. e.id, e = e }
 		if e.post then
-			row.label = first.post and "TO POST" or nil
-			first.post = false
+			runs.post[#runs.post + 1] = row
 			if row.key == chosen then
 				-- the cursor's row: where its post stands, in its own words
 				local words, state, wait, cant = postState(e, asking, true)
@@ -398,8 +399,7 @@ function selling.items()
 			row.more = SET_UP
 		elseif e.unpriced then
 			-- the reads have no price for it: its Sell page is where it gets one
-			row.label = first.unpriced and "NO PRICE" or nil
-			first.unpriced = false
+			runs.unpriced[#runs.unpriced + 1] = row
 			-- a version: none of it in the read, whatever its other versions are
 			if otherVersions(e) then row.right = "none up" end
 			row.go = sellPlace(e.key)
@@ -408,11 +408,16 @@ function selling.items()
 			-- that acts is never dim), one the house does not take cannot be
 			row.detail = e.why
 			row.inline = true
-			row.label = first.held and "HELD BACK" or nil
-			first.held = false
+			runs.held[#runs.held + 1] = row
 			if e.blocked then row.cant = select(2, WC.AuctionCanPost(e)) else row.right, row.press = "held", PUT_BACK end
 		end
-		out[#out + 1] = row
+	end
+	local out = {}
+	for _, r in ipairs({ { runs.post, "TO POST" }, { runs.unpriced, "NO PRICE" }, { runs.held, "HELD BACK" } }) do
+		for i, row in ipairs(r[1]) do
+			if i == 1 then row.label = r[2] end
+			out[#out + 1] = row
+		end
 	end
 	-- each named as a row to post is, its price, or that the house refused it
 	for i, v in ipairs(WC.AuctionVisit()) do
@@ -528,6 +533,9 @@ function errands.panel(t, item) X.Preview(t, item and item.item) end
 
 -- The Counter -------------------------------------------------------------------------------------
 local counter = { id = "counter", title = "Counter" }
+-- the auction plan as the front's draw built it (its doors are laid, then its panel: one build a draw,
+-- where the door and the panel's two runs each walked the bags and asked the house their own)
+local frontPlan = {}
 -- the Scan door's words: the server's 15 minutes counted down to the second (WC.Market.ScanWait,
 -- Market's own record of the last scan asked, across the account); whether it presses now is
 -- Market's to say (CanScan)
@@ -558,9 +566,9 @@ end
 function counter.items()
 	-- Sell's rows by where they stand there: to post, with no price, held back (a door that said
 	-- "none" over two rows held back read as the bags' items missing from Sell, the player, 2026-12-06)
-	local plan = WC.AuctionPlan()
+	frontPlan = WC.AuctionPlan()
 	local post, about, unpriced, held = 0, 0, 0, 0
-	for _, e in ipairs(plan) do
+	for _, e in ipairs(frontPlan) do
 		if e.post then post, about = post + 1, about + (WC.AuctionAsking(e.key) or e.p) * e.q
 		elseif e.unpriced then unpriced = unpriced + 1
 		else held = held + 1 end
@@ -708,32 +716,44 @@ local function itemLine(id, name, units, value)
 end
 function behind.selling(lines)
 	itemTable(lines, "asking")
-	lines[#lines + 1] = { text = "TO POST", kind = "head", cols = true }
-	local n, total = 0, 0
-	for _, e in ipairs(WC.AuctionPlan()) do
+	-- what is to post, then what Sell holds that is not, each with why: every bag item the house takes
+	-- is under one of Sell's headings, and the door says so
+	local posts, rest, total = {}, {}, 0
+	for _, e in ipairs(frontPlan) do
 		if e.post then
-			local sum = (WC.AuctionAsking(e.key) or e.p) * e.q
-			n, total = n + 1, total + sum
-			if n <= SHOWN then lines[#lines + 1] = itemLine(e.id, e.name, e.q, money(sum)) end
+			posts[#posts + 1] = e
+			total = total + (WC.AuctionAsking(e.key) or e.p) * e.q
+		else
+			rest[#rest + 1] = e
 		end
 	end
-	if n > SHOWN then lines[#lines + 1] = { text = ("%d more"):format(n - SHOWN), kind = "dim" } end
-	if n > 1 then lines[#lines + 1] = { text = "Total", value = money(total), kind = "title" } end
-	if n == 0 then none(lines) end
-	-- and what Sell holds that is not to post, each with why: every bag item the house takes is
-	-- under one of Sell's headings, and the door says so
-	local rest = {}
-	for _, e in ipairs(WC.AuctionPlan()) do
-		if not e.post then rest[#rest + 1] = e end
+	-- both runs within the panel's rows (it cuts what runs past its foot: NOT TO POST stood under it
+	-- whenever TO POST was long): each as many as SHOWN, the longer giving way a line at a time until
+	-- they fit; a run cut says how many more. In the table's rows: a label with its titles 2, one
+	-- after the first 1.75, an item's line (its picture) `pictured`, a total 1 and its rule's room
+	local fits, gap, pictured = tool:TableFit()
+	local a, b = math.min(#posts, SHOWN), math.min(#rest, SHOWN)
+	local function rows()
+		return 2 + (#posts == 0 and 1 or a * pictured) + (a < #posts and 1 or 0) + (#posts > 1 and 1 + gap or 0)
+			+ (#rest > 0 and 1.75 + b * pictured + (b < #rest and 1 or 0) or 0)
 	end
-	for i, e in ipairs(rest) do
-		if i == 1 then lines[#lines + 1] = { text = "NOT TO POST", kind = "head", cols = { "", "why" } } end
-		if i > SHOWN then
-			lines[#lines + 1] = { text = ("%d more"):format(#rest - SHOWN), kind = "dim" }
-			break
-		end
-		lines[#lines + 1] = { text = e.name or itemName(e.id) or WAIT, icon = C_Item.GetItemIconByID(e.id), cells = { nil, e.why } }
+	while rows() > fits and a + b > 0 do
+		if a >= b then a = a - 1 else b = b - 1 end
 	end
+	lines[#lines + 1] = { text = "TO POST", kind = "head", cols = true }
+	for i = 1, a do
+		local e = posts[i]
+		lines[#lines + 1] = itemLine(e.id, e.name, e.q, money((WC.AuctionAsking(e.key) or e.p) * e.q))
+	end
+	if a < #posts then lines[#lines + 1] = { text = ("%d more"):format(#posts - a), kind = "dim" } end
+	if #posts > 1 then lines[#lines + 1] = { text = "Total", value = money(total), kind = "title" } end
+	if #posts == 0 then none(lines) end
+	if #rest > 0 then lines[#lines + 1] = { text = "NOT TO POST", kind = "head" } end
+	for i = 1, b do
+		local e = rest[i]
+		lines[#lines + 1] = { text = e.name or itemName(e.id) or WAIT, icon = C_Item.GetItemIconByID(e.id), value = e.why }
+	end
+	if b < #rest then lines[#lines + 1] = { text = ("%d more"):format(#rest - b), kind = "dim" } end
 end
 -- How many units other sellers have up cheaper than a price of ours: the queue in front of it (the
 -- house fills the cheapest first). Being undercut is this player's way of posting, so it is said as

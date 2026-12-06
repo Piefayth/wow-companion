@@ -16,7 +16,9 @@ local secret = issecretvalue or function() return false end
 
 -- v itself when the game shows it, else nil
 local function known(v)
-	if v == nil or secret(v) then return nil end
+	-- asked whether it is secret first: nothing else is done with a value before that, a comparison
+	-- with nil too (nil is no secret, and comes back as itself)
+	if secret(v) then return nil end
 	return v
 end
 local function num(v)
@@ -29,7 +31,7 @@ local function str(v)
 	return v
 end
 local function bool(v)
-	v = known(v)
+	if secret(v) then return nil end
 	if v == nil then return nil end
 	return v and true or false
 end

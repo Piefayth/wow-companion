@@ -29,7 +29,9 @@ local frame = setmetatable({ RegisterEvent = function() end, SetScript = functio
 CreateFrame = function() return frame end
 C_Map = { GetBestMapForUnit = function() return nil end }
 Enum = { ItemClass = { Weapon = 2, Armor = 4 } }
-C_Item = { GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, 7 end, RequestLoadItemDataByID = function() end }
+-- items over 400 are armour, each listing a version (its link's bonus)
+C_Item = { GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, id > 400 and 4 or 7 end, RequestLoadItemDataByID = function() end }
+function LINK(id, bonus) return "item:" .. table.concat({ id, "", "", "", "", "", "", "", "", "", "", "", "1", bonus }, ":") end
 UnitFactionGroup = function() return "Horde" end
 LIST = {}
 C_AuctionHouse = setmetatable({
@@ -37,6 +39,7 @@ C_AuctionHouse = setmetatable({
 	GetNumReplicateItems = function() return #LIST end,
 	GetTimeLeftBandInfo = function(band) return band * 1800 end,
 	GetReplicateItemTimeLeft = function() return 3 end,
+	GetReplicateItemLink = function(i) local r = LIST[i + 1] return r[4] and LINK(r[1], r[4]) or nil end,
 	GetReplicateItemInfo = function(i)
 		local r = LIST[i + 1]
 		return nil, nil, r[2], nil, nil, nil, nil, nil, nil, r[3], nil, nil, nil, nil, nil, nil, r[1]
@@ -53,6 +56,11 @@ local function scan(at, price)
 	NOW = at
 	LIST = {}
 	for id = 1, 400 do LIST[#LIST + 1] = { id, 1, price + id } end
+	-- gear in two versions, each at its own price
+	for id = 401, 420 do
+		LIST[#LIST + 1] = { id, 1, price + id, 1003 }
+		LIST[#LIST + 1] = { id, 1, 2 * price + id, 1004 }
+	end
 	assert(M.Scan())
 	EVENT(nil, "REPLICATE_ITEM_LIST_UPDATE")
 end
@@ -79,6 +87,8 @@ local function triple()
 		-- and the price every page reads (Price.lua's, the auction plan's: what puts a row under TO POST)
 		t[#t + 1] = tostring(e and e.normal) .. "/" .. tostring(e and e.perDay) .. "/" .. tostring(PRICE.auction(id))
 	end
+	-- a bag item's price is its link's: that version's cheapest (Sell's path), each version its own
+	for _, bonus in ipairs({ 1003, 1004, 1005 }) do t[#t + 1] = tostring(PRICE.auction(LINK(410, bonus))) end
 	return table.concat(t, " ")
 end
 local was = triple()
@@ -117,6 +127,7 @@ out.frames = frameCount
 out.firstFrames = seen[first] or 0
 out.newest = M.Latest("Horde").taken - first
 out.priced = PRICE.auction(200) == 500 and was:find("/300", 1, true) ~= nil
+	and was:find(" 510 610 nil", 1, true) ~= nil and now:find(" 710 1010 nil", 1, true) ~= nil
 return out
 """
 

@@ -47,7 +47,7 @@ end
 local secret = issecretvalue or function() return false end
 function H.Read(site, v)
 	H.Count(site)
-	if v == nil then return nil end
+	-- asked whether it is secret before anything else is done with it, a comparison with nil too
 	if secret(v) then
 		H.Count(site .. "!")
 		return nil

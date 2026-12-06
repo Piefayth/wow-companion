@@ -150,6 +150,8 @@ for k, fn in pairs(methods) do
 		end
 	end
 end
+-- the events a frame hears, kept: a test delivers one to its hearers alone
+methods.RegisterEvent = function(s, e) s.events = s.events or {} s.events[e] = true end
 NOOPS = {}
 -- a method of the game's (luagame.strict) this does not keep is a no-op that still checks for
 -- leaked secrets; a name no frame has reads nil, so a misspelt method fails as in the game
@@ -2216,11 +2218,18 @@ C_Item.RequestLoadItemDataByID = load
 C_Item.GetItemInfo = function() return info(159) end
 -- the tooltip: whole, its lines, each line, and each part of each line
 C_TooltipInfo.GetHyperlink = function() return HIDDEN(coloured()) end
-read("the tooltip's every leaf hidden")
+-- the game names the item and withholds its tooltip: the head alone, its name the game's
+local function headOnly(what)
+	local lines = read(what)
+	if not (lines[1] and lines[1].left == "Claimed Cloth") then problems[#problems + 1] = what .. ": the known name is not said" end
+end
+headOnly("the tooltip's every leaf hidden")
 C_TooltipInfo.GetHyperlink = function() local d = coloured() d.lines = HIDDEN("lines") return d end
-read("the tooltip's lines hidden")
+headOnly("the tooltip's lines hidden")
 C_TooltipInfo.GetHyperlink = function() return HIDDEN("tooltip") end
-read("the tooltip hidden")
+headOnly("the tooltip hidden")
+C_TooltipInfo.GetHyperlink = function() return nil end
+headOnly("no tooltip given")
 local n = #coloured().lines
 for i = 1, n do
 	for _, part in ipairs({ "leftText", "rightText", "type", "leftColor", "rightColor", "line", "r", "g", "b" }) do
@@ -2840,6 +2849,24 @@ do
 	C.BookRedraw()
 	frames(1)
 	if not (asks == 1 and loads == 1) then problem("a draw of an item the game has not sent: asked what it is %d times, asked for it %d times", asks, loads) end
+	-- the game's answer ends the wait: one it cannot send (ITEM_DATA_LOAD_RESULT, false) draws nothing
+	-- and asks nothing again (drawn, it was asked for and answered again, every 0.2 s); one that came
+	-- draws the page once
+	local function answer(success)
+		for _, f in ipairs(FRAMES) do
+			local on = f.scripts and f.scripts.OnEvent
+			if on and f.events and f.events.ITEM_DATA_LOAD_RESULT then on(f, "ITEM_DATA_LOAD_RESULT", 159, success) end
+		end
+		frames(30)
+	end
+	asks, loads = 0, 0
+	answer(false)
+	if asks ~= 0 or loads ~= 0 then problem("an item the game cannot send: its answer drew the page and asked again (%d reads, %d asks)", asks, loads) end
+	C.BookRedraw()
+	frames(1)
+	asks, loads = 0, 0
+	answer(true)
+	if asks ~= 1 then problem("an item's arrival drew its page %d times", asks) end
 	UNSENT = nil
 	C_Item.GetItemInfo, C_Item.RequestLoadItemDataByID = info, load
 	C.BookRedraw()
@@ -3561,11 +3588,45 @@ def contrast(lua):
     return out
 
 
+def secret_first():
+    """A value of the game's is asked whether it is secret before anything else is done with it, a
+    comparison with nil too: the stand-in's secrets cannot refuse that one (Lua 5.1 asks no
+    metamethod of a comparison with nil), so the readers' source is held instead: each reader's first
+    statement is the secret test, and the item block's read compares nothing with nil before it."""
+    problems = []
+    core = os.path.join(ROOT, "addon", "WowCompanion", "Style.lua")
+    readers = [(core, r"local function shown\(v\)\n(.*?)\nend"),
+               (os.path.join(ADDON, "Game.lua"), r"local function known\(v\)\n(.*?)\nend"),
+               (os.path.join(ADDON, "Game.lua"), r"local function bool\(v\)\n(.*?)\nend"),
+               (os.path.join(ROOT, "addon", "Harvest", "Core.lua"), r"function H\.Read\(site, v\)\n(.*?)\nend")]
+    for path, pattern in readers:
+        text = open(path, encoding="utf-8").read().replace("\r\n", "\n")
+        m = re.search("(?s)" + pattern, text)
+        if not m:
+            problems.append("secret first: %s has no reader matching %s" % (os.path.basename(path), pattern))
+            continue
+        code = [line.split("--")[0] for line in m.group(1).split("\n")]
+        code = "\n".join(line for line in code if line.strip())
+        secret_at = code.find("secret(v)")
+        compare = re.search(r"[=~]=\s*nil", code)
+        if secret_at < 0 or (compare and compare.start() < secret_at):
+            problems.append("secret first: %s's reader compares with nil before asking issecretvalue: %s" % (os.path.basename(path), pattern))
+    text = open(core, encoding="utf-8").read().replace("\r\n", "\n")
+    body = re.search(r"(?s)\nfunction Style\.ItemTip\(link\)\n(.*?)\nend\n", text).group(1)
+    for line in body.split("\n"):
+        code = line.split("--")[0]
+        m = re.search(r"(\w+)\s*[=~]=\s*nil", code)
+        # the names here that hold only what shown/tipText/tipColour gave back, or no value of the game's
+        if m and m.group(1) not in ("right", "red", "c") and "secret(" + m.group(1) + ")" not in code[:m.start()]:
+            problems.append("secret first: Style.ItemTip compares %s with nil unasked: %s" % (m.group(1), line.strip()))
+    return problems
+
+
 def main():
     worlds = int(sys.argv[1]) if len(sys.argv) > 1 else 40
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
     rnd = random.Random(seed)
-    problems, kinds, texts = [], set(), 0
+    problems, kinds, texts = secret_first(), set(), 0
     # the AddOns list shows the .toc's title and notes
     toc = open(os.path.join(ADDON, "Harvest_Checklist.toc"), encoding="utf-8").read()
     for line in re.findall(r"(?m)^## (?:Title|Notes): (.*)$", toc):
