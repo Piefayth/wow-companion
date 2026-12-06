@@ -5,27 +5,35 @@
 Each case builds tiles by hand (test_walkmaps' Flat), packs them as tools/nav/pack.py does and walks:
   1. open ground: the way is one straight leg, its seconds its length at run speed
   2. a wall with a door: the way goes through the door, within a cell a leg of the straight lines through it
+  2b. the samples' own walls, through the packs' bytes: a wall along a cell's edge with a door one sample wide
+     (in sight through the door's sample, not through the wall beside it in the same cell; the way's corners in
+     the door's sample, no leg through the wall), a pillar round one sample inside a cell (no sight through
+     it, the way round it), a wall through the middle of a cell (a place each side stands on its own side:
+     no sight between them, the way round by the wall's door), a deck over water (onto it by the cell's own
+     step between its two surfaces)
   3. a cliff: down it by its drop, never up it; a 20 yard one is no way at all
   4. deep water: a straight swim at swim speed
   5. two tiles: one straight leg over their edge
   6. many walls at random: the search's cells are Dijkstra's over the same steps and drops (scipy), and each
-     leg of the way is in sight (the search's own sight, held again)
+     leg of the way is in sight (the search's own sight, held again; against the walls' own lines in 2b)
   7. slices: a walk stopped after every step gives the way a walk run whole does
-  8. heights: a place with a height stands on the surface nearest it, one without on any of its cell
+  8. heights: a place with a height stands on the surface nearest it, one without on any of its sample
   9. a place on no surface has no way
   10. sight (T.Sight): through a door's line, not through its wall, none from a place on no surface; each leg
      of the ways through random walls in sight
   11. far from the map's middle (negative cells), and back over a tile's edge
   12. the furthest point of a leg in sight (T.Furthest) from places at random among walls: in sight itself
-     (T.Sight to it), the cells' corner it names on the line to it; among walls along the cells' own edges
-     (every cell one surface, so what stops a line stops every line over that edge) no point of the leg
-     sampled past it is in sight
+     (T.Sight to it), the samples' corner it names on the line to it; among walls
+     anywhere (every sample one surface, so what stops a line stops every line over that edge) no point of
+     the leg sampled past it is in sight; a look makes no table however long its leg, and one stopped every
+     few samples (more() false) and asked again gives what one run whole does
   13. the arrow followed (addon/WowCompanion_Nav/Arrow.lua itself on test_arrow's stand-in of the game, over
      the real planner, T.Walk, T.Sight and T.Furthest): a player who walks at the point of the way in sight,
      through a door and among walls at random, is planned for once, arrives, and at every step the needle is
      turned along the line to that point, its yards never grow, and while that point stays where it was the
-     needle's does; among walls along the cells' edges no point of the leg past it is in sight at any step
-     (so the needle never waits at a corner of the way for the next to come in sight: the point slides)
+     needle's does; no point of the leg past it is in sight at any step (so the needle never waits at a
+     corner of the way for the next to come in sight: the point slides); in slices of a few clock reads the
+     needle's points are those of a run with no limit; down a cliff by its drop
 """
 import math
 import os
@@ -102,57 +110,77 @@ def maps(flats, lua=None):
     return lua, lv
 
 
-def sees(lua, a, b, why=False):
-    """T.Sight from world point a to b, run whole: True or False (with its reason, why)."""
-    ok, reason = lua.eval("""function(a, b)
+def sees(lua, a, b, why=False, on=None, every=None):
+    """T.Sight from world point a (with its height, when it has a third number) to b (on surface on of its cell,
+    when given), run whole (every: more() false at every such asking): True or False (with its reason, why)."""
+    ok, reason = lua.eval("""function(a, b, on, every)
         local s, why
-        repeat s, why = WC.Travel.Sight({ c = 1, x = a[1], y = a[2] }, { c = 1, x = b[1], y = b[2] }, function() return true end) until s ~= nil
+        local n = 0
+        local from, to = { c = 1, x = a[1], y = a[2], z = a[3] }, { c = 1, x = b[1], y = b[2], o = on }
+        repeat s, why = WC.Travel.Sight(from, to, function() n = n + 1 return not every or n % every ~= 0 end) until s ~= nil
         return s, why
-    end""")(lua.table_from(a), lua.table_from(b))
+    end""")(lua.table_from(a), lua.table_from(b), on, every)
     return (ok, reason) if why else ok
 
 
-def furthest(lua, a, p, q):
-    """T.Furthest from world point a along the leg from p to q (a path's points), run whole: (t, x, y) or False."""
-    return lua.eval("""function(a, p, q)
+def furthest(lua, a, p, q, every=None):
+    """T.Furthest from world point a along the leg from p to q (a path's points), run whole (every: more() false
+    at every such asking): (t, x, y, the kilobytes it made) or False. What it made is counted over a second
+    look, the collector stopped from before the first: by then the reader's buffers are as long as the leg and
+    Lua's own stack as deep as the look, and neither can have been shrunk since."""
+    return lua.eval("""function(a, p, q, every)
         local t, x, y
-        repeat t, x, y = WC.Travel.Furthest({ c = 1, x = a[1], y = a[2] }, p, q, function() return true end) until t ~= nil
-        return t, x, y
-    end""")(lua.table_from(a), p, q)
+        local n = 0
+        local from, more = { c = 1, x = a[1], y = a[2] }, function() n = n + 1 return not every or n % every ~= 0 end
+        collectgarbage("stop")
+        repeat t = WC.Travel.Furthest(from, p, q, more) until t ~= nil
+        local before = collectgarbage("count")
+        repeat t, x, y = WC.Travel.Furthest(from, p, q, more) until t ~= nil
+        local made = collectgarbage("count") - before
+        collectgarbage("restart")
+        return t, x, y, made
+    end""")(lua.table_from(a), p, q, every)
 
 
 def furthest_held(lua, rnd, job, a, what, exact):
     """From places near a, the furthest point in sight of each leg of the walk job's path, held (exact: none
     past it in sight)."""
-    cs = TILE / 128
+    ss = TILE / 512
     pts = list(job.path.values())
     for k in range(len(pts) - 1):
         if pts[k + 1].drop:
             continue
         for _ in range(3):
             e = (a[0] + rnd.uniform(-12, 12), a[1] + rnd.uniform(-12, 12))
-            t, vx, vy = furthest(lua, e, pts[k], pts[k + 1])
+            t, vx, vy, made = furthest(lua, e, pts[k], pts[k + 1])
+            check("%s: a look makes no table (%s KB over a leg of %.0f yd)" % (what, made, math.dist((pts[k].x, pts[k].y), (pts[k + 1].x, pts[k + 1].y))), made == 0)
+            check("%s: a look stopped every few samples is the look run whole" % what, tuple(furthest(lua, e, pts[k], pts[k + 1], every=3)[:3]) == (t, vx, vy))
             point = lambda u: (pts[k].x + (pts[k + 1].x - pts[k].x) * u, pts[k].y + (pts[k + 1].y - pts[k].y) * u)
             if t is False:
                 if exact:
                     check("%s: no point of a leg in sight, yet one is" % what, not any(sees(lua, e, point(i / 40)) for i in range(41)))
                 continue
             h = point(t)
-            # (a point that is itself a cells' corner is in no one cell for T.Sight to end in: the arrow
-            # followed holds those)
-            if vx is None or math.dist(h, (vx, vy)) > 1e-6:
-                check("%s: the furthest point of a leg in sight is in sight" % what, sees(lua, e, h))
+            # held back by a corner, the point is the last in sight: the line to it is the one through the
+            # corner, and the points of the leg just short of it are in sight by the lines just clear of the
+            # corner (a point that is on an edge between two samples is in no one sample for T.Sight to end in:
+            # the arrow followed holds those)
+            near = point(t - 0.02 / max(math.dist(point(0), point(1)), 0.02)) if vx is not None else h
+            edge = min(abs(near[0] / ss - round(near[0] / ss)), abs(near[1] / ss - round(near[1] / ss))) < 1e-6
+            if not edge and (vx is None or t > 0.02 / max(math.dist(point(0), point(1)), 0.02)):
+                check("%s: the furthest point of a leg in sight is in sight (%s, %s by %s, from %s)" % (what, near, t, (vx, vy), e), sees(lua, e, near))
             if vx is not None:
                 cross = (vx - e[0]) * (h[1] - e[1]) - (vy - e[1]) * (h[0] - e[0])
-                check("%s: the corner the sight turns about on the line to the point, a cells' corner" % what,
-                      abs(cross) < 1e-6 * max(1.0, math.dist(e, h)) and abs(vx / cs - round(vx / cs)) < 1e-9 and abs(vy / cs - round(vy / cs)) < 1e-9)
+                check("%s: the corner the sight turns about on the line to the point, a samples' corner" % what,
+                      abs(cross) < 1e-6 * max(1.0, math.dist(e, h)) and abs(vx / ss - round(vx / ss)) < 1e-9 and abs(vy / ss - round(vy / ss)) < 1e-9)
             if exact:
                 past = [u for u in (t + (1 - t) * i / 40 for i in range(1, 41)) if u > t and sees(lua, e, point(u))]
                 check("%s: a point of the leg past the furthest in sight (%s past %s, from %s)" % (what, past[:1], t, e), not past)
 
 
-def follow(flats, a, b, what, step=0.5, exact=False):
-    """The arrow itself aimed at b for a player at a, who then walks at the point of the way in sight."""
+def follow(flats, a, b, what, step=0.5, exact=False, slice=None):
+    """The arrow itself aimed at b for a player at a, who then walks at the point of the way in sight (slice: the
+    background's turns end after so many clock reads): the needle's points and the points in sight, step by step."""
     import test_arrow
     lua = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
     test_arrow.game(lua)
@@ -170,7 +198,7 @@ def follow(flats, a, b, what, step=0.5, exact=False):
     def frames(n=1):
         for _ in range(n):
             frame.OnUpdate(frame, 0.016)
-            G.RunJobs()
+            G.RunJobs(slice)
 
     def state():
         lines = G.ROUTES[len(G.ROUTES)].lines if len(G.ROUTES) else None
@@ -184,8 +212,9 @@ def follow(flats, a, b, what, step=0.5, exact=False):
     at, hit, yards = state()
     if not hit:
         check("%s: a way drawn" % what, False)
-        return
+        return []
     pos = a
+    seen = [(at, hit)]
     P.speed = 7
     for _ in range(int(yards / step) + 10):
         d = math.dist(pos, hit)
@@ -209,8 +238,10 @@ def follow(flats, a, b, what, step=0.5, exact=False):
                 if past and math.dist(hit2, (pts[2].x, pts[2].y)) > 1e-6:
                     check("%s: a point of the leg past the needle's in sight (at %s)" % (what, new), False)
         pos, at, hit, yards = new, at2, hit2, yards2
+        seen.append((at, hit))
     check("%s: arrives (%.1f yd short)" % (what, math.dist(pos, b)), math.dist(pos, b) < 1e-6)
     check("%s: planned once (%d)" % (what, G.PLANS), G.PLANS == 1)
+    return seen
 
 
 def walk(lua, a, b, every=None):
@@ -226,8 +257,9 @@ def length(points):
     return sum(math.dist(points[i], points[i + 1]) for i in range(len(points) - 1))
 
 
-def dijkstra_cells(lv, key, a, b):
-    """The fewest cells from world point a's surfaces to b's over the tiles' steps and drops (scipy)."""
+def dijkstra_cells(lv, a, b):
+    """The fewest cells from the surfaces that hold world point a's sample to those of b's over the tiles' steps
+    and drops (scipy): a step into the next cell is one, a step between two surfaces of one cell none."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import dijkstra
     keys = sorted(lv)
@@ -236,36 +268,43 @@ def dijkstra_cells(lv, key, a, b):
         base[k] = total
         total += len(lv[k]["cell"])
     src, dst, w = [], [], []
+
+    def place(k, row):
+        c = int(lv[k]["cell"][row])
+        return (31 - k[1]) * 128 + c // 128, (31 - k[0]) * 128 + c % 128
     for k in keys:
         for kind, (_, a_), (t2, b_) in tw.read_steps(lv, k):
-            cost = 1
-            if kind == "fall":
-                ca, cb = int(lv[k]["cell"][a_]), int(lv[t2]["cell"][b_])
-                ga = ((31 - k[1]) * 128 + ca // 128, (31 - k[0]) * 128 + ca % 128)
-                gb = ((31 - t2[1]) * 128 + cb // 128, (31 - t2[0]) * 128 + cb % 128)
-                cost = abs(ga[0] - gb[0]) + abs(ga[1] - gb[1])
-                src.append(base[k] + a_)
-                dst.append(base[t2] + b_)
-                w.append(cost if cost else 1e-9)
-            else:
-                src += [base[k] + a_, base[t2] + b_]
-                dst += [base[t2] + b_, base[k] + a_]
-                w += [1, 1]
+            ga, gb = place(k, a_), place(t2, b_)
+            cost = abs(ga[0] - gb[0]) + abs(ga[1] - gb[1]) or 1e-9
+            src.append(base[k] + a_)
+            dst.append(base[t2] + b_)
+            w.append(cost)
+            if kind == "walk":
+                src.append(base[t2] + b_)
+                dst.append(base[k] + a_)
+                w.append(cost)
     graph = coo_matrix((w, (src, dst)), shape=(total, total)).tocsr()
 
     def rows(p):
-        cs = TILE / 128
-        gx, gy = math.floor(p[0] / cs), math.floor(p[1] / cs)  # as Walk.lua: floor(x / CS)
+        ss = TILE / 512
+        ix, iy = math.floor(p[0] / ss), math.floor(p[1] / ss)  # as Walk.lua: floor(x / SS)
+        gx, gy = ix // 4, iy // 4
         tk = (31 - gy // 128, 31 - gx // 128)
         cell = (gx % 128) * 128 + gy % 128
         lo, hi = np.searchsorted(lv[tk]["cell"], [cell, cell + 1])
-        return [base[tk] + r for r in range(lo, hi)]
+        return [base[tk] + r for r in range(lo, hi) if (int(lv[tk]["held"][r]) >> ((ix % 4) * 4 + iy % 4)) & 1]
     ra, rb = rows(a), rows(b)
     if not ra or not rb:
         return None
     dist = dijkstra(graph, directed=True, indices=ra, min_only=True)
     best = min(dist[r] for r in rb)
     return None if math.isinf(best) else round(best)
+
+
+def crosses(p, q, a, b):
+    """Whether the segments p q and a b cross (each strictly inside the other)."""
+    side = lambda u, v, w: (v[0] - u[0]) * (w[1] - u[1]) - (v[1] - u[1]) * (w[0] - u[0])
+    return side(p, q, a) * side(p, q, b) < 0 and side(a, b, p) * side(a, b, q) < 0
 
 
 def main():
@@ -291,10 +330,74 @@ def main():
     check("a door: the way goes through it", p is not None and any(abs(y - 251.5) < 3 for x, y in p[1:-1]))
     check("a door: its seconds those of the straight lines through it, to within a cell a leg",
           job.seconds is not None and through - 2 * cs <= job.seconds * RUN <= through + 2 * cs and abs(length(p) - job.seconds * RUN) < 1e-6)
-    check("a door: the search's cells are Dijkstra's", job.cells == dijkstra_cells(lv, (31, 31), a, b))
+    check("a door: the search's cells are Dijkstra's", job.cells == dijkstra_cells(lv, a, b))
     check("sight: through the door's line, not through its wall",
           sees(lua, (200.0, 251.5), (400.0, 251.5)) is True and sees(lua, (200.0, 100.0), (400.0, 100.0)) is False)
     follow({(31, 31): door}, a, b, "the arrow through a door")
+
+    # 2b: the samples' own walls. A wall along the cells' edge x = 300 (72 cells), its door the one sample of y
+    # from 251.04 to 252.08 (sample 241), the second of its cell's four
+    ss = TILE / 512
+    gap = (241 * ss, 242 * ss)
+    door = tw.Flat().quad((300.0, -5, 0), (300.0, gap[0], 0), (300.0, gap[0], 5), (300.0, -5, 5)).quad((300.0, gap[1], 0), (300.0, TILE + 5, 0), (300.0, TILE + 5, 5), (300.0, gap[1], 5))
+    lua, lv = maps({(31, 31): door})
+    row = 241.5 * ss
+    check("a door one sample wide: in sight through its sample", sees(lua, (290.0, row), (310.0, row)) is True)
+    check("a door one sample wide: not through the wall beside it, in the door's own cell", sees(lua, (290.0, row + ss), (310.0, row + ss)) is False
+          and sees(lua, (290.0, row - ss), (310.0, row - ss)) is False and sees(lua, (290.0, row + 3 * ss), (310.0, row - ss)) is False
+          and sees(lua, (290.0, row + 2 * ss), (310.0, row - 2 * ss)) is True)
+    a, b = (290.0, 240.0), (310.0, 262.0)
+    job = walk(lua, a, b)
+    p = path_of(job)
+    over = [p[i][1] + (p[i + 1][1] - p[i][1]) * (300.0 - p[i][0]) / (p[i + 1][0] - p[i][0]) for i in range(len(p) - 1) if p[i][0] < 300.0 < p[i + 1][0]] if p else []
+    check("a door one sample wide: the way crosses the wall's line once, in the door's sample, its corners samples' middles (%s)" % p,
+          len(over) == 1 and gap[0] <= over[0] <= gap[1] and len(p) > 2
+          and all(abs(v / ss % 1 - 0.5) < 1e-9 for x, y in p[1:-1] for v in (x, y)))
+    check("a door one sample wide: no leg through the wall, and the way little longer than the straight lines through the door",
+          p is not None and not any(crosses(p[i], p[i + 1], (300.0, y0), (300.0, y1)) for i in range(len(p) - 1) for y0, y1 in ((-5, gap[0]), (gap[1], TILE + 5)))
+          and abs(length(p) - job.seconds * RUN) < 1e-6 and length(p) <= math.dist(a, (300.0, row)) + math.dist((300.0, row), b) + 2 * ss)
+    seen = follow({(31, 31): door}, a, b, "the arrow through a door one sample wide", exact=True)
+    check("the arrow through a door one sample wide: in slices of three clock reads, the needle's points of a run with no limit",
+          seen and follow({(31, 31): door}, a, b, "the arrow through a door one sample wide, in slices", exact=True, slice=3) == seen)
+    # a pillar: walls round the one sample (161, 161), the second each way of its cell (40, 40)
+    lo, hi = 161 * ss, 162 * ss
+    pillar = tw.Flat()
+    for (x0_, y0_), (x1_, y1_) in (((lo, lo), (hi, lo)), ((hi, lo), (hi, hi)), ((hi, hi), (lo, hi)), ((lo, hi), (lo, lo))):
+        pillar.quad((x0_, y0_, -1), (x1_, y1_, -1), (x1_, y1_, 5), (x0_, y0_, 5))
+    lua, lv = maps({(31, 31): pillar})
+    mid = 161.5 * ss
+    check("a pillar inside a cell: no sight through it, sight past it", sees(lua, (mid - 8, mid), (mid + 8, mid)) is False
+          and sees(lua, (mid, mid - 8), (mid, mid + 8)) is False and sees(lua, (mid - 8, mid + ss), (mid + 8, mid + ss)) is True
+          and sees(lua, (mid - 8, mid - 3), (mid + 8, mid + 3)) is False)
+    job = walk(lua, (mid - 8, mid), (mid + 8, mid))
+    p = path_of(job)
+    box = (((lo, lo), (hi, lo)), ((hi, lo), (hi, hi)), ((hi, hi), (lo, hi)), ((lo, hi), (lo, lo)))
+    check("a pillar inside a cell: the way goes round it",
+          p is not None and len(p) > 2 and not any(crosses(p[i], p[i + 1], u, v) for i in range(len(p) - 1) for u, v in box) and length(p) > 16.0)
+    check("a pillar inside a cell: no way into it", walk(lua, (mid - 8, mid), (mid, mid)).seconds is None)
+    # a wall through the middle of the cells of x from 300 to 304.17, between their second and third samples, its
+    # door far along it: two places of one cell, one each side
+    wall = tw.Flat().quad((302.1, -5, 0), (302.1, 250, 0), (302.1, 250, 5), (302.1, -5, 5)).quad((302.1, 253, 0), (302.1, TILE + 5, 0), (302.1, TILE + 5, 5), (302.1, 253, 5))
+    lua, lv = maps({(31, 31): wall})
+    west, east = (301.5, 100.0), (303.0, 100.0)
+    for z in ((), (0.0,)):
+        what = "a wall through a cell, places %s a height" % ("with" if z else "without")
+        check("%s: no sight from one side to the other" % what, sees(lua, west + z, east) is False and sees(lua, east + z, west) is False)
+        job = walk(lua, west + z, east + z)
+        p = path_of(job)
+        check("%s: the way goes round by the door (%s)" % (what, job.seconds and job.seconds * RUN),
+              p is not None and job.seconds * RUN > 2 * 150 and any(250 < y < 253 for x, y in p)
+              and not any(crosses(p[i], p[i + 1], (302.1, -5), (302.1, 250)) for i in range(len(p) - 1)))
+        check("%s: a place stands on its own side" % what, walk(lua, west + z, (300.5, 110.0)).seconds * RUN < 12 and walk(lua, east + z, (303.9, 110.0)).seconds * RUN < 12)
+    # a deck 1.2 yards over deep water: from the water onto it where the cell's two surfaces step to each other
+    pier = tw.Flat(lambda x, y: -10.0).water(0.0).quad((102.1, 100, 1.2), (140, 100, 1.2), (140, 140, 1.2), (102.1, 140, 1.2))
+    lua, lv = maps({(31, 31): pier})
+    a, b = (80.0, 120.0, 0.0), (120.0, 120.0, 1.2)
+    job = walk(lua, a, b)
+    check("a deck over water: onto it from the water, the search's cells Dijkstra's (%s)" % job.cells,
+          job.seconds is not None and job.cells == dijkstra_cells(lv, a, b) and abs(length(path_of(job)) - 40.0) < 1e-6)
+    check("a deck over water: its cell at the water's edge holds a step between its two surfaces", (lv[31, 31]["walks"][:, 1] >= 2).any())
+    check("a deck over water: under it by the water, to the place's own height", walk(lua, a, (120.0, 120.0, 0.0)).seconds is not None)
 
     # 3: a cliff along x = 200: 12 yards (a drop) and 20 (none)
     for high, down in ((12.0, True), (20.0, False)):
@@ -308,12 +411,19 @@ def main():
             drops = [q.drop for q in d1.path.values()]
             check("a cliff: a corner reached by the drop, its cells at run speed with the legs'",
                   any(drops) and abs(length(p) - d1.seconds * RUN) < 1e-6)
-            # from the drop's top cell to its landing's: the drop's seconds its stretch's, never under the straight line's
-            over = walk(lua, (203.0, 102.0), (196.5, 103.0))
-            check("a cliff: a drop between the places themselves takes its stretch at run speed (%s s)" % over.seconds,
-                  over.seconds is not None and abs(over.seconds * RUN - math.dist((203.0, 102.0), (196.5, 103.0))) < 1e-6)
-            end = list(walk(lua, top, (198.0, 100.0)).path.values())[-1]
-            check("a cliff: a way that ends where its drop lands says so of its end", end.drop is True and (end.x, end.y) == (198.0, 100.0))
+            follow({(31, 31): tw.Flat(lambda x, y, h=high: h if x > 200.01 else 0.0)}, top, foot, "the arrow down a cliff")
+    # a floor 6 yards up from sample 196 on (x), a bank too steep to stand on from its edge down to the ground: the
+    # edge's samples drop to the ground's sample 191. From a place in the drop's top sample to one in its landing's
+    ledge = tw.Flat().quad((196 * ss, -5, 6), (240, -5, 6), (240, TILE + 5, 6), (196 * ss, TILE + 5, 6)).quad((192 * ss, -5, 0), (196 * ss, -5, 6), (196 * ss, TILE + 5, 6), (192 * ss, TILE + 5, 0))
+    lua, lv = maps({(31, 31): ledge})
+    a, b = (196.4 * ss, 97.3 * ss, 6.0), (191.6 * ss, 97.8 * ss)
+    over = walk(lua, a, b)
+    check("a drop between the places themselves takes its stretch at run speed, never under the straight line's (%s s)" % over.seconds,
+          over.seconds is not None and abs(over.seconds * RUN - math.dist(a[:2], b)) < 1e-6 and [q.drop for q in over.path.values()] == [None, True])
+    way = list(walk(lua, (220.0, 100.0, 6.0), (191.5 * ss, 96.3 * ss)).path.values())
+    check("a way that ends where its drop lands says so of its end, the drop's top the middle of the sample it leaves (%s)" % [(q.x, q.y, q.drop) for q in way],
+          len(way) == 3 and way[2].drop is True and (way[2].x, way[2].y) == (191.5 * ss, 96.3 * ss) and way[1].drop is None
+          and abs(way[1].x - 196.5 * ss) < 1e-9 and abs(way[1].y - 96.5 * ss) < 1e-9)
 
     # 4: deep water
     lua, lv = maps({(31, 31): tw.Flat(lambda x, y: -10.0).water(0.0)})
@@ -338,24 +448,28 @@ def main():
             dx, dy = math.cos(ang) * L / 2, math.sin(ang) * L / 2
             f.quad((x - dx, y - dy, -1), (x + dx, y + dy, -1), (x + dx, y + dy, 6), (x - dx, y - dy, 6))
         lua, lv = maps({(31, 31): f})
+        held = lv[31, 31]["held"].astype(np.int64)
+        both = np.zeros(16384, np.int64)
+        np.bitwise_or.at(both, lv[31, 31]["cell"], held)
+        check("walls %d: every sample one surface at most" % trial, sum(bin(v).count("1") for v in held.tolist()) == sum(bin(v).count("1") for v in both.tolist()))
         for _ in range(6):
             a = (rnd.uniform(10, TILE - 10), rnd.uniform(10, TILE - 10))
             b = (rnd.uniform(10, TILE - 10), rnd.uniform(10, TILE - 10))
             job = walk(lua, a, b)
-            want = dijkstra_cells(lv, (31, 31), a, b)
+            want = dijkstra_cells(lv, a, b)
             check("walls %d: the search's cells are Dijkstra's (%s, %s)" % (trial, job.cells, want), job.cells == want)
             if job.seconds is not None:
                 p = path_of(job)
-                check("walls %d: each leg in sight" % trial, all(sees(lua, p[i], p[i + 1]) for i in range(len(p) - 1)))
+                check("walls %d: each leg in sight, sliced too" % trial, all(sees(lua, p[i], p[i + 1]) and sees(lua, p[i], p[i + 1], every=2) for i in range(len(p) - 1)))
                 check("walls %d: a way no shorter than the straight line, its seconds its legs'" % trial,
                       length(p) >= math.dist(a, b) - 1e-6 and abs(length(p) - job.seconds * RUN) < 1e-6)
                 check("walls %d: no longer than its cells' walk" % trial, job.seconds * RUN <= (job.cells + 2) * cs)
-                furthest_held(lua, rnd, job, a, "walls %d" % trial, False)
+                furthest_held(lua, rnd, job, a, "walls %d" % trial, True)
         for _ in range(2):
             a = (rnd.uniform(10, TILE - 10), rnd.uniform(10, TILE - 10))
             b = (rnd.uniform(10, TILE - 10), rnd.uniform(10, TILE - 10))
             if walk(lua, a, b).seconds is not None:
-                follow({(31, 31): f}, a, b, "the arrow among walls %d" % trial)
+                follow({(31, 31): f}, a, b, "the arrow among walls %d" % trial, exact=True)
     # 12 and 13: walls along the cells' own edges: every cell one surface
     f = tw.Flat(lambda x, y: 0.0)
     for _ in range(60):
@@ -384,7 +498,7 @@ def main():
     mid, away = (120.0, 120.0), (300.0, 300.0)
     check("heights: from the ground under the floor, a way", walk(lua, mid + (0.0,), away).seconds is not None)
     check("heights: from the floor, none (nothing leads down)", walk(lua, mid + (20.0,), away).seconds is None)
-    check("heights: without one, from whichever surface of the cell", walk(lua, mid, away).seconds is not None)
+    check("heights: without one, from whichever surface of the sample", walk(lua, mid, away).seconds is not None)
 
     # 9: a hole
     t = tw.Flat()

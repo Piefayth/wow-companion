@@ -36,7 +36,7 @@ def setup(map_id):
         s = _state["storage"] = casc.Storage()
         gamedata.BUILD = s.version
         _state["kinds"] = geometry.Liquids(gamedata.table("LiquidType"), gamedata.table("LiquidMaterial"), gamedata.table("LiquidObject"))
-        _state["models"] = geometry.Models(s)
+        _state["models"] = geometry.Models(s, _state["kinds"])
         _state["wdt"] = {}
     if map_id not in _state["wdt"]:
         row = next(r for r in gamedata.table("Map") if int(r["ID"]) == map_id)
@@ -54,7 +54,7 @@ def tile(map_id, tx, ty):
         if len(cache) > 300:
             cache.clear()
         ids = tiles.get((tx, ty))
-        t = cache[key] = geometry.Tile(storage, ids, _state["models"], _state["kinds"]) if ids else None
+        t = cache[key] = geometry.Tile(storage, ids, _state["kinds"]) if ids else None
         if t:
             t.quads = surfaces.quads(t)
     return cache[key]
@@ -62,7 +62,8 @@ def tile(map_id, tx, ty):
 
 def inputs(map_id, tx, ty):
     """What surfaces.build takes for a tile: its quads widened by its eight neighbours' (u rises north, where ty
-    falls; v rises west, where tx falls), every model of the nine that reaches the wider grid, its least x and y."""
+    falls; v rises west, where tx falls), every model of the nine that reaches the wider grid and their buildings'
+    liquids, its least x and y."""
     around, placements = {}, {}
     for du in (-1, 0, 1):
         for dv in (-1, 0, 1):
@@ -74,7 +75,8 @@ def inputs(map_id, tx, ty):
     x0, y0 = cx - geometry.TILE, cy - geometry.TILE
     pad = surfaces.PAD * geometry.UNIT + 2
     tris = geometry.triangles(_state["models"], placements, (x0 - pad, y0 - pad), (cx + pad, cy + pad))
-    return surfaces.widen(around), tris, x0, y0
+    pools = geometry.pools(_state["models"], placements, (x0 - pad, y0 - pad), (cx + pad, cy + pad))
+    return surfaces.widen(around), tris, pools, x0, y0
 
 
 def one(job):
@@ -84,9 +86,9 @@ def one(job):
     path = os.path.join(folder(storage.version, map_id, sub), "%d_%d.npz" % (tx, ty))
     if os.path.exists(path) and not force:
         return tx, ty, 0.0, None
-    q, triangles, x0, y0 = inputs(map_id, tx, ty)
+    q, triangles, pools, x0, y0 = inputs(map_id, tx, ty)
     seeds = [p for p in _state["seeds", map_id] if x0 <= p[0] < x0 + geometry.TILE and y0 <= p[1] < y0 + geometry.TILE]
-    out = surfaces.build(q, triangles, x0, y0, sub, seeds)
+    out = surfaces.build(q, triangles, pools, x0, y0, sub, seeds)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     np.savez_compressed(path + ".part.npz", **out)
     os.replace(path + ".part.npz", path)

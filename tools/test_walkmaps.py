@@ -22,12 +22,21 @@ Each case builds a tile by hand (flat or sloped terrain, a hole, water, model tr
      tile's edge too (by a drop only), and nothing behind a wall or up a cliff; the cell steps over an
      edge, a walk along u and along v and a drop, each kept once, by the tile it leaves; a step off the
      maps (a model past an edge where the map has no tile) counted
-  every build: its surfaces and cell steps worked out again from its own sample steps (derived), and the
-     steps reach.py keeps read back as the format says to the builds' (kept); a cliff and a 60 degree bank
-     drop one way, over cells
+  every build: its surfaces, their samples and steps worked out again from its own sample steps (derived), and
+     the steps reach.py keeps read back as the format says, node by node, to the builds' (kept); a cliff and a
+     60 degree bank drop one way, over cells
+  10. liquids: magma and slime are no ground at any depth and no surface; a building's pool is liquid down to
+     its group's floor; a layer of water deep under another is in it; a fall into water lands on the water,
+     into magma there is none, and none goes on along a liquid's bed; the readers of the client's bytes (a
+     group's MLIQ, a chunk's MH2O layers) on bytes made here
+  11. the body between two samples: a wall higher than a jump over the lower foot is no step though it is
+     little over the higher; a fence a jump clears is stepped over, one higher is not, nor a gap lower than
+     a body; off an edge by a jump over a parapet no higher than one, and no jump while sliding down a bank;
+     a deck within a jump over water is stepped onto from the water on every side, and the water under it is
+     swum where a swimmer's head has room
   9. the packed data addon (tools/nav/pack.py) read back by the Compendium's Sources.lua under Lua 5.1 (needs lupa):
      each cell's kind, spread and floors, whole and in slices; reach from the fixed places and the player's points;
-     the cell steps unpacked (unpack_tile) to what was packed
+     the samples, steps and drops unpacked (unpack_tile) to what was packed
 """
 import math
 import os
@@ -56,9 +65,9 @@ class Flat:
         self.base = np.zeros((16, 16, 3), np.float32)
         self.holes = np.zeros((128, 128), bool)
         self.has = np.ones((16, 16), bool)
-        self.liquid_z = np.full((129, 129), np.nan, np.float32)
-        self.liquid = np.zeros((128, 128), np.uint8)
+        self.liquids = np.zeros((0, 4), np.float32)
         self.triangles = np.zeros((0, 3, 3), np.float32)
+        self.pools = (np.zeros((0, 3, 3), np.float32), np.zeros(0, np.uint8), np.zeros(0, np.float32))
         for cy in range(16):
             for cx in range(16):
                 for r in range(9):
@@ -68,9 +77,11 @@ class Flat:
                     for c in range(8):
                         self.heights[cy, cx, r * 17 + 9 + c] = height(x0 + TILE - (cy * 8 + r + 0.5) * UNIT, y0 + TILE - (cx * 8 + c + 0.5) * UNIT)
 
-    def water(self, z, kind=1):
-        self.liquid_z[:] = z
-        self.liquid[:] = kind
+    def water(self, z, kind=1, rows=slice(0, 128)):
+        """A layer of liquid over the tile's quads of rows (from the north), every column."""
+        r, c = np.meshgrid(np.arange(128)[rows], np.arange(128), indexing="ij")
+        layer = np.stack([r.ravel(), c.ravel(), np.full(r.size, z), np.full(r.size, kind)], 1).astype(np.float32)
+        self.liquids = np.concatenate([self.liquids, layer])
         return self
 
     def quad(self, a, b, c, d):
@@ -79,41 +90,63 @@ class Flat:
         self.triangles = np.concatenate([self.triangles, t])
         return self
 
+    def pool(self, a, b, c, d, kind=1, floor=-1e9):
+        """A building's liquid on four world points, its group's box down to floor."""
+        t = np.array([[a, b, c], [a, c, d]], np.float32)
+        self.pools = (np.concatenate([self.pools[0], t]), np.concatenate([self.pools[1], np.full(2, kind, np.uint8)]),
+                      np.concatenate([self.pools[2], np.full(2, floor, np.float32)]))
+        return self
 
-def build(tile, x0=0.0, y0=0.0, around=None, seeds=()):
-    """around: {(du, dv): the neighbour du tiles north and dv west}. Every build's cell steps are held to its
-    sample steps (derived)."""
+
+def build(tile, x0=0.0, y0=0.0, around=None, seeds=(), debug=None):
+    """around: {(du, dv): the neighbour du tiles north and dv west}. Every build's surfaces and steps are held to
+    its sample steps (derived)."""
     tiles = dict(around or {})
     tiles[0, 0] = tile
     grid = {(du, dv): surfaces.quads(tiles[du, dv]) if (du, dv) in tiles else None for du in (-1, 0, 1) for dv in (-1, 0, 1)}
     tris = np.concatenate([n.triangles for n in tiles.values()])
-    debug = {}
-    out = surfaces.build(surfaces.widen(grid), tris, x0, y0, seeds=seeds, debug=debug)
+    pools = tuple(np.concatenate([n.pools[k] for n in tiles.values()]) for k in range(3))
+    debug = {} if debug is None else debug
+    out = surfaces.build(surfaces.widen(grid), tris, pools, x0, y0, seeds=seeds, debug=debug)
     derived(out, debug)
     return out
 
 
 def derived(out, d):
-    """The surfaces and cell steps held to the samples' own: a surface is a cell's nodes joined by steps inside
-    the cell (each of the tile's nodes on one, a step inside a cell never between two, and as many surfaces as
-    the steps inside the cells leave pieces), its numbers its nodes'; a step or drop between two of the tile's
-    nodes is one between their surfaces (none within one), one from a node of the tile to a margin node ends
-    at that node's sample and height."""
+    """The surfaces and their steps held to the samples' own, worked out again here: a cell's nodes joined by
+    steps inside the cell are a piece; a node's turn is how many of its piece lie under it at its sample; a
+    surface is a piece's nodes of one turn joined by those steps. So each of the tile's nodes is on one, none
+    holds a sample twice, each is one piece of its own steps, its numbers are its nodes'; its own steps are
+    the bits kept, every other step from a node of the tile (the lower sample's) a row, every drop between
+    two surfaces a row, one to a margin node ending at that node's sample and height."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     E, M, sub = d["S"], surfaces.PAD * surfaces.SUB, surfaces.SUB
     oi, oj = d["ns"] // E - M, d["ns"] % E - M
     S = 128 * sub
     own = (oi >= 0) & (oi < S) & (oj >= 0) & (oj < S)
-    sf, n = d["surface"], len(out["cell"])
+    sf, n, N = d["surface"], len(out["cell"]), len(d["ns"])
     cell = np.where(own, oi // sub * 128 + oj // sub, -1)
+    spot = (oi % sub) * sub + oj % sub
     wa, wb = d["wa"], d["wb"]
+    parts = lambda sel: connected_components(coo_matrix((np.ones(int(sel.sum())), (wa[sel], wb[sel])), shape=(N, N)), directed=False)[1]
     inside = own[wa] & own[wb] & (cell[wa] == cell[wb])
-    pieces = connected_components(coo_matrix((np.ones(int(inside.sum())), (wa[inside], wb[inside])), shape=(len(sf), len(sf))), directed=False)[1]
+    piece = parts(inside)
+    # (the nodes run by sample, then height: a node's turn is how many nodes before it are of its sample and piece)
+    turn = np.zeros(N, np.int64)
+    for back in range(1, N):
+        under = np.zeros(N, bool)
+        under[back:] = own[back:] & own[:-back] & (d["ns"][back:] == d["ns"][:-back])
+        if not under.any():
+            break
+        turn[back:] += under[back:] & (piece[back:] == piece[:-back])
     o = np.flatnonzero(own)
+    mine = parts(inside & (turn[wa] == turn[wb]))
     check("surfaces: each node of the tile on one, none in the margin", (sf[o] >= 0).all() and (sf[o] < n).all() and (sf[~own] == -1).all())
-    check("surfaces: a step inside a cell never joins two, and each is one piece of its cell",
-          (sf[wa[inside]] == sf[wb[inside]]).all() and len(np.unique(pieces[o])) == n == len(np.unique(sf[o])))
+    pairs = set(zip(mine[o].tolist(), sf[o].tolist()))
+    check("surfaces: each a piece of its cell's nodes of one turn, joined by the steps between them",
+          len(pairs) == n == len({a for a, b in pairs}) == len({b for a, b in pairs}))
+    check("surfaces: none holds a sample twice", len(np.unique(sf[o] * (E * E) + d["ns"][o])) == len(o))
     nodes = np.bincount(sf[o], minlength=n)
     zsum = np.bincount(sf[o], weights=d["nz"][o], minlength=n)
     by = np.argsort(sf[o], kind="stable")
@@ -125,43 +158,77 @@ def derived(out, d):
           and np.allclose(out["z"], zsum / np.maximum(nodes, 1), atol=1e-3) and np.allclose(out["zmin"], lo, atol=1e-3)
           and np.allclose(out["zmax"], hi, atol=1e-3) and ((out["kind"] == surfaces.GROUND) == ground).all())
     check("surfaces: sorted by cell then height", (np.diff(out["cell"].astype(np.int64) * 100000 + out["z"]) >= 0).all())
+    held = np.zeros(n, np.int64)
+    np.bitwise_or.at(held, sf[o], 1 << spot[o])
+    check("surfaces: the samples each holds", (out["held"] == held).all())
+    along = (d["ns"][wb] - d["ns"][wa] == 1).astype(np.int64)   # 0 along u (the next sample E on), 1 along v
+    check("steps: each from a sample to the next along u or v", ((d["ns"][wb] - d["ns"][wa] == E) | (along == 1)).all())
+    same = own[wa] & (sf[wa] == sf[wb])
+    for w, name in ((0, "along_u"), (1, "along_v")):
+        bits = np.zeros(n, np.int64)
+        np.bitwise_or.at(bits, sf[wa[same & (along == w)]], 1 << spot[wa[same & (along == w)]])
+        check("surfaces: each one's own steps %s" % name, (out[name] == bits).all())
 
     def as_set(a):
         return set(map(tuple, np.round(a, 3).tolist()))
 
-    for what, a, b, inner, over in (("step", wa, wb, "walk_in", "walk_over"), ("drop", d["fa"], d["fb"], "drop_in", "drop_over")):
-        a, b = a[own[a]], b[own[a]]
-        keep = own[b] & (sf[a] != sf[b])
-        want_in = as_set(np.stack([sf[a[keep]], sf[b[keep]]], 1))
-        want_over = as_set(np.stack([sf[a[~own[b]]], oi[b[~own[b]]], oj[b[~own[b]]], d["nz"][b[~own[b]]]], 1))
-        check("cell steps: each %s between two cells' surfaces is a %s between two of their nodes, and each such %s is one" % (what, what, what),
+    fa, fb = d["fa"], d["fb"]
+    for what, a, b, more, pick, inner, over in (("step", wa, wb, (along, spot[wa]), own[wa] & ~same, "walk_in", "walk_over"),
+                                                ("drop", fa, fb, (d["fw"], spot[fa], d["fd"]), own[fa] & (sf[fa] != sf[fb]), "drop_in", "drop_over")):
+        there, past = pick & own[b], pick & ~own[b]
+        want_in = as_set(np.stack([sf[a[there]]] + [m[there] for m in more] + [sf[b[there]]], 1))
+        want_over = as_set(np.stack([sf[a[past]]] + [m[past] for m in more] + [oi[b[past]], oj[b[past]], d["nz"][b[past]]], 1))
+        check("steps: each %s between two of the tile's surfaces is a row, and each row is one" % what,
               as_set(out[inner]) == want_in and len(out[inner]) == len(want_in))
-        check("cell steps: each %s over the tile's edge is one from a node of the tile to a margin node" % what,
+        check("steps: each %s over the tile's edge is a row from a node of the tile to a margin node" % what,
               as_set(out[over]) == want_over and len(out[over]) == len(want_over))
 
 
-def read_steps(lv, key):
-    """A tile's cell steps (reach.solve's "walks" and "falls") read as the format says, each a
-    (kind, (tile, row), (tile, row)): a row is a surface of a tile; way 0 +u, 1 +v, 2 -u, 3 -v; +u is north
-    past the tile's edge (ty - 1), +v west (tx - 1)."""
-    ways = np.array(((1, 0), (0, 1), (-1, 0), (0, -1)))
+WAYS = np.array(((1, 0), (0, 1), (-1, 0), (0, -1)))
+
+
+def read_nodes(lv, key):
+    """A tile's steps and drops (reach.solve's "walks" and "falls") read as the format says, node by node: rows of
+    (0 a walk, 1 a fall; the surface left, its sample; the tile ended in (tx, ty), the surface there, its
+    sample). A surface is a row of its tile; +u is north past the tile's edge (ty - 1), +v west (tx - 1). A walk
+    of way 0 or 1 ends in the next cell, of way 2 or 3 in its own; the ordinal is within the cell ended in."""
     t = lv[key]
-    out = []
-    for kind, rows in (("walk", t["walks"]), ("fall", t["falls"])):
-        rows = rows.astype(np.int64)
-        k = 1 if kind == "walk" else rows[:, 2]
-        I = t["cell"][rows[:, 0]].astype(np.int64) // 128 + ways[rows[:, 1], 0] * k
-        J = t["cell"][rows[:, 0]].astype(np.int64) % 128 + ways[rows[:, 1], 1] * k
-        tx, ty = key[0] - J // 128, key[1] - I // 128
-        cell = (I % 128) * 128 + J % 128
-        to = np.zeros(len(rows), np.int64)
-        for there in set(zip(tx.tolist(), ty.tolist())):
-            sel = (tx == there[0]) & (ty == there[1])
-            first, end = (np.searchsorted(lv[there]["cell"], cell[sel] + d) for d in (0, 1))
-            to[sel] = first + rows[sel, -1]
-            check("cell steps: an ordinal within its cell", (to[sel] < end).all())
-        out += [(kind, (key, a), ((x, y), b)) for a, x, y, b in zip(rows[:, 0].tolist(), tx.tolist(), ty.tolist(), to.tolist())]
-    return out
+    cell = t["cell"].astype(np.int64)
+    w = t["walks"].astype(np.int64)
+    r, spot = np.nonzero((w[:, 3][:, None] >> np.arange(16)) & 1)
+    w = w[r]
+    f = t["falls"].astype(np.int64)
+    kind = np.concatenate([np.zeros(len(w), np.int64), np.ones(len(f), np.int64)])
+    a = np.concatenate([w[:, 0], f[:, 0]])
+    spot = np.concatenate([spot, f[:, 2]])
+    step = np.concatenate([WAYS[w[:, 1] % 2], WAYS[f[:, 1]] * f[:, 3][:, None]])
+    ordinal = np.concatenate([w[:, 2], f[:, 4]])
+    i = cell[a] // 128 * 4 + spot // 4 + step[:, 0]
+    j = cell[a] % 128 * 4 + spot % 4 + step[:, 1]
+    tx, ty = key[0] - j // 512, key[1] - i // 512
+    to_cell = (i % 512 // 4) * 128 + j % 512 // 4
+    other = (tx != key[0]) | (ty != key[1]) | (to_cell != cell[a])
+    check("steps: a walk into the next cell ends there, one inside its cell in it", (other[:len(w)] == (w[:, 1] < 2)).all())
+    to = np.zeros(len(a), np.int64)
+    for there in set(zip(tx.tolist(), ty.tolist())):
+        sel = (tx == there[0]) & (ty == there[1])
+        if there not in lv:
+            check("steps: none kept to a tile the map has none of", False)
+            continue
+        first, end = (np.searchsorted(lv[there]["cell"], to_cell[sel] + e) for e in (0, 1))
+        to[sel] = first + ordinal[sel]
+        ok = to[sel] < end
+        check("steps: an ordinal within its cell", ok.all())
+        check("steps: the surface ended on holds the sample ended at",
+              ok.all() and ((lv[there]["held"][to[sel]].astype(np.int64) >> ((i[sel] % 4) * 4 + j[sel] % 4)) & 1).all())
+    check("steps: the surface left holds the sample left", ((t["held"][a].astype(np.int64) >> spot) & 1).all())
+    return np.stack([kind, a, spot, tx, ty, to, (i % 4) * 4 + j % 4], 1)
+
+
+def read_steps(lv, key):
+    """A tile's steps and drops between surfaces, each once: (kind, (tile, row), (tile, row))."""
+    rows = np.unique(read_nodes(lv, key)[:, [0, 1, 3, 4, 5]], axis=0).tolist()
+    return [("fall" if k else "walk", (key, a), ((x, y), b)) for k, a, x, y, b in rows]
 
 
 def surfaces_at(out, I, J):
@@ -175,26 +242,29 @@ def comps_at(out, I, J):
 
 
 def kept(lv, built):
-    """reach.solve's cell steps read back are the builds' own: within a tile between the same surfaces, over an
-    edge to the neighbour's surface of its node at the margin node's sample and height."""
+    """reach.solve's steps read back node by node are the builds' own: within a tile between the same surfaces'
+    samples, over an edge to the neighbour's surface of its node at the margin node's sample and height (none
+    kept where the map has no tile there)."""
     S = 128 * surfaces.SUB
     nodes = {}
     for key, b in built.items():
         for i, j, z, _, s_ in b["band"].tolist():
             nodes.setdefault((key, int(i), int(j)), []).append((z, int(s_)))
     for key, b in built.items():
-        st = read_steps(lv, key)
-        for kind, inner, over in (("walk", "walk_in", "walk_over"), ("fall", "drop_in", "drop_over")):
-            got = {(a[1], c[1]) for k, a, c in st if k == kind and c[0] == key}
-            check("cell steps: each %s kept in a tile is the build's" % kind, got == {(int(x), int(y)) for x, y in b[inner]})
-            got = {(a[1], c[0], c[1]) for k, a, c in st if k == kind and c[0] != key}
-            want = set()
-            for a, i, j, z in b[over].tolist():
+        got = set(map(tuple, read_nodes(lv, key).tolist()))
+        want = set()
+        for kind, inner, over, width in ((0, "walk_in", "walk_over", 3), (1, "drop_in", "drop_over", 4)):
+            for row in b[inner].tolist():
+                di, dj = (WAYS[row[1]] * (row[3] if kind else 1)).tolist()
+                want.add((kind, row[0], row[2], key[0], key[1], row[-1], (row[2] // 4 + di) % 4 * 4 + (row[2] % 4 + dj) % 4))
+            for row in b[over].tolist():
+                i, j, z = row[width:]
                 there = (key[0] - int(j // S), key[1] - int(i // S))
                 held = [s_ for z_, s_ in nodes.get((there, int(i % S), int(j % S)), ()) if abs(z_ - z) < 0.02]
-                check("cell steps: a margin node is one node of its tile's band", len(held) == 1)
-                want |= {(int(a), there, h) for h in held}
-            check("cell steps: each %s over an edge kept is the build's" % kind, got == want)
+                if there in built:
+                    check("steps: a margin node is one node of its tile's band", len(held) == 1)
+                    want |= {(kind, int(row[0]), int(row[2]), there[0], there[1], h, int(i) % 4 * 4 + int(j) % 4) for h in held}
+        check("steps: those kept for a tile are the build's, node by node", got == want)
 
 
 def steps_of(out):
@@ -233,17 +303,28 @@ def packed():
                 z += rnd.choice((0.5, 3, 40))
         comps = np.array(comps, np.int32)
         n = len(cells)
-        walks = np.unique([(rnd.randrange(n), rnd.randrange(2), rnd.choice((0, 0, 0, 1, 2))) for _ in range(n)], axis=0)
-        falls = np.unique([(rnd.randrange(n), rnd.randrange(4), rnd.randrange(6), rnd.choice((0, 0, 1))) for _ in range(n // 20)], axis=0)
+        held = np.array([rnd.randrange(1, 65536) for _ in range(n)], np.uint16)
+        along = [np.array([rnd.randrange(65536) for _ in range(n)], np.int64) & pack._both(held, w) for w in (0, 1)]
+        # a step's samples: on the cell's far edge along its way into the next cell, short of it inside the cell
+        bits = {0: 0xF000, 1: 0x8888, 2: 0x0FFF, 3: 0x7777}
+        walks = {}
+        for _ in range(n):
+            way = rnd.randrange(4)
+            walks[rnd.randrange(n), way, rnd.choice((0, 0, 0, 1, 2))] = rnd.randrange(1, 65536) & bits[way] or bits[way]
+        walks = np.array(sorted(k + (v,) for k, v in walks.items()))
+        falls = np.unique([(rnd.randrange(n), rnd.randrange(4), rnd.randrange(16), rnd.randrange(1, 17), rnd.choice((0, 0, 1))) for _ in range(n // 20)], axis=0)
         lv[key] = {"cell": np.array(cells, np.uint16), "z": np.array(zs, np.float32), "kind": np.array(kinds, np.uint8),
-                   "comp": comps, "reach": whole["reach"][comps], "walks": walks, "falls": falls}
+                   "comp": comps, "reach": whole["reach"][comps], "held": held, "along_u": along[0], "along_v": along[1], "walks": walks, "falls": falls}
     tiles, head = pack.pack(lv, whole)
     for key, s in tiles.items():
-        cell, z, kind, comp, walks, falls = pack.unpack_tile(zlib.decompress(base64.b64decode(s)))
+        cell, z, kind, comp, held, along_u, along_v, walks, falls = pack.unpack_tile(zlib.decompress(base64.b64decode(s)))
         t = lv[key]
         check("pack: a tile unpacks to what went in", (cell == t["cell"]).all() and (z == t["z"]).all() and (kind == t["kind"]).all() and (comp == t["comp"]).all())
-        check("pack: a tile's cell steps unpack to what went in",
-              (np.unique(walks, axis=0) == t["walks"]).all() and (np.unique(falls, axis=0) == t["falls"]).all() and len(walks) == len(t["walks"]) and len(falls) == len(t["falls"]))
+        check("pack: a tile's samples and its surfaces' own steps unpack to what went in",
+              (held == t["held"]).all() and (along_u == t["along_u"]).all() and (along_v == t["along_v"]).all())
+        check("pack: a tile's steps and drops unpack to what went in",
+              len(walks) == len(t["walks"]) and len(falls) == len(t["falls"])
+              and (np.unique(walks, axis=0) == t["walks"]).all() and (np.unique(falls, axis=0) == t["falls"]).all())
     lua = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
     wrap = lua.eval("function(f) return function(...) return f(...) end end")
     inflate = wrap(lambda s: zlib.decompress(base64.b64decode(s)).decode("latin-1"))
@@ -581,6 +662,128 @@ def main():
     out, whole, counts = reach.solve({(5, 5): build(pier)})
     check("a model past the tile's edge where the map has no tile: its steps off the maps counted",
           counts["steps off the maps"] > 0 and not any(b[0] != (5, 5) for k, a, b in read_steps(out, (5, 5))))
+
+    # 10: liquids
+    for kind, name in ((3, "magma"), (4, "slime")):
+        check("%s: no ground under it however shallow, none on it" % name,
+              surfaces_at(build(Flat(lambda x, y: -0.5).water(0.0, kind)), 50, 50) == [] and surfaces_at(build(Flat(lambda x, y: -10.0).water(0.0, kind)), 50, 50) == [])
+    check("the tiring sea's shallows are waded", surfaces_at(build(Flat(lambda x, y: -0.5).water(0.0, 2)), 50, 50) == [(-0.5, surfaces.GROUND)])
+    at = int(120 / UNIT)
+    square = ((100, 100, 0), (140, 100, 0), (140, 140, 0), (100, 140, 0))
+    check("a building's pool: water swum over ground deep under it", surfaces_at(build(Flat(lambda x, y: -5.0).pool(*square)), at, at) == [(0.0, surfaces.WATER)]
+          and surfaces_at(build(Flat(lambda x, y: -5.0).pool(*square)), 10, 10) == [(-5.0, surfaces.GROUND)])
+    check("a building's pool: the ground under its group's floor is not in it",
+          surfaces_at(build(Flat(lambda x, y: -5.0).pool(*square, floor=-2.0)), at, at) == [(-5.0, surfaces.GROUND), (0.0, surfaces.WATER)])
+    check("a building's pool of magma: nothing in it, the ground under its group's floor stands",
+          surfaces_at(build(Flat(lambda x, y: -0.5).pool(*square, kind=3)), at, at) == []
+          and surfaces_at(build(Flat(lambda x, y: -5.0).pool(*square, kind=3, floor=-2.0)), at, at) == [(-5.0, surfaces.GROUND)])
+    check("two layers of water: one deep under the other is in it, one within a hair of it is the same water",
+          surfaces_at(build(Flat(lambda x, y: -10.0).water(0.0).water(-3.0)), 50, 50) == [(0.0, surfaces.WATER)]
+          and surfaces_at(build(Flat(lambda x, y: -10.0).water(-0.04).water(0.0)), 50, 50) == [(0.0, surfaces.WATER)])
+    # a cliff 6 yards over a bed 3 under a liquid's surface (the quads from x = 191.67 to the cliff, its bank too),
+    # dry ground past it within a slide of the cliff's top
+    bed = lambda x, y: 6.0 if x > 200.01 else -3.0 if x > 190.0 else -5.0
+    rows = [r for r in range(128) if 190.0 < TILE - (r + 0.5) * UNIT < 204.2]
+    for kind, name in ((1, "water"), (3, "magma"), (2, "the tiring sea")):
+        t, st = steps_of(build(Flat(bed).water(0.0, kind, rows)))
+        falls = [(float(t["z"][a[1]]), float(t["z"][b[1]]), int(t["kind"][b[1]])) for k, a, b in st if k == "fall" and t["z"][a[1]] > 5]
+        if kind == 1:
+            check("a fall into water lands on the water, never past it along its bed", falls and all(b == 0.0 and k == surfaces.WATER for a, b, k in falls))
+        else:
+            check("a fall into %s: no drop, and none along its bed to the ground past it" % name, not falls)
+    # the readers of the client's bytes: a building group's liquid, and a chunk's two layers
+    import struct
+    import geometry
+    mliq = struct.pack("<4I3fH", 3, 2, 2, 1, 10.0, 20.0, 5.0, 0) + b"".join(struct.pack("<If", 0, h) for h in (4.0, 4.0, 9.0, 6.0, 6.0, 9.0)) + bytes([0x00, 0x0F])
+    tris, liquid = geometry._pool(mliq, 0, 1344, True)
+    check("a group's liquid: two triangles a quad that holds liquid, flat at its corners' mean, from the grid's corner; none for a quad that holds none",
+          tris.shape == (2, 3, 3) and np.allclose(tris[:, :, 2], 5.0) and np.allclose(tris[:, :, :2].min((0, 1)), (10.0, 20.0))
+          and np.allclose(tris[:, :, :2].max((0, 1)), (10.0 + UNIT, 20.0 + UNIT)) and liquid == 1344)
+    check("a group's liquid: the first buildings' four kinds", [geometry._pool(mliq, f, v, n)[1] for f, v, n in ((0, 1, True), (0x80000, 1, True), (0, 3, True), (0, 3, False), (0, 2, False))] == [13, 14, 19, 20, 19])
+
+    class Kinds:
+        kind = staticmethod(lambda type_id: {7: 3}.get(type_id, 1))
+        format = staticmethod(lambda type_id, obj: 0)
+
+    def chunk(tag, data):
+        return tag[::-1].encode("latin-1") + struct.pack("<I", len(data)) + data
+    # chunk 0 (the tile's north-west): water at 0 all over it, and magma at -7.5 under its quads (1..2, 1..2); its
+    # attributes tire no one; chunk 1: water with no attributes
+    layer = lambda kind, z, xo, yo, w, h: struct.pack("<HH2f4B2I", kind, 0, z, z, xo, yo, w, h, 0, 0)
+    head = bytearray(256 * 12)
+    body = layer(1, 0.0, 0, 0, 8, 8) + layer(7, -7.5, 1, 1, 2, 2) + struct.pack("<QQ", 0, 0) + layer(1, 2.0, 0, 0, 8, 8)
+    struct.pack_into("<3I", head, 0, 256 * 12, 2, 256 * 12 + 48)
+    struct.pack_into("<3I", head, 12, 256 * 12 + 64, 1, 0)
+
+    class Storage:
+        read = staticmethod(lambda fdid: chunk("MH2O", bytes(head) + body) if fdid == 1 else None)
+
+    got = geometry.Tile(Storage, (1, 0), Kinds).liquids
+    rows = {(int(r), int(c)): [] for r, c, z, k in got.tolist()}
+    for r, c, z, k in got.tolist():
+        rows[int(r), int(c)].append((z, int(k)))
+    check("a chunk's layers: each quad of each layer its own (two over each other both kept), a chunk with no attributes the tiring sea",
+          len(got) == 64 + 4 + 64 and rows[1, 1] == [(0.0, geometry.WATER), (-7.5, geometry.MAGMA)] and rows[0, 0] == [(0.0, geometry.WATER)]
+          and rows[3, 12] == [(2.0, geometry.DEEP)] and (3, 16) not in rows)
+    check("a tile whose file is not in the storage holds nothing", len(geometry.Tile(Storage, (2, 0), Kinds).liquids) == 0)
+
+    # 11: the body between two samples. A platform 1.5 yards up from x = 300.3 on, over y from 100 to 140
+    def joins(tile, low, high):
+        """How many steps cross x = 300.3 between a node near height low and one near high."""
+        d = {}
+        build(tile, debug=d)
+        E, M = d["S"], surfaces.PAD * surfaces.SUB
+        i = int(300.3 / (UNIT / surfaces.SUB) - 0.5) + M   # the sample south of the line
+        a, b = d["wa"], d["wb"]
+        za, zb = d["nz"][a], d["nz"][b]
+        return int(((d["ns"][a] // E == i) & (d["ns"][b] // E == i + 1) & (np.abs(za - low) < 0.1) & (np.abs(zb - high) < 0.1)).sum())
+    stage = lambda: Flat().quad((300.3, 100, 1.5), (340, 100, 1.5), (340, 140, 1.5), (300.3, 140, 1.5))
+    sheet = lambda t, lo, hi: t.quad((300.3, -5, lo), (300.3, TILE + 5, lo), (300.3, TILE + 5, hi), (300.3, -5, hi))
+    check("a platform a jump up is stepped onto", joins(stage(), 0.0, 1.5) > 30)
+    check("a wall 2 yards over the lower foot is no step, though half a yard over the higher", joins(sheet(stage(), 0.0, 2.0), 0.0, 1.5) == 0)
+    check("a parapet a tenth of a yard over the platform is stepped over with it", joins(sheet(stage(), 0.0, 1.6), 0.0, 1.5) > 30)
+    check("a fence a jump clears is stepped over", int(build(sheet(Flat(), -1.0, 1.5))["comps"][0]) == 1)
+    check("a fence higher than a jump parts the ground", int(build(sheet(Flat(), -1.0, 1.7))["comps"][0]) == 2)
+    check("a gap lower than a body is no way", int(build(sheet(Flat(), 1.5, 5.0))["comps"][0]) == 2)
+    check("a gap a body's height is walked", int(build(sheet(Flat(), 2.0, 5.0))["comps"][0]) == 1)
+    # off an edge: a floor 6 yards up from sample 196 on (x), and a bank of 55 degrees from its edge down to the
+    # ground at sample 192: the floor's edge drops down the bank, four samples, to the ground at sample 191. A
+    # parapet along the edge is jumped (the body leaves by a jump) when no higher than one; a wall across the
+    # bank stops the slide when it stands over the sliding body's feet, which do not jump
+    h = UNIT / surfaces.SUB
+
+    def cliff():
+        return Flat().quad((196 * h, -5, 6), (240, -5, 6), (240, TILE + 5, 6), (196 * h, TILE + 5, 6)).quad((192 * h, -5, 0), (196 * h, -5, 6), (196 * h, TILE + 5, 6), (192 * h, TILE + 5, 0))
+
+    def down(tile):
+        """the columns (cells along y) where the floor's edge drops to the ground at the bank's foot"""
+        t, st = steps_of(build(tile))
+        return {int(t["cell"][a[1]]) % 128 for k, a, b in st if k == "fall" and t["z"][a[1]] > 5 and int(t["cell"][b[1]]) // 128 == 191 // 4}
+    wall_at = lambda t, x, lo, hi: t.quad((x, -5, lo), (x, TILE + 5, lo), (x, TILE + 5, hi), (x, -5, hi))
+    check("a floor's edge drops down its bank to the ground, in every column", down(cliff()) == set(range(128)))
+    check("a parapet a yard high on the edge: over it by a jump, and down", down(wall_at(cliff(), 196 * h + 0.02, 6.0, 7.0)) == set(range(128)))
+    check("a parapet two yards high on the edge: no drop", down(wall_at(cliff(), 196 * h + 0.02, 6.0, 8.0)) == set())
+    check("a wall across the bank, a yard over the feet sliding down it: no drop", down(wall_at(cliff(), 194 * h + 0.02, -1.0, 4.7)) == set())
+    check("a wall across the bank, under the feet sliding down it: slid over", down(wall_at(cliff(), 194 * h + 0.02, -1.0, 3.0)) == set(range(128)))
+    # a deck over deep water: within a jump of the water it is stepped onto from the water on every side
+    def deck(up):
+        d = {}
+        tile = Flat(lambda x, y: -10.0).water(0.0).quad((100, 100, up), (140, 100, up), (140, 140, up), (100, 140, up))
+        out = build(tile, debug=d)
+        a, b = d["wa"], d["wb"]
+        E = d["S"]
+        onto = (d["kind"][a] == surfaces.WATER) & (np.abs(d["nz"][b] - up) < 0.01), (np.abs(d["nz"][a] - up) < 0.01) & (d["kind"][b] == surfaces.WATER)
+        along_u = d["ns"][b] - d["ns"][a] == E
+        return out, [int((sel & way).sum()) for sel in onto for way in (along_u, ~along_u)]
+    out, sides = deck(1.2)
+    check("a deck 1.2 yards over water: stepped onto from the water on each of its four sides alike (%s)" % sides, min(sides) > 30 and len(set(sides)) == 1)
+    check("a deck 1.2 yards over water: the water under it swum", [k for z, k in surfaces_at(out, at, at)] == [surfaces.WATER, surfaces.GROUND])
+    lv = reach.solve({(5, 5): out})[0]
+    check("a deck 1.2 yards over water: where the water steps up onto it within a cell, the cell's two surfaces step to each other inside it",
+          (lv[5, 5]["walks"][:, 1] >= 2).any())
+    kept(lv, {(5, 5): out})
+    check("a deck 0.8 yards over water: a swimmer's head has room under it", [k for z, k in surfaces_at(deck(0.8)[0], at, at)] == [surfaces.WATER, surfaces.GROUND])
+    check("a deck 0.5 yards over water: none", [k for z, k in surfaces_at(deck(0.5)[0], at, at)] == [surfaces.GROUND])
 
     packed()
     for p in problems:
