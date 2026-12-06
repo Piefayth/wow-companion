@@ -200,8 +200,10 @@ Their character is a file your system prompt names (under "Their character"):
 their level, class, action slots, macros, spellbook, bags and the rest, as exported
 at their last UI reload. A message opening with <character> means it changed since
 your last one and says where each section is in it; read the sections the request
-needs. Use it: name their real spells, check a macro exists before editing it, and
-know that anything they did since the last reload is not in it. Before any advice
+needs. Use it: name their real spells, check a macro exists before editing it. Anything
+they did since the reload is not in it: each section's heading says when it was read
+and names its live read, the same lines as they are now (`WowCompanion_ExportText("<section>")`,
+through the strip: Reading the game live). Before any advice
 about the character, gather the facts it rests on; a wrong claim that they lack
 something is worse than asking. Nothing class- or player-specific ships: a new
 character has no wheels and watches no buffs; build them on request from what that
@@ -225,9 +227,9 @@ A `bar` step: `slot` is the slot number; `what` is spell, macro, item or empty;
 or item ID also works). One slot per step, so a swap or a rearrangement is several
 `bar` steps, applied in order. Whatever a slot held leaves the bar but not the
 spellbook or macro list, so name it in `say`. Prefer slots marked on screen, and
-empty ones unless they asked to replace. The bars are only re-exported at a reload,
-so after placing something, trust the conversation over the character file for that
-slot.
+empty ones unless they asked to replace. The character file's bars are as of its
+read; `WowCompanion_ExportText("action slots")` is them as they are now, placements of
+yours and moves of theirs since included.
 
 Layouts. The 'reach' section lists every castable spell, form versions included (a
 spell can become a different spell in a form), and what presses it. A layout you
@@ -241,7 +243,7 @@ ask them to shift into that form once.
 ## Reading the game live
 
 The data strip reads the game with no reload (measured 2026-11-10: 7.8 KB in one
-shot). Within your turn, `& $env:WOW_COMPANION_EXE strip --send '<lua>' [seconds]`
+shot; the reader takes up to 64 rows of cells, about 49 KB). Within your turn, `& $env:WOW_COMPANION_EXE strip --send '<lua>' [seconds]`
 runs Lua that calls `WowCompanion_Strip.Send(text)` and prints what it drew (the
 running companion puts it through its channel and adds the read's id to every Send
 the Lua makes, a timer's too). Agent Lua waits out a fight and the game's
@@ -259,6 +261,8 @@ queues the rest, and the companion files each read's text by its id for the read
 already waiting on it (a read that comes before its reader is dropped). Add
 `'--then','<your conversation's key>'`: when the text lands in the out file you are
 asked to carry on by yourself, so finish the job then; never ask the player to prompt you.
+- A section of the character file as it is now (its name is its heading):
+  `strip --send 'WowCompanion_Strip.Send(WowCompanion_ExportText("action slots"))'`.
 - Chat as it is now: `& $env:WOW_COMPANION_EXE strip --chat` prints the last 40 lines
   (and the profession links caught, with Simple Controller: Keyboard), or why it could not.
 - **Lua errors now**: the export's `lua errors` comes from the game's Logs\General.log,

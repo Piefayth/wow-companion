@@ -61,7 +61,7 @@ in Python (tools/game.py).
   its each and deposit; cancelled and sold with the listing's `total`, so each is
   total / units; expired; collected), and while it is the one logged in its gold and
   listings (auction ID, units, price each, time left, sold or active). Without the
-  name it reads whoever is logged in, which may not be the fund. The bags: `WowCompanion_BagText()`.
+  name it reads whoever is logged in, which may not be the fund. The bags: `WowCompanion_ExportText("bag contents")`.
 - **One item's history:** `python -I tools/market.py history <id> ...`: its floor and
   units listed at each of the last 30 scans, the book now, and the buyers between
   close scan pairs. Read it before calling a price high, low or a pattern.

@@ -1,11 +1,45 @@
--- WowCompanion_Agent: the context export the agent reads after a reload (below), bag
--- contents too; an addon that needs the Agent adds a section with WC.Export.Section.
+-- WowCompanion_Agent: the context export the agent reads after a reload, its sections
+-- written by one writer for the save and for a live read alike
+-- (WowCompanion_ExportText(name): that section as it is now, for the strip); an addon
+-- that needs the Agent adds a section with WC.Export.Section.
 
--- What the bags hold, one line per item (stacks summed), for the export and for
--- an on-demand read (WowCompanion_Strip.Send(WowCompanion_BagText(), 30)).
-function WowCompanion_BagLines()
-	local out, seen, order = {}, {}, {}
-	out[1] = "-- item (id) xcount @bag:slot..., flags: quest, spare bag, grey (junk), soulbound"
+-- the character's forms or stances, from the game (none for most classes):
+-- names in bar order, and a set of the names
+local function shapeshiftForms()
+	local names, set = {}, {}
+	for i = 1, (GetNumShapeshiftForms and GetNumShapeshiftForms() or 0) do
+		local _, _, _, spellID = GetShapeshiftFormInfo(i)
+		local info = spellID and C_Spell.GetSpellInfo(spellID)
+		if info and info.name then names[#names + 1] = info.name set[info.name] = true end
+	end
+	return names, set
+end
+
+-- The context export: what the agent
+-- reads after every reload, written into SavedVariables at logout, and the form
+-- notes it rests on (WowCompanionAgentDB.spellForms, per character by GUID). It reads Chords and Companion through their named
+-- functions; Agent.lua calls WC.Export.Context() / WC.Export.NoteForms().
+
+local chords = WC.Chords
+local LAST_ACTION_SLOT = chords.LAST_ACTION_SLOT
+local actionFrames = chords.actionFrames
+local barModifier = chords.barModifier
+local bookEntries = chords.bookEntries
+local chordFor = chords.chordFor
+local itemName = chords.itemName
+local slotHas = chords.slotHas
+local spellName = chords.spellName
+local effectiveModules = WC.Companion.modules
+local newline = string.char(10)
+-- every section in order, the Agent's then those added (WC.Export.Section):
+-- { name, fn(line, part, heading) }
+local sections = {}
+local function section(name, fn) sections[#sections + 1] = { name = name, fn = fn } end
+
+-- What the bags hold, one line per item (stacks summed)
+local function bagLines(line)
+	local seen, order = {}, {}
+	line("-- item (id) xcount @bag:slot..., flags: quest, spare bag, grey (junk), soulbound")
 	for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
@@ -28,44 +62,11 @@ function WowCompanion_BagLines()
 		end
 	end
 	for _, e in ipairs(order) do
-		out[#out + 1] = ("%s (%d) x%d @%s%s"):format(e.name or C_Item.GetItemInfo(e.id) or "?", e.id, e.n,
-			table.concat(e.at, ","), #e.flags > 0 and (", " .. table.concat(e.flags, ", ")) or "")
+		line(("%s (%d) x%d @%s%s"):format(e.name or C_Item.GetItemInfo(e.id) or "?", e.id, e.n,
+			table.concat(e.at, ","), #e.flags > 0 and (", " .. table.concat(e.flags, ", ")) or ""))
 	end
-	if #order == 0 then out[#out + 1] = "(empty)" end
-	return out
+	if #order == 0 then line("(empty)") end
 end
-function WowCompanion_BagText() return table.concat(WowCompanion_BagLines(), "\n") end
-
--- the character's forms or stances, from the game (none for most classes):
--- names in bar order, and a set of the names
-local function shapeshiftForms()
-	local names, set = {}, {}
-	for i = 1, (GetNumShapeshiftForms and GetNumShapeshiftForms() or 0) do
-		local _, _, _, spellID = GetShapeshiftFormInfo(i)
-		local info = spellID and C_Spell.GetSpellInfo(spellID)
-		if info and info.name then names[#names + 1] = info.name set[info.name] = true end
-	end
-	return names, set
-end
-
--- The context export: what the agent
--- reads after every reload, written into SavedVariables at logout, and the form
--- notes it rests on (WowCompanionAgentDB.spellForms, per character by GUID). It reads Chords and Companion through their named
--- functions; Agent.lua calls WC.Export.Context() / WC.Export.NoteForms().
--- An addon that needs the Agent adds its own section with
--- WC.Export.Section(name, fn(line)), written after the Agent's, in the order added.
-
-local chords = WC.Chords
-local LAST_ACTION_SLOT = chords.LAST_ACTION_SLOT
-local actionFrames = chords.actionFrames
-local barModifier = chords.barModifier
-local bookEntries = chords.bookEntries
-local chordFor = chords.chordFor
-local itemName = chords.itemName
-local slotHas = chords.slotHas
-local spellName = chords.spellName
-local effectiveModules = WC.Companion.modules
-local added = {} -- { name, fn } from other addons
 
 local function noteForms()
 	if InCombatLockdown() then
@@ -263,21 +264,334 @@ local function keepLast(why)
 	WowCompanionAgentDB.exportFailures = { "kept the last export: " .. why }
 end
 
-local function exportContext()
-	local newline = string.char(10)
-	local out = {}
-	local function line(text)
-		out[#out + 1] = text
+section("character", function(line, part)
+	line(("name: %s"):format(tostring(UnitName("player"))))
+	line(("level: %s"):format(tostring(UnitLevel("player"))))
+	line(("class: %s"):format(tostring(UnitClass("player"))))
+	line(("race: %s"):format(tostring(UnitRace("player"))))
+	line(("faction: %s"):format(tostring(UnitFactionGroup("player"))))
+	if GetMoney then
+		line(("copper: %s"):format(tostring(GetMoney())))
 	end
-	-- Every section, and every part of one, runs through part(): a failure is
-	-- written where the data would have been and kept in exportFailures (the
-	-- Settings' Status shows them), never swallowed. A reader that gets nothing where
-	-- the game must answer raises, rather than writing that nothing as data.
-	-- A reader that proves the game has let go of the character (at a quit the
-	-- export runs after it has: equipped, money and bars all read empty) raises
-	-- { released = why }; the export then keeps the last one written while the
-	-- character was there, with a line saying so, instead of a blank one.
-	local failures, current, released = {}, "header", nil
+	-- The facts advice rests on, so it never suggests an off-hand beside a
+	-- two-hander, a pouch already worn, or a profession already known.
+	part(function()
+		local xp, xpMax = UnitXP("player"), UnitXPMax("player")
+		local rested = GetXPExhaustion and GetXPExhaustion()
+		line(("xp: %s / %s%s"):format(tostring(xp), tostring(xpMax), rested and (", rested " .. rested) or ""))
+		local zone, sub = GetRealZoneText and GetRealZoneText(), GetSubZoneText and GetSubZoneText()
+		line(("zone: %s%s"):format(tostring(zone), (sub and sub ~= "" and sub ~= zone) and (" / " .. sub) or ""))
+		line(("hearthstone: %s"):format(tostring(GetBindLocation())))
+	end)
+	part(function()
+		-- the character's own watch list (WowCompanion_Buffs, when installed), empty
+		-- until asked for
+		if not WC.BuffWatch then return end
+		local watched = WC.BuffWatch.List()
+		if #watched == 0 then
+			line("buffs watched: none (set with WowCompanion_WatchBuffs when the player asks)")
+		else
+			local missing = WC.BuffWatch.Missing()
+			line(("buffs watched: %s; missing: %s"):format(table.concat(watched, ", "),
+				#missing > 0 and table.concat(missing, ", ") or "none"))
+		end
+	end)
+end)
+
+section("equipped", function(line, part)
+	line("-- inventory slot: item. A two-hand weapon in 16 means 17 cannot hold anything")
+	part(function()
+		local SLOTS = { [1] = "head", [2] = "neck", [3] = "shoulder", [4] = "shirt", [5] = "chest",
+			[6] = "waist", [7] = "legs", [8] = "feet", [9] = "wrist", [10] = "hands", [11] = "finger1",
+			[12] = "finger2", [13] = "trinket1", [14] = "trinket2", [15] = "back", [16] = "main hand",
+			[17] = "off hand", [18] = "ranged", [19] = "tabard" }
+		for slot = 1, 19 do
+			local link = GetInventoryItemLink("player", slot)
+			local text = "empty"
+			if link then
+				local name, _, quality, ilvl, _, _, _, _, equipLoc = C_Item.GetItemInfo(link)
+				local id = C_Item.GetItemInfoInstant(link)
+				text = ("%s (%s) ilvl %s%s"):format(name or link:match("%[(.-)%]") or "?", tostring(id),
+					tostring(ilvl), equipLoc == "INVTYPE_2HWEAPON" and ", TWO-HAND" or "")
+				local cur, max = GetInventoryItemDurability(slot)
+				if cur and max and max > 0 then text = text .. (", durability %d/%d"):format(cur, max) end
+			end
+			line(("%2d %s: %s"):format(slot, SLOTS[slot], text))
+		end
+	end)
+end)
+
+section("bags", function(line, part)
+	line("-- bag: name, slots, free. Bag 0 is the backpack; a bag item inside a bag is a spare")
+	part(function()
+		for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
+			local slots = C_Container.GetContainerNumSlots(bag) or 0
+		if bag == 0 and slots == 0 then
+			error({ released = "the backpack reports no slots" })
+		end
+			local free = C_Container.GetContainerNumFreeSlots(bag) or 0
+			local name = C_Container.GetBagName(bag)
+			line(("%d: %s, %d slots, %d free"):format(bag, slots > 0 and (name or "?") or "EMPTY BAG SLOT", slots, free))
+		end
+	end)
+end)
+
+section("bag contents", bagLines)
+
+section("skills", function(line, part)
+	line("-- professions and secondary skills, rank / max")
+	part(function()
+		local any = false
+		if GetProfessions and GetProfessionInfo then
+			local profs = { GetProfessions() }
+			for i = 1, 5 do
+				local index = profs[i]
+				if index then
+					local name, _, rank, maxRank = GetProfessionInfo(index)
+					if name then any = true line(("%s %s/%s"):format(name, tostring(rank), tostring(maxRank))) end
+				end
+			end
+		end
+		if not any and C_SkillInfo and C_SkillInfo.GetNumSkillLines and C_SkillInfo.GetSkillLineInfo then
+			for i = 1, C_SkillInfo.GetNumSkillLines() or 0 do
+				local info = C_SkillInfo.GetSkillLineInfo(i)
+				if info and not info.isHeader and info.name then
+					any = true
+					line(("%s %s/%s"):format(info.name, tostring(info.rank), tostring(info.maxRank)))
+				end
+			end
+		end
+		if not any then line("-- none read: ask with a lua step before claiming they lack one") end
+	end)
+end)
+
+section("quest log", function(line, part)
+	line("-- id: title [level] (done), then objectives")
+	part(function()
+		for i = 1, C_QuestLog.GetNumQuestLogEntries() or 0 do
+			local info = C_QuestLog.GetInfo(i)
+			if info and not info.isHeader and info.questID then
+				local done = C_QuestLog.IsComplete(info.questID)
+				line(("%d: %s [%s]%s"):format(info.questID, tostring(info.title), tostring(info.level),
+					done and " (done: turn it in)" or ""))
+				if not done then
+					for _, o in ipairs(C_QuestLog.GetQuestObjectives(info.questID) or {}) do
+						if o.text and not o.finished then line("    " .. o.text) end
+					end
+				end
+			end
+		end
+	end)
+end)
+
+section("action slots", function(line, part, heading)
+	line("-- addressed by number; empty slots omitted. 'on screen' names the bar that")
+	line("-- draws it now; anything without it is stored but not shown")
+	if HasAction and GetActionInfo then
+		local frames = actionFrames()
+		local filled = 0
+		for slot = 1, LAST_ACTION_SLOT do
+			if slotHas(slot) then
+				filled = filled + 1
+				local kind, id, subType = GetActionInfo(slot)
+				local what
+				if kind == "spell" then
+					what = ("spell %s (%s)"):format(tostring(id), tostring(spellName(id) or "?"))
+				elseif kind == "macro" then
+					local name = GetMacroInfo and GetMacroInfo(id)
+					if not name and GetActionText then
+						name = GetActionText(slot)
+					end
+					what = ("macro %s (%s)"):format(tostring(id), tostring(name or "?"))
+				elseif kind == "item" then
+					what = ("item %s (%s)"):format(tostring(id), tostring(itemName(id) or "?"))
+				else
+					what = ("%s %s"):format(tostring(kind), tostring(id))
+				end
+				if subType and subType ~= "" then
+					what = what .. " [" .. tostring(subType) .. "]"
+				end
+				local drawn = frames[slot]
+				if drawn and drawn.visible then
+					what = what .. " -- on screen: " .. tostring(drawn.label)
+					local chord = chordFor(drawn.label)
+					if chord then
+						what = what .. " (" .. chord .. ")"
+					end
+				end
+				line(("%3d: %s"):format(slot, what))
+			end
+		end
+		line(("-- %d filled"):format(filled))
+
+		heading("empty slots on screen")
+		line("-- where a new action can go and be seen")
+		local open = {}
+		for slot = 1, LAST_ACTION_SLOT do
+			local drawn = frames[slot]
+			if drawn and drawn.visible and not slotHas(slot) then
+				local chord = chordFor(drawn.label)
+				open[#open + 1] = ("%d (%s%s)"):format(slot, tostring(drawn.label),
+					chord and (", " .. chord) or "")
+			end
+		end
+		line(#open > 0 and table.concat(open, ", ") or "none")
+
+		heading("controller")
+		line("-- the chord for each bar, fixed by the game. Buttons 1-4 are the d-pad left,")
+		line("-- up, right, down; 5-8 the face buttons square, triangle, circle, cross")
+		line("-- (X, Y, B, A on an Xbox pad)")
+		for _, bar in ipairs(chords.BARS) do
+			if bar.name ~= "StanceBar" then
+				line(("%s: %s"):format(bar.name, bar.held == "" and "no modifier" or bar.held))
+			end
+		end
+		local stands, page = chords.formOf()
+		line(("StanceBar: %s (GamepadStanceBarOverride %s)"):format(stands
+			and ("the in-form page of %s%s, so %s in a form or stance"):format(stands,
+				page > 1 and (" page " .. page) or "", barModifier(stands) == "" and "no modifier" or barModifier(stands))
+			or "stands in for no bar", tostring(C_CVar.GetCVar("GamepadStanceBarOverride"))))
+		local formNames = shapeshiftForms()
+		if #formNames > 0 then
+			local form = GetShapeshiftForm and GetShapeshiftForm() or 0
+			line(("forms/stances: %s; in: %s"):format(table.concat(formNames, ", "),
+				form == 0 and "none" or (formNames[form] or tostring(form))))
+			line("-- changing form or stance: where the player does it is in their profile, never assumed")
+		end
+	else
+		line("-- HasAction/GetActionInfo unavailable")
+	end
+end)
+
+section("macros", function(line)
+	if GetNumMacros and GetMacroInfo then
+		local global, perChar = GetNumMacros()
+		line(("-- %s global, %s character"):format(tostring(global), tostring(perChar)))
+		for index = 1, 200 do
+			local name, _, body = GetMacroInfo(index)
+			if name then
+				line(("%d: %s"):format(index, name))
+				local shown = (tostring(body or "")):gsub(newline, newline .. "    ")
+				line("    " .. shown)
+			end
+		end
+	else
+		line("-- GetNumMacros/GetMacroInfo unavailable")
+	end
+end)
+
+section("spellbook", function(line)
+	line("-- also the vocabulary the transcriber needs: these are the words you will say")
+	-- C_SpellBook only: this build has no GetNumSpellTabs or GetSpellTabInfo
+	-- (docs/api-1.60.1.txt). A skill line the count promised but the game
+	-- gives no info for means it has released the character (a quit); say
+	-- so instead of writing nothing.
+	local bank = Enum.SpellBookSpellBank.Player
+	for tab = 1, C_SpellBook.GetNumSpellBookSkillLines() do
+		local info = C_SpellBook.GetSpellBookSkillLineInfo(tab)
+		if not info then
+			error({ released = ("skill line %d of %d gave no info")
+				:format(tab, C_SpellBook.GetNumSpellBookSkillLines()) })
+		end
+		line("-- " .. tostring(info.name))
+		for at = info.itemIndexOffset + 1, info.itemIndexOffset + info.numSpellBookItems do
+			local item = C_SpellBook.GetSpellBookItemInfo(at, bank)
+			if item and item.name then
+				line(("%s %s (%s)"):format(tostring(item.itemType), item.name, tostring(item.spellID)))
+			end
+		end
+	end
+end)
+
+section("reach", function(line)
+	reachLines(line, actionFrames())
+end)
+
+section("modules", function(line)
+	line("-- Lua the agent stored; each runs at every login: player/modules/<Name>.lua")
+	local all = effectiveModules()
+	local stored = {}
+	for name in pairs(all) do
+		stored[#stored + 1] = name
+	end
+	table.sort(stored)
+	for _, name in ipairs(stored) do
+		local _, lines = tostring(all[name].code):gsub(newline, "")
+		local m = WC.Get and WC.Get(name)
+		local needs = m and m.missing and (", needs " .. table.concat(m.missing, ", ")) or ""
+		line(("%s: player/modules/%s.lua (%d lines%s)"):format(name, name, lines, needs))
+	end
+	if #stored == 0 then
+		line("none")
+	end
+end)
+
+section("capabilities", function(line)
+	line("-- what other addons (and the game alone) provide, best first: call")
+	line("-- WC.Use(name).method(...), never an integration directly (Engine.lua)")
+	local caps = WC.Capabilities and WC.Capabilities() or {}
+	if #caps == 0 then
+		line("none")
+	else
+		for _, cap in ipairs(caps) do
+			line(("%s: %s"):format(cap.name, #cap.using > 0 and table.concat(cap.using, ", ") or "nothing loaded"))
+		end
+	end
+	-- providers whose self-check failed: the other addon changed; repair the provider
+	for _, p in ipairs(WC.ProviderProblems and WC.ProviderProblems() or {}) do
+		line(("BROKEN %s provider %s: %s (fix Providers/)"):format(p.cap, p.provider, p.why))
+	end
+end)
+
+section("code runs", function(line)
+	line("-- the last runs of agent code this session and before, oldest first")
+	local runs = WowCompanionAgentDB.runs or {}
+	for at = math.max(1, #runs - 9), #runs do
+		local run = runs[at]
+		line(("%s %s: %s"):format(date("%H:%M:%S", run.at or 0), tostring(run.label),
+			tostring(run.outcome)))
+		if run.printed and run.printed ~= "" then
+			line("    " .. (run.printed:gsub(newline, newline .. "    ")))
+		end
+	end
+	if #runs == 0 then
+		line("none")
+	end
+end)
+
+-- Lua errors are not here: the PC reads them live from the game's own log
+-- (src/context.rs, Logs/General.log), where Blizzard writes every one
+section("blocked", function(line)
+	local blocked = WowCompanionAgentDB.blocked or {}
+	line("-- actions the game blocked (\"Interface action failed\"), newest first")
+	for at = #blocked, math.max(1, #blocked - 9), -1 do
+		local b = blocked[at]
+		line(("%s x%d: %s %s%s"):format(date("%m-%d %H:%M:%S", b.at or 0), b.count or 1, tostring(b.event), tostring(b.what), b.combat and " (in combat)" or ""))
+	end
+	if #blocked == 0 then line("none") end
+	-- the notices with no ADDON_ACTION_BLOCKED (SmartNavigation's wrapped calls),
+	-- each with our calling line (Sandbox.lua's hook)
+	local notices = WowCompanionAgentDB.blockedNotices or {}
+	for at = #notices, math.max(1, #notices - 9), -1 do
+		line("notice " .. tostring(notices[at]))
+	end
+	if WowCompanionAgentDB.blockedTaint then
+		line("controller cursor taint at the first failure: " .. WowCompanionAgentDB.blockedTaint)
+	end
+	if WowCompanionAgentDB.blockedAudit then line(WowCompanionAgentDB.blockedAudit) end
+end)
+
+-- The given sections' lines, each under its heading and a line saying when it was
+-- read and what reads it again now. Every section, and every part of one, runs
+-- through part(): a failure is written where the data would have been and returned
+-- in failures, never swallowed. A reader that gets nothing where the game must
+-- answer raises, rather than writing that nothing as data. A reader that proves the
+-- game has let go of the character (at a quit the export runs after it has:
+-- equipped, money and bars all read empty) raises { released = why }, returned as
+-- released.
+local function write(list, stamp)
+	local out, failures, current, released = {}, {}, nil, nil
+	local function line(text) out[#out + 1] = text end
 	local function part(fn, ...)
 		local ok, why = pcall(fn, ...)
 		if not ok then
@@ -291,356 +605,44 @@ local function exportContext()
 		end
 		return ok
 	end
-	-- a section's heading; a section that shares another's reading (the empty
-	-- slots and the controller, inside the action slots) is a heading only
+	-- a heading; one inside a section (the empty slots and the controller, inside the
+	-- action slots) shares its section's reading, so its live read is the section's
+	local read
 	local function heading(name)
 		current = name
-		line("")
+		if #out > 0 then line("") end
 		line("== " .. name .. " ==")
+		line(("-- read %s; as it is now: WowCompanion_ExportText(%q)"):format(stamp, read))
 	end
-	local function section(name, fn)
-		heading(name)
-		part(fn)
+	for _, s in ipairs(list) do
+		read = s.name
+		heading(s.name)
+		part(s.fn, line, part, heading)
 	end
+	return out, failures, released
+end
 
+-- One section as it is now, as the export writes it (a live read for the strip:
+-- WowCompanion_Strip.Send(WowCompanion_ExportText("action slots")))
+function WowCompanion_ExportText(name)
+	local names = {}
+	for _, s in ipairs(sections) do
+		if s.name == name then return table.concat((write({ s }, date("%Y-%m-%d %H:%M:%S"))), newline) end
+		names[#names + 1] = ("%q"):format(s.name)
+	end
+	return ("no section %q; the sections: %s"):format(tostring(name), table.concat(names, ", "))
+end
+
+-- The export, its failures kept in exportFailures (the Settings' Status shows
+-- them); for a released character, the last one written while it was there, marked,
+-- instead of a blank one
+local function exportContext()
 	local version, build = GetBuildInfo()
-	line(("-- WowCompanion context, %s, client %s build %s")
-		:format(date("%Y-%m-%d %H:%M:%S"), tostring(version), tostring(build)))
-
-	section("character", function()
-		line(("name: %s"):format(tostring(UnitName("player"))))
-		line(("level: %s"):format(tostring(UnitLevel("player"))))
-		line(("class: %s"):format(tostring(UnitClass("player"))))
-		line(("race: %s"):format(tostring(UnitRace("player"))))
-		line(("faction: %s"):format(tostring(UnitFactionGroup("player"))))
-		if GetMoney then
-			line(("copper: %s"):format(tostring(GetMoney())))
-		end
-		-- The facts advice rests on, so it never suggests an off-hand beside a
-		-- two-hander, a pouch already worn, or a profession already known.
-		part(function()
-			local xp, xpMax = UnitXP("player"), UnitXPMax("player")
-			local rested = GetXPExhaustion and GetXPExhaustion()
-			line(("xp: %s / %s%s"):format(tostring(xp), tostring(xpMax), rested and (", rested " .. rested) or ""))
-			local zone, sub = GetRealZoneText and GetRealZoneText(), GetSubZoneText and GetSubZoneText()
-			line(("zone: %s%s"):format(tostring(zone), (sub and sub ~= "" and sub ~= zone) and (" / " .. sub) or ""))
-			line(("hearthstone: %s"):format(tostring(GetBindLocation())))
-		end)
-		part(function()
-			-- the character's own watch list (WowCompanion_Buffs, when installed), empty
-			-- until asked for
-			if not WC.BuffWatch then return end
-			local watched = WC.BuffWatch.List()
-			if #watched == 0 then
-				line("buffs watched: none (set with WowCompanion_WatchBuffs when the player asks)")
-			else
-				local missing = WC.BuffWatch.Missing()
-				line(("buffs watched: %s; missing at export: %s"):format(table.concat(watched, ", "),
-					#missing > 0 and table.concat(missing, ", ") or "none"))
-			end
-		end)
-
-	end)
-
-	section("equipped", function()
-		line("-- inventory slot: item. A two-hand weapon in 16 means 17 cannot hold anything")
-		part(function()
-			local SLOTS = { [1] = "head", [2] = "neck", [3] = "shoulder", [4] = "shirt", [5] = "chest",
-				[6] = "waist", [7] = "legs", [8] = "feet", [9] = "wrist", [10] = "hands", [11] = "finger1",
-				[12] = "finger2", [13] = "trinket1", [14] = "trinket2", [15] = "back", [16] = "main hand",
-				[17] = "off hand", [18] = "ranged", [19] = "tabard" }
-			for slot = 1, 19 do
-				local link = GetInventoryItemLink("player", slot)
-				local text = "empty"
-				if link then
-					local name, _, quality, ilvl, _, _, _, _, equipLoc = C_Item.GetItemInfo(link)
-					local id = C_Item.GetItemInfoInstant(link)
-					text = ("%s (%s) ilvl %s%s"):format(name or link:match("%[(.-)%]") or "?", tostring(id),
-						tostring(ilvl), equipLoc == "INVTYPE_2HWEAPON" and ", TWO-HAND" or "")
-					local cur, max = GetInventoryItemDurability(slot)
-					if cur and max and max > 0 then text = text .. (", durability %d/%d"):format(cur, max) end
-				end
-				line(("%2d %s: %s"):format(slot, SLOTS[slot], text))
-			end
-		end)
-
-	end)
-
-	section("bags", function()
-		line("-- bag: name, slots, free. Bag 0 is the backpack; a bag item inside a bag is a spare")
-		part(function()
-			for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
-				local slots = C_Container.GetContainerNumSlots(bag) or 0
-			if bag == 0 and slots == 0 then
-				error({ released = "the backpack reports no slots" })
-			end
-				local free = C_Container.GetContainerNumFreeSlots(bag) or 0
-				local name = C_Container.GetBagName(bag)
-				line(("%d: %s, %d slots, %d free"):format(bag, slots > 0 and (name or "?") or "EMPTY BAG SLOT", slots, free))
-			end
-		end)
-
-	end)
-
-	section("bag contents", function()
-		part(function()
-			for _, l in ipairs(WowCompanion_BagLines()) do line(l) end
-		end)
-
-	end)
-
-	section("skills", function()
-		line("-- professions and secondary skills, rank / max")
-		part(function()
-			local any = false
-			if GetProfessions and GetProfessionInfo then
-				local profs = { GetProfessions() }
-				for i = 1, 5 do
-					local index = profs[i]
-					if index then
-						local name, _, rank, maxRank = GetProfessionInfo(index)
-						if name then any = true line(("%s %s/%s"):format(name, tostring(rank), tostring(maxRank))) end
-					end
-				end
-			end
-			if not any and C_SkillInfo and C_SkillInfo.GetNumSkillLines and C_SkillInfo.GetSkillLineInfo then
-				for i = 1, C_SkillInfo.GetNumSkillLines() or 0 do
-					local info = C_SkillInfo.GetSkillLineInfo(i)
-					if info and not info.isHeader and info.name then
-						any = true
-						line(("%s %s/%s"):format(info.name, tostring(info.rank), tostring(info.maxRank)))
-					end
-				end
-			end
-			if not any then line("-- none read: ask with a lua step before claiming they lack one") end
-		end)
-
-	end)
-
-	section("quest log", function()
-		line("-- id: title [level] (done), then objectives")
-		part(function()
-			for i = 1, C_QuestLog.GetNumQuestLogEntries() or 0 do
-				local info = C_QuestLog.GetInfo(i)
-				if info and not info.isHeader and info.questID then
-					local done = C_QuestLog.IsComplete(info.questID)
-					line(("%d: %s [%s]%s"):format(info.questID, tostring(info.title), tostring(info.level),
-						done and " (done: turn it in)" or ""))
-					if not done then
-						for _, o in ipairs(C_QuestLog.GetQuestObjectives(info.questID) or {}) do
-							if o.text and not o.finished then line("    " .. o.text) end
-						end
-					end
-				end
-			end
-		end)
-
-	end)
-
-	section("action slots", function()
-		line("-- addressed by number; empty slots omitted. 'on screen' names the bar that")
-		line("-- draws it now; anything without it is stored but not shown")
-		if HasAction and GetActionInfo then
-			local frames = actionFrames()
-			local filled = 0
-			for slot = 1, LAST_ACTION_SLOT do
-				if slotHas(slot) then
-					filled = filled + 1
-					local kind, id, subType = GetActionInfo(slot)
-					local what
-					if kind == "spell" then
-						what = ("spell %s (%s)"):format(tostring(id), tostring(spellName(id) or "?"))
-					elseif kind == "macro" then
-						local name = GetMacroInfo and GetMacroInfo(id)
-						if not name and GetActionText then
-							name = GetActionText(slot)
-						end
-						what = ("macro %s (%s)"):format(tostring(id), tostring(name or "?"))
-					elseif kind == "item" then
-						what = ("item %s (%s)"):format(tostring(id), tostring(itemName(id) or "?"))
-					else
-						what = ("%s %s"):format(tostring(kind), tostring(id))
-					end
-					if subType and subType ~= "" then
-						what = what .. " [" .. tostring(subType) .. "]"
-					end
-					local drawn = frames[slot]
-					if drawn and drawn.visible then
-						what = what .. " -- on screen: " .. tostring(drawn.label)
-						local chord = chordFor(drawn.label)
-						if chord then
-							what = what .. " (" .. chord .. ")"
-						end
-					end
-					line(("%3d: %s"):format(slot, what))
-				end
-			end
-			line(("-- %d filled"):format(filled))
-
-			heading("empty slots on screen")
-			line("-- where a new action can go and be seen")
-			local open = {}
-			for slot = 1, LAST_ACTION_SLOT do
-				local drawn = frames[slot]
-				if drawn and drawn.visible and not slotHas(slot) then
-					local chord = chordFor(drawn.label)
-					open[#open + 1] = ("%d (%s%s)"):format(slot, tostring(drawn.label),
-						chord and (", " .. chord) or "")
-				end
-			end
-			line(#open > 0 and table.concat(open, ", ") or "none")
-
-			heading("controller")
-			line("-- the chord for each bar, fixed by the game. Buttons 1-4 are the d-pad left,")
-			line("-- up, right, down; 5-8 the face buttons square, triangle, circle, cross")
-			line("-- (X, Y, B, A on an Xbox pad)")
-			for _, bar in ipairs(chords.BARS) do
-				if bar.name ~= "StanceBar" then
-					line(("%s: %s"):format(bar.name, bar.held == "" and "no modifier" or bar.held))
-				end
-			end
-			local stands, page = chords.formOf()
-			line(("StanceBar: %s (GamepadStanceBarOverride %s)"):format(stands
-				and ("the in-form page of %s%s, so %s in a form or stance"):format(stands,
-					page > 1 and (" page " .. page) or "", barModifier(stands) == "" and "no modifier" or barModifier(stands))
-				or "stands in for no bar", tostring(C_CVar.GetCVar("GamepadStanceBarOverride"))))
-			local formNames = shapeshiftForms()
-			if #formNames > 0 then
-				local form = GetShapeshiftForm and GetShapeshiftForm() or 0
-				line(("forms/stances: %s; at export: %s"):format(table.concat(formNames, ", "),
-					form == 0 and "none" or (formNames[form] or tostring(form))))
-				line("-- changing form or stance: where the player does it is in their profile, never assumed")
-			end
-		else
-			line("-- HasAction/GetActionInfo unavailable")
-		end
-
-	end)
-
-	section("macros", function()
-		if GetNumMacros and GetMacroInfo then
-			local global, perChar = GetNumMacros()
-			line(("-- %s global, %s character"):format(tostring(global), tostring(perChar)))
-			for index = 1, 200 do
-				local name, _, body = GetMacroInfo(index)
-				if name then
-					line(("%d: %s"):format(index, name))
-					local shown = (tostring(body or "")):gsub(newline, newline .. "    ")
-					line("    " .. shown)
-				end
-			end
-		else
-			line("-- GetNumMacros/GetMacroInfo unavailable")
-		end
-
-	end)
-
-	section("spellbook", function()
-		line("-- also the vocabulary the transcriber needs: these are the words you will say")
-		-- C_SpellBook only: this build has no GetNumSpellTabs or GetSpellTabInfo
-		-- (docs/api-1.60.1.txt). A skill line the count promised but the game
-		-- gives no info for means it has released the character (a quit); say
-		-- so instead of writing nothing.
-		local bank = Enum.SpellBookSpellBank.Player
-		for tab = 1, C_SpellBook.GetNumSpellBookSkillLines() do
-			local info = C_SpellBook.GetSpellBookSkillLineInfo(tab)
-			if not info then
-				error({ released = ("skill line %d of %d gave no info")
-					:format(tab, C_SpellBook.GetNumSpellBookSkillLines()) })
-			end
-			line("-- " .. tostring(info.name))
-			for at = info.itemIndexOffset + 1, info.itemIndexOffset + info.numSpellBookItems do
-				local item = C_SpellBook.GetSpellBookItemInfo(at, bank)
-				if item and item.name then
-					line(("%s %s (%s)"):format(tostring(item.itemType), item.name, tostring(item.spellID)))
-				end
-			end
-		end
-	end)
-
-	section("reach", function()
-		reachLines(line, actionFrames())
-
-	end)
-
-	section("modules", function()
-		line("-- Lua the agent stored; each runs at every login: player/modules/<Name>.lua")
-		local all = effectiveModules()
-		local stored = {}
-		for name in pairs(all) do
-			stored[#stored + 1] = name
-		end
-		table.sort(stored)
-		for _, name in ipairs(stored) do
-			local _, lines = tostring(all[name].code):gsub(newline, "")
-			local m = WC.Get and WC.Get(name)
-			local needs = m and m.missing and (", needs " .. table.concat(m.missing, ", ")) or ""
-			line(("%s: player/modules/%s.lua (%d lines%s)"):format(name, name, lines, needs))
-		end
-		if #stored == 0 then
-			line("none")
-		end
-
-	end)
-
-	section("capabilities", function()
-		line("-- what other addons (and the game alone) provide, best first: call")
-		line("-- WC.Use(name).method(...), never an integration directly (Engine.lua)")
-		local caps = WC.Capabilities and WC.Capabilities() or {}
-		if #caps == 0 then
-			line("none")
-		else
-			for _, cap in ipairs(caps) do
-				line(("%s: %s"):format(cap.name, #cap.using > 0 and table.concat(cap.using, ", ") or "nothing loaded"))
-			end
-		end
-		-- providers whose self-check failed: the other addon changed; repair the provider
-		for _, p in ipairs(WC.ProviderProblems and WC.ProviderProblems() or {}) do
-			line(("BROKEN %s provider %s: %s (fix Providers/)"):format(p.cap, p.provider, p.why))
-		end
-	end)
-
-	section("code runs", function()
-		line("-- the last runs of agent code this session and before, oldest first")
-		local runs = WowCompanionAgentDB.runs or {}
-		for at = math.max(1, #runs - 9), #runs do
-			local run = runs[at]
-			line(("%s %s: %s"):format(date("%H:%M:%S", run.at or 0), tostring(run.label),
-				tostring(run.outcome)))
-			if run.printed and run.printed ~= "" then
-				line("    " .. (run.printed:gsub(newline, newline .. "    ")))
-			end
-		end
-		if #runs == 0 then
-			line("none")
-		end
-
-	end)
-
-	-- Lua errors are not here: the PC reads them live from the game's own log
-	-- (src/context.rs, Logs/General.log), where Blizzard writes every one
-	section("blocked", function()
-		local blocked = WowCompanionAgentDB.blocked or {}
-		line("-- actions the game blocked (\"Interface action failed\"), newest first")
-		for at = #blocked, math.max(1, #blocked - 9), -1 do
-			local b = blocked[at]
-			line(("%s x%d: %s %s%s"):format(date("%m-%d %H:%M:%S", b.at or 0), b.count or 1, tostring(b.event), tostring(b.what), b.combat and " (in combat)" or ""))
-		end
-		if #blocked == 0 then line("none") end
-		-- the notices with no ADDON_ACTION_BLOCKED (SmartNavigation's wrapped calls),
-		-- each with our calling line (Sandbox.lua's hook)
-		local notices = WowCompanionAgentDB.blockedNotices or {}
-		for at = #notices, math.max(1, #notices - 9), -1 do
-			line("notice " .. tostring(notices[at]))
-		end
-		if WowCompanionAgentDB.blockedTaint then
-			line("controller cursor taint at the first failure: " .. WowCompanionAgentDB.blockedTaint)
-		end
-		if WowCompanionAgentDB.blockedAudit then line(WowCompanionAgentDB.blockedAudit) end
-	end)
-
-	for _, s in ipairs(added) do section(s.name, function() s.fn(line) end) end
-
+	local stamp = date("%Y-%m-%d %H:%M:%S")
+	local out, failures, released = write(sections, stamp)
+	table.insert(out, 1, ("-- WowCompanion context, %s, client %s build %s")
+		:format(stamp, tostring(version), tostring(build)))
+	table.insert(out, 2, "")
 	if released and WowCompanionAgentDB.context then
 		keepLast("found the character released (" .. released .. ")")
 		return #out
@@ -662,7 +664,8 @@ WC.Export = {
 		return 0
 	end,
 	NoteForms = noteForms,
-	Section = function(name, fn) added[#added + 1] = { name = name, fn = fn } end,
+	-- an addon's own section, fn(line), written after the Agent's in the order added
+	Section = section,
 }
 
 -- The Lua errors the game holds now, newest last, for a strip read: the game's

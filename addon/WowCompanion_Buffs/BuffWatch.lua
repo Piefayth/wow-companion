@@ -1,6 +1,6 @@
 -- Buffs to watch for (class-neutral): a per-character list, empty
 -- until the player asks ("remind me when X is missing"). Read by the export
--- ("buffs missing at export") and by the BuffGlow module. Kept in
+-- ("buffs watched: ...; missing: ...") and by the BuffGlow module. Kept in
 -- WowCompanionBuffsDB (per character), so another character, class or player
 -- starts with none.
 --   WowCompanion_WatchBuffs({ "Spell", ... })   set the list ({} clears it)

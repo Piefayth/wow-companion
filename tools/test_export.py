@@ -1,0 +1,138 @@
+"""The export and its live reads (python -I tools/test_export.py; needs lupa).
+
+Loads the real Export.lua on a stand-in of the game (the bars, macros and bags as Lua tables) and
+holds the one writer to both of its readers: every section of the export, inner headings and all,
+is exactly WowCompanion_ExportText(that section) for the same state; every heading says when it was
+read and the live read that gives it now, so an agent on a section of the character file knows
+both; after the bars change, the live read has the change and the export written before does not;
+an unknown name is told the sections; and every WowCompanion_ExportText("name") in the agents'
+rules (agent/*.md) names a section there is.
+"""
+import glob
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+FILE = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Export.lua")
+
+GAME = r"""
+date = function() return "2026-12-06 10:27:03" end
+WowCompanionAgentDB = {}
+-- the bars: slot -> { kind, id, sub }; the frames drawing slots, by slot
+SLOTS = {
+	[25] = { "macro", 1, "" }, [49] = { "spell", 5179, "spell" }, [182] = { "item", 159, "" },
+}
+FRAMES = { [25] = { visible = true, label = "TopBar 1" }, [26] = { visible = true, label = "TopBar 2" },
+	[49] = { visible = true, label = "LeftBar 1" }, [182] = { visible = false, label = "RightBar 2" } }
+MACROS = { [1] = { "Forms", "#showtooltip\n/cast Bear Form" }, [2] = { "Food", "/use Bread" } }
+BAGS = { [0] = { { itemID = 159, itemName = "Refreshing Spring Water", stackCount = 5, quality = 1 } } }
+NUM_TOTAL_EQUIPPED_BAG_SLOTS = 0
+WC = {
+	Chords = {
+		LAST_ACTION_SLOT = 200,
+		actionFrames = function() return FRAMES end,
+		barModifier = function() return "" end,
+		bookEntries = function() return {} end,
+		chordFor = function(label) if label:match("^LeftBar") then return "L2 + left" end end,
+		itemName = function(id) return "item" .. id end,
+		slotHas = function(slot) return SLOTS[slot] ~= nil end,
+		spellName = function(id) return "spell" .. id end,
+		BARS = { { name = "TopBar", held = "" }, { name = "LeftBar", held = "L2" }, { name = "StanceBar", held = "" } },
+		formOf = function() return nil end,
+	},
+	Companion = { modules = function() return {} end },
+	Safely = function(_, f) return f() end,
+}
+function GetBuildInfo() return "1.60.1", "99" end
+function HasAction(slot) return SLOTS[slot] ~= nil end
+function GetActionInfo(slot) local s = SLOTS[slot] if s then return s[1], s[2], s[3] end end
+function GetActionText() end
+function GetMacroInfo(i) local m = MACROS[i] if m then return m[1], nil, m[2] end end
+function GetMacroIndexByName() return 0 end
+function GetNumMacros() return 2, 0 end
+function UnitName() return "Tester" end
+function UnitLevel() return 10 end
+function UnitClass() return "Druid" end
+function UnitRace() return "Tauren" end
+function UnitFactionGroup() return "Horde" end
+function UnitGUID() return "Player-1" end
+function UnitXP() return 1 end
+function UnitXPMax() return 2 end
+function GetMoney() return 12345 end
+function GetBindLocation() return "Bloodhoof" end
+function GetInventoryItemLink() end
+function InCombatLockdown() return false end
+C_CVar = { GetCVar = function() return "0" end }
+C_Container = {
+	GetContainerNumSlots = function(bag) return BAGS[bag] and 16 or 0 end,
+	GetContainerNumFreeSlots = function(bag) return 16 - #(BAGS[bag] or {}) end,
+	GetBagName = function() return "Backpack" end,
+	GetContainerItemInfo = function(bag, slot) return (BAGS[bag] or {})[slot] end,
+	GetContainerItemQuestInfo = function() return {} end,
+}
+C_Item = { GetItemInfoInstant = function(id) return id end, GetItemInfo = function() end }
+C_QuestLog = { GetNumQuestLogEntries = function() return 0 end }
+C_SpellBook = { GetNumSpellBookSkillLines = function() return 0 end }
+Enum = { SpellBookSpellBank = { Player = 0 } }
+"""
+
+
+def main():
+    lua = luagame.runtime()
+    lua.execute(GAME)
+    lua.execute(open(FILE, encoding="utf-8").read())
+    lua.execute('WC.Export.Section("errands", function(line) line("an errand") end)')
+    fails = []
+
+    def want(what, got, expect):
+        if got != expect:
+            fails.append(f"{what}:\n{got!r}\nwanted\n{expect!r}")
+
+    lua.execute("WC.Export.Context()")
+    export = lua.eval("WowCompanionAgentDB.context")
+    want("the export failed nowhere", lua.eval("WowCompanionAgentDB.exportFailures"), None)
+    told = lua.eval('WowCompanion_ExportText("bars")')
+    if not told.startswith('no section "bars"; the sections: '):
+        fails.append(f"an unknown section is not told the sections: {told!r}")
+    names = re.findall(r'"([^"]+)"', told.split(": ", 1)[1])
+    blocks = re.split(r"\n\n(?=== (?:%s) ==\n)" % "|".join(map(re.escape, names)), export.rstrip("\n"))
+    want("the export's sections, in order", [re.match(r"== (.+?) ==", b).group(1) for b in blocks[1:]], names)
+    for name, block in zip(names, blocks[1:]):
+        want(f"the export's {name} is its live read", lua.eval(f"WowCompanion_ExportText({name!r})"), block)
+    for heading in re.finditer(r"^== (.+?) ==\n(.*)$", export, re.M):
+        if not re.fullmatch(r'-- read 2026-12-06 10:27:03; as it is now: WowCompanion_ExportText\("[^"]+"\)', heading.group(2)):
+            fails.append(f"{heading.group(1)}'s heading says no read time and live read: {heading.group(2)!r}")
+    want("an inner heading's live read is its section's", re.search(r"== controller ==\n(.*)", export).group(1),
+         '-- read 2026-12-06 10:27:03; as it is now: WowCompanion_ExportText("action slots")')
+    slots = lua.eval('WowCompanion_ExportText("action slots")')
+    for line in (" 25: macro 1 (Forms) -- on screen: TopBar 1", " 49: spell 5179 (spell5179) [spell] -- on screen: LeftBar 1 (L2 + left)",
+                 "182: item 159 (item159)\n", "-- 3 filled", "26 (TopBar 2)"):
+        if line not in slots:
+            fails.append(f"the action slots lack {line!r}:\n{slots}")
+
+    # the player moves a button after the reload: the live read has it, the export does not
+    lua.execute("SLOTS[26], SLOTS[25] = SLOTS[25], nil")
+    moved = lua.eval('WowCompanion_ExportText("action slots")')
+    if " 26: macro 1 (Forms) -- on screen: TopBar 2" not in moved or " 25: " in moved:
+        fails.append(f"the live read does not show the moved button:\n{moved}")
+    want("the export written before is unchanged", lua.eval("WowCompanionAgentDB.context"), export)
+
+    rules = "".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(ROOT, "agent", "*.md")))
+    named = set(re.findall(r'WowCompanion_ExportText\("([^"<]+)"\)', rules))  # not "<section>"
+    if not named:
+        fails.append("agent/*.md never names WowCompanion_ExportText(\"<section>\"): the agents cannot learn of it")
+    for name in sorted(named - set(names)):
+        fails.append(f'agent/*.md names WowCompanion_ExportText("{name}"), which is no section')
+
+    for f in fails:
+        print("FAIL", f)
+    print(f"export: {len(names)} sections, {len(fails)} failed")
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == "__main__":
+    main()
