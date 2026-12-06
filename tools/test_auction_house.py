@@ -37,10 +37,7 @@ GAME = r"""
 LOG = {}
 local function log(s) LOG[#LOG + 1] = s end
 function TAKE() local s = table.concat(LOG, " | ") LOG = {} return s end
-FIGHT, OPEN, FRAMES, EVENTS, LOADS, TICKS, CLOCK, FOCUSED = false, nil, 0, nil, {}, {}, 0, false
-GetTime = function() return CLOCK end
--- a frame passes: every shown watch's OnUpdate
-function TICK(dt) CLOCK = CLOCK + (dt or 0.02) for _, t in ipairs(TICKS) do if t.f.shown ~= false then t.fn(t.f, dt) end end end
+FIGHT, OPEN, FRAMES, EVENTS, LOADS = false, nil, 0, nil, {}
 -- an addon loaded: every load watch still registered hears it
 function LOADED() for _, l in ipairs(LOADS) do if l.f.load then l.fn(l.f, "ADDON_LOADED") end end end
 InCombatLockdown = function() return FIGHT end
@@ -58,12 +55,7 @@ function CreateFrame()
 	function f:RegisterEvent(e) self.load = e == "ADDON_LOADED" or self.load end
 	function f:UnregisterEvent(e) if e == "ADDON_LOADED" then self.load = false end end
 	-- the stand-in's own load watch, apart from the file's events
-	function f:SetScript(what, fn)
-		if what == "OnUpdate" then TICKS[#TICKS + 1] = { f = self, fn = fn }
-		elseif self.load then LOADS[#LOADS + 1] = { f = self, fn = fn } else EVENTS = fn end
-	end
-	function f:Show() self.shown = true end
-	function f:Hide() self.shown = false end
+	function f:SetScript(_, fn) if self.load then LOADS[#LOADS + 1] = { f = self, fn = fn } else EVENTS = fn end end
 	function f:CreateAnimationGroup()
 		local g = {}
 		function g:CreateAnimation()
@@ -91,9 +83,6 @@ function CreateFrame()
 end
 -- the controller's pointer (SmartNavigation's)
 SmartNavigation = { Pointer = { name = "Pointer" } }
--- the controller's manager: what it has focused
-GamepadMode = { FrameControlsManager = { isUIFocused = true, focusedFrame = nil } }
-function FOCUS(f) GamepadMode.FrameControlsManager.focusedFrame = f end
 THEIRS = { name = "AuctionHouseFrame", shown = false }
 function THEIRS:IsShown() return self.shown end
 function THEIRS:GetWidth() return 800 end

@@ -163,7 +163,6 @@ function WC.StandIn(def)
 		end)
 	end
 	function s.Closed()
-		pointerSeen()
 		local was, byPlace = standing, opened
 		standing, opened, asked = false, false, false
 		if not was then return WC.AfterCombat(prime) end
