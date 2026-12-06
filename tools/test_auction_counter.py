@@ -931,6 +931,10 @@ do
 	out.up_empty = panelOf("yours")
 	LISTINGS = kept
 	out.scan_panel, out.scan_cols = panelOf("scan")
+	-- an age is the whole units gone by: reads an hour apart never share an hour's words
+	local ages = {}
+	for _, s in ipairs({ 89, 5399, 27360, 30240, 34200, 250560 }) do ages[#ages + 1] = WC.Style.Ago(time() - s) end
+	out.ages = table.concat(ages, "|")
 	-- a panel too short for every earlier day: the rest are one line, their reads summed
 	local fit = tool.LinesFit
 	tool.LinesFit = function() return 5 end
@@ -990,6 +994,34 @@ WCToolRelease("Counter")
 seen[#seen + 1] = tick(0.01) .. (held.lamp:IsShown() and " lit" or " dark")
 seen[#seen + 1] = tick(0.5) .. (held.lamp:IsShown() and " lit" or " dark")
 out.hold_seen = table.concat(seen, ", ")
+-- a hold whose release never comes is let go where it cannot be finished: a fight begun, the page
+-- hidden, the place left; each unwinds to rest, and a release after it cancels nothing
+local lost, c0 = {}, #PRESSED
+local function begun()
+	hb.scripts.PreClick(hb, "LeftButton", true)
+	return tick(1)
+end
+lost[#lost + 1] = begun()
+for _, r in ipairs(REGIONS) do
+	if r.events and r.events.PLAYER_REGEN_DISABLED and r.scripts.OnEvent then r.scripts.OnEvent(r, "PLAYER_REGEN_DISABLED") end
+end
+lost[#lost + 1] = tick(0.05)
+lost[#lost + 1] = tick(0.2)
+WCToolRelease("Auction")
+lost[#lost + 1] = begun()
+for _, h in ipairs(PAGE.hooks.OnHide or {}) do h(PAGE) end
+lost[#lost + 1] = tick(0.05) .. " " .. tick(0.2)
+WCToolRelease("Auction")
+lost[#lost + 1] = begun()
+tool:Pop()
+lost[#lost + 1] = tostring(tool.hold.upAt ~= nil and not tool.hold.done)
+WCToolRelease("Auction")
+lost[#lost + 1] = tostring(#PRESSED - c0)
+out.hold_lost = table.concat(lost, ", ")
+tool.chosen = "yours"
+tool:Draw()
+pad.cross()
+tool:Draw()
 out.cancel_held = PRESSED[#PRESSED]
 WCToolRelease("Counter") -- a release with no press before it
 out.cancel_once = #PRESSED - n0
@@ -2064,6 +2096,8 @@ def main():
         elif len(short) < 90:
             short.append(lines[-1])
     want("Scan's panel: today's reads, then the earlier ones by calendar day, each fact in its column", o["scan_panel"], "|".join(lines))
+    want("an age is the whole minutes, hours, days gone by (7.6 h and 8.4 h are 7 and 8, never both 8)", o["ages"],
+         "just now|89 min ago|7 h ago|8 h ago|9 h ago|2 d ago")
     want("its columns: when and whose as words from the left, the counts as figures from the right", o["scan_cols"],
          "<words <words >figures >figures")
     want("too short for every day: the rest one line, their reads summed, none left out", o["scan_short"],
@@ -2147,6 +2181,8 @@ def main():
     want("one cancel a hold", o["cancel_once"], 1)
     want("the hold shows on its row: holding, unwinding, rest; full, spent, rest", o["hold_seen"],
          "holding, unwind, nil, full, spent dark, nil lit")
+    want("a hold that cannot be finished is let go: a fight, the page hidden, the place left; none cancels", o["hold_lost"],
+         "full, unwind, nil, full, unwind nil, full, true, 0")
     want("a buy sent: its row waits", o["sent_light"], "waiting")
     want("a buy answered: its row lands, one flash", o["bought_light"], "landed moving still")
 

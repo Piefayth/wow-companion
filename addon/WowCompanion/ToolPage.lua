@@ -626,6 +626,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 	function tool:TrailWords() return table.concat(trail(), "  >  ") end
 	function tool:Push(place)
+		self:LetGo(nil)
 		local top = self.nav:Top()
 		top.cursor = self.chosen
 		self.nav:Push(place)
@@ -637,6 +638,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- out one place; a place another tab linked from (place.foreign: WC.Companion.Open's from) is
 	-- left for that tab: the link's back puts the player where they came from
 	function tool:Pop()
+		self:LetGo(nil)
 		local top = self:Top()
 		if not self.nav:Pop() then return false end
 		if top.leave then top.leave(self) end
@@ -986,6 +988,12 @@ function WC.ToolPage(p, home, name, messages, events)
 		self:ShowHold()
 		return h.done
 	end
+	-- a hold whose release never reaches its button is let go, not done, where it can no longer be
+	-- finished: the place changed (Push, Pop), the page hidden, a fight begun (it stood "full" for
+	-- good otherwise, its light running on)
+	local fights = CreateFrame("Frame")
+	fights:RegisterEvent("PLAYER_REGEN_DISABLED")
+	fights:SetScript("OnEvent", function() tool:LetGo(nil) end)
 	local holdButton = "WCToolHold" .. name
 	local hb = CreateFrame("Button", holdButton, UIParent, "SecureActionButtonTemplate")
 	local releaseText = ("/run WCToolRelease(%q)"):format(name)
@@ -1021,6 +1029,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	p:HookScript("OnShow", function() tool:Draw() end)
 	p:HookScript("OnSizeChanged", function() if tool.drawn then tool:Draw() end end)
 	p:HookScript("OnHide", function()
+		tool:LetGo(nil)
 		if tipRow() then GameTooltip:Hide() end
 		local place = tool:Top()
 		if place.hidden then place.hidden(tool) end
