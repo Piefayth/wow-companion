@@ -4,8 +4,7 @@
 -- "teaches nothing" (every visit wrote one before schema 17, then the real list a second later:
 -- the 2026-12-04 audit's 1). Per service the ID its own tooltip carries (a spell, or an item
 -- where the tooltip is an item's: item, schema 17), its cost, the level and the skill rank it
--- needs (which skill line is the spell's own, in the client's tables), the skill line it teaches as
--- the game names it (profession: GetTrainerServiceSkillLine, "Fishing"; schema 24), and its state:
+-- needs (which skill line is the spell's own, in the client's tables), and its state:
 -- available, unavailable, or used (known: those rows are wrong in this game, fields.md, and
 -- kept only as the game gave them). A service the game gave no ID for, or hid any part of, is
 -- left out and counted (hid); filtered says the window's available or unavailable filter was
@@ -33,10 +32,8 @@ local function row(i)
 	local kind = data and H.Read("trainer.kind", data.type)
 	local item = kind == Enum.TooltipDataType.Item
 	local _, rank = GetTrainerServiceSkillReq(i)
-	local profession = H.Read("trainer.profession", GetTrainerServiceSkillLine(i))
 	local r = { spell = not item and id or nil, item = item and id or nil, cost = H.Read("trainer.cost", GetTrainerServiceCost(i)),
-		level = H.Read("trainer.level", level), rank = H.Read("trainer.rank", rank), state = state,
-		profession = type(profession) == "string" and profession ~= "" and profession or nil }
+		level = H.Read("trainer.level", level), rank = H.Read("trainer.rank", rank), state = state }
 	if not (id and kind and r.cost and r.state) then return nil end
 	return r
 end

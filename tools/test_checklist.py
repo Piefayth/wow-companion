@@ -68,6 +68,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ADDON = os.path.join(HERE, "..", "addon", "Harvest_Checklist")
 GRID = os.path.join(ADDON, "Grid.lua")
 MODEL = os.path.join(HERE, "..", "addon", "Harvest", "Model.lua")
+BACKGROUND = os.path.join(HERE, "..", "addon", "WowCompanion", "Background.lua")
 # 16: the most the process may grow from its first runs to its last (a run keeps nothing: the
 # allocator's own slack is a few MB; a leak of a run's state grew one to 14 GB, 2026-12-05)
 GROWTH_MB = 64
@@ -431,7 +432,8 @@ def main():
 # the game as Checklist.lua reads it: one zone of 600 by 600 yd, its top left at world 5000, 5000
 STAGE = """
 local frames = {}
-function CreateFrame() local f = { scripts = {} } function f:SetScript(k, fn) self.scripts[k] = fn frames[self] = true end function f:RegisterEvent() end function f:UnregisterAllEvents() end return f end
+function CreateFrame() local f = { scripts = {} } function f:SetScript(k, fn) self.scripts[k] = fn frames[self] = true end function f:RegisterEvent() end function f:UnregisterAllEvents() end function f:Show() end function f:Hide() end return f end
+WC = {}
 function RUN() for _ = 1, 10000 do local any = false for f in pairs(frames) do local fn = f.scripts.OnUpdate if fn then any = true fn(f, 0.01) end end if not any then return end end end
 debugprofilestop = CPU_MS
 GetTime = function() return os.clock() end
@@ -461,6 +463,8 @@ def inside(check):
     g.HarvestDB = lua.table_from({"seq": 0, "chunks": lua.table()})
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})
     g.NOW = 1000
+    # the one background budget (Core's Background.lua) the journal's read runs on
+    lua.execute(open(BACKGROUND, encoding="utf-8").read())
     for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua"):
         lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
     Cl = g.HarvestChecklist
@@ -546,6 +550,8 @@ def stacked(rnd, run, check):
     g.HarvestDB = lua.table_from({"seq": 1, "chunks": lua.table_from({1: chunk})})
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})
     g.NOW = 1000
+    # the one background budget (Core's Background.lua) the journal's read runs on
+    lua.execute(open(BACKGROUND, encoding="utf-8").read())
     for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua"):
         lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
     # the walking maps' stand-in in Sources.lua's place (their reader is tools/test_walkmaps.py's)
@@ -623,14 +629,7 @@ end"""
 
 def check_flags(lua, M, Rec, check):
     """3: every boolean (Model.lua's FLAGS), a field or a row's value, read back as the true or false
-    it was written, false never a "0" (a true value in Lua); a word with spaces (SPACED: a trainer
-    row's profession) read back with its spaces"""
-    got = []
-    rec = {"kind": "trainer", "npc": 1, "rows": [{"spell": 1, "profession": "First Aid"}]}
-    Rec.Read(M.Line(to_lua(lua, {"kind": "session", "time": 1, "schema": SCHEMA}), 0) + "\n" + M.Line(to_lua(lua, rec), 1),
-             lambda r, t: got.append(plain(r)))
-    said = got[-1]["rows"][0].get("profession")
-    check(said == "First Aid", "3: a trainer row's profession written 'First Aid' read back %r" % said)
+    it was written, false never a "0" (a true value in Lua)"""
     flags = set(plain(M.FLAGS))
     for kind, fields in plain(M.FIELDS).items():
         fields = list(fields.values()) if isinstance(fields, dict) else fields

@@ -10,6 +10,7 @@ Grid.lua
 Records.lua
 Sources.lua
 Claims.lua
+ProfessionSpells.lua
 Checklist.lua
 Places.lua
 Creatures.lua

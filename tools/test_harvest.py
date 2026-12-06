@@ -464,8 +464,6 @@ def fixed():
     rows = {kind: list(names.values()) for kind, names in plain(lua.M.ROWS).items()}
     if rows != harvest.ROWS:
         p.append(f"6 Model.lua's ROWS {rows} are not harvest.py's")
-    if set(plain(lua.M.SPACED)) != harvest.SPACED:
-        p.append(f"6 Model.lua's SPACED {sorted(plain(lua.M.SPACED))} are not harvest.py's {sorted(harvest.SPACED)}")
     flags = set(plain(lua.M.FLAGS))
     if flags != harvest.FLAGS:
         p.append(f"6 Model.lua's FLAGS {sorted(flags)} are not harvest.py's {sorted(harvest.FLAGS)}")
@@ -478,9 +476,9 @@ def fixed():
              "currencies": {3402: 150}, "purchasable": None, "queststart": None}], "reaction": 6, "repair": True},
         {"kind": "vendor", "npc": 3500, "map": None, "x": None, "y": None, "hid": None, "rows": [], "reaction": None, "repair": None},
         {"kind": "trainer", "npc": 3007, "map": 1456, "x": 410, "y": 422, "filtered": True, "hid": None, "rows": [
-            {"spell": 2152, "cost": 50, "level": 5, "rank": 1, "state": "available", "item": None, "profession": "First Aid"},
-            {"spell": None, "cost": 100, "level": 10, "rank": 0, "state": "unavailable", "item": 6948, "profession": None},
-            {"spell": 3753, "cost": None, "level": None, "rank": None, "state": "used", "item": None, "profession": None}], "reaction": 5, "type": 2},
+            {"spell": 2152, "cost": 50, "level": 5, "rank": 1, "state": "available", "item": None},
+            {"spell": None, "cost": 100, "level": 10, "rank": 0, "state": "unavailable", "item": 6948},
+            {"spell": 3753, "cost": None, "level": None, "rank": None, "state": "used", "item": None}], "reaction": 5, "type": 2},
         {"kind": "handin", "quest": 91234, "src": "npc", "id": 248201, "items": {248772: 1}, "currencies": {3402: 30},
          "rewards": {2589: 2, 6948: 1}, "choices": {2575: 1, 2576: 1}, "coin": 3500, "xp": 450, "spells": [2061, 5185], "skill": 5},
         {"kind": "handin", "quest": 91235, "src": None, "id": None, "items": {}, "currencies": {}, "rewards": {}, "choices": {},

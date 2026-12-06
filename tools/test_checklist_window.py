@@ -279,7 +279,7 @@ C_Spell = { GetSpellName = function(id) return "Lesson " .. id end, GetSpellText
 C_CurrencyInfo = { GetCoinTextureString = function(c) return c .. "c" end }
 C_CreatureInfo = { GetCreatureTypeInfo = function(id) return ({ [1] = { name = "Beast" }, [7] = { name = "Humanoid" }, [10] = { name = "Not specified" } })[id] end,
 	GetClassInfo = function(id) return id == 1 and { className = "Warrior" } or nil end }
-C_TradeSkillUI = { GetTradeSkillDisplayName = function(line) return line == 165 and "Leatherworking" or nil end }
+C_TradeSkillUI = { GetTradeSkillDisplayName = function(line) return ({ [165] = "Leatherworking", [356] = "Fishing", [185] = "Cooking" })[line] end }
 C_QuestLine = { GetQuestLineInfo = function(q, map) if q == 5 then return { questLineName = "Line A" } end end }
 UnitRace = function() return "Orc", "Orc", 2 end
 C_CurrencyInfo.GetCurrencyInfo = function(id) if id == 5 then return { name = "Honor", iconFileID = 1 } end end
@@ -1623,7 +1623,8 @@ do
 				-- Profession trainers is a level (its professions, doors): the things on it are the
 				-- trainers that may teach one whose lessons named none, unchecked
 				if p.key == "profession" then
-					a = (e.npc and B.Holds(e, "trainer") and C.BookM.mayTeachProfessions(e) and not next(FX.professionsOf(e))) and "unchecked" or "no"
+					local k = FX.trainerKind(e)
+					a = (e.npc and B.Holds(e, "trainer") and (k == nil or k == 2) and not next(FX.professionsOf(e))) and "unchecked" or "no"
 				end
 				if a ~= "no" then want_[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = a n = n + 1 end
 			end
@@ -1806,9 +1807,16 @@ def planted(lua, M):
         {"kind": "life", "life": 1, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000A"},
         {"kind": "life", "life": 2, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000B"},
         sighted(7, 250, 300, reaction=2, attack=True),
-        {"kind": "trainer", "npc": 9, "map": 77, "x": 500, "y": 500, "filtered": True, "reaction": 5,
-         "rows": [{"spell": 900, "cost": 10, "level": 5, "state": "available", "profession": "Fishing"}]},
-        # a trainer whose lessons named no profession (read before schema 24): not checked yet
+        # profession trainers (kind 2) whose lessons are Fishing's spells (7731, 7620: ProfessionSpells.lua,
+        # the client's): their profession told by the spells
+        {"kind": "trainer", "npc": 9, "map": 77, "x": 500, "y": 500, "filtered": True, "reaction": 5, "type": 2,
+         "rows": [{"spell": 7731, "cost": 10, "level": 5, "state": "available"}]},
+        {"kind": "trainer", "npc": 15, "map": MAP, "x": 660, "y": 660, "reaction": 5, "type": 2,
+         "rows": [{"spell": 7620, "cost": 10, "level": 5, "state": "available"}]},
+        # a class trainer (kind 0) teaching a Cooking spell (818): no profession trainer
+        {"kind": "trainer", "npc": 16, "map": MAP, "x": 680, "y": 680, "reaction": 5, "type": 0,
+         "rows": [{"spell": 818, "cost": 10, "level": 5, "state": "available"}]},
+        # a trainer whose kind no record said: not checked yet
         {"kind": "trainer", "npc": 14, "map": MAP, "x": 640, "y": 640, "reaction": 5,
          "rows": [{"spell": 901, "cost": 10, "level": 5, "state": "available"}]},
         sighted(12, 450, 450),
@@ -1959,7 +1967,7 @@ CompendiumEGLink = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {
 	builds = { "1.60.1.71139" }, repo = "JIVESCORP/eg-link-output-wowf", commit = "c0ffee", product = "wowf",
 	credit = "Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)." }
 local m = MAP
-CompendiumEGLink.npc[900] = "Claimed Vendor\tGeneral Goods\tH\t30\t30\t0\tHumanoid\tblackMarketAuctioneer;merchant;trainer\t" .. m .. ",550,560\t\t\t1\t\t1\t3\t\tH5"
+CompendiumEGLink.npc[900] = "Claimed Vendor\tGeneral Goods\tH\t30\t30\t0\tHumanoid\tblackMarketAuctioneer;merchant;trainer\t" .. m .. ",550,560\t\t\t1\t2\t1\t3\t\tH5"
 -- its ware priced at three standings (friendly, ours by its reaction H5, cheaper), its lesson needing
 -- Leatherworking (line 165) 15
 -- (limited, 7 at most in stock, and costing two of item 2589 and ten of currency 5 besides coin)
@@ -2233,22 +2241,26 @@ local _, dtLevel = rowsOf("npc:901", "Source (Drop Tables)")
 if not dtLevel:find("cdt:level=10-12", 1, true) then problem("the wolf's Source (Drop Tables): %s", dtLevel) end
 local _, side7 = rowsOf("quest:777", "Quest (others)")
 if not side7:find("cq:side=Horde", 1, true) then problem("quest 777's side: %s", side7) end
--- Home's Profession trainers, a level: each profession some trainer teaches (ours: its lessons' own
--- line; theirs: the pack's line of their lessons' need, named by the game), a door to its trainers;
--- the trainers that may teach one whose lessons named none not checked yet, saying what would tell
+-- Home's Profession trainers, a level: each profession some profession trainer teaches (ours: its
+-- lessons' spells' line; theirs: the pack's line of their lessons' need, named by the game), a door to
+-- its trainers; a class trainer's Cooking lesson none; a trainer of no known kind not checked yet
 local level = {}
 for _, it in ipairs(M.professionLevel({ place = C.BookPlaces.list("pick", "profession") })) do
 	level[#level + 1] = (it.heading and ("#" .. it.heading) or it.key) .. "=" .. (it.right or "")
 end
 local said = table.concat(level, ",")
-for _, want in ipairs({ "prof:Fishing=1 trainer", "prof:Leatherworking=1 trainer", "#Not checked yet=", "npc:14=open its lessons" }) do
+for _, want in ipairs({ "prof:356=2 trainers", "prof:165=1 trainer", "#Not checked yet=", "npc:14=open its lessons" }) do
 	if not said:find(want, 1, true) then problem("Profession trainers lacks %s: %s", want, said) end
 end
-UI.push(C.BookPlaces.list("profession", "Fishing", "Fishing trainers"))
+if said:find("prof:185", 1, true) or said:find("npc:16=", 1, true) then problem("a class trainer's Cooking lesson on Profession trainers: %s", said) end
+UI.push(C.BookPlaces.list("profession", 356, "Fishing trainers"))
 frames(2)
 local fishers = {}
 for _, it in ipairs(UI.items) do if it.key then fishers[#fishers + 1] = it.key end end
-if not table.concat(fishers, ","):find("npc:9", 1, true) then problem("Fishing trainers: %s", table.concat(fishers, ",")) end
+if not (table.concat(fishers, ","):find("npc:9", 1, true) and table.concat(fishers, ","):find("npc:15", 1, true)) then
+	problem("Fishing trainers: %s", table.concat(fishers, ","))
+end
+if said:find("npc:15=", 1, true) then problem("a trainer whose lesson is Fishing's spell is not checked yet: %s", said) end
 while C.BookNav:Depth() > 1 do UI.pop() end
 -- Find: "<Profession> trainer"
 local FXp = C.BookFind

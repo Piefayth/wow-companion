@@ -72,7 +72,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 24
+SCHEMA = 23
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -127,7 +127,7 @@ FIELDS = {
 # a list's row values, as Model.lua's ROWS
 ROWS = {
     "vendor": ["item", "price", "stack", "stock", "usable", "items", "currencies", "purchasable", "queststart"],
-    "trainer": ["spell", "cost", "level", "rank", "state", "item", "profession"],
+    "trainer": ["spell", "cost", "level", "rank", "state", "item"],
     "questline": ["quest", "line", "x", "y"],
     "offer": ["quest", "state", "trivial", "frequency", "repeatable"],
     "log": ["quest", "state", "objectives"],
@@ -267,7 +267,6 @@ HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid", "soft"}  # kept as text
 FLAGS = {"tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading",
          "purchasable", "queststart", "related", "trivial", "repeatable", "selectable", "combat", "target", "mine"}
-SPACED = {"profession"}  # words with spaces, written with "_" (Model.lua's SPACED)
 TABLES = {"items", "currencies", "rewards", "choices", "range", "events"}  # {id: n}, empty for "-"
 LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus", "quests", "spells"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
@@ -297,8 +296,6 @@ def value(name, word, pair=":", sep=",", schema=SCHEMA):
         return None
     if name in FLAGS:
         return word == "1"
-    if name in SPACED:
-        return word.replace("_", " ")
     if name in WORDS:
         return word
     return number(word)

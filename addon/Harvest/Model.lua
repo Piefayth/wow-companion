@@ -558,13 +558,9 @@ for _, name in ipairs({ "tap", "mixed", "filtered", "usable", "repair", "known",
 	"target", "mine" }) do
 	M.FLAGS[name] = true
 end
--- The fields (and rows' values) that are words with spaces, written with "_" for each (a line's
--- words are split at spaces): a reader turns "_" back into spaces by this set (Records.lua; tools/
--- harvest.py's SPACED is the same set)
-M.SPACED = { profession = true }
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies", "purchasable", "queststart" },
-	trainer = { "spell", "cost", "level", "rank", "state", "item", "profession" },
+	trainer = { "spell", "cost", "level", "rank", "state", "item" },
 	questline = { "quest", "line", "x", "y" },
 	offer = { "quest", "state", "trivial", "frequency", "repeatable" },
 	log = { "quest", "state", "objectives" },

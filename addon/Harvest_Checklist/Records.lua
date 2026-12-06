@@ -22,11 +22,9 @@ local function tableOf(word)
 	return out
 end
 
-local SPACED = M.SPACED -- words with spaces, written with "_" (Model.lua's set)
 local function value(name, word)
 	if TABLES[name] then return tableOf(word) end
 	if word == "-" then return nil end
-	if SPACED[name] then return (word:gsub("_", " ")) end
 	if word == "." then return "" end -- a table or list known to hold nothing (schema 12)
 	if FLAGS[name] then return word == "1" end
 	if TEXT[name] then return word end
