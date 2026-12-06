@@ -53,8 +53,8 @@ end
 -- fn(rec, time, character, reach, scope, events) for every record of Harvest's: the journal's as it
 -- is read, then each live one as Harvest writes it (time the server's then, character the ID its
 -- session header names, nil when none, reach the nameplates' distance its header gives, yards,
--- scope the UI session Harvest's creature lives are numbered in: "live" for this one, else the
--- time of the login or reload that began it, events the holidays on when it was written, as the
+-- scope the UI session Harvest's creature lives are numbered in: the time of the login or reload
+-- that began it (this session's too), events the holidays on when it was written, as the
 -- header or the last events line gave them: { [eventID] = icon }, nil when unknown (before schema
 -- 18, or before the calendar answered)); a record reaches each taker once
 local takers = {}
@@ -230,14 +230,28 @@ local function tick()
 	if live.seen ~= before then tell() end
 	if live.held() == 0 then clock:SetScript("OnUpdate", nil) end
 end
+-- A live record is folded as the journal's read will fold it next session, so the Compendium never
+-- says one thing before a reload and another after (one path for both): under the UI session's scope
+-- and character as its headers give them, at the time it was written (Harvest tells a record as it
+-- writes it, in the same second), each chunk's path its own stream, its held points seen as the
+-- chunk ends (a header begins the next). tools/test_checklist.py folds a session live and reads its
+-- chunks back, and requires the same facts.
+local liveScope, liveWhose -- the live session's scope (its login's or reload's header time) and character
 Harvest.On(function(rec)
 	local now = within(rec)
 	if now ~= nil then inside = now end
 	if HOLIDAYS[rec.kind] then events = rec.events end
-	if rec.kind == "session" then plates = G.Plates(rec) end
+	if rec.kind == "session" then
+		plates, liveWhose = G.Plates(rec), rec.character
+		if rec.start == "login" or rec.start == "reload" or not liveScope then liveScope = rec.time end
+		local before = live.seen
+		live.flush()
+		if live.seen ~= before then tell() end
+		live = path()
+	end
 	if walk(live, rec, GetServerTime(), plates, inside) then tell() end
 	if live.held() > 0 then clock:SetScript("OnUpdate", tick) end
-	take(rec, GetServerTime(), HarvestCharacterDB and HarvestCharacterDB.id, plates.reach, inside, "live", events)
+	take(rec, GetServerTime(), liveWhose, plates.reach, inside, liveScope, events)
 end)
 
 -- The journal read once, from the first entering of the world (below), as background work (Core's

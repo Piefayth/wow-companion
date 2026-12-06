@@ -403,6 +403,8 @@ def main():
     absences(lua, G, Rules, rnd, check)
     occupancy(lua, G, Rules, rnd, check)
     inside(check)
+    for run in range(max(4, runs // 50)):
+        live_read(random.Random(rnd.randrange(1 << 30)), run, check)
     states = set()
     for run in range(max(10, runs // 10)):
         if run == 5:
@@ -470,6 +472,131 @@ local takers = {}
 Harvest.On = function(fn) takers[#takers + 1] = fn end
 function LIVE(rec) for _, fn in ipairs(takers) do fn(rec) end end
 """
+
+
+# Everything a fold holds, as text: tables by their contents (a table used as a key too), keys sorted,
+# numbers to the last digit; what folds the same says the same
+CANON = r"""
+local function canon(v, seen)
+	local t = type(v)
+	if t == "number" then return ("%.17g"):format(v) end
+	if t == "string" then return ("%q"):format(v) end
+	if t ~= "table" then return tostring(v) end
+	if seen[v] then return "<again>" end
+	seen[v] = true
+	local parts = {}
+	for k, x in pairs(v) do parts[#parts + 1] = canon(k, seen) .. "=" .. canon(x, seen) end
+	seen[v] = nil
+	table.sort(parts)
+	return "{" .. table.concat(parts, ",") .. "}"
+end
+function CANON(v) return canon(v, {}) end
+"""
+
+
+def fold_world(records, live):
+    """A Lua state with the checklist and the creatures' places, a session's records folded into it:
+    live (each handed over as Harvest tells it, at its time) or read back (written into its chunks,
+    the journal then read). Returns the state's globals."""
+    lua = luagame.runtime()
+    g = lua.globals()
+    lua.execute("Harvest = {}")
+    M = lua.execute(open(MODEL, encoding="utf-8").read())
+    lua.execute(STAGE)
+    lua.execute(CANON)
+    g.HarvestCharacterDB = lua.table_from({"id": "c1"})
+    g.NOW = 0
+    chunks, lines, start = [], None, None
+    for t, rec in records:
+        if rec["kind"] == "session":
+            if lines:
+                chunks.append("\n".join(lines))
+            start, lines = t, []
+        lines.append(M.Line(to_lua(lua, rec), t - start))
+    chunks.append("\n".join(lines))
+    g.HarvestDB = lua.table_from({"seq": 0 if live else len(chunks),
+                                  "chunks": lua.table_from({i + 1: c for i, c in enumerate(chunks)} if not live else {})})
+    lua.execute(open(BACKGROUND, encoding="utf-8").read())
+    for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua", "Places.lua", "Creatures.lua"):
+        lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
+    g.HarvestChecklist.Read()
+    g.RUN()
+    if live:
+        for t, rec in records:
+            g.NOW = t
+            g.LIVE(to_lua(lua, rec))
+            g.RUN()
+        # the session ends: its last held points let go by the clock, as the read lets go of a
+        # chunk's at its end
+        g.NOW = records[-1][0] + 2
+        g.RUN()
+    return g
+
+
+def live_read(rnd, run, check):
+    """17: a session folded live is folded as the journal's read folds the same records next session
+    (CLAUDE.md: one path for both): the same facts of every creature, the same walked and visited
+    cells, the same places. Its records as Harvest makes them (lines Model.lua writes, values in the
+    lines' own precision): a header, a walk, plate edges with lives and ranges, sightings, a life's
+    GUID, the spell ranges, a dialog, a kill, an instance and back, and a chunk's end mid-session."""
+    head = dict(TRUSTED, time=1000, schema=SCHEMA, character="c1", instance="none", events=None)
+    head.pop("events")
+    recs, t = [(1000, head)], 1000
+    recs.append((1000, {"kind": "rungs", "rows": [{"spell": 339, "min": 0, "max": 30}, {"spell": 5185, "min": 8, "max": 25}]}))
+    npcs = [rnd.randrange(100, 140) for _ in range(6)]
+    life = {}
+    x, y = rnd.uniform(200, 800), rnd.uniform(200, 800)
+    for i in range(rnd.randrange(150, 300)):
+        t += rnd.choice([0, 0, 1, 1, 2])
+        roll = rnd.random()
+        if i == 120:
+            # a chunk ends and the next begins (Harvest's CHUNK seconds), the same UI session
+            recs.append((t, dict(head, time=t, start="chunk")))
+        elif roll < 0.3:
+            x = min(990, max(10, x + rnd.uniform(-8, 8)))
+            y = min(990, max(10, y + rnd.uniform(-8, 8)))
+            recs.append((t, {"kind": "at", "map": 7, "x": round(x, 3), "y": round(y, 3)}))
+        elif roll < 0.75:
+            npc = rnd.choice(npcs)
+            n = life.setdefault(npc, len(life) + 1)
+            near = rnd.randrange(0, 16)
+            rng = {339: rnd.randrange(0, 2)} if rnd.random() < 0.7 else {}
+            recs.append((t, dict(CALM, kind="edge", edge=rnd.choice(["in", "near", "range", "out"]), npc=npc, life=n,
+                                 near=near, dead=False, loading=False, map=7, x=round(x, 3), y=round(y, 3),
+                                 ms=t * 1000 + rnd.randrange(0, 999), range=rng, speed=rnd.choice([0, 0, 0, 7]))))
+        elif roll < 0.82:
+            npc = rnd.choice(npcs)
+            recs.append((t, dict(CALM, kind="unit", via=rnd.choice(["target", "mouse", "soft"]), npc=npc, level=12,
+                                 near=rnd.randrange(0, 16), map=7, x=round(x, 3), y=round(y, 3))))
+        elif roll < 0.86:
+            npc = rnd.choice(npcs)
+            if npc in life:
+                recs.append((t, {"kind": "life", "life": life[npc], "guid": "Creature-0-1-1-1-%d-%04X" % (npc, life[npc])}))
+        elif roll < 0.9:
+            recs.append((t, {"kind": "dialog", "src": "npc", "id": rnd.choice(npcs), "what": "gossip", "map": 7,
+                             "x": round(x, 3), "y": round(y, 3)}))
+        elif roll < 0.93:
+            recs.append((t, {"kind": "kill", "k": i, "npc": rnd.choice(npcs), "group": 0, "map": 7, "x": round(x, 3), "y": round(y, 3)}))
+        elif roll < 0.96:
+            recs.append((t, {"kind": "instance", "type": rnd.choice(["none", "none", "party"]), "id": 0}))
+        else:
+            recs.append((t, {"kind": "layer", "from": 1, "to": 2}))
+    a, b = fold_world(recs, True), fold_world(recs, False)
+    for what, get in (("the creatures' facts", "return CANON(HarvestChecklist.Facts())"),
+                      ("the walked cells", "return CANON(HarvestChecklist.Whole(7))"),
+                      ("the visited cells", "local s = HarvestChecklist.Stores() return CANON(s.visited)")):
+        fa = a.loadstring(get)()
+        fb = b.loadstring(get)()
+        if fa != fb:
+            i = next((k for k in range(min(len(fa), len(fb))) if fa[k] != fb[k]), min(len(fa), len(fb)))
+            check(False, "17 run %d: %s folded live differ from the same read back, at %r / %r"
+                  % (run, what, fa[max(0, i - 80):i + 80], fb[max(0, i - 80):i + 80]))
+            return
+    # and the places the solver gives every creature
+    for npc in sorted(set(r["npc"] for _, r in recs if r.get("npc"))):
+        get = "local T = HarvestChecklist.Places return CANON(T.Places(HarvestChecklist.Facts(), 7, HarvestChecklist.Map(7), %d))" % npc
+        pa, pb = a.loadstring(get)(), b.loadstring(get)()
+        check(pa == pb, "17 run %d: creature %d placed live as %s, read back as %s" % (run, npc, pa[:200], pb[:200]))
 
 
 def inside(check):
