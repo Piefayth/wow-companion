@@ -76,6 +76,9 @@ def run(k, t0):
         snaps = world(k, t0)
         for first, before, rows in snaps:
             auctions.keep(HORDE, first, before, rows)
+        # the departures of each pair, as a fetch records them: each hour's new stack and gear gone early
+        for (a, _, a_rows), (b, _, b_rows) in zip(snaps, snaps[1:]):
+            auctions.record(HORDE, a, b, H, auctions.derive(a_rows, b_rows, H, {100}))
         out = {}
         out["sales"] = quiet(market.sales, "Horde")
         out["dips"] = quiet(market.dips, "Horde")
@@ -186,7 +189,7 @@ if __name__ == "__main__":
         for x, y in zip(a, b):
             if x != y:
                 failures.append(f"{name}: money said bare:\n    {x}\n    {y}")
-    if "<coins>" not in words(got[0]["dips"]) or "<coins>" not in words(got[0]["ledger"]):
+    if any("<coins>" not in words(got[0][name]) for name in ("dips", "ledger", "gone", "history", "journal", "craft")):
         failures.append("the made-up market said no money at all: the test tests nothing")
     if failures:
         print("\n".join(failures))

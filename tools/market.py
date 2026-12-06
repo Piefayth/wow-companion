@@ -505,7 +505,8 @@ def history(wanted, house=None, last=30):
         if hid:
             got = auctions.demand_row(api.get(item), api_hours)
             print(f"   Blizzard's data, last 24 h ({api_hours:.1f} h in pairs under 2 h): "
-                  + ", ".join(f"{k} {v}" for k, v in got.items()) + f" (python -I tools/auctions.py gone {item})")
+                  + ", ".join(f"{k[:-len('_copper')]} {game.money(v)} each" if k.endswith("_copper") and v is not None
+                              else f"{k} {v}" for k, v in got.items()) + f" (python -I tools/auctions.py gone {item})")
 
 
 def saved(addon):
