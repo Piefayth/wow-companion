@@ -227,7 +227,7 @@ function inbox.items()
 	end
 	local taking = WC.Mail.Taking()
 	local all = { key = "all", name = "Take all", icon = MAIL_ICON, dim = coins == 0 and things == 0,
-		detail = taking and ("Taking   %d"):format(taking.took) or ("%d items"):format(things),
+		detail = taking and ("Taking   %d"):format(taking.took) or (things == 1 and "1 item" or ("%d items"):format(things)),
 		right = coins > 0 and money(coins) or nil }
 	if not all.dim and not taking then all.press = { words = "Take all", fn = function() WC.Mail.Collect() end } end
 	out[#out + 1] = all
@@ -250,8 +250,42 @@ function inbox.items()
 	end
 	return out
 end
+-- beside Take all, what it would take (the player, 2026-12-06: "could preview what you'd take"): each item
+-- with its units and the money, in the table part, then what it leaves for their own presses (a COD's
+-- and a GM's mail, as Blizzard's Open All leaves them)
+local function takeAllLines()
+	local lines = { striped = true, cols = { { title = "units" }, { title = "money" } } }
+	local units, order, coins, left = {}, {}, 0, {}
+	for _, m in ipairs(WC.Mail.Inbox()) do
+		if m.gm or m.cod > 0 then
+			left[#left + 1] = m
+		else
+			coins = coins + m.money
+			for _, it in ipairs(m.items) do
+				if not units[it.id] then
+					units[it.id] = { n = 0, name = it.name, icon = it.icon }
+					order[#order + 1] = it.id
+				end
+				units[it.id].n = units[it.id].n + (it.n or 1)
+			end
+		end
+	end
+	lines[#lines + 1] = { text = "TAKES", kind = "head", cols = true }
+	for _, id in ipairs(order) do
+		local u = units[id]
+		lines[#lines + 1] = { text = u.name or "?", icon = u.icon, cells = { WC.Style.Count(u.n), nil } }
+	end
+	if coins > 0 then lines[#lines + 1] = { text = "Money", cells = { nil, money(coins) } } end
+	if #order == 0 and coins == 0 then lines[#lines + 1] = { text = "none", kind = "dim" } end
+	for i, m in ipairs(left) do
+		if i == 1 then lines[#lines + 1] = { text = "LEAVES", kind = "head" } end
+		lines[#lines + 1] = { text = m.sender or "?", value = m.gm and "GM" or ("COD %s"):format(money(m.cod)) }
+	end
+	return lines
+end
 function inbox.panel(t, item)
 	local m = item and item.m
+	if item and item.key == "all" then return t:Lines(takeAllLines()) end
 	if item and item.e then return t:Lines({ { text = item.e.text or "", kind = "title" } }) end
 	if not m then return t:Lines({}) end
 	t:Lines(mailLines(m))

@@ -124,7 +124,18 @@ tool:Draw()
 out.inbox = rows()
 local all = item("all")
 out.all_right, out.all_detail = all.right, all.detail
+do
+	local lay = tool.Lines
+	tool.Lines = function(self, l) LAST_LINES = l return lay(self, l) end
+end
 choose("all")
+do
+	local t = {}
+	for _, l in ipairs(LAST_LINES or {}) do
+		t[#t + 1] = (l.text or "") .. (l.cells and ("[" .. tostring(l.cells[1]) .. " " .. tostring(l.cells[2]) .. "]") or "") .. (l.value and ("=" .. l.value) or "")
+	end
+	out.all_preview = table.concat(t, "|")
+end
 out.all_words = prompt("PAD1")
 pad.cross()
 out.all_call = TAKECALLS()
@@ -318,6 +329,8 @@ def main():
          "mail:4:Trader Joe:Your belt[MAIL],mail:5:Game Master:Restored,mail:6:Bank Alt:gold")
     want("Take all counts what Open All takes: no COD, no GM", (o["all_right"], o["all_detail"]), ("1345c", "4 items"))
     want("Take all's press", (o["all_words"], o["all_call"]), ("Take all", "collect all"))
+    want("beside Take all, what it takes and what it leaves", o["all_preview"],
+         "TAKES|Heavy Leather[20 nil]|Stranglekelp[3 nil]|Light Leather[5 nil]|Silk Gloves[1 nil]|Money[nil 1345c]|LEAVES|Trader Joe=COD 500c|Game Master=GM")
     want("an errand's cross is its own button", o["errand_button"], "WCToolCrossCounter")
     want("a COD mail is dim while the gold is short", o["cod_dim"], True)
     want("a mail's page: its sender", o["mail_title"], "Bank Alt")
