@@ -9,7 +9,8 @@
 -- are ahead and how long they take to leave, the deposit and what the post pays. A gear version the
 -- read lists none of says so on its row, its item's other versions' cheapest beside it. Yours is the player's
 -- auctions with cancel (its cost said first); Collect what the mail holds of the house's (the mailbox's
--- own while it is open, MailModel.lua); Buying is AuctionBuying.lua. Every place is on the tab's
+-- own while it is open, MailModel.lua); Buying is AuctionBuying.lua; Errands, last, the open errands
+-- done at the house (a buy, a post, a scan), each its own press and its state or why it failed. Every place is on the tab's
 -- stack (WC.ToolPage), so the trail says where, circle says where it goes, and the cursor is the one
 -- every press reads. Every row that is an item carries it (ToolPage's tip): the game's tooltip for it
 -- while lit or hovered, a listing's own link where the house gave one. A row's Sell page (triangle on Sell's row; cross on one the reads have no
@@ -453,6 +454,52 @@ function collect.items()
 	return out
 end
 
+-- Errands -------------------------------------------------------------------------------------------
+-- the open errands done at the house (WowCompanion_Errands, OptionalDeps: none without it): a buy, a
+-- post or a scan; each its errand's own press (Errands' PressOf: its macro through the same buy, post
+-- and scan paths as the rest of the page, run as the errand's), at the house alone, and its state:
+-- what of it is done, or why its last press failed
+local ERRAND_ICON = [[Interface\Icons\INV_Misc_Note_01]]
+local errands = { id = "errands", title = "Errands", empty = "None open", layout = "full",
+	icon = function() return ERRAND_ICON end }
+-- the item an errand is about, and its state's words
+local function errandAt(e)
+	local d = e.done or {}
+	if d.bought and d.bought.items then
+		local n, nextId = WC.Errands.BoughtOf(d.bought)
+		return nextId or d.bought.items[1], ("%d of %d bought"):format(n, #d.bought.items)
+	elseif d.bought then
+		return d.bought.item, ("%d of %d bought"):format(d.bought.got or 0, d.bought.count)
+	elseif d.posted then
+		return d.posted.item, ("%d of %d posted"):format(d.posted.got or 0, d.posted.count)
+	elseif d.scanned then
+		return nil, ("scan %s"):format(d.scanned.house)
+	end
+end
+local function houseErrands()
+	local out = {}
+	if not WC.Errands then return out end
+	for _, e in ipairs(WC.Errands.List()) do
+		local d = e.done or {}
+		if d.bought or d.posted or d.scanned then out[#out + 1] = e end
+	end
+	return out
+end
+function errands.head() return gold(), nil, HOUSE_ICON[house()] end
+function errands.items()
+	local out = {}
+	for _, e in ipairs(houseErrands()) do
+		local id, state = errandAt(e)
+		out[#out + 1] = { key = "errand:" .. e.id, name = e.text or WAIT, detail = WC.Errands.FailedWords(e) or state,
+			icon = id and C_Item.GetItemIconByID(id) or ERRAND_ICON, tip = id and "item:" .. id or nil, item = id,
+			press = open() and WC.Errands.PressOf(e) or nil }
+	end
+	return out
+end
+function errands.panel(t, item)
+	if item and item.item then return X.Preview(t, item.item) end
+	t:Lines({})
+end
 
 -- The Counter -------------------------------------------------------------------------------------
 local counter = { id = "counter", title = "Counter" }
@@ -517,6 +564,16 @@ function counter.items()
 		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = X.front }
 	out[#out + 1] = { key = "collect", name = "Collect", detail = w.unknown and ("unknown   %s"):format(ago(w.asOf)) or #w.rows > 0 and ("%d waiting"):format(#w.rows) or "none",
 		right = w.money > 0 and money(w.money) or nil, icon = COLLECT_ICON, go = collect, dim = #w.rows == 0, label = "AT THE MAILBOX" }
+	-- the errands done at the house, last (the player, 2026-12-06: "can the last option be an errands
+	-- integration?"); none without Errands
+	if WC.Errands then
+		local open_, failed = houseErrands(), 0
+		for _, e in ipairs(open_) do if e.failed then failed = failed + 1 end end
+		local says = #open_ > 0 and { ("%d open"):format(#open_) } or { "none" }
+		if failed > 0 then says[#says + 1] = ("%d failed"):format(failed) end
+		out[#out + 1] = { key = "errands", name = "Errands", detail = table.concat(says, ", "), icon = ERRAND_ICON, go = errands,
+			dim = #open_ == 0, label = "ERRANDS" }
+	end
 	return out
 end
 -- beside the doors, what is behind the one under the cursor (the Counter alone was barren, the
@@ -717,6 +774,19 @@ function behind.collect(lines)
 		lines[#lines + 1] = itemLine(r.id, r.name, r.units or 1, r.money and r.money > 0 and money(r.money) or nil)
 	end
 	if w.money > 0 and #w.rows > 1 then lines[#lines + 1] = { text = "Total", value = money(w.money), kind = "title" } end
+end
+function behind.errands(lines)
+	lines[#lines + 1] = { text = "OPEN", kind = "head" }
+	local list = houseErrands()
+	if #list == 0 then none(lines) end
+	for i, e in ipairs(list) do
+		if i > SHOWN then
+			lines[#lines + 1] = { text = ("%d more"):format(#list - SHOWN), kind = "dim" }
+			break
+		end
+		local _, state = errandAt(e)
+		lines[#lines + 1] = { text = e.text or WAIT, value = e.failed and "failed" or state, kind = e.failed and "bad" or nil }
+	end
 end
 function counter.panel(t, item)
 	local lines = {}

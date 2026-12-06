@@ -204,6 +204,13 @@ def load():
     if not child:
         sys.exit("WC.ChildFrame not found in Engine.lua")
     lua.execute(child.group(0))
+    # Errands' own words for a failed press and its press as a row takes it
+    errands = open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua"), encoding="utf-8").read()
+    for name in ("FailedWords", "PressOf"):
+        fn = re.search(r"(?ms)^function E\.%s\(.*?^end$" % name, errands)
+        if not fn:
+            sys.exit("E.%s not found in Errands.lua" % name)
+        lua.execute("local E = WC.Errands " + fn.group(0))
     for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
                  os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"),
                  os.path.join(ROOT, "addon", "WowCompanion_Errands", "ErrandsRoute.lua")):

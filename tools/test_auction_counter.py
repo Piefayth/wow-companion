@@ -362,7 +362,7 @@ do
 			if not ends then faults[#faults + 1] = "no row ends at a container's foot" end
 		end
 	end
-	if shown ~= 2 then faults[#faults + 1] = "the Counter's two runs have " .. shown .. " containers" end
+	if shown ~= 3 then faults[#faults + 1] = "the Counter's three runs have " .. shown .. " containers" end
 	-- the doors are buttons with a line under their name: none is banded (Style.Band)
 	for i, row in pairs(list.painted) do
 		if row.band.shown then faults[#faults + 1] = "door " .. i .. " is banded" end
@@ -939,6 +939,22 @@ local vtips = {}
 for _, it in ipairs(tool.items) do vtips[#vtips + 1] = tostring(it.tip) end
 out.version_tips = table.concat(vtips, ",")
 OPEN = "Horde"
+-- the Errands door, last: the open errands done at the house, each its own press there and its state
+-- or why its last press failed; away, no press
+tool:Home()
+tool.chosen = "errands"
+tool:Draw()
+pad.cross()
+local erows = {}
+for _, it in ipairs(tool.items) do erows[#erows + 1] = ("%s[%s~%s]"):format(it.key, tostring(it.detail), tostring(it.press and it.press.macro)) end
+out.errands = table.concat(erows, ",")
+OPEN = nil
+tool:Draw()
+local away = 0
+for _, it in ipairs(tool.items) do if it.press then away = away + 1 end end
+out.errands_away = away
+OPEN = "Horde"
+tool:Home()
 local misfits = {}
 local function fits(push)
 	for _, w in ipairs(PAGE_WIDTHS) do
@@ -1343,9 +1359,13 @@ def main():
     # count, read by Errands' own functions (a list-only reader threw on the one-item one, 2026-12-05)
     errands = open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua"), encoding="utf-8").read()
     lua.execute("local E = {} WC.Errands = E "
-                "function E.List() return { { text = 'a list', done = { bought = { items = { 2318, 2319 }, got = { [2318] = true } } } }, "
-                "{ text = 'one item', done = { bought = { item = 4234, count = 5, got = 2 } } }, { text = 'no purchase', done = {} } } end")
-    for name in ("Wanted", "BoughtOf"):
+                "function E.List() return { { id = 1, text = 'a list', done = { bought = { items = { 2318, 2319 }, got = { [2318] = true } } } }, "
+                "{ id = 2, text = 'one item', done = { bought = { item = 4234, count = 5, got = 2 } }, press = { label = 'Buy', macro = '/run WCAHBuy(4234, 3)' } }, "
+                "{ id = 4, text = 'post the leather', done = { posted = { item = 2318, count = 4, got = 1 } }, failed = { why = 'house busy', at = 0 }, "
+                "press = { label = 'Post', macro = '/run WCAHPost(2318)' } }, "
+                "{ id = 3, text = 'no purchase', done = { visit = { npc = 5 } } } } end "
+                "function E.Pressing(e) PRESSING = e.id end")
+    for name in ("Wanted", "BoughtOf", "FailedWords", "PressOf"):
         fn = re.search(r"(?ms)^function E\.%s\(.*?^end$" % name, errands)
         if not fn:
             sys.exit("E.%s not found in Errands.lua" % name)
@@ -1372,8 +1392,12 @@ def main():
 
     for m in str(o["misfits"] or "").splitlines():
         problems.append("fit: " + m)
-    want("the Counter's doors, in a visit's order", o["counter"], "scan,selling,yours,buying,collect")
-    want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX")
+    want("the Counter's doors, in a visit's order, Errands last", o["counter"], "scan,selling,yours,buying,collect,errands")
+    want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX,ERRANDS")
+    want("Errands: the house's errands, each its state or why it failed, its own press", o["errands"],
+         "errand:1[1 of 2 bought~nil],errand:2[2 of 5 bought~/run WCAHBuy(4234, 3)],"
+         "errand:4[|cffff806bFailed: house busy|r~/run WCAHPost(2318)]")
+    want("Errands away from the house: no press", o["errands_away"], 0)
     want("circle at the Counter closes the window", o["counter_back"], "Close")
     want("each run's container whole", o["containers"], "")
     # the stand-in's letters are 6 wide: "13,170g" is 42, plus its clearances 12; "1s" fits the least room

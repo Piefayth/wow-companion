@@ -43,6 +43,9 @@
 --   WC.Errands.Remove(idOrText) -> true | nil, why
 --   WC.Errands.Edit(idOrText, { text=, note=, place=, due= }) -> true | nil, why  (done stays)
 --   WC.Errands.List() -> open errands, newest first
+--   WC.Errands.FailedWords(errand) -> what its last press failed by, in the panels' red, nil when none
+--   WC.Errands.PressOf(errand) -> its press as a tool page's row takes it ({ words, secure, macro,
+--     before }: its own button's macro, run as the errand's), nil when done or it has none
 -- done: one or more of the kinds in KIND below, all given holding.
 -- This file is the list and its conditions. What shows it: ErrandsTracker.lua
 -- (under the board), ErrandsRoute.lua (the tab, and the press).
@@ -517,7 +520,7 @@ end
 
 -- Every change to the errands (added, removed, edited, done, their places found again, the plan
 -- followed, the tracker shown or hidden) is told here, once, as ERRANDS_CHANGED on the bus; what shows
--- them listens (the tracker, the Errands tab, Buying's wanted). Their distances, measured every few
+-- them listens (the tracker, the Errands tab, Buying's wanted, the Auction tab's Errands). Their distances, measured every few
 -- seconds, are ERRANDS_MEASURED.
 function E.Changed()
 	WC.Safely("errand pins", drawPins)
@@ -766,6 +769,15 @@ function E.BoughtOf(c)
 	return n, next
 end
 
+-- what its last press failed by, until it is pressed again or done
+function E.FailedWords(e)
+	return e.failed and ("|cffff806bFailed: %s|r"):format(e.failed.why) or nil
+end
+-- cross: the errand's own button, its macro run as the errand's (E.Pressing)
+function E.PressOf(e)
+	if e.doneAt or not (e.press and e.press.macro) then return nil end
+	return { words = e.press.label or "Do it", secure = true, macro = e.press.macro, before = function() E.Pressing(e) end }
+end
 -- an errand's press about to run its macro (its step's button, ErrandsRoute.lua): the auction
 -- house's press it makes is the errand's (WC.Trade.By), and a failure kept from its last press goes
 function E.Pressing(e)

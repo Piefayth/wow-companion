@@ -59,15 +59,6 @@ end
 local function stepName(e)
 	return e.text or "A step"
 end
--- what its last press failed by, under its words in the panels' red, until it is pressed again or done
-local function failedWords(e)
-	return e.failed and ("|cffff806bFailed: %s|r"):format(e.failed.why) or nil
-end
--- cross: the errand's own button, its macro run as the errand's (E.Pressing)
-local function pressOf(e)
-	if e.doneAt or not (e.press and e.press.macro) then return nil end
-	return { words = e.press.label or "Do it", secure = true, macro = e.press.macro, before = function() E.Pressing(e) end }
-end
 
 -- A stop's joint, on the vine and on the route alike: Style.lua's (S.Joint), the stop headed to lit
 local JOINT = S.JOINT
@@ -183,7 +174,7 @@ local function planPlace(plan)
 		for _, s in ipairs(stops) do
 			for i, e in ipairs(s.steps) do
 				-- a step unboxed: a tick when done, an open ring while not, both in the joints' bronze
-				local row = { key = "step:" .. e.id, name = stepName(e), detail = failedWords(e), e = e, stop = s, dim = e.doneAt ~= nil, menu = menu(),
+				local row = { key = "step:" .. e.id, name = stepName(e), detail = E.FailedWords(e), e = e, stop = s, dim = e.doneAt ~= nil, menu = menu(),
 					icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14,
 					tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 } }
 				if i == 1 then
@@ -193,7 +184,7 @@ local function planPlace(plan)
 					for _, x in ipairs(s.steps) do d = d or yards(x) end
 					row.label = { text = s.name or "A stop", right = d or (s.where and "" or "place not read yet"), big = true }
 				end
-				row.press = pressOf(e)
+				row.press = E.PressOf(e)
 				if not e.doneAt and E.Where(e) then
 					row.square = { words = "Guide here", fn = function() E.Aim(e) end }
 				end
@@ -311,8 +302,8 @@ function front.items()
 	-- WAITING's label belongs to the first waiting plan, under the one followed
 	for _, e in ipairs(E.List()) do
 		if not e.plan then
-			local row = { key = "errand:" .. e.id, name = stepName(e), detail = failedWords(e), e = e, right = yards(e), menu = menu(),
-				press = pressOf(e) }
+			local row = { key = "errand:" .. e.id, name = stepName(e), detail = E.FailedWords(e), e = e, right = yards(e), menu = menu(),
+				press = E.PressOf(e) }
 			if first.standing then row.label, first.standing = "STANDING", false end
 			if E.Where(e) then row.square = { words = "Guide here", fn = function() E.Aim(e) end } end
 			out[#out + 1] = row
