@@ -96,10 +96,11 @@ PLACE_MAPS = {"3", "4", "5", "6"}
 
 
 def area_maps():
-    """area -> the maps a quest of it is listed on: the client's UiMapAssignment maps of the area (of
-    PLACE_MAPS' types), else its parent area's (AreaTable's ParentAreaID, a subzone's zone), and so up;
-    an empty set when none has one (an instance's areas, a quest sort such as Crafting). Exact data:
-    a set of more than one map is never chosen from (Pack.records stops on it)."""
+    """area -> (the maps a quest of it is listed on, whether they are an area above it's): the
+    client's UiMapAssignment maps of the area (of PLACE_MAPS' types), else its parent area's
+    (AreaTable's ParentAreaID, a subzone's zone), and so up; an empty set when none has one (an
+    instance's areas, a quest sort such as Crafting). Exact data: a set of more than one map is never
+    chosen from (Pack.records stops on it)."""
     kinds = {r["ID"]: r["Type"] for r in gamedata.table("UiMap")}
     parent = {r["ID"]: r["ParentAreaID"] for r in gamedata.table("AreaTable")}
     own = {}
@@ -109,12 +110,46 @@ def area_maps():
 
     def of(area, seen):
         if own.get(area):
-            return own[area]
+            return own[area], bool(seen)
         up = parent.get(area)
         if up and up != "0" and up not in seen:
             return of(up, seen | {area})
-        return set()
+        return set(), False
     return lambda area: of(str(area), set())
+
+
+def race_ids():
+    """(the bit of each playable race: { race ID: ChrRaces.PlayableRaceBit }), from the client's table"""
+    return {int(r["ID"]): int(r["PlayableRaceBit"]) for r in gamedata.table("ChrRaces")
+            if r.get("PlayableRaceBit") not in (None, "", "-1")}
+
+
+def races_of(mask, bits):
+    """A quest's race mask (16 hex digits: each playable race's PlayableRaceBit) as the races it is
+    for: "*" every playable race, else their IDs ";"-joined; "" with no mask"""
+    if not mask:
+        return ""
+    m = int(mask, 16)
+    ids = sorted(race for race, bit in bits.items() if (m >> bit) & 1)
+    return "*" if len(ids) == len(bits) else ";".join(map(str, ids))
+
+
+def quest_xp():
+    """level -> [the experience of each difficulty]: the client's QuestXP table"""
+    out = {}
+    for r in gamedata.table("QuestXP"):
+        out[int(r["ID"])] = [int(r["Difficulty_%d" % i]) for i in range(10) if ("Difficulty_%d" % i) in r]
+    return out
+
+
+def xp_of(q, table):
+    """A quest's experience: the client's QuestXP row for its level at its difficulty, times its
+    multiplier (EG Link's DATASETS.md); "" when any of them is unknown (a level that scales, -1)"""
+    level, diff, mult = q.get("level"), q.get("xpDifficulty"), q.get("xpMultiplier")
+    row = table.get(level) if isinstance(level, int) else None
+    if row is None or diff is None or mult is None or not 0 <= diff < len(row):
+        return ""
+    return str(int(round(row[diff] * mult)))
 
 
 class Pack:
@@ -317,7 +352,7 @@ class Pack:
                                                   o.get("amount", "")) for o in v.get("objectives") or [])
                 rw = v.get("rewards") or {}
                 q["money"] = rw.get("money", "")
-                q["xp"] = rw.get("xpDifficulty", "")
+                q["xpDifficulty"], q["xpMultiplier"] = rw.get("xpDifficulty"), rw.get("xpMultiplier")
                 q["items"] = ";".join("%d,%d" % (it["itemId"], it.get("count", 1)) for it in rw.get("items") or [])
                 q["choices"] = ";".join("%d,%d" % (it["itemId"], it.get("count", 1)) for it in rw.get("choices") or [])
                 q["build"] = bi
@@ -354,11 +389,12 @@ class Pack:
                                                 pts_str(r["pts"]), ";".join(map(str, sorted(r["offers"]))),
                                                 ";".join(map(str, sorted(r["takes"]))), str(r.get("build", "")),
                                                 str(r.get("sources", "")), pts_str(r["near"])])))
+        bits, xps = race_ids(), quest_xp()
         for i, q in sorted(self.quest.items()):
             out["quest"].append((i, "\t".join([clean(q.get("title")), str(q.get("level", "")), str(q.get("minLevel", "")),
                                                str(q.get("zoneAreaId", "")), str(q.get("nextQuestId", "")),
-                                               str(q.get("raceMask", "")), q.get("obj", ""), str(q.get("money", "")),
-                                               str(q.get("xp", "")), q.get("items", ""), q.get("choices", ""),
+                                               races_of(q.get("raceMask"), bits), q.get("obj", ""), str(q.get("money", "")),
+                                               xp_of(q, xps), q.get("items", ""), q.get("choices", ""),
                                                q.get("side", ""), str(q.get("build", "")),
                                                ";".join(sorted(givers.get(i, []))), ";".join(sorted(enders.get(i, []))),
                                                ";".join(sorted(prev.get(i, []), key=int))])))
@@ -406,15 +442,16 @@ class Pack:
             area = q.get("zoneAreaId")
             if not area:
                 continue
-            maps = maps_of(area)
+            maps, above = maps_of(area)
             if len(maps) > 1:
                 sys.exit("quest %d's area %s is on %d maps (%s): the client's tables name no one" % (i, area, len(maps), sorted(maps)))
             if maps:
-                on.setdefault(min(maps), []).append(i)
+                # a quest of an area within the map's (a subzone, a dungeon's entrance): "q@area"
+                on.setdefault(min(maps), []).append("%d@%s" % (i, area) if above else str(i))
             else:
                 none[area] = none.get(area, 0) + 1
         for m in sorted(on):
-            out["zoneQuests"].append((m, ";".join(map(str, sorted(on[m])))))
+            out["zoneQuests"].append((m, ";".join(sorted(on[m], key=lambda s: int(s.split("@")[0])))))
         self.unlisted = none
         return out
 

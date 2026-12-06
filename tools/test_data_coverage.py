@@ -175,7 +175,7 @@ def records_text(name):
 
 
 RECORDS = records_text(os.path.join("Harvest_Checklist", "Records.lua"))
-FLAGS = set(re.findall(r"(\w+) = true", re.search(r"local FLAGS = \{(.*?)\}", RECORDS, re.S).group(1)))
+FLAGS = set()  # Model.lua's booleans (M.FLAGS), filled as the shapes are read
 TEXT = set(re.findall(r"(\w+) = true", re.search(r"local TEXT = \{(.*?)\}", RECORDS, re.S).group(1)))
 
 
@@ -273,6 +273,7 @@ def harvest_shapes(lua, M):
         for kind in M.BEFORE[s]:
             fields_of[(s, kind)] = lua_list(M.BEFORE[s][kind])
     rows = {kind: lua_list(M.ROWS[kind]) for kind in M.ROWS}
+    FLAGS.update(M.FLAGS)
     for (s, kind), fields in fields_of.items():
         for f in fields:
             names = ["src", "id"] if f == "source" else (["rows." + r for r in rows.get(kind, [])] if f == "rows" else [f])

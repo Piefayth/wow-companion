@@ -237,6 +237,13 @@ function R.QuestLineName(q, map)
 	local info = tab((ask(C_QuestLine and C_QuestLine.GetQuestLineInfo, q, map)))
 	return info and str(info.questLineName)
 end
+-- objective i of quest q in the game's words (its text, as the quest log gives it for a quest the
+-- character holds); nil when the game gives none
+function R.QuestObjective(q, i)
+	local list = tab((ask(C_QuestLog.GetQuestObjectives, q)))
+	local o = list and tab(list[i])
+	return o and str(o.text)
+end
 -- an area's name (AreaTable's: a zone or a part of one); nil when unknown
 function R.AreaName(id) return str((ask(C_Map.GetAreaInfo, id))) end
 -- the character's race ID (UnitRace's third); nil when hidden

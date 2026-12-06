@@ -319,17 +319,19 @@ end
 
 -- What Harvest's records say of quest q (b.quests[q], made at its first): { frequency (the game's:
 -- 1 daily, 2 weekly) and repeatable, as an offer of it last said; trivial = { [character] = whether
--- it was grey to them }; line (its quest line, as a map's quest lines gave it); handin = the newest
--- reward window's { took (items its progress window asked), currencies, rewards, choices (items: n),
--- coin, xp, spells ("id,id"), skill (points), t }; turnin = the newest turn-in's { coin, xp, t };
--- creatures = { [npc] = true } whose tooltips named it; ticks = { [objective] = { have, need, t,
--- maps = { [map] = { {x, y}, ... } } } } where each objective ticked; areas, lines = { [map] = {
--- {x, y}, ... } } where the map put it (its quest areas, the quest lines' offers) }
+-- it was grey to them }; line (its quest line, as a map's quest lines gave it); handin = { [character]
+-- = their newest reward window's { took (items its progress window asked), currencies, rewards,
+-- choices (items: n), coin, xp, spells ("id,id"), skill (points), t } }; turnin = { [character] =
+-- their newest turn-in's { coin, xp, t } } (coin and experience are a character's at their level);
+-- creatures = { [npc] = true } whose tooltips named it; ticks = { [character] = { [objective] = their
+-- newest count { have, need, t } } }; done = { [objective] = { [map] = { {x, y}, ... } } } where any
+-- character's ticked (where it is done); areas, lines = { [map] = { {x, y}, ... } } where the map put
+-- it (its quest areas, the quest lines' offers) }
 local function questOf(b, q)
 	b.quests = b.quests or {}
 	local qf = b.quests[q]
 	if not qf then
-		qf = { trivial = {}, creatures = {}, ticks = {}, areas = {}, lines = {} }
+		qf = { trivial = {}, creatures = {}, handin = {}, turnin = {}, ticks = {}, done = {}, areas = {}, lines = {} }
 		b.quests[q] = qf
 	end
 	return qf
@@ -469,23 +471,26 @@ function B.Add(b, rec, time, character)
 		local was = by[character]
 		if not was or (time and time < was) then by[character] = time or was or 0 end
 		local qf = questOf(b, rec.quest)
-		if newer(qf.handin, time) then
-			qf.handin = { took = counts(rec.items), currencies = counts(rec.currencies), rewards = counts(rec.rewards),
+		if newer(qf.handin[character], time) then
+			qf.handin[character] = { took = counts(rec.items), currencies = counts(rec.currencies), rewards = counts(rec.rewards),
 				choices = counts(rec.choices), coin = rec.coin, xp = rec.xp, spells = rec.spells, skill = rec.skill, t = time }
 		end
 		return side, rec.id
 	elseif kind == "turnin" then
 		if not rec.quest then return nil end
 		local qf = questOf(b, rec.quest)
-		if newer(qf.turnin, time) then qf.turnin = { coin = rec.coin, xp = rec.xp, t = time } end
+		if newer(qf.turnin[character], time) then qf.turnin[character] = { coin = rec.coin, xp = rec.xp, t = time } end
 		return "quest", rec.quest
 	elseif kind == "progress" then
 		if not (rec.quest and rec.objective) then return nil end
 		local qf = questOf(b, rec.quest)
-		local tick = qf.ticks[rec.objective] or { maps = {} }
-		qf.ticks[rec.objective] = tick
+		local mine = qf.ticks[character] or {}
+		qf.ticks[character] = mine
+		local tick = mine[rec.objective] or {}
+		mine[rec.objective] = tick
 		if newer(tick, time) then tick.have, tick.need, tick.t = rec.have, rec.need, time end
-		pointInto(tick.maps, rec.map, rec.x, rec.y)
+		qf.done[rec.objective] = qf.done[rec.objective] or {}
+		pointInto(qf.done[rec.objective], rec.map, rec.x, rec.y)
 		return "quest", rec.quest
 	elseif kind == "questmap" or kind == "questline" then
 		-- where a map put each quest: its quest areas (questmap), its quest lines' offers (questline)

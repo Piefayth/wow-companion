@@ -464,6 +464,9 @@ def fixed():
     rows = {kind: list(names.values()) for kind, names in plain(lua.M.ROWS).items()}
     if rows != harvest.ROWS:
         p.append(f"6 Model.lua's ROWS {rows} are not harvest.py's")
+    flags = set(plain(lua.M.FLAGS))
+    if flags != harvest.FLAGS:
+        p.append(f"6 Model.lua's FLAGS {sorted(flags)} are not harvest.py's {sorted(harvest.FLAGS)}")
     # the lists, hand-ins and vignettes read back, rows and their tables too
     for rec in (
         {"kind": "vendor", "npc": 248201, "map": 1413, "x": 516, "y": 300, "hid": 2, "rows": [

@@ -22,8 +22,9 @@
 --                       grid it was killed in, thousandths of the map), maps = { [map] = kills }, beta (its
 --                       corpses counted on the Forever beta), corpses (all its sources' corpses) }
 --   Cl.Object(id), Cl.Quest(id), Cl.Vendor(id), Cl.Trainer(id), Cl.Flight(id)
---   Cl.QuestsOn(map)    the quests whose zone is on map (the pack's index, from the client's tables:
---                       tools/data/eglink_pack.py's area_maps), their IDs
+--   Cl.QuestsOn(map)    the quests whose log zone is on map (the pack's index, from the client's tables:
+--                       tools/data/eglink_pack.py's area_maps): { { quest, area } }, area the quest's
+--                       own when it is an area within the map's (a subzone, a dungeon's), else nil
 --   Cl.Loot(key)        what a loot source's windows held: { windows, deaths, empty, unknown, items = {
 --                       { item, drops, quantity } }, build, sources }, and its key read once: side ("npc",
 --                       "object", "item", "fishing"), id, the way (spell: a gathering, skinning or opening
@@ -170,8 +171,9 @@ end
 -- a quest: its title, levels, zone (an AreaTable ID), the quest after it and those before it, its
 -- objectives ({ kind ("monster", "item", "object", ...), id, amount }), rewards (money, items,
 -- choices), who gives and who takes it (the records' NPCs and objects), the sides it is for, the races
--- it is for (races: the game's race mask as hex digits, nil when none recorded; Cl.ForRace) and its
--- experience's difficulty (xp: the game's QuestXP column, 0 to 10)
+-- it is for (races: "*" every playable race, else { [race ID] = true }, the pack's from the client's
+-- ChrRaces; nil when none recorded; Cl.ForRace) and its experience (xp: the client's QuestXP at its
+-- level and difficulty, times its multiplier, the pack's; nil for a level that scales)
 function Cl.Quest(id)
 	return cached("quest", id, function(f)
 		local obj = {}
@@ -183,16 +185,13 @@ function Cl.Quest(id)
 		return { title = f[1] ~= "" and f[1] or nil, level = num(f[2]), minLevel = num(f[3]), zone = num(f[4]),
 			next = num(f[5]), objectives = obj, money = num(f[8]), items = counted(f[10]), choices = counted(f[11]),
 			side = f[12], build = num(f[13]), givers = things(f[14]), enders = things(f[15]), prev = prev,
-			races = (f[6] or ""):match("^%x+$"), xp = num(f[9] or "") }
+			races = (f[6] == "*" and "*") or (f[6] and f[6] ~= "" and set(f[6])) or nil, xp = num(f[9] or "") }
 	end)
 end
--- whether race (its ID) is in a quest's race mask (Cl.Quest's races: bit race - 1, hex digits from the
--- right); nil when either is unknown
+-- whether a quest (Cl.Quest's races) is for race (its ID); nil when either is unknown
 function Cl.ForRace(races, race)
-	if not (races and race and race >= 1) then return nil end
-	local digit = tonumber(races:sub(-1 - math.floor((race - 1) / 4), -1 - math.floor((race - 1) / 4)), 16)
-	if not digit then return false end
-	return math.floor(digit / 2 ^ ((race - 1) % 4)) % 2 == 1
+	if not (races and race) then return nil end
+	return races == "*" or races[race] == true
 end
 
 local function ids(f)
@@ -322,7 +321,9 @@ end
 function Cl.QuestsOn(map)
 	local d = data()
 	local out = {}
-	for q in (d and d.zoneQuests and d.zoneQuests[map] or ""):gmatch("%d+") do out[#out + 1] = tonumber(q) end
+	for q, area in (d and d.zoneQuests and d.zoneQuests[map] or ""):gmatch("(%d+)@?(%d*)") do
+		out[#out + 1] = { quest = tonumber(q), area = tonumber(area) }
+	end
 	return out
 end
 

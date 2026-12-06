@@ -549,6 +549,15 @@ for schema = 1, 21 do
 	M.BEFORE[schema].edge = M.BEFORE[schema].edge or { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
 		"alpha", "range", "tap", "combat", "target", "threat", "speed", "runspeed" }
 end
+-- The fields (and rows' values) that are booleans, written "1" and "0": a reader turns them back
+-- into true and false by this set (Records.lua; tools/harvest.py's FLAGS is the same set), never by
+-- the word ("0" is a true value in Lua)
+M.FLAGS = {}
+for _, name in ipairs({ "tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy",
+	"pvp", "behind", "late", "loading", "purchasable", "queststart", "related", "trivial", "repeatable", "selectable", "combat",
+	"target", "mine" }) do
+	M.FLAGS[name] = true
+end
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies", "purchasable", "queststart" },
 	trainer = { "spell", "cost", "level", "rank", "state", "item" },

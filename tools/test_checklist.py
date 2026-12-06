@@ -157,6 +157,8 @@ def main():
             seen.append(progress())
         check(parts == want, "run %d: Records read in %d parts %s" % (run, len(stops), parts))
         check(progress() == len(text.encode()), "run %d: a read reader's progress %d of %d bytes" % (run, progress(), len(text.encode())))
+        if run == 0:
+            check_flags(lua, M, Rec, check)
         old = []
         Rec.Read("0 session time=7\n3 unit plate 3242 12 normal 2 - 1413 501 499\n4 can 1 4 1 1", lambda r, t: old.append((plain(r), t)))
         check(old == [({"kind": "session", "time": 7}, 7), ({"kind": "unit", "via": "plate", "npc": 3242, "level": 12, "class": "normal",
@@ -596,6 +598,29 @@ DUMP = """function(v)
 	end
 	return dump(v)
 end"""
+
+
+def check_flags(lua, M, Rec, check):
+    """3: every boolean (Model.lua's FLAGS), a field or a row's value, read back as the true or false
+    it was written, false never a "0" (a true value in Lua)"""
+    flags = set(plain(M.FLAGS))
+    for kind, fields in plain(M.FIELDS).items():
+        fields = list(fields.values()) if isinstance(fields, dict) else fields
+        rows = plain(M.ROWS[kind]) if M.ROWS[kind] else []
+        rows = list(rows.values()) if isinstance(rows, dict) else rows
+        cases = [(f, None) for f in fields if f in flags] + [("rows", r) for r in rows if r in flags]
+        for field, row in cases:
+            for v in (False, True):
+                rec = {"kind": kind}
+                if row:
+                    rec["rows"] = [{rows[0]: 1, row: v}]
+                else:
+                    rec[field] = v
+                got = []
+                Rec.Read(M.Line(to_lua(lua, {"kind": "session", "time": 1, "schema": SCHEMA}), 0) + "\n" + M.Line(to_lua(lua, rec), 1),
+                         lambda r, t: got.append(plain(r)))
+                said = got[-1]["rows"][0].get(row) if row else got[-1].get(field)
+                check(said is v, "3: %s's %s written %s read back %r" % (kind, row or field, v, said))
 
 
 def ids(rnd, quests, most):

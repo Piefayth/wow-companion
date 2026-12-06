@@ -2687,7 +2687,8 @@ function M.questSections(q)
 	if Q then
 		local kind = join({ M.FREQUENCY[Q.frequency], Q.repeatable and "repeatable" or nil, Q.trivial[me()] and "grey to you" or nil }, ", ")
 		if kind ~= "" then rows[#rows + 1] = { key = "q:kind", name = "Kind", right = kind } end
-		if Q.line then rows[#rows + 1] = { key = "q:line", name = "Quest line", right = R.QuestLineName(q, Q.lineMap) or tostring(Q.line) } end
+		local line = Q.line and R.QuestLineName(q, Q.lineMap) -- never a bare ID: a line the game names
+		if line then rows[#rows + 1] = { key = "q:line", name = "Quest line", right = line } end
 	end
 	section("Quest", rows, "")
 	local gives, takes = {}, {}
@@ -2702,9 +2703,18 @@ function M.questSections(q)
 	table.sort(takes, byDistance)
 	section("Given by", gives)
 	section("Handed in at", takes)
-	-- what it gave (the newest reward window: what it offered, the newest turn-in: the coin and
-	-- experience it paid) and what its hand-in took
-	local h, tn = Q and Q.handin, Q and Q.turnin
+	-- what it gave and took, as one character's records say: this character's newest reward window
+	-- (what it offered, what its hand-in took) and their turn-in after it (the coin and experience it
+	-- paid them, at their level); with none of theirs, another character's, the section saying so
+	local who = Q and (Q.handin[me()] or Q.turnin[me()]) and me()
+	if Q and not who then
+		local best
+		for c, h in pairs(Q.handin) do if not best or (h.t or 0) > best then who, best = c, h.t or 0 end end
+		if not who then for c, tn in pairs(Q.turnin) do if not best or (tn.t or 0) > best then who, best = c, tn.t or 0 end end end
+	end
+	local h, tn = who and Q.handin[who], who and Q.turnin[who]
+	if h and tn and h.t and tn.t and tn.t < h.t then tn = nil end -- a turn-in before the window: another time's
+	local whose = who and who ~= me() and "another character" or ""
 	rows = {}
 	local function items(list, words, keyPrefix)
 		local ids = {}
@@ -2732,14 +2742,14 @@ function M.questSections(q)
 		end
 		if (h.skill or 0) > 0 then rows[#rows + 1] = { key = "q:skill", name = "Skill points", right = tostring(h.skill) } end
 	end
-	local coin = tn and tn.coin or h and h.coin
+	local coin = (tn and tn.coin) or (h and h.coin)
 	if (coin or 0) > 0 then rows[#rows + 1] = { key = "q:coin", name = "Coin", right = money(coin), icon = COIN_ICON } end
-	local xp = tn and tn.xp or h and h.xp
+	local xp = (tn and tn.xp) or (h and h.xp)
 	if (xp or 0) > 0 then rows[#rows + 1] = { key = "q:xp", name = "Experience", right = tostring(xp) } end
-	section("Gives", rows, "")
+	section("Gives", rows, whose)
 	rows = {}
 	items(h and h.took, nil, "q:took:")
-	section("Asks", rows)
+	section("Asks", rows, whose ~= "" and whose or nil)
 	-- the creatures whose tooltips named it
 	rows = {}
 	for npc in pairs(Q and Q.creatures or {}) do
@@ -2751,18 +2761,19 @@ function M.questSections(q)
 	end
 	table.sort(rows, byDistance)
 	section("For it", rows)
-	-- where each objective ticked (its newest count), where the map put the quest and its offer
+	-- where each objective was done (any character's ticks), by the game's words of it, with this
+	-- character's newest count; where the map put the quest and its offer
 	rows = {}
 	local objectives = {}
-	for i in pairs(Q and Q.ticks or {}) do objectives[#objectives + 1] = i end
+	for i in pairs(Q and Q.done or {}) do objectives[#objectives + 1] = i end
 	table.sort(objectives)
+	local mine = Q and Q.ticks[me()] or {}
 	for _, i in ipairs(objectives) do
-		local tick = Q.ticks[i]
-		local count = tick.have and tick.need and ("%d/%d"):format(tick.have, tick.need) or nil
-		for _, r in ipairs(M.placeRows("q:tick:" .. i .. ":", tick.maps, join({ ("Objective %d"):format(i), count }, "  "), ART.log)) do
-			rows[#rows + 1] = r
-		end
-		if not next(tick.maps) then rows[#rows + 1] = { key = "q:tick:" .. i, name = ("Objective %d"):format(i), right = count or "" } end
+		local tick = mine[i]
+		local count = tick and tick.have and tick.need and ("%d/%d"):format(tick.have, tick.need) or nil
+		local name = join({ R.QuestObjective(q, i) or ("Objective %d"):format(i), count }, "  ")
+		for _, r in ipairs(M.placeRows("q:tick:" .. i .. ":", Q.done[i], name, ART.log)) do rows[#rows + 1] = r end
+		if not next(Q.done[i]) then rows[#rows + 1] = { key = "q:tick:" .. i, name = name, right = "" } end
 	end
 	for _, r in ipairs(M.placeRows("q:area:", Q and Q.areas or {}, "Quest area", ART.log)) do rows[#rows + 1] = r end
 	for _, r in ipairs(M.placeRows("q:offer:", Q and Q.lines or {}, "Offered", ART.quest)) do rows[#rows + 1] = r end
@@ -2771,19 +2782,22 @@ function M.questSections(q)
 	return out
 end
 
--- the quests other players' records put on map (Claims' QuestsOn: by each quest's zone), a row each,
--- by level then name: its page a press away
+-- the quests whose log zone other players' records put on map (Claims' QuestsOn; a quest's log zone,
+-- not where it is done), a row each by level then name, one of an area within the map (a subzone, a
+-- dungeon) saying the area; its title the game's once the row is painted (fill: never every row's
+-- asked of the server at once), till then theirs
 function M.zoneQuestRows(map)
 	local out = {}
-	for _, q in ipairs(C.Claims.QuestsOn(map)) do
-		local c = C.Claims.Quest(q)
-		out[#out + 1] = { key = "quest:" .. q, name = questTitle(q) or "A quest the game has not sent yet", atlas = ART.quest,
-			right = c and c.level and ("level %d"):format(c.level) or "", level = c and c.level or 0, link = { quest = q },
-			go = P.thing("quest:" .. q), dim = true }
+	for _, z in ipairs(C.Claims.QuestsOn(map)) do
+		local q, c = z.quest, C.Claims.Quest(z.quest)
+		out[#out + 1] = { key = "quest:" .. q, quest = q, name = c and c.title or "A quest the game has not sent yet", atlas = ART.quest,
+			right = join({ c and c.level and c.level > 0 and ("level %d"):format(c.level) or nil, z.area and (R.AreaName(z.area) or ("area %d"):format(z.area)) or nil }, "  "),
+			level = c and c.level or 0, link = { quest = q }, go = P.thing("quest:" .. q), dim = true, fill = M.zoneQuestFill }
 	end
 	table.sort(out, function(a, b) return a.level < b.level or (a.level == b.level and (a.name < b.name or (a.name == b.name and a.key < b.key))) end)
 	return out
 end
+function M.zoneQuestFill(it) it.name = questTitle(it.quest) or it.name end
 -- a row for a thing other players' records name (an NPC's or object's ID): its page when the book
 -- holds it (an unseen entry for one only they saw), else its name alone
 function M.claimThingRow(t, right)
@@ -2819,14 +2833,14 @@ function M.claimQuestSections(q, gives, takes)
 	local CLAIM = " (others)"
 	local rows = {}
 	if c.level then rows[#rows + 1] = { key = "cq:level", name = "Level", right = c.minLevel and c.minLevel ~= c.level and ("%d, taken from %d"):format(c.level, c.minLevel) or tostring(c.level), dim = true } end
-	-- where it is (its zone, the game's name of the area), whether it is for this character's race (a
-	-- mask of some races only), its experience's difficulty (the game's QuestXP column)
-	if c.zone then rows[#rows + 1] = { key = "cq:zone", name = "Zone", right = R.AreaName(c.zone) or ("Area %d"):format(c.zone), dim = true } end
-	if c.races and not c.races:match("^[fF]+$") then
+	-- its log zone (the game's name of the area), whether it is for this character's race (when it is for
+	-- some races only), its experience (the pack's, from the client's QuestXP)
+	if c.zone then rows[#rows + 1] = { key = "cq:zone", name = "Log zone", right = R.AreaName(c.zone) or ("Area %d"):format(c.zone), dim = true } end
+	if c.races and c.races ~= "*" then
 		local ours = C.Claims.ForRace(c.races, R.PlayerRace())
 		rows[#rows + 1] = { key = "cq:race", name = "Race", right = ours and "yours" or ours == false and "not yours" or "some races", dim = true }
 	end
-	if c.xp then rows[#rows + 1] = { key = "cq:xp", name = "Experience", right = ("difficulty %d"):format(c.xp), dim = true } end
+	if c.xp then rows[#rows + 1] = { key = "cq:xp", name = "Experience", right = tostring(c.xp), dim = true } end
 	for _, pq in ipairs(c.prev) do
 		rows[#rows + 1] = { key = "cq:prev:" .. pq, name = questTitle(pq) or "A quest the game has not sent yet", right = "before it",
 			atlas = ART.quest, link = { quest = pq }, go = P.thing("quest:" .. pq), dim = true }
@@ -3074,7 +3088,7 @@ function M.of(ent)
 		-- the quests other players' records put in this zone, their first SHOW and a door to all
 		local qs = M.zoneQuestRows(place.arg)
 		if #qs > 0 then
-			items[#items + 1] = { heading = "Quests (others)", right = tostring(#qs), key = "head:zq" }
+			items[#items + 1] = { heading = "Quests logged here (others)", right = tostring(#qs), key = "head:zq" }
 			for i, r in ipairs(qs) do
 				if i > SHOW and #qs > SHOW + 1 then
 					items[#items + 1] = { key = "all:zq", name = ("All %d"):format(#qs), right = "",

@@ -185,7 +185,9 @@ C_Calendar = { GetMonthInfo = function() return { month = 5, year = 2026, numDay
 	GetNumDayEvents = function(offset, day) return (offset == 0 and day == 5) and 1 or 0 end,
 	GetDayEvent = function() return { eventID = 141, calendarType = "HOLIDAY", title = "Children's Week" } end }
 C_QuestLog = { IsQuestFlaggedCompleted = function() return false end, GetTitleForQuestID = function() return nil end,
-	ReadyForTurnIn = function(q) return q % 3 == 0 end, IsOnQuest = function(q) return q % 3 == 1 end, RequestLoadQuestByID = function() end }
+	ReadyForTurnIn = function(q) return q % 3 == 0 end, IsOnQuest = function(q) return q % 3 == 1 end,
+	RequestLoadQuestByID = function() QUEST_ASKS = (QUEST_ASKS or 0) + 1 end,
+	GetQuestObjectives = function(q) if q == 3 then return { { text = "Wolves slain" } } end end }
 -- a creature's tooltip: its name, then (every fourth) its title, or (the next) the level line the
 -- title reader must leave alone; the rest give none (the item source names them)
 TOOLTIP_UNIT_LEVEL = "Level %s"
@@ -1773,7 +1775,7 @@ def planted(lua, M):
              related=True, quests="3"),
         {"kind": "progress", "quest": 3, "objective": 1, "have": 2, "need": 8, "map": MAP, "x": 310, "y": 690},
         {"kind": "questmap", "map": MAP, "rows": [{"quest": 3, "x": 320, "y": 680, "type": 0}]},
-        {"kind": "questline", "map": MAP, "rows": [{"quest": 5, "line": 77, "x": 700, "y": 300}]},
+        {"kind": "questline", "map": MAP, "rows": [{"quest": 5, "line": 77, "x": 700, "y": 300}, {"quest": 6, "line": 88, "x": 710, "y": 300}]},
         {"kind": "offer", "src": "npc", "id": 2, "window": "quest", "rows": [{"quest": 3, "state": "ready"}]},
         {"kind": "unit", "via": "plate", "npc": 50, "level": 5, "class": "normal", "reaction": 5, "map": MAP, "x": 500, "y": 500},
         # creature 60, only seen while a holiday (event 141) was on: the calendar's answers around it
@@ -1946,10 +1948,14 @@ CompendiumEGLink.npc[8] = "Seen Vendor\t\tH\t30\t30\t0\t7\tmerchant;binder\t" ..
 CompendiumEGLink.vendor[8] = "WARES\t1\t4"
 -- a quest of theirs: given at the claimed vendor, handed in at the seen one, asking three of the
 -- wolf and two of an item, giving an item, before quest 778
-CompendiumEGLink.quest[777] = "Claimed Errand\t12\t9\t14\t778\t00000000000000b2\tmonster,901,3;item,159,2\t250\t5\t2589,1\t\tH\t1\tn900\tn8\t"
+CompendiumEGLink.quest[777] = "Claimed Errand\t12\t9\t14\t778\t2;95\tmonster,901,3;item,159,2\t250\t1450\t2589,1\t\tH\t1\tn900\tn8\t"
 -- both on the zone's map by their zones (the pack's index, eglink_pack's area_maps)
-CompendiumEGLink.zoneQuests = { [m] = "777;778" }
-CompendiumEGLink.quest[778] = "Claimed Errand Two\t13\t9\t\t\t\t\t\t\t\t\tH\t1\t\t\t777"
+-- 778 of an area within the zone (area 14): it says the area; 1000 to 1299 none of theirs records
+-- (a zone of hundreds: only the rows painted ask the game for their titles)
+local many = { "777", "778@14" }
+for q = 1000, 1299 do many[#many + 1] = tostring(q) end
+CompendiumEGLink.zoneQuests = { [m] = table.concat(many, ";") }
+CompendiumEGLink.quest[778] = "Claimed Errand Two\t13\t9\t\t\t95\t\t\t\t\t\tH\t1\t\t\t777"
 -- item 159: sold by the claimed vendor, dropped by the wolf (2 of 5 looted), from a clam they
 -- opened (an object Harvest never saw: it becomes an unseen entry no list holds), from an object
 -- they record nothing else of (no entry: a row with its ID), and from a container item; the wolf's
@@ -2141,9 +2147,11 @@ local _, took = rowsOf("quest:1", "Asks")
 if took ~= "q:took:104=x3" then problem("quest 1's Asks: %s", took) end
 local _, forIt = rowsOf("quest:3", "For it")
 if not forIt:find("npc:3=", 1, true) then problem("quest 3's For it: %s", forIt) end
+-- a progress of another character's never this character's count
+B.Add(book, { kind = "progress", quest = 3, objective = 1, have = 7, need = 8, map = MAP, x = 330, y = 670 }, NOW + 30, "c2")
 local where = section("quest:3", "Where")
 local tick = where and where.rows[1]
-if not (tick and tick.key == "q:tick:1:" .. MAP and tick.name == "Objective 1  2/8" and tick.right == "Test Zone" and tick.placed and #tick.placed.spots == 1) then
+if not (tick and tick.key == "q:tick:1:" .. MAP and tick.name == "Wolves slain  2/8" and tick.right == "Test Zone" and tick.placed and #tick.placed.spots >= 1) then
 	problem("quest 3's Where, its objective: %s %s %s", tostring(tick and tick.key), tostring(tick and tick.name), tostring(tick and tick.right))
 end
 if not (where and where.rows[2] and where.rows[2].key == "q:area:" .. MAP and where.rows[2].name == "Quest area") then problem("quest 3's Where, its area") end
@@ -2151,22 +2159,44 @@ local _, kind = rowsOf("quest:5", "Quest")
 if kind ~= "q:kind=daily, repeatable, grey to you,q:line=Line A" then problem("quest 5's Quest: %s", kind) end
 local _, offered = rowsOf("quest:5", "Where")
 if offered ~= "q:offer:" .. MAP .. "=Test Zone" then problem("quest 5's Where: %s", offered) end
+-- a quest line the game does not name: no row (never a bare ID)
+local _, six = rowsOf("quest:6", "Quest")
+if six:find("q:line", 1, true) then problem("quest 6's unnamed line shown: %s", six) end
+-- Gives: this character's records alone; another's newer window never mixed in, and a quest only
+-- another character handed in says so
+B.Add(book, { kind = "handin", src = "npc", id = 2, quest = 1, rewards = { [108] = 1 }, coin = 999, xp = 1 }, NOW + 40, "c2")
+local _, gave1 = rowsOf("quest:1", "Gives")
+if gave1:find("108", 1, true) or not gave1:find("q:coin=160c", 1, true) then problem("quest 1's Gives mixed in another character's: %s", gave1) end
+B.Add(book, { kind = "handin", src = "npc", id = 2, quest = 9, coin = 50, xp = 300 }, NOW + 50, "c2")
+local nine = section("quest:9", "Gives")
+if not (nine and nine.right == "another character" and #nine.rows == 2) then problem("quest 9's Gives, another character's: %s", tostring(nine and nine.right)) end
 local _, theirs = rowsOf("quest:777", "Quest (others)")
-for _, want in ipairs({ "cq:zone=Durotar", "cq:race=yours", "cq:xp=difficulty 5" }) do
+for _, want in ipairs({ "cq:zone=Durotar", "cq:race=yours", "cq:xp=1450" }) do
 	if not theirs:find(want, 1, true) then problem("quest 777's Quest (others) lacks %s: %s", want, theirs) end
 end
-if C.Claims.ForRace("00000000000000b1", 2) ~= false or C.Claims.ForRace("00000000000000b1", 1) ~= true or C.Claims.ForRace("80", 8) ~= true then
-	problem("Claims.ForRace misreads a race mask")
+local _, theirs8 = rowsOf("quest:778", "Quest (others)")
+if not theirs8:find("cq:race=not yours", 1, true) then problem("quest 778, for Skyborne alone: %s", theirs8) end
+local sky = C.Claims.Quest(778).races
+if C.Claims.ForRace(sky, 95) ~= true or C.Claims.ForRace(sky, 2) ~= false or C.Claims.ForRace("*", 33) ~= true then
+	problem("Claims.ForRace misreads a quest's races")
 end
--- the zone's list holds the quests others put in it, by level, each a door to its page
+-- the zone's list holds the quests whose log zone others put in it, by level, each a door to its page,
+-- one of an area within the zone saying it; a list of hundreds asks the game only for the rows painted
+QUEST_ASKS = 0
 local zq = {}
-for _, r in ipairs(M.zoneQuestRows(MAP)) do zq[#zq + 1] = r.key .. "=" .. r.right end
-if table.concat(zq, ",") ~= "quest:777=level 12,quest:778=level 13" then problem("the zone's quests (others): %s", table.concat(zq, ",")) end
+for i, r in ipairs(M.zoneQuestRows(MAP)) do if i <= 2 then zq[#zq + 1] = r.key .. "=" .. r.right end end
+if table.concat(zq, ",") ~= "quest:1000=,quest:1001=" then problem("the zone's quests by level: %s", table.concat(zq, ",")) end
+local named = {}
+for _, r in ipairs(M.zoneQuestRows(MAP)) do if r.quest == 777 or r.quest == 778 then named[#named + 1] = r.key .. "=" .. r.right end end
+if table.concat(named, ",") ~= "quest:777=level 12,quest:778=level 13  Durotar" then problem("the zone's quests (others): %s", table.concat(named, ",")) end
 UI.push(C.BookPlaces.list("zone", MAP, "Test Zone"))
 frames(2)
 local headed = false
 for _, it in ipairs(UI.items) do if it.key == "head:zq" then headed = true end end
-if not headed then problem("the zone's list has no Quests (others) heading") end
+if not headed then problem("the zone's list has no Quests logged here (others) heading") end
+UI.push(C.BookPlaces.list("zonequests", MAP, "Test Zone: quests (others)"))
+frames(2)
+if QUEST_ASKS > 60 then problem("a zone's %d quests asked the game for %d titles at once", #M.zoneQuestRows(MAP), QUEST_ASKS) end
 while C.BookNav:Depth() > 1 do UI.pop() end
 local clam = book.objects[903]
 if not (clam and clam.unseen) then problem("the claimed clam 903: %s", tostring(clam and clam.unseen)) end
