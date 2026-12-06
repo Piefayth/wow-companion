@@ -934,7 +934,10 @@ function X.BuyPlace(id, opts)
 			since = time()
 			remember(id)
 		end,
-		icon = function() return itemIcon(id) end }
+		icon = function() return itemIcon(id) end,
+		-- the page is one item's: under the panel's facts wherever the row lit has no item of its own
+		-- (a commodity's Quantity and Buy)
+		tip = function() return "item:" .. id end }
 	local function leave()
 		local p = T().Pending()
 		if p and p.id == id and p.state ~= "sent" then T().CancelPurchase("left") end
@@ -996,6 +999,11 @@ function X.BuyPlace(id, opts)
 		local coin = { 3 }
 		bp = { id = "bid:" .. auctionID, title = "Bid", head = place.head, leave = place.leave, hidden = place.hidden,
 			icon = place.icon, empty = "Gone: sold or ended" }
+		-- the auction's own item (its link, a version's), under the panel's facts
+		function bp.tip()
+			local a = auctionOf(auctionID)
+			return a and (a.link or "item:" .. id) or nil
+		end
 		function bp.items(tool_)
 			local a, buyout = auctionOf(auctionID)
 			if not a then return {} end
@@ -1111,7 +1119,8 @@ function X.BuyPlace(id, opts)
 		local vp = versionPlaces[bonus]
 		if vp then return vp end
 		vp = { id = "buy:" .. id .. ":" .. bonus, title = WAIT, head = place.head, leave = place.leave, hidden = place.hidden,
-			icon = place.icon, panel = function(tool_, item) return place.panel(tool_, item) end }
+			icon = place.icon, panel = function(tool_, item) return place.panel(tool_, item) end,
+			tip = function() return B.VersionLink(id, bonus) end }
 		function vp.items()
 			vp.square = open() and refresh or nil
 			vp.title = X.VersionName(id, bonus)
@@ -1234,14 +1243,19 @@ function X.BuyPlace(id, opts)
 			if #reads > 0 then
 				tool.chart:Plot(reads, rungs[reach] and rungs[reach].each or nil, nil, 14 * 86400, time(), false)
 			end
+			-- six rungs, or as many as the quantity reaches; in a panel with fewer lines than that
+			-- (two kept for the house's words under them) the far ones are one line, counted
 			local most = 1
-			local shown = math.min(#rungs, math.max(6, reach))
+			local wanted = math.min(#rungs, math.max(6, reach))
+			local shown = math.min(wanted, math.max(1, tool:LinesFit() - 2))
+			if shown < wanted then shown = math.max(1, shown - 1) end
 			for i = 1, shown do most = math.max(most, rungs[i].count) end
 			for i = 1, shown do
 				local r = rungs[i]
 				lines[#lines + 1] = { text = money(r.each), count = "x" .. WC.Style.Count(r.count), bar = r.count / most,
 					lit = i <= reach, mark = r.mine and MINE or (i <= reach and BRONZE or nil) }
 			end
+			if shown < wanted then lines[#lines + 1] = { text = ("%d more prices"):format(wanted - shown), kind = "dim" } end
 		end
 		local no = refused()
 		if no then lines[#lines + 1] = { text = no, kind = "bad" } end

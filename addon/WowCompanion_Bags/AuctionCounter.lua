@@ -264,6 +264,11 @@ local function sellPlace(key)
 	local coin = { 3 } -- the coin chosen while the price is being set (X.MoneyRow's)
 	local icon
 	place.icon = function() return icon end
+	-- the page is one item's: its rows are the post's values, the item under the panel's facts
+	function place.tip()
+		local e = planEntry(key)
+		return e and (e.link or "item:" .. e.id) or nil
+	end
 	function place.items(tool_)
 		local e = planEntry(key)
 		if not e then return {} end

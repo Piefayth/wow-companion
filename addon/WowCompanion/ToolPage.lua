@@ -29,7 +29,9 @@
 -- own above tool.linesTop), head = fn(tool) -> the band's right words, an age (Small, left of them), a picture (between them: a house's banner), icon = fn(tool) -> icon, atlas
 -- (the resting slab's, when the place has no rows), progress = fn(tool) -> done, total, words (a bar under the band while something is
 -- read), enter = fn(tool)
--- (pushed), leave = fn(tool) (popped or left), views = fn(tool) -> { chips = { { key, name, dim } }, reversed (the
+-- (pushed), leave = fn(tool) (popped or left), tip = fn(tool) -> the place's own item (a link, or
+-- "item:<id>": the page of one item, whose rows are its values; shown as a row's tip is, under the
+-- panel's lines, while the row shown has none of its own), views = fn(tool) -> { chips = { { key, name, dim } }, reversed (the
 -- chosen chip marked: the list turned round),
 -- chosen, pick = fn(key) } (a list's ways of reading it, Style.Chips along the well's top: left and
 -- right step them where the row has no sideways value of its own), empty = words when it has no rows, clear = fn(tool) ->
@@ -1039,8 +1041,9 @@ function WC.ToolPage(p, home, name, messages, events)
 		if self.hovered and WC.Mouse() then
 			for _, it in ipairs(items) do if it.key == self.hovered then shown = it break end end
 		end
-		-- its lines read once, before the panel is laid
-		self.itemTip = self.layout ~= "full" and shown and shown.tip or nil
+		-- its item: the row's, else the place's own; its lines read once, before the panel is laid
+		local item = shown and shown.tip or place.tip and place.tip(self) or nil
+		self.itemTip = self.layout ~= "full" and item or nil
 		local tipLines = self.itemTip and S.ItemTip(self.itemTip)
 		self.itemLines = tipLines and #tipLines > 0 and tipLines or nil
 		if place.panel then place.panel(self, shown) else self:Lines({}) end

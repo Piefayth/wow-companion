@@ -666,6 +666,7 @@ out.more_words = prompt("PAD4")
 pad.triangle()
 out.sell_trail = header()
 out.sell_page = rows()
+out.sell_page_item = ITEM()
 out.sell_first = tool.chosen
 pad.move(1, 0) -- the price, a place up the ladder
 out.page_up = WC.AuctionAsking("4234")
@@ -814,6 +815,21 @@ local function shown(want)
 end
 tool:Push(WC.AuctionBuying.BuyPlace(4234))
 out.ladder = rows()
+out.buy_page_item = ITEM()
+-- its ladder in a panel with fewer lines than rungs: the far ones one counted line, none under the foot
+do
+	local real, said = tool.Lines, nil
+	tool.Lines = function(self, lines) said = lines return real(self, lines) end
+	local high = tool.detail:GetHeight()
+	tool:Draw()
+	local whole = #said
+	tool.detail:SetHeight(72)
+	tool:Draw()
+	out.buy_ladder_low = ("%s of %d: %s"):format(tostring(#said < whole), #said, tostring(said[#said].text))
+	tool.detail:SetHeight(high)
+	tool.Lines = real
+	tool:Draw()
+end
 out.buy_first = tool.chosen
 out.qty_right = rowOf("units").right
 out.qty_number = rowOf("units").number.text
@@ -941,6 +957,7 @@ do
 	local keys = {}
 	for _, it in ipairs(tool.items) do keys[#keys + 1] = it.key .. "=" .. tostring(it.right) end
 	out.bid_page = keys and table.concat(keys, ",")
+	out.bid_page_item = ITEM()
 	tool.chosen = "place"
 	tool:Draw()
 	out.bid_button = pad.crossButton()
@@ -2557,6 +2574,10 @@ def main():
     want("triangle on a row names its Sell page", o["more_words"], "Set up")
     want("the trail in a Sell page", o["sell_trail"], "Counter  >  Sell  >  Heavy Leather")
     want("a Sell page's rows", o["sell_page"], "price,units,length,post")
+    want("a page of one item names its own for the panel: a kind's Sell page its bag item's link", o["sell_page_item"], "L4234")
+    want("a commodity's Buy page its item", o["buy_page_item"], "item:4234")
+    want("its ladder in a low panel: the far rungs one counted line", o["buy_ladder_low"], "true of 2: 2 more prices")
+    want("a Bid page its auction's own link", o["bid_page_item"], "cinch-owl")
     want("cross on Price sets it", o["set_words"], "Set")
     want("the money field's keys", o["edit_keys"], "Done|Coin|Fewer / more")
     want("the money field: the price, its largest coin chosen", o["edit_field"], "190,2")
