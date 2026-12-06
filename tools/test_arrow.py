@@ -15,6 +15,8 @@ Random players, facings and aims, the arrow's one frame after each:
      no aim
   7. WC.Arrow.Look: Arrowhead and Broad each on every layer of the needle (bodies blended, highlights added);
      a name of no look changes nothing
+  8. the committed sheets: each frame's tip where its heading puts it (the tool's tilt), within 8 degrees,
+     and nothing in a frame's 2 px margin
 The stand-in's conventions are the game's as Providers/Nav.lua's world and here read them (north and west
 yards, facing 0 north growing toward the west, SetRotation counterclockwise): the test holds the arrow to
 them, not them to the game, which only the game can.
@@ -104,7 +106,8 @@ def main():
             same = lambda u, v: list(u.coords.values()) == list(v.coords.values())
             if not (same(layers[2], layers[0]) and same(layers[3], layers[1])):
                 return None
-            if (i0 + 1) % 64 != i1 or abs(layers[0].alpha + frac - 1) > 1e-9 or layers[2].alpha != layers[0].alpha:
+            # the body's lower frame whole under the upper at its share; the highlights summing to one
+            if (i0 + 1) % 64 != i1 or layers[0].alpha != 1 or abs(layers[2].alpha + frac - 1) > 1e-9 or layers[3].alpha != frac:
                 return None
             return (i0 + frac) / 64 * 2 * math.pi
     needle = Needle()
@@ -184,13 +187,40 @@ def main():
     bars, notches, done = textures[4:28:2], textures[5:28:2], textures[28]
     # the looks the player judges: each its own sheets on every layer; a name of none changes nothing
     for look in ("Broad", "Arrowhead"):
-        if lua.eval("WC.Arrow.Look")(look) != look or not all(t.texture.endswith(look + ("Body-1" if n < 2 else "Shine-1"))
+        if lua.eval("WC.Arrow.Look")(look) != look or not all(t.texture.endswith(look + ("Body-2" if n < 2 else "Shine-2"))
                                                              for n, t in enumerate(layers)):
             problems.append("7: the look %s is not shown on the needle's layers" % look)
     if lua.eval("WC.Arrow.Look")("Barbed") != "Arrowhead":
         problems.append("7: a look of none changed the needle")
     if [t.blend for t in layers] != ["BLEND", "BLEND", "ADD", "ADD"]:
         problems.append("7: the needle's layers blend %s" % [t.blend for t in layers])
+    # 8: the sheets themselves: frame i's tip where a turn of i / 64 counterclockwise puts it, seen from the
+    # tool's tilt (ELEVATION), and nothing drawn in a frame's margin
+    from PIL import Image
+    art = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Nav", "Art")
+    for look in ("Arrowhead", "Broad"):
+        sheet = Image.open(os.path.join(art, "%sBody-2.tga" % look)).convert("RGBA")
+        px = sheet.load()
+        worst = 0
+        for i in range(64):
+            q, r = i % 8, i // 8
+            best, at = -1, None
+            for y in range(64):
+                for x in range(64):
+                    a = px[q * 64 + x, r * 64 + y][3]
+                    if (x < 2 or y < 2 or x > 61 or y > 61) and a:
+                        problems.append("8: %s frame %d draws in its margin" % (look, i))
+                        break
+                    if a > 128:
+                        d = (x - 31.5) ** 2 + (y - 31.5) ** 2
+                        if d > best:
+                            best, at = d, (x - 31.5, 31.5 - y)
+            th = 2 * math.pi * i / 64
+            want = math.atan2(-math.sin(th), math.cos(th) * math.sin(math.radians(52)))
+            got = math.atan2(at[0], at[1])
+            worst = max(worst, abs(math.atan2(math.sin(got - want), math.cos(got - want))))
+        if worst > math.radians(8):
+            problems.append("8: %s's tips stray %.1f degrees from their headings" % (look, math.degrees(worst)))
     crown = next(w for w in made[1:] if w.kind == "Frame")
     WARM = [(0, (0.42, 0.52, 0.62)), (0.35, (0.50, 0.50, 0.48)), (0.7, (0.84, 0.58, 0.30)), (1, (0.98, 0.82, 0.50))]
 

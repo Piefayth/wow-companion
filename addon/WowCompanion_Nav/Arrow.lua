@@ -33,8 +33,8 @@
 local Style = WC.Style
 local ART = [[Interface\AddOns\WowCompanion_Nav\Art\]]
 local LOOKS = { Arrowhead = true, Broad = true }
-local FRAMES, FRAMES_ROW = 64, 8
-local SIDE = 56   -- units: the arrow's frame
+local FRAMES, FRAMES_ROW, VERSION = 64, 8, 2 -- tools/make_arrow_art.py's FRAMES, FRAMES_ROW, HEAD_VERSION
+local SIDE = 68   -- units: the arrow's frame (the arrowhead about 46 of it)
 local WIDE = 240  -- units: the aim's words wrap past this
 
 local frame = CreateFrame("Frame", nil, UIParent)
@@ -42,31 +42,43 @@ frame:SetSize(SIDE, SIDE)
 frame:SetPoint("TOP", UIParent, "TOP", 0, -150)
 frame:SetFrameStrata("MEDIUM")
 frame:Hide()
--- the needle: two frames of the body and two of the highlight, the nearest headings crossfaded
+-- the needle: two frames of the body and two of the highlight. The body's: the frame below the heading at
+-- full alpha under the frame above it at the heading's share of the way there (two layers at 1 - t and t
+-- would let the ground through, t (1 - t) of it, the arrow pulsing as it turns); the highlight's, added,
+-- at 1 - t and t, which sum.
 local needle = {}
 local layers = {}
-for n, part in ipairs({ { "Body", "ARTWORK", "BLEND" }, { "Body", "ARTWORK", "BLEND" }, { "Shine", "OVERLAY", "ADD" },
-	{ "Shine", "OVERLAY", "ADD" } }) do
-	local t = frame:CreateTexture(nil, part[2])
+for n, part in ipairs({ { "Body", "ARTWORK", 0, "BLEND" }, { "Body", "ARTWORK", 1, "BLEND" }, { "Shine", "OVERLAY", 0, "ADD" },
+	{ "Shine", "OVERLAY", 1, "ADD" } }) do
+	local t = frame:CreateTexture(nil, part[2], nil, part[3])
 	t:SetAllPoints()
-	t:SetBlendMode(part[3])
+	t:SetBlendMode(part[4])
 	layers[n] = { tex = t, part = part[1] }
 end
-local function show(t, i, alpha)
+local function frameOf(t, i)
 	local q, r = i % FRAMES_ROW, math.floor(i / FRAMES_ROW)
 	local side = 1 / FRAMES_ROW
 	t:SetTexCoord(q * side, (q + 1) * side, r * side, (r + 1) * side)
-	t:SetAlpha(alpha)
 end
--- the needle turned to heading (radians counterclockwise from up)
+local was, wasI -- the heading last shown, and its lower frame
+-- the needle turned to heading (radians counterclockwise from up); nothing done for the heading shown
 function needle.Turn(heading)
+	if heading == was then return end
+	was = heading
 	local f = (heading / (2 * math.pi) % 1) * FRAMES
-	local i = math.floor(f)
-	local t = f - i
-	show(layers[1].tex, i, 1 - t)
-	show(layers[2].tex, (i + 1) % FRAMES, t)
-	show(layers[3].tex, i, 1 - t)
-	show(layers[4].tex, (i + 1) % FRAMES, t)
+	local i = math.floor(f) % FRAMES -- a heading a hair under 0 is 1.0 of a turn: frame 0, never 64
+	local t = f - math.floor(f)
+	if i ~= wasI then
+		wasI = i
+		frameOf(layers[1].tex, i)
+		frameOf(layers[2].tex, (i + 1) % FRAMES)
+		frameOf(layers[3].tex, i)
+		frameOf(layers[4].tex, (i + 1) % FRAMES)
+	end
+	layers[1].tex:SetAlpha(1)
+	layers[2].tex:SetAlpha(t)
+	layers[3].tex:SetAlpha(1 - t)
+	layers[4].tex:SetAlpha(t)
 end
 function needle.Show()
 	if needle.shown then return end
@@ -78,14 +90,15 @@ function needle.Hide()
 	needle.shown = false
 	for _, l in ipairs(layers) do l.tex:Hide() end
 end
+local look
 WC.Arrow = {}
 -- the look shown (the player judging Arrowhead and Broad live, through the strip); -> the look now
 function WC.Arrow.Look(name)
 	if LOOKS[name] then
-		for _, l in ipairs(layers) do l.tex:SetTexture(ART .. name .. l.part .. "-1") end
-		WC.Arrow.look = name
+		for _, l in ipairs(layers) do l.tex:SetTexture(ART .. name .. l.part .. "-" .. VERSION) end
+		look = name
 	end
-	return WC.Arrow.look
+	return look
 end
 WC.Arrow.Look("Arrowhead")
 local words = Style.Font(frame, Style.FONT.caption, Style.PARCHMENT)

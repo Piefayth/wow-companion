@@ -3,7 +3,6 @@
 
     python tools/make_arrow_art.py            writes addon/WowCompanion_Nav/Art/<Look>Body-<v>.tga,
                                               <Look>Shine-<v>.tga and Crown<Part>-<v>.tga
-    sheet4(path)                              round 3's sheet for the player's eye
 
 Rounds 1 and 2 (flat darts, then a lit needle) are at 6662a0b4 and 3b86ea70, unpicked. Round 3 is the
 arrow: the player picked Arrowhead or Broad ("1 or 3", 2026-12-05) and judges the two live (Arrow.lua's
@@ -25,7 +24,6 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Nav", "Art")
 SS = 4  # supersampling a side
 FRAMES, FRAME, FRAMES_ROW = 64, 64, 8  # headings a look's sheet holds, its frames' pixels, frames a row
-BRONZE = np.array([0.78, 0.66, 0.45])
 LINE = np.array([0.12, 0.09, 0.06])
 
 
@@ -90,10 +88,12 @@ STREAK = np.array([1.0, 0.92, 0.62])         # the highlight: never white
 # each look: tip, wingtip (x, y) and where the notch's point is (y), in a 64 frame's pixels; how deep the
 # trailing edges curve in; the highlight's sharpness and strength
 HEADS = {
-    "Arrowhead": dict(tip=32, wing=(20, -14), notch=-4, curve=2.0, shine=60, gloss=0.55),
-    "Broad": dict(tip=31, wing=(22, -13), notch=-6, curve=1.5, shine=45, gloss=0.5),
+    "Arrowhead": dict(tip=26, wing=(16.2, -11.4), notch=-3.2, curve=2.0, shine=60, gloss=0.55),
+    "Broad": dict(tip=25, wing=(18.0, -10.6), notch=-4.9, curve=1.5, shine=45, gloss=0.5),
 }
-HEAD_VERSION = 1
+HEAD_VERSION = 2  # 2: drawn 19% smaller, so a sideways tip and its halo stay inside the frame (MARGIN)
+MARGIN = 2  # pixels round every frame no heading draws in: sampling never bleeds a neighbour in
+TAIL = 6    # the most alpha (of 255) the shadow's blur may reach into the margin, there cut
 RIDGE, RIDGE_SLOPE = 0.12, 0.9  # the ridges' greatest height (of the span), and how steeply the planes rise
 
 
@@ -120,7 +120,7 @@ def _outline(look):
 
 def _height(look, x, y):
     """The solid's height over the ground at its own x, y (0 off it), and the signed distance to its edge:
-    two planes falling from a ridge along the axis (0.22 of the span high) to the edge."""
+    planes rising from every edge (RIDGE_SLOPE) to the ridges between them, at most RIDGE of the span."""
     p = HEADS[look]
     d = sdf_polygon(x, y, _outline(look))
     inner = np.clip(-d, 0, None)
@@ -206,80 +206,15 @@ def head_frames(look):
     for i in range(FRAMES):
         r, q = divmod(i, FRAMES_ROW)
         b, s, _ = arrowhead(look, 2 * math.pi * i / FRAMES)
+        edge = np.ones(b.shape[:2], bool)
+        edge[MARGIN:-MARGIN, MARGIN:-MARGIN] = False
+        if b[edge, 3].max() > TAIL:
+            sys.exit("%s heading %d draws within %d px of its frame's edge" % (look, i, MARGIN))
+        b[edge] = 0  # the shadow's faintest tail, under TAIL, cut
+        s[edge] = 0
         body[r * FRAME:(r + 1) * FRAME, q * FRAME:(q + 1) * FRAME] = b
         shine[r * FRAME:(r + 1) * FRAME, q * FRAME:(q + 1) * FRAME] = s
     return body, shine
-
-
-POLESTAR_ART = r"S:\World of Warcraft\_forever_\Interface\AddOns\Polestar\Media\Nav"  # compared, never an input
-
-
-def sheet4(path):
-    """Round 3 for the player's eye (about 1600 wide, for a phone): each look large at three headings and at
-    64 and 48 units at four, over the slate; below, for comparison only, Polestar's 3D arrow (its own sheet,
-    GPL: never ours to ship) and Blizzard's quest-tracking arrow (the client's) at the same sizes."""
-    import struct
-    from PIL import Image, ImageDraw, ImageFont
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "nav"))
-    import casc
-    slate = Image.open(os.path.join(ROOT, "addon", "WowCompanion", "Art", "Slate-6.tga")).convert("RGB")
-    big, bigs, smalls, sizes = 200, (35, 160, 290), (0, 35, 90, 160, 225, 290), (64, 48)
-    W = 170 + big * len(bigs) + 20 + 6 * 72 + 30
-    rows = list(HEADS) + ["Polestar", "Blizzard"]
-    H = 70 + len(rows) * (big + 10)
-    img = Image.new("RGB", (W, H))
-    for ty in range(0, H, slate.height):
-        for tx in range(0, W, slate.width):
-            img.paste(slate, (tx, ty))
-    d = ImageDraw.Draw(img)
-    f, fb = ImageFont.truetype("georgia.ttf", 16), ImageFont.truetype("georgiab.ttf", 18)
-    d.text((16, 16), "Round 3: the arrowhead lying on the ground, large (200) and true size (64 and 48 units), six headings",
-           fill=(237, 217, 173), font=fb)
-
-    def polestar(deg, size):
-        body = Image.open(os.path.join(POLESTAR_ART, "arrow3d.tga")).convert("RGBA")
-        spec = Image.open(os.path.join(POLESTAR_ART, "arrow3d-spec.tga")).convert("RGBA")
-        i = int(round(-deg / 3.6)) % 100  # its sheet turns clockwise
-        col, row = i % 10, i // 10
-        b = np.array(body.crop((col * 102, row * 102, (col + 1) * 102, (row + 1) * 102))).astype(float)
-        sc = spec.width * 102 // body.width
-        sp = np.array(spec.crop((col * sc, row * sc, (col + 1) * sc, (row + 1) * sc)).resize((102, 102), Image.LANCZOS)).astype(float)
-        b[..., :3] = np.clip(b[..., :3] * np.array([1.0, 0.82, 0.18]) + sp[..., :3] * sp[..., 3:] / 255.0, 0, 255)
-        return Image.fromarray(b.astype(np.uint8), "RGBA").resize((size, size), Image.LANCZOS)
-
-    raw = casc.Storage().read(4618666)  # Blizzard's minimap arrows (raw BGRA BLP)
-    w_, h_ = struct.unpack_from("<II", raw, 12)
-    off = struct.unpack_from("<I", raw, 20)[0]
-    atlas = Image.fromarray(np.ascontiguousarray(np.frombuffer(raw, np.uint8, w_ * h_ * 4, off).reshape(h_, w_, 4)[..., [2, 1, 0, 3]]), "RGBA")
-    quest = atlas.crop((441, 118, 499, 176))
-
-    def blizzard(deg, size):
-        sq = Image.new("RGBA", (64, 64))
-        sq.paste(quest, (3, 3))
-        return sq.rotate(deg, resample=Image.BICUBIC).resize((size, size), Image.LANCZOS)
-
-    for r, name in enumerate(rows):
-        oy = 70 + r * (big + 10)
-        d.text((16, oy + big // 2 - 10), name, fill=(255, 209, 0), font=f)
-        if r == len(HEADS):
-            d.text((16, oy + big // 2 + 12), "GPL, compare only", fill=(200, 190, 160), font=f)
-        if r == len(HEADS) + 1:
-            d.text((16, oy + big // 2 + 12), "quest-tracking", fill=(200, 190, 160), font=f)
-
-        def one(deg, size):
-            if r < len(HEADS):
-                return Image.fromarray(arrowhead(name, math.radians(deg), size)[2], "RGBA")
-            return polestar(deg, size) if r == len(HEADS) else blizzard(deg, size)
-        for i, deg in enumerate(bigs):
-            im = one(deg, big)
-            img.paste(im, (170 + i * big, oy), im)
-        x0 = 170 + len(bigs) * big + 20
-        for si, size in enumerate(sizes):
-            for i, deg in enumerate(smalls):
-                im = one(deg, size)
-                img.paste(im, (x0 + i * 72, oy + 20 + si * 100), im)
-            d.text((x0, oy + 20 + si * 100 + size + 2), "%d units" % size, fill=(200, 190, 160), font=f)
-    img.save(path)
 
 
 def write_tga(path, rgba):
