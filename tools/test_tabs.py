@@ -63,6 +63,14 @@ def foot(window):
     inside("a chip's word", ink(faces["caption"]), num(r"Style\.CHIP_H = ([\d.]+)", style))
     up, head = num(r"local PLAQUE_W, PLAQUE_H, PLAQUE_UP = [\d.]+, [\d.]+, ([\d.]+)", window), num(r"local IDLE_HEAD = ([\d.]+)", window)
     inside("a top tab's name", ink(faces["row"]), up - head)
+    # the header's frame is the band's slate itself (the rim's foot to the art's rule), so what is
+    # centred in it is centred on the band (a frame 2 taller stood everything a unit high)
+    rim, foot = num(r"local RIM, TOP = ([\d.]+)", window), num(r"local BAND = ([\d.]+)", window)
+    if rim + band != foot:
+        held.append("the header band: HEAD_H %.0f is not the slate, %.0f to %.0f" % (band, rim, foot))
+    for line in ('band:SetPoint("TOPLEFT", RIM, -RIM)', "band:SetHeight(WC.Style.HEAD_H)"):
+        if line not in window:
+            held.append("Window.lua's header band is not the slate itself: no %s" % line)
     return held
 
 

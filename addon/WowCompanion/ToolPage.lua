@@ -142,7 +142,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	title:SetWordWrap(false)
 	local state = S.Font(head, S.FONT.row)
 	state:SetJustifyH("RIGHT")
-	state:SetPoint("RIGHT", -END, S.Line(S.SIZE.title, S.SIZE.row))
+	state:SetPoint("RIGHT", -END, S.HeadLine(S.SIZE.row))
 	state:SetWordWrap(false)
 	-- an age is Small wherever it stands (on a label, in the band): left of the state, on its baseline
 	local age = S.Font(head, S.FONT.caption)
@@ -696,9 +696,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local inside = n > 1
 		back:SetShown(inside)
 		-- the band's pictures (the lights, the back chevron, the place's picture) stand on the
-		-- title's own line: the words are set a little over the band's middle (Style.Line), and a
-		-- picture on the middle itself sat under them (the player, 2026-12-06: "mis-centered")
-		local lift = S.Line(S.SIZE.title)
+		-- band's middle, the words' capitals with them (Style.HeadLine)
 		local words, old, picture
 		if place.head then words, old, picture = place.head(tool) end
 		state:SetText(words or "")
@@ -707,11 +705,11 @@ function WC.ToolPage(p, home, name, messages, events)
 		local taken = stateW + (stateW > 0 and 12 or 0)
 		-- the place's picture (a house's banner) left of the state, the age left of that
 		mark:ClearAllPoints()
-		mark:SetPoint("CENTER", head, "RIGHT", -(END + taken + LIGHT / 2), lift)
+		mark:SetPoint("CENTER", head, "RIGHT", -(END + taken + LIGHT / 2), 0)
 		S.Icon(head, mark, picture, false, LIGHT)
 		if picture then taken = taken + LIGHT + 10 end
 		age:ClearAllPoints()
-		age:SetPoint("RIGHT", head, "RIGHT", -(END + taken), S.Line(S.SIZE.title, S.SIZE.caption))
+		age:SetPoint("RIGHT", head, "RIGHT", -(END + taken), S.HeadLine(S.SIZE.caption))
 		taken = taken + (old and age:GetStringWidth() or 0)
 		-- the tool's lights first, on every place: each a picture, whole when on, grey and faint when off
 		local x = PAD
@@ -720,7 +718,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			local t = lights[i] or head:CreateTexture(nil, "ARTWORK")
 			lights[i] = t
 			t:ClearAllPoints()
-			t:SetPoint("CENTER", head, "LEFT", x + LIGHT / 2, lift)
+			t:SetPoint("CENTER", head, "LEFT", x + LIGHT / 2, 0)
 			S.Icon(head, t, l.icon, false, LIGHT)
 			-- on adds (its colour and a gold line round it), off takes away (grey, faint, no line)
 			t.lit = t.lit or S.Hairframe(head, t, S.GOLD, S.Pixel(head))
@@ -736,7 +734,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 		if #now > 0 then x = x + 6 end
 		back:ClearAllPoints()
-		back:SetPoint("LEFT", x - 6, lift)
+		back:SetPoint("LEFT", x - 6, 0)
 		if inside then x = x + 24 end
 		local room = head:GetWidth() - x - (taken + END + 18)
 		local earlier = {}
@@ -756,10 +754,10 @@ function WC.ToolPage(p, home, name, messages, events)
 			crumbs:SetText(crumbText())
 		end
 		crumbs:ClearAllPoints()
-		crumbs:SetPoint("LEFT", head, "LEFT", x, S.Line(S.SIZE.title, S.SIZE.caption))
+		crumbs:SetPoint("LEFT", head, "LEFT", x, S.HeadLine(S.SIZE.caption))
 		local after = x + crumbs:GetStringWidth()
 		title:ClearAllPoints()
-		title:SetPoint("LEFT", head, "LEFT", after, S.Line(S.SIZE.title))
+		title:SetPoint("LEFT", head, "LEFT", after, S.HeadLine())
 		title:SetWidth(math.max(20, room - (after - x)))
 	end
 

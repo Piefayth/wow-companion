@@ -1103,6 +1103,16 @@ local OPTICAL = { [20] = 1.4, [16] = 0.9, [13] = 0.5 }
 function Style.Line(size, smaller)
 	return (OPTICAL[size] or size * 0.06) - (smaller and Style.Baseline(size, smaller) or 0)
 end
+-- The header band's line: its pictures stand on the band's middle and its title's capitals with
+-- them, the capitals' middle on the band's (beside a picture the eye reads a word by its capitals:
+-- raised as a list's word is, title and pictures stood 5 px over the band's middle at the player's
+-- scale, "misaligned", 2026-12-06). A title's capitals' middle is 0.95 over its box's (measured:
+-- 2 px at 2.09 px a unit). Style.HeadLine(smaller) -> the y to anchor a header's word at: the
+-- title's, or a smaller word's on the title's baseline.
+local HEAD_CAPS = 0.95
+function Style.HeadLine(smaller)
+	return -HEAD_CAPS - (smaller and Style.Baseline(Style.SIZE.title, smaller) or 0)
+end
 
 -- A scrolling list's rows, each a name (row.text, up to two lines) over a line of detail (row.detail)
 -- or, inline (a page's full-width rows), the detail in a column of its own on the name's line; an icon

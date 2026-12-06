@@ -348,12 +348,11 @@ local function buildTabs(frame, messages)
 	local pages = {}
 	-- the header band: the slate band inside the rim's top, from the rim to the close button
 	local band = CreateFrame("Frame", nil, frame)
-	-- (its box as the eye reads it: the rim's inner bevel is dark and reads as band, so the band's
-	-- middle stands a unit over the middle between the rim and the rule: measured on the window,
-	-- words centred between those stood 1 px low)
-	band:SetPoint("TOPLEFT", RIM, -(RIM - 2))
-	band:SetPoint("TOPRIGHT", -(RIM + 2 * CLOSE_PAD + CLOSE), -(RIM - 2))
-	band:SetHeight(WC.Style.HEAD_H + 2)
+	-- (the slate itself, the rim's foot to the rule: on a capture at the player's scale its 60 px,
+	-- so this frame's middle is the band's, the close button's too)
+	band:SetPoint("TOPLEFT", RIM, -RIM)
+	band:SetPoint("TOPRIGHT", -(RIM + 2 * CLOSE_PAD + CLOSE), -RIM)
+	band:SetHeight(WC.Style.HEAD_H)
 	-- the band's art is the border's (the NineSlice, a level over the window): the header's words
 	-- stand a level over that, or the slate covers them
 	local over = (frame.NineSlice or frame):GetFrameLevel() + 1
@@ -374,10 +373,10 @@ local function buildTabs(frame, messages)
 	-- tool's state, whether the companion is heard from
 	local settingsHead = pages[2].host.head
 	local settingsTitle = WC.Style.Font(settingsHead, WC.Style.FONT.title)
-	settingsTitle:SetPoint("LEFT", WC.Style.HEAD_PAD, WC.Style.Line(WC.Style.SIZE.title))
+	settingsTitle:SetPoint("LEFT", WC.Style.HEAD_PAD, WC.Style.HeadLine())
 	WC.Module("SettingsHead"):On("SETTINGS_WHERE", function(section) settingsTitle:SetText(section or "Settings") end)
 	local settingsState = WC.Style.Font(settingsHead, WC.Style.FONT.row)
-	settingsState:SetPoint("RIGHT", -WC.Style.HEAD_END, WC.Style.Line(WC.Style.SIZE.title, WC.Style.SIZE.row))
+	settingsState:SetPoint("RIGHT", -WC.Style.HEAD_END, WC.Style.HeadLine(WC.Style.SIZE.row))
 	local stateSince = 1
 	settingsHead:SetScript("OnUpdate", function(_, dt)
 		stateSince = stateSince + dt
