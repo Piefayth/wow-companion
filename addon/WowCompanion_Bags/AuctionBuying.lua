@@ -488,13 +488,15 @@ end
 -- A place listing items: set() -> its rows, made once a set of orders (cat.ordered) and kept
 -- A list of items has its views (viewed: the one it opens on): set(view) -> its rows, and whether
 -- they are items (a shelf above its leaves lists kinds, with no views)
--- Rows made again (names come, the house's answers joined) are made behind the ones shown: the place
--- shows its last rows until the new ones are done, and the bar only when it has none yet (each
+-- Rows made again (names come, the house's answers joined, another view or order chosen) are made
+-- behind the ones shown: the place shows its last rows, whichever view's, until the new ones are done,
+-- and the bar only when it has shown none yet (each
 -- remaking showed the bar: ten on one shelf as names and answers came, 2026-12-06).
 -- A list with views turns round with square (Reverse): every view's order backwards, the chosen chip
 -- marked (Style.Chips' sort arrow); what an order cannot place (UNKNOWN) stays last either way.
 local function listPlace(id, title, set, viewed)
 	local kept, view, reversed = {}, viewed, false
+	local shown -- the rows last shown, whichever view: what stands while another view's are made
 	local place
 	local reverse = { words = "Reverse", fn = function() reversed = not reversed end }
 	local function current()
@@ -502,17 +504,23 @@ local function listPlace(id, title, set, viewed)
 		local slot = (view or 1) .. (reversed and ":reversed" or "")
 		local m = kept[slot]
 		if not m or m.version ~= cat.version or m.ordered ~= cat.ordered or m.open ~= open() then
-			local last = m and (m.rows and m or m.last)
+			-- what stands meanwhile: this view's last rows, else the last shown of any (a view chosen the
+			-- first time showed the bar and moved the page under it: "it needs to be very stable", the
+			-- player, 2026-12-06)
+			local again = m and (m.rows and m or m.last)
+			local last = again or shown
 			m = { version = cat.version, ordered = cat.ordered, open = open(), last = last,
 				co = coroutine.create(function() return set(view, reversed) end) }
 			kept[slot] = m
 			maker.m = m
-			-- a first list has its first slice in this draw, to show rows at once; a list made again
-			-- behind its rows waits for the background's turn (its slice in the draw too stacked two
-			-- budgets in one frame: 7.7 ms as an answer joined, 2026-12-06)
-			if last then WC.Background(makeOn) else make(m) end
+			-- a list first asked for (this view, this order) has its first slice in this draw, to show its
+			-- rows at once; a list made again behind its own rows waits for the background's turn (its
+			-- slice in the draw too stacked two budgets in one frame: 7.7 ms as an answer joined, 2026-12-06)
+			if again then WC.Background(makeOn) else make(m) end
 		end
-		return m.rows and m or m.last or m
+		local now = m.rows and m or m.last or m
+		if now.rows then shown = now end
+		return now
 	end
 	place = { id = id, title = title, lists = true, head = function() return money(GetMoney()), readAge() end,
 	views = viewed and function()
@@ -821,10 +829,8 @@ local function live(id)
 	-- a look that read nothing is asked again only by Refresh (square), never at every draw
 	if not T().LookFailed(id) then ask(id) end
 end
-local function isGear(id)
-	local _, _, _, _, _, class = C_Item.GetItemInfoInstant(id)
-	return class == Enum.ItemClass.Weapon or class == Enum.ItemClass.Armor
-end
+-- equipment, as the house keys it (Market.Equipment): its listings are a version each
+local function isGear(id) return Mk().Equipment(id) == true end
 
 -- what a listing changes against what is worn in its slot, in stat words
 local function against(link)

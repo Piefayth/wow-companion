@@ -82,11 +82,29 @@ local function triple()
 end
 local was = triple()
 scan(NOW + 3600, 300)
+-- the history as it is saved: how many items hold a record of the new read, and whether its time is in
+local newTaken = NOW
+local function recorded()
+	local h = WowCompanionMarketDB.history and WowCompanionMarketDB.history.Horde
+	local n = 0
+	for _, raw in pairs(h and h.items or {}) do
+		if raw:find(newTaken .. ",", 1, true) then n = n + 1 end
+	end
+	local timed = false
+	for _, t in ipairs(h and h.times or {}) do if t == newTaken then timed = true end end
+	return n, timed
+end
+local partial = 0
 frameCount = frames(function()
 	local latest = M.Latest("Horde").taken
 	seen[latest] = (seen[latest] or 0) + 1
 	said[#said + 1] = { latest, triple() }
+	-- the new read's records, its time and the read itself, all or none of them
+	local n, timed = recorded()
+	local kept = latest == newTaken
+	if kept and not (timed and n > 0) or not kept and (timed or n > 0) then partial = partial + 1 end
 end)
+out.partial = partial
 -- each frame the last whole read's (its newest and its history) or the new one's, never a part of each
 local now, mixed = triple(), 0
 for _, f in ipairs(said) do
@@ -111,6 +129,8 @@ def main():
         fails.append(f"the second read took {r.frames} frames: too few to see it being read")
     if r.firstFrames < r.frames - 1:
         fails.append(f"the newest read moved on before the read ended ({r.firstFrames} of {r.frames} frames the last whole read's)")
+    if r.partial:
+        fails.append(f"{r.partial} frames held some of the new read's records, its time or the read without the others")
     if r.mixed:
         fails.append(f"{r.mixed} frames read a history part this read's, part the last")
     if r.newest != 3600:

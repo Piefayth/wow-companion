@@ -8,8 +8,9 @@
 -- auction(itemID): the cheapest of any version. When the newest read lists none, the item's usual
 -- price there (WC.Market.Evidence's normal, which every version shares: so only for an item ID or
 -- an item with one version; a gear version unlisted has no price).
--- kind(link): the version, as the reads key it: "<id>" or, for a weapon or armour with bonus IDs
--- (on Forever its random suffix), "<id>:<bonus>:<bonus>".
+-- kind(link): the version, as the reads key it: "<id>" or, for equipment with bonus IDs (on Forever
+-- its random suffix), "<id>:<bonus>:<bonus>"; nil, as auction(link), while the game has not said
+-- whether the item is equipment (Market.Equipment).
 local Mk = WC.Market
 -- one listing with its bonuses: count, buyout, band, bonuses ("" when none)
 local ROW = "([^,;]+),([^,;]+),[^,;]+,?([^;]*)"
@@ -18,11 +19,12 @@ local function idOf(item)
 	if type(item) == "number" then return item end
 	return tonumber(type(item) == "string" and item:match("item:(%d+)") or nil)
 end
--- a weapon's or armour's version: its bonuses ("" with none); nil for every other item, whose
--- versions the reads never tell apart
+-- equipment's version: its bonuses ("" with none); nil for every other item, whose versions the reads
+-- never tell apart; false while the game has not said whether it is equipment (Market.Equipment)
 local function versionOf(id, link)
-	local class = select(6, C_Item.GetItemInfoInstant(id))
-	if class ~= Enum.ItemClass.Weapon and class ~= Enum.ItemClass.Armor then return nil end
+	local equipment = Mk.Equipment(id)
+	if equipment == nil then return false end
+	if not equipment then return nil end
 	return Mk.Bonuses(link) or ""
 end
 
@@ -51,7 +53,11 @@ WC.Provide("price", "Market", {
 	auction = function(item)
 		local id = idOf(item)
 		if not id then return nil end
-		local want = type(item) == "string" and versionOf(id, item) or nil
+		local want = nil
+		if type(item) == "string" then
+			want = versionOf(id, item)
+			if want == false then return nil end -- not known yet whether it has versions: no price yet
+		end
 		local h = Mk.Open() or Mk.Home()
 		local latest = h and Mk.Latest(h)
 		local low = latest and cheapest(latest, id, want)
@@ -64,6 +70,7 @@ WC.Provide("price", "Market", {
 		local id = idOf(link)
 		if not id then return nil end
 		local v = versionOf(id, link)
+		if v == false then return nil end -- not known yet whether it has versions
 		return (v and v ~= "") and (id .. ":" .. v) or tostring(id)
 	end,
 }, { rank = 10 })

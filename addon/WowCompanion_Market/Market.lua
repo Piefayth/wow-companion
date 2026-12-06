@@ -502,6 +502,13 @@ WC.Market = {
 	MIN_DAYS = 1,
 	LISTING = LISTING,
 	Bonuses = bonusesOf,
+	-- whether an item is equipment, as the house keys it (its item key's isEquipment, the one test of
+	-- what has versions and is looked at by the sell search); nil until the game has said (it asks,
+	-- and says ITEM_KEY_ITEM_INFO_RECEIVED)
+	Equipment = function(id)
+		local info = C_AuctionHouse.GetItemKeyInfo(C_AuctionHouse.MakeItemKey(id))
+		if info then return info.isEquipment and true or false end
+	end,
 	-- a scan of the house open now, the player's press: true, or nil and why not
 	Scan = function()
 		if not house then return nil, "Open the auction house to scan it." end

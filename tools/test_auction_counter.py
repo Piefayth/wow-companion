@@ -735,6 +735,14 @@ out.ladder = rows()
 out.buy_first = tool.chosen
 out.qty_right = rowOf("units").right
 out.qty_number = rowOf("units").number.text
+-- the cell's right arrow clear of the right word ("of N"): between them the arrow and a gap
+do
+	local row = tool.list:RowOf("units")
+	local pt = row.number.points[#row.number.points]
+	local cellRight = -pt[4] -- from the row's right edge
+	local wordLeft = row.right:GetStringWidth() + 12
+	out.qty_clear = cellRight - wordLeft
+end
 pad.move(1, 0)
 pad.move(1, 0)
 out.qty_stepped = rowOf("units").number.text
@@ -1580,6 +1588,18 @@ for _ = 1, 600 do
 	if #tool.items == 0 then emptied = emptied + 1 end
 end
 out.remade = ("%d bars, %d empty, sorted again %s, rows %s"):format(bars, emptied, tostring(cat.ordered > ordered0), tostring(#tool.items > 0))
+-- another view chosen the first time: the rows shown stand, never a bar that moves the page, until its
+-- own are made (the player: "it needs to be very stable")
+local viewBars, viewEmpty, firstRows = 0, 0, tool.items
+PAGE.pad.move(1, 0)
+local changed = false
+for _ = 1, 300 do
+	if tool:Top().progress(tool) then viewBars = viewBars + 1 end
+	if #tool.items == 0 then viewEmpty = viewEmpty + 1 end
+	if tool.items ~= firstRows and #tool.items > 0 then changed = true end
+	frames(1, "view")
+end
+out.view_switch = ("%d bars, %d empty, %s"):format(viewBars, viewEmpty, changed and "the new view's rows came" or "the rows never changed")
 BROWSED = {}
 out.whole_frames_end = #tool.list.rows
 tool:Home()
@@ -1864,6 +1884,8 @@ def main():
     if not bonuses:
         sys.exit("bonusesOf not found in Market.lua")
     lua.execute(bonuses.group(0) + " WC.Market.Bonuses = bonusesOf")
+    # the house's own test of equipment: the belt (9999), the ring (11970), the class-4 armour
+    lua.execute("WC.Market.Equipment = function(id) return id == 9999 or id == 9998 or id == 9997 or id == 11970 end")
     for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
                  os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "Typing.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
@@ -2206,7 +2228,9 @@ def main():
     want("the page hidden: its tooltip gone", o["hidden_page_tip"], "hidden")
     want("a recent row on Buying's front has its item's tooltip", o["front_tip"], "item:" + str(o["front_tip"]).split(":")[-1])
     want("the cursor on a row with no item: no tooltip", o["no_item_tip"], "hidden")
+    want("the quantity cell's arrow clears the right word", o["qty_clear"] >= 12 + 3 + 2, True)
     want("a list made again behind its rows: no bar, never empty", o["remade"], "0 bars, 0 empty, sorted again true, rows true")
+    want("another view chosen: no bar, never empty, then its rows", o["view_switch"], "0 bars, 0 empty, the new view's rows came")
     if o["whole_end_draw"] > 8:
         problems.append("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"])
     if o["whole_end_ms"] > 8:

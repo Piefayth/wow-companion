@@ -1187,6 +1187,7 @@ end
 local MONEY_COINS = { { [[Interface\MoneyFrame\UI-GoldIcon]], 84 }, { [[Interface\MoneyFrame\UI-SilverIcon]], 62 },
 	{ [[Interface\MoneyFrame\UI-CopperIcon]], 62 } }
 -- one cell of a field: sunk, in the bark rim, its number at its right (before its coin when it has one)
+local FIELD_ARROW = 12 -- a stepped cell's arrow left and right of it, 3 from its side
 local function fieldCell(parent, width, icon)
 	local c = CreateFrame("Button", nil, parent)
 	c:SetSize(width, 26)
@@ -1221,8 +1222,8 @@ local function fieldCell(parent, width, icon)
 		first:ClearAllPoints()
 		second:ClearAllPoints()
 		if across then
-			first:SetSize(12, 12)
-			second:SetSize(12, 12)
+			first:SetSize(FIELD_ARROW, FIELD_ARROW)
+			second:SetSize(FIELD_ARROW, FIELD_ARROW)
 			first:SetRotation(math.pi)
 			second:SetRotation(0)
 			first:SetPoint("RIGHT", self, "LEFT", -3, 0)
@@ -1528,7 +1529,9 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			self.number.n:SetText(number.text)
 			self.number:ClearAllPoints()
 			if self.right:IsShown() then
-				self.number:SetPoint("RIGHT", self.face, "RIGHT", -(math.ceil(self.right:GetStringWidth()) + 20), 0)
+				-- clear of the right word by the cell's right arrow (FIELD_ARROW and its gap) and a gap (the
+				-- arrow had crossed "of", the player, 2026-12-06)
+				self.number:SetPoint("RIGHT", self.face, "RIGHT", -(math.ceil(self.right:GetStringWidth()) + EDGE + FIELD_ARROW + 3 + 4), 0)
 			else
 				self.number:SetPoint("RIGHT", -8, 0)
 			end

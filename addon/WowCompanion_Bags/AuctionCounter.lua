@@ -54,11 +54,11 @@ local function lights()
 	return { { icon = HOUSE_LIGHT, on = open() }, { icon = COLLECT_ICON, on = WC.Mail.Open() } }
 end
 
--- a gear version's bonuses from its link ("" the plain one), as the reads and Price.lua key versions;
--- nil for what has no versions (a weapon or armour has them)
+-- an equipment version's bonuses from its link ("" the plain one), as the reads and Price.lua key
+-- versions; nil for what has no versions (Market.Equipment, the house's own test)
 local function versionOf(link)
-	local class = link and select(6, C_Item.GetItemInfoInstant(link))
-	if class == Enum.ItemClass.Weapon or class == Enum.ItemClass.Armor then return Mk().Bonuses(link) or "" end
+	local id = link and tonumber(link:match("item:(%d+)"))
+	if id and Mk().Equipment(id) then return Mk().Bonuses(link) or "" end
 end
 -- the ladder of one item as the house was last seen: a live look in the last minute, else the read;
 -- and how many units are up with no buyout (bid only). version (a gear version's bonuses, "" the
@@ -854,7 +854,7 @@ if WC.Companion and WC.Companion.AddTab then
 		tool = WC.ToolPage(p, counter, "Auction",
 			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AH_LOOK", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN",
 				"ERRANDS_CHANGED" },
-			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
+			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "ITEM_KEY_ITEM_INFO_RECEIVED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
 				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" })
 		tool.lights = lights
 		X.tool = tool
