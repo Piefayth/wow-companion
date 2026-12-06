@@ -1,0 +1,633 @@
+"""Every installed addon of ours loaded as the game loads it at a /reload, on this PC's real saves, every
+step timed (the developers'; never run by the agents). Lua 5.1 as the client's (luagame), on a broad
+stand-in of the game: every function and frame method the client has answers (nothing, unless this
+stand-in keeps it), so what runs is our code as it runs at a reload, not the game's answers.
+
+    python -I tools/load_all.py [--open] [--frames N] [--character Name-Realm] [--all]
+
+The game's order: each enabled addon that is not load-on-demand by folder name, what it requires
+first; for each its files, then its saved variables (the account's and the character's, from WTF),
+then ADDON_LOADED. Then PLAYER_LOGIN, PLAYER_ENTERING_WORLD as a reload (Harvest's calendar known),
+and N frames (default 3600, a minute at 60 a second) of every shown frame's OnUpdate and the timers
+due, the game's clock 1/60 s a frame. --open opens the Companion window on the Compendium tab after
+the first frame. Every file, handler and frame is timed on this thread's CPU (luagame.CPU_MS); one
+call running past WATCHDOG_MS is stopped where it stands and its stack said (a hang shows as that,
+never as a harness that never returns), and the Lua heap is said as it grows. Errors are counted per
+addon and the first few said: the stand-in answers nothing, so a nil the game would have answered
+is expected; what this looks for is time and memory.
+
+By default only the companion's addons and the Simple Controller suite (ours, installed or not by
+install), Harvest's and the data packs; --all every enabled addon (other authors' too).
+"""
+import glob
+import os
+import re
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
+import luagame  # noqa: E402
+
+WATCHDOG_MS = 3000
+# the Lua heap it may hold, MB: past it the run stops (a runaway once took the PC's memory, and the game's with it)
+HEAP_LIMIT_MB = 2500
+OURS = re.compile(r"^(WowCompanion|Harvest|SimpleController|Compendium_)")
+
+STAND_IN = r"""
+local API, KNOWN, BLIZZARD = ...
+GAMETIME, FRAMES, EVENTS, TIMERS, HOOKS, UPDATERS, MADE = 0, {}, {}, {}, {}, {}, {}
+local Frame = {}
+local NOOP = {}
+local function noop(k)
+	local f = NOOP[k]
+	if not f then f = function() end NOOP[k] = f end
+	return f
+end
+local function frame(kind, name, parent, template)
+	local f = setmetatable({ kind = kind or "Frame", name = name, parent = parent, w = 0, h = 0, shown = true, scripts = {},
+		attrs = {}, points = {}, children = {}, text = "", template = template }, Frame)
+	FRAMES[#FRAMES + 1] = f
+	if COUNTING then
+		local at = debug.getinfo(3, "Sl")
+		local key = at and ((at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.currentline)) or "?"
+		MADE[key] = (MADE[key] or 0) + 1
+	end
+	if parent and type(parent) == "table" and parent.children then parent.children[#parent.children + 1] = f end
+	-- a tab template's parentArray: its window's Tabs
+	if parent and type(template) == "string" and template:find("TabButton") then
+		local tabs = rawget(parent, "Tabs") or {}
+		rawset(parent, "Tabs", tabs)
+		tabs[#tabs + 1] = f
+	end
+	if name then _G[name] = f end
+	return f
+end
+NEWFRAME = frame
+-- a part a frame holds of its own (a button's textures): made once
+function own(s, k)
+	local t = rawget(s, "_" .. k)
+	if not t then t = frame("Texture", nil, s) rawset(s, "_" .. k, t) end
+	return t
+end
+local M = {
+	GetName = function(s) return s.name end, GetObjectType = function(s) return s.kind end,
+	IsObjectType = function(s, t) return s.kind == t end,
+	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
+	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
+	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
+	SetSize = function(s, w, h) s.w, s.h = w, h end, GetSize = function(s) return s.w, s.h end,
+	GetRect = function(s) return 0, 0, s.w, s.h end, GetScale = function() return 1 end,
+	GetEffectiveScale = function() return 1 end, GetFrameLevel = function() return 1 end,
+	GetLeft = function() return 0 end, GetRight = function(s) return s.w end, GetTop = function(s) return s.h end,
+	GetBottom = function() return 0 end, GetCenter = function(s) return s.w / 2, s.h / 2 end,
+	GetNumPoints = function(s) return #s.points end, GetPoint = function(s, i) local p = s.points[i or 1] if p then return unpack(p) end end,
+	SetPoint = function(s, ...) s.points[#s.points + 1] = { ... } end, ClearAllPoints = function(s) s.points = {} end,
+	SetAllPoints = function(s) s.points = { { "TOPLEFT" } } end,
+	Show = function(s) if not s.shown then s.shown = true local f = s.scripts.OnShow if f then f(s) end end end,
+	Hide = function(s) if s.shown then s.shown = false local f = s.scripts.OnHide if f then f(s) end end end,
+	SetShown = function(s, v) if v then s:Show() else s:Hide() end end,
+	IsShown = function(s) return s.shown end,
+	IsVisible = function(s) local f = s while f do if not f.shown then return false end f = rawget(f, "parent") end return true end,
+	SetScript = function(s, k, fn) s.scripts[k] = fn if k == "OnUpdate" and fn then UPDATERS[s] = true end end, GetScript = function(s, k) return s.scripts[k] end,
+	HasScript = function() return true end,
+	HookScript = function(s, k, fn)
+		local was = s.scripts[k]
+		s.scripts[k] = was and function(...) was(...) return fn(...) end or fn
+		if k == "OnUpdate" then UPDATERS[s] = true end
+	end,
+	RegisterEvent = function(s, e) EVENTS[e] = EVENTS[e] or {} EVENTS[e][s] = true end,
+	RegisterUnitEvent = function(s, e) EVENTS[e] = EVENTS[e] or {} EVENTS[e][s] = true end,
+	UnregisterEvent = function(s, e) if EVENTS[e] then EVENTS[e][s] = nil end end,
+	UnregisterAllEvents = function(s) for _, set in pairs(EVENTS) do set[s] = nil end end,
+	IsEventRegistered = function(s, e) return EVENTS[e] and EVENTS[e][s] or false end,
+	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
+	GetChildren = function(s) return unpack(s.children) end, GetNumChildren = function(s) return #s.children end,
+	GetRegions = function() end,
+	CreateTexture = function(s, n) return frame("Texture", n, s) end,
+	CreateMaskTexture = function(s, n) return frame("MaskTexture", n, s) end,
+	CreateFontString = function(s, n) return frame("FontString", n, s) end,
+	CreateLine = function(s, n) return frame("Line", n, s) end,
+	CreateAnimationGroup = function(s, n) return frame("AnimationGroup", n, s) end,
+	CreateAnimation = function(s, kind, n) return frame(kind or "Animation", n, s) end,
+	GetText = function(s) return s.text end, SetText = function(s, t) s.text = t end,
+	SetFormattedText = function(s, f, ...) s.text = f:format(...) end,
+	GetStringWidth = function(s) return #tostring(s.text or "") * 6 end, GetStringHeight = function() return 12 end,
+	GetUnboundedStringWidth = function(s) return #tostring(s.text or "") * 6 end,
+	GetLineHeight = function() return 12 end, GetNumLines = function() return 1 end,
+	GetFont = function() return "Fonts\\FRIZQT__.TTF", 12, "" end,
+	GetTextColor = function() return 1, 1, 1, 1 end, GetVertexColor = function() return 1, 1, 1, 1 end,
+	GetAlpha = function() return 1 end, GetEffectiveAlpha = function() return 1 end,
+	GetVerticalScroll = function() return 0 end, GetVerticalScrollRange = function() return 0 end,
+	GetHorizontalScroll = function() return 0 end, GetScrollChild = function(s) return s.scrollChild end,
+	SetScrollChild = function(s, c) s.scrollChild = c end,
+	GetNormalTexture = function(s) return own(s, "normal") end, GetPushedTexture = function(s) return own(s, "pushed") end,
+	GetHighlightTexture = function(s) return own(s, "highlight") end, GetDisabledTexture = function(s) return own(s, "disabled") end,
+	GetFontString = function(s) s.fs = s.fs or frame("FontString", nil, s) return s.fs end,
+	GetStatusBarTexture = function(s) return own(s, "bar") end,
+	GetMinMaxValues = function() return 0, 1 end, GetValue = function() return 0 end,
+	IsEnabled = function() return true end, IsMouseOver = function() return false end, IsForbidden = function() return false end,
+	IsProtected = function() return false end, IsPlaying = function() return false end,
+	GetCursorPosition = function() return 0 end, HasFocus = function() return false end, GetNumber = function() return 0 end,
+	GetAtlas = function(s) return s.atlas end, SetAtlas = function(s, a) s.atlas = a end, GetTexture = function(s) return s.texture end,
+	SetTexture = function(s, t) s.texture = t end, GetID = function(s) return s.id or 0 end, SetID = function(s, i) s.id = i end,
+	GetFrameStrata = function() return "MEDIUM" end, GetDuration = function() return 0 end,
+	CopyFontObject = function() end, SetFontObject = function(s, f) s.font = f end, GetFontObject = function(s) return s.font end,
+}
+Frame.__index = function(s, k)
+	local m = M[k]
+	if m then return m end
+	if type(k) == "string" and KNOWN[k] then return noop(k) end
+	-- a template's parts (its parentKey children: a tab's Text, a dialog's Header): made when first read
+	if type(k) == "string" and rawget(s, "template") and k:match("^[A-Z]") then
+		local child = frame("Frame", nil, s)
+		rawset(s, k, child)
+		return child
+	end
+end
+
+-- the global functions and C_ namespaces the client has: each answers nothing unless kept below
+local namespaces = {}
+setmetatable(_G, { __index = function(_, k)
+	if type(k) ~= "string" then return nil end
+	local ns = namespaces[k]
+	if ns then return ns end
+	local api = API[k]
+	if api == true then return noop(k) end
+	if type(api) == "table" then
+		ns = setmetatable({}, { __index = function(t, f) if api[f] then return noop(k .. "." .. f) end end })
+		namespaces[k] = ns
+		return ns
+	end
+	local b = BLIZZARD[k]
+	if b == "function" then return noop(k) end
+	if b == "table" then
+		ns = setmetatable({}, { __index = function(_, f) if type(f) == "string" then return noop(k .. "." .. f) end end })
+		namespaces[k] = ns
+		return ns
+	end
+end })
+function NS(name) return _G[name] end
+
+CreateFrame = function(kind, name, parent, template) return frame(kind, name, parent, template) end
+CreateFont = function(name) return frame("Font", name) end
+for _, n in ipairs({ "UIParent", "WorldFrame", "GameTooltip", "ItemRefTooltip", "Minimap", "MinimapCluster", "ChatFrame1",
+	"DEFAULT_CHAT_FRAME", "GameFontNormal", "GameFontHighlight", "GameFontHighlightSmall", "GameFontNormalSmall",
+	"GameFontNormalLarge", "GameFontHighlightLarge", "GameFontDisable", "GameFontDisableSmall", "ChatFontNormal",
+	"GameFontHighlightMed2", "SystemFont_Shadow_Med1", "NumberFontNormal", "ContainerFrameCombinedBags", "CharacterFrame",
+	"AuctionHouseFrame", "MerchantFrame", "MailFrame", "SettingsPanel", "WorldMapFrame", "EditModeManagerFrame",
+	"SmartNavigation", "PlayerFrame", "TargetFrame", "MainMenuBar", "ChatFrame1EditBox", "GameMenuFrame", "GossipFrame",
+	"QuestFrame", "SpellBookFrame", "ObjectiveTrackerFrame", "CompactRaidFrameManager" }) do
+	frame("Frame", n)
+end
+WorldMapFrame.ScrollContainer = frame("Frame")
+SmartNavigation.Pointer = frame("Frame")
+UIPanelWindows, UISpecialFrames, StaticPopupDialogs = {}, {}, {}
+GamepadMode = { FrameControlsManager = setmetatable({}, { __index = function(_, k) return noop("gpm." .. k) end }) }
+EventRegistry = setmetatable({}, { __index = function(_, k) return noop("er." .. k) end })
+Settings = setmetatable({}, { __index = function(_, k) return noop("settings." .. k) end })
+Enum = setmetatable({}, { __index = function(t, k) local v = setmetatable({}, { __index = function() return 0 end }) rawset(t, k, v) return v end })
+SlashCmdList, hash_SlashCmdList = {}, {}
+RAID_CLASS_COLORS = setmetatable({}, { __index = function() return { r = 1, g = 1, b = 1, colorStr = "ffffffff" } end })
+NORMAL_FONT_COLOR = { r = 1, g = 0.82, b = 0, GetRGB = function() return 1, 0.82, 0 end }
+HIGHLIGHT_FONT_COLOR = { r = 1, g = 1, b = 1, GetRGB = function() return 1, 1, 1 end }
+function hooksecurefunc(a, b, c)
+	HOOKS[#HOOKS + 1] = c and tostring(b) or tostring(a)
+end
+function Mixin(o, ...) for i = 1, select("#", ...) do for k, v in pairs((select(i, ...))) do o[k] = v end end return o end
+function CreateFromMixins(...) return Mixin({}, ...) end
+function CreateAndInitFromMixin(m, ...) local o = Mixin({}, m) if o.Init then o:Init(...) end return o end
+function CreateColor(r, g, b, a) return { r = r, g = g, b = b, a = a, GetRGB = function() return r, g, b end, GetRGBA = function() return r, g, b, a end,
+	WrapTextInColorCode = function(_, t) return t end, GenerateHexColor = function() return "ffffffff" end } end
+function securecall(f, ...) if type(f) == "string" then f = _G[f] end if f then return f(...) end end
+function securecallfunction(f, ...) return f(...) end
+function secureexecuterange(t, f, ...) for k, v in pairs(t) do f(k, v, ...) end end
+function issecretvalue() return false end
+function geterrorhandler() return function(e) ERRORS(e) end end
+function seterrorhandler() end
+debugprofilestop = CPU_MS
+function GetTime() return GAMETIME end
+function GetServerTime() return math.floor(1796500000 + GAMETIME) end
+function GetTimePreciseSec() return GAMETIME end
+time, date = function(t) if t then return os.time(t) end return GetServerTime() end, os.date
+strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+strsplit = function(sep, s, n)
+	local out, from = {}, 1
+	while true do
+		local a, b = s:find(sep, from, true)
+		if not a or (n and #out == n - 1) then out[#out + 1] = s:sub(from) break end
+		out[#out + 1] = s:sub(from, a - 1)
+		from = b + 1
+	end
+	return unpack(out)
+end
+strjoin = function(sep, ...) return table.concat({ ... }, sep) end
+tContains = function(t, v) for _, x in pairs(t) do if x == v then return true end end return false end
+CopyTable = function(t) local o = {} for k, v in pairs(t) do o[k] = type(v) == "table" and CopyTable(v) or v end return o end
+tInvert = function(t) local o = {} for k, v in pairs(t) do o[v] = k end return o end
+GetLocale = function() return "enUS" end
+InCombatLockdown = function() return false end
+UnitName = function(u) if u == "player" then return PLAYER, REALM end end
+UnitFullName = function(u) if u == "player" then return PLAYER, REALM end end
+GetRealmName = function() return REALM end
+GetNormalizedRealmName = function() return REALM end
+UnitFactionGroup = function(u) if u == "player" then return "Horde", "Horde" end end
+UnitClass = function(u) if u == "player" then return "Druid", "DRUID", 11 end end
+UnitRace = function(u) if u == "player" then return "Tauren", "Tauren", 6 end end
+UnitLevel = function(u) if u == "player" then return 60 end return 0 end
+UnitGUID = function(u) if u == "player" then return "Player-0-00000001" end end
+UnitExists = function(u) return u == "player" end
+UnitHealth = function() return 1 end
+UnitHealthMax = function() return 1 end
+GetMoney = function() return 1000000 end
+GetBuildInfo = function() return "1.60.1", "71309", "Dec 1 2026", 16001 end
+GetPhysicalScreenSize = function() return 3840, 2160 end
+GetScreenWidth = function() return 1920 end
+GetScreenHeight = function() return 1080 end
+IsShiftKeyDown, IsControlKeyDown, IsAltKeyDown = function() return false end, function() return false end, function() return false end
+GetCVar = function() return "0" end
+GetCVarBool = function() return false end
+local function over(ns, t) return setmetatable(t, getmetatable(NS(ns) or {})) end
+C_CVar = over("C_CVar", { GetCVar = function() return "0" end, GetCVarBool = function() return false end })
+C_Timer = {
+	After = function(s, fn) TIMERS[#TIMERS + 1] = { at = GAMETIME + (s or 0), fn = fn } end,
+	NewTimer = function(s, fn) local t = { at = GAMETIME + (s or 0), fn = fn, Cancel = function(self) self.cancelled = true end } TIMERS[#TIMERS + 1] = t return t end,
+	NewTicker = function(s, fn, n)
+		local t = { every = s, at = GAMETIME + s, fn = fn, left = n, Cancel = function(self) self.cancelled = true end }
+		TIMERS[#TIMERS + 1] = t
+		return t
+	end,
+}
+local addons = ADDONS
+C_AddOns = over("C_AddOns", {
+	IsAddOnLoaded = function(n) return LOADED[n] == true, LOADED[n] == true end,
+	GetAddOnMetadata = function(n, k) local a = addons[n] return a and a.meta[k] end,
+	DoesAddOnExist = function(n) return addons[n] ~= nil end,
+	GetNumAddOns = function() return #ADDONLIST end,
+	GetAddOnInfo = function(i) local n = type(i) == "number" and ADDONLIST[i] or i local a = addons[n] if a then return n, a.meta.Title, a.meta.Notes, true, "INSECURE", false end end,
+	GetAddOnEnableState = function(n) return addons[n] and addons[n].enabled and 2 or 0 end,
+	IsAddOnLoadOnDemand = function(n) return addons[n] and addons[n].lod or false end,
+	LoadAddOn = function(n) return LOADADDON(n) end,
+})
+C_Map = over("C_Map", {
+	GetBestMapForUnit = function(u) if u == "player" then return MAP end end,
+	GetPlayerMapPosition = function(m, u) if m == MAP then return { x = PX, y = PY, GetXY = function() return PX, PY end } end end,
+	GetMapWorldSize = function(m) if m == MAP then return MW, MH end return 0, 0 end,
+	GetMapInfo = function(m) if m == MAP then return { mapID = m, name = "Orgrimmar", mapType = 3, parentMapID = 1414 } end end,
+})
+"""
+
+
+def blizzard_globals():
+    """{name: "function" | "table"}: the globals Blizzard's own Lua defines (its UI source)."""
+    out = {}
+    if not game.UI_SOURCE:
+        sys.exit(game.UI_SOURCE_MISSING)
+    fn = re.compile(r"^function\s+([A-Za-z_]\w*)\s*\(", re.M)
+    tab = re.compile(r"^([A-Za-z_]\w*)\s*=\s*(\{|CreateFromMixins|Mixin\(|CreateAndInitFromMixin)", re.M)
+    for path in glob.glob(os.path.join(game.UI_SOURCE, "Interface", "**", "*.lua"), recursive=True):
+        text = open(path, encoding="utf-8", errors="replace").read()
+        for m in tab.finditer(text):
+            out.setdefault(m.group(1), "table")
+        for m in fn.finditer(text):
+            out[m.group(1)] = "function"
+    return out
+
+
+def tocs(folder):
+    """{name: {path, meta, files, deps, optional, lod, saved, perChar}} of every addon installed."""
+    out = {}
+    for d in sorted(os.listdir(folder)):
+        toc = os.path.join(folder, d, d + ".toc")
+        if not os.path.isfile(toc):
+            continue
+        meta, files = {}, []
+        for line in open(toc, encoding="utf-8-sig", errors="replace"):
+            line = line.strip()
+            m = re.match(r"^##\s*([\w-]+)\s*:\s*(.*)$", line)
+            if m:
+                meta[m.group(1)] = m.group(2).strip()
+            elif line and not line.startswith("#"):
+                files.append(line.replace("\\", os.sep))
+
+        def names(*keys):
+            return [n.strip() for k in keys for n in meta.get(k, "").split(",") if n.strip()]
+        out[d] = {"path": os.path.join(folder, d), "meta": meta, "files": files,
+                  "deps": names("Dependencies", "RequiredDeps", "Dependancies"), "optional": names("OptionalDeps"),
+                  "lod": meta.get("LoadOnDemand") == "1", "saved": names("SavedVariables"),
+                  "perChar": names("SavedVariablesPerCharacter"), "enabled": meta.get("DefaultState", "enabled") != "disabled"}
+    return out
+
+
+def enabled(addons, character_dir):
+    states = {}
+    path = os.path.join(character_dir, "AddOns.txt")
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8", errors="replace"):
+            m = re.match(r"^([^:]+):\s*(\w+)", line.strip())
+            if m:
+                states[m.group(1)] = m.group(2) == "enabled"
+    for name, a in addons.items():
+        a["enabled"] = states.get(name, a["enabled"])
+
+
+def order(addons, only):
+    """The game's order: by folder name, each one's required addons first (optional ones too, when
+    they load at all)."""
+    out, seen = [], set()
+
+    def visit(n):
+        a = addons.get(n)
+        if n in seen or not a or not a["enabled"] or a["lod"] or not only(n):
+            return
+        seen.add(n)
+        for d in a["deps"] + a["optional"]:
+            visit(d)
+        out.append(n)
+    for n in sorted(addons, key=str.lower):
+        visit(n)
+    return out
+
+
+DRIVE = r"""
+local steps, errs, slow = {}, {}, {}
+WATCH = { at = 0, what = nil }
+local function errfn(e)
+	local who = CURRENT or "?"
+	errs[who] = (errs[who] or 0) + 1
+	FIRSTERR[who] = FIRSTERR[who] or {}
+	if #FIRSTERR[who] < 3 then FIRSTERR[who][#FIRSTERR[who] + 1] = tostring(e) end
+end
+ERRORS = errfn
+-- a call stopped once it ran past the watchdog: its stack said
+-- the hook samples too: while the frames run, where the code is each 100,000 instructions
+PROFILE = {}
+debug.sethook(function()
+	if COUNTING then
+		local at = debug.getinfo(2, "Sl")
+		if at then
+			local key = (at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.currentline)
+			PROFILE[key] = (PROFILE[key] or 0) + 1
+		end
+	end
+	if collectgarbage("count") > HEAPLIMIT then
+		if not OVER then OVER = (WATCH.what or "?") .. "\n" .. debug.traceback("", 2) end
+		error("HEAP LIMIT", 2)
+	end
+	-- raised again at every count past it, so a loop that catches errors itself is still left
+	if WATCH.what and CPU_MS() - WATCH.at > WATCHDOG then
+		if not WATCH.said then
+			WATCH.said = true
+			HUNG[#HUNG + 1] = WATCH.what .. "\n" .. debug.traceback("", 2)
+		end
+		error("WATCHDOG: " .. WATCH.what, 2)
+	end
+end, "", 100000)
+function RUN(what, who, fn, ...)
+	CURRENT = who
+	if type(fn) ~= "function" then errfn(what .. ": " .. tostring(fn)) return 0, false end
+	WATCH.at, WATCH.what, WATCH.said = CPU_MS(), what, false
+	local t = CPU_MS()
+	local args, n = { ... }, select("#", ...)
+	local ok, e = xpcall(function() return fn(unpack(args, 1, n)) end,
+		function(e) return tostring(e) .. "\n" .. debug.traceback("", 2) end)
+	local ms = CPU_MS() - t
+	WATCH.what = nil
+	if not ok then errfn(e) end
+	return ms, ok
+end
+"""
+
+
+def main():
+    args = sys.argv[1:]
+    want_open = "--open" in args
+    everything = "--all" in args
+    nframes = int(args[args.index("--frames") + 1]) if "--frames" in args else 3600
+    folder = game.addons()
+    client = game.need()
+    # the account's folder: the one holding characters (WTF/Account/<account>/<realm>/<character>)
+    account = next(a for a in glob.glob(os.path.join(client, "WTF", "Account", "*"))
+                   if glob.glob(os.path.join(a, "*", "*", "SavedVariables")))
+    if "--character" in args:
+        who = args[args.index("--character") + 1]
+    else:
+        # the character played last: the newest per-character saves
+        dirs = glob.glob(os.path.join(account, "*", "*", "SavedVariables", "*.lua"))
+        who = os.path.basename(os.path.dirname(os.path.dirname(max(dirs, key=os.path.getmtime))))
+    chardir = glob.glob(os.path.join(account, "*", who))[0]
+    player, realm = who.split("-", 1)
+    addons = tocs(folder)
+    enabled(addons, chardir)
+    names = order(addons, (lambda n: True) if everything else (lambda n: bool(OURS.match(n))))
+    print(f"{len(names)} addons for {who}, as a reload (Harvest's calendar known)")
+
+    lua = luagame.runtime()
+    luagame.strict(lua)
+    g = lua.globals()
+    api, known = {}, set()
+    for line in open(os.path.join(luagame.ROOT, "docs", "api-1.60.1-signatures.txt"), encoding="utf-8", errors="replace"):
+        m = re.match(r"([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?\(", line)
+        if not m:
+            continue
+        if m.group(2):
+            api.setdefault(m.group(1), set()).add(m.group(2))
+        else:
+            api[m.group(1)] = True
+        known.add(m.group(2) or m.group(1))
+    known |= luagame.known()
+    lapi = lua.table_from({k: (True if v is True else lua.table_from({f: True for f in v})) for k, v in api.items()})
+    g.ADDONS = lua.table_from({n: lua.table_from({"meta": lua.table_from(a["meta"]), "lod": a["lod"], "enabled": a["enabled"]})
+                               for n, a in addons.items()})
+    g.ADDONLIST = lua.table_from(sorted(addons))
+    g.LOADED = lua.table()
+    g.PLAYER, g.REALM = player, realm
+    g.MAP, g.PX, g.PY, g.MW, g.MH = 1454, 0.793, 0.310, 1402.0, 935.0
+    g.WATCHDOG, g.HEAPLIMIT = WATCHDOG_MS, HEAP_LIMIT_MB * 1024
+    g.HUNG, g.FIRSTERR, g.GREW, g.WORK = lua.table(), lua.table(), lua.table(), lua.table()
+    lua.execute("return function(...) " + STAND_IN + " end")(lapi, lua.table_from({k: True for k in known}),
+                                                            lua.table_from(blizzard_globals()))
+    lua.execute(DRIVE)
+    run = g.RUN
+    # a chunk and its error: (fn, None) or (None, error)
+    compile_ = lua.eval("function(text, name) local f, e = loadstring(text, name) return { f or false, e or false } end")
+
+    def compile_text(text, name):
+        """The chunk, its error, and the ms its compiling took (the game's parse of a save is most of
+        loading it)."""
+        t = luagame.cpu_ms()
+        r = compile_(text, name)
+        return r[1] or None, r[2] or None, luagame.cpu_ms() - t
+    times = []  # (ms, what)
+
+    def heap():
+        """The Lua heap's live MB: collected first (between collections it holds garbage too)."""
+        lua.execute("collectgarbage('collect')")
+        return lua.eval("collectgarbage('count')") / 1024
+
+    def saved(name, a):
+        for base, vars_ in ((os.path.join(account, "SavedVariables"), a["saved"]),
+                            (os.path.join(chardir, "SavedVariables"), a["perChar"])):
+            path = os.path.join(base, name + ".lua")
+            if vars_ and os.path.exists(path):
+                text = open(path, encoding="utf-8", errors="replace").read()
+                fn, err, parse = compile_text(text, "@" + path)
+                ms, _ = run("saved " + name, name, fn or err)
+                times.append((parse + ms, "saved variables of " + name + (" (%.1f MB)" % (len(text) / 1e6))))
+
+    def fire(event, *a):
+        handlers = lua.eval("function(e) local out = {} for f in pairs(EVENTS[e] or {}) do out[#out + 1] = f end return out end")(event)
+        total = 0
+        for f in handlers.values():
+            onevent = f.scripts.OnEvent
+            if onevent:
+                who = f.addon or "?"
+                ms, _ = run(f"{event} on {f.name or 'a frame'} ({who})", who, onevent, f, event, *a)
+                times.append((ms, f"{event} on {f.name or 'a frame'} ({who})"))
+                total += ms
+        return total
+
+    def load(name):
+        a = addons[name]
+        t = 0.0
+        ns = lua.table()
+        for rel in a["files"]:
+            path = os.path.join(a["path"], rel)
+            if not path.endswith(".lua") or not os.path.exists(path):
+                continue
+            text = open(path, encoding="utf-8", errors="replace").read()
+            fn, err, parse = compile_text(text, "@" + name + "/" + rel)
+            ms, ok = run("load " + rel, name, fn or err, name, ns)
+            times.append((parse + ms, f"file {name}/{rel}"))
+            t += parse + ms
+        saved(name, a)
+        g.LOADED[name] = True
+        t += fire("ADDON_LOADED", name)
+        return t
+
+    # every frame made remembers the addon whose code made it (its events said by addon)
+    lua.execute("""local cf = CreateFrame
+        CreateFrame = function(...)
+            local f = cf(...)
+            rawset(f, "addon", CURRENT)
+            local at = debug.getinfo(2, "Sl")
+            if at then rawset(f, "label", (at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.currentline)) end
+            return f
+        end""")
+    def loadaddon(n):
+        if n not in addons:
+            return False
+        if not g.LOADED[n]:
+            load(n)
+        return True
+    g.LOADADDON = loadaddon
+    began = time.perf_counter()
+    per = {}
+    for name in names:
+        per[name] = load(name)
+        if g.OVER:
+            print(f"STOPPED loading {name}: the Lua heap passed {HEAP_LIMIT_MB} MB in {g.OVER}")
+            return 1
+    print(f"files, saves and ADDON_LOADED: {sum(per.values()):.0f} ms; heap {heap():.0f} MB")
+    for name, ms in sorted(per.items(), key=lambda kv: -kv[1])[:8]:
+        print(f"  {ms:8.1f} ms  {name}")
+    lua.execute("for _, k in ipairs({ 'HarvestDB' }) do if _G[k] then _G[k].calendarKnown = true end end")
+    print(f"PLAYER_LOGIN {fire('PLAYER_LOGIN'):.0f} ms; PLAYER_ENTERING_WORLD {fire('PLAYER_ENTERING_WORLD', False, True):.0f} ms; "
+          f"heap {heap():.0f} MB")
+    fire("SPELLS_CHANGED")
+    fire("BAG_UPDATE_DELAYED")
+    fire("ZONE_CHANGED_NEW_AREA")
+
+    tick = lua.eval(r"""function(dt)
+        GAMETIME = GAMETIME + dt
+        local worst, who, total = 0, nil, 0
+        local list = {}
+        for f in pairs(UPDATERS) do if f.scripts.OnUpdate and f:IsVisible() then list[#list + 1] = f end end
+        for _, f in ipairs(list) do
+            local u = f.scripts.OnUpdate
+            if u and f:IsVisible() then
+                local label = tostring(f.name or f.label or "a frame") .. " (" .. tostring(f.addon) .. ")"
+                local kb = collectgarbage("count")
+                local ms = RUN("OnUpdate of " .. label, f.addon, u, f, dt)
+                GREW[label] = (GREW[label] or 0) + collectgarbage("count") - kb
+                WORK[label] = (WORK[label] or 0) + ms
+                total = total + ms
+                if ms > worst then worst, who = ms, label end
+            end
+        end
+        local due, keep = {}, {}
+        for _, t in ipairs(TIMERS) do
+            if t.cancelled then
+            elseif t.at <= GAMETIME then due[#due + 1] = t else keep[#keep + 1] = t end
+        end
+        TIMERS = keep
+        for _, t in ipairs(due) do
+            local ms = RUN("a timer", "timer", t.fn, t)
+            total = total + ms
+            if ms > worst then worst, who = ms, "a timer" end
+            if t.every and (not t.left or t.left > 1) then
+                t.at, t.left = GAMETIME + t.every, t.left and t.left - 1
+                TIMERS[#TIMERS + 1] = t
+            end
+        end
+        return total, worst, who
+    end""")
+    longest, over, work, mark = (0, None, 0), 0, 0.0, heap()
+    lua.execute("COUNTING = true")
+    by = {}
+    for i in range(1, nframes + 1):
+        if want_open and i == 2:
+            ms, ok = run("the Companion window opened on the Compendium", "open", lua.eval(
+                "function() WC.Tap.Fire() WC.Companion.ShowTab('Compendium') end"))
+            print(f"the window opened on the Compendium: {ms:.0f} ms{'' if ok else ' (failed: see errors)'}")
+        total, worst, who = tick(1 / 60)
+        if g.OVER:
+            print(f"STOPPED at frame {i}: the Lua heap passed {HEAP_LIMIT_MB} MB in {g.OVER}")
+            break
+        work += total
+        if total > 16:
+            over += 1
+        if total > longest[0]:
+            longest = (total, i, who)
+        by[who] = max(by.get(who, 0), worst)
+        if i % 300 == 0:
+            h = heap()
+            print(f"  frame {i}: {work:.0f} ms of work so far, heap {h:.0f} MB ({h - mark:+.0f}), "
+                  f"{lua.eval('#FRAMES')} frames and regions")
+            mark = h
+    print(f"{nframes} frames: {work:.0f} ms of work, {over} over 16 ms, the longest {longest[0]:.1f} ms (frame {longest[1]}, "
+          f"its worst {longest[2]}); heap {heap():.0f} MB; {time.perf_counter() - began:.0f} s here")
+    for who, ms in sorted(by.items(), key=lambda kv: -kv[1])[:6]:
+        if who:
+            print(f"  {ms:8.1f} ms  the longest of {who}")
+    print("each frame's OnUpdate in all: its work, and what the heap grew while it ran (less what was collected)")
+    grew = dict(g.GREW.items())
+    for label, ms in sorted(g.WORK.items(), key=lambda kv: -kv[1])[:8]:
+        print(f"  {ms:8.0f} ms  {grew.get(label, 0) / 1024:+7.0f} MB  {label}")
+    made = sorted(lua.eval("MADE").items(), key=lambda kv: -kv[1])
+    if made:
+        print(f"frames, textures and font strings made while it ran ({nframes} frames), by the line that made them:")
+        for where, n in made[:10]:
+            print(f"  {n:8d}  {where}")
+    prof = sorted(lua.eval("PROFILE").items(), key=lambda kv: -kv[1])
+    if prof:
+        n = sum(v for _, v in prof)
+        print("where the frames' code was, sampled every 100,000 Lua instructions:")
+        for where, k in prof[:15]:
+            print(f"  {100 * k / n:5.1f}%  {where}")
+    print("the longest single steps:")
+    for ms, what in sorted(times, reverse=True)[:12]:
+        print(f"  {ms:8.1f} ms  {what}")
+    hung = list(g.HUNG.values())
+    for h in hung:
+        print("STOPPED past %d ms: %s" % (WATCHDOG_MS, h))
+    errs = {k: list(v.values()) for k, v in g.FIRSTERR.items()}
+    if errs:
+        print("errors (the stand-in answers nothing; these are expected where the game would have answered):")
+        for who, es in sorted(errs.items()):
+            print(f"  {who}: {es[0].splitlines()[0][:200]}")
+    return 1 if hung or g.OVER else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

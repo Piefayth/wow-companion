@@ -238,6 +238,11 @@ code; `rules: ok <why>` in a comment accepts a line; `--self-test` after changin
 **`python -I tools/test_all.py`** runs every check side by side, each timed (every
 `tools/test_*.py`, the three Lua checkers, the dependency checker and `cargo test --workspace`;
 `--no-cargo` for seconds); the release workflow runs it and builds only when it passes.
+**A reload of every addon of ours, off the game** (`python -I tools/load_all.py [--open]`): the
+installed addons in the game's order on this PC's real saves, then a minute of frames, each file,
+save, handler and frame timed, a call past 3 s stopped with its stack, the run stopped at 2.5 GB
+of Lua heap. While the player plays, every test runs at BelowNormal priority, one at a time: the
+PC's memory is the game's too (a reload hung while tests held 9 GB, 2026-12-05).
 **No data we hold goes unread** (`python -I tools/test_data_coverage.py`, `--table` for each shape,
 its count and its readers): every field of Harvest's records, every field, part and form of the data
 addons' records and every loot key form is read by some reader of the Compendium or Loot, or listed
