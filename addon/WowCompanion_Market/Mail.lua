@@ -398,6 +398,7 @@ function WCMailSend(to, keep)
 	-- it is clicked in: a slot asked again could be one just filled)
 	local free = {}
 	for i = 1, ATTACHMENTS_MAX_SEND do if not HasSendMailItem(i) then free[#free + 1] = i end end
+	if #free == 0 then return WC.Say("Mail: the mail is full; send it first.") end
 	-- a fresh mail first: what is attached here never rides under an older draft's name, money or COD
 	fresh(to)
 	local put, why = 0, nil
