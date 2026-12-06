@@ -27,6 +27,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eglink  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import gamedata  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(ROOT, "addon", "Compendium_EGLink")
 PER_FILE = 12000  # records a data file: two constants each, far under Lua 5.1's 262,143
@@ -61,8 +64,26 @@ def pts_str(s):
     return ";".join("%d,%d,%d" % t for t in sorted(s))
 
 
+def skill_lines():
+    """A lesson's spell -> the skill line it is of: the client's SkillLineAbility row of the spell, its
+    line's top line (a profession's tier is a child line of it). EG Link records a lesson's skill
+    by its name in the recording client's language (enUS, koKR...); the spell names it in none. Lines
+    are what the Compendium and the errands ask by (nav.nearest's line). {spell: {line, ...}}"""
+    lines = {r["ID"]: r for r in gamedata.table("SkillLine")}
+
+    def top(i):
+        while lines.get(i) and (lines[i].get("ParentSkillLineID") or "0") != "0":
+            i = lines[i]["ParentSkillLineID"]
+        return int(i)
+    out = {}
+    for r in gamedata.table("SkillLineAbility"):
+        out.setdefault(int(r["Spell"]), set()).add(top(r["SkillLine"]))
+    return out
+
+
 class Pack:
     def __init__(self):
+        self.lines = skill_lines()
         self.builds = []
         self.npc = {}
         self.obj = {}
@@ -188,7 +209,11 @@ class Pack:
                 t = self.trainer.setdefault(int(i), {"rows": {}})
                 for sid, s in (v.get("services") or {}).items():
                     costs = s.get("costs") or {}
-                    t["rows"][int(sid)] = ",".join([str(sid), str(s.get("level", "")), str(s.get("skill", "")),
+                    skill = s.get("skill")
+                    line = self.lines.get(int(sid), set())
+                    if skill and len(line) != 1:
+                        sys.exit("lesson %s needs a skill, and its spell is of %d skill lines" % (sid, len(line)))
+                    t["rows"][int(sid)] = ",".join([str(sid), str(s.get("level", "")), str(min(line)) if skill else "",
                                                    str(s.get("skillRank", "")),
                                                    "/".join(str(costs.get(str(st), "")) for st in range(4, 9))])
                 t["build"], t["sources"] = bi, max(t.get("sources", 0), v.get("sources", 0))

@@ -273,6 +273,9 @@ C_Item = { GetItemNameByID = function(id) return id % 2 == 0 and ("Ware " .. id)
 	GetItemInfoInstant = function(id) return id, ({ "Consumable", "Trade Goods", "Weapon" })[id % 3 + 1] end }
 C_Spell = { GetSpellName = function(id) return "Lesson " .. id end, GetSpellTexture = function() return 1 end }
 C_CurrencyInfo = { GetCoinTextureString = function(c) return c .. "c" end }
+C_TradeSkillUI = { GetTradeSkillDisplayName = function(line) return line == 165 and "Leatherworking" or nil end }
+FACTION_STANDING_LABEL4, FACTION_STANDING_LABEL5, FACTION_STANDING_LABEL6 = "Neutral", "Friendly", "Honored"
+FACTION_STANDING_LABEL7, FACTION_STANDING_LABEL8 = "Revered", "Exalted"
 Harvest = { On = function(fn) HARVEST_ON = fn end }
 CURSOR = nil
 -- Blizzard's cursor: the button it is on, left and entered as it moves (SelectButton)
@@ -1921,8 +1924,11 @@ CompendiumEGLink = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {
 	builds = { "1.60.1.71139" }, repo = "JIVESCORP/eg-link-output-wowf", commit = "c0ffee", product = "wowf",
 	credit = "Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)." }
 local m = MAP
-CompendiumEGLink.npc[900] = "Claimed Vendor\tGeneral Goods\tH\t30\t30\t0\t7\tmerchant\t" .. m .. ",550,560\t\t\t1\t\t1\t3\t\tH5"
-CompendiumEGLink.vendor[900] = "i159,5,,,25/25/25//,\t1\t3"
+CompendiumEGLink.npc[900] = "Claimed Vendor\tGeneral Goods\tH\t30\t30\t0\t7\tblackMarketAuctioneer;merchant;trainer\t" .. m .. ",550,560\t\t\t1\t\t1\t3\t\tH5"
+-- its ware priced at three standings (friendly, ours by its reaction H5, cheaper), its lesson needing
+-- Leatherworking (line 165) 15
+CompendiumEGLink.vendor[900] = "i159,5,,,30/27/25//,\t1\t3"
+CompendiumEGLink.trainer[900] = "2153,0,165,15,/50///\t1\t3"
 CompendiumEGLink.npc[901] = "Claimed Wolf\t\t\t10\t12\t0\t1\t\t\t\t\t\t\t1\t2\t" .. m .. ",400,400;" .. m .. ",420,410\tH2"
 CompendiumEGLink.npc[8] = "Seen Vendor\t\tH\t30\t30\t0\t7\tmerchant;binder\t" .. m .. ",520,520\t\t\t1\t\t1\t4\t\tH5"
 CompendiumEGLink.vendor[8] = "WARES\t1\t4"
@@ -1934,13 +1940,14 @@ CompendiumEGLink.quest[778] = "Claimed Errand Two\t13\t9\t\t\t\t\t\t\t\t\tH\t1\t
 -- opened (an object Harvest never saw: it becomes an unseen entry no list holds), from an object
 -- they record nothing else of (no entry: a row with its ID), and from a container item; the wolf's
 -- corpses in groups a way of their own
-CompendiumEGLink.item[159] = "900\tnpc:901;npc:901|group;object:903;object:904;item:2589"
+CompendiumEGLink.item[159] = "900\tnpc:901;npc:901|group;object:903;object:904;item:2589;fishing:" .. m
 CompendiumEGLink.loot["npc:901|group"] = "3,0,0,3\t159,1,1\t1\t2"
 CompendiumEGLink.loot["npc:901"] = "5,0,0,5\t159,2,2\t1\t2"
 CompendiumEGLink.object[903] = "Claimed Clam\t3\t\t" .. m .. ",450,450\t\t\t1\t2"
 CompendiumEGLink.loot["object:903"] = "0,0,0,7\t159,1,1\t1\t2"
 CompendiumEGLink.loot["object:904"] = "0,0,0,3\t159,3,1\t1\t2"
 CompendiumEGLink.loot["item:2589"] = "0,0,0,4\t159,4,1\t1\t2"
+CompendiumEGLink.loot["fishing:" .. m] = "0,0,0,6\t159,2,2\t1\t2"
 CompendiumEGLink.lootOf["npc:901"] = ";|group"
 CompendiumEGLink.lootOf["object:903"] = ""
 CompendiumEGLink.lootOf["object:904"] = ""
@@ -2074,6 +2081,18 @@ local sold, soldWords = rowsOf("item:159", "Sold by (others)")
 if not (sold and soldWords:find("npc:900", 1, true)) then problem("item 159's Sold by (others): %s", soldWords) end
 local dropped, dropWords = rowsOf("item:159", "Dropped by (others)")
 if not (dropped and dropWords:find("2 of 5 looted", 1, true)) then problem("item 159's Dropped by (others): %s", dropWords) end
+-- each standing's price, ours first (the claimed vendor's reaction to our side: friendly); its lesson's
+-- need by its skill line's name; its black market a service; a zone's fishing a way of its own
+local _, soldAt = rowsOf("item:159", "Sold by (others)")
+if not soldAt:find("npc:900=27c  Neutral 30c  Honored 25c", 1, true) then problem("item 159's Sold by (others) prices: %s", soldAt) end
+local _, wares = rowsOf("npc:900", "Sells (others)")
+if not wares:find("=27c  Neutral 30c  Honored 25c", 1, true) then problem("the claimed vendor's Sells (others) prices: %s", wares) end
+local _, lessons = rowsOf("npc:900", "Teaches (others)")
+if not lessons:find("cspell:2153=Leatherworking 15  50c", 1, true) then problem("the claimed vendor's Teaches (others): %s", lessons) end
+local _, services = rowsOf("npc:900", "Services (others)")
+if not services:find("csvc:blackMarketAuctioneer", 1, true) then problem("the claimed vendor's Services (others): %s", services) end
+local _, fished = rowsOf("item:159", "Fished in (others)")
+if not fished:find("ci:fishing:" .. MAP .. "=2 of 6 looted", 1, true) then problem("item 159's Fished in (others): %s", fished) end
 local clam = book.objects[903]
 if not (clam and clam.unseen) then problem("the claimed clam 903: %s", tostring(clam and clam.unseen)) end
 local _, opened = rowsOf("item:159", "Comes from (others)")

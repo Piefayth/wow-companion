@@ -84,7 +84,8 @@ local SERVICE = { banker = "Banker", taxiNode = "Flight master", binder = "Innke
 	auctioneer = "Auctioneer", stableMaster = "Stable master", battleMaster = "Battlemaster", guildBanker = "Guild bank",
 	registrar = "Guild registrar", petitionVendor = "Charters", guildTabardVendor = "Guild tabards",
 	talentMaster = "Talents", spiritHealer = "Spirit healer", areaSpiritHealer = "Spirit healer",
-	transmogrifier = "Transmogrifier", characterBanker = "Banker", accountBanker = "Warband bank" }
+	transmogrifier = "Transmogrifier", characterBanker = "Banker", accountBanker = "Warband bank",
+	blackMarketAuctioneer = "Black market" }
 -- the records that say the player reached a thing: the aim at it lets go
 local REACHED = { dialog = true, vendor = true, trainer = true, offer = true, handin = true, kill = true, loot = true }
 local R = C.Game -- every read of the game's (Game.lua)
@@ -1284,6 +1285,30 @@ end
 -- one on), waiting (nothing to show yet: the bar alone), count }.
 local M = {}
 
+-- the player's standing with creature npc as best known: the reaction the game last gave us for it,
+-- else the one other players of the player's side recorded (Claims' react); nil when neither says
+function M.standingWith(npc)
+	local e = npc and book.npcs[npc]
+	if e and e.reaction then return e.reaction end
+	local c = e and e.claims or (npc and C.Claims.Npc(npc))
+	local side = (R.PlayerFaction() or ""):sub(1, 1)
+	return c and c.react and c.react[side] or nil
+end
+-- what a ware, lesson or flight costs at each standing other players recorded (cost: { [standing
+-- 4..8] = copper }): the price at the player's own standing first, plain, then every other one by its
+-- standing's name ("27c  Neutral 30c  Honored 25c"); with the player's standing not recorded, each by
+-- its name. nil when none was recorded above nothing
+function M.prices(cost, own)
+	local parts = {}
+	if own and (cost[own] or 0) > 0 then parts[1] = money(cost[own]) end
+	for st = 4, 8 do
+		if st ~= own and (cost[st] or 0) > 0 then
+			parts[#parts + 1] = (R.StandingName(st) or ("Standing %d"):format(st)) .. " " .. money(cost[st])
+		end
+	end
+	return #parts > 0 and table.concat(parts, "  ") or nil
+end
+
 -- an entry's own icon, on a row and a pin alike: a node by its kind, a vendor that repairs (our read, else
 -- others' when ours never said) the game's repair cursor, else its kind's
 local REPAIR_ATLAS = "crosshair_repairnpc_32"
@@ -2303,9 +2328,7 @@ function M.claimSections(e)
 	if c.repairs and B.Fact(e, "repair") == nil then rows[#rows + 1] = { key = "csvc:repair", name = "Repairs your gear", right = "others", atlas = REPAIR_ATLAS, dim = true } end
 	table.sort(rows, function(a, b) return a.key < b.key end)
 	section("Services" .. CLAIM, nil, rows)
-	local function cost(w)
-		for st = 4, 8 do if w.cost[st] then return w.cost[st] end end
-	end
+	local own = M.standingWith(e.npc)
 	local v = e.npc and CL.Vendor(e.npc)
 	if v then
 		rows = {}
@@ -2316,8 +2339,7 @@ function M.claimSections(e)
 			if w.item then
 				local mine = e.vendor and e.vendor.whole and (ours[w.item] and "confirmed" or "not in your read")
 				if mine == "confirmed" then confirmed = confirmed + 1 end
-				local p = cost(w)
-				local r = itemRow(w.item, join({ mine or (p and money(p)) or nil, w.limited and "limited" or nil }, "  "))
+				local r = itemRow(w.item, join({ mine or M.prices(w.cost, own), w.limited and "limited" or nil }, "  "))
 				r.dim = mine ~= "confirmed"
 				rows[#rows + 1] = r
 			end
@@ -2328,10 +2350,11 @@ function M.claimSections(e)
 	if t then
 		rows = {}
 		for _, w in ipairs(t.rows) do
-			local need = (w.rank and w.rank > 0 and ("rank %d"):format(w.rank)) or (w.level and w.level > 0 and ("level %d"):format(w.level)) or ""
-			local p = cost(w)
+			-- its need: a skill's rank ("Leatherworking 15"), else a level
+			local need = (w.rank and w.rank > 0 and ("%s %d"):format(w.skill and R.SkillLineName(w.skill) or "rank", w.rank))
+				or (w.level and w.level > 0 and ("level %d"):format(w.level)) or ""
 			rows[#rows + 1] = { key = "cspell:" .. (w.spell or 0), name = R.SpellName(w.spell) or "A spell the game has not sent yet",
-				icon = R.SpellIcon(w.spell) or NO_ICON, right = join({ need, p and p > 0 and money(p) or nil }, "  "), link = { spell = w.spell }, dim = true }
+				icon = R.SpellIcon(w.spell) or NO_ICON, right = join({ need, M.prices(w.cost, own) }, "  "), link = { spell = w.spell }, dim = true }
 		end
 		section("Teaches" .. CLAIM, tostring(#t.rows), rows)
 	end
@@ -2369,10 +2392,8 @@ function M.claimSections(e)
 		rows = {}
 		for _, r in ipairs(CL.Routes(node) or {}) do
 			local master = CL.Master(r.to)
-			local cost
-			for st = 4, 8 do if r.cost[st] then cost = r.cost[st] break end end
 			local time = r.seconds and ("%d:%02d"):format(math.floor(r.seconds / 60), r.seconds % 60) or nil
-			local words = join({ cost and money(cost) or nil, time, #r.hops > 2 and plural(#r.hops - 2, "stop", "stops") or nil }, "  ")
+			local words = join({ M.prices(r.cost, own), time, #r.hops > 2 and plural(#r.hops - 2, "stop", "stops") or nil }, "  ")
 			local row = master and M.claimThingRow({ npc = master }, words)
 				or { key = "cflight:" .. r.to, name = ("Flight point %d"):format(r.to), right = words, dim = true, unseen = true }
 			row.key = "cflight:" .. r.to
@@ -2536,9 +2557,11 @@ function M.itemSections(id)
 	return out
 end
 
--- What other players recorded of item id (Claims.lua's item index): who sells it (at the price
--- they read, the first standing they recorded), and each way it came (a corpse, skinning or
--- gathering, an object, a container), each with its sample beside it (how many of how many, never
+-- a loot key's side (Claims.Loot's) as the way an item came from it
+M.LOOT_FROM = { npc = "Dropped by", object = "Comes from", item = "Contained in", fishing = "Fished in" }
+-- What other players recorded of item id (Claims.lua's item index): who sells it (at the prices
+-- they read, the player's standing's first: M.prices), and each way it came (a corpse, skinning or
+-- gathering, an object, a container, a zone's fishing), each with its sample beside it (how many of how many, never
 -- a rate made of it alone), and a container's own windows (what it holds); under labels saying
 -- whose, the source last
 function M.claimItemSections(id)
@@ -2552,13 +2575,11 @@ function M.claimItemSections(id)
 	local sells = {}
 	for _, npc in ipairs(ci.vendors) do
 		local v = C.Claims.Vendor(npc)
-		local cost
+		local prices
 		for _, w in ipairs(v and v.rows or {}) do
-			if w.item == id then
-				for st = 4, 8 do if w.cost[st] then cost = w.cost[st] break end end
-			end
+			if w.item == id then prices = M.prices(w.cost, M.standingWith(npc)) end
 		end
-		sells[#sells + 1] = M.claimThingRow({ npc = npc }, join({ cost and cost > 0 and money(cost) or nil, v and v.sources and ("%d+ players"):format(v.sources) or nil }, "  "))
+		sells[#sells + 1] = M.claimThingRow({ npc = npc }, join({ prices, v and v.sources and ("%d+ players"):format(v.sources) or nil }, "  "))
 	end
 	section("Sold by", sells)
 	local ways, order, build = {}, {}, nil
@@ -2567,17 +2588,20 @@ function M.claimItemSections(id)
 		if l and l.id and l.windows > 0 then
 			local got
 			for _, it in ipairs(l.items) do if it.item == id then got = it end end
-			if got then
+			if got and M.LOOT_FROM[l.side] then
 				build = build or l.build
-				-- the way: a corpse, an object, a container; a spell's (skinning, gathering, opening) by
-				-- the game's own name of the spell; a quest's drops and a group's corpses apart
-				local label = (l.spell and (verb(R.SpellName(l.spell) or "Gathered") .. " from")
-					or (l.side == "npc" and "Dropped by" or l.side == "object" and "Comes from" or "Contained in")) .. M.lootWay(l)
+				-- the way: a corpse, an object, a container, a zone's fishing (its ID a map's); a
+				-- spell's (skinning, gathering, opening) by the game's own name of the spell; a quest's
+				-- drops and a group's corpses apart
+				local label = (l.spell and (verb(R.SpellName(l.spell) or "Gathered") .. " from") or M.LOOT_FROM[l.side]) .. M.lootWay(l)
 				if not ways[label] then ways[label], order[#order + 1] = {}, label end
 				local words = ("%d of %d looted"):format(got.drops, l.windows)
 				local row
 				if l.side == "item" then
 					row = itemRow(l.id, words, { dim = true, key = "ci:" .. key })
+				elseif l.side == "fishing" then
+					row = { key = "ci:" .. key, name = zoneName(l.id), right = words, go = P.list("zone", l.id, zoneName(l.id)),
+						atlas = "poi-town", map = l.id, dim = true }
 				else
 					row = M.claimThingRow(l.side == "npc" and { npc = l.id } or { object = l.id }, words)
 					row.key = "ci:" .. key

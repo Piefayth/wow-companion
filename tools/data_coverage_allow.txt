@@ -43,7 +43,6 @@ harvest:vendor.rows.purchasable harvest:vendor.rows.queststart harvest:vendor.ro
 eglink:npc.f3 eglink:npc.f3.* eglink:quest.f12 eglink:quest.f12.*	gap: G18 the faction a thing or quest is for: never said, so the other side's show as ours
 eglink:quest.f4 eglink:quest.f4.*	gap: G19 a quest's zone: no zone lists its quests and its page does not say where
 eglink:quest.f6 eglink:quest.f6.* eglink:quest.f9 eglink:quest.f9.*	gap: G20 a quest's race mask and experience: Claims.lua parses neither
-eglink:trainer.f1.p3	gap: G21 a lesson's skill: the pack writes the profession's name, Claims.lua reads a number, so it is always nil
 eglink:loot.f4 eglink:loot.f4.* eglink:route.f1.p5 eglink:route.f1.p6 eglink:trainer.f2 eglink:trainer.f2.* eglink:trainer.f3 eglink:trainer.f3.* eglink:vendor.f2 eglink:vendor.f2.*	gap: G22 a read's own build and players (a shop's, lessons', route's, loot key's): the Source section says the creature's record's
 droptables:mob.f3.p1 droptables:mob.f3.p2 eglink:loot.f1.p1 eglink:loot.f1.p2 eglink:loot.f1.p3	gap: G23 others' deaths, empty and unknown corpses (kills, lootable): rates are over windows opened, never per kill
 droptables:mob.f3.p4 droptables:mob.f3.p5	gap: G24 Drop Tables' corpses' coin: no page shows a creature's money

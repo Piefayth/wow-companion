@@ -254,7 +254,8 @@ function Cl.Vendor(id)
 	end)
 end
 
--- a lesson: { spell, level, skill, rank, cost = { [standing] = copper } }
+-- a lesson: { spell, level, skill (the skill line its rank is of, the pack's from the client's
+-- tables: tools/data/eglink_pack.py), rank, cost = { [standing] = copper } }
 function Cl.Trainer(id)
 	return cached("trainer", id, function(f)
 		local rows = {}

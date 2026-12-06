@@ -745,6 +745,21 @@ if NAV then
 		pcall(NAV.nearest, need)
 	end
 end
+-- a service other players' records name is a service only with a name a page can say (BookTab's
+-- SERVICE): a window word the Services list takes and no row shows is data read and never shown
+local said = {}
+for _, side in ipairs({ "npcs", "objects" }) do
+	for _, e in pairs(book[side]) do
+		if e.claims then
+			for _, w in ipairs(C.Book.Services(e)) do
+				if not M.SERVICE[w] and not said[w] then
+					said[w] = true
+					problems[#problems + 1] = ("other players' window %q is a service no page names (BookTab's SERVICE)"):format(w)
+				end
+			end
+		end
+	end
+end
 return problems
 """
 
@@ -814,9 +829,9 @@ def main():
     M = lua.execute(open(os.path.join(HARVEST, "Model.lua"), encoding="utf-8").read())
     shapes, chunks, lives, _ = harvest_shapes(lua, M)
     hread, hproblems = harvest_reads(shapes, chunks, lives)
-    problems += ["a page threw: " + p for p in hproblems]
+    problems += ["pages: " + p for p in hproblems]
     counts, cread, cproblems = claims_reads()
-    problems += ["a page threw: " + p for p in cproblems]
+    problems += ["pages: " + p for p in cproblems]
     rows = []
     for shape in sorted(hread):
         rows.append((shape, "", ", ".join(hread[shape]), sorted(shapes[shape], key=str)))

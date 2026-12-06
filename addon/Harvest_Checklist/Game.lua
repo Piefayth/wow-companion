@@ -191,6 +191,10 @@ function R.ItemCount(id) return num((ask(C_Item.GetItemCount, id, true))) end
 -- what a vendor pays for one (GetItemInfo's eleventh), nil when unknown
 function R.ItemSellPrice(id) return num((select(11, ask(C_Item.GetItemInfo, id)))) end
 function R.SpellName(id) return str((ask(C_Spell.GetSpellName, id))) end
+-- a standing's name as the game shows it (4 "Neutral" .. 8 "Exalted": FACTION_STANDING_LABELn)
+function R.StandingName(n) return str(_G["FACTION_STANDING_LABEL" .. n]) end
+-- a skill line's name as the game shows it ("Leatherworking"), nil when unknown
+function R.SkillLineName(line) return str((ask(C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillDisplayName, line))) end
 -- a recipe as the game's own schematic gives it: { name, makes (item ID), takes = { [itemID] = how
 -- many } }, nil when the game gives none (C_TradeSkillUI.GetRecipeSchematic, the reagents its
 -- window lists)
