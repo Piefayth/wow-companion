@@ -5,7 +5,7 @@ light is the same whichever way it points (a ridge along its own axis, a halo ro
 light from one side of the screen).
 
     python tools/make_arrow_art.py            writes addon/WowCompanion_Nav/Art/<Look>-<v>.tga and
-                                              a sheet of every look over the slate (SHEET)
+                                              each round's sheet over the slate (SHEET, SHEET2)
 
 Round 1 (docs/looks.md), three looks (drawn again as version 2 before the player saw them: the tips pulled
 in, as the halo at them reached the texture's edge and its cut turned with the arrow):
@@ -14,6 +14,9 @@ in, as the halo at them reached the texture's edge and its cut turned with the a
   Dart     a small arrowhead turning inside Ring, a fixed bronze ring on a disc of the slate, ticked
            at its four quarters
 Each is SIDE pixels square (the game shows it at 56 units: Arrow.lua's SIDE), its halo inside it at every turn.
+Round 2 (the player, of round 1: "a more elegant 3D arrow, like the top one but not ugly"): the needle as a
+lit solid, four looks (Polished, Satin, Capped, Tapered: NEEDLES), each a sheet of FRAMES headings lit
+from the screen's top (needle3d, below), and their own sheet (SHEET2).
 The game keeps a texture for the session under its path, so a change bumps VERSION.
 """
 import math
@@ -29,9 +32,11 @@ import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priorit
 import artout  # noqa: E402
 
 VERSION = 2
+NEEDLE_VERSION = 1  # round 2's
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Nav", "Art")
 SHEET = os.environ.get("ARROW_SHEET") or os.path.join(tempfile.gettempdir(), "arrow-sheet.png")  # never shipped
+SHEET2 = os.environ.get("ARROW_SHEET2") or os.path.join(tempfile.gettempdir(), "arrow-sheet-2.png")
 SIDE = 128
 SS = 4  # supersampling a side
 
@@ -163,6 +168,135 @@ def ring():
     return finish(img)
 
 
+# -- round 2: the needle as a lit, solid object (the player, of round 1: "a more elegant 3D arrow, like
+# the top one but not ugly"). Light from the screen's top, so it cannot be one texture turned: each look
+# is a sheet of FRAMES headings (FRAME pixels each, FRAMES_ROW a row), the game showing the nearest two
+# crossfaded (Arrow.lua). A heading is drawn from a height field: the needle's plan a kite, its height a
+# ridge along its axis falling to its edges (planar facets), its normals from the field, lit by LIGHT
+# (diffuse, ambient and a Blinn highlight), metal: the front a muted gold, the tail a dark bronze, a cap
+# at the pivot on some looks; under it a cast shadow (the silhouette, offset down and right, blurred).
+FRAMES, FRAME, FRAMES_ROW = 64, 64, 8
+LIGHT = np.array([-0.35, 0.62, 0.70])  # from the top left, toward the viewer (x right, y up, z out)
+LIGHT = LIGHT / np.linalg.norm(LIGHT)
+HALF = (LIGHT + np.array([0, 0, 1.0])) / np.linalg.norm(LIGHT + np.array([0, 0, 1.0]))
+FRONT = np.array([0.86, 0.72, 0.40])   # muted gold (low saturation: the player's TV)
+TAIL = np.array([0.48, 0.38, 0.26])    # dark bronze, lifted off the slate
+CAP = np.array([0.70, 0.60, 0.44])
+SPEC = np.array([1.0, 0.95, 0.84])
+MIN_HALF = 4.0  # units: the narrowest a needle's half-width is drawn at any size (legible at 36)
+
+# each look: tip and tail (FRAME pixels from the pivot), widest half-width and where along the axis,
+# the ridge's rise per pixel inward, the highlight's sharpness and strength, whether it has a cap
+NEEDLES = {
+    "Polished": dict(tip=29, tail=24, half=5.5, at=0, rise=1.6, shine=40, gloss=0.6, cap=False),
+    "Satin": dict(tip=28, tail=22, half=7.5, at=0, rise=1.0, shine=10, gloss=0.3, cap=False),
+    "Capped": dict(tip=29, tail=24, half=6.0, at=0, rise=1.4, shine=36, gloss=0.5, cap=True),
+    "Tapered": dict(tip=29, tail=25, half=6.5, at=5, rise=1.3, shine=24, gloss=0.45, cap=False),
+}
+
+
+def _blur(a, r):
+    """Three box blurs of radius r: near a gaussian."""
+    for _ in range(3):
+        for axis in (0, 1):
+            c = np.cumsum(np.pad(a, [(r + 1, r) if i == axis else (0, 0) for i in range(2)], mode="edge"), axis=axis)
+            a = (np.take(c, range(2 * r + 1, c.shape[axis]), axis=axis) - np.take(c, range(0, c.shape[axis] - 2 * r - 1), axis=axis)) / (2 * r + 1)
+    return a
+
+
+def needle3d(look, heading, size=FRAME):
+    """One heading (radians, counterclockwise from pointing up) of a look, size pixels square, rgba bytes."""
+    p = dict(NEEDLES[look])
+    k = FRAME / float(size)            # the look's pixels per drawn pixel
+    half = max(p["half"], MIN_HALF * k * 64 / 56.0) if size < 48 else p["half"]
+    n = size * SS
+    yy, xx = (np.mgrid[0:n, 0:n] + 0.5) / SS
+    x = (xx - size / 2.0) * k
+    y = (size / 2.0 - yy) * k
+    s, c = math.sin(heading), math.cos(heading)
+
+    def plan(x, y):
+        u = -x * s + y * c                 # along the needle, toward its tip
+        v = x * c + y * s                  # across it
+        w = np.where(u >= p["at"], half * (p["tip"] - u) / (p["tip"] - p["at"]), half * (u + p["tail"]) / (p["tail"] + p["at"]))
+        w = np.clip(w, 0, None)
+        inside = (u <= p["tip"]) & (u >= -p["tail"]) & (np.abs(v) < w)
+        z = np.where(inside, p["rise"] * (w - np.abs(v)), 0.0)
+        return u, inside, z
+
+    u, inside, z = plan(x, y)
+    if p["cap"]:
+        r = np.hypot(x, y)
+        dome = np.sqrt(np.clip(9.0 - r * r, 0, None)) * 1.6 + 1.0
+        capped = r < 3.0
+        z = np.where(capped, np.maximum(z, dome), z)
+        inside = inside | capped
+    gy, gx = np.gradient(z, 1.0 / SS)
+    normal = np.dstack([-gx * 1.0 / k, gy * 1.0 / k, np.ones_like(z)])  # y grows down the array
+    normal /= np.linalg.norm(normal, axis=2, keepdims=True)
+    diff = np.clip(normal @ LIGHT, 0, 1)
+    spec = np.clip(normal @ HALF, 0, 1) ** p["shine"] * p["gloss"]
+    base = np.where((u >= 0)[..., None], FRONT, TAIL)
+    if p["cap"]:
+        base = np.where((np.hypot(x, y) < 3.0)[..., None], CAP, base)
+    rgb = base * (0.4 + 0.8 * diff[..., None]) + SPEC * spec[..., None]
+    img = np.zeros((n, n, 4))
+    # the cast shadow: the silhouette 2.5 down and 2 right (light from the top left), soft
+    _, sin_, _ = plan(x - 2.5, y + 3.0)
+    shadow = _blur(sin_.astype(float), max(1, int(1.6 * SS / k)))
+    over(img, LINE, shadow * 0.6)
+    edge = _blur(inside.astype(float), max(1, int(0.5 * SS / k)))
+    over(img, LINE, np.clip(edge * 1.6, 0, 1) * 0.85)   # a fine dark edge round the metal
+    over(img, np.clip(rgb, 0, 1), inside.astype(float))
+    img = img.reshape(size, SS, size, SS, 4).mean(axis=(1, 3))
+    a = img[..., 3:]
+    out = np.where(a > 1e-4, img[..., :3] / np.maximum(a, 1e-4), 0)
+    return (np.dstack([np.clip(out, 0, 1), np.clip(a, 0, 1)]) * 255 + 0.5).astype(np.uint8)
+
+
+def frames(look):
+    """The look's sheet: FRAMES headings, frame i turned i / FRAMES of a turn counterclockwise."""
+    rows = FRAMES // FRAMES_ROW
+    out = np.zeros((rows * FRAME, FRAMES_ROW * FRAME, 4), np.uint8)
+    for i in range(FRAMES):
+        r, q = divmod(i, FRAMES_ROW)
+        out[r * FRAME:(r + 1) * FRAME, q * FRAME:(q + 1) * FRAME] = needle3d(look, 2 * math.pi * i / FRAMES)
+    return out
+
+
+def sheet2(path):
+    """Round 2 for the player's eye: each look over the slate at 64, 48 and 36 units and four headings."""
+    from PIL import Image, ImageDraw, ImageFont
+    slate = Image.open(os.path.join(ROOT, "addon", "WowCompanion", "Art", "Slate-6.tga")).convert("RGB")
+    sizes, headings = (64, 48, 36), (0, 35, 120, 250)
+    cell = 104
+    W, H = cell * len(headings) * len(sizes) + 130, cell * len(NEEDLES) + 60
+    img = Image.new("RGB", (W, H))
+    for ty in range(0, H, slate.height):
+        for tx in range(0, W, slate.width):
+            img.paste(slate, (tx, ty))
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("georgia.ttf", 13)
+        big = ImageFont.truetype("georgiab.ttf", 15)
+    except OSError:
+        font = big = ImageFont.load_default()
+    draw.text((20, 14), "Round 2: the needle, lit from above, at 64, 48 and 36 units, turned 0, 35, 120 and 250 degrees",
+              fill=(237, 217, 173), font=big)
+    for r, look in enumerate(NEEDLES):
+        draw.text((20, 60 + r * cell + cell // 2 - 20), look, fill=(255, 209, 0), font=font)
+        for si, size in enumerate(sizes):
+            for h, deg in enumerate(headings):
+                cx = 130 + (si * len(headings) + h) * cell + cell // 2
+                cy = 60 + r * cell + cell // 2 - 12
+                a = Image.fromarray(needle3d(look, math.radians(deg), size), "RGBA")
+                img.paste(a, (cx - size // 2, cy - size // 2), a)
+                if h == 0:
+                    tw = draw.textlength("214 yd", font=font)
+                    draw.text((cx - tw / 2, cy + size // 2 + 2), "214 yd", fill=(237, 217, 173), font=font)
+    img.save(path)
+
+
 LOOKS = {"Needle": needle, "Head": head, "Dart": dart, "Ring": ring}
 
 
@@ -221,7 +355,11 @@ def main():
         art[name] = fn()
         write_tga(os.path.join(OUT, "%s-%d.tga" % (name, VERSION)), art[name])
     sheet(art)
-    print("wrote %s and %s" % (", ".join("%s-%d.tga" % (n, VERSION) for n in LOOKS), SHEET))
+    for look in NEEDLES:
+        write_tga(os.path.join(OUT, "%s-%d.tga" % (look, NEEDLE_VERSION)), frames(look))
+    sheet2(SHEET2)
+    print("wrote %s, %s and the sheets %s, %s" % (", ".join("%s-%d.tga" % (n, VERSION) for n in LOOKS),
+                                                  ", ".join("%s-%d.tga" % (n, NEEDLE_VERSION) for n in NEEDLES), SHEET, SHEET2))
 
 
 if __name__ == "__main__":
