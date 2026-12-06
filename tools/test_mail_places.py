@@ -88,6 +88,7 @@ GetMoney = function() return GOLD end
 -- the item table: one id for Light Leather's exact name
 WowCompanionItems = { Named = function(name) return name == "Light Leather" and { 2318 } or name == "Twin" and { 1, 2 } or {} end }
 GetTime = function() return 0 end
+GetCVarBool = function() return false end
 """
 
 WALK = r"""
@@ -163,8 +164,13 @@ do
 	INBOX[1].name, INBOX[1].etaHour = "Light Leather", nil
 	choose("mail:3:Horde Auction House:Auction expired: Stranglekelp")
 	out.side_back = said()
+	INBOX[3].houseKind = "canceled"
+	choose("mail:3:Horde Auction House:Auction expired: Stranglekelp")
+	out.side_canceled = said()
+	INBOX[3].houseKind = nil
 	choose("mail:6:Bank Alt:gold")
 	out.side_letter = said()
+	out.letter_wraps = LAST_LINES[#LAST_LINES].wrap == true and LAST_LINES[3].wrap == true
 	choose("all")
 end
 out.all_words = prompt("PAD1")
@@ -365,9 +371,11 @@ def main():
     want("a sold mail's side: Blizzard's invoice in its order", o["side_sold"],
          "SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Received=1065c")
     want("a sale pending: Coming and At", o["side_pending"],
-         "SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Coming=1065c|At=14:05")
+         "SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Coming=1065c|At=2:05 PM")
     want("a name two items share: its name and units alone", o["side_twin"].split("|")[1], "Twin[10 nil]")
     want("a return: what came back, its kind the head", o["side_back"], "EXPIRED=29 d|Stranglekelp[3 600c]")
+    want("a canceled one says so", o["side_canceled"], "CANCELED=29 d|Stranglekelp[3 600c]")
+    want("the letter's subject and text wrap inside the table", o["letter_wraps"], True)
     want("a letter: from, its subject, money, what it carries and a total, its text", o["side_letter"],
          "MAIL=30 d|From=Bank Alt|gold|Money=300c|ATTACHED|Light Leather[5 900c]|Silk Gloves[1 180c]|Total=1080c|LETTER|for the auction house")
     want("beside Take all, what it takes and what it leaves", o["all_preview"],

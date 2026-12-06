@@ -1039,6 +1039,11 @@ function Style.Clock(t)
 	if GetCVarBool("timeMgrUseMilitaryTime") then return date("%H:%M", t) end
 	return (date("%I:%M %p", t):gsub("^0", ""))
 end
+-- the same for an hour and minute of the day (a sale pending's money, due at the invoice's hour)
+function Style.ClockAt(hour, minute)
+	if GetCVarBool("timeMgrUseMilitaryTime") then return ("%02d:%02d"):format(hour, minute) end
+	return ("%d:%02d %s"):format((hour - 1) % 12 + 1, minute, hour < 12 and "AM" or "PM")
+end
 
 -- Money in columns: gold, silver and copper each in a field of its own, so prices set one under
 -- another on their right edge stand coin under coin (the game's own string let silver stand under

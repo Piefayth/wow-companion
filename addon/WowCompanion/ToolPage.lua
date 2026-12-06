@@ -64,7 +64,7 @@
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Linked(came, place) a link from another tab: place pushed with that tab's place beneath it,
 -- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
--- reason's lines: { cols (a table: { { title, side ("left": set from the table's left), dim }, ... }, a line's `cells` its values by column (a cell may be { words, colour }), a head's `cols` naming them on a line under it, every line one line), striped (a table: every other line of a run banded, Style.Band; a line's own `band` says for it, its `rule` puts a hairline over it,; a counted line's value is a third column), { text, value, count, kind, icon, bar, lit, mark } } (kind "head" a run's label, "title" the
+-- reason's lines (a table's line `wrap`: words that wrap, with nothing beside them): { cols (a table: { { title, side ("left": set from the table's left), dim }, ... }, a line's `cells` its values by column (a cell may be { words, colour }), a head's `cols` naming them on a line under it, every line one line), striped (a table: every other line of a run banded, Style.Band; a line's own `band` says for it, its `rule` puts a hairline over it,; a counted line's value is a third column), { text, value, count, kind, icon, bar, lit, mark } } (kind "head" a run's label, "title" the
 -- Body face in gold, "dim" a caption, "good"/"bad" coloured; value in a column at the block's right; count
 -- a ladder's line: its price, its count in a column, its bar on a track), from tool.linesTop down in the
 -- picture column (under a picture of the panel's own, Errands' route); tool.chart (WC.Chart at the picture
@@ -408,9 +408,9 @@ function WC.ToolPage(p, home, name, messages, events)
 				f.left:SetWidth(math.max(40, (l.cells and (l.text or "") ~= "") and (nameEnd - lead)
 					or ((rw > 0 and block or width) - (lead - x0) - rw - pad)))
 				-- a table's line is one line (a name wrapped beside its columns put every value after
-				-- it on the wrong row); a line with nothing beside it (a mail's subject, its letter) and
-				-- every line elsewhere wrap
-				local wraps = not cols or (not l.cells and not l.value)
+				-- it on the wrong row) unless it asks to wrap (`wrap`: a mail's subject, its letter);
+				-- every line elsewhere wraps
+				local wraps = not cols or l.wrap
 				f.left:SetWordWrap(wraps)
 				f.left:SetMaxLines(wraps and 0 or 1)
 				f.left:SetText(l.text or "")

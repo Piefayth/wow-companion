@@ -104,7 +104,7 @@ function mailLines(t, m)
 	local left = days(m.days)
 	local first = m.items[1]
 	if m.invoice == "buyer" then
-		local n = m.count or (first and first.n) or 1
+		local n = (m.count and m.count > 0 and m.count) or (first and first.n) or 1
 		lines[1] = { text = "BOUGHT", kind = "head", cols = true, value = left }
 		lines[2] = (itemLine(first and first.id, m.name, first and first.icon, n))
 		lines[#lines + 1] = { text = "Seller", value = m.other or AUCTION_HOUSE_MAIL_MULTIPLE_SELLERS or "?" }
@@ -112,19 +112,20 @@ function mailLines(t, m)
 		if m.bid then lines[#lines + 1] = { text = "Paid", value = money(m.bid), kind = "title" } end
 		if first then chart(t, first.id, m.bid and math.floor(m.bid / n)) end
 	elseif m.invoice == "seller" or m.invoice == "seller_temp_invoice" then
-		local n, id = m.count or 1, namedId(m.name)
+		local n, id = (m.count and m.count > 0) and m.count or 1, namedId(m.name)
 		lines[1] = { text = "SOLD", kind = "head", cols = true, value = left }
 		lines[2] = (itemLine(id, m.name, nil, n))
 		if m.other then lines[#lines + 1] = { text = "Buyer", value = m.other } end
 		local bid, deposit, cut = m.bid or 0, m.deposit or 0, m.cut or 0
 		lines[#lines + 1] = { text = "Sale", value = money(bid) }
 		lines[#lines + 1] = { text = "Deposit", value = money(deposit) }
-		lines[#lines + 1] = { text = "Cut", value = "-" .. money(cut), kind = "bad" }
+		lines[#lines + 1] = { text = "Cut", value = cut > 0 and ("-" .. money(cut)) or money(0), kind = cut > 0 and "bad" or nil }
 		if m.invoice == "seller" then
 			lines[#lines + 1] = { text = "Received", value = money(bid + deposit - cut), kind = "title" }
 		else
 			lines[#lines + 1] = { text = "Coming", value = money(bid + deposit - cut), kind = "title" }
-			if m.etaHour then lines[#lines + 1] = { text = "At", value = ("%d:%02d"):format(m.etaHour, m.etaMin or 0) } end
+			-- in the player's own clock (Blizzard's GameTime_GetFormattedTime), as every time of ours
+			if m.etaHour then lines[#lines + 1] = { text = "At", value = WC.Style.ClockAt(m.etaHour, m.etaMin or 0) } end
 		end
 		if id then chart(t, id, math.floor(bid / n)) end
 	elseif m.returned then
@@ -133,19 +134,19 @@ function mailLines(t, m)
 		if first then chart(t, first.id, usual(first.id)) end
 	elseif m.houseKind == "outbid" then
 		lines[1] = { text = "OUTBID", kind = "head", value = left }
-		lines[2] = { text = m.subject or "" }
+		lines[2] = { text = m.subject or "", wrap = true }
 		if m.money > 0 then lines[3] = { text = "Returned", value = money(m.money), kind = "title" } end
 	else
 		lines[1] = { text = "MAIL", kind = "head", value = left }
 		lines[2] = { text = "From", value = m.sender or "?" }
-		lines[3] = { text = m.subject or "" }
+		if (m.subject or "") ~= "" then lines[3] = { text = m.subject, wrap = true } end
 		if m.money > 0 then lines[#lines + 1] = { text = "Money", value = money(m.money) } end
 		if m.cod > 0 then lines[#lines + 1] = { text = "COD", value = money(m.cod), kind = m.cod > GetMoney() and "bad" or nil } end
 		items(lines, m, "ATTACHED")
 		local text = WC.Mail.Text(m)
 		if text and text ~= "" then
 			lines[#lines + 1] = { text = "LETTER", kind = "head" }
-			lines[#lines + 1] = { text = text }
+			lines[#lines + 1] = { text = text, wrap = true }
 		end
 	end
 	return lines
@@ -268,7 +269,7 @@ local function waitingRows(out)
 	return out
 end
 -- the runs, each mail in the first it fits, the house's first; MAIL every other
-local KINDS = { { "SOLD", function(m) return m.invoice == "seller" end }, { "BOUGHT", function(m) return m.invoice == "buyer" end },
+local KINDS = { { "SOLD", function(m) return m.invoice == "seller" or m.invoice == "seller_temp_invoice" end }, { "BOUGHT", function(m) return m.invoice == "buyer" end },
 	{ "CAME BACK", function(m) return m.returned and not m.invoice end }, { "MAIL", function() return true end } }
 local function mailRow(m)
 	local first = m.items[1]

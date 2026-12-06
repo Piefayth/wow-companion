@@ -98,7 +98,7 @@ function GetInboxText(i)
 end
 function GetInboxInvoiceInfo(i)
 	local v = INBOX[i].invoice
-	if v then return v.kind, v.name, nil, nil, nil, nil, nil, nil, nil, nil, v.count end
+	if v then return v.kind, v.name, v.other, v.bid, nil, v.deposit, v.cut, nil, v.etaHour, v.etaMin, v.count end
 end
 function GetInboxItem(i, slot)
 	local it = INBOX[i] and INBOX[i].items and INBOX[i].items[slot]
@@ -184,7 +184,8 @@ BUSHEARD = {}
 WC.Send = function(m, x) SENT[#SENT + 1] = m if m == "MAIL_SENT" then BUSHEARD.sent = x end end
 function FILL()
 	INBOX = {
-		{ sender = "House", system = true, subject = "Auction successful: Dew", money = 950, invoice = { kind = "seller", name = "Dew", count = 5 } },
+		{ sender = "House", system = true, subject = "Auction successful: Dew", money = 950,
+			invoice = { kind = "seller", name = "Dew", count = 5, other = "Buyer Bo", bid = 1000, deposit = 20, cut = 50, etaHour = 14, etaMin = 5 } },
 		{ sender = "Friend", subject = "COD", money = 0, cod = 500, items = { [1] = { id = 7, n = 1 } } },
 		{ sender = "GM", subject = "Restored", money = 0, gm = true, items = { [1] = { id = 8, n = 1 } } },
 		{ sender = "House", system = true, subject = "Auction won: Tangy", money = 0, invoice = { kind = "buyer", name = "Tangy", count = 20 },
@@ -267,6 +268,10 @@ def main():
          "false,false,false,false")
     want("a player's letter titled as the house's is not the house's", (lua.eval("READ_INBOX[6].house"), lua.eval("READ_INBOX[6].invoice")), (False, None))
     want("the house's invoices opened, read", (lua.eval("INBOX[1].read"), lua.eval("READ_INBOX[1].invoice")), (True, "seller"))
+    want("the invoice's facts kept in Blizzard's order", lua.eval(
+        "(function() local m = READ_INBOX[1] return ('%s %s %s %s %s:%s'):format(m.other, m.bid, m.deposit, m.cut, m.etaHour, m.etaMin) end)()"),
+         "Buyer Bo 1000 20 50 14:5")
+    want("a canceled return known as canceled", (lua.eval("READ_INBOX[7].houseKind"), lua.eval("READ_INBOX[7].returned")), ("canceled", True))
     want("a return known by its subject, never opened", (lua.eval("READ_INBOX[7].returned"), lua.eval("INBOX[7].read == true")), (True, False))
 
     # shut: nothing taken, said so
