@@ -72,6 +72,31 @@ local methods = {
 	SetScript = function(s, k, f) s.scripts[k] = f end, GetScript = function(s, k) return s.scripts[k] end,
 	HookScript = function(s, k, f) s.hooks[k] = s.hooks[k] or {} table.insert(s.hooks[k], f) end,
 	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
+	RegisterForClicks = function(s, ...) s.clicks = { ... } end,
+	-- a click as the game makes it (Button:Click, a binding's or /click's): PreClick, then a secure
+	-- macro button's macro on the edge it acts on (SecureActionButton_OnClick), else OnClick; PostClick
+	Click = function(s, button, down)
+		local function each(k, ...)
+			if s.scripts[k] then s.scripts[k](s, ...) end
+			for _, h in ipairs(s.hooks[k] or {}) do h(s, ...) end
+		end
+		down = down and true or false
+		each("PreClick", button, down)
+		if s.template == "SecureActionButtonTemplate" then
+			if down == SecureActionButton_ShouldUseOnKeyDown(s) then
+				for line in tostring(s.attrs.macrotext or ""):gmatch("[^\n]+") do
+					local run = line:match("^/run (.*)$")
+					local name, edge = line:match("^/click (%S+) LeftButton ?(%S*)$")
+					if run then assert(loadstring(run))()
+					elseif name then _G[name]:Click("LeftButton", edge == "true")
+					else error("a macro line the stand-in cannot run: " .. line) end
+				end
+			end
+		elseif s.scripts.OnClick then
+			s.scripts.OnClick(s, button, down)
+		end
+		each("PostClick", button, down)
+	end,
 	SetScrollChild = function(s, c) s.child = c end,
 	SetSnapToPixelGrid = function(s, on) s.snapped = on end, SetTexelSnappingBias = function(s, b) s.bias = b end,
 	RegisterEvent = function(s, e) s.events = s.events or {} s.events[e] = true end,
@@ -171,6 +196,18 @@ function FIT(tool, pageWidth)
 	return bad
 end
 hooksecurefunc = function() end
+-- the game's: a button's own useOnKeyDown, else the CVar (on: keys act as they go down)
+function SecureActionButton_ShouldUseOnKeyDown(s)
+	local u = s.attrs and s.attrs.useOnKeyDown
+	if u == nil then return true end
+	return u
+end
+-- a press with the mouse on a foot button, held this long: the down edge when it takes one, then the up
+function MOUSE(b, seconds)
+	for _, c in ipairs(b.clicks or {}) do if c == "LeftButtonDown" then b:Click("LeftButton", true) end end
+	CLOCK = (CLOCK or 0) + (seconds or 0)
+	b:Click("LeftButton", false)
+end
 geterrorhandler = function() return function(e) error(e, 0) end end
 BROWSES, BROWSED = {}, {}
 date, time = os.date, function() return NOW end
@@ -879,21 +916,8 @@ WCToolRelease("Auction")
 out.cancel_held = PRESSED[#PRESSED]
 WCToolRelease("Auction") -- a release with no press before it
 out.cancel_once = #PRESSED - n0
-local yrow
-yrow = tool.list:RowOf("auction:7")
-local function mouse(seconds)
-	for _, h in ipairs(yrow.hooks.OnMouseDown or {}) do h(yrow, "LeftButton") end
-	CLOCK = CLOCK + seconds
-	yrow.scripts.OnClick(yrow, "LeftButton")
-end
-n0 = #PRESSED
-mouse(0.2)
-out.cancel_clicked = #PRESSED - n0
-mouse(1)
-out.cancel_mouse_held = #PRESSED - n0
 GetTime = realTime
 LISTINGS = nil
-tool.mouseHold = nil
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 tool:Home()
 -- the shelves are levels: the classes, then a class's kinds where it has more than one (a level with
@@ -1512,6 +1536,157 @@ return out
 """
 
 
+# With the keyboard and mouse (WC.Mouse()): a click on a row chooses it and opens the level it names,
+# and never spends, posts, cancels or buys; the row under the pointer is what the reason reads; every
+# key the legend would say is a button in the window's foot (WindowKeys.lua's, loaded here) clicking
+# what its key clicks: the post, the buy, a listing's buy, an errand's own macro (its errand named
+# first), a cancel held on its button its time; a value to step is two arrows; a right click is
+# triangle (the bus's PAGE_MENU); a row with nothing to do takes no light.
+MOUSE_WALK = r"""
+local tool = WC.AuctionBuying.tool
+local pad = PAGE.pad
+local out = {}
+WC.Mouse = function() return true end
+local sent = {}
+WC.Send = function(msg) sent[#sent + 1] = msg end
+local realTime = GetTime
+CLOCK = 100
+GetTime = function() return CLOCK end
+OPEN = "Horde"
+local function parts() return WC.Window.KeyPrompts(WINDOW) end
+local function foot() return WC.Window.FootFor(WINDOW, parts()) end
+local function footWords()
+	local t = {}
+	for _, b in ipairs(foot()) do t[#t + 1] = b:GetText() end
+	return table.concat(t, "|")
+end
+local function crossWords()
+	for _, p in ipairs(parts()) do if p[1] == "PAD1" then return p[2] end end
+end
+local function press(words, seconds)
+	for _, b in ipairs(foot()) do if b:GetText() == words and b.template then return MOUSE(b, seconds) end end
+	error("no foot press " .. tostring(words) .. " in " .. footWords())
+end
+local function click(key, button)
+	local row = tool.list:RowOf(key)
+	assert(row, "no row " .. key .. " painted")
+	row.scripts.OnClick(row, button or "LeftButton")
+end
+local function into(key)
+	tool.chosen = key
+	tool:Draw()
+	pad.cross()
+end
+-- every row of the place clicked: what it pressed (a row opening a place is entered and left again)
+local function clickEvery()
+	local n0, top = #PRESSED, tool:Top()
+	local keys = {}
+	for _, it in ipairs(tool.items) do keys[#keys + 1] = it.key end
+	for _, key in ipairs(keys) do
+		if tool.list:RowOf(key) then click(key) end
+		if tool:Top() ~= top then tool:Pop() end
+	end
+	return #PRESSED - n0
+end
+PLAN = {
+	{ key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 },
+	{ key = "2318", id = 2318, link = "L2318", name = "Light Leather", q = 10, p = 110, post = true, deposit = 6 },
+	{ key = "3820", id = 3820, link = "L3820", name = "Stranglekelp", q = 3, p = 100, post = true, deposit = 2 },
+	{ key = "9", id = 9, name = "Old Boots", q = 1, p = 50, post = false, why = "keep: worn" },
+}
+-- a door clicked is entered
+tool:Home()
+click("selling")
+out.door = tool:Top().id
+-- Sell: no click posts; a click chooses; the foot posts the one chosen
+out.sell_clicks = clickEvery()
+click("sell:2318")
+out.sell_chosen = tool.chosen
+out.sell_foot = footWords()
+press(crossWords())
+out.sell_posted = PRESSED[#PRESSED]
+-- the price stepped by the foot's arrows (the d-pad's right, held while the mouse button is)
+local was = WC.AuctionAsking("2318")
+for _, s in ipairs(foot()) do
+	if s:GetText() == "Price" and not s.template then
+		local up = s.ways[2]
+		up.scripts.OnMouseDown(up, "LeftButton")
+		up.scripts.OnMouseUp(up, "LeftButton")
+	end
+end
+out.price_stepped = WC.AuctionAsking("2318") ~= was
+-- the reason follows the row under the pointer, and the chosen one again as it leaves
+local panel = tool:Top().panel
+local read
+tool:Top().panel = function(t, it) read = it and it.key return panel(t, it) end
+local hover = tool.list:RowOf("sell:3820")
+hover.scripts.OnEnter(hover)
+tool:Draw()
+out.hover_panel = read .. " " .. tool.chosen
+hover.scripts.OnLeave(hover)
+tool:Draw()
+out.left_panel = read
+tool:Top().panel = panel
+-- a right click is triangle's, the row chosen first
+click("sell:4234", "RightButton")
+out.right_click = tostring(sent[#sent]) .. " " .. tool.chosen
+-- Yours: a cancel is held on its foot button, a click cancels nothing
+LISTINGS = { { auction = 7, id = 4234, units = 20, each = 185, status = "active", left = 7000 } }
+tool:Home()
+into("yours")
+local n0 = #PRESSED
+out.yours_clicks = clickEvery()
+click("auction:7")
+press("Cancel", 0.3)
+out.cancel_tapped = #PRESSED - n0
+press("Cancel", 1)
+out.cancel_held = PRESSED[#PRESSED]
+LISTINGS = nil
+-- a gear item's listings: no click buys; the foot buys the one chosen; a listing of yours does nothing
+-- and takes no light
+LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionID = 501, link = "cinch-monkey", left = 2 },
+	{ each = 110, units = 1, auctionID = 502, link = "cinch-bear", left = 2 }, { each = 130, units = 1, auctionID = 503, link = "cinch-owl", left = 2, mine = true } } }
+tool:Home()
+tool:Push(WC.AuctionBuying.BuyPlace(9999))
+out.gear_clicks = clickEvery()
+click("listing:502")
+n0 = #PRESSED
+press(crossWords(), 0.1)
+out.gear_tapped = #PRESSED - n0
+press(crossWords(), 5)
+out.gear_bought = PRESSED[#PRESSED]
+local mine = tool.list:RowOf("listing:503")
+out.mine_inert = ("%s %s"):format(tostring(mine.inert), tostring(mine.hoverLight.shown))
+-- a commodity's Buy page: no click buys; the foot's Buy does
+LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
+tool:Home()
+tool:Push(WC.AuctionBuying.BuyPlace(4234))
+out.buy_clicks = clickEvery()
+click("buy")
+n0 = #PRESSED
+press(crossWords(), 0.1)
+out.buy_tapped = #PRESSED - n0
+press(crossWords(), 5)
+out.buy_bought = PRESSED[#PRESSED]
+LOOK = nil
+-- an errand's press: its own macro, the errand named first
+tool:Home()
+into("errands")
+out.errand_clicks = clickEvery()
+click("errand:2")
+PRESSING = nil
+n0 = #PRESSED
+press(crossWords(), 0.1)
+out.errand_tapped = #PRESSED - n0
+press(crossWords(), 5)
+out.errand_pressed = tostring(PRESSED[#PRESSED]) .. " " .. tostring(PRESSING)
+GetTime = realTime
+WC.Mouse = function() return false end
+tool:Home()
+return out
+"""
+
+
 def page_widths():
     """The tab page's width at each of the window's sizes (Window.lua's SIZES): the window less its rim
     and gap each side, less the page's own inset (Style.PAGE_X)."""
@@ -1562,6 +1737,14 @@ def main():
     lua.execute("PAGE = CreateFrame('Frame') PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
     lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
     o = lua.execute(WALK)
+    # the window's keys and foot (WindowKeys.lua), the page the window shows
+    lua.execute("WC.Window = { FootButton = function(b) function b:SetLabel(t) self:SetText(t) end return b end } "
+                "WINDOW = { currentTab = 2, pages = { [2] = PAGE } } "
+                "WC.Companion.window = function() return WINDOW end "
+                "WC.Perf = { Wrap = function(_, fn) return fn end } "
+                "function WCAHBuy(id, n) PRESSED[#PRESSED + 1] = ('errand buy %d %d'):format(id, n) end")
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "WindowKeys.lua"), encoding="utf-8").read())
+    mo = lua.execute(MOUSE_WALK)
     problems = []
 
     def want(name, got, expect):
@@ -1712,8 +1895,7 @@ def main():
     want("a tap cancels nothing", o["cancel_tapped"], 0)
     want("held its time, the release cancels", o["cancel_held"], "cancel 7")
     want("one cancel a hold", o["cancel_once"], 1)
-    want("a click cancels nothing", o["cancel_clicked"], 0)
-    want("the mouse held on the row cancels", o["cancel_mouse_held"], 1)
+
     want("the shelves: the classes, Blizzard's order", o["shelf_classes"], "shelves:4,shelves:7")
     want("a class's kinds", o["shelf_kinds"], "shelves:7:6,shelves:7:0")
     want("the trail in a class", o["shelf_trail"], "Counter  >  Buying  >  Shelves  >  Trade Goods")
@@ -1722,6 +1904,27 @@ def main():
     want("with the mouse, the hovered row's tooltip is its item", o["hover_tip"], "item:2318")
     want("with the mouse, the tooltip goes as the pointer leaves", o["left_tip"], "hidden")
     want("a class of one kind opens as its items, gear on what this character can use", o["shelf_one"], "item:9999")
+    want("with the mouse, a door clicked is entered", mo["door"], "selling")
+    want("with the mouse, no click on a Sell row posts", mo["sell_clicks"], 0)
+    want("with the mouse, a click chooses the row", mo["sell_chosen"], "sell:2318")
+    want("with the mouse, the foot's press posts the row chosen", mo["sell_posted"], "post 2318")
+    want("with the mouse, the foot's arrows step the row's value", mo["price_stepped"], True)
+    want("with the mouse, the reason reads the row under the pointer", mo["hover_panel"], "sell:3820 sell:2318")
+    want("with the mouse, the reason reads the chosen row as the pointer leaves", mo["left_panel"], "sell:2318")
+    want("with the mouse, a right click is triangle's on the row it chose", mo["right_click"], "PAGE_MENU sell:4234")
+    want("with the mouse, no click on a listing of yours cancels", mo["yours_clicks"], 0)
+    want("with the mouse, a cancel's foot button let go early cancels nothing", mo["cancel_tapped"], 0)
+    want("with the mouse, a cancel's foot button held its time cancels", mo["cancel_held"], "cancel 7")
+    want("with the mouse, no click on a listing buys", mo["gear_clicks"], 0)
+    want("with the mouse, a listing's Buy let go early buys nothing", mo["gear_tapped"], 0)
+    want("with the mouse, the foot's Buy held buys the listing chosen", mo["gear_bought"], "listing 502 110")
+    want("with the mouse, a listing of yours does nothing and takes no light", mo["mine_inert"], "true false")
+    want("with the mouse, no click on a Buy page buys", mo["buy_clicks"], 0)
+    want("with the mouse, the buy panel's Buy let go early buys nothing", mo["buy_tapped"], 0)
+    want("with the mouse, the foot's Buy held asks the house", (mo["buy_bought"] or "")[:9], "price 423")
+    want("with the mouse, no click on an errand presses it", mo["errand_clicks"], 0)
+    want("with the mouse, an errand's buy let go early runs nothing", mo["errand_tapped"], 0)
+    want("with the mouse, an errand's foot press held runs its macro, the errand named", mo["errand_pressed"], "errand buy 4234 3 2")
     want("at the house: Blizzard's classes in its order", o["house_classes"], "shelves:2,shelves:4,shelves:1,shelves:0,shelves:7,shelves:6,shelves:9,shelves:12,shelves:15")
     want("at the house: a class's kinds, Blizzard's", o["house_kinds"], "shelves:7:6,shelves:7:0,shelves:7:5")
     want("a class entered at the house asks the house for it", o["house_class_asked"], "7/nil/nil")

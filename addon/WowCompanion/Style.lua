@@ -562,6 +562,7 @@ function Style.Hover(button, region, path, alpha)
 	t:SetAlpha(alpha or 0.5)
 	t:SetAllPoints(region or button)
 	t:SetShown(WC.Mouse())
+	t.owner, button.hoverLight = button, t
 	hovers[#hovers + 1] = t
 	button:SetPushedTexture([[Interface\Buttons\WHITE8X8]])
 	local p = button:GetPushedTexture()
@@ -570,12 +571,23 @@ function Style.Hover(button, region, path, alpha)
 	p:SetAllPoints(region or button)
 	-- the game shows and hides it by the button's state; the mode sets its strength
 	p:SetAlpha(WC.Mouse() and PRESSED or 0)
+	p.owner, button.hoverShade = button, p
 	pressed[#pressed + 1] = p
 	return t
 end
+-- Style.Inert(button, on): a button that does nothing now (a list's row with nothing to do) has no
+-- hover light and no pressed shade, as Blizzard's lists light only what responds
+function Style.Inert(button, on)
+	on = on and true or false
+	if button.inert == on then return end
+	button.inert = on
+	local light, shade = button.hoverLight, button.hoverShade
+	if light then light:SetShown(WC.Mouse() and not button.inert) end
+	if shade then shade:SetAlpha(WC.Mouse() and not button.inert and PRESSED or 0) end
+end
 WC.Module("Style"):On("INPUT_MODE", function(mouse)
-	for _, t in ipairs(hovers) do t:SetShown(mouse) end
-	for _, p in ipairs(pressed) do p:SetAlpha(mouse and PRESSED or 0) end
+	for _, t in ipairs(hovers) do t:SetShown(mouse and not t.owner.inert) end
+	for _, p in ipairs(pressed) do p:SetAlpha(mouse and not p.owner.inert and PRESSED or 0) end
 end)
 
 -- A list's views (the Compendium's filter, the Auction tab's ways of reading a list): one strip of
@@ -1085,7 +1097,7 @@ end
 -- (the visual critique, round 1). A dim row is quieter, never unreadable: its name in a darker
 -- parchment, its icon at 70%. A run's label is no band and no stop: its words in small gold capitals
 -- on a thin vine across the list, room above it, starting on the rows' icons' line.
--- WC.Style.List(content, onEnter, onPress, onMenu). A list of any length is whole: list:Lay(entries,
+-- WC.Style.List(content, onChoose, onOpen, onMenu, onHover). A list of any length is whole: list:Lay(entries,
 -- y, gap, indent, inline, fill) lays every entry as numbers from y down (each its height from its words
 -- at the list's width, list.tops[i] and list.labelTops[i] its row's and its label's { y, h }; indent in
 -- from the left: room for a spine; inline: the detail on the name's line, as an entry's own inline
@@ -1098,12 +1110,14 @@ end
 -- row:SetChevron(on), row:SetBar(share, colour) a bar behind the row as long as its share of the run
 -- (a rung's quantity), row:SetMark(colour) a 2 wide bar down the row's left (bought through, yours),
 -- row:SetField(on) a sunk field with the magnifier (a box to type in); row.face for the caller's own
--- marks; row.entry what onEnter and onPress are given. list.painted[i] is entry i's row while it is
--- painted, list:RowOf(key) the painted row of the entry with that key. onEnter is the row being
--- chosen: as the cursor arrives, or with the mouse at a click (its hover only lights the row).
--- onMenu: a right click's, after choosing the row (the page's menu; Core reads no window of the
--- Agent's). An entry's label is a label over it (never a stop, never opened or closed: the player,
--- 2026-12-04, a group is never a row).
+-- marks; row:SetInert(on) a row that does nothing (no light under the pointer, a click ignored);
+-- row.entry what the callbacks are given. list.painted[i] is entry i's row while it is painted,
+-- list:RowOf(key) the painted row of the entry with that key. onChoose(entry) is the row being chosen:
+-- as the cursor arrives or, with the mouse, at a click (as Blizzard's lists select). With the mouse
+-- the pointer over a row is onHover(entry), and onHover(nil) as it leaves (a page's preview of it); a
+-- left click chooses, then onOpen(entry) (a level or a door it opens: navigation, never a press, which
+-- is the window's foot's); a right click chooses, then onMenu(entry) (triangle's). An entry's label is a
+-- label over it (never a stop, never opened or closed: the player, 2026-12-04, a group is never a row).
 local PAD, GAP, INSET = 8, 2, 12 -- the words' inset top and bottom, between the lines, from the left
 local ICON = 24 -- a row's icon
 local CHEVRON = 16
@@ -1344,7 +1358,7 @@ local SLAB, SLAB_X, SLAB_PITCH, SLAB_BEADS = 76, 16, 44, 30
 local SLAB_CLOSE = 7 -- beads at their closest: the least a bead (4) and its gap
 Style.SLAB = SLAB
 
-function Style.List(content, onEnter, onPress, onMenu)
+function Style.List(content, onChoose, onOpen, onMenu, onHover)
 	local list = { rows = {}, painted = {}, pool = {}, tops = {}, labelTops = {}, runs = {} }
 	-- One cursor (the Auction tab's critique, 2026-12-04: a cancel then a cross cancelled another
 	-- auction): what is chosen survives by position. list:Pick(keys, key) -> the index of key among
@@ -1634,20 +1648,22 @@ function Style.List(content, onEnter, onPress, onMenu)
 		end
 		row:SetChosen(false)
 		Style.Hover(row)
-		-- with the mouse, a hover lights the row (Style.Hover) and a click chooses
-		-- it; a right click chooses it and opens the page's menu (onMenu), as triangle does
+		function row:SetInert(on) Style.Inert(self, on) end
 		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-		row:SetScript("OnEnter", function(b) if b.entry and not WC.Mouse() then onEnter(b.entry, b) end end)
-		row:SetScript("OnClick", function(b, button)
+		row:SetScript("OnEnter", function(b)
 			if not b.entry then return end
+			if not WC.Mouse() then return onChoose(b.entry, b) end
+			if onHover then onHover(b.entry) end
+		end)
+		row:SetScript("OnLeave", function(b) if WC.Mouse() and onHover then onHover(nil) end end)
+		row:SetScript("OnClick", function(b, button)
+			if not b.entry or b.inert then return end
+			onChoose(b.entry, b)
 			if button == "RightButton" then
-				onEnter(b.entry, b)
-				if onMenu then onMenu() end
-				return
+				if onMenu then onMenu(b.entry) end
+			elseif onOpen then
+				onOpen(b.entry)
 			end
-			if WC.Mouse() and onPress then onEnter(b.entry, b) end
-			local press = onPress or onEnter
-			press(b.entry, b)
 		end)
 		WC.MarkFocusable(row)
 		list.rows[#list.rows + 1] = row

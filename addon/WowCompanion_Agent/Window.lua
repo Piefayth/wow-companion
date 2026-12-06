@@ -161,7 +161,7 @@ local RULE_FOOT, FOOT = 37, 32
 local WELL_TOP = RULE_FOOT + GAP
 
 -- The window's foot, with the keyboard and mouse: what the window offers to
--- press (the agent's offer, Cancel newest; Jobs.lua) hangs below its bottom rim
+-- press (every key the legend would say, WindowKeys.lua's foot) hangs below its bottom rim
 -- on a drawer of the window's own make (tools/make_foot_art.py, Foot-*): the
 -- rim runs on straight across it, the drawer's own rim bends up into it at
 -- each side, inside it the header band's dark slate. Shown only while there is
@@ -390,9 +390,9 @@ local function buildTabs(frame, messages)
 	-- Settings: Core's page (SettingsPage.lua), shown in this tab; the
 	-- window's own rows are added here. It is the last tab: a tab added takes its place and it moves on
 	pages[2]:SetScript("OnShow", function(self) WC.SettingsPage.ShowIn(self) end)
-	-- its keys in the window's legend, as every page's: circle closes (a row's own left and right
-	-- are said there while the cursor is on it, WC.RowPrompt)
-	pages[2].pad = { prompts = function() return WC.Mouse() and {} or { { "PAD2", "Close" } } end }
+	-- its keys in the window's legend, as every page's: circle closes (the window's close button
+	-- with the mouse; a row's own left and right are said there while the cursor is on it, WC.RowPrompt)
+	pages[2].pad = { prompts = function() return { { "PAD2", "Close", shown = true } } end }
 	WC.SettingsPage.Add({ kind = "dropdown", section = "Companion window", order = 10, label = "Window size",
 		text = "The size the Companion window opens at. Its corner grip changes it just for now.",
 		options = function() return frame.SIZE_NAMES or { "Small", "Medium", "Large" } end,
@@ -969,8 +969,8 @@ WC.Window = WC.Window or {}
 -- A button of the foot: its words struck into the band, as the close button's
 -- cross is (no plate of its own); under the mouse the window's focus glow
 -- behind them and the words lit; held down the band under them pressed in
--- (Foot-Press), the words sunk and dimmed. b: any button (the offer's is a
--- secure one, made before the window)
+-- (Foot-Press), the words sunk and dimmed. b: any button (the foot's presses
+-- are secure ones, made before the window)
 function WC.Window.FootButton(b)
 	b:SetHeight(FOOT_DEPTH - RIM)
 	local glow = b:CreateTexture(nil, "BACKGROUND")
@@ -1005,7 +1005,7 @@ function WC.Window.FootButton(b)
 end
 
 -- The foot under window holding buttons (FootButtons, right to left), or
--- nothing: hidden. Out of combat only (the offer's button is secure).
+-- nothing: hidden. Out of combat only (its presses are secure).
 function WC.Window.Foot(window, buttons)
 	local foot = window.foot
 	if not foot then
@@ -1029,7 +1029,7 @@ function WC.Window.Foot(window, buttons)
 	end
 	-- laid out again only when what it holds changes
 	local labels = {}
-	for i, b in ipairs(buttons) do labels[i] = b:GetText() or "" end
+	for i, b in ipairs(buttons) do labels[i] = tostring(b) .. (b:GetText() or "") end
 	local held = table.concat(labels, "\n")
 	if held == foot.held then return end
 	foot.held = held

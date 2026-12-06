@@ -7,18 +7,17 @@
 --   pad.move(dx, dy)               all four of the d-pad, one step a press, repeating
 --                                  while held (a cursor of the page's own: the map's)
 --   pad.square(), pad.squareLabel()
---   pad.squareButton()             a secure button's name for square to click instead
---                                  (a macro, which a protected call needs), or nil
---   pad.crossButton()              the same for cross (Auction's Sell posts with it)
---   pad.spot                       the page's details pane: square's action is also a
---                                  button at its bottom left, in either mode (below)
+--   pad.crossButton()              a secure button's name for cross to click instead
+--                                  (a macro, which a protected call needs: Auction's
+--                                  Sell posts with it), or nil
 --   pad.first()                    the button the cursor goes to as the page comes up
 --   pad.menu()                     triangle: { { name, fn }, ... } for the window's
 --                                  drawer (ConvMenu.lua), level with the page's top
 --   pad.triangle()                 triangle, while the page sets it: the page's own (the
 --                                  Compendium's Map), never a drawer
 --   pad.stick()                    R3, the right stick's click (the map's zoom mode)
---   pad.prompts()                  the legend's { { key, words }, ... } for the page's own keys
+--   pad.prompts()                  the legend's { { key, words, hold }, ... } for the page's own
+--                                  keys; `shown` on one whose mouse form is on the page already
 
 --   pad.circle                     circle, while the page sets it (a mode of the page's
 --                                  to leave); unset, circle is Blizzard's close
@@ -27,10 +26,11 @@
 --                                  unset, cross is Blizzard's press of the button under its cursor
 -- L1 and R1 also pick a conversation with the talk button, so a tab changes on
 -- their release, and only when no other button (minus too) was down in the hold.
--- With the keyboard and mouse (WC.Mouse()) none of this is drawn: the tabs, the
--- views and the rows are clicked, the chat scrolled with the wheel, the menu
--- opened with a right click (WC.Window.Menu), and Tab (Shift+Tab back) is the
--- d-pad's left and right while the pointer is over the window (below).
+-- With the keyboard and mouse (WC.Mouse()) no key is bound: every key the legend
+-- would say is a button in the window's foot clicking what the key clicks (the
+-- foot, below), the tabs, the views and the rows are clicked, the chat scrolled
+-- with the wheel, a right click is triangle (WC.Window.Menu), and Tab (Shift+Tab
+-- back) is the d-pad's left and right while the pointer is over the window (below).
 
 local SCROLL_SPEED, SCROLL_TAP = 700, 24 -- pixels a second held, and at the press
 local MOVE_WAIT, MOVE_EVERY = 0.3, 0.05 -- a held move: seconds to its first repeat, then between
@@ -56,7 +56,8 @@ end
 
 local chat = { pad = {
 	step = WC.Window.StepConversation,
-	prompts = function() return { { "DIRPADHORIZONTAL", "Conversation" } } end,
+	-- the conversations are clicked in the band with the mouse
+	prompts = function() return { { "DIRPADHORIZONTAL", "Conversation", shown = true } } end,
 	scroll = function(pixels)
 		local s = window().messages.scroll
 		s:SetVerticalScroll(math.max(0, math.min(s:GetVerticalScrollRange(), s:GetVerticalScroll() + pixels)))
@@ -118,9 +119,9 @@ end
 local function pagePress(name, fn)
 	local b = CreateFrame("Button", name, UIParent)
 	b:RegisterForClicks("AnyDown")
-	b:SetScript("OnClick", function()
+	b:SetScript("OnClick", function(_, _, down)
 		local pad = currentPad()
-		if pad then fn(pad) end
+		if pad and down then fn(pad) end
 	end)
 end
 pagePress("WCWindowViewPrev", function(pad) if pad.step then pad.step(-1) end end)
@@ -185,11 +186,33 @@ function WC.Window.KeyGlyph(parent, key)
 	return g
 end
 
+-- The button each key clicks on the page in view, the one map the pad's bindings
+-- and the foot's buttons are made from: key -> a button's name, or for a d-pad
+-- axis { the earlier way's, the later way's } (left, right; up, down)
+local function keyMap(pad)
+	local map = {}
+	if not pad then return map end
+	map.PAD1 = pad.crossButton and pad.crossButton() or pad.cross and "WCWindowCross" or nil
+	map.PAD2 = pad.circle and "WCWindowCircle" or nil
+	map.PAD3 = pad.square and "WCWindowSquare" or nil
+	map.PAD4 = (pad.menu or pad.triangle) and "WCWindowTriangle" or nil
+	map.PADRSTICK = pad.stick and "WCWindowStick" or nil
+	if pad.move then
+		map.DIRPADHORIZONTAL = { "WCWindowMoveLeft", "WCWindowMoveRight" }
+		map.DIRPADVERTICAL = { "WCWindowMoveUp", "WCWindowMoveDown" }
+	else
+		map.DIRPADHORIZONTAL = pad.step and { "WCWindowViewPrev", "WCWindowViewNext" } or nil
+		map.DIRPADVERTICAL = pad.scroll and { "WCWindowScrollUp", "WCWindowScrollDown" } or nil
+	end
+	return map
+end
+local AXES = { DIRPADHORIZONTAL = { "PADDLEFT", "PADDRIGHT" }, DIRPADVERTICAL = { "PADDUP", "PADDDOWN" } }
+local boundMap
+
 -- The d-pad is all the page's: the cursor cannot move, so it is not drawn
 -- (FocusArt.lua)
 function WC.Window.PointerIdle()
-	local flags = bound and bound:match("^[^|]*")
-	return flags and (flags:find("d") or flags:find("s") and flags:find("v")) and true or false
+	return boundMap ~= nil and boundMap.DIRPADHORIZONTAL ~= nil and boundMap.DIRPADVERTICAL ~= nil
 end
 
 -- what bind set: key -> the action GetBindingAction(key, true) gives while it is ours
@@ -208,50 +231,36 @@ local function ours()
 	return true
 end
 
--- want: nil, or which of the page's keys to hold ("s" step, "v" scroll, "d" move, "q" square, "m" menu,
--- "r" R3, "c" circle, "x" cross),
--- then "|" and the secure button square clicks, then "|" and cross's, if the page names them
-local function bind(want)
+-- map: nil (nothing held), or keyMap's for the page in view; the shoulders change tab whatever it holds
+local function bind(map)
+	local want
+	if map then
+		local parts = {}
+		for key, target in pairs(map) do
+			parts[#parts + 1] = key .. "=" .. (type(target) == "table" and table.concat(target, ",") or target)
+		end
+		table.sort(parts)
+		want = table.concat(parts, "|")
+	end
 	if want == bound and (not want or ours()) then return end
-	bound = want
+	bound, boundMap = want, map
 	held_keys = {}
 	held, scrolling, moving = nil, nil, nil
 	for _, g in ipairs(glyphs) do g:SetAlpha(glyphAlpha()) end
 	ClearOverrideBindings(keys)
 	WC.FocusArt.Sync()
-	if not want then return end
-	local flags, button, crossButton = want:match("^([^|]*)|([^|]*)|?(.*)$")
-	want = flags
+	if not map then return end
 	-- L1 is the game's emulated Ctrl, so its press may arrive under either name
 	set("PADLSHOULDER", "WCWindowTabPrev")
 	set("CTRL-PADLSHOULDER", "WCWindowTabPrev")
 	set("PADRSHOULDER", "WCWindowTabNext")
-	if want:find("s") then
-		set("PADDLEFT", "WCWindowViewPrev")
-		set("PADDRIGHT", "WCWindowViewNext")
-	end
-	if want:find("v") then
-		set("PADDUP", "WCWindowScrollUp")
-		set("PADDDOWN", "WCWindowScrollDown")
-	end
-	if want:find("d") then
-		set("PADDLEFT", "WCWindowMoveLeft")
-		set("PADDRIGHT", "WCWindowMoveRight")
-		set("PADDUP", "WCWindowMoveUp")
-		set("PADDDOWN", "WCWindowMoveDown")
-	end
-	if button ~= "" then
-		set("PAD3", button)
-	elseif want:find("q") then
-		set("PAD3", "WCWindowSquare")
-	end
-	if want:find("m") then set("PAD4", "WCWindowTriangle") end
-	if want:find("r") then set("PADRSTICK", "WCWindowStick") end
-	if want:find("c") then set("PAD2", "WCWindowCircle") end
-	if crossButton ~= "" then
-		set("PAD1", crossButton)
-	elseif want:find("x") then
-		set("PAD1", "WCWindowCross")
+	for key, target in pairs(map) do
+		if type(target) == "table" then
+			set(AXES[key][1], target[1])
+			set(AXES[key][2], target[2])
+		else
+			set(key, target)
+		end
 	end
 end
 
@@ -309,9 +318,7 @@ keys:SetScript("OnUpdate", WC.Perf.Wrap("Window keys", function(_, dt)
 	if focused and not hadFocus and pad and pad.first then aim(w) end
 	hadFocus = focused
 	if not focused or (WC.ConvMenu and WC.ConvMenu.Open()) then return bind(nil) end
-	bind("t" .. (pad and pad.step and "s" or "") .. (pad and pad.scroll and "v" or "") .. (pad and pad.move and "d" or "") .. (pad and pad.square and "q" or "")
-		.. (pad and (pad.menu or pad.triangle) and "m" or "") .. (pad and pad.stick and "r" or "") .. (pad and pad.circle and "c" or "") .. (pad and pad.cross and "x" or "") .. "|" .. (pad and pad.squareButton and pad.squareButton() or "")
-		.. "|" .. (pad and pad.crossButton and pad.crossButton() or ""))
+	bind(keyMap(pad))
 	-- the pointer held as the page has it, every frame: Blizzard colours it again by itself (a
 	-- spell cast changing), and it then stood lit at the page's left edge, pointing at nothing
 	WC.FocusArt.Sync()
@@ -375,51 +382,6 @@ keys:SetScript("OnEvent", function(_, event)
 	for _, k in ipairs(FIGHT_KEYS) do SetOverrideBindingClick(w, true, k[1], k[2]) end
 end)
 
--- The page's button: square's action as a button at the bottom left of the
--- page's details (pad.spot), clicked with the mouse and
--- wearing the square glyph with the controller, whose square presses it through
--- its binding. Protected, so a page whose action is a protected press
--- (pad.squareButton) has it clicked; a page's own action runs after the click.
--- On the page, so it hides with it; placed out of a fight only.
-local pageButton = WC.Style.Button(UIParent, "WCPageButton", "SecureActionButtonTemplate")
-pageButton:Hide()
-pageButton:RegisterForClicks("AnyDown")
-pageButton:SetAttribute("type", "click")
-pageButton:SetScript("PostClick", function(self)
-	if not self.target and self.pad and self.pad.square then self.pad.square() end
-end)
-WC.MarkIgnored(pageButton)
-function WC.Window.PageButton(w)
-	if InCombatLockdown() then return end
-	local p = page(w)
-	local pad = p and p.pad
-	local label = pad and pad.spot and pad.squareLabel and pad.squareLabel()
-	if not label then return pageButton:Hide() end
-	local target = pad.squareButton and pad.squareButton()
-	if target ~= pageButton.target then
-		pageButton:SetAttribute("clickbutton", target and _G[target] or nil)
-		pageButton.target = target
-	end
-	pageButton.pad = pad
-	if pageButton:GetParent() ~= p then
-		pageButton:SetParent(p)
-		pageButton:ClearAllPoints()
-	end
-	-- a page may centre it on its foot (the Loot tab's, on its foot plate)
-	if pageButton.centre ~= (pad.spotCentre or false) or pageButton:GetNumPoints() == 0 then
-		pageButton.centre = pad.spotCentre or false
-		pageButton:ClearAllPoints()
-		if pageButton.centre then
-			pageButton:SetPoint("BOTTOM", pad.spot, "BOTTOM", 0, 0)
-		else
-			pageButton:SetPoint("BOTTOMLEFT", pad.spot, "BOTTOMLEFT", -2, 0)
-		end
-	end
-	pageButton:SetFrameLevel(pad.spot:GetFrameLevel() + 5)
-	pageButton:SetLabel(WC.Mouse() and label or WowCompanion_Glyph("PAD3") .. " " .. label)
-	pageButton:Show()
-end
-
 -- Tab over the window, with the keyboard and mouse: the page's next view (the
 -- Chat tab's next conversation), Shift+Tab the one before, bound while the
 -- pointer is over the window and out of a fight. Anywhere else, and in a fight,
@@ -453,18 +415,153 @@ WC.Module("WindowKeys"):On("INPUT_MODE", function()
 	for _, g in ipairs(glyphs) do g:SetAlpha(glyphAlpha()) end
 end)
 
--- the legend's prompts ({ key, words }, Style.Legend) for what these keys do on the page in view
+-- the legend's prompts ({ key, words, hold }, Style.Legend) for what these keys do on the page in
+-- view, each with the button its key clicks (keyMap's: `button`, what the foot clicks with the mouse)
 function WC.Window.KeyPrompts(w)
 	local out = {}
 	local pad = page(w) and page(w).pad
-	if pad and pad.scroll then out[#out + 1] = { "DIRPADVERTICAL", "Scroll" } end
-	-- square's own words are on the page's button (WC.Window.PageButton)
-	if not (pad and pad.spot) then
-		local label = pad and pad.squareLabel and pad.squareLabel()
-		if label then out[#out + 1] = { "PAD3", label } end
-	end
+	-- the chat's scroll is the mouse wheel's
+	if pad and pad.scroll then out[#out + 1] = { "DIRPADVERTICAL", "Scroll", shown = true } end
+	local label = pad and pad.squareLabel and pad.squareLabel()
+	if label then out[#out + 1] = { "PAD3", label } end
 	local menu = pad and pad.menu and pad.menu()
 	if menu and #menu > 0 then out[#out + 1] = { "PAD4", "Menu" } end
 	for _, p in ipairs(pad and pad.prompts and pad.prompts() or {}) do out[#out + 1] = p end
+	local map = keyMap(pad)
+	for _, p in ipairs(out) do p.button = p.button or map[p[1]] end
+	return out
+end
+
+-- a page's right click (a list's row, Style.List's onMenu): triangle, as the window opens it
+WC.Module("WindowMenu"):On("PAGE_MENU", function() WC.Window.Menu() end)
+
+-- The foot: with the keyboard and mouse the legend's keys are buttons hanging under the window
+-- (Window.lua's Foot), each clicking what its key clicks: every prompt with a button and no mouse
+-- form on the page already (`shown`), in the legend's order from the right. A press is a secure
+-- button of ours, so what the game takes only from a hardware press (posting, buying, the offer's
+-- macro) is the click itself: its macro is /click of the key's button on the edge that button acts
+-- on (SecureActionButton_ShouldUseOnKeyDown), run as the left mouse button comes up, as Blizzard's
+-- buttons act. A press that must be held is held on its button: the key's button goes down with the
+-- mouse button (the hold's clock) and is let go with it, a fill crossing the foot button meanwhile
+-- (LEGEND_HOLD's seconds). A d-pad axis (a value to step) is its words between two arrows, each the
+-- key's way, held while the mouse button is (a held move repeats as the key's does). Made at load (a
+-- secure frame, and never a frame made with a parent once the window is built); set out of a fight.
+local FOOT_MOST = 6
+local presses, steppers = {}, {}
+for i = 1, FOOT_MOST do
+	local b = CreateFrame("Button", "WCFootPress" .. i, UIParent, "SecureActionButtonTemplate")
+	b:Hide()
+	b:SetAttribute("type", "macro")
+	b:SetAttribute("useOnKeyDown", false)
+	b:RegisterForClicks("LeftButtonUp")
+	b:HookScript("PreClick", function(self, _, down)
+		if down and self.hold and self.target then _G[self.target]:Click("LeftButton", true) end
+	end)
+	b.fill = b:CreateTexture(nil, "BACKGROUND", nil, 1)
+	b.fill:SetColorTexture(WC.Style.BRONZE[1], WC.Style.BRONZE[2], WC.Style.BRONZE[3], 0.35)
+	b.fill:SetPoint("TOPLEFT")
+	b.fill:SetPoint("BOTTOMLEFT")
+	b.fill:Hide()
+	presses[i] = b
+	local s = CreateFrame("Button", nil, UIParent)
+	s:Hide()
+	s.words = s:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
+	s:SetFontString(s.words)
+	s.words:SetTextColor(unpack(WC.Style.NAME))
+	s.ways = {}
+	for k = 1, 2 do
+		local a = CreateFrame("Button", nil, s)
+		a:SetSize(18, 18)
+		a.art = a:CreateTexture(nil, "ARTWORK")
+		a.art:SetAllPoints()
+		a.art:SetAtlas("uitools-icon-chevron-right")
+		a.art:SetVertexColor(unpack(WC.Style.BRONZE))
+		WC.Style.Hover(a)
+		a:SetPoint(k == 1 and "LEFT" or "RIGHT")
+		a:SetScript("OnMouseDown", function(self, button)
+			if button ~= "LeftButton" or not self.target then return end
+			self.down = self.target
+			_G[self.target]:Click("LeftButton", true)
+		end)
+		a:SetScript("OnMouseUp", function(self)
+			if not self.down then return end
+			_G[self.down]:Click("LeftButton", false)
+			self.down = nil
+		end)
+		a:SetScript("OnHide", a:GetScript("OnMouseUp"))
+		s.ways[k] = a
+	end
+	steppers[i] = s
+end
+-- a hold's fill across its foot button, from the hold's press (LEGEND_HOLD, its seconds) until the
+-- mouse button is let go
+local filling
+WC.Module("FootHold"):On("LEGEND_HOLD", function(seconds)
+	for _, b in ipairs(presses) do
+		if b.hold and b:IsShown() then
+			filling = seconds and { b = b, at = GetTime(), need = seconds } or nil
+			b.fill:SetWidth(0.1)
+			b.fill:SetShown(seconds ~= nil)
+		end
+	end
+end)
+CreateFrame("Frame"):SetScript("OnUpdate", function()
+	if not filling then return end
+	local b = filling.b
+	if not (b:IsShown() and IsMouseButtonDown("LeftButton")) then
+		b.fill:Hide()
+		filling = nil
+		return
+	end
+	b.fill:SetWidth(math.max(0.1, b:GetWidth() * math.min(1, (GetTime() - filling.at) / filling.need)))
+end)
+local function placed(f, window)
+	if f:GetParent() ~= window then f:SetParent(window) end
+	f:Show()
+	return f
+end
+-- WC.Window.FootFor(window, parts) -> the foot's buttons for the legend's parts (Jobs.lua's, in its
+-- order), the rest hidden. Out of a fight only.
+function WC.Window.FootFor(window, parts)
+	local out, np, ns = {}, 0, 0
+	for _, part in ipairs(parts) do
+		local target = not part.shown and part.button
+		if type(target) == "string" and _G[target] and np < FOOT_MOST then
+			np = np + 1
+			local b = presses[np]
+			if not b.footed then
+				WC.Window.FootButton(b)
+				b.footed = true
+			end
+			local hold = part[3] and true or false
+			local macro = ("/click %s LeftButton %s"):format(target,
+				SecureActionButton_ShouldUseOnKeyDown(_G[target]) and "true" or "")
+			if b:GetAttribute("macrotext") ~= macro then b:SetAttribute("macrotext", macro) end
+			if b.hold ~= hold then
+				if hold then b:RegisterForClicks("LeftButtonDown", "LeftButtonUp") else b:RegisterForClicks("LeftButtonUp") end
+				b.hold = hold
+			end
+			b.target = target
+			b:SetLabel(part[2])
+			out[#out + 1] = placed(b, window)
+		elseif type(target) == "table" and ns < FOOT_MOST then
+			ns = ns + 1
+			local s = steppers[ns]
+			-- the arrows point the axis's ways: left and right, or up and down
+			local vertical = part[1] == "DIRPADVERTICAL"
+			for k, a in ipairs(s.ways) do
+				a.target = target[k]
+				a.art:SetRotation(vertical and (k == 1 and math.pi / 2 or -math.pi / 2) or (k == 1 and math.pi or 0))
+			end
+			s:SetText(part[2])
+			s:SetSize(s.words:GetStringWidth() + 2 * 24, 18)
+			out[#out + 1] = placed(s, window)
+		end
+	end
+	for i = np + 1, FOOT_MOST do
+		presses[i]:Hide()
+		presses[i].target = nil
+	end
+	for i = ns + 1, FOOT_MOST do steppers[i]:Hide() end
 	return out
 end

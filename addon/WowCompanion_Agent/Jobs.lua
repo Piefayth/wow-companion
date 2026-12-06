@@ -480,11 +480,20 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	end
 	keysTimed()
 end)
+-- the Chat tab's keys, each with the button it clicks (the foot's with the mouse): L3 the offer
+-- (offered: on every tab), square Cancel newest and triangle the menu (focused: the Chat tab)
+local function chatParts(offered, focused, menuOpen)
+	local parts = {}
+	if offered then parts[#parts + 1] = { "PADLSTICK", WC.Offer.Waiting(), button = WC.Offer.BUTTON } end
+	if focused and newest() then parts[#parts + 1] = { "PAD3", "Cancel newest", button = "WCJobsCancelKey" } end
+	if focused and not menuOpen then parts[#parts + 1] = { "PAD4", "Menu", button = WC.ConvMenu.BUTTON } end
+	return parts
+end
 keysUpdate = function()
 	local window = WC.Companion.window()
 	-- the Chat tab has the square and triangle; every tab has the window keys and
 	-- L3, the offer's press. With the keyboard and mouse they are buttons hanging
-	-- under the window (its foot, WC.Window.Foot) instead, while it is open
+	-- under the window (its foot, WC.Window.FootFor) instead, while it is open
 	local mouse = WC.Mouse()
 	local anyTab = window and (mouse and window:IsShown() or WC.IsFocused(window)) or false
 	local focused = anyTab and (window.currentTab or 1) == 1
@@ -511,44 +520,24 @@ keysUpdate = function()
 			foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -37, WC.Window.FOOT_MID)
 			window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
 		end
-		local parts = {}
-		if mouse then
-			-- with the mouse, Cancel newest hangs in the foot, the offer left of
-			-- it (the menu is a right click, WC.Window.Menu)
-			if not window.cancelButton then
-				local b = WC.Window.FootButton(WC.ChildFrame("Button", window))
-				b:SetLabel("Cancel newest")
-				b:SetScript("OnClick", function() cancel(newest()) end)
-				window.cancelButton = b
-			end
-			local shown = focused and newest() ~= nil
-			window.cancelButton:SetShown(shown)
-			local held = {}
-			if shown then held[#held + 1] = window.cancelButton end
-			held[#held + 1] = WC.Offer.Place(window, offered ~= nil)
-			WC.Window.Foot(window, held)
-		else
-			if window.cancelButton then window.cancelButton:Hide() end
-			WC.Offer.Place(window, false)
-			WC.Window.Foot(window, {})
-		end
-		if not mouse and anyTab and not menuOpen and offered then parts[#parts + 1] = { "PADLSTICK", offered } end
-		if not mouse and focused and newest() then parts[#parts + 1] = { "PAD3", "Cancel newest" } end
-		if not mouse and focused and not menuOpen then parts[#parts + 1] = { "PAD4", "Menu" } end
+		local parts = chatParts(offered and not menuOpen and anyTab, focused, menuOpen)
 		-- a settings row under the cursor, on any tab (WC.RowStop binds the keys)
 		local adjust = WC.RowPrompt(window)
 		if adjust then parts[#parts + 1] = adjust end
-		if not mouse and anyTab and not menuOpen then
+		if anyTab and not menuOpen then
 			for _, prompt in ipairs(WC.Window.KeyPrompts(window)) do parts[#parts + 1] = prompt end
 		end
-		WC.Window.PageButton(window)
+		parts = inOrder(parts)
+		-- with the keyboard and mouse the keys are the foot's buttons, the legend empty
+		WC.Window.Foot(window, mouse and WC.Window.FootFor(window, parts) or {})
+		if mouse then parts = {} end
 		local legend = window.jobsLegend
 		-- its room: the foot strip from the context's words (the Chat tab's, at the left) to
 		-- the size grip
 		local context = window.contextText
 		local taken = context and context:IsShown() and (context:GetStringWidth() + 16) or 0
 		local room = window:GetWidth() - 37 - (WC.Style.HEAD_PAD + 6) - taken
-		legend.foot:SetWidth(math.max(1, legend.legend:Set(inOrder(parts), room)))
+		legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, room)))
 		legend.foot:SetShown(#parts > 0)
 	end
 	-- what is bound follows what the legend shows; rebound only on a change
@@ -573,6 +562,12 @@ keyOwner:RegisterEvent("PLAYER_REGEN_DISABLED")
 keyOwner:SetScript("OnEvent", function()
 	ClearOverrideBindings(keyOwner)
 	bound = nil
+	-- the foot's secure buttons stand still through a fight: as it begins they are the Chat tab's,
+	-- the window a fight leaves (WindowKeys.lua)
+	local window = WC.Companion.window()
+	if window and WC.Mouse() then
+		WC.Window.Foot(window, WC.Window.FootFor(window, inOrder(chatParts(WC.Offer.Waiting() ~= nil, true, false))))
+	end
 end)
 
 -- a press being held on a tool page (ToolPage.lua's hold button: the bus's LEGEND_HOLD, its seconds;
