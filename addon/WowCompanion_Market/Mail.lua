@@ -330,7 +330,8 @@ function M.Send()
 	end
 	local carried = {}
 	for _, it in ipairs(items) do carried[it.id] = (carried[it.id] or 0) + it.n end
-	sending = { to = d.to, items = carried, money = d.cod and 0 or d.money, cod = d.cod and d.money or 0, state = "out", at = GetTime() }
+	sending = { to = d.to, items = carried, money = d.cod and 0 or d.money, cod = d.cod and d.money or 0, state = "out",
+		at = GetTime(), ours = true }
 	SendMail(d.to, subject, d.body)
 	WC.Send("MAIL_SEND")
 	return true
@@ -351,7 +352,8 @@ local function sendAnswered(state, why)
 	if not (sending and sending.state == "out") then return end
 	sending.state, sending.why, sending.at = state, why, GetTime()
 	if state == "sent" then
-		fresh(M.draft.to)
+		-- our send's mail starts fresh; one from Blizzard's own tab leaves a draft of ours alone
+		if sending.ours then fresh(M.draft.to) end
 		WC.Send("MAIL_SENT", { to = sending.to, items = sending.items, money = sending.money, cod = sending.cod })
 	end
 	WC.Send("MAIL_SEND")
@@ -396,16 +398,21 @@ function WCMailSend(to, keep)
 	-- it is clicked in: a slot asked again could be one just filled)
 	local free = {}
 	for i = 1, ATTACHMENTS_MAX_SEND do if not HasSendMailItem(i) then free[#free + 1] = i end end
-	local put = 0
+	-- a fresh mail first: what is attached here never rides under an older draft's name, money or COD
+	fresh(to)
+	local put, why = 0, nil
 	for k, st in ipairs(all) do
 		if not free[k] then break end
-		local ok, why = M.Attach(st.bag, st.slot, free[k])
-		if not ok then return WC.Say("Mail: " .. why .. ".") end
+		local ok, no = M.Attach(st.bag, st.slot, free[k])
+		if not ok then
+			why = no
+			break
+		end
 		put = put + 1
 	end
-	fresh(to)
-	WC.Send("MAIL_COMPOSE", to)
-	if put < #all then WC.Say(("Mail: %d stacks more for %s after this one."):format(#all - put, to)) end
+	if put > 0 then WC.Send("MAIL_COMPOSE", to) end
+	if why then WC.Say("Mail: " .. why .. ".")
+	elseif put < #all then WC.Say(("Mail: %d stacks more for %s after this one."):format(#all - put, to)) end
 end
 
 -- Returning and deleting: Blizzard's own calls, a press each -----------------------------------

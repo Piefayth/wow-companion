@@ -395,6 +395,13 @@ def main():
         "WC.Mail.draft.money, WC.Mail.draft.cod = 900, true WCMailSend('Bank Alt', { [4304] = 0 })")
     want("WCMailSend starts a fresh mail", (lua.eval("WC.Mail.draft.money"), lua.eval("WC.Mail.draft.cod")), (0, False))
     want("each stack into its own slot", lua.eval("#WC.Mail.Attached()"), 2)
+    # a stack refused after one went in: the mail still fresh, its page opened, the refusal said
+    run("SENDSLOTS = {} SAID = {} SENT = {} STACKS = { { itemID = 4304, stackCount = 5 }, { itemID = 4304, stackCount = 20, refuse = true } } "
+        "WC.Mail.draft.to, WC.Mail.draft.money = 'Someone Else', 700 WCMailSend('Bank Alt', { [4304] = 0 })")
+    want("a refused stack: the mail fresh under its receiver, Send opened, said",
+         (lua.eval("WC.Mail.draft.to"), lua.eval("WC.Mail.draft.money"), lua.eval("SENT[#SENT]"), lua.eval("SAID[#SAID]")),
+         ("Bank Alt", 0, "MAIL_COMPOSE", "Mail: Refused."))
+    run("CURSOR = nil")
     run("SAID = {} STACKS = {} WCMailSend('Bank Alt', { [4304] = 0 })")
     want("nothing left to send says so", lua.eval("SAID[#SAID]"), "Mail: nothing left to send to Bank Alt.")
     # the mailbox closing: the mail starts fresh, a send out ends
