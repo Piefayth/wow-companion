@@ -16,7 +16,9 @@
 -- change in a session), as Polestar's recorder reads it: C_TaxiMap.GetAllTaxiNodes of the player's
 -- continent, the node whose state is Current (Enum.FlightPathState) is the master's (node), and per
 -- node of that list its state (reach) and, where it can be flown to, its cost in copper (TaxiNodeCost of its
--- slot, as Blizzard's flight map asks it), with the master's ID and the player's place.
+-- slot, as Blizzard's flight map asks it) and the hops the game would fly there (schema 24: whether the
+-- server's route is the shortest track over the known nodes, own-navigation-plan M2), with the master's
+-- ID and the player's place.
 local H = Harvest
 
 local look = H.Calm(function()
@@ -43,32 +45,36 @@ local look = H.Calm(function()
 	if H.Changed("taxi" .. m, rec) then H.Write(rec) end
 end)
 
--- the player's continent: the map the flight map's list is of
-local function continent()
-	local m = H.Read("flight.map", C_Map.GetBestMapForUnit("player"))
-	for _ = 1, 8 do
-		local info = m and C_Map.GetMapInfo(m)
-		if not info then return m end
-		if info.mapType == Enum.UIMapType.Continent then return m end
-		m = info.parentMapID
+-- the hops the game would fly to the node in slot, as Blizzard's flight map draws them
+-- (FM_FlightPathDataProvider: GetNumRoutes, TaxiGetNodeSlot's destination of each route), node IDs
+-- joined by "+" (the last the node itself), from bySlot; nil when the game names none
+local function hops(slot, bySlot)
+	local out = {}
+	for i = 1, H.Read("flight.routes", GetNumRoutes(slot)) or 0 do
+		local to = bySlot[H.Read("flight.hop", TaxiGetNodeSlot(slot, i, false))]
+		if not to then return nil end
+		out[i] = to
 	end
-	return m
+	return #out > 0 and table.concat(out, "+") or nil
 end
 
 local function flight()
-	local m = continent()
+	local m = H.Continent("flight.map")
 	if not m then return end
-	local rows, node = {}, nil
+	local rows, node, bySlot, slots = {}, nil, {}, {}
 	for _, info in ipairs(C_TaxiMap.GetAllTaxiNodes(m) or {}) do
 		local id, state = H.Read("flight.node", info.nodeID), H.Read("flight.state", info.state)
 		if id then
 			local slot = H.Read("flight.slot", info.slotIndex)
-			local r = { node = id, reach = state,
-				cost = state == Enum.FlightPathState.Reachable and slot and H.Read("flight.cost", TaxiNodeCost(slot)) or nil }
+			local reach = state == Enum.FlightPathState.Reachable and slot
+			local r = { node = id, reach = state, cost = reach and H.Read("flight.cost", TaxiNodeCost(slot)) or nil }
 			rows[#rows + 1] = r
+			if slot then bySlot[slot] = id end
+			if reach then slots[r] = slot end
 			if state == Enum.FlightPathState.Current then node = id end
 		end
 	end
+	for r, slot in pairs(slots) do r.hops = hops(slot, bySlot) end
 	table.sort(rows, function(a, b) return a.node < b.node end)
 	local src, id = H.Parse(H.Read("flight.guid", UnitGUID("npc")))
 	local map, x, y = H.Place()

@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Harvest
-## Notes: Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk and its height, what vendors sell, trainers teach, quest givers offer and hand-ins ask and reward, the other windows NPCs and objects open, the recipes each character knows, their cooldowns and what crafting makes, each character's quests and their progress, level, experience, professions' ranks and standings, the layer, instance and group changes, the boss encounters, and what the map marks beyond sight (rares, treasures, quest givers, flight masters and their routes, points of interest, graveyards, dungeon entrances), as IDs and numbers only. Options > AddOns > Harvest.
+## Notes: Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk and its height, what vendors sell, trainers teach, quest givers offer and hand-ins ask and reward, the other windows NPCs and objects open, the recipes each character knows, their cooldowns and what crafting makes, each character's quests and their progress, level, experience, professions' ranks and standings, the layer, instance and group changes, the boss encounters, and what the map marks beyond sight (rares, treasures, quest givers, flight masters and their routes, points of interest, graveyards, dungeon entrances) and how you travel (flights taken, teleports, rides on boats and zeppelins, your speeds, where you bound your Hearthstone), as IDs and numbers only. Options > AddOns > Harvest.
 ## SavedVariables: HarvestDB
 ## SavedVariablesPerCharacter: HarvestCharacterDB
 ## OptionalDeps: DungeonNav
@@ -25,6 +25,7 @@ Soft.lua
 Edges.lua
 Height.lua
 Path.lua
+Travel.lua
 Vendors.lua
 Trainers.lua
 Recipes.lua

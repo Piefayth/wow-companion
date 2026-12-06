@@ -72,7 +72,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 23
+SCHEMA = 24
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -118,6 +118,11 @@ FIELDS = {
     "questline": ["map", "rows"],
     "taxi": ["map", "rows"],
     "flight": ["source", "node", "map", "x", "y", "rows"],
+    "flew": ["from", "seconds", "map", "x", "y"],
+    "jump": ["spell", "ago", "load", "from", "fx", "fy", "map", "x", "y"],
+    "ride": ["inst", "rows"],
+    "speed": ["run", "swim", "mounted", "ghost", "form"],
+    "bound": ["source", "map", "x", "y", "area"],
     "poi": ["map", "rows"],
     "graveyard": ["map", "rows"],
     "entrance": ["map", "rows"],
@@ -136,7 +141,8 @@ ROWS = {
     "poi": ["poi", "x", "y", "texture", "faction", "link"],
     "recipes": ["spell", "ready"],
     "gossip": ["option", "icon", "override"],
-    "flight": ["node", "reach", "cost"],
+    "flight": ["node", "reach", "cost", "hops"],
+    "ride": ["t", "x", "y"],
     "graveyard": ["graveyard", "poi", "x", "y", "selectable"],
     "entrance": ["instance", "poi", "x", "y"],
     "gain": ["faction", "delta"],
@@ -266,9 +272,10 @@ for _schema in range(1, 22):
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid", "soft"}  # kept as text
 FLAGS = {"tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading",
-         "purchasable", "queststart", "related", "trivial", "repeatable", "selectable", "combat", "target", "mine"}
+         "purchasable", "queststart", "related", "trivial", "repeatable", "selectable", "combat", "target", "mine",
+         "mounted", "ghost"}
 TABLES = {"items", "currencies", "rewards", "choices", "range", "events"}  # {id: n}, empty for "-"
-LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus", "quests", "spells"}  # numbers joined by "," (a row's by "+"), empty for "-"
+LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus", "quests", "spells", "hops"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
 Z95, Z975 = 1.959964, 2.241403
 

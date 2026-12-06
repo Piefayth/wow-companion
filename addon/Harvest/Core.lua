@@ -112,6 +112,18 @@ function H.Place()
 	return map, H.Point("place", C_Map.GetPlayerMapPosition(map, "player"))
 end
 
+-- The player's continent (the map a flight map's list is of), read at site: the player's map, up
+-- its parents to the first a continent.
+function H.Continent(site)
+	local m = H.Read(site, C_Map.GetBestMapForUnit("player"))
+	for _ = 1, 8 do
+		local info = m and C_Map.GetMapInfo(m)
+		if not info or info.mapType == Enum.UIMapType.Continent then return m end
+		m = info.parentMapID
+	end
+	return m
+end
+
 -- fn, never in a fight: a call made in one runs once at its end. The map's lists
 -- (vignettes, quest lines, flight masters, POIs) are read only this way.
 local waiting = {}

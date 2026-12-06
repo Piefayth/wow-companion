@@ -537,8 +537,20 @@ def fixed():
             {"node": 80, "x": 1004, "y": 0, "faction": 0, "known": False},
             {"node": 81, "x": None, "y": None, "faction": None, "known": None}]},
         {"kind": "flight", "src": "npc", "id": 3310, "node": 23, "map": 1454, "x": 450.5, "y": 637.25, "rows": [
-            {"node": 22, "reach": 1, "cost": 1500}, {"node": 23, "reach": 0, "cost": None}, {"node": 25, "reach": 2, "cost": None}]},
+            {"node": 22, "reach": 1, "cost": 1500, "hops": [22]}, {"node": 23, "reach": 0, "cost": None, "hops": []},
+            {"node": 25, "reach": 2, "cost": None, "hops": []}]},
         {"kind": "flight", "src": None, "id": None, "node": None, "map": None, "x": None, "y": None, "rows": []},
+        {"kind": "flight", "src": "npc", "id": 2995, "node": 22, "map": 1456, "x": 470.5, "y": 500, "rows": [
+            {"node": 23, "reach": 1, "cost": 1500, "hops": [25, 23]}, {"node": 22, "reach": 0, "cost": None, "hops": []}]},
+        {"kind": "flew", "from": 23, "seconds": 245.75, "map": 1413, "x": 516.25, "y": 303},
+        {"kind": "flew", "from": None, "seconds": 3.5, "map": None, "x": None, "y": None},
+        {"kind": "jump", "spell": 8690, "ago": 0.25, "load": 4.12, "from": 1413, "fx": 516.25, "fy": 303, "map": 1454, "x": 540, "y": 700},
+        {"kind": "jump", "spell": None, "ago": None, "load": None, "from": None, "fx": None, "fy": None, "map": 1454, "x": None, "y": None},
+        {"kind": "ride", "inst": 1, "rows": [{"t": 63.5, "x": 1320.4, "y": -4649.9}, {"t": 0, "x": -995.2, "y": -3820}]},
+        {"kind": "speed", "run": 9.8, "swim": 4.72, "mounted": True, "ghost": False, "form": None},
+        {"kind": "speed", "run": 7, "swim": None, "mounted": False, "ghost": True, "form": 3},
+        {"kind": "bound", "src": "npc", "id": 6929, "map": 1454, "x": 540.125, "y": 700, "area": [1637, 5170]},
+        {"kind": "bound", "src": None, "id": None, "map": None, "x": None, "y": None, "area": []},
         {"kind": "graveyard", "map": 1411, "rows": [{"graveyard": 10, "poi": 2001, "x": 450, "y": 120, "selectable": False},
                                                      {"graveyard": 11, "poi": None, "x": None, "y": None, "selectable": None}]},
         {"kind": "entrance", "map": 1414, "rows": [{"instance": 226, "poi": 6501, "x": 520, "y": 480}]},
@@ -1022,11 +1034,126 @@ def mode(rng):
     return p
 
 
+def travel(rng):
+    """Model.lua's Travel against a schedule of travel whose truth is known: walks, flights taken
+    and flights already under way, Hearthstone jumps with their loading screens, blinks, a fall, a
+    knockback, rides on a boat that stops at docks, and hidden speeds. Every flight seen from its
+    take-off is one flew with its seconds, every jump one jump with its spell, every ride long enough
+    one ride whose rows are the boat's course at their times, and nothing else is written."""
+    p = []
+    lua = Lua()
+    M = lua.M
+    for seed in range(40):
+        rng = random.Random(seed * 7919 + 1)
+        out = []
+        s = M.Travel(lambda rec: out.append(plain(rec)))
+        t, inst, x, y = 100.0, 1, 0.0, 0.0
+        want = {"flew": [], "jump": [], "ride": []}
+        node = None
+
+        def sample(still=False, taxi=False, place=True, step=0.25):
+            nonlocal t
+            t += step
+            rec = {"t": t, "inst": inst, "wx": x if place else None, "wy": y if place else None, "map": inst * 10,
+                   "x": round(x, 3) if place else None, "y": round(y, 3) if place else None, "still": still, "taxi": taxi, "node": node}
+            return M.TravelSample(s, lua.table(**rec))
+
+        sample()
+        for _ in range(rng.randint(5, 12)):
+            what = rng.choice(["walk", "fly", "hearth", "fall", "knock", "boat", "hidden", "flying"])
+            if what == "walk":
+                for _ in range(rng.randint(1, 40)):
+                    x += rng.uniform(-3.5, 3.5)  # at most 14 yd/s
+                    if sample(still=False):
+                        p.append(f"seed {seed}: a walk read as carried")
+            elif what == "hidden":
+                for _ in range(rng.randint(1, 10)):
+                    x += rng.uniform(-3, 3)
+                    t += 0.25
+                    M.TravelSample(s, lua.table(t=t, inst=inst, wx=x, wy=y, map=inst * 10, x=round(x, 3), y=round(y, 3)))
+            elif what in ("fly", "flying"):
+                node = rng.randint(1, 400)
+                start = None
+                if what == "fly":
+                    sample()
+                    start = t + 0.25
+                else:
+                    s = M.Travel(lambda rec: out.append(plain(rec)))  # a reload in the air: its take-off unseen
+                for _ in range(rng.randint(4, 400)):
+                    x += 7.49  # 29.96 yd/s
+                    sample(taxi=True)
+                if what == "fly":
+                    want["flew"].append((node, round(t + 0.25 - start, 2)))
+                node = None
+                sample()
+            elif what == "hearth":
+                spell = rng.choice([8690, 556, 18960])
+                M.TravelSpell(s, t + 0.1, spell)
+                loading = rng.random() < 0.5
+                if loading:
+                    M.TravelLoading(s, t + 0.2, True)
+                    M.TravelLoading(s, t + 4.2, False)
+                    inst = 1 - inst + 2 if rng.random() < 0.5 else inst
+                x += rng.choice([1, -1]) * rng.uniform(300, 9000)
+                sample(step=4.5 if loading else 0.25)
+                want["jump"].append((spell, 4.0 if loading else None))
+            elif what == "fall":
+                for _ in range(8):
+                    sample(still=False)  # straight down: no change of place
+            elif what == "knock":
+                for _ in range(rng.randint(1, 12)):
+                    x += 3  # 12 yd/s for under RIDE_MIN
+                    sample(still=True)
+                for _ in range(int(M.GAP / 0.25) + 2):
+                    sample()
+            elif what == "boat":
+                legs = rng.randint(1, 3)
+                course = []
+                for leg in range(legs):
+                    for _ in range(rng.randint(60, 400)):
+                        x += 2.5  # 10 yd/s
+                        sample(still=True)
+                        course.append((t, round(x, 1), round(y, 1)))
+                    if leg < legs - 1:
+                        for _ in range(rng.randint(1, 240)):
+                            sample(still=True)  # docked: nobody moves
+                for _ in range(int(M.GAP / 0.25) + 2):
+                    sample()
+                want["ride"].append(course)
+        for _ in range(int(M.GAP / 0.25) + 2):
+            sample()
+        got = {k: [r for r in out if r["kind"] == k] for k in want}
+        if len(out) != sum(len(v) for v in got.values()):
+            p.append(f"seed {seed}: other records {out}")
+        flew = [(r.get("from"), r["seconds"]) for r in got["flew"]]
+        if flew != want["flew"]:
+            p.append(f"seed {seed}: flew {flew}, want {want['flew']}")
+        jumps = [(r.get("spell"), r.get("load")) for r in got["jump"]]
+        if jumps != want["jump"]:
+            p.append(f"seed {seed}: jumps {jumps}, want {want['jump']}")
+        # a ride's rows lie on its course at their times (to the record's own tenth of a second)
+        rides = got["ride"]
+        if len(rides) < len(want["ride"]) or len(rides) > 3 * len(want["ride"]):
+            p.append(f"seed {seed}: {len(rides)} rides for {len(want['ride'])} boats")
+        points = {(cx, cy) for course in want["ride"] for _, cx, cy in course}
+        for r in rides:
+            rows = list(r["rows"].values()) if isinstance(r["rows"], dict) else r["rows"]
+            if any((row["x"], row["y"]) not in points for row in rows[1:]):
+                p.append(f"seed {seed}: a ride's rows are off every course")
+            ts = [row["t"] for row in rows]
+            if any(a - b < M.RIDE_EVERY - 0.01 for a, b in zip(ts, ts[1:])):
+                p.append(f"seed {seed}: a ride's times {ts[:5]}... are not each RIDE_EVERY apart, newest last")
+        if p:
+            break
+    return p
+
+
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
-    for line in fixed() + impossible() + height(random.Random(base)) + unsummon(random.Random(base)) + mode(random.Random(base)):
+    for line in (fixed() + impossible() + height(random.Random(base)) + unsummon(random.Random(base)) + mode(random.Random(base))
+                 + travel(random.Random(base))):
         failed += 1
         print("fixed:", line)
     print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/test_harvest.py 1 <seed>)")
