@@ -70,6 +70,14 @@ function B.Upto(rungs, limit)
 	return last
 end
 
+-- a version's item link (bonus as B.Versions gives it, "b:b"; "" the plain one): the bonus count in
+-- the link's 13th field and the bonuses after it, as the game writes a version (Market.lua's bonusesOf)
+function B.VersionLink(id, bonus)
+	if not bonus or bonus == "" then return "item:" .. id end
+	local n = select(2, bonus:gsub("[^:]+", ""))
+	return ("item:%d%s%d:%s"):format(id, (":"):rep(12), n, bonus)
+end
+
 -- An item's versions in a read: the listings grouped by their bonus IDs ("" the plain one),
 -- { { bonus, count, cheapest } } cheapest first
 function B.Versions(raw)

@@ -894,7 +894,7 @@ function X.BuyPlace(id, opts)
 			if not l then
 				for i, v in ipairs(B.Versions(scan and scan.items[id])) do
 					rows[#rows + 1] = { key = "version:" .. i, name = money(v.cheapest), right = WC.Style.Count(v.count), dim = true,
-					tip = "item:" .. id }
+					tip = B.VersionLink(id, v.bonus) }
 				end
 			end
 			if got then rows[#rows + 1] = { key = "bought", name = "Bought", right = money(got.total), dim = true } end

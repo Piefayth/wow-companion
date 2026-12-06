@@ -96,7 +96,7 @@ GameTooltip = region()
 GameTooltip.shown = false
 function GameTooltip:SetOwner(owner) self.owner, self.link, self.points = owner, nil, {} end
 function GameTooltip:IsOwned(f) return self.owner == f end
-function GameTooltip:SetHyperlink(link) self.link = link end
+function GameTooltip:SetHyperlink(link) self.link, self.sets = link, (self.sets or 0) + 1 end
 -- what the tooltip shows on the row lit (or with the mouse, hovered): its item, else why not
 function TIP(row)
 	if not GameTooltip.shown then return "hidden" end
@@ -888,6 +888,11 @@ out.away_words = prompt("PAD1")
 tool:Home()
 tool:Push(WC.AuctionBuying.BuyPlace(4234))
 out.away_buy = prompt("PAD1")
+-- away from the house a gear item's rows are the read's versions, each its own version's tooltip
+tool:Push(WC.AuctionBuying.BuyPlace(9999))
+local vtips = {}
+for _, it in ipairs(tool.items) do vtips[#vtips + 1] = tostring(it.tip) end
+out.version_tips = table.concat(vtips, ",")
 OPEN = "Horde"
 local misfits = {}
 local function fits(push)
@@ -1173,6 +1178,49 @@ for _ = 1, 10 do
 	worstEnd = math.max(worstEnd, debugprofilestop() - t1)
 end
 out.whole_end_draw = worstEnd
+-- the tooltip on the controller's path: the lit row's at the shelf's end; a scroll that takes its row
+-- from the view; an item the game sends later set again; a row with no item; a place left; the page
+-- hidden
+out.whole_tip = TIP(tool.list:RowOf(last))
+local function scrolled(to)
+	local sc = tool.page.scroll
+	sc.vs = to
+	for _, h in ipairs(sc.hooks.OnVerticalScroll or {}) do h(sc, to) end
+end
+scrolled(0)
+out.scrolled_tip = TIP(tool.list:RowOf(last))
+tool:Move(-1)
+tool:Move(1)
+local arrivals
+for _, r in ipairs(REGIONS) do if r.events and r.events.GET_ITEM_INFO_RECEIVED and r.scripts.OnEvent then arrivals = r end end
+local sets0 = GameTooltip.sets
+local lastID = tonumber(last:match("%d+"))
+if arrivals then
+	arrivals.scripts.OnEvent(arrivals, "GET_ITEM_INFO_RECEIVED", lastID + 1, true)
+	local other = GameTooltip.sets - sets0
+	arrivals.scripts.OnEvent(arrivals, "GET_ITEM_INFO_RECEIVED", lastID, true)
+	out.arrived_tip = ("%d %d %s"):format(other, GameTooltip.sets - sets0, TIP(tool.list:RowOf(last)))
+else
+	out.arrived_tip = "nothing hears an item arrive"
+end
+tool:Pop()
+out.left_place_tip = GameTooltip.shown and "shown" or "hidden"
+into("shelves:7:0")
+tool:Move(1)
+out.again_tip = TIP(tool.list:RowOf(tool.chosen)) ~= "hidden"
+for _, h in ipairs(PAGE.hooks.OnHide or {}) do h(PAGE) end
+out.hidden_page_tip = GameTooltip.shown and "shown" or "hidden"
+for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
+tool:Home()
+tool:Push(WC.AuctionBuying.front)
+local recentKey
+for _, it in ipairs(tool.items) do if not recentKey and it.key:match("^recent:%d") then recentKey = it.key end end
+tool.chosen = recentKey
+tool:Draw()
+out.front_tip = recentKey and TIP(tool.list:RowOf(recentKey)) or "no recent row"
+tool.chosen = "shelves"
+tool:Draw()
+out.no_item_tip = GameTooltip.shown and "shown" or "hidden"
 out.whole_frames_end = #tool.list.rows
 tool:Home()
 tool:Push(WC.AuctionBuying.front)
@@ -1404,6 +1452,7 @@ def main():
     want("bought: the row says so, no press", (o["bought_right"], o["bought_button"]), ("Bought 32   5920c", None))
     want("short of gold: the Buy row dim, no press", (o["poor_dim"], o["poor_button"]), (True, None))
     want("a gear item's rows are its listings", o["gear_rows"], "listing:501,listing:502")
+    want("away, each version row's tooltip is that version", o["version_tips"], "item:9999::::::::::::1:1001,item:9999::::::::::::1:1002")
     want("the lit listing's tooltip is its own link", o["gear_tip"], "cinch-monkey")
     want("a listing's row: its price, its version, its time left", o["gear_row"], "95c|cinch-monkey|Long")
     want("a listing: one press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy", "WCToolCrossAuction"))
@@ -1466,6 +1515,14 @@ def main():
     if (o["whole_frames_end"] or 99) > 60:
         problems.append("a shelf of %s rows made %s row frames" % (o["whole_rows"], o["whole_frames_end"]))
     want("the cursor walks to the shelf's last row, painted", o["whole_end"], True)
+    want("the lit row at the shelf's end has its item's tooltip", str(o["whole_tip"]).startswith("item:"), True)
+    want("a scroll taking the lit row from the view takes its tooltip", o["scrolled_tip"], "hidden")
+    want("an item arriving: its tooltip set again, another item's not", str(o["arrived_tip"]).split(" ")[:2], ["0", "1"])
+    want("a place left: its row's tooltip gone", o["left_place_tip"], "hidden")
+    want("the tooltip back on a row of the shelf", o["again_tip"], True)
+    want("the page hidden: its tooltip gone", o["hidden_page_tip"], "hidden")
+    want("a recent row on Buying's front has its item's tooltip", o["front_tip"], "item:" + str(o["front_tip"]).split(":")[-1])
+    want("the cursor on a row with no item: no tooltip", o["no_item_tip"], "hidden")
     if o["whole_end_draw"] > 8:
         problems.append("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"])
     if o["whole_end_ms"] > 8:

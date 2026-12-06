@@ -509,6 +509,23 @@ function WC.ToolPage(p, home, name, messages, events)
 		GameTooltip:SetPoint("TOPLEFT", row, "TOPRIGHT", dx + TIP_GAP, 0)
 		GameTooltip:Show()
 	end
+	-- the row of ours that holds the tooltip, if one does
+	local function tipRow()
+		for _, row in ipairs(list.rows) do
+			if GameTooltip:IsOwned(row) then return row end
+		end
+	end
+	-- an item the game had not sent when its tooltip was set ("Retrieving item information") set again
+	-- as it arrives
+	local arrivals = CreateFrame("Frame")
+	arrivals:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+	arrivals:SetScript("OnEvent", function(_, _, id)
+		local row = tipRow()
+		if row and row.tipShown and tonumber(row.tipShown:match("item:(%d+)")) == id then
+			row.tipShown = nil
+			tip(row)
+		end
+	end)
 	-- a row opening a place has a chevron
 	local function chevron(it) return it.go ~= nil and not it.press and not it.slab end
 	-- a row given the content of item i as it comes into view (Style.List paints only those)
@@ -539,8 +556,12 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 	end
 	-- the rows in view painted for the scroll as it stands (whatever moved it: the cursor, the wheel,
-	-- the bar)
-	local function viewed() list:View(scroll:GetVerticalScroll(), scroll:GetHeight()) end
+	-- the bar); a row the view no longer holds takes its tooltip with it
+	local function viewed()
+		list:View(scroll:GetVerticalScroll(), scroll:GetHeight())
+		local row = tipRow()
+		if row and not row:IsShown() then GameTooltip:Hide() end
+	end
 	local overflow
 	scroll:HookScript("OnVerticalScroll", viewed)
 	scroll:HookScript("OnSizeChanged", viewed)
@@ -924,6 +945,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	p:HookScript("OnShow", function() tool:Draw() end)
 	p:HookScript("OnSizeChanged", function() if tool.drawn then tool:Draw() end end)
 	p:HookScript("OnHide", function()
+		if tipRow() then GameTooltip:Hide() end
 		local place = tool:Top()
 		if place.hidden then place.hidden(tool) end
 	end)
