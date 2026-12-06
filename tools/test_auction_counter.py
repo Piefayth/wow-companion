@@ -73,6 +73,7 @@ local methods = {
 	HookScript = function(s, k, f) s.hooks[k] = s.hooks[k] or {} table.insert(s.hooks[k], f) end,
 	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
 	SetScrollChild = function(s, c) s.child = c end,
+	SetSnapToPixelGrid = function(s, on) s.snapped = on end, SetTexelSnappingBias = function(s, b) s.bias = b end,
 	RegisterEvent = function(s, e) s.events = s.events or {} s.events[e] = true end,
 }
 Region.__index = function(s, k)
@@ -372,6 +373,10 @@ do
 			for i = 1, 4 do
 				local line = box.hair[i]
 				if not line.shown or ((i <= 2 and line.h or line.w) or 0) <= 0 then faults[#faults + 1] = "a container's line " .. i .. " is not drawn" end
+				-- a hairline is never snapped to the pixel grid (snapped, the game draws some not at all
+				-- and some two pixels: tools/hairlines.py) and is one screen pixel thick
+				if line.snapped ~= false or line.bias ~= 0 then faults[#faults + 1] = "a container's line " .. i .. " is snapped to the pixel grid" end
+				if (i <= 2 and line.h or line.w) ~= WC.Style.Pixel(box.stone.parent) then faults[#faults + 1] = "a container's line " .. i .. " is not one pixel" end
 			end
 			local foot, ends = -top + h, false
 			for _, row in pairs(list.painted) do

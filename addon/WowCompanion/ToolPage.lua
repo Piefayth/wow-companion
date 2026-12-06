@@ -722,10 +722,8 @@ function WC.ToolPage(p, home, name, messages, events)
 			t:ClearAllPoints()
 			t:SetPoint("CENTER", head, "LEFT", x + LIGHT / 2, lift)
 			S.Icon(head, t, l.icon, false, LIGHT)
-			-- on adds (its colour and a gold frame), off takes away (grey, faint, no line). The frame
-			-- is two pixels: a single unsnapped pixel lands between rows and reads as two bars at
-			-- the picture's sides with no top or foot
-			t.lit = t.lit or S.Hairframe(head, t, S.GOLD, S.Pixel(head), 2)
+			-- on adds (its colour and a gold line round it), off takes away (grey, faint, no line)
+			t.lit = t.lit or S.Hairframe(head, t, S.GOLD, S.Pixel(head))
 			t.lit:SetShown(l.on)
 			t.line:SetShown(not l.on)
 			t:SetDesaturated(not l.on)
