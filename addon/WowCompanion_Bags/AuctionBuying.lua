@@ -815,19 +815,20 @@ end
 -- One item's Buy page ---------------------------------------------------------------------------
 local looking = {} -- id -> true while a look is out
 -- the house asked for an item's listings, once while a look of it is out
+-- (every version's: Trade's LookItem, each version's key as a browse listed it)
 local function ask(id)
 	if not open() or looking[id] then return end
 	looking[id] = true
-	T().Look(id, function()
+	T().LookItem(id, function()
 		looking[id] = nil
 		if X.tool then X.tool:Later() end
 	end)
 end
 local function live(id)
-	local l = open() and T().Fresh(id, 60)
+	local l = open() and T().FreshItem(id, 60)
 	if l then return l end
 	-- a look that read nothing is asked again only by Refresh (square), never at every draw
-	if not T().LookFailed(id) then ask(id) end
+	if not T().FailedItem(id) then ask(id) end
 end
 -- a weapon or armour: sold a listing at a time, its page its listings (by its class, instant and local)
 local function isGear(id)
@@ -892,8 +893,8 @@ function X.BuyPlace(id, opts)
 		local l, scan = state()
 		local gold = money(GetMoney())
 		-- a refresh under way over the listings shown: they stand, the band says it is reading
-		if l and T().Looking(id) then return gold, "reading" end
-		if not l and open() and T().LookFailed(id) and not T().Looking(id) then return gold, "no answer" end
+		if l and T().LookingItem(id) then return gold, "reading" end
+		if not l and open() and T().FailedItem(id) and not T().LookingItem(id) then return gold, "no answer" end
 		if l then return gold, "live" end
 		return gold, ago(scan and scan.taken)
 	end

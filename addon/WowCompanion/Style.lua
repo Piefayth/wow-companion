@@ -73,7 +73,7 @@ function Style.Legend(foot, left, right)
 	local legend = { prompts = {}, left = left, right = right }
 	local arts, labels, said = {}, {}, nil
 	-- prompt i's glyph from x: the set's art, else the game's letters; -> its width
-	-- A press that must be held (a prompt whose third value is true: Yours' cancel) has Blizzard's own
+	-- A press that must be held (a prompt whose third value is true: Posts' cancel) has Blizzard's own
 	-- press-and-hold icon for its glyph (InputIconTextureFrameTemplate, a frame of ours made from it:
 	-- the key with the ring round it, the ring filling as legend:Hold(seconds) runs, emptying at
 	-- legend:Hold(nil)); a build without the template draws the plain glyph.

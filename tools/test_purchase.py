@@ -27,6 +27,11 @@ MODEL = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "PurchaseModel.l
 FAKE = r"""
 WC = {}
 CALLS, RECORD, SAID, FAILED = {}, {}, {}, {}
+function ANSWER(rows)
+	local done = SEARCHED
+	SEARCHED = nil
+	if done then done(rows or { { auctionID = 77, each = 900, units = 1, mine = false } }) end
+end
 GOLD, CLOCK, HELD, COMMODITY, OPEN, BY = 100000, 0, 10, true, true, nil
 local function log(name, ...) CALLS[#CALLS + 1] = { name = name, a = ... } end
 local ah = {}
@@ -37,11 +42,6 @@ function ah.ConfirmCommoditiesPurchase(id, n) log("Confirm", id) end
 function ah.CancelCommoditiesPurchase() log("Cancel") end
 function ah.PlaceBid(auction, total) log("Bid", auction) end
 function ah.GetQuoteDurationRemaining() return HELD end
--- an item's listings as the search answers them (LISTINGS, else one): gear's are every version's
-function ah.GetNumItemSearchResults() return LISTINGS and #LISTINGS or 1 end
-function ah.GetItemSearchResultInfo(key, i)
-	return LISTINGS and LISTINGS[i] or { auctionID = 77, buyoutAmount = 900, containsOwnerItem = false }
-end
 G = {
 	ah = ah, clock = function() return CLOCK end, gold = function() return GOLD end, open = function() return OPEN end,
 	by = function() local b = BY BY = nil return b end,
@@ -49,7 +49,9 @@ G = {
 	note = function(ev, t) t.ev = ev RECORD[#RECORD + 1] = t return t end,
 	say = function(text) SAID[#SAID + 1] = text end,
 	send = function(msg, by, why) if msg == "AH_PRESS_FAILED" then FAILED[#FAILED + 1] = { by = by, why = why } end end,
-	search = function(id) log("Search", id) end,
+	-- an item's listings, every version's: the search's answer given by ANSWER(rows) (rows as the reads
+	-- read them: { each, units, mine, auctionID, link }), else one at 900
+	search = function(id, done) log("Search", id) SEARCHED = done end,
 	after = function(s, fn) AFTER = fn end,
 }
 """
@@ -134,11 +136,10 @@ def scenarios():
     lua = world()
     g = lua.globals()
     g.COMMODITY = False
-    lua.execute('LISTINGS = { { auctionID = 501, buyoutAmount = 3000, itemLink = "[Spinel Ring of the Monkey]" },'
-                ' { auctionID = 502, buyoutAmount = 1990, itemLink = "[Spinel Ring of the Owl]" },'
-                ' { auctionID = 503, buyoutAmount = 2099, itemLink = "[Spinel Ring of the Bear]" } }')
     g.M.Buy(11970, 1)
-    g.M.Event("ITEM_SEARCH_RESULTS_UPDATED", g.G.ah.MakeItemKey(11970))
+    lua.execute('ANSWER({ { auctionID = 501, each = 3000, units = 1, link = "[Spinel Ring of the Monkey]" },'
+                ' { auctionID = 502, each = 1990, units = 1, link = "[Spinel Ring of the Owl]" },'
+                ' { auctionID = 503, each = 2099, units = 1, link = "[Spinel Ring of the Bear]" } })')
     said = g.SAID[len(g.SAID)]
     check("a version's quote names its link (%s)" % said, "[Spinel Ring of the Owl]" in said and "1990c" in said)
     g.M.Buy(11970, 1)
@@ -147,7 +148,6 @@ def scenarios():
     g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 502)
     got = [t for t in record(lua) if t.get("ev") == "bought"]
     check("the bought record keeps the version", len(got) == 1 and got[0].get("link") == "[Spinel Ring of the Owl]")
-    g.LISTINGS = None
 
     # an item the game has not said what it is: refused, nothing sent, why said
     lua = world()
@@ -332,7 +332,7 @@ def schedule(rng):
         elif k == 6:
             g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", rng.choice([501, 502, 77]))
         elif k == 7:
-            g.M.Event("ITEM_SEARCH_RESULTS_UPDATED", g.G.ah.MakeItemKey(4234))
+            g.ANSWER()
         else:
             g.M.Event(rng.choice(["AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_CLOSED"]), 3)
         b = g.M.Pending()

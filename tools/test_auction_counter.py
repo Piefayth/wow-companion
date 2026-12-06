@@ -369,6 +369,11 @@ WC.Trade = {
 		return ("%d:%d:%d"):format(key.itemID, key.itemLevel or 0, key.itemSuffix or 0)
 	end,
 	LookFailed = function(id) return FAILED and FAILED[id] end,
+	-- an item's look, every version's: as one look here
+	LookItem = function(id) ASKED_LOOKS[#ASKED_LOOKS + 1] = id end,
+	FreshItem = function(id, seconds) return WC.Trade.Fresh(id, seconds) end,
+	LookingItem = function(id) return LOOKING == id end,
+	FailedItem = function(id) return FAILED and FAILED[id] end,
 	-- the house asked what it lists (a kind's place entered, Find's words let go of), and its answers
 	Browse = function(q) BROWSES[#BROWSES + 1] = q end,
 	Browsed = function() return OPEN and BROWSED or {} end,

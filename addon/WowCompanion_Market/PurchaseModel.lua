@@ -6,10 +6,10 @@
 --                                         house's quote, Buy (ConfirmCommoditiesPurchase), its answer;
 --                                         with the sum the page showed (expect), a quote within it
 --                                         is bought by the same press, a dearer one held
---   looking -> priced -> sent -> ended    an item sold by the listing (WCAHBuy): the search (its bare
---                                         key's: a random-suffix item's plain version alone) finds its
---                                         cheapest listing, the quote names that listing's own link,
---                                         and the next press bids on that very auction
+--   looking -> priced -> sent -> ended    an item sold by the listing (WCAHBuy): the search (every
+--                                         version's listings, Trade's LookItem) finds its cheapest
+--                                         listing, the quote names that listing's own link, and the
+--                                         next press bids on that very auction
 --   sent -> ended                         one listing at its buyout (the Buy page's one press: PlaceBid)
 -- A press is never sent twice: once sent, a press answers "still buying" until the house answers.
 -- A quote ends as a state: its time out (GetQuoteDurationRemaining 0, asked by Tick), the page left
@@ -23,7 +23,8 @@
 --
 -- g: ah (C_AuctionHouse), open() (the house), clock() (GetTime), gold() (GetMoney: nothing is sent past it), note(ev, t) (into the record, returns t), say(text),
 -- send(msg, ...) (the bus: AH_BUY at each change), name(id), coins(c), fits(id, units, limit) -> ok, why
--- (the fund's plans; nil: anyone may buy), search(id) (an item search sorted by buyout), after(s, fn),
+-- (the fund's plans; nil: anyone may buy), search(id, done) (the item's listings, every version's:
+-- done(rows, why), rows { each, units, mine, auctionID, link } or nil with why), after(s, fn),
 -- by() (who pressed, named in this press's frame; nil: not said).
 
 local P = {}
@@ -146,12 +147,27 @@ function P.New(g)
 		b = new(id, n, limit, onDone, hold, "looking", nil, by)
 		step(b, "asked", { limit = limit, search = true })
 		g.say(("Looking for %s on the house..."):format(g.name(id)))
-		g.search(id)
-		g.after(5, function()
-			if m.buy == b and b.state == "looking" then
-				finish(b, "unavailable", false, ("The house did not answer the search for %s; press again."):format(g.name(id)),
-					"the house did not answer")
+		g.search(id, function(rows, why)
+			if m.buy ~= b or b.state ~= "looking" then return end
+			if not rows then
+				return finish(b, "unavailable", false, ("The house did not answer the search for %s; press again."):format(g.name(id)),
+					why and "the house did not answer" or "none listed")
 			end
+			local best
+			for _, r in ipairs(rows) do
+				if r.auctionID and not r.mine and (not best or r.each < best.each) then best = r end
+			end
+			if not best then return finish(b, "unavailable", false, ("%s: none listed with a buyout."):format(g.name(b.id)), "none listed") end
+			if b.limit and best.each > b.limit then
+				return finish(b, "failed", false, ("%s: the cheapest is %s, over your limit of %s; not bought."):format(
+					g.name(b.id), g.coins(best.each), g.coins(b.limit)),
+					("cheapest %s, limit %s"):format(g.coins(best.each), g.coins(b.limit)))
+			end
+			b.auctionID, b.total, b.link = best.auctionID, best.each, best.link
+			advance(b, "priced")
+			step(b, "quoted", { total = b.total, auction = b.auctionID, link = b.link })
+			g.say(("%s for %s. Press again to buy."):format(b.link or g.name(b.id), g.coins(b.total)))
+			g.send("AH_BUY")
 		end)
 		g.send("AH_BUY")
 		return true
@@ -215,25 +231,6 @@ function P.New(g)
 			m.refusal = { auctionID = b.auctionID, id = b.id, err = a, at = g.clock() }
 			finish(b, "refused", false, ("The auction house refused %s x%d (its error %s)."):format(g.name(b.id), b.n, tostring(a)),
 				("refused by the house (error %s)"):format(tostring(a)), { err = a })
-			return true
-		elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then
-			if b.state ~= "looking" or not a or a.itemID ~= b.id then return false end
-			local best
-			for i = 1, g.ah.GetNumItemSearchResults(a) do
-				local r = g.ah.GetItemSearchResultInfo(a, i)
-				if r and r.buyoutAmount and not r.containsOwnerItem and (not best or r.buyoutAmount < best.buyoutAmount) then best = r end
-			end
-			if not best then return finish(b, "unavailable", false, ("%s: none listed with a buyout."):format(g.name(b.id)), "none listed") end
-			if b.limit and best.buyoutAmount > b.limit then
-				return finish(b, "failed", false, ("%s: the cheapest is %s, over your limit of %s; not bought."):format(
-					g.name(b.id), g.coins(best.buyoutAmount), g.coins(b.limit)),
-					("cheapest %s, limit %s"):format(g.coins(best.buyoutAmount), g.coins(b.limit)))
-			end
-			b.auctionID, b.total, b.link = best.auctionID, best.buyoutAmount, best.itemLink
-			advance(b, "priced")
-			step(b, "quoted", { total = b.total, auction = b.auctionID, link = b.link })
-			g.say(("%s for %s. Press again to buy."):format(b.link or g.name(b.id), g.coins(b.total)))
-			g.send("AH_BUY")
 			return true
 		elseif event == "COMMODITY_PRICE_UPDATED" then
 			if b.state ~= "asking" and b.state ~= "priced" then return false end

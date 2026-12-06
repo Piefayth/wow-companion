@@ -214,9 +214,8 @@ local purchase = WC.PurchaseModel.New({
 		if T.Fund() ~= me() then return true end
 		return Ledger.Fits(trades(), id, units, limit)
 	end,
-	search = function(id)
-		C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(id), { { sortOrder = Enum.AuctionHouseSortOrder.Buyout, reverseSort = false } }, false)
-	end,
+	-- an item's listings, every version's (the reads' LookItem: Blizzard's buy flow)
+	search = function(id, done) T.LookItem(id, function(l, why) done(l and l.rows, why) end) end,
 	after = function(s_, fn) C_Timer.After(s_, fn) end,
 })
 
@@ -324,6 +323,10 @@ local reads = WC.ReadModel.New({
 -- the same as text, each with its age.
 T.Look, T.Browse, T.Browsed, T.Fresh, T.Stale, T.Looking = reads.Look, reads.Browse, reads.Browsed, reads.Fresh, reads.Stale, reads.Looking
 T.As = WC.ReadModel.As
+-- T.LookItem(itemID, onDone): every version's listings (each browsed version key's look; equipment not
+-- browsed yet browsed for by name first), onDone(look, why); T.FreshItem(itemID, seconds) them read
+-- together, nil unless each is fresh; T.LookingItem(itemID), T.FailedItem(itemID) as Looking and LookFailed
+T.LookItem, T.FreshItem, T.LookingItem, T.FailedItem = reads.LookItem, reads.FreshItem, reads.LookingItem, reads.FailedItem
 -- T.LookFailed(itemID) -> { why, at } when its last look this visit read nothing (unanswered, not sent)
 T.LookFailed = reads.Failed
 T.Live, T.LiveText, T.LookText = reads.Live, reads.LiveText, reads.LookText

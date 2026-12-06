@@ -962,7 +962,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local it = tool:Chosen()
 		if it and it.press and it.press.before then it.press.before(it) end
 	end)
-	-- and the one for a press that must be held (press.hold, seconds: Yours' cancel). The game takes
+	-- and the one for a press that must be held (press.hold, seconds: Posts' cancel, every buy). The game takes
 	-- such a call only inside a hardware event, and a hold has two: the press and the release. So it
 	-- acts on the release: with useOnKeyDown off the macro runs on the up edge alone (the offer's
 	-- button, Offer.lua), the down edge only notes the time and starts the legend's ring (the bus's

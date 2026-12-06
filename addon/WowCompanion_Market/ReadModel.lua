@@ -19,6 +19,10 @@
 -- Each row's link names its version. The sell search Blizzard's Sell tab asks for equipment is never
 -- answered on Forever (measured 2026-12-06, sent both ways: the house took it, no results event came,
 -- its results empty and never whole), so it is never sent.
+-- An item's look (m.LookItem: the Buy page's, a purchase by its ID) is Blizzard's buy flow: each
+-- version's key as a browse this visit listed it (a browse row is an item key; equipment not browsed yet
+-- is browsed for by its name first), a look of each, read together (m.FreshItem): the bare key's look of
+-- a random-suffix item read its plain version alone (Spinel Ring, 2026-12-06).
 -- What was read is kept: each look in g.looks(house)[as] (as: the item ID for its bare key, else
 -- "id:level:suffix"; the save, read back by Live at any time with its age), each browse's items for
 -- this visit.
@@ -112,9 +116,22 @@ function R.New(g)
 	-- says AH_BROWSED once (a batch at a time, every page listing the catalogue was made again at each:
 	-- ten loading bars on one shelf, 2026-12-06)
 	local function endBrowse(o)
-		if not o.read then return end
-		for id, b in pairs(o.read) do browsed[id] = b end
-		g.send("AH_BROWSED")
+		if o.read then
+			for id, b in pairs(o.read) do browsed[id] = b end
+			g.send("AH_BROWSED")
+		end
+		local fn = o.browse and o.browse.onDone
+		if fn then
+			local ok, err = pcall(fn)
+			if not ok then g.fail(err) end
+		end
+	end
+	-- a browse asked and never sent (a newer one asked in its place, the house closed): its asker told
+	local function dropBrowse(q)
+		if q and q.onDone then
+			local ok, err = pcall(q.onDone)
+			if not ok then g.fail(err) end
+		end
 	end
 	-- the query out: unanswered (or its next batch unsent) in ANSWER seconds it ends, a look with what it
 	-- read, and the next waits for the throttle
@@ -225,10 +242,82 @@ function R.New(g)
 	-- category's { classID, subClassID, inventoryType } each),
 	-- read into Browsed() once it has ended (every batch read, or the batch it had read when a newer browse
 	-- was asked); the newest waits while another query of ours is out
-	function m.Browse(query)
-		if not g.house() then return end
+	-- onDone (optional): when it has ended, or was never sent
+	function m.Browse(query, onDone)
+		if not g.house() then
+			if onDone then onDone() end
+			return
+		end
+		query.onDone = onDone
+		dropBrowse(nextBrowse)
 		nextBrowse = query
 		pump()
+	end
+	-- the item keys a browse this visit listed the item under (one a version), nil when none has
+	function m.Keys(id)
+		local b = g.house() and browsed[id]
+		return b and b.keys
+	end
+	-- the item's keys to look at: the browsed ones, else its bare key
+	local function keysOf(id)
+		local keys = m.Keys(id)
+		if keys and #keys > 0 then return keys end
+		return { g.ah.MakeItemKey(id) }
+	end
+	-- An item's listings now, every version: onDone(look, why) once each version's look has ended, the
+	-- look m.FreshItem's (nil when none read), why the first that read nothing said
+	function m.LookItem(id, onDone)
+		if not g.house() then return onDone(nil, "LOOK closed: open the auction house first.") end
+		local function looks()
+			local keys = keysOf(id)
+			local left, why = #keys, nil
+			for _, key in ipairs(keys) do
+				m.Look(id, function(text, l)
+					if not l and not why then why = text end
+					left = left - 1
+					if left == 0 then onDone(m.FreshItem(id, math.huge), why) end
+				end, key)
+			end
+		end
+		local info = g.ah.GetItemKeyInfo(g.ah.MakeItemKey(id))
+		if not m.Keys(id) and info and info.isEquipment then
+			return m.Browse({ words = g.name(id) }, function()
+				if g.house() then looks() else onDone(nil, "LOOK closed: the auction house closed first.") end
+			end)
+		end
+		looks()
+	end
+	-- the item's newest looks within `seconds`, every version's read together: one look (its rows and
+	-- bids every version's, cheapest first; at its oldest; full when every one was), nil unless each has one
+	function m.FreshItem(id, seconds)
+		local keys = keysOf(id)
+		if #keys == 1 then return m.Fresh(R.As(keys[1]), seconds) end
+		local out = { id = id, rows = {}, bids = {}, commodity = false, full = true, total = 0 }
+		for _, key in ipairs(keys) do
+			local l = m.Fresh(R.As(key), seconds)
+			if not l then return nil end
+			out.house, out.at = l.house, math.min(out.at or l.at, l.at)
+			out.full, out.total = out.full and l.full, out.total + (l.total or 0)
+			for _, r in ipairs(l.rows) do out.rows[#out.rows + 1] = r end
+			for _, b in ipairs(l.bids or {}) do out.bids[#out.bids + 1] = b end
+		end
+		table.sort(out.rows, function(x, y) return x.each < y.each end)
+		table.sort(out.bids, function(x, y) return x.minBid < y.minBid end)
+		return out
+	end
+	-- whether any of the item's version looks is being read now; why each read nothing, when every one did
+	function m.LookingItem(id)
+		for _, key in ipairs(keysOf(id)) do if m.Looking(R.As(key)) then return true end end
+		return false
+	end
+	function m.FailedItem(id)
+		local why
+		for _, key in ipairs(keysOf(id)) do
+			local f = failed[R.As(key)]
+			if not f then return nil end
+			why = why or f
+		end
+		return why
 	end
 	function m.Browsed() return g.house() and browsed or {} end
 	-- (as: an item ID, or a version's R.As) why its last look read nothing ({ why, at }), nil when it
@@ -345,8 +434,14 @@ function R.New(g)
 		for _, r in ipairs(g.ah.GetBrowseResults() or {}) do
 			local id = r.itemKey and r.itemKey.itemID
 			if id then
-				local b = by[id] or { up = 0, at = g.now() }
+				local b = by[id] or { up = 0, at = g.now(), keys = {}, seen = {} }
 				by[id] = b
+				-- each row an item key: a version of the item, kept once
+				local as = R.As(r.itemKey)
+				if not b.seen[as] then
+					b.seen[as] = true
+					b.keys[#b.keys + 1] = r.itemKey
+				end
 				b.up = b.up + (r.totalQuantity or 0)
 				if r.minPrice and r.minPrice > 0 and (not b.low or r.minPrice < b.low) then b.low = r.minPrice end
 			end
@@ -359,7 +454,10 @@ function R.New(g)
 		if event == "AUCTION_HOUSE_SHOW" then
 			wipe(browsed)
 		elseif event == "AUCTION_HOUSE_CLOSED" then
+			local o, q = out, nextBrowse
 			out, nextBrowse = nil, nil
+			if o and o.browse then dropBrowse(o.browse) end
+			dropBrowse(q)
 			wipe(failed)
 			for as in pairs(looking) do endLook(as, ("LOOK %s: the auction house closed first."):format(tostring(as))) end
 			wipe(waiting)

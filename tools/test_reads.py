@@ -43,6 +43,8 @@ local function query(name, ...)
 end
 function ah.IsThrottledMessageSystemReady() return ready end
 function ah.MakeItemKey(id) return { itemID = id } end
+-- 11970 (a ring) is equipment
+function ah.GetItemKeyInfo(key) return { isEquipment = key.itemID == 11970 } end
 local asked -- the key of the last item search
 function ah.SendSearchQuery(key, sorts, separate) asked = key query("SendSearchQuery", key.itemID) end
 local function answered(key)
@@ -70,7 +72,8 @@ end
 function ah.HasFullItemSearchResults(key) return (items[key.itemID] or {}).full ~= false end
 function ah.GetBrowseResults()
 	local out = {}
-	for i, r in ipairs(browse.rows) do out[i] = { itemKey = { itemID = r[1] }, totalQuantity = r[2], minPrice = r[3] } end
+	-- { itemID, quantity, minPrice, suffix }: a row an item key, a version its own
+	for i, r in ipairs(browse.rows) do out[i] = { itemKey = { itemID = r[1], itemLevel = 0, itemSuffix = r[4] or 0 }, totalQuantity = r[2], minPrice = r[3] } end
 	return out
 end
 function ah.HasFullBrowseResults() return browse.full end
@@ -204,6 +207,24 @@ def scenarios():
     each = sorted(got.rows[i + 1].each for i in range(len(got.rows))) if got else []
     check(f"the bare key's look: the listings with no suffix, kept as the item's ({each})", each == [1500]
           and S.m.Fresh(11970) is not None and "SendSellSearchQuery" not in calls(S))
+
+    # an item's look, every version's (Blizzard's buy flow): equipment not browsed yet browsed for by its
+    # name, then each version's key as the browse listed it looked at, the looks read together
+    lua, S = fresh_world()
+    S.listings(11970, lua.table(lua.table(2099, 5), lua.table(1990, 9), lua.table(3000, 5), lua.table(1500)), True)
+    got = []
+    S.m.LookItem(11970, lambda l, why: got.append((l, why)))
+    check(f"an item's look: browsed for by name first ({calls(S)})", calls(S) == ["SendBrowseQuery"] and S.browseSent.searchString == "item 11970")
+    S.browse(lua.table(lua.table(11970, 2, 2099, 5), lua.table(11970, 1, 1990, 9), lua.table(11970, 1, 1500)), True)
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    for suffix in (5, 9, 0):
+        key = lua.table(itemID=11970, itemLevel=0, itemSuffix=suffix)
+        S.answer("ITEM_SEARCH_RESULTS_UPDATED", key)
+    sent = [S.calls[i + 1].name for i in range(len(S.calls))]
+    l = got[0][0] if got else None
+    each = sorted(l.rows[i + 1].each for i in range(len(l.rows))) if l else []
+    check(f"an item's look: a look a version, read together ({sent}, {each})", sent.count("SendSearchQuery") == 3
+          and each == [1500, 1990, 2099, 3000] and S.m.FreshItem(11970) is not None)
 
     # a deep ladder: the rest asked batch by batch while the throttle allows, past six, until full;
     # each batch the item's look at once, the bus told
