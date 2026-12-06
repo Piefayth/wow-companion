@@ -45,7 +45,7 @@ INBOX = {
 		items = { { slot = 1, id = 9999, n = 1, name = "Bandit Cinch", icon = 4 } } },
 	{ sender = "Game Master", subject = "Restored", money = 0, cod = 0, days = 0.5, gm = true, canDelete = false, icon = 1,
 		items = { { slot = 1, id = 9998, n = 1, name = "Plate Helm", icon = 5 } } },
-	{ sender = "Bank Alt", subject = "gold", money = 300, cod = 0, days = 30, canDelete = false, icon = 1,
+	{ sender = "Bank Alt", subject = "gold", money = 300, cod = 0, days = 30, canDelete = false, icon = 1, body = "for the auction house",
 		items = { { slot = 2, id = 2318, n = 5, name = "Light Leather", icon = 2 }, { slot = 7, id = 9997, n = 1, name = "Silk Gloves", icon = 6 } } },
 }
 MORE = 0
@@ -66,13 +66,14 @@ WC.Mail = {
 	Delete = function(m) call("delete " .. m.subject) if ANSWER then return false, ANSWER end return true end,
 	draft = { to = "", subject = "", body = "", money = 0, cod = false },
 	Attached = function() return ATTACHED end,
-	Attach = function(bag, slot) call(("attach %d %d"):format(bag, slot)) return true end,
+	Attach = function(bag, slot, into) call(("attach %d %d %s"):format(bag, slot, tostring(into))) return true end,
 	Detach = function(i) call("detach " .. i) end,
 	Postage = function() return 30 end,
 	Composing = function(on) COMPOSING = on end,
 	Characters = function() return { "Bank Alt", "Crafter Two" } end,
 	Send = function() call("send " .. WC.Mail.draft.to .. " " .. WC.Mail.draft.money .. (WC.Mail.draft.cod and " cod" or "")) return true end,
 	Sending = function() return nil end,
+	Text = function(m) m.opened = true return m.body end,
 }
 ATTACHED = {}
 NUM_BAG_SLOTS = 0
@@ -135,6 +136,9 @@ tool:Draw()
 out.cod_dim = item("mail:4:Trader Joe:Your belt").dim
 GOLD = 100000
 
+-- the preview: the whole mail, its letter last
+choose("mail:6:Bank Alt:gold")
+out.preview_opened = INBOX[6].opened == true
 -- a mail with money and two attachments
 choose("mail:6:Bank Alt:gold")
 pad.cross()
@@ -212,20 +216,33 @@ choose("to")
 pad.move(1, 0)
 pad.move(1, 0)
 out.to = WC.Mail.draft.to
--- Add: the bags' unbound items, cross attaches and comes back
-choose("add")
+-- the slots: the d-pad walks them, cross on an empty one picks from the bags into it
+choose("slots")
+out.slot_first = item("slots").slots.active
+pad.move(1, 0)
+out.slot_moved = item("slots").slots.active
+pad.move(-1, 0)
+out.slot_words = prompt("PAD1")
 pad.cross()
 out.bag_rows = rows()
 choose("bag:0:1")
 pad.cross()
 out.attach_call, out.after_attach = TAKECALLS(), tool:Top().id
--- attached: a row each, cross takes it back; COD offered with something attached
+-- a filled slot: cross takes it back; COD offered with something attached
 ATTACHED = { { slot = 1, id = 2318, name = "Light Leather", n = 20, icon = 2 } }
 tool:Draw()
-out.send_rows_attached = rows()
-choose("att:1")
+out.slot_filled = item("slots").slots.items[1] and item("slots").slots.items[1].count
+choose("slots")
+out.slot_filled_words = prompt("PAD1")
 pad.cross()
 out.detach_call = TAKECALLS()
+-- down from the first line of slots goes to the second, from the last line to the next row
+local row = tool.list:RowOf("slots")
+out.a_line = row and row.slots and row.slots.aLine
+pad.move(0, 1)
+out.slot_down = item("slots") and tool:Chosen().key .. ":" .. item("slots").slots.active
+pad.move(0, 1)
+out.left_slots = tool:Chosen().key
 choose("how")
 pad.move(1, 0)
 out.cod = WC.Mail.draft.cod
@@ -311,18 +328,22 @@ def main():
     want("Delete where Blizzard's would", o["sold_end"], "Delete")
     want("a mail that left its place closes its page", (o["before_leaving"], o["left_place"]), ("Light Leather", "inbox"))
     want("Send is the inbox's first row", o["first"], "send")
-    want("the Send page: To, Subject, Body, Add, Money, Amount, Send", o["send_rows"],
-         "to[TO],subject,body,add[ATTACHED],how[MONEY],amount,send[SEND]")
+    want("the preview reads the whole mail, its letter too", o["preview_opened"], True)
+    want("the Send page: To, Subject, Body each labelled, the slots, Money, Amount, Send", o["send_rows"],
+         "to[TO],subject[SUBJECT],body[BODY],slots[ATTACHED],how[MONEY],amount,send[SEND]")
     want("composing while the Send page shows (a bag item used goes into the mail)", o["composing"], True)
     want("To steps through this account's characters", o["to"], "Crafter Two")
-    want("Add: the bags' unbound items", o["bag_rows"], "bag:0:1")
-    want("cross attaches and comes back", (o["attach_call"], o["after_attach"]), ("attach 0 1", "send"))
-    want("an attached item is a row", o["send_rows_attached"], "to[TO],subject,body,att:1[ATTACHED],add,how[MONEY],amount,send[SEND]")
-    want("cross takes it back", o["detach_call"], "detach 1")
+    want("the slots: the first lit, the d-pad walks them", (o["slot_first"], o["slot_moved"]), (1, 2))
+    want("an empty slot's cross picks from the bags", (o["slot_words"], o["bag_rows"]), ("Attach", "bag:0:1"))
+    want("into that slot, and back", (o["attach_call"], o["after_attach"]), ("attach 0 1 1", "send"))
+    want("a filled slot shows its count and its cross takes it back", (o["slot_filled"], o["slot_filled_words"], o["detach_call"]),
+         (20, "Remove", "detach 1"))
+    want("down walks the slots' lines, then leaves them", (o["slot_down"], o["left_slots"]),
+         ("slots:%d" % (1 + (o["a_line"] or 0)), "how"))
     want("COD with something attached", o["cod"], True)
     want("the amount set coin by coin", o["amount"], 1)
     want("Send is the player's press, held, on the secure button, its sum the postage under COD",
-         (o["send_words"], o["send_button"], o["send_right"]), ("Send (trial)", "WCToolHoldMail", "30c"))
+         (o["send_words"], o["send_button"], o["send_right"]), ("Send", "WCToolHoldMail", "30c"))
     want("Send sends the draft", o["send_call"], "send Crafter Two 1 cod")
     want("leaving the Send page stops composing", o["composing_after"], False)
     if o["fits"]:

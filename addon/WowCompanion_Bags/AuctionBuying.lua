@@ -1145,7 +1145,7 @@ function X.front.items(tool)
 		if X.found and X.found.rows == found and X.found.said == said then return X.found.out end
 	end
 	-- the names the game has still to send, what Find cannot match yet, said on the field
-	out[#out + 1] = { key = "find", name = X.query ~= "" and X.query or "Search", dim = X.query == "", field = true,
+	out[#out + 1] = { key = "find", name = X.query ~= "" and X.query or "Search", dim = X.query == "", field = "search",
 		right = cat.waiting > 0 and ("%s unnamed"):format(WC.Style.Count(cat.waiting)) or nil,
 		press = canType() and { words = "Search", fn = function() focus(tool) end } or nil }
 	if X.query ~= "" then

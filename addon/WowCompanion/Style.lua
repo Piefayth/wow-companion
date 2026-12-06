@@ -880,6 +880,8 @@ function Style.Field(owner)
 		shown = on and true or false
 		paint()
 	end
+	-- the magnifier is a search's alone (a To or a Subject is typed, never searched)
+	function field:SetLens(on) lens:SetAlpha(on and 1 or 0) end
 	function field:Lit(on)
 		lit = on and true or false
 		paint()
@@ -1429,6 +1431,73 @@ function Style.MoneyField(parent)
 	return f
 end
 
+-- A grid of item slots, Blizzard's Send tab's attachments (MailFrame.xml's SendMailAttachment): each a
+-- slot of their empty-slot art (Interface\Buttons\UI-Slot-Background) holding its item's icon and its
+-- count in NumberFontNormal at its bottom right, Blizzard's item highlight while lit; as many to a line
+-- as the width holds, at most Blizzard's seven. Each slot is one stop of the row's own (the row's grid:
+-- the d-pad walks the slots, ToolPage's item.grid). Style.SlotGrid(parent) -> grid; grid:Set(items,
+-- active) (items: { { icon, count } or false, ... }, active the slot lit or nil); grid.onCell(i) at a
+-- click on slot i; grid.aLine how many it lays to a line; Style.SlotGridHeight(n, width) its height for
+-- n slots in width.
+local SLOT, SLOT_GAP, SLOT_PAD, SLOTS_A_LINE = 36, 5, 6, 7
+local function slotsALine(width) return math.max(1, math.min(SLOTS_A_LINE, math.floor((width + SLOT_GAP) / (SLOT + SLOT_GAP)))) end
+function Style.SlotGridHeight(n, width)
+	local lines = math.ceil(n / slotsALine(width))
+	return lines * SLOT + (lines - 1) * SLOT_GAP
+end
+function Style.SlotGrid(parent)
+	-- made as a row is filled: no frame of a built window is made with a parent (WC.ChildFrame)
+	local grid = WC.ChildFrame("Frame", parent, true)
+	grid.cells = {}
+	local function cell(i)
+		local c = grid.cells[i]
+		if c then return c end
+		c = WC.ChildFrame("Button", grid, true)
+		c:SetSize(SLOT, SLOT)
+		c.back = c:CreateTexture(nil, "BACKGROUND")
+		c.back:SetTexture([[Interface\Buttons\UI-Slot-Background]])
+		c.back:SetTexCoord(0, 0.640625, 0, 0.640625)
+		c.back:SetPoint("TOPLEFT", -1, 1)
+		c.back:SetSize(SLOT + 2, SLOT + 2)
+		c.icon = c:CreateTexture(nil, "ARTWORK")
+		c.icon:SetPoint("TOPLEFT", 2, -2)
+		c.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+		c.count = c:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+		c.count:SetJustifyH("RIGHT")
+		c.count:SetPoint("BOTTOMRIGHT", -4, 3)
+		c.lit = c:CreateTexture(nil, "OVERLAY")
+		c.lit:SetTexture([[Interface\Buttons\ButtonHilight-Square]])
+		c.lit:SetBlendMode("ADD")
+		c.lit:SetAllPoints()
+		c:SetScript("OnClick", function() if grid.onCell then grid.onCell(i) end end)
+		grid.cells[i] = c
+		return c
+	end
+	function grid:Set(items, active)
+		self.items, self.active = items, active
+		self:Lay()
+	end
+	function grid:Lay()
+		local items = self.items or {}
+		local a = slotsALine(self:GetWidth())
+		self.aLine = a
+		for i, it in ipairs(items) do
+			local c = cell(i)
+			c:ClearAllPoints()
+			c:SetPoint("TOPLEFT", ((i - 1) % a) * (SLOT + SLOT_GAP), -math.floor((i - 1) / a) * (SLOT + SLOT_GAP))
+			c.icon:SetTexture(it and it.icon or nil)
+			c.icon:SetShown(it and it.icon ~= nil or false)
+			c.count:SetText(it and it.count and it.count > 1 and tostring(it.count) or "")
+			c.lit:SetShown(i == self.active)
+			c:Show()
+		end
+		for i = #items + 1, #self.cells do self.cells[i]:Hide() end
+		self:SetHeight(Style.SlotGridHeight(#items, self:GetWidth()))
+	end
+	grid:SetScript("OnSizeChanged", function(self) if self.items then self:Lay() end end)
+	return grid
+end
+
 function Style.FieldBox(name)
 	local box = CreateFrame("EditBox", name, UIParent)
 	box:SetFontObject(_G[Style.FONT.row])
@@ -1694,14 +1763,33 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			if colour then self.mark:SetVertexColor(colour[1], colour[2], colour[3], 1) end
 			self.mark:SetShown(colour ~= nil)
 		end
+		-- a box to type in: on true, or "search" (with the magnifier: Buying's find)
 		function row:SetField(on)
 			if on and not self.field then
 				self.field = Style.Field(self)
 			end
 			if self.field then
-				self.field:SetShown(on)
+				self.field:SetShown(on and true or false)
+				self.field:SetLens(on == "search")
 			end
 			self.isField = on and true or false
+		end
+		-- the row's value as a grid of item slots (Style.SlotGrid) in place of its words: slots =
+		-- { items = { { icon, count } or false, ... }, active (the slot lit while the row is chosen:
+		-- chosen), onCell(i) a click on a slot }; nil none
+		function row:SetSlots(slots, chosen)
+			if not slots then
+				if self.slots then self.slots:Hide() end
+				return
+			end
+			if not self.slots then
+				self.slots = Style.SlotGrid(self.face)
+				self.slots:SetPoint("TOPLEFT", INSET - 4, -SLOT_PAD)
+				self.slots:SetPoint("RIGHT", -INSET, 0)
+			end
+			self.slots.onCell = slots.onCell
+			self.slots:Set(slots.items, chosen and slots.active or nil)
+			self.slots:Show()
 		end
 		-- the row as a slab: slab = { stops = { each stop's state in order: "done", "next" (the one
 		-- headed to) or false }, next = words for what comes next }, nil a plain row again
@@ -1860,6 +1948,7 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 	-- are the same: a list of thousands is measured once, never at every draw)
 	local function measure(e, w, tail0, inline)
 		if e.slab then return SLAB end
+		if e.slots then return Style.SlotGridHeight(#e.slots.items, w - 2 * INSET + 4) + 2 * SLOT_PAD end
 		if e._mw == w and e._mt == tail0 and e._mi == inline and e._mn == e.name and e._md == e.detail and e._mr == e.right then
 			return e._mh
 		end

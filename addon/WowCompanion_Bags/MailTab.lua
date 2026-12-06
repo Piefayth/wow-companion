@@ -9,7 +9,7 @@
 -- A mail's place: its money and each attachment a row, cross takes it (a COD's row pays it: the
 -- player's press, held, on the secure button, so the take runs inside it; no press while the gold is short);
 -- last, Return or Delete (Blizzard's word for that mail), held as Yours' cancel is, the hold standing in
--- for Blizzard's confirmation. Beside the rows, the mail's facts. The page closes as the game closes
+-- for Blizzard's confirmation. Beside the rows, the whole mail, its letter too (mailLines). The page closes as the game closes
 -- that mail (taken empty, returned, deleted), or when its place no longer holds it; every press asks
 -- the mailbox again (WC.Mail's "Changed"), so none acts on another mail. A press that sent nothing, or
 -- that the game failed, says why on its row a moment, never in chat.
@@ -17,6 +17,7 @@
 if not (WC.Companion and WC.Companion.AddTab and WC.Mail) then return end
 local tool
 local sendPlace -- the Send page (below), a row of the inbox
+local mailLines -- a mail as the side shows it (below)
 local MAIL_ICON = [[Interface\Icons\INV_Letter_15]]
 local SAID_FOR = 4 -- seconds a press's answer stays on its row
 local function money(c) return WC.AuctionMoney(c or 0) end
@@ -40,6 +41,27 @@ local function days(d)
 end
 local function itemWords(name, n) return (n and n > 1 and "%s x%d" or "%s"):format(name or "?", n or 1) end
 local function keyOf(m) return ("mail:%d:%s:%s"):format(m.index, tostring(m.sender), tostring(m.subject)) end
+
+-- A mail as the side shows it, whole (the player, 2026-12-06: "probably could preview the whole mail"):
+-- who, what, how long it stays, its money and COD, what it carries, then its letter, a paragraph (a
+-- panel's line wraps). Reading the letter marks it read, as Blizzard's window does as a mail is
+-- opened: the player's choice, for the preview.
+function mailLines(m)
+	local lines = { { text = "From", value = m.sender or "?" }, { text = "Subject", value = m.subject or "" },
+		{ text = "Left", value = days(m.days) } }
+	if m.money > 0 then lines[#lines + 1] = { text = "Money", value = money(m.money) } end
+	if m.cod > 0 then lines[#lines + 1] = { text = "COD", value = money(m.cod), kind = m.cod > GetMoney() and "bad" or nil } end
+	for i, it in ipairs(m.items) do
+		if i == 1 then lines[#lines + 1] = { text = "ATTACHED", kind = "head" } end
+		lines[#lines + 1] = { text = itemWords(it.name, it.n), icon = it.icon }
+	end
+	local text = WC.Mail.Text(m)
+	if text and text ~= "" then
+		lines[#lines + 1] = { text = "LETTER", kind = "head" }
+		lines[#lines + 1] = { text = text }
+	end
+	return lines
+end
 
 -- A mail --------------------------------------------------------------------------------------------
 -- The mail a page is about is followed by its place: the game says which place it closes
@@ -117,11 +139,7 @@ local function mailPlace(first)
 	function place.panel(t)
 		local m = current(place)
 		if not m then return t:Lines({}) end
-		local lines = { { text = "From", value = m.sender or "?" }, { text = "Subject", value = m.subject or "" },
-			{ text = "Left", value = days(m.days) } }
-		if m.money > 0 then lines[#lines + 1] = { text = "Money", value = money(m.money) } end
-		if m.cod > 0 then lines[#lines + 1] = { text = "COD", value = money(m.cod), kind = m.cod > GetMoney() and "bad" or nil } end
-		t:Lines(lines)
+		t:Lines(mailLines(m))
 	end
 	return place
 end
@@ -213,28 +231,26 @@ function inbox.panel(t, item)
 	local m = item and item.m
 	if item and item.e then return t:Lines({ { text = item.e.text or "", kind = "title" } }) end
 	if not m then return t:Lines({}) end
-	local lines = { { text = "From", value = m.sender or "?" }, { text = "Subject", value = m.subject or "" },
-		{ text = "Left", value = days(m.days) } }
-	if m.money > 0 then lines[#lines + 1] = { text = "Money", value = money(m.money) } end
-	if m.cod > 0 then lines[#lines + 1] = { text = "COD", value = money(m.cod), kind = m.cod > GetMoney() and "bad" or nil } end
-	for i, it in ipairs(m.items) do
-		if i == 1 then lines[#lines + 1] = { text = "ATTACHED", kind = "head" } end
-		lines[#lines + 1] = { text = itemWords(it.name, it.n), icon = it.icon }
-	end
-	t:Lines(lines)
+	t:Lines(mailLines(m))
 end
 
 -- Send ---------------------------------------------------------------------------------------------
--- The outgoing mail as Blizzard's Send tab makes it, each value a row: To (left and right step through
--- this account's other characters; cross types any name), Subject, Body (typed: WC.ToolType), what is
--- attached (cross takes one back), Add (the bags' items, cross attaches one), Money or COD (left and
--- right; COD only with something attached, as Blizzard's), the amount (set coin by coin, as a Sell
--- page's price), then Send: the player's press, held (WC.HOLD), on the tab's secure button, its sum the postage and the
--- money. While the page shows, a bag item used goes into the mail (WC.Mail.Composing), as with
--- Blizzard's Send tab. "Send (trial)" until a send through it is measured.
+-- The outgoing mail as Blizzard's Send tab makes it, each value a row under its own label: To (left and
+-- right step through this account's other characters; cross types any name), Subject, Body (typed:
+-- WC.ToolType), the attachments as Blizzard's twelve slots (Style.SlotGrid; the player, 2026-12-06:
+-- "the Blizzard slots approach instead of a dedicated screen"), each slot a stop the d-pad walks: cross
+-- on a filled one takes it back, on an empty one picks from the bags into it (or a bag item used
+-- goes into the mail, WC.Mail.Composing, as with Blizzard's Send tab); Money or COD (left and right;
+-- COD only with something attached, as Blizzard's), the amount (set coin by coin, as a Sell page's
+-- price), then Send: the player's press, held (WC.HOLD), on the tab's secure button, its sum the
+-- postage and the money.
+-- Measured: a letter sent to Bank Fayth through Send's held press on the secure button arrived
+-- (2026-12-06, the player at the mailbox). A COD send is not measured yet.
 local WORTH = { 10000, 100, 1 } -- a gold, a silver, a copper
-local SEND_WORDS = "Send (trial)"
-local bagsPlace = { id = "attach", title = "Add", empty = "Nothing to send", layout = "full" }
+local SEND_WORDS = "Send"
+-- the bags' unbound items, cross puts one into the slot picked (into: its slot)
+local into
+local bagsPlace = { id = "attach", title = "Attach", empty = "Nothing to send", layout = "full" }
 function bagsPlace.head() return gold() end
 function bagsPlace.items()
 	WC.Mail.Composing(true)
@@ -247,7 +263,7 @@ function bagsPlace.items()
 				out[#out + 1] = { key = key, name = itemWords(x.itemName or C_Item.GetItemNameByID(x.itemID), x.stackCount),
 					icon = x.iconFileID, tip = x.hyperlink or ("item:" .. x.itemID), dim = x.isLocked, detail = saying(key),
 					press = not x.isLocked and { words = "Attach", fn = function()
-						local ok, why = WC.Mail.Attach(bag, slot)
+						local ok, why = WC.Mail.Attach(bag, slot, into)
 						if ok then tool:Pop() else say(key, why) end
 					end } or nil }
 			end
@@ -257,6 +273,7 @@ function bagsPlace.items()
 end
 sendPlace = { id = "send", title = "Send", layout = "split" }
 local coin = 1
+local slotAt = 1 -- the slot lit
 function sendPlace.head() return gold() end
 -- composing while the page or its Add shows; not once it is left or the window hidden
 local function away() WC.Mail.Composing(false) end
@@ -274,7 +291,7 @@ function sendPlace.items(t)
 		return function() WC.ToolType(t, key, d[field], function(text) d[field] = text end, nil, nil, field == "body" and 500 or nil) end
 	end
 	local alts = WC.Mail.Characters()
-	local to = { key = "to", name = d.to ~= "" and d.to or "To", dim = d.to == "", field = true,
+	local to = { key = "to", name = d.to ~= "" and d.to or "Name", dim = d.to == "", field = true,
 		label = "TO", stepWords = #alts > 0 and "Yours" or nil }
 	if #alts > 0 then
 		to.step = function(dir)
@@ -285,18 +302,42 @@ function sendPlace.items(t)
 	end
 	if WC.CanType() then to.press = { words = "Type", fn = typed("to", "to") } end
 	out[#out + 1] = to
-	for _, f in ipairs({ { "subject", "Subject" }, { "body", "Body" } }) do
-		local row = { key = f[1], name = d[f[1]] ~= "" and d[f[1]] or f[2], dim = d[f[1]] == "", field = true }
+	for _, f in ipairs({ { "subject", "SUBJECT" }, { "body", "BODY" } }) do
+		local row = { key = f[1], name = d[f[1]] ~= "" and d[f[1]] or "None", dim = d[f[1]] == "", field = true, label = f[2] }
 		if WC.CanType() then row.press = { words = "Type", fn = typed(f[1], f[1]) } end
 		out[#out + 1] = row
 	end
-	local attached = WC.Mail.Attached()
-	for i, it in ipairs(attached) do
-		out[#out + 1] = { key = "att:" .. it.slot, name = itemWords(it.name, it.n), icon = it.icon, tip = it.id and "item:" .. it.id or nil,
-			label = i == 1 and "ATTACHED" or nil, press = { words = "Remove", fn = function() WC.Mail.Detach(it.slot) end } }
+	-- the twelve slots, each a stop of the row's own
+	local attached, bySlot = WC.Mail.Attached(), {}
+	for _, it in ipairs(attached) do bySlot[it.slot] = it end
+	local items = {}
+	for i = 1, ATTACHMENTS_MAX_SEND do
+		local it = bySlot[i]
+		items[i] = it and { icon = it.icon, count = it.n } or false
 	end
-	out[#out + 1] = { key = "add", name = "Add", icon = [[Interface\Icons\INV_Misc_Bag_08]], go = #attached < ATTACHMENTS_MAX_SEND and bagsPlace or nil,
-		dim = #attached >= ATTACHMENTS_MAX_SEND, label = #attached == 0 and "ATTACHED" or nil }
+	local function act(i)
+		if bySlot[i] then return WC.Mail.Detach(i) end
+		into = i
+		t:Push(bagsPlace)
+	end
+	local lit = bySlot[slotAt]
+	out[#out + 1] = { key = "slots", name = "", label = "ATTACHED", tip = lit and lit.id and "item:" .. lit.id or nil,
+		slots = { items = items, active = slotAt, onCell = function(i)
+			slotAt = i
+			act(i)
+			t:Draw()
+		end },
+		grid = function(dx, dy)
+			-- as many to a line as the grid lays (Style.SlotGrid)
+			local row = t.list:RowOf("slots")
+			local a = row and row.slots and row.slots.aLine or 7
+			local to = slotAt + dx + dy * a
+			if dx ~= 0 and math.floor((to - 1) / a) ~= math.floor((slotAt - 1) / a) then return false end
+			if to < 1 or to > ATTACHMENTS_MAX_SEND then return false end
+			slotAt = to
+			return true
+		end,
+		press = { words = lit and "Remove" or "Attach", fn = function() act(slotAt) end } }
 	-- money, or a COD with something attached (Blizzard's radio buttons, as one row's two values)
 	local canCOD = #attached > 0 and C_Mail.IsCODEnabled()
 	if d.cod and not canCOD then d.cod = false end

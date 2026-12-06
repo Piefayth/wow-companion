@@ -48,7 +48,9 @@
 -- Blizzard's press-and-hold ring filling meanwhile, with the mouse its foot button; let go early, nothing) },
 -- wait (the press's answer has not come: a glint along the row), landed (it has come: what tells this
 -- landing from the last, a time; one flash), both the page's to say while it knows them,
--- square = { words, fn }, step = fn(dir) (left and right), stepWords, menu = { { name, fn }, ... },
+-- slots = { items, active, onCell } (its value a grid of item slots, Style.SlotGrid, in place of its words),
+-- grid = fn(dx, dy) -> moved (the d-pad's four ways walk the row's own stops first: its slots; false
+-- at an edge, and the rows take the move), square = { words, fn }, step = fn(dir) (left and right), stepWords, menu = { { name, fn }, ... },
 -- more = { words, fn } (triangle: the row's own second thing, a row whose cross
 -- is taken: Sell's row posts, its Sell page is its more), number = { text, onClick, onWheel } (its
 -- value a number in a field cell, Style.NumberField, before its right word), money = { copper, active, onCell,
@@ -549,6 +551,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		row:SetNumber(it.number)
 		row:SetChevron(chevron(it))
 		row:SetField(it.field)
+		row:SetSlots(it.slots, i == tool.chosenAt)
 		row:SetSlab(it.slab)
 		row:SetBar(it.bar)
 		row:SetMark(it.mark)
@@ -1023,6 +1026,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		move = function(dx, dy)
 			-- up is -1, down 1 (WindowKeys' move keys)
 			local it = tool:Chosen()
+			-- a row of slots walks its own first (item.grid: false at its edge, and the rows take over)
+			if it and it.grid and it.grid(dx, dy) then return tool:Draw() end
 			-- a row being set has all four ways until circle
 			if it and it.edit and tool.editing == it.key then
 				it.edit.move(dx, dy)
