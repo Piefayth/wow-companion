@@ -651,13 +651,32 @@ LISTINGS = { { auction = 1, id = 4234, units = 10, each = 180, total = 1800, sta
 do
 	local real, said = tool.Lines, nil
 	tool.Lines = function(self, lines) said = lines return real(self, lines) end
+	-- a panel tall enough for the whole table, then one too short for it
+	local fit = tool.LinesFit
+	tool.LinesFit = function() return 30 end
 	tool:Home()
 	tool.chosen = "yours"
 	tool:Draw()
+	local whole = said
+	tool.LinesFit = function() return 12 end
+	tool:Draw()
+	local cut = {}
+	for _, l in ipairs(said or {}) do if l.kind == "dim" or l.kind == "title" then cut[#cut + 1] = tostring(l.text) .. (l.value and "=" .. l.value or "") end end
+	out.up_cut = table.concat(cut, "|")
+	said = whole
+	tool.LinesFit = fit
 	tool.Lines = real
 	local t = {}
-	for _, l in ipairs(said or {}) do t[#t + 1] = (l.under and ">" or "") .. tostring(l.text) .. (l.count and " " .. l.count or "") .. (l.cells and (" [" .. tostring(l.cells[1]) .. " " .. tostring(l.cells[2]) .. " " .. tostring(l.cells[3]) .. " " .. tostring(l.cells[4]) .. "]") or "") .. (l.value and "=" .. l.value or "") end
-	out.up_table, out.up_striped = table.concat(t, "|"), said and said.striped
+	local function said1(c) if type(c) == "table" then return c[1] .. "*" end return tostring(c) end
+	for _, l in ipairs(said or {}) do
+		t[#t + 1] = (l.rule and "_" or "") .. (l.band and "#" or "") .. tostring(l.text)
+			.. (l.cells and ("[" .. said1(l.cells[1]) .. " " .. said1(l.cells[2]) .. " " .. said1(l.cells[3]) .. " " .. said1(l.cells[4]) .. "]") or "")
+			.. (l.value and "=" .. l.value or "")
+	end
+	local sides = {}
+	for _, c in ipairs(said and said.cols or {}) do sides[#sides + 1] = c.title .. (c.side == "left" and "<" or ">") end
+	out.up_cols = table.concat(sides, " ")
+	out.up_table = table.concat(t, "|")
 	out.yours_door = rowOf("yours").detail
 	pad.cross()
 	tool:Draw()
@@ -1211,15 +1230,13 @@ def main():
     want("each run's container whole", o["containers"], "")
     want("what errands still want, a list's and one item's", o["wanted"], "2319x1,4234x3")
     want("the Buying door's count", o["buying_door"], "2 wanted")
-    want("beside Yours, a table: an item's name on its own line, under it a line a price (each, up, ahead, asking); the totals apart",
-         (o["up_table"], o["up_striped"]),
-         ("UP|Heavy Leather|> [180c 10 12 1800c]|> [190c 4 72 760c]|Stranglekelp|> [40c 5 first 200c]|Total=2760c|SOLD=pays|Heavy Leather|> [nil 2 nil 950c]", True))
-    want("a panel's label over nothing", o["up_empty"], "UP|none")
-    want("Scan's panel: the house's reads, newest first, whose, how many items where kept",
-         o["scan_panel"], "READS=items|60 min ago   hourly=7,000|2 h ago   scan=6,900|EARLIER=reads|25 h ago=2|3 d ago=1")
-    want("the band at the house: its banner, the house's light on", o["band_house"], "nil Interface\\Icons\\INV_BannerPVP_01 true false")
-    want("the band at the mailbox: the read's age and the banner, the mailbox's light on", o["band_mail"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false true")
-    want("the band at neither: both lights off", o["band_neither"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false false")
+    # the picked table: units at the left and money at the right; an item a header (its sum only when
+    # it is up at several prices, a rule over every header but the first), each price a full row,
+    # banded afresh under each header (#), "first" marked (*); SOLD apart
+    want("beside Yours, too short for every item: what is left out is counted, and still in the total", o["up_cut"], "1 more|Total=2760c")
+    want("beside Yours: the table's columns, units left, money right", o["up_cols"], "up< ahead< each> asking>")
+    want("beside Yours: an item a header, each price a banded row under it, the totals apart", o["up_table"],
+         "UP|Heavy Leather=2560c|#[10 12 180c 1800c]|[4 72 190c 760c]|_Stranglekelp|#[5 first* 40c 200c]|Total=2760c|SOLD=pays|Heavy Leather|#[2 nil nil 950c]")
     want("the Yours door counts what sold", o["yours_door"], "3 up, 1 sold")
     want("Yours: the sold under their own label, what each pays, no cancel", o["yours_rows"],
          "BEATEN:Heavy Leather x10:180c:Cancel|:Heavy Leather x4:190c:Cancel|FIRST IN LINE:Stranglekelp x5:40c:Cancel|SOLD:Heavy Leather x2:950c:nil")

@@ -54,7 +54,7 @@
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Linked(came, place) a link from another tab: place pushed with that tab's place beneath it,
 -- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
--- reason's lines: { cols (a table: { { title }, ... }, a line's `cells` its values by column, a head's `cols` naming them, every line one line), striped (a table: every other group of a run banded, Style.Band, a line and the lines under it one group; a counted line's value is a third column), { text, value, count, kind, icon, bar, lit, mark, under (set in under the line it belongs to) } } (kind "head" a run's label, "title" the
+-- reason's lines: { cols (a table: { { title, side ("left": set from the table's left), dim }, ... }, a line's `cells` its values by column (a cell may be { words, colour }), a head's `cols` naming them on a line under it, every line one line), striped (a table: every other line of a run banded, Style.Band; a line's own `band` says for it, its `rule` puts a hairline over it,; a counted line's value is a third column), { text, value, count, kind, icon, bar, lit, mark } } (kind "head" a run's label, "title" the
 -- Body face in gold, "dim" a caption, "good"/"bad" coloured; value in a column at the block's right; count
 -- a ladder's line: its price, its count in a column, its bar on a track), from tool.linesTop down in the
 -- picture column (under a picture of the panel's own, Errands' route); tool.chart (WC.Chart at the picture
@@ -70,7 +70,6 @@ local tools = {}
 -- a line of the reason: its words at the left, its value in a column, a lit wash; a ladder's line
 -- (count): its price, its count in a column of its own, then its bar on a track of its own
 local LIGHT, LIGHT_OFF = 22, 0.4 -- a light in the header band: its box, and how faint when off
-local UNDER = 14 -- a line under the one it belongs to (its `under`), set in
 local COL_GAP, TABLE_PAD = 12, 8 -- a table's columns apart; its words in from its container's edge
 local function lineParts(parent)
 	local f = { left = S.Font(parent, S.FONT.row), right = S.Font(parent, S.FONT.row) }
@@ -250,19 +249,34 @@ function WC.ToolPage(p, home, name, messages, events)
 		local cols = list.cols
 		local tabled = cols ~= nil or list.striped == true
 		local pad = tabled and TABLE_PAD or 0
-		local colEnd, nameEnd = {}, nil
+		-- each column as wide as its widest cell or its title, its figures on its right edge: a
+		-- column of the left side (units) set from the table's left, the others (money) from its
+		-- right, so the two kinds of figure stand apart with the room between them
+		local colEnd = {}
 		if cols then
-			local x = x0 + block - pad
-			for j = #cols, 1, -1 do
-				local w = wideSmall(cols[j].title)
+			local wides = {}
+			for j, c in ipairs(cols) do
+				local w = wideSmall(c.title)
 				for _, l in ipairs(list) do
 					local said = l.cells and l.cells[j]
-					if said then w = math.max(w, wide(said)) end
+					if said then w = math.max(w, wide(type(said) == "table" and said[1] or said)) end
 				end
-				colEnd[j] = x
-				x = x - w - COL_GAP
+				wides[j] = w
 			end
-			nameEnd = x
+			local x = x0 + pad
+			for j, c in ipairs(cols) do
+				if c.side == "left" then
+					colEnd[j] = x + wides[j]
+					x = colEnd[j] + COL_GAP
+				end
+			end
+			x = x0 + block - pad
+			for j = #cols, 1, -1 do
+				if cols[j].side ~= "left" then
+					colEnd[j] = x
+					x = x - wides[j] - COL_GAP
+				end
+			end
 		end
 		local function cell(f, j, said, y, c, small)
 			local fs = f.cells[j]
@@ -327,17 +341,17 @@ function WC.ToolPage(p, home, name, messages, events)
 				f.vine:SetPoint("RIGHT", parent, "LEFT", (said ~= "" and not under) and (x0 + width - f.right:GetStringWidth() - 8) or (x0 + width), 0)
 				f.vine:Show()
 				h = under and 34 or 16
-				-- a table's label names its columns, the vine stopping short of them
+				-- a table's label is followed by a line naming its columns, each title over its figures
 				if cols and l.cols then
-					for j, c in ipairs(cols) do cell(f, j, c.title, y - 1, S.CAPTION, true) end
-					f.vine:SetPoint("RIGHT", parent, "LEFT", nameEnd, 0)
+					for j, c in ipairs(cols) do cell(f, j, c.title, y - 20, S.CAPTION, true) end
+					h = h + 20
 				end
 				if tabled then h = h + 6 end
 			else
 				-- a panel's heading ("title") is the Body face in gold: Title is the band's alone
 				local font = kind == "dim" and S.FONT.caption or S.FONT.row
 				f.left:SetFontObject(font)
-				local lead = x0 + pad + (l.count and 10 or 0) + ((l.under and not cols) and UNDER or 0)
+				local lead = x0 + pad + (l.count and 10 or 0)
 				if tabled and not boxTop then boxTop = y + 6 end
 				if l.icon then
 					f.icon:ClearAllPoints()
@@ -347,7 +361,7 @@ function WC.ToolPage(p, home, name, messages, events)
 				end
 				f.right:SetFontObject(S.FONT.row)
 				f.right:ClearAllPoints()
-				f.right:SetPoint("TOPRIGHT", parent, "TOPLEFT", l.count and (countEnd + (l.under and UNDER or 0)) or (x0 + block - pad), y)
+				f.right:SetPoint("TOPRIGHT", parent, "TOPLEFT", l.count and countEnd or (x0 + block - pad), y)
 				-- a counted line's own value past its columns, at the block's right
 				if l.count and l.value then
 					f.sum:ClearAllPoints()
@@ -360,7 +374,7 @@ function WC.ToolPage(p, home, name, messages, events)
 					or (l.value and l.value ~= "") and (f.right:GetStringWidth() + 14) or 0
 				f.left:ClearAllPoints()
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
-				f.left:SetWidth(math.max(40, l.cells and (nameEnd - lead) or ((rw > 0 and block or width) - (lead - x0) - rw - pad)))
+				f.left:SetWidth(math.max(40, (rw > 0 and block or width) - (lead - x0) - rw - pad))
 				-- a table's line is one line (a name wrapped beside its columns put every value after
 				-- it on the wrong row); elsewhere words wrap as they did
 				f.left:SetWordWrap(not cols)
@@ -376,24 +390,32 @@ function WC.ToolPage(p, home, name, messages, events)
 				else f.left:SetTextColor(S.PARCHMENT[1], S.PARCHMENT[2], S.PARCHMENT[3]) end
 				f.left:Show()
 				f.right:SetShown(rw > 0)
-				-- a table line's cells: the last column leads, the others a step quieter
+				-- a table line's cells: a column's figures in the row face, quieter where the column
+				-- is `dim`; a cell given as { words, colour } in its own colour
 				if l.cells then
-					for j = 1, #cols do
-						if l.cells[j] then cell(f, j, l.cells[j], y, j == #cols and S.PARCHMENT or S.CAPTION) end
+					for j, c in ipairs(cols) do
+						local said = l.cells[j]
+						if type(said) == "table" then cell(f, j, said[1], y, said[2])
+						elseif said then cell(f, j, said, y, c.dim and S.CAPTION or S.PARCHMENT) end
 					end
 				end
 				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())
 				local top, bottom = y + 3, y - h - 3
-				-- a line and the lines under it are one group, banded or not together, inside the
-				-- container's frame; a total is no group: a rule over it
-				if not l.under and kind ~= "title" then nth = nth + 1 end
-				if list.striped and nth % 2 == 0 and kind ~= "title" then
+				-- a striped table's every other line is banded inside the container's frame; a line
+				-- may say for itself (its `band`: a table whose rows stand under headers of their
+				-- own bands each header's rows afresh); a total never: a rule over it, as over a
+				-- line that asks one (`rule`: a header after the table's first)
+				if kind ~= "title" then nth = nth + 1 end
+				local banded = l.band
+				if banded == nil then banded = list.striped == true and nth % 2 == 0 end
+				if banded and kind ~= "title" then
 					local px = S.Pixel(parent)
 					f.stripe:ClearAllPoints()
 					f.stripe:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + px, top)
 					f.stripe:SetSize(block - 2 * px, top - bottom)
 					f.stripe:Show()
-				elseif cols and kind == "title" then
+				end
+				if l.rule or (cols and kind == "title") then
 					f.rule:ClearAllPoints()
 					f.rule:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + pad, top)
 					f.rule:SetSize(block - 2 * pad, S.Pixel(parent))

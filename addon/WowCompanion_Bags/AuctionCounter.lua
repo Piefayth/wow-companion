@@ -554,13 +554,19 @@ local function ahead(id, each)
 	end
 	return n
 end
--- a table: UP, each item on a line of its own (its picture and its whole name: beside the columns
--- a name had a third of the panel and wrapped, the player's photo, 2026-12-05), under it a line for
--- each price of it: the price, how many are up at it, how many are ahead of it, what it asks in all;
--- the sum of all that is up. SOLD apart, each sale with what it pays: one is asked, the other coming.
-local UP_COLS = { { title = "each" }, { title = "up" }, { title = "ahead" }, { title = "asking" } }
+-- Beside Yours, a table read, never a stop (the player's pick, 2026-12-05, after eight rounds: "that
+-- first one is fine"): UP, each item a header of its own (its picture, its whole name; its sum when
+-- it is up at several prices), under it a full row for each price: how many are up at it and how
+-- many cheaper units are ahead of it ("first" when none: being undercut is this player's way of
+-- posting, so a count, never a fault), then the price and what the row asks in all. Units stand at
+-- the left, money at the right. The rows are banded afresh under each header, the first banded, so
+-- a band only ever says "a price of this item". SOLD apart, each sale with what it pays: one is
+-- asked, the other coming. A row gathers every auction of ours at that price; one auction is
+-- cancelled on the Yours page, where each is a row of its own and the cursor's.
+local UP_COLS = { { title = "up", side = "left" }, { title = "ahead", side = "left" }, { title = "each", dim = true }, { title = "asking" } }
+local FIRST = { 0.89, 0.77, 0.47 } -- "first": pale gold, the one mark in the table
 function behind.yours(lines)
-	lines.striped, lines.cols = true, UP_COLS
+	lines.cols = UP_COLS
 	local items, by, sold = {}, {}, {}
 	for _, a in ipairs(T().Listings()) do
 		if a.status == "sold" then
@@ -579,31 +585,38 @@ function behind.yours(lines)
 			p.units = p.units + a.units
 		end
 	end
-	-- what the panel has room for: the label, the total and a line for what is left out
-	local room, up, left = tool:LinesFit() - (#sold > 0 and #sold + 5 or 3), 0, 0
+	-- what the panel has room for: the label and its titles, the total and a line for what is left out
+	local room, up, left = tool:LinesFit() - 4 - (#sold > 0 and 2 * #sold + (#sold > 1 and 2 or 1) or 0), 0, 0
 	lines[#lines + 1] = { text = "UP", kind = "head", cols = true }
 	if #items == 0 then none(lines) end
+	local headers = 0
 	for _, of in ipairs(items) do
 		table.sort(of, function(a, b) return a.each < b.each end)
 		local shown = #lines + 1 + #of <= room
-		if shown then lines[#lines + 1] = { text = itemName(of.id) or WAIT, icon = C_Item.GetItemIconByID(of.id) } else left = left + #of end
-		for _, p in ipairs(of) do
-			up = up + p.each * p.units
-			if shown then
+		local sum = 0
+		for _, p in ipairs(of) do sum = sum + p.each * p.units end
+		up = up + sum
+		if shown then
+			headers = headers + 1
+			lines[#lines + 1] = { text = itemName(of.id) or WAIT, icon = C_Item.GetItemIconByID(of.id),
+				value = #of > 1 and money(sum) or nil, rule = headers > 1, band = false }
+			for i, p in ipairs(of) do
 				local before = ahead(of.id, p.each)
-				lines[#lines + 1] = { text = "", under = true,
-					cells = { money(p.each), WC.Style.Count(p.units), before == 0 and "first" or WC.Style.Count(before), money(p.each * p.units) } }
+				lines[#lines + 1] = { text = "", band = i % 2 == 1,
+					cells = { WC.Style.Count(p.units), before == 0 and { "first", FIRST } or WC.Style.Count(before), money(p.each), money(p.each * p.units) } }
 			end
+		else
+			left = left + #of
 		end
 	end
-	if left > 0 then lines[#lines + 1] = { text = ("%d more"):format(left), kind = "dim" } end
+	if left > 0 then lines[#lines + 1] = { text = ("%d more"):format(left), kind = "dim", band = false } end
 	if #items > 0 then lines[#lines + 1] = { text = "Total", value = money(up), kind = "title" } end
 	local coming = 0
 	for i, a in ipairs(sold) do
 		if i == 1 then lines[#lines + 1] = { text = "SOLD", value = "pays", kind = "head" } end
 		coming = coming + pays(a)
-		lines[#lines + 1] = { text = itemName(a.id) or WAIT, icon = C_Item.GetItemIconByID(a.id) }
-		lines[#lines + 1] = { text = "", under = true, cells = { nil, WC.Style.Count(a.units), nil, money(pays(a)) } }
+		lines[#lines + 1] = { text = itemName(a.id) or WAIT, icon = C_Item.GetItemIconByID(a.id), rule = i > 1, band = false }
+		lines[#lines + 1] = { text = "", band = true, cells = { WC.Style.Count(a.units), nil, nil, money(pays(a)) } }
 	end
 	if #sold > 1 then lines[#lines + 1] = { text = "Total", value = money(coming), kind = "title" } end
 end
