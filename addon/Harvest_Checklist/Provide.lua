@@ -105,11 +105,9 @@ WC.Provide("itemSource", "Compendium", {
 		-- the corpses of ours that held it (Loot's tallies), then EG Link's, then Drop Tables'
 		local D = WC.LootData
 		for id in pairs(book().npcs) do
-			local mob = D and D.Mob and D.Mob(id)
-			local s = mob and mob.sections and mob.sections[1]
-			for _, d in ipairs(s and s.drops or {}) do
-				if d.id == item then add({ type = "drop", npc = id, drops = d.n, of = s.times }) end
-			end
+			local corpses = D and D.Corpses and D.Corpses(id)
+			local d = corpses and corpses.items[item]
+			if d then add({ type = "drop", npc = id, drops = d.n, of = corpses.times }) end
 		end
 		-- (a lone corpse's, its quest's drops and a group's apart, as Loot's tallies are)
 		for _, key in ipairs(ci and ci.loot or {}) do

@@ -3,13 +3,14 @@ step timed (the developers'; never run by the agents). Lua 5.1 as the client's (
 stand-in of the game: every function and frame method the client has answers (nothing, unless this
 stand-in keeps it), so what runs is our code as it runs at a reload, not the game's answers.
 
-    python -I tools/load_all.py [--open] [--frames N] [--character Name-Realm] [--all]
+    python -I tools/load_all.py [--open] [--repo] [--frames N] [--character Name-Realm] [--all]
 
 The game's order: each enabled addon that is not load-on-demand by folder name, what it requires
 first; for each its files, then its saved variables (the account's and the character's, from WTF),
 then ADDON_LOADED. Then PLAYER_LOGIN, PLAYER_ENTERING_WORLD as a reload (Harvest's calendar known),
 and N frames (default 3600, a minute at 60 a second) of every shown frame's OnUpdate and the timers
-due, the game's clock 1/60 s a frame. --open opens the Companion window on the Compendium tab after
+due, the game's clock 1/60 s a frame. --repo loads this checkout's addons over the installed copies
+(a change measured before it is installed). --open opens the Companion window on the Compendium tab after
 the first frame. Every file, handler and frame is timed on this thread's CPU (luagame.CPU_MS); one
 call running past WATCHDOG_MS is stopped where it stands and its stack said (a hang shows as that,
 never as a harness that never returns), and the Lua heap is said as it grows. Errors are counted per
@@ -19,6 +20,7 @@ is expected; what this looks for is time and memory.
 By default only the companion's addons and the Simple Controller suite (ours, installed or not by
 install), Harvest's and the data packs; --all every enabled addon (other authors' too).
 """
+import gc
 import glob
 import os
 import re
@@ -278,6 +280,30 @@ C_Map = over("C_Map", {
 """
 
 
+def page_faults():
+    """A function giving this process's page faults so far (Windows; 0 elsewhere): a call's time
+    spent having its new memory mapped is the system's, not its Lua's."""
+    if os.name != "nt":
+        return lambda: 0
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+            (n, ctypes.c_size_t) for n in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                                          "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage",
+                                          "PagefileUsage", "PeakPagefileUsage")]
+    c = Counters()
+    c.cb = ctypes.sizeof(c)
+    get = ctypes.windll.psapi.GetProcessMemoryInfo
+    me = ctypes.windll.kernel32.GetCurrentProcess()
+
+    def faults():
+        get(me, ctypes.byref(c), c.cb)
+        return c.PageFaultCount
+    return faults
+
+
 def blizzard_globals():
     """{name: "function" | "table"}: the globals Blizzard's own Lua defines (its UI source)."""
     out = {}
@@ -361,13 +387,25 @@ end
 ERRORS = errfn
 -- a call stopped once it ran past the watchdog: its stack said
 -- the hook samples too: while the frames run, where the code is each 100,000 instructions
-PROFILE = {}
+PROFILE, SLOW = {}, {}
+local CALL = {}
+local function place(level)
+	local at = debug.getinfo(level, "Sl")
+	return at and ((at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.currentline))
+end
 debug.sethook(function()
 	if COUNTING then
-		local at = debug.getinfo(2, "Sl")
-		if at then
-			local key = (at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.currentline)
+		local key = place(3)
+		if key then
 			PROFILE[key] = (PROFILE[key] or 0) + 1
+			-- the call's own samples with their callers: what a slow frame was doing
+			local stack = key
+			for level = 4, 12 do
+				local at = place(level)
+				if not at then break end
+				if not at:find("^%[C%]") then stack = stack .. " < " .. at end
+			end
+			CALL[stack] = (CALL[stack] or 0) + 1
 		end
 	end
 	if collectgarbage("count") > HEAPLIMIT then
@@ -382,17 +420,25 @@ debug.sethook(function()
 		end
 		error("WATCHDOG: " .. WATCH.what, 2)
 	end
-end, "", 100000)
+end, "", 20000)
 function RUN(what, who, fn, ...)
 	CURRENT = who
 	if type(fn) ~= "function" then errfn(what .. ": " .. tostring(fn)) return 0, false end
 	WATCH.at, WATCH.what, WATCH.said = CPU_MS(), what, false
-	local t = CPU_MS()
+	CALL = {}
+	local t, faults = CPU_MS(), FAULTS()
 	local args, n = { ... }, select("#", ...)
 	local ok, e = xpcall(function() return fn(unpack(args, 1, n)) end,
 		function(e) return tostring(e) .. "\n" .. debug.traceback("", 2) end)
 	local ms = CPU_MS() - t
 	WATCH.what = nil
+	-- a call over a frame's 8 ms while the frames run: what it was doing, kept
+	if COUNTING and ms > 8 then
+		local top = {}
+		for stack, n in pairs(CALL) do top[#top + 1] = { stack, n } end
+		table.sort(top, function(a, b) return a[2] > b[2] end)
+		SLOW[#SLOW + 1] = { what = what, ms = ms, top = top, frame = FRAMENO, faults = FAULTS() - faults }
+	end
 	if not ok then errfn(e) end
 	return ms, ok
 end
@@ -418,6 +464,18 @@ def main():
     chardir = glob.glob(os.path.join(account, "*", who))[0]
     player, realm = who.split("-", 1)
     addons = tocs(folder)
+    if "--repo" in args:
+        # this checkout's addons in place of the installed copies of them (a change measured before
+        # it is installed); what only the AddOns folder holds (the player's own, generated files,
+        # other authors') stays the installed one
+        for name, a in tocs(os.path.join(luagame.ROOT, "addon")).items():
+            if name in addons:
+                a["enabled"] = addons[name]["enabled"]
+                installed = addons[name]["path"]
+                for rel in addons[name]["files"]:
+                    if not os.path.exists(os.path.join(a["path"], rel)) and os.path.exists(os.path.join(installed, rel)):
+                        a.setdefault("generated", {})[rel] = installed
+                addons[name] = a
     enabled(addons, chardir)
     names = order(addons, (lambda n: True) if everything else (lambda n: bool(OURS.match(n))))
     print(f"{len(names)} addons for {who}, as a reload (Harvest's calendar known)")
@@ -444,6 +502,7 @@ def main():
     g.PLAYER, g.REALM = player, realm
     g.MAP, g.PX, g.PY, g.MW, g.MH = 1454, 0.793, 0.310, 1402.0, 935.0
     g.WATCHDOG, g.HEAPLIMIT = WATCHDOG_MS, HEAP_LIMIT_MB * 1024
+    g.FAULTS = page_faults()
     g.HUNG, g.FIRSTERR, g.GREW, g.WORK = lua.table(), lua.table(), lua.table(), lua.table()
     lua.execute("return function(...) " + STAND_IN + " end")(lapi, lua.table_from({k: True for k in known}),
                                                             lua.table_from(blizzard_globals()))
@@ -492,7 +551,7 @@ def main():
         t = 0.0
         ns = lua.table()
         for rel in a["files"]:
-            path = os.path.join(a["path"], rel)
+            path = os.path.join(a.get("generated", {}).get(rel, a["path"]), rel)
             if not path.endswith(".lua") or not os.path.exists(path):
                 continue
             text = open(path, encoding="utf-8", errors="replace").read()
@@ -502,6 +561,28 @@ def main():
             t += parse + ms
         saved(name, a)
         g.LOADED[name] = True
+        if name == "WowCompanion":
+            # each background job timed on its own (WC.Background's runner runs several in a frame):
+            # a job over 8 ms said by where it was made
+            lua.execute("""
+                local add, wrapped = WC.Background, {}
+                WC.Background = function(job)
+                    local w = wrapped[job]
+                    if not w then
+                        local at = debug.getinfo(job, "S")
+                        local where = (at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.linedefined)
+                        w = function(stop)
+                            local t = CPU_MS()
+                            local done = job(stop)
+                            local ms = CPU_MS() - t
+                            if COUNTING and ms > 8 then SLOW[#SLOW + 1] = { what = "background job " .. where, ms = ms, top = {}, frame = FRAMENO } end
+                            if done then wrapped[job] = nil end
+                            return done
+                        end
+                        wrapped[job] = w
+                    end
+                    return add(w)
+                end""")
         t += fire("ADDON_LOADED", name)
         return t
 
@@ -518,7 +599,9 @@ def main():
         if n not in addons:
             return False
         if not g.LOADED[n]:
-            load(n)
+            size = sum(os.path.getsize(os.path.join(addons[n]["path"], f)) for f in addons[n]["files"]
+                       if os.path.exists(os.path.join(addons[n]["path"], f)))
+            print(f"  loaded on demand at frame {g.FRAMENO}: {n} ({size / 1e6:.1f} MB) in {load(n):.1f} ms")
         return True
     g.LOADADDON = loadaddon
     began = time.perf_counter()
@@ -574,18 +657,45 @@ def main():
     end""")
     longest, over, work, mark = (0, None, 0), 0, 0.0, heap()
     lua.execute("COUNTING = true")
+    # the collector between frames, timed apart: a collection runs inside whatever call allocates when
+    # it is due, which charged one frame of the journal's reading with 15 ms of it; here it runs after
+    # the frame's work, a whole collection each time the heap doubles (Lua's own pause), and is said
+    # as its own
+    collect = lua.eval("""function()
+        local t = CPU_MS()
+        collectgarbage("collect")
+        return CPU_MS() - t, collectgarbage("count")
+    end""")
+    lua.execute("collectgarbage('stop')")
+    # Lua's table of strings grown ahead: it doubles when the strings it holds outgrow it, rehashing
+    # every string in one go, inside whatever call made the string that crossed (on these saves, about
+    # 16 ms in the reader or job that ran at frame 16, whichever it was; with the table grown ahead
+    # no call of ours passed 8 ms, 2026-12-05). The game's Lua does the same, at its own moments; it
+    # is the heap's cost, said here as its own, and the frames are then our code's
+    t0 = luagame.cpu_ms()
+    lua.execute("local t = {} for i = 1, 3000000 do t[i] = 'grown ahead ' .. i end t = nil collectgarbage('collect') collectgarbage('stop')")
+    print(f"Lua's table of strings grown ahead (3,000,000 strings made and dropped): {luagame.cpu_ms() - t0:.0f} ms")
+    # nor Python's own collector inside a frame: the clock the frames are timed by is Python's, and a
+    # pause of its collector there was charged to whatever frame asked the time (frame 16's 15 ms)
+    gc.disable()
+    live = lua.eval("collectgarbage('count')")
+    gc_ms, gc_most, gc_runs = 0.0, 0.0, 0
     by = {}
     for i in range(1, nframes + 1):
         if want_open and i == 2:
             ms, ok = run("the Companion window opened on the Compendium", "open", lua.eval(
                 "function() WC.Tap.Fire() WC.Companion.ShowTab('Compendium') end"))
             print(f"the window opened on the Compendium: {ms:.0f} ms{'' if ok else ' (failed: see errors)'}")
+        g.FRAMENO = i
         total, worst, who = tick(1 / 60)
+        if lua.eval("collectgarbage('count')") > 2 * live:
+            ms, live = collect()
+            gc_ms, gc_most, gc_runs = gc_ms + ms, max(gc_most, ms), gc_runs + 1
         if g.OVER:
             print(f"STOPPED at frame {i}: the Lua heap passed {HEAP_LIMIT_MB} MB in {g.OVER}")
             break
         work += total
-        if total > 16:
+        if total > 8:
             over += 1
         if total > longest[0]:
             longest = (total, i, who)
@@ -595,7 +705,10 @@ def main():
             print(f"  frame {i}: {work:.0f} ms of work so far, heap {h:.0f} MB ({h - mark:+.0f}), "
                   f"{lua.eval('#FRAMES')} frames and regions")
             mark = h
-    print(f"{nframes} frames: {work:.0f} ms of work, {over} over 16 ms, the longest {longest[0]:.1f} ms (frame {longest[1]}, "
+    lua.execute("collectgarbage('restart')")
+    gc.enable()
+    print(f"the collector between frames: {gc_runs} collections, {gc_ms:.0f} ms in all, the longest {gc_most:.1f} ms")
+    print(f"{nframes} frames: {work:.0f} ms of work, {over} over 8 ms, the longest {longest[0]:.1f} ms (frame {longest[1]}, "
           f"its worst {longest[2]}); heap {heap():.0f} MB; {time.perf_counter() - began:.0f} s here")
     for who, ms in sorted(by.items(), key=lambda kv: -kv[1])[:6]:
         if who:
@@ -615,6 +728,15 @@ def main():
         print("where the frames' code was, sampled every 100,000 Lua instructions:")
         for where, k in prof[:15]:
             print(f"  {100 * k / n:5.1f}%  {where}")
+    slow = sorted(lua.eval("SLOW").values(), key=lambda c: -c.ms)
+    if slow:
+        print(f"calls over 8 ms while the frames ran ({len(slow)}), the longest with where they were:")
+        for c in slow[:5]:
+            top = list(c.top.values())
+            n = sum(x[2] for x in top) or 1
+            print(f"  {c.ms:7.1f} ms  frame {c.frame}  {c.what}" + (f"  ({c.faults} page faults: memory first touched)" if c.faults else ""))
+            for x in top[:8]:
+                print(f"           {100 * x[2] / n:5.1f}%  {x[1]}")
     print("the longest single steps:")
     for ms, what in sorted(times, reverse=True)[:12]:
         print(f"  {ms:8.1f} ms  {what}")
@@ -626,7 +748,13 @@ def main():
         print("errors (the stand-in answers nothing; these are expected where the game would have answered):")
         for who, es in sorted(errs.items()):
             print(f"  {who}: {es[0].splitlines()[0][:200]}")
-    return 1 if hung or g.OVER else 0
+    # a frame's work over 8 ms once loading is done fails the run, as a stop or the heap limit does
+    if slow:
+        print(f"FAIL {len(slow)} calls over 8 ms while the frames ran")
+    # and a frame whose calls together passed 8 ms: what the player feels is the frame
+    if over:
+        print(f"FAIL {over} frames whose work together passed 8 ms (the longest {longest[0]:.1f} ms)")
+    return 1 if hung or g.OVER or slow or over else 0
 
 
 if __name__ == "__main__":

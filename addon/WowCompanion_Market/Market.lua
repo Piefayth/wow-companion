@@ -120,12 +120,14 @@ local function leftBetween(old, new, bands, gap, mine, cancelled)
 	return left, eligible, stock
 end
 
--- An item's records, oldest first.
-local function records(raw)
+-- An item's records, oldest first; with from, only those taken at or after it (the evidence reads the
+-- window alone: an item's whole history, a month of Blizzard's hourly reads, made into records was
+-- one item's 16 ms in the Auction catalogue's slice, tools/load_all.py, 2026-12-05)
+local function records(raw, from)
 	local out = {}
 	for taken, low, pairsText, eligible, stock, gap in (raw or ""):gmatch("([^,;]*),([^,;]*),([^,;]*),?([^,;]*),?([^,;]*),?([^,;]*)") do
 		taken, low = tonumber(taken), tonumber(low)
-		if taken and low then
+		if taken and low and (not from or taken >= from) then
 			local r = { taken = taken, low = low, gone = 0, left = {}, held = 0, -- held: set by covered
 				eligible = tonumber(eligible) or 0, stock = tonumber(stock) or 0, gap = tonumber(gap) or 0 }
 			for each, units in pairsText:gmatch("([^: ]+):([^: ]+)") do
@@ -148,11 +150,16 @@ end
 -- An item's records in the window, each with `held`: seconds to the next scan
 -- when that scan found it listed too, else 0. Also the time covered and the
 -- window's first scan.
-local function covered(hist, all)
+-- the window's first scan: the oldest within WINDOW of the newest, and its index in hist.times
+local function windowStart(hist)
 	local times = hist.times
 	local newest, at = times[#times], #times
 	while at > 1 and times[at - 1] >= newest - WINDOW do at = at - 1 end
-	local from = times[at]
+	return times[at], at
+end
+local function covered(hist, all)
+	local times = hist.times
+	local from, at = windowStart(hist)
 	local list, total = {}, 0
 	for _, r in ipairs(all) do
 		if r.taken >= from then list[#list + 1] = r end
@@ -443,6 +450,14 @@ local function series(hist, id)
 	if hist.evidence[id] == nil then hist.evidence[id] = #all > 0 and evidenceOf(hist, all) or false end
 	return all
 end
+-- an item's evidence, from the window's records alone (what evidenceOf reads)
+local function evidence(hist, id)
+	if hist.evidence[id] == nil then
+		local list = records(rawOf(hist, id), (windowStart(hist)))
+		hist.evidence[id] = #list > 0 and evidenceOf(hist, list) or false
+	end
+	return hist.evidence[id] or nil
+end
 
 -- For readers (the Prices tab, Bags' auction plan, the scan errands), who parse a
 -- scan's items themselves (LISTING: one listing's count, buyout and band, for
@@ -508,15 +523,14 @@ WC.Market = {
 	Evidence = function(h, id)
 		local hist = historyOf(h)
 		if not hist then return nil end
-		if hist.evidence[id] == nil then series(hist, id) end
-		return hist.evidence[id] or nil
+		return evidence(hist, id)
 	end,
 	Demand = function(h, id, price)
 		local hist = historyOf(h)
 		local latest = WC.Market.Latest(h)
 		local raw = hist and rawOf(hist, id)
 		if not (raw and latest) then return nil end
-		local list, days, from = covered(hist, records(raw))
+		local list, days, from = covered(hist, records(raw, (windowStart(hist))))
 		local units, sales = 0, 0
 		for _, r in ipairs(list) do
 			if r.taken > from then

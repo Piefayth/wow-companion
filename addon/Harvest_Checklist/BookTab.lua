@@ -1032,9 +1032,8 @@ function FX.fields(e)
 		end
 	end
 	local D = e.npc and WC.LootData
-	local mob = D and D.Mob and D.Mob(e.npc)
-	local s = mob and mob.sections and mob.sections[1]
-	for _, d in ipairs(s and s.drops or {}) do item(d.id, f.drop) end
+	local corpses = D and D.Corpses and D.Corpses(e.npc)
+	for id in pairs(corpses and corpses.items or {}) do item(id, f.drop) end
 	for id in pairs(e.gave or {}) do item(id, f.gave) end
 	for _, q in ipairs(questsOf(e)) do
 		local title = R.QuestTitle(q)
@@ -1056,34 +1055,36 @@ end
 
 -- The index's share of the frame's slice (after the places'): the entries marked, one at a time,
 -- until the slice is spent. Built once every entry was indexed after the journal was read.
+FX.CLAIM_KINDS = { "npc", "object" }
 function FX.work()
 	if not C.Ready() then return end
 	-- other players' claims (Claims.lua) beside the book's entries, a slice a frame: every creature
-	-- and object a source knows, an entry made unseen for one Harvest never recorded
+	-- and object a source knows, an entry made unseen for one Harvest never recorded, each marked for
+	-- the index (every entry a record made was marked by its record), a kind's IDs listed in a frame
+	-- of their own (both kinds' at once as pairs, with every entry marked again after, were frames of
+	-- 9 and 18 ms as the journal read ended, tools/load_all.py, 2026-12-05)
 	if not FX.claimsDone then
-		if not FX.claimIds then
-			FX.claimIds, FX.claimAt = {}, 1
-			for _, kind in ipairs({ "npc", "object" }) do
-				for _, id in ipairs(C.Claims.Ids(kind)) do FX.claimIds[#FX.claimIds + 1] = { kind, id } end
-			end
-		end
 		if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
+		local kinds = FX.CLAIM_KINDS
+		FX.claimKind = FX.claimKind or 1
+		local kind = kinds[FX.claimKind]
+		if not FX.claimIds then
+			FX.claimIds, FX.claimAt = C.Claims.Ids(kind), 1
+			return
+		end
 		local ids = FX.claimIds
 		while FX.claimAt <= #ids and debugprofilestop() - sliceStart < BUDGET do
-			local k = ids[FX.claimAt]
+			local id = ids[FX.claimAt]
 			FX.claimAt = FX.claimAt + 1
-			local c = k[1] == "npc" and C.Claims.Npc(k[2]) or C.Claims.Object(k[2])
-			if c then B.Claim(book, k[1], k[2], FX.claimZones(c)) end
+			local c = kind == "npc" and C.Claims.Npc(id) or C.Claims.Object(id)
+			if c then FX.mark(B.Claim(book, kind, id, FX.claimZones(c))) end
 		end
 		if FX.claimAt <= #ids then return end
-		FX.claimsDone, FX.claimIds = true, nil
+		FX.claimIds = nil
+		FX.claimKind = FX.claimKind + 1
+		if FX.claimKind <= #kinds then return end
+		FX.claimsDone = true
 		listDirty = true
-	end
-	if not FX.seeded then
-		FX.seeded = true
-		for _, t in ipairs({ book.npcs, book.objects }) do
-			for _, e in pairs(t) do FX.mark(e) end
-		end
 	end
 	-- creatures the game had not named: asked again at its own pace (C.NpcName's, a few seconds)
 	local now = GetServerTime()
@@ -1238,10 +1239,9 @@ function FX.why(e, hit)
 	local words = ("%s %s"):format(FX.WHY[hit.field], hit.why)
 	if hit.field == "drop" then
 		local D = WC.LootData
-		local mob = D and D.Mob and D.Mob(e.npc)
-		local s = mob and mob.sections and mob.sections[1]
-		for _, d in ipairs(s and s.drops or {}) do
-			if R.ItemName(d.id) == hit.why then return ("%s, %d of %d kills"):format(words, d.n, s.times) end
+		local corpses = D and D.Corpses and D.Corpses(e.npc)
+		for id, d in pairs(corpses and corpses.items or {}) do
+			if R.ItemName(id) == hit.why then return ("%s, %d of %d kills"):format(words, d.n, corpses.times) end
 		end
 	end
 	return words

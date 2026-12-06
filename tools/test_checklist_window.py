@@ -1829,6 +1829,8 @@ local haul = {
 	all = { k = 90, runs = { run("kill", 90, 2400, { [101] = { n = 40, q = 120 }, [102] = { n = 1, q = 1 } }),
 		run("gather", 14, 0, { [104] = { n = 14, q = 30 } }), run("fish", 5, 0, { [105] = { n = 5, q = 5 } }), run("open", 1, 40, {}) } } }
 WC.LootData = { Mob = function(id) return model(id, 87) end,
+	-- the same corpses as Mob's, nothing priced
+	Corpses = function() return { times = 87, items = { [101] = { n = math.floor(87 * 0.44), q = 40 }, [102] = { n = 1, q = 1 } } } end,
 	GroupMob = function(id) if id % 2 == 0 then return model(id, 12) end end,
 	Price = function(id) return id == 102 and 0 or 7 * id end,
 	Drops = function(items, per)

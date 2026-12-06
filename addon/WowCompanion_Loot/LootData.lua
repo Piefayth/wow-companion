@@ -160,39 +160,31 @@ local function model(id, m)
 	return e
 end
 
--- every creature with a corpse on record, best a kill first
-function D.Mobs()
-	return cached("mobs", function()
-		local out = {}
-		for id, m in pairs(WowCompanionLootDB and WowCompanionLootDB.mobs or {}) do
-			if m.n + m.e > 0 then out[#out + 1] = model(id, m) end
-		end
-		table.sort(out, function(a, b)
-			if a.worth ~= b.worth then return a.worth > b.worth end
-			return a.id < b.id
-		end)
-		return out
+-- one creature's tally of a table of them (Loot.lua's mobs, or party: a group's kills apart), its
+-- model made for it alone and kept until the record changes; nil with no corpse on record (every
+-- creature's made at a first ask, and again at each record, was a 70 ms frame of the Compendium's
+-- index as the journal read ended, tools/load_all.py, 2026-12-05)
+local function mobOf(of, id)
+	local v = cached(of .. id, function()
+		local m = WowCompanionLootDB and WowCompanionLootDB[of] and WowCompanionLootDB[of][id]
+		return m and m.n + m.e > 0 and model(id, m) or false
 	end)
+	return v or nil
 end
-
-function D.Mob(id)
-	return cached("byMob", function()
-		local by = {}
-		for _, e in ipairs(D.Mobs()) do by[e.id] = e end
-		return by
-	end)[id]
+function D.Mob(id) return mobOf("mobs", id) end
+-- a creature's corpses as the record holds them, nothing priced: { times (its corpses with a known
+-- result), items = { [itemID] = { n corpses with it, q all of it } } }; nil with none. For what reads
+-- which items and how often and not their worth (a search's words, who drops an item): its model
+-- prices every drop, the first time each, and a creature's commodities' listings took a 75 ms frame
+-- of the Compendium's index (tools/load_all.py, 2026-12-05)
+function D.Corpses(id)
+	local m = WowCompanionLootDB and WowCompanionLootDB.mobs and WowCompanionLootDB.mobs[id]
+	if not (m and m.n + m.e > 0) then return nil end
+	return { times = m.n + m.e, items = m.i or {} }
 end
 -- the same creature's kills and corpses in a group (Loot.lua's party), apart: what a group's
 -- corpse holds for us is not what a lone kill's holds; nil with none
-function D.GroupMob(id)
-	return cached("groupMob", function()
-		local by = {}
-		for mid, m in pairs(WowCompanionLootDB and WowCompanionLootDB.party or {}) do
-			if m.n + m.e > 0 then by[mid] = model(mid, m) end
-		end
-		return by
-	end)[id]
-end
+function D.GroupMob(id) return mobOf("party", id) end
 
 -- What play gave, by what gave it (the Compendium's Haul): scope "session" (since the login,
 -- Loot.lua's session runs) or "all" (every tally kept: creatures' corpses and gatherings, a group's
