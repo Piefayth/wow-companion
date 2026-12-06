@@ -2162,10 +2162,25 @@ local function unseenUnder(n) return 1 - 0.05 ^ (1 / n) end
 M.unseenUnder = unseenUnder
 
 -- an entry's sections: { { label, right, rows } }
+M.SIDE = { A = "Alliance", H = "Horde" }
+-- what a creature is, as our records read it: its level, classification, creature type, unit class
+-- and PvP flag (each as last read)
+function M.creatureRows(e)
+	local rows = {}
+	local lv = levels(e)
+	if lv then rows[#rows + 1] = { key = "cr:level", name = "Level", right = lv:gsub("^level ", "") } end
+	if CLASS[e.class or ""] then rows[#rows + 1] = { key = "cr:class", name = "Kind", right = CLASS[e.class] } end
+	if e.ctype then rows[#rows + 1] = { key = "cr:type", name = "Type", right = R.CreatureTypeName(e.ctype) or ("type %d"):format(e.ctype) } end
+	if e.uclass then rows[#rows + 1] = { key = "cr:uclass", name = "Class", right = R.ClassName(e.uclass) or ("class %d"):format(e.uclass) } end
+	if e.pvp then rows[#rows + 1] = { key = "cr:pvp", name = "PvP", right = "flagged" } end
+	return rows
+end
 function M.sections(e)
 	local out = {}
 	local function section(label, right, rows) if #rows > 0 then out[#out + 1] = { label = label, right = right or "", rows = rows } end end
-	local rows = {}
+	local rows = e.npc and M.creatureRows(e) or {}
+	section("Creature", nil, rows)
+	rows = {}
 	for _, what in ipairs(B.Services(e)) do
 		if SERVICE[what] then rows[#rows + 1] = { key = "svc:" .. what, name = SERVICE[what], right = e.windows[what] and ("used %s"):format(day(e.windows[what])) or "offered", atlas = "chatballon" } end
 	end
@@ -2274,6 +2289,9 @@ function M.dropSourceRows(dt, prefix)
 	local src = C.Claims.DropSource()
 	if not src then return {} end
 	local out = { { key = prefix .. ":src", name = src.name, right = ("%d corpses"):format(dt.corpses), dim = true } }
+	if dt.lo then
+		out[#out + 1] = { key = prefix .. ":level", name = "Level", right = dt.hi and dt.hi ~= dt.lo and ("%d-%d"):format(dt.lo, dt.hi) or tostring(dt.lo), dim = true }
+	end
 	if dt.beta > 0 then
 		out[#out + 1] = { key = prefix .. ":beta", name = "Counted on the beta", right = ("%d of %d corpses"):format(dt.beta, dt.corpses), dim = true }
 	end
@@ -2326,7 +2344,21 @@ function M.claimSections(e)
 	if not c then return out end
 	local CL = C.Claims
 	local function section(label, right, rows) if #rows > 0 then out[#out + 1] = { label = label, right = right or "", rows = rows } end end
+	-- what it is, as theirs say where ours do not: its levels, classification and creature type, and
+	-- the side it is for (EG Link's); Drop Tables' levels go with its own counts (M.dropSourceRows)
 	local rows = {}
+	if e.npc then
+		if c.lo and not e.level then
+			rows[#rows + 1] = { key = "ccr:level", name = "Level", right = c.hi and c.hi ~= c.lo and ("%d-%d"):format(c.lo, c.hi) or tostring(c.lo), dim = true }
+		end
+		if CLASS[c.class or ""] and not e.class then rows[#rows + 1] = { key = "ccr:class", name = "Kind", right = CLASS[c.class], dim = true } end
+		if c.ctype and not e.ctype then
+			rows[#rows + 1] = { key = "ccr:type", name = "Type", right = R.CreatureTypeName(c.ctype) or ("type %d"):format(c.ctype), dim = true }
+		end
+		if M.SIDE[c.side or ""] then rows[#rows + 1] = { key = "ccr:side", name = "Side", right = M.SIDE[c.side], dim = true } end
+	end
+	section("Creature" .. CLAIM, nil, rows)
+	rows = {}
 	for what in pairs(c.windows or {}) do
 		if SERVICE[what] and not e.windows[what] and not (e.gossip and e.gossip[what]) then
 			rows[#rows + 1] = { key = "csvc:" .. what, name = SERVICE[what], right = "others", atlas = "chatballon", dim = true }
@@ -2791,13 +2823,20 @@ function M.zoneQuestRows(map)
 	for _, z in ipairs(C.Claims.QuestsOn(map)) do
 		local q, c = z.quest, C.Claims.Quest(z.quest)
 		out[#out + 1] = { key = "quest:" .. q, quest = q, name = c and c.title or "A quest the game has not sent yet", atlas = ART.quest,
-			right = join({ c and c.level and c.level > 0 and ("level %d"):format(c.level) or nil, z.area and (R.AreaName(z.area) or ("area %d"):format(z.area)) or nil }, "  "),
+			right = join({ c and c.level and c.level > 0 and ("level %d"):format(c.level) or nil, z.area and (R.AreaName(z.area) or ("area %d"):format(z.area)) or nil,
+				M.otherSide(c and c.side) }, "  "),
 			level = c and c.level or 0, link = { quest = q }, go = P.thing("quest:" .. q), dim = true, fill = M.zoneQuestFill }
 	end
 	table.sort(out, function(a, b) return a.level < b.level or (a.level == b.level and (a.name < b.name or (a.name == b.name and a.key < b.key))) end)
 	return out
 end
 function M.zoneQuestFill(it) it.name = questTitle(it.quest) or it.name end
+-- the side a thing or quest is for (others' "A", "H", "AH") when it is not this character's: its name
+function M.otherSide(side)
+	local mine = (R.PlayerFaction() or ""):sub(1, 1)
+	if not M.SIDE[side or ""] or mine == "" or side == mine then return nil end
+	return M.SIDE[side]
+end
 -- a row for a thing other players' records name (an NPC's or object's ID): its page when the book
 -- holds it (an unseen entry for one only they saw), else its name alone
 function M.claimThingRow(t, right)
@@ -2841,6 +2880,7 @@ function M.claimQuestSections(q, gives, takes)
 		rows[#rows + 1] = { key = "cq:race", name = "Race", right = ours and "yours" or ours == false and "not yours" or "some races", dim = true }
 	end
 	if c.xp then rows[#rows + 1] = { key = "cq:xp", name = "Experience", right = tostring(c.xp), dim = true } end
+	if M.SIDE[c.side or ""] then rows[#rows + 1] = { key = "cq:side", name = "Side", right = M.SIDE[c.side], dim = true } end
 	for _, pq in ipairs(c.prev) do
 		rows[#rows + 1] = { key = "cq:prev:" .. pq, name = questTitle(pq) or "A quest the game has not sent yet", right = "before it",
 			atlas = ART.quest, link = { quest = pq }, go = P.thing("quest:" .. pq), dim = true }

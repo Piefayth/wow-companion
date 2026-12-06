@@ -17,6 +17,8 @@
 --   level     { lo, hi } of the levels its units read (none while hidden or never read)
 --   class     its classification as last read ("normal", "elite", "rare", "rareelite", ...)
 --   reaction, them   its reaction to the player and the player's to it, as last read
+--   ctype, uclass, pvp   its creature type and unit class (the game's IDs) and whether it was PvP
+--             flagged, as last read
 --   reactions   character -> { r, t }: its reaction to that character as that character's newest
 --             record of it read (a unit, a shop, lessons): the standing the prices it gives are at
 --   attack    some character could attack it (a unit read with UnitCanAttack's yes)
@@ -389,6 +391,10 @@ function B.Add(b, rec, time, character)
 			for q in tostring(rec.quests):gmatch("%d+") do questOf(b, tonumber(q)).creatures[rec.npc] = true end
 		end
 		if rec.them then e.them = rec.them end
+		-- what it is, as last read: its creature type and unit class (the game's IDs), PvP flag
+		if rec.ctype then e.ctype = rec.ctype end
+		if rec.uclass then e.uclass = rec.uclass end
+		if rec.pvp ~= nil then e.pvp = rec.pvp end
 		if rec.attack then e.attack = true end
 		return "npc", rec.npc
 	elseif kind == "edge" or kind == "vignette" and rec.src == "npc" then

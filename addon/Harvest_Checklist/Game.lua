@@ -245,6 +245,16 @@ function R.QuestObjective(q, i)
 	local text = o and str(o.text)
 	return text and (WC.ObjectiveName(text)) or nil
 end
+-- a creature type's name (UnitCreatureType's ID: "Beast"); nil when unknown
+function R.CreatureTypeName(id)
+	local info = tab((ask(C_CreatureInfo and C_CreatureInfo.GetCreatureTypeInfo, id)))
+	return info and str(info.name)
+end
+-- a class's name (UnitClassBase's ID: "Warrior"); nil when unknown
+function R.ClassName(id)
+	local info = tab((ask(C_CreatureInfo and C_CreatureInfo.GetClassInfo, id)))
+	return info and str(info.className)
+end
 -- an area's name (AreaTable's: a zone or a part of one); nil when unknown
 function R.AreaName(id) return str((ask(C_Map.GetAreaInfo, id))) end
 -- the character's race ID (UnitRace's third); nil when hidden

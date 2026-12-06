@@ -277,6 +277,8 @@ C_Item = { GetItemNameByID = function(id) return id % 2 == 0 and ("Ware " .. id)
 	GetItemInfoInstant = function(id) return id, ({ "Consumable", "Trade Goods", "Weapon" })[id % 3 + 1] end }
 C_Spell = { GetSpellName = function(id) return "Lesson " .. id end, GetSpellTexture = function() return 1 end }
 C_CurrencyInfo = { GetCoinTextureString = function(c) return c .. "c" end }
+C_CreatureInfo = { GetCreatureTypeInfo = function(id) return ({ [1] = { name = "Beast" }, [7] = { name = "Humanoid" } })[id] end,
+	GetClassInfo = function(id) return id == 1 and { className = "Warrior" } or nil end }
 C_TradeSkillUI = { GetTradeSkillDisplayName = function(line) return line == 165 and "Leatherworking" or nil end }
 C_QuestLine = { GetQuestLineInfo = function(q, map) if q == 5 then return { questLineName = "Line A" } end end }
 UnitRace = function() return "Orc", "Orc", 2 end
@@ -561,7 +563,7 @@ local function trail(where)
 	if (page.pad.circle ~= nil) ~= (nav:Depth() > 1) then problem("%s: circle set %s at depth %d", where, tostring(page.pad.circle ~= nil), nav:Depth()) end
 end
 -- a thing's page: its sections in the design's order, a long one cut to its first rows and a door
-local ORDER = { Yours = 1, Price = 1, ["When it sells"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
+local ORDER = { Creature = 0, Quest = 0, Gives = 4, Asks = 4, ["For it"] = 5, Where = 7, Yours = 1, Price = 1, ["When it sells"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
 	["Comes from"] = 5, ["Taught by"] = 3, ["Given by"] = 2, ["Handed in at"] = 3, ["To fill in"] = 6, In = 7, ["Seen in"] = 7 }
 local doors = 0
 local function thingPage(where)
@@ -1754,7 +1756,7 @@ def planted(lua, M):
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 1, "map": MAP, "x": 300, "y": 300},
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
         {"kind": "dialog", "what": "banker", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
-        sighted(3, 300, 700), sighted(4, 700, 700), sighted(6, 150, 500, reaction=2, attack=True),
+        dict(sighted(3, 300, 700), ctype=7, uclass=1, pvp=True), sighted(4, 700, 700), sighted(6, 150, 500, reaction=2, attack=True),
         # creature 4's plate came (its life's "in" edge, within interaction distances 1 and 4, past 2
         # and 3): it is known by an area alone; the player stood there a while with its plate up (its
         # heat: where it was, of the looks)
@@ -1948,7 +1950,7 @@ CompendiumEGLink.npc[900] = "Claimed Vendor\tGeneral Goods\tH\t30\t30\t0\t7\tbla
 -- Leatherworking (line 165) 15
 CompendiumEGLink.vendor[900] = "i159,5,,,30/27/25//,\t1\t3"
 CompendiumEGLink.trainer[900] = "2153,0,165,15,/50///;2094,34,40,1,////\t1\t3"
-CompendiumEGLink.npc[901] = "Claimed Wolf\t\t\t10\t12\t0\t1\t\t\t\t\t\t\t1\t2\t" .. m .. ",400,400;" .. m .. ",420,410\tH2"
+CompendiumEGLink.npc[901] = "Claimed Wolf\t\t\t10\t12\t1\t1\t\t\t\t\t\t\t1\t2\t" .. m .. ",400,400;" .. m .. ",420,410\tH2"
 CompendiumEGLink.npc[8] = "Seen Vendor\t\tH\t30\t30\t0\t7\tmerchant;binder\t" .. m .. ",520,520\t\t\t1\t\t1\t4\t\tH5"
 CompendiumEGLink.vendor[8] = "WARES\t1\t4"
 -- a quest of theirs: given at the claimed vendor, handed in at the seen one, asking three of the
@@ -1960,7 +1962,7 @@ CompendiumEGLink.quest[777] = "Claimed Errand\t12\t9\t14\t778\t2;95\tmonster,901
 local many = { "777", "778@14" }
 for q = 1000, 1299 do many[#many + 1] = tostring(q) end
 CompendiumEGLink.zoneQuests = { [m] = table.concat(many, ";") }
-CompendiumEGLink.quest[778] = "Claimed Errand Two\t13\t9\t\t\t95\t\t\t\t\t\tH\t1\t\t\t777"
+CompendiumEGLink.quest[778] = "Claimed Errand Two\t13\t9\t\t\t95\t\t\t\t\t\tA\t1\t\t\t777"
 -- item 159: sold by the claimed vendor, dropped by the wolf (2 of 5 looted), from a clam they
 -- opened (an object Harvest never saw: it becomes an unseen entry no list holds), from an object
 -- they record nothing else of (no entry: a row with its ID), and from a container item; the wolf's
@@ -2166,6 +2168,18 @@ local _, kind = rowsOf("quest:5", "Quest")
 if kind ~= "q:kind=daily, repeatable, grey to you,q:line=Line A" then problem("quest 5's Quest: %s", kind) end
 local _, offered = rowsOf("quest:5", "Where")
 if offered ~= "q:offer:" .. MAP .. "=Test Zone" then problem("quest 5's Where: %s", offered) end
+-- what a creature is: ours (its level, type, class, PvP flag as last read), theirs where ours lack it
+-- (levels, kind, type, the side it is for), Drop Tables' levels with its own counts; a quest's side
+local _, ours3 = rowsOf("npc:3", "Creature")
+if ours3 ~= "cr:level=5,cr:type=Humanoid,cr:uclass=Warrior,cr:pvp=flagged" then problem("creature 3's Creature: %s", ours3) end
+local _, wolf = rowsOf("npc:901", "Creature (others)")
+if wolf ~= "ccr:level=10-12,ccr:class=elite,ccr:type=Beast" then problem("the claimed wolf's Creature (others): %s", wolf) end
+local _, vend = rowsOf("npc:900", "Creature (others)")
+if not vend:find("ccr:side=Horde", 1, true) then problem("the claimed vendor's Creature (others): %s", vend) end
+local _, dtLevel = rowsOf("npc:901", "Source (Drop Tables)")
+if not dtLevel:find("cdt:level=10-12", 1, true) then problem("the wolf's Source (Drop Tables): %s", dtLevel) end
+local _, side7 = rowsOf("quest:777", "Quest (others)")
+if not side7:find("cq:side=Horde", 1, true) then problem("quest 777's side: %s", side7) end
 -- a quest line the game does not name: no row (never a bare ID)
 local _, six = rowsOf("quest:6", "Quest")
 if six:find("q:line", 1, true) then problem("quest 6's unnamed line shown: %s", six) end
@@ -2195,7 +2209,7 @@ for i, r in ipairs(M.zoneQuestRows(MAP)) do if i <= 2 then zq[#zq + 1] = r.key .
 if table.concat(zq, ",") ~= "quest:1000=,quest:1001=" then problem("the zone's quests by level: %s", table.concat(zq, ",")) end
 local named = {}
 for _, r in ipairs(M.zoneQuestRows(MAP)) do if r.quest == 777 or r.quest == 778 then named[#named + 1] = r.key .. "=" .. r.right end end
-if table.concat(named, ",") ~= "quest:777=level 12,quest:778=level 13  Durotar" then problem("the zone's quests (others): %s", table.concat(named, ",")) end
+if table.concat(named, ",") ~= "quest:777=level 12,quest:778=level 13  Durotar  Alliance" then problem("the zone's quests (others): %s", table.concat(named, ",")) end
 UI.push(C.BookPlaces.list("zone", MAP, "Test Zone"))
 frames(2)
 local headed = false

@@ -138,8 +138,8 @@ function Cl.Npc(id)
 			repairs = f[12] == "1" and true or (f[12] == "0" and false or nil), trainerType = num(f[13]),
 			build = num(f[14]), sources = num(f[15]), died = points(f[16] or ""), react = react, drops = drops }
 	elseif drops then
-		-- known to Drop Tables alone: its levels and where it died, nothing of EG Link's
-		c = { windows = {}, points = {}, offers = {}, takes = {}, died = {}, react = {}, lo = drops.lo, hi = drops.hi, drops = drops }
+		-- known to Drop Tables alone: where it died (its counts' cells), nothing of EG Link's
+		c = { windows = {}, points = {}, offers = {}, takes = {}, died = {}, react = {}, drops = drops }
 	end
 	cache.npc[id] = c or false
 	return c or nil
