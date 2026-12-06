@@ -72,13 +72,13 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 25
+SCHEMA = 26
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
     "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing", "odd", "currencies", "taken",
              "area", "age"],
-    "empty": ["window", "map", "x", "y", "rank"],
+    "empty": ["window", "map", "x", "y", "rank", "source"],
     "variant": ["window", "source", "item", "suffix", "bonus"],
     "container": ["id", "copper", "items", "mixed", "busy"],
     "at": ["map", "x", "y", "as", "z", "ze", "area", "art"],
@@ -109,7 +109,7 @@ FIELDS = {
     "turnin": ["quest", "xp", "coin"],
     "progress": ["quest", "objective", "have", "need", "map", "x", "y"],
     "refuse": ["quest", "error"],
-    "balk": ["source", "error", "need", "map", "x", "y"],
+    "balk": ["source", "error", "need", "map", "x", "y", "text"],
     "questmap": ["map", "rows"],
     "craft": ["spell", "color", "line", "rank", "map", "x", "y"],
     "made": ["item", "quantity"],
@@ -268,6 +268,11 @@ for _schema in range(1, 21):
 for _schema in range(1, 22):
     BEFORE.setdefault(_schema, {}).setdefault("edge", ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
                                                        "alpha", "range", "tap", "combat", "target", "threat", "speed", "runspeed"])
+# schema 26 gave empty its source and balk the game's whole message (text); every older schema with no entry
+# of its own had schema 25's
+for _schema in range(1, 26):
+    BEFORE.setdefault(_schema, {}).setdefault("empty", ["window", "map", "x", "y", "rank"])
+    BEFORE.setdefault(_schema, {}).setdefault("balk", ["source", "error", "need", "map", "x", "y"])
 # schema 25 wrote no entrance line (its reader answered nothing on Forever): the schemas that wrote it keep it
 for _schema in range(17, 25):
     BEFORE.setdefault(_schema, {})["entrance"] = ["map", "rows"]

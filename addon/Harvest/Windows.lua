@@ -104,8 +104,11 @@ local function read(final)
 	if not count or count < 1 then
 		if not final or not count then return false end
 		local map, x, y = H.Place()
+		-- what the cast was aimed at, as the balk line reads it: the soft target, else the target
+		local src, id = H.Parse(H.Read("empty.guid", UnitGUID("softinteract")))
+		if not src then src, id = H.Parse(H.Read("empty.target", UnitGUID("target"))) end
 		local rec = { kind = "empty", window = fishing and "fish" or cast, map = map, x = x, y = y,
-			rank = HARVESTED[cast] and H.HarvestRank() or nil }
+			rank = HARVESTED[cast] and H.HarvestRank() or nil, src = src, id = id }
 		if rec.window then H.Write(rec) else M.EmptyWindow(H.model, rec, can) end
 		cast, castGUID = nil, nil
 		return true
@@ -219,7 +222,8 @@ local function balk(kind, message)
 	local name = H.Read("balk.name", (GetGameMessageInfo(H.Read("balk.type", kind) or -1)))
 	message = H.Read("balk.message", message)
 	local map, x, y = H.Place()
-	H.Write({ kind = "balk", src = src, id = id, error = name, need = message and tonumber(message:match("%d+")), map = map, x = x, y = y })
+	H.Write({ kind = "balk", src = src, id = id, error = name, need = message and tonumber(message:match("%d+")), map = map, x = x, y = y,
+		text = message })
 end
 
 H.Events({

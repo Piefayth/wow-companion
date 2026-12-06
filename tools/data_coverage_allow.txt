@@ -28,4 +28,4 @@ droptables:mob.f3.p2 droptables:mob.f3.p4 droptables:mob.f3.p5	deliberate: every
 harvest:poi.rows.texture	gap: G7b a point of interest's icon (the game's POI art sheet, by its texture coordinates: a kind of icon Style.Icon does not draw, a shared part to agree first)
 harvest:flight.x harvest:flight.y	deliberate: where the player stood at the flight map: its window is a dialog line too (Units.lua), which places the master
 harvest:entrance.*	deliberate: a kind no longer written (schema 25): its reader, C_EncounterJournal.GetDungeonEntrancesForMap, answered nothing on Forever (308 of 308 empty); the client's own table holds the entrances (WowCompanion_Travel's), which zone lists show
-harvest:empty.rank	deliberate: the Bountiful Harvest rank an empty herb or ore window was cast with: such a window names no node or creature (Loot counts it in no tally, Loot.lua), so no rank tally holds it
+harvest:trainer.rows.state	deliberate: a lesson's state for the character who read the list never said "used" (0 of the journal's rows); whether the character playing knows a lesson is the game's own answer (C_SpellBook.IsSpellKnown, Game.lua)

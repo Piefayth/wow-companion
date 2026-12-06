@@ -596,9 +596,9 @@ byKind.questmap = function(b, rec, time, character, kind)
 	return nil
 end
 byKind.questline = byKind.questmap
--- What a world object refused (Harvest's balk line: the game's error at the soft target, and the
--- number its words named, a skill's rank): e.balks[error] = { n, need (the highest named) }, where the
--- player stood one of its points
+-- What a world object refused (Harvest's balk line: the game's error at the soft target, the number its
+-- words named, a skill's rank, and from schema 26 the game's whole message): e.balks[error] = { n, need
+-- (the highest named), text (the newest message) }, where the player stood one of its points
 byKind.balk = function(b, rec, time)
 	if rec.src ~= "object" or not rec.id then return nil end
 	local e = entry(b, nil, rec.id)
@@ -610,17 +610,20 @@ byKind.balk = function(b, rec, time)
 	e.balks[k] = was
 	was.n = was.n + 1
 	if rec.need and (not was.need or rec.need > was.need) then was.need = rec.need end
+	if rec.text and newer(was, time) then was.text, was.t = rec.text, time end
 	return "object", rec.id
 end
--- What the characters crafted (Harvest's craft line: the recipe's spell, its colour then, the
--- profession and its rank, where): b.crafts[spell] = { n, colors = { [colour] = n }, color (the newest),
--- lo, hi (the ranks crafted at), line, places = { [map] = points }, t }; and what crafting made (the made
--- line: an item and how many): b.made[item] = { n, units }
-byKind.craft = function(b, rec, time)
+-- What each character crafted (Harvest's craft line: the recipe's spell, its colour then, the
+-- profession and its rank, where): b.crafts[spell][character] = { n, colors = { [colour] = n }, color
+-- (the newest), lo, hi (the ranks crafted at), line, places = { [map] = points }, t }; and what
+-- crafting made (the made line: an item and how many): b.made[item][character] = { n, units }
+byKind.craft = function(b, rec, time, character)
 	if not rec.spell then return nil end
 	b.crafts = b.crafts or {}
-	local c = b.crafts[rec.spell] or { n = 0, colors = {}, places = {} }
-	b.crafts[rec.spell] = c
+	local per = b.crafts[rec.spell] or {}
+	b.crafts[rec.spell] = per
+	local c = per[character] or { n = 0, colors = {}, places = {} }
+	per[character] = c
 	c.n = c.n + 1
 	if rec.color then
 		c.colors[rec.color] = (c.colors[rec.color] or 0) + 1
@@ -631,11 +634,13 @@ byKind.craft = function(b, rec, time)
 	pointInto(c.places, rec.map, rec.x, rec.y)
 	return nil
 end
-byKind.made = function(b, rec)
+byKind.made = function(b, rec, time, character)
 	if not rec.item then return nil end
 	b.made = b.made or {}
-	local m = b.made[rec.item] or { n = 0, units = 0 }
-	b.made[rec.item] = m
+	local per = b.made[rec.item] or {}
+	b.made[rec.item] = per
+	local m = per[character] or { n = 0, units = 0 }
+	per[character] = m
 	m.n, m.units = m.n + 1, m.units + (rec.quantity or 0)
 	return "item", rec.item
 end

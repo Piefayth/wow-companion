@@ -2711,35 +2711,45 @@ M.entranceMemo = {}
 -- made and the recipes crafted for it (where, the ranks, the colour last), the variants looted, a
 -- lesson already learned by the character who read the list, each read's own build and players
 do
-HARVEST_ON({ kind = "balk", src = "object", id = 903, error = "ERR_USE_LOCKED_WITH_SPELL_S", need = 150, map = MAP, x = 300, y = 300 })
+-- (the game's whole message when the line carries it; before, its error's text with the number it carried,
+-- a blank it carried nothing for one)
+HARVEST_ON({ kind = "balk", src = "object", id = 903, error = "ERR_USE_LOCKED_WITH_SPELL_S", need = 150, map = MAP, x = 300, y = 300,
+	text = "Requires Herbalism 150" })
 HARVEST_ON({ kind = "balk", src = "object", id = 903, error = "ERR_USE_LOCKED_WITH_SPELL_S", map = MAP, x = 300, y = 300 })
-local _, refused = rowsOf("object:903", "Refused to open")
-if refused ~= "balk:ERR_USE_LOCKED_WITH_SPELL_S=2" or (section("object:903", "Refused to open").rows[1].name ~= "Requires 150") then
-	problem("the object's refusals: %s %s", refused, tostring(section("object:903", "Refused to open") and section("object:903", "Refused to open").rows[1].name))
-end
+HARVEST_ON({ kind = "balk", src = "object", id = 903, error = "ERR_SPELL_FAILED_S", map = MAP, x = 300, y = 300 })
+local errs = {}
+for _, r in ipairs((section("object:903", "Errors here") or { rows = {} }).rows) do errs[#errs + 1] = r.name .. "|" .. table.concat(r.cols or {}, "|") end
+if table.concat(errs, ",") ~= "…|1,Requires Herbalism 150|2" then problem("the object's errors: %s", table.concat(errs, ",")) end
 HARVEST_ON({ kind = "encounter", id = 1084, difficulty = 1, size = 5, won = true, creatures = { 901 } })
-HARVEST_ON({ kind = "encounter", id = 1084, difficulty = 1, size = 5, won = false, creatures = { 901 } })
-local _, fought = rowsOf("npc:901", "Encounter")
-if fought ~= "enc:fought=2,enc:won=1,enc:difficulty=Normal x2,enc:size=5" then problem("the boss's encounters: %s", fought) end
+HARVEST_ON({ kind = "encounter", id = 1084, difficulty = 99, size = 5, won = false, creatures = { 901 } })
+local _, fought = rowsOf("npc:901", "Onyxia")
+if fought ~= "enc:fought=2,enc:won=1,enc:difficulty=Normal,enc:size=5" then problem("the boss's encounters: %s", fought) end
 HARVEST_ON({ kind = "craft", spell = 3001, color = 2, line = 165, rank = 120, map = MAP, x = 300, y = 300 })
 HARVEST_ON({ kind = "craft", spell = 3001, color = 3, line = 165, rank = 140, map = MAP, x = 310, y = 300 })
 HARVEST_ON({ kind = "made", item = 159, quantity = 2 })
-HARVEST_ON({ kind = "variant", window = "kill", src = "npc", id = 901, item = 159, suffix = 77 })
+HARVEST_ON({ kind = "variant", window = "kill", src = "npc", id = 901, item = 159, suffix = 77, bonus = "5,6" })
+B.Add(book, { kind = "craft", spell = 3001, color = 0, line = 165, rank = 90, map = MAP, x = 300, y = 300 }, 5, "c2")
+B.Add(book, { kind = "made", item = 159, quantity = 5 }, 5, "c2")
 local _, madeWords = rowsOf("item:159", "Made")
 if madeWords ~= "made:n=1,made:units=2" then problem("item 159 made: %s", madeWords) end
 local _, crafted = rowsOf("item:159", "Crafted")
 if crafted ~= "craft:3001=Leatherworking|2|120-140|Trivial" then problem("item 159 crafted: %s", crafted) end
+local _, theirCrafts = rowsOf("item:159", "Crafted (another character)")
+if theirCrafts ~= "craft:o:3001=Leatherworking|1|90" then problem("item 159 crafted by another character: %s", theirCrafts) end
+local _, theirMade = rowsOf("item:159", "Made (another character)")
+if theirMade ~= "made:o:n=1,made:o:units=5" then problem("item 159 made by another character: %s", theirMade) end
 if not section("item:159", "Where crafted") then problem("item 159: no Where crafted") end
 local variants = section("item:159", "Variants seen")
 if not (variants and variants.rows[1].name == "Claimed Cloth of the Bear" and variants.rows[1].cols[1] == "1") then
 	problem("item 159's variants: %s", variants and variants.rows[1].name or "none")
 end
 B.Add(book, { kind = "trainer", npc = 13, map = MAP, x = 300, y = 300, rows = { { spell = 2153, cost = 10, state = "used" }, { spell = 2154, cost = 10, state = "available" } } }, 9e9, "c2")
-local taught = section("npc:13", "Teaches (another character)")
+local taught = section("npc:13", "Teaches")
 local learned = {}
 for _, r in ipairs(taught and taught.rows or {}) do learned[#learned + 1] = r.key .. "=" .. table.concat(r.cols or {}, "|") end
-if not (taught and table.concat(learned, ","):find("spell:2153=10c|Yes", 1, true) and table.concat(learned, ","):find("spell:2154=10c|No", 1, true)) then
-	problem("another character's lessons learned: %s", table.concat(learned, ","))
+-- (whether the character playing knows each, the game's answer: never the reader's state, "used" here)
+if not (taught and table.concat(learned, ","):find("spell:2153=10c|No", 1, true) and table.concat(learned, ","):find("spell:2154=10c|Yes", 1, true)) then
+	problem("the lessons known: %s", table.concat(learned, ","))
 end
 -- a zone's catches by the areas the game named where the line was cast
 while C.BookNav:Depth() > 1 do UI.pop() end
@@ -2914,7 +2924,9 @@ GetDifficultyInfo = function(d) if d == 1 then return "Normal" end end
 C_TradeSkillUI.GetRecipeSchematic = function(spell) if spell == 3001 then return { name = "Weave Claimed Cloth", outputItemID = 159 } end end
 Enum.TradeskillRelativeDifficulty = { Optimal = 0, Medium = 1, Easy = 2, Trivial = 3 }
 local iteminfo = C_Item.GetItemInfo
-C_Item.GetItemInfo = function(id) if id == "item:159::::::77::::::" then return "Claimed Cloth of the Bear" end return iteminfo(id) end
+C_Item.GetItemInfo = function(id) if id == "item:159::::::77::::::2:5:6" then return "Claimed Cloth of the Bear" end return iteminfo(id) end
+C_SpellBook = { IsSpellKnown = function(spell) if spell == 2154 then return true elseif spell == 2153 then return false end end }
+ERR_SPELL_FAILED_S = "%s"
 -- (WowCompanion_Travel installed, load on demand: its table set when the game loads it; entrances by
 -- their world places on continent 0, one inside the child map, one on another continent)
 TRAVEL = { Data = { nodes = { [12] = { name = "Crossroads, The Barrens" } },

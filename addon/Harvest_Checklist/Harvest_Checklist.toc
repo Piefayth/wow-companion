@@ -11,6 +11,7 @@ Records.lua
 Sources.lua
 Claims.lua
 ProfessionSpells.lua
+Encounters.lua
 Checklist.lua
 Places.lua
 Creatures.lua

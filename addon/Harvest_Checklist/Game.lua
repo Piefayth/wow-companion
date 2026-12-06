@@ -244,6 +244,9 @@ end
 -- a game message's text by its name (an error Harvest's balk line names: ERR_USE_LOCKED_WITH_SPELL_S),
 -- the game's format with its blanks; nil when the game has none
 function R.GameText(name) return name and str(_G[name]) or nil end
+-- whether the character playing knows a spell (a lesson's: C_SpellBook.IsSpellKnown), nil when the game
+-- does not say
+function R.SpellKnown(spell) return bool((ask(C_SpellBook and C_SpellBook.IsSpellKnown, spell))) end
 -- an instance difficulty's name (GetDifficultyInfo's first: "Normal", "Heroic"), nil when unknown
 function R.DifficultyName(id) return str((ask(GetDifficultyInfo, id))) end
 -- an item's name by its link (a variant: its suffix's name with it, once the client has it), nil when not

@@ -43,10 +43,7 @@
 --   fishAreas[uiMapID][areaID] = tally       the catches by each area the game
 --                                            names where the line was cast
 --   an empty window (Harvest's empty line: a cast that opened nothing) is a
---   window of its run that gave nothing: a fishing one on its map's 0, a
---   skinning, pickpocketing or opening one in the session's run alone (it
---   names no creature or object); a herb's or ore's none (a node's or a
---   creature's: the line does not say which)
+--   window that gave nothing of what the cast was aimed at (on.empty)
 --   spots: { [uiMapID] = { [x * 100 + y] = times } }, where the player stood,
 --          on a 1% grid of the map
 --   session = tally + { at start time, k kills, g = { [run] = tally } }: since the
@@ -293,24 +290,20 @@ function on.loot(rec)
 	tally(sub(d.session.g, run), e)
 end
 
--- the run an empty window of a cast belongs to, where the cast says it (skinning and picking a
--- pocket a creature's, opening an object's)
+-- An empty window (Harvest's empty line) is a window of what the cast was aimed at that gave
+-- nothing, counted as on.loot counts one: the node's or the creature's with its rank, a catch on its
+-- bobber (or its map's 0); one that names nothing (before schema 26, or no target) only in the
+-- session's run where the cast says it (skinning and picking a pocket a creature's, opening an
+-- object's), a herb's or ore's none (a node's or a creature's, CORPSE: it does not say which)
 local EMPTY_RUN = { skin = "kill", pick = "kill", open = "gather" }
 function on.empty(rec)
-	local d, map = db(), rec.map or 0
-	local e = { items = {}, copper = 0 }
-	local run
-	if rec.window == "fish" then
-		run = "fish"
-		d.fish[map] = d.fish[map] or {}
-		local none = sub(d.fish[map], 0)
-		tally(none, e)
-		spot(none, rec)
-	elseif EMPTY_RUN[rec.window or ""] then
-		run = EMPTY_RUN[rec.window]
-	else
-		return -- herb, mine: a node's or a creature's (CORPSE), which the line does not say; or no cast known
+	if rec.window == "fish" or (rec.src and rec.id) then
+		return on.loot({ window = rec.window, src = rec.src, id = rec.id, group = 0, map = rec.map, x = rec.x, y = rec.y, rank = rec.rank,
+			items = {}, copper = 0 })
 	end
+	local run = EMPTY_RUN[rec.window or ""]
+	if not run then return end
+	local d, e = db(), { items = {}, copper = 0 }
 	tally(d.session, e)
 	tally(sub(d.session.g, run), e)
 end

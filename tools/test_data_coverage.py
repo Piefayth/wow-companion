@@ -336,7 +336,7 @@ def harvest_shapes(lua, M):
             lines = [older(lua, M, line, s, fields_of, rows) for line in lines]
         chunks.append("\n".join(lines))
     lives = []
-    for i in range(100):
+    for i in range(300):
         for kind in M.FIELDS:
             rec = make(rnd, kind, fields_of[(schema, kind)], rows.get(kind), True)
             for k in live.get(kind, []):

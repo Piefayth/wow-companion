@@ -488,7 +488,8 @@ def fixed():
                                                                {"option": 51522, "icon": None, "override": None}]},
         {"kind": "gossip", "src": "object", "id": 7, "rows": []},
         {"kind": "object", "src": "object", "id": 1731, "map": 1411, "x": 400, "y": 600},
-        {"kind": "balk", "src": "object", "id": 1732, "error": "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI", "need": 175, "map": 1411, "x": 1, "y": 2},
+        {"kind": "balk", "src": "object", "id": 1732, "error": "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI", "need": 175, "map": 1411, "x": 1, "y": 2,
+         "text": "Requires_Herbalism_175"},
         {"kind": "gain", "xp": 312, "rows": [], "pool": 4800, "rested": 4488},
         {"kind": "drunk", "degree": 0},
         {"kind": "turnin", "quest": 91234, "xp": 450, "coin": 3500},
@@ -496,11 +497,11 @@ def fixed():
         {"kind": "progress", "quest": 7, "objective": 2, "have": 3, "need": 8, "map": 1411, "x": 10, "y": 990},
         {"kind": "refuse", "quest": 8, "error": "ERR_QUEST_FAILED_LOW_LEVEL"},
         {"kind": "questmap", "map": 1411, "rows": [{"quest": 7, "x": 501, "y": 220, "type": 0}, {"quest": 9, "x": 5, "y": 6, "type": None}]},
-        {"kind": "empty", "window": "skin", "map": 1411, "x": 3, "y": 4, "rank": 1},
+        {"kind": "empty", "window": "skin", "map": 1411, "x": 3, "y": 4, "rank": 1, "src": "npc", "id": 2956},
         {"kind": "craft", "spell": 2152, "color": 1, "line": 165, "rank": 37, "map": 1453, "x": 610.25, "y": 702.5},
         {"kind": "craft", "spell": 2153, "color": None, "line": None, "rank": None, "map": None, "x": None, "y": None},
         {"kind": "made", "item": 2304, "quantity": 1},
-        {"kind": "empty", "window": None, "map": None, "x": None, "y": None, "rank": None},
+        {"kind": "empty", "window": None, "map": None, "x": None, "y": None, "rank": None, "src": None, "id": None},
         {"kind": "variant", "window": "kill", "src": "npc", "id": 3242, "item": 15210, "suffix": -19, "bonus": []},
         {"kind": "variant", "window": "open", "src": "object", "id": 2843, "item": 15211, "suffix": None, "bonus": [6654, 1691]},
         {"kind": "container", "id": 5523, "copper": None, "items": {}, "mixed": None, "busy": True},
@@ -1095,6 +1096,75 @@ def graveyards():
     return p
 
 
+WINDOWS = os.path.join(HERE, "..", "addon", "Harvest", "Windows.lua")
+
+
+def empty_source():
+    """Windows.lua on a stand-in of the game: a herb cast whose window opens with nothing in it writes an
+    empty line naming what the cast was aimed at (the soft target, else the target), its kind and its
+    Bountiful Harvest rank; a UI error at a world object writes the balk line with the game's whole
+    message (schema 26)."""
+    p = []
+    lua = luagame.runtime()
+    lua.execute("""
+        Harvest = {}
+        local H = Harvest
+        local handlers = {}
+        WRITTEN = {}
+        H.Model = { Shut = function() end, Closed = function() end, EmptyWindow = function() end, Window = function() return 0 end }
+        function H.Events(h) for k, v in pairs(h) do handlers[k] = v end end
+        function H.Count() end
+        function H.Read(_, v) return v end
+        function H.Place() return 1454, 500, 600 end
+        function H.Group() return 0 end
+        function H.HarvestRank() return 2 end
+        function H.Professions(fn) fn(182, nil, 1, 0) end
+        function H.Parse(guid)
+            if not guid then return nil end
+            local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)")
+            return ({ GameObject = "object", Creature = "npc" })[kind], tonumber(id)
+        end
+        function H.Write(rec) WRITTEN[#WRITTEN + 1] = rec end
+        Fire = function(event, ...) if handlers[event] then handlers[event](...) end end
+        wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
+        Enum = { SpellBookSpellBank = { Player = 0 } }
+        C_SpellBook = { GetSpellBookItemInfo = function() return { spellID = 2366 } end }
+        GUIDS = { softinteract = "GameObject-0-1-1-1-1617-0000000001" }
+        UnitGUID = function(unit) return GUIDS[unit] end
+        GetNumLootItems = function() return 0 end
+        IsFishingLoot = function() return false end
+        GetTime = function() return 10 end
+        GetServerTime = function() return 100 end
+        GetGameMessageInfo = function() return "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI" end
+        CanLootUnit = function() return false end
+    """)
+    lua.execute(open(WINDOWS, encoding="utf-8").read())
+    g = lua.globals()
+    g.Fire("PLAYER_LOGIN")
+    g.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-1", 2366)
+    g.Fire("LOOT_READY")
+    g.Fire("LOOT_OPENED")
+    got = [dict(r.items()) for r in g.WRITTEN.values()]
+    want = {"kind": "empty", "window": "herb", "src": "object", "id": 1617, "rank": 2}
+    if not any(all(r.get(k) == v for k, v in want.items()) for r in got):
+        p.append(f"empty source: {got}, wanted an empty herb window on object 1617 at rank 2")
+    g.Fire("LOOT_CLOSED")
+    g.WRITTEN = lua.table()
+    g.GUIDS = lua.eval("{ target = 'Creature-0-1-1-1-2956-0000000002' }")
+    g.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-2", 2366)
+    g.Fire("LOOT_OPENED")
+    got = [dict(r.items()) for r in g.WRITTEN.values()]
+    if not any(r.get("src") == "npc" and r.get("id") == 2956 for r in got):
+        p.append(f"empty source from the target: {got}")
+    g.WRITTEN = lua.table()
+    g.GUIDS = lua.eval("{ softinteract = 'GameObject-0-1-1-1-1732-0000000003' }")
+    g.Fire("UI_ERROR_MESSAGE", 1, "Requires Herbalism 175")
+    got = [dict(r.items()) for r in g.WRITTEN.values()]
+    if not (got and got[0].get("kind") == "balk" and got[0].get("text") == "Requires Herbalism 175" and got[0].get("need") == 175):
+        p.append(f"balk: {got}, wanted the game's whole message")
+    return p
+
+
 def travel(rng):
     """Model.lua's Travel against schedules of travel whose truth is known: walks; flights taken, a flight
     whose taxi flag the game hid and one under way at a reload; Hearthstone jumps with and without a
@@ -1267,7 +1337,7 @@ def main():
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
     for line in (fixed() + impossible() + height(random.Random(base)) + unsummon(random.Random(base)) + mode(random.Random(base))
-                 + travel(random.Random(base)) + graveyards()):
+                 + travel(random.Random(base)) + graveyards() + empty_source()):
         failed += 1
         print("fixed:", line)
     print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/test_harvest.py 1 <seed>)")
