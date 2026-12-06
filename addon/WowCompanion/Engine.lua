@@ -527,7 +527,7 @@ do
 	-- what to tell the player when a module wants a capability nothing provides
 	WC.CapabilityNeeds = {
 		price = "WowCompanion_Market (prices from the house's reads)",
-		nav = "an arrow addon (such as Polestar), or Harvest: Compendium for places",
+		nav = "WoW Companion: Navigation (the arrow), or Harvest: Compendium for places",
 		gear = "a gear addon (such as GearQuest Forever)",
 		itemSource = "Harvest: Compendium (what Harvest and other players recorded)",
 		guide = "a levelling guide addon (such as Polestar)",

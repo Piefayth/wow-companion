@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: WoW Companion: Navigation
+## Notes: An arrow pointing the way to where the Compendium, Errands or the agents aim.
+## Group: WowCompanion
+## Dependencies: WowCompanion
+## Author: WoW Companion
+
+Arrow.lua
