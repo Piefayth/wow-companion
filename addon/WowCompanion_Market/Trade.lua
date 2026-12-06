@@ -61,7 +61,7 @@
 --     LiveText the same as text; a look now is our files' alone (ReadModel.lua, the `look` message)
 --   WCAHCancel(auctionID)          one of the player's listings
 -- Whether a press may act now is one question beside each, asked by the page for its row and by the
--- press as its first line, so the two cannot disagree: WC.Trade.CanBuy(itemID, units, total, limit),
+-- press as its first line, so the two cannot disagree: WC.Trade.CanBuy(itemID, units, total, limit, auctionID),
 -- CanPost(item, units, each, length), CanCancel(auctionID) -> true | false, why in a word ("Not here",
 -- "Busy", "Gold"...). One press of ours is out at the house at a time (a purchase sent, a post, a
 -- cancel): the house's AUCTION_CANCELED answers a purchase and a cancel alike and its error whichever
@@ -168,8 +168,9 @@ function T.Refusal() return purchase.Refusal() end
 function T.Quote(itemID, units) return purchase.Quote(itemID, units) end
 -- let the purchase go (the Buy page left, circle): a held quote is cancelled at the house
 function T.CancelPurchase(why) purchase.Cancel(why) end
--- whether a press may buy now (PurchaseModel's Can): total what it would spend, when known
-function T.CanBuy(itemID, units, total, limit) return purchase.Can(itemID, units, total, limit) end
+-- whether a press may buy now (PurchaseModel's Can): total what it would spend, when known; auctionID
+-- the listing bought or bid on (nil: bought by its ID)
+function T.CanBuy(itemID, units, total, limit, auctionID) return purchase.Can(itemID, units, total, limit, auctionID) end
 
 -- onDone(ok) when the house answers: true bought, false not, nil the house closed or it was let
 -- go. hold: the quote waits for the next press even under the limit (the Buy page's two presses).
@@ -304,14 +305,31 @@ end
 function T.Lengths() return { AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTION_DURATION_THREE } end
 
 -- The one post path (PostModel.lua); WCAHPost, a press, is its one way in
+-- (the first slot holding an item ID or that exact link, from an index of the bags made once a change
+-- of them, BAG_UPDATE: the post's question is asked for every row a page draws)
+local bagIndex
 local function inBags(item)
-	for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
-		for slot = 1, C_Container.GetContainerNumSlots(bag) do
-			local info = C_Container.GetContainerItemInfo(bag, slot)
-			if info and (info.itemID == item or info.hyperlink == item) then
-				return ItemLocation:CreateFromBagAndSlot(bag, slot), info
+	for _ = 1, 2 do
+		if not bagIndex then
+			bagIndex = {}
+			for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
+				for slot = 1, C_Container.GetContainerNumSlots(bag) do
+					local info = C_Container.GetContainerItemInfo(bag, slot)
+					if info then
+						local at = { bag, slot }
+						bagIndex[info.itemID] = bagIndex[info.itemID] or at
+						if info.hyperlink then bagIndex[info.hyperlink] = bagIndex[info.hyperlink] or at end
+					end
+				end
 			end
 		end
+		local at = bagIndex[item]
+		if not at then return nil end
+		local info = C_Container.GetContainerItemInfo(at[1], at[2])
+		if info and (info.itemID == item or info.hyperlink == item) then
+			return ItemLocation:CreateFromBagAndSlot(at[1], at[2]), info
+		end
+		bagIndex = nil -- the slot no longer holds it: the bags read again, once
 	end
 end
 posting = WC.PostModel.New({
@@ -552,7 +570,12 @@ end
 -- the game's other answers a post may draw, recorded while one is outstanding
 f:RegisterEvent("UI_ERROR_MESSAGE")
 f:RegisterEvent("CHAT_MSG_SYSTEM")
+f:RegisterEvent("BAG_UPDATE")
 f:SetScript("OnEvent", function(_, event, a, b)
+	if event == "BAG_UPDATE" then
+		bagIndex = nil
+		return
+	end
 	local answered = posting.Event(event, a, b)
 	if event == "UI_ERROR_MESSAGE" or event == "CHAT_MSG_SYSTEM" then return end
 	if event == "AUCTION_HOUSE_SHOW" then

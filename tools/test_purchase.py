@@ -46,6 +46,7 @@ function ah.GetQuoteDurationRemaining() return HELD end
 G = {
 	ah = ah, clock = function() return CLOCK end, gold = function() return GOLD end, open = function() return OPEN end,
 	by = function() local b = BY BY = nil return b end,
+	busy = function() return BUSY end,
 	name = function(id) return "item" .. id end, coins = function(c) return tostring(math.floor(c)) .. "c" end,
 	note = function(ev, t) t.ev = ev RECORD[#RECORD + 1] = t return t end,
 	say = function(text) SAID[#SAID + 1] = text end,
@@ -241,7 +242,7 @@ def scenarios():
     g = lua.globals()
     g.UNKNOWN = True
     g.M.Buy(11970, 1)
-    check("unknown: nothing sent", calls(lua) == [] and failures(lua) == [(None, "not known yet")])
+    check("unknown: nothing sent", calls(lua) == [] and failures(lua) == [(None, "Loading")])
 
     # an errand step's press (WCAHBuy(3730, 200, 149) from its button: by 832) whose quote came over
     # its limit: the step that pressed it is told why, at once, and the record keeps why and by
@@ -395,6 +396,11 @@ def scenarios():
     invariants(lua, "refused and closed")
 
 
+def first(r):
+    """A Lua call's first result (lupa gives one result bare, several as a tuple)."""
+    return r[0] if isinstance(r, tuple) else r
+
+
 def schedule(rng):
     lua = world()
     g = lua.globals()
@@ -403,12 +409,27 @@ def schedule(rng):
     for step in range(rng.randint(1, 25)):
         g.CLOCK = g.CLOCK + rng.choice([0, 1, 6])
         g.HELD = rng.choice([0, 5, 10])
-        k = rng.randrange(9)
+        k = rng.randrange(10)
+        # the question and the press agree (m.Can, the press's first line): a press it refuses sends
+        # nothing and leaves the purchase as it was; one it allows does something
+        before, was = len(calls(lua)), g.M.Pending()
         if k == 0:
-            g.M.Buy(4234, rng.choice([5, 10]), rng.choice([None, 100, 1000]), None, rng.random() < 0.6)
+            n, limit, expect = rng.choice([5, 10]), rng.choice([None, 100, 1000]), rng.choice([None, 900, 200000])
+            can = first(g.M.Can(4234, n, g.M.Quote(4234, n) or expect, limit))
+            g.M.Buy(4234, n, limit, None, rng.random() < 0.6, expect)
         elif k == 1:
-            g.M.BuyListing(rng.choice([501, 502]), rng.choice([900, 9500]), 6539)
-        elif k == 2:
+            auction, buyout = rng.choice([501, 502]), rng.choice([900, 9500])
+            can = first(g.M.Can(6539, 1, buyout, buyout, auction))
+            g.M.BuyListing(auction, buyout, 6539)
+        elif k == 9:
+            g.BUSY = rng.random() < 0.5
+        if k < 2:
+            sent = len(calls(lua)) - before
+            if can:
+                check("the question said a press may buy and the press did nothing", sent > 0)
+            else:
+                check("the question refused a press that sent something", sent == 0 and lua.eval("function(a, b) return a == b end")(g.M.Pending(), was))
+        if k == 2:
             g.M.Cancel("test")
         elif k == 3:
             g.M.Tick()
@@ -420,7 +441,7 @@ def schedule(rng):
             g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", rng.choice([501, 502, 77]))
         elif k == 7:
             g.ANSWER()
-        else:
+        elif k == 8:
             g.M.Event(rng.choice(["AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_CLOSED"]), 3)
         b = g.M.Pending()
         # 2: a sent press was never past the gold or unpriced

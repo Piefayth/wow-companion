@@ -61,6 +61,28 @@ WC.Mail = {
 		return out, MORE
 	end,
 	Taking = function() return TAKING end,
+	-- the presses' questions, as Mail.lua's: a refusal planted (CANT.collect, take, act, send, attach:
+	-- any word), else what this stand-in's own state refuses
+	CanCollect = function() if CANT.collect then return false, CANT.collect end if not MAILOPEN then return false, "Not here" end return true end,
+	CanTake = function(m, it)
+		if CANT.take then return false, CANT.take end
+		if not MAILOPEN then return false, "Not here" end
+		if it and m.cod > GOLD then return false, "Gold" end
+		return true
+	end,
+	CanAct = function() if CANT.act then return false, CANT.act end if not MAILOPEN then return false, "Not here" end return true end,
+	CanSend = function()
+		if CANT.send then return false, CANT.send end
+		if not MAILOPEN then return false, "Not here" end
+		if WC.Mail.draft.to == "" then return false, "No name" end
+		if WC.Mail.Postage() + (WC.Mail.draft.cod and 0 or WC.Mail.draft.money) > GOLD then return false, "Gold" end
+		return true
+	end,
+	CanAttach = function(bag, slot)
+		if CANT.attach then return false, CANT.attach end
+		if BAG[slot] and BAG[slot].isLocked then return false, "Locked" end
+		return true
+	end,
 	Collect = function(pick) call(pick and "collect some" or "collect all") end,
 	Take = function(m, it, onDone) call(("take %s %s"):format(m.subject, it and it.id or "money")) if ANSWER then return false, ANSWER end return true end,
 	Return = function(m) call("return " .. m.subject) if ANSWER then return false, ANSWER end return true end,
@@ -78,6 +100,9 @@ WC.Mail = {
 	Text = function(m) m.opened = true return m.body end,
 }
 ATTACHED = {}
+CANT = {}
+WC.Market = WC.Market or {}
+WC.Market.Open = WC.Market.Open or function() return nil end
 NUM_BAG_SLOTS = 0
 ATTACHMENTS_MAX_SEND = 12
 BAG = { [1] = { itemID = 2318, stackCount = 20, itemName = "Light Leather", iconFileID = 2, hyperlink = "item:2318" },
@@ -118,7 +143,7 @@ end
 -- away
 tool:Draw()
 out.away = rows()
-out.away_errand_press = item("errand:7").press ~= nil
+out.away_errand_press = tool.PressOf(item("errand:7")) ~= nil
 out.away_empty = tool:Top().empty
 fit()
 
@@ -237,7 +262,7 @@ choose("item:1")
 out.cod_words, out.cod_button = prompt("PAD1"), pad.crossButton()
 GOLD = 100
 tool:Draw()
-out.cod_short = item("item:1").press == nil
+out.cod_short = tool.PressOf(item("item:1")) == nil and tool.list:RowOf("item:1").dim
 GOLD = 100000
 tool:Pop()
 choose("mail:1:Horde Auction House:Auction successful: Light Leather")
@@ -330,6 +355,66 @@ out.send_call = TAKECALLS()
 -- leaving the page stops composing
 tool:Pop()
 out.composing_after = COMPOSING
+
+-- The one rule (ToolPage's cant: "dim means can't act now"): for each press of the mailbox's pages,
+-- a refusal planted (a word from the press's own question): its row is dim, cross is no button and no
+-- press, the legend says the word, dim, in the press's place; unplanted, the press is back
+do
+	local faults = {}
+	local function holds(name, key, what, word)
+		CANT[what] = word
+		choose(key)
+		local it, row = item(key), tool.list:RowOf(key)
+		if not it then
+			local keys = {}
+			for _, x in ipairs(tool.items) do keys[#keys + 1] = x.key end
+			faults[#faults + 1] = name .. ": no row " .. key .. " on " .. tool:Top().id .. " (" .. table.concat(keys, ",") .. ")"
+			CANT[what] = nil
+			return
+		end
+		local said, dim
+		for _, p in ipairs(pad.prompts()) do if p[1] == "PAD1" then said, dim = p[2], p.dim == true and p.cant == true end end
+		TAKECALLS()
+		pad.cross()
+		if not (row and row.dim) then faults[#faults + 1] = name .. ": its row is not dim" end
+		if tool.PressOf(it) or pad.crossButton() then faults[#faults + 1] = name .. ": its row still has a press" end
+		if TAKECALLS() ~= "" then faults[#faults + 1] = name .. ": cross acted" end
+		if not (said == word and dim) then faults[#faults + 1] = ("%s: the legend says %s, wanted %s, dim"):format(name, tostring(said), word) end
+		CANT[what] = nil
+		choose(key)
+		if not tool.PressOf(item(key)) or tool.list:RowOf(key).dim then faults[#faults + 1] = name .. ": unplanted, no press again" end
+	end
+	MAILOPEN, GOLD, TAKING = true, 100000, nil
+	INBOX = {}
+	for i, m in ipairs(INBOX_ALL) do INBOX[i] = m end
+	tool:Home()
+	holds("Take all", "all", "collect", "Busy")
+	choose("mail:7:Bank Alt:gold")
+	pad.cross()
+	holds("a mail's money", "money", "take", "Busy")
+	holds("a mail's item", "item:7", "take", "Bags full")
+	holds("Return", "end", "act", "Busy")
+	tool:Home()
+	-- a COD past the gold: its item's row
+	choose("mail:5:Trader Joe:Your belt")
+	pad.cross()
+	GOLD = 100
+	choose("item:1")
+	if not (item("item:1") and tool.list:RowOf("item:1")) then faults[#faults + 1] = "a COD past the gold: no row on " .. tool:Top().id
+	elseif not tool.list:RowOf("item:1").dim or tool.PressOf(item("item:1")) then faults[#faults + 1] = "a COD past the gold: its row lit or pressing" end
+	GOLD = 100000
+	tool:Home()
+	-- Send, and an item to attach
+	tool:Push(WC.MailPlaces.send)
+	WC.Mail.draft.to = "Bank Alt"
+	holds("Send", "send", "send", "Busy")
+	choose("slots")
+	pad.cross()
+	holds("Attach", "bag:0:1", "attach", "Full")
+	WC.Mail.draft.to = ""
+	tool:Home()
+	out.rule_faults = table.concat(faults, "; ")
+end
 out.fits = table.concat(fits, "\n")
 return out
 """
@@ -353,7 +438,7 @@ def main():
                 "{ id = 7, text = 'Collect 3 sales', done = {}, place = { nearest = 'mailbox' }, press = { label = 'Collect', macro = '/run WCMailCollect()' } }, "
                 "{ id = 8, text = 'Buy leather', done = {}, place = { nearest = 'auction' }, press = { label = 'Buy', macro = '/run WCAHBuy(1)' } }, "
                 "{ id = 9, text = 'Done one', done = {}, doneAt = 1, place = { nearest = 'mailbox' }, press = { label = 'x', macro = '/run x()' } } } end")
-    for name in ("PressOf", "FailedWhy", "FailedWords"):
+    for name in ("PressOf", "CanPress", "FailedWhy", "FailedWords"):
         fn = re.search(r"(?ms)^function E\.%s\(.*?^end$" % name, errands)
         if not fn:
             sys.exit("E.%s not found in Errands.lua" % name)
@@ -410,6 +495,7 @@ def main():
     want("a mail closed before the page's: the page follows its own up", o["followed"], "Bank Alt money,item:2[ATTACHED],item:7,end[MAIL]")
     want("the game closing the page's own mail closes it", o["closed_by_game"], "inbox")
     want("no press while the gold is short", o["cod_short"], True)
+    want("each press of the mailbox's pages, a refusal planted: dim, no press, why where cross is said", o["rule_faults"], "")
     want("Delete where Blizzard's would", o["sold_end"], "Delete")
     want("a mail that left its place closes its page", (o["before_leaving"], o["left_place"]), ("Light Leather", "inbox"))
     want("the preview reads the whole mail, its letter too", o["preview_opened"], True)

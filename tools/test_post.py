@@ -29,6 +29,7 @@ MODEL = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "PostModel.lua")
 FAKE = r"""
 local calls, record, said, sent = {}, {}, {}, {}
 local house, ready, status, available, money, fresh = true, true, 2, 300, 1e9, true
+local busy, looking = false, false
 local STATUS = { Unknown = 0, Item = 1, Commodity = 2 }
 local ah = {}
 local function log(name, ...) calls[#calls + 1] = { name = name, args = { ... } } end
@@ -52,6 +53,8 @@ local m = WC.PostModel.New({
 	by = function() local b = by by = nil return b end,
 	ah = ah, status = STATUS,
 	open = function() return house end,
+	busy = function() return busy end,
+	looking = function() return looking end,
 	find = function(item) if item == 2672 or item == "[Wing]" then return { slot = 1 }, { itemID = 2672, hyperlink = "|cff[Wing]|r" } end end,
 	gold = function() return money end,
 	coins = function(c) return c .. "c" end,
@@ -75,7 +78,8 @@ local S = {}
 function S.set(k, v)
 	if k == "house" then house = v elseif k == "ready" then ready = v elseif k == "status" then status = v
 	elseif k == "available" then available = v elseif k == "money" then money = v elseif k == "fresh" then fresh = v
-	elseif k == "needs" then needs = v elseif k == "by" then by = v end
+	elseif k == "needs" then needs = v elseif k == "by" then by = v
+	elseif k == "busy" then busy = v elseif k == "looking" then looking = v end
 end
 function S.tick(dt) now = now + dt end
 S.m, S.calls, S.record, S.said, S.sent = m, calls, record, said, sent
@@ -259,12 +263,13 @@ def scenarios():
                                                          for i in range(1, len(S.said) + 1)))
 
 
-ACTIONS = ["press", "press", "press_other", "event", "event", "event", "ready", "status", "fresh", "needs", "house"]
+ACTIONS = ["press", "press", "press_other", "event", "event", "event", "ready", "status", "fresh", "needs", "house", "busy", "looking"]
 
 
 def schedule(rng):
     _, S = fresh_world()
     S.set("status", rng.choice([1, 2]))
+    throttle_ready = True
     for step in range(rng.randint(1, 60)):
         before = len(S.calls)
         state = S.outstanding()
@@ -272,10 +277,19 @@ def schedule(rng):
         a = rng.choice(ACTIONS)
         if a == "press" or a == "press_other":
             units = 20 if a == "press" else rng.choice([5, 301])
+            can = S.m.Can(2672, units, 124, 1)[0]
             S.press(2672, units, 124, 1)
             new = names(S, before)
             sends = [n for n in new if n in POSTS]
             confirms = [n for n in new if n in CONFIRMS]
+            # the question and the press agree (m.Can and the press are one function): a press it
+            # refuses does nothing; one it allows posts, confirms or reads the house, unless it met
+            # the throttle, which only the press reads
+            acted = bool(sends or confirms or "look" in new)
+            if can:
+                check("schedule: the question said a press would act and it did nothing", acted or not throttle_ready)
+            else:
+                check(f"schedule: the question refused a press that acted: {new}", not acted)
             if state is not None:
                 check(f"schedule: a post sent while one was {state}", not sends)
                 check(f"schedule: a confirm while {state}, or for another post",
@@ -294,7 +308,12 @@ def schedule(rng):
                 check("schedule: the house closing left a post outstanding", S.outstanding() is None)
                 S.set("house", True)
         elif a == "ready":
-            S.set("ready", rng.random() < 0.7)
+            throttle_ready = rng.random() < 0.7
+            S.set("ready", throttle_ready)
+        elif a == "busy":
+            S.set("busy", rng.random() < 0.3)
+        elif a == "looking":
+            S.set("looking", rng.random() < 0.3)
         elif a == "status":
             S.set("status", rng.choice([0, 1, 2]))
         elif a == "fresh":

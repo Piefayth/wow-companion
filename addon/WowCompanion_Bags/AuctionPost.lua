@@ -6,6 +6,9 @@
 -- An item posts when the bags' verdict is auction (WC.BagsEval.Verdict: never
 -- junk, keep, an upgrade, or held for a quest in the log) and it passes
 -- WC.BagsEval.Worth; at the house, one whose deposit it will not name stays.
+-- WC.AuctionCanPost(entry) is whether a press would post that entry of the plan now: true, nil, its
+-- price | false, why in a word ("Not taken", "Held", "No price", else the post path's own,
+-- WC.Trade.CanPost); Sell asks it for its rows and WCAuctionPost asks it first.
 -- WCAuctionPost(key) posts one kind (nil: the plan's first worth posting) at the asking price
 -- Sell set for it (WC.AuctionAsking), else the house's price, one
 -- a press: PostItem/PostCommodity need a hardware press, so its callers are a
@@ -213,20 +216,25 @@ function WC.AuctionPlan()
 	return plan
 end
 
-function WCAuctionPost(key)
-	if not open then return WC.Say("Open the auction house first.") end
-	local plan = WC.AuctionPlan()
-	local e
-	for _, x in ipairs(plan) do
-		if key == nil and x.post or key ~= nil and x.key == key then e = x break end
-	end
-	if not e then return WC.Say(key == nil and "Nothing left worth posting." or "That item is no longer in your bags.") end
-	if e.blocked then return WC.Say(("%s: %s."):format(e.link, e.blocked)) end
+function WC.AuctionCanPost(e)
+	if not e then return false, "Gone" end
+	if e.blocked then return false, "Not taken" end
 	-- what the plan holds back is never posted by one press: put it back first (the player's mark),
 	-- then it posts as any other (the Auction critique, 2026-12-04: the end of the list handed cross
 	-- to a kept item as "Post anyway")
-	if not e.post then return WC.Say(("%s is held back (%s): put it back first."):format(e.link, e.why or "held")) end
+	if not e.post then return false, e.unpriced and "No price" or "Held" end
 	local each = asking[e.key] or e.p
+	local ok, why = WC.Trade.CanPost(e.link, e.q, each, e.length)
+	if not ok then return false, why end
+	return true, nil, each
+end
+function WCAuctionPost(key)
+	local e
+	for _, x in ipairs(WC.AuctionPlan()) do
+		if key == nil and x.post or key ~= nil and x.key == key then e = x break end
+	end
+	local ok, why, each = WC.AuctionCanPost(e)
+	if not ok then return WC.Say(("Post: %s."):format(e and ("%s: %s"):format(e.link, why) or why)) end
 	sent = { link = e.link, q = e.q, each = each }
 	-- quiet: the page it is pressed on says each state of the post itself (WC.Trade.Posting)
 	WCAHPost(e.link, e.q, each, e.length, true)

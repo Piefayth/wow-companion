@@ -196,6 +196,56 @@ function FILL()
 end
 """
 
+AGREE = r"""
+-- a mailbox open on a full inbox with a draft ready to send and a bag item to attach: nothing refuses
+function SEND_ONE() WC.Mail.draft.to, WC.Mail.draft.subject = "Bank Alt", "x" WC.Mail.Send() end
+function AGREE_SET()
+	FILL()
+	FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", Enum.PlayerInteractionType.MailInfo)
+	SENDSLOTS, STACKS, CURSOR = {}, { { itemID = 2318, stackCount = 10 } }, nil
+	WC.Mail.draft.to, WC.Mail.draft.subject, WC.Mail.draft.money, WC.Mail.draft.cod = "Bank Alt", "x", 0, false
+	READ = WC.Mail.Inbox()
+end
+-- whatever was begun ends: the send answered, the command done, the collect over, the mailbox shut
+function AGREE_END()
+	PENDING = nil
+	FIRE("MAIL_SEND_SUCCESS")
+	FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", Enum.PlayerInteractionType.MailInfo)
+	TICK(2)
+end
+-- each press's question and the press itself, on the mail as the page read it (READ): the alt's mail
+-- (money and an item), Return for it
+local function word(ok, why) return ok and "yes" or tostring(why) end
+local QUESTION = {
+	collect = function() return WC.Mail.CanCollect() end,
+	money = function() return WC.Mail.CanTake(READ[5]) end,
+	item = function() return WC.Mail.CanTake(READ[5], READ[5].items[1]) end,
+	act = function() return WC.Mail.CanAct(READ[5]) end,
+	send = function() return WC.Mail.CanSend() end,
+	attach = function() return WC.Mail.CanAttach(0, 1) end,
+}
+local DO = {
+	collect = function() WC.Mail.Collect() end,
+	money = function() WC.Mail.Take(READ[5]) end,
+	item = function() WC.Mail.Take(READ[5], READ[5].items[1]) end,
+	act = function() WC.Mail.Return(READ[5]) end,
+	send = function() WC.Mail.Send() end,
+	attach = function() WC.Mail.Attach(0, 1) end,
+}
+function ASK(press) return word(QUESTION[press]()) end
+-- the press made: what it sent the game (a take, a return, a send, an attachment), "" for nothing
+function PRESS(press)
+	CALLS, SENT_ARGS = {}, nil
+	local slots, taking = #WC.Mail.Attached(), WC.Mail.Taking() ~= nil
+	DO[press]()
+	local sent = TAKECALLS()
+	if SENT_ARGS then sent = sent .. " send" end
+	if (WC.Mail.Taking() ~= nil) ~= taking then sent = sent .. " collect" end
+	if #WC.Mail.Attached() ~= slots then sent = sent .. " attach" end
+	return sent
+end
+"""
+
 WALK_OPEN = r"""
 local frame = EVENTS()
 local out = { heard = frame ~= nil }
@@ -434,6 +484,41 @@ def main():
     run("FILL() WowCompanionMarketDB.trades = {} WC.Mail.Collect() TICK(1) FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', %s) TICK(2)" % MAIL)
     want("the mailbox closing ends a collect, a take not read back not counted nor noted",
          (lua.eval("SAID[#SAID]"), lua.eval("COLLECTED()")), ("Mail: took 0. The mailbox closed.", ""))
+
+    # The questions and the presses agree (each press asks its question first): in every refusing
+    # state the question says no, in the word the page shows, and the press then sends the game
+    # nothing; with nothing refusing, each question says yes.
+    lua.execute(AGREE)
+    states = [
+        ("the mailbox shut", "FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', Enum.PlayerInteractionType.MailInfo)",
+         dict(collect="Not here", money="Not here", item="Not here", act="Not here", send="Not here", attach="Not here")),
+        ("a command the game has not finished", "PENDING = function() end",
+         dict(money="Busy", item="Busy", act="Busy", send="Busy")),
+        ("a collect running", "WC.Mail.Collect() CALLS = {}",
+         dict(collect="Busy", money="Busy", item="Busy", act="Busy", send="Busy")),
+        ("a send out", "SEND_ONE() PENDING = nil",
+         dict(collect="Busy", money="Busy", item="Busy", act="Busy", send="Busy")),
+        ("the bags full", "FREE = 0", dict(item="Bags full")),
+        ("a COD past the gold", "INBOX[5].cod, MONEY = 5000, 100 READ = WC.Mail.Inbox()", dict(item="Gold")),
+        ("the mail no longer at its place", "table.remove(INBOX, 1)", dict(money="Changed", item="Changed", act="Changed")),
+        ("no receiver", "WC.Mail.draft.to = ''", dict(send="No name")),
+        ("postage past the gold", "MONEY = 10", dict(send="Gold")),
+        ("every slot of the mail filled", "for i = 1, 12 do SENDSLOTS[i] = { itemID = 9, stackCount = 1 } end", dict(attach="Full")),
+        ("the bag item locked", "STACKS[1].isLocked = true", dict(attach="Locked")),
+    ]
+    presses = ("collect", "money", "item", "act", "send", "attach")
+    lua.execute("AGREE_SET()")
+    for press in presses:
+        want("nothing refusing: the question for %s" % press, lua.eval("ASK('%s')" % press), "yes")
+    for name, plant, refused in states:
+        lua.execute("AGREE_SET() " + plant)
+        for press in presses:
+            asked = lua.eval("ASK('%s')" % press)
+            if press in refused:
+                want("%s: the question for %s" % (name, press), asked, refused[press])
+            if asked != "yes":
+                want("%s: the press %s the question refused sent" % (name, press), lua.eval("PRESS('%s')" % press), "")
+        lua.execute("AGREE_END()")
 
     if problems:
         for p in problems:

@@ -4,7 +4,10 @@
 -- Sell, Posts, Buy; AT THE MAILBOX Inbox and Send (MailPlaces.lua); Errands. A door whose service
 -- is not here is dim (the player: "services you can't use at that moment should grey out"), never
 -- hidden, so the list keeps its shape; it still opens where reading is useful (Posts, Buy's reads,
--- the Inbox as last read), nothing inside pressing there. Away the same page answers "is it worth
+-- the Inbox as last read), nothing inside pressing there. Every row that presses asks its press's own
+-- question whether it can act now (WC.AuctionCanPost, WC.Trade.CanCancel, WC.Market.CanScan,
+-- WC.Errands.CanPress) and is given the answer's word when it cannot (ToolPage's cant: dim, no press,
+-- the word where cross is said); never a check of its own. Away the same page answers "is it worth
 -- going", every number with its age. Sell is the conveyor: the rows to post, cross posts the row (the player's press, the one
 -- post path: WCAuctionPost, Trade.lua's WCAHPost), left and right move its price along the ladder of
 -- the other sellers (AuctionBuy.lua's AskPlaces), square holds a row back or puts it back, and beside
@@ -26,8 +29,10 @@
 -- (Style.MoneyField) is gold, silver and copper side by side in the row, the d-pad the row's own until
 -- circle (tool:Edit): left and right the coin, up and down one fewer or more, cross types its number;
 -- never three rows for one value. A post's press is a quiet one (WC.Trade.Posting, Posted,
--- PostRefusal): Reading while the house's listings of the cursor's row are asked, Posting, Waiting,
--- House warns (cross posts anyway), House busy. Posts' cancel is held, never a tap (the tool page's
+-- PostRefusal): its own word and the wait light while what it began is out (Reading while the house's
+-- listings of the cursor's row are asked, Posting), House warns (cross posts anyway), No answer (cross
+-- asks again). Its hold waits on the house's throttle before it may be let go (press.ready). Posts'
+-- cancel is held, never a tap (the tool page's
 -- hold button, WCToolHold<tab>, acting on the release; with the mouse the button held on the row),
 -- its cost said first.
 local B = WC.AuctionBuy
@@ -152,27 +157,32 @@ local function wantLook(e, again)
 	end, key)
 end
 -- where a kind's post stands, said on the page it is pressed on (never in chat: the press is a
--- quiet one): whether cross posts now, its words, and the state's word when it is not "ready".
+-- quiet one) -> words (the press's, while a press would do something now), state (its row's own
+-- word), wait (what the row began is out: its post, the read of its listings), cant (why a press
+-- cannot act now: the press's own question, WC.AuctionCanPost).
 -- Only the row under the cursor asks the house for its listings (a list of rows each asking would
--- send a search a row as it opened): this is asked of that row alone.
-local function postState(e, asking, chosen)
-	local sum = money(asking * e.q)
+-- send a search a row as it opened), and never again by itself once a look read nothing (No answer:
+-- Refresh, or the press, asks again).
+-- a kind's own post out, in its row's word; nil when it is not
+local function postingWords(e)
 	local p = T().Posting()
-	if p and p.link == e.link then
-		if p.state == "warned" then return true, ("Post anyway for %s"):format(sum), "House warns" end
-		return false, nil, p.total and ("Posting %d of %d"):format(p.made or 0, p.total) or "Posting"
+	if p and p.link == e.link and p.state ~= "warned" then
+		return p.total and ("Posting %d of %d"):format(p.made or 0, p.total) or "Posting"
 	end
-	if not open() then return false end
-	if p then return false, nil, "Waiting" end
-	if not C_AuctionHouse.IsThrottledMessageSystemReady() then return false, nil, "House busy" end
+end
+local function postState(e, asking, chosen)
+	local p = T().Posting()
+	local posting = postingWords(e)
+	if posting then return nil, posting, true end
 	local _, as = lookOf(e)
-	if chosen and not T().Fresh(as) then
-		-- its last look read nothing: said, and asked again only by Refresh (square)
-		if T().LookFailed(as) and not T().Looking(as) then return false, nil, "No answer" end
-		wantLook(e)
-		return false, nil, "Reading"
-	end
-	return true, ("Post for %s"):format(sum)
+	local unread = open() and not T().Fresh(as)
+	if chosen and unread and not T().LookFailed(as) then wantLook(e) end
+	if unread and T().Looking(as) then return nil, "Reading", true end
+	local can, why = WC.AuctionCanPost(e)
+	if not can then return nil, nil, nil, why end
+	local sum = money(asking * e.q)
+	if p and p.link == e.link then return ("Post anyway for %s"):format(sum), "House warns" end
+	return ("Post for %s"):format(sum), (unread and T().LookFailed(as)) and "No answer" or nil
 end
 -- the house's last word on a kind's post, while it is news: a press that sent nothing, a post refused
 local function postNews(e, lines)
@@ -274,7 +284,7 @@ local function sellPlace(key)
 		if not e then return {} end
 		-- square at the house: the other sellers asked again now, what is shown kept whole until the new
 		-- look has ended
-		place.square = open() and { words = "Refresh", fn = function() wantLook(e, true) end } or nil
+		place.square = open() and not asked and { words = "Refresh", fn = function() wantLook(e, true) end } or nil
 		place.title, icon = e.name or itemName(e.id) or WAIT, C_Item.GetItemIconByID(e.id)
 		local asking = WC.AuctionAsking(key) or e.p
 		local rows = {}
@@ -306,14 +316,17 @@ local function sellPlace(key)
 			step = function(dir) WC.AuctionLasts(key, math.max(1, math.min(#lengths, e.length + dir))) end }
 		local post = { key = "post", name = "Post", inline = true, e = e }
 		if e.post then
-			local can, words, state = postState(e, asking, true)
-			post.right = state or money(asking * e.q)
-			if can then post.press = { words = words, secure = true, hold = WC.HOLD, fn = function() WCAuctionPost(key) end } end
-		else
-			post.detail, post.dim = e.why, true
-			if not e.blocked and not e.unpriced then
-				post.press = { words = "Put back", fn = function() WC.AuctionMark(key, "post") end }
+			local words, state, wait, cant = postState(e, asking, true)
+			post.right, post.wait, post.cant = state or money(asking * e.q), wait, cant
+			if words then
+				post.press = { words = words, secure = true, hold = WC.HOLD, ready = T().Ready, fn = function() WCAuctionPost(key) end }
 			end
+		elseif not e.blocked and not e.unpriced then
+			-- held back: cross puts it back (a row that acts is never dim)
+			post.detail, post.right = e.why, "held"
+			post.press = { words = "Put back", fn = function() WC.AuctionMark(key, "post") end }
+		else
+			post.detail, post.cant = e.why, select(2, WC.AuctionCanPost(e))
 		end
 		rows[#rows + 1] = post
 		-- a version none of which is up: the item's other versions, a level of their own
@@ -337,8 +350,15 @@ end
 -- at every draw: the collector's pauses, 9 ms, came from them): one press, one hold, one "Set up" for
 -- every row, each given the row it is pressed on; only the row under the cursor has words of its own
 local function postRow(it) WCAuctionPost(it.e.key) end
--- a post is held, as a buy and a cancel are (one press at the house, never a tap)
-local POST = { secure = true, hold = WC.HOLD, fn = postRow }
+-- a post is held, as a buy and a cancel are (one press at the house, never a tap), and its hold
+-- waits on the house's throttle
+local POST = { secure = true, hold = WC.HOLD, ready = function() return T().Ready() end, fn = postRow }
+-- A row to post that is not the cursor's: where its post stands (postState) asked as the row is
+-- drawn (ToolPage's late: asked for every row of a bag of 120 kinds at every draw otherwise)
+local function standing(row)
+	local words, _, wait, cant = postState(row.e, row.asking, false)
+	row.wait, row.cant, row.press = wait, cant, words and POST or nil
+end
 local HOLD = { words = "Hold back", fn = function(it) WC.AuctionMark(it.e.key, "hold") end }
 local PUT_BACK = { words = "Put back", fn = function(it) WC.AuctionMark(it.e.key, "post") end }
 local SET_UP
@@ -362,16 +382,15 @@ function selling.items()
 		local row = { key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id) or WAIT, e.q),
 			icon = C_Item.GetItemIconByID(e.id), tip = e.link or "item:" .. e.id, e = e }
 		if e.post then
-			row.right = money(asking)
 			row.label = first.post and "TO POST" or nil
 			first.post = false
 			if row.key == chosen then
 				-- the cursor's row: where its post stands, in its own words
-				local can, words, state = postState(e, asking, true)
-				if state then row.right = state end
-				if can then row.press = { words = words, secure = true, hold = WC.HOLD, fn = postRow } end
-			elseif open() then
-				row.press = POST
+				local words, state, wait, cant = postState(e, asking, true)
+				row.right, row.wait, row.cant = state or money(asking), wait, cant
+				if words then row.press = { words = words, secure = true, hold = WC.HOLD, ready = POST.ready, fn = postRow } end
+			else
+				row.asking, row.right, row.late = asking, postingWords(e) or money(asking), standing
 			end
 			row.square = HOLD
 			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(e, asking, dir)) end
@@ -385,13 +404,13 @@ function selling.items()
 			if otherVersions(e) then row.right = "none up" end
 			row.go = sellPlace(e.key)
 		else
-			-- held back: one compact line, the reason beside the name
+			-- held back: one compact line, the reason beside the name; cross puts it back (a row
+			-- that acts is never dim), one the house does not take cannot be
 			row.detail = e.why
 			row.inline = true
-			row.dim = true
 			row.label = first.held and "HELD BACK" or nil
 			first.held = false
-			if not e.blocked then row.press = PUT_BACK end
+			if e.blocked then row.cant = select(2, WC.AuctionCanPost(e)) else row.right, row.press = "held", PUT_BACK end
 		end
 		out[#out + 1] = row
 	end
@@ -438,9 +457,12 @@ function yours.items()
 		elseif a.status == "active" then
 			local row = { key = "auction:" .. a.auction, name = named(a),
 				right = money(a.each), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a }
-			if open() then
-				-- held, never a tap (the player, 2026-12-05): the legend's ring fills, the release cancels
+			-- held, never a tap (the player, 2026-12-05): the legend's ring fills, the release cancels
+			local can, why = T().CanCancel(a.auction)
+			if can then
 				row.press = { words = "Cancel", secure = true, hold = WC.HOLD, fn = function() WCAHCancel(a.auction) end }
+			else
+				row.cant = why
 			end
 			local run = (a.left and a.left < 1800) and runs.out or (beaten(a) and runs.beaten or runs.first)
 			run[#run + 1] = row
@@ -474,8 +496,8 @@ end
 -- Errands -------------------------------------------------------------------------------------------
 -- the open errands done at the house (WowCompanion_Errands' AtHouse, OptionalDeps: none without it): a
 -- buy or a post (a scan's is the Scan door's own); each its errand's own press (Errands' PressOf: its
--- macro through the same buy and post paths as the rest of the page, run as the errand's) at the house
--- alone, else a buy's Buy page for what it still wants; its state (Errands' Progress), or why its last
+-- macro through the same buy and post paths as the rest of the page, run as the errand's) while it
+-- can act (Errands' CanPress: at the house), else a buy's Buy page for what it still wants; its state (Errands' Progress), or why its last
 -- press failed; its item's chart beside it
 local ERRAND_ICON = [[Interface\Icons\INV_Misc_Note_01]]
 local errands = { id = "errands", title = "Errands", empty = "None open",
@@ -492,8 +514,9 @@ function errands.items()
 		local p = WC.Errands.Progress(e)
 		local row = { key = "errand:" .. e.id, name = e.text or WAIT, detail = WC.Errands.FailedWords(e) or progressWords(p),
 			icon = C_Item.GetItemIconByID(p.item), tip = "item:" .. p.item, item = p.item,
-			press = open() and WC.Errands.PressOf(e) or nil }
-		if not row.press and p.kind == "bought" then
+			press = WC.Errands.PressOf(e), cant = select(2, WC.Errands.CanPress(e)) }
+		-- a buy: where its press cannot act, cross opens the Buy page for what it still wants
+		if p.kind == "bought" then
 			local w = WC.Errands.Wanted(e)[1]
 			if w then row.go = X.BuyPlace(w.id, { units = w.units }) end
 		end
@@ -505,22 +528,21 @@ function errands.panel(t, item) X.Preview(t, item and item.item) end
 
 -- The Counter -------------------------------------------------------------------------------------
 local counter = { id = "counter", title = "Counter" }
--- the Scan door's words, and whether it presses now: the server's 15 minutes counted down to the
--- second (WC.Market.ScanWait, Market's own record of the last scan asked, across the account)
+-- the Scan door's words: the server's 15 minutes counted down to the second (WC.Market.ScanWait,
+-- Market's own record of the last scan asked, across the account); whether it presses now is
+-- Market's to say (CanScan)
 local function scanWords()
 	local own = Mk().Latest(house(), true)
 	local wait = math.ceil(Mk().ScanWait())
 	local mine = own and ago(own.taken) or "never"
-	if Mk().Reading() then return "reading", false end
-	if wait > 0 then return ("%s   next in %d:%02d"):format(mine, math.floor(wait / 60), wait % 60), false end
-	return mine, open()
+	if Mk().Reading() then return "reading" end
+	if wait > 0 then return ("%s   next in %d:%02d"):format(mine, math.floor(wait / 60), wait % 60) end
+	return mine
 end
+local SCAN = { words = "Scan", secure = true, fn = function() WCMarketScan() end }
 local function scanRow()
-	local row = { key = "scan", name = "Scan", icon = [[Interface\Icons\INV_Misc_Spyglass_02]] }
-	local words, press = scanWords()
-	row.detail = words
-	if press then row.press = { words = "Scan", secure = true, fn = function() WCMarketScan() end } end
-	return row
+	return { key = "scan", name = "Scan", icon = [[Interface\Icons\INV_Misc_Spyglass_02]], detail = scanWords(),
+		press = SCAN, cant = select(2, Mk().CanScan()) }
 end
 function counter.head()
 	-- the house by its banner; away from it, the age of its newest read, whoever made it (that the
@@ -564,7 +586,7 @@ function counter.items()
 	-- pressing there
 	local here, box = open(), WC.Mail.Open()
 	local out = { scanRow() }
-	out[1].label, out[1].dim = "AT THE HOUSE", not here
+	out[1].label = "AT THE HOUSE"
 	out[#out + 1] = { key = "selling", name = "Sell", detail = #sells > 0 and table.concat(sells, ", ") or "none",
 		right = post > 0 and money(about) or nil, icon = SELLING_ICON, go = selling, dim = not here }
 	out[#out + 1] = { key = "yours", name = "Posts", detail = #mine > 0 and table.concat(mine, ", ") or "none",
@@ -855,8 +877,8 @@ if WC.Companion and WC.Companion.AddTab then
 		-- what the tab's places show changes with the plans, the purchases and posts, the reads, the
 		-- errands (Buy's wanted), the house, the mail, the bags (Sell's rows) and the gold
 		tool = WC.ToolPage(p, counter, "Counter",
-			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AH_LOOK", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN",
-				"ERRANDS_CHANGED", "MAIL_TAKE", "MAIL_SEND" },
+			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AH_LOOK", "AH_CANCEL", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN",
+				"ERRANDS_CHANGED", "MAIL_TAKE", "MAIL_SEND", "MAIL_COMMAND" },
 			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
 				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
 				"MAIL_SEND_INFO_UPDATE" })
@@ -878,8 +900,8 @@ if WC.Companion and WC.Companion.AddTab then
 	end)
 end
 
--- the countdown: once a second while the Counter shows, the Scan row's words alone; a Draw only
--- when the door turns pressable (its press is the row's, laid by a Draw)
+-- the countdown: once a second while the Counter shows, the Scan row's words alone (and why it
+-- cannot press, the wait's seconds, for the legend); a Draw only when the door turns pressable
 local countdown, since = CreateFrame("Frame"), 0
 countdown:SetScript("OnUpdate", function(_, elapsed)
 	since = since + elapsed
@@ -888,8 +910,10 @@ countdown:SetScript("OnUpdate", function(_, elapsed)
 	if not (tool and tool.page.scroll:IsVisible() and tool:Top() == counter) then return end
 	for _, it in ipairs(tool.items or {}) do
 		if it.key == "scan" then
-			local words, press = scanWords()
-			if press ~= (it.press ~= nil) then return tool:Later() end
+			local words = scanWords()
+			local can, why = Mk().CanScan()
+			if can ~= (it.cant == nil) then return tool:Later() end
+			it.cant = why
 			if words ~= it.detail then
 				it.detail = words
 				local row = tool.list:RowOf("scan")

@@ -52,6 +52,9 @@
 --   WC.Errands.PressOf(errand) -> its press as a tool page's row takes it ({ words, secure, macro,
 --     before, hold }: its own button's macro, run as the errand's; a buy's held, WC.HOLD), nil when done
 --     or it has none
+--   WC.Errands.CanPress(errand) -> whether its press can act now: true | false, why in a word (false
+--     alone: it has no press). What it is done by says where: a buy, a post and a scan at the auction
+--     house, a step at the nearest mailbox at a mailbox; what any other press needs is its macro's own
 -- done: one or more of the kinds in KIND below, all given holding.
 -- This file is the list and its conditions. What shows it: ErrandsTracker.lua
 -- (under the board), ErrandsRoute.lua (the tab, and the press).
@@ -829,6 +832,12 @@ function E.PressOf(e)
 	if e.doneAt or not (e.press and e.press.macro) then return nil end
 	return { words = e.press.label or "Do it", secure = true, macro = e.press.macro, before = function() E.Pressing(e) end,
 		hold = e.done.bought and WC.HOLD or nil }
+end
+function E.CanPress(e)
+	if not E.PressOf(e) then return false end
+	if (e.done.bought or e.done.posted or e.done.scanned) and not WC.Market.Open() then return false, "Not here" end
+	if e.place and e.place.nearest == "mailbox" and not WC.Mail.Open() then return false, "Not here" end
+	return true
 end
 -- an errand's press about to run its macro (its step's button, ErrandsRoute.lua): the auction
 -- house's press it makes is the errand's (WC.Trade.By), and a failure kept from its last press goes

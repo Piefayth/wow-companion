@@ -76,7 +76,8 @@ WC = {
 		Rule = function() return { margin = 1.1, gain = 0, length = 1 } end,
 		Cut = function() return 0.05 end, TITLE = {},
 	},
-	Trade = { Listings = function() return LISTINGS end, Lengths = function() return { "2 Hours", "8 Hours", "24 Hours" } end },
+	Trade = { Listings = function() return LISTINGS end, Lengths = function() return { "2 Hours", "8 Hours", "24 Hours" } end,
+		CanPost = function() return true end },
 	AuctionLength = { For = function() return 2 end },
 	SettingsPage = { Add = function() end },
 }

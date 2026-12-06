@@ -506,13 +506,13 @@ WC.Market = {
 	-- listings; exact and local, nothing asked of the game (an item key's isEquipment was nil for an item
 	-- not yet cached, which left it unpriced, 2026-12-06)
 	Version = function(link) return bonusesOf(link) or "" end,
-	-- whether a press may scan now: true | false, why in a word (the server's wait as what is left of
-	-- it, "14:32"); the page asks it for its row and Scan asks it first, so the two cannot disagree
+	-- whether a press may scan now: true | false, why in a word (the server's wait with what is left
+	-- of it, "Wait 14:32"); the page asks it for its row and Scan asks it first, so the two cannot disagree
 	CanScan = function()
 		if not house then return false, "Not here" end
 		if reading or asked then return false, "Reading" end
 		local wait = math.ceil(WC.Market.ScanWait())
-		if wait > 0 then return false, ("%d:%02d"):format(math.floor(wait / 60), wait % 60) end
+		if wait > 0 then return false, ("Wait %d:%02d"):format(math.floor(wait / 60), wait % 60) end
 		return true
 	end,
 	-- a scan of the house open now, the player's press: true, or nil and why not

@@ -6,7 +6,7 @@
 -- stops down a vine, a joint and a number at each (ticked and dim when done, the stop headed to lit),
 -- its steps under each (a tick when done, an open ring while not), always open; beside them the route:
 -- the stops on the chosen stop's map, a joint at each, the legs between them, the player's arrow. Cross is the step's one thing (its own
--- button's macro, the errand's press); square is Guide here (WC.Errands.Aim). Places on the tab's
+-- button's macro, the errand's press, while it can act: WC.Errands.CanPress, else the row is dim and says why); square is Guide here (WC.Errands.Aim). Places on the tab's
 -- stack (WC.ToolPage): the trail says where, circle says where it goes, one cursor every press reads.
 -- The route's map art is Harvest_Checklist's MapArt when it is loaded (OptionalDeps).
 -- Tested by `python -I tools/test_errands_route.py`.
@@ -184,7 +184,7 @@ local function planPlace(plan)
 					for _, x in ipairs(s.steps) do d = d or yards(x) end
 					row.label = { text = s.name or "A stop", right = d or (s.where and "" or "place not read yet"), big = true }
 				end
-				row.press = E.PressOf(e)
+				row.press, row.cant = E.PressOf(e), select(2, E.CanPress(e))
 				if not e.doneAt and E.Where(e) then
 					row.square = { words = "Guide here", fn = function() E.Aim(e) end }
 				end
@@ -341,7 +341,9 @@ function front.panel(t, item)
 end
 WC.Companion.AddTab("Errands", function(p)
 	-- the errands changed or were measured again: the place shown drawn again
-	tool = WC.ToolPage(p, front, "Errands", { "ERRANDS_CHANGED", "ERRANDS_MEASURED" })
+	-- (the house and the mailbox opening and closing change which steps can be pressed)
+	tool = WC.ToolPage(p, front, "Errands", { "ERRANDS_CHANGED", "ERRANDS_MEASURED" },
+		{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" })
 	routeFrame()
 	route.frame:Hide()
 end)

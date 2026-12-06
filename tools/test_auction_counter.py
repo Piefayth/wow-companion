@@ -339,6 +339,15 @@ WC = {
 	Market = {
 		Open = function() return OPEN end, Home = function() return "Horde" end,
 		Latest = function() return SCAN end, ScanWait = function() return 0 end, Reading = function() return nil end,
+		-- the scan's question, as Market's: a refusal planted (CANT.scan), away, a scan being read, the server's wait
+		CanScan = function()
+			if CANT.scan then return false, CANT.scan end
+			if not OPEN then return false, "Not here" end
+			if WC.Market.Reading() then return false, "Reading" end
+			local wait = math.ceil(WC.Market.ScanWait())
+			if wait > 0 then return false, ("Wait %d:%02d"):format(math.floor(wait / 60), wait % 60) end
+			return true
+		end,
 		Evidence = function(_, id) return id == 3820 and { normal = 200, perDay = 30 } or { normal = 180, sold = 190, perDay = 60 } end,
 		-- every item has a history, so each page's chart is drawn (with none, a removed chart method passed, 2026-12-05)
 		Reads = function() return { { taken = NOW - 3600, hourly = true, items = 7000 }, { taken = NOW - 7200, hourly = false, items = 6900 }, { taken = NOW - 90000, hourly = false }, { taken = NOW - 91000, hourly = true }, { taken = NOW - 3 * 86400 - 100, hourly = false } } end,
@@ -390,7 +399,11 @@ WC.Trade = {
 		if LOOK and LOOK.id == id then return LOOK end
 		if not NOLOOKS and not seconds then return { id = id, rows = {} } end
 	end,
-	Look = function(id, _, key) ASKED_LOOKS[#ASKED_LOOKS + 1] = key and WC.Trade.As(key) or id end,
+	-- (sent at once: it is being read until the test ends it, LOOKING = nil)
+	Look = function(id, _, key)
+		LOOKING = key and WC.Trade.As(key) or id
+		ASKED_LOOKS[#ASKED_LOOKS + 1] = LOOKING
+	end,
 	Stale = function(id) STALED = id if LOOK and LOOK.id == id then LOOK = nil end end,
 	Looking = function(id) return LOOKING == id end,
 	LookKey = function(id, loc)
@@ -417,7 +430,41 @@ WC.Trade = {
 	CancelPurchase = function(why) CANCELLED = why end,
 	Me = function() return "Test Character" end, Record = function() return RECORD or {} end,
 	Lengths = function() return { "12 Hours", "24 Hours", "48 Hours" } end,
+	-- The presses' questions, as Trade's: a refusal planted (CANT.buy, CANT.post, CANT.cancel: any word,
+	-- as any state of the model's would give), else what this stand-in's own state refuses: away, a
+	-- press of ours out, the gold
+	CanBuy = function(id, units, total)
+		if CANT.buy then return false, CANT.buy end
+		if not OPEN then return false, "Not here" end
+		if (PENDING and PENDING.state == "sent") or POSTING then return false, "Busy" end
+		if total and total > GOLD then return false, "Gold" end
+		return true
+	end,
+	CanPost = function(item)
+		if CANT.post then return false, CANT.post end
+		if not OPEN then return false, "Not here" end
+		if POSTING and not (POSTING.state == "warned" and POSTING.link == item) then return false, "Busy" end
+		if PENDING and PENDING.state == "sent" then return false, "Busy" end
+		return true
+	end,
+	CanCancel = function(auction)
+		if CANT.cancel then return false, CANT.cancel end
+		if not OPEN then return false, "Not here" end
+		if (PENDING and PENDING.state == "sent") or POSTING then return false, "Busy" end
+		return true
+	end,
+	Ready = function() return not THROTTLED end,
 }
+CANT = {}
+-- the plan's own question, as AuctionPost.lua's
+WC.AuctionCanPost = function(e)
+	if not e then return false, "Gone" end
+	if e.blocked then return false, "Not taken" end
+	if not e.post then return false, e.unpriced and "No price" or "Held" end
+	local ok, why = WC.Trade.CanPost(e.link)
+	if not ok then return false, why end
+	return true
+end
 """
 
 WALK = r"""
@@ -437,6 +484,22 @@ local tool = WC.AuctionBuying.tool
 -- the panel as tall as the window's Large size leaves it: every part of a panel has its room
 tool.detail:SetHeight(560)
 local out = {}
+-- The one rule (ToolPage's cant), held at every draw of every place this walk shows: a dim row has no
+-- press, and a row whose press cannot act is dim
+out.rule = ""
+do
+	local draw = tool.Draw
+	tool.Draw = function(self, ...)
+		draw(self, ...)
+		for _, row in pairs(self.list.painted) do
+			local it = row.entry
+			if it and row.shown ~= false then
+				local press, cant = self.PressOf(it), self.CantOf(it)
+				if (row.dim and press) or (cant and not row.dim) then out.rule = out.rule .. self:Top().id .. ":" .. tostring(it.key) .. " " end
+			end
+		end
+	end
+end
 -- a run of rows never holds pictures and glyphs both (Style.IconKind): every place drawn is asked
 out.mixed = ""
 do
@@ -628,6 +691,7 @@ out.reading_other = rowOf("sell:2318").right
 out.reading_asked = table.concat(ASKED_LOOKS, ",")
 -- its look read nothing (the house never answered): said, never asked again at each draw; Refresh asks
 FAILED = { ["4234:0:7"] = { why = "LOOK 4234:0:7: the house did not answer in 5 s." } }
+LOOKING = nil
 local asked1 = #ASKED_LOOKS
 tool:Draw()
 tool:Draw()
@@ -643,6 +707,7 @@ out.posting_right, out.posting_button = rowOf("sell:4234").right, pad.crossButto
 tool.chosen = "sell:2318"
 tool:Draw()
 out.waiting_right, out.waiting_button = rowOf("sell:2318").right, pad.crossButton()
+out.waiting_says = prompt("PAD1")
 tool.chosen = "sell:4234"
 POSTING = { link = "L4234", state = "warned" }
 tool:Draw()
@@ -906,7 +971,7 @@ RECORD = nil
 -- short of gold: the Buy row dim, no press
 GOLD = 100
 tool:Draw()
-out.poor_dim, out.poor_button = rowOf("buy").dim, pad.crossButton()
+out.poor_dim, out.poor_button = tool.list:RowOf("buy").dim, pad.crossButton()
 GOLD = 100000
 PENDING = { id = 4234, n = 32, state = "priced", total = 5920 }
 tool:Pop()
@@ -997,11 +1062,11 @@ do
 	UnitGUID = function() return "Player-1" end
 	LOOK.bids[1].bidder = "Player-1"
 	tool:Draw()
-	out.bid_highest = tostring(rowOf("place").dim) .. " " .. tostring(rowOf("place").press ~= nil)
+	out.bid_highest = tostring(tool.list:RowOf("place").dim) .. " " .. tostring(tool.PressOf(rowOf("place")) ~= nil)
 	LOOK.bids[1].bidder = nil
 	LOOK.bids[1].minBid = 0
 	tool:Draw()
-	out.bid_none = tostring(rowOf("place").dim)
+	out.bid_none = tostring(tool.list:RowOf("place").dim)
 	LOOK.bids[1].minBid = 50
 	-- the house read again: the auction as last read kept, never "gone"; a fresh look without it, gone
 	local kept = LOOK
@@ -1513,7 +1578,7 @@ do
 end
 -- the house's doors: lit at the house, dim away
 do
-	local function dims() local t = {} for _, k in ipairs({ "scan", "selling", "yours", "buying" }) do t[#t + 1] = tostring(door(k).dim) end return table.concat(t, ",") end
+	local function dims() local t = {} for _, k in ipairs({ "scan", "selling", "yours", "buying" }) do t[#t + 1] = tostring(tool.list:RowOf(k).dim) end return table.concat(t, ",") end
 	out.house_here = dims()
 	local was = OPEN
 	OPEN = nil
@@ -1620,7 +1685,7 @@ pad.cross()
 OPEN = nil
 tool:Draw()
 local away = 0
-for _, it in ipairs(tool.items) do if it.press then away = away + 1 end end
+for _, it in ipairs(tool.items) do if tool.PressOf(it) then away = away + 1 end end
 out.errands_away = away
 OPEN = "Horde"
 tool:Home()
@@ -2207,6 +2272,149 @@ return out
 # what its key clicks: the post, the buy, a listing's buy, an errand's own macro (its errand named
 # first), a cancel held on its button its time; a value to step is two arrows; a right click is
 # triangle (the bus's PAGE_MENU); a row with nothing to do takes no light.
+RULE = r"""
+-- The one rule (ToolPage's cant: "dim means can't act now"): for each press of the tab, each refusing
+-- state planted (a word from the press's own question): its row is dim, cross is no button and no
+-- press, the legend says the word, dim, in the press's place; unplanted, the press is back. And at
+-- every draw of every place this walk showed (the hook at its top), no dim row had a press and no row
+-- that could not act stood lit.
+do
+	local faults = {}
+	local function at(key)
+		tool.chosen = key
+		tool:Draw()
+		local it = tool:Chosen()
+		local row = tool.list:RowOf(key)
+		local said, dim
+		for _, p in ipairs(pad.prompts()) do if p[1] == "PAD1" then said, dim = p[2], p.dim == true and p.cant == true end end
+		return it, row, said, dim
+	end
+	-- cross pressed every way it can be: a tap, a held press let go, the secure button's macro
+	local function pressed(it)
+		local n = #PRESSED
+		if it.go == nil then pad.cross() end -- (a row that also opens a place: cross opens it)
+		HOLD_CROSS(1)
+		WCToolPress("Counter")
+		return #PRESSED - n
+	end
+	local function holds(name, key, plant, word, unplant)
+		plant()
+		local it, row, said, dim = at(key)
+		if not it then faults[#faults + 1] = name .. ": no row " .. key return unplant() end
+		if not (row and row.dim) then faults[#faults + 1] = name .. ": its row is not dim" end
+		if tool.PressOf(it) or pad.crossButton() then faults[#faults + 1] = name .. ": its row still has a press" end
+		if pressed(it) ~= 0 then faults[#faults + 1] = name .. ": cross acted" end
+		if it.go == nil and not (said == word and dim) then faults[#faults + 1] = ("%s: the legend says %s, wanted %s, dim"):format(name, tostring(said), word) end
+		if tool.hold and not tool.hold.upAt then faults[#faults + 1] = name .. ": a hold was begun" end
+		unplant()
+		it, row = at(key)
+		if not (it and tool.PressOf(it)) or (row and row.dim) then faults[#faults + 1] = name .. ": unplanted, no press again" end
+	end
+	local function plant(what, word) return function() CANT[what] = word end, word, function() CANT[what] = nil end end
+	PLAN = { { key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 32, p = 185, post = true },
+		{ key = "2318", id = 2318, link = "L2318", name = "Light Leather", q = 15, p = 110, post = true } }
+	MARKS, ASK, UNITS, LASTS, NOLOOKS, FAILED, LOOKING, POSTING, PENDING, THROTTLED = {}, {}, {}, {}, nil, nil, nil, nil, nil, nil
+	LISTINGS = { { auction = 7, id = 4234, units = 20, each = 185, total = 3700, status = "active", left = 7000 } }
+	OPEN, GOLD = "Horde", 100000
+	tool:Home()
+	-- the Counter's Scan: away, a scan being read, the server's wait, and any word of Market's
+	holds("scan, planted", "scan", plant("scan", "Busy"))
+	holds("scan, away", "scan", function() OPEN = nil end, "Not here", function() OPEN = "Horde" end)
+	local reading, wait = WC.Market.Reading, WC.Market.ScanWait
+	holds("scan, one being read", "scan", function() WC.Market.Reading = function() return 0 end end, "Reading", function() WC.Market.Reading = reading end)
+	holds("scan, the server's wait", "scan", function() WC.Market.ScanWait = function() return 125 end end, "Wait 2:05", function() WC.Market.ScanWait = wait end)
+	-- Sell: the cursor's row, and its Sell page's Post
+	local function into(key) tool:Home() tool.chosen = key tool:Draw() pad.cross() end
+	into("selling")
+	holds("sell, planted", "sell:4234", plant("post", "Busy"))
+	holds("sell, away", "sell:4234", function() OPEN = nil end, "Not here", function() OPEN = "Horde" end)
+	holds("sell, a purchase out", "sell:4234", function() PENDING = { id = 1, n = 1, state = "sent" } end, "Busy", function() PENDING = nil end)
+	holds("sell, another post out", "sell:4234", function() POSTING = { link = "L2318", state = "sent" } end, "Busy", function() POSTING = nil end)
+	-- a row that is not the cursor's is dim with it (its question asked as it is drawn)
+	CANT.post = "Busy"
+	at("sell:4234")
+	if not tool.list:RowOf("sell:2318").dim then faults[#faults + 1] = "sell: a row not under the cursor stood lit while it could not post" end
+	CANT.post = nil
+	at("sell:4234")
+	if tool.list:RowOf("sell:2318").dim then faults[#faults + 1] = "sell: a row not under the cursor stayed dim" end
+	-- a held-back row acts (Put back): never dim, its word "held"
+	MARKS["2318"] = "hold"
+	local held, heldRow = at("sell:2318")
+	if heldRow.dim or not tool.PressOf(held) or held.right ~= "held" then faults[#faults + 1] = "sell: a held-back row is dim, or has no Put back, or no word" end
+	MARKS["2318"] = nil
+	tool.chosen = "sell:4234"
+	tool:Draw()
+	pad.triangle()
+	holds("the Sell page's post, planted", "post", plant("post", "Gold"))
+	-- Posts: a cancel
+	into("yours")
+	holds("cancel, planted", "auction:7", plant("cancel", "Gold"))
+	holds("cancel, away", "auction:7", function() OPEN = nil end, "Not here", function() OPEN = "Horde" end)
+	holds("cancel, a purchase out", "auction:7", function() PENDING = { id = 1, n = 1, state = "sent" } end, "Busy", function() PENDING = nil end)
+	-- Buy: a commodity's Buy, a listing's, a bid
+	LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
+	tool:Home()
+	tool:Push(WC.AuctionBuying.BuyPlace(4234))
+	holds("buy, planted", "buy", plant("buy", "Busy"))
+	holds("buy, short of gold", "buy", function() GOLD = 1 end, "Gold", function() GOLD = 100000 end)
+	holds("buy, a post out", "buy", function() POSTING = { link = "L2318", state = "sent" } end, "Busy", function() POSTING = nil end)
+	holds("buy, none up", "buy", function() LOOK.rows = {} end, "None up", function() LOOK.rows = { { each = 179, units = 12 } } end)
+	LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 1, auctionID = 501, link = "cinch-monkey", left = 2, minBid = 40 },
+		{ each = 120, units = 1, auctionID = 502, link = "cinch-monkey", left = 2 } }, bids = {} }
+	tool:Home()
+	tool:Push(WC.AuctionBuying.BuyPlace(9999))
+	holds("a listing, planted", "listing:501", plant("buy", "Busy"))
+	holds("a listing, short of gold", "listing:501", function() GOLD = 1 end, "Gold", function() GOLD = 100000 end)
+	-- one listing being bought: every other is dim while it is out, its own row waits (never dim)
+	PENDING = { id = 9999, n = 1, state = "sent", auctionID = 501 }
+	local _, other = at("listing:502")
+	local mine = tool.list:RowOf("listing:501")
+	if not other.dim or mine.dim or tool.PressOf(mine.entry) then faults[#faults + 1] = "a purchase out: the other listing lit, or its own row dim or pressing" end
+	PENDING = nil
+	at("listing:501")
+	pad.triangle()
+	holds("a bid, planted", "place", plant("buy", "Busy"))
+	holds("a bid, short of gold", "place", function() GOLD = 1 end, "Gold", function() GOLD = 100000 end)
+	-- an errand's press (the Counter's Errands): away from the house, dim; a held one in a fight
+	-- begins no hold (nothing fills for nothing) and its row says why
+	into("errands")
+	holds("an errand, away", "errand:4", function() OPEN = nil end, "Not here", function() OPEN = "Horde" end)
+	holds("a held errand in a fight", "errand:2", function() FIGHT = true end, "Fight", function() FIGHT = false end)
+	-- Refresh (square) is gone while a look is out
+	LOOK = { id = 3820, commodity = true, rows = { { each = 179, units = 12 } } }
+	tool:Home()
+	tool:Push(WC.AuctionBuying.BuyPlace(3820))
+	tool:Draw()
+	local before = pad.squareLabel()
+	pad.square()
+	tool:Draw()
+	if before ~= "Refresh" or pad.squareLabel() ~= nil then faults[#faults + 1] = ("Refresh: %s then %s, wanted Refresh then none"):format(tostring(before), tostring(pad.squareLabel())) end
+	if LOOK_DONE then LOOK_DONE() end
+	tool:Draw()
+	if pad.squareLabel() ~= "Refresh" then faults[#faults + 1] = "Refresh: not back once the look ended" end
+	-- a post's hold waits on the house's throttle: held its time it is not yet to be let go, and let
+	-- go then it posts nothing; ready, it says Release and posts
+	LOOK = nil
+	into("selling")
+	at("sell:4234")
+	local hb = _G.WCToolHoldCounter
+	local n = #PRESSED
+	THROTTLED = true
+	hb.scripts.PreClick(hb, "LeftButton", true)
+	BASE = BASE + 1
+	local waiting = prompt("PAD1")
+	THROTTLED = nil
+	local ready = prompt("PAD1")
+	THROTTLED = true
+	hb.scripts.PreClick(hb, "LeftButton", false)
+	WCToolRelease("Counter")
+	THROTTLED = nil
+	out.throttle_hold = ("%s|%s|%d"):format(tostring(waiting), tostring(ready), #PRESSED - n)
+	out.rule_faults = table.concat(faults, "; ")
+	tool:Home()
+end
+"""
+
 MOUSE_WALK = r"""
 local tool = WC.AuctionBuying.tool
 local pad = PAGE.pad
@@ -2464,7 +2672,7 @@ def main():
                 "press = { label = 'Post', macro = '/run WCAHPost(2318)' } }, "
                 "{ id = 3, text = 'no purchase', done = { visit = { npc = 5 } } } } end "
                 "function E.Pressing(e) PRESSING = e.id end")
-    for name in ("Wanted", "BoughtOf", "FailedWhy", "FailedWords", "PressOf", "AtHouse", "Progress"):
+    for name in ("Wanted", "BoughtOf", "FailedWhy", "FailedWords", "PressOf", "CanPress", "AtHouse", "Progress"):
         fn = re.search(r"(?ms)^function E\.%s\(.*?^end$" % name, errands)
         if not fn:
             sys.exit("E.%s not found in Errands.lua" % name)
@@ -2483,7 +2691,7 @@ def main():
         lua.execute(open(path, encoding="utf-8").read())
     lua.execute("PAGE = CreateFrame('Frame') PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
     lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
-    o = lua.execute(WALK)
+    o = lua.execute(WALK.replace("\nreturn out", RULE + "\nreturn out"))
     # the window's keys and foot (WindowKeys.lua), the page the window shows
     lua.execute("WC.Window = {} "
                 "WINDOW = { currentTab = 2, pages = { [2] = PAGE } } "
@@ -2507,7 +2715,7 @@ def main():
     want("the Counter's doors, in a visit's order, Errands last", o["counter"], "scan,selling,yours,buying,inbox,send,errands")
     want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX,ERRANDS")
     want("Errands: the house's errands, each its state or why it failed, its own press", o["errands"],
-         "errand:1[1 of 2 bought~nil~true],errand:2[2 of 5 bought~/run WCAHBuy(4234, 3)~false],"
+         "errand:1[1 of 2 bought~nil~true],errand:2[2 of 5 bought~/run WCAHBuy(4234, 3)~true],"
          "errand:4[|cffff806bFailed: house busy|r~/run WCAHPost(2318)~false]")
     want("Errands' rows have their panel beside them", o["errands_layout"], "split")
     want("the Errands door counts the open and the failed apart", o["errands_door"], "2 open, 1 failed")
@@ -2633,12 +2841,18 @@ def main():
     if not str(o["ready_words"]).startswith("Post for "):
         problems.append("the look in: cross says %r, wanted 'Post for <sum>'" % o["ready_words"])
     want("a post outstanding: its row says so, no press", (o["posting_right"], o["posting_button"]), ("Posting", None))
-    want("another row meanwhile waits", (o["waiting_right"], o["waiting_button"]), ("Waiting", None))
+    want("another row meanwhile cannot post: its price kept, no press, the legend says why",
+         (o["waiting_right"], o["waiting_button"], o["waiting_says"]), ("110c", None, "Busy"))
     want("the house's warning: the row says so", o["warned_right"], "House warns")
     want("the house's warning: cross is the secure press again", o["warned_button"], "WCToolHoldCounter")
     if not str(o["warned_words"]).startswith("Post anyway for "):
         problems.append("the house's warning: cross says %r, wanted 'Post anyway for <sum>'" % o["warned_words"])
-    want("the house throttled: the row says so, no press", (o["busy_right"], o["busy_button"]), ("House busy", None))
+    want("the house throttled: no row follows it (it is not ready under a second after every message)",
+         (o["busy_right"], o["busy_button"]), ("185c", "WCToolHoldCounter"))
+    want("a post's hold waits on the throttle: held its time not yet Release, let go then nothing posted",
+         o["throttle_hold"], "Post for 5920c|Release|0")
+    want("the one rule at every draw of the walk: no dim row presses, no row that cannot act is lit", o["rule"], "")
+    want("each press of the tab, each refusing state planted: dim, no press, why where cross is said", o["rule_faults"], "")
     want("a press that sent nothing: why, on the panel", o["refusal_shown"], True)
     want("triangle on a row names its Sell page", o["more_words"], "Set up")
     want("the trail in a Sell page", o["sell_trail"], "Counter  >  Sell  >  Heavy Leather")

@@ -36,8 +36,9 @@
 -- sum the house's with its seconds, the next press buying at it); an item that is not a commodity is
 -- its actual listings, each a row with what is its own (its version, time left; beside it how many
 -- alike, its seller when the house gives one, gear against what is worn), one press on the one chosen
--- (`WCAHBuyListing`); few words: short of gold is the Buy row dim, a purchase's answer that row's own
--- for a moment, every refusal of the house in words; a look asks the house for more rows a few batches
+-- (`WCAHBuyListing`); few words: a row whose press cannot act now is dim, why asked of the press's own
+-- question (`WC.Trade.CanBuy`: not here, another press out, short of gold) and said where cross is, a
+-- purchase's answer that row's own for a moment, every refusal of the house in words; a look asks the house for more rows a few batches
 -- deep (`look.full`) and is dropped when a purchase, post or cancel of ours changed it
 -- (`WC.Trade.Stale`), so the page asks again; away from the house read only)
 local B = WC.AuctionBuy
@@ -924,7 +925,7 @@ for k, v in pairs(Enum.AuctionHouseError or {}) do REFUSED_NAMES[v] = k end
 -- expect); a dearer price is held, the row's sum the house's with its seconds, and the next press
 -- buys at it. An item that is not a commodity: its actual listings, each a row to pick with what
 -- is its own (its version, its time left), the same one press on the one chosen. Few words: the
--- sum is on the Buy row, short of gold is that row dim, a purchase's answer the row's own for a
+-- sum is on the Buy row, a Buy that cannot act now is dim (WC.Trade.CanBuy), a purchase's answer the row's own for a
 -- moment. opts: { units (opened at that many), limit (a plan's: the ladder stops there) }
 function X.BuyPlace(id, opts)
 	opts = opts or {}
@@ -973,7 +974,7 @@ function X.BuyPlace(id, opts)
 		if r and r.id == id and r.at and time() - r.at < 60 then return B.Refused(r.err, REFUSED_NAMES) end
 	end
 	-- square at the house: the house asked again now; the listings shown stay whole until the new look
-	-- has ended (Trade's AH_LOOK then)
+	-- has ended (Trade's AH_LOOK then); no square while a look is out (it would ask nothing)
 	local refresh = { words = "Refresh", fn = function() ask(id) end }
 	-- One auction's Bid page (Blizzard's bid frame): the bid, a sum set as Sell's price is (X.MoneyRow),
 	-- from the least the house takes (its minBid); then the bid itself, held as a buy is, at or over the
@@ -1017,12 +1018,13 @@ function X.BuyPlace(id, opts)
 			local outright = buyout and amount >= buyout
 			local press = { key = "place", name = outright and "Buy" or "Place bid", inline = true,
 				right = sending and "Bidding" or money(outright and buyout or amount), wait = sending or nil }
+			-- the bid, while one may be placed now: never over the player's own high bid, nor where the
+			-- house takes none; else the purchase path's own question
 			local highest = a.bidder ~= nil and a.bidder == UnitGUID("player")
-			if open() and not sending then
-				if highest or least == 0 or (outright and buyout or amount) > GetMoney() then press.dim = true
-				else press.press = { words = outright and "Buy" or "Bid", secure = true, hold = WC.HOLD,
-					fn = function() WCAHBid(auctionID, amount, id) end } end
-			end
+			local cost = outright and buyout or amount
+			press.press = { words = outright and "Buy" or "Bid", secure = true, hold = WC.HOLD,
+				fn = function() WCAHBid(auctionID, amount, id) end }
+			press.cant = highest and "Yours" or least == 0 and "No bids" or select(2, T().CanBuy(id, 1, cost, cost, auctionID))
 			rows[2] = press
 			return rows
 		end
@@ -1059,9 +1061,9 @@ function X.BuyPlace(id, opts)
 				if mine and mine.auctionID == r.auctionID then
 					row.right = "Buying"
 					row.wait = true
-				elseif not r.mine and r.auctionID and open() then
-					if GetMoney() < r.each then row.dim = true
-					else row.press = { words = "Buy", secure = true, hold = WC.HOLD, fn = function() WCAHBuyListing(r.auctionID, r.each, id) end } end
+				elseif r.auctionID then
+					row.press = { words = "Buy", secure = true, hold = WC.HOLD, fn = function() WCAHBuyListing(r.auctionID, r.each, id) end }
+					row.cant = r.mine and "Yours" or select(2, T().CanBuy(id, 1, r.each, r.each, r.auctionID))
 				end
 				-- a listing that also takes bids: triangle is its Bid page
 				if (r.minBid or 0) > 0 and r.auctionID and not r.mine and open() then row.more = BID end
@@ -1122,7 +1124,7 @@ function X.BuyPlace(id, opts)
 			icon = place.icon, panel = function(tool_, item) return place.panel(tool_, item) end,
 			tip = function() return B.VersionLink(id, bonus) end }
 		function vp.items()
-			vp.square = open() and refresh or nil
+			vp.square = open() and not looking[id] and refresh or nil
 			vp.title = X.VersionName(id, bonus)
 			local l, scan = state()
 			local pend = T().Pending()
@@ -1135,7 +1137,7 @@ function X.BuyPlace(id, opts)
 		return vp
 	end
 	place.items = function(tool)
-		place.square = open() and refresh or nil
+		place.square = open() and not looking[id] and refresh or nil
 		local l, scan = state()
 		place.title = itemName(id) or place.title
 		local pend = T().Pending()
@@ -1203,14 +1205,12 @@ function X.BuyPlace(id, opts)
 		elseif mine then
 			buy.right = "Asking"
 		end
-		if open() and l and up > 0 and not got and not (mine and mine.state ~= "priced") then
-			if (quoted or total) > GetMoney() then
-				buy.dim = true
-			else
-				buy.press = { words = "Buy", secure = true, hold = WC.HOLD, fn = function() WCAHPrice(id, n, opts.limit, total) end }
-			end
-		elseif not (open() and l) then
-			buy.dim = true
+		-- the press, while one may buy now: never with none up, nor at the house before its listings
+		-- are read; else the purchase path's own question
+		if not got then
+			buy.press = { words = "Buy", secure = true, hold = WC.HOLD, fn = function() WCAHPrice(id, n, opts.limit, total) end }
+			buy.cant = up == 0 and "None up" or (open() and not l) and (T().FailedItem(id) and "No answer" or "Reading")
+				or select(2, T().CanBuy(id, n, quoted or total, opts.limit))
 		end
 		rows[2] = buy
 		place.rungs, place.reach = rungs, sel and sel.r or 0
@@ -1290,7 +1290,7 @@ function X.front.items(tool)
 		if X.found and X.found.rows == found and X.found.said == said then return X.found.out end
 	end
 	-- the names the game has still to send, what Find cannot match yet, said on the field
-	out[#out + 1] = { key = "find", name = X.query ~= "" and X.query or "Search", dim = X.query == "", field = "search",
+	out[#out + 1] = { key = "find", name = X.query ~= "" and X.query or "Search", hint = X.query == "", field = "search",
 		right = cat.waiting > 0 and ("%s unnamed"):format(WC.Style.Count(cat.waiting)) or nil,
 		press = canType() and { words = "Search", fn = function() focus(tool) end } or nil }
 	if X.query ~= "" then

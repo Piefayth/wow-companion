@@ -17,11 +17,13 @@
 --                                         or the auction's purchase completed) or its refusal; recorded
 --                                         as `bid` (id, total, auction)
 -- A press is never sent twice: once sent, no press buys until the house answers.
--- m.Can(id, units, total, limit) is the one question of whether a press may buy now: true, or false and
--- why in a word ("Not here", "Busy", "Gold", a gate's own); total what it would spend (a quote's, a
--- listing's buyout, a bid; nil: not known until the house prices it). A page asks it for its row and
--- every press here asks it first, so the two cannot disagree: a refusal is said only when what was
--- shown changed under the press.
+-- m.Can(id, units, total, limit, auction) is the one question of whether a press may buy now: true,
+-- or false and why in a word ("Not here", "Busy", "Gold", a gate's own; bought by its ID, "Loading"
+-- until the game has said what the item is and "One at a time" for several of what is sold by the
+-- listing); total what it would spend (a quote's, a listing's buyout, a bid; nil: not known until the
+-- house prices it), auction the listing bought or bid on (nil: bought by its ID). A page asks it for
+-- its row and every press here asks it first, so the two cannot disagree: a refusal is said only when
+-- what was shown changed under the press.
 -- A quote ends as a state: its time out (GetQuoteDurationRemaining 0, asked by Tick), the page left
 -- or circle pressed (Cancel), the house closed: each cancels the house's purchase and is recorded.
 -- Every step goes into the trade record as `buy` with `step` (asked, quoted, sent, and how it ended:
@@ -99,7 +101,7 @@ function P.New(g)
 		end
 	end
 
-	function m.Can(id, units, total, limit)
+	function m.Can(id, units, total, limit, auction)
 		if not g.open() then return false, "Not here" end
 		local b = m.buy
 		if (b and b.state == "sent") or (g.busy and g.busy()) then return false, BUSY end
@@ -109,6 +111,13 @@ function P.New(g)
 			if not ok then return false, why end
 		end
 		if total and total > g.gold() then return false, "Gold" end
+		if not auction then
+			-- what the item is, as the house keys it (commodity or not): nothing is sent before the game
+			-- has said (it asks as this is read)
+			local info = g.ah.GetItemKeyInfo(g.ah.MakeItemKey(id))
+			if not info then return false, "Loading" end
+			if not info.isCommodity and units ~= 1 then return false, "One at a time" end
+		end
 		return true
 	end
 
@@ -149,16 +158,7 @@ function P.New(g)
 			return true
 		end
 		if b then m.Cancel("another") end
-		-- what the item is, as the house keys it (commodity or not, equipment or not): nothing is sent
-		-- before the game has said (it asks as this is read)
-		local info = g.ah.GetItemKeyInfo(g.ah.MakeItemKey(id))
-		if not info then
-			return refuse(by, ("%s: the game has not said what it is yet; press again."):format(g.name(id)), "not known yet")
-		end
-		if not info.isCommodity and n ~= 1 then
-			return refuse(by, ("%s is sold one listing at a time: buy it one at a time."):format(g.name(id)), "sold one listing at a time")
-		end
-		if info.isCommodity then
+		if g.ah.GetItemKeyInfo(g.ah.MakeItemKey(id)).isCommodity then
 			b = new(id, n, limit, onDone, hold, "asking", expect, by)
 			step(b, "asked", { limit = limit, expect = expect })
 			g.ah.StartCommoditiesPurchase(id, n)
@@ -197,7 +197,7 @@ function P.New(g)
 	-- one listing at its buyout: one press
 	function m.BuyListing(auctionID, buyout, id)
 		local by = g.by and g.by()
-		local ok, why = m.Can(id, 1, buyout, buyout)
+		local ok, why = m.Can(id, 1, buyout, buyout, auctionID)
 		if not ok then return refused(by, id, why) end
 		if m.buy then m.Cancel("another") end
 		local b = new(id, 1, nil, nil, true, "priced", nil, by)
@@ -210,7 +210,7 @@ function P.New(g)
 	function m.Bid(auctionID, amount, id, buyout)
 		if buyout and buyout > 0 and amount >= buyout then return m.BuyListing(auctionID, buyout, id) end
 		local by = g.by and g.by()
-		local ok, why = m.Can(id, 1, amount, amount)
+		local ok, why = m.Can(id, 1, amount, amount, auctionID)
 		if not ok then return refused(by, id, why) end
 		if m.buy then m.Cancel("another") end
 		local b = new(id, 1, nil, nil, true, "priced", nil, by)
