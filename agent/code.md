@@ -36,7 +36,7 @@ you guess:
 Grep for a name before calling it. Never call functions blind or in bulk: calling
 unknown functions crashed the game outright, which pcall cannot catch.
 The code runs as an addon, Lua 5.1. print() goes to the run record (the character file's
-'code runs' after a reload), never their window. Globals you create are
+'steps run', live or after a reload), never their window. Globals you create are
 allowed; replacing one of Blizzard's is refused, because it taints the UI. Never open or
 show Blizzard frames (the chat box, panels): that taints the controller focus manager,
 whose protected calls are then refused until a reload. Agent Lua runs in a sandbox that

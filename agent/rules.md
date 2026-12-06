@@ -137,8 +137,8 @@ can be offered, and put it last. Each step has a `kind`:
   before it, so an answer that asks them not to reload yet offers none.
 - `bar`: put something on an action bar slot, or empty one (below).
 - `lua`: run Lua once in their client. `code` is the chunk. What it prints and
-  returns is under 'code runs': in the character file after their next reload, and
-  in `WowCompanion_ExportText("code runs")` once it has run (their window shows none of it). Use it to answer questions from live game state or to
+  returns is under 'steps run': in the character file after their next reload, and
+  in `WowCompanion_ExportText("steps run")` once it has run (their window shows none of it). Use it to answer questions from live game state or to
   make a one-off change.
 - `module`: Lua that stays. `name` is letters, digits and underscores; `code` runs
   now and again at every login: a frame, a slash command, an event handler. Same
@@ -148,7 +148,7 @@ can be offered, and put it last. Each step has a `kind`:
 
 **Looking.** Your steps run after your answer: what Lua printed, whether a placement
 landed, is in the character file after a reload, and in the live reads
-(`WowCompanion_ExportText("code runs")`, `("action slots")`) once they have run, after
+(`WowCompanion_ExportText("steps run")`, `("action slots")`) once they have run, after
 your turn. When you need that before
 you can finish (exploring an API, checking code worked, a change that depends on a
 result), set `look`. In Main the player is offered a Reload button; when they press
@@ -226,8 +226,13 @@ never an action slot.
 
 A `bar` step: `slot` is the slot number; `what` is spell, macro, item or empty;
 `name` is the spell, macro or item name exactly as in the character file (a spell
-or item ID also works). One slot per step, so a swap or a rearrangement is several
-`bar` steps, applied in order. Whatever a slot held leaves the bar but not the
+or item ID also works); `holds` is what the slot holds as you know it, its kind
+and ID as the action slots section writes them ("spell 5179", "macro 768") or
+"empty". The game places it only when the slot holds exactly that: otherwise the
+slot is left as it is and the step is refused with what the slot holds now, in
+the steps run (`WowCompanion_ExportText("steps run")`) and the player's chat. One
+slot per step, so a swap or a rearrangement is several `bar` steps, applied in
+order, each `holds` what the slot holds by then. Whatever a slot held leaves the bar but not the
 spellbook or macro list, so name it in `say`. Prefer slots marked on screen, and
 empty ones unless they asked to replace. The character file's bars are as of its
 read; `WowCompanion_ExportText("action slots")` is them as they are now, placements of

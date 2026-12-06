@@ -25,7 +25,6 @@ local actionFrames = chords.actionFrames
 local barModifier = chords.barModifier
 local bookEntries = chords.bookEntries
 local chordFor = chords.chordFor
-local itemName = chords.itemName
 local slotHas = chords.slotHas
 local spellName = chords.spellName
 local effectiveModules = WC.Companion.modules
@@ -384,32 +383,16 @@ section("quest log", function(line, part)
 end)
 
 section("action slots", function(line)
-	line("-- addressed by number; empty slots omitted. 'on screen' names the bar that")
-	line("-- draws it now; anything without it is stored but not shown")
+	line("-- slot: kind ID (name) [the game's subtype]; empty slots omitted. 'kind ID' is")
+	line("-- what a bar step's holds names. 'on screen' names the bar that draws it now;")
+	line("-- anything without it is stored but not shown")
 	if HasAction and GetActionInfo then
 		local frames = actionFrames()
 		local filled = 0
 		for slot = 1, LAST_ACTION_SLOT do
 			if slotHas(slot) then
 				filled = filled + 1
-				local kind, id, subType = GetActionInfo(slot)
-				local what
-				if kind == "spell" then
-					what = ("spell %s (%s)"):format(tostring(id), tostring(spellName(id) or "?"))
-				elseif kind == "macro" then
-					local name = GetMacroInfo and GetMacroInfo(id)
-					if not name and GetActionText then
-						name = GetActionText(slot)
-					end
-					what = ("macro %s (%s)"):format(tostring(id), tostring(name or "?"))
-				elseif kind == "item" then
-					what = ("item %s (%s)"):format(tostring(id), tostring(itemName(id) or "?"))
-				else
-					what = ("%s %s"):format(tostring(kind), tostring(id))
-				end
-				if subType and subType ~= "" then
-					what = what .. " [" .. tostring(subType) .. "]"
-				end
+				local what = chords.slotText(slot)
 				local drawn = frames[slot]
 				if drawn and drawn.visible then
 					what = what .. " -- on screen: " .. tostring(drawn.label)
@@ -540,8 +523,9 @@ section("capabilities", function(line)
 	end
 end)
 
-section("code runs", function(line)
-	line("-- the last runs of agent code this session and before, oldest first")
+section("steps run", function(line)
+	line("-- the last steps the game ran for you (agent code, bar and macro steps), this")
+	line("-- session and before, oldest first")
 	local runs = WowCompanionAgentDB.runs or {}
 	for at = math.max(1, #runs - 9), #runs do
 		local run = runs[at]

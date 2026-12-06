@@ -166,7 +166,7 @@ function WowCompanion_TaintAudit.OnBlocked()
 				local r = kept[i]
 				runs[#runs + 1] = ("%s %s: %s"):format(date("%H:%M:%S", r.at or 0), tostring(r.label), tostring(r.outcome))
 			end
-			local text = ("audit after a refused action, %s: values addons hold in Blizzard's state: %s. Agent code's (WowCompanion_Agent, the Companion window's too): %s. Last runs of agent code: %s. A /reload clears all of it."):format(
+			local text = ("audit after a refused action, %s: values addons hold in Blizzard's state: %s. Agent code's (WowCompanion_Agent, the Companion window's too): %s. Last steps run: %s. A /reload clears all of it."):format(
 				date("%H:%M:%S"), #counts > 0 and table.concat(counts, ", ") or "none",
 				#agent > 0 and table.concat(agent, "; ") or "none",
 				#runs > 0 and table.concat(runs, "; ") or "none")

@@ -57,7 +57,7 @@ pub(crate) fn watch_for_looks(begin: impl Fn(&str, crate::jobs::Sender, String))
         }
         stop_looking();
         let note = "the game reloaded so you can look. Your steps' results are in <character>, \
-                    under code runs and the slots; carry on with what the player asked.";
+                    under steps run and the slots; carry on with what the player asked.";
         begin("", crate::jobs::Sender::Companion, note.to_string());
     }
 }

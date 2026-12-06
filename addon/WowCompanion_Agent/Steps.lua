@@ -26,10 +26,15 @@ end
 -- What a step did: a failure or a refusal ("in combat", "no macro named") is
 -- a problem (WC.Problem: chat and Settings' Status), seen rather than
 -- silently dropped; what a macro or bar step did is a note in its conversation.
--- Chat, lua and press show themselves; a lua or module step's outcome goes to
--- the run record the agent reads (Sandbox.lua).
-local REPORTED = { bar = true, macro = true }
+-- Chat, lua and press show themselves. A macro or bar step's outcome, a refusal
+-- too, goes to the record the agent reads (WC.Sandbox.Record), as a lua or module
+-- step's does.
+local REPORTED = { bar = "slot", macro = "name" }
 local function report(step, ok, outcome)
+	if REPORTED[step.kind] then
+		WC.Sandbox.Record(("%s %s"):format(step.kind, tostring(step[REPORTED[step.kind]])),
+			ok and tostring(outcome) or ("failed: " .. tostring(outcome)))
+	end
 	if not ok then
 		WC.Problem(("%s step failed: %s"):format(tostring(step.kind), tostring(outcome)))
 	elseif REPORTED[step.kind] and type(outcome) == "string" then
@@ -73,24 +78,14 @@ end
 -- slots the gamepad UI draws (189, 202) newly tainted 0 of ~265,000 variables and
 -- raised no blocked-action notice. Configuration, out of combat, like a macro.
 --
+-- The step names what it believes the slot holds (`holds`: "spell 5179", "macro
+-- 768", "empty", as WC.Chords.slotHolds gives it); a slot holding anything else is
+-- left as it is and the refusal says what it holds, so a step written from bars that
+-- changed since they were read never lands on the wrong button.
+--
 -- Whatever the slot held comes back on the cursor and is dropped. It leaves the bar
 -- only: spells stay in the spellbook, macros in the macro list. The reply names it,
 -- so "put it back" has something to go on.
-local function describeSlot(slot)
-	local ok, kind, id = pcall(GetActionInfo, slot)
-	if not ok or not kind then
-		return "nothing"
-	end
-	if kind == "spell" then
-		return "spell " .. tostring(WC.Chords.spellName(id) or id)
-	elseif kind == "macro" then
-		return "macro " .. tostring(GetMacroInfo(id) or id)
-	elseif kind == "item" then
-		return "item " .. tostring(WC.Chords.itemName(id) or id)
-	end
-	return tostring(kind) .. " " .. tostring(id)
-end
-
 function handlers.bar(inbox)
 	if InCombatLockdown() then
 		return "refused: in combat"
@@ -99,7 +94,10 @@ function handlers.bar(inbox)
 	if not slot or slot < 1 or slot > WC.Chords.LAST_ACTION_SLOT or slot ~= math.floor(slot) then
 		return "refused: no valid slot"
 	end
-	local before = describeSlot(slot)
+	local before = WC.Chords.slotText(slot)
+	if inbox.holds ~= WC.Chords.slotHolds(slot) then
+		return ("refused: slot %d holds %s, not %s"):format(slot, before, tostring(inbox.holds))
+	end
 	local what, name = inbox.what, inbox.name
 	ClearCursor()
 	if what == "empty" then
@@ -127,7 +125,7 @@ function handlers.bar(inbox)
 	end
 	PlaceAction(slot)
 	ClearCursor()
-	local after = describeSlot(slot)
+	local after = WC.Chords.slotText(slot)
 	remember("claude", ("slot %d now %s (was %s)"):format(slot, after, before))
 	return ("slot %d: %s, was %s"):format(slot, after, before)
 end

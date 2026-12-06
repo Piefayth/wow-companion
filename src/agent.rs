@@ -87,6 +87,7 @@ fn schema() -> String {
               "macro": { "type": "string" },
               "slot":  { "type": "integer" },
               "what":  { "type": "string", "enum": ["spell", "macro", "item", "empty"] },
+              "holds": { "type": "string" },
               "code":  { "type": "string" },
               "remove": { "type": "boolean" },
               "times": { "type": "integer" }
@@ -935,7 +936,13 @@ fn step_inbox(command: &Value) -> io::Result<Msg> {
                 .ok_or_else(|| io::Error::other(format!("no usable slot in {command}")))?;
             let what = field(command, "what")?;
             let name = if what == "empty" { "" } else { field(command, "name")? };
-            Msg::new("bar").int("slot", slot).text("what", what).text("name", name)
+            // what the agent believes the slot holds; the addon refuses a slot holding
+            // anything else (Steps.lua), and one without it
+            let bar = Msg::new("bar").int("slot", slot).text("what", what).text("name", name);
+            match command.get("holds").and_then(Value::as_str) {
+                Some(holds) => bar.text("holds", holds),
+                None => bar,
+            }
         }
         other => return Err(io::Error::other(format!("unknown kind {other:?}"))),
     })

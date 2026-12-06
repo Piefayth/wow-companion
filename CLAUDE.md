@@ -322,7 +322,7 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
   `OnUpdate` under `pcall`, never a ticker.
 - **Game to PC** is SavedVariables, written at `/reload` and logout only (measured: nothing
   else reaches disk while playing). The export carries character, bars, chords, macros,
-  spellbook, reach, code runs, Lua errors from non-Blizzard addons, and the channel's counts;
+  spellbook, reach, steps run, Lua errors from non-Blizzard addons, and the channel's counts;
   the agent's `look` offers a Reload and resumes after it. **The data strip** reads kilobytes
   off the screen: `WowCompanion_Strip.Send(text)` draws colour cells, and the companion is the
   one reader (`src/strip.rs`, `src/duplication.rs`); within a turn `strip --chat` and

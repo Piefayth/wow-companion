@@ -34,6 +34,33 @@ local function slotHas(slot)
 	return ok and has
 end
 
+-- What a slot holds, as its kind and the ID the game gives it ("spell 5179",
+-- "macro 768": a macro with #showtooltip gives its spell's ID), or "empty": what a
+-- bar step's `holds` is compared with
+local function slotHolds(slot)
+	local ok, kind, id = pcall(GetActionInfo, slot)
+	if not (ok and kind and slotHas(slot)) then return "empty" end
+	return ("%s %s"):format(tostring(kind), tostring(id))
+end
+
+-- slotHolds with the name and the game's subtype: "spell 5179 (Wrath) [spell]",
+-- the action slots section's line and a bar step's report alike
+local function slotText(slot)
+	local holds = slotHolds(slot)
+	if holds == "empty" then return holds end
+	local kind, id, subType = GetActionInfo(slot)
+	local name
+	if kind == "spell" then
+		name = spellName(id)
+	elseif kind == "macro" then
+		name = GetMacroInfo(id) or GetActionText(slot)
+	elseif kind == "item" then
+		name = itemName(id)
+	end
+	return holds .. ((kind == "spell" or kind == "macro" or kind == "item") and (" (" .. tostring(name or "?") .. ")") or "")
+		.. ((subType and subType ~= "") and (" [" .. tostring(subType) .. "]") or "")
+end
+
 -- "GamepadMainActionBarFramePageUnitLeftCenteredAnchorLeftBarActionButton3" -> "LeftBar 3"
 local function barLabel(name)
 	return (tostring(name):gsub("^GamepadMainActionBarFramePageUnit", "")
@@ -171,5 +198,7 @@ WC.Chords = {
 	formOf = formOf,
 	itemName = itemName,
 	slotHas = slotHas,
+	slotHolds = slotHolds,
+	slotText = slotText,
 	spellName = spellName,
 }

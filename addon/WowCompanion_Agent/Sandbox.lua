@@ -277,6 +277,20 @@ local function create(run)
 	end
 end
 
+-- The record of what the game ran for the agent (WowCompanionAgentDB.runs, the
+-- export's "steps run", the newest 50): each chunk of agent code, each bar and macro
+-- step (Steps.lua), a fight letting go of agent frames. Returns the entry, whose
+-- printed and outcome a code run fills as it goes.
+local function record(label, outcome)
+	local run = { at = time(), label = label, printed = "", outcome = outcome }
+	WowCompanionAgentDB.runs = WowCompanionAgentDB.runs or {}
+	table.insert(WowCompanionAgentDB.runs, run)
+	while #WowCompanionAgentDB.runs > 50 do
+		table.remove(WowCompanionAgentDB.runs, 1)
+	end
+	return run
+end
+
 local fightWatch = CreateFrame("Frame")
 fightWatch:RegisterEvent("PLAYER_REGEN_DISABLED")
 fightWatch:SetScript("OnEvent", function()
@@ -287,9 +301,7 @@ fightWatch:SetScript("OnEvent", function()
 		if held then letGo(frame); n = n + 1 end
 	end
 	if n > 0 then
-		WowCompanionAgentDB.runs = WowCompanionAgentDB.runs or {}
-		table.insert(WowCompanionAgentDB.runs, { at = time(), label = "fight", printed = "",
-			outcome = ("a fight started: %d frame(s) of agent code let go of the pad and keyboard"):format(n) })
+		record("fight", ("a fight started: %d frame(s) of agent code let go of the pad and keyboard"):format(n))
 	end
 end)
 
@@ -430,21 +442,16 @@ local function tellRead(code, text)
 end
 
 -- Run one chunk. Returns the outcome line. What it printed and how it ended go to
--- WowCompanionAgentDB.runs (the export's "code runs"), which reaches disk at the
--- next reload -- the agent's way of seeing what happened; never the conversation,
--- which is the player's. A live read hears its errors on its strip (tellRead).
+-- the record (above), which the agent reads live (WowCompanion_ExportText("steps
+-- run")) or in the export after a reload; never the conversation, which is the
+-- player's. A live read hears its errors on its strip (tellRead).
 -- No taint scan around it: one walked every global before
 -- and after each run (~10 s at 0.5 ms a frame), runs waited on it, and in 20 kept
 -- results it flagged 3, all false (addons' own globals and slash commands); what
 -- shows real harm is the blocked-action record above, and tools/taint_audit.py on
 -- demand (2026-12-01).
 local function runCode(label, code)
-	local run = { at = time(), label = label, printed = "" }
-	WowCompanionAgentDB.runs = WowCompanionAgentDB.runs or {}
-	table.insert(WowCompanionAgentDB.runs, run)
-	while #WowCompanionAgentDB.runs > 50 do
-		table.remove(WowCompanionAgentDB.runs, 1)
-	end
+	local run = record(label)
 	local chunk, syntax = loadstring(code, "=" .. label)
 	if not chunk then
 		run.outcome = "did not compile: " .. tostring(syntax)
@@ -561,5 +568,6 @@ WC.Sandbox.loadModules = loadModules
 WC.Sandbox.results = results
 WC.Sandbox.Busy = function() return busy or #queue > 0 end
 WC.Sandbox.Queue = enqueue
+WC.Sandbox.Record = record
 
 for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
