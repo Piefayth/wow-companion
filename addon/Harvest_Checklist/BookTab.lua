@@ -543,6 +543,8 @@ C.OnRecord(function(rec, time, character)
 	local e = side == "npc" and book.npcs[id] or book.objects[id]
 	if e then
 		FX.mark(e)
+		-- a hit's row made ahead says what it said then: made again at the draw
+		for _, l in ipairs(FX.top or {}) do if l.e == e then l.base = nil end end
 		if C.BookWarm and C.Ready() then C.BookWarm:Show() end
 		-- a row shown says something else for it, or a list shown may hold it now (rowSaying: what its
 		-- row would say in the place shown, nil where that place holds no row of it)
@@ -1300,16 +1302,28 @@ local function rowIcon(e, item)
 	return entryAtlas(e)
 end
 
--- a thing seen on map as a row (here: on the player's map, its place asked and the distance said)
-function M.thingRow(e, map, here, px, py, keySuffix)
-	local item = { key = keyOf(e) .. (keySuffix or ""), e = e, name = nameOf(e), go = P.thing(keyOf(e)), map = map,
-		mark = #gapsOf(e) > 0, unseen = e.unseen }
+-- what a thing's row says wherever the player stands: its name, icon and marks (made ahead, a slice
+-- at a time, for a search's hits: FX.searchWork, with the zone it was last seen in, `at`)
+function M.thingBase(e)
+	local base = { name = nameOf(e), mark = #gapsOf(e) > 0, unseen = e.unseen }
 	if B.QuestsAt(e) then
 		local q = questCounts(e)
-		item.offered, item.ready = q.offered > 0, q.ready > 0
+		base.offered, base.ready = q.offered > 0, q.ready > 0
 	end
-	local atlas, file = rowIcon(e, item)
-	item.atlas, item.icon = atlas, file
+	base.atlas, base.icon = rowIcon(e, base)
+	return base
+end
+-- the zone a thing was last seen in, and its words
+function M.lastSeen(e)
+	local at = lastMap(e)
+	return at, at and zoneName(at) or "no place"
+end
+-- a thing seen on map as a row (here: on the player's map, its place asked and the distance said);
+-- base: its M.thingBase when made ahead
+function M.thingRow(e, map, here, px, py, keySuffix, base)
+	base = base or M.thingBase(e)
+	local item = { key = keyOf(e) .. (keySuffix or ""), e = e, name = base.name, go = P.thing(keyOf(e)), map = map,
+		mark = base.mark, unseen = base.unseen, offered = base.offered, ready = base.ready, atlas = base.atlas, icon = base.icon }
 	if map and e.maps[map] then
 		local placed, pending, old = placeOf(e, map)
 		item.placed, item.pending, item.old = placed, pending, old
@@ -1319,10 +1333,10 @@ function M.thingRow(e, map, here, px, py, keySuffix)
 		else
 			item.right = pending and "finding" or (placed and "" or "spot ?")
 		end
+	elseif base.atWords then
+		item.map, item.right = base.at, base.atWords
 	else
-		local at = lastMap(e)
-		item.map = at
-		item.right = at and zoneName(at) or "no place"
+		item.map, item.right = M.lastSeen(e)
 	end
 	return item
 end
@@ -1975,14 +1989,27 @@ function FX.searchWork()
 		end
 	end
 	if job.i <= #keys then return false end
+	-- the hits' rows made a slice at a time, what they say wherever the player stands (M.thingBase,
+	-- the reason each matched): made at the draw that showed them, 100 rows were most of a 6 ms frame
+	-- (book_replay, 2026-12-05)
+	local top = job.heap
+	if not job.r then
+		table.sort(top, F.Before)
+		job.r = 1
+	end
+	while job.r <= #top and debugprofilestop() - sliceStart < BUDGET do
+		local l = top[job.r]
+		job.r = job.r + 1
+		l.base, l.why = M.thingBase(l.e), FX.why(l.e, l.hit)
+		if not l.here then l.base.at, l.base.atWords = M.lastSeen(l.e) end
+	end
+	if job.r <= #top then return false end
 	-- the hits shown, and the page drawn for them, in a frame of their own: after a last slice of
 	-- scoring the same frame ran over the room (8.7 ms at "g" on the real journal, 2026-12-05)
 	if not job.scored then
 		job.scored = true
 		return false
 	end
-	local top = job.heap
-	table.sort(top, F.Before)
 	FX.job, FX.query, FX.hits, FX.n, FX.top = nil, job.text, job.hits, job.n, top
 	-- asked again for a new order: taken anew from these (the cursor kept on its thing), never
 	-- by the reorder flag, which would ask again
@@ -2006,8 +2033,8 @@ local function findRows(ent, out)
 	if ent.reorder and ent.order and ent.query == FX.query then FX.rerank() end
 	local items = {}
 	for _, l in ipairs(FX.top) do
-		local it = M.thingRow(l.e, l.here and pmap or nil, l.here and true or false, px, py)
-		it.why, it.best, it.whole, it.exact, it.away = FX.why(l.e, l.hit), l.best, l.whole, l.exact, l.away
+		local it = M.thingRow(l.e, l.here and pmap or nil, l.here and true or false, px, py, nil, l.base)
+		it.why, it.best, it.whole, it.exact, it.away = l.why or FX.why(l.e, l.hit), l.best, l.whole, l.exact, l.away
 		items[#items + 1] = it
 	end
 	if ent.query ~= FX.query then
@@ -3029,6 +3056,11 @@ local function texture(pool, i, layer, sub)
 	return t
 end
 local function hideFrom(pool, n) for i = n + 1, #pool do pool[i]:Hide() end end
+-- which pins are shown now (a pin and its shadow show and hide together): a frame of the camera's
+-- ease only moves each pin in view, its shadow anchored to it once when laid, and shows or hides
+-- only those crossing the view's edge (each pin and shadow anchored again and shown every frame
+-- was most of an ease frame's 18 ms on the Map, book_replay, 2026-12-05)
+UI.pinShown = {}
 
 local function drawArrow()
 	local on = UI.shownOn
@@ -3047,6 +3079,7 @@ local function noMap()
 	E.marks = {}
 	hideFrom(pins, 0)
 	hideFrom(shadows, 0)
+	UI.pinShown = {}
 	E.shapes = {}
 	UI.layShapes()
 	if UI.ring then UI.ring:Hide() end
@@ -3175,6 +3208,9 @@ placeMarks = function()
 			local look = ("%s|%s|%s|%s"):format(tostring(k.atlas), tostring(k.file), tostring(k.lit), tostring(k.other))
 			local sh = texture(shadows, i, "ARTWORK", 1)
 			local t = texture(pins, i, "ARTWORK", 2)
+			UI.pinShown[i] = true
+			sh:ClearAllPoints()
+			sh:SetPoint("CENTER", t, "CENTER", 1, -1)
 			if t.look ~= look then
 				t.look = look
 				t:SetDrawLayer(k.lit and "OVERLAY" or "ARTWORK", 2)
@@ -3192,25 +3228,25 @@ placeMarks = function()
 		end
 		hideFrom(pins, #marks)
 		hideFrom(shadows, #marks)
+		for i = #marks + 1, #pins do UI.pinShown[i] = nil end
 	end
 	local ringed
 	-- only what lies in view (a pin's width round it) is shown: the Map holds every thing of its set
 	local x0, y0 = -(UI.ox or 0) - PIN, -(UI.oy or 0) - PIN
 	local x1, y1 = x0 + UI.mini:GetWidth() + 2 * PIN, y0 + UI.mini:GetHeight() + 2 * PIN
+	local shown = UI.pinShown
 	for i, k in ipairs(marks) do
 		local x, y = k.x / m.w * f.CW, k.y / m.h * f.CH
-		local t, sh = pins[i], shadows[i]
-		if x < x0 or x > x1 or y < y0 or y > y1 then
-			t:Hide()
-			sh:Hide()
-		else
-			t:ClearAllPoints()
-			t:SetPoint("CENTER", UI.canvas, "TOPLEFT", x, -y)
-			sh:ClearAllPoints()
-			sh:SetPoint("CENTER", UI.canvas, "TOPLEFT", x + 1, -y - 1)
-			t:Show()
-			sh:Show()
+		local inView = not (x < x0 or x > x1 or y < y0 or y > y1)
+		if inView then
+			-- a pin holds its CENTER point alone: set again, it moves (no ClearAllPoints)
+			pins[i]:SetPoint("CENTER", UI.canvas, "TOPLEFT", x, -y)
 			if k.lit and not ringed then ringed = { x = x, y = y, size = k.size } end
+		end
+		if shown[i] ~= inView then
+			shown[i] = inView
+			pins[i]:SetShown(inView)
+			shadows[i]:SetShown(inView)
 		end
 	end
 	if ringed then
@@ -4105,6 +4141,9 @@ local FOG_VERSION = 1 -- tools/make_fog_art.py's VERSION
 local FOG_ART = [[Interface\AddOns\Harvest_Checklist\Art\Fog-]]
 local FOG_FILE = { edgeX = "Edge", edgeY = "Edge", mitre = "Mitre", round = "Round" }
 local fogs = {}
+-- how many of fogs may be shown: the pieces past those laid now are hidden up to it, never the
+-- whole pool again (every draw of a list, the fog off, walked the thousands of a map laid once)
+UI.fogShown = 0
 -- a thing of the set's place on map: { x, y } yards (its first spot, else area, else patch)
 local function centreOf(it, map)
 	local p = it.e and it.map == map and it.placed
@@ -4140,6 +4179,7 @@ function UI.fogRow(row, c0, c1)
 			fogs[n] = t
 		end
 		t:Show()
+		if n > UI.fogShown then UI.fogShown = n end
 		-- its art, corners and colour set only when they differ from what it holds (the fog is
 		-- laid again as the camera moves on: most pieces keep their look)
 		local look = kind .. (half == 1 and "1" or "0") .. (right and "r" or "l")
@@ -4227,7 +4267,8 @@ function UI.drawFog()
 	else
 		UI.fogCtx = nil
 	end
-	for i = n + 1, #fogs do fogs[i]:Hide() end
+	for i = n + 1, UI.fogShown do fogs[i]:Hide() end
+	UI.fogShown = n
 	if n == 0 and not (UI.fogCtx and UI.fogCtx.left and #UI.fogCtx.left > 0) then UI.fogLaid.map = nil end
 end
 -- the Map drawn: the chosen thing (or ground) framed with the player, every thing of the set a pin,
