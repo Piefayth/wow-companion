@@ -26,6 +26,13 @@ def main():
     lua.execute(src)
     layout = lua.eval("WC.ChartLayout")
     problems = []
+    # an axis label never outgrows the room left of the plot: five characters at most, at any price
+    # ("131.7g" ran out past the chart's frame), the edges of each form among them
+    label = lua.eval("WC.ChartLabel")
+    for c in [1, 99, 100, 9999, 10000, 99949, 999499, 999500, 1000000, 1317000, 99994999, 99995000, 99999999, 2147483647] + [rnd.randint(1, 10 ** rnd.randint(1, 9)) for _ in range(2000)]:
+        said = label(c)
+        if len(said) > 5:
+            problems.append("the axis says %r for %d copper: %d characters" % (said, c, len(said)))
     for run in range(runs):
         n = rnd.randint(0, 40)
         t, reads = 1000, []

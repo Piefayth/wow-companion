@@ -188,6 +188,18 @@ function R.ItemType(id) return str((select(2, ask(C_Item.GetItemInfoInstant, id)
 function R.LoadItem(id) ask(C_Item.RequestLoadItemDataByID, id) end
 -- how many of an item the character holds, bags and bank (GetItemCount's), nil when hidden
 function R.ItemCount(id) return num((ask(C_Item.GetItemCount, id, true))) end
+-- where the character's own of an item are, each apart: { worn (the slots it is equipped in), bags,
+-- bank (nil when the game will not say) }, nil when hidden. GetItemCount's plain count is the bags
+-- and what is worn together ("1 in your bags" for a helm on the head, the player's photo, 2026-12-06).
+function R.ItemHeld(id)
+	local held, withBank = num((ask(C_Item.GetItemCount, id, false))), num((ask(C_Item.GetItemCount, id, true)))
+	if not held then return nil end
+	local worn = 0
+	for slot = 1, 19 do
+		if num((ask(GetInventoryItemID, "player", slot))) == id then worn = worn + 1 end
+	end
+	return { worn = worn, bags = math.max(0, held - worn), bank = withBank and math.max(0, withBank - held) or nil }
+end
 -- what the game says an item is (C_Item.GetItemInfo's answers): { quality, level (item level), minLevel,
 -- kind, subKind (its class and subclass names), slot (the equip slot's name, as the game names
 -- INVTYPE_*), sell (what a vendor pays for one) }, each nil when hidden or none; nil while the game

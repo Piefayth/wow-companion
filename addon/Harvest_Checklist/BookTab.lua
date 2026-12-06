@@ -3027,11 +3027,14 @@ function M.itemSections(id)
 		out[#out + 1] = { label = label, right = tostring(#rows), rows = rows }
 	end
 	local sells, drops, gave, teaches, ways = {}, {}, {}, {}, {}
-	-- yours: what the bags hold, the player's auctions of it up, the fund's position in it
+	-- yours, each place apart: worn, in the bags (a door to Sell), in the bank; the player's auctions
+	-- of it up. This character's only: another's are not the game's to say.
 	local yoursRows = {}
-	local n = R.ItemCount(id)
-	if n and n > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bags", name = ("%d in your bags"):format(n), right = "", atlas = "bags-icon",
+	local held = R.ItemHeld(id)
+	if held and held.worn > 0 then yoursRows[#yoursRows + 1] = { key = "yours:worn", name = ("%d worn"):format(held.worn), right = "", atlas = "bags-icon" } end
+	if held and held.bags > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bags", name = ("%d in bags"):format(held.bags), right = "", atlas = "bags-icon",
 		go = WC.Companion.CanOpen and WC.Companion.CanOpen("selling") and { kind = "link", open = "selling", arg = id, name = "Sell" } or nil } end
+	if held and (held.bank or 0) > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bank", name = ("%d in bank"):format(held.bank), right = "", atlas = "bags-icon" } end
 	local T = WC.Trade
 	local up = 0
 	for _, a in pairs(T and T.Listings and T.Listings() or {}) do
@@ -5035,38 +5038,59 @@ end
 -- every draw, the rows no longer wanted hidden.
 function UI.factRows(rows, y)
 	UI.zoneRows = UI.zoneRows or {}
+	-- a table, as every list and table of ours (Style.Band's rule): the rows in a container, their
+	-- words in from its frame, every other row banded inside it
+	local PADX, AIR, HIGH = 8, 5, 14
 	local W = UI.preview:GetWidth() - 8
 	local bar = false
+	local top = y
+	UI.factBox = UI.factBox or S.Container(UI.preview)
+	if #rows > 0 then y = y - 2 end
 	for i = 1, math.max(#rows, #UI.zoneRows) do
 		local r, f = rows[i], UI.zoneRows[i]
 		if r and not f then
-			f = { label = UI.preview:CreateFontString(nil, "OVERLAY", S.FONT.caption), value = UI.preview:CreateFontString(nil, "OVERLAY", S.FONT.caption) }
+			f = { label = UI.preview:CreateFontString(nil, "OVERLAY", S.FONT.caption), value = UI.preview:CreateFontString(nil, "OVERLAY", S.FONT.caption),
+				band = S.Band(UI.preview) }
 			f.value:SetJustifyH("RIGHT")
 			UI.zoneRows[i] = f
 		end
 		if r then
+			local rowTop = y
+			y = y - AIR
 			f.label:SetText(r[1])
 			f.value:SetText(r[2])
 			f.label:ClearAllPoints()
-			f.label:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y)
+			f.label:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4 + PADX, y)
 			f.value:ClearAllPoints()
-			f.value:SetPoint("TOPRIGHT", UI.preview, "TOPLEFT", 4 + W, y)
+			f.value:SetPoint("TOPRIGHT", UI.preview, "TOPLEFT", 4 + W - PADX, y)
 			f.label:Show()
 			f.value:Show()
-			y = y - 20
+			y = y - HIGH
 			if r[3] then
 				bar = true
 				UI.walkBar:SetHeight(12)
 				UI.walkBar:ClearAllPoints()
-				UI.walkBar:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y)
-				UI.walkBar:SetWidth(W)
+				UI.walkBar:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4 + PADX, y - 4)
+				UI.walkBar:SetWidth(W - 2 * PADX)
 				UI.walkBar:Set(r[3] * 100, 100, "")
-				y = y - 22
+				y = y - 18
 			end
+			y = y - AIR
+			f.band:ClearAllPoints()
+			f.band:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 5, rowTop)
+			f.band:SetSize(W - 2, rowTop - y)
+			f.band:SetShown(i % 2 == 0)
 		elseif f then
 			f.label:Hide()
 			f.value:Hide()
+			f.band:Hide()
 		end
+	end
+	if #rows > 0 then
+		UI.factBox:Set(4, top, W, top - y + 2)
+		y = y - 6
+	else
+		UI.factBox:Hide()
 	end
 	UI.walkBar:SetShown(bar)
 	return y

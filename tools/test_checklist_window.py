@@ -1925,7 +1925,9 @@ WC.Market = { LISTING = "([^,;]+),([^,;]+),([^,;]+)[^;]*", Home = function() ret
 	Series = function(h, id) if h == "Horde" and (id == 101 or id == 104) then return reads(id) end return {} end,
 	Evidence = function(h, id) if id == 101 then return { perDay = 60 } end end,
 	Items = function() return { 101, 104, 105 } end }
-if C_Item then C_Item.GetItemCount = function(id) return id == 101 and 12 or 0 end end
+-- item 101: one worn, eleven in the bags, three more in the bank (the game's plain count is bags and worn together)
+if C_Item then C_Item.GetItemCount = function(id, bank) return id == 101 and (bank and 15 or 12) or 0 end end
+GetInventoryItemID = function(unit, slot) return unit == "player" and slot == 1 and 101 or nil end
 """
 
 
@@ -3060,7 +3062,9 @@ def world(seed, plant=False):
                      # the Haul (the window design, 2.5): Home's row, its runs, a zone's haul, an object's openings
                      "Haul", "FROM KILLS", "GATHERED", "This session", "All time", "an hour", "YOUR HAUL HERE", "MINED",
                      # the market (the window design, 2.1 to 2.3): Home's row, the Market list, an item's prices
-                     "Market", "IN YOUR BAGS", "Most sold", "PRICE", "History", "Usual", "Cheapest", "never read"):
+                     "Market", "IN YOUR BAGS", "Most sold", "PRICE", "History", "Usual", "Cheapest", "never read",
+                     # an item's Yours: worn, bags and bank each said apart
+                     "1 worn", "11 in bags", "3 in bank"):
             if not any(isinstance(t, str) and want in t for t in uniq):
                 problems.append("no creature page said %r" % want)
     return uniq, problems, set(book_views.keys()), int(count)

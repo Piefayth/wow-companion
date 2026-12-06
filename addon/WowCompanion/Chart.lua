@@ -56,12 +56,17 @@ function WC.ChartLayout(reads, from, to, line, w, h, strip)
 	return out
 end
 
--- a price short enough for an axis: 1.8g, 85s, 40c
+-- a price short enough for an axis, never more than five characters (the room left of the plot):
+-- 12kg, 132g, 95.3g, 1.8g, 85s, 40c. From a hundred gold the tenths go ("131.7g" ran out past the
+-- chart's frame, the player's photo, 2026-12-06).
 local function short(c)
+	if c >= 99995000 then return ("%dkg"):format(math.floor(c / 10000000 + 0.5)) end -- thousands of gold
+	if c >= 999500 then return ("%dg"):format(math.floor(c / 10000 + 0.5)) end
 	if c >= 10000 then return ("%.1fg"):format(c / 10000) end
 	if c >= 100 then return ("%ds"):format(c / 100) end
 	return ("%dc"):format(c)
 end
+WC.ChartLabel = short
 
 local EASE = 12 -- how quickly the range comes to its target, a second's share (exponential)
 local STRIP = 28 -- the strip of what left, under the prices on the same time axis
