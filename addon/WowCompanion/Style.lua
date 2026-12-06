@@ -894,7 +894,8 @@ end
 -- tooltip, a sum's coins), outside the Compendium's Game.lua and so outside tools/luarules.py's
 -- game-read rule, by that file's rule: every answer passes shown(), tipText() or tipColour() before
 -- any use, so what the game hides (secret, in a fight or an instance) is unknown and left out, never
--- compared (with nil neither), joined or indexed (no name: no item, and none asked for, a hidden
+-- compared (with nil neither), joined or indexed (no name: no item; one not yet sent asked for once,
+-- whoever asks and whatever the game answers; none asked for, a hidden
 -- name being no item still to come; a name with its tooltip withheld: its head alone; no level,
 -- picture or price: none said; a kind or slot unknown: the tooltip's line saying it stays a line). tools/test_checklist_window.py (HIDDEN_ITEM) hides each answer in turn.
 -- Style.TipHeight(lines, w) -> the block's height w wide; Style.TipLeast(lines, w) -> the least of
@@ -929,6 +930,10 @@ local function isRed(c)
 	local red = RED_FONT_COLOR
 	return c ~= nil and red ~= nil and c[1] == red.r and c[2] == red.g and c[3] == red.b
 end
+-- the items asked of the game, by link: each once (asked again at each draw, an item the game
+-- cannot send was asked for at every draw and reopening of its page; the game says by itself when
+-- one it could not read yet can be: GET_ITEM_INFO_RECEIVED)
+local tipAsked = {}
 function Style.ItemTip(link)
 	local lines = {}
 	local ok, name, _, _, level, _, _, kind, _, slot, icon, sell = pcall(C_Item.GetItemInfo, link)
@@ -936,7 +941,10 @@ function Style.ItemTip(link)
 	local absent = ok and not secret(name) and name == nil
 	name = ok and tipText(name)
 	if not name then
-		if absent then pcall(C_Item.RequestLoadItemDataByID, link) end
+		if absent and not tipAsked[link] then
+			tipAsked[link] = true
+			pcall(C_Item.RequestLoadItemDataByID, link)
+		end
 		return lines
 	end
 	-- the head: the name the game gave for the item, whatever of its tooltip it shows

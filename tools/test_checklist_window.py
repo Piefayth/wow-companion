@@ -2867,6 +2867,13 @@ do
 	asks, loads = 0, 0
 	answer(false)
 	if asks ~= 0 or loads ~= 0 then problem("an item the game cannot send: its answer drew the page and asked again (%d reads, %d asks)", asks, loads) end
+	-- and its page drawn again, or opened again, asks for it no more (asked once, whoever asks)
+	C.BookRedraw()
+	frames(1)
+	UI.pop()
+	UI.push(C.BookPlaces.thing("item:159"))
+	frames(2)
+	if loads ~= 0 then problem("an item the game cannot send was asked for %d times more as its page was drawn and opened again", loads) end
 	-- and the index: an entry waiting on an item's name asks for it once; the game's answer that it
 	-- cannot send it ends that wait for good (the entry indexed again asked again, answered again,
 	-- with the window shut too)

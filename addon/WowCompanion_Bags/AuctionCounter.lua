@@ -717,47 +717,42 @@ local behind = {}
 local function none(lines) lines[#lines + 1] = { text = "none", kind = "dim" } end
 -- A door's panel is runs of lines, each under its label, and all of it keeps to the panel's rows (the
 -- panel cuts what runs past its foot: a second run stood under it whenever the first was long, and a
--- fixed eight a run overran a low panel): each run as many as SHOWN, the longest shown giving way a
--- line at a time until they fit; a run cut says how many more, an empty one "none". The one part of
+-- fixed eight a run overran a low panel): each run as many as SHOWN, or as few as lets them all
+-- fit; a run cut says how many more, an empty one "none". The one part of
 -- every door's panel (Sell, Buy, the Inbox, Errands): layRuns(lines, runs), runs = { { label, items,
 -- line = fn(item) -> its line, pictured (its lines carry a picture: taller than a row), total (a
 -- line after it: a sum on its rule) } ... }. In the table's rows (ToolPage's TableFit): the first
 -- label 2 with a table's titles under it, each later label 1.75, a total 1 and its rule's room.
--- A panel too low for every label with a line under it (the window at its least) says each run as
--- its label and how many it holds, one line a run, as many runs as it has lines for.
+-- The most lines a run shows is one number for all of them, the largest (eight at most) at which the
+-- panel holds every run: found in one pass down from eight. A panel too low for every label with a
+-- line under it (the window at its least) says each run as its label and how many it holds, one
+-- line a run, as many runs as it has room for labels (ToolPage's HeadsFit).
 local function layRuns(lines, runs)
 	local fits, gap, pictured = tool:TableFit()
-	local shown = {}
-	for i, r in ipairs(runs) do shown[i] = math.min(#r.items, SHOWN) end
-	local function rows()
+	local function rows(most)
 		local sum = 0
 		for i, r in ipairs(runs) do
-			sum = sum + (i > 1 and 1.75 or lines.cols and 2 or 1) + (#r.items == 0 and 1 or shown[i] * (r.pictured and pictured or 1))
-				+ (shown[i] < #r.items and 1 or 0) + (r.total and 1 + gap or 0)
+			local shown = math.min(#r.items, most)
+			sum = sum + (i > 1 and 1.75 or lines.cols and 2 or 1) + (#r.items == 0 and 1 or shown * (r.pictured and pictured or 1))
+				+ (shown < #r.items and 1 or 0) + (r.total and 1 + gap or 0)
 		end
 		return sum
 	end
-	while rows() > fits do
-		local most = 1
-		for i = 2, #runs do if shown[i] > shown[most] then most = i end end
-		if shown[most] == 0 then break end
-		shown[most] = shown[most] - 1
-	end
-	if rows() > fits then
+	local most = SHOWN
+	while most > 0 and rows(most) > fits do most = most - 1 end
+	if rows(most) > fits then
 		lines.cols, lines.striped = nil, nil
-		local used = 0
-		for i, r in ipairs(runs) do
-			used = used + (i > 1 and 1.75 or 1)
-			if i > 1 and used > fits then break end
-			lines[#lines + 1] = { text = r.label, kind = "head", value = WC.Style.Count(#r.items) }
+		for i = 1, math.min(#runs, tool:HeadsFit()) do
+			lines[#lines + 1] = { text = runs[i].label, kind = "head", value = WC.Style.Count(#runs[i].items) }
 		end
 		return
 	end
 	for i, r in ipairs(runs) do
+		local shown = math.min(#r.items, most)
 		lines[#lines + 1] = { text = r.label, kind = "head", cols = i == 1 and lines.cols ~= nil or nil }
 		if #r.items == 0 then none(lines) end
-		for k = 1, shown[i] do lines[#lines + 1] = r.line(r.items[k]) end
-		if shown[i] < #r.items then lines[#lines + 1] = { text = ("%d more"):format(#r.items - shown[i]), kind = "dim" } end
+		for k = 1, shown do lines[#lines + 1] = r.line(r.items[k]) end
+		if shown < #r.items then lines[#lines + 1] = { text = ("%d more"):format(#r.items - shown), kind = "dim" } end
 		if r.total then lines[#lines + 1] = r.total end
 	end
 end
@@ -962,13 +957,14 @@ function behind.inbox(lines)
 	local w = WC.Mail.Waiting()
 	local LABEL = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK" }
 	local function line(r) return itemLine(r.id, r.name, r.units or 1, r.money and r.money > 0 and money(r.money) or nil) end
-	-- a run a kind, as the mail's rows come (each kind's together)
-	local runs = {}
+	-- a run a kind, in the order each kind first comes (the mail's rows keep the inbox's order: sold,
+	-- bought, sold made two runs of sales, and a low panel said "SOLD 1" of two)
+	local runs, of = {}, {}
 	for _, r in ipairs(w.rows) do
-		local run = runs[#runs]
-		if not (run and run.kind == r.kind) then
-			run = { kind = r.kind, label = LABEL[r.kind] or r.kind, items = {}, pictured = true, line = line }
-			runs[#runs + 1] = run
+		local run = of[r.kind]
+		if not run then
+			run = { label = LABEL[r.kind] or r.kind, items = {}, pictured = true, line = line }
+			of[r.kind], runs[#runs + 1] = run, run
 		end
 		run.items[#run.items + 1] = r
 	end
@@ -979,7 +975,8 @@ end
 function behind.errands(lines)
 	layRuns(lines, { { label = "OPEN", items = houseErrands(), line = function(e)
 		local why = WC.Errands.FailedWhy(e)
-		return { text = e.text or WAIT, value = why or progressWords(WC.Errands.Progress(e)), kind = why and "bad" or nil }
+		-- one line an errand (its words cut where they are long: the errand's own row says them whole)
+		return { text = e.text or WAIT, value = why or progressWords(WC.Errands.Progress(e)), kind = why and "bad" or nil, wrap = false }
 	end } })
 end
 function counter.panel(t, item)

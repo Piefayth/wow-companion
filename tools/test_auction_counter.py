@@ -1382,7 +1382,7 @@ do
 			table.sort(want)
 			local folded = #mores == 0 and seen["12"]
 			if not seen["TO POST"] then faults[#faults + 1] = high .. ": TO POST not in sight" end
-			if high >= 100 and not seen["NOT TO POST"] then faults[#faults + 1] = high .. ": NOT TO POST not in sight" end
+			if not seen["NOT TO POST"] then faults[#faults + 1] = high .. ": NOT TO POST not in sight" end
 			if not folded and table.concat(mores, ",") ~= table.concat(want, ",") then
 				faults[#faults + 1] = ("%d: says %s, leaves out %s"):format(high, table.concat(mores, ","), table.concat(want, ","))
 			end
@@ -1396,10 +1396,11 @@ do
 		local others = {}
 		local waiting, atHouse = WC.Mail.Waiting, WC.Errands.AtHouse
 		local many = { rows = {}, money = 5 }
+		-- the mail as the inbox holds it, its kinds interleaved: a run a kind all the same
 		for i = 1, 12 do
 			many.rows[#many.rows + 1] = { kind = "sold", id = 2318, name = "Sold " .. i, units = 1, money = 5 }
+			many.rows[#many.rows + 1] = { kind = "bought", id = 4234, name = "Bought " .. i, units = 1 }
 		end
-		for i = 1, 12 do many.rows[#many.rows + 1] = { kind = "bought", id = 4234, name = "Bought " .. i, units = 1 } end
 		WC.Mail.Waiting = function() return many end
 		WC.AuctionBuying.Offer("MANY", function()
 			local rows = {}
@@ -1407,27 +1408,39 @@ do
 			return rows
 		end)
 		local errs = {}
-		for i = 1, 12 do errs[i] = { id = 100 + i, text = "Errand " .. i, done = { bought = { item = 4234, count = 5, got = 2 } } } end
+		-- an errand's words long enough to wrap in the panel, were they let
+		for i = 1, 12 do errs[i] = { id = 100 + i, text = ("Errand %d %s"):format(i, ("and more of it "):rep(8)), done = { bought = { item = 4234, count = 5, got = 2 } } } end
+		WRAPS = true
 		WC.Errands.AtHouse = function() return errs end
 		for _, door in ipairs({ { "buying", { "MANY", "WANTED" } }, { "inbox", { "SOLD", "BOUGHT" } }, { "errands", { "OPEN" } } }) do
 			for high = 60, 640, 20 do
 				detail:SetHeight(high)
 				tool.chosen = door[1]
 				tool:Draw()
-				local seen, more = {}, 0
+				local seen, more, labels = {}, 0, {}
 				for _, r in ipairs(REGIONS) do
 					if r.parent == detail and r.kind == "FontString" and r.shown and r.points[1] and r.points[1][2] == detail and (r.text or "") ~= "" then
-						if (r.points[1][5] or 0) - 16 < -high then others[#others + 1] = ("%s %d: %s under the foot"):format(door[1], high, r.text) end
+						-- each word's own height as laid (wrapped words are taller than a line)
+						if (r.points[1][5] or 0) - math.max(16, r:GetStringHeight()) < -high then
+							others[#others + 1] = ("%s %d: %s under the foot"):format(door[1], high, r.text:sub(1, 20))
+						end
 						seen[r.text] = true
+						labels[r.text] = (labels[r.text] or 0) + 1
 						if r.text:find("^%d+ more$") then more = more + 1 end
 					end
 				end
 				for _, label in ipairs(door[2]) do
 					if high >= 240 and not seen[label] then others[#others + 1] = ("%s %d: %s not in sight"):format(door[1], high, label) end
+					if (labels[label] or 0) > 1 then others[#others + 1] = ("%s %d: %s is %d runs"):format(door[1], high, label, labels[label]) end
+				end
+				-- the Inbox in a panel too low for lines: each kind its label and all it holds
+				if door[1] == "inbox" and high == 60 and not (seen["SOLD"] and seen["BOUGHT"] and labels["12"] == 2) then
+					others[#others + 1] = "inbox 60: not SOLD 12 and BOUGHT 12"
 				end
 				if high == 240 and more == 0 then others[#others + 1] = door[1] .. ": a low panel cut nothing, or did not say so" end
 			end
 		end
+		WRAPS = nil
 		WC.Mail.Waiting, WC.Errands.AtHouse = waiting, atHouse
 		WC.AuctionBuying.Offer("MANY", nil)
 		out.door_panels_seen = #others == 0 and "held" or table.concat(others, "; ", 1, math.min(6, #others))
