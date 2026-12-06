@@ -560,7 +560,8 @@ C.BookNav = nav -- the window test walks the stack
 
 -- A record of a thing: its rows say something else, or a list shown may hold it anew, or its page is
 -- shown: the page drawn again (at the next tick); its place stale (solved again when a row asks);
--- the search's index again for it; an aim at it let go when the record says the player reached it
+-- the search's index again for it; an aim at it let go when a record made since the aim says the player
+-- reached it
 C.OnRecord(function(rec, time, character)
 	rec = onZone(rec)
 	local side, id = B.Add(book, rec, time, character)
@@ -594,7 +595,10 @@ C.OnRecord(function(rec, time, character)
 			if rowSaid[key] then restale[pk] = { e = e, map = tonumber(pk:match(":(%-?%d+)$")), key = pk } end
 		end
 	end
-	if REACHED[rec.kind] and C.BookGuide and C.BookGuide.cur and C.BookGuide.cur.key == key then C.BookGuide.found() end
+	-- only a record made since the guide began: the journal's read hands on old records too (a trainer's
+	-- window from days ago ended a guide to Lumak 400 yd away as the read reached it, 2026-12-06)
+	local g = C.BookGuide and C.BookGuide.cur
+	if REACHED[rec.kind] and g and g.key == key and time and time >= g.since then C.BookGuide.found() end
 end, B.RECORD_KINDS)
 
 -- The wait (the player, 2026-12-04: "the loading process providing no feedback hurts"; then "why
@@ -7117,6 +7121,7 @@ function GD.start(sub)
 	local moving = not sub.cell and (sub.placed or placeOf(sub.e, sub.map) or {}).moved
 	if (#places == 0 and not moving) or not C.Map(sub.map) then return end
 	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, e = sub.e, map = sub.map, name = sub.name, places = places, reached = {}, insides = {}, said = {}, hot = {}, seenAt = {}, fresh = {},
+		since = GetServerTime(), -- a record from before this is not the player reaching it now
 		placed = not sub.cell and (sub.placed or placeOf(sub.e, sub.map)) or nil }
 	-- held first, so the step that points the arrow finds the guide its own
 	WC.Aim.Hold("compendium", GD.cur.key)

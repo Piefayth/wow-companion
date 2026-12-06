@@ -1372,6 +1372,14 @@ do
 		else
 			stand(sx, sy)
 			if not WC.Aim.Holds("compendium", "npc:13") then problem("the guide let go at the spot with its area not searched") end
+			-- a record of the window from before the guide began (as the journal's read hands old ones on)
+			-- is not the player there now (a record's time is its chunk's header's and its seconds after it)
+			NOW = NOW - 3600
+			HARVEST_ON({ kind = "session", character = HarvestCharacterDB.id, start = "chunk", schema = 25, time = NOW })
+			HARVEST_ON({ kind = "trainer", npc = 13, map = MAP, x = sx / m.w * 1000, y = sy / m.h * 1000 })
+			NOW = NOW + 3600
+			frames(1)
+			if not GD.cur then problem("the guide let go on a record from before it began") end
 			HARVEST_ON({ kind = "trainer", npc = 13, map = MAP, x = sx / m.w * 1000, y = sy / m.h * 1000 })
 			frames(1)
 			if GD.cur or WC.Aim.Holds("compendium") then problem("the guide held on after the player opened the thing's window") end
