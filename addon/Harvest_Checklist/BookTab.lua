@@ -5170,12 +5170,17 @@ function UI.setLit(b, on)
 	local c = (on and not tile) and (box and S.PARCHMENT or S.GOLD) or b.base or S.PARCHMENT
 	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 end
--- a memo of the most recently used: a key used is kept, one unused through a whole generation (n
--- keys made or used since) is let go; recall(m, k) its value, keep(m, k, v)
+-- a memo of the most recently used: a key used is kept, one unused through a whole generation is let
+-- go; recall(m, k) its value, keep(m, k, v), turn(m) between lays (a generation ends there once it
+-- holds n keys: never within a lay, so a list longer than n is measured once, its keys all in the
+-- generation it made)
 function UI.memo(n) return { n = n, now = {}, was = {}, count = 0 } end
 function UI.keep(m, k, v)
+	if m.now[k] == nil then m.count = m.count + 1 end
+	m.now[k] = v
+end
+function UI.turn(m)
 	if m.count >= m.n then m.was, m.now, m.count = m.now, {}, 0 end
-	m.now[k], m.count = v, m.count + 1
 end
 function UI.recall(m, k)
 	local v = m.now[k]
@@ -5415,6 +5420,8 @@ end
 -- the layout as numbers: each item's top, height and place (a heading's, a row's, a tile's on its
 -- line), the stops in order, each line's stops (the d-pad's up and down)
 local function layRows()
+	UI.turn(UI.sizes)
+	UI.turn(UI.filled)
 	local items = UI.items
 	local y = 0
 	UI.stops, UI.slots, UI.slotOf, UI.lines = {}, {}, {}, {}

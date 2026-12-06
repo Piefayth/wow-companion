@@ -2497,6 +2497,19 @@ for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
 	end
 end
 sized(740, 400)
+-- a list longer than the size memo's generation (7,500 rows, each its own words) laid twice: the
+-- second lay measures nothing (the memo turns between lays, never within one)
+local keptItems, gauge, measured = UI.items, UI.gauge, 0
+UI.gauge = function(...) measured = measured + 1 return gauge(...) end
+local long = {}
+for i = 1, 7500 do long[i] = { key = "long:" .. i, name = "Row " .. i, right = i .. " yd" } end
+UI.items = long
+UI.layRows()
+local first = measured
+measured = 0
+UI.layRows()
+if first == 0 or measured > 0 then problem("a 7,500-row list laid twice measured %d then %d", first, measured) end
+UI.gauge, UI.items = gauge, keptItems
 while C.BookNav:Depth() > 1 do UI.pop() end
 UI.push(C.BookPlaces.thing("item:159"))
 frames(2)
