@@ -7,16 +7,16 @@
 -- closing on it (a focused box keeps the pad's buttons), or its row leaving the screen (the window
 -- closed, another tab or place, the row scrolled or redrawn as another, a fight's hide: it stood alone
 -- over the world when the window closed, 2026-12-05).
---   WC.ToolType(tool, key, text, change, cell, done) lays it over the row whose key that is, holding
---     text; change(text) at each letter, the page drawn again; cell(row) -> a money field's cell lays it
---     over that cell instead (the coin being typed); done() as it lets go.
+--   WC.ToolType(tool, key, text, change, cell, done, most) lays it over the row whose key that is,
+--     holding text; change(text) at each letter, the page drawn again; cell(row) -> a money field's cell
+--     lays it over that cell instead (the coin being typed); done() as it lets go; most the letters it
+--     takes (60 unless said: a mail's body takes Blizzard's 500).
 --   WC.CanType() whether anything can type now: the keys with the mouse, the keyboard addon with the
 --     pad; never in a fight.
 -- The box is the shared field box (Style.FieldBox: no art of its own, in place of the row's word;
 -- InputBoxTemplate's border sat inside the field over its hint, "[earch", 2026-12-05).
 local typing -- { tool, key, change, done, row } while the box is over a row
 local box = WC.Style.FieldBox("WowCompanionToolBox")
-box:SetMaxLetters(60)
 local function letGo()
 	if not box:IsShown() then return end
 	box:ClearFocus()
@@ -41,7 +41,7 @@ if SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
 	SimpleControllerKeyboard.OnClosed(function(served) if served == box then letGo() end end)
 end
 function WC.CanType() return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil) end
-function WC.ToolType(tool, key, text, change, cell, done)
+function WC.ToolType(tool, key, text, change, cell, done, most)
 	if not WC.CanType() or box:IsShown() then return end
 	local row = tool.list:RowOf(key)
 	if not row then return end
@@ -53,6 +53,7 @@ function WC.ToolType(tool, key, text, change, cell, done)
 	box:SetFrameLevel(page:GetFrameLevel() + 40)
 	local over = cell and cell(row)
 	if over then box:OverCell(over) else box:Over(row, row.text, 40) end
+	box:SetMaxLetters(most or 60)
 	box:SetText(text)
 	box:Show()
 	box:SetFocus()

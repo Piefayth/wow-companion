@@ -268,7 +268,7 @@ local function sellPlace(key)
 			if to >= 1 then WC.AuctionAsking(key, to) end
 		end
 		local function typeCoin()
-			X.Type(tool_, "price", "", function(text)
+			WC.ToolType(tool_, "price", "", function(text)
 				local n = tonumber(text)
 				if n and n >= 0 and n == math.floor(n) then set(coin, n) end
 			end, function(row) return row.money and row.money.cells[coin] end)
@@ -288,7 +288,7 @@ local function sellPlace(key)
 			price.edit = { leftRight = "Coin", upDown = "Fewer / more", move = function(dx, dy)
 				if dx ~= 0 then coin = math.max(1, math.min(3, coin + dx)) else set(coin, part(coin) - dy) end
 			end }
-			if X.CanType() then price.press = { words = "Type", fn = typeCoin } end
+			if WC.CanType() then price.press = { words = "Type", fn = typeCoin } end
 		else
 			price.stepWords = "Price"
 			price.step = function(dir)
@@ -307,8 +307,8 @@ local function sellPlace(key)
 			rows[#rows + 1] = { key = "units", name = "Quantity", right = ("%d of %d"):format(e.q, max), inline = true, e = e,
 				stepWords = "Fewer / more",
 				step = function(dir) WC.AuctionUnits(key, math.max(1, math.min(max, e.q + dir))) end,
-				press = X.CanType() and { words = "Type", fn = function()
-					X.Type(tool_, "units", "", function(text)
+				press = WC.CanType() and { words = "Type", fn = function()
+					WC.ToolType(tool_, "units", "", function(text)
 						local n = tonumber(text)
 						if n and n >= 1 then WC.AuctionUnits(key, math.min(max, math.floor(n))) end
 					end)

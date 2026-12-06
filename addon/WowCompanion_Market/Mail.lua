@@ -46,6 +46,7 @@ local M = {}
 WC.Mail = M
 
 local open = false
+local sending -- the last send: { to, items, money, cod, state = "out" | "sent" | "failed", why, at }
 local function me() return WC.Trade.Me() end
 
 -- the house's own returns ("Auction expired: %s", "Auction cancelled: %s"), by the game's own
@@ -236,9 +237,10 @@ loop:SetScript("OnUpdate", function()
 	finish()
 end)
 
+local function sendOut() return sending ~= nil and sending.state == "out" end
 function M.Collect(pick, onDone, errand)
 	if not open then return WC.Say("Mail: open a mailbox first.") end
-	if job then return end
+	if job or sendOut() then return end
 	job = { pick = pick or function() return true end, onDone = onDone, errand = errand,
 		took = 0, failed = {}, refreshes = 0, next = 0 }
 	loop:Show()
@@ -247,7 +249,7 @@ end
 function M.Taking() return job and { took = job.took } or nil end
 function M.Take(m, it, onDone)
 	if not same(m) then return false, "Changed" end
-	if job or C_Mail.IsCommandPending() then return false, "Busy" end
+	if job or sendOut() or C_Mail.IsCommandPending() then return false, "Busy" end
 	if it and C_Container.CalculateTotalNumberOfFreeBagSlots() == 0 then return false, "Bags full" end
 	-- taken now, inside the press; the loop waits for the game's answer
 	job = { one = true, onDone = onDone, took = 0, failed = {}, next = GetTime() + MIN_DELAY }
@@ -262,8 +264,9 @@ function WCMailCollect() M.Collect(M.House) end
 -- The draft (M.draft: to, subject, body, money, cod (true: money is a COD)) is ours; its attachments are
 -- the game's (ClickSendMailItemButton). SetSendMailMoney measured callable from addon code (from agent
 -- code at ForceTaint_Strong, 2026-12-06); SendMail from our own press not yet measured.
-M.draft = { to = "", subject = "", body = "", money = 0, cod = false }
-local sending -- { to, items, money, state = "out" | "sent" | "failed", why, at }
+-- a fresh mail, as Blizzard's Send tab clears itself when the mailbox closes
+local function fresh(to) M.draft = { to = to or "", subject = "", body = "", money = 0, cod = false } end
+fresh()
 function M.Attached()
 	local out = {}
 	for i = 1, ATTACHMENTS_MAX_SEND do
@@ -274,22 +277,24 @@ function M.Attached()
 	end
 	return out
 end
--- a bag item into the first free attachment slot: false, why when it cannot be
-function M.Attach(bag, slot)
+-- a bag item into an attachment slot (at: that one, else the first free): true, the slot taken; false,
+-- why when it cannot be
+function M.Attach(bag, slot, at)
 	if not open then return false, "No mailbox" end
 	if InCombatLockdown() then return false, "In a fight" end
-	for i = 1, ATTACHMENTS_MAX_SEND do
-		if not HasSendMailItem(i) then
-			C_Container.PickupContainerItem(bag, slot)
-			ClickSendMailItemButton(i)
-			if CursorHasItem() then
-				ClearCursor()
-				return false, "Refused"
-			end
-			return true
+	if not at then
+		for i = ATTACHMENTS_MAX_SEND, 1, -1 do
+			if not HasSendMailItem(i) then at = i end
 		end
 	end
-	return false, "Full"
+	if not at then return false, "Full" end
+	C_Container.PickupContainerItem(bag, slot)
+	ClickSendMailItemButton(at)
+	if CursorHasItem() then
+		ClearCursor()
+		return false, "Refused"
+	end
+	return true, at
 end
 -- an attachment back into the bags (Blizzard's right click on it)
 function M.Detach(i) ClickSendMailItemButton(i, true) end
@@ -317,6 +322,7 @@ function M.Send()
 	if subject == "" and items[1] then subject = items[1].n > 1 and ("%s (%d)"):format(items[1].name, items[1].n) or items[1].name end
 	if subject == "" then return false, "No subject" end
 	if M.Postage() + (d.cod and 0 or d.money) > GetMoney() then return false, "Short of gold" end
+	if d.cod and d.money > MAX_COD_AMOUNT * COPPER_PER_GOLD then return false, "COD too high" end
 	SetSendMailCOD(0)
 	SetSendMailMoney(0)
 	if d.money > 0 then
@@ -345,7 +351,7 @@ local function sendAnswered(state, why)
 	if not (sending and sending.state == "out") then return end
 	sending.state, sending.why, sending.at = state, why, GetTime()
 	if state == "sent" then
-		M.draft = { to = M.draft.to, subject = "", body = "", money = 0, cod = false }
+		fresh(M.draft.to)
 		WC.Send("MAIL_SENT", { to = sending.to, items = sending.items, money = sending.money, cod = sending.cod })
 	end
 	WC.Send("MAIL_SEND")
@@ -383,12 +389,21 @@ local function stacks(keep)
 end
 function WCMailSend(to, keep)
 	if not open then return WC.Say("Mail: open a mailbox first.") end
-	local all, put = stacks(keep or {}), 0
-	for _, st in ipairs(all) do
-		if not M.Attach(st.bag, st.slot) then break end
+	if sending and sending.state == "out" then return WC.Say("Mail: the last mail is still sending.") end
+	local all = stacks(keep or {})
+	if #all == 0 then return WC.Say("Mail: nothing left to send to " .. to .. ".") end
+	-- the free slots as they are now, each used once (the server shows an attachment a moment after
+	-- it is clicked in: a slot asked again could be one just filled)
+	local free = {}
+	for i = 1, ATTACHMENTS_MAX_SEND do if not HasSendMailItem(i) then free[#free + 1] = i end end
+	local put = 0
+	for k, st in ipairs(all) do
+		if not free[k] then break end
+		local ok, why = M.Attach(st.bag, st.slot, free[k])
+		if not ok then return WC.Say("Mail: " .. why .. ".") end
 		put = put + 1
 	end
-	M.draft.to = to
+	fresh(to)
 	WC.Send("MAIL_COMPOSE", to)
 	if put < #all then WC.Say(("Mail: %d stacks more for %s after this one."):format(#all - put, to)) end
 end
@@ -396,7 +411,7 @@ end
 -- Returning and deleting: Blizzard's own calls, a press each -----------------------------------
 local function act(m, fn)
 	if not same(m) then return false, "Changed" end
-	if job or C_Mail.IsCommandPending() then return false, "Busy" end
+	if job or (sending and sending.state == "out") or C_Mail.IsCommandPending() then return false, "Busy" end
 	fn(m.index)
 	return true
 end
@@ -423,6 +438,7 @@ f:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
 f:RegisterEvent("MAIL_INBOX_UPDATE")
 f:RegisterEvent("MAIL_FAILED")
 f:RegisterEvent("MAIL_SEND_SUCCESS")
+f:RegisterEvent("SECURE_TRANSFER_CANCEL")
 f:RegisterEvent("CLOSE_INBOX_ITEM")
 f:SetScript("OnEvent", function(_, event, a)
 	if event == "MAIL_INBOX_UPDATE" then
@@ -430,6 +446,10 @@ f:SetScript("OnEvent", function(_, event, a)
 		return
 	elseif event == "MAIL_SEND_SUCCESS" then
 		sendAnswered("sent")
+		return
+	elseif event == "SECURE_TRANSFER_CANCEL" then
+		-- money to a stranger asks Blizzard's secure transfer dialog; cancelled there, nothing went
+		sendAnswered("failed", "Cancelled")
 		return
 	elseif event == "MAIL_FAILED" and sending and sending.state == "out" then
 		-- the send refused; the game's own words for why are its red error line, as with Blizzard's button
@@ -449,6 +469,11 @@ f:SetScript("OnEvent", function(_, event, a)
 	end
 	if a ~= Enum.PlayerInteractionType.MailInfo then return end
 	open = event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW"
+	if not open then
+		-- a send out as the mailbox closes is not known to have gone; the mail starts fresh, as Blizzard's
+		sendAnswered("failed", "Mailbox closed")
+		fresh()
+	end
 	if open then
 		-- the mailbox read as it stands now: its own update may have come before this show (it is
 		-- then the only reading of this opening, and without one what waits is "unknown")

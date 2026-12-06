@@ -537,16 +537,14 @@ end
 -- The search: the front's first row is a field, and cross makes it a box in place (WC.ToolType, Core's
 -- Typing.lua). Each letter puts the read's named items it matches (exact word starts, AuctionBuy.Match)
 -- in the front's rows under the field, on the same page; circle clears the words, the front's own rows
--- back. The same box types a Sell page's price and quantity: X.Type(tool, key, text, change, cell),
--- X.CanType().
+-- back. The same box types a Sell page's price and quantity.
 X.query = ""
-X.Type, X.CanType = WC.ToolType, WC.CanType
 local canType = WC.CanType
 -- the words let go of at the house: the house asked for what it lists by them (what was listed since
 -- the read, or a house never read), its answers joining the catalogue
 local asked
 local function focus(tool)
-	X.Type(tool, "find", X.query, function(text) X.query = text end, nil, function()
+	WC.ToolType(tool, "find", X.query, function(text) X.query = text end, nil, function()
 		if open() and X.query ~= "" and X.query ~= asked then
 			asked = X.query
 			T().Browse({ words = X.query })
@@ -925,7 +923,7 @@ function X.BuyPlace(id, opts)
 			n = math.max(1, math.min(math.max(1, up), math.floor(to)))
 		end
 		local function typeIt()
-			X.Type(tool, "units", "", function(text)
+			WC.ToolType(tool, "units", "", function(text)
 				local to = tonumber(text)
 				if to and to >= 1 then set(to) end
 			end, function(row) return row.number end)

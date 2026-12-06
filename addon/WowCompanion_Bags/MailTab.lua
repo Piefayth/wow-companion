@@ -268,11 +268,12 @@ function sendPlace.items(t)
 		return {}
 	end
 	local out = {}
+	-- a body takes Blizzard's 500 letters
 	local function typed(key, field)
-		return function() WC.ToolType(t, key, d[field], function(text) d[field] = text end) end
+		return function() WC.ToolType(t, key, d[field], function(text) d[field] = text end, nil, nil, field == "body" and 500 or nil) end
 	end
 	local alts = WC.Mail.Characters()
-	local to = { key = "to", name = d.to ~= "" and d.to or "To", dim = d.to == "", field = true, detail = saying("send:to"),
+	local to = { key = "to", name = d.to ~= "" and d.to or "To", dim = d.to == "", field = true,
 		label = "TO", stepWords = #alts > 0 and "Yours" or nil }
 	if #alts > 0 then
 		to.step = function(dir)

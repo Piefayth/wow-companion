@@ -159,6 +159,7 @@ end
 -- the outgoing mail: twelve slots; the bags: one bag of stacks
 SENDSLOTS, CURSOR, SENT_ARGS, SENDMONEY, SENDCOD, SHOWING = {}, nil, nil, 0, 0, nil
 ATTACHMENTS_MAX_SEND, NUM_BAG_SLOTS = 12, 0
+MAX_COD_AMOUNT, COPPER_PER_GOLD = 10000, 10000
 STACKS = {}
 C_Container.GetContainerNumSlots = function() return #STACKS end
 C_Container.GetContainerItemInfo = function(_, slot) return STACKS[slot] end
@@ -375,6 +376,31 @@ def main():
     want("twelve attached: full", lua.eval("select(2, WC.Mail.Attach(0, 1))"), "Full")
     run("WC.Mail.Detach(3)")
     want("one taken back", lua.eval("#WC.Mail.Attached()"), 11)
+    # the last send cancelled in Blizzard's secure transfer dialog: not stuck "Sending"
+    run("SENDSLOTS = {} WC.Mail.draft.to = 'Bank Alt' WC.Mail.draft.subject = 'gold' WC.Mail.draft.money = 300 "
+        "WC.Mail.draft.cod = false MONEY = 1000 WC.Mail.Send() PENDING = nil FIRE('SECURE_TRANSFER_CANCEL')")
+    want("a cancelled transfer ends the send", (lua.eval("WC.Mail.Sending().state"), lua.eval("WC.Mail.Sending().why")), ("failed", "Cancelled"))
+    want("and the next press sends again", lua.eval("WC.Mail.Send()"), True)
+    run("PENDING = nil FIRE('MAIL_SEND_SUCCESS')")
+    # a take or a collect while a send is out: busy (a MAIL_FAILED then is the send's alone)
+    run("FILL() WC.Mail.draft.to = 'Bank Alt' WC.Mail.draft.subject = 'x' WC.Mail.Send() PENDING = nil")
+    want("a take while a send is out: busy", lua.eval("select(2, WC.Mail.Take(WC.Mail.Inbox()[1], nil))"), "Busy")
+    run("FIRE('MAIL_SEND_SUCCESS')")
+    # a COD over Blizzard's most
+    run("SENDSLOTS = { [1] = { itemID = 2318, stackCount = 10 } } WC.Mail.draft.to = 'Bank Alt' WC.Mail.draft.cod = true "
+        "WC.Mail.draft.money = 10001 * 10000")
+    want("a COD over 10,000 gold", lua.eval("select(2, WC.Mail.Send())"), "COD too high")
+    # WCMailSend: a fresh mail (an abandoned draft's money or COD never carried into it), its slots each once
+    run("SENDSLOTS = {} STACKS = { { itemID = 4304, stackCount = 20 }, { itemID = 4304, stackCount = 20 } } "
+        "WC.Mail.draft.money, WC.Mail.draft.cod = 900, true WCMailSend('Bank Alt', { [4304] = 0 })")
+    want("WCMailSend starts a fresh mail", (lua.eval("WC.Mail.draft.money"), lua.eval("WC.Mail.draft.cod")), (0, False))
+    want("each stack into its own slot", lua.eval("#WC.Mail.Attached()"), 2)
+    run("SAID = {} STACKS = {} WCMailSend('Bank Alt', { [4304] = 0 })")
+    want("nothing left to send says so", lua.eval("SAID[#SAID]"), "Mail: nothing left to send to Bank Alt.")
+    # the mailbox closing: the mail starts fresh, a send out ends
+    run("WC.Mail.draft.money = 50 FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', Enum.PlayerInteractionType.MailInfo)")
+    want("the mailbox closing clears the draft", (lua.eval("WC.Mail.draft.money"), lua.eval("WC.Mail.draft.to")), (0, ""))
+    run("FIRE('PLAYER_INTERACTION_MANAGER_FRAME_SHOW', Enum.PlayerInteractionType.MailInfo)")
     run("WC.Mail.Composing(true)")
     want("composing: a bag item used goes into the mail", lua.eval("SHOWING"), True)
     calls()
