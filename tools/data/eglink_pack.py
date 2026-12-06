@@ -200,6 +200,7 @@ class Pack:
         self.trainer = {}
         self.flight = {}
         self.route = {}
+        self.currency = {}  # a currency a ware costs: its name, as EG Link's costItems recorded it
 
     def build_index(self, b):
         if b not in self.builds:
@@ -296,6 +297,9 @@ class Pack:
                     if not thing:
                         continue
                     costs = e.get("costs") or {}
+                    for c in e.get("costItems") or []:
+                        if c.get("currencyId") and c.get("name"):
+                            self.currency[int(c["currencyId"])] = c["name"]
                     extra = "+".join("%s%dx%d" % ("i" if "itemId" in c else "c", c.get("itemId") or c.get("currencyId"),
                                                    c.get("amount", 1)) for c in e.get("costItems") or [])
                     rows.append(",".join([thing, str(e.get("stack", 1)), "1" if e.get("limited") else "",
@@ -394,7 +398,7 @@ class Pack:
     def records(self):
         """kind -> [(id, string)]"""
         out = {"npc": [], "object": [], "quest": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": [],
-               "zoneQuests": [], "itemName": []}
+               "zoneQuests": [], "itemName": [], "currencyName": []}
         # who gives and takes each quest, and what comes before it: the reverse of the NPCs' and
         # objects' own lists and of each quest's next
         givers, enders, prev = {}, {}, {}
@@ -492,6 +496,8 @@ class Pack:
         # the items the index names, by their names (tools/items.py: the server's row, else the shipped
         # one, whatever the item's state): the search finds them
         out["itemName"] = [(it, items.name(it)) for it, _ in out["item"] if items.name(it)]
+        # the currencies wares cost, by the names EG Link recorded with them (a ware's cost names it)
+        out["currencyName"] = sorted(self.currency.items())
         self.unnamed = len(out["item"]) - len(out["itemName"])
         return out
 

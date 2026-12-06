@@ -23,6 +23,7 @@
 --                       corpses counted on the Forever beta), corpses (all its sources' corpses) }
 --   Cl.Object(id), Cl.Quest(id), Cl.Vendor(id), Cl.Trainer(id), Cl.Flight(id)
 --   Cl.ItemName(id), Cl.ItemIds()   an item others' records name, by the client's name of it; all of them
+--   Cl.CurrencyName(id) a currency a ware costs, by the name others' records give it
 --   Cl.QuestsOn(map)    the quests whose log zone is on map (the pack's index, from the client's tables:
 --                       tools/data/eglink_pack.py's area_maps): { { quest, area } }, area the quest's
 --                       own when it is an area within the map's (a subzone, a dungeon's), else nil
@@ -328,6 +329,11 @@ end
 function Cl.ItemName(id)
 	local d, t = data(), dt()
 	return (d and d.itemName and d.itemName[id]) or (t and t.itemName and t.itemName[id]) or nil
+end
+-- a currency a ware costs, by the name EG Link's records give it; nil for one they do not name
+function Cl.CurrencyName(id)
+	local d = data()
+	return d and d.currencyName and d.currencyName[id] or nil
 end
 -- every item other players' records name (Cl.ItemName's), unsorted, each once
 function Cl.ItemIds()

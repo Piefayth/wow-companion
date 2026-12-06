@@ -1624,7 +1624,7 @@ do
 				-- trainers that may teach one whose lessons named none, unchecked
 				if p.key == "profession" then
 					local k = FX.trainerKind(e)
-					a = (e.npc and B.Holds(e, "trainer") and (k == nil or k == 2) and not next(FX.professionsOf(e))) and "unchecked" or "no"
+					a = (e.npc and B.Holds(e, "trainer") and (k == nil or k == 2 or next(FX.lessonLines(e))) and not next(FX.professionsOf(e))) and "unchecked" or "no"
 				end
 				if a ~= "no" then want_[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = a n = n + 1 end
 			end
@@ -1971,10 +1971,11 @@ CompendiumEGLink.npc[900] = "Claimed Vendor\tGeneral Goods\tH\t30\t30\t0\tHumano
 -- its ware priced at three standings (friendly, ours by its reaction H5, cheaper), its lesson needing
 -- Leatherworking (line 165) 15
 -- (limited, 7 at most in stock, and costing two of item 2589 and ten of currency 5 besides coin)
-CompendiumEGLink.vendor[900] = "i159,5,1,7,30/27/25//,i2589x2+c5x10\t1\t3"
+CompendiumEGLink.vendor[900] = "i159,5,1,7,30/27/25//,i2589x2+c5x10+c6x3+i77x1\t1\t3"
 -- the items the index names, by their names (the pack's, from tools/items.py)
 -- (and 200, the seen vendor's ware "Ware 200": a thing named by the words, and its seller selling them)
 CompendiumEGLink.itemName = { [159] = "Claimed Cloth", [2589] = "Claimed Clam Bag", [200] = "Ware 200" }
+CompendiumEGLink.currencyName = { [6] = "Badge" } -- a currency the game does not name, theirs named
 -- creatures 3 and 4 seen by us too: theirs a Beast (ours a Humanoid, named, and one the game names
 -- nothing for)
 CompendiumEGLink.npc[3] = "Seen Three\t\t\t5\t5\t0\tBeast\t\t\t\t\t\t\t1\t1\t\t"
@@ -2160,7 +2161,7 @@ if not ours:find("item:200=5c for 5", 1, true) then problem("the seen vendor's S
 if not ours:find("item:201=6c  not buyable then  starts a quest", 1, true) then problem("the seen vendor's Sells, a ware not buyable that starts a quest: %s", ours) end
 -- others' ware: what it costs besides coin and its stock
 local _, theirWares = rowsOf("npc:900", "Sells (others)")
-if not theirWares:find("Honored 25c for 5  2 Claimed Clam Bag  10 Honor  limited, at most 7", 1, true) then problem("the claimed vendor's ware, its costs and stock: %s", theirWares) end
+if not theirWares:find("Honored 25c for 5  2 Claimed Clam Bag  10 Honor  3 Badge  1 unnamed  limited, at most 7", 1, true) then problem("the claimed vendor's ware, its costs and stock: %s", theirWares) end
 -- an item only others' records name is found by its name, a row to its own page (Drop Tables' too)
 local FX = C.BookFind
 while C.BookNav:Depth() > 1 do UI.pop() end
@@ -2268,7 +2269,11 @@ local said = table.concat(level, ",")
 for _, want in ipairs({ "prof:356=2 trainers", "prof:165=1 trainer", "#Not checked yet=", "npc:14=open its lessons" }) do
 	if not said:find(want, 1, true) then problem("Profession trainers lacks %s: %s", want, said) end
 end
-if said:find("prof:185", 1, true) or said:find("npc:16=", 1, true) then problem("a class trainer's Cooking lesson on Profession trainers: %s", said) end
+-- (a class trainer, kind 0, whose lesson is Cooking's spell: never a door, but not checked yet, so a
+-- misread kind hides no trainer)
+if said:find("prof:185", 1, true) or not said:find("npc:16=open its lessons", 1, true) then
+	problem("a class trainer's Cooking lesson: a door, or not under Not checked yet: %s", said)
+end
 UI.push(C.BookPlaces.list("profession", 356, "Fishing trainers"))
 frames(2)
 local fishers = {}

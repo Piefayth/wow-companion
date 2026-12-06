@@ -1316,12 +1316,13 @@ function M.standingWith(npc)
 end
 -- what others' ware w costs: its coin at each standing (M.prices) and what it costs besides coin, each
 -- by its count and its name ("2 Alterac Valley Mark of Honor": the game's, else the packs'), never a
--- bare icon
+-- bare icon or number ("unnamed" while no source names it)
 function M.wareCost(w, own)
 	local parts = { M.prices(w.cost, own, w.stack) }
 	for _, c in ipairs(w.costs or {}) do
-		local name = c.item and (R.ItemName(c.item) or C.Claims.ItemName(c.item)) or c.currency and R.CurrencyName(c.currency)
-		parts[#parts + 1] = ("%d %s"):format(c.n, name or (c.item and ("item %d"):format(c.item) or ("currency %d"):format(c.currency or 0)))
+		local name = c.item and (R.ItemName(c.item) or C.Claims.ItemName(c.item))
+			or c.currency and (R.CurrencyName(c.currency) or C.Claims.CurrencyName(c.currency))
+		parts[#parts + 1] = ("%d %s"):format(c.n, name or "unnamed")
 	end
 	return join(parts, "  ")
 end
@@ -1991,14 +1992,18 @@ end
 -- client's SkillLineAbility; an ID, never a name, so every trainer ever read says it), theirs the skill
 -- line other players' lessons of it need (Claims' Trainer, the pack's lines). Only a trainer whose kind
 -- is a profession trainer's teaches professions: a class trainer's Poisons or Cooking lessons are none
-function FX.professionsOf(e)
-	local out = {}
-	if FX.trainerKind(e) ~= TRAINER.profession then return out end
-	local spells = C.ProfessionSpells or {}
+-- the profession lines a trainer's lessons (ours) are spells of, whatever its kind
+function FX.lessonLines(e)
+	local out, spells = {}, C.ProfessionSpells or {}
 	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do
 		local line = w.spell and spells[w.spell]
 		if line then out[line] = "ours" end
 	end
+	return out
+end
+function FX.professionsOf(e)
+	if FX.trainerKind(e) ~= TRAINER.profession then return {} end
+	local out = FX.lessonLines(e)
 	local t = e.npc and C.Claims.Trainer(e.npc)
 	for _, w in ipairs(t and t.rows or {}) do
 		if w.skill and not out[w.skill] then out[w.skill] = "theirs" end
@@ -2008,8 +2013,9 @@ end
 -- Home's Profession trainers, a level (the player, 2026-12-05: a trainer of fishing was found by
 -- nothing): each profession some profession trainer teaches, by the game's name of its line (read
 -- now: a line the game does not name has no row), a door to its trainers; then the trainers whose
--- kind no record said, or profession trainers whose lessons none of us read, nearest first, each
--- saying what would tell
+-- kind no record said, profession trainers whose lessons none of us read, and trainers of another kind
+-- one of whose lessons is a profession's spell (a kind misread never hides a real trainer: Slagg,
+-- kind 0, teaching Cooking), nearest first, each saying what would tell
 function M.professionLevel(ent)
 	local pmap, px, py = player()
 	local count, unchecked = {}, {}
@@ -2019,7 +2025,7 @@ function M.professionLevel(ent)
 			for line in pairs(FX.professionsOf(e)) do
 				count[line], any = (count[line] or 0) + 1, true
 			end
-			if not any and (kind == nil or kind == TRAINER.profession) then
+			if not any and (kind == nil or kind == TRAINER.profession or next(FX.lessonLines(e))) then
 				local here = pmap and e.maps[pmap]
 				local it = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
 				it.elsewhere, it.unchecked, it.lead = not here, true, "open its lessons"
