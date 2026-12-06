@@ -7,7 +7,7 @@
 --   the house's mail first, by kind (SOLD, BOUGHT, CAME BACK), as the Auction tab's Collect counts it,
 --     then every other mail, each in the game's order; cross opens it.
 -- A mail's place: its money and each attachment a row, cross takes it (a COD's row pays it: the
--- player's press on the secure button, so the take runs inside it; no press while the gold is short);
+-- player's press, held, on the secure button, so the take runs inside it; no press while the gold is short);
 -- last, Return or Delete (Blizzard's word for that mail), held as Yours' cancel is, the hold standing in
 -- for Blizzard's confirmation. Beside the rows, the mail's facts. The page closes as the game closes
 -- that mail (taken empty, returned, deleted), or when its place no longer holds it; every press asks
@@ -18,7 +18,6 @@ if not (WC.Companion and WC.Companion.AddTab and WC.Mail) then return end
 local tool
 local sendPlace -- the Send page (below), a row of the inbox
 local MAIL_ICON = [[Interface\Icons\INV_Letter_15]]
-local HOLD = 0.8 -- seconds cross is held to return or delete a mail, as Yours' cancel
 local SAID_FOR = 4 -- seconds a press's answer stays on its row
 local function money(c) return WC.AuctionMoney(c or 0) end
 local function gold() return money(GetMoney()) end
@@ -94,8 +93,10 @@ local function mailPlace(first)
 				r.dim = short
 			end
 			if not short then
-				-- a COD's take spends: the secure button's press, so the take runs inside the player's
+				-- a COD's take spends: held, as every buy at the house is (WC.HOLD), on the secure button, so
+				-- the take runs inside the player's press
 				r.press = { words = m.cod > 0 and ("Pay %s"):format(money(m.cod)) or "Take", secure = m.cod > 0 or nil,
+					hold = m.cod > 0 and WC.HOLD or nil,
 					fn = function()
 						local ok, why = WC.Mail.Take(m, it, answered(row))
 						if not ok then say(key(row), why) end
@@ -107,7 +108,7 @@ local function mailPlace(first)
 		local word = m.canDelete and "Delete" or "Return"
 		out[#out + 1] = { key = "end", name = word, detail = saying(key("end")), label = "MAIL",
 			icon = [[Interface\Icons\INV_Misc_Note_02]],
-			press = { words = word, secure = true, hold = HOLD, fn = function()
+			press = { words = word, secure = true, hold = WC.HOLD, fn = function()
 				local ok, why = (m.canDelete and WC.Mail.Delete or WC.Mail.Return)(m)
 				if ok then tool:Pop() else say(key("end"), why) end
 			end } }
@@ -228,7 +229,7 @@ end
 -- this account's other characters; cross types any name), Subject, Body (typed: WC.ToolType), what is
 -- attached (cross takes one back), Add (the bags' items, cross attaches one), Money or COD (left and
 -- right; COD only with something attached, as Blizzard's), the amount (set coin by coin, as a Sell
--- page's price), then Send: the player's press on the tab's secure button, its sum the postage and the
+-- page's price), then Send: the player's press, held (WC.HOLD), on the tab's secure button, its sum the postage and the
 -- money. While the page shows, a bag item used goes into the mail (WC.Mail.Composing), as with
 -- Blizzard's Send tab. "Send (trial)" until a send through it is measured.
 local WORTH = { 10000, 100, 1 } -- a gold, a silver, a copper
@@ -337,7 +338,8 @@ function sendPlace.items(t)
 	local send = { key = "send", name = SEND_WORDS, right = money(cost), detail = state or saying("send:send"), label = "SEND",
 		dim = d.to == "" or cost > GetMoney() }
 	if not send.dim and not (s and s.state == "out") then
-		send.press = { words = SEND_WORDS, secure = true, fn = function()
+		-- held, as every spend is (WC.HOLD)
+		send.press = { words = SEND_WORDS, secure = true, hold = WC.HOLD, fn = function()
 			local ok, why = WC.Mail.Send()
 			if not ok then say("send:send", why) end
 		end }

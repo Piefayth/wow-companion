@@ -264,9 +264,9 @@ def main():
     errands = open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua"), encoding="utf-8").read()
     lua.execute("local E = {} WC.Errands = E function E.Pressing() end "
                 "function E.List() return { "
-                "{ id = 7, text = 'Collect 3 sales', place = { nearest = 'mailbox' }, press = { label = 'Collect', macro = '/run WCMailCollect()' } }, "
-                "{ id = 8, text = 'Buy leather', place = { nearest = 'auction' }, press = { label = 'Buy', macro = '/run WCAHBuy(1)' } }, "
-                "{ id = 9, text = 'Done one', doneAt = 1, place = { nearest = 'mailbox' }, press = { label = 'x', macro = '/run x()' } } } end")
+                "{ id = 7, text = 'Collect 3 sales', done = {}, place = { nearest = 'mailbox' }, press = { label = 'Collect', macro = '/run WCMailCollect()' } }, "
+                "{ id = 8, text = 'Buy leather', done = {}, place = { nearest = 'auction' }, press = { label = 'Buy', macro = '/run WCAHBuy(1)' } }, "
+                "{ id = 9, text = 'Done one', done = {}, doneAt = 1, place = { nearest = 'mailbox' }, press = { label = 'x', macro = '/run x()' } } } end")
     for name in ("PressOf", "FailedWhy", "FailedWords"):
         fn = re.search(r"(?ms)^function E\.%s\(.*?^end$" % name, errands)
         if not fn:
@@ -304,7 +304,7 @@ def main():
     want("a press that sent nothing says why on its row", o["item_said"], "Changed")
     want("Return is held, on the hold button", (o["end_words"], o["end_button"], o["end_hold"]), ("Return", "WCToolHoldMail", 0.8))
     want("Return pressed, back to the inbox", (o["end_call"], o["after_return"]), ("return gold", "inbox"))
-    want("a COD's attachment is paid by its press, on the secure button", (o["cod_words"], o["cod_button"]), ("Pay 500c", "WCToolCrossMail"))
+    want("a COD's attachment is paid by its press, on the secure button", (o["cod_words"], o["cod_button"]), ("Pay 500c", "WCToolHoldMail"))
     want("a mail closed before the page's: the page follows its own up", o["followed"], "Bank Alt money,item:2[ATTACHED],item:7,end[MAIL]")
     want("the game closing the page's own mail closes it", o["closed_by_game"], "inbox")
     want("no press while the gold is short", o["cod_short"], True)
@@ -321,8 +321,8 @@ def main():
     want("cross takes it back", o["detach_call"], "detach 1")
     want("COD with something attached", o["cod"], True)
     want("the amount set coin by coin", o["amount"], 1)
-    want("Send is the player's press on the secure button, its sum the postage under COD",
-         (o["send_words"], o["send_button"], o["send_right"]), ("Send (trial)", "WCToolCrossMail", "30c"))
+    want("Send is the player's press, held, on the secure button, its sum the postage under COD",
+         (o["send_words"], o["send_button"], o["send_right"]), ("Send (trial)", "WCToolHoldMail", "30c"))
     want("Send sends the draft", o["send_call"], "send Crafter Two 1 cod")
     want("leaving the Send page stops composing", o["composing_after"], False)
     if o["fits"]:
