@@ -13,12 +13,32 @@ player's search then ran tainted and the cursor failed in the results (measured
 2026-11-15). Agent code
 (`lua`, `module`) reads what the house has answered (results, deposits, item status,
 the throttle); its calls that act (post, confirm, bid, buy, cancel, close, favourites),
-its queries (searches, browses, owned auctions, more results) and the presses' globals
-are refused there (Sandbox.lua): acting is the player's press, and a query sent
-from agent code went unanswered and held the house's message throttle until the game
-was quit, every press at the house refused (2026-12-05; the same query from addon code
-was answered). `C_Mail` is refused.
+its queries (searches, browses, owned auctions, more results), the presses' globals and
+our own wrappers of them (`WC.Trade.Look`, `Browse`, `Buy`, `BuyListing`, `BuyEach`,
+`Cancel`, `WC.Market.Scan`) are refused there (Sandbox.lua): acting is the player's press,
+and a query sent from agent code went unanswered and held the house's message throttle
+until the game was quit, every press at the house refused (2026-12-05; the same query from
+addon code was answered). `C_Mail` is refused.
 `WCAHResults()` returns the last search's rows (name, item key, count, price).
+
+**Live listings** (what the house lists now; a scan or Blizzard's hourly snapshot is a past
+moment). Our pages read the house as the player uses them (Selling's row under the cursor,
+a Buy page, Buying's shelves and Find), one query at a time, and what they read is kept:
+- `WC.Trade.LiveText(itemID[, house])` (agent Lua, through the strip), asking the house
+  nothing: the newest look of that item at that house (default the house open, else the
+  player's faction's), when it was read and how long ago, every unit the house listed, and its
+  15 cheapest price levels as read (`each xunits`, copper each, the player's own marked
+  `(ours)`; a deep ladder is read a few batches deep, `full` false in the table); then what this visit's
+  browses saw of it (units up, the cheapest each); "never read by our pages" when neither.
+  `WC.Trade.Live(itemID[, house])` returns the look's table and the browse's.
+  A look is dropped once a purchase, post or cancel of ours changed that item's listings.
+- `& $env:WOW_COMPANION_EXE strip --look <itemID> [<itemID> ...]` has Market read those
+  items at the house now and prints the same text for each when its read has ended, with why
+  first when it could not be read (the house closed, no answer in 5 s, the house's throttle
+  not ready for 10 s). The query is sent by Market's own file, never agent code: queued behind
+  any read of ours already out, and sent only while the house's message throttle is ready.
+  Several items are read one after another, a few seconds each. The player's character must
+  have the house open for a read.
 
 **Trading is Market's Trade.lua (`WC.Trade`), one buy, post, cancel and mail collect,
 each recorded** (`WC.Trade.Text(n, "First Last")` through the strip: that character's record, and its gold and listings
@@ -33,7 +53,7 @@ next one not owned, the next buys it. Posting one item: `/run WCAHPost(itemID, u
 each, length)`, the one way to post (length 1..3, 2 h/8 h/24 h; Blizzard's sell-frame
 checks first; its deposit and its price against the cheapest other listing are said;
 sent once and outstanding until the house answers or closes; trading.md;
-`WC.Trade.Look(itemID, fn)` reads one item's listings now with no press); cancelling: `/run WCAHCancel(auctionID)` (ids in the listings); at
+`strip --look <itemID>` reads one item's listings now with no press); cancelling: `/run WCAHCancel(auctionID)` (ids in the listings); at
 a mailbox, `/run WCMailCollect()` takes every auction invoice's money and items and the
 returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
 saw, ours or Blizzard's window's; the game's COMMODITY_PURCHASED never fires here) and

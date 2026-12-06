@@ -1,0 +1,304 @@
+"""Tests for our reads of the auction house (addon/WowCompanion_Market/ReadModel.lua) against a
+scripted fake C_AuctionHouse whose message throttle holds after every query until the house
+answers, as the game's does.
+
+    python -I tools/test_reads.py [runs] [seed]      (needs lupa)
+
+Runs on the game's Lua 5.1 (tools/luagame.py). Scenarios first (looks in a row, a deep ladder's
+batches, a browse behind a look, a silent house, a throttle never ready, the house closing, what the
+reads hold read back), then random schedules of looks, reads, browses, answers, throttle states,
+closings and time. After each step these must hold:
+  1. nothing of ours is sent while the throttle is not ready (a query of ours the house left
+     unanswered held it, every press at the house refused, until the game was quit, 2026-12-05):
+     so never two of ours outstanding, and never one into a throttle that waits
+  2. nothing is sent with the house closed
+  3. every look asked ends exactly once (answered, or why not), and none is left when the house closes
+  4. a look waits at most WAIT + ANSWER seconds of a house that takes nothing of ours
+"""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MODEL = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "ReadModel.lua"), encoding="utf-8").read()
+
+FAKE = r"""
+local S = { calls = {}, ended = {}, sent = {}, violations = {} }
+local house, ready = "Horde", true
+local now, timers = 1000, {}
+local db = {}
+-- the house's answers as the test sets them: commodity[id] = { rows = { {unitPrice, quantity} }, full }
+local commodity, items, browse = {}, {}, { rows = {}, full = true }
+local ah = {}
+local function query(name, ...)
+	S.calls[#S.calls + 1] = { name = name, args = { ... } }
+	if not house then S.violations[#S.violations + 1] = name .. " with the house closed" end
+	if not ready then S.violations[#S.violations + 1] = name .. " while the throttle was not ready" end
+	ready = false
+end
+function ah.IsThrottledMessageSystemReady() return ready end
+function ah.MakeItemKey(id) return { itemID = id } end
+function ah.SendSearchQuery(key, sorts, separate) query("SendSearchQuery", key.itemID) end
+function ah.SendBrowseQuery(q) query("SendBrowseQuery", q.searchString) end
+function ah.RequestMoreCommoditySearchResults(id) query("RequestMoreCommoditySearchResults", id) end
+function ah.RequestMoreItemSearchResults(key) query("RequestMoreItemSearchResults", key.itemID) end
+function ah.RequestMoreBrowseResults() query("RequestMoreBrowseResults") end
+function ah.GetCommoditySearchResultsQuantity(id) local c = commodity[id] or { rows = {} } local n = 0 for _, r in ipairs(c.rows) do n = n + r[2] end return n end
+function ah.GetNumCommoditySearchResults(id) return #((commodity[id] or { rows = {} }).rows) end
+function ah.GetCommoditySearchResultInfo(id, i) local r = commodity[id].rows[i] return { unitPrice = r[1], quantity = r[2] } end
+function ah.HasFullCommoditySearchResults(id) return (commodity[id] or {}).full ~= false end
+function ah.GetItemSearchResultsQuantity(key) return #((items[key.itemID] or { rows = {} }).rows) end
+function ah.GetNumItemSearchResults(key) return #((items[key.itemID] or { rows = {} }).rows) end
+function ah.GetItemSearchResultInfo(key, i) local r = items[key.itemID].rows[i] return { buyoutAmount = r[1], quantity = 1, auctionID = i } end
+function ah.HasFullItemSearchResults(key) return (items[key.itemID] or {}).full ~= false end
+function ah.GetBrowseResults()
+	local out = {}
+	for i, r in ipairs(browse.rows) do out[i] = { itemKey = { itemID = r[1] }, totalQuantity = r[2], minPrice = r[3] } end
+	return out
+end
+function ah.HasFullBrowseResults() return browse.full end
+function wipe(t) for k in pairs(t) do t[k] = nil end return t end
+function date() return "12-05 20:00:00" end
+
+local m = WC.ReadModel.New({
+	ah = ah, order = { Price = 0, Name = 1 },
+	house = function() return house end,
+	home = function() return "Horde" end,
+	looks = function(h) db[h] = db[h] or {} return db[h] end,
+	now = function() return now end, clock = function() return now end,
+	after = function(s, fn) timers[#timers + 1] = { at = now + s, fn = fn } end,
+	name = function(id) return "item " .. id end,
+	send = function(msg) S.sent[#S.sent + 1] = msg end,
+	fail = function(err) error(err) end,
+})
+S.m = m
+function S.set(k, v)
+	if k == "house" then house = v elseif k == "ready" then ready = v end
+end
+function S.ready() return ready end
+function S.commodity(id, rows, full) commodity[id] = { rows = rows, full = full } end
+function S.listings(id, rows, full) items[id] = { rows = rows, full = full } end
+function S.browse(rows, full) browse = { rows = rows, full = full } end
+-- time passes: every timer due runs, in order
+function S.tick(dt)
+	local to = now + dt
+	while true do
+		local first, at
+		for i, t in ipairs(timers) do if t.at <= to and (not at or t.at < at) then first, at = i, t.at end end
+		if not first then break end
+		local t = table.remove(timers, first)
+		now = t.at
+		t.fn()
+	end
+	now = to
+end
+-- the house's events, the throttle ready again with its answer, as the game's
+function S.answer(event, a)
+	ready = true
+	m.Event("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+	m.Event(event, a)
+end
+function S.event(e, a) m.Event(e, a) end
+function S.look(id)
+	local n = #S.ended + 1
+	S.ended[n] = { id = id, times = 0 }
+	m.Look(id, function(text, l) S.ended[n].times = S.ended[n].times + 1 S.ended[n].text = text S.ended[n].look = l end)
+	return n
+end
+function S.read(ids, fn) m.Read(ids, fn) end
+function S.out() local o, waiting = m.Out() return o, waiting end
+function S.lastQuery() local c = S.calls[#S.calls] return c and c.name, c and c.args[1] end
+function S.store(h) return db[h] or {} end
+return S
+"""
+
+failures = []
+
+
+def check(what, ok):
+    if not ok:
+        failures.append(what)
+    return ok
+
+
+def fresh_world():
+    lua = luagame.runtime()
+    lua.execute("WC = {}")
+    lua.execute(MODEL)
+    return lua, lua.execute(FAKE)
+
+
+def calls(S, since=0):
+    return [S.calls[i + 1].name for i in range(since, len(S.calls))]
+
+
+def violations(S):
+    return [S.violations[i + 1] for i in range(len(S.violations))]
+
+
+def scenarios():
+    lua, S = fresh_world()
+    R = lua.globals().WC.ReadModel
+
+    # three looks asked at once go out one at a time, each when the one before was answered
+    a, b, c = S.look(2672), S.look(2318), S.look(4306)
+    check("in a row: one query out", calls(S) == ["SendSearchQuery"])
+    S.commodity(2672, lua.table(lua.table(69, 40), lua.table(80, 5)), True)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2672)
+    check("in a row: the first ended with its rows", S.ended[a].times == 1 and "69 x40" in S.ended[a].text)
+    check("in a row: the second sent after", calls(S) == ["SendSearchQuery"] * 2 and S.lastQuery()[1] == 2318)
+    S.commodity(2318, lua.table(), True)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2318)
+    S.listings(4306, lua.table(lua.table(500), lua.table(300)), True)
+    S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=4306))
+    check("in a row: all three ended once", all(S.ended[n].times == 1 for n in (a, b, c)))
+    check("in a row: a single listing's rows cheapest first", "300 x1, 500 x1" in S.ended[c].text)
+    check("in a row: nothing sent into a busy throttle", not violations(S))
+
+    # what the reads hold, asked nothing: the look with its age; an item never read says so
+    S.tick(90)
+    text = S.m.LiveText(2672)
+    check(f"live: the held look with its age ({text})", "69 x40" in text and "read 90 s ago" in text)
+    check("live: never read", "never read" in S.m.LiveText(9999))
+    check("live: another house's reads are its own", "never read" in S.m.LiveText(2672, "Neutral"))
+    before = len(S.calls)
+    S.m.LiveText(2672)
+    check("live: reading asks the house nothing", len(S.calls) == before)
+
+    # a deep ladder: the rest asked batch by batch, at most MORE, then the look ends with what was read
+    lua, S = fresh_world()
+    n = S.look(2672)
+    S.commodity(2672, lua.table(lua.table(69, 40)), False)
+    for _ in range(10):
+        S.answer("COMMODITY_SEARCH_RESULTS_ADDED", 2672)
+    more = calls(S).count("RequestMoreCommoditySearchResults")
+    check(f"ladder: {more} more batches asked, MORE - 1 at most", more == R.MORE - 1)
+    check("ladder: ended once, short of full", S.ended[n].times == 1 and S.ended[n].look.full is False)
+    check("ladder: nothing into a busy throttle", not violations(S))
+
+    # a browse asked while a look is out waits for it; the look's answer lets it go
+    lua, S = fresh_world()
+    S.look(2672)
+    S.m.Browse(lua.table(words="linen"))
+    check("browse behind a look: waits", calls(S) == ["SendSearchQuery"])
+    S.commodity(2672, lua.table(), True)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2672)
+    check("browse behind a look: sent after it", calls(S)[-1] == "SendBrowseQuery")
+    S.browse(lua.table(lua.table(2589, 4611, 9)), True)
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    check("browse: read", S.m.Browsed()[2589].up == 4611 and S.m.Browsed()[2589].low == 9)
+    check("browse: the bus told", S.sent[1] == "AH_BROWSED")
+    check("browse: its line in what is held", "BROWSED" in S.m.LiveText(2589) and "4611 up" in S.m.LiveText(2589))
+
+    # a silent house: the look ends after ANSWER seconds; the next waits for the throttle, then ends
+    # unsent after WAIT seconds of nothing moving
+    lua, S = fresh_world()
+    a = S.look(2672)
+    b = S.look(2318)
+    S.tick(R.ANSWER + 0.1)
+    check("silent: the sent look ended", S.ended[a].times == 1 and "did not answer" in S.ended[a].text)
+    check("silent: the next not sent into the held throttle", calls(S) == ["SendSearchQuery"])
+    S.tick(R.WAIT + 0.1)
+    check("silent: the waiting look ended, unsent", S.ended[b].times == 1 and "not asked" in S.ended[b].text)
+    S.event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+    check("silent: nothing left to send", calls(S) == ["SendSearchQuery"])
+    check("silent: nothing into a busy throttle", not violations(S))
+
+    # the throttle not ready from the start (Blizzard's own query out): nothing sent until it is
+    lua, S = fresh_world()
+    S.set("ready", False)
+    a = S.look(2672)
+    check("not ready: nothing sent", calls(S) == [])
+    S.set("ready", True)
+    S.event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+    check("not ready: sent once ready", calls(S) == ["SendSearchQuery"])
+
+    # reads of several items, as the channel's `look` asks them: one text, a line each, why first when
+    # a look failed; the house closed answers at once with what is held
+    lua, S = fresh_world()
+    got = []
+    S.read(lua.table(2672, 2318), lambda t: got.append(t))
+    S.commodity(2672, lua.table(lua.table(69, 40)), True)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2672)
+    S.event("AUCTION_HOUSE_CLOSED")
+    check(f"read: one text once all ended ({got})", len(got) == 1 and "69 x40" in got[0]
+          and "closed first" in got[0] and "never read" in got[0])
+    S.set("house", None)
+    got = []
+    S.read(lua.table(2672), lambda t: got.append(t))
+    check(f"read, closed: at once, the held look with why ({got})", len(got) == 1 and "open the auction house" in got[0]
+          and "69 x40" in got[0])
+    check("read, closed: nothing sent", calls(S).count("SendSearchQuery") == 2 and not violations(S))
+
+
+def schedule(rng):
+    lua, S = fresh_world()
+    R = lua.globals().WC.ReadModel
+    ids = [2672, 2318, 4306]
+    for i in ids:
+        S.commodity(i, lua.table(lua.table(50 + i % 7, 3)), rng.random() < 0.6)
+    for _ in range(rng.randint(1, 80)):
+        a = rng.choice(["look", "look", "read", "browse", "answer", "answer", "answer", "ready", "tick", "tick",
+                        "close", "stale"])
+        if a == "look":
+            S.look(rng.choice(ids))
+        elif a == "read":
+            S.read(lua.table(*rng.sample(ids, rng.randint(1, 3))), lambda t: None)
+        elif a == "browse":
+            S.m.Browse(lua.table(words="x"))
+        elif a == "answer":
+            o = S.out()[0]
+            kind = rng.choice(["COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_ADDED",
+                               "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_FAILURE"])
+            target = o.look if (o is not None and o.look is not None and rng.random() < 0.8) else rng.choice(ids)
+            S.answer(kind, target)
+        elif a == "ready":
+            r = rng.random() < 0.5
+            S.set("ready", r)
+            if r:
+                S.event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+        elif a == "tick":
+            S.tick(rng.choice([0.5, 2, 6, 12]))
+        elif a == "close":
+            S.event("AUCTION_HOUSE_CLOSED")
+            S.set("house", None)
+            for n in range(1, len(S.ended) + 1):
+                check("schedule: a look left when the house closed", S.ended[n].times == 1)
+            S.set("house", "Horde")
+            S.event("AUCTION_HOUSE_SHOW")
+        elif a == "stale":
+            S.m.Stale(rng.choice(ids))
+        for v in violations(S):
+            check("schedule: " + v, False)
+        for n in range(1, len(S.ended) + 1):
+            check("schedule: a look ended twice", S.ended[n].times <= 1)
+    # 4: with the house silent and the throttle held, every look ends in time
+    S.set("ready", False)
+    S.tick(R.WAIT + R.ANSWER + 1)
+    S.tick(R.WAIT + R.ANSWER + 1)
+    for n in range(1, len(S.ended) + 1):
+        check("schedule: a look never ended", S.ended[n].times == 1)
+    for v in violations(S):
+        check("schedule: " + v, False)
+
+
+def main():
+    runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
+    seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(10 ** 6)
+    scenarios()
+    rng = random.Random(seed)
+    for _ in range(runs):
+        schedule(rng)
+    if failures:
+        seen = sorted(set(failures))
+        print(f"FAIL (seed {seed}): {len(failures)} failures, {len(seen)} kinds")
+        for f in seen[:20]:
+            print("  " + f)
+        sys.exit(1)
+    print(f"ok: scenarios and {runs} random schedules (seed {seed})")
+
+
+main()

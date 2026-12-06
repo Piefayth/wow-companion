@@ -123,6 +123,10 @@ local REFUSED_IN = {
 	C_Container = { UseContainerItem = true },
 	C_PartyInfo = { LeaveParty = true, ConfirmLeaveParty = true },
 	C_Macro = { RunMacroText = true },
+	-- our own wrappers of those: the presses' and the scan's (refused above as globals), and the house
+	-- queries our pages send (ReadModel.lua: an agent asks for a look through the channel, `strip --look`)
+	WC = { Trade = { Look = true, Browse = true, Buy = true, BuyListing = true, BuyEach = true, Cancel = true },
+		Market = { Scan = true } },
 }
 
 -- globals that modules created, so a module may update its own but never replace
@@ -314,7 +318,21 @@ local function sandbox(run)
 		"ItemTransmogInfoMixin", "PlayerLocationMixin", "TransmogLocationMixin" }) do
 		if _G[name] ~= nil then rawset(env, name, _G[name]) end
 	end
+	-- a namespace with refused names in it (REFUSED_IN), a table within it so too; writes go through
 	local wrapped = {}
+	local function guarded(path, value, blocked)
+		wrapped[path] = wrapped[path] or setmetatable({}, {
+			__index = function(_, name)
+				local b = blocked[name]
+				if b == true then return refuse(path .. "." .. name) end
+				local v = value[name]
+				if type(b) == "table" and type(v) == "table" then return guarded(path .. "." .. name, v, b) end
+				return v
+			end,
+			__newindex = function(_, name, v) value[name] = v end,
+		})
+		return wrapped[path]
+	end
 	setmetatable(env, {
 		__index = function(_, key)
 			if key == "_G" then
@@ -334,17 +352,7 @@ local function sandbox(run)
 			end
 			local value = _G[key]
 			local blocked = REFUSED_IN[key]
-			if blocked and type(value) == "table" then
-				wrapped[key] = wrapped[key] or setmetatable({}, {
-					__index = function(_, name)
-						if blocked[name] then
-							return refuse(key .. "." .. name)
-						end
-						return value[name]
-					end,
-				})
-				return wrapped[key]
-			end
+			if blocked and type(value) == "table" then return guarded(key, value, blocked) end
 			return value
 		end,
 		__newindex = function(_, key, value)

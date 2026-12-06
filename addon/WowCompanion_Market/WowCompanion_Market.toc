@@ -2,7 +2,7 @@
 ## Title: WoW Companion: Market
 ## Notes: Every auction house listing at each full scan, so what sells can be worked out between scans; trading there, with a record of every buy, post and sale. Its prices are read on the Compendium's item pages and Market list.
 ## Dependencies: WowCompanion
-## OptionalDeps: SimpleController_Keyboard
+## OptionalDeps: SimpleController_Keyboard, WowCompanion_Link
 ## SavedVariables: WowCompanionMarketDB
 ## Group: WowCompanion
 
@@ -12,6 +12,7 @@ Ledger.lua
 PostModel.lua
 PurchaseModel.lua
 MailModel.lua
+ReadModel.lua
 Trade.lua
 Sales.lua
 Tips.lua

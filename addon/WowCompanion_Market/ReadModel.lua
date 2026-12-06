@@ -1,0 +1,301 @@
+-- Reading the house: our looks (one item's listings now) and browses (what it lists for words or a
+-- kind), pure (every game call through `g`), so the same code runs in the game and under
+-- tools/test_reads.py. The post's and the purchase's sibling (PostModel.lua, PurchaseModel.lua).
+--
+-- The house's message throttle takes queries one at a time. One the house left unanswered held it,
+-- every press at the house refused, until the game was quit (two browses sent from agent code; the
+-- same words from an addon's own file were answered in 0.13 s: the auction plan's 8.7). So:
+--   * one query of ours is outstanding at a time (a look, a browse, or the next batch of either),
+--     each sent only while the throttle is ready; the next goes out when the house answers, or when
+--     the throttle says it is ready again;
+--   * a query unanswered in ANSWER seconds, or whose next batch could not be asked in that time, ends
+--     (a look with what it read), and nothing more is sent until the throttle is ready;
+--   * a look the house took none of our queries for WAIT seconds ends, saying so, never sent;
+--   * only our files call it: agent code is refused Look, Read and Browse (Sandbox.lua) and asks
+--     through the channel's `look` message (Trade.lua), so even its query is sent from a file of ours.
+-- What was read is kept: each look in g.looks(house)[id] (the save, read back by Live at any time
+-- with its age), each browse's items for this visit.
+--
+-- look = { id, house, at, commodity, total (units listed), full (every row the house has was read),
+--   rows = { { each, units, mine, owner (a seller's name, when the house gives one), owners (how many
+--   sellers), and an item's auctionID, link, left, bid, minBid } ... } cheapest first }
+--
+-- g: ah (C_AuctionHouse), order (Enum.AuctionHouseSortOrder), house() (the house open, nil when
+-- closed), home() (the player's faction's house), looks(house) (that house's kept looks), now() (time(),
+-- what a look's `at` is), clock() (GetTime), after(s, fn), name(id), send(msg) (the bus), fail(err).
+
+local R = {}
+WC.ReadModel = R
+
+-- a look asks for the rest of its rows MORE batches at most (each is a message to the house, and a
+-- deep ladder has hundreds): one that stopped short says so (look.full false, look.total every unit)
+R.MORE, R.ANSWER, R.WAIT = 6, 5, 10
+local LOOK_ROWS = 15
+
+local function ago(s)
+	if s < 120 then return ("%d s ago"):format(s) end
+	if s < 7200 then return ("%d min ago"):format(math.floor(s / 60)) end
+	return ("%d h ago"):format(math.floor(s / 3600))
+end
+
+function R.New(g)
+	local m = {}
+	local waiting = {} -- itemIDs whose looks wait their turn, in the order asked
+	local looking = {} -- itemID -> { onDone = { fn ... }, sent, got (batches read) }, from asked to ended
+	local out          -- the query of ours the house is answering: { look = id, key } or { browse = query };
+	                   -- .more: its next batch is to be asked; .token: the send its answer is awaited for
+	local nextBrowse   -- the newest browse asked while another query was out
+	local browsed = {} -- itemID -> { up, low, at } this visit
+	local moved = -math.huge -- g.clock() when a query of ours last went out or was answered
+
+	local function endLook(id, text, l)
+		local w = looking[id]
+		if not w then return end
+		looking[id] = nil
+		for i = #waiting, 1, -1 do if waiting[i] == id then table.remove(waiting, i) end end
+		for _, fn in ipairs(w.onDone) do
+			local ok, err = pcall(fn, text, l)
+			if not ok then g.fail(err) end
+		end
+	end
+
+	function m.LookText(l)
+		local rows = {}
+		for i = 1, math.min(#l.rows, LOOK_ROWS) do
+			local r = l.rows[i]
+			rows[i] = ("%d x%d%s"):format(r.each, r.units, r.mine and " (ours)" or "")
+		end
+		return ("LOOK %s %s %d (%s) %s: %d listed, %s; cheapest first: %s"):format(l.house, date("%m-%d %H:%M:%S", l.at),
+			l.id, g.name(l.id), l.commodity and "by quantity" or "single listings", l.total, #l.rows .. " prices",
+			#rows > 0 and table.concat(rows, ", ") or "none listed")
+	end
+
+	local pump
+	-- the query out: unanswered (or its next batch unsent) in ANSWER seconds it ends, a look with what it
+	-- read, and the next waits for the throttle
+	local function arm()
+		local o, token = out, {}
+		o.token = token
+		g.after(R.ANSWER, function()
+			if out ~= o or o.token ~= token then return end
+			out = nil
+			if o.look then
+				local l = looking[o.look] and looking[o.look].got and g.looks(g.house())[o.look]
+				endLook(o.look, l and m.LookText(l)
+					or ("LOOK %d: the house did not answer in %d s."):format(o.look, R.ANSWER), l)
+			end
+			pump()
+		end)
+	end
+	local function sent()
+		moved = g.clock()
+		arm()
+	end
+
+	function pump()
+		if not g.house() or not g.ah.IsThrottledMessageSystemReady() then return end
+		if out then
+			if not out.more then return end
+			out.more = nil
+			if out.look and out.commodity then g.ah.RequestMoreCommoditySearchResults(out.look)
+			elseif out.look then g.ah.RequestMoreItemSearchResults(out.key)
+			else g.ah.RequestMoreBrowseResults() end
+			return sent()
+		end
+		local id = table.remove(waiting, 1)
+		if id then
+			out = { look = id }
+			looking[id].sent = true
+			g.ah.SendSearchQuery(g.ah.MakeItemKey(id), { { sortOrder = g.order.Price, reverseSort = false } }, true)
+			return sent()
+		end
+		if nextBrowse then
+			local q = nextBrowse
+			out, nextBrowse = { browse = q }, nil
+			g.ah.SendBrowseQuery({ searchString = q.words or "",
+				sorts = { { sortOrder = g.order.Price, reverseSort = false }, { sortOrder = g.order.Name, reverseSort = false } },
+				filters = {}, itemClassFilters = q.class and { { classID = q.class, subClassID = q.sub } } or {} })
+			return sent()
+		end
+	end
+
+	-- one item's listings now: onDone(text, look) when the house has answered, or (text) with why not
+	function m.Look(id, onDone)
+		if not g.house() then return onDone("LOOK closed: open the auction house first.") end
+		local w = looking[id]
+		if w then return table.insert(w.onDone, onDone) end
+		w = { onDone = { onDone } }
+		looking[id] = w
+		waiting[#waiting + 1] = id
+		local function wait()
+			g.after(R.WAIT, function()
+				if looking[id] ~= w or w.sent then return end
+				if g.clock() - moved < R.WAIT then return wait() end
+				endLook(id, ("LOOK %d: not asked: the house took none of our queries for %d s (its throttle not ready)."):format(id, R.WAIT))
+			end)
+		end
+		wait()
+		pump()
+	end
+
+	-- several items looked at, then onDone(text): for each, what our reads hold of it (Live), after why
+	-- its look failed when it did; one text, a line each, in the order asked
+	function m.Read(ids, onDone)
+		local whys, left = {}, #ids
+		local function done()
+			local lines = {}
+			for i, id in ipairs(ids) do
+				if whys[i] then lines[#lines + 1] = whys[i] end
+				lines[#lines + 1] = m.LiveText(id)
+			end
+			onDone(table.concat(lines, "\n"))
+		end
+		if left == 0 then return done() end
+		for i, id in ipairs(ids) do
+			m.Look(id, function(text, l)
+				if not l then whys[i] = text end
+				left = left - 1
+				if left == 0 then done() end
+			end)
+		end
+	end
+
+	-- every item the house lists for query = { words, class, sub } (Blizzard's item class and subclass),
+	-- read into Browsed() as each batch lands; the newest waits while another query of ours is out
+	function m.Browse(query)
+		if not g.house() then return end
+		nextBrowse = query
+		pump()
+	end
+	function m.Browsed() return g.house() and browsed or {} end
+
+	-- a look is no longer what the house holds once a purchase, post or cancel of ours changed it: it
+	-- is dropped, and the page showing it asks again (a bought listing stood on the Buy page for a
+	-- minute, and a second press on it was answered "gone", 2026-12-05)
+	function m.Stale(id)
+		if g.house() then g.looks(g.house())[id] = nil end
+	end
+	-- the newest look at the house open within `seconds` (default 180)
+	function m.Fresh(id, seconds)
+		if not g.house() then return end
+		local l = g.looks(g.house())[id]
+		if l and g.now() - l.at <= (seconds or 180) then return l end
+	end
+
+	-- what our reads hold of an item at a house (default the one open, else the player's faction's),
+	-- asking the house nothing: its newest look, of any age, and what a browse this visit said of it
+	function m.Live(id, house)
+		house = house or g.house() or g.home()
+		return g.looks(house)[id], house == g.house() and browsed[id] or nil, house
+	end
+	function m.LiveText(id, house)
+		local l, b, at = m.Live(id, house)
+		local lines = {}
+		if l then lines[1] = ("%s (read %s)"):format(m.LookText(l), ago(g.now() - l.at)) end
+		if b then
+			lines[#lines + 1] = ("BROWSED %s %s %d (%s): %d up, the cheapest %s each (read %s)"):format(at,
+				date("%m-%d %H:%M:%S", b.at), id, g.name(id), b.up, b.low and tostring(b.low) or "unknown", ago(g.now() - b.at))
+		end
+		if #lines == 0 then lines[1] = ("LIVE %s %d (%s): never read by our pages at this house"):format(at, id, g.name(id)) end
+		return table.concat(lines, "\n")
+	end
+
+	local function readLook(event, a)
+		local id, l
+		local h = g.house()
+		if event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED" then
+			id = a
+			if not (out and out.look == id) then return end
+			out.commodity = true
+			l = { id = id, house = h, at = g.now(), commodity = true, rows = {},
+				total = g.ah.GetCommoditySearchResultsQuantity(id) or 0 }
+			for i = 1, g.ah.GetNumCommoditySearchResults(id) do
+				local r = g.ah.GetCommoditySearchResultInfo(id, i)
+				if r and r.unitPrice then
+					local last = l.rows[#l.rows]
+					local mine = (r.numOwnerItems or 0) > 0 or r.containsOwnerItem or false
+					if last and last.each == r.unitPrice and last.mine == mine then last.units = last.units + r.quantity
+					else l.rows[#l.rows + 1] = { each = r.unitPrice, units = r.quantity, mine = mine,
+						owner = r.owners and r.owners[1], owners = r.totalNumberOfOwners } end
+				end
+			end
+			l.full = g.ah.HasFullCommoditySearchResults(id)
+		else
+			id = a and a.itemID
+			if not (id and out and out.look == id) then return end
+			out.key = a
+			l = { id = id, house = h, at = g.now(), commodity = false, rows = {},
+				total = g.ah.GetItemSearchResultsQuantity(a) or 0 }
+			for i = 1, g.ah.GetNumItemSearchResults(a) do
+				local r = g.ah.GetItemSearchResultInfo(a, i)
+				if r and r.buyoutAmount and (r.quantity or 0) > 0 then
+					-- one row is a group of like auctions: buyoutAmount is one auction's price and
+					-- quantity how many there are (measured 12-02: 3 at 2g19s18c read 21918 / 3)
+					l.rows[#l.rows + 1] = { each = r.buyoutAmount, units = r.quantity,
+						mine = r.containsOwnerItem or false, auctionID = r.auctionID, link = r.itemLink,
+						left = r.timeLeft, bid = r.bidAmount, minBid = r.minBid,
+						owner = r.owners and r.owners[1], owners = r.totalNumberOfOwners }
+				end
+			end
+			table.sort(l.rows, function(x, y) return x.each < y.each end)
+			l.full = g.ah.HasFullItemSearchResults(a)
+		end
+		g.looks(h)[id] = l
+		moved = g.clock()
+		local w = looking[id]
+		w.got = (w.got or 0) + 1
+		if not l.full and w.got < R.MORE then
+			out.more = true
+			arm()
+		else
+			out = nil
+			endLook(id, m.LookText(l), l)
+		end
+		pump()
+	end
+
+	local function readBrowse()
+		local by = {}
+		for _, r in ipairs(g.ah.GetBrowseResults() or {}) do
+			local id = r.itemKey and r.itemKey.itemID
+			if id then
+				local b = by[id] or { up = 0, at = g.now() }
+				by[id] = b
+				b.up = b.up + (r.totalQuantity or 0)
+				if r.minPrice and r.minPrice > 0 and (not b.low or r.minPrice < b.low) then b.low = r.minPrice end
+			end
+		end
+		for id, b in pairs(by) do browsed[id] = b end
+		g.send("AH_BROWSED")
+	end
+
+	-- the game's events; true when the event answered a query of ours
+	function m.Event(event, a)
+		if event == "AUCTION_HOUSE_SHOW" then
+			wipe(browsed)
+		elseif event == "AUCTION_HOUSE_CLOSED" then
+			out, nextBrowse = nil, nil
+			for id in pairs(looking) do endLook(id, ("LOOK %d: the auction house closed first."):format(id)) end
+			wipe(waiting)
+			wipe(browsed)
+		elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED"
+			or event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_ADDED" then
+			readLook(event, a)
+		elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
+			if not (out and out.browse) then return end
+			readBrowse()
+			moved = g.clock()
+			if g.ah.HasFullBrowseResults() then out = nil else out.more = true arm() end
+			pump()
+		elseif event == "AUCTION_HOUSE_BROWSE_FAILURE" then
+			if out and out.browse then out = nil end
+			pump()
+		elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
+			pump()
+		end
+	end
+
+	-- for the tests: the query of ours outstanding, and the looks waiting
+	function m.Out() return out, #waiting end
+	return m
+end

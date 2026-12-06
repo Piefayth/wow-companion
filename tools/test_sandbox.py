@@ -1,6 +1,9 @@
 """Agent code's frames (addon/WowCompanion_Agent/Sandbox.lua): plain widgets only, never a
 protected or forbidden frame (2026-12-04: an agent module's AuraContainer ran Blizzard's buff
-frame tainted until the game disabled WowCompanion_Agent).
+frame tainted until the game disabled WowCompanion_Agent). And our own wrappers of what the
+sandbox refuses are refused too: the house's queries (WC.Trade.Look, Browse: agent code's went
+unanswered and held the house's throttle until the game was quit, 2026-12-05), the presses' and
+the scan's; what our reads hold (WC.Trade.LiveText) is read, and writes into WC go through.
 
     python -I tools/test_sandbox.py
 
@@ -26,7 +29,10 @@ local handlers = {}
 WC = { Companion = { modules = function() return {} end, remember = function() end },
 	Link = { Handle = function(kind, fn) handlers[kind] = fn end, Current = function() return "" end,
 		As = function(_, fn, ...) return fn(...) end },
-	AfterCombat = function(fn) fn() end, StartSecureModules = function() end }
+	AfterCombat = function(fn) fn() end, StartSecureModules = function() end,
+	Trade = { Look = function() LOOKED = true end, Browse = function() LOOKED = true end,
+		LiveText = function(id) return "held " .. id end },
+	Market = { Scan = function() LOOKED = true end, Latest = function() return "latest" end } }
 function InCombatLockdown() return false end
 Enum = {}
 function time() return 0 end
@@ -78,6 +84,12 @@ CASES = [
     ("a frame under a protected parent", 'local p = CreateFrame("Frame") p.protected = true CreateFrame("Frame", nil, p) return "made"', False, "made"),
     ("the aura container's setup", 'C_AuraContainerUtil.ProcessAuraTooltipBackdropOptions({}) return "made"', True, "C_AuraContainerUtil"),
     ("a frame's own scripts still guarded", 'local f = CreateFrame("Frame") f:SetScript("OnUpdate", function() end) return type(f.OnUpdate)', False, "function"),
+    ("a look at the house through our wrapper", 'WC.Trade.Look(2672, print) return "sent"', True, "WC.Trade.Look"),
+    ("a browse through our wrapper", 'WC.Trade.Browse({ words = "linen" }) return "sent"', True, "WC.Trade.Browse"),
+    ("the scan through our wrapper", 'WC.Market.Scan() return "sent"', True, "WC.Market.Scan"),
+    ("what our reads hold", 'return WC.Trade.LiveText(2672)', False, "held 2672"),
+    ("the rest of a guarded namespace", 'return WC.Market.Latest()', False, "latest"),
+    ("a write into WC", 'WC.Trade.Note = 7 WC.Mine = 8 return "written"', False, "written"),
 ]
 
 
@@ -98,6 +110,10 @@ def main():
             f = g.made[len(g.made)]
             if f.kind != "AuraContainer" and (f.shown or f.parent is not None):
                 problems.append(f"{what}: the refused frame was left shown or parented")
+    if g.LOOKED:
+        problems.append("a refused wrapper of ours ran")
+    if g.WC.Trade.Note != 7 or g.WC.Mine != 8:
+        problems.append("a write into WC from agent code did not reach WC")
     for p in problems:
         print(p)
     print(f"sandbox frames: {len(CASES)} cases, {len(problems)} problems")

@@ -114,13 +114,12 @@ another, whatever its gold.
     the facts it was sent with; pressed; event: what the house, the throttle, UI errors
     and system lines said; confirmed; then created, failed or closed), and a `posted`
     line per auction made. `WC.Trade.PostTrace()` reads the last post's lines.
-- **One item now, no press** (while the player's character has the house open):
-  `strip --send 'WC.Trade.Look(13760, function(t) WowCompanion_Strip.Send(t, 8) end)' 15`
-  prints `LOOK <house> <time> <id> (<name>) ...: N listed, cheapest first: each xunits
-  (ours), ...` from one search. Several items: `WC.Trade.Looks({13760, 13932}, function(t)
-  WowCompanion_Strip.Send(t, 8) end)`, one strip, a line each (the reader prints only
-  a read's first strip, so never one Send per Look in one read). Look before every post and buy; it is the fresh
-  price, the scans are the history. Closed house: it says so.
+- **Items now, no press** (while the player's character has the house open):
+  `strip --look 13760 13932` prints, a line each, `LOOK <house> <time> <id> (<name>) ...:
+  N listed, ...; cheapest first: each xunits (ours), ... (read N s ago)` from Market's own
+  read of the house (auction.md, Live listings). What our pages already read, with no new
+  read: `strip --send 'WowCompanion_Strip.Send(WC.Trade.LiveText(13760))'`. Look before every
+  post and buy; it is the fresh price, the scans are the history. Closed house: it says so.
 - **Several presses are an errands plan** (one press per answer): each buy an errand
   with `press={label=, macro='/run WCAHBuy(...)'}` and `done={bought={item=,count=}}`,
   the collect (`done={have=...}`) and each post (`done={posted=...}`) after it (`needs=`), routed.

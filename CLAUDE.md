@@ -126,7 +126,7 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/WowCompanion_Link/`: the PC bridge: the inbox's slots and bells, the talk button, dictation into chat, the data strip, the minimap status (`Link.lua`)
 - `addon/WowCompanion_Mailbox/`: holds the inbox, `Mail.lua`, which the PC writes (`src/inbox.rs`) and the game reads at every load
 - `addon/WowCompanion_Agent/`: the agents' half: the Companion window, conversations, answers' steps, agent code and modules, the export (`Agent.lua`)
-- `addon/WowCompanion_Market/`: every house scan and the price history, the one price source, trading and its record (`Market.lua`)
+- `addon/WowCompanion_Market/`: every house scan and the price history, the one price source, trading and its record, our live reads of the house (one query at a time, only while its throttle is ready; agent code never sends one: `strip --look` asks Market's own file, `ReadModel.lua`) (`Market.lua`)
 - `addon/WowCompanion_Bags/`: a verdict per bag item, posting the bags, bag swap, make room, and the Auction tab (`BagsEvaluate.lua`)
 - `addon/WowCompanion_Errands/`: the errands the agents add, routed fastest, the tracker and the Errands tab (`Errands.lua`)
 - `addon/WowCompanion_Pins/`: pins on the minimap and world map; the pins and nav capabilities (`Pins.lua`)
@@ -310,7 +310,8 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
   the agent's `look` offers a Reload and resumes after it. **The data strip** reads kilobytes
   off the screen: `WowCompanion_Strip.Send(text)` draws colour cells, and the companion is the
   one reader (`src/strip.rs`, `src/duplication.rs`); within a turn `strip --chat` and
-  `strip --send <lua>` put Lua through the channel and read the answer. **A process that reads
+  `strip --send <lua>` put Lua through the channel and read the answer, `strip --look <item>...`
+  Market's live reads of the auction house. **A process that reads
   the screen keeps the game composited** (`src/composited.rs`), or each capture costs frames.
 - **The heartbeat**: while the companion runs, one of two `pulse` bells swaps every 4 s, and
   the minimap button shows it (`Status.lua`).

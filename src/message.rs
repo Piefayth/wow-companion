@@ -74,6 +74,11 @@ impl Msg {
         self
     }
 
+    pub(crate) fn ints(mut self, key: &'static str, items: Vec<i128>) -> Msg {
+        self.fields.push((key, Value::List(items.into_iter().map(Value::Int).collect())));
+        self
+    }
+
     pub(crate) fn msg(mut self, key: &'static str, value: Msg) -> Msg {
         self.fields.push((key, Value::Msg(value)));
         self

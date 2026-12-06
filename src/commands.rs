@@ -98,7 +98,7 @@ const COMMANDS: &[Command] = &[
         }
         _ => None,
     }),
-    command("strip", "[--watch <s> <file> <id> | --chat | --send <lua>]", "the data strip: what it shows now, or an agent's reader", |a| {
+    command("strip", "[--watch <s> <file> <id> | --chat | --look <item ID> ... | --send <lua>]", "the data strip: what it shows now, or an agent's reader", |a| {
         Some(strip::command(a))
     }),
     command("restore-save", "[file]", "the newest good copy of the save file back, game closed", |a| match a {

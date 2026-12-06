@@ -16,8 +16,8 @@
 //! with a fresh id (`WCREQ <id>`, a newline, then the text), filed by that id for
 //! the one waiter registered for it (`Waiter`; a read nobody waits for is dropped):
 //! an ask from another process (`serve_asks`: an
-//! agent's `strip --chat`, a developer's `strip --send <lua>`, put through this
-//! companion's channel), or an agent's detached reader (`strip --watch`).
+//! agent's `strip --chat` or `strip --look <item> ...`, a developer's `strip --send <lua>`, put
+//! through this companion's channel), or an agent's detached reader (`strip --watch`).
 
 use std::{fs, io, path::{Path, PathBuf}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use crate::{cells::{CELL, FULL_HEIGHT, MAGIC_A, MAGIC_B, Shot}, channel};
@@ -262,22 +262,88 @@ const CHAT_LUA: &str = "if not WCChatText then error(\"the chat reader is not lo
 /// How long a chat read watches: its strip shows for 6 s.
 const CHAT_SECONDS: f64 = 8.0;
 
-/// Where asks wait for the running companion: `<id>.ask` (first line the
-/// seconds to watch, then the Lua), taken as `<id>.taken`, answered as
-/// `<id>.out` (the strip's text) or `<id>.err` (why not).
+/// How long `strip --look` watches for its items: the game's reads go one at a
+/// time, each answered or ended within its 5 s (more for a deep ladder's
+/// batches), after waiting at most 10 s for the house to take any.
+fn look_seconds(items: usize) -> f64 {
+    15.0 + 10.0 * items as f64
+}
+
+/// Where asks wait for the running companion: `<id>.ask` (`Ask::file`), taken
+/// as `<id>.taken`, answered as `<id>.out` (the strip's text) or `<id>.err` (why not).
 fn asks_dir() -> io::Result<PathBuf> {
     let dir = wow_companion_settings::made_dir()?.join("strip-asks");
     fs::create_dir_all(&dir)?;
     Ok(dir)
 }
 
-/// `strip --send <lua> [seconds]` and `strip --chat`, from any process: the
-/// running companion puts the Lua through its own channel (a second process
-/// sending would race it) and reads the strip it draws. Returns the strip's
+/// What an ask puts through the channel: Lua that draws a strip (`strip --send`,
+/// `--chat`), or items for Market's own reads of the auction house (`strip --look`:
+/// its `look` message, so the house's query is sent by the addon's file, never by
+/// agent code, whose queries the house left unanswered, holding its throttle until
+/// the game was quit, 2026-12-05).
+#[derive(Debug, PartialEq)]
+pub(crate) enum Ask {
+    Lua(String),
+    Look(Vec<u32>),
+}
+
+impl Ask {
+    /// The ask as its file holds it: the seconds to watch, its kind, the asking
+    /// conversation, each on a line, then the body.
+    fn file(&self, seconds: f64, slot: &str) -> String {
+        match self {
+            Ask::Lua(lua) => format!("{seconds}\nlua\n{slot}\n{lua}"),
+            Ask::Look(items) => {
+                let items: Vec<String> = items.iter().map(u32::to_string).collect();
+                format!("{seconds}\nlook\n{slot}\n{}", items.join(" "))
+            }
+        }
+    }
+
+    /// An ask's file read back: its seconds, conversation and ask.
+    fn parse(text: &str) -> Result<(f64, String, Ask), String> {
+        let mut parts = text.splitn(4, '\n');
+        let (Some(seconds), Some(kind), Some(slot), Some(body)) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+            return Err("an ask without its seconds, kind, conversation and body".into());
+        };
+        let seconds: f64 = seconds.trim().parse().map_err(|_| "an ask without its seconds")?;
+        let ask = match kind.trim() {
+            "lua" => Ask::Lua(body.to_string()),
+            "look" => Ask::Look(
+                body.split_whitespace()
+                    .map(|item| item.parse().map_err(|_| format!("a look at {item:?}, not an item ID")))
+                    .collect::<Result<_, _>>()?,
+            ),
+            other => return Err(format!("an ask of no known kind: {other}")),
+        };
+        Ok((seconds, slot.trim().to_string(), ask))
+    }
+
+    /// The message for the game, its strip to open with read `id`.
+    fn message(&self, slot: &str, id: &str) -> crate::message::Msg {
+        match self {
+            Ask::Lua(lua) => {
+                let mut msg = crate::message::Msg::new("lua");
+                if !slot.is_empty() {
+                    msg = msg.text("slot", slot);
+                }
+                msg.text("code", &tagged(lua, id))
+            }
+            Ask::Look(items) => crate::message::Msg::new("look")
+                .ints("items", items.iter().map(|&item| i128::from(item)).collect())
+                .text("key", id),
+        }
+    }
+}
+
+/// `strip --send <lua> [seconds]`, `strip --chat` and `strip --look`, from any
+/// process: the running companion puts the ask through its own channel (a second
+/// process sending would race it) and reads the strip it draws. Returns the strip's
 /// text, or exactly why not. An agent's ask names its conversation (the
 /// companion gives each agent `WOW_COMPANION_SLOT`), so what the game says about
 /// the run lands in that conversation, not the one in view.
-pub(crate) fn ask(lua: &str, seconds: f64) -> io::Result<Vec<u8>> {
+pub(crate) fn ask(what: Ask, seconds: f64) -> io::Result<Vec<u8>> {
     if !crate::lifecycle::serves_here() {
         return Err(io::Error::other("the companion is not running: nothing can reach the game"));
     }
@@ -285,7 +351,7 @@ pub(crate) fn ask(lua: &str, seconds: f64) -> io::Result<Vec<u8>> {
     let id = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_nanos()).unwrap_or_default();
     let part = dir.join(format!("{id}.part"));
     let slot = std::env::var(crate::hook::SLOT_ENV).unwrap_or_default();
-    fs::write(&part, format!("{seconds}\n{slot}\n{lua}"))?;
+    fs::write(&part, what.file(seconds, &slot))?;
     fs::rename(&part, dir.join(format!("{id}.ask")))?;
     // the send waits for any send ahead of it, then the watch itself: the
     // deadline covers both, and passing it is said
@@ -328,14 +394,10 @@ pub(crate) fn serve_asks(addons: &Path) {
             if fs::rename(&path, &taken).is_err() {
                 continue;
             }
-            let answer = fs::read_to_string(&taken).map_err(|err| err.to_string()).and_then(|text| {
-                let mut parts = text.splitn(3, '\n');
-                let (Some(seconds), Some(slot), Some(lua)) = (parts.next(), parts.next(), parts.next()) else {
-                    return Err("an ask without its seconds, conversation and Lua".to_string());
-                };
-                let seconds: f64 = seconds.trim().parse().map_err(|_| "an ask without its seconds")?;
-                serve_one(&addons, slot.trim(), lua, seconds)
-            });
+            let answer = fs::read_to_string(&taken)
+                .map_err(|err| err.to_string())
+                .and_then(|text| Ask::parse(&text))
+                .and_then(|(seconds, slot, what)| serve_one(&addons, &slot, &what, seconds));
             let _ = fs::remove_file(&taken);
             let abandoned = path.with_extension("abandoned");
             if fs::remove_file(&abandoned).is_ok() {
@@ -354,21 +416,18 @@ pub(crate) fn serve_asks(addons: &Path) {
 }
 
 /// `slot`: the asking agent's conversation, empty for a caller outside one.
-fn serve_one(addons: &Path, slot: &str, lua: &str, seconds: f64) -> Result<Vec<u8>, String> {
+fn serve_one(addons: &Path, slot: &str, what: &Ask, seconds: f64) -> Result<Vec<u8>, String> {
     if !crate::game::running() {
         return Err("the game is closed".into());
     }
     // a fresh id per read; the serving thread takes one ask at a time
     let id = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_nanos()).unwrap_or_default().to_string();
     let waiter = reads_dir().and_then(|dir| Waiter::register(&dir, &id)).map_err(|err| err.to_string())?;
-    let mut msg = crate::message::Msg::new("lua");
-    if !slot.is_empty() {
-        msg = msg.text("slot", slot);
-    }
-    channel::send(addons, &msg.text("code", &tagged(lua, &id)))
-        .map_err(|err| format!("the Lua could not be sent: {err}"))?;
-    waiter.wait(seconds).map_err(|why| {
-        format!("no strip in {seconds:.0} s ({why}): the code must call WowCompanion_Strip.Send by that name (a Lua error, or a fight it waits out, is said at once)")
+    let msg = what.message(slot, &id);
+    channel::send(addons, &msg).map_err(|err| format!("the ask could not be sent: {err}"))?;
+    waiter.wait(seconds).map_err(|why| match msg.kind() {
+        Some("look") => format!("no answer in {seconds:.0} s ({why}): WowCompanion_Market answers it, with WowCompanion_Link loaded"),
+        _ => format!("no strip in {seconds:.0} s ({why}): the code must call WowCompanion_Strip.Send by that name (a Lua error, or a fight it waits out, is said at once)"),
     })
 }
 
@@ -425,6 +484,8 @@ fn print(payload: &[u8]) -> io::Result<()> {
 /// `wow-companion strip --chat`: the game's recent chat and caught links, now.
 /// `wow-companion strip --send <lua> [seconds]`: run Lua that draws a strip
 /// (through the running companion's channel) and print what it drew.
+/// `wow-companion strip --look <item ID> ...`: Market's own reads of the auction
+/// house for those items, then what its reads hold of each (WC.Trade.LiveText).
 /// `wow-companion strip --watch <seconds> <out file> <id> [--then <conversation>]`:
 /// the agents' detached reader (src/agent.rs, "Reading the game live"), for the
 /// strip the agent's own `lua` step draws opening with `WCREQ <id>` and a newline.
@@ -438,11 +499,19 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
             Ok(payload) => print(&payload),
             Err(why) => Err(io::Error::other(format!("strip: {why}"))),
         },
-        [flag] if flag == "--chat" => print(&ask(CHAT_LUA, CHAT_SECONDS)?),
-        [flag, lua] if flag == "--send" => print(&ask(lua, 10.0)?),
+        [flag] if flag == "--chat" => print(&ask(Ask::Lua(CHAT_LUA.into()), CHAT_SECONDS)?),
+        [flag, lua] if flag == "--send" => print(&ask(Ask::Lua(lua.clone()), 10.0)?),
         [flag, lua, seconds] if flag == "--send" => {
             let seconds: f64 = seconds.parse().map_err(|_| io::Error::other("--send <lua> [seconds]"))?;
-            print(&ask(lua, seconds)?)
+            print(&ask(Ask::Lua(lua.clone()), seconds)?)
+        }
+        [flag, items @ ..] if flag == "--look" && !items.is_empty() => {
+            let items: Vec<u32> = items
+                .iter()
+                .map(|item| item.parse().map_err(|_| io::Error::other(format!("--look wants item IDs, not {item:?}"))))
+                .collect::<io::Result<_>>()?;
+            let seconds = look_seconds(items.len());
+            print(&ask(Ask::Look(items), seconds)?)
         }
         [flag, seconds, out, id, rest @ ..] if flag == "--watch" => {
             let seconds: f64 = seconds.parse().map_err(|_| io::Error::other("--watch wants seconds, then the out file, then the read's id"))?;
@@ -461,7 +530,7 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
             }
         }
         _ => Err(io::Error::other(
-            "strip [--chat | --send <lua> [seconds] | --watch <seconds> <out file> <id> [--then <conversation>]]",
+            "strip [--chat | --look <item ID> ... | --send <lua> [seconds] | --watch <seconds> <out file> <id> [--then <conversation>]]",
         )),
     }
 }
@@ -576,6 +645,22 @@ mod tests {
         // the id names its file, and only a plain word can
         assert!(fileable("frostsabre1") && fileable("1794383554457") && fileable("buzz-spots_2.v1"));
         assert!(!fileable("") && !fileable("..") && !fileable("a/b") && !fileable("a\\b") && !fileable("a b"));
+    }
+
+    /// An ask crosses processes as a file and reaches the game as one message: a
+    /// look is Market's `look` with its items and the read's key, never Lua (agent
+    /// code's house queries held the house's throttle, 2026-12-05).
+    #[test]
+    fn an_ask_crosses_as_a_file_and_a_look_reaches_the_game_as_items() {
+        for (ask, slot) in [(Ask::Lua("a\nb".into()), "l2"), (Ask::Look(vec![2672, 13760]), ""), (Ask::Look(vec![]), "main")] {
+            let file = ask.file(12.5, slot);
+            assert_eq!(Ask::parse(&file), Ok((12.5, slot.to_string(), ask)));
+        }
+        assert!(Ask::parse("10\nlook\n\n2672 bat").is_err(), "a word that is no item is refused");
+        let look = Ask::Look(vec![2672, 13760]).message("l2", "42").lua();
+        assert_eq!(look, "{ kind = \"look\", items = { 2672, 13760 }, key = \"42\" }");
+        let lua = Ask::Lua("x()".into()).message("l2", "42").lua();
+        assert!(lua.contains("kind = \"lua\", slot = \"l2\", code = ") && lua.contains("WCREQ 42"), "{lua}");
     }
 
     #[test]
