@@ -290,6 +290,18 @@ local function dress(owner, art, rim, top)
 	p.RightEdge:SetPoint("BOTTOMRIGHT", p.BottomRightCorner, "TOPRIGHT")
 end
 
+-- The slate's grain where the frame art cannot hold it. The frame's top edge and the chosen tab's
+-- run are stretched along the window (make_frame_art.py, make_tab_art.py), so the slate drawn in
+-- them is streaks, the same all along: on screen long horizontal lines where every other slate of
+-- ours has a grain (the player, 2026-12-06: "is the texture distorted?"). So that slate is laid
+-- over the art as the stone itself, tiled (Style.Stone): grain(holder) -> a texture of holder's
+-- over its art, to be placed on the band or inside a tab's rim.
+local function grain(holder)
+	local t = holder:CreateTexture(nil, "OVERLAY", nil, 2)
+	WC.Style.Stone(t, "you")
+	return t
+end
+
 -- A well: Blizzard's inset in our art. CreateFrame throws on a template this
 -- build lacks, and a bare frame beats a window that fails to build.
 local function inset(parent)
@@ -358,6 +370,21 @@ local function buildTabs(frame, messages)
 	-- stand a level over that, or the slate covers them
 	local over = (frame.NineSlice or frame):GetFrameLevel() + 1
 	band:SetFrameLevel(over)
+	-- the band's slate, inside the rim down to the rule, in the shade of the rim over it and of
+	-- the rule under it (the art's own shading, which the stone covers)
+	local holder = frame.NineSlice or frame
+	local slate = grain(holder)
+	slate:SetPoint("TOPLEFT", frame, "TOPLEFT", RIM, -RIM)
+	slate:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -RIM, -RIM)
+	slate:SetHeight(WC.Style.HEAD_H)
+	for _, s in ipairs({ { "Top", 9, 0.8 }, { "Bottom", 6, 0.6 } }) do
+		local shade = holder:CreateTexture(nil, "OVERLAY", nil, 3)
+		shade:SetTexture([[Interface\Common\ShadowOverlay-]] .. s[1])
+		shade:SetPoint(s[1]:upper() .. "LEFT", slate)
+		shade:SetPoint(s[1]:upper() .. "RIGHT", slate)
+		shade:SetHeight(s[2])
+		shade:SetAlpha(s[3])
+	end
 	-- every page but Chat stands in the page well (placed below, once the wells exist), its
 	-- header's words in a frame of its own over the band: p.host.head
 	local function page()
@@ -581,6 +608,13 @@ local function buildTabs(frame, messages)
 			t:SetHeight(JOIN_H)
 			tab.joined[#tab.joined + 1] = t
 		end
+		-- the chosen tab's slate, inside its rim from its top down to the band's: placed from the
+		-- art's own measures (a join starts JOIN_SIDE outside the tab's side and one unit over its
+		-- top; the rim is RIM wide), on the columns layTabs places
+		tab.grain = grain(frame.NineSlice or frame)
+		tab.grain:SetPoint("TOPLEFT", tab.joined[1], "TOPLEFT", JOIN_SIDE + RIM, -(1 + RIM))
+		tab.grain:SetPoint("BOTTOMRIGHT", tab.joined[#tab.joined], "TOPRIGHT", -(JOIN_SIDE + RIM), -(RISE + 1 + RIM))
+		tab.grain:Hide()
 		-- under the mouse, the idle plaque added over itself, as Blizzard's tabs
 		-- light (the chosen tab is disabled, so never lit)
 		WC.Style.Hover(tab, tab.plaque, TAB_ART:format("Idle"), 0.4)
@@ -689,6 +723,7 @@ local function buildTabs(frame, messages)
 			local chosen = i == id
 			tab.plaque:SetShown(not chosen)
 			for _, t in ipairs(tab.joined) do t:SetShown(chosen) end
+			tab.grain:SetShown(chosen)
 			-- after PanelTemplates_SelectTab's own font and place: the name
 			-- centred in the face over the rim (the chosen tab's inside its rim)
 			tab:SetDisabledFontObject(TAB_FONT_LIT)
