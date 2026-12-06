@@ -37,7 +37,9 @@ GAME = r"""
 LOG = {}
 local function log(s) LOG[#LOG + 1] = s end
 function TAKE() local s = table.concat(LOG, " | ") LOG = {} return s end
-FIGHT, OPEN, FRAMES, EVENTS = false, nil, 0, nil
+FIGHT, OPEN, FRAMES, EVENTS, LOADS = false, nil, 0, nil, {}
+-- an addon loaded: every load watch still registered hears it
+function LOADED() for _, l in ipairs(LOADS) do if l.f.load then l.fn(l.f, "ADDON_LOADED") end end end
 InCombatLockdown = function() return FIGHT end
 C_Timer = { After = function(_, fn) fn() end }
 C_AuctionHouse = { CloseAuctionHouse = function() log("CloseAuctionHouse") end }
@@ -50,8 +52,10 @@ function GetUIPanelLayoutAttribute(name) return name == "PANEl_SPACING_X" and 32
 function CreateFrame()
 	FRAMES = FRAMES + 1
 	local f = {}
-	function f:RegisterEvent() end
-	function f:SetScript(_, fn) EVENTS = fn end
+	function f:RegisterEvent(e) self.load = e == "ADDON_LOADED" or self.load end
+	function f:UnregisterEvent(e) if e == "ADDON_LOADED" then self.load = false end end
+	-- the stand-in's own load watch, apart from the file's events
+	function f:SetScript(_, fn) if self.load then LOADS[#LOADS + 1] = { f = self, fn = fn } else EVENTS = fn end end
 	function f:CreateAnimationGroup()
 		local g = {}
 		function g:CreateAnimation()
@@ -135,12 +139,18 @@ def main():
     load(lua)
     take = lua.eval("TAKE")
 
+    # their load-on-demand frame loading: unseen before it is ever shown, so the first opening after a
+    # reload never draws theirs (the player, 2026-12-06); asked once
+    lua.execute("LOADED()")
+    want("nothing to make unseen before their addon loads", take(), "")
+    lua.execute("AuctionHouseFrame = THEIRS LOADED() LOADED()")
+    want("their frame unseen as it loads, once", take(), "unseen AuctionHouseFrame")
     # the house opens: placed and sized before it is shown, the Counter, the tab, shown, unseen, out of the cycle
     lua.execute("HOUSE(true)")
     want("the house opens", take(), OPENED)
     # the house closes (walking away): given back, and our window closed, the house not asked again
     lua.execute("HOUSE(false)")
-    want("the house closes", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel | window:Hide")
+    want("the house closes", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel | window:Hide | unseen AuctionHouseFrame")
 
     # every opening asks again (their show puts their frame back in the cycle)
     lua.execute("HOUSE(true)")
@@ -149,7 +159,7 @@ def main():
     lua.execute("WINDOW:Hide() WINDOW.hooks.OnHide(WINDOW)")
     want("ours closing asks the house to close, once", take(), "window:Hide | CloseAuctionHouse")
     lua.execute("HOUSE(false)")
-    want("the house's answer: given back, nothing closed twice", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel")
+    want("the house's answer: given back, nothing closed twice", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel | unseen AuctionHouseFrame")
 
     # a bag item used at the house: their unseen Sell tab took it; unlocked, and Sell on its kind
     lua.execute("HOUSE(true)")
@@ -173,7 +183,7 @@ def main():
          "attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | fresh pick | tab Counter | window:Hide | ShowPanel | "
          "unseen AuctionHouseFrame | OutOfCycle AuctionHouseFrame")
     lua.execute("HOUSE(false)")
-    want("the house closing leaves a window the player opened", take(), "attr xoffset nil | attr width nil | AtLeast nil")
+    want("the house closing leaves a window the player opened", take(), "attr xoffset nil | attr width nil | AtLeast nil | unseen AuctionHouseFrame")
     lua.execute("WINDOW.shown = false")
 
     # in a fight: nothing of ours asked, theirs seen; ours stands in when it ends
@@ -185,7 +195,7 @@ def main():
     take()
     # ... and not when the house closed during the fight
     lua.execute("FIGHT = true HOUSE(true) HOUSE(false) FIGHT_ENDS()")
-    want("the house closed during the fight", take(), "seen AuctionHouseFrame")
+    want("the house closed during the fight: unseen again as it ends, for the next opening", take(), "seen AuctionHouseFrame | unseen AuctionHouseFrame")
 
     # the mailbox on the same helper
     lua = luagame.runtime()
@@ -205,13 +215,14 @@ end""")
     for f in MAILBOX:
         lua.execute(open(f, encoding="utf-8").read())
     take = lua.eval("TAKE")
+    want("MailFrame (loaded with the game) unseen at our load, before it is ever shown", take(), "unseen MailFrame")
     lua.execute("MAILBOX(true)")
     want("the mailbox opens", take(), "hook OnHide | attr xoffset -416 | attr width 1 | AtLeast 384 512 | Home | tab Counter | "
          "ShowPanel | unseen MailFrame | OutOfCycle MailFrame")
     lua.execute("WINDOW:Hide()")
     want("ours closing closes the mailbox, once", take(), "window:Hide | CloseMail")
     lua.execute("MAILBOX(false)")
-    want("the mailbox's answer: given back", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel")
+    want("the mailbox's answer: given back, theirs unseen for the next opening", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel | unseen MailFrame")
     lua.execute("MailFrame.shown = true EVENTS(nil, 'PLAYER_INTERACTION_MANAGER_FRAME_SHOW', 8) "
                 "EVENTS(nil, 'PLAYER_INTERACTION_MANAGER_FRAME_HIDE', 8) MailFrame.shown = false")
     want("another interaction does nothing", take(), "")

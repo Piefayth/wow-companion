@@ -34,15 +34,17 @@ function WC.StandIn(def)
 	local asked = false    -- the place was asked to close (ours closed) and has not answered yet
 	local s = {}
 
-	-- their frame seen or unseen: two animations of ours aimed at it, each ending on its alpha
+	-- their frame seen or unseen: two animations of ours aimed at it, each holding its alpha from its
+	-- first frame (from and to the same: a fade from 1 drew theirs once), ending on it
 	local fade
 	local function seen(on)
+		if not def.frame() then return end
 		if not fade then
 			fade = {}
 			for key, to in pairs({ unseen = 0, seen = 1 }) do
 				local group = CreateFrame("Frame"):CreateAnimationGroup()
 				local a = group:CreateAnimation("Alpha")
-				a:SetFromAlpha(1 - to)
+				a:SetFromAlpha(to)
 				a:SetToAlpha(to)
 				a:SetDuration(0.01)
 				a:SetTarget(def.frame())
@@ -93,22 +95,39 @@ function WC.StandIn(def)
 		WC.OutOfCycle(theirs)
 	end
 
+	-- Theirs is unseen before it is ever shown, so it never draws a frame before ours stands in (on the
+	-- first opening after a reload it did: the player, 2026-12-06, "I thought we found a trick before").
+	-- The bags' trick (Simple Controller: Bags' Open.lua): the animation is a frame of ours, so it plays
+	-- while theirs is hidden and leaves its alpha at 0; it is played as their frame exists (at load, or as
+	-- their load-on-demand addon loads) and again as ours gives way at each closing.
+	local function prime() if def.frame() and not standing then seen(false) end end
+	prime()
+	local loads = CreateFrame("Frame")
+	loads:RegisterEvent("ADDON_LOADED")
+	loads:SetScript("OnEvent", function()
+		if not def.frame() then return end
+		loads:UnregisterEvent("ADDON_LOADED")
+		prime()
+	end)
 	function s.Opened()
+		-- in a fight theirs shows, seen at once (Blizzard's window then: the player's choice)
+		if InCombatLockdown() then seen(true) end
 		-- a frame on: Blizzard has shown and focused theirs by then, whichever heard the event first
 		C_Timer.After(0, function()
 			local theirs = def.frame()
 			if not (theirs and theirs:IsShown()) then return end
-			if InCombatLockdown() then seen(true) end
 			WC.AfterCombat(standIn)
 		end)
 	end
 	function s.Closed()
 		local was, byPlace = standing, opened
 		standing, opened, asked = false, false, false
-		if not was then return end
+		if not was then return WC.AfterCombat(prime) end
 		WC.AfterCombat(function()
 			place(nil)
 			if byPlace then WC.HidePanel(WC.Companion.window()) end
+			-- unseen again for the next opening (one seen in a fight left it whole)
+			prime()
 		end)
 	end
 	function s.Standing() return standing end
