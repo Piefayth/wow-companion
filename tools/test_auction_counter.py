@@ -565,15 +565,25 @@ tool:Pop()
 out.unpriced_label = rowOf("sell:77").label
 out.unpriced_plain = tostring(rowOf("sell:77").detail)
 out.version_row = tostring(rowOf("sell:9999:1003").right)
+-- its Sell page: Other versions, a level; each version a row, cross prices this one at its cheapest
 do
-	local real, said = tool.Lines, nil
-	tool.Lines = function(self, lines) said = lines return real(self, lines) end
+	local depth = tool.nav:Depth()
 	tool.chosen = "sell:9999:1003"
 	tool:Draw()
-	tool.Lines = real
+	pad.cross()
+	tool.chosen = "versions"
+	tool:Draw()
+	pad.cross()
 	local t = {}
-	for _, l in ipairs(said or {}) do if l.value then t[#t + 1] = tostring(l.text) .. "=" .. l.value end end
+	for _, it in ipairs(tool.items) do t[#t + 1] = tostring(it.name) .. "=" .. tostring(it.right) end
 	out.version_panel = table.concat(t, "|")
+	tool.chosen = "version:1002"
+	tool:Draw()
+	pad.cross()
+	out.version_priced = WC.AuctionAsking("9999:1003")
+	out.version_back = tool:Top().id
+	while tool.nav:Depth() > depth do tool:Pop() end
+	PLAN[#PLAN] = nil -- the version priced now: out of the rest of the walk
 end
 tool.chosen = "sell:77"
 tool:Draw()
@@ -1553,8 +1563,9 @@ def main():
     want("an unpriced kind's run", o["unpriced_label"], "NO PRICE")
     want("an unpriced plain item says nothing of versions", o["unpriced_plain"], "nil")
     want("an unpriced gear version says none of it is up", o["version_row"], "none up")
-    want("beside it, the other versions' cheapest", "|".join(x for x in str(o["version_panel"]).split("|") if x.startswith("V")),
-         "V1001=95c|V1002=120c")
+    want("its Sell page's Other versions: every other version, each its cheapest", o["version_panel"], "V1001=95c|V1002=120c")
+    want("cross on a version prices this one at its cheapest", o["version_priced"], 120)
+    want("and goes back to the Sell page", o["version_back"], "sell:9999:1003")
     want("an unpriced row's cross is no secure press", o["unpriced_button"], None)
     want("an unpriced row's cross opens its Sell page", o["unpriced_trail"], "Counter  >  Sell  >  Odd Trinket")
     want("no post with no price", o["unpriced_post"], None)

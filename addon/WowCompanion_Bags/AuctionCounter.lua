@@ -7,7 +7,7 @@
 -- the other sellers (AuctionBuy.lua's AskPlaces), square holds a row back or puts it back, and beside
 -- the rows the reason for the price: the chart with the asking price through it, the ladder, how many
 -- are ahead and how long they take to leave, the deposit and what the post pays. A gear version the
--- read lists none of says "none up" on its row, its item's other versions' cheapest beside it. Yours is the player's
+-- read lists none of says "none up" on its row, its item's other versions a level from its Sell page. Yours is the player's
 -- auctions with cancel (its cost said first); Collect what the mail holds of the house's (the mailbox's
 -- own while it is open, MailModel.lua); Buying is AuctionBuying.lua; Errands, last, the open errands
 -- done at the house (a buy, a post, a scan), each its own press and its state or why it failed. Every place is on the tab's
@@ -167,7 +167,6 @@ local function otherVersions(e)
 	end
 	return got or nil
 end
-local VERSIONS_SHOWN = 5
 local naming = {} -- itemID -> true: a version's name asked of the game, the page drawn again when it comes
 local names = CreateFrame("Frame")
 names:RegisterEvent("GET_ITEM_INFO_RECEIVED")
@@ -190,16 +189,6 @@ local function sellPanel(t, e)
 	local lines = reason(e.id, (e.post or e.unpriced) and asking or nil, {}, true)
 	postNews(e, lines)
 	for _, l in ipairs(e.whyLines or {}) do lines[#lines + 1] = l end
-	-- an unpriced version: none of it listed, the other versions' cheapest beside it
-	local others = e.unpriced and otherVersions(e)
-	if others and #others > 0 then
-		lines[#lines + 1] = { text = "OTHER VERSIONS", kind = "head" }
-		for i = 1, math.min(VERSIONS_SHOWN, #others) do
-			local v = others[i]
-			lines[#lines + 1] = { text = versionName(e.id, v.bonus), value = money(v.cheapest) }
-		end
-		if #others > VERSIONS_SHOWN then lines[#lines + 1] = { text = ("%d more"):format(#others - VERSIONS_SHOWN), kind = "dim" } end
-	end
 	if e.up then lines[#lines + 1] = { text = "One up already", kind = "dim" } end
 	if e.deposit then lines[#lines + 1] = { text = "Deposit", value = money(e.deposit) } end
 	if asking and (e.post or e.unpriced) then
@@ -223,6 +212,26 @@ end
 -- is taken (Sell's row posts): triangle there; and the only way to post what the reads have no
 -- price for.
 local WORTH = { 10000, 100, 1 } -- a gold, a silver, a copper
+-- An unpriced version's other versions, a level from its Sell page: every one the read lists, each a row
+-- with its cheapest and how many are up; cross prices this one at that version's cheapest and goes
+-- back to the Sell page (a list is whole: the panel's five and "N more" could not show them all)
+local function versionsPlace(key)
+	local place = { id = "versions:" .. key, title = "Other versions", empty = "None up", layout = "full", head = gold }
+	function place.items(tool_)
+		local e = planEntry(key)
+		local rows = {}
+		for _, v in ipairs(e and otherVersions(e) or {}) do
+			rows[#rows + 1] = { key = "version:" .. v.bonus, name = versionName(e.id, v.bonus), right = money(v.cheapest),
+				detail = ("%s up"):format(WC.Style.Count(v.count)), inline = true, tip = B.VersionLink(e.id, v.bonus),
+				press = { words = "Price", fn = function()
+					WC.AuctionAsking(key, v.cheapest)
+					tool_:Pop()
+				end } }
+		end
+		return rows
+	end
+	return place
+end
 local function sellPlace(key)
 	local place = { id = "sell:" .. key, title = WAIT, empty = "None left in your bags", head = gold }
 	local coin = 3 -- the coin chosen while the price is being set
@@ -307,6 +316,13 @@ local function sellPlace(key)
 			end
 		end
 		rows[#rows + 1] = post
+		-- a version none of which is up: the item's other versions, a level of their own
+		local others = e.unpriced and otherVersions(e)
+		if others and #others > 0 then
+			place.versions = place.versions or versionsPlace(key)
+			rows[#rows + 1] = { key = "versions", name = "Other versions", right = tostring(#others), inline = true, e = e,
+				go = place.versions }
+		end
 		return rows
 	end
 	function place.panel(t, item)
