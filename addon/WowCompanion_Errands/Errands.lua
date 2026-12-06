@@ -43,7 +43,12 @@
 --   WC.Errands.Remove(idOrText) -> true | nil, why
 --   WC.Errands.Edit(idOrText, { text=, note=, place=, due= }) -> true | nil, why  (done stays)
 --   WC.Errands.List() -> open errands, newest first
---   WC.Errands.FailedWords(errand) -> what its last press failed by, in the panels' red, nil when none
+--   WC.Errands.FailedWhy(errand) -> what its last press failed by, nil when none; FailedWords(errand)
+--     the same in the panels' red, "Failed: <why>"
+--   WC.Errands.AtHouse() -> the open errands done at the auction house: a buy or a post
+--   WC.Errands.Progress(errand) -> { kind ("bought" | "posted"), item (the one item, or a list's next
+--     missing), got, of (never more than of), list (one of each of several) }, nil for other kinds
+--   WC.Errands.Wanted(errand) -> what a buy still wants, { { id, units } }; {} for any other errand
 --   WC.Errands.PressOf(errand) -> its press as a tool page's row takes it ({ words, secure, macro,
 --     before }: its own button's macro, run as the errand's), nil when done or it has none
 -- done: one or more of the kinds in KIND below, all given holding.
@@ -745,10 +750,12 @@ function E.HaveOf(c)
 	return n, next
 end
 
--- what a bought errand still wants, each item with how many: a list buy's items not yet bought or
--- held (one each), else the one item's count less what was bought since it was added
-function E.Wanted(c)
+-- what a buy errand still wants, each item with how many: a list buy's items not yet bought or
+-- held (one each), else the one item's count less what was bought since it was added; none for another
+function E.Wanted(e)
 	local out = {}
+	local c = e.done.bought
+	if not c then return out end
 	if c.items then
 		for _, id in ipairs(c.items) do
 			if not (c.got[id] or (C_Item.GetItemCount(id, true) or 0) > 0) then out[#out + 1] = { id = id, units = 1 } end
@@ -770,8 +777,29 @@ function E.BoughtOf(c)
 end
 
 -- what its last press failed by, until it is pressed again or done
+function E.FailedWhy(e) return e.failed and e.failed.why or nil end
 function E.FailedWords(e)
-	return e.failed and ("|cffff806bFailed: %s|r"):format(e.failed.why) or nil
+	local why = E.FailedWhy(e)
+	return why and ("|cffff806bFailed: %s|r"):format(why) or nil
+end
+-- the open errands done at the auction house (a buy or a post: a scan's is the house's Scan itself)
+function E.AtHouse()
+	local out = {}
+	for _, e in ipairs(E.List()) do
+		if e.done.bought or e.done.posted then out[#out + 1] = e end
+	end
+	return out
+end
+-- a buy's or a post's progress
+function E.Progress(e)
+	local d = e.done
+	if d.bought and d.bought.items then
+		local n, nextId = E.BoughtOf(d.bought)
+		return { kind = "bought", item = nextId or d.bought.items[1], got = n, of = #d.bought.items, list = true }
+	end
+	local c = d.bought or d.posted
+	if not c then return nil end
+	return { kind = d.bought and "bought" or "posted", item = c.item, got = math.min(c.got or 0, c.count), of = c.count }
 end
 -- cross: the errand's own button, its macro run as the errand's (E.Pressing)
 function E.PressOf(e)

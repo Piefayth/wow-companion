@@ -206,7 +206,7 @@ def load():
     lua.execute(child.group(0))
     # Errands' own words for a failed press and its press as a row takes it
     errands = open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua"), encoding="utf-8").read()
-    for name in ("FailedWords", "PressOf"):
+    for name in ("FailedWhy", "FailedWords", "PressOf"):
         fn = re.search(r"(?ms)^function E\.%s\(.*?^end$" % name, errands)
         if not fn:
             sys.exit("E.%s not found in Errands.lua" % name)

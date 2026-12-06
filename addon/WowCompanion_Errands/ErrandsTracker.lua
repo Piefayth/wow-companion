@@ -72,17 +72,12 @@ local function objectiveLine(e)
 		local name = C_Item.GetItemNameByID(d.have.item) or "item"
 		return ("%d/%d %s"):format(math.min(C_Item.GetItemCount(d.have.item) or 0, d.have.count), d.have.count, name)
 	end
-	if d.posted then
-		local name = C_Item.GetItemNameByID(d.posted.item) or "item"
-		return ("Posted %d/%d %s"):format(math.min(d.posted.got or 0, d.posted.count), d.posted.count, name)
-	end
-	if d.bought and d.bought.items then
-		local n, nx = E.BoughtOf(d.bought)
-		return ("Bought %d/%d%s"):format(n, #d.bought.items, nx and (", next " .. (C_Item.GetItemNameByID(nx) or "item")) or "")
-	end
-	if d.bought then
-		local name = C_Item.GetItemNameByID(d.bought.item) or "item"
-		return ("Bought %d/%d %s"):format(math.min(d.bought.got or 0, d.bought.count), d.bought.count, name)
+	local p = E.Progress(e)
+	if p then
+		local name = C_Item.GetItemNameByID(p.item) or "item"
+		local verb = p.kind == "bought" and "Bought" or "Posted"
+		if p.list then return ("%s %d/%d%s"):format(verb, p.got, p.of, p.got < p.of and (", next " .. name) or "") end
+		return ("%s %d/%d %s"):format(verb, p.got, p.of, name)
 	end
 	if d.level then return ("Level %d/%d"):format(UnitLevel("player"), d.level) end
 	if d.skill then return ("%s %d/%d"):format(d.skill.name, E.SkillRank(d.skill.name) or 0, d.skill.rank) end

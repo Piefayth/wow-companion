@@ -946,8 +946,27 @@ tool.chosen = "errands"
 tool:Draw()
 pad.cross()
 local erows = {}
-for _, it in ipairs(tool.items) do erows[#erows + 1] = ("%s[%s~%s]"):format(it.key, tostring(it.detail), tostring(it.press and it.press.macro)) end
+for _, it in ipairs(tool.items) do
+	erows[#erows + 1] = ("%s[%s~%s~%s]"):format(it.key, tostring(it.detail), tostring(it.press and it.press.macro), tostring(it.go ~= nil))
+end
 out.errands = table.concat(erows, ",")
+-- beside a row, its item's chart and ladder (the page is split: a full one hid the panel)
+out.errands_layout = tostring(tool.layout)
+tool:Home()
+for _, it in ipairs(tool.items) do if it.key == "errands" then out.errands_door = it.detail end end
+do
+	local real, said = tool.Lines, nil
+	tool.Lines = function(self, lines) said = lines return real(self, lines) end
+	tool.chosen = "errands"
+	tool:Draw()
+	tool.Lines = real
+	local t = {}
+	for _, l in ipairs(said or {}) do t[#t + 1] = tostring(l.text) .. (l.value and "=" .. l.value or "") end
+	out.errands_behind = table.concat(t, "|")
+end
+tool.chosen = "errands"
+tool:Draw()
+pad.cross()
 OPEN = nil
 tool:Draw()
 local away = 0
@@ -1365,7 +1384,7 @@ def main():
                 "press = { label = 'Post', macro = '/run WCAHPost(2318)' } }, "
                 "{ id = 3, text = 'no purchase', done = { visit = { npc = 5 } } } } end "
                 "function E.Pressing(e) PRESSING = e.id end")
-    for name in ("Wanted", "BoughtOf", "FailedWords", "PressOf"):
+    for name in ("Wanted", "BoughtOf", "FailedWhy", "FailedWords", "PressOf", "AtHouse", "Progress"):
         fn = re.search(r"(?ms)^function E\.%s\(.*?^end$" % name, errands)
         if not fn:
             sys.exit("E.%s not found in Errands.lua" % name)
@@ -1395,8 +1414,12 @@ def main():
     want("the Counter's doors, in a visit's order, Errands last", o["counter"], "scan,selling,yours,buying,collect,errands")
     want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX,ERRANDS")
     want("Errands: the house's errands, each its state or why it failed, its own press", o["errands"],
-         "errand:1[1 of 2 bought~nil],errand:2[2 of 5 bought~/run WCAHBuy(4234, 3)],"
-         "errand:4[|cffff806bFailed: house busy|r~/run WCAHPost(2318)]")
+         "errand:1[1 of 2 bought~nil~true],errand:2[2 of 5 bought~/run WCAHBuy(4234, 3)~false],"
+         "errand:4[|cffff806bFailed: house busy|r~/run WCAHPost(2318)~false]")
+    want("Errands' rows have their panel beside them", o["errands_layout"], "split")
+    want("the Errands door counts the open and the failed apart", o["errands_door"], "2 open, 1 failed")
+    want("behind the Errands door, each with its state or why it failed", o["errands_behind"],
+         "OPEN|a list=1 of 2 bought|one item=2 of 5 bought|post the leather=house busy")
     want("Errands away from the house: no press", o["errands_away"], 0)
     want("circle at the Counter closes the window", o["counter_back"], "Close")
     want("each run's container whole", o["containers"], "")

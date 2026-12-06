@@ -325,10 +325,7 @@ local function wanted()
 	local E = WC.Errands
 	if not E then return out end
 	for _, e in ipairs(E.List()) do
-		local b = e.done and e.done.bought
-		if b then
-			for _, w in ipairs(E.Wanted(b)) do out[#out + 1] = { id = w.id, units = w.units, text = e.plan or e.text } end
-		end
+		for _, w in ipairs(E.Wanted(e)) do out[#out + 1] = { id = w.id, units = w.units, text = e.plan or e.text } end
 	end
 	return out
 end

@@ -455,51 +455,36 @@ function collect.items()
 end
 
 -- Errands -------------------------------------------------------------------------------------------
--- the open errands done at the house (WowCompanion_Errands, OptionalDeps: none without it): a buy, a
--- post or a scan; each its errand's own press (Errands' PressOf: its macro through the same buy, post
--- and scan paths as the rest of the page, run as the errand's), at the house alone, and its state:
--- what of it is done, or why its last press failed
+-- the open errands done at the house (WowCompanion_Errands' AtHouse, OptionalDeps: none without it): a
+-- buy or a post (a scan's is the Scan door's own); each its errand's own press (Errands' PressOf: its
+-- macro through the same buy and post paths as the rest of the page, run as the errand's) at the house
+-- alone, else a buy's Buy page for what it still wants; its state (Errands' Progress), or why its last
+-- press failed; its item's chart beside it
 local ERRAND_ICON = [[Interface\Icons\INV_Misc_Note_01]]
-local errands = { id = "errands", title = "Errands", empty = "None open", layout = "full",
+local errands = { id = "errands", title = "Errands", empty = "None open",
 	icon = function() return ERRAND_ICON end }
--- the item an errand is about, and its state's words
-local function errandAt(e)
-	local d = e.done or {}
-	if d.bought and d.bought.items then
-		local n, nextId = WC.Errands.BoughtOf(d.bought)
-		return nextId or d.bought.items[1], ("%d of %d bought"):format(n, #d.bought.items)
-	elseif d.bought then
-		return d.bought.item, ("%d of %d bought"):format(d.bought.got or 0, d.bought.count)
-	elseif d.posted then
-		return d.posted.item, ("%d of %d posted"):format(d.posted.got or 0, d.posted.count)
-	elseif d.scanned then
-		return nil, ("scan %s"):format(d.scanned.house)
-	end
+-- an errand's state, in its own words: "2 of 5 bought"
+local function progressWords(p)
+	return ("%d of %d %s"):format(p.got, p.of, p.kind)
 end
-local function houseErrands()
-	local out = {}
-	if not WC.Errands then return out end
-	for _, e in ipairs(WC.Errands.List()) do
-		local d = e.done or {}
-		if d.bought or d.posted or d.scanned then out[#out + 1] = e end
-	end
-	return out
-end
+local function houseErrands() return WC.Errands and WC.Errands.AtHouse() or {} end
 function errands.head() return gold(), nil, HOUSE_ICON[house()] end
 function errands.items()
 	local out = {}
 	for _, e in ipairs(houseErrands()) do
-		local id, state = errandAt(e)
-		out[#out + 1] = { key = "errand:" .. e.id, name = e.text or WAIT, detail = WC.Errands.FailedWords(e) or state,
-			icon = id and C_Item.GetItemIconByID(id) or ERRAND_ICON, tip = id and "item:" .. id or nil, item = id,
+		local p = WC.Errands.Progress(e)
+		local row = { key = "errand:" .. e.id, name = e.text or WAIT, detail = WC.Errands.FailedWords(e) or progressWords(p),
+			icon = C_Item.GetItemIconByID(p.item), tip = "item:" .. p.item, item = p.item,
 			press = open() and WC.Errands.PressOf(e) or nil }
+		if not row.press and p.kind == "bought" then
+			local w = WC.Errands.Wanted(e)[1]
+			if w then row.go = X.BuyPlace(w.id, { units = w.units }) end
+		end
+		out[#out + 1] = row
 	end
 	return out
 end
-function errands.panel(t, item)
-	if item and item.item then return X.Preview(t, item.item) end
-	t:Lines({})
-end
+function errands.panel(t, item) X.Preview(t, item and item.item) end
 
 -- The Counter -------------------------------------------------------------------------------------
 local counter = { id = "counter", title = "Counter" }
@@ -567,12 +552,13 @@ function counter.items()
 	-- the errands done at the house, last (the player, 2026-12-06: "can the last option be an errands
 	-- integration?"); none without Errands
 	if WC.Errands then
-		local open_, failed = houseErrands(), 0
-		for _, e in ipairs(open_) do if e.failed then failed = failed + 1 end end
-		local says = #open_ > 0 and { ("%d open"):format(#open_) } or { "none" }
+		local list, failed = houseErrands(), 0
+		for _, e in ipairs(list) do if WC.Errands.FailedWhy(e) then failed = failed + 1 end end
+		local says = {}
+		if #list - failed > 0 then says[#says + 1] = ("%d open"):format(#list - failed) end
 		if failed > 0 then says[#says + 1] = ("%d failed"):format(failed) end
-		out[#out + 1] = { key = "errands", name = "Errands", detail = table.concat(says, ", "), icon = ERRAND_ICON, go = errands,
-			dim = #open_ == 0, label = "ERRANDS" }
+		out[#out + 1] = { key = "errands", name = "Errands", detail = #says > 0 and table.concat(says, ", ") or "none", icon = ERRAND_ICON,
+			go = errands, dim = #list == 0, label = "ERRANDS" }
 	end
 	return out
 end
@@ -784,8 +770,8 @@ function behind.errands(lines)
 			lines[#lines + 1] = { text = ("%d more"):format(#list - SHOWN), kind = "dim" }
 			break
 		end
-		local _, state = errandAt(e)
-		lines[#lines + 1] = { text = e.text or WAIT, value = e.failed and "failed" or state, kind = e.failed and "bad" or nil }
+		local why = WC.Errands.FailedWhy(e)
+		lines[#lines + 1] = { text = e.text or WAIT, value = why or progressWords(WC.Errands.Progress(e)), kind = why and "bad" or nil }
 	end
 end
 function counter.panel(t, item)
