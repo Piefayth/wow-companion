@@ -2,7 +2,7 @@
 
 The index is the lines of its "## Parts" section that begin "- `<path>`". Every addon folder
 (addon/*), every crate (crates/*) and every Rust module (src/*.rs) has a line, a family of
-folders by one line whose path ends in `*` (`addon/Compendium_Walk*/`); every repository path
+folders by one line whose path ends in `*` (`addon/WowCompanion_Walk*/`); every repository path
 written in backticks anywhere in the section exists. A part added without its line, or a line
 left after its part went, fails here.
 """

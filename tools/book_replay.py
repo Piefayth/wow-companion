@@ -24,7 +24,7 @@ on what the critiques found by this replay, which the planted and random worlds 
 Each map is stood on at x, y (0-1 of the map; default Orgrimmar 1454 at 0.5, 0.6). The character
 is the one with the most sessions in the journal unless named. The map stood on is placed where the
 client puts it (its size, instance map and corner, from the client's tables, tools/gamedata.py) with
-our walking maps loaded on demand from addon/Compendium_Walk* as the game loads them, and what they
+our walking maps loaded on demand from addon/WowCompanion_Walk* as the game loads them, and what they
 said of its cells counted; other maps' sizes are the stand-in's (5000 by 3333 yd).
 
 Its passes run one after another, never side by side: each holds frames to 8 ms of this thread's
@@ -877,7 +877,7 @@ do
 	local kinds, swum, cells = {}, 0, C.Map(MAP) and C.Map(MAP).cols * C.Map(MAP).rows or 0
 	for _, kind in pairs(C.Off(MAP)) do kinds[kind] = (kinds[kind] or 0) + 1 end
 	for _ in pairs(C.Swim(MAP)) do swum = swum + 1 end
-	local maps = HarvestChecklist.Sources.Maps[WALK_INST or -1]
+	local maps = WC.Travel and WC.Travel.Maps[WALK_INST or -1]
 	local tiles = 0
 	for _ in pairs(maps and maps.tiles or {}) do tiles = tiles + 1 end
 	say("  the walking maps on %d: %s; of its %d cells %d none, %d unreachable, %d elsewhere, %d water; %d tiles loaded",
@@ -929,7 +929,7 @@ def market_files():
 
 
 def walking(lua, map_):
-    """Our walking maps as the game has them (addon/Compendium_Walk*, loaded on demand), with the map stood on
+    """Our walking maps as the game has them (addon/WowCompanion_Walk*, loaded on demand through Travel), with the map stood on
     put where the client puts it (UiMapAssignment: its instance map, its top left and size), so the journal's
     points and the maps meet; without the client's tables, none (every square ground, as Sources says)."""
     import base64

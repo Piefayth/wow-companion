@@ -30,5 +30,5 @@ What is used:
   and a bag button that deletes the cheapest junk (Polestar/QoL, Polestar/Talents): the
   player uses them; never rebuild those, and never read what they know.
 
-Walking ground: the Compendium's walking maps are ours (Compendium_Walk<map>, built from the
+Walking ground: our walking maps are ours (WowCompanion_Walk<map>, built from the
 game client's own files by tools/nav/); Polestar's are never an input.

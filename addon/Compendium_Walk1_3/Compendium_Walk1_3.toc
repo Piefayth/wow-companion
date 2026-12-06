@@ -1,9 +1,0 @@
-## Interface: 16001
-## Title: Compendium: walking maps, Kalimdor, part 3
-## Notes: A stretch of the walking maps of Kalimdor, loaded when the Compendium first asks about a tile in it.
-## Group: WowCompanion
-## LoadOnDemand: 1
-## Dependencies: Harvest_Checklist
-## Author: WoW Companion
-
-Tiles.lua

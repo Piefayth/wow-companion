@@ -181,7 +181,7 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     measured, written by Harvest's Model.lua and folded as the game folds it: each creature's true places while seen and
     over its lives in the drawn ground, the ground drawn over the ground stood on; `tools/test_sim_places.py` runs the
     seeds it once got wrong and fails unless every creature's true places are all drawn).
-    **Every read of another addon is `Sources.lua`'s** (the walking maps and `S.EGLink`, `S.DropTables`, below; the test holds every other file to it). **The Compendium is the companion's source of places** (`Provide.lua`, the player, 2026-12-05): the `itemSource` capability (`npc`, `object`: its places; `sources`: every shop a read of ours or theirs holds an item, every creature whose corpses held it; `npcName`) and nav's `nearest` (its needs, the player's continent first) and `find`, so Errands, Loot's names and the agents read what Harvest and other players recorded, a creature's place asked of the solver in the background (`C.BookWarm`).
+    **Every read of another addon is `Sources.lua`'s** (the walking maps, through WowCompanion_Travel's reader, and `S.EGLink`, `S.DropTables`, below; the test holds every other file to it). **The Compendium is the companion's source of places** (`Provide.lua`, the player, 2026-12-05): the `itemSource` capability (`npc`, `object`: its places; `sources`: every shop a read of ours or theirs holds an item, every creature whose corpses held it; `npcName`) and nav's `nearest` (its needs, the player's continent first) and `find`, so Errands, Loot's names and the agents read what Harvest and other players recorded, a creature's place asked of the solver in the background (`C.BookWarm`).
     **The walking maps are ours** (player/research/own-walking-maps-2026-12-04.md, docs/proposals/own-walking-maps.md),
     built offline from the game client's own files by `tools/nav/` (the developers' Python with numpy and scipy, not `-I`:
     `casc.py` reads the client's local storage, `geometry.py` terrain, holes, liquids, buildings and doodads' collision,
@@ -190,10 +190,10 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     `pack.py` the data addons; `build.py <map>`, `reach.py <map>`, `pack.py <map>`, about four minutes a continent,
     cached in `%LOCALAPPDATA%\wow-companion\nav\<build>\`; `compare.py` and `polestar_ref.py` measure against
     Polestar's maps, which are never an input; `python tools/test_walkmaps.py`). Each continent is load-on-demand data
-    addons in the WowCompanion group needing the Compendium: `Compendium_Walk<map>` (its components' reach, the
-    drops between them, which part holds each tile) and `Compendium_Walk<map>_<n>` (the tiles, about 2 MB each,
-    every surface kept); Kalimdor 20.7 MB in 11, the Eastern Kingdoms 16.2 MB in 9. `Sources.lua` loads the map's
-    addon when the map is first asked about and a part when a tile in it is, one load a call and never in a fight, reads
+    addons in the WowCompanion group needing WowCompanion_Travel: `WowCompanion_Walk<map>` (its components' reach, the
+    drops between them, which part holds each tile) and `WowCompanion_Walk<map>_<n>` (the tiles, about 2 MB each,
+    every surface kept); Kalimdor 20.7 MB in 11, the Eastern Kingdoms 16.2 MB in 9. Travel's `Walk.lua` loads the map's
+    addon when the map is first asked about and a part when a tile in it is, one load a call and never in a fight; `Sources.lua` reads
     a tile in slices (`S.Ground`, the last 4 kept) and seeds the reach from the player's walked points (`S.Reach`:
     a point seeds the floor it stood on, the one its height allows, nothing where more than one is), a walk over
     components and drops, not cells; an instance map with no maps (instances) is every cell ground, and a tile that

@@ -1,16 +1,16 @@
-"""Our walking maps as the data addon the Compendium loads: one string a tile, and the map's components.
+"""Our walking maps as data addons: one string a tile, and the map's components.
 
     python tools/nav/pack.py <map id> [--sub N]
-        writes addon/Compendium_Walk<map>/ (the map's part: reach, drops, which part holds each tile) and
-        addon/Compendium_Walk<map>_<n>/ (the tiles, about 2 MB a part), all load on demand, read by
-        addon/Harvest_Checklist/Sources.lua (a part when a tile in it is first asked), and prints what they weigh.
+        writes addon/WowCompanion_Walk<map>/ (the map's part: reach, drops, which part holds each tile) and
+        addon/WowCompanion_Walk<map>_<n>/ (the tiles, about 2 MB a part), all load on demand, read by
+        addon/WowCompanion_Travel/Walk.lua (a part when a tile in it is first asked), and prints what they weigh.
         Every surface is kept, reached from a fixed place or not: the player's own walked points seed the
-        reach in game (Sources.lua's S.Reach), and the ground only they reach must be there.
-        Kalimdor is 20.7 MB in 11 addons, the Eastern Kingdoms 16.2 MB in 9 (build 71309), the cell steps a third; each needs the Compendium
-        (Harvest_Checklist) and is in the WowCompanion group.
+        reach in game (the Compendium's Sources.lua, S.Reach), and the ground only they reach must be there.
+        Kalimdor is 20.7 MB in 11 addons, the Eastern Kingdoms 16.2 MB in 9 (build 71309), the cell steps a
+        third; each needs WowCompanion_Travel and is in the WowCompanion group.
 
     tile_bytes(cell, z, kind, comp, walks, falls) -> a tile's bytes before compression; read back whole by
-    unpack_tile here, and up to the steps by Sources.lua (tools/test_walkmaps.py holds each to what was packed)
+    unpack_tile here, and up to the steps by the Compendium's Sources.lua (tools/test_walkmaps.py holds each to what was packed)
 
 A tile's bytes (little endian), its surfaces in order of cell (I * 128 + J) then height:
     n         uint32   surfaces
@@ -132,7 +132,7 @@ NAMES = {0: "the Eastern Kingdoms", 1: "Kalimdor"}
 
 
 def addon(map_id, part=None):
-    return "Compendium_Walk%d" % map_id + ("" if part is None else "_%d" % part)
+    return "WowCompanion_Walk%d" % map_id + ("" if part is None else "_%d" % part)
 
 
 def toc(title, notes, needs, files):
@@ -142,8 +142,8 @@ def toc(title, notes, needs, files):
 
 def sources(map_id, tiles, head):
     """The addons: {addon name: [(file name, text)]}: the map's (its reach, drops and which part holds each tile)
-    and its parts (the tiles, about FILE bytes each), each loaded on demand by Sources.lua: the map's when the map is
-    first asked about, a part (into the map's table) when a tile in it is."""
+    and its parts (the tiles, about FILE bytes each), each loaded on demand by Travel's Walk.lua: the map's when the
+    map is first asked about, a part (into the map's table) when a tile in it is."""
     parts, part, size = [], [], 0
     which = np.zeros(4096, np.uint8)
     for (tx, ty), s in sorted(tiles.items()):
@@ -159,16 +159,16 @@ def sources(map_id, tiles, head):
         raise ValueError("more than 255 parts")
     name = NAMES.get(map_id, "map %d" % map_id)
     main = addon(map_id)
-    out = {main: [(main + ".toc", toc("Compendium: walking maps, " + name,
-                                      "Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for the Compendium. Loaded when the Compendium first asks about this map.",
-                                      "Harvest_Checklist", ["Map.lua"])),
-                  ("Map.lua", 'HarvestChecklist.Sources.Maps[%d]={reach="%s",drops="%s",parts="%s",tiles={}}\n' % (
+    out = {main: [(main + ".toc", toc("WoW Companion: walking maps, " + name,
+                                      "Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for finding the way and the Compendium. Loaded when this map is first asked about.",
+                                      "WowCompanion, WowCompanion_Travel", ["Map.lua"])),
+                  ("Map.lua", 'WC.Travel.Maps[%d]={reach="%s",drops="%s",parts="%s",tiles={}}\n' % (
                       map_id, head["reach"], head["drops"], text(which.tobytes())))]}
     for i, part in enumerate(parts, 1):
-        out[addon(map_id, i)] = [(addon(map_id, i) + ".toc", toc("Compendium: walking maps, %s, part %d" % (name, i),
-                                                                "A stretch of the walking maps of %s, loaded when the Compendium first asks about a tile in it." % name,
-                                                                "Harvest_Checklist", ["Tiles.lua"])),
-                                 ("Tiles.lua", "local T=HarvestChecklist.Sources.Maps[%d].tiles\n" % map_id + "".join(part))]
+        out[addon(map_id, i)] = [(addon(map_id, i) + ".toc", toc("WoW Companion: walking maps, %s, part %d" % (name, i),
+                                                                "A stretch of the walking maps of %s, loaded when a tile in it is first asked about." % name,
+                                                                "WowCompanion, WowCompanion_Travel", ["Tiles.lua"])),
+                                 ("Tiles.lua", "local T=WC.Travel.Maps[%d].tiles\n" % map_id + "".join(part))]
     return out
 
 

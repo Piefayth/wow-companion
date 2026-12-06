@@ -133,13 +133,13 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/WowCompanion_Errands/`: the errands the agents add, routed fastest, the tracker and the Errands tab (`Errands.lua`)
 - `addon/WowCompanion_Pins/`: pins on the minimap and world map; the pins and nav capabilities (`Pins.lua`)
 - `addon/WowCompanion_Nav/`: our own navigation's arrow, the nav capability's aim, pointing at the planner's waypoint (art: `tools/make_arrow_art.py`) (`Arrow.lua`)
-- `addon/WowCompanion_Travel/`: travel facts from the client's tables (flights, transports, lifts, entrances; `tools/nav/travel.py`), the rules a flight follows and the planner (`Plan.lua`), loaded on demand (`Travel.lua`)
+- `addon/WowCompanion_Travel/`: travel facts from the client's tables (flights, transports, lifts, entrances; `tools/nav/travel.py`), the rules a flight follows, the planner (`Plan.lua`) and the walking maps' reader (`Walk.lua`), loaded on demand (`Travel.lua`)
 - `addon/WowCompanion_Loot/`: loot tallies per creature, node, container and session from Harvest's records; tooltips (`Loot.lua`)
 - `addon/Harvest/`: a standalone journal of what play shows about the game, IDs and numbers only, in `HarvestDB` (`Core.lua`)
 - `addon/Harvest_Checklist/`: the Compendium tab: what Harvest saw and others claim, creatures' places solved, unwalked ground fogged (`Checklist.lua`)
 - `addon/Compendium_EGLink/`: EG Link players' Forever records (CC BY 4.0), the Compendium's claims, made by `tools/data/eglink_pack.py`
 - `addon/Compendium_DropTables/`: Forever Drop Tables' drop counts (CC BY-SA 4.0), the Compendium's claims, made by `tools/data/droptables_pack.py`
-- `addon/Compendium_Walk*/`: our walking maps, one continent each, loaded on demand, built by `tools/nav/`
+- `addon/WowCompanion_Walk*/`: our walking maps, one continent each, loaded on demand by Travel, built by `tools/nav/`
 
 Installed by hand, never by the companion:
 

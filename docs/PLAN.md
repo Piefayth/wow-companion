@@ -53,7 +53,7 @@ on one file is how replies got lost.
   portals, class teleports and inns are placed from private servers' databases (Polestar's
   THIRD_PARTY.md); (b) gear judging (`gear.upgrade`, the bag window's upgrades): Polestar's
   scorer was dropped (its armor penetration weighs a table from a private server's database), and
-  nothing provides it. A clean planner would be ours: our walking maps (Compendium_Walk), the
+  nothing provides it. A clean planner would be ours: our walking maps (WowCompanion_Walk), the
   client's TaxiNodes, the flights' routes and timings other players and Harvest recorded.
 
 - **Delete Harvest's one-time Unsummon** once a release has carried it to the friend and

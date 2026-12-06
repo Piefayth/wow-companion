@@ -29,12 +29,12 @@ the fixed places' reach the maps carry. A few thousand table steps.
 ## The files
 
 `python tools/nav/pack.py <map>` writes, per map, load-on-demand data addons in the WowCompanion
-group, each needing `Harvest_Checklist` (so a dictation install, without the Agent, leaves them out):
+group, each needing `WowCompanion_Travel`, whose `Walk.lua` reads them:
 
-- `Compendium_Walk<map>`: `Map.lua`, `HarvestChecklist.Sources.Maps[<map>] = { reach, drops, parts, tiles = {} }`
+- `WowCompanion_Walk<map>`: `Map.lua`, `WC.Travel.Maps[<map>] = { reach, drops, parts, tiles = {} }`
   (reach a byte a component: 2 walked to from a fixed place, 1 by a drop only, 0 not; drops pairs of
   uint32 as byte planes, sorted by the component left; parts a byte a tile, the part holding it);
-- `Compendium_Walk<map>_<n>`: `Tiles.lua`, about 2 MB of tiles into that table.
+- `WowCompanion_Walk<map>_<n>`: `Tiles.lua`, about 2 MB of tiles into that table.
 
 A tile is one string, zlib in base64 (`C_EncodingUtil.DecodeBase64`, `DecompressString`), its bytes
 as `tools/nav/pack.py`'s header says: its surfaces (a cell's nodes joined inside the cell) with their
@@ -45,8 +45,9 @@ are 6.4 and 5.1 MB.
 
 ## The reader
 
-`addon/Harvest_Checklist/Sources.lua` reads all but the cell steps (`tools/test_walkmaps.py` holds it to
-`pack.py` under Lua 5.1):
+`addon/WowCompanion_Travel/Walk.lua` loads and unpacks them; the Compendium's
+`addon/Harvest_Checklist/Sources.lua` reads all but the cell steps through it (`tools/test_walkmaps.py` holds
+both to `pack.py` under Lua 5.1):
 
 - the map's addon is loaded when the map is first asked about, a part when a tile in it is: one
   load a call (the caller asks again), never in a fight;

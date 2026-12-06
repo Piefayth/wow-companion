@@ -205,7 +205,7 @@ def steps_of(out):
 
 
 def packed():
-    """9: what pack.py writes, Sources.lua (the Compendium's reader) reads under Lua 5.1: random tiles' surfaces
+    """9: what pack.py writes, Travel's Walk.lua loads and the Compendium's Sources.lua reads under Lua 5.1: random tiles' surfaces
     come back as Ground's cells (kind, spread, floors), whole and in slices; reach is the fixed places'
     components and, from the player's points, the floor each stands on and what its drops lead to."""
     import base64
@@ -249,27 +249,35 @@ def packed():
     inflate = wrap(lambda s: zlib.decompress(base64.b64decode(s)).decode("latin-1"))
     lua.execute("InCombatLockdown = function() return false end local t = 0 debugprofilestop = function() t = t + 0.01 return t end")
     addons = pack.sources(9, tiles, head)
+    root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "addon")
     loads = []
+    game = lua.table(Inflate=inflate, AddOnExists=wrap(lambda name: name in addons or name == "WowCompanion_Travel"), Fight=wrap(lambda: False))
 
     def load(name):
         loads.append(name)
+        if name == "WowCompanion_Travel":
+            lua.execute("WC = WC or {} WC.Travel = {}")
+            lua.execute(open(os.path.join(root, "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
+            lua.globals().WC.Travel.Game = game
+            return True
         for f, body in addons.get(name, ())[1:]:
             lua.execute(body)
         return name in addons
-    lua.globals().HarvestChecklist = lua.table(Game=lua.table(Inflate=inflate, AddOnExists=wrap(lambda name: name in addons), LoadAddOn=wrap(load)))
-    root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "addon", "Harvest_Checklist")
-    S = lua.execute(open(os.path.join(root, "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
-    main = addons["Compendium_Walk9"][0][1]
-    check("pack: the map's addon and its parts load on demand and need the Compendium",
-          "## LoadOnDemand: 1" in main and "## Dependencies: Harvest_Checklist" in main and len(addons) >= 2
-          and all("## Dependencies: Harvest_Checklist\n" in files[0][1] for name, files in addons.items() if name != "Compendium_Walk9"))
+    game.LoadAddOn = wrap(load)
+    lua.globals().HarvestChecklist = lua.table(Game=game)
+    S = lua.execute(open(os.path.join(root, "Harvest_Checklist", "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
+    main = addons["WowCompanion_Walk9"][0][1]
+    check("pack: the map's addon and its parts load on demand and need Travel",
+          "## LoadOnDemand: 1" in main and "## Dependencies: WowCompanion, WowCompanion_Travel\n" in main and len(addons) >= 2
+          and all("## Dependencies: WowCompanion, WowCompanion_Travel\n" in files[0][1] for name, files in addons.items()))
+    check("Sources: maps while Travel waits to be loaded", S.HasGround(9) and S.Ground(9, 0, 0) is True and loads == ["WowCompanion_Travel"])
     check("Sources: maps where they are installed, none elsewhere", S.HasGround(9) and not S.HasGround(8) and S.Ground(8, 0, 0) is None)
     x0, y0 = (31 - 7) * TILE, (31 - 3) * TILE
     mine = lv[3, 7]
     n = len(mine["cell"])
     while S.Ground(9, x0 + 1, y0 + 1) is True:
         pass
-    check("Sources: the map's addon and one part loaded, one at a time", loads == ["Compendium_Walk9", "Compendium_Walk9_1"])
+    check("Sources: the map's addon and one part loaded, one at a time", loads == ["WowCompanion_Travel", "WowCompanion_Walk9", "WowCompanion_Walk9_1"])
     check("Sources: no tile where none was packed", S.Ground(9, x0 - 1, y0 + 1) is False)
 
     def at(cell):

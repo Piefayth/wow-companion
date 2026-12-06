@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: WoW Companion: walking maps, Kalimdor
+## Notes: Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for finding the way and the Compendium. Loaded when this map is first asked about.
+## Group: WowCompanion
+## LoadOnDemand: 1
+## Dependencies: WowCompanion, WowCompanion_Travel
+## Author: WoW Companion
+
+Map.lua

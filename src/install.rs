@@ -334,7 +334,7 @@ mod tests {
     fn a_folder_made_after_the_game_started_asks_for_a_restart() {
         let root = std::env::temp_dir().join(format!("wc-unseen-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        let (old, new) = (root.join("Seen"), root.join("Compendium_Walk1_1"));
+        let (old, new) = (root.join("Seen"), root.join("WowCompanion_Walk1_1"));
         fs::create_dir_all(&old).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(50));
         let started = std::time::SystemTime::now();
@@ -342,7 +342,7 @@ mod tests {
         fs::create_dir_all(&new).unwrap();
         let written = vec![old.clone(), new.clone()];
         let got = unseen(&written, Some(started));
-        assert_eq!(got, Some(vec!["Compendium_Walk1_1".to_string()]));
+        assert_eq!(got, Some(vec!["WowCompanion_Walk1_1".to_string()]));
         assert!(restart_or_reload(&got).contains("fully restart the game"));
         assert!(restart_or_reload(&unseen(&written[..1], Some(started))).contains("a /reload loads the changes"));
         assert_eq!(unseen(&written, None), None);
@@ -412,10 +412,9 @@ mod tests {
         }
         let dictation = companion_addons(&suite, false).unwrap();
         let left_out: Vec<&String> = all.iter().filter(|name| !dictation.contains(name)).collect();
-        // the walking maps' data addons need the Compendium, so dictation leaves them out too
-        let (walk, rest): (Vec<&String>, Vec<&String>) = left_out.into_iter().partition(|name| name.starts_with("Compendium_Walk"));
-        assert!(walk.iter().any(|name| *name == "Compendium_Walk1"), "the walking maps are the companion's");
-        assert_eq!(rest, ["Harvest_Checklist", "WowCompanion_Agent", "WowCompanion_Errands"]);
+        // the walking maps need Travel alone, so dictation keeps them with the arrow
+        assert!(dictation.iter().any(|name| name == "WowCompanion_Walk1"), "the walking maps are the companion's");
+        assert_eq!(left_out, ["Harvest_Checklist", "WowCompanion_Agent", "WowCompanion_Errands"]);
     }
 
     /// The release ships the addons install lays down: its copy of the rule

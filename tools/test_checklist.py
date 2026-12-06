@@ -423,7 +423,7 @@ def main():
         name = os.path.basename(path)
         if name != "Sources.lua":
             text = open(path, encoding="utf-8").read()
-            for other in ("Compendium_Walk", "CompendiumEGLink", "Polestar"):
+            for other in ("WowCompanion_Walk", "CompendiumEGLink", "Polestar"):
                 check(other not in text, "%s names %s" % (name, other))
     for p in problems:
         print("FAIL", p)

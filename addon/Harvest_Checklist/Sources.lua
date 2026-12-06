@@ -1,16 +1,14 @@
 -- What other addons tell the checklist, behind one small interface of our own: the only file
--- here that names another addon. All data addons of ours: the items' names (WowCompanion_Items), the
--- walking maps
--- (Compendium_Walk<instance map>, load on demand, built by tools/nav/ from the game client's own
--- terrain, buildings and models and written by tools/nav/pack.py), and other players' records
--- (Compendium_EGLink, Compendium_DropTables). Where no walking maps are installed (an instance
--- map they do not cover), the ground functions answer nothing, and every cell is ground; a tile
--- that cannot be told (a part that would not load) is ground too. tools/test_checklist.py holds
--- every other file of the addon to naming none. A map's addon is loaded when the map is first
--- asked about and a part of it when a tile in it is, one load a call and never in a fight; a tile
--- is read in slices, the last few kept; the reach is a walk over the maps' components and drops,
--- never cells, seeded from the fixed places and the player's walked points.
---   S.HasGround(inst)  whether walking maps of instance map inst are installed
+-- here that names another addon. All addons of ours: the items' names (WowCompanion_Items), the
+-- walking maps (WowCompanion_Travel's reader of them, Walk.lua, loaded here out of a fight), and other
+-- players' records (Compendium_EGLink, Compendium_DropTables). Where no walking maps are installed (an
+-- instance map they do not cover, or no WowCompanion_Travel), the ground functions answer nothing, and
+-- every cell is ground; a tile that cannot be told (a part that would not load) is ground too.
+-- tools/test_checklist.py holds every other file of the addon to naming none. A tile is read in
+-- slices, the last few kept; the reach is a walk over the maps' components and drops, never cells,
+-- seeded from the fixed places and the player's walked points.
+--   S.HasGround(inst)  whether walking maps of instance map inst are installed (while
+--                    WowCompanion_Travel is not yet loaded, whether it is)
 --   S.Ground(inst, x, y, reach, ms)  the walking maps' tile holding world point x, y (x north,
 --                    y west) of instance map inst: s (C * C bytes: 1 ground, 2 water swum, 0 neither:
 --                    walls, slopes steeper than the game walks, the sea the game tires you in;
@@ -26,8 +24,6 @@
 --                    points ({ x, y, z, ze }: world points the player walked, z the height where
 --                    known, ze its error); a handle whose .Step(ms) works that long and says whether
 --                    it is done (nil: it cannot tell now)
---   S.Maps           { [inst] = { reach, drops, parts, tiles } }: what the walking maps' addons fill
---                    (tools/nav/pack.py says the bytes)
 --   S.EGLink()       EG Link's Forever data (Compendium_EGLink, Efficient Games' players' records,
 --                    CC BY 4.0): its raw table of one string a record (Claims.lua reads it); nil when
 --                    that addon is not loaded. A claim of other players', never a record of ours.
@@ -43,7 +39,6 @@
 local S = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Sources = S
-S.Maps = {}
 
 function S.EGLink()
 	local d = CompendiumEGLink
@@ -53,8 +48,8 @@ function S.DropTables()
 	local d = CompendiumDropTables
 	if type(d) == "table" and type(d.mob) == "table" and type(d.item) == "table" then return d end
 end
--- our own navigation's travel facts (WowCompanion_Travel: its client tables' nodes' names and dungeon
--- entrances, WC.Travel.Data) once loaded, else nil (never loaded here: S.LoadTravel)
+-- our own navigation's travel facts and walking maps (WowCompanion_Travel: its client tables' nodes'
+-- names and dungeon entrances, WC.Travel.Data; the maps' reader) once loaded, else nil (S.LoadTravel)
 function S.Travel()
 	local T = WC and WC.Travel
 	return type(T) == "table" and T or nil
@@ -78,79 +73,24 @@ local TILE = 1600 / 3
 local C = 128
 local CS = TILE / C
 local FLOOR = 2 -- yards: a cell's surfaces closer than this are one floor
-local function Game() return HarvestChecklist.Game end
 
--- The maps of inst: its table, true while it cannot be loaded now (a fight), nil when none is
--- installed (its addon loaded, then its map-wide part unpacked: each a call of its own). Each
--- map is one addon, Compendium_Walk<inst> (its reach, drops, and which part holds each tile),
--- and its tiles a few more, Compendium_Walk<inst>_<part>, about 2 MB each (one loaded at a
--- time, when a tile in it is first asked for: a load is one frame's work).
-local none = {}
+-- The maps of inst: its table, true while they cannot be read yet (Travel or the map's addon loaded,
+-- its map-wide part unpacked: each a call of its own, never in a fight), nil when none are installed
 local function maps(inst)
-	local d = S.Maps[inst]
-	if not d then
-		if none[inst] then return nil end
-		local name = "Compendium_Walk" .. inst
-		if not Game().AddOnExists(name) then
-			none[inst] = true
-			return nil
-		end
-		if InCombatLockdown() then return true end
-		Game().LoadAddOn(name)
-		if not S.Maps[inst] then
-			none[inst] = true
-			return nil
-		end
-		return true
-	end
-	if not d.fixed then
-		local fixed, drops, parts = Game().Inflate(d.reach), Game().Inflate(d.drops), Game().Inflate(d.parts)
-		if not (fixed and drops and parts) then
-			S.Maps[inst], none[inst] = nil, true
-			return nil
-		end
-		d.fixed, d.dropBytes, d.dropCount, d.partOf, d.tried = fixed, drops, #drops / 8, parts, {}
-		-- a call of its own: unpacked with a part's load after it, one call took 15 ms in game (2026-12-05)
-		return true
-	end
-	return d
-end
-function S.HasGround(inst) return S.Maps[inst] ~= nil or (not none[inst] and Game().AddOnExists("Compendium_Walk" .. inst)) end
-
--- tile key's string: false where the maps hold nothing, true while its part is loaded (ask
--- again: one part a call, never in a fight), nil when its part would not load
-local function tileSource(d, inst, key)
-	local part = byte(d.partOf, key + 1)
-	if part == 0 then return false end
-	local src = d.tiles[key]
-	if src then return src end
-	if d.tried[part] then return nil end
-	if InCombatLockdown() then return true end
-	d.tried[part] = true
-	Game().LoadAddOn("Compendium_Walk" .. inst .. "_" .. part)
+	local T = S.Travel()
+	if T then return T.WalkMaps(inst) end
+	if not S.TravelWaits() then return nil end
+	S.LoadTravel()
 	return true
 end
-
--- a tile's bytes unpacked: { b, n, comps (the map's component of each local index) }, or nil
-local function unpackTile(src)
-	local b = Game().Inflate(src)
-	if not b then return nil end
-	local b1, b2, b3, b4 = byte(b, 1, 4)
-	local n = b1 + b2 * 256 + b3 * 65536 + b4 * 16777216
-	local at = 16388 + 5 * n
-	local m = byte(b, at + 1) + byte(b, at + 2) * 256
-	local comps = {}
-	for k = 1, m do
-		local o = at + 2 + k
-		comps[k] = byte(b, o) + byte(b, o + m) * 256 + byte(b, o + 2 * m) * 65536 + byte(b, o + 3 * m) * 16777216
-	end
-	return { b = b, n = n, comps = comps }
+function S.HasGround(inst)
+	local T = S.Travel()
+	if T then return T.HasWalkMaps(inst) end
+	return S.TravelWaits()
 end
-
--- the uint32 at index k (1-based) of a list of count, laid as four byte planes from offset o
-local function u32(s, o, count, k)
-	return byte(s, o + k) + byte(s, o + count + k) * 256 + byte(s, o + 2 * count + k) * 65536 + byte(s, o + 3 * count + k) * 16777216
-end
+local function tileSource(d, inst, key) return S.Travel().WalkTile(d, inst, key) end
+local function unpackTile(src) return S.Travel().UnpackTile(src) end
+local function u32(s_, o, count, k) return S.Travel().U32(s_, o, count, k) end
 -- whether a walk from the fixed places or the handle's own points gets to component c
 local function reached(d, reach, c) return reach.got[c] or byte(d.fixed, c + 1) > 0 end
 
