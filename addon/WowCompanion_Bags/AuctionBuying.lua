@@ -39,8 +39,8 @@ local function nameOf(id)
 	end
 	local name, quality, level = packed(id)
 	if name then return name, quality, level end
-	name, _, quality, _, level = C_Item.GetItemInfo(id)
-	return name, quality, level
+	local asked, _, askedQuality, _, askedLevel = C_Item.GetItemInfo(id)
+	return asked, askedQuality, askedLevel
 end
 -- an item's name; one the game has not sent is asked for, and the page drawn again when it arrives (a
 -- listing's stayed "..." beside its named twin until something else drew the page, 2026-12-05)
