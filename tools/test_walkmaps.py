@@ -521,15 +521,47 @@ def main():
     got = surfaces_at(out, int(120 / UNIT), int(120 / UNIT))
     check("a floor over walled-in ground: two surfaces, the floor of a component before the ground's, sorted by height",
           [round(z) for z, _ in got] == [0, 10] and len(comps_at(out, int(120 / UNIT), int(120 / UNIT))) == 2)
-    # two tiles' water a tenth of a yard apart on their shared line: each build of the samples they share the same
-    A, North = Flat(lambda x, y: -10.0).water(0.0), Flat(lambda x, y: -10.0, TILE, 0.0).water(0.1)
-    built = {(5, 5): build(A, around={(1, 0): North}), (5, 4): build(North, TILE, 0.0, around={(-1, 0): A})}
+    # four tiles about a corner, each its own ground (their shared lines differ), water in one, and a chunk of the
+    # north tile missing beside A: each build of the samples it shares with another the same, both ways round
+    def around(tiles, key):
+        x0, y0 = tiles[key][1:]
+        return {(round((x - x0) / TILE), round((y - y0) / TILE)): t for k, (t, x, y) in tiles.items() if k != key}
+    tiles = {(5, 5): (Flat(lambda x, y: 2.0), 0.0, 0.0), (5, 4): (Flat(lambda x, y: 2.3, TILE, 0.0), TILE, 0.0),
+             (4, 5): (Flat(lambda x, y: -0.6, 0.0, TILE).water(3.0), 0.0, TILE), (4, 4): (Flat(lambda x, y: 2.9, TILE, TILE), TILE, TILE)}
+    north = tiles[5, 4][0]
+    north.has[15, 8] = False   # its row nearest A, the chunk at v 56..63: no heights, as the reader leaves one
+    north.heights[15, 8] = 0.0
+    built = {key: build(t, x0, y0, around=around(tiles, key)) for key, (t, x0, y0) in tiles.items()}
     try:
         out, whole, counts = reach.solve(built)
+        kept(out, built)
         same = counts["margin nodes"] == counts["of them the neighbour's own"] > 0
     except ValueError:
         same = False
-    check("two tiles whose liquids differ on their shared line: every margin node its neighbour's own", same)
+    S = 128 * surfaces.SUB
+    M = surfaces.PAD * surfaces.SUB
+    for (ytx, yty), y in built.items():
+        for (xtx, xty), x in built.items():
+            du, dv = yty - xty, ytx - xtx
+            if (du, dv) == (0, 0):
+                continue
+            m = y["margin"]
+            mine = int(((np.floor_divide(m[:, 0], S) == du) & (np.floor_divide(m[:, 1], S) == dv)).sum())
+            span = lambda d, a: (a >= 0) & (a < M) if d == 1 else (a >= S - M) & (a < S) if d == -1 else (a >= 0) & (a < S)
+            b = x["band"]
+            theirs = int((span(du, b[:, 0]) & span(dv, b[:, 1])).sum())
+            same &= mine == theirs
+    check("four tiles about a corner, their ground, water and a missing chunk differing: each one's margin is its "
+          "neighbours' own nodes there, all of them", same)
+    a = built[5, 5]
+    edge = (a["cell"] // 128 == 127) & (a["cell"] % 128 >= 57) & (a["cell"] % 128 <= 62)
+    check("a missing chunk beside a tile gives its edge no heights", edge.any() and np.allclose(a["z"][edge], 2.0, atol=1e-3))
+    # a node is matched to its sample's node within SAME of its height, wherever the sample is in the tile
+    band_ = {"band": np.array([[511, 3, 1000.0, 0, 0], [511, 3, 1000.5, 0, 1], [0, 0, -500.0, 0, 2], [7, 9, 10.0, 0, 3]])}
+    got = reach.match(reach.band(band_), [511, 511, 511, 511, 0, 7, 9], [3, 3, 3, 4, 0, 9, 7],
+                      np.array([1000.015, 1000.03, 1000.49, 1000.0, -500.0, 10.0, 10.0]))
+    check("match: within SAME of a node of the same sample, not past it, nor another sample's",
+          [int(r) for r in got] == [0, -1, 1, -1, 2, 3, -1])
     pier = Flat().quad((TILE - 10, 100, 3), (TILE + 20, 100, 3), (TILE + 20, 110, 3), (TILE - 10, 110, 3))
     out, whole, counts = reach.solve({(5, 5): build(pier)})
     check("a model past the tile's edge where the map has no tile: its steps off the maps counted",

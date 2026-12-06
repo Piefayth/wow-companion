@@ -53,15 +53,17 @@ GROUND, WATER = 1, 2
 
 
 def quads(tile):
-    """A tile's terrain as grids in the tile frame (u, v rising): the quads' corner heights (129,129) and middle
-    heights (128,128), whether each quad is there (128,128), the liquid's corner heights (129,129; nan none) and
-    kind (128,128)."""
-    H = tile.heights + tile.base[:, :, 2:3]
-    outer = np.zeros((129, 129), np.float32)
+    """A tile's terrain as grids in the tile frame (u, v rising): the quads' corner heights (129,129; nan where no
+    chunk of the tile has the corner) and middle heights (128,128), whether each quad is there (128,128), the
+    liquid's corner heights (129,129; nan none) and kind (128,128). A corner two chunks share is the later one's
+    that is there."""
+    H = np.where(tile.has[:, :, None], tile.heights + tile.base[:, :, 2:3], np.nan)
+    outer = np.full((129, 129), np.nan, np.float32)
     inner = np.zeros((128, 128), np.float32)
     for r in range(9):
         for c in range(9):
-            outer[r:r + 128:8, c:c + 128:8] = H[:, :, r * 17 + c]
+            at = (slice(r, r + 128, 8), slice(c, c + 128, 8))
+            outer[at] = np.where(np.isnan(H[:, :, r * 17 + c]), outer[at], H[:, :, r * 17 + c])
     for r in range(8):
         for c in range(8):
             inner[r::8, c::8] = H[:, :, r * 17 + 9 + c]
@@ -75,15 +77,15 @@ def widen(around):
     du tiles further along u and dv along v (0, 0 the tile itself), None where the map has none. A missing
     neighbour's quads are not there."""
     n = 128 + 2 * PAD
-    O = np.zeros((n + 1, n + 1), np.float32)
+    O = np.full((n + 1, n + 1), np.nan, np.float32)
     I = np.zeros((n, n), np.float32)
     T = np.zeros((n, n), bool)
     Z = np.full((n + 1, n + 1), np.nan, np.float32)
     Kd = np.zeros((n, n), np.uint8)
     # a neighbour gives its quads nearest us, laid in order of (du, dv): a line or corner tiles share is the same
-    # tile's (the one furthest along u, then v; a liquid's, the furthest that has one there) in every build that
-    # holds it, so tiles side by side work out the samples they share the same (two tiles' liquids can differ on
-    # their shared line)
+    # tile's (the one furthest along u, then v that has a height or liquid there) in every build that holds it, so
+    # tiles side by side work out the samples they share the same (two tiles' liquids can differ on their shared
+    # line)
     part = {-1: (128 - PAD, 128, 0), 0: (0, 128, PAD), 1: (0, PAD, PAD + 128)}
     for du, dv in sorted(around):
         q = around[du, dv]
@@ -93,9 +95,9 @@ def widen(around):
         outer, inner, there, lz, kind = q
         qs = (slice(ad, ad + a1 - a0), slice(bd, bd + b1 - b0))
         vs = (slice(ad, ad + a1 - a0 + 1), slice(bd, bd + b1 - b0 + 1))
-        O[vs], I[qs], T[qs], Kd[qs] = outer[a0:a1 + 1, b0:b1 + 1], inner[a0:a1, b0:b1], there[a0:a1, b0:b1], kind[a0:a1, b0:b1]
-        mine = lz[a0:a1 + 1, b0:b1 + 1]
-        Z[vs] = np.where(np.isnan(mine), Z[vs], mine)
+        I[qs], T[qs], Kd[qs] = inner[a0:a1, b0:b1], there[a0:a1, b0:b1], kind[a0:a1, b0:b1]
+        for grid, mine in ((O, outer[a0:a1 + 1, b0:b1 + 1]), (Z, lz[a0:a1 + 1, b0:b1 + 1])):
+            grid[vs] = np.where(np.isnan(mine), grid[vs], mine)
     return O, I, T, Z, Kd
 
 
