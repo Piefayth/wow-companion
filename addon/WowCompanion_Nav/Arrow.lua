@@ -234,16 +234,13 @@ local function knows(n) return WowCompanionNavKnown[n] == true end
 -- where the player stands along the walks under way from the corner aimed at, then each leg after it (a
 -- flight along its masters' tracks, a boat or zeppelin from stop to stop, walks along their corners), a mark
 -- where each flight or ride begins; none without a way
-local function drawWay(way)
-	if not WC.Has("pins", "route") then return end
-	if not way then
-		WC.Use("pins").route(nil)
-		return
-	end
+-- the legs after the walks under way as lines and marks, once a way: a flight along its masters' tracks
+-- joined as the server flies them (Travel.lua: from one path's next to last point to the next's second,
+-- never through the master between), straight where players fly a path off its track; a boat or zeppelin
+-- straight from stop to stop on one continent
+local function laterLegs(way)
 	local D = WC.Travel.Data
-	local here = {}
-	for k = way.k, #way.path do here[#here + 1] = way.path[k] end
-	local lines, marks = { { c = way.c, kind = "walk", from = true, pts = here } }, {}
+	local lines, marks = {}, {}
 	local prev = way.legs[way.walks].to
 	for k = way.walks + 1, #way.legs do
 		local l = way.legs[k]
@@ -252,13 +249,15 @@ local function drawWay(way)
 		elseif l.kind == "flight" then
 			marks[#marks + 1] = { c = prev.c, x = prev.x, y = prev.y }
 			local pts, at = { { x = prev.x, y = prev.y } }, prev.node
-			for _, hop in ipairs(l.hops) do
+			for h, hop in ipairs(l.hops) do
 				local f = D.flights[at] and D.flights[at][hop]
-				local t = f and f.track
+				local t = f and not f.seconds and f.track
 				if t then
-					for i = 1, #t - 2, 3 do pts[#pts + 1] = { x = t[i], y = t[i + 1] } end
+					-- a path's own points, but its first after a master flown through and its last before one
+					local from, to = h > 1 and 4 or 1, h < #l.hops and #t - 5 or #t - 2
+					for i = from, to, 3 do pts[#pts + 1] = { x = t[i], y = t[i + 1] } end
 				end
-				pts[#pts + 1] = { x = D.nodes[hop].x, y = D.nodes[hop].y }
+				if h == #l.hops or not t then pts[#pts + 1] = { x = D.nodes[hop].x, y = D.nodes[hop].y } end
 				at = hop
 			end
 			lines[#lines + 1] = { c = prev.c, kind = "flight", later = true, pts = pts }
@@ -270,7 +269,21 @@ local function drawWay(way)
 		end
 		prev = l.to
 	end
-	WC.Use("pins").route(lines, marks)
+	return lines, marks
+end
+
+local function drawWay(way)
+	if not WC.Has("pins", "route") then return end
+	if not way then
+		WC.Use("pins").route(nil)
+		return
+	end
+	if not way.later then way.later, way.marks = laterLegs(way) end
+	local here = {}
+	for k = way.k, #way.path do here[#here + 1] = way.path[k] end
+	local lines = { { c = way.c, kind = "walk", from = true, pts = here } }
+	for _, l in ipairs(way.later) do lines[#lines + 1] = l end
+	WC.Use("pins").route(lines, way.marks)
 end
 
 -- the planner run from where the player stands to the aim (from their height when height is asked for and
@@ -336,14 +349,15 @@ local function look(north, west, cont)
 	WC.Background(function(stop)
 		if aim ~= a or a.way ~= way then return true end
 		local more = function() return debugprofilestop() < stop end
+		local from = way.k
 		while way.k < #way.path do
 			local p, q = way.path[way.k], way.path[way.k + 1]
 			local s = q.drop and cellOf(p.x) == cellOf(north) and cellOf(p.y) == cellOf(west) or T.Sight(here, q, more)
 			if s == nil then return false end
 			if not s then break end
 			way.k = way.k + 1
-			drawWay(way)
 		end
+		if way.k ~= from then drawWay(way) end
 		local at = way.path[way.k]
 		local s, why = T.Sight(here, at, more)
 		if s == nil then return false end
@@ -364,6 +378,11 @@ frame:SetScript("OnUpdate", function()
 	carried, last = now, here and { cont = cont, north = north, west = west } or nil
 	if UnitOnTaxi("player") then
 		frame:SetAlpha(0)
+		-- carried, the way from where the player stood is gone (planned again on landing)
+		if aim.way then
+			aim.way = nil
+			drawWay(nil)
+		end
 		return
 	end
 	frame:SetAlpha(1)

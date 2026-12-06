@@ -515,7 +515,8 @@ do
 	--   gear:  slots(), upgrades(slotName, n)          (Providers/Gear.lua)
 	--   itemSource: sources(itemID), npcName(id), npc(id), object(id) (the Compendium's, Provide.lua)
 	--   guide: current() -> { title, step, steps, stepTitle }, upcoming(n) (Providers/Guide.lua)
-	--   pins:  set(layer, points), clear(layer); point { map, x, y, label } (Providers/Pins.lua)
+	--   pins:  set(layer, points), clear(layer); point { map, x, y, label }; route(lines, marks), the arrow's way
+	--          (Providers/Pins.lua; WowCompanion_Pins' Route.lua)
 	-- A module may declare WC.Module("Name", { wants = { "nav" } }): when nothing
 	-- provides one, the board says what it needs, and WC.List() shows it.
 	-- A provider is one file in Providers/ (WC.Provide below); one tied to an

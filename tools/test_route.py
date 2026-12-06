@@ -4,12 +4,12 @@
   1. the minimap: each segment of the way where it lies from the player (east the west yards' difference turned,
      north up, scaled by the minimap's width over its view radius), the first from the player, cut at the
      minimap's round edge; a segment wholly past it, or on another continent, not drawn; a rotating minimap
-     turns them with the facing; each kind its colour, the legs after the one under way fainter, the outline
+     puts what lies the way the player faces up; each kind its colour, the legs after the one under way fainter, the outline
      under the core; a mark inside the edge drawn, one past it not
   2. clipping: random segments against a circle, their cut ends on the segment and the circle (or inside it),
      agreeing with the segment's points sampled
   3. the world map: each point where the map shown puts it (C_Map.GetMapPosFromWorldPos) times the canvas, the
-     width kept on screen as the canvas zooms, a segment with an end off the map not drawn, placed again for a
+     first line from where the player stands (following them), the width kept on screen as the canvas zooms, a segment with an end off the map not drawn, placed again for a
      new way or another map
   4. no way: nothing drawn on either
 """
@@ -66,8 +66,8 @@ function GetCVar() return ROTATE end
 function GetPlayerFacing() return FACING end
 TICK = nil
 C_Timer = { NewTicker = function(_, fn) TICK = fn return { Cancel = function() if TICK == fn then TICK = nil end end } end }
-HERE_ = { 1, 0, 0 }
-WC = { Use = function() return { here = function() return HERE_[1], HERE_[2], HERE_[3] end } end }
+PLAYER = { 0, 0, 1 }
+function UnitPosition() return PLAYER[1], PLAYER[2], 0, PLAYER[3] end
 WCPins = {}
 function CreateVector2D(x, y) return { x = x, y = y, GetXY = function(self) return self.x, self.y end } end
 -- the world map: map 900 covers continent 1 from north 1000, west 1000, 2000 yards a side
@@ -88,10 +88,14 @@ WorldMapFrame = { IsShown = function() return MAPSHOWN end, GetMapID = function(
 def main():
     lua = luagame.runtime()
     lua.execute(STAND_IN)
+    pins = open(os.path.join(os.path.dirname(ROUTE), "Pins.lua"), encoding="utf-8").read()
+    lua.execute(pins[pins.index("-- where a world point"):pins.index("WC.Saved(")])  # WCPins.OnMinimap, Pins.lua's
     lua.execute(open(ROUTE, encoding="utf-8").read())
     G = lua.globals()
     problems = []
-    G.FRAMES[len(G.FRAMES)].OnEvent(None, "PLAYER_LOGIN")  # the world map's layer attached
+    for f in list(G.FRAMES.values()):  # logged in: the layers made
+        if f.OnEvent:
+            f.OnEvent(None, "PLAYER_LOGIN")
     world = lua.eval("frameOf")(G.CANVAS)
 
     def table(rows):
@@ -111,7 +115,6 @@ def main():
 
     # 1: the player at north 0, west 0 on continent 1; the minimap 140 wide over 200 yards: 0.35 px a yard
     half, scale = 70, 70 / 200
-    G.HERE_ = lua.table_from([1, 0, 0])
     walk = {"c": 1, "kind": "walk", "from": True, "pts": pts((50, 0), (50, -100))}
     later = {"c": 1, "kind": "flight", "later": True, "pts": pts((50, -100), (900, -100))}
     away = {"c": 1, "kind": "walk", "later": True, "pts": pts((500, 500), (600, 600))}
@@ -137,15 +140,16 @@ def main():
     marks = list(lua.eval("marksOf")(mini, 7).values())
     if len(marks) != 1 or (marks[0].at[4], marks[0].at[5]) != (100 * scale, 50 * scale):
         problems.append("1 the mark inside the edge, not the one past it: %d" % len(marks))
-    # a rotating minimap: everything turned with the facing
+    # a rotating minimap: what lies the way the player faces (0.5 rad from north toward the west) is up
     G.ROTATE, G.FACING = "1", 0.5
+    ahead = {"c": 1, "kind": "walk", "from": True, "pts": pts((60 * math.cos(0.5), 60 * math.sin(0.5)))}
+    G.WCPins.Route(table([ahead]), None)
     G.TICK()
     cores, _ = shown(mini)
-    c, s_ = math.cos(0.5), math.sin(0.5)
-    ex, ey = 0 * c - 50 * scale * s_, 0 * s_ + 50 * scale * c
-    if not any(abs(ends(l)[1][0] - ex) < 1e-9 and abs(ends(l)[1][1] - ey) < 1e-9 for l in cores):
-        problems.append("1 a rotating minimap: not turned with the facing")
+    if len(cores) != 1 or max(abs(a - b) for a, b in zip(ends(cores[0])[1], (0, 60 * scale))) > 1e-9:
+        problems.append("1 a rotating minimap: ahead not up: %s" % [ends(l) for l in cores])
     G.ROTATE, G.FACING = "0", 0
+    G.WCPins.Route(table([walk, later, away, other]), table([{"c": 1, "x": 50, "y": -100}, {"c": 1, "x": 900, "y": 0}]))
 
     # 2: clipping against a circle
     rnd = random.Random(3)
@@ -177,10 +181,17 @@ def main():
 
     def wpos(n, w):
         return (1000 - w) / 2000 * W, -(1000 - n) / 2000 * H
-    want = [(wpos(50, 0), wpos(50, -100)), (wpos(50, -100), wpos(900, -100)), (wpos(500, 500), wpos(600, 600))]
+    want = [(wpos(0, 0), wpos(50, 0)), (wpos(50, 0), wpos(50, -100)), (wpos(50, -100), wpos(900, -100)), (wpos(500, 500), wpos(600, 600))]
     got = [ends(l) for l in cores]
     if sorted(got) != sorted(want) or any(l.thick != 2 for l in cores):
         problems.append("3 the world map's segments where the map puts them: %s" % got)
+    # the player moved: the segment from them follows
+    G.PLAYER = lua.table_from([20, 10, 1])
+    world.OnUpdate(world, 0.2)
+    cores, _ = shown(world)
+    if (wpos(20, 10), wpos(50, 0)) not in [ends(l) for l in cores]:
+        problems.append("3 the player moved, the segment from them not with them")
+    G.PLAYER = lua.table_from([0, 0, 1])
     # a point off the map: its segments not drawn; a new way placed again
     G.WCPins.Route(table([{"c": 1, "kind": "walk", "pts": pts((0, 0), (5000, 0), (10, 10))}]), None)
     world.OnUpdate(world, 0.2)

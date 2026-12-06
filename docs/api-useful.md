@@ -117,7 +117,10 @@ How it draws (every 0.05 s, one frame child of `Minimap` at its level + 5):
   client. `UnitPosition("player")` and `C_Map.GetWorldPosFromMapPos(map, vec)` both
   give (north, west); the difference times `Minimap:GetWidth()/2 /
   C_Minimap.GetViewRadius()` is the pixel offset (east = -(west difference)).
-  Rotate by `GetPlayerFacing()` when the `rotateMinimap` CVar is 1.
+  Rotate by `GetPlayerFacing()` when the `rotateMinimap` CVar is 1: clockwise, so what lies the way the
+  player faces is up (`WCPins.OnMinimap`, shared by the pins and the arrow's way; it had been turned the
+  other way, unmeasured). The way (`Route.lua`) is lines on a second frame at the minimap's level + 4, cut
+  at its round edge by arithmetic, not a mask.
 - **Vector APIs need the mixins in the sandbox.** C functions that take or return a
   vector look up `Vector2DMixin` raw in the caller's environment; the sandbox
   rawsets the common mixins in (the error was "unable to find mixin or metatable").

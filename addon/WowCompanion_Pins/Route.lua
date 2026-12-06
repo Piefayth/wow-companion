@@ -6,10 +6,13 @@
 --     (x north, y west, as UnitPosition), marks { { c, x, y } } where the way changes (a flight master, a
 --     boat's stop); nil lines: none
 -- Each segment is a dark outline under a coloured core: walks gold, flights sky blue, boats and zeppelins
--- sea green, the legs after the one under way fainter. On the minimap a segment is cut at its round edge
--- and drawn only on the player's continent, twenty times a second while there is a way; on the world map
--- each point is placed on the map shown (C_Map.GetMapPosFromWorldPos), a segment drawn when both its ends
--- are on it, its width kept on screen as the canvas zooms.
+-- sea green, the legs after the one under way fainter. On the minimap (one frame of ours over it, its
+-- level + 4, under Pins.lua's pins) a segment is cut at its round edge and drawn only on the player's
+-- continent, twenty times a second while there is a way, turned with a rotating minimap as the pins are
+-- (WCPins.OnMinimap); on the world map (a frame on its canvas, just under its points of interest) each
+-- point is placed on the map shown (C_Map.GetMapPosFromWorldPos) once a map and a way, a segment drawn when
+-- both its ends are on it, its width kept on screen as the canvas zooms, drawn again only when the map,
+-- the way, the canvas or the player's place on it changes.
 local COLOURS = { walk = { 1, 0.82, 0 }, flight = { 0.55, 0.78, 1 }, ride = { 0.45, 0.85, 0.7 } }
 local LATER = 0.45 -- the alpha of the legs after the one under way
 local route = { lines = nil, marks = nil, version = 0 }
@@ -54,10 +57,10 @@ local function drawSeg(p, i, line, x0, y0, x1, y1, point, width)
 	local c = COLOURS[line.kind] or COLOURS.walk
 	s.core:SetColorTexture(c[1], c[2], c[3], line.later and LATER or 1)
 	s.edge:SetAlpha(line.later and LATER or 1)
-	for _, l in ipairs({ s.edge, s.core }) do
-		l:SetStartPoint(point, p.frame, x0, y0)
-		l:SetEndPoint(point, p.frame, x1, y1)
-	end
+	s.edge:SetStartPoint(point, p.frame, x0, y0)
+	s.edge:SetEndPoint(point, p.frame, x1, y1)
+	s.core:SetStartPoint(point, p.frame, x0, y0)
+	s.core:SetEndPoint(point, p.frame, x1, y1)
 	s.edge:SetThickness(width + 2)
 	s.core:SetThickness(width)
 	s.edge:Show()
@@ -96,23 +99,17 @@ end
 -- The minimap
 do
 	local layer, p, ticker
+	local NOMARKS = {}
 	local function draw()
 		local lines = route.lines
-		local nav = WC.Use("nav")
-		local hc, pn, pw
-		if nav then hc, pn, pw = nav.here() end
+		local pn, pw, _, hc = UnitPosition("player")
 		local yards = C_Minimap and C_Minimap.GetViewRadius and C_Minimap.GetViewRadius()
 		local half = Minimap:GetWidth() / 2
-		if not (lines and hc and yards and yards > 0 and half > 0) then p.hideFrom(1, 1) return end
+		if not (lines and pn and yards and yards > 0 and half > 0) then p.hideFrom(1, 1) return end
 		local scale = half / yards
 		local rotate = GetCVar("rotateMinimap") == "1"
 		local facing = rotate and GetPlayerFacing() or 0
-		local sin, cos = math.sin(facing), math.cos(facing)
-		local function at(x, y)
-			local ox, oy = -(y - pw) * scale, (x - pn) * scale
-			if rotate then ox, oy = ox * cos - oy * sin, ox * sin + oy * cos end
-			return ox, oy
-		end
+		local on = WCPins.OnMinimap
 		local r = half - 2
 		local n, k = 0, 0
 		for _, line in ipairs(lines) do
@@ -121,7 +118,7 @@ do
 				local px, py
 				if line.from then px, py = 0, 0 end
 				for i = 1, #pts do
-					local qx, qy = at(pts[i].x, pts[i].y)
+					local qx, qy = on(pts[i].x, pts[i].y, pn, pw, scale, rotate, facing)
 					if px then
 						local x0, y0, x1, y1 = WCPins.Clip(px, py, qx, qy, r)
 						if x0 then
@@ -133,9 +130,9 @@ do
 				end
 			end
 		end
-		for _, m in ipairs(route.marks or {}) do
+		for _, m in ipairs(route.marks or NOMARKS) do
 			if m.c == hc then
-				local x, y = at(m.x, m.y)
+				local x, y = on(m.x, m.y, pn, pw, scale, rotate, facing)
 				if x * x + y * y <= (r - 4) * (r - 4) then
 					k = k + 1
 					drawMark(p, k, "CENTER", x, y, 7)
@@ -146,19 +143,24 @@ do
 	end
 	function route.minimap()
 		if ticker then ticker:Cancel() ticker = nil end
-		if not Minimap then return end
-		if not layer then
-			layer = CreateFrame("Frame", nil, Minimap)
-			layer:SetAllPoints(Minimap)
-			layer:SetFrameLevel(Minimap:GetFrameLevel() + 4)
-			p = pool(layer)
-		end
+		if not layer then return end
 		if not route.lines then p.hideFrom(1, 1) return end
 		ticker = C_Timer.NewTicker(0.05, function()
 			local ok, err = pcall(draw)
 			WCPins.routeError = not ok and tostring(err) or nil
 		end)
 	end
+	-- the layer made once, at login (never later, in a fight)
+	local f = CreateFrame("Frame")
+	f:RegisterEvent("PLAYER_LOGIN")
+	f:SetScript("OnEvent", function()
+		if layer or not Minimap then return end
+		layer = CreateFrame("Frame", nil, Minimap)
+		layer:SetAllPoints(Minimap)
+		layer:SetFrameLevel(Minimap:GetFrameLevel() + 4)
+		p = pool(layer)
+		route.minimap()
+	end)
 end
 
 -- The world map
@@ -169,10 +171,15 @@ do
 		if not (ok and pos and mapID == shown) then return nil end
 		return pos:GetXY()
 	end
+	local drawn -- what the segments were drawn for: { placed, w, h, scale, player's place }
 	local function draw()
 		local map = WorldMapFrame
 		local lines = route.lines
-		if not (map and map:IsShown() and lines) then p.hideFrom(1, 1) return end
+		if not (map and map:IsShown() and lines) then
+			p.hideFrom(1, 1)
+			drawn = nil
+			return
+		end
 		local shown = map:GetMapID()
 		-- each point placed once a map and a way
 		if not placed or placed.map ~= shown or placed.version ~= route.version then
@@ -194,9 +201,20 @@ do
 		local w, h = canvas:GetWidth(), canvas:GetHeight()
 		local scale = map.GetCanvasScale and map:GetCanvasScale() or 1
 		if not scale or scale <= 0 then scale = 1 end
+		-- the player's place, where a line from them begins
+		local pn, pw, _, hc = UnitPosition("player")
+		local px, py
+		if pn then px, py = place(hc, pn, pw, shown) end
+		if drawn and drawn.placed == placed and drawn.w == w and drawn.h == h and drawn.scale == scale
+			and drawn.px == px and drawn.py == py then return end
+		drawn = { placed = placed, w = w, h = h, scale = scale, px = px, py = py }
 		local n, k = 0, 0
 		for i, line in ipairs(lines) do
 			local list = placed.lines[i]
+			if line.from and px and list[1] then
+				n = n + 1
+				drawSeg(p, n, line, px * w, -py * h, list[1][1] * w, -list[1][2] * h, "TOPLEFT", 4 / scale)
+			end
 			for j = 2, #list do
 				local a, b = list[j - 1], list[j]
 				if a and b then

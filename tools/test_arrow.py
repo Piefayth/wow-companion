@@ -24,7 +24,8 @@ Random players, facings and aims, the arrow's one frame after each:
      done later; landed (moved on a taxi), planned again: the aim; walked on one's own feet, no plan;
      released on a taxi and aimed after landing, one plan
   11. the way drawn (the pins capability's route): the walk from the player along the corners left, the
-     flight along its masters' tracks with a mark where it begins; none on a new aim or a release
+     flight along its masters' tracks with a mark where it begins; none on a new aim, a taxi (drawn again
+     on landing) or a release
   10. the way's corners (the walk's path): the needle at the furthest corner in sight (Sight), the yards
      along the path; another cell, looked at again; out of sight of the way, planned again; Harvest's
      height, when its fix gives one, the start of the walk, nothing planned before it; over a drop, its
@@ -532,6 +533,15 @@ def main():
             and (fl.pts[len(fl.pts)].x, fl.pts[len(fl.pts)].y) == (tbn.x, tbn.y)
             and [(m.x, m.y) for m in last.marks.values()] == [(org.x, org.y)]):
         problems.append("11 the flight's way drawn: %s" % kinds)
+    G.Player.taxi = True
+    step()
+    if G.ROUTES[len(G.ROUTES)].lines:
+        problems.append("11 on a taxi, the way from where they stood still drawn")
+    G.Player.taxi = False
+    G.Player.north, G.Player.west = org.x + 30, org.y + 40
+    settle()
+    if not G.ROUTES[len(G.ROUTES)].lines:
+        problems.append("11 landed, no way drawn again")
     impl.release()
     if G.ROUTES[len(G.ROUTES)].lines:
         problems.append("11 released, the way still drawn")

@@ -8,6 +8,17 @@
 -- while the player is on the pin's continent.
 WCPins = WCPins or {}
 WC.Pins = WCPins
+-- where a world point (north, west yards) lies on the minimap from the player at (pn, pw): its offset from
+-- the minimap's centre in pixels, scale pixels a yard; on a rotating minimap (rotateMinimap) turned so the
+-- way the player faces (facing: 0 north, growing toward the west) is up
+function WCPins.OnMinimap(north, west, pn, pw, scale, rotate, facing)
+	local ox, oy = -(west - pw) * scale, (north - pn) * scale
+	if rotate then
+		local sin, cos = math.sin(facing), math.cos(facing)
+		ox, oy = ox * cos + oy * sin, -ox * sin + oy * cos
+	end
+	return ox, oy
+end
 WC.Saved("WowCompanion_Pins", "WowCompanionPinsDB")
 do
 	-- How it works and what went wrong: docs/api-useful.md, "Minimap pins".
@@ -66,7 +77,6 @@ do
 		local scale = half / yards
 		local rotate = GetCVar and GetCVar("rotateMinimap") == "1"
 		local facing = rotate and GetPlayerFacing and GetPlayerFacing() or 0
-		local sin, cos = math.sin(facing), math.cos(facing)
 		local shown = 0
 		-- world yards (north, west) from the nav capability, so the difference is
 		-- the offset
@@ -76,9 +86,7 @@ do
 			local c, n, wv
 			if hc and pin.map then c, n, wv = nav.world(pin.map, pin.x or 0, pin.y or 0) end
 			if c and c == hc then
-				local east, north = -(wv - pw), n - pn
-				local ox, oy = east * scale, north * scale
-				if rotate then ox, oy = ox * cos - oy * sin, ox * sin + oy * cos end
+				local ox, oy = WCPins.OnMinimap(n, wv, pn, pw, scale, rotate, facing)
 				shown = shown + 1
 				local p = piece(shown)
 				local col = pin.color or { 1, 0.82, 0 }
