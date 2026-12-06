@@ -3,6 +3,7 @@
 ## Notes: An arrow pointing the way to where the Compendium, Errands or the agents aim.
 ## Group: WowCompanion
 ## Dependencies: WowCompanion
+## OptionalDeps: WowCompanion_Travel
 ## Author: WoW Companion
 
 Arrow.lua

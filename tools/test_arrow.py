@@ -17,6 +17,10 @@ Random players, facings and aims, the arrow's one frame after each:
      a name of no look changes nothing
   8. the committed sheets: each frame's tip where its heading puts it (the tool's tilt), within 8 degrees,
      and nothing in a frame's 2 px margin
+  9. the planner's waypoint (WowCompanion_Travel's Travel.lua and Plan.lua, walking the test's own straight
+     line): no walking, the aim itself; Orgrimmar's master and Thunder Bluff's known, the needle at
+     Orgrimmar's and the words say the flight; not known, the aim; landed, planned again: the aim; at each
+     continent come to, planned again
 The stand-in's conventions are the game's as Providers/Nav.lua's world and here read them (north and west
 yards, facing 0 north growing toward the west, SetRotation counterclockwise): the test holds the arrow to
 them, not them to the game, which only the game can.
@@ -68,6 +72,20 @@ Player = { north = 0, west = 0, cont = 1, facing = 0, taxi = false }
 function UnitPosition() return Player.north, Player.west, 0, Player.cont end
 function GetPlayerFacing() return Player.facing end
 function UnitOnTaxi() return Player.taxi end
+function InCombatLockdown() return false end
+function GetServerTime() return 0 end
+function debugprofilestop() return 0 end
+Jobs = {}
+function WC.Background(job) Jobs[#Jobs + 1] = job end
+function RunJobs() while #Jobs > 0 do local j = table.remove(Jobs, 1) if not j(1) then Jobs[#Jobs + 1] = j end end end
+Known = {}
+C_TaxiMap = { GetTaxiNodesForMap = function(m)
+	local out = {}
+	for n, k in pairs(Known) do out[#out + 1] = { nodeID = n, isUndiscovered = not k } end
+	return out
+end }
+Loaded = 0
+C_AddOns = { LoadAddOn = function(name) if name == "WowCompanion_Travel" then Loaded = Loaded + 1 LOAD_TRAVEL() end end }
 function CreateVector2D(x, y) return { x = x, y = y } end
 Maps = {}
 C_Map = {
@@ -85,6 +103,9 @@ def main():
     lua = luagame.runtime()
     luagame.strict(lua)
     lua.execute(STAND_IN)
+    travel = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Travel")
+    lua.globals().LOAD_TRAVEL = lambda: [lua.execute(open(os.path.join(travel, f), encoding="utf-8").read())
+                                         for f in ("TravelData.lua", "Travel.lua", "Plan.lua")]
     lua.execute(open(ARROW, encoding="utf-8").read())
     G = lua.globals()
     impl, frame = G.PROVIDED, G.ARROW_FRAME
@@ -287,6 +308,69 @@ def main():
         problems.append("6: released, the Crown stays")
     if impl.crown(lua.table_from({}), None) is not None or crown.shown:
         problems.append("6: a Crown with no aim is taken")
+    # 9: the planner's waypoint
+    org, tb = lua.eval("WowCompanionNavData.nodes[23]"), None
+    G.Maps[3000] = lua.table_from({"cont": 1, "north0": -1100, "west0": 30, "name": "Mulgore"})  # near Thunder Bluff
+    G.Player.cont, G.Player.north, G.Player.west, G.Player.facing, G.Player.taxi = 1, org.x + 30, org.y + 40, 0, False
+
+    def pointing():
+        h = needle.heading()
+        return h is not None and needle.shown and h
+
+    def at(n, w):
+        dn, dw = n - G.Player.north, w - G.Player.west
+        h = pointing()
+        return h is not False and abs(((math.atan2(dw, dn) - G.Player.facing - h) + math.pi) % (2 * math.pi) - math.pi) < 1e-3
+
+    impl.aim(3000, 0, 0, "Mulgore")
+    G.RunJobs()
+    step()
+    if G.Loaded != 1 or not at(-1100, 30) or words.text != "%d yd" % math.dist((G.Player.north, G.Player.west), (-1100, 30)):
+        problems.append("9 no walking: %s, loaded %s" % (words.text, G.Loaded))
+    lua.execute('''WC.Travel.Walk = function(from, places)
+        local out = {}
+        for i, p in ipairs(places) do
+            if p.c == from.c then out[i] = math.sqrt((p.x - from.x) ^ 2 + (p.y - from.y) ^ 2) / 7 end
+        end
+        return out
+    end''')
+    G.Known[22], G.Known[23] = True, True
+    impl.aim(3000, 0, 0, "Mulgore")
+    G.RunJobs()
+    step()
+    if G.Loaded != 1 or not at(org.x, org.y) or not str(words.text).endswith("fly to Thunder Bluff, Mulgore"):
+        problems.append("9 known: %s, loaded %s" % (words.text, G.Loaded))
+    G.Known[22] = False
+    impl.aim(3000, 0, 0, "Mulgore")
+    G.Known[22] = True
+    G.RunJobs()
+    step()
+    if not at(-1100, 30) or words.text != "%d yd" % math.dist((G.Player.north, G.Player.west), (-1100, 30)):
+        problems.append("9 not known: %s" % words.text)
+    G.Player.taxi = True
+    step()
+    tbn = lua.eval("WowCompanionNavData.nodes[22]")
+    G.Player.taxi, G.Player.north, G.Player.west = False, tbn.x, tbn.y
+    step()
+    G.RunJobs()
+    step()
+    if not at(-1100, 30) or words.text != "%d yd" % math.dist((G.Player.north, G.Player.west), (-1100, 30)):
+        problems.append("9 landed: %s" % words.text)
+    G.Player.north, G.Player.west = org.x + 30, org.y + 40
+    impl.aim(3000, 0, 0, "Mulgore")
+    G.RunJobs()
+    step()
+    G.Player.cont = 0
+    step()
+    planned = len(list(G.Jobs.values()))
+    G.RunJobs()
+    G.Player.cont = 1
+    step()
+    planned += len(list(G.Jobs.values()))
+    G.RunJobs()
+    step()
+    if planned != 2 or not at(org.x, org.y):
+        problems.append("9 another continent and back: planned %d times, %s" % (planned, words.text))
     for p in problems:
         print("FAILED:", p)
     print("arrow: %s" % ("ok" if not problems else "%d problems" % len(problems)))

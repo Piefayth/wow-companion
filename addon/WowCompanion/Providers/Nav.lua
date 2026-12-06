@@ -20,7 +20,8 @@ WC.Provide("nav", "builtin", {
 }, { rank = 0 })
 
 -- Polestar: the planner its arrow walks by (Nav/Travel.lua: travel times and the jumps), until our own
--- planner (player/research/own-navigation-plan-2026-12-05.md, stage 4); the arrow is ours
+-- (WowCompanion_Travel's Plan.lua, which walks once the walking maps' step search is there); the arrow
+-- and its waypoint are ours
 -- (WowCompanion_Nav). GPL: called, never copied. Counts only while Polestar is loaded. No NPC, object
 -- or quest of its Codex is read here. The planner's own data is not ours to vouch for: its lifts,
 -- portals, class teleports and inns are placed from private servers' databases (Polestar's

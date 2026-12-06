@@ -2,7 +2,7 @@
 -- flight masters' nodes, flight paths, boats' and zeppelins' courses, lifts and dungeon entrances
 -- (TravelData.lua, written by tools/nav/travel.py from the client's own tables and EG Link's players'
 -- timed flights), and the rules a flight follows. Pure: no game calls (tools/test_travel.py holds it
--- under Lua 5.1 against EG Link's timed flights and routes). Load on demand: the planner loads it.
+-- under Lua 5.1 against EG Link's timed flights and routes). Load on demand: the arrow loads it for the planner (Plan.lua).
 --
 -- WowCompanionNavData:
 --   speed           yards a second a flight flies along its track (below)
@@ -41,6 +41,7 @@
 --       its track); nil when no way. knows(node) -> whether the character knows it (nil: every node
 --       of from's side and both sides')
 --   T.FlightSeconds(from, hops) -> the seconds and yards of flying from from through hops
+--   T.FlightsFrom(from, knows) -> { [to] = { seconds, hops, yards } }: every node flown to from from
 local D = WowCompanionNavData
 local T = { Data = D }
 WC.Travel = T
@@ -69,9 +70,11 @@ function T.FlightSeconds(from, hops)
 	return seconds, yards
 end
 
-function T.Flight(from, to, knows)
+-- every node the server flies to from `from` over the known nodes: { [to] = { seconds, hops, yards } }, by
+-- the shortest tracks (one search for them all)
+function T.FlightsFrom(from, knows)
 	local side = D.nodes[from] and D.nodes[from].side
-	if not side or from == to then return nil end
+	if not side then return {} end
 	knows = knows or function(n)
 		local s = D.nodes[n] and D.nodes[n].side
 		return s == "B" or s == side or side == "B"
@@ -82,7 +85,7 @@ function T.Flight(from, to, knows)
 		for n, v in pairs(best) do
 			if not done[n] and (not d or v < d or (v == d and n < at)) then at, d = n, v end
 		end
-		if not at or at == to then break end
+		if not at then break end
 		done[at] = true
 		for b, f in pairs(D.flights[at] or {}) do
 			if knows(b) and not done[b] and (not best[b] or d + f.yards < best[b]) then
@@ -90,12 +93,24 @@ function T.Flight(from, to, knows)
 			end
 		end
 	end
-	if not best[to] then return nil end
-	local hops, n = {}, to
-	while n ~= from do
-		table.insert(hops, 1, n)
-		n = prev[n]
+	local out = {}
+	for to in pairs(best) do
+		if to ~= from then
+			local hops, n = {}, to
+			while n ~= from do
+				table.insert(hops, 1, n)
+				n = prev[n]
+			end
+			local seconds, yards = T.FlightSeconds(from, hops)
+			out[to] = { seconds = seconds, hops = hops, yards = yards }
+		end
 	end
-	local seconds, yards = T.FlightSeconds(from, hops)
-	return seconds, hops, yards
+	return out
+end
+
+function T.Flight(from, to, knows)
+	if from == to then return nil end
+	local f = T.FlightsFrom(from, knows)[to]
+	if not f then return nil end
+	return f.seconds, f.hops, f.yards
 end
