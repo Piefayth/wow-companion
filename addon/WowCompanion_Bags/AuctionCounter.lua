@@ -6,7 +6,8 @@
 -- post path: WCAuctionPost, Trade.lua's WCAHPost), left and right move its price along the ladder of
 -- the other sellers (AuctionBuy.lua's AskPlaces), square holds a row back or puts it back, and beside
 -- the rows the reason for the price: the chart with the asking price through it, the ladder, how many
--- are ahead and how long they take to leave, the deposit and what the post pays. Yours is the player's
+-- are ahead and how long they take to leave, the deposit and what the post pays. A gear version the
+-- read lists none of says so on its row, its item's other versions' cheapest beside it. Yours is the player's
 -- auctions with cancel (its cost said first); Collect what the mail holds of the house's (the mailbox's
 -- own while it is open, MailModel.lua); Buying is AuctionBuying.lua. Every place is on the tab's
 -- stack (WC.ToolPage), so the trail says where, circle says where it goes, and the cursor is the one
@@ -141,6 +142,20 @@ local function postNews(e, lines)
 		lines[#lines + 1] = { text = last.said, kind = "bad" }
 	end
 end
+-- a gear version the reads have no price for (Price.lua prices a version by its own listings): its
+-- item's other versions in the newest read, each { bonus, count, cheapest }, cheapest first; nil for
+-- what is no version (a plain item, a commodity)
+local function otherVersions(e)
+	local mine = e.link and Mk().Bonuses(e.link)
+	if not mine then return nil end
+	local scan = Mk().Latest(house())
+	local out = {}
+	for _, v in ipairs(B.Versions(scan and scan.items[e.id])) do
+		if v.bonus ~= mine then out[#out + 1] = v end
+	end
+	return out
+end
+local VERSIONS_SHOWN = 5
 -- the reason beside a kind: the chart and the ladder with its price in them, what the post costs
 -- and pays; nothing that only repeats them (the player, 2026-12-05: "I dare you not to spam every
 -- panel with text")
@@ -149,6 +164,16 @@ local function sellPanel(t, e)
 	local lines = reason(e.id, (e.post or e.unpriced) and asking or nil, {}, true)
 	postNews(e, lines)
 	for _, l in ipairs(e.whyLines or {}) do lines[#lines + 1] = l end
+	-- an unpriced version: none of it listed, the other versions' cheapest beside it
+	local others = e.unpriced and otherVersions(e)
+	if others and #others > 0 then
+		lines[#lines + 1] = { text = "OTHER VERSIONS", kind = "head" }
+		for i = 1, math.min(VERSIONS_SHOWN, #others) do
+			local v = others[i]
+			lines[#lines + 1] = { text = C_Item.GetItemInfo(B.VersionLink(e.id, v.bonus)) or WAIT, value = money(v.cheapest) }
+		end
+		if #others > VERSIONS_SHOWN then lines[#lines + 1] = { text = ("%d more"):format(#others - VERSIONS_SHOWN), kind = "dim" } end
+	end
 	if e.up then lines[#lines + 1] = { text = "One up already", kind = "dim" } end
 	if e.deposit then lines[#lines + 1] = { text = "Deposit", value = money(e.deposit) } end
 	if asking and (e.post or e.unpriced) then
@@ -313,6 +338,8 @@ function selling.items()
 			-- the reads have no price for it: its Sell page is where it gets one
 			row.label = first.unpriced and "NO PRICE" or nil
 			first.unpriced = false
+			-- a version: none of it in the read, whatever its other versions are
+			if otherVersions(e) then row.detail = "this version: none listed" end
 			row.go = sellPlace(e.key)
 		else
 			-- held back: one compact line, the reason beside the name

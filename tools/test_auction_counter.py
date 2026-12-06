@@ -180,6 +180,11 @@ C_PlayerInfo = { CanUseItem = function(id) return id ~= 9998 end }
 C_Item = {
 	-- a name the client has cached; the whole read's items named once BIG is set
 	GetItemInfo = function(id)
+		-- a version's link (AuctionBuy's VersionLink): named by its bonus
+		if type(id) == "string" then
+			local bonus = id:match("^item:%d+:+%d+:(%d+)$")
+			return bonus and ("V" .. bonus) or nil
+		end
 		local name = NAMES[id] or (BIG and id >= 100000 and ("Bolt of Cloth " .. id)) or nil
 		if name then return name, nil, 2, nil, NEEDS[id] or 1 end
 	end,
@@ -430,6 +435,9 @@ PLAN = {
 	{ key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 },
 	{ key = "2318", id = 2318, link = "L2318", name = "Light Leather", q = 10, p = 110, post = true, deposit = 6 },
 	{ key = "77", id = 77, link = "L77", name = "Odd Trinket", q = 1, unpriced = true, why = "no price" },
+	-- a gear version the read has none of (the bag's real link shape: one bonus, then a modifier)
+	{ key = "9999:1003", id = 9999, link = "item:9999::::::::60:1484:::1:1003:1:28:7569:::::", name = "Bandit Cinch of the Owl",
+		q = 1, unpriced = true, why = "no price" },
 }
 MARKS, ASK = {}, {}
 local function rowOf(key) for _, it in ipairs(tool.items) do if it.key == key then return it end end end
@@ -539,6 +547,18 @@ pad.circle()
 tool:Pop()
 -- what the reads have no price for: a row of its own run, cross into its Sell page; no post until a price
 out.unpriced_label = rowOf("sell:77").label
+out.unpriced_plain = tostring(rowOf("sell:77").detail)
+out.version_row = tostring(rowOf("sell:9999:1003").detail)
+do
+	local real, said = tool.Lines, nil
+	tool.Lines = function(self, lines) said = lines return real(self, lines) end
+	tool.chosen = "sell:9999:1003"
+	tool:Draw()
+	tool.Lines = real
+	local t = {}
+	for _, l in ipairs(said or {}) do if l.value then t[#t + 1] = tostring(l.text) .. "=" .. l.value end end
+	out.version_panel = table.concat(t, "|")
+end
 tool.chosen = "sell:77"
 tool:Draw()
 out.unpriced_button = pad.crossButton()
@@ -1321,6 +1341,12 @@ def main():
         if not fn:
             sys.exit("E.%s not found in Errands.lua" % name)
         lua.execute("local E = WC.Errands " + fn.group(0))
+    # Market's own reader of a link's version (its bonus IDs), as the game's links are read
+    market = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Market.lua"), encoding="utf-8").read()
+    bonuses = re.search(r"(?ms)^local function bonusesOf\(link\).*?^end$", market)
+    if not bonuses:
+        sys.exit("bonusesOf not found in Market.lua")
+    lua.execute(bonuses.group(0) + " WC.Market.Bonuses = bonusesOf")
     for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
                  os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
@@ -1449,6 +1475,10 @@ def main():
     want("typed coins are the asking price", o["typed"], 12089)
     want("words that are no number change nothing", o["typed_bad"], 12089)
     want("an unpriced kind's run", o["unpriced_label"], "NO PRICE")
+    want("an unpriced plain item says nothing of versions", o["unpriced_plain"], "nil")
+    want("an unpriced gear version says its version is not listed", o["version_row"], "this version: none listed")
+    want("beside it, the other versions' cheapest", "|".join(x for x in str(o["version_panel"]).split("|") if x.startswith("V")),
+         "V1001=95c|V1002=120c")
     want("an unpriced row's cross is no secure press", o["unpriced_button"], None)
     want("an unpriced row's cross opens its Sell page", o["unpriced_trail"], "Counter  >  Sell  >  Odd Trinket")
     want("no post with no price", o["unpriced_post"], None)
