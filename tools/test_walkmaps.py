@@ -378,7 +378,7 @@ def main():
             # the bank is under the samples' spacing nowhere: its top drops to its foot only through its own cells
             check("55 degrees: no drop up", not any((l, h) in drops for h in high for l in low))
             check("55 degrees: nothing on the bank itself", not surfaces_at(out, int((200 + run / 2) / UNIT), 60) or run < UNIT)
-            del reach_down
+            check("55 degrees: its top drops to its foot", reach_down)
     # a cliff: 6 yards straight down drops one way
     out = build(Flat(lambda x, y: 6.0 if x > 200.01 else 0.0))
     low, high = comps_at(out, 10, 60), comps_at(out, 100, 60)

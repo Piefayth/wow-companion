@@ -27,8 +27,11 @@
 --     in sight of it (sight: a straight line crossing each cell boundary by a step of the maps, at a corner
 --     through either cell beside it; never across a drop), the furthest when sight along the way runs
 --     unbroken, found by halving; done from both ends, the shorter kept. Its seconds are the straight stretches'
---     at run speed over ground and swim speed over water, and each drop's cells at run speed: true to within
---     a cell a leg, the maps' own precision. A place stands on the surface of its cell nearest its height,
+--     at run speed over ground and swim speed over water, and each drop's stretch (between the path's two
+--     points, as the legs') at run speed: the path's own length on the flat, so never under the straight
+--     line's (the planner's bound); heights are not counted (a slope's stretch is its flat length, a fall
+--     takes no time), and the path is the fewest cells straightened, not the fewest seconds (it does not
+--     weigh water against ground). A place stands on the surface of its cell nearest its height,
 --     on any of them without one (so a way from a cell of several floors may begin on one the player is not
 --     on); a place on no surface, or one no walk and drop from the start reaches (the maps' components), has
 --     no way. Tiles are loaded and unpacked as the search reaches them, in slices, the 16 used last kept.
@@ -543,9 +546,9 @@ function T.Walk(from, to, speeds)
 			if not more() then return false end
 			local k = p.k
 			if drop[k] then
-				local gx, gy = unnode(path[seq[k]])
-				local bx, by = unnode(path[seq[k + 1]])
-				p.seconds = p.seconds + (abs(bx - gx) + abs(by - gy)) * CS / speeds.run
+				local ax, ay = point(seq[k])
+				local bx, by = point(seq[k + 1])
+				p.seconds = p.seconds + sqrt((bx - ax) ^ 2 + (by - ay) ^ 2) * CS / speeds.run
 				p.corners[#p.corners + 1] = seq[k + 1]
 				p.k = k + 1
 			elseif not p.lo then

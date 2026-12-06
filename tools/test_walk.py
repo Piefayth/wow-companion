@@ -308,6 +308,10 @@ def main():
             drops = [q.drop for q in d1.path.values()]
             check("a cliff: a corner reached by the drop, its cells at run speed with the legs'",
                   any(drops) and abs(length(p) - d1.seconds * RUN) < 1e-6)
+            # from the drop's top cell to its landing's: the drop's seconds its stretch's, never under the straight line's
+            over = walk(lua, (203.0, 102.0), (196.5, 103.0))
+            check("a cliff: a drop between the places themselves takes its stretch at run speed (%s s)" % over.seconds,
+                  over.seconds is not None and abs(over.seconds * RUN - math.dist((203.0, 102.0), (196.5, 103.0))) < 1e-6)
             end = list(walk(lua, top, (198.0, 100.0)).path.values())[-1]
             check("a cliff: a way that ends where its drop lands says so of its end", end.drop is True and (end.x, end.y) == (198.0, 100.0))
 
