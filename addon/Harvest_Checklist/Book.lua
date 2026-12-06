@@ -471,10 +471,11 @@ byKind.vignette = function(b, rec, time, character, kind)
 	return byKind.edge(b, rec, time, character, kind)
 end
 byKind.dialog = function(b, rec, time, character, kind)
-	-- when each character last opened its bank (the bank's contents as the game last read them)
-	if B.BANKS[rec.what] then
+	-- when each character last opened its bank (the bank's contents as the game last read them); a
+	-- record of no known time says nothing of when
+	if B.BANKS[rec.what] and time then
 		b.banked = b.banked or {}
-		b.banked[character] = math.max(b.banked[character] or 0, time)
+		b.banked[character] = math.max(b.banked[character] or time, time)
 	end
 	if not rec.id then return nil end
 	if rec.src == "object" then

@@ -629,6 +629,17 @@ def main():
         check(words == (["Lessons: partly read"] if want_filtered is None else ["Lessons: read filtered"]),
               "schema %d trainer's gap: %s" % (schema, words))
 
+    # 11: when each character last opened its bank: the newest time, never a record of no time (the
+    # data coverage's records carry none: math.max took a nil)
+    b = B.Facts()
+    for t in (20, None, 10):
+        B.Add(b, tc.to_lua(lua, {"kind": "dialog", "what": "banker", "src": "npc", "id": 7}), t, CHAR)
+    banked = plain(b.banked) or {}
+    check(banked == {CHAR: 20}, "the bank last opened: %s, want 20" % banked)
+    b = B.Facts()
+    B.Add(b, tc.to_lua(lua, {"kind": "dialog", "what": "banker", "src": "npc", "id": 7}), None, CHAR)
+    check(b.banked is None, "a bank opened at no known time: %s" % plain(b.banked))
+
     # 10: an offer lapses when a later whole list by the same character lacks it, never by a detail
     # window's list nor another character's, nor a list with a quest hidden
     for window, hid, other, lapses in (("gossip", None, False, True), ("greeting", None, False, True), ("detail", None, False, False),
