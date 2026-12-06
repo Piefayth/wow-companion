@@ -2484,10 +2484,12 @@ for _, key in ipairs({ "item:159", "item:2934", "item:2589", "object:903", "npc:
 	walk(key, 1)
 	while C.BookNav:Depth() > 1 do UI.pop() end
 end
--- an item's page: what it is first, as the game shows it: its tooltip's own lines in the tooltip's
--- order, all of them in one block that is no stop (never a row a line, never behind an "All n" door),
--- the item level beside its name, what a vendor pays its last line and labelled so, never "Vendor";
--- the tooltip's blank line and its own price line are no lines of the block
+-- an item's page: what it is first: the item as the block's own head (its name, its picture, and
+-- under the name its level, its slot and its kind: the tooltip's line that says exactly those is the
+-- head's), then every other line of its tooltip in the tooltip's order, all of them in one block
+-- that is no stop (never a row a line, never behind an "All n" door), what a vendor pays its last
+-- line and labelled so, never "Vendor"; the tooltip's blank line and its own price line are no
+-- lines of the block
 local itemSec = M.sectionsOf("item:159")[1]
 local block = itemSec and itemSec.rows[1]
 if not (itemSec and itemSec.label == "Item" and #itemSec.rows == 1 and block.tip and block.note) then
@@ -2495,9 +2497,12 @@ if not (itemSec and itemSec.label == "Item" and #itemSec.rows == 1 and block.tip
 else
 	local said = {}
 	for _, l in ipairs(block.tip) do said[#said + 1] = l.left:sub(1, 22) .. (l.right and ("=" .. l.right) or "") end
-	local want = "Claimed Cloth=Item Level 25|Binds when equipped|Head=Leather|+5 Agility|Requires Level 20|3 - 7 Damage=Speed 2.60|"
+	local want = "Claimed Cloth|Binds when equipped|+5 Agility|Requires Level 20|3 - 7 Damage=Speed 2.60|"
 		.. "Use: Restores 1000 hea|Equip: Improves your c|(3) Set: Increases dam|\"A cloth claimed from |Sells for=3129c"
 	if table.concat(said, "|") ~= want then problem("item 159's tooltip block: %s, want %s", table.concat(said, "|"), want) end
+	if block.tip.kind ~= "Item Level 25   Head   Leather" or block.tip.icon ~= 1 then
+		problem("item 159's head: %s, picture %s", tostring(block.tip.kind), tostring(block.tip.icon))
+	end
 end
 UI.push(C.BookPlaces.thing("item:159"))
 local stops, doors = 0, 0
