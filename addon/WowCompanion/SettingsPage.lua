@@ -23,7 +23,8 @@
 --                                change; read again every second while the page is shown }
 --   WC.SettingsPage.Refresh()    the rows' values and notes drawn again, for rows
 --                                whose values change by themselves
---   WC.SettingsPage.Toggle()     the page in its own window, or that window closed when open
+--   WC.SettingsPage.Toggle(open) the page in its own window, or that window closed when open
+--                                (open: never closed)
 --   WC.SettingsPage.BindingRow(def)  a key row for a WoW binding: def = { action
 --                                (the binding's name), section, order, label,
 --                                what (its note) }; set by pressing (below)
@@ -382,8 +383,12 @@ local function slider(row)
 	face:EnableMouse(true)
 	face:SetScript("OnMouseDown", function(self, button)
 		if button ~= "LeftButton" then return end
+		-- the track where it stood at the press, in screen pixels: a value that rescales the page
+		-- (Window scale) moves the track under the pointer, and read afresh it hunted between steps
+		local k = self:GetEffectiveScale()
+		local left = (self:GetLeft() or 0) * k
 		local function toPointer()
-			local x = GetCursorPosition() / self:GetEffectiveScale() - (self:GetLeft() or 0)
+			local x = (GetCursorPosition() - left) / k
 			local frac = math.min(1, math.max(0, (x - INSET - 18) / (CONTROL_W - 2 * INSET - 36)))
 			local step = (row.max - row.min) / row.steps
 			s:SetValue(row.min + math.floor(frac * row.steps + 0.5) * step)
@@ -741,8 +746,12 @@ local function buildWindow()
 	return f
 end
 
-function Page.Toggle()
-	if window and WC.PanelShown(window) then return WC.HidePanel(window) end
+-- open: open it, never close it (Blizzard's AddOns entry)
+function Page.Toggle(open)
+	if window and WC.PanelShown(window) then
+		if not open then WC.HidePanel(window) end
+		return
+	end
 	window = window or buildWindow()
 	Page.ShowIn(window.well)
 	WC.ShowPanel(window)
@@ -833,7 +842,7 @@ login:SetScript("OnEvent", function()
 	open:SetSize(260, 26)
 	open:SetPoint("TOPLEFT", 16, -16)
 	open:SetText("Open WoW Companion settings")
-	open:SetScript("OnClick", Page.Open)
+	open:SetScript("OnClick", function() Page.Toggle(true) end)
 	WC.MarkFocusable(open)
 	WC.Safely("the AddOns settings entry", function()
 		Settings.RegisterAddOnCategory(Settings.RegisterCanvasLayoutCategory(canvas, "WoW Companion"))

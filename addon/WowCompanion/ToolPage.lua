@@ -581,11 +581,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		list:View(scroll:GetVerticalScroll(), scroll:GetHeight())
 		local row = tipRow()
 		if row and not row:IsShown() then GameTooltip:Hide() end
-		if not WC.Mouse() then return end
-		local over
-		for _, r in pairs(list.painted) do
-			if r:IsShown() and r:IsMouseOver() and r.entry then over = r.entry.key end
-		end
+		local over = WC.Pointed(list.painted)
+		over = over and over.entry and over.entry.key
 		if over ~= tool.hovered then hover(over and { key = over }) end
 	end
 	local overflow

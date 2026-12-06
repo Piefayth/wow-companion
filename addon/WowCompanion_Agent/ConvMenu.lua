@@ -193,10 +193,11 @@ local function show(list, row)
 	menu:ClearAllPoints()
 	if mouse then
 		-- with the mouse, on the window's rim level with the pointer (where the right click was),
-		-- kept on the screen
-		local y = select(2, GetCursorPosition()) - window:GetTop() * window:GetEffectiveScale()
-		menu:SetPoint("TOPLEFT", window, "TOPRIGHT", -RIM, y / menu:GetEffectiveScale() + RIM + PAD)
-		menu:SetClampedToScreen(true)
+		-- held within the window's height so its joints stay on the rim (the menu's scale is the
+		-- window's: one unit for both)
+		local y = (select(2, GetCursorPosition()) - window:GetTop() * window:GetEffectiveScale()) / menu:GetEffectiveScale()
+		y = math.max(menu:GetHeight() - window:GetHeight(), math.min(0, y + RIM + PAD))
+		menu:SetPoint("TOPLEFT", window, "TOPRIGHT", -RIM, y)
 	else
 		menu:SetPoint("LEFT", window, "RIGHT", -RIM, 0)
 		menu:SetPoint("TOP", row, "TOP", 0, RIM + PAD)

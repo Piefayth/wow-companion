@@ -53,15 +53,15 @@ local function describe(tooltip)
 	if #news > 0 then
 		tooltip:AddLine("New replies: " .. table.concat(news, ", "), 0.25, 1, 0.25)
 	end
-
 	-- the build this UI session loaded, as install stamped it (Build.lua)
 	if WowCompanion_Build then tooltip:AddLine("Build " .. WowCompanion_Build, 0.5, 0.5, 0.5) end
 end
 
 -- the addon drawer (## AddonCompartmentFunc in the .toc): reachable by controller
-function WowCompanion_OnCompartmentClick()
-	WC.Tap.Fire()
-end
+-- the Companion button's tap; in a fight the window is the talk button's alone (secure code), so a
+-- click then opens it as the fight ends
+local function tap() WC.AfterCombat(WC.Tap.Fire) end
+function WowCompanion_OnCompartmentClick() tap() end
 
 function WowCompanion_OnCompartmentEnter(_, button)
 	GameTooltip:SetOwner(button, "ANCHOR_LEFT")
@@ -129,7 +129,7 @@ end)
 button:SetScript("OnDragStop", function(self)
 	self:SetScript("OnUpdate", nil)
 end)
-button:SetScript("OnClick", function() WC.Tap.Fire() end)
+button:SetScript("OnClick", tap)
 button:SetScript("OnEnter", function(self)
 	GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 	describe(GameTooltip)

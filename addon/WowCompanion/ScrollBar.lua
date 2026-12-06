@@ -77,14 +77,18 @@ function WC.ScrollBar.Build(well, scroll, edge, level)
 			if button ~= "LeftButton" then return end
 			self.wait, self.repeated = REPEAT_WAIT, false
 			self:SetScript("OnUpdate", function(me, dt)
-				if me:GetButtonState() ~= "PUSHED" or not me:IsEnabled() then return me:SetScript("OnUpdate", nil) end
+				if me:GetButtonState() ~= "PUSHED" then return me:SetScript("OnUpdate", nil) end
 				me.wait = me.wait - dt
 				if me.wait > 0 then return end
 				me.wait, me.repeated = REPEAT_EVERY, true
 				by(dir)
 			end)
 		end)
-		b:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
+		-- let go off the arrow, no click follows to take the repeats' place
+		b:SetScript("OnMouseUp", function(self)
+			self:SetScript("OnUpdate", nil)
+			if not self:IsMouseOver() then self.repeated = false end
+		end)
 		-- the press's one step, unless holding it already stepped
 		b:SetScript("OnClick", function(self)
 			if self.repeated then
@@ -120,6 +124,8 @@ function WC.ScrollBar.Build(well, scroll, edge, level)
 	local thumb = CreateFrame("Frame", nil, column)
 	thumb:SetFrameLevel(level + 7)
 	thumb:SetWidth(32 * FILL)
+	-- the mouse takes it over the column alone, not the art's spare width over the rows
+	thumb:SetHitRectInsets((32 * FILL - WIDTH) / 2, (32 * FILL - WIDTH) / 2, 0, 0)
 	local function piece(name, height, point)
 		local t = WC.Style.Unsnapped(thumb:CreateTexture(nil, "ARTWORK"))
 		t:SetTexture(art(name))
@@ -166,7 +172,9 @@ function WC.ScrollBar.Build(well, scroll, edge, level)
 
 	-- Its share of the groove is the share of the conversation in view, its
 	-- place the scroll's: whatever moves the turns (arrows, wheel, stick), the
-	-- thumb follows from here; an arrow with nowhere left to go is greyed.
+	-- thumb follows from here; an arrow with nowhere left to go is greyed, by its art alone: enabling
+	-- or disabling a button the controller's cursor is on runs Blizzard's footer refresh as ours
+	-- (SmartNavigation's OnEnable/OnDisable hooks), a fight's chat arrows too
 	local function paint()
 		local view = scroll:GetHeight() or 0
 		local range = scroll:GetVerticalScrollRange() or 0
@@ -178,8 +186,8 @@ function WC.ScrollBar.Build(well, scroll, edge, level)
 		thumb:SetHeight(size)
 		thumb:ClearAllPoints()
 		thumb:SetPoint("TOP", column, "TOP", 0, -(INSET + (room - size) * at))
-		caps.Up:SetEnabled(now > 0)
-		caps.Down:SetEnabled(now < range)
+		caps.Up:SetNormalTexture(art("Up-" .. (now > 0 and "Normal" or "Disabled")))
+		caps.Down:SetNormalTexture(art("Down-" .. (now < range and "Normal" or "Disabled")))
 	end
 	scroll:HookScript("OnVerticalScroll", paint)
 	-- a range that shrank under the scroll (a list of fewer rows than the one

@@ -1887,7 +1887,7 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 	-- Every entry laid as numbers: its top and height (list.tops[i]), its label's (list.labelTops[i]),
 	-- each run's container (list.runs); frames only for what is in view (list:View). entries: { name,
 	-- detail, icon, atlas, iconSize, right, money, chevron, field, slab, inline, tip (its link: a
--- shift-click puts it in the chat box the player has open), label (its words, or
+	-- shift-click puts it in the chat box the player has open), label (its words, or
 	-- { text, big (a stop's name: the title face), right (words at its right end) }) }; fill(row, entry,
 	-- i) sets a row's content as it is given entry i; chevrons: whether any row has a chevron (every
 	-- row's value then keeps its column). Returns the y under what is laid.

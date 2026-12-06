@@ -110,14 +110,25 @@ do
 		if not (link and IsModifiedClick("CHATLINK")) then return false end
 		local box = ChatFrameUtil and ChatFrameUtil.GetActiveWindow()
 		if not (box and box:HasFocus() and box:IsVisible()) then return false end
-		local kind, id = link:match("^(%a+):(%d+)$")
+		-- an item string of any form (a version's bonus IDs too) is the game's to link
+		local kind, id = link:match("^(%a+):(%d+)")
 		id = tonumber(id)
-		if kind == "item" then link = select(2, C_Item.GetItemInfo(id))
+		if kind == "item" then link = select(2, C_Item.GetItemInfo(link))
 		elseif kind == "spell" then link = C_Spell.GetSpellLink(id)
 		elseif kind == "quest" then link = GetQuestLink(id) end
 		if not (link and link:find("|H")) then return false end
 		box:Insert(link)
 		return true
+	end
+	-- WC.Pointed(frames) -> the one of frames (a table's values) the pointer is on, with the mouse:
+	-- the topmost frame taking the mouse there, or one it is inside; a frame clipped away by its
+	-- scroll or under another frame is not
+	function WC.Pointed(frames)
+		local f = WC.Mouse() and GetMouseFoci()[1]
+		while f do
+			for _, fr in pairs(frames) do if fr == f then return f end end
+			f = f:GetParent()
+		end
 	end
 	local mode = CreateFrame("Frame")
 	mode:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")

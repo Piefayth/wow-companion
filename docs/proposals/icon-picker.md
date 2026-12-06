@@ -177,8 +177,8 @@ focused windows take. **The keyboard idea (Enter in the name box saves) is refus
 - It is a menu in Blizzard's focus cycle, reached with the shoulders. Shown from a
   HookScript OnShow post-hook on the form, out of combat, via WC.ShowPanel
   (addon/WowCompanion/Engine.lua:150).
-- The d-pad walks our icon grid. Cross (WC.CrossPress, Engine.lua:238, bound only
-  while our window has focus) sets their preview `Icon:SetTexture(fileID)` (art only).
+- The d-pad walks our icon grid. Cross (bound to the page's secure button while
+  our window has focus, as a page's pad.crossButton is: WindowKeys.lua) sets their preview `Icon:SetTexture(fileID)` (art only).
 - The Save and Cancel rows are SecureActionButtonTemplate `type=click`, with
   `clickbutton` = `<form>.BorderBox.OkayButton` / `.CancelButton` (frame refs;
   SecureUIPanelTemplates.xml:106-123 gives them no global names), registered AnyDown.

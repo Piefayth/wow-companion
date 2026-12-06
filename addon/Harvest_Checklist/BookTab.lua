@@ -6631,10 +6631,8 @@ end
 
 -- the stop of the row under the pointer, with the mouse, else nil
 function UI.pointerStop()
-	if not WC.Mouse() then return nil end
-	for _, b in pairs(UI.painted) do
-		if b.stop and b:IsShown() and b:IsMouseOver() then return b.stop end
-	end
+	local b = WC.Pointed(UI.painted)
+	return b and b.stop
 end
 -- the pointer over stop i (nil: off the rows): the preview follows it, the cursor stays (the foot's
 -- buttons act on the cursor's row, and the pointer crosses rows on its way to them)

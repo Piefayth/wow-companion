@@ -199,6 +199,8 @@ function FIT(tool, pageWidth)
 	return bad
 end
 hooksecurefunc = function() end
+-- the frames under the pointer, topmost first: the hovered one's
+GetMouseFoci = function() return { HOVER } end
 -- the game's: a button's own useOnKeyDown, else the CVar (on: keys act as they go down)
 KEYDOWN = true
 function SecureActionButton_ShouldUseOnKeyDown(s)
@@ -295,7 +297,7 @@ WC = {
 	House = { Pays = function(total) return math.floor(total * 0.95) end },
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {} table.insert(BUS[ev], fn) end } end,
 	Send = function() end, Say = function(t) SAID = t end,
-	HasAtlas = function() return true end, Mouse = function() return false end, ChatLink = function() return false end,
+	HasAtlas = function() return true end, Mouse = function() return false end, ChatLink = function() return false end, Pointed = function() end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
 	HoldCursor = function(f) HELD = f end,
 	AfterCombat = function(f) f() end, Use = function() end, Has = function() end,
@@ -1760,6 +1762,13 @@ out.hover_panel = read .. " " .. tool.chosen
 hover.scripts.OnLeave(hover)
 tool:Draw()
 out.left_panel = read
+-- rows dealt anew under a still pointer (a scroll) fire no OnEnter: the row now under it is read
+HOVER = tool.list:RowOf("sell:3820")
+for _, h in ipairs(tool.page.scroll.hooks.OnVerticalScroll or {}) do h(tool.page.scroll, 0) end
+local underScroll = tostring(tool.hovered)
+HOVER = nil
+for _, h in ipairs(tool.page.scroll.hooks.OnVerticalScroll or {}) do h(tool.page.scroll, 0) end
+out.rehover = underScroll .. " " .. tostring(tool.hovered)
 tool:Top().panel = panel
 -- a right click is triangle's, the row chosen first: the bus's PAGE_MENU, which the window hears
 -- (WindowKeys) and clicks triangle with (Sell's row: its Sell page)
@@ -1787,6 +1796,8 @@ function box:Insert(t) self.said[#self.said + 1] = t end
 ChatFrameUtil = { GetActiveWindow = function() return box end }
 C_Item.GetItemInfo = (function(real) return function(id, ...)
 	if type(id) == "number" and id == 2318 then return "Light Leather", "|Hitem:2318|h[Light Leather]|h" end
+	if id == "item:2318" then return "Light Leather", "|Hitem:2318|h[Light Leather]|h" end
+	if id == "item:9999::::::::::::1:1003" then return "Bandit Cinch", "|Hitem:9999::1003|h[Bandit Cinch]|h" end
 	return real(id, ...)
 end end)(C_Item.GetItemInfo)
 SHIFT = true
@@ -1801,6 +1812,8 @@ out.plain_link = tostring(WC.ChatLink("item:2318")) .. " " .. #box.said
 SHIFT = true
 WC.ChatLink("item:2318")
 out.item_link = tostring(box.said[2])
+WC.ChatLink("item:9999::::::::::::1:1003")
+out.version_link = tostring(box.said[3])
 SHIFT = false
 WC.ChatLink = linkWas
 -- Yours: a cancel is held on its foot button, a click cancels nothing
@@ -1881,6 +1894,10 @@ def main():
     if not child:
         sys.exit("WC.ChildFrame not found in Engine.lua")
     lua.execute(child.group(0))
+    pointed = re.search(r"(?ms)^(\s*)function WC\.Pointed\(.*?^\1end$", engine)
+    if not pointed:
+        sys.exit("WC.Pointed not found in Engine.lua")
+    lua.execute(pointed.group(0))
     # the errands Buying reads: a bought errand of each shape, a list of items and one item with a
     # count, read by Errands' own functions (a list-only reader threw on the one-item one, 2026-12-05)
     errands = open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua"), encoding="utf-8").read()
@@ -2102,6 +2119,8 @@ def main():
     want("a shift-click with no chat box open puts nothing in and chooses the row", mo["shift_no_box"], "1 sell:2318")
     want("with no shift a link goes nowhere", mo["plain_link"], "false 1")
     want("an item's ID shift-clicked goes in as the game's link for it", mo["item_link"], "|Hitem:2318|h[Light Leather]|h")
+    want("a version's item string shift-clicked goes in as its link", mo["version_link"], "|Hitem:9999::1003|h[Bandit Cinch]|h")
+    want("the reason reads the row a scroll dealt under a still pointer, none once it is off", mo["rehover"], "sell:3820 nil")
     want("with the mouse, no click on a listing of yours cancels", mo["yours_clicks"], 0)
     want("with the mouse, a cancel's foot button let go early cancels nothing", mo["cancel_tapped"], 0)
     want("with the mouse, a cancel's foot button held its time cancels", mo["cancel_held"], "cancel 7")

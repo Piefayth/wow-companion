@@ -57,6 +57,8 @@ local methods = {
 	SetEnabled = function(s, on) s.enabled = on and true or false end, IsEnabled = function(s) return s.enabled end,
 	Enable = function(s) s.enabled = true end, Disable = function(s) s.enabled = false end,
 	GetButtonState = function(s) return s.state end,
+	SetNormalTexture = function(s, t) s.normal = t end,
+	IsMouseOver = function(s) return s.over end,
 	RegisterForClicks = function(s, ...) s.clicks = { ... } end,
 	EnableMouse = function(s, on) s.mouse = on end,
 }
@@ -119,10 +121,12 @@ scroll.h, scroll.range = 100, 300
 local column, up, down = WC.ScrollBar.Build(well, scroll, 0, 1)
 column.h = 300
 column.scripts.OnShow(column)
-out.ends = ("%s %s"):format(tostring(up:IsEnabled()), tostring(down:IsEnabled()))
+-- greyed by its art alone (enabling a button under the controller's cursor runs Blizzard's footer as ours)
+local function greyed(b) return tostring(b.normal):find("Disabled") ~= nil and b:IsEnabled() end
+out.ends = ("%s %s"):format(tostring(greyed(up)), tostring(greyed(down)))
 down.scripts.OnClick(down)
 local one = scroll:GetVerticalScroll()
-out.clicked = ("%d %s"):format(one, tostring(up:IsEnabled()))
+out.clicked = ("%d %s"):format(one, tostring(greyed(up)))
 -- held: the first step at the press's release, the repeats while it stays pushed
 down.scripts.OnMouseDown(down, "LeftButton")
 down.state = "PUSHED"
@@ -130,12 +134,22 @@ down.scripts.OnUpdate(down, 0.3)
 local early = scroll:GetVerticalScroll()
 down.scripts.OnUpdate(down, 0.2)
 local repeated = scroll:GetVerticalScroll()
-down.state = "NORMAL"
+down.state, down.over = "NORMAL", true
 down.scripts.OnMouseUp(down, "LeftButton")
 down.scripts.OnClick(down)
 out.held = ("%s %s %s"):format(tostring(early == one), tostring(repeated > one), tostring(scroll:GetVerticalScroll() == repeated))
 scroll:SetVerticalScroll(scroll.range)
-out.bottom = ("%d %s"):format(scroll:GetVerticalScroll(), tostring(down:IsEnabled()))
+out.bottom = ("%d %s"):format(scroll:GetVerticalScroll(), tostring(greyed(down)))
+-- a hold let go off the arrow leaves no swallowed click behind
+scroll:SetVerticalScroll(0)
+down.scripts.OnMouseDown(down, "LeftButton")
+down.state = "PUSHED"
+down.scripts.OnUpdate(down, 0.5)
+down.state, down.over = "NORMAL", false
+down.scripts.OnMouseUp(down, "LeftButton")
+local was = scroll:GetVerticalScroll()
+down.scripts.OnClick(down)
+out.off_arrow = scroll:GetVerticalScroll() > was
 -- the thumb dragged up 50 of the groove's travel: the scroll back by that share of the range
 local thumb
 for _, f in ipairs(FRAMES) do if f.parent == column and f.scripts.OnMouseDown and f.kind == "Frame" and f.h > 0 and f ~= up and f ~= down then
@@ -175,6 +189,12 @@ for _, f in ipairs(FRAMES) do if f.mouse and f.scripts.OnMouseDown and f.ignored
 out.slider_face = face ~= nil
 if face then
 	face.left = 0
+	-- the track read where it stood at the press: moved under the pointer (a rescale) it reads the same
+	local was_ = face.scripts.OnMouseDown
+	face.scripts.OnMouseDown = function(self, b)
+		was_(self, b)
+		self.left = 500
+	end
 	-- the thumb's travel: INSET 24 and half the thumb (18) in from the face's left, CONTROL_W wide
 	local room = face.w - 2 * 24 - 36
 	CURSOR = { 24 + 18 + room * 0.71, 0 }
@@ -193,6 +213,17 @@ return out
 
 LINK_CHECK = r"""
 local out = {}
+-- Blizzard's AddOns entry opens the settings window, and a second press leaves it open
+OPENED = 0
+WC.ShowPanel = function() OPENED = OPENED + 1 end
+WC.PanelShown = function() return OPENED > 0 end
+WC.HidePanel = function() OPENED = -1 end
+WC.Style.NoPortrait = function() end
+WC.Style.Stone = function() end
+WC.Style.FLOOR, WC.Style.PAGE_X, WC.Style.PAGE_Y = 0, 0, 0
+WC.SettingsPage.Toggle(true)
+WC.SettingsPage.Toggle(true)
+out.addons_entry = OPENED
 -- the minimap button and the drawer's entry
 local button = _G.WowCompanionMinimapButton
 button.scripts.OnClick(button, "LeftButton")
@@ -251,10 +282,11 @@ def main():
         if got != expect:
             problems.append("%s: %r, wanted %r" % (name, got, expect))
 
-    want("at the top, the up arrow greyed and the down one not", o["ends"], "false true")
-    want("a click on the down arrow moves a view, the up arrow lit", o["clicked"], "75 true")
+    want("at the top, the up arrow's art greyed (still enabled) and the down one not", o["ends"], "true false")
+    want("a click on the down arrow moves a view, the up arrow lit", o["clicked"], "75 false")
+    want("a hold let go off its arrow: the next click steps", o["off_arrow"], True)
     want("an arrow held repeats after its wait, its release no step of its own", o["held"], "true true true")
-    want("at the bottom the down arrow greyed", o["bottom"], "300 false")
+    want("at the bottom the down arrow greyed", o["bottom"], "300 true")
     want("the thumb dragged follows the pointer", o["dragged"], True)
     want("the thumb let go stops following", o["drag_let_go"], True)
     want("a click on the groove moves a view toward it", o["groove"], "175 100")
@@ -263,6 +295,7 @@ def main():
     want("a slider's track pressed, then dragged, sets the value under the pointer at its steps, let go stops", o["slider"], "70 20 true")
     want("the minimap button and the drawer's entry are the Companion button's tap", k["taps"], 2)
     want("the minimap button takes the left button's release alone", k["clicks"], "LeftButtonUp")
+    want("the AddOns entry opens the settings window and never closes it", k["addons_entry"], 1)
     want("with no controller, Talk feedback is beeps alone", k["no_pad"], "beep")
     want("with a controller, rumble is offered", k["pad"], "rumble,beep,both")
     want("a mouse's sixth button is named as Key Bindings names it", k["bound"], "bind talk BUTTON6")

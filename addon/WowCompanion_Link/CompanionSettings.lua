@@ -217,9 +217,13 @@ local function valueRow(key, order, label, what, options)
 		end,
 	})
 end
--- rumble is a controller's: with none connected, beeps alone
+-- rumble is a controller's: with none connected, beeps alone (a rumble chosen before stays listed,
+-- so it can be stepped off)
 valueRow("feedback", 110, "Talk feedback", "What you feel or hear when the companion starts and stops listening.",
-	function() return WC.Pad.State() and { "rumble", "beep", "both" } or { "beep" } end)
+	function()
+		if WC.Pad.State() or (current("feedback") or "beep") ~= "beep" then return { "rumble", "beep", "both" } end
+		return { "beep" }
+	end)
 valueRow("speech", 111, "Speech engine", "Whisper is more accurate; streaming is much faster; none: no speech, requests are typed.",
 	function()
 		local now = settings()

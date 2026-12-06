@@ -483,7 +483,7 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 end)
 -- the Chat tab's keys, each with the button it clicks (the foot's with the mouse): L3 the offer
 -- (offered: on every tab), square Cancel newest (focused: the Chat tab) and triangle the menu
--- (menu: the Chat tab, its menu not open, and out of a fight, where it cannot open)
+-- (menu: whether it can open now: the Chat tab, its menu not open; never in a fight)
 local function chatParts(offered, focused, menu)
 	local parts = {}
 	if offered then parts[#parts + 1] = { "PADLSTICK", WC.Offer.Waiting(), button = WC.Offer.BUTTON } end
