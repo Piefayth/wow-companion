@@ -15,7 +15,7 @@ presses, then walks the jobs with the pad as the window would press it:
     the ladder beside them; a dearer quote held on the row; no press past the gold;
   - a gear buy: its listings each a row, one Buy press on that very listing (WCAHBuyListing);
   - an item's tooltip on the lit row (a listing's own link) and, with the mouse, the hovered row's;
-  - Yours: a cancel is held, a tap does nothing;
+  - Posts: a cancel is held, a tap does nothing;
   - the mailbox's doors (Inbox, Send) and the house's: each dim where its service is not here, never hidden;
   - away from the house: no press anywhere, the sums say "would be";
   - the cursor held on the page's one stop (WC.HoldCursor) and no raw IDs in any text; a row's words
@@ -725,7 +725,7 @@ SimpleControllerKeyboard = nil
 C_Timer.After = after2
 -- the frame after: the draw the typing asked for is made
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
--- back to the Counter, into Buying, a commodity's Buy page
+-- back to the Counter, into Buy, a commodity's Buy page
 tool:Home()
 tool.chosen = "buying"
 tool:Draw()
@@ -859,8 +859,8 @@ out.refresh_away = tool:Top().square == nil
 OPEN = "Horde"
 tool:Home()
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
--- the Counter's column beside Yours is a table: an item once with its listings under it and their
--- sums, the sum of all that is up, then what sold and what it pays, summed apart; Yours lists the
+-- the Counter's column beside Posts is a table: an item once with its listings under it and their
+-- sums, the sum of all that is up, then what sold and what it pays, summed apart; Posts lists the
 -- sold under their own label with no cancel
 LISTINGS = { { auction = 1, id = 4234, units = 10, each = 180, total = 1800, status = "active", left = 7000 },
 	{ auction = 2, id = 3820, units = 5, each = 40, total = 200, status = "active", left = 7000 },
@@ -966,7 +966,7 @@ do
 	OPEN, MAILOPEN = wasOpen, wasMail
 	tool:Home()
 end
--- Yours: a cancel is held, never a tap. Cross is the hold button; the press notes the time, the
+-- Posts: a cancel is held, never a tap. Cross is the hold button; the press notes the time, the
 -- release cancels only when the hold lasted; the legend's prompt says it is a hold. With the mouse
 -- the button is held on the row as long
 LISTINGS = { { auction = 7, id = 4234, units = 20, each = 185, status = "active", left = 7000 } }
@@ -1388,7 +1388,7 @@ out.draws_before_frame = draws
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 out.draws_in_frame = draws
 tool.Draw = draw
--- The search: Buying's first row a field; cross makes it a box of UIParent's in place (the keyboard
+-- The search: Buy's first row a field; cross makes it a box of UIParent's in place (the keyboard
 -- addon refuses a box inside the protected window) and focuses it, nothing more (our code never
 -- calls the keyboard addon to open: a stand-in whose Edit is a problem); its words put their matches
 -- under the field on the same page, no place pushed; letting it go keeps the words; circle clears
@@ -1502,7 +1502,7 @@ local function timed(name, push)
 end
 timed("Counter", nil)
 timed("Sell", function() tool:Push(tool.items[2].go) end)
-timed("Buying", function() tool:Push(WC.AuctionBuying.front) end)
+timed("Buy", function() tool:Push(WC.AuctionBuying.front) end)
 timed("Buy page", function() tool:Push(WC.AuctionBuying.BuyPlace(4234)) end)
 -- the catalogue of the whole read, built ahead: no frame of its slices over the room (every item
 -- named, as the game's cache holds them once their names have come)
@@ -1887,7 +1887,7 @@ WC.ChatLink("item:9999::::::::::::1:1003")
 out.version_link = tostring(box.said[3])
 SHIFT = false
 WC.ChatLink = linkWas
--- Yours: a cancel is held on its foot button, a click cancels nothing
+-- Posts: a cancel is held on its foot button, a click cancels nothing
 LISTINGS = { { auction = 7, id = 4234, units = 20, each = 185, status = "active", left = 7000 } }
 tool:Home()
 into("yours")
@@ -1982,7 +1982,7 @@ def main():
     if not pointed:
         sys.exit("WC.Pointed not found in Engine.lua")
     lua.execute(pointed.group(0))
-    # the errands Buying reads: a bought errand of each shape, a list of items and one item with a
+    # the errands Buy reads: a bought errand of each shape, a list of items and one item with a
     # count, read by Errands' own functions (a list-only reader threw on the one-item one, 2026-12-05)
     errands = open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua"), encoding="utf-8").read()
     lua.execute("local E = {} WC.Errands = E "
@@ -2052,19 +2052,19 @@ def main():
     if not (o["gutter_wide"] and o["gutter_wide"] >= 54 and o["gutter_narrow"] == 44):
         problems.append("the chart's gutter is %r for prices in the thousands of gold and %r for silver" % (o["gutter_wide"], o["gutter_narrow"]))
     want("what errands still want, a list's and one item's", o["wanted"], "2319x1,4234x3")
-    want("the Buying door's count", o["buying_door"], "2 wanted")
+    want("the Buy door's count", o["buying_door"], "2 wanted")
     # the picked table: units at the left and money at the right; an item a header (its sum only when
     # it is up at several prices, a rule over every header but the first), each price a full row,
     # banded afresh under each header (#), "first" marked (*); SOLD apart
-    want("beside Yours, too short for every item: what is left out is counted, and still in the total", o["up_cut"], "1 more|Total=2760c")
-    want("beside Yours: the table's columns, units left, money right", o["up_cols"], "up< ahead< each> asking>")
-    want("beside Yours: an item a header, each price a banded row under it, the totals apart", o["up_table"],
+    want("beside Posts, too short for every item: what is left out is counted, and still in the total", o["up_cut"], "1 more|Total=2760c")
+    want("beside Posts: the table's columns, units left, money right", o["up_cols"], "up< ahead< each> asking>")
+    want("beside Posts: an item a header, each price a banded row under it, the totals apart", o["up_table"],
          "UP|Heavy Leather=2560c|#[10 12 180c 1800c]|[4 72 190c 760c]|_Stranglekelp|#[5 first* 40c 200c]|Total=2760c|SOLD=pays|Heavy Leather|#[2 nil nil 950c]")
-    want("the Yours door counts what sold", o["yours_door"], "3 up, 1 sold")
+    want("the Posts door counts what sold", o["yours_door"], "3 up, 1 sold")
     want("a panel's label over nothing", o["up_empty"], "UP|none")
     want("beside Sell: the one table part (columns, pictures, cells, bands), the total on its rule", o["sell_table"],
          "striped units,asking|TO POST|@Heavy Leather[18 217602c]|@Light Leather[10 1100c]|@Odd Trinket[1 85c]|Total=218787c")
-    want("beside Buying: the same part for the fund's offers and what errands want", o["buy_table"],
+    want("beside Buy: the same part for the fund's offers and what errands want", o["buy_table"],
          "striped units,limit|OFFERED BY THE FUND|none|WANTED|@...[1 nil]|@Heavy Leather[3 nil]")
     want("beside the Inbox: the same part for what waits in the mail", o["collect_table"],
          "striped units,money|SOLD|@Light Leather[10 1045c]")
@@ -2116,11 +2116,11 @@ def main():
     want("the band at the house: its banner, the house's light on", o["band_house"], "nil Interface\\Icons\\INV_BannerPVP_01 true false")
     want("the band at the mailbox: the read's age and the banner, the mailbox's light on", o["band_mail"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false true")
     want("the band at neither: both lights off", o["band_neither"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false false")
-    want("Yours: the sold under their own label, what each pays, no cancel", o["yours_rows"],
+    want("Posts: the sold under their own label, what each pays, no cancel", o["yours_rows"],
          "BEATEN:Heavy Leather x10:180c:Cancel|:Heavy Leather x4:190c:Cancel|FIRST IN LINE:Stranglekelp x5:40c:Cancel|SOLD:Heavy Leather x2:950c:nil")
     want("Sell's headings on screen", o["sell_labels_shown"], "TO POST,HELD BACK")
     want("no run of rows mixes pictures and glyphs", o["mixed"], "")
-    want("Buying's headings on screen", o["front_labels_shown"], "THE HOUSE")
+    want("Buy's headings on screen", o["front_labels_shown"], "THE HOUSE")
     want("the cursor held on the page's one stop", o["held"], True)
     want("cross on Sell names it", o["selling_prompt"], "Sell")
     want("the trail in Sell", o["trail"], "Counter  >  Sell")
@@ -2199,7 +2199,7 @@ def main():
 
     want("the shelves: the classes, Blizzard's order", o["shelf_classes"], "shelves:4,shelves:7")
     want("a class's kinds", o["shelf_kinds"], "shelves:7:6,shelves:7:0")
-    want("the trail in a class", o["shelf_trail"], "Counter  >  Buying  >  Shelves  >  Trade Goods")
+    want("the trail in a class", o["shelf_trail"], "Counter  >  Buy  >  Shelves  >  Trade Goods")
     want("a kind's items, by name", o["shelf_items"], "item:4234,item:2318")
     want("the lit search row's tooltip is its item", o["shelf_tip"], "item:4234")
     want("with the mouse, the hovered row's tooltip is its item", o["hover_tip"], "item:2318")
@@ -2260,8 +2260,8 @@ def main():
     want("Cheapest: all, cheapest first", o["views_cheap"], "item:9997,item:9998,item:9999")
     want("Name: all, by name", o["views_name"], "item:9999,item:9998,item:9997")
     want("the views turn round", o["views_round"], "*Usable,My level,Cheapest,Level,Most up,Most sold,Name")
-    want("the trail in Buying", o["buy_trail"], "Counter  >  Buying")
-    want("Buying opens on Find", o["front_first"], "find")
+    want("the trail in Buy", o["buy_trail"], "Counter  >  Buy")
+    want("Buy opens on Find", o["front_first"], "find")
     want("a commodity's Buy page: how many, and the buy", o["ladder"], "units,buy")
     want("the cursor starts on Quantity", o["buy_first"], "units")
     want("Quantity: one of all that are up", (o["qty_number"], o["qty_right"]), ("1", "of 72"))
@@ -2370,7 +2370,7 @@ def main():
     want("a place left: its row's tooltip gone", o["left_place_tip"], "hidden")
     want("the tooltip back on a row of the shelf", o["again_tip"], True)
     want("the page hidden: its tooltip gone", o["hidden_page_tip"], "hidden")
-    want("a recent row on Buying's front has its item's tooltip", o["front_tip"], "item:" + str(o["front_tip"]).split(":")[-1])
+    want("a recent row on Buy's front has its item's tooltip", o["front_tip"], "item:" + str(o["front_tip"]).split(":")[-1])
     want("the cursor on a row with no item: no tooltip", o["no_item_tip"], "hidden")
     want("the quantity cell's arrow clears the right word", o["qty_clear"] >= 12 + 3 + 2, True)
     want("a list made again behind its rows: no bar, never empty", o["remade"], "0 bars, 0 empty, sorted again true, rows true")

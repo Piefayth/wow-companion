@@ -1,17 +1,17 @@
 -- The Counter tab, the place of every service (player/research/window-information-design-2026-12-04.md,
 -- section 3; the player, 2026-12-06: "no Mail tab"): a counter, then a conveyor. Its front is doors in
 -- the order a visit goes, each with the count that says whether it needs opening: AT THE HOUSE Scan,
--- Sell, Yours, Buying; AT THE MAILBOX Inbox and Send (MailPlaces.lua); Errands. A door whose service
+-- Sell, Posts, Buy; AT THE MAILBOX Inbox and Send (MailPlaces.lua); Errands. A door whose service
 -- is not here is dim (the player: "services you can't use at that moment should grey out"), never
--- hidden, so the list keeps its shape; it still opens where reading is useful (Yours, Buying's reads,
+-- hidden, so the list keeps its shape; it still opens where reading is useful (Posts, Buy's reads,
 -- the Inbox as last read), nothing inside pressing there. Away the same page answers "is it worth
 -- going", every number with its age. Sell is the conveyor: the rows to post, cross posts the row (the player's press, the one
 -- post path: WCAuctionPost, Trade.lua's WCAHPost), left and right move its price along the ladder of
 -- the other sellers (AuctionBuy.lua's AskPlaces), square holds a row back or puts it back, and beside
 -- the rows the reason for the price: the chart with the asking price through it, the ladder, how many
 -- are ahead and how long they take to leave, the deposit and what the post pays. A gear version the
--- read lists none of says "none up" on its row, its item's other versions a level from its Sell page. Yours is the player's
--- auctions with cancel (its cost said first); Buying is AuctionBuying.lua;
+-- read lists none of says "none up" on its row, its item's other versions a level from its Sell page. Posts is the player's
+-- auctions with cancel (its cost said first); Buy is AuctionBuying.lua;
 -- Errands, last, the open errands done at the house (a buy, a post, a scan), each its own press and
 -- its state or why it failed. Every place is on the tab's
 -- stack (WC.ToolPage), so the trail says where, circle says where it goes, and the cursor is the one
@@ -27,7 +27,7 @@
 -- circle (tool:Edit): left and right the coin, up and down one fewer or more, cross types its number;
 -- never three rows for one value. A post's press is a quiet one (WC.Trade.Posting, Posted,
 -- PostRefusal): Reading while the house's listings of the cursor's row are asked, Posting, Waiting,
--- House warns (cross posts anyway), House busy. Yours' cancel is held, never a tap (the tool page's
+-- House warns (cross posts anyway), House busy. Posts' cancel is held, never a tap (the tool page's
 -- hold button, WCToolHold<tab>, acting on the release; with the mouse the button held on the row),
 -- its cost said first.
 local B = WC.AuctionBuy
@@ -439,8 +439,8 @@ function selling.panel(t, item)
 end
 SET_UP = { words = "Set up", fn = function(it) tool:Push(sellPlace(it.e.key)) end }
 
--- Yours -------------------------------------------------------------------------------------------
-local yours = { id = "yours", title = "Yours", empty = "None up",
+-- Posts -------------------------------------------------------------------------------------------
+local yours = { id = "yours", title = "Posts", empty = "None up",
 	icon = function() return [[Interface\Icons\INV_Scroll_03]] end }
 local function beaten(a)
 	local rungs = ladder(a.id, versionOf(a.link))
@@ -587,14 +587,14 @@ function counter.items()
 	out[1].label, out[1].dim = "AT THE HOUSE", not here
 	out[#out + 1] = { key = "selling", name = "Sell", detail = post > 0 and ("%d to post"):format(post) or "none",
 		right = post > 0 and money(about) or nil, icon = SELLING_ICON, go = selling, dim = not here }
-	out[#out + 1] = { key = "yours", name = "Yours", detail = #mine > 0 and table.concat(mine, ", ") or "none",
+	out[#out + 1] = { key = "yours", name = "Posts", detail = #mine > 0 and table.concat(mine, ", ") or "none",
 		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = not here }
 	-- its count as its siblings': what the fund offers and what errands want (a door with no line
 	-- under its name stood thinner than the rest, the player, 2026-12-05)
 	local offered, wanted, asks = #X.offered(), #X.wanted(), {}
 	if offered > 0 then asks[#asks + 1] = ("%d offered"):format(offered) end
 	if wanted > 0 then asks[#asks + 1] = ("%d wanted"):format(wanted) end
-	out[#out + 1] = { key = "buying", name = "Buying", detail = #asks > 0 and table.concat(asks, ", ") or "none",
+	out[#out + 1] = { key = "buying", name = "Buy", detail = #asks > 0 and table.concat(asks, ", ") or "none",
 		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = X.front, dim = not here }
 	-- the mailbox's doors (MailPlaces.lua): the one inbox (live at a mailbox, as last read away) and Send
 	local MP = WC.MailPlaces
@@ -618,8 +618,8 @@ function counter.items()
 	return out
 end
 -- beside the doors, what is behind the one under the cursor (the Counter alone was barren, the
--- player, 2026-12-05): Scan's state, Sell's rows to post and their total, Yours' auctions up,
--- Buying's offers and wants, the Inbox's waiting mail; at most SHOWN of each
+-- player, 2026-12-05): Scan's state, Sell's rows to post and their total, Posts' auctions up,
+-- Buy's offers and wants, the Inbox's waiting mail; at most SHOWN of each
 local SHOWN = 8
 -- Each panel's label stands whether or not anything is under it; an empty run says so in one word.
 local behind = {}
@@ -721,7 +721,7 @@ local function ahead(id, each)
 	end
 	return n
 end
--- Beside Yours, a table read, never a stop (the player's pick, 2026-12-05, after eight rounds: "that
+-- Beside Posts, a table read, never a stop (the player's pick, 2026-12-05, after eight rounds: "that
 -- first one is fine"): UP, each item a header of its own (its picture, its whole name; its sum when
 -- it is up at several prices), under it a full row for each price: how many are up at it and how
 -- many cheaper units are ahead of it ("first" when none: being undercut is this player's way of
@@ -729,7 +729,7 @@ end
 -- the left, money at the right. The rows are banded afresh under each header, the first banded, so
 -- a band only ever says "a price of this item". SOLD apart, each sale with what it pays: one is
 -- asked, the other coming. A row gathers every auction of ours at that price; one auction is
--- cancelled on the Yours page, where each is a row of its own and the cursor's.
+-- cancelled on the Posts page, where each is a row of its own and the cursor's.
 local UP_COLS = { { title = "up", side = "left" }, { title = "ahead", side = "left" }, { title = "each", dim = true }, { title = "asking" } }
 local FIRST = { 0.89, 0.77, 0.47 } -- "first": pale gold, the one mark in the table
 function behind.yours(lines)
@@ -847,7 +847,7 @@ end
 if WC.Companion and WC.Companion.AddTab then
 	WC.Companion.AddTab("Counter", function(p)
 		-- what the tab's places show changes with the plans, the purchases and posts, the reads, the
-		-- errands (Buying's wanted), the house, the mail, the bags (Sell's rows) and the gold
+		-- errands (Buy's wanted), the house, the mail, the bags (Sell's rows) and the gold
 		tool = WC.ToolPage(p, counter, "Counter",
 			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AH_LOOK", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN",
 				"ERRANDS_CHANGED", "MAIL_TAKE", "MAIL_SEND" },

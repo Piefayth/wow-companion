@@ -23,7 +23,7 @@ addon code was answered). `C_Mail` is refused.
 
 **Live listings** (what the house lists now; a scan or Blizzard's hourly snapshot is a past
 moment). Our pages read the house as the player uses them (Sell's row under the cursor,
-a Buy page, Buying's shelves and Find), one query at a time, and what they read is kept:
+a Buy page, Buy's shelves and Find), one query at a time, and what they read is kept:
 - `WC.Trade.LiveText(itemID[, house])` (agent Lua, through the strip), asking the house
   nothing: the newest look of that item at that house (default the house open, else the
   player's faction's), when it was read and how long ago, every unit the house listed, and its
@@ -81,8 +81,8 @@ the thumb), left and right move the asking price along the sellers (`WC.AuctionA
 `WCAuctionPost(key)` posts at), square holds a row back or puts it back; triangle opens the row's Sell page, where
 the player sets an exact price, how many (`WC.AuctionUnits(key)`) and how long (`WC.AuctionLasts(key)`), and where an
 item the reads have no price for (listed under NO PRICE) gets one. A post pressed there says its states on the row,
-not in chat (`WC.Trade.Posting()`, `WC.Trade.Posted()`, `WC.Trade.PostRefusal()` read them). Its Yours lists the player's auctions (beaten,
-first in line, running out; cross cancels, the cost said first), Buying the fund's open plans with
+not in chat (`WC.Trade.Posting()`, `WC.Trade.Posted()`, `WC.Trade.PostRefusal()` read them). Its Posts lists the player's auctions (beaten,
+first in line, running out; cross cancels, the cost said first), Buy the fund's open plans with
 room left (cross buys up to the plan's limit), the Inbox what the mail holds of the house's: point the player there
 instead of reading it for them.
 

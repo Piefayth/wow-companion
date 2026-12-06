@@ -12,7 +12,7 @@
 --     order; cross opens it.
 -- A mail's place: its money and each attachment a row, cross takes it (a COD's row pays it: the
 -- player's press, held, on the secure button, so the take runs inside it; no press while the gold is short);
--- last, Return or Delete (Blizzard's word for that mail), held as Yours' cancel is, the hold standing in
+-- last, Return or Delete (Blizzard's word for that mail), held as Posts' cancel is, the hold standing in
 -- for Blizzard's confirmation. Beside the rows, the whole mail, its letter too (mailLines). The page closes as the game closes
 -- that mail (taken empty, returned, deleted), or when its place no longer holds it; every press asks
 -- the mailbox again (WC.Mail's "Changed"), so none acts on another mail. A press that sent nothing, or

@@ -1,4 +1,4 @@
--- The Counter's Buying door and what it leads to (player/research/ah-browse-buy-design-2026-12-04.md):
+-- The Counter's Buy door and what it leads to (player/research/ah-browse-buy-design-2026-12-04.md):
 -- find from what was read, buy from what is live. Its places are pushed on the Counter tab's stack
 -- (AuctionCounter.lua, WC.ToolPage): the front (Find, offered by the fund, wanted, recent, the house's
 -- shelves, under usual, most sold, bought this visit), a list of items, and one item's Buy page: a
@@ -13,7 +13,7 @@
 -- opens on Usable). At the house, the house is asked too (WC.Trade.Browse): every shelf's place entered
 -- (a class, a kind, a slot: AuctionBuy's Filters, Blizzard's categories' filters), Find's words let go of; its answers join the catalogue as each browse ends, and the shelves are Blizzard's classes and
 -- kinds whatever the read held, so a house never read is browsed as well.
--- In full (moved from CLAUDE.md, 2026-12-06): `AuctionBuying.lua` Buying (find from what was read: its
+-- In full (moved from CLAUDE.md, 2026-12-06): `AuctionBuying.lua` Buy (find from what was read: its
 -- first row a field, cross focusing a box over it, the words' matches under it on the same page,
 -- circle clearing them; matched among the catalogue's names, each asked of the game once as the read's
 -- catalogue is built and filled in as it arrives (a name asked per letter matched only what the client
@@ -1124,9 +1124,9 @@ function X.BuyPlace(id, opts)
 	return place
 end
 
-X.offered, X.wanted = offered, wanted -- the Counter's Buying door says them beside it
--- The Buying front ----------------------------------------------------------------------------------
-X.front = { id = "buying", title = "Buying", layout = "full", empty = "never read",
+X.offered, X.wanted = offered, wanted -- the Counter's Buy door says them beside it
+-- The Buy front ------------------------------------------------------------------------------------
+X.front = { id = "buying", title = "Buy", layout = "full", empty = "never read",
 	head = function() return money(GetMoney()), readAge() end, progress = progress,
 	clear = function(tool)
 		if X.query == "" then return end
