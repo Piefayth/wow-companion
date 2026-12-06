@@ -497,23 +497,36 @@ local SHOWN = 8
 -- Each panel's label stands whether or not anything is under it; an empty run says so in one word.
 local behind = {}
 local function none(lines) lines[#lines + 1] = { text = "none", kind = "dim" } end
--- the house's reads the history holds, newest first. The last day's each on a line: when, whose (a
--- scan made in the game, or Blizzard's hourly), how many items it listed where the read is still
--- kept whole. The older ones by their age's words, how many each (70 lines of "4 d ago   scan" were
--- noise, the player, 2026-12-05).
+-- The local calendar day a time falls on, as a count of days (two times on one day give one number)
+local function dayOf(t)
+	local here, utc = date("*t", t), date("!*t", t)
+	local ahead = (here.hour - utc.hour) * 3600 + (here.min - utc.min) * 60
+	if here.yday ~= utc.yday then
+		-- the local date is the day after UTC's (or before it), across a year's end too
+		local later = (here.year > utc.year) or (here.year == utc.year and here.yday > utc.yday)
+		ahead = ahead + (later and 86400 or -86400)
+	end
+	return math.floor((t + ahead) / 86400)
+end
+-- The house's reads the history holds, newest first. Today's each on a line: when, whose (a scan
+-- made in the game, or Blizzard's hourly), how many items it listed. The earlier ones by their
+-- calendar day, how many reads each: Yesterday, then the weekday, past a week the date. Grouped by
+-- the day itself, never by an age's words ("35 h ago" and "2 d ago" were one day in two lines, the
+-- player, 2026-12-06). What it lists is what the history holds: every scan made in the game, and of
+-- Blizzard's hourly reads only those after the game's newest scan (Market's Reads).
 function behind.scan(lines)
 	lines.striped = true
-	lines[#lines + 1] = { text = "READS", value = "items", kind = "head" }
+	lines[#lines + 1] = { text = "TODAY", value = "items", kind = "head" }
 	local reads = Mk().Reads(house())
-	local now, older = time(), {}
+	local today, older = dayOf(time()), {}
 	for _, r in ipairs(reads) do
-		if now - r.taken < 86400 then
+		local day = dayOf(r.taken)
+		if day == today then
 			lines[#lines + 1] = { text = ("%s   %s"):format(ago(r.taken), r.hourly and "hourly" or "scan"),
 				value = r.items and WC.Style.Count(r.items) or nil }
 		else
-			local words = ago(r.taken)
 			local last = older[#older]
-			if last and last.words == words then last.n = last.n + 1 else older[#older + 1] = { words = words, n = 1 } end
+			if last and last.day == day then last.n = last.n + 1 else older[#older + 1] = { day = day, at = r.taken, n = 1 } end
 		end
 	end
 	if #lines == 1 then none(lines) end
@@ -524,7 +537,8 @@ function behind.scan(lines)
 			lines[#lines + 1] = { text = ("%d more"):format(#older - room), kind = "dim" }
 			break
 		end
-		lines[#lines + 1] = { text = g.words, value = tostring(g.n) }
+		local back = today - g.day
+		lines[#lines + 1] = { text = back == 1 and "Yesterday" or back < 7 and date("%A", g.at) or date("%b %d", g.at), value = tostring(g.n) }
 	end
 end
 function behind.selling(lines)

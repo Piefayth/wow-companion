@@ -557,7 +557,8 @@ def api_lua(cfg, now=None):
     """WowCompanionMarketAPI, Lua for the game (written into Sales.lua, which the toc
     already loads): per faction house, Blizzard's newest snapshot as a scan of Market's
     shape (`scan`, id `api:<house>@<first>`) and the history records after the game's
-    own newest and within HIST_DAYS (`history`, Market's { times, items }), so the
+    own newest and within HIST_DAYS (`history`, Market's { times, items }, and `listed`,
+    how many items each of those snapshots listed), so the
     Prices tab and every reader of WC.Market sees the houses as they were within the
     hour with no scan in the game (Market.lua reads the game's and these together).
     Only the houses played: about 6 MB for Horde and Neutral (2026-12-02)."""
@@ -590,11 +591,16 @@ def api_lua(cfg, now=None):
         since = max(int(now) - HIST_DAYS * 86400, newest.get(faction, 0) + 1)
         recs = hist_since(house, since)
         per = defaultdict(list)
+        listed = {}  # how many items each snapshot listed (a line with a price): Market's Reads says it
         for taken, p in recs:
+            listed[taken] = 0
             for line in open(p, encoding="utf-8"):
                 item, low, pairs, el, stock, gap = line.rstrip("\n").split("\t")
                 per[int(item)].append(f"{taken},{low},{pairs},{el},{stock},{gap}")
-        out.append("history = { times = { " + ", ".join(str(t) for t, _ in recs) + " }, items = {")
+                if low != "0":
+                    listed[taken] += 1
+        out.append("history = { times = { " + ", ".join(str(t) for t, _ in recs) + " }, listed = { "
+                   + ", ".join(f"[{t}] = {n}" for t, n in listed.items()) + " }, items = {")
         out.extend(f'[{item}] = "{";".join(r)}",' for item, r in sorted(per.items()))
         out.append("} } },")
     out.append("} }")

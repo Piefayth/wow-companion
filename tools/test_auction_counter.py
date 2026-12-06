@@ -1238,6 +1238,39 @@ def main():
     want("beside Yours: an item a header, each price a banded row under it, the totals apart", o["up_table"],
          "UP|Heavy Leather=2560c|#[10 12 180c 1800c]|[4 72 190c 760c]|_Stranglekelp|#[5 first* 40c 200c]|Total=2760c|SOLD=pays|Heavy Leather|#[2 nil nil 950c]")
     want("the Yours door counts what sold", o["yours_door"], "3 up, 1 sold")
+    want("a panel's label over nothing", o["up_empty"], "UP|none")
+    # Scan's panel: today's reads each on a line (when, whose, how many items), the earlier ones by
+    # their calendar day with how many reads, never by an age's words (two reads 25 hours old and one
+    # three days old: whichever local days those are here)
+    import time as clock
+    now = 1800000000
+    made = [(now - 3600, True, "7,000"), (now - 7200, False, "6,900"), (now - 90000, False, None), (now - 91000, False, None),
+            (now - 3 * 86400 - 100, False, None)]
+
+    def day(t):
+        return (t + clock.localtime(t).tm_gmtoff) // 86400
+    today, lines, groups = day(now), ["TODAY=items"], []
+    for t, hourly, items in made:
+        if day(t) == today:
+            age = now - t
+            words = "%d min ago" % round(age / 60) if age < 5400 else "%d h ago" % round(age / 3600)
+            lines.append(words + "   " + ("hourly" if hourly else "scan") + ("=" + items if items else ""))
+        elif groups and groups[-1][0] == day(t):
+            groups[-1][2] += 1
+        else:
+            groups.append([day(t), t, 1])
+    if len(lines) == 1:
+        lines.append("none")
+    if groups:
+        lines.append("EARLIER=reads")
+    for d, t, n in groups:
+        back = today - d
+        label = "Yesterday" if back == 1 else clock.strftime("%A" if back < 7 else "%b %d", clock.localtime(t))
+        lines.append(label + "=" + str(n))
+    want("Scan's panel: today's reads, then the earlier ones by calendar day", o["scan_panel"], "|".join(lines))
+    want("the band at the house: its banner, the house's light on", o["band_house"], "nil Interface\\Icons\\INV_BannerPVP_01 true false")
+    want("the band at the mailbox: the read's age and the banner, the mailbox's light on", o["band_mail"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false true")
+    want("the band at neither: both lights off", o["band_neither"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false false")
     want("Yours: the sold under their own label, what each pays, no cancel", o["yours_rows"],
          "BEATEN:Heavy Leather x10:180c:Cancel|:Heavy Leather x4:190c:Cancel|FIRST IN LINE:Stranglekelp x5:40c:Cancel|SOLD:Heavy Leather x2:950c:nil")
     want("Sell's headings on screen", o["sell_labels_shown"], "TO POST,HELD BACK")

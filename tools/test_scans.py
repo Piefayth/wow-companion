@@ -195,6 +195,51 @@ def check_tools():
         assert posted or any("deposit is unknown" in n for _, n in fund.notes), fund.notes
 
 
+MARKET_STANDIN = r"""
+local any = setmetatable({}, { __index = function() return function() end end })
+WC = { Saved = function() end, House = { Here = function() return "Horde" end, Cut = function() return 0.05 end },
+	Say = function() end, Send = function() end, Stats = { Middle = function() return nil end } }
+CreateFrame = function() return any end
+C_AuctionHouse = any
+C_Timer = { After = function() end }
+Enum = { ItemClass = { Weapon = 2, Armor = 4 } }
+C_Item = { GetItemInfoInstant = function(id) return id end }
+UnitFactionGroup = function() return "Horde" end
+WC.Provide = function() end
+"""
+
+
+def check_reads():
+    """Every read the game lists says how many items it listed: Blizzard's hourly ones from the
+    Lua the PC writes for the game (api_lua's `listed`), the game's own scans from the count its
+    history keeps beside each time; a scan recorded before the history kept counts says none.
+    Read through the real Market.lua (WC.Market.Reads), as the Auction tab's Scan panel reads it."""
+    from lupa import lua51
+    now = T0 + 19 * H + 600
+    text = auctions.api_lua(auctions.settings(), now=now)
+    lua = lua51.LuaRuntime()
+    lua.execute(MARKET_STANDIN)
+    # the game's own history: two scans older than every snapshot, the first from before counts were kept
+    lua.execute("WowCompanionMarketDB = { history = { Horde = { times = { %d, %d }, listed = { [%d] = 41 }, items = {} } } }"
+                % (T0 - 9 * H, T0 - 8 * H, T0 - 8 * H))
+    lua.execute(text)
+    lua.execute(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "addon", "WowCompanion_Market", "Market.lua"),
+                     encoding="utf-8").read())
+    reads = lua.eval("""(function()
+        local out = {}
+        for _, r in ipairs(WC.Market.Reads("Horde")) do
+            out[#out + 1] = r.taken .. ":" .. (r.hourly and "hourly" or "scan") .. ":" .. tostring(r.items)
+        end
+        return table.concat(out, " ")
+    end)()""").split()
+    hourly = [r for r in reads if ":hourly:" in r]
+    # every hourly read after the first snapshot has a record, and each lists the made-up market's two items
+    assert len(hourly) == 19, reads
+    assert all(r.endswith(":2") for r in hourly), hourly
+    assert reads[0].startswith("%d:hourly" % (T0 + 19 * H)), reads[0]
+    assert reads[-2:] == ["%d:scan:41" % (T0 - 8 * H), "%d:scan:nil" % (T0 - 9 * H)], reads[-2:]
+
+
 def check_no_client():
     os.remove(os.path.join(BASE, "blizzard.toml"))
     assert auctions.scans() == [] and not any(k.startswith("api:") for k in fresh())
@@ -209,6 +254,7 @@ if __name__ == "__main__":
         check_rule()
         check_kept()
         check_tools()
+        check_reads()
         check_once()
         check_no_client()
         print("scans: all checks pass")

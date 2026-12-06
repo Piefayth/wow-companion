@@ -24,7 +24,8 @@
 --
 -- WowCompanionMarketDB.history[house]: what those comparisons found, one record
 -- per scan, never trimmed: it is the price database.
---   { times = { taken, ... }, items = { [itemID] = "taken,low,each:units ...,eligible,stock,gap;..." } }
+--   { times = { taken, ... }, listed = { [taken] = how many items that scan listed },
+--     items = { [itemID] = "taken,low,each:units ...,eligible,stock,gap;..." } }
 -- low the lowest price each (0: none listed); each:units the units proven to
 -- have left at that price since the scan before: at each price, those that
 -- could not have expired by this scan, less all now listed there (any of them
@@ -232,6 +233,12 @@ local function record(scan, prev, done)
 	db.history[scan.house] = h
 	local mine, cancels = WC.Trade.Mine(scan.house, prev and prev.taken or scan.taken, scan.taken)
 	h.times[#h.times + 1] = scan.taken
+	-- how many items the read listed, beside its time: the scan itself is kept only a while, and a
+	-- page that lists the reads says each one's size (WC.Market.Reads)
+	local n = 0
+	for _ in pairs(scan.items) do n = n + 1 end
+	h.listed = h.listed or {}
+	h.listed[scan.taken] = n
 	local ids, seen = {}, {}
 	for _, from in ipairs({ scan.items, prev and prev.items or {}, h.items }) do
 		for id in pairs(from) do
@@ -563,12 +570,18 @@ WC.Market = {
 		return out
 	end,
 	-- every read of a house the history holds, newest first: { taken, hourly (Blizzard's snapshot,
-	-- else a scan made in the game), items (how many it listed: of the reads still kept whole) }
+	-- else a scan made in the game), items (how many items it listed: the history's own count of it,
+	-- else counted from the read where it is still kept whole; nil for a scan recorded before the
+	-- history kept counts) }. Blizzard's are those the PC wrote for the game: after the game's own
+	-- newest scan and within two days (tools/auctions.py), never every hourly read there was.
 	Reads = function(h)
 		local out, at = {}, {}
 		local hist = historyOf(h)
+		local own = hist and hist.own and hist.own.listed or {}
+		local theirs = api(h) and api(h).history and api(h).history.listed or {}
 		for i, t in ipairs(hist and hist.times or {}) do
-			at[t] = { taken = t, hourly = i > hist.n }
+			local hourly = i > hist.n
+			at[t] = { taken = t, hourly = hourly, items = hourly and theirs[t] or own[t] }
 			out[#out + 1] = at[t]
 		end
 		for _, s in ipairs(WC.Market.Scans(h)) do
@@ -582,7 +595,7 @@ WC.Market = {
 				for _ in pairs(s.items) do n = n + 1 end
 				listed[s] = n
 			end
-			r.items = listed[s]
+			r.items = r.items or listed[s]
 		end
 		table.sort(out, function(a, b) return a.taken > b.taken end)
 		return out
