@@ -1607,15 +1607,6 @@ function Style.List(content, onEnter, onPress, onMenu)
 		return row
 	end
 
-	-- A row's full height: a name over one line of detail. A row with a value at its right and no
-	-- detail under it is as tall (a page's Quantity and Buy beside a list's items: the player,
-	-- 2026-12-05, "thinner than the rest looks bad"), its words in its middle.
-	local full
-	local function fullHigh()
-		full = full or math.floor(2 * PAD + high("row", "X", 1000, 1) + GAP + high("caption", "X", 1000, 1) + 0.5)
-		return full
-	end
-
 	-- an entry's height at the list's width, from its words alone (kept on it while they and the width
 	-- are the same: a list of thousands is measured once, never at every draw)
 	local function measure(e, w, tail0, inline)
@@ -1639,7 +1630,6 @@ function Style.List(content, onEnter, onPress, onMenu)
 			if detail ~= "" then h = h + GAP + high("caption", detail, room, 2) end
 		end
 		if size then h = math.max(h, size + 8) end
-		if e.right or e.money or e.number then h = math.max(h, fullHigh()) end
 		h = math.floor(h + 0.5)
 		e._mw, e._mt, e._mi, e._mn, e._md, e._mr, e._mh = w, tail0, inline, e.name, e.detail, e.right, h
 		return h

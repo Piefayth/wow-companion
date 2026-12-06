@@ -455,7 +455,12 @@ function counter.items()
 		right = post > 0 and money(about) or nil, icon = SELLING_ICON, go = selling, dim = post == 0 }
 	out[#out + 1] = { key = "yours", name = "Yours", detail = active > 0 and ("%d up, %d beaten"):format(active, beat) or "none",
 		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = active == 0 }
-	out[#out + 1] = { key = "buying", name = "Buying",
+	-- its count as its siblings': what the fund offers and what errands want (a door with no line
+	-- under its name stood thinner than the rest, the player, 2026-12-05)
+	local offered, wanted, asks = #X.offered(), #X.wanted(), {}
+	if offered > 0 then asks[#asks + 1] = ("%d offered"):format(offered) end
+	if wanted > 0 then asks[#asks + 1] = ("%d wanted"):format(wanted) end
+	out[#out + 1] = { key = "buying", name = "Buying", detail = #asks > 0 and table.concat(asks, ", ") or "none",
 		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = X.front }
 	out[#out + 1] = { key = "collect", name = "Collect", detail = w.unknown and ("unknown since %s"):format(ago(w.asOf)) or #w.rows > 0 and ("%d waiting"):format(#w.rows) or "none",
 		right = w.money > 0 and money(w.money) or nil, icon = COLLECT_ICON, go = collect, dim = #w.rows == 0, label = "AT THE MAILBOX" }
