@@ -1298,6 +1298,46 @@ do
 		end
 		WC.AuctionPlan = plan
 		out.sell_panel_seen = #faults == 0 and "held" or table.concat(faults, "; ", 1, math.min(6, #faults))
+		-- the same part behind every door: long runs behind Buy, the Inbox and Errands, at every height,
+		-- lay no word under the panel's foot, show each run's label, and say what a cut run leaves out
+		local others = {}
+		local waiting, atHouse = WC.Mail.Waiting, WC.Errands.AtHouse
+		local many = { rows = {}, money = 5 }
+		for i = 1, 12 do
+			many.rows[#many.rows + 1] = { kind = "sold", id = 2318, name = "Sold " .. i, units = 1, money = 5 }
+		end
+		for i = 1, 12 do many.rows[#many.rows + 1] = { kind = "bought", id = 4234, name = "Bought " .. i, units = 1 } end
+		WC.Mail.Waiting = function() return many end
+		WC.AuctionBuying.Offer("MANY", function()
+			local rows = {}
+			for i = 1, 12 do rows[i] = { id = 2318, units = i } end
+			return rows
+		end)
+		local errs = {}
+		for i = 1, 12 do errs[i] = { id = 100 + i, text = "Errand " .. i, done = { bought = { item = 4234, count = 5, got = 2 } } } end
+		WC.Errands.AtHouse = function() return errs end
+		for _, door in ipairs({ { "buying", { "MANY", "WANTED" } }, { "inbox", { "SOLD", "BOUGHT" } }, { "errands", { "OPEN" } } }) do
+			for high = 240, 640, 40 do
+				detail:SetHeight(high)
+				tool.chosen = door[1]
+				tool:Draw()
+				local seen, more = {}, 0
+				for _, r in ipairs(REGIONS) do
+					if r.parent == detail and r.kind == "FontString" and r.shown and r.points[1] and r.points[1][2] == detail and (r.text or "") ~= "" then
+						if (r.points[1][5] or 0) - 16 < -high then others[#others + 1] = ("%s %d: %s under the foot"):format(door[1], high, r.text) end
+						seen[r.text] = true
+						if r.text:find("^%d+ more$") then more = more + 1 end
+					end
+				end
+				for _, label in ipairs(door[2]) do
+					if not seen[label] then others[#others + 1] = ("%s %d: %s not in sight"):format(door[1], high, label) end
+				end
+				if high == 240 and more == 0 then others[#others + 1] = door[1] .. ": a low panel cut nothing, or did not say so" end
+			end
+		end
+		WC.Mail.Waiting, WC.Errands.AtHouse = waiting, atHouse
+		WC.AuctionBuying.Offer("MANY", nil)
+		out.door_panels_seen = #others == 0 and "held" or table.concat(others, "; ", 1, math.min(6, #others))
 		detail:SetHeight(high0)
 		PLAN = kept
 		tool:Draw()
@@ -2826,6 +2866,7 @@ def main():
          "sell:a[NO PRICE],sell:c,sell:b[HELD BACK] no deposit named")
     want("beside Sell, in a panel of any height: both runs in sight, nothing under its foot, a run cut says how many more",
          o["sell_panel_seen"], "held")
+    want("the same behind Buy, the Inbox and Errands (the one part)", o["door_panels_seen"], "held")
     want("on Sell each is a row under its heading with its reason", o["sell_rows_held"],
          "sell:78[NO PRICE],sell:4234[HELD BACK] under +25%")
     want("beside Sell: the one table part (columns, pictures, cells, bands), the total on its rule", o["sell_table"],

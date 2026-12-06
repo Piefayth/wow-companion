@@ -636,11 +636,46 @@ function counter.items()
 end
 -- beside the doors, what is behind the one under the cursor (the Counter alone was barren, the
 -- player, 2026-12-05): Scan's state, Sell's rows to post and their total, Posts' auctions up,
--- Buy's offers and wants, the Inbox's waiting mail; at most SHOWN of each
+-- Buy's offers and wants, the Inbox's waiting mail; at most SHOWN of each, and no more than the
+-- panel's rows hold (layRuns)
 local SHOWN = 8
 -- Each panel's label stands whether or not anything is under it; an empty run says so in one word.
 local behind = {}
 local function none(lines) lines[#lines + 1] = { text = "none", kind = "dim" } end
+-- A door's panel is runs of lines, each under its label, and all of it keeps to the panel's rows (the
+-- panel cuts what runs past its foot: a second run stood under it whenever the first was long, and a
+-- fixed eight a run overran a low panel): each run as many as SHOWN, the longest shown giving way a
+-- line at a time until they fit; a run cut says how many more, an empty one "none". The one part of
+-- every door's panel (Sell, Buy, the Inbox, Errands): layRuns(lines, runs), runs = { { label, items,
+-- line = fn(item) -> its line, pictured (its lines carry a picture: taller than a row), total (a
+-- line after it: a sum on its rule) } ... }. In the table's rows (ToolPage's TableFit): the first
+-- label 2 with a table's titles under it, each later label 1.75, a total 1 and its rule's room.
+local function layRuns(lines, runs)
+	local fits, gap, pictured = tool:TableFit()
+	local shown = {}
+	for i, r in ipairs(runs) do shown[i] = math.min(#r.items, SHOWN) end
+	local function rows()
+		local sum = 0
+		for i, r in ipairs(runs) do
+			sum = sum + (i > 1 and 1.75 or lines.cols and 2 or 1) + (#r.items == 0 and 1 or shown[i] * (r.pictured and pictured or 1))
+				+ (shown[i] < #r.items and 1 or 0) + (r.total and 1 + gap or 0)
+		end
+		return sum
+	end
+	while rows() > fits do
+		local most = 1
+		for i = 2, #runs do if shown[i] > shown[most] then most = i end end
+		if shown[most] == 0 then break end
+		shown[most] = shown[most] - 1
+	end
+	for i, r in ipairs(runs) do
+		lines[#lines + 1] = { text = r.label, kind = "head", cols = i == 1 and lines.cols ~= nil or nil }
+		if #r.items == 0 then none(lines) end
+		for k = 1, shown[i] do lines[#lines + 1] = r.line(r.items[k]) end
+		if shown[i] < #r.items then lines[#lines + 1] = { text = ("%d more"):format(#r.items - shown[i]), kind = "dim" } end
+		if r.total then lines[#lines + 1] = r.total end
+	end
+end
 -- The local calendar day a time falls on, as a count of days (two times on one day give one number)
 local function dayOf(t)
 	local here, utc = date("*t", t), date("!*t", t)
@@ -727,33 +762,15 @@ function behind.selling(lines)
 			rest[#rest + 1] = e
 		end
 	end
-	-- both runs within the panel's rows (it cuts what runs past its foot: NOT TO POST stood under it
-	-- whenever TO POST was long): each as many as SHOWN, the longer giving way a line at a time until
-	-- they fit; a run cut says how many more. In the table's rows: a label with its titles 2, one
-	-- after the first 1.75, an item's line (its picture) `pictured`, a total 1 and its rule's room
-	local fits, gap, pictured = tool:TableFit()
-	local a, b = math.min(#posts, SHOWN), math.min(#rest, SHOWN)
-	local function rows()
-		return 2 + (#posts == 0 and 1 or a * pictured) + (a < #posts and 1 or 0) + (#posts > 1 and 1 + gap or 0)
-			+ (#rest > 0 and 1.75 + b * pictured + (b < #rest and 1 or 0) or 0)
+	local runs = { { label = "TO POST", items = posts, pictured = true,
+		line = function(e) return itemLine(e.id, e.name, e.q, money((WC.AuctionAsking(e.key) or e.p) * e.q)) end,
+		total = #posts > 1 and { text = "Total", value = money(total), kind = "title" } or nil } }
+	if #rest > 0 then
+		runs[2] = { label = "NOT TO POST", items = rest, pictured = true, line = function(e)
+			return { text = e.name or itemName(e.id) or WAIT, icon = C_Item.GetItemIconByID(e.id), value = e.why }
+		end }
 	end
-	while rows() > fits and a + b > 0 do
-		if a >= b then a = a - 1 else b = b - 1 end
-	end
-	lines[#lines + 1] = { text = "TO POST", kind = "head", cols = true }
-	for i = 1, a do
-		local e = posts[i]
-		lines[#lines + 1] = itemLine(e.id, e.name, e.q, money((WC.AuctionAsking(e.key) or e.p) * e.q))
-	end
-	if a < #posts then lines[#lines + 1] = { text = ("%d more"):format(#posts - a), kind = "dim" } end
-	if #posts > 1 then lines[#lines + 1] = { text = "Total", value = money(total), kind = "title" } end
-	if #posts == 0 then none(lines) end
-	if #rest > 0 then lines[#lines + 1] = { text = "NOT TO POST", kind = "head" } end
-	for i = 1, b do
-		local e = rest[i]
-		lines[#lines + 1] = { text = e.name or itemName(e.id) or WAIT, icon = C_Item.GetItemIconByID(e.id), value = e.why }
-	end
-	if b < #rest then lines[#lines + 1] = { text = ("%d more"):format(#rest - b), kind = "dim" } end
+	layRuns(lines, runs)
 end
 -- How many units other sellers have up cheaper than a price of ours: the queue in front of it (the
 -- house fills the cheapest first). Being undercut is this player's way of posting, so it is said as
@@ -838,52 +855,36 @@ function behind.yours(lines)
 end
 function behind.buying(lines)
 	itemTable(lines, "limit")
+	local function line(o) return itemLine(o.id, nil, o.units, o.limit and money(o.limit) or nil) end
 	local runs = {}
-	for _, run in ipairs(X.offered()) do runs[#runs + 1] = { run.rows, run.label } end
-	runs[#runs + 1] = { X.wanted(), "WANTED" }
-	for k, run in ipairs(runs) do
-		lines[#lines + 1] = { text = run[2], kind = "head", cols = k == 1 }
-		if #run[1] == 0 then none(lines) end
-		for i, o in ipairs(run[1]) do
-			if i <= SHOWN then lines[#lines + 1] = itemLine(o.id, nil, o.units, o.limit and money(o.limit) or nil) end
-		end
-		if #run[1] > SHOWN then lines[#lines + 1] = { text = ("%d more"):format(#run[1] - SHOWN), kind = "dim" } end
-	end
+	for _, run in ipairs(X.offered()) do runs[#runs + 1] = { label = run.label, items = run.rows, pictured = true, line = line } end
+	runs[#runs + 1] = { label = "WANTED", items = X.wanted(), pictured = true, line = line }
+	layRuns(lines, runs)
 end
 function behind.inbox(lines)
 	itemTable(lines, "money")
 	local w = WC.Mail.Waiting()
 	local LABEL = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK" }
-	local last
-	if #w.rows == 0 then
-		lines[#lines + 1] = { text = "WAITING", kind = "head" }
-		none(lines)
-	end
-	for i, r in ipairs(w.rows) do
-		if i > SHOWN then
-			lines[#lines + 1] = { text = ("%d more"):format(#w.rows - SHOWN), kind = "dim" }
-			break
+	local function line(r) return itemLine(r.id, r.name, r.units or 1, r.money and r.money > 0 and money(r.money) or nil) end
+	-- a run a kind, as the mail's rows come (each kind's together)
+	local runs = {}
+	for _, r in ipairs(w.rows) do
+		local run = runs[#runs]
+		if not (run and run.kind == r.kind) then
+			run = { kind = r.kind, label = LABEL[r.kind] or r.kind, items = {}, pictured = true, line = line }
+			runs[#runs + 1] = run
 		end
-		if r.kind ~= last then
-			lines[#lines + 1] = { text = LABEL[r.kind] or r.kind, kind = "head", cols = last == nil }
-			last = r.kind
-		end
-		lines[#lines + 1] = itemLine(r.id, r.name, r.units or 1, r.money and r.money > 0 and money(r.money) or nil)
+		run.items[#run.items + 1] = r
 	end
-	if w.money > 0 and #w.rows > 1 then lines[#lines + 1] = { text = "Total", value = money(w.money), kind = "title" } end
+	if #runs == 0 then runs[1] = { label = "WAITING", items = {}, line = line } end
+	if w.money > 0 and #w.rows > 1 then runs[#runs].total = { text = "Total", value = money(w.money), kind = "title" } end
+	layRuns(lines, runs)
 end
 function behind.errands(lines)
-	lines[#lines + 1] = { text = "OPEN", kind = "head" }
-	local list = houseErrands()
-	if #list == 0 then none(lines) end
-	for i, e in ipairs(list) do
-		if i > SHOWN then
-			lines[#lines + 1] = { text = ("%d more"):format(#list - SHOWN), kind = "dim" }
-			break
-		end
+	layRuns(lines, { { label = "OPEN", items = houseErrands(), line = function(e)
 		local why = WC.Errands.FailedWhy(e)
-		lines[#lines + 1] = { text = e.text or WAIT, value = why or progressWords(WC.Errands.Progress(e)), kind = why and "bad" or nil }
-	end
+		return { text = e.text or WAIT, value = why or progressWords(WC.Errands.Progress(e)), kind = why and "bad" or nil }
+	end } })
 end
 function counter.panel(t, item)
 	local lines = {}
