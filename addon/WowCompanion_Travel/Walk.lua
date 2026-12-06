@@ -199,13 +199,14 @@ local function tileAt(inst, d, gx, gy, more)
 end
 
 local function cellOf(gx, gy) return (gx % 128) * 128 + gy % 128 end
--- a surface's place as one number, and back
-local function node(gx, gy, ord) return (gx * 16384 + gy) * 256 + ord end
+-- a surface's place as one number, and back (a map's cells run from -4096 to 4095 each way)
+local OFF = 4096
+local function node(gx, gy, ord) return ((gx + OFF) * 16384 + gy + OFF) * 256 + ord end
 local function unnode(id)
 	local ord = id % 256
 	local r = (id - ord) / 256
 	local gy = r % 16384
-	return (r - gy) / 16384, gy, ord
+	return (r - gy) / 16384 - OFF, gy - OFF, ord
 end
 local function count(t, c) return t.empty and 0 or t.first[c + 1] - t.first[c] end
 
@@ -328,17 +329,26 @@ local function sight(inst, d, X0, Y0, set, X1, Y1, ord, speeds, more)
 	return seconds + (1 - prev) * len / v
 end
 
--- the components reached from the set of components from, by walking and the map's drops
-local function reachable(d, from)
-	local got, queue, head = {}, {}, 1
+-- the components a walk from the components of from reaches (walking, and the map's drops from each), one
+-- component a call while more(), until every one of want is reached or none is left: true when done
+local function reaching(from)
+	local r = { got = {}, queue = {}, head = 1 }
 	for c in pairs(from) do
-		got[c] = true
-		queue[#queue + 1] = c
+		r.got[c] = true
+		r.queue[#r.queue + 1] = c
 	end
+	return r
+end
+local function reachSome(d, r, want, more)
+	local got, queue = r.got, r.queue
 	local drops, cnt = d.dropBytes, d.dropCount
-	while head <= #queue do
-		local c = queue[head]
-		head = head + 1
+	while true do
+		local all = true
+		for c in pairs(want) do if not got[c] then all = false end end
+		if all or r.head > #queue then return true end
+		if not more() then return false end
+		local c = queue[r.head]
+		r.head = r.head + 1
 		local lo, hi = 1, cnt + 1
 		while lo < hi do
 			local mid = floor((lo + hi) / 2)
@@ -353,7 +363,6 @@ local function reachable(d, from)
 			lo = lo + 1
 		end
 	end
-	return got
 end
 
 -- the ordinals of the cell a place stands in it may be on: the surface nearest its height, every one
@@ -381,7 +390,7 @@ function T.Walk(from, to, speeds)
 	local inst = from.c
 	local X0, Y0, X1, Y1 = from.x / CS, from.y / CS, to.x / CS, to.y / CS
 	local sgx, sgy, egx, egy = floor(X0), floor(Y0), floor(X1), floor(Y1)
-	local d, starts, goals
+	local d, starts, ends, goals, reach
 	local heap, hf, hg, g, parent, fell, closed = {}, {}, {}, {}, {}, {}, {}
 	local stage = "maps"
 	local path, pull, pulls
@@ -520,16 +529,22 @@ function T.Walk(from, to, speeds)
 				local ts = tileAt(inst, d, sgx, sgy, more)
 				local te = ts and tileAt(inst, d, egx, egy, more)
 				if not te then return false end
-				starts, goals = standing(ts, cellOf(sgx, sgy), from.z), {}
-				local comps, want = {}, false
+				starts, ends = standing(ts, cellOf(sgx, sgy), from.z), {}
+				local comps = {}
 				for _, o in ipairs(starts) do comps[comp(ts, ts.first[cellOf(sgx, sgy)] + o)] = true end
-				local can = reachable(d, comps)
-				for _, o in ipairs(standing(te, cellOf(egx, egy), to.z)) do
-					if can[comp(te, te.first[cellOf(egx, egy)] + o)] then
-						goals[o], want = true, true
-					end
+				for _, o in ipairs(standing(te, cellOf(egx, egy), to.z)) do ends[o] = comp(te, te.first[cellOf(egx, egy)] + o) end
+				reach, stage = reaching(comps), "reach"
+			elseif stage == "reach" then
+				local want = {}
+				for _, c in pairs(ends) do want[c] = true end
+				if not reachSome(d, reach, want, more) then return false end
+				goals = {}
+				local any = false
+				for o, c in pairs(ends) do
+					if reach.got[c] then goals[o], any = true, true end
 				end
-				if not want then
+				reach = nil
+				if not any then
 					stage = "done"
 					return true
 				end
