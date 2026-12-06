@@ -36,40 +36,39 @@ def folder(map_id, sub, version=None):
     return os.path.join(casc.HOME, version, "%d-%d" % (map_id, sub))
 
 
+def _key(i, j, z, sub):
+    """A node's place as one number: its sample (i, j in its tile's frame, 0 to 128 sub) and height; under 2 ** 32,
+    so a height in it keeps a millionth of a yard."""
+    return (np.asarray(i, np.int64) * (128 * sub) + np.asarray(j, np.int64)) * K + z + ZOFF
+
+
 def band(t, sub=surfaces.SUB):
-    """A tile's band made searchable by sample and height: (its samples, the keys of its nodes sorted, the rows of
-    t["band"] in that order). A key is the rank of the node's sample among the band's and its height, so a
-    height keeps a thousandth of a millimetre where a key of the sample's own number would round it to 1/16 yd."""
+    """A tile's band made searchable: (the keys of its nodes sorted, the rows of t["band"] in that order)."""
     b = t["band"]
-    sample = b[:, 0].astype(np.int64) * (128 * sub) + b[:, 1].astype(np.int64)
-    samples = np.unique(sample)
-    key = np.searchsorted(samples, sample) * K + b[:, 2] + ZOFF
+    key = _key(b[:, 0], b[:, 1], b[:, 2], sub)
     order = np.argsort(key, kind="stable")
-    return samples, key[order], order
+    return key[order], order
 
 
 def match(bnd, i, j, z, sub=surfaces.SUB):
-    """The row of the band's node at each sample (i, j: integers in the band tile's frame) and height z (to
-    SAME), -1 where it holds none."""
-    samples, keys, order = bnd
+    """The row of the band's node at each sample (i, j in the band tile's frame) and height z (to SAME), -1 where
+    it holds none."""
+    keys, order = bnd
     got = np.full(len(z), -1, np.int64)
     if not len(keys):
         return got
-    sample = np.asarray(i, np.int64) * (128 * sub) + np.asarray(j, np.int64)
-    rank = np.minimum(np.searchsorted(samples, sample), len(samples) - 1)
-    there = samples[rank] == sample
-    want = rank * K + z + ZOFF
+    want = _key(i, j, z, sub)
     at = np.searchsorted(keys, want)
     for off in (-1, 0):
         k = np.clip(at + off, 0, len(keys) - 1)
-        ok = there & (np.abs(keys[k] - want) <= SAME) & (got < 0)
+        ok = (np.abs(keys[k] - want) <= SAME) & (got < 0)
         got[ok] = order[k[ok]]
     return got
 
 
 def steps(tiles, bands, sub=surfaces.SUB):
-    """Each tile's cell steps as the packs keep them, and how many over an edge lead off the maps (to a tile
-    the map has none of). "walks" (n, 3): a surface, its way (0 along +u, 1 along +v) and the surface stepped
+    """Each tile's cell steps as the packs keep them, and how many of those it keeps over an edge lead off the
+    maps (to a tile the map has none of). "walks" (n, 3): a surface, its way (0 along +u, 1 along +v) and the surface stepped
     to as its ordinal among its cell's; "falls" (n, 4): a surface, its way (0 +u, 1 +v, 2 -u, 3 -v), the
     cells along it (0: in its own cell) and the ordinal of the surface landed on. One that ends over the
     tile's edge ends at a margin node (surfaces.build), which is the neighbour's own node of that sample, so

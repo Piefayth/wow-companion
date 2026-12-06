@@ -36,20 +36,15 @@ group, each needing `Harvest_Checklist` (so a dictation install, without the Age
   uint32 as byte planes, sorted by the component left; parts a byte a tile, the part holding it);
 - `Compendium_Walk<map>_<n>`: `Tiles.lua`, about 2 MB of tiles into that table.
 
-A tile is one string, zlib in base64 (`C_EncodingUtil.DecodeBase64`, `DecompressString`):
-
-    n         uint32            surfaces, in order of cell (I * 128 + J) then height
-    counts    16384 x uint8     surfaces of each cell
-    z         n x int16         quarter yards, each the difference from the one before (two byte planes)
-    kind      n x uint8         1 ground, 2 water
-    comp      n x uint16        an index into the tile's components (two byte planes)
-    comps     uint16, then that many uint32 (four byte planes): the map's component numbers
+A tile is one string, zlib in base64 (`C_EncodingUtil.DecodeBase64`, `DecompressString`), its bytes
+as `tools/nav/pack.py`'s header says: its surfaces (a cell's nodes joined inside the cell) with their
+heights, kinds and components, then the cell steps between them.
 
 Kalimdor 13.8 MB in 8 addons, the Eastern Kingdoms 10.7 MB in 6 (build 1.60.1.71309).
 
 ## The reader
 
-`addon/Harvest_Checklist/Sources.lua` is the only reader (`tools/test_walkmaps.py` holds it to
+`addon/Harvest_Checklist/Sources.lua` reads all but the cell steps (`tools/test_walkmaps.py` holds it to
 `pack.py` under Lua 5.1):
 
 - the map's addon is loaded when the map is first asked about, a part when a tile in it is: one

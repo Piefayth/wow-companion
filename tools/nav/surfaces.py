@@ -80,9 +80,12 @@ def widen(around):
     T = np.zeros((n, n), bool)
     Z = np.full((n + 1, n + 1), np.nan, np.float32)
     Kd = np.zeros((n, n), np.uint8)
-    # a neighbour gives its quads nearest us; ours last, so a shared line is ours
+    # a neighbour gives its quads nearest us, laid in order of (du, dv): a line or corner tiles share is the same
+    # tile's (the one furthest along u, then v; a liquid's, the furthest that has one there) in every build that
+    # holds it, so tiles side by side work out the samples they share the same (two tiles' liquids can differ on
+    # their shared line)
     part = {-1: (128 - PAD, 128, 0), 0: (0, 128, PAD), 1: (0, PAD, PAD + 128)}
-    for du, dv in sorted(around, key=lambda k: k == (0, 0)):
+    for du, dv in sorted(around):
         q = around[du, dv]
         if q is None:
             continue

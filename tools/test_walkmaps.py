@@ -243,7 +243,7 @@ def packed():
         t = lv[key]
         check("pack: a tile unpacks to what went in", (cell == t["cell"]).all() and (z == t["z"]).all() and (kind == t["kind"]).all() and (comp == t["comp"]).all())
         check("pack: a tile's cell steps unpack to what went in",
-              (np.unique(walks, axis=0) == t["walks"]).all() and (np.unique(falls, axis=0) == t["falls"]).all() and len(walks) == len(t["walks"]))
+              (np.unique(walks, axis=0) == t["walks"]).all() and (np.unique(falls, axis=0) == t["falls"]).all() and len(walks) == len(t["walks"]) and len(falls) == len(t["falls"]))
     lua = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
     wrap = lua.eval("function(f) return function(...) return f(...) end end")
     inflate = wrap(lambda s: zlib.decompress(base64.b64decode(s)).decode("latin-1"))
@@ -344,7 +344,7 @@ def packed():
 def main():
     # 1
     out = build(Flat(lambda x, y: 7.0))
-    check("flat: a level in every cell", len(out["cell"]) == 128 * 128 and (out["z"] == 7.0).all())
+    check("flat: a surface in every cell", len(out["cell"]) == 128 * 128 and (out["z"] == 7.0).all())
     check("flat: one component", int(out["comps"][0]) == 1 and len(out["drops"]) == 0)
     t, st = steps_of(out)
     check("flat: each cell steps to the next along u and along v, nothing else",
@@ -428,7 +428,7 @@ def main():
     bridge = Flat().quad((100, 100, 10), (140, 100, 10), (140, 140, 10), (100, 140, 10))
     out = build(bridge)
     got = surfaces_at(out, int(120 / UNIT), int(120 / UNIT))
-    check("a floor over the ground: two levels at 0 and 10", [round(z) for z, _ in got] == [0, 10])
+    check("a floor over the ground: two surfaces at 0 and 10", [round(z) for z, _ in got] == [0, 10])
     t, st = steps_of(out)
     zs = lambda e: float(t["z"][e[1]])
     walks = [(zs(a), zs(b)) for k, a, b in st if k == "walk"]
@@ -443,11 +443,11 @@ def main():
     # a slab 4 yards thick: its top faces up, its underside down (wound the other way), as a building's are
     slab = bridge.quad((100, 100, 6), (100, 140, 6), (140, 140, 6), (140, 100, 6))
     got = surfaces_at(build(slab), int(120 / UNIT), int(120 / UNIT))
-    check("a slab's underside is no floor: levels at 0 and 10 only", [round(z) for z, _ in got] == [0, 10])
+    check("a slab's underside is no floor: surfaces at 0 and 10 only", [round(z) for z, _ in got] == [0, 10])
 
     # 6
     got = surfaces_at(build(Flat(lambda x, y: -10.0).water(0.0)), 50, 50)
-    check("deep water: a water level on the surface", got == [(0.0, surfaces.WATER)])
+    check("deep water: a water surface", got == [(0.0, surfaces.WATER)])
     got = surfaces_at(build(Flat(lambda x, y: -0.5).water(0.0)), 50, 50)
     check("shallow water: the ground", got == [(-0.5, surfaces.GROUND)])
     got = surfaces_at(build(Flat(lambda x, y: -10.0).water(0.0, 2)), 50, 50)
@@ -521,6 +521,15 @@ def main():
     got = surfaces_at(out, int(120 / UNIT), int(120 / UNIT))
     check("a floor over walled-in ground: two surfaces, the floor of a component before the ground's, sorted by height",
           [round(z) for z, _ in got] == [0, 10] and len(comps_at(out, int(120 / UNIT), int(120 / UNIT))) == 2)
+    # two tiles' water a tenth of a yard apart on their shared line: each build of the samples they share the same
+    A, North = Flat(lambda x, y: -10.0).water(0.0), Flat(lambda x, y: -10.0, TILE, 0.0).water(0.1)
+    built = {(5, 5): build(A, around={(1, 0): North}), (5, 4): build(North, TILE, 0.0, around={(-1, 0): A})}
+    try:
+        out, whole, counts = reach.solve(built)
+        same = counts["margin nodes"] == counts["of them the neighbour's own"] > 0
+    except ValueError:
+        same = False
+    check("two tiles whose liquids differ on their shared line: every margin node its neighbour's own", same)
     pier = Flat().quad((TILE - 10, 100, 3), (TILE + 20, 100, 3), (TILE + 20, 110, 3), (TILE - 10, 110, 3))
     out, whole, counts = reach.solve({(5, 5): build(pier)})
     check("a model past the tile's edge where the map has no tile: its steps off the maps counted",

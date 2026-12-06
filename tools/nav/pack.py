@@ -9,8 +9,8 @@
         Kalimdor is 13.8 MB in 8 addons, the Eastern Kingdoms 10.7 MB in 6 (build 71309); each needs the Compendium
         (Harvest_Checklist) and is in the WowCompanion group.
 
-    tile_bytes(cell, z, kind, comp, walks, falls) -> a tile's bytes before compression; read back by Sources.lua
-    and by unpack_tile here (tools/test_walkmaps.py holds the two to each other)
+    tile_bytes(cell, z, kind, comp, walks, falls) -> a tile's bytes before compression; read back whole by
+    unpack_tile here, and up to the steps by Sources.lua (tools/test_walkmaps.py holds each to what was packed)
 
 A tile's bytes (little endian), its surfaces in order of cell (I * 128 + J) then height:
     n         uint32   surfaces
@@ -23,9 +23,9 @@ A tile's bytes (little endian), its surfaces in order of cell (I * 128 + J) then
     steps     the cell steps (surfaces.py, reach.steps), a surface's in the order of the surfaces: n x uint8, how many
               it steps to in the cell further along u (I + 1; past I = 127, I = 0 of the tile north, ty - 1); n x uint8,
               along v (J + 1; past 127, the tile west, tx - 1); n x uint8, how many it drops to; then each step
-              along u, then along v, the surface stepped to as its ordinal among its cell's (uint8); then each drop's
-              way (uint8: 16 x way + the cells along it; ways u+, v+, u-, v-) and the ordinal of the surface it
-              lands on in that cell (uint8). A step goes both ways and is kept once, by the cell it leaves along +u
+              along u, then along v, the surface stepped to as its ordinal among its cell's (uint8); then each
+              drop's way (uint8: 16 x way + the cells along it; ways u+, v+, u-, v-); then each drop's ordinal
+              of the surface it lands on in that cell (uint8). A step goes both ways and is kept once, by the cell it leaves along +u
               or +v; a drop goes one way, kept by the cell it leaves.
 The map's part: reach (a byte a component: 2 walked to from a fixed place, 1 by a drop only, 0 not) and drops
 (pairs of uint32 as planes: a component a fall leaves, the one it lands in), each zlib then base64.

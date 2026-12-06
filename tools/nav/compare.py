@@ -40,7 +40,7 @@ def floors(cell, z):
 
 def ours(lv, tx, ty, need=reach.DROP):
     """A tile of ours as Sources.lua's Ground would say it: kind (128,128), count of floors (128,128), and the
-    floors' (cell, z); only what is reached at least as need says (0: everything)."""
+    surfaces' (cell, z); only what is reached at least as need says (0: everything)."""
     t = lv.get((tx, ty))
     kind = np.zeros(128 * 128, np.uint8)
     count = np.zeros(128 * 128, np.int32)
@@ -50,9 +50,7 @@ def ours(lv, tx, ty, need=reach.DROP):
     cell, z, k = t["cell"][keep].astype(np.int64), t["z"][keep], t["kind"][keep]
     kind[cell[k == surfaces.WATER]] = 2
     kind[cell[k == surfaces.GROUND]] = 1
-    first = floors(cell, z)
-    cell, z = cell[first], z[first]
-    np.add.at(count, cell, 1)
+    np.add.at(count, cell[floors(cell, z)], 1)
     return kind.reshape(128, 128), count.reshape(128, 128), cell, z
 
 
@@ -76,7 +74,7 @@ def polestar(map_id, box, sub, examples, need):
     x0, y0, x1, y1 = box
     (ta, tb), (tc, td) = tile_of(x1, y1), tile_of(x0, y0)
     agree = np.zeros((3, 3), np.int64)  # [theirs][ours]: 0 none, 1 ground, 2 water
-    levels = {}
+    floor_counts = {}
     dz = []
     worst = []
     why = {"ours has a surface there that no walk from a fixed place reaches": 0, "ours has none: the terrain is steeper than the game walks": 0,
@@ -92,7 +90,7 @@ def polestar(map_id, box, sub, examples, need):
             np.add.at(agree, (tk[inside], kind[inside]), 1)
             both = inside & (tk > 0) & (kind > 0)
             for a, b in zip(tcount[both], count[both]):
-                levels[(min(int(a), 4), min(int(b), 4))] = levels.get((min(int(a), 4), min(int(b), 4)), 0) + 1
+                floor_counts[(min(int(a), 4), min(int(b), 4))] = floor_counts.get((min(int(a), 4), min(int(b), 4)), 0) + 1
             # heights: each of their surfaces to our nearest in the cell
             if len(tcell) and len(cell):
                 order = np.argsort(cell * surfaces.K + z + surfaces.ZOFF)
@@ -129,10 +127,10 @@ def polestar(map_id, box, sub, examples, need):
     print("the same class: %.2f%%; a surface in both or neither: %.2f%%" % (100.0 * same / total, 100.0 * (agree[0, 0] + g) / total))
     print("their ground cells that are ground or water in ours: %.2f%%; ours in theirs: %.2f%%" % (
         100.0 * (agree[1, 1] + agree[1, 2]) / max(agree[1].sum(), 1), 100.0 * (agree[1, 1] + agree[2, 1]) / max(agree[:, 1].sum(), 1)))
-    n = sum(levels.values())
-    same_levels = sum(v for (a, b), v in levels.items() if a == b)
+    n = sum(floor_counts.values())
+    same_floors = sum(v for (a, b), v in floor_counts.items() if a == b)
     print("floor counts where both have a surface (%d cells): the same in %.2f%%; (theirs, ours) -> cells: %s" % (
-        n, 100.0 * same_levels / max(n, 1), ", ".join("%s %d" % (k, v) for k, v in sorted(levels.items()) if k[0] != k[1])))
+        n, 100.0 * same_floors / max(n, 1), ", ".join("%s %d" % (k, v) for k, v in sorted(floor_counts.items()) if k[0] != k[1])))
     if dz:
         d = np.concatenate(dz)
         print("heights: their %d surfaces to our nearest in the cell: median %.2f yd, 90%% %.2f, 99%% %.2f; within 2 yd %.2f%%" % (
