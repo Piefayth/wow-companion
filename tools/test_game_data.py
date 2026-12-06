@@ -1,0 +1,89 @@
+"""The player's data from a worktree is the main checkout's, read only (python -I tools/test_game_data.py).
+
+player/ is never tracked, so an agent's git worktree has none: game.DATA there is the main checkout's
+player/ (game.data_dir), and every write under it from that process is refused (game.guard: Python's
+audit hooks see each file opened to write, made, moved or removed), so the data's writes stay the
+main checkout's, where the companion commits them. Here a made-up checkout with a worktree, then a
+process that guards it trying every kind of write.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import game  # noqa: E402
+
+TRY = r"""
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import game
+data, elsewhere = sys.argv[2], sys.argv[3]
+game.guard(data)
+out = []
+def attempt(name, fn):
+    try:
+        fn()
+        out.append(name + ":allowed")
+    except PermissionError:
+        out.append(name + ":refused")
+attempt("read", lambda: open(os.path.join(data, "profile.md"), encoding="utf-8").read())
+attempt("write", lambda: open(os.path.join(data, "profile.md"), "w").write("x"))
+attempt("append", lambda: open(os.path.join(data, "new.txt"), "a").write("x"))
+attempt("create", lambda: open(os.path.join(data, "sub", "..", "made.txt"), "x").close())
+attempt("os.open", lambda: os.close(os.open(os.path.join(data, "low.txt"), os.O_WRONLY | os.O_CREAT)))
+attempt("remove", lambda: os.remove(os.path.join(data, "profile.md")))
+attempt("rename", lambda: os.replace(os.path.join(elsewhere, "mine.txt"), os.path.join(data, "moved.txt")))
+attempt("mkdir", lambda: os.mkdir(os.path.join(data, "dir")))
+attempt("elsewhere", lambda: open(os.path.join(elsewhere, "ok.txt"), "w").write("x"))
+print(" ".join(out))
+"""
+
+
+def main():
+    fails = []
+    tmp = tempfile.mkdtemp(prefix="wc-game-data-")
+    try:
+        main_ = os.path.join(tmp, "main")
+        os.makedirs(os.path.join(main_, ".git", "worktrees", "w"))
+        os.makedirs(os.path.join(main_, "player"))
+        open(os.path.join(main_, "player", "profile.md"), "w", encoding="utf-8").write("terms")
+        open(os.path.join(main_, ".git", "worktrees", "w", "commondir"), "w").write("../..\n")
+        wt = os.path.join(main_, ".claude", "worktrees", "w")
+        os.makedirs(wt)
+        open(os.path.join(wt, ".git"), "w").write("gitdir: " + os.path.join(main_, ".git", "worktrees", "w") + "\n")
+        data, ro = game.data_dir(main_)
+        if (os.path.normcase(data), ro) != (os.path.normcase(os.path.join(main_, "player")), False):
+            fails.append(f"the main checkout's data is {data}, read only {ro}")
+        data, ro = game.data_dir(wt)
+        if (os.path.normcase(data), ro) != (os.path.normcase(os.path.join(main_, "player")), True):
+            fails.append(f"a worktree's data is {data}, read only {ro}: not the main checkout's, read only")
+        os.makedirs(os.path.join(wt, "player"))
+        data, ro = game.data_dir(wt)
+        if (os.path.normcase(data), ro) != (os.path.normcase(os.path.join(wt, "player")), False):
+            fails.append(f"a worktree with its own player/ reads {data}, read only {ro}")
+        elsewhere = os.path.join(tmp, "elsewhere")
+        os.makedirs(elsewhere)
+        open(os.path.join(elsewhere, "mine.txt"), "w").write("x")
+        r = subprocess.run([sys.executable, "-I", "-c", TRY, HERE, os.path.join(main_, "player"), elsewhere],
+                           capture_output=True, text=True, timeout=60)
+        said = dict(p.split(":") for p in r.stdout.split())
+        want = {"read": "allowed", "write": "refused", "append": "refused", "create": "refused", "os.open": "refused",
+                "remove": "refused", "rename": "refused", "mkdir": "refused", "elsewhere": "allowed"}
+        for k, v in want.items():
+            if said.get(k) != v:
+                fails.append(f"guarded, {k} was {said.get(k, 'not tried: ' + r.stderr.strip()[-200:])}, not {v}")
+        if open(os.path.join(main_, "player", "profile.md"), encoding="utf-8").read() != "terms":
+            fails.append("the guarded data was changed")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    for f in fails:
+        print("FAIL", f)
+    print("game data: a worktree reads the main checkout's, every write refused: " + ("ok" if not fails else f"{len(fails)} problems"))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

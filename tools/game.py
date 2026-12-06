@@ -9,7 +9,8 @@ whose house a tool reads unless told another.
     game.need()      # the client folder, or exit saying setup has not run
     game.faction()   # "Horde", "Alliance", or None before the game's first export
     game.house()     # that faction, or exit asking for the house
-    game.DATA        # the player's data, player/: every tool's path to it starts here
+    game.DATA        # the player's data, player/: every tool's path to it starts here (from a
+                     # worktree, the main checkout's, read only: a write there is refused loudly)
     game.UI_SOURCE   # Blizzard's UI source for this build (docs/wow-ui-source), or None
     game.money(31046)     # "3g10s46c": every money value a tool says, its coins named (310 is "3s10c")
     game.copper("3s10c")  # 310: money words read back, the way an agent writes them
@@ -34,9 +35,6 @@ import sys
 import guard  # noqa: F401 (every tool contained: a memory limit and below-normal priority)
 
 HOME = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
-# the player's data (src/data.rs): a git repository of its own, which the companion
-# commits after every agent run and the watcher every 5 minutes
-DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "player")
 SETTINGS = os.path.join(HOME, "settings.toml")
 
 
@@ -60,10 +58,60 @@ def _checkout(root):
 # so a worktree reads that one (a fresh worktree had none, and the tests' stand-ins of the game's
 # frames answered no widget method: "CopyFontObject (a nil value)", 2026-12-05); None when not cloned
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CHECKOUT = _checkout(_ROOT)
 UI_SOURCE = next((p for p in (os.path.join(r, "docs", "wow-ui-source") for r in (_ROOT, _checkout(_ROOT)))
                   if os.path.isdir(os.path.join(p, "Interface"))), None)
 UI_SOURCE_MISSING = ("Blizzard's UI source is not cloned: git clone --depth 1 -b forever "
                      "https://github.com/Gethe/wow-ui-source docs/wow-ui-source (in the main checkout)")
+
+
+def data_dir(root):
+    """The player's data for a checkout at root: (its player/, False); a worktree with none (player/ is
+    never tracked, it lives in the main checkout) reads the main checkout's: (that one, True), read only."""
+    own = os.path.join(root, "player")
+    main = _checkout(root)
+    if os.path.isdir(own) or os.path.normcase(main) == os.path.normcase(root):
+        return own, False
+    return os.path.join(main, "player"), True
+
+
+def guard(data):
+    """Refuse, in this process, every write under data: a file opened to write, made, moved, removed.
+    Python's audit hooks see every such call of every tool, so no write of one slips past."""
+    root = os.path.normcase(os.path.abspath(data))
+
+    def under(path):
+        if isinstance(path, int):
+            return False
+        p = os.path.normcase(os.path.abspath(os.fsdecode(path)))
+        return p == root or p.startswith(root + os.sep)
+
+    def refuse(path):
+        raise PermissionError("the player's data (%s) is the main checkout's, read from a worktree: never written "
+                              "here; write it from the main checkout (%s)" % (data, os.fsdecode(path)))
+
+    writing = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
+
+    def hook(event, args):
+        if event == "open":
+            path, mode, flags = args
+            if under(path) and ((mode and any(c in mode for c in "wax+")) or (mode is None and flags & writing)):
+                refuse(path)
+        elif event in ("os.remove", "os.rmdir", "os.mkdir", "os.truncate", "os.chmod", "shutil.rmtree", "os.utime"):
+            if args and under(args[0]):
+                refuse(args[0])
+        elif event == "os.rename":
+            if under(args[0]) or under(args[1]):
+                refuse(args[0])
+    sys.addaudithook(hook)
+
+
+# the player's data (src/data.rs): a git repository of its own, which the companion commits after
+# every agent run and the watcher every 5 minutes; read only from a worktree (its writes are the main
+# checkout's, where the companion commits them)
+DATA, DATA_READ_ONLY = data_dir(_ROOT)
+if DATA_READ_ONLY:
+    guard(DATA)
 # one folder per Python version: a package's compiled parts are built for one
 PACKAGES = os.path.join(HOME, "python", "%d.%d" % sys.version_info[:2])
 if PACKAGES not in sys.path:

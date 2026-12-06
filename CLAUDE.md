@@ -54,7 +54,8 @@ findings, notes, journals, paper funds, the agents' modules, the agents' evals i
 `player/evals/` (`tools/eval.py`), their own addons in `player/addons/` (installed by hand),
 the developers' research in `player/research/`), committed by the companion when an agent's
 run ends and by the watcher every 5 minutes; every path to it is `data::dir()` or `game.DATA`
-(a test holds it).
+(a test holds it). A worktree has none: its tools read the main checkout's, and any write to it from
+there is refused (`game.guard`, `python -I tools/test_game_data.py`).
 
 Product rules for everyone: never play for them (casting, targeting, moving, and the step that
 spends or sends are their press); addons are vetted and installed only after a yes; don't
