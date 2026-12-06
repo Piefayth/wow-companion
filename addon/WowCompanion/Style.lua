@@ -1013,14 +1013,20 @@ function Style.Progress(parent)
 end
 
 -- How long ago a time was, as every page of ours says it: "just now", "40 min ago", "10 h ago",
--- "3 d ago": the whole minutes, hours or days gone by (to the nearest, reads an hour apart at 7.6
--- and 8.4 hours both said "8 h ago" and none said 9: the player's list read 8, 8, 10, 2026-12-06)
+-- "3 d ago", to the nearest. One time's age: a list of times some hour apart says each by its
+-- clock (Style.Clock), since ages said to the hour repeat and skip whichever way they are rounded
+-- (Blizzard's hourly reads come 47 to 63 minutes apart: the player's list read 8, 8, 10 h ago)
 function Style.Ago(t)
 	local s = math.max(0, time() - t)
 	if s < 90 then return "just now" end
-	if s < 5400 then return ("%d min ago"):format(math.floor(s / 60)) end
-	if s < 172800 then return ("%d h ago"):format(math.floor(s / 3600)) end
-	return ("%d d ago"):format(math.floor(s / 86400))
+	if s < 5400 then return ("%d min ago"):format(math.floor(s / 60 + 0.5)) end
+	if s < 172800 then return ("%d h ago"):format(math.floor(s / 3600 + 0.5)) end
+	return ("%d d ago"):format(math.floor(s / 86400 + 0.5))
+end
+-- A time of day as the game's clock says it (its 24-hour setting): "14:05", "2:05 PM"
+function Style.Clock(t)
+	if GetCVarBool("timeMgrUseMilitaryTime") then return date("%H:%M", t) end
+	return (date("%I:%M %p", t):gsub("^0", ""))
 end
 
 -- Money in columns: gold, silver and copper each in a field of its own, so prices set one under

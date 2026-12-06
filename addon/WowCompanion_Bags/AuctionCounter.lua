@@ -642,7 +642,7 @@ end
 -- player, 2026-12-06), each saying how many of its reads were hourly and how many scans. It lists
 -- every read there is a record of (Market's Reads): a list named READS that left some out was untrue.
 function behind.scan(lines)
-	-- two tables on the same columns: when (a day, or how long ago), whose (today's reads), the
+	-- two tables on the same columns: when (a day, or today the time of day), whose (today's reads), the
 	-- hourly reads and the scans of an earlier day, each count under its title; today's items stand
 	-- in the last
 	lines.striped, lines.cols = true, { { title = "", side = "left", align = "left" }, { title = "", side = "left", align = "left" },
@@ -653,7 +653,7 @@ function behind.scan(lines)
 	for _, r in ipairs(reads) do
 		local day = dayOf(r.taken)
 		if day == today then
-			lines[#lines + 1] = { text = "", cells = { ago(r.taken), r.hourly and "hourly" or "scan", nil,
+			lines[#lines + 1] = { text = "", cells = { WC.Style.Clock(r.taken), r.hourly and "hourly" or "scan", nil,
 				r.items and WC.Style.Count(r.items) or nil } }
 		else
 			local last = older[#older]
@@ -667,7 +667,9 @@ function behind.scan(lines)
 	if #lines == 1 then none(lines) end
 	-- every kept read is counted: the days the panel has no line for are one last line, their
 	-- reads summed in the same columns (it had ended "5 more", a list cut short)
-	local room = tool:LinesFit() - #lines - 3
+	-- (the room in the table's rows: today's label and its titles are two, EARLIER's with the gap
+	-- over it three)
+	local room = math.floor((tool:TableFit())) - (#lines + 1) - 3
 	local function day(g)
 		local back = today - g.day
 		return back == 1 and "Yesterday" or back < 7 and date("%A", g.at) or date("%b %d", g.at)

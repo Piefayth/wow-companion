@@ -218,6 +218,7 @@ geterrorhandler = function() return function(e) error(e, 0) end end
 BROWSES, BROWSED = {}, {}
 date, time = os.date, function() return NOW end
 NOW = 1800000000
+GetCVarBool = function() return true end -- the game's clock set to 24 hours
 BASE = 50 -- the game always has a clock: it stands here, moved on by a hold (HOLD_CROSS); a block that walks it sets its own
 GetTime = function() return BASE end
 debugprofilestop = CPU_MS -- the work done, never the wall clock (luagame.cpu_ms)
@@ -947,15 +948,22 @@ do
 	out.up_empty = panelOf("yours")
 	LISTINGS = kept
 	out.scan_panel, out.scan_cols = panelOf("scan")
-	-- an age is the whole units gone by: reads an hour apart never share an hour's words
+	-- an age is said to the nearest; a time of day as the game's clock is set
+	out.clock12 = (function()
+		local real = GetCVarBool
+		GetCVarBool = function() return false end
+		local said = WC.Style.Clock(NOW - 7200)
+		GetCVarBool = real
+		return said
+	end)()
 	local ages = {}
 	for _, s in ipairs({ 89, 5399, 27360, 30240, 34200, 250560 }) do ages[#ages + 1] = WC.Style.Ago(time() - s) end
 	out.ages = table.concat(ages, "|")
 	-- a panel too short for every earlier day: the rest are one line, their reads summed
-	local fit = tool.LinesFit
-	tool.LinesFit = function() return 5 end
+	local fit = tool.TableFit
+	tool.TableFit = function() return 5.5, 0.3 end
 	out.scan_short = panelOf("scan")
-	tool.LinesFit = fit
+	tool.TableFit = fit
 	-- a line's cells go with it: the next panel shows none of this one's figures (a line with no
 	-- first cell kept its later ones on screen under the next door's panel, seen live)
 	panelOf("scan")
@@ -2107,8 +2115,7 @@ def main():
     today, lines, groups = day(now), ["TODAY{-,-,-,items}"], []
     for t, hourly, items in made:
         if day(t) == today:
-            age = now - t
-            words = "%d min ago" % (age // 60) if age < 5400 else "%d h ago" % (age // 3600)
+            words = clock.strftime("%H:%M", clock.localtime(t))
             lines.append("[%s,%s,-,%s]" % (words, "hourly" if hourly else "scan", items or "-"))
         else:
             if not (groups and groups[-1][0] == day(t)):
@@ -2116,7 +2123,7 @@ def main():
             groups[-1][2 if hourly else 3] += 1
     if len(lines) == 1:
         lines.append("none")
-    short, room = list(lines), 5 - len(lines) - 3
+    short, room = list(lines), 5 - (len(lines) + 1) - 3
     if groups:
         lines.append("EARLIER{-,-,hourly,scans}")
         short.append(lines[-1])
@@ -2133,8 +2140,9 @@ def main():
         elif len(short) < 90:
             short.append(lines[-1])
     want("Scan's panel: today's reads, then the earlier ones by calendar day, each fact in its column", o["scan_panel"], "|".join(lines))
-    want("an age is the whole minutes, hours, days gone by (7.6 h and 8.4 h are 7 and 8, never both 8)", o["ages"],
-         "just now|89 min ago|7 h ago|8 h ago|9 h ago|2 d ago")
+    want("an age is said to the nearest minute, hour, day", o["ages"], "just now|90 min ago|8 h ago|8 h ago|10 h ago|3 d ago")
+    want("a time of day by the 12-hour clock when the game's is", o["clock12"],
+         clock.strftime("%I:%M %p", clock.localtime(now - 7200)).lstrip("0"))
     want("the reads' figures leave with their panel", o["scan_gone"], "true false")
     want("its columns: when and whose as words from the left, the counts as figures from the right", o["scan_cols"],
          "<words <words >figures >figures")
