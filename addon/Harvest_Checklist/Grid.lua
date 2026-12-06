@@ -107,7 +107,8 @@ end
 -- the stream's end); dropped counts the points left out, seen those see said changed something.
 G.BURST, G.BURST_MS, G.WINDOW = 5, 150, 1
 function G.Path(see)
-	local P = { dropped = 0, seen = 0 }
+	-- due: the time after which its oldest held point may be seen (math.huge: none held)
+	local P = { dropped = 0, seen = 0, due = math.huge }
 	local ring, bursts, held = {}, {}, {}
 	function P.edge(time, ms)
 		if not (time and ms) then return end
@@ -123,12 +124,13 @@ function G.Path(see)
 	end
 	function P.point(time, p)
 		held[#held + 1] = { time = time or 0, p = p }
+		if #held == 1 then P.due = (time or 0) + G.WINDOW end
 	end
 	function P.held() return #held end
 	function P.flush(now)
-		-- held in time order: nothing old enough yet, nothing to do (asked at every record of a
-		-- stream, a list made each time was a tenth of the journal's read, 2026-12-05)
-		if now and not (held[1] and held[1].time < now - G.WINDOW) then return end
+		-- held in time order: nothing old enough yet, nothing to do (P.due says when; asked at every
+		-- record of a stream, a list made each time was a tenth of the journal's read, 2026-12-05)
+		if now and not (now > P.due) then return end
 		local keep = {}
 		for _, h in ipairs(held) do
 			if now and h.time >= now - G.WINDOW then
@@ -140,6 +142,7 @@ function G.Path(see)
 			end
 		end
 		held = keep
+		P.due = held[1] and held[1].time + G.WINDOW or math.huge
 		-- a burst can still matter to a held point, or to one yet to come (no older than now)
 		local floor = math.min(held[1] and held[1].time or math.huge, now or math.huge) - G.WINDOW
 		while #bursts > 0 and bursts[1] < floor do table.remove(bursts, 1) end

@@ -184,9 +184,13 @@ local WALK = {
 local function walk(stream, rec, time, plates, inside)
 	local w = WALK[rec.kind]
 	if w then w(stream, rec, time, plates, inside) end
-	local before = stream.seen
-	stream.flush(time)
-	return stream.seen ~= before
+	-- (a flush only once its oldest held point is due: most records come before)
+	if not time or time > stream.due then
+		local before = stream.seen
+		stream.flush(time)
+		return stream.seen ~= before
+	end
+	return false
 end
 
 -- The nameplate settings of this session, from its header as Harvest tells it (at login,

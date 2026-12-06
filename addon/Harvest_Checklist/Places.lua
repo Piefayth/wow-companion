@@ -60,7 +60,7 @@ local PATH_BUCKET = 20
 -- from there; times are the server's when the record was written.
 function T.Facts()
 	return {
-		lives = {},    -- life:map -> { npc, map, bounds = { bound, ... }, has = { [bound's text] = true }, first,
+		lives = {},    -- life:map -> { npc, map, bounds = { bound, ... }, has (bound's, the ones held), first,
 		               -- last }: one creature's life (Harvest's Edges.lua), the bounds its edges and windows
 		               -- set on one map and the server's times of its first and last; life its GUID where a
 		               -- life line named one, else scope:number (scope the UI session its numbers count in)
@@ -101,13 +101,31 @@ end
 -- the record T.Add is adding (its serial, time, client ms, stretch), for the bounds' events
 local now = { serial = 0 }
 -- a bound of lo to hi yards from the record's place: in the list l unless one the same is
--- (has: its texts), true when added; rd whether the place was written in whole thousandths. Every
+-- (has: { [its place as one number] = { [its distances' number] = true } }), true when added; rd whether the place was written in whole thousandths. Every
 -- record's bounds are kept too, as one event a record for the list (events[l]: { t, ms, sk, x, y, lo,
 -- hi, rd, speed }, the record's least and most), before a bound the same as one held is dropped: two
 -- the same at different times are two moments of a creature that moves (T.Tiers reads them)
 local events = setmetatable({}, { __mode = "k" })
 -- the events kept (a memory probe through the strip walks them)
 function T.Stores() return { events = events } end
+-- each pair of distances a number of its own (the bounds' distances are few: the interaction
+-- distances, the plates' reach, the spells' ranges): a bound's text made at every bound was most of
+-- the creatures' share of the journal's read (2026-12-05)
+local pairIds, nPairs = {}, 0
+local function pairOf(lo, hi)
+	local byHi = pairIds[lo]
+	if not byHi then
+		byHi = {}
+		pairIds[lo] = byHi
+	end
+	local id = byHi[hi]
+	if not id then
+		nPairs = nPairs + 1
+		id = nPairs
+		byHi[hi] = id
+	end
+	return id
+end
 local function bound(l, has, rec, lo, hi, rd)
 	local ev = events[l] or {}
 	events[l] = ev
@@ -118,9 +136,16 @@ local function bound(l, has, rec, lo, hi, rd)
 	else
 		e.lo, e.hi = math.max(e.lo, lo), math.min(e.hi, hi)
 	end
-	local text = ("%s %s %s %s"):format(rec.x, rec.y, lo, hi)
-	if has[text] then return false end
-	has[text] = true
+	-- the place as one number (thousandths to three decimals, as seenAt's)
+	local q = math.floor(rec.x * 1000 + 0.5) * 4194304 + math.floor(rec.y * 1000 + 0.5)
+	local at, id = has[q], pairOf(lo, hi)
+	if at then
+		if at[id] then return false end
+	else
+		at = {}
+		has[q] = at
+	end
+	at[id] = true
 	l[#l + 1] = { x = rec.x, y = rec.y, lo = lo, hi = hi, rd = rd or nil }
 	return true
 end
@@ -238,9 +263,11 @@ local function addEdge(lo, hi)
 	if hi < edgeHi then edgeHi = hi end
 end
 -- the interaction distances' bounds of near (Harvest's bits): within each one set, past each one not
+local BIT = { 1, 2, 4, 8 } -- each distance's bit (a power a record was a share of the read, 2026-12-05)
 local function nearBounds(near, add)
 	for i, yards in ipairs(T.NEAR) do
-		if near % (2 ^ i) >= 2 ^ (i - 1) then add(0, yards[2]) else add(yards[1], math.huge) end
+		local bit = BIT[i]
+		if near % (2 * bit) >= bit then add(0, yards[2]) else add(yards[1], math.huge) end
 	end
 end
 -- an edge's spell ranges: { [spell] = 1 within, 0 beyond }, a table live or "id:n,..." read back
