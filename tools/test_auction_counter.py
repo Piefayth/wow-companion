@@ -366,6 +366,11 @@ WC.Trade = {
 	Look = function(id, _, key) ASKED_LOOKS[#ASKED_LOOKS + 1] = key and WC.Trade.As(key) or id end,
 	Stale = function(id) STALED = id if LOOK and LOOK.id == id then LOOK = nil end end,
 	Looking = function(id) return LOOKING == id end,
+	LookKey = function(id, loc)
+		local key = C_AuctionHouse.GetItemKeyFromItem(loc)
+		if key then return key, WC.Trade.As(key) end
+		return nil, id
+	end,
 	As = function(key)
 		if (key.itemLevel or 0) == 0 and (key.itemSuffix or 0) == 0 then return key.itemID end
 		return ("%d:%d:%d"):format(key.itemID, key.itemLevel or 0, key.itemSuffix or 0)
@@ -510,7 +515,11 @@ out.sell_rows = rows()
 out.sell_labels_shown = onScreen("TO POST", "HELD BACK")
 out.sell_button = pad.crossButton()
 out.sell_words = prompt("PAD1")
-WCToolPress("Counter")
+-- a post is held, as a buy and a cancel are: a tap posts nothing
+local p0 = #PRESSED
+HOLD_CROSS(0.3)
+out.post_tapped = #PRESSED - p0
+HOLD_CROSS(1)
 out.pressed1 = PRESSED[#PRESSED]
 -- the price along the ladder: Heavy Leather at 185, others at 179, 185, 186: up is under 186, i.e. 185? the
 -- place over 185 is 189? (the usual band's top 190): the next place up is 190 - no: under 186 is 185, the
@@ -639,7 +648,7 @@ out.page_length_right = rowOf("length").right
 pad.move(0, 1) -- Post
 out.page_post_button = pad.crossButton()
 out.page_post_words = prompt("PAD1")
-WCToolPress("Counter")
+HOLD_CROSS(1)
 out.page_pressed = PRESSED[#PRESSED]
 -- a typed coin: in the money field cross is the box over the chosen coin's cell, its number that
 -- coin's (the price 2s 89c here: 20 typed on the silver is 20s 89c, then left to the gold, 1 typed:
@@ -1873,7 +1882,7 @@ out.sell_clicks = clickEvery()
 click("sell:2318")
 out.sell_chosen = tool.chosen
 out.sell_foot = footWords()
-press(crossWords())
+press(crossWords(), 1)
 out.sell_posted = PRESSED[#PRESSED]
 -- the price stepped by the foot's arrows (the d-pad's right, held while the mouse button is)
 local was = WC.AuctionAsking("2318")
@@ -2194,7 +2203,8 @@ def main():
     want("the trail in Sell", o["trail"], "Counter  >  Sell")
     want("circle in Sell names the Counter", o["back"], "Counter")
     want("Sell's rows", o["sell_rows"], "sell:4234,sell:2318,sell:3820,sell:9")
-    want("a row to post: cross is the secure button", o["sell_button"], "WCToolCrossCounter")
+    want("a row to post: cross is the secure button", o["sell_button"], "WCToolHoldCounter")
+    want("a tap posts nothing: a post is held", o["post_tapped"], 0)
     if not str(o["sell_words"]).startswith("Post for "):
         problems.append("a row to post: cross says %r, wanted 'Post for <sum>'" % o["sell_words"])
     want("the post press posts the row lit", o["pressed1"], "post 4234")
@@ -2215,7 +2225,7 @@ def main():
     want("a post outstanding: its row says so, no press", (o["posting_right"], o["posting_button"]), ("Posting", None))
     want("another row meanwhile waits", (o["waiting_right"], o["waiting_button"]), ("Waiting", None))
     want("the house's warning: the row says so", o["warned_right"], "House warns")
-    want("the house's warning: cross is the secure press again", o["warned_button"], "WCToolCrossCounter")
+    want("the house's warning: cross is the secure press again", o["warned_button"], "WCToolHoldCounter")
     if not str(o["warned_words"]).startswith("Post anyway for "):
         problems.append("the house's warning: cross says %r, wanted 'Post anyway for <sum>'" % o["warned_words"])
     want("the house throttled: the row says so, no press", (o["busy_right"], o["busy_button"]), ("House busy", None))
@@ -2234,7 +2244,7 @@ def main():
     want("right on Price: the next place up the ladder", o["page_up"], 190)
     want("left twice on Quantity", (o["page_units"], o["page_units_right"]), (18, "18 of 20"))
     want("right on Length", (o["page_length"], o["page_length_right"]), (2, "24 hours"))
-    want("the Post row's cross is the secure press", o["page_post_button"], "WCToolCrossCounter")
+    want("the Post row's cross is the secure press", o["page_post_button"], "WCToolHoldCounter")
     if not str(o["page_post_words"]).startswith("Post for "):
         problems.append("the Post row: cross says %r, wanted 'Post for <sum>'" % o["page_post_words"])
     want("the Post row posts its kind", o["page_pressed"], "post 4234")
@@ -2251,7 +2261,7 @@ def main():
     want("an unpriced row's cross is no secure press", o["unpriced_button"], None)
     want("an unpriced row's cross opens its Sell page", o["unpriced_trail"], "Counter  >  Sell  >  Odd Trinket")
     want("no post with no price", o["unpriced_post"], None)
-    want("a price typed: the post is pressable", o["priced_post"], "WCToolCrossCounter")
+    want("a price typed: the post is pressable", o["priced_post"], "WCToolHoldCounter")
     want("a coin typed on an unpriced kind is its price", o["unpriced_typed"], 85)
     want("a cancel's cross is the hold button", o["cancel_button"], "WCToolHoldCounter")
     want("the legend says the cancel is held", o["cancel_prompt"], "Cancel held")

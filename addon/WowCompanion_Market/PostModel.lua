@@ -31,7 +31,8 @@
 -- find(item) -> loc, info (an itemID: the first bag slot holding it; an item link: that
 -- exact item), gold() (GetMoney), coins(c) (money text), now() (time()), note(ev, t)
 -- (into the record, returns t), serial() (a number new for this character's record),
--- fresh(id) (a look under 3 minutes old), look(id, fn(text, look)), say(text),
+-- fresh(id, loc) (a look of the item at loc under 3 minutes old: its own version's, as Sell reads it),
+-- look(id, fn(text, look), loc), say(text),
 -- send(msg, ...) (the bus), owned() (ask for the player's listings), lengths() (their names),
 -- warning() (the warning's text), error() (the post error's text), by() (who pressed, named in this
 -- press's frame; nil: not said).
@@ -180,14 +181,14 @@ function P.New(g)
 			m.throttled = true
 			return refuse(item, "The house is still taking earlier messages (throttled): nothing sent; press again when it says it is ready.")
 		end
-		local l = g.fresh(info.itemID)
+		local l = g.fresh(info.itemID, loc)
 		if not l then
 			local pressed = by
 			return g.look(info.itemID, function(text, got)
 				by = pressed
 				if not got then return refuse(item, text, text) end
 				say(("%s x%d: %s. Press again to post."):format(link, units, (fact(g, each, got))))
-			end)
+			end, loc)
 		end
 		local said, cheapest = fact(g, each, l)
 		p = { id = info.itemID, link = link, loc = loc, units = units, each = each, length = length, deposit = deposit,

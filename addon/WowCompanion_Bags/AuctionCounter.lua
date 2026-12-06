@@ -139,10 +139,8 @@ local asked
 -- a kind's look: its bag item's exact item key (the house's buy search of that version: Blizzard's Sell
 -- tab's sell search is never answered on Forever), kept as T.As(key); away, none
 local function lookOf(e)
-	if not open() then return nil, e.id end
-	local ok, key = pcall(C_AuctionHouse.GetItemKeyFromItem, ItemLocation:CreateFromBagAndSlot(e.bag, e.slot))
-	if not (ok and key) then return nil, e.id end
-	return key, T().As(key)
+	if not (open() and e.bag and e.slot) then return nil, e.id end
+	return T().LookKey(e.id, ItemLocation:CreateFromBagAndSlot(e.bag, e.slot))
 end
 local function wantLook(e, again)
 	local key, as = lookOf(e)
@@ -341,7 +339,7 @@ local function sellPlace(key)
 		if e.post then
 			local can, words, state = postState(e, asking, true)
 			post.right = state or money(asking * e.q)
-			if can then post.press = { words = words, secure = true, fn = function() WCAuctionPost(key) end } end
+			if can then post.press = { words = words, secure = true, hold = WC.HOLD, fn = function() WCAuctionPost(key) end } end
 		else
 			post.detail, post.dim = e.why, true
 			if not e.blocked and not e.unpriced then
@@ -370,7 +368,8 @@ end
 -- at every draw: the collector's pauses, 9 ms, came from them): one press, one hold, one "Set up" for
 -- every row, each given the row it is pressed on; only the row under the cursor has words of its own
 local function postRow(it) WCAuctionPost(it.e.key) end
-local POST = { secure = true, fn = postRow }
+-- a post is held, as a buy and a cancel are (one press at the house, never a tap)
+local POST = { secure = true, hold = WC.HOLD, fn = postRow }
 local HOLD = { words = "Hold back", fn = function(it) WC.AuctionMark(it.e.key, "hold") end }
 local PUT_BACK = { words = "Put back", fn = function(it) WC.AuctionMark(it.e.key, "post") end }
 local SET_UP
@@ -401,7 +400,7 @@ function selling.items()
 				-- the cursor's row: where its post stands, in its own words
 				local can, words, state = postState(e, asking, true)
 				if state then row.right = state end
-				if can then row.press = { words = words, secure = true, fn = postRow } end
+				if can then row.press = { words = words, secure = true, hold = WC.HOLD, fn = postRow } end
 			elseif open() then
 				row.press = POST
 			end

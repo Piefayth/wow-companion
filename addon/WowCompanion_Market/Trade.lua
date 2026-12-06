@@ -243,6 +243,15 @@ local reads = WC.ReadModel.New({
 -- the same as text, each with its age.
 T.Look, T.Browse, T.Browsed, T.Fresh, T.Stale, T.Looking = reads.Look, reads.Browse, reads.Browsed, reads.Fresh, reads.Stale, reads.Looking
 T.As = WC.ReadModel.As
+-- T.LookKey(itemID, loc) -> key, as: the look of a bag item, its exact item key (GetItemKeyFromItem: its
+-- version's) and what that look is kept as; the bare one with no location or key. Sell's rows and the
+-- post read the same look by it.
+function T.LookKey(id, loc)
+	local ok, key = false, nil
+	if loc then ok, key = pcall(C_AuctionHouse.GetItemKeyFromItem, loc) end
+	if ok and key then return key, T.As(key) end
+	return nil, id
+end
 -- T.LookItem(itemID, onDone): every version's listings (each browsed version key's look; equipment not
 -- browsed yet browsed for by name first), onDone(look, why); T.FreshItem(itemID, seconds) them read
 -- together, nil unless each is fresh; T.LookingItem(itemID), T.FailedItem(itemID) as Looking and LookFailed
@@ -290,8 +299,11 @@ local posting = WC.PostModel.New({
 		return note(ev, t)
 	end,
 	serial = function() return #trades() + 1 end,
-	fresh = function(id) return T.Fresh(id) end,
-	look = function(id, fn) T.Look(id, fn) end,
+	-- the item's own look: the one Sell reads (T.LookKey), never another (a look kept under the bare ID
+	-- while Sell read the exact key's made every post ask the house again: "Press again to post",
+	-- 2026-12-06)
+	fresh = function(id, loc) return T.Fresh(select(2, T.LookKey(id, loc))) end,
+	look = function(id, fn, loc) T.Look(id, fn, (T.LookKey(id, loc))) end,
 	say = function(text) WC.Say(text) end,
 	send = WC.Send,
 	owned = function() ask() end,

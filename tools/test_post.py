@@ -58,8 +58,12 @@ local m = WC.PostModel.New({
 	now = function() return now end,
 	note = function(ev, t) t.ev = ev t.at = now record[#record + 1] = t return t end,
 	serial = function() return #record + 1 end,
-	fresh = function(id) if fresh then return { at = now, rows = { { each = 69, units = 40 }, { each = 80, units = 5, mine = true } } } end end,
-	look = function(id, fn) log("look", id) end,
+	-- the item's own look, by its place in the bags (Sell reads the same): where it was asked for kept
+	fresh = function(id, loc)
+		FRESH_AT = loc
+		if fresh then return { at = now, rows = { { each = 69, units = 40 }, { each = 80, units = 5, mine = true } } } end
+	end,
+	look = function(id, fn, loc) LOOK_AT = loc log("look", id) end,
 	say = function(text) said[#said + 1] = text end,
 	send = function(msg, ...) sent[#sent + 1] = { msg, ... } end,
 	owned = function() log("owned") end,
@@ -121,6 +125,17 @@ def failed(S):
 
 
 def scenarios():
+    # the post reads the item's own look, by where it is in the bags (Sell's rows read the same one: a
+    # look of the bare ID beside Sell's made every post ask again, "Press again to post", 2026-12-06)
+    lua, S = fresh_world()
+    S.press(2672, 20, 124, 1)
+    at = lua.globals().FRESH_AT
+    check("the post's look asked by the item's place in the bags", at is not None and at.slot == 1)
+    lua, S = fresh_world()
+    S.set("fresh", False)
+    S.press(2672, 20, 124, 1)
+    at = lua.globals().LOOK_AT
+    check("the post's own look asked by the item's place in the bags", at is not None and at.slot == 1)
     # an errand step's press (by 832): a refusal told to it with why; a wait is no failure; the house's
     # refusal of a post sent is told too, and the post's record names who pressed
     _, S = fresh_world()
