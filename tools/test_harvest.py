@@ -29,6 +29,7 @@ refused, or a container that showed its loot, makes none.
 import math
 import os
 import random
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1098,6 +1099,34 @@ def graveyards():
 WINDOWS = os.path.join(HERE, "..", "addon", "Harvest", "Windows.lua")
 
 
+def variants():
+    """Windows.lua's variant: an item link's suffix and bonus IDs read from its fields by their places
+    (Blizzard's item string, LinkUtil and the client's own links): real links of this game, a random
+    suffix as a bonus ID (Greenweave Bracers of the Owl), the modifiers after the bonuses on most loot
+    (1:28:5239) neither, a suffix in its own field (-19). Before schema 27 empty fields were dropped:
+    5239 read as a suffix on many items, the Owl's bonus missed."""
+    p = []
+    lua = luagame.runtime()
+    body = open(WINDOWS, encoding="utf-8").read()
+    fn = re.search(r"(?ms)^local function variant\(link\).*?^end$", body)
+    if not fn:
+        return ["variants: Windows.lua's variant not found"]
+    variant = lua.execute(fn.group(0) + " return variant")
+    cases = [
+        ("Shadowcraft Gloves, a modifier after no bonus", "item:16712::::::::1:1485::1::1:28:5239:::::", (None, None)),
+        ("Greenweave Bracers of the Owl, a bonus", "item:9768::::::::23:1484:::1:12720::::::", (None, "12720")),
+        ("two bonuses", "item:15211::::::::30:1484:::2:6654:1691::::::", (None, "6654,1691")),
+        ("a suffix in its own field", "item:15210::::::-19::30:1484:::::::::", (-19, None)),
+        ("a plain item", "item:2592::::::::23:1484:::::::::", (None, None)),
+    ]
+    for what, link, want in cases:
+        got = tuple(variant(link)) if variant(link) is not None else (None, None)
+        got = got + (None,) * (2 - len(got))
+        if got != want:
+            p.append(f"variant, {what}: {got}, wanted {want}")
+    return p
+
+
 def empty_source():
     """Windows.lua on a stand-in of the game: an empty window names what its cast was aimed at only when
     that is sure: the soft target or the target as the cast was sent, whose name is the name the cast was
@@ -1352,7 +1381,7 @@ def main():
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
     for line in (fixed() + impossible() + height(random.Random(base)) + unsummon(random.Random(base)) + mode(random.Random(base))
-                 + travel(random.Random(base)) + graveyards() + empty_source()):
+                 + travel(random.Random(base)) + graveyards() + empty_source() + variants()):
         failed += 1
         print("fixed:", line)
     print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/test_harvest.py 1 <seed>)")

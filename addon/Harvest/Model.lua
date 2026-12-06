@@ -559,6 +559,13 @@ for schema = 1, 25 do
 	M.BEFORE[schema] = M.BEFORE[schema] or {}
 	M.BEFORE[schema].empty = M.BEFORE[schema].empty or { "window", "map", "x", "y", "rank" }
 end
+-- schema 27 read the variant line's suffix and bonus from the link's fields by their places: the
+-- schemas before it that wrote the line (11 to 26) read them shifted (empty fields dropped), so their
+-- two are other fields of the link, kept under names no reader takes as a suffix or a bonus
+for schema = 11, 26 do
+	M.BEFORE[schema] = M.BEFORE[schema] or {}
+	M.BEFORE[schema].variant = { "window", "source", "item", "shiftedSuffix", "shiftedBonus" }
+end
 -- schema 25 wrote no entrance line (the dungeon entrances' reader answered nothing on Forever: Pois.lua):
 -- the schemas that wrote it, 17 to 24, each keep it (its rows' values, ROWS.entrance)
 for schema = 17, 24 do

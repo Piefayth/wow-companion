@@ -306,6 +306,9 @@ def harvest_shapes(lua, M):
                 shapes.setdefault("harvest:%s.%s" % (kind, k), set()).add("live")
 
     rnd = random.Random(7)
+    # each kind of each schema its own stream: a kind added to one schema never changes another's lines
+    # (schema 27's variant entries for 11 to 26 left the current taxi lines' rows unread)
+    streams = {}
     chunks, t = [], 1000
     by_schema = {}
     for (s, kind), fields in fields_of.items():
@@ -321,7 +324,14 @@ def harvest_shapes(lua, M):
             lines.append(M.Line(tc.to_lua(lua, head), 0))
             for i in range(30):
                 for kind, fields in by_schema[s]:
-                    rec = make(rnd, kind, fields, rows.get(kind), False)
+                    stream = streams.setdefault((s, kind), random.Random("%d:%s" % (s, kind)))
+                    rec = make(stream, kind, fields, rows.get(kind), False)
+                    # the last of each chunk: a row without each of its cells in turn (a reader may read
+                    # one cell only where another is missing: a lesson's level where it needs no rank)
+                    cells = rows.get(kind)
+                    if i == 29 and cells and "rows" in fields:
+                        rec["rows"] = [{c: value(stream, kind + ".rows", c, True) for c in cells if c != left}
+                                       for left in cells[1:]]
                     # a kind no longer written (no FIELDS now) is written in its own schema's fields
                     gone = M.FIELDS[kind] is None
                     if gone:

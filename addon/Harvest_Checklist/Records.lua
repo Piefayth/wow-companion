@@ -11,7 +11,7 @@ local SOURCE = { n = "npc", o = "object", i = "item" }
 -- the booleans, written as "1" and "0": Model.lua's set of them, the one source
 local FLAGS = M.FLAGS
 -- lists Harvest writes as text ("id,id", "1+2"), one ID alone included
-local TEXT = { add = true, drop = true, objectives = true, creatures = true, area = true, bonus = true }
+local TEXT = { add = true, drop = true, objectives = true, creatures = true, area = true, bonus = true, shiftedBonus = true }
 
 -- tables Harvest writes as "id:n,id:n" ("." none): read back as Harvest held them, { [id] = n }
 local TABLES = { events = true }

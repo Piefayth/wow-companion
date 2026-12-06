@@ -80,12 +80,19 @@ local aim        -- what the cast was sent at (UNIT_SPELLCAST_SENT): its target'
 local OPENS = { skin = "npc", pick = "npc", herb = "object", mine = "object", disenchant = "item" }
 
 -- an item link's suffix ID and bonus IDs ("item:id:enchant:gem1:gem2:gem3:gem4:suffix:unique:
--- level:spec:modifiers:context:bonuses:bonus1:..."), nil when it carries neither
+-- level:spec:modifiers:context:bonuses:bonus1:...", each field by its place: an empty one keeps its
+-- place), nil when it carries neither. On Forever a random suffix ("of the Owl") is a bonus ID, field 7
+-- empty: "item:9768::::::::23:1484:::1:12720::::::"; the modifiers after the bonuses ("1:28:5239" on
+-- most loot) are neither. Before schema 27 empty fields were dropped, every later field read in an
+-- earlier one's place: 5239 read as a suffix on many items, the real bonus missed.
 local function variant(link)
 	local body = link:match("item:([%-%d:]*)")
 	if not body then return nil end
-	local f = {}
-	for v in (body .. ":"):gmatch("([^:]*):") do f[#f + 1] = tonumber(v) end
+	local f, i = {}, 0
+	for v in (body .. ":"):gmatch("([^:]*):") do
+		i = i + 1
+		f[i] = tonumber(v)
+	end
 	local suffix, n = f[7], f[13]
 	local bonus = {}
 	for i = 1, n or 0 do bonus[#bonus + 1] = f[13 + i] end

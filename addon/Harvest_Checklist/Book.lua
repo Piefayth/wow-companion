@@ -644,9 +644,11 @@ byKind.made = function(b, rec, time, character)
 	return "item", rec.item
 end
 -- A looted item's variant (Harvest's variant line: its suffix and bonus IDs, from a window of a thing):
--- b.variants[item][suffix .. ":" .. bonus] = { suffix, bonus, n, from = { [side .. ":" .. id] = n } }
+-- b.variants[item][suffix .. ":" .. bonus] = { suffix, bonus, n, from = { [side .. ":" .. id] = n } }.
+-- A line before schema 27 has neither (its two fields were the link's others, read shifted: Model.lua's
+-- BEFORE): it says no variant
 byKind.variant = function(b, rec)
-	if not rec.item then return nil end
+	if not (rec.item and (rec.suffix or rec.bonus)) then return nil end
 	b.variants = b.variants or {}
 	local per = b.variants[rec.item] or {}
 	b.variants[rec.item] = per

@@ -72,7 +72,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 26
+SCHEMA = 27
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -272,6 +272,10 @@ for _schema in range(1, 22):
 # had schema 25's
 for _schema in range(1, 26):
     BEFORE.setdefault(_schema, {}).setdefault("empty", ["window", "map", "x", "y", "rank"])
+# schema 27 read the variant line's suffix and bonus from the link's fields by their places: the schemas
+# before it that wrote the line (11 to 26) read them shifted (empty fields dropped), kept under other names
+for _schema in range(11, 27):
+    BEFORE.setdefault(_schema, {})["variant"] = ["window", "source", "item", "shiftedSuffix", "shiftedBonus"]
 # schema 25 wrote no entrance line (its reader answered nothing on Forever): the schemas that wrote it keep it
 for _schema in range(17, 25):
     BEFORE.setdefault(_schema, {})["entrance"] = ["map", "rows"]
@@ -281,7 +285,7 @@ FLAGS = {"tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base"
          "purchasable", "queststart", "related", "trivial", "repeatable", "selectable", "combat", "target", "mine",
          "mounted", "ghost"}
 TABLES = {"items", "currencies", "rewards", "choices", "range", "events"}  # {id: n}, empty for "-"
-LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus", "quests", "spells", "hops"}  # numbers joined by "," (a row's by "+"), empty for "-"
+LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus", "shiftedBonus", "quests", "spells", "hops"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
 Z95, Z975 = 1.959964, 2.241403
 

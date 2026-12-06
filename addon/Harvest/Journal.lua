@@ -50,8 +50,10 @@ local M = H.Model
 -- arc and range it was chosen within); 24 the flew, jump, ride, speed and bound lines (Travel.lua) and the
 -- flight line's hops (Taxis.lua): our own navigation's measurements; 25 the graveyard line only once the
 -- server's list has answered (an empty one now the server's: Pois.lua), and no entrance line (its reader
--- answered nothing on Forever); 26 the empty line's source (what the cast was aimed at: Windows.lua)
-local SCHEMA = 26
+-- answered nothing on Forever); 26 the empty line's source (what the cast was aimed at: Windows.lua); 27
+-- the variant line's suffix and bonus read from the link's fields by their places (Windows.lua: empty
+-- ones were dropped before, every later field read in an earlier one's place)
+local SCHEMA = 27
 local CHUNK = 900 -- seconds a chunk stays open
 
 -- fn(rec, written) for every record Harvest makes, Record on or off: written whether the journal
