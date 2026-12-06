@@ -1101,18 +1101,17 @@ seen[#seen + 1] = tick(0.2)
 out.cancel_tapped = #PRESSED - n0
 hb.scripts.PreClick(hb, "LeftButton", true)
 seen[#seen + 1] = tick(1)
--- held its time: Release where the key is said (lit) and where the row's value stands; let go, both back
+-- held its time: Release where the key is said (lit), never a word on the row (its value stays); let go, the key's word back
 local function said()
 	for _, p in ipairs(pad.prompts()) do
 		if p[1] == "PAD1" then return p[2] .. (p.lit and " lit" or "") .. (p[3] and " held" or "") end
 	end
 end
-local cue = { said(), tostring(held.release ~= nil and held.release:IsShown()), tostring(held.right:GetAlpha()) }
+local cue = { said(), tostring(held.release == nil), tostring(held.right:GetAlpha()) }
 WCToolRelease("Counter")
 seen[#seen + 1] = tick(0.01) .. (held.lamp:IsShown() and " lit" or " dark")
 seen[#seen + 1] = tick(0.5) .. (held.lamp:IsShown() and " lit" or " dark")
 cue[#cue + 1] = said()
-cue[#cue + 1] = tostring(held.release:IsShown()) .. " " .. tostring(held.right:GetAlpha())
 out.hold_cue = table.concat(cue, ", ")
 out.hold_seen = table.concat(seen, ", ")
 -- a hold whose release never comes is let go where it cannot be finished: a fight begun, the page
@@ -2326,8 +2325,8 @@ def main():
          "holding, unwind, nil, full, spent dark, nil lit")
     want("a hold that cannot be finished is let go: a fight, the page hidden, the place left; none cancels", o["hold_lost"],
          "full, unwind, nil, full, unwind nil, full, true, 0")
-    want("held its time, the key's prompt and the row say Release; let go, the word and the value are back", o["hold_cue"],
-         "Release lit held, true, 0, Cancel held, false 1")
+    want("held its time, the key's prompt says Release and the row keeps its value, no word on it; let go, the key's word is back", o["hold_cue"],
+         "Release lit held, true, 1, Cancel held")
     want("a buy sent: its key's word stays, dim, a prompt and no button", o["sent_prompt"], "Buy dim shown")
     want("a buy sent: its row waits", o["sent_light"], "waiting")
     want("a buy answered: its row lands, one flash", o["bought_light"], "landed moving still")

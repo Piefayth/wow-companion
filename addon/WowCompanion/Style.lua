@@ -1206,7 +1206,7 @@ end
 local CHARGE = { wash = { 0.13, 0.092, 0.02 }, gold = { 1, 0.8, 0.32 }, glint = { 0.9, 0.7, 0.3 }, soft = 130,
 	unwind = 0.15, spent = 0.35, flash = 0.7, settle = 0.2, glintW = 150, lap = 1.0 }
 Style.CHARGE_WHITE = { 1, 0.97, 0.9 } -- a name at full and landed: gold to near white
-Style.RELEASE = "Release" -- what a hold held its time says: on its row, in the legend, on the foot's button
+Style.RELEASE = "Release" -- what a hold held its time says where its key is said: the legend, the foot's button (never on its row: "It should not use words", the player, 2026-12-06)
 local charging = {}
 local chargeDriver = CreateFrame("Frame")
 chargeDriver:Hide()
@@ -1984,19 +1984,6 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			local on = self.chosen
 			local held = self.held
 			local away = held == "spent" or held == "waiting" -- the press sent: the lamp off, the name quiet
-			-- held its time: Release where the row's value stands, the value back when it is let go
-			local full = held == "full"
-			if full and not self.release then
-				self.release = self.face:CreateFontString(nil, "OVERLAY", Style.FONT.title)
-				self.release:SetPoint("RIGHT", -EDGE, Style.Line(Style.SIZE.title))
-				self.release:SetText(Style.RELEASE)
-			end
-			if self.release then
-				self.release:SetShown(full)
-				for _, k in ipairs({ "right", "money", "number", "chevron" }) do
-					if self[k] and self[k].SetAlpha then self[k]:SetAlpha(full and 0 or 1) end
-				end
-			end
 			-- a field under the cursor is lit by its own rim (Style.Field), its word bright; a row by the lamp
 			self.lamp:SetShown(on and not self.isField and not away)
 			if self.field then self.field:Lit(on and self.isField) end
