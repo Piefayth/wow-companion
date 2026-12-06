@@ -88,8 +88,8 @@ def steps(tiles, bands, sub=surfaces.SUB):
         mine = cells[tx, ty]
         got = {}
         for name, inner, over, width in (("walks", t["walk_in"], t["walk_over"], 3), ("falls", t["drop_in"], t["drop_over"], 4)):
-            b = inner[:, width].astype(np.int64)
-            head, ordinal = [inner[:, :width].astype(np.int64)], [b - first[tx, ty][mine[b]]]
+            # the rows that end over the tile's edge, each with the ordinal of the neighbour's surface
+            head, ordinal = [np.zeros((0, width), np.int64)], [np.zeros(0, np.int64)]
             du, dv = np.floor_divide(over[:, width], S).astype(np.int64), np.floor_divide(over[:, width + 1], S).astype(np.int64)
             for p in (-1, 0, 1):
                 for q in (-1, 0, 1):
@@ -107,15 +107,19 @@ def steps(tiles, bands, sub=surfaces.SUB):
                     head.append(over[sel, :width].astype(np.int64))
                     ordinal.append(s - first[other][cells[other][s]])
             rows, ordinal = np.concatenate(head), np.concatenate(ordinal)
+            inner = inner.astype(np.int64)
             if name == "walks":
-                a, way, spot = rows.T
-                inside = np.where(way == 0, spot // sub, spot % sub) < sub - 1
-                uniq, inv = np.unique(np.stack([a, way + 2 * inside, ordinal], 1), axis=0, return_inverse=True)
-                held = np.zeros(len(uniq), np.int64)
-                np.bitwise_or.at(held, inv.ravel(), 1 << spot)
-                got[name] = np.concatenate([uniq, held[:, None]], 1).astype(np.int32)
+                # (a step over the tile's edge is into the next cell: its samples joined, a row a pair of surfaces)
+                uniq, inv = np.unique(np.stack([rows[:, 0], rows[:, 1], ordinal], 1), axis=0, return_inverse=True)
+                left = np.zeros(len(uniq), np.int64)
+                np.bitwise_or.at(left, inv.ravel(), 1 << rows[:, 2])
+                a, way, b, bits = inner.T
+                within = np.stack([a, way + 2 * (mine[a] == mine[b]), b - first[tx, ty][mine[b]], bits], 1)
+                got[name] = np.concatenate([within, np.concatenate([uniq, left[:, None]], 1)]).astype(np.int32)
             else:
-                got[name] = np.unique(np.concatenate([rows, ordinal[:, None]], 1), axis=0).astype(np.int32)
+                b = inner[:, width]
+                within = np.concatenate([inner[:, :width], (b - first[tx, ty][mine[b]])[:, None]], 1)
+                got[name] = np.unique(np.concatenate([within, np.concatenate([rows, ordinal[:, None]], 1)]), axis=0).astype(np.int32)
         out[tx, ty] = got
     return out, lost
 
@@ -164,6 +168,7 @@ def solve(tiles, trace=None, sub=surfaces.SUB):
     how = how[:n]
     if trace is not None:
         trace.update(base=base, label=label, before=before, start=n, drops=(da, db), walks=(wa, wb))
+    del wa, wb, da, db, graph, src, dst   # (a continent's are half a gigabyte, and the steps' work is to come)
     mask, lost = steps(tiles, bands, sub)
     out = {}
     for key, t in tiles.items():
@@ -176,14 +181,19 @@ def solve(tiles, trace=None, sub=surfaces.SUB):
     return out, {"drops": edges.astype(np.int32), "reach": how}, counts
 
 
+USED = ("cell", "z", "kind", "comp", "held", "along_u", "along_v", "comps", "drops", "walk_in", "walk_over", "drop_in", "drop_over",
+        "band", "margin", "seeds")
+
+
 def load_tiles(map_id, sub):
+    """A map's built tiles, what solve reads of each."""
     f = folder(map_id, sub)
     tiles = {}
     for name in os.listdir(f):
         parts = name[:-4].split("_")
         if name.endswith(".npz") and len(parts) == 2 and parts[0].isdigit():
             with np.load(os.path.join(f, name)) as z:
-                tiles[int(parts[0]), int(parts[1])] = {k: z[k] for k in z.files}
+                tiles[int(parts[0]), int(parts[1])] = {k: z[k] for k in USED}
     return tiles
 
 

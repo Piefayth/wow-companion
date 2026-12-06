@@ -39,9 +39,10 @@ I * 128 + J: the numbering Sources.lua's Ground answers in.
      (reach.py).
   6. the steps kept, at the samples' own resolution: for each surface the samples it holds (16 bits: bit
      (i % 4) * 4 + j % 4) and its own steps along u and along v (a bit the lower sample); for each two surfaces
-     a step joins, cell side by side or the same cell, a row a step: the sample it leaves; a drop the same
-     with how many samples along it lands; over the tile's edge to a margin node, whose surface reach.py finds
-     in the neighbour.
+     of the tile that steps join, cell side by side or the same cell, a row along u and one along v: the samples
+     stepped from, 16 bits; each drop between two surfaces a row: the sample it leaves and how many samples
+     along it lands; each step and drop over the tile's edge a row to its margin node, whose surface reach.py
+     finds in the neighbour.
 """
 import math
 
@@ -239,15 +240,16 @@ def build(q, triangles, pools, x0, y0, sub=SUB, seeds=(), debug=None):
     worked out here exactly as each neighbour works them out: nothing is special at a tile's edge, a step or a
     drop over it is one inside this grid, and the tiles join where the samples they share hold the same nodes
     ("margin": the nodes outside the tile; "band": the tile's own within M of its edge; each a row of sample
-    i, j in the tile's frame, height, component and surface, -1 in the margin).
+    i, j in the tile's frame, height, component and surface, -1 in the margin; float32, which holds each
+    exactly but the height, kept to a thousandth of a yard: a map's are a third of what reach.py holds at once).
 
     The result: the surfaces, sorted by cell then height ("cell", "z" their nodes' mean, "kind", "nodes",
     "zmin", "zmax", "comp" the tile's component, "held" the samples each holds, "along_u" and "along_v" its own
     steps: 16 bits each, 6 says which), "comps" (how many), "drops" (component pairs), the steps between
-    surfaces ("walk_in": surface, way (0 along u, 1 along v), the sample left, the surface stepped to;
+    surfaces ("walk_in": surface, way (0 along u, 1 along v), the surface stepped to, the samples stepped from
+    (16 bits); "walk_over": surface, way, the sample left, then the margin node ended at, i, j and height;
     "drop_in": surface, way (u+, v+, u-, v-), the sample left, the samples along, the surface landed on;
-    "walk_over", "drop_over": the same up to the end, then the margin node ended at, i, j and height), "band",
-    "margin", "seeds", "stats"."""
+    "drop_over": the same up to the end, then the margin node), "band", "margin", "seeds", "stats"."""
     if sub * sub > 16:
         raise ValueError("a surface's samples are kept as 16 bits: no more than 4 a cell's side")
     S = 128 * sub
@@ -455,10 +457,11 @@ def build(q, triangles, pools, x0, y0, sub=SUB, seeds=(), debug=None):
     held = np.bincount(surface[own], weights=2.0 ** spot[own], minlength=P_).astype(np.uint16)
 
     # 6. the steps and drops by surface: a step of two nodes of one surface is a bit of the surface's own (along u,
-    #    along v: the bit of the lower node's sample); every other step, and every drop between two surfaces, is a
-    #    row: the surface it leaves, its way, the sample left and where it ends, a surface of the tile ("in") or a
-    #    margin node ("over": its sample i, j and height), which reach.py resolves into the neighbour's own
-    #    surface. A step belongs to the tile of its lower sample (u+ and v+ from it), a drop to the tile it leaves.
+    #    along v: the bit of the lower node's sample); the other steps between two surfaces of the tile are a row a
+    #    way, a bit a step (the sample left); every drop between two surfaces is a row, and every step and drop
+    #    that ends at a margin node ("over": the sample left, the node's sample i, j and height), which reach.py
+    #    resolves into the neighbour's own surface. A step belongs to the tile of its lower sample (u+ and v+ from
+    #    it), a drop to the tile it leaves.
     along = (nj[wb] != nj[wa]).astype(np.int64)   # 0 along u, 1 along v
     lower = mine[wa]
     same = lower & (surface[wa] == surface[wb])
@@ -473,7 +476,12 @@ def build(q, triangles, pools, x0, y0, sub=SUB, seeds=(), debug=None):
         ends = np.stack([v.astype(np.float64) for v in head(over)] + [oi[b[over]], oj[b[over]], nz[b[over]]], 1) if over.any() else np.zeros((0, len(more) + 4))
         return np.unique(got, axis=0).astype(np.int32), np.unique(ends, axis=0)
 
-    walk_in, walk_over = rows_of(lower & ~same, wa, wb, along, spot[wa])
+    there = lower & ~same & mine[wb]
+    pair, at = np.unique(np.stack([surface[wa[there]], along[there], surface[wb[there]]], 1), axis=0, return_inverse=True) if there.any() else (np.zeros((0, 3), np.int64), np.zeros(0, np.int64))
+    left = np.zeros(len(pair), np.int64)
+    np.bitwise_or.at(left, at.ravel(), 1 << spot[wa[there]])
+    walk_in = np.concatenate([pair, left[:, None]], 1).astype(np.int32)
+    walk_over = rows_of(lower & ~mine[wb], wa, wb, along, spot[wa])[1]
     fw = np.concatenate(drops_w) if drops_w else np.zeros(0, np.int64)
     fd = np.concatenate(drops_d) if drops_d else np.zeros(0, np.int64)
     drop_in, drop_over = rows_of(mine[fa] & (surface[fa] != surface[fb]), fa, fb, fw, spot[fa], fd)
@@ -487,7 +495,7 @@ def build(q, triangles, pools, x0, y0, sub=SUB, seeds=(), debug=None):
     }
     edge = mine & ((oi < M) | (oi >= S - M) | (oj < M) | (oj >= S - M))
     for name, mask in (("band", edge), ("margin", ~mine)):
-        out[name] = np.stack([oi[mask].astype(np.float64), oj[mask], nz[mask], comp[mask], surface[mask]], 1) if N else np.zeros((0, 5))
+        out[name] = np.stack([oi[mask], oj[mask], nz[mask], comp[mask], surface[mask]], 1).astype(np.float32) if N else np.zeros((0, 5), np.float32)
     found = []
     for x, y, zs in seeds:
         si, sj = int((x - x0) / h) + M, int((y - y0) / h) + M

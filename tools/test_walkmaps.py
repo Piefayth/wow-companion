@@ -119,8 +119,9 @@ def derived(out, d):
     steps inside the cell are a piece; a node's turn is how many of its piece lie under it at its sample; a
     surface is a piece's nodes of one turn joined by those steps. So each of the tile's nodes is on one, none
     holds a sample twice, each is one piece of its own steps, its numbers are its nodes'; its own steps are
-    the bits kept, every other step from a node of the tile (the lower sample's) a row, every drop between
-    two surfaces a row, one to a margin node ending at that node's sample and height."""
+    the bits kept, the other steps between two of the tile's surfaces a row a way with a bit a sample left,
+    every drop between two surfaces a row, a step or drop to a margin node a row ending at that node's sample
+    and height."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     E, M, sub = d["S"], surfaces.PAD * surfaces.SUB, surfaces.SUB
@@ -179,6 +180,11 @@ def derived(out, d):
                                                 ("drop", fa, fb, (d["fw"], spot[fa], d["fd"]), own[fa] & (sf[fa] != sf[fb]), "drop_in", "drop_over")):
         there, past = pick & own[b], pick & ~own[b]
         want_in = as_set(np.stack([sf[a[there]]] + [m[there] for m in more] + [sf[b[there]]], 1))
+        if what == "step":
+            left = {}
+            for s_, way, k, to in want_in:
+                left[s_, way, to] = left.get((s_, way, to), 0) | 1 << int(k)
+            want_in = {key + (bits,) for key, bits in left.items()}
         want_over = as_set(np.stack([sf[a[past]]] + [m[past] for m in more] + [oi[b[past]], oj[b[past]], d["nz"][b[past]]], 1))
         check("steps: each %s between two of the tile's surfaces is a row, and each row is one" % what,
               as_set(out[inner]) == want_in and len(out[inner]) == len(want_in))
@@ -258,7 +264,8 @@ def kept(lv, built):
         for kind, inner, over, width in ((0, "walk_in", "walk_over", 3), (1, "drop_in", "drop_over", 4)):
             for row in b[inner].tolist():
                 di, dj = (WAYS[row[1]] * (row[3] if kind else 1)).tolist()
-                want.add((kind, row[0], row[2], key[0], key[1], row[-1], (row[2] // 4 + di) % 4 * 4 + (row[2] % 4 + dj) % 4))
+                for k in [row[2]] if kind else [k for k in range(16) if row[3] >> k & 1]:
+                    want.add((kind, row[0], k, key[0], key[1], row[-1] if kind else row[2], (k // 4 + di) % 4 * 4 + (k % 4 + dj) % 4))
             for row in b[over].tolist():
                 i, j, z = row[width:]
                 there = (key[0] - int(j // S), key[1] - int(i // S))
