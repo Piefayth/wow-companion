@@ -241,6 +241,9 @@ function R.FactionName(id)
 	local data = tab((ask(C_Reputation and C_Reputation.GetFactionDataByID, id)))
 	return data and str(data.name)
 end
+-- a slash command's word as the game's client names it (SLASH_TARGET_EXACT1: "/targetexact"), nil when
+-- unknown
+function R.SlashWord(name) return str(_G["SLASH_" .. name .. "1"]) end
 -- a game message's text by its name (an error Harvest's balk line names: ERR_USE_LOCKED_WITH_SPELL_S),
 -- the game's format with its blanks; nil when the game has none
 function R.GameText(name) return name and str(_G[name]) or nil end

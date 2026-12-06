@@ -2363,6 +2363,21 @@ function M.creatureRows(e)
 	if e.pvp then rows[#rows + 1] = { key = "cr:pvp", name = "PvP", right = "flagged" } end
 	return rows
 end
+-- The press that targets a creature and marks it (the player's ask: "target and mark the NPC from the
+-- compendium"): the game takes a target and a raid mark only from the player's press, so it is a macro on
+-- a secure button (UI.press). Its target is the creature's name as the game's client gave it (its
+-- tooltip, C.NpcGameName: never a player's record of it nor a stand-in), and the game's /targetexact
+-- finds the nearest unit of that name, whichever one that is. The current target is cleared first, so a
+-- name not in reach marks nothing (never the target held before); the mark is the skull (/tm 8), kept if
+-- it is there already ("!"). The commands are the client's own words for them (R.SlashWord). nil when
+-- the client has not named it, or a name a macro line cannot hold
+function M.targetMacro(npc)
+	local name = C.NpcGameName(npc)
+	if not name then return nil end
+	local clear, exact, mark = R.SlashWord("CLEARTARGET"), R.SlashWord("TARGET_EXACT"), R.SlashWord("TARGET_MARKER")
+	if not (clear and exact and mark) or name:find("[\n;%[%]]") then return nil end
+	return ("%s\n%s %s\n%s [@target,exists] !8"):format(clear, exact, name, mark)
+end
 -- our creature type's name as its row says it: the game's, never type 10 (the client's "Not
 -- specified": a row that says nothing); nil when there is no row
 M.NO_TYPE = 10
@@ -2373,6 +2388,8 @@ function M.sections(e)
 	local out = {}
 	local function section(label, right, rows, cols) if #rows > 0 then out[#out + 1] = { label = label, right = right or "", rows = rows, cols = cols } end end
 	local rows = e.npc and M.creatureRows(e) or {}
+	local target = e.npc and M.targetMacro(e.npc)
+	if target then table.insert(rows, 1, { key = "target", name = "Target and mark", secure = target }) end
 	section("Creature", nil, rows)
 	rows = {}
 	for _, what in ipairs(B.Services(e)) do
@@ -5519,6 +5536,7 @@ local function makeRow(i)
 	b:SetScript("OnEnter", function(self)
 		if not WC.Mouse() or not self.stop then return end
 		UI.choose(self.stop)
+		if self.item and self.item.secure then UI.cover(self) end
 		if self.item and self.item.link then
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 			local l = self.item.link
@@ -5659,6 +5677,52 @@ local function rowOf(i) return UI.painted[i] end
 -- shows: a page drawn again, or a row patched for a record, sets only what changed)
 UI.DIM = { 0.55, 0.53, 0.5 }
 UI.UNSEEN = { 0.76, 0.73, 0.66 }
+-- The page's secure button (WCBookPress) for a row that is the player's press (it.secure, its macro):
+-- made at load, parented to UIParent (never a frame made inside the window once built). Cross clicks
+-- it through the window's binding (pad.crossButton), armed with the chosen row's macro. With the mouse
+-- it covers the press row while the pointer is on it, anchored there only then (a protected frame
+-- anchored to a row would hold the row still in a fight), and lets go as the pointer leaves, the page
+-- hides or a fight begins (ADDON_RESTRICTION_STATE_CHANGED, Activating: the call is still taken then).
+-- Its macro is set only out of a fight
+UI.press = CreateFrame("Button", "WCBookPress", UIParent, "SecureActionButtonTemplate")
+UI.press:RegisterForClicks("AnyDown")
+UI.press:SetAttribute("type", "macro")
+UI.press:Hide()
+UI.pressFight = CreateFrame("Frame")
+function UI.uncover()
+	if InCombatLockdown() and not UI.pressFight.activating then return end
+	UI.press.over = nil
+	UI.press:Hide()
+	UI.press:ClearAllPoints()
+end
+UI.press:HookScript("OnLeave", function() UI.uncover() end)
+if Enum.AddOnRestrictionType and Enum.AddOnRestrictionState
+	and pcall(UI.pressFight.RegisterEvent, UI.pressFight, "ADDON_RESTRICTION_STATE_CHANGED") then
+	UI.pressFight:SetScript("OnEvent", function(self, _, kind, state)
+		if kind ~= Enum.AddOnRestrictionType.Combat or state ~= Enum.AddOnRestrictionState.Activating then return end
+		self.activating = true
+		UI.uncover()
+		self.activating = nil
+	end)
+end
+-- the button's macro set to macro (out of a fight only): its name, or nil when it cannot be now
+function UI.armPress(macro)
+	if UI.press:GetAttribute("macrotext") ~= macro then
+		if InCombatLockdown() then return nil end
+		UI.press:SetAttribute("macrotext", macro)
+	end
+	return "WCBookPress"
+end
+-- the pointer come onto row b, a press: the button over it
+function UI.cover(b)
+	if InCombatLockdown() or not UI.armPress(b.item.secure) then return end
+	UI.press.over = b
+	UI.press:ClearAllPoints()
+	UI.press:SetAllPoints(b)
+	UI.press:SetFrameStrata(b:GetFrameStrata())
+	UI.press:SetFrameLevel(b:GetFrameLevel() + 5)
+	UI.press:Show()
+end
 function UI.paintRow(b, it)
 	if it.wordsStale then UI.reword(it) end
 	local atlas = it.atlas and WC.HasAtlas(it.atlas) and it.atlas or nil
@@ -7427,6 +7491,11 @@ WC.Companion.AddTab("Compendium", function(p)
 		-- R3: the chosen creature's heat map on or off
 		stick = function() if E.heatKey then UI.toggleHeat() end end,
 		cross = function() UI.cross() end,
+		-- a row that is the player's press (it.secure): cross clicks the page's secure button
+		crossButton = function()
+			local it = nav:Top().place.kind ~= "map" and UI.items[UI.stops[UI.sel] or 0]
+			return it and it.secure and UI.armPress(it.secure) or nil
+		end,
 		square = function()
 			local g = nav:Top().place.kind == "map" and UI.mapGround
 			local key = g and ("ground:%d:%d"):format(nav:Top().place.map, g.cell)
@@ -7470,7 +7539,9 @@ WC.Companion.AddTab("Compendium", function(p)
 				return out
 			end
 			local it = UI.items[UI.stops[UI.sel] or 0]
-			if it and it.act then
+			if it and it.secure then
+				out[1] = { "PAD1", it.name }
+			elseif it and it.act then
 				if not it.box or FX.canType() then out[1] = { "PAD1", it.actWords or "Open" } end
 			elseif it and it.go then out[1] = { "PAD1", M.name(it.go) } end
 			local under = nav:Under()
@@ -7545,6 +7616,7 @@ WC.Companion.AddTab("Compendium", function(p)
 		if moved then UI.retext(map, x, y) end
 	end))
 	p:HookScript("OnHide", function()
+		UI.uncover()
 		L.W.reset()
 		FX.done(true)
 		C.BookWork()

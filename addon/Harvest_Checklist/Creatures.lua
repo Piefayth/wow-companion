@@ -24,6 +24,7 @@ C.OnRecord(function(rec, time, _, reach, scope, events) T.Add(facts, rec, time, 
 -- (the tooltip's line type None), never the level line (the game's own TOOLTIP_UNIT_LEVEL words).
 -- What the game or a player's record says of the creature, never a database's.
 local names, titles = {}, {}
+local own = {} -- id -> true: its name is the game's own (its tooltip), not a player's record
 local missed = {} -- id -> the server's time a lookup last found no name: asked again after RETRY
 local RETRY = 5
 local LEVEL = type(TOOLTIP_UNIT_LEVEL) == "string" and TOOLTIP_UNIT_LEVEL:match("^(.-)%%") or "Level"
@@ -42,7 +43,7 @@ local function look(id)
 	local lines = R.CreatureTooltip(id)
 	local name = lines[1] and lines[1].text
 	if name then
-		names[id], titles[id] = name, plainLine(lines[2]) or false
+		names[id], titles[id], own[id] = name, plainLine(lines[2]) or false, true
 		return true
 	end
 	local c = C.Claims.Npc(id)
@@ -59,6 +60,8 @@ function C.NpcName(id)
 end
 -- whether the game has named it (C.NpcName's words are then its name, not a stand-in)
 function C.NpcNamed(id) return look(id) end
+-- its name as this game's client has it (its tooltip), never a player's record of it; nil while unknown
+function C.NpcGameName(id) return look(id) and own[id] and names[id] or nil end
 -- its title as the game gives it; nil with none (or none known yet)
 function C.NpcTitle(id)
 	return look(id) and titles[id] or nil

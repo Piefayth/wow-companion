@@ -55,6 +55,8 @@ local methods = {
 	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
 	SetSize = function(s, w, h) s.w, s.h = w, h end,
 	GetFrameLevel = function() return 1 end, GetEffectiveScale = function() return 1 end,
+	SetAttribute = function(s, k, v) s.attrs = s.attrs or {} s.attrs[k] = v end,
+	GetAttribute = function(s, k) return s.attrs and s.attrs[k] end,
 	GetVerticalScroll = function() return 0 end, GetVerticalScrollRange = function() return 0 end,
 	-- a font string's height: 12 a line, its words wrapped at its width when it wraps (none when it
 	-- has no words); other regions 12
@@ -197,6 +199,7 @@ issecretvalue = nil
 Enum = { UIMapType = { Cosmic = 0, World = 1, Continent = 2, Zone = 3 }, FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 },
 	FlightPathFaction = { Neutral = 0, Horde = 1, Alliance = 2 } }
 FACTION_HORDE, FACTION_ALLIANCE = "Horde", "Alliance"
+SLASH_CLEARTARGET1, SLASH_TARGET_EXACT1, SLASH_TARGET_MARKER1 = "/cleartarget", "/targetexact", "/tm"
 -- the map's own lists' names (a world's journal holds their records): none of its flight points named, each point of
 -- interest by its ID
 C_TaxiMap = { GetTaxiNodesForMap = function() return {} end }
@@ -2297,9 +2300,10 @@ if offered ~= "q:offer:" .. MAP .. "=Test Zone" then problem("quest 5's Where: %
 -- (levels, kind, type, the side it is for), Drop Tables' levels with its own counts; a quest's side
 local _, ours3 = rowsOf("npc:3", "Creature")
 if ours3 ~= "cr:level=5,cr:type=Humanoid,cr:uclass=Warrior,cr:pvp=flagged" then problem("creature 3's Creature: %s", ours3) end
--- a type or class the game does not name: no row, never its number
+-- a type or class the game does not name: no row, never its number (its first row Target and mark,
+-- the game naming it)
 local _, ours4 = rowsOf("npc:4", "Creature")
-if ours4 ~= "cr:level=5" then problem("creature 4's Creature, its type and class unnamed: %s", ours4) end
+if ours4 ~= "target=,cr:level=5" then problem("creature 4's Creature, its type and class unnamed: %s", ours4) end
 -- type 10 ("Not specified") is no row; theirs only where our row shows nothing
 local _, ours6 = rowsOf("npc:6", "Creature")
 if ours6 ~= "cr:level=5" then problem("creature 6's Creature, of type 10: %s", ours6) end
@@ -2876,6 +2880,38 @@ local found = NAV.find({ name = "claimed vendor", any = true })
 if not (found[1] and found[1].id == 900 and found[1].map == MAP) then problem("nav.find: %s", tostring(found[1] and found[1].id)) end
 local near = NAV.nearest("vendor")
 if not (near and (near.npc == 900 or near.npc == 8)) then problem("nav.nearest('vendor'): %s", tostring(near and near.npc)) end
+-- Target and mark (the player's ask): on a creature's page the first row of its own section, the
+-- player's press: cross clicks the page's secure button, its macro the creature's name as the game's
+-- client gives it, the target cleared first and the skull kept; none for a creature only a player's
+-- record names; the button's macro never set in a fight
+do
+	local want = "/cleartarget\n/targetexact Creature 900\n/tm [@target,exists] !8"
+	local own
+	for _, sec in ipairs(M.sectionsOf("npc:900")) do if sec.label == "Creature" then own = sec end end
+	local r = own and own.rows[1]
+	if not (r and r.key == "target" and r.name == "Target and mark" and r.secure == want) then
+		problem("npc 900's first Creature row: %s %s", tostring(r and r.key), tostring(r and r.secure))
+	end
+	CompendiumEGLink.npc[906] = "Claimed Ghost\t\tH\t30\t30\t0\tHumanoid\t\t" .. MAP .. ",550,560\t\t\t1\t2\t1\t3\t\tH5"
+	if C.NpcName(906) ~= "Claimed Ghost" or M.targetMacro(906) ~= nil then
+		problem("a creature only EG Link names: %s, its macro %s", C.NpcName(906), tostring(M.targetMacro(906)))
+	end
+	UI.push(C.BookPlaces.thing("npc:900"))
+	frames(2)
+	for i, idx in ipairs(UI.stops) do if UI.items[idx].key == "target" then UI.choose(i) end end
+	local button = BOOKPAGE.pad.crossButton()
+	if button ~= "WCBookPress" or WCBookPress:GetAttribute("macrotext") ~= want then
+		problem("cross on Target and mark clicks %s, its macro %s", tostring(button), tostring(WCBookPress:GetAttribute("macrotext")))
+	end
+	local said
+	for _, p in ipairs(BOOKPAGE.pad.prompts()) do if p[1] == "PAD1" then said = p[2] end end
+	if said ~= "Target and mark" then problem("the legend's cross on Target and mark says %s", tostring(said)) end
+	WCBookPress:SetAttribute("macrotext", "/other")
+	InCombatLockdown = function() return true end
+	if BOOKPAGE.pad.crossButton() ~= nil or WCBookPress:GetAttribute("macrotext") ~= "/other" then problem("the press's macro set in a fight") end
+	InCombatLockdown = function() return false end
+	while C.BookNav:Depth() > 1 do UI.pop() end
+end
 return problems
 """
 
