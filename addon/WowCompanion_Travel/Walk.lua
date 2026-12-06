@@ -31,6 +31,10 @@
 --     on any of them without one (so a way from a cell of several floors may begin on one the player is not
 --     on); a place on no surface, or one no walk and drop from the start reaches (the maps' components), has
 --     no way. Tiles are loaded and unpacked as the search reaches them, in slices, the last 24 kept.
+--     job.cells and job.expanded: the search's cells and the surfaces it settled (what the tests measure).
+--   T.Sight(a, b, more)    whether a body walks straight from place a (standing as T.Walk's from does) to b
+--                          (any surface of its cell) over the maps: true or false; nil while a tile is being
+--                          loaded (ask again)
 local T = WC.Travel
 local byte = string.byte
 
@@ -265,7 +269,7 @@ local function stepSet(inst, d, gx, gy, set, dx, dy, more)
 end
 
 -- whether a body walks straight from point (X0, Y0) (cells: x / CS, y / CS), on any surface of set of its
--- cell, to point (X1, Y1) on surface ord of its cell, crossing each cell boundary by a step of the maps (at a
+-- cell, to point (X1, Y1) on surface ord of its cell (any of them: ord nil), crossing each cell boundary by a step of the maps (at a
 -- corner, through either cell beside it): the seconds it takes (each cell's stretch at run speed where the
 -- surfaces it may be on hold ground, else swim speed), false when it does not, nil while a tile loads
 local function sight(inst, d, X0, Y0, set, X1, Y1, ord, speeds, more)
@@ -321,10 +325,10 @@ local function sight(inst, d, X0, Y0, set, X1, Y1, ord, speeds, more)
 		set = nset
 	end
 	if gx ~= ex or gy ~= ey then return false end
-	local found = false
+	local found = ord == nil and #set > 0
 	for _, o in ipairs(set) do if o == ord then found = true end end
 	if not found then return false end
-	local v = pace({ ord }, gx, gy)
+	local v = pace(ord and { ord } or set, gx, gy)
 	if not v then return nil end
 	return seconds + (1 - prev) * len / v
 end
@@ -613,4 +617,20 @@ function T.Walk(from, to, speeds)
 		end
 	end
 	return job
+end
+
+local SIGHTED = { run = 1, swim = 1 }
+function T.Sight(a, b, more)
+	local d = T.WalkMaps(a.c)
+	if d == nil or a.c ~= b.c then return false end
+	if d == true then return nil end
+	local X0, Y0 = a.x / CS, a.y / CS
+	local gx, gy = floor(X0), floor(Y0)
+	local t = tileAt(a.c, d, gx, gy, more)
+	if not t then return nil end
+	local set = standing(t, cellOf(gx, gy), a.z)
+	if #set == 0 then return false end
+	local s = sight(a.c, d, X0, Y0, set, b.x / CS, b.y / CS, nil, SIGHTED, more)
+	if s == nil then return nil end
+	return s ~= false
 end

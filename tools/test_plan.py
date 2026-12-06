@@ -1,11 +1,13 @@
 """The planner, addon/WowCompanion_Travel/Plan.lua, under Lua 5.1 (python -I tools/test_plan.py; needs lupa).
 
-Walking here is the test's own (WALK yd/s on a straight line, on one continent): the planner is held to
-the graph it is given, never to how long walking takes, which is the walking maps' step search's.
-  1. no walking (T.Walk nil): no way, though flights would join the two places
+Walking here is the test's own (a job: WALK yd/s on a straight line, on one continent, or in 2 that times a
+detour of its own, never shorter): the planner is held to the graph it is given, never to how long walking
+takes, which is the walking maps' (tools/test_walk.py).
+  1. no walk: no way, though flights would join the two places
   2. over walking and flights only, 200 random pairs of places on the two continents and random known
-     nodes: the planner's seconds are Floyd-Warshall's over the same graph, every leg ends later than the
-     one before, the last at the goal, each flight's hops WC.Travel.FlightsFrom's
+     nodes, each walk a detour: the planner's seconds are Floyd-Warshall's over the same graph, every leg
+     ends later than the one before, the last at the goal, each flight's hops WC.Travel.FlightsFrom's, its
+     walks each a path from where it starts to where it ends; and it walks fewer walks than it is offered
   3. the step slices: a search stopped after every place settled gives the way a search run whole does
   4. a loop of three stops on one continent (303) with a test timetable: from every stop to every other, at
      times before its phase and through its wrap, the way's end is the first arrival after the first
@@ -41,13 +43,21 @@ def main():
     D = T.Data
     lua.execute("""
         WALK = %r
-        function walkFn(from, places)
-            local out = {}
-            for i, p in ipairs(places) do
-                if p.c == from.c then out[i] = math.sqrt((p.x - from.x) ^ 2 + (p.y - from.y) ^ 2) / WALK end
+        DETOUR, NOWAY, walked = false, false, 0
+        function detour(a, b) return 1 + math.abs(math.sin(a.x * 12.9898 + a.y * 78.233 + b.x * 3.17 + b.y * 0.71)) end
+        function walkFn(from, to, speeds)
+            walked = walked + 1
+            local job = {}
+            function job.Step()
+                if not NOWAY and to.c == from.c then
+                    job.seconds = math.sqrt((to.x - from.x) ^ 2 + (to.y - from.y) ^ 2) / speeds.run * (DETOUR and detour(from, to) or 1)
+                    job.path = { { x = from.x, y = from.y }, { x = to.x, y = to.y } }
+                end
+                return true
             end
-            return out
+            return job
         end
+        WC.Travel.Walk = walkFn
         function run(job, every)
             local n = 0
             while not job.Step(function() n = n + 1 return not every or n %% every ~= 0 end) do end
@@ -63,13 +73,18 @@ def main():
 
     def plan(a, b, known, every=None, now=0):
         knows = lua.eval("function(set) return function(n) return set[n] == true end end")(lua.table_from({n: True for n in known}))
-        return legs_of(run(T.Plan(a, b, now, knows), every))
+        return legs_of(run(T.Plan(a, b, now, knows, lua.table(run=WALK, swim=WALK)), every))
+
+    def detour(a, b):
+        return 1 + abs(math.sin(a[1] * 12.9898 + a[2] * 78.233 + b[1] * 3.17 + b[2] * 0.71))
 
     # 1
-    T.Walk = None
+    lua.execute("NOWAY = true")
     a, b = nodes[23], nodes[22]
-    check("1 a way with no walking", plan(place(*a), place(*b), {22, 23}) is None)
-    lua.execute("WC.Travel.Walk = walkFn")
+    check("1 a way with no walk", plan(place(*a), place(*b), {22, 23}) is None)
+    lua.execute("NOWAY, DETOUR = false, true")
+    g = lua.globals()
+    offered = walked = 0
 
     # 2, 3
     rng = random.Random(5)
@@ -83,7 +98,7 @@ def main():
         pts = [a, b] + [nodes[n] for n in sorted(known)]
         names = [None, None] + sorted(known)
         m = len(pts)
-        d = [[math.dist(p[1:], q[1:]) / WALK for q in pts] for p in pts]
+        d = [[math.dist(p[1:], q[1:]) / WALK * detour(p, q) if p != q else 0.0 for q in pts] for p in pts]
         knowsT = lua.eval("function(set) return function(n) return set[n] == true end end")(lua.table_from({n: True for n in known}))
         for i in range(2, m):
             fl = T.FlightsFrom(names[i], knowsT)
@@ -96,7 +111,10 @@ def main():
                 for j in range(m):
                     if d[i][x] + d[x][j] < d[i][j]:
                         d[i][j] = d[i][x] + d[x][j]
+        before = g.walked
         legs = plan(place(*a), place(*b), known)
+        walked += g.walked - before
+        offered += m * (m - 1)
         if not legs:
             check("2 no way from %s to %s" % (a, b), False)
             continue
@@ -106,6 +124,10 @@ def main():
         last = legs[-1].to
         check("2 the last leg not at the goal", (float(last.x), float(last.y)) == (b[1], b[2]))
         for i, l in enumerate(legs):
+            if l.kind == "walk":
+                p = [(float(q.x), float(q.y)) for q in l.path.values()]
+                start = (float(legs[i - 1].to.x), float(legs[i - 1].to.y)) if i else (a[1], a[2])
+                check("2 a walk's path not from its start to its end", p[0] == start and p[-1] == (float(l.to.x), float(l.to.y)))
             if l.kind == "flight":
                 start = legs[i - 1].to.node if i else None
                 f = T.FlightsFrom(start, knowsT)[l.node]
@@ -114,6 +136,9 @@ def main():
             sliced = plan(place(*a), place(*b), known, every=2)
             check("3 sliced %s, whole %s" % (sliced and float(sliced[-1].at), ends[-1]),
                   sliced and [float(l.at) for l in sliced] == ends)
+
+    check("2 walks every walk offered: %d of %d" % (walked, offered), walked < offered / 2)
+    lua.execute("DETOUR = false")
 
     # 4: a loop on one continent with a test timetable (the data's ones are unmeasured): every stop to every
     # other, at times before its phase and through its wrap, against its departures and arrivals counted out
@@ -167,7 +192,7 @@ def main():
         print("FAIL", f)
     if FAILS:
         sys.exit("plan: %d failed" % len(FAILS))
-    print("plan: ok (200 random ways equal to Floyd-Warshall's, slices, a loop's waits, instances)")
+    print("plan: ok (200 random ways equal to Floyd-Warshall's, %d walks walked of %d offered; slices, a loop's waits, instances)" % (walked, offered))
 
 
 if __name__ == "__main__":

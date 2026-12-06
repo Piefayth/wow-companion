@@ -18,11 +18,14 @@ Random players, facings and aims, the arrow's one frame after each:
   8. the committed sheets: each frame's tip where its heading puts it (the tool's tilt), within 8 degrees,
      and nothing in a frame's 2 px margin
   9. the planner's waypoint (WowCompanion_Travel's Travel.lua and Plan.lua, walking the test's own straight
-     line): no walking, the aim itself; no node known, the aim; a flight map listing Orgrimmar and Thunder
+     line): no walk, the aim itself; no node known, the aim; a flight map listing Orgrimmar and Thunder
      Bluff, planned again in slices: the needle at Orgrimmar's master, the words the flight; an aim in a
      fight or with no place, planned once out of it; a newer plan's way never overwritten by an older one
      done later; landed (moved on a taxi), planned again: the aim; walked on one's own feet, no plan;
      released on a taxi and aimed after landing, one plan
+  10. the way's corners (the walk's path): the needle at the furthest corner in sight (Sight), the yards
+     along the path; another cell, looked at again; out of sight of the way, planned again; Harvest's
+     height, when its fix gives one, the start of the walk, nothing planned before it
 The stand-in's conventions are the game's as Providers/Nav.lua's world and here read them (north and west
 yards, facing 0 north growing toward the west, SetRotation counterclockwise): the test holds the arrow to
 them, not them to the game, which only the game can.
@@ -91,7 +94,7 @@ function RunJobs(slice)
 	end
 end
 function WC.Saved(addon, global) _G[global] = _G[global] or {} end
-function GetUnitSpeed() return Player.speed or 0 end
+function GetUnitSpeed() return Player.speed or 0, 7, 0, 4.72 end
 Enum = { UIMapType = { Continent = 2 } }
 Listed = {} -- the open flight map's nodes
 C_TaxiMap = { GetAllTaxiNodes = function(m)
@@ -118,13 +121,42 @@ C_Map = {
 """
 
 
+# the walking maps' stand-in: WALK_MODE "none" (no way), "straight" (a straight line at run speed) or
+# "corner" (to the aim by CORNER); Sight by SIGHT_FN; the heights the walks began from kept in FROM_Z
+WALK_STAND_IN = r"""
+WALK_MODE, FROM_Z = "none", {}
+function WC.Travel.Walk(from, to, speeds)
+    local job = {}
+    function job.Step()
+        FROM_Z[#FROM_Z + 1] = from.z or false
+        if WALK_MODE == "none" or from.c ~= to.c then return true end
+        local path = { { x = from.x, y = from.y }, { x = to.x, y = to.y } }
+        if WALK_MODE == "corner" and to.x == AIMX and to.y == AIMY then table.insert(path, 2, CORNER) end
+        local yards = 0
+        for k = 1, #path - 1 do yards = yards + math.sqrt((path[k + 1].x - path[k].x) ^ 2 + (path[k + 1].y - path[k].y) ^ 2) end
+        job.seconds, job.path = yards / speeds.run, path
+        return true
+    end
+    return job
+end
+SIGHT_FN = function() return true end
+function WC.Travel.Sight(a, b) return SIGHT_FN(a, b) end
+PLANS = 0
+local plan = WC.Travel.Plan
+function WC.Travel.Plan(...) PLANS = PLANS + 1 return plan(...) end
+"""
+
+
 def main():
     lua = luagame.runtime()
     luagame.strict(lua)
     lua.execute(STAND_IN)
     travel = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Travel")
-    lua.globals().LOAD_TRAVEL = lambda: [lua.execute(open(os.path.join(travel, f), encoding="utf-8").read())
-                                         for f in ("TravelData.lua", "Travel.lua", "Plan.lua")]
+    def load_travel():
+        for f in ("TravelData.lua", "Travel.lua", "Plan.lua"):
+            lua.execute(open(os.path.join(travel, f), encoding="utf-8").read())
+        lua.execute(WALK_STAND_IN)
+    lua.globals().LOAD_TRAVEL = load_travel
     lua.execute(open(ARROW, encoding="utf-8").read())
     G = lua.globals()
     impl, frame = G.PROVIDED, G.ARROW_FRAME
@@ -364,6 +396,7 @@ def main():
     G.Maps[3000] = lua.table_from({"cont": 1, "north0": -1100, "west0": 30, "name": "Mulgore"})  # near Thunder Bluff
     G.Player.cont, G.Player.north, G.Player.west, G.Player.facing, G.Player.taxi = 1, org.x + 30, org.y + 40, 0, False
     G.Player.speed = 0
+    G.WALK_MODE = "none"
 
     def at(n, w):
         h = needle.heading()
@@ -379,7 +412,8 @@ def main():
         return at(org.x, org.y) and str(words.text).endswith("fly to Thunder Bluff, Mulgore")
 
     def settle(slice=None):  # frames until nothing is left to plan or run (a place jumped to with speed 0 is
-        for _ in range(3):     # carried for a frame, as the game's loading screens and landings are)
+        for _ in range(4):     # carried for a frame, as the game's loading screens and landings are; a way
+                               # found is looked along at the frame after)
             step()
             G.RunJobs(slice)
 
@@ -388,13 +422,7 @@ def main():
     settle()
     if not straight():
         problems.append("9 no walking: %s" % words.text)
-    lua.execute('''WC.Travel.Walk = function(from, places)
-        local out = {}
-        for i, p in ipairs(places) do
-            if p.c == from.c then out[i] = math.sqrt((p.x - from.x) ^ 2 + (p.y - from.y) ^ 2) / 7 end
-        end
-        return out
-    end''')
+    G.WALK_MODE = "straight"
     impl.aim(3000, 0, 0, "Mulgore")
     settle()
     if not straight():
@@ -449,10 +477,11 @@ def main():
     settle()
     impl.aim(3000, 0, 0, "Mulgore")
     settle()
+    p0 = G.PLANS
     G.Player.speed, G.Player.north = 7, org.x + 60
     step()
     step()
-    planned = len(list(G.Jobs.values()))
+    planned = G.PLANS - p0
     if planned or not flight():
         problems.append("9 walked: %d plans, %s" % (planned, words.text))
     G.Player.speed = 0
@@ -461,12 +490,51 @@ def main():
     step()
     impl.release()
     G.Player.taxi, G.Player.north = False, org.x + 90  # landed elsewhere
+    p0 = G.PLANS
     impl.aim(3000, 0, 0, "Mulgore")
     step()
     step()
-    if len(list(G.Jobs.values())) != 1:
-        problems.append("9 released on a taxi: %d plans" % len(list(G.Jobs.values())))
+    if G.PLANS - p0 != 1:
+        problems.append("9 released on a taxi: %d plans" % (G.PLANS - p0))
     G.RunJobs()
+    # 10: the way's corners: the needle at the furthest in sight, the yards along the path, looked at again
+    # in another cell; out of sight, a way wanted again; Harvest's height, when it gives one, the walk's start
+    lua.execute("WowCompanionNavKnown = {} FROM_Z = {}")
+    G.Player.north, G.Player.west, G.Player.speed, G.Player.taxi = org.x + 30, org.y + 40, 0, False
+    px, py = org.x + 30, org.y + 40
+    cx, cy = px - 300, py + 100
+    G.AIMX, G.AIMY, G.CORNER = -1100, 30, lua.table(x=cx, y=cy)
+    lua.execute("SIGHT_FN = function(a, b) if FAR then return false end if b.x == AIMX and b.y == AIMY then return a.x <= CORNER.x end return true end")
+    G.WALK_MODE = "corner"
+    G.Harvest = lua.table(Height=lua.eval("function(done) HEIGHT = done return true end"))
+    impl.aim(3000, 0, 0, "Mulgore")
+    settle()
+    if G.HEIGHT is None or len(list(G.FROM_Z.values())) != 0:
+        problems.append("10 planned before Harvest's height: %d walks" % len(list(G.FROM_Z.values())))
+    G.HEIGHT(12.5, 0.1)
+    settle()
+    zs = list(G.FROM_Z.values())
+    if 12.5 not in zs:
+        problems.append("10 the walk's start not Harvest's height: %s" % zs)
+    G.Harvest = None
+    along = math.dist((px, py), (cx, cy)) + math.dist((cx, cy), (-1100, 30))
+    if not at(cx, cy) or words.text != "%d yd" % along:
+        problems.append("10 the corner first: %s" % words.text)
+    G.Player.north, G.Player.west, G.Player.speed = cx - 1, cy, 7  # walked there
+    settle()
+    if not at(-1100, 30) or words.text != "%d yd" % math.dist((cx - 1, cy), (-1100, 30)):
+        problems.append("10 past the corner, the aim in sight: %s" % words.text)
+    G.FAR = True
+    p0 = G.PLANS
+    G.Player.north = cx - 20
+    step()
+    G.RunJobs()
+    step()
+    if G.PLANS - p0 != 1:
+        problems.append("10 out of sight of the way: %d plans" % (G.PLANS - p0))
+    G.FAR = False
+    G.RunJobs()
+    impl.release()
     # a frame is turned at most half a step as the screen shows it (3.6 degrees across the view): its
     # corners then stay inside its neighbours' margins
     if getattr(needle, "most", 0) > math.pi / 64 / math.sin(math.radians(52)) + 1e-9:

@@ -3,7 +3,7 @@
 ## Notes: An arrow pointing the way to where the Compendium, Errands or the agents aim.
 ## Group: WowCompanion
 ## Dependencies: WowCompanion
-## OptionalDeps: WowCompanion_Travel
+## OptionalDeps: WowCompanion_Travel, Harvest
 ## SavedVariablesPerCharacter: WowCompanionNavKnown
 ## Author: WoW Companion
 
