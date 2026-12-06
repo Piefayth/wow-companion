@@ -8,7 +8,7 @@ and their DLLs, and the empty folders player/ and models/.
 ## Addons (36)
 
 - `Compendium_DropTables` (5 files): What Forever Drop Tables' players' corpses held on World of Warcraft: Forever (drops, coin, skinning, where they were killed), for the Compendium. Data from Forever Drop Tables contributors (https://github.com/valcheffnet/DropTables), CC BY-SA 4.0.
-- `Compendium_EGLink` (16 files): What EG Link players recorded on World of Warcraft: Forever (vendors, trainers, quest givers, creatures, loot counts, flight masters), for the Compendium. Data from Efficient Games (https://efficient.games), CC BY 4.0.
+- `Compendium_EGLink` (15 files): What EG Link players recorded on World of Warcraft: Forever (vendors, trainers, quest givers, creatures, loot counts, flight masters), for the Compendium. Data from Efficient Games (https://efficient.games), CC BY 4.0.
 - `Compendium_Walk0` (2 files): Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for the Compendium. Loaded when the Compendium first asks about this map.
 - `Compendium_Walk0_1` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when the Compendium first asks about a tile in it.
 - `Compendium_Walk0_2` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when the Compendium first asks about a tile in it.
@@ -40,7 +40,7 @@ and their DLLs, and the empty folders player/ and models/.
 - `WowCompanion_Loot` (4 files): What your kills, skinning, gathering and fishing give, per creature, node and zone, from Harvest's records, for the Compendium, the tooltips and the agents.
 - `WowCompanion_Mailbox` (1 file): Messages from the companion, and conversation lines the game has not saved yet. Read at every load.
 - `WowCompanion_Market` (13 files): Every auction house listing at each full scan, so what sells can be worked out between scans; trading there, with a record of every buy, post and sale. Its prices are read on the Compendium's item pages and Market list.
-- `WowCompanion_Nav` (14 files): An arrow pointing the way to where the Compendium, Errands or the agents aim.
+- `WowCompanion_Nav` (20 files): An arrow pointing the way to where the Compendium, Errands or the agents aim.
 - `WowCompanion_Pins` (3 files): Pins on the minimap and the world map.
 - `WowCompanion_Travel` (5 files): Travel facts from the game client's own tables (flight paths and their times, boats' and zeppelins' courses, lifts, dungeon entrances), for finding the way.
 
