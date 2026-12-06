@@ -2806,6 +2806,31 @@ C.BookRedraw()
 local title
 for _, b in ipairs(UI.crumbs) do if b:IsShown() then title = b.text.text end end
 if not (title or ""):find("^|cff1eff00") then problem("item 159's title not in its quality's colour: %s", tostring(title)) end
+-- a draw of the page asks the game what the item is once (Core's block is the one read of it), and an
+-- item the game has not sent is asked for once (the page read it and asked, then the block did)
+do
+	local info, load, asks, loads = C_Item.GetItemInfo, C_Item.RequestLoadItemDataByID, 0, 0
+	C_Item.GetItemInfo = function(id, ...)
+		if id == 159 or id == "item:159" then asks = asks + 1 end
+		if UNSENT then return nil end
+		return info(id, ...)
+	end
+	C_Item.RequestLoadItemDataByID = function(id, ...)
+		if id == 159 or id == "item:159" then loads = loads + 1 end
+		return load(id, ...)
+	end
+	C.BookRedraw()
+	frames(1)
+	if asks ~= 1 then problem("a draw of item 159's page asked the game what it is %d times", asks) end
+	asks, UNSENT = 0, true
+	C.BookRedraw()
+	frames(1)
+	if not (asks == 1 and loads == 1) then problem("a draw of an item the game has not sent: asked what it is %d times, asked for it %d times", asks, loads) end
+	UNSENT = nil
+	C_Item.GetItemInfo, C_Item.RequestLoadItemDataByID = info, load
+	C.BookRedraw()
+	frames(1)
+end
 local sub = C.BookEase.sub and C.BookEase.sub()
 if not (sub and sub.e) then problem("item 159's preview frames %s, not its first placed thing", sub and tostring(sub.map) or "nothing") end
 while C.BookNav:Depth() > 1 do UI.pop() end
@@ -3219,7 +3244,7 @@ CompendiumEGLink.item[99999] = "8;900\t"
     lua.execute(r"""
 Enum.TooltipDataLineType = { None = 0, Blank = 1, SellPrice = 11, ItemBinding = 20, EquipSlot = 21, ItemName = 22, Separator = 23, ItemLevel = 31,
 	FlavorText = 37 }
-ITEM_QUALITY2_DESC, INVTYPE_HEAD = "Uncommon", "Head"
+INVTYPE_HEAD = "Head"
 C_Item.GetItemInfo = function(id)
 	if id == 159 or id == "item:159" then return "Claimed Cloth", "link", 2, 25, 20, "Armor", "Leather", 1, "INVTYPE_HEAD", 1, 3129 end
 end

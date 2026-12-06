@@ -205,19 +205,6 @@ function R.BankOpen()
 	local t = Enum.PlayerInteractionType and Enum.PlayerInteractionType.Banker
 	return t ~= nil and bool(ask(C_PlayerInteractionManager.IsInteractingWithNpcOfType, t)) == true
 end
--- what the game says an item is (C_Item.GetItemInfo's answers): { quality, level (item level), minLevel,
--- kind, subKind (its class and subclass names), slot (the equip slot's name, as the game names
--- INVTYPE_*), sell (what a vendor pays for one) }, each nil when hidden or none; nil while the game
--- has not answered (its data not loaded yet)
-function R.ItemInfo(id)
-	local name, _, quality, level, minLevel, kind, subKind, _, equipLoc, _, sell = ask(C_Item.GetItemInfo, id)
-	if not str(name) then return nil end
-	local loc = str(equipLoc)
-	return { quality = num(quality), level = num(level), minLevel = num(minLevel), kind = str(kind), subKind = str(subKind),
-		slot = loc and str(_G[loc]) or nil, sell = num(sell) }
-end
--- a quality's name ("Uncommon": ITEM_QUALITYn_DESC), nil when unknown
-function R.QualityName(q) return q and str(_G["ITEM_QUALITY" .. q .. "_DESC"]) or nil end
 -- an item as the game shows it, its tooltip's lines (Core's Style.ItemTip, which leaves out what the
 -- game hides, as this file does): {} until the game has sent the item
 function R.ItemTip(id) return WC.Style.ItemTip(("item:%d"):format(id)) end
@@ -276,8 +263,6 @@ function R.FlightFactionName(f)
 	if f == num(e.Horde) then return str(FACTION_HORDE) end
 	if f == num(e.Alliance) then return str(FACTION_ALLIANCE) end
 end
--- what a vendor pays for one (GetItemInfo's eleventh), nil when unknown
-function R.ItemSellPrice(id) return num((select(11, ask(C_Item.GetItemInfo, id)))) end
 function R.SpellName(id) return str((ask(C_Spell.GetSpellName, id))) end
 -- a standing's name as the game shows it (4 "Neutral" .. 8 "Exalted": FACTION_STANDING_LABELn)
 function R.StandingName(n) return str(_G["FACTION_STANDING_LABEL" .. n]) end

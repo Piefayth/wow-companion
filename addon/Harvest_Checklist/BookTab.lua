@@ -2930,18 +2930,15 @@ function M.recipe(spell)
 	return M.recipes[spell] or nil
 end
 -- what an item is, as the game says it (the design: what it is first, as a creature's or a quest's):
--- its tooltip, Core's block (Style.ItemTip); {} while the game has not answered (it was asked; its
--- arrival draws the page again)
+-- its tooltip, Core's block (Style.ItemTip, the one read of the item: it asks the game for one it
+-- has not sent); {} while the game has not answered (its arrival draws the page again)
 function M.itemRows(id)
 	local rows = {}
-	local info = R.ItemInfo(id)
-	if not info then
-		R.LoadItem(id)
+	local lines = R.ItemTip(id)
+	if #lines == 0 then
 		M.askedItems[id] = true
 		return rows
 	end
-	local lines = R.ItemTip(id)
-	if #lines == 0 then return rows end
 	rows[1] = { note = "", tip = lines, key = "it:tip" }
 	return rows
 end

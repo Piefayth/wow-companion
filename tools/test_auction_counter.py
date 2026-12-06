@@ -1920,6 +1920,23 @@ for _, it in ipairs(tool.items) do if not recentKey and it.key:match("^recent:%d
 tool.chosen = recentKey
 tool:Draw()
 out.front_tip = recentKey and TIP(tool.list:RowOf(recentKey)) or "no recent row"
+-- the floating tooltip goes as its row does: a scroll that takes the lit row from the view, the page hidden
+do
+	local sc = tool.page.scroll
+	local function scrolled(to)
+		sc.vs = to
+		for _, h in ipairs(sc.hooks.OnVerticalScroll or {}) do h(sc, to) end
+	end
+	scrolled(100000)
+	out.scrolled_tip = GameTooltip.shown and "shown" or "hidden"
+	scrolled(0)
+	tool:Draw()
+	out.scrolled_back_tip = recentKey and TIP(tool.list:RowOf(recentKey)) or "no recent row"
+	for _, h in ipairs(PAGE.hooks.OnHide or {}) do h(PAGE) end
+	out.hidden_page_tip = GameTooltip.shown and "shown" or "hidden"
+	show()
+	tool:Draw()
+end
 tool.chosen = "shelves"
 tool:Draw()
 out.no_item_tip = GameTooltip.shown and "shown" or "hidden"
@@ -2843,6 +2860,9 @@ def main():
     want("the panel's item back on a row of the shelf", o["again_tip"], True)
     want("a recent row on Buy's front has its item's tooltip", o["front_tip"], "item:" + str(o["front_tip"]).split(":")[-1])
     want("the cursor on a row with no item: no tooltip", o["no_item_tip"], "hidden")
+    want("a scroll taking the front's lit row from the view takes its tooltip", o["scrolled_tip"], "hidden")
+    want("scrolled back, the tooltip is its row's again", o["scrolled_back_tip"], o["front_tip"])
+    want("the page hidden: its tooltip gone", o["hidden_page_tip"], "hidden")
     want("the quantity cell's arrow clears the right word", o["qty_clear"] >= 12 + 3 + 2, True)
     want("a list made again behind its rows: no bar, never empty", o["remade"], "0 bars, 0 empty, sorted again true, rows true")
     want("another view chosen: no bar, never empty, then its rows", o["view_switch"], "0 bars, 0 empty, the new view's rows came")
