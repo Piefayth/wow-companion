@@ -834,7 +834,9 @@ T.WALK = 2.5
 T.SURE, T.WEAK = 1 / 3, 1 / 10
 T.EMPTY = 10 -- the looks a square needs to say "never" (BookTab's UI.OCC_EMPTY), its rate's prior
 local scratch = { ax = {}, ay = {}, lo = {}, hi = {}, t = {}, ms = {}, keys = {}, devs = {}, rel = {}, walk = {},
-	cells = {}, kx0 = {}, kx1 = {}, ky0 = {}, ky1 = {}, kcx = {}, kcy = {}, kr = {}, ke = {} } -- T.Tiers' flat arrays
+	cells = {}, kx0 = {}, kx1 = {}, ky0 = {}, ky1 = {}, kcx = {}, kcy = {}, kr = {}, ke = {},
+	looks = {}, there = {}, seen = {}, part = {} } -- T.Tiers' flat arrays and tables, emptied, never made anew
+local function empty(t) for k in pairs(t) do t[k] = nil end end
 function T.Tiers(f, map, m, id, movers, pace)
 	assert(pace, "T.Tiers asks the walking maps: it needs a pace")
 	if not (movers and #movers > 0) then return nil end
@@ -851,7 +853,9 @@ function T.Tiers(f, map, m, id, movers, pace)
 	for _, l in ipairs(movers) do only[l] = true end
 	local moving = T.Occupancy(f, map, m, id, pace, only)
 	if pace then pace() end
-	local looks, there = {}, {}
+	local looks, there = scratch.looks, scratch.there
+	empty(looks)
+	empty(there)
 	if all then T.OccEach(all, function(i, j, n) looks[j * nx + i] = n end, pace) end
 	if pace then pace() end
 	if moving then T.OccEach(moving, function(i, j, _, t) if t > 0 then there[j * nx + i] = t end end, pace) end
@@ -1083,25 +1087,33 @@ function T.Tiers(f, map, m, id, movers, pace)
 				if pace and n % 64 == 0 then pace() end
 			end
 		end
-		local seen = {}
+		local seen, part = scratch.seen, scratch.part
+		empty(seen)
+		local function reach(n, np)
+			if set[n] and not seen[n] then
+				seen[n] = true
+				np = np + 1
+				part[np] = n
+			end
+			return np
+		end
 		for q in pairs(set) do
 			if not seen[q] and (not within or within[q]) then
-				local part, k = { q }, 1
+				local np, k = 1, 1
+				part[1] = q
 				seen[q] = true
-				while k <= #part do
+				while k <= np do
 					local c = part[k]
 					k = k + 1
 					if pace then pace() end
 					local i, j = c % nx, math.floor(c / nx)
-					for _, n in ipairs({ i > 0 and c - 1, i < nx - 1 and c + 1, j > 0 and c - nx, j < ny - 1 and c + nx }) do
-						if n and set[n] and not seen[n] then
-							seen[n] = true
-							part[#part + 1] = n
-						end
-					end
+					if i > 0 then np = reach(c - 1, np) end
+					if i < nx - 1 then np = reach(c + 1, np) end
+					if j > 0 then np = reach(c - nx, np) end
+					if j < ny - 1 then np = reach(c + nx, np) end
 				end
-				if #part <= least then
-					for _, c in ipairs(part) do set[c] = nil end
+				if np <= least then
+					for c = 1, np do set[part[c]] = nil end
 				end
 			end
 			if pace then pace() end
@@ -1140,14 +1152,17 @@ end
 -- answer reads the map's looks as they stand, a point or two ahead of its own counts until made again.
 local NONE = {}
 local OCC_PACE = 8 -- path points between paces (each lays up to ~130 squares: 64 made a 15 ms slice once every creature's map made its occupancy, 2026-12-05)
-local function squaresOf(px, py, R, S, fn)
+-- fn(i, j, d2, a, b) for each square within R of px, py: what fn lays into handed as a and b, so
+-- one function serves every point (a closure a path point was most of what an occupancy made the
+-- collector take, its frames paying for it, 2026-12-05)
+local function squaresOf(px, py, R, S, fn, a, b)
 	local r2 = R * R
 	for j = math.floor((py - R) / S), math.floor((py + R) / S) do
 		local dy = (j + 0.5) * S - py
 		for i = math.floor((px - R) / S), math.floor((px + R) / S) do
 			local dx = (i + 0.5) * S - px
 			local d2 = dx * dx + dy * dy
-			if d2 <= r2 then fn(i, j, d2) end
+			if d2 <= r2 then fn(i, j, d2, a, b) end
 		end
 	end
 end
@@ -1158,6 +1173,21 @@ local function bump(cells, i, j, n)
 		cells[j] = row
 	end
 	row[i] = (row[i] or 0) + n
+end
+-- a square counted into cells, and into lay too when there is one
+local function count(i, j, _, cells, lay)
+	bump(cells, i, j, 1)
+	if lay then bump(lay, i, j, 1) end
+end
+-- a square counted into there when its middle (d2 its square of yards away) is in one of ring's bands
+local function inRing(i, j, d2, ring, there)
+	for q = 1, #ring, 2 do
+		local lo, hi = ring[q], ring[q + 1]
+		if d2 >= lo * lo and d2 <= hi * hi then
+			bump(there, i, j, 1)
+			return
+		end
+	end
 end
 -- an occupancy answer's counts at square i, j: its looks (0 never looked at) and its times there
 function T.OccAt(a, i, j)
@@ -1206,11 +1236,7 @@ function T.Occupancy(f, map, m, id, pace, only)
 		L.n = L.n + 1
 		local i = L.n
 		if P.ok[i] then
-			local lay = L.of[P.sk[i]]
-			squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, function(a, b)
-				bump(L.cells, a, b, 1)
-				if lay then bump(lay, a, b, 1) end
-			end)
+			squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, count, L.cells, L.of[P.sk[i]])
 		end
 		if pace and i % OCC_PACE == 0 then pace() end
 	end
@@ -1239,7 +1265,7 @@ function T.Occupancy(f, map, m, id, pace, only)
 				lay = {}
 				for q, i in ipairs(P.of[sk] or NONE) do
 					if i <= L.n and P.ok[i] then
-						squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, function(a, b) bump(lay, a, b, 1) end)
+						squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, count, lay)
 					end
 					if pace and q % OCC_PACE == 0 then pace() end
 				end
@@ -1251,7 +1277,7 @@ function T.Occupancy(f, map, m, id, pace, only)
 	elseif during then
 		for i = 1, N do
 			if P.ok[i] and not counts(i) then
-				squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, function(a, b) bump(less, a, b, 1) end)
+				squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, count, less)
 			end
 			if pace and i % OCC_PACE == 0 then pace() end -- each lays its squares as a look does (16 times as many between paces made a heat slice of 10 ms in Alterac Valley, 2026-12-05)
 		end
@@ -1296,17 +1322,7 @@ function T.Occupancy(f, map, m, id, pace, only)
 	end
 	local there = {}
 	for n, i in ipairs(order) do
-		local r = rings[i]
-		squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, function(a, b, d2)
-			for q = 1, #r, 2 do
-				local lo = r[q]
-				local hi = r[q + 1]
-				if d2 >= lo * lo and d2 <= hi * hi then
-					bump(there, a, b, 1)
-					return
-				end
-			end
-		end)
+		squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, inRing, rings[i], there)
 		if pace and n % OCC_PACE == 0 then pace() end
 	end
 	local answer = { step = S, looks = L.cells, outs = outs, less = next(less) and less or nil, there = there }
