@@ -262,7 +262,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- each column as wide as its widest cell or its title, its figures on its right edge: a
 		-- column of the left side (units) set from the table's left, the others (money) from its
 		-- right, so the two kinds of figure stand apart with the room between them
-		local colEnd = {}
+		local colEnd, nameEnd = {}, nil
 		if cols then
 			local wides = {}
 			for j, c in ipairs(cols) do
@@ -287,6 +287,7 @@ function WC.ToolPage(p, home, name, messages, events)
 					x = x - wides[j] - COL_GAP
 				end
 			end
+			nameEnd = x -- where a line's own words end when it has cells beside them
 		end
 		local function cell(f, j, said, y, c, small)
 			local fs = f.cells[j]
@@ -387,7 +388,8 @@ function WC.ToolPage(p, home, name, messages, events)
 					or (l.value and l.value ~= "") and (f.right:GetStringWidth() + 14) or 0
 				f.left:ClearAllPoints()
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
-				f.left:SetWidth(math.max(40, (rw > 0 and block or width) - (lead - x0) - rw - pad))
+				f.left:SetWidth(math.max(40, (l.cells and (l.text or "") ~= "") and (nameEnd - lead)
+					or ((rw > 0 and block or width) - (lead - x0) - rw - pad)))
 				-- a table's line is one line (a name wrapped beside its columns put every value after
 				-- it on the wrong row); elsewhere words wrap as they did
 				f.left:SetWordWrap(not cols)

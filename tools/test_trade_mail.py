@@ -70,8 +70,13 @@ local open = WC.Trade.MailOpen
 out.start = open()
 fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", MAIL)
 out.shown = open()
+-- the mailbox is read at that show itself (its own update may have come before it): with no
+-- update after, what waits is still known
+local seen = (WowCompanionMarketDB.mailSeen or {})["Tester Realm"]
+out.readAtShow = seen ~= nil and seen.at ~= nil
 fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", MAIL)
 out.hidden = open()
+out.knownAfter = WC.Trade.Waiting().unknown ~= true
 -- another interaction opening and closing while the mailbox is shut, and while it is open
 fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", OTHER)
 out.otherShown = open()
@@ -108,6 +113,8 @@ def main():
         want("shut before any mailbox", o["start"], False)
         want("open at the mail interaction's show", o["shown"], True)
         want("shut at its hide", o["hidden"], False)
+        want("the mailbox read at the show, with no inbox update after it", o["readAtShow"], True)
+        want("so what waits is known once it is shut", o["knownAfter"], True)
         want("another interaction's show opens nothing", o["otherShown"], False)
         want("another interaction's hide shuts nothing", o["otherHidden"], True)
         want("shut again at the mail interaction's hide", o["shut"], False)

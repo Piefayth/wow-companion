@@ -488,7 +488,7 @@ function counter.items()
 	if wanted > 0 then asks[#asks + 1] = ("%d wanted"):format(wanted) end
 	out[#out + 1] = { key = "buying", name = "Buying", detail = #asks > 0 and table.concat(asks, ", ") or "none",
 		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = X.front }
-	out[#out + 1] = { key = "collect", name = "Collect", detail = w.unknown and ("unknown since %s"):format(ago(w.asOf)) or #w.rows > 0 and ("%d waiting"):format(#w.rows) or "none",
+	out[#out + 1] = { key = "collect", name = "Collect", detail = w.unknown and ("unknown   %s"):format(ago(w.asOf)) or #w.rows > 0 and ("%d waiting"):format(#w.rows) or "none",
 		right = w.money > 0 and money(w.money) or nil, icon = COLLECT_ICON, go = collect, dim = #w.rows == 0, label = "AT THE MAILBOX" }
 	return out
 end
@@ -551,16 +551,26 @@ function behind.scan(lines)
 			value = table.concat(whose, "   ") }
 	end
 end
+-- A panel that lists items is one table (ToolPage's lines.cols: in a container, each line an item
+-- with its picture and name, its units and its money in columns, every other line banded, a total
+-- on a rule), the same part for every door: TO POST, the fund's offers, what errands want, what
+-- waits in the mail. `last` names the money column. -> the line for an item.
+local function itemTable(lines, last)
+	lines.striped, lines.cols = true, { { title = "units" }, { title = last } }
+end
+local function itemLine(id, name, units, value)
+	return { text = name or (id and itemName(id)) or WAIT, icon = id and C_Item.GetItemIconByID(id) or nil,
+		cells = { units and WC.Style.Count(units) or nil, value } }
+end
 function behind.selling(lines)
-	lines[#lines + 1] = { text = "TO POST", kind = "head" }
+	itemTable(lines, "asking")
+	lines[#lines + 1] = { text = "TO POST", kind = "head", cols = true }
 	local n, total = 0, 0
 	for _, e in ipairs(WC.AuctionPlan()) do
 		if e.post then
 			local sum = (WC.AuctionAsking(e.key) or e.p) * e.q
 			n, total = n + 1, total + sum
-			if n <= SHOWN then
-				lines[#lines + 1] = { text = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id) or WAIT, e.q), value = money(sum) }
-			end
+			if n <= SHOWN then lines[#lines + 1] = itemLine(e.id, e.name, e.q, money(sum)) end
 		end
 	end
 	if n > SHOWN then lines[#lines + 1] = { text = ("%d more"):format(n - SHOWN), kind = "dim" } end
@@ -649,19 +659,18 @@ function behind.yours(lines)
 	if #sold > 1 then lines[#lines + 1] = { text = "Total", value = money(coming), kind = "title" } end
 end
 function behind.buying(lines)
-	for _, run in ipairs({ { X.offered(), "OFFERED BY THE FUND", function(o) return ("x%d"):format(o.units), o.limit end },
-		{ X.wanted(), "WANTED", function(w) return ("x%d"):format(w.units) end } }) do
-		lines[#lines + 1] = { text = run[2], kind = "head" }
+	itemTable(lines, "limit")
+	for k, run in ipairs({ { X.offered(), "OFFERED BY THE FUND" }, { X.wanted(), "WANTED" } }) do
+		lines[#lines + 1] = { text = run[2], kind = "head", cols = k == 1 }
 		if #run[1] == 0 then none(lines) end
 		for i, o in ipairs(run[1]) do
-			if i <= SHOWN then
-				local units, limit = run[3](o)
-				lines[#lines + 1] = { text = ("%s %s"):format(itemName(o.id) or WAIT, units), value = limit and money(limit) or nil }
-			end
+			if i <= SHOWN then lines[#lines + 1] = itemLine(o.id, nil, o.units, o.limit and money(o.limit) or nil) end
 		end
+		if #run[1] > SHOWN then lines[#lines + 1] = { text = ("%d more"):format(#run[1] - SHOWN), kind = "dim" } end
 	end
 end
 function behind.collect(lines)
+	itemTable(lines, "money")
 	local w = T().Waiting()
 	local LABEL = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK" }
 	local last
@@ -675,11 +684,10 @@ function behind.collect(lines)
 			break
 		end
 		if r.kind ~= last then
-			lines[#lines + 1] = { text = LABEL[r.kind] or r.kind, kind = "head" }
+			lines[#lines + 1] = { text = LABEL[r.kind] or r.kind, kind = "head", cols = last == nil }
 			last = r.kind
 		end
-		lines[#lines + 1] = { text = (r.units and r.units > 1 and "%s x%d" or "%s"):format(r.name or (r.id and itemName(r.id)) or WAIT, r.units or 1),
-			value = r.money and r.money > 0 and money(r.money) or nil }
+		lines[#lines + 1] = itemLine(r.id, r.name, r.units or 1, r.money and r.money > 0 and money(r.money) or nil)
 	end
 	if w.money > 0 and #w.rows > 1 then lines[#lines + 1] = { text = "Total", value = money(w.money), kind = "title" } end
 end

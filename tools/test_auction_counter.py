@@ -711,6 +711,22 @@ do
 		for _, l in ipairs(said or {}) do t[#t + 1] = tostring(l.text) .. (l.value and "=" .. l.value or "") end
 		return table.concat(t, "|")
 	end
+	-- every door's panel that lists items is the one table part: its columns named, each line an
+	-- item with its picture, its units and its money as cells, banded, in a container
+	local function tableOf(key)
+		local real, said = tool.Lines, nil
+		tool.Lines = function(self, lines) said = lines return real(self, lines) end
+		tool.chosen = key
+		tool:Draw()
+		tool.Lines = real
+		local t = { (said.striped and "striped" or "plain") .. " " .. (said.cols and (said.cols[1].title .. "," .. said.cols[2].title) or "no columns") }
+		for _, l in ipairs(said) do
+			t[#t + 1] = (l.icon and "@" or "") .. tostring(l.text) .. (l.cells and ("[" .. tostring(l.cells[1]) .. " " .. tostring(l.cells[2]) .. "]") or "")
+				.. (l.value and "=" .. l.value or "")
+		end
+		return table.concat(t, "|")
+	end
+	out.sell_table, out.buy_table, out.collect_table = tableOf("selling"), tableOf("buying"), tableOf("collect")
 	local kept = LISTINGS
 	LISTINGS = {}
 	out.up_empty = panelOf("yours")
@@ -1336,6 +1352,12 @@ def main():
          "UP|Heavy Leather=2560c|#[10 12 180c 1800c]|[4 72 190c 760c]|_Stranglekelp|#[5 first* 40c 200c]|Total=2760c|SOLD=pays|Heavy Leather|#[2 nil nil 950c]")
     want("the Yours door counts what sold", o["yours_door"], "3 up, 1 sold")
     want("a panel's label over nothing", o["up_empty"], "UP|none")
+    want("beside Sell: the one table part (columns, pictures, cells, bands), the total on its rule", o["sell_table"],
+         "striped units,asking|TO POST|@Heavy Leather[18 217602c]|@Light Leather[10 1100c]|@Odd Trinket[1 85c]|Total=218787c")
+    want("beside Buying: the same part for the fund's offers and what errands want", o["buy_table"],
+         "striped units,limit|OFFERED BY THE FUND|none|WANTED|@...[1 nil]|@Heavy Leather[3 nil]")
+    want("beside Collect: the same part for what waits in the mail", o["collect_table"],
+         "striped units,money|SOLD|@Light Leather[10 1045c]")
     # Scan's panel: today's reads each on a line (when, whose, how many items), the earlier ones by
     # their calendar day with how many reads of each kind, never by an age's words (two reads 25 hours old and one
     # three days old: whichever local days those are here)

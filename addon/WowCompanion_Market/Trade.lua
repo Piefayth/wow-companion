@@ -750,6 +750,9 @@ f:SetScript("OnEvent", function(_, event, a, b)
 		if a ~= Enum.PlayerInteractionType.MailInfo then return end
 		mailOpen = event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW"
 		if mailOpen then
+			-- the mailbox read as it stands now: its own update may have come before this show (it
+			-- is then the only reading of this opening, and without one what waits is "unknown")
+			keepReading()
 			WowCompanionMarketDB.mailAt = WowCompanionMarketDB.mailAt or {}
 			WowCompanionMarketDB.mailAt[me()] = time()
 		end
