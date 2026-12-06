@@ -3,22 +3,31 @@
     python tools/test_walkmaps.py        (needs numpy, scipy and lupa: the developers' Python, not -I)
 
 Each case builds a tile by hand (flat or sloped terrain, a hole, water, model triangles) and holds:
-  1. flat ground: every cell one level at the ground's height, the whole tile one component
+  1. flat ground: every cell one surface at the ground's height, the whole tile one component, each
+     cell stepping to the next along u and along v
   2. the slope limit: ground at 45 degrees is walked, at 55 it is not, and the top of a 55 degree
      bank only drops to its foot (one way) when the bank is no higher than a fall may be
   3. a hole in the terrain is no ground
-  4. a wall no sample sees (a vertical sheet) parts the ground; a door in it joins it again
-  5. a floor over the ground is a second level; a ceiling lower than a body takes the ground under it;
+  4. a wall no sample sees (a vertical sheet) parts the ground; a door in it joins it again, and the
+     steps through it are the door's; a wall through the middle of cells makes each two surfaces
+  5. a floor over the ground is a second surface, stepping only to the floor, dropping to the ground at its
+     edges; a ceiling lower than a body takes the ground under it;
      a floor's underside (a triangle facing down) is no floor
-  6. water deeper than a swim is a water level on its surface, shallow water is ground, the sea
+  6. water deeper than a swim is a water surface, shallow water is ground, the sea
      the game tires you in is nothing
   7. a sample's place: a tile's cell (I, J) is the ground at x0 + I cells, y0 + J cells (the corner
      Sources.lua's Ground counts from), with the tile's rows read from the north-west
   8. two tiles side by side are one walk (the samples they share are the same nodes in both); reach
      from a fixed place gets everything joined to it (walked to), and what a drop leads to, over a
-     tile's edge too (by a drop only), and nothing behind a wall or up a cliff
+     tile's edge too (by a drop only), and nothing behind a wall or up a cliff; the cell steps over an
+     edge, a walk along u and along v and a drop, each kept once, by the tile it leaves; a step off the
+     maps (a model past an edge where the map has no tile) counted
+  every build: its surfaces and cell steps worked out again from its own sample steps (derived), and the
+     steps reach.py keeps read back as the format says to the builds' (kept); a cliff and a 60 degree bank
+     drop one way, over cells
   9. the packed data addon (tools/nav/pack.py) read back by the Compendium's Sources.lua under Lua 5.1 (needs lupa):
-     each cell's kind, spread and floors, whole and in slices; reach from the fixed places and the player's points
+     each cell's kind, spread and floors, whole and in slices; reach from the fixed places and the player's points;
+     the cell steps unpacked (unpack_tile) to what was packed
 """
 import math
 import os
@@ -85,37 +94,46 @@ def build(tile, x0=0.0, y0=0.0, around=None, seeds=()):
 
 
 def derived(out, d):
-    """The cell steps are the sample steps at cell level, worked out here from the nodes: a node's surface is the
-    level of its cell whose heights hold it, in its component; a step or drop between two of the tile's nodes
-    is one between their surfaces (none within one surface), one from the tile's node to a margin node ends at
-    that node's sample and height."""
+    """The surfaces and cell steps held to the samples' own: a surface is a cell's nodes joined by steps inside
+    the cell (each of the tile's nodes on one, a step inside a cell never between two, and as many surfaces as
+    the steps inside the cells leave pieces), its numbers its nodes'; a step or drop between two of the tile's
+    nodes is one between their surfaces (none within one), one from a node of the tile to a margin node ends
+    at that node's sample and height."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
     E, M, sub = d["S"], surfaces.PAD * surfaces.SUB, surfaces.SUB
     oi, oj = d["ns"] // E - M, d["ns"] % E - M
     S = 128 * sub
     own = (oi >= 0) & (oi < S) & (oj >= 0) & (oj < S)
-    lkey = out["cell"].astype(np.float64) * 1e5 + out["zmin"]
-    rows = out["level_comp"][:, 0].astype(np.int64) * (1 << 32) + out["level_comp"][:, 1]
-
-    def surface(n):
-        """each node's surface, -1 where no one level of its cell holds its height"""
-        cell = oi[n] // sub * 128 + oj[n] // sub
-        lvl = np.searchsorted(lkey, cell * 1e5 + d["nz"][n] + 1e-3, side="right") - 1
-        ok = (lvl >= 0) & (out["cell"][lvl] == cell) & (out["zmax"][lvl] >= d["nz"][n] - 1e-3)
-        r = np.searchsorted(rows, lvl * (1 << 32) + d["comp"][n])
-        ok &= rows[np.minimum(r, len(rows) - 1)] == lvl * (1 << 32) + d["comp"][n]
-        return np.where(ok, r, -1)
+    sf, n = d["surface"], len(out["cell"])
+    cell = np.where(own, oi // sub * 128 + oj // sub, -1)
+    wa, wb = d["wa"], d["wb"]
+    inside = own[wa] & own[wb] & (cell[wa] == cell[wb])
+    pieces = connected_components(coo_matrix((np.ones(int(inside.sum())), (wa[inside], wb[inside])), shape=(len(sf), len(sf))), directed=False)[1]
+    o = np.flatnonzero(own)
+    check("surfaces: each node of the tile on one, none in the margin", (sf[o] >= 0).all() and (sf[o] < n).all() and (sf[~own] == -1).all())
+    check("surfaces: a step inside a cell never joins two, and each is one piece of its cell",
+          (sf[wa[inside]] == sf[wb[inside]]).all() and len(np.unique(pieces[o])) == n == len(np.unique(sf[o])))
+    nodes = np.bincount(sf[o], minlength=n)
+    zsum = np.bincount(sf[o], weights=d["nz"][o], minlength=n)
+    by = np.argsort(sf[o], kind="stable")
+    starts = np.searchsorted(sf[o][by], np.arange(n))
+    lo, hi = (f.reduceat(d["nz"][o][by], starts) if n else np.zeros(0) for f in (np.minimum, np.maximum))
+    ground = np.bincount(sf[o], weights=d["kind"][o] == surfaces.GROUND, minlength=n) > 0
+    check("surfaces: each one's cell, nodes, heights, kind and component are its nodes'",
+          (out["cell"][sf[o]] == cell[o]).all() and (out["comp"][sf[o]] == d["comp"][o]).all() and (out["nodes"] == nodes).all()
+          and np.allclose(out["z"], zsum / np.maximum(nodes, 1), atol=1e-3) and np.allclose(out["zmin"], lo, atol=1e-3)
+          and np.allclose(out["zmax"], hi, atol=1e-3) and ((out["kind"] == surfaces.GROUND) == ground).all())
+    check("surfaces: sorted by cell then height", (np.diff(out["cell"].astype(np.int64) * 100000 + out["z"]) >= 0).all())
 
     def as_set(a):
         return set(map(tuple, np.round(a, 3).tolist()))
 
-    for what, a, b, inner, over in (("step", d["wa"], d["wb"], "walk_in", "walk_over"), ("drop", d["fa"], d["fb"], "drop_in", "drop_over")):
+    for what, a, b, inner, over in (("step", wa, wb, "walk_in", "walk_over"), ("drop", d["fa"], d["fb"], "drop_in", "drop_over")):
         a, b = a[own[a]], b[own[a]]
-        sa = surface(a)
-        sb = np.where(own[b], surface(b), -2)
-        check("cell steps: every node's surface is one level's", (sa >= 0).all() and (sb != -1).all())
-        keep = own[b] & (sa != sb)
-        want_in = as_set(np.stack([sa[keep], sb[keep]], 1))
-        want_over = as_set(np.stack([sa[~own[b]], oi[b[~own[b]]], oj[b[~own[b]]], d["nz"][b[~own[b]]]], 1))
+        keep = own[b] & (sf[a] != sf[b])
+        want_in = as_set(np.stack([sf[a[keep]], sf[b[keep]]], 1))
+        want_over = as_set(np.stack([sf[a[~own[b]]], oi[b[~own[b]]], oj[b[~own[b]]], d["nz"][b[~own[b]]]], 1))
         check("cell steps: each %s between two cells' surfaces is a %s between two of their nodes, and each such %s is one" % (what, what, what),
               as_set(out[inner]) == want_in and len(out[inner]) == len(want_in))
         check("cell steps: each %s over the tile's edge is one from a node of the tile to a margin node" % what,
@@ -146,34 +164,36 @@ def read_steps(lv, key):
     return out
 
 
-def levels_at(out, I, J):
+def surfaces_at(out, I, J):
     a, b = np.searchsorted(out["cell"], [I * 128 + J, I * 128 + J + 1])
     return [(float(out["z"][k]), int(out["kind"][k])) for k in range(a, b)]
 
 
 def comps_at(out, I, J):
     a, b = np.searchsorted(out["cell"], [I * 128 + J, I * 128 + J + 1])
-    pairs = out["level_comp"]
-    return {int(c) for lvl, c in pairs if a <= lvl < b}
+    return {int(c) for c in out["comp"][a:b]}
 
 
 def kept(lv, built):
     """reach.solve's cell steps read back are the builds' own: within a tile between the same surfaces, over an
-    edge to the neighbour's surface of the level holding the margin node."""
+    edge to the neighbour's surface of its node at the margin node's sample and height."""
     S = 128 * surfaces.SUB
+    nodes = {}
+    for key, b in built.items():
+        for i, j, z, _, s_ in b["band"].tolist():
+            nodes.setdefault((key, int(i), int(j)), []).append((z, int(s_)))
     for key, b in built.items():
         st = read_steps(lv, key)
         for kind, inner, over in (("walk", "walk_in", "walk_over"), ("fall", "drop_in", "drop_over")):
             got = {(a[1], c[1]) for k, a, c in st if k == kind and c[0] == key}
             check("cell steps: each %s kept in a tile is the build's" % kind, got == {(int(x), int(y)) for x, y in b[inner]})
-            got = {(a[1], c[0], int(lv[c[0]]["level"][c[1]])) for k, a, c in st if k == kind and c[0] != key}
+            got = {(a[1], c[0], c[1]) for k, a, c in st if k == kind and c[0] != key}
             want = set()
             for a, i, j, z in b[over].tolist():
                 there = (key[0] - int(j // S), key[1] - int(i // S))
-                cell = int(i % S) // surfaces.SUB * 128 + int(j % S) // surfaces.SUB
-                n = built[there]
-                hold = np.flatnonzero((n["cell"] == cell) & (n["zmin"] - 1e-3 <= z) & (n["zmax"] + 1e-3 >= z))
-                want |= {(int(a), there, int(h)) for h in hold}
+                held = [s_ for z_, s_ in nodes.get((there, int(i % S), int(j % S)), ()) if abs(z_ - z) < 0.02]
+                check("cell steps: a margin node is one node of its tile's band", len(held) == 1)
+                want |= {(int(a), there, h) for h in held}
             check("cell steps: each %s over an edge kept is the build's" % kind, got == want)
 
 
@@ -202,7 +222,7 @@ def packed():
     whole = {"reach": np.array([2, 1, 1, 0, 0, 0], np.uint8), "drops": np.array([[0, 1], [1, 2], [3, 4]], np.int32)}
     lv = {}
     for key in ((3, 7), (4, 7)):
-        cells, zs, kinds, comps, levels = [], [], [], [], []
+        cells, zs, kinds, comps = [], [], [], []
         for cell in range(16384):
             z = rnd.uniform(-500, 2000)
             for _ in range(rnd.choice((0, 1, 1, 1, 2, 3))):
@@ -210,14 +230,13 @@ def packed():
                 zs.append(round(z * 4) / 4)
                 kinds.append(rnd.choice((1, 1, 2)))
                 comps.append(rnd.randrange(6))
-                levels.append(len(levels))
                 z += rnd.choice((0.5, 3, 40))
         comps = np.array(comps, np.int32)
         n = len(cells)
         walks = np.unique([(rnd.randrange(n), rnd.randrange(2), rnd.choice((0, 0, 0, 1, 2))) for _ in range(n)], axis=0)
         falls = np.unique([(rnd.randrange(n), rnd.randrange(4), rnd.randrange(6), rnd.choice((0, 0, 1))) for _ in range(n // 20)], axis=0)
         lv[key] = {"cell": np.array(cells, np.uint16), "z": np.array(zs, np.float32), "kind": np.array(kinds, np.uint8),
-                   "level": np.array(levels, np.int32), "comp": comps, "reach": whole["reach"][comps], "walks": walks, "falls": falls}
+                   "comp": comps, "reach": whole["reach"][comps], "walks": walks, "falls": falls}
     tiles, head = pack.pack(lv, whole)
     for key, s in tiles.items():
         cell, z, kind, comp, walks, falls = pack.unpack_tile(zlib.decompress(base64.b64decode(s)))
@@ -343,7 +362,7 @@ def main():
             reach_down = any((h, l) in drops for h in high for l in low)
             # the bank is under the samples' spacing nowhere: its top drops to its foot only through its own cells
             check("55 degrees: no drop up", not any((l, h) in drops for h in high for l in low))
-            check("55 degrees: nothing on the bank itself", not levels_at(out, int((200 + run / 2) / UNIT), 60) or run < UNIT)
+            check("55 degrees: nothing on the bank itself", not surfaces_at(out, int((200 + run / 2) / UNIT), 60) or run < UNIT)
             del reach_down
     # a cliff: 6 yards straight down drops one way
     out = build(Flat(lambda x, y: 6.0 if x > 200.01 else 0.0))
@@ -356,7 +375,14 @@ def main():
           {int(t["cell"][a[1]]) % 128 for a, b in falls} == set(range(128))
           and all(t["z"][a[1]] > 5 and t["z"][b[1]] < 1 and t["cell"][b[1]] < t["cell"][a[1]] for a, b in falls)
           and all(abs(float(t["z"][a[1]]) - float(t["z"][b[1]])) < 2 for k, a, b in st if k == "walk"))
-    check("cliff: the drops in the tile's rows (I = 0..127): ways and cells", all(0 <= int(t["cell"][b[1]]) < 16384 for a, b in falls))
+    # a 60 degree bank 12 yards high: its top drops over it, two cells and more
+    run = 12.0 / math.tan(math.radians(60))
+    t, st = steps_of(build(Flat(lambda x, y: min(max((x - 200) / run, 0.0), 1.0) * 12.0)))
+    cells_ = lambda a, b: (int(t["cell"][a[1]]) - int(t["cell"][b[1]])) // 128
+    falls = [(a, b) for k, a, b in st if k == "fall"]
+    check("a 60 degree bank: drops from its top over it to its foot, along -u, two cells and more",
+          falls and all(t["z"][a[1]] > 11 and t["z"][b[1]] < 1 for a, b in falls) and max(cells_(a, b) for a, b in falls) >= 2
+          and {int(t["cell"][a[1]]) % 128 for a, b in falls} == set(range(128)))
     out = build(Flat(lambda x, y: 30.0 if x > 200.01 else 0.0))
     check("a 30 yard cliff: no drop", len(out["drops"]) == 0)
 
@@ -364,15 +390,15 @@ def main():
     t = Flat()
     t.holes[3, 5] = True
     out = build(t)
-    check("hole: no ground there, ground beside", levels_at(out, 127 - 3, 127 - 5) == [] and len(levels_at(out, 127 - 3, 127 - 6)) == 1)
+    check("hole: no ground there, ground beside", surfaces_at(out, 127 - 3, 127 - 5) == [] and len(surfaces_at(out, 127 - 3, 127 - 6)) == 1)
     out = build(Flat(lambda x, y: x * 0.01 + y * 0.0001))
-    z = levels_at(out, 40, 90)[0][0]
+    z = surfaces_at(out, 40, 90)[0][0]
     check("a cell's place: (I, J) is x0 + I cells, y0 + J cells", abs(z - ((40.5 * UNIT) * 0.01 + (90.5 * UNIT) * 0.0001)) < 0.01)
 
     # 4: a sheet at x = 300.3 from y = 0 to the tile's far side, 5 yards high
     wall = Flat().quad((300.3, -5, 0), (300.3, TILE + 5, 0), (300.3, TILE + 5, 5), (300.3, -5, 5))
     out = build(wall)
-    check("wall: the ground parted", comps_at(out, 10, 60) != comps_at(out, 100, 60) and len(levels_at(out, 72, 60)) == 1)
+    check("wall: the ground parted", comps_at(out, 10, 60) != comps_at(out, 100, 60) and len(surfaces_at(out, 72, 60)) == 1)
 
     def across(out):
         """the columns J where a step joins the wall's two sides, the cells I = 71 and 72"""
@@ -385,13 +411,23 @@ def main():
     out = build(door)
     check("door: one walk through 3 yards", comps_at(out, 10, 60) == comps_at(out, 100, 60))
     check("door: the steps through the wall are the door's cell's", across(out) == {60})
+    # the same wall and door through the middle of the cells I = 72, between their samples: each such cell
+    # two surfaces, and none of them a way through the wall but the door's
+    door = Flat().quad((302.1, -5, 0), (302.1, 250, 0), (302.1, 250, 5), (302.1, -5, 5)).quad((302.1, 253, 0), (302.1, TILE + 5, 0), (302.1, TILE + 5, 5), (302.1, 253, 5))
+    out = build(door)
+    t, st = steps_of(out)
+    cellof = lambda e: int(t["cell"][e[1]])
+    into = {b[1] for k, a, b in st if cellof(a) // 128 == 71 and cellof(b) // 128 == 72}
+    onto = {a[1] for k, a, b in st if cellof(a) // 128 == 72 and cellof(b) // 128 == 73}
+    check("a wall through cells: two surfaces of one component in each, one floor", len(surfaces_at(out, 72, 10)) == 2 and len(comps_at(out, 72, 10)) == 1)
+    check("a wall through cells: no surface of theirs is a way through but the door's", {int(t["cell"][s_]) % 128 for s_ in into & onto} == {60})
     low = Flat().quad((300.3, -5, 0), (300.3, TILE + 5, 0), (300.3, TILE + 5, 0.4), (300.3, -5, 0.4))
     check("a kerb is stepped over", int(build(low)["comps"][0]) == 1)
 
     # 5
     bridge = Flat().quad((100, 100, 10), (140, 100, 10), (140, 140, 10), (100, 140, 10))
     out = build(bridge)
-    got = levels_at(out, int(120 / UNIT), int(120 / UNIT))
+    got = surfaces_at(out, int(120 / UNIT), int(120 / UNIT))
     check("a floor over the ground: two levels at 0 and 10", [round(z) for z, _ in got] == [0, 10])
     t, st = steps_of(out)
     zs = lambda e: float(t["z"][e[1]])
@@ -402,19 +438,19 @@ def main():
     check("a floor over the ground: its edges drop to the ground, and nothing back",
           falls and all(round(a) == 10 and round(b) == 0 for a, b in falls))
     ceiling = Flat().quad((100, 100, 1.2), (140, 100, 1.2), (140, 140, 1.2), (100, 140, 1.2))
-    got = levels_at(build(ceiling), int(120 / UNIT), int(120 / UNIT))
+    got = surfaces_at(build(ceiling), int(120 / UNIT), int(120 / UNIT))
     check("a low ceiling: only its top", [round(z, 1) for z, _ in got] == [1.2])
     # a slab 4 yards thick: its top faces up, its underside down (wound the other way), as a building's are
     slab = bridge.quad((100, 100, 6), (100, 140, 6), (140, 140, 6), (140, 100, 6))
-    got = levels_at(build(slab), int(120 / UNIT), int(120 / UNIT))
+    got = surfaces_at(build(slab), int(120 / UNIT), int(120 / UNIT))
     check("a slab's underside is no floor: levels at 0 and 10 only", [round(z) for z, _ in got] == [0, 10])
 
     # 6
-    got = levels_at(build(Flat(lambda x, y: -10.0).water(0.0)), 50, 50)
+    got = surfaces_at(build(Flat(lambda x, y: -10.0).water(0.0)), 50, 50)
     check("deep water: a water level on the surface", got == [(0.0, surfaces.WATER)])
-    got = levels_at(build(Flat(lambda x, y: -0.5).water(0.0)), 50, 50)
+    got = surfaces_at(build(Flat(lambda x, y: -0.5).water(0.0)), 50, 50)
     check("shallow water: the ground", got == [(-0.5, surfaces.GROUND)])
-    got = levels_at(build(Flat(lambda x, y: -10.0).water(0.0, 2)), 50, 50)
+    got = surfaces_at(build(Flat(lambda x, y: -10.0).water(0.0, 2)), 50, 50)
     check("the tiring sea: nothing", got == [])
 
     # 8: tile A (tx 5, ty 5), its neighbour to the north (ty 4) with a wall, and one to the west (tx 4) up a cliff
@@ -428,7 +464,7 @@ def main():
         west = build(West, 0.0, TILE, around={(0, -1): A}, seeds=[(50.0, TILE + 50.0, cliff)] if down else ())
         out, whole, counts = reach.solve({(5, 5): a, (5, 4): north, (4, 5): west})
         check("every margin node is its neighbour's own", counts["margin nodes"] == counts["of them the neighbour's own"] > 0)
-        check("every step over an edge finds its surface", counts["steps over an edge with no surface there"] == 0)
+        check("no step off the maps where every neighbour with ground is there", counts["steps off the maps"] == 0)
         kept(out, {(5, 5): a, (5, 4): north, (4, 5): west})
         st = [e for key in out for e in read_steps(out, key)]
         tiles_ = lambda kind, a, b: [(e[1][0], e[2][0]) for e in st if e[0] == kind].count((a, b))
@@ -454,6 +490,41 @@ def main():
             check("reach: the seed's tile whole", (here == reach.WALK).all())
             check("reach: the neighbour up to its wall, nothing behind", (n["reach"][cells // 128 < 23] == reach.WALK).all() and not n["reach"][cells // 128 > 24].any())
             check("reach: not up a 20 yard cliff", not up.any())
+    # A at 12 yards and the tile west of it the same, the tile north of it 12 lower: a walk over the v edge, a
+    # drop over the u edge; and a tile alone whose own model reaches past its edge, where the map has no tile
+    high = lambda x, y: 12.0 if x < TILE - 0.01 else 0.0
+    # and a deck at 12 yards from A out over the north tile's ground: a second surface there, stepped onto
+    A, West = Flat(high), Flat(high, 0.0, TILE)
+    North = Flat(high, TILE, 0.0).quad((TILE - 10, 100, 12), (TILE + 20, 100, 12), (TILE + 20, 120, 12), (TILE - 10, 120, 12))
+    built = {(5, 5): build(A, around={(1, 0): North, (0, 1): West}), (4, 5): build(West, 0.0, TILE, around={(0, -1): A}),
+             (5, 4): build(North, TILE, 0.0, around={(-1, 0): A})}
+    out, whole, counts = reach.solve(built)
+    kept(out, built)
+    st = [e for key in out for e in read_steps(out, key)]
+    I = lambda e: int(out[e[0]]["cell"][e[1]]) // 128
+    J = lambda e: int(out[e[0]]["cell"][e[1]]) % 128
+    west = [(a, b) for k, a, b in st if k == "walk" and {a[0], b[0]} == {(5, 5), (4, 5)}]
+    # (the row I = 127 is the bank down to the north tile)
+    check("two tiles: each row steps west over the edge, kept by the tile east of it, to the same row",
+          sorted(I(a) for a, b in west)[:127] == list(range(127)) and all(a[0] == (5, 5) and J(a) == 127 and J(b) == 0 and I(a) == I(b) for a, b in west))
+    north = [(k, a, b) for k, a, b in st if {a[0], b[0]} == {(5, 5), (5, 4)}]
+    deck = {J(a) for k, a, b in north if k == "walk"}
+    check("two tiles: each column drops north over the edge but the deck's, which step onto it, kept by the tile they leave",
+          {J(a) for k, a, b in north} == set(range(128)) and deck and deck <= set(range(23, 30))
+          and all(a[0] == (5, 5) and b[0] == (5, 4) and (k == "fall" and I(b) <= 3 or k == "walk" and I(b) == 0 and out[b[0]]["z"][b[1]] > 11)
+                  for k, a, b in north))
+    # a floor over ground walled in under it, each of its own component, the floor's found first
+    box = Flat().quad((100, 100, 10), (140, 100, 10), (140, 140, 10), (100, 140, 10))
+    for (x0_, y0_), (x1_, y1_) in (((100.7, 100.7), (139.3, 100.7)), ((139.3, 100.7), (139.3, 139.3)), ((139.3, 139.3), (100.7, 139.3)), ((100.7, 139.3), (100.7, 100.7))):
+        box.quad((x0_, y0_, -1), (x1_, y1_, -1), (x1_, y1_, 5), (x0_, y0_, 5))
+    out = build(box)
+    got = surfaces_at(out, int(120 / UNIT), int(120 / UNIT))
+    check("a floor over walled-in ground: two surfaces, the floor of a component before the ground's, sorted by height",
+          [round(z) for z, _ in got] == [0, 10] and len(comps_at(out, int(120 / UNIT), int(120 / UNIT))) == 2)
+    pier = Flat().quad((TILE - 10, 100, 3), (TILE + 20, 100, 3), (TILE + 20, 110, 3), (TILE - 10, 110, 3))
+    out, whole, counts = reach.solve({(5, 5): build(pier)})
+    check("a model past the tile's edge where the map has no tile: its steps off the maps counted",
+          counts["steps off the maps"] > 0 and not any(b[0] != (5, 5) for k, a, b in read_steps(out, (5, 5))))
 
     packed()
     for p in problems:

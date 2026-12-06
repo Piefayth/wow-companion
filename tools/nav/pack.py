@@ -111,7 +111,7 @@ def text(b):
 
 
 def pack(lv, whole):
-    """reach.levels' answer as strings: ({(tx, ty): a tile's}, the map's part)."""
+    """reach.joined's answer as strings: ({(tx, ty): a tile's}, the map's part)."""
     used = np.zeros(len(whole["reach"]), bool)
     tiles = {}
     for key, t in lv.items():
@@ -173,7 +173,7 @@ def sources(map_id, tiles, head):
 
 
 def write(map_id, root, sub=surfaces.SUB):
-    tiles, head = pack(*reach.levels(map_id, sub))
+    tiles, head = pack(*reach.joined(map_id, sub))
     for name in os.listdir(root):
         if name == addon(map_id) or name.startswith(addon(map_id) + "_"):
             for f in os.listdir(os.path.join(root, name)):

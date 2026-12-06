@@ -3,7 +3,7 @@
     python tools/nav/compare.py polestar <map id> <x0> <y0> <x1> <y1> [--examples N]
     python tools/nav/compare.py polestar zone <uiMapID> [--examples N] [--walked-to]
         every cell of the world box (yards; UnitPosition's frame; a zone map's own box, UiMapAssignment):
-        ground or not in each, how many levels each counts, and the heights apart, with examples of
+        ground or not in each, how many floors each counts, and the heights apart, with examples of
         the disagreements as world points; ours is what a walk from a fixed place reaches, drops
         included (--walked-to: without what only a drop reaches)
     python tools/nav/compare.py walked <map id>
@@ -28,25 +28,36 @@ def tile_of(x, y):
     return int(32 - y / TILE), int(32 - x / TILE)
 
 
+FLOOR = 2.0  # yards: a cell's surfaces closer than this are one floor (Sources.lua's FLOOR)
+
+
+def floors(cell, z):
+    """(cell, z) sorted by cell then height: whether each starts a floor of its cell."""
+    new = np.ones(len(cell), bool)
+    new[1:] = (cell[1:] != cell[:-1]) | (z[1:] - z[:-1] > FLOOR)
+    return new
+
+
 def ours(lv, tx, ty, need=reach.DROP):
-    """A tile of ours as Sources.lua's Ground would say it: kind (128,128), count of levels (128,128), and the
-    levels' (cell, z); only what is reached at least as need says (0: everything)."""
+    """A tile of ours as Sources.lua's Ground would say it: kind (128,128), count of floors (128,128), and the
+    floors' (cell, z); only what is reached at least as need says (0: everything)."""
     t = lv.get((tx, ty))
     kind = np.zeros(128 * 128, np.uint8)
     count = np.zeros(128 * 128, np.int32)
     if t is None:
         return kind.reshape(128, 128), count.reshape(128, 128), np.zeros(0, np.int64), np.zeros(0)
     keep = t["reach"] >= need
-    _, first = np.unique(t["level"][keep], return_index=True)  # a level in two components is one surface
-    cell, z, k = t["cell"][keep][first].astype(np.int64), t["z"][keep][first], t["kind"][keep][first]
+    cell, z, k = t["cell"][keep].astype(np.int64), t["z"][keep], t["kind"][keep]
     kind[cell[k == surfaces.WATER]] = 2
     kind[cell[k == surfaces.GROUND]] = 1
+    first = floors(cell, z)
+    cell, z = cell[first], z[first]
     np.add.at(count, cell, 1)
     return kind.reshape(128, 128), count.reshape(128, 128), cell, z
 
 
 def theirs(map_id, tx, ty):
-    """Polestar's tile the same way; its surfaces of a cell within LEVEL of each other one level, as ours are."""
+    """Polestar's tile the same way: its surfaces of a cell within FLOOR of each other one floor."""
     import polestar_ref
     ref = polestar_ref.surfaces_of(map_id, tx, ty)
     if ref is None:
@@ -54,15 +65,14 @@ def theirs(map_id, tx, ty):
     kind, _, cell, z = ref
     order = np.lexsort((z, cell))
     cell, z = cell[order], z[order]
-    new = np.ones(len(cell), bool)
-    new[1:] = (cell[1:] != cell[:-1]) | (z[1:] - z[:-1] > surfaces.LEVEL)
+    new = floors(cell, z)
     count = np.zeros(128 * 128, np.int32)
     np.add.at(count, cell[new], 1)
     return kind, count.reshape(128, 128), cell, z
 
 
 def polestar(map_id, box, sub, examples, need):
-    lv, _ = reach.levels(map_id, sub)
+    lv, _ = reach.joined(map_id, sub)
     x0, y0, x1, y1 = box
     (ta, tb), (tc, td) = tile_of(x1, y1), tile_of(x0, y0)
     agree = np.zeros((3, 3), np.int64)  # [theirs][ours]: 0 none, 1 ground, 2 water
@@ -121,7 +131,7 @@ def polestar(map_id, box, sub, examples, need):
         100.0 * (agree[1, 1] + agree[1, 2]) / max(agree[1].sum(), 1), 100.0 * (agree[1, 1] + agree[2, 1]) / max(agree[:, 1].sum(), 1)))
     n = sum(levels.values())
     same_levels = sum(v for (a, b), v in levels.items() if a == b)
-    print("level counts where both have a surface (%d cells): the same in %.2f%%; (theirs, ours) -> cells: %s" % (
+    print("floor counts where both have a surface (%d cells): the same in %.2f%%; (theirs, ours) -> cells: %s" % (
         n, 100.0 * same_levels / max(n, 1), ", ".join("%s %d" % (k, v) for k, v in sorted(levels.items()) if k[0] != k[1])))
     if dz:
         d = np.concatenate(dz)
@@ -137,7 +147,7 @@ def polestar(map_id, box, sub, examples, need):
 
 def walked(map_id, sub):
     import walkedpath
-    lv, _ = reach.levels(map_id, sub)
+    lv, _ = reach.joined(map_id, sub)
     pts = walkedpath.points(map_id)
     cache = {}
 

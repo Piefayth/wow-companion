@@ -19,13 +19,15 @@ I * 128 + J: the numbering Sources.lua's Ground answers in.
      (a jump's reach) and no link interval stands in the body's way. Where a node has no step to
      a side, a body goes off its edge: down the surfaces too steep to stand on, sample by sample
      that way, to the first node, at most DROP under where it left: a drop, one way.
-  5. the tile's walk components and its cells' levels (a cell's nodes apart by more than LEVEL).
-     A tile is worked out with PAD quads of each neighbour around it, so nothing is special at its
-     edge: tiles join where the samples they share hold the same nodes (reach.py).
-  6. the cell steps, what a search over cells walks: a surface (a cell's level in one component)
-     steps to a surface of a cell side by side exactly where some step of 4 joins a node of the one
-     to a node of the other, and drops to the surface a drop of 4 lands on; over the tile's edge to
-     a margin node, whose surface reach.py finds in the neighbour.
+  5. the tile's walk components and its surfaces: a surface is a cell's nodes joined by steps of 4
+     inside the cell (a floor over the ground, or ground a wall parts within the cell, is two), so
+     a search over surfaces walks where the samples walk. A tile is worked out with PAD quads of
+     each neighbour around it, so nothing is special at its edge: tiles join where the samples
+     they share hold the same nodes (reach.py).
+  6. the cell steps, what a search over cells walks: a surface steps to a surface of a cell side by
+     side exactly where some step of 4 joins a node of the one to a node of the other, and drops to
+     the surface a drop of 4 lands on; over the tile's edge to a margin node, whose surface reach.py
+     finds in the neighbour.
 """
 import math
 
@@ -43,7 +45,6 @@ CLEAR = 0.6    # yards over the higher foot from where a thing between two sampl
 SWIM = 1.3     # yards of water that swim
 DROP = 14.57   # yards a fall may be before it hurts
 PAD = 4        # quads of each neighbour a tile is worked out with: as far as a fall slides down a bank
-LEVEL = 2.0    # yards apart two nodes of a cell are two levels
 EPS = 0.1
 K = 16384.0    # more than any height's span: a sample's or link's heights sort inside its own band
 ZOFF = 6000.0
@@ -211,7 +212,13 @@ def build(q, triangles, x0, y0, sub=SUB, seeds=(), debug=None):
     The grid is the tile's S x S samples and M more on every side (E a side), the neighbours' nearest samples,
     worked out here exactly as each neighbour works them out: nothing is special at a tile's edge, a step or a
     drop over it is one inside this grid, and the tiles join where the samples they share hold the same nodes
-    ("margin": the nodes outside the tile; "band": the tile's own within M of its edge)."""
+    ("margin": the nodes outside the tile; "band": the tile's own within M of its edge; each a row of sample
+    i, j in the tile's frame, height, component and surface, -1 in the margin).
+
+    The result: the surfaces, sorted by cell then height ("cell", "z" their nodes' mean, "kind", "nodes",
+    "zmin", "zmax", "comp" the tile's component), "comps" (how many), "drops" (component pairs), the cell steps
+    ("walk_in", "drop_in": pairs of surfaces; "walk_over", "drop_over": a surface and the margin node it ends at,
+    i, j and height), "band", "margin", "seeds", "stats"."""
     S = 128 * sub
     M = PAD * sub
     E = S + 2 * M
@@ -339,39 +346,40 @@ def build(q, triangles, x0, y0, sub=SUB, seeds=(), debug=None):
     da, db = comp[fa], comp[fb]
     drops = np.unique(np.stack([da, db], 1)[da != db], axis=0) if len(da) else np.zeros((0, 2), np.int32)
 
-    # 5. levels: of the tile's own samples
+    # 5. surfaces: of the tile's own samples, each a cell's nodes joined by steps inside the cell
     oi, oj = ni - M, nj - M
     mine = (oi >= 0) & (oi < S) & (oj >= 0) & (oj < S)
     own = np.flatnonzero(mine)
-    cell = (oi[own] // sub) * 128 + oj[own] // sub
-    order = np.lexsort((nz[own], cell))
-    c, zc, kc, cc = cell[order], nz[own][order], kind[own][order], comp[own][order]
     owned = len(own)
-    new = np.ones(owned, bool)
-    if owned:
-        new[1:] = (c[1:] != c[:-1]) | (zc[1:] - zc[:-1] > LEVEL)
-    level = np.cumsum(new) - 1
-    L = int(level[-1]) + 1 if owned else 0
-    count = np.bincount(level, minlength=L)
-    lz = np.bincount(level, weights=zc, minlength=L) / np.maximum(count, 1)
-    lmin = np.full(L, np.inf)
-    lmax = np.full(L, -np.inf)
-    np.minimum.at(lmin, level, zc)
-    np.maximum.at(lmax, level, zc)
-    lkind = np.full(L, WATER, np.uint8)
-    lkind[level[kc == GROUND]] = GROUND
-    pairs = np.unique(np.stack([level, cc], 1), axis=0) if owned else np.zeros((0, 2), np.int64)
+    cellof = np.where(mine, (oi // sub) * 128 + oj // sub, -1)
+    inside = mine[wa] & mine[wb] & (cellof[wa] == cellof[wb])
+    at = np.full(N, -1, np.int64)
+    at[own] = np.arange(owned)
+    _, piece = connected_components(coo_matrix((np.ones(int(inside.sum()), np.int8), (at[wa[inside]], at[wb[inside]])),
+                                               shape=(owned, owned)), directed=False) if owned else (0, np.zeros(0, np.int32))
+    P_ = int(piece.max()) + 1 if owned else 0
+    count = np.bincount(piece, minlength=P_)
+    pz = np.bincount(piece, weights=nz[own], minlength=P_) / np.maximum(count, 1)
+    by = np.argsort(piece, kind="stable")
+    starts = np.searchsorted(piece[by], np.arange(P_))
+    pmin = np.minimum.reduceat(nz[own][by], starts) if P_ else np.zeros(0)
+    pmax = np.maximum.reduceat(nz[own][by], starts) if P_ else np.zeros(0)
+    pkind = np.full(P_, WATER, np.uint8)
+    pkind[piece[kind[own] == GROUND]] = GROUND
+    pcell = np.zeros(P_, np.int64)
+    pcell[piece] = cellof[own]
+    pcomp = np.zeros(P_, np.int64)
+    pcomp[piece] = comp[own]
+    rows = np.lexsort((pcomp, pz, pcell))
+    row = np.empty(P_, np.int64)
+    row[rows] = np.arange(P_)
 
-    # 6. the cell steps: a surface (a row of level_comp: a cell's level in one component) steps to a surface of the
-    #    cell side by side where a step joins a node of the one to a node of the other; a drop leads one way, to
-    #    the surface it lands on (cells further on). A step belongs to the tile of its lower sample (u+ and v+
-    #    from it), a drop to the tile it leaves: one over an edge ends at a margin node, which reach.py resolves
-    #    into the neighbour's own surface.
+    # 6. the cell steps: a surface steps to a surface of the cell side by side where a step joins a node of the one
+    #    to a node of the other; a drop leads one way, to the surface it lands on (cells further on). A step
+    #    belongs to the tile of its lower sample (u+ and v+ from it), a drop to the tile it leaves: one over an
+    #    edge ends at a margin node, which reach.py resolves into the neighbour's own surface.
     surface = np.full(N, -1, np.int64)
-    if owned:
-        node_level = np.empty(owned, np.int64)
-        node_level[order] = level
-        surface[own] = np.searchsorted(pairs[:, 0] * (ncomp + 1) + pairs[:, 1], node_level * (ncomp + 1) + comp[own])
+    surface[own] = row[piece]
 
     def cell_steps(a, b):
         sa, sb = surface[a], surface[b]
@@ -385,9 +393,9 @@ def build(q, triangles, x0, y0, sub=SUB, seeds=(), debug=None):
     drop_in, drop_over = cell_steps(fa, fb)
 
     out = {
-        "cell": c[new].astype(np.uint16), "z": lz.astype(np.float32), "kind": lkind, "nodes": count.astype(np.uint16),
-        "zmin": lmin.astype(np.float32), "zmax": lmax.astype(np.float32),
-        "level_comp": pairs.astype(np.int32), "comps": np.array([ncomp]), "drops": drops.astype(np.int32),
+        "cell": pcell[rows].astype(np.uint16), "z": pz[rows].astype(np.float32), "kind": pkind[rows], "nodes": count[rows].astype(np.uint16),
+        "zmin": pmin[rows].astype(np.float32), "zmax": pmax[rows].astype(np.float32), "comp": pcomp[rows].astype(np.int32),
+        "comps": np.array([ncomp]), "drops": drops.astype(np.int32),
         "walk_in": walk_in, "walk_over": walk_over, "drop_in": drop_in, "drop_over": drop_over,
     }
     edge = mine & ((oi < M) | (oi >= S - M) | (oj < M) | (oj >= S - M))
@@ -403,5 +411,5 @@ def build(q, triangles, x0, y0, sub=SUB, seeds=(), debug=None):
     out["seeds"] = np.array(sorted(set(found)), np.int32)
     out["stats"] = np.array([len(P), len(key), N, len(wa), len(blockers[0])])
     if debug is not None:
-        debug.update(ns=ns, nz=nz, kind=kind, comp=comp, sample=sample, z=z, walk=walk, blockers=blockers, wa=wa, wb=wb, fa=fa, fb=fb, S=E, h=h)
+        debug.update(ns=ns, nz=nz, kind=kind, comp=comp, sample=sample, z=z, walk=walk, blockers=blockers, wa=wa, wb=wb, fa=fa, fb=fb, surface=surface, S=E, h=h)
     return out
