@@ -1,7 +1,7 @@
 -- The price capability (Core's Engine.lua, Capabilities) from the house's own reads (Market.lua):
 -- the game's scans and Blizzard's hourly snapshots of every house, so prices exist without a scan
 -- in the game. One source for every price of ours: the bags' verdict, the auction plan, Make Room,
--- the Haul, errands, the Auction tab and the Compendium read the same listings.
+-- the Haul, errands, the Counter tab and the Compendium read the same listings.
 --
 -- The house: the one open now, else the player's faction's (WC.Market.Open, Home).
 -- auction(link): the cheapest listing each of that exact version in the house's newest read;

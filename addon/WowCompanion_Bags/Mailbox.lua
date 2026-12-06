@@ -1,4 +1,4 @@
--- At a mailbox the Companion's Mail tab is the mailbox (the player, 2026-12-06: "take over the
+-- At a mailbox the Companion's Counter is the mailbox, at its mailbox doors (the player, 2026-12-06: "take over the
 -- mailbox the way we did for the auction house too"). Blizzard's MailFrame closes the mailbox as it
 -- hides (its OnHide calls CloseMail), so it stays shown for the visit, unseen, and the Companion
 -- window stands in for it (StandIn.lua, the mechanics as measured at the auction house; their
@@ -13,9 +13,13 @@ local stand = WC.StandIn({
 	open = function() return WC.Mail.Open() end,
 	close = function() CloseMail() end,
 	show = function()
-		local tab = WC.MailTab
-		if tab then tab.tool:Home() end
-		WC.Companion.ShowTab("Mail")
+		-- the Counter at its home, the cursor on the mailbox's first door (Inbox)
+		local tool = WC.AuctionBuying and WC.AuctionBuying.tool
+		if tool then
+			tool:Home()
+			tool.chosen = "inbox"
+		end
+		WC.Companion.ShowTab("Counter")
 	end,
 })
 

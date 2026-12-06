@@ -1,11 +1,15 @@
--- The Mail tab: the mailbox, as Blizzard's mail window offers it (Blizzard_MailFrame), on Core's tool
--- page (WC.ToolPage). At a mailbox it is the mailbox (Mailbox.lua stands it in for Blizzard's window);
--- away it says so. Its home is the inbox:
+-- The mailbox's places on the Counter (AuctionCounter.lua: the Counter is every service's place; the
+-- player, 2026-12-06: "no Mail tab"), as Blizzard's mail window offers them (Blizzard_MailFrame), on
+-- Core's tool page (WC.ToolPage): its two doors AT THE MAILBOX, Inbox and Send. At a mailbox they are the
+-- mailbox (Mailbox.lua stands the Counter in for Blizzard's window); away the doors are dim, the Inbox
+-- read only (what waits as last read, and what the record says came since: WC.Mail.Waiting).
+--   WC.MailPlaces.inbox, WC.MailPlaces.send the doors' places; WC.MailPlaces.Bind(tool) the Counter's tool.
+-- The Inbox at a mailbox:
 --   ERRANDS: the open errands done at a mailbox (place nearest "mailbox") with a button, cross their own
 --     press (WC.Errands.PressOf), or why its last press failed;
 --   Take all: Blizzard's Open All (WC.Mail.Collect: COD and GM mail left for their own presses);
---   the house's mail first, by kind (SOLD, BOUGHT, CAME BACK), as the Auction tab's Collect counts it,
---     then every other mail, each in the game's order; cross opens it.
+--   the house's mail first, by kind (SOLD, BOUGHT, CAME BACK), then every other mail, each in the game's
+--     order; cross opens it.
 -- A mail's place: its money and each attachment a row, cross takes it (a COD's row pays it: the
 -- player's press, held, on the secure button, so the take runs inside it; no press while the gold is short);
 -- last, Return or Delete (Blizzard's word for that mail), held as Yours' cancel is, the hold standing in
@@ -13,10 +17,9 @@
 -- that mail (taken empty, returned, deleted), or when its place no longer holds it; every press asks
 -- the mailbox again (WC.Mail's "Changed"), so none acts on another mail. A press that sent nothing, or
 -- that the game failed, says why on its row a moment, never in chat.
--- Send, a row of the inbox, is a page of its own (below): the outgoing mail, sent by the player's press.
-if not (WC.Companion and WC.Companion.AddTab and WC.Mail) then return end
+if not WC.Mail then return end
 local tool
-local sendPlace -- the Send page (below), a row of the inbox
+local sendPlace -- the Send page (below), the Send door's
 local mailLines -- a mail as the side shows it (below)
 local MAIL_ICON = [[Interface\Icons\INV_Letter_15]]
 local SAID_FOR = 4 -- seconds a press's answer stays on its row
@@ -144,7 +147,7 @@ local function mailPlace(first)
 	return place
 end
 -- the game closed the mail at index: a page on it closes, a page on one after it moves up
-WC.Module("MailTab"):On("MAIL_CLOSED_ITEM", function(index)
+WC.Module("MailPlacesClosed"):On("MAIL_CLOSED_ITEM", function(index)
 	for place, mail in pairs(pages) do
 		if mail.index == index then
 			mail.index = nil
@@ -156,11 +159,28 @@ WC.Module("MailTab"):On("MAIL_CLOSED_ITEM", function(index)
 end)
 
 -- The inbox -------------------------------------------------------------------------------------------
-local inbox = { id = "inbox", title = "Mail", layout = "split", icon = function() return MAIL_ICON end }
+local inbox = { id = "inbox", title = "Inbox", layout = "split", icon = function() return MAIL_ICON end }
 function inbox.head()
-	if not WC.Mail.Open() then return gold() end
+	if not WC.Mail.Open() then
+		local w = WC.Mail.Waiting()
+		local age = w.asOf and WC.Style.Ago(w.asOf) or "never read"
+		return gold(), w.unknown and ("unknown   %s"):format(age) or age
+	end
 	local list, more = WC.Mail.Inbox()
-	return gold(), more > 0 and ("%d of %d"):format(#list, #list + more) or nil
+	return gold(), more > 0 and ("%d of %d"):format(#list, #list + more) or "live"
+end
+-- away: what waits of the house's, as the mailbox was last read and the record says came since; read only
+local WAITING = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK" }
+local function waitingRows(out)
+	local first = {}
+	for i, r in ipairs(WC.Mail.Waiting().rows) do
+		local name = r.name or (r.id and C_Item.GetItemNameByID(r.id)) or "?"
+		local row = { key = "waiting:" .. i, name = itemWords(name, r.units), right = r.money and r.money > 0 and money(r.money) or nil,
+			icon = r.id and C_Item.GetItemIconByID(r.id) or nil, tip = r.id and "item:" .. r.id or nil }
+		if not first[r.kind] then row.label, first[r.kind] = WAITING[r.kind] or r.kind, true end
+		out[#out + 1] = row
+	end
+	return out
 end
 -- the runs, each mail in the first it fits, the house's first; MAIL every other
 local KINDS = { { "SOLD", function(m) return m.invoice == "seller" end }, { "BOUGHT", function(m) return m.invoice == "buyer" end },
@@ -178,21 +198,20 @@ local function mailRow(m)
 	return row
 end
 function inbox.items()
-	-- Send first, where the cursor opens (Blizzard's Send tab, as a page of its own)
-	local out = { { key = "send", name = "Send", icon = [[Interface\Icons\INV_Letter_17]], go = sendPlace, dim = not WC.Mail.Open() } }
+	local out = {}
 	local E = WC.Errands
 	if E and E.List then
 		for _, e in ipairs(E.List()) do
 			local press = e.place and e.place.nearest == "mailbox" and E.PressOf(e)
 			if press then
 				out[#out + 1] = { key = "errand:" .. e.id, name = e.text or "A step", press = press, detail = E.FailedWords(e),
-					icon = [[Interface\Icons\INV_Misc_Note_01]], label = #out == 1 and "ERRANDS" or nil, e = e }
+					icon = [[Interface\Icons\INV_Misc_Note_01]], label = #out == 0 and "ERRANDS" or nil, e = e }
 			end
 		end
 	end
 	if not WC.Mail.Open() then
-		inbox.empty = "No mailbox"
-		return out
+		inbox.empty = "Nothing waiting"
+		return waitingRows(out)
 	end
 	inbox.empty = "No mail"
 	local mails = WC.Mail.Inbox()
@@ -403,19 +422,15 @@ function sendPlace.panel(t)
 	t:Lines(lines)
 end
 
-WC.Companion.AddTab("Mail", function(p)
-	tool = WC.ToolPage(p, inbox, "Mail", { "MAIL_TAKE", "MAIL_SEND", "ERRANDS_CHANGED" },
-		{ "MAIL_INBOX_UPDATE", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
-			"PLAYER_MONEY", "BAG_UPDATE_DELAYED", "MAIL_SEND_INFO_UPDATE" })
-	tool.lights = function() return { { icon = MAIL_ICON, on = WC.Mail.Open() } } end
-	WC.MailTab = { tool = tool }
-end)
--- WCMailSend filled the mail: the Send page, on the Mail tab
-WC.Module("MailTabSend"):On("MAIL_COMPOSE", function()
+WC.MailPlaces = { inbox = inbox, send = sendPlace }
+-- the Counter's tool (its places pushed and popped, the presses' answers drawn)
+function WC.MailPlaces.Bind(t) tool = t end
+-- WCMailSend filled the mail: the Send page, on the Counter
+WC.Module("MailPlaces"):On("MAIL_COMPOSE", function()
 	if not tool then return end
 	if tool:Top() ~= sendPlace then
 		tool:Home()
 		tool:Push(sendPlace)
 	end
-	WC.Companion.ShowTab("Mail")
+	if WC.Companion and WC.Companion.ShowTab then WC.Companion.ShowTab("Counter") end
 end)

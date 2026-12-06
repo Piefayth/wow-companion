@@ -1,4 +1,4 @@
--- At an auctioneer the Companion's Auction tab is the auction house (the player, 2026-12-05: "when I
+-- At an auctioneer the Companion's Counter tab is the auction house (the player, 2026-12-05: "when I
 -- go to the auction house I just want to open up the Companion's auction stuff and do everything
 -- there"; player/research/auction-replacement-plan-2026-12-05.md, its section 7 the trials).
 --
@@ -16,11 +16,14 @@ local stand = WC.StandIn({
 	open = function() return WC.Market.Open() end,
 	close = function() C_AuctionHouse.CloseAuctionHouse() end,
 	show = function()
-		-- the Counter, whatever place the last visit left the tab in; then the tab (a place linked
-		-- from another tab goes back to that tab as it is popped)
+		-- the Counter at its home, the cursor on the house's first door, whatever place the last visit
+		-- left the tab in; then the tab (a place linked from another tab goes back to that tab as it is popped)
 		local tool = WC.AuctionBuying.tool
-		if tool then tool:Home() end
-		WC.Companion.ShowTab("Auction")
+		if tool then
+			tool:Home()
+			tool.chosen = "scan"
+		end
+		WC.Companion.ShowTab("Counter")
 	end,
 })
 

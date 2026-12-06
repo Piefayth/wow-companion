@@ -9,7 +9,7 @@
 -- WCAuctionPost(key) posts one kind (nil: the plan's first worth posting) at the asking price
 -- Sell set for it (WC.AuctionAsking), else the house's price, one
 -- a press: PostItem/PostCommodity need a hardware press, so its callers are a
--- /run macro the player presses and the Auction tab's secure Post button (the
+-- /run macro the player presses and the Counter tab's secure Post button (the
 -- item the player is looking at). What the house cannot take (blocked) and what the
 -- plan holds back are refused: a held kind is put back first, never posted by one press. Posted at the house's price (the price
 -- capability), for the length WC.AuctionLength picks.
@@ -65,7 +65,7 @@ M:On("AUCTION_POST_ENDED", function(link, ok)
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
 
--- every price of the Auction tab: money in columns (Style.lua)
+-- every price of the Counter tab: money in columns (Style.lua)
 local money = WC.Style.Money
 WC.AuctionMoney = money
 

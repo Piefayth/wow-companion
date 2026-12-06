@@ -1,11 +1,11 @@
-"""At an auctioneer the Auction tab stands in for Blizzard's window (python -I tools/test_auction_house.py;
+"""At an auctioneer the Counter tab stands in for Blizzard's window (python -I tools/test_auction_house.py;
 needs lupa).
 
 addon/WowCompanion_Bags/StandIn.lua and AuctionHouse.lua on a stand-in of the game, the window and Blizzard's frame
 (player/research/auction-replacement-plan-2026-12-05.md, section 7: each step as measured live):
   - the house opening, out of a fight: our panel's attributes set from their frame (on their corner,
     always fitting) and the window at least their size BEFORE it is shown; the tab's stack at its
-    Counter, the Auction tab chosen, the window shown as a panel; theirs unseen and out of the cycle;
+    Counter, the Counter tab chosen, the window shown as a panel; theirs unseen and out of the cycle;
   - the house closing: the attributes and the size given back, the window closed when the house
     opened it, never when the player had it open already;
   - ours closing while it stands in: the house asked to close, once, by the game's call; never when
@@ -106,7 +106,7 @@ function HOUSE(open)
 end
 """
 
-OPENED = ("hook OnHide | attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | tab Auction | ShowPanel | "
+OPENED = ("hook OnHide | attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | tab Counter | ShowPanel | "
           "unseen AuctionHouseFrame | OutOfCycle AuctionHouseFrame")
 
 
@@ -170,7 +170,7 @@ def main():
     # a window the player had open: laid again beside theirs, and left open when the house closes
     lua.execute("WINDOW.shown = true HOUSE(true)")
     want("a window open already", take(),
-         "attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | tab Auction | window:Hide | ShowPanel | "
+         "attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | tab Counter | window:Hide | ShowPanel | "
          "unseen AuctionHouseFrame | OutOfCycle AuctionHouseFrame")
     lua.execute("HOUSE(false)")
     want("the house closing leaves a window the player opened", take(), "attr xoffset nil | attr width nil | AtLeast nil")
@@ -193,7 +193,7 @@ def main():
     lua.execute("""WC.Companion = COMPANION()
 MAILOPEN = false
 WC.Mail = { Open = function() return MAILOPEN end }
-WC.MailTab = { tool = { Home = function() LOG[#LOG + 1] = "Home" end } }
+WC.AuctionBuying.tool = { Home = function() LOG[#LOG + 1] = "Home" end }
 Enum = { PlayerInteractionType = { MailInfo = 17, Banker = 8 } }
 function CloseMail() LOG[#LOG + 1] = "CloseMail" end
 MailFrame = { name = "MailFrame", shown = false, IsShown = function(s) return s.shown end,
@@ -206,7 +206,7 @@ end""")
         lua.execute(open(f, encoding="utf-8").read())
     take = lua.eval("TAKE")
     lua.execute("MAILBOX(true)")
-    want("the mailbox opens", take(), "hook OnHide | attr xoffset -416 | attr width 1 | AtLeast 384 512 | Home | tab Mail | "
+    want("the mailbox opens", take(), "hook OnHide | attr xoffset -416 | attr width 1 | AtLeast 384 512 | Home | tab Counter | "
          "ShowPanel | unseen MailFrame | OutOfCycle MailFrame")
     lua.execute("WINDOW:Hide()")
     want("ours closing closes the mailbox, once", take(), "window:Hide | CloseMail")

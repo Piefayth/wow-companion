@@ -16,5 +16,5 @@ AuctionBuying.lua
 AuctionCounter.lua
 StandIn.lua
 AuctionHouse.lua
-MailTab.lua
+MailPlaces.lua
 Mailbox.lua

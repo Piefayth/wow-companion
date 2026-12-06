@@ -129,7 +129,7 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/WowCompanion_Items/`: every named item's name, quality and the level it needs, packed by `tools/items.py pack` so our pages name an item at once (`WowCompanionItems.Get`) (`Items.lua`)
 - `addon/WowCompanion_Agent/`: the agents' half: the Companion window, conversations, answers' steps, agent code and modules, the export (`Agent.lua`)
 - `addon/WowCompanion_Market/`: every house scan and the price history, the one price source, trading and its record, the mailbox (`Mail.lua`: read, taken, returned, deleted), our live reads of the house (one query at a time, only while its throttle is ready; agent code never sends one: `strip --look` asks Market's own file, `ReadModel.lua`) (`Market.lua`)
-- `addon/WowCompanion_Bags/`: a verdict per bag item, posting the bags, bag swap, make room, and the Auction and Mail tabs, standing in for Blizzard's auction house and mailbox (`BagsEvaluate.lua`)
+- `addon/WowCompanion_Bags/`: a verdict per bag item, posting the bags, bag swap, make room, and the Counter tab, every service's place, standing in for Blizzard's auction house and mailbox (`BagsEvaluate.lua`)
 - `addon/WowCompanion_Errands/`: the errands the agents add, routed fastest, the tracker and the Errands tab (`Errands.lua`)
 - `addon/WowCompanion_Pins/`: pins on the minimap and world map; the pins and nav capabilities (`Pins.lua`)
 - `addon/WowCompanion_Nav/`: our own navigation's arrow, the nav capability's aim, pointing at the planner's waypoint (art: `tools/make_arrow_art.py`) (`Arrow.lua`)

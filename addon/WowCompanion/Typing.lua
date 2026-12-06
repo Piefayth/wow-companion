@@ -1,5 +1,5 @@
 -- Typing into a tool page's row (WC.ToolPage): one box for every row of every tab that is typed into
--- (the Auction tab's search words, a Sell page's price and quantity; the Mail tab's To, Subject and
+-- (the Counter tab's search words, a Sell page's price and quantity; the mailbox's To, Subject and
 -- Body), laid in place over the row (UIParent's, never a child of the protected window: Simple
 -- Controller: Keyboard refuses a box inside a protected frame, and names this one safe). The press
 -- focuses it, nothing more: the player types with what types into a focused box (the keyboard addon's

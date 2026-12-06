@@ -78,10 +78,10 @@ macro='/run WCAHBuy(4234, 20)'}`; a `WCAHBuyEach` list step:
 last item alone); carrying a list out of the mail: `done={have={items={id,...}}}` (each in
 the bags) with `press={label='Take mail', macro='/run WCMailTake(<errand id>)'}`
 (MailTake.lua: at an open mailbox, one of each not carried, nothing else). A step done at a
-mailbox with `place={nearest='mailbox'}` is also a row on the Mail tab, first, its cross the step's button.
+mailbox with `place={nearest='mailbox'}` is also a row of the Counter's Inbox, first, its cross the step's button.
 Mailing items to one of the player's characters: `press={label='Mail to Bank', macro='/run WCMailSend("First Last", {[itemID]=keep, ...})'}`
 (Mail.lua; the full name): at an open mailbox the press fills one mail with up to 12 whole stacks,
-leaving at least `keep` of each, and opens the Mail tab's Send page; the send is the player's own
+leaving at least `keep` of each, and opens the Counter's Send page; the send is the player's own
 press there. Mail on its way counts on the receiver in `WC.Alts` when that addon is installed.
 A post step: `done={posted={item=id,count=n}}` (done when that many are posted through
 `WCAHPost`), `press={label='Post 300 Tangy', macro='/run WCAHPost(5504, 300, 97, 2)'}`; a

@@ -73,7 +73,7 @@ terms in `WC.BagsEval.Rule()`, default 1.25, 2 silver and the game's shortest le
 `press` with `times` 0 (each press posts the plan's first advised item through
 `WCAHPost`;
 `WCAuctionPost(key)` one kind, advised or not). Each press reads the bags and prices
-now: no reload. **The Companion window's Auction tab** opens on its Counter; its Sell is the same plan live
+now: no reload. **The Companion window's Counter tab** opens on its Counter; its Sell is the same plan live
 (`WC.AuctionPlan()`: to post, held back with why, posted this visit), beside each item its price
 history, the sellers up now with the asking price standing among them, how many units are ahead of
 it and how long they take to leave. Cross there posts the row (the cursor stays, so the next is under
@@ -98,7 +98,7 @@ snapshot of each house (`WC.Market.Latest(WC.Market.Home())` / `(WC.Market.Neutr
 cancelled left out; per day; a day of listings covered at least), `WC.Market.Series(house, id)`
 and `Times(house)`. Point the player at an item's page for its history.
 
-**The scans** (WowCompanion_Market): the player's Scan press on the Auction tab's Counter, or
+**The scans** (WowCompanion_Market): the player's Scan press on the Counter tab's Counter, or
 one an agent offers (`/run WCMarketScan()`: at the house, one in 15 minutes across the account, the
 server's; `WC.Market.ScanWait()` the seconds left; it says why when it can't) saves each listing per house
 (count, buyout, time band 1 short..4 very long); the game keeps the last 2 per house, and

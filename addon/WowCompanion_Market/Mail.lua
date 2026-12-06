@@ -1,6 +1,6 @@
 -- The mailbox (WC.Mail): whether one is open, its mail as read, and taking from it, returning and
--- deleting, as Blizzard's mail window does them (Blizzard_MailFrame/MailFrame.lua). The Mail tab
--- (WowCompanion_Bags' MailTab.lua) is its page; the house's mail in it is what the trade record
+-- deleting, as Blizzard's mail window does them (Blizzard_MailFrame/MailFrame.lua). The Counter's
+-- mailbox doors (WowCompanion_Bags' MailPlaces.lua) are its pages; the house's mail is what the trade record
 -- (Trade.lua) owes and notes as collected.
 --
 -- The mailbox is open from the mail interaction's show to its hide (PLAYER_INTERACTION_MANAGER_FRAME_
@@ -16,7 +16,7 @@
 --   name and count (the invoice's item), returned (an auction's return by its subject), house (the
 --   house's: an invoice or a return) }.
 -- WC.Mail.Text(mail) -> its letter's text, asked of the game once a mail (kept until the game closes it):
---   reading it marks it read, as Blizzard's window does as a mail is opened (the Mail tab's preview: the
+--   reading it marks it read, as Blizzard's window does as a mail is opened (the Counter's Inbox preview: the
 --   player's choice, 2026-12-06).
 -- WC.Mail.Collect(pick, onDone, errand) takes, one thing at a time, every attachment and money
 --   pick(mail, item, owed) says (item nil: its money; pick nil: everything), as Blizzard's Open All
@@ -35,7 +35,7 @@
 -- WC.Mail.Return(mail), WC.Mail.Delete(mail): a press; false, "Changed" or "Busy" as Take.
 -- WC.Mail.Waiting() what the mail holds of the house's (MailModel.lua): the mailbox's own while it is
 --   open, else its last reading and what the record says came since.
--- Sending (the Mail tab's Send page): WC.Mail.draft { to, subject, body, money, cod }, Attached() ->
+-- Sending (the Counter's Send page): WC.Mail.draft { to, subject, body, money, cod }, Attached() ->
 --   { { slot, id, name, icon, n } }, Attach(bag, slot), Detach(i), Postage(), Composing(on) (a bag item
 --   used goes into the mail while on), Characters() (this account's others), Send() a press: false, why
 --   when it cannot; Sending() the last send's state, the bus's MAIL_SEND at each change and MAIL_SENT
@@ -373,7 +373,7 @@ local function sendAnswered(state, why)
 end
 
 -- WCMailSend(to, keep): a press that fills the outgoing mail with whole stacks of the items keep names,
--- smallest first, leaving at least keep[itemID] of each in the bags, and opens the Mail tab's Send page
+-- smallest first, leaving at least keep[itemID] of each in the bags, and opens the Counter's Send page
 -- on it (the bus's MAIL_COMPOSE); the send is that page's press. As many as one mail holds; what is left
 -- is said, for the next.
 --   WCMailSend("First Last", { [4304] = 120, [4291] = 0 })

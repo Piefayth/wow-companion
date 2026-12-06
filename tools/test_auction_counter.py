@@ -1,4 +1,4 @@
-"""The Auction tab, from its design (python -I tools/test_auction_counter.py; needs lupa).
+"""The Counter tab, from its design (python -I tools/test_auction_counter.py; needs lupa).
 
 player/research/window-information-design-2026-12-04.md (section 3) and
 ah-browse-buy-design-2026-12-04.md: loads the real Style.lua, ScrollBar.lua, Chart.lua, Nav.lua and
@@ -16,7 +16,7 @@ presses, then walks the jobs with the pad as the window would press it:
   - a gear buy: its listings each a row, one Buy press on that very listing (WCAHBuyListing);
   - an item's tooltip on the lit row (a listing's own link) and, with the mouse, the hovered row's;
   - Yours: a cancel is held, a tap does nothing;
-  - collect: away read only; at a mailbox its door opens the Mail tab, where mail is taken;
+  - the mailbox's doors (Inbox, Send) and the house's: each dim where its service is not here, never hidden;
   - away from the house: no press anywhere, the sums say "would be";
   - the cursor held on the page's one stop (WC.HoldCursor) and no raw IDs in any text; a row's words
     stop short of its value.
@@ -347,6 +347,9 @@ WC.Mail = {
 	Waiting = function() return { live = MAILOPEN, rows = { { kind = "sold", id = 2318, units = 10, money = 1045 } }, money = 1045 } end,
 	Open = function() return MAILOPEN end,
 }
+-- the mailbox's places (MailPlaces.lua, tools/test_mail_places.py walks them): the Counter's two doors'
+WC.MailPlaces = { inbox = { id = "inbox", title = "Inbox", items = function() return {} end },
+	send = { id = "send", title = "Send", items = function() return {} end }, Bind = function(t) BOUND = t end }
 WC.Trade = {
 	-- a look of an item: the one a Buy page was given; else every item was looked at two minutes ago
 	-- (fresh enough to post against, too old to draw as live) until NOLOOKS says the house has not
@@ -374,11 +377,11 @@ WC.Trade = {
 WALK = r"""
 -- cross held on the chosen row for seconds, then let go: the hold button's press and its release
 function HOLD_CROSS(seconds)
-	local hb = _G.WCToolHoldAuction
+	local hb = _G.WCToolHoldCounter
 	hb.scripts.PreClick(hb, "LeftButton", true)
 	BASE = BASE + seconds
 	hb.scripts.PreClick(hb, "LeftButton", false)
-	WCToolRelease("Auction")
+	WCToolRelease("Counter")
 end
 TAB(PAGE)
 local pad = PAGE.pad
@@ -493,7 +496,7 @@ out.sell_rows = rows()
 out.sell_labels_shown = onScreen("TO POST", "HELD BACK")
 out.sell_button = pad.crossButton()
 out.sell_words = prompt("PAD1")
-WCToolPress("Auction")
+WCToolPress("Counter")
 out.pressed1 = PRESSED[#PRESSED]
 -- the price along the ladder: Heavy Leather at 185, others at 179, 185, 186: up is under 186, i.e. 185? the
 -- place over 185 is 189? (the usual band's top 190): the next place up is 190 - no: under 186 is 185, the
@@ -618,7 +621,7 @@ out.page_length_right = rowOf("length").right
 pad.move(0, 1) -- Post
 out.page_post_button = pad.crossButton()
 out.page_post_words = prompt("PAD1")
-WCToolPress("Auction")
+WCToolPress("Counter")
 out.page_pressed = PRESSED[#PRESSED]
 -- a typed coin: in the money field cross is the box over the chosen coin's cell, its number that
 -- coin's (the price 2s 89c here: 20 typed on the silver is 20s 89c, then left to the gold, 1 typed:
@@ -777,7 +780,7 @@ HOLD_CROSS(1)
 out.pressed_price = PRESSED[#PRESSED]
 -- the tab's tap press never does a held row's thing
 local t0 = #PRESSED
-WCToolPress("Auction")
+WCToolPress("Counter")
 out.price_tap_press = #PRESSED - t0
 -- the house asked more than was shown: the row's sum is the house's, with the seconds it is held;
 -- cross still buys (the next press)
@@ -916,7 +919,7 @@ do
 		end
 		return table.concat(t, "|")
 	end
-	out.sell_table, out.buy_table, out.collect_table = tableOf("selling"), tableOf("buying"), tableOf("collect")
+	out.sell_table, out.buy_table, out.collect_table = tableOf("selling"), tableOf("buying"), tableOf("inbox")
 	local kept = LISTINGS
 	LISTINGS = {}
 	out.up_empty = panelOf("yours")
@@ -953,7 +956,7 @@ out.cancel_button = pad.crossButton()
 local holdPrompt
 for _, p in ipairs(pad.prompts()) do if p[1] == "PAD1" then holdPrompt = p end end
 out.cancel_prompt = holdPrompt and (holdPrompt[2] .. (holdPrompt[3] and " held" or "")) or nil
-local hb, n0 = _G.WCToolHoldAuction, #PRESSED
+local hb, n0 = _G.WCToolHoldCounter, #PRESSED
 -- the hold shows on its row (Style.Charge), drawn from the hold's record and the clock: holding,
 -- let go early it unwinds to rest; held its time it is full, let go then it is spent (the lamp off)
 -- and at rest again a beat later
@@ -966,18 +969,18 @@ end
 local seen = {}
 hb.scripts.PreClick(hb, "LeftButton", true)
 seen[#seen + 1] = tick(0.3)
-WCToolRelease("Auction")
+WCToolRelease("Counter")
 seen[#seen + 1] = tick(0.05)
 seen[#seen + 1] = tick(0.2)
 out.cancel_tapped = #PRESSED - n0
 hb.scripts.PreClick(hb, "LeftButton", true)
 seen[#seen + 1] = tick(1)
-WCToolRelease("Auction")
+WCToolRelease("Counter")
 seen[#seen + 1] = tick(0.01) .. (held.lamp:IsShown() and " lit" or " dark")
 seen[#seen + 1] = tick(0.5) .. (held.lamp:IsShown() and " lit" or " dark")
 out.hold_seen = table.concat(seen, ", ")
 out.cancel_held = PRESSED[#PRESSED]
-WCToolRelease("Auction") -- a release with no press before it
+WCToolRelease("Counter") -- a release with no press before it
 out.cancel_once = #PRESSED - n0
 GetTime = realTime
 LISTINGS = nil
@@ -1125,25 +1128,38 @@ for _, it in ipairs(tool.items) do if it.key == "item:2318" then said = it.detai
 out.house_said = said
 BROWSED[5555], BROWSED[2318] = nil, nil
 tool:Home()
--- collect: away, its door goes in and nothing there presses; at a mailbox the door opens the Mail tab
+-- the mailbox's doors: away dim, the Inbox still opening (read only), Send opening nothing; at a
+-- mailbox both lit, each opening its place
+local function door(key) for _, it in ipairs(tool.items) do if it.key == key then return it end end end
 tool:Push({ id = "dummy", title = "x", items = function() return {} end })
 tool:Home()
-for _, it in ipairs(tool.items) do if it.key == "collect" then tool.chosen = "collect" end end
+out.box_away = tostring(door("inbox").dim) .. "," .. tostring(door("send").dim) .. "," .. tostring(door("send").go ~= nil)
+out.box_label = door("inbox").label
+tool.chosen = "inbox"
 tool:Draw()
 pad.cross()
-out.collect_in = tool:Top().id
-local presses = 0
-for _, it in ipairs(tool.items) do if it.press then presses = presses + 1 end end
-out.collect_presses = presses
+out.inbox_away = tool:Top().id
 MAILOPEN = true
 tool:Home()
-for _, it in ipairs(tool.items) do if it.key == "collect" then tool.chosen = "collect" end end
+out.box_here = tostring(door("inbox").dim) .. "," .. tostring(door("send").dim)
+tool.chosen = "send"
 tool:Draw()
-out.collect_open = prompt("PAD1")
 pad.cross()
-out.collect_tab, out.collect_top = SHOWN_TAB, tool:Top().id
+out.send_here = tool:Top().id
 MAILOPEN = false
 tool:Home()
+out.bound = BOUND == tool
+-- the house's doors: lit at the house, dim away
+do
+	local function dims() local t = {} for _, k in ipairs({ "scan", "selling", "yours", "buying" }) do t[#t + 1] = tostring(door(k).dim) end return table.concat(t, ",") end
+	out.house_here = dims()
+	local was = OPEN
+	OPEN = nil
+	tool:Draw()
+	out.house_away = dims()
+	OPEN = was
+	tool:Draw()
+end
 -- away from the house: no press anywhere
 OPEN = nil
 tool.chosen = "selling"
@@ -1206,7 +1222,7 @@ tool.chosen = "errand:2"
 tool:Draw()
 out.errand_buy_button = pad.crossButton()
 do
-	local hb = _G.WCToolHoldAuction
+	local hb = _G.WCToolHoldCounter
 	local real, clock = GetTime, 7000
 	GetTime = function() return clock end
 	hb.scripts.PreClick(hb, "LeftButton", true)
@@ -1949,7 +1965,7 @@ def main():
 
     for m in str(o["misfits"] or "").splitlines():
         problems.append("fit: " + m)
-    want("the Counter's doors, in a visit's order, Errands last", o["counter"], "scan,selling,yours,buying,collect,errands")
+    want("the Counter's doors, in a visit's order, Errands last", o["counter"], "scan,selling,yours,buying,inbox,send,errands")
     want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX,ERRANDS")
     want("Errands: the house's errands, each its state or why it failed, its own press", o["errands"],
          "errand:1[1 of 2 bought~nil~true],errand:2[2 of 5 bought~/run WCAHBuy(4234, 3)~false],"
@@ -1959,8 +1975,8 @@ def main():
     want("behind the Errands door, each with its state or why it failed", o["errands_behind"],
          "OPEN|a list=1 of 2 bought|one item=2 of 5 bought|post the leather=house busy")
     want("Errands away from the house: no press", o["errands_away"], 0)
-    want("an errand's buy is held", o["errand_buy_button"], "WCToolHoldAuction")
-    want("after its release the hold button rests on the release's text", o["errand_rest"], '/run WCToolRelease("Auction")')
+    want("an errand's buy is held", o["errand_buy_button"], "WCToolHoldCounter")
+    want("after its release the hold button rests on the release's text", o["errand_rest"], '/run WCToolRelease("Counter")')
     want("the tap press refuses a held row", o["price_tap_press"], 0)
     want("tapped, nothing; held, its macro, run as the errand's", o["errand_hold"], '""|/run WCAHBuy(4234, 3)|2')
     want("circle at the Counter closes the window", o["counter_back"], "Close")
@@ -1983,7 +1999,7 @@ def main():
          "striped units,asking|TO POST|@Heavy Leather[18 217602c]|@Light Leather[10 1100c]|@Odd Trinket[1 85c]|Total=218787c")
     want("beside Buying: the same part for the fund's offers and what errands want", o["buy_table"],
          "striped units,limit|OFFERED BY THE FUND|none|WANTED|@...[1 nil]|@Heavy Leather[3 nil]")
-    want("beside Collect: the same part for what waits in the mail", o["collect_table"],
+    want("beside the Inbox: the same part for what waits in the mail", o["collect_table"],
          "striped units,money|SOLD|@Light Leather[10 1045c]")
     # Scan's panel: today's reads each on a line (when, whose, how many items), the earlier ones by
     # their calendar day with how many reads of each kind, never by an age's words (two reads 25 hours old and one
@@ -2028,7 +2044,7 @@ def main():
     want("the trail in Sell", o["trail"], "Counter  >  Sell")
     want("circle in Sell names the Counter", o["back"], "Counter")
     want("Sell's rows", o["sell_rows"], "sell:4234,sell:2318,sell:3820,sell:9")
-    want("a row to post: cross is the secure button", o["sell_button"], "WCToolCrossAuction")
+    want("a row to post: cross is the secure button", o["sell_button"], "WCToolCrossCounter")
     if not str(o["sell_words"]).startswith("Post for "):
         problems.append("a row to post: cross says %r, wanted 'Post for <sum>'" % o["sell_words"])
     want("the post press posts the row lit", o["pressed1"], "post 4234")
@@ -2049,7 +2065,7 @@ def main():
     want("a post outstanding: its row says so, no press", (o["posting_right"], o["posting_button"]), ("Posting", None))
     want("another row meanwhile waits", (o["waiting_right"], o["waiting_button"]), ("Waiting", None))
     want("the house's warning: the row says so", o["warned_right"], "House warns")
-    want("the house's warning: cross is the secure press again", o["warned_button"], "WCToolCrossAuction")
+    want("the house's warning: cross is the secure press again", o["warned_button"], "WCToolCrossCounter")
     if not str(o["warned_words"]).startswith("Post anyway for "):
         problems.append("the house's warning: cross says %r, wanted 'Post anyway for <sum>'" % o["warned_words"])
     want("the house throttled: the row says so, no press", (o["busy_right"], o["busy_button"]), ("House busy", None))
@@ -2068,7 +2084,7 @@ def main():
     want("right on Price: the next place up the ladder", o["page_up"], 190)
     want("left twice on Quantity", (o["page_units"], o["page_units_right"]), (18, "18 of 20"))
     want("right on Length", (o["page_length"], o["page_length_right"]), (2, "24 hours"))
-    want("the Post row's cross is the secure press", o["page_post_button"], "WCToolCrossAuction")
+    want("the Post row's cross is the secure press", o["page_post_button"], "WCToolCrossCounter")
     if not str(o["page_post_words"]).startswith("Post for "):
         problems.append("the Post row: cross says %r, wanted 'Post for <sum>'" % o["page_post_words"])
     want("the Post row posts its kind", o["page_pressed"], "post 4234")
@@ -2085,9 +2101,9 @@ def main():
     want("an unpriced row's cross is no secure press", o["unpriced_button"], None)
     want("an unpriced row's cross opens its Sell page", o["unpriced_trail"], "Counter  >  Sell  >  Odd Trinket")
     want("no post with no price", o["unpriced_post"], None)
-    want("a price typed: the post is pressable", o["priced_post"], "WCToolCrossAuction")
+    want("a price typed: the post is pressable", o["priced_post"], "WCToolCrossCounter")
     want("a coin typed on an unpriced kind is its price", o["unpriced_typed"], 85)
-    want("a cancel's cross is the hold button", o["cancel_button"], "WCToolHoldAuction")
+    want("a cancel's cross is the hold button", o["cancel_button"], "WCToolHoldCounter")
     want("the legend says the cancel is held", o["cancel_prompt"], "Cancel held")
     want("a tap cancels nothing", o["cancel_tapped"], 0)
     want("held its time, the release cancels", o["cancel_held"], "cancel 7")
@@ -2170,11 +2186,11 @@ def main():
     want("the ladder beside the rows", o["ladder_shown"], "true,true,true")
     want("Buy says the sum for 32 (179 x12 and 185 x20)", o["buy_sum"], "5848c")
     want("cross on Buy says Buy", o["price_words"], "Buy")
-    want("Buy is held", o["price_button"], "WCToolHoldAuction")
+    want("Buy is held", o["price_button"], "WCToolHoldCounter")
     want("a tap on Buy buys nothing", o["price_tapped"], 0)
     want("the press asks the house for 32 with the sum shown", o["pressed_price"], "price 4234 32 5848")
     want("the house asked more: its sum and the seconds it is held", o["held_right"], "12 s   5920c")
-    want("held: cross still buys, held", (o["buy_words"], o["quoted_button"]), ("Buy", "WCToolHoldAuction"))
+    want("held: cross still buys, held", (o["buy_words"], o["quoted_button"]), ("Buy", "WCToolHoldCounter"))
     want("sent: the row says so, no press", (o["sent_right"], o["sent_button"]), ("Buying", None))
     want("bought: the row says so, no press", (o["bought_right"], o["bought_button"]), ("Bought 32   5920c", None))
     want("short of gold: the Buy row dim, no press", (o["poor_dim"], o["poor_button"]), (True, None))
@@ -2188,7 +2204,7 @@ def main():
     want("live: a version's listings alone, each its own row", o["live_version_rows"], "listing:701,listing:703")
     want("the lit listing's tooltip is its own link", o["gear_tip"], "cinch-monkey")
     want("a listing's row: its price, its version, its time left", o["gear_row"], "95c|cinch-monkey|Long")
-    want("a listing: one held press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy", "WCToolHoldAuction"))
+    want("a listing: one held press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy", "WCToolHoldCounter"))
     want("a tap on a listing buys nothing", o["listing_tapped"], 0)
     want("a listing's own facts beside it", o["listing_facts"], "true,true")
     want("the buy is that very listing", o["pressed_listing"], "listing 501 95")
@@ -2203,10 +2219,13 @@ def main():
     want("a look that read nothing: the row says so", o["failed_right"], "No answer")
     want("a look that read nothing is not asked again at each draw", o["failed_reasked"], 0)
     want("no Refresh away from the house", o["refresh_away"], True)
-    want("away, Collect's door goes in", o["collect_in"], "collect")
-    want("Collect presses nothing: the mail is taken on the Mail tab", o["collect_presses"], 0)
-    want("at a mailbox, Collect's door says Mail", o["collect_open"], "Mail")
-    want("and opens the Mail tab, the Counter staying", (o["collect_tab"], o["collect_top"]), ("Mail", "counter"))
+    want("away, the mailbox's doors are dim (Inbox, Send) and Send opens nothing", (o["box_away"], o["box_label"]),
+         ("true,true,false", "AT THE MAILBOX"))
+    want("away, the Inbox still opens, read as last read", o["inbox_away"], "inbox")
+    want("at a mailbox both lit, Send opening its page", (o["box_here"], o["send_here"]), ("false,false", "send"))
+    want("the mailbox's places are the Counter's", o["bound"], True)
+    want("the house's doors lit at the house, dim away", (o["house_here"], o["house_away"]),
+         ("false,false,false,false", "true,true,true,true"))
     want("away: no secure press on Sell", o["away_button"], None)
     if o["away_words"] and str(o["away_words"]).startswith("Post"):
         problems.append("away from the house Sell still offers %r" % o["away_words"])
@@ -2288,7 +2307,7 @@ def main():
         print("FAIL", p)
     if problems:
         return 1
-    print("auction counter: doors, Sell, one cursor, held rows, the buy panel's one press, a listing's buy, a held cancel, collect and away all held")
+    print("auction counter: doors, Sell, one cursor, held rows, the buy panel's one press, a listing's buy, a held cancel, the doors' dims and away all held")
     return 0
 
 

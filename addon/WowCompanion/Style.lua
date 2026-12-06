@@ -590,7 +590,7 @@ WC.Module("Style"):On("INPUT_MODE", function(mouse)
 	for _, p in ipairs(pressed) do p:SetAlpha(mouse and not p.owner.inert and PRESSED or 0) end
 end)
 
--- A list's views (the Compendium's filter, the Auction tab's ways of reading a list): one strip of
+-- A list's views (the Compendium's filter, the Counter tab's ways of reading a list): one strip of
 -- chips across the page's top, small words on a dark band, the chosen one pale bronze, a dim one (it
 -- holds nothing) darker; left and right step along it (the page's), a click picks one. Style.Chips(
 -- parent) -> bar (anchored across by its owner); bar:Set(chips, chosen, pick, reversed) with chips
@@ -1599,7 +1599,7 @@ Style.SLAB = SLAB
 
 function Style.List(content, onChoose, onOpen, onMenu, onHover)
 	local list = { rows = {}, painted = {}, pool = {}, tops = {}, labelTops = {}, runs = {} }
-	-- One cursor (the Auction tab's critique, 2026-12-04: a cancel then a cross cancelled another
+	-- One cursor (the Counter tab's critique, 2026-12-04: a cancel then a cross cancelled another
 	-- auction): what is chosen survives by position. list:Pick(keys, key) -> the index of key among
 	-- the rows' keys in their order, else (key gone) the row now at the chosen one's last position,
 	-- the last row past the end, nil with no rows. The page is one stop for Blizzard's pointer (the

@@ -2,7 +2,7 @@
 tabLay at each window size (Window.lua's SIZES) and at several pixel sizes (one physical pixel in
 UI units: 1, the player's 0.7111 scale's, and others), for the tabs the window has and for more:
 every place and width is whole pixels and the chosen art's three columns meet edge to edge (a half
-unit left the Auction tab's chosen art a thin bright seam, 2026-12-04); the tabs
+unit left the Counter tab's chosen art a thin bright seam, 2026-12-04); the tabs
 share the window's width and stay inside it, each a gap from the next; every name, at its scale,
 fits its tab with room at each side, never cut off (Blizzard's tab text truncates; the player,
 2026-12-04: "Compendium" did not fit), and the window's own tabs at no less than 0.6 of their size. A name is measured at 10 units a letter, wider than the
@@ -188,8 +188,8 @@ def main():
     lua = lua51.LuaRuntime()
     lua.execute(consts + "\n" + lay + "\nTABLAY = tabLay\nGAP, PAD, X = TAB_GAP, TAB_PAD, TABS_X")
     tablay, pad, x = lua.eval("TABLAY"), lua.eval("PAD"), lua.eval("X")
-    sets = [["Chat", "Settings", "Compendium", "Auction", "Errands"],
-            ["Chat", "Settings", "Compendium", "Auction", "Errands", "Something Longer"],
+    sets = [["Chat", "Settings", "Compendium", "Counter", "Errands"],
+            ["Chat", "Settings", "Compendium", "Counter", "Errands", "Something Longer"],
             ["Chat", "Settings", "Compendium"]]
     problems = []
     for px in (1, 0.7111 / 0.6, 768 / 1440 / 0.64, 768 / 2160 / 0.5, 0.5):

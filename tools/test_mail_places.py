@@ -1,6 +1,6 @@
-"""The Mail tab (addon/WowCompanion_Bags/MailTab.lua) on Core's real tool page, the mailbox a stand-in.
+"""The Counter's mailbox places (addon/WowCompanion_Bags/MailPlaces.lua) on Core's real tool page, the mailbox a stand-in.
 
-    python -I tools/test_mail_tab.py      (needs lupa)
+    python -I tools/test_mail_places.py      (needs lupa)
 
 Walks the jobs the tab is for:
   - away from a mailbox: the errands done at one, and nothing of the mail;
@@ -73,6 +73,7 @@ WC.Mail = {
 	Characters = function() return { "Bank Alt", "Crafter Two" } end,
 	Send = function() call("send " .. WC.Mail.draft.to .. " " .. WC.Mail.draft.money .. (WC.Mail.draft.cod and " cod" or "")) return true end,
 	Sending = function() return nil end,
+	Waiting = function() return { rows = { { kind = "sold", id = 2318, name = "Light Leather", units = 10, money = 1045 } }, money = 1045, asOf = 0 } end,
 	Text = function(m) m.opened = true return m.body end,
 }
 ATTACHED = {}
@@ -87,10 +88,11 @@ GetTime = function() return 0 end
 """
 
 WALK = r"""
-TAB(PAGE)
+-- the Counter's tool, as AuctionCounter.lua makes it, here with the Inbox as its home
+local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "MAIL_TAKE", "MAIL_SEND", "ERRANDS_CHANGED" }, {})
+WC.MailPlaces.Bind(tool)
 local pad = PAGE.pad
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
-local tool = WC.MailTab.tool
 local out = {}
 local function rows()
 	local t = {}
@@ -111,7 +113,6 @@ end
 
 -- away
 tool:Draw()
-out.send_away_dim = item("send").dim
 out.away = rows()
 out.away_empty = tool:Top().empty
 fit()
@@ -202,12 +203,9 @@ table.insert(INBOX, 1, { sender = "New", subject = "hi", money = 0, cod = 0, day
 tool:Draw()
 RUN_TIMERS()
 out.left_place = tool:Top().id
--- Send: the inbox's first row
+-- Send: the Counter's door pushes it
 tool:Home()
-tool:Draw()
-out.first = tool.items[1].key
-choose("send")
-pad.cross()
+tool:Push(WC.MailPlaces.send)
 out.send_rows = rows()
 out.composing = COMPOSING
 fit()
@@ -291,7 +289,7 @@ def main():
         lua.execute("local E = WC.Errands " + fn.group(0))
     for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
                  os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "Typing.lua"),
-                 os.path.join(BAGS, "MailTab.lua")):
+                 os.path.join(BAGS, "MailPlaces.lua")):
         lua.execute(open(path, encoding="utf-8").read())
     lua.execute("PAGE = CreateFrame('Frame') PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
     lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in counter.page_widths()))
@@ -302,32 +300,30 @@ def main():
         if got != expect:
             problems.append("%s:\n    got    %r\n    wanted %r" % (name, got, expect))
 
-    want("away: Send (dim), the errands done at a mailbox, nothing of the mail", (o["away"], o["send_away_dim"]), ("send,errand:7[ERRANDS]", True))
-    want("away: says there is no mailbox", o["away_empty"], "No mailbox")
+    want("away: the errands done at a mailbox, then what waits as last read", o["away"], "errand:7[ERRANDS],waiting:1[SOLD]")
     want("at a mailbox: errands, Take all, the house's by kind, then the rest", o["inbox"],
-         "send,errand:7[ERRANDS],all,"
+         "errand:7[ERRANDS],all,"
          "mail:1:Horde Auction House:Auction successful: Light Leather[SOLD],"
          "mail:2:Horde Auction House:Auction won: Heavy Leather[BOUGHT],"
          "mail:3:Horde Auction House:Auction expired: Stranglekelp[CAME BACK],"
          "mail:4:Trader Joe:Your belt[MAIL],mail:5:Game Master:Restored,mail:6:Bank Alt:gold")
     want("Take all counts what Open All takes: no COD, no GM", (o["all_right"], o["all_detail"]), ("1345c", "4 items"))
     want("Take all's press", (o["all_words"], o["all_call"]), ("Take all", "collect all"))
-    want("an errand's cross is its own button", o["errand_button"], "WCToolCrossMail")
+    want("an errand's cross is its own button", o["errand_button"], "WCToolCrossCounter")
     want("a COD mail is dim while the gold is short", o["cod_dim"], True)
     want("a mail's page: its sender", o["mail_title"], "Bank Alt")
     want("its rows: money, each attachment, then its end", o["mail_rows"], "money,item:2[ATTACHED],item:7,end[MAIL]")
     want("money: Take", (o["money_words"], o["money_call"]), ("Take", "take gold money"))
     want("an attachment taken by its own cross", o["item_call"], "take gold 9997")
     want("a press that sent nothing says why on its row", o["item_said"], "Changed")
-    want("Return is held, on the hold button", (o["end_words"], o["end_button"], o["end_hold"]), ("Return", "WCToolHoldMail", 0.8))
+    want("Return is held, on the hold button", (o["end_words"], o["end_button"], o["end_hold"]), ("Return", "WCToolHoldCounter", 0.8))
     want("Return pressed, back to the inbox", (o["end_call"], o["after_return"]), ("return gold", "inbox"))
-    want("a COD's attachment is paid by its press, on the secure button", (o["cod_words"], o["cod_button"]), ("Pay 500c", "WCToolHoldMail"))
+    want("a COD's attachment is paid by its press, on the secure button", (o["cod_words"], o["cod_button"]), ("Pay 500c", "WCToolHoldCounter"))
     want("a mail closed before the page's: the page follows its own up", o["followed"], "Bank Alt money,item:2[ATTACHED],item:7,end[MAIL]")
     want("the game closing the page's own mail closes it", o["closed_by_game"], "inbox")
     want("no press while the gold is short", o["cod_short"], True)
     want("Delete where Blizzard's would", o["sold_end"], "Delete")
     want("a mail that left its place closes its page", (o["before_leaving"], o["left_place"]), ("Light Leather", "inbox"))
-    want("Send is the inbox's first row", o["first"], "send")
     want("the preview reads the whole mail, its letter too", o["preview_opened"], True)
     want("the Send page: To, Subject, Body each labelled, the slots, Money, Amount, Send", o["send_rows"],
          "to[TO],subject[SUBJECT],body[BODY],slots[ATTACHED],how[MONEY],amount,send[SEND]")
@@ -343,7 +339,7 @@ def main():
     want("COD with something attached", o["cod"], True)
     want("the amount set coin by coin", o["amount"], 1)
     want("Send is the player's press, held, on the secure button, its sum the postage under COD",
-         (o["send_words"], o["send_button"], o["send_right"]), ("Send", "WCToolHoldMail", "30c"))
+         (o["send_words"], o["send_button"], o["send_right"]), ("Send", "WCToolHoldCounter", "30c"))
     want("Send sends the draft", o["send_call"], "send Crafter Two 1 cod")
     want("leaving the Send page stops composing", o["composing_after"], False)
     if o["fits"]:
@@ -353,7 +349,7 @@ def main():
         print("FAIL", p)
     if problems:
         return 1
-    print("mail tab: errands, Take all, the house's mail first, a mail's takes, COD paid by its press, return and delete held")
+    print("mail places: errands, Take all, the house's mail first, a mail's takes, COD paid by its press, return and delete held")
     return 0
 
 

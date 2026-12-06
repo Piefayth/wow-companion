@@ -42,7 +42,7 @@
 --     the house's price confirmed only when within it; with no limit the first
 --     press shows the price and the second buys at it. Anything else: units 1,
 --     its cheapest buyout (refused over the limit), the second press buys.
---   WCAHPrice(itemID, units, limit, expect) the Auction tab's Buy page (AuctionBuying.lua): the
+--   WCAHPrice(itemID, units, limit, expect) the Counter tab's Buy page (AuctionBuying.lua): the
 --     press asks the house's price for that many and buys when it is no more than expect, the sum
 --     the page showed; a dearer quote is held, and the next press buys at it (a limit refuses a
 --     quote over it; with no expect nothing is confirmed by itself). WC.Trade.Pending() is the purchase

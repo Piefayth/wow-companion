@@ -203,7 +203,7 @@ local TABS_X = 32
 -- less TAB_PAD each side is drawn smaller until it fits, never cut off (Blizzard's tab text
 -- truncates). Every place and width is whole physical pixels (p, one pixel in the window's units),
 -- and the chosen art's three columns meet edge to edge: JOIN_INNER's half unit and TAB_GAP's half
--- left the Auction tab's chosen art a column apart on a half pixel, a thin bright seam (the player,
+-- left the Counter tab's chosen art a column apart on a half pixel, a thin bright seam (the player,
 -- 2026-12-04). tabLay(windowW, textWs, p) -> { x (the first tab's left), gap, half (the plaque's
 -- overhang each side), plaque (its width), joins = { { x, w } x3 from the plaque's left }, tabs =
 -- { { w, scale } } }, pure (tools/test_tabs.py), the names as measured at full size.

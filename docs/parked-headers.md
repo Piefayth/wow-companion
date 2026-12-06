@@ -7,7 +7,7 @@ next change to each file moves what its header lacks into it and deletes that pa
 deleted when it is empty. Where the code says otherwise, the code is right.
 
 - `addon/WowCompanion/Style.lua`
-- `addon/WowCompanion_Market/*`, `addon/WowCompanion_Bags/*` (the Auction tab)
+- `addon/WowCompanion_Market/*`, `addon/WowCompanion_Bags/*` (the Counter tab)
 - `addon/Harvest_Checklist/BookTab.lua`, `addon/Harvest_Checklist/Places.lua`
 
 ## Style.lua
@@ -19,10 +19,10 @@ deleted when it is empty. Where the code says otherwise, the code is right.
   - Extras, standalone (need Core only): `WowCompanion_Bags` (needs Market:
     `BagsEvaluate.lua` a verdict per item, given as Simple Controller: Bags' sections when it is loaded,
     `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` which of the bags to post (posted through
-    `WC.Trade`), `AuctionLength.lua`; the Auction tab, rebuilt from its design without adapting the old page (player/research/window-information-design-2026-12-04.md section 3, ah-browse-buy-design-2026-12-04.md; the player, 2026-12-04: designers and builders who start from the old code polish its shapes; the old tab deleted): the Counter is `AuctionCounter.lua`'s header; Buying is `AuctionBuying.lua`'s header; its rules `AuctionBuy.lua` (pure); every place on Core's tool page (`ToolPage.lua`, below) (`python -I tools/test_auction_counter.py` walks the design's jobs);
+    `WC.Trade`), `AuctionLength.lua`; the Counter tab, rebuilt from its design without adapting the old page (player/research/window-information-design-2026-12-04.md section 3, ah-browse-buy-design-2026-12-04.md; the player, 2026-12-04: designers and builders who start from the old code polish its shapes; the old tab deleted): the Counter is `AuctionCounter.lua`'s header; Buying is `AuctionBuying.lua`'s header; its rules `AuctionBuy.lua` (pure); every place on Core's tool page (`ToolPage.lua`, below) (`python -I tools/test_auction_counter.py` walks the design's jobs);
     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
     `WowCompanion_Market` (`Market.lua` every replicate scan and the price
-    history, `WC.Market`; a scan is the player's press, Scan on the Auction tab's Counter
+    history, `WC.Market`; a scan is the player's press, Scan on the Counter tab's Counter
     (`WCMarketScan`, `WC.Market.Scan`: one in 15 minutes across the account, the server's; Market
     reads only the scans it asks for, never a hook on the game's API); `Price.lua` the one price
     source of ours, the `price` capability from the house's newest read (the game's scans and

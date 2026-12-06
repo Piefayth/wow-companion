@@ -1,16 +1,17 @@
--- The Auction tab (player/research/window-information-design-2026-12-04.md, section 3): a counter,
--- then a conveyor. Its front is the Counter: doors in the order a visit goes, each with the count
--- that says whether it needs opening (Scan, Sell, Yours, Buying at the house; Collect at the
--- mailbox), and away from the house the same page answers "is it worth going", every number with its
--- age. Sell is the conveyor: the rows to post, cross posts the row (the player's press, the one
+-- The Counter tab, the place of every service (player/research/window-information-design-2026-12-04.md,
+-- section 3; the player, 2026-12-06: "no Mail tab"): a counter, then a conveyor. Its front is doors in
+-- the order a visit goes, each with the count that says whether it needs opening: AT THE HOUSE Scan,
+-- Sell, Yours, Buying; AT THE MAILBOX Inbox and Send (MailPlaces.lua); Errands. A door whose service
+-- is not here is dim (the player: "services you can't use at that moment should grey out"), never
+-- hidden, so the list keeps its shape; it still opens where reading is useful (Yours, Buying's reads,
+-- the Inbox as last read), nothing inside pressing there. Away the same page answers "is it worth
+-- going", every number with its age. Sell is the conveyor: the rows to post, cross posts the row (the player's press, the one
 -- post path: WCAuctionPost, Trade.lua's WCAHPost), left and right move its price along the ladder of
 -- the other sellers (AuctionBuy.lua's AskPlaces), square holds a row back or puts it back, and beside
 -- the rows the reason for the price: the chart with the asking price through it, the ladder, how many
 -- are ahead and how long they take to leave, the deposit and what the post pays. A gear version the
 -- read lists none of says "none up" on its row, its item's other versions a level from its Sell page. Yours is the player's
--- auctions with cancel (its cost said first); Collect what the mail holds of the house's, read only
--- (the last reading of the mailbox and what the record says came since, MailModel.lua; at a mailbox
--- its door opens the Mail tab, where the mail is taken: MailTab.lua); Buying is AuctionBuying.lua;
+-- auctions with cancel (its cost said first); Buying is AuctionBuying.lua;
 -- Errands, last, the open errands done at the house (a buy, a post, a scan), each its own press and
 -- its state or why it failed. Every place is on the tab's
 -- stack (WC.ToolPage), so the trail says where, circle says where it goes, and the cursor is the one
@@ -490,29 +491,6 @@ function yours.panel(t, item)
 	t:Lines(lines)
 end
 
--- Collect -------------------------------------------------------------------------------------------
-local collect = { id = "collect", title = "Collect", empty = "Nothing waiting", layout = "full",
-	icon = function() return COLLECT_ICON end }
-function collect.head()
-	local w = WC.Mail.Waiting()
-	if w.unknown then return gold(), ("unknown   %s"):format(ago(w.asOf)) end
-	return gold(), w.live and "live" or ago(w.asOf)
-end
-function collect.items()
-	local w = WC.Mail.Waiting()
-	local out = {}
-	local first = {}
-	local LABEL = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK" }
-	for i, r in ipairs(w.rows) do
-		local row = { key = "mail:" .. i, name = (r.units and r.units > 1 and "%s x%d" or "%s"):format(r.name or (r.id and itemName(r.id)) or WAIT, r.units or 1),
-			right = r.money and r.money > 0 and money(r.money) or nil, icon = r.id and C_Item.GetItemIconByID(r.id) or nil,
-			tip = r.id and "item:" .. r.id or nil }
-		if not first[r.kind] then row.label, first[r.kind] = LABEL[r.kind] or r.kind, true end
-		out[#out + 1] = row
-	end
-	return out
-end
-
 -- Errands -------------------------------------------------------------------------------------------
 -- the open errands done at the house (WowCompanion_Errands' AtHouse, OptionalDeps: none without it): a
 -- buy or a post (a scan's is the Scan door's own); each its errand's own press (Errands' PressOf: its
@@ -593,28 +571,31 @@ function counter.items()
 	if active > 0 then mine[#mine + 1] = ("%d up"):format(active) end
 	if sold > 0 then mine[#mine + 1] = ("%d sold"):format(sold) end
 	local w = WC.Mail.Waiting()
+	-- a door whose service is not here is dim (the player, 2026-12-06: "services you can't use at that
+	-- moment should grey out"), never hidden; it still opens where reading is useful, nothing in it
+	-- pressing there
+	local here, box = open(), WC.Mail.Open()
 	local out = { scanRow() }
-	out[1].label = "AT THE HOUSE"
+	out[1].label, out[1].dim = "AT THE HOUSE", not here
 	out[#out + 1] = { key = "selling", name = "Sell", detail = post > 0 and ("%d to post"):format(post) or "none",
-		right = post > 0 and money(about) or nil, icon = SELLING_ICON, go = selling, dim = post == 0 }
+		right = post > 0 and money(about) or nil, icon = SELLING_ICON, go = selling, dim = not here }
 	out[#out + 1] = { key = "yours", name = "Yours", detail = #mine > 0 and table.concat(mine, ", ") or "none",
-		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = #mine == 0 }
+		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = not here }
 	-- its count as its siblings': what the fund offers and what errands want (a door with no line
 	-- under its name stood thinner than the rest, the player, 2026-12-05)
 	local offered, wanted, asks = #X.offered(), #X.wanted(), {}
 	if offered > 0 then asks[#asks + 1] = ("%d offered"):format(offered) end
 	if wanted > 0 then asks[#asks + 1] = ("%d wanted"):format(wanted) end
 	out[#out + 1] = { key = "buying", name = "Buying", detail = #asks > 0 and table.concat(asks, ", ") or "none",
-		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = X.front }
-	local door = { key = "collect", name = "Collect", detail = w.unknown and ("unknown   %s"):format(ago(w.asOf)) or #w.rows > 0 and ("%d waiting"):format(#w.rows) or "none",
-		right = w.money > 0 and money(w.money) or nil, icon = COLLECT_ICON, dim = #w.rows == 0, label = "AT THE MAILBOX" }
-	-- at a mailbox the mail is the Mail tab's, taken there; away, what waits
-	if WC.Mail.Open() then
-		door.press = { words = "Mail", fn = function() WC.Companion.ShowTab("Mail") end }
-	else
-		door.go = collect
+		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = X.front, dim = not here }
+	-- the mailbox's doors (MailPlaces.lua): the one inbox (live at a mailbox, as last read away) and Send
+	local MP = WC.MailPlaces
+	if MP then
+		out[#out + 1] = { key = "inbox", name = "Inbox", label = "AT THE MAILBOX", icon = COLLECT_ICON, go = MP.inbox, dim = not box,
+			detail = w.unknown and ("unknown   %s"):format(ago(w.asOf)) or #w.rows > 0 and ("%d waiting"):format(#w.rows) or "none",
+			right = w.money > 0 and money(w.money) or nil }
+		out[#out + 1] = { key = "send", name = "Send", icon = [[Interface\Icons\INV_Letter_17]], go = box and MP.send or nil, dim = not box }
 	end
-	out[#out + 1] = door
 	-- the errands done at the house, last (the player, 2026-12-06: "can the last option be an errands
 	-- integration?"); none without Errands
 	if WC.Errands then
@@ -805,7 +786,7 @@ function behind.buying(lines)
 		if #run[1] > SHOWN then lines[#lines + 1] = { text = ("%d more"):format(#run[1] - SHOWN), kind = "dim" } end
 	end
 end
-function behind.collect(lines)
+function behind.inbox(lines)
 	itemTable(lines, "money")
 	local w = WC.Mail.Waiting()
 	local LABEL = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK" }
@@ -848,27 +829,29 @@ end
 
 -- the tab lives in the Agent's window (OptionalDeps): with the Agent off there is no tab, never an error
 if WC.Companion and WC.Companion.AddTab then
-	WC.Companion.AddTab("Auction", function(p)
+	WC.Companion.AddTab("Counter", function(p)
 		-- what the tab's places show changes with the plans, the purchases and posts, the reads, the
 		-- errands (Buying's wanted), the house, the mail, the bags (Sell's rows) and the gold
-		tool = WC.ToolPage(p, counter, "Auction",
+		tool = WC.ToolPage(p, counter, "Counter",
 			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AH_LOOK", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN",
-				"ERRANDS_CHANGED" },
+				"ERRANDS_CHANGED", "MAIL_TAKE", "MAIL_SEND" },
 			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "ITEM_KEY_ITEM_INFO_RECEIVED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
-				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" })
+				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
+				"MAIL_SEND_INFO_UPDATE" })
 		tool.lights = lights
 		X.tool = tool
+		if WC.MailPlaces then WC.MailPlaces.Bind(tool) end
 		-- a link from the Compendium's item page into Sell with the cursor on that item
 		if WC.Companion.Opens then
 			WC.Companion.Opens("selling", function(key, came)
 				tool:Linked(came, selling)
 				tool.chosen = key and ("sell:" .. tostring(key)) or nil
 				tool:Draw()
-				WC.Companion.ShowTab("Auction")
+				WC.Companion.ShowTab("Counter")
 			end)
 			WC.Companion.Opens("buy", function(id, came)
 				tool:Linked(came, X.BuyPlace(id))
-				WC.Companion.ShowTab("Auction")
+				WC.Companion.ShowTab("Counter")
 			end)
 		end
 	end)

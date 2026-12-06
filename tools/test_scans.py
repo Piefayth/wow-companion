@@ -214,7 +214,7 @@ def check_reads():
     Lua the PC writes for the game (api_lua's `listed`), the game's own scans from the count its
     history keeps beside each time; a scan recorded before the history kept counts says none. Every
     hourly read the PC keeps is listed, whether or not its prices are still given to the game.
-    Read through the real Market.lua (WC.Market.Reads), as the Auction tab's Scan panel reads it."""
+    Read through the real Market.lua (WC.Market.Reads), as the Counter tab's Scan panel reads it."""
     from lupa import lua51
     now = T0 + 19 * H + 600
     text = auctions.api_lua(auctions.settings(), now=now)

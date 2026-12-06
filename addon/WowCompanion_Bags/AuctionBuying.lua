@@ -1,5 +1,5 @@
 -- The Counter's Buying door and what it leads to (player/research/ah-browse-buy-design-2026-12-04.md):
--- find from what was read, buy from what is live. Its places are pushed on the Auction tab's stack
+-- find from what was read, buy from what is live. Its places are pushed on the Counter tab's stack
 -- (AuctionCounter.lua, WC.ToolPage): the front (Find, offered by the fund, wanted, recent, the house's
 -- shelves, under usual, most sold, bought this visit), a list of items, and one item's Buy page: a
 -- buy panel (a commodity: how many, and Buy with its sum, the ladder beside them; an item: its

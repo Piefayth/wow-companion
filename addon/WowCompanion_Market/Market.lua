@@ -1,6 +1,6 @@
 -- Every listing of a full auction house scan, saved per house, so what sold can
 -- be worked out between scans: a listing gone before it could expire was bought
--- or cancelled. A scan is the player's press (WC.Market.Scan, the Auction tab's Scan
+-- or cancelled. A scan is the player's press (WC.Market.Scan, the Counter tab's Scan
 -- door): C_AuctionHouse.ReplicateItems, then the list the game hands over is read
 -- (C_AuctionHouse.GetReplicateItemInfo), a slice a frame. The server allows one such
 -- scan in 15 minutes across the account (measured 2026-11-23: a second one inside them,
@@ -640,7 +640,7 @@ WC.Market = {
 	end,
 }
 
--- the Scan press (the Auction tab's, an agent's offered `/run WCMarketScan()`): scans, or says why not
+-- the Scan press (the Counter tab's, an agent's offered `/run WCMarketScan()`): scans, or says why not
 function WCMarketScan()
 	local ok, why = WC.Market.Scan()
 	if not ok then WC.Say(why) end
