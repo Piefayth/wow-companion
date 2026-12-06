@@ -596,6 +596,89 @@ byKind.questmap = function(b, rec, time, character, kind)
 	return nil
 end
 byKind.questline = byKind.questmap
+-- What a world object refused (Harvest's balk line: the game's error at the soft target, and the
+-- number its words named, a skill's rank): e.balks[error] = { n, need (the highest named) }, where the
+-- player stood one of its points
+byKind.balk = function(b, rec, time)
+	if rec.src ~= "object" or not rec.id then return nil end
+	local e = entry(b, nil, rec.id)
+	seen(e, rec, time)
+	point(e, rec, time)
+	e.balks = e.balks or {}
+	local k = rec.error or "?"
+	local was = e.balks[k] or { n = 0 }
+	e.balks[k] = was
+	was.n = was.n + 1
+	if rec.need and (not was.need or rec.need > was.need) then was.need = rec.need end
+	return "object", rec.id
+end
+-- What the characters crafted (Harvest's craft line: the recipe's spell, its colour then, the
+-- profession and its rank, where): b.crafts[spell] = { n, colors = { [colour] = n }, color (the newest),
+-- lo, hi (the ranks crafted at), line, places = { [map] = points }, t }; and what crafting made (the made
+-- line: an item and how many): b.made[item] = { n, units }
+byKind.craft = function(b, rec, time)
+	if not rec.spell then return nil end
+	b.crafts = b.crafts or {}
+	local c = b.crafts[rec.spell] or { n = 0, colors = {}, places = {} }
+	b.crafts[rec.spell] = c
+	c.n = c.n + 1
+	if rec.color then
+		c.colors[rec.color] = (c.colors[rec.color] or 0) + 1
+		if newer(c, time) then c.color, c.t = rec.color, time end
+	end
+	if rec.line then c.line = rec.line end
+	if rec.rank then c.lo, c.hi = math.min(c.lo or rec.rank, rec.rank), math.max(c.hi or rec.rank, rec.rank) end
+	pointInto(c.places, rec.map, rec.x, rec.y)
+	return nil
+end
+byKind.made = function(b, rec)
+	if not rec.item then return nil end
+	b.made = b.made or {}
+	local m = b.made[rec.item] or { n = 0, units = 0 }
+	b.made[rec.item] = m
+	m.n, m.units = m.n + 1, m.units + (rec.quantity or 0)
+	return "item", rec.item
+end
+-- A looted item's variant (Harvest's variant line: its suffix and bonus IDs, from a window of a thing):
+-- b.variants[item][suffix .. ":" .. bonus] = { suffix, bonus, n, from = { [side .. ":" .. id] = n } }
+byKind.variant = function(b, rec)
+	if not rec.item then return nil end
+	b.variants = b.variants or {}
+	local per = b.variants[rec.item] or {}
+	b.variants[rec.item] = per
+	local k = tostring(rec.suffix or "-") .. ":" .. tostring(rec.bonus or "-")
+	local v = per[k] or { suffix = rec.suffix, bonus = rec.bonus, n = 0, from = {}, window = rec.window }
+	per[k] = v
+	v.n = v.n + 1
+	if rec.src and rec.id then
+		local from = rec.src .. ":" .. rec.id
+		v.from[from] = (v.from[from] or 0) + 1
+	end
+	return "item", rec.item
+end
+-- A boss encounter's end (Harvest's encounter line: its ID, difficulty, group size, won, its bosses'
+-- creature IDs): on each boss the book holds, e.encounters[id] = { n, won, difficulty = { [d] = n },
+-- size (the newest) }
+byKind.encounter = function(b, rec, time)
+	if not rec.id then return nil end
+	local bosses = type(rec.creatures) == "table" and rec.creatures or {}
+	if type(rec.creatures) == "string" then for n in rec.creatures:gmatch("%d+") do bosses[#bosses + 1] = tonumber(n) end end
+	local side, id
+	for _, npc in ipairs(bosses) do
+		local e = b.npcs[npc]
+		if e then
+			e.encounters = e.encounters or {}
+			local f = e.encounters[rec.id] or { n = 0, won = 0, difficulty = {} }
+			e.encounters[rec.id] = f
+			f.n = f.n + 1
+			if rec.won then f.won = f.won + 1 end
+			if rec.difficulty then f.difficulty[rec.difficulty] = (f.difficulty[rec.difficulty] or 0) + 1 end
+			if rec.size and newer(f, time) then f.size, f.t = rec.size, time end
+			side, id = "npc", npc
+		end
+	end
+	return side, id
+end
 -- What a map showed of itself, as Blizzard's world map reads it (Harvest's Taxis.lua and Pois.lua):
 -- b.taxis[map][character] = that character's newest list of the map's flight points { rows = { { node,
 -- x, y, faction, known } }, t } (whether a point is known is the character's); b.pois[map],

@@ -4,7 +4,8 @@
 -- (WowCompanion_LootText). It reads no event of the game:
 -- Harvest watches the game and hands each of its records here (Harvest.On), a kill,
 -- a corpse's result, a loot window's source, a container opened, at the moment it
--- journals them. A window the game hid part of is not counted, nor a container opened while a
+-- journals them. A window the game hid part of is not counted, nor one some of whose slots were
+-- already taken (another player's: what it held is known in part), nor a container opened while a
 -- merchant, mail, trade, bank or auction window was open (busy: what it gave is unknown). A window
 -- with a slot of several sources whose quantities disagreed with the slot's (odd) is counted: each
 -- source's own quantity is what it is credited with. Needs Core and Harvest; a creature's name is
@@ -36,8 +37,16 @@
 --                                            as Harvest tells it; mixed: openings
 --                                            whose items could not be told apart
 --   fish[uiMapID][objectID] = tally          by what was fished: the bobber
---                                            or a school (0: neither named),
+--                                            or a school (0: neither named,
+--                                            and a catch that came up empty),
 --                                            with p spots
+--   fishAreas[uiMapID][areaID] = tally       the catches by each area the game
+--                                            names where the line was cast
+--   an empty window (Harvest's empty line: a cast that opened nothing) is a
+--   window of its run that gave nothing: a fishing one on its map's 0, a
+--   skinning, pickpocketing or opening one in the session's run alone (it
+--   names no creature or object); a herb's or ore's none (a node's or a
+--   creature's: the line does not say which)
 --   spots: { [uiMapID] = { [x * 100 + y] = times } }, where the player stood,
 --          on a 1% grid of the map
 --   session = tally + { at start time, k kills, g = { [run] = tally } }: since the
@@ -233,7 +242,7 @@ function on.corpse(rec)
 end
 
 function on.loot(rec)
-	if rec.hid then return end
+	if rec.hid or rec.taken then return end
 	local d, map = db(), rec.map or 0
 	local e = { items = rec.items, copper = rec.copper }
 	local run
@@ -243,6 +252,14 @@ function on.loot(rec)
 		local source = sub(d.fish[map], rec.src == "object" and rec.id or 0)
 		tally(source, e)
 		spot(source, rec)
+		-- live, the areas a table of IDs; read back, Harvest's "id,id" text
+		local areas = type(rec.area) == "table" and rec.area or {}
+		if type(rec.area) == "string" then for a in rec.area:gmatch("%d+") do areas[#areas + 1] = tonumber(a) end end
+		for _, a in ipairs(areas) do
+			d.fishAreas = d.fishAreas or {}
+			d.fishAreas[map] = d.fishAreas[map] or {}
+			tally(sub(d.fishAreas[map], a), e)
+		end
 	elseif rec.src == "npc" then
 		local kind = CORPSE[rec.window]
 		if not kind then return end
@@ -271,6 +288,28 @@ function on.loot(rec)
 		tally(sub(d.containers, rec.id), e)
 	else
 		return
+	end
+	tally(d.session, e)
+	tally(sub(d.session.g, run), e)
+end
+
+-- the run an empty window of a cast belongs to, where the cast says it (skinning and picking a
+-- pocket a creature's, opening an object's)
+local EMPTY_RUN = { skin = "kill", pick = "kill", open = "gather" }
+function on.empty(rec)
+	local d, map = db(), rec.map or 0
+	local e = { items = {}, copper = 0 }
+	local run
+	if rec.window == "fish" then
+		run = "fish"
+		d.fish[map] = d.fish[map] or {}
+		local none = sub(d.fish[map], 0)
+		tally(none, e)
+		spot(none, rec)
+	elseif EMPTY_RUN[rec.window or ""] then
+		run = EMPTY_RUN[rec.window]
+	else
+		return -- herb, mine: a node's or a creature's (CORPSE), which the line does not say; or no cast known
 	end
 	tally(d.session, e)
 	tally(sub(d.session.g, run), e)

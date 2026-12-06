@@ -244,6 +244,12 @@ function D.HaulHere(map)
 	end)
 end
 
+-- the catches on one map by each area the game named where the line was cast: { [areaID] = n }
+function D.FishAreas(map)
+	local out = {}
+	for area, t in pairs(WowCompanionLootDB and WowCompanionLootDB.fishAreas and WowCompanionLootDB.fishAreas[map] or {}) do out[area] = t.n end
+	return out
+end
 -- an object's tally (a node, a chest), nil with none: { kind, n openings, c, i }
 function D.Node(id)
 	local o = WowCompanionLootDB and WowCompanionLootDB.nodes and WowCompanionLootDB.nodes[id]

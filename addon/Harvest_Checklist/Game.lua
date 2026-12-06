@@ -241,6 +241,20 @@ function R.FactionName(id)
 	local data = tab((ask(C_Reputation and C_Reputation.GetFactionDataByID, id)))
 	return data and str(data.name)
 end
+-- a game message's text by its name (an error Harvest's balk line names: ERR_USE_LOCKED_WITH_SPELL_S),
+-- the game's format with its blanks; nil when the game has none
+function R.GameText(name) return name and str(_G[name]) or nil end
+-- an instance difficulty's name (GetDifficultyInfo's first: "Normal", "Heroic"), nil when unknown
+function R.DifficultyName(id) return str((ask(GetDifficultyInfo, id))) end
+-- an item's name by its link (a variant: its suffix's name with it, once the client has it), nil when not
+function R.ItemLinkName(link) return str((ask(C_Item.GetItemInfo, link))) end
+-- a recipe's colour by the game's name of it (Enum.TradeskillRelativeDifficulty's: Optimal, Medium,
+-- Easy, Trivial), nil when unknown
+function R.CraftColorName(c)
+	for name, v in pairs(Enum and Enum.TradeskillRelativeDifficulty or {}) do
+		if num(v) == c then return name end
+	end
+end
 -- Enum.FlightPathState's value of a state by its name ("Reachable"), nil when the game has none
 function R.FlightState(name) return num(Enum and Enum.FlightPathState and Enum.FlightPathState[name]) end
 -- a flight point's faction (Enum.FlightPathFaction) as the game names the side: Horde's or the

@@ -22,17 +22,10 @@ harvest:soft.*	deliberate: the soft target cone's measurement: tools/soft_cone.p
 harvest:vendor.rows.usable	deliberate: whether the reading character could use the ware: the page asks the game for the one playing
 harvest:bound.* harvest:flew.* harvest:jump.* harvest:ride.* harvest:speed.*	gap: the nav agent's (its planner reads them): the travel records (6c948785: a hearth or portal's jump, a flight flown, a ride's path, the speeds, a hearth's bind): no page shows them yet
 harvest:vignette.quest harvest:vignette.type harvest:vignette.vignette	gap: G8 a vignette's own ID, kind (rare, treasure) and quest: its thing is folded, the marker is not said
-harvest:balk.*	gap: G9 what a world object refused ("requires Herbalism 150"): no object page says what opening it needs
-harvest:craft.* harvest:made.*	gap: G10 our crafts (spell, colour, rank, place) and what they made: no item or recipe page shows them
-harvest:variant.*	gap: G11 a looted item's suffix and bonus IDs: no item page lists the variants seen
-harvest:encounter.*	gap: G12 boss encounters (won or not, their creatures): no creature page says it
-harvest:empty.* harvest:loot.taken	gap: G13 empty gathering windows and slots already taken: Loot's tallies count neither, so a node's rates are over windows that held something
-harvest:loot.area	gap: G14 a catch's area IDs: fishing is told by map only
 eglink:object.f2 eglink:object.f2.*	gap: G15 an object's type in other players' records: a number the client gives no name for (its GameObject type), so no page can say it in the game's words; awaiting how to show it
-harvest:trainer.rows.state	gap: G16 whether a lesson was learned already (used) by the character who read it
-eglink:loot.f4 eglink:loot.f4.* eglink:route.f1.p5 eglink:route.f1.p6 eglink:trainer.f2 eglink:trainer.f2.* eglink:trainer.f3 eglink:trainer.f3.*	gap: G22 a read's own build and players (a shop's, lessons', route's, loot key's): the Source section says the creature's record's
 harvest:questmap.rows.type	deliberate: a quest pin's kind (the game's QuestPOI type): the quest's page says where its areas are, the pin's art is the game's own map's
 droptables:mob.f3.p2 droptables:mob.f3.p4 droptables:mob.f3.p5	deliberate: every group size's lootable corpses and coin added (a group's lootable counts corpses meant for another member): the share with loot and the coin a kill are the solo bucket's (f3.p6 to p10, f10), groups their own counts
 harvest:poi.rows.texture	gap: G7b a point of interest's icon (the game's POI art sheet, by its texture coordinates: a kind of icon Style.Icon does not draw, a shared part to agree first)
 harvest:flight.x harvest:flight.y	deliberate: where the player stood at the flight map: its window is a dialog line too (Units.lua), which places the master
 harvest:entrance.*	deliberate: a kind no longer written (schema 25): its reader, C_EncounterJournal.GetDungeonEntrancesForMap, answered nothing on Forever (308 of 308 empty); the client's own table holds the entrances (WowCompanion_Travel's), which zone lists show
+harvest:empty.rank	deliberate: the Bountiful Harvest rank an empty herb or ore window was cast with: such a window names no node or creature (Loot counts it in no tally, Loot.lua), so no rank tally holds it

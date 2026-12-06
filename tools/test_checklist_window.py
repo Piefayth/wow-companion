@@ -589,13 +589,14 @@ local function trail(where)
 end
 -- a thing's page: its sections in the design's order, a long one cut to its first rows and a door
 local ORDER = { Creature = 0, Quest = 0, Gives = 4, Asks = 4, ["For it"] = 5, Where = 7, Yours = 1, Price = 1, ["When it sells"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
-	["Comes from"] = 5, ["Taught by"] = 3, ["Given by"] = 2, ["Handed in at"] = 3, ["To fill in"] = 6, In = 7, ["Seen in"] = 7 }
+	["Comes from"] = 5, ["Taught by"] = 3, ["Given by"] = 2, ["Handed in at"] = 3, ["To fill in"] = 6, In = 7, ["Seen in"] = 7,
+	["Flies to"] = 2, ["Refused to open"] = 3, Encounter = 3, Made = 5, Crafted = 5, ["Where crafted"] = 5, ["Variants seen"] = 5 }
 local doors = 0
 local function thingPage(where)
 	local was = 0
 	for i, it in ipairs(UI.items) do
 		if it.heading then
-			local r = ORDER[it.heading]
+			local r = ORDER[(it.heading:gsub(" %(another character%)$", ""))]
 			-- what it gives by each way, and a group's kills (the window design, 2.4)
 			for _, give in ipairs({ "^Skinned", "^Herbs gathered", "^Mined", "^Pickpocketed", "^In a group$", "^While a quest", " from$" }) do
 				if not r and it.heading:find(give) then r = 5 end
@@ -1891,6 +1892,8 @@ local haul = {
 	all = { k = 90, runs = { run("kill", 90, 2400, { [101] = { n = 40, q = 120 }, [102] = { n = 1, q = 1 } }),
 		run("gather", 14, 0, { [104] = { n = 14, q = 30 } }), run("fish", 5, 0, { [105] = { n = 5, q = 5 } }), run("open", 1, 40, {}) } } }
 WC.LootData = { Mob = function(id) return model(id, 87) end,
+	-- the catches on MAP by the areas the game named (Durotar, and one it names not)
+	FishAreas = function(map) if map == MAP then return { [14] = 3, [99] = 1 } end return {} end,
 	-- the same corpses as Mob's, nothing priced
 	Corpses = function() return { times = 87, items = { [101] = { n = math.floor(87 * 0.44), q = 40 }, [102] = { n = 1, q = 1 } } } end,
 	GroupMob = function(id) if id % 2 == 0 then return model(id, 12) end end,
@@ -2138,7 +2141,7 @@ if not sells then problem("the claimed vendor's page has no Sells (others)") end
 local src = section("npc:900", "Source")
 -- the source's name whole (its build a row of its own: joined, the name was cut), then the door to
 -- Credits (where its link is): never a URL as a row
-if not (src and src.rows[1].name == "Efficient Games" and src.rows[2].name == "Build" and src.rows[3].name == "Credits") then
+if not (src and src.rows[1].name == "Efficient Games" and src.rows[2].name == "Build" and src.rows[#src.rows].name == "Credits") then
 	problem("the claimed vendor's source: %s", src and (src.rows[1].name .. " | " .. src.rows[2].name) or "none")
 end
 local gapped = false
@@ -2704,6 +2707,58 @@ if not zone:find("#Flight points (another character),map:fl:12=Crossroads, The B
 end
 C_Map.GetMapWorldSize, C_Map.GetWorldPosFromMapPos, C_Map.GetMapRectOnMap, C_Map.GetMapInfoAtPosition = size, origin, rect, at
 M.entranceMemo = {}
+-- what an object refused (its words with the number they named), a boss's encounters, what crafting
+-- made and the recipes crafted for it (where, the ranks, the colour last), the variants looted, a
+-- lesson already learned by the character who read the list, each read's own build and players
+do
+HARVEST_ON({ kind = "balk", src = "object", id = 903, error = "ERR_USE_LOCKED_WITH_SPELL_S", need = 150, map = MAP, x = 300, y = 300 })
+HARVEST_ON({ kind = "balk", src = "object", id = 903, error = "ERR_USE_LOCKED_WITH_SPELL_S", map = MAP, x = 300, y = 300 })
+local _, refused = rowsOf("object:903", "Refused to open")
+if refused ~= "balk:ERR_USE_LOCKED_WITH_SPELL_S=2" or (section("object:903", "Refused to open").rows[1].name ~= "Requires 150") then
+	problem("the object's refusals: %s %s", refused, tostring(section("object:903", "Refused to open") and section("object:903", "Refused to open").rows[1].name))
+end
+HARVEST_ON({ kind = "encounter", id = 1084, difficulty = 1, size = 5, won = true, creatures = { 901 } })
+HARVEST_ON({ kind = "encounter", id = 1084, difficulty = 1, size = 5, won = false, creatures = { 901 } })
+local _, fought = rowsOf("npc:901", "Encounter")
+if fought ~= "enc:fought=2,enc:won=1,enc:difficulty=Normal x2,enc:size=5" then problem("the boss's encounters: %s", fought) end
+HARVEST_ON({ kind = "craft", spell = 3001, color = 2, line = 165, rank = 120, map = MAP, x = 300, y = 300 })
+HARVEST_ON({ kind = "craft", spell = 3001, color = 3, line = 165, rank = 140, map = MAP, x = 310, y = 300 })
+HARVEST_ON({ kind = "made", item = 159, quantity = 2 })
+HARVEST_ON({ kind = "variant", window = "kill", src = "npc", id = 901, item = 159, suffix = 77 })
+local _, madeWords = rowsOf("item:159", "Made")
+if madeWords ~= "made:n=1,made:units=2" then problem("item 159 made: %s", madeWords) end
+local _, crafted = rowsOf("item:159", "Crafted")
+if crafted ~= "craft:3001=Leatherworking|2|120-140|Trivial" then problem("item 159 crafted: %s", crafted) end
+if not section("item:159", "Where crafted") then problem("item 159: no Where crafted") end
+local variants = section("item:159", "Variants seen")
+if not (variants and variants.rows[1].name == "Claimed Cloth of the Bear" and variants.rows[1].cols[1] == "1") then
+	problem("item 159's variants: %s", variants and variants.rows[1].name or "none")
+end
+B.Add(book, { kind = "trainer", npc = 13, map = MAP, x = 300, y = 300, rows = { { spell = 2153, cost = 10, state = "used" }, { spell = 2154, cost = 10, state = "available" } } }, 9e9, "c2")
+local taught = section("npc:13", "Teaches (another character)")
+local learned = {}
+for _, r in ipairs(taught and taught.rows or {}) do learned[#learned + 1] = r.key .. "=" .. table.concat(r.cols or {}, "|") end
+if not (taught and table.concat(learned, ","):find("spell:2153=10c|Yes", 1, true) and table.concat(learned, ","):find("spell:2154=10c|No", 1, true)) then
+	problem("another character's lessons learned: %s", table.concat(learned, ","))
+end
+-- a zone's catches by the areas the game named where the line was cast
+while C.BookNav:Depth() > 1 do UI.pop() end
+UI.push(P.list("zone", MAP, "Zone"))
+frames(2)
+local fished = {}
+for _, it in ipairs(UI.items) do
+	if it.key == "head:fisharea" then fished[#fished + 1] = "#" .. it.heading .. "|" .. table.concat(it.cols or {}, "|")
+	elseif it.key and it.key:find("^fisharea:") then fished[#fished + 1] = it.key .. "=" .. it.name .. "|" .. table.concat(it.cols or {}, "|") end
+end
+while C.BookNav:Depth() > 1 do UI.pop() end
+if table.concat(fished, ",") ~= "#Fished at|Catches,fisharea:99=An area the game has not named|1,fisharea:14=Durotar|3" then
+	problem("the zone's catches by area: %s", table.concat(fished, ","))
+end
+local _, reads = rowsOf("npc:900", "Source")
+for _, want in ipairs({ "csrc:shop=3+|1.60.1.71139", "csrc:route:6=2+|1.60.1.71139" }) do
+	if not reads:find(want, 1, true) then problem("the claimed vendor's reads lack %s: %s", want, reads) end
+end
+end
 -- a flight master: where they flew from its node, the master at the other end named
 local flies, flown = rowsOf("npc:900", "Flies to (others)")
 if not (flies and #flies.rows == 1 and flown:find("cflight:6", 1, true) and flown:find("1:35", 1, true)) then problem("the claimed vendor's Flies to (others): %s", flown) end
@@ -2853,6 +2908,13 @@ C_TaxiMap = { GetTaxiNodesForMap = function(map)
 	return {}
 end }
 C_AreaPoiInfo = { GetAreaPOIInfo = function(map, id) if id ~= 1999 then return { name = "Point " .. id } end end }
+-- a refusal's words, a difficulty's name, a recipe that makes item 159, a variant's name, a craft's colour
+ERR_USE_LOCKED_WITH_SPELL_S = "Requires %s"
+GetDifficultyInfo = function(d) if d == 1 then return "Normal" end end
+C_TradeSkillUI.GetRecipeSchematic = function(spell) if spell == 3001 then return { name = "Weave Claimed Cloth", outputItemID = 159 } end end
+Enum.TradeskillRelativeDifficulty = { Optimal = 0, Medium = 1, Easy = 2, Trivial = 3 }
+local iteminfo = C_Item.GetItemInfo
+C_Item.GetItemInfo = function(id) if id == "item:159::::::77::::::" then return "Claimed Cloth of the Bear" end return iteminfo(id) end
 -- (WowCompanion_Travel installed, load on demand: its table set when the game loads it; entrances by
 -- their world places on continent 0, one inside the child map, one on another continent)
 TRAVEL = { Data = { nodes = { [12] = { name = "Crossroads, The Barrens" } },
