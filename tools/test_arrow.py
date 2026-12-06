@@ -1,8 +1,9 @@
 """Our arrow (addon/WowCompanion_Nav/Arrow.lua) on a stand-in of the game (python -I tools/test_arrow.py; needs lupa).
 
 Random players, facings and aims, the arrow's one frame after each:
-  1. on the aim's continent: the arrow shown with the aim's words, the needle turned so that the way the
-     player faces turned by it points at the aim (to a thousandth of a radian), the words its yards, whole
+  1. on the aim's continent: the arrow shown with the aim's words, the needle's two nearest headings
+     crossfaded (body and highlight alike) so that the way the player faces turned by the heading they show
+     points at the aim (to a thousandth of a radian), the words its yards, whole
   2. on another continent, in an instance (no place), with no facing or a secret one: no needle, the
      aim's map's name ("" when the game names none)
   3. on a taxi: the whole arrow unseen (alpha 0), seen again after
@@ -12,6 +13,8 @@ Random players, facings and aims, the arrow's one frame after each:
      notched where notched, none where the way holds no ground, turned to its bearing against the facing;
      the done mark only with "done"; a new aim or a release clears it; unseen with no place; refused with
      no aim
+  7. WC.Arrow.Look: Arrowhead and Broad each on every layer of the needle (bodies blended, highlights added);
+     a name of no look changes nothing
 The stand-in's conventions are the game's as Providers/Nav.lua's world and here read them (north and west
 yards, facing 0 north growing toward the west, SetRotation counterclockwise): the test holds the arrow to
 them, not them to the game, which only the game can.
@@ -40,6 +43,8 @@ local function widget(kind)
 		SetText = function(self, t) self.text = t end, GetText = function(self) return self.text end,
 		SetRotation = function(self, r) self.rotation = r end,
 		SetVertexColor = function(self, r, g, b) self.colour = { r, g, b } end,
+		SetTexCoord = function(self, l, r, t, b) self.coords = { l, r, t, b } end,
+		SetBlendMode = function(self, m) self.blend = m end,
 		SetShown = function(self, on) self.shown = on and true or false end,
 		SetScript = function(self, name, fn) self[name] = fn end,
 		CreateTexture = function() local t = widget("Texture") made[#made + 1] = t return t end,
@@ -82,7 +87,27 @@ def main():
     G = lua.globals()
     impl, frame = G.PROVIDED, G.ARROW_FRAME
     made = list(G.Made.values())
-    needle = next(w for w in made if w.kind == "Texture")
+    layers = [w for w in made if w.kind == "Texture"][:4]  # the needle: two body frames, two highlight frames
+
+    class Needle:
+        @property
+        def shown(self):
+            return all(t.shown for t in layers)
+
+        def heading(self):
+            """The heading the crossfade shows (radians counterclockwise from up), from the frames and alphas."""
+            def index(t):
+                l, _, top, _ = t.coords.values()
+                return int(round(top * 8)) * 8 + int(round(l * 8))
+            i0, i1 = index(layers[0]), index(layers[1])
+            frac = layers[1].alpha
+            same = lambda u, v: list(u.coords.values()) == list(v.coords.values())
+            if not (same(layers[2], layers[0]) and same(layers[3], layers[1])):
+                return None
+            if (i0 + 1) % 64 != i1 or abs(layers[0].alpha + frac - 1) > 1e-9 or layers[2].alpha != layers[0].alpha:
+                return None
+            return (i0 + frac) / 64 * 2 * math.pi
+    needle = Needle()
     words, label = [w for w in made if w.kind == "FontString"][:2]
     problems = []
     rng = random.Random(7)
@@ -134,7 +159,8 @@ def main():
         dn, dw = tn - P.north, tw - P.west
         yards = math.hypot(dn, dw)
         want = math.atan2(dw, dn)
-        got = P.facing + needle.rotation
+        shown_heading = needle.heading()
+        got = P.facing + (shown_heading if shown_heading is not None else 99)
         off = math.atan2(math.sin(got - want), math.cos(got - want))
         if not needle.shown or abs(off) > 1e-3 or words.text != "%d yd" % int(yards):
             problems.append("1 case %d: needle %s, off by %.4f rad, words %r for %.1f yd" % (case, needle.shown, off, words.text, yards))
@@ -155,7 +181,16 @@ def main():
             break
     # the Crown: each way's bar as the ways say, turned to its bearing against the facing
     textures = [w for w in made if w.kind == "Texture"]
-    bars, notches, done = textures[1:25:2], textures[2:25:2], textures[25]
+    bars, notches, done = textures[4:28:2], textures[5:28:2], textures[28]
+    # the looks the player judges: each its own sheets on every layer; a name of none changes nothing
+    for look in ("Broad", "Arrowhead"):
+        if lua.eval("WC.Arrow.Look")(look) != look or not all(t.texture.endswith(look + ("Body-1" if n < 2 else "Shine-1"))
+                                                             for n, t in enumerate(layers)):
+            problems.append("7: the look %s is not shown on the needle's layers" % look)
+    if lua.eval("WC.Arrow.Look")("Barbed") != "Arrowhead":
+        problems.append("7: a look of none changed the needle")
+    if [t.blend for t in layers] != ["BLEND", "BLEND", "ADD", "ADD"]:
+        problems.append("7: the needle's layers blend %s" % [t.blend for t in layers])
     crown = next(w for w in made[1:] if w.kind == "Frame")
     WARM = [(0, (0.42, 0.52, 0.62)), (0.35, (0.50, 0.50, 0.48)), (0.7, (0.84, 0.58, 0.30)), (1, (0.98, 0.82, 0.50))]
 

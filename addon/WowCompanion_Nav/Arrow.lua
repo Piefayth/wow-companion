@@ -5,9 +5,13 @@
 -- A plain frame of ours over the play field, never the controller's (nothing on it is pressed): the
 -- arrow turns toward the aim against the way the player faces (UnitPosition's north and west yards,
 -- the aim's from C_Map.GetWorldPosFromMapPos, as Providers/Nav.lua's world and here; GetPlayerFacing:
--- 0 north, growing toward the west, as SetRotation turns counterclockwise), the yards to it under it,
--- the aim's words under those. Its art is tools/make_arrow_art.py's (docs/looks.md: round 1's Head,
--- until the player picks). Whoever aimed lets it go (WC.Aim.Release): reaching the place is theirs.
+-- 0 north, growing toward the west), the yards to it under it, the aim's words under those. Its art is
+-- tools/make_arrow_art.py's round 3 (docs/looks.md): an arrowhead lying on the ground, lit by a light
+-- fixed to the screen, so it is never one texture turned but a sheet of FRAMES headings (frame i turned
+-- i / FRAMES of a turn counterclockwise, FRAMES_ROW a row), the two either side of the heading
+-- crossfaded, its body and over it its highlight (ADD) each so. The player picked Arrowhead or Broad and
+-- judges them live: WC.Arrow.Look(name) shows that one ("Arrowhead" at load), then the other leaves.
+-- Whoever aimed lets it go (WC.Aim.Release): reaching the place is theirs.
 -- On another continent, or where the game gives no place (an instance) or no facing, the arrow is
 -- gone and the words name the aim's map; on a taxi the whole arrow is. An aim at a map with no
 -- place in the world is refused (nil) and lets the last aim go, so the arrow never points at an aim
@@ -21,15 +25,16 @@
 -- way holds only ground looked at too seldom (unknown, never cold), a dark notch through it where its
 -- warmest was gone to, nothing where the way holds none of the area; the done mark at the middle
 -- while the player stands on ground gone to and found empty. The ways are bearings (way k (k - 1) * 30
--- degrees clockwise from north), turned with the player's facing as the needle is. Each new aim or
+-- degrees clockwise from north), each a texture turned (SetRotation) with the player's facing. Each new aim or
 -- release clears it.
 --   nav.aim(map, x, y, label) -> true | nil    x, y the 0-100 map coordinates players quote
 --   nav.release() -> true
 --   nav.crown(ways, centre) -> true            ways as T.Crown's, centre "done" or nil; nil ways: none
 local Style = WC.Style
 local ART = [[Interface\AddOns\WowCompanion_Nav\Art\]]
-local LOOK = "Head-2"
-local SIDE = 56   -- units: the arrow's texture
+local LOOKS = { Arrowhead = true, Broad = true }
+local FRAMES, FRAMES_ROW = 64, 8
+local SIDE = 56   -- units: the arrow's frame
 local WIDE = 240  -- units: the aim's words wrap past this
 
 local frame = CreateFrame("Frame", nil, UIParent)
@@ -37,9 +42,52 @@ frame:SetSize(SIDE, SIDE)
 frame:SetPoint("TOP", UIParent, "TOP", 0, -150)
 frame:SetFrameStrata("MEDIUM")
 frame:Hide()
-local needle = frame:CreateTexture(nil, "ARTWORK")
-needle:SetAllPoints()
-needle:SetTexture(ART .. LOOK)
+-- the needle: two frames of the body and two of the highlight, the nearest headings crossfaded
+local needle = {}
+local layers = {}
+for n, part in ipairs({ { "Body", "ARTWORK", "BLEND" }, { "Body", "ARTWORK", "BLEND" }, { "Shine", "OVERLAY", "ADD" },
+	{ "Shine", "OVERLAY", "ADD" } }) do
+	local t = frame:CreateTexture(nil, part[2])
+	t:SetAllPoints()
+	t:SetBlendMode(part[3])
+	layers[n] = { tex = t, part = part[1] }
+end
+local function show(t, i, alpha)
+	local q, r = i % FRAMES_ROW, math.floor(i / FRAMES_ROW)
+	local side = 1 / FRAMES_ROW
+	t:SetTexCoord(q * side, (q + 1) * side, r * side, (r + 1) * side)
+	t:SetAlpha(alpha)
+end
+-- the needle turned to heading (radians counterclockwise from up)
+function needle.Turn(heading)
+	local f = (heading / (2 * math.pi) % 1) * FRAMES
+	local i = math.floor(f)
+	local t = f - i
+	show(layers[1].tex, i, 1 - t)
+	show(layers[2].tex, (i + 1) % FRAMES, t)
+	show(layers[3].tex, i, 1 - t)
+	show(layers[4].tex, (i + 1) % FRAMES, t)
+end
+function needle.Show()
+	if needle.shown then return end
+	needle.shown = true
+	for _, l in ipairs(layers) do l.tex:Show() end
+end
+function needle.Hide()
+	if needle.shown == false then return end
+	needle.shown = false
+	for _, l in ipairs(layers) do l.tex:Hide() end
+end
+WC.Arrow = {}
+-- the look shown (the player judging Arrowhead and Broad live, through the strip); -> the look now
+function WC.Arrow.Look(name)
+	if LOOKS[name] then
+		for _, l in ipairs(layers) do l.tex:SetTexture(ART .. name .. l.part .. "-1") end
+		WC.Arrow.look = name
+	end
+	return WC.Arrow.look
+end
+WC.Arrow.Look("Arrowhead")
 local words = Style.Font(frame, Style.FONT.caption, Style.PARCHMENT)
 words:SetPoint("TOP", frame, "BOTTOM", 0, -2)
 words:SetJustifyH("CENTER")
@@ -141,14 +189,14 @@ frame:SetScript("OnUpdate", function()
 	local north, west, _, cont = UnitPosition("player")
 	local facing = GetPlayerFacing()
 	if not (known(north, west, cont, facing) and cont == aim.cont) then
-		needle:Hide()
+		needle.Hide()
 		crown:SetAlpha(0)
 		say(aim.where)
 		return
 	end
 	local dn, dw = aim.north - north, aim.west - west
-	needle:Show()
-	needle:SetRotation(math.atan2(dw, dn) - facing)
+	needle.Show()
+	needle.Turn(math.atan2(dw, dn) - facing)
 	crown:SetAlpha(1)
 	if crown:IsShown() then turn(facing) end
 	say(("%d yd"):format(math.sqrt(dn * dn + dw * dw)))
