@@ -17,7 +17,8 @@ bands should be thicker and sharper I think; our gradient smoother"): each line 
 at its full strength, no shoulder; every fall along the row a smooth bell, no crease at the middle,
 gone to nothing at the row's ends; and the texture near the row's own size (1024 by 128), its
 strengths dithered before they are rounded to the 255 an alpha holds, so the wash (40 steps from
-its middle to its ends) shows no bands. White, its strength in its alpha; laid with ADD in the
+its middle to its ends) shows no bands. Round 3 ("our borders still too thin but the smooth gradient
+is good"): the lines four pixels, the rest as it was. White, its strength in its alpha; laid with ADD in the
 window's lit bronze (Style.Lamp), as the old one was.
 
 The game keeps a texture for the session under its path, so a change bumps VERSION.
@@ -32,12 +33,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import artout  # noqa: E402
 
-VERSION = 2
+VERSION = 3
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion", "Art")
 WIDE = 1024               # pixels along the row (a row is some 1200 on the player's screen)
 TOP, MID, FOOT = 8, 104, 16  # the bands' pixels (Style.Lamp's): the top line's, the wash's, the foot line's
-LINE = 2                  # a line's pixels, whole, at full strength
+# a line's pixels, whole, at full strength. Today's stretched line is five soft pixels on a two-line
+# row (0.76 to 0.57 of its peak under a one-pixel crest), three or four on a one-line row: 2 here was
+# "still too thin" (the player, round 2); 4 matches the big row's weight at full strength.
+LINE = 4
 # the light as it was measured, of the strongest (the top line at the row's middle, 223 of 255 in
 # the lit bronze's red: Style.Lamp's colour and alpha make it that)
 TOP_MID, TOP_END = 1.0, 0.27
