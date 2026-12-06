@@ -26,13 +26,17 @@ def main():
     lua.execute(src)
     layout = lua.eval("WC.ChartLayout")
     problems = []
-    # an axis label never outgrows the room left of the plot: five characters at most, at any price
-    # ("131.7g" ran out past the chart's frame), the edges of each form among them
+    # an axis label is a number and one of the game's own coin letters, never a made-up unit ("12kg"
+    # read as kilograms): tenths of gold under a hundred gold, whole gold grouped by thousands from it
     label = lua.eval("WC.ChartLabel")
-    for c in [1, 99, 100, 9999, 10000, 99949, 999499, 999500, 1000000, 1317000, 99994999, 99995000, 99999999, 2147483647] + [rnd.randint(1, 10 ** rnd.randint(1, 9)) for _ in range(2000)]:
-        said = label(c)
-        if len(said) > 5:
-            problems.append("the axis says %r for %d copper: %d characters" % (said, c, len(said)))
+    import re
+    for c, want in [(1, "1c"), (99, "99c"), (100, "1s"), (9999, "99s"), (10000, "1.0g"), (953000, "95.3g"), (999499, "99.9g"),
+                    (999500, "100g"), (1317000, "132g"), (123400000, "12,340g"), (2147483647, "214,748g")]:
+        if label(c) != want:
+            problems.append("the axis says %r for %d copper, not %r" % (label(c), c, want))
+    for c in [rnd.randint(1, 10 ** rnd.randint(1, 9)) for _ in range(2000)]:
+        if not re.fullmatch(r"\d{1,3}(,\d{3})*g|\d{1,2}\.\dg|\d{1,2}s|\d{1,2}c", label(c)):
+            problems.append("the axis says %r for %d copper" % (label(c), c))
     for run in range(runs):
         n = rnd.randint(0, 40)
         t, reads = 1000, []

@@ -323,6 +323,15 @@ end
 local function header() return tool:TrailWords() end
 -- the Counter
 out.counter = rows()
+-- a chart's axis makes the room its widest label needs: prices in the thousands of gold widen the
+-- gutter left of the plot (a label past its room ran out of the chart's frame)
+do
+	local chart = tool.chart
+	chart:Plot({ { t = NOW - 7200, low = 131700000 }, { t = NOW - 3600, low = 99000000 }, { t = NOW - 60, low = 120000000 } }, nil, nil, 86400, NOW, false)
+	out.gutter_wide = chart.gutter
+	chart:Plot({ { t = NOW - 7200, low = 130 }, { t = NOW - 60, low = 90 } }, nil, nil, 86400, NOW, false)
+	out.gutter_narrow = chart.gutter
+end
 -- every run's container is whole: inside the rows' content, its foot at its last row's foot (no row
 -- across it), its four lines shown with a thickness
 do
@@ -1367,6 +1376,9 @@ def main():
     want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX")
     want("circle at the Counter closes the window", o["counter_back"], "Close")
     want("each run's container whole", o["containers"], "")
+    # the stand-in's letters are 6 wide: "13,170g" is 42, plus its clearances 12; "1s" fits the least room
+    if not (o["gutter_wide"] and o["gutter_wide"] >= 54 and o["gutter_narrow"] == 44):
+        problems.append("the chart's gutter is %r for prices in the thousands of gold and %r for silver" % (o["gutter_wide"], o["gutter_narrow"]))
     want("what errands still want, a list's and one item's", o["wanted"], "2319x1,4234x3")
     want("the Buying door's count", o["buying_door"], "2 wanted")
     # the picked table: units at the left and money at the right; an item a header (its sum only when

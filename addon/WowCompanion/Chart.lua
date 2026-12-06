@@ -56,17 +56,22 @@ function WC.ChartLayout(reads, from, to, line, w, h, strip)
 	return out
 end
 
--- a price short enough for an axis, never more than five characters (the room left of the plot):
--- 12kg, 132g, 95.3g, 1.8g, 85s, 40c. From a hundred gold the tenths go ("131.7g" ran out past the
--- chart's frame, the player's photo, 2026-12-06).
+-- a price as an axis says it: 12,340g, 132g, 95.3g, 1.8g, 85s, 40c: one unit, the game's own letters
+-- for it, never a made-up one ("12kg" read as kilograms). From a hundred gold the tenths go, and
+-- thousands are grouped as the game groups them. The axis makes the room its widest label needs
+-- (GUTTER below): "131.7g" once ran out past the chart's frame (the player's photo, 2026-12-06).
 local function short(c)
-	if c >= 99995000 then return ("%dkg"):format(math.floor(c / 10000000 + 0.5)) end -- thousands of gold
-	if c >= 999500 then return ("%dg"):format(math.floor(c / 10000 + 0.5)) end
+	if c >= 999500 then
+		local g = tostring(math.floor(c / 10000 + 0.5))
+		local grouped = g:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+		return grouped .. "g"
+	end
 	if c >= 10000 then return ("%.1fg"):format(c / 10000) end
 	if c >= 100 then return ("%ds"):format(c / 100) end
 	return ("%dc"):format(c)
 end
 WC.ChartLabel = short
+local GUTTER, GUTTER_PAD = 44, 8 -- the least room left of the plot for the axis' labels; a label's clearance from the frame
 
 local EASE = 12 -- how quickly the range comes to its target, a second's share (exponential)
 local STRIP = 28 -- the strip of what left, under the prices on the same time axis
@@ -85,7 +90,8 @@ function WC.Chart(parent)
 		if i <= 2 then r:SetHeight(1) else r:SetWidth(1) end
 	end
 	local plot = CreateFrame("Frame", nil, c)
-	plot:SetPoint("TOPLEFT", 44, -12) -- the axis' top label, centred on the plot's top, Style.CLEAR under the frame
+	plot:SetPoint("TOPLEFT", GUTTER, -12) -- the axis' top label, centred on the plot's top, Style.CLEAR under the frame
+	c.gutter = GUTTER
 	plot:SetPoint("BOTTOMRIGHT", -10, 24)
 	local function text(justify)
 		local fs = c:CreateFontString(nil, "OVERLAY", S.FONT.caption)
@@ -120,7 +126,8 @@ function WC.Chart(parent)
 
 	local reads, line, cursor, say = {}, nil, nil, "No prices read yet."
 	local from, to, goal -- the range shown, and where it is going ({ from, to })
-	local function draw()
+	local draw
+	function draw()
 		for i = 1, n do pool[i]:Hide() end
 		n = 0
 		local w, h = plot:GetWidth(), plot:GetHeight()
@@ -150,6 +157,18 @@ function WC.Chart(parent)
 			tag:ClearAllPoints()
 			tag:SetPoint("RIGHT", plot, "BOTTOMLEFT", -4, lay.lineY)
 			tag:SetText(short(line))
+		end
+		-- the plot gives its labels the room the widest of them needs: laid again at the new width
+		-- (its OnSizeChanged) when that is not the room it has
+		local need = GUTTER
+		for i, t in ipairs(ticks) do
+			if lay.ticks[i] then need = math.max(need, math.ceil(t:GetStringWidth()) + 4 + GUTTER_PAD) end
+		end
+		if lay.lineY then need = math.max(need, math.ceil(tag:GetStringWidth()) + 4 + GUTTER_PAD) end
+		if need ~= c.gutter then
+			c.gutter = need
+			plot:SetPoint("TOPLEFT", need, -12)
+			return draw()
 		end
 		local newest = lay.dots[#lay.dots]
 		for _, d in ipairs(lay.dots) do
