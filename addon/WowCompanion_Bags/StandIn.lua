@@ -125,10 +125,11 @@ function WC.StandIn(def)
 			-- a fight begun since: theirs seen
 			if InCombatLockdown() then seen(true) end
 			WC.AfterCombat(function()
-				standIn()
-				-- ours did not stand in (the place not open to us): theirs seen, never an unseen window
-				-- holding the place open
+				local ok, err = pcall(standIn)
+				-- ours did not stand in (the place not open to us, or an error): theirs seen, never an
+				-- unseen window holding the place open; the error still said
 				if theirs:IsShown() and not standing then seen(true) end
+				if not ok then geterrorhandler()(err) end
 			end)
 		end)
 	end
