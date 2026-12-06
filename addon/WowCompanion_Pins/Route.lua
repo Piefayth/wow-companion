@@ -211,7 +211,7 @@ do
 		local n, k = 0, 0
 		for i, line in ipairs(lines) do
 			local list = placed.lines[i]
-			if line.from and px and list[1] then
+			if line.from and px and line.c == hc and list[1] then
 				n = n + 1
 				drawSeg(p, n, line, px * w, -py * h, list[1][1] * w, -list[1][2] * h, "TOPLEFT", 4 / scale)
 			end

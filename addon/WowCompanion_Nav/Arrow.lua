@@ -248,17 +248,23 @@ local function laterLegs(way)
 			lines[#lines + 1] = { c = l.to.c, kind = "walk", later = true, pts = l.path }
 		elseif l.kind == "flight" then
 			marks[#marks + 1] = { c = prev.c, x = prev.x, y = prev.y }
-			local pts, at = { { x = prev.x, y = prev.y } }, prev.node
+			-- each hop's track, nil where players fly it off its track
+			local tracks, at = {}, prev.node
 			for h, hop in ipairs(l.hops) do
 				local f = D.flights[at] and D.flights[at][hop]
-				local t = f and not f.seconds and f.track
-				if t then
-					-- a path's own points, but its first after a master flown through and its last before one
-					local from, to = h > 1 and 4 or 1, h < #l.hops and #t - 5 or #t - 2
-					for i = from, to, 3 do pts[#pts + 1] = { x = t[i], y = t[i + 1] } end
-				end
-				if h == #l.hops or not t then pts[#pts + 1] = { x = D.nodes[hop].x, y = D.nodes[hop].y } end
+				tracks[h] = f and not f.seconds and f.track or false
 				at = hop
+			end
+			local pts = { { x = prev.x, y = prev.y } }
+			for h, hop in ipairs(l.hops) do
+				local t = tracks[h]
+				-- joined where both paths keep their tracks: the first point after the master flown through
+				-- and the last before it left out
+				local joinBefore, joinAfter = h > 1 and t and tracks[h - 1], t and tracks[h + 1]
+				if t then
+					for i = joinBefore and 4 or 1, joinAfter and #t - 5 or #t - 2, 3 do pts[#pts + 1] = { x = t[i], y = t[i + 1] } end
+				end
+				if not joinAfter then pts[#pts + 1] = { x = D.nodes[hop].x, y = D.nodes[hop].y } end
 			end
 			lines[#lines + 1] = { c = prev.c, kind = "flight", later = true, pts = pts }
 		elseif l.kind == "ride" then
@@ -346,10 +352,10 @@ local function look(north, west, cont)
 	local way = a.way
 	way.looking = true
 	local here = { c = cont, x = north, y = west }
+	local from = way.k
 	WC.Background(function(stop)
 		if aim ~= a or a.way ~= way then return true end
 		local more = function() return debugprofilestop() < stop end
-		local from = way.k
 		while way.k < #way.path do
 			local p, q = way.path[way.k], way.path[way.k + 1]
 			local s = q.drop and cellOf(p.x) == cellOf(north) and cellOf(p.y) == cellOf(west) or T.Sight(here, q, more)
@@ -376,13 +382,14 @@ frame:SetScript("OnUpdate", function()
 	local now = UnitOnTaxi("player") or not here or (moved and known(speed) and speed == 0)
 	if carried and not now then aim.want = true end
 	carried, last = now, here and { cont = cont, north = north, west = west } or nil
+	-- carried (a taxi, a boat, a lift, a loading screen), the way from where the player stood is gone
+	-- (planned again when they stop being carried)
+	if now and aim.way then
+		aim.way = nil
+		drawWay(nil)
+	end
 	if UnitOnTaxi("player") then
 		frame:SetAlpha(0)
-		-- carried, the way from where the player stood is gone (planned again on landing)
-		if aim.way then
-			aim.way = nil
-			drawWay(nil)
-		end
 		return
 	end
 	frame:SetAlpha(1)
