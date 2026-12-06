@@ -155,8 +155,8 @@ refused, so circle is bound the same way (measured 2026-11-27).
   when it is loaded (`if Polestar then`, or the owner's own API), and our addons declare in their
   .toc every addon they read (`tools/check_deps.py`, the player's rule of 2026-12-04: clean module
   separation, no cycles, nothing depended on that could be done without).
-- **Look before calling.** `docs/api-surface.md` and `.tsv` give every one of the
-  10,957 names a tier and its terms (protected, press only, out of combat, secret
+- **Look before calling.** `docs/api-surface.md` and `.tsv` give every
+  function, C_ member and widget method a tier and its terms (protected, press only, out of combat, secret
   results in combat, read, change, dormant, Blizzard's own Lua). `docs/wow-ui-source`
   is Blizzard's UI for this exact build (gitignored; `git clone --depth 1 -b forever
   https://github.com/Gethe/wow-ui-source docs/wow-ui-source`, in the main checkout: a

@@ -14,9 +14,9 @@ the game's does (the Lua's own cost) and holds while other processes take the CP
 runs every check side by side). `os.clock` is no measure of that on Windows, where the C
 runtime's clock() is wall time since the process began.
 
-known() is read from docs/api-1.60.1-signatures.txt (the client's own list of its functions and
-frame methods) and, when Blizzard's UI source is cloned, the methods its Lua defines on frames
-(mixins): every name a real frame could answer.
+known() is read from docs/api-1.60.1-signatures.txt (Blizzard's documentation of the client's
+functions and its widgets' methods, SimpleFrameAPI:SetScale) and, when Blizzard's UI source is
+cloned, the methods its Lua defines on frames (mixins): every name a real frame could answer.
 """
 import glob
 import os
@@ -103,7 +103,7 @@ def _known():
     names = set()
     sig = os.path.join(ROOT, "docs", "api-1.60.1-signatures.txt")
     for line in open(sig, encoding="utf-8", errors="replace"):
-        m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\(", line)
+        m = re.match(r"(?:[A-Za-z_][A-Za-z0-9_]*:)?([A-Za-z_][A-Za-z0-9_]*)\(", line)
         if m:
             names.add(m.group(1))
     for path in glob.glob(os.path.join(_ui_source(), "Interface", "**", "*.lua"), recursive=True):

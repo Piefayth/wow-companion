@@ -17,7 +17,8 @@ you guess:
 
     api-useful.md                 what we use, and what has been measured to work
     api-surface.md / .tsv         every name's tier and terms (protected, press only, ...)
-    api-1.60.1-signatures.txt     every documented function, event and type
+    api-1.60.1-signatures.txt     every documented function, widget method (under its
+                                  script object: SimpleFrameAPI:SetScale), event and type
     api-1.60.1.txt                every name that exists, documented or not
     wow-ui-source/                Blizzard's own interface code for this exact build.
                                   Before calling a function, grep here for how Blizzard

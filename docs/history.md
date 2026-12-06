@@ -310,7 +310,13 @@ docs flags, the wiki's protected/nocombat/hwevent tags (cached in
 `docs/api-wiki-tags.tsv`), Blizzard's source and `api-useful.md`; rerun it after a
 patch. Look a function up there before using it: its tier says whether addon code
 may call it at all, only out of combat, only inside a press, or may get secret
-values back. This client runs retail 12.0's **secret values** system: in combat
+values back. (2026-12-05: the client's docs are read from `docs/wow-ui-source` itself, Blizzard's
+generated documentation for the build, no longer dumped in game; keyed by bare name, a
+widget method had taken whichever widget's flags came last, so `SetParent`, protected on a
+script region, read as an animation's; each method is now its script object's,
+`SimpleScriptRegionAPI:SetParent`. The names list is the client's still, through the strip:
+`tools/api_names.py`. Build 71309 had given `C_Navigation.GetDistance`
+`RequiresPlayerPositionAccess`: nothing where the player's position is hidden, an instance.) This client runs retail 12.0's **secret values** system: in combat
 and other restricted contexts many results (`UnitHealth`, auras, cooldowns) come
 back opaque to addon code.
 
