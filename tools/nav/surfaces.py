@@ -22,6 +22,10 @@ I * 128 + J: the numbering Sources.lua's Ground answers in.
   5. the tile's walk components and its cells' levels (a cell's nodes apart by more than LEVEL).
      A tile is worked out with PAD quads of each neighbour around it, so nothing is special at its
      edge: tiles join where the samples they share hold the same nodes (reach.py).
+  6. the cell steps, what a search over cells walks: a surface (a cell's level in one component)
+     steps to a surface of a cell side by side exactly where some step of 4 joins a node of the one
+     to a node of the other, and drops to the surface a drop of 4 lands on; over the tile's edge to
+     a margin node, whose surface reach.py finds in the neighbour.
 """
 import math
 
@@ -330,8 +334,9 @@ def build(q, triangles, x0, y0, sub=SUB, seeds=(), debug=None):
     wa = np.concatenate(walks_a) if walks_a else np.zeros(0, np.int64)
     wb = np.concatenate(walks_b) if walks_b else np.zeros(0, np.int64)
     ncomp, comp = connected_components(coo_matrix((np.ones(len(wa), np.int8), (wa, wb)), shape=(N, N)), directed=False) if N else (0, np.zeros(0, np.int32))
-    da = comp[np.concatenate(drops_a)] if drops_a else np.zeros(0, np.int32)
-    db = comp[np.concatenate(drops_b)] if drops_b else np.zeros(0, np.int32)
+    fa = np.concatenate(drops_a) if drops_a else np.zeros(0, np.int64)
+    fb = np.concatenate(drops_b) if drops_b else np.zeros(0, np.int64)
+    da, db = comp[fa], comp[fb]
     drops = np.unique(np.stack([da, db], 1)[da != db], axis=0) if len(da) else np.zeros((0, 2), np.int32)
 
     # 5. levels: of the tile's own samples
@@ -357,14 +362,37 @@ def build(q, triangles, x0, y0, sub=SUB, seeds=(), debug=None):
     lkind[level[kc == GROUND]] = GROUND
     pairs = np.unique(np.stack([level, cc], 1), axis=0) if owned else np.zeros((0, 2), np.int64)
 
+    # 6. the cell steps: a surface (a row of level_comp: a cell's level in one component) steps to a surface of the
+    #    cell side by side where a step joins a node of the one to a node of the other; a drop leads one way, to
+    #    the surface it lands on (cells further on). A step belongs to the tile of its lower sample (u+ and v+
+    #    from it), a drop to the tile it leaves: one over an edge ends at a margin node, which reach.py resolves
+    #    into the neighbour's own surface.
+    surface = np.full(N, -1, np.int64)
+    if owned:
+        node_level = np.empty(owned, np.int64)
+        node_level[order] = level
+        surface[own] = np.searchsorted(pairs[:, 0] * (ncomp + 1) + pairs[:, 1], node_level * (ncomp + 1) + comp[own])
+
+    def cell_steps(a, b):
+        sa, sb = surface[a], surface[b]
+        inner = (sa >= 0) & (sb >= 0) & (sa != sb)
+        over = (sa >= 0) & (sb < 0)
+        pairs_ = np.unique(np.stack([sa[inner], sb[inner]], 1), axis=0) if inner.any() else np.zeros((0, 2), np.int64)
+        ends = np.stack([sa[over].astype(np.float64), oi[b[over]], oj[b[over]], nz[b[over]]], 1)
+        return pairs_.astype(np.int32), np.unique(ends, axis=0) if len(ends) else np.zeros((0, 4))
+
+    walk_in, walk_over = cell_steps(wa, wb)
+    drop_in, drop_over = cell_steps(fa, fb)
+
     out = {
         "cell": c[new].astype(np.uint16), "z": lz.astype(np.float32), "kind": lkind, "nodes": count.astype(np.uint16),
         "zmin": lmin.astype(np.float32), "zmax": lmax.astype(np.float32),
         "level_comp": pairs.astype(np.int32), "comps": np.array([ncomp]), "drops": drops.astype(np.int32),
+        "walk_in": walk_in, "walk_over": walk_over, "drop_in": drop_in, "drop_over": drop_over,
     }
     edge = mine & ((oi < M) | (oi >= S - M) | (oj < M) | (oj >= S - M))
     for name, mask in (("band", edge), ("margin", ~mine)):
-        out[name] = np.stack([oi[mask].astype(np.float64), oj[mask], nz[mask], comp[mask]], 1) if N else np.zeros((0, 4))
+        out[name] = np.stack([oi[mask].astype(np.float64), oj[mask], nz[mask], comp[mask], surface[mask]], 1) if N else np.zeros((0, 5))
     found = []
     for x, y, zs in seeds:
         si, sj = int((x - x0) / h) + M, int((y - y0) / h) + M
@@ -375,5 +403,5 @@ def build(q, triangles, x0, y0, sub=SUB, seeds=(), debug=None):
     out["seeds"] = np.array(sorted(set(found)), np.int32)
     out["stats"] = np.array([len(P), len(key), N, len(wa), len(blockers[0])])
     if debug is not None:
-        debug.update(ns=ns, nz=nz, kind=kind, comp=comp, sample=sample, z=z, walk=walk, blockers=blockers, wa=wa, wb=wb, S=E, h=h)
+        debug.update(ns=ns, nz=nz, kind=kind, comp=comp, sample=sample, z=z, walk=walk, blockers=blockers, wa=wa, wb=wb, fa=fa, fb=fb, S=E, h=h)
     return out

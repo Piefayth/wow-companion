@@ -9,8 +9,8 @@
         components), sorted by cell then height: "level" numbers the tile's levels, "comp" is the map's
         component, "reach" how a walk from a fixed place (places.py) gets there: WALK (2) its component holds
         a fixed place, so every step there can be walked back; DROP (1) only through a fall of at most
-        surfaces.DROP, one way; 0 not at all. The map's own: "drops" (n, 2), each a component a fall leaves
-        and the one it lands in; "reach" per component.
+        surfaces.DROP, one way; 0 not at all; "walks" and "falls", its cell steps (steps()). The map's own:
+        "drops" (n, 2), each a component a fall leaves and the one it lands in; "reach" per component.
 
 Each tile was worked out with a margin of its neighbours' samples (surfaces.build), so its walk
 components and drops already hold the steps over its edge: tiles join where a margin's node is the
@@ -42,6 +42,65 @@ def _key(i, j, z):
     return (i * 65536 + j) * K + z + ZOFF
 
 
+def _find(band, i, j, z):
+    """The surface of the band's node at each sample (i, j) and height z (to SAME), -1 where it has none."""
+    keys, _, surface = band
+    want = _key(i, j, z)
+    got = np.full(len(want), -1, np.int64)
+    if not len(keys):
+        return got
+    at = np.searchsorted(keys, want)
+    for off in (-1, 0):
+        k = np.clip(at + off, 0, len(keys) - 1)
+        ok = (np.abs(keys[k] - want) <= SAME) & (got < 0)
+        got[ok] = surface[k[ok]]
+    return got
+
+
+def steps(tiles, bands, sub=surfaces.SUB):
+    """Each tile's cell steps as the packs keep them, and how many over an edge found no surface there.
+    "walks" (n, 3): a surface (a row of its level_comp), its way (0 along +u, 1 along +v) and the surface
+    stepped to as its ordinal among its cell's; "falls" (n, 4): a surface, its way (0 +u, 1 +v, 2 -u, 3 -v),
+    the cells along it (0: in its own cell) and the ordinal of the surface landed on. One that ends over the tile's edge ends at a margin node (surfaces.build), which
+    is the neighbour's own node of that sample, so its surface is the neighbour's."""
+    S = 128 * sub
+    cells, first = {}, {}
+    for key, t in tiles.items():
+        cells[key] = t["cell"][t["level_comp"][:, 0]].astype(np.int64)
+        first[key] = np.searchsorted(cells[key], np.arange(16385))
+    out, lost = {}, 0
+    for (tx, ty), t in tiles.items():
+        mine = cells[tx, ty]
+        got = {}
+        for name, inner, over in (("walks", t["walk_in"], t["walk_over"]), ("falls", t["drop_in"], t["drop_over"])):
+            a, b = inner[:, 0].astype(np.int64), inner[:, 1].astype(np.int64)
+            parts = [(a, mine[b] // 128 - mine[a] // 128, mine[b] % 128 - mine[a] % 128, b - first[tx, ty][mine[b]])]
+            a = over[:, 0].astype(np.int64)
+            du, dv = np.floor_divide(over[:, 1], S).astype(np.int64), np.floor_divide(over[:, 2], S).astype(np.int64)
+            for p in (-1, 0, 1):
+                for q in (-1, 0, 1):
+                    sel = np.flatnonzero((du == p) & (dv == q))
+                    other = (tx - q, ty - p)
+                    if not len(sel):
+                        continue
+                    s = _find(bands[other], over[sel, 1] - p * S, over[sel, 2] - q * S, over[sel, 3]) if other in tiles else np.full(len(sel), -1)
+                    ok = s >= 0
+                    lost += int((~ok).sum())
+                    sel, s = sel[ok], s[ok]
+                    there = cells[other][s]
+                    parts.append((a[sel], np.floor_divide(over[sel, 1], sub).astype(np.int64) - mine[a[sel]] // 128,
+                                  np.floor_divide(over[sel, 2], sub).astype(np.int64) - mine[a[sel]] % 128, s - first[other][there]))
+            a, dI, dJ, ordinal = (np.concatenate(v) for v in zip(*parts))
+            if ((dI != 0) & (dJ != 0)).any() or (name == "walks" and (np.abs(dI) + np.abs(dJ) != 1).any()):
+                raise ValueError("a %s step not along one way" % name)
+            way = np.where(dI > 0, 0, np.where(dJ > 0, 1, np.where(dI < 0, 2, np.where(dJ < 0, 3, 0))))
+            rows = np.stack([a, way, np.abs(dI) + np.abs(dJ), ordinal], 1)
+            rows = np.unique(rows, axis=0) if len(rows) else np.zeros((0, 4), np.int64)
+            got[name] = (rows[:, [0, 1, 3]] if name == "walks" else rows).astype(np.int32)
+        out[tx, ty] = got
+    return out, lost
+
+
 def solve(tiles, trace=None, sub=surfaces.SUB):
     """tiles: {(tx, ty): a tile's result}. -> what levels() gives, and the counts."""
     S = 128 * sub
@@ -54,7 +113,7 @@ def solve(tiles, trace=None, sub=surfaces.SUB):
         b = t["band"]
         k = _key(b[:, 0], b[:, 1], b[:, 2])
         order = np.argsort(k, kind="stable")
-        bands[key] = (k[order], b[order, 3].astype(np.int64))
+        bands[key] = (k[order], b[order, 3].astype(np.int64), b[order, 4].astype(np.int64))
     wa, wb, da, db = [], [], [], []
     shared = matched = 0
     for (tx, ty), t in tiles.items():
@@ -69,7 +128,7 @@ def solve(tiles, trace=None, sub=surfaces.SUB):
                 sel = np.flatnonzero((du == a) & (dv == b))
                 if other not in tiles or not len(sel):
                     continue
-                keys, comps = bands[other]
+                keys, comps, _ = bands[other]
                 want = _key(m[sel, 0] - a * S, m[sel, 1] - b * S, m[sel, 2])
                 shared += len(sel)
                 if not len(keys):
@@ -99,14 +158,16 @@ def solve(tiles, trace=None, sub=surfaces.SUB):
     how = how[:n]
     if trace is not None:
         trace.update(base=base, label=label, before=before, start=n, drops=(da, db), walks=(wa, wb))
+    mask, lost = steps(tiles, bands, sub)
     out = {}
     for key, t in tiles.items():
         pairs = t["level_comp"]
         comp = label[base[key] + pairs[:, 1]]
         out[key] = {"cell": t["cell"][pairs[:, 0]], "z": t["z"][pairs[:, 0]], "kind": t["kind"][pairs[:, 0]],
-                    "level": pairs[:, 0].astype(np.int32), "comp": comp.astype(np.int32), "reach": how[comp]}
+                    "level": pairs[:, 0].astype(np.int32), "comp": comp.astype(np.int32), "reach": how[comp], **mask[key]}
     counts = {"tile components": total, "map components": n, "with a fixed place": len(seeds), "reached": int((how > 0).sum()),
-              "drops": len(edges), "margin nodes": shared, "of them the neighbour's own": matched}
+              "drops": len(edges), "margin nodes": shared, "of them the neighbour's own": matched,
+              "steps over an edge with no surface there": lost}
     return out, {"drops": edges.astype(np.int32), "reach": how}, counts
 
 

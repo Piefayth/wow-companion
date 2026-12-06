@@ -9,8 +9,8 @@
         Kalimdor is 13.8 MB in 8 addons, the Eastern Kingdoms 10.7 MB in 6 (build 71309); each needs the Compendium
         (Harvest_Checklist) and is in the WowCompanion group.
 
-    tile_bytes(cell, z, kind, comp) -> a tile's bytes before compression; read back by Sources.lua and by
-    unpack_tile here (tools/test_walkmaps.py holds the two to each other)
+    tile_bytes(cell, z, kind, comp, walks, falls) -> a tile's bytes before compression; read back by Sources.lua
+    and by unpack_tile here (tools/test_walkmaps.py holds the two to each other)
 
 A tile's bytes (little endian), its surfaces in order of cell (I * 128 + J) then height:
     n         uint32   surfaces
@@ -20,6 +20,13 @@ A tile's bytes (little endian), its surfaces in order of cell (I * 128 + J) then
     kind      n x uint8: 1 ground, 2 water swum
     comp      n x uint16 as two planes: the surface's component, an index into
     comps     the tile's components: uint16 count, then count x uint32 as four planes: the map's component numbers
+    steps     the cell steps (surfaces.py, reach.steps), a surface's in the order of the surfaces: n x uint8, how many
+              it steps to in the cell further along u (I + 1; past I = 127, I = 0 of the tile north, ty - 1); n x uint8,
+              along v (J + 1; past 127, the tile west, tx - 1); n x uint8, how many it drops to; then each step
+              along u, then along v, the surface stepped to as its ordinal among its cell's (uint8); then each drop's
+              way (uint8: 16 x way + the cells along it; ways u+, v+, u-, v-) and the ordinal of the surface it
+              lands on in that cell (uint8). A step goes both ways and is kept once, by the cell it leaves along +u
+              or +v; a drop goes one way, kept by the cell it leaves.
 The map's part: reach (a byte a component: 2 walked to from a fixed place, 1 by a drop only, 0 not) and drops
 (pairs of uint32 as planes: a component a fall leaves, the one it lands in), each zlib then base64.
 Strings are zlib (C_EncodingUtil.DecompressString's) in base64 (DecodeBase64's).
@@ -43,8 +50,9 @@ def planes(a, width):
     return b"".join(b[:, k].tobytes() for k in range(width))
 
 
-def tile_bytes(cell, z, kind, comp):
-    """cell, z, kind, comp (the map's component numbers) sorted by cell then z."""
+def tile_bytes(cell, z, kind, comp, walks, falls):
+    """cell, z, kind, comp (the map's component numbers) sorted by cell then z; walks and falls as reach.steps
+    gives them (rows of surface, way, ordinal; surface, way, cells, ordinal)."""
     n = len(cell)
     counts = np.bincount(cell, minlength=16384)
     if counts.max() > 255:
@@ -54,12 +62,20 @@ def tile_bytes(cell, z, kind, comp):
     comps, local = np.unique(comp, return_inverse=True)
     if len(comps) > 65535:
         raise ValueError("more than 65535 components in a tile")
+    walks = walks[np.lexsort((walks[:, 2], walks[:, 0], walks[:, 1]))]
+    falls = falls[np.lexsort((falls[:, 3], falls[:, 2], falls[:, 1], falls[:, 0]))]
+    each = [np.bincount(walks[walks[:, 1] == w, 0], minlength=n) for w in (0, 1)] + [np.bincount(falls[:, 0], minlength=n)]
+    if max([0] + [int(c.max()) for c in each if len(c)]) > 255 or (falls[:, 2] > 15).any():
+        raise ValueError("more than 255 steps a way, or a drop over more than 15 cells")
     return b"".join([
         np.uint32(n).tobytes(), counts.astype(np.uint8).tobytes(), planes(dz, 2), kind.astype(np.uint8).tobytes(),
-        planes(local, 2), np.uint16(len(comps)).tobytes(), planes(comps, 4)])
+        planes(local, 2), np.uint16(len(comps)).tobytes(), planes(comps, 4)]
+        + [c.astype(np.uint8).tobytes() for c in each]
+        + [walks[:, 2].astype(np.uint8).tobytes(), (falls[:, 1] * 16 + falls[:, 2]).astype(np.uint8).tobytes(), falls[:, 3].astype(np.uint8).tobytes()])
 
 
 def unpack_tile(b):
+    """A tile's bytes read back: cell, z, kind, comp, walks, falls as tile_bytes takes them."""
     n = int(np.frombuffer(b, "<u4", 1)[0])
     at = 4
     counts = np.frombuffer(b, np.uint8, 16384, at)
@@ -75,7 +91,19 @@ def unpack_tile(b):
     m = int(np.frombuffer(b, "<u2", 1, at)[0])
     at += 2
     comps = sum(np.frombuffer(b, np.uint8, m, at + k * m).astype(np.int64) << (8 * k) for k in range(4))
-    return np.repeat(np.arange(16384), counts), q / 4.0, kind, comps[local]
+    at += 4 * m
+    each = [np.frombuffer(b, np.uint8, n, at + k * n).astype(np.int64) for k in range(3)]
+    at += 3 * n
+    W, F = int(each[0].sum() + each[1].sum()), int(each[2].sum())
+    ordinal = np.frombuffer(b, np.uint8, W, at).astype(np.int64)
+    way = np.frombuffer(b, np.uint8, F, at + W).astype(np.int64)
+    fell = np.frombuffer(b, np.uint8, F, at + W + F).astype(np.int64)
+    if at + W + 2 * F != len(b):
+        raise ValueError("a tile's bytes do not end where its steps do")
+    walks = np.stack([np.concatenate([np.repeat(np.arange(n), each[w]) for w in (0, 1)]),
+                      np.repeat([0, 1], [int(each[0].sum()), int(each[1].sum())]), ordinal], 1)
+    falls = np.stack([np.repeat(np.arange(n), each[2]), way // 16, way % 16, fell], 1)
+    return np.repeat(np.arange(16384), counts), q / 4.0, kind, comps[local], walks, falls
 
 
 def text(b):
@@ -88,13 +116,13 @@ def pack(lv, whole):
     tiles = {}
     for key, t in lv.items():
         if len(t["cell"]):
-            tiles[key] = tuple(t[k] for k in ("cell", "z", "kind", "comp"))
+            tiles[key] = tuple(t[k] for k in ("cell", "z", "kind", "comp", "walks", "falls"))
             used[tiles[key][3]] = True
     # the map's components numbered again over those kept
     number = np.cumsum(used) - 1
     drops = whole["drops"]
     drops = drops[used[drops[:, 0]] & used[drops[:, 1]]]
-    out = {key: text(tile_bytes(cell.astype(np.int64), z, kind, number[comp])) for key, (cell, z, kind, comp) in tiles.items()}
+    out = {key: text(tile_bytes(cell.astype(np.int64), z, kind, number[comp], walks, falls)) for key, (cell, z, kind, comp, walks, falls) in tiles.items()}
     head = {"reach": text(whole["reach"][used].astype(np.uint8).tobytes()), "drops": text(planes(number[drops[:, 0]], 4) + planes(number[drops[:, 1]], 4)),
             "components": int(used.sum()), "surfaces": int(sum(len(v[0]) for v in tiles.values()))}
     return out, head
