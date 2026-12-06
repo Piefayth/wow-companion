@@ -663,16 +663,18 @@ function Style.Pixel(region)
 	local high = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize()) or 768
 	return 768 / high / (region.GetEffectiveScale and region:GetEffectiveScale() or 1)
 end
--- A one-pixel frame round anchor, drawn by owner: Style.Hairframe(owner, anchor, colour, out) ->
--- its four lines (out: how far outside anchor); hair:Colour(r, g, b, a), hair:SetShown(on).
+-- A one-pixel frame round anchor, drawn by owner: Style.Hairframe(owner, anchor, colour, out, pixels) ->
+-- its four lines (out: how far outside anchor; pixels: their thickness, 1 unless said);
+-- hair:Colour(r, g, b, a), hair:SetShown(on).
 -- Its lines are a pixel of the scale they are shown at (measured again at every showing) and are
 -- never snapped to the pixel grid: snapped, the game drew some of them not at all (a container's
 -- foot under Collect, a top on Errands; measured live 2026-12-05 on the Counter: the missing foot
 -- painted red stayed unseen, a copy of it on another frame showed, and with its snapping off it
 -- drew as its siblings do; nothing lay over it, it was a pixel thick and no ancestor clipped it).
-function Style.Hairframe(owner, anchor, colour, out)
+function Style.Hairframe(owner, anchor, colour, out, pixels)
 	local hair = {}
 	out = out or 0
+	pixels = pixels or 1 -- how many screen pixels thick (a mark that must read, not a hairline: 2)
 	for i, side in ipairs({ { "TOPLEFT", "TOPRIGHT", -1, 1, 1, 1 }, { "BOTTOMLEFT", "BOTTOMRIGHT", -1, -1, 1, -1 },
 		{ "TOPLEFT", "BOTTOMLEFT", -1, 1, -1, -1 }, { "TOPRIGHT", "BOTTOMRIGHT", 1, 1, 1, -1 } }) do
 		local t = Style.Unsnapped(owner:CreateTexture(nil, "OVERLAY"))
@@ -682,7 +684,7 @@ function Style.Hairframe(owner, anchor, colour, out)
 		hair[i] = t
 	end
 	local function fit()
-		local px = Style.Pixel(owner)
+		local px = Style.Pixel(owner) * pixels
 		for i = 1, 4 do
 			if i <= 2 then hair[i]:SetHeight(px) else hair[i]:SetWidth(px) end
 		end
