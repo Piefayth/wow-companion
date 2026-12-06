@@ -475,7 +475,8 @@ function LIVE(rec) for _, fn in ipairs(takers) do fn(rec) end end
 
 
 # Everything a fold holds, as text: tables by their contents (a table used as a key too), keys sorted,
-# numbers to the last digit; what folds the same says the same
+# numbers to the last digit; a list (1..n alone) as the sorted texts of what it holds, so the order
+# records arrived in says nothing; what folds the same says the same
 CANON = r"""
 local function canon(v, seen)
 	local t = type(v)
@@ -484,119 +485,172 @@ local function canon(v, seen)
 	if t ~= "table" then return tostring(v) end
 	if seen[v] then return "<again>" end
 	seen[v] = true
-	local parts = {}
-	for k, x in pairs(v) do parts[#parts + 1] = canon(k, seen) .. "=" .. canon(x, seen) end
+	local parts, n, keys = {}, #v, 0
+	for _ in pairs(v) do keys = keys + 1 end
+	if n > 0 and keys == n then
+		for i = 1, n do parts[i] = canon(v[i], seen) end
+	else
+		for k, x in pairs(v) do parts[#parts + 1] = canon(k, seen) .. "=" .. canon(x, seen) end
+	end
 	seen[v] = nil
 	table.sort(parts)
 	return "{" .. table.concat(parts, ",") .. "}"
 end
 function CANON(v) return canon(v, {}) end
+-- one frame of every shown frame's update (the background's turn among them)
+function FRAME()
+	for f in pairs(FRAMES_) do
+		local fn = f.scripts.OnUpdate
+		if fn and f.shown then fn(f, 0.01) end
+	end
+end
 """
 
 
-def fold_world(records, live):
-    """A Lua state with the checklist and the creatures' places, a session's records folded into it:
-    live (each handed over as Harvest tells it, at its time) or read back (written into its chunks,
-    the journal then read). Returns the state's globals."""
+def fold_world(journal, live, rnd=None):
+    """A Lua state with the checklist, the creatures' places and the book, the journal's sessions
+    written into chunks and read in the background, and live records (as Harvest tells them, each at
+    its time) handed over meanwhile: with rnd, in a random order among the read's frames (a frame
+    reads a few lines: the background's slice made small). Returns the state's globals."""
     lua = luagame.runtime()
     g = lua.globals()
     lua.execute("Harvest = {}")
     M = lua.execute(open(MODEL, encoding="utf-8").read())
-    lua.execute(STAGE)
+    lua.execute(STAGE.replace("local frames = {}", "local frames = {}\nFRAMES_ = frames"))
     lua.execute(CANON)
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})
     g.NOW = 0
     chunks, lines, start = [], None, None
-    for t, rec in records:
+    for t, rec in journal:
         if rec["kind"] == "session":
             if lines:
                 chunks.append("\n".join(lines))
             start, lines = t, []
         lines.append(M.Line(to_lua(lua, rec), t - start))
-    chunks.append("\n".join(lines))
-    g.HarvestDB = lua.table_from({"seq": 0 if live else len(chunks),
-                                  "chunks": lua.table_from({i + 1: c for i, c in enumerate(chunks)} if not live else {})})
+    if lines:
+        chunks.append("\n".join(lines))
+    g.HarvestDB = lua.table_from({"seq": len(chunks), "chunks": lua.table_from({i + 1: c for i, c in enumerate(chunks)})})
     lua.execute(open(BACKGROUND, encoding="utf-8").read())
+    if rnd:
+        lua.execute("WC.SLICE = 0.05")
     for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua", "Places.lua", "Creatures.lua"):
         lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
+    lua.execute("BOOK_RULES = ...", lua.execute(open(os.path.join(ADDON, "Book.lua"), encoding="utf-8").read()))
+    lua.execute("""BOOK = BOOK_RULES.Facts()
+        HarvestChecklist.OnRecord(function(rec, time, character) BOOK_RULES.Add(BOOK, rec, time, character) end, BOOK_RULES.RECORD_KINDS)""")
     g.HarvestChecklist.Read()
+    pending = list(live)
+    if rnd:
+        # every live record before the read hands over a chunk, or the two shuffled
+        first = rnd.choice([1.0, 0.5])
+        frames = 0
+        while pending or not g.HarvestChecklist.Ready():
+            frames += 1
+            assert frames < 200000, "the journal's read never ended"
+            if pending and (g.HarvestChecklist.Ready() or rnd.random() < first):
+                t, rec = pending.pop(0)
+                g.NOW = t
+                g.LIVE(to_lua(lua, rec))
+            else:
+                g.FRAME()
     g.RUN()
-    if live:
-        for t, rec in records:
-            g.NOW = t
-            g.LIVE(to_lua(lua, rec))
-            g.RUN()
-        # the session ends: its last held points let go by the clock, as the read lets go of a
-        # chunk's at its end
-        g.NOW = records[-1][0] + 2
+    for t, rec in pending:
+        g.NOW = t
+        g.LIVE(to_lua(lua, rec))
         g.RUN()
+    # the session ends: its last held points let go by the clock, as the read lets go of a chunk's
+    # at its end
+    g.NOW = (live[-1][0] if live else 0) + 2
+    g.RUN()
     return g
 
 
-def live_read(rnd, run, check):
-    """17: a session folded live is folded as the journal's read folds the same records next session
-    (CLAUDE.md: one path for both): the same facts of every creature, the same walked and visited
-    cells, the same places. Its records as Harvest makes them (lines Model.lua writes, values in the
-    lines' own precision): a header, a walk, plate edges with lives and ranges, sightings, a life's
-    GUID, the spell ranges, a dialog, a kill, an instance and back, and a chunk's end mid-session."""
-    head = dict(TRUSTED, time=1000, schema=SCHEMA, character="c1", instance="none", events=None)
-    head.pop("events")
-    recs, t = [(1000, head)], 1000
-    recs.append((1000, {"kind": "rungs", "rows": [{"spell": 339, "min": 0, "max": 30}, {"spell": 5185, "min": 8, "max": 25}]}))
-    npcs = [rnd.randrange(100, 140) for _ in range(6)]
+def session(rnd, t, character, start, npcs, scope_holiday):
+    """A UI session's records as Harvest makes them (lines Model.lua writes, values in the lines' own
+    precision), from time t: a header, a walk, plate edges with lives and ranges, a disturbed stretch,
+    sightings whose facts change over time, a life's GUID, the spell ranges, dialogs, offers and gossip,
+    a kill, an instance and back, a holiday change, and a chunk's end mid-session."""
+    head = dict(TRUSTED, time=t, schema=SCHEMA, character=character, instance="none", start=start, events={scope_holiday: 1})
+    recs = [(t, head), (t, {"kind": "rungs", "rows": [{"spell": 339, "min": 0, "max": 30}, {"spell": 5185, "min": 8, "max": 25}]})]
     life = {}
     x, y = rnd.uniform(200, 800), rnd.uniform(200, 800)
+    fight = False
     for i in range(rnd.randrange(150, 300)):
         t += rnd.choice([0, 0, 1, 1, 2])
         roll = rnd.random()
         if i == 120:
-            # a chunk ends and the next begins (Harvest's CHUNK seconds), the same UI session
             recs.append((t, dict(head, time=t, start="chunk")))
-        elif roll < 0.3:
+        elif i == 60:
+            recs.append((t, {"kind": "events", "events": {scope_holiday: 1, 341: 2}}))
+        elif i in (80, 100):
+            fight = i == 80
+        elif roll < 0.28:
             x = min(990, max(10, x + rnd.uniform(-8, 8)))
             y = min(990, max(10, y + rnd.uniform(-8, 8)))
             recs.append((t, {"kind": "at", "map": 7, "x": round(x, 3), "y": round(y, 3)}))
-        elif roll < 0.75:
+        elif roll < 0.7:
             npc = rnd.choice(npcs)
             n = life.setdefault(npc, len(life) + 1)
-            near = rnd.randrange(0, 16)
+            calm = dict(CALM, combat=True) if fight else CALM
             rng = {339: rnd.randrange(0, 2)} if rnd.random() < 0.7 else {}
-            recs.append((t, dict(CALM, kind="edge", edge=rnd.choice(["in", "near", "range", "out"]), npc=npc, life=n,
-                                 near=near, dead=False, loading=False, map=7, x=round(x, 3), y=round(y, 3),
+            recs.append((t, dict(calm, kind="edge", edge=rnd.choice(["in", "near", "range", "out"]), npc=npc, life=n,
+                                 near=rnd.randrange(0, 16), dead=False, loading=False, map=7, x=round(x, 3), y=round(y, 3),
                                  ms=t * 1000 + rnd.randrange(0, 999), range=rng, speed=rnd.choice([0, 0, 0, 7]))))
-        elif roll < 0.82:
-            npc = rnd.choice(npcs)
-            recs.append((t, dict(CALM, kind="unit", via=rnd.choice(["target", "mouse", "soft"]), npc=npc, level=12,
+        elif roll < 0.78:
+            recs.append((t, dict(CALM, kind="unit", via=rnd.choice(["target", "mouse", "soft"]), npc=rnd.choice(npcs),
+                                 level=rnd.randrange(10, 14), reaction=rnd.randrange(2, 6), **{"class": rnd.choice(["normal", "elite"])},
                                  near=rnd.randrange(0, 16), map=7, x=round(x, 3), y=round(y, 3))))
-        elif roll < 0.86:
+        elif roll < 0.81:
             npc = rnd.choice(npcs)
             if npc in life:
                 recs.append((t, {"kind": "life", "life": life[npc], "guid": "Creature-0-1-1-1-%d-%04X" % (npc, life[npc])}))
-        elif roll < 0.9:
-            recs.append((t, {"kind": "dialog", "src": "npc", "id": rnd.choice(npcs), "what": "gossip", "map": 7,
-                             "x": round(x, 3), "y": round(y, 3)}))
-        elif roll < 0.93:
+        elif roll < 0.85:
+            recs.append((t, {"kind": "dialog", "src": "npc", "id": rnd.choice(npcs), "what": rnd.choice(["gossip", "quest", "vendor"]),
+                             "map": 7, "x": round(x, 3), "y": round(y, 3)}))
+        elif roll < 0.89:
+            qs = rnd.sample([71, 72, 73, 74], rnd.randrange(0, 4))
+            recs.append((t, {"kind": "offer", "src": "npc", "id": npcs[0], "window": rnd.choice(["gossip", "greeting", "detail"]),
+                             "rows": [{"quest": q, "frequency": rnd.choice([0, 1]), "repeatable": rnd.random() < 0.5,
+                                       "trivial": rnd.random() < 0.5} for q in qs], "map": 7, "x": round(x, 3), "y": round(y, 3)}))
+        elif roll < 0.91:
+            recs.append((t, {"kind": "gossip", "src": "npc", "id": npcs[1], "rows": [{"icon": rnd.choice([0, 1, 2, 3, 4])}]}))
+        elif roll < 0.94:
             recs.append((t, {"kind": "kill", "k": i, "npc": rnd.choice(npcs), "group": 0, "map": 7, "x": round(x, 3), "y": round(y, 3)}))
-        elif roll < 0.96:
+        elif roll < 0.97:
             recs.append((t, {"kind": "instance", "type": rnd.choice(["none", "none", "party"]), "id": 0}))
         else:
             recs.append((t, {"kind": "layer", "from": 1, "to": 2}))
-    a, b = fold_world(recs, True), fold_world(recs, False)
-    for what, get in (("the creatures' facts", "return CANON(HarvestChecklist.Facts())"),
-                      ("the walked cells", "return CANON(HarvestChecklist.Whole(7))"),
-                      ("the visited cells", "local s = HarvestChecklist.Stores() return CANON(s.visited)")):
-        fa = a.loadstring(get)()
-        fb = b.loadstring(get)()
+    return recs, t
+
+
+def live_read(rnd, run, check):
+    """17: one path for both (CLAUDE.md): what a session folds live is what the journal's read folds of
+    the same records next session, whatever order they arrive in. The journal holds a session of one
+    character with a reload inside it (a second scope); the live session is a second character's, its
+    records handed over while the journal is still read, in a random order among the read's frames.
+    Against everything read back from chunks: the same places of every creature, the same walked and
+    visited cells and points, and the same book (each "as last read" field the newest record's)."""
+    npcs = [rnd.randrange(100, 140) for _ in range(6)]
+    a, t = session(rnd, 1000, "c1", "login", npcs, 201)
+    b, t = session(rnd, t + 5, "c1", "reload", npcs, 201)
+    c, _ = session(rnd, t + 3600, "c2", "login", npcs, 202)
+    x, y = fold_world(a + b, c, rnd), fold_world(a + b + c, [])
+    for what, get in (("the walked cells", "return CANON(HarvestChecklist.Whole(7))"),
+                      ("the visited cells and points", "local s = HarvestChecklist.Stores() return CANON({ s.visited, s.points })"),
+                      ("the book", "return CANON(BOOK)")):
+        fa, fb = x.loadstring(get)(), y.loadstring(get)()
         if fa != fb:
             i = next((k for k in range(min(len(fa), len(fb))) if fa[k] != fb[k]), min(len(fa), len(fb)))
-            check(False, "17 run %d: %s folded live differ from the same read back, at %r / %r"
-                  % (run, what, fa[max(0, i - 80):i + 80], fb[max(0, i - 80):i + 80]))
+            check(False, "17 run %d: %s folded live, in another order, differ from the same read back, at %r / %r"
+                  % (run, what, fa[max(0, i - 100):i + 100], fb[max(0, i - 100):i + 100]))
             return
-    # and the places the solver gives every creature
-    for npc in sorted(set(r["npc"] for _, r in recs if r.get("npc"))):
+    for npc in sorted(set(npcs)):
         get = "local T = HarvestChecklist.Places return CANON(T.Places(HarvestChecklist.Facts(), 7, HarvestChecklist.Map(7), %d))" % npc
-        pa, pb = a.loadstring(get)(), b.loadstring(get)()
-        check(pa == pb, "17 run %d: creature %d placed live as %s, read back as %s" % (run, npc, pa[:200], pb[:200]))
+        pa, pb = x.loadstring(get)(), y.loadstring(get)()
+        if pa != pb:
+            i = next((k for k in range(min(len(pa), len(pb))) if pa[k] != pb[k]), min(len(pa), len(pb)))
+            check(False, "17 run %d: creature %d placed live, in another order, differs from the same read back, at %r / %r"
+                  % (run, npc, pa[max(0, i - 150):i + 100], pb[max(0, i - 150):i + 100]))
 
 
 def inside(check):

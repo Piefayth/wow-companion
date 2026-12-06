@@ -80,7 +80,7 @@ local function line(text, head, fn, kinds)
 		head.start, head.schema = rec.time, rec.schema or 1
 		fn(rec, head.start)
 	elseif kind and (not kinds or kinds[kind]) then
-		local older = M.BEFORE[head.schema or 1]
+		local older = not head.current and M.BEFORE[head.schema or 1]
 		local fields = older and older[kind] or M.FIELDS[kind]
 		if not fields then return end
 		local rec, i = { kind = kind }, 0
@@ -129,5 +129,9 @@ end
 
 -- every line of a chunk at once
 function R.Read(text, fn) R.Reader(text)(fn) end
+-- one line under head (its session's { start, schema }, which a header line sets; current: a line
+-- this Harvest wrote, in its own fields whatever header came before): fn(rec, time) when it is a
+-- record (the checklist reads each live record so, from the line Harvest wrote)
+function R.Line(text, head, fn) line(text, head, fn) end
 
 return R

@@ -124,13 +124,15 @@ function H.Write(rec)
 		early[#early + 1] = rec
 		return HarvestDB.on
 	end
+	-- told only as written: a subscriber holds exactly what the journal will (a reader of it next
+	-- session folds the same, Harvest_Checklist's one path for both); with recording off, nothing
 	if HarvestDB.on then
 		local now = GetServerTime()
 		if lines and now - start >= CHUNK then close() end
 		if not lines then open(now) end
 		lines[#lines + 1] = M.Line(rec, now - start)
+		tell(rec)
 	end
-	tell(rec)
 	return HarvestDB.on
 end
 
@@ -193,7 +195,7 @@ frame:SetScript("OnEvent", function(_, event, a)
 		if HarvestDB.on then
 			open(now)
 		else
-			tell(session())
+			session()
 			M.Expire(H.model, now)
 		end
 		for _, rec in ipairs(early) do H.Write(rec) end

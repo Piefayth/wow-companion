@@ -135,12 +135,20 @@ local function see(map, x, y, plates, time, z, ze)
 	local shut, full, part, none = clear[map], whole[map], visited[map], off[map] or {}
 	points[map] = points[map] or {}
 	local here = G.Cell(m, x / 1000 * m.w, y / 1000 * m.h)
-	-- a cell's first point, or its first with a height (it tells which floor it was on)
+	-- a cell's earliest point, or its earliest with a height (it tells which floor it was on): by its
+	-- time, never by which arrived first (live points fold before the journal's older ones)
 	local was = here and points[map][here]
-	if here and (not was or (z and not was.z)) then points[map][here] = { x = x, y = y, z = z, ze = ze } end
+	if here and (not was or (z and not was.z) or ((z ~= nil) == (was.z ~= nil) and time and was.t and time < was.t)) then
+		points[map][here] = { x = x, y = y, z = z, ze = ze, t = time }
+	end
 	local changed = false
 	G.Visit(m, x, y, plates, function(cell, missing)
-		if full[cell] or none[cell] then return end
+		-- a cell walked keeps the earliest time it was (whichever record arrived first)
+		if full[cell] then
+			if missing == 0 and time and full[cell] ~= true and time < full[cell] then full[cell] = time end
+			return
+		end
+		if none[cell] then return end
 		if missing == 0 then
 			full[cell], shut[cell], part[cell], changed = time or true, true, nil, true
 			stamps[map] = (stamps[map] or 0) + 1
@@ -235,13 +243,21 @@ local function tick()
 	if live.held() == 0 then clock:SetScript("OnUpdate", nil) end
 end
 -- A live record is folded as the journal's read will fold it next session, so the Compendium never
--- says one thing before a reload and another after (one path for both): under the UI session's scope
--- and character as its headers give them, at the time it was written (Harvest tells a record as it
--- writes it, in the same second), each chunk's path its own stream, its held points seen as the
--- chunk ends (a header begins the next). tools/test_checklist.py folds a session live and reads its
--- chunks back, and requires the same facts.
+-- says one thing before a reload and another after (one path for both): the record as its line
+-- (Harvest's Model.Line, the text the journal holds) read back by Records (its values the line's: a
+-- raw float live was the line's 14 digits read back), under the UI session's scope and character as
+-- its headers give them, at the time it was written (Harvest tells a record as it writes it, in the
+-- same second), each chunk's path its own stream, its held points seen as the chunk ends (a header
+-- begins the next). tools/test_checklist.py folds a session live and reads its chunks back, and
+-- requires the same facts.
 local liveScope, liveWhose -- the live session's scope (its login's or reload's header time) and character
-Harvest.On(function(rec)
+local liveHead = { current = true } -- the open chunk's { start, schema }, as the read's; its lines this Harvest's
+local fold
+Harvest.On(function(written)
+	local dt = written.kind == "session" and 0 or GetServerTime() - (liveHead.start or GetServerTime())
+	C.Records.Line(Harvest.Model.Line(written, dt), liveHead, fold)
+end)
+function fold(rec, time)
 	local now = within(rec)
 	if now ~= nil then inside = now end
 	if HOLIDAYS[rec.kind] then events = rec.events end
@@ -253,10 +269,10 @@ Harvest.On(function(rec)
 		if live.seen ~= before then tell() end
 		live = path()
 	end
-	if walk(live, rec, GetServerTime(), plates, inside) then tell() end
+	if walk(live, rec, time, plates, inside) then tell() end
 	if live.held() > 0 then clock:SetScript("OnUpdate", tick) end
-	take(rec, GetServerTime(), liveWhose, plates.reach, inside, liveScope, events)
-end)
+	take(rec, time, liveWhose, plates.reach, inside, liveScope, events)
+end
 
 -- The journal read once, from the first entering of the world (below), as background work (Core's
 -- WC.Background: one budget a frame for every slicer, out of a fight; a budget of its own, beside the

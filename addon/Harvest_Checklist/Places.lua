@@ -101,31 +101,13 @@ end
 -- the record T.Add is adding (its serial, time, client ms, stretch), for the bounds' events
 local now = { serial = 0 }
 -- a bound of lo to hi yards from the record's place: in the list l unless one the same is
--- (has: { [its place as one number] = { [its distances' number] = true } }), true when added; rd whether the place was written in whole thousandths. Every
+-- (has: { [its place as one number] = { [lo] = { [hi] = true } } }), true when added; rd whether the place was written in whole thousandths. Every
 -- record's bounds are kept too, as one event a record for the list (events[l]: { t, ms, sk, x, y, lo,
 -- hi, rd, speed }, the record's least and most), before a bound the same as one held is dropped: two
 -- the same at different times are two moments of a creature that moves (T.Tiers reads them)
 local events = setmetatable({}, { __mode = "k" })
 -- the events kept (a memory probe through the strip walks them)
 function T.Stores() return { events = events } end
--- each pair of distances a number of its own (the bounds' distances are few: the interaction
--- distances, the plates' reach, the spells' ranges): a bound's text made at every bound was most of
--- the creatures' share of the journal's read (2026-12-05)
-local pairIds, nPairs = {}, 0
-local function pairOf(lo, hi)
-	local byHi = pairIds[lo]
-	if not byHi then
-		byHi = {}
-		pairIds[lo] = byHi
-	end
-	local id = byHi[hi]
-	if not id then
-		nPairs = nPairs + 1
-		id = nPairs
-		byHi[hi] = id
-	end
-	return id
-end
 local function bound(l, has, rec, lo, hi, rd)
 	local ev = events[l] or {}
 	events[l] = ev
@@ -136,16 +118,22 @@ local function bound(l, has, rec, lo, hi, rd)
 	else
 		e.lo, e.hi = math.max(e.lo, lo), math.min(e.hi, hi)
 	end
-	-- the place as one number (thousandths to three decimals, as seenAt's)
+	-- the place as one number (thousandths to three decimals, as seenAt's), then its distances (a
+	-- bound's text made at every bound was most of the creatures' share of the journal's read,
+	-- 2026-12-05)
 	local q = math.floor(rec.x * 1000 + 0.5) * 4194304 + math.floor(rec.y * 1000 + 0.5)
-	local at, id = has[q], pairOf(lo, hi)
-	if at then
-		if at[id] then return false end
-	else
+	local at = has[q]
+	if not at then
 		at = {}
 		has[q] = at
 	end
-	at[id] = true
+	local his = at[lo]
+	if not his then
+		his = {}
+		at[lo] = his
+	end
+	if his[hi] then return false end
+	his[hi] = true
 	l[#l + 1] = { x = rec.x, y = rec.y, lo = lo, hi = hi, rd = rd or nil }
 	return true
 end
@@ -686,6 +674,13 @@ end
 -- while it grows no longer: a life's bounds only grow, and its creature's questions are made
 -- again at each of its records
 local regions = setmetatable({}, { __mode = "k" })
+local function conOrder(a, b)
+	if a.hi ~= b.hi then return a.hi < b.hi end
+	if a.lo ~= b.lo then return a.lo < b.lo end
+	if a.x ~= b.x then return a.x < b.x end
+	if a.y ~= b.y then return a.y < b.y end
+	return (a.e or 0) < (b.e or 0)
+end
 local singles = setmetatable({}, { __mode = "k" }) -- a sighting's bound -> its list of one, kept as regions' key
 local function solved(bounds, m, yards, pace, moving)
 	local c = regions[bounds]
@@ -694,8 +689,11 @@ local function solved(bounds, m, yards, pace, moving)
 	for i, b in ipairs(bounds) do
 		if pace and i % 256 == 0 then pace() end -- a life of thousands of bounds (a guard's)
 		cons[i] = yards(b)
-		if not tight or cons[i].hi < tight.hi then tight = cons[i] end
 	end
+	-- in one order whatever order the records came in (live ones fold before the journal's older
+	-- ones: the same bounds, the same place): the tightest first
+	table.sort(cons, conOrder)
+	tight = cons[1]
 	if tight and tight.hi < math.huge and not moving then
 		if #cons == 1 then
 			p = cons[1].lo <= cons[1].hi and { x = cons[1].x, y = cons[1].y, r = cons[1].hi } or nil
@@ -753,10 +751,15 @@ end
 --            moving: proven), nil when none did, for T.Tiers (where they may be); moved is whether one
 --            did, and atOnce then how many of it were seen at once at most: lives of it seen over times
 --            that overlap, which only lives on one layer can (each layer's copy has its own GUID)
+-- smallest first: by radius, then place, then a ring before the disc round the same middle (its
+-- tightest bound's least distance), so two places alike but for that are in one order whatever order
+-- their records came in
 local function before(a, b)
 	if a.r ~= b.r then return a.r < b.r end
 	if a.x ~= b.x then return a.x < b.x end
-	return a.y < b.y
+	if a.y ~= b.y then return a.y < b.y end
+	local la, lb = a.cons and a.cons[1].lo or 0, b.cons and b.cons[1].lo or 0
+	return la > lb
 end
 local function apart(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
 local BUCKET = 20 -- yards: the side of the squares T.Places finds a place's neighbours in

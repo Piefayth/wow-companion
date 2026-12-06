@@ -358,7 +358,49 @@ local function pointInto(lists, map, x, y)
 	l.has[k] = true
 	l[#l + 1] = { x = x, y = y }
 end
+-- the first time a window of e's was used (e.windows[what]): the earliest record's
+local function firstUse(e, what, time)
+	local was = e.windows[what]
+	if not was or (time and time < was) then e.windows[what] = time or was or 0 end
+end
 local function newer(was, time) return not was or not was.t or not time or time >= was.t end
+-- t[name] = v as the newest record says it: kept with its time (times[name]), so an older record
+-- arriving later never overwrites it (live records fold before the journal's older chunks are read,
+-- 2026-12-05: whatever the order, the same answer)
+local function latest(t, times, name, v, time)
+	local was = times[name]
+	if was and time and time < was then return end
+	t[name], times[name] = v, time or was or 0
+end
+local function timesOf(t)
+	t.lastAt = t.lastAt or {}
+	return t.lastAt
+end
+-- a quest q offered by giver e to character at time (state "offer", or another the row says), or
+-- lapsed (state nil); the newest says it. A whole list (the gossip window, the greeting) is all the
+-- giver had for them then: e.whole[character] keeps the newest one's time and quests, and an offer
+-- older than it that it did not show has lapsed, whichever arrived first
+local function offerState(e, q, character, state, time)
+	e.offerAt = e.offerAt or {}
+	local at = e.offerAt[q] or {}
+	e.offerAt[q] = at
+	local was = at[character]
+	if was and time and time < was then return end
+	at[character] = time or was or 0
+	local w = e.whole and e.whole[character]
+	if state and w and time and time < w.t and not w.shows[q] then state = nil end
+	local by = e.offers[q]
+	if state then
+		if not by then
+			by = {}
+			e.offers[q] = by
+		end
+		by[character] = state
+	elseif by then
+		by[character] = nil
+		if not next(by) then e.offers[q] = nil end
+	end
+end
 
 -- whether a loot window's items (or currencies) hold anything: live, a table of ID -> count; read
 -- back, Harvest's "id:n,id:n" text ("" for "." known empty; nil unknown or none)
@@ -380,18 +422,19 @@ byKind.unit = function(b, rec, time, character, kind)
 		if not l then e.level = { lo = rec.level, hi = rec.level }
 		else l.lo, l.hi = math.min(l.lo, rec.level), math.max(l.hi, rec.level) end
 	end
-	if rec.class then e.class = rec.class end
-	if rec.reaction then e.reaction = rec.reaction end
+	local at = timesOf(e)
+	if rec.class then latest(e, at, "class", rec.class, time) end
+	if rec.reaction then latest(e, at, "reaction", rec.reaction, time) end
 	reacted(e, rec, time, character)
 	-- the quests its tooltip named (none read when the game said it bears on none)
 	if rec.related ~= false and rec.quests then
 		for q in tostring(rec.quests):gmatch("%d+") do questOf(b, tonumber(q)).creatures[rec.npc] = true end
 	end
-	if rec.them then e.them = rec.them end
+	if rec.them then latest(e, at, "them", rec.them, time) end
 	-- what it is, as last read: its creature type and unit class (the game's IDs), PvP flag
-	if rec.ctype then e.ctype = rec.ctype end
-	if rec.uclass then e.uclass = rec.uclass end
-	if rec.pvp ~= nil then e.pvp = rec.pvp end
+	if rec.ctype then latest(e, at, "ctype", rec.ctype, time) end
+	if rec.uclass then latest(e, at, "uclass", rec.uclass, time) end
+	if rec.pvp ~= nil then latest(e, at, "pvp", rec.pvp, time) end
 	if rec.attack then e.attack = true end
 	return "npc", rec.npc
 end
@@ -413,13 +456,13 @@ byKind.dialog = function(b, rec, time, character, kind)
 		seen(e, rec, time)
 		point(e, rec)
 		e.opened = e.opened + 1
-		if rec.what and not e.windows[rec.what] then e.windows[rec.what] = time or 0 end
+		if rec.what then firstUse(e, rec.what, time) end
 		return "object", rec.id
 	end
 	if rec.src ~= "npc" then return nil end
 	local e = entry(b, rec.id)
 	seen(e, rec, time)
-	if rec.what and not e.windows[rec.what] then e.windows[rec.what] = time or 0 end
+	if rec.what then firstUse(e, rec.what, time) end
 	return "npc", rec.id
 end
 byKind.recipes = function(b, rec, time, character, kind)
@@ -452,13 +495,14 @@ byKind.offer = function(b, rec, time, character, kind)
 	for _, row in ipairs(rec.rows or {}) do
 		if row.quest then
 			local qf = questOf(b, row.quest)
-			if row.frequency ~= nil then qf.frequency = row.frequency end
-			if row.repeatable ~= nil then qf.repeatable = row.repeatable end
-			if row.trivial ~= nil then qf.trivial[character] = row.trivial end
+			local at = timesOf(qf)
+			if row.frequency ~= nil then latest(qf, at, "frequency", row.frequency, time) end
+			if row.repeatable ~= nil then latest(qf, at, "repeatable", row.repeatable, time) end
+			if row.trivial ~= nil then
+				qf.trivialAt = qf.trivialAt or {}
+				latest(qf.trivial, qf.trivialAt, character, row.trivial, time)
+			end
 			shows[row.quest] = true
-			local by = e.offers[row.quest] or {}
-			e.offers[row.quest] = by
-			by[character] = row.state or "offer"
 		end
 	end
 	-- a whole list (the gossip window or the quest greeting, nothing hidden) is all the giver had
@@ -466,12 +510,17 @@ byKind.offer = function(b, rec, time, character, kind)
 	-- critique's sixth round: 13 of 64 offers outlived a later whole list). A detail, progress or
 	-- reward window shows one quest and proves nothing of the others
 	if WHOLE[rec.window] and rec.rows ~= nil and not rec.hid then
-		for q, by in pairs(e.offers) do
-			if by[character] == "offer" and not shows[q] then
-				by[character] = nil
-				if not next(by) then e.offers[q] = nil end
+		e.whole = e.whole or {}
+		local w = e.whole[character]
+		if not w or not w.t or not time or time >= w.t then
+			e.whole[character] = { t = time or (w and w.t) or 0, shows = shows }
+			for q, by in pairs(e.offers) do
+				if by[character] == "offer" and not shows[q] then offerState(e, q, character, nil, time) end
 			end
 		end
+	end
+	for _, row in ipairs(rec.rows or {}) do
+		if row.quest then offerState(e, row.quest, character, row.state or "offer", time) end
 	end
 	return side, rec.id
 end
@@ -517,7 +566,11 @@ byKind.questmap = function(b, rec, time, character, kind)
 		if row.quest then
 			local qf = questOf(b, row.quest)
 			pointInto(kind == "questmap" and qf.areas or qf.lines, rec.map, row.x, row.y)
-			if kind == "questline" and row.line then qf.line, qf.lineMap = row.line, rec.map end
+			if kind == "questline" and row.line then
+				local at = timesOf(qf)
+				latest(qf, at, "line", row.line, time)
+				latest(qf, at, "lineMap", rec.map, time)
+			end
 		end
 	end
 	return nil
@@ -534,7 +587,7 @@ byKind.gossip = function(b, rec, time, character, kind)
 		local what = B.GOSSIP[row.override or row.icon or 0]
 		if what then now[what] = true end
 	end
-	e.gossip = now
+	latest(e, timesOf(e), "gossip", now, time)
 	return side, rec.id
 end
 byKind.kill = function(b, rec, time, character, kind)

@@ -377,11 +377,14 @@ def harvest_reads(shapes, chunks, lives):
     lua.execute(r"""
 local R = HarvestChecklist.Records
 local reader = R.Reader
--- (every kind, whatever the takers declared: what each reader reads is what is measured)
+-- (every kind, whatever the takers declared: what each reader reads is what is measured); a live
+-- record is read from its line as the journal's are (Checklist.lua), so its reads are noted there
 R.Reader = function(text)
 	local read, at = reader(text)
 	return function(fn, stop) return read(function(rec, time) fn(RECORD(rec), time) end, stop) end, at
 end
+local line = R.Line
+R.Line = function(text, head, fn) return line(text, head, function(rec, time) fn(RECORD(rec), time) end) end
 HarvestChecklist.Read()
 for _ = 1, 100000 do
 	for _, f in ipairs(FRAMES) do local u = f.scripts.OnUpdate if u then u(f, 0.1) end end
