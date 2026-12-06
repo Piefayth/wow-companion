@@ -331,6 +331,16 @@ function M.Send()
 end
 -- the last send: { to, items, money, cod, state ("out", "sent", "failed"), why, at } | nil
 function M.Sending() return sending end
+-- a send made in Blizzard's own Send tab (theirs shows while ours does not stand in: a fight, the agents
+-- off) is the same send to the bus: a post-hook on their Lua, read off what it sends, never a hook on the API
+if SendMailFrame_SendMail and SendMailNameEditBox then
+	hooksecurefunc("SendMailFrame_SendMail", function()
+		local carried = {}
+		for _, it in ipairs(M.Attached()) do carried[it.id] = (carried[it.id] or 0) + it.n end
+		sending = { to = SendMailNameEditBox:GetText(), items = carried, money = GetSendMailMoney() or 0,
+			cod = GetSendMailCOD() or 0, state = "out", at = GetTime() }
+	end)
+end
 local function sendAnswered(state, why)
 	if not (sending and sending.state == "out") then return end
 	sending.state, sending.why, sending.at = state, why, GetTime()
