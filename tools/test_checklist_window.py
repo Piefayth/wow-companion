@@ -123,12 +123,22 @@ for k, fn in pairs(methods) do
 		end
 	end
 end
+NOOPS = {}
 -- a method of the game's (luagame.strict) this does not keep is a no-op that still checks for
 -- leaked secrets; a name no frame has reads nil, so a misspelt method fails as in the game
 Region.__index = function(s, k)
 	if methods[k] then return methods[k] end
 	-- a bare widget answers the client's widget methods; a frame made from a template its mixins' too
-	if type(k) == "string" and (Widget(k) or (rawget(s, "template") and Known(k))) then return function(_, ...) leak(k, ...) end end
+	if type(k) == "string" and (Widget(k) or (rawget(s, "template") and Known(k))) then
+		-- one no-op a name, made once: a closure made at each call was garbage the game's own C
+		-- methods never make, and the collector's work it caused landed in the frames timed
+		local noop = NOOPS[k]
+		if not noop then
+			noop = function(_, ...) leak(k, ...) end
+			NOOPS[k] = noop
+		end
+		return noop
+	end
 end
 function CreateFrame(kind, name, parent)
 	assert(not (BUILT and parent), "a frame made with a parent once the tab is built")
