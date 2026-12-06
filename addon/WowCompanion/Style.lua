@@ -59,7 +59,7 @@ end
 -- words never touch it. The d-pad's axes are the set's own keys: "DIRPADVERTICAL" (up and down) and
 -- "DIRPADHORIZONTAL" (left and right).
 -- Style.Legend(foot, left, right) -> legend, its prompts from left in the band, right its room's
--- end; legend:Set({ { key, words }, ... }, room) -> how wide they are from left; legend.prompts what
+-- end (a prompt's lit: its words gold; dim: quiet); legend:Set({ { key, words }, ... }, room) -> how wide they are from left; legend.prompts what
 -- it shows. With a room, words too wide for it are cut: the longest first, down to one width that
 -- lets all fit (a row's long name gives way before "Map" does), each cut ending in the game's "...",
 -- and never under LEGEND.word (a cut shorter than that says nothing): prompts that still do not
@@ -135,7 +135,7 @@ function Style.Legend(foot, left, right)
 	end
 	function legend:Set(prompts, room)
 		local parts = {}
-		for i, pr in ipairs(prompts) do parts[i] = pr[1] .. " " .. pr[2] .. (pr[3] and " held" or "") end
+		for i, pr in ipairs(prompts) do parts[i] = pr[1] .. " " .. pr[2] .. (pr[3] and " held" or "") .. (pr.lit and " lit" or "") .. (pr.dim and " dim" or "") end
 		local now = table.concat(parts, "|") .. "|" .. tostring(room and math.floor(room))
 		self.prompts = prompts
 		if now == said then return self.width end
@@ -190,6 +190,9 @@ function Style.Legend(foot, left, right)
 			x = x + glyph(i, pr[1], x, pr[3]) + LEGEND.gap
 			local w = math.min(widths[i], cap)
 			if w < widths[i] then label:SetWidth(w) end
+			-- a prompt lit (a hold held its time: Release) is gold; one dim (its press sent) quiet
+			local c = pr.lit and Style.GOLD or Style.PARCHMENT
+			label:SetTextColor(c[1], c[2], c[3], pr.dim and 0.4 or 1)
 			label:ClearAllPoints()
 			label:SetPoint("LEFT", foot, "LEFT", x, Style.Line(Style.SIZE.row))
 			label:Show()
@@ -1203,6 +1206,7 @@ end
 local CHARGE = { wash = { 0.13, 0.092, 0.02 }, gold = { 1, 0.8, 0.32 }, glint = { 0.9, 0.7, 0.3 }, soft = 130,
 	unwind = 0.15, spent = 0.35, flash = 0.7, settle = 0.2, glintW = 150, lap = 1.0 }
 Style.CHARGE_WHITE = { 1, 0.97, 0.9 } -- a name at full and landed: gold to near white
+Style.RELEASE = "Release" -- what a hold held its time says: on its row, in the legend, on the foot's button
 local charging = {}
 local chargeDriver = CreateFrame("Frame")
 chargeDriver:Hide()
@@ -1306,8 +1310,12 @@ function Style.Charge(owner, onState, button)
 			for i, g in ipairs(art.glints) do
 				g:SetShown(state == "waiting")
 				if state == "waiting" then
+					-- within the owner from end to end: it comes in at the left and goes out at the right
+					local x = k * across - CHARGE.glintW
+					local from, to = math.max(0, x), math.min(owner:GetWidth(), x + CHARGE.glintW)
 					g:ClearAllPoints()
-					g:SetPoint(i == 1 and "TOPLEFT" or "BOTTOMLEFT", owner, i == 1 and "TOPLEFT" or "BOTTOMLEFT", k * across - CHARGE.glintW, 0)
+					g:SetPoint(i == 1 and "TOPLEFT" or "BOTTOMLEFT", owner, i == 1 and "TOPLEFT" or "BOTTOMLEFT", from, 0)
+					g:SetWidth(math.max(0.01, to - from))
 				end
 			end
 		end
@@ -1976,6 +1984,19 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			local on = self.chosen
 			local held = self.held
 			local away = held == "spent" or held == "waiting" -- the press sent: the lamp off, the name quiet
+			-- held its time: Release where the row's value stands, the value back when it is let go
+			local full = held == "full"
+			if full and not self.release then
+				self.release = self.face:CreateFontString(nil, "OVERLAY", Style.FONT.title)
+				self.release:SetPoint("RIGHT", -EDGE, Style.Line(Style.SIZE.title))
+				self.release:SetText(Style.RELEASE)
+			end
+			if self.release then
+				self.release:SetShown(full)
+				for _, k in ipairs({ "right", "money", "number", "chevron" }) do
+					if self[k] and self[k].SetAlpha then self[k]:SetAlpha(full and 0 or 1) end
+				end
+			end
 			-- a field under the cursor is lit by its own rim (Style.Field), its word bright; a row by the lamp
 			self.lamp:SetShown(on and not self.isField and not away)
 			if self.field then self.field:Lit(on and self.isField) end

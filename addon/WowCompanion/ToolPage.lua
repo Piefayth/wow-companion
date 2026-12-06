@@ -798,7 +798,16 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- close; the views: their chips) is `shown`, a prompt and never a button
 	local function prompts()
 		local out, it, place = {}, tool:Chosen(), tool:Top()
-		if it and it.press and it.press.words then out[#out + 1] = { "PAD1", it.press.words, it.press.hold and true or nil }
+		-- a hold held its time says so where its key is said (the player, live: "no indication on
+		-- the charging row or input prompt that it's release time"): Release, lit; let go, its
+		-- word again, dim, until the page's answer comes
+		local h = tool.hold
+		local mine = h and it and h.key == it.key
+		if it and it.press and it.press.words then
+			local full = it.press.hold and mine and not h.upAt and GetTime() - h.at >= h.need
+			out[#out + 1] = { "PAD1", full and S.RELEASE or it.press.words, it.press.hold and true or nil, lit = full or nil }
+		elseif it and it.wait and mine and h.done and h.words then
+			out[#out + 1] = { "PAD1", h.words, dim = true, shown = true }
 		elseif it and it.go then out[#out + 1] = { "PAD1", it.go.title } end
 		local under = tool.nav:Under()
 		local clear = place.clear and place.clear(tool)
@@ -1015,7 +1024,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local it = tool:Chosen()
 		if down then
 			local need = it and it.press and it.press.hold
-			tool.hold = need and { key = it.key, at = GetTime(), need = need } or nil
+			tool.hold = need and { key = it.key, at = GetTime(), need = need, words = it.press.words } or nil
 			if need then
 				WC.Send("LEGEND_HOLD", need, tool.hold)
 				tool:ShowHold()
