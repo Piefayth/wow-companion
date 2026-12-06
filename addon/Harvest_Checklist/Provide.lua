@@ -7,7 +7,7 @@
 -- own (BookTab's placeOf: T.Places for a creature Harvest saw, where an object was opened from,
 -- where other players stood at it or saw it die): its spots, else the middle of its area or of
 -- where it roams. A creature whose place is not solved yet is asked of the solver, which works in
--- the background (C.BookWarm), and answers once solved: callers ask again (Errands does, as the
+-- the background (C.BookWork), and answers once solved: callers ask again (Errands does, as the
 -- player moves).
 --   itemSource.npc(id), .object(id) -> { name, faction ("A", "H", nil for both or not known),
 --       spawns = { { map, x, y }, ... } } (x, y 0-100) | nil
@@ -38,7 +38,7 @@ local function spotsOn(e, map, out)
 	local m = C.Map(map)
 	if not m then return end
 	local placed, pending = C.BookPlaceOf(e, map)
-	if pending and C.BookWarm then C.BookWarm:Show() end
+	if pending then C.BookWork() end
 	if not placed then return end
 	local list = placed.spots
 	if #list == 0 then list = { B.Middle(placed) } end

@@ -1892,6 +1892,10 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False):
         part = re.search(r"(?ms)^(\s*)function WC\.%s\(.*?^\1end$" % name, engine)
         lua.execute(part.group(0))
     lua.execute(open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read())
+    # the background's one budget in this clock's units: it moves 1.5 a reading, so the game's 3 ms
+    # would be two readings a frame, every job's turn spent before it began; twelve is the share the
+    # journal, the places and the index each had of a frame before they were one budget (4 each)
+    lua.execute("WC.SLICE = 12")
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Nav.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Chart.lua"), encoding="utf-8").read())
@@ -2446,10 +2450,14 @@ local function frames(n)
 end
 local problems = {}
 local function problem(...) problems[#problems + 1] = string.format(...) end
--- the readers held back: the journal by a fight (it reads out of one), the rest by their slices
+-- the readers held back: the journal by its chunks' reader (a fight would hold every one: they are
+-- one background), the rest by their slices
 local held = { journal = true, search = true, places = true, market = true }
-local fight = InCombatLockdown
-InCombatLockdown = function() return held.journal end
+local reader = C.Records.Reader
+C.Records.Reader = function(text)
+	local read, at = reader(text)
+	return function(fn, stop) if held.journal then return false end return read(fn, stop) end, at
+end
 local NAMES = { ["Building the search"] = "search", ["Finding where things stand"] = "places", ["Reading the market"] = "market" }
 for _, r in ipairs(C.BookReaders) do
 	local name, work = NAMES[r.words], r.work
@@ -2550,7 +2558,7 @@ for _, i in ipairs(turn) do
 	if #UI.stops == 0 then problem("all let go: %s shows no rows", nav:Top().place.set) end
 	if C.BookWait() then problem("all let go: %s still says %s", nav:Top().place.set, C.BookWait()) end
 end
-InCombatLockdown = fight
+C.Records.Reader = reader
 return problems
 """
 

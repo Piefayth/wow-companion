@@ -15,8 +15,8 @@
 -- none a walk from where players are reaches, ground the game puts on another map ("elsewhere",
 -- C.Elsewhere: Game.lua's R.MapAt), levels further apart than a nameplate reaches
 -- (each seen once a path point with a height came within that reach of all of it, in 3D). A cell
--- with no ground, unreachable or elsewhere is under no fog. The journal is read 4 ms a frame out of
--- a fight from the first entering of the world (C.ReadProgress, C.LoadLog); the path live through
+-- with no ground, unreachable or elsewhere is under no fog. The journal is read as background work
+-- (WC.Background) from the first entering of the world (C.ReadProgress, C.LoadLog); the path live through
 -- Harvest.On.
 -- Every record, read back or live, goes on to C.OnRecord's takers (Creatures.lua, BookTab.lua). The checklist
 -- keeps no table of its own.
@@ -213,14 +213,15 @@ Harvest.On(function(rec)
 	take(rec, GetServerTime(), HarvestCharacterDB and HarvestCharacterDB.id, plates.reach, inside, "live", events)
 end)
 
--- The journal read once, from the first entering of the world (below), 4 ms a frame out of a fight,
--- oldest first: the chunks closed before this session (those closed since came live). The
+-- The journal read once, from the first entering of the world (below), as background work (Core's
+-- WC.Background: one budget a frame for every slicer, out of a fight; a budget of its own, beside the
+-- Compendium's and WC.Background's, made frames of 10.8 ms, tools/load_all.py, 2026-12-05), oldest
+-- first: the chunks closed before this session (those closed since came live). The
 -- whole save (91 chunks, 593 KB, 15,996 records, 2026-12-02) took 94 ms in plain Lua 5.1 on
 -- this PC, read into records and their facts (Creatures.lua, BookTab.lua), the longest chunk 4 ms, so a chunk
 -- is read in parts. C.Ready() says whether it is done, C.ReadProgress() how far it is (bytes read
 -- of the whole, for the tabs' waiting bar), and C.LoadLog what the read cost (for a look through
--- the strip: when it began and ended, its work, its frames, the frames a fight held it).
-local BUDGET = 4 -- milliseconds a frame
+-- the strip: when it began and ended, its work, its frames).
 local before = HarvestDB and HarvestDB.seq or 0 -- the last chunk closed before this session
 local reading, ready
 local total, done, at = 0, 0, nil -- the journal's bytes, those of the chunks read whole, the chunk in hand's progress
@@ -239,9 +240,9 @@ function C.Read()
 		end
 	end
 	table.sort(queue, function(a, b) return a > b end)
-	local log = { began = GetTime(), chunks = #queue, bytes = total, work = 0, frames = 0, fight = 0 }
+	local log = { began = GetTime(), chunks = #queue, bytes = total, work = 0, frames = 0 }
 	C.LoadLog.read = log
-	reading = CreateFrame("Frame")
+	reading = true
 	local read, chunk, whose, indoors -- the chunk being read, its session's nameplate settings and character, inside an instance
 	local scope -- the UI session being read: the time of the login or reload that began it (chunks run oldest first)
 	local held -- the holidays on as the chunk's header or its last events line gave them (nil: unknown)
@@ -259,13 +260,9 @@ function C.Read()
 		take(rec, time, whose, (chunk or G.Plates()).reach, indoors, scope, held)
 	end
 	local size = 0 -- the chunk in hand's bytes
-	reading:SetScript("OnUpdate", function(self)
-		if InCombatLockdown() then
-			log.fight = log.fight + 1
-			return
-		end
+	WC.Background(function(stop)
 		local start = debugprofilestop()
-		local function spent() return debugprofilestop() - start >= BUDGET end
+		local function spent() return debugprofilestop() >= stop end
 		while (read or #queue > 0) and not spent() do
 			if not read then
 				local text = HarvestDB.chunks[table.remove(queue)]
@@ -279,11 +276,11 @@ function C.Read()
 			end
 		end
 		log.frames, log.work = log.frames + 1, log.work + debugprofilestop() - start
-		if read or #queue > 0 then return end
-		self:SetScript("OnUpdate", nil)
+		if read or #queue > 0 then return false end
 		log.ended = GetTime()
 		ready = true
 		tell()
+		return true
 	end)
 end
 function C.Ready() return ready end
@@ -315,7 +312,6 @@ end)
 local reads = {}   -- uiMapID -> "reading", "read", or "partial" (some tiles unread)
 local jobs = {}    -- { map, m, inst, top, left, tiles, found, unknown, partial, own }, oldest first
 local reaches = {} -- instance map -> { handle (Sources.Reach's), done }
-local reader
 
 -- the walked points on instance map inst, in its world frame: a reach's seeds
 local function seedsOn(inst)
@@ -359,10 +355,11 @@ local function finish(job)
 	reads[job.map] = job.partial and "partial" or "read"
 	tell()
 end
-local function readTiles(self)
-	if InCombatLockdown() or not ready then return end
-	local start = debugprofilestop()
-	local function left() return BUDGET - (debugprofilestop() - start) end
+-- the maps' tiles read as background work (WC.Background: its stop the frame's one budget); true
+-- once none is left
+local function readTiles(stop)
+	if not ready then return false end
+	local function left() return stop - debugprofilestop() end
 	while jobs[1] and left() > 0 do
 		local job = jobs[1]
 		local r = reaches[job.inst]
@@ -372,7 +369,7 @@ local function readTiles(self)
 		end
 		if r.handle and not r.done then
 			local done = r.handle.Step(left())
-			if done == false then return end
+			if done == false then return false end
 			-- nil: no reach now (its walking data not in memory): this read goes without, the next tries again
 			r.done = done
 			if not done then reaches[job.inst] = nil end
@@ -380,7 +377,7 @@ local function readTiles(self)
 		local tile = job.tiles[#job.tiles]
 		if tile then
 			local s, x0, y0, cs, cells, spread, floors = C.Sources.Ground(job.inst, tile.x, tile.y, r.done and r.handle or nil, left())
-			if s == true then return end
+			if s == true then return false end
 			table.remove(job.tiles)
 			if s == nil then
 				job.partial = true
@@ -393,7 +390,7 @@ local function readTiles(self)
 			finish(job)
 		end
 	end
-	if not jobs[1] then self:SetScript("OnUpdate", nil) end
+	return not jobs[1]
 end
 function C.Walk(map)
 	if reads[map] == "reading" or reads[map] == "read" or not C.Map(map) then return end
@@ -415,8 +412,7 @@ function C.Walk(map)
 	end)
 	reads[map] = "reading"
 	jobs[#jobs + 1] = job
-	reader = reader or CreateFrame("Frame")
-	reader:SetScript("OnUpdate", readTiles)
+	WC.Background(readTiles)
 end
 
 -- whether the walking maps put ground one can walk under the point east, south (yards) of map:

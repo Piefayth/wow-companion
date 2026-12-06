@@ -1,5 +1,6 @@
 -- Background work, one owner and one budget a frame (a list laid on past its view, the auction
--- catalogue built and its orders sorted, a list's rows made, a search matched): each a job that does
+-- catalogue built and its orders sorted, a list's rows made, a search matched, the journal read, the
+-- walking maps' tiles, the Compendium's places, index and readers): each a job that does
 -- what it can before the clock passes the stop it is given and says whether it is done. Several
 -- slicers, each with a budget of its own, together took 9 to 12 ms of one frame (2026-12-05); here
 -- they take turns within WC.SLICE ms, the first job of a frame the one after the last frame's last.

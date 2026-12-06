@@ -105,13 +105,12 @@ local FX = { ix = C.Find.New(), dirty = {}, q = {}, qh = 1, qt = 0, built = fals
 -- Where entry e stands on map: T.Places' answer for a creature, its spots (B.ObjectSpots) for an
 -- object; nil when it has none there. A creature's is solved once, kept, and solved again when a
 -- record of it comes and a row asks, a few milliseconds a draw (stale until then: the old place
--- answers). One never solved is queued and solved a few milliseconds a frame (BUDGET: the first
+-- answers). One never solved is queued and solved a few milliseconds a frame (the slice: the first
 -- solves of a crowded map's creatures took 420 ms in Lua 5.1 on Orgrimmar's journal, 2026-12-04;
 -- once solved, 6 ms), never at once on the cursor's path: placeOf(e, map) queues it and says it is
 -- pending (nil, true). Whether something is being found is asked of places, the one truth (a
 -- count kept beside them leaked when a place was solved outside the queue: five views said
 -- "finding" for the rest of the session, the critique's fourth round).
-local BUDGET = 4 -- milliseconds a frame
 local places, stale, placeKeys = {}, {}, {} -- npc:map -> T.Places' answer (false: none); -> true: stale; npc -> { key, ... }
 local heats = {} -- npc:map -> T.Occupancy's answer as last made (false: none), shown while it is made again
 -- The queue: two counters, head and tail (never a length asked of a table with holes: Lua 5.1's
@@ -165,17 +164,21 @@ local function onZone(rec)
 		{ __index = rec })
 end
 -- The solver: one creature's place at a time (a job), T.Places run in a coroutine that yields
--- after any life or sighting once the slice's BUDGET is spent, so no first solve takes more than
+-- after any life or sighting once the slice is spent, so no first solve takes more than
 -- a slice of a frame however much of a creature the journal holds (the guards' took 100 ms at once
 -- on Orgrimmar's journal, the critique's fourth round). The job in hand finishes first, whoever
 -- resumes it: the queue of places never solved, a slice each frame (solve), or the stale ones rows
 -- of the list shown asked for, a slice each draw (resolve: never each frame, since in a crowd
--- records keep coming). Both share one slice a frame (the page's OnUpdate counts the frames). A
--- place's staleness is taken as its job starts, so a record during the job marks it stale again.
+-- records keep coming). Both share the one slice a frame of background work (WC.Background: every
+-- slicer's turn within one budget; the Compendium's own budget beside the journal reader's and
+-- WC.Background's made frames of 10.8 ms, tools/load_all.py, 2026-12-05): sliceEnd is its stop,
+-- set as the Compendium's job begins (UI.work, below). A place's staleness is taken as its job
+-- starts, so a record during the job marks it stale again.
 local job          -- { q = { e, map, key }, co }
-local sliceStart, sliceFrame, frameNo = 0, -1, 0
+local sliceEnd, frameNo = 0, 0 -- the slice's stop; the Compendium job's turns, counted
+local function spent() return debugprofilestop() >= sliceEnd end
 local function pace()
-	if debugprofilestop() - sliceStart >= BUDGET then coroutine.yield() end
+	if spent() then coroutine.yield() end
 end
 -- two of T.Places' answers the same: the same spots, areas and tiers' sizes, in order
 local function circles(a, b)
@@ -223,9 +226,8 @@ C.BookPrepare = prepare
 -- jobs from nextItem() (nil: none left) until the slice is spent; true when one finished new or
 -- different (the page is drawn again)
 local function work(nextItem)
-	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
 	local any = false
-	while debugprofilestop() - sliceStart < BUDGET do
+	while not spent() do
 		if not job then
 			local q = nextItem()
 			if not q then return any end
@@ -277,11 +279,8 @@ end
 -- a slice of the heat map in hand (or the tiers, open edge or view it makes), none once the frame's
 -- slice is spent; true when it finished
 local function heatWork()
-	-- never in a fight: its tiers and open edge ask the walking maps, which a fight holds (a fight's
-	-- frames are the player's)
-	if not heatJob or InCombatLockdown() then return false end
-	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
-	if debugprofilestop() - sliceStart >= BUDGET then return false end
+	if not heatJob then return false end
+	if spent() then return false end
 	local hk, t0 = heatJob.key, debugprofilestop()
 	local ok, h = coroutine.resume(heatJob.co)
 	HW = HW or {}
@@ -486,7 +485,9 @@ local function placeOf(e, map)
 	end
 	return p or nil
 end
--- the stale places asked for, a slice of solving (once a draw); true when one finished
+-- the stale places asked for, a slice of solving (once a draw: resolveWanted, which the background's
+-- next turn takes); true when one finished
+local resolveWanted = false
 local function resolve()
 	return work(function()
 		for key, q in pairs(restale) do
@@ -548,7 +549,7 @@ C.OnRecord(function(rec, time, character)
 		FX.mark(e)
 		-- a hit's row made ahead says what it said then: made again at the draw
 		for _, l in ipairs(FX.top or {}) do if l.e == e then l.base = nil end end
-		if C.BookWarm and C.Ready() then C.BookWarm:Show() end
+		if C.Ready() then C.BookWork() end
 		-- a row shown says something else for it, or a list shown may hold it now (rowSaying: what its
 		-- row would say in the place shown, nil where that place holds no row of it)
 		local said, saying = rowSaid[key], rowSaying(e)
@@ -992,7 +993,7 @@ function FX.arrived(t, id)
 	if not holders then return end
 	t[id] = nil
 	for _, e in pairs(holders) do FX.mark(e) end
-	if C.BookWarm and C.Ready() then C.BookWarm:Show() end
+	if C.Ready() then C.BookWork() end
 end
 
 -- what a thing is, in words a player searches by (the service field's besides its services)
@@ -1064,7 +1065,6 @@ function FX.work()
 	-- of their own (both kinds' at once as pairs, with every entry marked again after, were frames of
 	-- 9 and 18 ms as the journal read ended, tools/load_all.py, 2026-12-05)
 	if not FX.claimsDone then
-		if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
 		local kinds = FX.CLAIM_KINDS
 		FX.claimKind = FX.claimKind or 1
 		local kind = kinds[FX.claimKind]
@@ -1073,7 +1073,7 @@ function FX.work()
 			return
 		end
 		local ids = FX.claimIds
-		while FX.claimAt <= #ids and debugprofilestop() - sliceStart < BUDGET do
+		while FX.claimAt <= #ids and not spent() do
 			local id = ids[FX.claimAt]
 			FX.claimAt = FX.claimAt + 1
 			local c = kind == "npc" and C.Claims.Npc(id) or C.Claims.Object(id)
@@ -1110,8 +1110,7 @@ function FX.work()
 			FX.mark(e)
 		end
 	end
-	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
-	while FX.qh <= FX.qt and debugprofilestop() - sliceStart < BUDGET do
+	while FX.qh <= FX.qt and not spent() do
 		local key = FX.q[FX.qh]
 		FX.q[FX.qh] = nil
 		FX.qh = FX.qh + 1
@@ -1647,9 +1646,8 @@ end
 function MK.work()
 	if not MK.queue or MK.qi > #MK.queue then return false end
 	if not (nav:Top().place.set == "market") then return false end
-	local t0 = debugprofilestop()
 	local house = MK.house()
-	while MK.qi <= #MK.queue and debugprofilestop() - t0 < 3 do
+	while MK.qi <= #MK.queue and not spent() do
 		local id = MK.queue[MK.qi]
 		MK.summary[id] = MK.facts(house, id)
 		MK.qi = MK.qi + 1
@@ -2025,16 +2023,15 @@ end
 function FX.searchWork()
 	local job = FX.job
 	if not job then return false end
-	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
 	local F = C.Find
 	if not job.m then
-		if debugprofilestop() - sliceStart >= BUDGET then return false end
+		if spent() then return false end
 		job.m = F.Match(FX.ix, job.text)
 		return false
 	end
 	local pmap, px, py = player()
 	local keys = job.m.keys
-	while job.i <= #keys and debugprofilestop() - sliceStart < BUDGET do
+	while job.i <= #keys and not spent() do
 		local key = keys[job.i]
 		job.i = job.i + 1
 		local e = FX.entryOf(key)
@@ -2065,7 +2062,7 @@ function FX.searchWork()
 		table.sort(top, F.Before)
 		job.r = 1
 	end
-	while job.r <= #top and debugprofilestop() - sliceStart < BUDGET do
+	while job.r <= #top and not spent() do
 		local l = top[job.r]
 		job.r = job.r + 1
 		if l.e then
@@ -3937,9 +3934,8 @@ end
 -- the layers waiting, laid in the page's slice, first in it (what is shown); true when it laid
 function UI.layWork()
 	if not (laid.jobs and laid.jobs[1]) then return false end
-	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
 	local done = false
-	while laid.jobs[1] and debugprofilestop() - sliceStart < BUDGET do
+	while laid.jobs[1] and not spent() do
 		local l = laid.jobs[1]
 		local t0 = debugprofilestop()
 		local ok, err = coroutine.resume(l.co)
@@ -4484,7 +4480,6 @@ end
 -- from its middle out, then the margin round them, a few milliseconds a frame (UI.fogMore; the whole
 -- at once made the Map's push 8 to 10 ms on the real journal, 5 of them the fog).
 UI.FOG_SPAN = 1.4
-UI.FOG_MS = 2 -- the margin's share of a frame
 UI.FOG_VIEW_MS = 3 -- the view's share of the frame that pushes the Map
 UI.fogLaid = {}
 -- one row's pieces from column c0 to c1, after the n laid (UI.fogCtx: the map and the scale laid at)
@@ -4525,13 +4520,13 @@ function UI.fogRow(row, c0, c1)
 		t:SetPoint("BOTTOMRIGHT", UI.fog, "TOPLEFT", math.min((b + 1) * x.cw / 2, x.CW), -math.min(top + x.ch / 2, x.CH))
 	end)
 end
--- the rows still to lay (UI.fogCtx.left: { row, c0, c1 } each), a slice of a frame (ms, else
--- UI.FOG_MS); the laid bounds grown to the whole once none is left
+-- the rows still to lay (UI.fogCtx.left: { row, c0, c1 } each), ms of them at once (the view's), else
+-- in the background's slice; the laid bounds grown to the whole once none is left
 function UI.fogMore(ms)
 	local x = UI.fogCtx
 	if not (x and x.left) then return end
 	local t0 = debugprofilestop()
-	while x.at <= #x.left and debugprofilestop() - t0 < (ms or UI.FOG_MS) do
+	while x.at <= #x.left and (ms and debugprofilestop() - t0 < ms or not ms and not spent()) do
 		local seg = x.left[x.at]
 		x.at = x.at + 1
 		UI.fogRow(seg[1], seg[2], seg[3])
@@ -4568,7 +4563,7 @@ function UI.drawFog()
 		local x = { m = m, clear = C.Clear(map), cw = cw, ch = ch, CW = f.CW, CH = f.CH, n = 0, left = {}, at = 1 }
 		UI.fogCtx = x
 		-- the view's rows first, from its middle out, then the margin: as many as UI.FOG_VIEW_MS of this
-		-- frame holds now, the rest UI.FOG_MS a frame after (cells of REACH / sqrt 2, three times the
+		-- frame holds now, the rest in the background's slice after (cells of REACH / sqrt 2, three times the
 		-- old count, made laying the whole view 8 ms of the Map's push on the real journal)
 		local mid = math.floor((r0 + r1) / 2)
 		for k = 0, 2 * (r1 - r0) do
@@ -5278,7 +5273,7 @@ local function draw()
 	M.nearestMemo = {}
 	if not (page and page:IsVisible()) then return end
 	C.BookDraws = C.BookDraws + 1
-	resolve()
+	resolveWanted = true
 	local ent = nav:Top()
 	local model = M.of(ent)
 	UI.model = model
@@ -5920,17 +5915,22 @@ function GD.start(sub)
 end
 C.BookGuide = GD -- the window test walks the player through a guide
 C.BookDuring = FX.during -- and reads what a holiday's creature says
--- Ready before the first look (the player, 2026-12-04): once the journal is read, the places of
--- the creatures seen on the player's map are solved while the page is hidden, the page's own slice
--- a frame (BUDGET), out of a fight, and again for a map the player comes to; shown, the page's
--- OnUpdate solves instead (never two slices in one frame). It sleeps while nothing is left.
+-- The Compendium's background work, one job of WC.Background's (its slice the frame's one budget,
+-- out of a fight): while the page is shown, its readers, layers and heat map (UI.pageWork, set as
+-- the page is built); while it is hidden, ready before the first look (the player, 2026-12-04):
+-- once the journal is read, the places of the creatures seen on the player's map are solved, and
+-- again for a map the player comes to, and the search's index built. It sleeps while nothing is
+-- left; C.BookWork() wakes it.
 do
-	local warm = CreateFrame("Frame")
-	C.BookWarm = warm
 	local warmedMap
-	warm:SetScript("OnUpdate", function(self)
-		if InCombatLockdown() or not C.Ready() then return end
-		if page and page:IsVisible() then return self:Hide() end
+	local function background(stop)
+		sliceEnd = stop
+		frameNo = frameNo + 1
+		if page and page:IsVisible() and UI.pageWork then
+			UI.pageWork()
+			return false -- shown, it works every frame the page is open
+		end
+		if not C.Ready() then return true end -- the journal's end wakes it (C.OnSeen, below)
 		local map = player()
 		if map and map ~= warmedMap then
 			warmedMap = map
@@ -5944,22 +5944,24 @@ do
 			-- what a map's places cost to find in the background (C.LoadLog, for a look through the strip)
 			C.LoadLog.warm = { map = map, began = GetTime(), places = n, frames = 0 }
 		end
-		frameNo = frameNo + 1
 		solve()
 		FX.work()
 		local log = C.LoadLog.warm
 		if log and not log.ended then log.frames = log.frames + 1 end
 		if not job and qHead > qTail and FX.qh > FX.qt then
 			if log and not log.ended then log.ended = GetTime() end
-			self:Hide()
+			return true
 		end
-	end)
-	warm:RegisterEvent("PLAYER_ENTERING_WORLD")
-	warm:RegisterEvent("ZONE_CHANGED_NEW_AREA")
-	warm:RegisterEvent("ZONE_CHANGED")
-	warm:RegisterEvent("ZONE_CHANGED_INDOORS")
-	warm:SetScript("OnEvent", function(self) self:Show() end)
-	C.OnSeen(function() if C.Ready() then warm:Show() end end)
+		return false
+	end
+	function C.BookWork() WC.Background(background) end
+	local wake = CreateFrame("Frame")
+	wake:RegisterEvent("PLAYER_ENTERING_WORLD")
+	wake:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+	wake:RegisterEvent("ZONE_CHANGED")
+	wake:RegisterEvent("ZONE_CHANGED_INDOORS")
+	wake:SetScript("OnEvent", C.BookWork)
+	C.OnSeen(function() if C.Ready() then C.BookWork() end end)
 end
 -- The search's box: a box of ours over Home's search row (UIParent's, made at load and anchored to
 -- the protected window, so the controller's keyboard writes into no box inside a protected frame;
@@ -6430,33 +6432,19 @@ WC.Companion.AddTab("Compendium", function(p)
 	local function setCircle() p.pad.circle = (nav:Depth() > 1 and UI.pop) or (FX.asked() and FX.clear) or nil end
 	-- while shown: the arrow and the map's framing as the player moves and turns (E.follow); the page again when a record of what it
 	-- shows came, the player's map changed, a row's distance would read differently, places it waits
-	-- on were found, or the page was sized; each frame a slice of solving
+	-- on were found, or the page was sized; the work in the background's slice (UI.pageWork)
 	local since = 0
-	local solved = false
-	local tick
-	-- each frame the page's tick and a slice of the heat map in hand (the shown creature's tiers,
-	-- occupancy, view, open edge), the preview drawn once it is made, in one frame's slice that began
-	-- with the frame: every other frame the heat map's first, else the tick's readers' (a reader busy
-	-- every frame left the shown creature's tiers none: Bounty Hunter Kolark's page never drew them in
-	-- Orgrimmar, 2026-12-05). A frame the heat map worked in first draws the page at the next, and
-	-- after the tick it gets none after a draw (a draw after a heat slice ran a frame of typing to
-	-- 9 ms, book_replay, 2026-12-05)
-	p:SetScript("OnUpdate", WC.Perf.Wrap("Compendium tick", function(_, elapsed)
-		frameNo = frameNo + 1
-		sliceFrame, sliceStart = frameNo, debugprofilestop()
+	local solved, heated = false, false
+	-- the page's share of the background (the Compendium's job): every other turn the heat map in
+	-- hand first (the shown creature's tiers, occupancy, view, open edge), else after the rest (a
+	-- reader busy every frame left the shown creature's tiers none: Bounty Hunter Kolark's page never
+	-- drew them in Orgrimmar, 2026-12-05); the shown thing's layers (UI.layWork: what is shown), then
+	-- each reader's slice (L: the one owner of what is arriving), the fog's margin, and the stale
+	-- places a draw asked for (resolveWanted). What it brought the page draws at its next tick: places
+	-- found patch their rows, anything else the list anew, a heat map made its preview
+	function UI.pageWork()
 		local heatFirst = frameNo % 2 == 0 and heatJob ~= nil
-		if heatFirst and heatWork() then UI.drawShown() end
-		tick(elapsed, heatFirst)
-		if not heatFirst and heatWork() then UI.drawShown() end
-	end))
-	function tick(elapsed, noDraw)
-		setCircle()
-		E.follow()
-		drawArrow()
-		-- the shown thing's layers laid first (UI.layWork: what is shown), then each reader's slice
-		-- (L: the one owner of what is arriving); one that brought something the page shows draws
-		-- it: places found patch their rows (below), anything else the list anew; what the page
-		-- waited on having all arrived, drawn in this frame, never at the next tick
+		if heatFirst and heatWork() then heated = true end
 		UI.layWork()
 		for _, r in ipairs(L.R) do
 			if r.work and r.work() then
@@ -6464,11 +6452,27 @@ WC.Companion.AddTab("Compendium", function(p)
 			end
 		end
 		UI.fogMore()
+		if resolveWanted then
+			resolveWanted = false
+			solved = resolve() or solved
+		end
+		if not heatFirst and heatWork() then heated = true end
+	end
+	p:SetScript("OnUpdate", WC.Perf.Wrap("Compendium tick", function(_, elapsed)
+		-- its work queued in the background while it is shown (a job's error drops it from the queue)
+		C.BookWork()
+		setCircle()
+		E.follow()
+		drawArrow()
+		if heated then
+			heated = false
+			UI.drawShown()
+		end
 		since = since + elapsed
 		if UI.arriving and not C.BookFinding() then since = 0.5 end
-		if since < 0.5 or noDraw then return end
+		if since < 0.5 then return end
 		since = 0
-		solved = resolve() or solved
+		resolveWanted = true
 		local map, x, y = player()
 		local moved = x and (x ~= UI.drawnX or y ~= UI.drawnY) and UI.wordsMoved(map, x, y)
 		if listDirty or map ~= UI.drawnMap or UI.arriving or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
@@ -6484,11 +6488,11 @@ WC.Companion.AddTab("Compendium", function(p)
 			wipe(touched)
 		end
 		if moved then UI.retext(map, x, y) end
-	end
+	end))
 	p:HookScript("OnHide", function()
 		L.W.reset()
 		FX.done(true)
-		C.BookWarm:Show()
+		C.BookWork()
 	end)
 	p:HookScript("OnShow", function()
 		C.Read()

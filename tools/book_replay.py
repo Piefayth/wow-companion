@@ -180,8 +180,10 @@ end
 -- going back; a fight of half a second at the 50th frame holds the read (never in a fight)
 local reading, backwards, said, lastDone = 0, 0, {}, -1
 local fighting = InCombatLockdown
+local held, fightAt = 0, nil -- the fight's frames the read stood still in, and where it stood as the fight began
 while not C.Ready() and reading < 20000 do
-	if reading == 50 then InCombatLockdown = function() return true end end
+	if reading == 50 then InCombatLockdown = function() return true end fightAt = C.ReadProgress() end
+	if reading > 50 and reading <= 80 and C.ReadProgress() == fightAt then held = held + 1 end
 	if reading == 80 then InCombatLockdown = fighting end
 	frames(1, 1 / 60)
 	reading = reading + 1
@@ -197,14 +199,14 @@ InCombatLockdown = fighting
 if reading > 0 then
 	local log = C.LoadLog.read
 	say("  the journal read in %d frames (%.1f s at 60 a second), %d of them held by a fight; %d chunks, %.0f KB, %.0f ms of its own work in %d frames",
-		reading, reading / 60, log.fight, log.chunks, log.bytes / 1024, log.work, log.frames)
+		reading, reading / 60, held, log.chunks, log.bytes / 1024, log.work, log.frames)
 	say("  while it read, the page said: %s", (function()
 		local o = {}
 		for w, n in pairs(said) do o[#o + 1] = ("%q %d frames"):format(w, n) end
 		return #o > 0 and table.concat(o, ", ") or "nothing of a wait"
 	end)())
 	if backwards > 0 then wrong("%s: the journal's bar went back %d times", TAG, backwards) end
-	if log.fight ~= 30 then wrong("%s: a fight of 30 frames held the read %d frames", TAG, log.fight) end
+	if held ~= 30 then wrong("%s: a fight of 30 frames held the read %d frames", TAG, held) end
 	if not said["reading your journal"] then wrong("%s: the tab, open as the journal was read, never said so", TAG) end
 	local after, on = 0, nil
 	for _ = 1, 4000 do
