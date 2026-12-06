@@ -1,4 +1,4 @@
--- World of Warcraft 1.60.1 build 70862
+-- World of Warcraft 1.60.1 build 71309
 APIDocumentation_LoadUI
 AbbreviateLargeNumbers
 AbbreviateNumbers
@@ -820,6 +820,7 @@ C_BattleNet.InviteFriend
 C_BattleNet.IsBattleNetFriendsListEnabled
 C_BattleNet.IsBattleNetFriendsListSupported
 C_BattleNet.IsFriendTagSupportedForCurrentGameType
+C_BattleNet.IsGameAccountOnSameRealm
 C_BattleNet.SearchFriends
 C_BattleNet.SendGameData
 C_BattleNet.SendTitleFriendInviteByName
@@ -3097,6 +3098,7 @@ C_Macro.RunMacroText
 C_Mail.CanCheckInbox
 C_Mail.GetCraftingOrderMailInfo
 C_Mail.HasInboxMoney
+C_Mail.IsCODEnabled
 C_Mail.IsCommandPending
 C_Mail.SetOpeningAll
 C_MajorFactions.GetCurrentRenownLevel
@@ -4674,6 +4676,7 @@ C_TradeSkillUI.GetTradeSkillLineForRecipe
 C_TradeSkillUI.GetTradeSkillListLink
 C_TradeSkillUI.GetTradeSkillTexture
 C_TradeSkillUI.HasFavoriteOrderRecipes
+C_TradeSkillUI.HasNoReagentCost
 C_TradeSkillUI.IsAnyRecipeFromSource
 C_TradeSkillUI.IsDataSourceChanging
 C_TradeSkillUI.IsEnchantTargetValid
@@ -7418,6 +7421,7 @@ GetParryChance
 GetParryChanceFromAttribute
 GetPartyAssignment
 GetPartyCategoryFromChannelType
+GetPartyInviteString
 GetPartyLFGBackfillInfo
 GetPartyLFGID
 GetPendingGlyphName
@@ -7634,6 +7638,7 @@ GetTableColor
 GetTalentInfoByID
 GetTalentInfoBySpecialization
 GetTalentLink
+GetTalentMicroButton
 GetTalentTierInfo
 GetTargetTradeCurrency
 GetTargetTradeMoney
@@ -8151,11 +8156,13 @@ IsSpellKnown
 IsSpellKnownOrOverridesKnown
 IsSpellValidForPendingGlyph
 IsStackableAction
+IsStarterTalentTutorialEnabled
 IsStealthed
 IsStoryQuest
 IsSubmerged
 IsSummonConfirmationDialogVisible
 IsSwimming
+IsTalentTutorialEnabled
 IsTargetLoose
 IsTestBuild
 IsThreatWarningEnabled
@@ -8373,6 +8380,7 @@ MainMenuBarPerformanceBarFrame_OnEnter
 MainMenuBarPerformanceBarFrame_UseDetailedTooltip
 MainMenuMicroButton_AreAlertsEnabled
 MainMenuMicroButton_GetAlertPriority
+MainMenuMicroButton_GetPlayerSpellsAlertButtons
 MainMenuMicroButton_HideAlert
 MainMenuMicroButton_Init
 MainMenuMicroButton_SetAlertsEnabled
@@ -9010,8 +9018,14 @@ PlayerBuffTimerManager_UpdateTimers
 PlayerBuffTimer_OnUpdate
 PlayerCanTeleport
 PlayerChoiceFrame_TryShow
+PlayerChoiceGetTextureKitInfo
+PlayerChoiceToggle_GetActiveToggle
+PlayerChoiceToggle_ShouldShow
 PlayerChoiceToggle_TryShow
 PlayerChoice_LoadUI
+PlayerChoice_SetupWidgets
+PlayerChoice_WidgetInit
+PlayerChoice_WidgetsLayout
 PlayerEffectiveAttackPower
 PlayerFrame_AdjustAttachments
 PlayerFrame_AttachCastBar
@@ -9737,7 +9751,6 @@ ShouldDisplayRaidRolesInSocialFrame
 ShouldDisplayStoryModeTooltipInSocialFrame
 ShouldRestedXpBarDisplayWhenOverflowing
 ShouldShowArenaParty
-ShouldShowBattlePetIcon
 ShouldShowExpansionUpgradeBanner
 ShouldShowFollowerAbilityBorder
 ShouldShowILevelInFollowerList

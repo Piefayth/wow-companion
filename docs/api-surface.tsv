@@ -828,6 +828,7 @@ C_BattleNet.InviteFriend	change	yes		AllowedWhenUntainted	5	5		C_BattleNet.Invit
 C_BattleNet.IsBattleNetFriendsListEnabled	read	yes			2	2		C_BattleNet.IsBattleNetFriendsListEnabled() -> isBattleNetFriendsListEnabled: bool
 C_BattleNet.IsBattleNetFriendsListSupported	read	yes			2	2		C_BattleNet.IsBattleNetFriendsListSupported() -> isBattleNetFriendsListSupported: bool
 C_BattleNet.IsFriendTagSupportedForCurrentGameType	read	yes		AllowedWhenUntainted	1	1		C_BattleNet.IsFriendTagSupportedForCurrentGameType(friendTag: BattleNetFriendTag) -> isFriendTagSupportedForCurrentGameType: bool
+C_BattleNet.IsGameAccountOnSameRealm	read	yes		AllowedWhenUntainted	2	2		C_BattleNet.IsGameAccountOnSameRealm(id: number) -> isOnSameRealm: bool
 C_BattleNet.SearchFriends	restricted	yes	HasRestrictions	AllowedWhenUntainted	1	1		C_BattleNet.SearchFriends(searchInfo: AuroraFriendsSearchInfo) -> friendsData: table
 C_BattleNet.SendGameData	change	yes		AllowedWhenUntainted	1	1		C_BattleNet.SendGameData(gameAccountID: number, prefix: stringView, data: stringView) -> result: SendAddonMessageResult
 C_BattleNet.SendTitleFriendInviteByName	restricted	yes	HasRestrictions	AllowedWhenUntainted	3	3		C_BattleNet.SendTitleFriendInviteByName(name: cstring)
@@ -3105,6 +3106,7 @@ C_Macro.RunMacroText	restricted	yes	HasRestrictions	AllowedWhenUntainted	1	1	not
 C_Mail.CanCheckInbox	read	yes			1	1		C_Mail.CanCheckInbox() -> canCheckInbox: bool, secondsUntilAllowed: number
 C_Mail.GetCraftingOrderMailInfo	read	yes		AllowedWhenUntainted	2	2		C_Mail.GetCraftingOrderMailInfo(inboxIndex: luaIndex) -> info: CraftingOrderMailInfo?
 C_Mail.HasInboxMoney	read	yes		AllowedWhenUntainted	1	1		C_Mail.HasInboxMoney(inboxIndex: luaIndex) -> inboxItemHasMoneyAttached: bool
+C_Mail.IsCODEnabled	read	yes			2	2		C_Mail.IsCODEnabled() -> isCODEnabled: bool
 C_Mail.IsCommandPending	read	yes			1	1		C_Mail.IsCommandPending() -> isCommandPending: bool
 C_Mail.SetOpeningAll	change	yes		AllowedWhenUntainted	2	2		C_Mail.SetOpeningAll(openingAll: bool)
 C_MajorFactions.GetCurrentRenownLevel	read	yes		AllowedWhenUntainted	7	8		C_MajorFactions.GetCurrentRenownLevel(majorFactionID: number) -> level: number
@@ -4682,6 +4684,7 @@ C_TradeSkillUI.GetTradeSkillLineForRecipe	read	no			2	2
 C_TradeSkillUI.GetTradeSkillListLink	read	no			3	3		
 C_TradeSkillUI.GetTradeSkillTexture	read	no			6	6		
 C_TradeSkillUI.HasFavoriteOrderRecipes	read	yes			2	2		C_TradeSkillUI.HasFavoriteOrderRecipes() -> hasFavorites: bool
+C_TradeSkillUI.HasNoReagentCost	read	yes		AllowedWhenUntainted	2	2		C_TradeSkillUI.HasNoReagentCost(recipeID: number) -> hasNoReagentCost: bool
 C_TradeSkillUI.IsAnyRecipeFromSource	read	no			4	4		
 C_TradeSkillUI.IsDataSourceChanging	read	no			2	2		
 C_TradeSkillUI.IsEnchantTargetValid	dormant	yes		AllowedWhenUntainted	0	0		C_TradeSkillUI.IsEnchantTargetValid(recipeID: number, itemGUID: WOWGUID, craftingReagents: table?) -> valid: bool
@@ -7771,6 +7774,7 @@ GetParryChance	secret	yes	SecretWhenUnitStatsRestricted		2	2		GetParryChance() -
 GetParryChanceFromAttribute	secret	yes	SecretWhenUnitStatsRestricted		1	1		GetParryChanceFromAttribute() -> result: number
 GetPartyAssignment	read	no			8	8		
 GetPartyCategoryFromChannelType	blizzard-lua	no			2	4		
+GetPartyInviteString	blizzard-lua	no			3	3		
 GetPartyLFGBackfillInfo	dormant	no			0	1		
 GetPartyLFGID	read	no			5	7		
 GetPendingGlyphName	read	no			2	2		
@@ -7987,6 +7991,7 @@ GetTableColor	blizzard-lua	no			5	5
 GetTalentInfoByID	dormant	no			0	0		
 GetTalentInfoBySpecialization	dormant	no			0	0		
 GetTalentLink	dormant	no			0	0		
+GetTalentMicroButton	blizzard-lua	no			5	5		
 GetTalentTierInfo	read	no			1	2		
 GetTargetTradeCurrency	dormant	no			0	0		
 GetTargetTradeMoney	read	no			3	3		
@@ -8572,11 +8577,13 @@ IsSpellKnown	blizzard-lua	no			1	1
 IsSpellKnownOrOverridesKnown	blizzard-lua	no			1	1		
 IsSpellValidForPendingGlyph	read	no			2	2		
 IsStackableAction	blizzard-lua	no			1	1		
+IsStarterTalentTutorialEnabled	blizzard-lua	no			3	3		
 IsStealthed	read	yes			1	1		IsStealthed() -> result: bool
 IsStoryQuest	dormant	no			0	0		
 IsSubmerged	read	yes		AllowedWhenUntainted	1	1		IsSubmerged(unit: UnitToken?) -> result: bool
 IsSummonConfirmationDialogVisible	blizzard-lua	no			2	3		
 IsSwimming	read	yes		AllowedWhenUntainted	3	3		IsSwimming(unit: UnitToken?) -> result: bool
+IsTalentTutorialEnabled	blizzard-lua	no			3	3		
 IsTargetLoose	read	yes			2	2		IsTargetLoose() -> isTargetLoose: bool
 IsTestBuild	read	yes			3	3		IsTestBuild() -> isTestBuild: bool
 IsThreatWarningEnabled	read	yes			1	1		IsThreatWarningEnabled() -> result: bool
@@ -8876,6 +8883,7 @@ MainMenuBarPerformanceBarFrame_OnEnter	blizzard-lua	no			3	3
 MainMenuBarPerformanceBarFrame_UseDetailedTooltip	blizzard-lua	no			8	9		
 MainMenuMicroButton_AreAlertsEnabled	blizzard-lua	no			4	4		
 MainMenuMicroButton_GetAlertPriority	blizzard-lua	no			3	3		
+MainMenuMicroButton_GetPlayerSpellsAlertButtons	blizzard-lua	no			3	3		
 MainMenuMicroButton_HideAlert	blizzard-lua	no			6	6		
 MainMenuMicroButton_Init	blizzard-lua	no			2	2		
 MainMenuMicroButton_SetAlertsEnabled	blizzard-lua	no			7	7		
@@ -9550,8 +9558,14 @@ PlayerBuffTimerManager_UpdateTimers	blizzard-lua	no			3	3
 PlayerBuffTimer_OnUpdate	blizzard-lua	no			3	3		
 PlayerCanTeleport	read	yes			3	3		PlayerCanTeleport() -> result: bool
 PlayerChoiceFrame_TryShow	blizzard-lua	no			2	2		
+PlayerChoiceGetTextureKitInfo	blizzard-lua	no			2	2		
+PlayerChoiceToggle_GetActiveToggle	blizzard-lua	no			6	6		
+PlayerChoiceToggle_ShouldShow	blizzard-lua	no			2	2		
 PlayerChoiceToggle_TryShow	blizzard-lua	no			3	3		
 PlayerChoice_LoadUI	blizzard-lua	no			3	3		
+PlayerChoice_SetupWidgets	blizzard-lua	no			3	3		
+PlayerChoice_WidgetInit	blizzard-lua	no			3	3		
+PlayerChoice_WidgetsLayout	blizzard-lua	no			3	3		
 PlayerEffectiveAttackPower	secret	yes	MayReturnNothing SecretWhenUnitStatsRestricted		0	0		PlayerEffectiveAttackPower() -> mainHandAttackPower: number, offHandAttackPower: number, rangedAttackPower: number, baseAttackPower: number, baseRangedAttackPower: number
 PlayerFrame_AdjustAttachments	blizzard-lua	no			3	3		
 PlayerFrame_AttachCastBar	blizzard-lua	no			4	4		
@@ -10312,7 +10326,6 @@ ShouldDisplayRaidRolesInSocialFrame	read	yes			1	1		ShouldDisplayRaidRolesInSoci
 ShouldDisplayStoryModeTooltipInSocialFrame	read	yes			2	2		ShouldDisplayStoryModeTooltipInSocialFrame() -> result: bool
 ShouldRestedXpBarDisplayWhenOverflowing	blizzard-lua	no			3	3		
 ShouldShowArenaParty	blizzard-lua	no			3	3		
-ShouldShowBattlePetIcon	unknown	no			0	0		
 ShouldShowExpansionUpgradeBanner	read	yes			1	1		ShouldShowExpansionUpgradeBanner() -> showUpgradeBanner: bool
 ShouldShowFollowerAbilityBorder	blizzard-lua	no			7	8		
 ShouldShowILevelInFollowerList	blizzard-lua	no			4	4		
