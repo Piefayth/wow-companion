@@ -1,5 +1,5 @@
-WoW Companion: Navigation, its data
-==================================
+WoW Companion: Travel, its data
+==============================
 
 TravelData.lua is made by tools/nav/travel.py in the WoW Companion repository from the game client's
 own tables (World of Warcraft (c) Blizzard Entertainment: names, places and tracks are Blizzard's).

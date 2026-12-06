@@ -1,6 +1,6 @@
 """Travel facts from the game client's own tables, for our own navigation: the flight masters' nodes and
 every flight path with its track, the boats' and zeppelins' courses and stops, the lifts' cycles and the
-dungeons' entrances, written as addon/WowCompanion_Nav/TravelData.lua (read by Travel.lua there).
+dungeons' entrances, written as addon/WowCompanion_Travel/TravelData.lua (read by Travel.lua there).
 
     python -I tools/nav/travel.py          builds and writes it, and prints what it holds
     build() -> the data as Python values (tools/test_travel.py holds the written file to it)
@@ -51,8 +51,8 @@ STOP = 2         # TaxiPathNode.Flags bit: the transport waits here, Delay secon
 DIRECT = 1.5     # seconds: a timed flight off its track by more is another track (a timing is whole seconds, its
                  # start and end each a moment of the game's: the 127 others' worst is 1.2)
 TRACK = 5.0      # yards: a drawn track's greatest distance from the path's own points
-OUT = os.path.join(ROOT, "addon", "WowCompanion_Nav", "TravelData.lua")
-LICENSE = os.path.join(ROOT, "addon", "WowCompanion_Nav", "LICENSE-DATA.txt")
+OUT = os.path.join(ROOT, "addon", "WowCompanion_Travel", "TravelData.lua")
+LICENSE = os.path.join(ROOT, "addon", "WowCompanion_Travel", "LICENSE-DATA.txt")
 
 
 def _side(r):
@@ -165,8 +165,8 @@ def build():
             "entrances": entrances}
 
 
-CREDIT = """WoW Companion: Navigation, its data
-==================================
+CREDIT = """WoW Companion: Travel, its data
+==============================
 
 TravelData.lua is made by tools/nav/travel.py in the WoW Companion repository from the game client's
 own tables (World of Warcraft (c) Blizzard Entertainment: names, places and tracks are Blizzard's).

@@ -1,6 +1,6 @@
 """Our travel facts and flight rules against what players recorded (python -I tools/test_travel.py; needs lupa).
 
-  1. addon/WowCompanion_Nav/TravelData.lua is what tools/nav/travel.py makes now (never stale, never edited
+  1. addon/WowCompanion_Travel/TravelData.lua is what tools/nav/travel.py makes now (never stale, never edited
      by hand), and loads under Lua 5.1 with Travel.lua; sides by anchors (Stormwind 2 Alliance's,
      Orgrimmar 23 Horde's); no node no flight names, no flight from a node to itself
   2. EG Link's players' timed direct flights: every one within travel.DIRECT of its track's yards at the
@@ -30,7 +30,7 @@ import luagame  # noqa: E402  (contained)
 import gamedata  # noqa: E402
 import travel  # noqa: E402
 
-NAV = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Nav")
+NAV = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Travel")
 LATE = 5.0      # seconds: a multi-hop time recorded shorter than ours by more is a timing begun late
 JUMP = 2000.0   # yards: no transport's course steps farther between two points of one leg (the client's
                 # spacing is under 2,000; the moves it marks TELEPORT are 4,500 and 13,685)
