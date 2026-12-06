@@ -58,11 +58,6 @@ FAVOR_PER_CRATE = {("Apprentice", 1): 5, ("Journeyman", 1): 10, ("Expert", 1): 1
 RUNS = 4000
 
 
-def gold(c):
-    c = int(round(c))
-    return "%dg%02ds" % (c // 10000, c // 100 % 100)
-
-
 # --- the game's tables -------------------------------------------------------------------------
 
 class Data:
@@ -594,27 +589,27 @@ def main(argv):
     # --- the words ---
     out = []
     out.append("skill %d -> %d; gold %s; Favor %d held, %d needed; %s scan %.1f h old"
-               % (skill, target, gold(st["gold"]), st["favor"], favor_need, game.house(),
+               % (skill, target, game.money(st["gold"]), st["favor"], favor_need, game.house(),
                   (time.time() - book.scan["taken"]) / 3600))
     for spell in order:
         rec = data.recipes[spell]
         mean, p90 = need[spell]
         n = net(rec)
         out.append("level with %s (yellow %d, grey %d): %.1f crafts typically, %d covers 9 in 10; net %s a craft"
-                   % (rec["name"], rec["yellow"], rec["grey"], mean, p90, gold(n)))
+                   % (rec["name"], rec["yellow"], rec["grey"], mean, p90, game.money(n)))
     others = []
     for rec in fillers:
         if rec["spell"] not in need and chance(rec, skill) > 0 and net(rec) is not None:
             others.append((net(rec) / chance(rec, skill), rec["name"]))
     for c, n in sorted(others)[:3]:
-        out.append("  runner-up at %d: %s, %s per expected point" % (skill, n, gold(c)))
+        out.append("  runner-up at %d: %s, %s per expected point" % (skill, n, game.money(c)))
     for i, s in enumerate(steps, 1):
         k = s["kind"]
         if k == "ah":
-            out.append("%d. buy %d %s at the auction house, %s" % (i, s["n"], data.name(s["item"]), gold(s["cost"])))
+            out.append("%d. buy %d %s at the auction house, %s" % (i, s["n"], data.name(s["item"]), game.money(s["cost"])))
         elif k == "vendor":
             at = st["npcname"].get(s["npc"], s["npc"]) if "npc" in s else "a vendor on the way (the route picks)"
-            price = "%d Merchant's Favor" % s["favor"] if s.get("favor") else gold(s["cost"])
+            price = "%d Merchant's Favor" % s["favor"] if s.get("favor") else game.money(s["cost"])
             out.append("%d. buy %d %s from %s, %s" % (i, s["n"], data.name(s["item"]), at, price))
         elif k == "fill":
             c = s["crates"]
@@ -638,7 +633,7 @@ def main(argv):
             out.append("%d. learn %s" % (i, data.name(s["pattern"])))
         elif k == "craft":
             out.append("%d. craft %s" % (i, data.recipes[s["spell"]]["name"]))
-    out.append("total to spend: %s of %s held" % (gold(total), gold(st["gold"])))
+    out.append("total to spend: %s of %s held" % (game.money(total), game.money(st["gold"])))
     for n in notes:
         out.append("note: " + n)
     print("\n".join(out))

@@ -598,14 +598,14 @@ def print_rates(recs, only=None):
                 first = (c.had, c.none)
                 print("    held loot: %s" % (pct(c.had, c.had + c.none) if sum(first) else "no corpse answered for with its tap read"))
             if c.opened.n:
-                print("    copper %.1f a corpse opened" % (c.opened.copper / c.opened.n))
+                print("    %s a corpse opened" % game.money(c.opened.copper / c.opened.n))
                 for line in item_lines(c.opened, first):
                     print(line)
     for (window, src, ident), t in sorted(other.items(), key=lambda e: (e[0][0], -e[1].n, str(e[0][2]))):
         if only:
             continue
         mixed = ", %d with their items mixed (coin only)" % t.mixed if t.mixed else ""
-        print("%s %s %s: %d windows%s, copper %.1f each" % (window, src, ident, t.n, mixed, t.copper / t.n))
+        print("%s %s %s: %d windows%s, %s each" % (window, src, ident, t.n, mixed, game.money(t.copper / t.n)))
         of = Tally()
         of.n, of.items = t.n - t.mixed, t.items
         for line in item_lines(of):
@@ -950,10 +950,10 @@ def costs(row):
 
 
 def by_reaction(prices):
-    """A row's prices by the NPC's reaction, when they differ: "; by reaction 4 500c, 6 450c"."""
+    """A row's prices by the NPC's reaction, when they differ: "; by reaction 4 5s, 6 4s50c"."""
     if len(set(prices.values())) < 2:
         return ""
-    return "; by reaction " + ", ".join("%s %dc" % ("?" if r is None else r, c) for r, c in
+    return "; by reaction " + ", ".join("%s %s" % ("?" if r is None else r, game.money(c)) for r, c in
                                         sorted(prices.items(), key=lambda e: (e[0] is None, e[0] or 0)))
 
 
@@ -966,7 +966,7 @@ def print_vendors(recs, only=None):
         shown = True
         print("npc %d:" % npc)
         for item, r in sorted(rows.items()):
-            print("    item %d: %dc for %d%s%s (seen %s)%s" % (item, r["price"], r["stack"], costs(r),
+            print("    item %d: %s for %d%s%s (seen %s)%s" % (item, game.money(r["price"]), r["stack"], costs(r),
                   "" if r["stock"] == -1 else ", stock %d" % r["stock"], when(r["at"]), by_reaction(r["prices"])))
     if not shown:
         print("no vendor list holds it yet")
@@ -1021,7 +1021,7 @@ def print_trainers(recs, only=None):
         for spell, r in sorted(rows.items()):
             need = ", ".join(p for p in ("level %s" % r["level"] if r["level"] else "",
                                          "skill %s" % r["rank"] if r["rank"] else "") if p)
-            cost = "?" if r["cost"] is None else "%dc" % r["cost"]
+            cost = "?" if r["cost"] is None else game.money(r["cost"])
             print("    spell %d: %s, %s%s (seen %s)%s" % (spell, cost, r["state"], ", needs " + need if need else "", when(r["at"]),
                   by_reaction(r["costs"])))
     if not shown:

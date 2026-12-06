@@ -7,7 +7,7 @@ snapshots (tools/auctions.py, where its client is set) are scans here too, ids
 scan and compares each house's last two:
 
   python -I tools/market.py sales [house] [n]   what left each house between its
-                                                last two scans, the top n by gold
+                                                last two scans, the top n by money
   python -I tools/market.py gaps [n]            stackable goods that sold on both
                                                 faction houses at different prices
   python -I tools/market.py dips [house]         stackable goods listed now well under
@@ -194,7 +194,7 @@ def _items(table):
 
 
 def gone(a, b):
-    """{item: (units, gold)} that left between scan a and the later scan b."""
+    """{item: (units, copper)} that left between scan a and the later scan b."""
     gap = b["taken"] - a["taken"]
     out = {}
     for item, rows in a["items"].items():
@@ -208,7 +208,7 @@ def gone(a, b):
             elif a["bands"].get(band - 1, 0) > gap:
                 units, copper = units + n, copper + buyout
         if units:
-            out[item] = (units, copper / 1e4)
+            out[item] = (units, copper)
     return out
 
 
@@ -234,9 +234,9 @@ def sales(house=None, n=12):
         left = gone(a, b)
         hours = (b["taken"] - a["taken"]) / 3600
         print(f"{h}: scans {hours:.1f} h apart, {len(left)} items gone, "
-              f"{sum(u for u, _ in left.values())} units, {sum(g for _, g in left.values()):.0f} g")
-        for item, (units, gold) in sorted(left.items(), key=lambda kv: -kv[1][1])[:n]:
-            print(f"   {names.get(item, item)}: {units} gone, {gold:.0f} g ({gold / units:.2f} g each)")
+              f"{sum(u for u, _ in left.values())} units, {game.money(sum(c for _, c in left.values()))}")
+        for item, (units, copper) in sorted(left.items(), key=lambda kv: -kv[1][1])[:n]:
+            print(f"   {names.get(item, item)}: {units} gone, {game.money(copper)} ({game.money(copper / units)} each)")
 
 
 def gaps(n=20):
@@ -260,7 +260,7 @@ def gaps(n=20):
     print(f"stackable goods gone 2+ units on both faction houses: {len(rows)}; within 15%: {close}")
     for _, item, hp, hu, ap, au in rows[:n]:
         way = "Alliance -> Horde" if ap < hp else "Horde -> Alliance"
-        print(f"   {names.get(item, item)}: Horde {hp:.2f} g x{hu}, Alliance {ap:.2f} g x{au} ({way})")
+        print(f"   {names.get(item, item)}: Horde {game.money(hp)} each x{hu}, Alliance {game.money(ap)} each x{au} ({way})")
 
 
 # MED_H: the hours before the newest scan read scan by scan (medians, buyers), and so how
@@ -381,28 +381,29 @@ def dips(house=None):
         ahead = sum(n for each, n in lv if line < each <= int(med))
         found.append((gain / cost, item, lv[0][0], med, rate, units, cost, line, int(med), gain, ahead))
     found.sort(reverse=True)
-    print(f"   {len(found)} dips (floor {DIP:.0%}+ under its median, {RATE}+ a day buying); copper each:")
+    print(f"   {len(found)} dips (floor {DIP:.0%}+ under its median, {RATE}+ a day buying); prices each:")
+    m = game.money
     for edge, item, low, med, rate, units, cost, line, relist, gain, ahead in found:
-        print(f"   {names.get(item, item)} ({item}): floor {low:.0f}, median {med:.0f} ({1 - low / med:.0%} under), "
-              f"{rate:.0f} a day; {units} listed under {line} ({units / rate:.1f} days of buyers) for {cost:.0f}; "
-              f"at the median {relist}: +{gain:.0f} after the {cut:.0%} cut; {ahead} more listed from {line} to it "
-              f"({ahead / rate:.1f} days)")
+        print(f"   {names.get(item, item)} ({item}): floor {m(low)}, median {m(med)} ({1 - low / med:.0%} under), "
+              f"{rate:.0f} a day; {units} listed under {m(line)} ({units / rate:.1f} days of buyers) for {m(cost)} in all; "
+              f"at the median {m(relist)}: {'+' if gain >= 0 else ''}{m(gain)} in all after the {cut:.0%} cut; {ahead} more "
+              f"listed from {m(line)} to it ({ahead / rate:.1f} days)")
     print("   before the deposit, which the house names per item at posting: lost if it does not sell")
 
 
-BOARD = ("item", "version", "name", "stacks", "floor", "median48", "min7", "max7", "listed", "under48",
-         "buyers_day", "gold_day", "days_listed", "next_level", "scans7", "filled_day", "cheap_day",
-         "dear_day", "alone_day", "bc_mean", "bc_median")
+BOARD = ("item", "version", "name", "stacks", "floor_copper", "median48_copper", "min7_copper", "max7_copper", "listed",
+         "under48", "buyers_day", "copper_day", "days_listed", "next_level", "scans7", "filled_day", "cheap_day",
+         "dear_day", "alone_day", "bc_mean_copper", "bc_median_copper")
 
 
 def board(house=None):
     """One row per good in the newest scan (`goods`: a weapon or armour one row per
     version, its bonuses, from the scans marked with them; before those, its versions
-    are one row), tab-separated, copper each: whether it is ever listed in a stack over
-    one; its floor now; the median, lowest and highest
+    are one row), tab-separated, its money in copper, each column of it saying so
+    (`_copper`): whether it is ever listed in a stack over one; its floor now (each); the median, lowest and highest
     floor over the scans of the last 48 h and 7 days; units listed now and under the
     48 h median; units a day leaving at the floor (`buyers`) over the scan pairs of the
-    last 48 h under PAIR_MAX apart, and that at today's floor in gold; days of those
+    last 48 h under PAIR_MAX apart, and that at today's floor (`copper_day`); days of those
     buyers listed now; the second price level over the floor; scans of 7 days with it
     listed; from Blizzard's auction data over the last 24 h (tools/auctions.py `demand`,
     its `side`s and `demand_row`), the item's units a day (every version) filled, cheap,
@@ -447,7 +448,7 @@ def board(house=None):
                    min(floors7[item]), max(floors7[item]), listed,
                    "" if med is None else sum(n for each, n in lv if each < med),
                    "" if rate is None else f"{rate:.1f}",
-                   "" if rate is None else f"{rate * lv[0][0] / 1e4:.2f}",
+                   "" if rate is None else round(rate * lv[0][0]),
                    f"{listed / rate:.1f}" if rate else "",
                    f"{lv[1][0] / lv[0][0]:.2f}" if len(lv) > 1 else "",
                    len(floors7[item]),
@@ -463,7 +464,7 @@ def board(house=None):
 
 def history(wanted, house=None, last=30):
     """Each item's floor and units listed at the house's last `last` scans, the book
-    now (copper each, units), and the buyers between scan pairs under PAIR_MAX apart;
+    now (each, units), and the buyers between scan pairs under PAIR_MAX apart;
     a weapon or armour with versions in the newest scan, every version, then each
     (`goods`)."""
     house = house or game.house()
@@ -495,9 +496,9 @@ def history(wanted, house=None, last=30):
                     row.append(f"{day(s['taken'])} versions not read")
                     continue
                 lv = levels(rows_of(s, good))
-                row.append(f"{day(s['taken'])} floor {lv[0][0] if lv else '-'} n{sum(n for _, n in lv)}")
+                row.append(f"{day(s['taken'])} floor {game.money(lv[0][0]) if lv else '-'} n{sum(n for _, n in lv)}")
             print("   " + " | ".join(row))
-            print("   book now:", levels(rows_of(now, good))[:14])
+            print("   book now, each x units:", ", ".join(f"{game.money(e)} x{n}" for e, n in levels(rows_of(now, good))[:14]))
             window = lst[-last:]
             pairs = [(a, b) for a, b in zip(window, window[1:]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
             print("   buyers per pair:", " ".join(f"{(b['taken'] - a['taken']) / 3600:.1f}h:{buyers(a, b, good)}" for a, b in pairs))
@@ -576,11 +577,6 @@ LEDGER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
                       "addon", "WowCompanion_Market", "Ledger.lua")
 
 
-def gold_text(c):
-    c = int(c or 0)
-    return f"{c // 10000}g {c // 100 % 100}s {c % 100}c" if c >= 10000 else f"{c // 100 % 100}s {c % 100}c"
-
-
 _LEDGER = []
 
 
@@ -604,8 +600,7 @@ def ledger_text(record, gold, scan_at, cut=0.05):
         return "(lupa is not installed here: read WC.Trade.Ledger through the strip)"
     names = item_names()
     rows = lua.table_from([lua.table_from(r) for r in record])
-    o = lua.table_from({"name": lambda i: names.get(int(i), f"item {int(i)}"), "money": gold_text,
-                        "now": now(), "cut": cut, "gold": gold, "scanAt": scan_at})
+    o = lua.table_from({"name": lambda i: names.get(int(i), f"item {int(i)}"), "now": now(), "cut": cut, "gold": gold, "scanAt": scan_at})
     return ledger.Text(rows, o)
 
 

@@ -404,7 +404,7 @@ def fetch():
 
 
 def demand(house, hours=24, now=None):
-    """({item: {each of SIDES: units, "bc_mean", "bc_median": copper each of filled and cheap
+    """({item: {each of SIDES: units, "bc_mean_copper", "bc_median_copper": copper each of filled and cheap
     (None with none)}}, hours covered): the house's departures over the last `hours` by `side`,
     from the snapshot pairs spanning under LONG's least time left (a longer pair proves only
     the very long auctions gone, so its hours would dilute the rate). Gear's versions are one
@@ -424,12 +424,12 @@ def demand(house, hours=24, now=None):
     out = {}
     for item, n in units.items():
         each = sorted(prices[item])
-        out[item] = {**{s: n[s] for s in SIDES}, "bc_mean": round(sum(each) / len(each)) if each else None,
-                     "bc_median": each[len(each) // 2] if each else None}
+        out[item] = {**{s: n[s] for s in SIDES}, "bc_mean_copper": round(sum(each) / len(each)) if each else None,
+                     "bc_median_copper": each[len(each) // 2] if each else None}
     return out, covered
 
 
-DEMAND_COLUMNS = ("filled_day", "cheap_day", "dear_day", "alone_day", "bc_mean", "bc_median")
+DEMAND_COLUMNS = ("filled_day", "cheap_day", "dear_day", "alone_day", "bc_mean_copper", "bc_median_copper")
 
 
 def demand_row(cell, covered):
@@ -438,7 +438,7 @@ def demand_row(cell, covered):
     cell = cell or {}
     rate = lambda s: round(cell.get(s, 0) / covered * 24, 1) if covered else None  # noqa: E731
     return {"filled_day": rate("filled"), "cheap_day": rate("cheap"), "dear_day": rate("dear"),
-            "alone_day": rate("alone"), "bc_mean": cell.get("bc_mean"), "bc_median": cell.get("bc_median")}
+            "alone_day": rate("alone"), "bc_mean_copper": cell.get("bc_mean_copper"), "bc_median_copper": cell.get("bc_median_copper")}
 
 
 def sales_lua(cfg, now=None):
@@ -459,7 +459,7 @@ def sales_lua(cfg, now=None):
         covered.append(hours)
         for item, cell in got.items():
             if cell["filled"] + cell["cheap"]:
-                per[item][faction] = (cell["filled"] + cell["cheap"], cell["bc_median"])
+                per[item][faction] = (cell["filled"] + cell["cheap"], cell["bc_median_copper"])
     for item in sorted(per):
         cells = ", ".join(f'{f} = "{n},{p}"' for f, (n, p) in sorted(per[item].items()))
         out.append(f"[{item}] = {{ {cells} }},")
@@ -699,7 +699,8 @@ def gone(wanted, house=None, hours=24):
         r = rates.get(item)
         if r and covered:
             print("   a day: " + ", ".join(f"{s} {r[s] / covered * 24:.0f}" for s in SIDES)
-                  + f"; filled and cheap: mean {r['bc_mean']}, median {r['bc_median']} copper each")
+                  + "; filled and cheap, each: mean %s, median %s" % tuple(
+                      "-" if r[k] is None else game.money(r[k]) for k in ("bc_mean_copper", "bc_median_copper")))
         by_side = defaultdict(list)
         for x in mine:
             by_side[side(x[3], x[6], x[5])].append(x)
@@ -711,7 +712,7 @@ def gone(wanted, house=None, hours=24):
             for x in k:
                 by_price[x[5][4]] += x[5][3]
             print(f"   {label}: {sum(x[5][3] for x in k)} units in {len(k)} auctions; "
-                  f"copper each x units: " + ", ".join(f"{p} x{n}" for p, n in sorted(by_price.items())[:12]))
+                  f"each x units: " + ", ".join(f"{game.money(p)} x{n}" for p, n in sorted(by_price.items())[:12]))
 
 
 def status():

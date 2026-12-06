@@ -11,6 +11,12 @@ whose house a tool reads unless told another.
     game.house()     # that faction, or exit asking for the house
     game.DATA        # the player's data, player/: every tool's path to it starts here
     game.UI_SOURCE   # Blizzard's UI source for this build (docs/wow-ui-source), or None
+    game.money(31046)     # "3g10s46c": every money value a tool says, its coins named (310 is "3s10c")
+    game.copper("3s10c")  # 310: money words read back, the way an agent writes them
+
+Money is said one way by every tool and by the game's own text for the agents (Market's
+Ledger.lua `Coins`, held to this by tools/test_money_words.py): bare copper read 100 times
+too high, 2026-12-05. A table's column of plain copper says so in its name (`_copper`).
 
 And this PC's Python packages for the tools (tools/requirements.txt, checked by
 tools/test_requirements.py), in PACKAGES (python/<version> in the companion's folder, HOME), which
@@ -20,6 +26,7 @@ never reads the user's own site-packages, where `pip install --user` puts them.
 
     python -I tools/game.py packages    PACKAGES, then each requirement not in reach
 """
+import math
 import os
 import re
 import sys
@@ -105,6 +112,29 @@ def house():
     if not played:
         sys.exit("no character exported yet, so no house is the player's: pass the house (Horde, Alliance or Neutral)")
     return played
+
+
+def money(copper):
+    """Copper as coins, each named: 31046 "3g10s46c", 310 "3s10c", 50000 "5g", 0 "0c", -310
+    "-3s10c"; a fraction rounds to the nearest copper, a half up (as Ledger.lua's Coins)."""
+    c = math.floor(copper + 0.5)
+    sign, c = ("-" if c < 0 else ""), abs(c)
+    g, s, k = c // 10000, c // 100 % 100, c % 100
+    out = (f"{g}g" if g else "") + (f"{s}s" if s else "")
+    return sign + out + (f"{k}c" if k or not out else "")
+
+
+MONEY = re.compile(r"(-?)(?=\d+[gsc])(?:(\d+)g)?(?:(\d+)s)?(?:(\d+)c)?$")
+
+
+def copper(words):
+    """Money words read back as copper ("3s10c" 310, "1g" 10000), or None when they are not
+    money: a bare number is not, it names no coin."""
+    m = MONEY.match(words.strip())
+    if not m:
+        return None
+    sign, g, s, k = m.groups()
+    return (-1 if sign else 1) * (int(g or 0) * 10000 + int(s or 0) * 100 + int(k or 0))
 
 
 def lacking():

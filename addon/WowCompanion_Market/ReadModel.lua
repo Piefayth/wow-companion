@@ -22,7 +22,8 @@
 --
 -- g: ah (C_AuctionHouse), order (Enum.AuctionHouseSortOrder), house() (the house open, nil when
 -- closed), home() (the player's faction's house), looks(house) (that house's kept looks), now() (time(),
--- what a look's `at` is), clock() (GetTime), after(s, fn), name(id), send(msg) (the bus), fail(err).
+-- what a look's `at` is), clock() (GetTime), after(s, fn), name(id), coins(copper) (money as the agents
+-- read it, Ledger.lua's Coins), send(msg) (the bus), fail(err).
 
 local R = {}
 WC.ReadModel = R
@@ -63,9 +64,9 @@ function R.New(g)
 		local rows = {}
 		for i = 1, math.min(#l.rows, LOOK_ROWS) do
 			local r = l.rows[i]
-			rows[i] = ("%d x%d%s"):format(r.each, r.units, r.mine and " (ours)" or "")
+			rows[i] = ("%s x%d%s"):format(g.coins(r.each), r.units, r.mine and " (ours)" or "")
 		end
-		return ("LOOK %s %s %d (%s) %s: %d listed, %s; cheapest first: %s"):format(l.house, date("%m-%d %H:%M:%S", l.at),
+		return ("LOOK %s %s %d (%s) %s: %d listed, %s; each, cheapest first: %s"):format(l.house, date("%m-%d %H:%M:%S", l.at),
 			l.id, g.name(l.id), l.commodity and "by quantity" or "single listings", l.total, #l.rows .. " prices",
 			#rows > 0 and table.concat(rows, ", ") or "none listed")
 	end
@@ -194,7 +195,7 @@ function R.New(g)
 		if l then lines[1] = ("%s (read %s)"):format(m.LookText(l), ago(g.now() - l.at)) end
 		if b then
 			lines[#lines + 1] = ("BROWSED %s %s %d (%s): %d up, the cheapest %s each (read %s)"):format(at,
-				date("%m-%d %H:%M:%S", b.at), id, g.name(id), b.up, b.low and tostring(b.low) or "unknown", ago(g.now() - b.at))
+				date("%m-%d %H:%M:%S", b.at), id, g.name(id), b.up, b.low and g.coins(b.low) or "unknown", ago(g.now() - b.at))
 		end
 		if #lines == 0 then lines[1] = ("LIVE %s %d (%s): never read by our pages at this house"):format(at, id, g.name(id)) end
 		return table.concat(lines, "\n")

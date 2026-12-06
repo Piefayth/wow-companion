@@ -87,7 +87,7 @@ def main(argv):
         said = (f"A {game.house()} auction house scan was kept, and the player is at the house. This is a replay, as of "
                 f"{when}: the market as it stood then. `python -I tools/market.py visit` gives your predictions "
                 f"due, scored, the fund's ledger and your journal (yours alone, `--of {a.of}` by default). The "
-                f"fund is a paper fund from {a.gold:g} g: `python -I tools/paper.py` (its docstring) does what WC.Trade, "
+                f"fund is a paper fund from {game.money(a.gold * 1e4)}: `python -I tools/paper.py` (its docstring) does what WC.Trade, "
                 f"the Look and the presses do in the game, so there is no strip, no game and no step to send, and "
                 f"what you would ask of the player is done there. The tools hold to that moment; read nothing of "
                 f"the live fund (its notes, journal, saves or the trade record) and nothing dated after {when}.")

@@ -218,7 +218,7 @@ function P.New(g)
 			advance(p, "multisell")
 			p.total = a
 		elseif event == "AUCTION_MULTISELL_UPDATE" then
-			step(p, "event", { event = event, count = a, total = b })
+			step(p, "event", { event = event, count = a, of = b }) -- auctions made of how many
 			if a == b then
 				finish(p, "created", ("Posted %s: %d auctions at %s each (deposit %s)."):format(p.link, b,
 					g.coins(p.each), g.coins(p.deposit)))

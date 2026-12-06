@@ -22,19 +22,20 @@ saw asks; blank when neither says), yellow, grey, how (taught by an
 item, a trainer Harvest saw, with the profession, or by using an item), cooldown_h and shared
 (the category whose cooldown it shares: the transmutes), makes, qty (how many one craft makes).
 
-Prices, copper each, from the house's newest scan (tools/market.py: the game's scans and
-Blizzard's snapshots): out_floor (the product's cheapest listing), out_listed (units listed);
-cost (one craft's reagents, each at the cheaper of the book walked for its count and a vendor
+The file's prices are copper, each column saying so (`_copper`), and the printed rows say them
+in coins (game.money), from the house's newest scan (tools/market.py: the game's scans and
+Blizzard's snapshots): out_floor_copper (the product's cheapest listing), out_listed (units listed);
+cost_copper (one craft's reagents, each at the cheaper of the book walked for its count and a vendor
 with unlimited stock: Harvest's lists, seen on Forever, else other players' shop reads on Forever
-(EG Link, Efficient Games, CC BY 4.0); `inputs` names which, ? where neither has it and cost is blank);
-margin = qty x out_floor x (1 - the house's cut) - cost, before the deposit; margin_bc the same
-at bc_mean; margin_day = margin x 24 / cooldown_h, the most the cooldown lets one character make
+(EG Link, Efficient Games, CC BY 4.0); `inputs` names which, ? where neither has it and cost_copper is blank);
+margin_copper = qty x out_floor_copper x (1 - the house's cut) - cost_copper, before the deposit; margin_bc_copper
+the same at bc_mean_copper; margin_day_copper = margin_copper x 24 / cooldown_h, the most the cooldown lets one character make
 a day, for a cooldown longer than the global cooldown (1.5 s, which every cast waits anyway).
 
 The product's demand over the last HOURS, units a day by side, from Blizzard's snapshot pairs
 (tools/auctions.py `demand`, the one count of it, whose `side` says what each proves):
 filled_day, cheap_day (buy-consistent), dear_day (a commodity's cancelled), alone_day, and
-bc_mean, bc_median, the copper each of filled and cheap. A pair counts when it spans under
+bc_mean_copper, bc_median_copper, each unit of filled and cheap. A pair counts when it spans under
 LONG's least time left (2 h), so a long auction gone early is proven gone early; a short or
 medium auction never is, so the counts leave out what sold from those. The hours covered
 are printed.
@@ -53,8 +54,8 @@ import harvest  # noqa: E402
 import market  # noqa: E402
 
 COLUMNS = ("spell", "name", "skill", "learn", "yellow", "grey", "how", "cooldown_h", "shared", "makes",
-           "makes_name", "qty", "out_floor", "out_listed", "filled_day", "cheap_day", "dear_day", "alone_day",
-           "bc_mean", "bc_median", "cost", "margin", "margin_bc", "margin_day", "known", "inputs")
+           "makes_name", "qty", "out_floor_copper", "out_listed", "filled_day", "cheap_day", "dear_day", "alone_day",
+           "bc_mean_copper", "bc_median_copper", "cost_copper", "margin_copper", "margin_bc_copper", "margin_day_copper", "known", "inputs")
 HOURS = 48
 GCD = 1500
 
@@ -100,17 +101,8 @@ def reagent_cost(reagents, book, shops, names):
             total, price, where = None, None, "?"
         if total is not None:
             total += price
-        parts.append("%s x%g %s%s" % (names.get(item, item), n, "" if price is None else money(price) + " ", where))
+        parts.append("%s x%g %s%s" % (names.get(item, item), n, "" if price is None else game.money(price) + " ", where))
     return total, "; ".join(parts)
-
-
-def money(c):
-    c = round(c)
-    if abs(c) >= 10000:
-        return "%.2fg" % (c / 1e4)
-    if abs(c) >= 100:
-        return "%.1fs" % (c / 100)
-    return "%dc" % c
 
 
 # --- the character ----------------------------------------------------------------------------------
@@ -184,19 +176,19 @@ def row_of(c, book, dem, covered, shops, names, trainers, cut):
     row = dict(spell=c["spell"], name=c["name"], skill=c["skill"] or ("item" if c["used"] else ""),
                used=c["used"], learn=c["learn"] if c["learn"] is not None else min(ranks, default=None), yellow=c["yellow"], grey=c["grey"], how="; ".join(how) or "none seen",
                cooldown_h=float("%.3g" % (c["cooldown"] / 3.6e6)) if c["cooldown"] else None, shared=c["shared"],
-               cost=None if cost is None else round(cost), inputs=inputs)
+               cost_copper=None if cost is None else round(cost), inputs=inputs)
     if c["makes"]:
         (item, qty), = c["makes"]
         lv = book.get(int(item), [])
         row.update(makes=item, makes_name=names.get(item, "?"), qty=qty,
-                   out_floor=lv[0][0] if lv else None, out_listed=sum(n for _, n in lv),
+                   out_floor_copper=lv[0][0] if lv else None, out_listed=sum(n for _, n in lv),
                    **auctions.demand_row(dem.get(int(item)), covered))
         if cost is not None and lv:
-            row["margin"] = round(qty * lv[0][0] * (1 - cut) - cost)
+            row["margin_copper"] = round(qty * lv[0][0] * (1 - cut) - cost)
             if c["cooldown"] > GCD:
-                row["margin_day"] = round(row["margin"] * 86400000 / c["cooldown"])
-        if cost is not None and row["bc_mean"]:
-            row["margin_bc"] = round(qty * row["bc_mean"] * (1 - cut) - cost)
+                row["margin_day_copper"] = round(row["margin_copper"] * 86400000 / c["cooldown"])
+        if cost is not None and row["bc_mean_copper"]:
+            row["margin_bc_copper"] = round(qty * row["bc_mean_copper"] * (1 - cut) - cost)
     return row
 
 
@@ -245,27 +237,27 @@ def main(argv):
         keep = sorted(nums, key=lambda r: -r[col]) + sorted((r for r in keep if r not in nums), key=lambda r: str(r.get(col) or "~"))
     else:
         keep = sorted(keep, key=lambda r: (r["skill"], r["learn"] or r["yellow"] or 0, r["name"]))
-    print("%d rows; copper as g/s/c; demand units a day of the product:" % len(keep))
+    print("%d rows; demand units a day of the product:" % len(keep))
     for r in keep:
         print(line(r))
 
 
 def line(r):
     def m(k):
-        return "-" if r.get(k) is None else money(r[k])
+        return "-" if r.get(k) is None else game.money(r[k])
 
     def n(k):
         return "-" if r.get(k) is None else "%g" % r[k]
     rank = "learn %s, yellow %s" % (n("learn"), n("yellow")) if r["yellow"] is not None else "learn %s" % n("learn")
     head = "%s %s (%s %s; %s)" % (r["spell"], r["name"], r["skill"] or "-", rank, r["how"])
     cd = "; cooldown %s h%s, margin a day %s" % (n("cooldown_h"), " (%s)" % r["shared"] if r["shared"] else "",
-                                                  m("margin_day")) if r["cooldown_h"] else ""
+                                                  m("margin_day_copper")) if r["cooldown_h"] else ""
     if not r.get("makes"):
-        return "%s: makes nothing; cost %s [%s]%s" % (head, m("cost"), r["inputs"], cd)
+        return "%s: makes nothing; cost %s [%s]%s" % (head, m("cost_copper"), r["inputs"], cd)
     return ("%s: makes %d x %s, floor %s, %d listed; a day: filled %s, cheap %s, dear %s, alone %s, bc mean %s; "
-            "cost %s [%s]; margin %s, at bc mean %s%s" % (head, r["qty"], r["makes_name"], m("out_floor"), r["out_listed"],
+            "cost %s [%s]; margin %s, at bc mean %s%s" % (head, r["qty"], r["makes_name"], m("out_floor_copper"), r["out_listed"],
                                                           n("filled_day"), n("cheap_day"), n("dear_day"), n("alone_day"),
-                                                          m("bc_mean"), m("cost"), r["inputs"], m("margin"), m("margin_bc"), cd))
+                                                          m("bc_mean_copper"), m("cost_copper"), r["inputs"], m("margin_copper"), m("margin_bc_copper"), cd))
 
 
 if __name__ == "__main__":

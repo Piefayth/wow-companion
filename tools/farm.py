@@ -80,10 +80,6 @@ SORTS = ("gph", "steady_gph", "sd_h", "per_kill", "kills_h", "corpses")
 NORMAL = ("normal", 0)  # EG's classification: the creatures dataset's word, the details' number
 
 
-def gold(c):
-    return "%.1fg" % (c / 1e4) if abs(c) >= 1e4 else "%.0fs" % (c / 100)
-
-
 # --- Lua saved variables ------------------------------------------------------------------------
 
 LUA_NUM = re.compile(r"-?(?:0x[0-9a-fA-F]+|\d+\.?\d*(?:[eE][-+]?\d+)?)")
@@ -312,9 +308,9 @@ def left_house(days, house=None):
         sys.exit("no %s auction house scan in the last %d days: scan there first" % (house, days))
     left = collections.defaultdict(lambda: [0, 0.0, 0])
     for a, b in zip(scans, scans[1:]):
-        for item, (units, g) in market.gone(a, b).items():
+        for item, (units, copper) in market.gone(a, b).items():
             left[item][0] += units
-            left[item][1] += g * 1e4
+            left[item][1] += copper
             left[item][2] += 1
     return scans, left
 
@@ -605,12 +601,12 @@ def rank(args):
         lv, centre = r["levels"], r["centre"]
         print("%s (%d-%d %s), %s around %.0f,%.0f" % (r["name"], lv[0], lv[-1], r["type"], r["zone"], centre[0], centre[1]))
         print("   gph %s, steady_gph %s, sd_h %s, per_kill %s, kills_h %.0f (%s; %s)" % (
-            gold(r["gph"]), gold(r["steady_gph"]), gold(r["sd_h"]), gold(r["per_kill"]), r["kills_h"], r["basis"], r["pace"]))
+            game.money(r["gph"]), game.money(r["steady_gph"]), game.money(r["sd_h"]), game.money(r["per_kill"]), r["kills_h"], r["basis"], r["pace"]))
         if r["rare"]:
             print("   gear and recipes: " + "; ".join("%s 1 in %.0f kills (%.1f h) at %s" % (
-                v.name(i), 1 / q, 1 / q / r["kills_h"] if r["kills_h"] else float("inf"), gold(c / q))
+                v.name(i), 1 / q, 1 / q / r["kills_h"] if r["kills_h"] else float("inf"), game.money(c / q))
                 for c, i, q, _ in r["rare"][:3]))
-        print("   top drops: " + "; ".join("%s %.2g a kill %s" % (v.name(i), q, gold(c)) for c, i, q, _ in r["drops"][:4]))
+        print("   top drops: " + "; ".join("%s %.2g a kill %s" % (v.name(i), q, game.money(c)) for c, i, q, _ in r["drops"][:4]))
     if unknown:
         print()
         print("Killed but no corpse recorded opened or found empty, by you or other players: 20 kills of one measures it")
@@ -641,9 +637,9 @@ def one(what):
             print("%s: no corpse recorded" % label)
             continue
         each, _, drops = worth(t, v, skins=True)
-        print("%s: %d corpses, %s a kill" % (label, t["corpses"], gold(each)))
+        print("%s: %d corpses, %s a kill" % (label, t["corpses"], game.money(each)))
         for c, i, q, _ in drops[:10]:
-            print("  %s %.2g a kill %s (%s)" % (v.name(i), q, gold(c), v.each(i)[1]))
+            print("  %s %.2g a kill %s (%s)" % (v.name(i), q, game.money(c), v.each(i)[1]))
 
 
 HOW = (("drop", "dropped by", "a kill"), ("skin", "skinned from", "a skin"), ("node", "gathered from", "an opening"),
@@ -747,8 +743,8 @@ def sources(args):
         name = info.get(item, (0, 0, 0, 0, "item %d" % item))[4]
         print()
         print("%s (%d): %d left in %d of %d pairs, %s%s; lowest now %s" % (
-            name, item, units, pairs, len(scans) - 1, gold(value.get(item, 0)),
-            " at %s each" % gold(copper / units) if units else "", gold(low[item]) if item in low else "none listed"))
+            name, item, units, pairs, len(scans) - 1, game.money(value.get(item, 0)),
+            " at %s each" % game.money(copper / units) if units else "", game.money(low[item]) if item in low else "none listed"))
         ways = known.get(item, [])
         if not ways:
             print("   no source in either: no player's record holds one (disenchanting, pickpockets, a quest's)")

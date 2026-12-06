@@ -86,22 +86,22 @@ def check_margin():
     names = {}
     book = {8171: [(500, 10)], 15409: [(399900, 1), (400000, 5)], 15407: [(213500, 117)],
             14256: [(8000, 1), (9000, 5)], 14342: [(630000, 80)]}
-    dem = {15407: {"filled": 10, "cheap": 20, "dear": 5, "alone": 1, "bc_mean": 211333, "bc_median": 212000}}
+    dem = {15407: {"filled": 10, "cheap": 20, "dear": 5, "alone": 1, "bc_mean_copper": 211333, "bc_median_copper": 212000}}
     c = gd.crafts()
     row = crafts.row_of(c["19047"], book, dem, 24, {}, names, {}, 0.05)
     # two hides at the floor after the cut, less a hide and a salt
-    assert row["cost"] == 500 + 399900 and row["margin"] == round(2 * 213500 * 0.95 - 400400), row
-    assert row["filled_day"] == 10 and row["cheap_day"] == 20 and row["bc_mean"] == 211333, row
-    assert row["margin_bc"] == round(2 * 211333 * 0.95 - 400400) and "margin_day" not in row
+    assert row["cost_copper"] == 500 + 399900 and row["margin_copper"] == round(2 * 213500 * 0.95 - 400400), row
+    assert row["filled_day"] == 10 and row["cheap_day"] == 20 and row["bc_mean_copper"] == 211333, row
+    assert row["margin_bc_copper"] == round(2 * 211333 * 0.95 - 400400) and "margin_day_copper" not in row
     # the book walked for two Felcloth; a day of Mooncloth's 95 h cooldown
     moon = crafts.row_of(c["18560"], book, {}, 24, {}, names, {}, 0.05)
-    assert moon["cost"] == 17000 and moon["margin"] == round(630000 * 0.95 - 17000), moon
-    assert moon["margin_day"] == round(moon["margin"] * 24 / 95) and moon["cheap_day"] == 0, moon
+    assert moon["cost_copper"] == 17000 and moon["margin_copper"] == round(630000 * 0.95 - 17000), moon
+    assert moon["margin_day_copper"] == round(moon["margin_copper"] * 24 / 95) and moon["cheap_day"] == 0, moon
     # a vendor cheaper than the book is the price; a reagent nowhere leaves the cost blank
     cheap = crafts.row_of(c["18560"], book, {}, 24, {"14256": (100, "vendor npc 1")}, names, {}, 0.05)
-    assert cheap["cost"] == 200 and "vendor npc 1" in cheap["inputs"], cheap
+    assert cheap["cost_copper"] == 200 and "vendor npc 1" in cheap["inputs"], cheap
     none = crafts.row_of(c["18560"], {}, {}, 0, {}, names, {}, 0.05)
-    assert none["cost"] is None and "margin" not in none and none["cheap_day"] is None, none
+    assert none["cost_copper"] is None and "margin_copper" not in none and none["cheap_day"] is None, none
 
 
 if __name__ == "__main__":

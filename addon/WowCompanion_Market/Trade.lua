@@ -23,6 +23,7 @@
 --             (a seller's invoice is the sale: money after the cut, with the deposit back; a
 --             commodity listing sold out may never show as `sold`, measured 2026-11-30)
 --   plan, revise, close: the fund's positions (Ledger.lua)
+-- Its money fields (MONEY, below) hold copper; every text of ours says them in coins, "3s10c".
 --
 -- The fund (WC.Trade.Fund(name), the character the player trades with) plans each
 -- position before buying it, and its buys must fit an open plan; nothing else is held to
@@ -59,6 +60,8 @@
 
 local T = {}
 WC.Trade = T
+-- copper said as coins, each named ("3s10c"): how every text of ours says money
+T.Coins = WC.TradeLedger.Coins
 
 local house, mailOpen
 local cancel   -- { auction, id, units, total, cost, at } until the house answers
@@ -69,7 +72,8 @@ local owned = {}     -- the player's listings as the house last sent them
 local function ask() if house then C_AuctionHouse.QueryOwnedAuctions({}) end end
 
 local function name(id) return select(2, C_Item.GetItemInfo(id)) or ("item " .. id) end
-local function money(c) return GetMoneyString(math.max(0, math.floor(c or 0)), true) end
+-- never GetMoneyString: its coins are icons, which a strip read strips ("3 10" read as 3g10s)
+local money = T.Coins
 local function me()
 	local first, last = UnitName("player")
 	return last and last ~= "" and (first .. " " .. last) or first
@@ -295,7 +299,7 @@ local reads = WC.ReadModel.New({
 		db.looks[h] = db.looks[h] or {}
 		return db.looks[h]
 	end,
-	now = time, clock = GetTime, after = C_Timer.After, name = name, send = WC.Send,
+	now = time, clock = GetTime, after = C_Timer.After, name = name, coins = money, send = WC.Send,
 	fail = function(err) geterrorhandler()(err) end,
 })
 -- T.Look(itemID, onDone): onDone(text, look) once the house answered, or (text) with why not.
@@ -613,6 +617,21 @@ function T.Failed(id, length)
 	return sold == 0 and expired >= 2
 end
 
+-- a record entry's fields as text, `k=v` sorted, its money in coins (MONEY: the record's
+-- fields that hold copper, as the header above lists them)
+local MONEY = { each = true, total = true, cost = true, deposit = true, money = true, limit = true, target = true,
+	giveUp = true, cheapest = true, buyout = true, bid = true, minBid = true, expect = true }
+local function fields(t, skip)
+	local parts = {}
+	for k, v in pairs(t) do
+		if not skip[k] then
+			parts[#parts + 1] = k .. "=" .. (MONEY[k] and type(v) == "number" and money(v) or tostring(v))
+		end
+	end
+	table.sort(parts)
+	return table.concat(parts, " ")
+end
+
 -- for a strip read: `who`'s record ("First Last"; nil: the character logged in), its
 -- newest `n` (default 40); with the gold and listings when it is the one logged in
 function T.Text(n, who)
@@ -632,12 +651,8 @@ function T.Text(n, who)
 	lines[#lines + 1] = "== record =="
 	local list = trades(who)
 	for i = math.max(1, #list - (n or 40) + 1), #list do
-		local t, parts = list[i], {}
-		for k, v in pairs(t) do
-			if k ~= "at" and k ~= "ev" then parts[#parts + 1] = k .. "=" .. tostring(v) end
-		end
-		table.sort(parts)
-		lines[#lines + 1] = ("%s %s %s"):format(date("%m-%d %H:%M", t.at), t.ev, table.concat(parts, " "))
+		local t = list[i]
+		lines[#lines + 1] = ("%s %s %s"):format(date("%m-%d %H:%M", t.at), t.ev, fields(t, { at = true, ev = true }))
 	end
 	return table.concat(lines, "\n")
 end
@@ -658,12 +673,8 @@ function T.PostTrace(who)
 	local out = {}
 	for _, t in ipairs(list) do
 		if t.post == n then
-			local parts = {}
-			for k, v in pairs(t) do
-				if k ~= "at" and k ~= "ev" and k ~= "post" and k ~= "house" then parts[#parts + 1] = k .. "=" .. tostring(v) end
-			end
-			table.sort(parts)
-			out[#out + 1] = ("%s %s %s"):format(date("%H:%M:%S", t.at), t.ev, table.concat(parts, " "))
+			out[#out + 1] = ("%s %s %s"):format(date("%H:%M:%S", t.at), t.ev,
+				fields(t, { at = true, ev = true, post = true, house = true }))
 		end
 	end
 	return table.concat(out, "\n")

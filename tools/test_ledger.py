@@ -84,10 +84,10 @@ check("over the limit", "over the plan's" in fits(one, 1, 1, 101)[1], True)
 check("no limit given", "give the buy its limit" in fits(one, 1, 1, None)[1], True)
 check("next position", L.Next(lst), 3)
 
-text = L.Text(lst, lua.table_from({"name": lambda i: f"item{i}", "money": lambda c: f"{int(c or 0)}c", "now": T0 + 10 * H, "gold": 106313, "scanAt": T0 + 10 * H - 420}))
-for want in ["Never in a position since the record began", "Fund: 106313c gold; 1 open position holding 26771c at cost; last buy 11-29", "(10 h ago)", "(7 min old)", "so far: net +6683c over 10 h held", "#1 item13889", "revised", "target 300c -> 255c", "posted 125 at 250c each, length 3, deposit 300c, under the plan's target of 255c then",
-             "posted 100 at 300c each, length 1, deposit 100c\n",  # at the target then: no remark
-             "sold 100 for 30000c", "expired 125", "in bags or mail 125", "sell-by in 38 h", "closed", "test close"]:
+text = L.Text(lst, lua.table_from({"name": lambda i: f"item{i}", "now": T0 + 10 * H, "gold": 106313, "scanAt": T0 + 10 * H - 420}))
+for want in ["Never in a position since the record began", "Fund: 10g63s13c; 1 open position holding 2g67s71c at cost; last buy 11-29", "(10 h ago)", "(7 min old)", "so far: net +66s83c over 10 h held", "#1 item13889", "revised", "target 3s -> 2s55c", "posted 125 at 2s50c each, length 3, deposit 3s, under the plan's target of 2s55c then",
+             "posted 100 at 3s each, length 1, deposit 1s\n",  # at the target then: no remark
+             "sold 100 for 3g", "expired 125", "in bags or mail 125", "sell-by in 38 h", "closed", "test close"]:
     if want not in text:
         failures.append(f"text lacks {want!r}")
 if "700" in text:
@@ -107,8 +107,8 @@ salmon_rows = record([
 ])
 f = L.Positions(salmon_rows)[1].facts
 check("invoice counts as the sale", (f.sold, f.paid, f.paidMoney, f.listed, f.held), (225, 225, 54618, 0, 0))
-salmon_text = L.Text(salmon_rows, lua.table_from({"name": lambda i: f"item{i}", "money": lambda c: f"{int(c or 0)}c", "now": T0 + 5 * H}))
-for want in ["collected the sale of 225: 54618c", "net +6318c"]:
+salmon_text = L.Text(salmon_rows, lua.table_from({"name": lambda i: f"item{i}", "now": T0 + 5 * H}))
+for want in ["collected the sale of 225: 5g46s18c", "net +63s18c"]:
     if want not in salmon_text:
         failures.append(f"salmon text lacks {want!r}")
 

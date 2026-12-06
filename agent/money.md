@@ -46,6 +46,10 @@ player real gold, and they act on it within seconds.
 
 ## Reading the auction data
 
+- **Money is coins, each named, in everything of ours you read** (3s10c is 310 copper,
+  3g10s is 31,000): our Lua's numbers are copper (`WC.Trade.Coins(copper)` says one in
+  coins); `trading.md` lists where.
+
 - **A scan row is `count,buyout,band`, and `buyout` is the whole listing's total.**
   Price each = `buyout / count`. Sort by price each, never by `buyout`.
 - `AuctionPost`'s `buyout` is **per unit**. Same word, other meaning: read the

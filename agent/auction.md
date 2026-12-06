@@ -27,7 +27,7 @@ a Buy page, Buying's shelves and Find), one query at a time, and what they read 
 - `WC.Trade.LiveText(itemID[, house])` (agent Lua, through the strip), asking the house
   nothing: the newest look of that item at that house (default the house open, else the
   player's faction's), when it was read and how long ago, every unit the house listed, and its
-  15 cheapest price levels as read (`each xunits`, copper each, the player's own marked
+  15 cheapest price levels as read (`3s10c x20`: each, in coins, and units; the player's own marked
   `(ours)`; a deep ladder is read a few batches deep, `full` false in the table); then what this visit's
   browses saw of it (units up, the cheapest each); "never read by our pages" when neither.
   `WC.Trade.Live(itemID[, house])` returns the look's table and the browse's.

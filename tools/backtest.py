@@ -37,7 +37,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import market  # noqa: E402
+import game  # noqa: E402
 import paper  # noqa: E402
 
 
@@ -139,8 +139,8 @@ def main(argv):
         kinds = {}
         for e in fund.events:
             kinds[e["ev"]] = kinds.get(e["ev"], 0) + 1
-        print(f"{fills} count: {market.gold_text(a.gold * 1e4)} -> {market.gold_text(fund.value())} "
-              f"({market.gold_text(fund.gold)} gold, {market.gold_text(fund.value() - fund.gold)} held or listed at the "
+        print(f"{fills} count: {game.money(a.gold * 1e4)} -> {game.money(fund.value())} "
+              f"({game.money(fund.gold)} in gold, {game.money(fund.value() - fund.gold)} held or listed at the "
               f"last floor less the cut); " + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())) +
               f"; {len(fund.refused)} refused")
         for what, why in fund.refused[:5]:

@@ -26,14 +26,15 @@ by hand.
 
 A belief keeps several explanations with their probabilities (summing to 1), not one
 conclusion. A claim is one line the scans or the record settle, with no judgement:
-    floor <item> <op> <copper>        the cheapest unit each, at the first scan at or after `by`
+    floor <item> <op> <money>         the cheapest unit each, at the first scan at or after `by`
     listed <item> <op> <units>        units listed then
-    minfloor / maxfloor <item> <op> <copper>   the lowest / highest floor of the scans between
+    minfloor / maxfloor <item> <op> <money>    the lowest / highest floor of the scans between
                                       the prediction and `by`
     buyers <item> <op> <units a day>  units leaving at the floor, a day, over the scan pairs
                                       between the prediction and `by` (market.py's buyers)
     sold <item> <op> <units>          the fund's own sales of it between the prediction and `by`
-<item> is an id or a name in quotes; <op> is one of < <= > >= ==. A prediction is scored
+<item> is an id or a name in quotes; <op> is one of < <= > >= ==; <money> is coins, each named
+as every tool says them (3s10c, 1g5s, 75c: game.money), never a bare number. A prediction is scored
 by the Brier score of its probability against what happened (0 is perfect), shown beside the
 score of always giving the share that happened.
 """
@@ -50,7 +51,27 @@ import market  # noqa: E402
 
 OPS = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b,
        ">=": lambda a, b: a >= b, "==": lambda a, b: a == b}
-CLAIM = re.compile(r'^(floor|listed|minfloor|maxfloor|buyers|sold)\s+("[^"]+"|\d+)\s*(<=|>=|==|<|>)\s*(\d+(?:\.\d+)?)$')
+CLAIM = re.compile(r'^(floor|listed|minfloor|maxfloor|buyers|sold)\s+("[^"]+"|\d+)\s*(<=|>=|==|<|>)\s*(\S+)$')
+MONEY_KINDS = ("floor", "minfloor", "maxfloor")
+
+
+def claim_of(claim):
+    """(kind, item word, op, the number it is held to: copper for a floor) of a claim, or None
+    when it is not one: a floor's must be money words, a count's a number."""
+    m = CLAIM.match(claim.strip())
+    if not m:
+        return None
+    kind, item, op, word = m.groups()
+    if kind in MONEY_KINDS:
+        number = game.copper(word)
+    else:
+        number = float(word) if re.fullmatch(r"\d+(?:\.\d+)?", word) else None
+    return None if number is None else (kind, item, op, number)
+
+
+def said(kind, value):
+    """A settled value as the claim's own words: a floor in coins, a count as it is."""
+    return game.money(value) if kind in MONEY_KINDS else value
 
 
 def path(of):
@@ -111,7 +132,7 @@ def home_scans():
 
 def settle(claim, made, by, scans, record):
     """(value, whether a scan or the record can settle it yet)."""
-    kind, item, op, number = CLAIM.match(claim).groups()
+    kind, item, op, number = claim_of(claim)
     item = item_id(item)
     after = [s for s in scans if s["taken"] >= by]
     if not after:
@@ -159,16 +180,16 @@ def resolve(of):
         if not ready:
             print(f"{key}: waiting for a scan after {time.strftime('%m-%d %H:%M', time.localtime(p['by']))}")
             continue
-        _, _, op, number = CLAIM.match(p["claim"]).groups()
+        kind, _, op, number = claim_of(p["claim"])
         if value is None:
             # nothing to measure (not listed then, no scan pairs in the window): no score
             p.update(void="the scans give no value for it", resolved=market.now())
             print(f"{key} {p['claim']}: no value in the scans: void, not scored")
             continue
-        happened = OPS[op](value, float(number))
+        happened = OPS[op](value, number)
         p.update(outcome=happened, value=round(value, 1), resolved=market.now(),
                  brier=round((p["p"] - (1 if happened else 0)) ** 2, 4))
-        print(f"{key} {p['claim']}: {value} -> {'true' if happened else 'false'} (said {p['p']:.0%}; Brier {p['brier']})")
+        print(f"{key} {p['claim']}: {said(kind, value)} -> {'true' if happened else 'false'} (said {p['p']:.0%}; Brier {p['brier']})")
     save(of, j)
 
 
@@ -237,7 +258,8 @@ def show(of):
     out.append("Recently scored:")
     done = sorted((p for p in j["predictions"].items() if p[1].get("outcome") is not None), key=lambda kp: kp[1]["resolved"])
     for k, p in done[-6:]:
-        out.append(f"  {k} ({p['belief']}) {p['claim']}: was {p['value']}, {'true' if p['outcome'] else 'false'} "
+        out.append(f"  {k} ({p['belief']}) {p['claim']}: was {said(claim_of(p['claim'])[0], p['value'])}, "
+                   f"{'true' if p['outcome'] else 'false'} "
                    f"at {p['p']:.0%} (Brier {p['brier']})")
     out += calibration(j)
     print("\n".join(out))
@@ -330,11 +352,11 @@ def main(argv):
     elif a.cmd == "predict":
         if a.subject not in j["beliefs"]:
             sys.exit("predict B<n> --claim '...' --p 0.7 --hours 24: a prediction tests a belief")
-        if not a.claim or not CLAIM.match(a.claim.strip()):
-            sys.exit("the claim is one line the scans settle: see the docstring (floor 13760 <= 250, ...)")
+        if not a.claim or not claim_of(a.claim):
+            sys.exit("the claim is one line the scans settle: see the docstring (floor 13760 <= 2s50c, listed 13760 >= 400)")
         if a.p is None or not 0 <= a.p <= 1 or a.hours is None:
             sys.exit("--p (0 to 1) and --hours are needed")
-        item_id(CLAIM.match(a.claim.strip()).group(2))
+        item_id(claim_of(a.claim)[1])
         key = new_id(j, "P")
         j["predictions"][key] = {"belief": a.subject, "claim": a.claim.strip(), "p": a.p, "made": now,
                                  "by": hours_or_time(a.hours), "why": a.why,

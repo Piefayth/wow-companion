@@ -93,10 +93,10 @@ def check_demand():
                   "a", encoding="utf-8", newline="\n") as f:
             f.write("\t".join(str(x) for x in (now - 3600, now - 60, 3600, "early", 0, 11, 7, "", 3, 80, "VERY_LONG")) + "\n")
         got, covered = auctions.demand(1, 24, now)
-        assert got[7] == {"filled": 2, "cheap": 4, "dear": 6, "alone": 0, "bc_mean": 93, "bc_median": 90}, got[7]
-        assert (got[8]["dear"], got[8]["bc_mean"], got[9]["alone"]) == (1, None, 2), got
+        assert got[7] == {"filled": 2, "cheap": 4, "dear": 6, "alone": 0, "bc_mean_copper": 93, "bc_median_copper": 90}, got[7]
+        assert (got[8]["dear"], got[8]["bc_mean_copper"], got[9]["alone"]) == (1, None, 2), got
         row7 = auctions.demand_row(got[7], covered)
-        assert row7["filled_day"] == round(2 / covered * 24, 1) and row7["bc_median"] == 90, row7
+        assert row7["filled_day"] == round(2 / covered * 24, 1) and row7["bc_median_copper"] == 90, row7
         assert abs(covered - (3600 - 60) / 3600) < 0.01, covered
     finally:
         shutil.rmtree(home, ignore_errors=True)

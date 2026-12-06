@@ -4,8 +4,8 @@ WC.Trade and the presses do in the game, and writes the same trade record, so it
 is Ledger.lua's own (market.py's visit shows it):
 
     python -I tools/paper.py ledger                     the fund's ledger now
-    python -I tools/paper.py look <id>                  the book at the newest scan: copper
-                                                        each x units, cheapest first
+    python -I tools/paper.py look <id>                  the book at the newest scan: each x
+                                                        units, cheapest first
     python -I tools/paper.py plan --id ID --units N --limit C --target C --hours H
                                   --give-up C --expect "..." --why "..." [--tests B5]
     python -I tools/paper.py revise POS [--units --limit --target --hours --give-up
@@ -57,6 +57,8 @@ from collections import Counter, defaultdict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 import market  # noqa: E402
+
+m = game.money  # every money value said, its coins named
 
 START = 100000  # the fund's 10 g, unless the replay gave it another (`start`)
 CUT = 0.05
@@ -234,9 +236,9 @@ class Fund:
             if got < t["units"]:
                 return False, f"only {got} listed at the scan of {when(scan['taken'])}"
             if total / got > t["limit"]:
-                return False, f"{got} cost {total} c ({total / got:.1f} each) at the scan of {when(scan['taken'])}, over the limit of {t['limit']}"
+                return False, f"{got} cost {m(total)} ({m(total / got)} each) at the scan of {when(scan['taken'])}, over the limit of {m(t['limit'])} each"
             if total > self.gold:
-                return False, f"costs {total} c and the fund has {self.gold} c"
+                return False, f"costs {m(total)} and the fund has {m(self.gold)}"
             self.gold -= total
             self.bags[item] += got
             self.bought_at[scan["taken"]][item] += got
@@ -247,10 +249,10 @@ class Fund:
                 return False, f"the fund holds {self.bags[item]}"
             under = [(each, n) for each, n in self.book(scan, item) if each < t["each"]]
             if under:
-                return False, f"someone lists {under[0][1]} at {under[0][0]}, under {t['each']} (the scan of {when(scan['taken'])})"
+                return False, f"someone lists {under[0][1]} at {m(under[0][0])} each, under {m(t['each'])} (the scan of {when(scan['taken'])})"
             dep = deposit(item, t["units"], t["length"])
             if dep > self.gold:
-                return False, f"its deposit is {dep} c and the fund has {self.gold} c"
+                return False, f"its deposit is {m(dep)} and the fund has {m(self.gold)}"
             self.gold -= dep
             self.bags[item] -= t["units"]
             self.lots[t["auction"]] = {"id": item, "units": t["units"], "left": t["units"], "each": t["each"],
@@ -334,9 +336,9 @@ def when(t):
 
 def describe(t):
     if t["ev"] == "buy":
-        return f"buy {t['units']} of {t['id']} at most {t['limit']} each"
+        return f"buy {t['units']} of {t['id']} at most {m(t['limit'])} each"
     if t["ev"] == "post":
-        return f"post {t['units']} of {t['id']} at {t['each']} each, length {t['length']}"
+        return f"post {t['units']} of {t['id']} at {m(t['each'])} each, length {t['length']}"
     if t["ev"] == "cancel":
         return f"cancel {t['auction']}"
     return t["ev"]
@@ -399,15 +401,14 @@ def main(argv):
         return
     if a.cmd == "value":
         fund = Fund(paper, now, a.fills)
-        print(f"{fund.value()} c ({market.gold_text(fund.value())}) by the {a.fills} count: {market.gold_text(fund.gold)} "
-              f"gold and {market.gold_text(fund.value() - fund.gold)} held or listed, at the floor less the cut; "
-              f"started at {market.gold_text(paper.get('start', START))}")
+        print(f"{m(fund.value())} by the {a.fills} count: {m(fund.gold)} in gold and {m(fund.value() - fund.gold)} "
+              f"held or listed, at the floor less the cut; started at {m(paper.get('start', START))}")
         return
     if a.cmd == "look":
         newest = horde()[-1]
         lv = book(newest, int(a.args[0]))
         print(f"LOOK {game.house()} {when(newest['taken'])} {a.args[0]} ({name(int(a.args[0]))}): "
-              f"{sum(n for _, n in lv)} listed, cheapest first: " + ", ".join(f"{e} x{n}" for e, n in lv[:20]))
+              f"{sum(n for _, n in lv)} listed, each, cheapest first: " + ", ".join(f"{m(e)} x{n}" for e, n in lv[:20]))
         return
     t = {"at": now}
     if a.cmd == "plan":

@@ -160,16 +160,16 @@ def check_tools():
     rows = {tuple(l.split("\t")[:2]): l.split("\t") for l in open(path, encoding="utf-8").read().splitlines()[1:]}
     cols = market.BOARD
     r = rows[("100", "")]
-    assert r[cols.index("floor")] == "70" and r[cols.index("median48")] == "100", r
+    assert r[cols.index("floor_copper")] == "70" and r[cols.index("median48_copper")] == "100", r
     # each hour 3 + k units bought from under a stack still listed at the same price
     assert float(r[cols.index("buyers_day")]) > market.RATE, r
     # Blizzard's departures are of the last 24 h, and these snapshots are older: empty
     assert len(r) == len(cols) and r[cols.index("filled_day"):] == [""] * 6, r
     assert ("200", "1:2") in rows and ("200", "") in rows, sorted(rows)
     out = quiet(market.dips, "Horde")
-    assert "(100): floor 70, median 100" in out, out
+    assert "(100): floor 70c, median 1s" in out, out
     out = quiet(market.history, ["100"], "Horde")
-    assert "buyers per pair:" in out and "floor 70" in out, out
+    assert "buyers per pair:" in out and "floor 70c" in out, out
     out = quiet(market.sales, "Horde")
     assert out.startswith("Horde: scans 1.0 h apart"), out
     out = quiet(market.visit, "zz-test-scans")

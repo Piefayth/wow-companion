@@ -21,6 +21,20 @@ WC.TradeLedger = L
 
 local FIELDS = { "units", "limit", "target", "sellBy", "giveUp", "expect", "tests" }
 
+-- Copper as coins, each named, as every text of ours for the agents says money: 31046 "3g10s46c",
+-- 310 "3s10c", 50000 "5g", 0 "0c", -310 "-3s10c"; a fraction rounds to the copper. The tools'
+-- twin is tools/game.py's money (tools/test_money_words.py holds them alike): the icons
+-- GetMoneyString names coins with are stripped from a strip read, and "3 10" was read as 3g10s.
+function L.Coins(copper)
+	local c = math.floor((copper or 0) + 0.5)
+	local sign = c < 0 and "-" or ""
+	c = math.abs(c)
+	local g, s, k = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+	local out = (g > 0 and (g .. "g") or "") .. (s > 0 and (s .. "s") or "")
+	return sign .. out .. ((k > 0 or out == "") and (k .. "c") or "")
+end
+local money = L.Coins
+
 -- every position in the record, oldest first
 function L.Positions(list)
 	local positions, byPos, open, segment, ofAuction, ofName = {}, {}, {}, {}, {}, {}
@@ -132,9 +146,9 @@ function L.Fits(list, id, units, limit)
 	if units > room then
 		return false, ("position %d plans %d and has bought %d: room for %d"):format(p.pos, p.plan.units or 0, p.facts.bought, room)
 	end
-	if not limit then return false, ("position %d: give the buy its limit (the plan's is %d each)"):format(p.pos, p.plan.limit or 0) end
+	if not limit then return false, ("position %d: give the buy its limit (the plan's is %s each)"):format(p.pos, money(p.plan.limit)) end
 	if limit > (p.plan.limit or 0) then
-		return false, ("position %d: limit %d each is over the plan's %d"):format(p.pos, limit, p.plan.limit or 0)
+		return false, ("position %d: limit %s each is over the plan's %s"):format(p.pos, money(limit), money(p.plan.limit))
 	end
 	return true
 end
@@ -142,7 +156,7 @@ end
 -- The positions as text, under a line of the fund as a whole: its gold, what its open
 -- positions hold at cost, and the newest scan's age; then the open positions, then the
 -- newest `closed` closed ones (default 5).
--- o = { name = fn(id), money = fn(copper), now = time, cut = 0.05, gold = copper or nil,
+-- o = { name = fn(id), now = time, cut = 0.05, gold = copper or nil,
 --       scanAt = the newest scan's time or nil, closed = n }
 -- A position's gold in for what it sold (the invoices paid, and sales still in the mail
 -- at their price after the cut), what those units cost, and its deposits.
@@ -153,7 +167,7 @@ local function earned(f, cut)
 end
 
 function L.Text(list, o)
-	local name, money, now, cut = o.name, o.money, o.now, o.cut or 0.05
+	local name, now, cut = o.name, o.now, o.cut or 0.05
 	local function when(t) return t and date("%m-%d %H:%M", t) or "?" end
 	local all = L.Positions(list)
 	local shown, closed, open, atCost, lastBuy = {}, {}, 0, 0, nil
@@ -167,7 +181,7 @@ function L.Text(list, o)
 		end
 	end
 	for i = math.max(1, #closed - (o.closed or 5) + 1), #closed do shown[#shown + 1] = closed[i] end
-	local out = { ("Fund: %s gold; %d open position%s holding %s at cost; last buy %s; newest scan %s"):format(
+	local out = { ("Fund: %s; %d open position%s holding %s at cost; last buy %s; newest scan %s"):format(
 		o.gold and money(o.gold) or "unknown", open, open == 1 and "" or "s", money(atCost),
 		lastBuy and ("%s (%.0f h ago)"):format(when(lastBuy), (now - lastBuy) / 3600) or "none",
 		o.scanAt and ("%s (%.0f min old)"):format(when(o.scanAt), (now - o.scanAt) / 60) or "none") }

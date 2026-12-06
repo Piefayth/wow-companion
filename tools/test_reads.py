@@ -70,7 +70,7 @@ local m = WC.ReadModel.New({
 	looks = function(h) db[h] = db[h] or {} return db[h] end,
 	now = function() return now end, clock = function() return now end,
 	after = function(s, fn) timers[#timers + 1] = { at = now + s, fn = fn } end,
-	name = function(id) return "item " .. id end,
+	name = function(id) return "item " .. id end, coins = function(c) return c .. "c" end,
 	send = function(msg) S.sent[#S.sent + 1] = msg end,
 	fail = function(err) error(err) end,
 })
@@ -148,20 +148,20 @@ def scenarios():
     check("in a row: one query out", calls(S) == ["SendSearchQuery"])
     S.commodity(2672, lua.table(lua.table(69, 40), lua.table(80, 5)), True)
     S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2672)
-    check("in a row: the first ended with its rows", S.ended[a].times == 1 and "69 x40" in S.ended[a].text)
+    check("in a row: the first ended with its rows", S.ended[a].times == 1 and "69c x40" in S.ended[a].text)
     check("in a row: the second sent after", calls(S) == ["SendSearchQuery"] * 2 and S.lastQuery()[1] == 2318)
     S.commodity(2318, lua.table(), True)
     S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2318)
     S.listings(4306, lua.table(lua.table(500), lua.table(300)), True)
     S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=4306))
     check("in a row: all three ended once", all(S.ended[n].times == 1 for n in (a, b, c)))
-    check("in a row: a single listing's rows cheapest first", "300 x1, 500 x1" in S.ended[c].text)
+    check("in a row: a single listing's rows cheapest first", "300c x1, 500c x1" in S.ended[c].text)
     check("in a row: nothing sent into a busy throttle", not violations(S))
 
     # what the reads hold, asked nothing: the look with its age; an item never read says so
     S.tick(90)
     text = S.m.LiveText(2672)
-    check(f"live: the held look with its age ({text})", "69 x40" in text and "read 90 s ago" in text)
+    check(f"live: the held look with its age ({text})", "69c x40" in text and "read 90 s ago" in text)
     check("live: never read", "never read" in S.m.LiveText(9999))
     check("live: another house's reads are its own", "never read" in S.m.LiveText(2672, "Neutral"))
     before = len(S.calls)
@@ -224,13 +224,13 @@ def scenarios():
     S.commodity(2672, lua.table(lua.table(69, 40)), True)
     S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2672)
     S.event("AUCTION_HOUSE_CLOSED")
-    check(f"read: one text once all ended ({got})", len(got) == 1 and "69 x40" in got[0]
+    check(f"read: one text once all ended ({got})", len(got) == 1 and "69c x40" in got[0]
           and "closed first" in got[0] and "never read" in got[0])
     S.set("house", None)
     got = []
     S.read(lua.table(2672), lambda t: got.append(t))
     check(f"read, closed: at once, the held look with why ({got})", len(got) == 1 and "open the auction house" in got[0]
-          and "69 x40" in got[0])
+          and "69c x40" in got[0])
     check("read, closed: nothing sent", calls(S).count("SendSearchQuery") == 2 and not violations(S))
 
 

@@ -36,6 +36,7 @@ import sys
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
 import harvest  # noqa: E402
 
 HOME = os.path.join(os.environ.get("LOCALAPPDATA", "."), "wow-companion")
@@ -104,11 +105,6 @@ SKILLS = {"129": "First Aid", "164": "Blacksmithing", "165": "Leatherworking", "
           "182": "Herbalism", "185": "Cooking", "186": "Mining", "197": "Tailoring", "202": "Engineering",
           "333": "Enchanting", "356": "Fishing", "393": "Skinning"}
 BOND = {"0": "no bind", "1": "binds on pickup", "2": "binds on equip", "3": "binds on use", "4": "quest item"}
-
-
-def money(c):
-    c = int(c or 0)
-    return "%dg%02ds%02dc" % (c // 10000, c // 100 % 100, c % 100)
 
 
 def count(effect):
@@ -227,7 +223,7 @@ def learned(c, trainers):
         r = rows.get(int(c["spell"]))
         if r:
             out.append("taught by trainer npc %d: %s, needs skill %s (seen %s)"
-                       % (npc, "cost ?" if r["cost"] is None else money(r["cost"]), r["rank"], harvest.when(r["at"])))
+                       % (npc, "cost ?" if r["cost"] is None else game.money(r["cost"]), r["rank"], harvest.when(r["at"])))
     if c["acquire"] == "1":
         out.append("learned with the profession (AcquireMethod 1)")
     if not out:
@@ -269,7 +265,7 @@ def item_line(item):
     if r.get("RequiredSkill") not in (None, "", "0"):
         need = ", needs %s %s" % (SKILLS.get(r["RequiredSkill"], "skill " + r["RequiredSkill"]), r["RequiredSkillRank"])
     return "%s %s%s, %s, buy %s, sells for %s" % (item, r["Display_lang"], need, BOND.get(r["Bonding"], r["Bonding"]),
-                                                money(r["BuyPrice"]), money(r["SellPrice"]))
+                                                game.money(r["BuyPrice"]), game.money(r["SellPrice"]))
 
 
 def recipe(what):
@@ -313,7 +309,7 @@ def item(what):
             r = rows.get(int(i))
             if r:
                 print("sold by vendor npc %d: %s for %d%s (seen %s)"
-                      % (npc, money(r["price"]), r["stack"], harvest.costs(r), harvest.when(r["at"])))
+                      % (npc, game.money(r["price"]), r["stack"], harvest.costs(r), harvest.when(r["at"])))
 
 
 def rows(name, filters):

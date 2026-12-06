@@ -23,6 +23,14 @@ another, whatever its gold.
 
 ## The tools (Market's Trade.lua, `WC.Trade`)
 
+**Money is coins, each named** (3s10c, 6g20s46c, 75c) in every text of ours and every tool's
+output: the record, the ledger, a Look, the notices, `market.py`, `auctions.py`, `paper.py`,
+`journal.py`'s floors. A number with no coin on it is never money. The numbers our Lua and the
+presses take and give are copper (a press's `limit` and `each`, the plan's fields, a Look's
+rows' `each`, the record's fields, a scan's `buyout`), and a file's column of copper ends in
+`_copper`. `WC.Trade.Coins(copper)` says copper in coins in a `lua` step, `game.money(copper)`
+in Python (tools/game.py).
+
 - **The fund's positions** (Ledger.lua), each a `lua` step reading back through the strip
   (`WowCompanion_Strip.Send(WC.Trade.Plan{...})`), the fund's character logged in:
   - `WC.Trade.Fund("First Last")` once: the character the player trades with. From then
@@ -59,11 +67,12 @@ another, whatever its gold.
   close scan pairs. Read it before calling a price high, low or a pattern.
 - **The whole house:** `python -I tools/market.py board [house]` writes every item in the
   newest scan, one row each (a weapon or armour one row per version, its bonus IDs, once
-  scans record them), to a file (it prints the path and the columns): its floor now
-  and over 48 h and 7 days, units listed, buyers a day and their gold at the floor, days of
+  scans record them), to a file (it prints the path and the columns; money in copper, those
+  columns ending `_copper`): its floor now and over 48 h and 7 days, units listed, buyers a
+  day and their copper a day at the floor, days of
   buyers listed, the second price level, and from Blizzard's data (below) the last 24 h's
   units a day by side, `filled_day`, `cheap_day`, `dear_day`, `alone_day`, and the mean and
-  median price of filled and cheap (`bc_mean`, `bc_median`). Read it with your own code.
+  median price of filled and cheap (`bc_mean_copper`, `bc_median_copper`). Read it with your own code.
 - **What left, hour by hour:** `python -I tools/auctions.py gone <id|name> ...
   [--house Horde|Alliance|Neutral] [--hours N]` (the house defaults to the faction played: tools/game.py), from Blizzard's own auction data, fetched
   by the companion every few minutes without the game (since 2026-12-01; Blizzard's terms
@@ -101,7 +110,7 @@ another, whatever its gold.
     `C_AuctionHouse.GetAvailablePostCount`; the deposit named and affordable; the
     throttle ready) and sends nothing when one fails, saying which. The notice says the
     deposit and the price against the cheapest other listing in a look under 3 minutes
-    old ("124c each, above the cheapest at 69c (x40)"); with none fresh, its first press
+    old ("1s24c each, above the cheapest at 69c (x40)"); with none fresh, its first press
     looks and the second posts (offer it `times` 2, or look first yourself so one press
     posts). A post is sent once and stays outstanding until the house answers or closes:
     presses meanwhile send nothing. A warning from the house (the coming maintenance)
@@ -116,7 +125,7 @@ another, whatever its gold.
     line per auction made. `WC.Trade.PostTrace()` reads the last post's lines.
 - **Items now, no press** (while the player's character has the house open):
   `strip --look 13760 13932` prints, a line each, `LOOK <house> <time> <id> (<name>) ...:
-  N listed, ...; cheapest first: each xunits (ours), ... (read N s ago)` from Market's own
+  N listed, ...; each, cheapest first: 3s10c x20 (ours), ... (read N s ago)` from Market's own
   read of the house (auction.md, Live listings). What our pages already read, with no new
   read: `strip --send 'WowCompanion_Strip.Send(WC.Trade.LiveText(13760))'`. Look before every
   post and buy; it is the fresh price, the scans are the history. Closed house: it says so.
