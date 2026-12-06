@@ -161,6 +161,21 @@ function B.ShelfOrder(a, b)
 	return (ia or 100 + a) < (ib or 100 + b)
 end
 
+-- An order read backwards: at(i) -> the place in ids of its i-th, the ones unknown(id) cannot place
+-- (the order puts them last, together) still last, in their own order. A slice of thousands is walked
+-- from the end to find where they begin.
+function B.Backwards(ids, unknown)
+	local n = #ids
+	local placed = n
+	if unknown then
+		while placed > 0 and unknown(ids[placed]) do placed = placed - 1 end
+	end
+	return function(i)
+		if i <= placed then return placed + 1 - i end
+		return i
+	end
+end
+
 -- A shelf's slot (an item's equip location, GetItemInfoInstant's): a robe is a chest, as Blizzard's
 -- shelves put it (Blizzard_AuctionData: each armour kind's Chest takes the robe's filter too)
 function B.SlotKey(equipLoc)

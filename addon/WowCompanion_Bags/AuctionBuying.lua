@@ -443,8 +443,8 @@ end
 -- Rows made again (names come, the house's answers joined) are made behind the ones shown: the place
 -- shows its last rows until the new ones are done, and the bar only when it has none yet (each
 -- remaking showed the bar: ten on one shelf as names and answers came, 2026-12-06).
--- A list with views turns round with square (Reverse): every view's order backwards, its chips naming
--- the order they read in then (X.Views).
+-- A list with views turns round with square (Reverse): every view's order backwards, the chosen chip
+-- marked (Style.Chips' sort arrow); what an order cannot place (UNKNOWN) stays last either way.
 local function listPlace(id, title, set, viewed)
 	local kept, view, reversed = {}, viewed, false
 	local place
@@ -489,14 +489,18 @@ local function listPlace(id, title, set, viewed)
 	end }
 	return place
 end
--- the items of an order (cat.orders) that keep(it) holds, as rows (row(it) makes one); reversed, from
--- its end
+-- what each order cannot place, last in it: an item whose level, or name, the game has not sent
+local UNKNOWN = { needs = function(it) return it.level == nil end, name = function(it) return it.name == nil end }
+-- the items of an order (cat.orders) that keep(it) holds, as rows (row(it) makes one); reversed, the
+-- placed ones from its end, what it cannot place still last (B.Backwards)
 local function walk(order, keep, row, reversed)
 	local out = {}
 	local ids = cat.orders and cat.orders[order] or {}
 	local n = #ids
+	local unknown = UNKNOWN[order]
+	local at = reversed and B.Backwards(ids, unknown and function(id) return unknown(cat.items[id]) end) or nil
 	for i = 1, n do
-		local it = cat.items[ids[reversed and n + 1 - i or i]]
+		local it = cat.items[ids[at and at(i) or i]]
 		if not keep or keep(it) then out[#out + 1] = row(it) end
 		slice(i, n)
 	end
@@ -677,12 +681,8 @@ local shelfRows
 -- Usable: what this character can use now (its class can, C_PlayerInfo.CanUseItem, and it needs no
 -- more than this level; an item whose level the game has not sent is not known usable); My level:
 -- usable and needing this level exactly. Both cheapest first. A view holding nothing is dim.
--- each with the words it reads by turned round (square: Reverse): the two that hold only some items read
--- cheapest first, turned round dearest
-local VIEWS = { { key = "usable", name = "Usable", back = "Usable, dearest" }, { key = "level", name = "My level", back = "My level, dearest" },
-	{ key = "cheap", name = "Cheapest", back = "Dearest" }, { key = "needs", name = "Level", back = "Highest level" },
-	{ key = "up", name = "Most up", back = "Fewest up" }, { key = "sold", name = "Most sold", back = "Least sold" },
-	{ key = "name", name = "Name", back = "Name, Z to A" } }
+local VIEWS = { { key = "usable", name = "Usable" }, { key = "level", name = "My level" }, { key = "cheap", name = "Cheapest" },
+	{ key = "needs", name = "Level" }, { key = "up", name = "Most up" }, { key = "sold", name = "Most sold" }, { key = "name", name = "Name" } }
 local function usable(it)
 	return it.level ~= nil and it.level <= UnitLevel("player") and C_PlayerInfo.CanUseItem(it.id) and true or false
 end
@@ -691,8 +691,8 @@ local HOLDS = { usable = usable, level = atLevel }
 local ORDER_OF = { usable = "cheap", level = "cheap", cheap = "cheap", needs = "needs", up = "up", sold = "sold", name = "name" }
 function X.Views(chosen, pick, counts, reversed)
 	local chips = {}
-	for i, v in ipairs(VIEWS) do chips[i] = { key = v.key, name = reversed and v.back or v.name, dim = counts and counts[v.key] == 0 } end
-	return { chips = chips, chosen = chosen, pick = pick }
+	for i, v in ipairs(VIEWS) do chips[i] = { key = v.key, name = v.name, dim = counts and counts[v.key] == 0 } end
+	return { chips = chips, chosen = chosen, pick = pick, reversed = reversed }
 end
 -- a list's rows in a view: keep's items, held by the view and in its order; and how many each view
 -- that holds fewer would hold (its dim)
@@ -891,6 +891,8 @@ function X.BuyPlace(id, opts)
 	place.head = function()
 		local l, scan = state()
 		local gold = money(GetMoney())
+		-- a refresh under way over the listings shown: they stand, the band says it is reading
+		if l and T().Looking(id) then return gold, "reading" end
 		if l then return gold, "live" end
 		return gold, ago(scan and scan.taken)
 	end
@@ -908,8 +910,8 @@ function X.BuyPlace(id, opts)
 		local r = T().Refusal()
 		if r and r.id == id and r.at and time() - r.at < 60 then return B.Refused(r.err, REFUSED_NAMES) end
 	end
-	-- square at the house: the house asked again now; the listings shown stay until its first batch
-	-- replaces them (Trade's AH_LOOK at each batch)
+	-- square at the house: the house asked again now; the listings shown stay whole until the new look
+	-- has ended (Trade's AH_LOOK then)
 	local refresh = { words = "Refresh", fn = function() ask(id) end }
 	place.items = function(tool)
 		place.square = open() and refresh or nil

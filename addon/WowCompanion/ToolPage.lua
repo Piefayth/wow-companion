@@ -26,7 +26,8 @@
 -- own above tool.linesTop), head = fn(tool) -> the band's right words, an age (Small, left of them), a picture (between them: a house's banner), icon = fn(tool) -> icon, atlas
 -- (the resting slab's, when the place has no rows), progress = fn(tool) -> done, total, words (a bar under the band while something is
 -- read), enter = fn(tool)
--- (pushed), leave = fn(tool) (popped or left), views = fn(tool) -> { chips = { { key, name, dim } },
+-- (pushed), leave = fn(tool) (popped or left), views = fn(tool) -> { chips = { { key, name, dim } }, reversed (the
+-- chosen chip marked: the list turned round),
 -- chosen, pick = fn(key) } (a list's ways of reading it, Style.Chips along the well's top: left and
 -- right step them where the row has no sideways value of its own), empty = words when it has no rows, clear = fn(tool) ->
 -- { words, fn } (circle clears something of the place's first: Buying's search words) }. A place may also
@@ -844,7 +845,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local views = place.views and place.views(self)
 		chips:SetShown(views ~= nil)
 		if views then
-			chips:Set(views.chips, views.chosen, function(key) tool:View(key) end)
+			chips:Set(views.chips, views.chosen, function(key) tool:View(key) end, views.reversed)
 			top = top + S.CHIP_H + 4
 		end
 		local done, total, said

@@ -315,12 +315,13 @@ local reads = WC.ReadModel.New({
 	fail = function(err) geterrorhandler()(err) end,
 })
 -- T.Look(itemID, onDone): onDone(text, look) once the house answered, or (text) with why not; the bus
--- says AH_LOOK(itemID) at each batch read, the look held then (Fresh, Live) the one being read.
+-- says AH_LOOK(itemID) as a look is the item's: at each batch of a first look, at the end of one asked
+-- again over a look held (that one shown whole meanwhile); T.Looking(itemID) while one is being read.
 -- T.Browse({ words, filters }): the house asked what it lists (filters: a category's itemClassFilters); T.Browsed() -> { [itemID] = { up, low,
 -- at } } this visit, the bus saying AH_BROWSED as each browse ends. T.Fresh(itemID, seconds), T.Stale(itemID).
 -- T.Live(itemID, house) -> the newest look (any age), this visit's browse of it; T.LiveText(itemID, house)
 -- the same as text, each with its age.
-T.Look, T.Browse, T.Browsed, T.Fresh, T.Stale = reads.Look, reads.Browse, reads.Browsed, reads.Fresh, reads.Stale
+T.Look, T.Browse, T.Browsed, T.Fresh, T.Stale, T.Looking = reads.Look, reads.Browse, reads.Browsed, reads.Fresh, reads.Stale, reads.Looking
 T.Live, T.LiveText, T.LookText = reads.Live, reads.LiveText, reads.LookText
 
 -- An agent's ask (src/strip.rs's `strip --look`): { kind = "look", items = { itemID ... }, key }. The

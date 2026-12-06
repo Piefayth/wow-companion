@@ -230,6 +230,20 @@ def scenarios():
     S.answer("COMMODITY_SEARCH_RESULTS_ADDED", 2672)
     check("ladder: ended once, full", S.ended[n].times == 1 and S.ended[n].look.full is True)
     check("ladder: nothing into a busy throttle", not violations(S))
+    # asked again over a look held: the one held stays whole until the new one ends, then it is the item's
+    told0 = [S.sent[i + 1] for i in range(len(S.sent))].count("AH_LOOK")
+    n2 = S.look(2672)
+    S.commodity(2672, lua.table(lua.table(70, 3)), False)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2672)
+    S.answer("COMMODITY_SEARCH_RESULTS_ADDED", 2672)
+    told1 = [S.sent[i + 1] for i in range(len(S.sent))].count("AH_LOOK")
+    check("again: the look held stands whole while the new one is read", S.m.Fresh(2672).rows[1].each == 69 and told1 == told0
+          and S.m.Looking(2672))
+    S.commodity(2672, lua.table(lua.table(70, 3)), True)
+    S.answer("COMMODITY_SEARCH_RESULTS_ADDED", 2672)
+    told2 = [S.sent[i + 1] for i in range(len(S.sent))].count("AH_LOOK")
+    check("again: ended, the new look is the item's, the bus told once", S.m.Fresh(2672).rows[1].each == 70 and told2 == told0 + 1
+          and S.ended[n2].times == 1 and not S.m.Looking(2672))
     # another look asked meanwhile: the deep one ends at the batch it has read, the other goes out
     lua, S = fresh_world()
     n = S.look(2672)

@@ -123,6 +123,20 @@ function FIT(tool, pageWidth)
 	tool.head.w = pageWidth + 2 * WC.Style.PAGE_X + 14 - 20
 	tool:Draw()
 	local bad = {}
+	-- a list's views: every chip in the row at once, the reversed mark on the longest (Style.Chips
+	-- never hides one)
+	local views = tool:Top().views and tool:Top().views(tool)
+	if views then
+		local total, gap = 6, 0
+		for _, c in ipairs(views.chips) do
+			total = total + gap + width({ text = c.name }) + 12
+			gap = 2
+		end
+		total = total + WC.Style.CHIP_MARK + 3
+		if total > pageWidth then
+			bad[#bad + 1] = ("%s at %d: the views' chips are %d wide"):format(tool:TrailWords(), pageWidth, total)
+		end
+	end
 	local where = tool:TrailWords() .. " at " .. pageWidth
 	if width(tool.title) > tool.title.w then bad[#bad + 1] = ("%s: the title %q is cut"):format(where, tool.title.text) end
 	-- the page's keys in their room in the window's legend (the well's width, less the size grip's
@@ -294,6 +308,7 @@ WC.Trade = {
 	end,
 	Look = function(id) ASKED_LOOKS[#ASKED_LOOKS + 1] = id end,
 	Stale = function(id) STALED = id if LOOK and LOOK.id == id then LOOK = nil end end,
+	Looking = function(id) return LOOKING == id end,
 	-- the house asked what it lists (a kind's place entered, Find's words let go of), and its answers
 	Browse = function(q) BROWSES[#BROWSES + 1] = q end,
 	Browsed = function() return OPEN and BROWSED or {} end,
@@ -735,6 +750,10 @@ local looked = #ASKED_LOOKS
 pad.square()
 out.refreshed = ("%s %s"):format(tostring(STALED), tostring(ASKED_LOOKS[#ASKED_LOOKS] ~= nil and #ASKED_LOOKS > looked and ASKED_LOOKS[#ASKED_LOOKS]))
 out.refresh_kept = rows()
+LOOKING = 9999
+tool:Draw()
+out.refresh_band = select(2, tool:Top().head(tool))
+LOOKING = nil
 OPEN = nil
 tool:Draw()
 out.refresh_away = tool:Top().square == nil
@@ -919,7 +938,8 @@ out.shelf_one = rows()
 local function chipsSaid()
 	local v = tool:Top().views(tool)
 	local t = {}
-	for _, c in ipairs(v.chips) do t[#t + 1] = (c.key == v.chosen and "*" or "") .. c.name .. (c.dim and "-" or "") end
+	for _, c in ipairs(v.chips) do t[#t + 1] = (c.key == v.chosen and "*" or "") .. c.name .. (c.dim and "-" or "")
+		.. (c.key == v.chosen and v.reversed and "^" or "") end
 	return table.concat(t, ",")
 end
 out.views_chips = chipsSaid()
@@ -939,6 +959,27 @@ out.views_up_back = rows()
 out.views_back_chips = chipsSaid()
 pad.square()
 out.views_up_again = rows()
+-- Style.Chips never hides a chip, however narrow its row
+do
+	local bar = WC.Style.Chips(PAGE)
+	bar.w = 60
+	local chips = {}
+	for i = 1, 7 do chips[i] = { key = i, name = "Chip " .. i } end
+	bar:Set(chips, 3, function() end, true)
+	local shown = 0
+	for _, r in ipairs(REGIONS) do if r.parent == bar and r.kind == "Button" and r.shown then shown = shown + 1 end end
+	out.chips_shown = shown
+end
+do
+	local B = WC.AuctionBuy
+	local function seq(ids, unknown)
+		local at, t = B.Backwards(ids, unknown), {}
+		for i = 1, #ids do t[i] = ids[at(i)] end
+		return table.concat(t, ",")
+	end
+	local unknown = function(id) return id > 3 end
+	out.backwards = seq({ 1, 2, 3, 4, 5 }, unknown) .. "|" .. seq({ 1, 2, 3 }, unknown) .. "|" .. seq({ 1, 2, 3, 4, 5 }, nil)
+end
 pad.move(1, 0)
 pad.move(1, 0)
 out.views_name = rows()
@@ -1093,6 +1134,17 @@ fits(nil)
 fits(function() tool:Push(tool.items[2].go) end)
 fits(function() tool:Push(WC.AuctionBuying.front) end)
 fits(function() tool:Push(WC.AuctionBuying.BuyPlace(4234)) end)
+-- a shelf of items, with its views
+local function into(key)
+	for _, it in ipairs(tool.items) do if it.key == key and it.go then return tool:Push(it.go) end end
+end
+fits(function()
+	tool:Push(WC.AuctionBuying.front)
+	into("shelves")
+	into("shelves:4")
+	VIEWS_SEEN = tool:Top().views and tool:Top().views(tool) ~= nil
+end)
+out.views_fitted = VIEWS_SEEN
 out.misfits = table.concat(misfits, "\n")
 local texts = {}
 for _, r in ipairs(REGIONS) do
@@ -1679,13 +1731,16 @@ def main():
     want("the shelves' front asks nothing", o["front_asked"], "nil")
     want("what the house answers joins the kind's list", o["house_items"], "item:4234,item:2318,item:5555")
     want("an item's units and cheapest as the house lists them now", o["house_said"], "3 up " + "99c")
+    want("the fit test reached a list with views", o["views_fitted"], True)
+    want("every chip shown, however narrow the row", o["chips_shown"], 7)
     want("a list's views, gear's on Usable", o["views_chips"], "*Usable,My level,Cheapest,Level,Most up,Most sold,Name")
     want("Level: the level each needs, lowest first", o["views_needs"], "item:9998,item:9999,item:9997")
     want("Most up: most units up first", o["views_up"], "item:9999,item:9998,item:9997")
     want("square on a list of items is Reverse", o["reverse_words"], "Reverse")
     want("reversed: the order backwards", o["views_up_back"], "item:9997,item:9998,item:9999")
-    want("reversed: each chip names the order it reads", o["views_back_chips"],
-         "Usable, dearest,My level, dearest,Dearest,Highest level,*Fewest up,Least sold,Name, Z to A")
+    want("reversed: the chips' words stay, the chosen one marked", o["views_back_chips"],
+         "Usable,My level,Cheapest,Level,*Most up^,Most sold,Name")
+    want("backwards, what an order cannot place stays last", o["backwards"], "3,2,1,4,5|3,2,1|5,4,3,2,1")
     want("square again: the order as it was", o["views_up_again"], "item:9999,item:9998,item:9997")
     want("left and right are the views", o["views_word"], "View")
     want("My level: usable and needing this level", o["views_level"], "item:9999")
@@ -1722,6 +1777,7 @@ def main():
     want("square on a Buy page at the house refreshes it", o["refresh_words"], "Refresh")
     want("Refresh asks the house again, dropping nothing", o["refreshed"], "nil 9999")
     want("the listings stay while the house is asked again", o["refresh_kept"], "listing:501,listing:502")
+    want("the band says the listings shown are being read again", o["refresh_band"], "reading")
     want("no Refresh away from the house", o["refresh_away"], True)
     want("away, Collect's door goes in", o["collect_in"], "collect")
     want("Collect presses nothing: the mail is taken on the Mail tab", o["collect_presses"], 0)

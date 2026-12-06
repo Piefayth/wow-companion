@@ -95,6 +95,14 @@ function R.New(g)
 	end
 
 	local pump
+	-- a look read is the item's look (Fresh, Live), and the bus says AH_LOOK. A look of an item none is
+	-- held for is the item's at each batch, so a page fills batch by batch; one asked again over a look
+	-- held stands aside until it ends, the one held shown whole meanwhile (a page shrank to one batch and
+	-- grew back), m.Looking(id) saying the read is under way
+	local function publish(h, id, l)
+		g.looks(h)[id] = l
+		g.send("AH_LOOK", id)
+	end
 	-- a browse ended (whole, unanswered, or refused): what it read joins Browsed() at once, and the bus
 	-- says AH_BROWSED once (a batch at a time, every page listing the catalogue was made again at each:
 	-- ten loading bars on one shelf, 2026-12-06)
@@ -112,7 +120,9 @@ function R.New(g)
 			if out ~= o or o.token ~= token then return end
 			out = nil
 			if o.look then
-				local l = looking[o.look] and looking[o.look].got and g.looks(g.house())[o.look]
+				local w = looking[o.look]
+				local l = w and w.l
+				if l and w.over then publish(g.house(), o.look, l) end
 				endLook(o.look, l and m.LookText(l)
 					or ("LOOK %d: the house did not answer in %d s."):format(o.look, R.ANSWER), l)
 			else
@@ -216,6 +226,11 @@ function R.New(g)
 		pump()
 	end
 	function m.Browsed() return g.house() and browsed or {} end
+	-- whether a look of the item is being read now (sent, not yet ended)
+	function m.Looking(id)
+		local w = looking[id]
+		return w ~= nil and w.sent == true
+	end
 
 	-- a look is no longer what the house holds once a purchase, post or cancel of ours changed it: it
 	-- is dropped, and the page showing it asks again (a bought listing stood on the Buy page for a
@@ -288,18 +303,18 @@ function R.New(g)
 			table.sort(l.rows, function(x, y) return x.each < y.each end)
 			l.full = g.ah.HasFullItemSearchResults(a)
 		end
-		g.looks(h)[id] = l
-		-- each batch read is the item's look at once, and the bus says so: a page shows the listings
-		-- as they come, a look asked again never a blank stretch until it ends
-		g.send("AH_LOOK", id)
-		moved = g.clock()
 		local w = looking[id]
+		if w.over == nil then w.over = g.looks(h)[id] ~= nil end
+		w.l = l
+		if not w.over then publish(h, id, l) end
+		moved = g.clock()
 		w.got = (w.got or 0) + 1
 		if not l.full and #waiting == 0 and not nextBrowse then
 			out.more = true
 			arm()
 		else
 			out = nil
+			if w.over then publish(h, id, l) end
 			endLook(id, m.LookText(l), l)
 		end
 		pump()

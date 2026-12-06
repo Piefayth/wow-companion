@@ -585,6 +585,10 @@ end)
 -- { { key, name, dim } }, chosen a key, pick(key) at a click; bar:Turn(chips, chosen, dx) -> the key
 -- dx along from chosen, round the ends.
 Style.CHIP_H = 24
+-- Style.Chips(parent) -> bar; bar:Set(chips, chosen, pick, reversed): every chip, none ever hidden (a
+-- view list is whole: the page's widths are held to it by the tool tests); reversed marks the chosen
+-- chip with Blizzard's own sort arrow, pointing down (its column headers'), its word unchanged
+Style.CHIP_MARK = 9 -- the sort arrow's width, and 3 between it and the word
 function Style.Chips(parent)
 	local bar = CreateFrame("Frame", nil, parent)
 	bar:SetHeight(Style.CHIP_H)
@@ -592,7 +596,7 @@ function Style.Chips(parent)
 	band:SetAllPoints()
 	band:SetColorTexture(0, 0, 0, 0.25)
 	local made = {}
-	function bar:Set(chips, chosen, pick)
+	function bar:Set(chips, chosen, pick, reversed)
 		local x = 6
 		for i = 1, math.max(#chips, #made) do
 			local b, c = made[i], chips[i]
@@ -607,6 +611,12 @@ function Style.Chips(parent)
 					b.under:SetHeight(2 * Style.Pixel(b))
 					b.under:SetPoint("TOPLEFT", b.text, "BOTTOMLEFT", 0, -3)
 					b.under:SetPoint("TOPRIGHT", b.text, "BOTTOMRIGHT", 0, -3)
+					b.mark = b:CreateTexture(nil, "OVERLAY")
+					b.mark:SetTexture([[Interface\Buttons\UI-SortArrow]])
+					b.mark:SetTexCoord(0, 0.5625, 1, 0)
+					b.mark:SetSize(Style.CHIP_MARK, 8)
+					b.mark:SetPoint("LEFT", b.text, "RIGHT", 3, 0)
+					b.mark:SetVertexColor(Style.GOLD[1], Style.GOLD[2], Style.GOLD[3])
 					b:SetScript("OnClick", function(self) if self.pick then self.pick(self.key) end end)
 					Style.Hover(b)
 					made[i] = b
@@ -616,10 +626,14 @@ function Style.Chips(parent)
 				local on = c.key == chosen
 				b.text:SetTextColor(unpack(on and Style.GOLD or c.dim and { 0.45, 0.43, 0.4 } or { 0.7, 0.68, 0.62 }))
 				b.under:SetShown(on)
-				b:SetSize(b.text:GetStringWidth() + 12, Style.CHIP_H)
+				local marked = on and reversed and true or false
+				b.mark:SetShown(marked)
+				b:SetSize(b.text:GetStringWidth() + 12 + (marked and Style.CHIP_MARK + 3 or 0), Style.CHIP_H)
+				-- the word left of centre by half the mark, so the two stand centred together
+				b.text:SetPoint("CENTER", marked and -(Style.CHIP_MARK + 3) / 2 or 0, Style.Line(Style.SIZE.caption))
 				b:ClearAllPoints()
 				b:SetPoint("LEFT", bar, "LEFT", x, 0)
-				b:SetShown(x + b:GetWidth() < bar:GetWidth())
+				b:Show()
 				x = x + b:GetWidth() + 2
 			elseif b then
 				b:Hide()
