@@ -143,8 +143,10 @@ def main():
     # reload never draws theirs (the player, 2026-12-06); asked once
     lua.execute("LOADED()")
     want("nothing to make unseen before their addon loads", take(), "")
-    lua.execute("AuctionHouseFrame = THEIRS LOADED() LOADED()")
-    want("their frame unseen as it loads, once", take(), "unseen AuctionHouseFrame")
+    lua.execute("FIGHT = true AuctionHouseFrame = THEIRS LOADED() LOADED()")
+    want("their addon loading in a fight: nothing unseen while theirs may have to show", take(), "")
+    lua.execute("FIGHT_ENDS()")
+    want("their frame unseen as the fight ends, once", take(), "unseen AuctionHouseFrame")
     # the house opens: placed and sized before it is shown, the Counter, the tab, shown, unseen, out of the cycle
     lua.execute("HOUSE(true)")
     want("the house opens", take(), OPENED)
@@ -188,14 +190,21 @@ def main():
 
     # in a fight: nothing of ours asked, theirs seen; ours stands in when it ends
     lua.execute("FIGHT = true HOUSE(true)")
-    want("the house opening in a fight", take(), "seen AuctionHouseFrame")
+    want("the house opening in a fight", take(), "seen AuctionHouseFrame | seen AuctionHouseFrame")
     lua.execute("FIGHT_ENDS()")
     want("the fight's end, the house still open", take(), OPENED.replace("hook OnHide | ", ""))
     lua.execute("HOUSE(false)")
     take()
     # ... and not when the house closed during the fight
     lua.execute("FIGHT = true HOUSE(true) HOUSE(false) FIGHT_ENDS()")
-    want("the house closed during the fight: unseen again as it ends, for the next opening", take(), "seen AuctionHouseFrame | unseen AuctionHouseFrame")
+    want("the house closed during the fight: unseen again as it ends, for the next opening", take(), "seen AuctionHouseFrame | seen AuctionHouseFrame | unseen AuctionHouseFrame")
+
+    # theirs shown with the place not open to us: ours does not stand in, and theirs is seen, never an
+    # unseen window holding the place open
+    lua.execute("OPEN = nil THEIRS.shown = true EVENTS(nil, 'AUCTION_HOUSE_SHOW')")
+    want("the place not open to us: theirs seen", take(), "seen AuctionHouseFrame")
+    lua.execute("THEIRS.shown = false EVENTS(nil, 'AUCTION_HOUSE_CLOSED')")
+    take()
 
     # the mailbox on the same helper
     lua = luagame.runtime()

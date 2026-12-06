@@ -7,7 +7,9 @@
 -- 2026-12-05.md, section 7):
 --   - ours shown a frame after theirs takes the controller's focus and keeps it;
 --   - theirs unseen by an alpha animation of ours aimed at it (their alpha is no Lua state of
---     theirs); the alpha stays through a close and a reopen, so each opening says which it is;
+--     theirs), made unseen before it is ever shown (at our load, or as their load-on-demand addon
+--     loads) and again as each visit ends, so it never draws a frame before ours stands in; seen
+--     whenever ours does not stand in (a fight, the place not open to us);
 --   - theirs out of the controller's cycle by the manager's own wrapped FrameHidden
 --     (WC.OutOfCycle), asked at every opening: their show puts it back;
 --   - ours where theirs is, by two attributes of our own panel: beside their frame the panel
@@ -101,14 +103,18 @@ function WC.StandIn(def)
 	-- while theirs is hidden and leaves its alpha at 0; it is played as their frame exists (at load, or as
 	-- their load-on-demand addon loads) and again as ours gives way at each closing.
 	local function prime() if def.frame() and not standing then seen(false) end end
-	prime()
-	local loads = CreateFrame("Frame")
-	loads:RegisterEvent("ADDON_LOADED")
-	loads:SetScript("OnEvent", function()
-		if not def.frame() then return end
-		loads:UnregisterEvent("ADDON_LOADED")
+	if def.frame() then
 		prime()
-	end)
+	else
+		local loads = CreateFrame("Frame")
+		loads:RegisterEvent("ADDON_LOADED")
+		loads:SetScript("OnEvent", function()
+			if not def.frame() then return end
+			loads:UnregisterEvent("ADDON_LOADED")
+			-- out of a fight (their load can come with an opening in one, where theirs must show)
+			WC.AfterCombat(prime)
+		end)
+	end
 	function s.Opened()
 		-- in a fight theirs shows, seen at once (Blizzard's window then: the player's choice)
 		if InCombatLockdown() then seen(true) end
@@ -116,7 +122,14 @@ function WC.StandIn(def)
 		C_Timer.After(0, function()
 			local theirs = def.frame()
 			if not (theirs and theirs:IsShown()) then return end
-			WC.AfterCombat(standIn)
+			-- a fight begun since: theirs seen
+			if InCombatLockdown() then seen(true) end
+			WC.AfterCombat(function()
+				standIn()
+				-- ours did not stand in (the place not open to us): theirs seen, never an unseen window
+				-- holding the place open
+				if theirs:IsShown() and not standing then seen(true) end
+			end)
 		end)
 	end
 	function s.Closed()
