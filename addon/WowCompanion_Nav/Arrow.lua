@@ -34,7 +34,8 @@ local Style = WC.Style
 local ART = [[Interface\AddOns\WowCompanion_Nav\Art\]]
 local LOOKS = { Arrowhead = true, Broad = true }
 local FRAMES, FRAMES_ROW, VERSION = 64, 8, 2 -- tools/make_arrow_art.py's FRAMES, FRAMES_ROW, HEAD_VERSION
-local SIDE = 68   -- units: the arrow's frame (the arrowhead about 46 of it)
+local SIDE = 96   -- units: the arrow's frame, the arrowhead about 50 across (the player, live: "kinda small"; Polestar's,
+                  -- at its default scale, about 43)
 local WIDE = 240  -- units: the aim's words wrap past this
 
 local frame = CreateFrame("Frame", nil, UIParent)
@@ -109,7 +110,7 @@ label:SetPoint("TOP", words, "BOTTOM", 0, -2)
 label:SetWidth(WIDE)
 label:SetJustifyH("CENTER")
 
-local RING = 2.2 * SIDE -- units: the Crown's square, its middle the needle's
+local RING = 150 -- units: the Crown's square, its middle the needle's (its bars from 40 to 70 out)
 local WARMTH = { { 0, 0.42, 0.52, 0.62 }, { 0.35, 0.50, 0.50, 0.48 }, { 0.7, 0.84, 0.58, 0.30 }, { 1, 0.98, 0.82, 0.50 } }
 local HOLLOW = Style.BRONZE
 local crown = CreateFrame("Frame", nil, frame)
@@ -125,7 +126,7 @@ for k = 1, 12 do
 	notches[k]:SetTexture(ART .. "CrownNotch-1")
 end
 local done = crown:CreateTexture(nil, "BORDER")
-done:SetSize(SIDE, SIDE)
+done:SetSize(68, 68)
 done:SetPoint("CENTER")
 done:SetTexture(ART .. "CrownDone-1")
 local function colour(w)
