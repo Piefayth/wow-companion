@@ -30,7 +30,9 @@ local S = { calls = {}, ended = {}, sent = {}, violations = {} }
 local house, ready = "Horde", true
 local now, timers = 1000, {}
 local db = {}
--- the house's answers as the test sets them: commodity[id] = { rows = { {unitPrice, quantity} }, full }
+-- the house's answers as the test sets them: commodity[id] = { rows = { {unitPrice, quantity} }, full };
+-- items[id] = { rows = { {buyout, suffix} }, full }: the buy search by the bare ID answers the rows with
+-- no suffix, the sell search every row (gear's versions)
 local commodity, items, browse = {}, {}, { rows = {}, full = true }
 local ah = {}
 local function query(name, ...)
@@ -41,7 +43,14 @@ local function query(name, ...)
 end
 function ah.IsThrottledMessageSystemReady() return ready end
 function ah.MakeItemKey(id) return { itemID = id } end
-function ah.SendSearchQuery(key, sorts, separate) query("SendSearchQuery", key.itemID) end
+local every = false -- the last item query was the sell search
+function ah.SendSearchQuery(key, sorts, separate) every = false query("SendSearchQuery", key.itemID) end
+function ah.SendSellSearchQuery(key, sorts, separate) every = true query("SendSellSearchQuery", key.itemID) end
+local function answered(key)
+	local out = {}
+	for _, r in ipairs((items[key.itemID] or { rows = {} }).rows) do if every or (r[2] or 0) == 0 then out[#out + 1] = r end end
+	return out
+end
 function ah.SendBrowseQuery(q) query("SendBrowseQuery", q.searchString) end
 function ah.RequestMoreCommoditySearchResults(id) query("RequestMoreCommoditySearchResults", id) end
 function ah.RequestMoreItemSearchResults(key) query("RequestMoreItemSearchResults", key.itemID) end
@@ -50,9 +59,12 @@ function ah.GetCommoditySearchResultsQuantity(id) local c = commodity[id] or { r
 function ah.GetNumCommoditySearchResults(id) return #((commodity[id] or { rows = {} }).rows) end
 function ah.GetCommoditySearchResultInfo(id, i) local r = commodity[id].rows[i] return { unitPrice = r[1], quantity = r[2] } end
 function ah.HasFullCommoditySearchResults(id) return (commodity[id] or {}).full ~= false end
-function ah.GetItemSearchResultsQuantity(key) return #((items[key.itemID] or { rows = {} }).rows) end
-function ah.GetNumItemSearchResults(key) return #((items[key.itemID] or { rows = {} }).rows) end
-function ah.GetItemSearchResultInfo(key, i) local r = items[key.itemID].rows[i] return { buyoutAmount = r[1], quantity = 1, auctionID = i } end
+function ah.GetItemSearchResultsQuantity(key) return #answered(key) end
+function ah.GetNumItemSearchResults(key) return #answered(key) end
+function ah.GetItemSearchResultInfo(key, i)
+	local r = answered(key)[i]
+	return { buyoutAmount = r[1], quantity = 1, auctionID = i, itemLink = r[2] and ("item:%d:suffix%d"):format(key.itemID, r[2]) }
+end
 function ah.HasFullItemSearchResults(key) return (items[key.itemID] or {}).full ~= false end
 function ah.GetBrowseResults()
 	local out = {}
@@ -67,6 +79,7 @@ local m = WC.ReadModel.New({
 	ah = ah, order = { Price = 0, Name = 1 },
 	house = function() return house end,
 	home = function() return "Horde" end,
+	gear = function(id) return id == 11970 end,
 	looks = function(h) db[h] = db[h] or {} return db[h] end,
 	now = function() return now end, clock = function() return now end,
 	after = function(s, fn) timers[#timers + 1] = { at = now + s, fn = fn } end,
@@ -167,6 +180,17 @@ def scenarios():
     before = len(S.calls)
     S.m.LiveText(2672)
     check("live: reading asks the house nothing", len(S.calls) == before)
+
+    # gear: every version asked (the sell search), each row its version's link; a random-suffix ring
+    # whose listings all have a suffix read none by the bare ID's buy search
+    lua, S = fresh_world()
+    n = S.look(11970)
+    check("gear: the sell search asked", calls(S) == ["SendSellSearchQuery"])
+    S.listings(11970, lua.table(lua.table(2099, 5), lua.table(1990, 9), lua.table(3000, 5)), True)
+    S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=11970))
+    got = S.ended[n].look
+    links = sorted(got.rows[i + 1].link for i in range(len(got.rows))) if got else []
+    check(f"gear: every version's listings read ({links})", links == ["item:11970:suffix5", "item:11970:suffix5", "item:11970:suffix9"])
 
     # a deep ladder: the rest asked batch by batch, at most MORE, then the look ends with what was read
     lua, S = fresh_world()

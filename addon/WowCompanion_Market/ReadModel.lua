@@ -13,6 +13,11 @@
 --   * a look the house took none of our queries for WAIT seconds ends, saying so, never sent;
 --   * only our files call it: agent code is refused Look, Read and Browse (Sandbox.lua) and asks
 --     through the channel's `look` message (Trade.lua), so even its query is sent from a file of ours.
+-- A look at gear (a weapon or armour) asks every version of the item: the sell search, which Blizzard's
+-- Sell tab asks for gear with its suffix and level cleared, "so you can compare to similar items"
+-- (AuctionHouseUtil.ConvertItemSellItemKey). The buy search by the bare item ID asks only the version
+-- with no suffix: a random-suffix item's look read none of its listings (Spinel Ring, 72 up in the read,
+-- "None" live; Celestial Crown's look, 0 listed, 2026-12-06). Each row's link names its version.
 -- What was read is kept: each look in g.looks(house)[id] (the save, read back by Live at any time
 -- with its age), each browse's items for this visit.
 --
@@ -21,7 +26,7 @@
 --   sellers), and an item's auctionID, link, left, bid, minBid } ... } cheapest first }
 --
 -- g: ah (C_AuctionHouse), order (Enum.AuctionHouseSortOrder), house() (the house open, nil when
--- closed), home() (the player's faction's house), looks(house) (that house's kept looks), now() (time(),
+-- closed), home() (the player's faction's house), gear(id) (a weapon or armour), looks(house) (that house's kept looks), now() (time(),
 -- what a look's `at` is), clock() (GetTime), after(s, fn), name(id), coins(copper) (money as the agents
 -- read it, Ledger.lua's Coins), send(msg) (the bus), fail(err).
 
@@ -32,6 +37,13 @@ WC.ReadModel = R
 -- deep ladder has hundreds): one that stopped short says so (look.full false, look.total every unit)
 R.MORE, R.ANSWER, R.WAIT = 6, 5, 10
 local LOOK_ROWS = 15
+
+-- the one way an item's listings are asked (a look, and the purchase's own search, Trade.lua): gear
+-- (gear(id): a weapon or armour) by the sell search, every version; anything else by the buy search
+function R.SearchItem(ah, gear, id, sorts, separate)
+	if gear(id) then ah.SendSellSearchQuery(ah.MakeItemKey(id), sorts, separate)
+	else ah.SendSearchQuery(ah.MakeItemKey(id), sorts, separate) end
+end
 
 local function ago(s)
 	if s < 120 then return ("%d s ago"):format(s) end
@@ -107,7 +119,7 @@ function R.New(g)
 		if id then
 			out = { look = id }
 			looking[id].sent = true
-			g.ah.SendSearchQuery(g.ah.MakeItemKey(id), { { sortOrder = g.order.Price, reverseSort = false } }, true)
+			R.SearchItem(g.ah, g.gear, id, { { sortOrder = g.order.Price, reverseSort = false } }, true)
 			return sent()
 		end
 		if nextBrowse then

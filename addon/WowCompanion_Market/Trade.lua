@@ -197,6 +197,11 @@ local function bought(id, units, total, isCommodity)
 	WC.Send("AH_BOUGHT", id, units)
 end
 
+-- a weapon or armour: its listings are asked by the sell search, every version (ReadModel.SearchItem)
+local function gear(id)
+	local class = select(6, C_Item.GetItemInfoInstant(id))
+	return class == Enum.ItemClass.Weapon or class == Enum.ItemClass.Armor
+end
 -- The one purchase path (PurchaseModel.lua): one purchase open at a time, every step in the record
 local purchase = WC.PurchaseModel.New({
 	ah = C_AuctionHouse, clock = GetTime, gold = GetMoney, name = name, coins = money, by = pressedBy,
@@ -216,8 +221,7 @@ local purchase = WC.PurchaseModel.New({
 		return Ledger.Fits(trades(), id, units, limit)
 	end,
 	search = function(id)
-		C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(id),
-			{ { sortOrder = Enum.AuctionHouseSortOrder.Buyout, reverseSort = false } }, false)
+		WC.ReadModel.SearchItem(C_AuctionHouse, gear, id, { { sortOrder = Enum.AuctionHouseSortOrder.Buyout, reverseSort = false } }, false)
 	end,
 	after = function(s_, fn) C_Timer.After(s_, fn) end,
 })
@@ -305,6 +309,7 @@ local reads = WC.ReadModel.New({
 	ah = C_AuctionHouse, order = Enum.AuctionHouseSortOrder,
 	house = function() return house end,
 	home = function() return UnitFactionGroup("player") end,
+	gear = gear,
 	looks = function(h)
 		local db = WowCompanionMarketDB
 		db.looks = db.looks or {}
