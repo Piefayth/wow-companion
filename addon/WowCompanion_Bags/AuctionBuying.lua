@@ -443,16 +443,21 @@ end
 -- Rows made again (names come, the house's answers joined) are made behind the ones shown: the place
 -- shows its last rows until the new ones are done, and the bar only when it has none yet (each
 -- remaking showed the bar: ten on one shelf as names and answers came, 2026-12-06).
+-- A list with views turns round with square (Reverse): every view's order backwards, its chips naming
+-- the order they read in then (X.Views).
 local function listPlace(id, title, set, viewed)
-	local kept, view = {}, viewed
+	local kept, view, reversed = {}, viewed, false
+	local place
+	local reverse = { words = "Reverse", fn = function() reversed = not reversed end }
 	local function current()
 		if X.Reading() then return nil end
-		local m = kept[view or 1]
+		local slot = (view or 1) .. (reversed and ":reversed" or "")
+		local m = kept[slot]
 		if not m or m.version ~= cat.version or m.ordered ~= cat.ordered or m.open ~= open() then
 			local last = m and (m.rows and m or m.last)
 			m = { version = cat.version, ordered = cat.ordered, open = open(), last = last,
-				co = coroutine.create(function() return set(view) end) }
-			kept[view or 1] = m
+				co = coroutine.create(function() return set(view, reversed) end) }
+			kept[slot] = m
 			maker.m = m
 			-- a first list has its first slice in this draw, to show rows at once; a list made again
 			-- behind its rows waits for the background's turn (its slice in the draw too stacked two
@@ -461,11 +466,11 @@ local function listPlace(id, title, set, viewed)
 		end
 		return m.rows and m or m.last or m
 	end
-	return { id = id, title = title, lists = true, head = function() return money(GetMoney()), readAge() end,
+	place = { id = id, title = title, lists = true, head = function() return money(GetMoney()), readAge() end,
 	views = viewed and function()
 		local m = current()
 		if not (m and m.rows and m.items) then return nil end
-		return X.Views(view, function(key) view = key end, m.counts)
+		return X.Views(view, function(key) view = key end, m.counts, reversed)
 	end,
 	progress = function()
 		local m = current()
@@ -476,19 +481,24 @@ local function listPlace(id, title, set, viewed)
 	end,
 	items = function()
 		local m = current()
+		-- square turns a list of items round (a list of kinds has no order of its own to turn)
+		place.square = viewed and m and m.items and reverse or nil
 		return m and m.rows or {}
 	end, empty = "No matches", panel = function(tool, item)
 		X.Preview(tool, item and item.key and tonumber(item.key:match("^item:(%d+)$")))
 	end }
+	return place
 end
--- the items of an order (cat.orders) that keep(it) holds, as rows (row(it) makes one)
-local function walk(order, keep, row)
+-- the items of an order (cat.orders) that keep(it) holds, as rows (row(it) makes one); reversed, from
+-- its end
+local function walk(order, keep, row, reversed)
 	local out = {}
 	local ids = cat.orders and cat.orders[order] or {}
-	for i, id in ipairs(ids) do
-		local it = cat.items[id]
+	local n = #ids
+	for i = 1, n do
+		local it = cat.items[ids[reversed and n + 1 - i or i]]
 		if not keep or keep(it) then out[#out + 1] = row(it) end
-		slice(i, #ids)
+		slice(i, n)
 	end
 	return out
 end
@@ -667,24 +677,28 @@ local shelfRows
 -- Usable: what this character can use now (its class can, C_PlayerInfo.CanUseItem, and it needs no
 -- more than this level; an item whose level the game has not sent is not known usable); My level:
 -- usable and needing this level exactly. Both cheapest first. A view holding nothing is dim.
-local VIEWS = { { key = "usable", name = "Usable" }, { key = "level", name = "My level" }, { key = "cheap", name = "Cheapest" },
-	{ key = "needs", name = "Level" }, { key = "up", name = "Most up" }, { key = "sold", name = "Most sold" }, { key = "name", name = "Name" } }
+-- each with the words it reads by turned round (square: Reverse): the two that hold only some items read
+-- cheapest first, turned round dearest
+local VIEWS = { { key = "usable", name = "Usable", back = "Usable, dearest" }, { key = "level", name = "My level", back = "My level, dearest" },
+	{ key = "cheap", name = "Cheapest", back = "Dearest" }, { key = "needs", name = "Level", back = "Highest level" },
+	{ key = "up", name = "Most up", back = "Fewest up" }, { key = "sold", name = "Most sold", back = "Least sold" },
+	{ key = "name", name = "Name", back = "Name, Z to A" } }
 local function usable(it)
 	return it.level ~= nil and it.level <= UnitLevel("player") and C_PlayerInfo.CanUseItem(it.id) and true or false
 end
 local function atLevel(it) return it.level == UnitLevel("player") and usable(it) end
 local HOLDS = { usable = usable, level = atLevel }
 local ORDER_OF = { usable = "cheap", level = "cheap", cheap = "cheap", needs = "needs", up = "up", sold = "sold", name = "name" }
-function X.Views(chosen, pick, counts)
+function X.Views(chosen, pick, counts, reversed)
 	local chips = {}
-	for i, v in ipairs(VIEWS) do chips[i] = { key = v.key, name = v.name, dim = counts and counts[v.key] == 0 } end
+	for i, v in ipairs(VIEWS) do chips[i] = { key = v.key, name = reversed and v.back or v.name, dim = counts and counts[v.key] == 0 } end
 	return { chips = chips, chosen = chosen, pick = pick }
 end
 -- a list's rows in a view: keep's items, held by the view and in its order; and how many each view
 -- that holds fewer would hold (its dim)
-local function viewRows(view, keep)
+local function viewRows(view, keep, reversed)
 	local holds = HOLDS[view]
-	local rows = walk(ORDER_OF[view] or "name", function(it) return keep(it) and (not holds or holds(it)) end, upRow)
+	local rows = walk(ORDER_OF[view] or "name", function(it) return keep(it) and (not holds or holds(it)) end, upRow, reversed)
 	local counts = { usable = 0, level = 0 }
 	for i, id in ipairs(cat.order) do
 		local it = cat.items[id]
@@ -706,7 +720,7 @@ end
 -- place asks the house for its items as it is entered (Trade.Browse: what was listed since the read, or a house
 -- never read), and the classes and their kinds are Blizzard's whole list, whatever the read held
 local function shelfPlace(id, title, within, depth, ask)
-	local place = listPlace(id, title, function(view) return shelfRows(id, within, depth, view, ask) end,
+	local place = listPlace(id, title, function(view, reversed) return shelfRows(id, within, depth, view, ask, reversed) end,
 		id ~= "shelves" and shelfView(id) or nil)
 	-- the house asked at every level, as Blizzard's categories are: a class, a kind, a slot
 	place.enter = function()
@@ -732,9 +746,9 @@ local function seeded(depth, ask)
 	end
 	return {}
 end
-function shelfRows(id, within, depth, view, ask)
+function shelfRows(id, within, depth, view, ask, reversed)
 	local level = LEVELS[depth]
-	if not level then return viewRows(view or "name", within) end
+	if not level then return viewRows(view or "name", within, reversed) end
 	local groups, order = {}, {}
 	for _, g in ipairs(seeded(depth, ask)) do
 		g.n = 0
@@ -758,7 +772,7 @@ function shelfRows(id, within, depth, view, ask)
 		end
 	end
 	-- one group or none: no choice to make here, the next level's
-	if #order < 2 then return shelfRows(id, within, depth + 1, view, ask) end
+	if #order < 2 then return shelfRows(id, within, depth + 1, view, ask, reversed) end
 	if depth == 1 then table.sort(order, function(a, b) return B.ShelfOrder(a.key, b.key) end)
 	else table.sort(order, function(a, b) return a.name < b.name end) end
 	local rows = {}
