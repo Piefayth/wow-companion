@@ -165,9 +165,11 @@ local function counted(f)
 	return out
 end
 
--- a quest: its title, levels, zone, the quest after it and those before it, its objectives ({ kind
--- ("monster", "item", "object", ...), id, amount }), rewards (money, items, choices), who gives and
--- who takes it (the records' NPCs and objects), the sides it is for
+-- a quest: its title, levels, zone (an AreaTable ID), the quest after it and those before it, its
+-- objectives ({ kind ("monster", "item", "object", ...), id, amount }), rewards (money, items,
+-- choices), who gives and who takes it (the records' NPCs and objects), the sides it is for, the races
+-- it is for (races: the game's race mask as hex digits, nil when none recorded; Cl.ForRace) and its
+-- experience's difficulty (xp: the game's QuestXP column, 0 to 10)
 function Cl.Quest(id)
 	return cached("quest", id, function(f)
 		local obj = {}
@@ -178,8 +180,17 @@ function Cl.Quest(id)
 		for q in (f[16] or ""):gmatch("%d+") do prev[#prev + 1] = tonumber(q) end
 		return { title = f[1] ~= "" and f[1] or nil, level = num(f[2]), minLevel = num(f[3]), zone = num(f[4]),
 			next = num(f[5]), objectives = obj, money = num(f[8]), items = counted(f[10]), choices = counted(f[11]),
-			side = f[12], build = num(f[13]), givers = things(f[14]), enders = things(f[15]), prev = prev }
+			side = f[12], build = num(f[13]), givers = things(f[14]), enders = things(f[15]), prev = prev,
+			races = (f[6] or ""):match("^%x+$"), xp = num(f[9] or "") }
 	end)
+end
+-- whether race (its ID) is in a quest's race mask (Cl.Quest's races: bit race - 1, hex digits from the
+-- right); nil when either is unknown
+function Cl.ForRace(races, race)
+	if not (races and race and race >= 1) then return nil end
+	local digit = tonumber(races:sub(-1 - math.floor((race - 1) / 4), -1 - math.floor((race - 1) / 4)), 16)
+	if not digit then return false end
+	return math.floor(digit / 2 ^ ((race - 1) % 4)) % 2 == 1
 end
 
 local function ids(f)

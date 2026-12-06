@@ -20,11 +20,6 @@ harvest:at.area harvest:at.art	deliberate: the path's area and art IDs: tools/ha
 harvest:session.addon harvest:session.build harvest:session.class harvest:session.difficulty harvest:session.faction harvest:session.group harvest:session.harvest harvest:session.iid harvest:session.install harvest:session.level harvest:session.locale harvest:session.mode harvest:session.prof harvest:session.race harvest:session.raid harvest:session.region harvest:session.xp	deliberate: the session's provenance (build, addon, character, race, class...), read by tools/harvest.py; the Compendium reads only the plate settings, schema, instance, holidays and when
 harvest:soft.*	deliberate: the soft target cone's measurement: tools/soft_cone.py
 harvest:vendor.rows.usable	deliberate: whether the reading character could use the ware: the page asks the game for the one playing
-harvest:handin.choices harvest:handin.coin harvest:handin.currencies harvest:handin.items harvest:handin.rewards harvest:handin.skill harvest:handin.spells harvest:handin.xp harvest:turnin.*	gap: G1 quest rewards: what each hand-in took and gave (items, choices, coin, xp, spells, skill points), on no quest page
-harvest:progress.*	gap: G2 quest objective places: where each objective ticked, on no quest page or map
-harvest:questline.* harvest:questmap.*	gap: G3 the server's quest areas and quest lines on each map, on no quest page or map
-harvest:unit.quests harvest:unit.related	gap: G4 the quests a creature's tooltip names: no quest page lists the creatures it needs
-harvest:offer.rows.frequency harvest:offer.rows.repeatable harvest:offer.rows.trivial	gap: G5 a quest's kind (trivial, daily or weekly, repeatable), on no quest row
 harvest:flight.* harvest:taxi.*	gap: G6 our own flight map reads (the nodes, where a master flies and what it costs): only other players' routes are shown
 harvest:entrance.* harvest:graveyard.* harvest:poi.*	gap: G7 the map's points of interest, graveyards and dungeon entrances, on no map
 harvest:vignette.quest harvest:vignette.type harvest:vignette.vignette	gap: G8 a vignette's own ID, kind (rare, treasure) and quest: its thing is folded, the marker is not said
@@ -41,9 +36,8 @@ harvest:trainer.rows.state	gap: G16 whether a lesson was learned already (used) 
 eglink:vendor.f1.p4 eglink:vendor.f1.p6	gap: G17 a ware's stock and item or currency costs (extra): a token-bought ware shows no price
 harvest:vendor.rows.purchasable harvest:vendor.rows.queststart	gap: G17 whether a ware could be bought then, and whether it starts a quest, on no Sells row
 eglink:npc.f3 eglink:npc.f3.* eglink:quest.f12 eglink:quest.f12.*	gap: G18 the faction a thing or quest is for: never said, so the other side's show as ours
-eglink:quest.f4 eglink:quest.f4.*	gap: G19 a quest's zone: no zone lists its quests and its page does not say where
-eglink:quest.f6 eglink:quest.f6.* eglink:quest.f9 eglink:quest.f9.*	gap: G20 a quest's race mask and experience: Claims.lua parses neither
 eglink:loot.f4 eglink:loot.f4.* eglink:route.f1.p5 eglink:route.f1.p6 eglink:trainer.f2 eglink:trainer.f2.* eglink:trainer.f3 eglink:trainer.f3.* eglink:vendor.f2 eglink:vendor.f2.*	gap: G22 a read's own build and players (a shop's, lessons', route's, loot key's): the Source section says the creature's record's
 droptables:mob.f3.p1 droptables:mob.f3.p2 eglink:loot.f1.p1 eglink:loot.f1.p2 eglink:loot.f1.p3	gap: G23 others' deaths, empty and unknown corpses (kills, lootable): rates are over windows opened, never per kill
 droptables:mob.f3.p4 droptables:mob.f3.p5	gap: G24 Drop Tables' corpses' coin: no page shows a creature's money
 droptables:mob.f4.p3 droptables:mob.f6.p3 eglink:loot.f2.p3	gap: G25 how many of an item a drop held (quantity): pages say how often, never how many
+harvest:questmap.rows.type	deliberate: a quest pin's kind (the game's QuestPOI type): the quest's page says where its areas are, the pin's art is the game's own map's

@@ -227,6 +227,7 @@ C_Map = {
 	GetMapChildrenInfo = function(map) if map == MAP then return { C_Map.GetMapInfo(CHILD) } end return {} end,
 	GetMapRectOnMap = function() return 0.2, 0.4, 0.2, 0.4 end,
 	GetWorldPosFromMapPos = function() return 0, { x = 0, y = 0 } end,
+	GetAreaInfo = function(area) return area == 14 and "Durotar" or nil end,
 }
 -- no walking maps installed (the planted world stands in for them in Sources.lua's place)
 C_AddOns = {
@@ -274,6 +275,9 @@ C_Item = { GetItemNameByID = function(id) return id % 2 == 0 and ("Ware " .. id)
 C_Spell = { GetSpellName = function(id) return "Lesson " .. id end, GetSpellTexture = function() return 1 end }
 C_CurrencyInfo = { GetCoinTextureString = function(c) return c .. "c" end }
 C_TradeSkillUI = { GetTradeSkillDisplayName = function(line) return line == 165 and "Leatherworking" or nil end }
+C_QuestLine = { GetQuestLineInfo = function(q, map) if q == 5 then return { questLineName = "Line A" } end end }
+UnitRace = function() return "Orc", "Orc", 2 end
+C_CurrencyInfo.GetCurrencyInfo = function(id) if id == 5 then return { name = "Honor", iconFileID = 1 } end end
 FACTION_STANDING_LABEL4, FACTION_STANDING_LABEL5, FACTION_STANDING_LABEL6 = "Neutral", "Friendly", "Honored"
 FACTION_STANDING_LABEL7, FACTION_STANDING_LABEL8 = "Revered", "Exalted"
 Harvest = { On = function(fn) HARVEST_ON = fn end }
@@ -1758,10 +1762,18 @@ def planted(lua, M):
         {"kind": "offer", "src": "npc", "id": 1, "window": "gossip", "rows": []},
         {"kind": "done", "base": True, "add": "1"},
         {"kind": "log", "rows": [{"quest": 3, "state": "ready"}]},
-        {"kind": "offer", "src": "npc", "id": 2, "window": "gossip", "rows": [{"quest": 5, "state": "offer"}]},
+        {"kind": "offer", "src": "npc", "id": 2, "window": "gossip", "rows": [{"quest": 5, "state": "offer", "frequency": 1,
+                                                                             "repeatable": True, "trivial": True}]},
         # creature 2's page holds a quest of each kind out of ID order: 1 turned in there, 3 ready
         # in the log and shown ready in its list, 5 to take (what to do comes first)
-        {"kind": "handin", "src": "npc", "id": 2, "quest": 1},
+        {"kind": "handin", "src": "npc", "id": 2, "quest": 1, "items": {104: 3}, "rewards": {105: 1}, "choices": {106: 1, 107: 2},
+         "currencies": {5: 2}, "coin": 150, "xp": 900, "spells": "900", "skill": 5},
+        {"kind": "turnin", "quest": 1, "xp": 950, "coin": 160},
+        dict(tc.CALM, kind="unit", via="target", npc=3, level=5, **{"class": "normal"}, reaction=5, map=MAP, x=300, y=700,
+             related=True, quests="3"),
+        {"kind": "progress", "quest": 3, "objective": 1, "have": 2, "need": 8, "map": MAP, "x": 310, "y": 690},
+        {"kind": "questmap", "map": MAP, "rows": [{"quest": 3, "x": 320, "y": 680, "type": 0}]},
+        {"kind": "questline", "map": MAP, "rows": [{"quest": 5, "line": 77, "x": 700, "y": 300}]},
         {"kind": "offer", "src": "npc", "id": 2, "window": "quest", "rows": [{"quest": 3, "state": "ready"}]},
         {"kind": "unit", "via": "plate", "npc": 50, "level": 5, "class": "normal", "reaction": 5, "map": MAP, "x": 500, "y": 500},
         # creature 60, only seen while a holiday (event 141) was on: the calendar's answers around it
@@ -1934,7 +1946,7 @@ CompendiumEGLink.npc[8] = "Seen Vendor\t\tH\t30\t30\t0\t7\tmerchant;binder\t" ..
 CompendiumEGLink.vendor[8] = "WARES\t1\t4"
 -- a quest of theirs: given at the claimed vendor, handed in at the seen one, asking three of the
 -- wolf and two of an item, giving an item, before quest 778
-CompendiumEGLink.quest[777] = "Claimed Errand\t12\t9\t\t778\t\tmonster,901,3;item,159,2\t250\t5\t2589,1\t\tH\t1\tn900\tn8\t"
+CompendiumEGLink.quest[777] = "Claimed Errand\t12\t9\t14\t778\t00000000000000b2\tmonster,901,3;item,159,2\t250\t5\t2589,1\t\tH\t1\tn900\tn8\t"
 CompendiumEGLink.quest[778] = "Claimed Errand Two\t13\t9\t\t\t\t\t\t\t\t\tH\t1\t\t\t777"
 -- item 159: sold by the claimed vendor, dropped by the wolf (2 of 5 looted), from a clam they
 -- opened (an object Harvest never saw: it becomes an unseen entry no list holds), from an object
@@ -2116,6 +2128,34 @@ local _, services = rowsOf("npc:900", "Services (others)")
 if not services:find("csvc:blackMarketAuctioneer", 1, true) then problem("the claimed vendor's Services (others): %s", services) end
 local _, fished = rowsOf("item:159", "Fished in (others)")
 if not fished:find("ci:fishing:" .. MAP .. "=2 of 6 looted", 1, true) then problem("item 159's Fished in (others): %s", fished) end
+-- our quests: what quest 1 gave (its turn-in's coin and experience over its window's) and took; the
+-- creature quest 3's tooltip named, where its objective ticked and its area; quest 5's kind and line
+local _, gave = rowsOf("quest:1", "Gives")
+for _, want in ipairs({ "q:reward:105=", "q:choice:106=a choice", "q:choice:107=a choice  x2", "q:currency:5=x2", "q:spell:900=", "q:skill=5",
+	"q:coin=160c", "q:xp=950" }) do
+	if not ("," .. gave .. ","):find("," .. want .. ",", 1, true) then problem("quest 1's Gives lacks %s: %s", want, gave) end
+end
+local _, took = rowsOf("quest:1", "Asks")
+if took ~= "q:took:104=x3" then problem("quest 1's Asks: %s", took) end
+local _, forIt = rowsOf("quest:3", "For it")
+if not forIt:find("npc:3=", 1, true) then problem("quest 3's For it: %s", forIt) end
+local where = section("quest:3", "Where")
+local tick = where and where.rows[1]
+if not (tick and tick.key == "q:tick:1:" .. MAP and tick.name == "Objective 1  2/8" and tick.right == "Test Zone" and tick.placed and #tick.placed.spots == 1) then
+	problem("quest 3's Where, its objective: %s %s %s", tostring(tick and tick.key), tostring(tick and tick.name), tostring(tick and tick.right))
+end
+if not (where and where.rows[2] and where.rows[2].key == "q:area:" .. MAP and where.rows[2].name == "Quest area") then problem("quest 3's Where, its area") end
+local _, kind = rowsOf("quest:5", "Quest")
+if kind ~= "q:kind=daily, repeatable, grey to you,q:line=Line A" then problem("quest 5's Quest: %s", kind) end
+local _, offered = rowsOf("quest:5", "Where")
+if offered ~= "q:offer:" .. MAP .. "=Test Zone" then problem("quest 5's Where: %s", offered) end
+local _, theirs = rowsOf("quest:777", "Quest (others)")
+for _, want in ipairs({ "cq:zone=Durotar", "cq:race=yours", "cq:xp=difficulty 5" }) do
+	if not theirs:find(want, 1, true) then problem("quest 777's Quest (others) lacks %s: %s", want, theirs) end
+end
+if C.Claims.ForRace("00000000000000b1", 2) ~= false or C.Claims.ForRace("00000000000000b1", 1) ~= true or C.Claims.ForRace("80", 8) ~= true then
+	problem("Claims.ForRace misreads a race mask")
+end
 local clam = book.objects[903]
 if not (clam and clam.unseen) then problem("the claimed clam 903: %s", tostring(clam and clam.unseen)) end
 local _, opened = rowsOf("item:159", "Comes from (others)")

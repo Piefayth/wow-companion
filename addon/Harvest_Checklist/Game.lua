@@ -227,6 +227,20 @@ function R.LoadQuest(q) ask(C_QuestLog.RequestLoadQuestByID, q) end
 function R.QuestDone(q) return bool((ask(C_QuestLog.IsQuestFlaggedCompleted, q))) end
 function R.QuestReady(q) return bool((ask(C_QuestLog.ReadyForTurnIn, q))) end
 function R.OnQuest(q) return bool((ask(C_QuestLog.IsOnQuest, q))) end
+-- a currency's name; nil when unknown
+function R.CurrencyName(id)
+	local info = tab((ask(C_CurrencyInfo.GetCurrencyInfo, id)))
+	return info and str(info.name)
+end
+-- a quest line's name as the game gives it on map (C_QuestLine.GetQuestLineInfo); nil when unknown
+function R.QuestLineName(q, map)
+	local info = tab((ask(C_QuestLine and C_QuestLine.GetQuestLineInfo, q, map)))
+	return info and str(info.questLineName)
+end
+-- an area's name (AreaTable's: a zone or a part of one); nil when unknown
+function R.AreaName(id) return str((ask(C_Map.GetAreaInfo, id))) end
+-- the character's race ID (UnitRace's third); nil when hidden
+function R.PlayerRace() return num((select(3, ask(UnitRace, "player")))) end
 
 -- Holidays ------------------------------------------------------------------------------------
 

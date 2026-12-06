@@ -543,7 +543,7 @@ C.OnRecord(function(rec, time, character)
 	if not side then return end
 	local key = side .. ":" .. id
 	changed[key] = true
-	local e = side == "npc" and book.npcs[id] or book.objects[id]
+	local e = side == "npc" and book.npcs[id] or side == "object" and book.objects[id] or nil -- a quest's: its page alone
 	if e then
 		FX.mark(e)
 		-- a hit's row made ahead says what it said then: made again at the draw
@@ -2654,9 +2654,42 @@ function M.claimItemSections(id)
 end
 
 -- a quest's page: who gives it and who takes it
+-- points of a map (thousandths) as a place of no thing: its spots, as an object's (B.ObjectSpots); nil
+-- on a map with no size (an instance)
+function M.pointsPlace(map, pts)
+	local m = C.Map(map)
+	if not (m and pts and #pts > 0) then return nil end
+	local yd = {}
+	for i, p in ipairs(pts) do yd[i] = { x = p.x / 1000 * m.w, y = p.y / 1000 * m.h } end
+	return { spots = B.ObjectSpots(yd, T.WINDOW, C.Grid.Region), areas = {} }
+end
+-- maps of a quest's places ({ [map] = points }) as rows named name, one a map in its zone's name
+-- order: the zone's name at the right, its spots in the preview, a door to the zone's list
+function M.placeRows(prefix, maps, name, atlas)
+	local out = {}
+	for map, pts in pairs(maps) do
+		out[#out + 1] = { key = prefix .. map, name = name, right = zoneName(map), map = map, placed = M.pointsPlace(map, pts),
+			atlas = atlas, go = P.list("zone", map, zoneName(map)) }
+	end
+	table.sort(out, function(a, b) return a.right < b.right or (a.right == b.right and a.key < b.key) end)
+	return out
+end
+M.FREQUENCY = { [1] = "daily", [2] = "weekly" }
+-- A quest's page: ours first, in the page's one order (what it is, who gives and takes it, what it
+-- gives, what it asks, the creatures for it, where it was done and where the map put it), then what
+-- other players recorded (M.claimQuestSections)
 function M.questSections(q)
 	local out = {}
 	local pmap, px, py = player()
+	local Q = B.Quest(book, q)
+	local function section(label, rows, right) if #rows > 0 then out[#out + 1] = { label = label, right = right or tostring(#rows), rows = rows } end end
+	local rows = {}
+	if Q then
+		local kind = join({ M.FREQUENCY[Q.frequency], Q.repeatable and "repeatable" or nil, Q.trivial[me()] and "grey to you" or nil }, ", ")
+		if kind ~= "" then rows[#rows + 1] = { key = "q:kind", name = "Kind", right = kind } end
+		if Q.line then rows[#rows + 1] = { key = "q:line", name = "Quest line", right = R.QuestLineName(q, Q.lineMap) or tostring(Q.line) } end
+	end
+	section("Quest", rows, "")
 	local gives, takes = {}, {}
 	for _, t in ipairs({ book.npcs, book.objects }) do
 		for _, e in pairs(t) do
@@ -2667,8 +2700,73 @@ function M.questSections(q)
 	end
 	table.sort(gives, byDistance)
 	table.sort(takes, byDistance)
-	if #gives > 0 then out[#out + 1] = { label = "Given by", right = tostring(#gives), rows = gives } end
-	if #takes > 0 then out[#out + 1] = { label = "Handed in at", right = tostring(#takes), rows = takes } end
+	section("Given by", gives)
+	section("Handed in at", takes)
+	-- what it gave (the newest reward window: what it offered, the newest turn-in: the coin and
+	-- experience it paid) and what its hand-in took
+	local h, tn = Q and Q.handin, Q and Q.turnin
+	rows = {}
+	local function items(list, words, keyPrefix)
+		local ids = {}
+		for id in pairs(list or {}) do ids[#ids + 1] = id end
+		table.sort(ids)
+		for _, id in ipairs(ids) do
+			local n = list[id]
+			rows[#rows + 1] = itemRow(id, join({ words, n > 1 and ("x%d"):format(n) or nil }, "  "), { key = keyPrefix .. id })
+		end
+	end
+	if h then
+		items(h.rewards, nil, "q:reward:")
+		items(h.choices, "a choice", "q:choice:")
+		local cs = {}
+		for id in pairs(h.currencies or {}) do cs[#cs + 1] = id end
+		table.sort(cs)
+		for _, id in ipairs(cs) do
+			rows[#rows + 1] = { key = "q:currency:" .. id, name = R.CurrencyName(id) or "A currency", icon = R.CurrencyIcon(id) or NO_ICON,
+				right = ("x%d"):format(h.currencies[id]) }
+		end
+		for spell in tostring(h.spells or ""):gmatch("%d+") do
+			spell = tonumber(spell)
+			rows[#rows + 1] = { key = "q:spell:" .. spell, name = R.SpellName(spell) or "A spell the game has not sent yet",
+				icon = R.SpellIcon(spell) or NO_ICON, right = "", link = { spell = spell } }
+		end
+		if (h.skill or 0) > 0 then rows[#rows + 1] = { key = "q:skill", name = "Skill points", right = tostring(h.skill) } end
+	end
+	local coin = tn and tn.coin or h and h.coin
+	if (coin or 0) > 0 then rows[#rows + 1] = { key = "q:coin", name = "Coin", right = money(coin), icon = COIN_ICON } end
+	local xp = tn and tn.xp or h and h.xp
+	if (xp or 0) > 0 then rows[#rows + 1] = { key = "q:xp", name = "Experience", right = tostring(xp) } end
+	section("Gives", rows, "")
+	rows = {}
+	items(h and h.took, nil, "q:took:")
+	section("Asks", rows)
+	-- the creatures whose tooltips named it
+	rows = {}
+	for npc in pairs(Q and Q.creatures or {}) do
+		local e = book.npcs[npc]
+		if e then
+			local here = pmap and e.maps[pmap]
+			rows[#rows + 1] = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
+		end
+	end
+	table.sort(rows, byDistance)
+	section("For it", rows)
+	-- where each objective ticked (its newest count), where the map put the quest and its offer
+	rows = {}
+	local objectives = {}
+	for i in pairs(Q and Q.ticks or {}) do objectives[#objectives + 1] = i end
+	table.sort(objectives)
+	for _, i in ipairs(objectives) do
+		local tick = Q.ticks[i]
+		local count = tick.have and tick.need and ("%d/%d"):format(tick.have, tick.need) or nil
+		for _, r in ipairs(M.placeRows("q:tick:" .. i .. ":", tick.maps, join({ ("Objective %d"):format(i), count }, "  "), ART.log)) do
+			rows[#rows + 1] = r
+		end
+		if not next(tick.maps) then rows[#rows + 1] = { key = "q:tick:" .. i, name = ("Objective %d"):format(i), right = count or "" } end
+	end
+	for _, r in ipairs(M.placeRows("q:area:", Q and Q.areas or {}, "Quest area", ART.log)) do rows[#rows + 1] = r end
+	for _, r in ipairs(M.placeRows("q:offer:", Q and Q.lines or {}, "Offered", ART.quest)) do rows[#rows + 1] = r end
+	section("Where", rows)
 	for _, s2 in ipairs(M.claimQuestSections(q, gives, takes)) do out[#out + 1] = s2 end
 	return out
 end
@@ -2708,6 +2806,14 @@ function M.claimQuestSections(q, gives, takes)
 	local CLAIM = " (others)"
 	local rows = {}
 	if c.level then rows[#rows + 1] = { key = "cq:level", name = "Level", right = c.minLevel and c.minLevel ~= c.level and ("%d, taken from %d"):format(c.level, c.minLevel) or tostring(c.level), dim = true } end
+	-- where it is (its zone, the game's name of the area), whether it is for this character's race (a
+	-- mask of some races only), its experience's difficulty (the game's QuestXP column)
+	if c.zone then rows[#rows + 1] = { key = "cq:zone", name = "Zone", right = R.AreaName(c.zone) or ("Area %d"):format(c.zone), dim = true } end
+	if c.races and not c.races:match("^[fF]+$") then
+		local ours = C.Claims.ForRace(c.races, R.PlayerRace())
+		rows[#rows + 1] = { key = "cq:race", name = "Race", right = ours and "yours" or ours == false and "not yours" or "some races", dim = true }
+	end
+	if c.xp then rows[#rows + 1] = { key = "cq:xp", name = "Experience", right = ("difficulty %d"):format(c.xp), dim = true } end
 	for _, pq in ipairs(c.prev) do
 		rows[#rows + 1] = { key = "cq:prev:" .. pq, name = questTitle(pq) or "A quest the game has not sent yet", right = "before it",
 			atlas = ART.quest, link = { quest = pq }, go = P.thing("quest:" .. pq), dim = true }
@@ -3902,6 +4008,9 @@ local function drawMap(sub)
 		end
 		if placed.sure then E.shapes[#E.shapes + 1] = { shape = placed.sure, fill = LOOK.roam, edge = LOOK.roamEdge } end
 	end
+	if placed and not sub.e then
+		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = sub.atlas or ART.quest, lit = true } end
+	end
 	if placed and sub.e then
 		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(sub.e), lit = true, other = sub.e.unseen } end
 		local killed = placed.killed
@@ -4137,6 +4246,9 @@ local function drawPreview()
 	local sub
 	if it and it.e and it.map then
 		sub = { e = it.e, map = it.map, placed = it.placed or placeOf(it.e, it.map), set = UI.items }
+	elseif it and it.map and it.placed then
+		-- a place of no thing (where a quest's objective ticked): its spots, marked with the row's art
+		sub = { map = it.map, placed = it.placed, atlas = it.atlas, set = UI.items }
 	elseif it and it.zone then
 		sub = { map = it.zone, whole = true }
 	elseif top.place.kind == "thing" then
