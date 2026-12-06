@@ -184,7 +184,8 @@ mod tests {
                 }
             }
         }
-        let named = ["join(\"player\")", "\"player\", ", "\"player/", "'player/"];
+        // a path is made with join(...): the game's unit token "player" in an event is not one
+        let named = ["\"player/", "'player/"];
         let mut found = Vec::new();
         for file in files {
             let name = file.file_name().unwrap().to_string_lossy().into_owned();
@@ -193,7 +194,7 @@ mod tests {
             }
             let text = fs::read_to_string(&file).unwrap();
             for (n, line) in text.lines().enumerate() {
-                if named.iter().any(|named| line.contains(named)) {
+                if named.iter().any(|named| line.contains(named)) || (line.contains("join(") && line.contains("\"player\"")) {
                     found.push(format!("{name}:{}: {}", n + 1, line.trim()));
                 }
             }

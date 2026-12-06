@@ -75,14 +75,18 @@ def rel(path, root):
     return whole
 
 
+# the data folder's name, in a checkout and in the main one
+FOLDER = "player"
+
+
 def data_dir(root):
     """The player's data for a checkout at root: (its player/, False); a worktree with none (player/ is
     never tracked, it lives in the main checkout) reads the main checkout's: (that one, True), read only."""
-    own = os.path.join(root, "player")
+    own = os.path.join(root, FOLDER)
     main = _checkout(root)
     if os.path.isdir(own) or os.path.normcase(main) == os.path.normcase(root):
         return own, False
-    return os.path.join(main, "player"), True
+    return os.path.join(main, FOLDER), True
 
 
 def guard(data):

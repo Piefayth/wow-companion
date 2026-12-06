@@ -48,28 +48,28 @@ def main():
     try:
         main_ = os.path.join(tmp, "main")
         os.makedirs(os.path.join(main_, ".git", "worktrees", "w"))
-        os.makedirs(os.path.join(main_, "player"))
-        open(os.path.join(main_, "player", "profile.md"), "w", encoding="utf-8").write("terms")
+        os.makedirs(os.path.join(main_, game.FOLDER))
+        open(os.path.join(main_, game.FOLDER, "profile.md"), "w", encoding="utf-8").write("terms")
         open(os.path.join(main_, ".git", "worktrees", "w", "commondir"), "w").write("../..\n")
         wt = os.path.join(main_, ".claude", "worktrees", "w")
         os.makedirs(wt)
         open(os.path.join(wt, ".git"), "w").write("gitdir: " + os.path.join(main_, ".git", "worktrees", "w") + "\n")
         data, ro = game.data_dir(main_)
-        if (os.path.normcase(data), ro) != (os.path.normcase(os.path.join(main_, "player")), False):
+        if (os.path.normcase(data), ro) != (os.path.normcase(os.path.join(main_, game.FOLDER)), False):
             fails.append(f"the main checkout's data is {data}, read only {ro}")
         data, ro = game.data_dir(wt)
-        if (os.path.normcase(data), ro) != (os.path.normcase(os.path.join(main_, "player")), True):
+        if (os.path.normcase(data), ro) != (os.path.normcase(os.path.join(main_, game.FOLDER)), True):
             fails.append(f"a worktree's data is {data}, read only {ro}: not the main checkout's, read only")
-        os.makedirs(os.path.join(wt, "player"))
+        os.makedirs(os.path.join(wt, game.FOLDER))
         data, ro = game.data_dir(wt)
-        if (os.path.normcase(data), ro) != (os.path.normcase(os.path.join(wt, "player")), False):
+        if (os.path.normcase(data), ro) != (os.path.normcase(os.path.join(wt, game.FOLDER)), False):
             fails.append(f"a worktree with its own player/ reads {data}, read only {ro}")
         # a path under the data, from a worktree on another drive: whole, never relative (none exists)
         inside = os.path.join(wt, "addon", "x.lua")
         if game.rel(inside, wt) != os.path.join("addon", "x.lua"):
             fails.append(f"a path under the checkout is {game.rel(inside, wt)}, not relative to it")
         if os.name == "nt":
-            other = ("Q:" if not wt.upper().startswith("Q:") else "R:") + os.sep + os.path.join("player", "modules", "M.lua")
+            other = ("Q:" if not wt.upper().startswith("Q:") else "R:") + os.sep + os.path.join(game.FOLDER, "modules", "M.lua")
             try:
                 if game.rel(other, wt) != other:
                     fails.append(f"a path on another drive is {game.rel(other, wt)}, not whole")
@@ -78,7 +78,7 @@ def main():
         elsewhere = os.path.join(tmp, "elsewhere")
         os.makedirs(elsewhere)
         open(os.path.join(elsewhere, "mine.txt"), "w").write("x")
-        r = subprocess.run([sys.executable, "-I", "-c", TRY, HERE, os.path.join(main_, "player"), elsewhere],
+        r = subprocess.run([sys.executable, "-I", "-c", TRY, HERE, os.path.join(main_, game.FOLDER), elsewhere],
                            capture_output=True, text=True, timeout=60)
         said = dict(p.split(":") for p in r.stdout.split())
         want = {"read": "allowed", "write": "refused", "append": "refused", "create": "refused", "os.open": "refused",
@@ -86,7 +86,7 @@ def main():
         for k, v in want.items():
             if said.get(k) != v:
                 fails.append(f"guarded, {k} was {said.get(k, 'not tried: ' + r.stderr.strip()[-200:])}, not {v}")
-        if open(os.path.join(main_, "player", "profile.md"), encoding="utf-8").read() != "terms":
+        if open(os.path.join(main_, game.FOLDER, "profile.md"), encoding="utf-8").read() != "terms":
             fails.append("the guarded data was changed")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

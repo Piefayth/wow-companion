@@ -385,7 +385,7 @@ end
 -- COD only with something attached, as Blizzard's), the amount (set coin by coin, as a Sell page's
 -- price), then Send: the player's press, held (WC.HOLD), on the tab's secure button, its sum the
 -- postage and the money.
--- Measured: a letter sent to Bank Fayth through Send's held press on the secure button arrived
+-- Measured: a letter sent to one of the player's own characters through Send's held press on the secure button arrived
 -- (2026-12-06, the player at the mailbox). A COD send is not measured yet.
 local WORTH = { 10000, 100, 1 } -- a gold, a silver, a copper
 local SEND_WORDS = "Send"
