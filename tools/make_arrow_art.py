@@ -5,7 +5,7 @@ light is the same whichever way it points (a ridge along its own axis, a halo ro
 light from one side of the screen).
 
     python tools/make_arrow_art.py            writes addon/WowCompanion_Nav/Art/<Look>-<v>.tga and
-                                              each round's sheet over the slate (SHEET, SHEET2)
+                                              each round's sheet over the slate (SHEET, SHEET2, SHEET3)
 
 Round 1 (docs/looks.md), three looks (drawn again as version 2 before the player saw them: the tips pulled
 in, as the halo at them reached the texture's edge and its cut turned with the arrow):
@@ -17,6 +17,7 @@ Each is SIDE pixels square (the game shows it at 56 units: Arrow.lua's SIDE), it
 Round 2 (the player, of round 1: "a more elegant 3D arrow, like the top one but not ugly"): the needle as a
 lit solid, four looks (Polished, Satin, Capped, Tapered: NEEDLES), each a sheet of FRAMES headings lit
 from the screen's top (needle3d, below), and their own sheet (SHEET2).
+Warmth, round 1: the needle's treatments for guiding toward warmer ground inside a creature's area (below).
 The game keeps a texture for the session under its path, so a change bumps VERSION.
 """
 import math
@@ -347,6 +348,120 @@ def sheet(art):
     img.save(SHEET)
 
 
+# -- warmth, round 1 (the player: inside a creature's area the needle guides toward warmer ground, "not just a
+# meter; it needs to be useful"): the needle as ever, pointing at the warmest ground near the player that
+# a walk reaches (the Compendium's choice), plus a treatment saying how warm, and the values under it.
+# Warmth is a share as sure as its sample (the Compendium's heat: times there of looks, weighed by
+# looks / (looks + 10)); ground looked at fewer than 10 times is no warmth at all, said apart ("unlooked").
+# Three treatments, each a texture the game tints by the warmth's colour (WARM: cold to hot):
+#   Ember   a glow round the needle (Glow: the needle's shape blurred, turned with it), its strength the warmth
+#   Tint    the needle itself tinted from cool steel to hot gold (no texture: the needle's vertex colour)
+#   Halo    a soft disc under the needle (Halo: round, never turned), its colour and strength the warmth
+# Unlooked ground: the needle greyed, no glow, the values say so.
+WARM_VERSION = 1
+SHEET3 = os.environ.get("ARROW_SHEET3") or os.path.join(tempfile.gettempdir(), "arrow-warmth-1.png")
+WARM = [(0.0, np.array([0.50, 0.60, 0.70])), (0.35, np.array([0.62, 0.62, 0.58])), (0.65, np.array([0.92, 0.62, 0.28])),
+        (1.0, np.array([1.0, 0.84, 0.46]))]  # cold slate blue, neutral, amber, hot gold: muted for the TV
+
+
+def warm_colour(w):
+    for (a, ca), (b, cb) in zip(WARM, WARM[1:]):
+        if w <= b:
+            t = (w - a) / (b - a)
+            return ca * (1 - t) + cb * t
+    return WARM[-1][1]
+
+
+def glow():
+    """The needle's silhouette, blurred, white: an additive glow round it, turned with it (it has no light)."""
+    n = SIDE * SS
+    yy, xx = (np.mgrid[0:n, 0:n] + 0.5) / SS
+    x, y = (xx - SIDE / 2.0) / 2.0, (SIDE / 2.0 - yy) / 2.0   # the needle's pixels (a 64 frame in 128)
+    p = NEEDLES["Polished"]
+    w = np.where(y >= 0, 9.0 * (p["tip"] + 2 - y) / (p["tip"] + 2), 9.0 * (y + p["tail"] + 2) / (p["tail"] + 2))
+    inside = (np.abs(x) < np.clip(w, 0, None)).astype(float)
+    a = _blur(inside, 5 * SS) * 0.9
+    a = a.reshape(SIDE, SS, SIDE, SS).mean(axis=(1, 3))
+    return (np.dstack([np.ones((SIDE, SIDE, 3)), np.clip(a, 0, 1)]) * 255 + 0.5).astype(np.uint8)
+
+
+def halo_disc():
+    """A soft round disc, white: under the needle, tinted."""
+    x, y = grid()
+    r = np.hypot(x, y)
+    a = np.clip(1 - (r / 58.0) ** 2, 0, 1) ** 1.5 * 0.85
+    img = np.dstack([np.ones(r.shape + (3,)), a])
+    img = img.reshape(SIDE, SS, SIDE, SS, 4).mean(axis=(1, 3))
+    return (np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8)
+
+
+WARMTHS = {"Glow": glow, "Halo": halo_disc}
+
+
+def sheet3(path, warm_art):
+    """Warmth, round 1, for the player's eye: three treatments in six states at 56 units, with their values."""
+    from PIL import Image, ImageDraw, ImageFont, ImageEnhance
+    slate = Image.open(os.path.join(ROOT, "addon", "WowCompanion", "Art", "Slate-6.tga")).convert("RGB")
+    states = [  # (words, warmth or None for unlooked, heading)
+        ("never looked at\n18 yd", None, 0.5),
+        ("1/30  here\n6/22  41 yd", 0.12, 2.4),
+        ("4/26  here\n9/20  28 yd", 0.4, -0.7),
+        ("9/20  here\n12/18  15 yd", 0.7, 0.2),
+        ("12/18  here\n13/17  6 yd", 0.92, -2.0),
+        ("13/17  here, not now\nnext 9/20  35 yd", 0.95, 1.9),
+    ]
+    looks = ["Ember", "Tint", "Halo"]
+    cell, size = 170, 56
+    W, H = cell * len(states) + 120, cell * len(looks) + 70
+    img = Image.new("RGB", (W, H))
+    for ty in range(0, H, slate.height):
+        for tx in range(0, W, slate.width):
+            img.paste(slate, (tx, ty))
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("georgia.ttf", 13)
+        big = ImageFont.truetype("georgiab.ttf", 15)
+    except OSError:
+        font = big = ImageFont.load_default()
+    draw.text((20, 14), "Warmth, round 1: inside a creature's area the needle points to the warmest ground a walk reaches;"
+              " its times there of looks, here and there", fill=(237, 217, 173), font=big)
+    glow_img = Image.fromarray(warm_art["Glow"], "RGBA")
+    halo_img = Image.fromarray(warm_art["Halo"], "RGBA")
+
+    def tinted(im, rgb, strength):
+        arr = np.array(im).astype(float)
+        arr[..., :3] = rgb * 255
+        arr[..., 3] *= strength
+        return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
+
+    for r, look in enumerate(looks):
+        draw.text((20, 70 + r * cell + 40), look, fill=(255, 209, 0), font=font)
+        for c, (words, w, heading) in enumerate(states):
+            cx, cy = 120 + c * cell + cell // 2, 70 + r * cell + 50
+            needle_im = Image.fromarray(needle3d("Polished", heading, size), "RGBA")
+            if w is None:
+                needle_im = ImageEnhance.Color(needle_im).enhance(0.0)
+                needle_im = ImageEnhance.Brightness(needle_im).enhance(0.75)
+            if look == "Ember" and w is not None:
+                g = tinted(glow_img.rotate(math.degrees(heading), resample=Image.BICUBIC), warm_colour(w), 0.25 + 0.75 * w)
+                g = g.resize((size + 16, size + 16), Image.LANCZOS)
+                base = img.crop((cx - (size + 16) // 2, cy - (size + 16) // 2, cx + (size + 16) // 2, cy + (size + 16) // 2)).convert("RGBA")
+                add = np.clip(np.array(base).astype(float)[..., :3] + np.array(g).astype(float)[..., :3] * (np.array(g)[..., 3:] / 255.0), 0, 255)
+                img.paste(Image.fromarray(add.astype(np.uint8), "RGB"), (cx - (size + 16) // 2, cy - (size + 16) // 2))
+            if look == "Halo" and w is not None:
+                h = tinted(halo_img, warm_colour(w), 0.25 + 0.6 * w).resize((size + 20, size + 20), Image.LANCZOS)
+                img.paste(h, (cx - (size + 20) // 2, cy - (size + 20) // 2), h)
+            if look == "Tint" and w is not None:
+                arr = np.array(needle_im).astype(float)
+                arr[..., :3] = arr[..., :3] * warm_colour(w) / np.array([0.86, 0.72, 0.40]).max()
+                needle_im = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
+            img.paste(needle_im, (cx - size // 2, cy - size // 2), needle_im)
+            for k, line in enumerate(words.split("\n")):
+                tw = draw.textlength(line, font=font)
+                draw.text((cx - tw / 2, cy + size // 2 + 6 + 16 * k), line, fill=(237, 217, 173) if k == 0 else (200, 190, 160), font=font)
+    img.save(path)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     artout.clear(OUT, "*.tga")
@@ -358,8 +473,14 @@ def main():
     for look in NEEDLES:
         write_tga(os.path.join(OUT, "%s-%d.tga" % (look, NEEDLE_VERSION)), frames(look))
     sheet2(SHEET2)
-    print("wrote %s, %s and the sheets %s, %s" % (", ".join("%s-%d.tga" % (n, VERSION) for n in LOOKS),
-                                                  ", ".join("%s-%d.tga" % (n, NEEDLE_VERSION) for n in NEEDLES), SHEET, SHEET2))
+    warm = {}
+    for name, fn in WARMTHS.items():
+        warm[name] = fn()
+        write_tga(os.path.join(OUT, "%s-%d.tga" % (name, WARM_VERSION)), warm[name])
+    sheet3(SHEET3, warm)
+    print("wrote %s, %s, %s and the sheets %s, %s, %s" % (
+        ", ".join("%s-%d.tga" % (n, VERSION) for n in LOOKS), ", ".join("%s-%d.tga" % (n, NEEDLE_VERSION) for n in NEEDLES),
+        ", ".join("%s-%d.tga" % (n, WARM_VERSION) for n in WARMTHS), SHEET, SHEET2, SHEET3))
 
 
 if __name__ == "__main__":
