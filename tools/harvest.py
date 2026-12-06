@@ -118,7 +118,7 @@ FIELDS = {
     "questline": ["map", "rows"],
     "taxi": ["map", "rows"],
     "flight": ["source", "node", "map", "x", "y", "rows"],
-    "flew": ["from", "seconds", "map", "x", "y"],
+    "flew": ["node", "seconds", "map", "x", "y"],
     "jump": ["spell", "ago", "load", "from", "fx", "fy", "map", "x", "y"],
     "ride": ["inst", "rows"],
     "speed": ["run", "swim", "mounted", "ghost", "form"],

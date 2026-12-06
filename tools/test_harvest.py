@@ -26,6 +26,7 @@ And for containers that pay with no window: one record per opening, its coin its
 items its own when it settled alone, none and `mixed` when several settled at once; a use
 refused, or a container that showed its loot, makes none.
 """
+import math
 import os
 import random
 import sys
@@ -542,8 +543,8 @@ def fixed():
         {"kind": "flight", "src": None, "id": None, "node": None, "map": None, "x": None, "y": None, "rows": []},
         {"kind": "flight", "src": "npc", "id": 2995, "node": 22, "map": 1456, "x": 470.5, "y": 500, "rows": [
             {"node": 23, "reach": 1, "cost": 1500, "hops": [25, 23]}, {"node": 22, "reach": 0, "cost": None, "hops": []}]},
-        {"kind": "flew", "from": 23, "seconds": 245.75, "map": 1413, "x": 516.25, "y": 303},
-        {"kind": "flew", "from": None, "seconds": 3.5, "map": None, "x": None, "y": None},
+        {"kind": "flew", "node": 23, "seconds": 245.7, "map": 1413, "x": 516.25, "y": 303},
+        {"kind": "flew", "node": None, "seconds": 3.5, "map": None, "x": None, "y": None},
         {"kind": "jump", "spell": 8690, "ago": 0.25, "load": 4.12, "from": 1413, "fx": 516.25, "fy": 303, "map": 1454, "x": 540, "y": 700},
         {"kind": "jump", "spell": None, "ago": None, "load": None, "from": None, "fx": None, "fy": None, "map": 1454, "x": None, "y": None},
         {"kind": "ride", "inst": 1, "rows": [{"t": 63.5, "x": 1320.4, "y": -4649.9}, {"t": 0, "x": -995.2, "y": -3820}]},
@@ -1035,116 +1036,169 @@ def mode(rng):
 
 
 def travel(rng):
-    """Model.lua's Travel against a schedule of travel whose truth is known: walks, flights taken
-    and flights already under way, Hearthstone jumps with their loading screens, blinks, a fall, a
-    knockback, rides on a boat that stops at docks, and hidden speeds. Every flight seen from its
-    take-off is one flew with its seconds, every jump one jump with its spell, every ride long enough
-    one ride whose rows are the boat's course at their times, and nothing else is written."""
+    """Model.lua's Travel against schedules of travel whose truth is known: walks; flights taken, a flight
+    whose taxi flag the game hid and one under way at a reload; Hearthstone jumps with and without a
+    loading screen (samples taken during it); instances, where the game gives no position; knockbacks;
+    boats that stop at docks; stretches ended by a loading screen (M.TravelEnd); hidden speeds; and a
+    stretch longer than RIDE_MAX rows. Every flight seen whole is one flew with its node and seconds,
+    every jump one jump with its spell and loading seconds, every stretch carried one ride or more
+    whose rows are its samples at their times, from the place before it to its last, and nothing else
+    is written."""
     p = []
     lua = Lua()
     M = lua.M
-    for seed in range(40):
-        rng = random.Random(seed * 7919 + 1)
+    keep = M.RIDE_MAX
+    for _ in range(60):
+        seed = rng.randrange(1 << 30)
+        r = random.Random(seed)
+        M.RIDE_MAX = r.choice([keep, 7])
+        clock = {"t": 100.0}
         out = []
-        s = M.Travel(lambda rec: out.append(plain(rec)))
-        t, inst, x, y = 100.0, 1, 0.0, 0.0
-        want = {"flew": [], "jump": [], "ride": []}
-        node = None
 
-        def sample(still=False, taxi=False, place=True, step=0.25):
-            nonlocal t
-            t += step
-            rec = {"t": t, "inst": inst, "wx": x if place else None, "wy": y if place else None, "map": inst * 10,
-                   "x": round(x, 3) if place else None, "y": round(y, 3) if place else None, "still": still, "taxi": taxi, "node": node}
-            return M.TravelSample(s, lua.table(**rec))
+        def emit(rec):
+            rec = plain(rec)
+            rec["_t"] = clock["t"]
+            out.append(rec)
+        state = {"s": M.Travel(emit)}
+        inst, x, y = 1, 0.0, 0.0
+        node = None
+        seen = {}          # time -> (x, y) of every sample
+        stretches = []     # [first time, last time] of each stretch carried
+        carrying = [False]
+        want = {"flew": [], "jump": []}
+        cast = [None]  # the last spell: a jump says it, however long before
+
+        def sample(speed=0.0, taxi=False, place=True, ride=False):
+            clock["t"] += 0.25
+            t = clock["t"]
+            rec = {"t": t, "inst": inst, "map": inst * 10, "speed": speed, "taxi": taxi, "node": node}
+            if place:
+                rec.update(wx=x, wy=y, x=round(x, 3), y=round(y, 3))
+                seen[round(t, 2)] = (round(x, 1), round(y, 1))
+            if ride:
+                if not carrying[0]:
+                    stretches.append([round(t - 0.25, 2), round(t, 2)])
+                stretches[-1][1] = round(t, 2)
+            carrying[0] = ride
+            M.TravelSample(state["s"], lua.table(**{k: v for k, v in rec.items() if v is not None}))
+
+        def stop():
+            carrying[0] = False
+            sample()
 
         sample()
-        for _ in range(rng.randint(5, 12)):
-            what = rng.choice(["walk", "fly", "hearth", "fall", "knock", "boat", "hidden", "flying"])
+        for _ in range(r.randint(6, 14)):
+            what = r.choice(["walk", "fly", "hidden", "reload", "hearth", "load", "dungeon", "knock", "boat", "unread"])
             if what == "walk":
-                for _ in range(rng.randint(1, 40)):
-                    x += rng.uniform(-3.5, 3.5)  # at most 14 yd/s
-                    if sample(still=False):
-                        p.append(f"seed {seed}: a walk read as carried")
-            elif what == "hidden":
-                for _ in range(rng.randint(1, 10)):
-                    x += rng.uniform(-3, 3)
-                    t += 0.25
-                    M.TravelSample(s, lua.table(t=t, inst=inst, wx=x, wy=y, map=inst * 10, x=round(x, 3), y=round(y, 3)))
-            elif what in ("fly", "flying"):
-                node = rng.randint(1, 400)
-                start = None
-                if what == "fly":
-                    sample()
-                    start = t + 0.25
-                else:
-                    s = M.Travel(lambda rec: out.append(plain(rec)))  # a reload in the air: its take-off unseen
-                for _ in range(rng.randint(4, 400)):
-                    x += 7.49  # 29.96 yd/s
-                    sample(taxi=True)
-                if what == "fly":
-                    want["flew"].append((node, round(t + 0.25 - start, 2)))
-                node = None
+                for _ in range(r.randint(1, 40)):
+                    step = r.uniform(-3.5, 3.5)  # at most 14 yd/s
+                    x += step
+                    sample(speed=abs(step) / 0.25)
+            elif what == "unread":
+                for _ in range(r.randint(1, 10)):
+                    x += r.uniform(-3, 3)
+                    sample(speed=None)
+            elif what in ("fly", "hidden", "reload"):
+                node = r.randint(1, 400)
                 sample()
+                start = clock["t"] + 0.25
+                if what == "reload":
+                    state["s"] = M.Travel(emit)
+                    cast[0] = None
+                n = r.randint(4, 400)
+                hide = r.randrange(n) if what == "hidden" else -1
+                for i in range(n):
+                    x += 7.49  # 29.96 yd/s
+                    sample(taxi=None if i == hide else True)
+                taken, node = node, None
+                sample()
+                if what == "fly":
+                    want["flew"].append((taken, math.floor((clock["t"] - start) * 10 + 0.5) / 10))
             elif what == "hearth":
-                spell = rng.choice([8690, 556, 18960])
-                M.TravelSpell(s, t + 0.1, spell)
-                loading = rng.random() < 0.5
-                if loading:
-                    M.TravelLoading(s, t + 0.2, True)
-                    M.TravelLoading(s, t + 4.2, False)
-                    inst = 1 - inst + 2 if rng.random() < 0.5 else inst
-                x += rng.choice([1, -1]) * rng.uniform(300, 9000)
-                sample(step=4.5 if loading else 0.25)
-                want["jump"].append((spell, 4.0 if loading else None))
-            elif what == "fall":
-                for _ in range(8):
-                    sample(still=False)  # straight down: no change of place
+                spell = r.choice([8690, 556, 18960])
+                M.TravelSpell(state["s"], clock["t"] + 0.1, spell)
+                cast[0] = spell
+                x += r.choice([1, -1]) * r.uniform(30, 9000)
+                sample()
+                want["jump"].append((spell, None))
+            elif what == "load":
+                spell = r.choice([8690, 556, 18960, 3567])
+                M.TravelSpell(state["s"], clock["t"] + 0.1, spell)
+                cast[0] = spell
+                M.TravelEnd(state["s"], clock["t"])  # PLAYER_LEAVING_WORLD
+                on = clock["t"] + 0.2
+                M.TravelLoading(state["s"], on, True)
+                if r.random() < 0.5:
+                    inst = 3 - inst
+                x += r.choice([1, -1]) * r.uniform(1, 9000)
+                for _ in range(r.randint(0, 3)):
+                    sample()  # during the loading screen: taken into account nowhere
+                M.TravelLoading(state["s"], clock["t"] + 3.05, False)
+                want["jump"].append((spell, round(clock["t"] + 3.05 - on, 2)))
+                sample()
+            elif what == "dungeon":
+                inst += 100
+                sample(place=False)
+                for _ in range(r.randint(1, 10)):
+                    sample(place=False)
+                inst -= 100
+                sample()
+                want["jump"] += [(cast[0], None), (cast[0], None)]
             elif what == "knock":
-                for _ in range(rng.randint(1, 12)):
-                    x += 3  # 12 yd/s for under RIDE_MIN
-                    sample(still=True)
-                for _ in range(int(M.GAP / 0.25) + 2):
-                    sample()
+                for _ in range(r.randint(1, 3)):
+                    x += 3  # 12 yd/s, the player's own speed 0
+                    sample(ride=True)
+                stop()
             elif what == "boat":
-                legs = rng.randint(1, 3)
-                course = []
-                for leg in range(legs):
-                    for _ in range(rng.randint(60, 400)):
+                for leg in range(r.randint(1, 3)):
+                    for _ in range(r.randint(8, 120)):
                         x += 2.5  # 10 yd/s
-                        sample(still=True)
-                        course.append((t, round(x, 1), round(y, 1)))
-                    if leg < legs - 1:
-                        for _ in range(rng.randint(1, 240)):
-                            sample(still=True)  # docked: nobody moves
-                for _ in range(int(M.GAP / 0.25) + 2):
-                    sample()
-                want["ride"].append(course)
-        for _ in range(int(M.GAP / 0.25) + 2):
-            sample()
-        got = {k: [r for r in out if r["kind"] == k] for k in want}
+                        sample(ride=True)
+                    for _ in range(r.randint(1, 20)):
+                        stop()  # docked: nobody moves
+                if r.random() < 0.3:
+                    for _ in range(r.randint(8, 40)):
+                        x += 2.5
+                        sample(ride=True)
+                    M.TravelEnd(state["s"], clock["t"])  # a loading screen ends it
+                    carrying[0] = False
+                    stop()
+        stop()
+        M.TravelEnd(state["s"], clock["t"])
+        got = {k: [rec for rec in out if rec["kind"] == k] for k in ("flew", "jump", "ride")}
         if len(out) != sum(len(v) for v in got.values()):
-            p.append(f"seed {seed}: other records {out}")
-        flew = [(r.get("from"), r["seconds"]) for r in got["flew"]]
+            p.append(f"seed {seed}: other records {[o for o in out if o['kind'] not in got]}")
+        flew = [(rec.get("node"), rec["seconds"]) for rec in got["flew"]]
         if flew != want["flew"]:
             p.append(f"seed {seed}: flew {flew}, want {want['flew']}")
-        jumps = [(r.get("spell"), r.get("load")) for r in got["jump"]]
+        jumps = [(rec.get("spell"), rec.get("load")) for rec in got["jump"]]
         if jumps != want["jump"]:
             p.append(f"seed {seed}: jumps {jumps}, want {want['jump']}")
-        # a ride's rows lie on its course at their times (to the record's own tenth of a second)
-        rides = got["ride"]
-        if len(rides) < len(want["ride"]) or len(rides) > 3 * len(want["ride"]):
-            p.append(f"seed {seed}: {len(rides)} rides for {len(want['ride'])} boats")
-        points = {(cx, cy) for course in want["ride"] for _, cx, cy in course}
-        for r in rides:
-            rows = list(r["rows"].values()) if isinstance(r["rows"], dict) else r["rows"]
-            if any((row["x"], row["y"]) not in points for row in rows[1:]):
-                p.append(f"seed {seed}: a ride's rows are off every course")
-            ts = [row["t"] for row in rows]
-            if any(a - b < M.RIDE_EVERY - 0.01 for a, b in zip(ts, ts[1:])):
-                p.append(f"seed {seed}: a ride's times {ts[:5]}... are not each RIDE_EVERY apart, newest last")
+        # each ride's rows are samples at their times; each stretch is covered from its start to its end
+        covered = []
+        for rec in got["ride"]:
+            rows = list(rec["rows"].values()) if isinstance(rec["rows"], dict) else rec["rows"]
+            if len(rows) > M.RIDE_MAX + 1:
+                p.append(f"seed {seed}: a ride of {len(rows)} rows, past RIDE_MAX")
+            ts = []
+            for row in rows:
+                t = round(round((rec["_t"] - row["t"]) * 4) / 4, 2)
+                if abs((rec["_t"] - row["t"]) - t) > 0.06 or seen.get(t) != (row["x"], row["y"]):
+                    p.append(f"seed {seed}: a ride's row {row} is no sample at its time")
+                    break
+                ts.append(t)
+            if ts:
+                covered.append((min(ts), max(ts)))
+        for first, last in stretches:
+            mine = [c for c in covered if first <= c[0] and c[1] <= last]
+            if not mine or min(c[0] for c in mine) != first or max(c[1] for c in mine) != last:
+                p.append(f"seed {seed}: the stretch {first}..{last} is written as {mine}")
+                break
+        if len(got["ride"]) < len(stretches):
+            p.append(f"seed {seed}: {len(got['ride'])} rides for {len(stretches)} stretches")
         if p:
             break
+    M.RIDE_MAX = keep
     return p
 
 

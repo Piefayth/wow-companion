@@ -437,7 +437,7 @@ M.FIELDS = {
 	questline = { "map", "rows" },
 	taxi = { "map", "rows" },
 	flight = { "source", "node", "map", "x", "y", "rows" },
-	flew = { "from", "seconds", "map", "x", "y" },
+	flew = { "node", "seconds", "map", "x", "y" },
 	jump = { "spell", "ago", "load", "from", "fx", "fy", "map", "x", "y" },
 	ride = { "inst", "rows" },
 	speed = { "run", "swim", "mounted", "ghost", "form" },
@@ -672,21 +672,25 @@ end
 -- them, for our own navigation's measurements (player/research/own-navigation-plan-2026-12-05.md:
 -- flight times, landings, transports' phases). A sample: t (GetTime), inst (the instance's map,
 -- GetInstanceInfo), wx, wy (UnitPosition's yards; nil where the game gives none), map, x, y
--- (H.Place), still (the player's own speed is 0: GetUnitSpeed; nil when hidden), taxi
--- (UnitOnTaxi), node (the flight master's node of the flight map open or just closed).
---   flew  a taxi ride seen from its take-off: the node taken at, its seconds, where it landed
---   jump  another instance, or a place left past JUMP_MIN yd across a loading screen or faster than
---         anything walks, rides, flies a taxi or falls (JUMP yd/s; a taxi flies 29.96, the fastest
---         mount 14; a blink's 20 yd between two samples is not one): the place before and after,
---         the player's last spell that succeeded and its seconds before, the loading screens'
---         seconds between
---   ride  carried: moved faster than CARRIED yd/s while the player's own speed was 0, on no taxi;
---         a stretch's samples (one each RIDE_EVERY s, t seconds before the record, x and y in
---         yards) written when it ends (GAP s carried no more, or another instance), kept when it
---         lasted RIDE_MIN s: a boat's or zeppelin's course and time, so its phase
--- M.TravelSample returns whether the sample was carried (Travel.lua counts it).
-M.JUMP, M.JUMP_MIN = 100, 15
-M.CARRIED, M.RIDE_MIN, M.RIDE_EVERY, M.GAP, M.RIDE_MAX = 2, 10, 1, 30, 900
+-- (H.Place), speed (the player's own, GetUnitSpeed's first; nil when hidden), taxi (UnitOnTaxi;
+-- nil when hidden: unknown, never "landed"), node (the flight master's node of the flight map open
+-- or just closed). No sample is taken into account during a loading screen: where the player is
+-- then is neither before nor after.
+--   flew  a taxi ride seen whole from its take-off: the node taken at, its seconds (to a sample),
+--         where it landed; a ride the taxi flag was hidden in is no record
+--   jump  another instance, a place left across a loading screen, or one left faster than anything
+--         walks, rides or flies a taxi (JUMP yd/s: a taxi 29.96, the fastest mount 14; between two
+--         samples at least 25 yd): the place before and after, the player's last spell that
+--         succeeded and its seconds before, the loading screens' seconds between
+--   ride  a stretch carried: moved faster than CARRIED yd/s while the player's own speed was 0, on
+--         no taxi (a player standing still does not move at all); its samples one each RIDE_EVERY s
+--         and its last, t seconds before the record, x and y in yards, written as it ends (a sample
+--         not carried, another instance, M.TravelEnd at a loading screen or logout) or reaches
+--         RIDE_MAX rows (the next begins there): a boat's or zeppelin's course and time, so its
+--         phase; tools/harvest.py joins a ride's stretches across its stops
+-- M.TravelSample returns carried (as above) and unexplained (moved faster than the player's own
+-- speed explains, on no taxi: whether GetUnitSpeed reads 0 on a boat at all; Travel.lua counts both).
+M.JUMP, M.CARRIED, M.RIDE_EVERY, M.RIDE_MAX = 100, 0.5, 1, 900
 
 local function round(v, n) return v and math.floor(v * n + 0.5) / n end
 
@@ -702,52 +706,65 @@ function M.TravelLoading(s, t, on)
 	end
 end
 
-local function finish(s, now)
+-- the stretch carried ends at now
+function M.TravelEnd(s, now)
 	local r = s.ride
+	if not r then return end
 	s.ride = nil
-	if r.seen - r.first < M.RIDE_MIN then return end
 	local rows = {}
 	for i, row in ipairs(r.rows) do rows[i] = { t = round(now - row.t, 10), x = row.x, y = row.y } end
+	local tail = r.tail
+	if tail and tail.t ~= r.rows[#r.rows].t then rows[#rows + 1] = { t = round(now - tail.t, 10), x = tail.x, y = tail.y } end
 	s.emit({ kind = "ride", inst = r.inst, rows = rows })
 end
 
+local function point(t, wx, wy) return { t = t, x = round(wx, 10), y = round(wy, 10) } end
+
 function M.TravelSample(s, p)
+	if s.loadAt then return false, false end
 	local last = s.last
 	s.last = p
-	if s.ride and (p.inst ~= s.ride.inst or p.t - s.ride.seen > M.GAP) then finish(s, p.t) end
-	if not last then return false end
-	if p.taxi and not last.taxi then
+	if s.ride and p.inst ~= s.ride.inst then M.TravelEnd(s, p.t) end
+	if not last then return false, false end
+	if p.taxi == nil or last.taxi == nil then
+		s.up, s.from = nil, nil -- not seen whole
+	elseif p.taxi and not last.taxi then
 		s.up, s.from = p.t, last.node or p.node
 	elseif last.taxi and not p.taxi then
 		if s.up then
-			s.emit({ kind = "flew", from = s.from, seconds = round(p.t - s.up, 100), map = p.map, x = p.x, y = p.y })
+			s.emit({ kind = "flew", node = s.from, seconds = round(p.t - s.up, 10), map = p.map, x = p.x, y = p.y })
 		end
 		s.up, s.from = nil, nil
 	end
 	local dt = p.t - last.t
 	local moved = p.inst == last.inst and p.wx and last.wx and math.sqrt((p.wx - last.wx) ^ 2 + (p.wy - last.wy) ^ 2) or nil
 	local other = p.inst ~= nil and last.inst ~= nil and p.inst ~= last.inst
-	local loaded = s.load ~= nil or s.loadAt ~= nil
-	local jumped = other or (moved and moved > M.JUMP_MIN and (loaded or dt > 0 and moved / dt > M.JUMP)) or false
+	local loaded = s.load
+	s.load = nil
+	local jumped = other or (moved ~= nil and moved > 0 and (loaded ~= nil or dt > 0 and moved / dt > M.JUMP))
 	if jumped and not p.taxi and not last.taxi then
-		s.emit({ kind = "jump", spell = s.spell, ago = s.spellAt and round(p.t - s.spellAt, 100), load = round(s.load, 100),
+		s.emit({ kind = "jump", spell = s.spell, ago = s.spellAt and round(p.t - s.spellAt, 100), load = round(loaded, 100),
 			from = last.map, fx = last.x, fy = last.y, map = p.map, x = p.x, y = p.y })
 	end
-	if not s.loadAt then s.load = nil end
-	local carried = not jumped and not p.taxi and p.still == true and moved ~= nil and dt > 0 and moved / dt > M.CARRIED
+	local fast = not jumped and p.taxi == false and moved ~= nil and dt > 0 and moved / dt > M.CARRIED
+	local carried = fast and p.speed == 0
+	local unexplained = fast and p.speed ~= nil and moved / dt > p.speed + M.CARRIED
 	if carried then
 		local r = s.ride
+		if r and #r.rows >= M.RIDE_MAX then
+			M.TravelEnd(s, p.t)
+			r = nil
+		end
 		if not r then
-			r = { inst = p.inst, first = last.t, kept = last.t, rows = { { t = last.t, x = round(last.wx, 10), y = round(last.wy, 10) } } }
+			r = { inst = p.inst, rows = { point(last.t, last.wx, last.wy) } }
 			s.ride = r
 		end
-		r.seen = p.t
-		if p.t - r.kept >= M.RIDE_EVERY and #r.rows < M.RIDE_MAX then
-			r.rows[#r.rows + 1] = { t = p.t, x = round(p.wx, 10), y = round(p.wy, 10) }
-			r.kept = p.t
-		end
+		r.tail = point(p.t, p.wx, p.wy)
+		if p.t - r.rows[#r.rows].t >= M.RIDE_EVERY then r.rows[#r.rows + 1] = r.tail end
+	elseif s.ride then
+		M.TravelEnd(s, p.t)
 	end
-	return carried
+	return carried, unexplained
 end
 
 return M
