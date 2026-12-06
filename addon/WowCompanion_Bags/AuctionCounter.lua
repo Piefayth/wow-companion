@@ -55,12 +55,8 @@ local function lights()
 	return { { icon = HOUSE_LIGHT, on = open() }, { icon = COLLECT_ICON, on = WC.Mail.Open() } }
 end
 
--- an equipment version's bonuses from its link ("" the plain one), as the reads and Price.lua key
--- versions; nil for what has no versions (Market.Equipment, the house's own test)
-local function versionOf(link)
-	local id = link and tonumber(link:match("item:(%d+)"))
-	if id and Mk().Equipment(id) then return Mk().Bonuses(link) or "" end
-end
+-- a link's version (Market.Version, the one definition: its bonus IDs, "" with none); nil with no link
+local function versionOf(link) return link and Mk().Version(link) or nil end
 -- the ladder of one item as the house was last seen: a live look in the last minute, else the read;
 -- and how many units are up with no buyout (bid only). version (a gear version's bonuses, "" the
 -- plain one): that version's alone (its price is that version's: other versions' rungs beside it
@@ -74,7 +70,7 @@ local function ladder(id, version)
 		if version then
 			rows = {}
 			for _, r in ipairs(l.rows) do
-				if (r.link and Mk().Bonuses(r.link) or "") == version then rows[#rows + 1] = r end
+				if (r.link and Mk().Version(r.link) or "") == version then rows[#rows + 1] = r end
 			end
 		end
 		return B.FromLook(rows), "live", bids
@@ -190,13 +186,14 @@ local function otherVersions(e)
 	local key = e.link or e.id
 	local got = versionsOf[key]
 	if got == nil then
-		local mine = e.link and Mk().Bonuses(e.link)
+		local mine = e.link and Mk().Version(e.link)
 		got = false
 		if mine then
-			got = {}
+			local others = {}
 			for _, v in ipairs(B.Versions(scan and scan.items[e.id])) do
-				if v.bonus ~= mine then got[#got + 1] = v end
+				if v.bonus ~= mine then others[#others + 1] = v end
 			end
+			if #others > 0 then got = others end
 		end
 		versionsOf[key] = got
 	end
@@ -843,7 +840,7 @@ if WC.Companion and WC.Companion.AddTab then
 		tool = WC.ToolPage(p, counter, "Counter",
 			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AH_LOOK", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN",
 				"ERRANDS_CHANGED", "MAIL_TAKE", "MAIL_SEND" },
-			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "ITEM_KEY_ITEM_INFO_RECEIVED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
+			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
 				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
 				"MAIL_SEND_INFO_UPDATE" })
 		tool.lights = lights

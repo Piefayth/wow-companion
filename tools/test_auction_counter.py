@@ -1960,8 +1960,7 @@ def main():
     if not bonuses:
         sys.exit("bonusesOf not found in Market.lua")
     lua.execute(bonuses.group(0) + " WC.Market.Bonuses = bonusesOf")
-    # the house's own test of equipment: the belt (9999), the ring (11970), the class-4 armour
-    lua.execute("WC.Market.Equipment = function(id) return id == 9999 or id == 9998 or id == 9997 or id == 11970 end")
+    lua.execute("WC.Market.Version = function(link) return WC.Market.Bonuses(link) or '' end")
     for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
                  os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "Typing.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),

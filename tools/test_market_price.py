@@ -21,9 +21,7 @@ WC = { Saved = function() end, House = { Here = function() return "Horde" end, C
 	Say = function() end, Send = function() end, Stats = { Middle = function() return nil end } }
 WowCompanionMarketDB = {}
 CreateFrame = function() return any end
--- the house's own test of equipment (its item key's isEquipment): a weapon's or armour's here
-C_AuctionHouse = setmetatable({ MakeItemKey = function(id) return { itemID = id } end,
-	GetItemKeyInfo = function(key) local c = CLASS[key.itemID] return { isEquipment = c == 2 or c == 4 } end }, { __index = any })
+C_AuctionHouse = any
 C_Timer = { After = function() end }
 Enum = { ItemClass = { Weapon = 2, Armor = 4 } }
 CLASS = {}
@@ -105,12 +103,13 @@ def main():
                 b = g.WC.Market.Bonuses(l)
                 if b != (":".join(map(str, v)) if v else None):
                     problems.append("%s: Bonuses(%d %s) %s" % (where, item, v, b))
-    # an item the game has not said is equipment or not: no price and no kind yet, never a guess
-    lua.execute("UNKNOWN = { [77] = true } local get = C_AuctionHouse.GetItemKeyInfo "
-                "C_AuctionHouse.GetItemKeyInfo = function(key) if UNKNOWN[key.itemID] then return nil end return get(key) end")
-    l77 = link(77, [5])
-    if price.auction(l77) is not None or price.kind(l77) is not None:
-        problems.append("an item not known to be equipment or not: auction %s, kind %s, wanted none" % (price.auction(l77), price.kind(l77)))
+    # an item the game has not cached (its item key unanswered): priced at once by its link's version
+    lua.execute("C_AuctionHouse.GetItemKeyInfo = function() return nil end")
+    g.WC.Market.Latest = lua.eval("function() return { taken = 1, items = { [77] = '1,500,2,5;1,300,2' } } end")
+    l77, plain = link(77, [5]), link(77, [])
+    got = (price.auction(l77), price.kind(l77), price.auction(plain), price.kind(plain))
+    if got != (500, "77:5", 300, "77"):
+        problems.append("an item not yet cached: %s, wanted its version priced at once (500, 77:5, 300, 77)" % (got,))
     for p in problems[:30]:
         print("FAIL", p)
     print("%d runs, seed %d: %s" % (runs, seed, "%d problems" % len(problems) if problems else "ok"))

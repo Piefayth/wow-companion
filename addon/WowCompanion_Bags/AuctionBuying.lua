@@ -829,8 +829,11 @@ local function live(id)
 	-- a look that read nothing is asked again only by Refresh (square), never at every draw
 	if not T().LookFailed(id) then ask(id) end
 end
--- equipment, as the house keys it (Market.Equipment): its listings are a version each
-local function isGear(id) return Mk().Equipment(id) == true end
+-- a weapon or armour: sold a listing at a time, its page its listings (by its class, instant and local)
+local function isGear(id)
+	local _, _, _, _, _, class = C_Item.GetItemInfoInstant(id)
+	return class == Enum.ItemClass.Weapon or class == Enum.ItemClass.Armor
+end
 
 -- what a listing changes against what is worn in its slot, in stat words
 local function against(link)
@@ -915,7 +918,7 @@ function X.BuyPlace(id, opts)
 	-- its listings alone; nil every one): those with a buyout, then those with bids alone; away, the
 	-- read's prices for it
 	local function listingRows(l, scan, version, mine)
-		local function ours(link) return version == nil or (link and Mk().Bonuses(link) or "") == version end
+		local function ours(link) return version == nil or (link and Mk().Version(link) or "") == version end
 		local rows = {}
 		for i, r in ipairs(l and l.rows or {}) do
 			if ours(r.link) then
@@ -960,7 +963,7 @@ function X.BuyPlace(id, opts)
 		if not l then return B.Versions(scan and scan.items[id]) end
 		local by, out = {}, {}
 		local function add(link, units, each)
-			local bonus = link and Mk().Bonuses(link) or ""
+			local bonus = link and Mk().Version(link) or ""
 			local v = by[bonus]
 			if not v then
 				v = { bonus = bonus, count = 0 }
@@ -1006,7 +1009,7 @@ function X.BuyPlace(id, opts)
 		-- an item sold a listing at a time: the look says so; away, gear, or what the read holds with
 		-- no buyout (only such an item can be bid on)
 		if (l and not l.commodity) or (not l and (isGear(id) or B.BidOnly(scan and scan.items[id]) > 0)) then
-			local versions = isGear(id) and versionsOf(l, scan) or {}
+			local versions = versionsOf(l, scan)
 			local rows
 			if #versions > 1 then
 				rows = {}
