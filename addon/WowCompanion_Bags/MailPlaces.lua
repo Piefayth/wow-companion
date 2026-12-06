@@ -191,8 +191,9 @@ local function mailRow(m)
 	local first = m.items[1]
 	local row = { key = keyOf(m), icon = first and first.icon or m.icon, tip = first and "item:" .. first.id or nil, m = m,
 		go = mailPlace(m), dim = m.cod > GetMoney() }
-	if m.house then
-		row.name = itemWords(m.name or (first and first.name), m.count or (first and first.n))
+	-- the house's by what it carries; an outbid's refund (no item) by its sender and subject
+	if m.house and (m.name or first) then
+		row.name = itemWords(m.name or first.name, m.count or first.n)
 	else
 		row.name, row.detail = m.sender or "?", m.subject
 	end
