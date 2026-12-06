@@ -29,6 +29,43 @@
 --   s.Opened() at the place's opening; s.Closed() at its closing; s.Standing() whether ours stands in
 if not (WC.Companion and WC.Companion.window and WC.Companion.ShowTab) then return end
 
+-- The controller's pointer is unseen from the opening until ours holds the focus (the player, 2026-12-06:
+-- "a flash of our custom controller cursor" on the first opening, the pointer drawn on theirs, or on
+-- ours before the focus came): an animation of ours holding SmartNavigation.Pointer at alpha 0
+-- (Simple Controller's editor does the same), stopped, giving its alpha back, once ours is focused or
+-- after a second at most. Out of a fight only: in one, theirs shows and its pointer with it.
+local POINTER_WAIT = 1
+local pointer = {}
+local watch = CreateFrame("Frame")
+watch:Hide()
+local function pointerSeen()
+	watch:Hide()
+	if pointer.hold then pointer.hold:Stop() end
+end
+watch:SetScript("OnUpdate", function()
+	if InCombatLockdown() or (pointer.window and WC.IsFocused(pointer.window)) or GetTime() - pointer.since > POINTER_WAIT then
+		pointerSeen()
+	end
+end)
+local function pointerUnseen()
+	local p = SmartNavigation and SmartNavigation.Pointer
+	if not p or InCombatLockdown() then return end
+	if not pointer.hold then
+		-- a shown frame of ours owns it (a hidden one's animations never play)
+		local group = CreateFrame("Frame"):CreateAnimationGroup()
+		group:SetLooping("REPEAT")
+		local a = group:CreateAnimation("Alpha")
+		a:SetTarget(p)
+		a:SetFromAlpha(0)
+		a:SetToAlpha(0)
+		a:SetDuration(1)
+		pointer.hold = group
+	end
+	pointer.since, pointer.window = GetTime(), WC.Companion.window()
+	pointer.hold:Play()
+	watch:Show()
+end
+
 function WC.StandIn(def)
 	local standing = false -- ours stands in for theirs now
 	local opened = false   -- the place opened our window (so the place closing closes it)
@@ -86,6 +123,8 @@ function WC.StandIn(def)
 				def.close()
 			end)
 		end
+		-- the pointer unseen till ours holds the focus (here too: a stand-in after a fight's end)
+		pointerUnseen()
 		opened = not WC.PanelShown(w)
 		place(theirs)
 		def.show()
@@ -118,6 +157,7 @@ function WC.StandIn(def)
 	function s.Opened()
 		-- in a fight theirs shows, seen at once (Blizzard's window then: the player's choice)
 		if InCombatLockdown() then seen(true) end
+		pointerUnseen()
 		-- a frame on: Blizzard has shown and focused theirs by then, whichever heard the event first
 		C_Timer.After(0, function()
 			local theirs = def.frame()
@@ -128,12 +168,16 @@ function WC.StandIn(def)
 				local ok, err = pcall(standIn)
 				-- ours did not stand in (the place not open to us, or an error): theirs seen, never an
 				-- unseen window holding the place open; the error still said
-				if theirs:IsShown() and not standing then seen(true) end
+				if theirs:IsShown() and not standing then
+					seen(true)
+					pointerSeen()
+				end
 				if not ok then geterrorhandler()(err) end
 			end)
 		end)
 	end
 	function s.Closed()
+		pointerSeen()
 		local was, byPlace = standing, opened
 		standing, opened, asked = false, false, false
 		if not was then return WC.AfterCombat(prime) end

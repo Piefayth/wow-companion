@@ -37,7 +37,10 @@ GAME = r"""
 LOG = {}
 local function log(s) LOG[#LOG + 1] = s end
 function TAKE() local s = table.concat(LOG, " | ") LOG = {} return s end
-FIGHT, OPEN, FRAMES, EVENTS, LOADS = false, nil, 0, nil, {}
+FIGHT, OPEN, FRAMES, EVENTS, LOADS, TICKS, CLOCK, FOCUSED = false, nil, 0, nil, {}, {}, 0, false
+GetTime = function() return CLOCK end
+-- a frame passes: every shown watch's OnUpdate
+function TICK(dt) CLOCK = CLOCK + (dt or 0.02) for _, t in ipairs(TICKS) do if t.f.shown ~= false then t.fn(t.f, dt) end end end
 -- an addon loaded: every load watch still registered hears it
 function LOADED() for _, l in ipairs(LOADS) do if l.f.load then l.fn(l.f, "ADDON_LOADED") end end end
 InCombatLockdown = function() return FIGHT end
@@ -55,7 +58,12 @@ function CreateFrame()
 	function f:RegisterEvent(e) self.load = e == "ADDON_LOADED" or self.load end
 	function f:UnregisterEvent(e) if e == "ADDON_LOADED" then self.load = false end end
 	-- the stand-in's own load watch, apart from the file's events
-	function f:SetScript(_, fn) if self.load then LOADS[#LOADS + 1] = { f = self, fn = fn } else EVENTS = fn end end
+	function f:SetScript(what, fn)
+		if what == "OnUpdate" then TICKS[#TICKS + 1] = { f = self, fn = fn }
+		elseif self.load then LOADS[#LOADS + 1] = { f = self, fn = fn } else EVENTS = fn end
+	end
+	function f:Show() self.shown = true end
+	function f:Hide() self.shown = false end
 	function f:CreateAnimationGroup()
 		local g = {}
 		function g:CreateAnimation()
@@ -67,12 +75,22 @@ function CreateFrame()
 			return a
 		end
 		function g:SetToFinalAlpha() end
-		function g:Stop() end
-		function g:Play() log((self.to == 0 and "unseen " or "seen ") .. tostring(self.target and self.target.name)) end
+		function g:SetLooping(l) self.looping = l end
+		-- a held animation stopped: what it held given back
+		function g:Stop() if self.looping and self.playing then self.playing = false log("given back " .. tostring(self.target and self.target.name)) end end
+		function g:Play()
+			if self.looping then
+				if self.playing then return end
+				self.playing = true
+			end
+			log((self.to == 0 and "unseen " or "seen ") .. tostring(self.target and self.target.name))
+		end
 		return g
 	end
 	return f
 end
+-- the controller's pointer (SmartNavigation's)
+SmartNavigation = { Pointer = { name = "Pointer" } }
 THEIRS = { name = "AuctionHouseFrame", shown = false }
 function THEIRS:IsShown() return self.shown end
 function THEIRS:GetWidth() return 800 end
@@ -98,6 +116,7 @@ WC = {
 	PanelShown = function(f) return f.shown end,
 	OutOfCycle = function(f) log("OutOfCycle " .. f.name) end,
 	ReturnFocus = function(f) log(f == WINDOW and "focus ours" or "focus ?") end,
+	IsFocused = function(f) return FOCUSED and f == WINDOW end,
 	AfterCombat = function(fn) if FIGHT then owed[#owed + 1] = fn else fn() end end,
 	Use = function() return { kind = function(link) return "kind:" .. link end } end,
 }
@@ -110,7 +129,7 @@ function HOUSE(open)
 end
 """
 
-OPENED = ("hook OnHide | attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | fresh pick | tab Counter | ShowPanel | "
+OPENED = ("unseen Pointer | hook OnHide | attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | fresh pick | tab Counter | ShowPanel | "
           "unseen AuctionHouseFrame | OutOfCycle AuctionHouseFrame")
 
 
@@ -152,7 +171,23 @@ def main():
     want("the house opens", take(), OPENED)
     # the house closes (walking away): given back, and our window closed, the house not asked again
     lua.execute("HOUSE(false)")
-    want("the house closes", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel | window:Hide | unseen AuctionHouseFrame")
+    want("the house closes", take(), "given back Pointer | attr xoffset nil | attr width nil | AtLeast nil | HidePanel | window:Hide | unseen AuctionHouseFrame")
+
+    # the pointer, unseen from the opening, given back as ours holds the focus, or after a second at most
+    lua.execute("HOUSE(true)")
+    take()
+    lua.execute("TICK()")
+    want("not given back before ours has the focus", take(), "")
+    lua.execute("FOCUSED = true TICK() FOCUSED = false")
+    want("given back as ours holds the focus", take(), "given back Pointer")
+    lua.execute("HOUSE(false)")
+    take()
+    lua.execute("HOUSE(true)")
+    take()
+    lua.execute("TICK(1.1)")
+    want("given back after a second at most", take(), "given back Pointer")
+    lua.execute("HOUSE(false)")
+    take()
 
     # every opening asks again (their show puts their frame back in the cycle)
     lua.execute("HOUSE(true)")
@@ -161,7 +196,7 @@ def main():
     lua.execute("WINDOW:Hide() WINDOW.hooks.OnHide(WINDOW)")
     want("ours closing asks the house to close, once", take(), "window:Hide | CloseAuctionHouse")
     lua.execute("HOUSE(false)")
-    want("the house's answer: given back, nothing closed twice", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel | unseen AuctionHouseFrame")
+    want("the house's answer: given back, nothing closed twice", take(), "given back Pointer | attr xoffset nil | attr width nil | AtLeast nil | HidePanel | unseen AuctionHouseFrame")
 
     # a bag item used at the house: their unseen Sell tab took it; unlocked, and Sell on its kind
     lua.execute("HOUSE(true)")
@@ -182,10 +217,10 @@ def main():
     # a window the player had open: laid again beside theirs, and left open when the house closes
     lua.execute("WINDOW.shown = true HOUSE(true)")
     want("a window open already", take(),
-         "attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | fresh pick | tab Counter | window:Hide | ShowPanel | "
+         "unseen Pointer | attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | fresh pick | tab Counter | window:Hide | ShowPanel | "
          "unseen AuctionHouseFrame | OutOfCycle AuctionHouseFrame")
     lua.execute("HOUSE(false)")
-    want("the house closing leaves a window the player opened", take(), "attr xoffset nil | attr width nil | AtLeast nil | unseen AuctionHouseFrame")
+    want("the house closing leaves a window the player opened", take(), "given back Pointer | attr xoffset nil | attr width nil | AtLeast nil | unseen AuctionHouseFrame")
     lua.execute("WINDOW.shown = false")
 
     # in a fight: nothing of ours asked, theirs seen; ours stands in when it ends
@@ -202,7 +237,7 @@ def main():
     # theirs shown with the place not open to us: ours does not stand in, and theirs is seen, never an
     # unseen window holding the place open
     lua.execute("OPEN = nil THEIRS.shown = true EVENTS(nil, 'AUCTION_HOUSE_SHOW')")
-    want("the place not open to us: theirs seen", take(), "seen AuctionHouseFrame")
+    want("the place not open to us: theirs seen, the pointer given back", take(), "unseen Pointer | seen AuctionHouseFrame | given back Pointer")
     lua.execute("THEIRS.shown = false EVENTS(nil, 'AUCTION_HOUSE_CLOSED')")
     take()
 
@@ -226,12 +261,12 @@ end""")
     take = lua.eval("TAKE")
     want("MailFrame (loaded with the game) unseen at our load, before it is ever shown", take(), "unseen MailFrame")
     lua.execute("MAILBOX(true)")
-    want("the mailbox opens", take(), "hook OnHide | attr xoffset -416 | attr width 1 | AtLeast 384 512 | Home | tab Counter | "
+    want("the mailbox opens", take(), "unseen Pointer | hook OnHide | attr xoffset -416 | attr width 1 | AtLeast 384 512 | Home | tab Counter | "
          "ShowPanel | unseen MailFrame | OutOfCycle MailFrame")
     lua.execute("WINDOW:Hide()")
     want("ours closing closes the mailbox, once", take(), "window:Hide | CloseMail")
     lua.execute("MAILBOX(false)")
-    want("the mailbox's answer: given back, theirs unseen for the next opening", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel | unseen MailFrame")
+    want("the mailbox's answer: given back, theirs unseen for the next opening", take(), "given back Pointer | attr xoffset nil | attr width nil | AtLeast nil | HidePanel | unseen MailFrame")
     lua.execute("MailFrame.shown = true EVENTS(nil, 'PLAYER_INTERACTION_MANAGER_FRAME_SHOW', 8) "
                 "EVENTS(nil, 'PLAYER_INTERACTION_MANAGER_FRAME_HIDE', 8) MailFrame.shown = false")
     want("another interaction does nothing", take(), "")
