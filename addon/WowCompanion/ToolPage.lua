@@ -959,6 +959,10 @@ function WC.ToolPage(p, home, name, messages, events)
 		if lasted and it.press.before then it.press.before(it) end
 		self:SetAttribute("macrotext", lasted and macro or "")
 	end)
+	-- the release done, the button back to the release's text: never left armed with a row's macro
+	hb:SetScript("PostClick", function(self)
+		if not InCombatLockdown() and self:GetAttribute("macrotext") ~= releaseText then self:SetAttribute("macrotext", releaseText) end
+	end)
 
 	WC.MarkFocusable(scroll)
 	WC.HoldCursor(scroll)
@@ -1100,7 +1104,8 @@ end
 function WCToolPress(name)
 	local tool = tools[name]
 	local it = tool and tool:Chosen()
-	if it and it.press and it.press.secure and it.press.fn then
+	-- a press that must be held is the hold button's alone (WCToolRelease), never this one's
+	if it and it.press and it.press.secure and it.press.fn and not it.press.hold then
 		it.press.fn(it)
 		C_Timer.After(0.2, function() if tool.page.scroll:IsVisible() then tool:Draw() end end)
 	end

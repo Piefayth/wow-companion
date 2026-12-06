@@ -675,6 +675,10 @@ HOLD_CROSS(0.3)
 out.price_tapped = #PRESSED - n0
 HOLD_CROSS(1)
 out.pressed_price = PRESSED[#PRESSED]
+-- the tab's tap press never does a held row's thing
+local t0 = #PRESSED
+WCToolPress("Auction")
+out.price_tap_press = #PRESSED - t0
 -- the house asked more than was shown: the row's sum is the house's, with the seconds it is held;
 -- cross still buys (the next press)
 C_AuctionHouse.GetQuoteDurationRemaining = function() return 12 end
@@ -1021,6 +1025,9 @@ do
 	clock = clock + 1
 	hb.scripts.PreClick(hb, "LeftButton", false)
 	out.errand_hold = ("%q|%s|%s"):format(tapped, tostring(hb.attrs.macrotext), tostring(PRESSING))
+	-- the click done, the button rests on the release's text, never armed with the errand's buy
+	if hb.scripts.PostClick then hb.scripts.PostClick(hb, "LeftButton", false) end
+	out.errand_rest = tostring(hb.attrs.macrotext)
 	GetTime = real
 end
 -- beside a row, its item's chart and ladder (the page is split: a full one hid the panel)
@@ -1495,6 +1502,8 @@ def main():
          "OPEN|a list=1 of 2 bought|one item=2 of 5 bought|post the leather=house busy")
     want("Errands away from the house: no press", o["errands_away"], 0)
     want("an errand's buy is held", o["errand_buy_button"], "WCToolHoldAuction")
+    want("after its release the hold button rests on the release's text", o["errand_rest"], '/run WCToolRelease("Auction")')
+    want("the tap press refuses a held row", o["price_tap_press"], 0)
     want("tapped, nothing; held, its macro, run as the errand's", o["errand_hold"], '""|/run WCAHBuy(4234, 3)|2')
     want("circle at the Counter closes the window", o["counter_back"], "Close")
     want("each run's container whole", o["containers"], "")
