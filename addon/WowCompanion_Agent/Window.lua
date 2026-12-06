@@ -169,7 +169,7 @@ local WELL_TOP = RULE_FOOT + GAP
 -- pixel column fell between): the joins reach FOOT_SIDE outside the drawer's
 -- sides and FOOT_INNER inside them, and each runs from the rim's inner edge
 -- (RIM over the window's bottom) to the drawer's foot, FOOT_DEPTH under it.
-local FOOT_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Foot-%s-1]]
+local FOOT_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Foot-%s-2]]
 local FOOT_DEPTH, FOOT_SIDE, FOOT_INNER = 24, 9, 11
 local FOOT_H = RIM + FOOT_DEPTH + 0.5 -- the art's height
 -- the drawer's right side FOOT_RIGHT in from the window's, its buttons
@@ -187,7 +187,7 @@ local FOOT_DIVIDER = { 4, 14 }
 -- stretched; JOIN_H tall, down to the band's rule's foot). The first piece is
 -- TABS_X in; each next its width and TAB_GAP on. The focus glow (FocusArt.lua) is drawn for
 -- these numbers.
-local TAB_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Tab-%s-6]]
+local TAB_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Tab-%s-7]]
 local PLAQUE_W, PLAQUE_H, PLAQUE_UP = 80, 34, 30
 local IDLE_HEAD = 7
 local RISE, JOIN_SIDE, JOIN_INNER = 26, 8, 12.5
@@ -256,7 +256,7 @@ local CLOSE, CLOSE_PAD = 14, 3 -- the close button, inside the band, CLOSE_PAD f
 -- Our own frame art (tools/make_frame_art.py) on an owner's NineSlice pieces,
 -- on the owner's bounds: every piece rim wide, the top corners and edge top
 -- tall, so a corner and the edge beside it share their pixels on screen.
-local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-%s-24]]
+local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-%s-25]]
 local function dress(owner, art, rim, top)
 	local slice = owner.NineSlice
 	if not slice then return end

@@ -39,8 +39,8 @@ from PIL import Image
 from scipy import ndimage
 
 import make_frame_art as fa
-from make_frame_art import (BAND, BRONZE, LINE, RULE, Layers, bar, brushed, fit, outward, rim_dark, rim_height,
-                            rim_metal, streaks)
+from make_frame_art import (BRONZE, LINE, RULE, Layers, bar, brushed, fit, outward, rim_dark, rim_height,
+                            rim_metal, slate)
 from make_scrollbar_art import U, Pen, ribbon, shadow, ucanvas, write_tga
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -49,7 +49,7 @@ import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priorit
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 SLATE = os.path.join(ROOT, "addon", "WowCompanion", "Art", "%s-6.tga")  # Style.lua's STONE
-VERSION = 6
+VERSION = 7
 PLAQUE = (80, 34)  # Window.lua's PLAQUE_W, PLAQUE_H
 PLAQUE_UP = 30  # Window.lua's: the rim's top line, from the piece's top
 HEAD = 7  # Window.lua's IDLE_HEAD
@@ -185,7 +185,7 @@ def chosen():
     dark = np.where(rule, np.clip(1 - edge_r / 0.4, 0, 1), rim_dark(sd))
     col = col + (LINE - col) * np.clip(dark, 0, 0.9)[..., None]
     band = shape & (sd >= fa.RIM) & (yy < RULE[0])
-    bcol = BAND * (1 + 0.06 * streaks(yy - y0))[..., None]
+    bcol = slate(yy.shape, "tab")
     occl = np.maximum(np.exp(-(sd - fa.RIM) / 0.9) * 0.75, np.exp(-(RULE[0] - yy) / 0.6) * 0.45)
     bcol = bcol * (1 - np.clip(occl, 0, 0.8))[..., None]
     lay = Layers(xx.shape)

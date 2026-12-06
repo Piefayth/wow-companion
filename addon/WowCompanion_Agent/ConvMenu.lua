@@ -20,7 +20,7 @@
 local W, ROW, FOOT, PAD = 160, 28, 32, 6 -- a row; the legend's band (the drawer's art is drawn at it)
 local RIM, RULE = 6, 3 -- the window's rim (Window.lua), the rule's width
 local JOIN = 18 -- a joint's reach past the window's rim, out and up: RIM + JOIN at the edges' texel density (make_frame_art.py's)
-local DRAWER = [[Interface\AddOns\WowCompanion_Agent\Art\Drawer-%s-25]] -- make_frame_art.py's DRAWER_VERSION
+local DRAWER = [[Interface\AddOns\WowCompanion_Agent\Art\Drawer-%s-26]] -- make_frame_art.py's DRAWER_VERSION
 local menu = CreateFrame("Frame", "WCConvMenu", UIParent)
 menu:Hide()
 local function piece(name, layer, sub)

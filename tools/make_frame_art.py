@@ -35,7 +35,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
-VERSION = 24
+VERSION = 25
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 K = 32  # px a unit drawn; every piece is averaged down from this
@@ -148,13 +148,18 @@ def octagon_depth(xx, yy, x0, y0, x1, y1, c):
 
 # --- the frame ---------------------------------------------------------------
 
-def streaks(yy, seed=3):
-    """The title band's grain: fine streaks along it, the same all along, so
-    its edge piece stretches without a seam."""
-    rng = np.random.default_rng(seed)
-    rows = rng.normal(0, 1, 400)
-    rows = ndimage.gaussian_filter1d(rows, 1.2) * 0.7 + ndimage.gaussian_filter1d(rng.normal(0, 1, 400), 5) * 1.6
-    return np.interp(yy, np.linspace(0, N, 400), rows)
+# The band's slate is flat: one tone, shaded only by what stands over it. It once carried a grain of
+# streaks along it, the same all along so its edge piece would stretch without a seam; on screen they
+# were long horizontal lines across the window (the player, 2026-12-06: "I want that texture replaced
+# with one without the lines that otherwise has the same look/feel"). Only that term went. Each
+# band keeps the level its streaks averaged to, so it reads as it did: the frame's title band, the
+# chosen tab's fill (make_tab_art.py), the drawer's and the foot's (make_foot_art.py).
+BAND_LEVEL = {"frame": 1.0112, "tab": 1.0023, "drawer": 0.9998, "foot": 0.9993}
+
+
+def slate(shape, which):
+    """The band's flat slate over a grid of `shape`."""
+    return np.broadcast_to(BAND * BAND_LEVEL[which], tuple(shape) + (3,)).copy()
 
 
 def brushed(u, seed=7):
@@ -203,7 +208,7 @@ def frame():
     col = col + (LINE - col) * np.clip(dark, 0, 0.9)[..., None]
     # the title band: dark wood, shadowed under the rim and over the rule
     band = (s >= RIM) & (yy < RULE[0])
-    bcol = BAND * (1 + 0.06 * streaks(yy))[..., None]
+    bcol = slate(yy.shape, "frame")
     occl = np.maximum(np.exp(-(s - RIM) / 0.9) * 0.75, np.exp(-(RULE[0] - yy) / 0.6) * 0.45)
     bcol = bcol * (1 - np.clip(occl, 0, 0.8))[..., None]
     lay.over(np.where(band[..., None], bcol, col), (metal | band).astype(float))
@@ -233,7 +238,7 @@ def frame_pieces():
     }
 
 
-DRAWER_VERSION = 25  # ConvMenu.lua's
+DRAWER_VERSION = 26  # ConvMenu.lua's
 DW, DH = 60.0, 60.0  # the drawn drawer, from the window's outer edge
 DRULE = DH - RIM - 24.0  # the legend's rule (ConvMenu.lua's FOOT under it)
 ELBOW = 11.0  # the radius the drawer's rims bend up and down into the window's by
@@ -289,7 +294,7 @@ def drawer():
     # the legend's band: the title band's dark slate, shadowed under the rule
     # and over the bottom rim
     band = (yy >= DRULE + 3.0) & (sd >= RIM) & (xx >= RIM)
-    bcol = BAND * (1 + 0.06 * streaks(yy))[..., None]
+    bcol = slate(yy.shape, "drawer")
     occl = np.maximum(np.exp(-(sd - RIM) / 0.9) * 0.75, np.exp(-(yy - DRULE - 3.0) / 0.6) * 0.45)
     bcol = bcol * (1 - np.clip(occl, 0, 0.8))[..., None]
     lay = Layers(xx.shape)
@@ -469,7 +474,7 @@ SIZE = (760.0, 520.0)
 SHOT = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "shots", "full4.png")
 SLATE = os.path.join(ROOT, "addon", "WowCompanion", "Art", "%s-6.tga")  # Style.lua's STONE
 GLOW_ART = os.path.join(OUT, "Focus-%s-2.tga")  # make_focus_art.py's: Glow and Tab, -<style> after either
-TAB_ART = os.path.join(OUT, "Tab-%s-6.tga")  # make_tab_art.py's
+TAB_ART = os.path.join(OUT, "Tab-%s-7.tga")  # make_tab_art.py's
 
 # Window.lua's layout, in units
 RIM, GAP, FOOT, WELL = 6.0, 7.0, 20.0, 130.0

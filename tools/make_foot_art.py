@@ -36,13 +36,13 @@ from scipy import ndimage
 import artout
 import make_frame_art as fa
 import make_tab_art as mt
-from make_frame_art import BAND, BRONZE, LINE, Layers, bar, brushed, fit, outward, rim_dark, rim_height, rim_metal, streaks
+from make_frame_art import BRONZE, LINE, Layers, bar, brushed, fit, outward, rim_dark, rim_height, rim_metal, slate
 from make_scrollbar_art import FOCUS_GLOW, write_tga
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
-VERSION = 1
+VERSION = 2
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 RIM = fa.RIM
@@ -88,7 +88,7 @@ def drawer():
     col = col + (LINE - col) * np.clip(dark, 0, 0.9)[..., None]
     # the band: the title band's dark slate, shadowed under the window's rim and the drawer's
     band = (yy >= 0) & (sd >= RIM)
-    bcol = BAND * (1 + 0.06 * streaks(yy + 30))[..., None]
+    bcol = slate(yy.shape, "foot")
     occl = np.maximum(np.exp(-(sd - RIM) / 0.9) * 0.75, np.exp(-yy / 0.9) * 0.75)
     bcol = bcol * (1 - np.clip(occl, 0, 0.8))[..., None]
     lay = Layers(xx.shape)
