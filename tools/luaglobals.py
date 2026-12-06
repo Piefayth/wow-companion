@@ -178,7 +178,9 @@ def blizzard_names():
             l = l.strip()
             if l and not l.startswith("--"):
                 names.add(l.split(".")[0])
-    src = os.path.join(ROOT, "docs", "wow-ui-source", "Interface")
+    if not game.UI_SOURCE:
+        sys.exit(game.UI_SOURCE_MISSING)
+    src = os.path.join(game.UI_SOURCE, "Interface")
     fn = re.compile(r"^\s*function\s+([A-Za-z_]\w*)\s*[.:(]", re.M)
     glob_assign = re.compile(r"^([A-Za-z_]\w*)\s*=[^=]", re.M)
     xml_name = re.compile(r'\bname="([A-Za-z_]\w*)"')

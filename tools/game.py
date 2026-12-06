@@ -10,6 +10,7 @@ whose house a tool reads unless told another.
     game.faction()   # "Horde", "Alliance", or None before the game's first export
     game.house()     # that faction, or exit asking for the house
     game.DATA        # the player's data, player/: every tool's path to it starts here
+    game.UI_SOURCE   # Blizzard's UI source for this build (docs/wow-ui-source), or None
 
 And this PC's Python packages for the tools (tools/requirements.txt, checked by
 tools/test_requirements.py), in PACKAGES (python/<version> in the companion's folder, HOME), which
@@ -28,6 +29,32 @@ HOME = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
 # commits after every agent run and the watcher every 5 minutes
 DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "player")
 SETTINGS = os.path.join(HOME, "settings.toml")
+
+
+def _checkout(root):
+    """The repository's main checkout: root itself, or, for a git worktree (an agent's, whose .git is
+    a file naming its git folder), the checkout it was made from."""
+    dotgit = os.path.join(root, ".git")
+    if not os.path.isfile(dotgit):
+        return root
+    text = open(dotgit, encoding="utf-8").read()
+    if not text.startswith("gitdir:"):
+        return root
+    gitdir = os.path.normpath(os.path.join(root, text[len("gitdir:"):].strip()))
+    common = os.path.join(gitdir, "commondir")
+    if os.path.isfile(common):
+        gitdir = os.path.normpath(os.path.join(gitdir, open(common, encoding="utf-8").read().strip()))
+    return os.path.dirname(gitdir)
+
+
+# Blizzard's UI source for this build: never tracked, cloned into the main checkout's docs/ (CLAUDE.md),
+# so a worktree reads that one (a fresh worktree had none, and the tests' stand-ins of the game's
+# frames answered no widget method: "CopyFontObject (a nil value)", 2026-12-05); None when not cloned
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+UI_SOURCE = next((p for p in (os.path.join(r, "docs", "wow-ui-source") for r in (_ROOT, _checkout(_ROOT)))
+                  if os.path.isdir(os.path.join(p, "Interface"))), None)
+UI_SOURCE_MISSING = ("Blizzard's UI source is not cloned: git clone --depth 1 -b forever "
+                     "https://github.com/Gethe/wow-ui-source docs/wow-ui-source (in the main checkout)")
 # one folder per Python version: a package's compiled parts are built for one
 PACKAGES = os.path.join(HOME, "python", "%d.%d" % sys.version_info[:2])
 if PACKAGES not in sys.path:

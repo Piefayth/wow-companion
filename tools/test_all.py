@@ -21,7 +21,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-UI_SOURCE = os.path.join(ROOT, "docs", "wow-ui-source", "Interface")
+sys.path.insert(0, HERE)
+import game  # noqa: E402 (Blizzard's UI source, the main checkout's from a worktree)
 # what a suite imports that may be missing (pip): the suite is skipped without it
 NEEDS = {"lupa": "lupa", "numpy": "numpy", "scipy": "scipy"}
 
@@ -45,13 +46,17 @@ def checks():
         if name == "test_all":  # this runner itself
             continue
         lacks = missing(path)
-        out.append((name, py + [path], lacks and "needs " + ", ".join(lacks)))
+        why = lacks and "needs " + ", ".join(lacks)
+        # the game's stand-ins know its frames' methods from Blizzard's UI source
+        if not why and not game.UI_SOURCE and "import luagame" in open(path, encoding="utf-8", errors="replace").read():
+            why = game.UI_SOURCE_MISSING
+        out.append((name, py + [path], why))
     out.append(("luacheck", py + [os.path.join(HERE, "luacheck.py")], None))
     for name in ("luaglobals", "luarules"):
-        why = None if os.path.isdir(UI_SOURCE) else "Blizzard's UI source is not cloned (docs/wow-ui-source, see CLAUDE.md)"
+        why = None if game.UI_SOURCE else game.UI_SOURCE_MISSING
         out.append((name, py + [os.path.join(HERE, name + ".py")], why))
     out.append(("luarules self-test", py + [os.path.join(HERE, "luarules.py"), "--self-test"],
-                None if os.path.isdir(UI_SOURCE) else "Blizzard's UI source is not cloned (docs/wow-ui-source, see CLAUDE.md)"))
+                None if game.UI_SOURCE else game.UI_SOURCE_MISSING))
     out.append(("deps", py + [os.path.join(HERE, "check_deps.py")], None))
     cargo = shutil.which("cargo")
     argv = [cargo or "cargo", "test", "--workspace", "--quiet"] + (["--no-default-features"] if "--cargo-cpu" in sys.argv else [])

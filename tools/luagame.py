@@ -23,6 +23,7 @@ import os
 import re
 import time
 
+import game  # noqa: E402 (Blizzard's UI source, found from a worktree too; and the tools' packages)
 from lupa import lua51
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -90,6 +91,14 @@ def runtime():
     return lua
 
 
+def _ui_source():
+    """Blizzard's UI source (game.UI_SOURCE); without it no stand-in knows a widget method, so a test
+    stops here saying so, never later on the first method its frames are asked for."""
+    if not game.UI_SOURCE:
+        raise SystemExit(game.UI_SOURCE_MISSING)
+    return game.UI_SOURCE
+
+
 def _known():
     names = set()
     sig = os.path.join(ROOT, "docs", "api-1.60.1-signatures.txt")
@@ -97,7 +106,7 @@ def _known():
         m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\(", line)
         if m:
             names.add(m.group(1))
-    for path in glob.glob(os.path.join(ROOT, "docs", "wow-ui-source", "Interface", "**", "*.lua"), recursive=True):
+    for path in glob.glob(os.path.join(_ui_source(), "Interface", "**", "*.lua"), recursive=True):
         text = open(path, encoding="utf-8", errors="replace").read()
         names.update(re.findall(r"function\s+[A-Za-z_][A-Za-z0-9_.]*:([A-Za-z_][A-Za-z0-9_]*)\s*\(", text))
     return names
@@ -109,7 +118,7 @@ def _widget():
     mixins is not among them, nor one of our own parts (a removed chart:Range passed a test as "a
     method some frame of the game has", 2026-12-05)."""
     names = set()
-    for path in glob.glob(os.path.join(ROOT, "docs", "wow-ui-source", "Interface", "AddOns", "Blizzard_APIDocumentationGenerated", "*.lua")):
+    for path in glob.glob(os.path.join(_ui_source(), "Interface", "AddOns", "Blizzard_APIDocumentationGenerated", "*.lua")):
         text = open(path, encoding="utf-8", errors="replace").read()
         if 'Type = "ScriptObject"' in text:
             names.update(re.findall(r'Name = "([A-Za-z_][A-Za-z0-9_]*)",\s*\n\s*Type = "Function"', text))

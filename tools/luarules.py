@@ -85,7 +85,7 @@ ENGINE = "addon/WowCompanion/Engine.lua"
 READS_THROUGH = {"addon/Harvest_Checklist/": "addon/Harvest_Checklist/Game.lua"}
 GAME_READ = re.compile(r"(?<![\w.:])(C_(?!Timer\b)\w+\s*\.\s*\w+|Unit[A-Z]\w*|GetPlayerFacing|issecretvalue)\b")
 CHAT_WRITERS = {"addon/WowCompanion/Board.lua", "addon/SimpleController/Core.lua"}
-UI_SOURCE = os.path.join(ROOT, "docs", "wow-ui-source", "Interface", "AddOns")
+UI_SOURCE = game.UI_SOURCE and os.path.join(game.UI_SOURCE, "Interface", "AddOns")
 C_API = set()  # c_api(), read in main
 
 
@@ -98,9 +98,8 @@ def locked_api():
         HandlePanelOpen...), refused to an insecure caller in combat;
       - functions that check CheckProtectedFunctionsAllowed (ShowUIPanel...).
     Returns (global names, method names)."""
-    if not os.path.isdir(UI_SOURCE):
-        sys.exit("docs/wow-ui-source is missing: git clone --depth 1 -b forever "
-                 "https://github.com/Gethe/wow-ui-source docs/wow-ui-source")
+    if not UI_SOURCE:
+        sys.exit(game.UI_SOURCE_MISSING)
     globals_, methods = set(), set()
     for path in glob.glob(os.path.join(UI_SOURCE, "**", "*.lua"), recursive=True):
         text = open(path, encoding="utf-8", errors="replace").read()

@@ -159,7 +159,8 @@ refused, so circle is bound the same way (measured 2026-11-27).
   10,957 names a tier and its terms (protected, press only, out of combat, secret
   results in combat, read, change, dormant, Blizzard's own Lua). `docs/wow-ui-source`
   is Blizzard's UI for this exact build (gitignored; `git clone --depth 1 -b forever
-  https://github.com/Gethe/wow-ui-source docs/wow-ui-source`): read how Blizzard
+  https://github.com/Gethe/wow-ui-source docs/wow-ui-source`, in the main checkout: a
+  worktree's tools read that one, `tools/game.py`'s `UI_SOURCE`): read how Blizzard
   calls a thing. Never call the API blind or in bulk: one blind read crashed the
   client in C, which `pcall` cannot catch.
 - The API is **retail 11.x behind a 1.60.1 version string**, with 12.0's secret

@@ -19,6 +19,9 @@ import re
 import sys
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402 (Blizzard's UI source, the main checkout's from a worktree)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCS = os.path.join(ROOT, "docs")
 WIKI_CACHE = os.path.join(DOCS, "api-wiki-tags.tsv")
@@ -123,7 +126,9 @@ def live_file(path):
 def blizzard_uses():
     """identifier -> mentions in all of Blizzard's UI code, mentions in the code
     that loads in Forever, and the names Blizzard's Lua itself defines"""
-    source = os.path.join(DOCS, "wow-ui-source")
+    if not game.UI_SOURCE:
+        sys.exit(game.UI_SOURCE_MISSING)
+    source = game.UI_SOURCE
     counts = collections.Counter()
     live = collections.Counter()
     defined = set()
