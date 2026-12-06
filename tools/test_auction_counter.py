@@ -1154,6 +1154,17 @@ do
 		local n = #PRESSED
 		HOLD_CROSS(1)
 		out.bid_unread = ("%s, %d pressed, asked again %s"):format(tostring(row.cant), #PRESSED - n, tostring(#ASKED_LOOKS > looks0 or LOOKED_ITEM == 9999))
+		-- its look read nothing: said, and asked again by Refresh (square) alone, never at every draw
+		if LOOK_DONE then LOOK_DONE() end
+		FAILED = { [9999] = { why = "no answer" } }
+		local looks1 = #ASKED_LOOKS
+		tool:Draw()
+		tool:Draw()
+		for _, it in ipairs(tool.items) do if it.key == "place" then row = it end end
+		local drawn = #ASKED_LOOKS - looks1
+		tool:Top().square.fn()
+		out.bid_unanswered = ("%s, %d asked by draws, %d by %s"):format(tostring(row.cant), drawn, #ASKED_LOOKS - looks1 - drawn, tool:Top().square.words)
+		FAILED = nil
 		NOT_LISTED = nil
 		tool:Draw()
 	end
@@ -3341,6 +3352,7 @@ def main():
     want("the bid is held", o["bid_button"], "WCToolHoldCounter")
     want("a tap bids nothing", o["bid_tapped"], 0)
     want("an auction not read this visit: no bid, the house read again", o["bid_unread"], "Reading, 0 pressed, asked again true")
+    want("its look unanswered: said, asked again by Refresh alone", o["bid_unanswered"], "No answer, 0 asked by draws, 1 by Refresh")
     want("the least bid risen under the hold: the release bids nothing; held again, the sum then shown", o["bid_under_hold"],
          "0 then bid 601 900, waits on the house true")
     want("held, the bid is placed at its sum", o["bid_pressed"], "bid 601 50")

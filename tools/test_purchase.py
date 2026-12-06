@@ -162,6 +162,14 @@ local rec = {
 	{ ev = "bought", id = 10, units = 5, total = 55, commodity = true, at = 11 },
 }
 out.open = said(P.OpenBids(rec))
+-- a bid on again after it ended stands by its newest bid (the newest are the ones the house is asked of)
+do
+	local again = { { ev = "bid", auction = 1, id = 10, total = 100, at = 1, house = "Horde" },
+		{ ev = "bid", auction = 2, id = 20, total = 300, at = 2, house = "Horde" },
+		{ ev = "bidEnd", auction = 1, id = 10, total = 100, how = "outbid", at = 3 },
+		{ ev = "bid", auction = 1, id = 10, total = 400, at = 4, house = "Horde" } }
+	out.again = said(P.OpenBids(again))
+end
 -- a list at Horde naming auction 1 with another's bid over ours: outbid. Auction 2, which it does not
 -- name, is ended by nothing (a list answers whoever asked: absence names no auction); the Neutral
 -- bid is not this house's
@@ -224,12 +232,13 @@ def bid_record():
     lua = world()
     o = dict(lua.execute(BIDS).items())
     for name, expect in (
-            ("open", "1:150@Horde 2:300@Horde 3:50@Neutral =500"),
+            ("open", "2:300@Horde 1:150@Horde 3:50@Neutral =500"),
+            ("again", "2:300@Horde 1:400@Horde =700"),
             ("ends", "1 outbid 150"),
             ("stale", ""), ("stays", ""), ("empty", ""), ("unread", ""),
-            ("states", "1 over, 2 over, 3 =50"), ("forever", "1 over, 2 over, 3 =50"),
-            ("fresh", "1 leading, 2 over, 3 =200"), ("oldList", "1 leading over, 2 over, 3 =50"),
-            ("before", "1, 2, 3 =500"), ("other", "1, 2, 3 =500"), ("late", "bought"),
+            ("states", "2 over, 1 over, 3 =50"), ("forever", "2 over, 1 over, 3 =50"),
+            ("fresh", "2 over, 1 leading, 3 =200"), ("oldList", "2 over, 1 leading over, 3 =50"),
+            ("before", "2, 1, 3 =500"), ("other", "2, 1, 3 =500"), ("late", "bought"),
             ("won", "bought 20 x1 300 auction 2 won true at Horde"),
             ("outbid", "bidEnd outbid 150"),
             ("noID", "nil"), ("notOurs", "nil"), ("over", "nil"),
@@ -269,6 +278,13 @@ def scenarios():
         g.M.Bid(601, bad, 9999, None)
         g.M.Bid(601, bad, 9999, 1)
     check("a bid of nothing, less, or a part of a copper: nothing sent", "Bid" not in calls(lua) and g.M.Pending() is None)
+    # who pressed is kept when a bid at or over the buyout becomes the listing's buy
+    lua = world()
+    g = lua.globals()
+    g.BY = "errand 7"
+    g.M.Bid(601, 1500, 9999, 1000)
+    g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 601)
+    check("a bid over the buyout keeps who pressed", [t.get("by") for t in record(lua) if t.get("ev") == "bought"] == ["errand 7"])
     # at or over the buyout the house's own buyout is what is sent and recorded, a purchase, whatever
     # was bid before on that auction
     lua = world()

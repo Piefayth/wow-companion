@@ -1007,6 +1007,7 @@ function X.BuyPlace(id, opts)
 			return a and (a.link or "item:" .. id) or nil
 		end
 		function bp.items(tool_)
+			bp.square = open() and refresh or nil
 			local a, buyout = auctionOf(auctionID)
 			if not a then return {} end
 			bp.title = a.link or itemName(id) or WAIT
@@ -1028,9 +1029,14 @@ function X.BuyPlace(id, opts)
 			press.cant = highest and "Yours" or least == 0 and "No bids" or select(2, T().CanBuy(id, 1, cost, cost, auctionID))
 			-- the auction as this visit's search read it, or no bid: one kept from before the house was
 			-- opened is read again first
+			-- (a look that read nothing is asked again only by Refresh, square, never at every draw)
 			if not press.cant and not T().Listed(auctionID) then
-				press.cant = "Reading"
-				ask(id)
+				if T().FailedItem(id) and not T().LookingItem(id) then
+					press.cant = "No answer"
+				else
+					press.cant = "Reading"
+					ask(id)
+				end
 			end
 			rows[2] = press
 			return rows

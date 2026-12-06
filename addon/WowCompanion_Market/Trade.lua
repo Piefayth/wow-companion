@@ -340,7 +340,7 @@ T.Live, T.LiveText, T.LookText = reads.Live, reads.LiveText, reads.LookText
 T.Bids = reads.BidsRead
 -- the record's bids not ended (PurchaseModel's OpenBids): rows, each `leading` when the house's list
 -- as last read names it the player's, `over` when its auction can no longer run (the house's longest
--- time left, as it last said it); total, the gold of those not over
+-- time left as its bid was taken, after the bid or a later list naming it); total, the gold of those not over
 -- a character's bids list at a house as last read (nil: none kept)
 local function bidsListOf(who)
 	return function(h)
@@ -703,7 +703,6 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	if event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()
 		reads.Event(event)
-		-- the house's longest time left, kept: a bid older than it is on no auction still running
 		-- the player's auctions and bids asked, each in its turn (the reads' pump)
 		ask()
 		T.AskBids()

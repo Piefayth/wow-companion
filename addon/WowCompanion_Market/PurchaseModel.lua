@@ -65,11 +65,13 @@ local RANK = { looking = 1, asking = 1, priced = 2, sent = 3, ended = 4 }
 -- leading (the list last kept at its house, readOf(house), read since the bid, names it the player's
 -- at that sum or more), over }, oldest first; and the sum of those not over: the gold that may be out.
 function P.OpenBids(list, now, readOf)
-	local open, order = {}, {}
+	local open, order, last = {}, {}, {}
 	for _, t in ipairs(list) do
 		if t.auction then
 			if t.ev == "bid" then
+				-- by its newest bid (one bid on again stands where that bid does)
 				order[#order + 1] = t.auction
+				last[t.auction] = #order
 				open[t.auction] = t
 			elseif t.ev == "bidEnd" or t.ev == "bought" then
 				open[t.auction] = nil
@@ -90,10 +92,9 @@ function P.OpenBids(list, now, readOf)
 		return l and l.by[auction] or nil, l and l.at or nil
 	end
 	local rows, total = {}, 0
-	for _, auction in ipairs(order) do
-		local t = open[auction]
+	for i, auction in ipairs(order) do
+		local t = last[auction] == i and open[auction]
 		if t then
-			open[auction] = nil
 			local r, readAt = named(t.house, auction)
 			local leading = r ~= nil and r.mine == true and (r.bid or 0) >= t.total and readAt ~= nil and t.at ~= nil and readAt >= t.at
 			-- the last moment the auction is proved to have run
@@ -302,9 +303,10 @@ function P.New(g)
 	end
 
 	-- one listing at its buyout: one press
-	function m.BuyListing(auctionID, buyout, id)
+	-- (by: who pressed, when the caller here has taken it already: a bid at or over the buyout)
+	function m.BuyListing(auctionID, buyout, id, by)
 		if not pressed(id) then return end
-		local by = g.by and g.by()
+		by = by or (g.by and g.by())
 		local ok, why = m.Can(id, 1, buyout, buyout, auctionID)
 		if not ok then return refused(by, id, why) end
 		-- sent only into a house that takes a message now (one sent into its throttle may be dropped,
@@ -325,7 +327,7 @@ function P.New(g)
 		if type(amount) ~= "number" or amount < 1 or amount ~= math.floor(amount) then
 			return refuse(by, ("%s: %s is no bid in copper."):format(g.name(id), tostring(amount)), "no bid in copper")
 		end
-		if buyout and buyout > 0 and amount >= buyout then return m.BuyListing(auctionID, buyout, id) end
+		if buyout and buyout > 0 and amount >= buyout then return m.BuyListing(auctionID, buyout, id, by) end
 		local ok, why = m.Can(id, 1, amount, amount, auctionID)
 		if not ok then return refused(by, id, why) end
 		if not g.ah.IsThrottledMessageSystemReady() then return refused(by, id, BUSY) end
