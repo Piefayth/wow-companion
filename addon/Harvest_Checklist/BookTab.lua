@@ -319,7 +319,10 @@ local objectSpots = {} -- object:map -> { n, place }
 -- as it died (a spell reads in range up to 2.3 yd past its 40, measured,
 -- player/research/plate-triangulation-results.md) and the cells of Drop Tables' grid its kills were
 -- counted in (the cell is what that claim says, no reach added), one area, their union. Never a
--- place of ours: a record of Harvest's makes it seen and T.Places' answers take over.
+-- place of ours. A seen thing's claimed place is its window points' alone, and answers only where
+-- Harvest's records give it no spot on the map (none there, or only ground round it): the player's
+-- word, 2026-12-06 (a creature glimpsed once lost the exact point others opened its window at).
+-- Harvest's spot wins wherever there is one (placeOf).
 FX.DIED = 42.3
 FX.SHOWN = 100 -- a search's rows made, in its order (findRows)
 -- the name the search's index holds for key (FX.fields' name as indexed): no game call a hit
@@ -427,7 +430,7 @@ function FX.claimPlace(e, map, m)
 	end
 	local kept = FX.claimPlaces[map] or {}
 	FX.claimPlaces[map] = kept
-	local key = keyOf(e)
+	local key = keyOf(e) .. (e.unseen and "" or ":seen")
 	local was = kept[key]
 	if was ~= nil then return was or nil end
 	local c = e.claims
@@ -447,8 +450,8 @@ function FX.claimPlace(e, map, m)
 	local died = c and c.died and c.died[map]
 	local cells = c and c.drops and c.drops.cells[map]
 	if at then
-		place = { spots = B.ObjectSpots(yd(at), T.WINDOW, C.Grid.Region), areas = {}, claimed = true }
-	elseif died or cells then
+		place = { spots = B.ObjectSpots(yd(at), T.WINDOW), areas = {}, claimed = true }
+	elseif e.unseen and (died or cells) then
 		local pts = yd(died or {})
 		local shapes = { G.Discs(pts, FX.DIED) }
 		for _, cell in ipairs(cells or {}) do
@@ -469,19 +472,25 @@ function FX.claimPlace(e, map, m)
 	kept[key] = place
 	return place or nil
 end
+-- a seen thing's place p on map, else where others opened its window there (FX.claimPlace) when p
+-- holds no spot
+function FX.orClaimed(e, map, m, p)
+	if p and #p.spots > 0 then return p end
+	return FX.claimPlace(e, map, m) or p
+end
 local function placeOf(e, map)
 	local m = map and C.Map(map)
 	if not m then return nil end
 	if e.unseen then return FX.claimPlace(e, map, m) end
 	if e.object then
 		local pts = e.points[map]
-		if not pts then return nil end
+		if not pts then return FX.claimPlace(e, map, m) end
 		local key = e.object .. ":" .. map
 		local was = objectSpots[key]
 		if was and was.n == #pts then return was.place end
 		local yd = {}
 		for i, p in ipairs(pts) do yd[i] = { x = p.x / 1000 * m.w, y = p.y / 1000 * m.h } end
-		local place = { spots = B.ObjectSpots(yd, T.WINDOW, C.Grid.Region), areas = {} }
+		local place = { spots = B.ObjectSpots(yd, T.WINDOW), areas = {} }
 		objectSpots[key] = { n = #pts, place = place }
 		return place
 	end
@@ -492,12 +501,12 @@ local function placeOf(e, map)
 		return nil, true
 	elseif stale[key] then
 		restale[key] = { e = e, map = map, key = key }
-		return p or nil, false, true
+		return FX.orClaimed(e, map, m, p or nil), false, true
 	elseif job and job.q.key == key then
 		-- being solved again (its staleness taken as the job began): the old place answers, not current
-		return p or nil, false, true
+		return FX.orClaimed(e, map, m, p or nil), false, true
 	end
-	return p or nil
+	return FX.orClaimed(e, map, m, p or nil)
 end
 -- the stale places asked for, a slice of solving (once a draw: resolveWanted, which the background's
 -- next turn takes); true when one finished
@@ -1350,7 +1359,7 @@ function M.wareCost(w, own, one)
 	local parts = { (one and M.priceAt or M.prices)(w.cost, own, w.stack) }
 	for _, c in ipairs(w.costs or {}) do
 		local name = c.item and (R.ItemName(c.item) or C.Claims.ItemName(c.item))
-			or c.currency and (R.CurrencyName(c.currency) or C.Claims.CurrencyName(c.currency))
+			or c.currency and R.CurrencyName(c.currency)
 		parts[#parts + 1] = ("%d %s"):format(c.n, name or "unnamed")
 	end
 	return join(parts, "  ")
@@ -3279,7 +3288,7 @@ function M.pointsPlace(map, pts)
 	if not (m and pts and #pts > 0) then return nil end
 	local yd = {}
 	for i, p in ipairs(pts) do yd[i] = { x = p.x / 1000 * m.w, y = p.y / 1000 * m.h } end
-	return { spots = B.ObjectSpots(yd, T.WINDOW, C.Grid.Region), areas = {} }
+	return { spots = B.ObjectSpots(yd, T.WINDOW), areas = {} }
 end
 -- maps of a quest's places ({ [map] = points }) as rows named name, one a map in its zone's name
 -- order: the zone's name at the right, its spots in the preview, a door to the zone's list
@@ -4823,7 +4832,7 @@ local function drawMap(sub)
 	E.marks = {}
 	for _, it in ipairs(sub.set or {}) do
 		if it.e and it.map == sub.map and it.placed then
-			for _, p in ipairs(it.placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(it.e), other = it.e.unseen } end
+			for _, p in ipairs(it.placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(it.e), other = it.placed.claimed } end
 		end
 	end
 	-- the chosen thing: its spots lit pins; where it may stand apart from them its true shape, an
@@ -4867,11 +4876,11 @@ local function drawMap(sub)
 		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = sub.atlas or ART.quest, lit = true } end
 	end
 	if placed and sub.e then
-		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(sub.e), lit = true, other = sub.e.unseen } end
+		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
 		local killed = placed.killed
 		for i = 1, killed and #killed.x or 0 do E.marks[#E.marks + 1] = { x = killed.x[i], y = killed.y[i], atlas = entryAtlas(sub.e), other = true } end
-		-- a thing seen by us: where other players saw it too, faint (their records, never its place)
-		if not sub.e.unseen then
+		-- a thing placed by us: where other players saw it too, faint (their records, never its place)
+		if not placed.claimed then
 			for _, p in ipairs(FX.othersAt(sub.e, sub.map)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(sub.e), other = true } end
 		end
 		if #placed.spots == 0 and (placed.sure or placed.weak) then
@@ -4919,6 +4928,7 @@ local function factLines(it)
 		return out
 	end
 	if e.unseen then out[#out + 1] = "|cff9d9d9dOthers only|r"
+	elseif it.placed and it.placed.claimed then out[#out + 1] = "|cff9d9d9dPlace: others'|r"
 	elseif it.map then
 		local n = #FX.othersAt(e, it.map)
 		if n > 0 then out[#out + 1] = ("|cff9d9d9dOthers: %s|r"):format(plural(n, "place", "places")) end

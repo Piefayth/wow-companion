@@ -42,7 +42,9 @@ generator, with edges, object sightings and the game's other interaction windows
      nothing hidden) by that character lacks it; a fact newer records carry (B.FACTS: whether a
      vendor repairs, a trainer's kind) is the newest record's that carries it, in its three states
      (known yes, known no or a kind, not known: B.Fact nil), whatever list that record's rows are in
-  8. B.ObjectSpots makes one object of the points whose reaches overlap: as many spots as groups
+  8. B.ObjectSpots: every point within reach of its spot; a group of points joined by overlapping
+     reaches that one spot holds is one object (at the centre of the circle round them), a chain
+     no one spot holds several, whatever the points' order
   13. other players' claims (Claims.lua over the real data addons, addon/Compendium_EGLink and
       addon/Compendium_DropTables): every record parses; Drop Tables' item index names only mobs
       whose counts hold the item; a claim makes an unseen entry on its claims' maps, a record of Harvest's makes
@@ -574,11 +576,15 @@ def main():
             if kind_want == "area":
                 check(abs(got_far - f) < 1e-6, "run %d: area's far %s, want %s" % (run, got_far, f))
 
-        # 8: an object's points whose reaches overlap are one object: as many spots as the points'
-        # groups (points joined within two reaches, by chains), each spot one of its group's points
-        # with no region to solve them by
+        # 8: every point within reach of a spot; a group (points joined within two reaches, by chains)
+        # one spot holds is one spot, a chain no one spot holds several; the same spots whatever the
+        # points' order (the audit: a chain wider than one reach stood at its first point, 11 spots)
         reach = rnd.choice([5, 11.6])
-        pts = [{"x": rnd.uniform(0, 120), "y": rnd.uniform(0, 120)} for _ in range(rnd.randint(0, 12))]
+        pts = [{"x": rnd.uniform(0, 120), "y": rnd.uniform(0, 120)} for _ in range(rnd.randint(0, 40))]
+        if run % 3 == 0:
+            # a chain in a line, each a reach and a half from the next: no one spot holds it
+            x0, y0 = rnd.uniform(0, 60), rnd.uniform(0, 60)
+            pts += [{"x": x0 + 1.5 * reach * k, "y": y0} for k in range(rnd.randint(3, 6))]
         parent = list(range(len(pts)))
 
         def root(i):
@@ -589,12 +595,26 @@ def main():
             for j in range(i + 1, len(pts)):
                 if math.hypot(pts[i]["x"] - pts[j]["x"], pts[i]["y"] - pts[j]["y"]) <= 2 * reach:
                     parent[root(i)] = root(j)
-        groups = len({root(i) for i in range(len(pts))})
-        spots = plain(B.ObjectSpots(tc.to_lua(lua, pts), reach, None)) or []
-        spots = list(spots.values()) if isinstance(spots, dict) else spots
-        check(len(spots) == groups, "run %d: %d object spots from %d groups of points" % (run, len(spots), groups))
-        check(all(any(abs(s["x"] - p["x"]) < 1e-9 and abs(s["y"] - p["y"]) < 1e-9 for p in pts) for s in spots),
-              "run %d: an object spot on none of its points" % run)
+        groups = {}
+        for i in range(len(pts)):
+            groups.setdefault(root(i), []).append(pts[i])
+
+        def spots_of(ps):
+            s = plain(B.ObjectSpots(tc.to_lua(lua, ps), reach)) or []
+            s = list(s.values()) if isinstance(s, dict) else s
+            return sorted((round(v["x"], 6), round(v["y"], 6)) for v in s)
+        spots = spots_of(pts)
+        for p in pts:
+            check(any(math.hypot(p["x"] - x, p["y"] - y) <= reach + 1e-6 for x, y in spots),
+                  "run %d: a point %.1f,%.1f within reach (%s) of no spot" % (run, p["x"], p["y"], reach))
+        for g in groups.values():
+            one = spots_of(g)
+            held = any(all(math.hypot(p["x"] - x, p["y"] - y) <= reach + 1e-6 for p in g) for x, y in one)
+            check(len(one) >= 1 and (len(one) == 1) == held,
+                  "run %d: a group of %d points as %d spots, one spot holding them %s" % (run, len(g), len(one), held))
+        shuffled = list(pts)
+        rnd.shuffle(shuffled)
+        check(spots_of(shuffled) == spots, "run %d: other spots for the same points in another order" % run)
 
     # 9: a trainer line from before schema 5, whose filtered counted the used filter too, is a
     # list whose wholeness is not known: a gap a visit answers, never "a filter hid some"

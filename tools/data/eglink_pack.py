@@ -12,6 +12,10 @@ add up across builds, sets and positions are unions. A record keeps the newest b
 Reduced to what the Compendium reads, never Blizzard's text (quest text, gossip): ids, names, levels,
 places (where the contributing player stood: at an NPC when its window opened, at a corpse when it
 was looted), services, quests given and taken, wares and prices, lessons, loot counts, flight nodes.
+Every name and title is English, from the per-language datasets' enUS files alone (creature_details,
+object_details, quests): the other datasets' names are in whatever language each player's client used
+(DATASETS.md), and a Korean one stood over the English (33 creatures, Find by name missed them). A
+thing those files do not name has no name here: the game's client names it (Creatures.lua).
 
 The addon's files are Lua: each record one string of tab-separated fields (lists ';', parts ','),
 so a file holds two constants a record and stays far under Lua 5.1's limit of one chunk, and the
@@ -199,7 +203,6 @@ class Pack:
         self.trainer = {}
         self.flight = {}
         self.route = {}
-        self.currency = {}  # a currency a ware costs: its name, as EG Link's costItems recorded it
 
     def build_index(self, b):
         if b not in self.builds:
@@ -224,8 +227,6 @@ class Pack:
         if d:
             for i, v in (d.get("npcs") or {}).items():
                 r = self.n(i)
-                if v.get("name"):
-                    r["name"] = v["name"]
                 if v.get("side"):
                     r["side"] = v["side"]
                 r["levels"].update(v.get("levels") or [])
@@ -236,8 +237,6 @@ class Pack:
                 self.stamp(r, bi, v.get("sources"))
             for i, v in (d.get("objects") or {}).items():
                 r = self.o(i)
-                if v.get("name"):
-                    r["name"] = v["name"]
                 r["windows"].update(WINDOWS.get(w, w[:1].lower() + w[1:]) for w in v.get("interactions") or [])
                 r["offers"].update(int(q) for q in (v.get("offers") or {}))
                 r["takes"].update(int(q) for q in (v.get("takes") or {}))
@@ -245,16 +244,12 @@ class Pack:
                 self.stamp(r, bi, v.get("sources"))
             for i, v in (d.get("approached") or {}).items():
                 r = self.o(i)
-                if v.get("name") and not r.get("name"):
-                    r["name"] = v["name"]
                 pts_add(r["near"], v.get("positions"))
                 self.stamp(r, bi, v.get("sources"))
         d = eglink.dataset(b, "creatures")
         if d:
             for i, v in (d.get("creatures") or {}).items():
                 r = self.n(i)
-                if v.get("name") and not r.get("name"):
-                    r["name"] = v["name"]
                 r["levels"].update(int(l) for l in (v.get("levels") or {}))
                 if v.get("classifications"):
                     r["class"] = v["classifications"][-1]
@@ -296,9 +291,6 @@ class Pack:
                     if not thing:
                         continue
                     costs = e.get("costs") or {}
-                    for c in e.get("costItems") or []:
-                        if c.get("currencyId") and c.get("name"):
-                            self.currency[int(c["currencyId"])] = c["name"]
                     extra = "+".join("%s%dx%d" % ("i" if "itemId" in c else "c", c.get("itemId") or c.get("currencyId"),
                                                    c.get("amount", 1)) for c in e.get("costItems") or [])
                     rows.append(",".join([thing, str(e.get("stack", 1)), "1" if e.get("limited") else "",
@@ -306,8 +298,6 @@ class Pack:
                                           "/".join(str(costs.get(str(s), "")) for s in range(4, 9)), extra]))
                 self.vendor[int(i)] = {"rows": ";".join(sorted(rows)), "build": bi, "sources": v.get("sources", 0)}
                 r = self.n(i)
-                if v.get("name"):
-                    r["name"] = v["name"]
                 if "repairs" in v:
                     r["repairs"] = 1 if v["repairs"] else 0
                 r["windows"].add("merchant")
@@ -326,8 +316,6 @@ class Pack:
                                                    "/".join(str(costs.get(str(st), "")) for st in range(4, 9))])
                 t["build"], t["sources"] = bi, max(t.get("sources", 0), v.get("sources", 0))
                 r = self.n(i)
-                if v.get("name"):
-                    r["name"] = v["name"]
                 if v.get("trainerType") is not None:
                     r["ttype"] = v["trainerType"]
                 r["windows"].add("trainer")
@@ -390,12 +378,6 @@ class Pack:
                     for f in ("deaths", "empty", "unknown"):
                         lq[f] += qv.get(f, 0)
                 l["build"], l["sources"] = bi, max(l.get("sources", 0), v.get("sources", 0))
-        d = eglink.dataset(b, "quest_scan")
-        if d:
-            for i, v in (d.get("described") or {}).items():
-                q = self.quest.setdefault(int(i), {})
-                q["title"] = v.get("title") or q.get("title")
-                q["build"] = bi
         d = eglink.dataset(b, "quests.enUS")
         if d:
             for i, v in (d.get("quests") or {}).items():
@@ -415,7 +397,7 @@ class Pack:
     def records(self):
         """kind -> [(id, string)]"""
         out = {"npc": [], "object": [], "quest": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": [],
-               "zoneQuests": [], "currencyName": [], "lootQuest": []}
+               "zoneQuests": [], "lootQuest": []}
         # who gives and takes each quest, and what comes before it: the reverse of the NPCs' and
         # objects' own lists and of each quest's next
         givers, enders, prev = {}, {}, {}
@@ -531,8 +513,6 @@ class Pack:
         for m in sorted(on):
             out["zoneQuests"].append((m, ";".join(sorted(on[m], key=lambda s: int(s.split("@")[0])))))
         self.unlisted = none
-        # the currencies wares cost, by the names EG Link recorded with them (a ware's cost names it)
-        out["currencyName"] = sorted(self.currency.items())
         return out
 
 
@@ -602,7 +582,7 @@ def main(argv):
     print("total %.0f KB in %s" % (total / 1024, OUT))
 
 
-COMBINED_FORM = 1  # what combined() keeps: a change makes a new cache
+COMBINED_FORM = 2  # what combined() keeps: a change makes a new cache
 
 
 def combined():

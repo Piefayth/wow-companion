@@ -290,6 +290,8 @@ local function enclose(p)
 	end
 	return x, y, r
 end
+-- the smallest circle round points (a flat list: x1, y1, x2, y2...): its centre's x, y and radius
+G.Enclose = enclose
 function G.Region(cons, pace)
 	local tight
 	for _, c in ipairs(cons) do

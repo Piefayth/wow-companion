@@ -119,8 +119,33 @@ def main():
     per = dict(recs["lootQuest"]).get("npc:600|quest")
     if per != "500:5,1,0,4:700,3,6":
         problems.append("a |quest key's counts per quest %r, want only the quest asking for an item it held" % per)
+    # names only from the enUS files: a later build's records in a Korean client's words never stand over
+    # them, and a thing only those other records name has no name (the game's client names it)
+    by_build = {
+        "1.60.1.1": {"npcs": {"npcs": {"600": {"name": "Wolf"}, "601": {"name": "Fox"}}, "objects": {"800": {"name": "Copper Vein"}}},
+                     "creature_details.enUS": {"creatures": {"600": {"name": "Wolf", "type": 1}}},
+                     "quests.enUS": {"quests": {"500": {"title": "Alliance errand"}}},
+                     "object_details.enUS": {"objects": {"800": {"name": "Copper Vein"}}}},
+        "1.60.1.2": {"npcs": {"npcs": {"600": {"name": "늑대"}}, "objects": {"800": {"name": "구리 광맥"}}},
+                     "creatures": {"creatures": {"600": {"name": "늑대"}}},
+                     "vendors": {"vendors": {"600": {"name": "늑대", "entries": {}}}},
+                     "trainers": {"trainers": {"600": {"name": "늑대"}}},
+                     "quest_scan": {"described": {"500": {"title": "얼라이언스 심부름"}}}},
+    }
+    eglink_pack.eglink.dataset = lambda build, name: by_build[build].get(name)
+    pack = eglink_pack.Pack()
+    pack.add("1.60.1.1")
+    pack.add("1.60.1.2")
+    recs = pack.records()
+    names = {k: {i: s.split("\t")[0] for i, s in recs[k]} for k in ("npc", "object", "quest")}
+    if names["npc"].get(600) != "Wolf" or names["npc"].get(601) != "":
+        problems.append("creatures named %r, want Wolf and none for a record of another language's dataset" % names["npc"])
+    if names["object"].get(800) != "Copper Vein":
+        problems.append("an object named %r, want its enUS name" % names["object"].get(800))
+    if pack.quest[500].get("title") != "Alliance errand":
+        problems.append("a quest titled %r, want its enUS title" % pack.quest[500].get("title"))
     for p in problems:
-        print("FAIL", p)
+        print("FAIL", ascii(p))
     print("eglink pack: %d problems" % len(problems))
     sys.exit(1 if problems else 0)
 

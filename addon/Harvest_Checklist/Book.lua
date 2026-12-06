@@ -934,12 +934,27 @@ function B.Distance(placed, x, y)
 	return near
 end
 
--- Where an object stands on a map, from the points the player opened it from (yards; each within
--- reach yards of it): points whose reaches overlap are one object, as one creature's spots that
--- overlap are one (T.Places), standing where every reach of its points holds (region(cons):
--- G.Region of their discs; the first point when they share none, a chain of overlaps wider than
--- one reach). Groups apart are objects of that ID apart. Returns { { x, y, r = 0 }, ... }.
-function B.ObjectSpots(points, reach, region)
+-- Where an object stands on a map, from the points it was opened from (yards; each within reach
+-- yards of it). Points can be one object when one spot is within reach of every one: exactly when the
+-- smallest circle round them (G.Enclose) is at most reach across its radius, the object then at its
+-- centre. Points joined by chains of overlapping reaches are told apart from those far off first; a
+-- chain no one spot holds is several objects, each spot taken in turn: from the point with the most
+-- others still unplaced within two reaches (ties to the west, then the north: never the points' order),
+-- joined by its unplaced neighbours nearest first while their circle stays within reach. Every point is
+-- within reach of its spot. Returns { { x, y, r = 0 }, ... }.
+function B.ObjectSpots(points, reach)
+	local G = HarvestChecklist.Grid
+	local far = (2 * reach) ^ 2
+	local function d2(a, b) return (a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 end
+	local function circle(group)
+		local flat = {}
+		for k, g in ipairs(group) do flat[2 * k - 1], flat[2 * k] = g.x, g.y end
+		return G.Enclose(flat)
+	end
+	local function before(a, b)
+		if a.x ~= b.x then return a.x < b.x end
+		return a.y < b.y
+	end
 	local spots, joined = {}, {}
 	for i, a in ipairs(points) do
 		if not joined[i] then
@@ -948,20 +963,54 @@ function B.ObjectSpots(points, reach, region)
 			while n <= #group do
 				local g = group[n]
 				for j, b in ipairs(points) do
-					if not joined[j] and (g.x - b.x) ^ 2 + (g.y - b.y) ^ 2 <= (2 * reach) ^ 2 then
+					if not joined[j] and d2(g, b) <= far then
 						joined[j] = true
 						group[#group + 1] = b
 					end
 				end
 				n = n + 1
 			end
-			local p
-			if #group > 1 and region then
-				local cons = {}
-				for k, g in ipairs(group) do cons[k] = { x = g.x, y = g.y, lo = 0, hi = reach } end
-				p = region(cons)
+			local x, y, r = circle(group)
+			if r <= reach then
+				spots[#spots + 1] = { x = x, y = y, r = 0 }
+			else
+				local near = {}
+				for _, g in ipairs(group) do
+					near[g] = {}
+					for _, h in ipairs(group) do
+						if h ~= g and d2(g, h) <= far then near[g][#near[g] + 1] = h end
+					end
+				end
+				local left, count = {}, #group
+				for _, g in ipairs(group) do left[g] = true end
+				while count > 0 do
+					local seed, most
+					for _, g in ipairs(group) do
+						if left[g] then
+							local k = 0
+							for _, h in ipairs(near[g]) do if left[h] then k = k + 1 end end
+							if not seed or k > most or (k == most and before(g, seed)) then seed, most = g, k end
+						end
+					end
+					local cands = {}
+					for _, h in ipairs(near[seed]) do if left[h] then cands[#cands + 1] = h end end
+					table.sort(cands, function(p, q)
+						local dp, dq = d2(seed, p), d2(seed, q)
+						if dp ~= dq then return dp < dq end
+						return before(p, q)
+					end)
+					local cluster = { seed }
+					for _, h in ipairs(cands) do
+						cluster[#cluster + 1] = h
+						local _, _, cr = circle(cluster)
+						if cr > reach then cluster[#cluster] = nil end
+					end
+					for _, g in ipairs(cluster) do left[g] = nil end
+					count = count - #cluster
+					x, y = circle(cluster)
+					spots[#spots + 1] = { x = x, y = y, r = 0 }
+				end
 			end
-			spots[#spots + 1] = { x = p and p.x or a.x, y = p and p.y or a.y, r = 0 }
 		end
 	end
 	return spots

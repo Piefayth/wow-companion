@@ -2066,7 +2066,6 @@ WowCompanionItems = { Get = function(id)
 	return ({ [159] = "Claimed Cloth", [2589] = "Claimed Clam Bag", [200] = "Ware 200", [2934] = "Wolf Pelt" })[id]
 end }
 CompendiumEGLink.item[200] = "8\t"
-CompendiumEGLink.currencyName = { [6] = "Badge" } -- a currency the game does not name, theirs named
 -- creatures 3 and 4 seen by us too: theirs a Beast (ours a Humanoid, named, and one the game names
 -- nothing for)
 CompendiumEGLink.npc[3] = "Seen Three\t\t\t5\t5\t0\tBeast\t\t\t\t\t\t\t1\t1\t\t"
@@ -2075,6 +2074,9 @@ CompendiumEGLink.trainer[900] = "2153,0,165,15,/50///;2094,34,40,1,////\t1\t3"
 CompendiumEGLink.npc[901] = "Claimed Wolf\t\t\t10\t12\t1\tBeast\t\t\t\t\t\t\t1\t2\t" .. m .. ",400,400;" .. m .. ",420,410\tH2"
 CompendiumEGLink.npc[8] = "Seen Vendor\t\tH\t30\t30\t0\tHumanoid\tmerchant;binder\t" .. m .. ",520,520\t\t\t1\t\t1\t4\t\tH5"
 CompendiumEGLink.vendor[8] = "WARES\t1\t4"
+-- a vendor others opened the window of at one point, which Harvest glimpses once far off (its place
+-- ours none, or ground wide round it)
+CompendiumEGLink.npc[907] = "Glimpsed Vendor\t\tH\t30\t30\t0\tHumanoid\tmerchant\t" .. m .. ",600,600\t\t\t1\t\t1\t4\t\tH5"
 -- a quest of theirs: given at the claimed vendor, handed in at the seen one, asking three of the
 -- wolf and two of an item, giving an item, before quest 778
 CompendiumEGLink.quest[777] = "Claimed Errand\t12\t9\t14\t778\t2;95\tmonster,901,3;item,159,2\t250\t1450\t2589,1\t\tH\t1\tn900\tn8\t"
@@ -2260,7 +2262,7 @@ if not ours:find("item:200=5c for 5", 1, true) then problem("the seen vendor's S
 if not ours:find("item:201=6c  not buyable then  starts a quest", 1, true) then problem("the seen vendor's Sells, a ware not buyable that starts a quest: %s", ours) end
 -- others' ware: what it costs besides coin and its stock
 local _, theirWares = rowsOf("npc:900", "Sells (others)")
-if not theirWares:find("Honored 25c for 5  2 Claimed Clam Bag  10 Honor  3 Badge  1 unnamed  limited, at most 7", 1, true) then problem("the claimed vendor's ware, its costs and stock: %s", theirWares) end
+if not theirWares:find("Honored 25c for 5  2 Claimed Clam Bag  10 Honor  3 unnamed  1 unnamed  limited, at most 7", 1, true) then problem("the claimed vendor's ware, its costs and stock: %s", theirWares) end
 -- an item only others' records name is found by its name, a row to its own page (Drop Tables' too)
 local FX = C.BookFind
 while C.BookNav:Depth() > 1 do UI.pop() end
@@ -2954,6 +2956,29 @@ local found = NAV.find({ name = "claimed vendor", any = true })
 if not (found[1] and found[1].id == 900 and found[1].map == MAP) then problem("nav.find: %s", tostring(found[1] and found[1].id)) end
 local near = NAV.nearest("vendor")
 if not (near and (near.npc == 900 or near.npc == 8)) then problem("nav.nearest('vendor'): %s", tostring(near and near.npc)) end
+-- a seen creature with no spot of Harvest's on a map keeps the point others opened its window at
+-- there, said as theirs, and the guide goes to it (the player's word, 2026-12-06)
+do
+	HARVEST_ON({ kind = "unit", via = "plate", npc = 907, level = 30, reaction = 5, map = MAP, x = 100, y = 100 })
+	local m = C.Map(MAP)
+	local ours = C.Places.Places(C.Facts(), MAP, m, 907)
+	if ours and #ours.spots > 0 then problem("the glimpsed vendor: Harvest's place has spots, the case untested") end
+	local e = C.BookFacts().npcs[907]
+	if not (e and not e.unseen and e.claims) then problem("the glimpsed vendor: not seen, or no claim") else
+		local GD = C.BookGuide
+		for _ = 1, 60 do
+			GD.start({ e = e, map = MAP, name = "Glimpsed" })
+			if GD.cur then break end
+			frames(1)
+		end
+		local t = GD.cur and GD.cur.places[1]
+		if not (t and #GD.cur.places == 1 and math.abs(t.x - 0.6 * m.w) < 0.01 and math.abs(t.y - 0.6 * m.h) < 0.01) then
+			problem("the guide to the glimpsed vendor: %s", t and ("%d places, the first at %.1f,%.1f"):format(#GD.cur.places, t.x, t.y) or "none")
+		end
+		if not (GD.cur and GD.cur.placed and GD.cur.placed.claimed) then problem("the glimpsed vendor's place not said as others'") end
+		if GD.cur then GD.stop() end
+	end
+end
 -- Target and mark (the player's ask): on a creature's page the first row of its own section, the
 -- player's press: cross clicks the page's secure button, its macro the creature's name as the game's
 -- client gives it, the target cleared first and the skull kept; none for a creature only a player's
