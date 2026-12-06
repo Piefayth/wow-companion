@@ -1,0 +1,50 @@
+# Shapes of the data we hold that nothing reads (tools/test_data_coverage.py), each with its word:
+# "gap: <ticket> ..." data a page should show and does not (the test fails once one is read, so it
+# leaves its line with the fix), or "deliberate: <why>". A line is globs over the test's shape names
+# (spaces between them), a tab, and the word; `python -I tools/test_data_coverage.py --table` prints
+# every shape, how many records hold it, and what reads it.
+harvest:unit.cd harvest:unit.cx harvest:unit.cy harvest:unit.health	deliberate: a field no longer written (health schema 1; cx, cy, cd before 12: ClosestUnitPosition never answered)
+harvest:gossip.rows.option	deliberate: a gossip option's ID: its icon (and override) says the service it offers
+harvest:back.* harvest:quest.*	deliberate: a kind no longer written (back before schema 10, quest before 7), kept for old chunks
+harvest:layer.*	deliberate: a layer move cuts the creatures' stretches (Places.lua reads the line); where it happened places nothing
+harvest:loot.age harvest:loot.facing harvest:loot.odd	deliberate: a window's measurement (fishing's facing, a cast's age, a slot whose sources disagreed): tools/harvest.py measure
+harvest:edge.alpha harvest:edge.dead harvest:edge.runspeed harvest:edge.target	deliberate: plate measurement (alpha, dead at its going, running speed, target): tools/harvest.py edges; the place reads speed, mine and calm
+harvest:corpse.by harvest:corpse.tap harvest:kill.late harvest:life.npc harvest:loot.k	deliberate: provenance of a result or a link between records (how a corpse's result was learned, a kill made at the loot, a window's kill, a life's creature: its edges name it)
+harvest:unit.behind harvest:unit.dead harvest:unit.drunk harvest:unit.sex harvest:unit.target	deliberate: sighting measurement: tools/harvest.py measure
+harvest:drunk.* harvest:gain.* harvest:level.* harvest:rep.* harvest:skill.*	deliberate: the character's own state (experience, standings, level, profession ranks, drunkenness), never a thing's: tools/harvest.py quests/reps, tools/plan.py
+harvest:recipes.filtered harvest:recipes.line harvest:recipes.rank harvest:recipes.rows.ready	deliberate: the character's profession window state and cooldowns: tools/harvest.py recipes
+harvest:done.* harvest:log.* harvest:refuse.*	deliberate: the character's quest log, completed set and refusals: the page asks the game's live log for the character playing (C_QuestLog); tools/harvest.py quests
+harvest:group.* harvest:instance.difficulty harvest:instance.id	deliberate: the company and instance a stretch was in: only whether it is inside an instance (instance.type) decides a place; tools/harvest.py measure cuts stretches by them
+harvest:count	deliberate: the developers' counters of hidden values (Core.lua's H.counts): tools/harvest.py measure
+harvest:at.area harvest:at.art	deliberate: the path's area and art IDs: tools/harvest.py path; the checklist asks the game which map a point is on
+harvest:session.addon harvest:session.build harvest:session.class harvest:session.difficulty harvest:session.faction harvest:session.group harvest:session.harvest harvest:session.iid harvest:session.install harvest:session.level harvest:session.locale harvest:session.mode harvest:session.prof harvest:session.race harvest:session.raid harvest:session.region harvest:session.xp	deliberate: the session's provenance (build, addon, character, race, class...), read by tools/harvest.py; the Compendium reads only the plate settings, schema, instance, holidays and when
+harvest:soft.*	deliberate: the soft target cone's measurement: tools/soft_cone.py
+harvest:vendor.rows.usable	deliberate: whether the reading character could use the ware: the page asks the game for the one playing
+harvest:handin.choices harvest:handin.coin harvest:handin.currencies harvest:handin.items harvest:handin.rewards harvest:handin.skill harvest:handin.spells harvest:handin.xp harvest:turnin.*	gap: G1 quest rewards: what each hand-in took and gave (items, choices, coin, xp, spells, skill points), on no quest page
+harvest:progress.*	gap: G2 quest objective places: where each objective ticked, on no quest page or map
+harvest:questline.* harvest:questmap.*	gap: G3 the server's quest areas and quest lines on each map, on no quest page or map
+harvest:unit.quests harvest:unit.related	gap: G4 the quests a creature's tooltip names: no quest page lists the creatures it needs
+harvest:offer.rows.frequency harvest:offer.rows.repeatable harvest:offer.rows.trivial	gap: G5 a quest's kind (trivial, daily or weekly, repeatable), on no quest row
+harvest:flight.* harvest:taxi.*	gap: G6 our own flight map reads (the nodes, where a master flies and what it costs): only other players' routes are shown
+harvest:entrance.* harvest:graveyard.* harvest:poi.*	gap: G7 the map's points of interest, graveyards and dungeon entrances, on no map
+harvest:vignette.quest harvest:vignette.type harvest:vignette.vignette	gap: G8 a vignette's own ID, kind (rare, treasure) and quest: its thing is folded, the marker is not said
+harvest:balk.*	gap: G9 what a world object refused ("requires Herbalism 150"): no object page says what opening it needs
+harvest:craft.* harvest:made.*	gap: G10 our crafts (spell, colour, rank, place) and what they made: no item or recipe page shows them
+harvest:variant.*	gap: G11 a looted item's suffix and bonus IDs: no item page lists the variants seen
+harvest:encounter.*	gap: G12 boss encounters (won or not, their creatures): no creature page says it
+harvest:empty.* harvest:loot.taken	gap: G13 empty gathering windows and slots already taken: Loot's tallies count neither, so a node's rates are over windows that held something
+harvest:loot.area	gap: G14 a catch's area IDs: fishing is told by map only
+droptables:mob.f1 droptables:mob.f1.* droptables:mob.f2 droptables:mob.f2.* eglink:npc.f4 eglink:npc.f4.* eglink:npc.f5 eglink:npc.f5.* eglink:npc.f6 eglink:npc.f6.* eglink:npc.f7 eglink:npc.f7.*	gap: G15 a creature's levels, classification and type in other players' records: no page shows them (an unseen creature's page has no level)
+harvest:unit.ctype harvest:unit.pvp harvest:unit.uclass	gap: G15 a creature's type, unit class and PvP flag: no creature page says them
+eglink:object.f2 eglink:object.f2.*	gap: G15 an object's type in other players' records
+harvest:trainer.rows.state	gap: G16 whether a lesson was learned already (used) by the character who read it
+eglink:vendor.f1.p2 eglink:vendor.f1.p4 eglink:vendor.f1.p6	gap: G17 a ware's stack, stock and item or currency costs (extra): a token-bought ware shows no price
+harvest:vendor.rows.purchasable harvest:vendor.rows.queststart harvest:vendor.rows.stack	gap: G17 a ware's stack, whether it could be bought then, and whether it starts a quest, on no Sells row
+eglink:npc.f3 eglink:npc.f3.* eglink:quest.f12 eglink:quest.f12.*	gap: G18 the faction a thing or quest is for: never said, so the other side's show as ours
+eglink:quest.f4 eglink:quest.f4.*	gap: G19 a quest's zone: no zone lists its quests and its page does not say where
+eglink:quest.f6 eglink:quest.f6.* eglink:quest.f9 eglink:quest.f9.*	gap: G20 a quest's race mask and experience: Claims.lua parses neither
+eglink:trainer.f1.p3	gap: G21 a lesson's skill: the pack writes the profession's name, Claims.lua reads a number, so it is always nil
+eglink:loot.f4 eglink:loot.f4.* eglink:route.f1.p5 eglink:route.f1.p6 eglink:trainer.f2 eglink:trainer.f2.* eglink:trainer.f3 eglink:trainer.f3.* eglink:vendor.f2 eglink:vendor.f2.*	gap: G22 a read's own build and players (a shop's, lessons', route's, loot key's): the Source section says the creature's record's
+droptables:mob.f3.p1 droptables:mob.f3.p2 eglink:loot.f1.p1 eglink:loot.f1.p2 eglink:loot.f1.p3	gap: G23 others' deaths, empty and unknown corpses (kills, lootable): rates are over windows opened, never per kill
+droptables:mob.f3.p4 droptables:mob.f3.p5	gap: G24 Drop Tables' corpses' coin: no page shows a creature's money
+droptables:mob.f4.p3 droptables:mob.f6.p3 eglink:loot.f2.p3	gap: G25 how many of an item a drop held (quantity): pages say how often, never how many

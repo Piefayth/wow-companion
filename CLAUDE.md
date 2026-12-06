@@ -238,6 +238,10 @@ code; `rules: ok <why>` in a comment accepts a line; `--self-test` after changin
 **`python -I tools/test_all.py`** runs every check side by side, each timed (every
 `tools/test_*.py`, the three Lua checkers, the dependency checker and `cargo test --workspace`;
 `--no-cargo` for seconds); the release workflow runs it and builds only when it passes.
+**No data we hold goes unread** (`python -I tools/test_data_coverage.py`, `--table` for each shape,
+its count and its readers): every field of Harvest's records, every field, part and form of the data
+addons' records and every loot key form is read by some reader of the Compendium or Loot, or listed
+with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows it, or "deliberate").
 
 ## Running it
 

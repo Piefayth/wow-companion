@@ -1842,10 +1842,11 @@ if C_Item then C_Item.GetItemCount = function(id) return id == 101 and 12 or 0 e
 
 
 
-def setup(seed, plant=False, claims=False):
+def setup(seed, plant=False, claims=False, chunks=None, packs=False):
     """A world's game, journal and the Compendium built hidden: the Lua state, the calls it hides.
     claims: other players' records planted too (CLAIMS, as the data addon Compendium_EGLink holds
-    them)."""
+    them); chunks: the journal given (else a random one, or the planted one); packs: the real data
+    addons loaded (Compendium_EGLink, Compendium_DropTables: tools/test_data_coverage.py)."""
     rnd = random.Random(seed)
     lua = luagame.runtime()
     luagame.strict(lua)
@@ -1881,8 +1882,10 @@ def setup(seed, plant=False, claims=False):
                 return string.rep("\1", C * C), x - T / 2, y - T / 2, T / C, C, string.rep("\0", C * C)
             end,
             Reach = function() return { Step = function() return true end } end }""")
-    else:
+    elif chunks is None:
         chunks, now = journal(lua, M, rnd)
+    else:
+        now = 1000 + 10 * sum(len(c) for c in chunks)
     g.NOW = now
     g.HarvestDB = lua.table_from({"on": True, "seq": len(chunks), "chunks": lua.table_from({i + 1: c for i, c in enumerate(chunks)})})
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})
@@ -1891,11 +1894,18 @@ def setup(seed, plant=False, claims=False):
     lua.execute(BOOK_LOOT)
     if claims:
         lua.execute(CLAIMS)
+    for pack in ("Compendium_EGLink", "Compendium_DropTables") if packs else ():
+        with open(os.path.join(ROOT, "addon", pack, pack + ".toc"), encoding="utf-8") as toc:
+            for line in toc:
+                if line.strip().endswith(".lua"):
+                    lua.execute(open(os.path.join(ROOT, "addon", pack, line.strip()), encoding="utf-8").read())
+    # each file under its own name, as the game names it in an error (and a test's debug.getinfo)
+    run = lua.eval("function(text, name) return assert(loadstring(text, '@' .. name))() end")
     for name in FILES:
         text = open(os.path.join(ADDON, name), encoding="utf-8").read()
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
-        lua.execute(text)
+        run(text, name)
     # the walking maps' stand-in in Sources.lua's place (their reader is tools/test_walkmaps.py's)
     lua.execute("if WALK then for k, v in pairs(WALK) do HarvestChecklist.Sources[k] = v end end")
     lua.execute(BUILD)
