@@ -40,7 +40,7 @@
 -- dim, tip (an item's link, or "item:<id>": the game's tooltip for it while the row is lit or hovered),
 -- inline (its detail on its name's line), slab (a slab, Style.lua's row:SetSlab: a plan and its
 -- route), bar (a share: a bar behind it), mark (a colour: a bar
--- down its left), field (a box to type in), go = place (cross pushes it; a chevron at its right),
+-- down its left), field (a box to type in: true, or "search" with the magnifier), go = place (cross pushes it; a chevron at its right),
 -- press = { words, fn, secure, macro (the press is that macro's text: an errand step's own button),
 -- before (fn(item), run as the secure button is clicked, just before its macro: an errand naming itself),
 -- hold (seconds the press must be held, a fn's or a macro's: it acts on the release, its row charging

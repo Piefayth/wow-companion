@@ -823,11 +823,11 @@ function Style.Container(owner)
 end
 -- A field to type in, set into the page (the box of the mock the player circled, "search box kinda
 -- sexy", which was three of our own materials): the darker stone sunk FIELD_IN under its row's top
--- and over its foot, a soft shadow inside its top and left, the bark rim round it, its lens at its
--- right. Its word is its owner's: Style.FIELD_HINT while it only says what the field is for.
+-- and over its foot, a soft shadow inside its top and left, the bark rim round it, a search's lens at
+-- its right. Its word is its owner's: Style.FIELD_HINT while it only says what the field is for.
 -- Under the cursor the field itself is lit, never a lamp laid in it: the same rim added over
 -- itself, the inside lifted (measured in game: rim 60-96 to 115-183, inside 11 to 32).
--- Style.Field(owner) -> field; field:SetShown(on), field:Lit(on).
+-- Style.Field(owner) -> field; field:SetShown(on), field:Lit(on), field:SetLens(on) (shown unless said).
 Style.FIELD_HINT = { 0.5, 0.5, 0.5 }
 local FIELD_IN = 3
 function Style.Field(owner)
@@ -1136,7 +1136,8 @@ end
 -- art greyed and coloured, the window's palette over a game's green), row:SetRight(text),
 -- row:SetChevron(on), row:SetBar(share, colour) a bar behind the row as long as its share of the run
 -- (a rung's quantity), row:SetMark(colour) a 2 wide bar down the row's left (bought through, yours),
--- row:SetField(on) a sunk field with the magnifier (a box to type in); row.face for the caller's own
+-- row:SetField(on) a sunk field (a box to type in; on "search": with the magnifier), row:SetSlots(slots,
+-- chosen) a grid of item slots in place of its words (Style.SlotGrid); row.face for the caller's own
 -- marks; row:SetInert(on) a row that does nothing (no light under the pointer, a click ignored);
 -- row:SetHold(hold, wait, landedAt) the hold on it and its answer (Style.Charge);
 -- row.entry what the callbacks are given. list.painted[i] is entry i's row while it is painted,
@@ -1773,6 +1774,7 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 				self.field:SetLens(on == "search")
 			end
 			self.isField = on and true or false
+			self.isSearch = on == "search"
 		end
 		-- the row's value as a grid of item slots (Style.SlotGrid) in place of its words: slots =
 		-- { items = { { icon, count } or false, ... }, active (the slot lit while the row is chosen:
@@ -1954,7 +1956,7 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 		end
 		local size = e.icon and (e.iconSize or ICON) or nil
 		local lead = INSET + (size and size + 8 or 0)
-		local tail = tail0 + (e.field and 28 or 0)
+		local tail = tail0 + (e.field == "search" and 28 or 0)
 		local right = (not e.money and e.right) or ""
 		local rw = right ~= "" and math.ceil(wide("row", right)) + 12 or 0
 		local name, detail = e.name or "", e.detail or ""
@@ -1975,7 +1977,7 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 
 	-- Every entry laid as numbers: its top and height (list.tops[i]), its label's (list.labelTops[i]),
 	-- each run's container (list.runs); frames only for what is in view (list:View). entries: { name,
-	-- detail, icon, atlas, iconSize, right, money, chevron, field, slab, inline, tip (its link: a
+	-- detail, icon, atlas, iconSize, right, money, chevron, field, slots, slab, inline, tip (its link: a
 	-- shift-click puts it in the chat box the player has open), label (its words, or
 	-- { text, big (a stop's name: the title face), right (words at its right end) }) }; fill(row, entry,
 	-- i) sets a row's content as it is given entry i; chevrons: whether any row has a chevron (every
@@ -2127,7 +2129,7 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 		row.text:ClearAllPoints()
 		-- the value and the chevron at the right; the words stop short of them
 		local tail = list.tail
-		if row.isField then tail = tail + 28 end
+		if row.isSearch then tail = tail + 28 end
 		row.right:ClearAllPoints()
 		row.right:SetPoint("RIGHT", -tail, Style.Line(Style.SIZE.row))
 		local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0

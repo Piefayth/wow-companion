@@ -275,7 +275,7 @@ sendPlace = { id = "send", title = "Send", layout = "split" }
 local coin = 1
 local slotAt = 1 -- the slot lit
 function sendPlace.head() return gold() end
--- composing while the page or its Add shows; not once it is left or the window hidden
+-- composing while the page or its Attach shows; not once it is left or the window hidden
 local function away() WC.Mail.Composing(false) end
 sendPlace.leave, sendPlace.hidden, bagsPlace.hidden = away, away, away
 function sendPlace.items(t)
@@ -322,9 +322,10 @@ function sendPlace.items(t)
 	end
 	local lit = bySlot[slotAt]
 	out[#out + 1] = { key = "slots", name = "", label = "ATTACHED", tip = lit and lit.id and "item:" .. lit.id or nil,
+		-- a click chooses the slot (the row with it); what it does is the foot's button, as every row's
 		slots = { items = items, active = slotAt, onCell = function(i)
 			slotAt = i
-			act(i)
+			t.chosen = "slots"
 			t:Draw()
 		end },
 		grid = function(dx, dy)
@@ -333,6 +334,10 @@ function sendPlace.items(t)
 			local a = row and row.slots and row.slots.aLine or 7
 			local to = slotAt + dx + dy * a
 			if dx ~= 0 and math.floor((to - 1) / a) ~= math.floor((slotAt - 1) / a) then return false end
+			-- down onto the short last line from past its end: its last slot
+			if dy > 0 and to > ATTACHMENTS_MAX_SEND and math.floor((slotAt - 1) / a) < math.floor((ATTACHMENTS_MAX_SEND - 1) / a) then
+				to = ATTACHMENTS_MAX_SEND
+			end
 			if to < 1 or to > ATTACHMENTS_MAX_SEND then return false end
 			slotAt = to
 			return true

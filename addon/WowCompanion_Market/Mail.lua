@@ -15,7 +15,9 @@
 --   attached (how many attachments), items = { { slot, id, n, name, icon } }, invoice ("seller", "buyer"...),
 --   name and count (the invoice's item), returned (an auction's return by its subject), house (the
 --   house's: an invoice or a return) }.
--- WC.Mail.Text(mail) -> its letter's text (Blizzard reads it as the mail is opened, which marks it read).
+-- WC.Mail.Text(mail) -> its letter's text, asked of the game once a mail (kept until the game closes it):
+--   reading it marks it read, as Blizzard's window does as a mail is opened (the Mail tab's preview: the
+--   player's choice, 2026-12-06).
 -- WC.Mail.Collect(pick, onDone, errand) takes, one thing at a time, every attachment and money
 --   pick(mail, item, owed) says (item nil: its money; pick nil: everything), as Blizzard's Open All
 --   takes: COD and GM mail passed over, the next only once the last command is done (C_Mail.
@@ -92,7 +94,15 @@ function M.Inbox()
 	for i = 1, shown do out[i] = read(i) end
 	return out, math.max(0, (total or shown) - shown)
 end
-function M.Text(m) return (GetInboxText(m.index)) end
+local texts = {} -- a mail's place -> { sender, subject, text }: asked once, never at each draw
+function M.Text(m)
+	local t = texts[m.index]
+	if not (t and t.sender == m.sender and t.subject == m.subject) then
+		t = { sender = m.sender, subject = m.subject, text = (GetInboxText(m.index)) }
+		texts[m.index] = t
+	end
+	return t.text
+end
 
 -- the same mail still at its place: nothing taken, returned or deleted moved it
 local function same(m)
@@ -263,7 +273,8 @@ function WCMailCollect() M.Collect(M.House) end
 -- Sending: the outgoing mail, as Blizzard's Send tab makes it -----------------------------------------
 -- The draft (M.draft: to, subject, body, money, cod (true: money is a COD)) is ours; its attachments are
 -- the game's (ClickSendMailItemButton). SetSendMailMoney measured callable from addon code (from agent
--- code at ForceTaint_Strong, 2026-12-06); SendMail from our own press not yet measured.
+-- code at ForceTaint_Strong, 2026-12-06); SendMail from our own held press measured (a letter to the
+-- player's alt arrived, 2026-12-06); SetSendMailCOD not yet.
 -- a fresh mail, as Blizzard's Send tab clears itself when the mailbox closes
 local function fresh(to) M.draft = { to = to or "", subject = "", body = "", money = 0, cod = false } end
 fresh()
@@ -282,6 +293,8 @@ end
 function M.Attach(bag, slot, at)
 	if not open then return false, "No mailbox" end
 	if InCombatLockdown() then return false, "In a fight" end
+	-- the slot asked filled meanwhile (a bag item used while the bags were open): the first free
+	if at and HasSendMailItem(at) then at = nil end
 	if not at then
 		for i = ATTACHMENTS_MAX_SEND, 1, -1 do
 			if not HasSendMailItem(i) then at = i end
@@ -470,6 +483,7 @@ f:SetScript("OnEvent", function(_, event, a)
 		if l and (a == nil or a == l.id) then l.failed = true end
 		return
 	elseif event == "CLOSE_INBOX_ITEM" then
+		wipe(texts)
 		local l = job and job.land
 		if l and l.index == a then l.closed = true end
 		WC.Send("MAIL_CLOSED_ITEM", a)
@@ -478,6 +492,7 @@ f:SetScript("OnEvent", function(_, event, a)
 	if a ~= Enum.PlayerInteractionType.MailInfo then return end
 	open = event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW"
 	if not open then
+		wipe(texts)
 		-- a send out as the mailbox closes is not known to have gone; the mail starts fresh, as Blizzard's
 		sendAnswered("failed", "Mailbox closed")
 		fresh()
