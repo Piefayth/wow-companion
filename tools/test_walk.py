@@ -13,6 +13,9 @@ Each case builds tiles by hand (test_walkmaps' Flat), packs them as tools/nav/pa
   7. slices: a walk stopped after every step gives the way a walk run whole does
   8. heights: a place with a height stands on the surface nearest it, one without on any of its cell
   9. a place on no surface has no way
+  10. sight (T.Sight): through a door's line, not through its wall, none from a place on no surface; each leg
+     of the ways through random walls in sight
+  11. far from the map's middle (negative cells), and back over a tile's edge
 """
 import math
 import os
@@ -86,6 +89,16 @@ def maps(flats):
             return job
         end""" % (RUN, SWIM))
     return lua, lv
+
+
+def sees(lua, a, b, why=False):
+    """T.Sight from world point a to b, run whole: True or False (with its reason, why)."""
+    ok, reason = lua.eval("""function(a, b)
+        local s, why
+        repeat s, why = WC.Travel.Sight({ c = 1, x = a[1], y = a[2] }, { c = 1, x = b[1], y = b[2] }, function() return true end) until s ~= nil
+        return s, why
+    end""")(lua.table_from(a), lua.table_from(b))
+    return (ok, reason) if why else ok
 
 
 def walk(lua, a, b, every=None):
@@ -167,6 +180,8 @@ def main():
     check("a door: its seconds those of the straight lines through it, to within a cell a leg",
           job.seconds is not None and through - 2 * cs <= job.seconds * RUN <= through + 2 * cs and abs(length(p) - job.seconds * RUN) < 1e-6)
     check("a door: the search's cells are Dijkstra's", job.cells == dijkstra_cells(lv, (31, 31), a, b))
+    check("sight: through the door's line, not through its wall",
+          sees(lua, (200.0, 251.5), (400.0, 251.5)) is True and sees(lua, (200.0, 100.0), (400.0, 100.0)) is False)
 
     # 3: a cliff along x = 200: 12 yards (a drop) and 20 (none)
     for high, down in ((12.0, True), (20.0, False)):
@@ -175,6 +190,11 @@ def main():
         d1, u1 = walk(lua, top, foot), walk(lua, foot, top)
         check("a %d yard cliff: %s" % (high, "down by its drop, never up" if down else "no way down or up"),
               (d1.seconds is not None) == down and u1.seconds is None and u1.path is None)
+        if down:
+            p = path_of(d1)
+            drops = [q.drop for q in d1.path.values()]
+            check("a cliff: a corner reached by the drop, its cells at run speed with the legs'",
+                  any(drops) and abs(length(p) - d1.seconds * RUN) < 1e-6)
 
     # 4: deep water
     lua, lv = maps({(31, 31): tw.Flat(lambda x, y: -10.0).water(0.0)})
@@ -207,6 +227,7 @@ def main():
             check("walls %d: the search's cells are Dijkstra's (%s, %s)" % (trial, job.cells, want), job.cells == want)
             if job.seconds is not None:
                 p = path_of(job)
+                check("walls %d: each leg in sight" % trial, all(sees(lua, p[i], p[i + 1]) for i in range(len(p) - 1)))
                 check("walls %d: a way no shorter than the straight line, its seconds its legs'" % trial,
                       length(p) >= math.dist(a, b) - 1e-6 and abs(length(p) - job.seconds * RUN) < 1e-6)
                 check("walls %d: no longer than its cells' walk" % trial, job.seconds * RUN <= (job.cells + 2) * cs)
@@ -225,6 +246,16 @@ def main():
     lua, lv = maps({(31, 31): t})
     hole = ((127 - 3 + 0.5) * UNIT, (127 - 5 + 0.5) * UNIT)
     check("a place on no surface: no way", walk(lua, hole, (100.0, 100.0)).seconds is None)
+    check("sight: none from a place on no surface", sees(lua, hole, (100.0, 100.0), why=True) == (False, "nowhere"))
+
+    # 11: tiles far south and east of the map's middle, their cells negative; a walk over their edge both ways
+    x0, y0 = at(33, 33)
+    lua, lv = maps({(33, 33): tw.Flat(lambda x, y: 1.0, x0, y0), (33, 32): tw.Flat(lambda x, y: 1.0, x0 + TILE, y0)})
+    a, b = (x0 + 400.0, y0 + 100.0), (x0 + TILE + 100.0, y0 + 250.0)
+    for u, v in ((a, b), (b, a)):
+        job = walk(lua, u, v)
+        check("negative cells: one straight leg over a tile's edge, %s" % ("north" if u == a else "south"),
+              path_of(job) == [u, v] and abs(job.seconds - math.dist(u, v) / RUN) < 1e-6)
 
     for f in FAILS:
         print("FAILED: " + f)

@@ -7,7 +7,8 @@ takes, which is the walking maps' (tools/test_walk.py).
   2. over walking and flights only, 200 random pairs of places on the two continents and random known
      nodes, each walk a detour: the planner's seconds are Floyd-Warshall's over the same graph, every leg
      ends later than the one before, the last at the goal, each flight's hops WC.Travel.FlightsFrom's, its
-     walks each a path from where it starts to where it ends; and it walks fewer walks than it is offered
+     walks each a path from where it starts to where it ends, each walk resumed after giving its slice up;
+     and it walks fewer walks than it is offered
   3. the step slices: a search stopped after every place settled gives the way a search run whole does
   4. a loop of three stops on one continent (303) with a test timetable: from every stop to every other, at
      times before its phase and through its wrap, the way's end is the first arrival after the first
@@ -47,8 +48,11 @@ def main():
         function detour(a, b) return 1 + math.abs(math.sin(a.x * 12.9898 + a.y * 78.233 + b.x * 3.17 + b.y * 0.71)) end
         function walkFn(from, to, speeds)
             walked = walked + 1
-            local job = {}
+            local job = { calls = 0 }
             function job.Step()
+                -- a walk takes two steps, the first giving the slice up, so the planner resumes it
+                job.calls = job.calls + 1
+                if job.calls == 1 then return false end
                 if not NOWAY and to.c == from.c then
                     job.seconds = math.sqrt((to.x - from.x) ^ 2 + (to.y - from.y) ^ 2) / speeds.run * (DETOUR and detour(from, to) or 1)
                     job.path = { { x = from.x, y = from.y }, { x = to.x, y = to.y } }

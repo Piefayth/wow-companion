@@ -25,7 +25,8 @@ Random players, facings and aims, the arrow's one frame after each:
      released on a taxi and aimed after landing, one plan
   10. the way's corners (the walk's path): the needle at the furthest corner in sight (Sight), the yards
      along the path; another cell, looked at again; out of sight of the way, planned again; Harvest's
-     height, when its fix gives one, the start of the walk, nothing planned before it
+     height, when its fix gives one, the start of the walk, nothing planned before it; over a drop, its
+     landing aimed at from its top without a new way
 The stand-in's conventions are the game's as Providers/Nav.lua's world and here read them (north and west
 yards, facing 0 north growing toward the west, SetRotation counterclockwise): the test holds the arrow to
 them, not them to the game, which only the game can.
@@ -132,6 +133,10 @@ function WC.Travel.Walk(from, to, speeds)
         if WALK_MODE == "none" or from.c ~= to.c then return true end
         local path = { { x = from.x, y = from.y }, { x = to.x, y = to.y } }
         if WALK_MODE == "corner" and to.x == AIMX and to.y == AIMY then table.insert(path, 2, CORNER) end
+        if WALK_MODE == "drop" and to.x == AIMX and to.y == AIMY then
+            table.insert(path, 2, TOP)
+            table.insert(path, 3, LANDING)
+        end
         local yards = 0
         for k = 1, #path - 1 do yards = yards + math.sqrt((path[k + 1].x - path[k].x) ^ 2 + (path[k + 1].y - path[k].y) ^ 2) end
         job.seconds, job.path = yards / speeds.run, path
@@ -140,6 +145,7 @@ function WC.Travel.Walk(from, to, speeds)
     return job
 end
 SIGHT_FN = function() return true end
+WC.Travel.CELL = (1600 / 3) / 128
 function WC.Travel.Sight(a, b) return SIGHT_FN(a, b) end
 PLANS = 0
 local plan = WC.Travel.Plan
@@ -534,6 +540,28 @@ def main():
         problems.append("10 out of sight of the way: %d plans" % (G.PLANS - p0))
     G.FAR = False
     G.RunJobs()
+    impl.release()
+    # a drop on the way: past its top once the player stands in the top's cell, the landing aimed at though
+    # out of sight from above (no new way), the aim once in sight from below
+    G.Player.north, G.Player.west, G.Player.speed = px, py, 0
+    tx_, lx = px - 100, px - 130
+    G.TOP, G.LANDING = lua.table(x=tx_, y=py), lua.table(x=lx, y=py, drop=True)
+    lua.execute("SIGHT_FN = function(a, b) if b == LANDING then return false end if b.x == AIMX and b.y == AIMY then return a.x <= LANDING.x end return true end")
+    G.WALK_MODE = "drop"
+    impl.aim(3000, 0, 0, "Mulgore")
+    settle()
+    if not at(tx_, py):
+        problems.append("10 a drop: its top first: %s" % words.text)
+    p0 = G.PLANS
+    G.Player.north, G.Player.speed = tx_, 7  # in the top corner's cell
+    settle()
+    if not at(lx, py) or words.text != "%d yd" % (30 + math.dist((lx, py), (-1100, 30))) or G.PLANS != p0:
+        problems.append("10 a drop: at its top, the landing aimed at, %d new plans: %s" % (G.PLANS - p0, words.text))
+    G.Player.north = lx - 1
+    settle()
+    if not at(-1100, 30) or G.PLANS != p0:
+        problems.append("10 a drop: landed, the aim: %s, %d new plans" % (words.text, G.PLANS - p0))
+    G.Player.speed = 0
     impl.release()
     # a frame is turned at most half a step as the screen shows it (3.6 degrees across the view): its
     # corners then stay inside its neighbours' margins

@@ -17,8 +17,9 @@
 -- place in the world is refused (nil) and lets the last aim go, so the arrow never points at an aim
 -- no longer anyone's.
 -- The way is the planner's (WowCompanion_Travel's T.Plan, loaded out of a fight when a way is first
--- wanted, run in background slices, from the player's height when Harvest's fix gives one (H.Height),
--- at their run and swim speeds): its first walks (to a flight master, a boat's stop, an entrance or the
+-- wanted, run in background slices, at their run and swim speeds, from the player's height when Harvest's
+-- fix gives one (H.Height: asked at an aim, a flight map and a landing, never for a way lost while walking,
+-- each fix a blink of Blizzard's arrow and a journal point without its height)): its first walks (to a flight master, a boat's stop, an entrance or the
 -- aim) are a path of corners over the walking maps, and the arrow points at the furthest corner the
 -- player can walk to straight (T.Sight), looked at again each time the player is in another cell of the
 -- maps; one they no longer can is a way wanted again. The words say the yards along the path to its end
@@ -201,9 +202,11 @@ local function ring(ways, centre)
 	crown:Show()
 end
 
-local aim -- { cont, north, west (the aim's), where (its map's name), way ({ c, path ({ x, y } ...: its corners),
-          -- k (the corner aimed at), text, cell (the player's cell the corner was last looked for from),
-          -- looking (a look under way) }), want (a way wanted), job (the planner's last) }
+local aim -- { cont, north, west (the aim's), where (its map's name), way ({ c, path ({ x, y, drop } ...: its
+          -- corners, drop: reached by a drop), k (the corner aimed at), text, cx, cy (the player's cell the
+          -- corner was last looked for from), looking (a look under way) }), want (a way wanted: true, from
+          -- the player's height; "again", off the way, without the fix), planning (a plan under way), job
+          -- (the planner's last) }
 local secret = issecretvalue or function() return false end
 local function known(...)
 	for i = 1, select("#", ...) do
@@ -222,29 +225,33 @@ local function say(text)
 end
 
 local DOING = { flight = "fly to %s", ride = "board", enter = "enter" } -- what is done where the walk ends
-local CELL = (1600 / 3) / 128 -- yards: the walking maps' cell
 
 WC.Saved("WowCompanion_Nav", "WowCompanionNavKnown")
 local function knows(n) return WowCompanionNavKnown[n] == true end
 
--- the planner run from here to the aim: the aim's way when it is done, unless a newer plan began
-local function plan(north, west, cont)
+-- the planner run from where the player stands to the aim (from their height when height is asked for and
+-- Harvest's fix gives one): the aim's way when it is done, unless a newer plan or aim began
+local function plan(height)
 	if not WC.Travel then C_AddOns.LoadAddOn("WowCompanion_Travel") end
 	local T = WC.Travel
 	if not T then return end
 	local a = aim
+	a.planning = true
 	local function go(z)
-		if aim ~= a or InCombatLockdown() then
-			if aim == a then a.want = true end
+		if aim ~= a then return end
+		local north, west, _, cont = UnitPosition("player")
+		local _, run, _, swim = GetUnitSpeed("player")
+		if InCombatLockdown() or not known(north, west, cont, run, swim) then
+			a.planning, a.want = false, true
 			return
 		end
-		local _, run, _, swim = GetUnitSpeed("player")
 		local job = T.Plan({ c = cont, x = north, y = west, z = z }, { c = a.cont, x = a.north, y = a.west },
 			GetServerTime(), knows, { run = run, swim = swim })
 		a.job = job
 		WC.Background(function(stop)
-			if a.job ~= job then return true end
+			if aim ~= a or a.job ~= job then return true end
 			if not job.Step(function() return debugprofilestop() < stop end) then return false end
+			a.planning = false
 			local legs, i = job.legs, 1
 			if not legs then
 				a.way, shown = nil, nil
@@ -265,11 +272,15 @@ local function plan(north, west, cont)
 		end)
 	end
 	local H = Harvest
-	if not (H and H.Height and H.Height(go)) then go(nil) end
+	if not (height and H and H.Height and H.Height(go)) then go(nil) end
 end
 
--- the furthest corner of the way in sight from where the player stands, looked for in the background;
--- the corner aimed at no longer in sight is a way wanted again
+local function cellOf(v) return math.floor(v / WC.Travel.CELL) end
+
+-- the furthest corner of the way in sight from where the player stands, looked for in the background (over
+-- a drop once they stand in the cell of its top, or see where it lands); the corner aimed at out of sight is
+-- a way wanted again, unless one is being planned, it is a drop's landing (they fall to it) or the player
+-- stands where the maps hold no surface
 local function look(north, west, cont)
 	local a, T = aim, WC.Travel
 	local way = a.way
@@ -279,14 +290,16 @@ local function look(north, west, cont)
 		if aim ~= a or a.way ~= way then return true end
 		local more = function() return debugprofilestop() < stop end
 		while way.k < #way.path do
-			local s = T.Sight(here, way.path[way.k + 1], more)
+			local p, q = way.path[way.k], way.path[way.k + 1]
+			local s = q.drop and cellOf(p.x) == cellOf(north) and cellOf(p.y) == cellOf(west) or T.Sight(here, q, more)
 			if s == nil then return false end
 			if not s then break end
 			way.k = way.k + 1
 		end
-		local s = T.Sight(here, way.path[way.k], more)
+		local at = way.path[way.k]
+		local s, why = T.Sight(here, at, more)
 		if s == nil then return false end
-		if not s then a.want = true end
+		if not s and why ~= "nowhere" and not at.drop and not a.planning then a.want = a.want or "again" end
 		way.looking = false
 		return true
 	end)
@@ -307,17 +320,20 @@ frame:SetScript("OnUpdate", function()
 	end
 	frame:SetAlpha(1)
 	if aim.want and here and not InCombatLockdown() then
+		local height = aim.want == true
 		aim.want = false
-		plan(north, west, cont)
+		plan(height)
 	end
 	local facing = GetPlayerFacing()
 	local way = aim.way
 	local c, n, w = aim.cont, aim.north, aim.west
 	if way then
-		local cell = here and cont == way.c and (math.floor(north / CELL) .. ":" .. math.floor(west / CELL))
-		if cell and cell ~= way.cell and not way.looking and not InCombatLockdown() then
-			way.cell = cell
-			look(north, west, cont)
+		if here and cont == way.c and not way.looking and not InCombatLockdown() then
+			local cx, cy = cellOf(north), cellOf(west)
+			if cx ~= way.cx or cy ~= way.cy then
+				way.cx, way.cy = cx, cy
+				look(north, west, cont)
+			end
 		end
 		local p = way.path[way.k]
 		c, n, w = way.c, p.x, p.y

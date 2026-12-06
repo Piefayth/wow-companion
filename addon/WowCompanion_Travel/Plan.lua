@@ -5,8 +5,8 @@
 -- A place: { c, x, y, z }: c the continent or instance map UnitPosition says, x north and y west in yards,
 -- z the height where known.
 -- Walking is T.Walk's (Walk.lua: a job over the walking maps), asked only for a walk that could still be
--- the fastest: each walk from a place settled waits at its lower bound, its straight line at run speed
--- (no walk is shorter or faster), and is walked when that bound is the least still open; its seconds then
+-- the fastest: each walk from a place settled waits at its lower bound, its straight line at the faster of
+-- run and swim speed (no walk is shorter or faster), and is walked when that bound is the least still open; its seconds then
 -- take its place. The bound never overstates, so the way found is the one every walk walked would give.
 -- T.Plan(from, to, now, knows, speeds) -> a job: job.Step(more) settles places and walks while more() and
 --   is true when done; then job.legs is the way, nil when none was found: { { kind, to (place), at
@@ -50,6 +50,7 @@ function T.Plan(from, to, now, knows, speeds)
 	end
 	local at, leg, done = { [1] = 0 }, {}, {}
 	local open = {} -- the walks not yet walked: { from, to, t (from's), bound }
+	local fastest = math.max(speeds.run, speeds.swim)
 	local job = {}
 
 	local function reach(j, t, l)
@@ -61,7 +62,7 @@ function T.Plan(from, to, now, knows, speeds)
 		local a = places[i]
 		for j, p in ipairs(places) do
 			if j ~= i and not done[j] and p.c == a.c then
-				open[#open + 1] = { from = i, to = j, t = t, bound = t + math.sqrt((p.x - a.x) ^ 2 + (p.y - a.y) ^ 2) / speeds.run }
+				open[#open + 1] = { from = i, to = j, t = t, bound = t + math.sqrt((p.x - a.x) ^ 2 + (p.y - a.y) ^ 2) / fastest }
 			end
 		end
 	end

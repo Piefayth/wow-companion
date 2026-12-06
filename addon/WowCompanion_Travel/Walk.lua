@@ -21,20 +21,23 @@
 --                          job.seconds (nil: no way) and job.path ({ { x, y }, ... }: from, each corner, to,
 --                          world yards). from and to are places ({ c, x, y, z }: c the instance map, x north and
 --                          y west, z the height when known); speeds { run, swim }, yards a second (GetUnitSpeed's).
---     The way is over the maps' cells (4.17 yd): a search over the surfaces and their steps and drops (A*, the
---     cells along u and v as its cost and their count to the goal's cell as its estimate, which never
---     overstates), then straightened: from each corner, the furthest node of the way in sight of it is the
---     next (sight: a straight line crossing each cell boundary by a step of the maps, at a corner through
---     either cell beside it; never across a drop), found by halving. Its seconds are the straight stretches'
+--     The way is over the maps' cells (4.17 yd): a search for the fewest cells over the surfaces and their
+--     steps and drops (A*, the cells along u and v as its cost and their count to the goal's cell as its
+--     estimate, which never overstates), then straightened: from each corner the next is a node of the way
+--     in sight of it (sight: a straight line crossing each cell boundary by a step of the maps, at a corner
+--     through either cell beside it; never across a drop), the furthest when sight along the way runs
+--     unbroken, found by halving; done from both ends, the shorter kept. Its seconds are the straight stretches'
 --     at run speed over ground and swim speed over water, and each drop's cells at run speed: true to within
 --     a cell a leg, the maps' own precision. A place stands on the surface of its cell nearest its height,
 --     on any of them without one (so a way from a cell of several floors may begin on one the player is not
 --     on); a place on no surface, or one no walk and drop from the start reaches (the maps' components), has
---     no way. Tiles are loaded and unpacked as the search reaches them, in slices, the last 24 kept.
---     job.cells and job.expanded: the search's cells and the surfaces it settled (what the tests measure).
+--     no way. Tiles are loaded and unpacked as the search reaches them, in slices, the 16 used last kept.
+--     job.cells and job.expanded: the search's cells and the surfaces it settled (what the tests measure);
+--     a corner reached by a drop is marked drop in the path.
 --   T.Sight(a, b, more)    whether a body walks straight from place a (standing as T.Walk's from does) to b
---                          (any surface of its cell) over the maps: true or false; nil while a tile is being
---                          loaded (ask again)
+--                          (any surface of its cell) over the maps: true or false (and "nowhere" when a's cell
+--                          holds no surface); nil while a tile is being loaded (ask again)
+--   T.CELL                 the maps' cell, yards
 local T = WC.Travel
 local byte = string.byte
 
@@ -127,10 +130,10 @@ local floor, sqrt, abs, huge = math.floor, math.sqrt, math.abs, math.huge
 local CS = (1600 / 3) / 128
 local GROUND = 1
 
--- the tiles unpacked for walking, the last KEEP, each in slices: its surfaces' first index in each cell
--- (first[c], 1-based; first[16384] = n + 1), cell, height and their steps' offsets
-local KEEP = 24
-local unpacked, unpackOrder = {}, {}
+-- the tiles unpacked for walking, the KEEP used last, each in slices: its surfaces' first index in each cell
+-- (first[c], 1-based; first[16384] = n + 1), height and their steps' offsets
+local KEEP = 16
+local unpacked, held, tick = {}, 0, 0
 local EMPTY = { empty = true }
 
 local function begin(src)
@@ -139,7 +142,7 @@ local function begin(src)
 	local b, n = u.b, u.n
 	local m = byte(b, 16388 + 5 * n + 1) + byte(b, 16388 + 5 * n + 2) * 256
 	local at0 = 16388 + 5 * n + 2 + 4 * m
-	return { b = b, n = n, comps = u.comps, first = {}, cell = {}, z = {}, ou = {}, ov = {}, of = {},
+	return { b = b, n = n, comps = u.comps, first = {}, z = {}, ou = {}, ov = {}, of = {},
 		kat = 16388 + 2 * n, cat = 16388 + 3 * n, cu = at0, cv = at0 + n, cf = at0 + 2 * n, o = at0 + 3 * n,
 		phase = 1, at = 0, run = 1, q = 0, wu = 0, wv = 0, f = 0 }
 end
@@ -158,20 +161,18 @@ local function unpackSome(t, more)
 			end
 		end
 		first[16384] = run
-		t.phase, t.at, t.cc = 2, 1, 0
+		t.phase, t.at = 2, 1
 	end
-	local first, cell, z, ou, ov, of = t.first, t.cell, t.z, t.ou, t.ov, t.of
-	local q, wu, wv, f, cc = t.q, t.wu, t.wv, t.f, t.cc
+	local z, ou, ov, of = t.z, t.ou, t.ov, t.of
+	local q, wu, wv, f = t.q, t.wu, t.wv, t.f
 	local cu, cv, cf = t.cu, t.cv, t.cf
 	for s = t.at, n do
 		q = (q + byte(b, 16388 + s) + byte(b, 16388 + n + s) * 256) % 65536
 		z[s] = (q >= 32768 and q - 65536 or q) / 4
-		while first[cc + 1] <= s do cc = cc + 1 end
-		cell[s] = cc
 		ou[s], ov[s], of[s] = wu, wv, f
 		wu, wv, f = wu + byte(b, cu + s), wv + byte(b, cv + s), f + byte(b, cf + s)
 		if s % 1024 == 0 and s < n and not more() then
-			t.at, t.q, t.wu, t.wv, t.f, t.cc = s + 1, q, wu, wv, f, cc
+			t.at, t.q, t.wu, t.wv, t.f = s + 1, q, wu, wv, f
 			return false
 		end
 	end
@@ -192,11 +193,18 @@ local function tileAt(inst, d, gx, gy, more)
 	if not t then
 		local src = T.WalkTile(d, inst, key)
 		if src == true then return nil end
-		t = src and begin(src) or EMPTY
-		unpacked[id] = t
-		unpackOrder[#unpackOrder + 1] = id
-		while #unpackOrder > KEEP do unpacked[table.remove(unpackOrder, 1)] = nil end
+		t = src and begin(src) or { empty = true }
+		unpacked[id], held = t, held + 1
+		while held > KEEP do
+			local old, least
+			for k, v in pairs(unpacked) do
+				if v ~= t and (not least or v.tick < least) then old, least = k, v.tick end
+			end
+			unpacked[old], held = nil, held - 1
+		end
 	end
+	tick = tick + 1
+	t.tick = tick
 	if t.empty or t.ready then return t end
 	if not unpackSome(t, more) then return nil end
 	return t
@@ -390,7 +398,7 @@ end
 local function comp(t, s) return t.comps[byte(t.b, t.cat + s) + byte(t.b, t.cat + t.n + s) * 256 + 1] end
 
 function T.Walk(from, to, speeds)
-	local job = {}
+	local job = { expanded = 0 }
 	local inst = from.c
 	local X0, Y0, X1, Y1 = from.x / CS, from.y / CS, to.x / CS, to.y / CS
 	local sgx, sgy, egx, egy = floor(X0), floor(Y0), floor(X1), floor(Y1)
@@ -446,6 +454,7 @@ function T.Walk(from, to, speeds)
 		pop()
 		if closed[id] then return true end
 		closed[id] = true
+		job.expanded = job.expanded + 1
 		if gx == egx and gy == egy and goals[ord] then return id end
 		if t.empty then return true end
 		local c = cellOf(gx, gy)
@@ -567,21 +576,17 @@ function T.Walk(from, to, speeds)
 				local got = expand(more)
 				if got == nil then return false end
 				if got ~= true then
-					path = {}
-					local id = got
+					local back, id = {}, got
 					while id do
-						table.insert(path, 1, id)
+						back[#back + 1] = id
 						id = parent[id]
 					end
-					job.cells, job.expanded = g[got], 0
-					for _ in pairs(closed) do job.expanded = job.expanded + 1 end
-					heap, hf, hg, g, closed = nil, nil, nil, nil, nil
+					path = {}
+					for i = #back, 1, -1 do path[#path + 1] = back[i] end
+					job.cells = g[got]
+					heap, hf, hg, g, closed, parent = nil, nil, nil, nil, nil, nil
 					if #path == 1 then
-						local o = select(3, unnode(path[1]))
-						local sec = sight(inst, d, X0, Y0, { o }, X1, Y1, o, speeds, more)
-						if sec == nil then return false end
-						pull = { seconds = sec or 0, corners = { 1, 1 } }
-						stage = "pulled"
+						stage = "one"
 					else
 						local fwd, back, fd, bd = {}, {}, {}, {}
 						for i = 1, #path do
@@ -592,6 +597,12 @@ function T.Walk(from, to, speeds)
 						stage = "pull"
 					end
 				end
+			elseif stage == "one" then
+				-- within one cell: straight
+				local o = select(3, unnode(path[1]))
+				local sec = sight(inst, d, X0, Y0, { o }, X1, Y1, o, speeds, more)
+				if sec == nil then return false end
+				pull, stage = { seconds = sec or 0, corners = { 1, 1 } }, "pulled"
 			elseif stage == "pull" then
 				if not pullSome(pulls[1], more) or not pullSome(pulls[2], more) then return false end
 				local f, b = pulls[1], pulls[2]
@@ -604,9 +615,10 @@ function T.Walk(from, to, speeds)
 				pull, stage = f, "pulled"
 			elseif stage == "pulled" then
 				job.seconds, job.path = pull.seconds, {}
-				for _, i in ipairs(pull.corners) do
+				for k, i in ipairs(pull.corners) do
 					local px, py = point(i)
-					job.path[#job.path + 1] = { x = px * CS, y = py * CS }
+					local prev = pull.corners[k - 1]
+					job.path[#job.path + 1] = { x = px * CS, y = py * CS, drop = prev and i == prev + 1 and fell[path[i]] or nil }
 				end
 				job.path[1], job.path[#job.path] = { x = from.x, y = from.y }, { x = to.x, y = to.y }
 				stage = "done"
@@ -620,6 +632,7 @@ function T.Walk(from, to, speeds)
 end
 
 local SIGHTED = { run = 1, swim = 1 }
+T.CELL = CS
 function T.Sight(a, b, more)
 	local d = T.WalkMaps(a.c)
 	if d == nil or a.c ~= b.c then return false end
@@ -629,7 +642,7 @@ function T.Sight(a, b, more)
 	local t = tileAt(a.c, d, gx, gy, more)
 	if not t then return nil end
 	local set = standing(t, cellOf(gx, gy), a.z)
-	if #set == 0 then return false end
+	if #set == 0 then return false, "nowhere" end
 	local s = sight(a.c, d, X0, Y0, set, b.x / CS, b.y / CS, nil, SIGHTED, more)
 	if s == nil then return nil end
 	return s ~= false
