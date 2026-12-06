@@ -8,13 +8,15 @@
 -- Measurement m18: whether Forever supplies them, "m18.calls" (lists read) against
 -- "m18.some" (lists holding any).
 --
--- The same way, the map's graveyards and dungeon entrances (schema 17; the 2026-12-04 audit's 6),
--- as Blizzard's map reads them (SelectableGraveyardDataProvider, DungeonEntranceDataProvider): a
--- "graveyard" record (C_DeathInfo.GetGraveyardsForMap: per graveyard its ID, its AreaPOI, place and
--- whether it can be chosen) and an "entrance" record (C_EncounterJournal.GetDungeonEntrancesForMap:
--- per entrance its journal instance, AreaPOI and place), each once per change of a map's list in a
--- session. Measurement m37: whether Forever fills them ("m37.graveyards" lists read, ".some" holding any;
--- the same for "m37.entrances").
+-- The map's graveyards as Blizzard's map reads them (SelectableGraveyardDataProvider): a "graveyard"
+-- record (C_DeathInfo.GetGraveyardsForMap: per graveyard its ID, its AreaPOI, place and whether it can
+-- be chosen) of the player's map, read only when the server's list has come (REQUEST_CEMETERY_LIST_RESPONSE,
+-- CEMETERY_PREFERENCE_UPDATED, the provider's own two events), so an empty list is the server's answer;
+-- once per change of a map's list in a session (schema 25: before it, read at each change of map,
+-- before any answer, an empty list said nothing: 308 reads, every one empty, m37). Measurement m37:
+-- "m37.graveyards" lists read, ".some" holding any. (The dungeon entrances' reader,
+-- C_EncounterJournal.GetDungeonEntrancesForMap, is gone: it answered nothing on Forever, 308 of 308
+-- empty, Orgrimmar's included; the client's own table holds them, WowCompanion_Travel's.)
 local H = Harvest
 
 local look = H.Calm(function()
@@ -36,8 +38,13 @@ local look = H.Calm(function()
 	table.sort(rows, function(a, b) return a.poi < b.poi end)
 	local rec = { kind = "poi", map = m, rows = rows }
 	if H.Changed("poi" .. m, rec) then H.Write(rec) end
+end)
 
-	rows = {}
+-- the server's list of the map's graveyards, as it answers
+local graveyards = H.Calm(function()
+	local m = H.Place()
+	if not m then return end
+	local rows = {}
 	local graves = C_DeathInfo.GetGraveyardsForMap(m) or {}
 	H.Count("m37.graveyards")
 	if #graves > 0 then H.Count("m37.graveyards.some") end
@@ -48,21 +55,8 @@ local look = H.Calm(function()
 		if r.graveyard then rows[#rows + 1] = r end
 	end
 	table.sort(rows, function(a, b) return a.graveyard < b.graveyard end)
-	rec = { kind = "graveyard", map = m, rows = rows }
+	local rec = { kind = "graveyard", map = m, rows = rows }
 	if H.Changed("graveyard" .. m, rec) then H.Write(rec) end
-
-	rows = {}
-	local doors = C_EncounterJournal.GetDungeonEntrancesForMap(m) or {}
-	H.Count("m37.entrances")
-	if #doors > 0 then H.Count("m37.entrances.some") end
-	for _, info in ipairs(doors) do
-		local x, y = H.Point("entrance", info.position)
-		local r = { instance = H.Read("entrance.instance", info.journalInstanceID), poi = H.Read("entrance.poi", info.areaPoiID), x = x, y = y }
-		if r.instance then rows[#rows + 1] = r end
-	end
-	table.sort(rows, function(a, b) return a.instance < b.instance end)
-	rec = { kind = "entrance", map = m, rows = rows }
-	if H.Changed("entrance" .. m, rec) then H.Write(rec) end
 end)
 
 H.MapChanged(look)
@@ -72,4 +66,6 @@ H.Events({
 	ZONE_CHANGED = look,
 	ZONE_CHANGED_INDOORS = look,
 	AREA_POIS_UPDATED = look,
+	REQUEST_CEMETERY_LIST_RESPONSE = graveyards,
+	CEMETERY_PREFERENCE_UPDATED = graveyards,
 })

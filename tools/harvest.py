@@ -72,7 +72,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 24
+SCHEMA = 25
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -125,7 +125,6 @@ FIELDS = {
     "bound": ["source", "map", "x", "y", "area"],
     "poi": ["map", "rows"],
     "graveyard": ["map", "rows"],
-    "entrance": ["map", "rows"],
     "events": ["events"],
     "recipes": ["line", "rank", "filtered", "rows"],
 }
@@ -144,7 +143,7 @@ ROWS = {
     "flight": ["node", "reach", "cost", "hops"],
     "ride": ["t", "x", "y"],
     "graveyard": ["graveyard", "poi", "x", "y", "selectable"],
-    "entrance": ["instance", "poi", "x", "y"],
+    "entrance": ["instance", "poi", "x", "y"],  # schemas 17 to 24's (none written since)
     "gain": ["faction", "delta"],
     "questmap": ["quest", "x", "y", "type"],
     "rungs": ["spell", "min", "max"],
@@ -269,6 +268,9 @@ for _schema in range(1, 21):
 for _schema in range(1, 22):
     BEFORE.setdefault(_schema, {}).setdefault("edge", ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
                                                        "alpha", "range", "tap", "combat", "target", "threat", "speed", "runspeed"])
+# schema 25 wrote no entrance line (its reader answered nothing on Forever): the schemas that wrote it keep it
+for _schema in range(17, 25):
+    BEFORE.setdefault(_schema, {})["entrance"] = ["map", "rows"]
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid", "soft"}  # kept as text
 FLAGS = {"tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading",

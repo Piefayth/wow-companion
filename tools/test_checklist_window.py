@@ -198,10 +198,9 @@ Enum = { UIMapType = { Cosmic = 0, World = 1, Continent = 2, Zone = 3 }, FlightP
 	FlightPathFaction = { Neutral = 0, Horde = 1, Alliance = 2 } }
 FACTION_HORDE, FACTION_ALLIANCE = "Horde", "Alliance"
 -- the map's own lists' names (a world's journal holds their records): none of its flight points named, each point of
--- interest by its ID, no journal instance
+-- interest by its ID
 C_TaxiMap = { GetTaxiNodesForMap = function() return {} end }
 C_AreaPoiInfo = { GetAreaPOIInfo = function(map, id) return { name = "Point " .. id } end }
-EJ_GetInstanceInfo = function() return nil end
 UnitClass = function() return "Warrior", "WARRIOR", 1 end
 UnitFactionGroup = function() return "Horde" end
 WowCompanion_Glyph = function(name) return "[" .. name .. "]" end
@@ -2621,6 +2620,8 @@ while C.BookNav:Depth() > 1 do UI.pop() end
 -- zone's list holds what its map showed of itself (flight points with their side and whether known,
 -- points of interest with the map each leads into, graveyards, dungeon entrances), each a place
 local P = C.BookPlaces
+-- (the live session's header first, as Harvest writes one at each login: its records are this character's)
+HARVEST_ON({ kind = "session", character = HarvestCharacterDB.id, start = "reload", schema = 25, time = 100 })
 HARVEST_ON({ kind = "flight", src = "npc", id = 950, node = 11, map = MAP, x = 300, y = 300, rows = {
 	{ node = 11, reach = 0 }, { node = 12, reach = 1, cost = 99, hops = "12" }, { node = 13, reach = 1, cost = 1611, hops = "12+13" }, { node = 14, reach = 2 } } })
 HARVEST_ON({ kind = "taxi", map = MAP, rows = { { node = 11, x = 300, y = 300, faction = 1, known = true },
@@ -2628,28 +2629,56 @@ HARVEST_ON({ kind = "taxi", map = MAP, rows = { { node = 11, x = 300, y = 300, f
 HARVEST_ON({ kind = "poi", map = MAP, rows = { { poi = 1209, x = 447, y = 456, texture = 13 }, { poi = 1682, x = 500, y = 500, texture = 8, link = 1429 },
 	{ poi = 1999, x = 10, y = 10 } } })
 HARVEST_ON({ kind = "graveyard", map = MAP, rows = { { graveyard = 5, poi = 1300, x = 200, y = 200, selectable = true } } })
-HARVEST_ON({ kind = "entrance", map = MAP, rows = { { instance = 227, poi = 1301, x = 700, y = 700 } } })
 local _, flew = rowsOf("npc:950", "Flies to")
 if flew ~= "fl:12=99c|0,fl:13=1611c|1,fl:cannot=1" then problem("the flight master's Flies to: %s", flew) end
 if table.concat((section("npc:950", "Flies to") or {}).cols or {}, "|") ~= "Cost|Stops" then problem("the flight master's Flies to columns") end
-while C.BookNav:Depth() > 1 do UI.pop() end
-UI.push(P.list("zone", MAP, "Zone"))
-frames(2)
--- (a row's spot is made as it is painted: the rows below the view painted here)
-for _, it in ipairs(UI.items) do if it.key and it.key:find("^map:") and it.fill then it.fill(it) end end
-local said = {}
-for _, it in ipairs(UI.items) do
-	if it.heading then said[#said + 1] = "#" .. it.heading
-	elseif it.key and it.key:find("^map:") then said[#said + 1] = it.key .. "=" .. it.name .. "|" .. (it.right or "") .. (it.placed and "|placed" or "") .. (it.go and "|go" or "") end
+-- another character's read alone says so, never as this one's
+B.Add(book, { kind = "flight", src = "npc", id = 951, node = 12, map = MAP, x = 400, y = 500, rows = { { node = 11, reach = 1, cost = 50, hops = "11" } } }, 5, "c2")
+local _, theirFlights = rowsOf("npc:951", "Flies to (another character)")
+if not (theirFlights or ""):find("^fl:11=50c|0") then problem("another character's flight map: %s", theirFlights) end
+-- the zone's own lists: flight points (whether known the game's, for the character playing, where it
+-- answers), points of interest, graveyards, and the client's own dungeon entrances on the zone (the
+-- other continent's not); a list another character read says so
+local function zoneSaid()
+	while C.BookNav:Depth() > 1 do UI.pop() end
+	UI.push(P.list("zone", MAP, "Zone"))
+	frames(2)
+	-- (a row's spot is made as it is painted: the rows below the view painted here)
+	for _, it in ipairs(UI.items) do if it.key and it.key:find("^map:") and it.fill then it.fill(it) end end
+	local said = {}
+	for _, it in ipairs(UI.items) do
+		if it.heading then said[#said + 1] = "#" .. it.heading
+		elseif it.key and it.key:find("^map:") then
+			said[#said + 1] = it.key .. "=" .. it.name .. "|" .. table.concat(it.cols or {}, "|") .. (it.placed and "|placed" or "") .. (it.go and "|go" or "")
+		end
+	end
+	while C.BookNav:Depth() > 1 do UI.pop() end
+	return table.concat(said, ",")
 end
-local zone = table.concat(said, ",")
-for _, want in ipairs({ "#Flight points,map:fl:12=Crossroads|Horde|placed,map:fl:13=Far Point|Alliance  Not learned|placed,map:fl:11=Home Roost|Horde|placed|go",
-	"#Points of interest,map:poi:1999=A place the game has not named||placed,map:poi:1209=Point 1209||placed,map:poi:1682=Point 1682|",
-	"#Graveyards,map:gy:5=Point 1300|Can be chosen|placed", "#Dungeon entrances,map:door:227=Deep Hall||placed" }) do
+local size = C_Map.GetMapWorldSize
+C_Map.GetMapWorldSize = function(map) if map == PARENT then return 1000, 800 end return size(map) end
+local zone = zoneSaid()
+for _, want in ipairs({ "#Flight points,map:fl:12=Crossroads, The Barrens|Horde|Yes|placed|go,map:fl:13=Far Point|Alliance|Yes|placed,map:fl:11=Home Roost|Horde|Yes|placed|go",
+	"#Points of interest,map:poi:1999=A place the game has not named||placed,map:poi:1209=Point 1209||placed,map:poi:1682=Point 1682|Unknown place|placed|go",
+	"#Graveyards,map:gy:5=Point 1300|Yes|placed", "#Dungeon entrances,map:door:227=Deep Hall||placed" }) do
 	if not zone:find(want, 1, true) then problem("the zone's own lists lack %s: %s", want, zone) end
 end
-if zone:find("map:fl:40", 1, true) then problem("a flight point the map does not place listed on it: %s", zone) end
-while C.BookNav:Depth() > 1 do UI.pop() end
+if zone:find("map:fl:40", 1, true) or zone:find("Far Hall", 1, true) then problem("a point not on this zone listed on it: %s", zone) end
+if zone:find("another character", 1, true) then problem("this character's flight points said as another's: %s", zone) end
+for _, u in ipairs(UI.items) do
+	if u.key == "map:door:227" and not (u.pt and math.abs(u.pt.x - 500) < 1 and math.abs(u.pt.y - 500) < 1) then
+		problem("the entrance's place on the zone: %s", u.pt and (u.pt.x .. "," .. u.pt.y) or "none")
+	end
+end
+-- only another character's read of the map's flight points: theirs whether known, where the game does not
+-- answer, the section saying so
+book.taxis[MAP] = nil
+B.Add(book, { kind = "taxi", map = MAP, rows = { { node = 12, x = 400, y = 500, faction = 1, known = false } } }, 5, "c2")
+zone = zoneSaid()
+if not zone:find("#Flight points (another character),map:fl:12=Crossroads, The Barrens|Horde|No|placed|go", 1, true) then
+	problem("another character's flight points: %s", zone)
+end
+C_Map.GetMapWorldSize = size
 -- a flight master: where they flew from its node, the master at the other end named
 local flies, flown = rowsOf("npc:900", "Flies to (others)")
 if not (flies and #flies.rows == 1 and flown:find("cflight:6", 1, true) and flown:find("1:35", 1, true)) then problem("the claimed vendor's Flies to (others): %s", flown) end
@@ -2787,16 +2816,20 @@ C_Item.GetItemInfo = function(id)
 	if id == 159 then return "Claimed Cloth", "link", 2, 25, 20, "Armor", "Leather", 1, "INVTYPE_HEAD", 1, 3129 end
 end
 ITEM_QUALITY_COLORS[2] = { hex = "|cff1eff00" }
--- the map's own lists' names: its flight points, points of interest, a journal instance
+-- the map's own lists: its flight points as the game lists them for the character playing (node 12
+-- without whether it is known), points of interest by name; our own navigation's client tables (a
+-- node's name, a dungeon entrance on MAP, one on another continent)
 Enum.FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 }
 Enum.FlightPathFaction = { Neutral = 0, Horde = 1, Alliance = 2 }
 FACTION_HORDE, FACTION_ALLIANCE = "Horde", "Alliance"
 C_TaxiMap = { GetTaxiNodesForMap = function(map)
-	if map == MAP then return { { nodeID = 11, name = "Home Roost" }, { nodeID = 12, name = "Crossroads" }, { nodeID = 13, name = "Far Point" } } end
+	if map == MAP then return { { nodeID = 11, name = "Home Roost", isUndiscovered = false }, { nodeID = 12, name = "Crossroads" },
+		{ nodeID = 13, name = "Far Point", isUndiscovered = false } } end
 	return {}
 end }
 C_AreaPoiInfo = { GetAreaPOIInfo = function(map, id) if id ~= 1999 then return { name = "Point " .. id } end end }
-EJ_GetInstanceInfo = function(id) if id == 227 then return "Deep Hall" end end
+WC.Travel = { Data = { nodes = { [12] = { name = "Crossroads, The Barrens" } },
+	entrances = { [227] = { c = 0, x = -240, y = -300, name = "Deep Hall" }, [228] = { c = 1, x = -240, y = -300, name = "Far Hall" } } } }
 local quality = C_Item.GetItemQualityByID
 C_Item.GetItemQualityByID = function(id) if id == 159 then return 2 end return quality(id) end
 local hyperlink = C_TooltipInfo.GetHyperlink

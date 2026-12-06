@@ -216,20 +216,26 @@ function R.ItemTooltip(id)
 	end
 	return out
 end
--- The map's own lists (the world map's providers'): a flight point's name as the game lists the map's
--- (C_TaxiMap.GetTaxiNodesForMap), a point of interest's (C_AreaPoiInfo.GetAreaPOIInfo), a journal
--- instance's (EJ_GetInstanceInfo); each nil when the game does not name it
-function R.TaxiNodeName(map, node)
+-- The map's own lists (the world map's providers'): its flight points as the game lists them for the
+-- character playing (C_TaxiMap.GetTaxiNodesForMap): { [node] = { name, known (not isUndiscovered) } },
+-- each part nil when hidden; a point of interest's name (C_AreaPoiInfo.GetAreaPOIInfo); each nil when
+-- the game does not name it
+function R.TaxiNodes(map)
+	local out = {}
 	for _, info in ipairs(tab((ask(C_TaxiMap and C_TaxiMap.GetTaxiNodesForMap, map))) or {}) do
 		info = tab(info)
-		if info and num(info.nodeID) == node then return str(info.name) end
+		local node = info and num(info.nodeID)
+		if node then
+			local hidden = bool(info.isUndiscovered)
+			out[node] = { name = str(info.name), known = hidden ~= nil and not hidden or nil }
+		end
 	end
+	return out
 end
 function R.AreaPoiName(map, poi)
 	local info = tab((ask(C_AreaPoiInfo and C_AreaPoiInfo.GetAreaPOIInfo, map, poi)))
 	return info and str(info.name)
 end
-function R.InstanceName(id) return str((ask(EJ_GetInstanceInfo, id))) end
 -- a faction's name (C_Reputation.GetFactionDataByID), nil when the game does not name it
 function R.FactionName(id)
 	local data = tab((ask(C_Reputation and C_Reputation.GetFactionDataByID, id)))

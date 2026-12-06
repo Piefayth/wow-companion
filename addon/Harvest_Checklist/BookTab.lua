@@ -2371,8 +2371,8 @@ function M.sections(e)
 	end
 	if B.Fact(e, "repair") then rows[#rows + 1] = { key = "svc:repair", name = "Repairs your gear", right = "", atlas = REPAIR_ATLAS } end
 	section("Services", nil, rows)
-	local flies, flyCols = M.flightRows(e)
-	section("Flies to", tostring(#flies), flies, flyCols)
+	local flies, flyCols, other = M.flightRows(e)
+	section("Flies to" .. (other and M.ANOTHER or ""), tostring(#flies), flies, flyCols)
 	if e.vendor then
 		rows = {}
 		if not e.vendor.whole then rows[1] = { key = "vendor:unread", name = "Some wares went unread", right = "", dim = true } end
@@ -3250,39 +3250,46 @@ function M.questSections(q)
 end
 
 -- a character's newest of a table of reads keyed by character (Book's): this character's, else the
--- newest any character made; nil for none
+-- newest any character made, and whether it is another character's; nil for none
 function M.mineElseNewest(per)
 	if not per then return nil end
-	local f = per[me()]
-	if not f then for _, x in pairs(per) do if not f or (x.t or 0) > (f.t or 0) then f = x end end end
-	return f
+	local f, other = per[me()], false
+	if not f then
+		for _, x in pairs(per) do if not f or (x.t or 0) > (f.t or 0) then f, other = x, true end end
+	end
+	return f, other
+end
+M.ANOTHER = " (another character)"
+-- a flight node's name: the client's own (WowCompanion_Travel's table, Sources' S.Travel), else the game's
+-- list of a map our reads put it on; nil when neither names it
+function M.nodeName(node)
+	local T = C.Sources.Travel()
+	local n = T and T.Data and T.Data.nodes and T.Data.nodes[node]
+	if n and n.name then return n.name end
+	for map in pairs(book.taxis or {}) do
+		local live = R.TaxiNodes(map)[node]
+		if live and live.name then return live.name end
+	end
 end
 -- a flight node as a row: the master our reads put there (its page), else the one others' records do,
--- else the point by the game's name for it on a map our reads list it on
+-- else the point by its name (M.nodeName)
 function M.nodeRow(node)
 	local mine = book.nodes and book.nodes[node]
 	local e = mine and FX.entryOf("npc:" .. mine.npc)
 	local it
 	if e then it = M.thingRow(e, nil, false)
 	elseif C.Claims.Master(node) then it = M.claimThingRow({ npc = C.Claims.Master(node) })
-	else
-		local name
-		for map, per in pairs(book.taxis or {}) do
-			for _, l in pairs(per) do
-				for _, r in ipairs(l.rows) do if r.node == node and not name then name = R.TaxiNodeName(map, node) end end
-			end
-		end
-		it = { name = name or "A flight point the game has not named", right = "", dim = true }
-	end
+	else it = { name = M.nodeName(node) or "A flight point not named", right = "", dim = true } end
 	it.key = "fl:" .. node
 	return it
 end
--- A flight master's flight map (Book's e.flights, this character's newest read, else any character's):
--- each node it reaches (M.nodeRow) with its cost and the stops the game's route makes on the way, by
--- name; the nodes it cannot reach counted. Returns the rows and their columns
+-- A flight master's flight map (Book's e.flights, this character's newest read, else another
+-- character's, the section saying so): each node it reaches (M.nodeRow) with its cost and the stops
+-- the game's route makes on the way, by name; the nodes it cannot reach counted. Returns the rows,
+-- their columns and whether the read is another character's
 function M.flightRows(e)
-	local f = M.mineElseNewest(e.flights)
-	if not f then return {}, nil end
+	local f, other = M.mineElseNewest(e.flights)
+	if not f then return {}, nil, false end
 	local reachable, unreachable = R.FlightState("Reachable"), R.FlightState("Unreachable")
 	local rows, cannot = {}, 0
 	for _, r in ipairs(f.rows) do
@@ -3297,59 +3304,89 @@ function M.flightRows(e)
 	table.sort(rows, function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end)
 	local cols = M.columns({ "Cost", "Stops", M.WHERE }, rows)
 	if cannot > 0 then rows[#rows + 1] = { key = "fl:cannot", name = "Can't reach", right = tostring(cannot), dim = true } end
-	return rows, cols
+	return rows, cols, other
 end
--- What the map showed of itself (Book's b.taxis, b.pois, b.graveyards, b.entrances), each a section of
--- places on it: its flight points (the game's name; its side; whether this character knows it; the
--- master there its door), points of interest (the game's name; the map it leads into, its door; the faction
--- it belongs to), graveyards (whether one can be chosen) and dungeon entrances (the instance the game names)
+-- The dungeon entrances on a zone, from the client's own table (WowCompanion_Travel's entrances: its
+-- continent and world place, its name): each on the zone the game puts at its point of the zone's
+-- continent (FX.zoneOf), placed on the zone as thousandths; {} when that table is not there
+function M.entrancesOn(map)
+	local out = {}
+	local T = C.Sources.Travel()
+	local doors = T and T.Data and T.Data.entrances
+	local info = doors and R.MapInfo(map)
+	local cont = info and info.parentMapID
+	if not cont then return out end
+	local inst, ox, oy = R.MapOrigin(cont)
+	local w, h = R.MapSize(cont)
+	if not (inst and w and h and w > 0 and h > 0) then return out end
+	for id, d in pairs(doors) do
+		if d.c == inst then
+			-- the continent's x runs west to east (world y falling), its y north to south (world x falling)
+			local cx, cy = (oy - d.y) / w * 1000, (ox - d.x) / h * 1000
+			local z = FX.zoneOf(cont, cx, cy)
+			if z and z.map == map then
+				out[#out + 1] = { id = id, name = d.name, x = (cx / 1000 - z.x0) / (z.x1 - z.x0) * 1000, y = (cy / 1000 - z.y0) / (z.y1 - z.y0) * 1000 }
+			end
+		end
+	end
+	return out
+end
+-- What the map showed of itself (Book's b.taxis, b.pois, b.graveyards) and the client's own table its
+-- dungeon entrances, each a section of places on it: its flight points (the client's name; its side;
+-- whether this character knows it, the game's answer, else this character's read, else another's, the
+-- section saying so; the master there its door), points of interest (the game's name; the map it leads
+-- into, its door; the faction it belongs to), graveyards (whether one can be chosen) and dungeon
+-- entrances (M.entrancesOn), values in columns
 function M.placeFill(it) it.placed = it.pt and M.pointsPlace(it.map, { it.pt }) or nil end
 function M.mapSections(map)
 	local out = {}
 	-- each a place on the map, its spot made when its row is first painted (a zone's list holds dozens;
 	-- the preview reads it then)
-	local function place(key, name, r, right, go, atlas)
-		return { key = key, name = name, right = right or "", map = map, go = go, atlas = atlas,
+	local function place(key, name, r, values, go, atlas)
+		return { key = key, name = name, right = "", cols = #values > 0 and values or nil, map = map, go = go, atlas = atlas,
 			pt = (r.x and r.y) and { x = r.x, y = r.y } or nil, fill = M.placeFill }
 	end
-	local function section(label, rows)
+	local function section(label, rows, titles)
 		if #rows == 0 then return end
 		table.sort(rows, function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end)
-		out[#out + 1] = { label = label, right = tostring(#rows), rows = rows }
+		out[#out + 1] = { label = label, right = tostring(#rows), rows = rows, cols = #titles > 0 and M.columns(titles, rows) or nil }
 	end
-	local rows = {}
-	local taxis = M.mineElseNewest(book.taxis and book.taxis[map])
+	local rows, theirs = {}, false
+	local taxis, other = M.mineElseNewest(book.taxis and book.taxis[map])
+	local live = R.TaxiNodes(map)
 	for _, r in ipairs(taxis and taxis.rows or {}) do
 		-- a point the list places on this map (a continent's list holds every zone's, unplaced)
 		if r.x and r.y then
 			local master = (book.nodes and book.nodes[r.node] and book.nodes[r.node].npc) or C.Claims.Master(r.node)
-			rows[#rows + 1] = place("map:fl:" .. r.node, R.TaxiNodeName(map, r.node) or "A flight point the game has not named", r,
-				join({ R.FlightFactionName(r.faction), r.known == false and "Not learned" or nil }, "  "),
+			local known = live[r.node] and live[r.node].known
+			if known == nil then
+				known = r.known
+				theirs = theirs or (other and known ~= nil)
+			end
+			rows[#rows + 1] = place("map:fl:" .. r.node, M.nodeName(r.node) or "A flight point not named", r,
+				{ R.FlightFactionName(r.faction) or "", known == true and "Yes" or known == false and "No" or "" },
 				master and FX.entryOf("npc:" .. master) and P.thing("npc:" .. master) or nil, "FlightMaster")
 		end
 	end
-	section("Flight points", rows)
+	section("Flight points" .. (theirs and M.ANOTHER or ""), rows, { "Side", "Known" })
 	rows = {}
 	local pois = book.pois and book.pois[map]
 	for _, r in ipairs(pois and pois.rows or {}) do
 		rows[#rows + 1] = place("map:poi:" .. r.poi, R.AreaPoiName(map, r.poi) or "A place the game has not named", r,
-			join({ r.link and zoneName(r.link) or nil, r.faction and R.FactionName(r.faction) or nil }, "  "),
+			{ r.link and zoneName(r.link) or "", r.faction and R.FactionName(r.faction) or "" },
 			r.link and P.list("zone", r.link, zoneName(r.link)) or nil)
 	end
-	section("Points of interest", rows)
+	section("Points of interest", rows, { "Leads to", "Faction" })
 	rows = {}
 	local graves = book.graveyards and book.graveyards[map]
 	for _, r in ipairs(graves and graves.rows or {}) do
-		rows[#rows + 1] = place("map:gy:" .. r.graveyard, r.poi and R.AreaPoiName(map, r.poi) or "Graveyard", r, r.selectable and "Can be chosen" or "")
+		rows[#rows + 1] = place("map:gy:" .. r.graveyard, r.poi and R.AreaPoiName(map, r.poi) or "Graveyard", r,
+			{ r.selectable == true and "Yes" or r.selectable == false and "No" or "" })
 	end
-	section("Graveyards", rows)
+	section("Graveyards", rows, { "Choosable" })
 	rows = {}
-	local doors = book.entrances and book.entrances[map]
-	for _, r in ipairs(doors and doors.rows or {}) do
-		rows[#rows + 1] = place("map:door:" .. r.instance, R.InstanceName(r.instance) or (r.poi and R.AreaPoiName(map, r.poi))
-			or "A dungeon the game has not named", r)
-	end
-	section("Dungeon entrances", rows)
+	for _, d in ipairs(M.entrancesOn(map)) do rows[#rows + 1] = place("map:door:" .. d.id, d.name or "A dungeon not named", d, {}) end
+	section("Dungeon entrances", rows, {})
 	return out
 end
 -- the quests whose log zone other players' records put on map (Claims' QuestsOn; a quest's log zone,

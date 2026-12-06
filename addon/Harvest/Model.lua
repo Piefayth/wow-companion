@@ -444,7 +444,6 @@ M.FIELDS = {
 	bound = { "source", "map", "x", "y", "area" },
 	poi = { "map", "rows" },
 	graveyard = { "map", "rows" },
-	entrance = { "map", "rows" },
 	events = { "events" },
 	recipes = { "line", "rank", "filtered", "rows" },
 }
@@ -554,6 +553,12 @@ for schema = 1, 21 do
 	M.BEFORE[schema].edge = M.BEFORE[schema].edge or { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
 		"alpha", "range", "tap", "combat", "target", "threat", "speed", "runspeed" }
 end
+-- schema 25 wrote no entrance line (the dungeon entrances' reader answered nothing on Forever: Pois.lua):
+-- the schemas that wrote it, 17 to 24, each keep it (its rows' values, ROWS.entrance)
+for schema = 17, 24 do
+	M.BEFORE[schema] = M.BEFORE[schema] or {}
+	M.BEFORE[schema].entrance = { "map", "rows" }
+end
 -- The fields (and rows' values) that are booleans, written "1" and "0": a reader turns them back
 -- into true and false by this set (Records.lua; tools/harvest.py's FLAGS is the same set), never by
 -- the word ("0" is a true value in Lua)
@@ -577,7 +582,7 @@ M.ROWS = {
 	flight = { "node", "reach", "cost", "hops" },
 	ride = { "t", "x", "y" },
 	graveyard = { "graveyard", "poi", "x", "y", "selectable" },
-	entrance = { "instance", "poi", "x", "y" },
+	entrance = { "instance", "poi", "x", "y" }, -- schemas 17 to 24's (none written since)
 	gain = { "faction", "delta" },
 	questmap = { "quest", "x", "y", "type" },
 	rungs = { "spell", "min", "max" },

@@ -48,8 +48,10 @@ local M = H.Model
 -- edge's speed and runspeed; 22 edge's mine (the player's target or a soft target: its plate reaches
 -- farther); 23 the soft line (Soft.lua: each change of a soft target, with the player's facing, the
 -- arc and range it was chosen within); 24 the flew, jump, ride, speed and bound lines (Travel.lua) and the
--- flight line's hops (Taxis.lua): our own navigation's measurements
-local SCHEMA = 24
+-- flight line's hops (Taxis.lua): our own navigation's measurements; 25 the graveyard line only once the
+-- server's list has answered (an empty one now the server's: Pois.lua), and no entrance line (its reader
+-- answered nothing on Forever)
+local SCHEMA = 25
 local CHUNK = 900 -- seconds a chunk stays open
 
 -- fn(rec, written) for every record Harvest makes, Record on or off: written whether the journal

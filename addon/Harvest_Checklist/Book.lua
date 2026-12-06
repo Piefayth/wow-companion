@@ -599,9 +599,11 @@ byKind.questline = byKind.questmap
 -- What a map showed of itself, as Blizzard's world map reads it (Harvest's Taxis.lua and Pois.lua):
 -- b.taxis[map][character] = that character's newest list of the map's flight points { rows = { { node,
 -- x, y, faction, known } }, t } (whether a point is known is the character's); b.pois[map],
--- b.graveyards[map], b.entrances[map] = the newest list of its points of interest ({ poi, x, y,
--- texture, faction, link }), graveyards ({ graveyard, poi, x, y, selectable }) and dungeon entrances
--- ({ instance, poi, x, y }) { rows, t }. Each says the map it changed.
+-- b.graveyards[map] = the newest list of its points of interest ({ poi, x, y, texture, faction, link })
+-- and graveyards ({ graveyard, poi, x, y, selectable }) { rows, t }. An empty graveyard list is none:
+-- before schema 25 one was read before the server answered, and an answered empty one shows nothing
+-- either. Each says the map it changed. (The old entrance lines, a reader that never answered, are read
+-- by nothing: WowCompanion_Travel's client table holds the entrances.)
 byKind.taxi = function(b, rec, time, character)
 	if not (rec.map and type(rec.rows) == "table") then return nil end
 	b.taxis = b.taxis or {}
@@ -610,16 +612,16 @@ byKind.taxi = function(b, rec, time, character)
 	if newer(per[character], time) then per[character] = { rows = rec.rows, t = time } end
 	return "map", rec.map
 end
-local MAP_LISTS = { poi = "pois", graveyard = "graveyards", entrance = "entrances" }
+local MAP_LISTS = { poi = "pois", graveyard = "graveyards" }
 byKind.poi = function(b, rec, time, character, kind)
 	if not (rec.map and type(rec.rows) == "table") then return nil end
+	if kind == "graveyard" and #rec.rows == 0 then return nil end
 	local field = MAP_LISTS[kind]
 	b[field] = b[field] or {}
 	if newer(b[field][rec.map], time) then b[field][rec.map] = { rows = rec.rows, t = time } end
 	return "map", rec.map
 end
 byKind.graveyard = byKind.poi
-byKind.entrance = byKind.poi
 -- A flight master's flight map as a character read it: e.flights[character] = their newest { node (its
 -- own), rows = { { node, reach (Enum.FlightPathState), cost, hops ("a+b": the nodes the game flies
 -- through, the last the node itself) } }, t }; b.nodes[node] = { npc, t } the master newest read at

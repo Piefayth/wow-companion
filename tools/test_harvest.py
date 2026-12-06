@@ -554,8 +554,6 @@ def fixed():
         {"kind": "bound", "src": None, "id": None, "map": None, "x": None, "y": None, "area": []},
         {"kind": "graveyard", "map": 1411, "rows": [{"graveyard": 10, "poi": 2001, "x": 450, "y": 120, "selectable": False},
                                                      {"graveyard": 11, "poi": None, "x": None, "y": None, "selectable": None}]},
-        {"kind": "entrance", "map": 1414, "rows": [{"instance": 226, "poi": 6501, "x": 520, "y": 480}]},
-        {"kind": "entrance", "map": 1411, "rows": []},
         {"kind": "poi", "map": 1440, "rows": [
             {"poi": 1171, "x": 452, "y": 551, "texture": 9, "faction": None, "link": 1450},
             {"poi": 1172, "x": 1, "y": 2, "texture": None, "faction": 469, "link": None}]},
@@ -1035,6 +1033,68 @@ def mode(rng):
     return p
 
 
+POIS = os.path.join(HERE, "..", "addon", "Harvest", "Pois.lua")
+
+
+def graveyards():
+    """Pois.lua on a stand-in of the game's map lists: a change of map writes the map's points of
+    interest and no graveyard list (the server's list has not come: before schema 25 an empty one was
+    written then, as known-empty, 308 times); the server's answer (REQUEST_CEMETERY_LIST_RESPONSE,
+    CEMETERY_PREFERENCE_UPDATED) writes the map's graveyards, an empty answer as empty; no entrance
+    record is ever written (its reader is gone)."""
+    p = []
+    lua = luagame.runtime()
+    lua.execute("""
+        Harvest = {}
+        local H = Harvest
+        local handlers, onMap = {}, {}
+        WRITTEN = {}
+        function H.Events(h) for k, v in pairs(h) do handlers[k] = v end end
+        function H.MapChanged(fn) onMap[#onMap + 1] = fn end
+        function H.Calm(fn) return fn end
+        function H.Count() end
+        function H.Read(_, v) return v end
+        function H.Point(_, pos) if pos then return pos.x * 1000, pos.y * 1000 end end
+        function H.Place() return MAP end
+        function H.Changed() return true end
+        function H.Write(rec) WRITTEN[#WRITTEN + 1] = rec end
+        Fire = function(event, ...) if handlers[event] then handlers[event](...) end end
+        Move = function() for _, fn in ipairs(onMap) do fn() end end
+        MAP, GRAVES = 1454, nil
+        C_AreaPoiInfo = { GetAreaPOIForMap = function() return { 7 } end,
+            GetAreaPOIInfo = function(_, id) return { areaPoiID = id, position = { x = 0.5, y = 0.5 }, textureIndex = 3 } end }
+        C_DeathInfo = { GetGraveyardsForMap = function() return GRAVES or {} end }
+        C_EncounterJournal = { GetDungeonEntrancesForMap = function() return { { journalInstanceID = 226, areaPoiID = 1, position = { x = 0.1, y = 0.1 } } } end }
+    """)
+    lua.execute(open(POIS, encoding="utf-8").read())
+    g = lua.globals()
+
+    def kinds():
+        out = [(r["kind"], len(list(r["rows"].values())) if r["rows"] else 0) for r in g.WRITTEN.values()]
+        g.WRITTEN = lua.table()
+        return out
+    g.Move()
+    g.Fire("ZONE_CHANGED_NEW_AREA")
+    seen = kinds()
+    if any(k == "graveyard" for k, _ in seen) or ("poi", 1) not in seen:
+        p.append(f"graveyards: a change of map wrote {seen}, wanted its points of interest alone")
+    g.GRAVES = lua.eval("{ { graveyardID = 5, areaPoiID = 9, position = { x = 0.2, y = 0.3 }, isGraveyardSelectable = true } }")
+    g.Fire("REQUEST_CEMETERY_LIST_RESPONSE", False)
+    seen = kinds()
+    if seen != [("graveyard", 1)]:
+        p.append(f"graveyards: the server's list wrote {seen}, wanted its one graveyard")
+    g.GRAVES = lua.table()
+    g.Fire("CEMETERY_PREFERENCE_UPDATED")
+    seen = kinds()
+    if seen != [("graveyard", 0)]:
+        p.append(f"graveyards: the server's empty answer wrote {seen}, wanted an empty list")
+    for event in ("PLAYER_ENTERING_WORLD", "ZONE_CHANGED", "AREA_POIS_UPDATED"):
+        g.Fire(event)
+    if any(k in ("entrance", "graveyard") for k, _ in kinds()):
+        p.append("graveyards: an entrance, or a graveyard list unanswered, written")
+    return p
+
+
 def travel(rng):
     """Model.lua's Travel against schedules of travel whose truth is known: walks; flights taken, a flight
     whose taxi flag the game hid and one under way at a reload; Hearthstone jumps with and without a
@@ -1207,7 +1267,7 @@ def main():
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
     for line in (fixed() + impossible() + height(random.Random(base)) + unsummon(random.Random(base)) + mode(random.Random(base))
-                 + travel(random.Random(base))):
+                 + travel(random.Random(base)) + graveyards()):
         failed += 1
         print("fixed:", line)
     print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/test_harvest.py 1 <seed>)")

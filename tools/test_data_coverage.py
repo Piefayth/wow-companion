@@ -322,7 +322,13 @@ def harvest_shapes(lua, M):
             for i in range(30):
                 for kind, fields in by_schema[s]:
                     rec = make(rnd, kind, fields, rows.get(kind), False)
+                    # a kind no longer written (no FIELDS now) is written in its own schema's fields
+                    gone = M.FIELDS[kind] is None
+                    if gone:
+                        M.FIELDS[kind] = lua.table_from(fields)
                     lines.append(M.Line(tc.to_lua(lua, rec), 1 + i))
+                    if gone:
+                        M.FIELDS[kind] = None
             t += 1000
         # an older schema's line is its FIELDS where BEFORE lacks the kind: Model.lua writes the
         # current shape, so the older one is written by hand from its field list
@@ -343,7 +349,7 @@ def older(lua, M, line, s, fields_of, rows):
     """a current line rewritten in schema s's fields: each field its own word, by name"""
     parts = line.split(" ")
     kind = parts[1]
-    if kind in ("session", "count") or (s, kind) not in fields_of:
+    if kind in ("session", "count") or (s, kind) not in fields_of or not M.FIELDS[kind]:
         return line
     current = lua_list(M.FIELDS[kind]) if M.FIELDS[kind] else []
     words = dict(zip(current, parts[2:]))
