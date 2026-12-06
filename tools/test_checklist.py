@@ -825,6 +825,32 @@ TRUSTED = {"kind": "session", "schema": 17, "time": 1, "start": "login", "namepl
 CALM = {"tap": False, "combat": False, "target": False, "threat": -1}
 
 
+def held(lua, T, check, f, m, movers):
+    """The walking maps held (a fight: every tile "ask again", forever): the tiers wait, a yield at a
+    time, and never spin inside one frame; unpaced they are refused (the reload of 2026-12-05 hung the
+    game after its journal was read: a loop asking the ground again with no frame between is one)."""
+    probe = lua.eval("""function(T, f, m, movers)
+        local asked = 0
+        T.Floor(function() asked = asked + 1 return nil end)
+        local co = coroutine.create(function() return T.Tiers(f, 7, m, 9, movers, coroutine.yield) end)
+        local resumes, most, before = 0, 0, 0
+        while coroutine.status(co) == "suspended" and asked < 50 and resumes < 1000000 do
+            assert(coroutine.resume(co))
+            resumes = resumes + 1
+            most, before = math.max(most, asked - before), asked
+        end
+        -- unpaced: refused at once, before any ground is asked (an unpaced ask with the ground held
+        -- never returned)
+        local unpaced = pcall(T.Tiers, f, 7, m, 9, movers)
+        T.Floor(nil)
+        return coroutine.status(co), asked, most, unpaced
+    end""")
+    status, asked, most, unpaced = probe(T, f, m, movers)
+    check(status == "suspended" and asked > 0, "13: the ground held, the tiers %s after %d asks (never ending nor waiting)" % (status, asked))
+    check(most <= 1, "13: the ground held, %d asks within one frame (each must wait for the next)" % most)
+    check(not unpaced, "13: the tiers made with no pace (the walking maps asked with no frame between)")
+
+
 def regions(lua, G, T, rnd, check):
     """13: Region against bounds every point of a random set allows or none does, and a
     creature's place from its edges (Harvest's Edges.lua) as T.Add and T.Places make it."""
@@ -908,8 +934,10 @@ def regions(lua, G, T, rnd, check):
             check(moved, "13 life %d: a creature that moved is not called moved" % run)
             check(not spots and not areas, "13 life %d: one that moved is %d spots, %d areas" % (run, len(spots), len(areas)))
             check(p.movers and len(p.movers) == 1, "13 life %d: its life that moved not handed over for T.Tiers" % run)
-            tiers = T.Tiers(f, 7, m, 9, p.movers)
+            tiers = T.Tiers(f, 7, m, 9, p.movers, lua.eval("function() end"))  # no frame to yield to here
             check(not tiers or not tiers.sure or tiers.weak, "13 life %d: Sure ground outside Weakly's" % run)
+            if run == 3 and tiers and tiers.weak:
+                held(lua, T, check, f, m, p.movers)
             continue
         check(not moved, "13 life %d: a creature that stood still is called moved" % run)
         check(len(spots) == 1 and not areas, "13 life %d: one that stood still is %d spots and %d areas, not one spot" % (run, len(spots), len(areas)))
@@ -1198,7 +1226,7 @@ def occupancy(lua, G, T, rnd, check):
         # at least; Sure never the far ground, looked at ten times and more and never holding it
         p = T.Places(f, 7, m, 9)
         check(p.moved, "15b run %d: the roamer never proved it moved" % run)
-        tiers = T.Tiers(f, 7, m, 9, p.movers) if p.movers else None
+        tiers = T.Tiers(f, 7, m, 9, p.movers, lua.eval("function() end")) if p.movers else None
         check(tiers and tiers.weak and G.InShape(tiers.weak, room[0] / 1000 * m.w, room[1] / 1000 * m.h), "15b run %d: the room is not in its Weakly ground" % run)
         check(not (tiers and tiers.sure and G.InShape(tiers.sure, far[0] / 1000 * m.w, far[1] / 1000 * m.h)), "15b run %d: the far ground, never holding it, is Sure" % run)
 

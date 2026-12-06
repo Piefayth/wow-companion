@@ -826,13 +826,17 @@ end
 -- (24 fresh worlds) and the real journal: the orphan's Sure + Weakly 99.9% of its true seconds at
 -- 5.5 times its true ground (the union it replaces: 100% at 10.9 times; on the journal 618 squares
 -- for its 3,850), Bounty Hunter Kolark's held-out shadow walk 96.6% where it had been looked at.
--- { sure, weak } (Grid shapes; weak holds sure), nil with neither. pace as T.Places'.
+-- { sure, weak } (Grid shapes; weak holds sure), nil with neither. pace as T.Places', and given: its
+-- ground is asked of the walking maps, which answer "ask again" while a tile is read (or held by a
+-- fight), and only a pace that yields lets the read go on (asked in a loop of one frame, the frame
+-- never ended).
 T.WALK = 2.5
 T.SURE, T.WEAK = 1 / 3, 1 / 10
 T.EMPTY = 10 -- the looks a square needs to say "never" (BookTab's UI.OCC_EMPTY), its rate's prior
 local scratch = { ax = {}, ay = {}, lo = {}, hi = {}, t = {}, ms = {}, keys = {}, devs = {}, rel = {}, walk = {},
 	cells = {}, kx0 = {}, kx1 = {}, ky0 = {}, ky1 = {}, kcx = {}, kcy = {}, kr = {}, ke = {} } -- T.Tiers' flat arrays
 function T.Tiers(f, map, m, id, movers, pace)
+	assert(pace, "T.Tiers asks the walking maps: it needs a pace")
 	if not (movers and #movers > 0) then return nil end
 	local G = HarvestChecklist.Grid
 	local S = G.SHAPE
@@ -1071,7 +1075,7 @@ function T.Tiers(f, map, m, id, movers, pace)
 				local x, y = (q % nx + 0.5) * S, (math.floor(q / nx) + 0.5) * S
 				local g = floorOf(map, x, y)
 				while g == nil do
-					if pace then pace() end -- a walking-map tile read in steps
+					pace() -- a walking-map tile read in steps
 					g = floorOf(map, x, y)
 				end
 				if g == false then set[q] = nil end

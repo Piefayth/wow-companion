@@ -277,7 +277,9 @@ end
 -- a slice of the heat map in hand (or the tiers, open edge or view it makes), none once the frame's
 -- slice is spent; true when it finished
 local function heatWork()
-	if not heatJob then return false end
+	-- never in a fight: its tiers and open edge ask the walking maps, which a fight holds (a fight's
+	-- frames are the player's)
+	if not heatJob or InCombatLockdown() then return false end
 	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
 	if debugprofilestop() - sliceStart >= BUDGET then return false end
 	local hk, t0 = heatJob.key, debugprofilestop()
@@ -3453,12 +3455,14 @@ end
 -- side, quieter than its edge (UI.layShapes): the edge is open there, never a filled area (a fill of
 -- the never-looked ground beside it, d32a8fb, made the orphan's 3,856 squares read as 6,214, 60% of
 -- its sampled squares on walls and cliffs, needed a chosen extent and blinked off at each new
--- occupancy; an open edge has no extent to choose). a: its occupancy; pace as T.Occupancy's (a
--- walking-map tile still being read is asked again after it). { step, sides = { i, j, side, ... }
+-- occupancy; an open edge has no extent to choose). a: its occupancy; pace as T.Occupancy's, and
+-- given (a walking-map tile still being read is asked again after it: unpaced, a tile held by a fight
+-- was asked 1,000 times at 50 ms within one frame). { step, sides = { i, j, side, ... }
 -- (side 1 west, 2 east, 3 north, 4 south), n, cells = { [fog cell] = true }: the cells of the ground
 -- across them, where the guide goes }, nil with none; kept on a per shape.
 UI.OPEN = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } } -- the four sides, west east north south
 function UI.openEdge(a, d, map, pace)
+	assert(pace, "UI.openEdge asks the walking maps: it needs a pace")
 	UI.holdViews(a)
 	a.open = a.open or {}
 	local open = a.open -- (as occView's views)
@@ -3470,12 +3474,11 @@ function UI.openEdge(a, d, map, pace)
 	local function walkable(i, j)
 		local k = j * W + i
 		local g = ground[k]
-		for _ = 1, 1000 do
-			if g ~= nil then break end
-			g = C.Ground(map, (i + 0.5) * S, (j + 0.5) * S, pace and 2 or 50)
-			if g == nil and pace then pace() end
+		while g == nil do
+			g = C.Ground(map, (i + 0.5) * S, (j + 0.5) * S, 2)
+			if g == nil then pace() end
 		end
-		ground[k] = g or false
+		ground[k] = g
 		return g
 	end
 	local sides, cells, n = {}, {}, 0
@@ -3495,12 +3498,12 @@ function UI.openEdge(a, d, map, pace)
 				end
 			end
 		end
-		if pace then pace() end
+		pace()
 	end
 	open[d] = n > 0 and { step = S, sides = sides, n = n, cells = cells } or false
 	return open[d] or nil
 end
-C.BookOpenEdge = function(a, d, map) return UI.openEdge(a, d, map) end -- the replay holds it
+C.BookOpenEdge = UI.openEdge -- the replay holds it
 -- the heat map's view of occupancy a held to ground d (UI.occView), made in the heat map's slice after
 -- the occupancy (made at once, a large map's took a frame of 10 ms, 2026-12-05); nil until made
 function UI.heatView(hk, a, d)

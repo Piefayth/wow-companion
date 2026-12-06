@@ -317,7 +317,7 @@ def drawn(lua, G, T, f, m, npc):
         sq |= circle(s.x, s.y, s.r, S)
     for a in p.areas.values():
         sq |= squares_of(T.Shape(a))
-    tiers = T.Tiers(f, MAP, m, npc, p.movers) if p.movers else None
+    tiers = T.Tiers(f, MAP, m, npc, p.movers, lua.eval("function() end")) if p.movers else None  # no frame to yield to here
     sure = sq | (squares_of(tiers.sure) if tiers and tiers.sure else set())
     if tiers and tiers.weak:
         sq |= squares_of(tiers.weak)

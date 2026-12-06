@@ -67,6 +67,8 @@ local C, B, T = HarvestChecklist, HarvestChecklist.Book, HarvestChecklist.Places
 local out, bad = {}, {}
 local function say(...) out[#out + 1] = string.format(...) end
 local function wrong(...) bad[#bad + 1] = string.format(...) end
+-- a pace for what the replay asks outside the game's frames (the walking maps' reads go on each call)
+local function NOPACE() end
 local page = CreateFrame("Frame")
 page.shown = false
 page.host = { head = CreateFrame("Frame", nil, page) }
@@ -499,7 +501,7 @@ if PREREAD then
 	local mm = C.Map(1454)
 	if mm and book.npcs[14499] then
 		local p = T.Places(f, 1454, mm, 14499)
-		local tiers = p.movers and T.Tiers(f, 1454, mm, 14499, p.movers)
+		local tiers = p.movers and T.Tiers(f, 1454, mm, 14499, p.movers, NOPACE)
 		p.sure, p.weak = tiers and tiers.sure, tiers and tiers.weak
 		local d = B.Drawn(p)
 		say("  the Horde Orphan in Orgrimmar: %d spots, %d areas, %d squares drawn (Sure %d, Weakly %d)%s", #p.spots, #p.areas, d and d.n or 0,
@@ -562,11 +564,11 @@ if PREREAD then
 		-- made in slices in game, its whole time said
 		for _, who in ipairs({ { 14499, "the Horde Orphan" }, { 14182, "Bounty Hunter Kolark" } }) do
 			local pl = T.Places(f, 1454, mm, who[1])
-			local tw = pl.movers and T.Tiers(f, 1454, mm, who[1], pl.movers)
+			local tw = pl.movers and T.Tiers(f, 1454, mm, who[1], pl.movers, NOPACE)
 			local d = tw and tw.weak
 			local oc = d and T.Occupancy(f, 1454, mm, who[1])
 			local t0 = CLOCK()
-			local v = oc and C.BookOpenEdge(oc, d, 1454)
+			local v = oc and C.BookOpenEdge(oc, d, 1454, NOPACE)
 			local ms = (CLOCK() - t0) * 1000
 			local bad, cells = 0, 0
 			local dirs = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }
