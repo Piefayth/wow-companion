@@ -45,7 +45,7 @@ A tile is one string, zlib in base64 (`C_EncodingUtil.DecodeBase64`, `Decompress
     comp      n x uint16        an index into the tile's components (two byte planes)
     comps     uint16, then that many uint32 (four byte planes): the map's component numbers
 
-Kalimdor 15.7 MB in 9 addons, the Eastern Kingdoms 12.2 MB in 7 (build 1.60.1.71139).
+Kalimdor 13.8 MB in 8 addons, the Eastern Kingdoms 10.7 MB in 6 (build 1.60.1.71309).
 
 ## The reader
 

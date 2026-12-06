@@ -195,7 +195,7 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     Polestar's maps, which are never an input; `python tools/test_walkmaps.py`). Each continent is load-on-demand data
     addons in the WowCompanion group needing the Compendium: `Compendium_Walk<map>` (its components' reach, the
     drops between them, which part holds each tile) and `Compendium_Walk<map>_<n>` (the tiles, about 2 MB each,
-    every surface kept); Kalimdor 15.7 MB in 9, the Eastern Kingdoms 12.2 MB in 7. `Sources.lua` loads the map's
+    every surface kept); Kalimdor 13.8 MB in 8, the Eastern Kingdoms 10.7 MB in 6. `Sources.lua` loads the map's
     addon when the map is first asked about and a part when a tile in it is, one load a call and never in a fight, reads
     a tile in slices (`S.Ground`, the last 4 kept) and seeds the reach from the player's walked points (`S.Reach`:
     a point seeds the floor it stood on, the one its height allows, nothing where more than one is), a walk over

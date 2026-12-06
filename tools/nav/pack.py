@@ -6,7 +6,7 @@
         addon/Harvest_Checklist/Sources.lua (a part when a tile in it is first asked), and prints what they weigh.
         Every surface is kept, reached from a fixed place or not: the player's own walked points seed the
         reach in game (Sources.lua's S.Reach), and the ground only they reach must be there.
-        Kalimdor is 15.7 MB in 9 addons, the Eastern Kingdoms 12.2 MB in 7; each needs the Compendium
+        Kalimdor is 13.8 MB in 8 addons, the Eastern Kingdoms 10.7 MB in 6 (build 71309); each needs the Compendium
         (Harvest_Checklist) and is in the WowCompanion group.
 
     tile_bytes(cell, z, kind, comp) -> a tile's bytes before compression; read back by Sources.lua and by
