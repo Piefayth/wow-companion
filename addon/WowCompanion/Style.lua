@@ -890,8 +890,13 @@ end
 -- tooltip's is dropped. What a vendor pays for one is the last line.
 -- Style.ItemTip(link) -> its lines, { left, right, red, quiet }, the first its name (colour: its
 -- quality's), with lines.icon and lines.kind (the head's small line) ({} until the game has sent the
--- item: asked for it, GET_ITEM_INFO_RECEIVED tells); what the game hides (secret, in a fight or an
--- instance) is left out, never compared. Style.TipHeight(lines, w) -> the block's height w wide;
+-- item: asked for it, GET_ITEM_INFO_RECEIVED tells). It reads the game itself (the item's info, its
+-- tooltip, a sum's coins), outside the Compendium's Game.lua and so outside tools/luarules.py's
+-- game-read rule, by that file's rule: every answer passes shown(), tipText() or tipColour() before
+-- any use, so what the game hides (secret, in a fight or an instance) is unknown and left out, never
+-- compared, joined or indexed (no name: no item; no level, picture or price: none said; a kind or
+-- slot unknown: the tooltip's line saying it stays a line). tools/test_checklist_window.py
+-- (HIDDEN_ITEM) hides each answer in turn. Style.TipHeight(lines, w) -> the block's height w wide;
 -- Style.TipBlock(owner) -> block, block:Set(lines, x, top, w) from owner's top left, block:Hide().
 Style.TIP_LINE, Style.TIP_PAD = 20, 8
 Style.TIP_QUIET = 0.82 -- a quality's colour toward the page's own level (pure green is the loudest thing on a page)

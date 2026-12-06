@@ -361,6 +361,7 @@ local function hide(v)
 	KIND[s] = rawtype(v)
 	return s
 end
+HIDDEN = hide -- a value as the game hides it (a table: each leaf of it)
 local function wrap(name, fn)
 	return function(...)
 		if not HIDE[name] then return fn(...) end
@@ -380,7 +381,7 @@ for _, k in ipairs({ "UnitClass", "UnitFactionGroup", "GetPlayerFacing" }) do _G
 """
 # the calls a world may hide (HIDE), all of the game's answers this addon reads but those that make
 # a map a map (its size, type, art and the player's map: hidden, there is no map to draw)
-HIDEABLE = ["C_TooltipInfo.GetHyperlink", "C_Item.GetItemNameByID", "C_Item.GetItemQualityByID", "C_Item.GetItemIconByID",
+HIDEABLE = ["C_TooltipInfo.GetHyperlink", "C_Item.GetItemInfo", "C_Item.GetItemNameByID", "C_Item.GetItemQualityByID", "C_Item.GetItemIconByID",
             "C_Item.GetItemInfoInstant", "C_QuestLog.GetTitleForQuestID", "C_QuestLog.IsQuestFlaggedCompleted",
             "C_QuestLog.ReadyForTurnIn", "C_QuestLog.IsOnQuest", "C_Spell.GetSpellName", "C_Spell.GetSpellTexture",
             "C_CurrencyInfo.GetCoinTextureString", "C_Map.GetPlayerMapPosition", "C_Map.GetMapInfoAtPosition",
@@ -2131,6 +2132,109 @@ CompendiumDropTables.item[159] = "901;902	"
 CompendiumDropTables.item[2934] = "	902"
 """
 
+# Core's item block reads the game itself (Style.ItemTip: C_Item.GetItemInfo, the item's tooltip, a
+# sum's coins), outside the Compendium's Game.lua, by the same rule: what the game hides is unknown,
+# never compared, joined or indexed. Each answer hidden in turn (the name, the level, what a vendor
+# pays, the kind, the slot, the picture; the tooltip whole, its lines, a line, a line's left and right
+# words, its kind and its colour and a colour's parts; the coins' words): no read throws, no secret
+# is in the lines, and what was hidden is left out (no name: no item; no level: none said; no price:
+# no "Sells for").
+HIDDEN_ITEM = r"""
+local problems = {}
+local S = WC.Style
+local info, tip, coins = C_Item.GetItemInfo, C_TooltipInfo.GetHyperlink, C_CurrencyInfo.GetCoinTextureString
+RED_FONT_COLOR = RED_FONT_COLOR or { r = 1, g = 0.125, b = 0.125 }
+-- the tooltip with colours, as the game's lines carry them (a requirement not met in its red)
+local function coloured()
+	local data = tip("item:159", nil, nil, true)
+	for i, line in ipairs(data.lines) do
+		line.leftColor = line.leftText:find("^Requires") and { r = 1, g = 0.125, b = 0.125 } or { r = 1, g = 1, b = 1 }
+		if line.rightText then line.rightColor = { r = 1, g = 1, b = 1 } end
+	end
+	return data
+end
+local function read(what)
+	local ok, lines = pcall(S.ItemTip, "item:159")
+	if not ok then
+		problems[#problems + 1] = ("%s: the read threw (%s)"):format(what, tostring(lines))
+		return {}
+	end
+	local function clean(v, at)
+		if issecretvalue(v) then problems[#problems + 1] = ("%s: a secret in the lines (%s)"):format(what, at)
+		elseif type(v) == "table" then for k, x in pairs(v) do clean(x, at .. "." .. tostring(k)) end end
+	end
+	clean(lines, "lines")
+	local ok2, why = pcall(S.TipHeight, lines, 300)
+	if not ok2 then problems[#problems + 1] = ("%s: its height threw (%s)"):format(what, tostring(why)) end
+	return lines
+end
+local function has(lines, left)
+	for _, l in ipairs(lines) do if l.left == left then return true end end
+	return false
+end
+C_TooltipInfo.GetHyperlink = function() return coloured() end
+local whole = read("nothing hidden")
+if not (whole[1] and whole[1].left == "Claimed Cloth" and tostring(whole.kind):find("Item Level 25", 1, true) and has(whole, "Sells for")
+	and whole.icon ~= nil) then
+	problems[#problems + 1] = "nothing hidden: the name, the level, the picture and the vendor's price are not all said"
+end
+local red = false
+for _, l in ipairs(whole) do if l.left == "Requires Level 20" and l.red then red = true end end
+if not red then problems[#problems + 1] = "nothing hidden: a requirement in the game's red is not marked" end
+-- C_Item.GetItemInfo's answers, each hidden in turn, then all
+local NAMES = { [1] = "name", [4] = "level", [7] = "kind", [9] = "slot", [10] = "picture", [11] = "vendor price" }
+for i = 1, 11 do
+	C_Item.GetItemInfo = function(id)
+		local r = { info(159) }
+		r[i] = HIDDEN(r[i])
+		return unpack(r, 1, 11)
+	end
+	local what = (NAMES[i] or ("answer " .. i)) .. " hidden"
+	local lines = read(what)
+	if i == 1 and #lines ~= 0 then problems[#problems + 1] = what .. ": an item with no name is shown" end
+	-- a kind or a slot unknown: the tooltip's line saying them is no longer known to be the head's, and stays a line
+	if i ~= 1 and #lines ~= #whole - (i == 11 and 1 or 0) + ((i == 7 or i == 9) and 1 or 0) then problems[#problems + 1] = what .. (": %d lines of %d"):format(#lines, #whole) end
+	if i == 4 and tostring(lines.kind):find("Item Level", 1, true) then problems[#problems + 1] = what .. ": a level said" end
+	if i == 11 and has(lines, "Sells for") then problems[#problems + 1] = what .. ": a price said" end
+	if i == 10 and lines.icon ~= nil then problems[#problems + 1] = what .. ": a picture given" end
+end
+C_Item.GetItemInfo = function(id) return HIDDEN("Claimed Cloth"), HIDDEN("link"), HIDDEN(2), HIDDEN(25), HIDDEN(20), HIDDEN("Armor"), HIDDEN("Leather"),
+	HIDDEN(1), HIDDEN("INVTYPE_HEAD"), HIDDEN(1), HIDDEN(3129) end
+if #read("every answer hidden") ~= 0 then problems[#problems + 1] = "every answer hidden: an item is shown" end
+C_Item.GetItemInfo = function() return info(159) end
+-- the tooltip: whole, its lines, each line, and each part of each line
+C_TooltipInfo.GetHyperlink = function() return HIDDEN(coloured()) end
+read("the tooltip's every leaf hidden")
+C_TooltipInfo.GetHyperlink = function() local d = coloured() d.lines = HIDDEN("lines") return d end
+read("the tooltip's lines hidden")
+C_TooltipInfo.GetHyperlink = function() return HIDDEN("tooltip") end
+read("the tooltip hidden")
+local n = #coloured().lines
+for i = 1, n do
+	for _, part in ipairs({ "leftText", "rightText", "type", "leftColor", "rightColor", "line", "r", "g", "b" }) do
+		C_TooltipInfo.GetHyperlink = function()
+			local d = coloured()
+			local line = d.lines[i]
+			if part == "line" then d.lines[i] = HIDDEN("line")
+			elseif part == "r" or part == "g" or part == "b" then line.leftColor[part] = HIDDEN(1)
+			elseif part == "leftColor" or part == "rightColor" then line[part] = line[part] and HIDDEN("colour")
+			elseif line[part] ~= nil then line[part] = HIDDEN(line[part]) end
+			return d
+		end
+		local what = ("line %d's %s hidden"):format(i, part)
+		local lines = read(what)
+		if i > 1 and (part == "leftText" or part == "line") and whole[1] and not (lines[1] and lines[1].left == whole[1].left) then
+			problems[#problems + 1] = what .. ": the item's name lost with it"
+		end
+	end
+end
+C_TooltipInfo.GetHyperlink = function() return coloured() end
+C_CurrencyInfo.GetCoinTextureString = function(c) return HIDDEN(coins(c)) end
+if has(read("the coins' words hidden"), "Sells for") then problems[#problems + 1] = "the coins' words hidden: a price said" end
+C_Item.GetItemInfo, C_TooltipInfo.GetHyperlink, C_CurrencyInfo.GetCoinTextureString = info, tip, coins
+return problems
+"""
+
 CLAIMS_CHECK = r"""
 local C = HarvestChecklist
 local UI, M, B = C.BookUI, C.BookM, C.Book
@@ -3168,7 +3272,8 @@ C_TooltipInfo.GetHyperlink = function(link, a, b, hidePrice)
 end
 """)
     out = lua.execute(CLAIMS_CHECK)
-    return ["claims: " + p for p in out.values()]
+    hidden = lua.execute(HIDDEN_ITEM)
+    return ["claims: " + p for p in out.values()] + ["an item with a hidden answer: " + p for p in hidden.values()]
 
 
 def world(seed, plant=False):
