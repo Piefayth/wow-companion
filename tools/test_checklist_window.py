@@ -1973,7 +1973,8 @@ CompendiumEGLink.npc[900] = "Claimed Vendor\tGeneral Goods\tH\t30\t30\t0\tHumano
 -- (limited, 7 at most in stock, and costing two of item 2589 and ten of currency 5 besides coin)
 CompendiumEGLink.vendor[900] = "i159,5,1,7,30/27/25//,i2589x2+c5x10\t1\t3"
 -- the items the index names, by the client's names (the pack's, from its ItemSparse)
-CompendiumEGLink.itemName = { [159] = "Claimed Cloth", [2589] = "Claimed Clam Bag" }
+-- (and 200, the seen vendor's ware "Ware 200": a thing named by the words, and its seller selling them)
+CompendiumEGLink.itemName = { [159] = "Claimed Cloth", [2589] = "Claimed Clam Bag", [200] = "Ware 200" }
 -- creatures 3 and 4 seen by us too: theirs a Beast (ours a Humanoid, named, and one the game names
 -- nothing for)
 CompendiumEGLink.npc[3] = "Seen Three\t\t\t5\t5\t0\tBeast\t\t\t\t\t\t\t1\t1\t\t"
@@ -2178,6 +2179,21 @@ for _, case in ipairs({ { "claimed cloth", 159 }, { "wolf pelt", 2934 } }) do
 	FX.search("")
 	frames(1)
 end
+-- a thing its own name matches ranks above one the words match only through a field naming it
+-- (the player, 2026-12-05: "unsto" found the vendor selling The Unstoppable Force, not the item):
+-- "ware 200" finds item 200 first, its seller (vendor 8, whose ware it is) after
+FX.search("ware 200")
+for _ = 1, 200 do
+	frames(1)
+	if not FX.job and FX.built then break end
+end
+local first, seller = FX.top and FX.top[1], nil
+for i, l in ipairs(FX.top or {}) do if l.e and l.e.npc == 8 then seller = i end end
+if not (first and first.item == 200 and seller and seller > 1) then
+	problem("searching \"ware 200\": first %s, the seller at %s", tostring(first and (first.item or first.key)), tostring(seller))
+end
+FX.search("")
+frames(1)
 -- the claimed vendor's prices, all named (no standing of ours) and each for its stack of five; its
 -- lessons' needs, a level and a rank each by its skill line's name, a line the game does not name
 -- its rank alone; its black market a service; a zone's fishing a way of its own, Luremaster's apart
