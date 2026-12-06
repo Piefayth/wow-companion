@@ -2,7 +2,7 @@
 
     python -I tools/test_mailbox.py      (needs lupa)
 
-Loads the Market addon's real Ledger, models, Trade.lua and Mail.lua on a stand-in of the game (an
+Loads the Market addon's real Coins, models, Trade.lua and Mail.lua on a stand-in of the game (an
 inbox whose server answers a command a tick later) and feeds Mail's own frames.
 
 Open: from the mail interaction's show to its hide, the signal Blizzard's mail frame registers
@@ -25,7 +25,7 @@ import luagame  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MARKET = os.path.join(ROOT, "addon", "WowCompanion_Market")
-FILES = ("Ledger.lua", "PostModel.lua", "PurchaseModel.lua", "MailModel.lua", "ReadModel.lua", "Trade.lua", "Mail.lua")
+FILES = ("Coins.lua", "PostModel.lua", "PurchaseModel.lua", "MailModel.lua", "ReadModel.lua", "Trade.lua", "Mail.lua")
 
 GAME = r"""
 FRAMES = {}

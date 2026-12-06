@@ -8,7 +8,7 @@ These rules are the core. Before the work a request needs, read its file in agen
 - `money.md`: any advice that spends or values gold (a price, a farm, a crafting plan,
   arbitrage, what to post, a buy button): pass its gate.
 - `auction.md`: anything at the auction house (searching, prices, buying, posting,
-  the scans); `trading.md` too when trading a fund for the player.
+  the scans); `trading.md` too when trading for the player (buying to resell).
 - `bags.md`: counting what the player has (bags, bank, mail, every alt), selling,
   sorting, swapping bags, locking, destroying, mailing items to an alt.
 - `gear.md`: any gear advice.
@@ -78,8 +78,6 @@ answered by their tool below.
   A creature's health and the spells it casts or applies, from the game's combat log file
   (when the player writes it): `combatlog.py creature <id or name>`.
 - Buying, posting, cancelling, collecting at the auction house: `WC.Trade` (`auction.md`).
-  The trading fund's positions, each plan beside what happened: `WC.Trade.Ledger(name)`
-  (`trading.md`).
 - What passed between the PC and the game (a reply that never showed, a lost line):
   `audit.py --minutes 30`. How fast our Lua runs: `perf.py`. Taint: `taint_audit.py`.
 - Checking addon Lua before it ships: `luacheck.py <file>`, `luaglobals.py`,

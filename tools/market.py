@@ -14,8 +14,7 @@ scan and compares each house's last two:
                                                 their 48 h floor, with buyers: what is
                                                 listed under the line, its cost, the median
   python tools/market.py visit [conversation]   what a visit opens from: its predictions
-                                                due, scored; the fund's ledger (Ledger.lua,
-                                                through lupa); the conversation's journal
+                                                due, scored; the conversation's journal
   python -I tools/market.py board [house]        every item in the newest scan, one row
                                                 each (gear: each version), written to a file (its path printed):
                                                 floor now, over 48 h and 7 days, units
@@ -47,7 +46,7 @@ import game  # noqa: E402
 import items  # noqa: E402
 
 MARKET = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "market")
-# the market as it stood at a moment (seconds), for a replay (tools/replay.py): no scan
+# the market as it stood at a moment (seconds), for a replay of a past wake: no scan
 # taken after it exists, and nothing of the live game is read
 AS_OF = int(os.environ["WC_MARKET_AS_OF"]) if os.environ.get("WC_MARKET_AS_OF") else None
 
@@ -544,75 +543,27 @@ def lua_table(text, at):
     return table()
 
 
-def fund_record(text, who):
-    """The trade record of `who` in the Market save: its events, oldest first."""
+def records(text):
+    """Every character's trade record in the Market save (Trade.lua), as one list oldest first."""
     start = text.find('["trades"] = {')
     if start < 0:
         return []
-    key = text.find('["%s"] = {' % who, start)
-    if key < 0:
-        return []
-    return lua_table(text, text.index("{", key))
+    every = lua_table(text, text.index("{", start))
+    return sorted((t for who in (every.values() if isinstance(every, dict) else [every]) for t in who),
+                  key=lambda t: t.get("at", 0))
 
 
-LEDGER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                      "addon", "WowCompanion_Market", "Ledger.lua")
-
-
-_LEDGER = []
-
-
-def ledger_lua():
-    """(the Lua runtime, Ledger.lua's WC.TradeLedger) under LuaJIT, so the ledger is worked
-    out in one place; lupa is needed."""
-    if not _LEDGER:
-        from lupa import luajit21
-        lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
-        lua.execute("WC = {} date = os.date")
-        lua.execute(open(LEDGER, encoding="utf-8").read())
-        _LEDGER.append((lua, lua.eval("WC.TradeLedger")))
-    return _LEDGER[0]
-
-
-def ledger_text(record, gold, scan_at, cut=0.05):
-    """The fund's ledger as the game writes it (Ledger.lua), or why it cannot be."""
-    try:
-        lua, ledger = ledger_lua()
-    except ImportError:
-        return "(lupa is not installed here: read WC.Trade.Ledger through the strip)"
-    rows = lua.table_from([lua.table_from(r) for r in record])
-    o = lua.table_from({"name": lambda i: items.name(int(i)) or f"item {int(i)}", "now": now(), "cut": cut, "gold": gold, "scanAt": scan_at})
-    return ledger.Text(rows, o)
-
-
-def visit(of=None, house=None):
-    """What a visit opens from, for the trading conversation's wake: its predictions now
-    due scored against the scans (tools/journal.py), the fund's ledger (the Market save's
-    `fund`, its gold as Market last saw it), and the conversation's own journal. Nothing
-    here picks what to look at next: the tools are there to run."""
+def visit(of=None):
+    """What a visit opens from, for the trading conversation's wake: its predictions now due,
+    scored against the scans and the trade record (tools/journal.py), and the conversation's own
+    journal. Nothing here picks what to look at next: the tools are there to run."""
     import journal
     of = of or os.environ.get("WOW_COMPANION_SLOT")
     if not of:
         sys.exit("visit whose journal? name the conversation (visit <conversation>), or run it in one")
-    house = house or game.house()
-    market = "" if AS_OF else (saved("WowCompanion_Market") or "")
-    m = re.search(r'\["fund"\] = "([^"]+)"', market)
     if AS_OF:
         import time
-        import paper
-        print(f"A replay as of {time.strftime('%m-%d %H:%M', time.localtime(AS_OF))}: the paper fund's ledger "
-              f"(tools/paper.py), and the scans up to then.")
-        print(paper.ledger(of))
-    elif not m:
-        print('No fund named yet: WC.Trade.Fund("First Last") in a lua step names it.')
-    else:
-        who = m.group(1)
-        # the fund's gold as Market last saw it (Trade.lua)
-        gold = re.search(r'\["gold"\] = \{[^}]*?\["%s"\] = (\d+)' % re.escape(who), market, re.S)
-        newest = max((s["taken"] for s in scans().values() if s["house"] == house), default=None)
-        print(f"{who}'s ledger, as of the last reload:")
-        print(ledger_text(fund_record(market, who), int(gold.group(1)) if gold else None, newest, CUT.get(house, 0.05)))
-    print()
+        print(f"A replay as of {time.strftime('%m-%d %H:%M', time.localtime(AS_OF))}: the scans up to then.")
     journal.show(of)
 
 

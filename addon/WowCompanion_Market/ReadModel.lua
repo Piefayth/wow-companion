@@ -37,7 +37,7 @@
 -- closed), home() (the player's faction's house), looks(house) (that house's kept looks), now() (time(),
 -- what a look's `at` is), clock() (GetTime), after(s, fn), name(id) (its link, for text), plainName(id) (its
 -- plain name, nil while the game has not sent it: what a browse for it searches), coins(copper) (money as the agents
--- read it, Ledger.lua's Coins), send(msg) (the bus), fail(err).
+-- read it, Coins.lua's), send(msg) (the bus), fail(err).
 
 local R = {}
 WC.ReadModel = R

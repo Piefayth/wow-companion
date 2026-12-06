@@ -1,0 +1,49 @@
+"""Nothing a release ships names a fund (the player's rule, 2026-12-06: their trading agent's fund
+is theirs, player/addons/WowCompanion_Fund, and the release is shared with others):
+
+    python -I tools/test_shipped_no_fund.py
+
+Every file packaging/shipped.ps1 ships (Get-ShippedFiles) is read for the word "fund" or "funds",
+in any case. The item names pack (addon/WowCompanion_Items/Data.lua) is the game's own words, an
+item among them "Stolen Funds", and is not read. This test is the developers': tools/ tests never
+ship."""
+import os
+import re
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import guard  # noqa: E402, F401  (contained: below normal, a memory limit)
+
+GAME_WORDS = {"addon/WowCompanion_Items/Data.lua"}
+WORD = re.compile(r"\bfunds?\b", re.I)
+
+
+def shipped():
+    script = ". '{}'; Get-ShippedFiles '{}' | ForEach-Object {{ $_.From }}".format(
+        os.path.join(ROOT, "packaging", "shipped.ps1"), ROOT)
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, check=True)
+    return [line.strip() for line in out.stdout.splitlines() if line.strip()]
+
+
+def main():
+    named = []
+    files = shipped()
+    for path in files:
+        if path in GAME_WORDS:
+            continue
+        try:
+            text = open(os.path.join(ROOT, path), encoding="utf-8").read()
+        except (UnicodeDecodeError, FileNotFoundError):
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            if WORD.search(line):
+                named.append(f"{path}:{n}: {line.strip()[:120]}")
+    if named:
+        sys.exit("shipped files name a fund:\n" + "\n".join(named))
+    print(f"shipped: {len(files)} files, none names a fund")
+
+
+if __name__ == "__main__":
+    main()

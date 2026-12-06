@@ -101,7 +101,7 @@ function P.New(g)
 			units = math.floor(p.units / p.total)
 			deposit = math.floor(p.deposit / p.total) + (p.made == p.total and p.deposit % p.total or 0)
 		end
-		-- the name, as an invoice names what sold (Ledger.lua matches them)
+		-- the name, as an invoice names what sold (a reader of the record matches them)
 		g.note("posted", { post = p.n, auction = auctionID, id = p.id, name = p.link:match("%[(.-)%]"), units = units,
 			each = p.each, length = p.length, deposit = deposit, by = p.by })
 		g.send("AUCTION_POSTED", auctionID, p.id, p.length, units, p.by)

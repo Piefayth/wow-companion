@@ -47,7 +47,6 @@ $Tools = @(
     "tools/luarules.py",
     "tools/luarules_control.lua",
     "tools/market.py",
-    "tools/paper.py",
     "tools/perf.py",
     "tools/plan.py",
     "tools/recipes.py",

@@ -589,9 +589,10 @@ function counter.items()
 		right = post > 0 and money(about) or nil, icon = SELLING_ICON, go = selling, dim = not here }
 	out[#out + 1] = { key = "yours", name = "Posts", detail = #mine > 0 and table.concat(mine, ", ") or "none",
 		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = not here }
-	-- its count as its siblings': what the fund offers and what errands want (a door with no line
+	-- its count as its siblings': what other addons offer and what errands want (a door with no line
 	-- under its name stood thinner than the rest, the player, 2026-12-05)
-	local offered, wanted, asks = #X.offered(), #X.wanted(), {}
+	local offered, wanted, asks = 0, #X.wanted(), {}
+	for _, run in ipairs(X.offered()) do offered = offered + #run.rows end
 	if offered > 0 then asks[#asks + 1] = ("%d offered"):format(offered) end
 	if wanted > 0 then asks[#asks + 1] = ("%d wanted"):format(wanted) end
 	out[#out + 1] = { key = "buying", name = "Buy", detail = #asks > 0 and table.concat(asks, ", ") or "none",
@@ -694,7 +695,7 @@ function behind.scan(lines)
 end
 -- A panel that lists items is one table (ToolPage's lines.cols: in a container, each line an item
 -- with its picture and name, its units and its money in columns, every other line banded, a total
--- on a rule), the same part for every door: TO POST, the fund's offers, what errands want, what
+-- on a rule), the same part for every door: TO POST, what addons offer, what errands want, what
 -- waits in the mail. `last` names the money column. -> the line for an item.
 local function itemTable(lines, last)
 	lines.striped, lines.cols = true, { { title = "units" }, { title = last } }
@@ -801,7 +802,10 @@ function behind.yours(lines)
 end
 function behind.buying(lines)
 	itemTable(lines, "limit")
-	for k, run in ipairs({ { X.offered(), "OFFERED BY THE FUND" }, { X.wanted(), "WANTED" } }) do
+	local runs = {}
+	for _, run in ipairs(X.offered()) do runs[#runs + 1] = { run.rows, run.label } end
+	runs[#runs + 1] = { X.wanted(), "WANTED" }
+	for k, run in ipairs(runs) do
 		lines[#lines + 1] = { text = run[2], kind = "head", cols = k == 1 }
 		if #run[1] == 0 then none(lines) end
 		for i, o in ipairs(run[1]) do

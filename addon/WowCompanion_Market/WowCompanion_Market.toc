@@ -8,7 +8,7 @@
 
 Market.lua
 Price.lua
-Ledger.lua
+Coins.lua
 PostModel.lua
 PurchaseModel.lua
 MailModel.lua

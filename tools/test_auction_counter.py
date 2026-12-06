@@ -317,7 +317,6 @@ WC = {
 		Reads = function() return { { taken = NOW - 3600, hourly = true, items = 7000 }, { taken = NOW - 7200, hourly = false, items = 6900 }, { taken = NOW - 90000, hourly = false }, { taken = NOW - 91000, hourly = true }, { taken = NOW - 3 * 86400 - 100, hourly = false } } end,
 		Series = function() return { { taken = NOW - 2 * 86400, low = 170, gone = 4 }, { taken = NOW - 86400, low = 190, gone = 9 }, { taken = NOW - 3600, low = 180, gone = 2 } } end, Cut = function() return 0.05 end,
 	},
-	TradeLedger = { Positions = function() return {} end },
 }
 PLAN = {}
 ASK, MARKS = {}, {}
@@ -383,7 +382,7 @@ WC.Trade = {
 	Posting = function() return POSTING end, Posted = function() return POSTED end, PostRefusal = function() return REFUSAL end,
 	Listings = function() return LISTINGS or {} end,
 	Pending = function() return PENDING end, Refusal = function() return nil end,
-	CancelPurchase = function(why) CANCELLED = why end, Fund = function() return nil end,
+	CancelPurchase = function(why) CANCELLED = why end,
 	Me = function() return "Test Character" end, Record = function() return RECORD or {} end,
 	Lengths = function() return { "12 Hours", "24 Hours", "48 Hours" } end,
 }
@@ -964,7 +963,14 @@ do
 		end
 		return table.concat(t, "|")
 	end
+	-- another addon's offer (X.Offer) stands over what errands want; a source with none, or one that
+	-- throws, is left out
+	WC.AuctionBuying.Offer("ON OFFER", function() return { { id = 2318, units = 4, limit = 150 } } end)
+	WC.AuctionBuying.Offer("NOTHING", function() return {} end)
+	WC.AuctionBuying.Offer("BROKEN", function() error("a source that throws") end)
 	out.sell_table, out.buy_table, out.collect_table = tableOf("selling"), tableOf("buying"), tableOf("inbox")
+	tool:Draw()
+	for _, it in ipairs(tool.items) do if it.key == "buying" then out.buying_door_offered = it.detail end end
 	local kept = LISTINGS
 	LISTINGS = {}
 	out.up_empty = panelOf("yours")
@@ -2124,8 +2130,9 @@ def main():
     want("a panel's label over nothing", o["up_empty"], "UP|none")
     want("beside Sell: the one table part (columns, pictures, cells, bands), the total on its rule", o["sell_table"],
          "striped units,asking|TO POST|@Heavy Leather[18 217602c]|@Light Leather[10 1100c]|@Odd Trinket[1 85c]|Total=218787c")
-    want("beside Buy: the same part for the fund's offers and what errands want", o["buy_table"],
-         "striped units,limit|OFFERED BY THE FUND|none|WANTED|@...[1 nil]|@Heavy Leather[3 nil]")
+    want("beside Buy: the same part for what another addon offers and what errands want", o["buy_table"],
+         "striped units,limit|ON OFFER|@Light Leather[4 150c]|WANTED|@...[1 nil]|@Heavy Leather[3 nil]")
+    want("the Buy door counts what is offered", o["buying_door_offered"], "1 offered, 2 wanted")
     want("beside the Inbox: the same part for what waits in the mail", o["collect_table"],
          "striped units,money|SOLD|@Light Leather[10 1045c]")
     # Scan's panel: today's reads each on a line (when, whose, how many items), the earlier ones by

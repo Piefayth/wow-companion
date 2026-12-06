@@ -32,7 +32,8 @@ conclusion. A claim is one line the scans or the record settle, with no judgemen
                                       the prediction and `by`
     buyers <item> <op> <units a day>  units leaving at the floor, a day, over the scan pairs
                                       between the prediction and `by` (market.py's buyers)
-    sold <item> <op> <units>          the fund's own sales of it between the prediction and `by`
+    sold <item> <op> <units>          our own sales of it between the prediction and `by` (every
+                                      character's trade record; in a replay, only a record given)
 <item> is an id or a name in quotes; <op> is one of < <= > >= ==; <money> is coins, each named
 as every tool says them (3s10c, 1g5s, 75c: game.money), never a bare number. A prediction is scored
 by the Brier score of its probability against what happened (0 is perfect), shown beside the
@@ -150,7 +151,9 @@ def settle(claim, made, by, scans, record):
         hours = sum(b["taken"] - a["taken"] for a, b in pairs) / 3600
         value = sum(market.buyers(a, b, item) or 0 for a, b in pairs) / hours * 24 if hours else None
     else:
-        # seen as sold on the house, or paid by invoice, whichever is more (as Ledger.lua):
+        if record is None:
+            return None, False
+        # seen as sold on the house, or paid by invoice, whichever is more:
         # a commodity auction bought in several purchases shows as sold only once
         seen = sum(t.get("units", 0) for t in record if t.get("ev") == "sold" and t.get("id") == item
                    and made < t.get("at", 0) <= by)
@@ -161,7 +164,10 @@ def settle(claim, made, by, scans, record):
     return value, True
 
 
-def resolve(of):
+def resolve(of, record=None):
+    """Scores every prediction due; `sold` against `record` (the trade record's events), by default
+    every character's in the Market save, and none in a replay (WC_MARKET_AS_OF): the save is not of
+    that moment."""
     j = load(of)
     due = [(k, p) for k, p in j["predictions"].items()
            if p.get("outcome") is None and not p.get("void") and not p.get("withdrawn") and p["by"] <= market.now()]
@@ -169,13 +175,8 @@ def resolve(of):
         print("nothing due")
         return
     scans = home_scans()
-    if market.AS_OF:
-        import paper
-        record = paper.record(of)[0]
-    else:
-        market_save = market.saved("WowCompanion_Market") or ""
-        fund = re.search(r'\["fund"\] = "([^"]+)"', market_save)
-        record = market.fund_record(market_save, fund.group(1)) if fund else []
+    if record is None and not market.AS_OF:
+        record = market.records(market.saved("WowCompanion_Market") or "")
     for key, p in due:
         value, ready = settle(p["claim"], p["made"], p["by"], scans, record)
         if not ready:
@@ -216,8 +217,8 @@ def calibration(j):
     return lines
 
 
-def show(of):
-    resolve(of)
+def show(of, record=None):
+    resolve(of, record)
     j = load(of)
     when = lambda t: time.strftime("%m-%d %H:%M", time.localtime(t))
     out = [f"Journal ({path(of)})"]

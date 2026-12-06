@@ -1,6 +1,6 @@
 -- The Counter's Buy door and what it leads to (player/research/ah-browse-buy-design-2026-12-04.md):
 -- find from what was read, buy from what is live. Its places are pushed on the Counter tab's stack
--- (AuctionCounter.lua, WC.ToolPage): the front (Find, offered by the fund, wanted, recent, the house's
+-- (AuctionCounter.lua, WC.ToolPage): the front (Find, what other addons offer (X.Offer), wanted, recent, the house's
 -- shelves, under usual, most sold, bought this visit), a list of items, and one item's Buy page: a
 -- buy panel (a commodity: how many, and Buy with its sum, the ladder beside them; an item: its
 -- actual listings, each a row; one press buys). The rules are
@@ -19,7 +19,7 @@
 -- catalogue is built and filled in as it arrives (a name asked per letter matched only what the client
 -- had cached: a different subset each time, 2026-12-05), a slice a frame, every match, under its kind
 -- of match along the most-sold order (never sorted), narrowing from the last matches as letters are
--- added; the box living while its row is on screen; offered by the fund, wanted (errands that are
+-- added; the box living while its row is on screen; what other addons offer, wanted (errands that are
 -- purchases), recent, shelves (levels: Blizzard's item classes, a class's kinds, what is worn by slot;
 -- a level with one group passed over; a shelf's items with five views, `Style.Chips`: Usable
 -- (`C_PlayerInfo.CanUseItem`, its class's proficiency, and no more than this level), My level (exactly
@@ -365,16 +365,17 @@ local function remember(id)
 	for i = #r, 15, -1 do r[i] = nil end
 end
 
--- the fund's open plans with room left: offered (the fund's own gold; its buys must fit its plan)
+-- what other addons offer to buy (X.Offer), each source's rows under its label
+local offers = {}
+-- An addon offers items to buy on the front, under its label (said as given): rows() -> { { id, units,
+-- limit (copper each, the most its Buy page will pay; nil: none) } ... }, asked at each draw
+function X.Offer(label, rows) offers[#offers + 1] = { label = label, rows = rows } end
+-- every source's rows now: { { label, rows } ... }, a source with none left out
 local function offered()
 	local out = {}
-	local fund = T().Fund()
-	if not fund or fund ~= T().Me() then return out end
-	for _, p in ipairs(WC.TradeLedger.Positions(T().Record())) do
-		local room = (p.plan.units or 0) - ((p.facts and p.facts.bought) or 0)
-		if not p.closed and room > 0 and p.plan.limit then
-			out[#out + 1] = { id = p.id, units = room, limit = p.plan.limit, target = p.plan.target, why = p.why }
-		end
+	for _, o in ipairs(offers) do
+		local ok, rows = pcall(o.rows)
+		if ok and type(rows) == "table" and #rows > 0 then out[#out + 1] = { label = o.label, rows = rows } end
 	end
 	return out
 end
@@ -1166,10 +1167,13 @@ function X.front.items(tool)
 		X.found = { rows = found, said = said, out = out }
 		return out
 	end
-	for i, o in ipairs(offered()) do
-		out[#out + 1] = { key = "offer:" .. o.id, name = itemName(o.id) or WAIT, detail = ("up to %d at %s"):format(o.units, money(o.limit)),
-			icon = itemIcon(o.id), tip = "item:" .. o.id, go = X.BuyPlace(o.id, { units = o.units, limit = o.limit }),
-			label = i == 1 and "OFFERED BY THE FUND" or nil }
+	for k, run in ipairs(offered()) do
+		for i, o in ipairs(run.rows) do
+			out[#out + 1] = { key = ("offer:%d:%d"):format(k, o.id), name = itemName(o.id) or WAIT,
+				detail = o.limit and ("up to %d at %s"):format(o.units, money(o.limit)) or ("up to %d"):format(o.units),
+				icon = itemIcon(o.id), tip = "item:" .. o.id, go = X.BuyPlace(o.id, { units = o.units, limit = o.limit }),
+				label = i == 1 and run.label or nil }
+		end
 	end
 	for i, w in ipairs(wanted()) do
 		out[#out + 1] = { key = "want:" .. w.id, name = itemName(w.id) or WAIT, detail = ("%d still wanted, for %s"):format(w.units, w.text),

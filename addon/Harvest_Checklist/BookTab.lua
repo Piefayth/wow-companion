@@ -1634,7 +1634,7 @@ end
 -- newest read, its usual band (the middle half of its cheapest prices read over the last MK.USUAL_DAYS:
 -- the reads' 25th to 75th, a fact with a definition, never a verdict), how many leave a day
 -- (Market's estimate), the reads for the chart. The Market list: Yours (what the bags hold, the
--- player's auctions up, the fund's positions), then the house's every item ordered by a stated
+-- player's auctions up), then the house's every item ordered by a stated
 -- measure; every item's facts made a few milliseconds a frame (MK.work) once asked.
 local MK = { summary = {}, qi = 1, made = {} }
 M.market = MK
@@ -1731,9 +1731,9 @@ function MK.fill(it)
 	local full = M.itemRow(it.item, f.cheapest and money(f.cheapest) or "none up", { item = it.item })
 	it.name, it.icon, it.right = full.name, full.icon, full.right
 end
--- the player's own: what the bags hold of items the house has read, their auctions up, the fund's
+-- the player's own: what the bags hold of items the house has read, their auctions up
 function MK.yours()
-	local ids, out = {}, { bags = {}, up = {}, fund = {} }
+	local ids, out = {}, { bags = {}, up = {} }
 	for _, id in ipairs(MK.queue or {}) do
 		local n = R.ItemCount(id)
 		if n and n > 0 then out.bags[#out.bags + 1] = { id = id, n = n } ids[id] = true end
@@ -1742,14 +1742,6 @@ function MK.yours()
 	for _, a in pairs(T and T.Listings and T.Listings() or {}) do
 		local id = type(a) == "table" and a.status == "active" and a.id
 		if id then out.up[id] = (out.up[id] or 0) + (a.units or 1) end
-	end
-	local L = WC.TradeLedger
-	local who = T and T.Fund and T.Fund()
-	local list = who and WowCompanionMarketDB and WowCompanionMarketDB.trades and WowCompanionMarketDB.trades[who]
-	if L and L.Positions and list then
-		for _, pos in ipairs(L.Positions(list)) do
-			if not pos.closed and pos.id then out.fund[#out.fund + 1] = pos end
-		end
 	end
 	return out
 end
@@ -1791,14 +1783,6 @@ function MK.list(ent)
 				MK.fill(r)
 				r.fill = nil
 				r.key, r.name = "up:" .. r.key, ("%s x%d"):format(r.name, a.n)
-				out[#out + 1] = r
-			end
-		end
-		if #y.fund > 0 then
-			out[#out + 1] = { heading = "The fund", right = tostring(#y.fund), key = "head:fund" }
-			for _, pos in ipairs(y.fund) do
-				local r = MK.row(pos.id, factsOf(pos.id))
-				r.key = "fund:" .. r.key
 				out[#out + 1] = r
 			end
 		end

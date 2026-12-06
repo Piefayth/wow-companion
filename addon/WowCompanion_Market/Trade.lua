@@ -24,15 +24,11 @@
 --             written by Mail.lua as each take lands
 --             (a seller's invoice is the sale: money after the cut, with the deposit back; a
 --             commodity listing sold out may never show as `sold`, measured 2026-11-30)
---   plan, revise, close: the fund's positions (Ledger.lua)
+--   any other addon's own lines, written through WC.Trade.Note(ev, t)
 -- Its money fields (MONEY, below) hold copper; every text of ours says them in coins, "3s10c".
 --
--- The fund (WC.Trade.Fund(name), the character the player trades with) plans each
--- position before buying it, and its buys must fit an open plan; nothing else is held to
--- a plan, and no sale, post, cancel or vendor is ever refused for one:
---   WC.Trade.Plan{ id=, units=, limit=, target=, hours= (or sellBy=), giveUp=, expect=, why=, tests= }
---   WC.Trade.Revise(pos, { target=, ..., why= })   WC.Trade.Close(pos, why)
---   WC.Trade.Ledger(who)                           each position: plan, revisions, what happened
+-- Another addon may refuse a purchase before anything is sent: WC.Trade.Gate(fn), fn(itemID, units,
+-- limit) -> ok, why; refused, the press is told why as any other refusal.
 --
 -- Presses (agents offer them; the record is read with WC.Trade.Text(n, who)). Whoever runs a press's
 -- macro may name itself first, in the same frame (WC.Trade.By(who): an errand step's button, its
@@ -61,10 +57,7 @@
 --     LiveText the same as text; a look now is our files' alone (ReadModel.lua, the `look` message)
 --   WCAHCancel(auctionID)          one of the player's listings
 
-local T = {}
-WC.Trade = T
--- copper said as coins, each named ("3s10c"): how every text of ours says money
-T.Coins = WC.TradeLedger.Coins
+local T = WC.Trade -- begun by Coins.lua
 
 local house
 local cancel   -- { auction, id, units, total, cost, at } until the house answers
@@ -99,87 +92,6 @@ local function find(ev, auction)
 	end
 end
 
--- The fund's plans ------------------------------------------------------------
-
-local Ledger = WC.TradeLedger
-
--- the character the player trades with ("First Last"); with a name, sets it
-function T.Fund(who)
-	if who then WowCompanionMarketDB.fund = who end
-	return WowCompanionMarketDB.fund
-end
-
-local function need(t, key, kind)
-	local v = t[key]
-	if kind == "number" and not (type(v) == "number" and v >= 0) then return key .. " (copper or units, a number)" end
-	if kind == "string" and not (type(v) == "string" and v ~= "") then return key .. " (words)" end
-end
-
--- a position for the character logged in: returns what the record now says of it, or why not
-function T.Plan(p)
-	local missing = {}
-	for _, k in ipairs({ "id", "units", "limit", "target", "giveUp" }) do missing[#missing + 1] = need(p, k, "number") end
-	for _, k in ipairs({ "expect", "why" }) do missing[#missing + 1] = need(p, k, "string") end
-	local sellBy = p.sellBy or (type(p.hours) == "number" and time() + p.hours * 3600)
-	if not sellBy then missing[#missing + 1] = "hours (or sellBy, a time)" end
-	if #missing > 0 then return "Not planned: it needs " .. table.concat(missing, ", ") .. "." end
-	local list = trades()
-	local open = Ledger.Open(list, p.id)
-	if open then return ("Not planned: position %d holds %s open; revise or close it."):format(open.pos, name(p.id)) end
-	local pos = Ledger.Next(list)
-	note("plan", { pos = pos, id = p.id, units = p.units, limit = p.limit, target = p.target, sellBy = sellBy,
-		giveUp = p.giveUp, expect = p.expect, why = p.why, tests = type(p.tests) == "string" and p.tests or nil })
-	return T.Ledger(nil, 0)
-end
-
-local REVISABLE = { units = "number", limit = "number", target = "number", sellBy = "number", giveUp = "number", expect = "string",
-	tests = "string" }
-
--- changes to an open position's plan, with why: its earlier plan stays in the record
-function T.Revise(pos, changes)
-	if type(changes) ~= "table" or not (type(changes.why) == "string" and changes.why ~= "") then
-		return "Not revised: say why."
-	end
-	local list = trades()
-	local found
-	for _, p in ipairs(Ledger.Positions(list)) do if p.pos == pos then found = p end end
-	if not found or found.closed then return ("Not revised: no open position %s."):format(tostring(pos)) end
-	local t = { pos = pos, why = changes.why }
-	if type(changes.hours) == "number" then t.sellBy = time() + changes.hours * 3600 end
-	for k, kind in pairs(REVISABLE) do
-		if changes[k] ~= nil then
-			if type(changes[k]) ~= kind then return ("Not revised: %s is a %s."):format(k, kind) end
-			t[k] = changes[k]
-		end
-	end
-	note("revise", t)
-	return T.Ledger(nil, 0)
-end
-
-function T.Close(pos, why)
-	if not (type(why) == "string" and why ~= "") then return "Not closed: say why." end
-	local open
-	for _, p in ipairs(Ledger.Positions(trades())) do if p.pos == pos and not p.closed then open = p end end
-	if not open then return ("Not closed: no open position %s."):format(tostring(pos)) end
-	note("close", { pos = pos, why = why })
-	return T.Ledger(nil, 0)
-end
-
--- `who`'s positions as text (nil: the character logged in), with the newest `closed`
--- closed ones (default 5)
-function T.Ledger(who, closed)
-	who = who or me()
-	local list = (WowCompanionMarketDB.trades or {})[who] or {}
-	local home = WC.Market.Home()
-	local cut = WC.Market.Cut(home)
-	local scan = WC.Market.Latest(home)
-	-- gold: live when it is the one logged in, else as that character last had it
-	-- (WowCompanionMarketDB.gold, kept below)
-	local gold = who == me() and GetMoney() or (WowCompanionMarketDB.gold or {})[who]
-	return Ledger.Text(list, { name = name, money = money, now = time(), cut = cut, closed = closed, gold = gold,
-		scanAt = scan and scan.taken })
-end
-
 -- Who pressed: named in the frame of the press (T.By), taken by the press made in it
 local named
 function T.By(who) named = { who = who, at = GetTime() } end
@@ -196,6 +108,10 @@ local function bought(id, units, total, isCommodity)
 	WC.Send("AH_BOUGHT", id, units)
 end
 
+-- what may refuse a purchase before anything is sent (T.Gate)
+local gates = {}
+function T.Gate(fn) gates[#gates + 1] = fn end
+
 -- The one purchase path (PurchaseModel.lua): one purchase open at a time, every step in the record
 local purchase = WC.PurchaseModel.New({
 	ah = C_AuctionHouse, clock = GetTime, gold = GetMoney, name = name, coins = money, by = pressedBy,
@@ -210,9 +126,12 @@ local purchase = WC.PurchaseModel.New({
 	end,
 	say = function(text) WC.Say(text) end,
 	send = WC.Send,
-	fits = function(id, units, limit)
-		if T.Fund() ~= me() then return true end
-		return Ledger.Fits(trades(), id, units, limit)
+	gate = function(id, units, limit)
+		for _, fn in ipairs(gates) do
+			local ok, why = fn(id, units, limit)
+			if not ok then return false, why end
+		end
+		return true
 	end,
 	-- an item's listings, every version's (the reads' LookItem: Blizzard's buy flow)
 	search = function(id, done) T.LookItem(id, function(l, why) done(l and l.rows, why) end) end,
@@ -223,7 +142,7 @@ local purchase = WC.PurchaseModel.New({
 -- only (nil: the one logged in): the other addons read the record through these, never the save
 function T.Me() return me() end
 function T.Record(who) return trades(who) end
--- a line in this character's record (Mail.lua's collected)
+-- a line in this character's record, forward only (Mail.lua's collected; any addon's own lines)
 function T.Note(ev, t) return note(ev, t) end
 
 -- the purchase open: { id, n, limit, total (once priced), auctionID (a listing), state, at }
@@ -485,8 +404,8 @@ end
 
 -- a record entry's fields as text, `k=v` sorted, its money in coins (MONEY: the record's
 -- fields that hold copper, as the header above lists them)
-local MONEY = { each = true, total = true, cost = true, deposit = true, money = true, limit = true, target = true,
-	giveUp = true, cheapest = true, buyout = true, bid = true, minBid = true, expect = true }
+local MONEY = { each = true, total = true, cost = true, deposit = true, money = true, limit = true,
+	cheapest = true, buyout = true, bid = true, minBid = true, expect = true }
 local function fields(t, skip)
 	local parts = {}
 	for k, v in pairs(t) do
@@ -590,9 +509,8 @@ f:SetScript("OnEvent", function(_, event, a, b)
 		wipe(skipped)
 		wipe(listed)
 	elseif event == "PLAYER_LOGIN" or event == "PLAYER_MONEY" then
-		-- each character's gold at every change, for the fund's ledger read from another
-		-- character and on the PC (tools/market.py visit); GetMoney() at
-		-- PLAYER_LOGOUT answered 0 for every character (2026-12-02)
+		-- each character's gold at every change, read from another character and on the PC;
+		-- GetMoney() at PLAYER_LOGOUT answered 0 for every character (2026-12-02)
 		WowCompanionMarketDB.postTrace = nil -- the one-post trace before the record held every step
 		WowCompanionMarketDB.gold = WowCompanionMarketDB.gold or {}
 		WowCompanionMarketDB.gold[me()] = GetMoney()

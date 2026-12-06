@@ -367,7 +367,7 @@ fn command_of(claude: &std::path::Path, slot: &str) -> Command {
 }
 
 /// `reflect <slot> <said> [thinking model] [turn model]`: a scan's request run by hand
-/// (tools/replay.py), with no job in the game: the conversation's thinking time, then its
+/// (a replay among them), with no job in the game: the conversation's thinking time, then its
 /// own turn, each on its model if given. What each does is printed and nothing is sent;
 /// the thinking's stream is kept in `think-<slot>.log`, the turn goes on the slot's thread.
 pub(crate) fn reflect(slot: &str, setup: &str, said: &str, thinking: Option<&str>, turn: Option<&str>) -> io::Result<()> {

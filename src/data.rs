@@ -1,5 +1,5 @@
 //! The player's data, `player/` in the companion's folder: their profile and findings,
-//! each conversation's notes and journal, the paper funds, the agents' modules
+//! each conversation's notes and journal, the agents' modules
 //! (`player/modules/`, src/modules.rs). It is a git repository of its own, apart from
 //! the source and never shipped, so nothing an agent keeps exists only once (the
 //! journals, notes and modules were lost to one deletion, 2026-12-02).

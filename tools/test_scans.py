@@ -5,7 +5,7 @@ in a home of their own (a temporary LOCALAPPDATA; the client is made up too):
 
 The shape and band numbers, the bands narrowed by the fetch's lag (market.py's band rule
 then auctions.py's own), one count for a scan and a snapshot within a minute, what is
-kept, and board, dips, history, sales, visit and the paper fund run on them."""
+kept, and board, dips, history, sales and visit run on them."""
 import contextlib
 import gzip
 import io
@@ -21,10 +21,10 @@ os.environ.pop("WC_MARKET_AS_OF", None)
 os.environ.pop("WOW_COMPANION_SLOT", None)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auctions  # noqa: E402
+import items  # noqa: E402
 import market  # noqa: E402
-import paper  # noqa: E402
 
-paper.items.every = lambda: {}  # the made-up market's items are named by none: names are not under test here
+items.every = lambda: {}  # the made-up market's items are named by none: names are not under test here
 
 BASE = os.path.join(HOME, "wow-companion")
 H = 3600
@@ -175,24 +175,7 @@ def check_tools():
     out = quiet(market.sales, "Horde")
     assert out.startswith("Horde: scans 1.0 h apart"), out
     out = quiet(market.visit, "zz-test-scans")
-    assert "No fund named yet" in out, out
-    # the paper fund buys from a snapshot's book: the stack at 70 first, then 100s
-    fund = paper.Fund({"start": 100000, "acts": [
-        {"ev": "plan", "at": T0 + 19 * H + 60, "pos": 1, "id": 100, "units": 6, "limit": 100, "target": 120,
-         "giveUp": 60, "sellBy": T0 + 40 * H, "expect": "made up", "why": "test"},
-        {"ev": "buy", "at": T0 + 19 * H + 120, "id": 100, "units": 6, "limit": 100}]}, T0 + 19 * H + 600)
-    assert fund.gold == 100000 - (4 * 70 + 2 * 100) and fund.bags[100] == 6, (fund.gold, fund.bags, fund.notes)
-    # a post's deposit is the vendor price's (tools/items.py): one no source says refuses the post, never 0
-    acts = [{"ev": "plan", "at": T0 + 19 * H + 60, "pos": 1, "id": 100, "units": 6, "limit": 100, "target": 120,
-             "giveUp": 60, "sellBy": T0 + 40 * H, "expect": "made up", "why": "test"},
-            {"ev": "buy", "at": T0 + 19 * H + 120, "id": 100, "units": 6, "limit": 100},
-            {"ev": "post", "at": T0 + 19 * H + 180, "id": 100, "units": 6, "each": 60, "length": 2, "auction": 7}]
-    for sell, posted in ((None, False), (10, True)):
-        paper.items.every = lambda sell=sell: {100: paper.items.Item(100, "live", "Made Up", *(None,) * 4, sell,
-                                                                     *(None,) * 8, "")}
-        fund = paper.Fund({"start": 100000, "acts": acts}, T0 + 19 * H + 600)
-        assert (7 in fund.lots) == posted, (sell, fund.lots, fund.notes)
-        assert posted or any("deposit is unknown" in n for _, n in fund.notes), fund.notes
+    assert "Journal (" in out, out
 
 
 MARKET_STANDIN = r"""

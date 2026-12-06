@@ -50,7 +50,7 @@ player: a new preference goes in the profile, never here; what their own play ta
 `player/findings.md` (a section per `agent/` topic file), how their copies of other addons
 differ from stock in `player/integrations-notes.md`. `player/` never ships and is not in this
 repository: it is **the player's data, a git repository of its own** (`src/data.rs`: profile,
-findings, notes, journals, paper funds, the agents' modules, the agents' evals in
+findings, notes, journals, the agents' modules, the agents' evals in
 `player/evals/` (`tools/eval.py`), their own addons in `player/addons/` (installed by hand),
 the developers' research in `player/research/`), committed by the companion when an agent's
 run ends and by the watcher every 5 minutes; every path to it is `data::dir()` or `game.DATA`
@@ -288,7 +288,7 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
 - Every tool finds the game's folder and the house it reads through `tools/game.py`, never a
   path or a faction written into it; importing it puts the tools' packages
   (`tools/requirements.txt`) in reach. The offline tools (`market.py`, `auctions.py`,
-  `farm.py`, `gamedata.py`, `recipes.py`, `journal.py`, `harvest.py`, `replay.py`...) each say what they do in
+  `farm.py`, `gamedata.py`, `recipes.py`, `journal.py`, `harvest.py`...) each say what they do in
   their docstring. **Every item question is `tools/items.py`'s** (the shipped tables, the server's
   rows the client cached over them, the ItemProbe's answers; `tools/test_items.py` fails a tool
   that reads the item tables itself). **Blizzard's auction data**: Nothing kept past 30 days (Blizzard's terms);
@@ -374,8 +374,8 @@ tools or wakes is judged by whether it widens or narrows what they consider.
 - **Fix the setup, never the decision.** A Dev message never tells an agent what to do in its
   own domain (make a position, buy, look somewhere); when an agent misses, find what in its
   rules, tools or wakes made the miss natural. "Don't tip it off" means no message at all.
-- **Judged by evidence, not one answer**: evals, the replay (`tools/replay.py`, with a paper
-  fund, `tools/paper.py`), the ledger and journal over weeks.
+- **Judged by evidence, not one answer**: evals, replays of past wakes (`WC_MARKET_AS_OF`,
+  `reflect`), the trade record and journal over weeks.
 
 ## Rules for game code
 

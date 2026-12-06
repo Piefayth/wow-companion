@@ -5,7 +5,7 @@ which an agent read 100 times too high (310 copper as "3g10s", 2026-12-05).
 
     python -I tools/test_money_words.py
 
-Also: tools/game.py's money and Ledger.lua's Coins (the game's text: the record, the ledger,
+Also: tools/game.py's money and Coins.lua's T.Coins (the game's text: the record,
 a Look) say the same words for the same copper, and game.copper reads them back. A file's
 column that moves with the prices must say copper in its name (`_copper`, `copper_day`)."""
 import contextlib
@@ -89,17 +89,6 @@ def run(k, t0):
         out["board"] = said
         out["board file"] = open(said.split("one row each: ")[1].split("\n")[0], encoding="utf-8").read()
         out["gone"] = quiet(auctions.gone, ["100", "200"], "Horde")
-        # the ledger as the game writes it (Ledger.lua through lupa)
-        record = [
-            {"ev": "plan", "at": t0 + H, "pos": 1, "id": 100, "units": 20, "limit": 140 * k, "target": 171 * k,
-             "giveUp": 120 * k, "sellBy": t0 + 40 * H, "expect": "e", "why": "w"},
-            {"ev": "bought", "at": t0 + 2 * H, "id": 100, "units": 20, "total": 2743 * k, "commodity": True},
-            {"ev": "posted", "at": t0 + 3 * H, "auction": 7, "id": 100, "name": "Thing", "units": 20,
-             "each": 167 * k, "length": 2, "deposit": 41 * k},
-            {"ev": "revise", "at": t0 + 4 * H, "pos": 1, "target": 163 * k, "why": "w"},
-            {"ev": "collected", "at": t0 + 5 * H, "kind": "seller", "name": "Thing", "count": 20, "money": 3173 * k},
-        ]
-        out["ledger"] = market.ledger_text(record, 51173 * k, t0 + 19 * H)
         # a journal's floor prediction, scored and shown
         jdir = os.path.join(home, "journal")
         os.makedirs(jdir)
@@ -149,9 +138,9 @@ def check_formatters(failures):
     from lupa import luajit21
     lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
     lua.execute("WC = {} date = os.date")
-    lua.execute(open(os.path.join(os.path.dirname(TOOLS), "addon", "WowCompanion_Market", "Ledger.lua"),
+    lua.execute(open(os.path.join(os.path.dirname(TOOLS), "addon", "WowCompanion_Market", "Coins.lua"),
                      encoding="utf-8").read())
-    coins = lua.eval("WC.TradeLedger.Coins")
+    coins = lua.eval("WC.Trade.Coins")
     for c in [0, 1, 99, 100, 101, 310, 9999, 10000, 10001, 31046, 62046, 1000000, 123456789, -310, -1, 2.5, 99.5,
               -2.5, 0.4, 13759.5]:
         py, lu = game.money(c), coins(c)
@@ -191,7 +180,7 @@ if __name__ == "__main__":
         for x, y in zip(a, b):
             if x != y:
                 failures.append(f"{name}: money said bare:\n    {x}\n    {y}")
-    if any("<coins>" not in words(got[0][name]) for name in ("dips", "ledger", "gone", "history", "journal", "craft")):
+    if any("<coins>" not in words(got[0][name]) for name in ("dips", "gone", "history", "journal", "craft")):
         failures.append("the made-up market said no money at all: the test tests nothing")
     if failures:
         print("\n".join(failures))

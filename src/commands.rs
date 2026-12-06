@@ -77,7 +77,7 @@ const COMMANDS: &[Command] = &[
         [addons, spoken, keep] => Some(requests::think(Path::new(addons), spoken, Some(Path::new(keep)))),
         _ => None,
     }),
-    command("reflect", "<conversation> <said> [model] [think model]", "a scan's request (thinking time, then the turn) by hand: tools/replay.py", |a| match a {
+    command("reflect", "<conversation> <said> [model] [think model]", "a scan's request (thinking time, then the turn) by hand, with no job in the game", |a| match a {
         [slot, said, models @ ..] if models.len() <= 2 => {
             let addons = Settings::load().get("addons").map(PathBuf::from).unwrap_or_default();
             let model = |n: usize| models.get(n).map(String::as_str).filter(|m| !m.is_empty());

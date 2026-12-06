@@ -77,7 +77,7 @@ and their DLLs, and the empty folders player/ and models/.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (26)
+## Tools (25)
 
 - tools/auctions.py
 - tools/audit.py
@@ -99,7 +99,6 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/luarules.py
 - tools/luarules_control.lua
 - tools/market.py
-- tools/paper.py
 - tools/perf.py
 - tools/plan.py
 - tools/recipes.py

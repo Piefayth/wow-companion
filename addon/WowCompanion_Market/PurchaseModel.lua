@@ -22,8 +22,8 @@
 -- pressed shows it.
 --
 -- g: ah (C_AuctionHouse), open() (the house), clock() (GetTime), gold() (GetMoney: nothing is sent past it), note(ev, t) (into the record, returns t), say(text),
--- send(msg, ...) (the bus: AH_BUY at each change), name(id), coins(c), fits(id, units, limit) -> ok, why
--- (the fund's plans; nil: anyone may buy), search(id, done) (the item's listings, every version's:
+-- send(msg, ...) (the bus: AH_BUY at each change), name(id), coins(c), gate(id, units, limit) -> ok, why
+-- (refused before anything is sent, why told; nil: anyone may buy), search(id, done) (the item's listings, every version's:
 -- done(rows, why), rows { each, units, mine, auctionID, link } or nil with why), after(s, fn),
 -- by() (who pressed, named in this press's frame; nil: not said).
 
@@ -123,8 +123,8 @@ function P.New(g)
 			g.say(("Still asking the house about %s."):format(g.name(b.id)))
 			return
 		end
-		if g.fits then
-			local ok, why = g.fits(id, n, limit)
+		if g.gate then
+			local ok, why = g.gate(id, n, limit)
 			if not ok then return refuse(by, ("Not bought: %s: %s."):format(g.name(id), why), why) end
 		end
 		if b then m.Cancel("another") end
@@ -182,8 +182,8 @@ function P.New(g)
 			g.say(("Still buying %s: the house has not answered."):format(g.name(b.id)))
 			return
 		end
-		if g.fits then
-			local ok, why = g.fits(id, 1, buyout)
+		if g.gate then
+			local ok, why = g.gate(id, 1, buyout)
 			if not ok then return refuse(by, ("Not bought: %s: %s."):format(g.name(id), why), why) end
 		end
 		if buyout > g.gold() then

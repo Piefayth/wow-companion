@@ -36,9 +36,7 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     `python -I tools/test_purchase.py`; `MailModel.lua` what the mail holds of the house's (the mailbox's own
     while it is open, else the record's as of its last opening; `WC.Mail.Waiting`), tested by
     `python -I tools/test_mail.py`;
-    `Ledger.lua` the fund's positions from that record (a plan per position, its revisions,
-    what happened; the fund's buys must fit an open plan, no exit is ever refused), pure,
-    tested by `python tools/test_ledger.py`; `Stats.lua` (tests on sales, `python tools/test_stats.py`); its prices are read
+    `Stats.lua` (tests on sales, `python tools/test_stats.py`); its prices are read
     on the Compendium's item pages (Price: now, usual, leaving a day; History, the Chart level) and its Market list
     (Yours, Most sold, Under and Over usual, All), drawn by Core's `Chart.lua` (`WC.Chart`, `python -I tools/test_chart.py`);
     `AuctionSearch.lua` the player's last search, `WCAHResults`).

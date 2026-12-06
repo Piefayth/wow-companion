@@ -197,7 +197,7 @@ def scenarios():
     check("the failed step's record has no why or by",
           any(t.get("step") == "failed" and t.get("why") == "200 quoted at 177c each, limit 149c" and t.get("by") == 832
               for t in record(lua)))
-    # refused before anything is sent: the house closed, the fund's plan; told the same way
+    # refused before anything is sent: the house closed, another addon's gate; told the same way
     lua = world()
     g = lua.globals()
     g.OPEN, g.BY = False, 833
@@ -206,10 +206,10 @@ def scenarios():
     check("a press away from the house started something", calls(lua) == [])
     lua = world()
     g = lua.globals()
-    g.G.fits = lambda id, n, limit: (False, "no open plan")
+    g.G.gate = lambda id, n, limit: (False, "no open plan")
     g.BY = 834
     g.M.Buy(3730, 1, 149)
-    check("a press the fund refuses not told: %r" % failures(lua), failures(lua) == [(834, "no open plan")])
+    check("a press a gate refuses not told: %r" % failures(lua), failures(lua) == [(834, "no open plan")])
     # bought: no failure told, and the bought record names who pressed
     lua = world()
     g = lua.globals()
