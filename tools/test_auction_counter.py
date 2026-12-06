@@ -48,7 +48,13 @@ local methods = {
 	GetFrameLevel = function() return 1 end, GetEffectiveScale = function() return 1 end,
 	GetVerticalScroll = function(s) return s.vs or 0 end, SetVerticalScroll = function(s, v) s.vs = v end,
 	GetVerticalScrollRange = function() return 0 end,
-	GetStringHeight = function() return 12 end, GetStringWidth = function(s) return #(s.text or "") * 6 end,
+	-- one line; words that wrap in a width (WRAPS: the panel-layout walk's) as many lines as they take
+	GetStringHeight = function(s)
+		if WRAPS and s.wraps and (s.w or 0) > 0 then return 12 * math.max(1, math.ceil(#(s.text or "") * 6 / s.w)) end
+		return 12
+	end,
+	SetWordWrap = function(s, on) s.wraps = on end,
+	GetStringWidth = function(s) return #(s.text or "") * 6 end,
 	GetUnboundedStringWidthForText = function(_, t) return #t * 6 end,
 	GetText = function(s) return s.text end, SetText = function(s, t) s.text = t end,
 	GetTextColor = function() return 1, 1, 1 end, GetAlpha = function(s) return s.alpha or 1 end,
@@ -234,7 +240,9 @@ Enum = { ItemClass = { Weapon = 2, Armor = 4 }, AuctionHouseError = { ItemNotFou
 	TooltipDataLineType = { Blank = 1, SellPrice = 11, ItemName = 22, Separator = 23 } }
 -- an item's tooltip: its first line its link, then a blank and its vendor price (never shown: the
 -- block leaves them out)
+TOOLTIPS = {} -- link -> a tooltip of its own (the panel-layout walk's long ones)
 C_TooltipInfo = { GetHyperlink = function(link)
+	if TOOLTIPS[link] then return { lines = TOOLTIPS[link] } end
 	return { lines = { { leftText = link, type = 22 }, { leftText = "Binds when equipped", type = 20 },
 		{ leftText = "Head", rightText = "Cloth", type = 21 }, { leftText = "", type = 1 }, { leftText = "Sell Price:", type = 11 } } }
 end }
@@ -426,6 +434,8 @@ local pad = PAGE.pad
 local function show() for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end end
 show()
 local tool = WC.AuctionBuying.tool
+-- the panel as tall as the window's Large size leaves it: every part of a panel has its room
+tool.detail:SetHeight(560)
 local out = {}
 -- a run of rows never holds pictures and glyphs both (Style.IconKind): every place drawn is asked
 out.mixed = ""
@@ -1089,7 +1099,8 @@ do
 		tool:Draw()
 		tool.Lines = real
 		local t = {}
-		local function four(c) return ("%s,%s,%s,%s"):format(c[1] or "-", c[2] or "-", c[3] or "-", c[4] or "-") end
+		local function one(v) return type(v) == "table" and v[1] or v or "-" end
+		local function four(c) return ("%s,%s,%s,%s"):format(one(c[1]), one(c[2]), one(c[3]), one(c[4])) end
 		for _, l in ipairs(said or {}) do
 			t[#t + 1] = tostring(l.text) .. (l.value and "=" .. l.value or "") .. (l.cells and "[" .. four(l.cells) .. "]" or "")
 				.. (type(l.cols) == "table" and "{" .. four(l.cols) .. "}" or "")
@@ -1978,6 +1989,133 @@ do
 	out.bid_preview = table.concat(t, ",")
 	OPEN = "Horde"
 end
+-- The panel's parts by what they measure (the player's photo, 2026-12-06: a pattern's tooltip on Sell,
+-- "big tooltips explode your layout"): with the longest tooltips the game has (a pattern: the recipe's
+-- lines and its product's; a set piece: its set's pieces and bonuses; a long Use text) and with none,
+-- at every height a panel has, the lines said and the chart are the same as with no item, nothing lies
+-- under the panel's foot, and the item is whole or scrolled to its end within its own area.
+do
+	local function words(n) return ("word "):rep(n) end
+	TOOLTIPS.pattern = { { leftText = "Pattern: Earthenweave Crown", type = 22 }, { leftText = "", type = 1 },
+		{ leftText = "Earthenweave Crown" }, { leftText = "Binds when equipped" }, { leftText = "Head", rightText = "Cloth" },
+		{ leftText = "64 Armor" }, { leftText = "+18 Spirit" },
+		{ leftText = "Equip: Increases healing done by up to 40 and damage done by up to 14 for all magical spells and effects." },
+		{ leftText = "Requires Level 56" }, { leftText = "You haven't collected this appearance" },
+		{ leftText = "Use: Teaches you how to craft Earthenweave Crown." },
+		{ leftText = "Bolt of Runecloth (6), Essence of Earth (3), Rune Thread" }, { leftText = "Requires Tailoring (260)" } }
+	TOOLTIPS.setpiece = { { leftText = "Lawbringer Chestguard", type = 22 }, { leftText = "Binds when picked up" },
+		{ leftText = "Chest", rightText = "Plate" }, { leftText = "749 Armor" }, { leftText = "+8 Strength" }, { leftText = "+26 Stamina" },
+		{ leftText = "+21 Intellect" }, { leftText = "+13 Spirit" }, { leftText = "+7 Fire Resistance" }, { leftText = "Durability 165 / 165" },
+		{ leftText = "Classes: Paladin" }, { leftText = "Requires Level 60" },
+		{ leftText = "Equip: Increases damage and healing done by magical spells and effects by up to 9." },
+		{ leftText = "Equip: Improves your chance to get a critical strike with spells by 1%." }, { leftText = "", type = 1 },
+		{ leftText = "Lawbringer Armor (0/8)" }, { leftText = "Lawbringer Belt" }, { leftText = "Lawbringer Boots" },
+		{ leftText = "Lawbringer Bracers" }, { leftText = "Lawbringer Chestguard" }, { leftText = "Lawbringer Gauntlets" },
+		{ leftText = "Lawbringer Helm" }, { leftText = "Lawbringer Legplates" }, { leftText = "Lawbringer Spaulders" }, { leftText = "", type = 1 },
+		{ leftText = "(3) Set: Increases the chance of triggering a Judgement of Light heal by 20%." },
+		{ leftText = "(5) Set: Improves your chance to get a critical strike with spells by 1%." },
+		{ leftText = "(8) Set: Gives the Paladin a chance on every melee hit to heal your party for 189 to 211." } }
+	TOOLTIPS.longuse = { { leftText = "Tome of Many Words", type = 22 }, { leftText = "Unique" },
+		{ leftText = "Use: " .. words(120) }, { leftText = "\"" .. words(60) .. "\"" } }
+	TOOLTIPS.plain = { { leftText = "Heavy Leather", type = 22 } }
+	local detail = tool.detail
+	local was = detail:GetHeight()
+	local kept = { PLAN = PLAN, LISTINGS = LISTINGS, visit = WC.AuctionVisit, hovered = tool.hovered }
+	WC.AuctionVisit = function() return {} end
+	WRAPS = true
+	-- what the panel says and where: its lines' words in order, its chart, the lowest top of anything shown in it
+	local function laid()
+		local said, lowest = {}, 0
+		local real = tool.Lines
+		tool.Lines = function(self, lines)
+			for _, l in ipairs(lines) do said[#said + 1] = tostring(l.text) .. "=" .. tostring(l.count or l.value) end
+			return real(self, lines)
+		end
+		tool:Draw()
+		tool.Lines = real
+		for _, r in ipairs(REGIONS) do
+			if r.parent == detail and r.kind == "FontString" and r.shown and r.points[1] and r.points[1][2] == detail then
+				lowest = math.min(lowest, r.points[1][5] or 0)
+			end
+		end
+		return table.concat(said, "|"), tool.chart:IsShown() and tool.chart:GetHeight() or nil, lowest
+	end
+	local faults, seen = {}, { whole = 0, scrolled = 0, none = 0 }
+	local function fault(...) if #faults < 8 then faults[#faults + 1] = table.concat({ ... }, " ") end end
+	local function walk(where, key, link)
+		for high = 140, 640, 20 do
+			detail:SetHeight(high)
+			local at = ("%s %s %d:"):format(where, link, high)
+			-- with no item: the panel's own parts
+			local tips = TOOLTIPS[link]
+			TOOLTIPS[link] = {}
+			tool.chosen = key
+			local bare, bareChart = laid()
+			TOOLTIPS[link] = tips
+			local said, chart, lowest = laid()
+			if said ~= bare then fault(at, "the lines changed with the item") end
+			if (chart ~= nil) ~= (bareChart ~= nil) then fault(at, "the chart", chart and "came" or "went", "with the item") end
+			if chart and chart < 110 then fault(at, "the chart under its least") end
+			local area, block = tool.itemArea, tool.itemBlock
+			local whole = WC.Style.TipHeight(WC.Style.ItemTip(link), tool.detailWidth - 6)
+			if area.shown then
+				local top = area.points[1][5]
+				if top - area.h < -high then fault(at, "the item's area runs under the panel's foot") end
+				if top > lowest - 12 then fault(at, "the item's area over the panel's lines") end
+				if chart and top > -chart then fault(at, "the item's area over the chart") end
+				if area.h == whole then
+					seen.whole = seen.whole + 1
+					if tool.itemMore.shown then fault(at, "whole, and shaded as if more were under it") end
+				else
+					seen.scrolled = seen.scrolled + 1
+					if area.h > whole then fault(at, "the item's area taller than the item") end
+					if not tool.itemMore.shown then fault(at, "more under it and no shade") end
+					-- the wheel reaches its last line, and no further
+					for _ = 1, 200 do area.scripts.OnMouseWheel(area, -1) end
+					if area:GetVerticalScroll() ~= whole - area.h then fault(at, "the wheel ends", tostring(area:GetVerticalScroll()), "of", tostring(whole - area.h)) end
+					if tool.itemMore.shown then fault(at, "at its end and still shaded") end
+					-- the same item drawn again keeps its place; another begins at its top
+					tool:Draw()
+					if area:GetVerticalScroll() ~= whole - area.h then fault(at, "a draw lost its place") end
+				end
+				if not (block.left[1] and block.left[1].shown) then fault(at, "its area with no lines") end
+			else
+				seen.none = seen.none + 1
+				if block.left[1] and block.left[1].shown then fault(at, "its lines with no area") end
+				if chart ~= bareChart then fault(at, "no item, and the chart not as with none") end
+			end
+		end
+	end
+	tool:Home()
+	for _, link in ipairs({ "pattern", "setpiece", "longuse", "plain" }) do
+		PLAN = { { key = "k", id = 4234, link = link, name = link, q = 20, p = 185, post = true, deposit = 12 } }
+		LISTINGS = { { auction = 7, id = 4234, link = link, units = 20, each = 185, status = "active", left = 7000 } }
+		tool:Home()
+		for _, it in ipairs(tool.items) do if it.key == "selling" then tool:Push(it.go) end end
+		walk("Sell", "sell:k", link)
+		tool:Home()
+		for _, it in ipairs(tool.items) do if it.key == "yours" then tool:Push(it.go) end end
+		walk("Posts", "auction:7", link)
+	end
+	-- another item begins at its top
+	detail:SetHeight(560)
+	PLAN = { { key = "a", id = 4234, link = "setpiece", name = "a", q = 1, p = 185, post = true }, { key = "b", id = 4234, link = "pattern", name = "b", q = 1, p = 185, post = true } }
+	tool:Home()
+	for _, it in ipairs(tool.items) do if it.key == "selling" then tool:Push(it.go) end end
+	tool.chosen = "sell:a"
+	tool:Draw()
+	tool.itemArea.scripts.OnMouseWheel(tool.itemArea, -1)
+	local moved = tool.itemArea:GetVerticalScroll()
+	tool.chosen = "sell:b"
+	tool:Draw()
+	out.item_scroll_next = ("%s then %s"):format(tostring(moved > 0), tostring(tool.itemArea:GetVerticalScroll()))
+	out.panel_layout = #faults == 0 and "held" or table.concat(faults, "; ")
+	out.panel_layout_seen = ("%s %s %s"):format(tostring(seen.whole > 0), tostring(seen.scrolled > 0), tostring(seen.none > 0))
+	WRAPS = nil
+	PLAN, LISTINGS, WC.AuctionVisit = kept.PLAN, kept.LISTINGS, kept.visit
+	detail:SetHeight(was)
+	tool:Home()
+end
 return out
 """
 
@@ -2566,6 +2704,10 @@ def main():
     want("a listing's own facts beside it", o["listing_facts"], "true,true")
     want("the buy is that very listing", o["pressed_listing"], "listing 501 95")
     want("a posted row named as a row to post is, its price at its right", o["posted"], "Light Leather x3|nil|true|refused")
+    want("the panel's parts by what they measure: long tooltips move no line and no chart, the item whole or scrolled in its own area",
+         o["panel_layout"], "held")
+    want("the walk met an item whole, one scrolled and a panel with no room for one", o["panel_layout_seen"], "true true true")
+    want("a scrolled item's place is its own: the next item begins at its top", o["item_scroll_next"], "true then 0")
     want("the item block laid again: nothing of the last lay stays", o["tip_relaid"], "clean")
     want("another panel laid after the item's: nothing of its block stays", o["tip_left_behind"], "clean")
     want("a posted row lit: its item in the panel, no tooltip floating", (o["posted_item"], o["posted_floats"]), ("item:2318", "hidden"))

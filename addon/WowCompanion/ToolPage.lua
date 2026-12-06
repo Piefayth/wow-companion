@@ -38,7 +38,8 @@
 -- after they are laid: list.tops, list.labelTops; undecorate = fn(tool) when another place is shown).
 -- An item: { key, name, detail, right, icon, atlas (icon is an atlas), label (a run's label over it),
 -- dim, tip (an item's link, or "item:<id>": while the row is lit or hovered, the item as the game shows
--- it, Style.ItemTip's block, under the panel's lines; on a place with no panel (layout "full") the
+-- it, Style.ItemTip's block, under the panel's lines in what they and the chart leave, scrolled within
+-- its own area when longer (tool:Lines); on a place with no panel (layout "full") the
 -- game's own tooltip beside the window),
 -- inline (its detail on its name's line), slab (a slab, Style.lua's row:SetSlab: a plan and its
 -- route), bar (a share: a bar behind it), mark (a colour: a bar
@@ -70,7 +71,7 @@
 -- Body face in gold, "dim" a caption, "good"/"bad" coloured; value in a column at the block's right; count
 -- a ladder's line: its price, its count in a column, its bar on a track), from tool.linesTop down in the
 -- picture column (under a picture of the panel's own, Errands' route); tool.chart (WC.Chart at the picture
--- column's top, over the lines, as tall as they leave; tool:ShowChart(on)).
+-- column's top, over the lines, as tall as they and the item leave; tool:ShowChart(on)).
 local S = WC.Style
 local PROGRESS = 18 -- the bar's height, at the well's top
 local PAD, END = S.HEAD_PAD, S.HEAD_END -- the header's title from the band's left end, its state from the right
@@ -79,6 +80,7 @@ local CHART_LEAST = 110 -- the least a panel's chart is worth drawing at
 local LINE_PITCH = 24 -- a panel's line and the room under it
 local TIP_GAP = 24 -- a row's item tooltip from the header band's right end: clear of the window's border
 local ITEM_GAP = 12 -- the panel's item block under its lines
+local ITEM_LEAST = 2 * S.TIP_PAD + 3 * S.TIP_LINE -- the least of a longer block that is shown: its name and two lines
 local tools = {}
 -- seconds cross is held for a press that spends or undoes at the house: a buy, an errand's buy, a
 -- cancel (the player: the cancel 2026-12-05, every buy 2026-12-06: never a tap)
@@ -237,26 +239,92 @@ function WC.ToolPage(p, home, name, messages, events)
 		return probe:GetStringWidth()
 	end
 	local layLines
-	local tipBlock = S.TipBlock(detail)
-	tool.itemBlock = tipBlock
+	-- The panel's item (the row's lit or hovered, else the place's own: its tip), Core's block in an
+	-- area of its own under the lines. The panel's parts by what they measure, in this order: its
+	-- lines keep their room, then the chart its least; the item has what they leave, whole where
+	-- that holds it (the chart then takes the rest), else that much of it, the rest scrolled to
+	-- within its area (the wheel; a shade at its foot while more is under it), and none where that
+	-- is under ITEM_LEAST. A long tooltip never moves a line or the chart (the player's photo of a
+	-- pattern on Sell, 2026-12-06: "big tooltips explode your layout").
+	local itemArea = CreateFrame("ScrollFrame", nil, detail)
+	local itemPage = CreateFrame("Frame", nil, itemArea)
+	itemPage:SetSize(1, 1)
+	itemArea:SetScrollChild(itemPage)
+	itemArea:Hide()
+	local itemMore = detail:CreateTexture(nil, "OVERLAY")
+	itemMore:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
+	itemMore:SetPoint("BOTTOMLEFT", itemArea, "BOTTOMLEFT")
+	itemMore:SetPoint("BOTTOMRIGHT", itemArea, "BOTTOMRIGHT")
+	itemMore:SetHeight(24)
+	itemMore:Hide()
+	local tipBlock = S.TipBlock(itemPage)
+	tool.itemBlock, tool.itemArea, tool.itemMore = tipBlock, itemArea, itemMore
+	local function itemScroll(to)
+		local most = math.max(0, itemPage:GetHeight() - itemArea:GetHeight())
+		to = math.min(most, math.max(0, to))
+		itemArea:SetVerticalScroll(to)
+		itemMore:SetShown(to < most)
+	end
+	itemArea:EnableMouseWheel(true)
+	itemArea:SetScript("OnMouseWheel", function(self, delta) itemScroll(self:GetVerticalScroll() - delta * 2 * S.TIP_LINE) end)
+	local itemLaid -- the item its area last showed: another begins at its top
+	-- the item's area from y down, high tall (nil: none)
+	local function layItem(self, y, high)
+		local lines = high and self.itemLines
+		if not lines then
+			itemLaid = nil
+			tipBlock:Hide()
+			itemArea:Hide()
+			itemMore:Hide()
+			return
+		end
+		local width = self.detailWidth - 6
+		itemArea:ClearAllPoints()
+		itemArea:SetPoint("TOPLEFT", detail, "TOPLEFT", 0, y)
+		itemArea:SetSize(width, high)
+		itemPage:SetSize(width, S.TipHeight(lines, width))
+		itemArea:Show()
+		tipBlock:Set(lines, 0, 0, width)
+		itemScroll(itemLaid == self.itemTip and itemArea:GetVerticalScroll() or 0)
+		itemLaid = self.itemTip
+	end
 	-- how many lines the panel holds at a line's pitch (a place cuts what matters least to fit:
 	-- Sell's ladder its far rungs, so what the post pays never falls off the panel)
 	function tool:LinesFit() return math.floor(detail:GetHeight() / LINE_PITCH) end
 	-- the same for a table's rows, and what a ruled line's room costs of one
 	function tool:TableFit() return detail:GetHeight() / TABLE_PITCH, TABLE_GAP / TABLE_PITCH end
 	function tool:Lines(list)
-		-- the chart over the lines takes the height they leave (a third of the panel, it left the
-		-- panel's lower half empty): the lines laid, then the chart sized and the lines laid under it;
-		-- where they leave it less than CHART_LEAST it gives way to them (at Medium Sell's facts
-		-- ran on out of the panel under a chart that kept its third)
-		local fits = not self.linesTop and self.chart:IsShown()
-		if fits then self.chart:SetHeight(CHART_LEAST) end
+		-- the chart over the lines takes the height they and the item leave (a third of the panel, it
+		-- left the panel's lower half empty): the lines laid, then the chart sized and the lines laid
+		-- under it; where the lines leave it less than CHART_LEAST it gives way to them (at Medium
+		-- Sell's facts ran on out of the panel under a chart that kept its third)
+		local charted = not self.linesTop and self.chart:IsShown()
+		if charted then self.chart:SetHeight(CHART_LEAST) end
 		local foot = layLines(self, list)
-		if fits then
-			local spare = detail:GetHeight() + foot - S.CLEAR
-			if spare < 0 then self.chart:Hide() else self.chart:SetHeight(CHART_LEAST + spare) end
-			if spare < 0 or spare > 1 then layLines(self, list) end
+		local spare = detail:GetHeight() + foot - S.CLEAR
+		if charted and spare < 0 then
+			self.chart:Hide()
+			charted = false
+			foot = layLines(self, list)
+			spare = detail:GetHeight() + foot - S.CLEAR
 		end
+		local high
+		if self.itemLines then
+			local whole = S.TipHeight(self.itemLines, self.detailWidth - 6)
+			local gap = (#list > 0 or charted) and ITEM_GAP or 0
+			high = math.min(whole, spare - gap)
+			if high < math.min(whole, ITEM_LEAST) then
+				high = nil
+			else
+				foot, spare = foot - gap, spare - gap - high
+			end
+		end
+		if charted and spare > 1 then
+			self.chart:SetHeight(CHART_LEAST + spare)
+			layLines(self, list)
+			foot = foot - spare
+		end
+		layItem(self, foot, high)
 	end
 	function layLines(self, list)
 		local parent, x0 = detail, 0
@@ -488,15 +556,6 @@ function WC.ToolPage(p, home, name, messages, events)
 		closeBox(y + 2)
 		for j = boxes + 1, #tableBoxes do tableBoxes[j]:Hide() end
 		for i = #list + 1, #pool do hideLine(pool[i]) end
-		-- the shown row's item under the lines: its tooltip's own lines, Core's block
-		local lines = self.itemTip and S.ItemTip(self.itemTip)
-		if lines and #lines > 0 then
-			if #list > 0 then y = y - ITEM_GAP end
-			tipBlock:Set(lines, x0, y, width)
-			y = y - S.TipHeight(lines, width)
-		else
-			tipBlock:Hide()
-		end
 		return y
 	end
 
@@ -980,7 +1039,10 @@ function WC.ToolPage(p, home, name, messages, events)
 		if self.hovered and WC.Mouse() then
 			for _, it in ipairs(items) do if it.key == self.hovered then shown = it break end end
 		end
+		-- its lines read once, before the panel is laid
 		self.itemTip = self.layout ~= "full" and shown and shown.tip or nil
+		local tipLines = self.itemTip and S.ItemTip(self.itemTip)
+		self.itemLines = tipLines and #tipLines > 0 and tipLines or nil
 		if place.panel then place.panel(self, shown) else self:Lines({}) end
 		overflow()
 		if at then inView(at) end
