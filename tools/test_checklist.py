@@ -623,7 +623,14 @@ end"""
 
 def check_flags(lua, M, Rec, check):
     """3: every boolean (Model.lua's FLAGS), a field or a row's value, read back as the true or false
-    it was written, false never a "0" (a true value in Lua)"""
+    it was written, false never a "0" (a true value in Lua); a word with spaces (SPACED: a trainer
+    row's profession) read back with its spaces"""
+    got = []
+    rec = {"kind": "trainer", "npc": 1, "rows": [{"spell": 1, "profession": "First Aid"}]}
+    Rec.Read(M.Line(to_lua(lua, {"kind": "session", "time": 1, "schema": SCHEMA}), 0) + "\n" + M.Line(to_lua(lua, rec), 1),
+             lambda r, t: got.append(plain(r)))
+    said = got[-1]["rows"][0].get("profession")
+    check(said == "First Aid", "3: a trainer row's profession written 'First Aid' read back %r" % said)
     flags = set(plain(M.FLAGS))
     for kind, fields in plain(M.FIELDS).items():
         fields = list(fields.values()) if isinstance(fields, dict) else fields

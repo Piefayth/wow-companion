@@ -47,8 +47,9 @@ local M = H.Model
 -- unit's life (Edges.lua's number once its plate had shown: a target sighting goes on that life); 21
 -- edge's speed and runspeed; 22 edge's mine (the player's target or a soft target: its plate reaches
 -- farther); 23 the soft line (Soft.lua: each change of a soft target, with the player's facing, the
--- arc and range it was chosen within)
-local SCHEMA = 23
+-- arc and range it was chosen within); 24 a trainer row's profession (GetTrainerServiceSkillLine: the
+-- skill line it teaches, as the game names it)
+local SCHEMA = 24
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}

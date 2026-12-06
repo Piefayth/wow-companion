@@ -153,6 +153,7 @@ WORDS = {
     "as": [None, None, "taxi", "ghost"],
     "instance.type": ["none", "none", "party", "raid", "pvp"],
     "trainer.type": [0, 2, 3],
+    "trainer.rows.profession": ["Fishing", "First Aid"],
     "class": ["normal", "elite", "rare", "rareelite", "worldboss", "trivial", "minus"],
     "log.rows.state": ["ready", "active", "failed"],
     "offer.rows.state": ["offer", "active", "ready", "available", "complete"],

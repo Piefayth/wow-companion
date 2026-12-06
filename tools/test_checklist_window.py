@@ -1620,6 +1620,11 @@ do
 		for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
 			for _, e in pairs(t) do
 				local a = FX.answers(e, p)
+				-- Profession trainers is a level (its professions, doors): the things on it are the
+				-- trainers that may teach one whose lessons named none, unchecked
+				if p.key == "profession" then
+					a = (e.npc and B.Holds(e, "trainer") and C.BookM.mayTeachProfessions(e) and not next(FX.professionsOf(e))) and "unchecked" or "no"
+				end
 				if a ~= "no" then want_[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = a n = n + 1 end
 			end
 		end
@@ -1640,7 +1645,7 @@ do
 					if not a then problem("find: %s under the %s need", r.key, p.key)
 					elseif (a == "unchecked") ~= ((head or ""):find("^Not checked yet") ~= nil) then
 						problem("find: %s (%s) under %s in the %s need", r.key, a, tostring(head), p.key)
-					elseif a == "unchecked" and not (r.right or ""):find("^" .. B.FACTS[p.fact].check:lower()) then
+					elseif a == "unchecked" and not (r.right or ""):find("^" .. (p.key == "profession" and "open its lessons" or B.FACTS[p.fact].check:lower())) then
 						problem("find: unchecked %s in the %s need says %q, not what would check it", r.key, p.key, tostring(r.right))
 					end
 				end
@@ -1802,7 +1807,10 @@ def planted(lua, M):
         {"kind": "life", "life": 2, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000B"},
         sighted(7, 250, 300, reaction=2, attack=True),
         {"kind": "trainer", "npc": 9, "map": 77, "x": 500, "y": 500, "filtered": True, "reaction": 5,
-         "rows": [{"spell": 900, "cost": 10, "level": 5, "state": "available"}]},
+         "rows": [{"spell": 900, "cost": 10, "level": 5, "state": "available", "profession": "Fishing"}]},
+        # a trainer whose lessons named no profession (read before schema 24): not checked yet
+        {"kind": "trainer", "npc": 14, "map": MAP, "x": 640, "y": 640, "reaction": 5,
+         "rows": [{"spell": 901, "cost": 10, "level": 5, "state": "available"}]},
         sighted(12, 450, 450),
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 13, "map": MAP, "x": 150, "y": 850},
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 13, "map": MAP, "x": 850, "y": 150},
@@ -2225,6 +2233,37 @@ local _, dtLevel = rowsOf("npc:901", "Source (Drop Tables)")
 if not dtLevel:find("cdt:level=10-12", 1, true) then problem("the wolf's Source (Drop Tables): %s", dtLevel) end
 local _, side7 = rowsOf("quest:777", "Quest (others)")
 if not side7:find("cq:side=Horde", 1, true) then problem("quest 777's side: %s", side7) end
+-- Home's Profession trainers, a level: each profession some trainer teaches (ours: its lessons' own
+-- line; theirs: the pack's line of their lessons' need, named by the game), a door to its trainers;
+-- the trainers that may teach one whose lessons named none not checked yet, saying what would tell
+local level = {}
+for _, it in ipairs(M.professionLevel({ place = C.BookPlaces.list("pick", "profession") })) do
+	level[#level + 1] = (it.heading and ("#" .. it.heading) or it.key) .. "=" .. (it.right or "")
+end
+local said = table.concat(level, ",")
+for _, want in ipairs({ "prof:Fishing=1 trainer", "prof:Leatherworking=1 trainer", "#Not checked yet=", "npc:14=open its lessons" }) do
+	if not said:find(want, 1, true) then problem("Profession trainers lacks %s: %s", want, said) end
+end
+UI.push(C.BookPlaces.list("profession", "Fishing", "Fishing trainers"))
+frames(2)
+local fishers = {}
+for _, it in ipairs(UI.items) do if it.key then fishers[#fishers + 1] = it.key end end
+if not table.concat(fishers, ","):find("npc:9", 1, true) then problem("Fishing trainers: %s", table.concat(fishers, ",")) end
+while C.BookNav:Depth() > 1 do UI.pop() end
+-- Find: "<Profession> trainer"
+local FXp = C.BookFind
+for _, case in ipairs({ { "fishing trainer", 9 }, { "leatherworking trainer", 900 } }) do
+	FXp.search(case[1])
+	for _ = 1, 200 do
+		frames(1)
+		if not FXp.job and FXp.built then break end
+	end
+	local found
+	for _, l in ipairs(FXp.top or {}) do if l.e and l.e.npc == case[2] then found = true end end
+	if not found then problem("searching %q found no trainer %d", case[1], case[2]) end
+	FXp.search("")
+	frames(1)
+end
 -- a quest line the game does not name: no row (never a bare ID)
 local _, six = rowsOf("quest:6", "Quest")
 if six:find("q:line", 1, true) then problem("quest 6's unnamed line shown: %s", six) end

@@ -1024,6 +1024,7 @@ function FX.fields(e)
 		if B.Holds(e, kind) then f.service[#f.service + 1] = word end
 	end
 	if B.Fact(e, "repair") then f.service[#f.service + 1] = "Repairs" end
+	for name in pairs(FX.professionsOf(e)) do f.service[#f.service + 1] = name .. " trainer" end
 	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do item(w.item, f.ware) end
 	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do
 		if w.item then item(w.item, f.lesson)
@@ -1972,6 +1973,91 @@ local function pickList(ent, p)
 	end, pickGroup, not pending)
 	return M.grouped(items, o, PICK_GROUPS), pending
 end
+
+-- The professions a trainer teaches, by the game's name of each: { [name] = "ours" | "theirs" }, ours
+-- the lines its lessons were read teaching (Harvest's profession, schema 24), theirs the skill line
+-- other players' lessons of it need (Claims' Trainer, the pack's lines, named by the game)
+FX.lineNames = {}
+function FX.professionsOf(e)
+	local out = {}
+	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do
+		if w.profession then out[w.profession] = "ours" end
+	end
+	local t = e.npc and C.Claims.Trainer(e.npc)
+	for _, w in ipairs(t and t.rows or {}) do
+		if w.skill then
+			if FX.lineNames[w.skill] == nil then FX.lineNames[w.skill] = R.SkillLineName(w.skill) or false end
+			local name = FX.lineNames[w.skill]
+			if name and not out[name] then out[name] = "theirs" end
+		end
+	end
+	return out
+end
+-- whether e is a trainer that may teach professions: one whose kind is a profession trainer's, or no
+-- record of ours has said its kind (others' word for it aside)
+function M.mayTeachProfessions(e)
+	if not B.Holds(e, "trainer") then return false end
+	local k = B.Fact(e, "trainerType")
+	if k == nil then k = B.Claimed(e, "trainerType") end
+	return k == nil or k == TRAINER.profession
+end
+-- Home's Profession trainers, a level (the player, 2026-12-05: a trainer of fishing was found by
+-- nothing): each profession some trainer teaches, a door to its trainers; then the trainers that may
+-- teach one whose lessons no record read, nearest first, each saying what would tell
+function M.professionLevel(ent)
+	local pmap, px, py = player()
+	local count, unchecked = {}, {}
+	for _, e in pairs(book.npcs) do
+		if B.Holds(e, "trainer") then
+			local any = false
+			for name in pairs(FX.professionsOf(e)) do
+				count[name], any = (count[name] or 0) + 1, true
+			end
+			if not any and M.mayTeachProfessions(e) then
+				local here = pmap and e.maps[pmap]
+				local it = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
+				it.elsewhere, it.unchecked, it.lead = not here, true, "open its lessons"
+				it.right = M.led(it, it.right)
+				unchecked[#unchecked + 1] = it
+			end
+		end
+	end
+	local names = {}
+	for name in pairs(count) do names[#names + 1] = name end
+	table.sort(names)
+	local out = {}
+	for _, name in ipairs(names) do
+		out[#out + 1] = { key = "prof:" .. name, name = name, right = plural(count[name], "trainer", "trainers"), atlas = "Profession",
+			go = P.list("profession", name, ("%s trainers"):format(name)) }
+	end
+	if #unchecked > 0 then
+		local o = M.order(ent, unchecked, byDistance, function(it) return it.elsewhere and "uncheckedAway" or "unchecked" end, C.Ready())
+		for _, it in ipairs(M.grouped(unchecked, o, PICK_GROUPS)) do out[#out + 1] = it end
+	end
+	return out, not C.Ready()
+end
+-- A profession's trainers (theirs dim, as every claim's row): here nearest first, then by zone
+function M.professionTrainers(ent, name)
+	local pmap, px, py = player()
+	local items = {}
+	for _, e in pairs(book.npcs) do
+		local whose = FX.professionsOf(e)[name]
+		if whose then
+			local here = pmap and e.maps[pmap]
+			local it = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
+			it.elsewhere = not here
+			if whose == "theirs" and not e.unseen then it.right = join({ it.right, "others" }, ", ") end
+			items[#items + 1] = it
+		end
+	end
+	local o = M.order(ent, items, function(a, b)
+		if a.elsewhere ~= b.elsewhere then return not a.elsewhere end
+		if a.elsewhere and a.right ~= b.right then return a.right < b.right end
+		return byDistance(a, b)
+	end, function(it) return it.elsewhere and "away" or "here" end, C.Ready())
+	return M.grouped(items, o, PICK_GROUPS), not C.Ready()
+end
+
 
 -- every need's answers in one pass over the book, kept for one draw or patch (each clears it) at
 -- the player's place: Home asks each need's tile, Find each need's row, and each asked alone walked
@@ -3170,7 +3256,10 @@ function M.of(ent)
 	elseif set == "zones" then
 		items, waiting = zonesList(ent)
 	elseif set == "pick" then
-		items, waiting = pickList(ent, FX.pick(place.arg))
+		if place.arg == "profession" then items, waiting = M.professionLevel(ent)
+		else items, waiting = pickList(ent, FX.pick(place.arg)) end
+	elseif set == "profession" then
+		items, waiting = M.professionTrainers(ent, place.arg)
 	elseif set == "section" then
 		items, waiting = sectionList(ent)
 	elseif set == "haul" then
