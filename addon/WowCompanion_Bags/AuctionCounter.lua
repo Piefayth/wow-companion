@@ -146,6 +146,8 @@ local function postState(e, asking, chosen)
 	if p then return false, nil, "Waiting" end
 	if not C_AuctionHouse.IsThrottledMessageSystemReady() then return false, nil, "House busy" end
 	if chosen and not T().Fresh(e.id) then
+		-- its last look read nothing: said, and asked again only by Refresh (square)
+		if T().LookFailed(e.id) and not T().Looking(e.id) then return false, nil, "No answer" end
 		wantLook(e.id)
 		return false, nil, "Reading"
 	end

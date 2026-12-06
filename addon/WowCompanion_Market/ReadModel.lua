@@ -49,11 +49,13 @@ local LOOK_ROWS = 15
 -- equipment by the sell search, every version; anything else by the buy search. Nothing is sent, and
 -- false returned, while the game has not said what the item is (GetItemKeyInfo nil: it asks, and says
 -- ITEM_KEY_ITEM_INFO_RECEIVED)
+-- (the sell search as Blizzard's Sell tab sends it, its owner's auctions not apart: sent with them apart,
+-- 2026-12-06, the house took it and answered no results event, HasSearchResults true with none read)
 function R.SearchItem(ah, id, sorts, separate)
 	local key = ah.MakeItemKey(id)
 	local info = ah.GetItemKeyInfo(key)
 	if not info then return false end
-	if info.isEquipment then ah.SendSellSearchQuery(key, sorts, separate)
+	if info.isEquipment then ah.SendSellSearchQuery(key, sorts, false)
 	else ah.SendSearchQuery(key, sorts, separate) end
 	return true
 end
@@ -74,10 +76,15 @@ function R.New(g)
 	local browsed = {} -- itemID -> { up, low, at } this visit
 	local moved = -math.huge -- g.clock() when a query of ours last went out or was answered
 
+	-- itemID -> { why, at }: its last look ended with nothing read (unanswered, never sent), until one
+	-- reads; a page shows why, and asks again only when the player does (a Sell row re-asked at every
+	-- draw stood on "Reading" for good, 2026-12-06)
+	local failed = {}
 	local function endLook(id, text, l)
 		local w = looking[id]
 		if not w then return end
 		looking[id] = nil
+		if w.got then failed[id] = nil else failed[id] = { why = text, at = g.now() } end
 		for i = #waiting, 1, -1 do if waiting[i] == id then table.remove(waiting, i) end end
 		for _, fn in ipairs(w.onDone) do
 			local ok, err = pcall(fn, text, l)
@@ -234,6 +241,8 @@ function R.New(g)
 		pump()
 	end
 	function m.Browsed() return g.house() and browsed or {} end
+	-- why the item's last look read nothing ({ why, at }), nil when it read or none was asked
+	function m.Failed(id) return failed[id] end
 	-- whether a look of the item is being read now (sent, not yet ended)
 	function m.Looking(id)
 		local w = looking[id]
@@ -355,6 +364,7 @@ function R.New(g)
 			wipe(browsed)
 		elseif event == "AUCTION_HOUSE_CLOSED" then
 			out, nextBrowse = nil, nil
+			wipe(failed)
 			for id in pairs(looking) do endLook(id, ("LOOK %d: the auction house closed first."):format(id)) end
 			wipe(waiting)
 			wipe(browsed)

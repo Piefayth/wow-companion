@@ -51,7 +51,7 @@ function ah.GetItemKeyInfo(key)
 end
 local every = false -- the last item query was the sell search
 function ah.SendSearchQuery(key, sorts, separate) every = false query("SendSearchQuery", key.itemID) end
-function ah.SendSellSearchQuery(key, sorts, separate) every = true query("SendSellSearchQuery", key.itemID) end
+function ah.SendSellSearchQuery(key, sorts, separate) every = true S.sellSeparate = separate query("SendSellSearchQuery", key.itemID) end
 local function answered(key)
 	local out = {}
 	for _, r in ipairs((items[key.itemID] or { rows = {} }).rows) do if every or (r[2] or 0) == 0 then out[#out + 1] = r end end
@@ -198,7 +198,8 @@ def scenarios():
     # whose listings all have a suffix read none by the bare ID's buy search
     lua, S = fresh_world()
     n = S.look(11970)
-    check("gear: the sell search asked", calls(S) == ["SendSellSearchQuery"])
+    check("gear: the sell search asked, as Blizzard's Sell tab asks it (its owner's not apart)",
+          calls(S) == ["SendSellSearchQuery"] and S.sellSeparate is False)
     S.listings(11970, lua.table(lua.table(2099, 5), lua.table(1990, 9), lua.table(3000, 5)), True)
     S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=11970))
     got = S.ended[n].look
@@ -329,6 +330,8 @@ def scenarios():
     b = S.look(2318)
     S.tick(R.ANSWER + 0.1)
     check("silent: the sent look ended", S.ended[a].times == 1 and "did not answer" in S.ended[a].text)
+    f = S.m.Failed(2672)
+    check("silent: why it read nothing kept for the page", f is not None and "did not answer" in f.why)
     check("silent: the next not sent into the held throttle", calls(S) == ["SendSearchQuery"])
     S.tick(R.WAIT + 0.1)
     check("silent: the waiting look ended, unsent", S.ended[b].times == 1 and "not asked" in S.ended[b].text)

@@ -802,7 +802,8 @@ end
 local function live(id)
 	local l = open() and T().Fresh(id, 60)
 	if l then return l end
-	ask(id)
+	-- a look that read nothing is asked again only by Refresh (square), never at every draw
+	if not T().LookFailed(id) then ask(id) end
 end
 local function isGear(id)
 	local _, _, _, _, _, class = C_Item.GetItemInfoInstant(id)
@@ -867,6 +868,7 @@ function X.BuyPlace(id, opts)
 		local gold = money(GetMoney())
 		-- a refresh under way over the listings shown: they stand, the band says it is reading
 		if l and T().Looking(id) then return gold, "reading" end
+		if not l and open() and T().LookFailed(id) and not T().Looking(id) then return gold, "no answer" end
 		if l then return gold, "live" end
 		return gold, ago(scan and scan.taken)
 	end

@@ -322,6 +322,8 @@ local reads = WC.ReadModel.New({
 -- T.Live(itemID, house) -> the newest look (any age), this visit's browse of it; T.LiveText(itemID, house)
 -- the same as text, each with its age.
 T.Look, T.Browse, T.Browsed, T.Fresh, T.Stale, T.Looking = reads.Look, reads.Browse, reads.Browsed, reads.Fresh, reads.Stale, reads.Looking
+-- T.LookFailed(itemID) -> { why, at } when its last look this visit read nothing (unanswered, not sent)
+T.LookFailed = reads.Failed
 T.Live, T.LiveText, T.LookText = reads.Live, reads.LiveText, reads.LookText
 
 -- An agent's ask (src/strip.rs's `strip --look`): { kind = "look", items = { itemID ... }, key }. The

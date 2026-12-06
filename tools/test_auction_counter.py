@@ -349,6 +349,7 @@ WC.Trade = {
 	Look = function(id) ASKED_LOOKS[#ASKED_LOOKS + 1] = id end,
 	Stale = function(id) STALED = id if LOOK and LOOK.id == id then LOOK = nil end end,
 	Looking = function(id) return LOOKING == id end,
+	LookFailed = function(id) return FAILED and FAILED[id] end,
 	-- the house asked what it lists (a kind's place entered, Find's words let go of), and its answers
 	Browse = function(q) BROWSES[#BROWSES + 1] = q end,
 	Browsed = function() return OPEN and BROWSED or {} end,
@@ -538,6 +539,14 @@ out.reading_right = rowOf("sell:4234").right
 out.reading_button = pad.crossButton()
 out.reading_other = rowOf("sell:2318").right
 out.reading_asked = table.concat(ASKED_LOOKS, ",")
+-- its look read nothing (the house never answered): said, never asked again at each draw; Refresh asks
+FAILED = { [4234] = { why = "LOOK 4234: the house did not answer in 5 s." } }
+local asked1 = #ASKED_LOOKS
+tool:Draw()
+tool:Draw()
+out.failed_right = rowOf("sell:4234").right
+out.failed_reasked = #ASKED_LOOKS - asked1
+FAILED = nil
 NOLOOKS = nil
 tool:Draw()
 out.ready_words = prompt("PAD1")
@@ -2022,6 +2031,8 @@ def main():
     want("Refresh asks the house again, dropping nothing", o["refreshed"], "nil 9999")
     want("the listings stay while the house is asked again", o["refresh_kept"], "listing:501,listing:502,bid:601")
     want("the band says the listings shown are being read again", o["refresh_band"], "reading")
+    want("a look that read nothing: the row says so", o["failed_right"], "No answer")
+    want("a look that read nothing is not asked again at each draw", o["failed_reasked"], 0)
     want("no Refresh away from the house", o["refresh_away"], True)
     want("away, Collect's door goes in", o["collect_in"], "collect")
     want("Collect presses nothing: the mail is taken on the Mail tab", o["collect_presses"], 0)
