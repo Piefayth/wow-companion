@@ -221,6 +221,8 @@ function P.New(g)
 	function m.Press(item, units, each, length, silent, bid)
 		quiet = silent == true
 		by = g.by and g.by()
+		-- the player's press, or nothing (g.players: Core's WC.Pressing; nil: a test's)
+		if g.players and not g.players() then return refuse(item, "A post is the player's press alone.") end
 		local r, _, refusal, failure = ready(item, units, each, length, bid)
 		if not r then
 			if m.post then step(m.post, "pressed", { state = m.post.state }) end

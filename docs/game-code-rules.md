@@ -178,7 +178,12 @@ refused, so circle is bound the same way (measured 2026-11-27).
   queries: a browse sent from agent code was never answered and held the house's message throttle
   until the game was quit, while addon code's was answered, 2026-12-05; and every door to the real
   environment, a global by name or code from text: getfenv, GetCurrentEnvironment, getglobal,
-  loadstring...); an action Blizzard
+  loadstring...). Our own acts and queries are refused where they act, never by name: a post, a bid,
+  a buy, a cancel, a scan, a mail sent, returned or deleted and a COD paid do nothing outside a
+  press of the player's (`WC.Press`, `WC.Pressing`: a macro's press, a tool page's), and a query of
+  the house refuses agent code (`WC.AgentCode`), whatever table or name reached them (Core's gate,
+  Engine.lua); agent code offers a press as a button's macro and asks for a look with `strip --look`.
+  An action Blizzard
   refuses is recorded with its stack (blocked notices). `PlaceAction` was measured clean.
   Agent code makes plain widget types only (secure templates on them allowed): the sandbox
   refuses Blizzard's own frame types (AuraContainer, ItemButton...), its action-bar button

@@ -21,7 +21,9 @@ debugprofilestop = function() CLOCK = CLOCK + 0.5 return CLOCK end
 time = function() return NOW end
 WC = { Saved = function() end, House = { Here = function() return "Horde" end, Cut = function() return 0.05 end },
 	Say = function() end, Send = function() end, Stats = { Middle = function() return nil end },
-	Trade = { Mine = function() return {}, {} end }, Provide = function(_, _, t) PRICE = t end }
+	Trade = { Mine = function() return {}, {} end }, Provide = function(_, _, t) PRICE = t end,
+	-- every scan here is the player's press
+	Pressing = function() return true end }
 WowCompanionMarketDB = {}
 TIMERS = {}
 C_Timer = { After = function(_, fn) TIMERS[#TIMERS + 1] = fn end }

@@ -1346,7 +1346,8 @@ function WCToolRelease(name)
 	local h = tool.hold
 	local same = it and press and h and press.expect == h.expect
 	if tool:LetGo(same and it or nil) and press.hold then
-		press.fn(it)
+		-- the player's press (Core's gate): what the row does acts only inside it
+		WC.Press("a row's press", press.fn, it)
 		C_Timer.After(0.2, function() if tool.page.scroll:IsVisible() then tool:Draw() end end)
 	end
 end
@@ -1357,7 +1358,7 @@ function WCToolPress(name)
 	-- a press that must be held is the hold button's alone (WCToolRelease), never this one's
 	local press = it and pressOf(it)
 	if press and press.secure and press.fn and not press.hold then
-		press.fn(it)
+		WC.Press("a row's press", press.fn, it)
 		C_Timer.After(0.2, function() if tool.page.scroll:IsVisible() then tool:Draw() end end)
 	end
 end

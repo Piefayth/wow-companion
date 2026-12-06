@@ -33,7 +33,9 @@
 -- AH_PRESS_FAILED(by, why), `by` naming who pressed (g.by: an errand step's button), so the step
 -- pressed shows it; a press refused only for now ("Busy") is no failure.
 --
--- g: ah (C_AuctionHouse), open() (the house), clock() (GetTime), gold() (GetMoney: nothing is sent past it), note(ev, t) (into the record, returns t), say(text),
+-- Every press here (Buy, BuyListing, Bid) is the player's: its first line asks g.players() (Core's
+-- WC.Pressing: inside a press of theirs) and does nothing outside one, whatever called it.
+-- g: players() (nil: a test's, every call a press), ah (C_AuctionHouse), open() (the house), clock() (GetTime), gold() (GetMoney: nothing is sent past it), note(ev, t) (into the record, returns t), say(text),
 -- send(msg, ...) (the bus: AH_BUY at each change), name(id), coins(c), gate(id, units, limit) -> ok, why
 -- (refused before anything is sent, why told; nil: anyone may buy), search(id, done) (the item's listings, every version's:
 -- done(rows, why), rows { each, units, mine, auctionID, link } or nil with why), after(s, fn),
@@ -155,6 +157,14 @@ function P.New(g)
 		g.say(said)
 		failed(by, why)
 	end
+	-- the player's press, or nothing: said, and no failure of anyone's press
+	local function pressed(id)
+		if g.players and not g.players() then
+			g.say(("%s: bought only by the player's press."):format(g.name(id)))
+			return false
+		end
+		return true
+	end
 	-- a press the question refused (m.Can): said; a failure of the press unless it is only for now
 	local function refused(by, id, why)
 		g.say(("%s: %s."):format(g.name(id), why))
@@ -243,6 +253,7 @@ function P.New(g)
 	-- by this same press (the one Buy of the Buy page), a dearer one is held for the next.
 	-- Returns true when something was sent.
 	function m.Buy(id, n, limit, onDone, hold, expect)
+		if not pressed(id) then return end
 		local by = g.by and g.by()
 		local quote = m.Quote(id, n)
 		local ok, why = m.Can(id, n, quote or expect, limit)
@@ -292,6 +303,7 @@ function P.New(g)
 
 	-- one listing at its buyout: one press
 	function m.BuyListing(auctionID, buyout, id)
+		if not pressed(id) then return end
 		local by = g.by and g.by()
 		local ok, why = m.Can(id, 1, buyout, buyout, auctionID)
 		if not ok then return refused(by, id, why) end
@@ -308,6 +320,7 @@ function P.New(g)
 
 	-- a bid on one auction: one press (held on the page); at or over its buyout it is that buyout
 	function m.Bid(auctionID, amount, id, buyout)
+		if not pressed(id) then return end
 		local by = g.by and g.by()
 		if type(amount) ~= "number" or amount < 1 or amount ~= math.floor(amount) then
 			return refuse(by, ("%s: %s is no bid in copper."):format(g.name(id), tostring(amount)), "no bid in copper")
@@ -326,6 +339,8 @@ function P.New(g)
 	-- let the purchase go: a quote held or asked is cancelled at the house (as Blizzard's buy dialog
 	-- does when it hides); a press sent is left to the house's answer
 	function m.Cancel(why)
+		-- a page leaving lets its quote go, no press: never agent code's to call
+		if g.agent and g.agent() then return end
 		local b = m.buy
 		if not b or b.state == "sent" then return end
 		if not b.auctionID and b.state ~= "looking" then g.ah.CancelCommoditiesPurchase() end

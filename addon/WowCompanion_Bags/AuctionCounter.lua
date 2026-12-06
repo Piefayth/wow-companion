@@ -334,7 +334,7 @@ local function sellPlace(key)
 			local words, state, wait, cant = postState(e, asking, true)
 			post.right, post.wait, post.cant = state or money(asking * e.q), wait, cant
 			if words then
-				post.press = { words = words, secure = true, hold = WC.HOLD, ready = T().Ready, fn = function() WCAuctionPost(key) end }
+				post.press = { words = words, secure = true, hold = WC.HOLD, ready = T().Ready, fn = function() WC.AuctionPost(key) end }
 			end
 		elseif not e.blocked and not e.unpriced then
 			-- held back: cross puts it back (a row that acts is never dim)
@@ -364,7 +364,7 @@ end
 -- Sell's rows share what they can (a bag of 120 kinds made three closures and three tables a row
 -- at every draw: the collector's pauses, 9 ms, came from them): one press, one hold, one "Set up" for
 -- every row, each given the row it is pressed on; only the row under the cursor has words of its own
-local function postRow(it) WCAuctionPost(it.e.key) end
+local function postRow(it) WC.AuctionPost(it.e.key) end
 -- a post is held, as a buy and a cancel are (one press at the house, never a tap), and its hold
 -- waits on the house's throttle
 local POST = { secure = true, hold = WC.HOLD, ready = function() return T().Ready() end, fn = postRow }
@@ -485,7 +485,7 @@ function yours.items()
 			-- held, never a tap (the player, 2026-12-05): the legend's ring fills, the release cancels
 			local can, why = T().CanCancel(a.auction)
 			if can then
-				row.press = { words = "Cancel", secure = true, hold = WC.HOLD, fn = function() WCAHCancel(a.auction) end }
+				row.press = { words = "Cancel", secure = true, hold = WC.HOLD, fn = function() T().Cancel(a.auction) end }
 			else
 				row.cant = why
 			end
@@ -636,7 +636,7 @@ local function scanWords()
 	if wait > 0 then return ("%s   next in %d:%02d"):format(mine, math.floor(wait / 60), wait % 60) end
 	return mine
 end
-local SCAN = { words = "Scan", secure = true, fn = function() WCMarketScan() end }
+local SCAN = { words = "Scan", secure = true, fn = function() Mk().Scan() end }
 local function scanRow()
 	return { key = "scan", name = "Scan", icon = [[Interface\Icons\INV_Misc_Spyglass_02]], detail = scanWords(),
 		press = SCAN, cant = select(2, Mk().CanScan()) }

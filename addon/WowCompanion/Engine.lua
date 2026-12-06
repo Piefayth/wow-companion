@@ -35,6 +35,61 @@
 -- Frames it made stay (frames cannot be destroyed): Enable reuses them by name.
 ---------------------------------------------------------------------------
 WC = WC or {}
+-- gate >>> (tools/luagame.py loads this block for the tests)
+-- Whose call it is: the player's press, or agent code. Every act of the player's (what spends, sends,
+-- pays a COD, deletes or returns a mail, posts, bids, buys, cancels, scans) and every query of the house
+-- passes one of two questions at the bottom, in the code that would do it, once, whatever table or
+-- name it was reached through (a list of names refused to agent code, kept beside an open namespace,
+-- was added to three times and still left the pages' own tables: the refusal belongs where the act is).
+--   WC.AgentCode() -> agent code is running: inside a run of it or a callback the sandbox wrapped
+--     (WC.AsAgent, the dynamic extent: a tail call or a pcall does not leave it), or a chunk of it is on
+--     the stack (every chunk of agent code is compiled under WC.AGENT_CHUNK, which the stack names:
+--     "[=code]:6: in function", measured 2026-12-06). A query of the house asks this and refuses.
+--   WC.Press(what, fn, ...) runs fn as the player's press: the entry of every press (a tool page's secure
+--     buttons' macro, the WCAH... presses a macro names). Refused, an error saying so, when agent code
+--     is running, or when what called the entry is the game's C code or a tail call (a press handed
+--     straight to a timer, a script or a hook, or tail-called out of a callback: its caller is no macro's
+--     chunk and no code of ours). WC.Pressing() -> inside one: an act asks this and does nothing outside.
+-- What this cannot see: Blizzard's own Lua calling an entry for agent code (a slash command or a
+-- popup's button agent code filled in: the sandbox's header says the same of every refusal by name),
+-- and, for a query alone, a function of ours got hold of raw and handed straight to a registration
+-- the sandbox does not wrap (an existing frame's script, a hook), or tail-called from such a callback.
+WC.AGENT_CHUNK = "=agent "
+do
+	local agent, pressing = 0, 0
+	local function leave(counter, ok, ...)
+		if counter == "agent" then agent = agent - 1 else pressing = pressing - 1 end
+		if not ok then error((...), 0) end
+		return ...
+	end
+	-- fn run as agent code (the sandbox's: a chunk's run, each callback it wraps)
+	function WC.AsAgent(fn, ...)
+		agent = agent + 1
+		return leave("agent", pcall(fn, ...))
+	end
+	function WC.AgentCode()
+		if agent > 0 then return true end
+		local stack = debugstack(2, 100, 100)
+		-- a stack that cannot be read (it comes back secret through secret values) proves nothing: refused
+		if type(stack) ~= "string" or (issecretvalue and issecretvalue(stack)) then return true end
+		return stack:find("[" .. WC.AGENT_CHUNK, 1, true) ~= nil
+	end
+	function WC.Pressing() return pressing > 0 end
+	function WC.Press(what, fn, ...)
+		if pressing == 0 then
+			if WC.AgentCode() then error(("%s is the player's press: offer it as a button, never call it"):format(what), 0) end
+			-- what called the entry (this function's caller's caller): a macro's chunk or code of ours
+			local caller = debugstack(3, 1, 0)
+			if type(caller) ~= "string" or (issecretvalue and issecretvalue(caller))
+				or caller:find("^%[C%]") or caller:find("^%[tail call%]") or caller == "" then
+				error(("%s is the player's press: it is not called from a timer, a script or a hook"):format(what), 0)
+			end
+		end
+		pressing = pressing + 1
+		return leave("press", pcall(fn, ...))
+	end
+end
+-- <<< gate
 do
 	local mods, order = {}, {}
 	local listeners = {}            -- message -> { [owner] = fn }

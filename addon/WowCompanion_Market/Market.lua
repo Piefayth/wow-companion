@@ -517,6 +517,8 @@ WC.Market = {
 	end,
 	-- a scan of the house open now, the player's press: true, or nil and why not
 	Scan = function()
+		-- the player's press, or nothing (Core's gate)
+		if not WC.Pressing() then return nil, "Press" end
 		local ok, why = WC.Market.CanScan()
 		if not ok then return nil, why end
 		asked = true
@@ -646,7 +648,8 @@ WC.Market = {
 
 -- the Scan press (the Counter tab's, an agent's offered `/run WCMarketScan()`): scans, or says why not
 function WCMarketScan()
-	local ok, why = WC.Market.Scan()
-	if not ok then WC.Say(("Scan: %s."):format(why)) end
-	return ok
+	WC.Press("WCMarketScan", function()
+		local ok, why = WC.Market.Scan()
+		if not ok then WC.Say(("Scan: %s."):format(why)) end
+	end)
 end

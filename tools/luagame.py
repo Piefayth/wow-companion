@@ -91,6 +91,45 @@ def runtime():
     return lua
 
 
+# The game's debugstack(start, top, bottom), as it prints a stack (measured 2026-12-06 from agent code:
+# "[=code]:6: in function 'inner'", "[C]: in function 'pcall'", "[tail call]: ?"): a line a level from
+# the caller's `start`, a chunk by its name, the first `top` and last `bottom` lines.
+DEBUGSTACK = r"""
+function debugstack(start, top, bottom)
+	local lines, level = {}, (start or 1) + 1
+	while true do
+		local info = debug.getinfo(level, "Sl")
+		if not info then break end
+		if info.what == "C" then lines[#lines + 1] = "[C]: ?"
+		elseif info.what == "tail" then lines[#lines + 1] = "[tail call]: ?"
+		else lines[#lines + 1] = ("[%s]:%d: in function"):format(info.source, info.currentline) end
+		level = level + 1
+	end
+	top, bottom = top or 12, bottom or 10
+	if #lines > top + bottom then
+		local kept = {}
+		for i = 1, top do kept[#kept + 1] = lines[i] end
+		kept[#kept + 1] = "..."
+		for i = #lines - bottom + 1, #lines do kept[#kept + 1] = lines[i] end
+		lines = kept
+	end
+	return table.concat(lines, "\n")
+end
+"""
+
+
+def gate(lua):
+    """Core's gate (Engine.lua's block between its markers: WC.AgentCode, WC.AsAgent, WC.Press,
+    WC.Pressing) into a test's runtime, with the game's debugstack stood in for; WC is made when the
+    test has none yet."""
+    engine = open(os.path.join(ROOT, "addon", "WowCompanion", "Engine.lua"), encoding="utf-8").read()
+    block = re.search(r"(?s)-- gate >>>.*?\n(.*?)-- <<< gate", engine)
+    if not block:
+        raise SystemExit("Engine.lua's gate block (between its markers) was not found")
+    lua.execute(DEBUGSTACK)
+    lua.execute("WC = WC or {} " + block.group(1))
+
+
 def _ui_source():
     """Blizzard's UI source (game.UI_SOURCE); without it no stand-in knows a widget method, so a test
     stops here saying so, never later on the first method its frames are asked for."""

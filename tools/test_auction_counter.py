@@ -317,6 +317,19 @@ function WCAHBuyListing(a, b, id) PRESSED[#PRESSED + 1] = ("listing %d %d"):form
 function WCAHBid(a, amount, id) PRESSED[#PRESSED + 1] = ("bid %d %d"):format(a, amount) end
 function WCAHCancel(a) PRESSED[#PRESSED + 1] = "cancel " .. a end
 function WCMarketScan() PRESSED[#PRESSED + 1] = "scan" end
+-- the pages call the acts themselves, inside their row's press (Core's gate, loaded for real): here
+-- each is the stand-in above, and says whether a press of the player's stood round it
+PRESSED_IN = {}
+local function act(fn)
+	return function(...)
+		PRESSED_IN[#PRESSED_IN + 1] = WC.Pressing()
+		return fn(...)
+	end
+end
+ACTS = { Bid = act(function(a, amount, id) WCAHBid(a, amount, id) end),
+	BuyListing = act(function(a, b, id) WCAHBuyListing(a, b, id) end),
+	Buy = act(function(id, n, limit, _, _, expect) WCAHPrice(id, n, limit, expect) end),
+	Cancel = act(function(a) WCAHCancel(a) end) }
 
 BUS = {}
 WowCompanionBagsDB = {}
@@ -348,6 +361,7 @@ WC = {
 		Open = function() return OPEN end, Home = function() return "Horde" end,
 		Latest = function() return SCAN end, ScanWait = function() return 0 end, Reading = function() return nil end,
 		-- the scan's question, as Market's: a refusal planted (CANT.scan), away, a scan being read, the server's wait
+		Scan = function() PRESSED_IN[#PRESSED_IN + 1] = WC.Pressing() WCMarketScan() end,
 		CanScan = function()
 			if CANT.scan then return false, CANT.scan end
 			if not OPEN then return false, "Not here" end
@@ -381,6 +395,7 @@ WC.AuctionPlan = function()
 	for _, e in ipairs(out) do if not e.post then sorted[#sorted + 1] = e end end
 	return sorted
 end
+WC.AuctionPost = function(key) PRESSED_IN[#PRESSED_IN + 1] = WC.Pressing() WCAuctionPost(key) end
 WC.AuctionAsking = function(key, each) if each then ASK[key] = each end return ASK[key] end
 BIDS = {}
 WC.AuctionBid = function(key, copper) if copper ~= nil then BIDS[key] = copper or nil end return BIDS[key] end
@@ -436,6 +451,7 @@ WC.Trade = {
 	Browsed = function() return OPEN and BROWSED or {} end,
 	Posting = function() return POSTING end, Posted = function() return POSTED end, PostRefusal = function() return REFUSAL end,
 	Listings = function() return LISTINGS or {} end,
+	Bid = ACTS.Bid, BuyListing = ACTS.BuyListing, Buy = ACTS.Buy, Cancel = ACTS.Cancel,
 	Bids = function() return BIDS_READ end,
 	Listed = function() return NOT_LISTED ~= true end,
 	OpenBids = function() return { rows = OPEN_BIDS or {}, total = 0 } end,
@@ -2926,6 +2942,7 @@ def main():
     lua = luagame.runtime()
     luagame.strict(lua)
     lua.execute(GAME)
+    luagame.gate(lua)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
     child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
     if not child:
@@ -2977,6 +2994,12 @@ def main():
         sys.exit("WC.ChatLink not found in Engine.lua")
     lua.execute("local WC = { } " + link.group(0) + " CHATLINK = WC.ChatLink")
     mo = lua.execute(MOUSE_WALK)
+    # every act a page made in both walks (a post, a buy, a listing's buy, a bid, a cancel, a scan) stood
+    # inside a press of the player's (Core's gate, the real one, opened by the tool page's own entries)
+    acted = list(lua.eval("PRESSED_IN").values())
+    if len(acted) < 10 or not all(acted):
+        print("FAIL the pages' acts inside a press of the player's: %d acts, %d outside one" % (len(acted), acted.count(False)))
+        return 1
     problems = []
 
     def want(name, got, expect):

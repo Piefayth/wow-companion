@@ -11,8 +11,9 @@
 --   * a query unanswered in ANSWER seconds, or whose next batch could not be asked in that time, ends
 --     (a look with what it read), and nothing more is sent until the throttle is ready;
 --   * a look the house took none of our queries for WAIT seconds ends, saying so, never sent;
---   * only our files call it: agent code is refused Look, Read and Browse (Sandbox.lua) and asks
---     through the channel's `look` message (Trade.lua), so even its query is sent from a file of ours.
+--   * only our files ask: every ask here (Look, LookItem, Read, Browse, Bids, Owned) refuses agent
+--     code as its first line (g.agent: Core's WC.AgentCode), whatever table it was reached through; an
+--     agent asks through the channel's `look` message (Trade.lua), a file of ours sending its query.
 -- A look is the buy search (SendSearchQuery) of an item key, the one way listings are asked: the item's
 -- bare key (every listing of an item of no versions; of a random-suffix item, its plain one alone), or
 -- the exact key of one version (a bag item's, GetItemKeyFromItem: Sell's) for that version's listings.
@@ -233,7 +234,10 @@ function R.New(g)
 	-- one item's listings now: onDone(text, look) when the house has answered, or (text) with why not.
 	-- key (optional): one version's exact item key (a bag item's), its look kept as R.As(key); else the
 	-- item's bare key, kept as its ID
+	local AGENT = "the house is asked by our pages alone: agent code asks with `strip --look`"
+	local function agents() return g.agent ~= nil and g.agent() end
 	function m.Look(id, onDone, key)
+		if agents() then return onDone("LOOK refused: " .. AGENT) end
 		if not g.house() then return onDone("LOOK closed: open the auction house first.") end
 		key = key or g.ah.MakeItemKey(id)
 		local as = R.As(key)
@@ -256,6 +260,7 @@ function R.New(g)
 	-- several items looked at, then onDone(text): for each, what our reads hold of it (Live), after why
 	-- its look failed when it did; one text, a line each, in the order asked
 	function m.Read(ids, onDone)
+		if agents() then return onDone("LOOK refused: " .. AGENT) end
 		local whys, left = {}, #ids
 		local function done()
 			local lines = {}
@@ -279,7 +284,7 @@ function R.New(g)
 	-- query of ours at a time and only into a ready throttle (sent straight, half a second after the
 	-- house opened, it met Blizzard's own opening queries and ours); OWNED_AUCTIONS_UPDATED answers it
 	function m.Owned()
-		if not g.house() then return end
+		if agents() or not g.house() then return end
 		nextOwned = true
 		pump()
 	end
@@ -287,6 +292,10 @@ function R.New(g)
 	-- once the list is in (why nil) or with why not. One asked while another waits its turn takes its
 	-- place in the line, both askers told.
 	function m.Bids(ids, onDone)
+		if agents() then
+			if onDone then onDone(AGENT) end
+			return
+		end
 		if not g.house() then
 			if onDone then onDone("the auction house is closed") end
 			return
@@ -320,6 +329,10 @@ function R.New(g)
 	-- was asked); the newest waits while another query of ours is out
 	-- onDone (optional): when it has ended, or was never sent
 	function m.Browse(query, onDone)
+		if agents() then
+			if onDone then onDone(AGENT) end
+			return
+		end
 		if not g.house() then
 			if onDone then onDone() end
 			return
@@ -347,6 +360,7 @@ function R.New(g)
 	-- says why (m.FailedItem)
 	local itemFailed = {} -- itemID -> { why, at }: why its versions were not looked at
 	function m.LookItem(id, onDone)
+		if agents() then return onDone(nil, "LOOK refused: " .. AGENT) end
 		if not g.house() then return onDone(nil, "LOOK closed: open the auction house first.") end
 		itemFailed[id] = nil
 		local function fail(why)

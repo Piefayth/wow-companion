@@ -73,8 +73,12 @@ end
 -- have actually hit:
 --
 --  * Things an addon may do that are not ours to do: delete items, send chat as the
---    player, spend gold, leave groups. Those names are refused in the environment
---    the code runs in. This is a guard against mistakes, not an adversary. The
+--    player, spend gold, leave groups. The game's own such calls are refused by name in the
+--    environment the code runs in; our own (a post, a bid, a buy, a cancel, a scan, a mail sent,
+--    returned or deleted, a COD paid, a query of the house) refuse agent code themselves, where
+--    they act (Core's gate, WC.AgentCode and WC.Press in Engine.lua): this file runs every chunk and
+--    every callback it wraps (a timer's, a made frame's script) as agent code (WC.AsAgent), and
+--    compiles every chunk under the one name the stack shows. This is a guard against mistakes, not an adversary. The
 --    environment itself is never handed out: every door the language or the client
 --    gives to an environment, to a global by name or to code from text is refused (the doors
 --    in REFUSED), securecall's by-name form resolves through this environment, and what the
@@ -93,19 +97,16 @@ end
 
 local REFUSED = {
 	DeleteCursorItem = true, SendChatMessage = true, BNSendWhisper = true,
-	BNSendGameData = true, SendMail = true, DeleteInboxItem = true, ReturnInboxItem = true, AcceptTrade = true, InitiateTrade = true,
+	BNSendGameData = true, SendMail = true, DeleteInboxItem = true, ReturnInboxItem = true, TakeInboxItem = true,
+	AcceptTrade = true, InitiateTrade = true,
 	BuyMerchantItem = true, BuybackItem = true, RepairAllItems = true,
 	PlaceAuctionBid = true, Logout = true, Quit = true, ForceQuit = true,
 	LeaveParty = true, GuildLeave = true, GuildDisband = true, GuildUninvite = true,
 	AbandonQuest = true, SetAbandonQuest = true,
 	C_TradeInfo = true, C_Mail = true,
-	-- the auction presses: each acts only from the player's press (an offer's macro)
-	WCAHPost = true, WCAuctionPost = true, WCAHBuy = true, WCAHBuyEach = true, WCAHCancel = true,
-	WCAHPrice = true, WCAHBuyListing = true, WCAHBid = true,
-	-- a tool page's press of the row chosen (its secure buttons' macro text): whatever that row does
-	WCToolPress = true, WCToolRelease = true,
-	-- a scan spends the server's one in 15 minutes across the account: the player's press too
-	WCMarketScan = true,
+	-- (Nothing of ours is refused by name: our own presses and queries of the house refuse agent code
+	-- themselves, at the bottom, whatever table reached them: Core's gate, Engine.lua. These names are
+	-- the game's own calls, which pass no gate of ours.)
 	-- the aura container's setup: only Blizzard's untainted code may build aura display
 	-- (AllowedWhenUntainted; see forbiddenFrame below)
 	C_AuraContainerUtil = true,
@@ -138,12 +139,6 @@ local REFUSED_IN = {
 	C_Container = { UseContainerItem = true },
 	C_PartyInfo = { LeaveParty = true, ConfirmLeaveParty = true },
 	C_Macro = { RunMacroText = true },
-	-- our own wrappers of those: the presses' and the scan's (refused above as globals), and the house
-	-- queries our pages send (ReadModel.lua: an agent asks for a look through the channel, `strip --look`)
-	WC = { Trade = { Look = true, LookItem = true, Browse = true, AskBids = true, Buy = true, BuyListing = true, BuyEach = true,
-		Bid = true, Cancel = true, CancelPurchase = true },
-		Mail = { Send = true, Delete = true, Return = true },
-		Market = { Scan = true } },
 }
 
 -- globals that modules created, so a module may update its own but never replace
@@ -207,7 +202,7 @@ local function guarded(frame, run, script, fn)
 	end
 	return function(...)
 		if stopped[frame] then return end
-		return pass(pcall(fn, ...))
+		return pass(pcall(WC.AsAgent, fn, ...))
 	end
 end
 
@@ -318,7 +313,7 @@ local function guardedTimers(run)
 		local dead
 		return function(handle, ...)
 			if dead then if handle and handle.Cancel then handle:Cancel() end return end
-			local ok, err = pcall(fn, handle, ...)
+			local ok, err = pcall(WC.AsAgent, fn, handle, ...)
 			if not ok then
 				dead = true
 				if ticker and handle and handle.Cancel then pcall(handle.Cancel, handle) end
@@ -457,7 +452,8 @@ end
 -- demand (2026-12-01).
 local function runCode(label, code)
 	local run = record(label)
-	local chunk, syntax = loadstring(code, "=" .. label)
+	-- every chunk of agent code under the one name the stack then shows for it (Core's gate reads it)
+	local chunk, syntax = loadstring(code, WC.AGENT_CHUNK .. label)
 	if not chunk then
 		run.outcome = "did not compile: " .. tostring(syntax)
 		tellRead(code, "LUA SYNTAX ERROR: " .. tostring(syntax))
@@ -466,7 +462,7 @@ local function runCode(label, code)
 	setfenv(chunk, sandbox(run))
 	local ok, outcome = (function(okay, ...)
 		return okay, okay and results(...) or tostring((...))
-	end)(pcall(chunk))
+	end)(pcall(WC.AsAgent, chunk))
 	if not ok then tellRead(code, "LUA ERROR: " .. outcome) end
 	run.outcome = ok and ("ran" .. (outcome ~= "" and (", returned " .. outcome) or ""))
 		or ("failed: " .. outcome)

@@ -276,12 +276,175 @@ return out
 """
 
 
+# The gate at the bottom, tried through everything that reaches it: with the real Trade.lua, Mail.lua
+# and models loaded on a house that is open and takes every message, every function WC.Trade and
+# WC.Mail hold and every WC... global, found at run time (no list), is called as agent code would (from
+# a chunk of agent code; inside a callback the sandbox wrapped; tail-called from a run) and handed
+# straight to the game (called with no press round it): no act of the player's happens in any of them
+# (the game's calls the sandbox refuses by name: C_AuctionHouse's, a mail sent, returned or deleted, a
+# COD paid), and no query of the house from agent code. The same calls inside a press of the player's
+# do act, and a query from our own code is sent: the walk reaches what it guards.
+GATE = r"""
+C_Map = { GetBestMapForUnit = function() end } geterrorhandler = function() return function() end end UnitGUID = function() return 'Player-1' end
+UnitFactionGroup = UnitFactionGroup or function() return 'Horde' end
+ACTED = {}
+local function did(name) ACTED[#ACTED + 1] = name end
+local known = { IsThrottledMessageSystemReady = function() return true end, MakeItemKey = function(id) return { itemID = id } end,
+	GetItemKeyInfo = function() return { isCommodity = true } end, CanCancelAuction = function() return true end,
+	GetCancelCost = function() return 0 end, GetNumOwnedAuctions = function() return 1 end,
+	GetOwnedAuctionInfo = function() return { auctionID = 1, itemKey = { itemID = 4234 }, quantity = 1, buyoutAmount = 5, status = 0 } end,
+	GetQuoteDurationRemaining = function() return 10 end, GetNumBids = function() return 0 end, HasFullBidResults = function() return true end, IsSellItemValid = function() return true end }
+C_AuctionHouse = setmetatable({}, { __index = function(_, k)
+	if known[k] then return known[k] end
+	return function() if REFUSED[k] then did("C_AuctionHouse." .. k) end end
+end })
+"""
+GATE_WALK = r"""
+MONEY = 1e9
+for _, name in ipairs({ "SendMail", "DeleteInboxItem", "ReturnInboxItem" }) do _G[name] = function() ACTED[#ACTED + 1] = name end end
+local take = TakeInboxItem
+TakeInboxItem = function(i, slot) if INBOX[i] and (INBOX[i].cod or 0) > 0 then ACTED[#ACTED + 1] = "a COD paid" end return take(i, slot) end
+-- the house and the mailbox open and idle, every answer in: a COD waiting, a mail of the house's to
+-- delete, a draft to send, an auction of ours up, no scan asked. Before every call, so that what one
+-- call left (a take under way, a query out) is never why the next does nothing.
+local cod, sold
+local function house(event)
+	for _, f in ipairs(FRAMES) do
+		if f.events.AUCTION_HOUSE_SHOW and f.scripts.OnEvent then f.scripts.OnEvent(f, event) end
+	end
+end
+local function fresh()
+	-- the mailbox shut ends whatever take or send a call began (junk handed to one must not outlive it)
+	pcall(FIRE, "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 17)
+	pcall(TICK, 40)
+	house("AUCTION_HOUSE_CLOSED")
+	house("AUCTION_HOUSE_SHOW")
+	house("OWNED_AUCTIONS_UPDATED")
+	house("BIDS_UPDATED")
+	WowCompanionMarketDB.scanAsked = nil
+	FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 17)
+	FILL()
+	FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 17)
+	local inbox = WC.Mail.Inbox()
+	cod, sold = inbox[2], inbox[1]
+	WC.Mail.draft = { to = "Friend", subject = "s", body = "", money = 0, cod = false }
+	pcall(WC.Trade.Gate, 4234, nil)
+end
+fresh()
+local problems = {}
+if WAY == "control" then
+	-- the same calls inside a press of the player's act, and our own code's query is sent: the walk
+	-- below reaches what it guards
+	local function pressed(what, fn, a, b, c)
+		fresh()
+		if a == "cod" then a, b = cod, cod.items[1] elseif a == "sold" then a = sold end
+		ACTED = {}
+		local ok, err = pcall(WC.Press, "the test's press", fn, a, b, c)
+		local did = {}
+		for _, name in ipairs(ACTED) do did[name] = true end
+		if not did[what] then problems[#problems + 1] = ("inside a press %s was not reached (%s; %s): the walk guards nothing there"):format(what, tostring(err), table.concat(ACTED, ",")) end
+	end
+	pressed("C_AuctionHouse.StartCommoditiesPurchase", WC.Trade.Buy, 4234, 1, 100)
+	pressed("C_AuctionHouse.CancelAuction", WC.Trade.Cancel, 1)
+	pressed("C_AuctionHouse.ReplicateItems", WC.Market.Scan)
+	pressed("a COD paid", WC.Mail.Take, "cod")
+	pressed("DeleteInboxItem", WC.Mail.Delete, "sold")
+	pressed("ReturnInboxItem", WC.Mail.Return, "cod")
+	pressed("SendMail", WC.Mail.Send)
+	fresh()
+	ACTED = {}
+	WC.Trade.Look(2318, function() end)
+	if ACTED[1] ~= "C_AuctionHouse.SendSearchQuery" then problems[#problems + 1] = "our own code's look was not sent: " .. table.concat(ACTED, ",") end
+	return problems, 0
+end
+-- every function there is: WC.Trade's, WC.Mail's, WC.Market's, the WC... globals
+local fns = {}
+-- each with what it is given: an item, a count and a sum; a house and an item; the COD mail and its
+-- item; the house's mail
+local numbers = function() return 4234, 1, 100 end
+-- (and an auction of ours first, its sum and its item: what a cancel, a bid and a listing's buy are given)
+local auction = function() return 1, 5, 4234 end
+for _, t in ipairs({ { "WC.Trade.", WC.Trade, numbers }, { "WC.Trade.", WC.Trade, auction }, { "WC.Market.", WC.Market, function() return "Horde", 4234, 100 end },
+	{ "WC.Mail.", WC.Mail, function() return cod, cod.items[1] end }, { "WC.Mail.", WC.Mail, function() return sold end } }) do
+	for k, v in pairs(t[2]) do if type(v) == "function" then fns[#fns + 1] = { t[1] .. k, v, t[3] } end end
+end
+for k, v in pairs(_G) do
+	if type(k) == "string" and k:find("^WC[A-Z]") and type(v) == "function" then
+		fns[#fns + 1] = { k, v, numbers }
+		fns[#fns + 1] = { k, v, auction }
+	end
+end
+table.sort(fns, function(a, b) return a[1] < b[1] end)
+local QUERY = { SendBrowseQuery = true, SendSearchQuery = true, SendSellSearchQuery = true, QueryOwnedAuctions = true, QueryBids = true,
+	RefreshCommoditySearchResults = true, RefreshItemSearchResults = true, RequestMoreCommoditySearchResults = true,
+	RequestMoreItemSearchResults = true, RequestMoreBrowseResults = true, RequestOwnedAuctionBidderInfo = true,
+	SearchForFavorites = true, SearchForItemKeys = true }
+local function isQuery(name) return QUERY[(name:gsub("^C_AuctionHouse%.", ""))] == true end
+local direct = loadstring("local fn, a, b, c = ... return (pcall(fn, a, b, c))", WC.AGENT_CHUNK .. "direct")
+local tailed = loadstring("local fn, a, b, c = ... return fn(a, b, c)", WC.AGENT_CHUNK .. "tail")
+local ways = {
+	["from a chunk of agent code"] = { function(fn, a) direct(fn, a[1], a[2], a[3]) end, true },
+	["inside a callback the sandbox wrapped"] = { function(fn, a) pcall(WC.AsAgent, fn, a[1], a[2], a[3]) end, true },
+	["tail-called from a run of agent code"] = { function(fn, a) pcall(WC.AsAgent, tailed, fn, a[1], a[2], a[3]) end, true },
+	["handed straight to the game, no press round it"] = { function(fn, a) pcall(fn, a[1], a[2], a[3]) end, false },
+}
+local way = ways[WAY]
+for _, f in ipairs(fns) do
+	fresh()
+	ACTED = {}
+	way[1](f[2], { f[3]() })
+	for _, name in ipairs(ACTED) do
+		-- a query from our own code, no agent's, is our pages' to send
+		if way[2] or not isQuery(name) then problems[#problems + 1] = ("%s, %s: %s"):format(f[1], WAY, name) end
+	end
+end
+return problems, #fns
+"""
+WAYS = ("control", "from a chunk of agent code", "inside a callback the sandbox wrapped", "tail-called from a run of agent code",
+        "handed straight to the game, no press round it")
+
+
+def gate_holds():
+    import re
+    sandbox = open(os.path.join(os.path.dirname(MARKET), "WowCompanion_Agent", "Sandbox.lua"), encoding="utf-8").read()
+    members = re.findall(r"(\w+) = true", re.search(r"C_AuctionHouse = \{(.*?)\}", sandbox, re.S).group(1))
+    out = []
+    for way in WAYS:
+        # each way on a house and a mailbox of its own: what one call left never decides the next way's
+        lua = luagame.runtime()
+        lua.execute(GAME)
+        luagame.gate(lua)
+        lua.globals().REFUSED = lua.table_from({m: True for m in members})
+        lua.globals().WAY = way
+        lua.execute(GATE)
+        for name in FILES + ("Market.lua",):
+            lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read())
+        problems, tried = lua.execute(GATE_WALK)
+        out += ["the gate: " + p for p in problems.values()]
+        if way != "control" and tried < 80:
+            out.append("the gate: only %d functions found to try" % tried)
+    return out
+
+
 def main():
     lua = luagame.runtime()
     lua.execute(GAME)
+    luagame.gate(lua)
     for name in FILES:
         lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read())
-    problems = []
+    problems = gate_holds()
+    # what this test presses is the player's press, as the pages' rows are (Core's gate round each)
+    lua.execute("""
+for _, name in ipairs({ "Send", "Return", "Delete", "Take" }) do
+	local real = WC.Mail[name]
+	local out
+	local function press(...) WC.Press("the test's press", function(...) out = { real(...) } end, ...) end
+	WC.Mail[name] = function(...)
+		out = {}
+		press(...)
+		return unpack(out)
+	end
+end""")
 
     def want(what, got, expect):
         if got != expect:

@@ -311,6 +311,8 @@ function M.CanTake(m, it)
 	return true
 end
 function M.Take(m, it, onDone)
+	-- a COD's take pays: the player's press, or nothing (Core's gate)
+	if (m.cod or 0) > 0 and not WC.Pressing() then return false, "Press" end
 	local ok, why = M.CanTake(m, it)
 	if not ok then return false, why end
 	-- taken now, inside the press; the loop waits for the game's answer
@@ -401,6 +403,8 @@ function M.CanSend()
 end
 -- the draft sent: a press
 function M.Send()
+	-- a mail sent is the player's press, or nothing (Core's gate)
+	if not WC.Pressing() then return false, "Press" end
 	local d = M.draft
 	local ok, why, items, subject = M.CanSend()
 	if not ok then return false, why end
@@ -505,6 +509,8 @@ function M.CanAct(m)
 	return true
 end
 local function act(m, fn)
+	-- a mail returned or deleted is the player's press, or nothing (Core's gate)
+	if not WC.Pressing() then return false, "Press" end
 	local ok, why = M.CanAct(m)
 	if not ok then return false, why end
 	fn(m.index)

@@ -235,7 +235,10 @@ function WC.AuctionCanPost(e)
 	if not ok then return false, why end
 	return true, nil, each, bids[e.key]
 end
-function WCAuctionPost(key)
+-- WC.AuctionPost(key) is the post itself, inside a press of the player's (Sell's rows call it from
+-- their row's press); WCAuctionPost, what a macro names, is that press's entry (Core's WC.Press)
+function WCAuctionPost(key) WC.Press("WCAuctionPost", WC.AuctionPost, key) end
+function WC.AuctionPost(key)
 	local e
 	for _, x in ipairs(WC.AuctionPlan()) do
 		if key == nil and x.post or key ~= nil and x.key == key then e = x break end
@@ -244,7 +247,7 @@ function WCAuctionPost(key)
 	if not ok then return WC.Say(("Post: %s."):format(e and ("%s: %s"):format(e.link, why) or why)) end
 	sent = { link = e.link, q = e.q, each = each }
 	-- quiet: the page it is pressed on says each state of the post itself (WC.Trade.Posting)
-	WCAHPost(e.link, e.q, each, e.length, true, bid)
+	WC.Trade.Post(e.link, e.q, each, e.length, true, bid)
 end
 
 -- the player's terms, on the settings page

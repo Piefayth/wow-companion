@@ -1024,7 +1024,7 @@ function X.BuyPlace(id, opts)
 			local cost = outright and buyout or amount
 			-- held on the sum shown as the hold began (expect), let go once the house takes a message
 			press.press = { words = outright and "Buy" or "Bid", secure = true, hold = WC.HOLD, expect = cost, ready = T().Ready,
-				fn = function() WCAHBid(auctionID, amount, id) end }
+				fn = function() T().Bid(auctionID, amount, id) end }
 			press.cant = highest and "Yours" or least == 0 and "No bids" or select(2, T().CanBuy(id, 1, cost, cost, auctionID))
 			-- the auction as this visit's search read it, or no bid: one kept from before the house was
 			-- opened is read again first
@@ -1070,7 +1070,7 @@ function X.BuyPlace(id, opts)
 					row.wait = true
 				elseif r.auctionID then
 					row.press = { words = "Buy", secure = true, hold = WC.HOLD, expect = r.each, ready = T().Ready,
-						fn = function() WCAHBuyListing(r.auctionID, r.each, id) end }
+						fn = function() T().BuyListing(r.auctionID, r.each, id) end }
 					row.cant = r.mine and "Yours" or select(2, T().CanBuy(id, 1, r.each, r.each, r.auctionID))
 				end
 				-- a listing that also takes bids: triangle is its Bid page
@@ -1216,7 +1216,7 @@ function X.BuyPlace(id, opts)
 		-- the press, while one may buy now: never with none up, nor at the house before its listings
 		-- are read; else the purchase path's own question
 		if not got then
-			buy.press = { words = "Buy", secure = true, hold = WC.HOLD, fn = function() WCAHPrice(id, n, opts.limit, total) end }
+			buy.press = { words = "Buy", secure = true, hold = WC.HOLD, fn = function() T().Buy(id, n, opts.limit, nil, true, total) end }
 			buy.cant = up == 0 and "None up" or (open() and not l) and (T().FailedItem(id) and "No answer" or "Reading")
 				or select(2, T().CanBuy(id, n, quoted or total, opts.limit))
 		end

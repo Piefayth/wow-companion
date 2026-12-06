@@ -190,6 +190,7 @@ def main():
     lua = luagame.runtime()
     luagame.strict(lua)
     lua.execute(GAME)
+    luagame.gate(lua)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
     child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
     if not child:

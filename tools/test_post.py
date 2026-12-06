@@ -49,7 +49,9 @@ function ah.ConfirmPostCommodity(...) log("ConfirmPostCommodity", ...) end
 function ah.ConfirmPostItem(...) log("ConfirmPostItem", ...) end
 local now = 1000
 local by
+PLAYERS = true
 local m = WC.PostModel.New({
+	players = function() return PLAYERS end,
 	by = function() local b = by by = nil return b end,
 	ah = ah, status = STATUS,
 	open = function() return house end,
@@ -214,6 +216,14 @@ def scenarios():
     posted = [S.record[i] for i in range(1, len(S.record) + 1) if S.record[i].ev == "posted"]
     check("warning: one posted record", len(posted) == 1 and posted[0].auction == 555 and posted[0].units == 20)
 
+    # a post is the player's press, or nothing: outside one (Core's gate) nothing is sent, whatever called it
+    lua, S = fresh_world()
+    lua.execute("PLAYERS = false")
+    S.press(2672, 20, 124, 1)
+    check("no press of the player's: nothing posted", not any(n in POSTS for n in names(S)) and S.outstanding() is None)
+    lua.execute("PLAYERS = true")
+    S.press(2672, 20, 124, 1)
+    check("the player's press: posted", "PostCommodity" in names(S))
     # a starting bid: an item that is not a commodity is posted with it (PostItem's fourth argument),
     # recorded on the post and the auction made; the house's warning is answered with the same bid, and
     # the same post with another bid is another post; over the buyout, under 1c, or on what sells by
