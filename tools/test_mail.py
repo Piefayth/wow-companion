@@ -21,7 +21,8 @@ MODEL = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "MailModel.lua")
 CASES = r"""
 WC = {}
 """ + MODEL + r"""
-local W = WC.MailModel.Waiting
+-- a recorded sale pays the sale less a 5% share
+local function W(a, b, c, d) return WC.MailModel.Waiting(a, b, c, d, function(total) return math.floor(total * 0.95) end) end
 local out = {}
 local function kinds(r)
 	local t = {}
@@ -77,7 +78,7 @@ def main():
     want(o["unread"] == "" and o["unreadUnknown"] is True and o["unreadAsOf"] == 300,
          "a mailbox opened but never read is not unknown since its opening: %r %r" % (o["unread"], o["unreadUnknown"]))
     want(o["never"] == "bought:6289:60 bought:12207:12" and not o["neverUnknown"], "never opened, the purchases are not all waiting: %r" % o["never"])
-    want(o["since"] == "bought:6289:20 sold:4234:20 back:2318:5 bought:2319:50" and o["sinceMoney"] == 3700
+    want(o["since"] == "bought:6289:20 sold:4234:20 back:2318:5 bought:2319:50" and o["sinceMoney"] == 3515
          and o["sinceAsOf"] == 300 and not o["sinceUnknown"], "the reading and what came since: %r (%s)" % (o["since"], o["sinceMoney"]))
     want(o["partial"] is True, "a reading short of every mail is not unknown")
     want(o["liveLive"] is True, "at the mailbox the list is not the mailbox's own")

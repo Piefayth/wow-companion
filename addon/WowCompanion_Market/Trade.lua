@@ -747,7 +747,7 @@ end
 -- its last reading and what the record says came since
 function T.Waiting()
 	local db = WowCompanionMarketDB
-	return WC.MailModel.Waiting(mailOpen and (readInbox()) or nil, trades(), (db.mailSeen or {})[me()], (db.mailAt or {})[me()])
+	return WC.MailModel.Waiting(mailOpen and (readInbox()) or nil, trades(), (db.mailSeen or {})[me()], (db.mailAt or {})[me()], WC.House.Pays)
 end
 
 -- Reading the record -------------------------------------------------------

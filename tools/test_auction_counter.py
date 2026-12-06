@@ -203,6 +203,7 @@ SCAN = { taken = NOW - 600, items = {
 	[7777] = "4,400,2",                          -- not in the client's cache: named only when the game sends it
 } }
 WC = {
+	House = { Pays = function(total) return math.floor(total * 0.95) end },
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {} table.insert(BUS[ev], fn) end } end,
 	Send = function() end, Say = function(t) SAID = t end,
 	HasAtlas = function() return true end, Mouse = function() return false end,

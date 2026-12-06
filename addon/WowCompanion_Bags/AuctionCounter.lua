@@ -342,9 +342,9 @@ end
 function yours.head()
 	return gold(), open() and "live" or "as last read"
 end
--- a sold listing's money is on its way by mail: the sale less the house's cut (the deposit comes
--- back with it; the house does not say it here), and how long the house says is left
-local function pays(a) return math.floor(a.total * (1 - Mk().Cut(house()))) end
+-- a sold listing's money is on its way by mail: what the sale pays (WC.House.Pays, as Collect counts
+-- it), and how long the house says is left
+local function pays(a) return WC.House.Pays(a.total, house()) end
 local function span(s) return s < 3600 and ("%d min"):format(math.floor(s / 60)) or ("%d h"):format(math.floor(s / 3600)) end
 local function named(a) return (a.units > 1 and "%s x%d" or "%s"):format(itemName(a.id) or WAIT, a.units) end
 function yours.items()

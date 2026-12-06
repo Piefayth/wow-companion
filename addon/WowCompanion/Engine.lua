@@ -756,3 +756,6 @@ WC.House = {
 	end,
 	Cut = function(house) return house == "Neutral" and 0.15 or 0.05 end,
 }
+-- what a sale of `total` at a house pays its seller: the sale less the house's share, the one rule
+-- for a sale's money not yet in a mail (the deposit comes back with it; the house does not say it)
+function WC.House.Pays(total, house) return math.floor(total * (1 - WC.House.Cut(house))) end

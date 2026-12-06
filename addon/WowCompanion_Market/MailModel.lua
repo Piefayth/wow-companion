@@ -9,7 +9,8 @@
 --   return by its subject), name (the invoice's item), count, money, items = { { id, n } } } }.
 --   kind is "sold" (a seller's invoice: its money), "bought" (a buyer's: its items) or "back" (a
 --   cancelled or expired post's return).
--- WC.MailModel.Waiting(inbox, record, seen, mailAt) -> { live, asOf, unknown, rows, money }:
+-- WC.MailModel.Waiting(inbox, record, seen, mailAt, pays) -> { live, asOf, unknown, rows, money }:
+--   pays(total, house): what a recorded sale pays (WC.House.Pays), a mail's invoice saying its own.
 --   inbox: nil when the mailbox is closed, else as Read takes it: then it is the answer, live.
 --   seen: the mailbox's last reading, { at, rows, more } (more: mails past the ones the server
 --     showed); record: this character's trades (WowCompanionMarketDB.trades); mailAt: when its
@@ -35,7 +36,7 @@ function M.Read(inbox)
 	return out
 end
 
-function M.Waiting(inbox, record, seen, mailAt)
+function M.Waiting(inbox, record, seen, mailAt, pays)
 	if inbox then
 		local out = M.Read(inbox)
 		out.live = true
@@ -69,8 +70,9 @@ function M.Waiting(inbox, record, seen, mailAt)
 					out.rows[#out.rows + 1] = r
 				end
 			elseif t.ev == "sold" then
-				out.rows[#out.rows + 1] = { kind = "sold", id = t.id, units = t.units, money = t.total or 0 }
-				out.money = out.money + (t.total or 0)
+				local paid = pays(t.total or 0, t.house)
+				out.rows[#out.rows + 1] = { kind = "sold", id = t.id, units = t.units, money = paid }
+				out.money = out.money + paid
 			end
 		end
 	end
