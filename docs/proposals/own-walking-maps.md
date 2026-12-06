@@ -40,7 +40,8 @@ A tile is one string, zlib in base64 (`C_EncodingUtil.DecodeBase64`, `Decompress
 as `tools/nav/pack.py`'s header says: its surfaces (a cell's nodes joined inside the cell) with their
 heights, kinds and components, then the cell steps between them.
 
-Kalimdor 13.8 MB in 8 addons, the Eastern Kingdoms 10.7 MB in 6 (build 1.60.1.71309).
+Kalimdor 20.7 MB in 11 addons, the Eastern Kingdoms 16.2 MB in 9 (build 1.60.1.71309), of which the cell steps
+are 6.4 and 5.1 MB.
 
 ## The reader
 
