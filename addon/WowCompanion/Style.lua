@@ -2575,8 +2575,8 @@ end
 -- the window): Style.Button's. b:SetLabel(text, also): as wide as its word, or as the wider of its
 -- word and `also`, a word it changes to (a held button says Release at full: "a button can't change
 -- size when the text changes", the player, 2026-12-06). b:ChargeFace(p, r, g, b): the light a hold
--- fills it with (Style.Charge), its own face lit from its left as far as p (0 none), in that
--- colour: the face's shape inside the rim and its cut corners (Button-Charge), never a box over it.
+-- fills it with (Style.Charge), its own face lit, p of that colour (0 none): the face's shape
+-- inside the rim and its cut corners (Button-Charge), never a box over it.
 function Style.ButtonLook(b)
 	b:SetSize(128, 28)
 	local parts = {}
@@ -2627,36 +2627,35 @@ function Style.ButtonLook(b)
 		self:SetText(text)
 		self:SetWidth(math.max(wide, word:GetStringWidth()) + 2 * 16 + 16)
 	end
-	-- the face's light: the charge's three pieces, laid as the button's own are, inside a frame
-	-- that cuts them at p of the button
+	-- the face's light: the charge's three pieces, laid as the button's own are. The whole face
+	-- brightens as the hold goes on, p of the colour given: lit from its left as far as p, it ended
+	-- in a straight edge across the face (seen on a capture: the one line of it that was no part
+	-- of the button)
 	local light
 	function b:ChargeFace(p, red, green, blue)
 		if not light then
 			if p <= 0 then return end
-			light = { clip = WC.ChildFrame("Frame", b, true), parts = {} }
-			light.clip:SetClipsChildren(true)
-			light.clip:SetPoint("TOPLEFT", -16, 4)
-			light.clip:SetPoint("BOTTOMLEFT", -16, -4)
+			light = {}
 			for i, cut in ipairs(BUTTON_SLICES) do
-				local t = light.clip:CreateTexture(nil, "ARTWORK")
+				local t = b:CreateTexture(nil, "ARTWORK")
 				t:SetTexture(ART .. "Button-Charge-" .. BUTTON_VERSION)
 				t:SetTexCoord(cut[1] / 160, cut[2] / 160, 0, 1)
 				t:SetBlendMode("ADD")
-				t:SetPoint("TOP", b, "TOP", 0, 4)
-				t:SetPoint("BOTTOM", b, "BOTTOM", 0, -4)
-				light.parts[i] = t
+				t:SetPoint("TOP", 0, 4)
+				t:SetPoint("BOTTOM", 0, -4)
+				light[i] = t
 			end
-			light.parts[1]:SetWidth(28)
-			light.parts[1]:SetPoint("LEFT", b, "LEFT", -16, 0)
-			light.parts[3]:SetWidth(28)
-			light.parts[3]:SetPoint("RIGHT", b, "RIGHT", 16, 0)
-			light.parts[2]:SetPoint("LEFT", light.parts[1], "RIGHT")
-			light.parts[2]:SetPoint("RIGHT", light.parts[3], "LEFT")
+			light[1]:SetWidth(28)
+			light[1]:SetPoint("LEFT", -16, 0)
+			light[3]:SetWidth(28)
+			light[3]:SetPoint("RIGHT", 16, 0)
+			light[2]:SetPoint("LEFT", light[1], "RIGHT")
+			light[2]:SetPoint("RIGHT", light[3], "LEFT")
 		end
-		light.clip:SetShown(p > 0)
-		if p <= 0 then return end
-		light.clip:SetWidth(16 + self:GetWidth() * p + (p >= 1 and 16 or 0))
-		for _, t in ipairs(light.parts) do t:SetVertexColor(red, green, blue, 1) end
+		for _, t in ipairs(light) do
+			t:SetShown(p > 0)
+			t:SetVertexColor(red * p, green * p, blue * p, 1)
+		end
 	end
 	paint()
 	return b
