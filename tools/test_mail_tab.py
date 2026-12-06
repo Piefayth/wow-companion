@@ -204,7 +204,7 @@ def main():
                 "{ id = 7, text = 'Collect 3 sales', place = { nearest = 'mailbox' }, press = { label = 'Collect', macro = '/run WCMailCollect()' } }, "
                 "{ id = 8, text = 'Buy leather', place = { nearest = 'auction' }, press = { label = 'Buy', macro = '/run WCAHBuy(1)' } }, "
                 "{ id = 9, text = 'Done one', doneAt = 1, place = { nearest = 'mailbox' }, press = { label = 'x', macro = '/run x()' } } } end")
-    for name in ("PressOf", "FailedWords"):
+    for name in ("PressOf", "FailedWhy", "FailedWords"):
         fn = re.search(r"(?ms)^function E\.%s\(.*?^end$" % name, errands)
         if not fn:
             sys.exit("E.%s not found in Errands.lua" % name)
