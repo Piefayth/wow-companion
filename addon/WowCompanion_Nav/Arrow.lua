@@ -363,7 +363,10 @@ local function look(north, west, cont)
 			if not s then break end
 			way.k = way.k + 1
 		end
-		if way.k ~= from then drawWay(way) end
+		if way.k ~= from then
+			from = way.k
+			drawWay(way)
+		end
 		local at = way.path[way.k]
 		local s, why = T.Sight(here, at, more)
 		if s == nil then return false end

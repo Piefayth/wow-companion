@@ -37,7 +37,7 @@ local function widget(kind, parent)
     function m.SetVertexColor(self, r, g, b, a) self.vertex = { r, g, b, a } end
     function m.SetAlpha(self, a) self.alpha = a end
     function m.SetThickness(self, t) self.thick = t end
-    function m.SetStartPoint(self, point, rel, x, y) self.start = { point, rel, x, y } end
+    function m.SetStartPoint(self, point, rel, x, y) self.start = { point, rel, x, y } DRAWS = DRAWS + 1 end
     function m.SetEndPoint(self, point, rel, x, y) self.finish = { point, rel, x, y } end
     function m.SetAtlas() end
     function m.AddMaskTexture() end
@@ -53,7 +53,7 @@ local function widget(kind, parent)
     function m.GetHeight(self) return self.height end
     return setmetatable(w, { __index = function(_, k) if m[k] or k:match("^%l") then return m[k] end error("the stand-in lacks " .. k, 2) end })
 end
-LINES, TEXTURES, FRAMES = {}, {}, {}
+LINES, TEXTURES, FRAMES, DRAWS, PLACED = {}, {}, {}, 0, 0
 function frameOf(parent) for _, f in ipairs(FRAMES) do if f.parent == parent then return f end end end
 function linesOf(frame) local out = {} for _, l in ipairs(LINES) do if l.parent == frame and l.shown and l.thick then out[#out + 1] = l end end return out end
 function marksOf(frame, size) local out = {} for _, t in ipairs(TEXTURES) do if t.parent == frame and t.shown and t.at and t.size and t.size[1] == size then out[#out + 1] = t end end return out end
@@ -67,12 +67,13 @@ function GetPlayerFacing() return FACING end
 TICK = nil
 C_Timer = { NewTicker = function(_, fn) TICK = fn return { Cancel = function() if TICK == fn then TICK = nil end end } end }
 PLAYER = { 0, 0, 1 }
-function UnitPosition() return PLAYER[1], PLAYER[2], 0, PLAYER[3] end
+function UnitPosition() if not PLAYER then error("hidden") end return PLAYER[1], PLAYER[2], 0, PLAYER[3] end
 WCPins = {}
 function CreateVector2D(x, y) return { x = x, y = y, GetXY = function(self) return self.x, self.y end } end
 -- the world map: map 900 covers continent 1 from north 1000, west 1000, 2000 yards a side
 SHOWN, MAPSHOWN, CANVASSCALE = 900, true, 2
 C_Map = { GetMapPosFromWorldPos = function(c, v, map)
+    PLACED = PLACED + 1
     if c ~= 1 or map ~= 900 then return nil end
     local x, y = (1000 - v.y) / 2000, (1000 - v.x) / 2000
     if x < 0 or x > 1 or y < 0 or y > 1 then return nil end
@@ -185,6 +186,30 @@ def main():
     got = [ends(l) for l in cores]
     if sorted(got) != sorted(want) or any(l.thick != 2 for l in cores):
         problems.append("3 the world map's segments where the map puts them: %s" % got)
+    wmarks = list(lua.eval("marksOf")(world, 4.5).values())
+    if [(m.at[4], m.at[5]) for m in wmarks] != [wpos(50, -100), wpos(900, 0)]:
+        problems.append("3 the world map's marks where the map puts them: %s" % [(m.at[4], m.at[5]) for m in wmarks])
+    # nothing changed: nothing placed or drawn again; the canvas zoomed alone: drawn again, nothing placed
+    draws, placed = G.DRAWS, G.PLACED
+    world.OnUpdate(world, 0.2)
+    if (G.DRAWS, G.PLACED) != (draws, placed):
+        problems.append("3 a tick with nothing changed drew %d and placed %d" % (G.DRAWS - draws, G.PLACED - placed))
+    G.CANVASSCALE = 4
+    world.OnUpdate(world, 0.2)
+    if G.DRAWS == draws or G.PLACED != placed or any(l.thick != 1 for l in shown(world)[0]):
+        problems.append("3 the canvas zoomed: not drawn again at its width, or placed again")
+    G.CANVASSCALE = 2
+    # the player's place hidden (the read throws): the way hidden on both maps until it is not
+    player, G.PLAYER = G.PLAYER, None
+    world.OnUpdate(world, 0.2)
+    G.TICK()
+    if shown(world)[0] or shown(mini)[0] or list(lua.eval("marksOf")(world, 4.5).values()):
+        problems.append("3 a draw that threw left the way drawn")
+    G.PLAYER = player
+    world.OnUpdate(world, 0.2)
+    G.TICK()
+    if len(shown(world)[0]) != 4 or len(shown(mini)[0]) != 3:
+        problems.append("3 the way not drawn again after a draw that threw")
     # the player moved: the segment from them follows
     G.PLAYER = lua.table_from([20, 10, 1])
     world.OnUpdate(world, 0.2)
@@ -213,7 +238,8 @@ def main():
     # 4: no way
     G.WCPins.Route(None, None)
     world.OnUpdate(world, 0.2)
-    if G.TICK is not None or shown(mini)[0] or shown(world)[0]:
+    if (G.TICK is not None or shown(mini)[0] or shown(world)[0] or list(lua.eval("marksOf")(mini, 7).values())
+            or any(t.shown and t.at for t in G.TEXTURES.values() if t.parent == world)):
         problems.append("4 no way, yet drawn")
 
     for p in problems:

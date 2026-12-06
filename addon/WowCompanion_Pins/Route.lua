@@ -12,7 +12,8 @@
 -- (WCPins.OnMinimap); on the world map (a frame on its canvas, just under its points of interest) each
 -- point is placed on the map shown (C_Map.GetMapPosFromWorldPos) once a map and a way, a segment drawn when
 -- both its ends are on it, its width kept on screen as the canvas zooms, drawn again only when the map,
--- the way, the canvas or the player's place on it changes.
+-- the way, the canvas or the player's place on it changes. A draw that throws (a place the game hides) hides
+-- the way on that map until one does not.
 local COLOURS = { walk = { 1, 0.82, 0 }, flight = { 0.55, 0.78, 1 }, ride = { 0.45, 0.85, 0.7 } }
 local LATER = 0.45 -- the alpha of the legs after the one under way
 local route = { lines = nil, marks = nil, version = 0 }
@@ -148,6 +149,7 @@ do
 		ticker = C_Timer.NewTicker(0.05, function()
 			local ok, err = pcall(draw)
 			WCPins.routeError = not ok and tostring(err) or nil
+			if not ok then p.hideFrom(1, 1) end
 		end)
 	end
 	-- the layer made once, at login (never later, in a fight)
@@ -172,6 +174,7 @@ do
 		return pos:GetXY()
 	end
 	local drawn -- what the segments were drawn for: { placed, w, h, scale, player's place }
+	local here -- the player's place on the map shown, placed once a place and a map: { n, w, c, map, x, y }
 	local function draw()
 		local map = WorldMapFrame
 		local lines = route.lines
@@ -203,8 +206,11 @@ do
 		if not scale or scale <= 0 then scale = 1 end
 		-- the player's place, where a line from them begins
 		local pn, pw, _, hc = UnitPosition("player")
-		local px, py
-		if pn then px, py = place(hc, pn, pw, shown) end
+		if not here or here.n ~= pn or here.w ~= pw or here.c ~= hc or here.map ~= shown then
+			here = { n = pn, w = pw, c = hc, map = shown }
+			if pn then here.x, here.y = place(hc, pn, pw, shown) end
+		end
+		local px, py = here.x, here.y
 		if drawn and drawn.placed == placed and drawn.w == w and drawn.h == h and drawn.scale == scale
 			and drawn.px == px and drawn.py == py then return end
 		drawn = { placed = placed, w = w, h = h, scale = scale, px = px, py = py }
@@ -248,6 +254,10 @@ do
 			if start and layer:GetFrameLevel() ~= start - 1 then layer:SetFrameLevel(start - 1) end
 			local ok, err = pcall(draw)
 			WCPins.routeMapError = not ok and tostring(err) or nil
+			if not ok then
+				p.hideFrom(1, 1)
+				drawn = nil
+			end
 		end)
 	end
 	local f = CreateFrame("Frame")
