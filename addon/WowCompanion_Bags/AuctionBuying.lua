@@ -816,16 +816,19 @@ end
 
 -- One item's Buy page ---------------------------------------------------------------------------
 local looking = {} -- id -> true while a look is out
+-- the house asked for an item's listings, once while a look of it is out
+local function ask(id)
+	if not open() or looking[id] then return end
+	looking[id] = true
+	T().Look(id, function()
+		looking[id] = nil
+		if X.tool then X.tool:Later() end
+	end)
+end
 local function live(id)
 	local l = open() and T().Fresh(id, 60)
 	if l then return l end
-	if open() and not looking[id] then
-		looking[id] = true
-		T().Look(id, function()
-			looking[id] = nil
-			if X.tool then X.tool:Later() end
-		end)
-	end
+	ask(id)
 end
 local function isGear(id)
 	local _, _, _, _, _, class = C_Item.GetItemInfoInstant(id)
@@ -905,11 +908,9 @@ function X.BuyPlace(id, opts)
 		local r = T().Refusal()
 		if r and r.id == id and r.at and time() - r.at < 60 then return B.Refused(r.err, REFUSED_NAMES) end
 	end
-	-- square at the house: the house asked again now (its last look dropped, a new one sent)
-	local refresh = { words = "Refresh", fn = function()
-		T().Stale(id)
-		live(id)
-	end }
+	-- square at the house: the house asked again now; the listings shown stay until its first batch
+	-- replaces them (Trade's AH_LOOK at each batch)
+	local refresh = { words = "Refresh", fn = function() ask(id) end }
 	place.items = function(tool)
 		place.square = open() and refresh or nil
 		local l, scan = state()

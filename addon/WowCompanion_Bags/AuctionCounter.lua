@@ -117,8 +117,8 @@ end
 -- the house's listings of an item, asked once a row wants them and none is fresh: one look out at
 -- a time (looks sent together lose answers, Trade.lua); the page draws again as it answers
 local asked
-local function wantLook(id)
-	if asked or not open() or T().Fresh(id) then return end
+local function wantLook(id, again)
+	if asked or not open() or (not again and T().Fresh(id)) then return end
 	asked = id
 	T().Look(id, function()
 		asked = nil
@@ -251,11 +251,9 @@ local function sellPlace(key)
 	function place.items(tool_)
 		local e = planEntry(key)
 		if not e then return {} end
-		-- square at the house: the other sellers asked again now
-		place.square = open() and { words = "Refresh", fn = function()
-			T().Stale(e.id)
-			wantLook(e.id)
-		end } or nil
+		-- square at the house: the other sellers asked again now, what is shown kept until the house's
+		-- first batch replaces it
+		place.square = open() and { words = "Refresh", fn = function() wantLook(e.id, true) end } or nil
 		place.title, icon = e.name or itemName(e.id) or WAIT, C_Item.GetItemIconByID(e.id)
 		local asking = WC.AuctionAsking(key) or e.p
 		local rows = {}
@@ -844,7 +842,8 @@ if WC.Companion and WC.Companion.AddTab then
 		-- what the tab's places show changes with the plans, the purchases and posts, the reads, the
 		-- errands (Buying's wanted), the house, the mail, the bags (Sell's rows) and the gold
 		tool = WC.ToolPage(p, counter, "Auction",
-			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN", "ERRANDS_CHANGED" },
+			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AH_LOOK", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN",
+				"ERRANDS_CHANGED" },
 			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
 				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" })
 		tool.lights = lights

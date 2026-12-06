@@ -215,12 +215,15 @@ def scenarios():
     S.tick(R.WAIT + 0.1)
     check("unknown: never said, it ends unsent, saying so", S.ended[a].times == 1 and "did not say" in S.ended[a].text and calls(S) == [])
 
-    # a deep ladder: the rest asked batch by batch while the throttle allows, past six, until full
+    # a deep ladder: the rest asked batch by batch while the throttle allows, past six, until full;
+    # each batch the item's look at once, the bus told
     lua, S = fresh_world()
     n = S.look(2672)
     S.commodity(2672, lua.table(lua.table(69, 40)), False)
     for _ in range(10):
         S.answer("COMMODITY_SEARCH_RESULTS_ADDED", 2672)
+    told = [S.sent[i + 1] for i in range(len(S.sent))].count("AH_LOOK")
+    check(f"ladder: the bus told at each batch ({told} of 10)", told == 10 and S.m.Fresh(2672) is not None)
     more = calls(S).count("RequestMoreCommoditySearchResults")
     check(f"ladder: {more} more batches asked, every one the house had (10)", more == 10 and S.ended[n].times == 0)
     S.commodity(2672, lua.table(lua.table(69, 40)), True)
@@ -248,7 +251,7 @@ def scenarios():
     S.browse(lua.table(lua.table(2589, 4611, 9)), True)
     S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     check("browse: read", S.m.Browsed()[2589].up == 4611 and S.m.Browsed()[2589].low == 9)
-    check("browse: the bus told", S.sent[1] == "AH_BROWSED")
+    check("browse: the bus told", "AH_BROWSED" in [S.sent[i + 1] for i in range(len(S.sent))])
     check("browse: its line in what is held", "BROWSED" in S.m.LiveText(2589) and "4611 up" in S.m.LiveText(2589))
 
     # a shelf's ask goes out as Blizzard's category's: its filters the query's itemClassFilters

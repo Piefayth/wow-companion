@@ -289,6 +289,9 @@ function R.New(g)
 			l.full = g.ah.HasFullItemSearchResults(a)
 		end
 		g.looks(h)[id] = l
+		-- each batch read is the item's look at once, and the bus says so: a page shows the listings
+		-- as they come, a look asked again never a blank stretch until it ends
+		g.send("AH_LOOK", id)
 		moved = g.clock()
 		local w = looking[id]
 		w.got = (w.got or 0) + 1

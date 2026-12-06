@@ -314,7 +314,8 @@ local reads = WC.ReadModel.New({
 	now = time, clock = GetTime, after = C_Timer.After, name = name, coins = money, send = WC.Send,
 	fail = function(err) geterrorhandler()(err) end,
 })
--- T.Look(itemID, onDone): onDone(text, look) once the house answered, or (text) with why not.
+-- T.Look(itemID, onDone): onDone(text, look) once the house answered, or (text) with why not; the bus
+-- says AH_LOOK(itemID) at each batch read, the look held then (Fresh, Live) the one being read.
 -- T.Browse({ words, filters }): the house asked what it lists (filters: a category's itemClassFilters); T.Browsed() -> { [itemID] = { up, low,
 -- at } } this visit, the bus saying AH_BROWSED as each browse ends. T.Fresh(itemID, seconds), T.Stale(itemID).
 -- T.Live(itemID, house) -> the newest look (any age), this visit's browse of it; T.LiveText(itemID, house)
