@@ -64,7 +64,23 @@ WC.Mail = {
 	Take = function(m, it, onDone) call(("take %s %s"):format(m.subject, it and it.id or "money")) if ANSWER then return false, ANSWER end return true end,
 	Return = function(m) call("return " .. m.subject) if ANSWER then return false, ANSWER end return true end,
 	Delete = function(m) call("delete " .. m.subject) if ANSWER then return false, ANSWER end return true end,
+	draft = { to = "", subject = "", body = "", money = 0, cod = false },
+	Attached = function() return ATTACHED end,
+	Attach = function(bag, slot) call(("attach %d %d"):format(bag, slot)) return true end,
+	Detach = function(i) call("detach " .. i) end,
+	Postage = function() return 30 end,
+	Composing = function(on) COMPOSING = on end,
+	Characters = function() return { "Bank Alt", "Crafter Two" } end,
+	Send = function() call("send " .. WC.Mail.draft.to .. " " .. WC.Mail.draft.money .. (WC.Mail.draft.cod and " cod" or "")) return true end,
+	Sending = function() return nil end,
 }
+ATTACHED = {}
+NUM_BAG_SLOTS = 0
+ATTACHMENTS_MAX_SEND = 12
+BAG = { [1] = { itemID = 2318, stackCount = 20, itemName = "Light Leather", iconFileID = 2, hyperlink = "item:2318" },
+	[2] = { itemID = 6948, stackCount = 1, itemName = "Hearthstone", isBound = true } }
+C_Container = { GetContainerNumSlots = function() return 2 end, GetContainerItemInfo = function(_, slot) return BAG[slot] end }
+C_Mail = { IsCODEnabled = function() return true end }
 GetMoney = function() return GOLD end
 GetTime = function() return 0 end
 """
@@ -94,6 +110,7 @@ end
 
 -- away
 tool:Draw()
+out.send_away_dim = item("send").dim
 out.away = rows()
 out.away_empty = tool:Top().empty
 fit()
@@ -181,6 +198,52 @@ table.insert(INBOX, 1, { sender = "New", subject = "hi", money = 0, cod = 0, day
 tool:Draw()
 RUN_TIMERS()
 out.left_place = tool:Top().id
+-- Send: the inbox's first row
+tool:Home()
+tool:Draw()
+out.first = tool.items[1].key
+choose("send")
+pad.cross()
+out.send_rows = rows()
+out.composing = COMPOSING
+fit()
+-- To: left and right through this account's characters
+choose("to")
+pad.move(1, 0)
+pad.move(1, 0)
+out.to = WC.Mail.draft.to
+-- Add: the bags' unbound items, cross attaches and comes back
+choose("add")
+pad.cross()
+out.bag_rows = rows()
+choose("bag:0:1")
+pad.cross()
+out.attach_call, out.after_attach = TAKECALLS(), tool:Top().id
+-- attached: a row each, cross takes it back; COD offered with something attached
+ATTACHED = { { slot = 1, id = 2318, name = "Light Leather", n = 20, icon = 2 } }
+tool:Draw()
+out.send_rows_attached = rows()
+choose("att:1")
+pad.cross()
+out.detach_call = TAKECALLS()
+choose("how")
+pad.move(1, 0)
+out.cod = WC.Mail.draft.cod
+-- the amount, coin by coin: Set, then up adds one of the coin
+choose("amount")
+pad.cross()
+pad.move(0, -1)
+out.amount = WC.Mail.draft.money
+tool:Edit(nil)
+fit()
+-- Send: on the secure button, its sum the postage (a COD's money is the receiver's to pay)
+choose("send")
+out.send_words, out.send_button, out.send_right = prompt("PAD1"), pad.crossButton(), item("send").right
+item("send").press.fn(item("send"))
+out.send_call = TAKECALLS()
+-- leaving the page stops composing
+tool:Pop()
+out.composing_after = COMPOSING
 out.fits = table.concat(fits, "\n")
 return out
 """
@@ -210,7 +273,7 @@ def main():
             sys.exit("E.%s not found in Errands.lua" % name)
         lua.execute("local E = WC.Errands " + fn.group(0))
     for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
-                 os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"),
+                 os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "Typing.lua"),
                  os.path.join(BAGS, "MailTab.lua")):
         lua.execute(open(path, encoding="utf-8").read())
     lua.execute("PAGE = CreateFrame('Frame') PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
@@ -222,10 +285,10 @@ def main():
         if got != expect:
             problems.append("%s:\n    got    %r\n    wanted %r" % (name, got, expect))
 
-    want("away: the errands done at a mailbox, nothing of the mail", o["away"], "errand:7[ERRANDS]")
+    want("away: Send (dim), the errands done at a mailbox, nothing of the mail", (o["away"], o["send_away_dim"]), ("send,errand:7[ERRANDS]", True))
     want("away: says there is no mailbox", o["away_empty"], "No mailbox")
     want("at a mailbox: errands, Take all, the house's by kind, then the rest", o["inbox"],
-         "errand:7[ERRANDS],all,"
+         "send,errand:7[ERRANDS],all,"
          "mail:1:Horde Auction House:Auction successful: Light Leather[SOLD],"
          "mail:2:Horde Auction House:Auction won: Heavy Leather[BOUGHT],"
          "mail:3:Horde Auction House:Auction expired: Stranglekelp[CAME BACK],"
@@ -247,6 +310,21 @@ def main():
     want("no press while the gold is short", o["cod_short"], True)
     want("Delete where Blizzard's would", o["sold_end"], "Delete")
     want("a mail that left its place closes its page", (o["before_leaving"], o["left_place"]), ("Light Leather", "inbox"))
+    want("Send is the inbox's first row", o["first"], "send")
+    want("the Send page: To, Subject, Body, Add, Money, Amount, Send", o["send_rows"],
+         "to[TO],subject,body,add[ATTACHED],how[MONEY],amount,send[SEND]")
+    want("composing while the Send page shows (a bag item used goes into the mail)", o["composing"], True)
+    want("To steps through this account's characters", o["to"], "Crafter Two")
+    want("Add: the bags' unbound items", o["bag_rows"], "bag:0:1")
+    want("cross attaches and comes back", (o["attach_call"], o["after_attach"]), ("attach 0 1", "send"))
+    want("an attached item is a row", o["send_rows_attached"], "to[TO],subject,body,att:1[ATTACHED],add,how[MONEY],amount,send[SEND]")
+    want("cross takes it back", o["detach_call"], "detach 1")
+    want("COD with something attached", o["cod"], True)
+    want("the amount set coin by coin", o["amount"], 1)
+    want("Send is the player's press on the secure button, its sum the postage under COD",
+         (o["send_words"], o["send_button"], o["send_right"]), ("Send (trial)", "WCToolCrossMail", "30c"))
+    want("Send sends the draft", o["send_call"], "send Crafter Two 1 cod")
+    want("leaving the Send page stops composing", o["composing_after"], False)
     if o["fits"]:
         problems.append("texts out of their room:\n    " + o["fits"].replace("\n", "\n    "))
 

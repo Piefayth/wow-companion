@@ -13,6 +13,33 @@
 -- opens on Usable). At the house, the house is asked too (WC.Trade.Browse): every shelf's place entered
 -- (a class, a kind, a slot: AuctionBuy's Filters, Blizzard's categories' filters), Find's words let go of; its answers join the catalogue as each browse ends, and the shelves are Blizzard's classes and
 -- kinds whatever the read held, so a house never read is browsed as well.
+-- In full (moved from CLAUDE.md, 2026-12-06): `AuctionBuying.lua` Buying (find from what was read: its
+-- first row a field, cross focusing a box over it, the words' matches under it on the same page,
+-- circle clearing them; matched among the catalogue's names, each asked of the game once as the read's
+-- catalogue is built and filled in as it arrives (a name asked per letter matched only what the client
+-- had cached: a different subset each time, 2026-12-05), a slice a frame, every match, under its kind
+-- of match along the most-sold order (never sorted), narrowing from the last matches as letters are
+-- added; the box living while its row is on screen; offered by the fund, wanted (errands that are
+-- purchases), recent, shelves (levels: Blizzard's item classes, a class's kinds, what is worn by slot;
+-- a level with one group passed over; a shelf's items with five views, `Style.Chips`: Usable
+-- (`C_PlayerInfo.CanUseItem`, its class's proficiency, and no more than this level), My level (exactly
+-- this level), Cheapest, Most sold, Name; gear opens on Usable), under usual, most sold, every list
+-- whole (no cut: `Style.List` makes frames only for what is in view); a catalogue of the read built a
+-- slice a frame, its orders (name, most sold, cheapest, under usual) sorted a slice a frame
+-- (`AuctionBuy.Sorting`) and again as names arrive, each list a walk down one made a slice a frame,
+-- one row an item shared by every list; buy from what is live, on a buy panel the pad and the mouse
+-- use alike (the ladder as rows, a unit a press, was a controller-only trick, the player, 2026-12-05):
+-- a commodity's stops are Quantity (a number in a field cell, `Style.NumberField`: left and right one
+-- fewer or more, cross or a click types it) and Buy with its sum; the ladder is information beside
+-- them, the rungs that many reach lit; one press buys (`WCAHPrice` with the sum shown,
+-- `PurchaseModel`'s expect: a quote within it is bought by that press, a dearer one held, the row's
+-- sum the house's with its seconds, the next press buying at it); an item that is not a commodity is
+-- its actual listings, each a row with what is its own (its version, time left; beside it how many
+-- alike, its seller when the house gives one, gear against what is worn), one press on the one chosen
+-- (`WCAHBuyListing`); few words: short of gold is the Buy row dim, a purchase's answer that row's own
+-- for a moment, every refusal of the house in words; a look asks the house for more rows a few batches
+-- deep (`look.full`) and is dropped when a purchase, post or cancel of ours changed it
+-- (`WC.Trade.Stale`), so the page asks again; away from the house read only)
 local B = WC.AuctionBuy
 local X = {}
 WC.AuctionBuying = X
@@ -507,83 +534,24 @@ local function walk(order, keep, row, reversed)
 	return out
 end
 
--- The search: the front's first row is a field, and cross makes it a box in place (UIParent's, laid
--- over the row, never a child of the protected window: Simple Controller: Keyboard refuses a box
--- inside a protected frame, and names this one safe). Cross focuses it, nothing more: the player
--- types with what types into a focused box (the keyboard addon's own key, or the keys). Each letter
--- puts the read's named items it matches (exact word starts, AuctionBuy.Match) in the front's rows
--- under the field, on the same page; circle clears the words, the front's own rows back. The box
--- lets go of the focus at Enter, Escape, a click away, or the keyboard addon closing on it (a
--- focused box keeps the pad's buttons).
--- One box for every row of the tab that is typed into (Find's words, a Sell page's price and
--- quantity): X.Type(tool, key, text, change) lays it over the row whose key that is, holding text;
--- change(text) at each letter; a fifth argument, cell(row) -> a money field's cell, lays it over
--- that cell instead (the coin being typed). X.CanType() whether anything can type now.
+-- The search: the front's first row is a field, and cross makes it a box in place (WC.ToolType, Core's
+-- Typing.lua). Each letter puts the read's named items it matches (exact word starts, AuctionBuy.Match)
+-- in the front's rows under the field, on the same page; circle clears the words, the front's own rows
+-- back. The same box types a Sell page's price and quantity: X.Type(tool, key, text, change, cell),
+-- X.CanType().
 X.query = ""
-local typing -- { key, change } while the box is over a row
--- the box is the shared field box (Style.FieldBox: no art of its own, in place of the row's word;
--- InputBoxTemplate's border sat inside the field over its hint, "[earch", 2026-12-05)
-local box = WC.Style.FieldBox("WowCompanionAuctionFindBox")
-box:SetMaxLetters(60)
-X.box = box
-local function letGo()
-	if not box:IsShown() then return end
-	box:ClearFocus()
-	box:Hide()
-	if typing and typing.done then typing.done() end
-	if X.tool then X.tool:Later() end
-end
-box:SetScript("OnTextChanged", function(self)
-	if not (self:IsShown() and typing) then return end
-	typing.change((self:GetText() or ""):match("^%s*(.-)%s*$"))
-	if X.tool then X.tool:Later() end
-end)
-box:SetScript("OnEnterPressed", letGo)
-box:SetScript("OnEscapePressed", letGo)
-box:HookScript("OnEditFocusLost", letGo)
--- the box lives while its row does: the row gone from the screen (the window closed, another tab
--- or place, the row scrolled or redrawn as another, a fight's hide) lets it go, asked each frame
--- the box is shown (it stood alone over the world when the window closed, 2026-12-05)
-box:SetScript("OnUpdate", function()
-	local row = X.boxRow
-	if not (typing and row and row:IsVisible() and row.entry and row.entry.key == typing.key) then letGo() end
-end)
-if SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
-	SimpleControllerKeyboard.OnClosed(function(served) if served == box then letGo() end end)
-end
--- typing is possible: the keys with the mouse, the keyboard addon with the pad; never in a fight
-local function canType() return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil) end
-X.CanType = canType
-function X.Type(tool, key, text, change, cell)
-	if not canType() or box:IsShown() then return end
-	local row = tool.list:RowOf(key)
-	if not row then return end
-	typing = { key = key, change = change }
-	local w = WC.Companion and WC.Companion.window and WC.Companion.window()
-	if w then
-		box:SetScale(w:GetEffectiveScale() / UIParent:GetEffectiveScale())
-		box:SetFrameStrata(w:GetFrameStrata())
-		box:SetFrameLevel(w:GetFrameLevel() + 40)
-	end
-	local over = cell and cell(row)
-	if over then box:OverCell(over) else box:Over(row, row.text, 40) end
-	X.boxRow = row
-	box:SetText(text)
-	box:Show()
-	box:SetFocus()
-	box:SetCursorPosition(#text)
-end
+X.Type, X.CanType = WC.ToolType, WC.CanType
+local canType = WC.CanType
 -- the words let go of at the house: the house asked for what it lists by them (what was listed since
 -- the read, or a house never read), its answers joining the catalogue
 local asked
 local function focus(tool)
-	X.Type(tool, "find", X.query, function(text) X.query = text end)
-	typing.done = function()
+	X.Type(tool, "find", X.query, function(text) X.query = text end, nil, function()
 		if open() and X.query ~= "" and X.query ~= asked then
 			asked = X.query
 			T().Browse({ words = X.query })
 		end
-	end
+	end)
 end
 -- The read's named items the words match, every one, in AuctionBuy's order (B.Before: the match,
 -- then most sold, then the name): a walk down the most-sold order (cat.orders.sold), each match's row
@@ -1047,7 +1015,6 @@ X.front = { id = "buying", title = "Buying", layout = "full", empty = "never rea
 		if X.query == "" then return end
 		return { words = "Clear", fn = function()
 			X.query = ""
-			box:SetText("")
 			tool:Draw()
 		end }
 	end,

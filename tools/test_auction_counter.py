@@ -571,7 +571,7 @@ out.page_pressed = PRESSED[#PRESSED]
 SimpleControllerKeyboard = { Edit = function() end }
 local after2 = C_Timer.After
 C_Timer.After = function(_, fn) fn() end
-local pb = _G.WowCompanionAuctionFindBox
+local pb = _G.WowCompanionToolBox
 local function typeCoin(text)
 	pad.cross()
 	pb:SetText(text)
@@ -674,7 +674,7 @@ C_Timer.After = function(_, fn) fn() end
 tool:Draw()
 out.qty_words = prompt("PAD1")
 pad.cross()
-local qb = _G.WowCompanionAuctionFindBox
+local qb = _G.WowCompanionToolBox
 qb:SetText("32")
 qb.scripts.OnTextChanged(qb)
 qb.scripts.OnEnterPressed(qb)
@@ -1214,7 +1214,7 @@ tool.chosen = "find"
 tool:Draw()
 local depth = tool.nav:Depth()
 pad.cross()
-local fb = _G.WowCompanionAuctionFindBox
+local fb = _G.WowCompanionToolBox
 out.kb_called = EDITED == true
 out.kb_parent = fb.parent == UIParent
 out.kb_shown = fb.shown
@@ -1555,7 +1555,7 @@ def main():
         sys.exit("bonusesOf not found in Market.lua")
     lua.execute(bonuses.group(0) + " WC.Market.Bonuses = bonusesOf")
     for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
-                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"),
+                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "Typing.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
                  os.path.join(BAGS, "AuctionCounter.lua")):
         lua.execute(open(path, encoding="utf-8").read())

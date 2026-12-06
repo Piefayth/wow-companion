@@ -155,6 +155,29 @@ function COLLECTED()
 	end
 	return table.concat(out, " | ")
 end
+
+-- the outgoing mail: twelve slots; the bags: one bag of stacks
+SENDSLOTS, CURSOR, SENT_ARGS, SENDMONEY, SENDCOD, SHOWING = {}, nil, nil, 0, 0, nil
+ATTACHMENTS_MAX_SEND, NUM_BAG_SLOTS = 12, 0
+STACKS = {}
+C_Container.GetContainerNumSlots = function() return #STACKS end
+C_Container.GetContainerItemInfo = function(_, slot) return STACKS[slot] end
+C_Container.PickupContainerItem = function(_, slot) CURSOR = STACKS[slot] end
+function CursorHasItem() return CURSOR ~= nil end
+function ClearCursor() CURSOR = nil end
+function HasSendMailItem(i) return SENDSLOTS[i] ~= nil end
+function GetSendMailItem(i) local x = SENDSLOTS[i] if x then return "item " .. x.itemID, x.itemID, "icon", x.stackCount end end
+function ClickSendMailItemButton(i, back)
+	if back then SENDSLOTS[i] = nil return end
+	if CURSOR and not CURSOR.refuse then SENDSLOTS[i], CURSOR = CURSOR, nil end
+end
+function GetSendMailPrice() return 30 end
+function SetSendMailMoney(n) SENDMONEY = n end
+function SetSendMailCOD(n) SENDCOD = n end
+function SetSendMailShowing(on) SHOWING = on end
+function SendMail(to, subject, body) SENT_ARGS = ("%s|%s|%s|%d|%d"):format(to, subject, body, SENDMONEY, SENDCOD) PENDING = function() end end
+BUSHEARD = {}
+WC.Send = function(m, x) SENT[#SENT + 1] = m if m == "MAIL_SENT" then BUSHEARD.sent = x end end
 function FILL()
 	INBOX = {
 		{ sender = "House", subject = "Auction successful: Dew", money = 950, invoice = { kind = "seller", name = "Dew", count = 5 } },
@@ -320,6 +343,41 @@ def main():
     want("return once it is done", lua.eval("WC.Mail.Return(INBOX_READ[4])"), True)
     want("return called on it", calls(), "return stuff")
 
+
+    # sending: the draft, attached stacks, money or COD, the game's answer
+    run("FILL() SENDSLOTS = {} STACKS = { { itemID = 4304, stackCount = 20 }, { itemID = 4304, stackCount = 5 }, "
+        "{ itemID = 4304, stackCount = 20 }, { itemID = 4291, stackCount = 3, isBound = true }, { itemID = 2318, stackCount = 10 } }")
+    run("WCMailSend('Bank Alt', { [4304] = 20, [4291] = 0, [2318] = 0 })")
+    want("WCMailSend: whole stacks, smallest first, keeping 20; nothing bound", lua.eval(
+        "(function() local t = {} for i = 1, 12 do local x = SENDSLOTS[i] if x then t[#t + 1] = x.itemID .. 'x' .. x.stackCount end end table.sort(t) return table.concat(t, ',') end)()"),
+         "2318x10,4304x20,4304x5")
+    want("WCMailSend names the receiver and opens Send", (lua.eval("WC.Mail.draft.to"), lua.eval("SENT[#SENT]")), ("Bank Alt", "MAIL_COMPOSE"))
+    want("the attached as the page reads them", lua.eval("#WC.Mail.Attached()"), 3)
+    run("WC.Mail.draft.money = 500 WC.Mail.draft.cod = true MONEY = 1000")
+    first = lua.eval("(function() local x = SENDSLOTS[1] return ('item %d (%d)'):format(x.itemID, x.stackCount) end)()")
+    want("a send: a press, sent once", lua.eval("WC.Mail.Send()"), True)
+    want("its subject the first item's, as Blizzard's; the COD set, no money", lua.eval("SENT_ARGS"), "Bank Alt|%s||0|500" % first)
+    want("a second press while it is out", lua.eval("select(2, WC.Mail.Send())"), "Sending")
+    run("PENDING = nil FIRE('MAIL_SEND_SUCCESS')")
+    want("sent: the bus says what went", lua.eval("BUSHEARD.sent and (BUSHEARD.sent.to .. ' ' .. BUSHEARD.sent.cod .. ' ' .. BUSHEARD.sent.items[4304])"), "Bank Alt 500 25")
+    want("and the draft is cleared but its receiver", (lua.eval("WC.Mail.draft.to"), lua.eval("WC.Mail.draft.money")), ("Bank Alt", 0))
+    run("SENDSLOTS = { [1] = { itemID = 2318, stackCount = 10 } } WC.Mail.draft.money = 200 WC.Mail.Send() PENDING = nil FIRE('MAIL_FAILED')")
+    want("money sent as money", lua.eval("SENT_ARGS"), "Bank Alt|item 2318 (10)||200|0")
+    want("a refused send says so", (lua.eval("WC.Mail.Sending().state"), lua.eval("WC.Mail.Sending().why")), ("failed", "Failed"))
+    run("WC.Mail.draft.money = 0 MONEY = 10")
+    want("short of postage", lua.eval("select(2, WC.Mail.Send())"), "Short of gold")
+    run("MONEY = 1000 WC.Mail.draft.to = ''")
+    want("no receiver", lua.eval("select(2, WC.Mail.Send())"), "No name")
+    # attaching: refused by the game, full, taken back
+    run("SENDSLOTS = {} STACKS = { { itemID = 1, stackCount = 1, refuse = true } }")
+    want("a stack the mail refuses", (lua.eval("select(2, WC.Mail.Attach(0, 1))"), lua.eval("CURSOR == nil")), ("Refused", True))
+    run("for i = 1, 12 do SENDSLOTS[i] = { itemID = 9, stackCount = 1 } end STACKS = { { itemID = 2, stackCount = 1 } }")
+    want("twelve attached: full", lua.eval("select(2, WC.Mail.Attach(0, 1))"), "Full")
+    run("WC.Mail.Detach(3)")
+    want("one taken back", lua.eval("#WC.Mail.Attached()"), 11)
+    run("WC.Mail.Composing(true)")
+    want("composing: a bag item used goes into the mail", lua.eval("SHOWING"), True)
+    calls()
     # the mailbox closing ends a collect
     run("FILL() WowCompanionMarketDB.trades = {} WC.Mail.Collect() TICK(1) FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', %s) TICK(2)" % MAIL)
     want("the mailbox closing ends a collect, a take not read back not counted nor noted",
@@ -329,7 +387,7 @@ def main():
         for p in problems:
             print("FAIL " + p)
         sys.exit(1)
-    print("mailbox: open from the mail interaction's show to its hide; Take all as Blizzard's Open All; "
+    print("mailbox: open from the mail interaction's show to its hide; Take all as Blizzard's Open All; sending; "
           "the house's noted as it lands; return and delete only for the mail at its place")
 
 

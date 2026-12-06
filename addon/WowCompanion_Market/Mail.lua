@@ -33,6 +33,11 @@
 -- WC.Mail.Return(mail), WC.Mail.Delete(mail): a press; false, "Changed" or "Busy" as Take.
 -- WC.Mail.Waiting() what the mail holds of the house's (MailModel.lua): the mailbox's own while it is
 --   open, else its last reading and what the record says came since.
+-- Sending (the Mail tab's Send page): WC.Mail.draft { to, subject, body, money, cod }, Attached() ->
+--   { { slot, id, name, icon, n } }, Attach(bag, slot), Detach(i), Postage(), Composing(on) (a bag item
+--   used goes into the mail while on), Characters() (this account's others), Send() a press: false, why
+--   when it cannot; Sending() the last send's state, the bus's MAIL_SEND at each change and MAIL_SENT
+--   { to, items, money, cod } as it is sent. WCMailSend(to, keep) fills the mail with stacks (below).
 -- WCMailCollect(): at a mailbox, every auction invoice's money and items, and the items of this
 --   character's cancelled or expired posts.
 -- The bus says MAIL_CLOSED_ITEM(index) when the game closes the mail at that place (CLOSE_INBOX_ITEM:
@@ -253,6 +258,131 @@ function M.Take(m, it, onDone)
 end
 function WCMailCollect() M.Collect(M.House) end
 
+-- Sending: the outgoing mail, as Blizzard's Send tab makes it -----------------------------------------
+-- The draft (M.draft: to, subject, body, money, cod (true: money is a COD)) is ours; its attachments are
+-- the game's (ClickSendMailItemButton). SetSendMailMoney measured callable from addon code (from agent
+-- code at ForceTaint_Strong, 2026-12-06); SendMail from our own press not yet measured.
+M.draft = { to = "", subject = "", body = "", money = 0, cod = false }
+local sending -- { to, items, money, state = "out" | "sent" | "failed", why, at }
+function M.Attached()
+	local out = {}
+	for i = 1, ATTACHMENTS_MAX_SEND do
+		if HasSendMailItem(i) then
+			local name, id, icon, n = GetSendMailItem(i)
+			out[#out + 1] = { slot = i, id = id, name = name, icon = icon, n = n }
+		end
+	end
+	return out
+end
+-- a bag item into the first free attachment slot: false, why when it cannot be
+function M.Attach(bag, slot)
+	if not open then return false, "No mailbox" end
+	if InCombatLockdown() then return false, "In a fight" end
+	for i = 1, ATTACHMENTS_MAX_SEND do
+		if not HasSendMailItem(i) then
+			C_Container.PickupContainerItem(bag, slot)
+			ClickSendMailItemButton(i)
+			if CursorHasItem() then
+				ClearCursor()
+				return false, "Refused"
+			end
+			return true
+		end
+	end
+	return false, "Full"
+end
+-- an attachment back into the bags (Blizzard's right click on it)
+function M.Detach(i) ClickSendMailItemButton(i, true) end
+function M.Postage() return GetSendMailPrice() or 0 end
+-- while our Send page shows, a bag item used at the mailbox goes into the mail, as with Blizzard's Send tab
+function M.Composing(on) if open then SetSendMailShowing(on and true or false) end end
+-- this account's other characters the trade record names, the To field's choices
+function M.Characters()
+	local out = {}
+	for name in pairs(WowCompanionMarketDB.gold or {}) do
+		if name ~= me() then out[#out + 1] = name end
+	end
+	table.sort(out)
+	return out
+end
+-- the draft sent: a press. Its subject the first item's name when none is given, as Blizzard's
+function M.Send()
+	local d = M.draft
+	if not open then return false, "No mailbox" end
+	if sending and sending.state == "out" then return false, "Sending" end
+	if job or C_Mail.IsCommandPending() then return false, "Busy" end
+	if d.to == "" then return false, "No name" end
+	local items = M.Attached()
+	local subject = d.subject
+	if subject == "" and items[1] then subject = items[1].n > 1 and ("%s (%d)"):format(items[1].name, items[1].n) or items[1].name end
+	if subject == "" then return false, "No subject" end
+	if M.Postage() + (d.cod and 0 or d.money) > GetMoney() then return false, "Short of gold" end
+	SetSendMailCOD(0)
+	SetSendMailMoney(0)
+	if d.money > 0 then
+		if d.cod then SetSendMailCOD(d.money) else SetSendMailMoney(d.money) end
+	end
+	local carried = {}
+	for _, it in ipairs(items) do carried[it.id] = (carried[it.id] or 0) + it.n end
+	sending = { to = d.to, items = carried, money = d.cod and 0 or d.money, cod = d.cod and d.money or 0, state = "out", at = GetTime() }
+	SendMail(d.to, subject, d.body)
+	WC.Send("MAIL_SEND")
+	return true
+end
+-- the last send: { to, items, money, cod, state ("out", "sent", "failed"), why, at } | nil
+function M.Sending() return sending end
+local function sendAnswered(state, why)
+	if not (sending and sending.state == "out") then return end
+	sending.state, sending.why, sending.at = state, why, GetTime()
+	if state == "sent" then
+		M.draft = { to = M.draft.to, subject = "", body = "", money = 0, cod = false }
+		WC.Send("MAIL_SENT", { to = sending.to, items = sending.items, money = sending.money, cod = sending.cod })
+	end
+	WC.Send("MAIL_SEND")
+end
+
+-- WCMailSend(to, keep): a press that fills the outgoing mail with whole stacks of the items keep names,
+-- smallest first, leaving at least keep[itemID] of each in the bags, and opens the Mail tab's Send page
+-- on it (the bus's MAIL_COMPOSE); the send is that page's press. As many as one mail holds; what is left
+-- is said, for the next.
+--   WCMailSend("First Last", { [4304] = 120, [4291] = 0 })
+local function stacks(keep)
+	local by = {}
+	for bag = 0, NUM_BAG_SLOTS do
+		for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+			local x = C_Container.GetContainerItemInfo(bag, slot)
+			if x and keep[x.itemID] and not x.isLocked and not x.isBound then
+				by[x.itemID] = by[x.itemID] or {}
+				table.insert(by[x.itemID], { bag = bag, slot = slot, n = x.stackCount, id = x.itemID })
+			end
+		end
+	end
+	local out = {}
+	for id, list in pairs(by) do
+		local left = 0
+		for _, st in ipairs(list) do left = left + st.n end
+		table.sort(list, function(a, b) return a.n < b.n end)
+		for _, st in ipairs(list) do
+			if left - st.n >= keep[id] then
+				out[#out + 1] = st
+				left = left - st.n
+			end
+		end
+	end
+	return out
+end
+function WCMailSend(to, keep)
+	if not open then return WC.Say("Mail: open a mailbox first.") end
+	local all, put = stacks(keep or {}), 0
+	for _, st in ipairs(all) do
+		if not M.Attach(st.bag, st.slot) then break end
+		put = put + 1
+	end
+	M.draft.to = to
+	WC.Send("MAIL_COMPOSE", to)
+	if put < #all then WC.Say(("Mail: %d stacks more for %s after this one."):format(#all - put, to)) end
+end
+
 -- Returning and deleting: Blizzard's own calls, a press each -----------------------------------
 local function act(m, fn)
 	if not same(m) then return false, "Changed" end
@@ -282,10 +412,18 @@ f:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
 f:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
 f:RegisterEvent("MAIL_INBOX_UPDATE")
 f:RegisterEvent("MAIL_FAILED")
+f:RegisterEvent("MAIL_SEND_SUCCESS")
 f:RegisterEvent("CLOSE_INBOX_ITEM")
 f:SetScript("OnEvent", function(_, event, a)
 	if event == "MAIL_INBOX_UPDATE" then
 		if open then keepReading() end
+		return
+	elseif event == "MAIL_SEND_SUCCESS" then
+		sendAnswered("sent")
+		return
+	elseif event == "MAIL_FAILED" and sending and sending.state == "out" then
+		-- the send refused; the game's own words for why are its red error line, as with Blizzard's button
+		sendAnswered("failed", "Failed")
 		return
 	elseif event == "MAIL_FAILED" then
 		-- the take out failed (Blizzard's Open All skips the item it names from then on); one naming
