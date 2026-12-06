@@ -8,6 +8,9 @@
 --   WC.Aim.Hold(owner, key)                 owner holds the aim with no point: the arrow and pins give way
 --                                           (a guide standing inside the area it led to)
 --   WC.Aim.Release(owner)                   lets go when owner holds the aim (nil: whoever does)
+--   WC.Aim.Crown(owner, key, ways, centre)  the ring round the arrow while owner's key is aimed at (the nav
+--                                           capability's crown: Places.lua's T.Crown ways, centre "done" or nil);
+--                                           each new aim, hold or release clears it
 --   WC.Aim.OnChange(fn)                     fn(owner, key) whenever the aim changes (nil, nil: none)
 --   WC.Aim.Can()                            whether an arrow or pins addon can aim at all
 --   WC.Aim.Words(holds)                     the one pair of words for the button, by what aims
@@ -59,6 +62,10 @@ function WC.Aim.Release(owner)
 	if WC.Has("nav", "release") then WC.Use("nav").release() end
 	if WC.Has("pins", "clear") then WC.Use("pins").clear(LAYER) end
 	tell()
+end
+
+function WC.Aim.Crown(owner, key, ways, centre)
+	if WC.Aim.Holds(owner, key) and WC.Has("nav", "crown") then WC.Use("nav").crown(ways, centre) end
 end
 
 function WC.Aim.OnChange(fn) told[#told + 1] = fn end

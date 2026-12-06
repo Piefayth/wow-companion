@@ -1109,9 +1109,10 @@ end
 -- nearest point; inside it the arrow gives way (the aim held, no
 -- point) and a line says so once, with the area's width (with no heat counted there: the old way); its
 -- nameplate appearing says it is in view and, its one place reached, lets go. With heat planted in
--- its area (T.Occupancy's kept answer): the arrow at the hottest square looked at UI.OCC_EMPTY times or
+-- its area (T.Occupancy's kept answer): the arrow at the warmest square looked at UI.OCC_EMPTY times or
 -- more (a tie the nearest), the line saying here and there; reaching it, then its plate, each go on
--- to the next hottest; none left, the old way. At a thing of several spots (planted creature 13, spoken to at
+-- to the next warmest; none left, its nearest ground never looked at, with the Crown handed to the arrow
+-- and the done mark by the square just gone to. At a thing of several spots (planted creature 13, spoken to at
 -- two places far apart): the nearest first, then the other once the first is reached, then let go.
 do
 	local GD = C.BookGuide
@@ -1217,7 +1218,7 @@ do
 						end
 					end
 					if #picked == 5 then
-						-- the hottest (6 of 10), two the same (4 of 10), one hotter on too few looks (5 of
+						-- the warmest (6 of 10), two the same (4 of 10), one warmer on too few looks (5 of
 						-- 5: never taken), one looked at often and never there
 						local counts = { { 6, 10 }, { 4, 10 }, { 4, 10 }, { 5, C.BookUI.OCC_EMPTY - 5 }, { 0, 30 } }
 						local looks, there = {}, {}
@@ -1231,38 +1232,54 @@ do
 						local sx, sy = picked[5].x, picked[5].y -- inside, on the cold square
 						stand(sx, sy)
 						SAID = {}
+						-- what the guide hands the arrow's Crown (WC.Aim.Crown, Core's: its owner's, while it holds the aim)
+						local handOn = WC.Aim.Crown
+						CROWNED = nil
+						WC.Aim.Crown = function(owner, key, ways, centre)
+							if WC.Aim.Holds(owner, key) then CROWNED = { ways = ways, centre = centre } end
+						end
 						GD.start({ e = e4, map = MAP, name = "Four" })
 						GD.step()
+							frames(5) -- the Crown made in the background, the guide's next steps take it
 						local h = GD.cur and GD.cur.heat
 						if not (h and h.x == picked[1].x and h.y == picked[1].y) then
-							problem("the guide in an area with heat did not aim at its hottest square")
+							problem("the guide in an area with heat did not aim at its warmest square")
 						else
-							if not said("Four: here 0 of 30 looks; hottest 6 of 10, %d+ yd") then
+							if not said("Four: here 0 of 30 looks; warmest 6 of 10, %d+ yd") then
 								problem("the guide's heat line is not said (said %s)", table.concat(SAID, " | "))
 							end
 							-- reached: the next is the nearer of the two at 4 of 10, from there
 							stand(picked[1].x, picked[1].y)
 							GD.step()
+							frames(5) -- the Crown made in the background, the guide's next steps take it
 							local d2 = (picked[2].x - picked[1].x) ^ 2 + (picked[2].y - picked[1].y) ^ 2
 							local d3 = (picked[3].x - picked[1].x) ^ 2 + (picked[3].y - picked[1].y) ^ 2
 							local near, far = picked[2], picked[3]
 							if d3 < d2 then near, far = far, near end
 							h = GD.cur and GD.cur.heat
-							if not (h and h.x == near.x and h.y == near.y) then problem("the guide, its hottest square reached, did not go on to the nearest of the next hottest") end
+							if not (h and h.x == near.x and h.y == near.y) then problem("the guide, its warmest square reached, did not go on to the nearest of the next warmest") end
 							-- its plate: on to the other
 							UNITGUIDS = { nameplate1 = "Creature-0-1-1-1-4-0000000001" }
 							GD.plate("nameplate1")
+							frames(5)
 							UNITGUIDS = nil
 							h = GD.cur and GD.cur.heat
-							if not (h and h.x == far.x and h.y == far.y) then problem("the guide, its plate in view on a hot square, did not go on to the next hottest") end
-							-- the last reached: none left (5 of 5 too few looks), the old way
+							if not (h and h.x == far.x and h.y == far.y) then problem("the guide, its plate in view on a hot square, did not go on to the next warmest") end
+							-- the last warm one reached: on to the nearest ground never looked at (5 of 5 is too few looks)
 							stand(far.x, far.y)
 							GD.step()
-							if not GD.cur or GD.cur.heat then problem("the guide, every hot square reached, still aims at heat")
-							elseif not WC.Aim.Holds("compendium", "npc:4") then problem("the guide, every hot square reached, let go inside the area") end
+							frames(5) -- the Crown made in the background, the guide's next steps take it
+							h = GD.cur and GD.cur.heat
+							if not h or h.there then problem("the guide, every warm square reached, did not go on to ground never looked at")
+							elseif not WC.Aim.Holds("compendium", "npc:4") then problem("the guide, every warm square reached, let go inside the area") end
+							-- the Crown went with the aim: the arrow's ring, the done mark by the square just gone to
+							if not (CROWNED and CROWNED.ways and CROWNED.centre == "done") then
+								problem("the guide's Crown is not handed to the arrow, done by the square gone to (%s)", tostring(CROWNED and CROWNED.centre))
+							end
 							HEATED = (HEATED or 0) + 1
 						end
 						GD.stop()
+						WC.Aim.Crown = handOn
 						f.occ["4:" .. MAP] = kept
 					end
 				end

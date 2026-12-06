@@ -6311,12 +6311,18 @@ end
 -- chosen); inside it the arrow gives way (the aim held with no point, WC.Aim.Hold: never the area's
 -- middle, where nothing need stand), and a line says so once ("you're in its area, 60 yd across").
 -- Inside an area whose ground holds heat (the player, 2026-12-04: "once you get into the heat map we
--- could literally show how hot/cold you are"), the arrow goes on to its hottest square instead
--- (GD.hottest: of T.Occupancy's answer kept for it, the square in the area it was there at the
--- greatest share of its looks, among the squares looked at UI.OCC_EMPTY times or more; a tie the
--- nearest), and a line says the ground under the player and that square ("here 3
--- of 12 looks; hottest 4 of 10, 12 yd"); reaching it (within T.WINDOW of its middle) or the thing's
--- plate appearing goes on to the next hottest not yet gone to; with none, the arrow gives way as above.
+-- could literally show how hot/cold you are"), the arrow goes on to its warmest square instead
+-- (GD.crown, Places.lua's T.Crown: the square of the area's walkable ground warmest by the map's heat, its
+-- share there of its looks weighed by its sample, among the squares looked at UI.OCC_EMPTY times or more;
+-- a tie the nearest; the square aimed at kept until another is surely warmer, by their Wilson bounds),
+-- else, when any of its ground was looked at enough for the Crown to say something, to its nearest
+-- ground never looked at (not just looked at by the player), with the arrow's Crown
+-- round the needle (the player's pick: WC.Aim.Crown, each of twelve ways' warmest, the unknown ways
+-- hollow, the ways whose warmest was gone to and found empty notched, the done mark while standing by a
+-- square so gone to), and a line says the ground under the player and that square ("here 3 of 12 looks;
+-- warmest 4 of 10, 12 yd"). Reaching it (within T.WINDOW of its middle) marks it gone to and found
+-- empty; the thing's plate appearing there marks it seen at, never empty; either goes on to the next;
+-- with none, the arrow gives way as above.
 -- When the thing's nameplate appears (NAME_PLATE_UNIT_ADDED with its creature ID, read through
 -- Game.lua) a line says it is in view, the moment it is known to be near, and every place within
 -- the plates' reach of the player (and T.PLATE) is reached. Lines through WC.Say, once each.
@@ -6384,31 +6390,63 @@ local function point(g, i, px, py)
 		or p.unknown and ("%s: never looked"):format(g.name) or g.name
 	WC.Aim.Set("compendium", g.key, { { map = g.map, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
 end
--- the hottest square of area place p not yet gone to (g.hot), from the player at px, py (above):
--- { k, x, y, there, looks, d }, nil with none
-function GD.hottest(g, p, px, py)
+-- The Crown of area place p for the player at px, py (T.Crown, from the middle of the player's square):
+-- { ways, best, under, unlooked, centre }, nil with no heat kept for it. Over the area's ground one can
+-- walk (C.Ground's 4 yd cells, which hold walls out; and no cell C.Off calls none, unreachable or
+-- elsewhere); squares gone to and found empty are g.hot (notched), those the creature was seen at
+-- g.seenAt; the unknown squares within G.REACH of the player are marked looked at now (g.fresh: the
+-- counts come in later), so the guide's unknown ground moves on as the player looks. centre "done"
+-- while the player stands within T.WINDOW of a square gone to. Made again, as background work (T.CrownJob:
+-- an area of thousands of squares is several ms), only when its inputs change: the heat (a new answer),
+-- the place, the walking maps read further (C.ClearStamp), the player's square, what was gone to, seen or
+-- looked at, the square aimed at; the last made stands meanwhile (nil before the first).
+function GD.crown(g, p, px, py)
+	local function count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
 	local occ = g.npc and p.kind == "area" and T.OccupancyKept(C.Facts(), g.map, g.npc)
 	if not occ then return nil end
-	local S, best = occ.step, nil
-	T.OccEach(occ, function(i, j, looks, there)
-		local k = i .. " " .. j
-		local x, y = (i + 0.5) * S, (j + 0.5) * S
-		if there > 0 and looks >= UI.OCC_EMPTY and not g.hot[k] and G.InShape(p.shape, x, y) then
-			local d = math.sqrt((x - px) ^ 2 + (y - py) ^ 2)
-			local more = best and there * best.looks - best.there * looks
-			if not best or more > 0 or (more == 0 and d < best.d) then
-				best = { k = k, x = x, y = y, there = there, looks = looks, d = d }
+	local S = occ.step
+	local pi, pj = math.floor(px / S), math.floor(py / S)
+	-- the unknown squares round the player are looked at now
+	local reach = math.ceil(G.REACH / S)
+	for j = pj - reach, pj + reach do
+		local row = p.shape.rows[j]
+		for q = 1, row and #row or 0, 2 do
+			for i = math.max(row[q], pi - reach), math.min(row[q + 1], pi + reach) do
+				if ((i - pi) ^ 2 + (j - pj) ^ 2) * S * S <= G.REACH * G.REACH then g.fresh[i .. " " .. j] = true end
 			end
 		end
-	end)
-	return best
-end
--- what the heat says of the ground under the player at px, py
-function GD.here(g, px, py)
-	local occ = T.OccupancyKept(C.Facts(), g.map, g.npc)
-	local looks, there = 0, 0
-	if occ then looks, there = T.OccAt(occ, math.floor(px / occ.step), math.floor(py / occ.step)) end
-	return looks > 0 and ("%d of %d looks"):format(there, looks) or "never looked at"
+	end
+	local want = { occ = occ, p = p, stamp = C.ClearStamp(g.map), pi = pi, pj = pj, gone = count(g.hot), seen = count(g.seenAt),
+		fresh = count(g.fresh), current = g.heat and g.heat.k }
+	local function same(c)
+		if not c then return false end
+		for k, v in pairs(want) do if c[k] ~= v then return false end end
+		return true
+	end
+	if not (same(g.crown) or same(g.making)) then
+		-- made in the Compendium's background work, a slice a frame (T.CrownJob): until it is done the last
+		-- one stands
+		local m, off = C.Map(g.map), C.Off(g.map)
+		local function keep(x, y)
+			local cell = G.Cell(m, x, y)
+			return cell ~= nil and off[cell] == nil and C.Ground(g.map, x, y, 0) ~= false
+		end
+		local c = want
+		local job = T.CrownJob(p.shape, occ, pi, pj, keep, g.hot, g.seenAt, g.fresh, want.current, UI.OCC_EMPTY)
+		g.making = c
+		WC.Background(function(stop)
+			if g.making ~= c then return true end -- another took its place
+			if not job.Step(function() return debugprofilestop() < stop end) then return false end
+			c.ways, c.best, c.under, c.unlooked, c.known = job.ways, job.best, job.under, job.unlooked, job.known
+			for k in pairs(g.hot) do
+				local i, j = k:match("^(%-?%d+) (%-?%d+)$")
+				if i and ((i + 0.5) * S - px) ^ 2 + ((j + 0.5) * S - py) ^ 2 <= T.WINDOW ^ 2 then c.centre = "done" end
+			end
+			g.crown, g.making = c, nil
+			return true
+		end)
+	end
+	return g.crown
 end
 -- the nearest place not reached from the player (by its edge; 0 inside), else the first not reached;
 -- the place already gone to wins a tie (standing in two overlapping areas, the guide stays with the
@@ -6496,15 +6534,29 @@ function GD.step()
 	-- in an area only while on its map with a place: off it (a battleground, an instance) the areas entered
 	-- before stand, and nothing of here is asked
 	g.inside = here and g.insides[i] and i or nil
-	-- in it with heat: the arrow at its hottest square
-	local hot = g.inside and GD.hottest(g, g.places[i], px, py)
+	-- in it with heat: the arrow at its warmest square, else its nearest ground never looked at, the Crown round it
+	local c = g.inside and GD.crown(g, g.places[i], px, py)
+	local hot = c and (c.best or c.known and c.unlooked)
 	if hot then
+		local yd = math.floor(math.sqrt(hot.d2) + 0.5)
 		if not (g.heat and g.heat.k == hot.k) then
 			g.heat = hot
-			local m = C.Map(g.map)
-			say(("%s: here %s; hottest %d of %d, %d yd"):format(g.name, GD.here(g, px, py), hot.there, hot.looks, math.floor(hot.d + 0.5)))
-			WC.Aim.Set("compendium", g.key, { { map = g.map, x = hot.x / m.w * 100, y = hot.y / m.h * 100,
-				label = ("%s: hottest, %d of %d looks"):format(g.name, hot.there, hot.looks) } }, g.name)
+			local m, u = C.Map(g.map), c.under
+			local here = u and u.looks >= UI.OCC_EMPTY and ("%d of %d looks"):format(u.there, u.looks) or "never looked at"
+			local label
+			if hot == c.best then
+				say(("%s: here %s; warmest %d of %d, %d yd"):format(g.name, here, hot.there, hot.looks, yd))
+				label = ("%s: warmest, %d of %d looks"):format(g.name, hot.there, hot.looks)
+			else
+				say(("%s: here %s; nearest never looked at, %d yd"):format(g.name, here, yd))
+				label = ("%s: never looked at"):format(g.name)
+			end
+			WC.Aim.Set("compendium", g.key, { { map = g.map, x = hot.x / m.w * 100, y = hot.y / m.h * 100, label = label } }, g.name)
+			c.sent = false
+		end
+		if not c.sent then
+			WC.Aim.Crown("compendium", g.key, c.ways, c.centre)
+			c.sent = true
 		end
 		g.target, g.wasInside = i, "heat"
 		return
@@ -6529,8 +6581,8 @@ function GD.plate(unit)
 	say(("%s in view"):format(g.name))
 	g.seen = true
 	if g.heat then
-		-- at its hottest square's ground: on to the next
-		g.hot[g.heat.k], g.heat = true, nil
+		-- at its warmest square's ground: on to the next, the square seen at, never notched as empty
+		g.seenAt[g.heat.k], g.heat = true, nil
 		return GD.step()
 	end
 	local pmap, px, py = player()
@@ -6570,7 +6622,7 @@ function GD.start(sub)
 	end
 	local moving = not sub.cell and (sub.placed or placeOf(sub.e, sub.map) or {}).moved
 	if (#places == 0 and not moving) or not C.Map(sub.map) then return end
-	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, e = sub.e, map = sub.map, name = sub.name, places = places, reached = {}, insides = {}, said = {}, hot = {},
+	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, e = sub.e, map = sub.map, name = sub.name, places = places, reached = {}, insides = {}, said = {}, hot = {}, seenAt = {}, fresh = {},
 		placed = not sub.cell and (sub.placed or placeOf(sub.e, sub.map)) or nil }
 	-- held first, so the step that points the arrow finds the guide its own
 	WC.Aim.Hold("compendium", GD.cur.key)

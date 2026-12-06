@@ -1286,6 +1286,122 @@ function T.OccEach(a, fn, pace)
 		if pace then pace() end
 	end
 end
+-- The Crown (the arrow's ring inside a creature's area; the player picked it, 2026-12-05,
+-- player/research/own-navigation-plan-2026-12-05.md section 8): what the heat says of each of twelve
+-- ways from the player, so the needle's ring shows the warm ways at a glance and the needle points at
+-- the warmest. Seen from the middle of the square the player stands on (pi, pj: so a result holds for
+-- the whole square), over every other square of shape s (an area's) that keep(x, y) allows (the
+-- Compendium's: ground one can walk), a square's warmth is the share it was there of its looks as sure
+-- as its sample, there / (looks + empty) (the map's heat: there / looks weighed by looks / (looks +
+-- empty)); a square looked at fewer than empty times is unknown, never cold. Way k (1 to 12) holds the
+-- squares whose bearing (clockwise from north, the map's up) is within 15 degrees of (k - 1) * 30.
+-- visited[key] (a square's "i j") marks squares gone to and found empty (notched); skip[key] squares the
+-- creature was seen at (never notched, never aimed at again); fresh[key] unknown squares the player has
+-- just looked at (within G.REACH of where they stood this time: the counts not in yet), never the
+-- unknown ground aimed at.
+-- The square aimed at changes only on evidence (the player: the needle must not flicker): current (the
+-- key aimed at) stays while it is still a candidate unless the warmest's share is surely greater, its
+-- Wilson lower bound (95%, as tools/harvest.py's) above current's upper bound; equals never swap.
+--   -> ways { [k] = { w = 0..1 (the way's warmest not gone to, over the warmest of all ways; 0 when
+--      none is warm), unknown = true (only unknown ground that way), notched = true (a square gone to
+--      that way as warm as any not) } | nil (no ground of s that way) }, best { k (its "i j"), x, y, w,
+--      there, looks, d2 (yards squared from the player's square) } (nil with none warm), under (the
+--      player's square: { looks, there, visited }, nil off s), unlooked { k, x, y, d2 } (the nearest
+--      unknown square not just looked at, nil with none), known (whether any square of s but the
+--      player's was looked at empty times or more: the Crown says something)
+local Z = 1.959964
+local function wilson(there, looks)
+	local p, z2 = there / looks, Z * Z / looks
+	local mid = (p + z2 / 2) / (1 + z2)
+	local half = Z * math.sqrt(p * (1 - p) / looks + z2 / (4 * looks)) / (1 + z2)
+	return mid - half, mid + half
+end
+-- T.CrownJob(...) the same as work done in slices: job.Step(more) works while more() says time is left and
+-- returns true once done, then job.ways, .best, .under, .unlooked, .known hold the answer (an area of 3,600
+-- squares is about 7 ms of Lua: never one frame's). T.Crown(...) runs one to its end.
+function T.CrownJob(s, a, pi, pj, keep, visited, skip, fresh, current, empty)
+	local S = s.step
+	local px, py = (pi + 0.5) * S, (pj + 0.5) * S
+	local raw, notch, unknown, best, cur, unlooked, under, known = {}, {}, {}, nil, nil, nil, nil, false
+	local gone = next(visited) ~= nil or next(skip) ~= nil or next(fresh) ~= nil or current ~= nil
+	local order = {}
+	for j in pairs(s.rows) do order[#order + 1] = j end
+	local job, n = {}, 0
+	local function row(j)
+		local r = s.rows[j]
+		for q = 1, #r, 2 do
+			for i = r[q], r[q + 1] do
+				local x, y = (i + 0.5) * S, (j + 0.5) * S
+				if keep(x, y) then
+					local looks, there = 0, 0
+					if a then looks, there = T.OccAt(a, i, j) end
+					local key = gone and (i .. " " .. j) or nil
+					if i == pi and j == pj then
+						under = { looks = looks, there = there, visited = key and visited[key] or false }
+					else
+						local k = math.floor(((math.atan2(x - px, py - y) / (2 * math.pi) * 12) + 0.5) % 12) + 1
+						local d2 = (x - px) ^ 2 + (y - py) ^ 2
+						if looks < empty then
+							unknown[k] = true
+							if not (key and (visited[key] or fresh[key])) and (not unlooked or d2 < unlooked.d2) then
+								unlooked = { k = key or (i .. " " .. j), x = x, y = y, d2 = d2 }
+							end
+						else
+							known = true
+							local w = there / (looks + empty)
+							if key and visited[key] then
+								if w > (notch[k] or -1) then notch[k] = w end
+							else
+								if w > (raw[k] or -1) then raw[k] = w end
+								if w > 0 and not (key and skip[key]) then
+									local c = { k = key or (i .. " " .. j), x = x, y = y, w = w, there = there, looks = looks, d2 = d2 }
+									if not best or w > best.w or (w == best.w and d2 < best.d2) then best = c end
+									if current and c.k == current then cur = c end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	function job.Step(more)
+		while n < #order do
+			n = n + 1
+			row(order[n])
+			if not more() then return n >= #order and job.Finish() or false end
+		end
+		return job.Finish()
+	end
+	function job.Finish()
+		if job.ways then return true end
+		if cur and best ~= cur then
+			local lo = wilson(best.there, best.looks)
+			local _, hi = wilson(cur.there, cur.looks)
+			if lo <= hi then best = cur end
+		end
+		local peak = 0
+		for _, w in pairs(raw) do if w > peak then peak = w end end
+		local ways = {}
+		for k = 1, 12 do
+			if raw[k] then
+				ways[k] = { w = peak > 0 and raw[k] / peak or 0, notched = notch[k] ~= nil and notch[k] >= raw[k] or nil }
+			elseif notch[k] then
+				ways[k] = { w = 0, notched = true }
+			elseif unknown[k] then
+				ways[k] = { unknown = true }
+			end
+		end
+		job.ways, job.best, job.under, job.unlooked, job.known = ways, best, under, unlooked, known
+		return true
+	end
+	return job
+end
+function T.Crown(...)
+	local job = T.CrownJob(...)
+	job.Step(function() return true end)
+	return job.ways, job.best, job.under, job.unlooked, job.known
+end
 -- T.Occupancy's answer kept for id on map and whether it still holds (true: nothing grew since)
 function T.OccupancyKept(f, map, id)
 	local c = f.occ[id .. ":" .. map]

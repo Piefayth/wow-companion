@@ -8,6 +8,10 @@ Random players, facings and aims, the arrow's one frame after each:
   3. on a taxi: the whole arrow unseen (alpha 0), seen again after
   4. release: the arrow hidden; the next aim shows it again
   5. an aim at a map with no place in the world: refused (nil), and the last aim let go
+  6. the Crown: each way's bar shown, as long and coloured as its warmth, hollow and bronze where unknown,
+     notched where notched, none where the way holds no ground, turned to its bearing against the facing;
+     the done mark only with "done"; a new aim or a release clears it; unseen with no place; refused with
+     no aim
 The stand-in's conventions are the game's as Providers/Nav.lua's world and here read them (north and west
 yards, facing 0 north growing toward the west, SetRotation counterclockwise): the test holds the arrow to
 them, not them to the game, which only the game can.
@@ -35,6 +39,8 @@ local function widget(kind)
 		IsShown = function(self) return self.shown end, SetAlpha = function(self, a) self.alpha = a end,
 		SetText = function(self, t) self.text = t end, GetText = function(self) return self.text end,
 		SetRotation = function(self, r) self.rotation = r end,
+		SetVertexColor = function(self, r, g, b) self.colour = { r, g, b } end,
+		SetShown = function(self, on) self.shown = on and true or false end,
 		SetScript = function(self, name, fn) self[name] = fn end,
 		CreateTexture = function() local t = widget("Texture") made[#made + 1] = t return t end,
 		CreateFontString = function() local f = widget("FontString") made[#made + 1] = f return f end,
@@ -45,9 +51,9 @@ local function widget(kind)
 	end })
 end
 UIParent = widget("Frame")
-function CreateFrame(kind) local f = widget(kind) made[#made + 1] = f ARROW_FRAME = f return f end
+function CreateFrame(kind) local f = widget(kind) made[#made + 1] = f ARROW_FRAME = ARROW_FRAME or f return f end
 Made = made
-WC = { Style = { FONT = { caption = "caption" }, PARCHMENT = {}, LABEL = {} } }
+WC = { Style = { FONT = { caption = "caption" }, PARCHMENT = {}, LABEL = {}, BRONZE = { 0.78, 0.66, 0.45 } } }
 function WC.Style.Font(parent) return parent:CreateFontString() end
 function WC.Provide(cap, name, impl) PROVIDED = impl end
 issecretvalue = function(v) return type(v) == "table" and v.secret end
@@ -147,6 +153,75 @@ def main():
                 problems.append("4 case %d: released, the arrow is shown" % case)
         if len(problems) > 8:
             break
+    # the Crown: each way's bar as the ways say, turned to its bearing against the facing
+    textures = [w for w in made if w.kind == "Texture"]
+    bars, notches, done = textures[1:25:2], textures[2:25:2], textures[25]
+    crown = next(w for w in made[1:] if w.kind == "Frame")
+    WARM = [(0, (0.42, 0.52, 0.62)), (0.35, (0.50, 0.50, 0.48)), (0.7, (0.84, 0.58, 0.30)), (1, (0.98, 0.82, 0.50))]
+
+    def warm(w):
+        for (x0, c0), (x1, c1) in zip(WARM, WARM[1:]):
+            if w <= x1:
+                t = (w - x0) / (x1 - x0)
+                return tuple(c0[i] + (c1[i] - c0[i]) * t for i in range(3))
+        return WARM[-1][1]
+    for case in range(400):
+        impl.aim(1440, 50, 50, "x")
+        if crown.shown:
+            problems.append("6 case %d: a new aim keeps the last Crown" % case)
+        P = G.Player
+        P.cont, P.taxi, P.north, P.west = 1, False, 2400, 1400
+        P.facing = rng.uniform(0, 2 * math.pi)
+        ways = {}
+        for k in range(1, 13):
+            r = rng.random()
+            if r < 0.15:
+                continue
+            if r < 0.3:
+                ways[k] = {"unknown": True}
+            else:
+                ways[k] = {"w": rng.random() if r > 0.4 else 0.0, "notched": rng.random() < 0.2 or None}
+        centre = "done" if rng.random() < 0.3 else None
+        lw = lua.table_from({k: lua.table_from({kk: vv for kk, vv in v.items() if vv is not None}) for k, v in ways.items()})
+        impl.crown(lw, centre)
+        step()
+        if not crown.shown or done.shown != (centre == "done"):
+            problems.append("6 case %d: crown shown %s, done %s for %s" % (case, crown.shown, done.shown, centre))
+        for k in range(1, 13):
+            bar, notch, way = bars[k - 1], notches[k - 1], ways.get(k)
+            turn = -(k - 1) * math.pi / 6 - P.facing
+            if way is None:
+                if bar.shown or notch.shown:
+                    problems.append("6 case %d way %d: drawn with no ground" % (case, k))
+                continue
+            if not bar.shown or abs(math.atan2(math.sin(bar.rotation - turn), math.cos(bar.rotation - turn))) > 1e-9:
+                problems.append("6 case %d way %d: shown %s, turned %.3f for %.3f" % (case, k, bar.shown, bar.rotation, turn))
+            if way.get("unknown"):
+                want_tex, want_col = "CrownHollow-1", (0.78, 0.66, 0.45)
+            else:
+                want_tex = "CrownBar%d-1" % (1 + min(4, int(math.floor(way["w"] * 5))))
+                want_col = warm(way["w"])
+            col = tuple(bar.colour.values()) if bar.colour else None
+            if not bar.texture.endswith(want_tex) or col is None or max(abs(col[i] - want_col[i]) for i in range(3)) > 1e-9:
+                problems.append("6 case %d way %d: %s %s, want %s %s" % (case, k, bar.texture, col, want_tex, want_col))
+            if notch.shown != bool(way.get("notched")):
+                problems.append("6 case %d way %d: notch %s" % (case, k, notch.shown))
+        if len(problems) > 8:
+            break
+    # the place unknown (an instance): the Crown unseen with the needle; back on the map: seen again
+    G.Player.north = None
+    step()
+    if crown.alpha != 0:
+        problems.append("6: with no place, the Crown is seen")
+    G.Player.north = 2400
+    step()
+    if crown.alpha != 1:
+        problems.append("6: the place back, the Crown is not seen again")
+    impl.release()
+    if crown.shown:
+        problems.append("6: released, the Crown stays")
+    if impl.crown(lua.table_from({}), None) is not None or crown.shown:
+        problems.append("6: a Crown with no aim is taken")
     for p in problems:
         print("FAILED:", p)
     print("arrow: %s" % ("ok" if not problems else "%d problems" % len(problems)))
