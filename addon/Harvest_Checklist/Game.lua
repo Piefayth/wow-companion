@@ -171,11 +171,6 @@ function R.AddOnExists(name)
 end
 -- load the load-on-demand addon of that name: true when it is loaded
 function R.LoadAddOn(name) return bool((ask(C_AddOns.LoadAddOn, name))) == true end
--- the bytes a string of zlib in base64 holds, or nil
-function R.Inflate(s)
-	local b = str((ask(C_EncodingUtil.DecodeBase64, s)))
-	return b and str((ask(C_EncodingUtil.DecompressString, b, Enum.CompressionMethod.Zlib)))
-end
 
 -- Items, spells, currencies, quests -------------------------------------------------------------
 

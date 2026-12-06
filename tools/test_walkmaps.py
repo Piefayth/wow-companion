@@ -270,6 +270,13 @@ def packed():
     check("pack: the map's addon and its parts load on demand and need Travel",
           "## LoadOnDemand: 1" in main and "## Dependencies: WowCompanion, WowCompanion_Travel\n" in main and len(addons) >= 2
           and all("## Dependencies: WowCompanion, WowCompanion_Travel\n" in files[0][1] for name, files in addons.items()))
+    lost = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
+    lost.execute("InCombatLockdown = function() return false end HarvestChecklist = { Game = { AddOnExists = function() return true end, "
+                 "LoadAddOn = function() TRIED = (TRIED or 0) + 1 return false end } }")
+    S2 = lost.execute(open(os.path.join(root, "Harvest_Checklist", "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
+    first = S2.Ground(9, 0, 0)
+    check("Sources: a Travel that will not load is no walking maps after one try",
+          first is True and S2.Ground(9, 0, 0) is None and not S2.HasGround(9) and lost.globals().TRIED == 1)
     check("Sources: maps while Travel waits to be loaded", S.HasGround(9) and S.Ground(9, 0, 0) is True and loads == ["WowCompanion_Travel"])
     check("Sources: maps where they are installed, none elsewhere", S.HasGround(9) and not S.HasGround(8) and S.Ground(8, 0, 0) is None)
     x0, y0 = (31 - 7) * TILE, (31 - 3) * TILE

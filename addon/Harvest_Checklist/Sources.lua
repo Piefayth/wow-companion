@@ -54,14 +54,17 @@ function S.Travel()
 	local T = WC and WC.Travel
 	return type(T) == "table" and T or nil
 end
--- whether WowCompanion_Travel is installed and not yet loaded (it is load on demand)
-function S.TravelWaits() return S.Travel() == nil and HarvestChecklist.Game.AddOnExists("WowCompanion_Travel") end
+-- whether WowCompanion_Travel is installed and not yet loaded (it is load on demand); a load that left no
+-- WC.Travel (the addon disabled, or an error in it) says it cannot be had, for the session
+local unloadable = false
+function S.TravelWaits() return not unloadable and S.Travel() == nil and HarvestChecklist.Game.AddOnExists("WowCompanion_Travel") end
 -- WowCompanion_Travel loaded, out of a fight (a load is one frame's work: the page's background reader
 -- does it, never a draw); true when it was loaded now
 function S.LoadTravel()
 	if not S.TravelWaits() or InCombatLockdown() then return false end
 	HarvestChecklist.Game.LoadAddOn("WowCompanion_Travel")
-	return S.Travel() ~= nil
+	unloadable = S.Travel() == nil
+	return not unloadable
 end
 function S.ItemName(id)
 	local d = WowCompanionItems
