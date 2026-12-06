@@ -1346,7 +1346,8 @@ end
 -- that works"; before, only the legend's ring). One part, drawn from the one hold's record and the
 -- clock alone, so a repaint or a pooled row changes nothing:
 --   holding   warm light spreads from the left, a soft front, the owner's lines warming with it
---   full      "let go": the lines snap to gold (a bloom that settles, never a pulse), the stone dark
+--   full      "let go": the whole row swells to a soft peak and settles to one even tone from end to
+--             end, its name near white (no word, no ornament, no line added)
 --   unwind    let go early: the light runs back out
 --   spent     let go at full: dark for a beat, the press sent
 --   waiting   the page says its answer has not come: a glint runs along the lines
@@ -1359,7 +1360,9 @@ end
 -- hold = { at, need, upAt, done } (GetTime's; upAt once let go, done when it had lasted), wait a
 -- boolean, landedAt the instant an answer was first seen.
 local CHARGE = { wash = { 0.13, 0.092, 0.02 }, gold = { 1, 0.8, 0.32 }, glint = { 0.9, 0.7, 0.3 }, soft = 130,
-	unwind = 0.15, spent = 0.35, flash = 0.7, settle = 0.2, glintW = 150, lap = 1.0 }
+	unwind = 0.15, spent = 0.35, flash = 0.7, glintW = 150, lap = 1.0,
+	-- held its time: one even tone from end to end, come to by a swell (a third over it, 0.12 s up, 0.28 down)
+	steady = { 0.19, 0.14, 0.035 }, swell = 0.3, rise = 0.12, fall = 0.28 }
 Style.CHARGE_WHITE = { 1, 0.97, 0.9 } -- a name at full and landed: gold to near white
 Style.RELEASE = "Release" -- what a hold held its time says where its key is said: the legend, the foot's button (never on its row: "It should not use words", the player, 2026-12-06)
 local charging = {}
@@ -1384,11 +1387,14 @@ function Style.Charge(owner, onState, button)
 		end
 		art.wash:SetPoint("TOPLEFT", button and 1 or 0, button and -1 or -2)
 		art.wash:SetPoint("BOTTOMLEFT", button and 1 or 0, button and 1 or 2)
-		if button then
-			art.lit = Style.Hairframe(owner, owner, CHARGE.gold, 0)
-		else
-			art.gold, art.bloom, art.flash = Style.Lamp(owner, 6), Style.Lamp(owner, 7), Style.Lamp(owner, 7)
-			for _, t in ipairs({ art.gold, art.bloom, art.flash }) do t:SetVertexColor(unpack(CHARGE.gold)) end
+		art.even = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
+		art.even:SetColorTexture(1, 1, 1, 1)
+		art.even:SetBlendMode("ADD")
+		art.even:SetPoint("TOPLEFT", button and 1 or 0, button and -1 or -2)
+		art.even:SetPoint("BOTTOMRIGHT", button and -1 or 0, button and 1 or 2)
+		if not button then
+			art.gold, art.flash = Style.Lamp(owner, 6), Style.Lamp(owner, 7)
+			for _, t in ipairs({ art.gold, art.flash }) do t:SetVertexColor(unpack(CHARGE.gold)) end
 			for i = 1, 2 do
 				local g = owner:CreateTexture(nil, "ARTWORK")
 				g:SetColorTexture(1, 1, 1, 1)
@@ -1445,20 +1451,33 @@ function Style.Charge(owner, onState, button)
 			return "landed", (now - self.landedAt) / CHARGE.flash
 		end
 	end
+	-- how bright the even tone is k seconds after the hold came full, of its steady 1: up to a soft
+	-- peak and eased back down
+	function charge:Swell(k)
+		local function ease(x) x = math.max(0, math.min(1, x)) return x * x * (3 - 2 * x) end
+		return 1 + CHARGE.swell * (k < CHARGE.rise and ease(k / CHARGE.rise) or 1 - ease((k - CHARGE.rise) / CHARGE.fall))
+	end
 	-- drawn as it stands now; true while it moves
 	function charge:Draw(now)
 		local state, k = self:State(now)
 		if state and not art then build() end
 		if not art then return false end
 		local holding = state == "holding" or state == "unwind"
-		if holding then light(k, 1) elseif state == "full" then light(1, 0.35) else light(0, 1) art.wash:Hide() end
-		if art.lit then
-			art.lit:SetShown(state == "full")
-		else
-			art.gold:SetShown(holding or state == "full")
-			art.gold:SetAlpha(state == "full" and 0.75 or holding and 0.6 * k * k or 0)
-			art.bloom:SetShown(state == "full")
-			if state == "full" then art.bloom:SetAlpha(k < CHARGE.settle and (0.7 - 0.4 * k / CHARGE.settle) or 0.3) end
+		local full = state == "full"
+		if holding then light(k, 1) else light(0, 1) art.wash:Hide() end
+		-- held its time: the spreading light is one even tone from end to end, come to by a swell
+		-- (the player's pick of three arrivals, 2026-12-06: "C good"; a blink of the whole row, a
+		-- crest rolling back and one running the lines were the others)
+		art.even:SetShown(full)
+		if full then
+			local lit = self:Swell(k)
+			art.even:SetVertexColor(CHARGE.steady[1] * lit, CHARGE.steady[2] * lit, CHARGE.steady[3] * lit, 1)
+		end
+		if not button then
+			-- the row's own lines as the charge left them: no line added or brightened at full ("lose
+			-- the thin bright extra borders in the confirmed state", the player)
+			art.gold:SetShown(holding or full)
+			art.gold:SetAlpha(full and 0.6 or holding and 0.6 * k * k or 0)
 			art.flash:SetShown(state == "landed" and k < 1)
 			if state == "landed" then art.flash:SetAlpha(math.max(0, 1 - k)) end
 			local across = owner:GetWidth() + CHARGE.glintW

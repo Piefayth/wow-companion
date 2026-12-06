@@ -1150,6 +1150,9 @@ local function said()
 	end
 end
 local cue = { said(), tostring(held.release == nil), tostring(held.right:GetAlpha()) }
+-- full is come to by a swell: the even tone from its steady strength up a third and back, in 0.4 s
+local sw = held.charge
+out.hold_swell = ("%.2f %.2f %.2f %.2f"):format(sw:Swell(0), sw:Swell(0.12), sw:Swell(0.26), sw:Swell(0.4))
 WCToolRelease("Counter")
 seen[#seen + 1] = tick(0.01) .. (held.lamp:IsShown() and " lit" or " dark")
 seen[#seen + 1] = tick(0.5) .. (held.lamp:IsShown() and " lit" or " dark")
@@ -2367,6 +2370,7 @@ def main():
          "full, unwind, nil, full, unwind nil, full, true, 0")
     want("held its time, the key's prompt says Release and the row keeps its value, no word on it; let go, the key's word is back", o["hold_cue"],
          "Release lit held, true, 1, Cancel held")
+    want("full swells: from the steady tone to a third over it and back", o["hold_swell"], "1.00 1.30 1.15 1.00")
     want("a buy sent: its key's word stays, dim, a prompt and no button", o["sent_prompt"], "Buy dim shown")
     want("a buy sent: its row waits", o["sent_light"], "waiting")
     want("a buy answered: its row lands, one flash", o["bought_light"], "landed moving still")
