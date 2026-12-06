@@ -336,6 +336,10 @@ do
 		end
 	end
 	if shown ~= 2 then faults[#faults + 1] = "the Counter's two runs have " .. shown .. " containers" end
+	-- the doors are buttons with a line under their name: none is banded (Style.Band)
+	for i, row in pairs(list.painted) do
+		if row.band.shown then faults[#faults + 1] = "door " .. i .. " is banded" end
+	end
 	out.containers = table.concat(faults, "; ")
 end
 for _, it in ipairs(tool.items) do if it.key == "buying" then out.buying_door = it.detail end end
@@ -655,15 +659,6 @@ do
 	for _, l in ipairs(said or {}) do t[#t + 1] = (l.under and ">" or "") .. tostring(l.text) .. (l.count and " " .. l.count or "") .. (l.cells and (" [" .. tostring(l.cells[1]) .. " " .. tostring(l.cells[2]) .. " " .. tostring(l.cells[3]) .. " " .. tostring(l.cells[4]) .. "]") or "") .. (l.value and "=" .. l.value or "") end
 	out.up_table, out.up_striped = table.concat(t, "|"), said and said.striped
 	out.yours_door = rowOf("yours").detail
-	local drawn = {}
-	for _, mode in ipairs({ "band", "inset", "rule" }) do
-		WC.Style.TABLE = mode
-		tool:Draw()
-		drawn[#drawn + 1] = mode
-	end
-	WC.Style.TABLE = "band"
-	tool:Draw()
-	out.table_modes = table.concat(drawn, ",")
 	pad.cross()
 	tool:Draw()
 	local labels = {}
@@ -1219,7 +1214,6 @@ def main():
     want("beside Yours, a table: an item's name on its own line, under it a line a price (each, up, ahead, asking); the totals apart",
          (o["up_table"], o["up_striped"]),
          ("UP|Heavy Leather|> [180c 10 12 1800c]|> [190c 4 72 760c]|Stranglekelp|> [40c 5 first 200c]|Total=2760c|SOLD=pays|Heavy Leather|> [nil 2 nil 950c]", True))
-    want("the table drawn each way a group can be told apart", o["table_modes"], "band,inset,rule")
     want("a panel's label over nothing", o["up_empty"], "UP|none")
     want("Scan's panel: the house's reads, newest first, whose, how many items where kept",
          o["scan_panel"], "READS=items|60 min ago   hourly=7,000|2 h ago   scan=6,900|EARLIER=reads|25 h ago=2|3 d ago=1")

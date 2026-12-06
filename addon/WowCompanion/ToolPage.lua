@@ -54,7 +54,7 @@
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Linked(came, place) a link from another tab: place pushed with that tab's place beneath it,
 -- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
--- reason's lines: { cols (a table: { { title }, ... }, a line's `cells` its values by column, a head's `cols` naming them, every line one line; Style.TABLE), striped (a table: every other group of a run a shade darker, a line and the lines under it one group; a counted line's value is a third column), { text, value, count, kind, icon, bar, lit, mark, under (set in under the line it belongs to) } } (kind "head" a run's label, "title" the
+-- reason's lines: { cols (a table: { { title }, ... }, a line's `cells` its values by column, a head's `cols` naming them, every line one line), striped (a table: every other group of a run banded, Style.Band, a line and the lines under it one group; a counted line's value is a third column), { text, value, count, kind, icon, bar, lit, mark, under (set in under the line it belongs to) } } (kind "head" a run's label, "title" the
 -- Body face in gold, "dim" a caption, "good"/"bad" coloured; value in a column at the block's right; count
 -- a ladder's line: its price, its count in a column, its bar on a track), from tool.linesTop down in the
 -- picture column (under a picture of the panel's own, Errands' route); tool.chart (WC.Chart at the picture
@@ -70,13 +70,8 @@ local tools = {}
 -- a line of the reason: its words at the left, its value in a column, a lit wash; a ladder's line
 -- (count): its price, its count in a column of its own, then its bar on a track of its own
 local LIGHT, LIGHT_OFF = 22, 0.4 -- a light in the header band: its box, and how faint when off
--- a table's every other group (a line and the lines under it) lies in the stone's own hue, darker
--- (lines.striped; over the panel's 23,24,27 it reads 14,16,21 on screen, the player's "it's fine" on
--- their TV, 2026-12-05). Never a saturated colour: a lighter warm wash read as grey, and a dark
--- saturated blue (13,20,37 as sent) showed as royal blue on the TV, which no screen capture sees.
-local STRIPE = { 0.02, 0.031, 0.059, 0.5 }
 local UNDER = 14 -- a line under the one it belongs to (its `under`), set in
-local COL_GAP, TABLE_PAD = 12, 8 -- a table's columns apart; its words in from a container's or an inset band's edge
+local COL_GAP, TABLE_PAD = 12, 8 -- a table's columns apart; its words in from its container's edge
 local function lineParts(parent)
 	local f = { left = S.Font(parent, S.FONT.row), right = S.Font(parent, S.FONT.row) }
 	f.left:SetJustifyH("LEFT")
@@ -85,8 +80,7 @@ local function lineParts(parent)
 	f.bar:SetColorTexture(1, 1, 1, 1)
 	f.wash = parent:CreateTexture(nil, "BACKGROUND", nil, 2)
 	f.wash:SetColorTexture(1, 1, 1, 1)
-	f.stripe = parent:CreateTexture(nil, "BACKGROUND", nil, 1)
-	f.stripe:SetColorTexture(STRIPE[1], STRIPE[2], STRIPE[3], STRIPE[4])
+	f.stripe = S.Band(parent)
 	f.sum = S.Font(parent, S.FONT.row)
 	f.sum:SetJustifyH("RIGHT")
 	f.cells = {} -- a table line's cells, made as a table asks for them
@@ -213,7 +207,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		probeSmall:SetText(text or "")
 		return probeSmall:GetStringWidth()
 	end
-	local tableBoxes = {} -- a table's containers, one a run ("rule")
+	local tableBoxes = {} -- a table's containers, one a run
 	probe:Hide()
 	local function wide(text)
 		probe:SetText(text or "")
@@ -251,8 +245,11 @@ function WC.ToolPage(p, home, name, messages, events)
 		local countEnd = x0 + 10 + priceW + 16 + countW
 		-- a table (list.cols): each column as wide as its widest cell or its title, set from the
 		-- block's right; a line's words take what is left of them
-		local cols, mode = list.cols, list.cols and S.TABLE or nil
-		local pad = cols and mode ~= "band" and TABLE_PAD or 0
+		-- A table (striped, or with columns) stands in a container, as a list's rows do (Style.lua's
+		-- rule for lists and tables), its words in from the frame, its bands inside it.
+		local cols = list.cols
+		local tabled = cols ~= nil or list.striped == true
+		local pad = tabled and TABLE_PAD or 0
 		local colEnd, nameEnd = {}, nil
 		if cols then
 			local x = x0 + block - pad
@@ -335,16 +332,13 @@ function WC.ToolPage(p, home, name, messages, events)
 					for j, c in ipairs(cols) do cell(f, j, c.title, y - 1, S.CAPTION, true) end
 					f.vine:SetPoint("RIGHT", parent, "LEFT", nameEnd, 0)
 				end
-				if cols and mode == "rule" then h = h + 6 end
+				if tabled then h = h + 6 end
 			else
 				-- a panel's heading ("title") is the Body face in gold: Title is the band's alone
 				local font = kind == "dim" and S.FONT.caption or S.FONT.row
 				f.left:SetFontObject(font)
 				local lead = x0 + pad + (l.count and 10 or 0) + ((l.under and not cols) and UNDER or 0)
-				if cols and mode == "rule" then
-					-- in a container, with a little room over each item after the first
-					if not boxTop then boxTop = y + 6 elseif not l.under and kind ~= "title" then y = y - 5 end
-				end
+				if tabled and not boxTop then boxTop = y + 6 end
 				if l.icon then
 					f.icon:ClearAllPoints()
 					f.icon:SetPoint("CENTER", parent, "TOPLEFT", lead + 9, y - 9)
@@ -390,18 +384,16 @@ function WC.ToolPage(p, home, name, messages, events)
 				end
 				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())
 				local top, bottom = y + 3, y - h - 3
-				-- a line and the lines under it are one group, told apart together (a total is no group):
-				-- a band under every other one, across the panel or set in from its edges, or a
-				-- hairline over each but a run's first
-				local starts = not l.under and kind ~= "title"
-				if starts then nth = nth + 1 end
-				if list.striped and mode ~= "rule" and nth % 2 == 0 and kind ~= "title" then
-					local inset = mode == "inset" and TABLE_PAD / 2 or 0
+				-- a line and the lines under it are one group, banded or not together, inside the
+				-- container's frame; a total is no group: a rule over it
+				if not l.under and kind ~= "title" then nth = nth + 1 end
+				if list.striped and nth % 2 == 0 and kind ~= "title" then
+					local px = S.Pixel(parent)
 					f.stripe:ClearAllPoints()
-					f.stripe:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + inset, top)
-					f.stripe:SetSize(block - 2 * inset, top - bottom)
+					f.stripe:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + px, top)
+					f.stripe:SetSize(block - 2 * px, top - bottom)
 					f.stripe:Show()
-				elseif cols and (kind == "title" or (mode == "rule" and starts and nth > 1)) then
+				elseif cols and kind == "title" then
 					f.rule:ClearAllPoints()
 					f.rule:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + pad, top)
 					f.rule:SetSize(block - 2 * pad, S.Pixel(parent))

@@ -5484,6 +5484,9 @@ local function makeRow(i)
 	b.field = S.Field(b)
 	-- lit, the window's one selection (Style.Lamp)
 	b.lit = S.Lamp(b)
+	b.band = S.Band(b)
+	b.band:SetPoint("TOPLEFT", 1, 0) -- inside its container's side lines
+	b.band:SetPoint("BOTTOMRIGHT", -1, 0)
 	b.field:SetShown(false)
 	-- the hairline under a row, as every list's (Style.lua)
 	b.rule = solid(b, "BACKGROUND", 3)
@@ -6033,6 +6036,9 @@ function UI.paintItem(it, s, nh, nr)
 		b.chev:SetShown(it.go ~= nil and not it.box)
 		b.rule:SetShown(not it.box and not s.last) -- none under its run's last row (its container's foot)
 	end
+	-- a row of one line, read across from its name to its value, is banded every other one of its
+	-- run; a row with words under its name, a tile and the field never (Style.Band)
+	b.band:SetShown(not it.tile and not it.box and not b.under and s.h <= ROW_H and s.nth ~= nil and s.nth % 2 == 0)
 	UI.paintRow(b, it)
 	-- Where's text under the name (a row of values' own words at its right are none)
 	if b.under and b.shownRight ~= b.under then b.shownRight = b.under b.right:SetText(b.under) end
@@ -6159,7 +6165,12 @@ local function layRows()
 			else
 				if tileCol > 0 then y = y + TILE.h + TILE.gap tileCol = 0 end
 				line = line + 1
-				if it.box then close() elseif not run then run = { top = y } end
+				if it.box then close() elseif not run then run = { top = y, rows = 0 } end
+				-- its place in its run, for the bands
+				if run then
+					run.rows = run.rows + 1
+					s.nth = run.rows
+				end
 				-- a row's height from its words (UI.rowSize); one whose words come at its paint (fill)
 				-- as last measured, laid again once they come
 				local filled = it.fill and it.key and UI.recall(UI.filled, it.key .. "\0" .. W)

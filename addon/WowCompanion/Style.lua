@@ -350,12 +350,22 @@ Style.CHORD = ("|T%sChord-6:%d:%d:0:0:64:64:0:64:%d:%d|t"):format(ART, GLYPH_SIZ
 -- there yet (DIM).
 -- In text, a short word for good or bad, colour-blind safe, and grey detail.
 Style.NAME = { 0.78, 0.69, 0.53 }
--- A TRIAL, until the player picks on their screen (2026-12-05: "something about the stripes feels
--- off"): how a panel's table (ToolPage's lines.cols) tells its groups apart. "band": every other
--- group in a darker band across the panel; "inset": the same band set in from the panel's edges;
--- "rule": no bands, the table in a container as a list's rows are, a hairline between groups. The
--- two not picked leave with this switch.
-Style.TABLE = "band"
+-- A band: every other row of a list or a table lies a shade darker, in the stone's own hue (over
+-- the panel's 23,24,27 it reads 14,16,21 on screen: the player's "it's fine" on their TV,
+-- 2026-12-05). Never a saturated colour: a lighter warm wash read as grey, and a dark saturated blue
+-- showed as royal blue on that TV, which no screen capture sees. The rule for every list and table
+-- of ours (the player, 2026-12-05: "I want the alternating rows ... maybe they need a container?
+-- ... it can get boxy"): rows stand in a container with a quiet frame; rows read across, a name at
+-- the left and its value at the right on one line, alternate inside it; rows that are buttons with
+-- a line under their name (the Counter's doors) do not: a band there competes with the cursor's lamp.
+-- Style.Band(owner) -> a texture of owner's, under its words, hidden.
+Style.BAND = { 0.02, 0.031, 0.059, 0.5 }
+function Style.Band(owner)
+	local t = owner:CreateTexture(nil, "BACKGROUND", nil, 1)
+	t:SetColorTexture(Style.BAND[1], Style.BAND[2], Style.BAND[3], Style.BAND[4])
+	t:Hide()
+	return t
+end
 Style.NAME_HL = { 0.91, 0.84, 0.67 }
 Style.NAME_LIT = { 0.98, 0.92, 0.78 }
 Style.LABEL = { 0.86, 0.76, 0.56 }
@@ -747,7 +757,7 @@ end
 -- A run of rows sits in a container: sunk a little into the page's stone (a shade darker, as the
 -- mock the player approved measures: 18 against the column's 21) in a one-pixel bronze frame. Style.Container(owner) -> box, drawn by owner under its children;
 -- box:Set(x, top, w, h) from owner's top left, box:Hide().
-local CONTAINER_LINE = 0.55
+local CONTAINER_LINE = 0.3 -- quiet: at 0.55 a list read as a box drawn round its rows ("a little boxy with its border")
 Style.CONTAINER_LINE = CONTAINER_LINE -- for what is a container of one (a tile)
 function Style.Container(owner)
 	local box = {}
@@ -1377,6 +1387,9 @@ function Style.List(content, onEnter, onPress, onMenu)
 		row.rule:SetHeight(Style.Pixel(row))
 		row.rule:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 0.14)
 		row.lamp = Style.Lamp(row)
+		row.band = Style.Band(row)
+		row.band:SetPoint("TOPLEFT", 1, 0) -- inside its container's side lines
+		row.band:SetPoint("BOTTOMRIGHT", -1, 0)
 		-- a bar behind the row (a rung's quantity) and a mark down its left (bought through, yours)
 		row.bar = fill(row, "BACKGROUND", 3)
 		row.bar:SetPoint("TOPRIGHT", 0, -4)
@@ -1749,6 +1762,8 @@ function Style.List(content, onEnter, onPress, onMenu)
 			t.y, t.h = y, h
 			tops[i] = t
 			if not alone then self.first = self.first or i end
+			-- its place in its run, for the bands
+			t.nth = alone and 0 or i - self.first + 1
 			y = y - h - (i < n and (gap + (e.slab and 6 or 0)) or 0)
 			if alone then close(i) end
 		end
@@ -1903,6 +1918,10 @@ function Style.List(content, onEnter, onPress, onMenu)
 				-- a hairline under each row, none under a run's last (its container's foot), a
 				-- field's or a slab's
 				row.rule:SetShown(not (lastOf[i] or e.field or e.slab))
+				-- a row read across (its value on its name's line, nothing under it) is banded every
+				-- other one of its run; a row with a line under its name never (Style.Band)
+				row.band:SetShown(s.nth % 2 == 0 and s.nth > 0 and (e.right or e.money or e.number) ~= nil
+					and (e.detail == nil or e.detail == "" or self.inline or e.inline) == true)
 				row:Show()
 				self.painted[i] = row
 			end
