@@ -15,7 +15,7 @@
 --   attached (how many attachments), items = { { slot, id, n, name, icon } }, invoice ("seller", "buyer"...),
 --   name and count (the invoice's item), returned (an auction's return by its subject), house (the
 --   house's: an invoice or a return) }.
--- WC.Mail.Text(mail) -> its letter's text, asked of the game once a mail (kept until the game closes it):
+-- WC.Mail.Text(mail) -> its letter's text, asked of the game once a mail (kept until the inbox changes):
 --   reading it marks it read, as Blizzard's window does as a mail is opened (the Counter's Inbox preview: the
 --   player's choice, 2026-12-06).
 -- WC.Mail.Collect(pick, onDone, errand) takes, one thing at a time, every attachment and money
@@ -97,11 +97,11 @@ end
 local texts = {} -- a mail's place -> { sender, subject, text }: asked once, never at each draw
 function M.Text(m)
 	local t = texts[m.index]
-	if not (t and t.sender == m.sender and t.subject == m.subject) then
-		t = { sender = m.sender, subject = m.subject, text = (GetInboxText(m.index)) }
-		texts[m.index] = t
-	end
-	return t.text
+	if t and t.sender == m.sender and t.subject == m.subject then return t.text end
+	local text = GetInboxText(m.index)
+	-- no answer yet is asked again at the next draw, never kept
+	if text then texts[m.index] = { sender = m.sender, subject = m.subject, text = text } end
+	return text
 end
 
 -- the same mail still at its place: nothing taken, returned or deleted moved it
@@ -463,6 +463,8 @@ f:RegisterEvent("SECURE_TRANSFER_CANCEL")
 f:RegisterEvent("CLOSE_INBOX_ITEM")
 f:SetScript("OnEvent", function(_, event, a)
 	if event == "MAIL_INBOX_UPDATE" then
+		-- the letters kept are this reading's: a mail come in moves every place
+		wipe(texts)
 		if open then keepReading() end
 		return
 	elseif event == "MAIL_SEND_SUCCESS" then

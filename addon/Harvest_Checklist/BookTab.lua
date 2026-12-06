@@ -539,7 +539,7 @@ function P.list(set, arg, name) return { id = "list:" .. set .. ":" .. tostring(
 function P.thing(key) return { id = "thing:" .. key, kind = "thing", key = key } end
 function P.map(from) return { id = "map:" .. from.place.id, kind = "map", from = from } end
 -- a tool's place beneath a page it linked to (the window design, section 1: "Links between tabs"):
--- from = { key, tab (the tool's tab), trail (its crumbs: { "Auction", "Sell" }), back (puts the
+-- from = { key, tab (the tool's tab), trail (its crumbs: { "Counter", "Sell" }), back (puts the
 -- tool's tab back as it was) }. Never drawn: the stack's top is never it; popping to it hands the
 -- player back to the tool's tab and leaves the Compendium at Home.
 function P.tool(from) return { id = "tool:" .. from.key, kind = "tool", from = from } end
@@ -6739,7 +6739,7 @@ function UI.cross()
 	local it = UI.items[UI.stops[UI.sel] or 0]
 	if not it then return end
 	if it.act then return it.act(rowOf(UI.sel)) end
-	-- a link to another tab (Auction's Sell on this item): that tab, this page beneath it
+	-- a link to another tab (the Counter's Sell on this item): that tab, this page beneath it
 	if it.go and it.go.kind == "link" then
 		local top = nav:Top().place
 		return WC.Companion.Open(it.go.open, it.go.arg, { key = "compendium:" .. top.id, tab = "Compendium", trail = { "Compendium", M.name(top) },

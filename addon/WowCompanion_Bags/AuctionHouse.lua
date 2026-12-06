@@ -16,12 +16,13 @@ local stand = WC.StandIn({
 	open = function() return WC.Market.Open() end,
 	close = function() C_AuctionHouse.CloseAuctionHouse() end,
 	show = function()
-		-- the Counter at its home, the cursor on the house's first door, whatever place the last visit
-		-- left the tab in; then the tab (a place linked from another tab goes back to that tab as it is popped)
+		-- the Counter at its home, whatever place the last visit left the tab in, the cursor where a
+		-- fresh page puts it (the first door that does something: Scan when it can, else Sell); then the
+		-- tab (a place linked from another tab goes back to that tab as it is popped)
 		local tool = WC.AuctionBuying.tool
 		if tool then
 			tool:Home()
-			tool.chosen = "scan"
+			tool.chosen = nil
 		end
 		WC.Companion.ShowTab("Counter")
 	end,

@@ -16,7 +16,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## The Companion window
 
-- **Window** (SHIPS, `WowCompanion_Agent`). Tap the talk button. Tabs: Chat, Settings (Status its last section), plus Compendium, Auction, Errands from the extra addons.
+- **Window** (SHIPS, `WowCompanion_Agent`). Tap the talk button. Tabs: Chat, Settings (Status its last section), plus Compendium, Counter, Errands from the extra addons.
 - **Chat tab** (SHIPS). Transcript, queued and working messages with Cancel / Send now; triangle menu: Clear chat, Compact, Start over.
 - **Offers** (SHIPS). At most one button per answer, pressed with L3 (or clicked with the mouse).
 - **Minimap status** (SHIPS). Coloured while the companion hears you, yellow without a mic, grey/red when not running.
@@ -33,7 +33,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## Trading and the auction house
 
-- **Market scans** (SHIPS, `WowCompanion_Market`). Scan on the Counter tab's Counter, your press (one in 15 minutes, the server's); every listing is saved, and Market is the one source of every auction price of ours. The companion copies each scan to `%LOCALAPPDATA%\wow-companion\market\` and keeps it forever (`src/market.rs`).
+- **Market scans** (SHIPS, `WowCompanion_Market`). Scan on the Counter tab, your press (one in 15 minutes, the server's); every listing is saved, and Market is the one source of every auction price of ours. The companion copies each scan to `%LOCALAPPDATA%\wow-companion\market\` and keeps it forever (`src/market.rs`).
 - **Prices in the Compendium** (SHIPS). An item's page: its price now, its usual band, how many leave a day, and its history as a chart; the Market list of what you hold and what moves.
 - **Trading** (SHIPS, `Trade.lua`, `agent/trading.md`). Buy, post, cancel and collect mail, each a press of yours, all in a trade record. The agent can run a "fund" with plans and a research journal (`tools/journal.py`, `player/journal-*.json`).
 - **Auction posting from the bags** (SHIPS, `WowCompanion_Bags`). Counter tab: what is worth posting and why; posting length from sales evidence.

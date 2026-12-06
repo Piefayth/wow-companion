@@ -3,7 +3,7 @@
 -- Core's tool page (WC.ToolPage): its two doors AT THE MAILBOX, Inbox and Send. At a mailbox they are the
 -- mailbox (Mailbox.lua stands the Counter in for Blizzard's window); away the doors are dim, the Inbox
 -- read only (what waits as last read, and what the record says came since: WC.Mail.Waiting).
---   WC.MailPlaces.inbox, WC.MailPlaces.send the doors' places; WC.MailPlaces.Bind(tool) the Counter's tool.
+--   WC.MailPlaces.inbox, WC.MailPlaces.send the doors' places, pushed on the Counter's tool.
 -- The Inbox at a mailbox:
 --   ERRANDS: the open errands done at a mailbox (place nearest "mailbox") with a button, cross their own
 --     press (WC.Errands.PressOf), or why its last press failed;
@@ -18,7 +18,9 @@
 -- the mailbox again (WC.Mail's "Changed"), so none acts on another mail. A press that sent nothing, or
 -- that the game failed, says why on its row a moment, never in chat.
 if not WC.Mail then return end
-local tool
+-- the Counter's tool (AuctionCounter.lua's, WC.AuctionBuying.tool), asked where it is used: the window
+-- may be built before or after this file loads
+local function tool() return WC.AuctionBuying and WC.AuctionBuying.tool end
 local sendPlace -- the Send page (below), the Send door's
 local mailLines -- a mail as the side shows it (below)
 local MAIL_ICON = [[Interface\Icons\INV_Letter_15]]
@@ -30,8 +32,8 @@ local function gold() return money(GetMoney()) end
 local said = {}
 local function say(key, words)
 	said[key] = { words = words, at = GetTime() }
-	if tool then tool:Draw() end
-	C_Timer.After(SAID_FOR, function() if tool then tool:Later() end end)
+	if tool() then tool():Draw() end
+	C_Timer.After(SAID_FOR, function() if tool() then tool():Later() end end)
 end
 local function saying(key)
 	local s = said[key]
@@ -74,7 +76,7 @@ end
 local pages = setmetatable({}, { __mode = "k" }) -- place -> the mail it follows
 local function closePage(place)
 	-- back to the inbox, a frame on (never inside a draw)
-	C_Timer.After(0, function() if tool and tool:Top() == place then tool:Pop() end end)
+	C_Timer.After(0, function() if tool() and tool():Top() == place then tool():Pop() end end)
 end
 local function current(place)
 	local first = pages[place]
@@ -135,7 +137,7 @@ local function mailPlace(first)
 			icon = [[Interface\Icons\INV_Misc_Note_02]],
 			press = { words = word, secure = true, hold = WC.HOLD, fn = function()
 				local ok, why = (m.canDelete and WC.Mail.Delete or WC.Mail.Return)(m)
-				if ok then tool:Pop() else say(key("end"), why) end
+				if ok then tool():Pop() else say(key("end"), why) end
 			end } }
 		return out
 	end
@@ -202,9 +204,10 @@ function inbox.items()
 	local E = WC.Errands
 	if E and E.List then
 		for _, e in ipairs(E.List()) do
-			local press = e.place and e.place.nearest == "mailbox" and E.PressOf(e)
-			if press then
-				out[#out + 1] = { key = "errand:" .. e.id, name = e.text or "A step", press = press, detail = E.FailedWords(e),
+			if e.place and e.place.nearest == "mailbox" and E.PressOf(e) then
+				-- its press at a mailbox alone, as every press behind a door whose service is not here
+				out[#out + 1] = { key = "errand:" .. e.id, name = e.text or "A step", press = WC.Mail.Open() and E.PressOf(e) or nil,
+					detail = E.FailedWords(e),
 					icon = [[Interface\Icons\INV_Misc_Note_01]], label = #out == 0 and "ERRANDS" or nil, e = e }
 			end
 		end
@@ -272,6 +275,7 @@ local into
 local bagsPlace = { id = "attach", title = "Attach", empty = "Nothing to send", layout = "full" }
 function bagsPlace.head() return gold() end
 function bagsPlace.items()
+	if not WC.Mail.Open() then return {} end
 	WC.Mail.Composing(true)
 	local out = {}
 	for bag = 0, NUM_BAG_SLOTS do
@@ -283,7 +287,7 @@ function bagsPlace.items()
 					icon = x.iconFileID, tip = x.hyperlink or ("item:" .. x.itemID), dim = x.isLocked, detail = saying(key),
 					press = not x.isLocked and { words = "Attach", fn = function()
 						local ok, why = WC.Mail.Attach(bag, slot, into)
-						if ok then tool:Pop() else say(key, why) end
+						if ok then tool():Pop() else say(key, why) end
 					end } or nil }
 			end
 		end
@@ -423,14 +427,12 @@ function sendPlace.panel(t)
 end
 
 WC.MailPlaces = { inbox = inbox, send = sendPlace }
--- the Counter's tool (its places pushed and popped, the presses' answers drawn)
-function WC.MailPlaces.Bind(t) tool = t end
 -- WCMailSend filled the mail: the Send page, on the Counter
 WC.Module("MailPlaces"):On("MAIL_COMPOSE", function()
-	if not tool then return end
-	if tool:Top() ~= sendPlace then
-		tool:Home()
-		tool:Push(sendPlace)
+	if not tool() then return end
+	if tool():Top() ~= sendPlace then
+		tool():Home()
+		tool():Push(sendPlace)
 	end
 	if WC.Companion and WC.Companion.ShowTab then WC.Companion.ShowTab("Counter") end
 end)

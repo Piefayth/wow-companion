@@ -444,7 +444,7 @@ end
 function yours.head()
 	return gold(), open() and "live" or "as last read"
 end
--- a sold listing's money is on its way by mail: what the sale pays (WC.House.Pays, as Collect counts
+-- a sold listing's money is on its way by mail: what the sale pays (WC.House.Pays, as the Inbox counts
 -- it), and how long the house says is left
 local function pays(a) return WC.House.Pays(a.total, house()) end
 local function span(s) return s < 3600 and ("%d min"):format(math.floor(s / 60)) or ("%d h"):format(math.floor(s / 3600)) end
@@ -611,7 +611,7 @@ function counter.items()
 end
 -- beside the doors, what is behind the one under the cursor (the Counter alone was barren, the
 -- player, 2026-12-05): Scan's state, Sell's rows to post and their total, Yours' auctions up,
--- Buying's offers and wants, Collect's waiting mail; at most SHOWN of each
+-- Buying's offers and wants, the Inbox's waiting mail; at most SHOWN of each
 local SHOWN = 8
 -- Each panel's label stands whether or not anything is under it; an empty run says so in one word.
 local behind = {}
@@ -840,7 +840,6 @@ if WC.Companion and WC.Companion.AddTab then
 				"MAIL_SEND_INFO_UPDATE" })
 		tool.lights = lights
 		X.tool = tool
-		if WC.MailPlaces then WC.MailPlaces.Bind(tool) end
 		-- a link from the Compendium's item page into Sell with the cursor on that item
 		if WC.Companion.Opens then
 			WC.Companion.Opens("selling", function(key, came)

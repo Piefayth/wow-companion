@@ -18,7 +18,7 @@ addon/WowCompanion_Bags/StandIn.lua and AuctionHouse.lua on a stand-in of the ga
     call, Sell opened on its kind and the controller's focus given to our window, once a
     hand-over; never while ours does not stand in;
   - with no Companion window the file does nothing;
-  - the mailbox (Mailbox.lua) on the same helper: at the mail interaction's show the Mail tab at its
+  - the mailbox (Mailbox.lua) on the same helper: at the mail interaction's show the Counter at its
     inbox stands in for MailFrame, unseen and out of the cycle; ours closing asks CloseMail once; another
     interaction's show or hide does nothing.
 """

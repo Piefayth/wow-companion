@@ -27,7 +27,7 @@ and their DLLs, and the empty folders player/ and models/.
 - `Harvest_Checklist` (19 files): What Harvest saw, browsed in the Companion window's Compendium tab: what is near, what there is to do, every zone, a search, each thing's page, and the map with the ground never walked under its fog.
 - `WowCompanion` (98 files): The shared engine of the WoW Companion addons: modules, settings, the Blizzard look, the controller's focus helpers, capabilities, the board.
 - `WowCompanion_Agent` (64 files): The agents' half: the Companion window, conversations, the export, agent code and modules.
-- `WowCompanion_Bags` (13 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room; the Auction and Mail tabs, standing in for the auction house and the mailbox.
+- `WowCompanion_Bags` (13 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room; the Counter tab, every service's place, standing in for the auction house and the mailbox.
 - `WowCompanion_Errands` (6 files): Your to-do list, added by the agents, ticked off by the game.
 - `WowCompanion_Items` (3 files): Every item of the game by its name, quality and the level it needs, as the game and its server give them, so the companion's pages name an item at once instead of asking the server for each.
 - `WowCompanion_Link` (9 files): The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.

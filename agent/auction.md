@@ -83,7 +83,7 @@ the player sets an exact price, how many (`WC.AuctionUnits(key)`) and how long (
 item the reads have no price for (listed under NO PRICE) gets one. A post pressed there says its states on the row,
 not in chat (`WC.Trade.Posting()`, `WC.Trade.Posted()`, `WC.Trade.PostRefusal()` read them). Its Yours lists the player's auctions (beaten,
 first in line, running out; cross cancels, the cost said first), Buying the fund's open plans with
-room left (cross buys up to the plan's limit), Collect what the mail holds of the house's: point the player there
+room left (cross buys up to the plan's limit), the Inbox what the mail holds of the house's: point the player there
 instead of reading it for them.
 
 **Prices in the Compendium** (the Companion window's Compendium tab): an item's page shows its

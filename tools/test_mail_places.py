@@ -90,7 +90,7 @@ GetTime = function() return 0 end
 WALK = r"""
 -- the Counter's tool, as AuctionCounter.lua makes it, here with the Inbox as its home
 local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "MAIL_TAKE", "MAIL_SEND", "ERRANDS_CHANGED" }, {})
-WC.MailPlaces.Bind(tool)
+WC.AuctionBuying = { tool = tool }
 local pad = PAGE.pad
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 local out = {}
@@ -114,6 +114,7 @@ end
 -- away
 tool:Draw()
 out.away = rows()
+out.away_errand_press = item("errand:7").press ~= nil
 out.away_empty = tool:Top().empty
 fit()
 
@@ -301,6 +302,7 @@ def main():
             problems.append("%s:\n    got    %r\n    wanted %r" % (name, got, expect))
 
     want("away: the errands done at a mailbox, then what waits as last read", o["away"], "errand:7[ERRANDS],waiting:1[SOLD]")
+    want("away: an errand done at a mailbox does not press", o["away_errand_press"], False)
     want("at a mailbox: errands, Take all, the house's by kind, then the rest", o["inbox"],
          "errand:7[ERRANDS],all,"
          "mail:1:Horde Auction House:Auction successful: Light Leather[SOLD],"

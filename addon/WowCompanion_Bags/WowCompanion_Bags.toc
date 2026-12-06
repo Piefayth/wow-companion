@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: WoW Companion: Bags
-## Notes: A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room; the Auction and Mail tabs, standing in for the auction house and the mailbox.
+## Notes: A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room; the Counter tab, every service's place, standing in for the auction house and the mailbox.
 ## Dependencies: WowCompanion, WowCompanion_Market
 ## OptionalDeps: WowCompanion_Agent, SimpleController_Bags, WowCompanion_Errands, WowCompanion_Items
 ## SavedVariables: WowCompanionBagsDB

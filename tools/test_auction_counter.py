@@ -349,7 +349,7 @@ WC.Mail = {
 }
 -- the mailbox's places (MailPlaces.lua, tools/test_mail_places.py walks them): the Counter's two doors'
 WC.MailPlaces = { inbox = { id = "inbox", title = "Inbox", items = function() return {} end },
-	send = { id = "send", title = "Send", items = function() return {} end }, Bind = function(t) BOUND = t end }
+	send = { id = "send", title = "Send", items = function() return {} end } }
 WC.Trade = {
 	-- a look of an item: the one a Buy page was given; else every item was looked at two minutes ago
 	-- (fresh enough to post against, too old to draw as live) until NOLOOKS says the house has not
@@ -1148,7 +1148,6 @@ pad.cross()
 out.send_here = tool:Top().id
 MAILOPEN = false
 tool:Home()
-out.bound = BOUND == tool
 -- the house's doors: lit at the house, dim away
 do
 	local function dims() local t = {} for _, k in ipairs({ "scan", "selling", "yours", "buying" }) do t[#t + 1] = tostring(door(k).dim) end return table.concat(t, ",") end
@@ -2223,7 +2222,6 @@ def main():
          ("true,true,false", "AT THE MAILBOX"))
     want("away, the Inbox still opens, read as last read", o["inbox_away"], "inbox")
     want("at a mailbox both lit, Send opening its page", (o["box_here"], o["send_here"]), ("false,false", "send"))
-    want("the mailbox's places are the Counter's", o["bound"], True)
     want("the house's doors lit at the house, dim away", (o["house_here"], o["house_away"]),
          ("false,false,false,false", "true,true,true,true"))
     want("away: no secure press on Sell", o["away_button"], None)
