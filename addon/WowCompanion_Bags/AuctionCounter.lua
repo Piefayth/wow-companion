@@ -201,20 +201,7 @@ local function otherVersions(e)
 	end
 	return got or nil
 end
-local naming = {} -- itemID -> true: a version's name asked of the game, the page drawn again when it comes
-local names = CreateFrame("Frame")
-names:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-names:SetScript("OnEvent", function(_, _, id)
-	if naming[id] then
-		naming[id] = nil
-		if tool then tool:Later() end
-	end
-end)
-local function versionName(id, bonus)
-	local name = C_Item.GetItemInfo(B.VersionLink(id, bonus))
-	if not name then naming[id] = true end
-	return name or WAIT
-end
+local versionName = X.VersionName
 -- the reason beside a kind: the chart and the ladder with its price in them, what the post costs
 -- and pays; nothing that only repeats them (the player, 2026-12-05: "I dare you not to spam every
 -- panel with text")

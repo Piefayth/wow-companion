@@ -83,6 +83,22 @@ end
 local WAIT = "..." -- a name the game has not sent yet
 X.itemName, X.WAIT = itemName, WAIT
 local function itemIcon(id) return C_Item.GetItemIconByID(id) end
+-- a gear version's name ("Spinel Ring of the Monkey"; bonus as the reads key it, "" the plain one): the
+-- game's for its link, the page drawn again when one it has not sent arrives
+local naming = {} -- itemID -> true: a version's name asked of the game
+local versionNames = CreateFrame("Frame")
+versionNames:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+versionNames:SetScript("OnEvent", function(_, _, id)
+	if naming[id] then
+		naming[id] = nil
+		if X.tool then X.tool:Later() end
+	end
+end)
+function X.VersionName(id, bonus)
+	local name = C_Item.GetItemInfo(B.VersionLink(id, bonus))
+	if not name then naming[id] = true end
+	return name or WAIT
+end
 
 -- The catalogue of the house's newest read, built a slice a frame (thousands of items: one frame
 -- would freeze): { [id] = { id, up (units listed), low (cheapest each), class, sub, slot (what is
@@ -889,19 +905,14 @@ function X.BuyPlace(id, opts)
 	-- square at the house: the house asked again now; the listings shown stay whole until the new look
 	-- has ended (Trade's AH_LOOK then)
 	local refresh = { words = "Refresh", fn = function() ask(id) end }
-	place.items = function(tool)
-		place.square = open() and refresh or nil
-		local l, scan = state()
-		place.title = itemName(id) or place.title
-		local pend = T().Pending()
-		local mine = pend and pend.id == id and pend or nil
-		local got = bought()
-		-- an item sold a listing at a time: the look says so; away, gear, or what the read holds with
-		-- no buyout (only such an item can be bid on)
-		if (l and not l.commodity) or (not l and (isGear(id) or B.BidOnly(scan and scan.items[id]) > 0)) then
-			-- the actual listings, each its own row
-			local rows = {}
-			for i, r in ipairs(l and l.rows or {}) do
+	-- An item sold a listing at a time: its listings, each its own row (version: a gear version's bonuses,
+	-- its listings alone; nil every one): those with a buyout, then those with bids alone; away, the
+	-- read's prices for it
+	local function listingRows(l, scan, version, mine)
+		local function ours(link) return version == nil or (link and Mk().Bonuses(link) or "") == version end
+		local rows = {}
+		for i, r in ipairs(l and l.rows or {}) do
+			if ours(r.link) then
 				local band = r.left and _G["AUCTION_TIME_LEFT" .. (r.left + 1)]
 				local row = { key = "listing:" .. (r.auctionID or i), name = money(r.each), detail = r.link, inline = true,
 					tip = r.link or "item:" .. id, right = r.mine and "yours" or band, listing = r }
@@ -913,21 +924,95 @@ function X.BuyPlace(id, opts)
 				end
 				rows[#rows + 1] = row
 			end
-			-- the auctions with no buyout, each a row: the least the next bid may be, the high bid under it
-			for i, b in ipairs(l and l.bids or {}) do
+		end
+		-- the auctions with no buyout, each a row: the least the next bid may be, the high bid under it
+		local first = true
+		for i, b in ipairs(l and l.bids or {}) do
+			if ours(b.link) then
 				local band = b.left and _G["AUCTION_TIME_LEFT" .. (b.left + 1)]
 				rows[#rows + 1] = { key = "bid:" .. (b.auctionID or i), name = money(b.minBid), detail = b.link, inline = true,
-					tip = b.link or "item:" .. id, right = b.mine and "yours" or band, label = i == 1 and "BID ONLY" or nil, bidding = b }
+					tip = b.link or "item:" .. id, right = b.mine and "yours" or band, label = first and "BID ONLY" or nil, bidding = b }
+				first = false
 			end
-			if not l then
-				for i, v in ipairs(B.Versions(scan and scan.items[id])) do
-					rows[#rows + 1] = { key = "version:" .. i, name = money(v.cheapest), right = WC.Style.Count(v.count), dim = true,
-					tip = B.VersionLink(id, v.bonus) }
+		end
+		if not l then
+			for i, r in ipairs(B.FromScan(scan and scan.items[id], nil, version)) do
+				rows[#rows + 1] = { key = "read:" .. i, name = money(r.each), right = WC.Style.Count(r.count), dim = true,
+					tip = version and B.VersionLink(id, version) or "item:" .. id }
+			end
+			local bidOnly = B.BidOnly(scan and scan.items[id])
+			if bidOnly > 0 and version == nil then
+				rows[#rows + 1] = { key = "bidonly", name = "Bid only", right = WC.Style.Count(bidOnly), dim = true, tip = "item:" .. id }
+			end
+		end
+		return rows
+	end
+	-- An item's versions now (gear: each its bonuses): from a live look, every listing's and bid's by its
+	-- link; away, the read's. { { bonus, count, cheapest } }, cheapest first (bid only last)
+	local function versionsOf(l, scan)
+		if not l then return B.Versions(scan and scan.items[id]) end
+		local by, out = {}, {}
+		local function add(link, units, each)
+			local bonus = link and Mk().Bonuses(link) or ""
+			local v = by[bonus]
+			if not v then
+				v = { bonus = bonus, count = 0 }
+				by[bonus], out[#out + 1] = v, v
+			end
+			v.count = v.count + (units or 1)
+			if each and (not v.cheapest or each < v.cheapest) then v.cheapest = each end
+		end
+		for _, r in ipairs(l.rows) do add(r.link, r.units, r.each) end
+		for _, b in ipairs(l.bids or {}) do add(b.link, b.units) end
+		table.sort(out, function(a, b) return (a.cheapest or math.huge) < (b.cheapest or math.huge) end)
+		return out
+	end
+	-- A gear item of several versions is a level: a row a version, named ("of the Monkey"), its cheapest
+	-- and how many are up; cross is that version's listings (the player, 2026-12-06: price rows with no
+	-- version said were "technically works but the UI is trash")
+	local versionPlaces = {}
+	local function versionPlace(bonus)
+		local vp = versionPlaces[bonus]
+		if vp then return vp end
+		vp = { id = "buy:" .. id .. ":" .. bonus, title = WAIT, head = place.head, leave = place.leave, hidden = place.hidden,
+			icon = place.icon, panel = function(tool_, item) return place.panel(tool_, item) end }
+		function vp.items()
+			vp.square = open() and refresh or nil
+			vp.title = X.VersionName(id, bonus)
+			local l, scan = state()
+			local pend = T().Pending()
+			local rows = listingRows(l, scan, bonus, pend and pend.id == id and pend or nil)
+			local got = bought()
+			if got then rows[#rows + 1] = { key = "bought", name = "Bought", right = money(got.total), dim = true } end
+			return rows
+		end
+		versionPlaces[bonus] = vp
+		return vp
+	end
+	place.items = function(tool)
+		place.square = open() and refresh or nil
+		local l, scan = state()
+		place.title = itemName(id) or place.title
+		local pend = T().Pending()
+		local mine = pend and pend.id == id and pend or nil
+		local got = bought()
+		-- an item sold a listing at a time: the look says so; away, gear, or what the read holds with
+		-- no buyout (only such an item can be bid on)
+		if (l and not l.commodity) or (not l and (isGear(id) or B.BidOnly(scan and scan.items[id]) > 0)) then
+			local versions = isGear(id) and versionsOf(l, scan) or {}
+			local rows
+			if #versions > 1 then
+				rows = {}
+				for _, v in ipairs(versions) do
+					rows[#rows + 1] = { key = "version:" .. v.bonus, name = X.VersionName(id, v.bonus), detail = ("%s up"):format(WC.Style.Count(v.count)),
+						inline = true, right = v.cheapest and money(v.cheapest) or "bid only", tip = B.VersionLink(id, v.bonus), go = versionPlace(v.bonus) }
 				end
-				local bidOnly = B.BidOnly(scan and scan.items[id])
+				local bidOnly = not l and B.BidOnly(scan and scan.items[id]) or 0
 				if bidOnly > 0 then
 					rows[#rows + 1] = { key = "bidonly", name = "Bid only", right = WC.Style.Count(bidOnly), dim = true, tip = "item:" .. id }
 				end
+			else
+				rows = listingRows(l, scan, nil, mine)
 			end
 			if got then rows[#rows + 1] = { key = "bought", name = "Bought", right = money(got.total), dim = true } end
 			return rows

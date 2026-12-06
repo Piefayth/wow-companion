@@ -1131,7 +1131,37 @@ tool:Push(WC.AuctionBuying.BuyPlace(9999))
 local vtips = {}
 for _, it in ipairs(tool.items) do vtips[#vtips + 1] = tostring(it.tip) end
 out.version_tips = table.concat(vtips, ",")
+-- a gear item of several versions is a level: each version named, its cheapest and how many up; cross
+-- is that version's prices alone
+local vrows = {}
+for _, it in ipairs(tool.items) do vrows[#vrows + 1] = ("%s=%s/%s"):format(it.name, tostring(it.right), tostring(it.detail)) end
+out.version_level = table.concat(vrows, ",")
+tool.chosen = "version:1001"
+tool:Draw()
+pad.cross()
+local prices = {}
+for _, it in ipairs(tool.items) do prices[#prices + 1] = it.name .. "x" .. tostring(it.right) end
+out.version_prices = ("%s|%s"):format(tool:Top().title, table.concat(prices, ","))
+tool:Pop()
 OPEN = "Horde"
+-- live: a look's listings grouped by their versions the same way, each version's listings its own
+LOOK = { id = 9999, commodity = false, rows = {
+	{ each = 95, units = 1, auctionID = 701, link = "item:9999::::::::60:1484:::1:1001:::::", left = 2 },
+	{ each = 99, units = 1, auctionID = 702, link = "item:9999::::::::60:1484:::1:1002:::::", left = 2 },
+	{ each = 130, units = 1, auctionID = 703, link = "item:9999::::::::60:1484:::1:1001:::::", left = 2 } }, bids = {} }
+tool:Push(WC.AuctionBuying.BuyPlace(9999))
+local lrows = {}
+for _, it in ipairs(tool.items) do lrows[#lrows + 1] = it.key end
+out.live_versions = table.concat(lrows, ",")
+tool.chosen = "version:1001"
+tool:Draw()
+pad.cross()
+local lk = {}
+for _, it in ipairs(tool.items) do lk[#lk + 1] = it.key end
+out.live_version_rows = table.concat(lk, ",")
+tool:Pop()
+tool:Pop()
+LOOK = nil
 -- the Errands door, last: the open errands done at the house, each its own press there and its state
 -- or why its last press failed; away, no press
 tool:Home()
@@ -2088,6 +2118,11 @@ def main():
     want("a gear item's rows are its listings, its bid-only auctions after them", o["gear_rows"], "listing:501,listing:502,bid:601")
     want("a bid-only auction's row: the least next bid, its run labelled", o["bid_row"], "50c|BID ONLY")
     want("away, each version row's tooltip is that version", o["version_tips"], "item:9999::::::::::::1:1001,item:9999::::::::::::1:1002")
+    want("a gear item's versions are a level, each named with its cheapest and how many up", o["version_level"],
+         "V1001=95c/2 up,V1002=120c/1 up")
+    want("cross on a version: its prices alone, the page named for it", o["version_prices"], "V1001|95cx1,110cx1")
+    want("live: the look's listings grouped by version", o["live_versions"], "version:1001,version:1002")
+    want("live: a version's listings alone, each its own row", o["live_version_rows"], "listing:701,listing:703")
     want("the lit listing's tooltip is its own link", o["gear_tip"], "cinch-monkey")
     want("a listing's row: its price, its version, its time left", o["gear_row"], "95c|cinch-monkey|Long")
     want("a listing: one held press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy", "WCToolHoldAuction"))
