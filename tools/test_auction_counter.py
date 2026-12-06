@@ -235,7 +235,8 @@ Enum = { ItemClass = { Weapon = 2, Armor = 4 }, AuctionHouseError = { ItemNotFou
 -- an item's tooltip: its first line its link, then a blank and its vendor price (never shown: the
 -- block leaves them out)
 C_TooltipInfo = { GetHyperlink = function(link)
-	return { lines = { { leftText = link, type = 22 }, { leftText = "", type = 1 }, { leftText = "Sell Price:", type = 11 } } }
+	return { lines = { { leftText = link, type = 22 }, { leftText = "Binds when equipped", type = 20 },
+		{ leftText = "Head", rightText = "Cloth", type = 21 }, { leftText = "", type = 1 }, { leftText = "Sell Price:", type = 11 } } }
 end }
 C_CurrencyInfo = C_CurrencyInfo or { GetCoinTextureString = function(c) return c .. "c" end }
 -- what the panel's item block shows: its first line (the stand-in's tooltip names its link), or hidden
@@ -297,7 +298,7 @@ PRESSED = {}
 function WCAuctionPost(key) PRESSED[#PRESSED + 1] = "post " .. tostring(key) end
 function WCAHPrice(id, n, limit, expect) PRESSED[#PRESSED + 1] = ("price %d %d %s"):format(id, n, tostring(expect)) end
 function WCAHBuyListing(a, b, id) PRESSED[#PRESSED + 1] = ("listing %d %d"):format(a, b) end
-function WCAHBid(a, amount, id, buyout) PRESSED[#PRESSED + 1] = ("bid %d %d %s"):format(a, amount, tostring(buyout)) end
+function WCAHBid(a, amount, id) PRESSED[#PRESSED + 1] = ("bid %d %d"):format(a, amount) end
 function WCAHCancel(a) PRESSED[#PRESSED + 1] = "cancel " .. a end
 function WCMarketScan() PRESSED[#PRESSED + 1] = "scan" end
 
@@ -395,7 +396,7 @@ WC.Trade = {
 	end,
 	LookFailed = function(id) return FAILED and FAILED[id] end,
 	-- an item's look, every version's: as one look here
-	LookItem = function(id) ASKED_LOOKS[#ASKED_LOOKS + 1] = id end,
+	LookItem = function(id, done) ASKED_LOOKS[#ASKED_LOOKS + 1] = id LOOK_DONE = done end,
 	FreshItem = function(id, seconds) return WC.Trade.Fresh(id, seconds) end,
 	LookingItem = function(id) return LOOKING == id end,
 	FailedItem = function(id) return FAILED and FAILED[id] end,
@@ -591,6 +592,18 @@ tool.chosen = "posted:1"
 tool:Draw()
 out.posted = ("%s|%s|%s|%s"):format(rowOf("posted:1").name, tostring(rowOf("posted:1").detail), tostring(rowOf("posted:1").right ~= nil and rowOf("posted:1").right ~= "refused"), rowOf("posted:2").right)
 out.posted_item = ITEM()
+-- the item block laid again with other lines: nothing of the last lay stays (a right side made for a
+-- line that had one, the next line none, stayed over the panel: the player's photo, 2026-12-06)
+do
+	local block = WC.Style.TipBlock(CreateFrame("Frame"))
+	block:Set({ { left = "a", right = "r1" }, { left = "b" }, { left = "c", right = "r3" } }, 0, 0, 300)
+	block:Set({ { left = "a" }, { left = "b" } }, 0, 0, 300)
+	local stale = {}
+	for _, set in ipairs({ block.left, block.right }) do
+		for _, fs in pairs(set) do if fs.shown and fs.text ~= "a" and fs.text ~= "b" then stale[#stale + 1] = fs.text end end
+	end
+	out.tip_relaid = #stale == 0 and "clean" or table.concat(stale, ",")
+end
 out.posted_floats = GameTooltip.shown and "shown" or "hidden"
 WC.AuctionVisit = function() return {} end
 -- the row's bag item a version (its exact item key): its look is that key's (the buy search of that
@@ -882,6 +895,22 @@ LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionI
 tool:Push(WC.AuctionBuying.BuyPlace(9999))
 out.gear_rows = rows()
 out.gear_tip = ITEM()
+-- another panel laid after the item's (the doors', Scan's READS): nothing of the item block stays
+-- shown over it (its right sides, made only for lines that have one, stayed: the player's photos,
+-- 2026-12-06, "Cloth" over READS' counts and a fact's "23 h")
+do
+	local was = tool:Top()
+	tool:Home()
+	tool:Draw()
+	local stale = {}
+	for _, set in ipairs({ tool.itemBlock.left, tool.itemBlock.right }) do
+		for _, fs in pairs(set) do if fs.shown then stale[#stale + 1] = fs.text end end
+	end
+	out.tip_left_behind = #stale == 0 and "clean" or table.concat(stale, ",")
+	tool:Push(was)
+	tool.chosen = "listing:501"
+	tool:Draw()
+end
 out.bid_row = ("%s|%s"):format(rowOf("bid:601").name, tostring(rowOf("bid:601").label))
 out.gear_row = ("%s|%s|%s"):format(rowOf("listing:501").name, tostring(rowOf("listing:501").detail), tostring(rowOf("listing:501").right))
 out.gear_buy_words = prompt("PAD1")
@@ -921,13 +950,39 @@ do
 	tool:Draw()
 	HOLD_CROSS(1)
 	out.bid_raised = PRESSED[#PRESSED]
+	-- the high bid already yours, or a least bid of none: no bid (Blizzard's own rule)
+	UnitGUID = function() return "Player-1" end
+	LOOK.bids[1].bidder = "Player-1"
+	tool:Draw()
+	out.bid_highest = tostring(rowOf("place").dim) .. " " .. tostring(rowOf("place").press ~= nil)
+	LOOK.bids[1].bidder = nil
+	LOOK.bids[1].minBid = 0
+	tool:Draw()
+	out.bid_none = tostring(rowOf("place").dim)
+	LOOK.bids[1].minBid = 50
+	-- the house read again: the auction as last read kept, never "gone"; a fresh look without it, gone
+	local kept = LOOK
+	LOOK = nil
+	tool:Draw()
+	out.bid_kept = #tool.items
+	LOOK = kept
+	LOOK_DONE()
+	local bids = LOOK.bids
+	LOOK.bids = {}
+	tool:Draw()
+	out.bid_gone = #tool.items
+	LOOK.bids = bids
+	tool:Draw()
 	while tool.nav:Depth() > depth do tool:Pop() end
-	-- a listing that also takes bids: triangle is its Bid page
+	-- a listing that also takes bids: triangle is its Bid page; one whose least bid is none, none
 	LOOK.rows[2].minBid = 100
 	tool:Draw()
 	tool.chosen = "listing:502"
 	tool:Draw()
 	out.listing_more = tostring(rowOf("listing:502").more and rowOf("listing:502").more.words)
+	LOOK.rows[2].minBid = 0
+	tool:Draw()
+	out.listing_no_bid = tostring(rowOf("listing:502").more)
 	LOOK.rows[2].minBid = nil
 end
 -- square at the house: the house asked again now, the listings shown kept meanwhile
@@ -1840,6 +1895,22 @@ for _ = 1, 600 do
 	if #tool.items == 0 then emptied = emptied + 1 end
 end
 out.remade = ("%d bars, %d empty, sorted again %s, rows %s"):format(bars, emptied, tostring(cat.ordered > ordered0), tostring(#tool.items > 0))
+-- the house's answers joined while the orders are being sorted: the sort begun again on the items as
+-- they are, never finished over items changed under it (an item's cheapest may now be none)
+do
+	local o0 = cat.ordered
+	BROWSED[tool.items[1].id] = { up = 4, low = 11, at = NOW + 10 }
+	for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
+	frames(1, "joined")
+	local under = cat.orders and cat.orders.live == cat.live and "finished in a frame" or "under way"
+	BROWSED[tool.items[2].id] = { up = 4, at = NOW + 11 }
+	for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
+	for _ = 1, 600 do
+		if cat.orders and cat.orders.live == cat.live then break end
+		frames(1, "joined")
+	end
+	out.join_mid_sort = ("%s, sorted %d times"):format(under, cat.ordered - o0)
+end
 -- another view chosen the first time: the rows shown stand, never a bar that moves the page, until its
 -- own are made (the player: "it needs to be very stable")
 local viewBars, viewEmpty, firstRows = 0, 0, tool.items
@@ -2473,12 +2544,20 @@ def main():
     want("a listing's own facts beside it", o["listing_facts"], "true,true")
     want("the buy is that very listing", o["pressed_listing"], "listing 501 95")
     want("a posted row named as a row to post is, its price at its right", o["posted"], "Light Leather x3|nil|true|refused")
+    want("the item block laid again: nothing of the last lay stays", o["tip_relaid"], "clean")
+    want("another panel laid after the item's: nothing of its block stays", o["tip_left_behind"], "clean")
     want("a posted row lit: its item in the panel, no tooltip floating", (o["posted_item"], o["posted_floats"]), ("item:2318", "hidden"))
+    want("answers joined mid-sort: the sort begun again, never finished over changed items", o["join_mid_sort"], "under way, sorted 1 times")
     want("a bid-only auction's Bid page: the bid from the least the house takes, then the bid", o["bid_page"], "amount=50c,place=50c")
     want("the bid is held", o["bid_button"], "WCToolHoldCounter")
     want("a tap bids nothing", o["bid_tapped"], 0)
-    want("held, the bid is placed at its sum", o["bid_pressed"], "bid 601 50 nil")
-    want("the sum set coin by coin: a silver more", o["bid_raised"], "bid 601 150 nil")
+    want("held, the bid is placed at its sum", o["bid_pressed"], "bid 601 50")
+    want("the sum set coin by coin: a silver more", o["bid_raised"], "bid 601 150")
+    want("the high bid already yours: no bid", o["bid_highest"], "true false")
+    want("a least bid of none: no bid", o["bid_none"], "true")
+    want("the house read again: the auction as last read kept", o["bid_kept"], 2)
+    want("a fresh look without it: gone", o["bid_gone"], 0)
+    want("a listing whose least bid is none has no Bid page", o["listing_no_bid"], "nil")
     want("a listing that takes bids: triangle is its Bid page", o["listing_more"], "Bid")
     want("bid only in the read: in the catalogue, every unit up, no price", o["bid_cat"], "3 nil")
     want("bid only: last by cheapest, said so", o["bid_last"], "item:9996 bid only")

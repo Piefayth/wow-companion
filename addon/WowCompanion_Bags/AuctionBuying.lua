@@ -161,6 +161,7 @@ local ORDERS = {
 	end, under },
 }
 local sortOrders, enter -- below: the orders sorted again; an item entered
+local sorting -- the orders being sorted: { jobs = { { key, job } }, named (the names they had), version }
 -- the place shown drawn again when it lists the catalogue's items (a list, or the front's matches):
 -- a name or a new order changes its rows, nothing else's
 function X.Lists()
@@ -218,6 +219,9 @@ local function joinBrowsed()
 	end
 	if changed then
 		cat.live = cat.live + 1
+		-- a sort under way read the items as they were: begun again on them as they are (its comparisons
+		-- across the change would disagree, and an item's cheapest may now be none)
+		sorting = nil
 		sortOrders()
 		X.Lists()
 	end
@@ -230,7 +234,6 @@ X.joinBrowsed = joinBrowsed
 local BUDGET = 3
 local build
 local pending -- the read being built: { scan, ids, i }
-local sorting -- the orders being sorted: { jobs = { { key, job } }, named (the names they had), version }
 local function startCatalogue()
 	local h = house()
 	local scan = h and Mk().Latest(h)
@@ -968,18 +971,24 @@ function X.BuyPlace(id, opts)
 	-- square at the house: the house asked again now; the listings shown stay whole until the new look
 	-- has ended (Trade's AH_LOOK then)
 	local refresh = { words = "Refresh", fn = function() ask(id) end }
-	-- An item sold a listing at a time: its listings, each its own row (version: a gear version's bonuses,
-	-- its listings alone; nil every one): those with a buyout, then those with bids alone; away, the
-	-- read's prices for it
 	-- One auction's Bid page (Blizzard's bid frame): the bid, a sum set as Sell's price is (X.MoneyRow),
 	-- from the least the house takes (its minBid); then the bid itself, held as a buy is, at or over the
-	-- buyout that buyout (WCAHBid); beside them the high bid, the least next and the buyout. The auction
-	-- is read again from the item's look at each draw: gone, it says so.
-	local bidPlaces, bidAmounts = {}, {}
+	-- buyout that buyout (WCAHBid), never when the high bid is already yours or the house takes none
+	-- (Blizzard's own rule); beside them the high bid, the least next and the buyout. The auction as
+	-- the item's look last read it, kept while the house is read again; gone only from a fresh look.
+	local bidPlaces, bidAmounts, lastRead = {}, {}, {}
 	local function auctionOf(auctionID)
 		local l = live(id)
-		for _, r in ipairs(l and l.rows or {}) do if r.auctionID == auctionID then return r, r.each end end
-		for _, b in ipairs(l and l.bids or {}) do if b.auctionID == auctionID then return b, nil end end
+		if not l then
+			local kept = lastRead[auctionID]
+			if kept then return kept[1], kept[2] end
+			return nil
+		end
+		local a, buyout
+		for _, r in ipairs(l.rows or {}) do if r.auctionID == auctionID then a, buyout = r, r.each end end
+		for _, b in ipairs(l.bids or {}) do if b.auctionID == auctionID then a = b end end
+		lastRead[auctionID] = a and { a, buyout } or nil
+		return a, buyout
 	end
 	local function bidPlace(auctionID)
 		local bp = bidPlaces[auctionID]
@@ -999,12 +1008,11 @@ function X.BuyPlace(id, opts)
 			local outright = buyout and amount >= buyout
 			local press = { key = "place", name = outright and "Buy" or "Place bid", inline = true,
 				right = sending and "Bidding" or money(outright and buyout or amount), wait = sending or nil }
-			if a.mine then
-				press.right, press.dim = "yours", true
-			elseif open() and not sending then
-				if (outright and buyout or amount) > GetMoney() then press.dim = true
+			local highest = a.bidder ~= nil and a.bidder == UnitGUID("player")
+			if open() and not sending then
+				if highest or least == 0 or (outright and buyout or amount) > GetMoney() then press.dim = true
 				else press.press = { words = outright and "Buy" or "Bid", secure = true, hold = WC.HOLD,
-					fn = function() WCAHBid(auctionID, amount, id, buyout) end } end
+					fn = function() WCAHBid(auctionID, amount, id) end } end
 			end
 			rows[2] = press
 			return rows
@@ -1029,6 +1037,9 @@ function X.BuyPlace(id, opts)
 		return bp
 	end
 	local BID = { words = "Bid", fn = function(it) X.tool:Push(bidPlace(it.listing.auctionID)) end }
+	-- An item sold a listing at a time: its listings, each its own row (version: a gear version's bonuses,
+	-- its listings alone; nil every one): those with a buyout, then those with bids alone; away, the
+	-- read's prices for it
 	local function listingRows(l, scan, version, mine)
 		local function ours(link) return version == nil or (link and Mk().Version(link) or "") == version end
 		local rows = {}
@@ -1045,7 +1056,7 @@ function X.BuyPlace(id, opts)
 					else row.press = { words = "Buy", secure = true, hold = WC.HOLD, fn = function() WCAHBuyListing(r.auctionID, r.each, id) end } end
 				end
 				-- a listing that also takes bids: triangle is its Bid page
-				if r.minBid and r.auctionID and not r.mine and open() then row.more = BID end
+				if (r.minBid or 0) > 0 and r.auctionID and not r.mine and open() then row.more = BID end
 				rows[#rows + 1] = row
 			end
 		end

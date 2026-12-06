@@ -13,14 +13,15 @@
 --   sent -> ended                         one listing at its buyout (the Buy page's one press: PlaceBid)
 --   sent -> ended                         a bid on one auction (m.Bid: PlaceBid at the amount; one at or
 --                                         over its buyout is that buyout), ended by the house's word that
---                                         it took it (BID_ADDED, or its "Bid accepted." g.bidPlaced) or
---                                         its refusal; recorded as `bid` (id, total, auction)
+--                                         it took it (BID_ADDED, its notification BidPlaced, g.bidPlaced,
+--                                         or the auction's purchase completed) or its refusal; recorded
+--                                         as `bid` (id, total, auction)
 -- A press is never sent twice: once sent, a press answers "still buying" until the house answers.
 -- A quote ends as a state: its time out (GetQuoteDurationRemaining 0, asked by Tick), the page left
 -- or circle pressed (Cancel), the house closed: each cancels the house's purchase and is recorded.
 -- Every step goes into the trade record as `buy` with `step` (asked, quoted, sent, and how it ended:
--- bought, failed, unavailable, refused, cancelled, expired, closed); a purchase made is also the
--- `bought` record. A press that fails (refused before anything is sent, or ended
+-- bought, bid, failed, unavailable, refused, cancelled, expired, closed); a purchase made is also the
+-- `bought` record, a bid taken the `bid` record. A press that fails (refused before anything is sent, or ended
 -- failed, unavailable, refused or expired) says why in few words: its record's `why`, and the bus's
 -- AH_PRESS_FAILED(by, why), `by` naming who pressed (g.by: an errand step's button), so the step
 -- pressed shows it.
@@ -296,9 +297,8 @@ function P.New(g)
 			finish(b, "failed", false, ("Buying %s x%d failed; press Price again for a new price."):format(g.name(b.id), b.n),
 				"the house failed it: press again")
 			return true
-		elseif event == "BID_ADDED" or event == "CHAT_MSG_SYSTEM" then
-			if not (b.bid and b.state == "sent") then return false end
-			if event == "CHAT_MSG_SYSTEM" and not (g.bidPlaced and a == g.bidPlaced()) then return false end
+		elseif b.bid and b.state == "sent" and (event == "BID_ADDED" or event == "AUCTION_HOUSE_SHOW_NOTIFICATION"
+			and g.bidPlaced and a == g.bidPlaced() or event == "AUCTION_HOUSE_PURCHASE_COMPLETED" and a == b.auctionID) then
 			g.note("bid", { id = b.id, total = b.total, auction = b.auctionID, by = b.by })
 			finish(b, "bid", true, ("Bid %s on %s."):format(g.coins(b.total), g.name(b.id)))
 			return true

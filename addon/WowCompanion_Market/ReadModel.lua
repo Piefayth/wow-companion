@@ -419,12 +419,12 @@ function R.New(g)
 					l.bids[#l.bids + 1] = { auctionID = r.auctionID, link = r.itemLink, left = r.timeLeft, units = r.quantity,
 						bid = r.bidAmount, minBid = r.minBid, bidder = r.bidder, mine = r.containsOwnerItem or false,
 						owner = r.owners and r.owners[1] }
-				elseif r and r.buyoutAmount and (r.quantity or 0) > 0 then
+				elseif r and (r.buyoutAmount or 0) > 0 and (r.quantity or 0) > 0 then
 					-- one row is a group of like auctions: buyoutAmount is one auction's price and
 					-- quantity how many there are (measured 12-02: 3 at 2g19s18c read 21918 / 3)
 					l.rows[#l.rows + 1] = { each = r.buyoutAmount, units = r.quantity,
 						mine = r.containsOwnerItem or false, auctionID = r.auctionID, link = r.itemLink,
-						left = r.timeLeft, bid = r.bidAmount, minBid = r.minBid,
+						left = r.timeLeft, bid = r.bidAmount, minBid = r.minBid, bidder = r.bidder,
 						owner = r.owners and r.owners[1], owners = r.totalNumberOfOwners }
 				end
 			end

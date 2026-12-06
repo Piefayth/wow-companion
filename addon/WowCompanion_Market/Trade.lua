@@ -7,8 +7,9 @@
 --
 -- WowCompanionMarketDB.trades["First Last"], forward only, each { at, ev, house, ... }:
 --   bought    id, units, total, commodity, by
+--   bid       id, total, auction, by: a bid the house took (the auction not yet won)
 --   buy       buy (its number), step, id, units, by, ...: each step of one purchase (PurchaseModel.lua): asked
---             (limit), quoted (total), sent (total, auction), and how it ended: bought, failed,
+--             (limit), quoted (total), sent (total, auction), and how it ended: bought, bid, failed,
 --             unavailable, refused (each with why, in few words), cancelled (why), expired (the quote's
 --             time ran out), closed
 --   post      post (its number), step, id, ...: each step of one post (PostModel.lua): sent (units,
@@ -45,8 +46,9 @@
 --     open (its total once quoted); the bus says AH_BUY at each change
 --   WCAHBuyListing(auctionID, buyout, itemID)  one listing at its buyout (the Buy page's second
 --     press, after Take); the house's refusal is WC.Trade.Refusal()
---   WCAHBid(auctionID, amount, itemID, buyout)  a bid on one auction (the Bid page's press); the
---     house's word that it took it ends it, its refusal is WC.Trade.Refusal()
+--   WCAHBid(auctionID, amount, itemID)  a bid on one auction (the Bid page's press; at or over the
+--     buyout this visit's search read, that buyout); the house's word that it took it ends it, its
+--     refusal is WC.Trade.Refusal()
 --   WCAHBuyEach({id, ...})         one of each not owned (held anywhere, or bought
 --     since this character's mail was last seen), a WCAHBuy press at a time
 --   WCAHPost(item, units, each, length)   the one way to post (PostModel.lua): one post
@@ -118,13 +120,12 @@ function T.Gate(key, fn) gates[key] = fn end
 local purchase = WC.PurchaseModel.New({
 	ah = C_AuctionHouse, clock = GetTime, gold = GetMoney, name = name, coins = money, by = pressedBy,
 	open = function() return house ~= nil end,
-	bidPlaced = function() return ERR_AUCTION_BID_PLACED end,
+	bidPlaced = function() return Enum.AuctionHouseNotification and Enum.AuctionHouseNotification.BidPlaced end,
 	note = function(ev, t)
 		local r = note(ev, t)
-		if ev == "bought" then
-			T.Stale(t.id)
-			WC.Send("AH_BOUGHT", t.id, t.units, t.by)
-		end
+		-- the house changed under the look: a buy took a listing, a bid raised the least next
+		if ev == "bought" or ev == "bid" then T.Stale(t.id) end
+		if ev == "bought" then WC.Send("AH_BOUGHT", t.id, t.units, t.by) end
 		return r
 	end,
 	say = function(text) WC.Say(text) end,
@@ -178,10 +179,16 @@ local function owns(id)
 end
 -- one listing at its buyout (its auction ID from a look this visit): a press; the answer is
 -- AUCTION_HOUSE_PURCHASE_COMPLETED, or the house's refusal (T.Refusal)
-function T.Bid(auctionID, amount, itemID, buyout) return purchase.Bid(auctionID, amount, itemID, buyout) end
 function T.BuyListing(auctionID, buyout, itemID)
 	listed[auctionID] = nil -- ours: recorded by the purchase, not as a listing bought elsewhere
 	return purchase.BuyListing(auctionID, buyout, itemID)
+end
+
+-- a bid on one auction, its buyout the house's own as this visit's search read it (none: a bid only)
+function T.Bid(auctionID, amount, itemID)
+	local l = listed[auctionID]
+	listed[auctionID] = nil -- ours: recorded by the purchase
+	return purchase.Bid(auctionID, amount, itemID, l and l.buyout)
 end
 
 function T.BuyEach(ids)
@@ -465,7 +472,7 @@ function WCAHBuyEach(ids) T.BuyEach(ids) end
 function WCAHPrice(itemID, units, limit, expect) if itemID then T.Buy(itemID, units or 1, limit, nil, true, expect) end end
 function WCAHBuyListing(auctionID, buyout, itemID) if auctionID then T.BuyListing(auctionID, buyout, itemID) end end
 -- a bid of amount on one auction (the Bid page's held press); at or over its buyout, that buyout
-function WCAHBid(auctionID, amount, itemID, buyout) if auctionID and amount then T.Bid(auctionID, amount, itemID, buyout) end end
+function WCAHBid(auctionID, amount, itemID) if auctionID and amount then T.Bid(auctionID, amount, itemID) end end
 -- the last post's steps, one line each, from the record (`who`: nil, the character logged in)
 function T.PostTrace(who)
 	local list, n = trades(who), nil
@@ -507,7 +514,8 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "ITEM_SEARCH_
 	"AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED",
 	"AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "OWNED_AUCTIONS_UPDATED",
 	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_MONEY",
-	"AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE", "BID_ADDED" }) do
+	"AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE", "BID_ADDED",
+	"AUCTION_HOUSE_SHOW_NOTIFICATION" }) do
 	f:RegisterEvent(e)
 end
 -- the game's other answers a post may draw, recorded while one is outstanding
@@ -515,8 +523,6 @@ f:RegisterEvent("UI_ERROR_MESSAGE")
 f:RegisterEvent("CHAT_MSG_SYSTEM")
 f:SetScript("OnEvent", function(_, event, a, b)
 	local answered = posting.Event(event, a, b)
-	-- the house's "Bid accepted." ends a bid sent
-	if event == "CHAT_MSG_SYSTEM" then purchase.Event(event, a) end
 	if event == "UI_ERROR_MESSAGE" or event == "CHAT_MSG_SYSTEM" then return end
 	if event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()

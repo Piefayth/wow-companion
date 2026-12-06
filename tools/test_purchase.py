@@ -144,12 +144,42 @@ def scenarios():
     g.M.Event("BID_ADDED", 601)
     rec = [t for t in record(lua) if t.get("ev") == "bid"]
     check("the house took it: recorded as a bid, ended", len(rec) == 1 and rec[0].get("total") == 150 and g.M.Pending() is None)
+    # the house's other words that it took it: its notification BidPlaced (another notification never),
+    # the auction's purchase completed; its refusal ends it refused; a gate refuses it before anything
+    # is sent; a bid's words never end a buy sent
     lua = world()
     g = lua.globals()
-    g.G.bidPlaced = lua.eval("function() return 'Bid accepted.' end")
+    g.G.bidPlaced = lua.eval("function() return 0 end")
     g.M.Bid(601, 150, 9999, None)
-    g.M.Event("CHAT_MSG_SYSTEM", "Bid accepted.")
-    check("the house's \"Bid accepted.\" ends it", g.M.Pending() is None and any(t.get("ev") == "bid" for t in record(lua)))
+    g.M.Event("AUCTION_HOUSE_SHOW_NOTIFICATION", 1)
+    other = g.M.Pending() is not None
+    g.M.Event("AUCTION_HOUSE_SHOW_NOTIFICATION", 0)
+    check("the house's notification BidPlaced ends it, another never",
+          other and g.M.Pending() is None and any(t.get("ev") == "bid" for t in record(lua)))
+    lua = world()
+    g = lua.globals()
+    g.M.Bid(601, 150, 9999, None)
+    g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 602)
+    other = g.M.Pending() is not None
+    g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 601)
+    check("the auction's purchase completed ends the bid (another auction's never), as a bid",
+          other and g.M.Pending() is None and [t.get("ev") for t in record(lua) if t.get("ev") in ("bid", "bought")] == ["bid"])
+    lua = world()
+    g = lua.globals()
+    g.M.Bid(601, 150, 9999, None)
+    g.M.Event("AUCTION_HOUSE_SHOW_ERROR", 3)
+    check("the house's refusal ends a bid refused",
+          g.M.Pending() is None and any(t.get("step") == "refused" for t in record(lua)) and not any(t.get("ev") == "bid" for t in record(lua)))
+    lua = world()
+    g = lua.globals()
+    g.G.gate = lambda id, n, limit: (False, "no open plan")
+    g.M.Bid(601, 150, 9999, None)
+    check("a bid a gate refuses: nothing sent", calls(lua) == [])
+    lua = world()
+    g = lua.globals()
+    g.M.BuyListing(501, 9500, 6539)
+    g.M.Event("BID_ADDED", 501)
+    check("a bid's words never end a buy sent", g.M.Pending() is not None and g.M.Pending().state == "sent")
     lua = world()
     g = lua.globals()
     g.M.Bid(601, 900, 9999, 800)

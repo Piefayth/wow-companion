@@ -983,8 +983,11 @@ function Style.TipBlock(owner)
 		end
 	end
 	function block:Hide()
+		-- every one ever made: a right side is made only for a line that has one, so the set has holes
+		-- (walked by ipairs it stopped at the first, and a right side laid before stayed over the lines
+		-- laid since: the player's photo, 2026-12-06, "Cloth" over a fact's "23 h")
 		for _, set in ipairs({ self.left, self.right }) do
-			for _, fs in ipairs(set) do fs:Hide() end
+			for _, fs in pairs(set) do fs:Hide() end
 		end
 		if self.box then self.box:Hide() end
 	end
