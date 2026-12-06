@@ -304,7 +304,7 @@ UnitRace = function() return "Orc", "Orc", 2 end
 C_CurrencyInfo.GetCurrencyInfo = function(id) if id == 5 then return { name = "Honor", iconFileID = 1 } end end
 FACTION_STANDING_LABEL4, FACTION_STANDING_LABEL5, FACTION_STANDING_LABEL6 = "Neutral", "Friendly", "Honored"
 FACTION_STANDING_LABEL7, FACTION_STANDING_LABEL8 = "Revered", "Exalted"
-Harvest = { On = function(fn) HARVEST_ON = fn end }
+Harvest = { On = function(fn) HARVEST_ON = function(rec, written) return fn(rec, written ~= false) end end }
 CURSOR = nil
 -- Blizzard's cursor: the button it is on, left and entered as it moves (SelectButton)
 function SELECT(b)

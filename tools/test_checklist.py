@@ -470,7 +470,7 @@ C_Map = { GetMapWorldSize = function() return 600, 600 end, GetMapInfo = functio
 	GetMapInfoAtPosition = function(map) return { mapID = map } end }
 local takers = {}
 Harvest.On = function(fn) takers[#takers + 1] = fn end
-function LIVE(rec) for _, fn in ipairs(takers) do fn(rec) end end
+function LIVE(rec, written) for _, fn in ipairs(takers) do fn(rec, written ~= false) end end
 """
 
 
@@ -562,6 +562,7 @@ def fold_world(journal, live, rnd=None):
     # at its end
     g.NOW = (live[-1][0] if live else 0) + 2
     g.RUN()
+    g._LUA = lua  # (for a test that hands it more records)
     return g
 
 
@@ -616,7 +617,23 @@ def session(rnd, t, character, start, npcs, scope_holiday):
             recs.append((t, {"kind": "gossip", "src": "npc", "id": npcs[1], "rows": [{"icon": rnd.choice([0, 1, 2, 3, 4])}]}))
         elif roll < 0.94:
             recs.append((t, {"kind": "kill", "k": i, "npc": rnd.choice(npcs), "group": 0, "map": 7, "x": round(x, 3), "y": round(y, 3)}))
+        elif roll < 0.95:
+            # an object opened (its spots, B.ObjectSpots), a node gathered (its kind)
+            recs.append((t, {"kind": "dialog", "src": "object", "id": 900 + rnd.randrange(0, 3), "what": "open",
+                             "map": 7, "x": round(x + rnd.uniform(-3, 3), 3), "y": round(y + rnd.uniform(-3, 3), 3)}))
+        elif roll < 0.96:
+            recs.append((t, {"kind": "loot", "window": rnd.choice(["herb", "mine", "open"]), "src": "object",
+                             "id": 900 + rnd.randrange(0, 3), "k": i, "group": 0, "map": 7,
+                             "x": round(x + rnd.uniform(-3, 3), 3), "y": round(y + rnd.uniform(-3, 3), 3)}))
         elif roll < 0.97:
+            # a quest's objective ticked where it was done, and the map's quest areas
+            recs.append((t, {"kind": "progress", "quest": 71, "objective": rnd.randrange(1, 3), "have": rnd.randrange(0, 8),
+                             "need": 8, "map": 7, "x": round(x + rnd.uniform(-2, 2), 3), "y": round(y + rnd.uniform(-2, 2), 3)}))
+        elif roll < 0.975:
+            recs.append((t, {"kind": "questmap", "map": 7, "rows": [{"quest": q, "x": round(rnd.uniform(100, 900), 3),
+                                                                     "y": round(rnd.uniform(100, 900), 3), "type": 0}
+                                                                    for q in rnd.sample([71, 72, 73], 2)]}))
+        elif roll < 0.985:
             recs.append((t, {"kind": "instance", "type": rnd.choice(["none", "none", "party"]), "id": 0}))
         else:
             recs.append((t, {"kind": "layer", "from": 1, "to": 2}))

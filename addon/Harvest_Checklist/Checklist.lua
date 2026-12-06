@@ -253,9 +253,11 @@ end
 local liveScope, liveWhose -- the live session's scope (its login's or reload's header time) and character
 local liveHead = { current = true } -- the open chunk's { start, schema }, as the read's; its lines this Harvest's
 local fold
-Harvest.On(function(written)
-	local dt = written.kind == "session" and 0 or GetServerTime() - (liveHead.start or GetServerTime())
-	C.Records.Line(Harvest.Model.Line(written, dt), liveHead, fold)
+-- (only what the journal holds: a record made with Record off is no one's next session)
+Harvest.On(function(made, written)
+	if not written then return end
+	local dt = made.kind == "session" and 0 or GetServerTime() - (liveHead.start or GetServerTime())
+	C.Records.Line(Harvest.Model.Line(made, dt), liveHead, fold)
 end)
 function fold(rec, time)
 	local now = within(rec)

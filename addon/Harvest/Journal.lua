@@ -52,12 +52,16 @@ local M = H.Model
 local SCHEMA = 24
 local CHUNK = 900 -- seconds a chunk stays open
 
+-- fn(rec, written) for every record Harvest makes, Record on or off: written whether the journal
+-- holds it (Record on), so a reader of the journal (Harvest_Checklist, which folds only written ones:
+-- its read next session folds the same) and a live tally of play (Loot's, which counts every one)
+-- each take what they are for
 local subscribers = {}
 function H.On(fn) subscribers[#subscribers + 1] = fn end
 
-local function tell(rec)
+local function tell(rec, written)
 	for _, fn in ipairs(subscribers) do
-		local ok, err = pcall(fn, rec)
+		local ok, err = pcall(fn, rec, written)
 		if not ok then geterrorhandler()(err) end
 	end
 end
@@ -114,7 +118,7 @@ local function open(now)
 	start, lines = now, {}
 	local rec = session()
 	lines[1] = M.Line(rec, 0)
-	tell(rec)
+	tell(rec, true)
 	M.Expire(H.model, now)
 end
 
@@ -124,15 +128,13 @@ function H.Write(rec)
 		early[#early + 1] = rec
 		return HarvestDB.on
 	end
-	-- told only as written: a subscriber holds exactly what the journal will (a reader of it next
-	-- session folds the same, Harvest_Checklist's one path for both); with recording off, nothing
 	if HarvestDB.on then
 		local now = GetServerTime()
 		if lines and now - start >= CHUNK then close() end
 		if not lines then open(now) end
 		lines[#lines + 1] = M.Line(rec, now - start)
-		tell(rec)
 	end
+	tell(rec, HarvestDB.on == true)
 	return HarvestDB.on
 end
 
@@ -195,7 +197,7 @@ frame:SetScript("OnEvent", function(_, event, a)
 		if HarvestDB.on then
 			open(now)
 		else
-			session()
+			tell(session(), false)
 			M.Expire(H.model, now)
 		end
 		for _, rec in ipairs(early) do H.Write(rec) end

@@ -242,14 +242,37 @@ local function seen(e, rec, time)
 end
 
 -- where the player stood at an object: one point per whole thousandth of the map
-local function point(e, rec)
+-- a point into list l (a map's): one a whole thousandth, the earliest record's there (has: its
+-- point), the list in order of place (x, then y): neither depends on the order records came in
+-- (live ones fold before the journal's older ones), nor then what is made of them (B.ObjectSpots)
+local function keepPoint(l, x, y, time)
+	local k = math.floor(x) .. " " .. math.floor(y)
+	local was = l.has[k]
+	if was then
+		if not (time and (not was.t or time < was.t)) then return end
+		for i, q in ipairs(l) do
+			if q == was then
+				table.remove(l, i)
+				break
+			end
+		end
+	end
+	local p = { x = x, y = y, t = time }
+	l.has[k] = p
+	local at = #l + 1
+	for i, q in ipairs(l) do
+		if x < q.x or (x == q.x and y < q.y) then
+			at = i
+			break
+		end
+	end
+	table.insert(l, at, p)
+end
+local function point(e, rec, time)
 	if not (rec.map and rec.map > 0 and rec.x and rec.y) then return end
 	local l = e.points[rec.map] or { has = {} }
 	e.points[rec.map] = l
-	local k = math.floor(rec.x) .. " " .. math.floor(rec.y)
-	if l.has[k] then return end
-	l.has[k] = true
-	l[#l + 1] = { x = rec.x, y = rec.y }
+	keepPoint(l, rec.x, rec.y, time)
 end
 
 -- a list read (vendor, trainer): the last whole one, else the last while none was; a list whose
@@ -349,14 +372,11 @@ local function counts(v)
 	return out
 end
 -- a point once per whole thousandth of the map into list
-local function pointInto(lists, map, x, y)
+local function pointInto(lists, map, x, y, time)
 	if not (map and x and y) then return end
 	local l = lists[map] or { has = {} }
 	lists[map] = l
-	local k = math.floor(x) .. " " .. math.floor(y)
-	if l.has[k] then return end
-	l.has[k] = true
-	l[#l + 1] = { x = x, y = y }
+	keepPoint(l, x, y, time)
 end
 -- the first time a window of e's was used (e.windows[what]): the earliest record's
 local function firstUse(e, what, time)
@@ -454,7 +474,7 @@ byKind.dialog = function(b, rec, time, character, kind)
 	if rec.src == "object" then
 		local e = entry(b, nil, rec.id)
 		seen(e, rec, time)
-		point(e, rec)
+		point(e, rec, time)
 		e.opened = e.opened + 1
 		if rec.what then firstUse(e, rec.what, time) end
 		return "object", rec.id
@@ -556,7 +576,7 @@ byKind.progress = function(b, rec, time, character, kind)
 	mine[rec.objective] = tick
 	if newer(tick, time) then tick.have, tick.need, tick.t = rec.have, rec.need, time end
 	qf.done[rec.objective] = qf.done[rec.objective] or {}
-	pointInto(qf.done[rec.objective], rec.map, rec.x, rec.y)
+	pointInto(qf.done[rec.objective], rec.map, rec.x, rec.y, time)
 	return "quest", rec.quest
 end
 byKind.questmap = function(b, rec, time, character, kind)
@@ -565,7 +585,7 @@ byKind.questmap = function(b, rec, time, character, kind)
 	for _, row in ipairs(rec.rows) do
 		if row.quest then
 			local qf = questOf(b, row.quest)
-			pointInto(kind == "questmap" and qf.areas or qf.lines, rec.map, row.x, row.y)
+			pointInto(kind == "questmap" and qf.areas or qf.lines, rec.map, row.x, row.y, time)
 			if kind == "questline" and row.line then
 				local at = timesOf(qf)
 				latest(qf, at, "line", row.line, time)
@@ -611,12 +631,12 @@ byKind.loot = function(b, rec, time, character, kind)
 	if rec.src ~= "object" or not rec.id then return nil end
 	local e = entry(b, nil, rec.id)
 	seen(e, rec, time)
-	point(e, rec)
+	point(e, rec, time)
 	if kind == "loot" and rec.window == "fish" then
 		e.fish = true
 	elseif kind == "loot" then
 		e.opened = e.opened + 1
-		if GATHER[rec.window] then e.gather = GATHER[rec.window] end
+		if GATHER[rec.window] then latest(e, timesOf(e), "gather", GATHER[rec.window], time) end
 		-- live, a table; read back, Harvest's "id:n,id:n" text
 		if type(rec.items) == "table" then
 			for item, n in pairs(rec.items) do
@@ -635,12 +655,12 @@ byKind.object = function(b, rec, time, character, kind)
 	if rec.src ~= "object" or not rec.id then return nil end
 	local e = entry(b, nil, rec.id)
 	seen(e, rec, time)
-	point(e, rec)
+	point(e, rec, time)
 	if kind == "loot" and rec.window == "fish" then
 		e.fish = true
 	elseif kind == "loot" then
 		e.opened = e.opened + 1
-		if GATHER[rec.window] then e.gather = GATHER[rec.window] end
+		if GATHER[rec.window] then latest(e, timesOf(e), "gather", GATHER[rec.window], time) end
 		-- live, a table; read back, Harvest's "id:n,id:n" text
 		if type(rec.items) == "table" then
 			for item, n in pairs(rec.items) do
