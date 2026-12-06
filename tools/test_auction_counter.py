@@ -146,21 +146,23 @@ function FIT(tool, pageWidth)
 	p.w = pageWidth
 	-- the header band: the window's width inside its rim less the close button's room
 	tool.head.w = pageWidth + 2 * WC.Style.PAGE_X + 14 - 20
+	tool.chips.w = pageWidth
 	tool:Draw()
 	local bad = {}
-	-- a list's views: every chip in the row at once, the reversed mark on the longest (Style.Chips
-	-- never hides one)
+	-- a list's views: every chip shown and within its row (Style.Chips lays them on lines)
 	local views = tool:Top().views and tool:Top().views(tool)
 	if views then
-		local total, gap = 6, 0
-		for _, c in ipairs(views.chips) do
-			total = total + gap + width({ text = c.name }) + 12
-			gap = 2
+		local shown = 0
+		for _, r in ipairs(REGIONS) do
+			if r.parent == tool.chips and r.kind == "Button" and r.shown then
+				shown = shown + 1
+				local pt = r.points[#r.points]
+				if pt[4] + r.w > pageWidth then
+					bad[#bad + 1] = ("%s at %d: the chip %q ends at %d"):format(tool:TrailWords(), pageWidth, r.text.text, pt[4] + r.w)
+				end
+			end
 		end
-		total = total + WC.Style.CHIP_MARK + 3
-		if total > pageWidth then
-			bad[#bad + 1] = ("%s at %d: the views' chips are %d wide"):format(tool:TrailWords(), pageWidth, total)
-		end
+		if shown ~= #views.chips then bad[#bad + 1] = ("%s at %d: %d of %d chips shown"):format(tool:TrailWords(), pageWidth, shown, #views.chips) end
 	end
 	local where = tool:TrailWords() .. " at " .. pageWidth
 	if width(tool.title) > tool.title.w then bad[#bad + 1] = ("%s: the title %q is cut"):format(where, tool.title.text) end
@@ -986,13 +988,20 @@ out.views_up_again = rows()
 -- Style.Chips never hides a chip, however narrow its row
 do
 	local bar = WC.Style.Chips(PAGE)
-	bar.w = 60
+	bar.w = 120
 	local chips = {}
 	for i = 1, 7 do chips[i] = { key = i, name = "Chip " .. i } end
-	bar:Set(chips, 3, function() end, true)
-	local shown = 0
-	for _, r in ipairs(REGIONS) do if r.parent == bar and r.kind == "Button" and r.shown then shown = shown + 1 end end
-	out.chips_shown = shown
+	chips[8] = { key = 8, name = "A chip whose word is wider than the whole row" }
+	local h = bar:Set(chips, 3, function() end, true)
+	local shown, past = 0, 0
+	for _, r in ipairs(REGIONS) do
+		if r.parent == bar and r.kind == "Button" and r.shown then
+			shown = shown + 1
+			local pt = r.points[#r.points]
+			if pt[4] + r.w > bar.w then past = past + 1 end
+		end
+	end
+	out.chips_shown = ("%d shown, %d past the row, %d lines"):format(shown, past, h / WC.Style.CHIP_H)
 end
 do
 	local B = WC.AuctionBuy
@@ -1935,7 +1944,7 @@ def main():
     want("what the house answers joins the kind's list", o["house_items"], "item:4234,item:2318,item:5555")
     want("an item's units and cheapest as the house lists them now", o["house_said"], "3 up " + "99c")
     want("the fit test reached a list with views", o["views_fitted"], True)
-    want("every chip shown, however narrow the row", o["chips_shown"], 7)
+    want("every chip shown within its row, on lines, however narrow it is", o["chips_shown"], "8 shown, 0 past the row, 5 lines")
     want("a list's views, gear's on Usable", o["views_chips"], "*Usable,My level,Cheapest,Level,Most up,Most sold,Name")
     want("Level: the level each needs, lowest first", o["views_needs"], "item:9998,item:9999,item:9997")
     want("Most up: most units up first", o["views_up"], "item:9999,item:9998,item:9997")

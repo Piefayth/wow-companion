@@ -154,6 +154,7 @@ function WC.ToolPage(p, home, name, messages, events)
 
 	-- the well's first line: a list's views (place.views), then the bar
 	local chips = S.Chips(p)
+	tool.chips = chips
 	chips:SetPoint("TOPLEFT")
 	chips:SetPoint("TOPRIGHT")
 	chips:Hide()
@@ -844,8 +845,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local views = place.views and place.views(self)
 		chips:SetShown(views ~= nil)
 		if views then
-			chips:Set(views.chips, views.chosen, function(key) tool:View(key) end, views.reversed)
-			top = top + S.CHIP_H + 4
+			top = top + chips:Set(views.chips, views.chosen, function(key) tool:View(key) end, views.reversed) + 4
 		end
 		local done, total, said
 		if place.progress then done, total, said = place.progress(self) end

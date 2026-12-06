@@ -48,7 +48,7 @@ if not (WC.Companion and WC.Companion.AddTab) then return end
 local C = HarvestChecklist
 local B, T = C.Book, C.Places
 local S = WC.Style
-local ROW_H, HEAD_H, CHIP_H = 32, 36, S.CHIP_H -- a row, a heading (16 over its words, 8 under), the chips' strip: the window's spacing (Style.lua's lists)
+local ROW_H, HEAD_H = 32, 36 -- a row, a heading (16 over its words, 8 under): the window's spacing (Style.lua's lists)
 local PAD = S.HEAD_PAD -- the trail's words from the header band's left end
 -- Home's tiles: a tile's height, its least width, the gap between tiles (as many across as fit, up
 -- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
@@ -6504,7 +6504,7 @@ local function draw()
 	drawChips(model)
 	-- the body under the chips
 	UI.body:ClearAllPoints()
-	UI.body:SetPoint("TOPLEFT", 0, -((model.chips and CHIP_H or 0) + 2))
+	UI.body:SetPoint("TOPLEFT", 0, -((model.chips and UI.chipBar:GetHeight() or 0) + 2))
 	UI.body:SetPoint("BOTTOMRIGHT")
 	L.W.log(C.BookFinding())
 	-- the one status (L): a list with nothing yet, the bar; Home, the bar in its status line (drawn

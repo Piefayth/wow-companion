@@ -738,6 +738,19 @@ for _, pass in ipairs(SIZES) do
 		frames(1)
 		local where = ("%s %dx%d, %s"):format(MOUSE and "mouse" or "controller", pass[2], pass[3], C.BookList() .. ":" .. tostring(nav:Top().filter))
 		check(where, pass[2] == 740)
+		-- a list's chips: every one shown within its row at this size (Style.Chips lays them on lines),
+		-- the body under them
+		if UI.model.chips then
+			local shownChips = 0
+			for _, f in ipairs(FRAMES) do
+				if rawget(f, "parent") == UI.chipBar and rawget(f, "kind") == "Button" and f.shown then
+					shownChips = shownChips + 1
+					local x = rawget(f, "ox") or 0
+					if x + (f.w or 0) > UI.chipBar.w then problem("%s: a chip ends at %d in %d", where, x + (f.w or 0), UI.chipBar.w) end
+				end
+			end
+			if shownChips ~= #UI.model.chips then problem("%s: %d of %d chips shown", where, shownChips, #UI.model.chips) end
+		end
 		-- left and right turn a list's filter (no slide, the order anew, the place the same)
 		if UI.model.chips and not MOUSE then
 			local id, was = nav:Top().place.id, nav:Top().filter or "all"

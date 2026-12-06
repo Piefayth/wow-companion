@@ -593,13 +593,15 @@ end)
 -- A list's views (the Compendium's filter, the Auction tab's ways of reading a list): one strip of
 -- chips across the page's top, small words on a dark band, the chosen one pale bronze, a dim one (it
 -- holds nothing) darker; left and right step along it (the page's), a click picks one. Style.Chips(
--- parent) -> bar (Style.CHIP_H tall, anchored by its owner); bar:Set(chips, chosen, pick) with chips
--- { { key, name, dim } }, chosen a key, pick(key) at a click; bar:Turn(chips, chosen, dx) -> the key
--- dx along from chosen, round the ends.
+-- parent) -> bar (anchored across by its owner); bar:Set(chips, chosen, pick, reversed) with chips
+-- { { key, name, dim } }, chosen a key, pick(key) at a click -> the bar's height; bar:Turn(chips,
+-- chosen, dx) -> the key dx along from chosen, round the ends.
+-- Every chip is shown, within the bar's width whatever it holds (a view list is whole): a chip that
+-- would pass the right edge starts the next line, Style.CHIP_H a line, the bar as tall as its lines
+-- (its owner lays what is under it by the height Set returns); a word wider than the whole row is
+-- cut to it. reversed marks the chosen chip with Blizzard's own sort arrow, pointing down (its
+-- column headers'), its word unchanged.
 Style.CHIP_H = 24
--- Style.Chips(parent) -> bar; bar:Set(chips, chosen, pick, reversed): every chip, none ever hidden (a
--- view list is whole: the page's widths are held to it by the tool tests); reversed marks the chosen
--- chip with Blizzard's own sort arrow, pointing down (its column headers'), its word unchanged
 Style.CHIP_MARK = 9 -- the sort arrow's width, and 3 between it and the word
 function Style.Chips(parent)
 	local bar = CreateFrame("Frame", nil, parent)
@@ -609,7 +611,8 @@ function Style.Chips(parent)
 	band:SetColorTexture(0, 0, 0, 0.25)
 	local made = {}
 	function bar:Set(chips, chosen, pick, reversed)
-		local x = 6
+		local x, line = 6, 0
+		local room = bar:GetWidth() - 6
 		for i = 1, math.max(#chips, #made) do
 			local b, c = made[i], chips[i]
 			if c then
@@ -634,23 +637,35 @@ function Style.Chips(parent)
 					made[i] = b
 				end
 				b.key, b.pick = c.key, pick
+				b.text:SetWidth(0)
 				b.text:SetText(c.name)
 				local on = c.key == chosen
 				b.text:SetTextColor(unpack(on and Style.GOLD or c.dim and { 0.45, 0.43, 0.4 } or { 0.7, 0.68, 0.62 }))
 				b.under:SetShown(on)
 				local marked = on and reversed and true or false
 				b.mark:SetShown(marked)
-				b:SetSize(b.text:GetStringWidth() + 12 + (marked and Style.CHIP_MARK + 3 or 0), Style.CHIP_H)
+				local extra = 12 + (marked and Style.CHIP_MARK + 3 or 0)
+				-- a word wider than the whole row: cut to it (the font string ends it with an ellipsis)
+				local word = b.text:GetStringWidth()
+				if word + extra > room - 6 then
+					word = math.max(1, room - 6 - extra)
+					b.text:SetWidth(word)
+				end
+				b:SetSize(word + extra, Style.CHIP_H)
+				-- past the right edge: the next line
+				if x > 6 and x + b:GetWidth() > room then x, line = 6, line + 1 end
 				-- the word left of centre by half the mark, so the two stand centred together
 				b.text:SetPoint("CENTER", marked and -(Style.CHIP_MARK + 3) / 2 or 0, Style.Line(Style.SIZE.caption))
 				b:ClearAllPoints()
-				b:SetPoint("LEFT", bar, "LEFT", x, 0)
+				b:SetPoint("TOPLEFT", bar, "TOPLEFT", x, -line * Style.CHIP_H)
 				b:Show()
 				x = x + b:GetWidth() + 2
 			elseif b then
 				b:Hide()
 			end
 		end
+		bar:SetHeight((line + 1) * Style.CHIP_H)
+		return bar:GetHeight()
 	end
 	function bar:Turn(chips, chosen, dx)
 		local at = 1
