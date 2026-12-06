@@ -2484,7 +2484,7 @@ for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
 							problem("%s: two-line row %s cut to a width or a line count", where, tostring(it.key))
 						end
 						if not s or s.h < lines * 12 then problem("%s: two-line row %s %s high for %d lines", where, tostring(it.key), tostring(s and s.h), lines) end
-					elseif nameW + (rightW > 0 and rightW + 8 or 0) > room then
+					elseif nameW + (rightW > 0 and rightW + 8 or 0) + 1 > room then -- a pixel to spare
 						problem("%s: row %s cut, its name (%d) and the words at its right (%d) past its room %d: %s | %s", where, tostring(it.key),
 							nameW, rightW, room, tostring(b.name.text), tostring(b.right.text))
 					end

@@ -5159,12 +5159,25 @@ function UI.setLit(b, on)
 	local c = (on and not tile) and (box and S.PARCHMENT or S.GOLD) or b.base or S.PARCHMENT
 	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 end
--- words measured on probes shown at no alpha (a hidden font string's wrapped height is not one to
--- trust, Style.List): wrapped at w their height, w 0 one line's width; a line's width kept by its
--- words (a list is laid again at each draw, its rows made anew: measured once, a long list's layout is
--- lookups; by the face's size too, which the interface's fonts may change), the memo let go past 4,000
-UI.wides, UI.nWides = {}, 0
-function UI.gauge(face, text, w)
+-- a memo of the most recently used: a key used is kept, one unused through a whole generation (n
+-- keys made or used since) is let go; recall(m, k) its value, keep(m, k, v)
+function UI.memo(n) return { n = n, now = {}, was = {}, count = 0 } end
+function UI.keep(m, k, v)
+	if m.count >= m.n then m.was, m.now, m.count = m.now, {}, 0 end
+	m.now[k], m.count = v, m.count + 1
+end
+function UI.recall(m, k)
+	local v = m.now[k]
+	if v == nil then
+		v = m.was[k]
+		if v ~= nil then UI.keep(m, k, v) end
+	end
+	return v
+end
+-- the probes: words measured on font strings shown at no alpha (a hidden font string's wrapped height
+-- is not one to trust, Style.List); the faces' sizes, which the interface's fonts may change, are in
+-- every memo's key
+function UI.probe(face)
 	if not UI.probes then
 		UI.probes = {}
 		for _, f in ipairs({ "row", "caption" }) do
@@ -5174,37 +5187,44 @@ function UI.gauge(face, text, w)
 			UI.probes[f] = fs
 		end
 	end
-	local fs = UI.probes[face]
-	local memo = w == 0 and (face .. tostring(select(2, fs:GetFont())) .. "\0" .. text)
-	if memo and UI.wides[memo] then return UI.wides[memo] end
+	return UI.probes[face]
+end
+-- words wrapped at w: their height; w 0: one line's width
+function UI.gauge(face, text, w)
+	local fs = UI.probe(face)
 	fs:SetWordWrap(w > 0)
 	fs:SetMaxLines(0)
 	fs:SetWidth(w)
 	fs:SetText(text)
-	if not memo then return fs:GetStringHeight() end
-	if UI.nWides >= 4000 then UI.wides, UI.nWides = {}, 0 end
-	UI.wides[memo], UI.nWides = fs:GetStringWidth(), UI.nWides + 1
-	return UI.wides[memo]
+	return w > 0 and fs:GetStringHeight() or fs:GetStringWidth()
 end
 -- a row's height in a rows column W wide, from its words (the player, 2026-12-05: a seller's name cut
 -- to "J...", a price's standing cut off the row's left; nothing of a row is ever cut): one line when
--- its name and the words at its right fit side by side, else two runs of lines, the name wrapped over
--- the whole row and the words wrapped under it (it.two); kept on the row until its words or the width
--- change
+-- its name and the words at its right fit side by side with a pixel to spare (a probe's measure and
+-- the row's drawing may differ by less), else two runs of lines, the name wrapped over the whole row
+-- and the words wrapped under it (it.two). A list's rows are made anew at each draw, so the sizes are
+-- kept by what decides them (the words, the faces' sizes, the width), the most recently used
+UI.sizes = UI.memo(4000)
 function UI.rowSize(it, W)
 	local name, right = it.name or "", it.right or ""
-	local key = name .. "\0" .. right .. "\0" .. W
-	if it.sized == key then return it.rowH, it.two end
-	local room = W - UI.ROW_LEAD - UI.ROW_TAIL
-	local h, two = ROW_H, false
-	if UI.gauge("row", name, 0) + (right ~= "" and UI.gauge("caption", right, 0) + UI.ROW_GAP or 0) > room then
-		two = true
-		local words = right ~= "" and UI.gauge("caption", right, room) + UI.ROW_UNDER or 0
-		h = math.max(ROW_H, math.ceil(UI.gauge("row", name, room) + words + 2 * UI.ROW_PAD))
+	local key = name .. "\0" .. right .. "\0" .. W .. "\0" .. tostring(select(2, UI.probe("row"):GetFont()))
+		.. "\0" .. tostring(select(2, UI.probe("caption"):GetFont()))
+	local size = UI.recall(UI.sizes, key)
+	if not size then
+		local room = W - UI.ROW_LEAD - UI.ROW_TAIL
+		size = ROW_H * 2
+		if UI.gauge("row", name, 0) + (right ~= "" and UI.gauge("caption", right, 0) + UI.ROW_GAP or 0) + 1 > room then
+			local words = right ~= "" and UI.gauge("caption", right, room) + UI.ROW_UNDER or 0
+			size = math.max(ROW_H, math.ceil(UI.gauge("row", name, room) + words + 2 * UI.ROW_PAD)) * 2 + 1
+		end
+		UI.keep(UI.sizes, key, size)
 	end
-	it.sized, it.rowH, it.two = key, h, two
-	return h, two
+	-- a row filled at its paint is laid at this height the next time, before its words are made
+	if it.key then UI.keep(UI.filled, it.key .. "\0" .. W, size) end
+	it.two = size % 2 == 1
+	return math.floor(size / 2), it.two
 end
+UI.filled = UI.memo(4000)
 -- one item given its frame: a heading or a note, else a row or a tile
 function UI.paintItem(it, s, nh, nr)
 	local y = -(s.top - UI.vscroll)
@@ -5239,7 +5259,7 @@ function UI.paintItem(it, s, nh, nr)
 		it.fill = nil
 		fill(it)
 		-- its words known now: a height other than the one laid lays the list again (UI.paint's end)
-		if not (it.tile or it.box) and UI.rowSize(it, UI.content:GetWidth()) ~= s.h then UI.relay = true end
+		if not (it.tile or it.box) and UI.rowSize(it, UI.content:GetWidth()) ~= s.h then UI.relayRows = true end
 	end
 	local b = UI.rowPool[nr] or makeRow(nr)
 	b.item, b.stop, b.y = it, s.stop, -s.top
@@ -5353,8 +5373,8 @@ function UI.paint()
 	end
 	for i = nh + 1, #UI.headPool do UI.headPool[i]:Hide() end
 	UI.content:SetHeight(h)
-	if UI.relay then
-		UI.relay = nil
+	if UI.relayRows then
+		UI.relayRows = nil
 		return UI.layRows()
 	end
 	if UI.added then
@@ -5429,7 +5449,8 @@ local function layRows()
 				if it.box then close() elseif not run then run = { top = y } end
 				-- a row's height from its words (UI.rowSize); one whose words come at its paint (fill)
 				-- as last measured, laid again once they come
-				local rh = it.box and ROW_H or it.fill and (it.rowH or ROW_H) or UI.rowSize(it, W)
+				local filled = it.fill and it.key and UI.recall(UI.filled, it.key .. "\0" .. W)
+				local rh = it.box and ROW_H or it.fill and (filled and math.floor(filled / 2) or ROW_H) or UI.rowSize(it, W)
 				s.top, s.h, s.line, s.col = y, rh, line, 1
 				y = y + rh
 				if not it.box then lastRow = s end
@@ -5502,7 +5523,7 @@ function UI.patch(keys)
 		for k in pairs(rows or {}) do if not byKey[k] then return false end end
 		for k, new in pairs(rows or {}) do
 			local it = byKey[k]
-			local wasH, wasTwo = it.rowH or ROW_H, it.two
+			local wasH, wasTwo = UI.rowSize(it, UI.content:GetWidth())
 			for f in pairs(it) do if f ~= "key" then it[f] = nil end end
 			for f, v in pairs(new) do it[f] = v end
 			-- words that need another height or shape lay the list again
