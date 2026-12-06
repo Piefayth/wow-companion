@@ -26,10 +26,15 @@ is the one with the most sessions in the journal unless named. The map stood on 
 client puts it (its size, instance map and corner, from the client's tables, tools/gamedata.py) with
 our walking maps loaded on demand from addon/Compendium_Walk* as the game loads them, and what they
 said of its cells counted; other maps' sizes are the stand-in's (5000 by 3333 yd).
+
+Its passes run one after another, never side by side: each holds frames to 8 ms of this thread's
+CPU time, which other processes' work does not count but their contention for the caches and
+memory does (side by side, the same pass's slowest typing frame moved by 3 ms between two runs and
+failed a commit that was no slower alone, 2026-12-05). A run is about three passes' time, some
+five minutes, where side by side it was under two.
 """
 import collections
 import glob
-import multiprocessing
 import os
 import re
 import sys
@@ -1042,14 +1047,13 @@ def main():
         character = sessions.most_common(1)[0][0] if sessions else "?"
     print("%d chunks" % len(texts))
     failed = 0
-    # each pass its own Lua state, so they run side by side (one after another they were 36 s)
+    # each pass its own Lua state, one after another (timed: see the header)
     market = market_files()
     jobs = [(texts, character, map_, x, y, preread, hide, market if (preread and not hide and k == 0) else None)
             for k, (map_, x, y) in enumerate(spots)
             for preread, hide in ((False, ()), (True, ()), (True, HIDDEN))]
     t = time.perf_counter()
-    with multiprocessing.Pool(max(1, min(len(jobs), (os.cpu_count() or 2) - 1))) as pool:
-        results = pool.starmap(run, jobs)
+    results = [run(*job) for job in jobs]
     for out, bad in results:
         for line in out:
             print(line)
