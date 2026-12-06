@@ -1093,7 +1093,7 @@ function FX.work()
 	if not FX.itemsDone then
 		FX.itemIds, FX.itemAt = FX.itemIds or C.Claims.ItemIds(), FX.itemAt or 1
 		local ids = FX.itemIds
-		while FX.itemAt <= #ids and debugprofilestop() - sliceStart < BUDGET do
+		while FX.itemAt <= #ids and not spent() do
 			local id = ids[FX.itemAt]
 			FX.itemAt = FX.itemAt + 1
 			local name = C.Claims.ItemName(id)
