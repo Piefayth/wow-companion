@@ -25,9 +25,15 @@ X.ago = ago
 local function house() return Mk().Open() or Mk().Home() end
 local function open() return Mk().Open() ~= nil end
 -- an item's name, asked of the game when it has not sent it yet (the page draws again as it arrives)
+-- a name the game has not sent is asked for, and the page drawn again when it arrives (a listing's
+-- stayed "..." beside its named twin until something else drew the page, 2026-12-05)
+local asked = {}
 local function itemName(id)
 	local name = C_Item.GetItemInfo(id)
-	if not name and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+	if not name and C_Item.RequestLoadItemDataByID then
+		asked[id] = true
+		C_Item.RequestLoadItemDataByID(id)
+	end
 	return name
 end
 local WAIT = "..." -- a name the game has not sent yet
@@ -92,6 +98,10 @@ end
 local names = CreateFrame("Frame")
 names:RegisterEvent("ITEM_DATA_LOAD_RESULT")
 names:SetScript("OnEvent", function(_, _, id, success)
+	if asked[id] then
+		asked[id] = nil
+		if X.tool then X.tool:Later() end
+	end
 	if not cat.unnamed[id] then return end
 	local it = cat.items[id]
 	local name = C_Item.GetItemInfo(id)

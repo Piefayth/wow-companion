@@ -48,7 +48,7 @@
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Linked(came, place) a link from another tab: place pushed with that tab's place beneath it,
 -- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
--- reason's lines: { { text, value, count, kind, icon, bar, lit, mark } } (kind "head" a run's label, "title" the
+-- reason's lines: { striped (a table: every other line of a run a shade lighter), { text, value, count, kind, icon, bar, lit, mark, under (set in under the line it belongs to) } } (kind "head" a run's label, "title" the
 -- Body face in gold, "dim" a caption, "good"/"bad" coloured; value in a column at the block's right; count
 -- a ladder's line: its price, its count in a column, its bar on a track), from tool.linesTop down in the
 -- picture column (under a picture of the panel's own, Errands' route); tool.chart (WC.Chart at the picture
@@ -63,6 +63,8 @@ local tools = {}
 
 -- a line of the reason: its words at the left, its value in a column, a lit wash; a ladder's line
 -- (count): its price, its count in a column of its own, then its bar on a track of its own
+local STRIPE = 0.035 -- a table's every other line, a shade lighter (lines.striped)
+local UNDER = 14 -- a line under the one it belongs to (its `under`), set in
 local function lineParts(parent)
 	local f = { left = S.Font(parent, S.FONT.row), right = S.Font(parent, S.FONT.row) }
 	f.left:SetJustifyH("LEFT")
@@ -71,6 +73,8 @@ local function lineParts(parent)
 	f.bar:SetColorTexture(1, 1, 1, 1)
 	f.wash = parent:CreateTexture(nil, "BACKGROUND", nil, 2)
 	f.wash:SetColorTexture(1, 1, 1, 1)
+	f.stripe = parent:CreateTexture(nil, "BACKGROUND", nil, 1)
+	f.stripe:SetColorTexture(1, 1, 1, STRIPE)
 	f.mark = parent:CreateTexture(nil, "ARTWORK")
 	f.mark:SetColorTexture(1, 1, 1, 1)
 	f.mark:SetWidth(2)
@@ -82,7 +86,7 @@ local function lineParts(parent)
 	return f
 end
 local function hideLine(f)
-	for _, k in ipairs({ "left", "right", "bar", "wash", "mark", "vine" }) do f[k]:Hide() end
+	for _, k in ipairs({ "left", "right", "bar", "wash", "stripe", "mark", "vine" }) do f[k]:Hide() end
 	S.Icon(f.owner, f.icon)
 end
 
@@ -219,6 +223,7 @@ function WC.ToolPage(p, home, name)
 			if l.count then priceW, countW = math.max(priceW, wide(l.text)), math.max(countW, wide(l.count)) end
 		end
 		local countEnd = x0 + 10 + priceW + 16 + countW
+		local nth = 0 -- the line's place in its run, for a striped table
 		for i, l in ipairs(list) do
 			local f = pool[i]
 			if not f then
@@ -229,6 +234,7 @@ function WC.ToolPage(p, home, name)
 			local kind = l.kind
 			local h
 			if kind == "head" then
+				nth = 0
 				-- a run's label: small gold capitals on a thin vine; the first level with the rows' first
 				if i > 1 then y = y - 8 end
 				f.left:SetFontObject(S.FONT.caps)
@@ -257,7 +263,7 @@ function WC.ToolPage(p, home, name)
 				-- a panel's heading ("title") is the Body face in gold: Title is the band's alone
 				local font = kind == "dim" and S.FONT.caption or S.FONT.row
 				f.left:SetFontObject(font)
-				local lead = x0 + (l.count and 10 or 0)
+				local lead = x0 + (l.count and 10 or 0) + (l.under and UNDER or 0)
 				if l.icon then
 					f.icon:ClearAllPoints()
 					f.icon:SetPoint("CENTER", parent, "TOPLEFT", lead + 9, y - 9)
@@ -283,6 +289,13 @@ function WC.ToolPage(p, home, name)
 				f.right:SetShown(rw > 0)
 				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())
 				local top, bottom = y + 3, y - h - 3
+				nth = nth + 1
+				if list.striped and nth % 2 == 0 then
+					f.stripe:ClearAllPoints()
+					f.stripe:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
+					f.stripe:SetSize(block, top - bottom)
+					f.stripe:Show()
+				end
 				if l.bar then
 					f.bar:ClearAllPoints()
 					f.bar:SetPoint("TOPLEFT", parent, "TOPLEFT", countEnd + 12, top - 3)

@@ -599,6 +599,31 @@ out.pressed_listing = PRESSED[#PRESSED]
 out.listing_facts = table.concat({ tostring(shown("Alike")), tostring(shown("Grukk +1")) }, ",")
 tool:Home()
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
+-- the Counter's column beside Yours is a table: an item once with its listings under it and their
+-- sums, the sum of all that is up, then what sold and what it pays, summed apart; Yours lists the
+-- sold under their own label with no cancel
+LISTINGS = { { auction = 1, id = 4234, units = 10, each = 100, total = 1000, status = "active", left = 7000 },
+	{ auction = 2, id = 3820, units = 5, each = 40, total = 200, status = "active", left = 7000 },
+	{ auction = 3, id = 4234, units = 4, each = 150, total = 600, status = "active", left = 7000 },
+	{ auction = 4, id = 4234, units = 2, each = 500, total = 1000, status = "sold", left = 1500 } }
+do
+	local real, said = tool.Lines, nil
+	tool.Lines = function(self, lines) said = lines return real(self, lines) end
+	tool:Home()
+	tool.chosen = "yours"
+	tool:Draw()
+	tool.Lines = real
+	local t = {}
+	for _, l in ipairs(said or {}) do t[#t + 1] = (l.under and ">" or "") .. tostring(l.text) .. (l.value and "=" .. l.value or "") end
+	out.up_table, out.up_striped = table.concat(t, "|"), said and said.striped
+	out.yours_door = rowOf("yours").detail
+	pad.cross()
+	tool:Draw()
+	local labels = {}
+	for _, it in ipairs(tool.items) do labels[#labels + 1] = (it.label or "") .. ":" .. it.name .. ":" .. tostring(it.right) .. ":" .. tostring(it.press and it.press.words) end
+	out.yours_rows = table.concat(labels, "|")
+	tool:Home()
+end
 -- Yours: a cancel is held, never a tap. Cross is the hold button; the press notes the time, the
 -- release cancels only when the hold lasted; the legend's prompt says it is a hold. With the mouse
 -- the button is held on the row as long
@@ -1095,6 +1120,12 @@ def main():
     want("circle at the Counter closes the window", o["counter_back"], "Close")
     want("what errands still want, a list's and one item's", o["wanted"], "2319x1,4234x3")
     want("the Buying door's count", o["buying_door"], "2 wanted")
+    want("beside Yours, a table: an item once, its listings under it with their sums, the totals apart",
+         (o["up_table"], o["up_striped"]),
+         ("UP|Heavy Leather|>x10   100c=1000c|>x4   150c=600c|Stranglekelp|>x5   40c=200c|Total=1800c|SOLD|Heavy Leather x2=950c", True))
+    want("the Yours door counts what sold", o["yours_door"], "3 up, 0 beaten, 1 sold")
+    want("Yours: the sold under their own label, what each pays, no cancel", o["yours_rows"],
+         "FIRST IN LINE:Heavy Leather x10:100c:Cancel|:Stranglekelp x5:40c:Cancel|:Heavy Leather x4:150c:Cancel|SOLD:Heavy Leather x2:950c:nil")
     want("Selling's headings on screen", o["sell_labels_shown"], "TO POST,HELD BACK")
     want("no run of rows mixes pictures and glyphs", o["mixed"], "")
     want("Buying's headings on screen", o["front_labels_shown"], "THE HOUSE")

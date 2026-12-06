@@ -342,11 +342,19 @@ end
 function yours.head()
 	return gold(), open() and "live" or "as last read"
 end
+-- a sold listing's money is on its way by mail: the sale less the house's cut (the deposit comes
+-- back with it; the house does not say it here), and how long the house says is left
+local function pays(a) return math.floor(a.total * (1 - Mk().Cut(house()))) end
+local function span(s) return s < 3600 and ("%d min"):format(math.floor(s / 60)) or ("%d h"):format(math.floor(s / 3600)) end
+local function named(a) return (a.units > 1 and "%s x%d" or "%s"):format(itemName(a.id) or WAIT, a.units) end
 function yours.items()
-	local runs = { beaten = {}, first = {}, out = {} }
+	local runs = { beaten = {}, first = {}, out = {}, sold = {} }
 	for _, a in ipairs(T().Listings()) do
-		if a.status == "active" then
-			local row = { key = "auction:" .. a.auction, name = (a.units > 1 and "%s x%d" or "%s"):format(itemName(a.id) or WAIT, a.units),
+		if a.status == "sold" then
+			runs.sold[#runs.sold + 1] = { key = "auction:" .. a.auction, name = named(a), detail = a.left and span(a.left) or nil,
+				right = money(pays(a)), icon = C_Item.GetItemIconByID(a.id), a = a }
+		elseif a.status == "active" then
+			local row = { key = "auction:" .. a.auction, name = named(a),
 				right = money(a.each), icon = C_Item.GetItemIconByID(a.id), a = a }
 			if open() then
 				-- held, never a tap (the player, 2026-12-05): the legend's ring fills, the release cancels
@@ -357,7 +365,7 @@ function yours.items()
 		end
 	end
 	local out = {}
-	for _, r in ipairs({ { runs.beaten, "BEATEN" }, { runs.first, "FIRST IN LINE" }, { runs.out, "RUNNING OUT" } }) do
+	for _, r in ipairs({ { runs.beaten, "BEATEN" }, { runs.first, "FIRST IN LINE" }, { runs.out, "RUNNING OUT" }, { runs.sold, "SOLD" } }) do
 		for i, row in ipairs(r[1]) do
 			if i == 1 then row.label = r[2] end
 			out[#out + 1] = row
@@ -368,10 +376,14 @@ end
 function yours.panel(t, item)
 	if not (item and item.a) then return t:Lines({}) end
 	local a = item.a
-	local lines = reason(a.id, a.each, {})
-	if a.left then
-		lines[#lines + 1] = { text = "Left", value = a.left < 3600 and ("%d min"):format(math.floor(a.left / 60)) or ("%d h"):format(math.floor(a.left / 3600)) }
+	if a.status == "sold" then
+		local lines = { { text = "Sold", value = money(a.total) }, { text = "Cut", value = money(a.total - pays(a)) },
+			{ text = "Pays", value = money(pays(a)), kind = "title" } }
+		if a.left then lines[#lines + 1] = { text = "Left", value = span(a.left) } end
+		return t:Lines(lines)
 	end
+	local lines = reason(a.id, a.each, {})
+	if a.left then lines[#lines + 1] = { text = "Left", value = span(a.left) } end
 	local cost = open() and C_AuctionHouse.GetCancelCost and C_AuctionHouse.GetCancelCost(a.auction)
 	if cost then lines[#lines + 1] = { text = "Cancel costs", value = money(cost) } end
 	t:Lines(lines)
@@ -441,20 +453,25 @@ function counter.items()
 	for _, e in ipairs(plan) do
 		if e.post then post, about = post + 1, about + (WC.AuctionAsking(e.key) or e.p) * e.q end
 	end
-	local active, beat = 0, 0
+	local active, beat, sold = 0, 0, 0
 	for _, a in ipairs(T().Listings()) do
 		if a.status == "active" then
 			active = active + 1
 			if beaten(a) then beat = beat + 1 end
+		elseif a.status == "sold" then
+			sold = sold + 1
 		end
 	end
+	local mine = {}
+	if active > 0 then mine[#mine + 1] = ("%d up, %d beaten"):format(active, beat) end
+	if sold > 0 then mine[#mine + 1] = ("%d sold"):format(sold) end
 	local w = T().Waiting()
 	local out = { scanRow() }
 	out[1].label = "AT THE HOUSE"
 	out[#out + 1] = { key = "selling", name = "Selling", detail = post > 0 and ("%d to post"):format(post) or "none",
 		right = post > 0 and money(about) or nil, icon = SELLING_ICON, go = selling, dim = post == 0 }
-	out[#out + 1] = { key = "yours", name = "Yours", detail = active > 0 and ("%d up, %d beaten"):format(active, beat) or "none",
-		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = active == 0 }
+	out[#out + 1] = { key = "yours", name = "Yours", detail = #mine > 0 and table.concat(mine, ", ") or "none",
+		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = #mine == 0 }
 	-- its count as its siblings': what the fund offers and what errands want (a door with no line
 	-- under its name stood thinner than the rest, the player, 2026-12-05)
 	local offered, wanted, asks = #X.offered(), #X.wanted(), {}
@@ -498,19 +515,47 @@ function behind.selling(lines)
 	if n > SHOWN then lines[#lines + 1] = { text = ("%d more"):format(n - SHOWN), kind = "dim" } end
 	if n > 1 then lines[#lines + 1] = { text = "Total", value = money(total), kind = "title" } end
 end
+-- a table: UP, each item once with its listings under it (how many at what each, the listing's
+-- sum; a beaten one red) and the sum of all that is up; SOLD, each sale with what it pays and its
+-- sum. Its two totals are apart: one is asked, the other is coming.
 function behind.yours(lines)
-	local n = 0
+	lines.striped = true
+	local items, by, sold = {}, {}, {}
 	for _, a in ipairs(T().Listings()) do
-		if a.status == "active" then
-			n = n + 1
-			if n == 1 then lines[#lines + 1] = { text = "UP", kind = "head" } end
-			if n <= SHOWN then
-				lines[#lines + 1] = { text = (a.units > 1 and "%s x%d" or "%s"):format(itemName(a.id) or WAIT, a.units), value = money(a.each),
-					kind = beaten(a) and "bad" or nil }
+		if a.status == "sold" then
+			sold[#sold + 1] = a
+		elseif a.status == "active" then
+			local of = by[a.id]
+			if not of then
+				of = { id = a.id }
+				by[a.id], items[#items + 1] = of, of
+			end
+			of[#of + 1] = a
+		end
+	end
+	-- what the panel has room for: the label, the total and a line for what is left out
+	local room, up, left = tool:LinesFit() - (#sold > 0 and #sold + 5 or 3), 0, 0
+	for i, of in ipairs(items) do
+		if i == 1 then lines[#lines + 1] = { text = "UP", kind = "head" } end
+		local shown = #lines + 1 + #of <= room
+		if shown then lines[#lines + 1] = { text = itemName(of.id) or WAIT } else left = left + #of end
+		for _, a in ipairs(of) do
+			up = up + a.each * a.units
+			if shown then
+				lines[#lines + 1] = { text = ("x%d   %s"):format(a.units, money(a.each)), value = money(a.each * a.units),
+					kind = beaten(a) and "bad" or nil, under = true }
 			end
 		end
 	end
-	if n > SHOWN then lines[#lines + 1] = { text = ("%d more"):format(n - SHOWN), kind = "dim" } end
+	if left > 0 then lines[#lines + 1] = { text = ("%d more"):format(left), kind = "dim" } end
+	if #items > 0 then lines[#lines + 1] = { text = "Total", value = money(up), kind = "title" } end
+	local coming = 0
+	for i, a in ipairs(sold) do
+		if i == 1 then lines[#lines + 1] = { text = "SOLD", kind = "head" } end
+		coming = coming + pays(a)
+		lines[#lines + 1] = { text = named(a), value = money(pays(a)) }
+	end
+	if #sold > 1 then lines[#lines + 1] = { text = "Total", value = money(coming), kind = "title" } end
 end
 function behind.buying(lines)
 	for _, run in ipairs({ { X.offered(), "OFFERED BY THE FUND", function(o) return ("x%d"):format(o.units), o.limit end },
