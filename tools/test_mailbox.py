@@ -1,0 +1,297 @@
+"""The mailbox: whether it is open, and taking, returning and deleting, the real Mail.lua.
+
+    python -I tools/test_mailbox.py      (needs lupa)
+
+Loads the Market addon's real Ledger, models, Trade.lua and Mail.lua on a stand-in of the game (an
+inbox whose server answers a command a tick later) and feeds Mail's own frames.
+
+Open: from the mail interaction's show to its hide, the signal Blizzard's mail frame registers
+(PLAYER_INTERACTION_MANAGER_FRAME_SHOW and _HIDE with Enum.PlayerInteractionType.MailInfo), and from
+nothing else: another interaction's show or hide changes nothing, and MAIL_SHOW with no MAIL_CLOSED
+after it (the events our truth once followed: it stayed open at the auction house with the mailbox
+long shut, read live 2026-12-05) never opens it. The mailbox is read at that show itself.
+
+Taking, as Blizzard's Open All (MailFrame.lua's OpenAllMailMixin): every money and attachment but a
+COD's and a GM's mail, the next only once the last command is done, a take that came to nothing never
+asked again, stopped at full bags; WCMailCollect the house's alone; each take of the house's noted in
+the trade record once it landed, never before; one take of a COD attachment pays it. Returning and
+deleting: refused while a command is out, and for a mail no longer at its place.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MARKET = os.path.join(ROOT, "addon", "WowCompanion_Market")
+FILES = ("Ledger.lua", "PostModel.lua", "PurchaseModel.lua", "MailModel.lua", "ReadModel.lua", "Trade.lua", "Mail.lua")
+
+GAME = r"""
+FRAMES = {}
+function CreateFrame()
+	local f = { events = {}, scripts = {}, shown = true }
+	function f:RegisterEvent(e) self.events[e] = true end
+	function f:UnregisterEvent(e) self.events[e] = nil end
+	function f:SetScript(k, fn) self.scripts[k] = fn end
+	function f:GetScript(k) return self.scripts[k] end
+	function f:Show() self.shown = true end
+	function f:Hide() self.shown = false end
+	FRAMES[#FRAMES + 1] = f
+	return f
+end
+-- a part of the game or of ours this test does not exercise: any name on it is a function doing nothing
+local function quiet() return setmetatable({}, { __index = function() return function() end end }) end
+WowCompanionMarketDB = {}
+SAID, SENT = {}, {}
+WC = {
+	Say = function(s) SAID[#SAID + 1] = s end, Send = function(m) SENT[#SENT + 1] = m end, Problem = function() end,
+	Saved = function() end, Safely = function(_, f, ...) return f(...) end,
+	Module = function() return { On = function() end } end,
+	House = { Here = function() return "Horde" end, Cut = function() return 0.05 end,
+		Pays = function(total) return math.floor(total * 0.95) end },
+}
+C_AuctionHouse, C_Item, C_Timer = quiet(), quiet(), quiet()
+AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_REMOVED_MAIL_SUBJECT = "Auction expired: %s", "Auction cancelled: %s"
+ATTACHMENTS_MAX_RECEIVE = 16
+Enum = { PlayerInteractionType = { MailInfo = 17, Auctioneer = 21, Banker = 8 },
+	AuctionStatus = { Active = 0, Sold = 1 }, AuctionHouseTimeLeftBand = {}, AuctionHouseError = {},
+	AuctionHouseSortOrder = {}, AuctionHouseFilter = {}, ItemQuality = {} }
+function UnitName() return "Tester", "Realm" end
+NOW, MONEY, FREE = 0, 0, 10
+function GetMoney() return MONEY end
+function GetTime() return NOW end
+function InCombatLockdown() return false end
+time, date = os.time, os.date
+
+-- the inbox: { sender, subject, money, cod, gm, invoice = { kind, name, count }, items = { [slot] = { id, n } } }
+INBOX, BAGS, FAILS, CALLS = {}, {}, {}, {}
+PENDING = nil -- the command the server has not answered yet: a function that answers it
+local function call(s) CALLS[#CALLS + 1] = s end
+function TAKECALLS() local s = table.concat(CALLS, " | ") CALLS = {} return s end
+local function itemCount(m)
+	local n = 0
+	for _ in pairs(m.items or {}) do n = n + 1 end
+	return n > 0 and n or nil
+end
+-- a mail emptied of what it carried, with no text of its own, goes (the house's do)
+local function emptied(i)
+	local m = INBOX[i]
+	if m.money == 0 and not itemCount(m) then table.remove(INBOX, i) end
+end
+function GetInboxNumItems() return #INBOX, #INBOX end
+function GetInboxHeaderInfo(i)
+	local m = INBOX[i]
+	if not m then return end
+	return "pkg", "note", m.sender, m.subject, m.money, m.cod or 0, 3, itemCount(m), false, false, false, true, m.gm == true
+end
+function GetInboxText(i)
+	local m = INBOX[i]
+	m.read = true
+	return "text", nil, nil, nil, m.invoice ~= nil
+end
+function GetInboxInvoiceInfo(i)
+	local v = INBOX[i].invoice
+	if v then return v.kind, v.name, nil, nil, nil, nil, nil, nil, nil, nil, v.count end
+end
+function GetInboxItem(i, slot)
+	local it = INBOX[i] and INBOX[i].items and INBOX[i].items[slot]
+	if it then return "item " .. it.id, it.id, "icon", it.n end
+end
+function InboxItemCanDelete(i) return INBOX[i].invoice ~= nil end
+function TakeInboxMoney(i)
+	local m = INBOX[i]
+	call("money " .. m.subject)
+	PENDING = function()
+		MONEY = MONEY + m.money
+		m.money = 0
+		for k, x in ipairs(INBOX) do if x == m then emptied(k) end end
+	end
+end
+function TakeInboxItem(i, slot)
+	local m = INBOX[i]
+	local it = m.items[slot]
+	call(("item %s:%d"):format(m.subject, it.id))
+	PENDING = function()
+		if FAILS[it.id] then return end
+		MONEY = MONEY - (m.cod or 0)
+		m.cod = 0
+		BAGS[it.id] = (BAGS[it.id] or 0) + it.n
+		m.items[slot] = nil
+		for k, x in ipairs(INBOX) do if x == m then emptied(k) end end
+	end
+end
+function ReturnInboxItem(i) call("return " .. INBOX[i].subject) end
+function DeleteInboxItem(i) call("delete " .. INBOX[i].subject) end
+function CheckInbox() call("check") end
+C_Item.GetItemCount = function(id) return BAGS[id] or 0 end
+C_Container = { CalculateTotalNumberOfFreeBagSlots = function() return FREE end }
+C_Mail = { IsCommandPending = function() return PENDING ~= nil end, CanCheckInbox = function() return true end }
+
+-- the server answers the command out, and frames pass
+function TICK(n)
+	for _ = 1, n or 1 do
+		if PENDING then local p = PENDING PENDING = nil p() end
+		NOW = NOW + 0.2
+		for _, f in ipairs(FRAMES) do
+			if f.shown and f.scripts.OnUpdate then f.scripts.OnUpdate(f, 0.2) end
+		end
+	end
+end
+function EVENTS()
+	for _, f in ipairs(FRAMES) do
+		if f.events.PLAYER_INTERACTION_MANAGER_FRAME_SHOW and f.scripts.OnEvent then return f end
+	end
+end
+function FIRE(event, a) local f = EVENTS() f.scripts.OnEvent(f, event, a) end
+function COLLECTED()
+	local out = {}
+	for _, t in ipairs(WC.Trade.Record()) do
+		if t.ev == "collected" then out[#out + 1] = ("%s %s x%s %s"):format(tostring(t.kind), tostring(t.id or t.name), tostring(t.count), tostring(t.money)) end
+	end
+	return table.concat(out, " | ")
+end
+function FILL()
+	INBOX = {
+		{ sender = "House", subject = "Auction successful: Dew", money = 950, invoice = { kind = "seller", name = "Dew", count = 5 } },
+		{ sender = "Friend", subject = "COD", money = 0, cod = 500, items = { [1] = { id = 7, n = 1 } } },
+		{ sender = "GM", subject = "Restored", money = 0, gm = true, items = { [1] = { id = 8, n = 1 } } },
+		{ sender = "House", subject = "Auction won: Tangy", money = 0, invoice = { kind = "buyer", name = "Tangy", count = 20 },
+			items = { [1] = { id = 5504, n = 20 } } },
+		{ sender = "Alt", subject = "stuff", money = 100, items = { [2] = { id = 9, n = 3 }, [5] = { id = 10, n = 1 } } },
+	}
+	BAGS, FAILS, CALLS, MONEY, FREE, PENDING = {}, {}, {}, 1000, 10, nil
+end
+"""
+
+WALK_OPEN = r"""
+local frame = EVENTS()
+local out = { heard = frame ~= nil }
+if not frame then return out end
+local MAIL, OTHER = Enum.PlayerInteractionType.MailInfo, Enum.PlayerInteractionType.Auctioneer
+local open = WC.Mail.Open
+out.start = open()
+FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", MAIL)
+out.shown = open()
+local seen = (WowCompanionMarketDB.mailSeen or {})["Tester Realm"]
+out.readAtShow = seen ~= nil and seen.at ~= nil
+FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", MAIL)
+out.hidden = open()
+out.knownAfter = WC.Mail.Waiting().unknown ~= true
+FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", OTHER)
+out.otherShown = open()
+FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", MAIL)
+FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", OTHER)
+out.otherHidden = open()
+FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", MAIL)
+out.shut = open()
+out.oldHeard = frame.events.MAIL_SHOW == true or frame.events.MAIL_CLOSED == true
+FIRE("MAIL_SHOW")
+out.oldShow = open()
+FIRE("AUCTION_HOUSE_SHOW")
+out.atHouse = open()
+return out
+"""
+
+
+def main():
+    lua = luagame.runtime()
+    lua.execute(GAME)
+    for name in FILES:
+        lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read())
+    problems = []
+
+    def want(what, got, expect):
+        if got != expect:
+            problems.append("%s:\n    got    %r\n    wanted %r" % (what, got, expect))
+
+    o = lua.execute(WALK_OPEN)
+    want("Mail hears the mail interaction", o["heard"], True)
+    if not o["heard"]:
+        for p in problems:
+            print("FAIL " + p)
+        sys.exit(1)
+    want("shut before any mailbox", o["start"], False)
+    want("open at the mail interaction's show", o["shown"], True)
+    want("shut at its hide", o["hidden"], False)
+    want("the mailbox read at the show, with no inbox update after it", o["readAtShow"], True)
+    want("so what waits is known once it is shut", o["knownAfter"], True)
+    want("another interaction's show opens nothing", o["otherShown"], False)
+    want("another interaction's hide shuts nothing", o["otherHidden"], True)
+    want("shut again at the mail interaction's hide", o["shut"], False)
+    want("MAIL_SHOW and MAIL_CLOSED are not what it follows", o["oldHeard"], False)
+    want("a MAIL_SHOW with no close leaves it shut", o["oldShow"], False)
+    want("the house opening leaves the mailbox shut", o["atHouse"], False)
+
+    run = lua.execute
+    calls = lua.eval("TAKECALLS")
+    MAIL = "Enum.PlayerInteractionType.MailInfo"
+
+    # shut: nothing taken, said so
+    run("FILL() SAID = {} WC.Mail.Collect()")
+    want("a collect with the mailbox shut", lua.eval("SAID[1]"), "Mail: open a mailbox first.")
+
+    # Take all: Blizzard's Open All, one command at a time
+    run("FILL() FIRE('PLAYER_INTERACTION_MANAGER_FRAME_SHOW', %s) WC.Mail.Collect()" % MAIL)
+    run("TICK(1)")
+    want("the first take: the first mail's money", calls(), "money Auction successful: Dew")
+    want("nothing noted before it lands", lua.eval("COLLECTED()"), "")
+    run("PENDING_HELD = PENDING PENDING = function() end")  # the server slow: still out
+    run("local p = PENDING_HELD PENDING = function() PENDING = p end TICK(1)")
+    want("nothing asked while a command is out", calls(), "")
+    run("TICK(40)")
+    want("every money and attachment but a COD's and a GM's, in the inbox's order", calls(),
+         "item Auction won: Tangy:5504 | money stuff | item stuff:9 | item stuff:10")
+    want("the house's noted as each landed, the alt's not", lua.eval("COLLECTED()"),
+         "seller Dew x5 950 | buyer 5504 x20 nil")
+    want("the COD and the GM's mail are left", lua.eval("#INBOX"), 2)
+    want("the collect ended", lua.eval("WC.Mail.Taking() == nil"), True)
+    want("and said what it took", lua.eval("SAID[#SAID]"), "Mail: took 5.")
+
+    # a take that came to nothing is never asked again
+    run("FILL() WowCompanionMarketDB.trades = {} FAILS[9] = true WC.Mail.Collect() TICK(40)")
+    out = calls()
+    want("a failed attachment asked once", out.count("item stuff:9"), 1)
+    want("the rest still taken", "item stuff:10" in out, True)
+
+    # full bags stop it
+    run("FILL() FREE = 0 SAID = {} WC.Mail.Collect() TICK(10)")
+    want("full bags: the money taken, then stopped", calls(), "money Auction successful: Dew")
+    want("full bags said", lua.eval("SAID[#SAID]"), "Mail: took 1. Your bags are full.")
+
+    # WCMailCollect: the house's alone
+    run("FILL() WowCompanionMarketDB.trades = {} WCMailCollect() TICK(40)")
+    want("WCMailCollect takes the house's mail alone", calls(), "money Auction successful: Dew | item Auction won: Tangy:5504")
+
+    # one take: a COD attachment, paid by that press
+    run("FILL() local inbox = WC.Mail.Inbox() WC.Mail.Take(inbox[2], inbox[2].items[1]) TICK(5)")
+    want("a COD attachment taken by its own press", calls(), "item COD:7")
+    want("its COD paid", lua.eval("MONEY"), 500)
+    want("one take ends after that one", lua.eval("WC.Mail.Taking() == nil"), True)
+
+    # return and delete: a mail moved from its place, and a command out
+    run("FILL() INBOX_READ = WC.Mail.Inbox()")
+    want("delete the house's sold mail", lua.eval("WC.Mail.Delete(INBOX_READ[1])"), True)
+    want("delete called on it", calls(), "delete Auction successful: Dew")
+    run("table.remove(INBOX, 1)")
+    want("a mail no longer at its place", lua.eval("select(2, WC.Mail.Return(INBOX_READ[5]))"), "Changed")
+    run("INBOX_READ = WC.Mail.Inbox() PENDING = function() end")
+    want("a command out: busy", lua.eval("select(2, WC.Mail.Return(INBOX_READ[4]))"), "Busy")
+    run("PENDING = nil")
+    want("return once it is done", lua.eval("WC.Mail.Return(INBOX_READ[4])"), True)
+    want("return called on it", calls(), "return stuff")
+
+    # the mailbox closing ends a collect
+    run("FILL() WC.Mail.Collect() TICK(1) FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', %s) TICK(2)" % MAIL)
+    want("the mailbox closing ends a collect", lua.eval("SAID[#SAID]"), "Mail: took 1. The mailbox closed.")
+
+    if problems:
+        for p in problems:
+            print("FAIL " + p)
+        sys.exit(1)
+    print("mailbox: open from the mail interaction's show to its hide; Take all as Blizzard's Open All; "
+          "the house's noted as it lands; return and delete only for the mail at its place")
+
+
+if __name__ == "__main__":
+    main()

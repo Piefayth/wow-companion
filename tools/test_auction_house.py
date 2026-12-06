@@ -1,7 +1,7 @@
 """At an auctioneer the Auction tab stands in for Blizzard's window (python -I tools/test_auction_house.py;
 needs lupa).
 
-addon/WowCompanion_Bags/AuctionHouse.lua on a stand-in of the game, the window and Blizzard's frame
+addon/WowCompanion_Bags/StandIn.lua and AuctionHouse.lua on a stand-in of the game, the window and Blizzard's frame
 (player/research/auction-replacement-plan-2026-12-05.md, section 7: each step as measured live):
   - the house opening, out of a fight: our panel's attributes set from their frame (on their corner,
     always fitting) and the window at least their size BEFORE it is shown; the tab's stack at its
@@ -26,7 +26,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-FILE = os.path.join(ROOT, "addon", "WowCompanion_Bags", "AuctionHouse.lua")
+BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
+FILES = [os.path.join(BAGS, "StandIn.lua"), os.path.join(BAGS, "AuctionHouse.lua")]
 
 GAME = r"""
 LOG = {}
@@ -112,18 +113,22 @@ def main():
         if got != expect:
             problems.append("%s:\n    got    %r\n    wanted %r" % (name, got, expect))
 
-    code = open(FILE, encoding="utf-8").read()
+    codes = [open(f, encoding="utf-8").read() for f in FILES]
+
+    def load(lua):
+        for c in codes:
+            lua.execute(c)
 
     # with no Companion window: nothing
     lua = luagame.runtime()
     lua.execute(GAME)
-    lua.execute(code)
+    load(lua)
     want("no Companion window: no frame made", lua.eval("FRAMES"), 0)
 
     lua = luagame.runtime()
     lua.execute(GAME)
     lua.execute("WC.Companion = COMPANION()")
-    lua.execute(code)
+    load(lua)
     take = lua.eval("TAKE")
 
     # the house opens: placed and sized before it is shown, the Counter, the tab, shown, unseen, out of the cycle

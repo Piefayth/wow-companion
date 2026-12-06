@@ -280,6 +280,10 @@ UNITS, LASTS, ASKED_LOOKS = {}, {}, {}
 LOOK = nil
 PENDING = nil
 MAILOPEN = false
+WC.Mail = {
+	Waiting = function() return { live = MAILOPEN, rows = { { kind = "sold", id = 2318, units = 10, money = 1045 } }, money = 1045 } end,
+	Open = function() return MAILOPEN end,
+}
 WC.Trade = {
 	-- a look of an item: the one a Buy page was given; else every item was looked at two minutes ago
 	-- (fresh enough to post against, too old to draw as live) until NOLOOKS says the house has not
@@ -294,8 +298,7 @@ WC.Trade = {
 	Browsed = function() return OPEN and BROWSED or {} end,
 	Posting = function() return POSTING end, Posted = function() return POSTED end, PostRefusal = function() return REFUSAL end,
 	Listings = function() return LISTINGS or {} end,
-	Waiting = function() return { live = MAILOPEN, rows = { { kind = "sold", id = 2318, units = 10, money = 1045 } }, money = 1045 } end,
-	MailOpen = function() return MAILOPEN end, Pending = function() return PENDING end, Refusal = function() return nil end,
+	Pending = function() return PENDING end, Refusal = function() return nil end,
 	CancelPurchase = function(why) CANCELLED = why end, Fund = function() return nil end,
 	Me = function() return "Test Character" end, Record = function() return RECORD or {} end,
 	Lengths = function() return { "12 Hours", "24 Hours", "48 Hours" } end,

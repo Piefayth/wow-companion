@@ -1,8 +1,8 @@
 -- Trading at the auction house (docs/proposals/ah-trading.md): one buy, one post,
--- the player's listings and their cancel, one mail collect, and one record of
+-- the player's listings and their cancel, and one record of
 -- what happened. Starting a purchase, posting, bidding and cancelling need the
--- player's press; confirming a quoted commodity price, asking for the listings
--- and taking mail work from code (measured 2026-11-29). Every notice is the
+-- player's press; confirming a quoted commodity price and asking for the listings
+-- work from code (measured 2026-11-29). The mail is Mail.lua's. Every notice is the
 -- house's answer, never the request.
 --
 -- WowCompanionMarketDB.trades["First Last"], forward only, each { at, ev, house, ... }:
@@ -20,7 +20,8 @@
 --   cancelled auction, id, units, total (the listing's, as the house gives it), cost
 --   expired   auction, id, units
 --   sold      auction, id, units, total (the listing's, as the house gives it)
---   collected kind (an invoice's: buyer, seller; returned; taken for an errand), id, count, money, name
+--   collected kind (an invoice's: buyer, seller; returned; taken for an errand), id, count, money, name,
+--             written by Mail.lua as each take lands
 --             (a seller's invoice is the sale: money after the cut, with the deposit back; a
 --             commodity listing sold out may never show as `sold`, measured 2026-11-30)
 --   plan, revise, close: the fund's positions (Ledger.lua)
@@ -59,15 +60,13 @@
 --   WC.Trade.Live(itemID, house)  what our pages' reads of the house hold of an item (asks nothing);
 --     LiveText the same as text; a look now is our files' alone (ReadModel.lua, the `look` message)
 --   WCAHCancel(auctionID)          one of the player's listings
---   WCMailCollect()                at a mailbox: every auction invoice's money and
---     items, and the items of this character's cancelled or expired posts
 
 local T = {}
 WC.Trade = T
 -- copper said as coins, each named ("3s10c"): how every text of ours says money
 T.Coins = WC.TradeLedger.Coins
 
-local house, mailOpen
+local house
 local cancel   -- { auction, id, units, total, cost, at } until the house answers
 local commodity = {} -- itemID -> whether the house sells it by quantity
 local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach)
@@ -225,6 +224,8 @@ local purchase = WC.PurchaseModel.New({
 -- only (nil: the one logged in): the other addons read the record through these, never the save
 function T.Me() return me() end
 function T.Record(who) return trades(who) end
+-- a line in this character's record (Mail.lua's collected)
+function T.Note(ev, t) return note(ev, t) end
 
 -- the purchase open: { id, n, limit, total (once priced), auctionID (a listing), state, at }
 function T.Pending() return purchase.Pending() end
@@ -248,7 +249,7 @@ end
 -- (a purchase waits in the mail).
 local function owns(id)
 	if C_Item.GetItemCount(id, true) > 0 then return true end
-	local mailAt = (WowCompanionMarketDB.mailAt or {})[me()] or 0
+	local mailAt = WC.Mail.OpenedAt() or 0
 	for _, t in ipairs(trades()) do
 		if t.ev == "bought" and t.id == id and t.at >= mailAt then return true end
 	end
@@ -428,162 +429,6 @@ local function onExpired(auctionID)
 	if p and not find("expired", auctionID) then note("expired", { auction = auctionID, id = p.id, units = p.units }) end
 end
 
--- Mail ---------------------------------------------------------------------
-
--- units of each item the house owes this character by mail: bought, or a post
--- cancelled or expired, less what was collected
-local function owed()
-	local out = {}
-	for _, t in ipairs(trades()) do
-		if t.ev == "bought" or t.ev == "cancelled" or t.ev == "expired" then out[t.id] = (out[t.id] or 0) + t.units
-		elseif t.ev == "collected" and t.id then out[t.id] = (out[t.id] or 0) - t.count end
-	end
-	return out
-end
-
-local collect -- { want = fn(id) or nil, took, wait = fn, since, refreshes, refresh, told, label }
-local loop = CreateFrame("Frame")
-loop:Hide()
-
-local function finish(why)
-	local c = collect
-	collect = nil
-	loop:Hide()
-	WC.Say(("Mail: took %d.%s"):format(c.took, why and (" " .. why) or ""))
-	if c.onDone then c.onDone() end
-end
-
-local function freeSlots()
-	local n = 0
-	for bag = 0, NUM_BAG_SLOTS do n = n + (C_Container.GetContainerNumFreeSlots(bag) or 0) end
-	return n
-end
-
--- the house's own returns ("Auction expired: %s", "Auction cancelled: %s"): taken whether
--- or not the record saw the post end (an expiry while logged out is never noted, so the
--- record owes nothing for it: 394 Tangy were left in the mail, 2026-12-04)
-local returnSubjects = {}
-for _, fmt in ipairs({ AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_REMOVED_MAIL_SUBJECT }) do
-	if type(fmt) == "string" then
-		local pat = fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
-		returnSubjects[#returnSubjects + 1] = "^" .. (pat:gsub("%%s", ".+"))
-	end
-end
-local function isReturn(subject)
-	if type(subject) ~= "string" then return false end
-	for _, p in ipairs(returnSubjects) do if subject:find(p) then return true end end
-	return false
-end
-
--- the next thing to take, and takes it: true when it did
-local function takeNext(c)
-	local due = not c.want and owed()
-	local shown = GetInboxNumItems()
-	for i = 1, shown do
-		local _, _, _, subject, cash, _, _, items = GetInboxHeaderInfo(i)
-		local returned = not c.want and isReturn(subject)
-		-- as Blizzard's mail window reads an invoice: its text first
-		local kind, itemName, count
-		if not c.want and select(5, GetInboxText(i)) then
-			kind, itemName, _, _, _, _, _, _, _, _, count = GetInboxInvoiceInfo(i)
-		end
-		if kind and cash and cash > 0 then
-			note("collected", { kind = kind, name = itemName, count = count, money = cash })
-			local before = GetMoney()
-			TakeInboxMoney(i)
-			c.wait = function() return GetMoney() ~= before end
-			return true
-		end
-		for a = 1, items and ATTACHMENTS_MAX_RECEIVE or 0 do
-			local _, id, _, n = GetInboxItem(i, a)
-			local take
-			if c.want then take = id and c.want(id)
-			else take = id and (kind == "buyer" or returned or (due[id] or 0) > 0) end
-			if take then
-				if freeSlots() == 0 then return finish("Your bags are full.") end
-				note("collected", { kind = kind or (c.want and "taken" or "returned"), id = id, count = n })
-				local before = C_Item.GetItemCount(id)
-				TakeInboxItem(i, a)
-				c.wait = function() return C_Item.GetItemCount(id) ~= before end
-				return true
-			end
-		end
-	end
-end
-
-local at = 0
-loop:SetScript("OnUpdate", function(_, dt)
-	at = at + dt
-	if at < 0.25 or not collect then return end
-	at = 0
-	local c = collect
-	if not mailOpen then return finish("The mailbox closed.") end
-	if c.wait then
-		if c.wait() or GetTime() - c.since > 3 then c.wait = nil end
-		return
-	end
-	c.since = GetTime()
-	if takeNext(c) then c.took, c.refreshes = c.took + 1, 0 return end
-	if not collect then return end
-	-- nothing to take in the shown mails: more past them, once the server lets us ask
-	-- (twice found nothing new: what is left is not in the mail)
-	local shown, total = GetInboxNumItems()
-	if total > shown and c.refreshes < 2 then
-		if not c.told then c.told = true WC.Say("Mail: waiting for the server to show the mail past the first 50.") end
-		if C_Mail.CanCheckInbox() and GetTime() - (c.refresh or 0) > 5 then
-			c.refresh, c.refreshes = GetTime(), c.refreshes + 1
-			CheckInbox()
-		end
-		return
-	end
-	finish()
-end)
-
--- At a mailbox: want(itemID) -> take that attachment (nil: the auction house's
--- mail, as WCMailCollect says). onDone() when nothing is left to take.
-function T.Collect(want, onDone)
-	if not mailOpen then return WC.Say("Mail: open a mailbox first.") end
-	if collect then return end
-	collect = { want = want, onDone = onDone, took = 0, refreshes = 0, since = GetTime() }
-	loop:Show()
-end
-
--- whether a mailbox is open
-function T.MailOpen() return mailOpen == true end
--- the mailbox as the game shows it now: its mails, in MailModel's shape, and how many the server
--- has not shown yet
-local function readInbox()
-	local inbox = {}
-	local shown, total = GetInboxNumItems()
-	for i = 1, shown do
-		local _, _, _, subject, cash, _, _, items = GetInboxHeaderInfo(i)
-		local m = { returned = isReturn(subject), money = cash, items = {} }
-		if select(5, GetInboxText(i)) then
-			local kind, itemName, _, _, _, _, _, _, _, _, count = GetInboxInvoiceInfo(i)
-			m.invoice, m.name, m.count = kind, itemName, count
-		end
-		for k = 1, items and ATTACHMENTS_MAX_RECEIVE or 0 do
-			local _, id, _, n = GetInboxItem(i, k)
-			if id then m.items[#m.items + 1] = { id = id, n = n } end
-		end
-		inbox[#inbox + 1] = m
-	end
-	return inbox, math.max(0, (total or shown) - shown)
-end
--- each reading of the open mailbox kept, this character's: what is left in it when it closes is
--- the last one (MailModel.Waiting's seen)
-local function keepReading()
-	local inbox, more = readInbox()
-	WowCompanionMarketDB.mailSeen = WowCompanionMarketDB.mailSeen or {}
-	WowCompanionMarketDB.mailSeen[me()] = { at = time(), rows = WC.MailModel.Read(inbox).rows, more = more }
-end
--- what the mail holds of the house's (MailModel.lua): the mailbox's own while it is open, else
--- its last reading and what the record says came since
-function T.Waiting()
-	local db = WowCompanionMarketDB
-	return WC.MailModel.Waiting(mailOpen and (readInbox()) or nil, trades(), (db.mailSeen or {})[me()], (db.mailAt or {})[me()], WC.House.Pays)
-end
-
 -- Reading the record -------------------------------------------------------
 
 -- every character's purchases and cancels at a house between two times, for the
@@ -702,13 +547,11 @@ function T.Posting() return posting.post end
 function T.Posted() return posting.last end
 function T.PostRefusal() return posting.refusal end
 function WCAHCancel(auctionID) T.Cancel(auctionID) end
-function WCMailCollect() T.Collect() end
 
 -- The events ---------------------------------------------------------------
 
 local f = CreateFrame("Frame")
-for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
-	"ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED", "COMMODITY_SEARCH_RESULTS_UPDATED",
+for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED", "COMMODITY_SEARCH_RESULTS_UPDATED",
 	"COMMODITY_SEARCH_RESULTS_ADDED", "AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
 	"COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_SHOW_ERROR",
 	"AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "AUCTION_HOUSE_POST_WARNING",
@@ -716,7 +559,7 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "PLAYER_INTER
 	"AUCTION_HOUSE_THROTTLED_MESSAGE_SENT", "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED",
 	"AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED",
 	"AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "ITEM_KEY_ITEM_INFO_RECEIVED", "OWNED_AUCTIONS_UPDATED",
-	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_MONEY", "MAIL_INBOX_UPDATE",
+	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_MONEY",
 	"AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE" }) do
 	f:RegisterEvent(e)
 end
@@ -743,21 +586,6 @@ f:SetScript("OnEvent", function(_, event, a, b)
 		WowCompanionMarketDB.postTrace = nil -- the one-post trace before the record held every step
 		WowCompanionMarketDB.gold = WowCompanionMarketDB.gold or {}
 		WowCompanionMarketDB.gold[me()] = GetMoney()
-	elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" or event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
-		-- the mailbox open and shut as Blizzard's own mail frame learns it (MailFrame.lua registers
-		-- this interaction, never MAIL_SHOW and MAIL_CLOSED: on those our truth stayed open at the
-		-- auction house with the mailbox long shut, read live 2026-12-05)
-		if a ~= Enum.PlayerInteractionType.MailInfo then return end
-		mailOpen = event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW"
-		if mailOpen then
-			-- the mailbox read as it stands now: its own update may have come before this show (it
-			-- is then the only reading of this opening, and without one what waits is "unknown")
-			keepReading()
-			WowCompanionMarketDB.mailAt = WowCompanionMarketDB.mailAt or {}
-			WowCompanionMarketDB.mailAt[me()] = time()
-		end
-	elseif event == "MAIL_INBOX_UPDATE" then
-		if mailOpen then keepReading() end
 	elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
 		-- the house's refusal answers whichever press is waiting, an outstanding post first
 		if not answered then purchase.Event(event, a) end

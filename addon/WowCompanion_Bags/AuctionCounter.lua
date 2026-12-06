@@ -40,7 +40,7 @@ local HOUSE_ICON = { Horde = [[Interface\Icons\INV_BannerPVP_01]], Alliance = [[
 -- the tab's lights, on every place: at the house, at the mailbox
 local HOUSE_LIGHT = [[Interface\Icons\INV_Hammer_15]]
 local function lights()
-	return { { icon = HOUSE_LIGHT, on = open() }, { icon = COLLECT_ICON, on = T().MailOpen() } }
+	return { { icon = HOUSE_LIGHT, on = open() }, { icon = COLLECT_ICON, on = WC.Mail.Open() } }
 end
 
 -- the ladder of one item as the house was last seen: a live look in the last minute, else the read
@@ -471,16 +471,16 @@ end
 local collect = { id = "collect", title = "Collect", empty = "Nothing waiting", layout = "full",
 	icon = function() return COLLECT_ICON end }
 function collect.head()
-	local w = T().Waiting()
+	local w = WC.Mail.Waiting()
 	if w.unknown then return gold(), ("unknown   %s"):format(ago(w.asOf)) end
 	return gold(), w.live and "live" or ago(w.asOf)
 end
 function collect.items()
-	local w = T().Waiting()
+	local w = WC.Mail.Waiting()
 	local out = {}
 	if #w.rows > 0 then
 		local row = { key = "all", name = "Take all", detail = ("%s and %d items"):format(money(w.money), #w.rows) }
-		if T().MailOpen() then row.press = { words = "Take all", fn = function() WCMailCollect() end } end
+		if WC.Mail.Open() then row.press = { words = "Take all", fn = function() WCMailCollect() end } end
 		out[1] = row
 	end
 	local first = {}
@@ -574,7 +574,7 @@ function counter.items()
 	local mine = {}
 	if active > 0 then mine[#mine + 1] = ("%d up"):format(active) end
 	if sold > 0 then mine[#mine + 1] = ("%d sold"):format(sold) end
-	local w = T().Waiting()
+	local w = WC.Mail.Waiting()
 	local out = { scanRow() }
 	out[1].label = "AT THE HOUSE"
 	out[#out + 1] = { key = "selling", name = "Sell", detail = post > 0 and ("%d to post"):format(post) or "none",
@@ -782,7 +782,7 @@ function behind.buying(lines)
 end
 function behind.collect(lines)
 	itemTable(lines, "money")
-	local w = T().Waiting()
+	local w = WC.Mail.Waiting()
 	local LABEL = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK" }
 	local last
 	if #w.rows == 0 then
