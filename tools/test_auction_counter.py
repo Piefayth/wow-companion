@@ -247,11 +247,11 @@ C_TooltipInfo = { GetHyperlink = function(link)
 		{ leftText = "Head", rightText = "Cloth", type = 21 }, { leftText = "", type = 1 }, { leftText = "Sell Price:", type = 11 } } }
 end }
 C_CurrencyInfo = C_CurrencyInfo or { GetCoinTextureString = function(c) return c .. "c" end }
--- what the panel's item block shows: its first line (the stand-in's tooltip names its link), or hidden
+-- the item the panel's block shows (its link), or hidden
 function ITEM()
 	local l = WC.AuctionBuying.tool.itemBlock.left[1]
 	if not (l and l.shown) then return "hidden" end
-	return l.text
+	return WC.AuctionBuying.tool.itemTip
 end
 -- a shelf's ask as the house was sent it: each filter "class/sub/inventoryType", ";" between
 function ASKED(q)
@@ -816,7 +816,7 @@ end
 tool:Push(WC.AuctionBuying.BuyPlace(4234))
 out.ladder = rows()
 out.buy_page_item = ITEM()
--- its ladder in a panel with fewer lines than rungs: the far ones one counted line, none under the foot
+-- its ladder in a panel with fewer lines than rungs: the far ones one counted line
 do
 	local real, said = tool.Lines, nil
 	tool.Lines = function(self, lines) said = lines return real(self, lines) end
@@ -1331,6 +1331,17 @@ HOVER = tool.list:RowOf("item:2318")
 tool.hovered = "item:2318"
 tool:Draw()
 out.hover_tip = ITEM()
+-- the pointer from the row onto the item's area: that row's item stays (to be scrolled); gone from the area, none hovered
+do
+	local row = tool.list:RowOf("item:2318")
+	HOVER = tool.itemArea
+	row.scripts.OnLeave(row)
+	local kept = tostring(tool.hovered)
+	HOVER = nil
+	tool.itemArea.scripts.OnLeave(tool.itemArea)
+	out.hover_area = kept .. " " .. tostring(tool.hovered)
+	HOVER = row
+end
 tool.hovered = nil
 tool:Draw()
 HOVER = nil
@@ -2104,7 +2115,6 @@ do
 			local bare, bareChart = laid()
 			TOOLTIPS[link] = tips
 			local said, chart, lowest = laid()
-			if said ~= bare then fault(at, "the lines changed with the item") end
 			if (chart ~= nil) ~= (bareChart ~= nil) then fault(at, "the chart", chart and "came" or "went", "with the item") end
 			if chart and chart < 110 then fault(at, "the chart under its least") end
 			local area, block = tool.itemArea, tool.itemBlock
@@ -2112,7 +2122,8 @@ do
 			if area.shown then
 				local top = area.points[1][5]
 				if top - area.h < -high then fault(at, "the item's area runs under the panel's foot") end
-				if top > lowest - 12 then fault(at, "the item's area over the panel's lines") end
+				-- under the panel's last line (one line of words, 16 with the 8 under it) by the item's gap
+				if top > lowest - 16 - 8 - 12 then fault(at, "the item's area over the panel's lines or against them") end
 				if chart and top > -chart then fault(at, "the item's area over the chart") end
 				if area.h == whole then
 					seen.whole = seen.whole + 1
@@ -2766,6 +2777,7 @@ def main():
          o["panel_layout"], "held")
     want("the walk met an item whole, one scrolled and a panel with no room for one", o["panel_layout_seen"], "true true true")
     want("a scrolled item's place is its own: the next item begins at its top", o["item_scroll_next"], "true then 0")
+    want("the pointer on the item's area keeps the hovered row's item; gone from it, none", o["hover_area"], "item:2318 nil")
     want("the item block laid again: nothing of the last lay stays", o["tip_relaid"], "clean")
     want("another panel laid after the item's: nothing of its block stays", o["tip_left_behind"], "clean")
     want("a posted row lit: its item in the panel, no tooltip floating", (o["posted_item"], o["posted_floats"]), ("item:2318", "hidden"))

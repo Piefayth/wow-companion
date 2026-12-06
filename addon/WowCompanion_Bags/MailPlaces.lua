@@ -50,6 +50,8 @@ local function keyOf(m) return ("mail:%d:%s:%s"):format(m.index, tostring(m.send
 -- A mail as the side shows it, whole (the player, 2026-12-06: "probably could preview the whole mail";
 -- "right side needs work": redesigned with a Fable critic), in the Counter's own table part (units and
 -- worth, striped, in its container), headed by what the mail is, its days left at the head's right:
+--   (In the inbox a mail of the house's with one item is that item's row, the panel's block naming
+--   it: its side then says the item's Units and Worth as facts, no table and never its name again.)
 --   BOUGHT: the item, its units and worth; Seller; Each (more than one); Paid, ruled.
 --   SOLD: the item; Buyer; Sale; Deposit; Cut (red); Received, ruled. A sale pending: Coming and At in
 --     place of Received. Blizzard's own invoice, in its order (MailFrame.lua's OpenMail_Update).
@@ -285,12 +287,14 @@ local KINDS = { { "SOLD", function(m) return m.invoice == "seller" or m.invoice 
 	{ "CAME BACK", function(m) return m.returned and not m.invoice end }, { "MAIL", function() return true end } }
 local function mailRow(m)
 	local first = m.items[1]
-	-- a mail of one item is that item's row (its block in the panel); of several, the mail's alone
-	local row = { key = keyOf(m), icon = first and first.icon or m.icon, tip = #m.items == 1 and "item:" .. first.id or nil, m = m,
+	local row = { key = keyOf(m), icon = first and first.icon or m.icon, m = m,
 		go = mailPlace(m), dim = m.cod > GetMoney() }
 	-- the house's by what it carries; an outbid's refund (no item) by its sender and subject
 	if m.house and (m.name or first) then
 		row.name = itemWords(m.name or first.name, m.count or first.n)
+		-- a mail of the house's with one item is that item's row: named by it, its block in the panel
+		-- (and so its side never names it again); a letter, or a mail of several, is no one item's
+		if #m.items == 1 then row.tip = "item:" .. first.id end
 	else
 		row.name, row.detail = m.sender or "?", m.subject
 	end
@@ -385,7 +389,7 @@ function inbox.panel(t, item)
 	if item and item.key == "all" then return t:Lines(takeAllLines()) end
 	if item and item.e then return t:Lines({ { text = item.e.text or "", kind = "title" } }) end
 	if not m then return t:Lines({}) end
-	t:Lines(mailLines(t, m, #m.items == 1))
+	t:Lines(mailLines(t, m, item.tip ~= nil))
 end
 
 -- Send ---------------------------------------------------------------------------------------------

@@ -2200,7 +2200,11 @@ for i = 1, 11 do
 end
 C_Item.GetItemInfo = function(id) return HIDDEN("Claimed Cloth"), HIDDEN("link"), HIDDEN(2), HIDDEN(25), HIDDEN(20), HIDDEN("Armor"), HIDDEN("Leather"),
 	HIDDEN(1), HIDDEN("INVTYPE_HEAD"), HIDDEN(1), HIDDEN(3129) end
+local load, loads = C_Item.RequestLoadItemDataByID, 0
+C_Item.RequestLoadItemDataByID = function(...) loads = loads + 1 return load(...) end
 if #read("every answer hidden") ~= 0 then problems[#problems + 1] = "every answer hidden: an item is shown" end
+if loads ~= 0 then problems[#problems + 1] = "a hidden name: the item asked for as if it had not come (a draw at each answer, each asking again)" end
+C_Item.RequestLoadItemDataByID = load
 C_Item.GetItemInfo = function() return info(159) end
 -- the tooltip: whole, its lines, each line, and each part of each line
 C_TooltipInfo.GetHyperlink = function() return HIDDEN(coloured()) end
@@ -2223,8 +2227,10 @@ for i = 1, n do
 		end
 		local what = ("line %d's %s hidden"):format(i, part)
 		local lines = read(what)
-		if i > 1 and (part == "leftText" or part == "line") and whole[1] and not (lines[1] and lines[1].left == whole[1].left) then
-			problems[#problems + 1] = what .. ": the item's name lost with it"
+		-- the head is the item's own name whatever line is hidden, the tooltip's first too (the next
+		-- line was taken for the name)
+		if not (lines[1] and lines[1].left == "Claimed Cloth") then
+			problems[#problems + 1] = what .. ": the head says " .. tostring(lines[1] and lines[1].left)
 		end
 	end
 end

@@ -888,17 +888,19 @@ end
 -- A line with a right side is a label and its value (the label quiet); a line the game colours red
 -- (a requirement not met: its own red, exactly) is a muted brick; every other colour of the
 -- tooltip's is dropped. What a vendor pays for one is the last line.
--- Style.ItemTip(link) -> its lines, { left, right, red, quiet }, the first its name (colour: its
--- quality's), with lines.icon and lines.kind (the head's small line) ({} until the game has sent the
+-- Style.ItemTip(link) -> its lines, { left, right, red }, the first its name (the game's own for
+-- the item, in the colour of the tooltip's first line: its quality's), with lines.icon and lines.kind (the head's small line) ({} until the game has sent the
 -- item: asked for it, GET_ITEM_INFO_RECEIVED tells). It reads the game itself (the item's info, its
 -- tooltip, a sum's coins), outside the Compendium's Game.lua and so outside tools/luarules.py's
 -- game-read rule, by that file's rule: every answer passes shown(), tipText() or tipColour() before
 -- any use, so what the game hides (secret, in a fight or an instance) is unknown and left out, never
--- compared, joined or indexed (no name: no item; no level, picture or price: none said; a kind or
--- slot unknown: the tooltip's line saying it stays a line). tools/test_checklist_window.py
--- (HIDDEN_ITEM) hides each answer in turn. Style.TipHeight(lines, w) -> the block's height w wide;
+-- compared, joined or indexed (no name: no item, and none asked for, a hidden name being no item
+-- still to come; no level, picture or price: none said; a kind or slot unknown: the tooltip's line
+-- saying it stays a line). tools/test_checklist_window.py (HIDDEN_ITEM) hides each answer in turn.
+-- Style.TipHeight(lines, w) -> the block's height w wide; Style.TipLeast(lines, w) -> the least of
+-- it that says anything, its head and the two lines under it (a room lower than that shows none);
 -- Style.TipBlock(owner) -> block, block:Set(lines, x, top, w) from owner's top left, block:Hide().
-Style.TIP_LINE, Style.TIP_PAD = 20, 8
+Style.TIP_LINE = 20
 Style.TIP_QUIET = 0.82 -- a quality's colour toward the page's own level (pure green is the loudest thing on a page)
 Style.TIP_BRICK = { 0.72, 0.36, 0.30 } -- a requirement not met
 local TIP_ICON, TIP_GAP, TIP_HEAD = 36, 10, 10 -- the head's picture, its words from it, the facts under the head
@@ -923,8 +925,11 @@ end
 function Style.ItemTip(link)
 	local lines = {}
 	local ok, name, _, _, level, _, _, kind, _, slot, icon, sell = pcall(C_Item.GetItemInfo, link)
-	if not (ok and tipText(name)) then
-		pcall(C_Item.RequestLoadItemDataByID, link)
+	local given = name
+	name = ok and tipText(given)
+	if not name then
+		-- asked for only when the game has none to give yet (nil), never when it hides the one it has
+		if ok and given == nil then pcall(C_Item.RequestLoadItemDataByID, link) end
 		return lines
 	end
 	local kinds = {}
@@ -942,11 +947,15 @@ function Style.ItemTip(link)
 	local got, data = pcall(C_TooltipInfo.GetHyperlink, link, nil, nil, true)
 	data = got and shown(data)
 	local list = type(data) == "table" and shown(data.lines)
-	for _, line in ipairs(type(list) == "table" and list or {}) do
+	for i, line in ipairs(type(list) == "table" and list or {}) do
 		line = shown(line)
 		local left = type(line) == "table" and tipText(line.leftText)
 		local what = left and shown(line.type)
-		if left and not (what and TIP_SKIP[kinds[what]]) then
+		if i == 1 then
+			-- the tooltip's first line is the item's name: the head says the name the game gave for the
+			-- item, in that line's colour (the line hidden, the next is never taken for the name)
+			lines[1] = { left = name, colour = type(line) == "table" and tipColour(line.leftColor) or nil }
+		elseif left and not (what and TIP_SKIP[kinds[what]]) then
 			local right, colour = tipText(line.rightText), tipColour(line.leftColor)
 			if #lines > 0 and heads[left] and (right == nil or heads[right]) then
 				said[#said + 1] = left
@@ -959,7 +968,6 @@ function Style.ItemTip(link)
 	if #lines == 0 then return lines end
 	level, sell, icon = shown(level), shown(sell), shown(icon)
 	if type(level) == "number" and level > 0 then table.insert(said, 1, ("Item Level %d"):format(level)) end
-	lines[1].right = nil
 	lines.kind = #said > 0 and table.concat(said, "   ") or nil
 	lines.icon = (type(icon) == "number" or type(icon) == "string") and icon or nil
 	local coins = type(sell) == "number" and sell > 0 and tipText(select(2, pcall(C_CurrencyInfo.GetCoinTextureString, sell)))
@@ -986,12 +994,14 @@ end
 local function tipLineHigh(l, w)
 	return math.max(Style.TIP_LINE, tipHigh(Style.FONT.row, l.left, not l.right and w or nil) + 4)
 end
-function Style.TipHeight(lines, w)
+local function tipHighTo(lines, w, last)
 	if #lines == 0 then return 0 end
 	local h = tipHeadHigh(lines, w) + (#lines > 1 and TIP_HEAD or 0)
-	for i = 2, #lines do h = h + tipLineHigh(lines[i], w) end
+	for i = 2, math.min(last, #lines) do h = h + tipLineHigh(lines[i], w) end
 	return h
 end
+function Style.TipHeight(lines, w) return tipHighTo(lines, w, #lines) end
+function Style.TipLeast(lines, w) return tipHighTo(lines, w, 3) end
 function Style.TipBlock(owner)
 	local block = { left = {}, right = {} }
 	local function words(set, i, face)

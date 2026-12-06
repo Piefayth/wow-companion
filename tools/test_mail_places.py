@@ -182,7 +182,7 @@ do
 	-- again); a mail of several is no one item's
 	local tips = {}
 	for _, it in ipairs(tool.items) do
-		if it.key == "mail:3:Horde Auction House:Auction expired: Stranglekelp" or it.key == "mail:6:Bank Alt:gold" then tips[#tips + 1] = tostring(it.tip) end
+		if it.key == "mail:3:Horde Auction House:Auction expired: Stranglekelp" or it.key == "mail:6:Bank Alt:gold" or it.key == "mail:4:Trader Joe:Your belt" then tips[#tips + 1] = tostring(it.tip) end
 	end
 	out.mail_tips = table.concat(tips, ",")
 	out.letter_wraps = LAST_LINES[#LAST_LINES].wrap == true and LAST_LINES[3].wrap == true
@@ -383,7 +383,7 @@ def main():
     want("Take all's press", (o["all_words"], o["all_call"]), ("Take all", "collect all"))
     want("a bought mail's side: what, how many, worth, the seller, each and paid; its chart", (o["side_bought"], o["side_bought_chart"]),
          ("BOUGHT=29 d|Units=20|Worth=3600c|Seller=Seller Sam|Each=200c|Paid=4000c", True))
-    want("a mail of one item is its item's row, one of several no item's: the block names the one, the lines never", o["mail_tips"], "item:3820,nil")
+    want("a mail of the house's with one item is its item's row; a letter with one attachment and a mail of several are no item's", o["mail_tips"], "item:3820,nil,nil")
     want("a sold mail's side: Blizzard's invoice in its order", o["side_sold"],
          "SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Received=1065c")
     want("a sale pending: Coming and At", o["side_pending"],

@@ -82,7 +82,6 @@ local CHART_LEAST = 110 -- the least a panel's chart is worth drawing at
 local LINE_PITCH = 24 -- a panel's line and the room under it
 local TIP_GAP = 24 -- a row's item tooltip from the header band's right end: clear of the window's border
 local ITEM_GAP = 12 -- the panel's item block under its lines
-local ITEM_LEAST = 2 * S.TIP_PAD + 3 * S.TIP_LINE -- the least of a longer block that is shown: its name and two lines
 local tools = {}
 -- seconds cross is held for a press that spends or undoes at the house: a buy, an errand's buy, a
 -- cancel (the player: the cancel 2026-12-05, every buy 2026-12-06: never a tap)
@@ -246,14 +245,20 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- lines keep their room, then the chart its least; the item has what they leave, whole where
 	-- that holds it (the chart then takes the rest), else that much of it, the rest scrolled to
 	-- within its area (the wheel; a shade at its foot while more is under it), and none where that
-	-- is under ITEM_LEAST. A long tooltip never moves a line or the chart (the player's photo of a
-	-- pattern on Sell, 2026-12-06: "big tooltips explode your layout").
+	-- is under the block's least (Style.TipLeast). A long tooltip takes no line from the panel and
+	-- never the chart's least (the player's photo of a pattern on Sell, 2026-12-06: "big tooltips
+	-- explode your layout"). With the mouse the row hovered stays the one shown while the pointer is
+	-- over the item's area, so its item can be scrolled.
 	local itemArea = CreateFrame("ScrollFrame", nil, detail)
 	local itemPage = CreateFrame("Frame", nil, itemArea)
 	itemPage:SetSize(1, 1)
 	itemArea:SetScrollChild(itemPage)
 	itemArea:Hide()
-	local itemMore = detail:CreateTexture(nil, "OVERLAY")
+	-- the shade over the item's last lines: a frame over the area's page (a texture of the panel's
+	-- own would lie under the page's words)
+	local itemShade = CreateFrame("Frame", nil, detail)
+	itemShade:SetFrameLevel(itemArea:GetFrameLevel() + 5)
+	local itemMore = itemShade:CreateTexture(nil, "OVERLAY")
 	itemMore:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
 	itemMore:SetPoint("BOTTOMLEFT", itemArea, "BOTTOMLEFT")
 	itemMore:SetPoint("BOTTOMRIGHT", itemArea, "BOTTOMRIGHT")
@@ -268,6 +273,14 @@ function WC.ToolPage(p, home, name, messages, events)
 		itemMore:SetShown(to < most)
 	end
 	itemArea:EnableMouseWheel(true)
+	-- the pointer gone from the item's area: no row is hovered (a row it goes onto says so itself)
+	itemArea:EnableMouse(true)
+	itemArea:SetScript("OnLeave", function()
+		if tool.hovered then
+			tool.hovered = nil
+			tool:Later()
+		end
+	end)
 	itemArea:SetScript("OnMouseWheel", function(self, delta) itemScroll(self:GetVerticalScroll() - delta * 2 * S.TIP_LINE) end)
 	local itemLaid -- the item its area last showed: another begins at its top
 	-- the item's area from y down, high tall (nil: none)
@@ -315,7 +328,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			local whole = S.TipHeight(self.itemLines, self.detailWidth - 6)
 			local gap = (#list > 0 or charted) and ITEM_GAP or 0
 			high = math.min(whole, spare - gap)
-			if high < math.min(whole, ITEM_LEAST) then
+			if high < S.TipLeast(self.itemLines, self.detailWidth - 6) then
 				high = nil
 			else
 				foot, spare = foot - gap, spare - gap - high
@@ -574,6 +587,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		if item.go and not item.press then tool:Push(item.go) end
 	end
 	local function hover(item)
+		-- the pointer gone from a row onto the item's area: that row's item stays (to be scrolled)
+		if not item and tool.itemArea:IsShown() and tool.itemArea:IsMouseOver() then return end
 		tool.hovered = item and item.key or nil
 		tool:Later()
 	end
