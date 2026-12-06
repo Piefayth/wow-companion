@@ -321,7 +321,7 @@ local reads = WC.ReadModel.New({
 })
 -- T.Look(itemID, onDone): onDone(text, look) once the house answered, or (text) with why not.
 -- T.Browse({ words, class, sub }): the house asked what it lists; T.Browsed() -> { [itemID] = { up, low,
--- at } } this visit, the bus saying AH_BROWSED as each batch lands. T.Fresh(itemID, seconds), T.Stale(itemID).
+-- at } } this visit, the bus saying AH_BROWSED as each browse ends. T.Fresh(itemID, seconds), T.Stale(itemID).
 -- T.Live(itemID, house) -> the newest look (any age), this visit's browse of it; T.LiveText(itemID, house)
 -- the same as text, each with its age.
 T.Look, T.Browse, T.Browsed, T.Fresh, T.Stale = reads.Look, reads.Browse, reads.Browsed, reads.Fresh, reads.Stale

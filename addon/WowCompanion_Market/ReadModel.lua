@@ -84,6 +84,14 @@ function R.New(g)
 	end
 
 	local pump
+	-- a browse ended (whole, unanswered, or refused): what it read joins Browsed() at once, and the bus
+	-- says AH_BROWSED once (a batch at a time, every page listing the catalogue was made again at each:
+	-- ten loading bars on one shelf, 2026-12-06)
+	local function endBrowse(o)
+		if not o.read then return end
+		for id, b in pairs(o.read) do browsed[id] = b end
+		g.send("AH_BROWSED")
+	end
 	-- the query out: unanswered (or its next batch unsent) in ANSWER seconds it ends, a look with what it
 	-- read, and the next waits for the throttle
 	local function arm()
@@ -96,6 +104,8 @@ function R.New(g)
 				local l = looking[o.look] and looking[o.look].got and g.looks(g.house())[o.look]
 				endLook(o.look, l and m.LookText(l)
 					or ("LOOK %d: the house did not answer in %d s."):format(o.look, R.ANSWER), l)
+			else
+				endBrowse(o)
 			end
 			pump()
 		end)
@@ -174,7 +184,7 @@ function R.New(g)
 	end
 
 	-- every item the house lists for query = { words, class, sub } (Blizzard's item class and subclass),
-	-- read into Browsed() as each batch lands; the newest waits while another query of ours is out
+	-- read into Browsed() once it has ended (every batch read); the newest waits while another query of ours is out
 	function m.Browse(query)
 		if not g.house() then return end
 		nextBrowse = query
@@ -267,7 +277,8 @@ function R.New(g)
 		pump()
 	end
 
-	local function readBrowse()
+	-- the browse's batches so far (the game's results hold every batch read), kept with the query
+	local function readBrowse(o)
 		local by = {}
 		for _, r in ipairs(g.ah.GetBrowseResults() or {}) do
 			local id = r.itemKey and r.itemKey.itemID
@@ -278,8 +289,7 @@ function R.New(g)
 				if r.minPrice and r.minPrice > 0 and (not b.low or r.minPrice < b.low) then b.low = r.minPrice end
 			end
 		end
-		for id, b in pairs(by) do browsed[id] = b end
-		g.send("AH_BROWSED")
+		o.read = by
 	end
 
 	-- the game's events; true when the event answered a query of ours
@@ -296,12 +306,23 @@ function R.New(g)
 			readLook(event, a)
 		elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
 			if not (out and out.browse) then return end
-			readBrowse()
+			local o = out
+			readBrowse(o)
 			moved = g.clock()
-			if g.ah.HasFullBrowseResults() then out = nil else out.more = true arm() end
+			if g.ah.HasFullBrowseResults() then
+				out = nil
+				endBrowse(o)
+			else
+				o.more = true
+				arm()
+			end
 			pump()
 		elseif event == "AUCTION_HOUSE_BROWSE_FAILURE" then
-			if out and out.browse then out = nil end
+			if out and out.browse then
+				local o = out
+				out = nil
+				endBrowse(o)
+			end
 			pump()
 		elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
 			pump()

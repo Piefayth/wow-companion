@@ -1221,6 +1221,31 @@ out.front_tip = recentKey and TIP(tool.list:RowOf(recentKey)) or "no recent row"
 tool.chosen = "shelves"
 tool:Draw()
 out.no_item_tip = GameTooltip.shown and "shown" or "hidden"
+-- a list made again (the house's answers joined, names come) is made behind the rows shown: no bar,
+-- never an empty page, once the list has rows (ten bars on one shelf, the player, 2026-12-06)
+tool:Home()
+tool:Push(WC.AuctionBuying.front)
+into("shelves")
+into("shelves:7")
+into("shelves:7:0")
+for _ = 1, 600 do
+	if tool:Top().progress(tool) == nil and #tool.items > 0 then break end
+	frames(1, "settle")
+end
+local ordered0 = cat.ordered
+for i = 1, 3 do
+	BROWSED[tool.items[i].id] = { up = 5, low = 10, at = NOW + i }
+	for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
+	frames(2, "joined")
+end
+local bars, emptied = 0, 0
+for _ = 1, 600 do
+	frames(1, "joined")
+	if tool:Top().progress(tool) then bars = bars + 1 end
+	if #tool.items == 0 then emptied = emptied + 1 end
+end
+out.remade = ("%d bars, %d empty, sorted again %s, rows %s"):format(bars, emptied, tostring(cat.ordered > ordered0), tostring(#tool.items > 0))
+BROWSED = {}
 out.whole_frames_end = #tool.list.rows
 tool:Home()
 tool:Push(WC.AuctionBuying.front)
@@ -1523,6 +1548,7 @@ def main():
     want("the page hidden: its tooltip gone", o["hidden_page_tip"], "hidden")
     want("a recent row on Buying's front has its item's tooltip", o["front_tip"], "item:" + str(o["front_tip"]).split(":")[-1])
     want("the cursor on a row with no item: no tooltip", o["no_item_tip"], "hidden")
+    want("a list made again behind its rows: no bar, never empty", o["remade"], "0 bars, 0 empty, sorted again true, rows true")
     if o["whole_end_draw"] > 8:
         problems.append("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"])
     if o["whole_end_ms"] > 8:

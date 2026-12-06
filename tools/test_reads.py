@@ -217,6 +217,29 @@ def scenarios():
     check("browse: the bus told", S.sent[1] == "AH_BROWSED")
     check("browse: its line in what is held", "BROWSED" in S.m.LiveText(2589) and "4611 up" in S.m.LiveText(2589))
 
+    # a browse of several batches: what it read joins Browsed() and the bus hears once, as it ends (a
+    # batch at a time remade every list showing the catalogue: ten loading bars on one shelf); one the
+    # house stops answering ends with what it read
+    lua, S = fresh_world()
+    S.m.Browse(lua.table(**{"class": 4, "sub": 0}))
+    S.browse(lua.table(lua.table(11970, 3, 2000)), False)
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    S.event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+    S.browse(lua.table(lua.table(11970, 3, 2000), lua.table(14312, 1, 40000)), False)
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+    check("batches: nothing joined while more are coming", len(S.sent) == 0 and S.m.Browsed()[11970] is None)
+    S.event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+    S.browse(lua.table(lua.table(11970, 3, 2000), lua.table(14312, 1, 40000), lua.table(9999, 2, 70)), True)
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+    check(f"batches: the bus told once, as the browse ended ({len(S.sent)})", len(S.sent) == 1 and S.m.Browsed()[9999].up == 2
+          and S.m.Browsed()[11970].up == 3)
+    lua, S = fresh_world()
+    S.m.Browse(lua.table(words="ring"))
+    S.browse(lua.table(lua.table(11970, 3, 2000)), False)
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    S.tick(R.ANSWER + 0.1)
+    check("batches: unanswered, it ends with what it read", len(S.sent) == 1 and S.m.Browsed()[11970].up == 3)
+
     # a silent house: the look ends after ANSWER seconds; the next waits for the throttle, then ends
     # unsent after WAIT seconds of nothing moving
     lua, S = fresh_world()

@@ -11,7 +11,7 @@
 -- of the catalogue's orders (sorted a slice a frame, background work), its rows made a slice a frame.
 -- A shelf's items have five views (Style.Chips: Usable, My level, Cheapest, Most sold, Name; gear
 -- opens on Usable). At the house, the house is asked too (WC.Trade.Browse): a kind's place entered,
--- Find's words let go of; its answers join the catalogue, and the shelves are Blizzard's classes and
+-- Find's words let go of; its answers join the catalogue as each browse ends, and the shelves are Blizzard's classes and
 -- kinds whatever the read held, so a house never read is browsed as well.
 local B = WC.AuctionBuy
 local X = {}
@@ -420,7 +420,7 @@ local function make(m, later, stop)
 		m.rows = {}
 		return geterrorhandler()(rows)
 	end
-	m.rows, m.items, m.counts = rows, items, counts
+	m.rows, m.items, m.counts, m.last = rows, items, counts, nil
 	if later then X.Lists() end
 end
 function makeOn(stop)
@@ -432,18 +432,23 @@ end
 -- A place listing items: set() -> its rows, made once a set of orders (cat.ordered) and kept
 -- A list of items has its views (viewed: the one it opens on): set(view) -> its rows, and whether
 -- they are items (a shelf above its leaves lists kinds, with no views)
+-- Rows made again (names come, the house's answers joined) are made behind the ones shown: the place
+-- shows its last rows until the new ones are done, and the bar only when it has none yet (each
+-- remaking showed the bar: ten on one shelf as names and answers came, 2026-12-06).
 local function listPlace(id, title, set, viewed)
 	local kept, view = {}, viewed
 	local function current()
 		if X.Reading() then return nil end
 		local m = kept[view or 1]
 		if not m or m.version ~= cat.version or m.ordered ~= cat.ordered or m.open ~= open() then
-			m = { version = cat.version, ordered = cat.ordered, open = open(), co = coroutine.create(function() return set(view) end) }
+			local last = m and (m.rows and m or m.last)
+			m = { version = cat.version, ordered = cat.ordered, open = open(), last = last,
+				co = coroutine.create(function() return set(view) end) }
 			kept[view or 1] = m
 			maker.m = m
 			make(m)
 		end
-		return m
+		return m.rows and m or m.last or m
 	end
 	return { id = id, title = title, lists = true, head = function() return money(GetMoney()), readAge() end,
 	views = viewed and function()
