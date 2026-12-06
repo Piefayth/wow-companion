@@ -132,6 +132,7 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/WowCompanion_Bags/`: a verdict per bag item, posting the bags, bag swap, make room, and the Auction tab (`BagsEvaluate.lua`)
 - `addon/WowCompanion_Errands/`: the errands the agents add, routed fastest, the tracker and the Errands tab (`Errands.lua`)
 - `addon/WowCompanion_Pins/`: pins on the minimap and world map; the pins and nav capabilities (`Pins.lua`)
+- `addon/WowCompanion_Nav/`: our own navigation: travel facts from the client's tables (flights, transports, lifts, entrances; `tools/nav/travel.py`) and the rules a flight follows (`Travel.lua`)
 - `addon/WowCompanion_Loot/`: loot tallies per creature, node, container and session from Harvest's records; tooltips (`Loot.lua`)
 - `addon/Harvest/`: a standalone journal of what play shows about the game, IDs and numbers only, in `HarvestDB` (`Core.lua`)
 - `addon/Harvest_Checklist/`: the Compendium tab: what Harvest saw and others claim, creatures' places solved, unwalked ground fogged (`Checklist.lua`)
