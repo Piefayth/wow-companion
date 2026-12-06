@@ -155,7 +155,7 @@ function R.New(g)
 			out, nextBrowse = { browse = q }, nil
 			g.ah.SendBrowseQuery({ searchString = q.words or "",
 				sorts = { { sortOrder = g.order.Price, reverseSort = false }, { sortOrder = g.order.Name, reverseSort = false } },
-				filters = {}, itemClassFilters = q.class and { { classID = q.class, subClassID = q.sub } } or {} })
+				filters = {}, itemClassFilters = q.filters or {} })
 			return sent()
 		end
 	end
@@ -204,7 +204,8 @@ function R.New(g)
 		end
 	end
 
-	-- every item the house lists for query = { words, class, sub } (Blizzard's item class and subclass),
+	-- every item the house lists for query = { words, filters } (filters: Blizzard's itemClassFilters, a
+	-- category's { classID, subClassID, inventoryType } each),
 	-- read into Browsed() once it has ended (every batch read, or the batch it had read when a newer browse
 	-- was asked); the newest waits while another query of ours is out
 	function m.Browse(query)

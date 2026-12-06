@@ -57,7 +57,7 @@ local function answered(key)
 	for _, r in ipairs((items[key.itemID] or { rows = {} }).rows) do if every or (r[2] or 0) == 0 then out[#out + 1] = r end end
 	return out
 end
-function ah.SendBrowseQuery(q) query("SendBrowseQuery", q.searchString) end
+function ah.SendBrowseQuery(q) S.browseSent = q query("SendBrowseQuery", q.searchString) end
 function ah.RequestMoreCommoditySearchResults(id) query("RequestMoreCommoditySearchResults", id) end
 function ah.RequestMoreItemSearchResults(key) query("RequestMoreItemSearchResults", key.itemID) end
 function ah.RequestMoreBrowseResults() query("RequestMoreBrowseResults") end
@@ -240,11 +240,18 @@ def scenarios():
     check("browse: the bus told", S.sent[1] == "AH_BROWSED")
     check("browse: its line in what is held", "BROWSED" in S.m.LiveText(2589) and "4611 up" in S.m.LiveText(2589))
 
+    # a shelf's ask goes out as Blizzard's category's: its filters the query's itemClassFilters
+    lua, S = fresh_world()
+    S.m.Browse(lua.eval("{ filters = { { classID = 4, subClassID = 0, inventoryType = 11 } } }"))
+    f = S.browseSent and S.browseSent.itemClassFilters
+    check("browse: a shelf's filters sent as the category's", f is not None and f[1] is not None and f[1].classID == 4
+          and f[1].subClassID == 0 and f[1].inventoryType == 11)
+
     # a browse of several batches: what it read joins Browsed() and the bus hears once, as it ends (a
     # batch at a time remade every list showing the catalogue: ten loading bars on one shelf); one the
     # house stops answering ends with what it read
     lua, S = fresh_world()
-    S.m.Browse(lua.table(**{"class": 4, "sub": 0}))
+    S.m.Browse(lua.table(words="ring"))
     S.browse(lua.table(lua.table(11970, 3, 2000)), False)
     S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     S.event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
@@ -265,11 +272,11 @@ def scenarios():
 
     # a browse with a newer one asked: it ends at the batch it has read, and the newer goes out
     lua, S = fresh_world()
-    S.m.Browse(lua.table(**{"class": 4, "sub": 0}))
+    S.m.Browse(lua.table(words="ring"))
     S.set("ready", False)
     S.browse(lua.table(lua.table(11970, 3, 2000)), False)
     S.event("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-    S.m.Browse(lua.table(**{"class": 4, "sub": 1}))
+    S.m.Browse(lua.table(words="band"))
     S.set("ready", True)
     S.event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
     check(f"newer: the older ended at its batch, the newer sent ({calls(S)})", calls(S) == ["SendBrowseQuery", "SendBrowseQuery"]

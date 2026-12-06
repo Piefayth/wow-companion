@@ -161,6 +161,40 @@ function B.ShelfOrder(a, b)
 	return (ia or 100 + a) < (ib or 100 + b)
 end
 
+-- A shelf's slot (an item's equip location, GetItemInfoInstant's): a robe is a chest, as Blizzard's
+-- shelves put it (Blizzard_AuctionData: each armour kind's Chest takes the robe's filter too)
+function B.SlotKey(equipLoc)
+	if equipLoc == "INVTYPE_ROBE" then return "INVTYPE_CHEST" end
+	return equipLoc
+end
+-- the inventory type (Enum.InventoryType) of each equip location, as the house's filters name them
+local INVENTORY = {
+	INVTYPE_HEAD = "IndexHeadType", INVTYPE_NECK = "IndexNeckType", INVTYPE_SHOULDER = "IndexShoulderType",
+	INVTYPE_BODY = "IndexBodyType", INVTYPE_CHEST = "IndexChestType", INVTYPE_WAIST = "IndexWaistType",
+	INVTYPE_LEGS = "IndexLegsType", INVTYPE_FEET = "IndexFeetType", INVTYPE_WRIST = "IndexWristType",
+	INVTYPE_HAND = "IndexHandType", INVTYPE_FINGER = "IndexFingerType", INVTYPE_TRINKET = "IndexTrinketType",
+	INVTYPE_WEAPON = "IndexWeaponType", INVTYPE_SHIELD = "IndexShieldType", INVTYPE_RANGED = "IndexRangedType",
+	INVTYPE_CLOAK = "IndexCloakType", INVTYPE_2HWEAPON = "Index2HweaponType", INVTYPE_BAG = "IndexBagType",
+	INVTYPE_TABARD = "IndexTabardType", INVTYPE_ROBE = "IndexRobeType", INVTYPE_WEAPONMAINHAND = "IndexWeaponmainhandType",
+	INVTYPE_WEAPONOFFHAND = "IndexWeaponoffhandType", INVTYPE_HOLDABLE = "IndexHoldableType", INVTYPE_AMMO = "IndexAmmoType",
+	INVTYPE_THROWN = "IndexThrownType", INVTYPE_RANGEDRIGHT = "IndexRangedrightType", INVTYPE_QUIVER = "IndexQuiverType",
+	INVTYPE_RELIC = "IndexRelicType",
+}
+-- A shelf's ask of the house, as Blizzard's category's (its itemClassFilters): { class, sub, slot }
+-- (a slot as B.SlotKey gives it) -> the filters, one a kind; a chest's takes the robe's too; nil for
+-- the shelves' front (no class: Blizzard's list asks nothing until a category is chosen)
+function B.Filters(ask, inventory)
+	if not (ask and ask.class) then return nil end
+	local function one(loc)
+		local name = INVENTORY[loc]
+		return { classID = ask.class, subClassID = ask.sub, inventoryType = name and inventory[name] or nil }
+	end
+	if not ask.slot then return { { classID = ask.class, subClassID = ask.sub } } end
+	local out = { one(ask.slot) }
+	if ask.slot == "INVTYPE_CHEST" then out[2] = one("INVTYPE_ROBE") end
+	return out
+end
+
 -- The house's named refusals (Enum.AuctionHouseError's names), in the row's words
 B.REFUSED = {
 	ItemNotFound = "Gone: sold or cancelled",

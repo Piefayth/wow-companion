@@ -314,7 +314,7 @@ local reads = WC.ReadModel.New({
 	fail = function(err) geterrorhandler()(err) end,
 })
 -- T.Look(itemID, onDone): onDone(text, look) once the house answered, or (text) with why not.
--- T.Browse({ words, class, sub }): the house asked what it lists; T.Browsed() -> { [itemID] = { up, low,
+-- T.Browse({ words, filters }): the house asked what it lists (filters: a category's itemClassFilters); T.Browsed() -> { [itemID] = { up, low,
 -- at } } this visit, the bus saying AH_BROWSED as each browse ends. T.Fresh(itemID, seconds), T.Stale(itemID).
 -- T.Live(itemID, house) -> the newest look (any age), this visit's browse of it; T.LiveText(itemID, house)
 -- the same as text, each with its age.

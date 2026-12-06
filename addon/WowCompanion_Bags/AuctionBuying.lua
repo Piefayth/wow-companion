@@ -10,8 +10,8 @@
 -- Every list is whole (Style.List makes frames only for the rows in view): a list is a walk down one
 -- of the catalogue's orders (sorted a slice a frame, background work), its rows made a slice a frame.
 -- A shelf's items have five views (Style.Chips: Usable, My level, Cheapest, Most sold, Name; gear
--- opens on Usable). At the house, the house is asked too (WC.Trade.Browse): a kind's place entered,
--- Find's words let go of; its answers join the catalogue as each browse ends, and the shelves are Blizzard's classes and
+-- opens on Usable). At the house, the house is asked too (WC.Trade.Browse): every shelf's place entered
+-- (a class, a kind, a slot: AuctionBuy's Filters, Blizzard's categories' filters), Find's words let go of; its answers join the catalogue as each browse ends, and the shelves are Blizzard's classes and
 -- kinds whatever the read held, so a house never read is browsed as well.
 local B = WC.AuctionBuy
 local X = {}
@@ -643,7 +643,10 @@ local function shelfName(class) return (C_Item.GetItemClassInfo and C_Item.GetIt
 local LEVELS = {
 	function(it) return it.class, shelfName(it.class) end,
 	function(it) return it.sub, C_Item.GetItemSubClassInfo and C_Item.GetItemSubClassInfo(it.class, it.sub) end,
-	function(it) return it.slot, _G[it.slot] end,
+	function(it)
+		local slot = B.SlotKey(it.slot)
+		return slot, _G[slot]
+	end,
 }
 local shelfRows
 -- A list's views (Style.Chips along its top, left and right): each a whole way of reading it.
@@ -685,14 +688,16 @@ local function shelfView(id)
 	local class = tonumber(id:match("^shelves:(%d+)") or "")
 	return (class == Enum.ItemClass.Weapon or class == Enum.ItemClass.Armor) and "usable" or "name"
 end
--- ask: what of Blizzard's categories the place is ({ class, sub }); at the house a kind's place asks
--- the house for its items as it is entered (Trade.Browse: what was listed since the read, or a house
+-- ask: what of Blizzard's categories the place is ({ class, sub, slot }); at the house every shelf's
+-- place asks the house for its items as it is entered (Trade.Browse: what was listed since the read, or a house
 -- never read), and the classes and their kinds are Blizzard's whole list, whatever the read held
 local function shelfPlace(id, title, within, depth, ask)
 	local place = listPlace(id, title, function(view) return shelfRows(id, within, depth, view, ask) end,
 		id ~= "shelves" and shelfView(id) or nil)
+	-- the house asked at every level, as Blizzard's categories are: a class, a kind, a slot
 	place.enter = function()
-		if open() and ask and ask.sub then T().Browse({ class = ask.class, sub = ask.sub }) end
+		local filters = B.Filters(ask, Enum.InventoryType)
+		if open() and filters then T().Browse({ filters = filters }) end
 	end
 	return place
 end
@@ -745,8 +750,8 @@ function shelfRows(id, within, depth, view, ask)
 	local rows = {}
 	for _, g in ipairs(order) do
 		local key = g.key
-		local below = { class = ask and ask.class, sub = ask and ask.sub }
-		if depth == 1 then below.class = key elseif depth == 2 then below.sub = key end
+		local below = { class = ask and ask.class, sub = ask and ask.sub, slot = ask and ask.slot }
+		if depth == 1 then below.class = key elseif depth == 2 then below.sub = key else below.slot = key end
 		rows[#rows + 1] = { key = ("%s:%s"):format(id, tostring(key)), name = g.name, right = g.n > 0 and WC.Style.Count(g.n) or nil,
 			go = shelfPlace(("%s:%s"):format(id, tostring(key)), g.name, function(it)
 				return within(it) and (level(it)) == key

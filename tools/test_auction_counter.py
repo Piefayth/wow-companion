@@ -168,7 +168,14 @@ GetInventoryItemLink = function() return "worn-belt" end
 C_Timer = { After = function() end }
 FIGHT = false
 InCombatLockdown = function() return FIGHT end
-Enum = { ItemClass = { Weapon = 2, Armor = 4 }, AuctionHouseError = { ItemNotFound = 1, NotEnoughMoney = 2 } }
+Enum = { ItemClass = { Weapon = 2, Armor = 4 }, AuctionHouseError = { ItemNotFound = 1, NotEnoughMoney = 2 },
+	InventoryType = { IndexChestType = 5, IndexWaistType = 6, IndexFingerType = 11, IndexRobeType = 20 } }
+-- a shelf's ask as the house was sent it: each filter "class/sub/inventoryType", ";" between
+function ASKED(q)
+	local t = {}
+	for _, f in ipairs(q and q.filters or {}) do t[#t + 1] = ("%s/%s/%s"):format(tostring(f.classID), tostring(f.subClassID), tostring(f.inventoryType)) end
+	return #t > 0 and table.concat(t, ";") or "none"
+end
 NAMES = { [2318] = "Light Leather", [4234] = "Heavy Leather", [9999] = "Bandit Cinch", [3820] = "Stranglekelp",
 	[9998] = "Plate Helm", [9997] = "Silk Gloves" }
 -- the level an item needs; this character's level and class (the helm is plate: not for it)
@@ -889,16 +896,23 @@ tool.chosen = "shelves"
 tool:Draw()
 pad.cross()
 out.house_classes = rows()
+local classAsked = #BROWSES
 tool.chosen = "shelves:7"
 tool:Draw()
 pad.cross()
 out.house_kinds = rows()
+out.house_class_asked = #BROWSES - classAsked == 1 and ASKED(BROWSES[#BROWSES]) or "none"
 local asked0 = #BROWSES
 tool.chosen = "shelves:7:6"
 tool:Draw()
 pad.cross()
 local q = BROWSES[#BROWSES]
-out.house_asked = #BROWSES - asked0 == 1 and ("%s/%s/%s"):format(tostring(q.class), tostring(q.sub), tostring(q.words)) or "none"
+out.house_asked = #BROWSES - asked0 == 1 and ASKED(q) or "none"
+-- a slot's ask: its inventory type; a chest's takes the robe's too, and a robe is shelved as a chest
+local B = WC.AuctionBuy
+out.slot_asked = ASKED({ filters = B.Filters({ class = 4, sub = 2, slot = "INVTYPE_FINGER" }, Enum.InventoryType) })
+out.chest_asked = ASKED({ filters = B.Filters({ class = 4, sub = 2, slot = B.SlotKey("INVTYPE_ROBE") }, Enum.InventoryType) })
+out.front_asked = tostring(B.Filters({}, Enum.InventoryType))
 pad.move(-1, 0) -- the Name view
 NAMES[5555] = "Thick Leather"
 BROWSED[5555] = { up = 7, low = 42, at = 1 }
@@ -1560,7 +1574,11 @@ def main():
     want("a class of one kind opens as its items, gear on what this character can use", o["shelf_one"], "item:9999")
     want("at the house: Blizzard's classes in its order", o["house_classes"], "shelves:2,shelves:4,shelves:1,shelves:0,shelves:7,shelves:6,shelves:9,shelves:12,shelves:15")
     want("at the house: a class's kinds, Blizzard's", o["house_kinds"], "shelves:7:6,shelves:7:0,shelves:7:5")
+    want("a class entered at the house asks the house for it", o["house_class_asked"], "7/nil/nil")
     want("a kind entered at the house asks the house for it", o["house_asked"], "7/6/nil")
+    want("a slot's ask names its inventory type", o["slot_asked"], "4/2/11")
+    want("a chest's ask takes the robe's too, a robe shelved as a chest", o["chest_asked"], "4/2/5;4/2/20")
+    want("the shelves' front asks nothing", o["front_asked"], "nil")
     want("what the house answers joins the kind's list", o["house_items"], "item:4234,item:2318,item:5555")
     want("an item's units and cheapest as the house lists them now", o["house_said"], "3 up " + "99c")
     want("a list's views, gear's on Usable", o["views_chips"], "*Usable,My level,Cheapest,Most sold,Name")
