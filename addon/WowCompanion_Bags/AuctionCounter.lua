@@ -602,7 +602,13 @@ function counter.items()
 		out[#out + 1] = { key = "inbox", name = "Inbox", label = "AT THE MAILBOX", icon = COLLECT_ICON, go = MP.inbox, dim = not box,
 			detail = w.unknown and ("unknown   %s"):format(ago(w.asOf)) or #w.rows > 0 and ("%d waiting"):format(#w.rows) or "none",
 			right = w.money > 0 and money(w.money) or nil }
-		out[#out + 1] = { key = "send", name = "Send", icon = [[Interface\Icons\INV_Letter_17]], go = box and MP.send or nil, dim = not box }
+		-- every door has its line of state: Send's is its draft, who it is to and what it carries
+		local d, draft = WC.Mail.draft, {}
+		if d and d.to ~= "" then draft[#draft + 1] = d.to end
+		local carried = box and #WC.Mail.Attached() or 0
+		if carried > 0 then draft[#draft + 1] = ("%d attached"):format(carried) end
+		out[#out + 1] = { key = "send", name = "Send", icon = [[Interface\Icons\INV_Letter_17]], go = box and MP.send or nil, dim = not box,
+			detail = #draft > 0 and table.concat(draft, "   ") or "none" }
 	end
 	-- the errands done at the house, last (the player, 2026-12-06: "can the last option be an errands
 	-- integration?"); none without Errands

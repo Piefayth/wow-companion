@@ -103,7 +103,7 @@ local function lineParts(parent)
 	f.sum = S.Font(parent, S.FONT.row)
 	f.sum:SetJustifyH("RIGHT")
 	f.cells = {} -- a table line's cells, made as a table asks for them
-	f.rule = parent:CreateTexture(nil, "BACKGROUND", nil, 2)
+	f.rule = S.Hairline(parent, "BACKGROUND", 2)
 	f.rule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.3)
 	f.mark = parent:CreateTexture(nil, "ARTWORK")
 	f.mark:SetColorTexture(1, 1, 1, 1)

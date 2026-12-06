@@ -704,6 +704,17 @@ function Style.Pixel(region)
 	local high = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize()) or 768
 	return 768 / high / (region.GetEffectiveScale and region:GetEffectiveScale() or 1)
 end
+-- A one-pixel line of owner's to anchor across something (a row's divider, a table's rule): never
+-- snapped, as the frame's lines below and for their reason (snapped, the divider under the Counter's
+-- first door was not drawn at all: the player's photo, and counted on a capture, 2026-12-06), a
+-- pixel of the scale it is shown at: line:Fit() where it is laid. Style.Hairline(owner, layer, sub)
+function Style.Hairline(owner, layer, sub)
+	local line = Style.Unsnapped(owner:CreateTexture(nil, layer or "BACKGROUND", nil, sub))
+	line:SetColorTexture(1, 1, 1, 1)
+	function line:Fit() self:SetHeight(Style.Pixel(owner)) end
+	line:Fit()
+	return line
+end
 -- A one-pixel frame round anchor, drawn by owner: Style.Hairframe(owner, anchor, colour, out) ->
 -- its four lines (out: how far outside anchor); hair:Colour(r, g, b, a), hair:SetShown(on).
 -- Its lines are a pixel of the scale they are shown at (measured again at every showing) and are
@@ -1706,10 +1717,9 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 		list.added = true
 		-- the hairline under it, inside its container (none under a run's last row: Lay); chosen,
 		-- the lamp
-		row.rule = fill(row, "BACKGROUND", 3)
+		row.rule = Style.Hairline(row, "BACKGROUND", 3)
 		row.rule:SetPoint("BOTTOMLEFT", RULE_IN, 0)
 		row.rule:SetPoint("BOTTOMRIGHT", -RULE_IN, 0)
-		row.rule:SetHeight(Style.Pixel(row))
 		row.rule:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 0.14)
 		row.lamp = Style.Lamp(row)
 		row.band = Style.Band(row)
@@ -2295,6 +2305,7 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 				-- a hairline under each row, none under a run's last (its container's foot), a
 				-- field's or a slab's
 				row.rule:SetShown(not (lastOf[i] or e.field or e.slab))
+				row.rule:Fit()
 				-- a row read across (its value on its name's line, nothing under it) is banded every
 				-- other one of its run; a row with a line under its name never (Style.Band)
 				row.band:SetShown(s.nth % 2 == 0 and s.nth > 0 and (e.right or e.money or e.number) ~= nil

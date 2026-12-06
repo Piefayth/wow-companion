@@ -3,7 +3,8 @@
     python -I tools/hairlines.py [--keep shot.png]
 
 A test frame of ours (top-left corner, the TOOLTIP layer, hidden by itself after six seconds)
-holds 24 of Style.Container's frames and 24 of Style.Hairframe's round a small square, inside a
+holds 24 of Style.Container's frames, 24 of Style.Hairframe's round a small square and 24 rows
+each with Style.Hairline's divider across its foot (a list's row's), inside a
 scroll frame at the Companion window's scale, each a fractional step from the last so their edges
 fall everywhere on the pixel grid. Beside each, the same part with its lines snapped to the pixel
 grid again, the way they were before 2026-12-05. The screen is captured at its full resolution
@@ -14,6 +15,8 @@ What it found (2026-12-06, a 3840 x 2160 screen, the window at 0.768): unsnapped
 rounds a snapped line's two edges on their own around a threshold, and a line whose edge falls
 near it comes out none or two (a container's foot missing under Collect, a top on Errands). So
 Style.Hairframe's lines are never snapped, and this tool fails if one of them is missing or wide.
+A list's row dividers were still snapped then, and one was missing live (under the Counter's first
+door, the player's photo of 2026-12-06): they are Style.Hairline's now, counted here with the rest.
 
 Needs the game on the primary screen, the companion running, WowCompanion loaded, out of a fight
 and away from the mailbox, the auction house and vendors (it shows nothing otherwise)."""
@@ -70,6 +73,20 @@ if not f.scroll then
 		end
 	end
 end
+if not f.rows then
+	f.rows = {}
+	for k = 1, N do
+		f.rows[k] = {}
+		for c = 1, 2 do
+			local row = CreateFrame("Frame", nil, f.content)
+			row.rule = S.Hairline(row, "BACKGROUND", 3)
+			row.rule:SetPoint("BOTTOMLEFT", 1, 0)
+			row.rule:SetPoint("BOTTOMRIGHT", -1, 0)
+			row.rule:SetVertexColor(c == 1 and 1 or 0, c == 1 and 0 or 1, 1, 1)
+			f.rows[k][c] = row
+		end
+	end
+end
 f.scroll:SetVerticalScroll(0.37)
 for k = 1, N do
 	local top = -(2 + (k - 1) * STEP)
@@ -81,7 +98,14 @@ for k = 1, N do
 		t:SetPoint("CENTER", f.content, "TOPLEFT", 100 + (c - 1) * 30 + k * 0.11, top - 5)
 		t:SetSize(8 - 2 * S.Pixel(f.content), 8 - 2 * S.Pixel(f.content))
 		t.lit:SetShown(true)
+		local row = f.rows[k][c]
+		row:ClearAllPoints()
+		row:SetPoint("TOPLEFT", f.content, "TOPLEFT", 150 + (c - 1) * 20, top)
+		row:SetSize(16, 6.1 + (k %% 7) * 0.23)
+		row.rule:Fit()
 		if c == 2 then
+			row.rule:SetSnapToPixelGrid(true)
+			row.rule:SetTexelSnappingBias(0.3)
 			for i = 1, 4 do
 				box.hair[i]:SetSnapToPixelGrid(true)
 				box.hair[i]:SetTexelSnappingBias(0.3)
@@ -130,8 +154,9 @@ def count(image, left, top, unit):
     cx, cy = left + 3.3 * unit, top + (3.7 - 0.37) * unit
     out = {}
     for c in (1, 2):
-        want = (lambda p: p[0] > 200 and p[1] < 80) if c == 1 else (lambda p: p[1] > 200 and p[0] < 80)
+        want = (lambda p: p[0] > 200 and p[1] < 80 and p[2] < 80) if c == 1 else (lambda p: p[1] > 200 and p[0] < 80 and p[2] < 80)
         gold = lambda p: p[0] > 200 and p[1] > 200 and p[2] < 80  # noqa: E731
+        rule = (lambda p: p[0] > 200 and p[1] < 80 and p[2] > 200) if c == 1 else (lambda p: p[0] < 80 and p[1] > 200 and p[2] > 200)
         lines = missing = wide = 0
 
         def tally(n):
@@ -154,6 +179,9 @@ def count(image, left, top, unit):
                 tally(sum(1 for d in range(-3, 4) if gold(px[int(ix), int(round(y)) + d])))
             for x in (ix - half - 0.5, ix + half + 0.5):
                 tally(sum(1 for d in range(-3, 4) if gold(px[int(round(x)) + d, int(iy)])))
+            # a row's divider, across its foot
+            rx, ry = cx + (150 + (c - 1) * 20 + 8) * unit, y0 + (6.1 + (k % 7) * 0.23) * unit
+            tally(sum(1 for d in range(-3, 4) if rule(px[int(rx), int(round(ry)) + d])))
         out[c] = {"lines": lines, "missing": missing, "wide": wide}
     return out
 

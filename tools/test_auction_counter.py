@@ -350,6 +350,8 @@ MAILOPEN = false
 WC.Mail = {
 	Waiting = function() return { live = MAILOPEN, rows = { { kind = "sold", id = 2318, units = 10, money = 1045 } }, money = 1045 } end,
 	Open = function() return MAILOPEN end,
+	draft = { to = "", subject = "", body = "", money = 0, cod = false },
+	Attached = function() return ATTACHED or {} end,
 }
 -- the mailbox's places (MailPlaces.lua, tools/test_mail_places.py walks them): the Counter's two doors'
 WC.MailPlaces = { inbox = { id = "inbox", title = "Inbox", items = function() return {} end },
@@ -902,6 +904,26 @@ do
 	out.up_cols = table.concat(sides, " ")
 	out.up_table = table.concat(t, "|")
 	out.yours_door = rowOf("yours").detail
+	-- every door has its line of state (one without stood shorter than the rest): Send's is its
+	-- draft, none, or who it is to and what it carries
+	out.send_door = rowOf("send").detail
+	local was = MAILOPEN
+	MAILOPEN, ATTACHED, WC.Mail.draft.to = true, { {}, {} }, "Ana"
+	tool:Draw()
+	out.send_draft = rowOf("send").detail
+	MAILOPEN, ATTACHED, WC.Mail.draft.to = was, nil, ""
+	tool:Draw()
+	local bare = {}
+	for _, it in ipairs(tool.items) do if not it.detail then bare[#bare + 1] = it.key end end
+	out.doors_bare = table.concat(bare, ",")
+	-- a row's divider is a hairline as a container's lines are: never snapped (snapped, the one
+	-- under the first door was not drawn), one pixel
+	local snapped = 0
+	for _, row in pairs(tool.list.painted) do
+		local r = row.rule
+		if r.snapped ~= false or r.bias ~= 0 or math.abs(r:GetHeight() - WC.Style.Pixel(row)) > 1e-6 then snapped = snapped + 1 end
+	end
+	out.rules_snapped = snapped
 	pad.cross()
 	tool:Draw()
 	local labels = {}
@@ -2095,6 +2117,10 @@ def main():
     want("beside Posts: an item a header, each price a banded row under it, the totals apart", o["up_table"],
          "UP|Heavy Leather=2560c|#[10 12 180c 1800c]|[4 72 190c 760c]|_Stranglekelp|#[5 first* 40c 200c]|Total=2760c|SOLD=pays|Heavy Leather|#[2 nil nil 950c]")
     want("the Posts door counts what sold", o["yours_door"], "3 up, 1 sold")
+    want("Send's door says its draft: none", o["send_door"], "none")
+    want("and who it is to and what it carries", o["send_draft"], "Ana   2 attached")
+    want("no door without its line of state", o["doors_bare"], "")
+    want("every row's divider is an unsnapped one-pixel hairline", o["rules_snapped"], 0)
     want("a panel's label over nothing", o["up_empty"], "UP|none")
     want("beside Sell: the one table part (columns, pictures, cells, bands), the total on its rule", o["sell_table"],
          "striped units,asking|TO POST|@Heavy Leather[18 217602c]|@Light Leather[10 1100c]|@Odd Trinket[1 85c]|Total=218787c")
