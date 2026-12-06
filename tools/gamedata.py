@@ -62,14 +62,15 @@ def game_build():
 BUILD = None
 
 
-def table(name):
+def table(name, locale=None):
+    """A client table's rows; locale ("koKR"...) its text in that language, else enUS."""
     global BUILD
     BUILD = BUILD or game_build()
     folder = os.path.join(HOME, "gamedata", BUILD)
-    path = os.path.join(folder, name + ".csv")
+    path = os.path.join(folder, name + ("." + locale if locale else "") + ".csv")
     if not os.path.exists(path):
         os.makedirs(folder, exist_ok=True)
-        data = get("https://wago.tools/db2/%s/csv?product=wowf&build=%s" % (name, BUILD))
+        data = get("https://wago.tools/db2/%s/csv?product=wowf&build=%s%s" % (name, BUILD, "&locale=" + locale if locale else ""))
         if not data.startswith(b"ID") and b"," not in data[:200]:
             sys.exit("wago.tools has no %s for build %s" % (name, BUILD))
         open(path + ".part", "wb").write(data)

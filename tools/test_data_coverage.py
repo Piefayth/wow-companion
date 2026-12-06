@@ -635,6 +635,23 @@ def claims_reads():
             changed |= set(diff(before, after, fn))
         clear()
         parsed[shape] = changed
+    # each way of a loot key form ("|group", "|luremaster:2"...) is parsed into something: the same
+    # record under the key without it answers otherwise (a way Claims.lua does not know answers alike)
+    loot = packs["eglink"]["loot"]
+    ways = []
+    for shape in atoms:
+        if not shape.startswith("eglink:loot["):
+            continue
+        key = lua_list(atoms[shape].ids)[0]
+        for way in re.findall(r"\|[^|]+", key):
+            bare = key.replace(way, "", 1)
+            had = loot[bare]
+            loot[bare] = loot[key]
+            clear()
+            if not set(diff(Cl.Loot(key), Cl.Loot(bare), "Loot")) - {"Loot.id"}:
+                ways.append("loot key %s's way %s is parsed into nothing (Claims.lua's Cl.Loot)" % (key, way))
+            loot[bare] = had
+            clear()
     # the things to show: every sampled record's own thing, and the items its loot gave
     keys, ids = set(), {"npc": set(), "object": set()}
     for shape in atoms:
@@ -674,7 +691,7 @@ debugprofilestop = function() return 0 end
 """)
     g.SHOW = lua.table_from(sorted(keys))
     g.IDS = tc.to_lua(lua, {k: sorted(v) for k, v in ids.items()})
-    problems = run_consumers(lua)
+    problems = run_consumers(lua) + ways
     read = reads(g)
     asked = {form: sorted(w for w in where) for form, where in g.ASKED.items()}
     out = {}

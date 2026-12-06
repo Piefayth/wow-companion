@@ -64,21 +64,30 @@ def pts_str(s):
     return ";".join("%d,%d,%d" % t for t in sorted(s))
 
 
-def skill_lines():
-    """A lesson's spell -> the skill line it is of: the client's SkillLineAbility row of the spell, its
-    line's top line (a profession's tier is a child line of it). EG Link records a lesson's skill
-    by its name in the recording client's language (enUS, koKR...); the spell names it in none. Lines
-    are what the Compendium and the errands ask by (nav.nearest's line). {spell: {line, ...}}"""
-    lines = {r["ID"]: r for r in gamedata.table("SkillLine")}
+# the languages of the clients whose players' records EG Link holds (a lesson's skill is named in its
+# recorder's): a name in another stops the pack (skill_line)
+LOCALES = ["enUS", "koKR"]
 
-    def top(i):
-        while lines.get(i) and (lines[i].get("ParentSkillLineID") or "0") != "0":
-            i = lines[i]["ParentSkillLineID"]
-        return int(i)
+
+def skill_lines():
+    """{name: {line, ...}}: every skill line without a parent (a profession's tiers are its children),
+    by its name in each of LOCALES, the client's own SkillLine table in that language"""
     out = {}
-    for r in gamedata.table("SkillLineAbility"):
-        out.setdefault(int(r["Spell"]), set()).add(top(r["SkillLine"]))
+    for locale in LOCALES:
+        for r in gamedata.table("SkillLine", None if locale == "enUS" else locale):
+            if (r.get("ParentSkillLineID") or "0") == "0" and r.get("DisplayName_lang"):
+                out.setdefault(r["DisplayName_lang"], set()).add(int(r["ID"]))
     return out
+
+
+def skill_line(lines, name):
+    """The skill line a lesson needs, named as EG Link recorded the requirement: the one line of exactly
+    that name; the pack stops on a name no line or several lines have (never a guess)"""
+    found = lines.get(name, set())
+    if len(found) != 1:
+        sys.exit("a lesson's skill %r is the name of %d skill lines (gamedata's SkillLine in %s)"
+                 % (name, len(found), ", ".join(LOCALES)))
+    return min(found)
 
 
 class Pack:
@@ -210,10 +219,8 @@ class Pack:
                 for sid, s in (v.get("services") or {}).items():
                     costs = s.get("costs") or {}
                     skill = s.get("skill")
-                    line = self.lines.get(int(sid), set())
-                    if skill and len(line) != 1:
-                        sys.exit("lesson %s needs a skill, and its spell is of %d skill lines" % (sid, len(line)))
-                    t["rows"][int(sid)] = ",".join([str(sid), str(s.get("level", "")), str(min(line)) if skill else "",
+                    t["rows"][int(sid)] = ",".join([str(sid), str(s.get("level", "")),
+                                                   str(skill_line(self.lines, skill)) if skill else "",
                                                    str(s.get("skillRank", "")),
                                                    "/".join(str(costs.get(str(st), "")) for st in range(4, 9))])
                 t["build"], t["sources"] = bi, max(t.get("sources", 0), v.get("sources", 0))

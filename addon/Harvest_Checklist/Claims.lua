@@ -26,7 +26,7 @@
 --                       { item, drops, quantity } }, build, sources }, and its key read once: side ("npc",
 --                       "object", "item", "fishing"), id, the way (spell: a gathering, skinning or opening
 --                       spell's ID; quest: its quest's drops; group: a group's corpses; harvest: Bountiful
---                       Harvest's rank)
+--                       Harvest's rank; luremaster: Luremaster's rank, a fishing talent)
 --   Cl.LootOf(side, id) the loot keys of one thing, every way it gave
 --   Cl.Item(id)         who the records say sells it and what gave it: { vendors = { npc }, loot = { key },
 --                       dropped = { npc }, skinned = { npc } (the last two Drop Tables') }
@@ -289,7 +289,8 @@ function Cl.Loot(key)
 		return { deaths = tonumber(deaths) or 0, empty = tonumber(empty) or 0, unknown = tonumber(unknown) or 0,
 			windows = tonumber(windows) or 0, items = items, build = num(f[3]), sources = num(f[4]),
 			side = side, id = tonumber(id), spell = tonumber(rest:match("|spell:(%d+)") or ""), quest = rest:find("|quest") ~= nil,
-			group = rest:find("|group") ~= nil, harvest = tonumber(rest:match("|bountifulHarvest:(%d+)") or "") }
+			group = rest:find("|group") ~= nil, harvest = tonumber(rest:match("|bountifulHarvest:(%d+)") or ""),
+			luremaster = tonumber(rest:match("|luremaster:(%d+)") or "") }
 	end)
 end
 -- the loot keys of one thing ("npc", "object", "item" and its ID): every way it gave (the pack's

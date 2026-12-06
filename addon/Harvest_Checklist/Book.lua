@@ -17,6 +17,8 @@
 --   level     { lo, hi } of the levels its units read (none while hidden or never read)
 --   class     its classification as last read ("normal", "elite", "rare", "rareelite", ...)
 --   reaction, them   its reaction to the player and the player's to it, as last read
+--   reactions   character -> { r, t }: its reaction to that character as that character's newest
+--             record of it read (a unit, a shop, lessons): the standing the prices it gives are at
 --   attack    some character could attack it (a unit read with UnitCanAttack's yes)
 --   kills     kills of it by the player or the pet (Harvest's kill lines)
 --   corpses, empty   a creature's: its corpses' loot windows opened, and those that held nothing
@@ -302,6 +304,19 @@ local function giverOf(b, rec)
 	if rec.src == "object" then return entry(b, nil, rec.id), "object" end
 end
 
+-- its reaction to character, as read at time (the newest kept)
+local function reacted(e, rec, time, character)
+	if not rec.reaction then return end
+	e.reactions = e.reactions or {}
+	local was = e.reactions[character]
+	if not was or not was.t or (time and time >= was.t) then e.reactions[character] = { r = rec.reaction, t = time } end
+end
+-- creature e's reaction to character as that character's newest record read it; nil when none did
+function B.ReactionOf(e, character)
+	local r = e.reactions and e.reactions[character]
+	return r and r.r or nil
+end
+
 -- whether a loot window's items (or currencies) hold anything: live, a table of ID -> count; read
 -- back, Harvest's "id:n,id:n" text ("" for "." known empty; nil unknown or none)
 local function held(v)
@@ -326,6 +341,7 @@ function B.Add(b, rec, time, character)
 		end
 		if rec.class then e.class = rec.class end
 		if rec.reaction then e.reaction = rec.reaction end
+		reacted(e, rec, time, character)
 		if rec.them then e.them = rec.them end
 		if rec.attack then e.attack = true end
 		return "npc", rec.npc
@@ -364,6 +380,7 @@ function B.Add(b, rec, time, character)
 		seen(e, rec, time)
 		local whole = rec.hid == nil and (kind == "vendor" or rec.filtered == false)
 		list(e, kind, rec, time, whole, character)
+		reacted(e, rec, time, character)
 		fact(e, rec, time)
 		return "npc", rec.npc
 	elseif kind == "offer" then

@@ -38,8 +38,8 @@ droptables:mob.f1 droptables:mob.f1.* droptables:mob.f2 droptables:mob.f2.* egli
 harvest:unit.ctype harvest:unit.pvp harvest:unit.uclass	gap: G15 a creature's type, unit class and PvP flag: no creature page says them
 eglink:object.f2 eglink:object.f2.*	gap: G15 an object's type in other players' records
 harvest:trainer.rows.state	gap: G16 whether a lesson was learned already (used) by the character who read it
-eglink:vendor.f1.p2 eglink:vendor.f1.p4 eglink:vendor.f1.p6	gap: G17 a ware's stack, stock and item or currency costs (extra): a token-bought ware shows no price
-harvest:vendor.rows.purchasable harvest:vendor.rows.queststart harvest:vendor.rows.stack	gap: G17 a ware's stack, whether it could be bought then, and whether it starts a quest, on no Sells row
+eglink:vendor.f1.p4 eglink:vendor.f1.p6	gap: G17 a ware's stock and item or currency costs (extra): a token-bought ware shows no price
+harvest:vendor.rows.purchasable harvest:vendor.rows.queststart	gap: G17 whether a ware could be bought then, and whether it starts a quest, on no Sells row
 eglink:npc.f3 eglink:npc.f3.* eglink:quest.f12 eglink:quest.f12.*	gap: G18 the faction a thing or quest is for: never said, so the other side's show as ours
 eglink:quest.f4 eglink:quest.f4.*	gap: G19 a quest's zone: no zone lists its quests and its page does not say where
 eglink:quest.f6 eglink:quest.f6.* eglink:quest.f9 eglink:quest.f9.*	gap: G20 a quest's race mask and experience: Claims.lua parses neither

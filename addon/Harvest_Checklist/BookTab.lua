@@ -1274,7 +1274,10 @@ local function price(w)
 	for _, c in ipairs(costsOf(w.items)) do
 		parts[#parts + 1] = ("%d |T%s:0|t"):format(c[2], R.ItemIcon(c[1]) or NO_ICON)
 	end
-	return table.concat(parts, " ")
+	local s = table.concat(parts, " ")
+	-- a ware sold several at once: its price is for the stack ("10c for 5")
+	if s ~= "" and (w.stack or 1) > 1 then s = s .. (" for %d"):format(w.stack) end
+	return s
 end
 
 -- Places' models: what each place holds, as items. A row: { key (its identity: the cursor is kept
@@ -1287,25 +1290,26 @@ end
 -- one on), waiting (nothing to show yet: the bar alone), count }.
 local M = {}
 
--- the player's standing with creature npc as best known: the reaction the game last gave us for it,
--- else the one other players of the player's side recorded (Claims' react); nil when neither says
+-- this character's standing with creature npc: its reaction to them as their newest record of it read
+-- it (Book's B.ReactionOf); nil when none of theirs did (never another's, nor other players')
 function M.standingWith(npc)
 	local e = npc and book.npcs[npc]
-	if e and e.reaction then return e.reaction end
-	local c = e and e.claims or (npc and C.Claims.Npc(npc))
-	local side = (R.PlayerFaction() or ""):sub(1, 1)
-	return c and c.react and c.react[side] or nil
+	return e and B.ReactionOf(e, me()) or nil
+end
+-- copper as a price of stack (a ware sold several at once: "10c for 5")
+function M.forStack(copper, stack)
+	return money(copper) .. ((stack or 1) > 1 and (" for %d"):format(stack) or "")
 end
 -- what a ware, lesson or flight costs at each standing other players recorded (cost: { [standing
--- 4..8] = copper }): the price at the player's own standing first, plain, then every other one by its
--- standing's name ("27c  Neutral 30c  Honored 25c"); with the player's standing not recorded, each by
--- its name. nil when none was recorded above nothing
-function M.prices(cost, own)
+-- 4..8] = copper }, each for stack): the price at this character's own standing first, plain, then
+-- every other one by its standing's name ("27c  Neutral 30c  Honored 25c"); with no price at their
+-- standing, or their standing not known, each by its name. nil when none was recorded above nothing
+function M.prices(cost, own, stack)
 	local parts = {}
-	if own and (cost[own] or 0) > 0 then parts[1] = money(cost[own]) end
+	if own and (cost[own] or 0) > 0 then parts[1] = M.forStack(cost[own], stack) end
 	for st = 4, 8 do
 		if st ~= own and (cost[st] or 0) > 0 then
-			parts[#parts + 1] = (R.StandingName(st) or ("Standing %d"):format(st)) .. " " .. money(cost[st])
+			parts[#parts + 1] = (R.StandingName(st) or ("Standing %d"):format(st)) .. " " .. M.forStack(cost[st], stack)
 		end
 	end
 	return #parts > 0 and table.concat(parts, "  ") or nil
@@ -2277,10 +2281,11 @@ function M.dropSourceRows(dt, prefix)
 	return out
 end
 -- a loot claim's way past what it is ("Dropped by", "Drops"): its quest's drops, a group's corpses
--- and a Bountiful Harvest rank apart (each key of Claims.lua's a way of its own)
+-- and a talent's rank (Bountiful Harvest, Luremaster) apart (each key of Claims.lua's a way of its own)
 function M.lootWay(l)
 	return (l.quest and ", on its quest" or "") .. (l.group and ", in groups" or "")
 		.. (l.harvest and (", Bountiful Harvest %d"):format(l.harvest) or "")
+		.. (l.luremaster and (", Luremaster %d"):format(l.luremaster) or "")
 end
 -- What other players' windows of one thing held (Claims.lua's loot keys of it: a creature's corpses,
 -- an object's or a container's windows, each gathering, skinning or opening spell's), a section a way
@@ -2341,7 +2346,7 @@ function M.claimSections(e)
 			if w.item then
 				local mine = e.vendor and e.vendor.whole and (ours[w.item] and "confirmed" or "not in your read")
 				if mine == "confirmed" then confirmed = confirmed + 1 end
-				local r = itemRow(w.item, join({ mine or M.prices(w.cost, own), w.limited and "limited" or nil }, "  "))
+				local r = itemRow(w.item, join({ mine or M.prices(w.cost, own, w.stack), w.limited and "limited" or nil }, "  "))
 				r.dim = mine ~= "confirmed"
 				rows[#rows + 1] = r
 			end
@@ -2352,9 +2357,10 @@ function M.claimSections(e)
 	if t then
 		rows = {}
 		for _, w in ipairs(t.rows) do
-			-- its need: a skill's rank ("Leatherworking 15"), else a level
-			local need = (w.rank and w.rank > 0 and ("%s %d"):format(w.skill and R.SkillLineName(w.skill) or "rank", w.rank))
-				or (w.level and w.level > 0 and ("level %d"):format(w.level)) or ""
+			-- its needs: a level and a skill's rank, each it has ("level 34  Poisons 1"); a skill the
+			-- game does not name, its rank alone ("rank 1")
+			local need = join({ w.level and w.level > 0 and ("level %d"):format(w.level) or nil,
+				w.rank and w.rank > 0 and ("%s %d"):format(w.skill and R.SkillLineName(w.skill) or "rank", w.rank) or nil }, "  ")
 			rows[#rows + 1] = { key = "cspell:" .. (w.spell or 0), name = R.SpellName(w.spell) or "A spell the game has not sent yet",
 				icon = R.SpellIcon(w.spell) or NO_ICON, right = join({ need, M.prices(w.cost, own) }, "  "), link = { spell = w.spell }, dim = true }
 		end
@@ -2579,7 +2585,7 @@ function M.claimItemSections(id)
 		local v = C.Claims.Vendor(npc)
 		local prices
 		for _, w in ipairs(v and v.rows or {}) do
-			if w.item == id then prices = M.prices(w.cost, M.standingWith(npc)) end
+			if w.item == id then prices = M.prices(w.cost, M.standingWith(npc), w.stack) end
 		end
 		sells[#sells + 1] = M.claimThingRow({ npc = npc }, join({ prices, v and v.sources and ("%d+ players"):format(v.sources) or nil }, "  "))
 	end

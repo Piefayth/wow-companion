@@ -114,7 +114,7 @@ WC.Provide("itemSource", "Compendium", {
 		-- (a lone corpse's, its quest's drops and a group's apart, as Loot's tallies are)
 		for _, key in ipairs(ci and ci.loot or {}) do
 			local l = C.Claims.Loot(key)
-			if l and l.side == "npc" and not (l.spell or l.quest or l.group or l.harvest) and l.windows > 0 then
+			if l and l.side == "npc" and not (l.spell or l.quest or l.group or l.harvest or l.luremaster) and l.windows > 0 then
 				for _, it in ipairs(l.items) do
 					if it.item == item then add({ type = "drop", npc = l.id, drops = it.drops, of = l.windows }) end
 				end

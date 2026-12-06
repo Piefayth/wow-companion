@@ -1775,7 +1775,7 @@ def planted(lua, M):
         {"kind": "loot", "window": "mine", "src": "object", "id": 31, "map": MAP, "x": 480, "y": 460, "items": {104: 2}},
         {"kind": "dialog", "what": "merchant", "src": "npc", "id": 8, "map": MAP, "x": 520, "y": 520},
         {"kind": "vendor", "npc": 8, "map": MAP, "x": 520, "y": 520, "reaction": 5,
-         "rows": [{"item": 200 + i, "price": 5 + i, "stack": 1, "stock": -1, "usable": True} for i in range(30)]},
+         "rows": [{"item": 200 + i, "price": 5 + i, "stack": 5 if i == 0 else 1, "stock": -1, "usable": True} for i in range(30)]},
         # creature 7, two lives seen over times that overlap, each within every interaction
         # distance of two places 38 yd apart: it moved (where it roams), at least 2 seen at once
         {"kind": "life", "life": 1, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000A"},
@@ -1928,7 +1928,7 @@ CompendiumEGLink.npc[900] = "Claimed Vendor\tGeneral Goods\tH\t30\t30\t0\t7\tbla
 -- its ware priced at three standings (friendly, ours by its reaction H5, cheaper), its lesson needing
 -- Leatherworking (line 165) 15
 CompendiumEGLink.vendor[900] = "i159,5,,,30/27/25//,\t1\t3"
-CompendiumEGLink.trainer[900] = "2153,0,165,15,/50///\t1\t3"
+CompendiumEGLink.trainer[900] = "2153,0,165,15,/50///;2094,34,40,1,////\t1\t3"
 CompendiumEGLink.npc[901] = "Claimed Wolf\t\t\t10\t12\t0\t1\t\t\t\t\t\t\t1\t2\t" .. m .. ",400,400;" .. m .. ",420,410\tH2"
 CompendiumEGLink.npc[8] = "Seen Vendor\t\tH\t30\t30\t0\t7\tmerchant;binder\t" .. m .. ",520,520\t\t\t1\t\t1\t4\t\tH5"
 CompendiumEGLink.vendor[8] = "WARES\t1\t4"
@@ -1940,7 +1940,7 @@ CompendiumEGLink.quest[778] = "Claimed Errand Two\t13\t9\t\t\t\t\t\t\t\t\tH\t1\t
 -- opened (an object Harvest never saw: it becomes an unseen entry no list holds), from an object
 -- they record nothing else of (no entry: a row with its ID), and from a container item; the wolf's
 -- corpses in groups a way of their own
-CompendiumEGLink.item[159] = "900\tnpc:901;npc:901|group;object:903;object:904;item:2589;fishing:" .. m
+CompendiumEGLink.item[159] = "900\tnpc:901;npc:901|group;object:903;object:904;item:2589;fishing:" .. m .. ";fishing:" .. m .. "|luremaster:2"
 CompendiumEGLink.loot["npc:901|group"] = "3,0,0,3\t159,1,1\t1\t2"
 CompendiumEGLink.loot["npc:901"] = "5,0,0,5\t159,2,2\t1\t2"
 CompendiumEGLink.object[903] = "Claimed Clam\t3\t\t" .. m .. ",450,450\t\t\t1\t2"
@@ -1948,6 +1948,7 @@ CompendiumEGLink.loot["object:903"] = "0,0,0,7\t159,1,1\t1\t2"
 CompendiumEGLink.loot["object:904"] = "0,0,0,3\t159,3,1\t1\t2"
 CompendiumEGLink.loot["item:2589"] = "0,0,0,4\t159,4,1\t1\t2"
 CompendiumEGLink.loot["fishing:" .. m] = "0,0,0,6\t159,2,2\t1\t2"
+CompendiumEGLink.loot["fishing:" .. m .. "|luremaster:2"] = "0,0,0,3\t159,1,1\t1\t2"
 CompendiumEGLink.lootOf["npc:901"] = ";|group"
 CompendiumEGLink.lootOf["object:903"] = ""
 CompendiumEGLink.lootOf["object:904"] = ""
@@ -2081,14 +2082,36 @@ local sold, soldWords = rowsOf("item:159", "Sold by (others)")
 if not (sold and soldWords:find("npc:900", 1, true)) then problem("item 159's Sold by (others): %s", soldWords) end
 local dropped, dropWords = rowsOf("item:159", "Dropped by (others)")
 if not (dropped and dropWords:find("2 of 5 looted", 1, true)) then problem("item 159's Dropped by (others): %s", dropWords) end
--- each standing's price, ours first (the claimed vendor's reaction to our side: friendly); its lesson's
--- need by its skill line's name; its black market a service; a zone's fishing a way of its own
+-- prices: this character's standing's first, plain, every other by its standing's name, each for its
+-- stack; with no standing of this character's (or no price at it), every one named
+local cost = { [4] = 30, [5] = 27, [6] = 25 }
+for _, case in ipairs({ { 5, nil, "27c  Neutral 30c  Honored 25c" }, { nil, nil, "Neutral 30c  Friendly 27c  Honored 25c" },
+	{ 7, nil, "Neutral 30c  Friendly 27c  Honored 25c" }, { 5, 5, "27c for 5  Neutral 30c for 5  Honored 25c for 5" } }) do
+	local said = M.prices(cost, case[1], case[2])
+	if said ~= case[3] then problem("M.prices at standing %s, stack %s: %s, want %s", tostring(case[1]), tostring(case[2]), tostring(said), case[3]) end
+end
+-- this character's standing is their own newest reaction read, never another character's nor other
+-- players' (the claimed vendor's H5 is theirs)
+if M.standingWith(900) ~= nil then problem("the claimed vendor's standing %s: other players' reaction taken as ours", tostring(M.standingWith(900))) end
+if M.standingWith(8) ~= 5 then problem("the seen vendor's standing %s, want ours, 5", tostring(M.standingWith(8))) end
+B.Add(book, { kind = "unit", via = "target", npc = 8, level = 30, reaction = 7, map = MAP, x = 520, y = 520 }, NOW + 10, "c2")
+if M.standingWith(8) ~= 5 then problem("another character's reaction to the seen vendor taken as ours: %s", tostring(M.standingWith(8))) end
+B.Add(book, { kind = "unit", via = "target", npc = 8, level = 30, reaction = 6, map = MAP, x = 520, y = 520 }, NOW + 20, "c1")
+if M.standingWith(8) ~= 6 then problem("our newer reaction to the seen vendor not taken: %s", tostring(M.standingWith(8))) end
+local _, ours = rowsOf("npc:8", "Sells")
+if not ours:find("item:200=5c for 5", 1, true) then problem("the seen vendor's Sells: a ware of five %s", ours) end
+-- the claimed vendor's prices, all named (no standing of ours) and each for its stack of five; its
+-- lessons' needs, a level and a rank each by its skill line's name, a line the game does not name
+-- its rank alone; its black market a service; a zone's fishing a way of its own, Luremaster's apart
 local _, soldAt = rowsOf("item:159", "Sold by (others)")
-if not soldAt:find("npc:900=27c  Neutral 30c  Honored 25c", 1, true) then problem("item 159's Sold by (others) prices: %s", soldAt) end
+if not soldAt:find("npc:900=Neutral 30c for 5  Friendly 27c for 5  Honored 25c for 5", 1, true) then problem("item 159's Sold by (others) prices: %s", soldAt) end
 local _, wares = rowsOf("npc:900", "Sells (others)")
-if not wares:find("=27c  Neutral 30c  Honored 25c", 1, true) then problem("the claimed vendor's Sells (others) prices: %s", wares) end
+if not wares:find("=Neutral 30c for 5  Friendly 27c for 5  Honored 25c for 5", 1, true) then problem("the claimed vendor's Sells (others) prices: %s", wares) end
 local _, lessons = rowsOf("npc:900", "Teaches (others)")
-if not lessons:find("cspell:2153=Leatherworking 15  50c", 1, true) then problem("the claimed vendor's Teaches (others): %s", lessons) end
+if not lessons:find("cspell:2153=Leatherworking 15  Friendly 50c", 1, true) then problem("the claimed vendor's Teaches (others): %s", lessons) end
+if not lessons:find("cspell:2094=level 34  rank 1", 1, true) then problem("the claimed vendor's Teaches (others), a level and a rank: %s", lessons) end
+local _, lured = rowsOf("item:159", "Fished in, Luremaster 2 (others)")
+if not lured:find("ci:fishing:" .. MAP .. "|luremaster:2=1 of 3 looted", 1, true) then problem("item 159's Fished in, Luremaster 2 (others): %s", lured) end
 local _, services = rowsOf("npc:900", "Services (others)")
 if not services:find("csvc:blackMarketAuctioneer", 1, true) then problem("the claimed vendor's Services (others): %s", services) end
 local _, fished = rowsOf("item:159", "Fished in (others)")
