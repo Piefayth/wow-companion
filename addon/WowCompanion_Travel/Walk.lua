@@ -33,10 +33,26 @@
 --     on); a place on no surface, or one no walk and drop from the start reaches (the maps' components), has
 --     no way. Tiles are loaded and unpacked as the search reaches them, in slices, the 16 used last kept.
 --     job.cells and job.expanded: the search's cells and the surfaces it settled (what the tests measure);
---     a corner reached by a drop is marked drop in the path.
---   T.Sight(a, b, more)    whether a body walks straight from place a (standing as T.Walk's from does) to b
---                          (any surface of its cell) over the maps: true or false (and "nowhere" when a's cell
---                          holds no surface); nil while a tile is being loaded (ask again)
+--     each point of the path names its surface (o, its ordinal in its cell), and a corner reached by a drop
+--     is marked drop (the way's end too).
+--   T.Sight(a, b, more)    whether a body walks straight from place a (standing as T.Walk's from does) to
+--                          point b on a's map ({ x, y, o }: on surface o of its cell, any of them without
+--                          one) over the maps: true or false (and "nowhere" when a's cell holds no surface);
+--                          nil while a tile is being loaded (ask again)
+--   T.Furthest(a, p, q, more)  the furthest point of the path's leg from p to q (points of a path, on a's
+--                          map) a body walks straight to from place a: t (0 at p, 1 at q), and where the line
+--                          of sight is held back from going further, the corner of the maps' cells it turns
+--                          about (x, y: world yards; none at 0 and at 1); false when no point of the leg is
+--                          in sight ("nowhere" as T.Sight's);
+--                          nil while a tile is being loaded. A point of the leg is in sight when the line to
+--                          it reaches a surface the leg itself walks there. Found from q backwards: a line
+--                          that cannot pass is turned back to the nearer end of the cell edge that stopped
+--                          it, which hides everything between, until one passes; so the point is the
+--                          furthest in sight wherever what stops a line stops every line across that edge
+--                          (cells of one surface each); where surfaces lie over each other it is a point in
+--                          sight, and one further along may be too. Where the leg itself passes through
+--                          that corner, the point is the corner, in sight when the line reaches it in a
+--                          cell the leg is in there or one a step of the maps from it.
 --   T.CELL                 the maps' cell, yards
 local T = WC.Travel
 local byte = string.byte
@@ -138,7 +154,7 @@ local EMPTY = { empty = true }
 
 local function begin(src)
 	local u = T.UnpackTile(src)
-	if not u then return EMPTY end
+	if not u then return { empty = true } end
 	local b, n = u.b, u.n
 	local m = byte(b, 16388 + 5 * n + 1) + byte(b, 16388 + 5 * n + 2) * 256
 	local at0 = 16388 + 5 * n + 2 + 4 * m
@@ -193,7 +209,7 @@ local function tileAt(inst, d, gx, gy, more)
 	if not t then
 		local src = T.WalkTile(d, inst, key)
 		if src == true then return nil end
-		t = src and begin(src) or { empty = true }
+		t = src and begin(src) or { empty = true } -- (its own table: kept, and stamped with its last use)
 		unpacked[id], held = t, held + 1
 		while held > KEEP do
 			local old, least
@@ -277,10 +293,14 @@ local function stepSet(inst, d, gx, gy, set, dx, dy, more)
 end
 
 -- whether a body walks straight from point (X0, Y0) (cells: x / CS, y / CS), on any surface of set of its
--- cell, to point (X1, Y1) on surface ord of its cell (any of them: ord nil), crossing each cell boundary by a step of the maps (at a
--- corner, through either cell beside it): the seconds it takes (each cell's stretch at run speed where the
--- surfaces it may be on hold ground, else swim speed), false when it does not, nil while a tile loads
-local function sight(inst, d, X0, Y0, set, X1, Y1, ord, speeds, more)
+-- cell, to point (X1, Y1) on one of the surfaces ends of its cell (any of them: ends nil), crossing each cell
+-- boundary by a step of the maps (at a corner, through either cell beside it): the seconds it takes (each
+-- cell's stretch at run speed where the surfaces it may be on hold ground, else swim speed) and the surfaces
+-- it ends on; nil while a tile loads; false when it does not, and then the two ends (cells' corners) of the
+-- cell edge that stopped it (stopped at a corner: of each way round it, the far end of the edge that stopped
+-- that way), none when it reached the cell on no surface of ends. beside: (X1, Y1) is a cells' corner, which
+-- is in no one cell: the line ends in the cell it reaches the corner by, named after the surfaces (gx, gy)
+local function sight(inst, d, X0, Y0, set, X1, Y1, ends, speeds, more, beside)
 	local gx, gy = floor(X0), floor(Y0)
 	local ex, ey = floor(X1), floor(Y1)
 	local dx, dy = X1 - X0, Y1 - Y0
@@ -301,21 +321,36 @@ local function sight(inst, d, X0, Y0, set, X1, Y1, ord, speeds, more)
 		return speeds.swim
 	end
 	for _ = 1, abs(ex - gx) + abs(ey - gy) + 1 do
-		if gx == ex and gy == ey then break end
-		-- an axis at its end steps no more (a point on a cell's edge is in the cell its floor names)
-		if gx == ex then tx = huge elseif gy == ey then ty = huge end
+		if beside then
+			if math.min(tx, ty) >= 1 - 1e-9 then break end
+		else
+			if gx == ex and gy == ey then break end
+			-- an axis at its end steps no more (a point on a cell's edge is in the cell its floor names)
+			if gx == ex then tx = huge elseif gy == ey then ty = huge end
+		end
 		local t = math.min(tx, ty, 1)
 		local v = pace(set, gx, gy)
 		if not v then return nil end
 		seconds = seconds + (t - prev) * len / v
 		prev = t
 		local nset
+		-- the corner of the cell the line leaves by
+		local cx, cy = sx > 0 and gx + 1 or gx, sy > 0 and gy + 1 or gy
 		if abs(tx - ty) < 1e-9 then
 			local a = stepSet(inst, d, gx, gy, set, sx, 0, more)
 			local a2 = a and stepSet(inst, d, gx + sx, gy, a, 0, sy, more)
+			if not a2 then return nil end
 			local b = stepSet(inst, d, gx, gy, set, 0, sy, more)
 			local b2 = b and stepSet(inst, d, gx, gy + sy, b, sx, 0, more)
-			if not (a2 and b2) then return nil end
+			if not b2 then return nil end
+			if #a2 == 0 and #b2 == 0 then
+				-- round it by u first: stopped at the cell's own edge (from the corner back along v) or the
+				-- next cell's (on along u); by v first: the cell's own (back along u) or the next's (on along v)
+				local ax, ay, bx, by = cx, cy - sy, cx - sx, cy
+				if #a > 0 then ax, ay = cx + sx, cy end
+				if #b > 0 then bx, by = cx, cy + sy end
+				return false, ax, ay, bx, by
+			end
 			local seen = {}
 			nset = {}
 			for _, o in ipairs(a2) do seen[o] = true nset[#nset + 1] = o end
@@ -323,22 +358,28 @@ local function sight(inst, d, X0, Y0, set, X1, Y1, ord, speeds, more)
 			gx, gy, tx, ty = gx + sx, gy + sy, tx + ddx, ty + ddy
 		elseif tx < ty then
 			nset = stepSet(inst, d, gx, gy, set, sx, 0, more)
+			if nset and #nset == 0 then return false, cx, gy, cx, gy + 1 end
 			gx, tx = gx + sx, tx + ddx
 		else
 			nset = stepSet(inst, d, gx, gy, set, 0, sy, more)
+			if nset and #nset == 0 then return false, gx, cy, gx + 1, cy end
 			gy, ty = gy + sy, ty + ddy
 		end
 		if not nset then return nil end
-		if #nset == 0 then return false end
 		set = nset
 	end
-	if gx ~= ex or gy ~= ey then return false end
-	local found = ord == nil and #set > 0
-	for _, o in ipairs(set) do if o == ord then found = true end end
-	if not found then return false end
-	local v = pace(ord and { ord } or set, gx, gy)
+	if not beside and (gx ~= ex or gy ~= ey) then return false end
+	if ends then
+		local on = {}
+		for _, o in ipairs(set) do
+			for _, e in ipairs(ends) do if o == e then on[#on + 1] = o end end
+		end
+		set = on
+	end
+	if #set == 0 then return false end
+	local v = pace(set, gx, gy)
 	if not v then return nil end
-	return seconds + (1 - prev) * len / v
+	return seconds + (1 - prev) * len / v, set, gx, gy
 end
 
 -- the components a walk from the components of from reaches (walking, and the map's drops from each), one
@@ -493,7 +534,7 @@ function T.Walk(from, to, speeds)
 		local bx, by = point(j)
 		local _, _, oa = unnode(path[a])
 		local _, _, ob = unnode(path[j])
-		return sight(inst, d, ax, ay, { oa }, bx, by, ob, speeds, more)
+		return (sight(inst, d, ax, ay, { oa }, bx, by, { ob }, speeds, more))
 	end
 	local function newPull(seq, drop) return { seq = seq, drop = drop, k = 1, seconds = 0, corners = { seq[1] } } end
 	local function pullSome(p, more)
@@ -600,7 +641,7 @@ function T.Walk(from, to, speeds)
 			elseif stage == "one" then
 				-- within one cell: straight
 				local o = select(3, unnode(path[1]))
-				local sec = sight(inst, d, X0, Y0, { o }, X1, Y1, o, speeds, more)
+				local sec = sight(inst, d, X0, Y0, { o }, X1, Y1, { o }, speeds, more)
 				if sec == nil then return false end
 				pull, stage = { seconds = sec or 0, corners = { 1, 1 } }, "pulled"
 			elseif stage == "pull" then
@@ -618,9 +659,12 @@ function T.Walk(from, to, speeds)
 				for k, i in ipairs(pull.corners) do
 					local px, py = point(i)
 					local prev = pull.corners[k - 1]
-					job.path[#job.path + 1] = { x = px * CS, y = py * CS, drop = prev and i == prev + 1 and fell[path[i]] or nil }
+					job.path[#job.path + 1] = { x = px * CS, y = py * CS, o = select(3, unnode(path[i])),
+						drop = prev and i == prev + 1 and fell[path[i]] or nil }
 				end
-				job.path[1], job.path[#job.path] = { x = from.x, y = from.y }, { x = to.x, y = to.y }
+				-- the ends where the places are, to the last digit (the corners' are cells' middles)
+				local first, last = job.path[1], job.path[#job.path]
+				first.x, first.y, last.x, last.y = from.x, from.y, to.x, to.y
 				stage = "done"
 				return true
 			else
@@ -633,17 +677,105 @@ end
 
 local SIGHTED = { run = 1, swim = 1 }
 T.CELL = CS
-function T.Sight(a, b, more)
+-- place a's map, its point in cells and the surfaces it may stand on: d (nil: no maps; true: loading), X0,
+-- Y0, set (nil while its tile loads)
+local function stands(a, more)
 	local d = T.WalkMaps(a.c)
-	if d == nil or a.c ~= b.c then return false end
-	if d == true then return nil end
+	if d == nil or d == true then return d end
 	local X0, Y0 = a.x / CS, a.y / CS
 	local gx, gy = floor(X0), floor(Y0)
 	local t = tileAt(a.c, d, gx, gy, more)
-	if not t then return nil end
-	local set = standing(t, cellOf(gx, gy), a.z)
+	return d, X0, Y0, t and standing(t, cellOf(gx, gy), a.z)
+end
+
+function T.Sight(a, b, more)
+	local d, X0, Y0, set = stands(a, more)
+	if d == nil then return false end
+	if d == true or not set then return nil end
 	if #set == 0 then return false, "nowhere" end
-	local s = sight(a.c, d, X0, Y0, set, b.x / CS, b.y / CS, nil, SIGHTED, more)
+	local s = sight(a.c, d, X0, Y0, set, b.x / CS, b.y / CS, b.o and { b.o }, SIGHTED, more)
 	if s == nil then return nil end
 	return s ~= false
+end
+
+function T.Furthest(a, p, q, more)
+	local d, X0, Y0, set = stands(a, more)
+	if d == nil then return false end
+	if d == true or not set then return nil end
+	if #set == 0 then return false, "nowhere" end
+	local px, py = p.x / CS, p.y / CS
+	local ex, ey = q.x / CS - px, q.y / CS - py
+	-- whether the leg's point at t is in sight (on a surface the leg walks there): true, nil while a tile
+	-- loads, or false and the ends of the edge that stopped the line
+	local function sees(t)
+		local hx, hy = px + ex * t, py + ey * t
+		local on = t == 1 and q.o and { q.o } or nil
+		if t == 0 then
+			on = p.o and { p.o }
+		elseif t < 1 and p.o then
+			local s, walked = sight(a.c, d, px, py, { p.o }, hx, hy, nil, SIGHTED, more)
+			if not s then return s end
+			on = walked
+		end
+		return sight(a.c, d, X0, Y0, set, hx, hy, on, SIGHTED, more)
+	end
+	-- the surfaces a point of the path is on: its own, any of its cell's when it names none; nil while a tile loads
+	local function own(pt)
+		if pt.o then return { pt.o } end
+		local gx, gy = floor(pt.x / CS), floor(pt.y / CS)
+		local tile = tileAt(a.c, d, gx, gy, more)
+		return tile and standing(tile, cellOf(gx, gy))
+	end
+	-- the same for the cells' corner (cx, cy) the leg passes through: the line from a reaches it in a cell the
+	-- leg comes to it by (from p, or from q), or one a step from such a cell onto the leg's surfaces there
+	local function turns(cx, cy)
+		local s, sr, rx, ry, by = sight(a.c, d, X0, Y0, set, cx, cy, nil, SIGHTED, more, true)
+		if not s then return s, sr, rx, ry, by end
+		for i = 1, 2 do
+			local on = own(i == 1 and p or q)
+			if not on then return nil end
+			local ok, sk, kx, ky = sight(a.c, d, i == 1 and px or px + ex, i == 1 and py or py + ey, on, cx, cy, nil, SIGHTED, more, true)
+			if ok == nil then return nil end
+			if ok then
+				local apart, reach = abs(kx - rx) + abs(ky - ry), sr
+				if apart == 1 then
+					reach = stepSet(a.c, d, rx, ry, sr, kx - rx, ky - ry, more)
+					if not reach then return nil end
+				end
+				for _, o in ipairs(apart <= 1 and reach or {}) do
+					for _, e in ipairs(sk) do if o == e then return true end end
+				end
+			end
+		end
+		return false
+	end
+	local t, vx, vy, through = 1, nil, nil, nil
+	while true do
+		local s, ax, ay, bx, by
+		if through then s, ax, ay, bx, by = turns(vx, vy) else s, ax, ay, bx, by = sees(t) end
+		if s == nil then return nil end
+		if s then return t, vx and vx * CS, vy and vy * CS end
+		-- turned back to the nearer end of the edge that stopped it: where the line from a through that end
+		-- meets the leg (a + s r = p + u e), the furthest such short of t
+		local best
+		for i = 1, ax and 2 or 0 do
+			local cx, cy = i == 1 and ax or bx, i == 1 and ay or by
+			local rx, ry = cx - X0, cy - Y0
+			local det = rx * ey - ry * ex
+			if det ~= 0 then
+				local wx, wy = px - X0, py - Y0
+				local along, u = (wx * ey - wy * ex) / det, (wx * ry - wy * rx) / det
+				if along > 0 and u > 0 and u < t and (not best or u > best) then
+					best, vx, vy = u, cx, cy
+					through = (cx - px) * ey - (cy - py) * ex == 0
+				end
+			end
+		end
+		if not best then break end
+		t = best
+	end
+	local s = sees(0)
+	if s == nil then return nil end
+	if not s then return false end
+	return 0
 end

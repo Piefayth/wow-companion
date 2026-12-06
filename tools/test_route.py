@@ -10,7 +10,8 @@
      agreeing with the segment's points sampled
   3. the world map: each point where the map shown puts it (C_Map.GetMapPosFromWorldPos) times the canvas, the
      first line from where the player stands (following them), the width kept on screen as the canvas zooms, a segment with an end off the map not drawn, placed again for a
-     new way or another map
+     new way or another map; the first point of the line from the player moved in place by its owner: that
+     point alone placed again, both maps drawing from it
   4. no way: nothing drawn on either
 """
 import math
@@ -210,6 +211,22 @@ def main():
     G.TICK()
     if len(shown(world)[0]) != 4 or len(shown(mini)[0]) != 3:
         problems.append("3 the way not drawn again after a draw that threw")
+    # the first point of the line from the player moved in place (the point of the way in sight slides): both
+    # maps draw to it, the world map placing that one point again
+    first = walk["pts"][1]
+    first.x, first.y = 40, -20
+    placed = G.PLACED
+    world.OnUpdate(world, 0.2)
+    G.TICK()
+    if (wpos(0, 0), wpos(40, -20)) not in [ends(l) for l in shown(world)[0]] or (wpos(40, -20), wpos(50, -100)) not in [ends(l) for l in shown(world)[0]]:
+        problems.append("3 the first point moved in place: the world map not drawn to it")
+    if G.PLACED - placed != 1:
+        problems.append("3 the first point moved in place: %d points placed again" % (G.PLACED - placed))
+    if ((0, 0), (20 * scale, 40 * scale)) not in [ends(l) for l in shown(mini)[0]]:
+        problems.append("3 the first point moved in place: the minimap not drawn to it: %s" % [ends(l) for l in shown(mini)[0]])
+    first.x, first.y = 50, 0
+    world.OnUpdate(world, 0.2)
+    G.TICK()
     # the player moved: the segment from them follows
     G.PLAYER = lua.table_from([20, 10, 1])
     world.OnUpdate(world, 0.2)

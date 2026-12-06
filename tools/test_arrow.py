@@ -1,8 +1,8 @@
 """Our arrow (addon/WowCompanion_Nav/Arrow.lua) on a stand-in of the game (python -I tools/test_arrow.py; needs lupa).
 
 Random players, facings and aims, the arrow's one frame after each:
-  1. on the aim's continent: the arrow shown with the aim's words, the needle's two nearest headings
-     crossfaded (body and highlight alike) so that the way the player faces turned by the heading they show
+  1. on the aim's continent: the arrow shown with the aim's words, the needle's nearest heading (body and
+     highlight alike) turned the rest of the way so that the way the player faces turned by the heading shown
      points at the aim (to a thousandth of a radian), the words its yards, whole
   2. on another continent, in an instance (no place), with no facing or a secret one: no needle, the
      aim's map's name ("" when the game names none)
@@ -26,10 +26,14 @@ Random players, facings and aims, the arrow's one frame after each:
   11. the way drawn (the pins capability's route): the walk from the player along the corners left, the
      flight along its masters' tracks with a mark where it begins; none on a new aim, a taxi (drawn again
      on landing) or a release
-  10. the way's corners (the walk's path): the needle at the furthest corner in sight (Sight), the yards
-     along the path; another cell, looked at again; out of sight of the way, planned again; Harvest's
-     height, when its fix gives one, the start of the walk, nothing planned before it; over a drop, its
-     landing aimed at from its top without a new way
+  10. the way's corners (the walk's path): the needle at the furthest point of the path in sight (Furthest:
+     a leg's end in sight, on to the next), the yards to it and on along the path; a leg part in sight: the
+     needle at the cells' corner the sight turns about, the yards through the point in sight, the way drawn
+     from it, and the same leg's point moved in place, nothing drawn anew; a new way shown only at its first
+     look; any other place, looked at again, the same place, not; out of sight of the way, planned again;
+     Harvest's height, when its fix gives one, the start of the walk, nothing planned before it; over a
+     drop, its landing aimed at from its top without a new way, and walked away from its top, a new one
+     (the real T.Walk, T.Sight and T.Furthest under the arrow: tools/test_walk.py)
 The stand-in's conventions are the game's as Providers/Nav.lua's world and here read them (north and west
 yards, facing 0 north growing toward the west, SetRotation counterclockwise): the test holds the arrow to
 them, not them to the game, which only the game can.
@@ -132,7 +136,8 @@ C_Map = {
 
 
 # the walking maps' stand-in: WALK_MODE "none" (no way), "straight" (a straight line at run speed) or
-# "corner" (to the aim by CORNER); Sight by SIGHT_FN; the heights the walks began from kept in FROM_Z
+# "corner" (to the aim by CORNER); Sight by SIGHT_FN, Furthest by FURTHEST_FN; the heights the walks began
+# from kept in FROM_Z
 WALK_STAND_IN = r"""
 WALK_MODE, FROM_Z = "none", {}
 function WC.Travel.Walk(from, to, speeds)
@@ -154,8 +159,11 @@ function WC.Travel.Walk(from, to, speeds)
     return job
 end
 SIGHT_FN = function() return true end
+FURTHEST_FN = function() return 1 end
+LOOKS = 0
 WC.Travel.CELL = (1600 / 3) / 128
 function WC.Travel.Sight(a, b) return SIGHT_FN(a, b) end
+function WC.Travel.Furthest(a, p, q) LOOKS = LOOKS + 1 return FURTHEST_FN(a, p, q) end
 PLANS = 0
 local plan = WC.Travel.Plan
 function WC.Travel.Plan(...) PLANS = PLANS + 1 return plan(...) end
@@ -553,7 +561,13 @@ def main():
     px, py = org.x + 30, org.y + 40
     cx, cy = px - 300, py + 100
     G.AIMX, G.AIMY, G.CORNER = -1100, 30, lua.table(x=cx, y=cy)
-    lua.execute("SIGHT_FN = function(a, b) if FAR then return false end if b.x == AIMX and b.y == AIMY then return a.x <= CORNER.x end return true end")
+    lua.execute("""SIGHT_FN = function() return not FAR end
+        FURTHEST_FN = function(a, p, q)
+            if FAR then return false end
+            if q.x ~= AIMX or q.y ~= AIMY or a.x <= CORNER.x then return 1 end
+            if PART then return PART, VX, VY end
+            return 0
+        end""")
     G.WALK_MODE = "corner"
     G.Harvest = lua.table(Height=lua.eval("function(done) HEIGHT = done return true end"))
     impl.aim(3000, 0, 0, "Mulgore")
@@ -569,6 +583,30 @@ def main():
     along = math.dist((px, py), (cx, cy)) + math.dist((cx, cy), (-1100, 30))
     if not at(cx, cy) or words.text != "%d yd" % along:
         problems.append("10 the corner first: %s" % words.text)
+    # the same place: not looked at again; a leg part in sight: the needle at the corner the sight turns
+    # about, the yards through the point in sight, the way drawn from that point
+    looks = G.LOOKS
+    settle()
+    if G.LOOKS != looks:
+        problems.append("10 the same place looked at again: %d" % (G.LOOKS - looks))
+    G.PART, G.VX, G.VY = 0.25, cx + 3, cy + 4
+    G.Player.north, G.Player.speed = px - 1, 7
+    settle()
+    hx, hy = cx + (-1100 - cx) * 0.25, cy + (30 - cy) * 0.25
+    through = math.dist((px - 1, py), (hx, hy)) + math.dist((hx, hy), (-1100, 30))
+    drawn = G.ROUTES[len(G.ROUTES)].lines
+    if not at(cx + 3, cy + 4) or words.text != "%d yd" % through or tuple(lua.eval("{ WC.Arrow.At() }").values()) != (1, cx + 3, cy + 4):
+        problems.append("10 a leg part in sight: the needle not at the corner the sight turns about, or the yards not through the point in sight: %s" % words.text)
+    if not drawn or [(p.x, p.y) for p in drawn[1].pts.values()] != [(hx, hy), (-1100, 30)]:
+        problems.append("11 a leg part in sight: the way not drawn from the point in sight")
+    # further along the same leg: the point moved in place, nothing drawn anew
+    routes = len(G.ROUTES)
+    G.PART = 0.5
+    G.Player.north = px - 2
+    settle()
+    if len(G.ROUTES) != routes or (drawn[1].pts[1].x, drawn[1].pts[1].y) != (cx + (-1100 - cx) * 0.5, cy + (30 - cy) * 0.5):
+        problems.append("11 the point in sight moved along its leg: drawn anew, or not moved")
+    G.PART = None
     G.Player.north, G.Player.west, G.Player.speed = cx - 1, cy, 7  # walked there
     settle()
     if not at(-1100, 30) or words.text != "%d yd" % math.dist((cx - 1, cy), (-1100, 30)):
@@ -592,7 +630,8 @@ def main():
     G.Player.north, G.Player.west, G.Player.speed = px, py, 0
     tx_, lx = px - 100, px - 130
     G.TOP, G.LANDING = lua.table(x=tx_, y=py), lua.table(x=lx, y=py, drop=True)
-    lua.execute("SIGHT_FN = function(a, b) if b == LANDING then return false end if b.x == AIMX and b.y == AIMY then return a.x <= LANDING.x end return true end")
+    lua.execute("""SIGHT_FN = function(a, b) return b ~= LANDING or a.x <= LANDING.x end
+        FURTHEST_FN = function(a, p, q) if p == LANDING and a.x > LANDING.x then return false end return 1 end""")
     G.WALK_MODE = "drop"
     impl.aim(3000, 0, 0, "Mulgore")
     settle()
@@ -607,6 +646,18 @@ def main():
     settle()
     if not at(-1100, 30) or G.PLANS != p0:
         problems.append("10 a drop: landed, the aim: %s, %d new plans" % (words.text, G.PLANS - p0))
+    # walked away from the top without dropping: a way wanted again
+    impl.release()
+    G.Player.north, G.Player.west, G.Player.speed = px, py, 0
+    impl.aim(3000, 0, 0, "Mulgore")
+    settle()
+    G.Player.north, G.Player.speed = tx_, 7
+    settle()
+    p0 = G.PLANS
+    G.Player.north = tx_ + 50
+    settle()
+    if G.PLANS - p0 != 1:
+        problems.append("10 a drop: walked away from its top, %d new plans: %s" % (G.PLANS - p0, words.text))
     G.Player.speed = 0
     impl.release()
     # a frame is turned at most half a step as the screen shows it (3.6 degrees across the view): its

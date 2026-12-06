@@ -4,7 +4,8 @@
 --   WCPins.Route(lines, marks)  lines { { c (continent), kind ("walk", "flight", "ride"), later (a leg after
 --     the one under way), from (it begins where the player stands), pts { { x, y }, ... } } } in world yards
 --     (x north, y west, as UnitPosition), marks { { c, x, y } } where the way changes (a flight master, a
---     boat's stop); nil lines: none
+--     boat's stop); nil lines: none. The first point of a line from the player may be moved by its owner
+--     (the point of the way in sight, sliding along it): both maps read it as it is
 -- Each segment is a dark outline under a coloured core: walks gold, flights sky blue, boats and zeppelins
 -- sea green, the legs after the one under way fainter. On the minimap (one frame of ours over it, its
 -- level + 4, under Pins.lua's pins) a segment is cut at its round edge and drawn only on the player's
@@ -193,11 +194,22 @@ do
 					local x, y = place(line.c, pt.x, pt.y, shown)
 					list[j] = x and { x, y } or false
 				end
+				if line.pts[1] then list.x, list.y = line.pts[1].x, line.pts[1].y end
 				placed.lines[i] = list
 			end
 			for i, m in ipairs(route.marks or {}) do
 				local x, y = place(m.c, m.x, m.y, shown)
 				placed.marks[i] = x and { x, y } or false
+			end
+		end
+		-- a line from the player: its first point where its owner has it now
+		for i, line in ipairs(lines) do
+			local pt, list = line.from and line.pts[1], placed.lines[i]
+			if pt and (list.x ~= pt.x or list.y ~= pt.y) then
+				list.x, list.y = pt.x, pt.y
+				local x, y = place(line.c, pt.x, pt.y, shown)
+				list[1] = x and { x, y } or false
+				drawn = nil
 			end
 		end
 		local canvas = map:GetCanvas()

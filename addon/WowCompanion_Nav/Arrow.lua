@@ -20,16 +20,25 @@
 -- wanted, run in background slices, at their run and swim speeds, from the player's height when Harvest's
 -- fix gives one (H.Height: asked at an aim, a flight map and a landing, never for a way lost while walking,
 -- each fix a blink of Blizzard's arrow and a journal point without its height)): its first walks (to a flight master, a boat's stop, an entrance or the
--- aim) are a path of corners over the walking maps, and the arrow points at the furthest corner the
--- player can walk to straight (T.Sight), looked at again each time the player is in another cell of the
--- maps; one they no longer can is a way wanted again. The words say the yards along the path to its end
--- and what is done there (a walk to the aim itself says only the yards). The way is drawn on the minimap
--- and the world map too (drawWay, below). A way is wanted at each aim,
+-- aim) are a path of corners over the walking maps, and the arrow follows the furthest point of that path
+-- the player can walk to straight (T.Furthest: anywhere along a leg, not only its corners), looked for
+-- again from every place the player moves to. Where something holds the line of sight back from going
+-- further along the path, the needle turns to the corner of the maps' cells the line turns about (the
+-- same direction, and it stays the direction as the player walks at it: the point in sight slides along
+-- the path, the needle does not jump from corner to corner); else to the point itself. A look writes
+-- what the needle turns to only when it is done, all at once, and a new way shows at its first look: until
+-- then the needle keeps the last. No point of the path's leg in sight is a way wanted again (not while
+-- falling down a drop of the way, nor where the player stands on no surface of the maps). The words say
+-- the yards to the point in sight and on along the path to its end, and what is done there (a walk to the
+-- aim itself says only the yards). The way is drawn on the minimap and the world map too (drawWay, below).
+-- The player's height is not known between Harvest's fixes (UnitPosition gives none), so where surfaces
+-- lie over each other they are taken to stand on whichever walks straight to the path: under a bridge the
+-- way crosses, the arrow does not know they left it. A way is wanted at each aim,
 -- each flight map opened (the nodes known may
 -- have grown) and each time the player stops being moved by anything but their own feet (a taxi, a
 -- boat, a lift, a loading screen, an instance: on a taxi, moved while their own speed is 0
--- (GetUnitSpeed), or no place), and planned at the first frame out of a fight with a place; a newer
--- plan's job replaces the older's, which writes nothing. The flight nodes the character knows are kept
+-- (GetUnitSpeed), or no place), and planned at the first frame out of a fight with a place and a speed
+-- to time it by; a newer plan replaces the older, which writes nothing. The flight nodes the character knows are kept
 -- per character (WowCompanionNavKnown) from every flight map opened: there C_TaxiMap.GetAllTaxiNodes
 -- of the continent lists the nodes it knows, whatever their state; away from a master the continents'
 -- maps list every node of both sides, none undiscovered (measured 2026-12-06), so they say nothing.
@@ -47,6 +56,7 @@
 --   nav.aim(map, x, y, label) -> true | nil    x, y the 0-100 map coordinates players quote
 --   nav.release() -> true
 --   nav.crown(ways, centre) -> true            ways as T.Crown's, centre "done" or nil; nil ways: none
+--   WC.Arrow.At() -> c, x, y                   the point the needle turns to (the strip's reads, the tests)
 local Style = WC.Style
 local ART = [[Interface\AddOns\WowCompanion_Nav\Art\]]
 local LOOKS = { Arrowhead = true, Broad = true }
@@ -203,11 +213,15 @@ local function ring(ways, centre)
 	crown:Show()
 end
 
-local aim -- { cont, north, west (the aim's), where (its map's name), way ({ c, path ({ x, y, drop } ...: its
-          -- corners, drop: reached by a drop), k (the corner aimed at), text, cx, cy (the player's cell the
-          -- corner was last looked for from), looking (a look under way) }), want (a way wanted: true, from
-          -- the player's height; "again", off the way, without the fix), planning (a plan under way), job
-          -- (the planner's last) }
+local aim -- { cont, north, west (the aim's), where (its map's name), way ({ c, path ({ x, y, o, drop } ...:
+          -- its corners, T.Walk's), rest (rest[k]: the yards from corner k to the path's end), k (the leg the
+          -- point in sight is on: from corner k), text, looking (a look under way), stood (north, west:
+          -- where the last look looked from), drawn, from (the leg drawn from, and the point: drawWay) }),
+          -- to (what the needle turns to and the words count, as the last look found: { c, x, y (the point:
+          -- the cells' corner the line of sight turns about, else the point in sight), hx, hy (the furthest
+          -- point of the way in sight), rest (the yards from it to the path's end), text }; none: the aim
+          -- itself), want (a way wanted: true, from the player's height; "again", off the way, without the
+          -- fix), planning (a plan under way), asked (the plan asked for last), job (the planner's last) }
 local secret = issecretvalue or function() return false end
 local function known(...)
 	for i = 1, select("#", ...) do
@@ -231,9 +245,9 @@ WC.Saved("WowCompanion_Nav", "WowCompanionNavKnown")
 local function knows(n) return WowCompanionNavKnown[n] == true end
 
 -- the way on the minimap and the world map (the pins capability's route, WowCompanion_Pins' Route.lua): from
--- where the player stands along the walks under way from the corner aimed at, then each leg after it (a
--- flight along its masters' tracks, a boat or zeppelin from stop to stop, walks along their corners), a mark
--- where each flight or ride begins; none without a way
+-- where the player stands to the point of the way in sight, on along the walks under way, then each leg after
+-- them (a flight along its masters' tracks, a boat or zeppelin from stop to stop, walks along their corners),
+-- a mark where each flight or ride begins; none without a way
 -- the legs after the walks under way as lines and marks, once a way: a flight along its masters' tracks
 -- joined as the server flies them (Travel.lua: from one path's next to last point to the next's second,
 -- never through the master between), straight where players fly a path off its track; a boat or zeppelin
@@ -278,15 +292,22 @@ local function laterLegs(way)
 	return lines, marks
 end
 
-local function drawWay(way)
+-- the way drawn from its point in sight (hx, hy, on the leg from corner k); none: no way drawn. On the leg
+-- drawn last only the point moves (the route reads it as it is)
+local function drawWay(way, k, hx, hy)
 	if not WC.Has("pins", "route") then return end
 	if not way then
 		WC.Use("pins").route(nil)
 		return
 	end
+	if way.drawn == k then
+		way.from.x, way.from.y = hx, hy
+		return
+	end
 	if not way.later then way.later, way.marks = laterLegs(way) end
-	local here = {}
-	for k = way.k, #way.path do here[#here + 1] = way.path[k] end
+	way.drawn, way.from = k, { x = hx, y = hy }
+	local here = { way.from }
+	for i = k + 1, #way.path do here[#here + 1] = way.path[i] end
 	local lines = { { c = way.c, kind = "walk", from = true, pts = here } }
 	for _, l in ipairs(way.later) do lines[#lines + 1] = l end
 	WC.Use("pins").route(lines, way.marks)
@@ -298,13 +319,13 @@ local function plan(height)
 	if not WC.Travel then C_AddOns.LoadAddOn("WowCompanion_Travel") end
 	local T = WC.Travel
 	if not T then return end
-	local a = aim
-	a.planning = true
+	local a, asked = aim, {}
+	a.planning, a.asked = true, asked
 	local function go(z)
-		if aim ~= a then return end
+		if aim ~= a or a.asked ~= asked then return end
 		local north, west, _, cont = UnitPosition("player")
 		local _, run, _, swim = GetUnitSpeed("player")
-		if InCombatLockdown() or not known(north, west, cont, run, swim) then
+		if InCombatLockdown() or not known(north, west, cont, run, swim) or run <= 0 or swim <= 0 then
 			a.planning, a.want = false, true
 			return
 		end
@@ -317,7 +338,7 @@ local function plan(height)
 			a.planning = false
 			local legs, i = job.legs, 1
 			if not legs then
-				a.way, shown = nil, nil
+				a.way, a.to = nil, nil
 				drawWay(nil)
 				return true
 			end
@@ -330,10 +351,13 @@ local function plan(height)
 				end
 			end
 			local after = legs[i + 1]
-			a.way = { c = cont, path = path, k = math.min(2, #path), text = after and DOING[after.kind]:format(after.name or ""),
+			local rest = { [#path] = 0 }
+			for k = #path - 1, 1, -1 do
+				rest[k] = rest[k + 1] + math.sqrt((path[k + 1].x - path[k].x) ^ 2 + (path[k + 1].y - path[k].y) ^ 2)
+			end
+			-- shown at its first look (the next frame's), from where the player stands then
+			a.way = { c = cont, path = path, rest = rest, k = 1, text = after and DOING[after.kind]:format(after.name or ""),
 				legs = legs, walks = i }
-			drawWay(a.way)
-			shown = nil
 			return true
 		end)
 	end
@@ -342,53 +366,86 @@ local function plan(height)
 end
 
 local function cellOf(v) return math.floor(v / WC.Travel.CELL) end
+-- whether the cell (cx, cy) is one of a drop's: the cells from its top p's straight to its landing q's
+local function falling(p, q, cx, cy)
+	local px, py, qx, qy = cellOf(p.x), cellOf(p.y), cellOf(q.x), cellOf(q.y)
+	return (cx == px and cx == qx and (cy - py) * (cy - qy) <= 0) or (cy == py and cy == qy and (cx - px) * (cx - qx) <= 0)
+end
 
--- the furthest corner of the way in sight from where the player stands, looked for in the background (over
--- a drop once they stand in the cell of its top, or see where it lands); the corner aimed at out of sight is
--- a way wanted again, unless one is being planned, it is a drop's landing (they fall to it) or the player
--- stands where the maps hold no surface
+-- the furthest point of the way in sight from where the player stands, looked for in the background from
+-- the leg the last was on: on along each leg whose end is in sight, over a drop once they stand in the cell
+-- of its top, to the first leg only part in sight (T.Furthest). Written (aim.to, the way's leg, its drawing)
+-- only when done. No point of the leg in sight: a way wanted again, unless one is being planned, the player
+-- is falling down the way's drop to the leg, or stands where the maps hold no surface (nothing written)
 local function look(north, west, cont)
 	local a, T = aim, WC.Travel
 	local way = a.way
-	way.looking = true
+	way.looking, way.stood = true, way.stood or {}
+	way.stood.north, way.stood.west = north, west
 	local here = { c = cont, x = north, y = west }
-	local from = way.k
+	local path, k = way.path, way.k
+	local cx, cy = cellOf(north), cellOf(west)
 	WC.Background(function(stop)
 		if aim ~= a or a.way ~= way then return true end
 		local more = function() return debugprofilestop() < stop end
-		while way.k < #way.path do
-			local p, q = way.path[way.k], way.path[way.k + 1]
-			local s = q.drop and cellOf(p.x) == cellOf(north) and cellOf(p.y) == cellOf(west) or T.Sight(here, q, more)
-			if s == nil then return false end
-			if not s then break end
-			way.k = way.k + 1
+		local t, vx, vy = 0, nil, nil
+		while true do
+			local p, q = path[k], path[k + 1]
+			local f, x, y
+			if q and q.drop and cx == cellOf(p.x) and cy == cellOf(p.y) then
+				f = 1
+			elseif not q or q.drop then
+				-- the way's end, or a drop's top: only the point itself
+				f, x = T.Sight(here, p, more)
+				if f == nil then return false end
+				f = f and 0
+			else
+				f, x, y = T.Furthest(here, p, q, more)
+				if f == nil then return false end
+			end
+			if not f then
+				way.looking = false
+				if x == "nowhere" then return true end
+				if p.drop and falling(path[k - 1], p, cx, cy) then break end
+				if not a.planning then a.want = a.want or "again" end
+				return true
+			end
+			if f < 1 then
+				t, vx, vy = f, x, y
+				break
+			end
+			k = k + 1
 		end
-		if way.k ~= from then
-			from = way.k
-			drawWay(way)
+		way.looking, way.k = false, k
+		local p, q = path[k], path[k + 1]
+		local to = a.to or {}
+		to.hx, to.hy, to.rest = p.x, p.y, way.rest[k]
+		if t > 0 then
+			to.hx, to.hy = p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t
+			to.rest = math.sqrt((q.x - to.hx) ^ 2 + (q.y - to.hy) ^ 2) + way.rest[k + 1]
 		end
-		local at = way.path[way.k]
-		local s, why = T.Sight(here, at, more)
-		if s == nil then return false end
-		if not s and why ~= "nowhere" and not at.drop and not a.planning then a.want = a.want or "again" end
-		way.looking = false
+		to.c, to.x, to.y, to.text = way.c, vx or to.hx, vy or to.hy, way.text
+		a.to = to
+		drawWay(way, k, to.hx, to.hy)
 		return true
 	end)
 end
 
-local carried, last -- moved last frame by anything but the player's own feet; the place then
+local carried, was -- moved last frame by anything but the player's own feet; the place then ({ cont, north, west }, cont nil: none)
+was = {}
 frame:SetScript("OnUpdate", function()
 	local north, west, _, cont = UnitPosition("player")
 	local here = known(north, west, cont)
-	local speed = GetUnitSpeed("player")
-	local moved = here and last and (cont ~= last.cont or north ~= last.north or west ~= last.west)
+	local speed, run, _, swim = GetUnitSpeed("player")
+	local moved = here and was.cont and (cont ~= was.cont or north ~= was.north or west ~= was.west)
 	local now = UnitOnTaxi("player") or not here or (moved and known(speed) and speed == 0)
 	if carried and not now then aim.want = true end
-	carried, last = now, here and { cont = cont, north = north, west = west } or nil
+	carried = now
+	was.cont, was.north, was.west = here and cont or nil, north, west
 	-- carried (a taxi, a boat, a lift, a loading screen), the way from where the player stood is gone
 	-- (planned again when they stop being carried)
 	if now and aim.way then
-		aim.way = nil
+		aim.way, aim.to = nil, nil
 		drawWay(nil)
 	end
 	if UnitOnTaxi("player") then
@@ -396,25 +453,21 @@ frame:SetScript("OnUpdate", function()
 		return
 	end
 	frame:SetAlpha(1)
-	if aim.want and here and not InCombatLockdown() then
+	-- (no speed, no seconds to plan by)
+	if aim.want and here and not InCombatLockdown() and known(run, swim) and run > 0 and swim > 0 then
 		local height = aim.want == true
 		aim.want = false
 		plan(height)
 	end
 	local facing = GetPlayerFacing()
 	local way = aim.way
-	local c, n, w = aim.cont, aim.north, aim.west
-	if way then
-		if here and cont == way.c and not way.looking and not InCombatLockdown() then
-			local cx, cy = cellOf(north), cellOf(west)
-			if cx ~= way.cx or cy ~= way.cy then
-				way.cx, way.cy = cx, cy
-				look(north, west, cont)
-			end
-		end
-		local p = way.path[way.k]
-		c, n, w = way.c, p.x, p.y
+	if way and here and cont == way.c and not way.looking and not InCombatLockdown() then
+		local s = way.stood
+		if not s or s.north ~= north or s.west ~= west then look(north, west, cont) end
 	end
+	local to = aim.to
+	local c, n, w = aim.cont, aim.north, aim.west
+	if to then c, n, w = to.c, to.x, to.y end
 	if not (here and known(facing) and cont == c) then
 		needle.Hide()
 		crown:SetAlpha(0)
@@ -422,19 +475,25 @@ frame:SetScript("OnUpdate", function()
 		return
 	end
 	local dn, dw = n - north, w - west
-	local yards = math.sqrt(dn * dn + dw * dw)
-	if way then
-		for k = way.k, #way.path - 1 do
-			local p, q = way.path[k], way.path[k + 1]
-			yards = yards + math.sqrt((q.x - p.x) ^ 2 + (q.y - p.y) ^ 2)
-		end
+	local yards
+	if to then
+		yards = math.sqrt((to.hx - north) ^ 2 + (to.hy - west) ^ 2) + to.rest
+	else
+		yards = math.sqrt(dn * dn + dw * dw)
 	end
 	needle.Show()
-	needle.Turn(math.atan2(dw, dn) - facing)
+	-- (standing on the point itself there is no way to it to show: the needle as it was)
+	if dn ~= 0 or dw ~= 0 then needle.Turn(math.atan2(dw, dn) - facing) end
 	crown:SetAlpha(1)
 	if crown:IsShown() then turn(facing) end
-	say(way and way.text and ("%d yd, %s"):format(yards, way.text) or ("%d yd"):format(yards))
+	say(to and to.text and ("%d yd, %s"):format(yards, to.text) or ("%d yd"):format(yards))
 end)
+function WC.Arrow.At()
+	if not aim then return nil end
+	local to = aim.to
+	if to then return to.c, to.x, to.y end
+	return aim.cont, aim.north, aim.west
+end
 
 -- the nodes the open flight map lists, all the character knows on its continent (Blizzard's own map's
 -- read: C_TaxiMap.GetAllTaxiNodes of the continent)
@@ -456,7 +515,7 @@ frame:SetScript("OnEvent", function()
 end)
 
 local function release()
-	aim, carried, last = nil, nil, nil
+	aim, carried, was.cont = nil, nil, nil
 	ring(nil)
 	drawWay(nil)
 	frame:Hide()

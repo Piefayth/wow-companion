@@ -16,6 +16,16 @@ Each case builds tiles by hand (test_walkmaps' Flat), packs them as tools/nav/pa
   10. sight (T.Sight): through a door's line, not through its wall, none from a place on no surface; each leg
      of the ways through random walls in sight
   11. far from the map's middle (negative cells), and back over a tile's edge
+  12. the furthest point of a leg in sight (T.Furthest) from places at random among walls: in sight itself
+     (T.Sight to it), the cells' corner it names on the line to it; among walls along the cells' own edges
+     (every cell one surface, so what stops a line stops every line over that edge) no point of the leg
+     sampled past it is in sight
+  13. the arrow followed (addon/WowCompanion_Nav/Arrow.lua itself on test_arrow's stand-in of the game, over
+     the real planner, T.Walk, T.Sight and T.Furthest): a player who walks at the point of the way in sight,
+     through a door and among walls at random, is planned for once, arrives, and at every step the needle is
+     turned along the line to that point, its yards never grow, and while that point stays where it was the
+     needle's does; among walls along the cells' edges no point of the leg past it is in sight at any step
+     (so the needle never waits at a corner of the way for the next to come in sight: the point slides)
 """
 import math
 import os
@@ -52,9 +62,9 @@ def at(tx, ty):
     return (31 - ty) * TILE, (31 - tx) * TILE
 
 
-def maps(flats):
+def maps(flats, lua=None):
     """{(tx, ty): Flat} built, joined and packed: (the Lua state with Travel's reader and the maps loaded on
-    demand, the joined tiles)."""
+    demand, the joined tiles). lua: a state that holds WC.Travel already (the reader joins it)."""
     built = {}
     for (tx, ty), f in flats.items():
         x0, y0 = at(tx, ty)
@@ -67,7 +77,9 @@ def maps(flats):
     lv, whole, _ = reach.solve(built)
     tiles, head = pack.pack(lv, whole)
     addons = pack.sources(1, tiles, head)
-    lua = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
+    if lua is None:
+        lua = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
+        lua.execute("WC = { Travel = {} }")
     wrap = lua.eval("function(f) return function(...) return f(...) end end")
     import base64
     import zlib
@@ -76,7 +88,6 @@ def maps(flats):
         for _, body in addons.get(name, ())[1:]:
             lua.execute(body)
         return name in addons
-    lua.execute("WC = { Travel = {} }")
     lua.execute(open(os.path.join(HERE, "..", "addon", "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
     lua.globals().WC.Travel.Game = lua.table(
         Inflate=wrap(lambda s: zlib.decompress(base64.b64decode(s)).decode("latin-1")),
@@ -99,6 +110,109 @@ def sees(lua, a, b, why=False):
         return s, why
     end""")(lua.table_from(a), lua.table_from(b))
     return (ok, reason) if why else ok
+
+
+def furthest(lua, a, p, q):
+    """T.Furthest from world point a along the leg from p to q (a path's points), run whole: (t, x, y) or False."""
+    return lua.eval("""function(a, p, q)
+        local t, x, y
+        repeat t, x, y = WC.Travel.Furthest({ c = 1, x = a[1], y = a[2] }, p, q, function() return true end) until t ~= nil
+        return t, x, y
+    end""")(lua.table_from(a), p, q)
+
+
+def furthest_held(lua, rnd, job, a, what, exact):
+    """From places near a, the furthest point in sight of each leg of the walk job's path, held (exact: none
+    past it in sight)."""
+    cs = TILE / 128
+    pts = list(job.path.values())
+    for k in range(len(pts) - 1):
+        if pts[k + 1].drop:
+            continue
+        for _ in range(3):
+            e = (a[0] + rnd.uniform(-12, 12), a[1] + rnd.uniform(-12, 12))
+            t, vx, vy = furthest(lua, e, pts[k], pts[k + 1])
+            point = lambda u: (pts[k].x + (pts[k + 1].x - pts[k].x) * u, pts[k].y + (pts[k + 1].y - pts[k].y) * u)
+            if t is False:
+                if exact:
+                    check("%s: no point of a leg in sight, yet one is" % what, not any(sees(lua, e, point(i / 40)) for i in range(41)))
+                continue
+            h = point(t)
+            # (a point that is itself a cells' corner is in no one cell for T.Sight to end in: the arrow
+            # followed holds those)
+            if vx is None or math.dist(h, (vx, vy)) > 1e-6:
+                check("%s: the furthest point of a leg in sight is in sight" % what, sees(lua, e, h))
+            if vx is not None:
+                cross = (vx - e[0]) * (h[1] - e[1]) - (vy - e[1]) * (h[0] - e[0])
+                check("%s: the corner the sight turns about on the line to the point, a cells' corner" % what,
+                      abs(cross) < 1e-6 * max(1.0, math.dist(e, h)) and abs(vx / cs - round(vx / cs)) < 1e-9 and abs(vy / cs - round(vy / cs)) < 1e-9)
+            if exact:
+                past = [u for u in (t + (1 - t) * i / 40 for i in range(1, 41)) if u > t and sees(lua, e, point(u))]
+                check("%s: a point of the leg past the furthest in sight (%s past %s, from %s)" % (what, past[:1], t, e), not past)
+
+
+def follow(flats, a, b, what, step=0.5, exact=False):
+    """The arrow itself aimed at b for a player at a, who then walks at the point of the way in sight."""
+    import luagame
+    import test_arrow
+    lua = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
+    luagame.strict(lua)
+    lua.execute(test_arrow.STAND_IN)
+    travel = os.path.join(HERE, "..", "addon", "WowCompanion_Travel")
+    for f in ("TravelData.lua", "Travel.lua", "Plan.lua"):
+        lua.execute(open(os.path.join(travel, f), encoding="utf-8").read())
+    maps(flats, lua)
+    lua.execute("local plan = WC.Travel.Plan PLANS = 0 function WC.Travel.Plan(...) PLANS = PLANS + 1 return plan(...) end")
+    lua.execute(open(os.path.join(HERE, "..", "addon", "WowCompanion_Nav", "Arrow.lua"), encoding="utf-8").read())
+    G = lua.globals()
+    G.Maps[3000] = lua.table_from({"cont": 1, "north0": b[0], "west0": b[1], "name": "There"})
+    P, frame, words = G.Player, G.ARROW_FRAME, [w for w in G.Made.values() if w.kind == "FontString"][0]
+    P.north, P.west, P.cont, P.speed = a[0], a[1], 1, 0
+
+    def frames(n=1):
+        for _ in range(n):
+            frame.OnUpdate(frame, 0.016)
+            G.RunJobs()
+
+    def state():
+        lines = G.ROUTES[len(G.ROUTES)].lines if len(G.ROUTES) else None
+        at = tuple(lua.eval("{ WC.Arrow.At() }").values())[1:]
+        return at, lines and (lines[1].pts[1].x, lines[1].pts[1].y), int(str(words.text).split(" ")[0])
+
+    def turn(u, v):
+        return abs(math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]))
+    G.PROVIDED.aim(3000, 0, 0, "there")
+    frames(4)
+    at, hit, yards = state()
+    if not hit:
+        check("%s: a way drawn" % what, False)
+        return
+    pos = a
+    P.speed = 7
+    for _ in range(int(yards / step) + 10):
+        d = math.dist(pos, hit)
+        if hit == b and d < 1e-9:
+            break
+        move = min(step, d)
+        new = (pos[0] + (hit[0] - pos[0]) / d * move, pos[1] + (hit[1] - pos[1]) / d * move)
+        P.north, P.west = new
+        frames()
+        at2, hit2, yards2 = state()
+        if at2 != new and hit2 != new and turn((at2[0] - new[0], at2[1] - new[1]), (hit2[0] - new[0], hit2[1] - new[1])) > 1e-6:
+            check("%s: the needle along the line to the point in sight (at %s)" % (what, new), False)
+        if yards2 > yards:
+            check("%s: the yards never grow (%d then %d at %s)" % (what, yards, yards2, new), False)
+        if math.dist(hit, hit2) < 1e-6 and math.dist(at, at2) > 1e-6:
+            check("%s: the point in sight where it was, the needle's point moved %.1f yd (at %s)" % (what, math.dist(at, at2), new), False)
+        if exact:
+            pts = G.ROUTES[len(G.ROUTES)].lines[1].pts
+            if len(pts) > 1:
+                past = [i for i in range(1, 21) if sees(lua, new, (hit2[0] + (pts[2].x - hit2[0]) * i / 20, hit2[1] + (pts[2].y - hit2[1]) * i / 20))]
+                if past and math.dist(hit2, (pts[2].x, pts[2].y)) > 1e-6:
+                    check("%s: a point of the leg past the needle's in sight (at %s)" % (what, new), False)
+        pos, at, hit, yards = new, at2, hit2, yards2
+    check("%s: arrives (%.1f yd short)" % (what, math.dist(pos, b)), math.dist(pos, b) < 1e-6)
+    check("%s: planned once (%d)" % (what, G.PLANS), G.PLANS == 1)
 
 
 def walk(lua, a, b, every=None):
@@ -182,6 +296,7 @@ def main():
     check("a door: the search's cells are Dijkstra's", job.cells == dijkstra_cells(lv, (31, 31), a, b))
     check("sight: through the door's line, not through its wall",
           sees(lua, (200.0, 251.5), (400.0, 251.5)) is True and sees(lua, (200.0, 100.0), (400.0, 100.0)) is False)
+    follow({(31, 31): door}, a, b, "the arrow through a door")
 
     # 3: a cliff along x = 200: 12 yards (a drop) and 20 (none)
     for high, down in ((12.0, True), (20.0, False)):
@@ -195,6 +310,8 @@ def main():
             drops = [q.drop for q in d1.path.values()]
             check("a cliff: a corner reached by the drop, its cells at run speed with the legs'",
                   any(drops) and abs(length(p) - d1.seconds * RUN) < 1e-6)
+            end = list(walk(lua, top, (198.0, 100.0)).path.values())[-1]
+            check("a cliff: a way that ends where its drop lands says so of its end", end.drop is True and (end.x, end.y) == (198.0, 100.0))
 
     # 4: deep water
     lua, lv = maps({(31, 31): tw.Flat(lambda x, y: -10.0).water(0.0)})
@@ -231,6 +348,33 @@ def main():
                 check("walls %d: a way no shorter than the straight line, its seconds its legs'" % trial,
                       length(p) >= math.dist(a, b) - 1e-6 and abs(length(p) - job.seconds * RUN) < 1e-6)
                 check("walls %d: no longer than its cells' walk" % trial, job.seconds * RUN <= (job.cells + 2) * cs)
+                furthest_held(lua, rnd, job, a, "walls %d" % trial, False)
+        for _ in range(2):
+            a = (rnd.uniform(10, TILE - 10), rnd.uniform(10, TILE - 10))
+            b = (rnd.uniform(10, TILE - 10), rnd.uniform(10, TILE - 10))
+            if walk(lua, a, b).seconds is not None:
+                follow({(31, 31): f}, a, b, "the arrow among walls %d" % trial)
+    # 12 and 13: walls along the cells' own edges: every cell one surface
+    f = tw.Flat(lambda x, y: 0.0)
+    for _ in range(60):
+        i, j, n = rnd.randrange(8, 120), rnd.randrange(8, 120), rnd.randrange(2, 9)
+        if rnd.random() < 0.5:
+            f.quad((i * cs, j * cs, -1), (i * cs, (j + n) * cs, -1), (i * cs, (j + n) * cs, 6), (i * cs, j * cs, 6))
+        else:
+            f.quad((j * cs, i * cs, -1), ((j + n) * cs, i * cs, -1), ((j + n) * cs, i * cs, 6), (j * cs, i * cs, 6))
+    lua, lv = maps({(31, 31): f})
+    check("edge walls: every cell one surface", len(np.unique(lv[31, 31]["cell"])) == len(lv[31, 31]["cell"]))
+    followed = 0
+    for _ in range(12):
+        a = (rnd.uniform(40, TILE - 40), rnd.uniform(40, TILE - 40))
+        b = (rnd.uniform(40, TILE - 40), rnd.uniform(40, TILE - 40))
+        job = walk(lua, a, b)
+        if job.seconds is not None:
+            furthest_held(lua, rnd, job, a, "edge walls", True)
+            if followed < 3 and len(list(job.path.values())) > 2:
+                followed += 1
+                follow({(31, 31): f}, a, b, "the arrow among edge walls", exact=True)
+    check("edge walls: three ways with corners followed (%d)" % followed, followed == 3)
 
     # 8: a floor 20 yards up (no drop off it) over ground
     deck = tw.Flat(lambda x, y: 0.0).quad((100, 100, 20), (140, 100, 20), (140, 140, 20), (100, 140, 20))
