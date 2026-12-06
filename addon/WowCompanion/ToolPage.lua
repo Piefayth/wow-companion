@@ -1343,7 +1343,9 @@ function WCToolRelease(name)
 	local press = it and pressOf(it)
 	-- what the press said it would do as it began (press.expect: a bid's sum) is what its release does:
 	-- changed under the hold (the row drawn again: the least bid risen), the release does nothing
-	if tool:LetGo(it) and press and press.hold and press.expect == tool.hold.expect then
+	local h = tool.hold
+	local same = it and press and h and press.expect == h.expect
+	if tool:LetGo(same and it or nil) and press.hold then
 		press.fn(it)
 		C_Timer.After(0.2, function() if tool.page.scroll:IsVisible() then tool:Draw() end end)
 	end

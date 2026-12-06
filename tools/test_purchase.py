@@ -178,13 +178,26 @@ out.unread = ends(P.BidEnds(rec, nil, "Horde"))
 -- names it the player's; over once no auction of its time can still run (its gold then not counted),
 -- a bid nothing names again never ended by guess
 do
-	local rows, total = P.OpenBids(rec, 3 + 100, 100, { at = 20, rows = { { auctionID = 1, mine = true, bid = 150 } } })
-	local t = {}
-	for _, r in ipairs(rows) do t[#t + 1] = ("%d%s%s"):format(r.auction, r.leading and " leading" or "", r.over and " over" or "") end
-	out.states = table.concat(t, ", ") .. " =" .. total
-	-- a list read before the bid names nothing of it
-	rows = P.OpenBids(rec, 10, 100, { at = 2, rows = { { auctionID = 1, mine = true, bid = 150 } } })
-	out.before = tostring(rows[1].leading)
+	-- each bid line carries the longest its auction could still run when it was taken; one line has none
+	for _, t in ipairs(rec) do if t.ev == "bid" and t.auction ~= 3 then t.longest = 100 end end
+	local function states(now, lists)
+		local rows, total = P.OpenBids(rec, now, function(house) return lists[house] end)
+		local t = {}
+		for _, r in ipairs(rows) do t[#t + 1] = ("%d%s%s"):format(r.auction, r.leading and " leading" or "", r.over and " over" or "") end
+		return table.concat(t, ", ") .. " =" .. total
+	end
+	-- no list: a bid is over its longest after it was taken, its gold then not counted; the line with
+	-- no longest (the game named none) is never over, its gold counted
+	out.states = states(103, {})
+	out.forever = states(1000000, {})
+	-- a list read long after the bids names auction 1 the player's: the auction ran then, so it is not
+	-- over until its longest after that list, however old the bid (a bid a fresh list names is never over)
+	local lists = { Horde = { at = 500, rows = { { auctionID = 1, mine = true, bid = 150 } } } }
+	out.fresh = states(550, lists)
+	out.oldList = states(601, lists)
+	-- a list read before the bid names nothing of it; another house's list names nothing of this one's
+	out.before = states(50, { Horde = { at = 2, rows = { { auctionID = 1, mine = true, bid = 150 } } } })
+	out.other = states(50, { Neutral = { at = 20, rows = { { auctionID = 1, mine = true, bid = 150 } } } })
 	-- the house's word naming a bid that is over still ends it properly
 	out.late = tostring((P.BidNoticed(rec, "won", 2)))
 end
@@ -214,7 +227,9 @@ def bid_record():
             ("open", "1:150@Horde 2:300@Horde 3:50@Neutral =500"),
             ("ends", "1 outbid 150"),
             ("stale", ""), ("stays", ""), ("empty", ""), ("unread", ""),
-            ("states", "1 leading over, 2 over, 3 =50"), ("before", "false"), ("late", "bought"),
+            ("states", "1 over, 2 over, 3 =50"), ("forever", "1 over, 2 over, 3 =50"),
+            ("fresh", "1 leading, 2 over, 3 =200"), ("oldList", "1 leading over, 2 over, 3 =50"),
+            ("before", "1, 2, 3 =500"), ("other", "1, 2, 3 =500"), ("late", "bought"),
             ("won", "bought 20 x1 300 auction 2 won true at Horde"),
             ("outbid", "bidEnd outbid 150"),
             ("noID", "nil"), ("notOurs", "nil"), ("over", "nil"),
@@ -247,11 +262,12 @@ def scenarios():
     g.READY = True
     g.M.Bid(601, 150, 9999, None)
     check("ready again: the bid is sent", calls(lua).count("Bid") == 1)
-    # a bid that is no whole sum of copper sends nothing
+    # a bid that is no whole sum of copper sends nothing, with a buyout to compare it with or none
     lua = world()
     g = lua.globals()
-    for bad in (0, -5, 1.5):
+    for bad in (0, -5, 1.5, "150"):
         g.M.Bid(601, bad, 9999, None)
+        g.M.Bid(601, bad, 9999, 1)
     check("a bid of nothing, less, or a part of a copper: nothing sent", "Bid" not in calls(lua) and g.M.Pending() is None)
     # at or over the buyout the house's own buyout is what is sent and recorded, a purchase, whatever
     # was bid before on that auction

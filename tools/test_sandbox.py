@@ -17,6 +17,7 @@ a frame made from a template whose XML is protected are protected. Each case is 
 through the handler the Link calls, and its run's outcome is read back.
 """
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -157,49 +158,109 @@ ESCAPES = [
 ]
 
 
-# the presses of ours agent code may call: each with why it is no act of the player's
-CALLABLE = {
-    "WCAHResults": "reads what a search answered",
-    "WCSwapBag": "the agents' own bag tool (its dry run; the swap is the game's own, out of a fight)",
-    "WCMailCollect": "takes the house's mail: nothing spent, nothing sent",
-}
+# What of ours agent code may call though it reaches something the sandbox refuses: each with why
+CALLABLE = {}
+
+
+def functions(text):
+    """Every named function of a Lua file of ours: name -> its lines (`function A.b(`, `local function
+    c(`; its body runs to the `end` at its own indentation, as our files are written)."""
+    out = {}
+    lines = text.replace("\r\n", "\n").split("\n")
+    for i, line in enumerate(lines):
+        m = re.match(r"^(\s*)(?:local )?function ([\w.:]+)\(", line)
+        if not m:
+            continue
+        indent, name = m.group(1), m.group(2)
+        body = [line]
+        if not re.search(r"\bend\s*$", line) or line.count("function") > line.count(" end"):
+            for nxt in lines[i + 1:]:
+                body.append(nxt)
+                if nxt.startswith(indent + "end") and not nxt.startswith(indent + "\t"):
+                    break
+        out[name] = "\n".join(body)
+    return out
+
+
+def acting(text, seeds):
+    """The functions of a file that reach a seed (a regex of what the sandbox refuses), themselves or
+    through another function of the file; and a name assigned one that does (`T.Look = reads.Look`)."""
+    fns = functions(text)
+    hit = {name for name, body in fns.items() if re.search(seeds, body.split("\n", 1)[1] if "\n" in body else body.split(")", 1)[1])}
+    changed = True
+    while changed:
+        changed = False
+        for name, body in fns.items():
+            if name in hit:
+                continue
+            inner = body.split("\n", 1)[1] if "\n" in body else body.split(")", 1)[1]
+            if any(re.search(r"(?<![\w.:])" + re.escape(other) + r"\s*\(", inner) for other in hit):
+                hit.add(name)
+                changed = True
+    for left, right in re.findall(r"(?m)^((?:[\w.]+,\s*)*[\w.]+)\s*=\s*([^\n]+)$", text):
+        names, values = [x.strip() for x in left.split(",")], [x.strip() for x in right.split(",")]
+        for name, value in zip(names, values):
+            if re.fullmatch(seeds, value) or value in hit:
+                hit.add(name)
+    return hit
 
 
 def presses(g):
-    """The sandbox's list of our own presses and queries is held to the code: every global WC...
-    function Market and Bags define is refused to agent code by name (or named above with why not),
-    and what WC.Trade names as the player's or our files' alone (T.PLAYERS, beside its definitions) is
-    exactly what the sandbox refuses of WC.Trade. A press added without its refusal fails here."""
+    """The sandbox's refusals of our own code are held to the code, not to a list kept by hand: in
+    Market's, Bags' and Core's files every function that reaches a call the sandbox refuses (a refused
+    global, a refused member of C_AuctionHouse, a model's method that sends one, a refused wrapper of
+    ours, or a tool page's press of its row) is found by reading them; each one agent code can name
+    (a global, a member of WC.Trade or WC.Mail) must be refused by the sandbox, or stand in CALLABLE
+    with why, and is run from agent code to see it refused. One added without its refusal fails here."""
     import glob
-    import re
     problems = []
-    text = open(SANDBOX, encoding="utf-8").read()
+    text = open(SANDBOX, encoding="utf-8").read().replace("\r\n", "\n")
     refused = set(re.findall(r"(\w+) = true", text[text.index("local REFUSED = {"):text.index("local REFUSED_IN = {")]))
-    defined = set()
-    for folder in ("WowCompanion_Market", "WowCompanion_Bags"):
+    members = set(re.findall(r"(\w+) = true", re.search(r"C_AuctionHouse = \{(.*?)\}", text, re.S).group(1)))
+    ours = re.search(r"\n\tWC = \{(.*?)\n\}", text, re.S).group(1)
+    refused_in = {ns: set(re.findall(r"(\w+) = true", body)) for ns, body in re.findall(r"(\w+) = \{([^{}]*)\}", ours)}
+    # (a namespace refused whole, C_Mail, is refused for what it does and what it says alike: a reader of
+    # ours through it is no act, so the names that are namespaces are no seeds)
+    game = (r"(?<![\w.:])(?:" + "|".join(sorted(n for n in refused if not n.startswith("C_"))) + r")\b"
+            + r"|(?:C_AuctionHouse|g\.ah)\.(?:" + "|".join(sorted(members)) + r")\b"
+            + r"|WC\.(?:" + "|".join("%s\\.(?:%s)" % (ns, "|".join(sorted(v))) for ns, v in refused_in.items() if v) + r")\b"
+            + r"|press\.fn\s*\(")
+    market = os.path.join(ROOT, "addon", "WowCompanion_Market")
+    # the models' methods that send: Trade.lua holds each model as a local
+    models = {"purchase": "PurchaseModel.lua", "posting": "PostModel.lua", "reads": "ReadModel.lua"}
+    sends = []
+    for var, name in models.items():
+        hit = acting(open(os.path.join(market, name), encoding="utf-8").read(), game)
+        sends += [r"%s\.%s\b" % (var, h[2:]) for h in hit if h.startswith("m.")]
+    if not sends:
+        problems.append("no model method was found to send anything: the reading of the code is broken")
+    seeds = game + "|" + "|".join(sends)
+    found = {}
+    for folder in ("WowCompanion_Market", "WowCompanion_Bags", "WowCompanion"):
         for path in glob.glob(os.path.join(ROOT, "addon", folder, "*.lua")):
-            defined |= set(re.findall(r"(?m)^function (WC[A-Z]\w*)\(", open(path, encoding="utf-8").read()))
-    for name in sorted(defined):
-        if name in CALLABLE:
+            code = open(path, encoding="utf-8").read()
+            prefix = {"Trade.lua": ("T.", "Trade"), "Mail.lua": ("M.", "Mail")}.get(os.path.basename(path))
+            for name in acting(code, seeds):
+                if re.fullmatch(r"WC[A-Z]\w*", name):
+                    found[name] = None
+                elif prefix and name.startswith(prefix[0]) and "." not in name[len(prefix[0]):]:
+                    found[name[len(prefix[0]):]] = prefix[1]
+    for must in ("WCAHBid", "WCToolPress", "CancelPurchase", "Send", "Delete", "AskBids", "LookItem"):
+        if must not in found:
+            problems.append(f"the reading of the code no longer finds {must}, which acts: the test reads nothing")
+    for name, ns in sorted(found.items(), key=lambda kv: (kv[1] or "", kv[0])):
+        said = f"WC.{ns}.{name}" if ns else name
+        if said in CALLABLE:
             continue
-        if name not in refused:
-            problems.append(f"{name} is a press of ours the sandbox does not refuse (Sandbox.lua's REFUSED, or CALLABLE here with why)")
-        else:
-            outcome = str(g.run(f'{name}() return "ran"'))
-            if not outcome.startswith("failed:"):
-                problems.append(f"{name} ran from agent code: {outcome}")
-    trade = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Trade.lua"), encoding="utf-8").read()
-    players = set(re.findall(r'"(\w+)"', re.search(r"T\.PLAYERS = \{(.*?)\}", trade).group(1)))
-    inside = re.search(r"WC = \{ Trade = \{(.*?)\}", text, re.S).group(1)
-    refused_in = set(re.findall(r"(\w+) = true", inside))
-    if players != refused_in:
-        problems.append("WC.Trade's own list of what is the player's or our files' (T.PLAYERS) and the sandbox's differ: %s"
-                        % ", ".join(sorted(players ^ refused_in)))
-    for name in sorted(players):
-        g.WC.Trade[name] = g.WC.Trade[name] or g.WC.Trade.Look
-        outcome = str(g.run(f'WC.Trade.{name}() return "ran"'))
+        if not (name in refused_in.get(ns, ()) if ns else name in refused):
+            problems.append(f"{said} reaches what the sandbox refuses and is not refused itself (Sandbox.lua, or CALLABLE here with why)")
+            continue
+        if ns:
+            g.WC[ns] = g.WC[ns] or g.WC.Trade
+            g.WC[ns][name] = g.WC[ns][name] or g.WC.Trade.Look
+        outcome = str(g.run(f'{said}() return "ran"'))
         if not outcome.startswith("failed:"):
-            problems.append(f"WC.Trade.{name} ran from agent code: {outcome}")
+            problems.append(f"{said} ran from agent code: {outcome}")
     return problems
 
 

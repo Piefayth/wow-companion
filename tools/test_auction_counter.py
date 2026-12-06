@@ -437,6 +437,7 @@ WC.Trade = {
 	Posting = function() return POSTING end, Posted = function() return POSTED end, PostRefusal = function() return REFUSAL end,
 	Listings = function() return LISTINGS or {} end,
 	Bids = function() return BIDS_READ end,
+	Listed = function() return NOT_LISTED ~= true end,
 	OpenBids = function() return { rows = OPEN_BIDS or {}, total = 0 } end,
 	AskBids = function() ASKED_BIDS = (ASKED_BIDS or 0) + 1 end,
 	Pending = function() return PENDING end, Refusal = function() return nil end,
@@ -1124,6 +1125,20 @@ do
 		HOLD_CROSS(1)
 		out.bid_under_hold = ("%d then %s, waits on the house %s"):format(under, tostring(PRESSED[#PRESSED]), tostring(ready))
 		LOOK.bids[1].minBid = 50
+		tool:Draw()
+	end
+	-- an auction this visit's search has not read (the look kept from before the house was shut, or a
+	-- reload): no bid on it, the house read again first
+	do
+		local looks0 = #ASKED_LOOKS
+		NOT_LISTED = true
+		tool:Draw()
+		local row
+		for _, it in ipairs(tool.items) do if it.key == "place" then row = it end end
+		local n = #PRESSED
+		HOLD_CROSS(1)
+		out.bid_unread = ("%s, %d pressed, asked again %s"):format(tostring(row.cant), #PRESSED - n, tostring(#ASKED_LOOKS > looks0 or LOOKED_ITEM == 9999))
+		NOT_LISTED = nil
 		tool:Draw()
 	end
 	-- the high bid already yours, or a least bid of none: no bid (Blizzard's own rule)
@@ -3302,6 +3317,7 @@ def main():
     want("a bid-only auction's Bid page: the bid from the least the house takes, then the bid", o["bid_page"], "amount=50c,place=50c")
     want("the bid is held", o["bid_button"], "WCToolHoldCounter")
     want("a tap bids nothing", o["bid_tapped"], 0)
+    want("an auction not read this visit: no bid, the house read again", o["bid_unread"], "Reading, 0 pressed, asked again true")
     want("the least bid risen under the hold: the release bids nothing; held again, the sum then shown", o["bid_under_hold"],
          "0 then bid 601 900, waits on the house true")
     want("held, the bid is placed at its sum", o["bid_pressed"], "bid 601 50")

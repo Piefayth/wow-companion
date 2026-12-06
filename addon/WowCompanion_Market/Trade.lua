@@ -71,10 +71,10 @@
 --   WCAHCancel(auctionID)          one of the player's listings
 --   WC.Trade.Bids(house) the player's bids as the house last listed them ({ at, rows }: ReadModel's;
 --     asked as the house opens and after each bid taken, our files' query alone, never agent code's);
---     WC.Trade.OpenBids(who) -> { rows = { { auction, id, total, at, house } }, total } from the record
--- T.PLAYERS names what here acts at the house or asks it anything: the player's press, or our own
--- files, never agent code (the agents' sandbox refuses each: its list is held to this one by
--- tools/test_sandbox.py, with every WC... press defined in these addons).
+--     WC.Trade.OpenBids(who) -> { rows = { { auction, id, total, at, house, leading, over } }, total } from the record
+-- What here acts at the house or asks it anything is the player's press, or our own files', never
+-- agent code: the agents' sandbox refuses each by name, and tools/test_sandbox.py reads this file for
+-- every function that reaches a call the sandbox refuses, so one added here without its refusal fails.
 -- Whether a press may act now is one question beside each, asked by the page for its row and by the
 -- press as its first line, so the two cannot disagree: WC.Trade.CanBuy(itemID, units, total, limit, auctionID),
 -- CanPost(item, units, each, length, bid), CanCancel(auctionID) -> true | false, why in a word ("Not here",
@@ -153,6 +153,12 @@ local purchase = WC.PurchaseModel.New({
 		-- the house changed under the look: a buy took a listing, a bid raised the least next
 		if ev == "bought" or ev == "bid" then T.Stale(t.id) end
 		if ev == "bought" then WC.Send("AH_BOUGHT", t.id, t.units, t.by) end
+		-- a bid taken carries the longest an auction can still run from now (the very long band's most
+		-- seconds, as Market's scans number the bands): what its bid is over by, when nothing names it again
+		if ev == "bid" then
+			local ok, _, longest = pcall(C_AuctionHouse.GetTimeLeftBandInfo, 3)
+			if ok and type(longest) == "number" and longest > 0 then r.longest = longest end
+		end
 		-- a bid taken: the house's list of the player's bids asked again, a frame on
 		if ev == "bid" then C_Timer.After(0, function() T.AskBids() end) end
 		return r
@@ -219,9 +225,14 @@ end
 -- What the search read of the auction stays read whatever the press does (dropped at the press, a
 -- second bid at or over the buyout was sent as a bid of that sum, and a buyout in Blizzard's window
 -- after a bid of ours went unrecorded): a completion our own purchase answers is its record alone.
+-- An auction this visit's search has not read is not bid on: its buyout is not known as the house
+-- holds it now (a look kept from before the house was shut, or a reload, showed one the press then
+-- did not have: a buyout went out as a bid of that sum and was recorded a bid). The page reads the
+-- house again first (T.Listed).
 function T.Bid(auctionID, amount, itemID)
 	local l = listed[auctionID]
-	return purchase.Bid(auctionID, amount, itemID, l and l.buyout)
+	if not l then return WC.Say("Bid: the house's listing of it was not read this visit; read it again.") end
+	return purchase.Bid(auctionID, amount, itemID, l.buyout)
 end
 
 function T.BuyEach(ids)
@@ -279,11 +290,14 @@ reads = WC.ReadModel.New({
 	now = time, clock = GetTime, after = C_Timer.After, name = name, coins = money, send = WC.Send,
 	plainName = function(id) return (C_Item.GetItemInfo(id)) end,
 	fail = function(err) geterrorhandler()(err) end,
+	-- the bids list is the character's own at a house: kept by both
 	bids = function(h)
 		local db = WowCompanionMarketDB
-		db.bids = db.bids or {}
-		db.bids[h] = db.bids[h] or {}
-		return db.bids[h]
+		db.bidLists = db.bidLists or {}
+		db.bidLists[me()] = db.bidLists[me()] or {}
+		local mine = db.bidLists[me()]
+		mine[h] = mine[h] or {}
+		return mine[h]
 	end,
 	me = function() return UnitGUID("player") end,
 })
@@ -324,16 +338,26 @@ T.Bids = reads.BidsRead
 -- the record's bids not ended (PurchaseModel's OpenBids): rows, each `leading` when the house's list
 -- as last read names it the player's, `over` when its auction can no longer run (the house's longest
 -- time left, as it last said it); total, the gold of those not over
+-- a character's bids list at a house as last read (nil: none kept)
+local function bidsListOf(who)
+	return function(h)
+		local kept = (WowCompanionMarketDB.bidLists or {})[who or me()]
+		return kept and kept[h] and kept[h].read or nil
+	end
+end
 function T.OpenBids(who)
-	local rows, total = WC.PurchaseModel.OpenBids(trades(who), time(), WowCompanionMarketDB.bidLongest, reads.BidsRead())
+	local rows, total = WC.PurchaseModel.OpenBids(trades(who), time(), bidsListOf(who))
 	return { rows = rows, total = total }
 end
+-- whether this visit's search read that auction (its buyout known as the house holds it now): a press
+-- on it acts on nothing read before the house was opened
+function T.Listed(auctionID) return listed[auctionID] ~= nil end
 -- Blizzard's own window asks of at most this many auctions (MaxNumActiveBidsTracked)
 local BIDS_ASKED = 100
 function T.AskBids()
 	if not house then return end
 	local ids = {}
-	local rows = WC.PurchaseModel.OpenBids(trades(), time(), WowCompanionMarketDB.bidLongest)
+	local rows = WC.PurchaseModel.OpenBids(trades(), time(), bidsListOf())
 	-- the newest first, when there are more than the house is asked of
 	for i = #rows, 1, -1 do
 		local o = rows[i]
@@ -370,8 +394,6 @@ local function onBidNotice(kind, auction)
 	if ev == "bought" then WC.Send("AH_BOUGHT", t.id, 1) end
 	WC.Send("AH_BIDS")
 end
-
-T.PLAYERS = { "Buy", "BuyListing", "BuyEach", "Bid", "Cancel", "Look", "LookItem", "Browse", "AskBids" }
 
 -- An agent's ask (src/strip.rs's `strip --look`): { kind = "look", items = { itemID ... }, key }. The
 -- query goes out from this file, never agent code; the answer is a strip opening with the ask's key:
@@ -674,8 +696,6 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		house = WC.House.Here()
 		reads.Event(event)
 		-- the house's longest time left, kept: a bid older than it is on no auction still running
-		local ok, _, longest = pcall(C_AuctionHouse.GetTimeLeftBandInfo, 3) -- the very long band, as Market's scans number them
-		if ok and type(longest) == "number" and longest > 0 then WowCompanionMarketDB.bidLongest = longest end
 		-- the player's auctions and bids asked, each in its turn (the reads' pump)
 		ask()
 		T.AskBids()

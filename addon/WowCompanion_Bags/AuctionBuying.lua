@@ -1026,6 +1026,12 @@ function X.BuyPlace(id, opts)
 			press.press = { words = outright and "Buy" or "Bid", secure = true, hold = WC.HOLD, expect = cost, ready = T().Ready,
 				fn = function() WCAHBid(auctionID, amount, id) end }
 			press.cant = highest and "Yours" or least == 0 and "No bids" or select(2, T().CanBuy(id, 1, cost, cost, auctionID))
+			-- the auction as this visit's search read it, or no bid: one kept from before the house was
+			-- opened is read again first
+			if not press.cant and not T().Listed(auctionID) then
+				press.cant = "Reading"
+				ask(id)
+			end
 			rows[2] = press
 			return rows
 		end

@@ -53,13 +53,16 @@ local RANK = { looking = 1, asking = 1, priced = 2, sent = 3, ended = 4 }
 -- list named the auction with another's higher bid, or its word named it), or at a `bought` line
 -- naming the auction (won, by the house's word; or bought out). What nothing names is unknowable from
 -- here (the auction ended while away: won, the item comes by mail; or outbid unseen, the gold does):
--- such a bid stays in the record, and is `over` once no auction it was bid on can still run (longest:
--- the house's longest time left, seconds; its bid proves the auction ran at that time), then no gold
--- of it is counted as out; a later word naming it still ends it properly.
--- P.OpenBids(list, now, longest, read) -> rows { auction, id, total, at, house, line (the record's own
--- line), over, leading (read, the house's list as last kept, names it as the player's bid at that sum
--- or more, read since the bid) }, oldest first; and the sum of those not over: the gold that may be out.
-function P.OpenBids(list, now, longest, read)
+-- such a bid stays in the record, and is `over` once its auction can no longer run: the bid line's own
+-- `longest` (the house's longest time left as the bid was taken, seconds: 86,400 measured, 2026-12-06)
+-- after the last moment the auction is proved to have run, which is the bid itself or, later, a list
+-- of the house's that named it the player's (so a bid a fresh list names is never over, whatever its
+-- age). Over, no gold of it is counted as out; a later word naming it still ends it properly. A line
+-- with no `longest` (the game named none) is never over: its gold stays counted, unknown.
+-- P.OpenBids(list, now, readOf) -> rows { auction, id, total, at, house, line (the record's own line),
+-- leading (the list last kept at its house, readOf(house), read since the bid, names it the player's
+-- at that sum or more), over }, oldest first; and the sum of those not over: the gold that may be out.
+function P.OpenBids(list, now, readOf)
 	local open, order = {}, {}
 	for _, t in ipairs(list) do
 		if t.auction then
@@ -71,17 +74,30 @@ function P.OpenBids(list, now, longest, read)
 			end
 		end
 	end
-	local listed = {}
-	for _, r in ipairs(read and read.rows or {}) do listed[r.auctionID] = r end
+	-- each house's list, by auction, read once
+	local lists = {}
+	local function named(house, auction)
+		if not (readOf and house) then return nil end
+		local l = lists[house]
+		if l == nil then
+			local read = readOf(house)
+			l = read and { at = read.at, by = {} } or false
+			for _, r in ipairs(read and read.rows or {}) do l.by[r.auctionID] = r end
+			lists[house] = l
+		end
+		return l and l.by[auction] or nil, l and l.at or nil
+	end
 	local rows, total = {}, 0
 	for _, auction in ipairs(order) do
 		local t = open[auction]
 		if t then
 			open[auction] = nil
-			local r = listed[auction]
-			local row = { auction = auction, id = t.id, total = t.total, at = t.at, house = t.house, line = t,
-				over = now ~= nil and longest ~= nil and t.at ~= nil and now >= t.at + longest or false,
-				leading = r ~= nil and r.mine == true and (r.bid or 0) >= t.total and read.at ~= nil and t.at ~= nil and read.at >= t.at or false }
+			local r, readAt = named(t.house, auction)
+			local leading = r ~= nil and r.mine == true and (r.bid or 0) >= t.total and readAt ~= nil and t.at ~= nil and readAt >= t.at
+			-- the last moment the auction is proved to have run
+			local proved = leading and readAt or t.at
+			local row = { auction = auction, id = t.id, total = t.total, at = t.at, house = t.house, line = t, leading = leading,
+				over = now ~= nil and t.longest ~= nil and proved ~= nil and now >= proved + t.longest or false }
 			rows[#rows + 1] = row
 			if not row.over then total = total + t.total end
 		end
@@ -292,11 +308,11 @@ function P.New(g)
 
 	-- a bid on one auction: one press (held on the page); at or over its buyout it is that buyout
 	function m.Bid(auctionID, amount, id, buyout)
-		if buyout and buyout > 0 and amount >= buyout then return m.BuyListing(auctionID, buyout, id) end
 		local by = g.by and g.by()
 		if type(amount) ~= "number" or amount < 1 or amount ~= math.floor(amount) then
 			return refuse(by, ("%s: %s is no bid in copper."):format(g.name(id), tostring(amount)), "no bid in copper")
 		end
+		if buyout and buyout > 0 and amount >= buyout then return m.BuyListing(auctionID, buyout, id) end
 		local ok, why = m.Can(id, 1, amount, amount, auctionID)
 		if not ok then return refused(by, id, why) end
 		if not g.ah.IsThrottledMessageSystemReady() then return refused(by, id, BUSY) end
