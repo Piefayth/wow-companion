@@ -759,3 +759,13 @@ WC.House = {
 -- what a sale of `total` at a house pays its seller: the sale less the house's share, the one rule
 -- for a sale's money not yet in a mail (the deposit comes back with it; the house does not say it)
 function WC.House.Pays(total, house) return math.floor(total * (1 - WC.House.Cut(house))) end
+
+-- A quest objective's text as the game gives it ("2/8 Wolves slain", "Wolves slain: 2/8") without its
+-- count: the name, and whether a count was there (the one reading of it: the bags, Loot and the
+-- Compendium read an objective's name by it)
+function WC.ObjectiveName(text)
+	if type(text) ~= "string" then return nil, false end
+	local name = text:match("^%d+/%d+ (.+)$") or text:match("^(.-): %d+/%d+$")
+	if name then return name, true end
+	return text, false
+end

@@ -187,7 +187,8 @@ C_Calendar = { GetMonthInfo = function() return { month = 5, year = 2026, numDay
 C_QuestLog = { IsQuestFlaggedCompleted = function() return false end, GetTitleForQuestID = function() return nil end,
 	ReadyForTurnIn = function(q) return q % 3 == 0 end, IsOnQuest = function(q) return q % 3 == 1 end,
 	RequestLoadQuestByID = function() QUEST_ASKS = (QUEST_ASKS or 0) + 1 end,
-	GetQuestObjectives = function(q) if q == 3 then return { { text = "Wolves slain" } } end end }
+	-- an objective's text as the game gives it, its count in it, in both of the game's shapes
+	GetQuestObjectives = function(q) if q == 3 then return { { text = "2/8 Wolves slain" }, { text = "Boars slain: 1/4" } } end end }
 -- a creature's tooltip: its name, then (every fourth) its title, or (the next) the level line the
 -- title reader must leave alone; the rest give none (the item source names them)
 TOOLTIP_UNIT_LEVEL = "Level %s"
@@ -1774,6 +1775,7 @@ def planted(lua, M):
         dict(tc.CALM, kind="unit", via="target", npc=3, level=5, **{"class": "normal"}, reaction=5, map=MAP, x=300, y=700,
              related=True, quests="3"),
         {"kind": "progress", "quest": 3, "objective": 1, "have": 2, "need": 8, "map": MAP, "x": 310, "y": 690},
+        {"kind": "progress", "quest": 3, "objective": 2, "have": 1, "need": 4, "map": MAP, "x": 600, "y": 200},
         {"kind": "questmap", "map": MAP, "rows": [{"quest": 3, "x": 320, "y": 680, "type": 0}]},
         {"kind": "questline", "map": MAP, "rows": [{"quest": 5, "line": 77, "x": 700, "y": 300}, {"quest": 6, "line": 88, "x": 710, "y": 300}]},
         {"kind": "offer", "src": "npc", "id": 2, "window": "quest", "rows": [{"quest": 3, "state": "ready"}]},
@@ -1880,8 +1882,9 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False):
     g.TIPS = "whole" if plant else rnd.choice(TIP_SHAPES)
     lua.execute(SECRETS)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
-    child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
-    lua.execute(child.group(0))
+    for name in ("ChildFrame", "ObjectiveName"):
+        part = re.search(r"(?ms)^(\s*)function WC\.%s\(.*?^\1end$" % name, engine)
+        lua.execute(part.group(0))
     lua.execute(open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Nav.lua"), encoding="utf-8").read())
@@ -2154,7 +2157,9 @@ local tick = where and where.rows[1]
 if not (tick and tick.key == "q:tick:1:" .. MAP and tick.name == "Wolves slain  2/8" and tick.right == "Test Zone" and tick.placed and #tick.placed.spots >= 1) then
 	problem("quest 3's Where, its objective: %s %s %s", tostring(tick and tick.key), tostring(tick and tick.name), tostring(tick and tick.right))
 end
-if not (where and where.rows[2] and where.rows[2].key == "q:area:" .. MAP and where.rows[2].name == "Quest area") then problem("quest 3's Where, its area") end
+local boars = where and where.rows[2]
+if not (boars and boars.key == "q:tick:2:" .. MAP and boars.name == "Boars slain  1/4") then problem("quest 3's Where, its second objective: %s", tostring(boars and boars.name)) end
+if not (where and where.rows[3] and where.rows[3].key == "q:area:" .. MAP and where.rows[3].name == "Quest area") then problem("quest 3's Where, its area") end
 local _, kind = rowsOf("quest:5", "Quest")
 if kind ~= "q:kind=daily, repeatable, grey to you,q:line=Line A" then problem("quest 5's Quest: %s", kind) end
 local _, offered = rowsOf("quest:5", "Where")

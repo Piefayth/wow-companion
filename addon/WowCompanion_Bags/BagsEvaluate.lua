@@ -141,8 +141,8 @@ local function questWants()
 		local q = C_QuestLog.GetInfo(i)
 		if q and not q.isHeader and q.questID then
 			for _, o in ipairs(C_QuestLog.GetQuestObjectives(q.questID) or {}) do
-				local name = o.type == "item" and o.text and (o.text:match("^%d+/%d+ (.+)$") or o.text:match("^(.-): %d+/%d+$"))
-				if name then wanted[name] = true end
+				local name, counted = WC.ObjectiveName(o.type == "item" and o.text)
+				if counted then wanted[name] = true end
 			end
 		end
 	end
