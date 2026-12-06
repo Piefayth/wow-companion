@@ -901,8 +901,14 @@ do
 		tool:Draw()
 		tool.Lines = real
 		local t = {}
-		for _, l in ipairs(said or {}) do t[#t + 1] = tostring(l.text) .. (l.value and "=" .. l.value or "") end
-		return table.concat(t, "|")
+		local function four(c) return ("%s,%s,%s,%s"):format(c[1] or "-", c[2] or "-", c[3] or "-", c[4] or "-") end
+		for _, l in ipairs(said or {}) do
+			t[#t + 1] = tostring(l.text) .. (l.value and "=" .. l.value or "") .. (l.cells and "[" .. four(l.cells) .. "]" or "")
+				.. (type(l.cols) == "table" and "{" .. four(l.cols) .. "}" or "")
+		end
+		local sides = {}
+		for _, c in ipairs(said and said.cols or {}) do sides[#sides + 1] = (c.side == "left" and "<" or ">") .. (c.align == "left" and "words" or "figures") end
+		return table.concat(t, "|"), table.concat(sides, " ")
 	end
 	-- every door's panel that lists items is the one table part: its columns named, each line an
 	-- item with its picture, its units and its money as cells, banded, in a container
@@ -924,7 +930,12 @@ do
 	LISTINGS = {}
 	out.up_empty = panelOf("yours")
 	LISTINGS = kept
-	out.scan_panel = panelOf("scan")
+	out.scan_panel, out.scan_cols = panelOf("scan")
+	-- a panel too short for every earlier day: the rest are one line, their reads summed
+	local fit = tool.LinesFit
+	tool.LinesFit = function() return 5 end
+	out.scan_short = panelOf("scan")
+	tool.LinesFit = fit
 	local function band()
 		local _, age, picture = tool:Top().head(tool)
 		local l = tool.lights()
@@ -2025,26 +2036,39 @@ def main():
 
     def day(t):
         return (t + clock.localtime(t).tm_gmtoff) // 86400
-    today, lines, groups = day(now), ["TODAY=items"], []
+    today, lines, groups = day(now), ["TODAY{-,-,-,items}"], []
     for t, hourly, items in made:
         if day(t) == today:
             age = now - t
-            words = "%d min ago" % round(age / 60) if age < 5400 else "%d h ago" % round(age / 3600)
-            lines.append(words + "   " + ("hourly" if hourly else "scan") + ("=" + items if items else ""))
+            words = "%d min ago" % (age // 60) if age < 5400 else "%d h ago" % (age // 3600)
+            lines.append("[%s,%s,-,%s]" % (words, "hourly" if hourly else "scan", items or "-"))
         else:
             if not (groups and groups[-1][0] == day(t)):
                 groups.append([day(t), t, 0, 0])
             groups[-1][2 if hourly else 3] += 1
     if len(lines) == 1:
         lines.append("none")
+    short, room = list(lines), 5 - len(lines) - 3
     if groups:
-        lines.append("EARLIER=reads")
-    for d, t, hourly, scans in groups:
+        lines.append("EARLIER{-,-,hourly,scans}")
+        short.append(lines[-1])
+    for i, (d, t, hourly, scans) in enumerate(groups):
         back = today - d
         label = "Yesterday" if back == 1 else clock.strftime("%A" if back < 7 else "%b %d", clock.localtime(t))
-        whose = (["%d hourly" % hourly] if hourly else []) + (["1 scan" if scans == 1 else "%d scans" % scans] if scans else [])
-        lines.append(label + "=" + "   ".join(whose))
-    want("Scan's panel: today's reads, then the earlier ones by calendar day", o["scan_panel"], "|".join(lines))
+        lines.append("[%s,-,%s,%s]" % (label, hourly or "-", scans or "-"))
+        if i + 1 > room and i + 1 < len(groups):
+            if len(short) < 90:
+                rest = groups[i:]
+                short.append("[%s to %s,-,%s,%s]" % (clock.strftime("%b %d", clock.localtime(rest[-1][1])), clock.strftime("%b %d", clock.localtime(t)),
+                                                      sum(g[2] for g in rest) or "-", sum(g[3] for g in rest) or "-"))
+                short.extend([None] * 90)
+        elif len(short) < 90:
+            short.append(lines[-1])
+    want("Scan's panel: today's reads, then the earlier ones by calendar day, each fact in its column", o["scan_panel"], "|".join(lines))
+    want("its columns: when and whose as words from the left, the counts as figures from the right", o["scan_cols"],
+         "<words <words >figures >figures")
+    want("too short for every day: the rest one line, their reads summed, none left out", o["scan_short"],
+         "|".join(s for s in short if s))
     want("the band at the house: its banner, the house's light on", o["band_house"], "nil Interface\\Icons\\INV_BannerPVP_01 true false")
     want("the band at the mailbox: the read's age and the banner, the mailbox's light on", o["band_mail"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false true")
     want("the band at neither: both lights off", o["band_neither"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false false")

@@ -634,15 +634,19 @@ end
 -- player, 2026-12-06), each saying how many of its reads were hourly and how many scans. It lists
 -- every read there is a record of (Market's Reads): a list named READS that left some out was untrue.
 function behind.scan(lines)
-	lines.striped = true
-	lines[#lines + 1] = { text = "TODAY", value = "items", kind = "head" }
+	-- two tables on the same columns: when (a day, or how long ago), whose (today's reads), the
+	-- hourly reads and the scans of an earlier day, each count under its title; today's items stand
+	-- in the last
+	lines.striped, lines.cols = true, { { title = "", side = "left", align = "left" }, { title = "", side = "left", align = "left" },
+		{ title = "" }, { title = "" } }
+	lines[#lines + 1] = { text = "TODAY", kind = "head", cols = { nil, nil, nil, "items" } }
 	local reads = Mk().Reads(house())
 	local today, older = dayOf(time()), {}
 	for _, r in ipairs(reads) do
 		local day = dayOf(r.taken)
 		if day == today then
-			lines[#lines + 1] = { text = ("%s   %s"):format(ago(r.taken), r.hourly and "hourly" or "scan"),
-				value = r.items and WC.Style.Count(r.items) or nil }
+			lines[#lines + 1] = { text = "", cells = { ago(r.taken), r.hourly and "hourly" or "scan", nil,
+				r.items and WC.Style.Count(r.items) or nil } }
 		else
 			local last = older[#older]
 			if not (last and last.day == day) then
@@ -653,19 +657,23 @@ function behind.scan(lines)
 		end
 	end
 	if #lines == 1 then none(lines) end
-	local room = tool:LinesFit() - #lines - 2
+	-- every kept read is counted: the days the panel has no line for are one last line, their
+	-- reads summed in the same columns (it had ended "5 more", a list cut short)
+	local room = tool:LinesFit() - #lines - 3
+	local function day(g)
+		local back = today - g.day
+		return back == 1 and "Yesterday" or back < 7 and date("%A", g.at) or date("%b %d", g.at)
+	end
+	local function count(n) return n > 0 and WC.Style.Count(n) or nil end
 	for i, g in ipairs(older) do
-		if i == 1 then lines[#lines + 1] = { text = "EARLIER", value = "reads", kind = "head" } end
-		if i > room then
-			lines[#lines + 1] = { text = ("%d more"):format(#older - room), kind = "dim" }
+		if i == 1 then lines[#lines + 1] = { text = "EARLIER", kind = "head", cols = { nil, nil, "hourly", "scans" } } end
+		if i > room and i < #older then
+			local hourly, scans = 0, 0
+			for k = i, #older do hourly, scans = hourly + older[k].hourly, scans + older[k].scans end
+			lines[#lines + 1] = { text = "", cells = { ("%s to %s"):format(date("%b %d", older[#older].at), date("%b %d", g.at)), nil, count(hourly), count(scans) } }
 			break
 		end
-		local back = today - g.day
-		local whose = {}
-		if g.hourly > 0 then whose[#whose + 1] = ("%d hourly"):format(g.hourly) end
-		if g.scans > 0 then whose[#whose + 1] = g.scans == 1 and "1 scan" or ("%d scans"):format(g.scans) end
-		lines[#lines + 1] = { text = back == 1 and "Yesterday" or back < 7 and date("%A", g.at) or date("%b %d", g.at),
-			value = table.concat(whose, "   ") }
+		lines[#lines + 1] = { text = "", cells = { day(g), nil, count(g.hourly), count(g.scans) } }
 	end
 end
 -- A panel that lists items is one table (ToolPage's lines.cols: in a container, each line an item

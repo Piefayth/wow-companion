@@ -274,14 +274,15 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- each column as wide as its widest cell or its title, its figures on its right edge: a
 		-- column of the left side (units) set from the table's left, the others (money) from its
 		-- right, so the two kinds of figure stand apart with the room between them
-		local colEnd, nameEnd = {}, nil
+		local colEnd, nameEnd, wides = {}, nil, {}
 		if cols then
-			local wides = {}
 			for j, c in ipairs(cols) do
 				local w = wideSmall(c.title)
 				for _, l in ipairs(list) do
 					local said = l.cells and l.cells[j]
 					if said then w = math.max(w, wide(type(said) == "table" and said[1] or said)) end
+					-- a label's own titles for the lines under it (two tables in one panel)
+					if type(l.cols) == "table" and l.cols[j] then w = math.max(w, wideSmall(l.cols[j])) end
 				end
 				wides[j] = w
 			end
@@ -305,12 +306,15 @@ function WC.ToolPage(p, home, name, messages, events)
 			local fs = f.cells[j]
 			if not fs then
 				fs = S.Font(parent, S.FONT.row)
-				fs:SetJustifyH("RIGHT")
 				f.cells[j] = fs
 			end
 			fs:SetFontObject(small and S.FONT.caption or S.FONT.row)
 			fs:ClearAllPoints()
-			fs:SetPoint("TOPRIGHT", parent, "TOPLEFT", colEnd[j], y - (small and S.Baseline(S.SIZE.row, S.SIZE.caption) or 0))
+			-- figures on their column's right edge; a column of words (align "left") on its left
+			local left = cols[j].align == "left"
+			fs:SetJustifyH(left and "LEFT" or "RIGHT")
+			fs:SetPoint(left and "TOPLEFT" or "TOPRIGHT", parent, "TOPLEFT", left and colEnd[j] - wides[j] or colEnd[j],
+				y - (small and S.Baseline(S.SIZE.row, S.SIZE.caption) or 0))
 			fs:SetText(said)
 			fs:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 			fs:Show()
@@ -366,7 +370,7 @@ function WC.ToolPage(p, home, name, messages, events)
 				h = under and 34 or 16
 				-- a table's label is followed by a line naming its columns, each title over its figures
 				if cols and l.cols then
-					for j, c in ipairs(cols) do cell(f, j, c.title, y - 20, S.CAPTION, true) end
+					for j, c in ipairs(cols) do cell(f, j, type(l.cols) == "table" and (l.cols[j] or "") or c.title, y - 20, S.CAPTION, true) end
 					h = h + 20
 				end
 				if tabled then h = h + 6 end
