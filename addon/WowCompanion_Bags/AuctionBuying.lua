@@ -924,6 +924,7 @@ function X.BuyPlace(id, opts)
 					tip = r.link or "item:" .. id, right = r.mine and "yours" or band, listing = r }
 				if mine and mine.auctionID == r.auctionID then
 					row.right = "Buying"
+					row.wait = true
 				elseif not r.mine and r.auctionID and open() then
 					if GetMoney() < r.each then row.dim = true
 					else row.press = { words = "Buy", secure = true, hold = WC.HOLD, fn = function() WCAHBuyListing(r.auctionID, r.each, id) end } end
@@ -1020,7 +1021,7 @@ function X.BuyPlace(id, opts)
 			else
 				rows = listingRows(l, scan, nil, mine)
 			end
-			if got then rows[#rows + 1] = { key = "bought", name = "Bought", right = money(got.total), dim = true } end
+			if got then rows[#rows + 1] = { key = "bought", name = "Bought", right = money(got.total), dim = true, landed = got.at } end
 			return rows
 		end
 		-- a commodity: how many, and the buy
@@ -1054,8 +1055,10 @@ function X.BuyPlace(id, opts)
 		local quoted = mine and mine.state == "priced" and mine.n == n and mine.total
 		if got then
 			buy.right = ("Bought %s   %s"):format(WC.Style.Count(got.units or 1), money(got.total))
+			buy.landed = got.at
 		elseif mine and mine.state == "sent" then
 			buy.right = "Buying"
+			buy.wait = true
 		elseif quoted then
 			-- the house asks more than was shown: its sum, and the seconds it is held
 			buy.right = ("%d s   %s"):format(C_AuctionHouse.GetQuoteDurationRemaining(), money(quoted))

@@ -336,7 +336,9 @@ function sendPlace.items(t)
 	local s = WC.Mail.Sending()
 	local state = s and GetTime() - s.at < SAID_FOR and (s.state == "out" and "Sending" or s.state == "sent" and "Sent" or s.why) or nil
 	local send = { key = "send", name = SEND_WORDS, right = money(cost), detail = state or saying("send:send"), label = "SEND",
-		dim = d.to == "" or cost > GetMoney() }
+		dim = d.to == "" or cost > GetMoney(),
+		-- the send out and unanswered, then answered (the row's own light for each: Style.Charge)
+		wait = state == "Sending" or nil, landed = state == "Sent" and s.at or nil }
 	if not send.dim and not (s and s.state == "out") then
 		-- held, as every spend is (WC.HOLD)
 		send.press = { words = SEND_WORDS, secure = true, hold = WC.HOLD, fn = function()

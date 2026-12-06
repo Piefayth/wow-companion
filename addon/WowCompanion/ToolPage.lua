@@ -43,8 +43,11 @@
 -- down its left), field (a box to type in), go = place (cross pushes it; a chevron at its right),
 -- press = { words, fn, secure, macro (the press is that macro's text: an errand step's own button),
 -- before (fn(item), run as the secure button is clicked, just before its macro: an errand naming itself),
--- hold (seconds the press must be held, a fn's or a macro's: it acts on the release, the legend's glyph
+-- hold (seconds the press must be held, a fn's or a macro's: it acts on the release, its row charging
+-- meanwhile and snapping to gold when it may be let go (Style.Charge), the legend's glyph
 -- Blizzard's press-and-hold ring filling meanwhile, with the mouse its foot button; let go early, nothing) },
+-- wait (the press's answer has not come: a glint along the row), landed (it has come: what tells this
+-- landing from the last, a time; one flash), both the page's to say while it knows them,
 -- square = { words, fn }, step = fn(dir) (left and right), stepWords, menu = { { name, fn }, ... },
 -- more = { words, fn } (triangle: the row's own second thing, a row whose cross
 -- is taken: Sell's row posts, its Sell page is its more), number = { text, onClick, onWheel } (its
@@ -551,6 +554,17 @@ function WC.ToolPage(p, home, name, messages, events)
 		row:SetMark(it.mark)
 		row:SetDim(it.dim)
 		row:SetChosen(i == tool.chosenAt)
+		-- the hold on it (Style.Charge), its answer awaited (it.wait) or come (it.landed: what tells
+		-- one landing from the next, its instant noted as it is first drawn)
+		local seen = tool.landed
+		if it.landed then
+			local id = it.key .. ":" .. tostring(it.landed)
+			if not (seen and seen.id == id) then
+				seen = { id = id, key = it.key, at = GetTime() }
+				tool.landed = seen
+			end
+		end
+		row:SetHold(tool.hold and tool.hold.key == it.key and tool.hold or nil, it.wait, it.landed and seen.at or nil)
 		row:SetInert(not live(it))
 		tip(row)
 		row.inline = it.inline
@@ -948,6 +962,26 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- that is a macro (an errand's own) is that macro on the release when the hold lasted, else the
 	-- release's nothing: its text set as the release is clicked, before the click reads it (out of a
 	-- fight: a macro's attribute is set only then).
+	-- tool.hold is the one hold's record, { key, at, need } from its press, upAt and done from its
+	-- release (done: it had lasted, on the row it began on): what its row draws (Style.Charge) and,
+	-- with the mouse, the foot's button (the bus's LEGEND_HOLD carries it: seconds at the press, nil at
+	-- the release, the record after either)
+	function tool:ShowHold()
+		local h = self.hold
+		local row = h and list:RowOf(h.key)
+		if row then row:SetHold(h, row.entry.wait, nil) end
+	end
+	-- the hold let go on item it: true when it had lasted there, once (a release with no press, or a
+	-- second one, is nothing)
+	function tool:LetGo(it)
+		local h = self.hold
+		if not h or h.upAt then return false end
+		h.upAt = GetTime()
+		h.done = it ~= nil and it.key == h.key and h.upAt - h.at >= h.need
+		WC.Send("LEGEND_HOLD", nil, h)
+		self:ShowHold()
+		return h.done
+	end
 	local holdButton = "WCToolHold" .. name
 	local hb = CreateFrame("Button", holdButton, UIParent, "SecureActionButtonTemplate")
 	local releaseText = ("/run WCToolRelease(%q)"):format(name)
@@ -959,17 +993,17 @@ function WC.ToolPage(p, home, name, messages, events)
 		local it = tool:Chosen()
 		if down then
 			local need = it and it.press and it.press.hold
-			tool.holding = need and { key = it.key, at = GetTime(), need = need } or nil
-			if need then WC.Send("LEGEND_HOLD", need) end
+			tool.hold = need and { key = it.key, at = GetTime(), need = need } or nil
+			if need then
+				WC.Send("LEGEND_HOLD", need, tool.hold)
+				tool:ShowHold()
+			end
 			if not InCombatLockdown() and self:GetAttribute("macrotext") ~= releaseText then self:SetAttribute("macrotext", releaseText) end
 			return
 		end
 		local macro = it and it.press and it.press.macro
 		if not macro or InCombatLockdown() then return end
-		local h = tool.holding
-		tool.holding = nil
-		WC.Send("LEGEND_HOLD", nil)
-		local lasted = h and h.key == it.key and GetTime() - h.at >= h.need
+		local lasted = tool:LetGo(it)
 		if lasted and it.press.before then it.press.before(it) end
 		self:SetAttribute("macrotext", lasted and macro or "")
 	end)
@@ -1095,12 +1129,9 @@ end
 -- the hold button's release: the chosen row's thing when it was held its time, else nothing
 function WCToolRelease(name)
 	local tool = tools[name]
-	local h = tool and tool.holding
 	if not tool then return end
-	tool.holding = nil
-	WC.Send("LEGEND_HOLD", nil)
 	local it = tool:Chosen()
-	if h and it and it.key == h.key and it.press and it.press.hold and GetTime() - h.at >= h.need then
+	if tool:LetGo(it) and it.press and it.press.hold then
 		it.press.fn(it)
 		C_Timer.After(0.2, function() if tool.page.scroll:IsVisible() then tool:Draw() end end)
 	end

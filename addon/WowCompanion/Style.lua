@@ -1136,6 +1136,7 @@ end
 -- (a rung's quantity), row:SetMark(colour) a 2 wide bar down the row's left (bought through, yours),
 -- row:SetField(on) a sunk field with the magnifier (a box to type in); row.face for the caller's own
 -- marks; row:SetInert(on) a row that does nothing (no light under the pointer, a click ignored);
+-- row:SetHold(hold, wait, landedAt) the hold on it and its answer (Style.Charge);
 -- row.entry what the callbacks are given. list.painted[i] is entry i's row while it is painted,
 -- list:RowOf(key) the painted row of the entry with that key. onChoose(entry) is the row being chosen:
 -- as the cursor arrives or, with the mouse, at a click (as Blizzard's lists select). With the mouse
@@ -1155,6 +1156,148 @@ local function fill(owner, layer, sub)
 	local t = owner:CreateTexture(nil, layer, nil, sub)
 	t:SetColorTexture(1, 1, 1, 1)
 	return t
+end
+-- A press that must be held shows on the thing it acts on (the player, 2026-12-06: "I want a visual
+-- that works"; before, only the legend's ring). One part, drawn from the one hold's record and the
+-- clock alone, so a repaint or a pooled row changes nothing:
+--   holding   warm light spreads from the left, a soft front, the owner's lines warming with it
+--   full      "let go": the lines snap to gold (a bloom that settles, never a pulse), the stone dark
+--   unwind    let go early: the light runs back out
+--   spent     let go at full: dark for a beat, the press sent
+--   waiting   the page says its answer has not come: a glint runs along the lines
+--   landed    the page says it came: one flash that fades
+-- A refusal is the row at rest again, its words the page's. Low in strength: at twice this the wash
+-- was a khaki slab under the name (measured on a test frame).
+-- Style.Charge(owner, onState, button) -> charge. owner: a row (its lamp's lines carry it) or, button,
+-- a button (its frame does: the window's foot buttons, held with the mouse). onState(state): the
+-- state as it changes (nil at rest), for the owner's own words. charge:Set(hold, wait, landedAt):
+-- hold = { at, need, upAt, done } (GetTime's; upAt once let go, done when it had lasted), wait a
+-- boolean, landedAt the instant an answer was first seen.
+local CHARGE = { wash = { 0.13, 0.092, 0.02 }, gold = { 1, 0.8, 0.32 }, glint = { 0.9, 0.7, 0.3 }, soft = 130,
+	unwind = 0.15, spent = 0.35, flash = 0.7, settle = 0.2, glintW = 150, lap = 1.0 }
+Style.CHARGE_WHITE = { 1, 0.97, 0.9 } -- a name at full and landed: gold to near white
+local charging = {}
+local chargeDriver = CreateFrame("Frame")
+chargeDriver:Hide()
+chargeDriver:SetScript("OnUpdate", function(self)
+	local now, any = GetTime(), false
+	for c in pairs(charging) do
+		if c:Draw(now) then any = true else charging[c] = nil end
+	end
+	if not any then self:Hide() end
+end)
+function Style.Charge(owner, onState, button)
+	local charge, art = {}, nil
+	local function build()
+		art = { glints = {} }
+		art.wash = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
+		art.front = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
+		for _, t in ipairs({ art.wash, art.front }) do
+			t:SetColorTexture(1, 1, 1, 1)
+			t:SetBlendMode("ADD")
+		end
+		art.wash:SetPoint("TOPLEFT", button and 1 or 0, button and -1 or -2)
+		art.wash:SetPoint("BOTTOMLEFT", button and 1 or 0, button and 1 or 2)
+		if button then
+			art.lit = Style.Hairframe(owner, owner, CHARGE.gold, 0)
+		else
+			art.gold, art.bloom, art.flash = Style.Lamp(owner, 6), Style.Lamp(owner, 7), Style.Lamp(owner, 7)
+			for _, t in ipairs({ art.gold, art.bloom, art.flash }) do t:SetVertexColor(unpack(CHARGE.gold)) end
+			for i = 1, 2 do
+				local g = owner:CreateTexture(nil, "ARTWORK")
+				g:SetColorTexture(1, 1, 1, 1)
+				g:SetBlendMode("ADD")
+				g:SetSize(CHARGE.glintW, 2)
+				g:SetGradient("HORIZONTAL", CreateColor(CHARGE.glint[1], CHARGE.glint[2], CHARGE.glint[3], 0),
+					CreateColor(CHARGE.glint[1], CHARGE.glint[2], CHARGE.glint[3], 0.9))
+				art.glints[i] = g
+			end
+		end
+	end
+	-- the light as far as p of the owner, at strength k
+	local function light(p, k)
+		local r, g, b = unpack(CHARGE.wash)
+		local w = owner:GetWidth() * p
+		art.front:ClearAllPoints()
+		if button then
+			art.wash:Hide()
+			art.front:SetPoint("TOPLEFT", 1, -1)
+			art.front:SetPoint("BOTTOMLEFT", 1, 1)
+			art.front:SetWidth(math.max(0.01, w - 2))
+			art.front:SetGradient("HORIZONTAL", CreateColor(r, g, b, k), CreateColor(r, g, b, k * 0.25))
+		elseif w > CHARGE.soft then
+			art.wash:SetWidth(w - CHARGE.soft)
+			art.wash:SetVertexColor(r, g, b, k)
+			art.wash:Show()
+			art.front:SetPoint("TOPLEFT", art.wash, "TOPRIGHT")
+			art.front:SetPoint("BOTTOMLEFT", art.wash, "BOTTOMRIGHT")
+			art.front:SetWidth(CHARGE.soft)
+			art.front:SetGradient("HORIZONTAL", CreateColor(r, g, b, k), CreateColor(r, g, b, 0))
+		else
+			art.wash:Hide()
+			art.front:SetPoint("TOPLEFT", 0, -2)
+			art.front:SetPoint("BOTTOMLEFT", 0, 2)
+			art.front:SetWidth(math.max(0.01, w))
+			art.front:SetGradient("HORIZONTAL", CreateColor(r, g, b, k * w / CHARGE.soft), CreateColor(r, g, b, 0))
+		end
+		art.front:SetShown(p > 0)
+	end
+	-- charge:State(now) -> the state, and how far through it
+	function charge:State(now)
+		local h = self.hold
+		if h and not h.upAt then
+			local p = math.min(1, (now - h.at) / h.need)
+			if p < 1 then return "holding", p end
+			return "full", now - (h.at + h.need)
+		elseif h and not h.done and now - h.upAt < CHARGE.unwind then
+			return "unwind", math.min(1, (h.upAt - h.at) / h.need) * (1 - (now - h.upAt) / CHARGE.unwind)
+		elseif h and h.done and now - h.upAt < CHARGE.spent then
+			return "spent"
+		elseif self.wait then
+			return "waiting", (now % CHARGE.lap) / CHARGE.lap
+		elseif self.landedAt then
+			return "landed", (now - self.landedAt) / CHARGE.flash
+		end
+	end
+	-- drawn as it stands now; true while it moves
+	function charge:Draw(now)
+		local state, k = self:State(now)
+		if state and not art then build() end
+		if not art then return false end
+		local holding = state == "holding" or state == "unwind"
+		if holding then light(k, 1) elseif state == "full" then light(1, 0.35) else light(0, 1) art.wash:Hide() end
+		if art.lit then
+			art.lit:SetShown(state == "full")
+		else
+			art.gold:SetShown(holding or state == "full")
+			art.gold:SetAlpha(state == "full" and 0.75 or holding and 0.6 * k * k or 0)
+			art.bloom:SetShown(state == "full")
+			if state == "full" then art.bloom:SetAlpha(k < CHARGE.settle and (0.7 - 0.4 * k / CHARGE.settle) or 0.3) end
+			art.flash:SetShown(state == "landed" and k < 1)
+			if state == "landed" then art.flash:SetAlpha(math.max(0, 1 - k)) end
+			local across = owner:GetWidth() + CHARGE.glintW
+			for i, g in ipairs(art.glints) do
+				g:SetShown(state == "waiting")
+				if state == "waiting" then
+					g:ClearAllPoints()
+					g:SetPoint(i == 1 and "TOPLEFT" or "BOTTOMLEFT", owner, i == 1 and "TOPLEFT" or "BOTTOMLEFT", k * across - CHARGE.glintW, 0)
+				end
+			end
+		end
+		if state ~= self.state then
+			self.state = state
+			if onState then onState(state) end
+		end
+		return state ~= nil and not (state == "landed" and k >= 1)
+	end
+	function charge:Set(hold, wait, landedAt)
+		self.hold, self.wait, self.landedAt = hold, wait and true or nil, landedAt
+		if self:Draw(GetTime()) then
+			charging[self] = true
+			chargeDriver:Show()
+		end
+	end
+	return charge
 end
 local function makeLabel(content)
 	local l = WC.ChildFrame("Frame", content, true)
@@ -1656,16 +1799,28 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			self.chosen = on and true or false
 			self:Paint()
 		end
+		-- the hold on this row, its answer awaited or come (Style.Charge; the tool page's one hold)
+		function row:SetHold(hold, wait, landedAt)
+			if not (hold or wait or landedAt or self.charge) then return end
+			self.charge = self.charge or Style.Charge(self, function(state)
+				self.held = state
+				self:Paint()
+			end)
+			self.charge:Set(hold, wait, landedAt)
+		end
 		function row:Paint()
 			local on = self.chosen
+			local held = self.held
+			local away = held == "spent" or held == "waiting" -- the press sent: the lamp off, the name quiet
 			-- a field under the cursor is lit by its own rim (Style.Field), its word bright; a row by the lamp
-			self.lamp:SetShown(on and not self.isField)
+			self.lamp:SetShown(on and not self.isField and not away)
 			if self.field then self.field:Lit(on and self.isField) end
 			-- its number to set: gold between lit arrows while the row is the cursor's
 			if self.number then self.number:SetStepped(on and self.number:IsShown(), true) end
 			local c = self.isField and ((self.dim and not on) and Style.FIELD_HINT or Style.PARCHMENT) or on and Style.GOLD
 				or (self.dim or self.slab) and Style.NAME or Style.PARCHMENT
-			self.text:SetTextColor(c[1], c[2], c[3])
+			if held == "full" or held == "landed" then c = Style.CHARGE_WHITE end
+			self.text:SetTextColor(c[1], c[2], c[3], away and 0.55 or 1)
 			if self.icon then Style.IconAlpha(self.icon, self.dim and not on and 0.7 or 1) end
 			-- a slab's outline: full bronze under the cursor, resting dimmer
 			if self.slab then

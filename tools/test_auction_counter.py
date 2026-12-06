@@ -216,6 +216,8 @@ geterrorhandler = function() return function(e) error(e, 0) end end
 BROWSES, BROWSED = {}, {}
 date, time = os.date, function() return NOW end
 NOW = 1800000000
+BASE = 50 -- the game always has a clock: it stands here, moved on by a hold (HOLD_CROSS); a block that walks it sets its own
+GetTime = function() return BASE end
 debugprofilestop = CPU_MS -- the work done, never the wall clock (luagame.cpu_ms)
 GetMoney = function() return GOLD end
 GOLD = 100000
@@ -370,14 +372,11 @@ WC.Trade = {
 WALK = r"""
 -- cross held on the chosen row for seconds, then let go: the hold button's press and its release
 function HOLD_CROSS(seconds)
-	local real, clock = GetTime, 5000
-	GetTime = function() return clock end
 	local hb = _G.WCToolHoldAuction
 	hb.scripts.PreClick(hb, "LeftButton", true)
-	clock = clock + seconds
+	BASE = BASE + seconds
 	hb.scripts.PreClick(hb, "LeftButton", false)
 	WCToolRelease("Auction")
-	GetTime = real
 end
 TAB(PAGE)
 local pad = PAGE.pad
@@ -790,11 +789,15 @@ out.quoted_button = pad.crossButton()
 PENDING = { id = 4234, n = 32, state = "sent", total = 5920 }
 tool:Draw()
 out.sent_right, out.sent_button = rowOf("buy").right, pad.crossButton()
+out.sent_light = tostring((tool.list:RowOf("buy").charge:State(GetTime() + 1))) -- a second on: past the release's own beat
 -- bought: the row says so for a moment
 PENDING = nil
 RECORD = { { ev = "bought", id = 4234, units = 32, total = 5920, at = NOW } }
 tool:Draw()
 out.bought_right, out.bought_button = rowOf("buy").right, pad.crossButton()
+-- the answer come: one flash, over within a second, the row saying so still
+local landed = tool.list:RowOf("buy")
+out.bought_light = tostring((landed.charge:State(GetTime() + 0.5))) .. (landed.charge:Draw(GetTime() + 0.5) and " moving" or " still") .. (landed.charge:Draw(GetTime() + 2) and " moving" or " still")
 RECORD = nil
 -- short of gold: the Buy row dim, no press
 GOLD = 100
@@ -949,13 +952,28 @@ local holdPrompt
 for _, p in ipairs(pad.prompts()) do if p[1] == "PAD1" then holdPrompt = p end end
 out.cancel_prompt = holdPrompt and (holdPrompt[2] .. (holdPrompt[3] and " held" or "")) or nil
 local hb, n0 = _G.WCToolHoldAuction, #PRESSED
+-- the hold shows on its row (Style.Charge), drawn from the hold's record and the clock: holding,
+-- let go early it unwinds to rest; held its time it is full, let go then it is spent (the lamp off)
+-- and at rest again a beat later
+local held = tool.list:RowOf(tool:Chosen().key)
+local function tick(dt)
+	CLOCK = CLOCK + dt
+	for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, dt) end end
+	return tostring(held.held)
+end
+local seen = {}
 hb.scripts.PreClick(hb, "LeftButton", true)
-CLOCK = CLOCK + 0.3
+seen[#seen + 1] = tick(0.3)
 WCToolRelease("Auction")
+seen[#seen + 1] = tick(0.05)
+seen[#seen + 1] = tick(0.2)
 out.cancel_tapped = #PRESSED - n0
 hb.scripts.PreClick(hb, "LeftButton", true)
-CLOCK = CLOCK + 1
+seen[#seen + 1] = tick(1)
 WCToolRelease("Auction")
+seen[#seen + 1] = tick(0.01) .. (held.lamp:IsShown() and " lit" or " dark")
+seen[#seen + 1] = tick(0.5) .. (held.lamp:IsShown() and " lit" or " dark")
+out.hold_seen = table.concat(seen, ", ")
 out.cancel_held = PRESSED[#PRESSED]
 WCToolRelease("Auction") -- a release with no press before it
 out.cancel_once = #PRESSED - n0
@@ -2057,6 +2075,10 @@ def main():
     want("a tap cancels nothing", o["cancel_tapped"], 0)
     want("held its time, the release cancels", o["cancel_held"], "cancel 7")
     want("one cancel a hold", o["cancel_once"], 1)
+    want("the hold shows on its row: holding, unwinding, rest; full, spent, rest", o["hold_seen"],
+         "holding, unwind, nil, full, spent dark, nil lit")
+    want("a buy sent: its row waits", o["sent_light"], "waiting")
+    want("a buy answered: its row lands, one flash", o["bought_light"], "landed moving still")
 
     want("the shelves: the classes, Blizzard's order", o["shelf_classes"], "shelves:4,shelves:7")
     want("a class's kinds", o["shelf_kinds"], "shelves:7:6,shelves:7:0")
