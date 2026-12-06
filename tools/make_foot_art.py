@@ -17,8 +17,9 @@ the rim's inner edge (RIM over the window's bottom edge) down to the drawer's
 foot, DEPTH under it. The joins hold the window's rim beside the drawer, put
 over the window's own (make_frame_art.py's profile, the same depth function).
 Its buttons are our own (Style.ButtonLook: the slab every button of ours is,
-28 tall), so the drawer is deep enough to hold one with 3 clear over and under
-it (it was 24 deep for words struck into its band with no plate; the player,
+28 tall), so the drawer is deep enough to hold one with 5 clear over and under
+it, the room a lit button's glow takes (4: at 3 clear it touched the drawer's
+rims, on a capture; it was 24 deep for words struck into its band with no plate; the player,
 2026-12-06: "mouse button looks like shit when we have nice buttons", and of
 the window's own foot strip, "too small for our button art").
 
@@ -40,13 +41,13 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
-VERSION = 3
+VERSION = 4
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 RIM = fa.RIM
 # Window.lua's FOOT_DEPTH, FOOT_SIDE, FOOT_INNER: the drawer's depth under the
 # window's edge, its joins' reach outside its sides and inside them
-DEPTH, SIDE, INNER = 40.0, 9.0, 11.0
+DEPTH, SIDE, INNER = 44.0, 9.0, 11.0
 ELBOW = 6.0  # the radius the drawer's rim bends up into the window's by
 CUT = 3.0  # its bottom corners cut at 45 degrees
 TW = 40.0  # the drawn drawer's width (its run is cut from the middle)

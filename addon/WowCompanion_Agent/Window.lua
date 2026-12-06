@@ -169,11 +169,11 @@ local WELL_TOP = RULE_FOOT + GAP
 -- pixel column fell between): the joins reach FOOT_SIDE outside the drawer's
 -- sides and FOOT_INNER inside them, and each runs from the rim's inner edge
 -- (RIM over the window's bottom) to the drawer's foot, FOOT_DEPTH under it.
-local FOOT_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Foot-%s-3]]
-local FOOT_DEPTH, FOOT_SIDE, FOOT_INNER = 40, 9, 11
+local FOOT_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Foot-%s-4]]
+local FOOT_DEPTH, FOOT_SIDE, FOOT_INNER = 44, 9, 11
 local FOOT_H = RIM + FOOT_DEPTH + 0.5 -- the art's height
 -- the drawer's right side FOOT_RIGHT in from the window's, its buttons (ours: Style.ButtonLook,
--- 28 tall in a band of 34) FOOT_MARGIN in from its sides, FOOT_GAP apart
+-- 28 tall in a band of 38: 5 clear over and under, the room its glow under the pointer takes) FOOT_MARGIN in from its sides, FOOT_GAP apart
 local FOOT_RIGHT, FOOT_MARGIN, FOOT_GAP = 30, RIM + 8, 10
 -- The tabs (tools/make_tab_art.py), each on a plaque drawn PLAQUE_W wide and
 -- stretched to its tab's width and TAB_GAP, its top PLAQUE_UP above the window's

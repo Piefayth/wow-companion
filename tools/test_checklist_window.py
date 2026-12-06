@@ -2508,20 +2508,18 @@ for _, it in ipairs(UI.items) do
 end
 if stops > 0 or doors > 0 then problem("item 159's page: %d stops of the item's own lines, %d doors to the rest of them", stops, doors) end
 while C.BookNav:Depth() > 1 do UI.pop() end
--- an item with a price history (101): its usual range is two exact prices, one a row, never one
--- line of "x to y"; when it sells is the day's four counts as one block that is no stop, the counts
--- adding up to the units its heading says
+-- an item with a price history (101): every row under Price goes somewhere (its usual price and
+-- how fast it leaves are facts under the chart, never stops that open nothing); when it sells is the
+-- day's four counts as one block that is no stop, the counts adding up to the units its heading says
 do
-	local usual, to, when = nil, nil, nil
+	local when, idle = nil, {}
 	for _, sec in ipairs(M.sectionsOf("item:101")) do
 		for _, r in ipairs(sec.rows) do
-			if r.key == "price:usual" then usual = r elseif r.key == "price:usual:to" then to = r end
+			if (r.key or ""):find("^price:") and not r.go then idle[#idle + 1] = r.key end
 		end
 		if sec.label == "When it sells" then when = sec end
 	end
-	if not (usual and to and usual.right:find("^from ") and to.right:find("^to ") and not usual.right:find(" to ")) then
-		problem("item 101's usual range: %s / %s", tostring(usual and usual.right), tostring(to and to.right))
-	end
+	if #idle > 0 then problem("item 101's Price rows that go nowhere: %s", table.concat(idle, ", ")) end
 	if when then
 		local block, sum = when.rows[1], 0
 		for _, n in ipairs(block and block.bars or {}) do sum = sum + n end

@@ -767,8 +767,8 @@ end
 -- soft pixels ("a little stretched"). Three bands of one texture: the top line's and the foot
 -- line's each a pixel a pixel at any row height (measured again at every showing, never snapped),
 -- the wash between stretched. Style.Lamp(owner, sub) -> the lamp, laid over owner, hidden:
--- lamp:SetShown(on), Show, Hide, IsShown, SetAlpha(a), SetVertexColor(r, g, b).
-local LAMP = { art = ART .. "Lamp-3", high = 128, top = 8, foot = 16, alpha = 0.92 } -- make_lamp_art.py's bands
+-- lamp:SetShown(on), Show, Hide, IsShown, SetAlpha(a), SetVertexColor(r, g, b), Wash(on).
+local LAMP = { art = ART .. "Lamp-3", high = 128, top = 8, foot = 16, line = 4, footIn = 5, alpha = 0.92 } -- make_lamp_art.py's bands, LINE, FOOT_IN
 function Style.Lamp(owner, sub)
 	local lamp, bands = { shown = false }, {}
 	for i, v in ipairs({ { 0, LAMP.top }, { LAMP.top, LAMP.high - LAMP.foot }, { LAMP.high - LAMP.foot, LAMP.high } }) do
@@ -794,7 +794,13 @@ function Style.Lamp(owner, sub)
 			bands[1]:SetHeight(LAMP.top * px)
 			bands[3]:SetHeight(LAMP.foot * px)
 		end
-		for _, t in ipairs(bands) do t:SetShown(self.shown) end
+		for i, t in ipairs(bands) do t:SetShown(self.shown and not (i == 2 and self.plain)) end
+	end
+	-- its wash between the lines, or the lines alone (a row held its time is one even tone from end
+	-- to end: the wash, strongest at the row's middle, made its ends read as fading)
+	function lamp:Wash(on)
+		self.plain = not on
+		bands[2]:SetShown(self.shown and on)
 	end
 	function lamp:Show() self:SetShown(true) end
 	function lamp:Hide() self:SetShown(false) end
@@ -1403,7 +1409,7 @@ function Style.Charge(owner, onState, button)
 				local g = owner:CreateTexture(nil, "ARTWORK")
 				g:SetColorTexture(1, 1, 1, 1)
 				g:SetBlendMode("ADD")
-				g:SetSize(CHARGE.glintW, 2)
+				g:SetWidth(CHARGE.glintW)
 				g:SetGradient("HORIZONTAL", CreateColor(CHARGE.glint[1], CHARGE.glint[2], CHARGE.glint[3], 0),
 					CreateColor(CHARGE.glint[1], CHARGE.glint[2], CHARGE.glint[3], 0.9))
 				art.glints[i] = g
@@ -1481,8 +1487,11 @@ function Style.Charge(owner, onState, button)
 		if not button then
 			-- the row's own lines as the charge left them: no line added or brightened at full ("lose
 			-- the thin bright extra borders in the confirmed state", the player)
-			art.gold:SetShown(holding or full)
-			art.gold:SetAlpha(full and 0.6 or holding and 0.6 * k * k or 0)
+			-- the lines' warmth while it is held goes as the tone arrives (left on, the lines stood
+			-- brighter at the row's middle than at rest: lines added, on a capture)
+			local warm = holding and 0.6 * k * k or full and 0.6 * (1 - math.min(1, k / CHARGE.rise)) or 0
+			art.gold:SetShown(warm > 0)
+			art.gold:SetAlpha(warm)
 			art.flash:SetShown(state == "landed" and k < 1)
 			if state == "landed" then art.flash:SetAlpha(math.max(0, 1 - k)) end
 			local across = owner:GetWidth() + CHARGE.glintW
@@ -1490,10 +1499,13 @@ function Style.Charge(owner, onState, button)
 				g:SetShown(state == "waiting")
 				if state == "waiting" then
 					-- within the owner from end to end: it comes in at the left and goes out at the right
+					-- on the lamp's lines' own pixels, inside the row's container's side lines
+					local px = Style.Pixel(owner)
 					local x = k * across - CHARGE.glintW
-					local from, to = math.max(0, x), math.min(owner:GetWidth(), x + CHARGE.glintW)
+					local from, to = math.max(px, x), math.min(owner:GetWidth() - px, x + CHARGE.glintW)
+					g:SetHeight(LAMP.line * px)
 					g:ClearAllPoints()
-					g:SetPoint(i == 1 and "TOPLEFT" or "BOTTOMLEFT", owner, i == 1 and "TOPLEFT" or "BOTTOMLEFT", from, 0)
+					g:SetPoint(i == 1 and "TOPLEFT" or "BOTTOMLEFT", owner, i == 1 and "TOPLEFT" or "BOTTOMLEFT", from, i == 1 and 0 or LAMP.footIn * px)
 					g:SetWidth(math.max(0.01, to - from))
 				end
 			end
@@ -2165,6 +2177,8 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			local away = held == "spent" or held == "waiting" -- the press sent: the lamp off, the name quiet
 			-- a field under the cursor is lit by its own rim (Style.Field), its word bright; a row by the lamp
 			self.lamp:SetShown(on and not self.isField and not away)
+			self.lamp:Wash(held ~= "full")
+			self.right:SetAlpha(away and 0.55 or 1)
 			if self.field then self.field:Lit(on and self.isField) end
 			-- its number to set: gold between lit arrows while the row is the cursor's
 			if self.number then self.number:SetStepped(on and self.number:IsShown(), true) end

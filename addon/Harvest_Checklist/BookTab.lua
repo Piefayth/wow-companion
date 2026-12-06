@@ -3048,16 +3048,14 @@ function M.itemSections(id)
 		local rows = {}
 		if f.count > 0 then
 			rows[#rows + 1] = { key = "price:history", name = "History", right = plural(f.count, "read", "reads"), go = P.chart(id) }
-			if f.cheapest then rows[#rows + 1] = { key = "price:now", name = "Now", right = ("%s, %d up"):format(money(f.cheapest), f.up),
-				go = WC.Companion.CanOpen and WC.Companion.CanOpen("buy") and { kind = "link", open = "buy", arg = id, name = "Buy" } or nil } end
-			-- the usual range as two exact prices, one a row, coin under coin (on one line the two
-			-- wrapped under the word and were "hard to parse")
-			if f.usualLo then
-				local why = ("The middle half of its cheapest prices over the last %d days"):format(MK.USUAL_DAYS)
-				rows[#rows + 1] = { key = "price:usual", name = "Usual", right = ("from   %s"):format(money(f.usualLo)), why = why }
-				rows[#rows + 1] = { key = "price:usual:to", name = "", right = ("to   %s"):format(money(f.usualHi)), why = why }
+			-- (Now is the door to its Buy page: with no Counter to open it, its price is the fact under the chart)
+			if f.cheapest and WC.Companion.CanOpen and WC.Companion.CanOpen("buy") then
+				rows[#rows + 1] = { key = "price:now", name = "Now", right = ("%s, %d up"):format(money(f.cheapest), f.up),
+					go = { kind = "link", open = "buy", arg = id, name = "Buy" } }
 			end
-			if f.perDay then rows[#rows + 1] = { key = "price:leaves", name = "Leaves", right = f.perDay >= 1 and ("about %d a day"):format(math.floor(f.perDay + 0.5)) or "under 1 a day" } end
+			-- every stop here goes somewhere; its usual price and how fast it leaves are facts, said
+			-- once, under the chart (the player, 2026-12-06: "you can select Usual and Leaves but they
+			-- aren't buttons that go anywhere, they're just data", "data that is already in the right card")
 		end
 		if #rows > 0 then out[#out + 1] = { label = "Price", right = f.read and MK.ago(f.read) or "", rows = rows } end
 		-- when it sells: the units seen leaving the house, by the part of the day of the read that saw
