@@ -216,6 +216,35 @@ function R.ItemTooltip(id)
 	end
 	return out
 end
+-- The map's own lists (the world map's providers'): a flight point's name as the game lists the map's
+-- (C_TaxiMap.GetTaxiNodesForMap), a point of interest's (C_AreaPoiInfo.GetAreaPOIInfo), a journal
+-- instance's (EJ_GetInstanceInfo); each nil when the game does not name it
+function R.TaxiNodeName(map, node)
+	for _, info in ipairs(tab((ask(C_TaxiMap and C_TaxiMap.GetTaxiNodesForMap, map))) or {}) do
+		info = tab(info)
+		if info and num(info.nodeID) == node then return str(info.name) end
+	end
+end
+function R.AreaPoiName(map, poi)
+	local info = tab((ask(C_AreaPoiInfo and C_AreaPoiInfo.GetAreaPOIInfo, map, poi)))
+	return info and str(info.name)
+end
+function R.InstanceName(id) return str((ask(EJ_GetInstanceInfo, id))) end
+-- a faction's name (C_Reputation.GetFactionDataByID), nil when the game does not name it
+function R.FactionName(id)
+	local data = tab((ask(C_Reputation and C_Reputation.GetFactionDataByID, id)))
+	return data and str(data.name)
+end
+-- Enum.FlightPathState's value of a state by its name ("Reachable"), nil when the game has none
+function R.FlightState(name) return num(Enum and Enum.FlightPathState and Enum.FlightPathState[name]) end
+-- a flight point's faction (Enum.FlightPathFaction) as the game names the side: Horde's or the
+-- Alliance's (FACTION_HORDE, FACTION_ALLIANCE); nil for a neutral one or none
+function R.FlightFactionName(f)
+	local e = Enum and Enum.FlightPathFaction
+	if not (e and f) then return nil end
+	if f == num(e.Horde) then return str(FACTION_HORDE) end
+	if f == num(e.Alliance) then return str(FACTION_ALLIANCE) end
+end
 -- what a vendor pays for one (GetItemInfo's eleventh), nil when unknown
 function R.ItemSellPrice(id) return num((select(11, ask(C_Item.GetItemInfo, id)))) end
 function R.SpellName(id) return str((ask(C_Spell.GetSpellName, id))) end

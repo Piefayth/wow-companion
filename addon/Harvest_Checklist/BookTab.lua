@@ -554,6 +554,12 @@ C.OnRecord(function(rec, time, character)
 	rec = onZone(rec)
 	local side, id = B.Add(book, rec, time, character)
 	if not side then return end
+	-- what a map showed of itself: its zone's list, when shown, made again
+	if side == "map" then
+		local place = nav:Top().place
+		if place.set == "zone" and place.arg == id then listDirty = true end
+		return
+	end
 	local key = side .. ":" .. id
 	changed[key] = true
 	local e = side == "npc" and book.npcs[id] or side == "object" and book.objects[id] or nil -- a quest's: its page alone
@@ -2365,6 +2371,8 @@ function M.sections(e)
 	end
 	if B.Fact(e, "repair") then rows[#rows + 1] = { key = "svc:repair", name = "Repairs your gear", right = "", atlas = REPAIR_ATLAS } end
 	section("Services", nil, rows)
+	local flies, flyCols = M.flightRows(e)
+	section("Flies to", tostring(#flies), flies, flyCols)
 	if e.vendor then
 		rows = {}
 		if not e.vendor.whole then rows[1] = { key = "vendor:unread", name = "Some wares went unread", right = "", dim = true } end
@@ -3241,6 +3249,109 @@ function M.questSections(q)
 	return out
 end
 
+-- a character's newest of a table of reads keyed by character (Book's): this character's, else the
+-- newest any character made; nil for none
+function M.mineElseNewest(per)
+	if not per then return nil end
+	local f = per[me()]
+	if not f then for _, x in pairs(per) do if not f or (x.t or 0) > (f.t or 0) then f = x end end end
+	return f
+end
+-- a flight node as a row: the master our reads put there (its page), else the one others' records do,
+-- else the point by the game's name for it on a map our reads list it on
+function M.nodeRow(node)
+	local mine = book.nodes and book.nodes[node]
+	local e = mine and FX.entryOf("npc:" .. mine.npc)
+	local it
+	if e then it = M.thingRow(e, nil, false)
+	elseif C.Claims.Master(node) then it = M.claimThingRow({ npc = C.Claims.Master(node) })
+	else
+		local name
+		for map, per in pairs(book.taxis or {}) do
+			for _, l in pairs(per) do
+				for _, r in ipairs(l.rows) do if r.node == node and not name then name = R.TaxiNodeName(map, node) end end
+			end
+		end
+		it = { name = name or "A flight point the game has not named", right = "", dim = true }
+	end
+	it.key = "fl:" .. node
+	return it
+end
+-- A flight master's flight map (Book's e.flights, this character's newest read, else any character's):
+-- each node it reaches (M.nodeRow) with its cost and the stops the game's route makes on the way, by
+-- name; the nodes it cannot reach counted. Returns the rows and their columns
+function M.flightRows(e)
+	local f = M.mineElseNewest(e.flights)
+	if not f then return {}, nil end
+	local reachable, unreachable = R.FlightState("Reachable"), R.FlightState("Unreachable")
+	local rows, cannot = {}, 0
+	for _, r in ipairs(f.rows) do
+		if reachable and r.reach == reachable and r.node ~= f.node then
+			local hops = 0
+			for _ in tostring(r.hops or ""):gmatch("%d+") do hops = hops + 1 end
+			rows[#rows + 1] = M.valuesRow(M.nodeRow(r.node), { r.cost and money(r.cost) or "", r.hops and tostring(hops - 1) or "" })
+		elseif unreachable and r.reach == unreachable then
+			cannot = cannot + 1
+		end
+	end
+	table.sort(rows, function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end)
+	local cols = M.columns({ "Cost", "Stops", M.WHERE }, rows)
+	if cannot > 0 then rows[#rows + 1] = { key = "fl:cannot", name = "Can't reach", right = tostring(cannot), dim = true } end
+	return rows, cols
+end
+-- What the map showed of itself (Book's b.taxis, b.pois, b.graveyards, b.entrances), each a section of
+-- places on it: its flight points (the game's name; its side; whether this character knows it; the
+-- master there its door), points of interest (the game's name; the map it leads into, its door; the faction
+-- it belongs to), graveyards (whether one can be chosen) and dungeon entrances (the instance the game names)
+function M.placeFill(it) it.placed = it.pt and M.pointsPlace(it.map, { it.pt }) or nil end
+function M.mapSections(map)
+	local out = {}
+	-- each a place on the map, its spot made when its row is first painted (a zone's list holds dozens;
+	-- the preview reads it then)
+	local function place(key, name, r, right, go, atlas)
+		return { key = key, name = name, right = right or "", map = map, go = go, atlas = atlas,
+			pt = (r.x and r.y) and { x = r.x, y = r.y } or nil, fill = M.placeFill }
+	end
+	local function section(label, rows)
+		if #rows == 0 then return end
+		table.sort(rows, function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end)
+		out[#out + 1] = { label = label, right = tostring(#rows), rows = rows }
+	end
+	local rows = {}
+	local taxis = M.mineElseNewest(book.taxis and book.taxis[map])
+	for _, r in ipairs(taxis and taxis.rows or {}) do
+		-- a point the list places on this map (a continent's list holds every zone's, unplaced)
+		if r.x and r.y then
+			local master = (book.nodes and book.nodes[r.node] and book.nodes[r.node].npc) or C.Claims.Master(r.node)
+			rows[#rows + 1] = place("map:fl:" .. r.node, R.TaxiNodeName(map, r.node) or "A flight point the game has not named", r,
+				join({ R.FlightFactionName(r.faction), r.known == false and "Not learned" or nil }, "  "),
+				master and FX.entryOf("npc:" .. master) and P.thing("npc:" .. master) or nil, "FlightMaster")
+		end
+	end
+	section("Flight points", rows)
+	rows = {}
+	local pois = book.pois and book.pois[map]
+	for _, r in ipairs(pois and pois.rows or {}) do
+		rows[#rows + 1] = place("map:poi:" .. r.poi, R.AreaPoiName(map, r.poi) or "A place the game has not named", r,
+			join({ r.link and zoneName(r.link) or nil, r.faction and R.FactionName(r.faction) or nil }, "  "),
+			r.link and P.list("zone", r.link, zoneName(r.link)) or nil)
+	end
+	section("Points of interest", rows)
+	rows = {}
+	local graves = book.graveyards and book.graveyards[map]
+	for _, r in ipairs(graves and graves.rows or {}) do
+		rows[#rows + 1] = place("map:gy:" .. r.graveyard, r.poi and R.AreaPoiName(map, r.poi) or "Graveyard", r, r.selectable and "Can be chosen" or "")
+	end
+	section("Graveyards", rows)
+	rows = {}
+	local doors = book.entrances and book.entrances[map]
+	for _, r in ipairs(doors and doors.rows or {}) do
+		rows[#rows + 1] = place("map:door:" .. r.instance, R.InstanceName(r.instance) or (r.poi and R.AreaPoiName(map, r.poi))
+			or "A dungeon the game has not named", r)
+	end
+	section("Dungeon entrances", rows)
+	return out
+end
 -- the quests whose log zone other players' records put on map (Claims' QuestsOn; a quest's log zone,
 -- not where it is done), a row each by level then name, one of an area within the map (a subzone, a
 -- dungeon) saying the area; its title the game's once the row is painted (fill: never every row's
@@ -3560,6 +3671,13 @@ function M.of(ent)
 	elseif set == "market" then
 		chips = MK.CHIPS
 		items, waiting, right = MK.list(ent)
+	end
+	-- what the map showed of itself (M.mapSections), whatever its things still wait on
+	if set == "zone" and type(place.arg) == "number" and (ent.filter or "all") == "all" then
+		for _, s in ipairs(M.mapSections(place.arg)) do
+			items[#items + 1] = { heading = s.label, right = s.right, key = "head:" .. s.label }
+			for _, r in ipairs(s.rows) do items[#items + 1] = r end
+		end
 	end
 	if set == "zone" and type(place.arg) == "number" and (ent.filter or "all") == "all" and not waiting then
 		-- the quests other players' records put in this zone, their first SHOW and a door to all

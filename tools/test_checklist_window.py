@@ -194,7 +194,14 @@ CreateVector2D = function(x, y) return { x = x, y = y } end
 hooksecurefunc = function() end
 wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
 issecretvalue = nil
-Enum = { UIMapType = { Cosmic = 0, World = 1, Continent = 2, Zone = 3 } }
+Enum = { UIMapType = { Cosmic = 0, World = 1, Continent = 2, Zone = 3 }, FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 },
+	FlightPathFaction = { Neutral = 0, Horde = 1, Alliance = 2 } }
+FACTION_HORDE, FACTION_ALLIANCE = "Horde", "Alliance"
+-- the map's own lists' names (a world's journal holds their records): none of its flight points named, each point of
+-- interest by its ID, no journal instance
+C_TaxiMap = { GetTaxiNodesForMap = function() return {} end }
+C_AreaPoiInfo = { GetAreaPOIInfo = function(map, id) return { name = "Point " .. id } end }
+EJ_GetInstanceInfo = function() return nil end
 UnitClass = function() return "Warrior", "WARRIOR", 1 end
 UnitFactionGroup = function() return "Horde" end
 WowCompanion_Glyph = function(name) return "[" .. name .. "]" end
@@ -356,7 +363,7 @@ local function wrap(name, fn)
 	end
 end
 for _, ns in ipairs({ "C_Map", "C_Item", "C_QuestLog", "C_Spell", "C_CurrencyInfo", "C_TooltipInfo", "C_MapExplorationInfo",
-	"C_CVar", "C_Texture", "C_GamePad" }) do
+	"C_CVar", "C_Texture", "C_GamePad", "C_TaxiMap", "C_AreaPoiInfo" }) do
 	for k, fn in pairs(_G[ns]) do
 		if type(fn) == "function" then _G[ns][k] = wrap(ns .. "." .. k, fn) end
 	end
@@ -371,7 +378,7 @@ HIDEABLE = ["C_TooltipInfo.GetHyperlink", "C_Item.GetItemNameByID", "C_Item.GetI
             "C_CurrencyInfo.GetCoinTextureString", "C_Map.GetPlayerMapPosition", "C_Map.GetMapInfoAtPosition",
             "C_Map.GetMapRectOnMap", "C_Map.GetWorldPosFromMapPos", "C_Map.GetMapChildrenInfo",
             "C_Map.GetMapHighlightInfoAtPosition", "C_Map.GetMapArtLayerTextures", "C_MapExplorationInfo.GetExploredMapTextures",
-            "C_CVar.GetCVar", "C_Texture.GetAtlasInfo", "C_GamePad.GetDeviceMappedState", "UnitClass", "UnitFactionGroup",
+            "C_CVar.GetCVar", "C_Texture.GetAtlasInfo", "C_TaxiMap.GetTaxiNodesForMap", "C_AreaPoiInfo.GetAreaPOIInfo", "C_GamePad.GetDeviceMappedState", "UnitClass", "UnitFactionGroup",
             "GetPlayerFacing"]
 TIP_SHAPES = ["whole", "one", "empty", "bare"]
 
@@ -2609,6 +2616,40 @@ if not (title or ""):find("^|cff1eff00") then problem("item 159's title not in i
 local sub = C.BookEase.sub and C.BookEase.sub()
 if not (sub and sub.e) then problem("item 159's preview frames %s, not its first placed thing", sub and tostring(sub.map) or "nothing") end
 while C.BookNav:Depth() > 1 do UI.pop() end
+-- our own flight map read: the master's page says where it flies (the master there, else the point by
+-- the game's name), each with its cost and the stops on the way, and how many it cannot reach; the
+-- zone's list holds what its map showed of itself (flight points with their side and whether known,
+-- points of interest with the map each leads into, graveyards, dungeon entrances), each a place
+local P = C.BookPlaces
+HARVEST_ON({ kind = "flight", src = "npc", id = 950, node = 11, map = MAP, x = 300, y = 300, rows = {
+	{ node = 11, reach = 0 }, { node = 12, reach = 1, cost = 99, hops = "12" }, { node = 13, reach = 1, cost = 1611, hops = "12+13" }, { node = 14, reach = 2 } } })
+HARVEST_ON({ kind = "taxi", map = MAP, rows = { { node = 11, x = 300, y = 300, faction = 1, known = true },
+	{ node = 12, x = 400, y = 500, faction = 1, known = true }, { node = 13, x = 600, y = 100, faction = 2, known = false }, { node = 40 } } })
+HARVEST_ON({ kind = "poi", map = MAP, rows = { { poi = 1209, x = 447, y = 456, texture = 13 }, { poi = 1682, x = 500, y = 500, texture = 8, link = 1429 },
+	{ poi = 1999, x = 10, y = 10 } } })
+HARVEST_ON({ kind = "graveyard", map = MAP, rows = { { graveyard = 5, poi = 1300, x = 200, y = 200, selectable = true } } })
+HARVEST_ON({ kind = "entrance", map = MAP, rows = { { instance = 227, poi = 1301, x = 700, y = 700 } } })
+local _, flew = rowsOf("npc:950", "Flies to")
+if flew ~= "fl:12=99c|0,fl:13=1611c|1,fl:cannot=1" then problem("the flight master's Flies to: %s", flew) end
+if table.concat((section("npc:950", "Flies to") or {}).cols or {}, "|") ~= "Cost|Stops" then problem("the flight master's Flies to columns") end
+while C.BookNav:Depth() > 1 do UI.pop() end
+UI.push(P.list("zone", MAP, "Zone"))
+frames(2)
+-- (a row's spot is made as it is painted: the rows below the view painted here)
+for _, it in ipairs(UI.items) do if it.key and it.key:find("^map:") and it.fill then it.fill(it) end end
+local said = {}
+for _, it in ipairs(UI.items) do
+	if it.heading then said[#said + 1] = "#" .. it.heading
+	elseif it.key and it.key:find("^map:") then said[#said + 1] = it.key .. "=" .. it.name .. "|" .. (it.right or "") .. (it.placed and "|placed" or "") .. (it.go and "|go" or "") end
+end
+local zone = table.concat(said, ",")
+for _, want in ipairs({ "#Flight points,map:fl:12=Crossroads|Horde|placed,map:fl:13=Far Point|Alliance  Not learned|placed,map:fl:11=Home Roost|Horde|placed|go",
+	"#Points of interest,map:poi:1999=A place the game has not named||placed,map:poi:1209=Point 1209||placed,map:poi:1682=Point 1682|",
+	"#Graveyards,map:gy:5=Point 1300|Can be chosen|placed", "#Dungeon entrances,map:door:227=Deep Hall||placed" }) do
+	if not zone:find(want, 1, true) then problem("the zone's own lists lack %s: %s", want, zone) end
+end
+if zone:find("map:fl:40", 1, true) then problem("a flight point the map does not place listed on it: %s", zone) end
+while C.BookNav:Depth() > 1 do UI.pop() end
 -- a flight master: where they flew from its node, the master at the other end named
 local flies, flown = rowsOf("npc:900", "Flies to (others)")
 if not (flies and #flies.rows == 1 and flown:find("cflight:6", 1, true) and flown:find("1:35", 1, true)) then problem("the claimed vendor's Flies to (others): %s", flown) end
@@ -2746,6 +2787,16 @@ C_Item.GetItemInfo = function(id)
 	if id == 159 then return "Claimed Cloth", "link", 2, 25, 20, "Armor", "Leather", 1, "INVTYPE_HEAD", 1, 3129 end
 end
 ITEM_QUALITY_COLORS[2] = { hex = "|cff1eff00" }
+-- the map's own lists' names: its flight points, points of interest, a journal instance
+Enum.FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 }
+Enum.FlightPathFaction = { Neutral = 0, Horde = 1, Alliance = 2 }
+FACTION_HORDE, FACTION_ALLIANCE = "Horde", "Alliance"
+C_TaxiMap = { GetTaxiNodesForMap = function(map)
+	if map == MAP then return { { nodeID = 11, name = "Home Roost" }, { nodeID = 12, name = "Crossroads" }, { nodeID = 13, name = "Far Point" } } end
+	return {}
+end }
+C_AreaPoiInfo = { GetAreaPOIInfo = function(map, id) if id ~= 1999 then return { name = "Point " .. id } end end }
+EJ_GetInstanceInfo = function(id) if id == 227 then return "Deep Hall" end end
 local quality = C_Item.GetItemQualityByID
 C_Item.GetItemQualityByID = function(id) if id == 159 then return 2 end return quality(id) end
 local hyperlink = C_TooltipInfo.GetHyperlink

@@ -20,9 +20,7 @@ harvest:at.area harvest:at.art	deliberate: the path's area and art IDs: tools/ha
 harvest:session.addon harvest:session.build harvest:session.class harvest:session.difficulty harvest:session.faction harvest:session.group harvest:session.harvest harvest:session.iid harvest:session.install harvest:session.level harvest:session.locale harvest:session.mode harvest:session.prof harvest:session.race harvest:session.raid harvest:session.region harvest:session.xp	deliberate: the session's provenance (build, addon, character, race, class...), read by tools/harvest.py; the Compendium reads only the plate settings, schema, instance, holidays and when
 harvest:soft.*	deliberate: the soft target cone's measurement: tools/soft_cone.py
 harvest:vendor.rows.usable	deliberate: whether the reading character could use the ware: the page asks the game for the one playing
-harvest:flight.* harvest:taxi.*	gap: G6 our own flight map reads (the nodes, where a master flies and what it costs): only other players' routes are shown
-harvest:bound.* harvest:flew.* harvest:jump.* harvest:ride.* harvest:speed.*	gap: G6 the travel records (6c948785: a hearth or portal's jump, a flight flown, a ride's path, the speeds, a hearth's bind): no page shows them yet
-harvest:entrance.* harvest:graveyard.* harvest:poi.*	gap: G7 the map's points of interest, graveyards and dungeon entrances, on no map
+harvest:bound.* harvest:flew.* harvest:jump.* harvest:ride.* harvest:speed.*	gap: the nav agent's (its planner reads them): the travel records (6c948785: a hearth or portal's jump, a flight flown, a ride's path, the speeds, a hearth's bind): no page shows them yet
 harvest:vignette.quest harvest:vignette.type harvest:vignette.vignette	gap: G8 a vignette's own ID, kind (rare, treasure) and quest: its thing is folded, the marker is not said
 harvest:balk.*	gap: G9 what a world object refused ("requires Herbalism 150"): no object page says what opening it needs
 harvest:craft.* harvest:made.*	gap: G10 our crafts (spell, colour, rank, place) and what they made: no item or recipe page shows them
@@ -35,3 +33,5 @@ harvest:trainer.rows.state	gap: G16 whether a lesson was learned already (used) 
 eglink:loot.f4 eglink:loot.f4.* eglink:route.f1.p5 eglink:route.f1.p6 eglink:trainer.f2 eglink:trainer.f2.* eglink:trainer.f3 eglink:trainer.f3.*	gap: G22 a read's own build and players (a shop's, lessons', route's, loot key's): the Source section says the creature's record's
 harvest:questmap.rows.type	deliberate: a quest pin's kind (the game's QuestPOI type): the quest's page says where its areas are, the pin's art is the game's own map's
 droptables:mob.f3.p2 droptables:mob.f3.p4 droptables:mob.f3.p5	deliberate: every group size's lootable corpses and coin added (a group's lootable counts corpses meant for another member): the share with loot and the coin a kill are the solo bucket's (f3.p6 to p10, f10), groups their own counts
+harvest:poi.rows.texture	gap: G7b a point of interest's icon (the game's POI art sheet, by its texture coordinates: a kind of icon Style.Icon does not draw, a shared part to agree first)
+harvest:flight.x harvest:flight.y	deliberate: where the player stood at the flight map: its window is a dialog line too (Units.lua), which places the master

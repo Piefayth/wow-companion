@@ -596,6 +596,46 @@ byKind.questmap = function(b, rec, time, character, kind)
 	return nil
 end
 byKind.questline = byKind.questmap
+-- What a map showed of itself, as Blizzard's world map reads it (Harvest's Taxis.lua and Pois.lua):
+-- b.taxis[map][character] = that character's newest list of the map's flight points { rows = { { node,
+-- x, y, faction, known } }, t } (whether a point is known is the character's); b.pois[map],
+-- b.graveyards[map], b.entrances[map] = the newest list of its points of interest ({ poi, x, y,
+-- texture, faction, link }), graveyards ({ graveyard, poi, x, y, selectable }) and dungeon entrances
+-- ({ instance, poi, x, y }) { rows, t }. Each says the map it changed.
+byKind.taxi = function(b, rec, time, character)
+	if not (rec.map and type(rec.rows) == "table") then return nil end
+	b.taxis = b.taxis or {}
+	local per = b.taxis[rec.map] or {}
+	b.taxis[rec.map] = per
+	if newer(per[character], time) then per[character] = { rows = rec.rows, t = time } end
+	return "map", rec.map
+end
+local MAP_LISTS = { poi = "pois", graveyard = "graveyards", entrance = "entrances" }
+byKind.poi = function(b, rec, time, character, kind)
+	if not (rec.map and type(rec.rows) == "table") then return nil end
+	local field = MAP_LISTS[kind]
+	b[field] = b[field] or {}
+	if newer(b[field][rec.map], time) then b[field][rec.map] = { rows = rec.rows, t = time } end
+	return "map", rec.map
+end
+byKind.graveyard = byKind.poi
+byKind.entrance = byKind.poi
+-- A flight master's flight map as a character read it: e.flights[character] = their newest { node (its
+-- own), rows = { { node, reach (Enum.FlightPathState), cost, hops ("a+b": the nodes the game flies
+-- through, the last the node itself) } }, t }; b.nodes[node] = { npc, t } the master newest read at
+-- each node
+byKind.flight = function(b, rec, time, character)
+	local e, side = giverOf(b, rec)
+	if not e then return nil end
+	seen(e, rec, time)
+	e.flights = e.flights or {}
+	if newer(e.flights[character], time) then e.flights[character] = { node = rec.node, rows = type(rec.rows) == "table" and rec.rows or {}, t = time } end
+	if rec.node and side == "npc" then
+		b.nodes = b.nodes or {}
+		if newer(b.nodes[rec.node], time) then b.nodes[rec.node] = { npc = rec.id, t = time } end
+	end
+	return side, rec.id
+end
 byKind.gossip = function(b, rec, time, character, kind)
 	-- the services its options offer, as its last list showed them (a list of unknown rows: none)
 	if rec.rows == nil then return nil end

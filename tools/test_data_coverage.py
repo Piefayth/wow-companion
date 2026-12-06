@@ -157,6 +157,8 @@ WORDS = {
     "log.rows.state": ["ready", "active", "failed"],
     "offer.rows.state": ["offer", "active", "ready", "available", "complete"],
     "trainer.rows.state": ["available", "unavailable", "used"],
+    # a flight map's node: Enum.FlightPathState (current, reachable, unreachable)
+    "flight.rows.reach": [0, 1, 2],
     "threat": [-1, -1, 0, 1, 2, 3],
     "speed": [0, 0, 7],
     "runspeed": [7],
@@ -218,9 +220,11 @@ def make(rnd, kind, fields, rows, live):
         elif name == "rows":
             if rnd.random() < 0.9 and rows:
                 # a row's table is a table either way (Model.lua writes it "id*n+id*n")
-                # (a cell unknown at times, but a row's first: what the row is, its ware, spell, quest)
+                # (a cell unknown at times, but a row's first: what the row is, its ware, spell, quest);
+                # a live one holds a row at least (a list read last is the one kept, as a map's own:
+                # the journal's lines hold the empty lists)
                 rec["rows"] = [{n: value(rnd, kind + ".rows", n, True) for n in rows if n == rows[0] or rnd.random() < 0.7}
-                               for _ in range(rnd.randint(0, 3))]
+                               for _ in range(rnd.randint(1 if live else 0, 3))]
         elif name in ALWAYS or rnd.random() < 0.6:
             rec[name] = value(rnd, kind, name, live)
     # a place is both its numbers or neither (Core.lua's H.Point)
@@ -780,6 +784,11 @@ for _, need in ipairs(C.BookFind.PICKS) do places[#places + 1] = P.list("pick", 
 for _, m in ipairs(ZONES or {}) do
 	places[#places + 1] = P.list("zone", m)
 	places[#places + 1] = P.list("zonequests", m)
+end
+-- the zones whose own lists the journal holds (their flight points, points of interest, graveyards,
+-- dungeon entrances: a zone's list shows them)
+for _, field in ipairs({ "taxis", "pois", "graveyards", "entrances" }) do
+	for m in pairs(book[field] or {}) do places[#places + 1] = P.list("zone", m) end
 end
 for _, place in ipairs(places) do
 	local ok, err = pcall(function()
