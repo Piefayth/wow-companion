@@ -34,7 +34,9 @@
 --   S.DropTables()   Forever Drop Tables' counts (Compendium_DropTables, its players' corpses,
 --                    CC BY-SA 4.0), the same way; nil when that addon is not loaded
 --   S.Travel()       our own navigation's travel facts (WowCompanion_Travel's WC.Travel: the client's
---                    flight nodes and their names, the dungeon entrances), loaded at the first ask
+--                    flight nodes and their names, the dungeon entrances) once loaded, else nil;
+--                    S.TravelWaits() whether it is installed and unloaded, S.LoadTravel() loads it
+--                    (out of a fight: the Compendium's background reader)
 --   S.ItemName(id)   an item's name as WowCompanion_Items packs it (the game's own, in English: the
 --                    server's row, else the client's table; tools/items.py); nil for one it does not
 --                    hold, or when that addon is not loaded
@@ -51,17 +53,20 @@ function S.DropTables()
 	local d = CompendiumDropTables
 	if type(d) == "table" and type(d.mob) == "table" and type(d.item) == "table" then return d end
 end
--- our own navigation's travel facts (WowCompanion_Travel, load on demand: loaded at the first ask, out
--- of a fight; its client tables' nodes' names and dungeon entrances, WC.Travel.Data); nil when it is
--- not there or cannot be loaded now
+-- our own navigation's travel facts (WowCompanion_Travel: its client tables' nodes' names and dungeon
+-- entrances, WC.Travel.Data) once loaded, else nil (never loaded here: S.LoadTravel)
 function S.Travel()
 	local T = WC and WC.Travel
-	if type(T) == "table" then return T end
-	local R = HarvestChecklist.Game
-	if InCombatLockdown() or not R.AddOnExists("WowCompanion_Travel") then return nil end
-	R.LoadAddOn("WowCompanion_Travel")
-	T = WC and WC.Travel
 	return type(T) == "table" and T or nil
+end
+-- whether WowCompanion_Travel is installed and not yet loaded (it is load on demand)
+function S.TravelWaits() return S.Travel() == nil and HarvestChecklist.Game.AddOnExists("WowCompanion_Travel") end
+-- WowCompanion_Travel loaded, out of a fight (a load is one frame's work: the page's background reader
+-- does it, never a draw); true when it was loaded now
+function S.LoadTravel()
+	if not S.TravelWaits() or InCombatLockdown() then return false end
+	HarvestChecklist.Game.LoadAddOn("WowCompanion_Travel")
+	return S.Travel() ~= nil
 end
 function S.ItemName(id)
 	local d = WowCompanionItems

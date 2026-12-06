@@ -2639,10 +2639,10 @@ if not (theirFlights or ""):find("^fl:11=50c|0") then problem("another character
 -- the zone's own lists: flight points (whether known the game's, for the character playing, where it
 -- answers), points of interest, graveyards, and the client's own dungeon entrances on the zone (the
 -- other continent's not); a list another character read says so
-local function zoneSaid()
+local function zoneSaid(map)
 	while C.BookNav:Depth() > 1 do UI.pop() end
-	UI.push(P.list("zone", MAP, "Zone"))
-	frames(2)
+	UI.push(P.list("zone", map or MAP, "Zone"))
+	frames(3)
 	-- (a row's spot is made as it is painted: the rows below the view painted here)
 	for _, it in ipairs(UI.items) do if it.key and it.key:find("^map:") and it.fill then it.fill(it) end end
 	local said = {}
@@ -2655,21 +2655,45 @@ local function zoneSaid()
 	while C.BookNav:Depth() > 1 do UI.pop() end
 	return table.concat(said, ",")
 end
-local size = C_Map.GetMapWorldSize
+-- the continent: 1000 by 800 yd, its top left at world (2000, 1500); MAP on it at x 0.2 to 0.4, y 0.25
+-- to 0.45; CHILD (a city under the zone) on MAP at 0.6 to 0.8 both ways, where the game puts it. Deep
+-- Hall is at the continent's (0.3, 0.35), MAP's (500, 500); City Hall at MAP's (700, 700), CHILD's
+-- (500, 500): a place with its axes swapped, or a zone's rectangle read the wrong way, is elsewhere
+local size, origin, rect, at = C_Map.GetMapWorldSize, C_Map.GetWorldPosFromMapPos, C_Map.GetMapRectOnMap, C_Map.GetMapInfoAtPosition
 C_Map.GetMapWorldSize = function(map) if map == PARENT then return 1000, 800 end return size(map) end
+C_Map.GetWorldPosFromMapPos = function(map, pos) if map == PARENT then return 0, { x = 2000, y = 1500 } end return origin(map, pos) end
+C_Map.GetMapRectOnMap = function(map, on)
+	if map == MAP and on == PARENT then return 0.2, 0.4, 0.25, 0.45 end
+	if map == CHILD and on == MAP then return 0.6, 0.8, 0.6, 0.8 end
+	return rect(map, on)
+end
+C_Map.GetMapInfoAtPosition = function(map, x, y)
+	if map == MAP and x > 0.6 and x < 0.8 and y > 0.6 and y < 0.8 then return C_Map.GetMapInfo(CHILD) end
+	return at(map, x, y)
+end
+M.entranceMemo = {}
+-- (the travel tables load as the page's background work, the list waiting on them)
+WC.Travel = nil -- (as at a login: unloaded until a page waits on it)
+if not C.Sources.TravelWaits() then problem("WowCompanion_Travel not waited on unloaded") end
 local zone = zoneSaid()
+if C.Sources.TravelWaits() then problem("a zone's list never loaded WowCompanion_Travel") end
 for _, want in ipairs({ "#Flight points,map:fl:12=Crossroads, The Barrens|Horde|Yes|placed|go,map:fl:13=Far Point|Alliance|Yes|placed,map:fl:11=Home Roost|Horde|Yes|placed|go",
 	"#Points of interest,map:poi:1999=A place the game has not named||placed,map:poi:1209=Point 1209||placed,map:poi:1682=Point 1682|Unknown place|placed|go",
-	"#Graveyards,map:gy:5=Point 1300|Yes|placed", "#Dungeon entrances,map:door:227=Deep Hall||placed" }) do
+	"#Graveyards,map:gy:5=Point 1300|Yes|placed", "#Dungeon entrances,map:door:229=City Hall||placed,map:door:227=Deep Hall||placed" }) do
 	if not zone:find(want, 1, true) then problem("the zone's own lists lack %s: %s", want, zone) end
 end
 if zone:find("map:fl:40", 1, true) or zone:find("Far Hall", 1, true) then problem("a point not on this zone listed on it: %s", zone) end
 if zone:find("another character", 1, true) then problem("this character's flight points said as another's: %s", zone) end
-for _, u in ipairs(UI.items) do
-	if u.key == "map:door:227" and not (u.pt and math.abs(u.pt.x - 500) < 1 and math.abs(u.pt.y - 500) < 1) then
-		problem("the entrance's place on the zone: %s", u.pt and (u.pt.x .. "," .. u.pt.y) or "none")
-	end
+local function doors(map)
+	local out = {}
+	for _, d in ipairs(M.entrancesOn(map)) do out[#out + 1] = ("%d@%d,%d"):format(d.id, math.floor(d.x + 0.5), math.floor(d.y + 0.5)) end
+	table.sort(out)
+	return table.concat(out, " ")
 end
+if doors(MAP) ~= "227@500,500 229@700,700" then problem("the entrances' places on the zone: %s", doors(MAP)) end
+-- a city under a zone: its parents walked up to the continent, the entrance the game puts in it on it
+if doors(CHILD) ~= "229@500,500" then problem("the entrances' places in the city: %s", doors(CHILD)) end
+if not zoneSaid(CHILD):find("#Dungeon entrances,map:door:229=City Hall||placed", 1, true) then problem("the city's list lacks its entrance") end
 -- only another character's read of the map's flight points: theirs whether known, where the game does not
 -- answer, the section saying so
 book.taxis[MAP] = nil
@@ -2678,7 +2702,8 @@ zone = zoneSaid()
 if not zone:find("#Flight points (another character),map:fl:12=Crossroads, The Barrens|Horde|No|placed|go", 1, true) then
 	problem("another character's flight points: %s", zone)
 end
-C_Map.GetMapWorldSize = size
+C_Map.GetMapWorldSize, C_Map.GetWorldPosFromMapPos, C_Map.GetMapRectOnMap, C_Map.GetMapInfoAtPosition = size, origin, rect, at
+M.entranceMemo = {}
 -- a flight master: where they flew from its node, the master at the other end named
 local flies, flown = rowsOf("npc:900", "Flies to (others)")
 if not (flies and #flies.rows == 1 and flown:find("cflight:6", 1, true) and flown:find("1:35", 1, true)) then problem("the claimed vendor's Flies to (others): %s", flown) end
@@ -2828,8 +2853,14 @@ C_TaxiMap = { GetTaxiNodesForMap = function(map)
 	return {}
 end }
 C_AreaPoiInfo = { GetAreaPOIInfo = function(map, id) if id ~= 1999 then return { name = "Point " .. id } end end }
-WC.Travel = { Data = { nodes = { [12] = { name = "Crossroads, The Barrens" } },
-	entrances = { [227] = { c = 0, x = -240, y = -300, name = "Deep Hall" }, [228] = { c = 1, x = -240, y = -300, name = "Far Hall" } } } }
+-- (WowCompanion_Travel installed, load on demand: its table set when the game loads it; entrances by
+-- their world places on continent 0, one inside the child map, one on another continent)
+TRAVEL = { Data = { nodes = { [12] = { name = "Crossroads, The Barrens" } },
+	entrances = { [227] = { c = 0, x = 1720, y = 1200, name = "Deep Hall" }, [229] = { c = 0, x = 1688, y = 1160, name = "City Hall" },
+		[228] = { c = 1, x = 1720, y = 1200, name = "Far Hall" } } } }
+local info, load = C_AddOns.GetAddOnInfo, C_AddOns.LoadAddOn
+C_AddOns.GetAddOnInfo = function(name) if name == "WowCompanion_Travel" then return name, nil, nil, false, nil end return info(name) end
+C_AddOns.LoadAddOn = function(name) if name == "WowCompanion_Travel" then WC.Travel = TRAVEL return true end return load(name) end
 local quality = C_Item.GetItemQualityByID
 C_Item.GetItemQualityByID = function(id) if id == 159 then return 2 end return quality(id) end
 local hyperlink = C_TooltipInfo.GetHyperlink

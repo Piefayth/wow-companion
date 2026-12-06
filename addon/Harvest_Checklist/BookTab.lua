@@ -601,6 +601,15 @@ local L = { W = { awaited = {} }, R = {} }
 function L.reader(r) L.R[#L.R + 1] = r end
 L.reader({ words = "Reading your journal", pending = function() return not C.Ready() end,
 	progress = function() return C.ReadProgress() end })
+-- our own navigation's client tables (WowCompanion_Travel, load on demand): a zone's dungeon entrances
+-- and flight nodes' names wait on them; loaded as background work, out of a fight, never in a draw
+L.reader({ words = "Reading the travel tables",
+	pending = function(ent) return (ent.place.set == "zone" or ent.place.kind == "thing") and C.Sources.TravelWaits() end,
+	progress = function() return 0, 1 end,
+	work = function()
+		local place = nav:Top().place
+		return (place.set == "zone" or place.kind == "thing") and C.Sources.LoadTravel()
+	end })
 L.reader({ words = "Building the search", pending = function(ent) return C.Ready() and ent.place.kind == "home" and FX.asked() and not FX.built end,
 	progress = function() return FX.qh - 1, FX.qt end, work = function() FX.work() end })
 L.reader({ words = "Finding where things stand", places = true,
@@ -3306,29 +3315,52 @@ function M.flightRows(e)
 	if cannot > 0 then rows[#rows + 1] = { key = "fl:cannot", name = "Can't reach", right = tostring(cannot), dim = true } end
 	return rows, cols, other
 end
--- The dungeon entrances on a zone, from the client's own table (WowCompanion_Travel's entrances: its
--- continent and world place, its name): each on the zone the game puts at its point of the zone's
--- continent (FX.zoneOf), placed on the zone as thousandths; {} when that table is not there
+-- The dungeon entrances on a map, from the client's own table (WowCompanion_Travel's entrances: its
+-- continent and world place, its name): the map's parents walked up to its continent (a city under a
+-- zone, a zone under a continent), each entrance's world place on that continent, then down the chain
+-- the map the game puts at the point at each level (C_Map.GetMapInfoAtPosition) and its rectangle on
+-- the level above (C_Map.GetMapRectOnMap), so only one the game puts on this map is on it, placed as its
+-- thousandths; {} when that table is not there or the map has no continent. Kept a map (the table is
+-- the client's: it never changes while the game runs)
+M.entranceMemo = {}
 function M.entrancesOn(map)
+	if M.entranceMemo[map] then return M.entranceMemo[map] end
 	local out = {}
 	local T = C.Sources.Travel()
 	local doors = T and T.Data and T.Data.entrances
-	local info = doors and R.MapInfo(map)
-	local cont = info and info.parentMapID
-	if not cont then return out end
+	if not doors then return out end
+	-- the chain from the map up to its continent
+	local chain, at = { map }, map
+	for _ = 1, 8 do
+		local info = R.MapInfo(at)
+		if not info or info.mapType == Enum.UIMapType.Continent then break end
+		at = info.parentMapID
+		if not at or at <= 0 then return out end
+		chain[#chain + 1] = at
+	end
+	local cont = chain[#chain]
+	local info = R.MapInfo(cont)
+	if not (info and info.mapType == Enum.UIMapType.Continent) or cont == map then return out end
 	local inst, ox, oy = R.MapOrigin(cont)
 	local w, h = R.MapSize(cont)
 	if not (inst and w and h and w > 0 and h > 0) then return out end
 	for id, d in pairs(doors) do
 		if d.c == inst then
 			-- the continent's x runs west to east (world y falling), its y north to south (world x falling)
-			local cx, cy = (oy - d.y) / w * 1000, (ox - d.x) / h * 1000
-			local z = FX.zoneOf(cont, cx, cy)
-			if z and z.map == map then
-				out[#out + 1] = { id = id, name = d.name, x = (cx / 1000 - z.x0) / (z.x1 - z.x0) * 1000, y = (cy / 1000 - z.y0) / (z.y1 - z.y0) * 1000 }
+			local x, y = (oy - d.y) / w, (ox - d.x) / h
+			local on = x >= 0 and x <= 1 and y >= 0 and y <= 1
+			for i = #chain - 1, 1, -1 do
+				if not on then break end
+				local child, above = chain[i], chain[i + 1]
+				local here = R.MapAt(above, x, y)
+				local x0, x1, y0, y1 = R.MapRect(child, above)
+				on = here ~= nil and here.mapID == child and x0 ~= nil and x1 > x0 and y1 > y0
+				if on then x, y = (x - x0) / (x1 - x0), (y - y0) / (y1 - y0) end
 			end
+			if on then out[#out + 1] = { id = id, name = d.name, x = x * 1000, y = y * 1000 } end
 		end
 	end
+	M.entranceMemo[map] = out
 	return out
 end
 -- What the map showed of itself (Book's b.taxis, b.pois, b.graveyards) and the client's own table its
