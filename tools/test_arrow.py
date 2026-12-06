@@ -170,10 +170,15 @@ function WC.Travel.Plan(...) PLANS = PLANS + 1 return plan(...) end
 """
 
 
-def main():
-    lua = luagame.runtime()
+def game(lua):
+    """The game as the arrow asks it, stood in for in lua (tools/test_walk.py runs the arrow on it too)."""
     luagame.strict(lua)
     lua.execute(STAND_IN)
+
+
+def main():
+    lua = luagame.runtime()
+    game(lua)
     travel = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Travel")
     def load_travel():
         for f in ("TravelData.lua", "Travel.lua", "Plan.lua"):

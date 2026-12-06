@@ -153,11 +153,9 @@ def furthest_held(lua, rnd, job, a, what, exact):
 
 def follow(flats, a, b, what, step=0.5, exact=False):
     """The arrow itself aimed at b for a player at a, who then walks at the point of the way in sight."""
-    import luagame
     import test_arrow
     lua = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
-    luagame.strict(lua)
-    lua.execute(test_arrow.STAND_IN)
+    test_arrow.game(lua)
     travel = os.path.join(HERE, "..", "addon", "WowCompanion_Travel")
     for f in ("TravelData.lua", "Travel.lua", "Plan.lua"):
         lua.execute(open(os.path.join(travel, f), encoding="utf-8").read())
