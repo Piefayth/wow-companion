@@ -278,8 +278,8 @@ local function takeAllLines()
 	if coins > 0 then lines[#lines + 1] = { text = "Money", cells = { nil, money(coins) } } end
 	if #order == 0 and coins == 0 then lines[#lines + 1] = { text = "none", kind = "dim" } end
 	for i, m in ipairs(left) do
-		if i == 1 then lines[#lines + 1] = { text = "LEAVES", kind = "head" } end
-		lines[#lines + 1] = { text = m.sender or "?", value = m.gm and "GM" or ("COD %s"):format(money(m.cod)) }
+		if i == 1 then lines[#lines + 1] = { text = "LEAVES", kind = "head", cols = true } end
+		lines[#lines + 1] = { text = m.sender or "?", cells = { nil, m.gm and "GM" or ("COD %s"):format(money(m.cod)) } }
 	end
 	return lines
 end

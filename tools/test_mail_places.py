@@ -330,7 +330,7 @@ def main():
     want("Take all counts what Open All takes: no COD, no GM", (o["all_right"], o["all_detail"]), ("1345c", "4 items"))
     want("Take all's press", (o["all_words"], o["all_call"]), ("Take all", "collect all"))
     want("beside Take all, what it takes and what it leaves", o["all_preview"],
-         "TAKES|Heavy Leather[20 nil]|Stranglekelp[3 nil]|Light Leather[5 nil]|Silk Gloves[1 nil]|Money[nil 1345c]|LEAVES|Trader Joe=COD 500c|Game Master=GM")
+         "TAKES|Heavy Leather[20 nil]|Stranglekelp[3 nil]|Light Leather[5 nil]|Silk Gloves[1 nil]|Money[nil 1345c]|LEAVES|Trader Joe[nil COD 500c]|Game Master[nil GM]")
     want("an errand's cross is its own button", o["errand_button"], "WCToolCrossCounter")
     want("a COD mail is dim while the gold is short", o["cod_dim"], True)
     want("a mail's page: its sender", o["mail_title"], "Bank Alt")
