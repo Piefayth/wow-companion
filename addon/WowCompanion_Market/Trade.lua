@@ -6,15 +6,16 @@
 -- house's answer, never the request.
 --
 -- WowCompanionMarketDB.trades["First Last"], forward only, each { at, ev, house, ... }:
---   bought    id, units, total, commodity
---   buy       buy (its number), step, id, units, ...: each step of one purchase (PurchaseModel.lua): asked
+--   bought    id, units, total, commodity, by
+--   buy       buy (its number), step, id, units, by, ...: each step of one purchase (PurchaseModel.lua): asked
 --             (limit), quoted (total), sent (total, auction), and how it ended: bought, failed,
---             unavailable, refused, cancelled (why), expired (the quote's time ran out), closed
+--             unavailable, refused (each with why, in few words), cancelled (why), expired (the quote's
+--             time ran out), closed
 --   post      post (its number), step, id, ...: each step of one post (PostModel.lua): sent (units,
 --             each, length, deposit, commodity, cheapest and cheapestUnits: the cheapest other
 --             listing in the look of lookAt), pressed (a press while it was outstanding),
 --             event (the house's events and the throttle's while it is outstanding), confirmed,
---             and how it ended: created, failed or closed
+--             and how it ended: created, failed (why) or closed
 --   posted    post, auction, id, name, units, each, length (1..3), deposit (asked before posting)
 --   cancelled auction, id, units, total (the listing's, as the house gives it), cost
 --   expired   auction, id, units
@@ -32,7 +33,10 @@
 --   WC.Trade.Revise(pos, { target=, ..., why= })   WC.Trade.Close(pos, why)
 --   WC.Trade.Ledger(who)                           each position: plan, revisions, what happened
 --
--- Presses (agents offer them; the record is read with WC.Trade.Text(n, who)):
+-- Presses (agents offer them; the record is read with WC.Trade.Text(n, who)). Whoever runs a press's
+-- macro may name itself first, in the same frame (WC.Trade.By(who): an errand step's button, its
+-- errand's id): the press carries it as `by` into its record, AH_BOUGHT and AUCTION_POSTED, and its
+-- failure, AH_PRESS_FAILED(by, why) on the bus:
 --   WCAHBuy(itemID, units, limit)  a commodity at most `limit` each: one press,
 --     the house's price confirmed only when within it; with no limit the first
 --     press shows the price and the second buys at it. Anything else: units 1,
@@ -177,6 +181,15 @@ function T.Ledger(who, closed)
 		scanAt = scan and scan.taken })
 end
 
+-- Who pressed: named in the frame of the press (T.By), taken by the press made in it
+local named
+function T.By(who) named = { who = who, at = GetTime() } end
+local function pressedBy()
+	local n = named
+	named = nil
+	return n and n.at == GetTime() and n.who or nil
+end
+
 -- Buying -------------------------------------------------------------------
 
 local function bought(id, units, total, isCommodity)
@@ -186,12 +199,13 @@ end
 
 -- The one purchase path (PurchaseModel.lua): one purchase open at a time, every step in the record
 local purchase = WC.PurchaseModel.New({
-	ah = C_AuctionHouse, clock = GetTime, gold = GetMoney, name = name, coins = money,
+	ah = C_AuctionHouse, clock = GetTime, gold = GetMoney, name = name, coins = money, by = pressedBy,
+	open = function() return house ~= nil end,
 	note = function(ev, t)
 		local r = note(ev, t)
 		if ev == "bought" then
 			T.Stale(t.id)
-			WC.Send("AH_BOUGHT", t.id, t.units)
+			WC.Send("AH_BOUGHT", t.id, t.units, t.by)
 		end
 		return r
 	end,
@@ -226,7 +240,6 @@ function T.CancelPurchase(why) purchase.Cancel(why) end
 -- go. hold: the quote waits for the next press even under the limit (the Buy page's two presses).
 -- Returns true when something was sent.
 function T.Buy(itemID, units, limit, onDone, hold, expect)
-	if not house then return WC.Say("Open the auction house first.") end
 	return purchase.Buy(itemID, units, limit, onDone, hold, expect)
 end
 
@@ -245,7 +258,6 @@ end
 -- one listing at its buyout (its auction ID from a look this visit): a press; the answer is
 -- AUCTION_HOUSE_PURCHASE_COMPLETED, or the house's refusal (T.Refusal)
 function T.BuyListing(auctionID, buyout, itemID)
-	if not house then return WC.Say("Open the auction house first.") end
 	listed[auctionID] = nil -- ours: recorded by the purchase, not as a listing bought elsewhere
 	return purchase.BuyListing(auctionID, buyout, itemID)
 end
@@ -341,7 +353,7 @@ local function inBags(item)
 	end
 end
 local posting = WC.PostModel.New({
-	ah = C_AuctionHouse, status = Enum.ItemCommodityStatus, find = inBags, coins = money, now = time,
+	ah = C_AuctionHouse, status = Enum.ItemCommodityStatus, find = inBags, coins = money, now = time, by = pressedBy,
 	open = function() return house ~= nil end,
 	gold = GetMoney,
 	note = function(ev, t)

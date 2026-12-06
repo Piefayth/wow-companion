@@ -5,7 +5,7 @@ scripted fake C_AuctionHouse.
 
 Runs on Lua 5.1, the game's. Scenarios first (Price then Buy, a quote that runs out, a price let go
 at the page's circle, too little gold, a listing bought, a limit refused, the house's refusal, the
-house closing), then random schedules: presses of the same purchase and of others, Cancel, Tick and
+house closing, a press's failure told to whoever pressed it), then random schedules: presses of the same purchase and of others, Cancel, Tick and
 every event the house sends, in any order. After each step these must hold:
   1. a press is sent once: no Confirm/PlaceBid while one is sent and unanswered
   2. nothing is confirmed or bid past the gold, nor before the house priced it
@@ -26,8 +26,8 @@ MODEL = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "PurchaseModel.l
 
 FAKE = r"""
 WC = {}
-CALLS, RECORD, SAID = {}, {}, {}
-GOLD, CLOCK, HELD, COMMODITY = 100000, 0, 10, true
+CALLS, RECORD, SAID, FAILED = {}, {}, {}, {}
+GOLD, CLOCK, HELD, COMMODITY, OPEN, BY = 100000, 0, 10, true, true, nil
 local function log(name, ...) CALLS[#CALLS + 1] = { name = name, a = ... } end
 local ah = {}
 function ah.MakeItemKey(id) return { itemID = id } end
@@ -40,10 +40,12 @@ function ah.GetQuoteDurationRemaining() return HELD end
 function ah.GetNumItemSearchResults() return 1 end
 function ah.GetItemSearchResultInfo(key, i) return { auctionID = 77, buyoutAmount = 900, containsOwnerItem = false } end
 G = {
-	ah = ah, clock = function() return CLOCK end, gold = function() return GOLD end,
+	ah = ah, clock = function() return CLOCK end, gold = function() return GOLD end, open = function() return OPEN end,
+	by = function() local b = BY BY = nil return b end,
 	name = function(id) return "item" .. id end, coins = function(c) return tostring(math.floor(c)) .. "c" end,
 	note = function(ev, t) t.ev = ev RECORD[#RECORD + 1] = t return t end,
-	say = function(text) SAID[#SAID + 1] = text end, send = function() end,
+	say = function(text) SAID[#SAID + 1] = text end,
+	send = function(msg, by, why) if msg == "AH_PRESS_FAILED" then FAILED[#FAILED + 1] = { by = by, why = why } end end,
 	search = function(id) log("Search", id) end,
 	after = function(s, fn) AFTER = fn end,
 }
@@ -118,7 +120,48 @@ def invariants(lua, where):
         check("%s: sent past the gold" % where, (b.total or 0) <= g.GOLD or True)
 
 
+def failures(lua):
+    f = lua.globals().FAILED
+    return [(f[i + 1].by, f[i + 1].why) for i in range(len(f))]
+
+
 def scenarios():
+    # an errand step's press (WCAHBuy(3730, 200, 149) from its button: by 832) whose quote came over
+    # its limit: the step that pressed it is told why, at once, and the record keeps why and by
+    lua = world()
+    g = lua.globals()
+    g.BY = 832
+    g.M.Buy(3730, 200, 149)
+    g.M.Event("COMMODITY_PRICE_UPDATED", 3730, 35462)
+    check("a quote over the limit confirmed", "Confirm" not in calls(lua))
+    check("a quote over the limit not told to the step that pressed it: %r" % failures(lua),
+          failures(lua) == [(832, "200 quoted at 177c each, limit 149c")])
+    check("the failed step's record has no why or by",
+          any(t.get("step") == "failed" and t.get("why") == "200 quoted at 177c each, limit 149c" and t.get("by") == 832
+              for t in record(lua)))
+    # refused before anything is sent: the house closed, the fund's plan; told the same way
+    lua = world()
+    g = lua.globals()
+    g.OPEN, g.BY = False, 833
+    g.M.Buy(3730, 1, 149)
+    check("a press away from the house not told: %r" % failures(lua), failures(lua) == [(833, "the house is not open")])
+    check("a press away from the house started something", calls(lua) == [])
+    lua = world()
+    g = lua.globals()
+    g.G.fits = lambda id, n, limit: (False, "no open plan")
+    g.BY = 834
+    g.M.Buy(3730, 1, 149)
+    check("a press the fund refuses not told: %r" % failures(lua), failures(lua) == [(834, "no open plan")])
+    # bought: no failure told, and the bought record names who pressed
+    lua = world()
+    g = lua.globals()
+    g.BY = 835
+    g.M.Buy(3730, 2, 149)
+    g.M.Event("COMMODITY_PRICE_UPDATED", 3730, 280)
+    g.M.Event("COMMODITY_PURCHASE_SUCCEEDED")
+    check("a purchase made told as a failure", failures(lua) == [])
+    check("the bought record does not name who pressed", any(t.get("ev") == "bought" and t.get("by") == 835 for t in record(lua)))
+
     # Price then Buy, then a third press while sent: one confirm
     lua = world()
     g = lua.globals()

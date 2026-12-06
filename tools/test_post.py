@@ -4,7 +4,8 @@ scripted fake C_AuctionHouse.
     python tools/test_post.py [runs] [seed]      (needs `pip install lupa`)
 
 Runs under LuaJIT, the game's Lua 5.1. Scenarios first (a silent server, a warning, a
-multisell, the throttle not ready, the house closing), then random schedules: presses of
+multisell, the throttle not ready, the house closing, a press's failure told to whoever pressed
+it), then random schedules: presses of
 the same post and of others, and every event the house and the throttle can send, in any
 order, any number of times. After each step these must hold:
   1. a post is sent once: no PostItem/PostCommodity while one is outstanding
@@ -46,7 +47,9 @@ function ah.PostItem(...) log("PostItem", ...) return needs end
 function ah.ConfirmPostCommodity(...) log("ConfirmPostCommodity", ...) end
 function ah.ConfirmPostItem(...) log("ConfirmPostItem", ...) end
 local now = 1000
+local by
 local m = WC.PostModel.New({
+	by = function() local b = by by = nil return b end,
 	ah = ah, status = STATUS,
 	open = function() return house end,
 	find = function(item) if item == 2672 or item == "[Wing]" then return { slot = 1 }, { itemID = 2672, hyperlink = "|cff[Wing]|r" } end end,
@@ -68,7 +71,7 @@ local S = {}
 function S.set(k, v)
 	if k == "house" then house = v elseif k == "ready" then ready = v elseif k == "status" then status = v
 	elseif k == "available" then available = v elseif k == "money" then money = v elseif k == "fresh" then fresh = v
-	elseif k == "needs" then needs = v end
+	elseif k == "needs" then needs = v elseif k == "by" then by = v end
 end
 function S.tick(dt) now = now + dt end
 S.m, S.calls, S.record, S.said, S.sent = m, calls, record, said, sent
@@ -108,7 +111,36 @@ def check(what, ok):
     return ok
 
 
+def failed(S):
+    out = []
+    for i in range(1, len(S.sent) + 1):
+        s = S.sent[i]
+        if s[1] == "AH_PRESS_FAILED":
+            out.append((s[2], s[3]))
+    return out
+
+
 def scenarios():
+    # an errand step's press (by 832): a refusal told to it with why; a wait is no failure; the house's
+    # refusal of a post sent is told too, and the post's record names who pressed
+    _, S = fresh_world()
+    S.set("by", 832)
+    S.press(2672, 900, 124, 1)
+    check("a refused post not told to the step that pressed it: %r" % failed(S), failed(S) == [(832, "900 asked, 300 in your bags")])
+    _, S = fresh_world()
+    S.set("ready", False)
+    S.set("by", 832)
+    S.press(2672, 20, 124, 1)
+    check("the throttle's wait told as a failure: %r" % failed(S), failed(S) == [])
+    _, S = fresh_world()
+    S.set("by", 833)
+    S.press(2672, 20, 124, 1)
+    S.event("AUCTION_HOUSE_POST_ERROR")
+    check("a post the house refused not told: %r" % failed(S), failed(S) == [(833, "Posting failed.")])
+    check("the post's record does not name who pressed",
+          any(S.record[i].step == "failed" and S.record[i].by == 833 and S.record[i].why == "Posting failed."
+              for i in range(1, len(S.record) + 1)))
+
     # a silent server: the house never answers; every later press sends nothing
     _, S = fresh_world()
     for _ in range(6):

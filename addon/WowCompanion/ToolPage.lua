@@ -37,6 +37,7 @@
 -- route), bar (a share: a bar behind it), mark (a colour: a bar
 -- down its left), field (a box to type in), go = place (cross pushes it; a chevron at its right),
 -- press = { words, fn, secure, macro (the press is that macro's text: an errand step's own button),
+-- before (fn(item), run as the secure button is clicked, just before its macro: an errand naming itself),
 -- hold (seconds the press must be held: it acts on the release, the legend's glyph Blizzard's
 -- press-and-hold ring filling meanwhile; let go early, nothing; with the mouse the button held on
 -- the row) },
@@ -756,6 +757,10 @@ function WC.ToolPage(p, home, name, messages, events)
 	b:RegisterForClicks("AnyDown")
 	b:SetAttribute("type", "macro")
 	b:SetAttribute("macrotext", ("/run WCToolPress(%q)"):format(name))
+	b:HookScript("PreClick", function()
+		local it = tool:Chosen()
+		if it and it.press and it.press.before then it.press.before(it) end
+	end)
 	-- and the one for a press that must be held (press.hold, seconds: Yours' cancel). The game takes
 	-- such a call only inside a hardware event, and a hold has two: the press and the release. So it
 	-- acts on the release: with useOnKeyDown off the macro runs on the up edge alone (the offer's

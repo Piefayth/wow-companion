@@ -21,7 +21,11 @@
 --     (nav.nearest's kinds; line = a trainer's skill line); or, from our own code
 --     only, a point { map, x, y } (0-100).
 --     press: the step's button, Cross in the Errands tab while it is chosen
---     (ErrandsRoute.lua); it stays until the errand completes. plan and step: a
+--     (ErrandsRoute.lua); it stays until the errand completes. A press of the
+--     auction house's (WCAHBuy, WCAHPost...) made from it is the errand's (WC.Trade.By):
+--     what it buys or posts counts toward it first, and when it fails the errand
+--     keeps why, `failed = { why, at }`, shown on its step and in the export, until
+--     it is pressed again or done. plan and step: a
 --     plan's errands show in step order, before the rest, as one plan.
 --     after: the plan this one waits on (any of its steps may say so); plans show
 --     in that order, each after the plans it waits on, else in the order made.
@@ -653,7 +657,7 @@ local function openStep(plan)
 	end
 end
 local function finish(e)
-	e.doneAt = time()
+	e.doneAt, e.failed = time(), nil
 	WC.Say("Errand done: " .. e.text)
 end
 local function sweep()
@@ -757,18 +761,28 @@ function E.BoughtOf(c)
 	return n, next
 end
 
+-- an errand's press about to run its macro (its step's button, ErrandsRoute.lua): the auction
+-- house's press it makes is the errand's (WC.Trade.By), and a failure kept from its last press goes
+function E.Pressing(e)
+	WC.Trade.By(e.id)
+	if e.failed then
+		e.failed = nil
+		E.Changed()
+	end
+end
+
 -- an item bought by any of our buy presses, counted once: toward the errand whose
 -- press bought it, the rest toward the others wanting it in list order (two plans'
 -- steps for one item were both ticked by one purchase, 2026-11-26)
 local Bought = WC.Module("ErrandsBought")
 function Bought:Enable()
-	self:On("AH_BOUGHT", function(id, n)
+	self:On("AH_BOUGHT", function(id, n, by)
 		if not WowCompanionErrandsDB then return end
 		local list, first = {}, nil
 		for _, e in ipairs(E.List()) do
 			local b = e.done.bought
 			if b and (b.item == id or (b.items and tContains(b.items, id))) then
-				if e.id == E.pressing then first = e else list[#list + 1] = e end
+				if e.id == by then first = e else list[#list + 1] = e end
 			end
 		end
 		if first then table.insert(list, 1, first) end
@@ -786,13 +800,13 @@ function Bought:Enable()
 		E.Changed()
 	end)
 	-- units posted by WCAHPost, counted toward the pressed errand first, then the rest
-	self:On("AUCTION_POSTED", function(_, id, _, n)
+	self:On("AUCTION_POSTED", function(_, id, _, n, by)
 		if not WowCompanionErrandsDB or not n then return end
 		local list = {}
 		for _, e in ipairs(E.List()) do
 			local c = e.done.posted
 			if c and c.item == id then
-				if e.id == E.pressing then table.insert(list, 1, e) else list[#list + 1] = e end
+				if e.id == by then table.insert(list, 1, e) else list[#list + 1] = e end
 			end
 		end
 		for _, e in ipairs(list) do
@@ -802,6 +816,13 @@ function Bought:Enable()
 			if take > 0 then c.got = (c.got or 0) + take; n = n - take end
 		end
 		sweep()
+		E.Changed()
+	end)
+	-- an errand's press failed: why, kept on the errand
+	self:On("AH_PRESS_FAILED", function(by, why)
+		local e = WowCompanionErrandsDB and by and E.Get(by)
+		if not e or e.doneAt then return end
+		e.failed = { why = why or "failed", at = time() }
 		E.Changed()
 	end)
 	self:On("MARKET_SCAN", function()
@@ -823,6 +844,7 @@ WC.Export.Section("errands", function(line)
 		local p, at = E.Where(e), ""
 		if e.place and e.place.nearest then at = " @nearest " .. e.place.nearest .. (e.place.line and (":" .. e.place.line) or "") end
 		if p then at = at .. (" @%d %.1f,%.1f"):format(p.map, p.x, p.y) end
-		line(("%d: %s%s  [done: %s]"):format(e.id, e.text, at, table.concat(kinds, ", ")))
+		local failed = e.failed and ("  FAILED %s: %s"):format(date("%H:%M", e.failed.at), e.failed.why) or ""
+		line(("%d: %s%s  [done: %s]%s"):format(e.id, e.text, at, table.concat(kinds, ", "), failed))
 	end
 end)

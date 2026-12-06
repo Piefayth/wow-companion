@@ -22,7 +22,10 @@
 -- pressed again confirms it, as Blizzard's popup does. Every event of the post goes into
 -- the trade record (`post`, with `step`), and the first 40 of anything else the game says
 -- while it is outstanding (the throttle, searches, UI errors, system lines); each auction
--- made is a `posted` record.
+-- made is a `posted` record. A press that fails (refused, or a post ended failed) says why in few
+-- words: the post's record's `why`, and the bus's AH_PRESS_FAILED(by, why), `by` naming who pressed
+-- (g.by: an errand step's button), so the step pressed shows it; a press refused only for now (an
+-- answer outstanding, the throttle, the item's kind not known yet) is no failure.
 --
 -- g: ah (C_AuctionHouse), status (Enum.ItemCommodityStatus), open() (the house),
 -- find(item) -> loc, info (an itemID: the first bag slot holding it; an item link: that
@@ -30,7 +33,8 @@
 -- (into the record, returns t), serial() (a number new for this character's record),
 -- fresh(id) (a look under 3 minutes old), look(id, fn(text, look)), say(text),
 -- send(msg, ...) (the bus), owned() (ask for the player's listings), lengths() (their names),
--- warning() (the warning's text), error() (the post error's text).
+-- warning() (the warning's text), error() (the post error's text), by() (who pressed, named in this
+-- press's frame; nil: not said).
 
 local P = {}
 WC.PostModel = P
@@ -51,18 +55,20 @@ end
 function P.New(g)
 	local m = { post = nil, last = nil, throttled = nil }
 	-- said in chat unless the press was a quiet one
-	local quiet = false
+	local quiet, by = false, nil
 	local function say(text) if not quiet then g.say(text) end end
-	-- a press that sent nothing: why, kept for the page it was pressed on (m.refusal: item, text, at)
-	local function refuse(item, text)
+	-- a press that sent nothing: why, kept for the page it was pressed on (m.refusal: item, text, at);
+	-- why, in few words, when it is a failure of the press rather than a wait
+	local function refuse(item, text, why)
 		m.refusal = { item = item, text = text, at = g.now() }
 		g.send("AUCTION_POST")
 		say(text)
+		if why then g.send("AH_PRESS_FAILED", by, why) end
 	end
 
 	local function step(p, name, t)
 		t = t or {}
-		t.post, t.step, t.id = p.n, name, p.id
+		t.post, t.step, t.id, t.by = p.n, name, p.id, p.by
 		return g.note("post", t)
 	end
 
@@ -72,14 +78,16 @@ function P.New(g)
 		return true
 	end
 
-	local function finish(p, how, said)
+	-- why: a failure's, in few words
+	local function finish(p, how, said, why)
 		advance(p, "ended")
 		p.how = how
 		if m.post == p then m.post = nil end
 		m.last = p
 		p.said, p.ended = said, g.now()
-		step(p, how)
+		step(p, how, { why = why })
 		if said then say(said) end
+		if how == "failed" then g.send("AH_PRESS_FAILED", p.by, why) end
 		if how == "created" then g.owned() end
 		g.send("AUCTION_POST_ENDED", p.link, how == "created")
 	end
@@ -95,8 +103,8 @@ function P.New(g)
 		end
 		-- the name, as an invoice names what sold (Ledger.lua matches them)
 		g.note("posted", { post = p.n, auction = auctionID, id = p.id, name = p.link:match("%[(.-)%]"), units = units,
-			each = p.each, length = p.length, deposit = deposit })
-		g.send("AUCTION_POSTED", auctionID, p.id, p.length, units)
+			each = p.each, length = p.length, deposit = deposit, by = p.by })
+		g.send("AUCTION_POSTED", auctionID, p.id, p.length, units, p.by)
 		if m.post == p and p.made >= (p.total or 1) then
 			finish(p, "created", ("Posted %s x%d at %s each for %s (deposit %s)%s."):format(p.link, p.units,
 				g.coins(p.each), g.lengths()[p.length], g.coins(p.deposit), p.total and (", %d auctions"):format(p.total) or ""))
@@ -117,7 +125,8 @@ function P.New(g)
 	-- the press: item an itemID or an item link, units, each (copper a unit), length 1..3
 	function m.Press(item, units, each, length, silent)
 		quiet = silent == true
-		if not g.open() then return refuse(item, "Open the auction house first.") end
+		by = g.by and g.by()
+		if not g.open() then return refuse(item, "Open the auction house first.", "the house is not open") end
 		local p = m.post
 		if p then
 			if p.state == "warned" and same(p, item, units, each, length) then
@@ -135,9 +144,9 @@ function P.New(g)
 				p.link, p.units, g.now() - p.at))
 		end
 		local loc, info = g.find(item)
-		if not loc then return refuse(item, ("%s is not in your bags."):format(tostring(item))) end
+		if not loc then return refuse(item, ("%s is not in your bags."):format(tostring(item)), "not in your bags") end
 		local link = info.hyperlink
-		if not g.ah.IsSellItemValid(loc, false) then return refuse(item, ("The house does not take %s."):format(link)) end
+		if not g.ah.IsSellItemValid(loc, false) then return refuse(item, ("The house does not take %s."):format(link), "the house does not take it") end
 		local status = g.ah.GetItemCommodityStatus(loc)
 		if status ~= g.status.Commodity and status ~= g.status.Item then
 			-- as Blizzard's sell frame does when an item is set: its key's info, which the game loads
@@ -147,21 +156,25 @@ function P.New(g)
 		local commodity = status == g.status.Commodity
 		local can = g.ah.GetAvailablePostCount(loc) or 0
 		if type(units) ~= "number" or units < 1 or units ~= math.floor(units) or units > can then
-			return refuse(item, ("%s: %s asked, %d can be posted from your bags."):format(link, tostring(units), can))
+			return refuse(item, ("%s: %s asked, %d can be posted from your bags."):format(link, tostring(units), can),
+				("%s asked, %d in your bags"):format(tostring(units), can))
 		end
 		if type(each) ~= "number" or each < 1 or each ~= math.floor(each) then
-			return refuse(item, ("%s: %s is not a price in copper."):format(link, tostring(each)))
+			return refuse(item, ("%s: %s is not a price in copper."):format(link, tostring(each)), "no price in copper")
 		end
 		if each % 100 ~= 0 and not g.ah.SupportsCopperValues() then
-			return refuse(item, ("%s: this house takes whole silver, not %s."):format(link, g.coins(each)))
+			return refuse(item, ("%s: this house takes whole silver, not %s."):format(link, g.coins(each)), "whole silver only")
 		end
-		if not g.lengths()[length] then return refuse(item, ("%s: length %s is not 1, 2 or 3."):format(link, tostring(length))) end
+		if not g.lengths()[length] then
+			return refuse(item, ("%s: length %s is not 1, 2 or 3."):format(link, tostring(length)), "length is 1, 2 or 3")
+		end
 		local deposit
 		if commodity then deposit = g.ah.CalculateCommodityDeposit(info.itemID, length, units)
 		else deposit = g.ah.CalculateItemDeposit(loc, length, units) end
-		if not deposit then return refuse(item, ("%s: the house names no deposit for it."):format(link)) end
+		if not deposit then return refuse(item, ("%s: the house names no deposit for it."):format(link), "the house names no deposit") end
 		if g.gold() < deposit then
-			return refuse(item, ("%s: the deposit is %s, more than the %s you have."):format(link, g.coins(deposit), g.coins(g.gold())))
+			return refuse(item, ("%s: the deposit is %s, more than the %s you have."):format(link, g.coins(deposit), g.coins(g.gold())),
+				("deposit %s, you have %s"):format(g.coins(deposit), g.coins(g.gold())))
 		end
 		if not g.ah.IsThrottledMessageSystemReady() then
 			m.throttled = true
@@ -169,14 +182,16 @@ function P.New(g)
 		end
 		local l = g.fresh(info.itemID)
 		if not l then
+			local pressed = by
 			return g.look(info.itemID, function(text, got)
-				if not got then return refuse(item, text) end
+				by = pressed
+				if not got then return refuse(item, text, text) end
 				say(("%s x%d: %s. Press again to post."):format(link, units, (fact(g, each, got))))
 			end)
 		end
 		local said, cheapest = fact(g, each, l)
 		p = { id = info.itemID, link = link, loc = loc, units = units, each = each, length = length, deposit = deposit,
-			commodity = commodity, state = "sent", at = g.now(), n = g.serial(),
+			commodity = commodity, state = "sent", at = g.now(), n = g.serial(), by = by,
 			total = not commodity and units > 1 and units or nil }
 		m.post = p
 		step(p, "sent", { name = link:match("%[(.-)%]"), units = units, each = each, length = length, deposit = deposit,
@@ -225,13 +240,15 @@ function P.New(g)
 			end
 		elseif event == "AUCTION_MULTISELL_FAILURE" then
 			step(p, "event", { event = event })
-			finish(p, "failed", ("Posting %s stopped part way (%d of %d made)."):format(p.link, p.made or 0, p.total or 0))
+			finish(p, "failed", ("Posting %s stopped part way (%d of %d made)."):format(p.link, p.made or 0, p.total or 0),
+				("stopped at %d of %d"):format(p.made or 0, p.total or 0))
 		elseif event == "AUCTION_HOUSE_POST_ERROR" then
 			step(p, "event", { event = event })
-			finish(p, "failed", ("The house refused %s: %s"):format(p.link, g.error()))
+			finish(p, "failed", ("The house refused %s: %s"):format(p.link, g.error()), g.error())
 		elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
 			step(p, "event", { event = event, error = a })
-			finish(p, "failed", ("The house refused %s (its error %s)."):format(p.link, tostring(a)))
+			finish(p, "failed", ("The house refused %s (its error %s)."):format(p.link, tostring(a)),
+				("refused by the house (error %s)"):format(tostring(a)))
 		elseif event == "AUCTION_HOUSE_CLOSED" then
 			finish(p, "closed", ("The house closed before it answered the post of %s x%d: read your listings when it opens."):format(
 				p.link, p.units))

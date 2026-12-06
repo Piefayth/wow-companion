@@ -58,7 +58,7 @@ end
 -- The tracker as Blizzard's objective tracker lays out a quest: an icon, the title in the tracker's
 -- title colour, then short indented "- " lines in its objective grey, one fact
 -- each and never wrapped: what is left, where and how far.
-local T_TITLE, T_OBJ = { 1, 0.82, 0 }, { 0.8, 0.8, 0.8 }
+local T_TITLE, T_OBJ, T_BAD = { 1, 0.82, 0 }, { 0.8, 0.8, 0.8 }, { 1, 0.5, 0.42 }
 -- what is left, always saying of what ("3/20 Wrathtail Head"), as a quest does
 local function objectiveLine(e)
 	local d = e.done
@@ -226,6 +226,19 @@ local function drawTracker()
 			bk.dash:ClearAllPoints()
 			bk.dash:SetPoint("TOPLEFT", tracker, "TOPLEFT", T, y + 1)
 			bk.dash:Show()
+			y = y - o:GetStringHeight()
+			lines = true
+		end
+		-- what its last press failed by, until it is pressed again or done
+		if e.failed then
+			local o = bk.objs[2]
+			if not o then o = fs(T_BAD) bk.objs[2] = o end
+			y = y - LINE_SPACING
+			o:SetWidth(RIGHT - V) o:SetWordWrap(true) o:SetMaxLines(2)
+			o:SetText("Failed: " .. e.failed.why)
+			o:ClearAllPoints()
+			o:SetPoint("TOPLEFT", tracker, "TOPLEFT", V, y)
+			o:Show()
 			y = y - o:GetStringHeight()
 			lines = true
 		end

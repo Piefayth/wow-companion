@@ -13,7 +13,8 @@ standing errand with a button of its own, and walks it with the pad:
     headed to lit; a done step ticked;
   - the route: with the cursor on the Mailbox's step, the stops on its map as the same joints with a
     leg between each two, three legs for four stops;
-  - a step's own button: cross is the secure button, its macro the errand's;
+  - a step's own button: cross is the secure button, its macro the errand's, the errand named as its
+    presser as the button is clicked (E.Pressing); a press of it that failed says why on its row;
   - square is Guide here, and nothing shows a raw ID;
   - the errands changing while the tab is open (ERRANDS_CHANGED on the bus, as Errands.lua's E.Changed
     sends it): an errand added shows among the plans' rows in the next frame, a step removed leaves the
@@ -45,6 +46,8 @@ for i, s in ipairs({ { A, true }, { B, true }, { C }, { C }, { D }, { F } }) do
 		place = { npc = s[1].npc }, at = s[1], done = {}, doneAt = s[2] and 1 or nil, added = 0 }
 end
 STEPS[4].press = { label = "Collect 3 sales", macro = "/run WCMailCollect()" }
+STEPS[5].press = { label = "Buy 200 Big Bear Meat", macro = "/run WCAHBuy(3730, 200, 149)" }
+STEPS[5].failed = { why = "200 quoted at 1s77c each, limit 1s49c", at = 0 }
 STANDING = { id = 9, text = "Scan the Orgrimmar house", place = { nearest = "auction" }, at = D, done = {}, added = 1 }
 AIMED = nil
 -- the bus as Engine.lua's: a message to every listener
@@ -59,6 +62,7 @@ WC.Errands = {
 	end,
 	Where = function(e) return e.at end, Measured = function(id) return { yards = 35 * id } end,
 	Store = function() return { following = "Town run" } end, Aim = function(e) AIMED = e.id return true end,
+	Pressing = function(e) PRESSING = e.id end,
 }
 """
 
@@ -110,6 +114,15 @@ return function(t)
 	out.cross_button = pad.crossButton()
 	out.macro = _G["WCToolCrossErrands"]:GetAttribute("macrotext")
 	out.cross_words = prompt("PAD1")
+	-- the button clicked: the errand named as its presser before its macro runs
+	local b = _G["WCToolCrossErrands"]
+	for _, h in ipairs(b.hooks.PreClick or {}) do h(b, "LeftButton", true) end
+	out.pressing = PRESSING
+	-- the step whose last press failed: why, on its row
+	t.chosen = "step:5"
+	t:Draw()
+	local row = t.list:RowOf("step:5")
+	out.failed_words = row and row.detail:GetText()
 	t.chosen = "step:3"
 	t:Draw()
 	-- the rows' indent
@@ -241,6 +254,9 @@ def main():
     want("a step's own button: cross is the secure button", o["cross_button"], "WCToolCrossErrands")
     want("the button's macro is the errand's", o["macro"], "/run WCMailCollect()")
     want("cross says the step's button", o["cross_words"], "Collect 3 sales")
+    want("the step's errand named as its presser as its button is clicked", o["pressing"], 4)
+    if "Failed: 200 quoted at 1s77c each, limit 1s49c" not in str(o["failed_words"]):
+        problems.append("a step whose press failed does not say why on its row: %r" % o["failed_words"])
     want("the steps set in right of the vine, under their stop's label", o["indent"], "34")
     regions = list(lua.eval("REGIONS").values())
     texts = [str(r["text"]) for r in regions if r["kind"] == "FontString" and shown_up(r) and r["text"]]

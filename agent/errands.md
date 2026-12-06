@@ -64,7 +64,11 @@ errand with `plan='<name>'`, `step=n` (`after='<plan>'` when it waits on another
 plans list in that order, never alphabetical or by when made), and, where the step is a
 press, `press={label=, macro=}`. The Errands tab shows the plan as a route, its stops in
 order with their steps under each, and Cross there does the chosen step's press (as many
-times as it takes) until the step completes; nothing is lost on a reload. Square on a step
+times as it takes) until the step completes; nothing is lost on a reload. An auction
+house press made there that fails (a quote over its limit, the house's refusal, a post
+refused) leaves the errand open with why, `failed={why=,at=}`, shown on the step and in
+`== errands ==` as `FAILED <time>: <why>` (the trade record's step has the same `why` and
+`by=<errand id>`), until the step is pressed again or completes. Square on a step
 is Guide here: it aims the arrow there and on to each next open step as one completes
 (`WC.Errands.Aim(e)`); Square on a plan in the tab's front follows that plan.
 A step bought at the auction house: `done={bought={item=id,count=n}}` (done when the

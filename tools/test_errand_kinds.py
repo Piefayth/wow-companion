@@ -5,7 +5,10 @@ reads it: an errand with no `done` is refused with every kind named; each kind's
 refused with its own words and its right shape accepted; the events registered are the kinds'
 own; a visit is seen at the window it names and a point reached on the two-second look; every
 change (an errand added, edited, removed, done) is told on the bus as ERRANDS_CHANGED, which what
-shows the errands draws from; and every kind is named, `kind=`, in the agents' rules (agent/*.md),
+shows the errands draws from; a step's press is the errand's: the auction house's press it runs is
+named to Market (WC.Trade.By), its failure (AH_PRESS_FAILED) kept on the errand with why, open, in
+E.List() and the export, until it is pressed again or done, and what it buys counts toward it first;
+and every kind is named, `kind=`, in the agents' rules (agent/*.md),
 so a kind the agents cannot learn of fails here.
 """
 import glob
@@ -20,7 +23,8 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 FILE = os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua")
 
 GAME = r"""
-EVENTS, SCRIPTS = {}, {}
+EVENTS, SCRIPTS, HEARS, MODULES = {}, {}, {}, {}
+date = date or os.date
 function CreateFrame()
 	return {
 		RegisterEvent = function(_, ev) EVENTS[ev] = true end,
@@ -32,9 +36,14 @@ SENT = {}
 NPC, MAP, LEVEL, HERE = 0, 1, 10, { 1, 0, 0 }
 WC = {
 	Saved = function() end,
-	Module = function() return { On = function() end } end,
+	Module = function()
+		local m = { On = function(_, msg, fn) HEARS[msg] = fn end }
+		MODULES[#MODULES + 1] = m
+		return m
+	end,
 	Send = function(msg) SENT[msg] = (SENT[msg] or 0) + 1 end,
-	Export = { Section = function() end },
+	Export = { Section = function(_, fn) EXPORT = fn end },
+	Trade = { By = function(who) NAMED = who end },
 	Say = function() end,
 	Safely = function(_, f) return f() end,
 	Market = { Latest = function() return nil end },
@@ -148,6 +157,32 @@ def main():
     told("an errand removed", "WC.Errands.Remove('told again')")
     lua.execute("WC.Errands.Add{ text = 'done soon', done = { level = 30 } }")
     told("an errand done", "LEVEL = 30 SCRIPTS.OnEvent(nil, 'PLAYER_LEVEL_UP')")
+
+    # a step's press and what became of it
+    lua.execute("for _, m in ipairs(MODULES) do if m.Enable then m:Enable() end end")
+    lua.execute("""
+MEAT = WC.Errands.Add{ text = 'Buy 200 Big Bear Meat', done = { bought = { item = 3730, count = 200 } },
+	press = { label = 'Buy', macro = '/run WCAHBuy(3730, 200, 149)' } }
+OTHER = WC.Errands.Add{ text = 'Buy 200 more', done = { bought = { item = 3730, count = 200 } } }
+""")
+    lua.execute("WC.Errands.Pressing(WC.Errands.Get(MEAT))")
+    want("a step's press named to Market as its errand's", lua.eval("NAMED == MEAT"), True)
+    told("a step's press failed", "HEARS.AH_PRESS_FAILED(MEAT, '200 quoted at 1s77c each, limit 1s49c')")
+    want("the failure kept on the errand", lua.eval("WC.Errands.Get(MEAT).failed and WC.Errands.Get(MEAT).failed.why"),
+         "200 quoted at 1s77c each, limit 1s49c")
+    want("the failed errand still in E.List()", lua.eval("(function() for _, e in ipairs(WC.Errands.List()) do if e.id == MEAT then return true end end return false end)()"), True)
+    exported = lua.eval("(function() local out = {} EXPORT(function(l) out[#out + 1] = l end) return table.concat(out, '\\n') end)()")
+    if not re.search(r"Buy 200 Big Bear Meat.*FAILED \d\d:\d\d: 200 quoted at 1s77c each, limit 1s49c", exported or ""):
+        fails.append(f"the export does not say the failure on its errand: {exported!r}")
+    lua.execute("HEARS.AH_PRESS_FAILED(nil, 'a press no errand made')")
+    want("a press no errand made fails no errand", lua.eval("WC.Errands.Get(OTHER).failed"), None)
+    told("a failed step pressed again", "WC.Errands.Pressing(WC.Errands.Get(MEAT))")
+    want("pressed again, its failure goes", lua.eval("WC.Errands.Get(MEAT).failed"), None)
+    lua.execute("HEARS.AH_PRESS_FAILED(MEAT, 'not 200 listed')")
+    lua.execute("HEARS.AH_BOUGHT(3730, 200, MEAT)")
+    want("bought counts toward the errand that pressed", lua.eval("WC.Errands.Get(MEAT).doneAt ~= nil"), True)
+    want("its failure goes when it is done", lua.eval("WC.Errands.Get(MEAT).failed"), None)
+    want("the other errand for that item untouched", lua.eval("WC.Errands.Get(OTHER).doneAt"), None)
 
     rules = "".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(ROOT, "agent", "*.md")))
     for kind in CASES:
