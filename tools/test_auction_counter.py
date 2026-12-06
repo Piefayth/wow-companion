@@ -161,6 +161,7 @@ NAMES = { [2318] = "Light Leather", [4234] = "Heavy Leather", [9999] = "Bandit C
 -- the level an item needs; this character's level and class (the helm is plate: not for it)
 NEEDS = { [9999] = 20, [9998] = 10, [9997] = 30 }
 UnitLevel = function() return 20 end
+GetLocale = function() return LOCALE or "enUS" end
 C_PlayerInfo = { CanUseItem = function(id) return id ~= 9998 end }
 C_Item = {
 	-- a name the client has cached; the whole read's items named once BIG is set
@@ -1126,6 +1127,17 @@ tool:Home()
 tool:Push(WC.AuctionBuying.front)
 into("sold")
 out.sold_rows = #tool.items
+-- the packed answer (WowCompanion_Items) names an item the game has not sent, asking nothing; a client
+-- in another language, or an item it lacks, asks the game
+WowCompanionItems = { Get = function(id) if id == 6666 then return "Packed Pelt", 3, 12 end end }
+local asks0 = ASKS or 0
+out.packed_name = WC.AuctionBuying.itemName(6666)
+out.packed_asks = (ASKS or 0) - asks0
+out.packed_lacks = tostring(WC.AuctionBuying.itemName(6665))
+LOCALE = "deDE"
+out.packed_locale = tostring(WC.AuctionBuying.itemName(6666))
+out.packed_asks_after = (ASKS or 0) - asks0
+LOCALE, WowCompanionItems = nil, nil
 out.slow = table.concat(slow, ", ")
 out.took = table.concat(took, ", ")
 return out
@@ -1352,6 +1364,11 @@ def main():
     if (o["whole_rows"] or 0) < 7000:
         problems.append("a shelf of the whole read is cut: %s rows" % o["whole_rows"])
     want("the whole shelf is laid, a slice a frame", o["whole_laid"], o["whole_rows"])
+    want("the packed answer names an item at once", o["packed_name"], "Packed Pelt")
+    want("a packed name asks the game nothing", o["packed_asks"], 0)
+    want("an item the pack lacks waits on the game", o["packed_lacks"], "nil")
+    want("another language waits on the game's own", o["packed_locale"], "nil")
+    want("the two not packed asked the game, once each", o["packed_asks_after"], 2)
     if (o["whole_frames_end"] or 99) > 60:
         problems.append("a shelf of %s rows made %s row frames" % (o["whole_rows"], o["whole_frames_end"]))
     want("the cursor walks to the shelf's last row, painted", o["whole_end"], True)

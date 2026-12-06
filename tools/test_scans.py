@@ -24,6 +24,8 @@ import auctions  # noqa: E402
 import market  # noqa: E402
 import paper  # noqa: E402
 
+paper.items.every = lambda: {}  # the made-up market's items are named by none: names are not under test here
+
 BASE = os.path.join(HOME, "wow-companion")
 H = 3600
 T0 = 1796000000
@@ -180,6 +182,17 @@ def check_tools():
          "giveUp": 60, "sellBy": T0 + 40 * H, "expect": "made up", "why": "test"},
         {"ev": "buy", "at": T0 + 19 * H + 120, "id": 100, "units": 6, "limit": 100}]}, T0 + 19 * H + 600)
     assert fund.gold == 100000 - (4 * 70 + 2 * 100) and fund.bags[100] == 6, (fund.gold, fund.bags, fund.notes)
+    # a post's deposit is the vendor price's (tools/items.py): one no source says refuses the post, never 0
+    acts = [{"ev": "plan", "at": T0 + 19 * H + 60, "pos": 1, "id": 100, "units": 6, "limit": 100, "target": 120,
+             "giveUp": 60, "sellBy": T0 + 40 * H, "expect": "made up", "why": "test"},
+            {"ev": "buy", "at": T0 + 19 * H + 120, "id": 100, "units": 6, "limit": 100},
+            {"ev": "post", "at": T0 + 19 * H + 180, "id": 100, "units": 6, "each": 60, "length": 2, "auction": 7}]
+    for sell, posted in ((None, False), (10, True)):
+        paper.items.every = lambda sell=sell: {100: paper.items.Item(100, "live", "Made Up", *(None,) * 4, sell,
+                                                                     *(None,) * 8, "")}
+        fund = paper.Fund({"start": 100000, "acts": acts}, T0 + 19 * H + 600)
+        assert (7 in fund.lots) == posted, (sell, fund.lots, fund.notes)
+        assert posted or any("deposit is unknown" in n for _, n in fund.notes), fund.notes
 
 
 def check_no_client():

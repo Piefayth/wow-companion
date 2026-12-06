@@ -126,6 +126,7 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/WowCompanion/`: Core, the shared engine: modules, bus, save guard, focus helpers, capabilities, the look, tool pages, settings, the board (`Engine.lua`)
 - `addon/WowCompanion_Link/`: the PC bridge: the inbox's slots and bells, the talk button, dictation into chat, the data strip, the minimap status (`Link.lua`)
 - `addon/WowCompanion_Mailbox/`: holds the inbox, `Mail.lua`, which the PC writes (`src/inbox.rs`) and the game reads at every load
+- `addon/WowCompanion_Items/`: every named item's name, quality and the level it needs, packed by `tools/items.py pack` so our pages name an item at once (`WowCompanionItems.Get`) (`Items.lua`)
 - `addon/WowCompanion_Agent/`: the agents' half: the Companion window, conversations, answers' steps, agent code and modules, the export (`Agent.lua`)
 - `addon/WowCompanion_Market/`: every house scan and the price history, the one price source, trading and its record, our live reads of the house (one query at a time, only while its throttle is ready; agent code never sends one: `strip --look` asks Market's own file, `ReadModel.lua`) (`Market.lua`)
 - `addon/WowCompanion_Bags/`: a verdict per bag item, posting the bags, bag swap, make room, and the Auction tab (`BagsEvaluate.lua`)

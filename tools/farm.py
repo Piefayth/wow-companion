@@ -326,15 +326,15 @@ class Values:
         self.auction, self.scanned = prices(house)
 
     def each(self, item):
-        """(copper, basis): the better of the house (when seen selling) and the vendor; a vendor
-        price no source says is counted as nothing, the basis saying so."""
+        """(copper, basis): the better of the house (when seen selling) and the vendor; None when
+        neither is known (the house never seen selling it, its vendor price said by no source)."""
         it = items.get(item)
         vendor = it.sell if it else None
         a = self.auction.get(item)
         if a and a[0] > (vendor or 0):
             return a[0], "auction"
         if vendor is None:
-            return 0, "vendor price unknown"
+            return None, "price unknown"
         return vendor, "vendor" if vendor else "nothing"
 
     def item(self, item):
@@ -443,23 +443,31 @@ def paces(log):
 # --- worth --------------------------------------------------------------------------------------
 
 def worth(t, v, skins):
-    """(copper a kill, {kind: copper}, drops [(copper a kill, item, count a kill, kind)]) from
-    totals: per corpse with a known result; skins per skin taken, counted on every kill."""
-    by, top = collections.defaultdict(float), []
+    """(copper a kill, {kind: copper}, drops [(copper a kill, item, count a kill, kind)], unpriced
+    [items]) from totals: per corpse with a known result; skins per skin taken, counted on every
+    kill. An item with no price known counts nothing and is in unpriced: the worth is then at least."""
+    by, top, unpriced = collections.defaultdict(float), [], []
+
+    def price(item):
+        copper, basis = v.each(item)
+        if copper is None:
+            unpriced.append(item)
+        return copper or 0
+
     if t["corpses"]:
         by["coin"] = t["coin"] / t["corpses"]
         for item, q in t["items"].items():
             k = kind(v.item(item))
             if k:
-                each = q * v.each(item)[0] / t["corpses"]
+                each = q * price(item) / t["corpses"]
                 by[k] += each
                 top.append((each, item, q / t["corpses"], k))
     if skins and t["skin"]["n"]:
         for item, q in t["skin"]["i"].items():
-            each = q * v.each(item)[0] / t["skin"]["n"]
+            each = q * price(item) / t["skin"]["n"]
             by["skin"] += each
             top.append((each, item, q / t["skin"]["n"], "skin"))
-    return sum(by.values()), dict(by), sorted(top, reverse=True)
+    return sum(by.values()), dict(by), sorted(top, reverse=True), sorted(set(unpriced))
 
 
 def zones():
@@ -550,7 +558,7 @@ def rank(args):
             unknown.append((r, lv, zone, centre))
             continue
         skins = skinning >= skin_needed(lv[-1])
-        each, by, drops = worth(t, v, skins)
+        each, by, drops, unpriced = worth(t, v, skins)
         yours = mine["corpses"] if mine else 0
         basis = "%d corpses (%d yours, %d other players')%s" % (
             t["corpses"], yours, t["corpses"] - yours, "" if t["corpses"] >= MEASURED else ", few")
@@ -566,7 +574,7 @@ def rank(args):
                      "per_kill": each, "kills_h": per_hour, "corpses": t["corpses"], "pace": pace_basis,
                      "basis": basis, "name": r.get("name") or "creature %d" % nid, "levels": lv, "zone": zone,
                      "centre": centre, "drops": drops, "rare": [d for d in drops if d[3] in GEAR_RECIPE and d[2] > 0],
-                     "type": types.get(r.get("ctype"), "type unknown")})
+                     "type": types.get(r.get("ctype"), "type unknown"), "unpriced": unpriced})
     rows.sort(key=lambda r: -r[order])
     age = (time.time() - v.scanned) / 3600
     print("Farms for level %d (creatures %d-%d), %s. The character: %s (level %d %s, %s, Skinning %d), its export of %s"
@@ -589,8 +597,13 @@ def rank(args):
     for r in rows[:top]:
         lv, centre = r["levels"], r["centre"]
         print("%s (%d-%d %s), %s around %.0f,%.0f" % (r["name"], lv[0], lv[-1], r["type"], r["zone"], centre[0], centre[1]))
-        print("   gph %s, steady_gph %s, sd_h %s, per_kill %s, kills_h %.0f (%s; %s)" % (
-            game.money(r["gph"]), game.money(r["steady_gph"]), game.money(r["sd_h"]), game.money(r["per_kill"]), r["kills_h"], r["basis"], r["pace"]))
+        least = "at least " if r["unpriced"] else ""
+        print("   gph %s%s, steady_gph %s%s, sd_h %s, per_kill %s%s, kills_h %.0f (%s; %s)" % (
+            least, game.money(r["gph"]), least, game.money(r["steady_gph"]), game.money(r["sd_h"]), least,
+            game.money(r["per_kill"]), r["kills_h"], r["basis"], r["pace"]))
+        if r["unpriced"]:
+            print("   no price known (never seen selling, no vendor price in any source), counted as nothing: "
+                  + ", ".join(v.name(i) for i in r["unpriced"]))
         if r["rare"]:
             print("   gear and recipes: " + "; ".join("%s 1 in %.0f kills (%.1f h) at %s" % (
                 v.name(i), 1 / q, 1 / q / r["kills_h"] if r["kills_h"] else float("inf"), game.money(c / q))
@@ -625,10 +638,10 @@ def one(what):
         if not t or not t["corpses"]:
             print("%s: no corpse recorded" % label)
             continue
-        each, _, drops = worth(t, v, skins=True)
-        print("%s: %d corpses, %s a kill" % (label, t["corpses"], game.money(each)))
+        each, _, drops, unpriced = worth(t, v, skins=True)
+        print("%s: %d corpses, %s%s a kill" % (label, t["corpses"], "at least " if unpriced else "", game.money(each)))
         for c, i, q, _ in drops[:10]:
-            print("  %s %.2g a kill %s (%s)" % (v.name(i), q, game.money(c), v.each(i)[1]))
+            print("  %s %.2g a kill %s (%s)" % (v.name(i), q, "?" if i in unpriced else game.money(c), v.each(i)[1]))
 
 
 HOW = (("drop", "dropped by", "a kill"), ("skin", "skinned from", "a skin"), ("node", "gathered from", "an opening"),

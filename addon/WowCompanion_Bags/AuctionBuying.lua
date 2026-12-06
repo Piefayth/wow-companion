@@ -24,12 +24,22 @@ local function ago(t) return t and WC.Style.Ago(t) or "never read" end
 X.ago = ago
 local function house() return Mk().Open() or Mk().Home() end
 local function open() return Mk().Open() ~= nil end
--- an item's name, asked of the game when it has not sent it yet (the page draws again as it arrives)
--- a name the game has not sent is asked for, and the page drawn again when it arrives (a listing's
--- stayed "..." beside its named twin until something else drew the page, 2026-12-05)
+-- an item's name, quality and the level it needs: the packed answer (WowCompanion_Items, the game's
+-- own in English) for a client in English, else what the game has sent (nil until it has)
+local function nameOf(id)
+	local locale = GetLocale()
+	if WowCompanionItems and (locale == "enUS" or locale == "enGB") then
+		local name, quality, level = WowCompanionItems.Get(id)
+		if name then return name, quality, level end
+	end
+	local name, _, quality, _, level = C_Item.GetItemInfo(id)
+	return name, quality, level
+end
+-- an item's name; one the game has not sent is asked for, and the page drawn again when it arrives (a
+-- listing's stayed "..." beside its named twin until something else drew the page, 2026-12-05)
 local asked = {}
 local function itemName(id)
-	local name = C_Item.GetItemInfo(id)
+	local name = nameOf(id)
 	if not name and C_Item.RequestLoadItemDataByID then
 		asked[id] = true
 		C_Item.RequestLoadItemDataByID(id)
@@ -44,9 +54,10 @@ local function itemIcon(id) return C_Item.GetItemIconByID(id) end
 -- would freeze): { [id] = { id, up (units listed), low (cheapest each), class, sub, slot (what is
 -- worn: where), name, words } }
 -- and the measures read with it, evidence per item (Market.Evidence: normal, perDay). cat.done once
--- built. An item's name (and its words, AuctionBuy.Words, what Find matches) is the game's: most of
--- a read's items are not in the client's cache (5,388 of 7,115 on 2026-12-05), so each is asked
--- once as the catalogue is built and filled in as it arrives (ITEM_DATA_LOAD_RESULT); cat.unnamed
+-- built. An item's name (and its words, AuctionBuy.Words, what Find matches) is nameOf's: most of
+-- a read's items are not in the client's cache (5,388 of 7,115 on 2026-12-05), so the packed answer
+-- names them at once; an item it lacks, or every item on a client in another language, is asked of the
+-- game once as the catalogue is built and filled in as it arrives (ITEM_DATA_LOAD_RESULT); cat.unnamed
 -- holds those still coming, cat.unloadable those the game said it cannot load, cat.named every named
 -- item's ID in the order it became one (it.namedAt its place there). Find never asks the game per
 -- letter: it matched only the names cached at that moment, a different subset each time.
@@ -58,9 +69,8 @@ local function itemIcon(id) return C_Item.GetItemIconByID(id) end
 local cat = { at = nil, items = {}, order = {}, done = false, n = 0, unnamed = {}, waiting = 0, unloadable = 0, named = {}, version = 0,
 	orders = nil, ordered = 0, live = 0 }
 X.cat = cat
--- named: its words, and what the game says of it with the name (the level it needs, its quality)
-local function named(it, name)
-	local _, _, quality, _, level = C_Item.GetItemInfo(it.id)
+-- named: its words, and what is known of it with the name (the level it needs, its quality)
+local function named(it, name, quality, level)
 	it.name, it.words, it.level, it.quality = name, B.Words(name), level, quality
 	cat.named[#cat.named + 1] = it.id
 	it.namedAt = #cat.named
@@ -104,15 +114,15 @@ names:SetScript("OnEvent", function(_, _, id, success)
 	end
 	if not cat.unnamed[id] then return end
 	local it = cat.items[id]
-	local name = C_Item.GetItemInfo(id)
-	if name then named(it, name)
+	local name, quality, level = nameOf(id)
+	if name then named(it, name, quality, level)
 	elseif success then return -- loaded but not yet readable: the game says again
 	else cat.unloadable = cat.unloadable + 1 end
 	cat.unnamed[id], cat.waiting = nil, cat.waiting - 1
 	sortOrders()
 	X.Lists()
 end)
--- an item into the catalogue: what it is, its measures, its name (asked of the game when not cached)
+-- an item into the catalogue: what it is, its measures, its name (asked of the game when nameOf has none)
 function enter(id, up, low, h)
 	local _, _, _, slot, _, class, sub = C_Item.GetItemInfoInstant(id)
 	local ev = Mk().Evidence(h, id)
@@ -120,8 +130,8 @@ function enter(id, up, low, h)
 		normal = ev and ev.normal, perDay = ev and ev.perDay }
 	cat.items[id] = it
 	cat.order[#cat.order + 1] = id
-	local name = C_Item.GetItemInfo(id)
-	if name then named(it, name)
+	local name, quality, level = nameOf(id)
+	if name then named(it, name, quality, level)
 	else
 		cat.unnamed[id], cat.waiting = true, cat.waiting + 1
 		C_Item.RequestLoadItemDataByID(id)

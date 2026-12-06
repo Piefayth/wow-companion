@@ -1,15 +1,17 @@
 """tools/items.py, the one item source (python -I tools/test_items.py):
 
 - a record of the server's is read by its table's layout (gamedata.parse_layout, gamedata.record):
-  strings in order, numbers at their widths, and bytes that are not exactly one record refused;
+  the layout naming the whole version (a build number shared by another product's version is not
+  it), strings in order, numbers at their widths, and bytes that are not exactly one record refused;
 - the census: a row the server served stands over the shipped one, a hotfix item (no shipped
   ItemSparse row) takes its name and fields from the server's row, a refused item keeps its shipped
   name, the probe's quality fills a row none holds, and a field no source says is None, never 0;
+  each name says whether it is the server's row's or the client's table's;
 - on this PC, when the game's cache is here: every row both the cache and the shipped table hold
   reads the same name (the layout read right);
-- no other tool answers an item question itself: a file under tools/ other than items.py that reads
-  the item tables (ItemSparse, Item), their columns (Display_lang...), the game's cache or the
-  probe's save fails.
+- no other tool answers an item question itself: gamedata.table refuses an item table (Item,
+  ItemSparse, ItemSearchName, any Item*) to any caller but items.py, and a file under tools/, src/ or
+  crates/ other than items.py and gamedata.py that names the game's cache or the probe's save fails.
 """
 import os
 import re
@@ -40,6 +42,7 @@ int Race
 
 LAYOUT 1
 BUILD 1.0.0.5-1.0.0.9, 1.60.1.71309
+BUILD 12.0.0.71310
 $noninline,id$ID<32>
 Description_lang
 Display_lang
@@ -56,12 +59,14 @@ Display_lang
 
 
 def layouts():
-    fields = gamedata.parse_layout(DBD, 71309)
+    fields = gamedata.parse_layout(DBD, "1.60.1.71309")
     check([f[0] for f in fields] == ["Description_lang", "Display_lang", "Weight", "Price", "Race", "Quality"],
-          "the layout naming 71309, the non-inline ID left out: %r" % fields)
-    check(gamedata.parse_layout(DBD, 7) == fields, "a build within a range")
-    check([f[0] for f in gamedata.parse_layout(DBD, 1)] == ["ID", "Display_lang"], "an inline ID is a column")
-    check(gamedata.parse_layout(DBD, 4) is None, "no layout names build 4")
+          "the layout naming 1.60.1.71309, the non-inline ID left out: %r" % fields)
+    check(gamedata.parse_layout(DBD, "1.0.0.7") == fields, "a version within a range")
+    check([f[0] for f in gamedata.parse_layout(DBD, "1.0.0.1")] == ["ID", "Display_lang"], "an inline ID is a column")
+    check(gamedata.parse_layout(DBD, "1.0.0.4") is None, "no layout names 1.0.0.4")
+    check(gamedata.parse_layout(DBD, "12.0.0.71309") is None, "71309 of another version is not 1.60.1.71309's")
+    check(gamedata.parse_layout(DBD, "1.60.1.71310") is None, "12.0.0.71310's build number names no 1.60.1 layout")
     data = b"Sealed\0Twig of the World Tree\0" + struct.pack("<fIhhb", 1.5, 56588, -1, 2, 3)
     row = gamedata.record(fields, data)
     check(row == {"Description_lang": "Sealed", "Display_lang": "Twig of the World Tree", "Weight": 1.5, "Price": 56588,
@@ -90,6 +95,7 @@ def census():
     rows = items.census(shipped, item, cache, cache_item, probe)
     check(rows[1].state == "live" and rows[1].name == "Linen Cloth" and (rows[1].cls, rows[1].icon) == (7, 100), "live: %r" % (rows[1],))
     check(rows[2].name == "New Name" and rows[2].sell == 99, "the server's row over the shipped one: %r" % (rows[2],))
+    check([rows[i].name_from for i in (2, 3, 5, 6)] == ["server", "client", "server", None], "where each name came from")
     check(rows[3].state == "refused" and rows[3].name == "Withheld", "refused, its shipped name kept: %r" % (rows[3],))
     check(rows[4].state == "shipped-unasked", "shipped, never asked: %r" % (rows[4],))
     t = rows[5]
@@ -110,7 +116,10 @@ def real():
     if not gamedata.cache_path():
         print("items: no game cache here, the real rows unchecked")
         return
-    cache, _ = items.served(items.ITEMSPARSE, "ItemSparse")
+    cache, _, unread = items.served(items.ITEMSPARSE, "ItemSparse", gamedata.game_build())
+    if unread:
+        print("items: " + unread + ", the real rows unchecked")
+        return
     shipped = items.shipped("ItemSparse", items.SPARSE_COLS)
     both = [i for i, (_, row) in cache.items() if row and i in shipped]
     wrong = [(i, cache[i][1]["Display_lang"], shipped[i]["Display_lang"]) for i in both
@@ -118,27 +127,39 @@ def real():
     check(both and not wrong, "%d of %d rows both hold read another name: %r" % (len(wrong), len(both), wrong[:5]))
 
 
-# what only items.py reads: the item tables, their columns, the game's cache and the probe's save
-OWN = re.compile(r"""ItemSparse|table\(\s*["']Item["']|Display_lang|OverallQualityID|SellPrice|RequiredSkillRank|DBCache"""
-                 r"""|ItemProbe|hotfixes\(""")
-ALLOWED = {"items.py", "test_items.py", "gamedata.py"}  # gamedata: the tables' fetcher and the cache's reader
+def item_tables():
+    """gamedata.table refuses an item table to any caller but items.py (this file is one)."""
+    for name in ("ItemSparse", "Item", "ItemSearchName", "ItemEffect"):
+        try:
+            gamedata.table(name)
+            problems.append("gamedata.table(%r) answered a caller other than items.py" % name)
+        except PermissionError:
+            pass
+
+
+# the game's cache and the probe's save: read by items.py (through gamedata's cache reader) alone
+OWN = re.compile(r"DBCache|ItemProbe|hotfixes\(")
+ALLOWED = {os.path.join("tools", f) for f in ("items.py", "gamedata.py", "test_items.py")}
 
 
 def no_other_source():
-    for root, dirs, files in os.walk(HERE):
-        dirs[:] = [d for d in dirs if d not in ("__pycache__", "plate_probe")]
-        for f in files:
-            if not f.endswith(".py") or f in ALLOWED and root == HERE:
-                continue
-            path = os.path.join(root, f)
-            for n, line in enumerate(open(path, encoding="utf-8", errors="replace"), 1):
-                if OWN.search(line):
-                    problems.append("%s:%d answers an item question itself (ask tools/items.py): %s"
-                                    % (os.path.relpath(path, HERE), n, line.strip()[:120]))
+    root = os.path.dirname(HERE)
+    for top in ("tools", "src", "crates"):
+        for base, dirs, files in os.walk(os.path.join(root, top)):
+            dirs[:] = [d for d in dirs if d not in ("__pycache__", "target")]
+            for f in files:
+                path = os.path.join(base, f)
+                if not f.endswith((".py", ".rs", ".lua")) or os.path.relpath(path, root) in ALLOWED:
+                    continue
+                for n, line in enumerate(open(path, encoding="utf-8", errors="replace"), 1):
+                    if OWN.search(line):
+                        problems.append("%s:%d reads the game's item cache or the probe's save (ask tools/items.py): %s"
+                                        % (os.path.relpath(path, root), n, line.strip()[:120]))
 
 
 layouts()
 census()
+item_tables()
 no_other_source()
 real()
 for p in problems:

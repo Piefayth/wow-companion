@@ -72,7 +72,8 @@ class Values:
         return {100: 100, 101: 2000, 200: 50}.get(item, 0), "auction"
 
 
-each, by, drops = farm.worth(p, Values(), skins=True)
+each, by, drops, unpriced = farm.worth(p, Values(), skins=True)
+check(unpriced == [], "every drop priced: %r" % unpriced)
 check(abs(by["coin"] - 50) < 1e-9, "coin a kill: %r" % by)
 check(abs(by["cloth"] - 12 * 100 / 20) < 1e-9 and abs(by["gear"] - 1 * 2000 / 20) < 1e-9, "items a kill: %r" % by)
 check(abs(by["skin"] - 11 * 50 / 10) < 1e-9, "skins a skin taken: %r" % by)
@@ -80,6 +81,24 @@ check(abs(each - sum(by.values())) < 1e-9, "worth is the kinds' sum")
 no_skin = farm.worth(p, Values(), skins=False)[1]
 check("skin" not in no_skin, "no skins without the Skinning")
 check(farm.worth(farm.pooled(), Values(), True)[0] == 0, "no corpse: nothing")
+
+
+# a price no source says: the house never saw it sell and no source gives its vendor price; it counts
+# nothing and is named, so the worth is a least
+class Unpriced(Values):
+    def each(self, item):
+        return (None, "price unknown") if item == 101 else Values.each(self, item)
+
+
+least, by_least, _, unpriced = farm.worth(p, Unpriced(), skins=True)
+check(unpriced == [101] and "gear" in by_least and by_least["gear"] == 0 and abs(least - (each - 100)) < 1e-9,
+      "an unpriced drop counts nothing and is named: %r %r" % (unpriced, by_least))
+# Values.each: the house's price, else the vendor's, else None (never 0 for unknown)
+farm.items.every = lambda: {1: item(1, 7, 5, 1)._replace(sell=5), 2: item(2, 7, 5, 1)}
+v = farm.Values.__new__(farm.Values)
+v.auction = {3: (40,)}
+check(v.each(1) == (5, "vendor") and v.each(2) == (None, "price unknown") and v.each(3) == (40, "auction")
+      and v.each(4) == (None, "price unknown"), "Values.each: %r" % [v.each(i) for i in (1, 2, 3, 4)])
 
 check(farm.attackable({"react": {"H": 2}}, "Horde") and farm.attackable({"react": {"H": 4}}, "Horde"), "hostile, neutral")
 check(not farm.attackable({"react": {"H": 5}}, "Horde"), "friendly cannot be attacked")

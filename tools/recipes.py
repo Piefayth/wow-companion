@@ -68,14 +68,14 @@ def crafts():
         if r["Effect"] == "24" and r["EffectItemType"] not in ("0", "") and r["DifficultyID"] == "0":
             makes.setdefault(r["SpellID"], []).append((r["EffectItemType"], count(r)))
     cds = gamedata.cooldowns()
-    effects = {r["ID"]: r for r in gamedata.table("ItemEffect")}
     taught, used = {}, {}
-    for r in gamedata.table("ItemXItemEffect"):
-        e = effects.get(r["ItemEffectID"])
-        if e and e["TriggerType"] == "6":
-            taught.setdefault(e["SpellID"], []).append(r["ItemID"])
-        elif e and e["TriggerType"] == "0" and e["SpellID"] in makes:
-            used.setdefault(e["SpellID"], (r["ItemID"], e))
+    for item, e in items.effects():
+        if item is None:
+            continue
+        if e["TriggerType"] == "6":
+            taught.setdefault(e["SpellID"], []).append(str(item))
+        elif e["TriggerType"] == "0" and e["SpellID"] in makes:
+            used.setdefault(e["SpellID"], (str(item), e))
 
     def need(made):
         ranks = [it.skill_rank for it in map(items.get, made) if it and it.skill]
@@ -191,9 +191,8 @@ def item(what):
     vendors = harvest.vendors(harvest.read())
     for i in map(str, items.resolve(what)):
         print("== " + item_line(i))
-        effects = {r["ItemEffectID"] for r in gamedata.table("ItemXItemEffect") if r["ItemID"] == i}
-        for r in gamedata.table("ItemEffect"):
-            if r["ID"] in effects:
+        for item, r in items.effects():
+            if str(item) == i:
                 verb = "teaches" if r["TriggerType"] == "6" else "casts (trigger %s)" % r["TriggerType"]
                 print("%s spell %s %s" % (verb, r["SpellID"], names.get(r["SpellID"], "?")))
         for npc, rows in sorted(vendors.items()):

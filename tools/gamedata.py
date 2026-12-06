@@ -9,10 +9,13 @@ build into %LOCALAPPDATA%\\wow-companion\\gamedata\\<build>\\ and read from ther
 The build is the game's own, from its last export, else wago's newest for wowf.
 
 The server changes some rows by hotfix; the client keeps what it was sent in its own cache,
-Cache/ADB/<locale>/DBCache.bin (`hotfixes`), each row in its table's layout for the cache's build
+Cache/ADB/<locale>/DBCache.bin (`hotfixes`), each row in its table's layout for the client's version
 (`layout`: the client's file formats as wowdev's WoWDBDefs documents them,
-https://github.com/wowdev/WoWDBDefs, fetched once a table into gamedata\\dbd\\). Items are
-tools/items.py's: every item question goes there. Crafts are tools/recipes.py's.
+https://github.com/wowdev/WoWDBDefs at the commit DBD_COMMIT pins, fetched once a table into
+gamedata\\dbd\\<commit>\\; a version no layout there names stops, and the pin is moved by hand).
+
+Items are tools/items.py's: `table` refuses an item table (Item, ItemSparse, any Item*) to every
+caller but items.py, so every item question goes there. Crafts are tools/recipes.py's.
 
 What the client does not hold is the server's: which NPC trains, sells or drops a thing.
 Those come from what was seen: Harvest's journal (tools/harvest.py), other players' records
@@ -31,7 +34,8 @@ import game  # noqa: E402
 
 HOME = os.path.join(os.environ.get("LOCALAPPDATA", "."), "wow-companion")
 UA = {"User-Agent": "wow-companion gamedata"}
-DBD = "https://raw.githubusercontent.com/wowdev/WoWDBDefs/master/definitions/%s.dbd"
+DBD_COMMIT = "7f300e661e8e9d7317a5558e9b1e0007359dcff9"  # wowdev/WoWDBDefs, 2026-12-05
+DBD = "https://raw.githubusercontent.com/wowdev/WoWDBDefs/%s/definitions/%s.dbd"
 csv.field_size_limit(1 << 30)
 
 
@@ -55,7 +59,10 @@ BUILD = None
 
 
 def table(name, locale=None):
-    """A client table's rows; locale ("koKR"...) its text in that language, else enUS."""
+    """A client table's rows; locale ("koKR"...) its text in that language, else enUS. An item table
+    is items.py's alone (its caller's file is asked)."""
+    if name.startswith("Item") and os.path.basename(sys._getframe(1).f_globals.get("__file__", "")) != "items.py":
+        raise PermissionError("%s is an item table: ask tools/items.py" % name)
     global BUILD
     BUILD = BUILD or game_build()
     folder = os.path.join(HOME, "gamedata", BUILD)
@@ -114,10 +121,15 @@ def hours(ms):
 
 # --- the server's rows: the client's cache of them, read by each table's layout ------------------
 
+def version(text):
+    return tuple(int(x) for x in text.strip().split("."))
+
+
 def parse_layout(text, build):
-    """[(column, kind, bytes, signed, count)] of a .dbd's layout naming build (its number, 71309), in
-    record order, the non-inline ID left out; kind is "int", "float" or "string"; None when no layout
-    names the build."""
+    """[(column, kind, bytes, signed, count)] of a .dbd's layout naming the version build ("1.60.1.71309",
+    the whole of it: a build number alone is shared across products), in record order, the non-inline ID
+    left out; kind is "int", "float" or "string"; None when no layout names it."""
+    want = version(build)
     blocks = re.split(r"\n\s*\n", text.replace("\r", ""))
     types = {}
     for line in blocks[0].splitlines()[1:]:
@@ -130,8 +142,8 @@ def parse_layout(text, build):
         for l in lines:
             if l.startswith("BUILD "):
                 for b in l[6:].split(","):
-                    ends = [int(x.strip().rsplit(".", 1)[1]) for x in b.split("-")]
-                    named = named or ends[0] <= build <= ends[-1]
+                    ends = [version(x) for x in b.split("-")]
+                    named = named or (len(ends[0]) == len(want) and ends[0] <= want <= ends[-1])
         if not named:
             continue
         fields = []
@@ -145,19 +157,23 @@ def parse_layout(text, build):
         return fields
 
 
+def dbd(name):
+    """A table's definition, its text, from WoWDBDefs at DBD_COMMIT (fetched once)."""
+    path = os.path.join(HOME, "gamedata", "dbd", DBD_COMMIT, name + ".dbd")
+    if not os.path.exists(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path + ".part", "wb").write(get(DBD % (DBD_COMMIT, name)))
+        os.replace(path + ".part", path)
+    return open(path, encoding="utf-8").read()
+
+
 def layout(name, build):
-    """A table's record layout for a build number (parse_layout's), from WoWDBDefs; fetched again
-    when the copy kept names no layout of that build."""
-    path = os.path.join(HOME, "gamedata", "dbd", name + ".dbd")
-    for fresh in (False, True):
-        if fresh or not os.path.exists(path):
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            open(path + ".part", "wb").write(get(DBD % name))
-            os.replace(path + ".part", path)
-        found = parse_layout(open(path, encoding="utf-8").read(), build)
-        if found:
-            return found
-    sys.exit("WoWDBDefs has no %s layout for build %d" % (name, build))
+    """A table's record layout for a version ("1.60.1.71309"; parse_layout's)."""
+    found = parse_layout(dbd(name), build)
+    if not found:
+        sys.exit("WoWDBDefs at %s has no %s layout for %s: move DBD_COMMIT (tools/gamedata.py) to a commit"
+                 " that has" % (DBD_COMMIT[:10], name, build))
+    return found
 
 
 def record(fields, data):

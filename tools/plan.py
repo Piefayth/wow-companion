@@ -85,11 +85,9 @@ class Data:
             if rec and r["Effect"] == "24" and r["EffectItemType"] != "0":
                 rec["makes"] = r["EffectItemType"]
         self.patterns = {}  # spell -> [pattern item]
-        effects = {r["ID"]: r["SpellID"] for r in gd.table("ItemEffect") if r["TriggerType"] == "6"}
-        for r in gd.table("ItemXItemEffect"):
-            spell = effects.get(r["ItemEffectID"])
-            if spell in self.recipes:
-                self.patterns.setdefault(spell, []).append(r["ItemID"])
+        for item, e in items.effects():
+            if item is not None and e["TriggerType"] == "6" and e["SpellID"] in self.recipes:
+                self.patterns.setdefault(e["SpellID"], []).append(str(item))
 
     def name(self, item):
         return items.name(item) or "item " + item
@@ -99,8 +97,9 @@ class Data:
         return it.sell if it else None
 
     def need(self, item):
+        """The skill rank the item needs (0: none); None when no source says."""
         it = items.get(item)
-        return it.skill_rank or 0 if it else 0
+        return it.skill_rank if it else None
 
     def find(self, what):
         if what in self.recipes:
@@ -323,7 +322,11 @@ def main(argv):
                 sys.exit("%s: its pattern (%s) is in no vendor list the journal holds and not on the %s house: open the"
                          " vendor that sells it once" % (rec["name"], ", ".join(pats), game.house()))
             _, p, v = best
-            entry.update(pattern=p, src=v, need=max(rec["learn"], data.need(p)))
+            need = data.need(p)
+            if need is None:
+                notes.append("%s: what its pattern %s needs is unknown (no source names the item): planned at the"
+                             " recipe's own rank, %d" % (rec["name"], p, rec["learn"]))
+            entry.update(pattern=p, src=v, need=max(rec["learn"], need or 0))
             if st["held"].get(p, 0):
                 entry["src"] = {"npc": None, "each": 0, "favor": 0, "held": True}
             favor_need += entry["src"]["favor"]

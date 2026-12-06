@@ -5,7 +5,7 @@ the rule packaging/package.ps1 copies by; never edited by hand (a test in src/in
 fails while it is out of date). Beside these files the release holds the build's exes
 and their DLLs, and the empty folders player/ and models/.
 
-## Addons (29)
+## Addons (30)
 
 - `Compendium_DropTables` (6 files): What Forever Drop Tables' players' corpses held on World of Warcraft: Forever (drops, coin, skinning, where they were killed), for the Compendium. Data from Forever Drop Tables contributors (https://github.com/valcheffnet/DropTables), CC BY-SA 4.0.
 - `Compendium_EGLink` (16 files): What EG Link players recorded on World of Warcraft: Forever (vendors, trainers, quest givers, creatures, loot counts, flight masters), for the Compendium. Data from Efficient Games (https://efficient.games), CC BY 4.0.
@@ -31,6 +31,7 @@ and their DLLs, and the empty folders player/ and models/.
 - `WowCompanion_Agent` (64 files): The agents' half: the Companion window, conversations, the export, agent code and modules.
 - `WowCompanion_Bags` (10 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room.
 - `WowCompanion_Errands` (6 files): Your to-do list, added by the agents, ticked off by the game.
+- `WowCompanion_Items` (5 files): Every item of the game by its name, quality and the level it needs, as the game and its server give them, so the companion's pages name an item at once instead of asking the server for each.
 - `WowCompanion_Link` (9 files): The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.
 - `WowCompanion_Loot` (4 files): What your kills, skinning, gathering and fishing give, per creature, node and zone, from Harvest's records, for the Compendium, the tooltips and the agents.
 - `WowCompanion_Mailbox` (1 file): Messages from the companion, and conversation lines the game has not saved yet. Read at every load.
