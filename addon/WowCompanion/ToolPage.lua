@@ -117,7 +117,7 @@ local function lineParts(parent)
 end
 local function hideLine(f)
 	for _, k in ipairs({ "left", "right", "sum", "bar", "wash", "stripe", "mark", "vine", "rule" }) do f[k]:Hide() end
-	for _, c in ipairs(f.cells) do c:Hide() end
+	for _, c in pairs(f.cells) do c:Hide() end -- a line makes only the cells it has: the list has gaps
 	S.Icon(f.owner, f.icon)
 end
 

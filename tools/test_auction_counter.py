@@ -956,6 +956,12 @@ do
 	tool.LinesFit = function() return 5 end
 	out.scan_short = panelOf("scan")
 	tool.LinesFit = fit
+	-- a line's cells go with it: the next panel shows none of this one's figures (a line with no
+	-- first cell kept its later ones on screen under the next door's panel, seen live)
+	panelOf("scan")
+	local had = shown("7,000")
+	panelOf("yours")
+	out.scan_gone = tostring(had) .. " " .. tostring(shown("7,000") or shown("6,900"))
 	local function band()
 		local _, age, picture = tool:Top().head(tool)
 		local l = tool.lights()
@@ -2114,6 +2120,7 @@ def main():
     want("Scan's panel: today's reads, then the earlier ones by calendar day, each fact in its column", o["scan_panel"], "|".join(lines))
     want("an age is the whole minutes, hours, days gone by (7.6 h and 8.4 h are 7 and 8, never both 8)", o["ages"],
          "just now|89 min ago|7 h ago|8 h ago|9 h ago|2 d ago")
+    want("the reads' figures leave with their panel", o["scan_gone"], "true false")
     want("its columns: when and whose as words from the left, the counts as figures from the right", o["scan_cols"],
          "<words <words >figures >figures")
     want("too short for every day: the rest one line, their reads summed, none left out", o["scan_short"],
