@@ -87,6 +87,9 @@ local function houseKind(subject, canReply)
 end
 
 -- one mail as the game shows it at index; only the house's invoices opened
+-- Core's gate, taken at load
+local pressing = WC.Pressing
+
 local function read(i)
 	local packageIcon, stationeryIcon, sender, subject, money, cod, days, count, wasRead, _, _, canReply, isGM = GetInboxHeaderInfo(i)
 	local kind = houseKind(subject, canReply)
@@ -311,13 +314,16 @@ function M.CanTake(m, it)
 	return true
 end
 function M.Take(m, it, onDone)
-	-- a COD's take pays: the player's press, or nothing (Core's gate)
-	if (m.cod or 0) > 0 and not WC.Pressing() then return false, "Press" end
 	local ok, why = M.CanTake(m, it)
 	if not ok then return false, why end
+	-- the mail at that place read once: what is taken is it, and whether taking pays is its word, never
+	-- m's (a table can answer a second read differently). A COD's take pays: the player's press, or
+	-- nothing (Core's gate)
+	local live = read(m.index)
+	if live.cod > 0 and not pressing() then return false, "Press" end
 	-- taken now, inside the press; the loop waits for the game's answer
 	job = { one = true, onDone = onDone, took = 0, failed = {}, next = GetTime() + MIN_DELAY }
-	take(job, read(m.index), it and { slot = it.slot, id = it.id, n = it.n }, owed())
+	take(job, live, it and { slot = it.slot, id = it.id, n = it.n }, owed())
 	loop:Show()
 	WC.Send("MAIL_TAKE")
 	return true
@@ -404,7 +410,7 @@ end
 -- the draft sent: a press
 function M.Send()
 	-- a mail sent is the player's press, or nothing (Core's gate)
-	if not WC.Pressing() then return false, "Press" end
+	if not pressing() then return false, "Press" end
 	local d = M.draft
 	local ok, why, items, subject = M.CanSend()
 	if not ok then return false, why end
@@ -510,7 +516,7 @@ function M.CanAct(m)
 end
 local function act(m, fn)
 	-- a mail returned or deleted is the player's press, or nothing (Core's gate)
-	if not WC.Pressing() then return false, "Press" end
+	if not pressing() then return false, "Press" end
 	local ok, why = M.CanAct(m)
 	if not ok then return false, why end
 	fn(m.index)

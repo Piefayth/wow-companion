@@ -28,6 +28,7 @@
 -- marks the kind posted or refused this visit.
 
 local E = WC.BagsEval
+local press = WC.Press -- Core's gate, taken at load (Engine.lua)
 local open = false
 local failed = {} -- kind -> true: refused this visit, passed over
 local posted = {} -- kind -> true: posted this visit
@@ -237,7 +238,7 @@ function WC.AuctionCanPost(e)
 end
 -- WC.AuctionPost(key) is the post itself, inside a press of the player's (Sell's rows call it from
 -- their row's press); WCAuctionPost, what a macro names, is that press's entry (Core's WC.Press)
-function WCAuctionPost(key) WC.Press("WCAuctionPost", WC.AuctionPost, key) end
+function WCAuctionPost(key) press("WCAuctionPost", WC.AuctionPost, key) end
 function WC.AuctionPost(key)
 	local e
 	for _, x in ipairs(WC.AuctionPlan()) do

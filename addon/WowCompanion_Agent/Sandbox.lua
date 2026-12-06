@@ -10,6 +10,8 @@
 local effectiveModules = WC.Companion.modules
 local remember = WC.Companion.remember
 local handlers = {}
+-- Core's gate, taken at load (Engine.lua)
+local asAgent, sealed, AGENT_CHUNK = WC.AsAgent, WC.Sealed, WC.AGENT_CHUNK
 
 -- "Interface action failed because of an AddOn" is shown by this function, and it
 -- fires even when ADDON_ACTION_BLOCKED does not reach us. hooksecurefunc runs after
@@ -73,19 +75,50 @@ end
 -- have actually hit:
 --
 --  * Things an addon may do that are not ours to do: delete items, send chat as the
---    player, spend gold, leave groups. The game's own such calls are refused by name in the
---    environment the code runs in; our own (a post, a bid, a buy, a cancel, a scan, a mail sent,
---    returned or deleted, a COD paid, a query of the house) refuse agent code themselves, where
---    they act (Core's gate, WC.AgentCode and WC.Press in Engine.lua): this file runs every chunk and
---    every callback it wraps (a timer's, a made frame's script) as agent code (WC.AsAgent), and
---    compiles every chunk under the one name the stack shows. This is a guard against mistakes, not an adversary. The
---    environment itself is never handed out: every door the language or the client
---    gives to an environment, to a global by name or to code from text is refused (the doors
---    in REFUSED), securecall's by-name form resolves through this environment, and what the
---    chunk defines (scripts, timers, hooks) keeps it whoever calls it. What stays open
---    is Blizzard's own Lua, which agent code may call and which runs in the real one: a
---    function of theirs can do a refused thing for it (ChatEdit_SendText with "/run",
---    a popup's OnAccept), which no list of names can close.
+--    player, spend gold, leave groups. This is a guard against a mistake by an agent that means
+--    well, not against one that sets out to get round it: one Lua state cannot hold that.
+--    What it holds, exactly:
+--    - The game's own such calls are refused by name in the environment the code runs in
+--      (REFUSED, REFUSED_IN), and the environment itself is never handed out: every door the
+--      language or the client gives to an environment, to a global by name or to code from text
+--      is refused, securecall's by-name form resolves through this environment, and what the
+--      chunk defines (scripts, timers, hooks) keeps it whoever calls it.
+--    - The client's own tables (C_..., Enum, Constants) are read through and never written.
+--    - Our own acts (a post, a bid, a buy, a cancel, a scan, a mail sent, returned or deleted, a
+--      COD paid) do nothing, and our queries of the house are not sent, while agent code runs:
+--      they refuse it themselves, where they act (Core's gate, Engine.lua). Agent code runs
+--      while a chunk of it or a callback this file wrapped is running (C_Timer's After, NewTimer
+--      and NewTicker; SetScript and HookScript called on a frame this CreateFrame made), and
+--      while any function a chunk defined is on the stack, whoever called it (every chunk is
+--      compiled under the one name the stack shows): a module's listener on the bus hears a
+--      press of the player's and still cannot act in it.
+--    - The gate's own names on WC (WC.Sealed) are not replaced from agent code; every other
+--      write into WC goes through.
+--    What it does not hold (none met in an agent's code; each takes setting out to do it):
+--    - A function of ours handed over raw, with no agent function round it, to something this
+--      file does not wrap, runs as our own code: a query is then sent, and inside a press of the
+--      player's an act acts. What is not wrapped: a script set on a frame agent code did not
+--      make here (WC.ChildFrame's, any existing frame, a made frame's SetScript taken off its
+--      metatable), C_Timer's other members, RunNextFrame, hooksecurefunc, EventRegistry, and
+--      our own registries (WC.AfterCombat, WC.First, WC.Background, a module's On and Event,
+--      WC.Trade.Gate), which keep no mark of who registered.
+--    - Blizzard's own Lua, which agent code may call and which runs in the real environment,
+--      can do a refused thing for it: code from text (SlashCmdList's SCRIPT, a chat box's
+--      SetText("/run ...") and SendText, a popup's OnAccept), and a function of theirs that
+--      calls what it is given by a plain call (TimerUtil's, CallMethodOnNearestAncestor) is, to
+--      a press's entry, a caller like a macro's chunk. No list of names closes these.
+--    - Our secure buttons are globals agent code can reach (WowCompanionDo, WCToolCross...,
+--      WCToolHold...): their macrotext can be set out of a fight, and a Click of one scheduled.
+--    - A stack longer than the 200 frames read (the top and bottom hundred) can hide a chunk's
+--      name in its middle.
+--    Under all of it is the game's own boundary, which none of the above gets past: agent code
+--    is tainted (it runs ForceTaint_Strong), and what it defines or registers stays so, so a
+--    protected call reached from it is blocked by the game (SendMail from agent code: blocked,
+--    measured 2026-12-06), as are the hardware-only calls outside a real press.
+--    What can refuse a real press: a stack that comes back secret (a fight, a restriction of
+--    the game's) reads as agent code, so a press or a query then is refused, never let through;
+--    and a macro that names a press with `return` (/run return WCAHBuy(...)) tail-calls it,
+--    which the entry refuses: a macro calls its press as a statement.
 --  * Taint and crashes. Nothing runs in combat, and an action Blizzard refuses is
 --    recorded with its stack (the blocked-action record above). A C-level crash
 --    cannot be caught.
@@ -202,7 +235,7 @@ local function guarded(frame, run, script, fn)
 	end
 	return function(...)
 		if stopped[frame] then return end
-		return pass(pcall(WC.AsAgent, fn, ...))
+		return pass(pcall(asAgent, fn, ...))
 	end
 end
 
@@ -313,7 +346,7 @@ local function guardedTimers(run)
 		local dead
 		return function(handle, ...)
 			if dead then if handle and handle.Cancel then handle:Cancel() end return end
-			local ok, err = pcall(WC.AsAgent, fn, handle, ...)
+			local ok, err = pcall(asAgent, fn, handle, ...)
 			if not ok then
 				dead = true
 				if ticker and handle and handle.Cancel then pcall(handle.Cancel, handle) end
@@ -352,8 +385,8 @@ local function sandbox(run)
 	-- every one of the client's own (its namespaces, each named C_..., and its constants, Enum and
 	-- Constants), which is read-only with every table within it: a function of agent code put into
 	-- one runs Blizzard's code that calls it as agent code (docs/game-code-rules.md: never replace
-	-- their globals). Into ours (WC) writes go through. pairs and next walk a proxy's table, each
-	-- value read through the proxy.
+	-- their globals). Into ours (WC) writes go through, but for the names Core's gate holds
+	-- (WC.Sealed). pairs and next walk a proxy's table, each value read through the proxy.
 	local wrapped, reals = {}, setmetatable({}, { __mode = "k" })
 	local function guarded(path, value, blocked, readOnly)
 		if not wrapped[path] then
@@ -369,6 +402,8 @@ local function sandbox(run)
 				end,
 				__newindex = function(_, name, v)
 					if readOnly then error(("%s is the game's: companion code never writes into it"):format(path), 2) end
+					if value == WC and sealed(name) then error(("WC.%s is Core's gate: companion code never replaces it"):format(name), 2) end
+					if value == WC and sealed(name) then error(("WC.%s is Core's gate: companion code never replaces it"):format(name), 2) end
 					value[name] = v
 				end,
 			})
@@ -409,7 +444,7 @@ local function sandbox(run)
 			end
 			local value = _G[key]
 			local blocked, readOnly = REFUSED_IN[key], clients(key)
-			if (blocked or readOnly) and type(value) == "table" then return guarded(key, value, blocked, readOnly) end
+			if (blocked or readOnly or value == WC) and type(value) == "table" then return guarded(key, value, blocked, readOnly) end
 			return value
 		end,
 		__newindex = function(_, key, value)
@@ -453,7 +488,7 @@ end
 local function runCode(label, code)
 	local run = record(label)
 	-- every chunk of agent code under the one name the stack then shows for it (Core's gate reads it)
-	local chunk, syntax = loadstring(code, WC.AGENT_CHUNK .. label)
+	local chunk, syntax = loadstring(code, AGENT_CHUNK .. label)
 	if not chunk then
 		run.outcome = "did not compile: " .. tostring(syntax)
 		tellRead(code, "LUA SYNTAX ERROR: " .. tostring(syntax))
@@ -462,7 +497,7 @@ local function runCode(label, code)
 	setfenv(chunk, sandbox(run))
 	local ok, outcome = (function(okay, ...)
 		return okay, okay and results(...) or tostring((...))
-	end)(pcall(WC.AsAgent, chunk))
+	end)(pcall(asAgent, chunk))
 	if not ok then tellRead(code, "LUA ERROR: " .. outcome) end
 	run.outcome = ok and ("ran" .. (outcome ~= "" and (", returned " .. outcome) or ""))
 		or ("failed: " .. outcome)

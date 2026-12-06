@@ -86,6 +86,8 @@
 -- bus says AH_CANCEL as a cancel goes out and is answered.
 
 local T = WC.Trade -- begun by Coins.lua
+-- Core's gate, taken at load (Engine.lua)
+local press, pressing, agentCode = WC.Press, WC.Pressing, WC.AgentCode
 
 local house
 local cancel   -- { auction, id, units, total, cost, at } until the house answers
@@ -147,7 +149,7 @@ function T.Gate(key, fn) gates[key] = fn end
 -- The one purchase path (PurchaseModel.lua): one purchase open at a time, every step in the record
 local purchase = WC.PurchaseModel.New({
 	ah = C_AuctionHouse, clock = GetTime, gold = GetMoney, name = name, coins = money, by = pressedBy,
-	players = WC.Pressing, agent = WC.AgentCode,
+	players = pressing, agent = agentCode,
 	open = function() return house ~= nil end,
 	bidPlaced = function() return Enum.AuctionHouseNotification and Enum.AuctionHouseNotification.BidPlaced end,
 	busy = function() return posting.Sending() or cancelling() end,
@@ -281,7 +283,7 @@ end)
 -- agent reads what they hold with WC.Trade.Live / LiveText, and asks for a look through the channel
 -- (`wow-companion strip --look <id> ...`: the `look` message, below).
 reads = WC.ReadModel.New({
-	ah = C_AuctionHouse, order = Enum.AuctionHouseSortOrder, agent = WC.AgentCode,
+	ah = C_AuctionHouse, order = Enum.AuctionHouseSortOrder, agent = agentCode,
 	house = function() return house end,
 	home = function() return UnitFactionGroup("player") end,
 	looks = function(h)
@@ -450,7 +452,7 @@ local function inBags(item)
 end
 posting = WC.PostModel.New({
 	ah = C_AuctionHouse, status = Enum.ItemCommodityStatus, find = inBags, coins = money, now = time, by = pressedBy,
-	players = WC.Pressing,
+	players = pressing,
 	open = function() return house ~= nil end,
 	busy = function() return purchase.Sending() or cancelling() end,
 	looking = function(id, loc) return T.Looking(select(2, T.LookKey(id, loc))) end,
@@ -514,7 +516,7 @@ function T.CanCancel(auctionID)
 	return true, nil, a, cost
 end
 function T.Cancel(auctionID)
-	if not WC.Pressing() then return WC.Say("Cancel: the player's press alone.") end
+	if not pressing() then return WC.Say("Cancel: the player's press alone.") end
 	local ok, why, a, cost = T.CanCancel(auctionID)
 	if not ok then return WC.Say(("Cancel: %s."):format(why)) end
 	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total, cost = cost, at = GetTime() }
@@ -631,12 +633,12 @@ end
 
 -- Each is a press's entry (WC.Press: what a macro names; never called by code of ours, whose pages
 -- call T's own inside their row's press, nor by agent code)
-function WCAHBuy(itemID, units, limit) WC.Press("WCAHBuy", T.Buy, itemID, units or 1, limit) end
-function WCAHBuyEach(ids) WC.Press("WCAHBuyEach", T.BuyEach, ids) end
-function WCAHPrice(itemID, units, limit, expect) if itemID then WC.Press("WCAHPrice", T.Buy, itemID, units or 1, limit, nil, true, expect) end end
-function WCAHBuyListing(auctionID, buyout, itemID) if auctionID then WC.Press("WCAHBuyListing", T.BuyListing, auctionID, buyout, itemID) end end
+function WCAHBuy(itemID, units, limit) press("WCAHBuy", T.Buy, itemID, units or 1, limit) end
+function WCAHBuyEach(ids) press("WCAHBuyEach", T.BuyEach, ids) end
+function WCAHPrice(itemID, units, limit, expect) if itemID then press("WCAHPrice", T.Buy, itemID, units or 1, limit, nil, true, expect) end end
+function WCAHBuyListing(auctionID, buyout, itemID) if auctionID then press("WCAHBuyListing", T.BuyListing, auctionID, buyout, itemID) end end
 -- a bid of amount on one auction (the Bid page's held press); at or over its buyout, that buyout
-function WCAHBid(auctionID, amount, itemID) if auctionID and amount then WC.Press("WCAHBid", T.Bid, auctionID, amount, itemID) end end
+function WCAHBid(auctionID, amount, itemID) if auctionID and amount then press("WCAHBid", T.Bid, auctionID, amount, itemID) end end
 -- the last post's steps, one line each, from the record (`who`: nil, the character logged in)
 function T.PostTrace(who)
 	local list, n = trades(who), nil
@@ -657,7 +659,7 @@ end
 -- the one way to post: item an itemID (the first in the bags) or an item link (that
 -- item), units, each (copper a unit), length 1..3 (T.Lengths)
 function T.Post(item, units, each, length, quiet, bid) posting.Press(item, units, each, length, quiet, bid) end
-function WCAHPost(item, units, each, length, quiet, bid) WC.Press("WCAHPost", T.Post, item, units, each, length, quiet, bid) end
+function WCAHPost(item, units, each, length, quiet, bid) press("WCAHPost", T.Post, item, units, each, length, quiet, bid) end
 -- a post's states, for the page it is pressed on: the post outstanding ({ id, link, units, each,
 -- length, bid, state: sent, warned, confirmed, multisell; made, total }), the one that ended last
 -- ({ ..., how: created, failed, closed; said, ended }), and the last press that sent nothing
@@ -670,7 +672,7 @@ function T.CanPost(item, units, each, length, bid) return posting.Can(item, unit
 function T.Ready() return C_AuctionHouse.IsThrottledMessageSystemReady() end
 function T.Posted() return posting.last end
 function T.PostRefusal() return posting.refusal end
-function WCAHCancel(auctionID) WC.Press("WCAHCancel", T.Cancel, auctionID) end
+function WCAHCancel(auctionID) press("WCAHCancel", T.Cancel, auctionID) end
 
 -- The events ---------------------------------------------------------------
 

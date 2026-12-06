@@ -47,6 +47,8 @@
 
 WC.Saved("WowCompanion_Market", "WowCompanionMarketDB")
 
+-- Core's gate, taken at load (Engine.lua)
+local press, pressing = WC.Press, WC.Pressing
 local KEEP = 2
 local WINDOW = 7 * 86400 -- seconds of history that trust is measured over
 local BUDGET = 3 -- ms a frame of working out the history
@@ -518,7 +520,7 @@ WC.Market = {
 	-- a scan of the house open now, the player's press: true, or nil and why not
 	Scan = function()
 		-- the player's press, or nothing (Core's gate)
-		if not WC.Pressing() then return nil, "Press" end
+		if not pressing() then return nil, "Press" end
 		local ok, why = WC.Market.CanScan()
 		if not ok then return nil, why end
 		asked = true
@@ -648,7 +650,7 @@ WC.Market = {
 
 -- the Scan press (the Counter tab's, an agent's offered `/run WCMarketScan()`): scans, or says why not
 function WCMarketScan()
-	WC.Press("WCMarketScan", function()
+	press("WCMarketScan", function()
 		local ok, why = WC.Market.Scan()
 		if not ok then WC.Say(("Scan: %s."):format(why)) end
 	end)

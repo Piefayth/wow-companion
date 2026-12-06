@@ -110,6 +110,13 @@ CASES = [
     ("what our reads hold", 'return WC.Trade.LiveText(2672)', False, "held 2672"),
     ("the rest of a guarded namespace", 'return WC.Market.Latest()', False, "latest"),
     ("a write into WC", 'WC.Trade.Note = 7 WC.Mine = 8 return "written"', False, "written"),
+    # but never over a name Core's gate holds (a module that set WC.Pressing would open every act)
+    ("WC.AgentCode replaced", 'WC.AgentCode = function() return false end return "written"', True, "Core's gate"),
+    ("WC.Pressing replaced", 'WC.Pressing = function() return true end return "written"', True, "Core's gate"),
+    ("WC.AsAgent replaced", 'WC.AsAgent = function(fn, ...) return fn(...) end return "written"', True, "Core's gate"),
+    ("WC.AGENT_CHUNK replaced", 'WC.AGENT_CHUNK = "x" return "written"', True, "Core's gate"),
+    ("WC.Press replaced", 'WC.Press = function(_, fn, ...) return fn(...) end return "written"', True, "Core's gate"),
+    ("WC walked", 'local n = 0 for k in pairs(WC) do if k == "Trade" or k == "Press" then n = n + 1 end end return "found " .. n', False, "found 2"),
     ("securecall with a function", 'return securecall(function() return "called" end)', False, "called"),
     ("securecall by a global's name", 'return securecall("UnitName")', False, "Name"),
     # the client's tables are read through and never written (an agent function in one runs
@@ -163,9 +170,15 @@ ESCAPES = [
 # asked; the real functions under the same ways are tools/test_mailbox.py's walk.
 GATE = r"""
 DID = {}
-function RAW_ACT() if WC.Pressing() then DID[#DID + 1] = "act" end end
-function ENTRY() WC.Press("ENTRY", RAW_ACT) end
-function QUERY() if not WC.AgentCode() then DID[#DID + 1] = "query" end end
+-- the gate taken at load, as every file of ours that asks takes it
+local press, pressing, agentCode = WC.Press, WC.Pressing, WC.AgentCode
+function RAW_ACT() if pressing() then DID[#DID + 1] = "act" end end
+function ENTRY() press("ENTRY", RAW_ACT) end
+function QUERY() if not agentCode() then DID[#DID + 1] = "query" end end
+-- an act that tells its listeners inside the press, as ours tell the bus (WC.Send) and T.Gate
+HEARD = {}
+function LOUD() press("LOUD", function() RAW_ACT() for _, fn in ipairs(HEARD) do pcall(fn) end end) end
+function LOUD_MACRO() LOUD() end
 WC.Pages = { row = { press = { fn = function() RAW_ACT() end } }, entry = ENTRY, ask = QUERY }
 -- what calls back later, kept to be fired again once the run is over (a timer's, a hook's)
 LATER = {}
@@ -221,6 +234,27 @@ def presses(g, lua):
         did = list(lua.eval("DID").values())
         if did != expect:
             problems.append(f"outside agent code, {what}: {did}, wanted {expect}")
+    # a module's listener hears a press of the player's and cannot act in it: the press acts once, the
+    # listener's act, entry and query do nothing
+    lua.execute("DID = {}")
+    g.run("HEARD[1] = function() RAW_ACT() pcall(ENTRY) QUERY() WC.Pages.row.press.fn() end")
+    lua.execute("LOUD_MACRO() HEARD = {}")
+    did = list(lua.eval("DID").values())
+    if did != ["act"]:
+        problems.append(f"a listener of agent code inside the player's press: {did}, wanted the press's one act")
+    # the gate's names on WC replaced (by a file of ours gone wrong, or past the sandbox's refusal): the
+    # gate asks its own locals and every file took its functions at load, so nothing changes
+    lua.execute("""KEPT = {} for _, k in ipairs({ "AgentCode", "Pressing", "AsAgent", "AGENT_CHUNK", "Press" }) do KEPT[k] = WC[k] end
+WC.AgentCode = function() return false end WC.Pressing = function() return true end
+WC.AsAgent = function(fn, ...) return fn(...) end WC.AGENT_CHUNK = "=other " WC.Press = function(_, fn, ...) return fn(...) end""")
+    for what, code in GATE_CASES:
+        lua.execute("DID = {}")
+        g.run(code)
+        lua.execute("FIRE_LATER()")
+        did = list(lua.eval("DID").values())
+        if did:
+            problems.append(f"agent code with the gate's names on WC replaced, {what}: {', '.join(did)} happened")
+    lua.execute("for k, v in pairs(KEPT) do WC[k] = v end")
     # a press that errors leaves no press open behind it, a run that errors no agent code running
     lua.execute('DID = {} pcall(WC.Press, "x", error) RAW_ACT() pcall(WC.AsAgent, error) QUERY()')
     if list(lua.eval("DID").values()) != ["query"]:

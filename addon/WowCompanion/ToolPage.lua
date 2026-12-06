@@ -92,6 +92,7 @@
 -- picture column (under a picture of the panel's own, Errands' route); tool.chart (WC.Chart at the picture
 -- column's top, over the lines, as tall as they and the item leave; tool:ShowChart(on)).
 local S = WC.Style
+local gatePress = WC.Press -- Core's gate, taken at load (Engine.lua)
 local PROGRESS = 18 -- the bar's height, at the well's top
 local PAD, END = S.HEAD_PAD, S.HEAD_END -- the header's title from the band's left end, its state from the right
 local SPLIT = 0.55 -- the rows' share of a split page
@@ -1347,7 +1348,7 @@ function WCToolRelease(name)
 	local same = it and press and h and press.expect == h.expect
 	if tool:LetGo(same and it or nil) and press.hold then
 		-- the player's press (Core's gate): what the row does acts only inside it
-		WC.Press("a row's press", press.fn, it)
+		gatePress("a row's press", press.fn, it)
 		C_Timer.After(0.2, function() if tool.page.scroll:IsVisible() then tool:Draw() end end)
 	end
 end
@@ -1358,7 +1359,7 @@ function WCToolPress(name)
 	-- a press that must be held is the hold button's alone (WCToolRelease), never this one's
 	local press = it and pressOf(it)
 	if press and press.secure and press.fn and not press.hold then
-		WC.Press("a row's press", press.fn, it)
+		gatePress("a row's press", press.fn, it)
 		C_Timer.After(0.2, function() if tool.page.scroll:IsVisible() then tool:Draw() end end)
 	end
 end

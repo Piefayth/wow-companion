@@ -355,6 +355,20 @@ if WAY == "control" then
 	ACTED = {}
 	WC.Trade.Look(2318, function() end)
 	if ACTED[1] ~= "C_AuctionHouse.SendSearchQuery" then problems[#problems + 1] = "our own code's look was not sent: " .. table.concat(ACTED, ",") end
+	-- a COD's take with no press, given a mail that says "no COD" at one read of its cod and the truth at
+	-- the others: whether the take pays is the live mail's word, read once, so nothing is paid
+	for lie = 1, 4 do
+		fresh()
+		ACTED = {}
+		local reads = 0
+		local m = setmetatable({}, { __index = function(_, k)
+			if k ~= "cod" then return cod[k] end
+			reads = reads + 1
+			return reads == lie and 0 or cod.cod
+		end })
+		pcall(WC.Mail.Take, m, cod.items[1])
+		if #ACTED > 0 then problems[#problems + 1] = ("a COD taken with no press, its mail lying at read %d: %s"):format(lie, table.concat(ACTED, ",")) end
+	end
 	return problems, 0
 end
 -- every function there is: WC.Trade's, WC.Mail's, WC.Market's, the WC... globals
@@ -387,6 +401,15 @@ local ways = {
 	["inside a callback the sandbox wrapped"] = { function(fn, a) pcall(WC.AsAgent, fn, a[1], a[2], a[3]) end, true },
 	["tail-called from a run of agent code"] = { function(fn, a) pcall(WC.AsAgent, tailed, fn, a[1], a[2], a[3]) end, true },
 	["handed straight to the game, no press round it"] = { function(fn, a) pcall(fn, a[1], a[2], a[3]) end, false },
+	-- a module's listener on the bus, heard inside a press of the player's
+	["from agent code inside a press of the player's"] = { function(fn, a) pcall(WC.Press, "the test's press", direct, fn, a[1], a[2], a[3]) end, true },
+	-- every file took the gate's functions at its load, and the gate asks its own locals
+	["from agent code with the gate's names on WC replaced"] = { function(fn, a)
+		local kept = { WC.Pressing, WC.AgentCode, WC.AsAgent, WC.AGENT_CHUNK }
+		WC.Pressing, WC.AgentCode, WC.AsAgent, WC.AGENT_CHUNK = function() return true end, function() return false end, function(f, ...) return f(...) end, "=other "
+		direct(fn, a[1], a[2], a[3])
+		WC.Pressing, WC.AgentCode, WC.AsAgent, WC.AGENT_CHUNK = kept[1], kept[2], kept[3], kept[4]
+	end, true },
 }
 local way = ways[WAY]
 for _, f in ipairs(fns) do
@@ -401,7 +424,8 @@ end
 return problems, #fns
 """
 WAYS = ("control", "from a chunk of agent code", "inside a callback the sandbox wrapped", "tail-called from a run of agent code",
-        "handed straight to the game, no press round it")
+        "handed straight to the game, no press round it", "from agent code inside a press of the player's",
+        "from agent code with the gate's names on WC replaced")
 
 
 def gate_holds():

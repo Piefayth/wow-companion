@@ -50,12 +50,16 @@ WC = WC or {}
 --     is running, or when what called the entry is the game's C code or a tail call (a press handed
 --     straight to a timer, a script or a hook, or tail-called out of a callback: its caller is no macro's
 --     chunk and no code of ours). WC.Pressing() -> inside one: an act asks this and does nothing outside.
--- What this cannot see: Blizzard's own Lua calling an entry for agent code (a slash command or a
--- popup's button agent code filled in: the sandbox's header says the same of every refusal by name),
--- and, for a query alone, a function of ours got hold of raw and handed straight to a registration
--- the sandbox does not wrap (an existing frame's script, a hook), or tail-called from such a callback.
-WC.AGENT_CHUNK = "=agent "
+-- A press is the player's only outside agent code: inside one, WC.Pressing() is false while agent code
+-- runs (a module's listener on the bus or a T.Gate a press calls), and no press opens within it.
+-- The gate is this block's locals: nothing here looks itself up through WC, every file that asks takes
+-- the function at its load (local pressing = WC.Pressing), and the sandbox refuses agent code's write
+-- of a name the gate holds (WC.Sealed), so a module that sets WC.Pressing changes nothing.
+-- A stack that cannot be read (secret, in a fight or a restriction of the game's) reads as agent code:
+-- a press or a query then is refused, never let through.
+-- What this cannot see is in Sandbox.lua's header (a guard against a mistake, not an adversary).
 do
+	local CHUNK = "=agent "
 	local agent, pressing = 0, 0
 	local function leave(counter, ok, ...)
 		if counter == "agent" then agent = agent - 1 else pressing = pressing - 1 end
@@ -63,21 +67,19 @@ do
 		return ...
 	end
 	-- fn run as agent code (the sandbox's: a chunk's run, each callback it wraps)
-	function WC.AsAgent(fn, ...)
+	local function asAgent(fn, ...)
 		agent = agent + 1
 		return leave("agent", pcall(fn, ...))
 	end
-	function WC.AgentCode()
+	local function agentCode()
 		if agent > 0 then return true end
 		local stack = debugstack(2, 100, 100)
-		-- a stack that cannot be read (it comes back secret through secret values) proves nothing: refused
 		if type(stack) ~= "string" or (issecretvalue and issecretvalue(stack)) then return true end
-		return stack:find("[" .. WC.AGENT_CHUNK, 1, true) ~= nil
+		return stack:find("[" .. CHUNK, 1, true) ~= nil
 	end
-	function WC.Pressing() return pressing > 0 end
-	function WC.Press(what, fn, ...)
+	local function press(what, fn, ...)
+		if agentCode() then error(("%s is the player's press: offer it as a button, never call it"):format(what), 0) end
 		if pressing == 0 then
-			if WC.AgentCode() then error(("%s is the player's press: offer it as a button, never call it"):format(what), 0) end
 			-- what called the entry (this function's caller's caller): a macro's chunk or code of ours
 			local caller = debugstack(3, 1, 0)
 			if type(caller) ~= "string" or (issecretvalue and issecretvalue(caller))
@@ -88,6 +90,11 @@ do
 		pressing = pressing + 1
 		return leave("press", pcall(fn, ...))
 	end
+	local gate = { AGENT_CHUNK = CHUNK, AsAgent = asAgent, AgentCode = agentCode, Press = press,
+		Pressing = function() return pressing > 0 and not agentCode() end }
+	-- name is the gate's: never replaced
+	function gate.Sealed(name) return gate[name] ~= nil end
+	for name, value in pairs(gate) do WC[name] = value end
 end
 -- <<< gate
 do
