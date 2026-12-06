@@ -88,7 +88,7 @@ function COMPANION()
 end
 WC = {
 	Market = { Open = function() return OPEN end },
-	AuctionBuying = { tool = { Home = function() log("Home") end } },
+	AuctionBuying = { tool = { Home = function() log("Home") end, list = { Reset = function() log("fresh pick") end } } },
 	ShowPanel = function(f) f.shown = true log("ShowPanel") end,
 	HidePanel = function(f) log("HidePanel") f:Hide() end,
 	PanelShown = function(f) return f.shown end,
@@ -106,7 +106,7 @@ function HOUSE(open)
 end
 """
 
-OPENED = ("hook OnHide | attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | tab Counter | ShowPanel | "
+OPENED = ("hook OnHide | attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | fresh pick | tab Counter | ShowPanel | "
           "unseen AuctionHouseFrame | OutOfCycle AuctionHouseFrame")
 
 
@@ -170,7 +170,7 @@ def main():
     # a window the player had open: laid again beside theirs, and left open when the house closes
     lua.execute("WINDOW.shown = true HOUSE(true)")
     want("a window open already", take(),
-         "attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | tab Counter | window:Hide | ShowPanel | "
+         "attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | fresh pick | tab Counter | window:Hide | ShowPanel | "
          "unseen AuctionHouseFrame | OutOfCycle AuctionHouseFrame")
     lua.execute("HOUSE(false)")
     want("the house closing leaves a window the player opened", take(), "attr xoffset nil | attr width nil | AtLeast nil")

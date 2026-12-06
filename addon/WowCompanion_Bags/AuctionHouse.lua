@@ -22,7 +22,9 @@ local stand = WC.StandIn({
 		local tool = WC.AuctionBuying.tool
 		if tool then
 			tool:Home()
+			-- a fresh page's pick: no row chosen, no place in the list remembered
 			tool.chosen = nil
+			tool.list:Reset()
 		end
 		WC.Companion.ShowTab("Counter")
 	end,

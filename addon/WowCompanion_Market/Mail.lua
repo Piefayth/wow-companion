@@ -100,7 +100,7 @@ function M.Text(m)
 	if t and t.sender == m.sender and t.subject == m.subject then return t.text end
 	local text = GetInboxText(m.index)
 	-- no answer yet is asked again at the next draw, never kept
-	if text then texts[m.index] = { sender = m.sender, subject = m.subject, text = text } end
+	if text and text ~= "" then texts[m.index] = { sender = m.sender, subject = m.subject, text = text } end
 	return text
 end
 
