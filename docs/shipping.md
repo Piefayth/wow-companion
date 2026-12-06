@@ -34,7 +34,7 @@ and their DLLs, and the empty folders player/ and models/.
 - `WowCompanion_Loot` (4 files): What your kills, skinning, gathering and fishing give, per creature, node and zone, from Harvest's records, for the Compendium, the tooltips and the agents.
 - `WowCompanion_Mailbox` (1 file): Messages from the companion, and conversation lines the game has not saved yet. Read at every load.
 - `WowCompanion_Market` (12 files): Every auction house listing at each full scan, so what sells can be worked out between scans; trading there, with a record of every buy, post and sale. Its prices are read on the Compendium's item pages and Market list.
-- `WowCompanion_Nav` (10 files): An arrow pointing the way to where the Compendium, Errands or the agents aim.
+- `WowCompanion_Nav` (12 files): An arrow pointing the way to where the Compendium, Errands or the agents aim.
 - `WowCompanion_Pins` (3 files): Pins on the minimap and the world map.
 - `WowCompanion_Travel` (4 files): Travel facts from the game client's own tables (flight paths and their times, boats' and zeppelins' courses, lifts, dungeon entrances), for finding the way.
 
