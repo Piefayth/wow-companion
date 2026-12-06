@@ -350,6 +350,12 @@ Style.CHORD = ("|T%sChord-6:%d:%d:0:0:64:64:0:64:%d:%d|t"):format(ART, GLYPH_SIZ
 -- there yet (DIM).
 -- In text, a short word for good or bad, colour-blind safe, and grey detail.
 Style.NAME = { 0.78, 0.69, 0.53 }
+-- A TRIAL, until the player picks on their screen (2026-12-05: "something about the stripes feels
+-- off"): how a panel's table (ToolPage's lines.cols) tells its groups apart. "band": every other
+-- group in a darker band across the panel; "inset": the same band set in from the panel's edges;
+-- "rule": no bands, the table in a container as a list's rows are, a hairline between groups. The
+-- two not picked leave with this switch.
+Style.TABLE = "band"
 Style.NAME_HL = { 0.91, 0.84, 0.67 }
 Style.NAME_LIT = { 0.98, 0.92, 0.78 }
 Style.LABEL = { 0.86, 0.76, 0.56 }
@@ -649,16 +655,17 @@ function Style.Pixel(region)
 end
 -- A one-pixel frame round anchor, drawn by owner: Style.Hairframe(owner, anchor, colour, out) ->
 -- its four lines (out: how far outside anchor); hair:Colour(r, g, b, a), hair:SetShown(on).
--- Its lines are a pixel of the scale they are shown at, measured again at every showing: one made
--- before its window took its scale stayed a little under a pixel, and such a line is not drawn at
--- all where its two edges round to the same pixel row (a container's foot missing under Collect,
--- its sides ending half way down that row: the player's shot, 2026-12-05).
+-- Its lines are a pixel of the scale they are shown at (measured again at every showing) and are
+-- never snapped to the pixel grid: snapped, the game drew some of them not at all (a container's
+-- foot under Collect, a top on Errands; measured live 2026-12-05 on the Counter: the missing foot
+-- painted red stayed unseen, a copy of it on another frame showed, and with its snapping off it
+-- drew as its siblings do; nothing lay over it, it was a pixel thick and no ancestor clipped it).
 function Style.Hairframe(owner, anchor, colour, out)
 	local hair = {}
 	out = out or 0
 	for i, side in ipairs({ { "TOPLEFT", "TOPRIGHT", -1, 1, 1, 1 }, { "BOTTOMLEFT", "BOTTOMRIGHT", -1, -1, 1, -1 },
 		{ "TOPLEFT", "BOTTOMLEFT", -1, 1, -1, -1 }, { "TOPRIGHT", "BOTTOMRIGHT", 1, 1, 1, -1 } }) do
-		local t = owner:CreateTexture(nil, "OVERLAY")
+		local t = Style.Unsnapped(owner:CreateTexture(nil, "OVERLAY"))
 		t:SetColorTexture(1, 1, 1, 1)
 		t:SetPoint(side[1], anchor, side[1], side[3] * out, side[4] * out)
 		t:SetPoint(side[2], anchor, side[2], side[5] * out, side[6] * out)

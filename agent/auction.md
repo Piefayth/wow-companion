@@ -22,7 +22,7 @@ addon code was answered). `C_Mail` is refused.
 `WCAHResults()` returns the last search's rows (name, item key, count, price).
 
 **Live listings** (what the house lists now; a scan or Blizzard's hourly snapshot is a past
-moment). Our pages read the house as the player uses them (Selling's row under the cursor,
+moment). Our pages read the house as the player uses them (Sell's row under the cursor,
 a Buy page, Buying's shelves and Find), one query at a time, and what they read is kept:
 - `WC.Trade.LiveText(itemID[, house])` (agent Lua, through the strip), asking the house
   nothing: the newest look of that item at that house (default the house open, else the
@@ -73,7 +73,7 @@ terms in `WC.BagsEval.Rule()`, default 1.25, 2 silver and the game's shortest le
 `press` with `times` 0 (each press posts the plan's first advised item through
 `WCAHPost`;
 `WCAuctionPost(key)` one kind, advised or not). Each press reads the bags and prices
-now: no reload. **The Companion window's Auction tab** opens on its Counter; its Selling is the same plan live
+now: no reload. **The Companion window's Auction tab** opens on its Counter; its Sell is the same plan live
 (`WC.AuctionPlan()`: to post, held back with why, posted this visit), beside each item its price
 history, the sellers up now with the asking price standing among them, how many units are ahead of
 it and how long they take to leave. Cross there posts the row (the cursor stays, so the next is under

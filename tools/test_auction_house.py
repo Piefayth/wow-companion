@@ -15,7 +15,7 @@ addon/WowCompanion_Bags/AuctionHouse.lua on a stand-in of the game, the window a
     house still open, ours stands in;
   - each opening asks theirs out of the cycle again;
   - a bag item used at the house (their unseen Sell tab takes and locks it): unlocked by the game's
-    call, Selling opened on its kind and the controller's focus given to our window, once a
+    call, Sell opened on its kind and the controller's focus given to our window, once a
     hand-over; never while ours does not stand in;
   - with no Companion window the file does nothing.
 """
@@ -142,11 +142,11 @@ def main():
     lua.execute("HOUSE(false)")
     want("the house's answer: given back, nothing closed twice", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel")
 
-    # a bag item used at the house: their unseen Sell tab took it; unlocked, and Selling on its kind
+    # a bag item used at the house: their unseen Sell tab took it; unlocked, and Sell on its kind
     lua.execute("HOUSE(true)")
     take()
     lua.execute("THEIRS_COMMODITY = LOC('Dew') LOCKED()")
-    want("a bag item used at the house: unlocked, Selling on it, the controller in our window", take(),
+    want("a bag item used at the house: unlocked, Sell on it, the controller in our window", take(),
          "unlock Dew | open selling kind:Dew | focus ours")
     lua.execute("LOCKED()")
     want("another lock change (a pick-up) is no hand-over", take(), "")

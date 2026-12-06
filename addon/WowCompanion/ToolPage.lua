@@ -11,7 +11,7 @@
 -- (a shelf of thousands): laid as numbers, frames only for those in view (Style.List).
 -- The page is one stop for Blizzard's cursor (held there, WC.HoldCursor, so it never wanders up onto
 -- the window's tabs) and walks its own: d-pad up and down along the rows, left and right the row's own
--- sideways value (Selling's price), cross the row's one thing, circle out. One cursor: the chosen row is
+-- sideways value (Sell's price), cross the row's one thing, circle out. One cursor: the chosen row is
 -- the one every press reads; a row that leaves gives the choice to the row now at its place
 -- (Style.List:Pick), so a press never acts on a row other than the one lit.
 --
@@ -43,7 +43,7 @@
 -- the row) },
 -- square = { words, fn }, step = fn(dir) (left and right), stepWords, menu = { { name, fn }, ... },
 -- more = { words, fn } (triangle, or a right click: the row's own second thing, a row whose cross
--- is taken: Selling's row posts, its Sell page is its more), number = { text, onClick, onWheel } (its
+-- is taken: Sell's row posts, its Sell page is its more), number = { text, onClick, onWheel } (its
 -- value a number in a field cell, Style.NumberField, before its right word), money = { copper, active, onCell,
 -- onWheel } (its value as a money field, Style.MoneyField, while it is being set), edit = { move =
 -- fn(dx, dy), leftRight, upDown (the legend's words) } (a row with more than one value to set: while
@@ -54,7 +54,7 @@
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Linked(came, place) a link from another tab: place pushed with that tab's place beneath it,
 -- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
--- reason's lines: { striped (a table: every other group of a run a shade darker, a line and the lines under it one group; a counted line's value is a third column), { text, value, count, kind, icon, bar, lit, mark, under (set in under the line it belongs to) } } (kind "head" a run's label, "title" the
+-- reason's lines: { cols (a table: { { title, small }, ... }, a line's `cells` its values by column, a head's `cols` naming them; Style.TABLE), striped (a table: every other group of a run a shade darker, a line and the lines under it one group; a counted line's value is a third column), { text, value, count, kind, icon, bar, lit, mark, under (set in under the line it belongs to) } } (kind "head" a run's label, "title" the
 -- Body face in gold, "dim" a caption, "good"/"bad" coloured; value in a column at the block's right; count
 -- a ladder's line: its price, its count in a column, its bar on a track), from tool.linesTop down in the
 -- picture column (under a picture of the panel's own, Errands' route); tool.chart (WC.Chart at the picture
@@ -76,6 +76,7 @@ local LIGHT, LIGHT_OFF = 22, 0.4 -- a light in the header band: its box, and how
 -- saturated blue (13,20,37 as sent) showed as royal blue on the TV, which no screen capture sees.
 local STRIPE = { 0.02, 0.031, 0.059, 0.5 }
 local UNDER = 14 -- a line under the one it belongs to (its `under`), set in
+local COL_GAP, TABLE_PAD = 12, 8 -- a table's columns apart; its words in from a container's or an inset band's edge
 local function lineParts(parent)
 	local f = { left = S.Font(parent, S.FONT.row), right = S.Font(parent, S.FONT.row) }
 	f.left:SetJustifyH("LEFT")
@@ -88,6 +89,9 @@ local function lineParts(parent)
 	f.stripe:SetColorTexture(STRIPE[1], STRIPE[2], STRIPE[3], STRIPE[4])
 	f.sum = S.Font(parent, S.FONT.row)
 	f.sum:SetJustifyH("RIGHT")
+	f.cells = {} -- a table line's cells, made as a table asks for them
+	f.rule = parent:CreateTexture(nil, "BACKGROUND", nil, 2)
+	f.rule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.3)
 	f.mark = parent:CreateTexture(nil, "ARTWORK")
 	f.mark:SetColorTexture(1, 1, 1, 1)
 	f.mark:SetWidth(2)
@@ -99,7 +103,8 @@ local function lineParts(parent)
 	return f
 end
 local function hideLine(f)
-	for _, k in ipairs({ "left", "right", "sum", "bar", "wash", "stripe", "mark", "vine" }) do f[k]:Hide() end
+	for _, k in ipairs({ "left", "right", "sum", "bar", "wash", "stripe", "mark", "vine", "rule" }) do f[k]:Hide() end
+	for _, c in ipairs(f.cells) do c:Hide() end
 	S.Icon(f.owner, f.icon)
 end
 
@@ -202,6 +207,13 @@ function WC.ToolPage(p, home, name, messages, events)
 	local pool = {} -- the picture column's lines
 	function tool:ShowChart(on) self.chart:SetShown(on and true or false) end
 	local probe = S.Font(detail, S.FONT.row)
+	local probeSmall = S.Font(detail, S.FONT.caption)
+	probeSmall:Hide()
+	local function wideSmall(text)
+		probeSmall:SetText(text or "")
+		return probeSmall:GetStringWidth()
+	end
+	local tableBoxes = {} -- a table's containers, one a run ("rule")
 	probe:Hide()
 	local function wide(text)
 		probe:SetText(text or "")
@@ -209,12 +221,12 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 	local layLines
 	-- how many lines the panel holds at a line's pitch (a place cuts what matters least to fit:
-	-- Selling's ladder its far rungs, so what the post pays never falls off the panel)
+	-- Sell's ladder its far rungs, so what the post pays never falls off the panel)
 	function tool:LinesFit() return math.floor(detail:GetHeight() / LINE_PITCH) end
 	function tool:Lines(list)
 		-- the chart over the lines takes the height they leave (a third of the panel, it left the
 		-- panel's lower half empty): the lines laid, then the chart sized and the lines laid under it;
-		-- where they leave it less than CHART_LEAST it gives way to them (at Medium Selling's facts
+		-- where they leave it less than CHART_LEAST it gives way to them (at Medium Sell's facts
 		-- ran on out of the panel under a chart that kept its third)
 		local fits = not self.linesTop and self.chart:IsShown()
 		if fits then self.chart:SetHeight(CHART_LEAST) end
@@ -237,6 +249,46 @@ function WC.ToolPage(p, home, name, messages, events)
 			if l.count then priceW, countW = math.max(priceW, wide(l.text)), math.max(countW, wide(l.count)) end
 		end
 		local countEnd = x0 + 10 + priceW + 16 + countW
+		-- a table (list.cols): each column as wide as its widest cell or its title, set from the
+		-- block's right; a line's words take what is left of them
+		local cols, mode = list.cols, list.cols and S.TABLE or nil
+		local pad = cols and mode ~= "band" and TABLE_PAD or 0
+		local colEnd, nameEnd = {}, nil
+		if cols then
+			local x = x0 + block - pad
+			for j = #cols, 1, -1 do
+				local w = wideSmall(cols[j].title)
+				for _, l in ipairs(list) do
+					local said = l.cells and l.cells[j]
+					if said then w = math.max(w, cols[j].small and wideSmall(said) or wide(said)) end
+				end
+				colEnd[j] = x
+				x = x - w - COL_GAP
+			end
+			nameEnd = x
+		end
+		local function cell(f, j, said, y, c, small)
+			local fs = f.cells[j]
+			if not fs then
+				fs = S.Font(parent, S.FONT.row)
+				fs:SetJustifyH("RIGHT")
+				f.cells[j] = fs
+			end
+			fs:SetFontObject(small and S.FONT.caption or S.FONT.row)
+			fs:ClearAllPoints()
+			fs:SetPoint("TOPRIGHT", parent, "TOPLEFT", colEnd[j], y - (small and S.Baseline(S.SIZE.row, S.SIZE.caption) or 0))
+			fs:SetText(said)
+			fs:SetTextColor(c[1], c[2], c[3], c[4] or 1)
+			fs:Show()
+		end
+		local boxes, boxTop = 0, nil
+		local function closeBox(bottom)
+			if not boxTop then return end
+			boxes = boxes + 1
+			tableBoxes[boxes] = tableBoxes[boxes] or S.Container(parent)
+			tableBoxes[boxes]:Set(x0, boxTop, block, boxTop - bottom)
+			boxTop = nil
+		end
 		local nth = 0 -- the line's group's place in its run, for a striped table
 		for i, l in ipairs(list) do
 			local f = pool[i]
@@ -249,6 +301,10 @@ function WC.ToolPage(p, home, name, messages, events)
 			local h
 			if kind == "head" then
 				nth = 0
+				if boxTop then
+					closeBox(y + 2)
+					y = y - 6
+				end
 				-- a run's label: small gold capitals on a thin vine; the first level with the rows' first
 				if i > 1 then y = y - 8 end
 				f.left:SetFontObject(S.FONT.caps)
@@ -274,11 +330,18 @@ function WC.ToolPage(p, home, name, messages, events)
 				f.vine:SetPoint("RIGHT", parent, "LEFT", (said ~= "" and not under) and (x0 + width - f.right:GetStringWidth() - 8) or (x0 + width), 0)
 				f.vine:Show()
 				h = under and 34 or 16
+				-- a table's label names its columns, the vine stopping short of them
+				if cols and l.cols then
+					for j, c in ipairs(cols) do cell(f, j, c.title, y - 1, S.CAPTION, true) end
+					f.vine:SetPoint("RIGHT", parent, "LEFT", nameEnd, 0)
+				end
+				if cols and mode == "rule" then h = h + 6 end
 			else
 				-- a panel's heading ("title") is the Body face in gold: Title is the band's alone
 				local font = kind == "dim" and S.FONT.caption or S.FONT.row
 				f.left:SetFontObject(font)
-				local lead = x0 + (l.count and 10 or 0) + (l.under and UNDER or 0)
+				local lead = x0 + pad + (l.count and 10 or 0) + ((l.under and not cols) and UNDER or 0)
+				if cols and mode == "rule" and not boxTop then boxTop = y + 6 end
 				if l.icon then
 					f.icon:ClearAllPoints()
 					f.icon:SetPoint("CENTER", parent, "TOPLEFT", lead + 9, y - 9)
@@ -287,7 +350,7 @@ function WC.ToolPage(p, home, name, messages, events)
 				end
 				f.right:SetFontObject(S.FONT.row)
 				f.right:ClearAllPoints()
-				f.right:SetPoint("TOPRIGHT", parent, "TOPLEFT", l.count and (countEnd + (l.under and UNDER or 0)) or (x0 + block), y)
+				f.right:SetPoint("TOPRIGHT", parent, "TOPLEFT", l.count and (countEnd + (l.under and UNDER or 0)) or (x0 + block - pad), y)
 				-- a counted line's own value past its columns, at the block's right
 				if l.count and l.value then
 					f.sum:ClearAllPoints()
@@ -300,7 +363,7 @@ function WC.ToolPage(p, home, name, messages, events)
 					or (l.value and l.value ~= "") and (f.right:GetStringWidth() + 14) or 0
 				f.left:ClearAllPoints()
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
-				f.left:SetWidth(math.max(40, (rw > 0 and block or width) - (lead - x0) - rw))
+				f.left:SetWidth(math.max(40, l.cells and (nameEnd - lead) or ((rw > 0 and block or width) - (lead - x0) - rw - pad)))
 				f.left:SetText(l.text or "")
 				local c = kind == "bad" and { 1, 0.5, 0.42 } or kind == "good" and { 0.55, 0.92, 0.55 }
 					or kind == "title" and S.GOLD or nil
@@ -312,15 +375,30 @@ function WC.ToolPage(p, home, name, messages, events)
 				else f.left:SetTextColor(S.PARCHMENT[1], S.PARCHMENT[2], S.PARCHMENT[3]) end
 				f.left:Show()
 				f.right:SetShown(rw > 0)
+				-- a table line's cells: the last column leads, the others a step quieter
+				if l.cells then
+					for j, c in ipairs(cols) do
+						if l.cells[j] then cell(f, j, l.cells[j], y, j == #cols and S.PARCHMENT or S.CAPTION, c.small) end
+					end
+				end
 				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())
 				local top, bottom = y + 3, y - h - 3
-				-- a line and the lines under it are one group, striped or not together; a total never
-				if not l.under then nth = nth + 1 end
-				if list.striped and nth % 2 == 0 and kind ~= "title" then
+				-- a line and the lines under it are one group, told apart together (a total is no group):
+				-- a band under every other one, across the panel or set in from its edges, or a
+				-- hairline over each but a run's first
+				local starts = not l.under and kind ~= "title"
+				if starts then nth = nth + 1 end
+				if list.striped and mode ~= "rule" and nth % 2 == 0 and kind ~= "title" then
+					local inset = mode == "inset" and TABLE_PAD / 2 or 0
 					f.stripe:ClearAllPoints()
-					f.stripe:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
-					f.stripe:SetSize(block, top - bottom)
+					f.stripe:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + inset, top)
+					f.stripe:SetSize(block - 2 * inset, top - bottom)
 					f.stripe:Show()
+				elseif cols and (kind == "title" or (mode == "rule" and starts and nth > 1)) then
+					f.rule:ClearAllPoints()
+					f.rule:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + pad, top)
+					f.rule:SetSize(block - 2 * pad, S.Pixel(parent))
+					f.rule:Show()
 				end
 				if l.bar then
 					f.bar:ClearAllPoints()
@@ -347,6 +425,8 @@ function WC.ToolPage(p, home, name, messages, events)
 			end
 			y = y - h - (kind == "title" and 12 or LINE_PITCH - 16)
 		end
+		closeBox(y + 2)
+		for j = boxes + 1, #tableBoxes do tableBoxes[j]:Hide() end
 		for i = #list + 1, #pool do hideLine(pool[i]) end
 		return y
 	end

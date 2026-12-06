@@ -23,7 +23,7 @@
 -- The house closing (walking away) closes ours when the house opened it. In a fight nothing of
 -- ours is asked: Blizzard's window shows, and ours stands in when the fight ends if the house is
 -- still open (the player: rare, and Blizzard's window showing then is fine).
--- A bag item used at the house goes to Selling (below): their unseen Sell tab never keeps it.
+-- A bag item used at the house goes to Sell (below): their unseen Sell tab never keeps it.
 -- With the agents off there is no Companion window: none of this runs.
 if not (WC.Companion and WC.Companion.window and WC.Companion.ShowTab) then return end
 
@@ -99,7 +99,7 @@ end
 -- to their Sell tab (ContainerFrame.lua), whose slot locks it (C_Item.LockItem) until the slot is
 -- emptied or the house closes. Unseen, the item only went grey (the player, 2026-12-05). So while
 -- ours stands in, what their slot was just handed is unlocked again by the game's own call, and
--- Selling opens with the cursor on that item's row and takes the controller. Their slot is read
+-- Sell opens with the cursor on that item's row and takes the controller. Their slot is read
 -- (its GetItem), never set;
 -- each hand-over is a location of theirs made for it, answered once.
 local answered = setmetatable({}, { __mode = "k" })

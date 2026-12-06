@@ -174,7 +174,7 @@ function B.Refused(err, names)
 	return key and B.REFUSED[key] or (key and ("The house says %s"):format(key)) or ("The house refused (%s)"):format(tostring(err))
 end
 
--- Selling's price along the ladder (the window design, 3.3: left and right put "yours" just under the
+-- Sell's price along the ladder (the window design, 3.3: left and right put "yours" just under the
 -- next seller up or down, past the ladder's ends onto the bottom and top of the usual band). The
 -- places a price can take: a copper under each other seller's price, and the usual band's two ends;
 -- sorted, distinct, over nothing.

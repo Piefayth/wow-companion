@@ -537,7 +537,7 @@ function P.list(set, arg, name) return { id = "list:" .. set .. ":" .. tostring(
 function P.thing(key) return { id = "thing:" .. key, kind = "thing", key = key } end
 function P.map(from) return { id = "map:" .. from.place.id, kind = "map", from = from } end
 -- a tool's place beneath a page it linked to (the window design, section 1: "Links between tabs"):
--- from = { key, tab (the tool's tab), trail (its crumbs: { "Auction", "Selling" }), back (puts the
+-- from = { key, tab (the tool's tab), trail (its crumbs: { "Auction", "Sell" }), back (puts the
 -- tool's tab back as it was) }. Never drawn: the stack's top is never it; popping to it hands the
 -- player back to the tool's tab and leaves the Compendium at Home.
 function P.tool(from) return { id = "tool:" .. from.key, kind = "tool", from = from } end
@@ -2692,7 +2692,7 @@ function M.itemSections(id)
 	local yoursRows = {}
 	local n = R.ItemCount(id)
 	if n and n > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bags", name = ("%d in your bags"):format(n), right = "", atlas = "bags-icon",
-		go = WC.Companion.CanOpen and WC.Companion.CanOpen("selling") and { kind = "link", open = "selling", arg = id, name = "Selling" } or nil } end
+		go = WC.Companion.CanOpen and WC.Companion.CanOpen("selling") and { kind = "link", open = "selling", arg = id, name = "Sell" } or nil } end
 	local T = WC.Trade
 	local up = 0
 	for _, a in pairs(T and T.Listings and T.Listings() or {}) do
@@ -5802,7 +5802,7 @@ function UI.cross()
 	local it = UI.items[UI.stops[UI.sel] or 0]
 	if not it then return end
 	if it.act then return it.act(rowOf(UI.sel)) end
-	-- a link to another tab (Auction's Selling on this item): that tab, this page beneath it
+	-- a link to another tab (Auction's Sell on this item): that tab, this page beneath it
 	if it.go and it.go.kind == "link" then
 		local top = nav:Top().place
 		return WC.Companion.Open(it.go.open, it.go.arg, { key = "compendium:" .. top.id, tab = "Compendium", trail = { "Compendium", M.name(top) },

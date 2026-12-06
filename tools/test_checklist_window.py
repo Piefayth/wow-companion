@@ -1716,16 +1716,16 @@ if WEST then
 end
 if WEST then
 	local backed = 0
-	local from = { key = "test:selling", tab = "Auction", trail = { "Auction", "Selling" }, back = function() backed = backed + 1 end }
+	local from = { key = "test:selling", tab = "Auction", trail = { "Auction", "Sell" }, back = function() backed = backed + 1 end }
 	C.OpenFrom(from, "npc:8")
 	frames(1)
 	local got = {}
 	for _, b in ipairs(UI.crumbs) do if b.shown then got[#got + 1] = b.text.text end end
 	local said = table.concat(got, " > ")
-	if said ~= "Auction > Selling > " .. M.name(nav:Top().place) then problem("a tool's link: the trail says %s", said) end
+	if said ~= "Auction > Sell > " .. M.name(nav:Top().place) then problem("a tool's link: the trail says %s", said) end
 	local back
 	for _, p in ipairs(page.pad.prompts()) do if p[1] == "PAD2" then back = p[2] end end
-	if back ~= "Selling" then problem("a tool's link: circle says %s, not the tool's place", tostring(back)) end
+	if back ~= "Sell" then problem("a tool's link: circle says %s, not the tool's place", tostring(back)) end
 	page.pad.circle()
 	frames(1)
 	if backed ~= 1 or nav:Depth() ~= 1 then problem("a tool's link: circle handed back %d times, the stack %d deep", backed, nav:Depth()) end

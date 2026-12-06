@@ -7,7 +7,7 @@ of the game's frames (luagame.strict: a method no frame has reads nil) and of Ma
 presses, then walks the jobs with the pad as the window would press it:
   - the Counter: its doors in a visit's order under "AT THE HOUSE" and "AT THE MAILBOX" labels, never
     a label as a stop; cross on a door goes in, the trail names where, circle names the Counter;
-  - post my stuff: on Selling cross is the secure post press of the row lit (WCAuctionPost with its
+  - post my stuff: on Sell cross is the secure post press of the row lit (WCAuctionPost with its
     kind), left and right move the price along the ladder of the other sellers, square holds a row
     back, a held row's cross only puts it back (never posts);
   - one cursor: a row that leaves gives the choice to the row now at its place, never the first;
@@ -258,7 +258,7 @@ MAILOPEN = false
 WC.Trade = {
 	-- a look of an item: the one a Buy page was given; else every item was looked at two minutes ago
 	-- (fresh enough to post against, too old to draw as live) until NOLOOKS says the house has not
-	-- been asked (Selling's row under the cursor then asks)
+	-- been asked (Sell's row under the cursor then asks)
 	Fresh = function(id, seconds)
 		if LOOK and LOOK.id == id then return LOOK end
 		if not NOLOOKS and not seconds then return { id = id, rows = {} } end
@@ -357,7 +357,7 @@ local function onScreen(...)
 	end
 	return table.concat(found, ",")
 end
--- into Selling
+-- into Sell
 PLAN = {
 	{ key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 },
 	{ key = "2318", id = 2318, link = "L2318", name = "Light Leather", q = 10, p = 110, post = true, deposit = 6 },
@@ -365,7 +365,7 @@ PLAN = {
 	{ key = "9", id = 9, name = "Old Boots", q = 1, p = 50, post = false, why = "keep: worn" },
 }
 tool:Draw()
-pad.move(0, 1) -- down to Selling
+pad.move(0, 1) -- down to Sell
 out.selling_prompt = prompt("PAD1")
 pad.cross()
 out.trail = header()
@@ -640,9 +640,9 @@ for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 
 -- the Counter's column beside Yours is a table: an item once with its listings under it and their
 -- sums, the sum of all that is up, then what sold and what it pays, summed apart; Yours lists the
 -- sold under their own label with no cancel
-LISTINGS = { { auction = 1, id = 4234, units = 10, each = 100, total = 1000, status = "active", left = 7000 },
+LISTINGS = { { auction = 1, id = 4234, units = 10, each = 180, total = 1800, status = "active", left = 7000 },
 	{ auction = 2, id = 3820, units = 5, each = 40, total = 200, status = "active", left = 7000 },
-	{ auction = 3, id = 4234, units = 4, each = 150, total = 600, status = "active", left = 7000 },
+	{ auction = 3, id = 4234, units = 4, each = 190, total = 760, status = "active", left = 7000 },
 	{ auction = 4, id = 4234, units = 2, each = 500, total = 1000, status = "sold", left = 1500 } }
 do
 	local real, said = tool.Lines, nil
@@ -652,9 +652,18 @@ do
 	tool:Draw()
 	tool.Lines = real
 	local t = {}
-	for _, l in ipairs(said or {}) do t[#t + 1] = (l.under and ">" or "") .. tostring(l.text) .. (l.count and " " .. l.count or "") .. (l.value and "=" .. l.value or "") end
+	for _, l in ipairs(said or {}) do t[#t + 1] = (l.under and ">" or "") .. tostring(l.text) .. (l.count and " " .. l.count or "") .. (l.cells and (" [" .. tostring(l.cells[1]) .. " " .. tostring(l.cells[2]) .. " " .. tostring(l.cells[3]) .. " " .. tostring(l.cells[4]) .. "]") or "") .. (l.value and "=" .. l.value or "") end
 	out.up_table, out.up_striped = table.concat(t, "|"), said and said.striped
 	out.yours_door = rowOf("yours").detail
+	local drawn = {}
+	for _, mode in ipairs({ "band", "inset", "rule" }) do
+		WC.Style.TABLE = mode
+		tool:Draw()
+		drawn[#drawn + 1] = mode
+	end
+	WC.Style.TABLE = "band"
+	tool:Draw()
+	out.table_modes = table.concat(drawn, ",")
 	pad.cross()
 	tool:Draw()
 	local labels = {}
@@ -1017,7 +1026,7 @@ local function timed(name, push)
 	if ms > 8 then slow[#slow + 1] = ("%s %.1f ms"):format(name, ms) end
 end
 timed("Counter", nil)
-timed("Selling", function() tool:Push(tool.items[2].go) end)
+timed("Sell", function() tool:Push(tool.items[2].go) end)
 timed("Buying", function() tool:Push(WC.AuctionBuying.front) end)
 timed("Buy page", function() tool:Push(WC.AuctionBuying.BuyPlace(4234)) end)
 -- the catalogue of the whole read, built ahead: no frame of its slices over the room (every item
@@ -1207,26 +1216,27 @@ def main():
     want("each run's container whole", o["containers"], "")
     want("what errands still want, a list's and one item's", o["wanted"], "2319x1,4234x3")
     want("the Buying door's count", o["buying_door"], "2 wanted")
-    want("beside Yours, a table: an item once, its listings under it with their sums, the totals apart",
+    want("beside Yours, a table: a line a price, the item's name once, each, up, ahead, asking; the totals apart",
          (o["up_table"], o["up_striped"]),
-         ("UP|Heavy Leather|>x10 100c=1000c|>x4 150c=600c|Stranglekelp|>x5 40c=200c|Total=1800c|SOLD|Heavy Leather x2=950c", True))
+         ("UP|Heavy Leather [180c 10 12 1800c]|> [190c 4 72 760c]|Stranglekelp [40c 5 first 200c]|Total=2760c|SOLD=pays|Heavy Leather [nil 2 nil 950c]", True))
+    want("the table drawn each way a group can be told apart", o["table_modes"], "band,inset,rule")
     want("a panel's label over nothing", o["up_empty"], "UP|none")
     want("Scan's panel: the house's reads, newest first, whose, how many items where kept",
          o["scan_panel"], "READS=items|60 min ago   hourly=7,000|2 h ago   scan=6,900|EARLIER=reads|25 h ago=2|3 d ago=1")
     want("the band at the house: its banner, the house's light on", o["band_house"], "nil Interface\\Icons\\INV_BannerPVP_01 true false")
     want("the band at the mailbox: the read's age and the banner, the mailbox's light on", o["band_mail"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false true")
     want("the band at neither: both lights off", o["band_neither"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false false")
-    want("the Yours door counts what sold", o["yours_door"], "3 up, 0 beaten, 1 sold")
+    want("the Yours door counts what sold", o["yours_door"], "3 up, 1 sold")
     want("Yours: the sold under their own label, what each pays, no cancel", o["yours_rows"],
-         "FIRST IN LINE:Heavy Leather x10:100c:Cancel|:Stranglekelp x5:40c:Cancel|:Heavy Leather x4:150c:Cancel|SOLD:Heavy Leather x2:950c:nil")
-    want("Selling's headings on screen", o["sell_labels_shown"], "TO POST,HELD BACK")
+         "BEATEN:Heavy Leather x10:180c:Cancel|:Heavy Leather x4:190c:Cancel|FIRST IN LINE:Stranglekelp x5:40c:Cancel|SOLD:Heavy Leather x2:950c:nil")
+    want("Sell's headings on screen", o["sell_labels_shown"], "TO POST,HELD BACK")
     want("no run of rows mixes pictures and glyphs", o["mixed"], "")
     want("Buying's headings on screen", o["front_labels_shown"], "THE HOUSE")
     want("the cursor held on the page's one stop", o["held"], True)
-    want("cross on Selling names it", o["selling_prompt"], "Selling")
-    want("the trail in Selling", o["trail"], "Counter  >  Selling")
-    want("circle in Selling names the Counter", o["back"], "Counter")
-    want("Selling's rows", o["sell_rows"], "sell:4234,sell:2318,sell:3820,sell:9")
+    want("cross on Sell names it", o["selling_prompt"], "Sell")
+    want("the trail in Sell", o["trail"], "Counter  >  Sell")
+    want("circle in Sell names the Counter", o["back"], "Counter")
+    want("Sell's rows", o["sell_rows"], "sell:4234,sell:2318,sell:3820,sell:9")
     want("a row to post: cross is the secure button", o["sell_button"], "WCToolCrossAuction")
     if not str(o["sell_words"]).startswith("Post for "):
         problems.append("a row to post: cross says %r, wanted 'Post for <sum>'" % o["sell_words"])
@@ -1254,7 +1264,7 @@ def main():
     want("the house throttled: the row says so, no press", (o["busy_right"], o["busy_button"]), ("House busy", None))
     want("a press that sent nothing: why, on the panel", o["refusal_shown"], True)
     want("triangle on a row names its Sell page", o["more_words"], "Set up")
-    want("the trail in a Sell page", o["sell_trail"], "Counter  >  Selling  >  Heavy Leather")
+    want("the trail in a Sell page", o["sell_trail"], "Counter  >  Sell  >  Heavy Leather")
     want("a Sell page's rows", o["sell_page"], "price,units,length,post")
     want("cross on Price sets it", o["set_words"], "Set")
     want("the money field's keys", o["edit_keys"], "Done|Coin|Fewer / more")
@@ -1262,7 +1272,7 @@ def main():
     want("up a silver more, right, down a copper fewer", o["coin_steps"], 289)
     want("the d-pad stays the row's own", o["edit_stays"], "price")
     want("circle is done with the field, never out of the page", o["edit_done"], True)
-    want("then circle names the place behind again", o["edit_back"], "Selling")
+    want("then circle names the place behind again", o["edit_back"], "Sell")
     want("a Sell page opens on its price", o["sell_first"], "price")
     want("right on Price: the next place up the ladder", o["page_up"], 190)
     want("left twice on Quantity", (o["page_units"], o["page_units_right"]), (18, "18 of 20"))
@@ -1276,7 +1286,7 @@ def main():
     want("words that are no number change nothing", o["typed_bad"], 12089)
     want("an unpriced kind's run", o["unpriced_label"], "NO PRICE")
     want("an unpriced row's cross is no secure press", o["unpriced_button"], None)
-    want("an unpriced row's cross opens its Sell page", o["unpriced_trail"], "Counter  >  Selling  >  Odd Trinket")
+    want("an unpriced row's cross opens its Sell page", o["unpriced_trail"], "Counter  >  Sell  >  Odd Trinket")
     want("no post with no price", o["unpriced_post"], None)
     want("a price typed: the post is pressable", o["priced_post"], "WCToolCrossAuction")
     want("a coin typed on an unpriced kind is its price", o["unpriced_typed"], 85)
@@ -1329,9 +1339,9 @@ def main():
     if o["collect_closed"] == "Take all":
         problems.append("Take all is offered with no mailbox open")
     want("Take all at an open mailbox", o["collect_open"], "Take all")
-    want("away: no secure press on Selling", o["away_button"], None)
+    want("away: no secure press on Sell", o["away_button"], None)
     if o["away_words"] and str(o["away_words"]).startswith("Post"):
-        problems.append("away from the house Selling still offers %r" % o["away_words"])
+        problems.append("away from the house Sell still offers %r" % o["away_words"])
     if o["away_buy"] and re.match(r"(Price|Buy)", str(o["away_buy"])):
         problems.append("away from the house the Buy page still offers %r" % o["away_buy"])
     want("the Scan door counts down", o["count_first"], "10 min ago   next in 12:34")
@@ -1399,7 +1409,7 @@ def main():
         print("FAIL", p)
     if problems:
         return 1
-    print("auction counter: doors, Selling, one cursor, held rows, the buy panel's one press, a listing's buy, a held cancel, collect and away all held")
+    print("auction counter: doors, Sell, one cursor, held rows, the buy panel's one press, a listing's buy, a held cancel, collect and away all held")
     return 0
 
 

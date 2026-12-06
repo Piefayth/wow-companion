@@ -7,7 +7,7 @@
 -- junk, keep, an upgrade, or held for a quest in the log) and it passes
 -- WC.BagsEval.Worth; at the house, one whose deposit it will not name stays.
 -- WCAuctionPost(key) posts one kind (nil: the plan's first worth posting) at the asking price
--- Selling set for it (WC.AuctionAsking), else the house's price, one
+-- Sell set for it (WC.AuctionAsking), else the house's price, one
 -- a press: PostItem/PostCommodity need a hardware press, so its callers are a
 -- /run macro the player presses and the Auction tab's secure Post button (the
 -- item the player is looking at). What the house cannot take (blocked) and what the
@@ -27,8 +27,8 @@ local E = WC.BagsEval
 local open = false
 local failed = {} -- kind -> true: refused this visit, passed over
 local posted = {} -- kind -> true: posted this visit
--- this visit's posts as they ended, newest last: { link, q, each, ok } (Selling's POSTED THIS VISIT);
--- the asking price each kind was set to on Selling (left and right along the ladder), kind -> each
+-- this visit's posts as they ended, newest last: { link, q, each, ok } (Sell's POSTED THIS VISIT);
+-- the asking price each kind was set to on Sell (left and right along the ladder), kind -> each
 local visit, asking = {}, {}
 -- the player's own for a kind this visit, set on its Sell page: how many a post lists, and its
 -- length (1..3); nil: the plan's

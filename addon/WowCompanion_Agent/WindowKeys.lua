@@ -9,7 +9,7 @@
 --   pad.square(), pad.squareLabel()
 --   pad.squareButton()             a secure button's name for square to click instead
 --                                  (a macro, which a protected call needs), or nil
---   pad.crossButton()              the same for cross (Auction's Selling posts with it)
+--   pad.crossButton()              the same for cross (Auction's Sell posts with it)
 --   pad.spot                       the page's details pane: square's action is also a
 --                                  button at its bottom left, in either mode (below)
 --   pad.first()                    the button the cursor goes to as the page comes up

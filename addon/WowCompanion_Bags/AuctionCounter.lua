@@ -1,8 +1,8 @@
 -- The Auction tab (player/research/window-information-design-2026-12-04.md, section 3): a counter,
 -- then a conveyor. Its front is the Counter: doors in the order a visit goes, each with the count
--- that says whether it needs opening (Scan, Selling, Yours, Buying at the house; Collect at the
+-- that says whether it needs opening (Scan, Sell, Yours, Buying at the house; Collect at the
 -- mailbox), and away from the house the same page answers "is it worth going", every number with its
--- age. Selling is the conveyor: the rows to post, cross posts the row (the player's press, the one
+-- age. Sell is the conveyor: the rows to post, cross posts the row (the player's press, the one
 -- post path: WCAuctionPost, Trade.lua's WCAHPost), left and right move its price along the ladder of
 -- the other sellers (AuctionBuy.lua's AskPlaces), square holds a row back or puts it back, and beside
 -- the rows the reason for the price: the chart with the asking price through it, the ladder, how many
@@ -10,7 +10,7 @@
 -- auctions with cancel (its cost said first); Collect what the mail holds of the house's (the mailbox's
 -- own while it is open, MailModel.lua); Buying is AuctionBuying.lua. Every place is on the tab's
 -- stack (WC.ToolPage), so the trail says where, circle says where it goes, and the cursor is the one
--- every press reads. A row's Sell page (triangle on Selling's row; cross on one the reads have no
+-- every press reads. A row's Sell page (triangle on Sell's row; cross on one the reads have no
 -- price for) is the post's own values, each a row: the price (stepped along the sellers, or set
 -- coin by coin in its money field), how many, how
 -- long, then the post; a post's states (reading the house, posting, the house's warning, its
@@ -99,7 +99,7 @@ local function reason(id, asking, lines, bare)
 	return lines
 end
 
--- Selling ---------------------------------------------------------------------------------------
+-- Sell ---------------------------------------------------------------------------------------
 -- the house's listings of an item, asked once a row wants them and none is fresh: one look out at
 -- a time (looks sent together lose answers, Trade.lua); the page draws again as it answers
 local asked
@@ -168,7 +168,7 @@ end
 
 -- One kind's Sell page: what its post is, each a row with its value (left and right change it; cross
 -- on Price sets it coin by coin, on Quantity types its number), then the post itself. The page of a row whose cross
--- is taken (Selling's row posts): triangle there; and the only way to post what the reads have no
+-- is taken (Sell's row posts): triangle there; and the only way to post what the reads have no
 -- price for.
 local WORTH = { 10000, 100, 1 } -- a gold, a silver, a copper
 local function sellPlace(key)
@@ -265,7 +265,7 @@ local function sellPlace(key)
 	return place
 end
 
--- Selling's rows share what they can (a bag of 120 kinds made three closures and three tables a row
+-- Sell's rows share what they can (a bag of 120 kinds made three closures and three tables a row
 -- at every draw: the collector's pauses, 9 ms, came from them): one press, one hold, one "Set up" for
 -- every row, each given the row it is pressed on; only the row under the cursor has words of its own
 local function postRow(it) WCAuctionPost(it.e.key) end
@@ -274,7 +274,7 @@ local HOLD = { words = "Hold back", fn = function(it) WC.AuctionMark(it.e.key, "
 local PUT_BACK = { words = "Put back", fn = function(it) WC.AuctionMark(it.e.key, "post") end }
 local SET_UP
 
-local selling = { id = "selling", title = "Selling", empty = "Nothing to sell",
+local selling = { id = "selling", title = "Sell", empty = "Nothing to sell",
 	icon = function() return SELLING_ICON end }
 function selling.head()
 	local n, total = 0, 0
@@ -461,22 +461,21 @@ function counter.items()
 	for _, e in ipairs(plan) do
 		if e.post then post, about = post + 1, about + (WC.AuctionAsking(e.key) or e.p) * e.q end
 	end
-	local active, beat, sold = 0, 0, 0
+	local active, sold = 0, 0
 	for _, a in ipairs(T().Listings()) do
 		if a.status == "active" then
 			active = active + 1
-			if beaten(a) then beat = beat + 1 end
 		elseif a.status == "sold" then
 			sold = sold + 1
 		end
 	end
 	local mine = {}
-	if active > 0 then mine[#mine + 1] = ("%d up, %d beaten"):format(active, beat) end
+	if active > 0 then mine[#mine + 1] = ("%d up"):format(active) end
 	if sold > 0 then mine[#mine + 1] = ("%d sold"):format(sold) end
 	local w = T().Waiting()
 	local out = { scanRow() }
 	out[1].label = "AT THE HOUSE"
-	out[#out + 1] = { key = "selling", name = "Selling", detail = post > 0 and ("%d to post"):format(post) or "none",
+	out[#out + 1] = { key = "selling", name = "Sell", detail = post > 0 and ("%d to post"):format(post) or "none",
 		right = post > 0 and money(about) or nil, icon = SELLING_ICON, go = selling, dim = post == 0 }
 	out[#out + 1] = { key = "yours", name = "Yours", detail = #mine > 0 and table.concat(mine, ", ") or "none",
 		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = #mine == 0 }
@@ -492,7 +491,7 @@ function counter.items()
 	return out
 end
 -- beside the doors, what is behind the one under the cursor (the Counter alone was barren, the
--- player, 2026-12-05): Scan's state, Selling's rows to post and their total, Yours' auctions up,
+-- player, 2026-12-05): Scan's state, Sell's rows to post and their total, Yours' auctions up,
 -- Buying's offers and wants, Collect's waiting mail; at most SHOWN of each
 local SHOWN = 8
 -- Each panel's label stands whether or not anything is under it; an empty run says so in one word.
@@ -544,11 +543,24 @@ function behind.selling(lines)
 	if n > 1 then lines[#lines + 1] = { text = "Total", value = money(total), kind = "title" } end
 	if n == 0 then none(lines) end
 end
--- a table: UP, each item once with its listings under it (how many at what each, the listing's
--- sum; a beaten one red) and the sum of all that is up; SOLD, each sale with what it pays and its
--- sum. Its two totals are apart: one is asked, the other is coming.
+-- How many units other sellers have up cheaper than a price of ours: the queue in front of it (the
+-- house fills the cheapest first). Being undercut is this player's way of posting, so it is said as
+-- a count, never as a fault. From the house's live look where there is one (ours told apart), else
+-- the newest read, which cannot tell our own cheaper lines from another's.
+local function ahead(id, each)
+	local n = 0
+	for _, r in ipairs((ladder(id))) do
+		if r.each < each and not r.mine then n = n + r.count end
+	end
+	return n
+end
+-- a table (the player, 2026-12-05: "an upgrade over what we have"): UP, a line for each price of an
+-- item, its name once: the price, how many are up at it, how many are ahead of it, what it asks in
+-- all; the sum of all that is up. SOLD apart, each sale with what it pays: one is asked, the other
+-- is coming.
+local UP_COLS = { { title = "each", small = true }, { title = "up" }, { title = "ahead" }, { title = "asking" } }
 function behind.yours(lines)
-	lines.striped = true
+	lines.striped, lines.cols = true, UP_COLS
 	local items, by, sold = {}, {}, {}
 	for _, a in ipairs(T().Listings()) do
 		if a.status == "sold" then
@@ -556,24 +568,31 @@ function behind.yours(lines)
 		elseif a.status == "active" then
 			local of = by[a.id]
 			if not of then
-				of = { id = a.id }
+				of = { id = a.id, at = {} }
 				by[a.id], items[#items + 1] = of, of
 			end
-			of[#of + 1] = a
+			local p = of.at[a.each]
+			if not p then
+				p = { each = a.each, units = 0 }
+				of.at[a.each], of[#of + 1] = p, p
+			end
+			p.units = p.units + a.units
 		end
 	end
 	-- what the panel has room for: the label, the total and a line for what is left out
 	local room, up, left = tool:LinesFit() - (#sold > 0 and #sold + 5 or 3), 0, 0
-	lines[#lines + 1] = { text = "UP", kind = "head" }
+	lines[#lines + 1] = { text = "UP", kind = "head", cols = true }
 	if #items == 0 then none(lines) end
 	for _, of in ipairs(items) do
-		local shown = #lines + 1 + #of <= room
-		if shown then lines[#lines + 1] = { text = itemName(of.id) or WAIT } else left = left + #of end
-		for _, a in ipairs(of) do
-			up = up + a.each * a.units
+		table.sort(of, function(a, b) return a.each < b.each end)
+		local shown = #lines + #of <= room
+		if not shown then left = left + #of end
+		for i, p in ipairs(of) do
+			up = up + p.each * p.units
 			if shown then
-				lines[#lines + 1] = { text = ("x%d"):format(a.units), count = money(a.each), value = money(a.each * a.units),
-					kind = beaten(a) and "bad" or nil, under = true }
+				local before = ahead(of.id, p.each)
+				lines[#lines + 1] = { text = i == 1 and (itemName(of.id) or WAIT) or "", under = i > 1,
+					cells = { money(p.each), WC.Style.Count(p.units), before == 0 and "first" or WC.Style.Count(before), money(p.each * p.units) } }
 			end
 		end
 	end
@@ -581,9 +600,9 @@ function behind.yours(lines)
 	if #items > 0 then lines[#lines + 1] = { text = "Total", value = money(up), kind = "title" } end
 	local coming = 0
 	for i, a in ipairs(sold) do
-		if i == 1 then lines[#lines + 1] = { text = "SOLD", kind = "head" } end
+		if i == 1 then lines[#lines + 1] = { text = "SOLD", value = "pays", kind = "head" } end
 		coming = coming + pays(a)
-		lines[#lines + 1] = { text = named(a), value = money(pays(a)) }
+		lines[#lines + 1] = { text = itemName(a.id) or WAIT, cells = { nil, WC.Style.Count(a.units), nil, money(pays(a)) } }
 	end
 	if #sold > 1 then lines[#lines + 1] = { text = "Total", value = money(coming), kind = "title" } end
 end
@@ -632,14 +651,14 @@ end
 if WC.Companion and WC.Companion.AddTab then
 	WC.Companion.AddTab("Auction", function(p)
 		-- what the tab's places show changes with the plans, the purchases and posts, the reads, the
-		-- errands (Buying's wanted), the house, the mail, the bags (Selling's rows) and the gold
+		-- errands (Buying's wanted), the house, the mail, the bags (Sell's rows) and the gold
 		tool = WC.ToolPage(p, counter, "Auction",
 			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN", "ERRANDS_CHANGED" },
 			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
 				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" })
 		tool.lights = lights
 		X.tool = tool
-		-- a link from the Compendium's item page into Selling with the cursor on that item
+		-- a link from the Compendium's item page into Sell with the cursor on that item
 		if WC.Companion.Opens then
 			WC.Companion.Opens("selling", function(key, came)
 				tool:Linked(came, selling)
