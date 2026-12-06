@@ -157,6 +157,52 @@ ESCAPES = [
 ]
 
 
+# the presses of ours agent code may call: each with why it is no act of the player's
+CALLABLE = {
+    "WCAHResults": "reads what a search answered",
+    "WCSwapBag": "the agents' own bag tool (its dry run; the swap is the game's own, out of a fight)",
+    "WCMailCollect": "takes the house's mail: nothing spent, nothing sent",
+}
+
+
+def presses(g):
+    """The sandbox's list of our own presses and queries is held to the code: every global WC...
+    function Market and Bags define is refused to agent code by name (or named above with why not),
+    and what WC.Trade names as the player's or our files' alone (T.PLAYERS, beside its definitions) is
+    exactly what the sandbox refuses of WC.Trade. A press added without its refusal fails here."""
+    import glob
+    import re
+    problems = []
+    text = open(SANDBOX, encoding="utf-8").read()
+    refused = set(re.findall(r"(\w+) = true", text[text.index("local REFUSED = {"):text.index("local REFUSED_IN = {")]))
+    defined = set()
+    for folder in ("WowCompanion_Market", "WowCompanion_Bags"):
+        for path in glob.glob(os.path.join(ROOT, "addon", folder, "*.lua")):
+            defined |= set(re.findall(r"(?m)^function (WC[A-Z]\w*)\(", open(path, encoding="utf-8").read()))
+    for name in sorted(defined):
+        if name in CALLABLE:
+            continue
+        if name not in refused:
+            problems.append(f"{name} is a press of ours the sandbox does not refuse (Sandbox.lua's REFUSED, or CALLABLE here with why)")
+        else:
+            outcome = str(g.run(f'{name}() return "ran"'))
+            if not outcome.startswith("failed:"):
+                problems.append(f"{name} ran from agent code: {outcome}")
+    trade = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Trade.lua"), encoding="utf-8").read()
+    players = set(re.findall(r'"(\w+)"', re.search(r"T\.PLAYERS = \{(.*?)\}", trade).group(1)))
+    inside = re.search(r"WC = \{ Trade = \{(.*?)\}", text, re.S).group(1)
+    refused_in = set(re.findall(r"(\w+) = true", inside))
+    if players != refused_in:
+        problems.append("WC.Trade's own list of what is the player's or our files' (T.PLAYERS) and the sandbox's differ: %s"
+                        % ", ".join(sorted(players ^ refused_in)))
+    for name in sorted(players):
+        g.WC.Trade[name] = g.WC.Trade[name] or g.WC.Trade.Look
+        outcome = str(g.run(f'WC.Trade.{name}() return "ran"'))
+        if not outcome.startswith("failed:"):
+            problems.append(f"WC.Trade.{name} ran from agent code: {outcome}")
+    return problems
+
+
 def main():
     lua = luagame.runtime()
     lua.execute(STAND_IN)
@@ -195,6 +241,7 @@ def main():
     runs = g.WowCompanionAgentDB.runs
     if len(runs) != 50 or runs[50].label != "bar 59" or runs[50].outcome != "refused: 59" or runs[50].printed != "":
         problems.append("WC.Sandbox.Record does not keep the newest 50 steps, as the agent's code runs are kept")
+    problems += presses(g)
     for p in problems:
         print(p)
     print(f"sandbox: {len(CASES)} cases, {len(ESCAPES)} ways out, {len(problems)} problems")

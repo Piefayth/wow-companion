@@ -31,8 +31,8 @@
 -- list is in, asked by us or not, and it is kept as read: g.bids(house).read = { at, full, rows =
 -- { { auctionID, id, link, left, minBid, bid (the high bid), buyout, mine (the high bid is the
 -- player's) } ... } }, the bus saying AH_BIDS. The first list in while our query is out is its
--- answer: ours goes out only into a ready throttle, which is ready once every message before it was
--- answered.
+-- answer for the pump's turn (ours goes out only into a ready throttle); what a list means for a bid
+-- never rests on whose answer it was (PurchaseModel's BidEnds reads only what a list names).
 -- What was read is kept: each look in g.looks(house)[as] (as: the item ID for its bare key, else
 -- "id:level:suffix"; the save, read back by Live at any time with its age), each browse's items for
 -- this visit.
@@ -80,6 +80,7 @@ function R.New(g)
 	                   -- .more: its next batch is to be asked; .token: the send its answer is awaited for
 	local nextBrowse   -- the newest browse asked while another query was out
 	local nextBids     -- the bids asked while another query was out: { ids, onDone = { fn ... } }
+	local nextOwned    -- the player's auctions are to be asked (m.Owned)
 	local browsed = {} -- itemID -> { up, low, at } this visit
 	local moved = -math.huge -- g.clock() when a query of ours last went out or was answered
 
@@ -170,6 +171,8 @@ function R.New(g)
 					or ("LOOK %s: the house did not answer in %d s."):format(tostring(o.look), R.ANSWER), l)
 			elseif o.bids then
 				endBids(o.bids, ("the house did not answer in %d s"):format(R.ANSWER))
+			elseif o.owned then
+				-- unanswered: nothing to tell (its list is read as OWNED_AUCTIONS_UPDATED says)
 			else
 				endBrowse(o)
 			end
@@ -204,6 +207,11 @@ function R.New(g)
 			out = { look = as, item = w.item, key = w.key }
 			w.sent = true
 			g.ah.SendSearchQuery(w.key, { { sortOrder = g.order.Price, reverseSort = false } }, true)
+			return sent()
+		end
+		if nextOwned then
+			out, nextOwned = { owned = true }, nil
+			g.ah.QueryOwnedAuctions({})
 			return sent()
 		end
 		if nextBids then
@@ -267,6 +275,14 @@ function R.New(g)
 		end
 	end
 
+	-- The player's own auctions asked of the house (QueryOwnedAuctions): through the same pump, one
+	-- query of ours at a time and only into a ready throttle (sent straight, half a second after the
+	-- house opened, it met Blizzard's own opening queries and ours); OWNED_AUCTIONS_UPDATED answers it
+	function m.Owned()
+		if not g.house() then return end
+		nextOwned = true
+		pump()
+	end
 	-- The player's bids asked of the house: ids, the auction IDs their bids were last on; onDone(why)
 	-- once the list is in (why nil) or with why not. One asked while another waits its turn takes its
 	-- place in the line, both askers told.
@@ -540,7 +556,7 @@ function R.New(g)
 			wipe(browsed)
 		elseif event == "AUCTION_HOUSE_CLOSED" then
 			local o, q, b = out, nextBrowse, nextBids
-			out, nextBrowse, nextBids = nil, nil, nil
+			out, nextBrowse, nextBids, nextOwned = nil, nil, nil, nil
 			if o and o.browse then dropBrowse(o.browse, "the auction house closed first") end
 			if o and o.bids then endBids(o.bids, "the auction house closed first") end
 			if b then endBids(b, "the auction house closed first") end
@@ -565,6 +581,12 @@ function R.New(g)
 				arm()
 			end
 			pump()
+		elseif event == "OWNED_AUCTIONS_UPDATED" then
+			if out and out.owned then
+				out = nil
+				moved = g.clock()
+				pump()
+			end
 		elseif event == "BIDS_UPDATED" then
 			if not g.house() then return end
 			readBids()

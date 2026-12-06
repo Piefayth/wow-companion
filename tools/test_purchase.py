@@ -41,7 +41,9 @@ function ah.GetItemKeyInfo(key) if not UNKNOWN then return { isCommodity = COMMO
 function ah.StartCommoditiesPurchase(id, n) log("Start", id) end
 function ah.ConfirmCommoditiesPurchase(id, n) log("Confirm", id) end
 function ah.CancelCommoditiesPurchase() log("Cancel") end
-function ah.PlaceBid(auction, total) log("Bid", auction) end
+function ah.PlaceBid(auction, total) log("Bid", auction) BID_SUMS[#BID_SUMS + 1] = total end
+BID_SUMS, READY = {}, true
+function ah.IsThrottledMessageSystemReady() return READY end
 function ah.GetQuoteDurationRemaining() return HELD end
 G = {
 	ah = ah, clock = function() return CLOCK end, gold = function() return GOLD end, open = function() return OPEN end,
@@ -62,7 +64,7 @@ DRIVER = MODEL + r"""
 M = WC.PurchaseModel.New(G)
 """
 
-ENDS = {"bought", "failed", "unavailable", "refused", "cancelled", "expired", "closed"}
+ENDS = {"bought", "bid", "failed", "unavailable", "refused", "cancelled", "expired", "closed"}
 RANK = {"asked": 1, "quoted": 2, "sent": 3}
 
 
@@ -160,20 +162,32 @@ local rec = {
 	{ ev = "bought", id = 10, units = 5, total = 55, commodity = true, at = 11 },
 }
 out.open = said(P.OpenBids(rec))
--- the house's whole list at Horde, asked of the bids open on auctions 1 and 2: 1 another's now, 2 gone
--- from it; the Neutral bid not its to end
-local asked = { [1] = rec[3], [2] = rec[2], [3] = rec[4] }
-local read = { full = true, rows = { { auctionID = 1, mine = false } } }
-out.ends = ends(P.BidEnds(rec, read, asked, "Horde"))
--- a list not whole ends nothing by what it lacks
-out.partial = ends(P.BidEnds(rec, { full = false, rows = { { auctionID = 1, mine = false } } }, asked, "Horde"))
--- still the player's: stays open; one not asked of: left alone though the list lacks it
-out.stays = ends(P.BidEnds(rec, { full = true, rows = { { auctionID = 1, mine = true } } }, { [1] = rec[3] }, "Horde"))
--- a bid made since the query went out (the query asked of the bid before it on that auction, outbid
--- then): the answer, read before the new bid, never ends it
-out.since = ends(P.BidEnds(rec, read, { [1] = rec[1], [2] = rec[2] }, "Horde"))
--- no list read: nothing ends
-out.unread = ends(P.BidEnds(rec, nil, {}, "Horde"))
+-- a list at Horde naming auction 1 with another's bid over ours: outbid. Auction 2, which it does not
+-- name, is ended by nothing (a list answers whoever asked: absence names no auction); the Neutral
+-- bid is not this house's
+local read = { at = 20, rows = { { auctionID = 1, mine = false, bid = 160 }, { auctionID = 3, mine = false, bid = 999 } } }
+out.ends = ends(P.BidEnds(rec, read, "Horde"))
+-- a list from before our bid (it names another's bid no higher than ours, which a bid must better): ends nothing
+out.stale = ends(P.BidEnds(rec, { at = 2, rows = { { auctionID = 1, mine = false, bid = 150 }, { auctionID = 2, mine = false, bid = 250 } } }, "Horde"))
+-- named the player's: stays open
+out.stays = ends(P.BidEnds(rec, { at = 20, rows = { { auctionID = 1, mine = true, bid = 150 } } }, "Horde"))
+-- an empty list, and none: nothing ends
+out.empty = ends(P.BidEnds(rec, { at = 20, rows = {} }, "Horde"))
+out.unread = ends(P.BidEnds(rec, nil, "Horde"))
+-- each open bid as the last list and the clock leave it: leading when the list, read since the bid,
+-- names it the player's; over once no auction of its time can still run (its gold then not counted),
+-- a bid nothing names again never ended by guess
+do
+	local rows, total = P.OpenBids(rec, 3 + 100, 100, { at = 20, rows = { { auctionID = 1, mine = true, bid = 150 } } })
+	local t = {}
+	for _, r in ipairs(rows) do t[#t + 1] = ("%d%s%s"):format(r.auction, r.leading and " leading" or "", r.over and " over" or "") end
+	out.states = table.concat(t, ", ") .. " =" .. total
+	-- a list read before the bid names nothing of it
+	rows = P.OpenBids(rec, 10, 100, { at = 2, rows = { { auctionID = 1, mine = true, bid = 150 } } })
+	out.before = tostring(rows[1].leading)
+	-- the house's word naming a bid that is over still ends it properly
+	out.late = tostring((P.BidNoticed(rec, "won", 2)))
+end
 -- the house's word with the auction's ID
 local ev, t, house = P.BidNoticed(rec, "won", 2)
 out.won = ("%s %s x%s %s auction %s won %s at %s"):format(tostring(ev), tostring(t and t.id), tostring(t and t.units), tostring(t and t.total),
@@ -198,9 +212,9 @@ def bid_record():
     o = dict(lua.execute(BIDS).items())
     for name, expect in (
             ("open", "1:150@Horde 2:300@Horde 3:50@Neutral =500"),
-            ("ends", "1 outbid 150, 2 gone 300"),
-            ("partial", "1 outbid 150"),
-            ("stays", ""), ("since", "2 gone 300"), ("unread", ""),
+            ("ends", "1 outbid 150"),
+            ("stale", ""), ("stays", ""), ("empty", ""), ("unread", ""),
+            ("states", "1 leading over, 2 over, 3 =50"), ("before", "false"), ("late", "bought"),
             ("won", "bought 20 x1 300 auction 2 won true at Horde"),
             ("outbid", "bidEnd outbid 150"),
             ("noID", "nil"), ("notOurs", "nil"), ("over", "nil"),
@@ -222,6 +236,36 @@ def scenarios():
     g.M.Event("BID_ADDED", 601)
     rec = [t for t in record(lua) if t.get("ev") == "bid"]
     check("the house took it: recorded as a bid, ended", len(rec) == 1 and rec[0].get("total") == 150 and g.M.Pending() is None)
+    # a bid or a listing's buy is sent only into a house that takes a message now: met busy, nothing is
+    # sent and nothing waits on an answer; ready again, the same press sends
+    lua = world()
+    g = lua.globals()
+    g.READY = False
+    g.M.Bid(601, 150, 9999, None)
+    g.M.BuyListing(602, 400, 9999)
+    check("the house busy: no bid, no listing's buy sent, none waiting", "Bid" not in calls(lua) and g.M.Pending() is None)
+    g.READY = True
+    g.M.Bid(601, 150, 9999, None)
+    check("ready again: the bid is sent", calls(lua).count("Bid") == 1)
+    # a bid that is no whole sum of copper sends nothing
+    lua = world()
+    g = lua.globals()
+    for bad in (0, -5, 1.5):
+        g.M.Bid(601, bad, 9999, None)
+    check("a bid of nothing, less, or a part of a copper: nothing sent", "Bid" not in calls(lua) and g.M.Pending() is None)
+    # at or over the buyout the house's own buyout is what is sent and recorded, a purchase, whatever
+    # was bid before on that auction
+    lua = world()
+    g = lua.globals()
+    g.M.Bid(601, 150, 9999, 1000)
+    g.M.Event("BID_ADDED", 601)
+    g.M.Bid(601, 1500, 9999, 1000)
+    check("over the buyout after a bid: the buyout sent (%s)" % list(g.BID_SUMS.values()), list(g.BID_SUMS.values()) == [150, 1000])
+    g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 601)
+    rec = record(lua)
+    check("and recorded a purchase at the buyout, naming its auction, never a second bid",
+          [(t.get("total"), t.get("auction")) for t in rec if t.get("ev") == "bought"] == [(1000, 601)]
+          and len([t for t in rec if t.get("ev") == "bid"]) == 1)
     # the house's other words that it took it: its notification BidPlaced (another notification never),
     # the auction's purchase completed; its refusal ends it refused; a gate refuses it before anything
     # is sent; a bid's words never end a buy sent

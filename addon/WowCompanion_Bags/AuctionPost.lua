@@ -37,7 +37,7 @@ local visit, asking = {}, {}
 -- a kind's starting bid this visit, set on its Sell page (copper a unit; nil: none, a buyout alone)
 local bids = {}
 function WC.AuctionBid(key, copper)
-	if copper ~= nil then bids[key] = copper or nil end
+	if copper ~= nil then bids[key] = copper and copper >= 1 and copper or nil end
 	return bids[key]
 end
 -- the player's own for a kind this visit, set on its Sell page: how many a post lists, and its

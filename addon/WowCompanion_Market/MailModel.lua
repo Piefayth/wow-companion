@@ -7,7 +7,7 @@
 -- WC.MailModel.Read(inbox) -> { rows = { { kind, name, id, units, money } }, money }: the house's
 --   mail in a mailbox as read: { { invoice ("seller", "buyer" or nil), returned (an auction's
 --   return by its subject), name (the invoice's item), count, money, items = { { id, n } } } }.
---   kind is "sold" (a seller's invoice: its money), "bought" (a buyer's: its items) or "back" (a
+--   kind is "sold" (a seller's invoice: its money), "outbid" (a bid's gold back), "bought" (a buyer's: its items) or "back" (a
 --   cancelled or expired post's return).
 -- WC.MailModel.Waiting(inbox, record, seen, mailAt, pays) -> { live, asOf, unknown, rows, money }:
 --   pays(total, house): what a recorded sale pays (WC.House.Pays), a mail's invoice saying its own.
@@ -26,6 +26,10 @@ function M.Read(inbox)
 	for _, m in ipairs(inbox or {}) do
 		if m.invoice == "seller" and (m.money or 0) > 0 then
 			out.rows[#out.rows + 1] = { kind = "sold", name = m.name, units = m.count, money = m.money }
+			out.money = out.money + m.money
+		elseif m.houseKind == "outbid" and (m.money or 0) > 0 then
+			-- a bid's gold back (no invoice in it: the house's by its subject)
+			out.rows[#out.rows + 1] = { kind = "outbid", name = m.subject, money = m.money }
 			out.money = out.money + m.money
 		elseif m.invoice == "buyer" or m.returned then
 			for _, it in ipairs(m.items or {}) do

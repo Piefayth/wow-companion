@@ -61,6 +61,10 @@ r = W({ { invoice = "seller", name = "Heavy Leather", count = 20, money = 3515, 
 	{ returned = true, items = { { id = 2318, n = 5 } } },
 	{ items = { { id = 1, n = 1 } } } }, rec, nil, 50)
 out.liveLive, out.live_, out.liveMoney = r.live, kinds(r), r.money
+-- an outbid's refund (the house's by its subject, no invoice): its gold waits with the house's
+r = W({ { houseKind = "outbid", subject = "Outbid on Tangy", money = 250, items = {} },
+	{ houseKind = "outbid", subject = "Outbid on Dew", money = 0, items = {} } }, rec, nil, 50)
+out.outbid, out.outbidMoney = kinds(r), r.money
 return out
 """
 
@@ -84,6 +88,8 @@ def main():
     want(o["liveLive"] is True, "at the mailbox the list is not the mailbox's own")
     want(o["live_"] == "sold:Heavy Leather:20 bought:4305:3 back:2318:5" and o["liveMoney"] == 3515,
          "at the mailbox the list is %r (%s)" % (o["live_"], o["liveMoney"]))
+    want(o["outbid"] == "outbid:Outbid on Tangy:nil" and o["outbidMoney"] == 250,
+         "an outbid's refund is not among what waits: %r (%s)" % (o["outbid"], o["outbidMoney"]))
     for p in problems:
         print("FAIL", p)
     if problems:

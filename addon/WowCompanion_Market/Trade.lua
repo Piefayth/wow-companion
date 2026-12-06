@@ -9,10 +9,10 @@
 --   bought    id, units, total, commodity, by; an item's also its auction and link, and won when it
 --             was a bid's win
 --   bid       id, total, auction, by: a bid the house took (the auction not yet won)
---   bidEnd    auction, id, total, how: an open bid over, not seen won ("outbid": the house's bids list
---             or its word said another's bid is the high one, the gold back by mail; "gone": no longer
---             among the player's bids in the house's whole list, outbid or over, which not seen: a
---             refund by mail, or a win). A bid won
+--   bidEnd    auction, id, total, how: an open bid ended by what named its auction ("outbid": the house's
+--             list named it with another's higher bid, or its word did; the gold back by mail). A bid
+--             nothing names again (its auction ended while away) is never ended by guess: it is over
+--             once no auction of its time can still run, its outcome not seen. A bid won
 --             is a `bought` naming its auction, with won (the house's word, AuctionWon with the auction's
 --             ID); WC.Trade.OpenBids(who) the bids still open and their sum (PurchaseModel's OpenBids)
 --   buy       buy (its number), step, id, units, by, ...: each step of one purchase (PurchaseModel.lua): asked
@@ -72,6 +72,9 @@
 --   WC.Trade.Bids(house) the player's bids as the house last listed them ({ at, rows }: ReadModel's;
 --     asked as the house opens and after each bid taken, our files' query alone, never agent code's);
 --     WC.Trade.OpenBids(who) -> { rows = { { auction, id, total, at, house } }, total } from the record
+-- T.PLAYERS names what here acts at the house or asks it anything: the player's press, or our own
+-- files, never agent code (the agents' sandbox refuses each: its list is held to this one by
+-- tools/test_sandbox.py, with every WC... press defined in these addons).
 -- Whether a press may act now is one question beside each, asked by the page for its row and by the
 -- press as its first line, so the two cannot disagree: WC.Trade.CanBuy(itemID, units, total, limit, auctionID),
 -- CanPost(item, units, each, length, bid), CanCancel(auctionID) -> true | false, why in a word ("Not here",
@@ -91,8 +94,8 @@ local commodity = {} -- itemID -> whether the house sells it by quantity
 local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach)
 local listed = {}    -- auctionID -> { id, buyout } seen in a search this visit
 local owned = {}     -- the player's listings as the house last sent them
-local function ask() if house then C_AuctionHouse.QueryOwnedAuctions({}) end end
-local bidsDue -- the house just opened: the player's bids are asked once their auctions have come
+local reads -- the reads of the house (below): every query of ours goes out through their pump
+local function ask() if house then reads.Owned() end end
 
 local function name(id) return select(2, C_Item.GetItemInfo(id)) or ("item " .. id) end
 -- never GetMoneyString: its coins are icons, which a strip read strips ("3 10" read as 3g10s)
@@ -209,14 +212,15 @@ end
 -- one listing at its buyout (its auction ID from a look this visit): a press; the answer is
 -- AUCTION_HOUSE_PURCHASE_COMPLETED, or the house's refusal (T.Refusal)
 function T.BuyListing(auctionID, buyout, itemID)
-	listed[auctionID] = nil -- ours: recorded by the purchase, not as a listing bought elsewhere
 	return purchase.BuyListing(auctionID, buyout, itemID)
 end
 
--- a bid on one auction, its buyout the house's own as this visit's search read it (none: a bid only)
+-- a bid on one auction, its buyout the house's own as this visit's search read it (none: a bid only).
+-- What the search read of the auction stays read whatever the press does (dropped at the press, a
+-- second bid at or over the buyout was sent as a bid of that sum, and a buyout in Blizzard's window
+-- after a bid of ours went unrecorded): a completion our own purchase answers is its record alone.
 function T.Bid(auctionID, amount, itemID)
 	local l = listed[auctionID]
-	listed[auctionID] = nil -- ours: recorded by the purchase
 	return purchase.Bid(auctionID, amount, itemID, l and l.buyout)
 end
 
@@ -234,7 +238,10 @@ local function onBuyEvent(event, a, b)
 		local key = a
 		for i = 1, C_AuctionHouse.GetNumItemSearchResults(key) do
 			local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
-			if r and r.buyoutAmount then listed[r.auctionID] = { id = key.itemID, buyout = r.buyoutAmount } end
+			-- its buyout, nil for an auction with none (the game says 0 or nothing)
+			if r and r.auctionID then
+				listed[r.auctionID] = { id = key.itemID, buyout = (r.buyoutAmount or 0) > 0 and r.buyoutAmount or nil }
+			end
 		end
 	end
 	local ours = purchase.Event(event, a, b)
@@ -242,7 +249,7 @@ local function onBuyEvent(event, a, b)
 		-- a listing seen this visit bought by Blizzard's window (ours is the purchase's own record)
 		local l = listed[a]
 		listed[a] = nil
-		if l and not ours then bought(l.id, 1, l.buyout, false, a) end
+		if l and l.buyout and not ours then bought(l.id, 1, l.buyout, false, a) end
 	end
 end
 local tick = CreateFrame("Frame")
@@ -259,7 +266,7 @@ end)
 -- house's throttle is ready (ReadModel.lua, where why). Agent code never calls them (Sandbox.lua); an
 -- agent reads what they hold with WC.Trade.Live / LiveText, and asks for a look through the channel
 -- (`wow-companion strip --look <id> ...`: the `look` message, below).
-local reads = WC.ReadModel.New({
+reads = WC.ReadModel.New({
 	ah = C_AuctionHouse, order = Enum.AuctionHouseSortOrder,
 	house = function() return house end,
 	home = function() return UnitFactionGroup("player") end,
@@ -314,21 +321,32 @@ T.Live, T.LiveText, T.LookText = reads.Live, reads.LiveText, reads.LookText
 -- a time), the auction IDs of the open bids made at this house given with it, and notes what the
 -- list ends (PurchaseModel's BidEnds); the bus says AH_BIDS as a list is kept and again as it is noted.
 T.Bids = reads.BidsRead
+-- the record's bids not ended (PurchaseModel's OpenBids): rows, each `leading` when the house's list
+-- as last read names it the player's, `over` when its auction can no longer run (the house's longest
+-- time left, as it last said it); total, the gold of those not over
 function T.OpenBids(who)
-	local rows, total = WC.PurchaseModel.OpenBids(trades(who))
+	local rows, total = WC.PurchaseModel.OpenBids(trades(who), time(), WowCompanionMarketDB.bidLongest, reads.BidsRead())
 	return { rows = rows, total = total }
 end
+-- Blizzard's own window asks of at most this many auctions (MaxNumActiveBidsTracked)
+local BIDS_ASKED = 100
 function T.AskBids()
 	if not house then return end
-	local at, ids, asked = house, {}, {}
-	for _, o in ipairs((WC.PurchaseModel.OpenBids(trades()))) do
-		if o.house == at then ids[#ids + 1], asked[o.auction] = o.auction, o.line end
+	local ids = {}
+	local rows = WC.PurchaseModel.OpenBids(trades(), time(), WowCompanionMarketDB.bidLongest)
+	-- the newest first, when there are more than the house is asked of
+	for i = #rows, 1, -1 do
+		local o = rows[i]
+		if o.house == house and not o.over and #ids < BIDS_ASKED then ids[#ids + 1] = o.auction end
 	end
-	reads.Bids(ids, function(why)
-		if why or house ~= at then return end
-		for _, e in ipairs(WC.PurchaseModel.BidEnds(trades(), reads.BidsRead(at), asked, at)) do note("bidEnd", e) end
-		WC.Send("AH_BIDS")
-	end)
+	reads.Bids(ids)
+end
+-- a list of the player's bids kept (ours asked, or Blizzard's own): what it names ended is noted
+local function onBidsList()
+	if not house then return end
+	local ends = WC.PurchaseModel.BidEnds(trades(), reads.BidsRead(house), house)
+	for _, e in ipairs(ends) do note("bidEnd", e) end
+	if #ends > 0 then WC.Send("AH_BIDS") end
 end
 -- The house's word on one auction of the player's bids (AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION:
 -- the notification, its text, the auction's ID), wherever the player stands: won, the bid is a
@@ -352,6 +370,8 @@ local function onBidNotice(kind, auction)
 	if ev == "bought" then WC.Send("AH_BOUGHT", t.id, 1) end
 	WC.Send("AH_BIDS")
 end
+
+T.PLAYERS = { "Buy", "BuyListing", "BuyEach", "Bid", "Cancel", "Look", "LookItem", "Browse", "AskBids" }
 
 -- An agent's ask (src/strip.rs's `strip --look`): { kind = "look", items = { itemID ... }, key }. The
 -- query goes out from this file, never agent code; the answer is a strip opening with the ask's key:
@@ -653,14 +673,16 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	if event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()
 		reads.Event(event)
-		-- the player's auctions asked, and their bids once that is answered (the house takes one
-		-- message at a time)
-		bidsDue = true
-		C_Timer.After(0.5, ask)
+		-- the house's longest time left, kept: a bid older than it is on no auction still running
+		local ok, _, longest = pcall(C_AuctionHouse.GetTimeLeftBandInfo, 3) -- the very long band, as Market's scans number them
+		if ok and type(longest) == "number" and longest > 0 then WowCompanionMarketDB.bidLongest = longest end
+		-- the player's auctions and bids asked, each in its turn (the reads' pump)
+		ask()
+		T.AskBids()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		purchase.Event("AUCTION_HOUSE_CLOSED")
 		reads.Event(event)
-		house, cancel, bidsDue = nil, nil, nil
+		house, cancel = nil, nil
 		wipe(skipped)
 		wipe(listed)
 	elseif event == "PLAYER_LOGIN" or event == "PLAYER_MONEY" then
@@ -676,17 +698,15 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 			WC.Send("AH_CANCEL")
 		end
 	elseif event == "OWNED_AUCTIONS_UPDATED" then
+		reads.Event(event)
 		onOwned()
-		if bidsDue then
-			bidsDue = nil
-			T.AskBids()
-		end
 	elseif event == "AUCTION_CANCELED" then
 		onCancelled()
 	elseif event == "AUCTION_HOUSE_AUCTIONS_EXPIRED" then
 		onExpired(a)
 	else
 		reads.Event(event, a)
+		if event == "BIDS_UPDATED" then onBidsList() end
 		onBuyEvent(event, a, b)
 	end
 end)

@@ -266,7 +266,7 @@ function inbox.head()
 	return gold(), more > 0 and ("%d of %d"):format(#list, #list + more) or "live"
 end
 -- away: what waits of the house's, as the mailbox was last read and the record says came since; read only
-local WAITING = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK" }
+local WAITING = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK", outbid = "OUTBID" }
 local function waitingRows(out)
 	local first = {}
 	for i, r in ipairs(WC.Mail.Waiting().rows) do
@@ -280,7 +280,8 @@ local function waitingRows(out)
 end
 -- the runs, each mail in the first it fits, the house's first; MAIL every other
 local KINDS = { { "SOLD", function(m) return m.invoice == "seller" or m.invoice == "seller_temp_invoice" end }, { "BOUGHT", function(m) return m.invoice == "buyer" end },
-	{ "CAME BACK", function(m) return m.returned and not m.invoice end }, { "MAIL", function() return true end } }
+	{ "CAME BACK", function(m) return m.returned and not m.invoice end }, { "OUTBID", function(m) return m.houseKind == "outbid" end },
+	{ "MAIL", function() return true end } }
 local function mailRow(m)
 	local first = m.items[1]
 	local row = { key = keyOf(m), icon = first and first.icon or m.icon, m = m,

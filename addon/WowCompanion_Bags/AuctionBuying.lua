@@ -1022,7 +1022,8 @@ function X.BuyPlace(id, opts)
 			-- house takes none; else the purchase path's own question
 			local highest = a.bidder ~= nil and a.bidder == UnitGUID("player")
 			local cost = outright and buyout or amount
-			press.press = { words = outright and "Buy" or "Bid", secure = true, hold = WC.HOLD,
+			-- held on the sum shown as the hold began (expect), let go once the house takes a message
+			press.press = { words = outright and "Buy" or "Bid", secure = true, hold = WC.HOLD, expect = cost, ready = T().Ready,
 				fn = function() WCAHBid(auctionID, amount, id) end }
 			press.cant = highest and "Yours" or least == 0 and "No bids" or select(2, T().CanBuy(id, 1, cost, cost, auctionID))
 			rows[2] = press
@@ -1062,7 +1063,8 @@ function X.BuyPlace(id, opts)
 					row.right = "Buying"
 					row.wait = true
 				elseif r.auctionID then
-					row.press = { words = "Buy", secure = true, hold = WC.HOLD, fn = function() WCAHBuyListing(r.auctionID, r.each, id) end }
+					row.press = { words = "Buy", secure = true, hold = WC.HOLD, expect = r.each, ready = T().Ready,
+						fn = function() WCAHBuyListing(r.auctionID, r.each, id) end }
 					row.cant = r.mine and "Yours" or select(2, T().CanBuy(id, 1, r.each, r.each, r.auctionID))
 				end
 				-- a listing that also takes bids: triangle is its Bid page

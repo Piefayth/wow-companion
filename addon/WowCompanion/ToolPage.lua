@@ -49,7 +49,8 @@
 -- lines tall, Style.AREA_LINES: typed with WC.ToolType's area box), go = place (cross pushes it; a chevron at its right),
 -- press = { words, fn, secure, macro (the press is that macro's text: an errand step's own button),
 -- before (fn(item), run as the secure button is clicked, just before its macro: an errand naming itself),
--- hold (seconds the press must be held, a fn's or a macro's: it acts on the release, its row charging
+-- expect (what a held press will do, a value: a bid's sum; the release does nothing when the row's
+-- press no longer says the same), hold (seconds the press must be held, a fn's or a macro's: it acts on the release, its row charging
 -- meanwhile and snapping to gold when it may be let go (Style.Charge), the legend's glyph
 -- Blizzard's press-and-hold ring filling meanwhile, with the mouse its foot button; let go early, nothing),
 -- ready (fn() -> whether what a hold acts on takes it now: held its time, it may be let go only once
@@ -1194,7 +1195,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			-- a row that cannot act now begins no hold: nothing fills for nothing
 			local press = it and pressOf(it)
 			local need = press and press.hold
-			tool.hold = need and { key = it.key, at = GetTime(), need = need, words = press.words, ready = press.ready } or nil
+			tool.hold = need and { key = it.key, at = GetTime(), need = need, words = press.words, ready = press.ready, expect = press.expect } or nil
 			if need then
 				WC.Send("LEGEND_HOLD", need, tool.hold)
 				tool:ShowHold()
@@ -1340,7 +1341,9 @@ function WCToolRelease(name)
 	if not tool then return end
 	local it = tool:Chosen()
 	local press = it and pressOf(it)
-	if tool:LetGo(it) and press and press.hold then
+	-- what the press said it would do as it began (press.expect: a bid's sum) is what its release does:
+	-- changed under the hold (the row drawn again: the least bid risen), the release does nothing
+	if tool:LetGo(it) and press and press.hold and press.expect == tool.hold.expect then
 		press.fn(it)
 		C_Timer.After(0.2, function() if tool.page.scroll:IsVisible() then tool:Draw() end end)
 	end

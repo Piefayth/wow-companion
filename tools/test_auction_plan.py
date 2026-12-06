@@ -139,6 +139,8 @@ def main():
     # a starting bid set on its Sell page goes with the post, and none again posts with none
     lua.execute('POSTS = {} WC.AuctionBid("Ring", 1200) WCAuctionPost("Ring") WC.AuctionBid("Ring", false) WCAuctionPost("Ring")')
     want("the kind's starting bid is the post's", list(lua.eval("POSTS").values()), ["Ring x1 at 5000 for 2 quiet bid 1200", "Ring x1 at 5000 for 2 quiet"])
+    # no bid of nothing is ever kept (0 is a value in Lua: it stood as a bid of 0c and refused the post)
+    want("a bid of nothing is none", lua.eval('WC.AuctionBid("Ring", 0)'), None)
 
     # held back and unpriced kinds are not posted by a press
     lua.execute('POSTS = {} HOUSE(true) WCAuctionPost("Heirloom") WCAuctionPost("Oddity")')

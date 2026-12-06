@@ -437,6 +437,8 @@ WC.Trade = {
 	Posting = function() return POSTING end, Posted = function() return POSTED end, PostRefusal = function() return REFUSAL end,
 	Listings = function() return LISTINGS or {} end,
 	Bids = function() return BIDS_READ end,
+	OpenBids = function() return { rows = OPEN_BIDS or {}, total = 0 } end,
+	AskBids = function() ASKED_BIDS = (ASKED_BIDS or 0) + 1 end,
 	Pending = function() return PENDING end, Refusal = function() return nil end,
 	CancelPurchase = function(why) CANCELLED = why end,
 	Me = function() return "Test Character" end, Record = function() return RECORD or {} end,
@@ -1105,6 +1107,25 @@ do
 	tool:Draw()
 	HOLD_CROSS(1)
 	out.bid_raised = PRESSED[#PRESSED]
+	-- the least bid risen under the hold (another's bid read while the key is held): the release does
+	-- nothing, never a bid of a sum the row did not show as the hold began; held again, it bids that sum.
+	-- And the hold waits on the house taking a message (its press's ready)
+	do
+		local hb = _G.WCToolHoldCounter
+		local n = #PRESSED
+		hb.scripts.PreClick(hb, "LeftButton", true)
+		local ready = tool.hold and tool.hold.ready ~= nil
+		LOOK.bids[1].minBid = 900
+		tool:Draw()
+		BASE = BASE + 1
+		hb.scripts.PreClick(hb, "LeftButton", false)
+		WCToolRelease("Counter")
+		local under = #PRESSED - n
+		HOLD_CROSS(1)
+		out.bid_under_hold = ("%d then %s, waits on the house %s"):format(under, tostring(PRESSED[#PRESSED]), tostring(ready))
+		LOOK.bids[1].minBid = 50
+		tool:Draw()
+	end
 	-- the high bid already yours, or a least bid of none: no bid (Blizzard's own rule)
 	UnitGUID = function() return "Player-1" end
 	LOOK.bids[1].bidder = "Player-1"
@@ -1262,7 +1283,7 @@ do
 		tool.chosen = key
 		tool:Draw()
 		tool.Lines = real
-		local t = { (said.striped and "striped" or "plain") .. " " .. (said.cols and (said.cols[1].title .. "," .. said.cols[2].title) or "no columns") }
+		local t = { (said.striped and "striped" or "plain") .. " " .. (said.cols and (said.cols[1].title .. (said.cols[2] and ("," .. said.cols[2].title) or "")) or "no columns") }
 		for _, l in ipairs(said) do
 			t[#t + 1] = (l.icon and "@" or "") .. tostring(l.text) .. (l.cells and ("[" .. tostring(l.cells[1]) .. " " .. tostring(l.cells[2]) .. "]") or "")
 				.. (l.value and "=" .. l.value or "")
@@ -1286,6 +1307,12 @@ do
 			{ auctionID = 501, id = 9999, link = "cinch-owl", bid = 120, minBid = 125, buyout = 900, left = 2, mine = true },
 			{ auctionID = 504, bid = 5, mine = true },
 			{ auctionID = 502, id = 4234, bid = 300, minBid = 305, mine = true } } }
+		-- the record's open bids: one the list names (shown as the list says), one it does not (not
+		-- seen), one over, one at another house
+		OPEN_BIDS = { { auction = 501, id = 9999, total = 120, at = NOW - 300, house = "Horde" },
+			{ auction = 600, id = 2318, total = 70, at = NOW - 3600, house = "Horde" },
+			{ auction = 601, id = 2318, total = 80, at = NOW - 99999, house = "Horde", over = true },
+			{ auction = 602, id = 2318, total = 85, at = NOW - 300, house = "Neutral" } }
 		tool:Draw()
 		out.bids_door = ("%s|%s"):format(door().detail, tostring(door().right))
 		out.bids_behind = tableOf("bids")
@@ -1308,12 +1335,16 @@ do
 		end
 		out.bids_panel = beside("bid:501") .. "|" .. tostring(ITEM())
 		out.bids_panel_outbid = beside("bid:503")
+		out.bids_panel_unseen = beside("bid:600")
+		ASKED_BIDS = 0
+		tool:Top().square.fn()
+		out.bids_refresh = ("%s %d"):format(tool:Top().square.words, ASKED_BIDS)
 		tool.chosen = "bid:501"
 		tool:Draw()
 		pad.cross()
 		out.bids_go = tool:Top().id
 		tool:Home()
-		BIDS_READ = nil
+		BIDS_READ, OPEN_BIDS = nil, nil
 		tool:Draw()
 	end
 	-- a read moved a price under the rule: nothing is to post, and the door and its panel say what Sell
@@ -2941,11 +2972,14 @@ def main():
         problems.append("fit: " + m)
     want("the Counter's doors, in a visit's order, Errands last", o["counter"], "scan,selling,yours,bids,buying,inbox,send,errands")
     want("the Bids door with no list read: none", o["bids_none"], "none|nil")
-    want("the Bids door: how many lead, how many are outbid, the gold on those that lead", o["bids_door"], "2 leading, 1 outbid|420c")
+    want("the Bids door: how many lead, how many are outbid, the gold on those that lead", o["bids_door"], "2 leading, 1 outbid, 1 not seen|420c")
+    want("a bid of the record the house's list does not name: its sum, its age, its outcome not seen (never guessed ended)",
+         o["bids_panel_unseen"], "Your bid=70c|Made=60 min ago|Outcome=not seen")
+    want("square asks the house for its list again", o["bids_refresh"], "Refresh 1")
     want("behind it: each run, the leading's total", o["bids_behind"],
-         "striped units,bid|LEADING|@Bandit Cinch[nil 120c]|@Heavy Leather[nil 300c]|Total=420c|OUTBID|@Light Leather[nil 90c]")
+         "striped bid|LEADING|@cinch-owl[120c nil]|@Heavy Leather[300c nil]|Total=420c|OUTBID|@Light Leather[90c nil]|NOT SEEN|@Light Leather[70c nil]")
     want("its page: the leading, then the outbid, each its item and high bid, its age in the band", o["bids_rows"],
-         "bid:501[LEADING] Bandit Cinch 120c,bid:502 Heavy Leather 300c,bid:503[OUTBID] Light Leather 90c|2 min ago")
+         "bid:501[LEADING] cinch-owl 120c,bid:502 Heavy Leather 300c,bid:503[OUTBID] Light Leather 90c,bid:600[NOT SEEN] Light Leather 70c|2 min ago")
     want("beside a bid: whose it is, the least next, the buyout, the time left; its item in the block", o["bids_panel"],
          "High bid=120c|Yours|Least bid=125c|Buyout=900c|Left=Long|cinch-owl")
     want("beside one outbid: another's", o["bids_panel_outbid"], "High bid=90c|Another's|Least bid=95c")
@@ -3268,6 +3302,8 @@ def main():
     want("a bid-only auction's Bid page: the bid from the least the house takes, then the bid", o["bid_page"], "amount=50c,place=50c")
     want("the bid is held", o["bid_button"], "WCToolHoldCounter")
     want("a tap bids nothing", o["bid_tapped"], 0)
+    want("the least bid risen under the hold: the release bids nothing; held again, the sum then shown", o["bid_under_hold"],
+         "0 then bid 601 900, waits on the house true")
     want("held, the bid is placed at its sum", o["bid_pressed"], "bid 601 50")
     want("the sum set coin by coin: a silver more", o["bid_raised"], "bid 601 150")
     want("the high bid already yours: no bid", o["bid_highest"], "true false")

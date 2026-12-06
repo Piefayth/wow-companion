@@ -91,6 +91,8 @@ function ah.HasFullBrowseResults() return browse.full end
 -- the player's bids as the house lists them: { auctionID, itemID, bid, bidder }; the IDs each query gave
 local bidList = {}
 function ah.QueryBids(sorts, ids) S.bidIDs = ids query("QueryBids") end
+function ah.QueryOwnedAuctions() query("QueryOwnedAuctions") end
+function S.owned() m.Owned() end
 function ah.GetNumBids() return #bidList end
 function ah.HasFullBidResults() return bidList.partial ~= true end
 function ah.GetBidInfo(i)
@@ -196,6 +198,18 @@ def bid_scenarios():
     S.bids(lua.table(501, 502))
     S.bids(lua.table(501, 502, 503))
     check("bids: wait behind the look out", calls(S) == ["SendSearchQuery"])
+    # the player's own auctions are asked through the same pump: in their turn, never into a busy house
+    S.owned()
+    check("owned: waits behind the look out", calls(S) == ["SendSearchQuery"])
+    S.commodity(2672, lua.table(lua.table(69, 40)), True)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2672)
+    check("owned: sent after the look's answer, alone", calls(S) == ["SendSearchQuery", "QueryOwnedAuctions"])
+    S.answer("OWNED_AUCTIONS_UPDATED")
+    check("owned: answered, the bids go out", calls(S) == ["SendSearchQuery", "QueryOwnedAuctions", "QueryBids"] and not violations(S))
+    lua, S = fresh_world()
+    a = S.look(2672)
+    S.bids(lua.table(501, 502))
+    S.bids(lua.table(501, 502, 503))
     S.commodity(2672, lua.table(lua.table(69, 40)), True)
     S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2672)
     check("bids: one query, after the look's answer", calls(S) == ["SendSearchQuery", "QueryBids"])

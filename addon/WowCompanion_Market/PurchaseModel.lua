@@ -45,16 +45,21 @@ WC.PurchaseModel = P
 
 local RANK = { looking = 1, asking = 1, priced = 2, sent = 3, ended = 4 }
 
--- The player's open bids, from the record alone (pure: a list of its lines in, nothing asked of the
--- game). A `bid` line opens the bid on its auction (a later one on the same auction is the bid there
--- now); it is over at a `bidEnd` line for that auction (how: "outbid", the house's list or its word
--- said another's bid is the high one), or at a `bought` line naming the auction (won, the house's word;
--- or bought out).
--- "gone": the auction is no longer among the player's bids in the house's whole list, outbid or over,
--- which not seen.
--- P.OpenBids(list) -> rows { auction, id, total, at, house, line (the record's own line) }, oldest
--- first, and their sum: the gold out on bids that may still win.
-function P.OpenBids(list)
+-- The player's bids, from the record (pure: its lines in, nothing asked of the game). A bid's end
+-- comes only from what names its auction, never from an auction's absence in a list (the house's
+-- list of bids answers whoever asked, with nothing saying whose answer it is: a bid it lacks may be
+-- one it was not asked of). A `bid` line opens the bid on its auction (a later one on the same
+-- auction is the bid there now). It ends at a `bidEnd` line for that auction ("outbid": the house's
+-- list named the auction with another's higher bid, or its word named it), or at a `bought` line
+-- naming the auction (won, by the house's word; or bought out). What nothing names is unknowable from
+-- here (the auction ended while away: won, the item comes by mail; or outbid unseen, the gold does):
+-- such a bid stays in the record, and is `over` once no auction it was bid on can still run (longest:
+-- the house's longest time left, seconds; its bid proves the auction ran at that time), then no gold
+-- of it is counted as out; a later word naming it still ends it properly.
+-- P.OpenBids(list, now, longest, read) -> rows { auction, id, total, at, house, line (the record's own
+-- line), over, leading (read, the house's list as last kept, names it as the player's bid at that sum
+-- or more, read since the bid) }, oldest first; and the sum of those not over: the gold that may be out.
+function P.OpenBids(list, now, longest, read)
 	local open, order = {}, {}
 	for _, t in ipairs(list) do
 		if t.auction then
@@ -66,34 +71,37 @@ function P.OpenBids(list)
 			end
 		end
 	end
+	local listed = {}
+	for _, r in ipairs(read and read.rows or {}) do listed[r.auctionID] = r end
 	local rows, total = {}, 0
 	for _, auction in ipairs(order) do
 		local t = open[auction]
 		if t then
 			open[auction] = nil
-			rows[#rows + 1] = { auction = auction, id = t.id, total = t.total, at = t.at, house = t.house, line = t }
-			total = total + t.total
+			local r = listed[auction]
+			local row = { auction = auction, id = t.id, total = t.total, at = t.at, house = t.house, line = t,
+				over = now ~= nil and longest ~= nil and t.at ~= nil and now >= t.at + longest or false,
+				leading = r ~= nil and r.mine == true and (r.bid or 0) >= t.total and read.at ~= nil and t.at ~= nil and read.at >= t.at or false }
+			rows[#rows + 1] = row
+			if not row.over then total = total + t.total end
 		end
 	end
 	return rows, total
 end
--- What a read of the house's bids list ends (read: ReadModel's { rows, full }; asked: auction ID ->
--- the open bid's record line when the query went out; house: where it was read): of the open bids
--- made at that house that are still the very bids asked of (one made since is none of this answer's:
--- it is not ended by a list read before it), one whose high bid is another's is "outbid"; one a whole
--- list no longer holds is "gone" (the house lists every bid the player leads, whoever asked, and
--- those asked of: outbid or over, which not seen); one the list holds as the player's stays open.
--- -> the `bidEnd` lines to note, { auction, id, total, how }
-function P.BidEnds(list, read, asked, house)
-	if not read then return {} end
+-- What a list of the player's bids ends (read: ReadModel's { rows }; house: where it was read): an
+-- open bid made at that house whose auction the list names with another's bid over it is "outbid".
+-- The other's bid being the higher is what makes the row news of this bid: a list from before the
+-- bid was made names a lower one (a bid must better the last), and ends nothing. A bid the list does
+-- not name is not ended by it. -> the `bidEnd` lines to note, { auction, id, total, how }
+function P.BidEnds(list, read, house)
+	local ends = {}
+	if not read then return ends end
 	local at = {}
 	for _, r in ipairs(read.rows) do at[r.auctionID] = r end
-	local ends = {}
 	for _, o in ipairs((P.OpenBids(list))) do
-		if o.house == house and asked[o.auction] == o.line then
-			local r = at[o.auction]
-			if r and not r.mine then ends[#ends + 1] = { auction = o.auction, id = o.id, total = o.total, how = "outbid" }
-			elseif not r and read.full then ends[#ends + 1] = { auction = o.auction, id = o.id, total = o.total, how = "gone" } end
+		local r = o.house == house and at[o.auction]
+		if r and not r.mine and (r.bid or 0) > o.total then
+			ends[#ends + 1] = { auction = o.auction, id = o.id, total = o.total, how = "outbid" }
 		end
 	end
 	return ends
@@ -206,6 +214,8 @@ function P.New(g)
 			return refuse(b.by, ("%s costs %s; you have %s."):format(g.name(b.id), g.coins(b.total), g.coins(g.gold())),
 				("costs %s, you have %s"):format(g.coins(b.total), g.coins(g.gold())))
 		end
+		-- a listing's buy (the second press of a looked-for item): into a ready house alone
+		if b.auctionID and not g.ah.IsThrottledMessageSystemReady() then return refused(b.by, b.id, BUSY) end
 		if not advance(b, "sent") then return end
 		step(b, "sent", { total = b.total, auction = b.auctionID })
 		if b.auctionID then g.ah.PlaceBid(b.auctionID, b.total) else g.ah.ConfirmCommoditiesPurchase(b.id, b.n) end
@@ -269,6 +279,10 @@ function P.New(g)
 		local by = g.by and g.by()
 		local ok, why = m.Can(id, 1, buyout, buyout, auctionID)
 		if not ok then return refused(by, id, why) end
+		-- sent only into a house that takes a message now (one sent into its throttle may be dropped,
+		-- and a purchase sent waits on an answer for good): the page's hold waits on it, a press that
+		-- meets it sends nothing
+		if not g.ah.IsThrottledMessageSystemReady() then return refused(by, id, BUSY) end
 		if m.buy then m.Cancel("another") end
 		local b = new(id, 1, nil, nil, true, "priced", nil, by)
 		b.auctionID, b.total = auctionID, buyout
@@ -280,8 +294,12 @@ function P.New(g)
 	function m.Bid(auctionID, amount, id, buyout)
 		if buyout and buyout > 0 and amount >= buyout then return m.BuyListing(auctionID, buyout, id) end
 		local by = g.by and g.by()
+		if type(amount) ~= "number" or amount < 1 or amount ~= math.floor(amount) then
+			return refuse(by, ("%s: %s is no bid in copper."):format(g.name(id), tostring(amount)), "no bid in copper")
+		end
 		local ok, why = m.Can(id, 1, amount, amount, auctionID)
 		if not ok then return refused(by, id, why) end
+		if not g.ah.IsThrottledMessageSystemReady() then return refused(by, id, BUSY) end
 		if m.buy then m.Cancel("another") end
 		local b = new(id, 1, nil, nil, true, "priced", nil, by)
 		b.auctionID, b.total, b.bid = auctionID, amount, true

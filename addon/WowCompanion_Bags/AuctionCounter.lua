@@ -316,7 +316,10 @@ local function sellPlace(key)
 		-- refuse ("No bid"), never a bid changed or dropped unasked.
 		if e.commodity == false and asking then
 			local bid = WC.AuctionBid(key)
-			local start = X.MoneyRow(tool_, "bid", "Starting bid", bid or asking, function(to) WC.AuctionBid(key, math.min(to, asking - 1)) end, bidCoin, {
+			local start = X.MoneyRow(tool_, "bid", "Starting bid", bid or asking, function(to)
+				-- under the buyout; a buyout of one copper leaves no bid under it
+				if asking > 1 then WC.AuctionBid(key, math.min(to, asking - 1)) end
+			end, bidCoin, {
 				right = bid and money(bid) or "none", stepWords = "None",
 				step = function(dir) if dir < 0 then WC.AuctionBid(key, false) end end })
 			start.e = e
@@ -525,29 +528,44 @@ end
 local BID_ICON = [[Interface\Icons\INV_Misc_Coin_04]]
 local bidsPlace = { id = "bids", title = "Bids", empty = "None", icon = function() return BID_ICON end }
 local function bidsRead() return T().Bids(house()) end
--- the list's rows that name their item, the player's first: -> leading, outbid
+-- the list's rows that name their item, the player's first; then the record's bids at this house the
+-- list does not name and that may still run (made through our press, their auction ended or outbid
+-- while away, or the list not asked since): what became of them is not known, and they are said so,
+-- never guessed ended. -> leading, outbid, unseen
 local function bidRuns()
 	local read = bidsRead()
-	local leading, outbid = {}, {}
+	local leading, outbid, unseen, named = {}, {}, {}, {}
 	for _, b in ipairs(read and read.rows or {}) do
+		named[b.auctionID] = true
 		if b.id then
 			local run = b.mine and leading or outbid
 			run[#run + 1] = b
 		end
 	end
-	return leading, outbid
+	for _, o in ipairs(T().OpenBids().rows) do
+		if o.house == house() and not o.over and not named[o.auction] then
+			unseen[#unseen + 1] = { auctionID = o.auction, id = o.id, bid = o.total, unseen = true, at = o.at }
+		end
+	end
+	return leading, outbid, unseen
 end
 function bidsPlace.head()
 	local read = bidsRead()
 	return gold(), read and ago(read.at) or "never read"
 end
+local BID_LABEL = { "LEADING", "OUTBID", "NOT SEEN" }
+local bidPages = {} -- itemID -> its Buy page (one a session: the amount set on its Bid page kept across draws)
 function bidsPlace.items()
+	-- square at the house: the house's list asked again (Market's one query at a time)
+	bidsPlace.square = open() and { words = "Refresh", fn = function() T().AskBids() end } or nil
 	local out = {}
 	for k, run in ipairs({ bidRuns() }) do
 		for i, b in ipairs(run) do
-			out[#out + 1] = { key = "bid:" .. b.auctionID, name = itemName(b.id) or WAIT, right = money(b.bid or 0),
-				icon = C_Item.GetItemIconByID(b.id), tip = b.link or "item:" .. b.id, b = b, go = X.BuyPlace(b.id),
-				label = i == 1 and (k == 1 and "LEADING" or "OUTBID") or nil }
+			bidPages[b.id] = bidPages[b.id] or X.BuyPlace(b.id)
+			-- its own version's name where the house gave its link (two versions of one item read alike)
+			out[#out + 1] = { key = "bid:" .. b.auctionID, name = b.link and C_Item.GetItemInfo(b.link) or itemName(b.id) or WAIT,
+				right = money(b.bid or 0), icon = C_Item.GetItemIconByID(b.id), tip = b.link or "item:" .. b.id, b = b, go = bidPages[b.id],
+				label = i == 1 and BID_LABEL[k] or nil }
 		end
 	end
 	return out
@@ -555,6 +573,11 @@ end
 function bidsPlace.panel(t, item)
 	local b = item and item.b
 	if not b then return t:Lines({}) end
+	if b.unseen then
+		-- a bid of the record the house's list does not name: its sum and age, and that no more is known
+		return t:Lines({ { text = "Your bid", value = money(b.bid or 0) }, { text = "Made", value = ago(b.at) },
+			{ text = "Outcome", value = "not seen" } })
+	end
 	local lines = { { text = "High bid", value = money(b.bid or 0) },
 		{ text = b.mine and "Yours" or "Another's", kind = b.mine and "good" or "bad" } }
 	if b.minBid then lines[#lines + 1] = { text = "Least bid", value = money(b.minBid) } end
@@ -667,11 +690,12 @@ function counter.items()
 		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = not here }
 	-- the player's bids as the house last listed them: how many lead, how many are outbid, the gold on
 	-- those that lead
-	local leading, outbid = bidRuns()
+	local leading, outbid, unseen = bidRuns()
 	local bidding, onBids = {}, 0
 	for _, b in ipairs(leading) do onBids = onBids + (b.bid or 0) end
 	if #leading > 0 then bidding[#bidding + 1] = ("%d leading"):format(#leading) end
 	if #outbid > 0 then bidding[#bidding + 1] = ("%d outbid"):format(#outbid) end
+	if #unseen > 0 then bidding[#bidding + 1] = ("%d not seen"):format(#unseen) end
 	out[#out + 1] = { key = "bids", name = "Bids", detail = #bidding > 0 and table.concat(bidding, ", ") or "none",
 		right = onBids > 0 and money(onBids) or nil, icon = BID_ICON, go = bidsPlace, dim = not here }
 	-- its count as its siblings': what other addons offer and what errands want (a door with no line
@@ -936,14 +960,18 @@ function behind.yours(lines)
 	if #sold > 1 then lines[#lines + 1] = { text = "Total", value = money(coming), kind = "title" } end
 end
 function behind.bids(lines)
-	itemTable(lines, "bid")
-	local function line(b) return itemLine(b.id, nil, nil, money(b.bid or 0)) end
-	local leading, outbid = bidRuns()
+	-- one column, the bid (an auction is one of its item)
+	lines.striped, lines.cols = true, { { title = "bid" } }
+	local function line(b)
+		return { text = b.link and C_Item.GetItemInfo(b.link) or itemName(b.id) or WAIT, icon = C_Item.GetItemIconByID(b.id), cells = { money(b.bid or 0) } }
+	end
+	local leading, outbid, unseen = bidRuns()
 	local sum = 0
 	for _, b in ipairs(leading) do sum = sum + (b.bid or 0) end
 	local runs = { { label = "LEADING", items = leading, pictured = true, line = line,
 		total = #leading > 1 and { text = "Total", value = money(sum), kind = "title" } or nil } }
-	if #outbid > 0 then runs[2] = { label = "OUTBID", items = outbid, pictured = true, line = line } end
+	if #outbid > 0 then runs[#runs + 1] = { label = "OUTBID", items = outbid, pictured = true, line = line } end
+	if #unseen > 0 then runs[#runs + 1] = { label = "NOT SEEN", items = unseen, pictured = true, line = line } end
 	layRuns(lines, runs)
 end
 function behind.buying(lines)
@@ -957,7 +985,7 @@ end
 function behind.inbox(lines)
 	itemTable(lines, "money")
 	local w = WC.Mail.Waiting()
-	local LABEL = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK" }
+	local LABEL = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK", outbid = "OUTBID" }
 	local function line(r) return itemLine(r.id, r.name, r.units or 1, r.money and r.money > 0 and money(r.money) or nil) end
 	-- a run a kind, in the order each kind first comes (the mail's rows keep the inbox's order: sold,
 	-- bought, sold made two runs of sales, and a low panel said "SOLD 1" of two)

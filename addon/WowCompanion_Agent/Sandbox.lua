@@ -101,6 +101,9 @@ local REFUSED = {
 	C_TradeInfo = true, C_Mail = true,
 	-- the auction presses: each acts only from the player's press (an offer's macro)
 	WCAHPost = true, WCAuctionPost = true, WCAHBuy = true, WCAHBuyEach = true, WCAHCancel = true,
+	WCAHPrice = true, WCAHBuyListing = true, WCAHBid = true,
+	-- a mail sent is the player's press too
+	WCMailSend = true,
 	-- a scan spends the server's one in 15 minutes across the account: the player's press too
 	WCMarketScan = true,
 	-- the aura container's setup: only Blizzard's untainted code may build aura display
@@ -137,7 +140,8 @@ local REFUSED_IN = {
 	C_Macro = { RunMacroText = true },
 	-- our own wrappers of those: the presses' and the scan's (refused above as globals), and the house
 	-- queries our pages send (ReadModel.lua: an agent asks for a look through the channel, `strip --look`)
-	WC = { Trade = { Look = true, Browse = true, AskBids = true, Buy = true, BuyListing = true, BuyEach = true, Cancel = true },
+	WC = { Trade = { Look = true, LookItem = true, Browse = true, AskBids = true, Buy = true, BuyListing = true, BuyEach = true,
+		Bid = true, Cancel = true },
 		Market = { Scan = true } },
 }
 
