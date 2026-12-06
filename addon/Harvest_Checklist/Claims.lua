@@ -294,13 +294,15 @@ end
 
 -- a loot source by EG Link's key ("npc:ID" a corpse, "npc:ID|spell:ID" skinning, "object:ID|spell:ID",
 -- "item:ID" a container, "|quest", "|group" and talent ranks after): { deaths, empty, unknown,
--- windows, items = { { item, drops, quantity } }, build, sources }
+-- windows, items = { { item, drops, quantity, shared (drops whose units went uncounted: quantity is
+-- the others') } }, build, sources }
 function Cl.Loot(key)
 	return cached("loot", key, function(f)
 		local deaths, empty, unknown, windows = f[1]:match("^(%d+),(%d+),(%d+),(%d+)$")
 		local items = {}
-		for it, d, q in (f[2] or ""):gmatch("(%d+),(%d+),(%d+)") do
-			items[#items + 1] = { item = tonumber(it), drops = tonumber(d), quantity = tonumber(q) }
+		for r in (f[2] or ""):gmatch("[^;]+") do
+			local it, d, q, s = r:match("^(%d+),(%d+),(%d+),?(%d*)$")
+			if it then items[#items + 1] = { item = tonumber(it), drops = tonumber(d), quantity = tonumber(q), shared = tonumber(s) or 0 } end
 		end
 		local side, id, rest = key:match("^(%a+):(%d+)(.*)$")
 		rest = rest or ""

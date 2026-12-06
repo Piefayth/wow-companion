@@ -361,9 +361,11 @@ class Pack:
                 l["copper"] += v.get("copper", 0)
                 l["copperWindows"] += v.get("copperWindows", 0)
                 for it, iv in (v.get("items") or {}).items():
-                    got = l["items"].setdefault(int(it), [0, 0])
+                    # drops, units, and the drops whose units went uncounted (a slot several sources shared)
+                    got = l["items"].setdefault(int(it), [0, 0, 0])
                     got[0] += iv.get("drops", 0)
                     got[1] += iv.get("quantity", 0)
+                    got[2] += iv.get("shared", 0)
                 l["build"], l["sources"] = bi, max(l.get("sources", 0), v.get("sources", 0))
             for key, v in (d.get("kills") or {}).items():
                 l = self.loot.setdefault(key, {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0,
@@ -442,7 +444,7 @@ class Pack:
         for i, t in sorted(self.trainer.items()):
             out["trainer"].append((i, "%s\t%s\t%s" % (";".join(t["rows"][s] for s in sorted(t["rows"])), t["build"], t["sources"])))
         for key, l in sorted(self.loot.items()):
-            looted = ";".join("%d,%d,%d" % (it, d, q) for it, (d, q) in sorted(l["items"].items()))
+            looted = ";".join("%d,%d,%d" % (it, d, q) + (",%d" % s if s else "") for it, (d, q, s) in sorted(l["items"].items()))
             out["loot"].append((key, "%d,%d,%d,%d\t%s\t%s\t%s" % (l["deaths"], l["empty"], l["unknown"], l["windows"],
                                                                   looted, l.get("build", ""), l.get("sources", ""))))
         # a thing's loot keys, each its way past the thing ("", "|group", "|spell:8613|quest"...): a

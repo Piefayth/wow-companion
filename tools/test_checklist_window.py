@@ -2024,10 +2024,12 @@ CompendiumEGLink.quest[778] = "Claimed Errand Two\t13\t9\t\t\t95\t\t\t\t\t\tA\t1
 -- corpses in groups a way of their own
 CompendiumEGLink.item[159] = "900\tnpc:901;npc:901|group;object:903;object:904;item:2589;fishing:" .. m .. ";fishing:" .. m .. "|luremaster:2"
 CompendiumEGLink.loot["npc:901|group"] = "3,0,0,3\t159,1,1\t1\t2"
-CompendiumEGLink.loot["npc:901"] = "5,0,0,5\t159,2,2\t1\t2"
+-- (the wolf's corpses: 12 died, 2 empty, 1 the game said nothing of; its two drops of 159 held 6)
+CompendiumEGLink.loot["npc:901"] = "12,2,1,5\t159,2,6\t1\t2"
 CompendiumEGLink.object[903] = "Claimed Clam\t3\t\t" .. m .. ",450,450\t\t\t1\t2"
 CompendiumEGLink.loot["object:903"] = "0,0,0,7\t159,1,1\t1\t2"
-CompendiumEGLink.loot["object:904"] = "0,0,0,3\t159,3,1\t1\t2"
+-- (three drops, one in a slot several shared: the other two held 4)
+CompendiumEGLink.loot["object:904"] = "0,0,0,3\t159,3,4,1\t1\t2"
 CompendiumEGLink.loot["item:2589"] = "0,0,0,4\t159,4,1\t1\t2"
 CompendiumEGLink.loot["fishing:" .. m] = "0,0,0,6\t159,2,2\t1\t2"
 CompendiumEGLink.loot["fishing:" .. m .. "|luremaster:2"] = "0,0,0,3\t159,1,1\t1\t2"
@@ -2044,7 +2046,7 @@ CompendiumEGLink.route[5] = "6,100////,95,5-6,1,2"
 CompendiumDropTables = { mob = {}, item = {}, repo = "valcheffnet/DropTables", commit = "c0ffee", built = 0, submissions = 1,
 	imports = { { id = "blackthornes-mit", name = "A beta harvest", licence = "MIT" } },
 	credit = "Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables; CC BY-SA 4.0" }
-CompendiumDropTables.mob[901] = "10	12	10,9,8,50,6	159,3,3			" .. m .. ",1260,10	" .. m .. ",10	2,10"
+CompendiumDropTables.mob[901] = "10	12	10,9,8,50,6	159,3,6			" .. m .. ",1260,10	" .. m .. ",10	2,10"
 CompendiumDropTables.mob[902] = "5	6	4,4,4,0,0	159,1,1	2	2934,2,2	" .. m .. ",1275,4	" .. m .. ",4	0,4"
 CompendiumDropTables.item[159] = "901;902	"
 CompendiumDropTables.item[2934] = "	902"
@@ -2531,7 +2533,28 @@ if not (flies and #flies.rows == 1 and flown:find("cflight:6", 1, true) and flow
 -- a seen thing: where other players saw it, hints beside its own places
 if #C.BookFind.othersAt(s8, MAP) ~= 1 then problem("the seen vendor's others' places: %d, want 1", #C.BookFind.othersAt(s8, MAP)) end
 -- Drop Tables' counts: their own sections beside EG Link's, the beta's share said, never summed
+-- drops a kill: others' corpses (EG Link's share with loot, a group's from the lone corpses), Drop
+-- Tables' killed and lootable, its coin; how many a drop held; none a kill where no kills are counted
+local _, theirDrops = rowsOf("npc:901", "Drops (others)")
+for _, want in ipairs({ "ckills:npc:901=9 of 11 with loot  1 not said", "item:159=2 of 5  33% a kill  3 each" }) do
+	if not theirDrops:find(want, 1, true) then problem("the wolf's Drops (others) lack %s: %s", want, theirDrops) end
+end
+local _, groupDrops = rowsOf("npc:901", "Drops, in groups (others)")
+for _, want in ipairs({ "ckills:npc:901|group=3 died", "item:159=1 of 3  27% a kill" }) do
+	if not groupDrops:find(want, 1, true) then problem("the wolf's Drops, in groups (others) lack %s: %s", want, groupDrops) end
+end
+local _, byWords2 = rowsOf("item:159", "Dropped by (others)")
+if not byWords2:find("2 of 5 looted  33% a kill  3 each", 1, true) then problem("item 159's Dropped by (others): %s", byWords2) end
+local _, fromWords = rowsOf("item:159", "Comes from (others)")
+if fromWords:find("a kill", 1, true) or not fromWords:find("ci:object:904=3 of 3 looted  2 each", 1, true) then
+	problem("item 159's Comes from (others), no kills there, a shared slot's units uncounted: %s", fromWords)
+end
 local _, dtDrops = rowsOf("npc:901", "Drops (Drop Tables)")
+for _, want in ipairs({ "cdt:kills=9 of 10 with loot", "cdt:coin=6c a kill  in 6 of 8 opened", "item:159=3 of 8  34% a kill  2 each" }) do
+	if not dtDrops:find(want, 1, true) then problem("the wolf's Drops (Drop Tables) lack %s: %s", want, dtDrops) end
+end
+local _, dtBy2 = rowsOf("item:159", "Dropped by (Drop Tables)")
+if not dtBy2:find("3 of 8 opened  34% a kill  2 each", 1, true) then problem("item 159's Dropped by (Drop Tables): %s", dtBy2) end
 if not dtDrops:find("=3 of 8", 1, true) then problem("the wolf's Drops (Drop Tables): %s", dtDrops) end
 local _, dtSrc = rowsOf("npc:901", "Source (Drop Tables)")
 if not dtSrc:find("cdt:beta=2 of 10 corpses", 1, true) then problem("the wolf's Source (Drop Tables): %s", dtSrc) end
