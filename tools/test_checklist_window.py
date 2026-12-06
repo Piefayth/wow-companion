@@ -2151,7 +2151,7 @@ if not ours:find("item:200=5c for 5", 1, true) then problem("the seen vendor's S
 if not ours:find("item:201=6c  not buyable then  starts a quest", 1, true) then problem("the seen vendor's Sells, a ware not buyable that starts a quest: %s", ours) end
 -- others' ware: what it costs besides coin and its stock
 local _, theirWares = rowsOf("npc:900", "Sells (others)")
-if not theirWares:find("Honored 25c for 5  2 |T1:0|t  10 |T1:0|t  limited, 7", 1, true) then problem("the claimed vendor's ware, its costs and stock: %s", theirWares) end
+if not theirWares:find("Honored 25c for 5  2 Claimed Clam Bag  10 Honor  limited, at most 7", 1, true) then problem("the claimed vendor's ware, its costs and stock: %s", theirWares) end
 -- an item only others' records name is found by its name, a row to its own page (Drop Tables' too)
 local FX = C.BookFind
 while C.BookNav:Depth() > 1 do UI.pop() end

@@ -1311,20 +1311,22 @@ function M.standingWith(npc)
 	local e = npc and book.npcs[npc]
 	return e and B.ReactionOf(e, me()) or nil
 end
--- what others' ware w costs: its coin at each standing (M.prices) and what it costs besides coin (an
--- item's or a currency's count and icon, as our own rows say a price in them)
+-- what others' ware w costs: its coin at each standing (M.prices) and what it costs besides coin, each
+-- by its count and its name ("2 Alterac Valley Mark of Honor": the game's, else the packs'), never a
+-- bare icon
 function M.wareCost(w, own)
 	local parts = { M.prices(w.cost, own, w.stack) }
 	for _, c in ipairs(w.costs or {}) do
-		local icon = c.item and R.ItemIcon(c.item) or c.currency and R.CurrencyIcon(c.currency)
-		parts[#parts + 1] = ("%d |T%s:0|t"):format(c.n, icon or NO_ICON)
+		local name = c.item and (R.ItemName(c.item) or C.Claims.ItemName(c.item)) or c.currency and R.CurrencyName(c.currency)
+		parts[#parts + 1] = ("%d %s"):format(c.n, name or (c.item and ("item %d"):format(c.item) or ("currency %d"):format(c.currency or 0)))
 	end
 	return join(parts, "  ")
 end
--- a limited ware: its most in stock when they read it ("limited, 5")
+-- a limited ware: the most any of them read in stock ("limited, at most 5": stockMax over every read,
+-- never the stock at one moment)
 function M.wareStock(w)
 	if not w.limited then return nil end
-	return w.stockMax and ("limited, %d"):format(w.stockMax) or "limited"
+	return w.stockMax and ("limited, at most %d"):format(w.stockMax) or "limited"
 end
 -- copper as a price of stack (a ware sold several at once: "10c for 5")
 function M.forStack(copper, stack)
