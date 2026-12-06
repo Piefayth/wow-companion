@@ -56,6 +56,7 @@ from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
+import items  # noqa: E402
 import market  # noqa: E402
 
 m = game.money  # every money value said, its coins named
@@ -83,27 +84,20 @@ def save(of, paper):
     os.replace(tmp, path(of))
 
 
-_VENDOR = {}
-
-
 def vendor(item):
-    if not _VENDOR:
-        import gamedata
-        _VENDOR.update({int(r["ID"]): int(r["SellPrice"] or 0) for r in gamedata.table("ItemSparse")})
-    return _VENDOR.get(item, 0)
-
-
-_NAMES = {}
+    """What a vendor pays for one; None when no source says."""
+    it = items.get(item)
+    return it.sell if it else None
 
 
 def name(item):
-    if not _NAMES:
-        _NAMES.update(market.item_names())
-    return _NAMES.get(item, f"item {item}")
+    return items.name(item) or f"item {item}"
 
 
 def deposit(item, units, length):
-    return max(1, int(vendor(item) * units * DEPOSIT[length]))
+    """The house's deposit, from the vendor price; None when no source says it."""
+    each = vendor(item)
+    return None if each is None else max(1, int(each * units * DEPOSIT[length]))
 
 
 def horde():
@@ -251,6 +245,8 @@ class Fund:
             if under:
                 return False, f"someone lists {under[0][1]} at {m(under[0][0])} each, under {m(t['each'])} (the scan of {when(scan['taken'])})"
             dep = deposit(item, t["units"], t["length"])
+            if dep is None:
+                return False, "its deposit is unknown: no source says its vendor price (tools/items.py)"
             if dep > self.gold:
                 return False, f"its deposit is {m(dep)} and the fund has {m(self.gold)}"
             self.gold -= dep

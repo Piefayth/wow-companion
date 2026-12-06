@@ -75,6 +75,7 @@ from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
+import items  # noqa: E402
 import market  # noqa: E402
 
 BASE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
@@ -677,21 +678,19 @@ LABELS = (("filled", "filled: bought out of an auction that stayed"),
 
 def gone(wanted, house=None, hours=24):
     house = house or game.house()
-    names = market.item_names()
-    by_name = {v.lower(): k for k, v in names.items()}
     hid = house_of(house)
     rows = departures(hid, time.time() - hours * 3600)
     rates, covered = demand(hid, hours)
     print(f"{house} ({hid}): the last {hours} h; a day = over the {covered:.1f} h of snapshot pairs spanning under "
           f"{LEAST['LONG'] // 3600} h (`demand`); the units below are of every pair")
     for w in wanted:
-        item = int(w) if w.isdigit() else by_name.get(w.lower())
+        item = int(w) if w.isdigit() else (items.named(w) or [None])[0]
         if item is None:
             print(f"== {w}: no item by that name")
             continue
         mine = [x for x in rows if x[5][1] == item]
         commodity = next((x[7] for x in mine if x[7] is not None), None)
-        print(f"== {names.get(item, item)} ({item})" + {True: ", a commodity", False: ", not a commodity (bought by pick)",
+        print(f"== {items.name(item) or item} ({item})" + {True: ", a commodity", False: ", not a commodity (bought by pick)",
                                                        None: ""}[commodity])
         if not mine:
             print("   nothing left")

@@ -15,7 +15,7 @@ last; else by skill and rank). With no filter it prints only the file's path and
                item a craft uses, the Salt Shaker), read live through the data strip (the
                running companion, out of a fight); its professions' ranks are printed
 
-The crafts are tools/gamedata.py's (`crafts`: every recipe of a profession that uses or makes
+The crafts are tools/recipes.py's (`crafts`: every recipe of a profession that uses or makes
 an item, and every item whose use makes one, the Salt Shaker). Per craft: spell, name, skill,
 learn (the rank the item teaching it or the item used needs, else the lowest a trainer Harvest
 saw asks; blank when neither says), yellow, grey, how (taught by an
@@ -49,9 +49,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auctions  # noqa: E402
 import farm  # noqa: E402
 import game  # noqa: E402
-import gamedata as gd  # noqa: E402
 import harvest  # noqa: E402
+import items  # noqa: E402
 import market  # noqa: E402
+import recipes  # noqa: E402
 
 COLUMNS = ("spell", "name", "skill", "learn", "yellow", "grey", "how", "cooldown_h", "shared", "makes",
            "makes_name", "qty", "out_floor_copper", "out_listed", "filled_day", "cheap_day", "dear_day", "alone_day",
@@ -87,7 +88,7 @@ def vendors():
     return out
 
 
-def reagent_cost(reagents, book, shops, names):
+def reagent_cost(reagents, book, shops):
     """(copper for one craft or None, the inputs as text)."""
     total, parts = 0, []
     for item, n in reagents:
@@ -101,7 +102,7 @@ def reagent_cost(reagents, book, shops, names):
             total, price, where = None, None, "?"
         if total is not None:
             total += price
-        parts.append("%s x%g %s%s" % (names.get(item, item), n, "" if price is None else game.money(price) + " ", where))
+        parts.append("%s x%g %s%s" % (items.name(item) or item, n, "" if price is None else game.money(price) + " ", where))
     return total, "; ".join(parts)
 
 
@@ -127,7 +128,7 @@ WowCompanion_Strip.Send(UnitName('player') .. '\\n' .. table.concat(o, '\\n'))
 def known(spells, items):
     """(the character's name and professions as text, {spell known, "i<item>" held}) read live
     through the strip."""
-    base = os.path.join(gd.HOME, "bin")
+    base = os.path.join(game.HOME, "bin")
     exes = sorted(os.path.join(base, d, f) for d in os.listdir(base) if d.startswith("companion-")
                   for f in os.listdir(os.path.join(base, d)) if f.startswith("companion-") and f.endswith(".exe"))
     if not exes:
@@ -146,7 +147,6 @@ def known(spells, items):
 # --- the table --------------------------------------------------------------------------------------
 
 def rows(house):
-    names = gd.names("item")
     trainers = harvest.trainers(harvest.read())
     lst = sorted((s for s in market.scans(int(time.time()) - 3 * 86400).values()
                   if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
@@ -158,21 +158,21 @@ def rows(house):
     dem, covered = auctions.demand(hid, HOURS) if hid else ({}, 0.0)
     shops = vendors()
     cut = market.CUT.get(house, 0.05)
-    return [row_of(c, book, dem, covered, shops, names, trainers, cut) for c in gd.crafts().values()], newest, covered
+    return [row_of(c, book, dem, covered, shops, trainers, cut) for c in recipes.crafts().values()], newest, covered
 
 
-def row_of(c, book, dem, covered, shops, names, trainers, cut):
+def row_of(c, book, dem, covered, shops, trainers, cut):
     """A craft's row: gamedata's craft priced on book {item: [(each, units)]}, its product's
     demand from dem (`demand`) over `covered` hours, vendors' shops (`vendors`), the house's cut."""
-    how = ["item %s (%s)" % (i, names.get(i, "?")) for i in c["taught"]]
+    how = ["item %s (%s)" % (i, items.name(i) or "?") for i in c["taught"]]
     taught = [(npc, t[int(c["spell"])]["rank"]) for npc, t in sorted(trainers.items()) if int(c["spell"]) in t]
     how += ["trainer npc %d (rank %s)" % t for t in taught]
     ranks = [rank for _, rank in taught if rank is not None]
     if c["acquire"] == "1":
         how.append("with the profession")
     if c["used"]:
-        how.append("using item %s (%s)" % (c["used"], names.get(c["used"], "?")))
-    cost, inputs = reagent_cost(c["reagents"], book, shops, names)
+        how.append("using item %s (%s)" % (c["used"], items.name(c["used"]) or "?"))
+    cost, inputs = reagent_cost(c["reagents"], book, shops)
     row = dict(spell=c["spell"], name=c["name"], skill=c["skill"] or ("item" if c["used"] else ""),
                used=c["used"], learn=c["learn"] if c["learn"] is not None else min(ranks, default=None), yellow=c["yellow"], grey=c["grey"], how="; ".join(how) or "none seen",
                cooldown_h=float("%.3g" % (c["cooldown"] / 3.6e6)) if c["cooldown"] else None, shared=c["shared"],
@@ -180,7 +180,7 @@ def row_of(c, book, dem, covered, shops, names, trainers, cut):
     if c["makes"]:
         (item, qty), = c["makes"]
         lv = book.get(int(item), [])
-        row.update(makes=item, makes_name=names.get(item, "?"), qty=qty,
+        row.update(makes=item, makes_name=items.name(item) or "?", qty=qty,
                    out_floor_copper=lv[0][0] if lv else None, out_listed=sum(n for _, n in lv),
                    **auctions.demand_row(dem.get(int(item)), covered))
         if cost is not None and lv:

@@ -48,13 +48,14 @@ answered by their tool below.
   auction IDs prove, the reagents' cost through the book or a vendor, margin per craft and
   per day of cooldown), filtered and sorted on any column: `crafts.py [--skill] [--rank]
   [--min-demand] [--known] [--sort]`.
-- Is an item really in Forever? `items.py <item>` (live, refused, silent, shipped-unasked): the
-  client's shipped tables miss server hotfixes and include withheld items, so check it before
-  naming any item to the player; only `live` is in the game.
-- What is this item for, and what makes it? `gamedata.py uses <item>`, `gamedata.py makes
+- Is an item really in Forever, and what is it? `items.py <item>` (live, refused, silent,
+  shipped-unasked; its name, quality, levels, class, prices): the client's shipped tables miss
+  server hotfixes and include withheld items, so check it before naming any item to the player;
+  only `live` is in the game. In Python, `import items` (`items.get`, `.name`, `.state`, `.named`).
+- What is this item for, and what makes it? `recipes.py uses <item>`, `recipes.py makes
   <item>`; a recipe or item from the game's own tables (skill, reagents, how many it makes,
-  its cooldown, what teaches it, bind, vendor price): `gamedata.py recipe <name>`,
-  `gamedata.py item <name>`.
+  its cooldown, what teaches it, bind, vendor price): `recipes.py recipe <name>`,
+  `recipes.py item <name>`.
 - Does it sell, and at what price? What left the house hour by hour, split by what the
   auction IDs prove (bought, cancelled, unproven): `auctions.py gone <item>` (on any of
   the three houses); every item in one file with that split: `market.py board`; one item's

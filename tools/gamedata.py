@@ -1,19 +1,5 @@
 """The game's own data tables for Forever, offline: what the client itself knows.
 
-    python -I tools/gamedata.py recipe <spell id | name>    a craft: skill line, colour ranks,
-                                                            reagents, what it makes and how many,
-                                                            its cooldown (and the category sharing
-                                                            it), the item that teaches it (its skill
-                                                            need, bind, price) or that none does,
-                                                            and the trainers seen teaching it (see
-                                                            below); an item whose use makes
-                                                            something (the Salt Shaker) is a craft
-    python -I tools/gamedata.py uses <item id | name>       every craft that uses the item, each as
-                                                            `recipe` prints it
-    python -I tools/gamedata.py makes <item id | name>      every craft that makes the item
-    python -I tools/gamedata.py item <item id | name>       an item's skill need, bind, prices, the
-                                                            spells it casts or teaches, and the
-                                                            vendors seen selling it
     python -I tools/gamedata.py table <Table> [col=value]   any table's rows, filtered
     python -I tools/gamedata.py build                       the build in use and where it is cached
 
@@ -22,25 +8,30 @@ The tables are the client's DB2s for product wowf as wago.tools serves them as C
 build into %LOCALAPPDATA%\\wow-companion\\gamedata\\<build>\\ and read from there after.
 The build is the game's own, from its last export, else wago's newest for wowf.
 
+The server changes some rows by hotfix; the client keeps what it was sent in its own cache,
+Cache/ADB/<locale>/DBCache.bin (`hotfixes`), each row in its table's layout for the cache's build
+(`layout`: the client's file formats as wowdev's WoWDBDefs documents them,
+https://github.com/wowdev/WoWDBDefs, fetched once a table into gamedata\\dbd\\). Items are
+tools/items.py's: every item question goes there. Crafts are tools/recipes.py's.
+
 What the client does not hold is the server's: which NPC trains, sells or drops a thing.
-Those come from what was seen: Harvest's journal (tools/harvest.py: every trainer and vendor
-the player opened, by npc ID), other players' records (EG Link's and Forever Drop Tables', the
-Compendium's claims), Wowhead's Forever data (https://nether.wowhead.com/forever/tooltip/<kind>/<id>).
-This tool says so rather than guess.
+Those come from what was seen: Harvest's journal (tools/harvest.py), other players' records
+(EG Link's and Forever Drop Tables', the Compendium's claims).
 """
 import csv
 import json
 import os
 import re
+import struct
 import sys
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
-import harvest  # noqa: E402
 
 HOME = os.path.join(os.environ.get("LOCALAPPDATA", "."), "wow-companion")
 UA = {"User-Agent": "wow-companion gamedata"}
+DBD = "https://raw.githubusercontent.com/wowdev/WoWDBDefs/master/definitions/%s.dbd"
 csv.field_size_limit(1 << 30)
 
 
@@ -80,13 +71,6 @@ def table(name, locale=None):
         return list(csv.DictReader(f))
 
 
-def item_names(ids):
-    """{ item: its name } for ids, as the client's ItemSparse names them (Display_lang); an item the
-    table lacks is left out"""
-    want = set(ids)
-    return {int(r["ID"]): r["Display_lang"] for r in table("ItemSparse") if int(r["ID"]) in want and r.get("Display_lang")}
-
-
 def by(rows, col):
     out = {}
     for r in rows:
@@ -94,30 +78,8 @@ def by(rows, col):
     return out
 
 
-def names(kind):
-    if kind == "spell":
-        return {r["ID"]: r["Name_lang"] for r in table("SpellName")}
-    return {r["ID"]: r["Display_lang"] for r in table("ItemSparse")}
-
-
-def resolve(kind, what):
-    if what.isdigit():
-        return [what]
-    want = what.lower()
-    hits = [i for i, n in names(kind).items() if n.lower() == want]
-    return hits or [i for i, n in names(kind).items() if want in n.lower()][:10]
-
-
-SKILLS = {"129": "First Aid", "164": "Blacksmithing", "165": "Leatherworking", "171": "Alchemy",
-          "182": "Herbalism", "185": "Cooking", "186": "Mining", "197": "Tailoring", "202": "Engineering",
-          "333": "Enchanting", "356": "Fishing", "393": "Skinning"}
-BOND = {"0": "no bind", "1": "binds on pickup", "2": "binds on equip", "3": "binds on use", "4": "quest item"}
-
-
-def count(effect):
-    """How many a create-item effect makes: its base points, none written being one (the
-    Salt Shaker's salt). Cure Rugged Hide's is 2, as Wowhead's Forever tooltip says."""
-    return max(1, round(float(effect["EffectBasePointsF"] or 0)))
+def spell_names():
+    return {r["ID"]: r["Name_lang"] for r in table("SpellName")}
 
 
 def category(cat):
@@ -142,76 +104,6 @@ def cooldowns():
     return out
 
 
-CRAFTS = None
-
-
-def crafts():
-    """Every craft the client knows, {spell: craft}: each recipe of a SKILLS line that uses or
-    makes an item (SkillLineAbility), and each item whose use makes an item (the Salt Shaker,
-    the essences). A craft is a dict: spell, name, skill (the line's name, or the used item's
-    required skill, or None), learn (the skill the items teaching it or the item used need,
-    None when no item says), yellow and grey (SkillLineAbility's colour ranks, None for an
-    item's), acquire (SkillLineAbility's AcquireMethod: 1 is learned with the profession),
-    reagents [(item, n)] (an item used up by its use among them, a fraction when it has several
-    charges), makes [(item, n)], cooldown (ms, 0 for none), shared (the category
-    whose cooldown it shares), used (the item whose use casts it) and taught ([items])."""
-    global CRAFTS
-    if CRAFTS is not None:
-        return CRAFTS
-    spells = names("spell")
-    sp = sparse()
-    reagents, makes = {}, {}
-    for r in table("SpellReagents"):
-        reagents[r["SpellID"]] = [(r["Reagent_%d" % i], int(r["ReagentCount_%d" % i])) for i in range(8)
-                                  if r.get("Reagent_%d" % i, "0") not in ("0", "")]
-    for r in table("SpellEffect"):
-        if r["Effect"] == "24" and r["EffectItemType"] not in ("0", "") and r["DifficultyID"] == "0":
-            makes.setdefault(r["SpellID"], []).append((r["EffectItemType"], count(r)))
-    cds = cooldowns()
-    effects = {r["ID"]: r for r in table("ItemEffect")}
-    taught, used = {}, {}
-    for r in table("ItemXItemEffect"):
-        e = effects.get(r["ItemEffectID"])
-        if e and e["TriggerType"] == "6":
-            taught.setdefault(e["SpellID"], []).append(r["ItemID"])
-        elif e and e["TriggerType"] == "0" and e["SpellID"] in makes:
-            used.setdefault(e["SpellID"], (r["ItemID"], e))
-
-    def need(items):
-        ranks = [int(sp[i]["RequiredSkillRank"]) for i in items
-                 if i in sp and sp[i]["RequiredSkill"] not in ("", "0")]
-        return min(ranks) if ranks else None
-
-    def craft(spell, skill, yellow, grey, acquire, item=None):
-        cd, shared = cds.get(spell, (0, None))
-        return {"spell": spell, "name": spells.get(spell, "?"), "skill": skill,
-                "learn": need([item] if item else taught.get(spell, [])), "yellow": yellow, "grey": grey,
-                "acquire": acquire, "reagents": reagents.get(spell, []), "makes": makes.get(spell, []),
-                "cooldown": cd, "shared": shared, "used": item, "taught": taught.get(spell, [])}
-
-    CRAFTS = {}
-    for r in table("SkillLineAbility"):
-        spell = r["Spell"]
-        if r["SkillLine"] in SKILLS and spell not in CRAFTS and (spell in reagents or spell in makes):
-            CRAFTS[spell] = craft(spell, SKILLS[r["SkillLine"]], int(r["TrivialSkillLineRankLow"]),
-                                  int(r["TrivialSkillLineRankHigh"]), r["AcquireMethod"])
-    for spell, (item, e) in used.items():
-        if spell in CRAFTS:
-            continue
-        it = sp.get(item, {})
-        c = craft(spell, SKILLS.get(it.get("RequiredSkill"), None), None, None, None, item)
-        # negative charges: the item is used up after that many uses (an essence broken up)
-        if int(e["Charges"]) < 0:
-            c["reagents"] = [(item, 1 / -int(e["Charges"]))] + c["reagents"]
-        # the item's own cooldown on use, and its category's, beside the spell's
-        own, shared = int(e["CoolDownMSec"]), int(e["CategoryCoolDownMSec"])
-        if max(own, shared) > c["cooldown"]:
-            c["cooldown"] = max(own, shared)
-            c["shared"] = category(e["SpellCategoryID"]) if shared > own else None
-        CRAFTS[spell] = c
-    return CRAFTS
-
-
 def hours(ms):
     if ms < 60000:
         return "%g s" % (ms / 1000)
@@ -220,103 +112,104 @@ def hours(ms):
     return "%g h" % round(ms / 3.6e6, 1)
 
 
-def learned(c, trainers):
-    """How the craft is learned, from the tables and the trainers Harvest saw open."""
-    out = []
-    if c["used"]:
-        out.append("by using item " + item_line(c["used"]))
-    out += ["taught by item " + item_line(i) for i in c["taught"]]
-    for npc, rows in sorted(trainers.items()):
-        r = rows.get(int(c["spell"]))
-        if r:
-            out.append("taught by trainer npc %d: %s, needs skill %s (seen %s)"
-                       % (npc, "cost ?" if r["cost"] is None else game.money(r["cost"]), r["rank"], harvest.when(r["at"])))
-    if c["acquire"] == "1":
-        out.append("learned with the profession (AcquireMethod 1)")
-    if not out:
-        out.append("taught by no item and by no trainer the journal has seen open: a trainer not opened yet"
-                   " teaches it, or nothing does (server data: other players' records, Wowhead's Forever data)")
-    return out
+# --- the server's rows: the client's cache of them, read by each table's layout ------------------
+
+def parse_layout(text, build):
+    """[(column, kind, bytes, signed, count)] of a .dbd's layout naming build (its number, 71309), in
+    record order, the non-inline ID left out; kind is "int", "float" or "string"; None when no layout
+    names the build."""
+    blocks = re.split(r"\n\s*\n", text.replace("\r", ""))
+    types = {}
+    for line in blocks[0].splitlines()[1:]:
+        m = re.match(r"(\w+)(?:<[^>]*>)?\s+(\w+)", line)
+        if m:
+            types[m.group(2)] = "string" if m.group(1) in ("string", "locstring") else m.group(1)
+    for block in blocks[1:]:
+        lines = [l.split("//")[0].strip() for l in block.splitlines()]
+        named = False
+        for l in lines:
+            if l.startswith("BUILD "):
+                for b in l[6:].split(","):
+                    ends = [int(x.strip().rsplit(".", 1)[1]) for x in b.split("-")]
+                    named = named or ends[0] <= build <= ends[-1]
+        if not named:
+            continue
+        fields = []
+        for l in lines:
+            m = re.match(r"(?:\$([^$]*)\$)?(\w+)(?:<(u?)(\d+)>)?(?:\[(\d+)\])?$", l)
+            if not m or l.startswith(("BUILD", "LAYOUT", "COMMENT")) or "noninline" in (m.group(1) or ""):
+                continue
+            kind = types[m.group(2)]
+            size = int(m.group(4)) // 8 if m.group(4) else (4 if kind == "float" else 0)
+            fields.append((m.group(2), kind, size, m.group(3) != "u", int(m.group(5) or 1)))
+        return fields
 
 
-def craft_text(c, trainers):
-    lines = ["== %s %s" % (c["spell"], c["name"])]
-    if c["yellow"] is not None:
-        lines.append("%s, learnt at %s; yellow %d, grey %d; AcquireMethod %s"
-                     % (c["skill"], c["learn"] if c["learn"] is not None else "the rank its trainer asks",
-                        c["yellow"], c["grey"], c["acquire"]))
-    if c["reagents"]:
-        lines.append("reagents: " + ", ".join("%s x%g" % (item_name(i), n) for i, n in c["reagents"]))
-    lines += ["makes: %d x %s" % (n, item_line(i)) for i, n in c["makes"]]
-    lines.append("cooldown: " + ("none" if not c["cooldown"] else hours(c["cooldown"]) +
-                                 (", shared by every spell of %s" % c["shared"] if c["shared"] else "")))
-    lines += learned(c, trainers)
-    return "\n".join(lines)
+def layout(name, build):
+    """A table's record layout for a build number (parse_layout's), from WoWDBDefs; fetched again
+    when the copy kept names no layout of that build."""
+    path = os.path.join(HOME, "gamedata", "dbd", name + ".dbd")
+    for fresh in (False, True):
+        if fresh or not os.path.exists(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path + ".part", "wb").write(get(DBD % name))
+            os.replace(path + ".part", path)
+        found = parse_layout(open(path, encoding="utf-8").read(), build)
+        if found:
+            return found
+    sys.exit("WoWDBDefs has no %s layout for build %d" % (name, build))
 
 
-SPARSE = None
+def record(fields, data):
+    """A row's bytes as {column: value} by its layout (arrays as column_0...); raises ValueError when
+    the bytes are not exactly one record of it."""
+    row, off = {}, 0
+    for name, kind, size, signed, count in fields:
+        for k in range(count):
+            if kind == "string":
+                end = data.index(b"\0", off)
+                value, off = data[off:end].decode("utf-8", "replace"), end + 1
+            elif kind == "float":
+                value, off = struct.unpack_from("<f", data, off)[0], off + 4
+            else:
+                value, off = int.from_bytes(data[off:off + size], "little", signed=signed), off + size
+            row[name if count == 1 else "%s_%d" % (name, k)] = value
+    if off != len(data):
+        raise ValueError("a record of %d bytes read as %d" % (len(data), off))
+    return row
 
 
-def sparse():
-    """ItemSparse by item ID."""
-    global SPARSE
-    SPARSE = SPARSE or {r["ID"]: r for r in table("ItemSparse")}
-    return SPARSE
+def cache_path():
+    """The client's DBCache.bin, enUS first; None when the game has none."""
+    root = os.path.join(game.client() or "", "Cache", "ADB")
+    for loc in ("enUS", "enGB") + tuple(os.listdir(root) if os.path.isdir(root) else ()):
+        p = os.path.join(root, loc, "DBCache.bin")
+        if os.path.exists(p):
+            return p
 
 
-def item_line(item):
-    r = sparse().get(item)
-    if not r:
-        return "item %s (not in ItemSparse)" % item
-    need = ""
-    if r.get("RequiredSkill") not in (None, "", "0"):
-        need = ", needs %s %s" % (SKILLS.get(r["RequiredSkill"], "skill " + r["RequiredSkill"]), r["RequiredSkillRank"])
-    return "%s %s%s, %s, buy %s, sells for %s" % (item, r["Display_lang"], need, BOND.get(r["Bonding"], r["Bonding"]),
-                                                game.money(r["BuyPrice"]), game.money(r["SellPrice"]))
+SERVED, REMOVED, REFUSED = 1, 2, 3
 
 
-def recipe(what):
-    trainers = harvest.trainers(harvest.read())
-    for spell in resolve("spell", what):
-        c = crafts().get(spell)
-        print(craft_text(c, trainers) if c else "== %s %s: no recipe line and no item makes anything with it"
-              % (spell, names("spell").get(spell, "?")))
-
-
-def related(what, side):
-    """Every craft whose reagents (side "reagents": `uses`) or products ("makes") hold the item."""
-    trainers = harvest.trainers(harvest.read())
-    for item in resolve("item", what):
-        found = [c for c in crafts().values() if any(i == item for i, _ in c[side])]
-        print("### %s: crafts %s it: %d" % (item_name(item), "using" if side == "reagents" else "making", len(found)))
-        for c in sorted(found, key=lambda c: (c["skill"] or "", c["learn"] or c["yellow"] or 0, c["name"])):
-            print(craft_text(c, trainers))
-
-
-ITEM_NAMES = None
-
-
-def item_name(item):
-    global ITEM_NAMES
-    ITEM_NAMES = ITEM_NAMES or names("item")
-    return "%s %s" % (item, ITEM_NAMES.get(item, "?"))
-
-
-def item(what):
-    spells = names("spell")
-    vendors = harvest.vendors(harvest.read())
-    for i in resolve("item", what):
-        print("== " + item_line(i))
-        effects = {r["ItemEffectID"] for r in table("ItemXItemEffect") if r["ItemID"] == i}
-        for r in table("ItemEffect"):
-            if r["ID"] in effects:
-                verb = "teaches" if r["TriggerType"] == "6" else "casts (trigger %s)" % r["TriggerType"]
-                print("%s spell %s %s" % (verb, r["SpellID"], spells.get(r["SpellID"], "?")))
-        for npc, rows in sorted(vendors.items()):
-            r = rows.get(int(i))
-            if r:
-                print("sold by vendor npc %d: %s for %d%s (seen %s)"
-                      % (npc, game.money(r["price"]), r["stack"], harvest.costs(r), harvest.when(r["at"])))
+def hotfixes(table_hash, path=None):
+    """({record id: (status, bytes)}, the cache's build number) for one table of the client's
+    DBCache.bin (by its DB2 table hash), the last entry of a record kept: status SERVED (the row's
+    bytes the server sent), REMOVED, REFUSED (the server would not send it), others as written.
+    ({}, None) with no cache."""
+    path = path or cache_path()
+    if not path:
+        return {}, None
+    b = open(path, "rb").read()
+    if b[:4] != b"XFTH":
+        return {}, None
+    build = struct.unpack_from("<I", b, 8)[0]
+    out, off = {}, 44
+    while off + 32 <= len(b) and b[off:off + 4] == b"XFTH":
+        _, _, _, th, rid, size, status = struct.unpack_from("<iiIIIIB", b, off + 4)
+        if th == table_hash:
+            out[rid] = (status, b[off + 32:off + 32 + size])
+        off += 32 + size
+    return out, build
 
 
 def rows(name, filters):
@@ -327,18 +220,9 @@ def rows(name, filters):
 
 
 def main(argv):
-    if len(argv) < 1:
-        sys.exit(__doc__)
-    cmd, rest = argv[0], argv[1:]
-    if cmd == "recipe":
-        recipe(" ".join(rest))
-    elif cmd in ("uses", "makes"):
-        related(" ".join(rest), "reagents" if cmd == "uses" else "makes")
-    elif cmd == "item":
-        item(" ".join(rest))
-    elif cmd == "table":
-        rows(rest[0], rest[1:])
-    elif cmd == "build":
+    if argv[:1] == ["table"] and len(argv) > 1:
+        rows(argv[1], argv[2:])
+    elif argv[:1] == ["build"]:
         print(game_build(), os.path.join(HOME, "gamedata"))
     else:
         sys.exit(__doc__)

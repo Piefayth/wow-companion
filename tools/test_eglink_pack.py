@@ -41,7 +41,6 @@ GAME = {
                  {"ID": "95", "PlayableRaceBit": "32", "Alliance": "0"}, {"ID": "96", "PlayableRaceBit": "33", "Alliance": "1"},
                  {"ID": "15", "PlayableRaceBit": "-1", "Alliance": "0"}, {"ID": "24", "PlayableRaceBit": "23", "Alliance": "2"}],
     "CreatureType": [{"ID": "1", "Name_lang": "Beast"}, {"ID": "7", "Name_lang": "Humanoid"}, {"ID": "10", "Name_lang": "Not specified"}],
-    "ItemSparse": [],
     "SkillLine": [], "SkillLineAbility": [],
     "QuestXP": [{"ID": "10", **{"Difficulty_%d" % i: str(100 * (i + 1)) for i in range(10)}}],
 }
@@ -88,7 +87,14 @@ def main():
                                            "rewards": {"xpDifficulty": 4, "xpMultiplier": 1}}}},
         "npcs": {"npcs": {"600": {"name": "Wolf"}}},
         "creature_details.enUS": {"creatures": {"600": {"type": 1}}},
+        "vendors": {"vendors": {"600": {"entries": {"1": {"itemId": 13047}, "2": {"itemId": 9000}, "3": {"itemId": 9001}}}}},
     }
+    # the items' census: 13047 a hotfix item (its name the server's row alone), 9000 refused yet held in
+    # others' records, 9001 named by no source
+    Item = eglink_pack.items.Item
+    census = {13047: Item(13047, "live", "Twig of the World Tree", *(None,) * 13, ""),
+              9000: Item(9000, "refused", "Quest Thing", *(None,) * 13, "")}
+    eglink_pack.items.every = lambda: census
     eglink_pack.eglink.dataset = lambda build, name: datasets.get(name)
     pack = eglink_pack.Pack()
     pack.add("1.60.1.1")
@@ -98,6 +104,9 @@ def main():
         problems.append("a quest both sides scanned, for the Alliance's races: side %r" % quest[11])
     if quest[8] != "500":
         problems.append("a quest's experience %r, want 500" % quest[8])
+    named = dict(recs["itemName"])
+    if named != {13047: "Twig of the World Tree", 9000: "Quest Thing"} or pack.unnamed != 1:
+        problems.append("item names %r, %d unnamed: want the hotfix and the refused item named, one unnamed" % (named, pack.unnamed))
     types = eglink_pack.creature_types()
     if eglink_pack.type_name(10, types) != "" or eglink_pack.type_name(1, types) != "Beast":
         problems.append("type 10 (Not specified) named %r, type 1 %r" % (eglink_pack.type_name(10, types), eglink_pack.type_name(1, types)))

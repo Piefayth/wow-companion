@@ -323,8 +323,8 @@ function Cl.LootOf(side, id)
 	return out
 end
 
--- an item other players' records name (an item index's: sold, dropped, opened), by the client's own
--- name of it (the packs', from its ItemSparse); nil for one neither names
+-- an item other players' records name (an item index's: sold, dropped, opened), by its name
+-- as the packs give it (tools/items.py: the server's row, else the client's shipped one); nil for one none names
 function Cl.ItemName(id)
 	local d, t = data(), dt()
 	return (d and d.itemName and d.itemName[id]) or (t and t.itemName and t.itemName[id]) or nil

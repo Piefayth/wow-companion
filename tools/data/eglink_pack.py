@@ -29,6 +29,7 @@ import eglink  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import gamedata  # noqa: E402
+import items  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(ROOT, "addon", "Compendium_EGLink")
@@ -438,9 +439,9 @@ class Pack:
         for i, t in sorted(self.trainer.items()):
             out["trainer"].append((i, "%s\t%s\t%s" % (";".join(t["rows"][s] for s in sorted(t["rows"])), t["build"], t["sources"])))
         for key, l in sorted(self.loot.items()):
-            items = ";".join("%d,%d,%d" % (it, d, q) for it, (d, q) in sorted(l["items"].items()))
+            looted = ";".join("%d,%d,%d" % (it, d, q) for it, (d, q) in sorted(l["items"].items()))
             out["loot"].append((key, "%d,%d,%d,%d\t%s\t%s\t%s" % (l["deaths"], l["empty"], l["unknown"], l["windows"],
-                                                                  items, l.get("build", ""), l.get("sources", ""))))
+                                                                  looted, l.get("build", ""), l.get("sources", ""))))
         # a thing's loot keys, each its way past the thing ("", "|group", "|spell:8613|quest"...): a
         # thing's page reads every way it gave without walking every key
         ways = {}
@@ -488,9 +489,9 @@ class Pack:
         for m in sorted(on):
             out["zoneQuests"].append((m, ";".join(sorted(on[m], key=lambda s: int(s.split("@")[0])))))
         self.unlisted = none
-        # the items the index names, by the client's own names (ItemSparse): the search finds them
-        names = gamedata.item_names(it for it, _ in out["item"])
-        out["itemName"] = [(it, names[it]) for it, _ in out["item"] if it in names]
+        # the items the index names, by their names (tools/items.py: the server's row, else the shipped
+        # one, whatever the item's state): the search finds them
+        out["itemName"] = [(it, items.name(it)) for it, _ in out["item"] if items.name(it)]
         self.unnamed = len(out["item"]) - len(out["itemName"])
         return out
 
@@ -553,7 +554,7 @@ def main(argv):
         return
     recs, sizes = write(pack)
     if pack.unnamed:
-        print("items the client's ItemSparse does not name, left out of the search: %d" % pack.unnamed)
+        print("items no source names (tools/items.py), left out of the search: %d" % pack.unnamed)
     if pack.unlisted:
         print("areas on no map, their quests listed on none: %s" % ", ".join("%s (%d)" % kv for kv in sorted(pack.unlisted.items(), key=lambda kv: -kv[1])))
     total = 0

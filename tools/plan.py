@@ -45,7 +45,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gamedata as gd  # noqa: E402
 import game  # noqa: E402
 import harvest  # noqa: E402
+import items  # noqa: E402
 import market  # noqa: E402
+import recipes  # noqa: E402
 
 FAVOR = 3402
 WAYLAID = range(248682, 248714)
@@ -63,9 +65,7 @@ RUNS = 4000
 class Data:
     def __init__(self, line):
         self.line = line
-        self.spell_name = gd.names("spell")
-        self.item_name = gd.names("item")
-        self.sparse = {r["ID"]: r for r in gd.table("ItemSparse")}
+        self.spell_name = gd.spell_names()
         self.recipes = {}
         for r in gd.table("SkillLineAbility"):
             if r["SkillLine"] == line:
@@ -92,15 +92,15 @@ class Data:
                 self.patterns.setdefault(spell, []).append(r["ItemID"])
 
     def name(self, item):
-        return self.item_name.get(item, "item " + item)
+        return items.name(item) or "item " + item
 
     def sells(self, item):
-        r = self.sparse.get(item)
-        return int(r["SellPrice"]) if r else 0
+        it = items.get(item)
+        return it.sell if it else None
 
     def need(self, item):
-        r = self.sparse.get(item)
-        return int(r["RequiredSkillRank"] or 0) if r else 0
+        it = items.get(item)
+        return it.skill_rank or 0 if it else 0
 
     def find(self, what):
         if what in self.recipes:
@@ -279,7 +279,7 @@ def main(argv):
             args.append(a)
     if len(args) < 2:
         sys.exit(__doc__)
-    line = args[0] if args[0].isdigit() else {v: k for k, v in gd.SKILLS.items()}[args[0]]
+    line = args[0] if args[0].isdigit() else {v: k for k, v in recipes.SKILLS.items()}[args[0]]
     target = int(args[1])
     data = Data(line)
     goals = [data.find(g) for g in args[2:]]
@@ -291,7 +291,7 @@ def main(argv):
     for g in goals:
         every_item.update(data.patterns.get(g, []))
         every_item.add(data.recipes[g]["makes"] or "0")
-    crate_ids = [c for c in WAYLAID if str(c) in data.sparse]
+    crate_ids = [c for c in WAYLAID if items.name(c)]
     every_item.update(str(c) for c in crate_ids)
     every_item.update(str(c) for c in SEALED)
     st = read_state(data, list(data.recipes), sorted(every_item - {"0"}), crate_ids)
@@ -299,9 +299,6 @@ def main(argv):
     notes = []
 
     # each bundle's item by its name
-    by_name = {}
-    for i, n in data.item_name.items():
-        by_name.setdefault(n.lower(), i)
 
     # the goals: how each is learned, and the skill it needs
     learn = []
@@ -333,12 +330,13 @@ def main(argv):
         learn.append(entry)
     # one goal per slot: a set's lower piece for a slot it also makes higher is left out
     def item_of(e):
-        return data.sparse.get(e["rec"]["makes"] or "", {})
+        return items.get(e["rec"]["makes"] or 0)
 
     for e in list(learn):
-        slot, level = item_of(e).get("InventoryType", "0"), int(item_of(e).get("ItemLevel", 0) or 0)
-        higher = [x for x in learn if slot != "0" and item_of(x).get("InventoryType") == slot
-                  and int(item_of(x).get("ItemLevel", 0) or 0) > level]
+        made = item_of(e)
+        slot, level = made and made.inventory, made and made.level or 0
+        higher = [x for x in learn if slot and item_of(x) and item_of(x).inventory == slot
+                  and (item_of(x).level or 0) > level]
         if higher:
             learn.remove(e)
             notes.append("%s: left out, %s goes in the same slot at a higher item level"
@@ -357,9 +355,9 @@ def main(argv):
     if short:
         best = None
         for c in crate_ids:
-            r = data.sparse[str(c)]
-            tier = next((t for t in TIERS if t in r["Display_lang"]), None)
-            colour = int(r["OverallQualityID"])
+            r = items.get(c)
+            tier = next((t for t in TIERS if t in r.name), None)
+            colour = r.quality
             sealed = tier and 248765 + 5 * (colour - 1) + TIERS.index(tier)
             per = st["favorlog"].get(sealed)
             measured = per is not None
@@ -371,7 +369,7 @@ def main(argv):
             if price is None:
                 continue
             for n, what in st["bundles"].get(c, []):
-                item = by_name.get(what.lower())
+                item = str(next(iter(items.named(what)), "")) or None
                 fill = item and book.cost(item, n * count)
                 if fill is None or not item:
                     continue
@@ -381,9 +379,8 @@ def main(argv):
             sys.exit("%d Favor short and no Waylaid crate is priceable on the %s house" % (short, game.house()))
         _, c, item, n, per, measured = best
         count = -(-short // per)
-        r = data.sparse[str(c)]
-        sealed = str(248765 + 5 * (int(r["OverallQualityID"]) - 1)
-                     + TIERS.index(next(t for t in TIERS if t in r["Display_lang"])))
+        r = items.get(c)
+        sealed = str(248765 + 5 * (r.quality - 1) + TIERS.index(next(t for t in TIERS if t in r.name)))
         # crates already filled count, then crates already held
         filled = min(count, st["have"].get(sealed, 0))
         crates = {"crate": str(c), "bundle": item, "per": n, "count": count, "favor": per, "sealed": sealed,
@@ -405,7 +402,10 @@ def main(argv):
                 return None
             mats += each * n
         keep = rec["spell"] in goals
-        return mats - (0 if keep else data.sells(rec["makes"] or "0"))
+        if keep or not rec["makes"]:
+            return mats
+        sells = data.sells(rec["makes"])
+        return None if sells is None else mats - sells
 
     def pick(s):
         best = None
@@ -688,7 +688,7 @@ def step_needs(steps, data):
 
 
 def write_errands(path, steps, data, plan, after, line):
-    skill_name = gd.SKILLS[line]
+    skill_name = recipes.SKILLS[line]
     needs = step_needs(steps, data)
     adds = []
     for i, s in enumerate(steps, 1):

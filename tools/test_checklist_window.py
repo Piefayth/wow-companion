@@ -1972,7 +1972,7 @@ CompendiumEGLink.npc[900] = "Claimed Vendor\tGeneral Goods\tH\t30\t30\t0\tHumano
 -- Leatherworking (line 165) 15
 -- (limited, 7 at most in stock, and costing two of item 2589 and ten of currency 5 besides coin)
 CompendiumEGLink.vendor[900] = "i159,5,1,7,30/27/25//,i2589x2+c5x10\t1\t3"
--- the items the index names, by the client's names (the pack's, from its ItemSparse)
+-- the items the index names, by their names (the pack's, from tools/items.py)
 -- (and 200, the seen vendor's ware "Ware 200": a thing named by the words, and its seller selling them)
 CompendiumEGLink.itemName = { [159] = "Claimed Cloth", [2589] = "Claimed Clam Bag", [200] = "Ware 200" }
 -- creatures 3 and 4 seen by us too: theirs a Beast (ours a Humanoid, named, and one the game names

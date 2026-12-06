@@ -31,7 +31,7 @@ seconds left, the scan's `bands`, beyond the gap). A cancel to repost at
 another price counts too, so these are upper bounds. Gaps compare stackable
 goods only (an item listed in a stack over one at least once): gear shares an
 item id across its random suffixes ("of the Bear"), so a gear gap is two items.
-Names come from the client's own item table (gamedata.py). A scan and a snapshot of one
+Names are tools/items.py's. A scan and a snapshot of one
 house within a minute are counted once (`_once`); a scan's items are read when a tool
 first asks for them.
 """
@@ -44,6 +44,7 @@ from collections import Counter, defaultdict
 # journal.py and game.py beside it, under -I too (which leaves the script's folder off the path)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
+import items  # noqa: E402
 
 MARKET = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "market")
 # the market as it stood at a moment (seconds), for a replay (tools/replay.py): no scan
@@ -54,20 +55,6 @@ AS_OF = int(os.environ["WC_MARKET_AS_OF"]) if os.environ.get("WC_MARKET_AS_OF") 
 def now():
     import time
     return AS_OF or int(time.time())
-_NAMES = None
-
-
-def item_names():
-    """Item names from the client's own ItemSparse table (gamedata.py, cached once a build): {}
-    when it cannot be fetched."""
-    global _NAMES
-    if _NAMES is None:
-        import gamedata  # lazy: gamedata reads harvest, which reads this
-        try:
-            _NAMES = {int(i): n for i, n in gamedata.names("item").items() if n}
-        except (Exception, SystemExit):
-            _NAMES = {}
-    return _NAMES
 
 
 def scan_tables(text):
@@ -226,7 +213,6 @@ def last_two():
 
 
 def sales(house=None, n=12):
-    names = item_names()
     pairs, _ = last_two()
     for h, (a, b) in sorted(pairs.items()):
         if house and h.lower() != house.lower():
@@ -236,11 +222,10 @@ def sales(house=None, n=12):
         print(f"{h}: scans {hours:.1f} h apart, {len(left)} items gone, "
               f"{sum(u for u, _ in left.values())} units, {game.money(sum(c for _, c in left.values()))}")
         for item, (units, copper) in sorted(left.items(), key=lambda kv: -kv[1][1])[:n]:
-            print(f"   {names.get(item, item)}: {units} gone, {game.money(copper)} ({game.money(copper / units)} each)")
+            print(f"   {items.name(item) or item}: {units} gone, {game.money(copper)} ({game.money(copper / units)} each)")
 
 
 def gaps(n=20):
-    names = item_names()
     pairs, all_scans = last_two()
     if not ("Horde" in pairs and "Alliance" in pairs):
         print("needs two scans of both the Horde and the Alliance house")
@@ -260,7 +245,7 @@ def gaps(n=20):
     print(f"stackable goods gone 2+ units on both faction houses: {len(rows)}; within 15%: {close}")
     for _, item, hp, hu, ap, au in rows[:n]:
         way = "Alliance -> Horde" if ap < hp else "Horde -> Alliance"
-        print(f"   {names.get(item, item)}: Horde {game.money(hp)} each x{hu}, Alliance {game.money(ap)} each x{au} ({way})")
+        print(f"   {items.name(item) or item}: Horde {game.money(hp)} each x{hu}, Alliance {game.money(ap)} each x{au} ({way})")
 
 
 # MED_H: the hours before the newest scan read scan by scan (medians, buyers), and so how
@@ -336,7 +321,6 @@ def dips(house=None):
     pairs of scans in those hours under PAIR_MAX apart (12 h of them at least).
     Every unit listed under the line, its cost, and what it brings at the median."""
     house = house or game.house()
-    names = item_names()
     lst = sorted((s for s in scans().values() if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
     if len(lst) < 2:
         print(f"{house}: fewer than two scans archived")
@@ -384,7 +368,7 @@ def dips(house=None):
     print(f"   {len(found)} dips (floor {DIP:.0%}+ under its median, {RATE}+ a day buying); prices each:")
     m = game.money
     for edge, item, low, med, rate, units, cost, line, relist, gain, ahead in found:
-        print(f"   {names.get(item, item)} ({item}): floor {m(low)}, median {m(med)} ({1 - low / med:.0%} under), "
+        print(f"   {items.name(item) or item} ({item}): floor {m(low)}, median {m(med)} ({1 - low / med:.0%} under), "
               f"{rate:.0f} a day; {units} listed under {m(line)} ({units / rate:.1f} days of buyers) for {m(cost)} in all; "
               f"at the median {m(relist)}: {'+' if gain >= 0 else ''}{m(gain)} in all after the {cut:.0%} cut; {ahead} more "
               f"listed from {m(line)} to it ({ahead / rate:.1f} days)")
@@ -410,7 +394,6 @@ def board(house=None):
     dear and alone, and the mean and median copper each of filled and cheap (the hours it
     covers are printed)."""
     house = house or game.house()
-    names = item_names()
     lst = sorted((s for s in scans().values() if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
     if len(lst) < 2:
         print(f"{house}: fewer than two scans archived")
@@ -444,7 +427,7 @@ def board(house=None):
             med = f48[len(f48) // 2] if f48 else None
             rate = sum(buyers(a, b, item) or 0 for a, b in pairs) / hours * 24 if hours else None
             listed = sum(n for _, n in lv)
-            row = (*(item if isinstance(item, tuple) else (item, "")), names.get(item[0] if isinstance(item, tuple) else item, ""), int(item in stack), lv[0][0], "" if med is None else med,
+            row = (*(item if isinstance(item, tuple) else (item, "")), items.name(item[0] if isinstance(item, tuple) else item) or "", int(item in stack), lv[0][0], "" if med is None else med,
                    min(floors7[item]), max(floors7[item]), listed,
                    "" if med is None else sum(n for each, n in lv if each < med),
                    "" if rate is None else f"{rate:.1f}",
@@ -469,8 +452,6 @@ def history(wanted, house=None, last=30):
     (`goods`)."""
     house = house or game.house()
     import time
-    names = item_names()
-    by_name = {v.lower(): k for k, v in names.items()}
     lst = sorted((s for s in scans().values() if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
     if not lst:
         print(f"{house}: no scans archived")
@@ -482,13 +463,13 @@ def history(wanted, house=None, last=30):
     hid = auctions.house_of(house)
     api, api_hours = auctions.demand(hid, 24) if hid else ({}, 0)
     for w in wanted:
-        item = int(w) if w.isdigit() else by_name.get(w.lower())
+        item = int(w) if w.isdigit() else (items.named(w) or [None])[0]
         if item is None:
             print(f"== {w}: no item by that name")
             continue
         versions = sorted(k for k in goods(now) if isinstance(k, tuple) and k[0] == item)
         for good in [item] + versions:
-            print(f"== {names.get(item, item)} ({item})" + (f" version {good[1] or 'without bonuses'}" if good in versions
+            print(f"== {items.name(item) or item} ({item})" + (f" version {good[1] or 'without bonuses'}" if good in versions
                   else ", every version" if versions else ""))
             row = []
             for s in lst[-last:]:
@@ -599,9 +580,8 @@ def ledger_text(record, gold, scan_at, cut=0.05):
         lua, ledger = ledger_lua()
     except ImportError:
         return "(lupa is not installed here: read WC.Trade.Ledger through the strip)"
-    names = item_names()
     rows = lua.table_from([lua.table_from(r) for r in record])
-    o = lua.table_from({"name": lambda i: names.get(int(i), f"item {int(i)}"), "now": now(), "cut": cut, "gold": gold, "scanAt": scan_at})
+    o = lua.table_from({"name": lambda i: items.name(int(i)) or f"item {int(i)}", "now": now(), "cut": cut, "gold": gold, "scanAt": scan_at})
     return ledger.Text(rows, o)
 
 

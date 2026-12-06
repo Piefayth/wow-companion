@@ -23,8 +23,8 @@ cached in FOLDER, farm/ in the companion's folder):
     creature died, its levels, kind (normal, elite, rare), creature type and reaction to each
     side; the vendors' wares; what nodes, chests, fishing and containers gave. Every build of the
     live product combined as the Compendium's data addon combines them (eglink_pack.Pack)
-  - the game's tables (tools/gamedata.py): each item's class, quality and vendor price, the
-    creature types' and zones' names, the recipes
+  - the items' census (tools/items.py): each item's name, class, quality and vendor price; the
+    game's tables (tools/gamedata.py): the creature types' and zones' names, the recipes
   - the scans of the character's faction's house, the last 3 days (tools/market.py): an item's
     auction value is the lower of its lowest price each in the newest scan and the mean price
     each of what left the house between scans (sold or cancelled), after the 5% cut. An item not
@@ -57,7 +57,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 import gamedata as gd  # noqa: E402
-import items as census  # noqa: E402
+import items  # noqa: E402
+import recipes  # noqa: E402
 import market  # noqa: E402
 import game  # noqa: E402
 import eglink  # noqa: E402
@@ -261,29 +262,11 @@ def pooled(*totals):
 
 # --- items and prices ---------------------------------------------------------------------------
 
-def items():
-    """{item id: (class, subclass, quality, vendor copper, name)}: the game's own tables; an item
-    the shipped ItemSparse lacks (the server's hotfix rows: Twig of the World Tree, 13047) takes
-    its class from the Item table, its quality from the item census's probe and its name from the
-    game's own cache (tools/items.py), its vendor price unknown (0)."""
-    sparse = {r["ID"]: r for r in gd.table("ItemSparse")}
-    cache, probe = census.read_cache()[0], census.read_probe()[0]
-    out = {}
-    for r in gd.table("Item"):
-        s, i = sparse.get(r["ID"]), int(r["ID"])
-        if s:
-            out[i] = (int(r["ClassID"] or 0), int(r["SubclassID"] or 0), int(s["OverallQualityID"] or 0),
-                      int(s["SellPrice"] or 0), s["Display_lang"])
-        elif probe.get(i, -1) >= 0:
-            out[i] = (int(r["ClassID"] or 0), int(r["SubclassID"] or 0), probe[i], 0,
-                      (cache.get(i) or (0, None))[1] or "item %d" % i)
-    return out
-
-
-def kind(info):
-    if not info:
+def kind(it):
+    """An item's kind of income (an items.Item, None for one no source names)."""
+    if not it:
         return "other"
-    cls, sub, quality = info[0], info[1], info[2]
+    cls, sub, quality = it.cls, it.sub, it.quality
     if cls == 12:
         return None  # quest items: the quest's, never income
     if quality == 0:
@@ -340,19 +323,25 @@ def prices(house=None):
 
 class Values:
     def __init__(self, house=None):
-        self.items = items()
         self.auction, self.scanned = prices(house)
 
     def each(self, item):
-        """(copper, basis): the better of the house (when seen selling) and the vendor."""
-        vendor = self.items.get(item, (0, 0, 0, 0, ""))[3]
+        """(copper, basis): the better of the house (when seen selling) and the vendor; a vendor
+        price no source says is counted as nothing, the basis saying so."""
+        it = items.get(item)
+        vendor = it.sell if it else None
         a = self.auction.get(item)
-        if a and a[0] > vendor:
+        if a and a[0] > (vendor or 0):
             return a[0], "auction"
+        if vendor is None:
+            return 0, "vendor price unknown"
         return vendor, "vendor" if vendor else "nothing"
 
+    def item(self, item):
+        return items.get(item)
+
     def name(self, item):
-        return self.items.get(item, (0, 0, 0, 0, "item %d" % item))[4]
+        return items.name(item) or "item %d" % item
 
 
 def vendors(pack=None):
@@ -460,7 +449,7 @@ def worth(t, v, skins):
     if t["corpses"]:
         by["coin"] = t["coin"] / t["corpses"]
         for item, q in t["items"].items():
-            k = kind(v.items.get(item))
+            k = kind(v.item(item))
             if k:
                 each = q * v.each(item)[0] / t["corpses"]
                 by[k] += each
@@ -550,7 +539,7 @@ def rank(args):
     record, saved = loot_record()
     v = Values(side)
     pack, maps, types = others(), zones(), creature_types()
-    theirs = their_totals(pack, gd.names("spell"))
+    theirs = their_totals(pack, gd.spell_names())
     pace, usual, runs = paces(record.get("log") or {})
     mobs = record.get("mobs") or {}
     rows, unknown = [], []
@@ -631,7 +620,7 @@ def one(what):
     print("%s (%d), %s" % (r.get("name") or (m or {}).get("name") or "creature %d" % nid, nid,
                            creature_types().get(r.get("ctype"), "type unknown")))
     mine = my_totals(m) if m else None
-    theirs = their_totals(pack, gd.names("spell")).get(nid)
+    theirs = their_totals(pack, gd.spell_names()).get(nid)
     for label, t in (("yours", mine), ("other players' (EG Link)", theirs), ("together", pooled(mine, theirs))):
         if not t or not t["corpses"]:
             print("%s: no corpse recorded" % label)
@@ -672,12 +661,10 @@ def whence(pack, names):
                 out[item].append((how, ident, q / n))
     for npc, item, stock, _, _ in vendors(pack):
         out[item].append(("vendor", npc, stock))
-    makes = {r["SpellID"]: int(r["EffectItemType"]) for r in gd.table("SpellEffect")
-             if r["Effect"] == "24" and r["EffectItemType"] not in ("0", "")}
-    for r in gd.table("SkillLineAbility"):
-        if r["Spell"] in makes and r["SkillLine"] in gd.SKILLS:
-            out[makes[r["Spell"]]].append(("craft", r["Spell"], (gd.SKILLS[r["SkillLine"]], r["TrivialSkillLineRankLow"],
-                                                                  r["TrivialSkillLineRankHigh"])))
+    for c in recipes.crafts().values():
+        if c["yellow"] is not None:  # a profession's recipe (recipes.crafts: an item's use has no ranks)
+            for item, _ in c["makes"]:
+                out[int(item)].append(("craft", c["spell"], (c["skill"], c["yellow"], c["grey"])))
     return out
 
 
@@ -690,23 +677,22 @@ def sources(args):
             days = int(next(it))
         else:
             wanted.append(a)
-    info = items()
     pack, maps, types = others(), zones(), creature_types()
     scans, left = left_house(days)
     low = lowest(scans[-1])
     # what left at its own prices, each capped by the lowest listed now (prices(): one joke
     # listing gone, a Moist Cornbread at 1,000,000 g, would otherwise top it)
     value = {i: min(c, n * low[i]) if i in low else c for i, (n, c, _) in left.items()}
-    known = whence(pack, gd.names("spell"))
-    spells = gd.names("spell")
+    known = whence(pack, gd.spell_names())
+    spells = gd.spell_names()
     if wanted:
         what = " ".join(wanted)
-        chosen = [int(what)] if what.isdigit() else [i for i, v in info.items() if v[4].lower() == what.lower()]
+        chosen = [int(what)] if what.isdigit() else items.named(what)
         if not chosen:
             sys.exit("no item named %r" % what)
         shown = 10
     else:
-        chosen = sorted((i for i in left if kind(info.get(i)) not in (None, "grey")), key=lambda i: -value[i])[:top]
+        chosen = sorted((i for i in left if kind(items.get(i)) not in (None, "grey")), key=lambda i: -value[i])[:top]
         shown = 3
 
     def creature(nid):
@@ -729,7 +715,7 @@ def sources(args):
         if how == "fish":
             return maps.get(s, ("map %s" % s,))[0]
         if how == "container":
-            return info.get(s, (0, 0, 0, 0, "item %d" % s))[4]
+            return items.name(s) or "item %d" % s
         skill, yellow, grey = amount
         return "%s (%s, yellow at %s, grey at %s)" % (spells.get(s, "spell %s" % s), skill, yellow, grey)
 
@@ -740,7 +726,7 @@ def sources(args):
     print("skinned, gathered, fished and opened, and the shops they read) and the game's own recipes.")
     for item in chosen:
         units, copper, pairs = left.get(item, (0, 0.0, 0))
-        name = info.get(item, (0, 0, 0, 0, "item %d" % item))[4]
+        name = items.name(item) or "item %d" % item
         print()
         print("%s (%d): %d left in %d of %d pairs, %s%s; lowest now %s" % (
             name, item, units, pairs, len(scans) - 1, game.money(value.get(item, 0)),

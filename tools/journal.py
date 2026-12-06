@@ -47,6 +47,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
+import items  # noqa: E402
 import market  # noqa: E402
 
 OPS = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b,
@@ -114,10 +115,10 @@ def item_id(word):
     word = word.strip('"')
     if word.isdigit():
         return int(word)
-    by_name = {v.lower(): k for k, v in market.item_names().items()}
-    if word.lower() not in by_name:
+    hits = items.named(word)
+    if not hits:
         sys.exit(f"no item named {word!r}")
-    return by_name[word.lower()]
+    return hits[0]
 
 
 def hours_or_time(h):

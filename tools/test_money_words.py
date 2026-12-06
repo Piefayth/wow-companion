@@ -71,8 +71,10 @@ def run(k, t0):
     try:
         import auctions
         import crafts
+        import items
         import journal
         import market
+        items.every = lambda: {}  # names are no money: the made-up market's items are named by none
         snaps = world(k, t0)
         for first, before, rows in snaps:
             auctions.keep(HORDE, first, before, rows)
@@ -118,7 +120,7 @@ def run(k, t0):
                  "reagents": [("100", 2)], "makes": [("200", 1)]}
         book = {100: [(137 * k, 30)], 200: [(8011 * k, 1)]}
         dem = {200: {"filled": 4, "cheap": 2, "dear": 1, "alone": 0, "bc_mean_copper": 8100 * k, "bc_median_copper": 8011 * k}}
-        row = crafts.row_of(craft, book, dem, 24.0, {}, {}, {}, 0.05)
+        row = crafts.row_of(craft, book, dem, 24.0, {}, {}, 0.05)
         out["craft"] = crafts.line(row)
         out["craft file"] = "\t".join(crafts.COLUMNS) + "\n" + "\t".join(
             "" if row.get(c) is None else str(row[c]) for c in crafts.COLUMNS)

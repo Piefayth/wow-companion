@@ -7,8 +7,8 @@ and their DLLs, and the empty folders player/ and models/.
 
 ## Addons (29)
 
-- `Compendium_DropTables` (5 files): What Forever Drop Tables' players' corpses held on World of Warcraft: Forever (drops, coin, skinning, where they were killed), for the Compendium. Data from Forever Drop Tables contributors (https://github.com/valcheffnet/DropTables), CC BY-SA 4.0.
-- `Compendium_EGLink` (14 files): What EG Link players recorded on World of Warcraft: Forever (vendors, trainers, quest givers, creatures, loot counts, flight masters), for the Compendium. Data from Efficient Games (https://efficient.games), CC BY 4.0.
+- `Compendium_DropTables` (6 files): What Forever Drop Tables' players' corpses held on World of Warcraft: Forever (drops, coin, skinning, where they were killed), for the Compendium. Data from Forever Drop Tables contributors (https://github.com/valcheffnet/DropTables), CC BY-SA 4.0.
+- `Compendium_EGLink` (15 files): What EG Link players recorded on World of Warcraft: Forever (vendors, trainers, quest givers, creatures, loot counts, flight masters), for the Compendium. Data from Efficient Games (https://efficient.games), CC BY 4.0.
 - `Compendium_Walk0` (2 files): Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for the Compendium. Loaded when the Compendium first asks about this map.
 - `Compendium_Walk0_1` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when the Compendium first asks about a tile in it.
 - `Compendium_Walk0_2` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when the Compendium first asks about a tile in it.
@@ -70,7 +70,7 @@ and their DLLs, and the empty folders player/ and models/.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (25)
+## Tools (26)
 
 - tools/auctions.py
 - tools/audit.py
@@ -95,6 +95,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/paper.py
 - tools/perf.py
 - tools/plan.py
+- tools/recipes.py
 - tools/requirements.txt
 - tools/taint_audit.py
 

@@ -22,10 +22,10 @@ Count materials as `agent/bags.md` says.
 
 **Where a recipe comes from is in the game, never asked of the player and never guessed.**
 Two kinds of fact, two sources:
-- **What the client holds: `python -I tools/gamedata.py`** (the game's own tables for this
-  exact build, from wago.tools, cached): `recipe <spell|name>` gives the reagents, colour
-  ranks, what it makes and **the item that teaches it, with its skill need and bind, or
-  that no item does**; `item <id|name>` what an item teaches or casts; `table <Table>
+- **What the client holds: `python -I tools/recipes.py`** (the game's own tables for this
+  exact build, with the server's changes to its items): `recipe <spell|name>` gives the reagents,
+  colour ranks, what it makes and **the item that teaches it, with its skill need and bind, or
+  that no item does**; `item <id|name>` what an item teaches or casts; `gamedata.py table <Table>
   col=value` any table. Read it first, always: it is the truth, and it is complete.
 - **What only the server knows (who trains, sells or drops it):** what was seen.
   `WC.Use('itemSource').sources(patternID)` (every vendor whose shop a read of ours or of
@@ -33,7 +33,7 @@ Two kinds of fact, two sources:
   Compendium's), Harvest's journal, by npc ID (`python -I tools/harvest.py
   trainers [npc|spell]`: every trainer the player opened, what it listed; `vendors
   [npc|item]`: every vendor opened, each item's price, stack, stock and extended costs such
-  as Merchant's Favor; `gamedata.py recipe` and `item` show them too), the auction scans (a
+  as Merchant's Favor; `recipes.py recipe` and `item` show them too), the auction scans (a
   bindless pattern listed there is bought there), Wowhead's Forever data where it reads.
   `status=nosource` means only that nothing was recorded, **never that a trainer teaches
   it**. A craft no item teaches is a trainer's, but which trainer is known only from the
@@ -101,8 +101,8 @@ bags + bank, Favor, gold. Every line must hold.
 ## Facts from the game, never from the player
 - Recipes: `C_TradeSkillUI.GetRecipeSchematic(spell)` works with the window shut.
   `GetRecipeInfo` gives learned=false and colour 0 for everything while the window is
-  shut: colours need it open, or the grey rank of the game's tables (`gamedata.py recipe`).
-- Pattern sources: `gamedata.py recipe` names the pattern item, then
+  shut: colours need it open, or the grey rank of the game's tables (`recipes.py recipe`).
+- Pattern sources: `recipes.py recipe` names the pattern item, then
   `WC.Use('itemSource').sources(item)`.
   **Some vendors sell for Merchant's Favor, not a gold cost** (the
   extended cost is in `harvest.py vendors`), and some items need reputation with the
@@ -114,12 +114,12 @@ bags + bank, Favor, gold. Every line must hold.
   opens (`tools/harvest.py trainers`: each service's spell, cost, level and skill need,
   and whether a filter hid rows); read that, or ask them to open the trainer, before
   naming one. NPC titles give the rank (Journeyman, Expert, Artisan, Master), and a
-  title is not what a trainer teaches. `tools/gamedata.py recipe` names the item that
+  title is not what a trainer teaches. `tools/recipes.py recipe` names the item that
   teaches a craft: run it before naming any source.
 - **A trainer's number is the skill to learn a recipe, not where it stops giving
-  points.** Judge a trainer's list by each recipe's grey rank (`gamedata.py recipe`),
+  points.** Judge a trainer's list by each recipe's grey rank (`recipes.py recipe`),
   never its learn rank.
-- Find a recipe's spell by its output in the game's tables (`gamedata.py recipe <name>`),
+- Find a recipe's spell by its output in the game's tables (`recipes.py recipe <name>`),
   never by an id remembered from earlier.
 
 ## Materials

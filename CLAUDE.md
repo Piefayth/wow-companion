@@ -285,8 +285,10 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
 - Every tool finds the game's folder and the house it reads through `tools/game.py`, never a
   path or a faction written into it; importing it puts the tools' packages
   (`tools/requirements.txt`) in reach. The offline tools (`market.py`, `auctions.py`,
-  `farm.py`, `gamedata.py`, `journal.py`, `harvest.py`, `replay.py`...) each say what they do in
-  their docstring. **Blizzard's auction data**: Nothing kept past 30 days (Blizzard's terms);
+  `farm.py`, `gamedata.py`, `recipes.py`, `journal.py`, `harvest.py`, `replay.py`...) each say what they do in
+  their docstring. **Every item question is `tools/items.py`'s** (the shipped tables, the server's
+  rows the client cached over them, the ItemProbe's answers; `tools/test_items.py` fails a tool
+  that reads the item tables itself). **Blizzard's auction data**: Nothing kept past 30 days (Blizzard's terms);
   the player's client key is `%LOCALAPPDATA%\wow-companion\blizzard.toml`, never the repo.
 - The conversation survives restarts (`%LOCALAPPDATA%\wow-companion\thread.txt`; delete it to
   start fresh). The agent's rules are `agent/rules.md` (and `agent/quick.md` for Quick; its

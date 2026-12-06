@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fetch  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
-import gamedata  # noqa: E402
+import items  # noqa: E402
 
 REPO = "valcheffnet/DropTables"
 COMMIT = "1ff0c57f709fecb7d167042684f79f0aa5727738"
@@ -110,9 +110,9 @@ def write(shared, mobs, index):
         if f.startswith("Data") and f.endswith(".lua"):
             os.remove(os.path.join(OUT, f))
     files, sizes = [], {}
-    # the items the index names, by the client's own names (ItemSparse): the search finds them
-    names = gamedata.item_names(index)
-    named = sorted((it, names[it]) for it in index if it in names)
+    # the items the index names, by their names (tools/items.py: the server's row, else the shipped
+    # one, whatever the item's state): the search finds them
+    named = sorted((it, items.name(it)) for it in index if items.name(it))
     for kind, rows in (("mob", sorted(mobs.items())), ("item", sorted(index.items())), ("itemName", named)):
         for n in range(0, max(1, len(rows)), PER_FILE):
             name = "Data_%s%d.lua" % (kind, n // PER_FILE + 1)
@@ -167,6 +167,7 @@ def write(shared, mobs, index):
         notices, ""])
     with open(os.path.join(OUT, "LICENSE-DATA.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write(lic)
+    sizes["unnamed"] = len(index) - len(named)
     return sizes
 
 
@@ -177,6 +178,7 @@ def main(argv):
         print("mobs %d, items %d" % (len(mobs), len(index)))
         return
     sizes = write(shared, mobs, index)
+    print("items no source names (tools/items.py), left out of the search: %d" % sizes.pop("unnamed"))
     for k, n in (("mob", len(mobs)), ("item", len(index))):
         print("%-5s %6d records %8.0f KB" % (k, n, sizes.get(k, 0) / 1024))
     print("total %.0f KB in %s" % (sum(sizes.values()) / 1024, OUT))

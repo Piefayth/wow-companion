@@ -50,6 +50,7 @@ $Tools = @(
     "tools/paper.py",
     "tools/perf.py",
     "tools/plan.py",
+    "tools/recipes.py",
     "tools/requirements.txt",
     "tools/taint_audit.py"
 )

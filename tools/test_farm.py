@@ -60,8 +60,13 @@ check(p["corpses"] == 20 and p["coin"] == 1000 and p["items"][100] == 12, "poole
 check(p["skin"]["n"] == 10 and p["skin"]["i"][200] == 11, "pooled skins: %r" % p["skin"])
 
 
+def item(i, cls, sub, quality):
+    return farm.items.Item(i, "live", None, quality, *(None,) * 9, cls, sub, None, "")
+
+
 class Values:
-    items = {100: (7, 5, 1, 10, "Linen"), 101: (4, 1, 3, 0, "Ring"), 200: (7, 8, 1, 0, "Leather")}
+    def item(self, i):
+        return {100: item(100, 7, 5, 1), 101: item(101, 4, 1, 3), 200: item(200, 7, 8, 1)}.get(i)
 
     def each(self, item):
         return {100: 100, 101: 2000, 200: 50}.get(item, 0), "auction"
