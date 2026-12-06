@@ -8,9 +8,11 @@
 -- the rows the reason for the price: the chart with the asking price through it, the ladder, how many
 -- are ahead and how long they take to leave, the deposit and what the post pays. A gear version the
 -- read lists none of says "none up" on its row, its item's other versions a level from its Sell page. Yours is the player's
--- auctions with cancel (its cost said first); Collect what the mail holds of the house's (the mailbox's
--- own while it is open, MailModel.lua); Buying is AuctionBuying.lua; Errands, last, the open errands
--- done at the house (a buy, a post, a scan), each its own press and its state or why it failed. Every place is on the tab's
+-- auctions with cancel (its cost said first); Collect what the mail holds of the house's, read only
+-- (the last reading of the mailbox and what the record says came since, MailModel.lua; at a mailbox
+-- its door opens the Mail tab, where the mail is taken: MailTab.lua); Buying is AuctionBuying.lua;
+-- Errands, last, the open errands done at the house (a buy, a post, a scan), each its own press and
+-- its state or why it failed. Every place is on the tab's
 -- stack (WC.ToolPage), so the trail says where, circle says where it goes, and the cursor is the one
 -- every press reads. Every row that is an item carries it (ToolPage's tip): the game's tooltip for it
 -- while lit or hovered, a listing's own link where the house gave one. A row's Sell page (triangle on Sell's row; cross on one the reads have no
@@ -18,6 +20,15 @@
 -- coin by coin in its money field), how many, how
 -- long, then the post; a post's states (reading the house, posting, the house's warning, its
 -- refusal) are said on the row, never in chat.
+-- Sell's rows are every unbound item the house takes, one the reads have no price for under NO PRICE;
+-- square holds a row back and a held row's cross only puts it back (WC.AuctionMark). The money field
+-- (Style.MoneyField) is gold, silver and copper side by side in the row, the d-pad the row's own until
+-- circle (tool:Edit): left and right the coin, up and down one fewer or more, cross types its number;
+-- never three rows for one value. A post's press is a quiet one (WC.Trade.Posting, Posted,
+-- PostRefusal): Reading while the house's listings of the cursor's row are asked, Posting, Waiting,
+-- House warns (cross posts anyway), House busy. Yours' cancel is held, never a tap (the tool page's
+-- hold button, WCToolHold<tab>, acting on the release; with the mouse the button held on the row),
+-- its cost said first.
 local B = WC.AuctionBuy
 local X = WC.AuctionBuying
 local ago = X.ago
@@ -478,11 +489,6 @@ end
 function collect.items()
 	local w = WC.Mail.Waiting()
 	local out = {}
-	if #w.rows > 0 then
-		local row = { key = "all", name = "Take all", detail = ("%s and %d items"):format(money(w.money), #w.rows) }
-		if WC.Mail.Open() then row.press = { words = "Take all", fn = function() WCMailCollect() end } end
-		out[1] = row
-	end
 	local first = {}
 	local LABEL = { sold = "SOLD", bought = "BOUGHT", back = "CAME BACK" }
 	for i, r in ipairs(w.rows) do
@@ -588,8 +594,15 @@ function counter.items()
 	if wanted > 0 then asks[#asks + 1] = ("%d wanted"):format(wanted) end
 	out[#out + 1] = { key = "buying", name = "Buying", detail = #asks > 0 and table.concat(asks, ", ") or "none",
 		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = X.front }
-	out[#out + 1] = { key = "collect", name = "Collect", detail = w.unknown and ("unknown   %s"):format(ago(w.asOf)) or #w.rows > 0 and ("%d waiting"):format(#w.rows) or "none",
-		right = w.money > 0 and money(w.money) or nil, icon = COLLECT_ICON, go = collect, dim = #w.rows == 0, label = "AT THE MAILBOX" }
+	local door = { key = "collect", name = "Collect", detail = w.unknown and ("unknown   %s"):format(ago(w.asOf)) or #w.rows > 0 and ("%d waiting"):format(#w.rows) or "none",
+		right = w.money > 0 and money(w.money) or nil, icon = COLLECT_ICON, dim = #w.rows == 0, label = "AT THE MAILBOX" }
+	-- at a mailbox the mail is the Mail tab's, taken there; away, what waits
+	if WC.Mail.Open() then
+		door.press = { words = "Mail", fn = function() WC.Companion.ShowTab("Mail") end }
+	else
+		door.go = collect
+	end
+	out[#out + 1] = door
 	-- the errands done at the house, last (the player, 2026-12-06: "can the last option be an errands
 	-- integration?"); none without Errands
 	if WC.Errands then

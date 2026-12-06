@@ -16,7 +16,7 @@ presses, then walks the jobs with the pad as the window would press it:
   - a gear buy: its listings each a row, one Buy press on that very listing (WCAHBuyListing);
   - an item's tooltip on the lit row (a listing's own link) and, with the mouse, the hovered row's;
   - Yours: a cancel is held, a tap does nothing;
-  - collect: Take all only with a mailbox open;
+  - collect: away read only; at a mailbox its door opens the Mail tab, where mail is taken;
   - away from the house: no press anywhere, the sums say "would be";
   - the cursor held on the page's one stop (WC.HoldCursor) and no raw IDs in any text; a row's words
     stop short of its value.
@@ -214,7 +214,6 @@ function WCAuctionPost(key) PRESSED[#PRESSED + 1] = "post " .. tostring(key) end
 function WCAHPrice(id, n, limit, expect) PRESSED[#PRESSED + 1] = ("price %d %d %s"):format(id, n, tostring(expect)) end
 function WCAHBuyListing(a, b, id) PRESSED[#PRESSED + 1] = ("listing %d %d"):format(a, b) end
 function WCAHCancel(a) PRESSED[#PRESSED + 1] = "cancel " .. a end
-function WCMailCollect() PRESSED[#PRESSED + 1] = "collect" end
 function WCMarketScan() PRESSED[#PRESSED + 1] = "scan" end
 
 BUS = {}
@@ -241,7 +240,7 @@ WC = {
 	AuctionMoney = function(c) return math.floor(c) .. "c" end,
 	Companion = { LOG_KEEP = 300, AddTab = function(name, fill) TAB = fill end,
 		Opens = function(kind, fn) OPENS = OPENS or {} OPENS[kind] = fn end, CanOpen = function() return true end,
-		Open = function() end, ShowTab = function() end },
+		Open = function() end, ShowTab = function(name) SHOWN_TAB = name end },
 	Market = {
 		Open = function() return OPEN end, Home = function() return "Horde" end,
 		Latest = function() return SCAN end, ScanWait = function() return 0 end, Reading = function() return nil end,
@@ -942,16 +941,24 @@ for _, it in ipairs(tool.items) do if it.key == "item:2318" then said = it.detai
 out.house_said = said
 BROWSED[5555], BROWSED[2318] = nil, nil
 tool:Home()
--- collect: Take all only at an open mailbox
+-- collect: away, its door goes in and nothing there presses; at a mailbox the door opens the Mail tab
 tool:Push({ id = "dummy", title = "x", items = function() return {} end })
 tool:Home()
 for _, it in ipairs(tool.items) do if it.key == "collect" then tool.chosen = "collect" end end
 tool:Draw()
 pad.cross()
-out.collect_closed = prompt("PAD1")
+out.collect_in = tool:Top().id
+local presses = 0
+for _, it in ipairs(tool.items) do if it.press then presses = presses + 1 end end
+out.collect_presses = presses
 MAILOPEN = true
+tool:Home()
+for _, it in ipairs(tool.items) do if it.key == "collect" then tool.chosen = "collect" end end
 tool:Draw()
 out.collect_open = prompt("PAD1")
+pad.cross()
+out.collect_tab, out.collect_top = SHOWN_TAB, tool:Top().id
+MAILOPEN = false
 tool:Home()
 -- away from the house: no press anywhere
 OPEN = nil
@@ -1629,9 +1636,10 @@ def main():
     want("a listing: one press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy", "WCToolCrossAuction"))
     want("a listing's own facts beside it", o["listing_facts"], "true,true")
     want("the buy is that very listing", o["pressed_listing"], "listing 501 95")
-    if o["collect_closed"] == "Take all":
-        problems.append("Take all is offered with no mailbox open")
-    want("Take all at an open mailbox", o["collect_open"], "Take all")
+    want("away, Collect's door goes in", o["collect_in"], "collect")
+    want("Collect presses nothing: the mail is taken on the Mail tab", o["collect_presses"], 0)
+    want("at a mailbox, Collect's door says Mail", o["collect_open"], "Mail")
+    want("and opens the Mail tab, the Counter staying", (o["collect_tab"], o["collect_top"]), ("Mail", "counter"))
     want("away: no secure press on Sell", o["away_button"], None)
     if o["away_words"] and str(o["away_words"]).startswith("Post"):
         problems.append("away from the house Sell still offers %r" % o["away_words"])

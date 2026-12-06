@@ -17,7 +17,10 @@ addon/WowCompanion_Bags/StandIn.lua and AuctionHouse.lua on a stand-in of the ga
   - a bag item used at the house (their unseen Sell tab takes and locks it): unlocked by the game's
     call, Sell opened on its kind and the controller's focus given to our window, once a
     hand-over; never while ours does not stand in;
-  - with no Companion window the file does nothing.
+  - with no Companion window the file does nothing;
+  - the mailbox (Mailbox.lua) on the same helper: at the mail interaction's show the Mail tab at its
+    inbox stands in for MailFrame, unseen and out of the cycle; ours closing asks CloseMail once; another
+    interaction's show or hide does nothing.
 """
 import os
 import sys
@@ -28,6 +31,7 @@ import luagame  # noqa: E402
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
 FILES = [os.path.join(BAGS, "StandIn.lua"), os.path.join(BAGS, "AuctionHouse.lua")]
+MAILBOX = [os.path.join(BAGS, "StandIn.lua"), os.path.join(BAGS, "Mailbox.lua")]
 
 GAME = r"""
 LOG = {}
@@ -183,11 +187,40 @@ def main():
     lua.execute("FIGHT = true HOUSE(true) HOUSE(false) FIGHT_ENDS()")
     want("the house closed during the fight", take(), "seen AuctionHouseFrame")
 
+    # the mailbox on the same helper
+    lua = luagame.runtime()
+    lua.execute(GAME)
+    lua.execute("""WC.Companion = COMPANION()
+MAILOPEN = false
+WC.Mail = { Open = function() return MAILOPEN end }
+WC.MailTab = { tool = { Home = function() LOG[#LOG + 1] = "Home" end } }
+Enum = { PlayerInteractionType = { MailInfo = 17, Banker = 8 } }
+function CloseMail() LOG[#LOG + 1] = "CloseMail" end
+MailFrame = { name = "MailFrame", shown = false, IsShown = function(s) return s.shown end,
+	GetWidth = function() return 384 end, GetHeight = function() return 512 end, GetScale = function() return 1 end }
+function MAILBOX(open, kind)
+	MAILOPEN, MailFrame.shown = open, open
+	EVENTS(nil, open and "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" or "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", kind or 17)
+end""")
+    for f in MAILBOX:
+        lua.execute(open(f, encoding="utf-8").read())
+    take = lua.eval("TAKE")
+    lua.execute("MAILBOX(true)")
+    want("the mailbox opens", take(), "hook OnHide | attr xoffset -416 | attr width 1 | AtLeast 384 512 | Home | tab Mail | "
+         "ShowPanel | unseen MailFrame | OutOfCycle MailFrame")
+    lua.execute("WINDOW:Hide()")
+    want("ours closing closes the mailbox, once", take(), "window:Hide | CloseMail")
+    lua.execute("MAILBOX(false)")
+    want("the mailbox's answer: given back", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel")
+    lua.execute("MailFrame.shown = true EVENTS(nil, 'PLAYER_INTERACTION_MANAGER_FRAME_SHOW', 8) "
+                "EVENTS(nil, 'PLAYER_INTERACTION_MANAGER_FRAME_HIDE', 8) MailFrame.shown = false")
+    want("another interaction does nothing", take(), "")
+
     for p in problems:
         print("FAIL", p)
     if problems:
         return 1
-    print("auction house: ours stands in at each opening, gives back at each close, closes the house once, waits out a fight")
+    print("auction house and mailbox: ours stands in at each opening, gives back at each close, closes the house once, waits out a fight")
     return 0
 
 

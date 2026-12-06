@@ -77,7 +77,8 @@ macro='/run WCAHBuy(4234, 20)'}`; a `WCAHBuyEach` list step:
 `done={bought={items={id,...}}}`, done when each is bought or held (its list, never its
 last item alone); carrying a list out of the mail: `done={have={items={id,...}}}` (each in
 the bags) with `press={label='Take mail', macro='/run WCMailTake(<errand id>)'}`
-(MailTake.lua: at an open mailbox, one of each not carried, nothing else).
+(MailTake.lua: at an open mailbox, one of each not carried, nothing else). A step done at a
+mailbox with `place={nearest='mailbox'}` is also a row on the Mail tab, first, its cross the step's button.
 A post step: `done={posted={item=id,count=n}}` (done when that many are posted through
 `WCAHPost`), `press={label='Post 300 Tangy', macro='/run WCAHPost(5504, 300, 97, 2)'}`; a
 collect before it: `done={have={item=id,count=n}}` with `/run WCMailCollect()`, split
