@@ -1,33 +1,215 @@
-"""Route.lua offline: a quest chain (accept, kill, turn in at one spot) with a free stop between,
-routed with its needs kept, one leg coming back empty once (asked again).  python tools/test_route.py  (needs `pip install lupa`)"""
-import lupa, sys
-from lupa import lua51
-L=lua51.LuaRuntime()
-L.execute("""
-bit={band=function(a,b) local r,p=0,1 while a>0 and b>0 do if a%2==1 and b%2==1 then r=r+p end a=math.floor(a/2) b=math.floor(b/2) p=p*2 end return r end,
- bor=function(a,b) local r,p=0,1 while a>0 or b>0 do if a%2==1 or b%2==1 then r=r+p end a=math.floor(a/2) b=math.floor(b/2) p=p*2 end return r end,
- lshift=function(a,n) return a*2^n end}
-GetTime=function() return CLOCK or 0 end WC={Errands={}} function CreateFrame() return {Hide=function() end,SetScript=function(s,k,f) ASK=f end,Show=function() end} end
-""")
-src=open(__import__("os").path.join(__import__("os").path.dirname(__file__),"..","addon","WowCompanion_Errands","Route.lua"),encoding='utf-8').read()
-L.execute(src)
-L.execute("""
-local E=WC.Errands
--- points on a line: A at 0, B at 10, C at 20. Chain: accept@A(1) -> kill@C(2) -> turnin@A(3); other: x@B(4) any time
-local es={{id=1,text='acc',p=0,place={}},{id=2,text='kill',p=20,needs={1},place={}},{id=3,text='turn',p=0,needs={2},place={}},{id=4,text='other',p=10,place={}}}
-local st={} function E.Store() return st end function E.Changed() end function E.Aim(e) AIMED=e.text end
-function E.Plan() return es end function E.Spots(e) return {{map=1,x=e.p,y=0}} end
-function E.Get(id) return es[id] end
-function E.MinutesText(s) return s..'' end
-time=os.time WC.Say=function(t) print(t) end
-WC.Use=function(c) if c=='nav' then return {travel=function(m,x,y,m2,x2,y2) if x2==20 and not FLAKED then FLAKED=true return nil,'unknown' end return math.abs(x2-x) end, jumps=function() return {} end} end end
-C_Map={GetBestMapForUnit=function() return 1 end, GetPlayerMapPosition=function() return {x=0.05,y=0} end}
-print(E.Route('p'))
-for i=1,200 do ASK() end
-CLOCK=(CLOCK or 0)+10
-for i=1,200 do ASK() end
-local t=E.RouteText('p') print(t) -- the needs kept: accept, then kill, then turn in (the free stop may fall anywhere: its
--- legs tie, 0-10-20-0 or 0-20-10-0)
-local a, k, u = t:find('%d%. acc'), t:find('%d%. kill'), t:find('%d%. turn')
-assert(a and k and u and a < k and k < u and t:find('%d%. other'), 'needs not kept')
-""")
+"""The arrow's way on the minimap and the world map (addon/WowCompanion_Pins/Route.lua) on a stand-in of the game
+(python -I tools/test_route.py; needs lupa).
+
+  1. the minimap: each segment of the way where it lies from the player (east the west yards' difference turned,
+     north up, scaled by the minimap's width over its view radius), the first from the player, cut at the
+     minimap's round edge; a segment wholly past it, or on another continent, not drawn; a rotating minimap
+     turns them with the facing; each kind its colour, the legs after the one under way fainter, the outline
+     under the core; a mark inside the edge drawn, one past it not
+  2. clipping: random segments against a circle, their cut ends on the segment and the circle (or inside it),
+     agreeing with the segment's points sampled
+  3. the world map: each point where the map shown puts it (C_Map.GetMapPosFromWorldPos) times the canvas, the
+     width kept on screen as the canvas zooms, a segment with an end off the map not drawn, placed again for a
+     new way or another map
+  4. no way: nothing drawn on either
+"""
+import math
+import os
+import random
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import luagame  # noqa: E402  (contained)
+
+ROUTE = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Pins", "Route.lua")
+STAND_IN = r"""
+local function widget(kind, parent)
+    local w = { kind = kind, shown = true, parent = parent, level = 1 }
+    local m = {}
+    function m.SetAllPoints() end
+    function m.SetFrameLevel(self, l) self.level = l end
+    function m.GetFrameLevel(self) return self.level end
+    function m.Show(self) self.shown = true end
+    function m.Hide(self) self.shown = false end
+    function m.IsShown(self) return self.shown end
+    function m.SetColorTexture(self, r, g, b, a) self.colour = { r, g, b, a } end
+    function m.SetVertexColor(self, r, g, b, a) self.vertex = { r, g, b, a } end
+    function m.SetAlpha(self, a) self.alpha = a end
+    function m.SetThickness(self, t) self.thick = t end
+    function m.SetStartPoint(self, point, rel, x, y) self.start = { point, rel, x, y } end
+    function m.SetEndPoint(self, point, rel, x, y) self.finish = { point, rel, x, y } end
+    function m.SetAtlas() end
+    function m.AddMaskTexture() end
+    function m.ClearAllPoints(self) self.at = nil end
+    function m.SetPoint(self, a, rel, b, x, y) self.at = { a, rel, b, x, y } end
+    function m.SetSize(self, w_, h) self.size = { w_, h } end
+    function m.SetScript(self, name, fn) self[name] = fn end
+    function m.RegisterEvent() end
+    function m.CreateLine(self) local l = widget("Line", self) LINES[#LINES + 1] = l return l end
+    function m.CreateTexture(self) local t = widget("Texture", self) TEXTURES[#TEXTURES + 1] = t return t end
+    function m.CreateMaskTexture(self) return widget("MaskTexture", self) end
+    function m.GetWidth(self) return self.width end
+    function m.GetHeight(self) return self.height end
+    return setmetatable(w, { __index = function(_, k) if m[k] or k:match("^%l") then return m[k] end error("the stand-in lacks " .. k, 2) end })
+end
+LINES, TEXTURES, FRAMES = {}, {}, {}
+function frameOf(parent) for _, f in ipairs(FRAMES) do if f.parent == parent then return f end end end
+function linesOf(frame) local out = {} for _, l in ipairs(LINES) do if l.parent == frame and l.shown and l.thick then out[#out + 1] = l end end return out end
+function marksOf(frame, size) local out = {} for _, t in ipairs(TEXTURES) do if t.parent == frame and t.shown and t.at and t.size and t.size[1] == size then out[#out + 1] = t end end return out end
+function CreateFrame(kind, name, parent) local f = widget(kind, parent) FRAMES[#FRAMES + 1] = f return f end
+Minimap = widget("Frame")
+Minimap.width = 140
+RADIUS, ROTATE, FACING = 200, "0", 0
+C_Minimap = { GetViewRadius = function() return RADIUS end }
+function GetCVar() return ROTATE end
+function GetPlayerFacing() return FACING end
+TICK = nil
+C_Timer = { NewTicker = function(_, fn) TICK = fn return { Cancel = function() if TICK == fn then TICK = nil end end } end }
+HERE_ = { 1, 0, 0 }
+WC = { Use = function() return { here = function() return HERE_[1], HERE_[2], HERE_[3] end } end }
+WCPins = {}
+function CreateVector2D(x, y) return { x = x, y = y, GetXY = function(self) return self.x, self.y end } end
+-- the world map: map 900 covers continent 1 from north 1000, west 1000, 2000 yards a side
+SHOWN, MAPSHOWN, CANVASSCALE = 900, true, 2
+C_Map = { GetMapPosFromWorldPos = function(c, v, map)
+    if c ~= 1 or map ~= 900 then return nil end
+    local x, y = (1000 - v.y) / 2000, (1000 - v.x) / 2000
+    if x < 0 or x > 1 or y < 0 or y > 1 then return nil end
+    return map, CreateVector2D(x, y)
+end }
+CANVAS = widget("Frame")
+CANVAS.width, CANVAS.height = 1000, 800
+WorldMapFrame = { IsShown = function() return MAPSHOWN end, GetMapID = function() return SHOWN end,
+    GetCanvas = function() return CANVAS end, GetCanvasScale = function() return CANVASSCALE end }
+"""
+
+
+def main():
+    lua = luagame.runtime()
+    lua.execute(STAND_IN)
+    lua.execute(open(ROUTE, encoding="utf-8").read())
+    G = lua.globals()
+    problems = []
+    G.FRAMES[len(G.FRAMES)].OnEvent(None, "PLAYER_LOGIN")  # the world map's layer attached
+    world = lua.eval("frameOf")(G.CANVAS)
+
+    def table(rows):
+        return lua.table_from([lua.table_from(r) if isinstance(r, dict) else r for r in rows])
+
+    def pts(*ps):
+        return table([{"x": x, "y": y} for x, y in ps])
+
+    def shown(frame):
+        out = list(lua.eval("linesOf")(frame).values())
+        cores = [l for l in out if l.colour and tuple(l.colour.values())[:3] != (0, 0, 0)]
+        edges = [l for l in out if l.colour and tuple(l.colour.values())[:3] == (0, 0, 0)]
+        return cores, edges
+
+    def ends(line):
+        return (line.start[3], line.start[4]), (line.finish[3], line.finish[4])
+
+    # 1: the player at north 0, west 0 on continent 1; the minimap 140 wide over 200 yards: 0.35 px a yard
+    half, scale = 70, 70 / 200
+    G.HERE_ = lua.table_from([1, 0, 0])
+    walk = {"c": 1, "kind": "walk", "from": True, "pts": pts((50, 0), (50, -100))}
+    later = {"c": 1, "kind": "flight", "later": True, "pts": pts((50, -100), (900, -100))}
+    away = {"c": 1, "kind": "walk", "later": True, "pts": pts((500, 500), (600, 600))}
+    other = {"c": 2, "kind": "walk", "pts": pts((0, 0), (10, 0))}
+    G.WCPins.Route(table([walk, later, away, other]), table([{"c": 1, "x": 50, "y": -100}, {"c": 1, "x": 900, "y": 0}]))
+    G.TICK()
+    mini = lua.eval("frameOf")(G.Minimap)
+    cores, edges = shown(mini)
+    want = [((0, 0), (0, 50 * scale)), ((0, 50 * scale), (100 * scale, 50 * scale))]
+    got = [ends(l) for l in cores]
+    r = half - 2
+    flight = [g for g in got if g not in want]
+    ok = len(cores) == 3 and all(any(max(abs(a - b) for a, b in zip(sum(g, ()), sum(w, ()))) < 1e-9 for g in got) for w in want)
+    if not ok:
+        problems.append("1 the walk's segments where they lie from the player: %s" % got)
+    if len(flight) != 1 or abs(math.hypot(*flight[0][1]) - r) > 1e-6 or abs(flight[0][0][0] - 100 * scale) > 1e-9:
+        problems.append("1 the flight cut at the minimap's edge: %s" % flight)
+    kinds = sorted((tuple(round(c, 2) for c in tuple(l.colour.values())[:3]), round(tuple(l.colour.values())[3], 2)) for l in cores)
+    if kinds != [((0.55, 0.78, 1), 0.45), ((1, 0.82, 0), 1), ((1, 0.82, 0), 1)]:
+        problems.append("1 colours and fainter later legs: %s" % kinds)
+    if len(edges) != 3 or any(e.thick != 5 for e in edges) or any(c.thick != 3 for c in cores):
+        problems.append("1 an outline under each core: %d, %s" % (len(edges), [e.thick for e in edges]))
+    marks = list(lua.eval("marksOf")(mini, 7).values())
+    if len(marks) != 1 or (marks[0].at[4], marks[0].at[5]) != (100 * scale, 50 * scale):
+        problems.append("1 the mark inside the edge, not the one past it: %d" % len(marks))
+    # a rotating minimap: everything turned with the facing
+    G.ROTATE, G.FACING = "1", 0.5
+    G.TICK()
+    cores, _ = shown(mini)
+    c, s_ = math.cos(0.5), math.sin(0.5)
+    ex, ey = 0 * c - 50 * scale * s_, 0 * s_ + 50 * scale * c
+    if not any(abs(ends(l)[1][0] - ex) < 1e-9 and abs(ends(l)[1][1] - ey) < 1e-9 for l in cores):
+        problems.append("1 a rotating minimap: not turned with the facing")
+    G.ROTATE, G.FACING = "0", 0
+
+    # 2: clipping against a circle
+    rnd = random.Random(3)
+    clip = G.WCPins.Clip
+    for _ in range(400):
+        ax, ay, bx, by = (rnd.uniform(-150, 150) for _ in range(4))
+        R = 70
+        got = clip(ax, ay, bx, by, R)
+        inside = [(ax + (bx - ax) * t / 200, ay + (by - ay) * t / 200) for t in range(201)
+                  if math.hypot(ax + (bx - ax) * t / 200, ay + (by - ay) * t / 200) < R - 1e-6]
+        if got is None or got[0] is None:
+            if len(inside) > 1:
+                problems.append("2 a segment inside the circle not drawn: %s" % ((ax, ay, bx, by),))
+            continue
+        x0, y0, x1, y1 = got
+        for x, y in ((x0, y0), (x1, y1)):
+            cross = abs((bx - ax) * (y - ay) - (by - ay) * (x - ax))
+            if cross > 1e-6 * max(1, math.hypot(bx - ax, by - ay)) or math.hypot(x, y) > R + 1e-6:
+                problems.append("2 a cut end off the segment or the circle: %s" % ((ax, ay, bx, by),))
+        if inside and (min(math.dist(p, (x0, y0)) for p in inside) > 2 or min(math.dist(p, (x1, y1)) for p in inside) > 2):
+            problems.append("2 a cut not where the segment's inside points are: %s" % ((ax, ay, bx, by),))
+        if len(problems) > 6:
+            break
+
+    # 3: the world map (its stand-in: x = (1000 - west) / 2000, y = (1000 - north) / 2000)
+    world.OnUpdate(world, 0.2)
+    cores, edges = shown(world)
+    W, H = 1000, 800
+
+    def wpos(n, w):
+        return (1000 - w) / 2000 * W, -(1000 - n) / 2000 * H
+    want = [(wpos(50, 0), wpos(50, -100)), (wpos(50, -100), wpos(900, -100)), (wpos(500, 500), wpos(600, 600))]
+    got = [ends(l) for l in cores]
+    if sorted(got) != sorted(want) or any(l.thick != 2 for l in cores):
+        problems.append("3 the world map's segments where the map puts them: %s" % got)
+    # a point off the map: its segments not drawn; a new way placed again
+    G.WCPins.Route(table([{"c": 1, "kind": "walk", "pts": pts((0, 0), (5000, 0), (10, 10))}]), None)
+    world.OnUpdate(world, 0.2)
+    cores, _ = shown(world)
+    if cores:
+        problems.append("3 a segment with an end off the map drawn: %d" % len(cores))
+    G.WCPins.Route(table([{"c": 1, "kind": "ride", "pts": pts((0, 0), (10, 10))}]), None)
+    G.CANVASSCALE = 4
+    world.OnUpdate(world, 0.2)
+    cores, _ = shown(world)
+    if len(cores) != 1 or ends(cores[0]) != (wpos(0, 0), wpos(10, 10)) or cores[0].thick != 1:
+        problems.append("3 a new way, zoomed: %s" % [ends(l) for l in cores])
+    G.SHOWN = 901
+    world.OnUpdate(world, 0.2)
+    if shown(world)[0]:
+        problems.append("3 another map (where none is placed): drawn")
+    G.SHOWN = 900
+
+    # 4: no way
+    G.WCPins.Route(None, None)
+    world.OnUpdate(world, 0.2)
+    if G.TICK is not None or shown(mini)[0] or shown(world)[0]:
+        problems.append("4 no way, yet drawn")
+
+    for p in problems:
+        print("FAILED:", p)
+    print("route: %s" % ("ok" if not problems else "%d problems" % len(problems)))
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main()

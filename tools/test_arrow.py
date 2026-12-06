@@ -23,6 +23,8 @@ Random players, facings and aims, the arrow's one frame after each:
      fight or with no place, planned once out of it; a newer plan's way never overwritten by an older one
      done later; landed (moved on a taxi), planned again: the aim; walked on one's own feet, no plan;
      released on a taxi and aimed after landing, one plan
+  11. the way drawn (the pins capability's route): the walk from the player along the corners left, the
+     flight along its masters' tracks with a mark where it begins; none on a new aim or a release
   10. the way's corners (the walk's path): the needle at the furthest corner in sight (Sight), the yards
      along the path; another cell, looked at again; out of sight of the way, planned again; Harvest's
      height, when its fix gives one, the start of the walk, nothing planned before it; over a drop, its
@@ -75,6 +77,12 @@ Made = made
 WC = { Style = { FONT = { caption = "caption" }, PARCHMENT = {}, LABEL = {}, BRONZE = { 0.78, 0.66, 0.45 } } }
 function WC.Style.Font(parent) return parent:CreateFontString() end
 function WC.Provide(cap, name, impl) PROVIDED = impl end
+-- the pins capability's route, kept: each call's lines and marks (nil lines: none)
+ROUTES = {}
+function WC.Has(cap, method) return cap == "pins" and method == "route" end
+function WC.Use(cap)
+    return { route = function(lines, marks) ROUTES[#ROUTES + 1] = { lines = lines or false, marks = marks } return true end }
+end
 issecretvalue = function(v) return type(v) == "table" and v.secret end
 Player = { north = 0, west = 0, cont = 1, facing = 0, taxi = false }
 function UnitPosition() return Player.north, Player.west, 0, Player.cont end
@@ -503,6 +511,31 @@ def main():
     if G.PLANS - p0 != 1:
         problems.append("9 released on a taxi: %d plans" % (G.PLANS - p0))
     G.RunJobs()
+    # 11: the way drawn: a plan's flight (section 9's last flight way) and the walk under way
+    impl.aim(3000, 0, 0, "Mulgore")
+    if G.ROUTES[len(G.ROUTES)].lines:
+        problems.append("11 a new aim keeps the last way drawn")
+    lua.execute("WowCompanionNavKnown = { [22] = true, [23] = true }")
+    G.Player.north, G.Player.west, G.Player.speed = org.x + 30, org.y + 40, 0
+    G.WALK_MODE = "straight"
+    impl.aim(3000, 0, 0, "Mulgore")
+    settle()
+    last = G.ROUTES[len(G.ROUTES)]
+    lines = list(last.lines.values()) if last.lines else []
+    kinds = [l.kind for l in lines]
+    first = lines[0] if lines else None
+    track = lua.eval("WowCompanionNavData.flights[23][22].track")
+    fl = lines[1] if len(lines) > 1 else None
+    if not (flight() and kinds == ["walk", "flight", "walk"] and first["from"] and not first.later
+            and [(p.x, p.y) for p in first.pts.values()] == [(org.x, org.y)]
+            and fl.later and (fl.pts[1].x, fl.pts[1].y) == (org.x, org.y) and (fl.pts[2].x, fl.pts[2].y) == (track[1], track[2])
+            and (fl.pts[len(fl.pts)].x, fl.pts[len(fl.pts)].y) == (tbn.x, tbn.y)
+            and [(m.x, m.y) for m in last.marks.values()] == [(org.x, org.y)]):
+        problems.append("11 the flight's way drawn: %s" % kinds)
+    impl.release()
+    if G.ROUTES[len(G.ROUTES)].lines:
+        problems.append("11 released, the way still drawn")
+
     # 10: the way's corners: the needle at the furthest in sight, the yards along the path, looked at again
     # in another cell; out of sight, a way wanted again; Harvest's height, when it gives one, the walk's start
     lua.execute("WowCompanionNavKnown = {} FROM_Z = {}")
@@ -530,6 +563,9 @@ def main():
     settle()
     if not at(-1100, 30) or words.text != "%d yd" % math.dist((cx - 1, cy), (-1100, 30)):
         problems.append("10 past the corner, the aim in sight: %s" % words.text)
+    drawn = G.ROUTES[len(G.ROUTES)].lines
+    if not drawn or [(p.x, p.y) for p in drawn[1].pts.values()] != [(-1100, 30)]:
+        problems.append("11 past the corner, the way drawn from it: %s" % (drawn and [(p.x, p.y) for p in drawn[1].pts.values()]))
     G.FAR = True
     p0 = G.PLANS
     G.Player.north = cx - 20

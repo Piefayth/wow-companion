@@ -23,7 +23,8 @@
 -- aim) are a path of corners over the walking maps, and the arrow points at the furthest corner the
 -- player can walk to straight (T.Sight), looked at again each time the player is in another cell of the
 -- maps; one they no longer can is a way wanted again. The words say the yards along the path to its end
--- and what is done there (a walk to the aim itself says only the yards). A way is wanted at each aim,
+-- and what is done there (a walk to the aim itself says only the yards). The way is drawn on the minimap
+-- and the world map too (drawWay, below). A way is wanted at each aim,
 -- each flight map opened (the nodes known may
 -- have grown) and each time the player stops being moved by anything but their own feet (a taxi, a
 -- boat, a lift, a loading screen, an instance: on a taxi, moved while their own speed is 0
@@ -229,6 +230,49 @@ local DOING = { flight = "fly to %s", ride = "board", enter = "enter" } -- what 
 WC.Saved("WowCompanion_Nav", "WowCompanionNavKnown")
 local function knows(n) return WowCompanionNavKnown[n] == true end
 
+-- the way on the minimap and the world map (the pins capability's route, WowCompanion_Pins' Route.lua): from
+-- where the player stands along the walks under way from the corner aimed at, then each leg after it (a
+-- flight along its masters' tracks, a boat or zeppelin from stop to stop, walks along their corners), a mark
+-- where each flight or ride begins; none without a way
+local function drawWay(way)
+	if not WC.Has("pins", "route") then return end
+	if not way then
+		WC.Use("pins").route(nil)
+		return
+	end
+	local D = WC.Travel.Data
+	local here = {}
+	for k = way.k, #way.path do here[#here + 1] = way.path[k] end
+	local lines, marks = { { c = way.c, kind = "walk", from = true, pts = here } }, {}
+	local prev = way.legs[way.walks].to
+	for k = way.walks + 1, #way.legs do
+		local l = way.legs[k]
+		if l.kind == "walk" then
+			lines[#lines + 1] = { c = l.to.c, kind = "walk", later = true, pts = l.path }
+		elseif l.kind == "flight" then
+			marks[#marks + 1] = { c = prev.c, x = prev.x, y = prev.y }
+			local pts, at = { { x = prev.x, y = prev.y } }, prev.node
+			for _, hop in ipairs(l.hops) do
+				local f = D.flights[at] and D.flights[at][hop]
+				local t = f and f.track
+				if t then
+					for i = 1, #t - 2, 3 do pts[#pts + 1] = { x = t[i], y = t[i + 1] } end
+				end
+				pts[#pts + 1] = { x = D.nodes[hop].x, y = D.nodes[hop].y }
+				at = hop
+			end
+			lines[#lines + 1] = { c = prev.c, kind = "flight", later = true, pts = pts }
+		elseif l.kind == "ride" then
+			marks[#marks + 1] = { c = prev.c, x = prev.x, y = prev.y }
+			if l.to.c == prev.c then
+				lines[#lines + 1] = { c = prev.c, kind = "ride", later = true, pts = { { x = prev.x, y = prev.y }, { x = l.to.x, y = l.to.y } } }
+			end
+		end
+		prev = l.to
+	end
+	WC.Use("pins").route(lines, marks)
+end
+
 -- the planner run from where the player stands to the aim (from their height when height is asked for and
 -- Harvest's fix gives one): the aim's way when it is done, unless a newer plan or aim began
 local function plan(height)
@@ -255,6 +299,7 @@ local function plan(height)
 			local legs, i = job.legs, 1
 			if not legs then
 				a.way, shown = nil, nil
+				drawWay(nil)
 				return true
 			end
 			local path = {}
@@ -266,7 +311,9 @@ local function plan(height)
 				end
 			end
 			local after = legs[i + 1]
-			a.way = { c = cont, path = path, k = math.min(2, #path), text = after and DOING[after.kind]:format(after.name or "") }
+			a.way = { c = cont, path = path, k = math.min(2, #path), text = after and DOING[after.kind]:format(after.name or ""),
+				legs = legs, walks = i }
+			drawWay(a.way)
 			shown = nil
 			return true
 		end)
@@ -295,6 +342,7 @@ local function look(north, west, cont)
 			if s == nil then return false end
 			if not s then break end
 			way.k = way.k + 1
+			drawWay(way)
 		end
 		local at = way.path[way.k]
 		local s, why = T.Sight(here, at, more)
@@ -381,6 +429,7 @@ end)
 local function release()
 	aim, carried, last = nil, nil, nil
 	ring(nil)
+	drawWay(nil)
 	frame:Hide()
 	return true
 end
@@ -396,6 +445,7 @@ WC.Provide("nav", "WowCompanion_Nav", {
 		local info = C_Map.GetMapInfo(map)
 		aim = { cont = cont, north = north, west = west, where = info and info.name or "", want = true }
 		ring(nil)
+		drawWay(nil)
 		label:SetText(text or "")
 		shown = nil
 		frame:Show()

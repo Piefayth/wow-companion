@@ -1,5 +1,5 @@
 -- The pins capability from our own pins (Pins.lua), minimap and world map, each pin
--- tagged with its layer so other pins stay.
+-- tagged with its layer so other pins stay; and the arrow's way (Route.lua).
 local GOLD = { 1, 0.82, 0 }
 local function builtinSet(layer, points)
 	local keep = {}
@@ -16,4 +16,6 @@ end
 WC.Provide("pins", "builtin", {
 	set = builtinSet,
 	clear = function(layer) return builtinSet(layer, {}) end,
+	-- the arrow's way (Route.lua): route(lines, marks), route(nil) none
+	route = function(lines, marks) return WCPins.Route(lines, marks) end,
 }, { rank = 0 })
