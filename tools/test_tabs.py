@@ -128,7 +128,7 @@ local function obj()
   end })
 end
 CreateFrame = function() return obj() end
-WC = { Style = setmetatable({}, { __index = function() return function() return obj() end end }) }
+WC = { Style = setmetatable({}, { __index = function() return function() return obj() end end }), MarkIgnored = function() end }
 SCROLL = obj()
 """
 
