@@ -410,7 +410,7 @@ function WC.ToolPage(p, home, name, messages, events)
 				-- a table's line is one line (a name wrapped beside its columns put every value after
 				-- it on the wrong row) unless it asks to wrap (`wrap`: a mail's subject, its letter);
 				-- every line elsewhere wraps
-				local wraps = not cols or l.wrap
+				local wraps = not cols or l.wrap == true
 				f.left:SetWordWrap(wraps)
 				f.left:SetMaxLines(wraps and 0 or 1)
 				f.left:SetText(l.text or "")

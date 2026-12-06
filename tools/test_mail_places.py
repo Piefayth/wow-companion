@@ -164,6 +164,14 @@ do
 	INBOX[1].name, INBOX[1].etaHour = "Light Leather", nil
 	choose("mail:3:Horde Auction House:Auction expired: Stranglekelp")
 	out.side_back = said()
+	-- an outbid's refund: its subject, what came back
+	table.insert(INBOX, { sender = "Horde Auction House", subject = "Outbid on Tangy", money = 250, cod = 0, days = 29.5,
+		house = true, houseKind = "outbid", canDelete = true, icon = 1, items = {} })
+	tool:Draw()
+	choose("mail:7:Horde Auction House:Outbid on Tangy")
+	out.side_outbid = said()
+	table.remove(INBOX, 7)
+	tool:Draw()
 	INBOX[3].houseKind = "canceled"
 	choose("mail:3:Horde Auction House:Auction expired: Stranglekelp")
 	out.side_canceled = said()
@@ -374,6 +382,7 @@ def main():
          "SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Coming=1065c|At=2:05 PM")
     want("a name two items share: its name and units alone", o["side_twin"].split("|")[1], "Twin[10 nil]")
     want("a return: what came back, its kind the head", o["side_back"], "EXPIRED=29 d|Stranglekelp[3 600c]")
+    want("an outbid: its subject, what came back", o["side_outbid"], "OUTBID=29 d|Outbid on Tangy|Returned=250c")
     want("a canceled one says so", o["side_canceled"], "CANCELED=29 d|Stranglekelp[3 600c]")
     want("the letter's subject and text wrap inside the table", o["letter_wraps"], True)
     want("a letter: from, its subject, money, what it carries and a total, its text", o["side_letter"],
