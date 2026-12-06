@@ -569,20 +569,25 @@ WC.Market = {
 		table.sort(out, function(a, b) return a.taken < b.taken end)
 		return out
 	end,
-	-- every read of a house the history holds, newest first: { taken, hourly (Blizzard's snapshot,
-	-- else a scan made in the game), items (how many items it listed: the history's own count of it,
-	-- else counted from the read where it is still kept whole; nil for a scan recorded before the
-	-- history kept counts) }. Blizzard's are those the PC wrote for the game: after the game's own
-	-- newest scan and within two days (tools/auctions.py), never every hourly read there was.
+	-- every read of a house there is a record of, newest first: { taken, hourly (Blizzard's
+	-- snapshot, else a scan made in the game), items (how many items it listed; nil for a scan
+	-- recorded before the history kept counts) }: every scan the game's history holds, and every
+	-- hourly read the PC still keeps (its `reads`: times and sizes of the kept month, though their
+	-- prices reach the game only for the newest two days, tools/auctions.py)
 	Reads = function(h)
 		local out, at = {}, {}
 		local hist = historyOf(h)
 		local own = hist and hist.own and hist.own.listed or {}
-		local theirs = api(h) and api(h).history and api(h).history.listed or {}
-		for i, t in ipairs(hist and hist.times or {}) do
-			local hourly = i > hist.n
-			at[t] = { taken = t, hourly = hourly, items = hourly and theirs[t] or own[t] }
+		for i = 1, hist and hist.n or 0 do
+			local t = hist.times[i]
+			at[t] = { taken = t, hourly = false, items = own[t] }
 			out[#out + 1] = at[t]
+		end
+		for t, n in pairs(api(h) and api(h).reads or {}) do
+			if not at[t] then
+				at[t] = { taken = t, hourly = true, items = n }
+				out[#out + 1] = at[t]
+			end
 		end
 		for _, s in ipairs(WC.Market.Scans(h)) do
 			local r = at[s.taken]

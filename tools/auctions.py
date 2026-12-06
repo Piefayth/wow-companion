@@ -553,12 +553,34 @@ def game_newest():
     return out
 
 
+def hist_counts(house):
+    """{first: how many items that snapshot listed} for every history record kept of the house (a
+    line with a price is an item listed). Counted once a record and kept beside them
+    (hist/<house>/counts.tsv): the game is told every kept read's time and size at every tick, and
+    reading a month of records for that each time would take the tick's whole time."""
+    path = os.path.join(DIR, "hist", str(house), "counts.tsv")
+    known = {}
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            first, n = line.split("\t")
+            known[int(first)] = int(n)
+    kept = dict(hist_since(house, 0))
+    out = {first: known[first] for first in kept if first in known}
+    for first, p in kept.items():
+        if first not in out:
+            out[first] = sum(1 for line in open(p, encoding="utf-8") if line.split("\t")[1] != "0")
+    if out != known:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        write(path, "".join(f"{first}\t{n}\n" for first, n in sorted(out.items())))
+    return out
+
+
 def api_lua(cfg, now=None):
     """WowCompanionMarketAPI, Lua for the game (written into Sales.lua, which the toc
     already loads): per faction house, Blizzard's newest snapshot as a scan of Market's
     shape (`scan`, id `api:<house>@<first>`) and the history records after the game's
-    own newest and within HIST_DAYS (`history`, Market's { times, items }, and `listed`,
-    how many items each of those snapshots listed), so the
+    own newest and within HIST_DAYS (`history`, Market's { times, items }), and every kept
+    snapshot's time with how many items it listed (`reads`, no prices: megabytes less), so the
     Prices tab and every reader of WC.Market sees the houses as they were within the
     hour with no scan in the game (Market.lua reads the game's and these together).
     Only the houses played: about 6 MB for Horde and Neutral (2026-12-02)."""
@@ -591,16 +613,15 @@ def api_lua(cfg, now=None):
         since = max(int(now) - HIST_DAYS * 86400, newest.get(faction, 0) + 1)
         recs = hist_since(house, since)
         per = defaultdict(list)
-        listed = {}  # how many items each snapshot listed (a line with a price): Market's Reads says it
         for taken, p in recs:
-            listed[taken] = 0
             for line in open(p, encoding="utf-8"):
                 item, low, pairs, el, stock, gap = line.rstrip("\n").split("\t")
                 per[int(item)].append(f"{taken},{low},{pairs},{el},{stock},{gap}")
-                if low != "0":
-                    listed[taken] += 1
-        out.append("history = { times = { " + ", ".join(str(t) for t, _ in recs) + " }, listed = { "
-                   + ", ".join(f"[{t}] = {n}" for t, n in listed.items()) + " }, items = {")
+        # every kept read's time and how many items it listed, with no prices: a list of the
+        # house's reads that left out the ones before the game's newest scan would be untrue
+        counts = hist_counts(house)
+        out.append("reads = { " + ", ".join(f"[{t}] = {n}" for t, n in sorted(counts.items())) + " },")
+        out.append("history = { times = { " + ", ".join(str(t) for t, _ in recs) + " }, items = {")
         out.extend(f'[{item}] = "{";".join(r)}",' for item, r in sorted(per.items()))
         out.append("} } },")
     out.append("} }")

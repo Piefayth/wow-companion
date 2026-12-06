@@ -212,7 +212,8 @@ WC.Provide = function() end
 def check_reads():
     """Every read the game lists says how many items it listed: Blizzard's hourly ones from the
     Lua the PC writes for the game (api_lua's `listed`), the game's own scans from the count its
-    history keeps beside each time; a scan recorded before the history kept counts says none.
+    history keeps beside each time; a scan recorded before the history kept counts says none. Every
+    hourly read the PC keeps is listed, whether or not its prices are still given to the game.
     Read through the real Market.lua (WC.Market.Reads), as the Auction tab's Scan panel reads it."""
     from lupa import lua51
     now = T0 + 19 * H + 600
@@ -238,6 +239,15 @@ def check_reads():
     assert all(r.endswith(":2") for r in hourly), hourly
     assert reads[0].startswith("%d:hourly" % (T0 + 19 * H)), reads[0]
     assert reads[-2:] == ["%d:scan:41" % (T0 - 8 * H), "%d:scan:nil" % (T0 - 9 * H)], reads[-2:]
+    # five days on, none of those snapshots' prices is given to the game any more (two days of
+    # them are), yet every one is still a read it lists, with its size: the list leaves none out
+    later = auctions.api_lua(auctions.settings(), now=now + 5 * 86400)
+    assert "history = { times = {  }" in later, later[later.find("history = {"):][:80]
+    kept = later[later.find("reads = {"):later.find("history = {")]
+    assert kept.count("] = 2") == 19, kept
+    # the counts are kept beside the records, one a record, none for a record no longer kept
+    counts = auctions.hist_counts(HORDE)
+    assert len(counts) == 19 and set(counts.values()) == {2}, counts
 
 
 def check_no_client():

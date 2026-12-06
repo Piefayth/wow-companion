@@ -512,8 +512,8 @@ end
 -- made in the game, or Blizzard's hourly), how many items it listed. The earlier ones by their
 -- calendar day, how many reads each: Yesterday, then the weekday, past a week the date. Grouped by
 -- the day itself, never by an age's words ("35 h ago" and "2 d ago" were one day in two lines, the
--- player, 2026-12-06). What it lists is what the history holds: every scan made in the game, and of
--- Blizzard's hourly reads only those after the game's newest scan (Market's Reads).
+-- player, 2026-12-06), each saying how many of its reads were hourly and how many scans. It lists
+-- every read there is a record of (Market's Reads): a list named READS that left some out was untrue.
 function behind.scan(lines)
 	lines.striped = true
 	lines[#lines + 1] = { text = "TODAY", value = "items", kind = "head" }
@@ -526,7 +526,11 @@ function behind.scan(lines)
 				value = r.items and WC.Style.Count(r.items) or nil }
 		else
 			local last = older[#older]
-			if last and last.day == day then last.n = last.n + 1 else older[#older + 1] = { day = day, at = r.taken, n = 1 } end
+			if not (last and last.day == day) then
+				last = { day = day, at = r.taken, hourly = 0, scans = 0 }
+				older[#older + 1] = last
+			end
+			if r.hourly then last.hourly = last.hourly + 1 else last.scans = last.scans + 1 end
 		end
 	end
 	if #lines == 1 then none(lines) end
@@ -538,7 +542,11 @@ function behind.scan(lines)
 			break
 		end
 		local back = today - g.day
-		lines[#lines + 1] = { text = back == 1 and "Yesterday" or back < 7 and date("%A", g.at) or date("%b %d", g.at), value = tostring(g.n) }
+		local whose = {}
+		if g.hourly > 0 then whose[#whose + 1] = ("%d hourly"):format(g.hourly) end
+		if g.scans > 0 then whose[#whose + 1] = g.scans == 1 and "1 scan" or ("%d scans"):format(g.scans) end
+		lines[#lines + 1] = { text = back == 1 and "Yesterday" or back < 7 and date("%A", g.at) or date("%b %d", g.at),
+			value = table.concat(whose, "   ") }
 	end
 end
 function behind.selling(lines)

@@ -222,7 +222,7 @@ WC = {
 		Latest = function() return SCAN end, ScanWait = function() return 0 end, Reading = function() return nil end,
 		Evidence = function(_, id) return id == 3820 and { normal = 200, perDay = 30 } or { normal = 180, sold = 190, perDay = 60 } end,
 		-- every item has a history, so each page's chart is drawn (with none, a removed chart method passed, 2026-12-05)
-		Reads = function() return { { taken = NOW - 3600, hourly = true, items = 7000 }, { taken = NOW - 7200, hourly = false, items = 6900 }, { taken = NOW - 90000, hourly = false }, { taken = NOW - 91000, hourly = false }, { taken = NOW - 3 * 86400 - 100, hourly = false } } end,
+		Reads = function() return { { taken = NOW - 3600, hourly = true, items = 7000 }, { taken = NOW - 7200, hourly = false, items = 6900 }, { taken = NOW - 90000, hourly = false }, { taken = NOW - 91000, hourly = true }, { taken = NOW - 3 * 86400 - 100, hourly = false } } end,
 		Series = function() return { { taken = NOW - 2 * 86400, low = 170, gone = 4 }, { taken = NOW - 86400, low = 190, gone = 9 }, { taken = NOW - 3600, low = 180, gone = 2 } } end, Cut = function() return 0.05 end,
 	},
 	TradeLedger = { Positions = function() return {} end },
@@ -1240,11 +1240,11 @@ def main():
     want("the Yours door counts what sold", o["yours_door"], "3 up, 1 sold")
     want("a panel's label over nothing", o["up_empty"], "UP|none")
     # Scan's panel: today's reads each on a line (when, whose, how many items), the earlier ones by
-    # their calendar day with how many reads, never by an age's words (two reads 25 hours old and one
+    # their calendar day with how many reads of each kind, never by an age's words (two reads 25 hours old and one
     # three days old: whichever local days those are here)
     import time as clock
     now = 1800000000
-    made = [(now - 3600, True, "7,000"), (now - 7200, False, "6,900"), (now - 90000, False, None), (now - 91000, False, None),
+    made = [(now - 3600, True, "7,000"), (now - 7200, False, "6,900"), (now - 90000, False, None), (now - 91000, True, None),
             (now - 3 * 86400 - 100, False, None)]
 
     def day(t):
@@ -1255,18 +1255,19 @@ def main():
             age = now - t
             words = "%d min ago" % round(age / 60) if age < 5400 else "%d h ago" % round(age / 3600)
             lines.append(words + "   " + ("hourly" if hourly else "scan") + ("=" + items if items else ""))
-        elif groups and groups[-1][0] == day(t):
-            groups[-1][2] += 1
         else:
-            groups.append([day(t), t, 1])
+            if not (groups and groups[-1][0] == day(t)):
+                groups.append([day(t), t, 0, 0])
+            groups[-1][2 if hourly else 3] += 1
     if len(lines) == 1:
         lines.append("none")
     if groups:
         lines.append("EARLIER=reads")
-    for d, t, n in groups:
+    for d, t, hourly, scans in groups:
         back = today - d
         label = "Yesterday" if back == 1 else clock.strftime("%A" if back < 7 else "%b %d", clock.localtime(t))
-        lines.append(label + "=" + str(n))
+        whose = (["%d hourly" % hourly] if hourly else []) + (["1 scan" if scans == 1 else "%d scans" % scans] if scans else [])
+        lines.append(label + "=" + "   ".join(whose))
     want("Scan's panel: today's reads, then the earlier ones by calendar day", o["scan_panel"], "|".join(lines))
     want("the band at the house: its banner, the house's light on", o["band_house"], "nil Interface\\Icons\\INV_BannerPVP_01 true false")
     want("the band at the mailbox: the read's age and the banner, the mailbox's light on", o["band_mail"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false true")
