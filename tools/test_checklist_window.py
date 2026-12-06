@@ -2596,10 +2596,10 @@ for _, want in ipairs({ "cdt:kills=6 of 7", "cdt:groups=3", "cdt:coin=5c", "cdt:
 end
 local _, dtBy2 = rowsOf("item:159", "Dropped by (Drop Tables)")
 if not dtBy2:find("cdt:opened:901=3 of 8|32%|2|", 1, true) then problem("item 159's Dropped by (Drop Tables): %s", dtBy2) end
--- values, never phrases (others' and Drop Tables' counts)
+-- values, never phrases (others', Drop Tables' and our own counts)
 for _, key in ipairs({ "npc:901", "item:159" }) do
 	for _, s in ipairs(M.sectionsOf(key)) do
-		for _, r in ipairs((s.label:find("(others)", 1, true) or s.label:find("(Drop Tables)", 1, true)) and s.rows or {}) do
+		for _, r in ipairs(s.rows) do
 			local words = (r.right or "") .. " " .. table.concat(r.cols or {}, " ")
 			for _, phrase in ipairs({ "not said", "died", " a kill", "opened", " each", "looted", "with loot" }) do
 				if words:find(phrase, 1, true) then problem("%s's %s row %s says %q: %s", key, s.label, tostring(r.key), phrase, words) end

@@ -2286,7 +2286,7 @@ local NODE_VERB = { herb = "Herbs gathered", mine = "Mined", chest = "Opened", o
 local function mobRows(s)
 	local rows = {}
 	local of = s.times or 0
-	if s.coin and s.coin > 0 then rows[1] = { key = "coin", name = "Coin", icon = COIN_ICON, right = ("%s a kill"):format(money(s.coin)) } end
+	if s.coin and s.coin > 0 then rows[1] = { key = "coin", name = "Coin a kill", icon = COIN_ICON, right = money(s.coin) } end
 	for _, d in ipairs(s.drops or {}) do
 		local n, over = d.n, d.of or of
 		local lo, hi = interval(n, over)
