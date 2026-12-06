@@ -261,10 +261,21 @@ end
 -- empty was only ever seen while those were on: a holiday's (Children's Week's orphans), never one
 -- standing there all year. Sightings with the holidays unknown (before schema 18) neither prove nor
 -- disprove it.
+-- a thing's one key as a list, made once a thing (every record's list and string were a share of
+-- the journal's read, 2026-12-05); read only
+local oneKey = { npc = {}, object = {} }
+local function keyList(side, id)
+	local l = oneKey[side][id]
+	if not l then
+		l = { side .. ":" .. id }
+		oneKey[side][id] = l
+	end
+	return l
+end
 local function keysOf(rec)
 	local kind = rec.kind
 	if kind == "unit" or kind == "kill" or (kind == "edge" and not rec.loading) or kind == "trainer" then
-		return rec.npc and { "npc:" .. rec.npc }
+		return rec.npc and keyList("npc", rec.npc)
 	elseif kind == "vendor" then
 		if not rec.npc then return nil end
 		local out = { "npc:" .. rec.npc }
@@ -273,8 +284,8 @@ local function keysOf(rec)
 		end
 		return out
 	elseif kind == "dialog" or kind == "vignette" or kind == "object" or kind == "loot" then
-		if rec.src == "npc" and rec.id then return { "npc:" .. rec.id } end
-		if rec.src == "object" and rec.id then return { "object:" .. rec.id } end
+		if rec.src == "npc" and rec.id then return keyList("npc", rec.id) end
+		if rec.src == "object" and rec.id then return keyList("object", rec.id) end
 	end
 end
 -- where the player stood at a sighting of key (once a place: thousandths to the place's own digits)
@@ -324,21 +335,20 @@ local function seenWhen(f, rec, events)
 			end
 			f.when[key], changed = set or false, true
 		elseif was then
-			local left
+			-- narrowed only when one it holds is off now (a set made at every record was most of them)
+			local off = false
 			for id in pairs(was) do
-				if events[id] then
-					left = left or {}
-					left[id] = true
-				end
+				if not events[id] then off = true break end
 			end
-			if not left then f.when[key], changed = false, true
-			else
+			if off then
+				local left
 				for id in pairs(was) do
-					if not left[id] then
-						f.when[key], changed = left, true
-						break
+					if events[id] then
+						left = left or {}
+						left[id] = true
 					end
 				end
+				f.when[key], changed = left or false, true
 			end
 		end
 	end

@@ -134,7 +134,9 @@ def analyse(code):
             scopes.append(set())
             skip_do += 1
             j = i + 1
-            while toks[j][0] == "name" or toks[j][1] == ",":
+            # its names up to `in` or `=` (a keyword is a name token too: `for w in words do`
+            # once ate the `do`, and every scope after it was off by one)
+            while (toks[j][0] == "name" and toks[j][1] not in KEYWORDS) or toks[j][1] == ",":
                 if toks[j][0] == "name":
                     declare(toks[j][1], toks[j][2])
                 j += 1

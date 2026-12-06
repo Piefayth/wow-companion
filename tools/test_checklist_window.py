@@ -1912,6 +1912,8 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False):
     # would be two readings a frame, every job's turn spent before it began; twelve is the share the
     # journal, the places and the index each had of a frame before they were one budget (4 each)
     lua.execute("WC.SLICE = 12")
+    # a background job that throws is a problem of Core's (Board.lua): here, the test's failure
+    lua.execute("WC.Problem = WC.Problem or function(text) error(text, 0) end")
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Nav.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Chart.lua"), encoding="utf-8").read())

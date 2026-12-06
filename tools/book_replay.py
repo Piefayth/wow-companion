@@ -987,6 +987,7 @@ def run(texts, character, map_, x, y, preread, hide=(), market=None):
     lua.execute(re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine).group(0))
     for name in ("Background.lua", "Style.lua", "Nav.lua", "Chart.lua", "Aim.lua"):
         lua.execute(open(os.path.join(tcw.CORE, name), encoding="utf-8").read())
+    lua.execute("WC.Problem = WC.Problem or function(text) error(text, 0) end")  # a job that throws: a failure here
     lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
     g.NOW = 1797000000
     g.HarvestDB = lua.table_from({"on": True, "seq": len(texts), "chunks": lua.table_from({i + 1: c for i, c in enumerate(texts)})})

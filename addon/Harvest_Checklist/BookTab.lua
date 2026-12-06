@@ -138,13 +138,25 @@ local restale = {}           -- npc:map key -> { e, map, key }: a stale place a 
 -- critique's sixth round: 48 entries had "Kalimdor" as a second zone, 2 a heading of it). One the
 -- game names no zone at stays on its continent.
 local WIDE = { [Enum.UIMapType.Cosmic] = true, [Enum.UIMapType.World] = true, [Enum.UIMapType.Continent] = true }
-local zoneAt = {} -- continent -> { "x y" -> { map, x, y } or false }
+local zoneAt = {} -- continent -> { [whole x * 100000 + whole y] -> { map, x, y } or false }
+-- whether a map is wide (a continent, the world), asked of the game once a map: it was every
+-- record's, a sixth of the journal's read (2026-12-05)
+-- (fields of FX: the file is at Lua 5.1's 200 locals)
+FX.wideMap = {}
+function FX.wide(map)
+	local w = FX.wideMap[map]
+	if w == nil then
+		local info = R.MapInfo(map)
+		w = info ~= nil and WIDE[info.mapType] == true
+		if info then FX.wideMap[map] = w end -- a map the game hid is asked again
+	end
+	return w
+end
 -- the zone the game puts at point x, y (thousandths) of a continent map: { map, x0, x1, y0, y1 (its
 -- rectangle on the continent, 0-1) }, nil for none or a map that is no continent
 function FX.zoneOf(map, x, y)
-	local info = map and map > 0 and x and R.MapInfo(map)
-	if not (info and WIDE[info.mapType]) then return nil end
-	local key = math.floor(x) .. " " .. math.floor(y)
+	if not (map and map > 0 and x and FX.wide(map)) then return nil end
+	local key = math.floor(x) * 100000 + math.floor(y)
 	local at = zoneAt[map] or {}
 	zoneAt[map] = at
 	if at[key] == nil then

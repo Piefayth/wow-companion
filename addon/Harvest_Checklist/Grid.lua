@@ -40,11 +40,11 @@ function G.Cell(m, east, south)
 	return row * m.cols + col
 end
 
--- fn(cell) for each cell of map m the point x, y (thousandths of the map, as Harvest's
+-- fn(cell, arg) for each cell of map m the point x, y (thousandths of the map, as Harvest's
 -- "at" records) sees: lying wholly within radius (default REACH). The point is the
 -- player's place rounded to a thousandth, so up to half a thousandth each way off: the
 -- reach is the radius less that.
-function G.Seen(m, x, y, fn, radius)
+function G.Seen(m, x, y, fn, radius, arg)
 	local s = G.CELL
 	local w, h = m.w, m.h
 	local reach = (radius or G.REACH) - math.sqrt(w * w + h * h) / 2000
@@ -54,7 +54,7 @@ function G.Seen(m, x, y, fn, radius)
 		local farY = math.max(math.abs(row * s - py), math.abs(math.min((row + 1) * s, h) - py))
 		for col = math.max(0, math.floor((px - reach) / s)), math.min(m.cols - 1, math.floor((px + reach) / s)) do
 			local farX = math.max(math.abs(col * s - px), math.abs(math.min((col + 1) * s, w) - px))
-			if farX * farX + farY * farY <= reach * reach then fn(row * m.cols + col) end
+			if farX * farX + farY * farY <= reach * reach then fn(row * m.cols + col, arg) end
 		end
 	end
 end
@@ -94,7 +94,7 @@ function G.Visit(m, x, y, plates, fn)
 	local flags = (plates.friendly and 0 or G.FRIENDLY) + (plates.enemies and 0 or G.ENEMIES)
 		+ (plates.minor and 0 or G.MINOR) + (plates.all and 0 or G.ALL) + (plates.offscreen and 0 or G.OFFSCREEN)
 		+ (plates.reach >= G.SETTING and 0 or G.FAR)
-	G.Seen(m, x, y, function(cell) fn(cell, flags) end)
+	G.Seen(m, x, y, fn, nil, flags) -- (no closure a point: one a path point was a share of the read)
 end
 
 -- The client's culling: plates going and coming in bursts (BURST or more edges within BURST_MS,
@@ -126,6 +126,9 @@ function G.Path(see)
 	end
 	function P.held() return #held end
 	function P.flush(now)
+		-- held in time order: nothing old enough yet, nothing to do (asked at every record of a
+		-- stream, a list made each time was a tenth of the journal's read, 2026-12-05)
+		if now and not (held[1] and held[1].time < now - G.WINDOW) then return end
 		local keep = {}
 		for _, h in ipairs(held) do
 			if now and h.time >= now - G.WINDOW then

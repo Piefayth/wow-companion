@@ -22,13 +22,29 @@ local function tableOf(word)
 	return out
 end
 
-local function value(name, word)
-	if TABLES[name] then return tableOf(word) end
+-- a field's word as its value: "-" unknown (nil), "." a table or list known to hold nothing (schema
+-- 12), a flag a boolean, a text itself, else a number when it reads as one. Each name's reading is
+-- chosen once (asked of four tables at every word, it was a sixth of the journal's read, 2026-12-05)
+local function flag(word)
 	if word == "-" then return nil end
-	if word == "." then return "" end -- a table or list known to hold nothing (schema 12)
-	if FLAGS[name] then return word == "1" end
-	if TEXT[name] then return word end
+	if word == "." then return "" end
+	return word == "1"
+end
+local function asText(word)
+	if word == "-" then return nil end
+	if word == "." then return "" end
+	return word
+end
+local function number(word)
+	if word == "-" then return nil end
+	if word == "." then return "" end
 	return tonumber(word) or word
+end
+local reading = {} -- name -> its reading, chosen at its first word
+local function readingOf(name)
+	local fn = TABLES[name] and tableOf or FLAGS[name] and flag or TEXT[name] and asText or number
+	reading[name] = fn
+	return fn
 end
 
 -- a list's rows: { [name] = value } each, a table among them left as its text; nil when the list
@@ -41,7 +57,8 @@ local function rows(kind, word)
 		local row, i = {}, 0
 		for cell in (text .. "/"):gmatch("([^/]*)/") do
 			i = i + 1
-			if names[i] then row[names[i]] = value(names[i], cell) end
+			local name = names[i]
+			if name then row[name] = (reading[name] or readingOf(name))(cell) end
 		end
 		out[#out + 1] = row
 	end
@@ -51,10 +68,13 @@ end
 -- one line of a chunk: fn(rec, time) when it is a record; the session header it is under is
 -- head = { start (its time), schema }, which a header line sets
 local function line(text, head, fn)
-	local dt, kind, rest = text:match("^(%d+) (%a+) ?(.*)$")
+	-- its words in one pass, the offset and kind first (no copy of the rest of the line made)
+	local words = text:gmatch("%S+")
+	local dt, kind = tonumber(words()), words()
+	if not (dt and kind and kind:find("^%a+$")) then return end
 	if kind == "session" then
 		local rec = { kind = "session" }
-		for key, word in rest:gmatch("(%w+)=(%S*)") do rec[key] = word ~= "-" and word or nil end
+		for key, word in text:gmatch("(%w+)=(%S*)") do rec[key] = word ~= "-" and word or nil end
 		rec.time, rec.schema = tonumber(rec.time), tonumber(rec.schema)
 		rec.events = tableOf(rec.events)
 		head.start, head.schema = rec.time, rec.schema or 1
@@ -64,7 +84,7 @@ local function line(text, head, fn)
 		local fields = older and older[kind] or M.FIELDS[kind]
 		if not fields then return end
 		local rec, i = { kind = kind }, 0
-		for word in rest:gmatch("%S+") do
+		for word in words do
 			i = i + 1
 			local name = fields[i]
 			if name == "source" then
@@ -72,13 +92,13 @@ local function line(text, head, fn)
 			elseif name == "rows" then
 				rec.rows = rows(kind, word)
 			elseif name then
-				rec[name] = value(name, word)
+				rec[name] = (reading[name] or readingOf(name))(word)
 			end
 		end
 		-- before schema 5 a trainer's filtered counted the used filter too, off by default
 		-- (Trainers.lua): its yes is another fact, whether the list was whole unknown
 		if kind == "trainer" and (head.schema or 1) < 5 and rec.filtered then rec.filtered = nil end
-		fn(rec, head.start and head.start + tonumber(dt))
+		fn(rec, head.start and head.start + dt)
 	end
 end
 

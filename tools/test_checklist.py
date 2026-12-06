@@ -131,7 +131,7 @@ def main():
 
         x, y = rnd.randint(0, 1000), rnd.randint(0, 1000)
         got = []
-        G.Seen(m, x, y, lambda c: got.append(int(c)))
+        G.Seen(m, x, y, lambda c, *_: got.append(int(c)))
         px, py = x * w / 1000, y * h / 1000
         # 1: from every corner of the rounding box, the farthest any true place can be
         for cell in got:
@@ -432,9 +432,29 @@ def main():
 # the game as Checklist.lua reads it: one zone of 600 by 600 yd, its top left at world 5000, 5000
 STAGE = """
 local frames = {}
-function CreateFrame() local f = { scripts = {} } function f:SetScript(k, fn) self.scripts[k] = fn frames[self] = true end function f:RegisterEvent() end function f:UnregisterAllEvents() end function f:Show() end function f:Hide() end return f end
-WC = {}
-function RUN() for _ = 1, 10000 do local any = false for f in pairs(frames) do local fn = f.scripts.OnUpdate if fn then any = true fn(f, 0.01) end end if not any then return end end end
+function CreateFrame()
+	local f = { scripts = {}, shown = true }
+	function f:SetScript(k, fn) self.scripts[k] = fn frames[self] = true end
+	function f:RegisterEvent() end
+	function f:UnregisterAllEvents() end
+	function f:Show() self.shown = true end
+	function f:Hide() self.shown = false end
+	return f
+end
+-- the frames shown that update, until none is left (the journal's read and the maps' tiles are
+-- background work: Core's runner, which hides itself once its jobs are done)
+function RUN()
+	for _ = 1, 10000 do
+		local any = false
+		for f in pairs(frames) do
+			local fn = f.scripts.OnUpdate
+			if fn and f.shown then any = true fn(f, 0.01) end
+		end
+		if not any then return end
+	end
+end
+-- Core's background work (Background.lua), a job that throws a failure here
+WC = { Problem = function(text) error(text, 0) end }
 debugprofilestop = CPU_MS
 GetTime = function() return os.clock() end
 InCombatLockdown = function() return false end

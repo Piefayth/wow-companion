@@ -5,7 +5,9 @@
 -- slicers, each with a budget of its own, together took 9 to 12 ms of one frame (2026-12-05); here
 -- they take turns within WC.SLICE ms, the first job of a frame the one after the last frame's last.
 -- WC.Background(job) adds job (once: a job already waiting is not added again); job(stop) -> true
--- when it has nothing left. Out of a fight only: a fight's frames are the player's.
+-- when it has nothing left. Out of a fight only: a fight's frames are the player's. A job that
+-- throws is stopped and says so, as a problem with its error (WC.Problem: in chat once, and in
+-- Settings' Status), never left out silently; its owner adding it again runs it again.
 WC.SLICE = 3
 local jobs, turn = {}, 1
 local runner = CreateFrame("Frame")
@@ -19,7 +21,11 @@ runner:SetScript("OnUpdate", function(self)
 		if turn > #jobs then turn = 1 end
 		local job = jobs[turn]
 		local ok, done = pcall(job, stop)
-		if not ok then geterrorhandler()(done) end
+		if not ok then
+			local at = debug.getinfo(job, "S")
+			WC.Problem(("Background work stopped (%s:%s): %s"):format(tostring(at and at.short_src or "?"):match("[^/\\]+$") or "?",
+				tostring(at and at.linedefined or "?"), tostring(done)))
+		end
 		if not ok or done then
 			table.remove(jobs, turn)
 		else
