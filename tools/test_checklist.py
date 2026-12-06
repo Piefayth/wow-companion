@@ -62,11 +62,15 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402 (Lua 5.1 as the client runs it; CPU_MS, the work a slice did)
+import guard  # noqa: E402 (16: the process's memory, run to run)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ADDON = os.path.join(HERE, "..", "addon", "Harvest_Checklist")
 GRID = os.path.join(ADDON, "Grid.lua")
 MODEL = os.path.join(HERE, "..", "addon", "Harvest", "Model.lua")
+# 16: the most the process may grow from its first runs to its last (a run keeps nothing: the
+# allocator's own slack is a few MB; a leak of a run's state grew one to 14 GB, 2026-12-05)
+GROWTH_MB = 64
 # the schema Harvest writes now, as Journal.lua states it
 SCHEMA = int(re.search(r"local SCHEMA = (\d+)", open(os.path.join(HERE, "..", "addon", "Harvest", "Journal.lua"), encoding="utf-8").read()).group(1))
 
@@ -358,10 +362,22 @@ def main():
             want_kind = ("ground" if c in want["ground"] else "water" if c in want["water"]
                          else "unreachable" if c in want["missed"] else "elsewhere" if c in want_away else "none")
             check(kind == want_kind, "run %d: cell %d is %s, want %s" % (run, c, kind, want_kind))
+    # 16: nothing grows from run to run (a run's facts, solves and states are dropped after it): the
+    # Lua heap and the process's memory taken after the first runs and after the last
+    def grown(what, first, last, lua_first=None, lua_last=None):
+        check(last - first <= GROWTH_MB, "16: %s grew %.0f MB over its runs (%.0f -> %.0f MB of the process)" % (what, last - first, first, last))
+        if lua_first is not None:
+            check(lua_last - lua_first <= GROWTH_MB / 8, "16: %s: the Lua heap grew %.1f MB over them" % (what, lua_last - lua_first))
+    heap = lua.eval('function() collectgarbage("collect") collectgarbage("collect") return collectgarbage("count") / 1024 end')
+    marks = {}
     for run in range(runs):
         if len(problems) > 10:
             break
+        if run == min(10, runs - 1):
+            marks["facts"] = (guard.used_mb(), heap())
         facts(lua, M, Rec, Rules, random.Random(rnd.randrange(1 << 30)), run, check)
+    if "facts" in marks:
+        grown("the facts' runs", marks["facts"][0], guard.used_mb(), marks["facts"][1], heap())
     # 13: a sighting not by its plate bounds its creature by the interaction distances (Harvest's
     # `near` bits: within each set, past each not), only under trusted settings (an untrusted
     # session's readings place nothing, the player, 2026-12-04); a plate's sighting is its life's
@@ -386,7 +402,10 @@ def main():
     inside(check)
     states = set()
     for run in range(max(10, runs // 10)):
+        if run == 5:
+            marks["stacked"] = guard.used_mb()
         states |= stacked(random.Random(rnd.randrange(1 << 30)), run, check)
+    grown("the stacked runs (a Lua state each)", marks["stacked"], guard.used_mb())
     check(states == {"open", "answered", "unknown"}, "12: the stacked cells drawn were only %s" % sorted(states))
     # 8: Sources with no walking maps installed answers nothing
     lua.execute("issecretvalue = nil C_AddOns = { GetAddOnInfo = function(name) return name, nil, nil, false, 'MISSING' end }")
