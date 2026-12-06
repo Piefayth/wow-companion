@@ -921,6 +921,21 @@ LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionI
 tool:Push(WC.AuctionBuying.BuyPlace(9999))
 out.gear_rows = rows()
 out.gear_tip = ITEM()
+-- one name: the panel's item block names the item, no line of the panel names it again (a shelf's
+-- row, a listing, a Bid page)
+function NAMED_AGAIN()
+	local real, twice = tool.Lines, "no"
+	tool.Lines = function(self, lines)
+		for _, l in ipairs(lines) do
+			if self.itemTip and l.text and (l.text == self.itemTip or l.text == C_Item.GetItemInfo(self.itemTip)) then twice = l.text end
+		end
+		return real(self, lines)
+	end
+	tool:Draw()
+	tool.Lines = real
+	return ("%s %s"):format(ITEM() ~= "hidden" and "named" or "unnamed", twice)
+end
+out.listing_named = NAMED_AGAIN()
 -- another panel laid after the item's (the doors', Scan's READS): nothing of the item block stays
 -- shown over it (its right sides, made only for lines that have one, stayed: the player's photos,
 -- 2026-12-06, "Cloth" over READS' counts and a fact's "23 h")
@@ -958,6 +973,7 @@ do
 	for _, it in ipairs(tool.items) do keys[#keys + 1] = it.key .. "=" .. tostring(it.right) end
 	out.bid_page = keys and table.concat(keys, ",")
 	out.bid_page_item = ITEM()
+	out.bid_named = NAMED_AGAIN()
 	tool.chosen = "place"
 	tool:Draw()
 	out.bid_button = pad.crossButton()
@@ -1307,6 +1323,7 @@ tool:Draw()
 pad.cross()
 out.shelf_items = rows()
 out.shelf_tip = ITEM()
+out.shelf_named = NAMED_AGAIN()
 out.shelf_floats = GameTooltip.shown and "shown" or "hidden"
 -- with the mouse: the row under the pointer's item, and the lit row's again as the pointer leaves
 WC.Mouse = function() return true end
@@ -2578,6 +2595,9 @@ def main():
     want("a commodity's Buy page its item", o["buy_page_item"], "item:4234")
     want("its ladder in a low panel: the far rungs one counted line", o["buy_ladder_low"], "true of 2: 2 more prices")
     want("a Bid page its auction's own link", o["bid_page_item"], "cinch-owl")
+    want("a Bid page names its item once, in the block", o["bid_named"], "named no")
+    want("a listing's panel names its item once", o["listing_named"], "named no")
+    want("a shelf's row's panel names its item once", o["shelf_named"], "named no")
     want("cross on Price sets it", o["set_words"], "Set")
     want("the money field's keys", o["edit_keys"], "Done|Coin|Fewer / more")
     want("the money field: the price, its largest coin chosen", o["edit_field"], "190,2")

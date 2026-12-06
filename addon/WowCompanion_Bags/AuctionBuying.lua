@@ -853,7 +853,8 @@ function X.Preview(tool, id)
 	end
 	local scan = Mk().Latest(h)
 	local rungs = B.FromScan(scan and scan.items[id])
-	local lines = { { text = itemName(id) or WAIT, kind = "title" } }
+	-- the item itself is the panel's block (the row's tip), the one place it is named
+	local lines = {}
 	for i = 1, math.min(3, #rungs) do
 		lines[#lines + 1] = { text = ("%s   x%s"):format(money(rungs[i].each), WC.Style.Count(rungs[i].count)) }
 	end
@@ -1029,7 +1030,6 @@ function X.BuyPlace(id, opts)
 			local a, buyout = auctionOf(auctionID)
 			local lines = {}
 			if a then
-				lines[#lines + 1] = { text = a.link or itemName(id) or WAIT, kind = "title" }
 				if a.bid then lines[#lines + 1] = { text = "High bid", value = money(a.bid) } end
 				if a.bidder and a.bidder == UnitGUID("player") then lines[#lines + 1] = { text = "Yours", kind = "good" } end
 				lines[#lines + 1] = { text = "Least bid", value = money(a.minBid or 0) }
@@ -1227,7 +1227,6 @@ function X.BuyPlace(id, opts)
 			if #reads > 0 then
 				tool.chart:Plot(reads, r.each, nil, 14 * 86400, time(), false)
 			end
-			lines[#lines + 1] = { text = r.link or itemName(id) or WAIT, kind = "title" }
 			if isGear(id) then
 				local diffs, worn = against(r.link)
 				if worn and #diffs > 0 then lines[#lines + 1] = { text = table.concat(diffs, ", ") } end

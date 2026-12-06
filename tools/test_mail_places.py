@@ -178,6 +178,13 @@ do
 	INBOX[3].houseKind = nil
 	choose("mail:6:Bank Alt:gold")
 	out.side_letter = said()
+	-- one name: a mail of one item is that item's row (the panel's block names it, its lines never
+	-- again); a mail of several is no one item's
+	local tips = {}
+	for _, it in ipairs(tool.items) do
+		if it.key == "mail:3:Horde Auction House:Auction expired: Stranglekelp" or it.key == "mail:6:Bank Alt:gold" then tips[#tips + 1] = tostring(it.tip) end
+	end
+	out.mail_tips = table.concat(tips, ",")
 	out.letter_wraps = LAST_LINES[#LAST_LINES].wrap == true and LAST_LINES[3].wrap == true
 	choose("all")
 end
@@ -375,15 +382,16 @@ def main():
     want("Take all counts what Open All takes: no COD, no GM", (o["all_right"], o["all_detail"]), ("1345c", "4 items"))
     want("Take all's press", (o["all_words"], o["all_call"]), ("Take all", "collect all"))
     want("a bought mail's side: what, how many, worth, the seller, each and paid; its chart", (o["side_bought"], o["side_bought_chart"]),
-         ("BOUGHT=29 d|Heavy Leather[20 3600c]|Seller=Seller Sam|Each=200c|Paid=4000c", True))
+         ("BOUGHT=29 d|Units=20|Worth=3600c|Seller=Seller Sam|Each=200c|Paid=4000c", True))
+    want("a mail of one item is its item's row, one of several no item's: the block names the one, the lines never", o["mail_tips"], "item:3820,nil")
     want("a sold mail's side: Blizzard's invoice in its order", o["side_sold"],
          "SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Received=1065c")
     want("a sale pending: Coming and At", o["side_pending"],
          "SOLD=29 d|Light Leather[10 1800c]|Buyer=Buyer Bo|Sale=1100c|Deposit=20c|Cut=-55c|Coming=1065c|At=2:05 PM")
     want("a name two items share: its name and units alone", o["side_twin"].split("|")[1], "Twin[10 nil]")
-    want("a return: what came back, its kind the head", o["side_back"], "EXPIRED=29 d|Stranglekelp[3 600c]")
+    want("a return: what came back, its kind the head", o["side_back"], "EXPIRED=29 d|Units=3|Worth=600c")
     want("an outbid: its subject, what came back", o["side_outbid"], "OUTBID=29 d|Outbid on Tangy|Returned=250c")
-    want("a canceled one says so", o["side_canceled"], "CANCELED=29 d|Stranglekelp[3 600c]")
+    want("a canceled one says so", o["side_canceled"], "CANCELED=29 d|Units=3|Worth=600c")
     want("the letter's subject and text wrap inside the table", o["letter_wraps"], True)
     want("a letter: from, its subject, money, what it carries and a total, its text", o["side_letter"],
          "MAIL=30 d|From=Bank Alt|gold|Money=300c|ATTACHED|Light Leather[5 900c]|Silk Gloves[1 180c]|Total=1080c|LETTER|for the auction house")

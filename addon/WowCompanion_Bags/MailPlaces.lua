@@ -89,7 +89,17 @@ local function chart(t, id, each)
 	t:ShowChart(#reads > 0)
 	if #reads > 0 then t.chart:Plot(reads, each, nil, 14 * 86400, time(), false) end
 end
-local function items(lines, m, head)
+-- one item's count and worth as facts: a mail of one item, which the panel's block names (its row's tip)
+local function oneItem(lines, id, n)
+	local each = usual(id)
+	if n > 1 then lines[#lines + 1] = { text = "Units", value = WC.Style.Count(n) } end
+	if each then lines[#lines + 1] = { text = "Worth", value = money(each * n) } end
+end
+local function items(lines, m, head, named)
+	if named then
+		if head then lines[#lines + 1] = { text = head, kind = "head" } end
+		return oneItem(lines, m.items[1].id, m.items[1].n or 1)
+	end
 	local sum = 0
 	for i, it in ipairs(m.items) do
 		local line, worth = itemLine(it.id, it.name, it.icon, it.n)
@@ -99,14 +109,16 @@ local function items(lines, m, head)
 	end
 	if #m.items > 1 and sum > 0 then lines[#lines + 1] = { text = "Total", value = money(sum), kind = "title" } end
 end
-function mailLines(t, m)
-	local lines = { striped = true, cols = { { title = "units" }, { title = "worth" } } }
+-- named: the mail is one item's and the panel's item block names it (the inbox's row: its tip), so
+-- its lines say its count and worth as facts and never its name again; else its items are a table
+function mailLines(t, m, named)
+	local lines = named and {} or { striped = true, cols = { { title = "units" }, { title = "worth" } } }
 	local left = days(m.days)
 	local first = m.items[1]
 	if m.invoice == "buyer" then
 		local n = (m.count and m.count > 0 and m.count) or (first and first.n) or 1
-		lines[1] = { text = "BOUGHT", kind = "head", cols = true, value = left }
-		lines[2] = (itemLine(first and first.id, m.name, first and first.icon, n))
+		lines[1] = { text = "BOUGHT", kind = "head", cols = not named, value = left }
+		if named then oneItem(lines, first.id, n) else lines[2] = (itemLine(first and first.id, m.name, first and first.icon, n)) end
 		lines[#lines + 1] = { text = "Seller", value = m.other or AUCTION_HOUSE_MAIL_MULTIPLE_SELLERS or "?" }
 		if n > 1 and m.bid then lines[#lines + 1] = { text = "Each", value = money(math.floor(m.bid / n)) } end
 		if m.bid then lines[#lines + 1] = { text = "Paid", value = money(m.bid), kind = "title" } end
@@ -129,7 +141,7 @@ function mailLines(t, m)
 		end
 		if id then chart(t, id, math.floor(bid / n)) end
 	elseif m.returned then
-		items(lines, m, m.houseKind == "canceled" and "CANCELED" or "EXPIRED")
+		items(lines, m, m.houseKind == "canceled" and "CANCELED" or "EXPIRED", named)
 		if lines[1] then lines[1].value = left end
 		if first then chart(t, first.id, usual(first.id)) end
 	elseif m.houseKind == "outbid" then
@@ -142,7 +154,7 @@ function mailLines(t, m)
 		if (m.subject or "") ~= "" then lines[3] = { text = m.subject, wrap = true } end
 		if m.money > 0 then lines[#lines + 1] = { text = "Money", value = money(m.money) } end
 		if m.cod > 0 then lines[#lines + 1] = { text = "COD", value = money(m.cod), kind = m.cod > GetMoney() and "bad" or nil } end
-		items(lines, m, "ATTACHED")
+		items(lines, m, "ATTACHED", named)
 		local text = WC.Mail.Text(m)
 		if text and text ~= "" then
 			lines[#lines + 1] = { text = "LETTER", kind = "head" }
@@ -273,7 +285,8 @@ local KINDS = { { "SOLD", function(m) return m.invoice == "seller" or m.invoice 
 	{ "CAME BACK", function(m) return m.returned and not m.invoice end }, { "MAIL", function() return true end } }
 local function mailRow(m)
 	local first = m.items[1]
-	local row = { key = keyOf(m), icon = first and first.icon or m.icon, tip = first and "item:" .. first.id or nil, m = m,
+	-- a mail of one item is that item's row (its block in the panel); of several, the mail's alone
+	local row = { key = keyOf(m), icon = first and first.icon or m.icon, tip = #m.items == 1 and "item:" .. first.id or nil, m = m,
 		go = mailPlace(m), dim = m.cod > GetMoney() }
 	-- the house's by what it carries; an outbid's refund (no item) by its sender and subject
 	if m.house and (m.name or first) then
@@ -372,7 +385,7 @@ function inbox.panel(t, item)
 	if item and item.key == "all" then return t:Lines(takeAllLines()) end
 	if item and item.e then return t:Lines({ { text = item.e.text or "", kind = "title" } }) end
 	if not m then return t:Lines({}) end
-	t:Lines(mailLines(t, m))
+	t:Lines(mailLines(t, m, #m.items == 1))
 end
 
 -- Send ---------------------------------------------------------------------------------------------
