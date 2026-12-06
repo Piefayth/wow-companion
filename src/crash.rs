@@ -104,12 +104,14 @@ pub(crate) fn after_start(addons: &Path) {
 /// the game is told, unless a cancel ended them first (then the failure is only
 /// the kill, and is dropped).
 pub(crate) fn failed(addons: &Path, slot: &str, run: u64, err: io::Error) -> io::Result<bool> {
-    crate::runs::finished(run);
     let ended = jobs::finish(slot, crate::message::State::Failed);
     if ended.is_empty() {
+        crate::runs::finished(run);
         println!("  ended by a cancel");
         return Ok(false);
     }
+    crate::runs::failed(run, slot, &err.to_string());
+    crate::runs::finished(run);
     eprintln!("  not delivered: {err}");
     let line = Line::new(slot, "error", &format!("That request failed: {err}")).job(run, crate::message::State::Failed).ended(ended);
     post(addons, line)?;

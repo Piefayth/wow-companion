@@ -272,7 +272,7 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
   the game closes (only when the watcher started it), and a crash is restarted at most 3 times
   in 10 minutes. `stop` ends companion and watcher cleanly. A second `run` refuses. Logs:
   `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (crashes), `failures.log` (what
-  fails without crashing).
+  fails without crashing; an agent run that failed, why, its files kept in `runs\failed\<job>\`).
 - **Never kill it.** `wow-companion restart` asks it to move onto the newest build: it waits
   for no button held and nothing said still unfinished, starts the new copy, and the old one
   leaves its agents running and exits. **A request outlives the copy that started it**

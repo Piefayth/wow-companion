@@ -47,6 +47,12 @@ impl Process {
         imp::running(self.handle)
     }
 
+    /// How it ended: its exit code (an NTSTATUS such as 0xC0000005 when it
+    /// crashed); None while it runs or when it cannot be read.
+    pub fn exit_code(&self) -> Option<u32> {
+        imp::exit_code(self.handle)
+    }
+
     /// When it started: an opaque, exact timestamp, equal for the same process
     /// and different for a new one.
     pub fn started(&self) -> u64 {
@@ -106,6 +112,7 @@ mod imp {
         fn Process32NextW(snapshot: isize, entry: *mut ProcessEntry) -> i32;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
         fn GetProcessTimes(process: isize, creation: *mut u64, exit: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+        fn GetExitCodeProcess(process: isize, code: *mut u32) -> i32;
     }
 
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
@@ -163,6 +170,15 @@ mod imp {
     pub fn running(handle: isize) -> bool {
         // SAFETY: a process handle opened with SYNCHRONIZE, still open
         unsafe { WaitForSingleObject(handle, 0) == WAIT_TIMEOUT }
+    }
+
+    pub fn exit_code(handle: isize) -> Option<u32> {
+        if running(handle) {
+            return None;
+        }
+        let mut code = 0u32;
+        // SAFETY: a process handle opened with PROCESS_QUERY_LIMITED_INFORMATION, still open
+        (unsafe { GetExitCodeProcess(handle, &mut code) } != 0).then_some(code)
     }
 
     pub fn close(handle: isize) {
@@ -316,6 +332,9 @@ mod imp {
     }
     pub fn running(_handle: isize) -> bool {
         false
+    }
+    pub fn exit_code(_handle: isize) -> Option<u32> {
+        None
     }
     pub fn close(_handle: isize) {}
     pub fn hide_window(command: &mut Command) -> &mut Command {
@@ -515,5 +534,17 @@ mod live {
         assert!(held.running());
         child.wait().unwrap();
         assert!(!held.running());
+    }
+
+    /// How a process ended is read from a handle held while it ran, after its
+    /// starter let go of its own: a crash's NTSTATUS whole.
+    #[test]
+    fn a_held_process_says_how_it_exited() {
+        let mut child = std::process::Command::new("cmd").args(["/c", "ping -n 2 127.0.0.1 >nul & exit -1073741571"]).spawn().unwrap();
+        let held = super::Process::open(child.id()).expect("it runs");
+        assert_eq!(held.exit_code(), None, "it still runs");
+        child.wait().unwrap();
+        drop(child);
+        assert_eq!(held.exit_code(), Some(0xC000_00FD));
     }
 }

@@ -386,7 +386,10 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
             if run.thinking {
                 let handoff = match &finished {
                     Ok(thought) => format!("thought: {}", thought.say),
-                    Err(err) => format!("the thinking time failed ({err})"),
+                    Err(err) => {
+                        crate::runs::failed(lead, &slot, &format!("its thinking time: {err}"));
+                        format!("the thinking time failed ({err})")
+                    }
                 };
                 println!("  ... {handoff}");
                 let _ = tell.send((handoff, true));

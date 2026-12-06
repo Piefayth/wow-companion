@@ -22,6 +22,7 @@ use std::{
     io::{self, Read},
     path::PathBuf,
     process::{Command, Stdio},
+    sync::Arc,
     thread,
     time::Duration,
 };
@@ -34,7 +35,7 @@ const LOOK: Duration = Duration::from_millis(100);
 
 /// One round of an agent run: the `round`th process of job `job`'s request
 /// (a request that runs out of steps carries on in a new round).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Run {
     pub(crate) job: u64,
     pub(crate) slot: String,
@@ -45,12 +46,15 @@ pub(crate) struct Run {
     /// the process's start time (platform::Process::started): a later process
     /// given the same id is not this one
     started: u64,
+    /// the process, held from its start by the copy that started it, so how it
+    /// ended can still be read once it is gone; a copy that takes over opens it
+    process: Option<Arc<Process>>,
 }
 
 /// How following a round ended.
 pub(crate) enum Followed {
-    /// its process exited and every line was read
-    Ended,
+    /// its process exited and every line was read: its exit code, if it could be read
+    Ended(Option<u32>),
     /// this copy is handing over: the run goes on, and the next copy follows it
     Left,
 }
@@ -86,8 +90,9 @@ pub(crate) fn start(job: u64, slot: &str, round: u32, thinking: bool, mut agent:
     let pid = child.id();
     // the process was just made: if it is gone already, started is 0 and the
     // follower finds it ended, which it is
-    let started = Process::open(pid).map(|process| process.started()).unwrap_or_default();
-    let run = Run { job, slot: slot.to_string(), round, pid, thinking, started };
+    let process = Process::open(pid).map(Arc::new);
+    let started = process.as_ref().map(|process| process.started()).unwrap_or_default();
+    let run = Run { job, slot: slot.to_string(), round, pid, thinking, started, process };
     let record = json!({ "slot": slot, "round": round, "pid": pid, "thinking": thinking, "started": started.to_string() });
     fs::write(dir.join("run.json"), record.to_string())?;
     // it was waiting in its conversation's queue; now it runs
@@ -137,7 +142,7 @@ pub(crate) fn left() -> Vec<Run> {
         let started = record.get("started").and_then(Value::as_str).and_then(|text| text.parse().ok()).unwrap_or_default();
         let slot = record.get("slot").and_then(Value::as_str).unwrap_or_default().to_string();
         let thinking = record.get("thinking").and_then(Value::as_bool).unwrap_or_default();
-        found.push(Run { job, slot, round: round as u32, pid: pid as u32, thinking, started });
+        found.push(Run { job, slot, round: round as u32, pid: pid as u32, thinking, started, process: None });
     }
     found.sort_by_key(|run| run.job);
     found
@@ -182,6 +187,22 @@ pub(crate) fn finished(job: u64) {
     let _ = fs::remove_dir_all(dir);
 }
 
+/// Job `job`'s run failed, `why`: said in failures.log, and its folder as it stands
+/// (each round's prompt, stream and stderr) kept in `runs\failed\<job>\`, which
+/// `finished` leaves. A thinking time that failed is kept before its turn goes on
+/// in the same folder; the turn failing too adds its round.
+pub(crate) fn failed(job: u64, slot: &str, why: &str) {
+    let kept = wow_companion_settings::made_dir().map(|dir| dir.join("runs").join("failed").join(job.to_string())).and_then(|into| {
+        keep(job, &into)?;
+        Ok(into)
+    });
+    let kept = match kept {
+        Ok(into) => format!("its files are in {}", into.display()),
+        Err(err) => format!("its files could not be kept: {err}"),
+    };
+    crate::logfile::failed(&format!("agent run {job} [{slot}] failed: {why}; {kept}"));
+}
+
 /// What the round's process wrote to stderr.
 pub(crate) fn complaints(run: &Run) -> String {
     folder(run.job).and_then(|dir| fs::read_to_string(dir.join(format!("round-{}.err", run.round)))).unwrap_or_default()
@@ -189,20 +210,24 @@ pub(crate) fn complaints(run: &Run) -> String {
 
 /// Whether the round's process still runs.
 pub(crate) fn alive(run: &Run) -> bool {
-    running(&Process::open(run.pid), run)
+    running(Process::open(run.pid).as_ref(), run)
 }
 
 /// Whether the round's process still runs (and is the one that started it).
-fn running(process: &Option<Process>, run: &Run) -> bool {
-    process.as_ref().is_some_and(|process| process.started() == run.started && process.running())
+fn running(process: Option<&Process>, run: &Run) -> bool {
+    process.is_some_and(|process| process.started() == run.started && process.running())
 }
 
 /// Hand each line of the round's stream to `line`, from the first, as it is
 /// written, until the process has exited and the file is read to its end, or
 /// `leave()` says this copy is handing over.
 pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, line: impl FnMut(&str)) -> io::Result<Followed> {
-    let process = Process::open(run.pid);
-    follow_file(&stream(run.job, run.round)?, || running(&process, run), leave, line)
+    let process = run.process.clone().or_else(|| Process::open(run.pid).map(Arc::new));
+    let process = process.filter(|process| process.started() == run.started);
+    Ok(match follow_file(&stream(run.job, run.round)?, || running(process.as_deref(), run), leave, line)? {
+        Followed::Ended(_) => Followed::Ended(process.and_then(|process| process.exit_code())),
+        left => left,
+    })
 }
 
 /// `follow` over the file at `path`, written by a process `alive()` says runs.
@@ -230,7 +255,7 @@ fn follow_file(path: &std::path::Path, mut alive: impl FnMut() -> bool, leave: i
             if !pending.is_empty() {
                 line(String::from_utf8_lossy(&pending).trim_end());
             }
-            return Ok(Followed::Ended);
+            return Ok(Followed::Ended(None));
         }
         thread::sleep(LOOK);
     }
@@ -255,7 +280,7 @@ mod tests {
         fs::write(&path, "{\"a\":1}\r\n{\"b\":2}\n{\"c\":3}").unwrap();
         let mut lines = Vec::new();
         let followed = follow_file(&path, || false, || false, |line| lines.push(line.to_string())).unwrap();
-        assert!(matches!(followed, Followed::Ended));
+        assert!(matches!(followed, Followed::Ended(_)));
         assert_eq!(lines, ["{\"a\":1}", "{\"b\":2}", "{\"c\":3}"]);
         let _ = fs::remove_file(path);
     }
@@ -279,7 +304,7 @@ mod tests {
         };
         let mut lines = Vec::new();
         let followed = follow_file(&path, || !writer.is_finished(), || false, |line| lines.push(line.to_string())).unwrap();
-        assert!(matches!(followed, Followed::Ended));
+        assert!(matches!(followed, Followed::Ended(_)));
         assert_eq!(lines, ["{\"type\":\"system\"}", "{\"type\":\"result\"}"]);
         let _ = fs::remove_file(path);
     }

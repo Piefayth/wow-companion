@@ -4,7 +4,7 @@
 //! The console output is unchanged. Every log of ours rotates the same way: past
 //! a few MB `x.log` becomes `x.1.log` and a fresh one starts, so two files at
 //! most. Besides that one: `crash.log` (crashes only, which the next start says
-//! in game) and `failures.log` (what failed without crashing: a tool's tick, a
+//! in game) and `failures.log` (what failed without crashing: an agent run, a tool's tick, a
 //! commit, an extension), each a line at a time (`append`).
 //!
 //! How: the process's stdout and stderr handles are swapped for pipes, and a
@@ -78,7 +78,7 @@ pub(crate) fn append(name: &str, text: &str) {
     LogFile::open(dir.join(name)).write(format!("{} {text}\n", stamp()).as_bytes());
 }
 
-/// What failed without a crash (a tool's tick, a commit, an extension that would
+/// What failed without a crash (an agent run, a tool's tick, a commit, an extension that would
 /// not start): `failures.log`, never crash.log, whose growth the next start says
 /// in game as a crash.
 pub(crate) fn failed(text: &str) {

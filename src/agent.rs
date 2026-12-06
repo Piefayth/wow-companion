@@ -631,6 +631,36 @@ fn read(run: &crate::runs::Run, progress: impl FnMut(Progress), leave: impl Fn()
     read_stream(|line| crate::runs::follow(run, leave, line), || crate::runs::complaints(run), progress)
 }
 
+/// Why a round ended with no result, from all it left: how its process exited,
+/// what it wrote to stderr, and the last lines of its output that were not the
+/// stream's JSON. A process the system ended (out of memory, 2026-12-05) leaves
+/// only its exit code.
+fn no_result(exit: Option<u32>, complaints: &str, unread: &[String]) -> String {
+    let mut why = vec![match exit {
+        // an NTSTATUS (a crash, or killed) reads in hex, as Windows prints it
+        Some(code) if code >= 0xC000_0000 => format!("it exited with 0x{code:08X}"),
+        Some(code) => format!("it exited with {code}"),
+        None => "its exit code could not be read".to_string(),
+    }];
+    let complaints = complaints.trim();
+    if !complaints.is_empty() {
+        why.push(format!("stderr: {}", tail(complaints)));
+    }
+    if !unread.is_empty() {
+        why.push(format!("output that was not JSON: {}", tail(&unread.join("\n"))));
+    }
+    if why.len() == 1 {
+        why.push("nothing on stderr".to_string());
+    }
+    format!("claude gave no result: {}", why.join("; "))
+}
+
+/// The last 600 characters of `text`, where its newest words are.
+fn tail(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= 600 { text.to_string() } else { format!("...{}", text.chars().skip(count - 600).collect::<String>()) }
+}
+
 /// A run's answer from its stream, each line handed in by `follow` (the run's
 /// file as it is written; a fixture in the tests), `complaints` its stderr.
 fn read_stream(
@@ -661,8 +691,18 @@ fn read_stream(
         let (_, newest) = running.last()?;
         Some(if running.len() == 1 { newest.clone() } else { format!("{} steps at once · newest: {newest}", running.len()) })
     };
+    // the newest lines that were not the stream's JSON: a CLI's own words before it exits
+    let mut unread: Vec<String> = Vec::new();
     let followed = follow(&mut |line: &str| {
-        let Ok(event) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(event) = serde_json::from_str::<Value>(line) else {
+            if !line.trim().is_empty() {
+                if unread.len() == 5 {
+                    unread.remove(0);
+                }
+                unread.push(line.to_string());
+            }
+            return;
+        };
         match (event.get("type").and_then(Value::as_str), event.get("subtype").and_then(Value::as_str)) {
             (Some("system"), Some("init")) => {
                 model = event.get("model").and_then(Value::as_str).map(str::to_string);
@@ -767,10 +807,11 @@ fn read_stream(
             _ => {}
         }
     })?;
-    if matches!(followed, crate::runs::Followed::Left) {
-        return Ok(None);
-    }
-    let envelope = envelope.ok_or_else(|| io::Error::other(format!("claude gave no result: {}", complaints().trim())))?;
+    let exit = match followed {
+        crate::runs::Followed::Left => return Ok(None),
+        crate::runs::Followed::Ended(exit) => exit,
+    };
+    let envelope = envelope.ok_or_else(|| io::Error::other(no_result(exit, &complaints(), &unread)))?;
     let thread = envelope.get("session_id").and_then(Value::as_str).map(str::to_string);
     // the window is the turn's own model's (its helpers' models are listed too)
     let window = model.and_then(|model| envelope.pointer(&format!("/modelUsage/{model}/contextWindow"))?.as_u64());
@@ -782,7 +823,11 @@ fn read_stream(
         return Ok(Some(Answer { spoken, thread, context }));
     }
     if envelope.get("is_error").and_then(Value::as_bool) == Some(true) {
-        return Err(io::Error::other(format!("claude reported an error: {envelope}")));
+        // its own words and the API's status; the whole envelope is in the failed run's files
+        let said = envelope.get("result").and_then(Value::as_str).unwrap_or("").trim();
+        let reason = envelope.get("terminal_reason").or(envelope.get("subtype")).and_then(Value::as_str).unwrap_or("");
+        let status = envelope.get("api_error_status").and_then(Value::as_u64).map(|status| format!(", API status {status}")).unwrap_or_default();
+        return Err(io::Error::other(format!("claude reported an error: {said} ({reason}{status})")));
     }
     // a compaction asked for (COMPACT) answers with what it did
     if let (false, Some((before, after, true))) = (answers(&envelope), compacted) {
@@ -908,7 +953,7 @@ mod tests {
                 for text in lines {
                     line(text);
                 }
-                Ok(if left { crate::runs::Followed::Left } else { crate::runs::Followed::Ended })
+                Ok(if left { crate::runs::Followed::Left } else { crate::runs::Followed::Ended(Some(0xC000_012D)) })
             },
             || "its stderr".to_string(),
             |progress| {
@@ -948,13 +993,33 @@ mod tests {
         assert!(answer.spoken.out_of_steps && answer.spoken.say.is_empty());
     }
 
-    /// No result at all is an error naming what the agent wrote to stderr; a
-    /// copy that handed over has no answer to give.
+    /// No result at all is an error naming how the process exited, what it wrote
+    /// to stderr and its output that was not JSON; a copy that handed over has no
+    /// answer to give.
     #[test]
     fn no_result_is_an_error_and_a_copy_that_left_answers_nothing() {
-        let err = read_fixture(&[INIT, READS], false).0.err().unwrap();
-        assert!(err.to_string().contains("its stderr"), "{err}");
+        let err = read_fixture(&[INIT, "Error: out of memory", READS], false).0.err().unwrap().to_string();
+        for part in ["0xC000012D", "its stderr", "Error: out of memory"] {
+            assert!(err.contains(part), "{part} in {err}");
+        }
         assert!(read_fixture(&[INIT], true).0.unwrap().is_none());
+    }
+
+    /// A process that died with nothing to say still says how it exited, and
+    /// that stderr was empty: never an empty reason (2026-12-05).
+    #[test]
+    fn a_silent_death_still_says_why() {
+        assert_eq!(super::no_result(Some(1), "", &[]), "claude gave no result: it exited with 1; nothing on stderr");
+        assert_eq!(super::no_result(None, " \n", &[]), "claude gave no result: its exit code could not be read; nothing on stderr");
+    }
+
+    /// An error the CLI reports is said by its own words and status, not the
+    /// whole envelope (an unknown model, measured 2026-12-05).
+    #[test]
+    fn a_reported_error_is_said_in_its_own_words() {
+        let error = r#"{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","api_error_status":404,"result":"There's an issue with the selected model (m)."}"#;
+        let err = read_fixture(&[INIT, error], false).0.err().unwrap().to_string();
+        assert_eq!(err, "claude reported an error: There's an issue with the selected model (m). (api_error, API status 404)");
     }
 
     /// Two buttons in one answer are refused: only one can be offered.
