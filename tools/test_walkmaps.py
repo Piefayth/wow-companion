@@ -32,8 +32,10 @@ Each case builds a tile by hand (flat or sloped terrain, a hole, water, model tr
   11. the body between two samples: a wall higher than a jump over the lower foot is no step though it is
      little over the higher; a fence a jump clears is stepped over, one higher is not, nor a gap lower than
      a body; off an edge by a jump over a parapet no higher than one, and no jump while sliding down a bank;
-     a deck within a jump over water is stepped onto from the water on every side, and the water under it is
-     swum where a swimmer's head has room
+     a swimmer's feet are a swim under the water: a deck over water is stepped onto from a shelf waded beside
+     it, at both its ends alike, never by a swimmer from beside or beneath unless a jump from those feet, and
+     the water under it is swum where a swimmer's head has room; a cell whose walk passes over itself holds
+     two surfaces that step to each other inside it
   9. the packed data addon (tools/nav/pack.py) read back by the Compendium's Sources.lua under Lua 5.1 (needs lupa):
      each cell's kind, spread and floors, whole and in slices; reach from the fixed places and the player's points;
      the samples, steps and drops unpacked (unpack_tile) to what was packed
@@ -765,25 +767,42 @@ def main():
     check("a parapet two yards high on the edge: no drop", down(wall_at(cliff(), 196 * h + 0.02, 6.0, 8.0)) == set())
     check("a wall across the bank, a yard over the feet sliding down it: no drop", down(wall_at(cliff(), 194 * h + 0.02, -1.0, 4.7)) == set())
     check("a wall across the bank, under the feet sliding down it: slid over", down(wall_at(cliff(), 194 * h + 0.02, -1.0, 3.0)) == set(range(128)))
-    # a deck over deep water: within a jump of the water it is stepped onto from the water on every side
+    # a deck over deep water (x from 100 to 130, y from 100 to 140), a shelf half a yard under the water each side
+    # of it along x (waded). The deck 0.9 over the water is a jump up from the shelf, the water under it swum: the
+    # deck's samples hold the water's node and, over it, the deck's, and the shelf steps onto the deck at both
+    # ends alike (from the lower sample and from the higher). No swimmer steps onto it, from beside or beneath:
+    # a swimmer's feet are a swim under the water
     def deck(up):
         d = {}
-        tile = Flat(lambda x, y: -10.0).water(0.0).quad((100, 100, up), (140, 100, up), (140, 140, up), (100, 140, up))
+        tile = Flat(lambda x, y: -10.0).water(0.0).quad((100, 100, up), (130, 100, up), (130, 140, up), (100, 140, up))
+        for x0_, x1_ in ((60, 100), (130, 170)):
+            tile.quad((x0_, 100, -0.5), (x1_, 100, -0.5), (x1_, 140, -0.5), (x0_, 140, -0.5))
         out = build(tile, debug=d)
         a, b = d["wa"], d["wb"]
-        E = d["S"]
-        onto = (d["kind"][a] == surfaces.WATER) & (np.abs(d["nz"][b] - up) < 0.01), (np.abs(d["nz"][a] - up) < 0.01) & (d["kind"][b] == surfaces.WATER)
-        along_u = d["ns"][b] - d["ns"][a] == E
-        return out, [int((sel & way).sum()) for sel in onto for way in (along_u, ~along_u)]
-    out, sides = deck(1.2)
-    check("a deck 1.2 yards over water: stepped onto from the water on each of its four sides alike (%s)" % sides, min(sides) > 30 and len(set(sides)) == 1)
-    check("a deck 1.2 yards over water: the water under it swum", [k for z, k in surfaces_at(out, at, at)] == [surfaces.WATER, surfaces.GROUND])
-    lv = reach.solve({(5, 5): out})[0]
-    check("a deck 1.2 yards over water: where the water steps up onto it within a cell, the cell's two surfaces step to each other inside it",
-          (lv[5, 5]["walks"][:, 1] >= 2).any())
-    kept(lv, {(5, 5): out})
+        on = lambda n, z: np.abs(d["nz"][n] - z) < 0.01
+        water = lambda n: d["kind"][n] == surfaces.WATER
+        return out, [int((on(a, -0.5) & on(b, up)).sum()), int((on(a, up) & on(b, -0.5)).sum())], int((water(a) & on(b, up)).sum() + (on(a, up) & water(b)).sum()), d
+    out, ends, swum, d = deck(0.9)
+    check("a deck 0.9 yards over water: stepped onto from the shelf at both its ends alike (%s)" % ends, min(ends) > 30 and ends[0] == ends[1])
+    check("a deck 0.9 yards over water: the water under it swum, its nodes stepping to each other",
+          [k for z, k in surfaces_at(out, at, at)] == [surfaces.WATER, surfaces.GROUND]
+          and int(((d["kind"][d["wa"]] == surfaces.WATER) & (d["kind"][d["wb"]] == surfaces.WATER) & (d["ns"][d["wa"]] // d["S"] - 16 == int(115 / h))).sum()) > 30)
+    check("a deck 0.9 yards over water: no step onto it from the water, beside it or under it (%d)" % swum, swum == 0)
+    check("a shelf half a yard under water: waded, and swum from where the water is deep",
+          surfaces_at(out, int(80 / UNIT), at) == [(-0.5, surfaces.GROUND)] and int(out["comps"][0]) == 1)
     check("a deck 0.8 yards over water: a swimmer's head has room under it", [k for z, k in surfaces_at(deck(0.8)[0], at, at)] == [surfaces.WATER, surfaces.GROUND])
     check("a deck 0.5 yards over water: none", [k for z, k in surfaces_at(deck(0.5)[0], at, at)] == [surfaces.GROUND])
+    check("a deck 0.2 yards over water: stepped onto by a swimmer, a jump from its feet", deck(0.2)[2] > 40)
+    # a corner of shelf, deck and open water inside one cell: the cell's walk passes under the deck and onto it
+    # (water to shelf to deck), so its samples under the deck are held twice and the deck there is a surface
+    # of its own, stepped to inside the cell
+    corner = Flat(lambda x, y: -10.0).water(0.0).quad((60, 90, -0.5), (98 * h, 90, -0.5), (98 * h, 140, -0.5), (60, 140, -0.5)).quad(
+        (98 * h, 98 * h, 0.9), (130, 98 * h, 0.9), (130, 140, 0.9), (98 * h, 140, 0.9))
+    out = build(corner)
+    lv = reach.solve({(5, 5): out})[0]
+    check("a corner of shelf, deck and water in one cell: two surfaces, the deck's stepped to inside the cell",
+          [k for z, k in surfaces_at(out, 24, 24)] == [surfaces.GROUND, surfaces.GROUND] and (lv[5, 5]["walks"][:, 1] >= 2).any())
+    kept(lv, {(5, 5): out})
 
     packed()
     for p in problems:

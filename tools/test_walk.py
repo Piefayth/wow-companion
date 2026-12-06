@@ -9,8 +9,10 @@ Each case builds tiles by hand (test_walkmaps' Flat), packs them as tools/nav/pa
      (in sight through the door's sample, not through the wall beside it in the same cell; the way's corners in
      the door's sample, no leg through the wall), a pillar round one sample inside a cell (no sight through
      it, the way round it), a wall through the middle of a cell (a place each side stands on its own side:
-     no sight between them, the way round by the wall's door), a deck over water (onto it by the cell's own
-     step between its two surfaces)
+     no sight between them, the way round by the wall's door; where its end is inside a cell, the samples of
+     the one surface round it that it parts), a deck over water beside a shelf (onto it and off it by the
+     cell's own step between its two surfaces), a leg up a ramp onto a deck looked along from the ground
+     that goes on under it
   3. a cliff: down it by its drop, never up it; a 20 yard one is no way at all
   4. deep water: a straight swim at swim speed
   5. two tiles: one straight leg over their edge
@@ -380,6 +382,14 @@ def main():
     wall = tw.Flat().quad((302.1, -5, 0), (302.1, 250, 0), (302.1, 250, 5), (302.1, -5, 5)).quad((302.1, 253, 0), (302.1, TILE + 5, 0), (302.1, TILE + 5, 5), (302.1, 253, 5))
     lua, lv = maps({(31, 31): wall})
     west, east = (301.5, 100.0), (303.0, 100.0)
+    # (the door's cell is one surface round the wall's end: its samples of the door's three rows step across, its
+    # fourth row's two do not though the surface holds both; the same along the other axis, the wall turned)
+    check("a wall's end inside a cell: sight between the surface's own samples the wall does not part, none between those it parts",
+          sees(lua, (301.5, 242.5 * ss), (303.0, 242.5 * ss)) is True and sees(lua, (301.5, 243.5 * ss), (303.0, 243.5 * ss)) is False)
+    turned = tw.Flat().quad((-5, 302.1, 0), (250, 302.1, 0), (250, 302.1, 5), (-5, 302.1, 5)).quad((253, 302.1, 0), (TILE + 5, 302.1, 0), (TILE + 5, 302.1, 5), (253, 302.1, 5))
+    lua2, _ = maps({(31, 31): turned})
+    check("a wall's end inside a cell, along the other axis: the same",
+          sees(lua2, (242.5 * ss, 301.5), (242.5 * ss, 303.0)) is True and sees(lua2, (243.5 * ss, 301.5), (243.5 * ss, 303.0)) is False)
     for z in ((), (0.0,)):
         what = "a wall through a cell, places %s a height" % ("with" if z else "without")
         check("%s: no sight from one side to the other" % what, sees(lua, west + z, east) is False and sees(lua, east + z, west) is False)
@@ -389,15 +399,39 @@ def main():
               p is not None and job.seconds * RUN > 2 * 150 and any(250 < y < 253 for x, y in p)
               and not any(crosses(p[i], p[i + 1], (302.1, -5), (302.1, 250)) for i in range(len(p) - 1)))
         check("%s: a place stands on its own side" % what, walk(lua, west + z, (300.5, 110.0)).seconds * RUN < 12 and walk(lua, east + z, (303.9, 110.0)).seconds * RUN < 12)
-    # a deck 1.2 yards over deep water: from the water onto it where the cell's two surfaces step to each other
-    pier = tw.Flat(lambda x, y: -10.0).water(0.0).quad((102.1, 100, 1.2), (140, 100, 1.2), (140, 140, 1.2), (102.1, 140, 1.2))
+    # deep water; a shelf half a yard under it (waded) up to sample 98 along x; a deck 0.9 yards over it from sample
+    # 98 on along x and along y. The cell of samples 96 to 99 each way holds shelf, open water, water under the
+    # deck and the deck: its walk passes under the deck and onto it, so the deck there is a surface of its own
+    # that the cell's other steps to inside the cell, from the shelf's samples 97 to the deck's 98
+    pier = tw.Flat(lambda x, y: -10.0).water(0.0).quad((60, 90, -0.5), (98 * ss, 90, -0.5), (98 * ss, 140, -0.5), (60, 140, -0.5)).quad(
+        (98 * ss, 98 * ss, 0.9), (130, 98 * ss, 0.9), (130, 140, 0.9), (98 * ss, 140, 0.9))
     lua, lv = maps({(31, 31): pier})
-    a, b = (80.0, 120.0, 0.0), (120.0, 120.0, 1.2)
+    check("a deck over water: its corner's cell holds a step between its two surfaces", (lv[31, 31]["walks"][:, 1] >= 2).any())
+    a, b = (97.4 * ss, 98.6 * ss, -0.5), (98.7 * ss, 98.3 * ss, 0.9)
     job = walk(lua, a, b)
-    check("a deck over water: onto it from the water, the search's cells Dijkstra's (%s)" % job.cells,
-          job.seconds is not None and job.cells == dijkstra_cells(lv, a, b) and abs(length(path_of(job)) - 40.0) < 1e-6)
-    check("a deck over water: its cell at the water's edge holds a step between its two surfaces", (lv[31, 31]["walks"][:, 1] >= 2).any())
-    check("a deck over water: under it by the water, to the place's own height", walk(lua, a, (120.0, 120.0, 0.0)).seconds is not None)
+    check("a deck over water: onto it from the shelf inside the cell, straight, no cell further as Dijkstra's (%s)" % job.cells,
+          job.seconds is not None and job.cells == dijkstra_cells(lv, a, b) == 0 and path_of(job) == [a[:2], b[:2]])
+    back = walk(lua, b, a)
+    check("a deck over water: off it onto the shelf the same way back (%s cells)" % back.cells,
+          back.seconds is not None and back.cells == 0 and path_of(back) == [b[:2], a[:2]])
+    check("a deck over water: no sight from the shelf to the water under it (the deck is in the body's way), sight to the deck over that water",
+          sees(lua, a, (98.7 * ss, 98.3 * ss), on=0) is False and sees(lua, a, (98.7 * ss, 98.3 * ss), on=1) is True)
+    a, b = (80.0, 95.0, 0.0), (120.0, 120.0, 0.0)
+    # a ramp from the ground up to a deck 4 yards over it, the ground going on under both: a leg up the ramp and
+    # along the deck, looked along from the ground beside the ramp's foot. The lines to the leg's far points come
+    # to their samples on the ground under the deck, not on the deck: the furthest in sight is where the line
+    # still steps onto the ramp from its side (the ramp no higher there than a jump), not the leg's start
+    ramp = tw.Flat().quad((100, 100, 0), (110, 100, 4), (110, 110, 4), (100, 110, 0)).quad((110, 100, 4), (140, 100, 4), (140, 110, 4), (110, 110, 4))
+    ramped, _ = maps({(31, 31): ramp})
+    up = walk(ramped, (95.0, 105.0, 0.0), (130.0, 105.0, 4.0))
+    pts = list(up.path.values()) if up.path else []
+    check("a ramp to a deck: one straight leg up it", len(pts) == 2)
+    if len(pts) == 2:
+        t = furthest(ramped, (97.0, 95.0), pts[0], pts[1])
+        check("a leg whose far part lies over the ground a line comes to: the furthest point in sight is the last the line steps onto from the ramp's side (%s)" % (t and t[0],),
+              t is not False and 0.3 < t[0] < 0.6)
+        check("the same look in slices", t is not False and tuple(furthest(ramped, (97.0, 95.0), pts[0], pts[1], every=2)[:3]) == tuple(t[:3]))
+    check("a deck over water: under it by the water, to the place's own height", walk(lua, a, b).seconds is not None)
 
     # 3: a cliff along x = 200: 12 yards (a drop) and 20 (none)
     for high, down in ((12.0, True), (20.0, False)):

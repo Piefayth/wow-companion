@@ -19,10 +19,13 @@ I * 128 + J: the numbering Sources.lua's Ground answers in.
      whether one burns is the server's). Water the game does not tire the swimmer in is a node on its surface
      where it is swum: nothing from SWIM under it (a bed that near is waded) to where a swimmer's head is,
      HEIGHT over its feet SWIM under; and not itself deep in another liquid (a layer under a layer).
-  4. steps: two nodes side by side walk to each other when their heights differ by STEP at most (a jump's reach)
-     and the body can cross between them: at some foot height from the higher of the two to STEP over the lower
-     (what either reaches) no link interval lies from its feet up HEIGHT (what is within EPS over the feet is
-     what they stand on). Every node of the next sample within STEP is tried, both ways the same. Where a node
+  4. steps: two nodes side by side walk to each other when the body's feet on them (a node's height; a swimmer's
+     are SWIM under the water it is a node of) differ by STEP at most (a jump's reach) and the body can cross
+     between them: at some foot height from the higher of the two to STEP over the lower (what either reaches)
+     no link interval lies from its feet up HEIGHT (what is within EPS over the feet is what they stand on).
+     So water is left where the ground is within a jump of a swimmer's feet, not of the surface, and a
+     swimmer under a deck does not step up through it. Every node of the next sample within STEP is tried,
+     both ways the same. Where a node
      has no step to a side, a body goes off its edge (crossing the first link as a step does, by a jump if need
      be, the links after at the height it comes at): down the surfaces too steep to stand on, sample by sample
      that way, to the first node, at most DROP under where it left: a drop, one way. It never goes on along
@@ -343,6 +346,7 @@ def build(q, triangles, pools, x0, y0, sub=SUB, seeds=(), debug=None):
     ni, nj = ns // E, ns % E
 
     # 4. steps
+    feet = nz - np.where(kind == WATER, SWIM, 0.0)
     walks_a, walks_b, drops_a, drops_b, drops_w, drops_d = [], [], [], [], [], []
     for way, (di, dj) in enumerate(((1, 0), (0, 1), (-1, 0), (0, -1))):
         if not N:
@@ -351,12 +355,13 @@ def build(q, triangles, pools, x0, y0, sub=SUB, seeds=(), debug=None):
         inside = (ti >= 0) & (ti < E) & (tj >= 0) & (tj < E)
         a = np.flatnonzero(inside)
         target = ti[a] * E + tj[a]
-        row, b = _spread(np.searchsorted(nkey, target * K + nz[a] - STEP - EPS + ZOFF), np.searchsorted(nkey, target * K + nz[a] + STEP + EPS + ZOFF) - 1)
+        # (the nodes are in order of height: one whose feet are within STEP has its height within SWIM more)
+        row, b = _spread(np.searchsorted(nkey, target * K + feet[a] - STEP - EPS + ZOFF), np.searchsorted(nkey, target * K + feet[a] + STEP + SWIM + EPS + ZOFF) - 1)
         a = a[row]
-        near = np.abs(nz[b] - nz[a]) <= STEP
+        near = np.abs(feet[b] - feet[a]) <= STEP
         a, b = a[near], b[near]
         link = np.minimum(ns[a], ns[b]) + (0 if di else E * E)
-        step = _crossing(blockers, link, np.maximum(nz[a], nz[b]), np.minimum(nz[a], nz[b]) + STEP)
+        step = _crossing(blockers, link, np.maximum(feet[a], feet[b]), np.minimum(feet[a], feet[b]) + STEP)
         a, b = a[step], b[step]
         if di + dj > 0:
             walks_a.append(a)
@@ -364,7 +369,7 @@ def build(q, triangles, pools, x0, y0, sub=SUB, seeds=(), debug=None):
         # no step that way: off the edge, down what is there (a bank too steep to stand on) to the first node
         inside[a] = False
         origin = np.flatnonzero(inside)
-        cur_i, cur_j, cur_z = ni[origin] + di, nj[origin] + dj, nz[origin].copy()
+        cur_i, cur_j, cur_z = ni[origin] + di, nj[origin] + dj, feet[origin].copy()
         prev = ns[origin]
         high = cur_z + STEP
         for along in range(1, slide + 1):
@@ -383,13 +388,13 @@ def build(q, triangles, pools, x0, y0, sub=SUB, seeds=(), debug=None):
             nbc = np.maximum(nb, 0)
             zn = np.where((nb >= 0) & (ns[nbc] == cur), nz[nbc], -np.inf)
             land = go & np.where(into, (kind[nbc] == WATER) & (zn >= top[hit] - EPS), zn >= zh - EPS) & (zn > -np.inf)
-            fell = nz[origin] - zn
+            fell = feet[origin] - zn
             good = land & (fell <= DROP) & (fell > EPS)
             drops_a.append(origin[good])
             drops_b.append(nbc[good])
             drops_w.append(np.full(int(good.sum()), way, np.int64))
             drops_d.append(np.full(int(good.sum()), along, np.int64))
-            go &= ~land & there_ & ~into & (nz[origin] - zh <= DROP)
+            go &= ~land & there_ & ~into & (feet[origin] - zh <= DROP)
             cur_i, cur_j = cur_i + di, cur_j + dj
             go &= (cur_i >= 0) & (cur_i < E) & (cur_j >= 0) & (cur_j < E)
             origin, prev, cur_i, cur_j, cur_z = origin[go], cur[go], cur_i[go], cur_j[go], zh[go]
