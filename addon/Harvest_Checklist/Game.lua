@@ -186,19 +186,29 @@ function R.ItemIcon(id) return known((ask(C_Item.GetItemIconByID, id))) end
 function R.ItemType(id) return str((select(2, ask(C_Item.GetItemInfoInstant, id)))) end
 -- the game asked for the item's data (ITEM_DATA_LOAD_RESULT tells when it comes)
 function R.LoadItem(id) ask(C_Item.RequestLoadItemDataByID, id) end
--- how many of an item the character holds, bags and bank (GetItemCount's), nil when hidden
-function R.ItemCount(id) return num((ask(C_Item.GetItemCount, id, true))) end
--- where the character's own of an item are, each apart: { worn (the slots it is equipped in), bags,
--- bank (nil when the game will not say) }, nil when hidden. GetItemCount's plain count is the bags
--- and what is worn together ("1 in your bags" for a helm on the head, the player's photo, 2026-12-06).
+-- Where the character's own of an item are, the one answer every page gives (the item page's Yours,
+-- the Market's): { worn (equipped: the gear's slots and the bags' own slots), bags, bank (as the
+-- game last read it: the bank's contents change only while it is open; nil when the game will not
+-- say) }, nil when hidden. GetItemCount's plain count is the bags with everything equipped: a helm on
+-- the head, and a bag or quiver in a bag slot (measured 2026-12-06: an equipped Light Quiver and Green
+-- Silk Pack counted 1 each, the player's photos). The bank's own bag slots are not read: unmeasured.
 function R.ItemHeld(id)
 	local held, withBank = num((ask(C_Item.GetItemCount, id, false))), num((ask(C_Item.GetItemCount, id, true)))
 	if not held then return nil end
 	local worn = 0
-	for slot = 1, 19 do
-		if num((ask(GetInventoryItemID, "player", slot))) == id then worn = worn + 1 end
+	local function at(slot)
+		if slot and num((ask(GetInventoryItemID, "player", slot))) == id then worn = worn + 1 end
+	end
+	for slot = 1, 19 do at(slot) end
+	for bag = 1, num(NUM_TOTAL_EQUIPPED_BAG_SLOTS) or num(NUM_BAG_SLOTS) or 0 do
+		at(num((ask(C_Container.ContainerIDToInventoryID, bag))))
 	end
 	return { worn = worn, bags = math.max(0, held - worn), bank = withBank and math.max(0, withBank - held) or nil }
+end
+-- whether the bank's window is open now (its contents then read as they are)
+function R.BankOpen()
+	local t = Enum.PlayerInteractionType and Enum.PlayerInteractionType.Banker
+	return t ~= nil and bool(ask(C_PlayerInteractionManager.IsInteractingWithNpcOfType, t)) == true
 end
 -- what the game says an item is (C_Item.GetItemInfo's answers): { quality, level (item level), minLevel,
 -- kind, subKind (its class and subclass names), slot (the equip slot's name, as the game names

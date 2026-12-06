@@ -1960,9 +1960,13 @@ WC.Market = { LISTING = "([^,;]+),([^,;]+),([^,;]+)[^;]*", Home = function() ret
 	Series = function(h, id) if h == "Horde" and (id == 101 or id == 104) then return reads(id) end return {} end,
 	Evidence = function(h, id) if id == 101 then return { perDay = 60 } end end,
 	Items = function() return { 101, 104, 105 } end }
--- item 101: one worn, eleven in the bags, three more in the bank (the game's plain count is bags and worn together)
-if C_Item then C_Item.GetItemCount = function(id, bank) return id == 101 and (bank and 15 or 12) or 0 end end
-GetInventoryItemID = function(unit, slot) return unit == "player" and slot == 1 and 101 or nil end
+-- item 101: one worn, eleven in the bags, three more in the bank; item 104 a bag in a bag slot, nowhere
+-- else (the game's plain count is the bags with everything equipped, a bag slot's too: measured)
+if C_Item then C_Item.GetItemCount = function(id, bank) return id == 101 and (bank and 15 or 12) or id == 104 and 1 or 0 end end
+GetInventoryItemID = function(unit, slot) return unit == "player" and (slot == 1 and 101 or slot == 32 and 104) or nil end
+NUM_TOTAL_EQUIPPED_BAG_SLOTS = 5
+C_Container = C_Container or {}
+C_Container.ContainerIDToInventoryID = function(bag) return 30 + bag end
 """
 
 
@@ -2956,6 +2960,40 @@ local found = NAV.find({ name = "claimed vendor", any = true })
 if not (found[1] and found[1].id == 900 and found[1].map == MAP) then problem("nav.find: %s", tostring(found[1] and found[1].id)) end
 local near = NAV.nearest("vendor")
 if not (near and (near.npc == 900 or near.npc == 8)) then problem("nav.nearest('vendor'): %s", tostring(near and near.npc)) end
+-- the Market's Yours by where each is (R.ItemHeld, the item page's own): a run of the bags and one of
+-- the bank, its age said once the bank was opened and while it is shut; nothing equipped listed (a
+-- bag in a bag slot, the player's photo)
+do
+	local function market()
+		UI.push(C.BookPlaces.list("market", nil, "Market"))
+		frames(3)
+		local got = {}
+		for _, it in ipairs(UI.items) do got[it.key] = it end
+		while C.BookNav:Depth() > 1 do UI.pop() end
+		return got
+	end
+	book.banked = nil
+	local got = market()
+	local bags, bank = got["bags:item:101"], got["bank:item:101"]
+	if not (got["head:bags"] and bags and bags.name:find("x11$") and got["head:bank"] and bank and bank.name:find("x3$")) then
+		local keys = {}
+		for k, it in pairs(got) do keys[#keys + 1] = k .. "=" .. tostring(it.name) end
+		problem("the Market's Yours by place: %s", table.concat(keys, ", "))
+	end
+	for k in pairs(got) do if k:find("item:104$") then problem("the Market's Yours lists an equipped bag: %s", k) end end
+	if got["head:bank"] and got["head:bank"].right ~= "1" then problem("the bank's run never opened in our records says %s", tostring(got["head:bank"].right)) end
+	B.Add(book, { kind = "dialog", what = "banker", src = "npc", id = 4000, map = MAP, x = 500, y = 500 }, NOW - 7200, HarvestCharacterDB.id)
+	got = market()
+	local right = got["head:bank"] and got["head:bank"].right or ""
+	if not (right:find("^1   ") and right ~= "1   ") then problem("the bank's run, opened two hours ago, says %s", right) end
+	-- open now: read as it is, no age
+	local types = Enum.PlayerInteractionType
+	Enum.PlayerInteractionType = types or { Banker = 8 }
+	C_PlayerInteractionManager = { IsInteractingWithNpcOfType = function(t) return t == Enum.PlayerInteractionType.Banker end }
+	got = market()
+	if not (got["head:bank"] and got["head:bank"].right == "1") then problem("the bank's run with the bank open says %s", tostring(got["head:bank"] and got["head:bank"].right)) end
+	C_PlayerInteractionManager, Enum.PlayerInteractionType = nil, types
+end
 -- a seen creature with no spot of Harvest's on a map keeps the point others opened its window at
 -- there, said as theirs, and the guide goes to it (the player's word, 2026-12-06)
 do
@@ -3177,8 +3215,8 @@ def world(seed, plant=False):
                      "Haul", "FROM KILLS", "GATHERED", "This session", "All time", "an hour", "YOUR HAUL HERE", "MINED",
                      # the market (the window design, 2.1 to 2.3): Home's row, the Market list, an item's prices
                      "Market", "IN YOUR BAGS", "Most sold", "PRICE", "History", "Usual", "Cheapest", "never read",
-                     # an item's Yours: worn, bags and bank each said apart
-                     "1 worn", "11 in bags", "3 in bank"):
+                     # an item's Yours: equipped, bags and bank each said apart; the Market's Yours by place
+                     "1 equipped", "11 in bags", "3 in bank", "IN YOUR BANK"):
             if not any(isinstance(t, str) and want in t for t in uniq):
                 problems.append("no creature page said %r" % want)
     return uniq, problems, set(book_views.keys()), int(count)

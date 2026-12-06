@@ -82,6 +82,7 @@ local SERVICE_SKIP = { gossip = true, merchant = true, quest = true, text = true
 -- A gossip option's icon (GossipInfo's icon: the game's fixed art, Interface/GossipFrame/*GossipIcon,
 -- by file ID, as the journal holds them) as the service it offers, by the name Harvest gives that
 -- service's window; the plain chat bubble (132053) offers none
+B.BANKS = { banker = true, characterBanker = true, accountBanker = true } -- the bank's windows by Harvest's names
 B.GOSSIP = { [132050] = "banker", [132051] = "battleMaster", [132052] = "binder", [132054] = "spiritHealer",
 	[132057] = "taxiNode", [132058] = "trainer", [132060] = "merchant" }
 -- the services entry e gave or offers (its windows, its gossip options: Harvest's names), sorted
@@ -470,6 +471,11 @@ byKind.vignette = function(b, rec, time, character, kind)
 	return byKind.edge(b, rec, time, character, kind)
 end
 byKind.dialog = function(b, rec, time, character, kind)
+	-- when each character last opened its bank (the bank's contents as the game last read them)
+	if B.BANKS[rec.what] then
+		b.banked = b.banked or {}
+		b.banked[character] = math.max(b.banked[character] or 0, time)
+	end
 	if not rec.id then return nil end
 	if rec.src == "object" then
 		local e = entry(b, nil, rec.id)

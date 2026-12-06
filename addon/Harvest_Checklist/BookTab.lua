@@ -1740,12 +1740,22 @@ function MK.fill(it)
 	local full = M.itemRow(it.item, f.cheapest and money(f.cheapest) or "none up", { item = it.item })
 	it.name, it.icon, it.right = full.name, full.icon, full.right
 end
--- the player's own: what the bags hold of items the house has read, their auctions up
+-- the player's own of items the house has read, by where they are (R.ItemHeld, as the item page's Yours
+-- says them): in the bags, in the bank; what is equipped never (the player's photo, 2026-12-06:
+-- a pack and a quiver in bag slots, a bow in hand were listed); their auctions up
+-- the bank's age as its counts are said: nil while it is open (read as it is) or never opened in
+-- Harvest's records; else how long since this character last opened it
+function MK.bankAge()
+	local banked = book.banked and book.banked[me()]
+	if R.BankOpen() or not banked then return nil end
+	return MK.ago(banked)
+end
 function MK.yours()
-	local ids, out = {}, { bags = {}, up = {} }
+	local out = { bags = {}, bank = {}, up = {} }
 	for _, id in ipairs(MK.queue or {}) do
-		local n = R.ItemCount(id)
-		if n and n > 0 then out.bags[#out.bags + 1] = { id = id, n = n } ids[id] = true end
+		local held = R.ItemHeld(id)
+		if held and held.bags > 0 then out.bags[#out.bags + 1] = { id = id, n = held.bags } end
+		if held and (held.bank or 0) > 0 then out.bank[#out.bank + 1] = { id = id, n = held.bank } end
 	end
 	local T = WC.Trade
 	for _, a in pairs(T and T.Listings and T.Listings() or {}) do
@@ -1771,15 +1781,21 @@ function MK.list(ent)
 	end
 	if filter == "all" then
 		local y = MK.yours()
-		table.sort(y.bags, function(a, b) return (factsOf(a.id).cheapest or 0) * a.n > (factsOf(b.id).cheapest or 0) * b.n end)
-		if #y.bags > 0 then
-			out[#out + 1] = { heading = "In your bags", right = tostring(#y.bags), key = "head:bags" }
-			for _, b in ipairs(y.bags) do
-				local r = MK.row(b.id, factsOf(b.id))
-				MK.fill(r)
-				r.fill = nil
-				r.key, r.name = "bags:" .. r.key, ("%s x%d"):format(r.name, b.n)
-				out[#out + 1] = r
+		-- each place a run, its worth first; the bank's as last read, its age said while it is shut
+		local age = MK.bankAge()
+		for _, run in ipairs({ { "bags", "In your bags", tostring(#y.bags) },
+			{ "bank", "In your bank", age and ("%d   %s"):format(#y.bank, age) or tostring(#y.bank) } }) do
+			local held = y[run[1]]
+			table.sort(held, function(a, b) return (factsOf(a.id).cheapest or 0) * a.n > (factsOf(b.id).cheapest or 0) * b.n end)
+			if #held > 0 then
+				out[#out + 1] = { heading = run[2], right = run[3], key = "head:" .. run[1] }
+				for _, b in ipairs(held) do
+					local r = MK.row(b.id, factsOf(b.id))
+					MK.fill(r)
+					r.fill = nil
+					r.key, r.name = run[1] .. ":" .. r.key, ("%s x%d"):format(r.name, b.n)
+					out[#out + 1] = r
+				end
 			end
 		end
 		local up = {}
@@ -3026,14 +3042,15 @@ function M.itemSections(id)
 		out[#out + 1] = { label = label, right = tostring(#rows), rows = rows }
 	end
 	local sells, drops, gave, teaches, ways = {}, {}, {}, {}, {}
-	-- yours, each place apart: worn, in the bags (a door to Sell), in the bank; the player's auctions
+	-- yours, each place apart (R.ItemHeld): equipped, in the bags (a door to Sell), in the bank (its
+	-- age said while it is shut, MK.bankAge); the player's auctions
 	-- of it up. This character's only: another's are not the game's to say.
 	local yoursRows = {}
 	local held = R.ItemHeld(id)
-	if held and held.worn > 0 then yoursRows[#yoursRows + 1] = { key = "yours:worn", name = ("%d worn"):format(held.worn), right = "", atlas = "bags-icon" } end
+	if held and held.worn > 0 then yoursRows[#yoursRows + 1] = { key = "yours:worn", name = ("%d equipped"):format(held.worn), right = "", atlas = "bags-icon" } end
 	if held and held.bags > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bags", name = ("%d in bags"):format(held.bags), right = "", atlas = "bags-icon",
 		go = WC.Companion.CanOpen and WC.Companion.CanOpen("selling") and { kind = "link", open = "selling", arg = id, name = "Sell" } or nil } end
-	if held and (held.bank or 0) > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bank", name = ("%d in bank"):format(held.bank), right = "", atlas = "bags-icon" } end
+	if held and (held.bank or 0) > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bank", name = ("%d in bank"):format(held.bank), right = MK.bankAge() or "", atlas = "bags-icon" } end
 	local T = WC.Trade
 	local up = 0
 	for _, a in pairs(T and T.Listings and T.Listings() or {}) do
