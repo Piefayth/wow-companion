@@ -56,7 +56,18 @@ local methods = {
 	SetSize = function(s, w, h) s.w, s.h = w, h end,
 	GetFrameLevel = function() return 1 end, GetEffectiveScale = function() return 1 end,
 	GetVerticalScroll = function() return 0 end, GetVerticalScrollRange = function() return 0 end,
-	GetStringHeight = function() return 12 end,
+	-- a font string's height: 12 a line, its words wrapped at its width when it wraps (none when it
+	-- has no words); other regions 12
+	GetStringHeight = function(s)
+		if not s.fontString then return 12 end
+		local u = s:GetUnboundedStringWidth()
+		if u == 0 then return 0 end
+		local lines = (not s.nowrap and (s.w or 0) > 0) and math.ceil(u / s.w) or 1
+		if (s.maxLines or 0) > 0 then lines = math.min(lines, s.maxLines) end
+		return lines * 12
+	end,
+	SetMaxLines = function(s, n) s.maxLines = n end,
+	GetFont = function(s) return "font", 12 end,
 	-- a font string's drawn width: its words' own, cut at the width it was given (none: never cut);
 	-- other regions 50
 	GetStringWidth = function(s)
@@ -2390,11 +2401,12 @@ end
 -- an item's page: what it is first, as the game says it (its tooltip's lines in its words, the rows of
 -- the info already said never twice), what a vendor pays labelled so, never "Vendor"
 local own, ownWords = rowsOf("item:159", "Item")
-local want = "it:quality=|cff1eff00Uncommon|r,it:kind=Armor, Leather,it:slot=Head,it:level=25,it:tip:2=,it:tip:4=,it:tip:6=,it:sell=3129c"
+local want = "it:quality=|cff1eff00Uncommon|r,it:kind=Armor, Leather,it:slot=Head,it:level=25,it:tip:2=,it:tip:4=,it:tip:6=,it:tip:7=Speed 2.60,"
+	.. "it:tip:8=,it:tip:9=,it:tip:10=,it:tip:11=,it:sell=3129c"
 if M.sectionsOf("item:159")[1].label ~= "Item" or ownWords ~= want then problem("item 159's own section: %s, want %s", ownWords, want) end
 local tipNames = {}
 for _, r in ipairs(own and own.rows or {}) do tipNames[#tipNames + 1] = r.name end
-if table.concat(tipNames, "|") ~= "Quality|Kind|Slot|Item level|Binds when equipped|+5 Agility|Requires Level 20|Sells for" then
+if not table.concat(tipNames, "|"):find("^Quality|Kind|Slot|Item level|Binds when equipped|%+5 Agility|Requires Level 20|3 %- 7 Damage|Use: .*|Sells for$") then
 	problem("item 159's own rows named: %s", table.concat(tipNames, "|"))
 end
 for _, sec in ipairs(M.sectionsOf("item:159")) do
@@ -2415,10 +2427,13 @@ end
 local _, soldTerse = rowsOf("item:159", "Sold by (others)")
 if not soldTerse:find("npc:900=25c to 30c for 5", 1, true) then problem("item 159's Sold by (others), its price at the standing: %s", soldTerse) end
 -- a source's build only when known, never "?" (item 99999 only others sold: its source the vendor's)
-local src99999 = section("item:99999", "Source")
-if not (src99999 and src99999.rows[1].right == "4+ players" and src99999.rows[2] and src99999.rows[2].name == "Build"
-	and src99999.rows[2].right == "1.60.1.71139") then
-	problem("item 99999's Source: %s", src99999 and tostring(src99999.rows[2] and src99999.rows[2].right) or "none")
+-- (item 99999, sold by two reads of two builds: each seller's read its own row, never the first's as the
+-- item's)
+local _, src99999 = rowsOf("item:99999", "Source")
+local vname = C.NpcNamed(900) and C.NpcName(900) or "Claimed Vendor"
+if not (src99999:find("ci:read:900=3+ players  1.60.1.71139", 1, true) and src99999:find("ci:read:8=4+ players  1.60.1.71200", 1, true)
+	and not src99999:find("ci:build", 1, true)) then
+	problem("item 99999's Source: %s", src99999)
 end
 for _, key in ipairs({ "item:159", "item:99999", "npc:900", "quest:777" }) do
 	for _, sec in ipairs(M.sectionsOf(key)) do
@@ -2427,29 +2442,64 @@ for _, key in ipairs({ "item:159", "item:99999", "npc:900", "quest:777" }) do
 		end
 	end
 end
--- the page drawn: every row's words fit its room, the name whole first, the words at its right only
--- in what the name leaves (the player's photo: a seller's name cut to "J...", a price's standing cut
--- off the row's left edge); and the preview frames the page's first placed thing, never only the
--- player's own map
+-- the page drawn at the window's three sizes: no row's words cut (the player's photo: a seller's name
+-- cut to "J...", a price's standing cut off the row's left edge). Each text's own words measured
+-- against its room: a row of one line holds its name and the words at its right side by side; a row
+-- too narrow for both is two runs of lines, the name wrapped over the row and the words wrapped under
+-- it, its height theirs; nothing cut to a width or a line count. And the preview frames the page's
+-- first placed thing, never only the player's own map
+local function wide(text) return #(tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[\128-\191]", "")) * 6 end
+local function sized(w, h)
+	BOOKPAGE.w, BOOKPAGE.h = w, h
+	UI.trail.w, UI.chipBar.w, UI.body.w, UI.body.h, UI.shift.w, UI.shift.h = w, w, w, h - 48, w, h - 48
+	UI.lay()
+	frames(1)
+end
+for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
+	sized(size[1], size[2])
+	for _, key in ipairs({ "item:159", "item:99999", "npc:900" }) do
+		while C.BookNav:Depth() > 1 do UI.pop() end
+		UI.push(C.BookPlaces.thing(key))
+		frames(2)
+		local where = ("%s at %dx%d"):format(key, size[1], size[2])
+		-- every row of the page, scrolled through
+		local seen, checked = {}, 0
+		for _ = 1, 200 do
+			for _, b in pairs(UI.painted) do
+				local it = b.item
+				if b:IsShown() and it and not it.tile and not it.box and not seen[it] then
+					seen[it] = true
+					checked = checked + 1
+					local s = UI.slotOf[b.stop]
+					local room = UI.content:GetWidth() - 40 - 28
+					local nameW, rightW = wide(b.name.text), wide(b.right.text)
+					if (b.name.text or "") == "" then problem("%s: row %s has no name: %s", where, tostring(it.key), tostring(b.right.text)) end
+					-- the long tooltip lines (Use:, Equip:, a set's, the flavour) wrap at every size
+					if it.key and it.key:find("^it:tip:%d+$") and tonumber(it.key:match("%d+")) >= 8 and b.form ~= "two" then
+						problem("%s: the long tooltip line %s laid on one line", where, it.key)
+					end
+					if b.form == "two" then
+						local lines = math.ceil(nameW / room) + math.ceil(rightW / room)
+						if b.name.nowrap or b.right.nowrap or (b.name.maxLines or 0) > 0 or (b.right.maxLines or 0) > 0 or (b.name.w or 0) > 0 or (b.right.w or 0) > 0 then
+							problem("%s: two-line row %s cut to a width or a line count", where, tostring(it.key))
+						end
+						if not s or s.h < lines * 12 then problem("%s: two-line row %s %s high for %d lines", where, tostring(it.key), tostring(s and s.h), lines) end
+					elseif nameW + (rightW > 0 and rightW + 8 or 0) > room then
+						problem("%s: row %s cut, its name (%d) and the words at its right (%d) past its room %d: %s | %s", where, tostring(it.key),
+							nameW, rightW, room, tostring(b.name.text), tostring(b.right.text))
+					end
+				end
+			end
+			if UI.vscroll >= UI.most() then break end
+			UI.setScroll(UI.vscroll + UI.viewH())
+		end
+		if checked == 0 then problem("%s painted no rows", where) end
+	end
+end
+sized(740, 400)
 while C.BookNav:Depth() > 1 do UI.pop() end
 UI.push(C.BookPlaces.thing("item:159"))
 frames(2)
-local function wide(fs, text) return #(tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[\128-\191]", "")) * 6 end
-local checked = 0
-for _, b in pairs(UI.painted) do
-	local it = b.item
-	if b:IsShown() and it and not it.tile and not it.box and not it.heading then
-		checked = checked + 1
-		local room = UI.content:GetWidth() - 40 - 28 - 8
-		local nameW, rightW = wide(b.name, b.name.text), b.right:GetStringWidth()
-		if nameW > room - rightW then
-			problem("item 159's row %s: its name (%d) and its words at the right (%d) past its room %d: %s | %s", tostring(it.key), nameW, rightW, room,
-				tostring(b.name.text), tostring(b.right.text))
-		end
-		if (b.name.text or "") == "" then problem("item 159's row %s has no name: %s", tostring(it.key), tostring(b.right.text)) end
-	end
-end
-if checked == 0 then problem("item 159's page painted no rows") end
 -- its name, the page's title, in its quality's colour
 C.BookRedraw()
 local title
@@ -2514,12 +2564,17 @@ for _, text in ipairs(HarvestDB.chunks) do
 	end)
 end
 CompendiumEGLink.vendor[8] = CompendiumEGLink.vendor[8]:gsub("WARES", "i" .. first .. ",1,,,10////,;i99999,1,,,10////,")
-CompendiumEGLink.item[99999] = "8\t" -- a ware only others read, sold by vendor 8 alone
+-- item 99999 only others read: sold by vendor 8 (a read of build 2, four players' files) and vendor 900 (build 1, three)
+CompendiumEGLink.builds[2] = "1.60.1.71200"
+CompendiumEGLink.vendor[8] = CompendiumEGLink.vendor[8]:gsub("\t1\t4$", "\t2\t4")
+CompendiumEGLink.vendor[900] = CompendiumEGLink.vendor[900]:gsub("\t", ";i99999,1,,,20////,\t", 1)
+CompendiumEGLink.item[99999] = "8;900\t"
 """)
     # what the game says item 159 is: its info and its tooltip in the game's shapes (the line types by
     # Enum.TooltipDataLineType's names); every other item unanswered
-    lua.execute("""
-Enum.TooltipDataLineType = { None = 0, Blank = 1, SellPrice = 11, ItemBinding = 20, EquipSlot = 21, ItemName = 22, Separator = 23, ItemLevel = 31 }
+    lua.execute(r"""
+Enum.TooltipDataLineType = { None = 0, Blank = 1, SellPrice = 11, ItemBinding = 20, EquipSlot = 21, ItemName = 22, Separator = 23, ItemLevel = 31,
+	FlavorText = 37 }
 ITEM_QUALITY2_DESC, INVTYPE_HEAD = "Uncommon", "Head"
 C_Item.GetItemInfo = function(id)
 	if id == 159 then return "Claimed Cloth", "link", 2, 25, 20, "Armor", "Leather", 1, "INVTYPE_HEAD", 1, 3129 end
@@ -2532,7 +2587,13 @@ C_TooltipInfo.GetHyperlink = function(link, a, b, hidePrice)
 	if link == "item:159" then
 		return { lines = { { leftText = "Claimed Cloth", type = 22 }, { leftText = "Binds when equipped", type = 20 },
 			{ leftText = "Head", rightText = "Leather", type = 21 }, { leftText = "+5 Agility", type = 0 }, { leftText = "", type = 1 },
-			{ leftText = "Requires Level 20", type = 0 }, { leftText = "Sell Price:", type = 11 } } }
+			{ leftText = "Requires Level 20", type = 0 },
+			{ leftText = "3 - 7 Damage", rightText = "Speed 2.60", type = 0 },
+			{ leftText = "Use: Restores 1000 health over 30 sec. Must remain seated while eating. If you spend at least 10 seconds eating you will become well fed.", type = 0 },
+			{ leftText = "Equip: Improves your chance to get a critical strike with spells by 1% and increases damage done by shadow spells by up to 20.", type = 0 },
+			{ leftText = "(3) Set: Increases damage and healing done by magical spells and effects by up to 15, and more besides.", type = 0 },
+			{ leftText = "\"A cloth claimed from the claims of other players, long enough to need a second line of its own.\"", type = 37 },
+			{ leftText = "Sell Price:", type = 11 } } }
 	end
 	return hyperlink(link, a, b, hidePrice)
 end

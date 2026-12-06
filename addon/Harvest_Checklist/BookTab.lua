@@ -2815,27 +2815,32 @@ function M.claimItemSections(id)
 		table.sort(rows, byDistance)
 		out[#out + 1] = { label = label .. CLAIM, right = tostring(#rows), rows = rows }
 	end
-	-- the first seller's read: its build and how many players' files (the Source's when nothing was looted)
-	local sells, sold, soldBy = {}, nil, nil
+	-- each seller's read its own Source row: the seller, how many players' files, its build
+	local sells, reads, builds = {}, {}, {}
 	for _, npc in ipairs(ci.vendors) do
 		local v = C.Claims.Vendor(npc)
-		if v and not sold then sold, soldBy = v.build, v.sources end
 		local prices
 		for _, w in ipairs(v and v.rows or {}) do
 			if w.item == id then prices = M.wareCost(w, M.standingWith(npc), true) end
 		end
-		sells[#sells + 1] = M.claimThingRow({ npc = npc }, prices)
+		local row = M.claimThingRow({ npc = npc }, prices)
+		sells[#sells + 1] = row
+		local src = v and C.Claims.Source(v.build, "vendors")
+		if src then
+			reads[#reads + 1] = { key = "ci:read:" .. npc, name = row.name, right = join({ v.sources and ("%d+ players"):format(v.sources), src.build }, "  "),
+				dim = true, unseen = row.unseen, icon = row.icon, atlas = row.atlas }
+		end
 	end
 	section("Sold by", sells)
-	local ways, order, build, looted = {}, {}, sold, false
+	table.sort(reads, function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end)
+	local ways, order = {}, {}
 	for _, key in ipairs(ci.loot) do
 		local l = C.Claims.Loot(key)
 		if l and l.id and l.windows > 0 then
 			local got
 			for _, it in ipairs(l.items) do if it.item == id then got = it end end
 			if got and M.LOOT_FROM[l.side] then
-				-- the source's build: the first way's, else the first seller's
-				if not looted then build, looted = l.build or build, true end
+				if l.build then builds[l.build] = true end
 				-- the way: a corpse, an object, a container, a zone's fishing (its ID a map's); a
 				-- spell's (skinning, gathering, opening) by the game's own name of the spell; a quest's
 				-- drops and a group's corpses apart
@@ -2862,8 +2867,21 @@ function M.claimItemSections(id)
 	-- a container's: what its windows held
 	local holds, held = M.claimLootSections("item", id, "Contains")
 	for _, s2 in ipairs(holds) do out[#out + 1] = s2 end
-	build = build or held
-	if #out > 0 then out[#out + 1] = { label = "Source", right = "", rows = M.sourceRows(build, not looted and soldBy or nil, "loot", "ci") } end
+	if held then builds[held] = true end
+	-- the Source: whose, every build the ways came from, each seller's read, the credits
+	local src = #out > 0 and C.Claims.Source(nil, "loot")
+	if src then
+		local rows, named, seen = { { key = "ci:src", name = src.name, right = "", dim = true } }, {}, {}
+		for b in pairs(builds) do
+			local n = C.Claims.Source(b, "loot").build
+			if n and not seen[n] then seen[n], named[#named + 1] = true, n end
+		end
+		table.sort(named)
+		for _, n in ipairs(named) do rows[#rows + 1] = { key = "ci:build:" .. n, name = "Build", right = n, dim = true } end
+		for _, r in ipairs(reads) do rows[#rows + 1] = r end
+		rows[#rows + 1] = { key = "ci:credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" }
+		out[#out + 1] = { label = "Source", right = "", rows = rows }
+	end
 	-- Drop Tables' corpses that held it, under its own name: each creature's corpses with it of those
 	-- opened (skinned)
 	local beta, corpses, dts = 0, 0, 0
@@ -3395,6 +3413,7 @@ end
 -- 5.1's 60 upvalues each otherwise). The rows column's items as drawn (UI.items), the stops among
 -- them (UI.stops: index into UI.items, in order), the page's own cursor (UI.sel: a stop's index).
 local UI = { rowPool = {}, headPool = {}, crumbs = {}, facts = {}, items = {}, stops = {}, sel = 1,
+	ROW_LEAD = 40, ROW_TAIL = 28, ROW_GAP = 8, ROW_PAD = 8, ROW_UNDER = 2, -- a row's words: past its icon, short of its chevron, apart; a two-line row's
 	HEAD_OPEN = 22, -- a heading that opens its list
 	FACTS_ROOM = 8 + 8 * 17 } -- under the preview's map: its eight lines of Small words, 4 between
 
@@ -5119,25 +5138,6 @@ function UI.paintRow(b, it)
 	end
 	if b.shownUnseen ~= unseen then b.shownUnseen = unseen S.IconAlpha(b.icon, unseen and 0.6 or 1) end
 	if b.shownRight ~= right then b.shownRight = right b.right:SetText(right) end
-	-- the name first (the player, 2026-12-05: a seller's name cut to "J..." by its price and zone, a
-	-- price's standing cut off the row's left): the words at the right take only what the whole name
-	-- leaves of the row, never the name's room
-	if not it.tile and not it.box then
-		local rowW = UI.content:GetWidth() -- a row's width is the rows column's (its two anchors)
-		local fit = name .. "\0" .. right .. "\0" .. math.floor(rowW + 0.5)
-		if b.shownFit ~= fit then
-			b.shownFit = fit
-			UI.probe = UI.probe or b:CreateFontString(nil, "OVERLAY", S.FONT.row)
-			UI.probe:Hide()
-			UI.probe:SetWidth(0)
-			UI.probe:SetText(name)
-			local nameW = math.ceil(UI.probe:GetStringWidth())
-			b.right:SetWidth(0)
-			local rightW = math.ceil(b.right:GetStringWidth())
-			local room = rowW - 40 - 28 - 8
-			b.right:SetWidth(nameW + rightW > room and math.max(1, room - nameW) or 0)
-		end
-	end
 	b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
 end
 -- a row lit or not: the lamp, its name in gold over its own colour; the search's field by its own
@@ -5158,6 +5158,52 @@ function UI.setLit(b, on)
 	end
 	local c = (on and not tile) and (box and S.PARCHMENT or S.GOLD) or b.base or S.PARCHMENT
 	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
+end
+-- words measured on probes shown at no alpha (a hidden font string's wrapped height is not one to
+-- trust, Style.List): wrapped at w their height, w 0 one line's width; a line's width kept by its
+-- words (a list is laid again at each draw, its rows made anew: measured once, a long list's layout is
+-- lookups; by the face's size too, which the interface's fonts may change), the memo let go past 4,000
+UI.wides, UI.nWides = {}, 0
+function UI.gauge(face, text, w)
+	if not UI.probes then
+		UI.probes = {}
+		for _, f in ipairs({ "row", "caption" }) do
+			local fs = UI.content:CreateFontString(nil, "OVERLAY", S.FONT[f])
+			fs:SetAlpha(0)
+			fs:SetPoint("TOPLEFT")
+			UI.probes[f] = fs
+		end
+	end
+	local fs = UI.probes[face]
+	local memo = w == 0 and (face .. tostring(select(2, fs:GetFont())) .. "\0" .. text)
+	if memo and UI.wides[memo] then return UI.wides[memo] end
+	fs:SetWordWrap(w > 0)
+	fs:SetMaxLines(0)
+	fs:SetWidth(w)
+	fs:SetText(text)
+	if not memo then return fs:GetStringHeight() end
+	if UI.nWides >= 4000 then UI.wides, UI.nWides = {}, 0 end
+	UI.wides[memo], UI.nWides = fs:GetStringWidth(), UI.nWides + 1
+	return UI.wides[memo]
+end
+-- a row's height in a rows column W wide, from its words (the player, 2026-12-05: a seller's name cut
+-- to "J...", a price's standing cut off the row's left; nothing of a row is ever cut): one line when
+-- its name and the words at its right fit side by side, else two runs of lines, the name wrapped over
+-- the whole row and the words wrapped under it (it.two); kept on the row until its words or the width
+-- change
+function UI.rowSize(it, W)
+	local name, right = it.name or "", it.right or ""
+	local key = name .. "\0" .. right .. "\0" .. W
+	if it.sized == key then return it.rowH, it.two end
+	local room = W - UI.ROW_LEAD - UI.ROW_TAIL
+	local h, two = ROW_H, false
+	if UI.gauge("row", name, 0) + (right ~= "" and UI.gauge("caption", right, 0) + UI.ROW_GAP or 0) > room then
+		two = true
+		local words = right ~= "" and UI.gauge("caption", right, room) + UI.ROW_UNDER or 0
+		h = math.max(ROW_H, math.ceil(UI.gauge("row", name, room) + words + 2 * UI.ROW_PAD))
+	end
+	it.sized, it.rowH, it.two = key, h, two
+	return h, two
 end
 -- one item given its frame: a heading or a note, else a row or a tile
 function UI.paintItem(it, s, nh, nr)
@@ -5192,13 +5238,15 @@ function UI.paintItem(it, s, nh, nr)
 		local fill = it.fill
 		it.fill = nil
 		fill(it)
+		-- its words known now: a height other than the one laid lays the list again (UI.paint's end)
+		if not (it.tile or it.box) and UI.rowSize(it, UI.content:GetWidth()) ~= s.h then UI.relay = true end
 	end
 	local b = UI.rowPool[nr] or makeRow(nr)
 	b.item, b.stop, b.y = it, s.stop, -s.top
 	b.line, b.col = s.line, s.col
 	-- its form set only when it changes (a tile, or a row), its place only when it moved (a page
 	-- drawn again, or scrolled by a row, set every painted row's anchors and texts each time)
-	local form = it.tile and ("tile" .. UI.tileW) or it.box and "box" or "row"
+	local form = it.tile and ("tile" .. UI.tileW) or it.box and "box" or it.two and "two" or "row"
 	if b.form ~= form then
 		b.form, b.at = form, nil
 		local tile, box = it.tile and true or false, it.box and true or false
@@ -5211,9 +5259,12 @@ function UI.paintItem(it, s, nh, nr)
 		-- a tile's name is Small, as the mock's (its picture and its distance carry it); a row's Body
 		b.name:SetFontObject(tile and S.FONT.caption or S.FONT.row)
 		b.name:SetJustifyH(tile and "CENTER" or "LEFT")
-		b.right:SetJustifyH(tile and "CENTER" or "RIGHT")
-		b.name:SetWordWrap(tile)
-		b.name:SetMaxLines(tile and 2 or 1)
+		local two = form == "two"
+		b.right:SetJustifyH(tile and "CENTER" or two and "LEFT" or "RIGHT")
+		b.name:SetWordWrap(tile or two)
+		b.right:SetWordWrap(two)
+		b.name:SetMaxLines(tile and 2 or two and 0 or 1)
+		b.right:SetMaxLines(two and 0 or 1)
 		b.rule:SetShown(not tile and not box)
 		if tile then
 			b:SetSize(UI.tileW, TILE.h)
@@ -5223,8 +5274,14 @@ function UI.paintItem(it, s, nh, nr)
 			b.name:SetPoint("BOTTOMRIGHT", -6, 24)
 			b.right:SetPoint("BOTTOMLEFT", 8, 8)
 			b.right:SetPoint("BOTTOMRIGHT", -8, 8)
+		elseif two then
+			-- the name over the whole row, the words under it, both wrapped
+			b.icon:SetPoint("CENTER", b, "LEFT", 20, 0)
+			b.name:SetPoint("TOPLEFT", UI.ROW_LEAD, -UI.ROW_PAD)
+			b.name:SetPoint("TOPRIGHT", -UI.ROW_TAIL, -UI.ROW_PAD)
+			b.right:SetPoint("TOPLEFT", b.name, "BOTTOMLEFT", 0, -UI.ROW_UNDER)
+			b.right:SetPoint("TOPRIGHT", b.name, "BOTTOMRIGHT", 0, -UI.ROW_UNDER)
 		else
-			b:SetHeight(ROW_H)
 			b.icon:SetPoint("CENTER", b, "LEFT", 20, 0)
 			b.right:SetPoint("RIGHT", box and -36 or -28, S.Line(S.SIZE.row, S.SIZE.caption))
 			if box then b.name:SetPoint("LEFT", 12, S.Line(S.SIZE.row))
@@ -5245,6 +5302,7 @@ function UI.paintItem(it, s, nh, nr)
 		end
 	end
 	if not it.tile then
+		b:SetHeight(s.h)
 		b.chev:SetShown(it.go ~= nil and not it.box)
 		b.rule:SetShown(not it.box and not s.last) -- none under its run's last row (its container's foot)
 	end
@@ -5295,6 +5353,10 @@ function UI.paint()
 	end
 	for i = nh + 1, #UI.headPool do UI.headPool[i]:Hide() end
 	UI.content:SetHeight(h)
+	if UI.relay then
+		UI.relay = nil
+		return UI.layRows()
+	end
 	if UI.added then
 		UI.added = nil
 		WC.RereadCursor(UI.content)
@@ -5365,8 +5427,11 @@ local function layRows()
 				if tileCol > 0 then y = y + TILE.h + TILE.gap tileCol = 0 end
 				line = line + 1
 				if it.box then close() elseif not run then run = { top = y } end
-				s.top, s.h, s.line, s.col = y, ROW_H, line, 1
-				y = y + ROW_H
+				-- a row's height from its words (UI.rowSize); one whose words come at its paint (fill)
+				-- as last measured, laid again once they come
+				local rh = it.box and ROW_H or it.fill and (it.rowH or ROW_H) or UI.rowSize(it, W)
+				s.top, s.h, s.line, s.col = y, rh, line, 1
+				y = y + rh
 				if not it.box then lastRow = s end
 			end
 			UI.slotOf[s.stop] = s
@@ -5381,6 +5446,7 @@ local function layRows()
 	UI.vscroll = math.min(UI.vscroll, UI.most())
 	UI.paint()
 end
+UI.layRows = layRows -- a row's words that came at its paint lay the list again (UI.paint)
 
 -- The rows of the things in keys made again in place (a record or a place of each since the page
 -- was drawn): each row its words, icon and mark anew, the held order kept; the preview again when
@@ -5422,7 +5488,7 @@ function UI.patch(keys)
 	local byKey = {}
 	for _, it in ipairs(UI.items) do if it.key then byKey[it.key] = it end end
 	local cursor = UI.items[UI.stops[UI.sel] or 0]
-	local redraw = false
+	local redraw, relay = false, false
 	for key in pairs(keys) do
 		local e = FX.entryOf(key)
 		local rows = e and M.rowsOf(e)
@@ -5436,8 +5502,12 @@ function UI.patch(keys)
 		for k in pairs(rows or {}) do if not byKey[k] then return false end end
 		for k, new in pairs(rows or {}) do
 			local it = byKey[k]
+			local wasH, wasTwo = it.rowH or ROW_H, it.two
 			for f in pairs(it) do if f ~= "key" then it[f] = nil end end
 			for f, v in pairs(new) do it[f] = v end
+			-- words that need another height or shape lay the list again
+			local h, two = UI.rowSize(it, UI.content:GetWidth())
+			if h ~= wasH or two ~= wasTwo then relay = true end
 			local b = buttons[it]
 			if b then UI.paintRow(b, it) end
 			if it == cursor then redraw = true end
@@ -5447,6 +5517,7 @@ function UI.patch(keys)
 			if said ~= nil then rowSaid[key] = said end
 		end
 	end
+	if relay then UI.layRows() end
 	if redraw then drawPreview() end
 	return true
 end
