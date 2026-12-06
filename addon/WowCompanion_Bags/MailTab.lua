@@ -7,11 +7,12 @@
 --   the house's mail first, by kind (SOLD, BOUGHT, CAME BACK), as the Auction tab's Collect counts it,
 --     then every other mail, each in the game's order; cross opens it.
 -- A mail's place: its money and each attachment a row, cross takes it (a COD's row pays it: the
--- player's press, dim when the gold is short); last, Return or Delete (Blizzard's word for that mail),
--- held as Yours' cancel is, the hold standing in for Blizzard's confirmation. Beside the rows, the mail's
--- facts. A mail that left its place in the inbox (taken empty, a new mail come in before it) closes
--- its place: every press asks the mailbox again (WC.Mail's "Changed"), so none acts on another mail.
--- A press that sent nothing says why on its row a moment, never in chat.
+-- player's press on the secure button, so the take runs inside it; no press while the gold is short);
+-- last, Return or Delete (Blizzard's word for that mail), held as Yours' cancel is, the hold standing in
+-- for Blizzard's confirmation. Beside the rows, the mail's facts. The page closes as the game closes
+-- that mail (taken empty, returned, deleted), or when its place no longer holds it; every press asks
+-- the mailbox again (WC.Mail's "Changed"), so none acts on another mail. A press that sent nothing, or
+-- that the game failed, says why on its row a moment, never in chat.
 -- Sending is not here yet: it waits on the live trials of SetSendMailMoney and SendMail from our press.
 if not (WC.Companion and WC.Companion.AddTab and WC.Mail) then return end
 local tool
@@ -41,62 +42,79 @@ local function itemWords(name, n) return (n and n > 1 and "%s x%d" or "%s"):form
 local function keyOf(m) return ("mail:%d:%s:%s"):format(m.index, tostring(m.sender), tostring(m.subject)) end
 
 -- A mail --------------------------------------------------------------------------------------------
--- the mail at its place in the inbox now, or nil: it left it
-local function current(m)
-	local inbox = WC.Mail.Open() and WC.Mail.Inbox() or {}
-	local now = inbox[m.index]
-	if now and now.sender == m.sender and now.subject == m.subject then return now end
+-- The mail a page is about is followed by its place: the game says which place it closes
+-- (MAIL_CLOSED_ITEM, Mail.lua), and a place closed before it moves it up one. Its own closing closes
+-- the page; at each draw it must still be the mail read there (sender and subject), else the page
+-- closes too (a mail come in at the top moves every place, and the game says nothing of it).
+local pages = setmetatable({}, { __mode = "k" }) -- place -> the mail it follows
+local function closePage(place)
+	-- back to the inbox, a frame on (never inside a draw)
+	C_Timer.After(0, function() if tool and tool:Top() == place then tool:Pop() end end)
+end
+local function current(place)
+	local first = pages[place]
+	if not (first and first.index) then return nil end
+	local now = WC.Mail.Open() and WC.Mail.Inbox()[first.index]
+	if now and now.sender == first.sender and now.subject == first.subject then return now end
 end
 local function mailPlace(first)
 	local place = { id = keyOf(first), title = first.house and first.name or first.sender or "Mail", layout = "split",
 		icon = function() return first.icon end }
-	function place.head() return gold(), days(first.days) end
+	pages[place] = { index = first.index, sender = first.sender, subject = first.subject }
+	-- a press's answer, on its row of this mail's page
+	local function key(row) return place.id .. ":" .. row end
+	function place.head()
+		local m = current(place)
+		return gold(), m and days(m.days) or nil
+	end
 	function place.items()
-		local m = current(first)
+		local m = current(place)
 		if not m then
-			-- it left its place: back to the inbox, a frame on (never inside the draw)
-			C_Timer.After(0, function() if tool and tool:Top() == place then tool:Pop() end end)
+			closePage(place)
 			return {}
 		end
 		local out = {}
+		local function answered(row) return function(why) if why then say(key(row), why) end end end
 		if m.money > 0 then
-			local key = "money"
-			out[#out + 1] = { key = key, name = "Money", right = money(m.money), icon = [[Interface\Icons\INV_Misc_Coin_01]],
-				detail = saying(key),
+			out[#out + 1] = { key = "money", name = "Money", right = money(m.money), icon = [[Interface\Icons\INV_Misc_Coin_01]],
+				detail = saying(key("money")),
 				press = { words = "Take", fn = function()
-					local ok, why = WC.Mail.Take(m, nil)
-					if not ok then say(key, why) end
+					local ok, why = WC.Mail.Take(m, nil, answered("money"))
+					if not ok then say(key("money"), why) end
 				end } }
 		end
 		local short = m.cod > GetMoney()
 		for i, it in ipairs(m.items) do
-			local key = "item:" .. it.slot
-			local row = { key = key, name = itemWords(it.name, it.n), icon = it.icon, tip = "item:" .. it.id,
-				detail = saying(key), label = i == 1 and "ATTACHED" or nil }
+			local row = "item:" .. it.slot
+			local r = { key = row, name = itemWords(it.name, it.n), icon = it.icon, tip = "item:" .. it.id,
+				detail = saying(key(row)), label = i == 1 and "ATTACHED" or nil }
 			if m.cod > 0 then
-				row.right = money(m.cod)
-				row.dim = short
+				r.right = money(m.cod)
+				r.dim = short
 			end
 			if not short then
-				row.press = { words = m.cod > 0 and ("Pay %s"):format(money(m.cod)) or "Take", fn = function()
-					local ok, why = WC.Mail.Take(m, it)
-					if not ok then say(key, why) end
-				end }
+				-- a COD's take spends: the secure button's press, so the take runs inside the player's
+				r.press = { words = m.cod > 0 and ("Pay %s"):format(money(m.cod)) or "Take", secure = m.cod > 0 or nil,
+					fn = function()
+						local ok, why = WC.Mail.Take(m, it, answered(row))
+						if not ok then say(key(row), why) end
+					end }
 			end
-			out[#out + 1] = row
+			out[#out + 1] = r
 		end
 		-- Blizzard's own word for what the mail allows: delete, or return to its sender
 		local word = m.canDelete and "Delete" or "Return"
-		out[#out + 1] = { key = "end", name = word, detail = saying("end"), label = "MAIL",
+		out[#out + 1] = { key = "end", name = word, detail = saying(key("end")), label = "MAIL",
 			icon = [[Interface\Icons\INV_Misc_Note_02]],
 			press = { words = word, secure = true, hold = HOLD, fn = function()
 				local ok, why = (m.canDelete and WC.Mail.Delete or WC.Mail.Return)(m)
-				if ok then tool:Pop() else say("end", why) end
+				if ok then tool:Pop() else say(key("end"), why) end
 			end } }
 		return out
 	end
 	function place.panel(t)
-		local m = current(first) or first
+		local m = current(place)
+		if not m then return t:Lines({}) end
 		local lines = { { text = "From", value = m.sender or "?" }, { text = "Subject", value = m.subject or "" },
 			{ text = "Left", value = days(m.days) } }
 		if m.money > 0 then lines[#lines + 1] = { text = "Money", value = money(m.money) } end
@@ -105,14 +123,23 @@ local function mailPlace(first)
 	end
 	return place
 end
+-- the game closed the mail at index: a page on it closes, a page on one after it moves up
+WC.Module("MailTab"):On("MAIL_CLOSED_ITEM", function(index)
+	for place, mail in pairs(pages) do
+		if mail.index == index then
+			mail.index = nil
+			closePage(place)
+		elseif mail.index and mail.index > index then
+			mail.index = mail.index - 1
+		end
+	end
+end)
 
 -- The inbox -------------------------------------------------------------------------------------------
 local inbox = { id = "inbox", title = "Mail", layout = "split", icon = function() return MAIL_ICON end }
-local more = 0
 function inbox.head()
 	if not WC.Mail.Open() then return gold() end
-	local list
-	list, more = WC.Mail.Inbox()
+	local list, more = WC.Mail.Inbox()
 	return gold(), more > 0 and ("%d of %d"):format(#list, #list + more) or nil
 end
 -- the runs, each mail in the first it fits, the house's first; MAIL every other
@@ -156,7 +183,7 @@ function inbox.items()
 	end
 	local taking = WC.Mail.Taking()
 	local all = { key = "all", name = "Take all", icon = MAIL_ICON, dim = coins == 0 and things == 0,
-		detail = taking and ("Taking   %d"):format(taking.took) or saying("all") or ("%d items"):format(things),
+		detail = taking and ("Taking   %d"):format(taking.took) or ("%d items"):format(things),
 		right = coins > 0 and money(coins) or nil }
 	if not all.dim and not taking then all.press = { words = "Take all", fn = function() WC.Mail.Collect() end } end
 	out[#out + 1] = all

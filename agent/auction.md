@@ -40,8 +40,8 @@ a Buy page, Buying's shelves and Find), one query at a time, and what they read 
   Several items are read one after another, a few seconds each. The player's character must
   have the house open for a read.
 
-**Trading is Market's Trade.lua (`WC.Trade`), one buy, post, cancel and mail collect,
-each recorded** (`WC.Trade.Text(n, "First Last")` through the strip: that character's record, and its gold and listings
+**Trading is Market's Trade.lua (`WC.Trade`), one buy, post and cancel, each recorded,
+and the mailbox Market's Mail.lua (`WC.Mail`: `WCMailCollect()` takes the house's, each take recorded)** (`WC.Trade.Text(n, "First Last")` through the strip: that character's record, and its gold and listings
 while it is logged in).
 Buying: a press, `/run WCAHBuy(itemID, quantity, limit)`: with `limit` (copper each) one
 press, bought only if the house's price is within it, else nothing and why; without,

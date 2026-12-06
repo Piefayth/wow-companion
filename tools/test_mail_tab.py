@@ -10,7 +10,8 @@ Walks the jobs the tab is for:
   - a mail: its money and each attachment a row whose cross takes it; a COD's row pays it, and has no
     press while the gold is short; last Return or Delete (Blizzard's word for the mail), held, on the
     hold button; a press that sent nothing says why on its row;
-  - a mail that left its place in the inbox closes its page;
+  - a mail page follows its mail as the game closes mail before it (CLOSE_INBOX_ITEM, on the bus), and
+    closes as the game closes its own, or when its place no longer holds it;
   - every text in its room at the window's three sizes.
 """
 import os
@@ -48,6 +49,8 @@ INBOX = {
 		items = { { slot = 2, id = 2318, n = 5, name = "Light Leather", icon = 2 }, { slot = 7, id = 9997, n = 1, name = "Silk Gloves", icon = 6 } } },
 }
 MORE = 0
+INBOX_ALL = {}
+for i, m in ipairs(INBOX) do INBOX_ALL[i] = m end
 ANSWER = nil -- what WC.Mail's presses answer: nil, true; else false and this
 WC.Mail = {
 	Open = function() return MAILOPEN end,
@@ -58,7 +61,7 @@ WC.Mail = {
 	end,
 	Taking = function() return TAKING end,
 	Collect = function(pick) call(pick and "collect some" or "collect all") end,
-	Take = function(m, it) call(("take %s %s"):format(m.subject, it and it.id or "money")) if ANSWER then return false, ANSWER end return true end,
+	Take = function(m, it, onDone) call(("take %s %s"):format(m.subject, it and it.id or "money")) if ANSWER then return false, ANSWER end return true end,
 	Return = function(m) call("return " .. m.subject) if ANSWER then return false, ANSWER end return true end,
 	Delete = function(m) call("delete " .. m.subject) if ANSWER then return false, ANSWER end return true end,
 }
@@ -141,11 +144,11 @@ item("end").press.fn(item("end"))
 out.end_call = TAKECALLS()
 out.after_return = tool:Top().id
 
--- the COD mail: Pay, and no press while the gold is short; Delete where the mail allows it
+-- the COD mail: Pay, on the secure button; no press while the gold is short; Delete where the mail allows it
 choose("mail:4:Trader Joe:Your belt")
 pad.cross()
 choose("item:1")
-out.cod_words = prompt("PAD1")
+out.cod_words, out.cod_button = prompt("PAD1"), pad.crossButton()
 GOLD = 100
 tool:Draw()
 out.cod_short = item("item:1").press == nil
@@ -156,8 +159,25 @@ pad.cross()
 choose("end")
 out.sold_end = prompt("PAD1")
 
--- the mail leaves its place (taken empty): its page closes
-table.remove(INBOX, 1)
+-- the game closes a mail before the page's: the page follows its mail up one place; its own: closed
+tool:Pop()
+choose("mail:6:Bank Alt:gold")
+pad.cross()
+table.remove(INBOX, 2)
+for _, fn in ipairs(BUS.MAIL_CLOSED_ITEM or {}) do fn(2) end
+tool:Draw()
+RUN_TIMERS()
+out.followed = tool:Top().title .. " " .. rows()
+for _, fn in ipairs(BUS.MAIL_CLOSED_ITEM or {}) do fn(5) end
+RUN_TIMERS()
+out.closed_by_game = tool:Top().id
+INBOX = INBOX_ALL
+-- the mail leaves its place with no word from the game (a mail come in at the top): its page closes
+tool:Draw()
+choose("mail:1:Horde Auction House:Auction successful: Light Leather")
+pad.cross()
+out.before_leaving = tool:Top().title
+table.insert(INBOX, 1, { sender = "New", subject = "hi", money = 0, cod = 0, days = 30, canDelete = false, icon = 1, items = {} })
 tool:Draw()
 RUN_TIMERS()
 out.left_place = tool:Top().id
@@ -221,10 +241,12 @@ def main():
     want("a press that sent nothing says why on its row", o["item_said"], "Changed")
     want("Return is held, on the hold button", (o["end_words"], o["end_button"], o["end_hold"]), ("Return", "WCToolHoldMail", 0.8))
     want("Return pressed, back to the inbox", (o["end_call"], o["after_return"]), ("return gold", "inbox"))
-    want("a COD's attachment is paid by its press", o["cod_words"], "Pay 500c")
+    want("a COD's attachment is paid by its press, on the secure button", (o["cod_words"], o["cod_button"]), ("Pay 500c", "WCToolCrossMail"))
+    want("a mail closed before the page's: the page follows its own up", o["followed"], "Bank Alt money,item:2[ATTACHED],item:7,end[MAIL]")
+    want("the game closing the page's own mail closes it", o["closed_by_game"], "inbox")
     want("no press while the gold is short", o["cod_short"], True)
     want("Delete where Blizzard's would", o["sold_end"], "Delete")
-    want("a mail that left its place closes its page", o["left_place"], "inbox")
+    want("a mail that left its place closes its page", (o["before_leaving"], o["left_place"]), ("Light Leather", "inbox"))
     if o["fits"]:
         problems.append("texts out of their room:\n    " + o["fits"].replace("\n", "\n    "))
 

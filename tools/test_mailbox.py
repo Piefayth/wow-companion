@@ -113,7 +113,7 @@ function TakeInboxItem(i, slot)
 	local it = m.items[slot]
 	call(("item %s:%d"):format(m.subject, it.id))
 	PENDING = function()
-		if FAILS[it.id] then return end
+		if FAILS[it.id] then FIRE("MAIL_FAILED", it.id) return end
 		MONEY = MONEY - (m.cod or 0)
 		m.cod = 0
 		BAGS[it.id] = (BAGS[it.id] or 0) + it.n
@@ -248,11 +248,17 @@ def main():
     want("the collect ended", lua.eval("WC.Mail.Taking() == nil"), True)
     want("and said what it took", lua.eval("SAID[#SAID]"), "Mail: took 5.")
 
-    # a take that came to nothing is never asked again
-    run("FILL() WowCompanionMarketDB.trades = {} FAILS[9] = true WC.Mail.Collect() TICK(40)")
+    # a take the game failed (MAIL_FAILED) is never asked again, and never noted
+    run("FILL() WowCompanionMarketDB.trades = { ['Tester Realm'] = { { ev = 'bought', id = 9, units = 3, at = 0 } } } "
+        "FAILS[9] = true WC.Mail.Collect() TICK(40)")
     out = calls()
     want("a failed attachment asked once", out.count("item stuff:9"), 1)
     want("the rest still taken", "item stuff:10" in out, True)
+    want("the failed one not noted", "9 x3" in lua.eval("COLLECTED()"), False)
+    # an item the record owes, taken from a mail that is not the house's, is noted (as a return)
+    run("FILL() WowCompanionMarketDB.trades = { ['Tester Realm'] = { { ev = 'bought', id = 9, units = 3, at = 0 } } } "
+        "WC.Mail.Collect() TICK(40)")
+    want("an owed item from another mail noted", "returned 9 x3 nil" in lua.eval("COLLECTED()"), True)
 
     # full bags stop it
     run("FILL() FREE = 0 SAID = {} WC.Mail.Collect() TICK(10)")
@@ -263,11 +269,24 @@ def main():
     run("FILL() WowCompanionMarketDB.trades = {} WCMailCollect() TICK(40)")
     want("WCMailCollect takes the house's mail alone", calls(), "money Auction successful: Dew | item Auction won: Tangy:5504")
 
-    # one take: a COD attachment, paid by that press
-    run("FILL() local inbox = WC.Mail.Inbox() WC.Mail.Take(inbox[2], inbox[2].items[1]) TICK(5)")
-    want("a COD attachment taken by its own press", calls(), "item COD:7")
+    # one take: a COD attachment, taken inside the press that asks, paid by it
+    run("FILL() ONE = 'unanswered' local inbox = WC.Mail.Inbox() "
+        "TOOK = { WC.Mail.Take(inbox[2], inbox[2].items[1], function(why) ONE = why or 'landed' end) }")
+    want("a COD attachment taken at its press", (calls(), lua.eval("TOOK[1]")), ("item COD:7", True))
+    want("a second press while it is out: busy", lua.eval("select(2, WC.Mail.Take(WC.Mail.Inbox()[1], nil))"), "Busy")
+    run("TICK(5)")
     want("its COD paid", lua.eval("MONEY"), 500)
-    want("one take ends after that one", lua.eval("WC.Mail.Taking() == nil"), True)
+    want("its answer: landed, the take over", (lua.eval("ONE"), lua.eval("WC.Mail.Taking() == nil")), ("landed", True))
+    # a take the game failed says so to its press, never in chat
+    run("FILL() SAID = {} ONE = nil FAILS[9] = true local m = WC.Mail.Inbox()[5] "
+        "WC.Mail.Take(m, m.items[1], function(why) ONE = why or 'landed' end) TICK(5)")
+    want("a failed take answers its press", lua.eval("ONE"), "Failed")
+    want("and says nothing in chat", lua.eval("#SAID"), 0)
+    # a press while Take all runs: busy
+    run("FILL() WC.Mail.Collect()")
+    want("a take while Take all runs: busy", lua.eval("select(2, WC.Mail.Take(WC.Mail.Inbox()[5], nil))"), "Busy")
+    run("TICK(40)")
+    calls()
 
     # return and delete: a mail moved from its place, and a command out
     run("FILL() INBOX_READ = WC.Mail.Inbox()")

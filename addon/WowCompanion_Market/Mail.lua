@@ -16,21 +16,26 @@
 --   name and count (the invoice's item), returned (an auction's return by its subject), house (the
 --   house's: an invoice or a return) }.
 -- WC.Mail.Text(mail) -> its letter's text (Blizzard reads it as the mail is opened, which marks it read).
--- WC.Mail.Collect(pick, onDone, one, errand) takes, one thing at a time, every attachment and money pick(mail,
---   item) says (item nil: its money), as Blizzard's Open All takes: COD and GM mail passed over, the
---   next only when the last command is done, a thing that came to nothing not asked again, stopped at
---   full bags. pick nil: everything. one: that one thing, a COD's paid. errand: an errand's carry
---   list (MailTake.lua), each item noted as "taken". Each taking of the house's is noted in the trade
---   record as it lands. WC.Mail.Taking() -> the collect running ({ took }) | nil;
---   the bus says MAIL_TAKE at each change.
--- WC.Mail.Take(mail, item) one attachment (item nil: its money), a COD's paid: a press.
+-- WC.Mail.Collect(pick, onDone, errand) takes, one thing at a time, every attachment and money
+--   pick(mail, item, owed) says (item nil: its money; pick nil: everything), as Blizzard's Open All
+--   takes: COD and GM mail passed over, the next only once the last command is done (C_Mail.
+--   IsCommandPending) and 0.15 s on, a thing the game answered MAIL_FAILED for not asked again,
+--   stopped at full bags. A take the game did not fail landed: what was the house's, an errand's
+--   (MailTake.lua: "taken") or an item the record owes is noted in the trade record then, never
+--   before. onDone(why) as it ends. WC.Mail.Taking() -> the collect running ({ took }) | nil; the bus
+--   says MAIL_TAKE at each change.
+-- WC.Mail.Take(mail, item, onDone) one attachment (item nil: its money), taken inside the press that
+--   asks (a COD's paid by it: the game's terms for a COD take from code are not measured yet); false,
+--   "Changed" when that mail is no longer at its place as read, false, "Busy" while a command or a
+--   collect is out. onDone(why) once the game answered: why nil when it landed.
 -- WC.Mail.House(mail, item, owed) whether a thing is the house's to collect (WCMailCollect's pick).
--- WC.Mail.Return(mail), WC.Mail.Delete(mail): a press; false, "Changed" when the mailbox no longer
---   holds that mail at its place, false, "Busy" while a command is out.
+-- WC.Mail.Return(mail), WC.Mail.Delete(mail): a press; false, "Changed" or "Busy" as Take.
 -- WC.Mail.Waiting() what the mail holds of the house's (MailModel.lua): the mailbox's own while it is
 --   open, else its last reading and what the record says came since.
---   WCMailCollect()  at a mailbox: every auction invoice's money and items, and the items of this
---     character's cancelled or expired posts
+-- WCMailCollect(): at a mailbox, every auction invoice's money and items, and the items of this
+--   character's cancelled or expired posts.
+-- The bus says MAIL_CLOSED_ITEM(index) when the game closes the mail at that place (CLOSE_INBOX_ITEM:
+-- taken empty, returned or deleted), as Blizzard's window closes its open mail on it.
 local M = {}
 WC.Mail = M
 
@@ -108,7 +113,7 @@ end
 -- Collecting -------------------------------------------------------------------------------------
 -- Blizzard's Open All waits this long between takes, and while a command is out
 local MIN_DELAY = 0.15
-local job -- { pick, onDone, one, took, failed = { [itemID or mail] = true }, land, refreshes, refresh, told, next }
+local job -- { pick, onDone, errand, took, failed = { [itemID or money key] = true }, land, refreshes, refresh, told, next }
 local loop = CreateFrame("Frame")
 loop:Hide()
 
@@ -116,11 +121,24 @@ local function finish(why)
 	local c = job
 	job = nil
 	loop:Hide()
-	if not c.one or why then WC.Say(("Mail: took %d.%s"):format(c.took, why and (" " .. why) or "")) end
+	if not c.one then WC.Say(("Mail: took %d.%s"):format(c.took, why and (" " .. why) or "")) end
 	WC.Send("MAIL_TAKE")
-	if c.onDone then c.onDone() end
+	if c.onDone then c.onDone(why) end
 end
 local function moneyKey(m) return "money\0" .. tostring(m.sender) .. "\0" .. tostring(m.subject) end
+
+-- takes one thing of mail m (it nil: its money) and waits for its answer: what to note if it lands
+local function take(c, m, it, due)
+	if not it then
+		c.land = { key = moneyKey(m), rec = m.house and { kind = m.invoice, name = m.name, count = m.count, money = m.money } }
+		TakeInboxMoney(m.index)
+	else
+		local rec = (m.house or c.errand or (due[it.id] or 0) > 0)
+			and { kind = m.invoice or (m.returned and "returned") or (c.errand and "taken") or "returned", id = it.id, count = it.n }
+		c.land = { key = it.id, rec = rec }
+		TakeInboxItem(m.index, it.slot)
+	end
+end
 
 -- the next thing to take, and takes it: true when it did
 local function takeNext(c)
@@ -129,12 +147,9 @@ local function takeNext(c)
 	for i = 1, shown do
 		local m = read(i)
 		-- Blizzard's Open All leaves GM mail to be opened by hand, and a COD to be paid by a press
-		if c.one or not (m.gm or m.cod > 0) then
+		if not (m.gm or m.cod > 0) then
 			if m.money > 0 and not c.failed[moneyKey(m)] and c.pick(m, nil, due) then
-				local before = GetMoney()
-				local rec = m.house and { kind = m.invoice, name = m.name, count = m.count, money = m.money }
-				TakeInboxMoney(i)
-				c.land = { key = moneyKey(m), rec = rec, done = function() return GetMoney() ~= before end }
+				take(c, m, nil, due)
 				return true
 			end
 			for _, it in ipairs(m.items) do
@@ -143,10 +158,7 @@ local function takeNext(c)
 						finish("Your bags are full.")
 						return false
 					end
-					local before = C_Item.GetItemCount(it.id)
-					local rec = (m.house or c.errand) and { kind = m.invoice or (m.returned and "returned") or "taken", id = it.id, count = it.n }
-					TakeInboxItem(i, it.slot)
-					c.land = { key = it.id, rec = rec, done = function() return C_Item.GetItemCount(it.id) ~= before end }
+					take(c, m, it, due)
 					return true
 				end
 			end
@@ -154,11 +166,11 @@ local function takeNext(c)
 	end
 end
 
--- the last take, done: noted when it landed, else never asked again this collect; true when it landed
+-- the last take answered: it landed unless the game said MAIL_FAILED for it meanwhile
 local function settle(c)
 	local l = c.land
 	c.land = nil
-	if not l.done() then
+	if l.failed then
 		c.failed[l.key] = true
 		return false
 	end
@@ -172,7 +184,7 @@ loop:SetScript("OnUpdate", function()
 	local c = job
 	if not c then return loop:Hide() end
 	if not open then
-		if c.land then settle(c) end
+		if c.land and not C_Mail.IsCommandPending() then settle(c) end
 		return finish("The mailbox closed.")
 	end
 	if GetTime() < c.next then return end
@@ -183,11 +195,11 @@ loop:SetScript("OnUpdate", function()
 	c.next = GetTime() + MIN_DELAY
 	if c.land then
 		local landed = settle(c)
-		if c.one then return finish(not landed and "Nothing came." or nil) end
+		if c.one then return finish(not landed and "Failed" or nil) end
 	end
+	if c.one then return end
 	if takeNext(c) then c.refreshes = 0 return end
 	if job ~= c then return end
-	if c.one then return finish("Changed.") end
 	-- nothing to take in the shown mails: more past them, once the server lets us ask
 	-- (twice found nothing new: what is left is not in the mail)
 	local shown, total = GetInboxNumItems()
@@ -202,18 +214,24 @@ loop:SetScript("OnUpdate", function()
 	finish()
 end)
 
-function M.Collect(pick, onDone, one, errand)
+function M.Collect(pick, onDone, errand)
 	if not open then return WC.Say("Mail: open a mailbox first.") end
 	if job then return end
-	job = { pick = pick or function() return true end, onDone = onDone, one = one, errand = errand,
+	job = { pick = pick or function() return true end, onDone = onDone, errand = errand,
 		took = 0, failed = {}, refreshes = 0, next = 0 }
 	loop:Show()
 	WC.Send("MAIL_TAKE")
 end
 function M.Taking() return job and { took = job.took } or nil end
-function M.Take(m, it)
+function M.Take(m, it, onDone)
 	if not same(m) then return false, "Changed" end
-	M.Collect(function(x, y) return x.index == m.index and (y and y.slot) == (it and it.slot) end, nil, true)
+	if job or C_Mail.IsCommandPending() then return false, "Busy" end
+	if it and C_Container.CalculateTotalNumberOfFreeBagSlots() == 0 then return false, "Bags full" end
+	-- taken now, inside the press; the loop waits for the game's answer
+	job = { one = true, onDone = onDone, took = 0, failed = {}, next = GetTime() + MIN_DELAY }
+	take(job, read(m.index), it and { slot = it.slot, id = it.id, n = it.n }, owed())
+	loop:Show()
+	WC.Send("MAIL_TAKE")
 	return true
 end
 function WCMailCollect() M.Collect(M.House) end
@@ -246,9 +264,18 @@ local f = CreateFrame("Frame")
 f:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
 f:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
 f:RegisterEvent("MAIL_INBOX_UPDATE")
+f:RegisterEvent("MAIL_FAILED")
+f:RegisterEvent("CLOSE_INBOX_ITEM")
 f:SetScript("OnEvent", function(_, event, a)
 	if event == "MAIL_INBOX_UPDATE" then
 		if open then keepReading() end
+		return
+	elseif event == "MAIL_FAILED" then
+		-- the take out failed (Blizzard's Open All skips the item it names from then on)
+		if job and job.land then job.land.failed = true end
+		return
+	elseif event == "CLOSE_INBOX_ITEM" then
+		WC.Send("MAIL_CLOSED_ITEM", a)
 		return
 	end
 	if a ~= Enum.PlayerInteractionType.MailInfo then return end

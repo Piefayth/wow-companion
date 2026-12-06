@@ -896,8 +896,8 @@ local function buildLog()
 	-- default the window opens at, kept in WowCompanionAgentDB.windowSize
 	-- (medium unless the player picks otherwise).
 	-- a protected window: moved and sized out of a fight only
-	-- At least this large while something asks (the auction house: ours lies over Blizzard's unseen
-	-- frame, so the mouse never reaches it; WowCompanion_Bags' AuctionHouse.lua): frame.AtLeast(w, h)
+	-- At least this large while something asks (the auction house, the mailbox: ours lies over Blizzard's unseen
+	-- frame, so the mouse never reaches it; WowCompanion_Bags' StandIn.lua): frame.AtLeast(w, h)
 	-- in UIParent's units, frame.AtLeast() gives the player's own size back. A size the player picks
 	-- meanwhile is theirs to go back to.
 	local least, own

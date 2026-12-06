@@ -61,7 +61,7 @@ the Agent, the Bags' plan, the Prices tab and the keyboard become its callers.
    and whether it is still the floor (from the last search or scan). A cancel press
    (`WC.Trade.Cancel(auctionID)`) says its cost first (`GetCancelCost`). A
    reprice is a cancel and a post.
-4. **One mail press: `WC.Trade.Collect()`.** At an open mailbox it takes every
+4. **One mail press: `WCMailCollect()` (now `WC.Mail.Collect`, Mail.lua).** At an open mailbox it takes every
    auction house mail: sale gold (reading each invoice first), expired and
    cancelled returns, purchases if they come by mail. `WCMailTake` (Errands)
    becomes a filter on the same taking loop rather than a second one.

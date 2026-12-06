@@ -19,5 +19,5 @@ function WCMailTake(errandID)
 		end
 		if #left > 0 then WC.Say("Not in the mail: " .. table.concat(left, ", ") .. ".") end
 		E.Changed()
-	end, nil, true)
+	end, true)
 end

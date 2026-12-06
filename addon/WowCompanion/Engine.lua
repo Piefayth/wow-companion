@@ -336,7 +336,7 @@ do
 		end)
 	end
 	-- Take a Blizzard window that stays shown out of the controller's cycle (the auction house's
-	-- frame, unseen while ours stands in for it: WowCompanion_Bags' AuctionHouse.lua): the manager's
+	-- frame or the mailbox's, unseen while ours stands in for it: WowCompanion_Bags' StandIn.lua): the manager's
 	-- own FrameHidden, which acts on a shown frame too (measured 2026-12-05: the cycle then went
 	-- between ours and the bags alone). Their next show puts it back, so it is asked at each one;
 	-- in a fight, when the fight ends, if it is still shown.
