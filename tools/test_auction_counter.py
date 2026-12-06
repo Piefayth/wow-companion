@@ -761,8 +761,6 @@ do
 	tool:Draw()
 	pad.move(1, 0)
 	said[#said + 1] = tostring(BIDS.g1) .. "=" .. bidRow().right
-	pad.move(-1, 0)
-	said[#said + 1] = tostring(BIDS.g1) .. "=" .. bidRow().right
 	pad.cross()
 	pad.move(0, 1)
 	local fewer = tostring(BIDS.g1)
@@ -770,6 +768,8 @@ do
 	pad.move(0, -1)
 	said[#said + 1] = fewer .. ">" .. tostring(BIDS.g1)
 	pad.circle()
+	pad.move(-1, 0)
+	said[#said + 1] = tostring(BIDS.g1) .. "=" .. bidRow().right
 	out.sell_bid = table.concat(said, "|")
 	BIDS = {}
 	PLAN = kept
@@ -3100,8 +3100,8 @@ def main():
     want("triangle on a row names its Sell page", o["more_words"], "Set up")
     want("the trail in a Sell page", o["sell_trail"], "Counter  >  Sell  >  Heavy Leather")
     want("a Sell page's rows", o["sell_page"], "price,units,length,post")
-    want("an item's Sell page: a Starting bid, none; right the buyout, left none; set by coin never over the buyout", o["sell_bid"],
-         "price,bid,length,post|none|500=500c|nil=none|400>500")
+    want("an item's Sell page: a Starting bid, none (right sets none); set by coin, always under the buyout; left none again", o["sell_bid"],
+         "price,bid,length,post|none|nil=none|400>499|nil=none")
     want("a page of one item names its own for the panel: a kind's Sell page its bag item's link", o["sell_page_item"], "L4234")
     want("a commodity's Buy page its item", o["buy_page_item"], "item:4234")
     want("its ladder in a low panel: the far rungs one counted line", o["buy_ladder_low"], "true of 2: 2 more prices")

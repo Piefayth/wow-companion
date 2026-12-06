@@ -6,11 +6,13 @@
 -- house's answer, never the request.
 --
 -- WowCompanionMarketDB.trades["First Last"], forward only, each { at, ev, house, ... }:
---   bought    id, units, total, commodity, by
+--   bought    id, units, total, commodity, by; an item's also its auction and link, and won when it
+--             was a bid's win
 --   bid       id, total, auction, by: a bid the house took (the auction not yet won)
---   bidEnd    auction, id, total, how: an open bid over without the item ("outbid": the house's bids list
---             or its word said another's bid is the high one, the gold back by mail; "ended": the auction
---             gone from the house's list, how it ended not seen, a win by mail or a refund). A bid won
+--   bidEnd    auction, id, total, how: an open bid over, not seen won ("outbid": the house's bids list
+--             or its word said another's bid is the high one, the gold back by mail; "gone": no longer
+--             among the player's bids in the house's whole list, outbid or over, which not seen: a
+--             refund by mail, or a win). A bid won
 --             is a `bought` naming its auction, with won (the house's word, AuctionWon with the auction's
 --             ID); WC.Trade.OpenBids(who) the bids still open and their sum (PurchaseModel's OpenBids)
 --   buy       buy (its number), step, id, units, by, ...: each step of one purchase (PurchaseModel.lua): asked
@@ -72,7 +74,7 @@
 --     WC.Trade.OpenBids(who) -> { rows = { { auction, id, total, at, house } }, total } from the record
 -- Whether a press may act now is one question beside each, asked by the page for its row and by the
 -- press as its first line, so the two cannot disagree: WC.Trade.CanBuy(itemID, units, total, limit, auctionID),
--- CanPost(item, units, each, length), CanCancel(auctionID) -> true | false, why in a word ("Not here",
+-- CanPost(item, units, each, length, bid), CanCancel(auctionID) -> true | false, why in a word ("Not here",
 -- "Busy", "Gold"...). One press of ours is out at the house at a time (a purchase sent, a post, a
 -- cancel): the house's AUCTION_CANCELED answers a purchase and a cancel alike and its error whichever
 -- press waits, so two out could not be told apart; while one is out every other answers "Busy". The
@@ -90,6 +92,7 @@ local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach
 local listed = {}    -- auctionID -> { id, buyout } seen in a search this visit
 local owned = {}     -- the player's listings as the house last sent them
 local function ask() if house then C_AuctionHouse.QueryOwnedAuctions({}) end end
+local bidsDue -- the house just opened: the player's bids are asked once their auctions have come
 
 local function name(id) return select(2, C_Item.GetItemInfo(id)) or ("item " .. id) end
 -- never GetMoneyString: its coins are icons, which a strip read strips ("3 10" read as 3g10s)
@@ -127,8 +130,8 @@ end
 
 -- Buying -------------------------------------------------------------------
 
-local function bought(id, units, total, isCommodity)
-	note("bought", { id = id, units = units, total = total, commodity = isCommodity })
+local function bought(id, units, total, isCommodity, auction)
+	note("bought", { id = id, units = units, total = total, commodity = isCommodity, auction = auction })
 	WC.Send("AH_BOUGHT", id, units)
 end
 
@@ -239,7 +242,7 @@ local function onBuyEvent(event, a, b)
 		-- a listing seen this visit bought by Blizzard's window (ours is the purchase's own record)
 		local l = listed[a]
 		listed[a] = nil
-		if l and not ours then bought(l.id, 1, l.buyout, false) end
+		if l and not ours then bought(l.id, 1, l.buyout, false, a) end
 	end
 end
 local tick = CreateFrame("Frame")
@@ -319,7 +322,7 @@ function T.AskBids()
 	if not house then return end
 	local at, ids, asked = house, {}, {}
 	for _, o in ipairs((WC.PurchaseModel.OpenBids(trades()))) do
-		if o.house == at then ids[#ids + 1], asked[o.auction] = o.auction, true end
+		if o.house == at then ids[#ids + 1], asked[o.auction] = o.auction, o.line end
 	end
 	reads.Bids(ids, function(why)
 		if why or house ~= at then return end
@@ -339,6 +342,10 @@ local function onBidNotice(kind, auction)
 	local N = Enum.AuctionHouseNotification
 	local how = N and (kind == N.AuctionWon and "won" or kind == N.AuctionOutbid and "outbid") or nil
 	if not how then return end
+	-- an auction our own purchase is out on (a bid's auction bought out): the purchase's record is its
+	-- own, as the house answers it
+	local p = purchase.Pending()
+	if p and p.auctionID == auction and p.state == "sent" then return end
 	local ev, t, at = WC.PurchaseModel.BidNoticed(trades(), how, auction)
 	if not ev then return end
 	note(ev, t).house = at
@@ -602,7 +609,7 @@ end
 -- item), units, each (copper a unit), length 1..3 (T.Lengths)
 function WCAHPost(item, units, each, length, quiet, bid) posting.Press(item, units, each, length, quiet, bid) end
 -- a post's states, for the page it is pressed on: the post outstanding ({ id, link, units, each,
--- length, state: sent, warned, confirmed, multisell; made, total }), the one that ended last
+-- length, bid, state: sent, warned, confirmed, multisell; made, total }), the one that ended last
 -- ({ ..., how: created, failed, closed; said, ended }), and the last press that sent nothing
 -- ({ item, text, at }); the bus says AUCTION_POST at each change
 function T.Posting() return posting.post end
@@ -646,14 +653,14 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	if event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()
 		reads.Event(event)
-		C_Timer.After(0.5, function()
-			ask()
-			T.AskBids()
-		end)
+		-- the player's auctions asked, and their bids once that is answered (the house takes one
+		-- message at a time)
+		bidsDue = true
+		C_Timer.After(0.5, ask)
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		purchase.Event("AUCTION_HOUSE_CLOSED")
 		reads.Event(event)
-		house, cancel = nil, nil
+		house, cancel, bidsDue = nil, nil, nil
 		wipe(skipped)
 		wipe(listed)
 	elseif event == "PLAYER_LOGIN" or event == "PLAYER_MONEY" then
@@ -670,6 +677,10 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		end
 	elseif event == "OWNED_AUCTIONS_UPDATED" then
 		onOwned()
+		if bidsDue then
+			bidsDue = nil
+			T.AskBids()
+		end
 	elseif event == "AUCTION_CANCELED" then
 		onCancelled()
 	elseif event == "AUCTION_HOUSE_AUCTIONS_EXPIRED" then

@@ -236,11 +236,21 @@ def scenarios():
     _, S = fresh_world()
     S.set("status", 1)
     S.set("available", 1)
-    for bid, what in ((501, "over the buyout"), (0, "under 1c"), (1.5, "a part of a copper")):
+    for bid, what in ((501, "over the buyout"), (500, "at the buyout (Blizzard's sell frame refuses a buyout no more than the bid)"),
+                      (0, "under 1c"), (1.5, "a part of a copper")):
         check("a starting bid %s: refused, No bid" % what, tuple(S.can(2672, 1, 500, 2, bid)) == (False, "No bid"))
         S.press(2672, 1, 500, 2, False, bid)
     check("a starting bid refused: nothing sent", "PostItem" not in names(S))
-    check("a starting bid at the buyout is taken", S.can(2672, 1, 500, 2, 500)[0] is True)
+    check("a starting bid a copper under the buyout is taken", S.can(2672, 1, 500, 2, 499)[0] is True)
+    # several of an item, each its own auction: the bid on every one's record
+    S.set("available", 3)
+    S.press(2672, 3, 500, 2, False, 120)
+    S.event("AUCTION_MULTISELL_START", 3)
+    for n in (1, 2, 3):
+        S.event("AUCTION_HOUSE_AUCTION_CREATED", n)
+        S.event("AUCTION_MULTISELL_UPDATE", n, 3)
+    posted = [S.record[i] for i in range(1, len(S.record) + 1) if S.record[i].ev == "posted"]
+    check("a starting bid on several: each auction's record carries it", len(posted) == 3 and all(p.bid == 120 for p in posted))
     _, S = fresh_world()
     check("what sells by quantity takes no starting bid", tuple(S.can(2672, 20, 124, 1, 100)) == (False, "No bid"))
     S.press(2672, 20, 124, 1, False, 100)

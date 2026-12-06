@@ -160,11 +160,18 @@ local rec = {
 	{ ev = "bought", id = 10, units = 5, total = 55, commodity = true, at = 11 },
 }
 out.open = said(P.OpenBids(rec))
--- the house's list at Horde, asked of auctions 1 and 2: 1 another's now, 2 gone; the Neutral bid not its to end
-local read = { rows = { { auctionID = 1, mine = false } } }
-out.ends = ends(P.BidEnds(rec, read, { [1] = true, [2] = true, [3] = true }, "Horde"))
+-- the house's whole list at Horde, asked of the bids open on auctions 1 and 2: 1 another's now, 2 gone
+-- from it; the Neutral bid not its to end
+local asked = { [1] = rec[3], [2] = rec[2], [3] = rec[4] }
+local read = { full = true, rows = { { auctionID = 1, mine = false } } }
+out.ends = ends(P.BidEnds(rec, read, asked, "Horde"))
+-- a list not whole ends nothing by what it lacks
+out.partial = ends(P.BidEnds(rec, { full = false, rows = { { auctionID = 1, mine = false } } }, asked, "Horde"))
 -- still the player's: stays open; one not asked of: left alone though the list lacks it
-out.stays = ends(P.BidEnds(rec, { rows = { { auctionID = 1, mine = true } } }, { [1] = true }, "Horde"))
+out.stays = ends(P.BidEnds(rec, { full = true, rows = { { auctionID = 1, mine = true } } }, { [1] = rec[3] }, "Horde"))
+-- a bid made since the query went out (the query asked of the bid before it on that auction, outbid
+-- then): the answer, read before the new bid, never ends it
+out.since = ends(P.BidEnds(rec, read, { [1] = rec[1], [2] = rec[2] }, "Horde"))
 -- no list read: nothing ends
 out.unread = ends(P.BidEnds(rec, nil, {}, "Horde"))
 -- the house's word with the auction's ID
@@ -191,8 +198,9 @@ def bid_record():
     o = dict(lua.execute(BIDS).items())
     for name, expect in (
             ("open", "1:150@Horde 2:300@Horde 3:50@Neutral =500"),
-            ("ends", "1 outbid 150, 2 ended 300"),
-            ("stays", ""), ("unread", ""),
+            ("ends", "1 outbid 150, 2 gone 300"),
+            ("partial", "1 outbid 150"),
+            ("stays", ""), ("since", "2 gone 300"), ("unread", ""),
             ("won", "bought 20 x1 300 auction 2 won true at Horde"),
             ("outbid", "bidEnd outbid 150"),
             ("noID", "nil"), ("notOurs", "nil"), ("over", "nil"),

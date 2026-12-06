@@ -92,6 +92,7 @@ function ah.HasFullBrowseResults() return browse.full end
 local bidList = {}
 function ah.QueryBids(sorts, ids) S.bidIDs = ids query("QueryBids") end
 function ah.GetNumBids() return #bidList end
+function ah.HasFullBidResults() return bidList.partial ~= true end
 function ah.GetBidInfo(i)
 	local r = bidList[i]
 	return { auctionID = r[1], itemKey = { itemID = r[2] }, bidAmount = r[3], bidder = r[4], minBid = r[3] + 5, timeLeft = 2 }
@@ -205,6 +206,7 @@ def bid_scenarios():
     rows = [(read.rows[i + 1].auctionID, read.rows[i + 1].id, read.rows[i + 1].bid, read.rows[i + 1].mine) for i in range(len(read.rows))]
     check(f"bids: the list kept, each row the player's or another's ({rows})", rows == [(501, 9999, 120, True), (502, 9998, 300, False)])
     check("bids: both askers told once it is in", list(S.bidsEnded.values()) == ["in", "in"])
+    check("bids: the list says it is whole", read.full is True)
     check("bids: the bus says so", "AH_BIDS" in list(S.sent.values()))
     check("bids: nothing left out, nothing sent into a busy throttle", S.out()[0] is None and not violations(S))
     # the house's own update of the list, unasked: kept as read, no query of ours

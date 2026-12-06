@@ -48,10 +48,12 @@ local RANK = { looking = 1, asking = 1, priced = 2, sent = 3, ended = 4 }
 -- The player's open bids, from the record alone (pure: a list of its lines in, nothing asked of the
 -- game). A `bid` line opens the bid on its auction (a later one on the same auction is the bid there
 -- now); it is over at a `bidEnd` line for that auction (how: "outbid", the house's list or its word
--- said another's bid is the high one; "ended", the auction is gone from the house's list and how it
--- ended was not seen), or at a `bought` line naming the auction (won, the house's word; or bought out).
--- P.OpenBids(list) -> rows { auction, id, total, at, house }, oldest first, and their sum: the gold
--- out on bids that may still win.
+-- said another's bid is the high one), or at a `bought` line naming the auction (won, the house's word;
+-- or bought out).
+-- "gone": the auction is no longer among the player's bids in the house's whole list, outbid or over,
+-- which not seen.
+-- P.OpenBids(list) -> rows { auction, id, total, at, house, line (the record's own line) }, oldest
+-- first, and their sum: the gold out on bids that may still win.
 function P.OpenBids(list)
 	local open, order = {}, {}
 	for _, t in ipairs(list) do
@@ -69,25 +71,29 @@ function P.OpenBids(list)
 		local t = open[auction]
 		if t then
 			open[auction] = nil
-			rows[#rows + 1] = { auction = auction, id = t.id, total = t.total, at = t.at, house = t.house }
+			rows[#rows + 1] = { auction = auction, id = t.id, total = t.total, at = t.at, house = t.house, line = t }
 			total = total + t.total
 		end
 	end
 	return rows, total
 end
--- What a read of the house's bids list ends (read: ReadModel's { rows }; asked: the auction IDs given
--- with its query, as a set; house: where it was read): of the open bids made at that house and asked
--- of, one whose high bid is another's is "outbid", one the list no longer holds "ended"; one the list
--- holds as the player's stays open. -> the `bidEnd` lines to note, { auction, id, total, how }
+-- What a read of the house's bids list ends (read: ReadModel's { rows, full }; asked: auction ID ->
+-- the open bid's record line when the query went out; house: where it was read): of the open bids
+-- made at that house that are still the very bids asked of (one made since is none of this answer's:
+-- it is not ended by a list read before it), one whose high bid is another's is "outbid"; one a whole
+-- list no longer holds is "gone" (the house lists every bid the player leads, whoever asked, and
+-- those asked of: outbid or over, which not seen); one the list holds as the player's stays open.
+-- -> the `bidEnd` lines to note, { auction, id, total, how }
 function P.BidEnds(list, read, asked, house)
+	if not read then return {} end
 	local at = {}
-	for _, r in ipairs(read and read.rows or {}) do at[r.auctionID] = r end
+	for _, r in ipairs(read.rows) do at[r.auctionID] = r end
 	local ends = {}
 	for _, o in ipairs((P.OpenBids(list))) do
-		if o.house == house and asked[o.auction] then
+		if o.house == house and asked[o.auction] == o.line then
 			local r = at[o.auction]
-			if not r then ends[#ends + 1] = { auction = o.auction, id = o.id, total = o.total, how = "ended" }
-			elseif not r.mine then ends[#ends + 1] = { auction = o.auction, id = o.id, total = o.total, how = "outbid" } end
+			if r and not r.mine then ends[#ends + 1] = { auction = o.auction, id = o.id, total = o.total, how = "outbid" }
+			elseif not r and read.full then ends[#ends + 1] = { auction = o.auction, id = o.id, total = o.total, how = "gone" } end
 		end
 	end
 	return ends

@@ -310,13 +310,15 @@ local function sellPlace(key)
 					end)
 				end } or nil }
 		end
-		-- an item sold a listing at a time may take bids: its starting bid, none unless set (left none,
-		-- right the buyout; pressed, set coin by coin, as the price is), never over the buyout
+		-- an item sold a listing at a time may take bids: its starting bid, none unless set (pressed, set
+		-- coin by coin as the price is, from the buyout's coins down: set, it is under the buyout, as the
+		-- house wants it; left, none again). A price brought down to it afterwards is the post's to
+		-- refuse ("No bid"), never a bid changed or dropped unasked.
 		if e.commodity == false and asking then
 			local bid = WC.AuctionBid(key)
-			local start = X.MoneyRow(tool_, "bid", "Starting bid", bid or asking, function(to) WC.AuctionBid(key, math.min(to, asking)) end, bidCoin, {
-				right = bid and money(bid) or "none", stepWords = "None / buyout",
-				step = function(dir) WC.AuctionBid(key, dir > 0 and asking) end })
+			local start = X.MoneyRow(tool_, "bid", "Starting bid", bid or asking, function(to) WC.AuctionBid(key, math.min(to, asking - 1)) end, bidCoin, {
+				right = bid and money(bid) or "none", stepWords = "None",
+				step = function(dir) if dir < 0 then WC.AuctionBid(key, false) end end })
 			start.e = e
 			rows[#rows + 1] = start
 		end

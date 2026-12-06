@@ -9,8 +9,8 @@
 -- price against the cheapest other listing is a fact said with the post, never a
 -- refusal; with no look under 3 minutes old the press looks and the next one posts.
 -- An item that is not a commodity may be posted with a starting bid (the press's last argument, copper
--- a unit as the buyout is, from 1c up to the buyout; Blizzard's sell frame's bid, PostItem's fourth
--- argument): the house then takes bids from it. What sells by quantity takes none.
+-- a unit as the buyout is, from 1c up to under the buyout: Blizzard's sell frame refuses a buyout no
+-- more than the bid, Blizzard_AuctionHouseItemSellFrame.lua; its bid, PostItem's fourth argument): the house then takes bids from it. What sells by quantity takes none.
 -- m.Can(item, units, each, length, bid) is the one question of whether a press would do anything now
 -- (post, confirm a warning, or read the house first): true, or false and why in a word ("Not here",
 -- "Busy", "Reading", "Gold"...). A page asks it for its row and the press asks it first (both are
@@ -185,9 +185,9 @@ function P.New(g)
 			if commodity then
 				return nil, "No bid", ("%s sells by quantity: the house takes no starting bid for it."):format(link), "no starting bid on what sells by quantity"
 			end
-			if type(bid) ~= "number" or bid < 1 or bid ~= math.floor(bid) or bid > each then
-				return nil, "No bid", ("%s: a starting bid of %s is not from 1c up to the buyout, %s."):format(link, tostring(bid), g.coins(each)),
-					"starting bid not from 1c up to the buyout"
+			if type(bid) ~= "number" or bid < 1 or bid ~= math.floor(bid) or bid >= each then
+				return nil, "No bid", ("%s: a starting bid of %s is not from 1c up to under the buyout, %s."):format(link, tostring(bid), g.coins(each)),
+					"starting bid not under the buyout"
 			end
 			if bid % 100 ~= 0 and not g.ah.SupportsCopperValues() then
 				return nil, "Whole silver", ("%s: this house takes whole silver, not a bid of %s."):format(link, g.coins(bid)), "whole silver only"

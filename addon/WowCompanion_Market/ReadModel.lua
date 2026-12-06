@@ -26,10 +26,13 @@
 -- The player's bids (m.Bids) are the house's own list of them, Blizzard's Bids tab's one query
 -- (QueryBids), sent through the same pump, one query of ours at a time: the auction IDs given with it
 -- are those the player's bids were last on (Blizzard's tab passes its own tab's), so an auction the
--- player has been outbid on still comes back, its high bid another's. The list comes whole (the game
--- has no next batch of it to ask for); BIDS_UPDATED says it is in, asked by us or not, and it is kept
--- as read: g.bids(house).read = { at, rows = { { auctionID, id, link, left, minBid, bid (the high
--- bid), buyout, mine (the high bid is the player's) } ... } }, the bus saying AH_BIDS.
+-- player has been outbid on still comes back, its high bid another's. The game has no next batch of
+-- the list to ask for; whether it has it whole it says (HasFullBidResults: full). BIDS_UPDATED says a
+-- list is in, asked by us or not, and it is kept as read: g.bids(house).read = { at, full, rows =
+-- { { auctionID, id, link, left, minBid, bid (the high bid), buyout, mine (the high bid is the
+-- player's) } ... } }, the bus saying AH_BIDS. The first list in while our query is out is its
+-- answer: ours goes out only into a ready throttle, which is ready once every message before it was
+-- answered.
 -- What was read is kept: each look in g.looks(house)[as] (as: the item ID for its bare key, else
 -- "id:level:suffix"; the save, read back by Live at any time with its age), each browse's items for
 -- this visit.
@@ -73,7 +76,7 @@ function R.New(g)
 	local m = {}
 	local waiting = {} -- looks (as: R.As) waiting their turn, in the order asked
 	local looking = {} -- as -> { item, key, onDone = { fn ... }, sent, got (batches read) }, from asked to ended
-	local out          -- the query of ours the house is answering: { look = as, item, key } or { browse = query };
+	local out          -- the query of ours the house is answering: { look = as, item, key }, { browse = query } or { bids = ask };
 	                   -- .more: its next batch is to be asked; .token: the send its answer is awaited for
 	local nextBrowse   -- the newest browse asked while another query was out
 	local nextBids     -- the bids asked while another query was out: { ids, onDone = { fn ... } }
@@ -291,7 +294,7 @@ function R.New(g)
 					minBid = b.minBid, bid = b.bidAmount, buyout = b.buyoutAmount, mine = b.bidder ~= nil and b.bidder == me }
 			end
 		end
-		g.bids(g.house()).read = { at = g.now(), rows = rows }
+		g.bids(g.house()).read = { at = g.now(), rows = rows, full = g.ah.HasFullBidResults() and true or false }
 		g.send("AH_BIDS")
 	end
 
