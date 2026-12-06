@@ -9,7 +9,7 @@
 -- Away from the house every screen is the same and read-only.
 -- Every list is whole (Style.List makes frames only for the rows in view): a list is a walk down one
 -- of the catalogue's orders (sorted a slice a frame, background work), its rows made a slice a frame.
--- A shelf's items have five views (Style.Chips: Usable, My level, Cheapest, Most sold, Name; gear
+-- A shelf's items have seven views (Style.Chips: Usable, My level, Cheapest, Level, Most up, Most sold, Name; gear
 -- opens on Usable). At the house, the house is asked too (WC.Trade.Browse): every shelf's place entered
 -- (a class, a kind, a slot: AuctionBuy's Filters, Blizzard's categories' filters), Find's words let go of; its answers join the catalogue as each browse ends, and the shelves are Blizzard's classes and
 -- kinds whatever the read held, so a house never read is browsed as well.
@@ -96,6 +96,17 @@ local ORDERS = {
 	{ "sold", bySold },
 	{ "cheap", function(a, b)
 		if a.low ~= b.low then return a.low < b.low end
+		return byName(a, b)
+	end },
+	-- the level it needs, lowest first (one whose level the game has not sent last), then by name
+	{ "needs", function(a, b)
+		local la, lb = a.level or math.huge, b.level or math.huge
+		if la ~= lb then return la < lb end
+		return byName(a, b)
+	end },
+	-- most units up first, then by name
+	{ "up", function(a, b)
+		if a.up ~= b.up then return a.up > b.up end
 		return byName(a, b)
 	end },
 	{ "under", function(a, b)
@@ -657,13 +668,13 @@ local shelfRows
 -- more than this level; an item whose level the game has not sent is not known usable); My level:
 -- usable and needing this level exactly. Both cheapest first. A view holding nothing is dim.
 local VIEWS = { { key = "usable", name = "Usable" }, { key = "level", name = "My level" }, { key = "cheap", name = "Cheapest" },
-	{ key = "sold", name = "Most sold" }, { key = "name", name = "Name" } }
+	{ key = "needs", name = "Level" }, { key = "up", name = "Most up" }, { key = "sold", name = "Most sold" }, { key = "name", name = "Name" } }
 local function usable(it)
 	return it.level ~= nil and it.level <= UnitLevel("player") and C_PlayerInfo.CanUseItem(it.id) and true or false
 end
 local function atLevel(it) return it.level == UnitLevel("player") and usable(it) end
 local HOLDS = { usable = usable, level = atLevel }
-local ORDER_OF = { usable = "cheap", level = "cheap", cheap = "cheap", sold = "sold", name = "name" }
+local ORDER_OF = { usable = "cheap", level = "cheap", cheap = "cheap", needs = "needs", up = "up", sold = "sold", name = "name" }
 function X.Views(chosen, pick, counts)
 	local chips = {}
 	for i, v in ipairs(VIEWS) do chips[i] = { key = v.key, name = v.name, dim = counts and counts[v.key] == 0 } end
