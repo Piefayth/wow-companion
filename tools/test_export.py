@@ -43,7 +43,7 @@ WC = {
 function GetBuildInfo() return "1.60.1", "99" end
 function HasAction(slot) return SLOTS[slot] ~= nil end
 function GetActionInfo(slot) local s = SLOTS[slot] if s then return s[1], s[2], s[3] end end
-function GetActionText() end
+function GetActionText(slot) local s = SLOTS[slot] if s and s[1] == "macro" then return MACROS[s[2]][1] end end
 function GetMacroInfo(i) local m = MACROS[i] if m then return m[1], nil, m[2] end end
 function GetMacroIndexByName() return 0 end
 function GetNumMacros() return 2, 0 end
@@ -103,7 +103,7 @@ def main():
         if not re.fullmatch(r'-- read 2026-12-06 10:27:03; as it is now: WowCompanion_ExportText\("[^"]+"\)', heading.group(2)):
             fails.append(f"{heading.group(1)}'s heading says no read time and live read: {heading.group(2)!r}")
     slots = lua.eval('WowCompanion_ExportText("action slots")')
-    for line in (" 25: macro 1 (Forms) -- on screen: TopBar 1 (left)", " 49: spell 5179 (spell5179) [spell] -- on screen: LeftBar 1 (L2 + left)",
+    for line in (" 25: macro Forms -- on screen: TopBar 1 (left)", " 49: spell 5179 (spell5179) [spell] -- on screen: LeftBar 1 (L2 + left)",
                  "182: item 159 (item159)\n", "-- 3 filled", "26 (TopBar 2, up)"):
         if line not in slots:
             fails.append(f"the action slots lack {line!r}:\n{slots}")
@@ -111,7 +111,7 @@ def main():
     # the player moves a button after the reload: the live read has it, the export does not
     lua.execute("SLOTS[26], SLOTS[25] = SLOTS[25], nil")
     moved = lua.eval('WowCompanion_ExportText("action slots")')
-    if " 26: macro 1 (Forms) -- on screen: TopBar 2 (up)" not in moved or " 25: " in moved:
+    if " 26: macro Forms -- on screen: TopBar 2 (up)" not in moved or " 25: " in moved:
         fails.append(f"the live read does not show the moved button:\n{moved}")
     want("the export written before is unchanged", lua.eval("WowCompanionAgentDB.context"), export)
 

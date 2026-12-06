@@ -34,31 +34,44 @@ local function slotHas(slot)
 	return ok and has
 end
 
--- What a slot holds, as its kind and the ID the game gives it ("spell 5179",
--- "macro 768": a macro with #showtooltip gives its spell's ID), or "empty": what a
--- bar step's `holds` is compared with
+-- A spell's base spell: the one a form's version stands in for, the same in every form
+local function baseSpell(id)
+	if not (C_SpellBook and C_SpellBook.FindBaseSpellByID) then return id end
+	local ok, base = pcall(C_SpellBook.FindBaseSpellByID, id)
+	return ok and base or id
+end
+
+-- What a slot holds, by what stays the same while it stays on the slot: a spell by its
+-- base spell ("spell 5179"; the ID the slot shows changes with a form), a macro by its
+-- name ("macro Forms"; the ID the slot gives is its shown spell's, which changes with
+-- its conditions), anything else by its kind and ID ("item 159"); "empty"; "unknown"
+-- for a slot the game says is filled and gives nothing for. A bar step's `holds` is
+-- compared with this.
 local function slotHolds(slot)
+	if not slotHas(slot) then return "empty" end
 	local ok, kind, id = pcall(GetActionInfo, slot)
-	if not (ok and kind and slotHas(slot)) then return "empty" end
+	if not (ok and kind) then return "unknown" end
+	if kind == "spell" then return "spell " .. tostring(baseSpell(id)) end
+	if kind == "macro" then return "macro " .. tostring(GetActionText(slot) or "?") end
 	return ("%s %s"):format(tostring(kind), tostring(id))
 end
 
--- slotHolds with the name and the game's subtype: "spell 5179 (Wrath) [spell]",
--- the action slots section's line and a bar step's report alike
+-- slotHolds with names and the game's subtype: "spell 5179 (Wrath) [spell]", a form's
+-- version as "now <id> (<name>)", "macro Forms [spell]", "item 159 (Water)"; the
+-- action slots section's line and a bar step's report alike
 local function slotText(slot)
 	local holds = slotHolds(slot)
-	if holds == "empty" then return holds end
+	if holds == "empty" or holds == "unknown" then return holds end
 	local kind, id, subType = GetActionInfo(slot)
-	local name
+	local named = ""
 	if kind == "spell" then
-		name = spellName(id)
-	elseif kind == "macro" then
-		name = GetMacroInfo(id) or GetActionText(slot)
+		local base = baseSpell(id)
+		named = " (" .. tostring(spellName(base) or "?") .. ")"
+		if base ~= id then named = named .. (", now %s (%s)"):format(tostring(id), tostring(spellName(id) or "?")) end
 	elseif kind == "item" then
-		name = itemName(id)
+		named = " (" .. tostring(itemName(id) or "?") .. ")"
 	end
-	return holds .. ((kind == "spell" or kind == "macro" or kind == "item") and (" (" .. tostring(name or "?") .. ")") or "")
-		.. ((subType and subType ~= "") and (" [" .. tostring(subType) .. "]") or "")
+	return holds .. named .. ((subType and subType ~= "") and (" [" .. tostring(subType) .. "]") or "")
 end
 
 -- "GamepadMainActionBarFramePageUnitLeftCenteredAnchorLeftBarActionButton3" -> "LeftBar 3"
@@ -196,7 +209,6 @@ WC.Chords = {
 	bookEntries = bookEntries,
 	chordFor = chordFor,
 	formOf = formOf,
-	itemName = itemName,
 	slotHas = slotHas,
 	slotHolds = slotHolds,
 	slotText = slotText,

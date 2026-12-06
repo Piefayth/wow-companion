@@ -46,14 +46,37 @@ local function report(step, ok, outcome)
 	end
 end
 
+-- The answer's bars as it found them: each slot's first bar step names what the slot
+-- holds before any step lands. Every slot that differs, said, or nil when none does.
+local function staleBars(steps)
+	local seen, stale = {}, {}
+	for _, step in ipairs(steps) do
+		local n = step.kind == "bar" and tonumber(step.slot)
+		if n and not seen[n] then
+			seen[n] = true
+			if step.holds ~= WC.Chords.slotHolds(n) then
+				stale[#stale + 1] = ("slot %d holds %s, not %s"):format(n, WC.Chords.slotText(n), tostring(step.holds or "no holds"))
+			end
+		end
+	end
+	return #stale > 0 and table.concat(stale, "; ") or nil
+end
+
 -- Several steps from one answer, in order, each reported. One failing does not
--- stop the rest: they were asked for together, but each stands on its own, and
--- the report says which landed. Agent code runs after a taint scan spread over
--- frames (Sandbox.lua), so the steps after it wait for it, in the same
--- conversation.
+-- stop the rest, but the bar steps land together or not at all: a rearrangement
+-- half placed leaves what it moved on no bar, so when a slot holds other than its
+-- first step says, none of the answer's bar steps is placed and one refusal names
+-- every such slot. Agent code runs one chunk at a time (Sandbox.lua), so the steps
+-- after it wait for it, in the same conversation.
 function handlers.batch(inbox)
 	local slot = WC.Link.Current()
 	local steps = inbox.steps or {}
+	local stale = staleBars(steps)
+	if stale then
+		local refused = "refused, none of this answer's bar steps placed: " .. stale
+		WC.Sandbox.Record("bar steps", refused)
+		WC.Problem("bar steps " .. refused)
+	end
 	-- queued: this run is the queue's own job, which Busy() counts, so its
 	-- first step must not wait on itself (it did, and every step after a
 	-- lua step was dropped: the Reload behind one never appeared)
@@ -66,7 +89,7 @@ function handlers.batch(inbox)
 				end)
 				return
 			end
-			report(steps[at], WC.Link.Run(steps[at]))
+			if not (stale and steps[at].kind == "bar") then report(steps[at], WC.Link.Run(steps[at])) end
 		end
 	end
 	from(1)
@@ -79,13 +102,12 @@ end
 -- raised no blocked-action notice. Configuration, out of combat, like a macro.
 --
 -- The step names what it believes the slot holds (`holds`: "spell 5179", "macro
--- 768", "empty", as WC.Chords.slotHolds gives it); a slot holding anything else is
+-- Forms", "empty", as WC.Chords.slotHolds gives it); a slot holding anything else is
 -- left as it is and the refusal says what it holds, so a step written from bars that
 -- changed since they were read never lands on the wrong button.
 --
 -- Whatever the slot held comes back on the cursor and is dropped. It leaves the bar
--- only: spells stay in the spellbook, macros in the macro list. The reply names it,
--- so "put it back" has something to go on.
+-- only: spells stay in the spellbook, macros in the macro list. The reply names it.
 function handlers.bar(inbox)
 	if InCombatLockdown() then
 		return "refused: in combat"
@@ -96,7 +118,7 @@ function handlers.bar(inbox)
 	end
 	local before = WC.Chords.slotText(slot)
 	if inbox.holds ~= WC.Chords.slotHolds(slot) then
-		return ("refused: slot %d holds %s, not %s"):format(slot, before, tostring(inbox.holds))
+		return ("refused: slot %d holds %s, not %s"):format(slot, before, tostring(inbox.holds or "no holds"))
 	end
 	local what, name = inbox.what, inbox.name
 	ClearCursor()

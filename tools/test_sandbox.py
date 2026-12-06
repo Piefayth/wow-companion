@@ -189,6 +189,12 @@ def main():
         problems.append("a refused wrapper of ours ran")
     if g.WC.Trade.Note != 7 or g.WC.Mine != 8:
         problems.append("a write into WC from agent code did not reach WC")
+    # the record a bar step's outcome goes to (Steps.lua; tools/test_bar_step.py's stand-in of it)
+    for n in range(60):
+        g.WC.Sandbox.Record("bar %d" % n, "refused: %d" % n)
+    runs = g.WowCompanionAgentDB.runs
+    if len(runs) != 50 or runs[50].label != "bar 59" or runs[50].outcome != "refused: 59" or runs[50].printed != "":
+        problems.append("WC.Sandbox.Record does not keep the newest 50 steps, as the agent's code runs are kept")
     for p in problems:
         print(p)
     print(f"sandbox: {len(CASES)} cases, {len(ESCAPES)} ways out, {len(problems)} problems")

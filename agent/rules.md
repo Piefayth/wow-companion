@@ -226,13 +226,15 @@ never an action slot.
 
 A `bar` step: `slot` is the slot number; `what` is spell, macro, item or empty;
 `name` is the spell, macro or item name exactly as in the character file (a spell
-or item ID also works); `holds` is what the slot holds as you know it, its kind
-and ID as the action slots section writes them ("spell 5179", "macro 768") or
-"empty". The game places it only when the slot holds exactly that: otherwise the
-slot is left as it is and the step is refused with what the slot holds now, in
-the steps run (`WowCompanion_ExportText("steps run")`) and the player's chat. One
-slot per step, so a swap or a rearrangement is several `bar` steps, applied in
-order, each `holds` what the slot holds by then. Whatever a slot held leaves the bar but not the
+or item ID also works); `holds` is what the slot holds as you know it, written as
+the action slots section begins its line: a spell by its base spell ("spell 5179",
+the same in every form), a macro by its name ("macro Forms"), an item by its ID
+("item 159"), or "empty". The game places it only when the slot holds exactly that.
+One slot per step, so a swap or a rearrangement is several `bar` steps, applied in
+order, a slot's later step holding what its earlier one placed. An answer's bar
+steps land together or not at all: when any slot holds other than its first step
+says, none is placed, and the refusal names what each such slot holds now, in the
+steps run (`WowCompanion_ExportText("steps run")`) and the player's chat. Whatever a slot held leaves the bar but not the
 spellbook or macro list, so name it in `say`. Prefer slots marked on screen, and
 empty ones unless they asked to replace. The character file's bars are as of its
 read; `WowCompanion_ExportText("action slots")` is them as they are now, placements of

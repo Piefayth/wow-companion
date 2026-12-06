@@ -383,9 +383,10 @@ section("quest log", function(line, part)
 end)
 
 section("action slots", function(line)
-	line("-- slot: kind ID (name) [the game's subtype]; empty slots omitted. 'kind ID' is")
-	line("-- what a bar step's holds names. 'on screen' names the bar that draws it now;")
-	line("-- anything without it is stored but not shown")
+	line("-- slot: what it holds as a bar step's holds names it (a spell by its base spell, a")
+	line("-- macro by its name), then names, a form's version and the game's subtype; empty")
+	line("-- slots omitted. 'on screen' names the bar that draws it now; anything without it")
+	line("-- is stored but not shown")
 	if HasAction and GetActionInfo then
 		local frames = actionFrames()
 		local filled = 0

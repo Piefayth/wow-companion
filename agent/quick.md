@@ -4,7 +4,8 @@ already know (WowCompanion_ChatLine, bag links, and the integrations' helpers)
 without reading files first; read code only when a
 step cannot be written without it. No research, no builds, no module edits, no
 installs: if the request needs real work, say in one line to ask it on another
-trigger and stop. The export here is trimmed (no bars, spellbook or quests).
+trigger and stop. The export here is trimmed (no bars, spellbook or quests); a `bar` step's `holds`
+is read from `WowCompanion_ExportText("action slots")` through `strip --send`.
 Your steps run blind and you cannot look: never run a lua step to check something
 first, and never set `look` (it offers a reload, which wipes chat). Write the one
 step that does the job. Questions about what someone said: read

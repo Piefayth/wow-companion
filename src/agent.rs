@@ -981,6 +981,17 @@ mod tests {
         (answer, said)
     }
 
+    /// A bar step carries what the agent believes the slot holds to the addon, which
+    /// refuses a slot holding anything else (Steps.lua; tools/test_bar_step.py).
+    #[test]
+    fn a_bar_step_carries_what_the_slot_holds() {
+        let step = serde_json::json!({ "kind": "bar", "slot": 25, "what": "spell", "name": "Wrath", "holds": "macro Forms" });
+        let lua = super::step_inbox(&step).unwrap().lua();
+        assert!(lua.contains("macro Forms") && lua.contains("Wrath"), "{lua}");
+        let bare = serde_json::json!({ "kind": "bar", "slot": 25, "what": "empty" });
+        assert!(!super::step_inbox(&bare).unwrap().has("holds"));
+    }
+
     const INIT: &str = r#"{"type":"system","subtype":"init","model":"m"}"#;
     const READS: &str = r#"{"type":"assistant","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":90},"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"S:/x/StanceBar.lua"}}]}}"#;
 
