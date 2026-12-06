@@ -57,8 +57,8 @@ C_AuctionHouse = {
 	CalculateCommodityDeposit = function(_, length, n) return length * n end,
 	CalculateItemDeposit = function(_, length, n) return 10 * length * n end,
 }
-function WCAHPost(link, units, each, length, quiet)
-	POSTS[#POSTS + 1] = ("%s x%d at %d for %d%s"):format(link, units, each, length, quiet and " quiet" or "")
+function WCAHPost(link, units, each, length, quiet, bid)
+	POSTS[#POSTS + 1] = ("%s x%d at %d for %d%s%s"):format(link, units, each, length, quiet and " quiet" or "", bid and (" bid " .. bid) or "")
 end
 WC = {
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = fn end } end,
@@ -136,6 +136,9 @@ def main():
          plan().split(" | ")[0], "Ring q1 max2 post up len2")
     lua.execute('WCAuctionPost("Ring")')
     want("the second copy posts", list(lua.eval("POSTS").values()), ["Ring x1 at 5000 for 2 quiet"])
+    # a starting bid set on its Sell page goes with the post, and none again posts with none
+    lua.execute('POSTS = {} WC.AuctionBid("Ring", 1200) WCAuctionPost("Ring") WC.AuctionBid("Ring", false) WCAuctionPost("Ring")')
+    want("the kind's starting bid is the post's", list(lua.eval("POSTS").values()), ["Ring x1 at 5000 for 2 quiet bid 1200", "Ring x1 at 5000 for 2 quiet"])
 
     # held back and unpriced kinds are not posted by a press
     lua.execute('POSTS = {} HOUSE(true) WCAuctionPost("Heirloom") WCAuctionPost("Oddity")')

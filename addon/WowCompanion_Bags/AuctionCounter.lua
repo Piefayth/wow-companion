@@ -271,7 +271,7 @@ local function versionsPlace(key)
 end
 local function sellPlace(key)
 	local place = { id = "sell:" .. key, title = WAIT, empty = "None left in your bags", head = gold }
-	local coin = { 3 } -- the coin chosen while the price is being set (X.MoneyRow's)
+	local coin, bidCoin = { 3 }, { 3 } -- the coin chosen while the price, the starting bid, is being set (X.MoneyRow's)
 	local icon
 	place.icon = function() return icon end
 	-- the page is one item's: its rows are the post's values, the item under the panel's facts
@@ -309,6 +309,16 @@ local function sellPlace(key)
 						if n and n >= 1 then WC.AuctionUnits(key, math.min(max, math.floor(n))) end
 					end)
 				end } or nil }
+		end
+		-- an item sold a listing at a time may take bids: its starting bid, none unless set (left none,
+		-- right the buyout; pressed, set coin by coin, as the price is), never over the buyout
+		if e.commodity == false and asking then
+			local bid = WC.AuctionBid(key)
+			local start = X.MoneyRow(tool_, "bid", "Starting bid", bid or asking, function(to) WC.AuctionBid(key, math.min(to, asking)) end, bidCoin, {
+				right = bid and money(bid) or "none", stepWords = "None / buyout",
+				step = function(dir) WC.AuctionBid(key, dir > 0 and asking) end })
+			start.e = e
+			rows[#rows + 1] = start
 		end
 		local lengths = T().Lengths()
 		rows[#rows + 1] = { key = "length", name = "Length", right = tostring(lengths[e.length] or ""):lower(), inline = true, e = e,

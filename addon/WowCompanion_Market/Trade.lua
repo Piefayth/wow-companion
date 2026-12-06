@@ -17,7 +17,8 @@
 --             listing in the look of lookAt), pressed (a press while it was outstanding),
 --             event (the house's events and the throttle's while it is outstanding), confirmed,
 --             and how it ended: created, failed (why) or closed
---   posted    post, auction, id, name, units, each, length (1..3), deposit (asked before posting)
+--   posted    post, auction, id, name, units, each, bid (its starting bid, when it has one), length (1..3),
+--             deposit (asked before posting)
 --   cancelled auction, id, units, total (the listing's, as the house gives it), cost
 --   expired   auction, id, units
 --   sold      auction, id, units, total (the listing's, as the house gives it)
@@ -51,12 +52,13 @@
 --     refusal is WC.Trade.Refusal()
 --   WCAHBuyEach({id, ...})         one of each not owned (held anywhere, or bought
 --     since this character's mail was last seen), a WCAHBuy press at a time
---   WCAHPost(item, units, each, length)   the one way to post (PostModel.lua): one post
+--   WCAHPost(item, units, each, length, quiet, bid)   the one way to post (PostModel.lua): one post
 --     from the bags, sent once and outstanding until the house answers or closes; the
 --     price against the cheapest other listing is said with it (with no look under 3
 --     minutes old, the first press looks and the second posts); a warning from the
 --     house waits for the same press again
---     (a fifth argument, true: quiet, for a page that shows the post's states itself, WC.Trade.Posting)
+--     (quiet, true: for a page that shows the post's states itself, WC.Trade.Posting; bid: a starting
+--     bid, copper a unit, for an item that is not a commodity: the house takes bids from it)
 --   WC.Trade.Live(itemID, house)  what our pages' reads of the house hold of an item (asks nothing);
 --     LiveText the same as text; a look now is our files' alone (ReadModel.lua, the `look` message)
 --   WCAHCancel(auctionID)          one of the player's listings
@@ -539,14 +541,14 @@ end
 
 -- the one way to post: item an itemID (the first in the bags) or an item link (that
 -- item), units, each (copper a unit), length 1..3 (T.Lengths)
-function WCAHPost(item, units, each, length, quiet) posting.Press(item, units, each, length, quiet) end
+function WCAHPost(item, units, each, length, quiet, bid) posting.Press(item, units, each, length, quiet, bid) end
 -- a post's states, for the page it is pressed on: the post outstanding ({ id, link, units, each,
 -- length, state: sent, warned, confirmed, multisell; made, total }), the one that ended last
 -- ({ ..., how: created, failed, closed; said, ended }), and the last press that sent nothing
 -- ({ item, text, at }); the bus says AUCTION_POST at each change
 function T.Posting() return posting.post end
 -- whether a press of that post would do anything now (PostModel's Can)
-function T.CanPost(item, units, each, length) return posting.Can(item, units, each, length) end
+function T.CanPost(item, units, each, length, bid) return posting.Can(item, units, each, length, bid) end
 -- the house takes a message now (its throttle: not ready for under a second after each message,
 -- PostModel.lua): what a post's held press waits on before it may be let go
 function T.Ready() return C_AuctionHouse.IsThrottledMessageSystemReady() end

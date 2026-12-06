@@ -83,7 +83,8 @@ function S.set(k, v)
 end
 function S.tick(dt) now = now + dt end
 S.m, S.calls, S.record, S.said, S.sent = m, calls, record, said, sent
-function S.press(item, units, each, length, quiet) m.Press(item, units, each, length, quiet) end
+function S.press(item, units, each, length, quiet, bid) m.Press(item, units, each, length, quiet, bid) end
+function S.can(item, units, each, length, bid) local ok, why = m.Can(item, units, each, length, bid) return ok, why end
 function S.event(e, a, b) return m.Event(e, a, b) end
 function S.outstanding() return m.post and m.post.state or nil end
 return S
@@ -213,6 +214,40 @@ def scenarios():
     posted = [S.record[i] for i in range(1, len(S.record) + 1) if S.record[i].ev == "posted"]
     check("warning: one posted record", len(posted) == 1 and posted[0].auction == 555 and posted[0].units == 20)
 
+    # a starting bid: an item that is not a commodity is posted with it (PostItem's fourth argument),
+    # recorded on the post and the auction made; the house's warning is answered with the same bid, and
+    # the same post with another bid is another post; over the buyout, under 1c, or on what sells by
+    # quantity, nothing is sent
+    _, S = fresh_world()
+    S.set("status", 1)
+    S.set("available", 1)
+    S.set("needs", True)
+    S.press(2672, 1, 500, 2, False, 120)
+    post = [S.calls[i + 1] for i in range(len(S.calls)) if S.calls[i + 1].name == "PostItem"]
+    check("a starting bid: sent as PostItem's bid, the buyout after it",
+          len(post) == 1 and post[0].args[4] == 120 and post[0].args[5] == 500)
+    check("a starting bid: the warned post is not answered by another bid's press", S.can(2672, 1, 500, 2, 130)[0] is False)
+    S.press(2672, 1, 500, 2, False, 120)
+    confirm = [S.calls[i + 1] for i in range(len(S.calls)) if S.calls[i + 1].name == "ConfirmPostItem"]
+    check("a starting bid: the warning answered with the same bid", len(confirm) == 1 and confirm[0].args[4] == 120)
+    S.event("AUCTION_HOUSE_AUCTION_CREATED", 9)
+    posted = [S.record[i] for i in range(1, len(S.record) + 1) if S.record[i].ev == "posted"]
+    check("a starting bid: recorded on the auction made", len(posted) == 1 and posted[0].bid == 120 and posted[0].each == 500)
+    _, S = fresh_world()
+    S.set("status", 1)
+    S.set("available", 1)
+    for bid, what in ((501, "over the buyout"), (0, "under 1c"), (1.5, "a part of a copper")):
+        check("a starting bid %s: refused, No bid" % what, tuple(S.can(2672, 1, 500, 2, bid)) == (False, "No bid"))
+        S.press(2672, 1, 500, 2, False, bid)
+    check("a starting bid refused: nothing sent", "PostItem" not in names(S))
+    check("a starting bid at the buyout is taken", S.can(2672, 1, 500, 2, 500)[0] is True)
+    _, S = fresh_world()
+    check("what sells by quantity takes no starting bid", tuple(S.can(2672, 20, 124, 1, 100)) == (False, "No bid"))
+    S.press(2672, 20, 124, 1, False, 100)
+    check("and nothing is sent", "PostCommodity" not in names(S))
+    S.press(2672, 20, 124, 1)
+    post = [S.calls[i + 1] for i in range(len(S.calls)) if S.calls[i + 1].name == "PostCommodity"]
+    check("no bid: a commodity posts as before", len(post) == 1)
     # a multisell: an item that is not a commodity, three auctions
     _, S = fresh_world()
     S.set("status", 1)

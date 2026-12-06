@@ -382,6 +382,8 @@ WC.AuctionPlan = function()
 	return sorted
 end
 WC.AuctionAsking = function(key, each) if each then ASK[key] = each end return ASK[key] end
+BIDS = {}
+WC.AuctionBid = function(key, copper) if copper ~= nil then BIDS[key] = copper or nil end return BIDS[key] end
 WC.AuctionMark = function(key, how) MARKS[key] = how end
 WC.AuctionVisit = function() return {} end
 WC.AuctionUnits = function(key, n) if n then UNITS[key] = n end return UNITS[key] end
@@ -740,6 +742,42 @@ pad.triangle()
 out.sell_trail = header()
 out.sell_page = rows()
 out.sell_page_item = ITEM()
+-- an item sold a listing at a time has a Starting bid on its Sell page: none unless set; right sets it
+-- to the buyout, left none again; set coin by coin it is never over the buyout
+do
+	local kept = PLAN
+	PLAN = { { key = "g1", id = 9999, link = "cinch-owl", name = "Bandit Cinch of the Owl", q = 1, p = 500, post = true, commodity = false } }
+	tool:Home()
+	tool:Push(tool.items[2].go)
+	tool.chosen = "sell:g1"
+	tool:Draw()
+	pad.triangle()
+	local keys = {}
+	for _, it in ipairs(tool.items) do keys[#keys + 1] = it.key end
+	local function bidRow() for _, it in ipairs(tool.items) do if it.key == "bid" then return it end end end
+	local said = { table.concat(keys, ","), bidRow().right }
+	tool.chosen = "bid"
+	tool:Draw()
+	pad.move(1, 0)
+	said[#said + 1] = tostring(BIDS.g1) .. "=" .. bidRow().right
+	pad.move(-1, 0)
+	said[#said + 1] = tostring(BIDS.g1) .. "=" .. bidRow().right
+	pad.cross()
+	pad.move(0, 1)
+	local fewer = tostring(BIDS.g1)
+	pad.move(0, -1)
+	pad.move(0, -1)
+	said[#said + 1] = fewer .. ">" .. tostring(BIDS.g1)
+	pad.circle()
+	out.sell_bid = table.concat(said, "|")
+	BIDS = {}
+	PLAN = kept
+	tool:Home()
+	tool:Push(tool.items[2].go)
+	tool.chosen = "sell:4234"
+	tool:Draw()
+	pad.triangle()
+end
 out.sell_first = tool.chosen
 pad.move(1, 0) -- the price, a place up the ladder
 out.page_up = WC.AuctionAsking("4234")
@@ -2997,6 +3035,8 @@ def main():
     want("triangle on a row names its Sell page", o["more_words"], "Set up")
     want("the trail in a Sell page", o["sell_trail"], "Counter  >  Sell  >  Heavy Leather")
     want("a Sell page's rows", o["sell_page"], "price,units,length,post")
+    want("an item's Sell page: a Starting bid, none; right the buyout, left none; set by coin never over the buyout", o["sell_bid"],
+         "price,bid,length,post|none|500=500c|nil=none|400>500")
     want("a page of one item names its own for the panel: a kind's Sell page its bag item's link", o["sell_page_item"], "L4234")
     want("a commodity's Buy page its item", o["buy_page_item"], "item:4234")
     want("its ladder in a low panel: the far rungs one counted line", o["buy_ladder_low"], "true of 2: 2 more prices")

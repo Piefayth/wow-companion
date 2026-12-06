@@ -8,7 +8,10 @@
 -- takes no copper, the deposit is named and affordable, the throttle is ready. The
 -- price against the cheapest other listing is a fact said with the post, never a
 -- refusal; with no look under 3 minutes old the press looks and the next one posts.
--- m.Can(item, units, each, length) is the one question of whether a press would do anything now
+-- An item that is not a commodity may be posted with a starting bid (the press's last argument, copper
+-- a unit as the buyout is, from 1c up to the buyout; Blizzard's sell frame's bid, PostItem's fourth
+-- argument): the house then takes bids from it. What sells by quantity takes none.
+-- m.Can(item, units, each, length, bid) is the one question of whether a press would do anything now
 -- (post, confirm a warning, or read the house first): true, or false and why in a word ("Not here",
 -- "Busy", "Reading", "Gold"...). A page asks it for its row and the press asks it first (both are
 -- `ready`, below), so the two cannot disagree.
@@ -116,7 +119,7 @@ function P.New(g)
 		end
 		-- the name, as an invoice names what sold (a reader of the record matches them)
 		g.note("posted", { post = p.n, auction = auctionID, id = p.id, name = p.link:match("%[(.-)%]"), units = units,
-			each = p.each, length = p.length, deposit = deposit, by = p.by })
+			each = p.each, bid = p.bid, length = p.length, deposit = deposit, by = p.by })
 		g.send("AUCTION_POSTED", auctionID, p.id, p.length, units, p.by)
 		if m.post == p and p.made >= (p.total or 1) then
 			finish(p, "created", ("Posted %s x%d at %s each for %s (deposit %s)%s."):format(p.link, p.units,
@@ -131,8 +134,8 @@ function P.New(g)
 			p.link, g.warning()))
 	end
 
-	local function same(p, item, units, each, length)
-		return (item == p.id or item == p.link) and units == p.units and each == p.each and length == p.length
+	local function same(p, item, units, each, length, bid)
+		return (item == p.id or item == p.link) and units == p.units and each == p.each and length == p.length and bid == p.bid
 	end
 
 	-- What a press of this post would do now: item an itemID or an item link, units, each (copper a
@@ -141,11 +144,11 @@ function P.New(g)
 	-- press would make it: { confirm = p } (the house's warning, answered by this same post), or { loc,
 	-- info, link, commodity, deposit, available, look (its fresh look; nil: the press reads the house
 	-- first) }
-	local function ready(item, units, each, length)
+	local function ready(item, units, each, length, bid)
 		if not g.open() then return nil, "Not here", "Open the auction house first.", "the house is not open" end
 		local p = m.post
 		if p and p.state == "warned" then
-			if same(p, item, units, each, length) then return { confirm = p } end
+			if same(p, item, units, each, length, bid) then return { confirm = p } end
 			return nil, BUSY, ("%s waits on the house's warning: press that post again to post it anyway; closing the house drops it."):format(p.link)
 		end
 		if p then
@@ -178,6 +181,18 @@ function P.New(g)
 		if each % 100 ~= 0 and not g.ah.SupportsCopperValues() then
 			return nil, "Whole silver", ("%s: this house takes whole silver, not %s."):format(link, g.coins(each)), "whole silver only"
 		end
+		if bid ~= nil then
+			if commodity then
+				return nil, "No bid", ("%s sells by quantity: the house takes no starting bid for it."):format(link), "no starting bid on what sells by quantity"
+			end
+			if type(bid) ~= "number" or bid < 1 or bid ~= math.floor(bid) or bid > each then
+				return nil, "No bid", ("%s: a starting bid of %s is not from 1c up to the buyout, %s."):format(link, tostring(bid), g.coins(each)),
+					"starting bid not from 1c up to the buyout"
+			end
+			if bid % 100 ~= 0 and not g.ah.SupportsCopperValues() then
+				return nil, "Whole silver", ("%s: this house takes whole silver, not a bid of %s."):format(link, g.coins(bid)), "whole silver only"
+			end
+		end
 		if not g.lengths()[length] then
 			return nil, "No length", ("%s: length %s is not 1, 2 or 3."):format(link, tostring(length)), "length is 1, 2 or 3"
 		end
@@ -195,18 +210,18 @@ function P.New(g)
 		end
 		return { loc = loc, info = info, link = link, commodity = commodity, deposit = deposit, available = can, look = look }
 	end
-	function m.Can(item, units, each, length)
-		local r, why = ready(item, units, each, length)
+	function m.Can(item, units, each, length, bid)
+		local r, why = ready(item, units, each, length, bid)
 		return r ~= nil, why
 	end
 	-- a post the house has not answered (one its warning holds waits on the player, not the house)
 	function m.Sending() return m.post ~= nil and m.post.state ~= "warned" end
 
 	-- the press
-	function m.Press(item, units, each, length, silent)
+	function m.Press(item, units, each, length, silent, bid)
 		quiet = silent == true
 		by = g.by and g.by()
-		local r, _, refusal, failure = ready(item, units, each, length)
+		local r, _, refusal, failure = ready(item, units, each, length, bid)
 		if not r then
 			if m.post then step(m.post, "pressed", { state = m.post.state }) end
 			return refuse(item, refusal, failure)
@@ -216,7 +231,7 @@ function P.New(g)
 			advance(p, "confirmed")
 			step(p, "confirmed")
 			if p.commodity then g.ah.ConfirmPostCommodity(p.loc, p.length, p.units, p.each)
-			else g.ah.ConfirmPostItem(p.loc, p.length, p.units, nil, p.each) end
+			else g.ah.ConfirmPostItem(p.loc, p.length, p.units, p.bid, p.each) end
 			return
 		end
 		if not g.ah.IsThrottledMessageSystemReady() then
@@ -234,17 +249,17 @@ function P.New(g)
 		end
 		local said, cheapest = fact(g, each, l)
 		p = { id = info.itemID, link = link, loc = loc, units = units, each = each, length = length, deposit = deposit,
-			commodity = commodity, state = "sent", at = g.now(), n = g.serial(), by = by,
+			commodity = commodity, state = "sent", at = g.now(), n = g.serial(), by = by, bid = bid,
 			total = not commodity and units > 1 and units or nil }
 		m.post = p
-		step(p, "sent", { name = link:match("%[(.-)%]"), units = units, each = each, length = length, deposit = deposit,
+		step(p, "sent", { name = link:match("%[(.-)%]"), units = units, each = each, bid = bid, length = length, deposit = deposit,
 			commodity = commodity, stack = info.stackCount, available = r.available, cheapest = cheapest and cheapest.each, cheapestUnits = cheapest and cheapest.units,
 			lookAt = l.at })
 		say(("Posting %s x%d: %s; deposit %s, %s."):format(link, units, said, g.coins(deposit), g.lengths()[length]))
 		g.send("AUCTION_POST")
 		local needs
 		if commodity then needs = g.ah.PostCommodity(loc, length, units, each)
-		else needs = g.ah.PostItem(loc, length, units, nil, each) end -- the buyout is per unit
+		else needs = g.ah.PostItem(loc, length, units, bid, each) end -- the bid and the buyout are per unit
 		if needs and m.post == p then
 			step(p, "warned", { by = "return" })
 			warned(p)

@@ -6,8 +6,9 @@
 -- An item posts when the bags' verdict is auction (WC.BagsEval.Verdict: never
 -- junk, keep, an upgrade, or held for a quest in the log) and it passes
 -- WC.BagsEval.Worth; at the house, one whose deposit it will not name stays.
+-- WC.AuctionBid(key, copper) is a kind's starting bid this visit (false: none again), set on its Sell page.
 -- WC.AuctionCanPost(entry) is whether a press would post that entry of the plan now: true, nil, its
--- price | false, why in a word ("Not taken", "Held", "No price", else the post path's own,
+-- price, its starting bid | false, why in a word ("Not taken", "Held", "No price", else the post path's own,
 -- WC.Trade.CanPost); Sell asks it for its rows and WCAuctionPost asks it first.
 -- WCAuctionPost(key) posts one kind (nil: the plan's first worth posting) at the asking price
 -- Sell set for it (WC.AuctionAsking), else the house's price, one
@@ -33,6 +34,12 @@ local posted = {} -- kind -> true: posted this visit
 -- this visit's posts as they ended, newest last: { link, q, each, ok } (Sell's POSTED THIS VISIT);
 -- the asking price each kind was set to on Sell (left and right along the ladder), kind -> each
 local visit, asking = {}, {}
+-- a kind's starting bid this visit, set on its Sell page (copper a unit; nil: none, a buyout alone)
+local bids = {}
+function WC.AuctionBid(key, copper)
+	if copper ~= nil then bids[key] = copper or nil end
+	return bids[key]
+end
 -- the player's own for a kind this visit, set on its Sell page: how many a post lists, and its
 -- length (1..3); nil: the plan's
 local units, lasts = {}, {}
@@ -80,7 +87,7 @@ events:SetScript("OnEvent", function(_, event)
 	E.house = open and WC.House.Here() or nil
 	wipe(failed)
 	wipe(posted)
-	if open then wipe(visit) wipe(asking) wipe(marks) wipe(units) wipe(lasts) end
+	if open then wipe(visit) wipe(asking) wipe(marks) wipe(units) wipe(lasts) wipe(bids) end
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
 
@@ -224,20 +231,20 @@ function WC.AuctionCanPost(e)
 	-- to a kept item as "Post anyway")
 	if not e.post then return false, e.unpriced and "No price" or "Held" end
 	local each = asking[e.key] or e.p
-	local ok, why = WC.Trade.CanPost(e.link, e.q, each, e.length)
+	local ok, why = WC.Trade.CanPost(e.link, e.q, each, e.length, bids[e.key])
 	if not ok then return false, why end
-	return true, nil, each
+	return true, nil, each, bids[e.key]
 end
 function WCAuctionPost(key)
 	local e
 	for _, x in ipairs(WC.AuctionPlan()) do
 		if key == nil and x.post or key ~= nil and x.key == key then e = x break end
 	end
-	local ok, why, each = WC.AuctionCanPost(e)
+	local ok, why, each, bid = WC.AuctionCanPost(e)
 	if not ok then return WC.Say(("Post: %s."):format(e and ("%s: %s"):format(e.link, why) or why)) end
 	sent = { link = e.link, q = e.q, each = each }
 	-- quiet: the page it is pressed on says each state of the post itself (WC.Trade.Posting)
-	WCAHPost(e.link, e.q, each, e.length, true)
+	WCAHPost(e.link, e.q, each, e.length, true, bid)
 end
 
 -- the player's terms, on the settings page
