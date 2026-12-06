@@ -154,7 +154,7 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     row's one action: the search box types), circle out, square is the guide (one owner over `WC.Aim`): the cursor's thing's places (its spots, reached within a window's
     reach; the areas apart from them and where it moves, Sure then Weakly, reached by walking out of one unseen; a cell of unwalked
     ground, reached once walked; and the fog's cells across its open edge, each reached standing within `G.REACH` / 2 of
-    its middle, `GD.unknown`), the first rank first (its own places and Sure, then Weakly, then the open edge's cells), the nearest not reached first and then the next; outside an area the arrow at its
+    its middle, `GD.unknown`), by rank (its spots, then its areas and Sure, then Weakly, then the open edge's cells), the nearest not reached first and then the next, a record that the player reached it (spoke to it, killed or looted it) letting go at once; outside an area the arrow at its
     shape's nearest point, inside it the arrow gives way (`WC.Aim.Hold`, never the middle) and one line says "you're in its
     area, N yd across"; its nameplate appearing (`R.UnitNpc`) says "<name> in view" and reaches every place within the
     plates' reach; none left, it lets go; with the mouse rows are hovered (the preview follows) and clicked, the trail's "<" and

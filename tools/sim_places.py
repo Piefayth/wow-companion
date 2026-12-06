@@ -10,7 +10,7 @@ walking in and out of a building, three orphans of one ID wandering a quarter (o
 back as a new life), and a crowd standing by the bank. The game is sensed only as measured
 (player/research/plate-triangulation-results.md): a plate comes near 41.2 yd and goes near 40.3,
 each a little blurred; interaction distances 1 and 4 a sharp ring at the creature's own 27.5 to
-29.6 yd, 2 and 3 at 9.5; plates flicker out and back inside their reach (height, and what the
+29.6 yd, 2 and 3 at 9.5; a 30 yd spell's range from 0.8 to 3.7 yd past it, each reading its own; plates flicker out and back inside their reach (height, and what the
 probe could not name: many edges were not distance); the client's culling drops every plate and
 shows it again within a tenth of a second now and then; everything polled every 0.2 s as Edges.lua
 does, the path an "at" each half second the player has moved 0.5% of the map (Path.lua), times
@@ -24,7 +24,8 @@ together and Sure alone: their 4 yd squares):
   all      the same over every second of each life between its first and last sighting
   drawn    the yards drawn over the yards it truly stood in over those seconds (1.0 is exact)
 and every case the solver once got wrong (CASES) is run by tools/test_sim_places.py, which fails
-when a standing creature's true places are not all drawn, while seen or over its lives; a moving one's
+when a standing creature's true places are not all drawn, while seen or over its lives, or it is called
+moved; a moving one's
 tiers have their recall said (Places' T.Tiers: what its readings bound, never a guarantee).
 """
 import math
@@ -47,6 +48,9 @@ PATH_PERIOD, PATH_MOVED = 0.5, 5  # Path.lua: seconds between looks, thousandths
 # measured (plate-triangulation-results.md): plates come at 41.2, go at 40.3, sd of the blur unmeasured
 COME, GO, BLUR = 41.2, 40.3, 0.5
 RING2 = 9.5
+# a spell's range (the one rung, Edges.lua's "rungs"): within it from up to this far past its maximum, each
+# reading its own, the least and most read past one on the real journal's lives read standing still (2026-12-05)
+RUNG, RANGE_PAST = 30.0, (0.8, 3.7)
 FLICKER = 1 / 90.0  # a shown plate going short of its reach, per second (run 7: several a minute near walls)
 CULL = 1 / 240.0  # the client's culling, per second
 WALK, RUN = 2.5, 7.0
@@ -107,7 +111,7 @@ class Life:
         self.npc, self.guid, self.mover = npc, guid, mover
         self.born, self.dies, self.offset = born, dies, offset
         self.ring1 = ring1
-        self.shown, self.bits, self.back = False, None, None
+        self.shown, self.bits, self.back, self.within = False, None, None, None
         self.number = {}  # session -> its life number there
 
     def alive(self, t):
@@ -190,6 +194,8 @@ def journal(lua, seed, minutes, sessions=2):
         t0 = t
         head = dict(HEADER, time=start + int(t0))
         write(head, t0, t0)
+        rungs = lua.table_from({1: lua.table_from({"spell": 9001, "min": 0, "max": RUNG})})
+        lines.append(M.Line(lua.table_from({"kind": "rungs", "rows": rungs}), 0))
         number = 0
         last_at, next_look = None, t0
         for l in lives:
@@ -213,6 +219,7 @@ def journal(lua, seed, minutes, sessions=2):
                 cx, cy, moving = l.at(t)
                 d = math.hypot(cx - px, cy - py)
                 bits = (9 if d <= l.ring1 + r.gauss(0, 0.1) else 0) | (6 if d <= RING2 + r.gauss(0, 0.1) else 0)
+                within = 1 if d <= RUNG + r.uniform(*RANGE_PAST) else 0
                 speed = WALK if moving else 0.0
 
                 def edge(kind, near, dead=False):
@@ -222,7 +229,8 @@ def journal(lua, seed, minutes, sessions=2):
                         l.number[s] = number
                         write({"kind": "life", "life": number, "npc": l.npc, "guid": l.guid}, t, t0)
                     write(dict(CALM, kind="edge", edge=kind, npc=l.npc, life=l.number[s], near=near, dead=dead,
-                               loading=False, map=MAP, x=x, y=y, ms=ms, speed=speed, runspeed=RUN), t, t0)
+                               loading=False, map=MAP, x=x, y=y, ms=ms, speed=speed, runspeed=RUN, range={9001: within}), t, t0)
+                    l.within = within
                 if not alive:
                     if l.shown:
                         l.shown = False
@@ -243,6 +251,8 @@ def journal(lua, seed, minutes, sessions=2):
                     elif bits != l.bits:
                         l.bits = bits
                         edge("near", bits)
+                    elif within != l.within:
+                        edge("range", bits)
                 elif d <= COME + r.gauss(0, BLUR) and (l.back is None or t >= l.back):
                     l.shown, l.bits, l.back = True, bits, None
                     edge("in", bits)
@@ -351,19 +361,20 @@ def run(seed, minutes, sessions=2, quiet=False):
     rows = []
     for name, npc, kind, _ in things:
         npcs = [npc] if npc != 900 else [900 + q for q in range(6)]
-        sq_all, sq_sure, ats, ata = set(), set(), [], []
+        sq_all, sq_sure, ats, ata, moved = set(), set(), [], [], False
         for n in npcs:
             a_s, a_a = truth(things, seen, n, S)
             ats += a_s
             ata += a_a
-            sq, _, sure = drawn(lua, G, T, f, m, n)
+            sq, p, sure = drawn(lua, G, T, f, m, n)
             sq_all |= sq
             sq_sure |= sure
-        rows.append((name, kind, score(sq_all, ats, ata) + (len(sq_all),), score(sq_sure, ats, ata) + (len(sq_sure),)))
+            moved = moved or bool(p.moved)
+        rows.append((name, kind, score(sq_all, ats, ata) + (len(sq_all),), score(sq_sure, ats, ata) + (len(sq_sure),), moved))
     if not quiet:
         print("seed %d, %d minutes, %d sessions, %d journal lines" % (seed, minutes, sessions, text.count("\n") + 1))
         print("%-11s %-6s | Sure + Weakly: seen  all   drawn  sq | Sure: seen  all   drawn  sq" % ("creature", "kind"))
-        for name, kind, (a, b, c, n), (sa, sb, sc, sn) in rows:
+        for name, kind, (a, b, c, n), (sa, sb, sc, sn), _ in rows:
             print("%-11s %-6s |                %4.2f  %4.2f  %5.1f %4d |       %4.2f  %4.2f  %5.1f %4d" % (name, kind, a, b, c, n, sa, sb, sc, sn))
     return rows
 
@@ -376,8 +387,12 @@ def main(argv):
     if argv and argv[0] == "--test":
         bad = []
         for seed, minutes in CASES:
-            for name, kind, (seen_share, all_share, drawn_x, _), (s_seen, s_all, s_x, _) in run(seed, minutes, quiet=True):
+            for name, kind, (seen_share, all_share, drawn_x, _), (s_seen, s_all, s_x, _), moved in run(seed, minutes, quiet=True):
                 if kind == "stands":
+                    # a standing creature never moved: its readings lie within the margins measured (T.RANGE's
+                    # too narrow called Lumak, a trainer, a mover, 2026-12-05)
+                    if moved:
+                        bad.append("seed %d, %d min, %s: standing, called moved" % (seed, minutes, name))
                     # a standing creature's every true place drawn, while seen and over each life
                     for what, share in (("seen", seen_share), ("all", all_share)):
                         if share == share and share < 0.99:

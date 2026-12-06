@@ -561,7 +561,7 @@ C.OnRecord(function(rec, time, character)
 			if rowSaid[key] then restale[pk] = { e = e, map = tonumber(pk:match(":(%-?%d+)$")), key = pk } end
 		end
 	end
-	if REACHED[rec.kind] and C.BookGuide and C.BookGuide.cur and C.BookGuide.cur.key == key then C.BookGuide.step() end
+	if REACHED[rec.kind] and C.BookGuide and C.BookGuide.cur and C.BookGuide.cur.key == key then C.BookGuide.found() end
 end)
 
 -- The wait (the player, 2026-12-04: "the loading process providing no feedback hurts"; then "why
@@ -5346,16 +5346,17 @@ end
 -- arrow points for the Compendium. A thing's places are its spots (reached within a window's reach,
 -- T.WINDOW), the areas it may stand in apart from them and where it moves, Sure then Weakly (each
 -- reached by walking out of it again without seeing it), or a cell of ground never walked (reached once
--- walked); the first rank first (its own places and Sure, then Weakly, then these), nearest first in
--- each: the cells across where its Weakly ground's edge is open (UI.openEdge,
--- as made for its occupancy when its map was shown; each reached standing within G.REACH / 2 of its
--- middle, half a cell's diagonal, so the look covers it whole: where it may walk unseen is where to
--- look next). The
+-- walked: the cells across where its Weakly ground's edge is open, UI.openEdge, as made for its
+-- occupancy when its map was shown; each reached standing within G.REACH / 2 of its middle, half a
+-- cell's diagonal, so the look covers it whole: where it may walk unseen is where to look next). By
+-- rank, nearest first in each: its spots (where it stands), then its areas and Sure, then Weakly, then
+-- those cells; an area round a spot never takes the arrow off the spot (Lumak's, 2026-12-05). The
 -- guide goes to the nearest place not yet reached this session (by the distance to its edge), and
 -- moves on to the next nearest when that one is reached or the thing's nameplate appears there;
--- with none left it lets go (the player, 2026-12-04, via Dev: aiming at a creature known only by an
--- area, or one that roams or has several spots, was "not useful": it pointed at an area's edge and
--- let go inside). An area is its true shape (T.Shape: every point its records allow, never the
+-- with none left it lets go, and at once when a record says the player reached the thing (spoke to
+-- it, killed or looted it: REACHED, GD.found) (the player, 2026-12-04, via Dev: aiming at a creature
+-- known only by an area, or one that roams or has several spots, was "not useful": it pointed at an
+-- area's edge and let go inside). An area is its true shape (T.Shape: every point its records allow, never the
 -- circle round it). Outside one the arrow points at its nearest point (taken as the place is
 -- chosen); inside it the arrow gives way (the aim held with no point, WC.Aim.Hold: never the area's
 -- middle, where nothing need stand), and a line says so once ("you're in its area, 60 yd across").
@@ -5374,11 +5375,11 @@ local GD = { frame = CreateFrame("Frame") }
 local function guidePlaces(placed)
 	local out = {}
 	if not placed then return out end
-	for _, p in ipairs(placed.spots) do out[#out + 1] = { kind = "spot", x = p.x, y = p.y, r = T.WINDOW } end
-	for _, p in ipairs(B.Apart(placed)) do out[#out + 1] = { kind = "area", x = p.x, y = p.y, shape = p.shape } end
+	for _, p in ipairs(placed.spots) do out[#out + 1] = { kind = "spot", x = p.x, y = p.y, r = T.WINDOW, rank = 1 } end
+	for _, p in ipairs(B.Apart(placed)) do out[#out + 1] = { kind = "area", x = p.x, y = p.y, shape = p.shape, rank = 2 } end
 	-- where it may be while it moves: Sure first, then Weakly (each walked out of once, searched)
-	if placed.sure then out[#out + 1] = { kind = "area", shape = placed.sure } end
-	if placed.weak then out[#out + 1] = { kind = "area", shape = placed.weak, rank = 2 } end
+	if placed.sure then out[#out + 1] = { kind = "area", shape = placed.sure, rank = 2 } end
+	if placed.weak then out[#out + 1] = { kind = "area", shape = placed.weak, rank = 3 } end
 	return out
 end
 GD.places = guidePlaces
@@ -5396,7 +5397,7 @@ function GD.unknown(g)
 	for cell in pairs(v and v.cells or {}) do keys[#keys + 1] = cell end
 	table.sort(keys)
 	for _, cell in ipairs(keys) do
-		g.places[#g.places + 1] = { kind = "ground", unknown = true, cell = cell, r = 0, rank = 3,
+		g.places[#g.places + 1] = { kind = "ground", unknown = true, cell = cell, r = 0, rank = 4,
 			x = (cell % m.cols + 0.5) * G.CELL, y = (math.floor(cell / m.cols) + 0.5) * G.CELL }
 	end
 	return true
@@ -5462,8 +5463,8 @@ end
 -- the nearest place not reached from the player (by its edge; 0 inside), else the first not reached;
 -- the place already gone to wins a tie (standing in two overlapping areas, the guide stays with the
 -- one it was taking the player to)
--- the place to go to: of those not reached, the first rank's (its own places and Sure, then Weakly,
--- then its open edge's ground), nearest first
+-- the place to go to: of those not reached, the first rank's (its spots, then its areas and Sure,
+-- then Weakly, then its open edge's ground), nearest first
 local function nearest(g, px, py)
 	local best, bd, br
 	for i, p in ipairs(g.places) do
@@ -5479,6 +5480,14 @@ function GD.stop()
 	GD.frame:SetScript("OnUpdate", nil)
 	GD.frame:UnregisterAllEvents()
 	if WC.Aim.Holds("compendium") then WC.Aim.Release("compendium") end
+end
+-- a record that says the player reached the thing (REACHED: spoke to it, killed or looted it): found,
+-- said once, and the aim let go
+function GD.found()
+	local g = GD.cur
+	if not g then return end
+	say(("%s: you're there"):format(g.name))
+	GD.stop()
 end
 -- the guide's state again: what is reached, the place to go to, the arrow
 function GD.step()

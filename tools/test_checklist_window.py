@@ -1255,6 +1255,26 @@ do
 	elseif WEST then
 		problem("planted creature 13 is not two spots")
 	end
+	-- A spot inside an area of the same thing (Lumak, 2026-12-05: a trainer's window spot inside the
+	-- Sure ground of a life read moving): the arrow goes to the spot first, though the area's edge is
+	-- nearer; and a record that the player reached it (its trainer window) lets the aim go at once
+	if e13 then
+		local sx, sy = m.w / 2, m.h / 2
+		local around = C.Grid.Shape({ { x = sx + 30, y = sy, lo = 0, hi = 60 } }, sx + 30, sy, 60)
+		stand(sx - 100, sy)
+		SAID = {}
+		GD.start({ e = e13, map = MAP, name = "Thirteen", placed = { spots = { { x = sx, y = sy, r = 2 } }, areas = {}, sure = around } })
+		if not (GD.cur and GD.cur.target == 1) then problem("the guide at a spot inside an area went to place %s, not the spot", tostring(GD.cur and GD.cur.target))
+		else
+			stand(sx, sy)
+			if not WC.Aim.Holds("compendium", "npc:13") then problem("the guide let go at the spot with its area not searched") end
+			HARVEST_ON({ kind = "trainer", npc = 13, map = MAP, x = sx / m.w * 1000, y = sy / m.h * 1000 })
+			frames(1)
+			if GD.cur or WC.Aim.Holds("compendium") then problem("the guide held on after the player opened the thing's window") end
+			if not said("Thirteen: you're there") then problem("the guide, the thing's window open, did not say so (said %s)", table.concat(SAID, " | ")) end
+		end
+		GD.stop()
+	end
 	if WEST and (GUIDED or 0) < 2 then problem("the guide's area and spots were not both walked through") end
 	if WEST and (HEATED or 0) < 1 then problem("the guide never walked an area's heat") end
 	C_Map.GetPlayerMapPosition = was

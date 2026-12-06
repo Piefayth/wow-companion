@@ -24,9 +24,12 @@ HarvestChecklist.Places = T
 -- read 9.5 on one creature, their spread across kinds unmeasured and taken as 1's (2.1 either way)
 T.NEAR = { { 26.4, 30.6 }, { 7.4, 11.6 }, { 7.4, 11.6 }, { 26.4, 30.6 } }
 -- a spell's range (Harvest's edge `range`, its rungs line's yards) changes this far past its
--- maximum: 0.6 to 1.8 yd on three spells (the creature's combat reach, most likely), widened by half
--- a yard each way for the kinds unmeasured
-T.RANGE = { 0.1, 2.3 }
+-- maximum: 0.6 to 1.8 yd on three spells on the plate probe (the creature's combat reach, most
+-- likely); on the real journal (2026-12-05: the 355 lives whose every edge read them standing still,
+-- each at the point deepest inside its bounds) the 2,639 readings within a range lay at most 3.7 yd
+-- past it (its 99.9th percentile 2.4), the 1,049 beyond one at least 0.8 past it: the most read is
+-- the upper margin (2.3 called Lumak, a trainer who never moves, a creature that moved by 0.14 yd)
+T.RANGE = { 0.1, 3.7 }
 -- yards past the plates' reach (the header's nameplateMaxDistance) a creature with a plate may stand,
 -- measured on the plate probe's runs with the reach at 45 (every edge with a truth, out of a fight, past
 -- every interaction distance): an untargeted plate (Harvest's edge mine false, schema 22) went at 50.9
