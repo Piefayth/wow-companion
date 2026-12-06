@@ -721,7 +721,12 @@ function C.BookFinding()
 	return false
 end
 function C.BookFacts() return book end
--- the names the page asked the game for: an answer for one of them redraws the page
+-- the names the page asked the game for: an answer for one of them redraws the page. An item is
+-- asked for once by whoever wants it first (a row, the index, the item's page): true while the game
+-- may still send it, "failed" once the game has said it cannot (ITEM_DATA_LOAD_RESULT, false), which
+-- ends the wait for every asker: nothing asks for it again and nothing is drawn or indexed again for
+-- it (cleared at its answer, the index's waiting entry asked for it again and was answered again,
+-- the window shut too)
 local askedItems, askedQuests = {}, {}
 -- an item's name in its quality's colour; nil while the game has not sent it (asked for, once)
 local function itemName(id)
@@ -2940,7 +2945,7 @@ function M.itemRows(id)
 	local rows = {}
 	local lines = R.ItemTip(id)
 	if #lines == 0 then
-		M.askedItems[id] = true
+		M.askedItems[id] = M.askedItems[id] or true
 		return rows
 	end
 	rows[1] = { note = "", tip = lines, key = "it:tip" }
@@ -7484,14 +7489,15 @@ do
 	names:RegisterEvent("QUEST_LOG_UPDATE")
 	names:SetScript("OnEvent", function(_, event, id, success)
 		if event == "ITEM_DATA_LOAD_RESULT" then
+			-- an item that came: its index entries and rows again, and the page; one the game cannot
+			-- send ends the wait for every asker (askedItems, above)
+			if not success then
+				if askedItems[id] then askedItems[id] = "failed" end
+				return
+			end
 			FX.arrived(FX.waitItem, id)
 			MK.arrived(id)
-			-- the answer ends the wait: an item that came draws the page again; one the game cannot
-			-- send draws nothing (drawn, it was asked for again, answered again, every 0.2 s)
-			if askedItems[id] then
-				askedItems[id] = nil
-				if success then soon() end
-			end
+			if askedItems[id] then soon() end
 		elseif event == "QUEST_DATA_LOAD_RESULT" then
 			FX.arrived(FX.waitQuest, id)
 			if askedQuests[id] then soon() end

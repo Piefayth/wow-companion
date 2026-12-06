@@ -2159,6 +2159,8 @@ local function coloured()
 	local data = tip("item:159", nil, nil, true)
 	for i, line in ipairs(data.lines) do
 		line.leftColor = line.leftText:find("^Requires") and { r = 1, g = 0.125, b = 0.125 } or { r = 1, g = 1, b = 1 }
+		-- a red that is not the game's own (a hair off it) is no requirement's
+		if line.leftText:find("^%+5 Agility") then line.leftColor = { r = 1, g = 0.13, b = 0.125 } end
 		if line.rightText then line.rightColor = { r = 1, g = 1, b = 1 } end
 	end
 	return data
@@ -2191,6 +2193,9 @@ end
 local red = false
 for _, l in ipairs(whole) do if l.left == "Requires Level 20" and l.red then red = true end end
 if not red then problems[#problems + 1] = "nothing hidden: a requirement in the game's red is not marked" end
+for _, l in ipairs(whole) do
+	if l.left == "+5 Agility" and l.red then problems[#problems + 1] = "nothing hidden: a line a hair off the game's red is marked a requirement" end
+end
 -- C_Item.GetItemInfo's answers, each hidden in turn, then all
 local NAMES = { [1] = "name", [4] = "level", [7] = "kind", [9] = "slot", [10] = "picture", [11] = "vendor price" }
 for i = 1, 11 do
@@ -2862,6 +2867,31 @@ do
 	asks, loads = 0, 0
 	answer(false)
 	if asks ~= 0 or loads ~= 0 then problem("an item the game cannot send: its answer drew the page and asked again (%d reads, %d asks)", asks, loads) end
+	-- and the index: an entry waiting on an item's name asks for it once; the game's answer that it
+	-- cannot send it ends that wait for good (the entry indexed again asked again, answered again,
+	-- with the window shut too)
+	do
+		local FX = C.BookFind
+		local waiting, any = nil, 0
+		for id in pairs(FX.waitItem) do waiting = waiting or id any = any + 1 end
+		if not waiting then
+			problem("no index entry waits on an item's name: the failed load's test reads nothing")
+		else
+			local asked = 0
+			local was = C_Item.RequestLoadItemDataByID
+			C_Item.RequestLoadItemDataByID = function(id, ...) if id == waiting then asked = asked + 1 end return was(id, ...) end
+			for round = 1, 3 do
+				for _, f in ipairs(FRAMES) do
+					local on = f.scripts and f.scripts.OnEvent
+					if on and f.events and f.events.ITEM_DATA_LOAD_RESULT then on(f, "ITEM_DATA_LOAD_RESULT", waiting, false) end
+				end
+				for _, e in pairs(FX.waitItem[waiting] or {}) do FX.mark(e) end
+				frames(60)
+			end
+			C_Item.RequestLoadItemDataByID = was
+			if asked ~= 0 then problem("an item the game cannot send was asked for %d times more by the index", asked) end
+		end
+	end
 	C.BookRedraw()
 	frames(1)
 	asks, loads = 0, 0

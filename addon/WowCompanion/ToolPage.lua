@@ -312,9 +312,9 @@ function WC.ToolPage(p, home, name, messages, events)
 		itemMore:SetShown(to < most)
 	end
 	itemArea:EnableMouseWheel(true)
-	-- the pointer gone from the item's area and off the body: no row is hovered
-	itemArea:EnableMouse(true)
-	itemArea:SetScript("OnLeave", function()
+	-- the pointer gone off the body (from a row, the gap or the panel): no row is hovered
+	body:SetMouseMotionEnabled(true)
+	body:SetScript("OnLeave", function()
 		if tool.hovered and not body:IsMouseOver() then
 			tool.hovered = nil
 			tool:Later()

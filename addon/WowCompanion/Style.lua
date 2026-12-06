@@ -2606,7 +2606,9 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			if -s.y + s.h >= lo then
 				nr = nr + 1
 				local row = self.rows[nr] or makeRow()
-				row.entry = e
+				-- painted, and where, before it is filled: what fills it may ask whether it is in sight
+				row.entry, row.at = e, i
+				self.painted[i] = row
 				if self.fill then self.fill(row, e, i) end
 				layRow(row, e, i, indent)
 				-- a hairline under each row, none under a run's last (its container's foot), a
@@ -2652,13 +2654,10 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 	-- whether any of a painted row lies in the view itself (rows are painted a view's height past it
 	-- each way, so one shown may be out of sight)
 	function list:Seen(row)
-		for i, r in pairs(self.painted) do
-			if r == row then
-				local s = self.tops[i]
-				return -s.y + s.h > (self.at or 0) and -s.y < (self.at or 0) + (self.h or 0)
-			end
-		end
-		return false
+		local i = row.at
+		if not (i and self.painted[i] == row) then return false end
+		local s = self.tops[i]
+		return -s.y + s.h > (self.at or 0) and -s.y < (self.at or 0) + (self.h or 0)
 	end
 	-- the row painted for the entry whose key is key, if it is in view
 	function list:RowOf(key)

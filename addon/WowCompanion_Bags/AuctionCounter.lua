@@ -365,15 +365,20 @@ local SET_UP
 
 local selling = { id = "selling", title = "Sell", empty = "Nothing to sell",
 	icon = function() return SELLING_ICON end }
+-- the plan a draw of Sell reads: built for the band (drawn first) and handed to the rows of the same
+-- draw, which build their own when none was (one build a draw)
+local sellPlan
 function selling.head()
+	sellPlan = WC.AuctionPlan()
 	local n, total = 0, 0
-	for _, e in ipairs(WC.AuctionPlan()) do
+	for _, e in ipairs(sellPlan) do
 		if e.post then n, total = n + 1, total + (WC.AuctionAsking(e.key) or e.p) * e.q end
 	end
 	return gold(), n > 0 and ("%d to post   %s"):format(n, money(total)) or "None to post"
 end
 function selling.items()
-	local plan = WC.AuctionPlan()
+	local plan = sellPlan or WC.AuctionPlan()
+	sellPlan = nil
 	-- each row under its own heading: grouped by what the heading says (the plan's order is by post,
 	-- worth and value, in which a blocked kind with no price stood among the unpriced, under NO PRICE)
 	local runs = { post = {}, unpriced = {}, held = {} }
@@ -650,6 +655,8 @@ local function none(lines) lines[#lines + 1] = { text = "none", kind = "dim" } e
 -- line = fn(item) -> its line, pictured (its lines carry a picture: taller than a row), total (a
 -- line after it: a sum on its rule) } ... }. In the table's rows (ToolPage's TableFit): the first
 -- label 2 with a table's titles under it, each later label 1.75, a total 1 and its rule's room.
+-- A panel too low for every label with a line under it (the window at its least) says each run as
+-- its label and how many it holds, one line a run, as many runs as it has lines for.
 local function layRuns(lines, runs)
 	local fits, gap, pictured = tool:TableFit()
 	local shown = {}
@@ -667,6 +674,16 @@ local function layRuns(lines, runs)
 		for i = 2, #runs do if shown[i] > shown[most] then most = i end end
 		if shown[most] == 0 then break end
 		shown[most] = shown[most] - 1
+	end
+	if rows() > fits then
+		lines.cols, lines.striped = nil, nil
+		local used = 0
+		for i, r in ipairs(runs) do
+			used = used + (i > 1 and 1.75 or 1)
+			if i > 1 and used > fits then break end
+			lines[#lines + 1] = { text = r.label, kind = "head", value = WC.Style.Count(#r.items) }
+		end
+		return
 	end
 	for i, r in ipairs(runs) do
 		lines[#lines + 1] = { text = r.label, kind = "head", cols = i == 1 and lines.cols ~= nil or nil }

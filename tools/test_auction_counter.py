@@ -1275,25 +1275,38 @@ do
 		local detail, high0, faults = tool.detail, tool.detail:GetHeight(), {}
 		local plan, built = WC.AuctionPlan, 0
 		WC.AuctionPlan = function() built = built + 1 return plan() end
-		for high = 240, 640, 20 do
+		-- from the panel the window's least size leaves (180 high: about 60) up
+		for high = 60, 640, 20 do
 			detail:SetHeight(high)
 			tool.chosen = "selling"
 			built = 0
 			tool:Draw()
 			if high == 240 then out.front_plans = built end
-			local lowest, seen, shownPosts, shownHeld = 0, {}, 0, 0
+			local lowest, seen, shownPosts, shownHeld, mores = 0, {}, 0, 0, {}
 			for _, r in ipairs(REGIONS) do
 				if r.parent == detail and r.kind == "FontString" and r.shown and r.points[1] and r.points[1][2] == detail and (r.text or "") ~= "" then
 					local y = r.points[1][5] or 0
 					if y - 16 < -high then faults[#faults + 1] = ("%d: %s under the foot"):format(high, r.text) end
 					seen[r.text] = true
+					if r.text:find("^%d+ more$") then mores[#mores + 1] = r.text end
 					if r.text:find("^Post %d") then shownPosts = shownPosts + 1 end
 					if r.text:find("^Held %d") then shownHeld = shownHeld + 1 end
 				end
 			end
-			if not (seen["TO POST"] and seen["NOT TO POST"]) then faults[#faults + 1] = high .. ": a run's label not in sight" end
-			if shownPosts < 12 and not seen[(12 - shownPosts) .. " more"] then faults[#faults + 1] = high .. ": TO POST cut and not said" end
-			if shownHeld < 12 and not seen[(12 - shownHeld) .. " more"] then faults[#faults + 1] = high .. ": NOT TO POST cut and not said" end
+			-- each run cut says its own count: a "more" a run (two of the same words when both leave as
+			-- many out), or, in a panel too low for lines under labels, each label with how many it holds
+			table.sort(mores)
+			local want = {}
+			if shownPosts < 12 then want[#want + 1] = (12 - shownPosts) .. " more" end
+			if shownHeld < 12 then want[#want + 1] = (12 - shownHeld) .. " more" end
+			table.sort(want)
+			local folded = #mores == 0 and seen["12"]
+			if not seen["TO POST"] then faults[#faults + 1] = high .. ": TO POST not in sight" end
+			if high >= 100 and not seen["NOT TO POST"] then faults[#faults + 1] = high .. ": NOT TO POST not in sight" end
+			if not folded and table.concat(mores, ",") ~= table.concat(want, ",") then
+				faults[#faults + 1] = ("%d: says %s, leaves out %s"):format(high, table.concat(mores, ","), table.concat(want, ","))
+			end
+			if folded and (shownPosts > 0 or shownHeld > 0) then faults[#faults + 1] = high .. ": counts on the labels and lines under them" end
 			if high >= 400 and (shownPosts == 0 or shownHeld == 0) then faults[#faults + 1] = high .. ": a run with none shown in a tall panel" end
 		end
 		WC.AuctionPlan = plan
@@ -1317,7 +1330,7 @@ do
 		for i = 1, 12 do errs[i] = { id = 100 + i, text = "Errand " .. i, done = { bought = { item = 4234, count = 5, got = 2 } } } end
 		WC.Errands.AtHouse = function() return errs end
 		for _, door in ipairs({ { "buying", { "MANY", "WANTED" } }, { "inbox", { "SOLD", "BOUGHT" } }, { "errands", { "OPEN" } } }) do
-			for high = 240, 640, 40 do
+			for high = 60, 640, 20 do
 				detail:SetHeight(high)
 				tool.chosen = door[1]
 				tool:Draw()
@@ -1330,7 +1343,7 @@ do
 					end
 				end
 				for _, label in ipairs(door[2]) do
-					if not seen[label] then others[#others + 1] = ("%s %d: %s not in sight"):format(door[1], high, label) end
+					if high >= 240 and not seen[label] then others[#others + 1] = ("%s %d: %s not in sight"):format(door[1], high, label) end
 				end
 				if high == 240 and more == 0 then others[#others + 1] = door[1] .. ": a low panel cut nothing, or did not say so" end
 			end
@@ -1521,9 +1534,15 @@ do
 	HOVER = tool.itemArea
 	tool:Draw()
 	local kept = tostring(tool.hovered)
+	-- off the body from the item's area, and straight from the gap: the body says so, none hovered
 	HOVER = nil
-	tool.itemArea.scripts.OnLeave(tool.itemArea)
-	out.hover_area = gap .. " " .. kept .. " " .. tostring(tool.hovered)
+	tool.body.scripts.OnLeave(tool.body)
+	local left = tostring(tool.hovered)
+	tool.hovered, HOVER = "item:2318", tool.body
+	tool:Draw()
+	HOVER = nil
+	tool.body.scripts.OnLeave(tool.body)
+	out.hover_area = gap .. " " .. kept .. " " .. left .. " " .. tostring(tool.hovered)
 	HOVER = row
 end
 tool.hovered = nil
@@ -2115,6 +2134,13 @@ for _, it in ipairs(tool.items) do if not recentKey and it.key:match("^recent:%d
 tool.chosen = recentKey
 tool:Draw()
 out.front_tip = recentKey and TIP(tool.list:RowOf(recentKey)) or "no recent row"
+do
+	local sets = GameTooltip.sets
+	tool:Draw()
+	tool.list:Paint()
+	tool:Draw()
+	out.front_tip_again = ("%d %s"):format(GameTooltip.sets - sets, recentKey and TIP(tool.list:RowOf(recentKey)) or "none")
+end
 -- the floating tooltip goes as its row does: a scroll that takes the lit row from the view, the page hidden
 do
 	local sc = tool.page.scroll
@@ -3129,7 +3155,7 @@ def main():
          o["panel_layout"], "held")
     want("the walk met an item whole, one scrolled and a panel with no room for one", o["panel_layout_seen"], "true true true")
     want("a scrolled item's place is its own: the next item begins at its top", o["item_scroll_next"], "true then 0")
-    want("the pointer on the item's area keeps the hovered row's item; gone from it, none", o["hover_area"], "item:2318=item:2318 item:2318 nil")
+    want("the pointer on the item's area keeps the hovered row's item; gone from it, none", o["hover_area"], "item:2318=item:2318 item:2318 nil nil")
     want("the item block laid again: nothing of the last lay stays", o["tip_relaid"], "clean")
     want("another panel laid after the item's: nothing of its block stays", o["tip_left_behind"], "clean")
     want("a posted row lit: its item in the panel, no tooltip floating", (o["posted_item"], o["posted_floats"]), ("item:2318", "hidden"))
@@ -3224,6 +3250,7 @@ def main():
     want("the panel's item back on a row of the shelf", o["again_tip"], True)
     want("a recent row on Buy's front has its item's tooltip", o["front_tip"], "item:" + str(o["front_tip"]).split(":")[-1])
     want("the cursor on a row with no item: no tooltip", o["no_item_tip"], "hidden")
+    want("draws and a repaint that change nothing set the tooltip no more times", o["front_tip_again"], "0 " + str(o["front_tip"]))
     want("a scroll taking the front's lit row just out of sight takes its tooltip", o["scrolled_tip"], "hidden, its row still painted")
     want("a pixel of it back in sight, the tooltip is its row's again", o["scrolled_back_tip"], o["front_tip"])
     want("scrolled far off, none", o["scrolled_far_tip"], "hidden")
