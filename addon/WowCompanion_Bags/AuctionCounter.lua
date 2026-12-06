@@ -1,7 +1,7 @@
 -- The Counter tab, the place of every service (player/research/window-information-design-2026-12-04.md,
 -- section 3; the player, 2026-12-06: "no Mail tab"): a counter, then a conveyor. Its front is doors in
 -- the order a visit goes, each with the count that says whether it needs opening: AT THE HOUSE Scan,
--- Sell, Posts, Buy; AT THE MAILBOX Inbox and Send (MailPlaces.lua); Errands. A door whose service
+-- Sell, Posts, Bids, Buy; AT THE MAILBOX Inbox and Send (MailPlaces.lua); Errands. A door whose service
 -- is not here is dim (the player: "services you can't use at that moment should grey out"), never
 -- hidden, so the list keeps its shape; it still opens where reading is useful (Posts, Buy's reads,
 -- the Inbox as last read), nothing inside pressing there. Every row that presses asks its press's own
@@ -513,6 +513,55 @@ function yours.panel(t, item)
 	t:Lines(lines)
 end
 
+-- Bids ----------------------------------------------------------------------------------------------
+-- The player's bids as the house last listed them (WC.Trade.Bids: Market asks the house as it opens
+-- and after each bid taken; away, the list as last read, its age in the band): the auctions the
+-- player's bid still leads under LEADING, those another's bid is over under OUTBID, each the item
+-- with the high bid. Cross is the item's Buy page, where its auction is bid on again or bought.
+-- Beside a row: whose the high bid is, the least the next may be, the buyout, the time left, and the
+-- item itself.
+local BID_ICON = [[Interface\Icons\INV_Misc_Coin_04]]
+local bidsPlace = { id = "bids", title = "Bids", empty = "None", icon = function() return BID_ICON end }
+local function bidsRead() return T().Bids(house()) end
+-- the list's rows that name their item, the player's first: -> leading, outbid
+local function bidRuns()
+	local read = bidsRead()
+	local leading, outbid = {}, {}
+	for _, b in ipairs(read and read.rows or {}) do
+		if b.id then
+			local run = b.mine and leading or outbid
+			run[#run + 1] = b
+		end
+	end
+	return leading, outbid
+end
+function bidsPlace.head()
+	local read = bidsRead()
+	return gold(), read and ago(read.at) or "never read"
+end
+function bidsPlace.items()
+	local out = {}
+	for k, run in ipairs({ bidRuns() }) do
+		for i, b in ipairs(run) do
+			out[#out + 1] = { key = "bid:" .. b.auctionID, name = itemName(b.id) or WAIT, right = money(b.bid or 0),
+				icon = C_Item.GetItemIconByID(b.id), tip = b.link or "item:" .. b.id, b = b, go = X.BuyPlace(b.id),
+				label = i == 1 and (k == 1 and "LEADING" or "OUTBID") or nil }
+		end
+	end
+	return out
+end
+function bidsPlace.panel(t, item)
+	local b = item and item.b
+	if not b then return t:Lines({}) end
+	local lines = { { text = "High bid", value = money(b.bid or 0) },
+		{ text = b.mine and "Yours" or "Another's", kind = b.mine and "good" or "bad" } }
+	if b.minBid then lines[#lines + 1] = { text = "Least bid", value = money(b.minBid) } end
+	if (b.buyout or 0) > 0 then lines[#lines + 1] = { text = "Buyout", value = money(b.buyout) } end
+	local band = b.left and _G["AUCTION_TIME_LEFT" .. (b.left + 1)]
+	if band then lines[#lines + 1] = { text = "Left", value = band } end
+	t:Lines(lines)
+end
+
 -- Errands -------------------------------------------------------------------------------------------
 -- the open errands done at the house (WowCompanion_Errands' AtHouse, OptionalDeps: none without it): a
 -- buy or a post (a scan's is the Scan door's own); each its errand's own press (Errands' PressOf: its
@@ -614,6 +663,15 @@ function counter.items()
 		right = post > 0 and money(about) or nil, icon = SELLING_ICON, go = selling, dim = not here }
 	out[#out + 1] = { key = "yours", name = "Posts", detail = #mine > 0 and table.concat(mine, ", ") or "none",
 		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = not here }
+	-- the player's bids as the house last listed them: how many lead, how many are outbid, the gold on
+	-- those that lead
+	local leading, outbid = bidRuns()
+	local bidding, onBids = {}, 0
+	for _, b in ipairs(leading) do onBids = onBids + (b.bid or 0) end
+	if #leading > 0 then bidding[#bidding + 1] = ("%d leading"):format(#leading) end
+	if #outbid > 0 then bidding[#bidding + 1] = ("%d outbid"):format(#outbid) end
+	out[#out + 1] = { key = "bids", name = "Bids", detail = #bidding > 0 and table.concat(bidding, ", ") or "none",
+		right = onBids > 0 and money(onBids) or nil, icon = BID_ICON, go = bidsPlace, dim = not here }
 	-- its count as its siblings': what other addons offer and what errands want (a door with no line
 	-- under its name stood thinner than the rest, the player, 2026-12-05)
 	local offered, wanted, asks = 0, #X.wanted(), {}
@@ -880,6 +938,17 @@ function behind.yours(lines)
 	end
 	if #sold > 1 then lines[#lines + 1] = { text = "Total", value = money(coming), kind = "title" } end
 end
+function behind.bids(lines)
+	itemTable(lines, "bid")
+	local function line(b) return itemLine(b.id, nil, nil, money(b.bid or 0)) end
+	local leading, outbid = bidRuns()
+	local sum = 0
+	for _, b in ipairs(leading) do sum = sum + (b.bid or 0) end
+	local runs = { { label = "LEADING", items = leading, pictured = true, line = line,
+		total = #leading > 1 and { text = "Total", value = money(sum), kind = "title" } or nil } }
+	if #outbid > 0 then runs[2] = { label = "OUTBID", items = outbid, pictured = true, line = line } end
+	layRuns(lines, runs)
+end
 function behind.buying(lines)
 	itemTable(lines, "limit")
 	local function line(o) return itemLine(o.id, nil, o.units, o.limit and money(o.limit) or nil) end
@@ -925,7 +994,7 @@ if WC.Companion and WC.Companion.AddTab then
 		-- what the tab's places show changes with the plans, the purchases and posts, the reads, the
 		-- errands (Buy's wanted), the house, the mail, the bags (Sell's rows) and the gold
 		tool = WC.ToolPage(p, counter, "Counter",
-			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AH_LOOK", "AH_CANCEL", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN",
+			{ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AH_LOOK", "AH_BIDS", "AH_CANCEL", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN",
 				"ERRANDS_CHANGED", "MAIL_TAKE", "MAIL_SEND", "MAIL_COMMAND" },
 			{ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
 				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",

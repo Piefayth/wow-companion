@@ -436,6 +436,7 @@ WC.Trade = {
 	Browsed = function() return OPEN and BROWSED or {} end,
 	Posting = function() return POSTING end, Posted = function() return POSTED end, PostRefusal = function() return REFUSAL end,
 	Listings = function() return LISTINGS or {} end,
+	Bids = function() return BIDS_READ end,
 	Pending = function() return PENDING end, Refusal = function() return nil end,
 	CancelPurchase = function(why) CANCELLED = why end,
 	Me = function() return "Test Character" end, Record = function() return RECORD or {} end,
@@ -1274,6 +1275,47 @@ do
 	WC.AuctionBuying.Offer("NOTHING", function() return {} end)
 	WC.AuctionBuying.Offer("ON OFFER", function() return { { id = 2318, units = 4, limit = 150 } } end)
 	out.sell_table, out.buy_table, out.collect_table = tableOf("selling"), tableOf("buying"), tableOf("inbox")
+	-- the Bids door: the house's list of the player's bids as last read (a row with no item named left out)
+	do
+		local function door() for _, it in ipairs(tool.items) do if it.key == "bids" then return it end end end
+		tool:Draw()
+		out.bids_none = ("%s|%s"):format(door().detail, tostring(door().right))
+		AUCTION_TIME_LEFT3 = "Long"
+		BIDS_READ = { at = NOW - 120, rows = {
+			{ auctionID = 503, id = 2318, bid = 90, minBid = 95, mine = false },
+			{ auctionID = 501, id = 9999, link = "cinch-owl", bid = 120, minBid = 125, buyout = 900, left = 2, mine = true },
+			{ auctionID = 504, bid = 5, mine = true },
+			{ auctionID = 502, id = 4234, bid = 300, minBid = 305, mine = true } } }
+		tool:Draw()
+		out.bids_door = ("%s|%s"):format(door().detail, tostring(door().right))
+		out.bids_behind = tableOf("bids")
+		tool:Push(door().go)
+		local rows = {}
+		for _, it in ipairs(tool.items) do
+			rows[#rows + 1] = ("%s%s %s %s"):format(it.key, it.label and ("[" .. it.label .. "]") or "", it.name, tostring(it.right))
+		end
+		out.bids_rows = table.concat(rows, ",") .. "|" .. tostring(select(2, tool:Top().head(tool)))
+		local function beside(key)
+			local real, said = tool.Lines, {}
+			tool.Lines = function(self, lines)
+				for _, l in ipairs(lines) do said[#said + 1] = tostring(l.text) .. (l.value and ("=" .. l.value) or "") end
+				return real(self, lines)
+			end
+			tool.chosen = key
+			tool:Draw()
+			tool.Lines = real
+			return table.concat(said, "|")
+		end
+		out.bids_panel = beside("bid:501") .. "|" .. tostring(ITEM())
+		out.bids_panel_outbid = beside("bid:503")
+		tool.chosen = "bid:501"
+		tool:Draw()
+		pad.cross()
+		out.bids_go = tool:Top().id
+		tool:Home()
+		BIDS_READ = nil
+		tool:Draw()
+	end
 	-- a read moved a price under the rule: nothing is to post, and the door and its panel say what Sell
 	-- holds and why (the door said "none" over two rows held back: the player, 2026-12-06, "sellable item
 	-- in bags but nothing on Sell or To post"); on Sell every bag item is a row under a heading
@@ -2884,7 +2926,17 @@ def main():
 
     for m in str(o["misfits"] or "").splitlines():
         problems.append("fit: " + m)
-    want("the Counter's doors, in a visit's order, Errands last", o["counter"], "scan,selling,yours,buying,inbox,send,errands")
+    want("the Counter's doors, in a visit's order, Errands last", o["counter"], "scan,selling,yours,bids,buying,inbox,send,errands")
+    want("the Bids door with no list read: none", o["bids_none"], "none|nil")
+    want("the Bids door: how many lead, how many are outbid, the gold on those that lead", o["bids_door"], "2 leading, 1 outbid|420c")
+    want("behind it: each run, the leading's total", o["bids_behind"],
+         "striped units,bid|LEADING|@Bandit Cinch[nil 120c]|@Heavy Leather[nil 300c]|Total=420c|OUTBID|@Light Leather[nil 90c]")
+    want("its page: the leading, then the outbid, each its item and high bid, its age in the band", o["bids_rows"],
+         "bid:501[LEADING] Bandit Cinch 120c,bid:502 Heavy Leather 300c,bid:503[OUTBID] Light Leather 90c|2 min ago")
+    want("beside a bid: whose it is, the least next, the buyout, the time left; its item in the block", o["bids_panel"],
+         "High bid=120c|Yours|Least bid=125c|Buyout=900c|Left=Long|cinch-owl")
+    want("beside one outbid: another's", o["bids_panel_outbid"], "High bid=90c|Another's|Least bid=95c")
+    want("cross on a bid is its item's Buy page", o["bids_go"], "buy:9999")
     want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX,ERRANDS")
     want("Errands: the house's errands, each its state or why it failed, its own press", o["errands"],
          "errand:1[1 of 2 bought~nil~true],errand:2[2 of 5 bought~/run WCAHBuy(4234, 3)~true],"
