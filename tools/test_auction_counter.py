@@ -652,19 +652,19 @@ do
 	local real, said = tool.Lines, nil
 	tool.Lines = function(self, lines) said = lines return real(self, lines) end
 	-- a panel tall enough for the whole table, then one too short for it
-	local fit = tool.LinesFit
-	tool.LinesFit = function() return 30 end
+	local fit = tool.TableFit
+	tool.TableFit = function() return 30, 0.36 end
 	tool:Home()
 	tool.chosen = "yours"
 	tool:Draw()
 	local whole = said
-	tool.LinesFit = function() return 12 end
+	tool.TableFit = function() return 12, 0.36 end
 	tool:Draw()
 	local cut = {}
 	for _, l in ipairs(said or {}) do if l.kind == "dim" or l.kind == "title" then cut[#cut + 1] = tostring(l.text) .. (l.value and "=" .. l.value or "") end end
 	out.up_cut = table.concat(cut, "|")
 	said = whole
-	tool.LinesFit = fit
+	tool.TableFit = fit
 	tool.Lines = real
 	local t = {}
 	local function said1(c) if type(c) == "table" then return c[1] .. "*" end return tostring(c) end

@@ -70,7 +70,13 @@ local tools = {}
 -- a line of the reason: its words at the left, its value in a column, a lit wash; a ladder's line
 -- (count): its price, its count in a column of its own, then its bar on a track of its own
 local LIGHT, LIGHT_OFF = 22, 0.4 -- a light in the header band: its box, and how faint when off
-local COL_GAP, TABLE_PAD = 12, 8 -- a table's columns apart; its words in from its container's edge
+local COL_GAP, TABLE_PAD = 18, 8 -- a table's columns apart; its words in from its container's edge
+-- A table with columns has more air than a panel's plain lines (at their pitch its rows read
+-- "a little cramped", the player's first look, 2026-12-06): TABLE_AIR over and under a row's words
+-- (its band that tall), and TABLE_GAP of room over a line with a rule (a header after the first, a
+-- total), the rule in the middle of it.
+local TABLE_AIR, TABLE_GAP = 5, 10
+local TABLE_PITCH = 16 + 2 * TABLE_AIR + 2
 local function lineParts(parent)
 	local f = { left = S.Font(parent, S.FONT.row), right = S.Font(parent, S.FONT.row) }
 	f.left:SetJustifyH("LEFT")
@@ -216,6 +222,8 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- how many lines the panel holds at a line's pitch (a place cuts what matters least to fit:
 	-- Sell's ladder its far rungs, so what the post pays never falls off the panel)
 	function tool:LinesFit() return math.floor(detail:GetHeight() / LINE_PITCH) end
+	-- the same for a table's rows, and what a ruled line's room costs of one
+	function tool:TableFit() return detail:GetHeight() / TABLE_PITCH, TABLE_GAP / TABLE_PITCH end
 	function tool:Lines(list)
 		-- the chart over the lines takes the height they leave (a third of the panel, it left the
 		-- panel's lower half empty): the lines laid, then the chart sized and the lines laid under it;
@@ -352,7 +360,10 @@ function WC.ToolPage(p, home, name, messages, events)
 				local font = kind == "dim" and S.FONT.caption or S.FONT.row
 				f.left:SetFontObject(font)
 				local lead = x0 + pad + (l.count and 10 or 0)
-				if tabled and not boxTop then boxTop = y + 6 end
+				local air = cols and TABLE_AIR or 3
+				local ruled = l.rule or (cols and kind == "title")
+				if ruled then y = y - TABLE_GAP end
+				if tabled and not boxTop then boxTop = y + air + 3 end
 				if l.icon then
 					f.icon:ClearAllPoints()
 					f.icon:SetPoint("CENTER", parent, "TOPLEFT", lead + 9, y - 9)
@@ -400,7 +411,7 @@ function WC.ToolPage(p, home, name, messages, events)
 					end
 				end
 				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())
-				local top, bottom = y + 3, y - h - 3
+				local top, bottom = y + air, y - h - air
 				-- a striped table's every other line is banded inside the container's frame; a line
 				-- may say for itself (its `band`: a table whose rows stand under headers of their
 				-- own bands each header's rows afresh); a total never: a rule over it, as over a
@@ -415,9 +426,9 @@ function WC.ToolPage(p, home, name, messages, events)
 					f.stripe:SetSize(block - 2 * px, top - bottom)
 					f.stripe:Show()
 				end
-				if l.rule or (cols and kind == "title") then
+				if ruled then
 					f.rule:ClearAllPoints()
-					f.rule:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + pad, top)
+					f.rule:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + pad, top + TABLE_GAP / 2)
 					f.rule:SetSize(block - 2 * pad, S.Pixel(parent))
 					f.rule:Show()
 				end
@@ -444,7 +455,7 @@ function WC.ToolPage(p, home, name, messages, events)
 					f.mark:Show()
 				end
 			end
-			y = y - h - (kind == "title" and 12 or LINE_PITCH - 16)
+			y = y - h - (kind == "title" and 12 or (cols and kind ~= "head") and (2 * TABLE_AIR + 2) or LINE_PITCH - 16)
 		end
 		closeBox(y + 2)
 		for j = boxes + 1, #tableBoxes do tableBoxes[j]:Hide() end

@@ -585,19 +585,23 @@ function behind.yours(lines)
 			p.units = p.units + a.units
 		end
 	end
-	-- what the panel has room for: the label and its titles, the total and a line for what is left out
-	local room, up, left = tool:LinesFit() - 4 - (#sold > 0 and 2 * #sold + (#sold > 1 and 2 or 1) or 0), 0, 0
+	-- what the panel has room for, in the table's rows: the label and its titles, the total and a
+	-- line for what is left out, the sold run; a header after the first costs its room too
+	local fits, gap = tool:TableFit()
+	local room, up, left = fits - 4 - (#sold > 0 and 2 * #sold + (#sold > 1 and 2 or 1) + gap * #sold or 0), 0, 0
+	local used = 1
 	lines[#lines + 1] = { text = "UP", kind = "head", cols = true }
 	if #items == 0 then none(lines) end
 	local headers = 0
 	for _, of in ipairs(items) do
 		table.sort(of, function(a, b) return a.each < b.each end)
-		local shown = #lines + 1 + #of <= room
+		local shown = used + 1 + #of + gap <= room
 		local sum = 0
 		for _, p in ipairs(of) do sum = sum + p.each * p.units end
 		up = up + sum
 		if shown then
 			headers = headers + 1
+			used = used + 1 + #of + (headers > 1 and gap or 0)
 			lines[#lines + 1] = { text = itemName(of.id) or WAIT, icon = C_Item.GetItemIconByID(of.id),
 				value = #of > 1 and money(sum) or nil, rule = headers > 1, band = false }
 			for i, p in ipairs(of) do
