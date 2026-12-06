@@ -426,16 +426,17 @@ return keys
 # The data addons' atoms: each record split by tabs into fields, a field by ";" into rows, a row by
 # "," into parts, a part by "/" into slots; and a part whose every value in the data is one word
 # (letters only: a window's name, a side) each word apart ("f8.p1=merchant"); counted over the data,
-# with up to SAMPLE records of each. A table of the pack holding no strings (its imports) is no data
+# with up to SAMPLE records of each (and 40 to try when those parse it into nothing). A table of the pack holding no strings (its imports) is no data
 # of records.
 ATOMS = r"""
 local SAMPLE = ...
 local out = {}
 local function count(name, id)
 	local a = out[name]
-	if not a then a = { n = 0, ids = {} } out[name] = a end
+	if not a then a = { n = 0, ids = {}, more = {} } out[name] = a end
 	a.n = a.n + 1
 	if #a.ids < SAMPLE then a.ids[#a.ids + 1] = id end
+	if #a.more < 40 then a.more[#a.more + 1] = id end
 end
 local function each(prefix, t)
 	for table, records in pairs(t) do
@@ -574,13 +575,13 @@ return function(a, b, path) local out = {} diff(a, b, path, out) return out end
 PARSER = {
     "eglink:npc": "Npc", "eglink:object": "Object", "eglink:quest": "Quest", "eglink:vendor": "Vendor",
     "eglink:trainer": "Trainer", "eglink:loot": "Loot", "eglink:route": "Routes", "eglink:item": "Item",
-    "eglink:flight": "Flight", "eglink:lootOf": "LootOf", "eglink:builds": "Source", "eglink:zoneQuests": "QuestsOn",
+    "eglink:flight": "Flight", "eglink:lootOf": "LootOf", "eglink:builds": "Source", "eglink:zoneQuests": "QuestsOn", "eglink:itemName": "ItemName", "droptables:itemName": "ItemName",
     "droptables:mob": "Drops",
     "droptables:item": "Item",
 }
 # the Claims functions a consumer calls, each answer a proxy
 ANSWERS = ["Npc", "Object", "Quest", "Vendor", "Trainer", "Loot", "Drops", "Item", "Routes", "Master", "Flight", "LootOf",
-           "Source", "DropSource", "CREDITS", "QuestsOn"]
+           "Source", "DropSource", "CREDITS", "QuestsOn", "ItemName", "ItemIds"]
 
 
 def atom(shape):
@@ -625,7 +626,11 @@ def claims_reads():
         source, name = table.split(":")
         data = packs[source][name]
         changed = set()
-        for id in lua_list(atoms[shape].ids):
+        # SAMPLE records, and more while none of them parses it into anything (a field another
+        # source's answers first for most records: an item's name both packs give)
+        for i, id in enumerate(lua_list(atoms[shape].more)):
+            if i >= 3 and changed:
+                break
             s = data[id]
             clear()
             before = ask(fn, id)
@@ -814,6 +819,8 @@ def things(table, id, Cl):
         out.append(("npc:%s" if name == "mob" else "item:%s") % id)
     elif name in ("npc", "vendor", "trainer", "flight"):
         out.append("npc:%s" % id)
+    elif name == "itemName":
+        out.append("item:%s" % id)
     elif name in ("object", "quest", "item"):
         out.append("%s:%s" % (name, id))
     elif name == "route":

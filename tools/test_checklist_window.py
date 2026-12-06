@@ -277,7 +277,7 @@ C_Item = { GetItemNameByID = function(id) return id % 2 == 0 and ("Ware " .. id)
 	GetItemInfoInstant = function(id) return id, ({ "Consumable", "Trade Goods", "Weapon" })[id % 3 + 1] end }
 C_Spell = { GetSpellName = function(id) return "Lesson " .. id end, GetSpellTexture = function() return 1 end }
 C_CurrencyInfo = { GetCoinTextureString = function(c) return c .. "c" end }
-C_CreatureInfo = { GetCreatureTypeInfo = function(id) return ({ [1] = { name = "Beast" }, [7] = { name = "Humanoid" } })[id] end,
+C_CreatureInfo = { GetCreatureTypeInfo = function(id) return ({ [1] = { name = "Beast" }, [7] = { name = "Humanoid" }, [10] = { name = "Not specified" } })[id] end,
 	GetClassInfo = function(id) return id == 1 and { className = "Warrior" } or nil end }
 C_TradeSkillUI = { GetTradeSkillDisplayName = function(line) return line == 165 and "Leatherworking" or nil end }
 C_QuestLine = { GetQuestLineInfo = function(q, map) if q == 5 then return { questLineName = "Line A" } end end }
@@ -1757,7 +1757,7 @@ def planted(lua, M):
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
         {"kind": "dialog", "what": "banker", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
         dict(sighted(3, 300, 700), ctype=7, uclass=1, pvp=True), dict(sighted(4, 700, 700), ctype=99, uclass=99),
-        sighted(6, 150, 500, reaction=2, attack=True),
+        dict(sighted(6, 150, 500, reaction=2, attack=True), ctype=10),
         # creature 4's plate came (its life's "in" edge, within interaction distances 1 and 4, past 2
         # and 3): it is known by an area alone; the player stood there a while with its plate up (its
         # heat: where it was, of the looks)
@@ -1794,7 +1794,8 @@ def planted(lua, M):
         {"kind": "loot", "window": "mine", "src": "object", "id": 31, "map": MAP, "x": 480, "y": 460, "items": {104: 2}},
         {"kind": "dialog", "what": "merchant", "src": "npc", "id": 8, "map": MAP, "x": 520, "y": 520},
         {"kind": "vendor", "npc": 8, "map": MAP, "x": 520, "y": 520, "reaction": 5,
-         "rows": [{"item": 200 + i, "price": 5 + i, "stack": 5 if i == 0 else 1, "stock": -1, "usable": True} for i in range(30)]},
+         "rows": [dict({"item": 200 + i, "price": 5 + i, "stack": 5 if i == 0 else 1, "stock": -1, "usable": True},
+                       **({"purchasable": False, "queststart": True} if i == 1 else {})) for i in range(30)]},
         # creature 7, two lives seen over times that overlap, each within every interaction
         # distance of two places 38 yd apart: it moved (where it roams), at least 2 seen at once
         {"kind": "life", "life": 1, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000A"},
@@ -1949,7 +1950,14 @@ local m = MAP
 CompendiumEGLink.npc[900] = "Claimed Vendor\tGeneral Goods\tH\t30\t30\t0\tHumanoid\tblackMarketAuctioneer;merchant;trainer\t" .. m .. ",550,560\t\t\t1\t\t1\t3\t\tH5"
 -- its ware priced at three standings (friendly, ours by its reaction H5, cheaper), its lesson needing
 -- Leatherworking (line 165) 15
-CompendiumEGLink.vendor[900] = "i159,5,,,30/27/25//,\t1\t3"
+-- (limited, 7 at most in stock, and costing two of item 2589 and ten of currency 5 besides coin)
+CompendiumEGLink.vendor[900] = "i159,5,1,7,30/27/25//,i2589x2+c5x10\t1\t3"
+-- the items the index names, by the client's names (the pack's, from its ItemSparse)
+CompendiumEGLink.itemName = { [159] = "Claimed Cloth", [2589] = "Claimed Clam Bag" }
+-- creatures 3 and 4 seen by us too: theirs a Beast (ours a Humanoid, named, and one the game names
+-- nothing for)
+CompendiumEGLink.npc[3] = "Seen Three\t\t\t5\t5\t0\tBeast\t\t\t\t\t\t\t1\t1\t\t"
+CompendiumEGLink.npc[4] = "Seen Four\t\t\t5\t5\t0\tBeast\t\t\t\t\t\t\t1\t1\t\t"
 CompendiumEGLink.trainer[900] = "2153,0,165,15,/50///;2094,34,40,1,////\t1\t3"
 CompendiumEGLink.npc[901] = "Claimed Wolf\t\t\t10\t12\t1\tBeast\t\t\t\t\t\t\t1\t2\t" .. m .. ",400,400;" .. m .. ",420,410\tH2"
 CompendiumEGLink.npc[8] = "Seen Vendor\t\tH\t30\t30\t0\tHumanoid\tmerchant;binder\t" .. m .. ",520,520\t\t\t1\t\t1\t4\t\tH5"
@@ -1987,7 +1995,7 @@ CompendiumEGLink.flight[8] = "6"
 CompendiumEGLink.route[5] = "6,100////,95,5-6,1,2"
 -- Forever Drop Tables' counts (tools/data/droptables_pack.py's fields): the wolf 901 too, 2 of its 10
 -- corpses from the beta; 902 a creature only they counted, killed in one cell of their grid, skinned
-CompendiumDropTables = { mob = {}, item = {}, repo = "valcheffnet/DropTables", commit = "c0ffee", built = 0, submissions = 1,
+CompendiumDropTables = { mob = {}, item = {}, itemName = { [2934] = "Wolf Pelt" }, repo = "valcheffnet/DropTables", commit = "c0ffee", built = 0, submissions = 1,
 	imports = { { id = "blackthornes-mit", name = "A beta harvest", licence = "MIT" } },
 	credit = "Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables; CC BY-SA 4.0" }
 CompendiumDropTables.mob[901] = "10	12	10,9,8,50,6	159,3,3			" .. m .. ",1260,10	" .. m .. ",10	2,10"
@@ -2128,6 +2136,28 @@ B.Add(book, { kind = "unit", via = "target", npc = 8, level = 30, reaction = 6, 
 if M.standingWith(8) ~= 6 then problem("our newer reaction to the seen vendor not taken: %s", tostring(M.standingWith(8))) end
 local _, ours = rowsOf("npc:8", "Sells")
 if not ours:find("item:200=5c for 5", 1, true) then problem("the seen vendor's Sells: a ware of five %s", ours) end
+if not ours:find("item:201=6c  not buyable then  starts a quest", 1, true) then problem("the seen vendor's Sells, a ware not buyable that starts a quest: %s", ours) end
+-- others' ware: what it costs besides coin and its stock
+local _, theirWares = rowsOf("npc:900", "Sells (others)")
+if not theirWares:find("Honored 25c for 5  2 |T1:0|t  10 |T1:0|t  limited, 7", 1, true) then problem("the claimed vendor's ware, its costs and stock: %s", theirWares) end
+-- an item only others' records name is found by its name, a row to its own page (Drop Tables' too)
+local FX = C.BookFind
+while C.BookNav:Depth() > 1 do UI.pop() end
+for _, case in ipairs({ { "claimed cloth", 159 }, { "wolf pelt", 2934 } }) do
+	FX.search(case[1])
+	for _ = 1, 200 do
+		frames(1)
+		if not FX.job and FX.built then break end
+	end
+	local found
+	for _, l in ipairs(FX.top or {}) do if l.item == case[2] then found = l end end
+	if not found then problem("searching %q found no item %d (%d matches)", case[1], case[2], FX.n or 0) end
+	local row
+	for _, it in ipairs(UI.items) do if it.key == "item:" .. case[2] then row = it end end
+	if not (row and row.dim and row.go and row.go.key == "item:" .. case[2]) then problem("searching %q: no dim row to item %d's page", case[1], case[2]) end
+	FX.search("")
+	frames(1)
+end
 -- the claimed vendor's prices, all named (no standing of ours) and each for its stack of five; its
 -- lessons' needs, a level and a rank each by its skill line's name, a line the game does not name
 -- its rank alone; its black market a service; a zone's fishing a way of its own, Luremaster's apart
@@ -2176,6 +2206,13 @@ if ours3 ~= "cr:level=5,cr:type=Humanoid,cr:uclass=Warrior,cr:pvp=flagged" then 
 -- a type or class the game does not name: no row, never its number
 local _, ours4 = rowsOf("npc:4", "Creature")
 if ours4 ~= "cr:level=5" then problem("creature 4's Creature, its type and class unnamed: %s", ours4) end
+-- type 10 ("Not specified") is no row; theirs only where our row shows nothing
+local _, ours6 = rowsOf("npc:6", "Creature")
+if ours6 ~= "cr:level=5" then problem("creature 6's Creature, of type 10: %s", ours6) end
+local _, theirs3 = rowsOf("npc:3", "Creature (others)")
+if theirs3:find("ccr:type", 1, true) then problem("creature 3's type named by us, theirs shown too: %s", theirs3) end
+local _, theirs4 = rowsOf("npc:4", "Creature (others)")
+if not theirs4:find("ccr:type=Beast", 1, true) then problem("creature 4's type unnamed by the game, theirs not shown: %s", theirs4) end
 local _, wolf = rowsOf("npc:901", "Creature (others)")
 if wolf ~= "ccr:level=10-12,ccr:class=elite,ccr:type=Beast" then problem("the claimed wolf's Creature (others): %s", wolf) end
 local _, vend = rowsOf("npc:900", "Creature (others)")

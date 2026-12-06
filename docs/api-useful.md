@@ -53,6 +53,7 @@ The modern API, not Classic: `GetSpellInfo`, `GetSpecialization`, `GetNumSpellTa
 | `C_SpecializationInfo.GetSpecialization`, `GetActiveSpecGroup`, `CanPlayerUseTalentUI` | measured |
 | `C_ClassTalents.GetActiveConfigID`, `CanEditTalents`, `CanChangeTalents` | measured: talents are the modern loadout system here |
 | `C_Traits.*` (config/node reads) | listed: reading the talent tree needs the config ID above; untested |
+| `C_CreatureInfo.GetCreatureTypeInfo(id)`, `C_CreatureInfo.GetClassInfo(id)` | measured: read tier, live on Forever 2026-12-05 (type 1's name "Beast", class 1 "Warrior"); the Compendium names a creature's type and class by them |
 
 ## Bindings
 

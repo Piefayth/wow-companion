@@ -245,7 +245,9 @@ function R.QuestObjective(q, i)
 	local text = o and str(o.text)
 	return text and (WC.ObjectiveName(text)) or nil
 end
--- a creature type's name (UnitCreatureType's ID: "Beast"); nil when unknown
+-- a creature type's name (UnitCreatureType's ID: "Beast"); nil when unknown. C_CreatureInfo's two
+-- reads are tier read, measured live on Forever 2026-12-05 (GetCreatureTypeInfo(1).name "Beast",
+-- GetClassInfo(1) "Warrior"; docs/api-useful.md)
 function R.CreatureTypeName(id)
 	local info = tab((ask(C_CreatureInfo and C_CreatureInfo.GetCreatureTypeInfo, id)))
 	return info and str(info.name)

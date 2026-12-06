@@ -40,7 +40,8 @@ GAME = {
     "ChrRaces": [{"ID": "1", "PlayableRaceBit": "0", "Alliance": "0"}, {"ID": "2", "PlayableRaceBit": "1", "Alliance": "1"},
                  {"ID": "95", "PlayableRaceBit": "32", "Alliance": "0"}, {"ID": "96", "PlayableRaceBit": "33", "Alliance": "1"},
                  {"ID": "15", "PlayableRaceBit": "-1", "Alliance": "0"}, {"ID": "24", "PlayableRaceBit": "23", "Alliance": "2"}],
-    "CreatureType": [{"ID": "1", "Name_lang": "Beast"}, {"ID": "7", "Name_lang": "Humanoid"}],
+    "CreatureType": [{"ID": "1", "Name_lang": "Beast"}, {"ID": "7", "Name_lang": "Humanoid"}, {"ID": "10", "Name_lang": "Not specified"}],
+    "ItemSparse": [],
     "SkillLine": [], "SkillLineAbility": [],
     "QuestXP": [{"ID": "10", **{"Difficulty_%d" % i: str(100 * (i + 1)) for i in range(10)}}],
 }
@@ -97,6 +98,9 @@ def main():
         problems.append("a quest both sides scanned, for the Alliance's races: side %r" % quest[11])
     if quest[8] != "500":
         problems.append("a quest's experience %r, want 500" % quest[8])
+    types = eglink_pack.creature_types()
+    if eglink_pack.type_name(10, types) != "" or eglink_pack.type_name(1, types) != "Beast":
+        problems.append("type 10 (Not specified) named %r, type 1 %r" % (eglink_pack.type_name(10, types), eglink_pack.type_name(1, types)))
     npc = dict(recs["npc"]).get(600, "").split("\t")
     if len(npc) < 7 or npc[6] != "Beast":
         problems.append("a creature's type %r, want the client's name Beast" % (npc[6] if len(npc) > 6 else None))

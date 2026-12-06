@@ -1086,6 +1086,21 @@ function FX.work()
 		FX.claimsDone = true
 		listDirty = true
 	end
+	-- the items other players' records name (sold, dropped, opened: Claims' ItemIds), each by the
+	-- client's name of it (the packs'), indexed a slice a frame: "item:ID" an item's own page, found by
+	-- its name (an item seen only in others' shops or corpses was found by nothing)
+	if not FX.itemsDone then
+		FX.itemIds, FX.itemAt = FX.itemIds or C.Claims.ItemIds(), FX.itemAt or 1
+		local ids = FX.itemIds
+		while FX.itemAt <= #ids and debugprofilestop() - sliceStart < BUDGET do
+			local id = ids[FX.itemAt]
+			FX.itemAt = FX.itemAt + 1
+			local name = C.Claims.ItemName(id)
+			if name then C.Find.Set(FX.ix, "item:" .. id, { name = { name } }) end
+		end
+		if FX.itemAt <= #ids then return end
+		FX.itemsDone, FX.itemIds = true, nil
+	end
 	-- creatures the game had not named: asked again at its own pace (C.NpcName's, a few seconds)
 	local now = GetServerTime()
 	if next(FX.unnamed) and now >= (FX.retry or 0) then
@@ -1295,6 +1310,21 @@ local M = {}
 function M.standingWith(npc)
 	local e = npc and book.npcs[npc]
 	return e and B.ReactionOf(e, me()) or nil
+end
+-- what others' ware w costs: its coin at each standing (M.prices) and what it costs besides coin (an
+-- item's or a currency's count and icon, as our own rows say a price in them)
+function M.wareCost(w, own)
+	local parts = { M.prices(w.cost, own, w.stack) }
+	for _, c in ipairs(w.costs or {}) do
+		local icon = c.item and R.ItemIcon(c.item) or c.currency and R.CurrencyIcon(c.currency)
+		parts[#parts + 1] = ("%d |T%s:0|t"):format(c.n, icon or NO_ICON)
+	end
+	return join(parts, "  ")
+end
+-- a limited ware: its most in stock when they read it ("limited, 5")
+function M.wareStock(w)
+	if not w.limited then return nil end
+	return w.stockMax and ("limited, %d"):format(w.stockMax) or "limited"
 end
 -- copper as a price of stack (a ware sold several at once: "10c for 5")
 function M.forStack(copper, stack)
@@ -2008,7 +2038,14 @@ function FX.searchWork()
 		local key = keys[job.i]
 		job.i = job.i + 1
 		local e = FX.entryOf(key)
-		if e and FX.ix.entries[key] then
+		local item = not e and tonumber(key:match("^item:(%d+)$"))
+		if item and FX.ix.entries[key] then
+			-- an item others' records name: no place, found by its name (its page who sells and drops it)
+			local hit = F.Score(FX.ix, job.m, key)
+			job.hits[key], job.n = hit, job.n + 1
+			FX.keep(job.heap, { key = key, item = item, hit = hit, best = hit.best or 0, whole = hit.whole or 0, exact = hit.exact or false,
+				name = FX.nameIn(key) })
+		elseif e and FX.ix.entries[key] then
 			local hit = F.Score(FX.ix, job.m, key)
 			job.hits[key], job.n = hit, job.n + 1
 			local here = pmap and e.maps[pmap]
@@ -2031,8 +2068,10 @@ function FX.searchWork()
 	while job.r <= #top and debugprofilestop() - sliceStart < BUDGET do
 		local l = top[job.r]
 		job.r = job.r + 1
-		l.base, l.why = M.thingBase(l.e), FX.why(l.e, l.hit)
-		if not l.here then l.base.at, l.base.atWords = M.lastSeen(l.e) end
+		if l.e then
+			l.base, l.why = M.thingBase(l.e), FX.why(l.e, l.hit)
+			if not l.here then l.base.at, l.base.atWords = M.lastSeen(l.e) end
+		end
 	end
 	if job.r <= #top then return false end
 	-- the hits shown, and the page drawn for them, in a frame of their own: after a last slice of
@@ -2064,8 +2103,17 @@ local function findRows(ent, out)
 	if ent.reorder and ent.order and ent.query == FX.query then FX.rerank() end
 	local items = {}
 	for _, l in ipairs(FX.top) do
-		local it = M.thingRow(l.e, l.here and pmap or nil, l.here and true or false, px, py, nil, l.base)
-		it.why, it.best, it.whole, it.exact, it.away = l.why or FX.why(l.e, l.hit), l.best, l.whole, l.exact, l.away
+		local it
+		if l.item then
+			-- the packs' name of it (the client's), the game's with its icon once the row is painted
+			-- (fill: never a hundred items asked of the server at once); others' words
+			it = { key = l.key, item = l.item, name = l.name or "An item", right = "item (others)", link = { item = l.item },
+				go = P.thing(l.key), dim = true, fill = M.itemHitFill, why = "item (others)" }
+		else
+			it = M.thingRow(l.e, l.here and pmap or nil, l.here and true or false, px, py, nil, l.base)
+			it.why = l.why or FX.why(l.e, l.hit)
+		end
+		it.best, it.whole, it.exact, it.away = l.best, l.whole, l.exact, l.away
 		items[#items + 1] = it
 	end
 	if ent.query ~= FX.query then
@@ -2171,11 +2219,17 @@ function M.creatureRows(e)
 	local lv = levels(e)
 	if lv then rows[#rows + 1] = { key = "cr:level", name = "Level", right = lv:gsub("^level ", "") } end
 	if CLASS[e.class or ""] then rows[#rows + 1] = { key = "cr:class", name = "Kind", right = CLASS[e.class] } end
-	local ctype, uclass = e.ctype and R.CreatureTypeName(e.ctype), e.uclass and R.ClassName(e.uclass)
+	local ctype, uclass = M.typeName(e), e.uclass and R.ClassName(e.uclass)
 	if ctype then rows[#rows + 1] = { key = "cr:type", name = "Type", right = ctype } end
 	if uclass then rows[#rows + 1] = { key = "cr:uclass", name = "Class", right = uclass } end
 	if e.pvp then rows[#rows + 1] = { key = "cr:pvp", name = "PvP", right = "flagged" } end
 	return rows
+end
+-- our creature type's name as its row says it: the game's, never type 10 (the client's "Not
+-- specified": a row that says nothing); nil when there is no row
+M.NO_TYPE = 10
+function M.typeName(e)
+	return e.ctype and e.ctype ~= M.NO_TYPE and R.CreatureTypeName(e.ctype) or nil
 end
 function M.sections(e)
 	local out = {}
@@ -2203,7 +2257,9 @@ function M.sections(e)
 				table.sort(names)
 				when = "during " .. table.concat(names, " or ")
 			end
-			rows[#rows + 1] = itemRow(w.item, join({ price(w), stock, when }, "  "))
+			-- whether it could be bought then (the reading character's), and whether it starts a quest
+			rows[#rows + 1] = itemRow(w.item, join({ price(w), stock, when, w.purchasable == false and "not buyable then" or nil,
+				w.queststart and "starts a quest" or nil }, "  "))
 		end
 		if #e.vendor.rows == 0 then rows[#rows + 1] = { key = "vendor:none", name = e.vendor.whole and "Sells nothing" or "Its wares went unread", right = "", dim = true } end
 		section("Sells", tostring(#e.vendor.rows), rows)
@@ -2353,9 +2409,9 @@ function M.claimSections(e)
 		if c.lo and not e.level then
 			rows[#rows + 1] = { key = "ccr:level", name = "Level", right = c.hi and c.hi ~= c.lo and ("%d-%d"):format(c.lo, c.hi) or tostring(c.lo), dim = true }
 		end
-		if CLASS[c.class or ""] and not e.class then rows[#rows + 1] = { key = "ccr:class", name = "Kind", right = CLASS[c.class], dim = true } end
-		-- (its type the client's name of it, the pack's)
-		if c.ctype and not e.ctype then rows[#rows + 1] = { key = "ccr:type", name = "Type", right = c.ctype, dim = true } end
+		-- each where our row shows nothing of it (its type the client's name of it, the pack's)
+		if CLASS[c.class or ""] and not CLASS[e.class or ""] then rows[#rows + 1] = { key = "ccr:class", name = "Kind", right = CLASS[c.class], dim = true } end
+		if c.ctype and not M.typeName(e) then rows[#rows + 1] = { key = "ccr:type", name = "Type", right = c.ctype, dim = true } end
 		if M.SIDE[c.side or ""] then rows[#rows + 1] = { key = "ccr:side", name = "Side", right = M.SIDE[c.side], dim = true } end
 	end
 	section("Creature" .. CLAIM, nil, rows)
@@ -2379,7 +2435,7 @@ function M.claimSections(e)
 			if w.item then
 				local mine = e.vendor and e.vendor.whole and (ours[w.item] and "confirmed" or "not in your read")
 				if mine == "confirmed" then confirmed = confirmed + 1 end
-				local r = itemRow(w.item, join({ mine or M.prices(w.cost, own, w.stack), w.limited and "limited" or nil }, "  "))
+				local r = itemRow(w.item, join({ mine or M.wareCost(w, own), M.wareStock(w) }, "  "))
 				r.dim = mine ~= "confirmed"
 				rows[#rows + 1] = r
 			end
@@ -2618,7 +2674,7 @@ function M.claimItemSections(id)
 		local v = C.Claims.Vendor(npc)
 		local prices
 		for _, w in ipairs(v and v.rows or {}) do
-			if w.item == id then prices = M.prices(w.cost, M.standingWith(npc), w.stack) end
+			if w.item == id then prices = M.wareCost(w, M.standingWith(npc)) end
 		end
 		sells[#sells + 1] = M.claimThingRow({ npc = npc }, join({ prices, v and v.sources and ("%d+ players"):format(v.sources) or nil }, "  "))
 	end
@@ -2832,6 +2888,12 @@ function M.zoneQuestRows(map)
 	return out
 end
 function M.zoneQuestFill(it) it.name = questTitle(it.quest) or it.name end
+-- a search hit's item row painted: its icon and the game's name (coloured by quality) once sent
+function M.itemHitFill(it)
+	local full = itemRow(it.item, it.right, { dim = true })
+	it.icon = full.icon
+	if full.name ~= "An item the game has not sent yet" then it.name = full.name end
+end
 -- the side a thing or quest is for (others' "A", "H", "AH") when it is not this character's: its name
 function M.otherSide(side)
 	local mine = (R.PlayerFaction() or ""):sub(1, 1)

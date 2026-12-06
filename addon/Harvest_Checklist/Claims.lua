@@ -22,6 +22,7 @@
 --                       grid it was killed in, thousandths of the map), maps = { [map] = kills }, beta (its
 --                       corpses counted on the Forever beta), corpses (all its sources' corpses) }
 --   Cl.Object(id), Cl.Quest(id), Cl.Vendor(id), Cl.Trainer(id), Cl.Flight(id)
+--   Cl.ItemName(id), Cl.ItemIds()   an item others' records name, by the client's name of it; all of them
 --   Cl.QuestsOn(map)    the quests whose log zone is on map (the pack's index, from the client's tables:
 --                       tools/data/eglink_pack.py's area_maps): { { quest, area } }, area the quest's
 --                       own when it is an area within the map's (a subzone, a dungeon's), else nil
@@ -245,7 +246,8 @@ function Cl.Master(node)
 	return masters[node]
 end
 
--- a ware: { item | currency | spell, stack, limited, stockMax, cost = { [standing 4..8] = copper }, extra }
+-- a ware: { item | currency | spell, stack, limited, stockMax, cost = { [standing 4..8] = copper },
+-- costs = { { item | currency, n }, ... } (what it costs besides coin: EG Link's costItems, "i123x2+c45x10") }
 function Cl.Vendor(id)
 	return cached("vendor", id, function(f)
 		local rows = {}
@@ -253,7 +255,10 @@ function Cl.Vendor(id)
 			local p = {}
 			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
 			local kind, n = p[1]:match("^(%a)(%d+)$")
-			local w = { stack = num(p[2]) or 1, limited = p[3] == "1", stockMax = num(p[4] or ""), cost = {}, extra = p[6] ~= "" and p[6] or nil }
+			local w = { stack = num(p[2]) or 1, limited = p[3] == "1", stockMax = num(p[4] or ""), cost = {}, costs = {} }
+			for k, cid, n in (p[6] or ""):gmatch("(%a)(%d+)x(%d+)") do
+				w.costs[#w.costs + 1] = { item = k == "i" and tonumber(cid) or nil, currency = k == "c" and tonumber(cid) or nil, n = tonumber(n) }
+			end
 			if kind == "i" then w.item = tonumber(n) elseif kind == "c" then w.currency = tonumber(n) else w.spell = tonumber(n) end
 			local st = 4
 			for c in ((p[5] or "") .. "/"):gmatch("([^/]*)/") do
@@ -314,6 +319,24 @@ function Cl.LootOf(side, id)
 	local out = {}
 	if ways then
 		for way in (ways .. ";"):gmatch("([^;]*);") do out[#out + 1] = head .. way end
+	end
+	return out
+end
+
+-- an item other players' records name (an item index's: sold, dropped, opened), by the client's own
+-- name of it (the packs', from its ItemSparse); nil for one neither names
+function Cl.ItemName(id)
+	local d, t = data(), dt()
+	return (d and d.itemName and d.itemName[id]) or (t and t.itemName and t.itemName[id]) or nil
+end
+-- every item other players' records name (Cl.ItemName's), unsorted, each once
+function Cl.ItemIds()
+	local d, t = data(), dt()
+	local out, has = {}, {}
+	for _, names in ipairs({ d and d.itemName or {}, t and t.itemName or {} }) do
+		for id in pairs(names) do
+			if not has[id] then has[id], out[#out + 1] = true, id end
+		end
 	end
 	return out
 end

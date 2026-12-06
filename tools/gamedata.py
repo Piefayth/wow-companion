@@ -80,6 +80,13 @@ def table(name, locale=None):
         return list(csv.DictReader(f))
 
 
+def item_names(ids):
+    """{ item: its name } for ids, as the client's ItemSparse names them (Display_lang); an item the
+    table lacks is left out"""
+    want = set(ids)
+    return {int(r["ID"]): r["Display_lang"] for r in table("ItemSparse") if int(r["ID"]) in want and r.get("Display_lang")}
+
+
 def by(rows, col):
     out = {}
     for r in rows:

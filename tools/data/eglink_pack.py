@@ -123,10 +123,13 @@ def creature_types():
     return {int(r["ID"]): r["Name_lang"] for r in gamedata.table("CreatureType")}
 
 
+NO_TYPE = 10  # the client's CreatureType "Not specified": a type that says nothing
+
+
 def type_name(ctype, types):
-    """a creature's type (EG Link's ID) by the client's name of it; "" for none, and the pack stops on
-    an ID the client has no type of"""
-    if ctype in (None, ""):
+    """a creature's type (EG Link's ID) by the client's name of it; "" for none or NO_TYPE, and the
+    pack stops on an ID the client has no type of"""
+    if ctype in (None, "") or int(ctype) == NO_TYPE:
         return ""
     if int(ctype) not in types:
         sys.exit("creature type %s is no type of the client's CreatureType table" % ctype)
@@ -390,7 +393,7 @@ class Pack:
     def records(self):
         """kind -> [(id, string)]"""
         out = {"npc": [], "object": [], "quest": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": [],
-               "zoneQuests": []}
+               "zoneQuests": [], "itemName": []}
         # who gives and takes each quest, and what comes before it: the reverse of the NPCs' and
         # objects' own lists and of each quest's next
         givers, enders, prev = {}, {}, {}
@@ -485,6 +488,10 @@ class Pack:
         for m in sorted(on):
             out["zoneQuests"].append((m, ";".join(sorted(on[m], key=lambda s: int(s.split("@")[0])))))
         self.unlisted = none
+        # the items the index names, by the client's own names (ItemSparse): the search finds them
+        names = gamedata.item_names(it for it, _ in out["item"])
+        out["itemName"] = [(it, names[it]) for it, _ in out["item"] if it in names]
+        self.unnamed = len(out["item"]) - len(out["itemName"])
         return out
 
 
@@ -545,6 +552,8 @@ def main(argv):
             print(k, len(rows), sum(len(s) for _, s in rows))
         return
     recs, sizes = write(pack)
+    if pack.unnamed:
+        print("items the client's ItemSparse does not name, left out of the search: %d" % pack.unnamed)
     if pack.unlisted:
         print("areas on no map, their quests listed on none: %s" % ", ".join("%s (%d)" % kv for kv in sorted(pack.unlisted.items(), key=lambda kv: -kv[1])))
     total = 0
