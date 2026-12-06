@@ -1,8 +1,8 @@
 //! What the companion needs from the operating system, in one place: named
 //! locks that die with their process (one companion, one watcher), counting a
 //! program's processes (is the game up, are two clients running), hiding a
-//! child's window, opening a file, finding a program on PATH, and starting with
-//! the user's session.
+//! child's window, opening a file, finding a program on PATH, starting with
+//! the user's session, and holding a process tree to memory limits (`Contained`).
 //!
 //! Windows is implemented; anything else answers "not supported yet" (or none,
 //! for questions) rather than scattering platform checks through the callers,
@@ -509,6 +509,269 @@ mod tests {
     }
 }
 
+/// A process tree held to limits by the OS (a Windows Job Object): every process
+/// in it, and every one they start, at most `each` bytes committed and all of them
+/// together at most `total`, at below-normal priority. An allocation past a limit
+/// fails in the process that asked; the tree's port counts each such refusal.
+/// The port is lent into the tree's first process, so a later companion copy can
+/// take it back (`reclaim`) and go on counting while that process lives.
+pub struct Contained {
+    #[allow(dead_code)]
+    job: isize,
+    port: isize,
+    /// the port's handle in the first process, for `reclaim`
+    lent: u64,
+    hits: std::sync::atomic::AtomicU32,
+}
+
+impl Contained {
+    /// Start `command` inside a new contained tree, with `flags` its creation
+    /// flags: it is made suspended, put in the tree, then let run, so nothing it
+    /// starts is ever outside. Never started uncontained: a tree the OS refuses
+    /// is an error, and the process is ended.
+    pub fn spawn(command: &mut Command, flags: u32, each: u64, total: u64) -> io::Result<(std::process::Child, Contained)> {
+        contain::spawn(command, flags, each, total)
+    }
+
+    /// The port lent into the first process, as `lent()` said, taken back by
+    /// another copy; None once that process is gone.
+    pub fn reclaim(pid: u32, lent: u64) -> Option<Contained> {
+        contain::reclaim(pid, lent)
+    }
+
+    /// The port's handle value in the tree's first process.
+    pub fn lent(&self) -> u64 {
+        self.lent
+    }
+
+    /// How many allocations the limits refused so far, as this copy has counted.
+    pub fn memory_refused(&self) -> u32 {
+        let new = contain::drain(self.port);
+        self.hits.fetch_add(new, std::sync::atomic::Ordering::Relaxed) + new
+    }
+}
+
+impl Drop for Contained {
+    fn drop(&mut self) {
+        contain::close(self.job, self.port);
+    }
+}
+
+#[cfg(windows)]
+mod contain {
+    use super::Contained;
+    use std::{
+        ffi::c_void,
+        io,
+        os::windows::{io::AsRawHandle, process::CommandExt},
+        process::{Child, Command},
+    };
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Basic {
+        per_process_user_time: i64,
+        per_job_user_time: i64,
+        flags: u32,
+        min_working_set: usize,
+        max_working_set: usize,
+        active_processes: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Extended {
+        basic: Basic,
+        io: [u64; 6],
+        process_memory: usize,
+        job_memory: usize,
+        peak_process_memory: usize,
+        peak_job_memory: usize,
+    }
+
+    #[repr(C)]
+    struct PortInfo {
+        key: *mut c_void,
+        port: isize,
+    }
+
+    #[repr(C)]
+    struct ThreadEntry {
+        size: u32,
+        usage: u32,
+        thread: u32,
+        owner: u32,
+        base_priority: i32,
+        delta_priority: i32,
+        flags: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> isize;
+        fn SetInformationJobObject(job: isize, class: i32, info: *const c_void, size: u32) -> i32;
+        fn AssignProcessToJobObject(job: isize, process: isize) -> i32;
+        fn CreateIoCompletionPort(file: isize, existing: isize, key: usize, threads: u32) -> isize;
+        fn GetQueuedCompletionStatus(port: isize, bytes: *mut u32, key: *mut usize, overlapped: *mut *mut c_void, millis: u32) -> i32;
+        fn DuplicateHandle(from: isize, handle: isize, to: isize, out: *mut isize, access: u32, inherit: i32, options: u32) -> i32;
+        fn GetCurrentProcess() -> isize;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
+        fn Thread32First(snapshot: isize, entry: *mut ThreadEntry) -> i32;
+        fn Thread32Next(snapshot: isize, entry: *mut ThreadEntry) -> i32;
+        fn OpenThread(access: u32, inherit: i32, thread: u32) -> isize;
+        fn ResumeThread(thread: isize) -> u32;
+        fn CloseHandle(handle: isize) -> i32;
+    }
+
+    const CREATE_SUSPENDED: u32 = 0x4;
+    const PROCESS_MEMORY: u32 = 0x100;
+    const JOB_MEMORY: u32 = 0x200;
+    const PRIORITY_CLASS: u32 = 0x20;
+    const BELOW_NORMAL: u32 = 0x4000;
+    const EXTENDED_LIMITS: i32 = 9;
+    const COMPLETION_PORT: i32 = 7;
+    const MSG_PROCESS_MEMORY_LIMIT: u32 = 9;
+    const MSG_JOB_MEMORY_LIMIT: u32 = 10;
+    const DUPLICATE_SAME_ACCESS: u32 = 2;
+    const PROCESS_DUP_HANDLE: u32 = 0x40;
+    const SNAPTHREAD: u32 = 4;
+    const THREAD_SUSPEND_RESUME: u32 = 2;
+
+    fn last(what: &str) -> io::Error {
+        let err = io::Error::last_os_error();
+        io::Error::new(err.kind(), format!("{what}: {err}"))
+    }
+
+    pub fn spawn(command: &mut Command, flags: u32, each: u64, total: u64) -> io::Result<(Child, Contained)> {
+        // SAFETY: each handle made here is owned by the Contained returned, or
+        // closed by its drop on an error; the structs are the documented layouts
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job == 0 {
+                return Err(last("no job object"));
+            }
+            let port = CreateIoCompletionPort(-1, 0, 0, 1);
+            let mut tree = Contained { job, port, lent: 0, hits: Default::default() };
+            if port == 0 {
+                return Err(last("no completion port"));
+            }
+            let mut limits = Extended::default();
+            limits.basic.flags = PROCESS_MEMORY | JOB_MEMORY | PRIORITY_CLASS;
+            limits.basic.priority_class = BELOW_NORMAL;
+            limits.process_memory = each as usize;
+            limits.job_memory = total as usize;
+            if SetInformationJobObject(job, EXTENDED_LIMITS, (&limits as *const Extended).cast(), size_of::<Extended>() as u32) == 0 {
+                return Err(last("the job's limits refused"));
+            }
+            let info = PortInfo { key: std::ptr::null_mut(), port };
+            if SetInformationJobObject(job, COMPLETION_PORT, (&info as *const PortInfo).cast(), size_of::<PortInfo>() as u32) == 0 {
+                return Err(last("the job's port refused"));
+            }
+            let mut child = command.creation_flags(flags | CREATE_SUSPENDED).spawn()?;
+            let handle = child.as_raw_handle() as isize;
+            let mut lent = 0isize;
+            let held = AssignProcessToJobObject(job, handle) != 0
+                && DuplicateHandle(GetCurrentProcess(), port, handle, &mut lent, 0, 0, DUPLICATE_SAME_ACCESS) != 0;
+            if !held {
+                let err = last("not put in its job");
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err);
+            }
+            tree.lent = lent as u64;
+            resume(child.id());
+            Ok((child, tree))
+        }
+    }
+
+    /// Let every thread of process `pid` run (it was made suspended).
+    fn resume(pid: u32) {
+        // SAFETY: a thread snapshot walked with a sized entry; each thread opened
+        // is resumed once and closed; the snapshot is closed
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(SNAPTHREAD, 0);
+            if snapshot == -1 || snapshot == 0 {
+                return;
+            }
+            let mut entry: ThreadEntry = std::mem::zeroed();
+            entry.size = size_of::<ThreadEntry>() as u32;
+            let mut more = Thread32First(snapshot, &mut entry) != 0;
+            while more {
+                if entry.owner == pid {
+                    let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.thread);
+                    if thread != 0 {
+                        ResumeThread(thread);
+                        CloseHandle(thread);
+                    }
+                }
+                more = Thread32Next(snapshot, &mut entry) != 0;
+            }
+            CloseHandle(snapshot);
+        }
+    }
+
+    pub fn reclaim(pid: u32, lent: u64) -> Option<Contained> {
+        // SAFETY: the process handle is closed here; the port duplicated is owned
+        // by the Contained returned
+        unsafe {
+            let process = OpenProcess(PROCESS_DUP_HANDLE, 0, pid);
+            if process == 0 {
+                return None;
+            }
+            let mut port = 0isize;
+            let ok = DuplicateHandle(process, lent as isize, GetCurrentProcess(), &mut port, 0, 0, DUPLICATE_SAME_ACCESS) != 0;
+            CloseHandle(process);
+            ok.then(|| Contained { job: 0, port, lent, hits: Default::default() })
+        }
+    }
+
+    pub fn drain(port: isize) -> u32 {
+        let mut refused = 0;
+        loop {
+            let (mut message, mut key, mut overlapped) = (0u32, 0usize, std::ptr::null_mut());
+            // SAFETY: the port is open; a zero wait returns at once
+            if unsafe { GetQueuedCompletionStatus(port, &mut message, &mut key, &mut overlapped, 0) } == 0 {
+                return refused;
+            }
+            if matches!(message, MSG_PROCESS_MEMORY_LIMIT | MSG_JOB_MEMORY_LIMIT) {
+                refused += 1;
+            }
+        }
+    }
+
+    pub fn close(job: isize, port: isize) {
+        // SAFETY: each handle is closed once, by its Contained's drop
+        unsafe {
+            for handle in [job, port] {
+                if handle != 0 {
+                    CloseHandle(handle);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod contain {
+    use super::Contained;
+    use std::{io, process::Command};
+
+    pub fn spawn(_command: &mut Command, _flags: u32, _each: u64, _total: u64) -> io::Result<(std::process::Child, Contained)> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "not supported on this platform yet (Windows only for now)"))
+    }
+    pub fn reclaim(_pid: u32, _lent: u64) -> Option<Contained> {
+        None
+    }
+    pub fn drain(_port: isize) -> u32 {
+        0
+    }
+    pub fn close(_job: isize, _port: isize) {}
+}
+
 #[cfg(test)]
 mod live {
     /// Run with the game open (`--ignored`): it is found, held, and its start
@@ -546,5 +809,25 @@ mod live {
         child.wait().unwrap();
         drop(child);
         assert_eq!(held.exit_code(), Some(0xC000_00FD));
+    }
+
+    /// A contained tree's process asking past its limit is refused alone, and
+    /// the refusal is counted, by the tree and by a copy that took its port back.
+    #[test]
+    fn a_contained_tree_refuses_past_its_limit_and_counts_it() {
+        const MB: u64 = 1 << 20;
+        let grow = "x = []\ntry:\n    while True: x.append(bytearray(8 << 20))\nexcept MemoryError:\n    print(len(x) * 8)";
+        let mut command = std::process::Command::new("python");
+        command.args(["-I", "-c", grow]).stdout(std::process::Stdio::piped());
+        let (child, tree) = super::Contained::spawn(&mut command, 0, 96 * MB, 128 * MB).expect("contained");
+        let taken = super::Contained::reclaim(child.id(), tree.lent());
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "the refused allocation was the process's own MemoryError");
+        let grown: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        assert!((40..96).contains(&grown), "it grew to {grown} MB and no further");
+        // the port taken back while it ran is the same port: a copy that took over
+        // counts what happened after the first let go
+        assert!(taken.expect("taken back while it ran").memory_refused() >= 1);
+        assert_eq!(tree.memory_refused(), 0, "each refusal is counted once, by whoever reads the port");
     }
 }

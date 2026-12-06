@@ -16,6 +16,14 @@
 //!
 //! A request waiting behind another in its conversation keeps its words here
 //! too (`queued.json`), so the copy that takes over queues it again.
+//!
+//! Every round runs contained (platform::Contained, a Job Object): the agent and
+//! everything it starts (its shells, its scratch Python) at most EACH_GB a process
+//! and TOTAL_GB together, at below-normal priority. An allocation past a limit
+//! fails in the process that asked, never the machine (the player, 2026-12-05:
+//! never crash an application; an agent's Python grew to 16 GB and Windows killed
+//! the desktop's compositor, the browser and Battle.net). A failed run is kept in
+//! `runs\failed\` (the newest KEPT_FAILED), and failures.log says why.
 
 use std::{
     fs::{self, File},
@@ -28,10 +36,19 @@ use std::{
 };
 
 use serde_json::{json, Value};
-use wow_companion_settings::platform::Process;
+use wow_companion_settings::platform::{Contained, Process};
 
 /// How often a quiet stream is looked at again.
 const LOOK: Duration = Duration::from_millis(100);
+
+/// One process of a run at most (tools/guard.py's PROCESS_GB, a Python tool's
+/// own limit), so one runaway leaves the agent itself room.
+const EACH_GB: u64 = 4;
+/// A run's whole tree at most: the agent (about 2 GB in a long session) and the
+/// largest tool it runs.
+const TOTAL_GB: u64 = 6;
+/// Failed runs kept in `runs\failed\`, the newest.
+const KEPT_FAILED: usize = 20;
 
 /// One round of an agent run: the `round`th process of job `job`'s request
 /// (a request that runs out of steps carries on in a new round).
@@ -49,12 +66,26 @@ pub(crate) struct Run {
     /// the process, held from its start by the copy that started it, so how it
     /// ended can still be read once it is gone; a copy that takes over opens it
     process: Option<Arc<Process>>,
+    /// its tree's port as lent into the process (platform::Contained::lent)
+    lent: u64,
+    /// its tree, held by the copy that started it; a copy that takes over takes
+    /// its port back
+    tree: Option<Arc<Contained>>,
+}
+
+/// How a round's process ended.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Ending {
+    /// its exit code, if it could be read
+    pub(crate) exit: Option<u32>,
+    /// allocations its tree's memory limits refused, as counted by the copies that followed it
+    pub(crate) refused: u32,
 }
 
 /// How following a round ended.
 pub(crate) enum Followed {
-    /// its process exited and every line was read: its exit code, if it could be read
-    Ended(Option<u32>),
+    /// its process exited and every line was read
+    Ended(Ending),
     /// this copy is handing over: the run goes on, and the next copy follows it
     Left,
 }
@@ -67,9 +98,9 @@ fn stream(job: u64, round: u32) -> io::Result<PathBuf> {
     Ok(folder(job)?.join(format!("round-{round}.jsonl")))
 }
 
-/// Start `agent` as round `round` of job `job`, detached: `prompt` as its stdin,
-/// its stream and complaints to files. It keeps a console of its own, hidden, so
-/// the shells it starts open no window over the game.
+/// Start `agent` as round `round` of job `job`, detached and contained: `prompt`
+/// as its stdin, its stream and complaints to files. It keeps a console of its
+/// own, hidden, so the shells it starts open no window over the game.
 pub(crate) fn start(job: u64, slot: &str, round: u32, thinking: bool, mut agent: Command, prompt: &str) -> io::Result<Run> {
     let dir = folder(job)?;
     fs::create_dir_all(&dir)?;
@@ -79,21 +110,17 @@ pub(crate) fn start(job: u64, slot: &str, round: u32, thinking: bool, mut agent:
         .stdin(Stdio::from(File::open(&asked)?))
         .stdout(Stdio::from(File::create(stream(job, round)?)?))
         .stderr(Stdio::from(File::create(dir.join(format!("round-{round}.err")))?));
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP; a thinking time, which nobody
-        // waits on, BELOW_NORMAL_PRIORITY_CLASS too: the game keeps the CPU it wants
-        agent.creation_flags(0x0800_0000 | 0x0000_0200 | if thinking { 0x0000_4000 } else { 0 });
-    }
-    let child = agent.spawn()?;
+    // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP; the tree's priority is below
+    // normal: the game keeps the CPU it wants
+    let (child, tree) = Contained::spawn(&mut agent, 0x0800_0000 | 0x0000_0200, EACH_GB << 30, TOTAL_GB << 30)?;
     let pid = child.id();
     // the process was just made: if it is gone already, started is 0 and the
     // follower finds it ended, which it is
     let process = Process::open(pid).map(Arc::new);
     let started = process.as_ref().map(|process| process.started()).unwrap_or_default();
-    let run = Run { job, slot: slot.to_string(), round, pid, thinking, started, process };
-    let record = json!({ "slot": slot, "round": round, "pid": pid, "thinking": thinking, "started": started.to_string() });
+    let lent = tree.lent();
+    let run = Run { job, slot: slot.to_string(), round, pid, thinking, started, process, lent, tree: Some(Arc::new(tree)) };
+    let record = json!({ "slot": slot, "round": round, "pid": pid, "thinking": thinking, "started": started.to_string(), "lent": lent });
     fs::write(dir.join("run.json"), record.to_string())?;
     // it was waiting in its conversation's queue; now it runs
     let _ = fs::remove_file(dir.join("queued.json"));
@@ -142,7 +169,8 @@ pub(crate) fn left() -> Vec<Run> {
         let started = record.get("started").and_then(Value::as_str).and_then(|text| text.parse().ok()).unwrap_or_default();
         let slot = record.get("slot").and_then(Value::as_str).unwrap_or_default().to_string();
         let thinking = record.get("thinking").and_then(Value::as_bool).unwrap_or_default();
-        found.push(Run { job, slot, round: round as u32, pid: pid as u32, thinking, started, process: None });
+        let lent = number("lent").unwrap_or_default();
+        found.push(Run { job, slot, round: round as u32, pid: pid as u32, thinking, started, process: None, lent, tree: None });
     }
     found.sort_by_key(|run| run.job);
     found
@@ -192,8 +220,10 @@ pub(crate) fn finished(job: u64) {
 /// `finished` leaves. A thinking time that failed is kept before its turn goes on
 /// in the same folder; the turn failing too adds its round.
 pub(crate) fn failed(job: u64, slot: &str, why: &str) {
-    let kept = wow_companion_settings::made_dir().map(|dir| dir.join("runs").join("failed").join(job.to_string())).and_then(|into| {
+    let kept = wow_companion_settings::made_dir().map(|dir| dir.join("runs").join("failed")).and_then(|failed| {
+        let into = failed.join(job.to_string());
         keep(job, &into)?;
+        prune(&failed, KEPT_FAILED);
         Ok(into)
     });
     let kept = match kept {
@@ -201,6 +231,21 @@ pub(crate) fn failed(job: u64, slot: &str, why: &str) {
         Err(err) => format!("its files could not be kept: {err}"),
     };
     crate::logfile::failed(&format!("agent run {job} [{slot}] failed: {why}; {kept}"));
+}
+
+/// Only the newest `kept` failed runs stay in `failed` (a job is its start in ms,
+/// so the newest are the largest).
+fn prune(failed: &std::path::Path, kept: usize) {
+    let mut jobs: Vec<(u64, PathBuf)> = fs::read_dir(failed)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| Some((entry.file_name().to_str()?.parse().ok()?, entry.path())))
+        .collect();
+    jobs.sort_by_key(|(job, _)| std::cmp::Reverse(*job));
+    for (_, old) in jobs.into_iter().skip(kept) {
+        let _ = fs::remove_dir_all(old);
+    }
 }
 
 /// What the round's process wrote to stderr.
@@ -224,8 +269,32 @@ fn running(process: Option<&Process>, run: &Run) -> bool {
 pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, line: impl FnMut(&str)) -> io::Result<Followed> {
     let process = run.process.clone().or_else(|| Process::open(run.pid).map(Arc::new));
     let process = process.filter(|process| process.started() == run.started);
-    Ok(match follow_file(&stream(run.job, run.round)?, || running(process.as_deref(), run), leave, line)? {
-        Followed::Ended(_) => Followed::Ended(process.and_then(|process| process.exit_code())),
+    // the port is taken back only from the process it was lent to
+    let tree = run.tree.clone().or_else(|| {
+        process.as_ref()?;
+        Contained::reclaim(run.pid, run.lent).map(Arc::new)
+    });
+    // each refusal is counted as it comes and kept beside the stream, so the
+    // copy a handover leaves it to counts on from there
+    let kept = folder(run.job)?.join(format!("round-{}.refused", run.round));
+    let before: u32 = fs::read_to_string(&kept).ok().and_then(|text| text.trim().parse().ok()).unwrap_or(0);
+    let refused = std::cell::Cell::new(before);
+    let count = || {
+        let now = before + tree.as_ref().map_or(0, |tree| tree.memory_refused());
+        if now != refused.get() {
+            refused.set(now);
+            let _ = fs::write(&kept, now.to_string());
+        }
+    };
+    let alive = || {
+        count();
+        running(process.as_deref(), run)
+    };
+    Ok(match follow_file(&stream(run.job, run.round)?, alive, leave, line)? {
+        Followed::Ended(_) => {
+            count();
+            Followed::Ended(Ending { exit: process.and_then(|process| process.exit_code()), refused: refused.get() })
+        }
         left => left,
     })
 }
@@ -255,7 +324,7 @@ fn follow_file(path: &std::path::Path, mut alive: impl FnMut() -> bool, leave: i
             if !pending.is_empty() {
                 line(String::from_utf8_lossy(&pending).trim_end());
             }
-            return Ok(Followed::Ended(None));
+            return Ok(Followed::Ended(Ending::default()));
         }
         thread::sleep(LOOK);
     }
@@ -307,6 +376,23 @@ mod tests {
         assert!(matches!(followed, Followed::Ended(_)));
         assert_eq!(lines, ["{\"type\":\"system\"}", "{\"type\":\"result\"}"]);
         let _ = fs::remove_file(path);
+    }
+
+    /// Only the newest failed runs are kept: the largest job numbers, whatever
+    /// order they were written in; anything not a job is left.
+    #[test]
+    fn only_the_newest_failed_runs_are_kept() {
+        let failed = std::env::temp_dir().join(format!("wc-runs-failed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&failed);
+        for job in ["30", "10", "40", "20", "notes"] {
+            fs::create_dir_all(failed.join(job)).unwrap();
+            fs::write(failed.join(job).join("round-0.err"), "").unwrap();
+        }
+        prune(&failed, 2);
+        let mut left: Vec<String> = fs::read_dir(&failed).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().to_string()).collect();
+        left.sort();
+        assert_eq!(left, ["30", "40", "notes"]);
+        fs::remove_dir_all(failed).unwrap();
     }
 
     /// A copy handing over leaves the run to the next one.

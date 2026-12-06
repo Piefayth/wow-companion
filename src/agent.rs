@@ -631,17 +631,25 @@ fn read(run: &crate::runs::Run, progress: impl FnMut(Progress), leave: impl Fn()
     read_stream(|line| crate::runs::follow(run, leave, line), || crate::runs::complaints(run), progress)
 }
 
-/// Why a round ended with no result, from all it left: how its process exited,
-/// what it wrote to stderr, and the last lines of its output that were not the
-/// stream's JSON. A process the system ended (out of memory, 2026-12-05) leaves
-/// only its exit code.
-fn no_result(exit: Option<u32>, complaints: &str, unread: &[String]) -> String {
-    let mut why = vec![match exit {
+/// The run's memory limit, when its tree reached it (src/runs.rs, Contained):
+/// first in any error, being the likeliest cause of the rest.
+fn memory_limit(ending: crate::runs::Ending) -> Option<String> {
+    (ending.refused > 0).then(|| format!("memory limit: {} allocations refused (src/runs.rs: EACH_GB a process, TOTAL_GB the run)", ending.refused))
+}
+
+/// Why a round ended with no result, from all it left: its memory limit if it
+/// reached it, how its process exited, what it wrote to stderr, and the last lines
+/// of its output that were not the stream's JSON. A process the system ended (out
+/// of memory, 2026-12-05) leaves only its exit code.
+fn no_result(ending: crate::runs::Ending, complaints: &str, unread: &[String]) -> String {
+    let mut why: Vec<String> = memory_limit(ending).into_iter().collect();
+    let said = why.len();
+    why.push(match ending.exit {
         // an NTSTATUS (a crash, or killed) reads in hex, as Windows prints it
         Some(code) if code >= 0xC000_0000 => format!("it exited with 0x{code:08X}"),
         Some(code) => format!("it exited with {code}"),
         None => "its exit code could not be read".to_string(),
-    }];
+    });
     let complaints = complaints.trim();
     if !complaints.is_empty() {
         why.push(format!("stderr: {}", tail(complaints)));
@@ -649,7 +657,7 @@ fn no_result(exit: Option<u32>, complaints: &str, unread: &[String]) -> String {
     if !unread.is_empty() {
         why.push(format!("output that was not JSON: {}", tail(&unread.join("\n"))));
     }
-    if why.len() == 1 {
+    if why.len() == said + 1 {
         why.push("nothing on stderr".to_string());
     }
     format!("claude gave no result: {}", why.join("; "))
@@ -807,11 +815,11 @@ fn read_stream(
             _ => {}
         }
     })?;
-    let exit = match followed {
+    let ending = match followed {
         crate::runs::Followed::Left => return Ok(None),
-        crate::runs::Followed::Ended(exit) => exit,
+        crate::runs::Followed::Ended(ending) => ending,
     };
-    let envelope = envelope.ok_or_else(|| io::Error::other(no_result(exit, &complaints(), &unread)))?;
+    let envelope = envelope.ok_or_else(|| io::Error::other(no_result(ending, &complaints(), &unread)))?;
     let thread = envelope.get("session_id").and_then(Value::as_str).map(str::to_string);
     // the window is the turn's own model's (its helpers' models are listed too)
     let window = model.and_then(|model| envelope.pointer(&format!("/modelUsage/{model}/contextWindow"))?.as_u64());
@@ -827,7 +835,8 @@ fn read_stream(
         let said = envelope.get("result").and_then(Value::as_str).unwrap_or("").trim();
         let reason = envelope.get("terminal_reason").or(envelope.get("subtype")).and_then(Value::as_str).unwrap_or("");
         let status = envelope.get("api_error_status").and_then(Value::as_u64).map(|status| format!(", API status {status}")).unwrap_or_default();
-        return Err(io::Error::other(format!("claude reported an error: {said} ({reason}{status})")));
+        let limit = memory_limit(ending).map(|limit| format!("{limit}; ")).unwrap_or_default();
+        return Err(io::Error::other(format!("{limit}claude reported an error: {said} ({reason}{status})")));
     }
     // a compaction asked for (COMPACT) answers with what it did
     if let (false, Some((before, after, true))) = (answers(&envelope), compacted) {
@@ -953,7 +962,7 @@ mod tests {
                 for text in lines {
                     line(text);
                 }
-                Ok(if left { crate::runs::Followed::Left } else { crate::runs::Followed::Ended(Some(0xC000_012D)) })
+                Ok(if left { crate::runs::Followed::Left } else { crate::runs::Followed::Ended(crate::runs::Ending { exit: Some(0xC000_012D), refused: 0 }) })
             },
             || "its stderr".to_string(),
             |progress| {
@@ -1009,8 +1018,13 @@ mod tests {
     /// that stderr was empty: never an empty reason (2026-12-05).
     #[test]
     fn a_silent_death_still_says_why() {
-        assert_eq!(super::no_result(Some(1), "", &[]), "claude gave no result: it exited with 1; nothing on stderr");
-        assert_eq!(super::no_result(None, " \n", &[]), "claude gave no result: its exit code could not be read; nothing on stderr");
+        let ended = |exit, refused| crate::runs::Ending { exit, refused };
+        assert_eq!(super::no_result(ended(Some(1), 0), "", &[]), "claude gave no result: it exited with 1; nothing on stderr");
+        assert_eq!(super::no_result(ended(None, 0), " \n", &[]), "claude gave no result: its exit code could not be read; nothing on stderr");
+        // a run that reached its memory limit says so first
+        let limited = super::no_result(ended(Some(0xC000_0005), 3), "", &[]);
+        assert!(limited.starts_with("claude gave no result: memory limit: 3 allocations refused"), "{limited}");
+        assert!(limited.ends_with("it exited with 0xC0000005; nothing on stderr"), "{limited}");
     }
 
     /// An error the CLI reports is said by its own words and status, not the

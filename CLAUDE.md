@@ -92,7 +92,7 @@ The PC side:
 - `src/typed.rs`: typed requests other processes leave for the running companion (`tell`); the conversation a name means
 - `src/context.rs`: what the agent is given: the export, Lua errors, the installed integrations
 - `src/session.rs`: the game's UI session read once; `subscribe` hands each new one to its subscribers
-- `src/runs.rs`: an agent's run on disk, so any copy of the companion follows it to its answer
+- `src/runs.rs`: an agent's run on disk, so any copy of the companion follows it to its answer; every run contained (a Job Object: 4 GB a process, 6 GB the run with all it starts, below normal priority; a run that reached it says "memory limit")
 - `src/settings_page.rs`: the in-game settings page's PC half: `status`, `bind`/`set`, a change taken without a restart
 - `src/restart.rs`: running from a copy in `bin`; `restart` hands over when idle
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
@@ -272,7 +272,7 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
   the game closes (only when the watcher started it), and a crash is restarted at most 3 times
   in 10 minutes. `stop` ends companion and watcher cleanly. A second `run` refuses. Logs:
   `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (crashes), `failures.log` (what
-  fails without crashing; an agent run that failed, why, its files kept in `runs\failed\<job>\`).
+  fails without crashing; an agent run that failed, why, its files kept in `runs\failed\<job>\`, the newest 20).
 - **Never kill it.** `wow-companion restart` asks it to move onto the newest build: it waits
   for no button held and nothing said still unfinished, starts the new copy, and the old one
   leaves its agents running and exits. **A request outlives the copy that started it**
