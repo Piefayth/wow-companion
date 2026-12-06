@@ -226,19 +226,20 @@ local function rawOf(v, id)
 	return raw and (raw .. ";" .. add) or add
 end
 
+-- A scan's records are worked out a slice a frame beside the history, and join it in one frame at the
+-- end, with its time: a reader never sees the newest time with only some items' records (Sell's rows
+-- moved and went as Evidence was read off a half-written history during a scan, 2026-12-06).
 local function record(scan, prev, done)
 	local db = WowCompanionMarketDB
 	db.history = db.history or {}
 	local h = db.history[scan.house] or { times = {}, items = {} }
 	db.history[scan.house] = h
 	local mine, cancels = WC.Trade.Mine(scan.house, prev and prev.taken or scan.taken, scan.taken)
-	h.times[#h.times + 1] = scan.taken
+	local staged = {} -- id -> its records with this scan's, until they join the history
 	-- how many items the read listed, beside its time: the scan itself is kept only a while, and a
 	-- page that lists the reads says each one's size (WC.Market.Reads)
 	local n = 0
 	for _ in pairs(scan.items) do n = n + 1 end
-	h.listed = h.listed or {}
-	h.listed[scan.taken] = n
 	local ids, seen = {}, {}
 	for _, from in ipairs({ scan.items, prev and prev.items or {}, h.items }) do
 		for id in pairs(from) do
@@ -257,14 +258,22 @@ local function record(scan, prev, done)
 			if low > 0 or eligible > 0 then
 				local r = written({ taken = scan.taken, low = low, left = left, eligible = eligible, stock = stock,
 					gap = eligible > 0 and gap or 0 })
-				h.items[id] = h.items[id] and (h.items[id] .. ";" .. r) or r
+				staged[id] = h.items[id] and (h.items[id] .. ";" .. r) or r
 			end
 		end
-		if #ids > 0 then C_Timer.After(0, work) else done() end
+		if #ids > 0 then return C_Timer.After(0, work) end
+		for id, text in pairs(staged) do h.items[id] = text end
+		h.times[#h.times + 1] = scan.taken
+		h.listed = h.listed or {}
+		h.listed[scan.taken] = n
+		done()
 	end
 	work()
 end
 
+-- a scan read whole: its history worked out, then the scan kept and the history's new records joined
+-- in the same frame, so every reader (Latest, Evidence, the prices) moves from the last whole read to
+-- this one at once, never through a part of it
 local function finish(scan)
 	local db = WowCompanionMarketDB
 	db.scans = db.scans or {}
@@ -272,15 +281,15 @@ local function finish(scan)
 	for _, s in ipairs(db.scans) do
 		if s.house == scan.house and (not prev or s.taken > prev.taken) then prev = s end
 	end
-	table.insert(db.scans, scan)
-	local mine = 0
-	for i = #db.scans, 1, -1 do
-		if db.scans[i].house == scan.house then
-			mine = mine + 1
-			if mine > KEEP then table.remove(db.scans, i) end
-		end
-	end
 	record(scan, prev, function()
+		table.insert(db.scans, scan)
+		local mine = 0
+		for i = #db.scans, 1, -1 do
+			if db.scans[i].house == scan.house then
+				mine = mine + 1
+				if mine > KEEP then table.remove(db.scans, i) end
+			end
+		end
 		reading = nil
 		views[scan.house] = nil
 		WC.Say(("Market: saved %d listings at %s."):format(scan.n, scan.house))

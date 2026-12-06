@@ -1,0 +1,125 @@
+"""A scan being read never shows a part of itself (python -I tools/test_market_scan.py; needs lupa):
+WowCompanion_Market's Market.lua reading a house's list (REPLICATE_ITEM_LIST_UPDATE, then its listings
+a slice a frame, then its history worked out a slice a frame) on a stand-in of the game. At every frame
+of it the newest read (Latest) and what the history says of each item (Evidence) are the last whole
+read's, and at the frame it ends they are the new one's, every item at once: Sell's rows moved to NO
+PRICE and went during a scan as Evidence was read off a history whose newest time had only some
+items' records (the player, 2026-12-06).
+"""
+import os
+import sys
+
+from lupa import lua51
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+STANDIN = r"""
+local any = setmetatable({}, { __index = function() return function() end end })
+CLOCK, NOW = 0, 1800000000
+debugprofilestop = function() CLOCK = CLOCK + 0.5 return CLOCK end
+time = function() return NOW end
+WC = { Saved = function() end, House = { Here = function() return "Horde" end, Cut = function() return 0.05 end },
+	Say = function() end, Send = function() end, Stats = { Middle = function() return nil end },
+	Trade = { Mine = function() return {}, {} end }, Provide = function() end }
+WowCompanionMarketDB = {}
+TIMERS = {}
+C_Timer = { After = function(_, fn) TIMERS[#TIMERS + 1] = fn end }
+local frame = setmetatable({ RegisterEvent = function() end, SetScript = function(self, _, fn) EVENT = fn end }, { __index = any })
+CreateFrame = function() return frame end
+C_Map = { GetBestMapForUnit = function() return nil end }
+Enum = { ItemClass = { Weapon = 2, Armor = 4 } }
+C_Item = { GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, 7 end, RequestLoadItemDataByID = function() end }
+UnitFactionGroup = function() return "Horde" end
+LIST = {}
+C_AuctionHouse = setmetatable({
+	ReplicateItems = function() end,
+	GetNumReplicateItems = function() return #LIST end,
+	GetTimeLeftBandInfo = function(band) return band * 1800 end,
+	GetReplicateItemTimeLeft = function() return 3 end,
+	GetReplicateItemInfo = function(i)
+		local r = LIST[i + 1]
+		return nil, nil, r[2], nil, nil, nil, nil, nil, nil, r[3], nil, nil, nil, nil, nil, nil, r[1]
+	end,
+}, { __index = any })
+"""
+
+CHECK = r"""
+local M = WC.Market
+local out = {}
+-- a whole read of 400 items to begin with
+EVENT(nil, "AUCTION_HOUSE_SHOW")
+local function scan(at, price)
+	NOW = at
+	LIST = {}
+	for id = 1, 400 do LIST[#LIST + 1] = { id, 1, price + id } end
+	assert(M.Scan())
+	EVENT(nil, "REPLICATE_ITEM_LIST_UPDATE")
+end
+local function frames(watch)
+	local n = 0
+	while #TIMERS > 0 do
+		local fn = table.remove(TIMERS, 1)
+		fn()
+		n = n + 1
+		if watch then watch() end
+	end
+	return n
+end
+scan(NOW, 100)
+frames()
+WowCompanionMarketDB.scanAsked = 0
+local first = M.Latest("Horde").taken
+-- a second read, an hour on: at every frame of it the first read's, then all of the second's at once
+local seen, frameCount, said = {}, 0, {}
+local function triple()
+	local t = {}
+	for _, id in ipairs({ 1, 200, 400 }) do
+		local e = M.Evidence("Horde", id)
+		t[#t + 1] = tostring(e and e.normal) .. "/" .. tostring(e and e.perDay)
+	end
+	return table.concat(t, " ")
+end
+local was = triple()
+scan(NOW + 3600, 300)
+frameCount = frames(function()
+	local latest = M.Latest("Horde").taken
+	seen[latest] = (seen[latest] or 0) + 1
+	said[#said + 1] = { latest, triple() }
+end)
+-- each frame the last whole read's (its newest and its history) or the new one's, never a part of each
+local now, mixed = triple(), 0
+for _, f in ipairs(said) do
+	if f[1] == first and f[2] ~= was then mixed = mixed + 1 end
+	if f[1] ~= first and f[2] ~= now then mixed = mixed + 1 end
+end
+out.mixed = mixed
+out.frames = frameCount
+out.firstFrames = seen[first] or 0
+out.newest = M.Latest("Horde").taken - first
+return out
+"""
+
+
+def main():
+    lua = lua51.LuaRuntime()
+    lua.execute(STANDIN)
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Market.lua"), encoding="utf-8").read())
+    r = lua.execute(CHECK)
+    fails = []
+    if r.frames < 3:
+        fails.append(f"the second read took {r.frames} frames: too few to see it being read")
+    if r.firstFrames < r.frames - 1:
+        fails.append(f"the newest read moved on before the read ended ({r.firstFrames} of {r.frames} frames the last whole read's)")
+    if r.mixed:
+        fails.append(f"{r.mixed} frames read a history part this read's, part the last")
+    if r.newest != 3600:
+        fails.append("the second read never became the newest")
+    for f in fails:
+        print("FAIL", f)
+    print("market scan: a read being read shows the last whole read until it ends: " + ("ok" if not fails else f"{len(fails)} problems"))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
