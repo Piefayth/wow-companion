@@ -305,6 +305,17 @@ WC.Trade = {
 """
 
 WALK = r"""
+-- cross held on the chosen row for seconds, then let go: the hold button's press and its release
+function HOLD_CROSS(seconds)
+	local real, clock = GetTime, 5000
+	GetTime = function() return clock end
+	local hb = _G.WCToolHoldAuction
+	hb.scripts.PreClick(hb, "LeftButton", true)
+	clock = clock + seconds
+	hb.scripts.PreClick(hb, "LeftButton", false)
+	WCToolRelease("Auction")
+	GetTime = real
+end
 TAB(PAGE)
 local pad = PAGE.pad
 local function show() for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end end
@@ -658,7 +669,11 @@ tool:Draw()
 out.buy_sum = rowOf("buy").right
 out.price_words = prompt("PAD1")
 out.price_button = pad.crossButton()
-WCToolPress("Auction")
+-- held, never a tap: a tap buys nothing, a hold its time buys on the release
+local n0 = #PRESSED
+HOLD_CROSS(0.3)
+out.price_tapped = #PRESSED - n0
+HOLD_CROSS(1)
 out.pressed_price = PRESSED[#PRESSED]
 -- the house asked more than was shown: the row's sum is the house's, with the seconds it is held;
 -- cross still buys (the next press)
@@ -698,7 +713,10 @@ out.gear_tip = TIP(tool.list:RowOf(tool.chosen))
 out.gear_row = ("%s|%s|%s"):format(rowOf("listing:501").name, tostring(rowOf("listing:501").detail), tostring(rowOf("listing:501").right))
 out.gear_buy_words = prompt("PAD1")
 out.gear_button = pad.crossButton()
-WCToolPress("Auction")
+local g0 = #PRESSED
+HOLD_CROSS(0.3)
+out.listing_tapped = #PRESSED - g0
+HOLD_CROSS(1)
 out.pressed_listing = PRESSED[#PRESSED]
 out.listing_facts = table.concat({ tostring(shown("Alike")), tostring(shown("Grukk +1")) }, ",")
 tool:Home()
@@ -987,6 +1005,24 @@ for _, it in ipairs(tool.items) do
 	erows[#erows + 1] = ("%s[%s~%s~%s]"):format(it.key, tostring(it.detail), tostring(it.press and it.press.macro), tostring(it.go ~= nil))
 end
 out.errands = table.concat(erows, ",")
+-- an errand's buy is held: its macro is the release's when the hold lasted, nothing when tapped
+tool.chosen = "errand:2"
+tool:Draw()
+out.errand_buy_button = pad.crossButton()
+do
+	local hb = _G.WCToolHoldAuction
+	local real, clock = GetTime, 7000
+	GetTime = function() return clock end
+	hb.scripts.PreClick(hb, "LeftButton", true)
+	clock = clock + 0.3
+	hb.scripts.PreClick(hb, "LeftButton", false)
+	local tapped = hb.attrs.macrotext
+	hb.scripts.PreClick(hb, "LeftButton", true)
+	clock = clock + 1
+	hb.scripts.PreClick(hb, "LeftButton", false)
+	out.errand_hold = ("%q|%s|%s"):format(tapped, tostring(hb.attrs.macrotext), tostring(PRESSING))
+	GetTime = real
+end
 -- beside a row, its item's chart and ladder (the page is split: a full one hid the panel)
 out.errands_layout = tostring(tool.layout)
 tool:Home()
@@ -1458,6 +1494,8 @@ def main():
     want("behind the Errands door, each with its state or why it failed", o["errands_behind"],
          "OPEN|a list=1 of 2 bought|one item=2 of 5 bought|post the leather=house busy")
     want("Errands away from the house: no press", o["errands_away"], 0)
+    want("an errand's buy is held", o["errand_buy_button"], "WCToolHoldAuction")
+    want("tapped, nothing; held, its macro, run as the errand's", o["errand_hold"], '""|/run WCAHBuy(4234, 3)|2')
     want("circle at the Counter closes the window", o["counter_back"], "Close")
     want("each run's container whole", o["containers"], "")
     # the stand-in's letters are 6 wide: "13,170g" is 42, plus its clearances 12; "1s" fits the least room
@@ -1622,10 +1660,11 @@ def main():
     want("the ladder beside the rows", o["ladder_shown"], "true,true,true")
     want("Buy says the sum for 32 (179 x12 and 185 x20)", o["buy_sum"], "5848c")
     want("cross on Buy says Buy", o["price_words"], "Buy")
-    want("Buy is the secure press", o["price_button"], "WCToolCrossAuction")
+    want("Buy is held", o["price_button"], "WCToolHoldAuction")
+    want("a tap on Buy buys nothing", o["price_tapped"], 0)
     want("the press asks the house for 32 with the sum shown", o["pressed_price"], "price 4234 32 5848")
     want("the house asked more: its sum and the seconds it is held", o["held_right"], "12 s   5920c")
-    want("held: cross still buys", (o["buy_words"], o["quoted_button"]), ("Buy", "WCToolCrossAuction"))
+    want("held: cross still buys, held", (o["buy_words"], o["quoted_button"]), ("Buy", "WCToolHoldAuction"))
     want("sent: the row says so, no press", (o["sent_right"], o["sent_button"]), ("Buying", None))
     want("bought: the row says so, no press", (o["bought_right"], o["bought_button"]), ("Bought 32   5920c", None))
     want("short of gold: the Buy row dim, no press", (o["poor_dim"], o["poor_button"]), (True, None))
@@ -1633,7 +1672,8 @@ def main():
     want("away, each version row's tooltip is that version", o["version_tips"], "item:9999::::::::::::1:1001,item:9999::::::::::::1:1002")
     want("the lit listing's tooltip is its own link", o["gear_tip"], "cinch-monkey")
     want("a listing's row: its price, its version, its time left", o["gear_row"], "95c|cinch-monkey|Long")
-    want("a listing: one press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy", "WCToolCrossAuction"))
+    want("a listing: one held press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy", "WCToolHoldAuction"))
+    want("a tap on a listing buys nothing", o["listing_tapped"], 0)
     want("a listing's own facts beside it", o["listing_facts"], "true,true")
     want("the buy is that very listing", o["pressed_listing"], "listing 501 95")
     want("away, Collect's door goes in", o["collect_in"], "collect")

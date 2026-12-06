@@ -50,7 +50,8 @@
 --     missing), got, of (never more than of), list (one of each of several) }, nil for other kinds
 --   WC.Errands.Wanted(errand) -> what a buy still wants, { { id, units } }; {} for any other errand
 --   WC.Errands.PressOf(errand) -> its press as a tool page's row takes it ({ words, secure, macro,
---     before }: its own button's macro, run as the errand's), nil when done or it has none
+--     before, hold }: its own button's macro, run as the errand's; a buy's held, WC.HOLD), nil when done
+--     or it has none
 -- done: one or more of the kinds in KIND below, all given holding.
 -- This file is the list and its conditions. What shows it: ErrandsTracker.lua
 -- (under the board), ErrandsRoute.lua (the tab, and the press).
@@ -804,7 +805,8 @@ end
 -- cross: the errand's own button, its macro run as the errand's (E.Pressing)
 function E.PressOf(e)
 	if e.doneAt or not (e.press and e.press.macro) then return nil end
-	return { words = e.press.label or "Do it", secure = true, macro = e.press.macro, before = function() E.Pressing(e) end }
+	return { words = e.press.label or "Do it", secure = true, macro = e.press.macro, before = function() E.Pressing(e) end,
+		hold = e.done.bought and WC.HOLD or nil }
 end
 -- an errand's press about to run its macro (its step's button, ErrandsRoute.lua): the auction
 -- house's press it makes is the errand's (WC.Trade.By), and a failure kept from its last press goes

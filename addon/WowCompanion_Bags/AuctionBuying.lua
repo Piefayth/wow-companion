@@ -897,7 +897,7 @@ function X.BuyPlace(id, opts)
 					row.right = "Buying"
 				elseif not r.mine and r.auctionID and open() then
 					if GetMoney() < r.each then row.dim = true
-					else row.press = { words = "Buy", secure = true, fn = function() WCAHBuyListing(r.auctionID, r.each, id) end } end
+					else row.press = { words = "Buy", secure = true, hold = WC.HOLD, fn = function() WCAHBuyListing(r.auctionID, r.each, id) end } end
 				end
 				rows[#rows + 1] = row
 			end
@@ -953,7 +953,7 @@ function X.BuyPlace(id, opts)
 			if (quoted or total) > GetMoney() then
 				buy.dim = true
 			else
-				buy.press = { words = "Buy", secure = true, fn = function() WCAHPrice(id, n, opts.limit, total) end }
+				buy.press = { words = "Buy", secure = true, hold = WC.HOLD, fn = function() WCAHPrice(id, n, opts.limit, total) end }
 			end
 		elseif not (open() and l) then
 			buy.dim = true

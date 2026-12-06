@@ -39,7 +39,7 @@
 -- down its left), field (a box to type in), go = place (cross pushes it; a chevron at its right),
 -- press = { words, fn, secure, macro (the press is that macro's text: an errand step's own button),
 -- before (fn(item), run as the secure button is clicked, just before its macro: an errand naming itself),
--- hold (seconds the press must be held: it acts on the release, the legend's glyph Blizzard's
+-- hold (seconds the press must be held, a fn's or a macro's: it acts on the release, the legend's glyph Blizzard's
 -- press-and-hold ring filling meanwhile; let go early, nothing; with the mouse the button held on
 -- the row) },
 -- square = { words, fn }, step = fn(dir) (left and right), stepWords, menu = { { name, fn }, ... },
@@ -68,6 +68,9 @@ local CHART_LEAST = 110 -- the least a panel's chart is worth drawing at
 local LINE_PITCH = 24 -- a panel's line and the room under it
 local TIP_GAP = 24 -- a row's item tooltip from the header band's right end: clear of the window's border
 local tools = {}
+-- seconds cross is held for a press that spends or undoes at the house: a buy, an errand's buy, a
+-- cancel (the player: the cancel 2026-12-05, every buy 2026-12-06: never a tap)
+WC.HOLD = 0.8
 
 -- a line of the reason: its words at the left, its value in a column, a lit wash; a ladder's line
 -- (count): its price, its count in a column of its own, then its bar on a track of its own
@@ -927,19 +930,34 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- such a call only inside a hardware event, and a hold has two: the press and the release. So it
 	-- acts on the release: with useOnKeyDown off the macro runs on the up edge alone (the offer's
 	-- button, Offer.lua), the down edge only notes the time and starts the legend's ring (the bus's
-	-- LEGEND_HOLD), and the release does the row's thing when the hold lasted, else nothing.
+	-- LEGEND_HOLD), and the release does the row's thing when the hold lasted, else nothing. A press
+	-- that is a macro (an errand's own) is that macro on the release when the hold lasted, else the
+	-- release's nothing: its text set as the release is clicked, before the click reads it (out of a
+	-- fight: a macro's attribute is set only then).
 	local holdButton = "WCToolHold" .. name
 	local hb = CreateFrame("Button", holdButton, UIParent, "SecureActionButtonTemplate")
+	local releaseText = ("/run WCToolRelease(%q)"):format(name)
 	hb:SetAttribute("type", "macro")
 	hb:SetAttribute("useOnKeyDown", false)
 	hb:RegisterForClicks("AnyDown", "AnyUp")
-	hb:SetAttribute("macrotext", ("/run WCToolRelease(%q)"):format(name))
-	hb:SetScript("PreClick", function(_, _, down)
-		if not down then return end
+	hb:SetAttribute("macrotext", releaseText)
+	hb:SetScript("PreClick", function(self, _, down)
 		local it = tool:Chosen()
-		local need = it and it.press and it.press.hold
-		tool.holding = need and { key = it.key, at = GetTime(), need = need } or nil
-		if need then WC.Send("LEGEND_HOLD", need) end
+		if down then
+			local need = it and it.press and it.press.hold
+			tool.holding = need and { key = it.key, at = GetTime(), need = need } or nil
+			if need then WC.Send("LEGEND_HOLD", need) end
+			if not InCombatLockdown() and self:GetAttribute("macrotext") ~= releaseText then self:SetAttribute("macrotext", releaseText) end
+			return
+		end
+		local macro = it and it.press and it.press.macro
+		if not macro or InCombatLockdown() then return end
+		local h = tool.holding
+		tool.holding = nil
+		WC.Send("LEGEND_HOLD", nil)
+		local lasted = h and h.key == it.key and GetTime() - h.at >= h.need
+		if lasted and it.press.before then it.press.before(it) end
+		self:SetAttribute("macrotext", lasted and macro or "")
 	end)
 
 	WC.MarkFocusable(scroll)
