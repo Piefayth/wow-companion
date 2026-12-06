@@ -16,11 +16,17 @@
 -- gone and the words name the aim's map; on a taxi the whole arrow is. An aim at a map with no
 -- place in the world is refused (nil) and lets the last aim go, so the arrow never points at an aim
 -- no longer anyone's.
--- The way is the planner's (WowCompanion_Travel's T.Plan, loaded on the first aim out of a fight, run in
--- background slices): the arrow points at where its first walk ends (a flight master, a boat's stop, an
--- entrance), the words say the yards to it and what is done there; the planner runs again at each aim,
--- each landing and each continent the player comes to. The flight nodes the
--- character knows are the continents' flight maps' (C_TaxiMap.GetTaxiNodesForMap, readable anywhere).
+-- The way is the planner's (WowCompanion_Travel's T.Plan, loaded out of a fight when a way is first
+-- wanted, run in background slices): the arrow points at where its first walk ends (a flight master, a
+-- boat's stop, an entrance), the words say the yards to it and what is done there (a walk to the aim
+-- itself says only the yards). A way is wanted at each aim, each flight map opened (the nodes known may
+-- have grown) and each time the player stops being moved by anything but their own feet (a taxi, a
+-- boat, a lift, a loading screen, an instance: on a taxi, moved while their own speed is 0
+-- (GetUnitSpeed), or no place), and planned at the first frame out of a fight with a place; a newer
+-- plan's job replaces the older's, which writes nothing. The flight nodes the character knows are kept
+-- per character (WowCompanionNavKnown) from every flight map opened: there C_TaxiMap.GetAllTaxiNodes
+-- of the continent lists the nodes it knows, whatever their state; away from a master the continents'
+-- maps list every node of both sides, none undiscovered (measured 2026-12-06), so they say nothing.
 -- Until the planner finds a way (it walks only once the walking maps' step search is there: T.Walk),
 -- the arrow points at the aim itself, and its yards are a straight line's.
 -- The Crown (the player's pick, 2026-12-05): inside a creature's area, a ring of twelve bars round the
@@ -181,7 +187,8 @@ local function ring(ways, centre)
 	crown:Show()
 end
 
-local aim -- { cont, north, west (the aim's), where (the aim's map's name), way ({ c, x, y, text }: the waypoint) }
+local aim -- { cont, north, west (the aim's), where (its map's name), way ({ c, x, y, text }: the waypoint),
+          -- want (a way wanted), job (the planner's last) }
 local secret = issecretvalue or function() return false end
 local function known(...)
 	for i = 1, select("#", ...) do
@@ -199,69 +206,55 @@ local function say(text)
 	end
 end
 
-local CONTINENTS = { 1414, 1415 } -- Kalimdor, the Eastern Kingdoms: their flight maps hold every node
 local DOING = { flight = "fly to %s", ride = "board", enter = "enter" } -- what is done where the walk ends
 
-local function knows()
-	local set = {}
-	for _, m in ipairs(CONTINENTS) do
-		for _, n in ipairs(C_TaxiMap.GetTaxiNodesForMap(m) or {}) do
-			if known(n.nodeID, n.isUndiscovered) and not n.isUndiscovered then set[n.nodeID] = true end
-		end
-	end
-	return function(n) return set[n] == true end
-end
+WC.Saved("WowCompanion_Nav", "WowCompanionNavKnown")
+local function knows(n) return WowCompanionNavKnown[n] == true end
 
--- the planner run from here to the aim, its waypoint the aim's when it is done; an aim gone stops it
-local function plan()
-	local a = aim
-	if not a or InCombatLockdown() then return end
+-- the planner run from here to the aim: the aim's waypoint when it is done, unless a newer plan began
+local function plan(north, west, cont)
 	if not WC.Travel then C_AddOns.LoadAddOn("WowCompanion_Travel") end
 	local T = WC.Travel
-	local north, west, _, cont = UnitPosition("player")
-	if not (T and T.Walk and known(north, west, cont)) then return end
-	local job = T.Plan({ c = cont, x = north, y = west }, { c = a.cont, x = a.north, y = a.west }, GetServerTime(), knows())
+	if not T then return end
+	local a = aim
+	local job = T.Plan({ c = cont, x = north, y = west }, { c = a.cont, x = a.north, y = a.west }, GetServerTime(), knows)
+	a.job = job
 	WC.Background(function(stop)
-		if aim ~= a then return true end
+		if a.job ~= job then return true end
 		if not job.Step(function() return debugprofilestop() < stop end) then return false end
 		local legs, i = job.legs, 1
 		if not legs then return true end
-		while legs[i] and legs[i].kind == "walk" do i = i + 1 end
-		local walked, after = legs[i - 1], legs[i]
-		local to = walked and walked.to or { c = cont, x = north, y = west }
-		local name = after and after.node and T.Data.nodes[after.node].name or ""
-		a.way = { c = to.c, x = to.x, y = to.y, text = after and DOING[after.kind]:format(name) }
+		while legs[i + 1] and legs[i + 1].kind == "walk" do i = i + 1 end
+		local to, after = legs[i].to, legs[i + 1]
+		a.way = { c = to.c, x = to.x, y = to.y, text = after and DOING[after.kind]:format(after.name or "") }
 		shown = nil
 		return true
 	end)
 end
 
-local flying, on -- on a taxi last frame; the continent last frame
+local carried, last -- moved last frame by anything but the player's own feet; the place then
 frame:SetScript("OnUpdate", function()
+	local north, west, _, cont = UnitPosition("player")
+	local here = known(north, west, cont)
+	local speed = GetUnitSpeed("player")
+	local moved = here and last and (cont ~= last.cont or north ~= last.north or west ~= last.west)
+	local now = UnitOnTaxi("player") or not here or (moved and known(speed) and speed == 0)
+	if carried and not now then aim.want = true end
+	carried, last = now, here and { cont = cont, north = north, west = west } or nil
 	if UnitOnTaxi("player") then
-		flying = true
 		frame:SetAlpha(0)
 		return
 	end
-	if flying then
-		flying = false
-		aim.way = nil
-		plan()
-	end
 	frame:SetAlpha(1)
-	local north, west, _, cont = UnitPosition("player")
-	local facing = GetPlayerFacing()
-	if known(cont) and cont ~= on then
-		if on ~= nil then
-			aim.way = nil
-			plan()
-		end
-		on = cont
+	if aim.want and here and not InCombatLockdown() then
+		aim.want = false
+		plan(north, west, cont)
 	end
+	local facing = GetPlayerFacing()
 	local way = aim.way
 	local c, n, w = aim.cont, aim.north, aim.west
 	if way then c, n, w = way.c, way.x, way.y end
-	if not (known(north, west, cont, facing) and cont == c) then
+	if not (here and known(facing) and cont == c) then
 		needle.Hide()
 		crown:SetAlpha(0)
 		say(aim.where)
@@ -276,8 +269,27 @@ frame:SetScript("OnUpdate", function()
 	say(way and way.text and ("%d yd, %s"):format(yards, way.text) or ("%d yd"):format(yards))
 end)
 
+-- the nodes the open flight map lists, all the character knows on its continent (Blizzard's own map's
+-- read: C_TaxiMap.GetAllTaxiNodes of the continent)
+frame:RegisterEvent("TAXIMAP_OPENED")
+frame:SetScript("OnEvent", function()
+	local m = C_Map.GetBestMapForUnit("player")
+	for _ = 1, 8 do
+		local info = m and C_Map.GetMapInfo(m)
+		if not info or info.mapType == Enum.UIMapType.Continent then break end
+		m = info.parentMapID
+	end
+	local grew
+	for _, n in ipairs(m and C_TaxiMap.GetAllTaxiNodes(m) or {}) do
+		if known(n.nodeID) and not WowCompanionNavKnown[n.nodeID] then
+			WowCompanionNavKnown[n.nodeID], grew = true, true
+		end
+	end
+	if grew and aim then aim.want = true end
+end)
+
 local function release()
-	aim = nil
+	aim, carried, last = nil, nil, nil
 	ring(nil)
 	frame:Hide()
 	return true
@@ -292,12 +304,11 @@ WC.Provide("nav", "WowCompanion_Nav", {
 		end
 		local north, west = pos:GetXY()
 		local info = C_Map.GetMapInfo(map)
-		aim = { cont = cont, north = north, west = west, where = info and info.name or "" }
+		aim = { cont = cont, north = north, west = west, where = info and info.name or "", want = true }
 		ring(nil)
 		label:SetText(text or "")
-		shown, on = nil, nil
+		shown = nil
 		frame:Show()
-		plan()
 		return true
 	end,
 	release = release,

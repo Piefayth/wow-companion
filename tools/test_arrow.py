@@ -18,9 +18,11 @@ Random players, facings and aims, the arrow's one frame after each:
   8. the committed sheets: each frame's tip where its heading puts it (the tool's tilt), within 8 degrees,
      and nothing in a frame's 2 px margin
   9. the planner's waypoint (WowCompanion_Travel's Travel.lua and Plan.lua, walking the test's own straight
-     line): no walking, the aim itself; Orgrimmar's master and Thunder Bluff's known, the needle at
-     Orgrimmar's and the words say the flight; not known, the aim; landed, planned again: the aim; at each
-     continent come to, planned again
+     line): no walking, the aim itself; no node known, the aim; a flight map listing Orgrimmar and Thunder
+     Bluff, planned again in slices: the needle at Orgrimmar's master, the words the flight; an aim in a
+     fight or with no place, planned once out of it; a newer plan's way never overwritten by an older one
+     done later; landed (moved on a taxi), planned again: the aim; walked on one's own feet, no plan;
+     released on a taxi and aimed after landing, one plan
 The stand-in's conventions are the game's as Providers/Nav.lua's world and here read them (north and west
 yards, facing 0 north growing toward the west, SetRotation counterclockwise): the test holds the arrow to
 them, not them to the game, which only the game can.
@@ -53,6 +55,7 @@ local function widget(kind)
 		SetBlendMode = function(self, m) self.blend = m end,
 		SetShown = function(self, on) self.shown = on and true or false end,
 		SetScript = function(self, name, fn) self[name] = fn end,
+		RegisterEvent = function() end,
 		CreateTexture = function() local t = widget("Texture") made[#made + 1] = t return t end,
 		CreateFontString = function() local f = widget("FontString") made[#made + 1] = f return f end,
 	}
@@ -72,16 +75,27 @@ Player = { north = 0, west = 0, cont = 1, facing = 0, taxi = false }
 function UnitPosition() return Player.north, Player.west, 0, Player.cont end
 function GetPlayerFacing() return Player.facing end
 function UnitOnTaxi() return Player.taxi end
-function InCombatLockdown() return false end
+Fight = false
+function InCombatLockdown() return Fight end
 function GetServerTime() return 0 end
-function debugprofilestop() return 0 end
+Clock = 0
+function debugprofilestop() Clock = Clock + 1 return Clock end
 Jobs = {}
-function WC.Background(job) Jobs[#Jobs + 1] = job end
-function RunJobs() while #Jobs > 0 do local j = table.remove(Jobs, 1) if not j(1) then Jobs[#Jobs + 1] = j end end end
-Known = {}
-C_TaxiMap = { GetTaxiNodesForMap = function(m)
+function WC.Background(job) for _, j in ipairs(Jobs) do if j == job then return end end Jobs[#Jobs + 1] = job end
+-- the runner's turns: each job a slice in turn (a slice ends after `slice` clock reads), until all are done
+function RunJobs(slice)
+	while #Jobs > 0 do
+		local j = table.remove(Jobs, 1)
+		if not j(Clock + (slice or 1e9)) then Jobs[#Jobs + 1] = j end
+	end
+end
+function WC.Saved(addon, global) _G[global] = _G[global] or {} end
+function GetUnitSpeed() return Player.speed or 0 end
+Enum = { UIMapType = { Continent = 2 } }
+Listed = {} -- the open flight map's nodes
+C_TaxiMap = { GetAllTaxiNodes = function(m)
 	local out = {}
-	for n, k in pairs(Known) do out[#out + 1] = { nodeID = n, isUndiscovered = not k } end
+	for _, n in ipairs(m == 1414 and Listed or {}) do out[#out + 1] = { nodeID = n, state = 1 } end
 	return out
 end }
 Loaded = 0
@@ -94,7 +108,11 @@ C_Map = {
 		if not m then return nil end
 		return m.cont, { GetXY = function() return m.north0 - v.y * 1000, m.west0 - v.x * 1000 end }
 	end,
-	GetMapInfo = function(map) return Maps[map].name and { name = Maps[map].name } or nil end,
+	GetMapInfo = function(map)
+		if map == 1414 then return { name = "Kalimdor", mapType = 2 } end
+		return Maps[map].name and { name = Maps[map].name, mapType = 3, parentMapID = 1414 } or nil
+	end,
+	GetBestMapForUnit = function() return 3000 end,
 }
 """
 
@@ -309,24 +327,34 @@ def main():
     if impl.crown(lua.table_from({}), None) is not None or crown.shown:
         problems.append("6: a Crown with no aim is taken")
     # 9: the planner's waypoint
-    org, tb = lua.eval("WowCompanionNavData.nodes[23]"), None
+    org, tbn = lua.eval("WowCompanionNavData.nodes[23]"), lua.eval("WowCompanionNavData.nodes[22]")
     G.Maps[3000] = lua.table_from({"cont": 1, "north0": -1100, "west0": 30, "name": "Mulgore"})  # near Thunder Bluff
     G.Player.cont, G.Player.north, G.Player.west, G.Player.facing, G.Player.taxi = 1, org.x + 30, org.y + 40, 0, False
-
-    def pointing():
-        h = needle.heading()
-        return h is not None and needle.shown and h
+    G.Player.speed = 0
 
     def at(n, w):
+        h = needle.heading()
+        if h is None or not needle.shown:
+            return False
         dn, dw = n - G.Player.north, w - G.Player.west
-        h = pointing()
-        return h is not False and abs(((math.atan2(dw, dn) - G.Player.facing - h) + math.pi) % (2 * math.pi) - math.pi) < 1e-3
+        return abs(((math.atan2(dw, dn) - G.Player.facing - h) + math.pi) % (2 * math.pi) - math.pi) < 1e-3
 
+    def straight():
+        return at(-1100, 30) and words.text == "%d yd" % math.dist((G.Player.north, G.Player.west), (-1100, 30))
+
+    def flight():
+        return at(org.x, org.y) and str(words.text).endswith("fly to Thunder Bluff, Mulgore")
+
+    def settle(slice=None):  # frames until nothing is left to plan or run (a place jumped to with speed 0 is
+        for _ in range(3):     # carried for a frame, as the game's loading screens and landings are)
+            step()
+            G.RunJobs(slice)
+
+    impl.release()
     impl.aim(3000, 0, 0, "Mulgore")
-    G.RunJobs()
-    step()
-    if G.Loaded != 1 or not at(-1100, 30) or words.text != "%d yd" % math.dist((G.Player.north, G.Player.west), (-1100, 30)):
-        problems.append("9 no walking: %s, loaded %s" % (words.text, G.Loaded))
+    settle()
+    if not straight():
+        problems.append("9 no walking: %s" % words.text)
     lua.execute('''WC.Travel.Walk = function(from, places)
         local out = {}
         for i, p in ipairs(places) do
@@ -334,43 +362,78 @@ def main():
         end
         return out
     end''')
-    G.Known[22], G.Known[23] = True, True
     impl.aim(3000, 0, 0, "Mulgore")
-    G.RunJobs()
-    step()
-    if G.Loaded != 1 or not at(org.x, org.y) or not str(words.text).endswith("fly to Thunder Bluff, Mulgore"):
-        problems.append("9 known: %s, loaded %s" % (words.text, G.Loaded))
-    G.Known[22] = False
+    settle()
+    if not straight():
+        problems.append("9 no node known: %s" % words.text)
+    G.Listed = lua.table_from([22, 23])
+    frame.OnEvent(frame, "TAXIMAP_OPENED")  # a flight map opened: the nodes known grew, a way wanted again
+    settle(slice=3)
+    if not flight():
+        problems.append("9 a flight map opened, then sliced: %s" % words.text)
+    # an aim in a fight: planned at the fight's end
+    G.Fight = True
     impl.aim(3000, 0, 0, "Mulgore")
-    G.Known[22] = True
+    settle()
+    if not straight():
+        problems.append("9 in a fight: %s" % words.text)
+    G.Fight = False
+    settle()
+    if not flight():
+        problems.append("9 the fight over: %s" % words.text)
+    # an aim where the game gives no place, then out: planned there
+    G.Player.north = None
+    impl.aim(3000, 0, 0, "Mulgore")
+    settle()
+    G.Player.north = org.x + 30
+    settle()
+    if not flight():
+        problems.append("9 out of an instance: %s" % words.text)
+    # a newer plan while the older runs: the older writes nothing, even done last
+    impl.aim(3000, 0, 0, "Mulgore")
+    step()
+    old = lua.eval("table.remove(Jobs, 1)")
+    G.Player.north, G.Player.west = tbn.x, tbn.y + 300  # carried (own speed 0) near Thunder Bluff
+    step()
+    step()  # not carried now: a way wanted from here
     G.RunJobs()
+    old(1e9)
     step()
-    if not at(-1100, 30) or words.text != "%d yd" % math.dist((G.Player.north, G.Player.west), (-1100, 30)):
-        problems.append("9 not known: %s" % words.text)
-    G.Player.taxi = True
-    step()
-    tbn = lua.eval("WowCompanionNavData.nodes[22]")
-    G.Player.taxi, G.Player.north, G.Player.west = False, tbn.x, tbn.y
-    step()
-    G.RunJobs()
-    step()
-    if not at(-1100, 30) or words.text != "%d yd" % math.dist((G.Player.north, G.Player.west), (-1100, 30)):
-        problems.append("9 landed: %s" % words.text)
+    if flight() or not straight():
+        problems.append("9 an older plan's way taken over the newer: %s" % words.text)
+    # landed from a flight: planned again from where it landed
     G.Player.north, G.Player.west = org.x + 30, org.y + 40
     impl.aim(3000, 0, 0, "Mulgore")
-    G.RunJobs()
+    settle()
+    G.Player.taxi = True
     step()
-    G.Player.cont = 0
+    G.Player.taxi, G.Player.north, G.Player.west = False, tbn.x, tbn.y
+    settle()
+    if not straight():
+        problems.append("9 landed: %s" % words.text)
+    # walked (own speed not 0) away from the master: no plan
+    G.Player.north, G.Player.west = org.x + 30, org.y + 40
+    settle()
+    impl.aim(3000, 0, 0, "Mulgore")
+    settle()
+    G.Player.speed, G.Player.north = 7, org.x + 60
+    step()
     step()
     planned = len(list(G.Jobs.values()))
-    G.RunJobs()
-    G.Player.cont = 1
+    if planned or not flight():
+        problems.append("9 walked: %d plans, %s" % (planned, words.text))
+    G.Player.speed = 0
+    # released on a taxi, aimed after landing: one plan
+    G.Player.taxi = True
     step()
-    planned += len(list(G.Jobs.values()))
-    G.RunJobs()
+    impl.release()
+    G.Player.taxi, G.Player.north = False, org.x + 90  # landed elsewhere
+    impl.aim(3000, 0, 0, "Mulgore")
     step()
-    if planned != 2 or not at(org.x, org.y):
-        problems.append("9 another continent and back: planned %d times, %s" % (planned, words.text))
+    step()
+    if len(list(G.Jobs.values())) != 1:
+        problems.append("9 released on a taxi: %d plans" % len(list(G.Jobs.values())))
+    G.RunJobs()
     for p in problems:
         print("FAILED:", p)
     print("arrow: %s" % ("ok" if not problems else "%d problems" % len(problems)))

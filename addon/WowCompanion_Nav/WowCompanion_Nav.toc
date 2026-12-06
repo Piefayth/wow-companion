@@ -4,6 +4,7 @@
 ## Group: WowCompanion
 ## Dependencies: WowCompanion
 ## OptionalDeps: WowCompanion_Travel
+## SavedVariablesPerCharacter: WowCompanionNavKnown
 ## Author: WoW Companion
 
 Arrow.lua

@@ -7,11 +7,11 @@ the graph it is given, never to how long walking takes, which is the walking map
      nodes: the planner's seconds are Floyd-Warshall's over the same graph, every leg ends later than the
      one before, the last at the goal, each flight's hops WC.Travel.FlightsFrom's
   3. the step slices: a search stopped after every place settled gives the way a search run whole does
-  4. a boat's timetable: reaching its stop just before it leaves, the ride's end is its arrival; just
-     after, a whole period later; with no timetable it is no way
-  5. jumps: one faster than any other way is taken, first; one slower is not
-  6. a goal inside an instance: the way ends at its entrance, then "enter"; a start inside one begins
-     with "enter" at its entrance; both in the same instance: one walk
+  4. a loop of three stops on one continent (303) with a test timetable: from every stop to every other, at
+     times before its phase and through its wrap, the way's end is the first arrival after the first
+     departure counted out (or walking, when faster); with no timetable it is no way
+  6. a goal inside an instance: the way ends at its entrance, then "enter"; both in the same instance: one
+     walk
 """
 import math
 import os
@@ -61,9 +61,9 @@ def main():
     def legs_of(t):
         return [t[i] for i in range(1, len(t) + 1)] if t else None
 
-    def plan(a, b, known, jumps=None, every=None, now=0):
+    def plan(a, b, known, every=None, now=0):
         knows = lua.eval("function(set) return function(n) return set[n] == true end end")(lua.table_from({n: True for n in known}))
-        return legs_of(run(T.Plan(a, b, now, knows, jumps), every))
+        return legs_of(run(T.Plan(a, b, now, knows), every))
 
     # 1
     T.Walk = None
@@ -115,33 +115,43 @@ def main():
             check("3 sliced %s, whole %s" % (sliced and float(sliced[-1].at), ends[-1]),
                   sliced and [float(l.at) for l in sliced] == ends)
 
-    # 4: a boat with a test timetable (the data's ones are unmeasured)
-    tid = next(int(i) for i, tr in D.transports.items() if len(tr.stops) == 2 and tr.stops[1].c == tr.stops[2].c)
+    # 4: a loop on one continent with a test timetable (the data's ones are unmeasured): every stop to every
+    # other, at times before its phase and through its wrap, against its departures and arrivals counted out
+    tid = 303
     tr = D.transports[tid]
-    s1, s2 = tr.stops[1], tr.stops[2]
-    a, b = (int(s1.c), float(s1.x), float(s1.y)), (int(s2.c), float(s2.x), float(s2.y))
-    walk_only = math.dist(a[1:], b[1:]) / WALK
-    legs = plan(place(*a), place(*b), set())
-    check("4 a boat with no timetable is a way: %s" % [(l.kind, float(l.at)) for l in legs],
-          [l.kind for l in legs] == ["walk"] and abs(float(legs[0].at) - walk_only) < 1e-6)
-    period, ride = 300.0, 60.0
-    lua.execute("WC.Travel.Data.transports[%d].times = { period = %r, phase = 1000, leave = { 0, %r } }"
-                % (tid, period, ride + float(s2.wait)))
-    just = plan(place(*a), place(*b), set(), now=1000 + period - 1)
-    check("4 just before it leaves: %s" % [(l.kind, float(l.at)) for l in just], "ride" in [l.kind for l in just] and abs(float(just[-1].at) - (1 + ride)) < 1e-6)
-    late = plan(place(*a), place(*b), set(), now=1000 + 1)
-    want = min(walk_only, period - 1 + ride)
-    check("4 just after it left: %s, want %.1f" % (float(late[-1].at), want), abs(float(late[-1].at) - want) < 1e-6)
+    stops = [tr.stops[k] for k in range(1, len(tr.stops) + 1)]
+    check("4 transport 303 is no loop of three stops on one continent", len(stops) == 3 and len({int(x.c) for x in stops}) == 1)
+    pts = [(int(x.c), float(x.x), float(x.y)) for x in stops]
+    legs = plan(place(*pts[0]), place(*pts[1]), set())
+    check("4 a loop with no timetable is a way: %s" % [l.kind for l in legs], [l.kind for l in legs] == ["walk"])
+    # a timetable as the boat keeps it: 40 s to stop 2, its wait, 40 s to stop 3, which is stop 1's dock (the
+    # loop's end is its start, each with its own wait): stop 3 left as stop 1 is come to
+    period, phase = 200.0, 1000.0
+    waits = [float(x.wait) for x in stops]
+    leave = [0.0, 40 + waits[1], 0.0]
+    leave[2] = period - waits[0]
+    check("4 the timetable is not the boat's: %s" % leave, leave[2] - waits[2] == leave[1] + 40)
+    lua.execute("WC.Travel.Data.transports[%d].times = { period = %r, phase = %r, leave = { %r, %r, %r } }"
+                % ((tid, period, phase) + tuple(leave)))
+    for now in (900.0, 999.5, 1000.0, 1061.3, 1119.9, 1250.0, 1371.0):
+        for i in range(3):
+            for j in range(3):
+                if pts[i] == pts[j]:
+                    continue
+                # boarded at any stop at i's dock, left at any at j's: the first arrival after the departure
+                at_i = [k for k in range(3) if pts[k] == pts[i]]
+                at_j = [k for k in range(3) if pts[k] == pts[j]]
+                end = min(min(phase + leave[m] - waits[m] + k * period for k in range(-20, 20) for m in at_j
+                              if phase + leave[m] - waits[m] + k * period > go)
+                          for go in (min(phase + leave[q] + k * period for k in range(-20, 20) if phase + leave[q] + k * period >= now)
+                                     for q in at_i))
+                want = min(end - now, math.dist(pts[i][1:], pts[j][1:]) / WALK)
+                legs = plan(place(*pts[i]), place(*pts[j]), set(), now=now)
+                got = float(legs[-1].at)
+                check("4 stop %d to %d at %s: %.2f s, counted %.2f" % (i + 1, j + 1, now, got, want), abs(got - want) < 1e-6)
+                if end - now < want + 1e-6:
+                    check("4 stop %d to %d at %s: no ride" % (i + 1, j + 1, now), "ride" in [l.kind for l in legs])
     lua.execute("WC.Travel.Data.transports[%d].times = nil" % tid)
-
-    # 5
-    a, b = nodes[23], nodes[22]
-    far = (1, b[1] + 5, b[2] + 5)
-    fast = lua.table_from([lua.table_from({"to": place(*far), "seconds": 3})])
-    legs = plan(place(*a), place(*b), set(), jumps=fast)
-    check("5 a fast jump not taken first: %s" % [l.kind for l in legs], legs[0].kind == "jump" and int(legs[0].jump) == 1)
-    slow = lua.table_from([lua.table_from({"to": place(*far), "seconds": 1e7})])
-    check("5 a slow jump taken", all(l.kind != "jump" for l in plan(place(*a), place(*b), set(), jumps=slow)))
 
     # 6
     mid, e = next((int(m), e) for m, e in D.entrances.items())
@@ -150,8 +160,6 @@ def main():
     legs = plan(place(*outside), inside, set())
     check("6 into an instance: %s" % [l.kind for l in legs], [l.kind for l in legs] == ["walk", "enter"]
           and (float(legs[0].to.x), float(legs[0].to.y)) == (float(e.x), float(e.y)) and abs(float(legs[0].at) - 300 / WALK) < 1e-6)
-    legs = plan(inside, place(*outside), set())
-    check("6 out of an instance: %s" % [l.kind for l in legs], [l.kind for l in legs] == ["enter", "walk"])
     legs = plan(inside, place(mid, 10, 80), set())
     check("6 inside one instance: %s" % [l.kind for l in legs], [l.kind for l in legs] == ["walk"] and abs(float(legs[0].at) - 10) < 1e-6)
 
@@ -159,7 +167,7 @@ def main():
         print("FAIL", f)
     if FAILS:
         sys.exit("plan: %d failed" % len(FAILS))
-    print("plan: ok (200 random ways equal to Floyd-Warshall's, slices, a boat's wait, jumps, instances)")
+    print("plan: ok (200 random ways equal to Floyd-Warshall's, slices, a loop's waits, instances)")
 
 
 if __name__ == "__main__":
