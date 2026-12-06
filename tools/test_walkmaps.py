@@ -8,7 +8,8 @@ Each case builds a tile by hand (flat or sloped terrain, a hole, water, model tr
      bank only drops to its foot (one way) when the bank is no higher than a fall may be
   3. a hole in the terrain is no ground
   4. a wall no sample sees (a vertical sheet) parts the ground; a door in it joins it again
-  5. a floor over the ground is a second level; a ceiling lower than a body takes the ground under it
+  5. a floor over the ground is a second level; a ceiling lower than a body takes the ground under it;
+     a floor's underside (a triangle facing down) is no floor
   6. water deeper than a swim is a water level on its surface, shallow water is ground, the sea
      the game tires you in is nothing
   7. a sample's place: a tile's cell (I, J) is the ground at x0 + I cells, y0 + J cells (the corner
@@ -278,6 +279,10 @@ def main():
     ceiling = Flat().quad((100, 100, 1.2), (140, 100, 1.2), (140, 140, 1.2), (100, 140, 1.2))
     got = levels_at(build(ceiling), int(120 / UNIT), int(120 / UNIT))
     check("a low ceiling: only its top", [round(z, 1) for z, _ in got] == [1.2])
+    # a slab 4 yards thick: its top faces up, its underside down (wound the other way), as a building's are
+    slab = bridge.quad((100, 100, 6), (100, 140, 6), (140, 140, 6), (140, 100, 6))
+    got = levels_at(build(slab), int(120 / UNIT), int(120 / UNIT))
+    check("a slab's underside is no floor: levels at 0 and 10 only", [round(z) for z, _ in got] == [0, 10])
 
     # 6
     got = levels_at(build(Flat(lambda x, y: -10.0).water(0.0)), 50, 50)

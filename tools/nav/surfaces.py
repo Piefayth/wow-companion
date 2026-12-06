@@ -7,7 +7,9 @@ I * 128 + J: the numbering Sources.lua's Ground answers in.
 
   1. hits: every surface over each sample: the terrain's one (none in a hole) and every model
      triangle's, each walkable or not by its slope (the game's limit: 50 degrees; cos 50 and tan 50
-     are float constants in Wow.exe, each once).
+     are float constants in Wow.exe, each once) and the way it faces: a triangle facing down is the
+     underside of something, never ground (a bridge's deck has one 1.6 yd under its top; counted as
+     ground, undersides were a quarter of Blackrock Mountain's tile's nodes, floors no one stands on).
   2. links: between each pair of samples side by side, every model triangle crossing the vertical
      plane between them, as the height interval it fills there: what a wall is, which no sample
      sees.
@@ -219,7 +221,7 @@ def build(q, triangles, x0, y0, sub=SUB, seeds=(), debug=None):
     n = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
     length = np.linalg.norm(n, axis=1)
     P, n, length = P[length > 0], n[length > 0], length[length > 0]
-    walkable = np.abs(n[:, 2]) >= math.cos(math.radians(SLOPE)) * length
+    walkable = n[:, 2] >= math.cos(math.radians(SLOPE)) * length
 
     # 1. hits
     t, j, a0, a1, z0, z1, up = _scan(P, h, E)
