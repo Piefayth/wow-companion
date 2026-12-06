@@ -251,8 +251,8 @@ local function sellPlace(key)
 	function place.items(tool_)
 		local e = planEntry(key)
 		if not e then return {} end
-		-- square at the house: the other sellers asked again now, what is shown kept until the house's
-		-- first batch replaces it
+		-- square at the house: the other sellers asked again now, what is shown kept whole until the new
+		-- look has ended
 		place.square = open() and { words = "Refresh", fn = function() wantLook(e.id, true) end } or nil
 		place.title, icon = e.name or itemName(e.id) or WAIT, C_Item.GetItemIconByID(e.id)
 		local asking = WC.AuctionAsking(key) or e.p
