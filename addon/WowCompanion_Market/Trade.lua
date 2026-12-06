@@ -306,11 +306,14 @@ function T.Lengths() return { AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTIO
 
 -- The one post path (PostModel.lua); WCAHPost, a press, is its one way in
 -- (the first slot holding an item ID or that exact link, from an index of the bags made once a change
--- of them, BAG_UPDATE: the post's question is asked for every row a page draws)
+-- of them, BAG_UPDATE: the post's question is asked for every row a page draws; an index that was not
+-- made for this ask is never trusted for a miss or a slot that changed: the bags are read again, once.
+-- A link can change with no BAG_UPDATE, its item's data arriving)
 local bagIndex
 local function inBags(item)
 	for _ = 1, 2 do
-		if not bagIndex then
+		local made = not bagIndex
+		if made then
 			bagIndex = {}
 			for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 				for slot = 1, C_Container.GetContainerNumSlots(bag) do
@@ -324,12 +327,12 @@ local function inBags(item)
 			end
 		end
 		local at = bagIndex[item]
-		if not at then return nil end
-		local info = C_Container.GetContainerItemInfo(at[1], at[2])
+		local info = at and C_Container.GetContainerItemInfo(at[1], at[2])
 		if info and (info.itemID == item or info.hyperlink == item) then
 			return ItemLocation:CreateFromBagAndSlot(at[1], at[2]), info
 		end
-		bagIndex = nil -- the slot no longer holds it: the bags read again, once
+		if made then return nil end
+		bagIndex = nil
 	end
 end
 posting = WC.PostModel.New({

@@ -269,7 +269,8 @@ loop:SetScript("OnUpdate", function()
 end)
 
 local function sendOut() return sending ~= nil and sending.state == "out" end
--- a return or a delete out: the bus told as the game is done with it (nothing else says so)
+-- a command out (a return, a delete, any the game was found busy with): the bus told as the game is
+-- done with it (nothing else says so)
 local commands = CreateFrame("Frame")
 commands:Hide()
 commands:SetScript("OnUpdate", function(self)
@@ -277,8 +278,14 @@ commands:SetScript("OnUpdate", function(self)
 	self:Hide()
 	WC.Send("MAIL_COMMAND")
 end)
--- nothing of ours or the game's is out at the mailbox
-local function busy() return job ~= nil or sendOut() or C_Mail.IsCommandPending() end
+-- something of ours or the game's is out at the mailbox (a command of the game's found pending is
+-- watched to its end, so a row drawn dim for it is drawn again)
+local function busy()
+	if job ~= nil or sendOut() then return true end
+	if not C_Mail.IsCommandPending() then return false end
+	commands:Show()
+	return true
+end
 function M.CanCollect()
 	if not open then return false, "Not here" end
 	if job or sendOut() then return false, "Busy" end
@@ -331,8 +338,6 @@ function M.Attached()
 	end
 	return out
 end
--- a bag item into an attachment slot (at: that one, else the first free): true, the slot taken; false,
--- why when it cannot be
 -- the first attachment slot free
 local function freeSlot()
 	for i = 1, ATTACHMENTS_MAX_SEND do
@@ -348,6 +353,8 @@ function M.CanAttach(bag, slot)
 	if x.isLocked then return false, "Locked" end
 	return true
 end
+-- a bag item into an attachment slot (at: that one, else the first free): true, the slot taken; false,
+-- why when it cannot be
 function M.Attach(bag, slot, at)
 	local ok, why = M.CanAttach(bag, slot)
 	if not ok then return false, why end

@@ -99,8 +99,6 @@ local LINE_PITCH = 24 -- a panel's line and the room under it
 local TIP_GAP = 24 -- a row's item tooltip from the header band's right end: clear of the window's border
 local ITEM_GAP = 12 -- the panel's item block under its lines
 local tools = {}
--- why a row's press cannot act now, in a word: the page's own (item.cant), or a macro's in a fight
--- (its text is set on the secure button only out of one)
 -- what a row left to be asked late (item.late) is asked now, once
 local function settled(it)
 	local late = it.late
@@ -109,6 +107,8 @@ local function settled(it)
 		late(it)
 	end
 end
+-- why a row's press cannot act now, in a word: the page's own (item.cant), or a macro's in a fight
+-- (its text is set on the secure button only out of one)
 local function cantOf(it)
 	settled(it)
 	if it.wait then return nil end -- its own press is out: the wait light says so, never the dim
