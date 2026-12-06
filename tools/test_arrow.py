@@ -31,6 +31,7 @@ The frames, textures and font strings are strict stand-ins: a method no bare wid
 import math
 import os
 import random
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,7 +52,7 @@ local function widget(kind)
 		SetText = function(self, t) self.text = t end, GetText = function(self) return self.text end,
 		SetRotation = function(self, r) self.rotation = r end,
 		SetVertexColor = function(self, r, g, b) self.colour = { r, g, b } end,
-		SetTexCoord = function(self, l, r, t, b) self.coords = { l, r, t, b } end,
+		SetTexCoord = function(self, ...) self.coords = { ... } end,
 		SetBlendMode = function(self, m) self.blend = m end,
 		SetShown = function(self, on) self.shown = on and true or false end,
 		SetScript = function(self, name, fn) self[name] = fn end,
@@ -128,7 +129,7 @@ def main():
     G = lua.globals()
     impl, frame = G.PROVIDED, G.ARROW_FRAME
     made = list(G.Made.values())
-    layers = [w for w in made if w.kind == "Texture"][:4]  # the needle: two body frames, two highlight frames
+    layers = [w for w in made if w.kind == "Texture"][:2]  # the needle: the body's frame, the highlight's
 
     class Needle:
         @property
@@ -136,19 +137,38 @@ def main():
             return all(t.shown for t in layers)
 
         def heading(self):
-            """The heading the crossfade shows (radians counterclockwise from up), from the frames and alphas."""
-            def index(t):
-                l, _, top, _ = t.coords.values()
-                return int(round(top * 8)) * 8 + int(round(l * 8))
-            i0, i1 = index(layers[0]), index(layers[1])
-            frac = layers[1].alpha
-            same = lambda u, v: list(u.coords.values()) == list(v.coords.values())
-            if not (same(layers[2], layers[0]) and same(layers[3], layers[1])):
+            """The heading the needle shows (radians counterclockwise from up): one frame of the sheet, the
+            body's and the highlight's the same, whole (never two faded together), turned about its own
+            middle by its corners' coordinates; the turn on the screen brought back to the ground's (the
+            sheets see the ground at 52 degrees)."""
+            if any(t.alpha not in (None, 1) for t in layers):
                 return None
-            # the body's lower frame whole under the upper at its share; the highlights summing to one
-            if (i0 + 1) % 64 != i1 or layers[0].alpha != 1 or abs(layers[2].alpha + frac - 1) > 1e-9 or layers[3].alpha != frac:
+
+            def frame(t, row):
+                """(the frame of its sheet a layer shows, how far it is turned), a sheet row frames a row."""
+                c = list(t.coords.values())
+                if len(c) != 8:
+                    return None
+                (ulx, uly, llx, lly, urx, ury, lrx, lry) = c
+                cu, cv = (ulx + lrx) / 2, (uly + lry) / 2
+                if abs(cu - (llx + urx) / 2) > 1e-9 or abs(cv - (lly + ury) / 2) > 1e-9:
+                    return None  # not a frame turned about its middle
+                q, r = cu * row - 0.5, cv * row - 0.5
+                if abs(q - round(q)) > 1e-6 or abs(r - round(r)) > 1e-6:
+                    return None  # its middle is no frame's
+                if abs(math.hypot(urx - ulx, ury - uly) - 1.0 / row) > 1e-9 or abs(math.hypot(llx - ulx, lly - uly) - 1.0 / row) > 1e-9:
+                    return None  # not one whole frame
+                return int(round(r)) * row + int(round(q)), math.atan2(ury - uly, urx - ulx)
+            body, shine = frame(layers[0], 4), frame(layers[1], 8)
+            sheet = re.search(r"Body(\d)-3$", layers[0].texture or "")
+            if not (body and shine and sheet):
                 return None
-            return (i0 + frac) / 64 * 2 * math.pi
+            i, turned = (int(sheet.group(1)) - 1) * 16 + body[0], body[1]
+            if shine[0] != i or abs(shine[1] - turned) > 1e-9:
+                return None  # the highlight is not on the body's frame
+            self.most = max(getattr(self, "most", 0), abs(turned))
+            th, tilt = 2 * math.pi * i / 64, math.sin(math.radians(52))
+            return th + turned * (math.cos(th) ** 2 * tilt ** 2 + math.sin(th) ** 2) / tilt
     needle = Needle()
     words, label = [w for w in made if w.kind == "FontString"][:2]
     problems = []
@@ -223,37 +243,50 @@ def main():
             break
     # the Crown: each way's bar as the ways say, turned to its bearing against the facing
     textures = [w for w in made if w.kind == "Texture"]
-    bars, notches, done = textures[4:28:2], textures[5:28:2], textures[28]
+    bars, notches, done = textures[2:26:2], textures[3:26:2], textures[26]
     # the looks the player judges: each its own sheets on every layer; a name of none changes nothing
     for look in ("Broad", "Arrowhead"):
-        if lua.eval("WC.Arrow.Look")(look) != look or not all(t.texture.endswith(look + ("Body-2" if n < 2 else "Shine-2"))
-                                                             for n, t in enumerate(layers)):
+        if lua.eval("WC.Arrow.Look")(look) != look or not (re.search(look + r"Body\d-3$", layers[0].texture)
+                                                         and layers[1].texture.endswith(look + "Shine-3")):
             problems.append("7: the look %s is not shown on the needle's layers" % look)
     if lua.eval("WC.Arrow.Look")("Barbed") != "Arrowhead":
         problems.append("7: a look of none changed the needle")
-    if [t.blend for t in layers] != ["BLEND", "BLEND", "ADD", "ADD"]:
+    if [t.blend for t in layers] != ["BLEND", "ADD"]:
         problems.append("7: the needle's layers blend %s" % [t.blend for t in layers])
     # 8: the sheets themselves: frame i's tip where a turn of i / 64 counterclockwise puts it, seen from the
     # tool's tilt (ELEVATION), and nothing drawn in a frame's margin
     from PIL import Image
+    # a frame is 256 pixels: on a 2160 screen the arrow is 173 across, so the game only ever makes it
+    # smaller (64 a frame, enlarged 2.7 times, was blurred); its margin 8 (2 of the design's 64), which a
+    # frame turned half a step about its middle stays within (its corners reach 11.3 past it: its own
+    # margin is its neighbour's too)
+    CELL, MARGIN = 256, 8
     art = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Nav", "Art")
     for look in ("Arrowhead", "Broad"):
-        sheet = Image.open(os.path.join(art, "%sBody-2.tga" % look)).convert("RGBA")
-        px = sheet.load()
+        sheets = [Image.open(os.path.join(art, "%sBody%d-3.tga" % (look, k))).convert("RGBA") for k in (1, 2, 3, 4)]
+        if any(sheet.size != (4 * CELL, 4 * CELL) for sheet in sheets):
+            problems.append("8: %s's sheets are %s, not 16 frames of %d each" % (look, [sheet.size for sheet in sheets], CELL))
+            continue
+        if Image.open(os.path.join(art, "%sShine-3.tga" % look)).size != (4 * CELL, 4 * CELL):
+            problems.append("8: %s's highlight is not 64 frames of %d" % (look, CELL // 2))
+        alphas = [sheet.getchannel("A") for sheet in sheets]
+        mid = (CELL - 1) / 2.0
+        strips = ((0, 0, CELL, MARGIN), (0, CELL - MARGIN, CELL, CELL), (0, 0, MARGIN, CELL), (CELL - MARGIN, 0, CELL, CELL))
         worst = 0
         for i in range(64):
-            q, r = i % 8, i // 8
+            q, r = i % 16 % 4, i % 16 // 4
+            cell = alphas[i // 16].crop((q * CELL, r * CELL, (q + 1) * CELL, (r + 1) * CELL))
+            if any(cell.crop(s).getbbox() for s in strips):
+                problems.append("8: %s frame %d draws in its margin" % (look, i))
+            solid = cell.tobytes()
             best, at = -1, None
-            for y in range(64):
-                for x in range(64):
-                    a = px[q * 64 + x, r * 64 + y][3]
-                    if (x < 2 or y < 2 or x > 61 or y > 61) and a:
-                        problems.append("8: %s frame %d draws in its margin" % (look, i))
-                        break
-                    if a > 128:
-                        d = (x - 31.5) ** 2 + (y - 31.5) ** 2
+            for y in range(0, CELL, 2):  # every other pixel: the tip to a pixel of 256
+                row = y * CELL
+                for x in range(0, CELL, 2):
+                    if solid[row + x] > 128:
+                        d = (x - mid) ** 2 + (y - mid) ** 2
                         if d > best:
-                            best, at = d, (x - 31.5, 31.5 - y)
+                            best, at = d, (x - mid, mid - y)
             th = 2 * math.pi * i / 64
             want = math.atan2(-math.sin(th), math.cos(th) * math.sin(math.radians(52)))
             got = math.atan2(at[0], at[1])
@@ -434,6 +467,12 @@ def main():
     if len(list(G.Jobs.values())) != 1:
         problems.append("9 released on a taxi: %d plans" % len(list(G.Jobs.values())))
     G.RunJobs()
+    # a frame is turned at most half a step as the screen shows it (3.6 degrees across the view): its
+    # corners then stay inside its neighbours' margins
+    if getattr(needle, "most", 0) > math.pi / 64 / math.sin(math.radians(52)) + 1e-9:
+        problems.append("1: a frame turned %.2f degrees, past half a step" % math.degrees(needle.most))
+    if 128 * math.sqrt(2) * math.sin(math.pi / 64 / math.sin(math.radians(52))) > 2 * 8:
+        problems.append("8: a frame turned half a step reaches past its neighbour's margin")
     for p in problems:
         print("FAILED:", p)
     print("arrow: %s" % ("ok" if not problems else "%d problems" % len(problems)))

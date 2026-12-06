@@ -1,7 +1,7 @@
 """The arrow of our own navigation (addon/WowCompanion_Nav) and the Crown round it, drawn by this tool
 (docs/looks.md: every round shown to the player committed first).
 
-    python tools/make_arrow_art.py            writes addon/WowCompanion_Nav/Art/<Look>Body-<v>.tga,
+    python tools/make_arrow_art.py            writes addon/WowCompanion_Nav/Art/<Look>Body<1..4>-<v>.tga,
                                               <Look>Shine-<v>.tga and Crown<Part>-<v>.tga
 
 Rounds 1 and 2 (flat darts, then a lit needle) are at 6662a0b4 and 3b86ea70, unpicked. Round 3 is the
@@ -23,7 +23,14 @@ import artout  # noqa: E402
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Nav", "Art")
 SS = 4  # supersampling a side
-FRAMES, FRAME, FRAMES_ROW = 64, 64, 8  # headings a look's sheet holds, its frames' pixels, frames a row
+FRAMES, FRAMES_ROW = 64, 8  # headings a look's sheet holds, frames a row
+# A frame's pixels. The arrow is 96 units across its frame (Arrow.lua's SIDE): 173 pixels on a 2160
+# screen at the UI scale measured (0.64), 122 on a 1080 one at 0.9. Drawn 64 a frame it was enlarged
+# 2.7 times, "extremely blurry" (the player, 2026-12-06); at 256 the game only ever makes it smaller.
+# The highlight is a soft streak: half that. A heading's design is still said in a 64 frame's pixels.
+DESIGN, FRAME, SHINE_FRAME = 64, 256, 128
+BODY_SHEETS, BODY_ROW = 4, 4  # the body's frames in four files of sixteen, four a row (Arrow.lua's)
+HEAD_SS = 2  # supersampling a side, an arrowhead's (a frame is 512 a side as it is drawn, then shown smaller: 22 s a frame at 3)
 LINE = np.array([0.12, 0.09, 0.06])
 
 
@@ -91,8 +98,11 @@ HEADS = {
     "Arrowhead": dict(tip=26, wing=(16.2, -11.4), notch=-3.2, curve=2.0, shine=60, gloss=0.55),
     "Broad": dict(tip=25, wing=(18.0, -10.6), notch=-4.9, curve=1.5, shine=45, gloss=0.5),
 }
-HEAD_VERSION = 2  # 2: drawn 19% smaller, so a sideways tip and its halo stay inside the frame (MARGIN)
-MARGIN = 2  # pixels round every frame no heading draws in: sampling never bleeds a neighbour in
+HEAD_VERSION = 3  # 2: drawn 19% smaller, so a sideways tip and its halo stay inside the frame (MARGIN); 3: 256 a frame
+# pixels round every frame no heading draws in (2 of the design's): sampling never bleeds a neighbour
+# in, nor does a frame turned half a step about its middle (Arrow.lua: 3.6 degrees on the screen, its
+# corners 11.3 past it, into its neighbour's margin)
+MARGIN = 2 * FRAME // DESIGN
 TAIL = 6    # the most alpha (of 255) the shadow's blur may reach into the margin, there cut
 RIDGE, RIDGE_SLOPE = 0.12, 0.9  # the ridges' greatest height (of the span), and how steeply the planes rise
 
@@ -132,7 +142,9 @@ def _height(look, x, y):
 def arrowhead(look, heading, size=FRAME):
     """One heading (radians, counterclockwise from straight ahead) of a look, size pixels square: body (rgba),
     shine (white, its alpha the highlight) and a preview of both."""
-    k = FRAME / float(size)
+    k = DESIGN / float(size)   # design pixels a pixel
+    fine = k * size / 128.0    # an outline's design width for one as wide on the texture at any size
+    SS = HEAD_SS
     n = size * SS
     yy, xx = (np.mgrid[0:n, 0:n] + 0.5) / SS
     sx = (xx - size / 2.0) * k
@@ -174,8 +186,8 @@ def arrowhead(look, heading, size=FRAME):
     g0y = sy / se
     ox, oy = local(sx - 2.0 * k * 48 / 64.0, g0y + 2.0 * k * 48 / 64.0 / se)
     shadow = _blur((sdf_polygon(ox, oy, _outline(look)) < 0).astype(float), max(1, int(3.0 * SS / k * 64 / 48.0 / 2)))
-    halo = np.clip(1.0 - np.clip(d, 0, None) / (1.6 * k), 0, 1) * (d >= 0)
-    edge = np.clip(1.0 - np.abs(d + 0.5 * k) / (0.9 * k), 0, 1)
+    halo = np.clip(1.0 - np.clip(d, 0, None) / (1.6 * fine), 0, 1) * (d >= 0)
+    edge = np.clip(1.0 - np.abs(d + 0.5 * fine) / (0.9 * fine), 0, 1)
 
     def down(img):
         return img.reshape(size, SS, size, SS, -1).mean(axis=(1, 3))
@@ -198,14 +210,20 @@ def arrowhead(look, heading, size=FRAME):
     return out(body), out(shine, premult=False), out(preview)
 
 
-def head_frames(look):
-    """The look's two sheets (body, shine): FRAMES headings, frame i turned i / FRAMES of a turn counterclockwise."""
+def _heading(job):
+    look, i = job
+    b, s, _ = arrowhead(look, 2 * math.pi * i / FRAMES)
+    return i, b, s
+
+
+def head_frames(look, pool):
+    """The look's two sheets (body, shine): FRAMES headings, frame i turned i / FRAMES of a turn counterclockwise.
+    A frame is ten seconds to draw: two at a time (pool)."""
     rows = FRAMES // FRAMES_ROW
     body = np.zeros((rows * FRAME, FRAMES_ROW * FRAME, 4), np.uint8)
     shine = body.copy()
-    for i in range(FRAMES):
+    for i, b, s in pool.imap_unordered(_heading, [(look, i) for i in range(FRAMES)]):
         r, q = divmod(i, FRAMES_ROW)
-        b, s, _ = arrowhead(look, 2 * math.pi * i / FRAMES)
         edge = np.ones(b.shape[:2], bool)
         edge[MARGIN:-MARGIN, MARGIN:-MARGIN] = False
         if b[edge, 3].max() > TAIL:
@@ -214,7 +232,26 @@ def head_frames(look):
         s[edge] = 0
         body[r * FRAME:(r + 1) * FRAME, q * FRAME:(q + 1) * FRAME] = b
         shine[r * FRAME:(r + 1) * FRAME, q * FRAME:(q + 1) * FRAME] = s
+    # the highlight at SHINE_FRAME a frame: each pixel the mean of the block it stands for
+    f = FRAME // SHINE_FRAME
+    h, w = shine.shape[:2]
+    shine = (shine.reshape(h // f, f, w // f, f, 4).astype(np.float64).mean(axis=(1, 3)) + 0.5).astype(np.uint8)
     return body, shine
+
+
+def body_sheets(body):
+    """The body's 64 frames as BODY_SHEETS sheets of 16, four a row: each 1024 a side (the largest
+    texture file known to load here; one sheet of 64 would be 2048)."""
+    per, row = FRAMES // BODY_SHEETS, BODY_ROW
+    out = []
+    for k in range(BODY_SHEETS):
+        sheet = np.zeros((per // row * FRAME, row * FRAME, 4), np.uint8)
+        for j in range(per):
+            r, q = divmod(k * per + j, FRAMES_ROW)
+            y, x = divmod(j, row)
+            sheet[y * FRAME:(y + 1) * FRAME, x * FRAME:(x + 1) * FRAME] = body[r * FRAME:(r + 1) * FRAME, q * FRAME:(q + 1) * FRAME]
+        out.append(sheet)
+    return out
 
 
 def write_tga(path, rgba):
@@ -303,13 +340,16 @@ CROWN_PARTS = dict({"Bar%d" % n: (lambda n=n: crown_bar(n)) for n in range(1, le
 def main():
     os.makedirs(OUT, exist_ok=True)
     artout.clear(OUT, "*.tga")
-    for look in HEADS:
-        body, shine = head_frames(look)
-        write_tga(os.path.join(OUT, "%sBody-%d.tga" % (look, HEAD_VERSION)), body)
-        write_tga(os.path.join(OUT, "%sShine-%d.tga" % (look, HEAD_VERSION)), shine)
+    import multiprocessing
+    with multiprocessing.Pool(2) as pool:
+        for look in HEADS:
+            body, shine = head_frames(look, pool)
+            for k, sheet in enumerate(body_sheets(body)):
+                write_tga(os.path.join(OUT, "%sBody%d-%d.tga" % (look, k + 1, HEAD_VERSION)), sheet)
+            write_tga(os.path.join(OUT, "%sShine-%d.tga" % (look, HEAD_VERSION)), shine)
     for name, fn in CROWN_PARTS.items():
         write_tga(os.path.join(OUT, "Crown%s-%d.tga" % (name, CROWN_VERSION)), fn())
-    print("wrote %s and the Crown's parts" % ", ".join("%sBody/Shine-%d.tga" % (n, HEAD_VERSION) for n in HEADS))
+    print("wrote %s and the Crown's parts" % ", ".join("%sBody1..%d/Shine-%d.tga" % (n, BODY_SHEETS, HEAD_VERSION) for n in HEADS))
 
 
 if __name__ == "__main__":

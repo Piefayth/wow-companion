@@ -8,8 +8,8 @@
 -- 0 north, growing toward the west), the yards to it under it, the aim's words under those. Its art is
 -- tools/make_arrow_art.py's round 3 (docs/looks.md): an arrowhead lying on the ground, lit by a light
 -- fixed to the screen, so it is never one texture turned but a sheet of FRAMES headings (frame i turned
--- i / FRAMES of a turn counterclockwise, FRAMES_ROW a row), the two either side of the heading
--- crossfaded, its body and over it its highlight (ADD) each so. The player picked Arrowhead or Broad and
+-- i / FRAMES of a turn counterclockwise): the nearest heading alone, turned the rest
+-- of the way by its texture coordinates, its body and over it its highlight (ADD). The player picked Arrowhead or Broad and
 -- judges them live: WC.Arrow.Look(name) shows that one ("Arrowhead" at load), then the other leaves.
 -- Whoever aimed lets it go (WC.Aim.Release): reaching the place is theirs.
 -- On another continent, or where the game gives no place (an instance) or no facing, the arrow is
@@ -44,9 +44,11 @@
 local Style = WC.Style
 local ART = [[Interface\AddOns\WowCompanion_Nav\Art\]]
 local LOOKS = { Arrowhead = true, Broad = true }
-local FRAMES, FRAMES_ROW, VERSION = 64, 8, 2 -- tools/make_arrow_art.py's FRAMES, FRAMES_ROW, HEAD_VERSION
+local FRAMES, VERSION = 64, 3 -- tools/make_arrow_art.py's FRAMES, HEAD_VERSION
+local TILT = math.sin(math.rad(52))             -- its ELEVATION: the ground's depth as the sheets show it
 local SIDE = 96   -- units: the arrow's frame, the arrowhead about 50 across (the player, live: "kinda small"; Polestar's,
-                  -- at its default scale, about 43)
+                  -- at its default scale, about 43). 173 pixels on the player's screen: the sheets are 256 a frame
+                  -- (64 a frame, enlarged 2.7 times, was "extremely blurry", 2026-12-06)
 local WIDE = 240  -- units: the aim's words wrap past this
 
 local frame = CreateFrame("Frame", nil, UIParent)
@@ -54,43 +56,52 @@ frame:SetSize(SIDE, SIDE)
 frame:SetPoint("TOP", UIParent, "TOP", 0, -150)
 frame:SetFrameStrata("MEDIUM")
 frame:Hide()
--- the needle: two frames of the body and two of the highlight. The body's: the frame below the heading at
--- full alpha under the frame above it at the heading's share of the way there (two layers at 1 - t and t
--- would let the ground through, t (1 - t) of it, the arrow pulsing as it turns); the highlight's, added,
--- at 1 - t and t, which sum.
+-- the needle: the body and over it the highlight, each the sheet's frame nearest the heading, turned
+-- the rest of the way (at most half a frame's step: 2.8 degrees on the ground, 3.6 on the screen) by its texture coordinates about
+-- the frame's own middle: one arrow, exact at every heading. (Two frames crossfaded were two arrows
+-- at once, their tips 6 pixels apart half way between: "two overlapping arrows", the player,
+-- 2026-12-06. Texture:SetRotation turns the coordinates about the whole sheet's middle, into other
+-- frames: measured.) The corners reach 11 pixels past the frame, inside its neighbour's empty margin (8 and 8).
 local needle = {}
 local layers = {}
-for n, part in ipairs({ { "Body", "ARTWORK", 0, "BLEND" }, { "Body", "ARTWORK", 1, "BLEND" }, { "Shine", "OVERLAY", 0, "ADD" },
-	{ "Shine", "OVERLAY", 1, "ADD" } }) do
-	local t = frame:CreateTexture(nil, part[2], nil, part[3])
+-- The body's frames are 256 pixels in four sheets of sixteen, four a row (each file 1024 a side);
+-- the highlight's, 128, in one sheet of eight a row.
+for n, part in ipairs({ { "Body", "ARTWORK", "BLEND", 4, 4 }, { "Shine", "OVERLAY", "ADD", 1, 8 } }) do
+	local t = frame:CreateTexture(nil, part[2])
 	t:SetAllPoints()
-	t:SetBlendMode(part[4])
-	layers[n] = { tex = t, part = part[1] }
+	t:SetBlendMode(part[3])
+	layers[n] = { tex = t, part = part[1], sheets = part[4], row = part[5] }
 end
-local function frameOf(t, i)
-	local q, r = i % FRAMES_ROW, math.floor(i / FRAMES_ROW)
-	local side = 1 / FRAMES_ROW
-	t:SetTexCoord(q * side, (q + 1) * side, r * side, (r + 1) * side)
+local look
+-- the layer's sheet that holds frame i, shown; -> the frame's place in it
+local function sheetOf(l, i)
+	local per = FRAMES / l.sheets
+	local k = math.floor(i / per)
+	if l.at ~= k or l.look ~= look then
+		l.at, l.look = k, look
+		l.tex:SetTexture(ART .. look .. l.part .. (l.sheets > 1 and (k + 1) or "") .. "-" .. VERSION)
+	end
+	return i % per
 end
-local was, wasI -- the heading last shown, and its lower frame
+local was -- the heading last shown
 -- the needle turned to heading (radians counterclockwise from up); nothing done for the heading shown
 function needle.Turn(heading)
 	if heading == was then return end
 	was = heading
 	local f = (heading / (2 * math.pi) % 1) * FRAMES
-	local i = math.floor(f) % FRAMES -- a heading a hair under 0 is 1.0 of a turn: frame 0, never 64
-	local t = f - math.floor(f)
-	if i ~= wasI then
-		wasI = i
-		frameOf(layers[1].tex, i)
-		frameOf(layers[2].tex, (i + 1) % FRAMES)
-		frameOf(layers[3].tex, i)
-		frameOf(layers[4].tex, (i + 1) % FRAMES)
+	local near = math.floor(f + 0.5)
+	local i = near % FRAMES -- a heading a hair under a whole turn is frame 0, never 64
+	-- what is left, as the screen shows it: the sheets see the ground at a tilt, so a turn on the
+	-- ground is more of one on the screen across the view and less along it
+	local th = near / FRAMES * 2 * math.pi
+	local a = (f - near) / FRAMES * 2 * math.pi * TILT / (math.cos(th) ^ 2 * TILT ^ 2 + math.sin(th) ^ 2)
+	-- the frame's corners (upper left, lower left, upper right, lower right) turned by a about its middle
+	for _, l in ipairs(layers) do
+		local j, side = sheetOf(l, i), 1 / l.row
+		local cu, cv, h = (j % l.row + 0.5) * side, (math.floor(j / l.row) + 0.5) * side, side / 2
+		local c, s = math.cos(a) * h, math.sin(a) * h
+		l.tex:SetTexCoord(cu - c + s, cv - s - c, cu - c - s, cv - s + c, cu + c + s, cv + s - c, cu + c - s, cv + s + c)
 	end
-	layers[1].tex:SetAlpha(1)
-	layers[2].tex:SetAlpha(t)
-	layers[3].tex:SetAlpha(1 - t)
-	layers[4].tex:SetAlpha(t)
 end
 function needle.Show()
 	if needle.shown then return end
@@ -102,13 +113,12 @@ function needle.Hide()
 	needle.shown = false
 	for _, l in ipairs(layers) do l.tex:Hide() end
 end
-local look
 WC.Arrow = {}
 -- the look shown (the player judging Arrowhead and Broad live, through the strip); -> the look now
 function WC.Arrow.Look(name)
 	if LOOKS[name] then
-		for _, l in ipairs(layers) do l.tex:SetTexture(ART .. name .. l.part .. "-" .. VERSION) end
 		look = name
+		for _, l in ipairs(layers) do sheetOf(l, l.at and l.at * FRAMES / l.sheets or 0) end
 	end
 	return look
 end
