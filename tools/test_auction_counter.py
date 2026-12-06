@@ -254,7 +254,10 @@ C_Item = {
 	IsItemDataCachedByID = function(id) return NAMES[id] ~= nil or (BIG and id >= 100000) or false end,
 	GetItemIconByID = function() return 134400 end,
 	-- class 7 (trade goods) in two kinds, leather (2318, 4234) and the rest; the belt a worn thing
-	GetItemInfoInstant = function(id) return id, nil, nil, id == 9999 and "INVTYPE_WAIST" or "", nil, NEEDS[id] and 4 or 7, (id == 2318 or id == 4234 or id == 5555) and 6 or 0 end,
+	GetItemInfoInstant = function(id)
+		if type(id) == "string" then id = tonumber(id:match("item:(%d+)")) end
+		return id, nil, nil, id == 9999 and "INVTYPE_WAIST" or "", nil, NEEDS[id] and 4 or 7, (id == 2318 or id == 4234 or id == 5555) and 6 or 0
+	end,
 	GetItemSubClassInfo = function(c, s) return s == 6 and "Leather" or "Other" end,
 	GetItemCount = function() return 0 end,
 	GetItemStats = function(link) return link == "worn-belt" and { ITEM_MOD_AGILITY_SHORT = 2 } or { ITEM_MOD_AGILITY_SHORT = 4 } end,
@@ -667,6 +670,22 @@ do
 	out.version_back = tool:Top().id
 	while tool.nav:Depth() > depth do tool:Pop() end
 	PLAN[#PLAN] = nil -- the version priced now: out of the rest of the walk
+end
+-- a gear version's ladder is that version's alone: its price is that version's, other versions' rungs
+-- beside it read as its competition (the player, 2026-12-06: Celestial Crown of the Owl at 16g beside
+-- 2g79s of other versions)
+do
+	PLAN[#PLAN + 1] = { key = "9999:1001", id = 9999, link = "item:9999::::::::60:1484:::1:1001:1:28:7569:::::",
+		name = "Bandit Cinch of the Monkey", q = 1, p = 95, post = true, deposit = 2 }
+	local real, said = tool.Lines, nil
+	tool.Lines = function(self, lines) said = lines return real(self, lines) end
+	tool.chosen = "sell:9999:1001"
+	tool:Draw()
+	tool.Lines = real
+	local t = {}
+	for _, l in ipairs(said or {}) do if l.count and l.count ~= "yours" then t[#t + 1] = l.text .. l.count end end
+	out.version_ladder = table.concat(t, ",")
+	PLAN[#PLAN] = nil
 end
 tool.chosen = "sell:77"
 tool:Draw()
@@ -1930,6 +1949,7 @@ def main():
     want("its Sell page's Other versions: every other version, each its cheapest", o["version_panel"], "V1001=95c|V1002=120c")
     want("cross on a version prices this one at its cheapest", o["version_priced"], 120)
     want("and goes back to the Sell page", o["version_back"], "sell:9999:1003")
+    want("a gear version's ladder: that version's rungs alone", o["version_ladder"], "95cx1,110cx1")
     want("an unpriced row's cross is no secure press", o["unpriced_button"], None)
     want("an unpriced row's cross opens its Sell page", o["unpriced_trail"], "Counter  >  Sell  >  Odd Trinket")
     want("no post with no price", o["unpriced_post"], None)

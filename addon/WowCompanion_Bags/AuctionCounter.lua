@@ -54,17 +54,32 @@ local function lights()
 	return { { icon = HOUSE_LIGHT, on = open() }, { icon = COLLECT_ICON, on = WC.Mail.Open() } }
 end
 
+-- a gear version's bonuses from its link ("" the plain one), as the reads and Price.lua key versions;
+-- nil for what has no versions (a weapon or armour has them)
+local function versionOf(link)
+	local class = link and select(6, C_Item.GetItemInfoInstant(link))
+	if class == Enum.ItemClass.Weapon or class == Enum.ItemClass.Armor then return Mk().Bonuses(link) or "" end
+end
 -- the ladder of one item as the house was last seen: a live look in the last minute, else the read;
--- and how many units are up with no buyout (bid only)
-local function ladder(id)
+-- and how many units are up with no buyout (bid only). version (a gear version's bonuses, "" the
+-- plain one): that version's alone (its price is that version's: other versions' rungs beside it
+-- read as its competition, the player, 2026-12-06)
+local function ladder(id, version)
 	local l = open() and T().Fresh(id, 60)
 	if l then
 		local bids = 0
 		for _, b in ipairs(l.bids or {}) do bids = bids + b.units end
-		return B.FromLook(l.rows), "live", bids
+		local rows = l.rows
+		if version then
+			rows = {}
+			for _, r in ipairs(l.rows) do
+				if (r.link and Mk().Bonuses(r.link) or "") == version then rows[#rows + 1] = r end
+			end
+		end
+		return B.FromLook(rows), "live", bids
 	end
 	local scan = Mk().Latest(house())
-	return B.FromScan(scan and scan.items[id]), ago(scan and scan.taken), B.BidOnly(scan and scan.items[id])
+	return B.FromScan(scan and scan.items[id], nil, version), ago(scan and scan.taken), B.BidOnly(scan and scan.items[id])
 end
 local function band(id)
 	local e = Mk().Evidence(house(), id)
@@ -76,14 +91,14 @@ end
 
 -- the chart and the ladder beside a row: the reason for its price
 -- bare: the ladder alone (a page that sets the post: no heading, nothing worked out from it)
-local function reason(id, asking, lines, bare)
+local function reason(id, asking, lines, bare, version)
 	local reads = {}
 	for _, r in ipairs(Mk().Series(house(), id)) do reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
 	tool:ShowChart(#reads > 0)
 	if #reads > 0 then
 		tool.chart:Plot(reads, asking, nil, 14 * 86400, time(), false)
 	end
-	local rungs, age, bidOnly = ladder(id)
+	local rungs, age, bidOnly = ladder(id, version)
 	if not bare then lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" } end
 	-- six rungs where the panel has the lines for them and the facts under them (its label, yours,
 	-- up to six facts); in a lower panel the far rungs go first, never the facts
@@ -205,7 +220,7 @@ end
 -- panel with text")
 local function sellPanel(t, e)
 	local asking = WC.AuctionAsking(e.key) or e.p
-	local lines = reason(e.id, (e.post or e.unpriced) and asking or nil, {}, true)
+	local lines = reason(e.id, (e.post or e.unpriced) and asking or nil, {}, true, versionOf(e.link))
 	postNews(e, lines)
 	for _, l in ipairs(e.whyLines or {}) do lines[#lines + 1] = l end
 	if e.up then lines[#lines + 1] = { text = "One up already", kind = "dim" } end
@@ -223,7 +238,7 @@ end
 -- the price a step from another (0: none yet) along the other sellers and the usual band
 local function stepPrice(e, from, dir)
 	local lo, hi = band(e.id)
-	return B.AskStep(B.AskPlaces(ladder(e.id), lo, hi), from, dir)
+	return B.AskStep(B.AskPlaces((ladder(e.id, versionOf(e.link))), lo, hi), from, dir)
 end
 
 -- One kind's Sell page: what its post is, each a row with its value (left and right change it; cross
@@ -432,7 +447,7 @@ SET_UP = { words = "Set up", fn = function(it) tool:Push(sellPlace(it.e.key)) en
 local yours = { id = "yours", title = "Yours", empty = "None up",
 	icon = function() return [[Interface\Icons\INV_Scroll_03]] end }
 local function beaten(a)
-	local rungs = ladder(a.id)
+	local rungs = ladder(a.id, versionOf(a.link))
 	for _, r in ipairs(rungs) do
 		if not r.mine and r.each < a.each then return true end
 	end
@@ -481,7 +496,7 @@ function yours.panel(t, item)
 		if a.left then lines[#lines + 1] = { text = "Left", value = span(a.left) } end
 		return t:Lines(lines)
 	end
-	local lines = reason(a.id, a.each, {})
+	local lines = reason(a.id, a.each, {}, nil, versionOf(a.link))
 	if a.left then lines[#lines + 1] = { text = "Left", value = span(a.left) } end
 	local cost = open() and C_AuctionHouse.GetCancelCost and C_AuctionHouse.GetCancelCost(a.auction)
 	if cost then lines[#lines + 1] = { text = "Cancel costs", value = money(cost) } end

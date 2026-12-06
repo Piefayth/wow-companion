@@ -10,12 +10,13 @@ local B = {}
 WC.AuctionBuy = B
 
 -- the rungs of one item's listings in a read ("count,buyout,band[,bonuses];..."): each listing's
--- price a unit, like prices together; mineAt (optional) a set of unit prices that are the player's
-function B.FromScan(raw, mineAt)
+-- price a unit, like prices together; mineAt (optional) a set of unit prices that are the player's;
+-- version (optional) a gear version's bonuses ("" the plain one): that version's listings alone
+function B.FromScan(raw, mineAt, version)
 	local by = {}
-	for count, buyout in (raw or ""):gmatch("([^,;]+),([^,;]+),[^;]*") do
+	for count, buyout, _, bonuses in (raw or ""):gmatch("([^,;]+),([^,;]+),([^,;]+),?([^;]*)") do
 		count, buyout = tonumber(count), tonumber(buyout)
-		if count and buyout and count > 0 and buyout > 0 then
+		if count and buyout and count > 0 and buyout > 0 and (version == nil or (bonuses or "") == version) then
 			local each = math.floor(buyout / count)
 			by[each] = (by[each] or 0) + count
 		end
