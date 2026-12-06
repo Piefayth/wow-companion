@@ -534,11 +534,19 @@ function counter.progress()
 	if n then return n, total or 0, total and ("%s of %s"):format(WC.Style.Count(n), WC.Style.Count(total)) or "Scan asked" end
 end
 function counter.items()
+	-- Sell's rows by where they stand there: to post, with no price, held back (a door that said
+	-- "none" over two rows held back read as the bags' items missing from Sell, the player, 2026-12-06)
 	local plan = WC.AuctionPlan()
-	local post, about = 0, 0
+	local post, about, unpriced, held = 0, 0, 0, 0
 	for _, e in ipairs(plan) do
-		if e.post then post, about = post + 1, about + (WC.AuctionAsking(e.key) or e.p) * e.q end
+		if e.post then post, about = post + 1, about + (WC.AuctionAsking(e.key) or e.p) * e.q
+		elseif e.unpriced then unpriced = unpriced + 1
+		else held = held + 1 end
 	end
+	local sells = {}
+	if post > 0 then sells[#sells + 1] = ("%d to post"):format(post) end
+	if unpriced > 0 then sells[#sells + 1] = ("%d no price"):format(unpriced) end
+	if held > 0 then sells[#sells + 1] = ("%d held back"):format(held) end
 	local active, sold = 0, 0
 	for _, a in ipairs(T().Listings()) do
 		if a.status == "active" then
@@ -557,7 +565,7 @@ function counter.items()
 	local here, box = open(), WC.Mail.Open()
 	local out = { scanRow() }
 	out[1].label, out[1].dim = "AT THE HOUSE", not here
-	out[#out + 1] = { key = "selling", name = "Sell", detail = post > 0 and ("%d to post"):format(post) or "none",
+	out[#out + 1] = { key = "selling", name = "Sell", detail = #sells > 0 and table.concat(sells, ", ") or "none",
 		right = post > 0 and money(about) or nil, icon = SELLING_ICON, go = selling, dim = not here }
 	out[#out + 1] = { key = "yours", name = "Posts", detail = #mine > 0 and table.concat(mine, ", ") or "none",
 		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = not here }
@@ -690,6 +698,20 @@ function behind.selling(lines)
 	if n > SHOWN then lines[#lines + 1] = { text = ("%d more"):format(n - SHOWN), kind = "dim" } end
 	if n > 1 then lines[#lines + 1] = { text = "Total", value = money(total), kind = "title" } end
 	if n == 0 then none(lines) end
+	-- and what Sell holds that is not to post, each with why: every bag item the house takes is
+	-- under one of Sell's headings, and the door says so
+	local rest = {}
+	for _, e in ipairs(WC.AuctionPlan()) do
+		if not e.post then rest[#rest + 1] = e end
+	end
+	for i, e in ipairs(rest) do
+		if i == 1 then lines[#lines + 1] = { text = "NOT TO POST", kind = "head", cols = { "", "why" } } end
+		if i > SHOWN then
+			lines[#lines + 1] = { text = ("%d more"):format(#rest - SHOWN), kind = "dim" }
+			break
+		end
+		lines[#lines + 1] = { text = e.name or itemName(e.id) or WAIT, icon = C_Item.GetItemIconByID(e.id), cells = { nil, e.why } }
+	end
 end
 -- How many units other sellers have up cheaper than a price of ours: the queue in front of it (the
 -- house fills the cheapest first). Being undercut is this player's way of posting, so it is said as

@@ -1163,6 +1163,25 @@ do
 	WC.AuctionBuying.Offer("NOTHING", function() return {} end)
 	WC.AuctionBuying.Offer("ON OFFER", function() return { { id = 2318, units = 4, limit = 150 } } end)
 	out.sell_table, out.buy_table, out.collect_table = tableOf("selling"), tableOf("buying"), tableOf("inbox")
+	-- a read moved a price under the rule: nothing is to post, and the door and its panel say what Sell
+	-- holds and why (the door said "none" over two rows held back: the player, 2026-12-06, "sellable item
+	-- in bags but nothing on Sell or To post"); on Sell every bag item is a row under a heading
+	do
+		local kept = PLAN
+		PLAN = { { key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 1, p = 88, why = "under +25%" },
+			{ key = "78", id = 77, link = "L78", name = "Odd Trinket", q = 1, unpriced = true, why = "no price" } }
+		tool:Draw()
+		local door
+		for _, it in ipairs(tool.items) do if it.key == "selling" then door = it end end
+		out.sell_door_held = door.detail
+		out.sell_table_held = tableOf("selling")
+		tool:Push(door.go)
+		local rows = {}
+		for _, it in ipairs(tool.items) do rows[#rows + 1] = ("%s[%s]%s"):format(it.key, tostring(it.label), it.detail and (" " .. it.detail) or "") end
+		out.sell_rows_held = table.concat(rows, ",")
+		tool:Pop()
+		PLAN = kept
+	end
 	tool:Draw()
 	for _, it in ipairs(tool.items) do if it.key == "buying" then out.buying_door_offered = it.detail end end
 	local kept = LISTINGS
@@ -2523,6 +2542,11 @@ def main():
                  if f.endswith(".lua") and '"Options_List_Active"' in open(os.path.join(d, f), encoding="utf-8", errors="replace").read()]
     want("no row of ours is lit by the game's stretched Options_List_Active", stretched, [])
     want("a panel's label over nothing", o["up_empty"], "UP|none")
+    want("nothing to post: the Sell door says what it holds", o["sell_door_held"], "1 no price, 1 held back")
+    want("and its panel each with why", o["sell_table_held"],
+         "striped units,asking|TO POST|none|NOT TO POST|@Heavy Leather[nil under +25%]|@Odd Trinket[nil no price]")
+    want("on Sell each is a row under its heading with its reason", o["sell_rows_held"],
+         "sell:4234[HELD BACK] under +25%,sell:78[NO PRICE]")
     want("beside Sell: the one table part (columns, pictures, cells, bands), the total on its rule", o["sell_table"],
          "striped units,asking|TO POST|@Heavy Leather[18 217602c]|@Light Leather[10 1100c]|@Odd Trinket[1 85c]|Total=218787c")
     want("beside Buy: the same part for what another addon offers and what errands want", o["buy_table"],

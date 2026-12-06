@@ -21,7 +21,7 @@ debugprofilestop = function() CLOCK = CLOCK + 0.5 return CLOCK end
 time = function() return NOW end
 WC = { Saved = function() end, House = { Here = function() return "Horde" end, Cut = function() return 0.05 end },
 	Say = function() end, Send = function() end, Stats = { Middle = function() return nil end },
-	Trade = { Mine = function() return {}, {} end }, Provide = function() end }
+	Trade = { Mine = function() return {}, {} end }, Provide = function(_, _, t) PRICE = t end }
 WowCompanionMarketDB = {}
 TIMERS = {}
 C_Timer = { After = function(_, fn) TIMERS[#TIMERS + 1] = fn end }
@@ -76,7 +76,8 @@ local function triple()
 	local t = {}
 	for _, id in ipairs({ 1, 200, 400 }) do
 		local e = M.Evidence("Horde", id)
-		t[#t + 1] = tostring(e and e.normal) .. "/" .. tostring(e and e.perDay)
+		-- and the price every page reads (Price.lua's, the auction plan's: what puts a row under TO POST)
+		t[#t + 1] = tostring(e and e.normal) .. "/" .. tostring(e and e.perDay) .. "/" .. tostring(PRICE.auction(id))
 	end
 	return table.concat(t, " ")
 end
@@ -115,6 +116,7 @@ out.mixed = mixed
 out.frames = frameCount
 out.firstFrames = seen[first] or 0
 out.newest = M.Latest("Horde").taken - first
+out.priced = PRICE.auction(200) == 500 and was:find("/300", 1, true) ~= nil
 return out
 """
 
@@ -123,7 +125,11 @@ def main():
     lua = lua51.LuaRuntime()
     lua.execute(STANDIN)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Market.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Price.lua"), encoding="utf-8").read())
     r = lua.execute(CHECK)
+    if not r.priced:
+        print("FAIL the price moved with neither read: the test reads none")
+        return 1
     fails = []
     if r.frames < 3:
         fails.append(f"the second read took {r.frames} frames: too few to see it being read")
