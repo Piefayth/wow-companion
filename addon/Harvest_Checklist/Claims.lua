@@ -22,6 +22,8 @@
 --                       grid it was killed in, thousandths of the map), maps = { [map] = kills }, beta (its
 --                       corpses counted on the Forever beta), corpses (all its sources' corpses) }
 --   Cl.Object(id), Cl.Quest(id), Cl.Vendor(id), Cl.Trainer(id), Cl.Flight(id)
+--   Cl.QuestsOn(map)    the quests whose zone is on map (the pack's index, from the client's tables:
+--                       tools/data/eglink_pack.py's area_maps), their IDs
 --   Cl.Loot(key)        what a loot source's windows held: { windows, deaths, empty, unknown, items = {
 --                       { item, drops, quantity } }, build, sources }, and its key read once: side ("npc",
 --                       "object", "item", "fishing"), id, the way (spell: a gathering, skinning or opening
@@ -314,6 +316,13 @@ function Cl.LootOf(side, id)
 	if ways then
 		for way in (ways .. ";"):gmatch("([^;]*);") do out[#out + 1] = head .. way end
 	end
+	return out
+end
+
+function Cl.QuestsOn(map)
+	local d = data()
+	local out = {}
+	for q in (d and d.zoneQuests and d.zoneQuests[map] or ""):gmatch("%d+") do out[#out + 1] = tonumber(q) end
 	return out
 end
 

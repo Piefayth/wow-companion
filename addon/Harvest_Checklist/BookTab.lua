@@ -2771,6 +2771,19 @@ function M.questSections(q)
 	return out
 end
 
+-- the quests other players' records put on map (Claims' QuestsOn: by each quest's zone), a row each,
+-- by level then name: its page a press away
+function M.zoneQuestRows(map)
+	local out = {}
+	for _, q in ipairs(C.Claims.QuestsOn(map)) do
+		local c = C.Claims.Quest(q)
+		out[#out + 1] = { key = "quest:" .. q, name = questTitle(q) or "A quest the game has not sent yet", atlas = ART.quest,
+			right = c and c.level and ("level %d"):format(c.level) or "", level = c and c.level or 0, link = { quest = q },
+			go = P.thing("quest:" .. q), dim = true }
+	end
+	table.sort(out, function(a, b) return a.level < b.level or (a.level == b.level and (a.name < b.name or (a.name == b.name and a.key < b.key))) end)
+	return out
+end
 -- a row for a thing other players' records name (an NPC's or object's ID): its page when the book
 -- holds it (an unseen entry for one only they saw), else its name alone
 function M.claimThingRow(t, right)
@@ -3051,11 +3064,26 @@ function M.of(ent)
 		items, waiting, right = haulList(ent)
 	elseif set == "haulhere" then
 		items, waiting = haulHereList(ent)
+	elseif set == "zonequests" then
+		items = M.zoneQuestRows(place.arg)
 	elseif set == "market" then
 		chips = MK.CHIPS
 		items, waiting, right = MK.list(ent)
 	end
 	if set == "zone" and type(place.arg) == "number" and (ent.filter or "all") == "all" and not waiting then
+		-- the quests other players' records put in this zone, their first SHOW and a door to all
+		local qs = M.zoneQuestRows(place.arg)
+		if #qs > 0 then
+			items[#items + 1] = { heading = "Quests (others)", right = tostring(#qs), key = "head:zq" }
+			for i, r in ipairs(qs) do
+				if i > SHOW and #qs > SHOW + 1 then
+					items[#items + 1] = { key = "all:zq", name = ("All %d"):format(#qs), right = "",
+						go = P.list("zonequests", place.arg, ("%s: quests (others)"):format(zoneName(place.arg))) }
+					break
+				end
+				items[#items + 1] = r
+			end
+		end
 		local head, rows = haulHere(place.arg)
 		if head then
 			items[#items + 1] = head

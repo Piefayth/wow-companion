@@ -90,6 +90,33 @@ def skill_line(lines, name):
     return min(found)
 
 
+# the client's map types a quest can be listed on (UiMap's Type: zone, dungeon, micro, orphan); a
+# cosmic, world or continent map holds zones, never a quest's own place
+PLACE_MAPS = {"3", "4", "5", "6"}
+
+
+def area_maps():
+    """area -> the maps a quest of it is listed on: the client's UiMapAssignment maps of the area (of
+    PLACE_MAPS' types), else its parent area's (AreaTable's ParentAreaID, a subzone's zone), and so up;
+    an empty set when none has one (an instance's areas, a quest sort such as Crafting). Exact data:
+    a set of more than one map is never chosen from (Pack.records stops on it)."""
+    kinds = {r["ID"]: r["Type"] for r in gamedata.table("UiMap")}
+    parent = {r["ID"]: r["ParentAreaID"] for r in gamedata.table("AreaTable")}
+    own = {}
+    for r in gamedata.table("UiMapAssignment"):
+        if kinds.get(r["UiMapID"]) in PLACE_MAPS:
+            own.setdefault(r["AreaID"], set()).add(int(r["UiMapID"]))
+
+    def of(area, seen):
+        if own.get(area):
+            return own[area]
+        up = parent.get(area)
+        if up and up != "0" and up not in seen:
+            return of(up, seen | {area})
+        return set()
+    return lambda area: of(str(area), set())
+
+
 class Pack:
     def __init__(self):
         self.lines = skill_lines()
@@ -297,7 +324,8 @@ class Pack:
 
     def records(self):
         """kind -> [(id, string)]"""
-        out = {"npc": [], "object": [], "quest": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": []}
+        out = {"npc": [], "object": [], "quest": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": [],
+               "zoneQuests": []}
         # who gives and takes each quest, and what comes before it: the reverse of the NPCs' and
         # objects' own lists and of each quest's next
         givers, enders, prev = {}, {}, {}
@@ -371,6 +399,23 @@ class Pack:
                 dropped.setdefault(it, []).append(key)
         for it in sorted(set(sold) | set(dropped)):
             out["item"].append((it, "%s	%s" % (";".join(sorted(sold.get(it, []), key=int)), ";".join(sorted(dropped.get(it, []))))))
+        # the quests each map lists, by their zone (an area): its one map (area_maps); an area of
+        # several stops the pack, one of none is listed on no map and said
+        maps_of, on, none = area_maps(), {}, {}
+        for i, q in self.quest.items():
+            area = q.get("zoneAreaId")
+            if not area:
+                continue
+            maps = maps_of(area)
+            if len(maps) > 1:
+                sys.exit("quest %d's area %s is on %d maps (%s): the client's tables name no one" % (i, area, len(maps), sorted(maps)))
+            if maps:
+                on.setdefault(min(maps), []).append(i)
+            else:
+                none[area] = none.get(area, 0) + 1
+        for m in sorted(on):
+            out["zoneQuests"].append((m, ";".join(map(str, sorted(on[m])))))
+        self.unlisted = none
         return out
 
 
@@ -431,6 +476,8 @@ def main(argv):
             print(k, len(rows), sum(len(s) for _, s in rows))
         return
     recs, sizes = write(pack)
+    if pack.unlisted:
+        print("areas on no map, their quests listed on none: %s" % ", ".join("%s (%d)" % kv for kv in sorted(pack.unlisted.items(), key=lambda kv: -kv[1])))
     total = 0
     for k, rows in recs.items():
         print("%-8s %6d records %8.0f KB" % (k, len(rows), sizes.get(k, 0) / 1024))

@@ -574,12 +574,13 @@ return function(a, b, path) local out = {} diff(a, b, path, out) return out end
 PARSER = {
     "eglink:npc": "Npc", "eglink:object": "Object", "eglink:quest": "Quest", "eglink:vendor": "Vendor",
     "eglink:trainer": "Trainer", "eglink:loot": "Loot", "eglink:route": "Routes", "eglink:item": "Item",
-    "eglink:flight": "Flight", "eglink:lootOf": "LootOf", "eglink:builds": "Source", "droptables:mob": "Drops",
+    "eglink:flight": "Flight", "eglink:lootOf": "LootOf", "eglink:builds": "Source", "eglink:zoneQuests": "QuestsOn",
+    "droptables:mob": "Drops",
     "droptables:item": "Item",
 }
 # the Claims functions a consumer calls, each answer a proxy
 ANSWERS = ["Npc", "Object", "Quest", "Vendor", "Trainer", "Loot", "Drops", "Item", "Routes", "Master", "Flight", "LootOf",
-           "Source", "DropSource", "CREDITS"]
+           "Source", "DropSource", "CREDITS", "QuestsOn"]
 
 
 def atom(shape):
@@ -691,6 +692,8 @@ debugprofilestop = function() return 0 end
 """)
     g.SHOW = lua.table_from(sorted(keys))
     g.IDS = tc.to_lua(lua, {k: sorted(v) for k, v in ids.items()})
+    g.ZONES = lua.table_from(sorted(set(int(i) for shape in atoms if shape.startswith("eglink:zoneQuests.")
+                                        for i in lua_list(atoms[shape].ids))))
     problems = run_consumers(lua) + ways
     read = reads(g)
     asked = {form: sorted(w for w in where) for form, where in g.ASKED.items()}
@@ -749,6 +752,11 @@ end
 local P = C.BookPlaces
 local places = { P.home(), P.list("todo"), P.list("nearby"), P.list("zones"), P.list("zone", MAP), P.list("zone", "none") }
 for _, need in ipairs(C.BookFind.PICKS) do places[#places + 1] = P.list("pick", need.key) end
+-- the zones a data addon's index puts quests on, their lists and their quests' lists
+for _, m in ipairs(ZONES or {}) do
+	places[#places + 1] = P.list("zone", m)
+	places[#places + 1] = P.list("zonequests", m)
+end
 for _, place in ipairs(places) do
 	local ok, err = pcall(function()
 		UI.push(place)

@@ -1947,6 +1947,8 @@ CompendiumEGLink.vendor[8] = "WARES\t1\t4"
 -- a quest of theirs: given at the claimed vendor, handed in at the seen one, asking three of the
 -- wolf and two of an item, giving an item, before quest 778
 CompendiumEGLink.quest[777] = "Claimed Errand\t12\t9\t14\t778\t00000000000000b2\tmonster,901,3;item,159,2\t250\t5\t2589,1\t\tH\t1\tn900\tn8\t"
+-- both on the zone's map by their zones (the pack's index, eglink_pack's area_maps)
+CompendiumEGLink.zoneQuests = { [m] = "777;778" }
 CompendiumEGLink.quest[778] = "Claimed Errand Two\t13\t9\t\t\t\t\t\t\t\t\tH\t1\t\t\t777"
 -- item 159: sold by the claimed vendor, dropped by the wolf (2 of 5 looted), from a clam they
 -- opened (an object Harvest never saw: it becomes an unseen entry no list holds), from an object
@@ -2156,6 +2158,16 @@ end
 if C.Claims.ForRace("00000000000000b1", 2) ~= false or C.Claims.ForRace("00000000000000b1", 1) ~= true or C.Claims.ForRace("80", 8) ~= true then
 	problem("Claims.ForRace misreads a race mask")
 end
+-- the zone's list holds the quests others put in it, by level, each a door to its page
+local zq = {}
+for _, r in ipairs(M.zoneQuestRows(MAP)) do zq[#zq + 1] = r.key .. "=" .. r.right end
+if table.concat(zq, ",") ~= "quest:777=level 12,quest:778=level 13" then problem("the zone's quests (others): %s", table.concat(zq, ",")) end
+UI.push(C.BookPlaces.list("zone", MAP, "Test Zone"))
+frames(2)
+local headed = false
+for _, it in ipairs(UI.items) do if it.key == "head:zq" then headed = true end end
+if not headed then problem("the zone's list has no Quests (others) heading") end
+while C.BookNav:Depth() > 1 do UI.pop() end
 local clam = book.objects[903]
 if not (clam and clam.unseen) then problem("the claimed clam 903: %s", tostring(clam and clam.unseen)) end
 local _, opened = rowsOf("item:159", "Comes from (others)")
