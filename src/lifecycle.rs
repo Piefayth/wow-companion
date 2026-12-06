@@ -173,7 +173,7 @@ fn leave(reason: &str) -> ! {
     wind_down();
     exited(reason);
     println!("exiting: {reason}");
-    std::process::exit(0);
+    crate::logfile::exit(0);
 }
 
 /// `wow-companion stop`: the companion (and the watcher, if one runs) end
@@ -240,12 +240,12 @@ pub(crate) fn watch(addons: &Path) {
             if !watched {
                 continue;
             }
-            if clients > 0 {
+            if game::running() {
                 game_seen = true;
             } else if game_seen && idle() {
-                // the game closed and nothing is in flight (a request still
-                // running finishes first: its reply is kept for the next login);
-                // the watcher wakes the companion again with the game
+                // the game's process has exited and nothing is in flight (a request
+                // still running finishes first: its reply is kept for the next
+                // login); the watcher wakes the companion again with the game
                 leave("game closed");
             }
         }

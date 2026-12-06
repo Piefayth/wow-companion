@@ -457,7 +457,7 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
             if watch_to_file(id, seconds, Path::new(out), then)? {
                 Ok(())
             } else {
-                std::process::exit(1)
+                crate::logfile::exit(1)
             }
         }
         _ => Err(io::Error::other(

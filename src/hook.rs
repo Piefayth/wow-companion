@@ -35,7 +35,7 @@ fn tool_call() -> io::Result<serde_json::Value> {
 /// Exit 2 with `reason`: Claude Code refuses the call and shows the reason to the agent.
 fn refuse(reason: &str) -> ! {
     eprintln!("{reason}");
-    std::process::exit(2);
+    crate::logfile::exit(2);
 }
 
 /// `hook background`: reads the tool call Claude Code hands a PreToolUse hook on

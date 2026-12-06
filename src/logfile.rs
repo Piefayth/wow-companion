@@ -11,7 +11,7 @@
 //! thread per pipe copies what arrives to the original handle and to the file.
 //! Rust's println! looks the handle up on every write, so it follows the swap.
 //! C code that captured the console at startup (Whisper's own prints) still
-//! reaches the console only.
+//! reaches the console only. Every exit is `exit`, which lets the copiers finish.
 
 use std::{fs, path::PathBuf, sync::{Arc, Mutex}, thread, time::{SystemTime, UNIX_EPOCH}};
 
@@ -97,10 +97,41 @@ pub(crate) fn tee() {
     imp::swap(log);
 }
 
+/// Every exit of a process that may have called `tee`: what it printed is in the log
+/// first. A copier thread reads its pipe on its own time, so an exit straight after a
+/// print lost the print's end (a start's error logged as a bare "error: ",
+/// 2026-12-06).
+pub(crate) fn exit(code: i32) -> ! {
+    imp::drain();
+    std::process::exit(code);
+}
+
+/// Written into each pipe by `drain` once the process's handles point back at the
+/// console: the copier has copied everything before it when it reaches it. A NUL
+/// starts it, which printed text never holds.
+#[cfg_attr(not(windows), allow(dead_code))]
+const END: &[u8] = b"\0wow-companion: log ends\0";
+
+/// What of `held` (bytes kept back from the last read) and `bytes` goes out now,
+/// and whether `END` was among them: everything before `END`, else everything but
+/// a tail that may be its start (kept in `held` for the next read).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn take(held: &mut Vec<u8>, bytes: &[u8]) -> (Vec<u8>, bool) {
+    held.extend_from_slice(bytes);
+    if let Some(at) = held.windows(END.len()).position(|window| window == END) {
+        let out = held[..at].to_vec();
+        held.clear();
+        return (out, true);
+    }
+    let keep = (1..END.len().min(held.len() + 1)).rev().find(|&n| held.ends_with(&END[..n])).unwrap_or(0);
+    let out = held.drain(..held.len() - keep).collect();
+    (out, false)
+}
+
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use std::ffi::c_void;
+    use std::{ffi::c_void, sync::mpsc, time::Duration};
 
     const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
     const STD_ERROR_HANDLE: u32 = -12i32 as u32;
@@ -116,6 +147,17 @@ mod imp {
         fn WriteConsoleW(handle: isize, buffer: *const u16, len: u32, written: *mut u32, reserved: *const c_void) -> i32;
     }
 
+    /// Each swapped handle: its id, the handle it had, the pipe's write end, and
+    /// word from its copier once it has reached `END`.
+    struct Swapped {
+        id: u32,
+        original: isize,
+        write: isize,
+        done: mpsc::Receiver<()>,
+    }
+
+    static SWAPPED: Mutex<Vec<Swapped>> = Mutex::new(Vec::new());
+
     pub(super) fn swap(log: Arc<Mutex<LogFile>>) {
         for id in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
             let (mut read, mut write) = (0isize, 0isize);
@@ -129,16 +171,40 @@ mod imp {
                     continue;
                 }
                 let log = Arc::clone(&log);
-                thread::spawn(move || copy(read, original, &log));
+                let (tell, done) = mpsc::channel();
+                thread::spawn(move || {
+                    copy(read, original, &log);
+                    let _ = tell.send(());
+                });
+                SWAPPED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(Swapped { id, original, write, done });
             }
         }
     }
 
+    /// The handles back to what the process had, then `END` down each pipe, and
+    /// wait for its copier to reach it. The wait is bounded only for a console
+    /// that stopped taking writes.
+    pub(super) fn drain() {
+        let swapped = std::mem::take(&mut *SWAPPED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        for pipe in &swapped {
+            let mut written = 0u32;
+            // SAFETY: plain handle calls on handles this module made or was given
+            unsafe {
+                SetStdHandle(pipe.id, pipe.original);
+                WriteFile(pipe.write, END.as_ptr(), END.len() as u32, &mut written, std::ptr::null_mut());
+            }
+        }
+        for pipe in swapped {
+            let _ = pipe.done.recv_timeout(Duration::from_secs(5));
+        }
+    }
+
     /// Copy what arrives on `read` to the console (or file) the process had,
-    /// and to the log. Whole UTF-8 sequences only reach a console, which takes
-    /// UTF-16.
+    /// and to the log, until `END`. Whole UTF-8 sequences only reach a console,
+    /// which takes UTF-16.
     fn copy(read: isize, original: isize, log: &Mutex<LogFile>) {
         let mut buffer = vec![0u8; 64 * 1024];
+        let mut held: Vec<u8> = Vec::new();
         let mut pending: Vec<u8> = Vec::new();
         let mut mode = 0u32;
         // SAFETY: the original handle is only asked whether it is a console
@@ -150,29 +216,31 @@ mod imp {
             if ok == 0 || got == 0 {
                 return;
             }
-            let bytes = &buffer[..got as usize];
-            log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).write(bytes);
-            if original == 0 || original == -1 {
-                continue;
+            let (bytes, ended) = take(&mut held, &buffer[..got as usize]);
+            log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).write(&bytes);
+            if original != 0 && original != -1 {
+                if console {
+                    pending.extend_from_slice(&bytes);
+                    // all of it, unless it ends partway through a character (the
+                    // rest of which is in the next read); bytes that are simply not
+                    // UTF-8 are written as replacement characters
+                    let whole = match std::str::from_utf8(&pending) {
+                        Err(err) if err.error_len().is_none() => err.valid_up_to(),
+                        _ => pending.len(),
+                    };
+                    let text: Vec<u16> = String::from_utf8_lossy(&pending[..whole]).encode_utf16().collect();
+                    let mut written = 0u32;
+                    // SAFETY: writes the UTF-16 buffer of the length given
+                    unsafe { WriteConsoleW(original, text.as_ptr(), text.len() as u32, &mut written, std::ptr::null()) };
+                    pending.drain(..whole);
+                } else {
+                    let mut written = 0u32;
+                    // SAFETY: writes the bytes just read to the handle the process had
+                    unsafe { WriteFile(original, bytes.as_ptr(), bytes.len() as u32, &mut written, std::ptr::null_mut()) };
+                }
             }
-            if console {
-                pending.extend_from_slice(bytes);
-                // all of it, unless it ends partway through a character (the
-                // rest of which is in the next read); bytes that are simply not
-                // UTF-8 are written as replacement characters
-                let whole = match std::str::from_utf8(&pending) {
-                    Err(err) if err.error_len().is_none() => err.valid_up_to(),
-                    _ => pending.len(),
-                };
-                let text: Vec<u16> = String::from_utf8_lossy(&pending[..whole]).encode_utf16().collect();
-                let mut written = 0u32;
-                // SAFETY: writes the UTF-16 buffer of the length given
-                unsafe { WriteConsoleW(original, text.as_ptr(), text.len() as u32, &mut written, std::ptr::null()) };
-                pending.drain(..whole);
-            } else {
-                let mut written = 0u32;
-                // SAFETY: writes the bytes just read to the handle the process had
-                unsafe { WriteFile(original, bytes.as_ptr(), bytes.len() as u32, &mut written, std::ptr::null_mut()) };
+            if ended {
+                return;
             }
         }
     }
@@ -184,11 +252,34 @@ mod imp {
     pub(super) fn swap(_log: Arc<Mutex<LogFile>>) {
         // not supported yet: the console output is all there is
     }
+    pub(super) fn drain() {}
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pipe_is_copied_up_to_its_end_whatever_the_reads_cut() {
+        let text = b"error: the streaming model would not load\n";
+        let mut stream = text.to_vec();
+        stream.extend_from_slice(END);
+        stream.extend_from_slice(b"after");
+        for cut in 1..stream.len() {
+            let mut held = Vec::new();
+            let (mut out, mut ended) = take(&mut held, &stream[..cut]);
+            if !ended {
+                let (rest, end) = take(&mut held, &stream[cut..]);
+                out.extend(rest);
+                ended = end;
+            }
+            assert!(ended, "cut at {cut}");
+            assert_eq!(out, text, "cut at {cut}");
+        }
+        let mut held = Vec::new();
+        assert_eq!(take(&mut held, b"plain"), (b"plain".to_vec(), false));
+        assert!(held.is_empty());
+    }
 
     #[test]
     fn the_log_rotates_into_one_older_file() {

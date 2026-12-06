@@ -64,20 +64,20 @@ fn main() {
         let cpu = env::current_exe().ok().map(|exe| exe.with_file_name("wow-companion-cpu.exe")).filter(|cpu| cpu.exists());
         if let Some(cpu) = cpu {
             let status = std::process::Command::new(cpu).args(env::args().skip(1)).env(ENGINE_CHOSEN, "cpu").status();
-            std::process::exit(status.ok().and_then(|status| status.code()).unwrap_or(1));
+            crate::logfile::exit(status.ok().and_then(|status| status.code()).unwrap_or(1));
         }
     }
     if let Err(err) = wow_companion_settings::find_home() {
         eprintln!("error: {err}");
-        std::process::exit(1);
+        crate::logfile::exit(1);
     }
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(result) = commands::dispatch(&args) else {
         eprintln!("{}", commands::usage());
-        std::process::exit(2);
+        crate::logfile::exit(2);
     };
     if let Err(err) = result {
         eprintln!("error: {err}");
-        std::process::exit(1);
+        crate::logfile::exit(1);
     }
 }
