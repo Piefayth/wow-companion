@@ -30,26 +30,29 @@
 if not (WC.Companion and WC.Companion.window and WC.Companion.ShowTab) then return end
 
 -- The controller's pointer is unseen from the opening until ours holds the focus (the player, 2026-12-06:
--- "a flash of our custom controller cursor" on the first opening, the pointer drawn on theirs, or on
--- ours before the focus came): an animation of ours holding SmartNavigation.Pointer at alpha 0
--- (Simple Controller's editor does the same), stopped, giving its alpha back, once ours is focused or
--- after a second at most. Out of a fight only: in one, theirs shows and its pointer with it.
-local POINTER_WAIT = 1
+-- "a flash of our custom controller cursor" on the first opening: the pointer drawn on theirs before the
+-- focus came to ours): an animation of ours holding SmartNavigation.Pointer at alpha 0 (Simple
+-- Controller's editor does the same), stopped, giving its alpha back, as the controller's manager
+-- focuses ours, or moves the focus off theirs to anything else (the bags), as ours gives way, or as a
+-- fight begins: what the manager says, never a clock. With the mouse there is no pointer to hide.
 local pointer = {}
 local watch = CreateFrame("Frame")
 watch:Hide()
+local function manager() return GamepadMode and GamepadMode.FrameControlsManager end
 local function pointerSeen()
 	watch:Hide()
 	if pointer.hold then pointer.hold:Stop() end
 end
 watch:SetScript("OnUpdate", function()
-	if InCombatLockdown() or (pointer.window and WC.IsFocused(pointer.window)) or GetTime() - pointer.since > POINTER_WAIT then
-		pointerSeen()
-	end
+	local m = manager()
+	local f = m and m.isUIFocused and m.focusedFrame
+	if InCombatLockdown() or not m or f == pointer.window then return pointerSeen() end
+	if f == pointer.theirs then pointer.onTheirs = true
+	elseif pointer.onTheirs then pointerSeen() end
 end)
-local function pointerUnseen()
+local function pointerUnseen(theirs)
 	local p = SmartNavigation and SmartNavigation.Pointer
-	if not p or InCombatLockdown() then return end
+	if not p or InCombatLockdown() or WC.Mouse() or not manager() then return end
 	if not pointer.hold then
 		-- a shown frame of ours owns it (a hidden one's animations never play)
 		local group = CreateFrame("Frame"):CreateAnimationGroup()
@@ -61,7 +64,7 @@ local function pointerUnseen()
 		a:SetDuration(1)
 		pointer.hold = group
 	end
-	pointer.since, pointer.window = GetTime(), WC.Companion.window()
+	pointer.window, pointer.theirs, pointer.onTheirs = WC.Companion.window(), theirs, false
 	pointer.hold:Play()
 	watch:Show()
 end
@@ -124,7 +127,7 @@ function WC.StandIn(def)
 			end)
 		end
 		-- the pointer unseen till ours holds the focus (here too: a stand-in after a fight's end)
-		pointerUnseen()
+		pointerUnseen(theirs)
 		opened = not WC.PanelShown(w)
 		place(theirs)
 		def.show()
@@ -157,11 +160,11 @@ function WC.StandIn(def)
 	function s.Opened()
 		-- in a fight theirs shows, seen at once (Blizzard's window then: the player's choice)
 		if InCombatLockdown() then seen(true) end
-		pointerUnseen()
+		pointerUnseen(def.frame())
 		-- a frame on: Blizzard has shown and focused theirs by then, whichever heard the event first
 		C_Timer.After(0, function()
 			local theirs = def.frame()
-			if not (theirs and theirs:IsShown()) then return end
+			if not (theirs and theirs:IsShown()) then return pointerSeen() end
 			-- a fight begun since: theirs seen
 			if InCombatLockdown() then seen(true) end
 			WC.AfterCombat(function()

@@ -91,6 +91,9 @@ function CreateFrame()
 end
 -- the controller's pointer (SmartNavigation's)
 SmartNavigation = { Pointer = { name = "Pointer" } }
+-- the controller's manager: what it has focused
+GamepadMode = { FrameControlsManager = { isUIFocused = true, focusedFrame = nil } }
+function FOCUS(f) GamepadMode.FrameControlsManager.focusedFrame = f end
 THEIRS = { name = "AuctionHouseFrame", shown = false }
 function THEIRS:IsShown() return self.shown end
 function THEIRS:GetWidth() return 800 end
@@ -116,7 +119,7 @@ WC = {
 	PanelShown = function(f) return f.shown end,
 	OutOfCycle = function(f) log("OutOfCycle " .. f.name) end,
 	ReturnFocus = function(f) log(f == WINDOW and "focus ours" or "focus ?") end,
-	IsFocused = function(f) return FOCUSED and f == WINDOW end,
+	Mouse = function() return MOUSE == true end,
 	AfterCombat = function(fn) if FIGHT then owed[#owed + 1] = fn else fn() end end,
 	Use = function() return { kind = function(link) return "kind:" .. link end } end,
 }
@@ -176,17 +179,21 @@ def main():
     # the pointer, unseen from the opening, given back as ours holds the focus, or after a second at most
     lua.execute("HOUSE(true)")
     take()
-    lua.execute("TICK()")
-    want("not given back before ours has the focus", take(), "")
-    lua.execute("FOCUSED = true TICK() FOCUSED = false")
+    lua.execute("FOCUS(THEIRS) TICK() TICK(5)")
+    want("not given back while the focus is on theirs, however long", take(), "")
+    lua.execute("FOCUS(WINDOW) TICK() FOCUS(nil)")
     want("given back as ours holds the focus", take(), "given back Pointer")
     lua.execute("HOUSE(false)")
     take()
     lua.execute("HOUSE(true)")
     take()
-    lua.execute("TICK(1.1)")
-    want("given back after a second at most", take(), "given back Pointer")
+    lua.execute("FOCUS(THEIRS) TICK() FOCUS({}) TICK() FOCUS(nil)")
+    want("given back as the focus leaves theirs for another (the bags)", take(), "given back Pointer")
     lua.execute("HOUSE(false)")
+    take()
+    lua.execute("MOUSE = true HOUSE(true)")
+    want("with the mouse, no pointer hidden", take().startswith("unseen Pointer"), False)
+    lua.execute("HOUSE(false) MOUSE = false")
     take()
 
     # every opening asks again (their show puts their frame back in the cycle)
