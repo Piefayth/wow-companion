@@ -3302,8 +3302,9 @@ do
 	if BOOKPAGE.pad.crossButton() ~= nil or WCBookPress:GetAttribute("macrotext") ~= "/other" then problem("the press's macro set in a fight") end
 	InCombatLockdown = function() return false end
 	while C.BookNav:Depth() > 1 do UI.pop() end
-	-- Header service indicators on Compendium: same place & size as every other tab, count left of them
-	do
+	-- Header service indicators on Compendium: left end, same place & size as every other tab,
+	-- count restored to -HEAD_END at right, and no overlap at all 3 window widths (Home and deep crumbs)
+	(function()
 		local ahOn, mailOn, mailNew = false, false, true
 		WC.Style.HeadIndicator({ key = "house", order = 1, icon = [[Interface\Icons\INV_Hammer_15]], state = function() return ahOn end })
 		WC.Style.HeadIndicator({ key = "mail", order = 2, icon = [[Interface\Icons\INV_Letter_15]], state = function() return mailOn, mailNew end })
@@ -3312,10 +3313,14 @@ do
 			problem("Compendium header missing service indicators")
 		else
 			local ah, mail = ind.items[1], ind.items[2]
-			if ah.offset ~= WC.Style.HEAD_END + WC.Style.HEAD_IND_SIZE + WC.Style.HEAD_IND_GAP + WC.Style.HEAD_IND_SIZE / 2
-				or mail.offset ~= WC.Style.HEAD_END + WC.Style.HEAD_IND_SIZE / 2
-				or ah.size ~= WC.Style.HEAD_IND_SIZE or mail.size ~= WC.Style.HEAD_IND_SIZE then
-				problem("Compendium header indicator geometry differs from shared Style spec")
+			local expectAh = WC.Style.HEAD_PAD + WC.Style.HEAD_IND_SIZE / 2
+			local expectMail = WC.Style.HEAD_PAD + WC.Style.HEAD_IND_SIZE + WC.Style.HEAD_IND_GAP + WC.Style.HEAD_IND_SIZE / 2
+			local ahPt = ah.tex.pts and ah.tex.pts.CENTER
+			local mailPt = mail.tex.pts and mail.tex.pts.CENTER
+			if ah.offset ~= expectAh or mail.offset ~= expectMail
+				or ah.size ~= WC.Style.HEAD_IND_SIZE or mail.size ~= WC.Style.HEAD_IND_SIZE
+				or not (ahPt and ahPt[1] == expectAh) or not (mailPt and mailPt[1] == expectMail) then
+				problem("Compendium header indicator geometry differs from shared left Style spec")
 			end
 			if ah.on or mail.on or not mail.marked then
 				problem("Compendium header indicator initial state wrong: ah=%s mail=%s mark=%s", tostring(ah.on), tostring(mail.on), tostring(mail.marked))
@@ -3325,19 +3330,67 @@ do
 			if not (ind.items[1].on and ind.items[2].on and not ind.items[2].marked) then
 				problem("Compendium header indicators did not update on redraw")
 			end
-			-- UI.count stands strictly left of the leftmost indicator
-			local indLeft = UI.trail:GetWidth() - (ah.offset + ah.size / 2)
-			local cntPt = UI.count.points and UI.count.points[#UI.count.points]
-			if cntPt and cntPt[1] == "RIGHT" then
-				local cntRight = UI.trail:GetWidth() + (cntPt[4] or cntPt[2] or 0)
-				if cntRight > indLeft then
-					problem("Compendium count overlaps header indicators (%d > %d)", cntRight, indLeft)
+			local indMarkRight = mail.offset + mail.size / 2 + 3.5
+			local wasW = UI.trail.w
+			local function checkHeader(label, bandW)
+				local cntPt = UI.count.pts and UI.count.pts.RIGHT
+				local cntDx = cntPt and cntPt[1] or 0
+				if not (cntPt and cntDx == -WC.Style.HEAD_END) then
+					problem("Compendium %s at %d: count right end not restored to -HEAD_END", label, bandW)
+				end
+				local cntRight = bandW + cntDx
+				local cntLeft = (UI.count.text or "") ~= "" and (cntRight - UI.count:GetStringWidth()) or cntRight
+				local firstLeft = indMarkRight
+				if UI.back:IsShown() then
+					local bp = UI.back.pts and UI.back.pts.LEFT
+					local bx = bp and bp[1] or 0
+					if bx < indMarkRight then
+						problem("Compendium %s at %d: back chevron overlaps indicators (%g < %g)", label, bandW, bx, indMarkRight)
+					end
+					firstLeft = bx + UI.back:GetWidth()
+				end
+				local prevEnd = firstLeft
+				local lastEnd = firstLeft
+				for _, b in ipairs(UI.crumbs) do
+					if b:IsShown() then
+						local pt = b.pts and b.pts.LEFT
+						local bx = pt and pt[1] or 0
+						if bx < prevEnd then
+							problem("Compendium %s at %d: crumb %q overlaps previous (%g < %g)", label, bandW, tostring(b.text.text), bx, prevEnd)
+						end
+						lastEnd = bx + b:GetWidth()
+						prevEnd = lastEnd
+					end
+				end
+				if lastEnd > cntLeft then
+					problem("Compendium %s at %d: crumbs overlap count (%g > %g)", label, bandW, lastEnd, cntLeft)
 				end
 			end
+			for _, winW in ipairs({ 560, 760, 980 }) do
+				local bandW = winW - 6 - (6 + 6 + 14)
+				UI.trail.w = bandW
+				-- Home (depth 1) with count at right
+				while C.BookNav:Depth() > 1 do UI.pop() end
+				C.BookRedraw()
+				checkHeader("Home", bandW)
+				-- Deepest breadcrumb stack with long names + list count at right
+				C.BookNav:Push({ id = "test:zones", kind = "list", title = "Zones" })
+				C.BookNav:Push({ id = "test:zone", kind = "list", title = "Eastern Plaguelands" })
+				C.BookNav:Push({ id = "test:npc", kind = "list", title = "Quartermaster Miranda Breechlock" })
+				C.BookNav:Push({ id = "test:all", kind = "list", title = "All 42 wares of the Argent Dawn" })
+				UI.model = { count = 1234, right = "1,234 items" }
+				UI.back:Show()
+				C.BookRedraw()
+				checkHeader("deep", bandW)
+				while C.BookNav:Depth() > 1 do C.BookNav:Pop() end
+			end
+			UI.trail.w = wasW
+			UI.back:Hide()
+			C.BookRedraw()
 		end
 		WC.Style.RemoveHeadIndicator("house")
 		WC.Style.RemoveHeadIndicator("mail")
-	end
+	end)()
 end
 return problems
 """

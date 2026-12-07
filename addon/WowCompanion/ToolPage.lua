@@ -1,9 +1,10 @@
 -- A tool's page (Auction's, Errands'): the window's grammar the tools share with the Compendium
 -- (the trail, the back prompt that names where circle goes, cross in and circle out, square as "Guide
 -- me there", headings as labels that are never stops, nothing that opens or closes, a wait that says how
--- far along it is). Its header is in the window's header band (p.host.head, Window.lua: inside a place a
--- back chevron, the earlier crumbs small, the place's title large, no picture; at the band's right the
--- place's age, picture and state, then the shared service indicators Style.HeadIndicators), the body fills the window's well as the place draws it ("full":
+-- far along it is). Its header is in the window's header band (p.host.head, Window.lua: at the
+-- band's left the shared service indicators Style.HeadIndicators, then inside a place a back
+-- chevron, the earlier crumbs small, the place's title large, no picture; at the band's right the
+-- place's state, its age and picture before it), the body fills the window's well as the place draws it ("full":
 -- rows across the whole page, what they say written under them; "split": the rows 55%, a thin vine, then
 -- the picture and the reason for them 45%), and its keys are said by the window's one legend
 -- (pad.prompts). The scroll bar shows only when the rows overflow. tools/test_auction_counter.py and
@@ -83,7 +84,7 @@
 -- fn(dx, dy), leftRight, upDown (the legend's words) } (a row with more than one value to set: while
 -- tool.editing is its key, set by tool:Edit(key) from its press, all four ways of the d-pad are
 -- its own and circle is done) }.
--- tool.indicators: the shared header indicators (Style.HeadIndicators) at the band's right end.
+-- tool.indicators: the shared header indicators (Style.HeadIndicators) at the band's left end.
 -- tool.PressOf(item) -> its press while it can act (the one every key reads), tool.CantOf(item) -> why it cannot, in a word.
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Linked(came, place) a link from another tab: place pushed with that tab's place beneath it,
@@ -191,7 +192,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	local head = p.host.head
 	tool.head = head
 
-	-- the header: back chevron, crumbs and title; the state at the right
+	-- the header: shared service indicators, back chevron, crumbs and title; the state at the right
 	local back = CreateFrame("Button", nil, head)
 	back:SetSize(24, 24)
 	back.art = back:CreateTexture(nil, "ARTWORK")
@@ -205,6 +206,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	title:SetWordWrap(false)
 	local state = S.Font(head, S.FONT.row)
 	state:SetJustifyH("RIGHT")
+	state:SetPoint("RIGHT", head, "RIGHT", -END, S.HeadLine(S.SIZE.row))
 	state:SetWordWrap(false)
 	-- an age is Small wherever it stands (on a label, in the band): left of the state, on its baseline
 	local age = S.Font(head, S.FONT.caption)
@@ -905,33 +907,35 @@ function WC.ToolPage(p, home, name, messages, events)
 		local n = #names
 		local inside = n > 1
 		back:SetShown(inside)
-		-- the shared service indicators at the band's right end, identical on every tab; the
-		-- place's state (gold), picture (banner) and age sit to their left
-		local indRoom = indicators:Draw()
-		local rightEdge = END + indRoom
 		-- the band's pictures (the indicators, the back chevron, the place's picture) stand on the
 		-- band's middle, the words' capitals with them (Style.HeadLine)
 		local words, old, picture
 		if place.head then words, old, picture = place.head(tool) end
 		state:SetText(words or "")
-		state:ClearAllPoints()
-		state:SetPoint("RIGHT", head, "RIGHT", -rightEdge, S.HeadLine(S.SIZE.row))
 		age:SetText(old or "")
 		local stateW = state:GetStringWidth()
 		local taken = stateW + (stateW > 0 and 12 or 0)
 		-- the place's picture (a house's banner) left of the state, the age left of that
 		mark:ClearAllPoints()
-		mark:SetPoint("CENTER", head, "RIGHT", -(rightEdge + taken + LIGHT / 2), 0)
+		mark:SetPoint("CENTER", head, "RIGHT", -(END + taken + LIGHT / 2), 0)
 		S.Icon(head, mark, picture, false, LIGHT)
 		if picture then taken = taken + LIGHT + 10 end
 		age:ClearAllPoints()
-		age:SetPoint("RIGHT", head, "RIGHT", -(rightEdge + taken), S.HeadLine(S.SIZE.caption))
+		age:SetPoint("RIGHT", head, "RIGHT", -(END + taken), S.HeadLine(S.SIZE.caption))
 		taken = taken + (old and age:GetStringWidth() or 0)
-		local x = PAD
+		-- the shared service indicators first at the band's left end, identical on every tab;
+		-- the back chevron, crumbs and title start after them
+		local x = PAD + indicators:Draw()
 		back:ClearAllPoints()
-		back:SetPoint("LEFT", x - 6, 0)
+		back:SetPoint("LEFT", head, "LEFT", x - 6, 0)
 		if inside then x = x + 24 end
-		local room = head:GetWidth() - x - (taken + rightEdge + 18)
+		local room = head:GetWidth() - x - (taken + END + 18)
+		-- the crumbs and the title are laid out when their words, their start or their room change, not at
+		-- every draw (a cursor's move draws the page: folding the crumbs again each time cost a long
+		-- shelf's cursor 1.7 ms of its 8)
+		local key = table.concat(names, "\1") .. "\2" .. x .. "\2" .. room
+		if key == tool.headKey then return end
+		tool.headKey = key
 		local earlier = {}
 		for i = 1, n - 1 do earlier[i] = names[i] end
 		local folded = 0
@@ -943,6 +947,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 		crumbs:SetText(crumbText())
 		-- no picture in the band on any page (some places had one, the tabs' roots none)
+		title:SetWidth(0)
 		title:SetText(names[n] or "")
 		while folded < #earlier and crumbs:GetStringWidth() + title:GetStringWidth() + 8 > room do
 			folded = folded + 1

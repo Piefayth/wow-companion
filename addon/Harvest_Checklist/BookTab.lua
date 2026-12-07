@@ -5621,23 +5621,23 @@ local function drawTrail()
 		end
 	end
 	local indRoom = UI.indicators and UI.indicators:Draw() or 0
-	local rightEdge = S.HEAD_END + indRoom
+	local startX = PAD + indRoom
 	-- laid out again only when its words, its room or the back button changed: a draw that leaves
 	-- the trail as it was touches none of its frames (the player saw the head stutter)
 	local count = nav:Top().place.kind == "home" and FX.homeKnown
 		or UI.model and nav:Top().place.kind == "list" and (UI.model.right or (UI.model.count and tostring(UI.model.count))) or ""
-	if count ~= UI.countText or indRoom ~= UI.countInd then
-		UI.countText, UI.countInd = count, indRoom
+	if count ~= UI.countText then
+		UI.countText = count
 		UI.count:SetText(count)
-		UI.count:ClearAllPoints()
-		UI.count:SetPoint("RIGHT", UI.trail, "RIGHT", -rightEdge, S.HeadLine(S.SIZE.row))
 	end
 	local countW = (count or "") ~= "" and (UI.count:GetStringWidth() + 12) or 0
 	local backW = UI.back:IsShown() and 24 or 0
-	local room = UI.trail:GetWidth() - PAD - backW - rightEdge - countW - 16
-	local key = table.concat(names, "\1") .. "\2" .. table.concat(at, ",") .. "\2" .. room .. "\2" .. tostring(UI.back:IsShown())
+	local room = UI.trail:GetWidth() - startX - backW - S.HEAD_END - countW - 16
+	local key = table.concat(names, "\1") .. "\2" .. table.concat(at, ",") .. "\2" .. startX .. "\2" .. room .. "\2" .. tostring(UI.back:IsShown())
 	if key == UI.trailKey then return end
 	UI.trailKey = key
+	UI.back:ClearAllPoints()
+	UI.back:SetPoint("LEFT", UI.trail, "LEFT", startX - 6, 0)
 	local measure = UI.measure
 	local crumbs = WC.Nav.Fold(names, function(texts)
 		local w = 0
@@ -5648,7 +5648,8 @@ local function drawTrail()
 		end
 		return w <= room
 	end)
-	local x = UI.back:IsShown() and (PAD + 24) or PAD
+	local x = startX + backW
+	local maxRight = x + room
 	for i = 1, math.max(#crumbs, #UI.crumbs) do
 		local b = UI.crumbs[i]
 		local c = crumbs[i]
@@ -5657,6 +5658,7 @@ local function drawTrail()
 				b = WC.ChildFrame("Button", UI.trail, true)
 				b.text = b:CreateFontString(nil, "OVERLAY", S.FONT.caption)
 				b.text:SetPoint("LEFT")
+				b.text:SetWordWrap(false)
 				b.sep = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.caption)
 				b:SetScript("OnClick", function(self) if self.at then UI.popTo(self.at) end end)
 				S.Hover(b)
@@ -5664,13 +5666,19 @@ local function drawTrail()
 			end
 			local last = i == #crumbs
 			b.text:SetFontObject(last and S.FONT.title or S.FONT.caption)
+			b.text:SetWidth(0)
 			b.text:SetText(c.text)
 			-- an earlier crumb on the title's baseline
 			local drop = last and S.HeadLine() or S.HeadLine(S.SIZE.caption)
 			b.text:ClearAllPoints()
 			b.text:SetPoint("LEFT", 0, drop)
 			b.at = (not last) and c.at and at[c.at] or nil
-			b:SetSize(math.max(8, b.text:GetStringWidth()), S.HEAD_H)
+			local w = math.max(8, b.text:GetStringWidth())
+			if last and maxRight > 0 and x + w > maxRight then
+				w = math.max(20, maxRight - x)
+				b.text:SetWidth(w)
+			end
+			b:SetSize(w, S.HEAD_H)
 			b:ClearAllPoints()
 			b:SetPoint("LEFT", UI.trail, "LEFT", x, 0)
 			b:Show()
@@ -7243,7 +7251,8 @@ end
 
 
 -- the page's frames: the trail in the window's header band (p.host.head, as the tool pages' header:
--- the back arrow, the crumbs, the place's name in the title face, the count at the right), the
+-- the shared service indicators, the back arrow, the crumbs, the place's name in the title face,
+-- the count at the right), the
 -- chips' strip at the well's top on a List with a filter, and the body: the rows column on the dark
 -- stone, the preview beside it on the light (Home's rows wider, for its tiles; a page too narrow
 -- for a map worth reading beside them has the rows alone). Its keys are said by the window's one
@@ -7252,9 +7261,13 @@ local function build(p)
 	page = p
 	S.PageRock(p)
 	UI.trail = p.host.head
+	UI.indicators = S.HeadIndicators(UI.trail, function()
+		UI.trailKey = nil
+		if nav:Depth() > 0 then drawTrail() end
+	end)
 	UI.back = CreateFrame("Button", nil, UI.trail)
 	UI.back:SetSize(24, 24)
-	UI.back:SetPoint("LEFT", PAD - 6, 0)
+	UI.back:SetPoint("LEFT", UI.trail, "LEFT", PAD + UI.indicators:Room() - 6, 0)
 	local lt = UI.back:CreateTexture(nil, "ARTWORK")
 	lt:SetAllPoints()
 	lt:SetAtlas("common-icon-backarrow")
@@ -7272,11 +7285,7 @@ local function build(p)
 	UI.count = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.row)
 	UI.count:SetJustifyH("RIGHT")
 	UI.count:SetWordWrap(false)
-	UI.indicators = S.HeadIndicators(UI.trail, function()
-		UI.trailKey = nil
-		if nav:Depth() > 0 then drawTrail() end
-	end)
-	UI.count:SetPoint("RIGHT", UI.trail, "RIGHT", -(S.HEAD_END + UI.indicators:Room()), S.HeadLine(S.SIZE.row))
+	UI.count:SetPoint("RIGHT", UI.trail, "RIGHT", -S.HEAD_END, S.HeadLine(S.SIZE.row))
 	UI.measure = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.title)
 	UI.measure:Hide()
 	UI.chipBar = S.Chips(p)

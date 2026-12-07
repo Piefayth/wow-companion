@@ -194,6 +194,25 @@ function FIT(tool, pageWidth)
 	end
 	local where = tool:TrailWords() .. " at " .. pageWidth
 	if width(tool.title) > tool.title.w then bad[#bad + 1] = ("%s: the title %q is cut"):format(where, tool.title.text) end
+	-- header left-to-right non-overlap: indicators -> back chevron -> crumbs -> title -> right state
+	local indItems = tool.indicators and tool.indicators.items or {}
+	if #indItems > 0 then
+		local lastInd = indItems[#indItems]
+		local indMarkRight = lastInd.offset + lastInd.size / 2 + 3.5
+		local titlePt = tool.title.points[#tool.title.points]
+		local titleX = titlePt and titlePt[4] or 0
+		if tool.back:IsShown() then
+			local backPt = tool.back.points[#tool.back.points]
+			local backX = backPt and (type(backPt[2]) == "number" and backPt[2] or backPt[4]) or 0
+			local crumbPt = tool.crumbs.points[#tool.crumbs.points]
+			local crumbX = crumbPt and crumbPt[4] or 0
+			if backX < indMarkRight then bad[#bad + 1] = ("%s: back overlaps indicators (%g < %g)"):format(where, backX, indMarkRight) end
+			if crumbX < backX + tool.back.w then bad[#bad + 1] = ("%s: crumbs overlap back (%g < %g)"):format(where, crumbX, backX + tool.back.w) end
+			if titleX < crumbX + width(tool.crumbs) then bad[#bad + 1] = ("%s: title overlaps crumbs (%g < %g)"):format(where, titleX, crumbX + width(tool.crumbs)) end
+		elseif titleX < indMarkRight then
+			bad[#bad + 1] = ("%s: title overlaps indicators (%g < %g)"):format(where, titleX, indMarkRight)
+		end
+	end
 	-- the page's keys in their room in the window's legend (the well's width, less the size grip's
 	-- corner): each prompt its glyph's box, its words, the gap between prompts
 	local LEGEND = WC.Style.LEGEND

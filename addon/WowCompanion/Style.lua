@@ -409,12 +409,13 @@ Style.FLOOR = 3
 -- it can by their numbers.
 Style.CLEAR = 4
 -- The window's header band, the slate band inside its rim's top on every tab (Window.lua: a page's
--- p.host.head): HEAD_H tall; a page's title HEAD_PAD in from its left end, on the line the
+-- p.host.head): HEAD_H tall; a page's header starts HEAD_PAD in from its left end, on the line the
 -- pages' labels and icons start on (the well's inset, the page's, a label's: 7 + 12 + 8), its
 -- state HEAD_END in from its right end, on the rows' values' edge.
 Style.HEAD_H, Style.HEAD_PAD, Style.HEAD_END = 28, 27, 12
--- Service indicators at the right end of every tab's header band (Style.HeadIndicators): 20 box
--- inside HEAD_H (28) leaves CLEAR (4) top and bottom; NEW_MARK is Blizzard's own notification dot.
+-- Service indicators at the left end of every tab's header band (Style.HeadIndicators), starting
+-- at HEAD_PAD before the back chevron, title and breadcrumbs: 20 box inside HEAD_H (28) leaves
+-- CLEAR (4) top and bottom; NEW_MARK is Blizzard's own notification dot.
 Style.HEAD_IND_SIZE, Style.HEAD_IND_GAP, Style.HEAD_IND_PAD = 20, 6, 12
 Style.NEW_MARK = "communities-icon-notification"
 Style.PAGE_X, Style.PAGE_Y = 12, 10
@@ -2050,8 +2051,9 @@ function Style.IconDim(tex, dim, tint)
 	end
 end
 
--- Header service indicators, shared by every tab's title bar (Chat, Compendium, Errands, Counter,
--- Settings): Core owns the registry and the drawing part; service addons register their own with
+-- Header service indicators at the left end of every tab's title bar (Chat, Compendium, Errands,
+-- Counter, Settings), starting at HEAD_PAD before the back chevron, title and breadcrumbs: Core
+-- owns the registry and the drawing part; service addons register their own with
 -- Style.HeadIndicator({ key, icon, atlas, state = fn() -> lit, marked, order }) and send
 -- HEAD_INDICATORS on the bus when their state changes. Lit shows the icon in colour with a gold
 -- hairframe; dim uses Style.IconDim (desaturated, grey); marked shows Style.NEW_MARK (Blizzard's
@@ -2114,9 +2116,9 @@ do
 				local ok, on, marked = pcall(def.state)
 				on = ok and on and true or false
 				marked = ok and marked and true or false
-				local offset = Style.HEAD_END + (n - i) * (size + gap) + size / 2
+				local offset = Style.HEAD_PAD + (i - 1) * (size + gap) + size / 2
 				t:ClearAllPoints()
-				t:SetPoint("CENTER", head, "RIGHT", -offset, 0)
+				t:SetPoint("CENTER", head, "LEFT", offset, 0)
 				Style.Icon(head, t, def.icon, def.atlas and true or false, size)
 				Style.IconDim(t, not on)
 				t.lit = t.lit or Style.Hairframe(head, t, Style.GOLD, Style.Pixel(head))

@@ -187,11 +187,12 @@ for _, word in ipairs({ "2s", "35s", "999s" }) do still(narrow, ticking, "l2", w
 """
 
 
-# Service indicators (AH & Mail) in every tab's header band (Style.HeadIndicators, registered by
-# Market.lua and Mail.lua): present at the exact same place on Chat, Settings, Errands and Counter;
-# state follows house/mailbox open & close and pending mail immediately whatever tab is shown;
-# textures only (never a cursor stop, no hover, no click, no parented frame while drawing); no
-# overlap with title, crumbs, age, banner, gold, status or conversation buttons at any window width.
+# Service indicators (AH & Mail) at the left end of every tab's header band (Style.HeadIndicators,
+# registered by Market.lua and Mail.lua): present at the exact same place on Chat, Settings,
+# Errands and Counter; state follows house/mailbox open & close and pending mail immediately
+# whatever tab is shown; textures only (never a cursor stop, no hover, no click, no parented frame
+# while drawing); right end restored to -HEAD_END; no overlap with back chevron, crumbs, title,
+# age, banner, gold, status or conversation buttons at any window width or longest breadcrumbs.
 HEAD_GAME = r"""
 DRAWING, MADE = false, 0
 local BUS, EVENT_FRAMES = {}, {}
@@ -388,21 +389,30 @@ win:Show()
 -- Add Errands and Counter tabs using the real WC.ToolPage, matching ErrandsRoute and AuctionCounter
 local errandsTool, counterTool
 WC.Companion.AddTab("Errands", function(p)
-	local planPlace = { id = "plan:run", title = "Orgrimmar Run",
-		head = function() return "1 of 3 stops" end, items = function() return {} end }
-	local home = { id = "plans", title = "Plans", items = function() return { { key = "p1", name = "Orgrimmar Run", go = planPlace } } end }
+	local stepPlace = { id = "plan:step", title = "Buy Heavy Leather",
+		head = function() return "12 of 20 stops" end, items = function() return {} end }
+	local planPlace = { id = "plan:run", title = "Orgrimmar Auction & Mail Run",
+		head = function() return "12 of 20 stops" end,
+		items = function() return { { key = "st1", name = "Buy Heavy Leather", go = stepPlace } } end }
+	local home = { id = "plans", title = "Plans", items = function() return { { key = "p1", name = "Orgrimmar Auction & Mail Run", go = planPlace } } end }
 	errandsTool = WC.ToolPage(p, home, "Errands", {}, {})
-	errandsTool._plan = planPlace
+	errandsTool._plan, errandsTool._step = planPlace, stepPlace
 end)
 WC.Companion.AddTab("Counter", function(p)
-	local sellPlace = { id = "sell:1", title = "Heavy Leather",
+	local versionsPlace = { id = "versions:1", title = "Other versions",
 		head = function() return "100g 00s 00c", "10 min ago", [[Interface\Icons\INV_BannerPVP_01]] end,
 		items = function() return {} end }
+	local itemPlace = { id = "sell:item", title = "Bandit Cinch of the Owl",
+		head = function() return "100g 00s 00c", "10 min ago", [[Interface\Icons\INV_BannerPVP_01]] end,
+		items = function() return { { key = "v1", name = "Other versions", go = versionsPlace } } end }
+	local sellPlace = { id = "sell", title = "Sell",
+		head = function() return "100g 00s 00c", "10 min ago", [[Interface\Icons\INV_BannerPVP_01]] end,
+		items = function() return { { key = "i1", name = "Bandit Cinch of the Owl", go = itemPlace } } end }
 	local home = { id = "counter", title = "Counter",
 		head = function() return "100g 00s 00c", "10 min ago", [[Interface\Icons\INV_BannerPVP_01]] end,
 		items = function() return { { key = "s1", name = "Sell", go = sellPlace } } end }
 	counterTool = WC.ToolPage(p, home, "Counter", {}, {})
-	counterTool._sell = sellPlace
+	counterTool._sell, counterTool._item, counterTool._versions = sellPlace, itemPlace, versionsPlace
 end)
 -- Settings page is always the last tab in win.pages
 local settingsPage = win.pages[#win.pages]
@@ -412,7 +422,9 @@ local errandsBar = errandsTool.indicators
 local counterBar = counterTool.indicators
 local bars = { Chat = chatBar, Settings = settingsBar, Errands = errandsBar, Counter = counterBar }
 
--- 1. Both indicators present on every tab at the exact same place and size; pure textures (no button, no hover/click)
+-- 1. Both indicators present at the left end of every tab at the exact same place and size; pure textures (no button, no hover/click)
+local expectOffset1 = WC.Style.HEAD_PAD + WC.Style.HEAD_IND_SIZE / 2
+local expectOffset2 = WC.Style.HEAD_PAD + WC.Style.HEAD_IND_SIZE + WC.Style.HEAD_IND_GAP + WC.Style.HEAD_IND_SIZE / 2
 local refOffset1, refOffset2, refSize
 for name, bar in pairs(bars) do
 	assert(bar ~= nil, name .. " tab has no Style.HeadIndicators bar")
@@ -425,9 +437,13 @@ for name, bar in pairs(bars) do
 	for _, it in ipairs({ ah, mail }) do
 		assert(it.tex.kind == "Texture", name .. ": indicator must be a Texture, not " .. tostring(it.tex.kind))
 		assert(not it.tex.scripts.OnClick and not it.tex.scripts.OnEnter, name .. ": indicator must have no hover/click")
-		assert(it.tex.point[1] == "CENTER" and it.tex.point[3] == "RIGHT" and it.tex.point[5] == 0,
-			name .. ": indicator not anchored CENTER to head RIGHT, y=0")
+		assert(it.tex.point[1] == "CENTER" and it.tex.point[3] == "LEFT" and it.tex.point[4] == it.offset and it.tex.point[5] == 0,
+			name .. ": indicator not anchored CENTER to head LEFT at its offset, y=0")
 	end
+	assert(ah.offset == expectOffset1 and mail.offset == expectOffset2 and ah.size == WC.Style.HEAD_IND_SIZE and mail.size == WC.Style.HEAD_IND_SIZE,
+		("%s indicator geometry (%s,%s,%s) differs from left spec (%s,%s,%s)"):format(
+			name, tostring(ah.offset), tostring(mail.offset), tostring(ah.size),
+			tostring(expectOffset1), tostring(expectOffset2), tostring(WC.Style.HEAD_IND_SIZE)))
 	if not refOffset1 then
 		refOffset1, refOffset2, refSize = ah.offset, mail.offset, ah.size
 	else
@@ -482,73 +498,126 @@ assertStates("All off again", false, false, false)
 assert(MADE == 0, "updating header indicators made " .. MADE .. " frames")
 DRAWING = false
 
--- 3. No overlap with any tab's other header content at all 3 window widths (Small, Medium, Large)
+-- 3. Same indicator place & no overlap with any tab's other header content at all 3 window widths
+-- (Small, Medium, Large), including at the longest breadcrumbs each tab can show, and right end
+-- restored to -HEAD_END (no indicator room reserved there).
 local function rightOf(pt, W)
-	-- point { "RIGHT", parent, "RIGHT", -offset, y } -> x from left edge
 	assert(pt and pt[1] == "RIGHT", "expected RIGHT anchor")
-	return W + pt[4]
+	local dx = type(pt[2]) == "number" and pt[2] or pt[4]
+	return W + dx
+end
+local function leftOf(pt)
+	assert(pt and pt[1] == "LEFT", "expected LEFT anchor")
+	return type(pt[2]) == "number" and pt[2] or pt[4]
 end
 local function centerOf(pt, W)
 	assert(pt and pt[1] == "CENTER" and pt[3] == "RIGHT", "expected CENTER-to-RIGHT anchor")
 	return W + pt[4]
 end
+-- rightmost edge of the indicators including the 9x9 notification mark anchored TOPRIGHT (-1, -1)
+local indMarkRight = refOffset2 + refSize / 2 + 3.5
+local HEAD_END = WC.Style.HEAD_END
 for _, winW in ipairs({ 560, 760, 980 }) do
 	local bandW = winW - 6 - (6 + 6 + 14) -- RIM + (RIM + 2*CLOSE_PAD + CLOSE)
-	local indLeft = bandW - (refOffset1 + refSize / 2)
 
 	-- Chat
 	win.SelectTab(1)
 	chatBar.head:SetSize(bandW, 28)
 	for _, h in ipairs(chatBar.head.hooks.OnSizeChanged or {}) do h(chatBar.head) end
-	local titleRight = 27 + win.convTitle:GetWidth()
+	local titleLeft = leftOf(win.convTitle.point)
+	assert(titleLeft >= indMarkRight, ("Chat at %d: title overlaps indicators (%g < %g)"):format(winW, titleLeft, indMarkRight))
+	local titleRight = titleLeft + win.convTitle:GetWidth()
+	local maxRight = 0
 	for key, b in pairs(win.convButtons) do
-		local bx = b.point[4]
-		assert(bx >= titleRight, ("Chat at %d: conv %s overlaps title (%d < %d)"):format(winW, key, bx, titleRight))
-		assert(bx + b:GetWidth() <= indLeft,
-			("Chat at %d: conv %s overlaps indicators (%d > %d)"):format(winW, key, bx + b:GetWidth(), indLeft))
+		local bx = leftOf(b.point)
+		local br = bx + b:GetWidth()
+		assert(bx >= titleRight, ("Chat at %d: conv %s overlaps title (%g < %g)"):format(winW, key, bx, titleRight))
+		if br > maxRight then maxRight = br end
 	end
+	assert(math.abs(maxRight - (bandW - HEAD_END)) < 1e-6,
+		("Chat at %d: right end not restored to HEAD_END (%g ~= %g)"):format(winW, maxRight, bandW - HEAD_END))
 
-	-- Settings
+	-- Settings (longest section name + longest state "not heard from")
 	win.SelectTab(#win.pages)
+	WowCompanion_IsUp = function() return false end
+	WC.Send("SETTINGS_WHERE", "Companion window")
 	settingsBar.head:SetSize(bandW, 28)
 	for _, h in ipairs(settingsBar.head.hooks.OnSizeChanged or {}) do h(settingsBar.head) end
 	if settingsBar.head.scripts.OnUpdate then settingsBar.head.scripts.OnUpdate(settingsBar.head, 2) end
 	local stTitle, stState = settingsPage.headTitle, settingsPage.headState
+	local stTitleLeft = leftOf(stTitle.point)
 	local stStateRight = rightOf(stState.point, bandW)
 	local stStateLeft = stStateRight - stState:GetStringWidth()
-	assert(stStateRight <= indLeft, ("Settings at %d: state overlaps indicators (%d > %d)"):format(winW, stStateRight, indLeft))
-	assert(27 + stTitle:GetWidth() <= stStateLeft,
-		("Settings at %d: title overlaps state (%d > %d)"):format(winW, 27 + stTitle:GetWidth(), stStateLeft))
+	assert(stTitleLeft >= indMarkRight, ("Settings at %d: title overlaps indicators (%g < %g)"):format(winW, stTitleLeft, indMarkRight))
+	assert(stStateRight == bandW - HEAD_END, ("Settings at %d: state right end not restored (%g ~= %g)"):format(winW, stStateRight, bandW - HEAD_END))
+	assert(stTitleLeft + stTitle:GetWidth() <= stStateLeft,
+		("Settings at %d: title overlaps state (%g > %g)"):format(winW, stTitleLeft + stTitle:GetWidth(), stStateLeft))
 
-	-- Counter (deep place: crumbs + title + age + banner + gold + indicators)
-	win.SelectTab(3) -- Counter (or find by tool)
+	-- Counter: front (depth 1) and deepest 4-level breadcrumbs with gold + banner + age at right
+	win.SelectTab(3)
 	counterTool.head:SetSize(bandW, 28)
 	counterTool.head.parent:SetSize(bandW, 400)
-	if counterTool:Top() ~= counterTool._sell then counterTool:Push(counterTool._sell) end
+	while counterTool.nav:Depth() > 1 do counterTool:Pop() end
 	counterTool:Draw()
+	assert(not counterTool.back:IsShown(), ("Counter root at %d: back chevron should be hidden"):format(winW))
+	local rootTitleLeft = leftOf(counterTool.title.point)
+	assert(rootTitleLeft >= indMarkRight, ("Counter root at %d: title overlaps indicators (%g < %g)"):format(winW, rootTitleLeft, indMarkRight))
+	counterTool:Push(counterTool._sell)
+	counterTool:Push(counterTool._item)
+	counterTool:Push(counterTool._versions)
+	counterTool:Draw()
+	assert(counterTool.back:IsShown(), ("Counter deep at %d: back chevron should be shown"):format(winW))
+	local cBackLeft = leftOf(counterTool.back.point)
+	local cBackRight = cBackLeft + counterTool.back:GetWidth()
+	local cCrumbsLeft = leftOf(counterTool.crumbs.point)
+	local cCrumbsRight = cCrumbsLeft + counterTool.crumbs:GetStringWidth()
+	local cTitleLeft = leftOf(counterTool.title.point)
+	local cTitleEnd = cTitleLeft + counterTool.title:GetWidth()
 	local goldRight = rightOf(counterTool.state.point, bandW)
 	local goldLeft = goldRight - counterTool.state:GetStringWidth()
 	local markCenter = centerOf(counterTool.mark.point, bandW)
 	local markRight, markLeft = markCenter + counterTool.mark:GetWidth() / 2, markCenter - counterTool.mark:GetWidth() / 2
 	local ageRight = rightOf(counterTool.age.point, bandW)
 	local ageLeft = ageRight - counterTool.age:GetStringWidth()
-	local titleEnd = counterTool.title.point[4] + counterTool.title:GetWidth()
-	assert(goldRight <= indLeft, ("Counter at %d: gold overlaps indicators (%d > %d)"):format(winW, goldRight, indLeft))
-	assert(markRight <= goldLeft, ("Counter at %d: banner overlaps gold (%d > %d)"):format(winW, markRight, goldLeft))
-	assert(ageRight <= markLeft, ("Counter at %d: age overlaps banner (%d > %d)"):format(winW, ageRight, markLeft))
-	assert(titleEnd <= ageLeft, ("Counter at %d: title overlaps age (%d > %d)"):format(winW, titleEnd, ageLeft))
+	assert(cBackLeft >= indMarkRight, ("Counter at %d: back chevron overlaps indicators (%g < %g)"):format(winW, cBackLeft, indMarkRight))
+	assert(cCrumbsLeft >= cBackRight, ("Counter at %d: crumbs overlap back chevron (%g < %g)"):format(winW, cCrumbsLeft, cBackRight))
+	assert(cTitleLeft >= cCrumbsRight, ("Counter at %d: title overlaps crumbs (%g < %g)"):format(winW, cTitleLeft, cCrumbsRight))
+	assert(goldRight == bandW - HEAD_END, ("Counter at %d: gold right end not restored (%g ~= %g)"):format(winW, goldRight, bandW - HEAD_END))
+	assert(markRight <= goldLeft, ("Counter at %d: banner overlaps gold (%g > %g)"):format(winW, markRight, goldLeft))
+	assert(ageRight <= markLeft, ("Counter at %d: age overlaps banner (%g > %g)"):format(winW, ageRight, markLeft))
+	assert(cTitleEnd <= ageLeft, ("Counter at %d: title overlaps age (%g > %g)"):format(winW, cTitleEnd, ageLeft))
 
-	-- Errands (inside a plan: crumbs + title + stops + indicators)
+	-- Errands: front (depth 1) and deepest breadcrumbs with stops count at right
 	win.SelectTab(2)
 	errandsTool.head:SetSize(bandW, 28)
 	errandsTool.head.parent:SetSize(bandW, 400)
-	if errandsTool:Top() ~= errandsTool._plan then errandsTool:Push(errandsTool._plan) end
+	while errandsTool.nav:Depth() > 1 do errandsTool:Pop() end
 	errandsTool:Draw()
+	assert(not errandsTool.back:IsShown(), ("Errands root at %d: back chevron should be hidden"):format(winW))
+	assert(leftOf(errandsTool.title.point) >= indMarkRight, ("Errands root at %d: title overlaps indicators"):format(winW))
+	errandsTool:Push(errandsTool._plan)
+	errandsTool:Push(errandsTool._step)
+	errandsTool:Draw()
+	assert(errandsTool.back:IsShown(), ("Errands deep at %d: back chevron should be shown"):format(winW))
+	local eBackLeft = leftOf(errandsTool.back.point)
+	local eBackRight = eBackLeft + errandsTool.back:GetWidth()
+	local eCrumbsLeft = leftOf(errandsTool.crumbs.point)
+	local eCrumbsRight = eCrumbsLeft + errandsTool.crumbs:GetStringWidth()
+	local eTitleLeft = leftOf(errandsTool.title.point)
+	local eTitleEnd = eTitleLeft + errandsTool.title:GetWidth()
 	local eStateRight = rightOf(errandsTool.state.point, bandW)
 	local eStateLeft = eStateRight - errandsTool.state:GetStringWidth()
-	local eTitleEnd = errandsTool.title.point[4] + errandsTool.title:GetWidth()
-	assert(eStateRight <= indLeft, ("Errands at %d: state overlaps indicators (%d > %d)"):format(winW, eStateRight, indLeft))
-	assert(eTitleEnd <= eStateLeft, ("Errands at %d: title overlaps state (%d > %d)"):format(winW, eTitleEnd, eStateLeft))
+	assert(eBackLeft >= indMarkRight, ("Errands at %d: back chevron overlaps indicators (%g < %g)"):format(winW, eBackLeft, indMarkRight))
+	assert(eCrumbsLeft >= eBackRight, ("Errands at %d: crumbs overlap back chevron (%g < %g)"):format(winW, eCrumbsLeft, eBackRight))
+	assert(eTitleLeft >= eCrumbsRight, ("Errands at %d: title overlaps crumbs (%g < %g)"):format(winW, eTitleLeft, eCrumbsRight))
+	assert(eStateRight == bandW - HEAD_END, ("Errands at %d: state right end not restored (%g ~= %g)"):format(winW, eStateRight, bandW - HEAD_END))
+	assert(eTitleEnd <= eStateLeft, ("Errands at %d: title overlaps state (%g > %g)"):format(winW, eTitleEnd, eStateLeft))
+
+	-- Re-verify indicator coordinates stay identical across all 4 tabs at this window width
+	for name, bar in pairs(bars) do
+		assert(bar.items[1].offset == refOffset1 and bar.items[2].offset == refOffset2 and bar.items[1].size == refSize,
+			("%s at %d: indicator geometry shifted"):format(name, winW))
+	end
 end
 """
 

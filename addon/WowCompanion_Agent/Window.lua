@@ -365,27 +365,27 @@ local function buildTabs(frame, messages)
 		return p
 	end
 	pages[2] = page()
-	-- Settings' header: the section the cursor is in (SettingsPage.lua says it), "Settings" at rest
-	-- (the player, 2026-12-05: fine there), where a tool's page names its place; at its right, as a
-	-- tool's state, whether the companion is heard from, then the shared service indicators
+	-- Settings' header: the shared service indicators at the left, then the section the cursor is in
+	-- (SettingsPage.lua says it), "Settings" at rest (the player, 2026-12-05: fine there), where a
+	-- tool's page names its place; at its right, as a tool's state, whether the companion is heard from
 	local settingsHead = pages[2].host.head
 	local settingsTitle = WC.Style.Font(settingsHead, WC.Style.FONT.title)
 	settingsTitle:SetWordWrap(false)
-	settingsTitle:SetPoint("LEFT", WC.Style.HEAD_PAD, WC.Style.HeadLine())
 	local settingsState = WC.Style.Font(settingsHead, WC.Style.FONT.row)
 	settingsState:SetJustifyH("RIGHT")
 	settingsState:SetWordWrap(false)
+	settingsState:SetPoint("RIGHT", settingsHead, "RIGHT", -WC.Style.HEAD_END, WC.Style.HeadLine(WC.Style.SIZE.row))
 	local settingsInd
 	local function laySettingsHead()
 		local indRoom = settingsInd and settingsInd:Draw() or 0
-		local rightEdge = WC.Style.HEAD_END + indRoom
-		settingsState:ClearAllPoints()
-		settingsState:SetPoint("RIGHT", settingsHead, "RIGHT", -rightEdge, WC.Style.HeadLine(WC.Style.SIZE.row))
+		local startX = WC.Style.HEAD_PAD + indRoom
+		settingsTitle:ClearAllPoints()
+		settingsTitle:SetPoint("LEFT", settingsHead, "LEFT", startX, WC.Style.HeadLine())
 		local stateW = settingsState:GetStringWidth()
 		local taken = stateW + (stateW > 0 and 12 or 0)
 		local w = settingsHead:GetWidth() or 0
 		if w > 0 then
-			settingsTitle:SetWidth(math.max(20, w - WC.Style.HEAD_PAD - rightEdge - taken))
+			settingsTitle:SetWidth(math.max(20, w - startX - WC.Style.HEAD_END - taken))
 		end
 	end
 	settingsInd = WC.Style.HeadIndicators(settingsHead, laySettingsHead)

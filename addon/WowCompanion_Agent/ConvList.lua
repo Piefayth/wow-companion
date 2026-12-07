@@ -1,7 +1,8 @@
--- The Chat tab's header, in the window's header band as every page's is: the conversation in
--- view is the band's title at the left (a tool page's place), the others stand at the band's
--- right (a tool page's state), each its name and, after it, its chord in the game's own glyphs or
--- its state ("12s", "new", the mic). The pad's d-pad left and right change conversation
+-- The Chat tab's header, in the window's header band as every page's is: the shared service
+-- indicators stand at the band's left, then the conversation in view as the band's title (a tool
+-- page's place), and the others stand at the band's right (a tool page's state), each its name
+-- and, after it, its chord in the game's own glyphs or its state ("12s", "new", the mic). The pad's
+-- d-pad left and right change conversation
 -- (WindowKeys.lua; the legend says so); each is a button for the mouse, a right click opening
 -- its menu. With the keyboard and mouse the chords are not drawn and a name under the mouse lights.
 -- Nothing moves when the view changes: every conversation keeps its own place at the right, the
@@ -66,14 +67,17 @@ function WC.Companion.ConvList(frame, well)
 	local function layout()
 		local W = well:GetWidth() or 0
 		if W <= 0 then return end
-		local rightEnd = END + (indicators and indicators:Draw() or 0)
-		-- the title at the left: the one in view
-		local taken = PAD
+		local indRoom = indicators and indicators:Draw() or 0
+		local startX = PAD + indRoom
+		-- the title after the shared service indicators: the one in view
+		title:ClearAllPoints()
+		title:SetPoint("LEFT", well, "LEFT", startX, 0)
+		local taken = startX
 		title:SetShown(open ~= nil)
 		if open then
 			title.name:SetText(buttons[open].label)
 			title:SetSize(title.name:GetStringWidth(), well:GetHeight())
-			taken = PAD + title:GetWidth() + GAP
+			taken = startX + title:GetWidth() + GAP
 		end
 		-- the words: their widths place everything; with the chords, or without them where the
 		-- band has no room for all
@@ -103,13 +107,13 @@ function WC.Companion.ConvList(frame, well)
 			end
 		end
 		words(true, true)
-		if total > W - rightEnd - taken then words(false, true) end
-		if total > W - rightEnd - taken then words(false, false) end
+		if total > W - END - taken then words(false, true) end
+		if total > W - END - taken then words(false, false) end
 		-- every conversation's place at the right, in order; names still too long for the room
 		-- between the title and the right end are cut alike
-		local over = math.max(0, total - (W - rightEnd - taken))
+		local over = math.max(0, total - (W - END - taken))
 		local cut = over / #keys
-		local x = W - rightEnd
+		local x = W - END
 		for i = #keys, 1, -1 do
 			local key = keys[i]
 			local b = buttons[key]
