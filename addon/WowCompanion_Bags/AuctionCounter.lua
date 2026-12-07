@@ -516,9 +516,10 @@ function yours.panel(t, item)
 	local lines = reason(a.id, a.each, {}, nil, versionOf(a.link))
 	if a.left then lines[#lines + 1] = { text = "Left", value = span(a.left) } end
 	local cost = open() and C_AuctionHouse.GetCancelCost and C_AuctionHouse.GetCancelCost(a.auction)
-	-- the game's figure is its fee over the deposit, 0 with no bid on the auction; the deposit, paid at the
-	-- post, is lost either way (the player, live: "cancel cost always shows 0")
-	if cost then lines[#lines + 1] = { text = "Cancel loses", value = cost > 0 and ("deposit, " .. money(cost)) or "deposit" } end
+	-- the game's figure is its fee over the deposit, 0 with no bid on the auction: said only when there is one.
+	-- TODO: the deposit a cancel loses, once a post is tied to its auction (the record keeps each post's
+	-- deposit, the game gives a post no auction ID; the player, 2026-12-06: no line until it is known)
+	if cost and cost > 0 then lines[#lines + 1] = { text = "Cancel fee", value = money(cost) } end
 	t:Lines(lines)
 end
 
