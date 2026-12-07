@@ -18,7 +18,7 @@
 --                                         as `bid` (id, total, auction)
 -- A press is never sent twice: once sent, no press buys until the house answers.
 -- m.Can(id, units, total, limit, auction) is the one question of whether a press may buy now: true,
--- or false and why in a word ("Not here", "Busy", "Gold", a gate's own; bought by its ID, "Loading"
+-- or false and why in a word ("Not here", "Busy", "Gold"; bought by its ID, "Loading"
 -- until the game has said what the item is and "One at a time" for several of what is sold by the
 -- listing); total what it would spend (a quote's, a listing's buyout, a bid; nil: not known until the
 -- house prices it), auction the listing bought or bid on (nil: bought by its ID). A page asks it for
@@ -36,8 +36,8 @@
 -- Every press here (Buy, BuyListing, Bid) is the player's: its first line asks g.players() (Core's
 -- WC.Pressing: inside a press of theirs) and does nothing outside one, whatever called it.
 -- g: players() (nil: a test's, every call a press), ah (C_AuctionHouse), open() (the house), clock() (GetTime), gold() (GetMoney: nothing is sent past it), note(ev, t) (into the record, returns t), say(text),
--- send(msg, ...) (the bus: AH_BUY at each change), name(id), coins(c), gate(id, units, limit) -> ok, why
--- (refused before anything is sent, why told; nil: anyone may buy), search(id, done) (the item's listings, every version's:
+-- send(msg, ...) (the bus: AH_BUY at each change), name(id), coins(c),
+-- search(id, done) (the item's listings, every version's:
 -- done(rows, why), rows { each, units, mine, auctionID, link } or nil with why), after(s, fn),
 -- by() (who pressed, named in this press's frame; nil: not said), busy() (another press of ours the
 -- house has not answered: a post, a cancel; nil: none such).
@@ -219,10 +219,6 @@ function P.New(g)
 		local b = m.buy
 		if (b and b.state == "sent") or (g.busy and g.busy()) then return false, BUSY end
 		if b and (b.state == "asking" or b.state == "looking") and g.clock() - b.at < ASKING then return false, BUSY end
-		if g.gate then
-			local ok, why = g.gate(id, units, limit)
-			if not ok then return false, why end
-		end
 		if total and total > g.gold() then return false, "Gold" end
 		if not auction then
 			-- nothing is sent before the game has said what the item is
