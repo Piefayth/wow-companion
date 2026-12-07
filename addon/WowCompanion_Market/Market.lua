@@ -406,8 +406,10 @@ f:SetScript("OnEvent", function(_, event, itemID, success)
 			WowCompanionMarketDB.where = WowCompanionMarketDB.where or {}
 			WowCompanionMarketDB.where[house] = { map = map, x = pos.x * 100, y = pos.y * 100 }
 		end
+		WC.Send("HEAD_INDICATORS")
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		house, asked = nil, nil
+		WC.Send("HEAD_INDICATORS")
 	elseif event == "REPLICATE_ITEM_LIST_UPDATE" and asked and house and not reading then
 		local total = C_AuctionHouse.GetNumReplicateItems()
 		if not total or total < 1 then return end
@@ -654,4 +656,10 @@ function WCMarketScan()
 		local ok, why = WC.Market.Scan()
 		if not ok then WC.Say(("Scan: %s."):format(why)) end
 	end)
+end
+
+-- Auction house indicator in every tab's header band (Core's Style.HeadIndicator): lit while at a house
+if WC.Style and WC.Style.HeadIndicator then
+	WC.Style.HeadIndicator({ key = "house", order = 1, icon = [[Interface\Icons\INV_Hammer_15]],
+		state = function() return WC.Market.Open() ~= nil end })
 end

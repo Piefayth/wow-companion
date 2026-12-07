@@ -552,11 +552,17 @@ f:RegisterEvent("MAIL_FAILED")
 f:RegisterEvent("MAIL_SEND_SUCCESS")
 f:RegisterEvent("SECURE_TRANSFER_CANCEL")
 f:RegisterEvent("CLOSE_INBOX_ITEM")
+f:RegisterEvent("UPDATE_PENDING_MAIL")
+f:RegisterEvent("PLAYER_ENTERING_WORLD")
 f:SetScript("OnEvent", function(_, event, a)
-	if event == "MAIL_INBOX_UPDATE" then
+	if event == "UPDATE_PENDING_MAIL" or event == "PLAYER_ENTERING_WORLD" then
+		WC.Send("HEAD_INDICATORS")
+		return
+	elseif event == "MAIL_INBOX_UPDATE" then
 		-- the letters kept are this reading's: a mail come in moves every place
 		wipe(texts)
 		if open then keepReading() end
+		WC.Send("HEAD_INDICATORS")
 		return
 	elseif event == "MAIL_SEND_SUCCESS" then
 		sendAnswered("sent")
@@ -580,6 +586,7 @@ f:SetScript("OnEvent", function(_, event, a)
 		local l = job and job.land
 		if l and l.index == a then l.closed = true end
 		WC.Send("MAIL_CLOSED_ITEM", a)
+		WC.Send("HEAD_INDICATORS")
 		return
 	end
 	if a ~= Enum.PlayerInteractionType.MailInfo then return end
@@ -597,4 +604,12 @@ f:SetScript("OnEvent", function(_, event, a)
 		WowCompanionMarketDB.mailAt = WowCompanionMarketDB.mailAt or {}
 		WowCompanionMarketDB.mailAt[me()] = time()
 	end
+	WC.Send("HEAD_INDICATORS")
 end)
+
+-- Mailbox indicator in every tab's header band (Core's Style.HeadIndicator): lit while at a mailbox,
+-- pending-mail mark while HasNewMail() holds, lit or dim alike
+if WC.Style and WC.Style.HeadIndicator then
+	WC.Style.HeadIndicator({ key = "mail", order = 2, icon = [[Interface\Icons\INV_Letter_15]],
+		state = function() return M.Open(), (HasNewMail and HasNewMail()) and true or false end })
+end

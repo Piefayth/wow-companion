@@ -367,13 +367,35 @@ local function buildTabs(frame, messages)
 	pages[2] = page()
 	-- Settings' header: the section the cursor is in (SettingsPage.lua says it), "Settings" at rest
 	-- (the player, 2026-12-05: fine there), where a tool's page names its place; at its right, as a
-	-- tool's state, whether the companion is heard from
+	-- tool's state, whether the companion is heard from, then the shared service indicators
 	local settingsHead = pages[2].host.head
 	local settingsTitle = WC.Style.Font(settingsHead, WC.Style.FONT.title)
+	settingsTitle:SetWordWrap(false)
 	settingsTitle:SetPoint("LEFT", WC.Style.HEAD_PAD, WC.Style.HeadLine())
-	WC.Module("SettingsHead"):On("SETTINGS_WHERE", function(section) settingsTitle:SetText(section or "Settings") end)
 	local settingsState = WC.Style.Font(settingsHead, WC.Style.FONT.row)
-	settingsState:SetPoint("RIGHT", -WC.Style.HEAD_END, WC.Style.HeadLine(WC.Style.SIZE.row))
+	settingsState:SetJustifyH("RIGHT")
+	settingsState:SetWordWrap(false)
+	local settingsInd
+	local function laySettingsHead()
+		local indRoom = settingsInd and settingsInd:Draw() or 0
+		local rightEdge = WC.Style.HEAD_END + indRoom
+		settingsState:ClearAllPoints()
+		settingsState:SetPoint("RIGHT", settingsHead, "RIGHT", -rightEdge, WC.Style.HeadLine(WC.Style.SIZE.row))
+		local stateW = settingsState:GetStringWidth()
+		local taken = stateW + (stateW > 0 and 12 or 0)
+		local w = settingsHead:GetWidth() or 0
+		if w > 0 then
+			settingsTitle:SetWidth(math.max(20, w - WC.Style.HEAD_PAD - rightEdge - taken))
+		end
+	end
+	settingsInd = WC.Style.HeadIndicators(settingsHead, laySettingsHead)
+	pages[2].headIndicators, pages[2].headTitle, pages[2].headState = settingsInd, settingsTitle, settingsState
+	WC.Module("SettingsHead"):On("SETTINGS_WHERE", function(section)
+		settingsTitle:SetText(section or "Settings")
+		laySettingsHead()
+	end)
+	settingsHead:HookScript("OnSizeChanged", laySettingsHead)
+	settingsHead:HookScript("OnShow", laySettingsHead)
 	local stateSince = 1
 	settingsHead:SetScript("OnUpdate", function(_, dt)
 		stateSince = stateSince + dt
@@ -381,7 +403,9 @@ local function buildTabs(frame, messages)
 		stateSince = 0
 		local up = WowCompanion_IsUp and WowCompanion_IsUp()
 		settingsState:SetText(up and WC.Style.GOOD .. "connected|r" or WC.Style.BAD .. "not heard from|r")
+		laySettingsHead()
 	end)
+	laySettingsHead()
 
 	-- Settings: Core's page (SettingsPage.lua), shown in this tab; the
 	-- window's own rows are added here. It is the last tab: a tab added takes its place and it moves on

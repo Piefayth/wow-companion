@@ -1655,8 +1655,9 @@ do
 	panelOf("yours")
 	out.scan_gone = tostring(had) .. " " .. tostring(shown("7,000") or shown("6,900"))
 	local function band()
+		tool:Draw()
 		local _, age, picture = tool:Top().head(tool)
-		local l = tool.lights()
+		local l = tool.indicators.items
 		return tostring(age) .. " " .. picture .. " " .. tostring(l[1].on) .. " " .. tostring(l[2].on)
 	end
 	local wasOpen, wasMail = OPEN, MAILOPEN
@@ -3276,6 +3277,14 @@ def main():
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
                  os.path.join(BAGS, "AuctionCounter.lua")):
         lua.execute(open(path, encoding="utf-8").read())
+    # Register the two service indicators (as Market.lua and Mail.lua do in game) so every FIT check
+    # and band check exercises Counter's header with both indicators present
+    lua.execute(r"""
+        WC.Style.HeadIndicator({ key = "house", order = 1, icon = [[Interface\Icons\INV_Hammer_15]],
+            state = function() return WC.Market.Open() ~= nil end })
+        WC.Style.HeadIndicator({ key = "mail", order = 2, icon = [[Interface\Icons\INV_Letter_15]],
+            state = function() return WC.Mail.Open(), (HasNewMail and HasNewMail()) and true or false end })
+    """)
     lua.execute("PAGE = CreateFrame('Frame') PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
     lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
     o = lua.execute(WALK.replace("\nreturn out", RULE + "\nreturn out"))

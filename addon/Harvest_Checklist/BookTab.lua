@@ -5620,15 +5620,21 @@ local function drawTrail()
 			if colour then names[#names] = colour.hex .. names[#names] .. "|r" end
 		end
 	end
-	local room = UI.trail:GetWidth() - PAD - S.HEAD_END - 16
+	local indRoom = UI.indicators and UI.indicators:Draw() or 0
+	local rightEdge = S.HEAD_END + indRoom
 	-- laid out again only when its words, its room or the back button changed: a draw that leaves
 	-- the trail as it was touches none of its frames (the player saw the head stutter)
 	local count = nav:Top().place.kind == "home" and FX.homeKnown
 		or UI.model and nav:Top().place.kind == "list" and (UI.model.right or (UI.model.count and tostring(UI.model.count))) or ""
-	if count ~= UI.countText then
-		UI.countText = count
+	if count ~= UI.countText or indRoom ~= UI.countInd then
+		UI.countText, UI.countInd = count, indRoom
 		UI.count:SetText(count)
+		UI.count:ClearAllPoints()
+		UI.count:SetPoint("RIGHT", UI.trail, "RIGHT", -rightEdge, S.HeadLine(S.SIZE.row))
 	end
+	local countW = (count or "") ~= "" and (UI.count:GetStringWidth() + 12) or 0
+	local backW = UI.back:IsShown() and 24 or 0
+	local room = UI.trail:GetWidth() - PAD - backW - rightEdge - countW - 16
 	local key = table.concat(names, "\1") .. "\2" .. table.concat(at, ",") .. "\2" .. room .. "\2" .. tostring(UI.back:IsShown())
 	if key == UI.trailKey then return end
 	UI.trailKey = key
@@ -7264,7 +7270,13 @@ local function build(p)
 	end)
 	UI.back:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	UI.count = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.row)
-	UI.count:SetPoint("RIGHT", -S.HEAD_END, S.HeadLine(S.SIZE.row))
+	UI.count:SetJustifyH("RIGHT")
+	UI.count:SetWordWrap(false)
+	UI.indicators = S.HeadIndicators(UI.trail, function()
+		UI.trailKey = nil
+		if nav:Depth() > 0 then drawTrail() end
+	end)
+	UI.count:SetPoint("RIGHT", UI.trail, "RIGHT", -(S.HEAD_END + UI.indicators:Room()), S.HeadLine(S.SIZE.row))
 	UI.measure = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.title)
 	UI.measure:Hide()
 	UI.chipBar = S.Chips(p)

@@ -3,7 +3,7 @@
 -- me there", headings as labels that are never stops, nothing that opens or closes, a wait that says how
 -- far along it is). Its header is in the window's header band (p.host.head, Window.lua: inside a place a
 -- back chevron, the earlier crumbs small, the place's title large, no picture; at the band's right the
--- place's state, its age then gold), the body fills the window's well as the place draws it ("full":
+-- place's age, picture and state, then the shared service indicators Style.HeadIndicators), the body fills the window's well as the place draws it ("full":
 -- rows across the whole page, what they say written under them; "split": the rows 55%, a thin vine, then
 -- the picture and the reason for them 45%), and its keys are said by the window's one legend
 -- (pad.prompts). The scroll bar shows only when the rows overflow. tools/test_auction_counter.py and
@@ -83,8 +83,7 @@
 -- fn(dx, dy), leftRight, upDown (the legend's words) } (a row with more than one value to set: while
 -- tool.editing is its key, set by tool:Edit(key) from its press, all four ways of the d-pad are
 -- its own and circle is done) }.
--- tool.lights = fn() -> { { icon, on }, ... }: the tool's lights at the band's left end on every place
--- (Auction's: at the house, at the mailbox), a picture each, whole when on.
+-- tool.indicators: the shared header indicators (Style.HeadIndicators) at the band's right end.
 -- tool.PressOf(item) -> its press while it can act (the one every key reads), tool.CantOf(item) -> why it cannot, in a word.
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Linked(came, place) a link from another tab: place pushed with that tab's place beneath it,
@@ -141,7 +140,7 @@ WC.HOLD = 0.8
 
 -- a line of the reason: its words at the left, its value in a column, a lit wash; a ladder's line
 -- (count): its price, its count in a column of its own, then its bar on a track of its own
-local LIGHT, LIGHT_OFF = 22, 0.4 -- a light in the header band: its box, and how faint when off
+local LIGHT = S.HEAD_IND_SIZE -- a place's picture in the header band (house banner)
 local COL_GAP, TABLE_PAD = 18, 8 -- a table's columns apart; its words in from its container's edge
 -- A table with columns has more air than a panel's plain lines (at their pitch its rows read
 -- "a little cramped", the player's first look, 2026-12-06): TABLE_AIR over and under a row's words
@@ -206,15 +205,14 @@ function WC.ToolPage(p, home, name, messages, events)
 	title:SetWordWrap(false)
 	local state = S.Font(head, S.FONT.row)
 	state:SetJustifyH("RIGHT")
-	state:SetPoint("RIGHT", -END, S.HeadLine(S.SIZE.row))
 	state:SetWordWrap(false)
 	-- an age is Small wherever it stands (on a label, in the band): left of the state, on its baseline
 	local age = S.Font(head, S.FONT.caption)
 	age:SetJustifyH("RIGHT")
 	age:SetWordWrap(false)
-	tool.crumbs, tool.title, tool.state, tool.back = crumbs, title, state, back
 	local mark = head:CreateTexture(nil, "ARTWORK")
-	local lights = {} -- the tool's lights at the band's left end (tool.lights), a picture each
+	local indicators = S.HeadIndicators(head, function() if tool.drawn then tool:Later() end end)
+	tool.crumbs, tool.title, tool.state, tool.age, tool.mark, tool.back, tool.indicators = crumbs, title, state, age, mark, back, indicators
 
 	-- the well's first line: a list's views (place.views), then the bar
 	local chips = S.Chips(p)
@@ -907,48 +905,33 @@ function WC.ToolPage(p, home, name, messages, events)
 		local n = #names
 		local inside = n > 1
 		back:SetShown(inside)
-		-- the band's pictures (the lights, the back chevron, the place's picture) stand on the
+		-- the shared service indicators at the band's right end, identical on every tab; the
+		-- place's state (gold), picture (banner) and age sit to their left
+		local indRoom = indicators:Draw()
+		local rightEdge = END + indRoom
+		-- the band's pictures (the indicators, the back chevron, the place's picture) stand on the
 		-- band's middle, the words' capitals with them (Style.HeadLine)
 		local words, old, picture
 		if place.head then words, old, picture = place.head(tool) end
 		state:SetText(words or "")
+		state:ClearAllPoints()
+		state:SetPoint("RIGHT", head, "RIGHT", -rightEdge, S.HeadLine(S.SIZE.row))
 		age:SetText(old or "")
 		local stateW = state:GetStringWidth()
 		local taken = stateW + (stateW > 0 and 12 or 0)
 		-- the place's picture (a house's banner) left of the state, the age left of that
 		mark:ClearAllPoints()
-		mark:SetPoint("CENTER", head, "RIGHT", -(END + taken + LIGHT / 2), 0)
+		mark:SetPoint("CENTER", head, "RIGHT", -(rightEdge + taken + LIGHT / 2), 0)
 		S.Icon(head, mark, picture, false, LIGHT)
 		if picture then taken = taken + LIGHT + 10 end
 		age:ClearAllPoints()
-		age:SetPoint("RIGHT", head, "RIGHT", -(END + taken), S.HeadLine(S.SIZE.caption))
+		age:SetPoint("RIGHT", head, "RIGHT", -(rightEdge + taken), S.HeadLine(S.SIZE.caption))
 		taken = taken + (old and age:GetStringWidth() or 0)
-		-- the tool's lights first, on every place: each a picture, whole when on, grey and faint when off
 		local x = PAD
-		local now = tool.lights and tool.lights() or {}
-		for i, l in ipairs(now) do
-			local t = lights[i] or head:CreateTexture(nil, "ARTWORK")
-			lights[i] = t
-			t:ClearAllPoints()
-			t:SetPoint("CENTER", head, "LEFT", x + LIGHT / 2, 0)
-			S.Icon(head, t, l.icon, false, LIGHT)
-			-- on adds (its colour and a gold line round it), off takes away (grey, faint, no line)
-			t.lit = t.lit or S.Hairframe(head, t, S.GOLD, S.Pixel(head))
-			t.lit:SetShown(l.on)
-			t.line:SetShown(not l.on)
-			t:SetDesaturated(not l.on)
-			S.IconAlpha(t, l.on and 1 or LIGHT_OFF)
-			x = x + LIGHT + 6
-		end
-		for i = #now + 1, #lights do
-			S.Icon(head, lights[i])
-			lights[i].lit:SetShown(false)
-		end
-		if #now > 0 then x = x + 6 end
 		back:ClearAllPoints()
 		back:SetPoint("LEFT", x - 6, 0)
 		if inside then x = x + 24 end
-		local room = head:GetWidth() - x - (taken + END + 18)
+		local room = head:GetWidth() - x - (taken + rightEdge + 18)
 		local earlier = {}
 		for i = 1, n - 1 do earlier[i] = names[i] end
 		local folded = 0

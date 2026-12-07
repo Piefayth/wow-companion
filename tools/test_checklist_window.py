@@ -3302,6 +3302,42 @@ do
 	if BOOKPAGE.pad.crossButton() ~= nil or WCBookPress:GetAttribute("macrotext") ~= "/other" then problem("the press's macro set in a fight") end
 	InCombatLockdown = function() return false end
 	while C.BookNav:Depth() > 1 do UI.pop() end
+	-- Header service indicators on Compendium: same place & size as every other tab, count left of them
+	do
+		local ahOn, mailOn, mailNew = false, false, true
+		WC.Style.HeadIndicator({ key = "house", order = 1, icon = [[Interface\Icons\INV_Hammer_15]], state = function() return ahOn end })
+		WC.Style.HeadIndicator({ key = "mail", order = 2, icon = [[Interface\Icons\INV_Letter_15]], state = function() return mailOn, mailNew end })
+		local ind = UI.indicators
+		if not (ind and #ind.items == 2) then
+			problem("Compendium header missing service indicators")
+		else
+			local ah, mail = ind.items[1], ind.items[2]
+			if ah.offset ~= WC.Style.HEAD_END + WC.Style.HEAD_IND_SIZE + WC.Style.HEAD_IND_GAP + WC.Style.HEAD_IND_SIZE / 2
+				or mail.offset ~= WC.Style.HEAD_END + WC.Style.HEAD_IND_SIZE / 2
+				or ah.size ~= WC.Style.HEAD_IND_SIZE or mail.size ~= WC.Style.HEAD_IND_SIZE then
+				problem("Compendium header indicator geometry differs from shared Style spec")
+			end
+			if ah.on or mail.on or not mail.marked then
+				problem("Compendium header indicator initial state wrong: ah=%s mail=%s mark=%s", tostring(ah.on), tostring(mail.on), tostring(mail.marked))
+			end
+			ahOn, mailOn, mailNew = true, true, false
+			WC.Style.RedrawHeadIndicators()
+			if not (ind.items[1].on and ind.items[2].on and not ind.items[2].marked) then
+				problem("Compendium header indicators did not update on redraw")
+			end
+			-- UI.count stands strictly left of the leftmost indicator
+			local indLeft = UI.trail:GetWidth() - (ah.offset + ah.size / 2)
+			local cntPt = UI.count.points and UI.count.points[#UI.count.points]
+			if cntPt and cntPt[1] == "RIGHT" then
+				local cntRight = UI.trail:GetWidth() + (cntPt[4] or cntPt[2] or 0)
+				if cntRight > indLeft then
+					problem("Compendium count overlaps header indicators (%d > %d)", cntRight, indLeft)
+				end
+			end
+		end
+		WC.Style.RemoveHeadIndicator("house")
+		WC.Style.RemoveHeadIndicator("mail")
+	end
 end
 return problems
 """

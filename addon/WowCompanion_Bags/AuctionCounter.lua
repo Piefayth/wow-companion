@@ -54,11 +54,6 @@ local SELLING_ICON, COLLECT_ICON = [[Interface\Icons\INV_Misc_Coin_01]], [[Inter
 -- a house by its faction's banner, the band's (the word "Horde" was the band's longest)
 local HOUSE_ICON = { Horde = [[Interface\Icons\INV_BannerPVP_01]], Alliance = [[Interface\Icons\INV_BannerPVP_02]],
 	Neutral = [[Interface\Icons\INV_Misc_Coin_02]] }
--- the tab's lights, on every place: at the house, at the mailbox
-local HOUSE_LIGHT = [[Interface\Icons\INV_Hammer_15]]
-local function lights()
-	return { { icon = HOUSE_LIGHT, on = open() }, { icon = COLLECT_ICON, on = WC.Mail.Open() } }
-end
 
 -- a link's version (Market.Version, the one definition: its bonus IDs, "" with none); nil with no link
 local function versionOf(link) return link and Mk().Version(link) or nil end
@@ -1040,7 +1035,6 @@ if WC.Companion and WC.Companion.AddTab then
 				-- (what an item is, come from the game: a row waiting on it, "Loading")
 				"ITEM_KEY_ITEM_INFO_RECEIVED",
 				"MAIL_SEND_INFO_UPDATE" })
-		tool.lights = lights
 		X.tool = tool
 		-- a link from the Compendium's item page into Sell with the cursor on that item
 		if WC.Companion.Opens then

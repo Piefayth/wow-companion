@@ -413,6 +413,10 @@ Style.CLEAR = 4
 -- pages' labels and icons start on (the well's inset, the page's, a label's: 7 + 12 + 8), its
 -- state HEAD_END in from its right end, on the rows' values' edge.
 Style.HEAD_H, Style.HEAD_PAD, Style.HEAD_END = 28, 27, 12
+-- Service indicators at the right end of every tab's header band (Style.HeadIndicators): 20 box
+-- inside HEAD_H (28) leaves CLEAR (4) top and bottom; NEW_MARK is Blizzard's own notification dot.
+Style.HEAD_IND_SIZE, Style.HEAD_IND_GAP, Style.HEAD_IND_PAD = 20, 6, 12
+Style.NEW_MARK = "communities-icon-notification"
 Style.PAGE_X, Style.PAGE_Y = 12, 10
 Style.BLEED_X = Style.PAGE_X - Style.FLOOR
 Style.BLEED_Y = Style.PAGE_Y - Style.FLOOR
@@ -588,7 +592,8 @@ function Style.Inert(button, on)
 	if light then light:SetShown(WC.Mouse() and not button.inert) end
 	if shade then shade:SetAlpha(WC.Mouse() and not button.inert and PRESSED or 0) end
 end
-WC.Module("Style"):On("INPUT_MODE", function(mouse)
+local styleMod = WC.Module("Style")
+styleMod:On("INPUT_MODE", function(mouse)
 	for _, t in ipairs(hovers) do t:SetShown(mouse and not t.owner.inert) end
 	for _, p in ipairs(pressed) do p:SetAlpha(mouse and not p.owner.inert and PRESSED or 0) end
 end)
@@ -2024,6 +2029,125 @@ end
 local DIM_ALPHA = 0.45
 local RULE_ALPHA, RULE_DIM_ALPHA = 0.14, 0.08
 local BAR_ALPHA, BAR_DIM_ALPHA = 0.28, 0.12
+-- Shared dim look for any Style.Icon texture: desaturated and dimmed with its hairline greyed in
+-- GRAY_FONT_COLOR (used by Style.List's applyRowDim and Style.HeadIndicators).
+function Style.IconDim(tex, dim, tint)
+	if not tex then return end
+	local gr, gg, gb = disabledColor()
+	if dim then
+		tex:SetDesaturated(true)
+		tex:SetVertexColor(1, 1, 1, 1)
+		Style.IconAlpha(tex, DIM_ALPHA)
+		if tex.line then tex.line:Colour(gr, gg, gb, DIM_ALPHA) end
+		if tex.rimArt then for _, t in ipairs(tex.rimArt) do t:SetDesaturated(true) end end
+	else
+		tex:SetDesaturated(tint ~= nil)
+		local c = tint or { 1, 1, 1, 1 }
+		tex:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
+		Style.IconAlpha(tex, 1)
+		if tex.line then tex.line:Colour(ICON_LINE[1], ICON_LINE[2], ICON_LINE[3], ICON_LINE[4]) end
+		if tex.rimArt then for _, t in ipairs(tex.rimArt) do t:SetDesaturated(false) end end
+	end
+end
+
+-- Header service indicators, shared by every tab's title bar (Chat, Compendium, Errands, Counter,
+-- Settings): Core owns the registry and the drawing part; service addons register their own with
+-- Style.HeadIndicator({ key, icon, atlas, state = fn() -> lit, marked, order }) and send
+-- HEAD_INDICATORS on the bus when their state changes. Lit shows the icon in colour with a gold
+-- hairframe; dim uses Style.IconDim (desaturated, grey); marked shows Style.NEW_MARK (Blizzard's
+-- notification dot) at the icon's top right, lit or dim alike. Textures only: never a cursor stop,
+-- no hover, no click, and zero frames created while drawing.
+do
+	local registered, bars = {}, {}
+	function Style.RedrawHeadIndicators()
+		for _, bar in ipairs(bars) do bar:Refresh() end
+	end
+	function Style.HeadIndicator(def)
+		local replaced = false
+		for i, existing in ipairs(registered) do
+			if existing.key == def.key then
+				def._seq = existing._seq
+				registered[i] = def
+				replaced = true
+				break
+			end
+		end
+		if not replaced then
+			def._seq = #registered + 1
+			registered[#registered + 1] = def
+		end
+		table.sort(registered, function(a, b)
+			local oa, ob = a.order or 1000, b.order or 1000
+			if oa ~= ob then return oa < ob end
+			return (a._seq or 0) < (b._seq or 0)
+		end)
+		Style.RedrawHeadIndicators()
+	end
+	function Style.RemoveHeadIndicator(key)
+		for i = #registered, 1, -1 do
+			if registered[i].key == key then table.remove(registered, i) end
+		end
+		Style.RedrawHeadIndicators()
+	end
+	function Style.HeadIndicators(head, onChange)
+		local bar = { head = head, items = {}, onChange = onChange, room = 0 }
+		local slots = {}
+		function bar:Room()
+			local n = #registered
+			if n == 0 then return 0 end
+			return n * Style.HEAD_IND_SIZE + (n - 1) * Style.HEAD_IND_GAP + Style.HEAD_IND_PAD
+		end
+		function bar:Draw()
+			local n = #registered
+			local size, gap = Style.HEAD_IND_SIZE, Style.HEAD_IND_GAP
+			for i = 1, n do
+				local def = registered[i]
+				local t = slots[i]
+				if not t then
+					t = head:CreateTexture(nil, "ARTWORK")
+					t.mark = head:CreateTexture(nil, "OVERLAY", nil, 7)
+					t.mark:SetAtlas(Style.NEW_MARK)
+					t.mark:SetSize(9, 9)
+					t.mark:Hide()
+					slots[i] = t
+				end
+				local ok, on, marked = pcall(def.state)
+				on = ok and on and true or false
+				marked = ok and marked and true or false
+				local offset = Style.HEAD_END + (n - i) * (size + gap) + size / 2
+				t:ClearAllPoints()
+				t:SetPoint("CENTER", head, "RIGHT", -offset, 0)
+				Style.Icon(head, t, def.icon, def.atlas and true or false, size)
+				Style.IconDim(t, not on)
+				t.lit = t.lit or Style.Hairframe(head, t, Style.GOLD, Style.Pixel(head))
+				t.lit:SetShown(on)
+				if t.line then t.line:SetShown(not on) end
+				t.mark:ClearAllPoints()
+				t.mark:SetPoint("CENTER", t, "TOPRIGHT", -1, -1)
+				t.mark:SetShown(marked)
+				self.items[i] = { key = def.key, tex = t, lit = t.lit, mark = t.mark,
+					on = on, marked = marked, offset = offset, size = size }
+			end
+			for i = n + 1, #slots do
+				Style.Icon(head, slots[i])
+				if slots[i].lit then slots[i].lit:SetShown(false) end
+				slots[i].mark:Hide()
+			end
+			for i = n + 1, #self.items do self.items[i] = nil end
+			self.room = self:Room()
+			return self.room
+		end
+		function bar:Refresh()
+			local before = self.room
+			local after = self:Draw()
+			if self.onChange and after ~= before then self.onChange() end
+		end
+		bars[#bars + 1] = bar
+		bar:Draw()
+		return bar
+	end
+	styleMod:On("HEAD_INDICATORS", Style.RedrawHeadIndicators)
+end
 -- One function applying and removing the whole-row disabled state across every element a Style.List
 -- row holds: icon (and its rim/line), name, detail, right-hand value, inline coins, money/number
 -- fields, slots, search field, slab, chevron, lamp, hairline, band, bar, mark, and mouse inertness.
@@ -2057,22 +2181,7 @@ local function applyRowDim(row)
 		end
 	end
 	-- icon: desaturated and dimmed (with its line or bark rim)
-	if row.icon then
-		if dim then
-			row.icon:SetDesaturated(true)
-			row.icon:SetVertexColor(1, 1, 1, 1)
-			Style.IconAlpha(row.icon, DIM_ALPHA)
-			if row.icon.line then row.icon.line:Colour(gr, gg, gb, DIM_ALPHA) end
-			if row.icon.rimArt then for _, t in ipairs(row.icon.rimArt) do t:SetDesaturated(true) end end
-		else
-			row.icon:SetDesaturated(row.iconTint ~= nil)
-			local c = row.iconTint or { 1, 1, 1, 1 }
-			row.icon:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
-			Style.IconAlpha(row.icon, 1)
-			if row.icon.line then row.icon.line:Colour(ICON_LINE[1], ICON_LINE[2], ICON_LINE[3], ICON_LINE[4]) end
-			if row.icon.rimArt then for _, t in ipairs(row.icon.rimArt) do t:SetDesaturated(false) end end
-		end
-	end
+	Style.IconDim(row.icon, dim, row.iconTint)
 	-- name, detail, right-hand value, and inline coin icons
 	if dim then
 		local tName = dimCoins(row.rawName or row.text:GetText() or "", gr, gg, gb)

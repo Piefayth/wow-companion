@@ -62,9 +62,11 @@ function WC.Companion.ConvList(frame, well)
 		return probe:GetStringWidth()
 	end
 
+	local indicators
 	local function layout()
 		local W = well:GetWidth() or 0
 		if W <= 0 then return end
+		local rightEnd = END + (indicators and indicators:Draw() or 0)
 		-- the title at the left: the one in view
 		local taken = PAD
 		title:SetShown(open ~= nil)
@@ -101,13 +103,13 @@ function WC.Companion.ConvList(frame, well)
 			end
 		end
 		words(true, true)
-		if total > W - END - taken then words(false, true) end
-		if total > W - END - taken then words(false, false) end
+		if total > W - rightEnd - taken then words(false, true) end
+		if total > W - rightEnd - taken then words(false, false) end
 		-- every conversation's place at the right, in order; names still too long for the room
 		-- between the title and the right end are cut alike
-		local over = math.max(0, total - (W - END - taken))
+		local over = math.max(0, total - (W - rightEnd - taken))
 		local cut = over / #keys
-		local x = W - END
+		local x = W - rightEnd
 		for i = #keys, 1, -1 do
 			local key = keys[i]
 			local b = buttons[key]
@@ -121,6 +123,8 @@ function WC.Companion.ConvList(frame, well)
 			x = x - GAP
 		end
 	end
+	indicators = S.HeadIndicators(well, layout)
+	frame.headIndicators = indicators
 
 	for _, key in ipairs(keys) do
 		local b = CreateFrame("Button", nil, well)
