@@ -295,6 +295,11 @@ reads = WC.ReadModel.New({
 	end,
 	now = time, clock = GetTime, after = C_Timer.After, name = name, coins = money, send = WC.Send,
 	plainName = function(id) return (C_Item.GetItemInfo(id)) end,
+	-- fn once the game holds the item's data (at once when it does): Blizzard's own item mixin
+	loaded = function(id, fn)
+		if not C_Item.DoesItemExistByID(id) then return fn() end -- no such item: its data never comes
+		Item:CreateFromItemID(id):ContinueOnItemLoad(fn)
+	end,
 	fail = function(err) geterrorhandler()(err) end,
 	-- the bids list is the character's own at a house: kept by both
 	bids = function(h)

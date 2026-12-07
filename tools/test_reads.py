@@ -43,11 +43,14 @@ local function query(name, ...)
 	ready = false
 end
 function ah.IsThrottledMessageSystemReady() return ready end
-function ah.MakeItemKey(id) return { itemID = id } end
+-- the game's key for an item holds the item's own level once its data is loaded (LEVELS), 0 before
+LEVELS, HELD_DATA = {}, {}
+function ah.MakeItemKey(id) return { itemID = id, itemLevel = HELD_DATA[id] ~= false and LEVELS[id] or 0 } end
+function S_release(id) local fn = HELD_DATA[id] HELD_DATA[id] = nil fn() end
 -- 11970 (a ring) is equipment
 function ah.GetItemKeyInfo(key) return { isEquipment = key.itemID == 11970 or key.itemID == 11971 } end
 local asked -- the key of the last item search
-function ah.SendSearchQuery(key, sorts, separate) asked = key query("SendSearchQuery", key.itemID) end
+function ah.SendSearchQuery(key, sorts, separate) asked = key ASKED_LEVEL = key.itemLevel query("SendSearchQuery", key.itemID) end
 local function answered(key)
 	local out = {}
 	local suffix = (asked and asked.itemID == key.itemID and asked.itemSuffix) or 0
@@ -118,6 +121,7 @@ m = WC.ReadModel.New({
 	name = function(id) return "item " .. id end, coins = function(c) return c .. "c" end,
 	-- its plain name: the ring's; any other item's not sent yet
 	plainName = function(id) return id == 11970 and "Spinel Ring" or nil end,
+	loaded = function(id, fn) if HELD_DATA and HELD_DATA[id] == false then HELD_DATA[id] = fn else fn() end end,
 	send = function(msg) S.sent[#S.sent + 1] = msg end,
 	fail = function(err) error(err) end,
 	bids = function(h) db.bids = db.bids or {} db.bids[h] = db.bids[h] or {} return db.bids[h] end,
@@ -193,6 +197,21 @@ def bid_scenarios():
     """The player's bids: one query through the same pump, behind a look out, never into a busy
     throttle; the list kept as read, each row the player's or another's; unanswered, or the house
     closed, its asker is told why and nothing is kept."""
+    # a look by ID alone: nothing asked before the game holds the item's data (its key is level 0 until
+    # then, which the house does not answer), then asked by the game's key and kept as the item's ID
+    lua, S = fresh_world()
+    g = lua.globals()
+    g.LEVELS[12223] = 5
+    g.HELD_DATA[12223] = False
+    got = []
+    S.read(lua.table(12223), lambda text: got.append(text))
+    check("a look by ID: nothing asked before the item's data", calls(S) == [] and got == [])
+    g.S_release(12223)
+    check("a look by ID: asked by the game's key once loaded", calls(S) == ["SendSearchQuery"] and g.ASKED_LEVEL == 5)
+    S.commodity(12223, lua.table(lua.table(161, 2)), True)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 12223)
+    check("a look by ID: answered and kept as its ID: %r" % got,
+          len(got) == 1 and "did not answer" not in got[0] and "never read" not in got[0] and S.store("Horde")[12223] is not None)
     lua, S = fresh_world()
     a = S.look(2672)
     S.bids(lua.table(501, 502))

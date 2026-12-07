@@ -239,13 +239,16 @@ function R.New(g)
 	function m.Look(id, onDone, key)
 		if agents() then return onDone("LOOK refused: " .. AGENT) end
 		if not g.house() then return onDone("LOOK closed: open the auction house first.") end
-		key = key or g.ah.MakeItemKey(id)
-		local as = R.As(key)
+		-- asked by its ID alone it is kept as its ID, whatever key the game makes for it: MakeItemKey gives
+		-- the item's own level once the game holds its data (12223: 5) and 0 before, and a key of level 0 the
+		-- house did not answer (2026-12-06: after a restart `strip --look` ended unanswered for items not
+		-- yet loaded, and read ones were kept as "12223:5:0", where no read by ID found them): so the key is
+		-- made once the item's data is in (g.loaded)
+		local as = key and R.As(key) or id
 		local w = looking[as]
 		if w then return table.insert(w.onDone, onDone) end
 		w = { item = id, key = key, onDone = { onDone } }
 		looking[as] = w
-		waiting[#waiting + 1] = as
 		local function wait()
 			g.after(R.WAIT, function()
 				if looking[as] ~= w or w.sent then return end
@@ -253,6 +256,17 @@ function R.New(g)
 				endLook(as, ("LOOK %s: not asked: the house took none of our queries for %d s (its throttle not ready)."):format(tostring(as), R.WAIT))
 			end)
 		end
+		if not key then
+			return g.loaded(id, function()
+				if looking[as] ~= w then return end
+				if not g.house() then return endLook(as, ("LOOK %s: the auction house closed first."):format(tostring(as))) end
+				w.key = g.ah.MakeItemKey(id)
+				waiting[#waiting + 1] = as
+				wait()
+				pump()
+			end)
+		end
+		waiting[#waiting + 1] = as
 		wait()
 		pump()
 	end
@@ -347,11 +361,13 @@ function R.New(g)
 		local b = g.house() and browsed[id]
 		return b and b.keys
 	end
-	-- the item's keys to look at: the browsed ones, else its bare key
-	local function keysOf(id)
+	-- the item's looks: one a version a browse listed ({ as, key }), else the one by its ID ({ as = id })
+	local function versions(id)
 		local keys = m.Keys(id)
-		if keys and #keys > 0 then return keys end
-		return { g.ah.MakeItemKey(id) }
+		if not (keys and #keys > 0) then return { { as = id } } end
+		local out = {}
+		for i, key in ipairs(keys) do out[i] = { as = R.As(key), key = key } end
+		return out
 	end
 	-- An item's listings now, every version: onDone(look, why) once each version's look has ended, the
 	-- look m.FreshItem's (nil when none read), why the first that read nothing said. Equipment no browse
@@ -368,14 +384,14 @@ function R.New(g)
 			onDone(nil, why)
 		end
 		local function looks()
-			local keys = keysOf(id)
-			local left, why = #keys, nil
-			for _, key in ipairs(keys) do
+			local vs = versions(id)
+			local left, why = #vs, nil
+			for _, v in ipairs(vs) do
 				m.Look(id, function(text, l)
 					if not l and not why then why = text end
 					left = left - 1
 					if left == 0 then onDone(m.FreshItem(id, math.huge), why) end
-				end, key)
+				end, v.key)
 			end
 		end
 		local info = g.ah.GetItemKeyInfo(g.ah.MakeItemKey(id))
@@ -393,12 +409,12 @@ function R.New(g)
 	-- (its rows and bids every version's read so far, cheapest first; at its oldest; full when every one
 	-- was read whole; partial while a version has none yet), nil while none has
 	function m.FreshItem(id, seconds)
-		local keys = keysOf(id)
-		if #keys == 1 then return m.Fresh(R.As(keys[1]), seconds) end
+		local vs = versions(id)
+		if #vs == 1 then return m.Fresh(vs[1].as, seconds) end
 		local out = { id = id, rows = {}, bids = {}, commodity = false, full = true, total = 0 }
 		local any = false
-		for _, key in ipairs(keys) do
-			local l = m.Fresh(R.As(key), seconds)
+		for _, v in ipairs(vs) do
+			local l = m.Fresh(v.as, seconds)
 			if not l then
 				out.partial, out.full = true, false
 			else
@@ -416,14 +432,14 @@ function R.New(g)
 	end
 	-- whether any of the item's version looks is being read now; why each read nothing, when every one did
 	function m.LookingItem(id)
-		for _, key in ipairs(keysOf(id)) do if m.Looking(R.As(key)) then return true end end
+		for _, v in ipairs(versions(id)) do if m.Looking(v.as) then return true end end
 		return false
 	end
 	function m.FailedItem(id)
 		if itemFailed[id] then return itemFailed[id] end
 		local why
-		for _, key in ipairs(keysOf(id)) do
-			local f = failed[R.As(key)]
+		for _, v in ipairs(versions(id)) do
+			local f = failed[v.as]
 			if not f then return nil end
 			why = why or f
 		end
