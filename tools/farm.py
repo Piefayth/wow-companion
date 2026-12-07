@@ -62,8 +62,6 @@ import market  # noqa: E402
 import game  # noqa: E402
 import eglink_pack  # noqa: E402
 
-GAME = game.need()
-SAVED = os.path.join(GAME, "WTF", "Account")
 CUT, PRICE_DAYS = 0.05, 3
 MEASURED = 20     # corpses with a known result before a creature's worth is called measured
 RUN_GAP = 120     # seconds between kills that still make one run
@@ -160,6 +158,9 @@ def lua_tables(text):
 
 
 def loot_record():
+    # asked for here, not at import: a tool that imports this one for its vendors needs no game (the
+    # release's checks run with none, and failed on the import)
+    SAVED = os.path.join(game.need(), "WTF", "Account")
     paths = [os.path.join(SAVED, a, "SavedVariables", "WowCompanion_Loot.lua") for a in os.listdir(SAVED)]
     paths = [p for p in paths if os.path.exists(p)]
     if not paths:

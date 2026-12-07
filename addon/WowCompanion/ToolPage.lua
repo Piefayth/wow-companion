@@ -881,17 +881,22 @@ function WC.ToolPage(p, home, name, messages, events)
 		local n = #self.items
 		if n == 0 or dy == 0 then return end
 		local step = dy > 0 and 1 or -1
-		local need = math.abs(dy)
 		local at
 		for i, it in ipairs(self.items) do if it.key == self.chosen then at = i break end end
-		local i = at and (at + step) or (step > 0 and 1 or n)
+		-- the row dy on (the list's end at most), or the nearest usable one: back toward where the cursor
+		-- was first, then on. Only the rows between are asked whether they can act (a jump to a long
+		-- shelf's end asked every row on the way: 6.3 ms for 3.6)
+		local from = at or (step > 0 and 0 or n + 1)
+		local to = math.max(1, math.min(n, from + dy))
 		local best
-		while i >= 1 and i <= n do
-			if not isDim(self.items[i]) then
-				best = i
-				need = need - 1
-				if need == 0 then break end
-			end
+		local i = to
+		while i ~= from and i >= 1 and i <= n do
+			if not isDim(self.items[i]) then best = i break end
+			i = i - step
+		end
+		i = to + step
+		while not best and i >= 1 and i <= n do
+			if not isDim(self.items[i]) then best = i end
 			i = i + step
 		end
 		if best then
