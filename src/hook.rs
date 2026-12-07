@@ -78,10 +78,18 @@ pub(crate) fn stop() -> io::Result<()> {
         return Ok(());
     }
     let slot = std::env::var(crate::hook::SLOT_ENV).unwrap_or_default();
-    let notes = crate::data::notes_file(&slot);
+    if let Some(reason) = notes_over(&slot) {
+        println!("{}", serde_json::json!({ "decision": "block", "reason": reason }));
+    }
+    Ok(())
+}
+
+/// What the agent is told while conversation `slot`'s notes are over the cap; None under it.
+pub(crate) fn notes_over(slot: &str) -> Option<String> {
+    let notes = crate::data::notes_file(slot);
     let size = std::fs::metadata(&notes).map(|meta| meta.len()).unwrap_or(0);
-    if size > NOTES_CAP {
-        let reason = format!(
+    (size > NOTES_CAP).then(|| {
+        format!(
             "Your notes ({}) are {:.1} KB, over the {} KB cap. Rewrite them under it now, then give the \
              same answer: keep what is true now and still needed (the plan, what is pending, the \
              player's corrections), drop what is done, wrong or stale, and point to where details live \
@@ -89,10 +97,8 @@ pub(crate) fn stop() -> io::Result<()> {
             notes.display(),
             size as f64 / 1024.0,
             NOTES_CAP / 1024
-        );
-        println!("{}", serde_json::json!({ "decision": "block", "reason": reason }));
-    }
-    Ok(())
+        )
+    })
 }
 
 /// What a compaction's summary keeps, beyond the CLI's own summary prompt.

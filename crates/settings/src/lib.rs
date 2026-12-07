@@ -14,7 +14,10 @@
 //! `streaming` or `none`; unset is none: requests are typed), `model` (the
 //! Whisper model file) and `stream_model` (the streaming model's folder); and
 //! the names the player gave conversations (`name_main`, `name_l2`..., renamed
-//! in the game: the companion's settings_page.rs).
+//! in the game: the companion's settings_page.rs); and a conversation on another
+//! agent CLI than `claude -p`, `agent_cli_<conversation>` and `agent_model_<conversation>`
+//! (`agent_cli_quick = "<engine>"`; the engines, and what each does differently, are
+//! the companion's src/agent/engine.rs and its modules; taken at the next start).
 
 pub mod blizzard;
 pub mod changes;

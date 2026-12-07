@@ -90,7 +90,7 @@ pub(crate) enum Followed {
     Left,
 }
 
-fn folder(job: u64) -> io::Result<PathBuf> {
+pub(crate) fn folder(job: u64) -> io::Result<PathBuf> {
     Ok(wow_companion_settings::made_dir()?.join("runs").join(job.to_string()))
 }
 

@@ -1,4 +1,307 @@
-//! Other agent CLIs than `claude -p` (being built).
+//! Agent CLIs other than `claude -p`, chosen per conversation in settings.toml:
+//! `agent_cli_<conversation> = "<engine>"` (`main`, `l1`, `l2`, `r1`, `r2`, `quick`, and
+//! `think` for the `think` command) and `agent_model_<conversation> = "<model>"` (unset:
+//! the engine's own default). A conversation set to none (or to `claude`) is agent.rs's
+//! `claude -p`, untouched: `Session`'s start, thinking time and forget hand over to this
+//! module only when the conversation names an engine, and its finish only for a round an
+//! engine started; `the_default_slot_runs_claude_exactly_as_before` holds the default to
+//! what it was. Settings are read once a process: a change is taken at the companion's
+//! next start (`restart`). What each engine does differently from `claude -p` is its
+//! module's header, and the log says it when a conversation first runs on it. The
+//! `agent=` option, `think` and `reflect`'s models are `claude -p`'s: a conversation on
+//! an engine runs on its `agent_model_`, its thinking time too.
+//!
+//! An engine is a module of its own under engine/ implementing `Engine`, named by two
+//! lines below (its `mod` and its entry in ENGINES). Removing one is deleting its module
+//! (its .rs and its folder of fixtures) and those two lines; nothing else names it
+//! (`nothing_outside_its_module_names_an_engine`). Adding one is a module and two lines.
+//!
+//! What every engine shares, here: a conversation's thread is its engine's own
+//! (`thread-<engine>[-<conversation>].txt` in the companion's folder), so switching
+//! engines starts that engine's thread and switching back resumes the old one; the
+//! request is told as the default's is (agent.rs `message`: the character when it
+//! changed, the topic files changed since), with the rules (`agent/rules.md`, Quick's
+//! `agent/quick.md`, `agent/think.md` for a thinking time) and the appended prompt (the
+//! conversation, the profile, its notes, where the character is, the setup) read afresh
+//! for every request; Claude's step limits (12 for Quick, 60 else) bound a round, which
+//! ends out of steps as the default's does; the answer is the `say` plus `steps` the game
+//! reads (agent.rs `schema` and `spoken`). Each round gets a folder of its own,
+//! `engines\<job>-<round>\`, for what its engine writes to run (configuration, hooks): it
+//! names the engine and the thread asked for, so a copy that takes over reads the round
+//! as the engine that started it; it goes once the round's answer is read, or, left by a
+//! companion that ended, once its job's run folder has gone. No engine compacts (none
+//! reports a conversation's size): a compaction asked of one is refused, saying so.
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{Mutex, OnceLock},
+};
+
+use serde_json::Value;
+use wow_companion_settings::Settings;
+
+use super::{Progress, Session, Spoken};
+use crate::runs::{Ending, Followed, Run};
+
+// Every engine: its module and its entry.
+mod agy;
+const ENGINES: &[&dyn Engine] = &[&agy::Agy];
+
+/// An agent CLI the companion can run a conversation on.
+pub(super) trait Engine: Sync {
+    /// Its name in settings.toml and in its files.
+    fn name(&self) -> &'static str;
+    /// What it does differently from `claude -p`, in a line for the log.
+    fn differences(&self) -> &'static str;
+    /// The process for one round, and what goes on its stdin.
+    fn start(&self, turn: &Turn) -> io::Result<(Command, String)>;
+    /// A reader of one round's stream; `resumed`: the thread the round was asked to go on.
+    fn reader(&self, resumed: Option<&str>) -> Box<dyn Reader>;
+    /// `engine-hook <name> <args>`: what its runs call back into the companion for.
+    fn hook(&self, args: &[String]) -> io::Result<()>;
+}
+
+/// One round as an engine is asked to start it.
+pub(super) struct Turn<'a> {
+    pub(super) slot: &'a str,
+    /// the model asked for; None for the engine's own default
+    pub(super) model: Option<&'a str>,
+    /// its thread to go on; None begins one
+    pub(super) thread: Option<&'a str>,
+    /// the rules: agent/rules.md, or agent/think.md for a thinking time
+    pub(super) rules: &'a Path,
+    /// the rest of the system prompt (agent.rs `appended_prompt`)
+    pub(super) appended: &'a Path,
+    /// the request as the conversation is told it
+    pub(super) message: &'a str,
+    /// a thinking time, not the conversation's own turn
+    pub(super) thinking: bool,
+    /// the model calls it may make before it ends out of steps
+    pub(super) turns: &'a str,
+    /// the round's own folder, made empty, for what the engine writes to run
+    pub(super) folder: &'a Path,
+    /// the companion's exe, for the hooks and the agent's strip reader
+    pub(super) exe: &'a Path,
+}
+
+/// Reads one round's stream, line by line as it is written.
+pub(super) trait Reader {
+    fn line(&mut self, line: &str, progress: &mut dyn FnMut(Progress));
+    /// The round is over (its process gone, every line read): its answer, or why none.
+    fn end(self: Box<Self>, ending: Ending, stderr: &str) -> io::Result<Ended>;
+}
+
+/// How a round that gave something ended.
+pub(super) enum Ended {
+    /// the schema'd answer (`say`, `steps`...), in its thread
+    Answered { thread: String, answer: Value },
+    /// the step limit ended it first: the work so far stands, the conversation can go on
+    OutOfSteps { thread: String },
+}
+
+/// A conversation's engine and the model asked of it.
+pub(super) struct Chosen {
+    engine: &'static dyn Engine,
+    model: Option<String>,
+}
+
+/// The engine conversation `slot` is set to, None for `claude -p`; an error when
+/// settings.toml names one there is none of.
+pub(super) fn chosen(slot: &str) -> Option<io::Result<Chosen>> {
+    static SETTINGS: OnceLock<Settings> = OnceLock::new();
+    let chosen = chosen_in(SETTINGS.get_or_init(Settings::load), slot);
+    if let Some(Ok(chosen)) = &chosen {
+        // what it does differently, once a process for each engine
+        static SAID: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+        let mut said = SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !said.contains(&chosen.engine.name()) {
+            said.push(chosen.engine.name());
+            println!("agent CLI {}: {}", chosen.engine.name(), chosen.engine.differences());
+        }
+    }
+    chosen
+}
+
+fn chosen_in(settings: &Settings, slot: &str) -> Option<io::Result<Chosen>> {
+    let conversation = wow_companion_voice::Slot::named(slot);
+    let name = settings.get(&format!("agent_cli_{conversation}")).filter(|name| *name != "claude")?;
+    let model = settings.get(&format!("agent_model_{conversation}")).map(str::to_string);
+    Some(engine(name).map(|engine| Chosen { engine, model }))
+}
+
+fn engine(name: &str) -> io::Result<&'static dyn Engine> {
+    ENGINES.iter().copied().find(|engine| engine.name() == name).ok_or_else(|| {
+        let known: Vec<&str> = ENGINES.iter().map(|engine| engine.name()).collect();
+        io::Error::other(format!("there is no agent CLI {name:?}: the names are claude, {}", known.join(", ")))
+    })
+}
+
+/// `engine-hook <engine> <args>`.
+pub(crate) fn hook(name: &str, args: &[String]) -> io::Result<()> {
+    engine(name)?.hook(args)
+}
+
+/// Round `round` of job `job` on the conversation's engine (agent.rs `Session::start`).
+pub(super) fn start(session: &mut Session, chosen: Chosen, job: u64, round: u32, said: &str, context: Option<String>) -> io::Result<Run> {
+    let name = chosen.engine.name();
+    if said == crate::jobs::COMPACT {
+        return Err(io::Error::other(format!("{name} cannot compact a conversation: start it over instead")));
+    }
+    let thread = thread_file(name, &session.slot).and_then(|file| fs::read_to_string(file).ok());
+    let thread = thread.map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
+    let message = session.message(said, context, thread.is_some())?;
+    let rules = wow_companion_settings::home().join("agent");
+    let quick = session.slot == super::QUICK_SLOT;
+    let quick_rules = rules.join("quick.md");
+    let appended = super::appended_prompt(&session.slot, quick.then_some(quick_rules.as_path()), &session.setup)?;
+    let turns = if quick { super::QUICK_TURNS } else { super::TURNS };
+    let turn = |folder: &Path, exe: &Path| -> io::Result<(Command, String)> {
+        chosen.engine.start(&Turn {
+            slot: &session.slot,
+            model: chosen.model.as_deref(),
+            thread: thread.as_deref(),
+            rules: &rules.join("rules.md"),
+            appended: &appended,
+            message: &message,
+            thinking: false,
+            turns,
+            folder,
+            exe,
+        })
+    };
+    begin(name, &session.slot, job, round, false, thread.as_deref(), turn)
+}
+
+/// The conversation's thinking time on its engine (agent.rs `Session::start_thinking`): a
+/// fresh thread every time, never the conversation's.
+pub(super) fn start_thinking(session: &mut Session, chosen: Chosen, job: u64, said: &str) -> io::Result<Run> {
+    let rules = wow_companion_settings::home().join("agent").join("think.md");
+    let appended = super::appended_prompt(&session.slot, None, &session.setup)?;
+    let turn = |folder: &Path, exe: &Path| -> io::Result<(Command, String)> {
+        chosen.engine.start(&Turn {
+            slot: &session.slot,
+            model: chosen.model.as_deref(),
+            thread: None,
+            rules: &rules,
+            appended: &appended,
+            message: said,
+            thinking: true,
+            turns: super::TURNS,
+            folder,
+            exe,
+        })
+    };
+    begin(chosen.engine.name(), &session.slot, job, 0, true, None, turn)
+}
+
+/// The round's folder made, the engine's process started in it (src/runs.rs).
+fn begin(
+    name: &str,
+    slot: &str,
+    job: u64,
+    round: u32,
+    thinking: bool,
+    thread: Option<&str>,
+    turn: impl FnOnce(&Path, &Path) -> io::Result<(Command, String)>,
+) -> io::Result<Run> {
+    let all = wow_companion_settings::made_dir()?.join("engines");
+    // the job's run folder first (runs::start makes it too), so no other round's pruning
+    // below takes this round's for one whose job is over
+    fs::create_dir_all(crate::runs::folder(job)?)?;
+    // a round left by a companion that ended, whose job is over
+    for entry in fs::read_dir(&all).into_iter().flatten().flatten() {
+        let left = entry.file_name().to_str().and_then(|name| name.split('-').next()?.parse::<u64>().ok());
+        if left.is_some_and(|left| left != job && crate::runs::folder(left).is_ok_and(|runs| !runs.exists())) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    let folder = all.join(format!("{job}-{round}"));
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("engine"), name)?;
+    if let Some(thread) = thread {
+        fs::write(folder.join("thread"), thread)?;
+    }
+    let (command, stdin) = turn(&folder, &std::env::current_exe()?)?;
+    crate::runs::start(job, slot, round, thinking, command, &stdin)
+}
+
+fn round_folder(job: u64, round: u32) -> io::Result<PathBuf> {
+    Ok(wow_companion_settings::made_dir()?.join("engines").join(format!("{job}-{round}")))
+}
+
+/// The engine that started this round, None for `claude -p`.
+pub(super) fn of_run(run: &Run) -> Option<&'static dyn Engine> {
+    let name = fs::read_to_string(round_folder(run.job, run.round).ok()?.join("engine")).ok()?;
+    ENGINES.iter().copied().find(|engine| engine.name() == name.trim())
+}
+
+/// Follow an engine's round to its answer (agent.rs `Session::finish`): its thread kept
+/// and the character it was told adopted, as the default's are; a thinking time's stream
+/// appended to `think-<conversation>.log`.
+pub(super) fn finish(
+    session: &mut Session,
+    engine: &dyn Engine,
+    run: &Run,
+    mut progress: impl FnMut(Progress),
+    leave: impl Fn() -> bool,
+) -> io::Result<Option<Spoken>> {
+    let folder = round_folder(run.job, run.round)?;
+    let resumed = fs::read_to_string(folder.join("thread")).ok();
+    let mut reader = engine.reader(resumed.as_deref());
+    let Followed::Ended(ending) = crate::runs::follow(run, leave, |line| reader.line(line, &mut progress))? else {
+        return Ok(None);
+    };
+    let ended = reader.end(ending, &crate::runs::complaints(run));
+    let _ = fs::remove_dir_all(&folder);
+    let (thread, spoken) = match ended? {
+        Ended::Answered { thread, answer } => (thread, super::spoken(&answer)?),
+        Ended::OutOfSteps { thread } => {
+            (thread, Spoken { say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true })
+        }
+    };
+    if run.thinking {
+        if let (Some(log), Ok(stream)) = (super::slot_file(&session.slot, "think", "log"), crate::runs::transcript(run)) {
+            use std::io::Write as _;
+            if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(log) {
+                let _ = file.write_all(format!("\n=== thinking time ({}), job {} ===\n{stream}", engine.name(), run.job).as_bytes());
+            }
+        }
+        return Ok(Some(spoken));
+    }
+    if let Some(file) = thread_file(engine.name(), &session.slot) {
+        let _ = fs::write(file, &thread);
+    }
+    if let Some(context) = session.offered.take() {
+        session.seen = Some(context);
+    }
+    Ok(Some(spoken))
+}
+
+/// Forget the conversation's thread on its engine, when it is set to one (agent.rs
+/// `Session::forget`); false for `claude -p`'s. Set to an engine there is none of, no
+/// thread is forgotten: the conversation's thread is on no engine there is.
+pub(super) fn forgot(session: &mut Session) -> bool {
+    let Some(chosen) = chosen(&session.slot) else { return false };
+    session.seen = None;
+    session.offered = None;
+    if let Some(file) = chosen.ok().and_then(|chosen| thread_file(chosen.engine.name(), &session.slot)) {
+        let _ = fs::remove_file(file);
+    }
+    true
+}
+
+/// Where an engine keeps a conversation's thread: its own file, beside `claude -p`'s.
+fn thread_file(engine: &str, slot: &str) -> Option<PathBuf> {
+    super::slot_file(slot, &format!("thread-{engine}"), "txt")
+}
+
+/// Why a round gave nothing, from all it left, in the default's words (agent.rs `why_none`).
+pub(super) fn no_result(name: &str, ending: Ending, stderr: &str, unread: &[String]) -> String {
+    format!("{name} gave no result: {}", super::why_none(ending, stderr, unread))
+}
 
 #[cfg(test)]
 mod tests {
@@ -27,9 +330,13 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     #[test]
     #[ignore = "run by the_default_slot_runs_claude_exactly_as_before, in a process of its own"]
     fn default_runs_recorded() {
-        let Some(out) = std::env::var_os("WC_PIN_CHILD") else { return };
-        let _ = out;
+        if std::env::var_os(OWN).is_none() {
+            return;
+        }
         let dir = wow_companion_settings::made_dir().unwrap();
+        // another conversation on another engine changes nothing of these
+        let others: String = super::ENGINES.iter().map(|engine| format!("agent_cli_l2 = \"{}\"\n", engine.name())).collect();
+        std::fs::write(dir.join("settings.toml"), others).unwrap();
         std::fs::write(dir.join("thread-quick.txt"), "T-quick").unwrap();
         std::fs::write(dir.join("rules-seen-quick.txt"), "4102444800").unwrap();
         let context = "-- WowCompanion context, 2026-12-01 10:00:00\n== character ==\nDruid 22\n== bags ==\na".to_string();
@@ -67,47 +374,64 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         }
     }
 
-    /// The records the child printed, its paths named.
-    fn recorded() -> Vec<serde_json::Value> {
+    /// A companion of its own for a test: its folder, its home of the companion's files
+    /// (no player's data, whichever checkout runs this), and `bin`, first on PATH with node.
+    pub(super) struct Own {
+        pub(super) root: std::path::PathBuf,
+        pub(super) local: std::path::PathBuf,
+        pub(super) home: std::path::PathBuf,
+        pub(super) bin: std::path::PathBuf,
+    }
+
+    /// Runs the ignored test `test` of this binary as a child in a companion of its own,
+    /// `files` written into its `bin` first (stand-ins for the CLIs); what it printed.
+    pub(super) fn in_own_companion(test: &str, files: &[(&str, &str)]) -> (std::process::Output, Own) {
         let node = wow_companion_settings::platform::find_program("node").expect("node on PATH");
-        let root = std::env::temp_dir().join(format!("wc-pin-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("wc-own-{}-{}", test.rsplit("::").next().unwrap(), std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let bin = root.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join("stand-in.js"), STAND_IN).unwrap();
-        std::fs::write(bin.join("claude.cmd"), "@node \"%~dp0stand-in.js\" %*\r\n").unwrap();
-        let local = root.join("local");
-        std::fs::create_dir_all(&local).unwrap();
-        // a home of the companion's files with no player's data, whichever checkout runs this
-        let home = root.join("home");
-        std::fs::create_dir_all(home.join("addon").join("WowCompanion")).unwrap();
-        std::fs::create_dir_all(home.join("agent")).unwrap();
-        for rules in ["rules.md", "quick.md", "think.md"] {
-            std::fs::copy(wow_companion_settings::home().join("agent").join(rules), home.join("agent").join(rules)).unwrap();
+        let own = Own { local: root.join("local"), home: root.join("home"), bin: root.join("bin"), root };
+        std::fs::create_dir_all(&own.bin).unwrap();
+        for (name, text) in files {
+            std::fs::write(own.bin.join(name), text).unwrap();
         }
-        let path = std::env::join_paths([bin.clone(), node.parent().unwrap().to_path_buf()]).unwrap();
-        let exe = std::env::current_exe().unwrap();
-        let mut child = std::process::Command::new(&exe);
-        child.args(["--exact", "agent::engine::tests::default_runs_recorded", "--ignored", "--nocapture", "--test-threads", "1"]);
+        std::fs::create_dir_all(&own.local).unwrap();
+        std::fs::create_dir_all(own.home.join("addon").join("WowCompanion")).unwrap();
+        std::fs::create_dir_all(own.home.join("agent")).unwrap();
+        for rules in ["rules.md", "quick.md", "think.md"] {
+            std::fs::copy(wow_companion_settings::home().join("agent").join(rules), own.home.join("agent").join(rules)).unwrap();
+        }
+        let path = std::env::join_paths([own.bin.clone(), node.parent().unwrap().to_path_buf()]).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.args(["--exact", test, "--ignored", "--nocapture", "--test-threads", "1"]);
         for (key, _) in std::env::vars_os() {
             let key = key.to_string_lossy().to_string();
             if ["WOW_COMPANION", "CLAUDE", "ENABLE_TOOL", "ANTHROPIC"].iter().any(|start| key.to_ascii_uppercase().starts_with(start)) {
                 child.env_remove(&key);
             }
         }
-        child.env(wow_companion_settings::SOURCE_EXE, home.join("wow-companion.exe"));
-        let out = child.env("WC_PIN_CHILD", "1").env("LOCALAPPDATA", &local).env("PATH", path).output().unwrap();
+        child.env(wow_companion_settings::SOURCE_EXE, own.home.join("wow-companion.exe"));
+        let out = child.env(OWN, "1").env("LOCALAPPDATA", &own.local).env("PATH", path).output().unwrap();
+        (out, own)
+    }
+
+    /// Set on a child `in_own_companion` runs: the ignored test does its work only then.
+    pub(super) const OWN: &str = "WC_OWN_COMPANION";
+
+    /// The records the child printed, its paths named.
+    fn recorded() -> Vec<serde_json::Value> {
+        let files = [("stand-in.js", STAND_IN), ("claude.cmd", "@node \"%~dp0stand-in.js\" %*\r\n")];
+        let (out, own) = in_own_companion("agent::engine::tests::default_runs_recorded", &files);
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         let block = text.split("<<<PIN\n").nth(1).and_then(|rest| rest.split("PIN>>>").next()).unwrap_or_else(|| {
             panic!("the child recorded nothing: {text}\n{}", String::from_utf8_lossy(&out.stderr))
         });
         // Quick's rules go in as the file holds them, whatever they say by then
-        let quick = std::fs::read_to_string(home.join("agent").join("quick.md")).unwrap();
+        let quick = std::fs::read_to_string(own.home.join("agent").join("quick.md")).unwrap();
         let names = [
             (quick, "<agent/quick.md>"),
-            (exe.display().to_string(), "<EXE>"),
-            (local.join("wow-companion").display().to_string(), "<COMPANION>"),
-            (home.display().to_string(), "<HOME>"),
+            (std::env::current_exe().unwrap().display().to_string(), "<EXE>"),
+            (own.local.join("wow-companion").display().to_string(), "<COMPANION>"),
+            (own.home.display().to_string(), "<HOME>"),
         ];
         let names: Vec<(&str, &str)> = names.iter().map(|(path, name)| (path.as_str(), *name)).collect();
         let records = block
@@ -119,7 +443,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                 value
             })
             .collect();
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&own.root);
         records
     }
 
@@ -133,5 +457,68 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     fn the_default_slot_runs_claude_exactly_as_before() {
         let pinned: serde_json::Value = serde_json::from_str(include_str!("engine/default_runs.json")).unwrap();
         assert_eq!(serde_json::Value::Array(recorded()), pinned);
+    }
+
+    /// A conversation is on an engine only when settings.toml names one for it; `claude`
+    /// is the default's name, and a name that is no engine is an error, not the default.
+    #[test]
+    fn a_conversation_is_on_the_engine_its_settings_name() {
+        for engine in super::ENGINES {
+            let name = engine.name();
+            let settings = wow_companion_settings::Settings::parse(&format!(
+                "agent_cli_quick = \"{name}\"\nagent_model_quick = \"m\"\nagent_cli_l1 = \"claude\"\nagent_cli_r1 = \"nothing\"\n"
+            ));
+            let on = |slot: &str| super::chosen_in(&settings, slot).map(|chosen| chosen.map(|chosen| (chosen.engine.name(), chosen.model)));
+            assert!(on("").is_none() && on("l1").is_none() && on("l2").is_none());
+            assert_eq!(on("quick").unwrap().unwrap(), (name, Some("m".to_string())));
+            assert!(on("r1").unwrap().unwrap_err().to_string().contains("the names are claude, "));
+        }
+    }
+
+    /// A conversation's thread is its engine's own file, beside the default's.
+    #[test]
+    fn each_engine_keeps_its_own_thread() {
+        for engine in super::ENGINES {
+            let name = engine.name();
+            let quick = super::thread_file(name, "quick").unwrap();
+            assert_eq!(quick.file_name().unwrap().to_string_lossy(), format!("thread-{name}-quick.txt"));
+            assert_eq!(super::thread_file(name, "").unwrap().file_name().unwrap().to_string_lossy(), format!("thread-{name}.txt"));
+            assert_ne!(Some(quick), super::super::thread_file("quick"));
+        }
+    }
+
+    /// Removing an engine is deleting its module and its two lines here: no other file of
+    /// the program, its tools or the agents' rules names it.
+    #[test]
+    fn nothing_outside_its_module_names_an_engine() {
+        let home = wow_companion_settings::home();
+        let listed = std::process::Command::new("git").args(["ls-files", "src", "crates", "agent", "tools", "packaging", "CLAUDE.md", "Cargo.toml"]).current_dir(&home).output().unwrap();
+        let files = String::from_utf8_lossy(&listed.stdout).to_string();
+        assert!(files.contains("src/agent/engine.rs"), "git listed no files: {files}");
+        for engine in super::ENGINES {
+            let name = engine.name();
+            let word = |text: &str| {
+                text.match_indices(name).any(|(at, _)| {
+                    let before = text[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_');
+                    let after = text[at + name.len()..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_');
+                    !before && !after
+                })
+            };
+            for file in files.lines() {
+                if file.starts_with(&format!("src/agent/engine/{name}")) {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(home.join(file)) else { continue };
+                let naming: Vec<&str> = text.lines().filter(|line| word(&line.to_lowercase())).collect();
+                let allowed: &[String] = if file == "src/agent/engine.rs" {
+                    &[format!("mod {name};"), format!("&{name}::")]
+                } else {
+                    &[]
+                };
+                for line in naming {
+                    assert!(allowed.iter().any(|allow| line.contains(allow.as_str())), "{file} names the engine {name}: {line}");
+                }
+            }
+        }
     }
 }

@@ -1,0 +1,495 @@
+//! `agy` (the Antigravity CLI, Gemini models such as `gemini-4-neon-low`) as an engine
+//! (engine.rs): `agent_cli_<conversation> = "agy"`. Measured on agy 1.5.25 (fixtures in
+//! agy/, recorded from it; player/research/agy-measure/).
+//!
+//! How it runs: one process a round, `--input-format stream-json --output-format
+//! stream-json` from the repository root, the round's whole text as one NDJSON line on
+//! stdin, `--json-schema` the default's schema, `--conversation` its thread. agy reads an
+//! agent's definition (`.agents/agents/<name>.md`: its tools) and its hooks
+//! (`.agents/hooks.json`, keyed by the agent's name) from a folder given with `--add-dir`:
+//! both are written into the round's own folder (engines\<job>-<round>\), so they act on
+//! this round alone, never on a developer's agy or on an agy the agent starts (which is
+//! given no such folder); the hooks' commands name this companion's exe and take what they
+//! need as arguments, nothing from the environment (measured 2026-12-07: both read from
+//! an `--add-dir` folder, on a fresh and a resumed conversation; `agy_for_real` runs them
+//! through the built exe). A hook that fails or outlasts its 5 s is passed over: agy went
+//! on with the turn (measured by an earlier build on 1.5.25). A PreToolUse hook must say
+//! `allow`: an empty answer refused the call (measured).
+//! - Tools: `TOOLS`, the default's set as agy names them (Task: invoke_subagent; Bash and
+//!   PowerShell: run_command; Read, Edit, Write: read_file, edit_file, write_file; Glob:
+//!   find_by_name; Grep: grep_search; WebFetch: read_url_content; WebSearch: search_web;
+//!   SendMessage: send_message; ListAgents: manage_subagents), and `finish`, which carries
+//!   the schema'd answer. agy adds manage_task beside run_command. No browser, no MCP
+//!   tool, no scheduling. An agent's tools and its body are fixed when its conversation
+//!   begins (measured: a resumed one kept both); a change to TOOLS takes a fresh thread.
+//! - Hooks: PreToolUse refuses a command started in the background (run_command's
+//!   `IsDaemon`; hook.rs `background` is the default's); PreInvocation ends the turn at
+//!   the step limit (its `invocationNum` counts from 0 in each turn, a resumed one too),
+//!   read back as out of steps; Stop holds an answer once while the notes are over
+//!   hook.rs's cap (`notes_over`).
+//!
+//! What it does differently from `claude -p` (`DIFFERENCES`, said in the log):
+//! - No system prompt that is read afresh: an agent's body is fixed when its thread begins
+//!   (measured), so the rules, the profile and the notes ride in every request's message,
+//!   and a conversation grows by them (about 12k tokens a request with Main's rules and
+//!   this player's profile, 2026-12-07).
+//! - No compaction (headless `/compact` reaches the model as words; `agy conversations
+//!   compact` only tidies files on disk) and no size of the conversation reported: a long
+//!   one is started over by hand.
+//! - No silent-site probe before a page is read (hook.rs `fetch` is WebFetch's), no
+//!   reasoning shown as it streams, no `--effort` (agy's models carry their tier in their
+//!   name), no way to keep the player's own agy settings, rules or MCP servers out.
+//! - The model, unless `agent_model_<conversation>` names one, is agy's own default; a
+//!   thinking time runs on the conversation's model.
+
+use std::{fs, io, io::Read as _, process::Command};
+
+use serde_json::{json, Value};
+
+use super::{Ended, Engine, Reader, Turn};
+use crate::{agent::Progress, runs::Ending};
+
+pub(super) struct Agy;
+
+/// The agent's name in its definition and its hooks.
+const AGENT: &str = "wow-companion";
+/// What the step limit's hook ends a turn with, read back as out of steps.
+const OUT_OF_STEPS: &str = "WOW_COMPANION_OUT_OF_STEPS";
+const TOOLS: [&str; 12] = [
+    "invoke_subagent",
+    "run_command",
+    "read_file",
+    "edit_file",
+    "write_file",
+    "find_by_name",
+    "grep_search",
+    "read_url_content",
+    "search_web",
+    "send_message",
+    "manage_subagents",
+    "finish",
+];
+const DIFFERENCES: &str = "the rules, profile and notes ride in every message (no system prompt read afresh), \
+so a conversation grows by them; no compaction and no size reported; no silent-site probe, no streamed \
+reasoning, no --effort; the player's own agy settings and MCP servers are not kept out (src/agent/engine/agy.rs)";
+
+const REFUSED: &str = "Refused: nothing runs in the background here. Your turn is one process that ends \
+when you answer, so a command left running is killed with it and its work is lost. Run it in the \
+foreground; work that must outlive your turn goes to a detached process (agent/rules.md).";
+
+impl Engine for Agy {
+    fn name(&self) -> &'static str {
+        "agy"
+    }
+
+    fn differences(&self) -> &'static str {
+        DIFFERENCES
+    }
+
+    fn start(&self, turn: &Turn) -> io::Result<(Command, String)> {
+        let program = wow_companion_settings::platform::find_program("agy")
+            .ok_or_else(|| io::Error::other("the agy command is not on PATH: install the Antigravity CLI and sign in"))?;
+        let agents = turn.folder.join(".agents");
+        fs::create_dir_all(agents.join("agents"))?;
+        fs::write(agents.join("agents").join(format!("{AGENT}.md")), definition())?;
+        fs::write(agents.join("hooks.json"), hooks(&turn.exe.display().to_string(), turn.slot, turn.turns).to_string())?;
+        let mut agy = Command::new(program);
+        agy.current_dir(wow_companion_settings::home())
+            .args(["--input-format", "stream-json", "--output-format", "stream-json"])
+            .arg("--add-dir")
+            .arg(turn.folder)
+            .args(["--agent", AGENT])
+            .arg("--dangerously-skip-permissions")
+            .arg("--disable-slash-commands")
+            .args(["--json-schema", &crate::agent::schema()]);
+        if let Some(model) = turn.model {
+            agy.args(["--model", model]);
+        }
+        if let Some(thread) = turn.thread {
+            agy.args(["--conversation", thread]);
+        }
+        // as the default's: the strip reader the rules start, the conversation, the round
+        agy.env("WOW_COMPANION_EXE", turn.exe)
+            .env(crate::hook::SLOT_ENV, turn.slot)
+            .env(crate::agent::ROUND_ENV, format!("{} {}", if turn.thinking { "thinking" } else { "turn" }, turn.model.unwrap_or("agy")));
+        Ok((agy, stdin(turn)?))
+    }
+
+    fn reader(&self, resumed: Option<&str>) -> Box<dyn Reader> {
+        Box::new(Stream { resumed: resumed.map(str::to_string), result: None, unread: Vec::new() })
+    }
+
+    fn hook(&self, args: &[String]) -> io::Result<()> {
+        let mut input = String::new();
+        io::stdin().read_to_string(&mut input)?;
+        let call: Value = serde_json::from_str(&input).unwrap_or_default();
+        let answer = match args {
+            [what] if what == "tool" => tool(&call),
+            [what, turns] if what == "invocation" => invocation(&call, turns.parse().unwrap_or(u64::MAX)),
+            [what, conversation] if what == "stop" => stop(&call, crate::hook::notes_over(conversation)),
+            _ => return Err(io::Error::other(format!("no agy hook {args:?}"))),
+        };
+        println!("{answer}");
+        Ok(())
+    }
+}
+
+/// The agent's definition: its tools, nothing else (its body would be fixed for the thread).
+fn definition() -> String {
+    let tools: String = TOOLS.iter().map(|tool| format!("  - {tool}\n")).collect();
+    format!("---\nname: {AGENT}\ndescription: WoW Companion's agent\nmainAgent: true\nsubagent: false\ntools:\n{tools}---\n")
+}
+
+/// The hooks, each this exe's `engine-hook agy ...`.
+fn hooks(exe: &str, slot: &str, turns: &str) -> Value {
+    let hook = |args: &str| json!({ "type": "command", "command": format!("\"{exe}\" engine-hook agy {args}"), "timeout": 5 });
+    json!({ AGENT: {
+        "PreToolUse": [ { "matcher": "*", "hooks": [ hook("tool") ] } ],
+        "PreInvocation": [ hook(&format!("invocation {turns}")) ],
+        "Stop": [ hook(&format!("stop {}", wow_companion_voice::Slot::named(slot))) ]
+    } })
+}
+
+/// The round's whole text as agy's one stdin line: the rules and the rest of the system
+/// prompt, then the request.
+fn stdin(turn: &Turn) -> io::Result<String> {
+    let text = format!(
+        "<system>\n{}\n\n{}\n</system>\n\n{}",
+        fs::read_to_string(turn.rules)?.trim_end(),
+        fs::read_to_string(turn.appended)?.trim_end(),
+        turn.message
+    );
+    Ok(format!("{}\n", json!({ "event": "user", "message": { "content": text } })))
+}
+
+/// PreToolUse: a command in the background is refused; everything else goes on.
+fn tool(call: &Value) -> Value {
+    let background = call.pointer("/toolCall/name").and_then(Value::as_str) == Some("run_command")
+        && call.pointer("/toolCall/args/IsDaemon").and_then(Value::as_bool) == Some(true);
+    if background { json!({ "decision": "deny", "reason": REFUSED }) } else { json!({ "decision": "allow" }) }
+}
+
+/// PreInvocation: the turn ends once it has made `turns` model calls.
+fn invocation(call: &Value, turns: u64) -> Value {
+    if call.get("invocationNum").and_then(Value::as_u64).is_some_and(|made| made >= turns) {
+        json!({ "injectSteps": [ { "errorMessage": { "userMessage": OUT_OF_STEPS } } ], "terminationBehavior": "terminate" })
+    } else {
+        json!({})
+    }
+}
+
+/// Stop: an answer is held once while the notes are over the cap (`over`: what to tell it).
+fn stop(call: &Value, over: Option<String>) -> Value {
+    let again = call.get("continuationActive").and_then(Value::as_bool) == Some(true)
+        || call.get("executionNum").and_then(Value::as_u64).is_some_and(|run| run > 0);
+    match over.filter(|_| !again) {
+        Some(reason) => json!({ "decision": "continue", "reason": reason }),
+        None => json!({ "decision": "allow" }),
+    }
+}
+
+/// One round's stream: its result, and the newest lines that were not JSON.
+struct Stream {
+    resumed: Option<String>,
+    result: Option<Value>,
+    unread: Vec<String>,
+}
+
+impl Reader for Stream {
+    fn line(&mut self, line: &str, progress: &mut dyn FnMut(Progress)) {
+        let Ok(mut event) = serde_json::from_str::<Value>(line) else {
+            if !line.trim().is_empty() {
+                if self.unread.len() == 5 {
+                    self.unread.remove(0);
+                }
+                self.unread.push(line.to_string());
+            }
+            return;
+        };
+        match event.get("event").and_then(Value::as_str) {
+            Some("step_update") => {
+                if let Some(doing) = doing(&event["step_update"]) {
+                    progress(Progress::Doing(&doing));
+                }
+            }
+            Some("result") => self.result = Some(event["result"].take()),
+            _ => {}
+        }
+    }
+
+    fn end(self: Box<Self>, ending: Ending, stderr: &str) -> io::Result<Ended> {
+        let Some(result) = self.result else { return Err(io::Error::other(super::no_result("agy", ending, stderr, &self.unread))) };
+        let thread = result.get("conversation_id").and_then(Value::as_str).unwrap_or_default().to_string();
+        let said = |what: &str| result.get(what).and_then(Value::as_str).unwrap_or_default();
+        if result.get("status").and_then(Value::as_str) != Some("SUCCESS") {
+            if said("error") == OUT_OF_STEPS && !thread.is_empty() {
+                return Ok(Ended::OutOfSteps { thread });
+            }
+            let limit = crate::agent::memory_limit(ending).map(|limit| format!("{limit}; ")).unwrap_or_default();
+            return Err(io::Error::other(format!("{limit}agy reported an error: {} ({})", said("error").trim(), said("status"))));
+        }
+        if thread.is_empty() || self.resumed.as_deref().is_some_and(|resumed| resumed != thread) {
+            return Err(io::Error::other(format!("agy answered in conversation {thread:?}, not the one it was asked to go on ({:?})", self.resumed)));
+        }
+        match result.get("structured_output") {
+            Some(answer @ Value::Object(_)) => Ok(Ended::Answered { thread, answer: answer.clone() }),
+            _ => Err(io::Error::other(format!("agy's answer was not the schema: {}", crate::agent::tail(said("response"))))),
+        }
+    }
+}
+
+/// A line for the player about a step under way: what, not how (agent.rs `describe`).
+fn doing(step: &Value) -> Option<String> {
+    if step.get("state").and_then(Value::as_str) != Some("ACTIVE") || step.get("step_type").and_then(Value::as_str) != Some("tool") {
+        return None;
+    }
+    let get = |key: &str| step.pointer(&format!("/tool_info/parameters/{key}")).and_then(Value::as_str).unwrap_or("");
+    let short = |text: &str| -> String {
+        let text = text.lines().next().unwrap_or("").trim();
+        if text.chars().count() > 70 { format!("{}...", text.chars().take(70).collect::<String>()) } else { text.to_string() }
+    };
+    let file = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+    Some(match step.get("tool_name").and_then(Value::as_str)? {
+        "read_file" => format!("reading {}", file(get("Path"))),
+        "edit_file" | "write_file" => format!("editing {}", file(get("Path"))),
+        "grep_search" => format!("searching for {}", short(get("Query"))),
+        "find_by_name" => format!("looking for {}", short(get("Pattern"))),
+        "search_web" => format!("searching the web: {}", short(get("query"))),
+        "read_url_content" => format!("reading {}", short(get("Url").trim_start_matches("https://"))),
+        "run_command" => "running a command".to_string(),
+        "invoke_subagent" => "asking a helper".to_string(),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A recorded stream through the reader as a round's is: every line, then its end.
+    fn replay(resumed: Option<&str>, stream: &str) -> (io::Result<Ended>, Vec<String>) {
+        let mut reader = Agy.reader(resumed);
+        let mut said = Vec::new();
+        for line in stream.lines() {
+            reader.line(line, &mut |progress| {
+                if let Progress::Doing(doing) = progress {
+                    said.push(doing.to_string());
+                }
+            });
+        }
+        (reader.end(Ending { exit: Some(0), refused: 0 }, "its stderr"), said)
+    }
+
+    fn answered(ended: io::Result<Ended>) -> (String, Value) {
+        match ended.unwrap() {
+            Ended::Answered { thread, answer } => (thread, answer),
+            Ended::OutOfSteps { .. } => panic!("out of steps"),
+        }
+    }
+
+    /// A schema'd answer, fresh and resumed, is its structured output in its conversation.
+    #[test]
+    fn an_answer_is_its_structured_output_in_its_conversation() {
+        let (thread, answer) = answered(replay(None, include_str!("agy/schema.jsonl")).0);
+        assert_eq!(thread, "98e88eaf-2773-43ef-9e2b-3a6ea53739e7");
+        assert_eq!(answer, json!({ "say": "hello", "steps": [] }));
+        let full = answered(replay(None, include_str!("agy/schema_full.jsonl")).0);
+        assert_eq!(full.0, "1399a5df-6efc-428a-9628-690df3ae3270");
+        let resumed = answered(replay(Some("1399a5df-6efc-428a-9628-690df3ae3270"), include_str!("agy/resumed_schema.jsonl")).0);
+        assert_eq!(resumed.1["say"], "resumed");
+        // the conversation it was asked to go on, or none of it
+        let other = replay(Some("00000000-0000-0000-0000-000000000000"), include_str!("agy/resumed_schema.jsonl")).0;
+        assert!(other.err().unwrap().to_string().contains("not the one it was asked to go on"));
+    }
+
+    /// Steps under way are said as they start; a stream with no result says why it gave none.
+    #[test]
+    fn steps_are_said_as_they_start_and_no_result_says_why() {
+        let (ended, said) = replay(None, include_str!("agy/tools.jsonl"));
+        assert_eq!(said, ["running a command", "reading CLAUDE.md", "editing agy-probe.txt"]);
+        assert_eq!(ended.err().unwrap().to_string(), "agy gave no result: it exited with 0; stderr: its stderr");
+    }
+
+    /// An answer outside the schema, and agy's own errors, are said in its words.
+    #[test]
+    fn errors_are_said_in_agys_words() {
+        let plain = replay(None, include_str!("agy/resume.jsonl")).0.err().unwrap().to_string();
+        assert_eq!(plain, "agy's answer was not the schema: ok\n");
+        let unknown = replay(None, include_str!("agy/unknown.jsonl")).0.err().unwrap().to_string();
+        assert_eq!(unknown, "agy reported an error: conversation \"00000000-0000-0000-0000-000000000000\" not found (ERROR)");
+    }
+
+    /// The step limit's hook ends the turn; the reader reads that as out of steps, its
+    /// conversation kept to go on. Both streams are `agy_for_real`'s (2026-12-07): this
+    /// module's hooks run by the built exe, a command allowed, the second round ended at
+    /// its limit of one model call.
+    #[test]
+    fn the_step_limit_ends_a_turn_out_of_steps() {
+        assert_eq!(invocation(&json!({ "invocationNum": 11 }), 12), json!({}));
+        let ended = invocation(&json!({ "invocationNum": 12 }), 12);
+        assert_eq!(ended["terminationBehavior"], "terminate");
+        let (answer, said) = replay(None, include_str!("agy/command_answer.jsonl"));
+        assert_eq!(said, ["running a command"]);
+        assert_eq!(answered(answer).1, json!({ "say": "measured", "steps": [] }));
+        let (limited, said) = replay(None, include_str!("agy/out_of_steps.jsonl"));
+        assert_eq!(said, ["running a command"]);
+        assert!(matches!(limited.unwrap(), Ended::OutOfSteps { thread } if thread == "e684b69d-1f52-4bea-b707-0cddee69cef5"));
+    }
+
+    /// Only a command in the background is refused; an answer is held once while the
+    /// notes are over the cap.
+    #[test]
+    fn the_hooks_refuse_the_background_and_hold_an_answer_once() {
+        let call = |daemon: bool| json!({ "toolCall": { "name": "run_command", "args": { "CommandLine": "x", "IsDaemon": daemon } } });
+        assert_eq!(tool(&call(true))["decision"], "deny");
+        assert_eq!(tool(&call(false))["decision"], "allow");
+        assert_eq!(tool(&json!({}))["decision"], "allow");
+        let over = || Some("rewrite them".to_string());
+        assert_eq!(stop(&json!({ "executionNum": 0 }), over())["decision"], "continue");
+        assert_eq!(stop(&json!({ "executionNum": 1 }), over())["decision"], "allow");
+        assert_eq!(stop(&json!({ "executionNum": 0 }), None)["decision"], "allow");
+    }
+
+    /// What a round writes to run: the definition's tools and the hooks, each this exe's.
+    #[test]
+    fn a_round_is_given_its_tools_and_hooks() {
+        let definition = definition();
+        assert!(definition.starts_with("---\nname: wow-companion\n") && definition.contains("  - finish\n"), "{definition}");
+        let hooks = hooks(r"C:\A B\wow-companion.exe", "", "12");
+        assert_eq!(hooks[AGENT]["PreInvocation"][0]["command"], r#""C:\A B\wow-companion.exe" engine-hook agy invocation 12"#);
+        assert_eq!(hooks[AGENT]["Stop"][0]["command"], r#""C:\A B\wow-companion.exe" engine-hook agy stop main"#);
+    }
+
+    /// A stand-in agy: what it was started with kept in `seen.jsonl` beside it, and a
+    /// schema'd answer in the conversation it was asked to go on, else a new one.
+    const STAND_IN: &str = r#"
+const fs = require('fs');
+let stdin = '';
+process.stdin.on('data', d => stdin += d).on('end', () => {
+  const argv = process.argv.slice(2);
+  const at = argv.indexOf('--conversation');
+  const id = at < 0 ? 'c-new' : argv[at + 1];
+  fs.appendFileSync(__dirname + '/seen.jsonl', JSON.stringify({ argv, stdin, cwd: process.cwd() }) + '\n');
+  const result = { conversation_id: id, status: 'SUCCESS', structured_output: { say: 'hello', steps: [] } };
+  process.stdout.write(JSON.stringify({ event: 'init', conversation_id: id }) + '\n' + JSON.stringify({ event: 'result', result }) + '\n');
+});
+"#;
+
+    /// The child: L2 on agy, asked twice, a compaction, then started over.
+    #[test]
+    #[ignore = "run by a_conversation_on_agy_runs_and_keeps_its_own_thread, in a process of its own"]
+    fn agy_conversation_driven() {
+        if std::env::var_os(super::super::tests::OWN).is_none() {
+            return;
+        }
+        let dir = wow_companion_settings::made_dir().unwrap();
+        fs::write(dir.join("settings.toml"), "agent_cli_l2 = \"agy\"\nagent_model_l2 = \"m1\"\n").unwrap();
+        fs::write(dir.join("thread-l2.txt"), "claude-thread").unwrap();
+        let context = "-- WowCompanion context, 2026-12-01 10:00:00\n== character ==\nDruid 22".to_string();
+        let mut l2 = crate::agent::Session::resumed_slot("l2");
+        l2.setup = "SETUP".into();
+        for (job, said) in [(21, "<player>hi</player>"), (22, "<player>again</player>")] {
+            let run = l2.start(job, 0, said, Some(context.clone())).unwrap();
+            let spoken = l2.finish(&run, |_| {}, || false).unwrap().unwrap();
+            crate::runs::finished(job);
+            assert_eq!(spoken.say, "hello");
+            assert!(!dir.join("engines").join(format!("{job}-0")).exists(), "the round's folder goes once read");
+        }
+        assert_eq!(fs::read_to_string(dir.join("thread-agy-l2.txt")).unwrap(), "c-new");
+        let compact = l2.start(23, 0, crate::jobs::COMPACT, None).err().unwrap().to_string();
+        assert_eq!(compact, "agy cannot compact a conversation: start it over instead");
+        l2.forget();
+        assert!(!dir.join("thread-agy-l2.txt").exists());
+        assert_eq!(fs::read_to_string(dir.join("thread-l2.txt")).unwrap(), "claude-thread", "claude's thread is kept");
+        println!("<<<DRIVEN>>>");
+    }
+
+    /// A conversation set to agy runs on it from end to end through `Session`, as requests.rs
+    /// drives one: its rules, profile and request on stdin, the model asked for, its own
+    /// thread kept and resumed, the character told once, a compaction refused, and starting
+    /// over forgets agy's thread and leaves `claude -p`'s. Needs node on PATH.
+    #[cfg(windows)]
+    #[test]
+    fn a_conversation_on_agy_runs_and_keeps_its_own_thread() {
+        let files = [("stand-in.js", STAND_IN), ("agy.cmd", "@node \"%~dp0stand-in.js\" %*\r\n")];
+        let (out, own) = super::super::tests::in_own_companion("agent::engine::agy::tests::agy_conversation_driven", &files);
+        let printed = String::from_utf8_lossy(&out.stdout);
+        assert!(printed.contains("<<<DRIVEN>>>"), "{printed}\n{}", String::from_utf8_lossy(&out.stderr));
+        let seen: Vec<Value> = fs::read_to_string(own.bin.join("seen.jsonl")).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(seen.len(), 2);
+        let argv = |at: usize| -> Vec<String> { seen[at]["argv"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap().to_string()).collect() };
+        let after = |at: usize, flag: &str| argv(at).iter().position(|arg| arg == flag).map(|i| argv(at)[i + 1].clone());
+        assert_eq!(after(0, "--model").as_deref(), Some("m1"));
+        assert_eq!(after(0, "--agent").as_deref(), Some(AGENT));
+        assert_eq!(after(0, "--conversation"), None);
+        assert_eq!(after(1, "--conversation").as_deref(), Some("c-new"));
+        assert!(after(0, "--add-dir").unwrap().ends_with(r"engines\21-0"));
+        assert_eq!(seen[0]["cwd"].as_str().unwrap().trim_end_matches('\\'), own.home.display().to_string());
+        let told = |at: usize| -> String {
+            let line: Value = serde_json::from_str(seen[at]["stdin"].as_str().unwrap()).unwrap();
+            line["message"]["content"].as_str().unwrap().to_string()
+        };
+        let rules = fs::read_to_string(own.home.join("agent").join("rules.md")).unwrap();
+        for at in 0..2 {
+            assert!(told(at).starts_with(&format!("<system>\n{}", rules.trim_end())), "the rules go with every request");
+            assert!(told(at).contains("# The player's profile") && told(at).contains("SETUP"));
+        }
+        assert!(told(0).contains("<character>\n") && told(0).ends_with("<player>hi</player>"));
+        assert!(!told(1).contains("<character>\n") && told(1).ends_with("<player>again</player>"), "the character told once");
+        let _ = fs::remove_dir_all(&own.root);
+    }
+
+    /// Two real rounds of agy as the companion starts them, its hooks this checkout's built
+    /// exe: one that answers after a command, and the same with a step limit of one, which
+    /// ends out of steps. Costs agy quota, so run by hand: `WC_AGY_EXE=<target\debug\
+    /// wow-companion.exe> python -I tools/cargo.py test --no-default-features -p
+    /// wow-companion agy_for_real -- --ignored --nocapture`; each stream is kept in the
+    /// temp folder it prints.
+    #[test]
+    #[ignore = "runs agy for real (quota): WC_AGY_EXE names the built exe its hooks call"]
+    fn agy_for_real() {
+        let exe = std::path::PathBuf::from(std::env::var_os("WC_AGY_EXE").expect("WC_AGY_EXE: the built wow-companion.exe"));
+        let dir = std::env::temp_dir().join(format!("wc-agy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        println!("streams in {}", dir.display());
+        fs::write(dir.join("rules.md"), "You are a test of the WoW Companion's agent. Answer in the schema; keep `say` short.").unwrap();
+        fs::write(dir.join("appended.md"), "# This conversation\n\nQuick (key `quick`)").unwrap();
+        for turns in ["12", "1"] {
+            let folder = dir.join(format!("round-{turns}"));
+            fs::create_dir_all(&folder).unwrap();
+            let turn = Turn {
+                slot: "quick",
+                model: Some("gemini-4-neon-low"),
+                thread: None,
+                rules: &dir.join("rules.md"),
+                appended: &dir.join("appended.md"),
+                message: "Run the shell command `echo measured` with run_command, then answer with `say` set to what it printed and no steps.",
+                thinking: false,
+                turns,
+                folder: &folder,
+                exe: &exe,
+            };
+            let (mut agy, stdin) = Agy.start(&turn).unwrap();
+            let mut child = agy
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            std::io::Write::write_all(&mut child.stdin.take().unwrap(), stdin.as_bytes()).unwrap();
+            let out = child.wait_with_output().unwrap();
+            let stream = String::from_utf8_lossy(&out.stdout).to_string();
+            fs::write(dir.join(format!("turns-{turns}.jsonl")), &stream).unwrap();
+            let (ended, said) = replay(None, &stream);
+            println!("turns {turns}: said {said:?}; stderr {}", String::from_utf8_lossy(&out.stderr));
+            match ended {
+                Ok(Ended::Answered { thread, answer }) if turns == "12" => println!("answered in {thread}: {answer}"),
+                Ok(Ended::OutOfSteps { thread }) if turns == "1" => println!("out of steps in {thread}"),
+                Ok(Ended::Answered { answer, .. }) => panic!("turns {turns}: answered {answer}"),
+                Ok(Ended::OutOfSteps { .. }) => panic!("turns {turns}: out of steps"),
+                Err(err) => panic!("turns {turns}: {err}"),
+            }
+        }
+    }
+}

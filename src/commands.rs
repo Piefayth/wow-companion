@@ -112,6 +112,10 @@ const COMMANDS: &[Command] = &[
         [what] if what == "precompact" => Some(hook::precompact()),
         _ => None,
     }),
+    command("engine-hook", "<engine> <args>...", "the hooks another agent CLI's runs call (src/agent/engine.rs)", |a| match a {
+        [engine, args @ ..] => Some(agent::engine::hook(engine, args)),
+        _ => None,
+    }),
     command("video", "<words>", "the video over the game", |a| (!a.is_empty()).then(|| video(a))),
     command("video-window", "", "the video's own window (the video command starts it)", |a| a.is_empty().then(video_window)),
     command("pads", "", "list HID devices", |a| a.is_empty().then(wow_companion_pad::list)),

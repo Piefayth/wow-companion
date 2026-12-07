@@ -97,6 +97,7 @@ The PC side:
 - `src/restart.rs`: running from a copy in `bin`; `restart` hands over when idle
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
 - `src/agent.rs`: the agent, `claude -p` with every tool that works in a turn; its rules in `agent/`
+- `src/agent/engine.rs`: other agent CLIs a conversation can run on instead (settings.toml's `agent_cli_<conversation>`), one module each under `src/agent/engine/`
 - `src/hook.rs`: the agent runs' Claude Code hooks: background, stop, precompact, fetch
 - `src/bells.rs`: every bell file, and the rules the game forced on them
 - `src/heartbeat.rs`: two pulse bells swapping, so the game sees the companion is up

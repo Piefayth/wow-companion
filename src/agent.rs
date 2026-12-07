@@ -19,6 +19,10 @@
 //! runs from the repository root, so it reads the docs, this code and the addon,
 //! and can change them. What it reads from the web or from chat can steer it; the
 //! player accepted that trade.
+//!
+//! A conversation set to another agent CLI in settings.toml runs on it instead
+//! (agent/engine.rs): `Session`'s start, thinking time, finish and forget hand over
+//! there first, and everything below is `claude -p`'s.
 
 use std::{io, process::Command};
 
@@ -425,6 +429,9 @@ impl Session {
 
     /// Forget this conversation: the next request starts a fresh one.
     pub fn forget(&mut self) {
+        if engine::forgot(self) {
+            return;
+        }
         self.thread = None;
         self.seen = None;
         self.offered = None;
@@ -441,21 +448,10 @@ impl Session {
     /// `said`: the request as the agent is given it, each part framed by its
     /// `Sender` (or COMPACT alone).
     pub fn start(&mut self, job: u64, round: u32, said: &str, context: Option<String>) -> io::Result<crate::runs::Run> {
-        // a compaction is the command alone: a changed character waits for the
-        // next request
-        let fresh = context.filter(|context| self.seen.as_ref() != Some(context) && said != COMPACT);
-        let message = match &fresh {
-            Some(context) => {
-                std::fs::write(character_file(&self.slot)?, context)?;
-                format!("<character>\n{}\n</character>\n\n{said}", character_note(context))
-            }
-            None => said.to_string(),
-        };
-        let message = match (said != COMPACT).then(|| rules_note(&self.slot, self.thread.is_some())).flatten() {
-            Some(rules) => format!("{rules}\n\n{message}"),
-            None => message,
-        };
-        self.offered = fresh;
+        if let Some(chosen) = engine::chosen(&self.slot) {
+            return engine::start(self, chosen?, job, round, said, context);
+        }
+        let message = self.message(said, context, self.thread.is_some())?;
         let mut claude = command(&self.slot)?;
         if let Some(thread) = &self.thread {
             claude.args(["--resume", thread]);
@@ -487,12 +483,37 @@ impl Session {
         crate::runs::start(job, &self.slot, round, false, claude, &message)
     }
 
+    /// The request as its conversation is told it: the character when it changed since
+    /// what this conversation was told (offered now, adopted once answered), and the topic
+    /// files changed since its last request (`resumed`: it has a thread to have read them in).
+    fn message(&mut self, said: &str, context: Option<String>, resumed: bool) -> io::Result<String> {
+        // a compaction is the command alone: a changed character waits for the
+        // next request
+        let fresh = context.filter(|context| self.seen.as_ref() != Some(context) && said != COMPACT);
+        let message = match &fresh {
+            Some(context) => {
+                std::fs::write(character_file(&self.slot)?, context)?;
+                format!("<character>\n{}\n</character>\n\n{said}", character_note(context))
+            }
+            None => said.to_string(),
+        };
+        let message = match (said != COMPACT).then(|| rules_note(&self.slot, resumed)).flatten() {
+            Some(rules) => format!("{rules}\n\n{message}"),
+            None => message,
+        };
+        self.offered = fresh;
+        Ok(message)
+    }
+
     /// The conversation's thinking time (agent/think.md) as round 0 of job `job`, before
     /// its own turn: at high effort, works on the conversation's questions with the
     /// archive and leaves its journal and a brief. A fresh session every time, never this
     /// conversation's thread: its state is the journal (player/research/reports/Agent
     /// curiosity and strategic depth.md).
     pub fn start_thinking(&mut self, job: u64, said: &str) -> io::Result<crate::runs::Run> {
+        if let Some(chosen) = engine::chosen(&self.slot) {
+            return engine::start_thinking(self, chosen?, job, said);
+        }
         let rules = wow_companion_settings::home().join("agent");
         let model = [&self.thinking, &self.model].into_iter().find(|m| !m.is_empty()).map_or(DEFAULT_MODEL, |m| m.as_str());
         let mut claude = command(&self.slot)?;
@@ -515,6 +536,9 @@ impl Session {
     /// over: the run goes on, and the next copy follows it. A thinking round leaves
     /// the conversation as it was; its stream is appended to `think-<slot>.log`.
     pub fn finish(&mut self, run: &crate::runs::Run, progress: impl FnMut(Progress), leave: impl Fn() -> bool) -> io::Result<Option<Spoken>> {
+        if let Some(engine) = engine::of_run(run) {
+            return engine::finish(self, engine, run, progress, leave);
+        }
         let Some(answer) = read(run, progress, leave)? else { return Ok(None) };
         if run.thinking {
             if let (Some(log), Ok(stream)) = (slot_file(&self.slot, "think", "log"), crate::runs::transcript(run)) {
@@ -645,6 +669,11 @@ fn memory_limit(ending: crate::runs::Ending) -> Option<String> {
 /// of its output that were not the stream's JSON. A process the system ended (out
 /// of memory, 2026-12-05) leaves only its exit code.
 fn no_result(ending: crate::runs::Ending, complaints: &str, unread: &[String]) -> String {
+    format!("claude gave no result: {}", why_none(ending, complaints, unread))
+}
+
+/// `no_result`'s reasons, joined.
+fn why_none(ending: crate::runs::Ending, complaints: &str, unread: &[String]) -> String {
     let mut why: Vec<String> = memory_limit(ending).into_iter().collect();
     let said = why.len();
     why.push(match ending.exit {
@@ -663,7 +692,7 @@ fn no_result(ending: crate::runs::Ending, complaints: &str, unread: &[String]) -
     if why.len() == said + 1 {
         why.push("nothing on stderr".to_string());
     }
-    format!("claude gave no result: {}", why.join("; "))
+    why.join("; ")
 }
 
 /// The last 600 characters of `text`, where its newest words are.
@@ -859,7 +888,13 @@ fn read_stream(
         },
     };
 
-    let say = field(&command, "say")?.to_string();
+    Ok(Some(Answer { spoken: spoken(&command)?, thread, context }))
+}
+
+/// The answer's fields (`say`, `steps`, `look`, `fresh`) as what the game is sent, each
+/// step checked against what the addon's dispatch accepts.
+fn spoken(command: &Value) -> io::Result<Spoken> {
+    let say = field(command, "say")?.to_string();
     let steps = match command.get("steps") {
         Some(Value::Array(steps)) => steps.as_slice(),
         None => &[],
@@ -897,7 +932,7 @@ fn read_stream(
         1 => built.pop(),
         _ => Some(Msg::new("batch").list("steps", built)),
     };
-    Ok(Some(Answer { spoken: Spoken { say, inbox, look, fresh, modules, out_of_steps: false }, thread, context }))
+    Ok(Spoken { say, inbox, look, fresh, modules, out_of_steps: false })
 }
 
 /// One step as the message the addon's dispatch accepts.

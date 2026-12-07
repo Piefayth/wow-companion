@@ -210,8 +210,12 @@ def rust():
     A glob of the crate root or of a module of ours (`use super::*` outside a nested module,
     `use crate::*`, `use x::*` in main.rs) hides what is used, so it is a violation. A module's
     tests (`#[cfg(test)] mod`) are not the program: what they reach is no edge. Nothing but
-    modules is reached through the crate root (`crate::x` names a module)."""
-    mods = {os.path.basename(p)[:-3]: open(p, encoding="utf-8", errors="replace").read()
+    modules is reached through the crate root (`crate::x` names a module). A module's own
+    submodules (`src/<module>/**/*.rs`) are part of it: what they reach, it reaches."""
+    def read(p):
+        return open(p, encoding="utf-8", errors="replace").read()
+    mods = {os.path.basename(p)[:-3]: "\n".join([read(p)] + [read(sub) for sub in sorted(
+                glob.glob(os.path.join(ROOT, "src", os.path.basename(p)[:-3], "**", "*.rs"), recursive=True))])
             for p in glob.glob(os.path.join(ROOT, "src", "*.rs"))}
     graph, out = {}, []
     for name, text in mods.items():
