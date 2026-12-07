@@ -36,14 +36,15 @@
 -- WC.Mail.Return(mail), WC.Mail.Delete(mail): a press; false, why when it cannot (CanAct).
 -- Whether a press may act now is one question beside each, asked by the page for its row and by the
 --   press as its first line, so the two cannot disagree: WC.Mail.CanCollect(), CanTake(mail, item),
---   CanAct(mail) (Return, Delete), CanSend(), CanAttach(bag, slot) -> true | false, why in a word:
+--   CanAct(mail) (Return, Delete), CanSend(), CanClick() (an attachment slot's) -> true | false, why in a word:
 --   "Not here" (no mailbox), "Changed" (that mail is no longer at its place as read), "Busy" (a
 --   collect or a take running, a send out, a command the game has not finished), "Bags full", "Gold"...
 --   The bus says MAIL_COMMAND as a return or a delete goes out and as the game is done with it.
 -- WC.Mail.Waiting() what the mail holds of the house's (MailModel.lua): the mailbox's own while it is
 --   open, else its last reading and what the record says came since.
 -- Sending (the Counter's Send page): WC.Mail.draft { to, subject, body, money, cod, kept }, Attached() ->
---   { { slot, id, name, icon, n } }, Attach(bag, slot), Detach(i), Postage(), Composing(on) (a bag item
+--   { { slot, id, name, icon, n } }, Click(i) (Blizzard's click on attachment slot i: put, swap or take
+--   with the cursor), Postage(), Composing(on) (a bag item
 --   used goes into the mail while on), Characters() (this account's others), Send() a press: false, why
 --   when it cannot (CanSend); Sending() the last send's state, the bus's MAIL_SEND at each change and MAIL_SENT
 --   { to, items, money, cod } as it is sent. After our own Send succeeds, the draft clears while `kept`
@@ -350,38 +351,20 @@ function M.Attached()
 	end
 	return out
 end
--- the first attachment slot free
-local function freeSlot()
-	for i = 1, ATTACHMENTS_MAX_SEND do
-		if not HasSendMailItem(i) then return i end
-	end
-end
-function M.CanAttach(bag, slot)
+-- a click on attachment slot i, Blizzard's (SendMailAttachmentButton_OnClick, its drop the same):
+-- the item on the cursor goes in, swapping what was there onto the cursor; with nothing held, what is
+-- there comes onto the cursor. Refused only while a send is out (what it carries is read as it goes)
+function M.CanClick()
 	if not open then return false, "Not here" end
-	if InCombatLockdown() then return false, "Fight" end
-	if not freeSlot() then return false, "Full" end
-	local x = C_Container.GetContainerItemInfo(bag, slot)
-	if not x then return false, "Gone" end
-	if x.isLocked then return false, "Locked" end
+	if sendOut() then return false, "Busy" end
 	return true
 end
--- a bag item into an attachment slot (at: that one, else the first free): true, the slot taken; false,
--- why when it cannot be
-function M.Attach(bag, slot, at)
-	local ok, why = M.CanAttach(bag, slot)
+function M.Click(i)
+	local ok, why = M.CanClick()
 	if not ok then return false, why end
-	-- the slot asked filled meanwhile (a bag item used while the bags were open): the first free
-	if not at or HasSendMailItem(at) then at = freeSlot() end
-	C_Container.PickupContainerItem(bag, slot)
-	ClickSendMailItemButton(at)
-	if CursorHasItem() then
-		ClearCursor()
-		return false, "Refused"
-	end
-	return true, at
+	ClickSendMailItemButton(i)
+	return true
 end
--- an attachment back into the bags (Blizzard's right click on it)
-function M.Detach(i) ClickSendMailItemButton(i, true) end
 function M.Postage() return GetSendMailPrice() or 0 end
 -- while our Send page shows, a bag item used at the mailbox goes into the mail, as with Blizzard's Send tab
 function M.Composing(on) if open then SetSendMailShowing(on and true or false) end end
@@ -498,9 +481,12 @@ function WCMailSend(to, keep)
 	local put, why = 0, nil
 	for k, st in ipairs(all) do
 		if not free[k] then break end
-		local ok, no = M.Attach(st.bag, st.slot, free[k])
-		if not ok then
-			why = no
+		C_Container.PickupContainerItem(st.bag, st.slot)
+		ClickSendMailItemButton(free[k])
+		-- what the mail refused stays on the cursor: back to its bag
+		if CursorHasItem() then
+			ClearCursor()
+			why = "Refused"
 			break
 		end
 		put = put + 1

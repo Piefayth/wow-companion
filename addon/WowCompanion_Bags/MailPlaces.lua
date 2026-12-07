@@ -18,7 +18,7 @@
 -- that mail (taken empty, returned, deleted), or when its place no longer holds it; every press asks
 -- the mailbox again (WC.Mail's "Changed"), so none acts on another mail. Every row that presses asks
 -- its press's own question whether it can act now (WC.Mail.CanCollect, CanTake, CanAct, CanSend,
--- CanAttach; an errand's, WC.Errands.CanPress) and is given the answer's word when it cannot
+-- CanClick; an errand's, WC.Errands.CanPress) and is given the answer's word when it cannot
 -- (ToolPage's cant: dim and skipped). A press the game failed, or one
 -- refused because the mailbox changed under it, says why on its row a moment, never in chat.
 if not WC.Mail then return end
@@ -394,48 +394,26 @@ end
 -- The outgoing mail as Blizzard's Send tab makes it, each value a row under its own label: To (left and
 -- right step through this account's other characters; cross types any name), Subject, Body (typed:
 -- WC.ToolType), the attachments as Blizzard's twelve slots (Style.SlotGrid; the player, 2026-12-06:
--- "the Blizzard slots approach instead of a dedicated screen"), each slot a stop the d-pad walks: cross
--- on a filled one takes it back, on an empty one picks from the bags into it (or a bag item used
--- goes into the mail, WC.Mail.Composing, as with Blizzard's Send tab); Money or COD (left and right;
--- COD only with something attached, as Blizzard's), the amount (set coin by coin, as a Sell page's
--- price), then Send: the player's press, held (WC.HOLD), on the tab's secure button, its sum the
--- postage and the money.
+-- "the Blizzard slots approach instead of a dedicated screen"), attached as Blizzard's are (MailFrame.lua's
+-- SendMailAttachmentButton_OnClick, WC.Mail.Click): an item picked up from any bags and put on a slot
+-- goes in, on a filled one swaps, and a press on a filled one with nothing held takes its item onto the
+-- cursor. Each slot is a stop the d-pad walks, cross its press; with the mouse a click or a drop on it is
+-- (a bag item used goes into the mail too, WC.Mail.Composing). The panel's item is the lit slot's, kept
+-- as it is taken or put until that slot shows another. Money or COD (left and right; COD only with
+-- something attached, as Blizzard's), the amount (set coin by coin, as a Sell page's price), then Send:
+-- the player's press, held (WC.HOLD), on the tab's secure button, its sum the postage and the money.
 -- Measured: a letter sent to one of the player's own characters through Send's held press on the secure button arrived
 -- (2026-12-06, the player at the mailbox). A COD send is not measured yet.
 local WORTH = { 10000, 100, 1 } -- a gold, a silver, a copper
 local SEND_WORDS = "Send"
--- the bags' unbound items, cross puts one into the slot picked (into: its slot)
-local into
-local bagsPlace = { id = "attach", title = "Attach", empty = "Nothing to send", layout = "full" }
-function bagsPlace.head() return gold() end
-function bagsPlace.items()
-	if not WC.Mail.Open() then return {} end
-	WC.Mail.Composing(true)
-	local out = {}
-	for bag = 0, NUM_BAG_SLOTS do
-		for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
-			local x = C_Container.GetContainerItemInfo(bag, slot)
-			if x and not x.isBound then
-				local key = ("bag:%d:%d"):format(bag, slot)
-				out[#out + 1] = { key = key, name = itemWords(x.itemName or C_Item.GetItemNameByID(x.itemID), x.stackCount),
-					icon = x.iconFileID, tip = x.hyperlink or ("item:" .. x.itemID), detail = saying(key),
-					cant = select(2, WC.Mail.CanAttach(bag, slot)),
-					press = { words = "Attach", fn = function()
-						local ok, why = WC.Mail.Attach(bag, slot, into)
-						if ok then tool():Pop() else say(key, why) end
-					end } }
-			end
-		end
-	end
-	return out
-end
 sendPlace = { id = "send", title = "Send", layout = "split" }
 local coin = 1
 local slotAt = 1 -- the slot lit
+local shownItem = {} -- the panel's item: { at (the slot), tip }
 function sendPlace.head() return gold() end
--- composing while the page or its Attach shows; not once it is left or the window hidden
+-- composing while the page shows; not once it is left or the window hidden
 local function away() WC.Mail.Composing(false) end
-sendPlace.leave, sendPlace.hidden, bagsPlace.hidden = away, away, away
+sendPlace.leave, sendPlace.hidden = away, away
 function sendPlace.items(t)
 	local d = WC.Mail.draft
 	WC.Mail.Composing(true)
@@ -474,17 +452,17 @@ function sendPlace.items(t)
 		local it = bySlot[i]
 		items[i] = it and { icon = it.icon, count = it.n } or false
 	end
-	local function act(i)
-		if bySlot[i] then return WC.Mail.Detach(i) end
-		into = i
-		t:Push(bagsPlace)
-	end
-	local lit = bySlot[slotAt]
-	out[#out + 1] = { key = "slots", name = "", label = "ATTACHED", tip = lit and lit.id and "item:" .. lit.id or nil,
-		-- a click chooses the slot (the row with it); what it does is the foot's button, as every row's
+	local lit, held = bySlot[slotAt], CursorHasItem()
+	-- the item shown stays through a take or a put (the slot reads empty a moment between them)
+	if lit then shownItem = { at = slotAt, tip = "item:" .. lit.id } elseif shownItem.at ~= slotAt then shownItem = {} end
+	local words = held and (lit and "Swap" or "Attach") or lit and "Take" or nil
+	out[#out + 1] = { key = "slots", name = "", label = "ATTACHED", tip = shownItem.tip,
+		cant = select(2, WC.Mail.CanClick()),
+		-- a click or a drop on a slot is its press, as on Blizzard's (the row dim: its slots take no mouse)
 		slots = { items = items, active = slotAt, onCell = function(i)
 			slotAt = i
 			t.chosen = "slots"
+			WC.Mail.Click(i)
 			t:Draw()
 		end },
 		grid = function(dx, dy)
@@ -501,7 +479,7 @@ function sendPlace.items(t)
 			slotAt = to
 			return true
 		end,
-		press = { words = lit and "Remove" or "Attach", fn = function() act(slotAt) end } }
+		press = words and { words = words, fn = function() WC.Mail.Click(slotAt) end } or nil }
 	-- money, or a COD with something attached (Blizzard's radio buttons, as one row's two values)
 	local canCOD = #attached > 0 and C_Mail.IsCODEnabled()
 	if d.cod and not canCOD then d.cod = false end

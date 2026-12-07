@@ -1807,7 +1807,9 @@ end
 -- as the width holds, at most Blizzard's seven. Each slot is one stop of the row's own (the row's grid:
 -- the d-pad walks the slots, ToolPage's item.grid). Style.SlotGrid(parent) -> grid; grid:Set(items,
 -- active) (items: { { icon, count } or false, ... }, active the slot lit or nil); grid.onCell(i) at a
--- click on slot i; grid.aLine how many it lays to a line; Style.SlotGridHeight(n, width) its height for
+-- click on slot i, a drag begun from it or a drop on it (Blizzard's slot takes all three as its click;
+-- none while the row is dim: grid.inert);
+-- grid.aLine how many it lays to a line; Style.SlotGridHeight(n, width) its height for
 -- n slots in width.
 local SLOT, SLOT_GAP, SLOT_PAD, SLOTS_A_LINE = 36, 5, 6, 7
 local function slotsALine(width) return math.max(1, math.min(SLOTS_A_LINE, math.floor((width + SLOT_GAP) / (SLOT + SLOT_GAP)))) end
@@ -1839,7 +1841,11 @@ function Style.SlotGrid(parent)
 		c.lit:SetTexture([[Interface\Buttons\ButtonHilight-Square]])
 		c.lit:SetBlendMode("ADD")
 		c.lit:SetAllPoints()
-		c:SetScript("OnClick", function() if grid.onCell then grid.onCell(i) end end)
+		local function press() if grid.onCell and not grid.inert then grid.onCell(i) end end
+		c:SetScript("OnClick", press)
+		c:RegisterForDrag("LeftButton")
+		c:SetScript("OnDragStart", press)
+		c:SetScript("OnReceiveDrag", press)
 		grid.cells[i] = c
 		return c
 	end
@@ -2269,6 +2275,7 @@ local function applyRowDim(row)
 	-- slot grid
 	if row.slots then
 		row.slots:SetAlpha(dim and DIM_ALPHA or 1)
+		row.slots.inert = dim
 		for _, cell in ipairs(row.slots.cells) do
 			cell.icon:SetDesaturated(dim)
 			if dim then cell.lit:Hide() end

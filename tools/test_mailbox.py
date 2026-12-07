@@ -171,9 +171,11 @@ function CursorHasItem() return CURSOR ~= nil end
 function ClearCursor() CURSOR = nil end
 function HasSendMailItem(i) return SENDSLOTS[i] ~= nil end
 function GetSendMailItem(i) local x = SENDSLOTS[i] if x then return "item " .. x.itemID, x.itemID, "icon", x.stackCount end end
-function ClickSendMailItemButton(i, back)
-	if back then SENDSLOTS[i] = nil return end
-	if CURSOR and not CURSOR.refuse then SENDSLOTS[i], CURSOR = CURSOR, nil end
+-- Blizzard's click on an attachment slot: the item held goes in, what was there onto the cursor; nothing
+-- held, what is there onto the cursor; an item the mail refuses stays held
+function ClickSendMailItemButton(i)
+	if CURSOR and CURSOR.refuse then return end
+	SENDSLOTS[i], CURSOR = CURSOR, SENDSLOTS[i]
 end
 function GetSendMailPrice() return 30 end
 function SetSendMailMoney(n) SENDMONEY = n end
@@ -222,7 +224,7 @@ local QUESTION = {
 	item = function() return WC.Mail.CanTake(READ[5], READ[5].items[1]) end,
 	act = function() return WC.Mail.CanAct(READ[5]) end,
 	send = function() return WC.Mail.CanSend() end,
-	attach = function() return WC.Mail.CanAttach(0, 1) end,
+	slot = function() return WC.Mail.CanClick() end,
 }
 local DO = {
 	collect = function() WC.Mail.Collect() end,
@@ -230,7 +232,7 @@ local DO = {
 	item = function() WC.Mail.Take(READ[5], READ[5].items[1]) end,
 	act = function() WC.Mail.Return(READ[5]) end,
 	send = function() WC.Mail.Send() end,
-	attach = function() WC.Mail.Attach(0, 1) end,
+	slot = function() CURSOR = STACKS[1] WC.Mail.Click(1) end,
 }
 function ASK(press) return word(QUESTION[press]()) end
 -- the press made: what it sent the game (a take, a return, a send, an attachment), "" for nothing
@@ -630,13 +632,15 @@ end""")
     want("short of postage", lua.eval("select(2, WC.Mail.Send())"), "Gold")
     run("MONEY = 1000 WC.Mail.draft.to = ''")
     want("no receiver", lua.eval("select(2, WC.Mail.Send())"), "No name")
-    # attaching: refused by the game, full, taken back
-    run("SENDSLOTS = {} STACKS = { { itemID = 1, stackCount = 1, refuse = true } }")
-    want("a stack the mail refuses", (lua.eval("select(2, WC.Mail.Attach(0, 1))"), lua.eval("CURSOR == nil")), ("Refused", True))
-    run("for i = 1, 12 do SENDSLOTS[i] = { itemID = 9, stackCount = 1 } end STACKS = { { itemID = 2, stackCount = 1 } }")
-    want("twelve attached: full", lua.eval("select(2, WC.Mail.Attach(0, 1))"), "Full")
-    run("WC.Mail.Detach(3)")
-    want("one taken back", lua.eval("#WC.Mail.Attached()"), 11)
+    # a slot clicked as Blizzard's: the item held goes in, on a filled slot swaps, with nothing held comes out
+    run("SENDSLOTS = {} CURSOR = { itemID = 2318, stackCount = 10 }")
+    want("held, on an empty slot: attached", (lua.eval("WC.Mail.Click(4)"), lua.eval("WC.Mail.Attached()[1].slot"), lua.eval("CURSOR == nil")),
+         (True, 4, True))
+    run("CURSOR = { itemID = 4304, stackCount = 5 } WC.Mail.Click(4)")
+    want("held, on a filled slot: swapped", (lua.eval("WC.Mail.Attached()[1].id"), lua.eval("CURSOR and CURSOR.itemID")), (4304, 2318))
+    run("CURSOR = nil WC.Mail.Click(4)")
+    want("nothing held: taken onto the cursor", (lua.eval("#WC.Mail.Attached()"), lua.eval("CURSOR and CURSOR.itemID")), (0, 4304))
+    run("CURSOR = nil")
     # the last send cancelled in Blizzard's secure transfer dialog: not stuck "Sending"
     run("SENDSLOTS = {} WC.Mail.draft.to = 'Bank Alt' WC.Mail.draft.subject = 'gold' WC.Mail.draft.money = 300 "
         "WC.Mail.draft.cod = false MONEY = 1000 WC.Mail.Send() PENDING = nil FIRE('SECURE_TRANSFER_CANCEL')")
@@ -683,22 +687,20 @@ end""")
     lua.execute(AGREE)
     states = [
         ("the mailbox shut", "FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', Enum.PlayerInteractionType.MailInfo)",
-         dict(collect="Not here", money="Not here", item="Not here", act="Not here", send="Not here", attach="Not here")),
+         dict(collect="Not here", money="Not here", item="Not here", act="Not here", send="Not here", slot="Not here")),
         ("a command the game has not finished", "PENDING = function() end",
          dict(money="Busy", item="Busy", act="Busy", send="Busy")),
         ("a collect running", "WC.Mail.Collect() CALLS = {}",
          dict(collect="Busy", money="Busy", item="Busy", act="Busy", send="Busy")),
         ("a send out", "SEND_ONE() PENDING = nil",
-         dict(collect="Busy", money="Busy", item="Busy", act="Busy", send="Busy")),
+         dict(collect="Busy", money="Busy", item="Busy", act="Busy", send="Busy", slot="Busy")),
         ("the bags full", "FREE = 0", dict(item="Bags full")),
         ("a COD past the gold", "INBOX[5].cod, MONEY = 5000, 100 READ = WC.Mail.Inbox()", dict(item="Gold")),
         ("the mail no longer at its place", "table.remove(INBOX, 1)", dict(money="Changed", item="Changed", act="Changed")),
         ("no receiver", "WC.Mail.draft.to = ''", dict(send="No name")),
         ("postage past the gold", "MONEY = 10", dict(send="Gold")),
-        ("every slot of the mail filled", "for i = 1, 12 do SENDSLOTS[i] = { itemID = 9, stackCount = 1 } end", dict(attach="Full")),
-        ("the bag item locked", "STACKS[1].isLocked = true", dict(attach="Locked")),
     ]
-    presses = ("collect", "money", "item", "act", "send", "attach")
+    presses = ("collect", "money", "item", "act", "send", "slot")
     lua.execute("AGREE_SET()")
     for press in presses:
         want("nothing refusing: the question for %s" % press, lua.eval("ASK('%s')" % press), "yes")

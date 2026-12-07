@@ -755,7 +755,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			end
 		end
 		-- and gone with a row no longer painted at all, whatever the place now shown (a place with a
-		-- panel and fewer rows, shown after Attach's, left its tooltip up: the row that owned it was
+		-- panel and fewer rows, shown after a full one's, left its tooltip up: the row that owned it was
 		-- never painted again, so nothing asked it, 2026-12-06)
 		local owner = tipRow()
 		if owner and not list:Seen(owner) then GameTooltip:Hide() end

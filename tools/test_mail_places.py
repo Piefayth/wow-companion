@@ -12,6 +12,9 @@ Walks the jobs the tab is for:
     hold button; a press that sent nothing says why on its row;
   - a mail page follows its mail as the game closes mail before it (CLOSE_INBOX_ITEM, on the bus), and
     closes as the game closes its own, or when its place no longer holds it;
+  - Send: its attachment slots attached as Blizzard's are, from the cursor (put, swap, take back out),
+    by cross on the lit slot or the mouse's click or drop, dim away; the panel's item kept through a
+    take and a put; the list-style attaching gone from every file;
   - every text in its room at the window's three sizes.
 """
 import os
@@ -61,7 +64,7 @@ WC.Mail = {
 		return out, MORE
 	end,
 	Taking = function() return TAKING end,
-	-- the presses' questions, as Mail.lua's: a refusal planted (CANT.collect, take, act, send, attach:
+	-- the presses' questions, as Mail.lua's: a refusal planted (CANT.collect, take, act, send, slot:
 	-- any word), else what this stand-in's own state refuses
 	CanCollect = function() if CANT.collect then return false, CANT.collect end if not MAILOPEN then return false, "Not here" end return true end,
 	CanTake = function(m, it)
@@ -78,9 +81,9 @@ WC.Mail = {
 		if WC.Mail.Postage() + (WC.Mail.draft.cod and 0 or WC.Mail.draft.money) > GOLD then return false, "Gold" end
 		return true
 	end,
-	CanAttach = function(bag, slot)
-		if CANT.attach then return false, CANT.attach end
-		if BAG[slot] and BAG[slot].isLocked then return false, "Locked" end
+	CanClick = function()
+		if CANT.slot then return false, CANT.slot end
+		if not MAILOPEN then return false, "Not here" end
 		return true
 	end,
 	Collect = function(pick) call(pick and "collect some" or "collect all") end,
@@ -89,9 +92,14 @@ WC.Mail = {
 	Delete = function(m) call("delete " .. m.subject) if ANSWER then return false, ANSWER end return true end,
 	draft = { to = "", subject = "", body = "", money = 0, cod = false },
 	Attached = function() return ATTACHED end,
-	Attach = function(bag, slot, into) call(("attach %d %d %s"):format(bag, slot, tostring(into))) return true end,
-	Detach = function(i) call("detach " .. i) end,
-	Postage = function() return 30 end,
+	-- Blizzard's click on attachment slot i (what it does with the cursor is the game's)
+	Click = function(i)
+		local ok, why = WC.Mail.CanClick()
+		if not ok then return false, why end
+		call("click " .. i)
+		return true
+	end,
+	Postage = function() return POSTAGE end,
 	Composing = function(on) COMPOSING = on end,
 	Characters = function() return { "Bank Alt", "Crafter Two" } end,
 	Send = function() call("send " .. WC.Mail.draft.to .. " " .. WC.Mail.draft.money .. (WC.Mail.draft.cod and " cod" or "")) return true end,
@@ -101,13 +109,12 @@ WC.Mail = {
 }
 ATTACHED = {}
 CANT = {}
+POSTAGE = 30
+ON_CURSOR = false -- an item on the cursor
+CursorHasItem = function() return ON_CURSOR end
 WC.Market = WC.Market or {}
 WC.Market.Open = WC.Market.Open or function() return nil end
-NUM_BAG_SLOTS = 0
 ATTACHMENTS_MAX_SEND = 12
-BAG = { [1] = { itemID = 2318, stackCount = 20, itemName = "Light Leather", iconFileID = 2, hyperlink = "item:2318" },
-	[2] = { itemID = 6948, stackCount = 1, itemName = "Hearthstone", isBound = true } }
-C_Container = { GetContainerNumSlots = function() return 2 end, GetContainerItemInfo = function(_, slot) return BAG[slot] end }
 C_Mail = { IsCODEnabled = function() return true end }
 GetMoney = function() return GOLD end
 -- the item table: one id for Light Leather's exact name
@@ -329,26 +336,79 @@ choose("to")
 pad.move(1, 0)
 pad.move(1, 0)
 out.to = WC.Mail.draft.to
--- the slots: the d-pad walks them, cross on an empty one picks from the bags into it
+-- the slots: the d-pad walks them; cross is Blizzard's click on the lit one, as the cursor stands
 choose("slots")
 out.slot_first = item("slots").slots.active
 pad.move(1, 0)
 out.slot_moved = item("slots").slots.active
 pad.move(-1, 0)
+-- nothing held on an empty slot: nothing to press, and still a stop (the other slots act)
+out.slot_idle = tostring((prompt("PAD1"))) .. " " .. tostring(tool.list:RowOf("slots").dim) .. " " .. tostring(tool.chosen)
+TAKECALLS()
+-- an item held (picked up from any bags): cross puts it in the lit slot
+ON_CURSOR = true
+tool:Draw()
 out.slot_words = prompt("PAD1")
 pad.cross()
-out.bag_rows = rows()
-choose("bag:0:1")
-pad.cross()
 out.attach_call, out.after_attach = TAKECALLS(), tool:Top().id
--- a filled slot: cross takes it back; COD offered with something attached
+-- in it: the slot shows its count, the panel its item; held again, cross swaps
 ATTACHED = { { slot = 1, id = 2318, name = "Light Leather", n = 20, icon = 2 } }
 tool:Draw()
 out.slot_filled = item("slots").slots.items[1] and item("slots").slots.items[1].count
-choose("slots")
+out.block_filled = tool.itemTip
+out.swap_words = prompt("PAD1")
+pad.cross()
+out.swap_call = TAKECALLS()
+-- nothing held: cross takes it onto the cursor
+ON_CURSOR = false
+tool:Draw()
 out.slot_filled_words = prompt("PAD1")
 pad.cross()
-out.detach_call = TAKECALLS()
+out.take_call = TAKECALLS()
+-- the panel's item through a take and a put: kept while the slot reads empty, another's once it
+-- shows another, none on another slot that holds none
+ATTACHED = {}
+tool:Draw()
+out.block_taken = tool.itemTip
+ATTACHED = { { slot = 1, id = 4234, name = "Heavy Leather", n = 5, icon = 2 } }
+tool:Draw()
+out.block_put = tool.itemTip
+pad.move(1, 0)
+out.block_other = tostring(tool.itemTip)
+pad.move(-1, 0)
+-- with the mouse: a click on a slot, and an item dragged onto one, are its press
+do
+	local grid = tool.list:RowOf("slots").slots
+	local cell = grid.cells[3]
+	cell.scripts.OnClick(cell, "LeftButton")
+	out.mouse_click = TAKECALLS() .. " " .. item("slots").slots.active
+	cell.scripts.OnReceiveDrag(cell)
+	out.mouse_drop = TAKECALLS()
+	-- the slots dim (no mailbox): neither takes
+	CANT.slot = "Not here"
+	tool:Draw()
+	cell.scripts.OnClick(cell, "LeftButton")
+	cell.scripts.OnReceiveDrag(cell)
+	out.mouse_dim = TAKECALLS()
+	CANT.slot = nil
+	tool:Draw()
+end
+-- the postage and the COD as the attachments change
+POSTAGE = 60
+choose("how")
+pad.move(1, 0)
+out.cod_on = WC.Mail.draft.cod
+WC.Mail.draft.money = 5
+tool:Draw()
+out.panel_attached = said()
+ATTACHED, POSTAGE = {}, 30
+tool:Draw()
+out.panel_none = said() .. " " .. item("how").name
+WC.Mail.draft.money, WC.Mail.draft.cod = 0, false
+ATTACHED = { { slot = 1, id = 2318, name = "Light Leather", n = 20, icon = 2 } }
+choose("slots")
+pad.move(-1, 0)
+pad.move(-1, 0)
 -- down from the first line of slots goes to the second, from the last line to the next row
 local row = tool.list:RowOf("slots")
 out.a_line = row and row.slots and row.slots.aLine
@@ -493,16 +553,12 @@ do
 		faults[#faults + 1] = "send ready: how and send should be usable"
 	end
 	holds("Send", "send", "send", "Busy")
+	-- the slots away from the mailbox (the question's own word), and while a send is out
+	ON_CURSOR = true
+	holds("the slots away", "slots", "slot", "Not here")
+	holds("the slots while sending", "slots", "slot", "Busy")
+	ON_CURSOR = false
 	ATTACHED = {}
-	tool:Draw()
-	choose("slots")
-	pad.cross()
-	holds("Attach", "bag:0:1", "attach", "Full")
-	-- all bag items locked (0 usable rows): cursor nil, scroll still valid shown stop
-	BAG[1].isLocked = true
-	tool:Draw()
-	checkWalk("attach all locked")
-	BAG[1].isLocked = nil
 	WC.Mail.draft.to = ""
 	tool:Home()
 	out.rule_faults = table.concat(faults, "; ")
@@ -599,10 +655,28 @@ def main():
     want("composing while the Send page shows (a bag item used goes into the mail)", o["composing"], True)
     want("To steps through this account's characters", o["to"], "Crafter Two")
     want("the slots: the first lit, the d-pad walks them", (o["slot_first"], o["slot_moved"]), (1, 2))
-    want("an empty slot's cross picks from the bags", (o["slot_words"], o["bag_rows"]), ("Attach", "bag:0:1"))
-    want("into that slot, and back", (o["attach_call"], o["after_attach"]), ("attach 0 1 1", "send"))
-    want("a filled slot shows its count and its cross takes it back", (o["slot_filled"], o["slot_filled_words"], o["detach_call"]),
-         (20, "Remove", "detach 1"))
+    want("nothing held on an empty slot: no press, still a stop", o["slot_idle"], "nil false slots")
+    want("an item held: cross puts it in the lit slot, on the page", (o["slot_words"], o["attach_call"], o["after_attach"]),
+         ("Attach", "click 1", "send"))
+    want("a filled slot shows its count and its item; held, cross swaps", (o["slot_filled"], o["block_filled"], o["swap_words"], o["swap_call"]),
+         (20, "item:2318", "Swap", "click 1"))
+    want("nothing held: cross takes it onto the cursor", (o["slot_filled_words"], o["take_call"]), ("Take", "click 1"))
+    want("the panel's item kept through a take and a put, none on an empty slot",
+         (o["block_taken"], o["block_put"], o["block_other"]), ("item:2318", "item:4234", "nil"))
+    want("with the mouse a click or a drop on a slot is its press; none while dim",
+         (o["mouse_click"], o["mouse_drop"], o["mouse_dim"]), ("click 3 3", "click 3", ""))
+    want("postage and COD as the attachments change", (o["cod_on"], o["panel_attached"], o["panel_none"]),
+         (True, "Postage=60c|COD=5c", "Postage=30c|Money=5c Money"))
+    # the list-style attaching (an Attach place of bag items) is gone whole: its place, its model
+    # calls and the notes that named it
+    for base in ("addon", "tools"):
+        for dirpath, _, files in os.walk(os.path.join(ROOT, base)):
+            for f in files:
+                if f.endswith((".lua", ".py")) and f != os.path.basename(__file__):
+                    text = open(os.path.join(dirpath, f), encoding="utf-8", errors="replace").read()
+                    for word in ("bagsPlace", "Mail.Attach(", "Mail.CanAttach", "Mail.Detach", "Attach's"):
+                        if word in text:
+                            problems.append("the Attach place's %s is still in %s" % (word, os.path.relpath(os.path.join(dirpath, f), ROOT)))
     want("down walks the slots' lines, then leaves them", (o["slot_down"], o["left_slots"]),
          ("slots:%d" % (1 + (o["a_line"] or 0)), "how"))
     want("COD with something attached", o["cod"], True)

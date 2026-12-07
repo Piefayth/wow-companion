@@ -2457,7 +2457,7 @@ do
 	out.hidden_page_tip = GameTooltip.shown and "shown" or "hidden"
 	show()
 	tool:Draw()
-	-- and a place with a panel and fewer rows shown over it (Attach's item sent, the Send page back):
+	-- and a place with a panel and fewer rows shown over it (a full place left for one with a panel):
 	-- the row that owned the tooltip is painted no more, and its tooltip goes with it
 	local was = TIP(tool.list:RowOf(recentKey))
 	tool:Push({ id = "short", title = "Short", items = function() return { { key = "one", name = "One" } } end })

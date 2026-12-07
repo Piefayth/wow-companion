@@ -1037,7 +1037,8 @@ if WC.Companion and WC.Companion.AddTab then
 				"BAG_UPDATE_DELAYED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
 				-- (what an item is, come from the game: a row waiting on it, "Loading")
 				"ITEM_KEY_ITEM_INFO_RECEIVED",
-				"MAIL_SEND_INFO_UPDATE" })
+				-- (what the cursor holds: the Send slots' press, Attach, Swap or Take)
+				"MAIL_SEND_INFO_UPDATE", "CURSOR_CHANGED" })
 		X.tool = tool
 		-- a link from the Compendium's item page into Sell with the cursor on that item
 		if WC.Companion.Opens then
