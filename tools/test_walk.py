@@ -16,8 +16,9 @@ Each case builds tiles by hand (test_walkmaps' Flat), packs them as tools/nav/pa
   3. a cliff: down it by its drop, never up it; a 20 yard one is no way at all
   4. deep water: a straight swim at swim speed
   5. two tiles: one straight leg over their edge
-  6. many walls at random: the search's cells are Dijkstra's over the same steps and drops (scipy), and each
-     leg of the way is in sight (the search's own sight, held again; against the walls' own lines in 2b)
+  6. many walls at random: the search's seconds are Dijkstra's over the same steps and drops (scipy: half a cell
+     at each surface's speed a step, a drop's cells run), and each leg of the way is in sight (the search's own
+     sight, held again; against the walls' own lines in 2b)
   7. slices: a walk stopped after every step gives the way a walk run whole does
   8. heights: a place with a height stands on the surface nearest it, one without on any of its sample
   9. a place on no surface has no way
@@ -36,6 +37,16 @@ Each case builds tiles by hand (test_walkmaps' Flat), packs them as tools/nav/pa
      needle's does; no point of the leg past it is in sight at any step (so the needle never waits at a
      corner of the way for the next to come in sight: the point slides); in slices of a few clock reads the
      needle's points are those of a run with no limit; down a cliff by its drop
+  14. a lake between two places on its shores: at run 14 and swim 4.72 the way runs round it (the swim across
+     is fewer cells and slower) and takes no longer than the search's own way over the cells, at equal speeds it
+     swims straight across; the search's seconds Dijkstra's both times. A wall between a waded shelf and deep
+     water with two doors a sample wide, three samples apart, in one cell: between a place on the shelf by one
+     door and a place in the water by the other, the way is through the door that leaves the samples along
+     the wall to the shelf (the way through the samples is the fastest, not the fewest: they are as many
+     either way), whichever door that is
+  15. the planner's bound, on maps of ponds, walls and a terrace at random, at speeds where either is the
+     faster: no way takes less than its places' straight line at the faster speed (Plan.lua walks a walk only
+     while that bound could still win); the search's seconds Dijkstra's there too; the ways swim and drop
 """
 import math
 import os
@@ -103,13 +114,23 @@ def maps(flats, lua=None):
         Inflate=wrap(lambda s: zlib.decompress(base64.b64decode(s)).decode("latin-1")),
         AddOnExists=wrap(lambda name: name in addons), LoadAddOn=wrap(load), Fight=wrap(lambda: False))
     lua.execute("""
-        function walk(from, to, every)
-            local job = WC.Travel.Walk(from, to, { run = %r, swim = %r })
+        function walk(from, to, every, run, swim)
+            local job = WC.Travel.Walk(from, to, { run = run or %r, swim = swim or %r })
             local n = 0
             while not job.Step(function() n = n + 1 return not every or n %% every ~= 0 end) do end
             return job
         end""" % (RUN, SWIM))
     return lua, lv
+
+
+def wet(flat, bed):
+    """Water at height 0 over the quads of flat (a tile at the world's origin, its ground bed(x, y)) whose ground
+    dips under it at a corner: none under dry land."""
+    flat.water(0.0)
+    keep = [min(bed(TILE - (r + i) * UNIT, TILE - (c + j) * UNIT) for i in (0, 1) for j in (0, 1)) < 0
+            for r, c in flat.liquids[:, :2].astype(int).tolist()]
+    flat.liquids = flat.liquids[np.array(keep)]
+    return flat
 
 
 def sees(lua, a, b, why=False, on=None, every=None):
@@ -246,9 +267,9 @@ def follow(flats, a, b, what, step=0.5, exact=False, slice=None):
     return seen
 
 
-def walk(lua, a, b, every=None):
+def walk(lua, a, b, every=None, speeds=(None, None)):
     place = lambda p: lua.table(c=1, x=p[0], y=p[1], z=p[2] if len(p) > 2 else None)
-    return lua.eval("walk")(place(a), place(b), every)
+    return lua.eval("walk")(place(a), place(b), every, *speeds)
 
 
 def path_of(job):
@@ -259,11 +280,14 @@ def length(points):
     return sum(math.dist(points[i], points[i + 1]) for i in range(len(points) - 1))
 
 
-def dijkstra_cells(lv, a, b):
-    """The fewest cells from the surfaces that hold world point a's sample to those of b's over the tiles' steps
-    and drops (scipy): a step into the next cell is one, a step between two surfaces of one cell none."""
+def dijkstra_seconds(lv, a, b, run=RUN, swim=SWIM):
+    """The least seconds from the surfaces that hold world point a's sample to those of b's over the tiles' steps
+    and drops (scipy), as T.Walk's search counts them: a step into the next cell is half a cell at each of the
+    two surfaces' speeds (run on ground, swim on water), a step between two surfaces of one cell nothing, a drop
+    the cells between its two cells at run speed."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import dijkstra
+    cs = TILE / 128
     keys = sorted(lv)
     base, total = {}, 0
     for k in keys:
@@ -274,10 +298,14 @@ def dijkstra_cells(lv, a, b):
     def place(k, row):
         c = int(lv[k]["cell"][row])
         return (31 - k[1]) * 128 + c // 128, (31 - k[0]) * 128 + c % 128
+
+    def half(k, row):
+        return cs / 2 / (run if int(lv[k]["kind"][row]) == 1 else swim)
     for k in keys:
         for kind, (_, a_), (t2, b_) in tw.read_steps(lv, k):
             ga, gb = place(k, a_), place(t2, b_)
-            cost = abs(ga[0] - gb[0]) + abs(ga[1] - gb[1]) or 1e-9
+            cells = abs(ga[0] - gb[0]) + abs(ga[1] - gb[1])
+            cost = (cells * cs / run if kind == "fall" else half(k, a_) + half(t2, b_) if cells else 0) or 1e-12
             src.append(base[k] + a_)
             dst.append(base[t2] + b_)
             w.append(cost)
@@ -300,7 +328,12 @@ def dijkstra_cells(lv, a, b):
         return None
     dist = dijkstra(graph, directed=True, indices=ra, min_only=True)
     best = min(dist[r] for r in rb)
-    return None if math.isinf(best) else round(best)
+    return None if math.isinf(best) else float(best)
+
+
+def same(got, want):
+    """The search's seconds and Dijkstra's: both none, or the same."""
+    return (got is None) == (want is None) and (got is None or abs(got - want) < 1e-6)
 
 
 def crosses(p, q, a, b):
@@ -332,7 +365,7 @@ def main():
     check("a door: the way goes through it", p is not None and any(abs(y - 251.5) < 3 for x, y in p[1:-1]))
     check("a door: its seconds those of the straight lines through it, to within a cell a leg",
           job.seconds is not None and through - 2 * cs <= job.seconds * RUN <= through + 2 * cs and abs(length(p) - job.seconds * RUN) < 1e-6)
-    check("a door: the search's cells are Dijkstra's", job.cells == dijkstra_cells(lv, a, b))
+    check("a door: the search's seconds are Dijkstra's", same(job.searched, dijkstra_seconds(lv, a, b)))
     check("sight: through the door's line, not through its wall",
           sees(lua, (200.0, 251.5), (400.0, 251.5)) is True and sees(lua, (200.0, 100.0), (400.0, 100.0)) is False)
     follow({(31, 31): door}, a, b, "the arrow through a door")
@@ -409,11 +442,11 @@ def main():
     check("a deck over water: its corner's cell holds a step between its two surfaces", (lv[31, 31]["walks"][:, 1] >= 2).any())
     a, b = (97.4 * ss, 98.6 * ss, -0.5), (98.7 * ss, 98.3 * ss, 0.9)
     job = walk(lua, a, b)
-    check("a deck over water: onto it from the shelf inside the cell, straight, no cell further as Dijkstra's (%s)" % job.cells,
-          job.seconds is not None and job.cells == dijkstra_cells(lv, a, b) == 0 and path_of(job) == [a[:2], b[:2]])
+    check("a deck over water: onto it from the shelf inside the cell, straight, no cell further as Dijkstra's (%s)" % job.searched,
+          job.seconds is not None and job.searched == 0 and dijkstra_seconds(lv, a, b) < 1e-9 and path_of(job) == [a[:2], b[:2]])
     back = walk(lua, b, a)
-    check("a deck over water: off it onto the shelf the same way back (%s cells)" % back.cells,
-          back.seconds is not None and back.cells == 0 and path_of(back) == [b[:2], a[:2]])
+    check("a deck over water: off it onto the shelf the same way back (%s s of cells)" % back.searched,
+          back.seconds is not None and back.searched == 0 and path_of(back) == [b[:2], a[:2]])
     check("a deck over water: no sight from the shelf to the water under it (the deck is in the body's way), sight to the deck over that water",
           sees(lua, a, (98.7 * ss, 98.3 * ss), on=0) is False and sees(lua, a, (98.7 * ss, 98.3 * ss), on=1) is True)
     a, b = (80.0, 95.0, 0.0), (120.0, 120.0, 0.0)
@@ -490,14 +523,14 @@ def main():
             a = (rnd.uniform(10, TILE - 10), rnd.uniform(10, TILE - 10))
             b = (rnd.uniform(10, TILE - 10), rnd.uniform(10, TILE - 10))
             job = walk(lua, a, b)
-            want = dijkstra_cells(lv, a, b)
-            check("walls %d: the search's cells are Dijkstra's (%s, %s)" % (trial, job.cells, want), job.cells == want)
+            want = dijkstra_seconds(lv, a, b)
+            check("walls %d: the search's seconds are Dijkstra's (%s, %s)" % (trial, job.searched, want), same(job.searched, want))
             if job.seconds is not None:
                 p = path_of(job)
                 check("walls %d: each leg in sight, sliced too" % trial, all(sees(lua, p[i], p[i + 1]) and sees(lua, p[i], p[i + 1], every=2) for i in range(len(p) - 1)))
                 check("walls %d: a way no shorter than the straight line, its seconds its legs'" % trial,
                       length(p) >= math.dist(a, b) - 1e-6 and abs(length(p) - job.seconds * RUN) < 1e-6)
-                check("walls %d: no longer than its cells' walk" % trial, job.seconds * RUN <= (job.cells + 2) * cs)
+                check("walls %d: no longer than its cells' walk" % trial, job.seconds <= job.searched + 2 * cs / RUN)
                 furthest_held(lua, rnd, job, a, "walls %d" % trial, True)
         for _ in range(2):
             a = (rnd.uniform(10, TILE - 10), rnd.uniform(10, TILE - 10))
@@ -550,6 +583,86 @@ def main():
         job = walk(lua, u, v)
         check("negative cells: one straight leg over a tile's edge, %s" % ("north" if u == a else "south"),
               path_of(job) == [u, v] and abs(job.seconds - math.dist(u, v) / RUN) < 1e-6)
+
+    # 14: a lake of x from 150 to 350 and y from 150 to 250, its banks one yard down in two (waded, then swum from
+    # about 5 yards in), between two places on its shores
+    def bed(x, y):
+        d = min(x - 150, 350 - x, y - 150, 250 - y)
+        return 1.0 if d <= 0 else max(1.0 - 0.5 * d, -10.0)
+    lua, lv = maps({(31, 31): wet(tw.Flat(bed), bed)})
+    a, b = (140.0, 200.0), (360.0, 200.0)
+    fast = walk(lua, a, b, speeds=(14.0, SWIM))
+    p = path_of(fast)
+    check("a lake, run 14 and swim 4.72: the way runs round it (%s s; the search's %s s, the swim across over %.1f s; %s)"
+          % (fast.seconds, fast.searched, 180 / SWIM, p),
+          p is not None and fast.seconds <= fast.searched + 2 * cs / 14.0 < 0.75 * 180 / SWIM
+          and not any(170 < x < 330 and 170 < y < 230 for x, y in p))
+    check("a lake, run 14 and swim 4.72: the search's seconds are Dijkstra's",
+          same(fast.searched, dijkstra_seconds(lv, a, b, 14.0, SWIM)))
+    even = walk(lua, a, b, speeds=(7.0, 7.0))
+    check("a lake, run and swim alike: straight across (%s)" % path_of(even),
+          path_of(even) == [a, b] and abs(even.seconds - math.dist(a, b) / 7.0) < 1e-6 and same(even.searched, dijkstra_seconds(lv, a, b, 7.0, 7.0)))
+    check("a lake: the swim across is the fewer cells (%s s of cells across at speeds alike, %s round at 14)" % (even.searched, fast.searched),
+          even.searched * 7.0 < fast.searched * 14.0 - 4 * cs)
+
+    # a shelf waded (half a yard under the water) up to the cells' edge x = 300, deep water past it; a wall along
+    # that edge but for two doors, the samples of y from 240 to 241 and from 243 to 244 (the first and the last
+    # of their cell's four). From the shelf's sample by one door to the water's by the other the samples are as
+    # many through either door: through the nearer one the three along the wall are swum, through the further run
+    lo, hi = 240 * ss, 244 * ss
+    doors = tw.Flat(lambda x, y: -10.0).water(0.0).quad((200, 180, -0.5), (300, 180, -0.5), (300, 320, -0.5), (200, 320, -0.5))
+    for y0_, y1_ in ((170, lo), (lo + ss, hi - ss), (hi, 330)):
+        doors.quad((300.0, y0_, -12), (300.0, y1_, -12), (300.0, y1_, 5), (300.0, y0_, 5))
+    lua, lv = maps({(31, 31): doors})
+    for near, far in ((lo + 0.5 * ss, hi - 0.5 * ss), (hi - 0.5 * ss, lo + 0.5 * ss)):
+        a, b = (300.0 - 3.5 * ss, near, -0.5), (300.0 + 3.5 * ss, far, 0.0)
+        for u, v in ((a, b), (b, a)):
+            job = walk(lua, u, v, speeds=(14.0, SWIM))
+            p = path_of(job)
+            over = [p[i][1] + (p[i + 1][1] - p[i][1]) * (300.0 - p[i][0]) / (p[i + 1][0] - p[i][0]) for i in range(len(p) - 1)
+                    if (p[i][0] - 300.0) * (p[i + 1][0] - 300.0) < 0] if p else []
+            check("two doors between a shelf and deep water: the way is through the door by the water's place, the samples along the wall run (%s, over at %s)" % (p, over),
+                  len(over) == 1 and abs(over[0] - far) < 0.5 * ss)
+
+    # 15: ponds, walls and a terrace 8 yards up (x past 400: down it by its drops) at random
+    rnd = random.Random(9)
+    swum = dropped = found = 0
+    for trial in range(2):
+        ponds = [(rnd.uniform(60, 340), rnd.uniform(60, TILE - 60), rnd.uniform(15, 50)) for _ in range(8)]
+
+        def ground(x, y, ponds=ponds):
+            z = 9.0 if x > 400.01 else 1.0
+            for px, py, r in ponds:
+                d = r - math.hypot(x - px, y - py)
+                if d > 0:
+                    z = min(z, 1.0 - 0.5 * d)
+            return max(z, -10.0)
+        f = wet(tw.Flat(ground), ground)
+        for _ in range(10):
+            x, y = rnd.uniform(20, 380), rnd.uniform(20, TILE - 20)
+            ang = rnd.uniform(0, math.pi)
+            L = rnd.uniform(20, 80)
+            dx, dy = math.cos(ang) * L / 2, math.sin(ang) * L / 2
+            f.quad((x - dx, y - dy, -12), (x + dx, y + dy, -12), (x + dx, y + dy, 6), (x - dx, y - dy, 6))
+        lua, lv = maps({(31, 31): f})
+        for n in range(16):
+            a = (rnd.uniform(410, TILE - 10) if n % 2 else rnd.uniform(10, 390), rnd.uniform(10, TILE - 10))
+            b = (rnd.uniform(10, 390), rnd.uniform(10, TILE - 10))
+            run, swim = ((7.0, SWIM), (14.0, SWIM), (4.0, 9.0), (7.0, 7.0))[n % 4]
+            job = walk(lua, a, b, speeds=(run, swim))
+            want = dijkstra_seconds(lv, a, b, run, swim)
+            check("ponds %d: the search's seconds are Dijkstra's at run %s and swim %s (%s, %s)" % (trial, run, swim, job.searched, want), same(job.searched, want))
+            if job.seconds is None:
+                continue
+            found += 1
+            p = path_of(job)
+            check("ponds %d: no way under its straight line at the faster speed (%s s, the line %s s at run %s and swim %s)"
+                  % (trial, job.seconds, math.dist(a, b) / max(run, swim), run, swim), job.seconds >= math.dist(a, b) / max(run, swim) - 1e-9)
+            check("ponds %d: a way's seconds between its length's at the two speeds" % trial,
+                  length(p) / max(run, swim) - 1e-9 <= job.seconds <= length(p) / min(run, swim) + 1e-9)
+            swum += job.seconds > length(p) / run + 1e-6 if run > swim else job.seconds < length(p) / run - 1e-6
+            dropped += any(q.drop for q in job.path.values())
+    check("ponds: ways found, some swum and some down the terrace (%d, %d, %d)" % (found, swum, dropped), found >= 16 and swum >= 4 and dropped >= 4)
 
     for f in FAILS:
         print("FAILED: " + f)

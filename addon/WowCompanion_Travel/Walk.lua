@@ -33,24 +33,41 @@
 --                          its cell; drop: reached by a drop from the point before, the way's end too). from
 --                          and to are places ({ c, x, y, z }: c the instance map, x north and y west, z the
 --                          height when known); speeds { run, swim }, yards a second (GetUnitSpeed's).
---     The way: a search for the fewest cells over the surfaces and their steps and drops (A*, the cells along x
---     and y as its cost, none for a step between two surfaces of one cell, and their count to the goal's cell as
---     its estimate, which never overstates); then through the samples of those surfaces in their order, the
---     fewest samples (each surface's own steps, then the steps or the drops that join it to the next: every
---     point a node, each next to the last by a step or a drop of the maps); then straightened: from each corner
---     the next is a point of that way in sight of it, the furthest when sight along the way runs unbroken, found
---     by halving; done from both ends, the shorter kept. Its seconds are the straight stretches' at run speed
---     over ground and swim speed over water (a surface with any ground node is ground), and each drop's stretch
---     (between its two points) at run speed: the path's own length on the flat, so never under the straight
---     line's (the planner's bound); heights are not counted (a slope's stretch is its flat length, a fall takes
---     no time), and the path is the fewest cells straightened, not the fewest seconds (it does not weigh water
---     against ground). A place stands on the surfaces that hold its sample: of them the one nearest its height
+--     The way is found in three steps, each the fastest of what it is given, and no more is claimed of it:
+--     1. A search (A*) over the cells' surfaces. Its nodes are the surfaces; its edges the maps' steps between two
+--        surfaces of cells side by side along x or y (half a cell at each one's speed: run on ground, swim on
+--        water, a surface with any ground node being ground), the steps between two surfaces of one cell
+--        (nothing) and the drops (the cells between their two cells, run). Its estimate is the cells left along
+--        x and y at the faster speed: no edge comes a cell nearer for less, so it never overstates and is
+--        consistent, and the surfaces found are the fastest sequence over that graph (tools/test_walk.py holds
+--        its seconds to Dijkstra's). That graph walks along x and y only, so a straight walk at an angle counts
+--        up to 1.41 times its length in it: water is weighed against ground, and a wall's one end against its
+--        other, by those counts, and of sequences that count alike (every staircase between two places on open
+--        ground) it finds whichever it comes to first. The fastest way at any angle over ground of two speeds
+--        (the weighted region problem) has no exact method known, and this is not it.
+--     2. Through the samples of those surfaces in their order, the fastest (a sample run or swum as its surface
+--        is, half a sample of each over a step between two surfaces, a drop's samples run): every point a node,
+--        each next to the last by a step or a drop of the maps.
+--     3. Straightened: from each corner the next is a point of that way whose straight line a body walks and
+--        takes no longer than the way's own stretch to it, the furthest such when they run unbroken along the
+--        way (found by halving); done from both ends, the faster kept. So the way takes no longer than step 2's,
+--        and never swims a line the way round runs faster. It is not the fastest of all straightenings: a
+--        corner is a point of step 2's way, never one beside it, and where what may be taken does not run
+--        unbroken the halving can stop short of the furthest (two corners on one line then).
+--     Its seconds are the straight stretches' at run speed over ground and swim speed over water, sample by
+--     sample (where floors lie over each other a line may be on several surfaces at once, and such a sample is
+--     run when any of them is ground), and each drop's stretch (between its two points) at run speed: the path's
+--     own length on the flat, so never under its places' straight line at the faster speed (the planner's bound;
+--     held on maps of ponds, walls and drops at random). Heights are not counted: a slope's stretch is its flat
+--     length (the maps keep each surface's height, but whether the game's run speed is along the ground or
+--     along the flat is not measured), a fall takes no time.
+--     A place stands on the surfaces that hold its sample: of them the one nearest its height
 --     (a surface's height is its nodes' mean), every one without a height: the maps cannot say which floor a
 --     place with no height is on, so a way from a sample of several floors may begin on one the player is not
 --     on. A place whose sample no surface holds, or one no walk and drop from the start reaches (the maps'
 --     components), has no way. Tiles are loaded and unpacked as the search reaches them, in slices, the 16
---     used last kept. job.cells and job.expanded: the search's cells and the surfaces it settled (what the
---     tests measure).
+--     used last kept. job.searched and job.expanded: the search's seconds over its graph (from the start's
+--     cell's middle to the goal's) and the nodes it expanded (what the tests measure).
 --   T.Sight(a, b, more)    whether a body walks straight from place a (standing as T.Walk's from does) to
 --                          point b on a's map ({ x, y, o }, or a path's point with its u, v: on surface o of its
 --                          cell, any that holds its sample without one): true or false (and "nowhere" when no
@@ -177,7 +194,7 @@ end
 local floor, sqrt, abs = math.floor, math.sqrt, math.abs
 local CS = (1600 / 3) / 128
 local SS = CS / 4
-local GROUND = 1
+local GROUND, WATER = 1, 2
 local P2 = { [0] = 1, 2, 4, 8, 16, 32, 64, 128 }
 
 -- the tiles unpacked for walking, the KEEP used last, each in slices: its surfaces' first index in each cell
@@ -390,47 +407,66 @@ end
 -- A ray: a body walking straight over the samples from a point, on any of a set of surfaces. Its state is one
 -- table, used again for the next ray: its surfaces now (set, n), spare sets (each with room for the floors of a
 -- sample from the start, so none grows as the ray goes but over a sample of more than eight), and where it is.
+-- Every field is there from the start and none is ever nil (false: none): a table with keys set to nil and back
+-- lays itself out again at the next key it has no room for (Lua 5.1's rehash), and a look makes no table.
 local function room() return { 0, 0, 0, 0, 0, 0, 0, 0 } end
-local function ray() return { set = room(), alt = room(), s1 = room(), s2 = room(), s3 = room(), w = room(), n = 0, wn = 0 } end
+local function ray()
+	return { set = room(), alt = room(), s1 = room(), s2 = room(), s3 = room(), w = room(), n = 0, wn = 0,
+		inst = 0, d = false, px = 0, py = 0, dx = 0, dy = 0, qx = 0, qy = 0, ix = 0, iy = 0, ex = 0, ey = 0, sx = 0, sy = 0,
+		timed = false, run = 0, swim = 0, hx = 0, hy = 0, prev = 0, tt = 0, ended = false, done = false,
+		ax = false, ay = 0, bx = 0, by = 0 }
+end
 
 -- R sent from the point (px, py) of sample (ix, iy) along the line to (qx, qy), to end in sample (ex, ey), on the
--- surfaces the caller put in R.set (R.n of them); to end on one of R.w (R.wn of them; none: on any). speeds:
--- its seconds counted too.
-local function send(R, inst, d, px, py, ix, iy, qx, qy, ex, ey, speeds)
-	R.inst, R.d, R.px, R.py, R.dx, R.dy = inst, d, px, py, qx - px, qy - py
+-- surfaces the caller put in R.set (R.n of them); to end on one of R.w (R.wn of them; none: on any). timed:
+-- its length measured too, in samples, apart over ground (R.run) and over water (R.swim).
+local function send(R, inst, d, px, py, ix, iy, qx, qy, ex, ey, timed)
+	R.inst, R.d, R.px, R.py, R.dx, R.dy, R.qx, R.qy = inst, d, px, py, qx - px, qy - py, qx, qy
 	R.ix, R.iy, R.ex, R.ey = ix, iy, ex, ey
 	-- (it goes toward its end's sample: the line's own way wherever that sample is on the line)
 	R.sx = ex > ix and 1 or ex < ix and -1 or qx > px and 1 or -1
 	R.sy = ey > iy and 1 or ey < iy and -1 or qy > py and 1 or -1
-	R.speeds, R.seconds, R.prev, R.tt, R.done, R.ax = speeds, 0, 0, 0, nil, nil
-	R.len = sqrt(R.dx * R.dx + R.dy * R.dy) * SS
+	R.timed, R.run, R.swim, R.hx, R.hy = timed or false, 0, 0, px, py
+	R.prev, R.tt, R.ended, R.ax = 0, 0, false, false
 end
 
--- the speed over the ray's surfaces now: run where one of them is ground; nil while a tile is being loaded
+-- what the ray's surfaces now are walked as: GROUND where one of them is ground (so where floors lie over each
+-- other and the ray may be on several, a swim under ground is measured as a run), else WATER; nil while a tile
+-- is being loaded
 local function pace(R, more)
 	local gx, gy = floor(R.ix / 4), floor(R.iy / 4)
 	local t = tileAt(R.inst, R.d, gx, gy, more)
 	if not t then return nil end
-	if t.empty then return R.speeds.swim end
+	if t.empty then return WATER end
 	local s0 = t.first[cellOf(gx, gy)]
 	for x = 1, R.n do
-		if byte(t.b, t.kat + s0 + R.set[x]) == GROUND then return R.speeds.run end
+		if byte(t.b, t.kat + s0 + R.set[x]) == GROUND then return GROUND end
 	end
-	return R.speeds.swim
+	return WATER
+end
+-- the ray's stretch from where it came into its sample to (x, y), where it leaves it, added to what it ran or
+-- swam. Each stretch is its two ends' distance, so a line along the samples' own rows measures whole and half
+-- samples exactly, as the way's own steps do (T.Walk's straightening compares the two).
+local function stretch(R, kind, x, y)
+	local ux, uy = x - R.hx, y - R.hy
+	local l = sqrt(ux * ux + uy * uy)
+	if kind == GROUND then R.run = R.run + l else R.swim = R.swim + l end
+	R.hx, R.hy = x, y
 end
 
 -- The ray walked on, while more() (asked every EVERY samples) and for at most limit samples: true at its end (its
--- surfaces there in R.set, R.n; R.seconds), false when stopped (R.ax, R.ay, R.bx, R.by: the two ends, corners of
+-- surfaces there in R.set, R.n), false when stopped (R.ax, R.ay, R.bx, R.by: the two ends, corners of
 -- the samples, of the samples' edge no step of its surfaces crosses; stopped at a corner: of each way round it,
 -- the far end of the edge that stopped that way; no R.ax: it came to its end's sample on no surface wanted),
 -- "on" after limit samples, nil to be gone on with (the same call again). Which side of a sample the line leaves
 -- by is asked of the sample's corner that way: the sign of the corner's cross product with the line, the same
 -- numbers whenever the same line meets the same corner, so a line through a corner (0 exactly when the line was
 -- aimed at that corner) goes through it, by either sample beside it. An axis come to its end's sample steps no
--- more. R.tt: how far along the line (0 to 1) it leaves the sample it is in.
+-- more. R.tt: how far along the line (0 to 1) it leaves the sample it is in. A timed ray's R.run and R.swim:
+-- the samples' lengths of it over ground and over water so far.
 local EVERY = 16
 local function march(R, more, limit)
-	if R.done ~= nil then return R.done end
+	if R.ended then return R.done end
 	local inst, d = R.inst, R.d
 	local px, py, dx, dy, sx, sy, ex, ey = R.px, R.py, R.dx, R.dy, R.sx, R.sy, R.ex, R.ey
 	local count = 0
@@ -452,10 +488,10 @@ local function march(R, more, limit)
 		if way == 2 then tt = dy ~= 0 and (cy - py) / dy or 1 else tt = dx ~= 0 and (cx - px) / dx or 1 end
 		tt = tt > 1 and 1 or tt < R.prev and R.prev or tt
 		R.tt = tt
-		local v
-		if R.speeds then
-			v = pace(R, more)
-			if not v then return nil end
+		local kind
+		if R.timed then
+			kind = pace(R, more)
+			if not kind then return nil end
 		end
 		local set, n, out = R.set, R.n, R.alt
 		local m
@@ -463,7 +499,7 @@ local function march(R, more, limit)
 			m = over(inst, d, ix, iy, set, n, sx, 0, out, more)
 			if not m then return nil end
 			if m == 0 then
-				R.ax, R.ay, R.bx, R.by, R.done = cx, iy, cx, iy + 1, false
+				R.ax, R.ay, R.bx, R.by, R.done, R.ended = cx, iy, cx, iy + 1, false, true
 				return false
 			end
 			R.ix = ix + sx
@@ -471,7 +507,7 @@ local function march(R, more, limit)
 			m = over(inst, d, ix, iy, set, n, 0, sy, out, more)
 			if not m then return nil end
 			if m == 0 then
-				R.ax, R.ay, R.bx, R.by, R.done = ix, cy, ix + 1, cy, false
+				R.ax, R.ay, R.bx, R.by, R.done, R.ended = ix, cy, ix + 1, cy, false, true
 				return false
 			end
 			R.iy = iy + sy
@@ -489,12 +525,21 @@ local function march(R, more, limit)
 				R.ax, R.ay, R.bx, R.by = cx, cy - sy, cx - sx, cy
 				if a > 0 then R.ax, R.ay = cx + sx, cy end
 				if b > 0 then R.bx, R.by = cx, cy + sy end
-				R.done = false
+				R.done, R.ended = false, true
 				return false
 			end
 			R.ix, R.iy = ix + sx, iy + sy
 		end
-		if v then R.seconds = R.seconds + (tt - R.prev) * R.len / v end
+		if kind then
+			-- where the line leaves the sample: on the edge it crosses, or the corner
+			if way == 1 then
+				stretch(R, kind, cx, py + (cx - px) * dy / dx)
+			elseif way == 2 then
+				stretch(R, kind, px + (cy - py) * dx / dy, cy)
+			else
+				stretch(R, kind, cx, cy)
+			end
+		end
 		R.prev, R.set, R.alt, R.n = tt, out, set, m
 		if count == limit then return "on" end
 	end
@@ -509,15 +554,15 @@ local function march(R, more, limit)
 		R.n = m
 	end
 	if R.n == 0 then
-		R.done = false
+		R.done, R.ended = false, true
 		return false
 	end
-	if R.speeds then
-		local v = pace(R, more)
-		if not v then return nil end
-		R.seconds = R.seconds + (1 - R.prev) * R.len / v
+	if R.timed then
+		local kind = pace(R, more)
+		if not kind then return nil end
+		stretch(R, kind, R.qx, R.qy)
 	end
-	R.tt, R.done = 1, true
+	R.tt, R.done, R.ended = 1, true, true
 	return true
 end
 
@@ -580,23 +625,24 @@ end
 
 local function comp(t, s) return t.comps[byte(t.b, t.cat + s) + byte(t.b, t.cat + t.n + s) * 256 + 1] end
 
--- a binary heap of ids by f, the greater g first among equals
-local function push(H, id, f, gg)
-	local heap, hf, hg = H.id, H.f, H.g
+-- a binary heap of ids by f, the greater g first among equals; each with its counts (c: the half cells run and
+-- swum to it, as one number)
+local function push(H, id, f, gg, c)
+	local heap, hf, hg, hc = H.id, H.f, H.g, H.c
 	local i = #heap + 1
-	heap[i], hf[i], hg[i] = id, f, gg
+	heap[i], hf[i], hg[i], hc[i] = id, f, gg, c
 	while i > 1 do
 		local p = floor(i / 2)
 		if hf[p] < hf[i] or (hf[p] == hf[i] and hg[p] >= hg[i]) then break end
-		heap[p], heap[i], hf[p], hf[i], hg[p], hg[i] = heap[i], heap[p], hf[i], hf[p], hg[i], hg[p]
+		heap[p], heap[i], hf[p], hf[i], hg[p], hg[i], hc[p], hc[i] = heap[i], heap[p], hf[i], hf[p], hg[i], hg[p], hc[i], hc[p]
 		i = p
 	end
 end
 local function pop(H)
-	local heap, hf, hg = H.id, H.f, H.g
+	local heap, hf, hg, hc = H.id, H.f, H.g, H.c
 	local n = #heap
-	heap[1], hf[1], hg[1] = heap[n], hf[n], hg[n]
-	heap[n], hf[n], hg[n] = nil, nil, nil
+	heap[1], hf[1], hg[1], hc[1] = heap[n], hf[n], hg[n], hc[n]
+	heap[n], hf[n], hg[n], hc[n] = nil, nil, nil, nil
 	n = n - 1
 	local i = 1
 	while true do
@@ -604,42 +650,80 @@ local function pop(H)
 		if l <= n and (hf[l] < hf[m] or (hf[l] == hf[m] and hg[l] > hg[m])) then m = l end
 		if r <= n and (hf[r] < hf[m] or (hf[r] == hf[m] and hg[r] > hg[m])) then m = r end
 		if m == i then break end
-		heap[m], heap[i], hf[m], hf[i], hg[m], hg[i] = heap[i], heap[m], hf[i], hf[m], hg[i], hg[m]
+		heap[m], heap[i], hf[m], hf[i], hg[m], hg[i], hc[m], hc[i] = heap[i], heap[m], hf[i], hf[m], hg[i], hg[m], hc[i], hc[m]
 		i = m
 	end
 end
 
--- The search over the cells' surfaces: W's next node expanded (W: the walk's state); nil while a tile is being
--- loaded, the goal's id when it is the node, else true
+-- The search over the cells' surfaces (T.Walk's header: the graph and what a step costs). What a way costs is
+-- counted in half cells run and half cells swum, whole numbers (kept as one: run * HALVES + swum), and its
+-- seconds are worked out from the two counts alone: ways of the same counts have the same seconds to the last
+-- bit, whatever order their steps came in, so the search's ties are exact (seconds summed step by step differ
+-- in their last bits between equal ways, and the search then opens every one of them: the whole rectangle
+-- between two places on open ground). W.hr, W.hs: a half cell's seconds run and swum; W.mr, W.ms: which of the
+-- two the estimate counts in (1 and 0: the faster).
+local HALVES = 2 ^ 26
+-- a way of run and swum half cells to surface ord of cell (x, y), from the node being expanded (fall: by a
+-- drop): kept, and opened, when it is the fastest to it yet
+local function relax(W, x, y, ord, run, swum, fall)
+	local id = node(x, y, ord)
+	local g = W.g
+	local ng = run * W.hr + swum * W.hs
+	local old = g[id]
+	if old and old <= ng then return end
+	g[id], W.parent[id] = ng, fall and -W.id or W.id
+	local m = 2 * (abs(x - W.egx) + abs(y - W.egy))
+	push(W.heap, id, (run + m * W.mr) * W.hr + (swum + m * W.ms) * W.hs, ng, run * HALVES + swum)
+end
+-- the half cells run of a cell's half on surface ord of cell (x, y), in tile t: 1 on ground, 0 swum
+local function runs(t, x, y, ord) return byte(t.b, t.kat + t.first[cellOf(x, y)] + ord) == GROUND and 1 or 0 end
+
+-- W's next node expanded (W: the walk's state); nil while a tile is being loaded or unpacked (one tile's
+-- slice a call), the goal's id when it is the node, else true. A node is expanded with the fastest way to it:
+-- one opened with a slower way since found faster is let go (the estimate is consistent, so no node is found
+-- faster after it is expanded, and none is kept apart as closed).
 local function expand(W, more)
 	local inst, d, H = W.inst, W.d, W.heap
 	local id = H.id[1]
 	local gx, gy, ord = unnode(id)
+	-- its tile, and those of the cells beside it where they are other tiles'
 	local t = tileAt(inst, d, gx, gy, more)
-	local tu = t and tileAt(inst, d, gx - 1, gy, more)
-	local tv = tu and tileAt(inst, d, gx, gy - 1, more)
-	if not tv then return nil end
+	if not t then return nil end
+	local i, j = gx % 128, gy % 128
+	local tu, tv, nu, nv = t, t, t, t   -- the tiles of the cells before along u and v, and after
+	if i == 0 then tu = tileAt(inst, d, gx - 1, gy, more) elseif i == 127 then nu = tileAt(inst, d, gx + 1, gy, more) end
+	if not (tu and nu) then return nil end
+	if j == 0 then tv = tileAt(inst, d, gx, gy - 1, more) elseif j == 127 then nv = tileAt(inst, d, gx, gy + 1, more) end
+	if not (tv and nv) then return nil end
+	local gs, counts = H.g[1], H.c[1]
 	pop(H)
-	local g, closed, parent, fell = W.g, W.closed, W.parent, W.fell
-	if closed[id] then return true end
-	closed[id] = true
+	if W.g[id] ~= gs then return true end
 	W.job.expanded = W.job.expanded + 1
 	if gx == W.egx and gy == W.egy and W.goals[ord] then return id end
 	if t.empty then return true end
-	local function relax(nb, cost, isFall)
-		if closed[nb] then return end
-		local ng = g[id] + cost
-		if not g[nb] or ng < g[nb] then
-			g[nb], parent[nb], fell[nb] = ng, id, isFall
-			local nx, ny = unnode(nb)
-			push(H, nb, ng + abs(nx - W.egx) + abs(ny - W.egy), ng)
-		end
-	end
+	W.id = id
+	local run0 = floor(counts / HALVES)
+	local swum0 = counts - run0 * HALVES
 	local c = cellOf(gx, gy)
 	local s0, b = t.first[c], t.b
 	local s = s0 + ord
-	for r = t.ou[s] + 1, t.ou[s] + byte(b, t.cu + s) do relax(node(gx + 1, gy, byte(b, t.o + r)), 1) end
-	for r = t.ov[s] + 1, t.ov[s] + byte(b, t.cv + s) do relax(node(gx, gy + 1, byte(b, t.vo + r)), 1) end
+	-- to a cell beside it: its own half cell, then the other's
+	local own = byte(b, t.kat + s) == GROUND and 1 or 0
+	local run, swum = run0 + own, swum0 + 1 - own
+	if not nu.empty then
+		for r = t.ou[s] + 1, t.ou[s] + byte(b, t.cu + s) do
+			local o = byte(b, t.o + r)
+			local on = runs(nu, gx + 1, gy, o)
+			relax(W, gx + 1, gy, o, run + on, swum + 1 - on)
+		end
+	end
+	if not nv.empty then
+		for r = t.ov[s] + 1, t.ov[s] + byte(b, t.cv + s) do
+			local o = byte(b, t.vo + r)
+			local on = runs(nv, gx, gy + 1, o)
+			relax(W, gx, gy + 1, o, run + on, swum + 1 - on)
+		end
+	end
 	-- the surfaces of the cells before that step to this one
 	for way = 1, 2 do
 		local t2 = way == 1 and tu or tv
@@ -652,7 +736,8 @@ local function expand(W, more)
 				local s2 = f2 + o2
 				for r = offs[s2] + 1, offs[s2] + byte(b2, cnts + s2) do
 					if byte(b2, ords + r) == ord then
-						relax(node(px, py, o2), 1)
+						local on = byte(b2, t2.kat + s2) == GROUND and 1 or 0
+						relax(W, px, py, o2, run + on, swum + 1 - on)
 						break
 					end
 				end
@@ -666,25 +751,29 @@ local function expand(W, more)
 			if r0 then
 				for r = r0 + 1, r0 + byte(b, t.ci + s0 + o2) do
 					local o3 = byte(b, t.io + r)
-					if o2 == ord then relax(node(gx, gy, o3), 0) elseif o3 == ord then relax(node(gx, gy, o2), 0) end
+					if o2 == ord then relax(W, gx, gy, o3, run0, swum0) elseif o3 == ord then relax(W, gx, gy, o2, run0, swum0) end
 				end
 			end
 		end
 	end
+	-- its drops: the cells between its top's and its landing's, run
 	for r = t.of[s] + 1, t.of[s] + byte(b, t.cf + s) do
 		local w, k = byte(b, t.fw + r), byte(b, t.fs + r)
 		local way, far = WAYS[floor(w / 16) + 1], w % 16 + 1
 		local lx, ly = floor((gx * 4 + floor(k / 4) + way[1] * far) / 4), floor((gy * 4 + k % 4 + way[2] * far) / 4)
-		relax(node(lx, ly, byte(b, t.fo + r)), abs(lx - gx) + abs(ly - gy), true)
+		relax(W, lx, ly, byte(b, t.fo + r), run0 + 2 * (abs(lx - gx) + abs(ly - gy)), swum0, true)
 	end
 	return true
 end
 
--- The way through the samples of the surfaces the search found (W.path, cell by cell): layer i is surface i's
--- samples, each with the fewest samples walked to it from the start's (dist) and the sample it was come to from
--- (from: in its own layer, or -1 - the sample of the layer before); a layer is settled over its surface's own
--- steps, then carried on to the next by the steps (or drops) that join the two. One layer a call: nil while a
--- tile is being loaded, true when the last is settled.
+-- The way through the samples of the surfaces the search found (W.path, cell by cell, from the way's end back to
+-- its start, as the search's own trace gives it: the surface after surface i is i - 1; W.fall[i]: surface i is
+-- come to by a drop): layer i is surface i's samples, each with the least a body takes to it from the start's
+-- sample (dist: samples by the seconds a yard, so a sample run is W.sr and one swum W.ss; a step between two
+-- surfaces half a sample of each; a drop its samples run) and the sample it was come to from (from: in its own
+-- layer, or -1 - the sample of the layer before); a layer is settled over its surface's own steps, then
+-- carried on to the next by the steps (or drops) that join the two. W.ground[i]: whether surface i is ground.
+-- One layer a call: nil while a tile is being loaded, true when the last is settled.
 local function better(dist, from, k, dk, f)
 	if not dist[k] or dk < dist[k] then
 		dist[k], from[k] = dk, f
@@ -699,6 +788,9 @@ local function settle(W, more)
 	local c = cellOf(gx, gy)
 	local s = t.first[c] + ord
 	local dist, from = W.dist[i], W.from[i]
+	local ground = byte(t.b, t.kat + s) == GROUND
+	local cost = ground and W.sr or W.ss
+	W.ground[i] = ground
 	if not W.settled then
 		local changed = true
 		while changed do
@@ -706,26 +798,31 @@ local function settle(W, more)
 			for k = 0, 15 do
 				local dk = dist[k]
 				if dk then
-					if k < 12 and own(t, s, k, 1) and better(dist, from, k + 4, dk + 1, k) then changed = true end
-					if k >= 4 and own(t, s, k - 4, 1) and better(dist, from, k - 4, dk + 1, k) then changed = true end
-					if k % 4 < 3 and own(t, s, k, 2) and better(dist, from, k + 1, dk + 1, k) then changed = true end
-					if k % 4 > 0 and own(t, s, k - 1, 2) and better(dist, from, k - 1, dk + 1, k) then changed = true end
+					if k < 12 and own(t, s, k, 1) and better(dist, from, k + 4, dk + cost, k) then changed = true end
+					if k >= 4 and own(t, s, k - 4, 1) and better(dist, from, k - 4, dk + cost, k) then changed = true end
+					if k % 4 < 3 and own(t, s, k, 2) and better(dist, from, k + 1, dk + cost, k) then changed = true end
+					if k % 4 > 0 and own(t, s, k - 1, 2) and better(dist, from, k - 1, dk + cost, k) then changed = true end
 				end
 			end
 		end
 		W.settled = true
 	end
-	if i == #path then return true end
-	local nx, ny, nord = unnode(path[i + 1])
+	if i == 1 then return true end
+	local nx, ny, nord = unnode(path[i - 1])
+	local t2 = tileAt(inst, d, nx, ny, more)
+	if not t2 then return nil end
+	local a2 = t2.first[cellOf(nx, ny)] + nord
+	-- over to the next surface: half a sample of each
+	local over = (cost + (byte(t2.b, t2.kat + a2) == GROUND and W.sr or W.ss)) / 2
 	local nd, nf = {}, {}
 	local b = t.b
-	if W.fell[path[i + 1]] then
+	if W.fall[i - 1] then
 		for r = t.of[s] + 1, t.of[s] + byte(b, t.cf + s) do
 			local w, k = byte(b, t.fw + r), byte(b, t.fs + r)
 			if dist[k] and byte(b, t.fo + r) == nord then
 				local way, far = WAYS[floor(w / 16) + 1], w % 16 + 1
 				local lx, ly = gx * 4 + floor(k / 4) + way[1] * far, gy * 4 + k % 4 + way[2] * far
-				if floor(lx / 4) == nx and floor(ly / 4) == ny then better(nd, nf, (lx % 4) * 4 + ly % 4, dist[k] + far, -1 - k) end
+				if floor(lx / 4) == nx and floor(ly / 4) == ny then better(nd, nf, (lx % 4) * 4 + ly % 4, dist[k] + far * W.sr, -1 - k) end
 			end
 		end
 	elseif nx == gx and ny == gy then
@@ -742,9 +839,9 @@ local function settle(W, more)
 								local k2 = way == 1 and k + 4 or k + 1
 								-- (this surface's node at k to the next's at k2, or the next's at k from this one's at k2)
 								if turn == 1 then
-									if dist[k] then better(nd, nf, k2, dist[k] + 1, -1 - k) end
+									if dist[k] then better(nd, nf, k2, dist[k] + over, -1 - k) end
 								elseif dist[k2] then
-									better(nd, nf, k, dist[k2] + 1, -1 - k2)
+									better(nd, nf, k, dist[k2] + over, -1 - k2)
 								end
 							end
 						end
@@ -755,15 +852,12 @@ local function settle(W, more)
 	else
 		local way = nx ~= gx and 1 or 2
 		local fwd = nx + ny > gx + gy
-		local t2, a, other = t, s, nord
-		if not fwd then
-			t2 = tileAt(inst, d, nx, ny, more)
-			if not t2 then return nil end
-			a, other = t2.first[cellOf(nx, ny)] + nord, ord
-		end
-		local b2 = t2.b
+		-- (kept by the cell further back: this one's going on, the next's coming back)
+		local tk, a, other = t, s, nord
+		if not fwd then tk, a, other = t2, a2, ord end
+		local b2 = tk.b
 		local r0, cnt, ords, bits
-		if way == 1 then r0, cnt, ords, bits = t2.ou[a], byte(b2, t2.cu + a), t2.o, t2.ub else r0, cnt, ords, bits = t2.ov[a], byte(b2, t2.cv + a), t2.vo, t2.vb end
+		if way == 1 then r0, cnt, ords, bits = tk.ou[a], byte(b2, tk.cu + a), tk.o, tk.ub else r0, cnt, ords, bits = tk.ov[a], byte(b2, tk.cv + a), tk.vo, tk.vb end
 		for r = r0 + 1, r0 + cnt do
 			if byte(b2, ords + r) == other then
 				for e = 0, 3 do
@@ -771,218 +865,268 @@ local function settle(W, more)
 						-- the far edge's sample e of the cell further back, the near edge's of the one further on
 						local far, near = way == 1 and 12 + e or e * 4 + 3, way == 1 and e or e * 4
 						if fwd then
-							if dist[far] then better(nd, nf, near, dist[far] + 1, -1 - far) end
+							if dist[far] then better(nd, nf, near, dist[far] + over, -1 - far) end
 						elseif dist[near] then
-							better(nd, nf, far, dist[near] + 1, -1 - near)
+							better(nd, nf, far, dist[near] + over, -1 - near)
 						end
 					end
 				end
 			end
 		end
 	end
-	W.dist[i + 1], W.from[i + 1], W.layer, W.settled = nd, nf, i + 1, false
+	W.dist[i - 1], W.from[i - 1], W.layer, W.settled = nd, nf, i - 1, false
 	return "on"
+end
+
+-- The straightening. W.pts: the way's points from its end back to its start (as they are traced), each { ix,
+-- iy (its sample), u, v (where it is, in samples: the sample's middle, the places themselves at the two ends),
+-- o (its surface), ground, drop (come to by a drop from the point before it in the way, the next here) };
+-- W.cuts: the indices of those come to by a drop, ascending; W.ran, W.swam: the way's own length from each point
+-- to its end, in samples, apart over ground and over water (a step from a point to the next crosses the edge
+-- between their two samples, each part on its own point's surface, measured as a ray's stretches are; a drop
+-- adds nothing: no stretch straightened spans one).
+-- A pull goes along the points one way (dir: 1 from the way's end, -1 from its start), a stretch between drops
+-- at a time: from each corner the next is the furthest point of the stretch whose straight line a body walks
+-- and takes no longer than the way's own stretch to it, found by halving (lo, hi: how many points on).
+local function look(W, p, a, j, more)
+	local R = p.ray
+	if not p.sent then
+		local A, B = W.pts[a], W.pts[j]
+		R.set[1], R.n, R.w[1], R.wn = A.o, 1, B.o, 1
+		send(R, W.inst, W.d, A.u, A.v, A.ix, A.iy, B.u, B.v, B.ix, B.iy, true)
+		p.sent = true
+	end
+	local s = march(R, more)
+	if s == nil then return nil end
+	p.sent = false
+	return s
+end
+local function newPull(at, last, dir, cut) return { at = at, last = last, dir = dir, c = cut, seconds = 0, corners = { at }, ray = ray() } end
+-- the way's own stretch between points k and j, run and swum
+local function between(W, k, j) return abs(W.ran[j] - W.ran[k]), abs(W.swam[j] - W.swam[k]) end
+local function pullSome(W, p, more)
+	local pts, dir = W.pts, p.dir
+	while p.at ~= p.last do
+		if not more() then return false end
+		local k, cut = p.at, W.cuts[p.c]
+		if cut and (dir > 0 and k or k - 1) == cut then
+			-- a drop: its stretch, run
+			local A, B = pts[k], pts[k + dir]
+			local ux, uy = B.u - A.u, B.v - A.v
+			p.seconds = p.seconds + sqrt(ux * ux + uy * uy) * SS * W.sr
+			p.corners[#p.corners + 1] = k + dir
+			p.at, p.c = k + dir, p.c + dir
+		elseif not p.lo then
+			-- the stretch's far end: the next drop's point, else the pull's last; the next point is the way's own
+			local far = dir > 0 and (cut or p.last) or (cut and cut + 1 or p.last)
+			p.lo, p.hi, p.tried = 1, (far - k) * dir, false
+			p.run, p.swim = between(W, k, k + dir)
+		elseif p.hi > p.lo then
+			local n = p.tried and floor((p.lo + p.hi + 1) / 2) or p.hi
+			local j = k + dir * n
+			local s = look(W, p, k, j, more)
+			if s == nil then return false end
+			local R = p.ray
+			local run, swum = between(W, k, j)
+			if s and R.run * W.sr + R.swim * W.ss <= run * W.sr + swum * W.ss then
+				p.lo, p.run, p.swim = n, R.run, R.swim
+			else
+				p.hi = n - 1
+			end
+			p.tried = true
+		else
+			p.seconds = p.seconds + (p.run * W.sr + p.swim * W.ss) * SS
+			p.at = k + dir * p.lo
+			p.corners[#p.corners + 1] = p.at
+			p.lo, p.hi = nil, nil
+		end
+	end
+	return true
+end
+
+-- A walk's work while more(): true when it is done. Each stage goes on from where it stopped, none longer
+-- between two askings of more() than its own unit (a tile's slice, a component, a node, a layer, a ray's 16
+-- samples, 64 points).
+local function step(W, more)
+	local job, inst = W.job, W.inst
+	while true do
+		local stage = W.stage
+		if stage == "maps" then
+			local m = T.WalkMaps(inst)
+			if m == nil or W.start.c ~= W.goal.c then
+				W.stage = "done"
+				return true
+			end
+			if m == true then return false end
+			W.d, W.stage = m, "ends"
+		elseif stage == "ends" then
+			local ts = tileAt(inst, W.d, W.sgx, W.sgy, more)
+			if not ts then return false end
+			local te = tileAt(inst, W.d, W.egx, W.egy, more)
+			if not te then return false end
+			local starts, on, comps, ends, want = {}, {}, {}, {}, {}
+			local cs, ce = cellOf(W.sgx, W.sgy), cellOf(W.egx, W.egy)
+			W.nstarts = standing(ts, cs, W.sk, W.start.z, starts)
+			for x = 1, W.nstarts do comps[comp(ts, ts.first[cs] + starts[x])] = true end
+			for x = 1, standing(te, ce, W.ek, W.goal.z, on) do
+				local c = comp(te, te.first[ce] + on[x])
+				ends[on[x]], want[c] = c, true
+			end
+			W.starts, W.ends, W.want, W.reach, W.stage = starts, ends, want, reaching(comps), "reach"
+		elseif stage == "reach" then
+			if not reachSome(W.d, W.reach, W.want, more) then return false end
+			W.goals = {}
+			local any = false
+			for o, c in pairs(W.ends) do
+				if W.reach.got[c] then W.goals[o], any = true, true end
+			end
+			W.reach = nil
+			if not any then
+				W.stage = "done"
+				return true
+			end
+			local m = 2 * (abs(W.sgx - W.egx) + abs(W.sgy - W.egy))
+			for x = 1, W.nstarts do
+				local id = node(W.sgx, W.sgy, W.starts[x])
+				W.g[id] = 0
+				push(W.heap, id, m * (W.mr * W.hr + W.ms * W.hs), 0, 0)
+			end
+			W.stage = "search"
+		elseif stage == "search" then
+			if not more() then return false end
+			if #W.heap.id == 0 then
+				W.stage = "done"
+				return true
+			end
+			local got = expand(W, more)
+			if got == nil then return false end
+			if got ~= true then
+				job.searched = W.g[got]
+				W.path, W.fall, W.heap, W.g, W.stage = { got }, {}, nil, nil, "trace"
+			end
+		elseif stage == "trace" then
+			-- back from the goal's surface along what each was come to from (a drop's: less than 0)
+			local path, fall, parent = W.path, W.fall, W.parent
+			while true do
+				local n = #path
+				local from = parent[path[n]]
+				if not from then break end
+				fall[n] = from < 0
+				path[n + 1] = from < 0 and -from or from
+				if n % 256 == 0 and not more() then return false end
+			end
+			local n = #path
+			W.parent = nil
+			W.dist, W.from, W.ground, W.layer, W.settled = { [n] = { [W.sk] = 0 } }, { [n] = {} }, {}, n, false
+			W.stage = "samples"
+		elseif stage == "samples" then
+			if not more() then return false end
+			local got = settle(W, more)
+			if got == nil then return false end
+			if got == true then
+				W.pts, W.cuts, W.ran, W.swam, W.layer, W.k, W.stage = {}, {}, { 0 }, { 0 }, 1, W.ek, "points"
+			end
+		elseif stage == "points" then
+			-- back from the goal's sample: the way's points, each a sample of a surface, and the way's own
+			-- length from each to its end
+			local pts, cuts, ran, swam, path = W.pts, W.cuts, W.ran, W.swam, W.path
+			local i, k = W.layer, W.k
+			while k do
+				local n = #pts + 1
+				local gx, gy, ord = unnode(path[i])
+				local f = W.from[i][k]
+				local p = { ix = gx * 4 + floor(k / 4), iy = gy * 4 + k % 4, o = ord, ground = W.ground[i] }
+				p.u, p.v = p.ix + 0.5, p.iy + 0.5
+				if n == 1 then p.u, p.v = W.X1, W.Y1 end
+				if not f then p.u, p.v = W.X0, W.Y0 end
+				pts[n] = p
+				local q = pts[n - 1]
+				if q then
+					local r, w = ran[n - 1], swam[n - 1]
+					if not q.drop then
+						-- where the line from this point to the next leaves this one's sample: the edge between the two
+						local ex, ey
+						if q.ix ~= p.ix then
+							ex = q.ix > p.ix and q.ix or p.ix
+							ey = p.v + (ex - p.u) * (q.v - p.v) / (q.u - p.u)
+						else
+							ey = q.iy > p.iy and q.iy or p.iy
+							ex = p.u + (ey - p.v) * (q.u - p.u) / (q.v - p.v)
+						end
+						local l1 = sqrt((ex - p.u) * (ex - p.u) + (ey - p.v) * (ey - p.v))
+						local l2 = sqrt((q.u - ex) * (q.u - ex) + (q.v - ey) * (q.v - ey))
+						if p.ground then r = r + l1 else w = w + l1 end
+						if q.ground then r = r + l2 else w = w + l2 end
+					end
+					ran[n], swam[n] = r, w
+				end
+				if f and f < 0 then
+					if W.fall[i] then
+						p.drop = true
+						cuts[#cuts + 1] = n
+					end
+					i, k = i + 1, -1 - f
+				else
+					k = f
+				end
+				if n % 64 == 0 and k and not more() then
+					W.layer, W.k = i, k
+					return false
+				end
+			end
+			W.dist, W.from, W.ground, W.path, W.fall = nil, nil, nil, nil, nil
+			local n = #pts
+			W.pulls = { newPull(n, 1, -1, #cuts), newPull(1, n, 1, 1) }
+			W.stage = "pull"
+		elseif stage == "pull" then
+			if not pullSome(W, W.pulls[1], more) or not pullSome(W, W.pulls[2], more) then return false end
+			-- the faster of the two; its corners in the way's order
+			local f, b = W.pulls[1], W.pulls[2]
+			W.pull = b.seconds < f.seconds and b or f
+			W.at, W.out, W.pulls, W.stage = 0, {}, nil, "path"
+		elseif stage == "path" then
+			local pts, pull, out = W.pts, W.pull, W.out
+			local corners = pull.corners
+			local m = #corners
+			if m == 1 then
+				-- both places in one sample of one surface: straight
+				local p = pts[1]
+				local ux, uy = W.X1 - W.X0, W.Y1 - W.Y0
+				job.seconds = sqrt(ux * ux + uy * uy) * SS * (p.ground and W.sr or W.ss)
+				out[1], out[2] = { o = p.o }, { o = p.o }
+			else
+				for x = W.at + 1, m do
+					local i = corners[pull.dir < 0 and x or m + 1 - x]
+					local p = pts[i]
+					out[x] = { x = p.u * SS, y = p.v * SS, u = p.u, v = p.v, o = p.o, drop = W.was == i + 1 and p.drop or nil }
+					W.was, W.at = i, x
+					if x % 64 == 0 and x < m and not more() then return false end
+				end
+				job.seconds = pull.seconds
+			end
+			-- the ends where the places are, to the last digit
+			local first, last = out[1], out[#out]
+			first.x, first.y, first.u, first.v = W.start.x, W.start.y, W.X0, W.Y0
+			last.x, last.y, last.u, last.v = W.goal.x, W.goal.y, W.X1, W.Y1
+			job.path, W.stage = out, "done"
+			return true
+		else
+			return true
+		end
+	end
 end
 
 function T.Walk(from, to, speeds)
 	local job = { expanded = 0 }
-	local inst = from.c
 	local X0, Y0, X1, Y1 = from.x / SS, from.y / SS, to.x / SS, to.y / SS
 	local six, siy, eix, eiy = floor(X0), floor(Y0), floor(X1), floor(Y1)
-	local sgx, sgy = floor(six / 4), floor(siy / 4)
-	local sk, ek = (six % 4) * 4 + siy % 4, (eix % 4) * 4 + eiy % 4
-	local W = { job = job, inst = inst, egx = floor(eix / 4), egy = floor(eiy / 4), heap = { id = {}, f = {}, g = {} },
-		g = {}, parent = {}, fell = {}, closed = {} }
-	local starts, nstarts, ends, reach
-	local stage = "maps"
-	local pts, pull, pulls
-
-	-- the corners, a stretch between drops at a time: from each corner the next is the furthest point of the way
-	-- in sight (a binary search over the stretch's points); done from each end of the way, the shorter kept. A
-	-- pull is along seq (the points' indices in either order), drop[k] whether seq[k] to seq[k + 1] is a drop.
-	local function point(i)
-		if i == 1 then return X0, Y0 end
-		if i == #pts then return X1, Y1 end
-		return pts[i].ix + 0.5, pts[i].iy + 0.5
-	end
-	-- the seconds of the straight walk from point a to point j, false when there is none, nil to be gone on with
-	local function look(p, a, j, more)
-		local R = p.ray
-		if not p.sent then
-			local ax, ay = point(a)
-			local bx, by = point(j)
-			R.set[1], R.n, R.w[1], R.wn = pts[a].o, 1, pts[j].o, 1
-			send(R, inst, W.d, ax, ay, pts[a].ix, pts[a].iy, bx, by, pts[j].ix, pts[j].iy, speeds)
-			p.sent = true
-		end
-		local s = march(R, more)
-		if s == nil then return nil end
-		p.sent = false
-		return s and R.seconds
-	end
-	local function newPull(seq, drop) return { seq = seq, drop = drop, k = 1, seconds = 0, corners = { seq[1] }, ray = ray() } end
-	local function pullSome(p, more)
-		local seq, drop = p.seq, p.drop
-		while p.k < #seq do
-			if not more() then return false end
-			local k = p.k
-			if drop[k] then
-				local ax, ay = point(seq[k])
-				local bx, by = point(seq[k + 1])
-				p.seconds = p.seconds + sqrt((bx - ax) ^ 2 + (by - ay) ^ 2) * SS / speeds.run
-				p.corners[#p.corners + 1] = seq[k + 1]
-				p.k = k + 1
-			elseif not p.lo then
-				local last = k + 1
-				while last < #seq and not drop[last] do last = last + 1 end
-				-- (the next point of the way is a step away: in sight)
-				local s = look(p, seq[k], seq[k + 1], more)
-				if s == nil then return false end
-				p.lo, p.loS, p.hi = k + 1, s, last
-			elseif p.hi > p.lo then
-				local j = p.tried and floor((p.lo + p.hi + 1) / 2) or p.hi
-				local s = look(p, seq[k], seq[j], more)
-				if s == nil then return false end
-				if s then p.lo, p.loS = j, s else p.hi = j - 1 end
-				p.tried = true
-			else
-				p.seconds = p.seconds + p.loS
-				p.corners[#p.corners + 1] = seq[p.lo]
-				p.k, p.lo, p.hi, p.tried = p.lo, nil, nil, nil
-			end
-		end
-		return true
-	end
-
-	function job.Step(more)
-		while true do
-			if stage == "maps" then
-				local m = T.WalkMaps(inst)
-				if m == nil or from.c ~= to.c then
-					stage = "done"
-					return true
-				end
-				if m == true then return false end
-				W.d, stage = m, "ends"
-			elseif stage == "ends" then
-				local ts = tileAt(inst, W.d, sgx, sgy, more)
-				local te = ts and tileAt(inst, W.d, W.egx, W.egy, more)
-				if not te then return false end
-				starts, ends = {}, {}
-				nstarts = standing(ts, cellOf(sgx, sgy), sk, from.z, starts)
-				local comps, on = {}, {}
-				for x = 1, nstarts do comps[comp(ts, ts.first[cellOf(sgx, sgy)] + starts[x])] = true end
-				for x = 1, standing(te, cellOf(W.egx, W.egy), ek, to.z, on) do ends[on[x]] = comp(te, te.first[cellOf(W.egx, W.egy)] + on[x]) end
-				reach, stage = reaching(comps), "reach"
-			elseif stage == "reach" then
-				local want = {}
-				for _, c in pairs(ends) do want[c] = true end
-				if not reachSome(W.d, reach, want, more) then return false end
-				W.goals = {}
-				local any = false
-				for o, c in pairs(ends) do
-					if reach.got[c] then W.goals[o], any = true, true end
-				end
-				reach = nil
-				if not any then
-					stage = "done"
-					return true
-				end
-				for x = 1, nstarts do
-					local id = node(sgx, sgy, starts[x])
-					W.g[id] = 0
-					push(W.heap, id, abs(sgx - W.egx) + abs(sgy - W.egy), 0)
-				end
-				stage = "search"
-			elseif stage == "search" then
-				if not more() then return false end
-				if #W.heap.id == 0 then
-					stage = "done"
-					return true
-				end
-				local got = expand(W, more)
-				if got == nil then return false end
-				if got ~= true then
-					local back, id = {}, got
-					while id do
-						back[#back + 1] = id
-						id = W.parent[id]
-					end
-					W.path = {}
-					for i = #back, 1, -1 do W.path[#W.path + 1] = back[i] end
-					job.cells = W.g[got]
-					W.heap, W.g, W.closed, W.parent = nil, nil, nil, nil
-					W.dist, W.from, W.layer, W.settled = { { [sk] = 0 } }, { {} }, 1, false
-					stage = "samples"
-				end
-			elseif stage == "samples" then
-				if not more() then return false end
-				local got = settle(W, more)
-				if got == nil then return false end
-				if got == true then
-					-- back from the goal's sample: the way's points, each a sample of a surface
-					local back, i, k = {}, #W.path, ek
-					while k do
-						local gx, gy, ord = unnode(W.path[i])
-						local f = W.from[i][k]
-						back[#back + 1] = { ix = gx * 4 + floor(k / 4), iy = gy * 4 + k % 4, o = ord,
-							drop = f and f < 0 and W.fell[W.path[i]] == true or nil }
-						if f and f < 0 then i, k = i - 1, -1 - f else k = f end
-					end
-					pts = {}
-					for x = #back, 1, -1 do pts[#pts + 1] = back[x] end
-					W.dist, W.from = nil, nil
-					if #pts == 1 then
-						pull, stage = { seconds = 0, corners = { 1, 1 }, ray = ray() }, "one"
-					else
-						local fwd, rev, fd, bd = {}, {}, {}, {}
-						for x = 1, #pts do
-							fwd[x], rev[x] = x, #pts + 1 - x
-							if x < #pts then fd[x], bd[x] = pts[x + 1].drop == true, pts[#pts + 1 - x].drop == true end
-						end
-						pulls = { newPull(fwd, fd), newPull(rev, bd) }
-						stage = "pull"
-					end
-				end
-			elseif stage == "one" then
-				-- within one sample: straight
-				local R = pull.ray
-				if not pull.sent then
-					R.set[1], R.n, R.wn = pts[1].o, 1, 0
-					send(R, inst, W.d, X0, Y0, six, siy, X1, Y1, eix, eiy, speeds)
-					pull.sent = true
-				end
-				local s = march(R, more)
-				if s == nil then return false end
-				pull.seconds, stage = R.seconds, "pulled"
-			elseif stage == "pull" then
-				if not pullSome(pulls[1], more) or not pullSome(pulls[2], more) then return false end
-				local f, b = pulls[1], pulls[2]
-				if b.seconds < f.seconds then
-					local corners = {}
-					for i = #b.corners, 1, -1 do corners[#corners + 1] = b.corners[i] end
-					b.corners = corners
-					f = b
-				end
-				pull, stage = f, "pulled"
-			elseif stage == "pulled" then
-				job.seconds, job.path = pull.seconds, {}
-				for k, i in ipairs(pull.corners) do
-					local u, v = point(i)
-					local prev = pull.corners[k - 1]
-					job.path[#job.path + 1] = { x = u * SS, y = v * SS, u = u, v = v, o = pts[i].o,
-						drop = prev and i == prev + 1 and pts[i].drop or nil }
-				end
-				-- the ends where the places are, to the last digit (the corners' are samples' middles)
-				local first, last = job.path[1], job.path[#job.path]
-				first.x, first.y, first.u, first.v, last.x, last.y, last.u, last.v = from.x, from.y, X0, Y0, to.x, to.y, X1, Y1
-				stage = "done"
-				return true
-			else
-				return true
-			end
-		end
-	end
+	local hr, hs = CS / 2 / speeds.run, CS / 2 / speeds.swim
+	local W = { job = job, inst = from.c, start = from, goal = to, stage = "maps", X0 = X0, Y0 = Y0, X1 = X1, Y1 = Y1,
+		sgx = floor(six / 4), sgy = floor(siy / 4), egx = floor(eix / 4), egy = floor(eiy / 4),
+		sk = (six % 4) * 4 + siy % 4, ek = (eix % 4) * 4 + eiy % 4,
+		sr = 1 / speeds.run, ss = 1 / speeds.swim, hr = hr, hs = hs, mr = hr <= hs and 1 or 0, ms = hr <= hs and 0 or 1,
+		heap = { id = {}, f = {}, g = {}, c = {} }, g = {}, parent = {} }
+	function job.Step(more) return step(W, more) end
 	return job
 end
 
@@ -1001,10 +1145,12 @@ local function stands(a, out, more)
 end
 
 -- the one sight and the one furthest point being looked for: asked again of the same places, gone on with
-local S = { ray = ray() }
+-- (as a ray's, their fields are there from the start and never nil)
+local S = { ray = ray(), sent = false, c = false, ax = false, ay = false, az = false, bx = false, by = false, bo = false }
 function T.Sight(a, b, more)
-	if not (S.sent and S.c == a.c and S.ax == a.x and S.ay == a.y and S.az == a.z and S.bx == b.x and S.by == b.y and S.bo == b.o) then
-		S.c, S.ax, S.ay, S.az, S.bx, S.by, S.bo, S.sent = a.c, a.x, a.y, a.z, b.x, b.y, b.o, false
+	local az, bo = a.z or false, b.o or false
+	if not (S.sent and S.c == a.c and S.ax == a.x and S.ay == a.y and S.az == az and S.bx == b.x and S.by == b.y and S.bo == bo) then
+		S.c, S.ax, S.ay, S.az, S.bx, S.by, S.bo, S.sent = a.c, a.x, a.y, az, b.x, b.y, bo, false
 	end
 	local R = S.ray
 	if not S.sent then
@@ -1023,7 +1169,9 @@ function T.Sight(a, b, more)
 	return s
 end
 
-local F = { ray = ray(), leg = ray(), set = {}, lx = {}, ly = {}, lt = {}, la = {}, ln = {}, ls = {} }
+local F = { ray = ray(), leg = ray(), set = {}, lx = {}, ly = {}, lt = {}, la = {}, ln = {}, ls = {},
+	phase = false, p = false, q = false, c = false, ax = false, ay = false, az = false, d = false, n = 0, X = 0, Y = 0,
+	ix = 0, iy = 0, pu = 0, pv = 0, eu = 0, ev = 0, k = 0, t = 0, vx = false, vy = false }
 -- the leg's sample k written down: where it is and the surfaces the leg walks there
 local function note(k, L)
 	F.lx[k], F.ly[k] = L.ix, L.iy
@@ -1032,8 +1180,9 @@ local function note(k, L)
 	for x = 1, L.n do F.ls[at + x] = L.set[x] end
 end
 function T.Furthest(a, p, q, more)
-	if not (F.phase and F.p == p and F.q == q and F.c == a.c and F.ax == a.x and F.ay == a.y and F.az == a.z) then
-		F.p, F.q, F.c, F.ax, F.ay, F.az, F.phase = p, q, a.c, a.x, a.y, a.z, "stand"
+	local az = a.z or false
+	if not (F.phase and F.p == p and F.q == q and F.c == a.c and F.ax == a.x and F.ay == a.y and F.az == az) then
+		F.p, F.q, F.c, F.ax, F.ay, F.az, F.phase = p, q, a.c, a.x, a.y, az, "stand"
 	end
 	local L, R = F.leg, F.ray
 	while true do
@@ -1041,12 +1190,12 @@ function T.Furthest(a, p, q, more)
 		if phase == "stand" then
 			local d, n, X, Y, ix, iy = stands(a, F.set, more)
 			if d == nil then
-				F.phase = nil
+				F.phase = false
 				return false
 			end
 			if d == true or not n then return nil end
 			if n == 0 then
-				F.phase = nil
+				F.phase = false
 				return false, "nowhere"
 			end
 			F.d, F.n, F.X, F.Y, F.ix, F.iy, F.phase = d, n, X, Y, ix, iy, "from"
@@ -1076,7 +1225,7 @@ function T.Furthest(a, p, q, more)
 			else
 				if s then note(k, L) end
 				F.lt[k] = L.tt
-				F.t, F.vx, F.vy, F.phase = L.tt, nil, nil, "aim"
+				F.t, F.vx, F.vy, F.phase = L.tt, false, false, "aim"
 			end
 		elseif phase == "aim" then
 			-- the line from a to the leg's point at t, in the leg's sample k, on the leg's surfaces there; turned
@@ -1093,8 +1242,9 @@ function T.Furthest(a, p, q, more)
 			local s = march(R, more)
 			if s == nil then return nil end
 			if s then
-				F.phase = nil
-				return F.t, F.vx and F.vx * SS, F.vy and F.vy * SS
+				F.phase = false
+				if F.vx then return F.t, F.vx * SS, F.vy * SS end
+				return F.t
 			end
 			-- turned back to the nearer end of the edge that stopped it: where the line from a through that end
 			-- meets the leg (a + s r = p + u e), the furthest such short of t
@@ -1117,15 +1267,15 @@ function T.Furthest(a, p, q, more)
 				while k > 0 and F.lt[k - 1] >= best do k = k - 1 end
 				F.t, F.vx, F.vy, F.k = best, vx, vy, k
 			elseif t == 0 then
-				F.phase = nil
+				F.phase = false
 				return false
 			elseif behind or k == 0 then
 				-- the edge hides the leg back to its start, or the leg's first sample is all that is left: p itself
-				F.t, F.vx, F.vy, F.k = 0, nil, nil, 0
+				F.t, F.vx, F.vy, F.k = 0, false, false, 0
 			else
 				-- no end of an edge to turn about short of here (the line came to the leg's sample on none of the
 				-- leg's surfaces, or was stopped past the leg): back to where the leg comes into this sample
-				F.t, F.vx, F.vy, F.k = F.lt[k - 1], nil, nil, k - 1
+				F.t, F.vx, F.vy, F.k = F.lt[k - 1], false, false, k - 1
 			end
 			F.phase = "aim"
 		end
