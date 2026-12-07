@@ -27,6 +27,8 @@ use crate::message::Msg;
 use crate::jobs::{Sender, COMPACT};
 use crate::{data::notes_file, hook::NOTES_CAP};
 
+pub(crate) mod engine;
+
 // Opus by default: Sonnet is quicker and gets chords, bars and multi-step requests
 // wrong too often. `run ... agent=sonnet` trades back.
 pub const DEFAULT_MODEL: &str = "opus";
