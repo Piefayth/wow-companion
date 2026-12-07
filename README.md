@@ -67,7 +67,7 @@ with the mouse.
 * Push to talk: the agent
 * Tap push to talk: opens the Companion window
 * Push to talk + L1 / L2 / R1 / R2: separate conversations
-* Push to talk + L2+R2: quick agent (faster model, for chat and links)
+* Push to talk + L2+R2: a sixth conversation
 * Push to talk + L1+R1: dictation, no agent, into the chat box. With Simple
   Controller: Keyboard, into the focused text box instead; with Simple
   Controller: Wheels, on the channel picked with the right stick

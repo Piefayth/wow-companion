@@ -267,9 +267,10 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
   DLLs) under `%LOCALAPPDATA%\wow-companion\bin`, so `cargo build` works while it runs.
   **Conversation slots**: a chord (L1, L2, R1, R2 by default) held with the talk button sends
   the request to that slot's own conversation (files and commands use the key, the player sees
-  the name they gave it); slots run side by side. **L2+R2 by default is Quick**
-  (`agent::QUICK_SLOT`): Sonnet at low effort, 12 turns, a trimmed export. L1+R1 by default
-  is dictation into chat. Only the main conversation can `look`.
+  the name they gave it); slots run side by side; L2+R2 by default is a sixth (key `quick`).
+  Each slot's engine and model are its own in settings.toml (`agent_cli_<key>`,
+  `agent_model_<key>`). L1+R1 by default is dictation into chat. Only the main conversation
+  can `look`.
 - **For players: `wow-companion start`** (the setup window's Start with Windows): a watcher
   with a tray icon starts `run` hidden when Wow.exe appears; the companion exits cleanly when
   the game closes (only when the watcher started it), and a crash is restarted at most 3 times
@@ -295,8 +296,8 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
   that reads the item tables itself). **Blizzard's auction data**: Nothing kept past 30 days (Blizzard's terms);
   the player's client key is `%LOCALAPPDATA%\wow-companion\blizzard.toml`, never the repo.
 - The conversation survives restarts (`%LOCALAPPDATA%\wow-companion\thread.txt`; delete it to
-  start fresh). The agent's rules are `agent/rules.md` (and `agent/quick.md` for Quick; its
-  first section names the topic files in `agent/`), read at every request: an edit applies at
+  start fresh). The agent's rules are `agent/rules.md` (its first section names the topic
+  files in `agent/`), read at every request: an edit applies at
   the next request, with no build.
 
 ## The channel

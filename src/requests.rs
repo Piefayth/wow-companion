@@ -3,7 +3,7 @@
 //! companion's own `note` and `ponder`, a scan's wake).
 
 use std::{fs, io, path::{Path, PathBuf}, sync::Mutex, thread, time::{Duration, Instant}};
-use crate::{agent, channel::{post, send}, context::agent_context_for, crash::failed, typed::{asked, conversation}, jobs, lifecycle::{leaving, Delivering, Following}, modules};
+use crate::{agent, channel::{post, send}, context::agent_context, crash::failed, typed::{asked, conversation}, jobs, lifecycle::{leaving, Delivering, Following}, modules};
 use wow_companion_voice as voice;
 use crate::message::{job_entry, Line, Msg};
 
@@ -245,7 +245,7 @@ pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line:
     // start the agent before announcing ourselves: the announcement costs a bell
     // wait, the agent costs several seconds, and they may as well run together
     voice::mark(&format!("agent starting [{}]", session.slot));
-    let context = agent_context_for(addons, &session.slot);
+    let context = agent_context(addons);
     // what you cancelled after the agent had it is in its conversation; it
     // must know those words were withdrawn (told at the next request, not a
     // compaction, whose message is the command alone)
@@ -401,7 +401,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
                 }
                 let next = crate::runs::after_thinking(lead)
                     .map(|said| with_brief(&slot, said))
-                    .and_then(|said| session.start(lead, run.round + 1, &said, agent_context_for(addons, &slot)));
+                    .and_then(|said| session.start(lead, run.round + 1, &said, agent_context(addons)));
                 run = match next {
                     Ok(next) if jobs::set_pid(&slot, next.pid) => next,
                     Ok(next) => {
@@ -517,7 +517,7 @@ pub(crate) fn think(addons: &Path, spoken: &str, keep: Option<&Path>) -> io::Res
     let mut session = agent::Session::scratch();
     session.setup = agent::setup(addons);
     let started = Instant::now();
-    let context = agent_context_for(addons, &session.slot);
+    let context = agent_context(addons);
     // a run of its own, with no job: its folder goes when it is done
     let id = jobs::now_ms() as u64;
     let run = session.start(id, 0, &crate::jobs::Sender::Player.said(spoken), context)?;

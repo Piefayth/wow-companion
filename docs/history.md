@@ -973,7 +973,10 @@ header. The stories its rules carried, kept here:
   (2026-11-11). The slot bells became the channel on 2026-11-11, replacing the message bells
   (`m1`..`m8`, polled every 0.5 s) and the catch-up bells; the one inbox, on 256 slots of its
   own, replaced the slots' own inboxes on 2026-11-14.
-- Quick runs on Sonnet at low effort: Haiku was too weak (the player, 2026-11-10).
+- Quick runs on Sonnet at low effort: Haiku was too weak (the player, 2026-11-10). Quick's
+  mode (its rules, model, turns and trimmed export) went on 2026-12-07, once each slot chose
+  its own engine and model in settings.toml: "that's sort of vestigial" (the player); L2+R2
+  is an ordinary conversation, still keyed `quick`.
 - The agent's model and effort: Opus at medium, measured against low and high (2026-11-22, above).
 - Strategy lists in the agents' wakes: L2 stopped at the dip list it was handed (2026-11-30), the
   player's "a more featureful box"; the terms for designing for the agents date from that day.

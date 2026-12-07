@@ -59,28 +59,12 @@ pub(crate) fn sections<'a>(context: &'a str, wanted: &[&str]) -> Vec<(&'a str, V
     kept
 }
 
-/// The quick conversation's export: what chat, links and buttons need, so the
-/// prompt is a fraction of the size and the answer comes sooner.
-pub(crate) const QUICK_SECTIONS: &[&str] = &["character", "bags", "bag contents", "skills", "macros", "capabilities", "blocked"];
-
 pub(crate) fn agent_context(addons: &Path) -> Option<String> {
-    agent_context_for(addons, "")
-}
-
-pub(crate) fn agent_context_for(addons: &Path, slot: &str) -> Option<String> {
     let context = saved_string(addons, "context").ok()?;
     let stamp = context.lines().next().unwrap_or_default();
     let mut out = vec![stamp.to_string()];
-    // every section the export writes is the agent's (Export.lua decides); the
-    // quick conversation takes its few
-    if slot == wow_companion_voice::Slot::Quick.key() {
-        for (name, lines) in sections(&context, QUICK_SECTIONS) {
-            out.push(format!("== {name} =="));
-            out.extend(lines.iter().map(|line| line.to_string()));
-        }
-    } else {
-        out.extend(context.lines().skip(1).filter(|line| !line.trim().is_empty()).map(str::to_string));
-    }
+    // every section the export writes is the agent's (Export.lua decides)
+    out.extend(context.lines().skip(1).filter(|line| !line.trim().is_empty()).map(str::to_string));
     out.push("== lua errors ==".to_string());
     out.push(lua_errors(addons));
     // the profile is in the agent's system prompt (agent.rs appended_prompt)

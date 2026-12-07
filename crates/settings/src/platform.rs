@@ -393,7 +393,7 @@ pub fn claude() -> io::Result<PathBuf> {
 /// bare name. A process's PATH is a copy taken when what started it started: one
 /// installed since (on the user's PATH in the registry, as installers put it) is not in
 /// it until a new sign-in, and a companion started by the watcher, started by the tray
-/// at sign-in, did not find `agy` installed that day (2026-12-07). So the PATH the
+/// at sign-in, did not find an agent CLI installed that day (2026-12-07). So the PATH the
 /// user's environment holds now (the user's own, then the machine's) is searched after
 /// the process's own.
 pub fn find_program(name: &str) -> Option<PathBuf> {

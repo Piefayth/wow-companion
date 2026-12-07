@@ -162,7 +162,7 @@ pub const BUTTONS: [Press; 17] = [
 ];
 
 /// The keys on an Xbox pad: Guide (WoW ignores it) and the shoulders, LT+RT
-/// Quick and LB+RB dictation.
+/// `quick` and LB+RB dictation.
 pub const KEYS: super::Defaults = {
     const L1: (Press, &str) = (Press { byte: 1, mask: 0x01 }, "PADLSHOULDER");
     const R1: (Press, &str) = (Press { byte: 1, mask: 0x02 }, "PADRSHOULDER");

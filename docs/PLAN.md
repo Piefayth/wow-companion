@@ -124,8 +124,8 @@ on one file is how replies got lost.
 - **The data strip is the live game-to-PC path** (the player, 2026-11-10;
   replaces "no live pixel channel" of 2026-11-09): colour cells our code draws,
   read by the companion. Reloads stay the path for the full export.
-- **Opus for every conversation; Quick (L2+R2) is Sonnet at low effort** (the
-  player, 2026-11-10: Haiku was too weak).
+- **Opus for every conversation by default**; a slot's engine and model are its own
+  in settings.toml (`agent_cli_<key>`, `agent_model_<key>`).
 - **Conversation slots stay general** (the player, 2026-11-10): never pre-assigned
   a job ("L2 is gear").
 - **No relaunching the game from the PC** (2026-11-10). Measured in Battle.net's log:

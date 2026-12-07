@@ -43,7 +43,7 @@
   "stdin": "<character>\nChanged since your last message: WowCompanion context, 2026-12-01 10:00:00\nSections by line: character 2-3, bags 4-5\n</character>\n\n<player>hello</player>"
  },
  {
-  "appended": "<agent/quick.md>\n\n# This conversation\n\nQuick (key `quick`)\n\n# The player's profile (player/profile.md)\n\n(none yet: player/profile.md does not exist)\n\n# Your notes (<HOME>\\player\\notes-quick.md; never written; cap 4 KB)\n\n(none yet: the file does not exist)\n\n# Their character\n\nThe game's export as of the player's last UI reload, with the Lua errors since the game launched and the integrations installed, is in <COMPANION>\\character-quick.txt. A message that opens with <character> means it changed since your last one and says where each section is: read the sections the request needs.\n\n# Where things are\n\nSETUP\n",
+  "appended": "# This conversation\n\nSix (key `quick`)\n\n# The player's profile (player/profile.md)\n\n(none yet: player/profile.md does not exist)\n\n# Your notes (<HOME>\\player\\notes-quick.md; never written; cap 4 KB)\n\n(none yet: the file does not exist)\n\n# Their character\n\nThe game's export as of the player's last UI reload, with the Lua errors since the game launched and the integrations installed, is in <COMPANION>\\character-quick.txt. A message that opens with <character> means it changed since your last one and says where each section is: read the sections the request needs.\n\n# Where things are\n\nSETUP\n",
   "argv": [
    "--settings",
    "{\"autoMemoryEnabled\":false,\"hooks\":{\"PreCompact\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook precompact\",\"type\":\"command\"}]}],\"PreToolUse\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook background\",\"type\":\"command\"}],\"matcher\":\"Agent|Task|Bash|PowerShell\"},{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook fetch\",\"type\":\"command\"}],\"matcher\":\"WebFetch\"}],\"Stop\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook stop\",\"type\":\"command\"}]}]}}",
@@ -64,16 +64,16 @@
    "--append-system-prompt-file",
    "<COMPANION>\\agent-prompt-quick.md",
    "--effort",
-   "low",
+   "medium",
    "--output-format",
    "stream-json",
    "--verbose",
    "--json-schema",
    "{\"additionalProperties\":false,\"properties\":{\"fresh\":{\"type\":\"boolean\"},\"look\":{\"type\":\"boolean\"},\"say\":{\"type\":\"string\"},\"steps\":{\"items\":{\"additionalProperties\":false,\"properties\":{\"body\":{\"type\":\"string\"},\"code\":{\"type\":\"string\"},\"holds\":{\"type\":\"string\"},\"kind\":{\"enum\":[\"chat\",\"send\",\"macro\",\"press\",\"reload\",\"bar\",\"lua\",\"module\"],\"type\":\"string\"},\"label\":{\"type\":\"string\"},\"macro\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"remove\":{\"type\":\"boolean\"},\"slot\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"times\":{\"type\":\"integer\"},\"what\":{\"enum\":[\"spell\",\"macro\",\"item\",\"empty\"],\"type\":\"string\"}},\"required\":[\"kind\"],\"type\":\"object\"},\"type\":\"array\"}},\"required\":[\"say\",\"steps\"],\"type\":\"object\"}",
    "--model",
-   "sonnet",
+   "opus",
    "--max-turns",
-   "12"
+   "60"
   ],
   "cwd": "<HOME>",
   "env": {
@@ -81,7 +81,7 @@
    "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
    "ENABLE_TOOL_SEARCH": "false",
    "WOW_COMPANION_EXE": "<EXE>",
-   "WOW_COMPANION_ROUND": "turn sonnet",
+   "WOW_COMPANION_ROUND": "turn opus",
    "WOW_COMPANION_SLOT": "quick",
    "WOW_COMPANION_SOURCE_EXE": "<HOME>\\wow-companion.exe"
   },

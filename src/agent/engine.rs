@@ -22,10 +22,9 @@
 //! the dates of what that thread was last told (`rules-seen-`, `notes-seen-` with the
 //! same key). The request is told as the default's is (agent.rs `message`: the character
 //! when it changed, the topic files changed since), with the rules (`agent/rules.md`,
-//! Quick's `agent/quick.md`, `agent/think.md` for a thinking time) and the appended prompt
-//! (the conversation, the profile, its notes, where the character is, the setup) read
-//! afresh for every request; Claude's step limits (12 for Quick, 60 else) bound a round,
-//! which ends out of steps as the default's does; the answer is the `say` plus `steps` the
+//! `agent/think.md` for a thinking time) and the appended prompt (the conversation, the
+//! profile, its notes, where the character is, the setup) read afresh for every request;
+//! Claude's step limit (60) bounds a round, which ends out of steps as the default's does; the answer is the `say` plus `steps` the
 //! game reads (agent.rs `schema` and `spoken`). A compaction goes to an engine that
 //! `compacts`, and is refused, saying so, by one that does not.
 //!
@@ -173,10 +172,7 @@ pub(super) fn start(session: &mut Session, chosen: Chosen, job: u64, round: u32,
     let seen = key(name, &session.slot);
     let message = session.message(said, context, thread.is_some(), &seen)?;
     let rules = wow_companion_settings::home().join("agent");
-    let quick = session.slot == super::QUICK_SLOT;
-    let quick_rules = rules.join("quick.md");
-    let appended = super::appended_prompt(&session.slot, &seen, quick.then_some(quick_rules.as_path()), &session.setup)?;
-    let turns = if quick { super::QUICK_TURNS } else { super::TURNS };
+    let appended = super::appended_prompt(&session.slot, &seen, &session.setup)?;
     let turn = |folder: &Path, exe: &Path| -> io::Result<(Command, String)> {
         chosen.engine.start(&Turn {
             slot: &session.slot,
@@ -186,7 +182,7 @@ pub(super) fn start(session: &mut Session, chosen: Chosen, job: u64, round: u32,
             appended: &appended,
             message: &message,
             thinking: false,
-            turns,
+            turns: super::TURNS,
             folder,
             exe,
         })
@@ -199,7 +195,7 @@ pub(super) fn start(session: &mut Session, chosen: Chosen, job: u64, round: u32,
 pub(super) fn start_thinking(session: &mut Session, chosen: Chosen, job: u64, said: &str) -> io::Result<Run> {
     let rules = wow_companion_settings::home().join("agent").join("think.md");
     let seen = key(chosen.engine.name(), &session.slot);
-    let appended = super::appended_prompt(&session.slot, &seen, None, &session.setup)?;
+    let appended = super::appended_prompt(&session.slot, &seen, &session.setup)?;
     let turn = |folder: &Path, exe: &Path| -> io::Result<(Command, String)> {
         chosen.engine.start(&Turn {
             slot: &session.slot,
@@ -467,7 +463,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         std::fs::create_dir_all(&own.local).unwrap();
         std::fs::create_dir_all(own.home.join("addon").join("WowCompanion")).unwrap();
         std::fs::create_dir_all(own.home.join("agent")).unwrap();
-        for rules in ["rules.md", "quick.md", "think.md"] {
+        for rules in ["rules.md", "think.md"] {
             std::fs::copy(wow_companion_settings::home().join("agent").join(rules), own.home.join("agent").join(rules)).unwrap();
         }
         let path = std::env::join_paths([own.bin.clone(), node.parent().unwrap().to_path_buf()]).unwrap();
@@ -495,10 +491,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let block = text.split("<<<PIN\n").nth(1).and_then(|rest| rest.split("PIN>>>").next()).unwrap_or_else(|| {
             panic!("the child recorded nothing: {text}\n{}", String::from_utf8_lossy(&out.stderr))
         });
-        // Quick's rules go in as the file holds them, whatever they say by then
-        let quick = std::fs::read_to_string(own.home.join("agent").join("quick.md")).unwrap();
         let names = [
-            (quick, "<agent/quick.md>"),
             (std::env::current_exe().unwrap().display().to_string(), "<EXE>"),
             (own.local.join("wow-companion").display().to_string(), "<COMPANION>"),
             (own.home.display().to_string(), "<HOME>"),
@@ -519,9 +512,10 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
 
     /// A conversation on no other engine is `claude -p` exactly as before engines were
     /// added: its arguments, environment, folder, stdin and appended system prompt, for a
-    /// fresh Main, a resumed Quick and a thinking time. `default_runs.json` was recorded
+    /// fresh Main, a resumed `quick` and a thinking time. `default_runs.json` was recorded
     /// from origin/main's agent.rs (a7d3d82c) by this test's child, before any engine
-    /// code existed; it is never rewritten from the code under test. Needs node on PATH.
+    /// code existed, and `quick`'s start again when that slot's mode went (it runs as any
+    /// conversation now); it is never rewritten to make engine code pass. Needs node on PATH.
     #[cfg(windows)]
     #[test]
     fn the_default_slot_runs_claude_exactly_as_before() {

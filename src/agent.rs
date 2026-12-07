@@ -1,5 +1,5 @@
 //! Turning what you said into what the addon will do. The agent's rules are
-//! `agent/rules.md` (Quick's `agent/quick.md` on top of them), its system prompt.
+//! `agent/rules.md`, its system prompt.
 //!
 //! Routed through headless `claude -p` rather than the API: no key to manage, it
 //! draws on the signed-in subscription, and its file tools suit a channel that is
@@ -37,10 +37,6 @@ pub(crate) mod engine;
 // wrong too often. `run ... agent=sonnet` trades back.
 pub const DEFAULT_MODEL: &str = "opus";
 
-/// The quick conversation (L2+R2 with the talk button): chat, links, profession
-/// links, a button to press. A faster model at low effort, few turns, a trimmed
-/// export, and agent/quick.md on top of the rules.
-pub const QUICK_SLOT: &str = wow_companion_voice::Slot::Quick.key();
 /// Where a conversation compacts by itself inside a request: this percent of the
 /// model's window (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE).
 const AUTOCOMPACT_PCT: u64 = 20;
@@ -64,11 +60,9 @@ const ROUND_ENV: &str = "WOW_COMPANION_ROUND";
 /// deferred WebSearch or WebFetch cost a round trip to load, 17 times.
 const TOOLS: [&str; 12] =
     ["Task", "Bash", "PowerShell", "Read", "Edit", "Write", "Glob", "Grep", "WebFetch", "WebSearch", "SendMessage", "ListAgents"];
-const QUICK_MODEL: &str = "sonnet";
-const QUICK_TURNS: &str = "12";
 
 // Real work (researching and installing an addon, restarting the game, changing
-// the addon) takes many tool calls; a quick answer still takes one.
+// the addon) takes many tool calls; a short answer still takes one.
 const TURNS: &str = "60";
 
 /// The answer's shape, as one line: an npm install's claude.cmd is a batch file, and
@@ -277,17 +271,13 @@ fn notes_age(slot: &str, notes: &std::path::Path) -> Option<String> {
     Some(format!("last rewritten {age} ago; this is request {requests} of this conversation since"))
 }
 
-/// The system prompt's second half, written for each run: Quick's own rules,
-/// which conversation this is (its name as the player gave it, and its key),
-/// the player's profile, the conversation's notes, and where their character is.
+/// The system prompt's second half, written for each run: which conversation this
+/// is (its name as the player gave it, and its key), the player's profile, the
+/// conversation's notes, and where their character is.
 /// The CLI takes one file to append. `seen`: whose `notes-seen` file counts the requests
 /// (the conversation's, or its thread's on another engine, engine.rs).
-fn appended_prompt(slot: &str, seen: &str, quick: Option<&std::path::Path>, setup: &str) -> io::Result<std::path::PathBuf> {
+fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path::PathBuf> {
     let mut text = String::new();
-    if let Some(quick) = quick {
-        text.push_str(&std::fs::read_to_string(quick)?);
-        text.push_str("\n\n");
-    }
     text.push_str(&format!(
         "# This conversation\n\n{} (key `{}`)\n\n",
         crate::settings_page::name(slot),
@@ -457,28 +447,26 @@ impl Session {
         if let Some(thread) = &self.thread {
             claude.args(["--resume", thread]);
         }
-        // The rules (agent/rules.md; Quick's agent/quick.md, the profile and where
-        // the character is appended) go out on every request, read by the CLI from
+        // The rules (agent/rules.md; the profile and where the character is
+        // appended) go out on every request, read by the CLI from
         // the files, unrecorded: an edit applies at the next request, with no
         // build. With the default snapshot a resumed conversation keeps the rules
         // it began with and silently ignores new ones (measured).
         let rules = wow_companion_settings::home().join("agent");
         claude.arg("--system-prompt-file").arg(rules.join("rules.md")).args(["--system-prompt-snapshot", "off"]);
-        let quick = self.slot == QUICK_SLOT;
-        let quick_rules = rules.join("quick.md");
-        claude.arg("--append-system-prompt-file").arg(appended_prompt(&self.slot, &self.slot, quick.then_some(quick_rules.as_path()), &self.setup)?);
+        claude.arg("--append-system-prompt-file").arg(appended_prompt(&self.slot, &self.slot, &self.setup)?);
         // measured on 22 past requests replayed at each (2026-11-22): high answered
         // no better than medium and took 86 s to its 48 (median); low was no faster
         // and answered worse. Named, not left to the CLI's default.
-        claude.args(["--effort", if quick { "low" } else { "medium" }]);
-        let model = if quick { QUICK_MODEL } else if self.model.is_empty() { DEFAULT_MODEL } else { &self.model };
+        claude.args(["--effort", "medium"]);
+        let model = if self.model.is_empty() { DEFAULT_MODEL } else { &self.model };
         claude
             // streamed, so the player sees what it is doing; the last event is
             // the same result the plain json format would have printed
             .args(["--output-format", "stream-json", "--verbose"])
             .args(["--json-schema", &schema()])
             .args(["--model", model])
-            .args(["--max-turns", if quick { QUICK_TURNS } else { TURNS }])
+            .args(["--max-turns", TURNS])
             // who writes a journal entry (tools/journal.py)
             .env(ROUND_ENV, format!("turn {model}"));
         crate::runs::start(job, &self.slot, round, false, claude, &message)
@@ -524,7 +512,7 @@ impl Session {
             .arg(rules.join("think.md"))
             .args(["--system-prompt-snapshot", "off"])
             .arg("--append-system-prompt-file")
-            .arg(appended_prompt(&self.slot, &self.slot, None, &self.setup)?)
+            .arg(appended_prompt(&self.slot, &self.slot, &self.setup)?)
             .args(["--effort", "high", "--model", model, "--max-turns", TURNS])
             .args(["--output-format", "stream-json", "--verbose"])
             .args(["--json-schema", &schema()])

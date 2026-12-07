@@ -28,7 +28,7 @@ const NAMES: [(&str, &str, &str); 6] = [
     ("l2", "name_l2", "Three"),
     ("r1", "name_r1", "Four"),
     ("r2", "name_r2", "Five"),
-    ("quick", "name_quick", "Quick"),
+    ("quick", "name_quick", "Six"),
 ];
 const NAME_MAX: usize = 16;
 
@@ -269,13 +269,13 @@ mod tests {
         let mut file = Settings::default();
         assert_eq!(named(&file, ""), "Main");
         assert_eq!(named(&file, "l2"), "Three");
-        assert_eq!(named(&file, "quick"), "Quick");
+        assert_eq!(named(&file, "quick"), "Six");
         rename(&mut file, "name_l2", "  Trading \"| \"house\"\n").unwrap();
         assert_eq!(named(&Settings::parse(&file.render()), "l2"), "Trading house");
         rename(&mut file, "name_r1", "A name far too long for a tab").unwrap();
         assert_eq!(named(&file, "r1"), "A name far too l");
         assert!(rename(&mut file, "name_main", "trading HOUSE").is_err(), "another's name");
-        assert!(rename(&mut file, "name_l1", "Quick").is_err(), "another's default");
+        assert!(rename(&mut file, "name_l1", "Six").is_err(), "another's default");
         assert!(rename(&mut file, "name_say", "Chat").is_err(), "dictation is no conversation");
         // empty, or the default, gives the default back and leaves nothing in the file
         rename(&mut file, "name_l2", "").unwrap();

@@ -56,7 +56,7 @@ and their DLLs, and the empty folders player/ and models/.
 - `WowCompanion_Walk1_8` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_9` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 
-## Agent (12)
+## Agent (11)
 
 - agent/addons.md
 - agent/auction.md
@@ -66,7 +66,6 @@ and their DLLs, and the empty folders player/ and models/.
 - agent/gear.md
 - agent/money.md
 - agent/profession-plans.md
-- agent/quick.md
 - agent/rules.md
 - agent/think.md
 - agent/trading.md

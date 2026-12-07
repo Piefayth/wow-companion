@@ -321,7 +321,7 @@ pub enum Slot {
     L2,
     R1,
     R2,
-    /// the fast agent (L2+R2 by default)
+    /// L2+R2 by default
     Quick,
     /// the words go straight to the chat box, no agent (L1+R1 by default)
     Dictation,
@@ -390,7 +390,7 @@ impl Event<'_> {
 /// names, set by pressing them on the game's settings page (`BINDING`): pad
 /// buttons, keys or mouse buttons. On the two pad layouts we know they default
 /// to minus (Guide on an Xbox pad), which WoW ignores, the shoulders, L2+R2
-/// Quick and L1+R1 dictation; with no controller (`pad=` unset) they wait to be
+/// `quick` and L1+R1 dictation; with no controller (`pad=` unset) they wait to be
 /// pressed there. We cannot consume the input, so anything the game binds on
 /// those buttons fires too.
 ///
@@ -860,7 +860,7 @@ mod slot_tests {
 
     #[test]
     fn the_biggest_chord_held_picks_and_a_tie_goes_to_the_first() {
-        // a DualSense's defaults: the shoulders, L2+R2 Quick, L1+R1 dictation
+        // a DualSense's defaults: the shoulders, L2+R2 `quick`, L1+R1 dictation
         let keys = Keys::read(&[], Some((0x054c, 0x0ce6))).unwrap();
         let button = |name: &str| keys.chords.iter().find(|(slot, _)| slot.key() == name).unwrap().1.presses[0];
         let (l1, l2, r1, r2) = (button("l1"), button("l2"), button("r1"), button("r2"));

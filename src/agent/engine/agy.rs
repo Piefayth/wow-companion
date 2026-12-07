@@ -539,7 +539,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         fs::create_dir_all(&dir).unwrap();
         println!("streams in {}", dir.display());
         fs::write(dir.join("rules.md"), "You are a test of the WoW Companion's agent. Answer in the schema; keep `say` short.").unwrap();
-        fs::write(dir.join("appended.md"), "# This conversation\n\nQuick (key `quick`)").unwrap();
+        fs::write(dir.join("appended.md"), "# This conversation\n\nSix (key `quick`)").unwrap();
         for turns in ["12", "1"] {
             let folder = dir.join(format!("round-{turns}"));
             fs::create_dir_all(&folder).unwrap();

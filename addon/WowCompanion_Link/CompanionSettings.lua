@@ -175,7 +175,7 @@ local BUTTON_ROWS = {
 	conversation("l2", "Held with the talk button, talks to %s."),
 	conversation("r1", "Held with the talk button, talks to %s."),
 	conversation("r2", "Held with the talk button, talks to %s."),
-	conversation("quick", "Held with the talk button, asks %s: fast, for chat, links and buttons."),
+	conversation("quick", "Held with the talk button, talks to %s."),
 	{ "say", "Dictation", "Held with the talk button, what you say goes into chat as you said it." },
 }
 for i, def in ipairs(BUTTON_ROWS) do

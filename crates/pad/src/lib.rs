@@ -15,7 +15,7 @@
 //! the game, which names them, and stored as what was read plus WoW's names
 //! (`Bound`; docs/proposals/settings-in-game.md). The two layouts we know (Sony's,
 //! the Edge's Fn and back buttons too, and XInput's) default to minus (Guide on
-//! Xbox), the shoulders, L2+R2 Quick and L1+R1 dictation (`bound`); any other pad,
+//! Xbox), the shoulders, L2+R2 `quick` and L1+R1 dictation (`bound`); any other pad,
 //! or none (`pad=` unset: a keyboard-and-mouse player), has nothing set until
 //! pressed. Rumble is the DualSense's output report 0x02, XInputSetState on Xbox.
 
@@ -194,7 +194,7 @@ const SONY_BUTTONS: [Press; 19] = [
 ];
 
 /// The keys on a Sony pad: minus (Create; WoW ignores it) and the shoulders,
-/// L2+R2 Quick and L1+R1 dictation.
+/// L2+R2 `quick` and L1+R1 dictation.
 const SONY_KEYS: Defaults = {
     const L1: (Press, &str) = (Press { byte: 9, mask: 0x01 }, "PADLSHOULDER");
     const R1: (Press, &str) = (Press { byte: 9, mask: 0x02 }, "PADRSHOULDER");
