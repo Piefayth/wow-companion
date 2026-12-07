@@ -22,7 +22,10 @@ Random players, facings and aims, the arrow's one frame after each:
      Bluff, planned again in slices: the needle at Orgrimmar's master, the words the flight; an aim in a
      fight or with no place, planned once out of it; a newer plan's way never overwritten by an older one
      done later; landed (moved on a taxi), planned again: the aim; walking challenges the displayed way;
-     released on a taxi and aimed after landing, one plan
+     released on a taxi and aimed after landing, one plan. While the needle points at the aim itself the
+     words say why after the yards: "planning" from the aim (in a fight too) until a plan answers, "no way"
+     when it found none (kept while a plan from a step on runs), "plan failed" when its walk threw; none once
+     a way is shown
   11. the way drawn (the pins capability's route): the walk from the player along the corners left, the
      flight along its masters' tracks with a mark where it begins; none on a new aim, a taxi (drawn again
      on landing) or a release
@@ -154,7 +157,7 @@ C_Map = {
 """
 
 
-# the walking maps' stand-in: WALK_MODE "none" (no way), "straight" (a straight line at run speed) or
+# the walking maps' stand-in: WALK_MODE "none" (no way), "throw" (an error), "straight" (a straight line at run speed) or
 # "corner" (to the aim by CORNER); Sight by SIGHT_FN, Furthest by FURTHEST_FN; the heights the walks began
 # from kept in FROM_Z
 WALK_STAND_IN = r"""
@@ -163,6 +166,7 @@ function WC.Travel.Walk(from, to, speeds)
     local job = {}
     function job.Step()
         FROM_Z[#FROM_Z + 1] = from.z or false
+        if WALK_MODE == "throw" then error("a walk that throws") end
         if WALK_MODE == "none" or from.c ~= to.c then return true end
         local path = { { x = from.x, y = from.y }, { x = to.x, y = to.y } }
         if WALK_MODE == "corner" and to.x == AIMX and to.y == AIMY then table.insert(path, 2, CORNER) end
@@ -286,7 +290,11 @@ def challenges(lua):
 
 
 def walking_cost():
-    """A warm second on each shipped map, 60 frames at 7 yd/s. Time the real scheduler and planner."""
+    """On the shipped maps, the real scheduler (WC.SLICE a frame), planner and walks timed: from an aim to the
+    first way drawn, across Orgrimmar, to Durotar's coast and to Thunder Bluff (a flight), each with every Horde
+    master of Kalimdor known, the player standing, then the player walking at the aim at 7 yd/s (straight, as
+    the needle points before a way: through what stands there), the words "planning" until the way; then a
+    warm second on each map, 60 frames at 7 yd/s, with no master known."""
     lua = luagame.runtime()
     game(lua)
     addon = os.path.dirname(os.path.dirname(ARROW))
@@ -296,14 +304,96 @@ def walking_cost():
     lua.execute(open(ARROW, encoding="utf-8").read())
     lua.execute(open(os.path.join(addon, "WowCompanion", "Background.lua"), encoding="utf-8").read())
     g = lua.globals()
+    loaded = {"loads": 0, "inflates": 0, "ms": 0.0}
 
     def load(name):
+        t = luagame.cpu_ms()
         file = "Tiles.lua" if "_" in name[len("WowCompanion_Walk"):] else "Map.lua"
         lua.execute(open(os.path.join(addon, name, file), encoding="utf-8").read())
+        loaded["loads"] += 1
+        loaded["ms"] += luagame.cpu_ms() - t
+
+    def inflate(s):
+        t = luagame.cpu_ms()
+        b = zlib.decompress(base64.b64decode(s))
+        loaded["inflates"] += 1
+        loaded["ms"] += luagame.cpu_ms() - t
+        return b
 
     g.WC.Travel.Game = lua.table(AddOnExists=lambda name: os.path.isdir(os.path.join(addon, name)),
-                                 LoadAddOn=load, Inflate=lambda s: zlib.decompress(base64.b64decode(s)),
-                                 Fight=lambda: False)
+                                 LoadAddOn=load, Inflate=inflate, Fight=lambda: False)
+    lua.execute("""
+        local T = WC.Travel
+        WALKED, LOOKED = { n = 0, ms = 0 }, 0
+        local walk, furthest, sight = T.Walk, T.Furthest, T.Sight
+        function T.Walk(...)
+            local job = walk(...)
+            local step = job.Step
+            WALKED.n = WALKED.n + 1
+            function job.Step(more)
+                local t = CPU_MS()
+                local done = step(more)
+                WALKED.ms = WALKED.ms + CPU_MS() - t
+                return done
+            end
+            return job
+        end
+        function T.Furthest(...) local t = CPU_MS() local a, b, c, d = furthest(...) LOOKED = LOOKED + CPU_MS() - t return a, b, c, d end
+        function T.Sight(...) local t = CPU_MS() local a, b = sight(...) LOOKED = LOOKED + CPU_MS() - t return a, b end
+        PLANNED = 0
+        local plan = T.Plan
+        function T.Plan(...) PLANNED = PLANNED + 1 return plan(...) end
+        debugprofilestop = CPU_MS
+        WC.Problem = error
+        -- from (north, west) on Kalimdor to (n, w): the frames to the first way drawn (nil past limit), their
+        -- CPU and the words under the arrow at the frame before it (after the yards), walking at the aim when
+        -- walking
+        function firstWay(north, west, n, w, walking, limit)
+            Maps[3001] = { cont = 1, north0 = n, west0 = w, name = "aim" }
+            local p, runner = Player, Made[#Made]
+            p.cont, p.north, p.west, p.speed, p.facing, p.taxi = 1, north, west, 0, 0, false
+            WALKED.n, WALKED.ms, LOOKED, PLANNED = 0, 0, 0, 0
+            local said
+            local t = CPU_MS()
+            PROVIDED.aim(3001, 0, 0, "aim")
+            for i = 1, limit do
+                if walking and i > 1 then
+                    local dn, dw = n - p.north, w - p.west
+                    local d = math.sqrt(dn * dn + dw * dw)
+                    p.speed = 7
+                    if d > 1 then p.north, p.west = p.north + 7 / 60 * dn / d, p.west + 7 / 60 * dw / d end
+                end
+                ARROW_FRAME:OnUpdate(1/60)
+                if runner:IsShown() then runner:OnUpdate(1/60) end
+                local route = ROUTES[#ROUTES]
+                if route and route.lines then
+                    PROVIDED.release()
+                    return i, CPU_MS() - t, said
+                end
+                said = WORDS:GetText():match("^%d+ yd, (.*)$") or WORDS:GetText()
+            end
+            PROVIDED.release()
+            return nil, CPU_MS() - t, said
+        end
+    """)
+    g.WORDS = [w for w in g.Made.values() if w.kind == "FontString"][0]
+    lua.execute("WowCompanionNavKnown = {}")
+    for n, e in g.WC.Travel.Data.nodes.items():
+        if int(e.c) == 1 and e.side in ("H", "B"):
+            g.WowCompanionNavKnown[n] = True
+    org = g.WC.Travel.Data.nodes[23]
+    for label, (n, w) in (("across Orgrimmar", (1580.0, -4420.0)), ("Durotar's coast", (330.0, -4700.0)),
+                          ("Thunder Bluff", (-1250.0, 60.0))):
+        for walking in (False, True):
+            loaded.update(loads=0, inflates=0, ms=0.0)
+            frames, ms, words = g.firstWay(org.x + 30, org.y + 20, n, w, walking, 6000)
+            assert frames, "%s: no way in 6,000 frames" % label
+            assert words == "planning", "%s: before the way the words said %r" % (label, words)
+            print("first way, %s%s: %d frames (%.1f s at 60 a second), %.0f ms: %d plans, %d walks %.0f ms, "
+                  "looks %.0f ms, %d map loads and %d inflates %.0f ms"
+                  % (label, ", walking" if walking else "", frames, frames / 60, ms, g.PLANNED, g.WALKED.n,
+                     g.WALKED.ms, g.LOOKED, loaded["loads"], loaded["inflates"], loaded["ms"]))
+    lua.execute("WowCompanionNavKnown = {}")
     lua.execute("""
         local plan = WC.Travel.Plan
         local started, finished, cpu = 0, 0, 0
@@ -321,8 +411,6 @@ def walking_cost():
             end
             return job
         end
-        debugprofilestop = CPU_MS
-        WC.Problem = error
         function measure(id)
             local dest = WC.Travel.Data.nodes[id]
             Maps[3000] = { cont=dest.c, north0=dest.x, west0=dest.y, name=dest.name }
@@ -564,7 +652,7 @@ def main():
         shown_heading = needle.heading()
         got = P.facing + (shown_heading if shown_heading is not None else 99)
         off = math.atan2(math.sin(got - want), math.cos(got - want))
-        if not needle.shown or abs(off) > 1e-3 or words.text != "%d yd" % int(yards):
+        if not needle.shown or abs(off) > 1e-3 or words.text != "%d yd, planning" % int(yards):
             problems.append("1 case %d: needle %s, off by %.4f rad, words %r for %.1f yd" % (case, needle.shown, off, words.text, yards))
         if rng.random() < 0.05:
             P.taxi = True
@@ -713,8 +801,9 @@ def main():
         dn, dw = n - G.Player.north, w - G.Player.west
         return abs(((math.atan2(dw, dn) - G.Player.facing - h) + math.pi) % (2 * math.pi) - math.pi) < 1e-3
 
-    def straight():
-        return at(-1100, 30) and words.text == "%d yd" % math.dist((G.Player.north, G.Player.west), (-1100, 30))
+    def straight(why=None):  # pointing at the aim itself: the way (why None), or no way yet and why
+        yards = "%d yd" % math.dist((G.Player.north, G.Player.west), (-1100, 30))
+        return at(-1100, 30) and words.text == (yards + ", " + why if why else yards)
 
     def flight():
         return at(org.x, org.y) and str(words.text).endswith("fly to Thunder Bluff, Mulgore")
@@ -727,11 +816,31 @@ def main():
 
     impl.release()
     impl.aim(3000, 0, 0, "Mulgore")
+    step()
+    if not straight("planning"):
+        problems.append("9 aimed, nothing planned yet: %s" % words.text)
     settle()
-    if not straight():
+    if not straight("no way"):
         problems.append("9 no walking: %s" % words.text)
+    G.Player.north = org.x + 31  # moved: planned again, the last answer said until the next
+    step()
+    if not straight("no way"):
+        problems.append("9 no walking, planning again from a step on: %s" % words.text)
+    settle()
+    G.Player.north = org.x + 30
+    settle()
+    G.WALK_MODE = "throw"
+    impl.aim(3000, 0, 0, "Mulgore")
+    step()
+    lua.execute("assert(not pcall(RunJobs), 'a walk that throws did not')")
+    step()
+    if not straight("plan failed"):
+        problems.append("9 a plan that threw: %s" % words.text)
     G.WALK_MODE = "straight"
     impl.aim(3000, 0, 0, "Mulgore")
+    step()
+    if not straight("planning"):
+        problems.append("9 aimed again, nothing planned yet: %s" % words.text)
     settle()
     if not straight():
         problems.append("9 no node known: %s" % words.text)
@@ -744,7 +853,7 @@ def main():
     G.Fight = True
     impl.aim(3000, 0, 0, "Mulgore")
     settle()
-    if not straight():
+    if not straight("planning"):
         problems.append("9 in a fight: %s" % words.text)
     G.Fight = False
     settle()
@@ -768,7 +877,7 @@ def main():
     G.RunJobs()
     old(1e9)
     step()
-    if flight() or not straight():
+    if flight() or not straight("planning"):
         problems.append("9 an older plan's way taken over the newer: %s" % words.text)
     # landed from a flight: planned again from where it landed
     G.Player.north, G.Player.west = org.x + 30, org.y + 40

@@ -47,7 +47,11 @@
 -- of the continent lists the nodes it knows, whatever their state; away from a master the continents'
 -- maps list every node of both sides, none undiscovered (measured 2026-12-06), so they say nothing.
 -- Until the planner finds a way (or where it finds none: no walking maps, a place on no surface, no walk
--- and flight that reach), the arrow points at the aim itself, and its yards are a straight line's.
+-- and flight that reach), the arrow points at the aim itself, and its yards are a straight line's, said with
+-- why: "planning" until a plan answers (from the aim, a flight map opened or a landing: a way wanted anew),
+-- "no way" when the last plan found none, "plan failed" when it threw (its error a problem, Background's).
+-- The planner keeps each aim's walks between fixed places (a.walked: Plan.lua), so a plan again as the
+-- player moves walks only the walks from where they stand.
 -- The Crown (the player's pick, 2026-12-05): inside a creature's area, a ring of twelve bars round the
 -- needle, each way's as the Compendium gives it (Places.lua's T.Crown through WC.Aim.Crown; the
 -- addon draws, never computes it): a bar as long (five steps) and as warm (WARMTH: cold slate blue,
@@ -226,7 +230,8 @@ local function ring(ways, centre)
 	crown:Show()
 end
 
-local aim -- owns the active search, its completed candidate, the displayed way and its look
+local aim -- owns the active search, its completed candidate, the displayed way and its look; none: why no way
+          -- is shown when a plan answered none (nil: none answered yet, "planning"); walked: Plan.lua's kept walks
 local secret = issecretvalue or function() return false end
 local function known(...)
 	for i = 1, select("#", ...) do
@@ -357,7 +362,7 @@ local function background(a, field, work, reusable)
 		if ok and not done then return false end
 		a[field] = nil
 		if not ok then
-			if reusable then a.looker = nil end
+			if reusable then a.looker = nil else a.none = "plan failed" end
 			error(done, 0)
 		end
 		return true
@@ -405,7 +410,11 @@ end
 local function plan(a, height)
 	if not WC.Travel then C_AddOns.LoadAddOn("WowCompanion_Travel") end
 	local T = WC.Travel
-	if not T then return end
+	if height then a.none = nil end
+	if not T then
+		a.none = "no way"
+		return
+	end
 	local request = {}
 	a.search = request
 	local function go(z)
@@ -420,10 +429,11 @@ local function plan(a, height)
 		a.x, a.y, a.c, a.run, a.swim, a.time = x, y, c, run, swim, now
 		background(a, "search", function(more, pace)
 			local job = T.Plan({ c = c, x = x, y = y, z = z }, { c = a.cont, x = a.north, y = a.west },
-				now, knows, { run = run, swim = swim })
+				now, knows, { run = run, swim = swim }, a.walked)
 			a.scheduled = job.scheduled
 			while not job.Step(more) do coroutine.yield() end
 			a.pending = job.legs and wayOf(job.legs, c, pace) or false
+			a.none = not job.legs and "no way" or nil
 		end)
 	end
 	local H = Harvest
@@ -578,7 +588,7 @@ frame:SetScript("OnUpdate", function()
 	if dn ~= 0 or dw ~= 0 then needle.Turn(math.atan2(dw, dn) - facing) end
 	crown:SetAlpha(1)
 	if crown:IsShown() then turn(facing) end
-	sayYards(yards, to and to.text or nil)
+	if to then sayYards(yards, to.text) else sayYards(yards, aim.none or "planning") end
 end)
 function WC.Arrow.At()
 	if not aim then return nil end
@@ -640,7 +650,7 @@ WC.Provide("nav", "WowCompanion_Nav", {
 		end
 		local north, west = pos:GetXY()
 		local info = C_Map.GetMapInfo(map)
-		aim = { cont = cont, north = north, west = west, where = info and info.name or "", want = true, here = {} }
+		aim = { cont = cont, north = north, west = west, where = info and info.name or "", want = true, here = {}, walked = {} }
 		ring(nil)
 		drawWay(nil)
 		label:SetText(text or "")

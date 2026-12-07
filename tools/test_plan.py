@@ -5,11 +5,15 @@ detour of its own, never shorter): the planner is held to the graph it is given,
 takes, which is the walking maps' (tools/test_walk.py).
   1. no walk: no way, though flights would join the two places
   2. over walking and flights only, 200 random pairs of places on the two continents and random known
-     nodes, each walk a detour: the planner's seconds are Floyd-Warshall's over the same graph, every leg
-     ends later than the one before, the last at the goal, each flight's hops WC.Travel.FlightsFrom's, its
-     walks each a path from where it starts to where it ends, each walk resumed after giving its slice up;
-     and it walks fewer walks than it is offered
-  3. the step slices: a search stopped after every place settled gives the way a search run whole does
+     nodes, each walk a detour (so a walk on from a place walked to is often the faster, which the planner
+     never offers): the planner's seconds are Dijkstra's over the same graph with no walk from a place come
+     to on foot, every leg ends later than the one before, the last at the goal, each flight's hops
+     WC.Travel.FlightsFrom's, its walks each a path from where it starts to where it ends, each walk resumed
+     after giving its slice up; and it walks fewer walks than it is offered
+  3. the step slices: a search stopped after every place settled gives the way a search run whole does; a
+     plan to the same goal from another place, given the first's kept walks, gives the way a plan with none
+     kept does and walks again no walk between two places that are not its start (one left part done by
+     a plan let go goes on where it stopped)
   4. a loop of three stops on one continent (303) with a test timetable: from every stop to every other, at
      times before its phase and through its wrap, the way's end is the first arrival after the first
      departure counted out (or walking, when faster); with no timetable it is no way
@@ -18,6 +22,7 @@ takes, which is the walking maps' (tools/test_walk.py).
   6. a goal inside an instance: the way ends at its entrance, then "enter"; both in the same instance: one
      walk
 """
+import heapq
 import math
 import os
 import random
@@ -48,8 +53,10 @@ def main():
         WALK = %r
         DETOUR, NOWAY, walked = false, false, 0
         function detour(a, b) return 1 + math.abs(math.sin(a.x * 12.9898 + a.y * 78.233 + b.x * 3.17 + b.y * 0.71)) end
+        WALKS = {}
         function walkFn(from, to, speeds)
             walked = walked + 1
+            WALKS[#WALKS + 1] = from.x .. "," .. from.y .. ">" .. to.x .. "," .. to.y
             local job = { calls = 0 }
             function job.Step()
                 -- a walk takes two steps, the first giving the slice up, so the planner resumes it
@@ -77,9 +84,9 @@ def main():
     def legs_of(t):
         return [t[i] for i in range(1, len(t) + 1)] if t else None
 
-    def plan(a, b, known, every=None, now=0):
+    def plan(a, b, known, every=None, now=0, kept=None):
         knows = lua.eval("function(set) return function(n) return set[n] == true end end")(lua.table_from({n: True for n in known}))
-        return legs_of(run(T.Plan(a, b, now, knows, lua.table(run=WALK, swim=WALK)), every))
+        return legs_of(run(T.Plan(a, b, now, knows, lua.table(run=WALK, swim=WALK), kept), every))
 
     def detour(a, b):
         return 1 + abs(math.sin(a[1] * 12.9898 + a[2] * 78.233 + b[1] * 3.17 + b[2] * 0.71))
@@ -104,19 +111,30 @@ def main():
         pts = [a, b] + [nodes[n] for n in sorted(known)]
         names = [None, None] + sorted(known)
         m = len(pts)
-        d = [[math.dist(p[1:], q[1:]) / WALK * detour(p, q) if p != q else 0.0 for q in pts] for p in pts]
+        walk = [[math.dist(p[1:], q[1:]) / WALK * detour(p, q) if p != q else 0.0 for q in pts] for p in pts]
+        fly = [[None] * m for _ in range(m)]
         knowsT = lua.eval("function(set) return function(n) return set[n] == true end end")(lua.table_from({n: True for n in known}))
         for i in range(2, m):
             fl = T.FlightsFrom(names[i], knowsT)
             for j in range(2, m):
                 f = fl[names[j]]
                 if f and f.seconds:
-                    d[i][j] = min(d[i][j], float(f.seconds))
-        for x in range(m):
-            for i in range(m):
-                for j in range(m):
-                    if d[i][x] + d[x][j] < d[i][j]:
-                        d[i][j] = d[i][x] + d[x][j]
+                    fly[i][j] = float(f.seconds)
+        # Dijkstra's over (place, come to on foot): a walk only from the start or a place flown to
+        best = {(0, False): 0.0}
+        heap = [(0.0, 0, False)]
+        while heap:
+            t, i, foot = heapq.heappop(heap)
+            if t > best[(i, foot)]:
+                continue
+            for j in range(m):
+                if j == i:
+                    continue
+                for to, cost in (((j, True), None if foot else walk[i][j]), ((j, False), fly[i][j])):
+                    if cost is not None and t + cost < best.get(to, math.inf):
+                        best[to] = t + cost
+                        heapq.heappush(heap, (t + cost, to[0], to[1]))
+        fastest = min(best.get((1, True), math.inf), best.get((1, False), math.inf))
         before = g.walked
         legs = plan(place(*a), place(*b), known)
         walked += g.walked - before
@@ -125,7 +143,7 @@ def main():
             check("2 no way from %s to %s" % (a, b), False)
             continue
         ends = [float(l.at) for l in legs]
-        check("2 %s to %s: %.2f s, Floyd-Warshall's %.2f" % (a, b, ends[-1], d[0][1]), abs(ends[-1] - d[0][1]) < 1e-6)
+        check("2 %s to %s: %.2f s, Dijkstra's %.2f" % (a, b, ends[-1], fastest), abs(ends[-1] - fastest) < 1e-6)
         check("2 legs not later each", all(x <= y for x, y in zip(ends, ends[1:])))
         last = legs[-1].to
         check("2 the last leg not at the goal", (float(last.x), float(last.y)) == (b[1], b[2]))
@@ -142,6 +160,24 @@ def main():
             sliced = plan(place(*a), place(*b), known, every=2)
             check("3 sliced %s, whole %s" % (sliced and float(sliced[-1].at), ends[-1]),
                   sliced and [float(l.at) for l in sliced] == ends)
+            # kept walks: a plan from a let go part done, then from a, then from a2, all to b
+            kept = lua.table()
+            a2 = (c, rng.uniform(min(xs), max(xs)), rng.uniform(min(ys), max(ys)))
+            knowsK = lua.eval("function(set) return function(n) return set[n] == true end end")(lua.table_from({n: True for n in known}))
+            part = T.Plan(place(*a), place(*b), 0, knowsK, lua.table(run=WALK, swim=WALK), kept)
+            lua.eval("function(job) local n = 0 job.Step(function() n = n + 1 return n < 40 end) end")(part)
+            g.WALKS = lua.table()
+            kept1 = plan(place(*a), place(*b), known, kept=kept)
+            first = set(g.WALKS.values())
+            g.WALKS = lua.table()
+            kept2 = plan(place(*a2), place(*b), known, kept=kept)
+            again = [w for w in g.WALKS.values() if not w.startswith("%s,%s>" % (a2[1], a2[2])) and w in first]
+            fresh = plan(place(*a2), place(*b), known)
+            check("3 kept walks from the first start: %s, none kept %s" % (kept1 and float(kept1[-1].at), ends[-1]),
+                  kept1 and [float(l.at) for l in kept1] == ends)
+            check("3 kept walks from a second start: %s, none kept %s" % (kept2 and float(kept2[-1].at), fresh and float(fresh[-1].at)),
+                  (kept2 and [float(l.at) for l in kept2]) == (fresh and [float(l.at) for l in fresh]))
+            check("3 kept walks walked again: %s" % again, not again)
 
     check("2 walks every walk offered: %d of %d" % (walked, offered), walked < offered / 2)
     lua.execute("DETOUR = false")
@@ -228,7 +264,7 @@ def main():
         print("FAIL", f)
     if FAILS:
         sys.exit("plan: %d failed" % len(FAILS))
-    print("plan: ok (200 random ways equal to Floyd-Warshall's, %d walks walked of %d offered; slices, a loop's waits, instances)" % (walked, offered))
+    print("plan: ok (200 random ways equal to Dijkstra's, %d walks walked of %d offered; slices, a loop's waits, instances)" % (walked, offered))
 
 
 if __name__ == "__main__":
