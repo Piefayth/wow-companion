@@ -550,7 +550,10 @@ frame:SetScript("OnUpdate", function()
 		aim.search, aim.pending, aim.looking, aim.looker = nil, nil, nil, nil
 		if aim.way then aim.way = nil drawWay(nil) end
 	end
-	if UnitOnTaxi("player") then
+	-- hidden on a taxi, and in a battleground or arena (the aim is kept and shows again on leaving:
+	-- the player, 2026-12-07)
+	local _, instance = IsInInstance()
+	if UnitOnTaxi("player") or instance == "pvp" or instance == "arena" then
 		frame:SetAlpha(0)
 		return
 	end
@@ -625,9 +628,15 @@ frame:SetScript("OnEvent", function(_, event)
 		m = info.parentMapID
 	end
 	local grew
+	-- a node listed Unreachable is one Blizzard's flight map hides (FM_FlightPathDataProvider): not
+	-- flown to from here. Every one was saved as known, and the arrow sent the player to a master for a
+	-- flight to Cenarion Hold they did not have (the player, 2026-12-07); each map opened corrects the list.
 	for _, n in ipairs(m and C_TaxiMap.GetAllTaxiNodes(m) or {}) do
-		if known(n.nodeID) and not WowCompanionNavKnown[n.nodeID] then
-			WowCompanionNavKnown[n.nodeID], grew = true, true
+		if known(n.nodeID, n.state) then
+			local can = n.state ~= Enum.FlightPathState.Unreachable or nil
+			if WowCompanionNavKnown[n.nodeID] ~= can then
+				WowCompanionNavKnown[n.nodeID], grew = can, true
+			end
 		end
 	end
 	if grew and aim then aim.want = true end
