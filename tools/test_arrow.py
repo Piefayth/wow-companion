@@ -75,6 +75,8 @@ local function widget(kind)
 			self.coords = c
 		end,
 		SetBlendMode = function(self, m) self.blend = m end,
+		GetFont = function(self) return rawget(self, "face") or "Fonts\FRIZQT__.TTF", rawget(self, "size") or 12, rawget(self, "flags") end,
+		SetFont = function(self, face, size, flags) self.face, self.size, self.flags = face, size, flags end,
 		SetShown = function(self, on) self.shown = on and true or false end,
 		SetScript = function(self, name, fn) self[name] = fn end,
 		RegisterEvent = function() end,

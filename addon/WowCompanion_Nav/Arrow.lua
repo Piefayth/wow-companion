@@ -146,6 +146,11 @@ local label = Style.Font(frame, Style.FONT.caption, Style.LABEL)
 label:SetPoint("TOP", words, "BOTTOM", 0, -2)
 label:SetWidth(WIDE)
 label:SetJustifyH("CENTER")
+-- over the world, not a panel: outlined, or they are lost on bright ground (the player, 2026-12-06)
+for _, fs in ipairs({ words, label }) do
+	local face, size = fs:GetFont()
+	fs:SetFont(face, size, "OUTLINE")
+end
 
 local RING = 150 -- units: the Crown's square, its middle the needle's (its bars from 40 to 70 out)
 local WARMTH = { { 0, 0.42, 0.52, 0.62 }, { 0.35, 0.50, 0.50, 0.48 }, { 0.7, 0.84, 0.58, 0.30 }, { 1, 0.98, 0.82, 0.50 } }
