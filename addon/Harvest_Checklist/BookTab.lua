@@ -6805,7 +6805,7 @@ end
 -- rank, nearest first in each: its spots (where it stands), then its areas and Sure, then Weakly, then
 -- those cells; an area round a spot never takes the arrow off the spot (Lumak's, 2026-12-05). The
 -- guide goes to the nearest place not yet reached this session (by the distance to its edge), and
--- moves on to the next nearest when that one is reached or the thing's nameplate appears there;
+-- moves on to the next nearest when that one is reached;
 -- with none left it lets go, and at once when a record says the player reached the thing (spoke to
 -- it, killed or looted it: REACHED, GD.found) (the player, 2026-12-04, via Dev: aiming at a creature
 -- known only by an area, or one that roams or has several spots, was "not useful": it pointed at an
@@ -6827,8 +6827,7 @@ end
 -- empty; the thing's plate appearing there marks it seen at, never empty; either goes on to the next;
 -- with none, the arrow gives way as above.
 -- When the thing's nameplate appears (NAME_PLATE_UNIT_ADDED with its creature ID, read through
--- Game.lua) a line says it is in view, the moment it is known to be near, and every place within
--- the plates' reach of the player (and T.PLATE) is reached. Lines through WC.Say, once each.
+-- Game.lua) a line says it is in view. Only reaching a place advances the guide.
 local GD = { frame = CreateFrame("Frame") }
 -- a thing's places on its map for the guide
 local function guidePlaces(placed)
@@ -6981,7 +6980,7 @@ function GD.found()
 	GD.stop()
 end
 -- the guide's state again: what is reached, the place to go to, the arrow
-function GD.step()
+function GD.step(inView)
 	local g = GD.cur
 	if not g then return end
 	if not WC.Aim.Holds("compendium", g.key) then
@@ -7023,7 +7022,13 @@ function GD.step()
 		end
 	end
 	-- the hot square gone to, reached
-	if g.heat and here and (px - g.heat.x) ^ 2 + (py - g.heat.y) ^ 2 <= T.WINDOW ^ 2 then g.hot[g.heat.k] = true end
+	if g.heat and here and (px - g.heat.x) ^ 2 + (py - g.heat.y) ^ 2 <= T.WINDOW ^ 2 then
+		if inView then
+			g.seenAt[g.heat.k], g.hot[g.heat.k] = true, nil
+		elseif not g.seenAt[g.heat.k] then
+			g.hot[g.heat.k] = true
+		end
+	end
 	local i = nearest(g, here and px or nil, here and py or nil)
 	if not i then
 		-- every place reached: said once, so a press at the thing itself is never silent
@@ -7077,28 +7082,13 @@ function GD.step()
 		point(g, i, here and px or nil, here and py or nil)
 	end
 end
--- the thing's nameplate appeared: it is in view; the places within the plates' reach are reached
+-- A plate identifies the creature in view. It gives no position for it.
 function GD.plate(unit)
 	local g = GD.cur
 	if not (g and g.npc and R.UnitNpc(unit) == g.npc) then return end
 	say(("%s in view"):format(g.name))
 	g.seen = true
-	if g.heat then
-		-- at its warmest square's ground: on to the next, the square seen at, never notched as empty
-		g.seenAt[g.heat.k], g.heat = true, nil
-		return GD.step()
-	end
-	local pmap, px, py = player()
-	local reach = (tonumber(R.CVar("nameplateMaxDistance") or "") or G.SETTING) + T.PLATE
-	if pmap == g.map and px then
-		for i, p in ipairs(g.places) do
-			if apart(p, px, py) <= reach then g.reached[i] = true end
-		end
-	else
-		g.reached[g.target or 1] = true
-	end
-	g.inside, g.insides = nil, {}
-	GD.step()
+	GD.step(true)
 end
 local since = 0
 local function tick(_, elapsed)

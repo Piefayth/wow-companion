@@ -21,7 +21,7 @@ Random players, facings and aims, the arrow's one frame after each:
      line): no walk, the aim itself; no node known, the aim; a flight map listing Orgrimmar and Thunder
      Bluff, planned again in slices: the needle at Orgrimmar's master, the words the flight; an aim in a
      fight or with no place, planned once out of it; a newer plan's way never overwritten by an older one
-     done later; landed (moved on a taxi), planned again: the aim; walked on one's own feet, no plan;
+     done later; landed (moved on a taxi), planned again: the aim; walking challenges the displayed way;
      released on a taxi and aimed after landing, one plan
   11. the way drawn (the pins capability's route): the walk from the player along the corners left, the
      flight along its masters' tracks with a mark where it begins; none on a new aim, a taxi (drawn again
@@ -32,13 +32,18 @@ Random players, facings and aims, the arrow's one frame after each:
      from it, and the same leg's point moved in place, nothing drawn anew; a new way shown only at its first
      look; any other place, looked at again, the same place, not; out of sight of the way, planned again;
      Harvest's height, when its fix gives one, the start of the walk, nothing planned before it; over a
-     drop, its landing aimed at from its top without a new way, and walked away from its top, a new one
+     drop, its landing aimed at from its top, and walked away from its top, a new search
      (the real T.Walk, T.Sight and T.Furthest under the arrow: tools/test_walk.py); stepped back so that
      no point of the leg under way is in sight: the leg before it, no new way; a look that throws is over
      and the next place looks again
   12. a frame with nothing changed makes nothing (the collector stopped, the Lua heap after the frame what it
      was before) and formats no string; nor does a look from a hair further on along the same leg, the whole
-     yards the same (the frame, the look's background work and the frame after)
+     yards the same (the frame, the look's background work and the frame after, with a search in flight).
+  13. the Compendium's guide at a spot 60 yd away keeps its aim on a nameplate and releases it on arrival.
+  14. carried vs stopping on one's own feet: stopping after walking (was.speed > 0, speed == 0, position changed)
+      never counts as carried and keeps the shown way; moving with speed == 0 across consecutive frames (a boat
+      or lift), a loading screen (LOADING_SCREEN_ENABLED / PLAYER_LEAVING_WORLD to LOADING_SCREEN_DISABLED) and
+      a continent change wipe the way and replan with height.
 The stand-in's conventions are the game's as Providers/Nav.lua's world and here read them (north and west
 yards, facing 0 north growing toward the west, SetRotation counterclockwise): the test holds the arrow to
 them, not them to the game, which only the game can.
@@ -49,6 +54,8 @@ import os
 import random
 import re
 import sys
+import base64
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -79,7 +86,7 @@ local function widget(kind)
 		SetFont = function(self, face, size, flags) self.face, self.size, self.flags = face, size, flags end,
 		SetShown = function(self, on) self.shown = on and true or false end,
 		SetScript = function(self, name, fn) self[name] = fn end,
-		RegisterEvent = function() end,
+		RegisterEvent = function() end, UnregisterAllEvents = function() end,
 		CreateTexture = function() local t = widget("Texture") made[#made + 1] = t return t end,
 		CreateFontString = function() local f = widget("FontString") made[#made + 1] = f return f end,
 	}
@@ -107,7 +114,7 @@ function GetPlayerFacing() return Player.facing end
 function UnitOnTaxi() return Player.taxi end
 Fight = false
 function InCombatLockdown() return Fight end
-function GetServerTime() return 0 end
+function GetServerTime() return Player.time or 0 end
 Clock = 0
 function debugprofilestop() Clock = Clock + 1 return Clock end
 Jobs = {}
@@ -120,7 +127,7 @@ function RunJobs(slice)
 	end
 end
 function WC.Saved(addon, global) _G[global] = _G[global] or {} end
-function GetUnitSpeed() return Player.speed or 0, 7, 0, 4.72 end
+function GetUnitSpeed() return Player.speed or 0, Player.run or 7, 0, 4.72 end
 Enum = { UIMapType = { Continent = 2 } }
 Listed = {} -- the open flight map's nodes
 C_TaxiMap = { GetAllTaxiNodes = function(m)
@@ -186,6 +193,267 @@ def game(lua):
     """The game as the arrow asks it, stood in for in lua (tools/test_walk.py runs the arrow on it too)."""
     luagame.strict(lua)
     lua.execute(STAND_IN)
+
+
+def guide_arrival(lua):
+    """Drive BookTab's guide through its nameplate event, with the real nav provider as its aim."""
+    book = os.path.join(os.path.dirname(HERE), "addon", "Harvest_Checklist", "BookTab.lua")
+    source = open(book, encoding="utf-8").read()
+    guide = source[source.index("local GD = "):source.index("C.BookGuide = GD")]
+    lua.execute("""
+        local C = { Map = function() return { w = 1000, h = 1000 } end }
+        local T, G = { WINDOW = 11.6, PLATE = 5.9 }, { SETTING = 45 }
+        local B = { Apart = function() return {} end }
+        local R = { UnitNpc = function() return 7 end, CVar = function() return "45" end }
+        local FX = { during = function() end }
+        local x = 40
+        local function player() return 3000, x, 100 end
+        local held
+        WC.Aim = {
+            Hold = function() held = true end, Holds = function() return held end,
+            Set = function(_, _, points) local p = points[1] PROVIDED.aim(p.map, p.x, p.y, p.label) end,
+            Release = function() held = false PROVIDED.release() end
+        }
+    """ + guide + """
+        GD.start({key = "npc:7", map = 3000, e = {npc = 7}, name = "trainer",
+            placed = {spots = {{x = 100, y = 100}}, areas = {}}})
+        GD.plate("nameplate1")
+        assert(held and ARROW_FRAME:IsShown(), "plate at 60 yd released the guide")
+        x = 100
+        GD.step()
+        assert(not held and not ARROW_FRAME:IsShown(), "reaching the spot kept the guide")
+    """)
+
+
+def challenges(lua):
+    lua.execute("""
+        local T, P = WC.Travel, Player
+        WowCompanionNavKnown, WALK_MODE = {}, "corner"
+        Maps[3000].north0, Maps[3000].west0 = 100, 0
+        P.north, P.west, P.speed, P.run = 0, 0, 7, 7
+        AIMX, AIMY = 100, 0
+        local function frames()
+            for i = 1, 5 do ARROW_FRAME:OnUpdate(1/60) RunJobs(3) end
+        end
+        SIGHT_FN = function(a, p) return p.x ~= 100 end
+        FURTHEST_FN = function(a, p, q)
+            if LOST and (p.y == 10 or q.y == 10) then return false end
+            return q.x == 100 and 0 or 1
+        end
+        local function corner(y) CORNER = { x = 50, y = y } end
+        local function point(y) local _, x, at = WC.Arrow.At() return x == 50 and at == y end
+        corner(10)
+        PROVIDED.aim(3000, 0, 0, "goal")
+        frames()
+        assert(point(10))
+        local draws = #ROUTES
+        corner(-10)
+        P.north = 1
+        frames()
+        assert(point(10) and #ROUTES == draws, "an equal alternate replaced the shown way")
+        corner(-11)
+        P.north = 2
+        frames()
+        assert(point(10) and #ROUTES == draws, "a slower alternate replaced the shown way")
+        LOST, P.north = true, 3
+        frames()
+        assert(point(-11) and #ROUTES == draws + 1, "a lost way kept out a slower replacement")
+        LOST, P.north = false, 4
+        corner(1)
+        frames()
+        assert(point(1) and #ROUTES == draws + 2, "a visible incumbent kept out a real shortcut")
+
+        WALK_MODE = "straight"
+        SIGHT_FN, FURTHEST_FN = function() return true end, function() return 1 end
+        T.Data.transports = { [1] = { stops = {{ c=1, x=0, y=0, wait=0 }, { c=1, x=100, y=0, wait=0 }},
+            times = { period=100, phase=0, leave={0, 10} } } }
+        local function boat()
+            P.north, P.west, P.run, P.time = 0, 0, 7, 0
+            PROVIDED.aim(3000, 0, 0, "dock")
+            frames()
+            assert(ROUTES[#ROUTES].lines[2].kind == "ride")
+        end
+        boat()
+        P.run = 14
+        frames()
+        assert(#ROUTES[#ROUTES].lines == 1, "mounting kept the slower boat")
+        boat()
+        P.time = 1
+        frames()
+        assert(#ROUTES[#ROUTES].lines == 1, "missing the departure kept the boat")
+        PROVIDED.release()
+    """)
+
+
+def walking_cost():
+    """A warm second on each shipped map, 60 frames at 7 yd/s. Time the real scheduler and planner."""
+    lua = luagame.runtime()
+    game(lua)
+    addon = os.path.dirname(os.path.dirname(ARROW))
+    travel = os.path.join(addon, "WowCompanion_Travel")
+    for name in ("TravelData.lua", "Travel.lua", "Plan.lua", "Walk.lua"):
+        lua.execute(open(os.path.join(travel, name), encoding="utf-8").read())
+    lua.execute(open(ARROW, encoding="utf-8").read())
+    lua.execute(open(os.path.join(addon, "WowCompanion", "Background.lua"), encoding="utf-8").read())
+    g = lua.globals()
+
+    def load(name):
+        file = "Tiles.lua" if "_" in name[len("WowCompanion_Walk"):] else "Map.lua"
+        lua.execute(open(os.path.join(addon, name, file), encoding="utf-8").read())
+
+    g.WC.Travel.Game = lua.table(AddOnExists=lambda name: os.path.isdir(os.path.join(addon, name)),
+                                 LoadAddOn=load, Inflate=lambda s: zlib.decompress(base64.b64decode(s)),
+                                 Fight=lambda: False)
+    lua.execute("""
+        local plan = WC.Travel.Plan
+        local started, finished, cpu = 0, 0, 0
+        function WC.Travel.Plan(...)
+            started = started + 1
+            assert(started == finished + 1, "overlapping plans")
+            local job = plan(...)
+            local step = job.Step
+            function job.Step(more)
+                local t = CPU_MS()
+                local done = step(more)
+                cpu = cpu + CPU_MS() - t
+                if done then finished = finished + 1 end
+                return done
+            end
+            return job
+        end
+        debugprofilestop = CPU_MS
+        WC.Problem = error
+        function measure(id)
+            local dest = WC.Travel.Data.nodes[id]
+            Maps[3000] = { cont=dest.c, north0=dest.x, west0=dest.y, name=dest.name }
+            local p, runner = Player, Made[#Made]
+            p.cont, p.north, p.west, p.speed = dest.c, dest.x + 70, dest.y, 0
+            PROVIDED.aim(3000, 0, 0, dest.name)
+            local function frame()
+                ARROW_FRAME:OnUpdate(1/60)
+                if runner:IsShown() then runner:OnUpdate(1/60) end
+            end
+            for i=1, 600 do
+                frame()
+                if ROUTES[#ROUTES].lines then break end
+            end
+            assert(ROUTES[#ROUTES].lines, dest.name .. ": no initial way")
+            local initial, total, ended = cpu, 0, finished
+            p.speed = 7
+            for i=1, 60 do
+                local hit = ROUTES[#ROUTES].lines[1].pts[1]
+                local dx, dy = hit.x - p.north, hit.y - p.west
+                local d = math.sqrt(dx*dx + dy*dy)
+                local step = math.min(d, 7/60)
+                if d > 0 then p.north, p.west = p.north + step*dx/d, p.west + step*dy/d end
+                local t = CPU_MS()
+                frame()
+                total = total + CPU_MS() - t
+            end
+            assert(finished > ended and ARROW_FRAME:IsShown(), "no completed walking search or arrow")
+            local ms, count = cpu - initial, finished - ended
+            -- Stopping on one's own feet (speed 7 -> 0 with one final step) must never wipe the way
+            local hit = ROUTES[#ROUTES].lines[1].pts[1]
+            local dx, dy = hit.x - p.north, hit.y - p.west
+            local d = math.sqrt(dx*dx + dy*dy)
+            if d > 0 then p.north, p.west = p.north + math.min(d, 0.1)*dx/d, p.west + math.min(d, 0.1)*dy/d end
+            p.speed = 0
+            local routesBefore = #ROUTES
+            frame()
+            assert(ROUTES[#ROUTES].lines, dest.name .. ": stopping on own feet wiped the way")
+            assert(#ROUTES == routesBefore, dest.name .. ": stopping on own feet redrew the way")
+            PROVIDED.release()
+            started, finished = 0, 0
+            return ms, total, count
+        end
+    """)
+    for node in (23, 2):
+        ms, total, count = g.measure(node)
+        print("%s: %.1f ms search, %.1f ms total nav, %d completed plans per simulated walking second"
+              % (g.WC.Travel.Data.nodes[node].name, ms, total, count))
+
+
+def carried_stops(lua):
+    """Stopping on one's own feet never counts as carried; boats/lifts, loading screens and continent jumps do."""
+    lua.execute("""
+        local P, frame = Player, ARROW_FRAME
+        WowCompanionNavKnown, WALK_MODE = {}, "corner"
+        Maps[3000].north0, Maps[3000].west0 = 100, 0
+        AIMX, AIMY, CORNER = 100, 0, { x = 50, y = 10 }
+        SIGHT_FN = function(a, p) return p.x ~= 100 end
+        FURTHEST_FN = function(a, p, q) return q.x == 100 and 0 or 1 end
+        local heights = 0
+        Harvest = { Height = function(done) heights = heights + 1 done(5) return true end }
+        local function settle()
+            for i = 1, 4 do frame:OnUpdate(1/60) RunJobs() end
+        end
+        local function onWay()
+            local _, x, y = WC.Arrow.At()
+            return x == 50 and y == 10 and ROUTES[#ROUTES].lines ~= false
+        end
+
+        -- 1. Walk then stop on one's own feet (position changes on the stop frame as speed hits 0)
+        P.cont, P.north, P.west, P.speed, P.run, P.taxi = 1, 0, 0, 7, 7, false
+        PROVIDED.aim(3000, 0, 0, "stop")
+        settle()
+        assert(onWay(), "14: initial way not shown")
+        local h0, r0 = heights, #ROUTES
+        P.north = 2
+        frame:OnUpdate(1/60) -- still walking (speed 7)
+        P.north, P.speed = 2.1, 0 -- stopped on own feet: moved from 2 to 2.1, speed now 0
+        frame:OnUpdate(1/60)
+        assert(onWay(), "14: stopping on own feet wiped the shown way")
+        assert(#ROUTES == r0, "14: stopping on own feet cleared or redrew the route")
+        frame:OnUpdate(1/60) -- still standing still
+        RunJobs()
+        assert(onWay() and heights == h0, "14: stopping on own feet triggered a carried height replan")
+
+        -- 2. Walk onto a moving boat and stop: stop frame is NOT carried, next frame moving at speed 0 IS carried
+        P.north, P.speed = 3, 7
+        frame:OnUpdate(1/60)
+        P.north, P.speed = 3.1, 0 -- stop frame
+        frame:OnUpdate(1/60)
+        assert(onWay(), "14: stop frame before boat motion counted as carried")
+        P.north, P.speed = 4.0, 0 -- moved again while speed stayed 0: carried by boat/lift!
+        frame:OnUpdate(1/60)
+        assert(ROUTES[#ROUTES].lines == false, "14: boat/lift motion with speed 0 did not wipe the way")
+        -- Boat stops at dock -> replans with height
+        local h1 = heights
+        settle()
+        assert(onWay() and heights == h1 + 1, "14: stopping after boat/lift did not replan with height")
+
+        -- 3. Loading screen with zero OnUpdate frames between enabled and disabled while walking
+        P.north, P.speed = 5, 7
+        frame:OnUpdate(1/60)
+        local h2 = heights
+        frame:OnEvent("LOADING_SCREEN_ENABLED")
+        assert(ROUTES[#ROUTES].lines == false, "14: LOADING_SCREEN_ENABLED did not wipe the way")
+        frame:OnEvent("LOADING_SCREEN_DISABLED")
+        settle()
+        assert(onWay() and heights == h2 + 1, "14: LOADING_SCREEN_DISABLED did not replan with height")
+
+        -- 4. PLAYER_LEAVING_WORLD -> LOADING_SCREEN_DISABLED
+        local h3 = heights
+        frame:OnEvent("PLAYER_LEAVING_WORLD")
+        assert(ROUTES[#ROUTES].lines == false, "14: PLAYER_LEAVING_WORLD did not wipe the way")
+        frame:OnEvent("LOADING_SCREEN_DISABLED")
+        settle()
+        assert(onWay() and heights == h3 + 1, "14: PLAYER_LEAVING_WORLD end did not replan with height")
+
+        -- 5. Continent change while moving (speed > 0) counts as carried
+        P.speed = 7
+        frame:OnUpdate(1/60)
+        local h4 = heights
+        P.cont = 0
+        frame:OnUpdate(1/60)
+        assert(ROUTES[#ROUTES].lines == false, "14: continent change while moving did not wipe the way")
+        P.cont = 1
+        settle()
+        assert(onWay() and heights == h4 + 1, "14: returning from continent change did not replan with height")
+
+        Harvest = nil
+        PROVIDED.release()
+    """)
 
 
 def main():
@@ -512,7 +780,7 @@ def main():
     settle()
     if not straight():
         problems.append("9 landed: %s" % words.text)
-    # walked (own speed not 0) away from the master: no plan
+    # Walking starts one background challenge. Equal remaining times keep the same drawing.
     G.Player.north, G.Player.west = org.x + 30, org.y + 40
     settle()
     impl.aim(3000, 0, 0, "Mulgore")
@@ -521,8 +789,10 @@ def main():
     G.Player.speed, G.Player.north = 7, org.x + 60
     step()
     step()
+    routes = len(G.ROUTES)
+    settle()
     planned = G.PLANS - p0
-    if planned or not flight():
+    if planned != 1 or not flight() or len(G.ROUTES) != routes:
         problems.append("9 walked: %d plans, %s" % (planned, words.text))
     G.Player.speed = 0
     # released on a taxi, aimed after landing: one plan
@@ -534,9 +804,9 @@ def main():
     impl.aim(3000, 0, 0, "Mulgore")
     step()
     step()
+    G.RunJobs()
     if G.PLANS - p0 != 1:
         problems.append("9 released on a taxi: %d plans" % (G.PLANS - p0))
-    G.RunJobs()
     # 11: the way drawn: a plan's flight (section 9's last flight way) and the walk under way
     impl.aim(3000, 0, 0, "Mulgore")
     if G.ROUTES[len(G.ROUTES)].lines:
@@ -641,6 +911,10 @@ def main():
         problems.append("12 a frame with nothing changed made %s KB and formatted %d strings" % (made, formats))
     words_before = words.text
     made, looked = lua.eval("""function(frame)
+        Player.north = Player.north - 0.0001
+        frame.OnUpdate(frame, 0.016)
+        local search = table.remove(Jobs, 1)
+        RunJobs()
         local function move()
             Player.north = Player.north - 0.0001
             frame.OnUpdate(frame, 0.016)
@@ -654,6 +928,7 @@ def main():
         move()
         local made = collectgarbage("count") - before
         collectgarbage("restart")
+        WC.Background(search)
         return made, LOOKS - looks
     end""")(frame)
     if made != 0 or looked != 1 or words.text != words_before:
@@ -673,7 +948,7 @@ def main():
     G.BACK = True
     G.Player.north = cx - 2
     settle()
-    if not at(cx, cy) or G.PLANS != p0 or words.text != "%d yd" % (math.dist((cx - 2, cy), (cx, cy)) + math.dist((cx, cy), (-1100, 30))):
+    if not at(cx, cy) or G.PLANS != p0 + 1 or words.text != "%d yd" % (math.dist((cx - 2, cy), (cx, cy)) + math.dist((cx, cy), (-1100, 30))):
         problems.append("10 stepped back out of sight of the leg: %d new plans, %s" % (G.PLANS - p0, words.text))
     G.BACK = False
     # a look that throws is over: the next place looks again
@@ -715,11 +990,11 @@ def main():
     p0 = G.PLANS
     G.Player.north, G.Player.speed = tx_, 7  # in the top corner's cell
     settle()
-    if not at(lx, py) or words.text != "%d yd" % (30 + math.dist((lx, py), (-1100, 30))) or G.PLANS != p0:
+    if not at(lx, py) or words.text != "%d yd" % (30 + math.dist((lx, py), (-1100, 30))) or G.PLANS != p0 + 1:
         problems.append("10 a drop: at its top, the landing aimed at, %d new plans: %s" % (G.PLANS - p0, words.text))
     G.Player.north = lx - 1
     settle()
-    if not at(-1100, 30) or G.PLANS != p0:
+    if not at(-1100, 30) or G.PLANS != p0 + 2:
         problems.append("10 a drop: landed, the aim: %s, %d new plans" % (words.text, G.PLANS - p0))
     # walked away from the top without dropping: a way wanted again
     impl.release()
@@ -741,6 +1016,10 @@ def main():
         problems.append("1: a frame turned %.2f degrees, past half a step" % math.degrees(needle.most))
     if 128 * math.sqrt(2) * math.sin(math.pi / 64 / math.sin(math.radians(52))) > 2 * 8:
         problems.append("8: a frame turned half a step reaches past its neighbour's margin")
+    challenges(lua)
+    carried_stops(lua)
+    guide_arrival(lua)
+    walking_cost()
     for p in problems:
         print("FAILED:", p)
     print("arrow: %s" % ("ok" if not problems else "%d problems" % len(problems)))

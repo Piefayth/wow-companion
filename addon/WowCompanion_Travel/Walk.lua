@@ -31,7 +31,8 @@
 --     sum, no tolerance); 0, through the corner, is what a line aimed at a corner gets there. Never across a drop.
 --   T.Walk(from, to, speeds) -> a job: job.Step(more) works while more() and is true when done; then
 --                          job.seconds (nil: no way) and job.path ({ { x, y, u, v, o, drop }, ... }: from, each
---                          corner, to; x, y world yards; u, v the same in samples (x / T.SAMPLE), exact halves
+--                          corner, to; swim the yards swum from the previous point, omitted on dry stretches;
+--                          x, y world yards; u, v the same in samples (x / T.SAMPLE), exact halves
 --                          at the corners, which are samples' middles; o the surface it is on, its ordinal in
 --                          its cell; drop: reached by a drop from the point before, the way's end too). from
 --                          and to are places ({ c, x, y, z }: c the instance map, x north and y west, z the
@@ -46,7 +47,7 @@
 --        its seconds to Dijkstra's). That graph walks along x and y only, so a straight walk at an angle counts
 --        up to 1.41 times its length in it: water is weighed against ground, and a wall's one end against its
 --        other, by those counts, and of sequences that count alike (every staircase between two places on open
---        ground) it finds whichever it comes to first. The fastest way at any angle over ground of two speeds
+--        ground) it finds whichever it comes to first (deterministic for a given pair of places). The fastest way at any angle over ground of two speeds
 --        (the weighted region problem) has no exact method known, and this is not it.
 --     2. Through the samples of those surfaces in their order, the fastest (a sample run or swum as its surface
 --        is, half a sample of each over a step between two surfaces, a drop's samples run): every point a node,
@@ -83,7 +84,8 @@
 --   T.Sight(a, b, more)    whether a body walks straight from place a (standing as T.Walk's from does) to
 --                          point b on a's map ({ x, y, o }, or a path's point with its u, v: on surface o of its
 --                          cell, any that holds its sample without one): true or false (and "nowhere" when no
---                          surface holds a's sample); nil to be gone on with: the same call again goes on
+--                          surface holds a's sample); on success the second result is yards swum. nil to
+--                          be gone on with: the same call again goes on
 --                          from where it stopped (more() ran out, asked every 16 samples crossed, or a tile
 --                          is being loaded)
 --   T.Furthest(a, p, q, more)  the furthest point of the path's leg from p to q (points of a path, on a's
@@ -92,6 +94,7 @@
 --                          about (x, y: world yards; none where it is not held back by a corner); false when no
 --                          point of the leg is in sight ("nowhere" as T.Sight's); nil to be gone on with, as
 --                          T.Sight (one leg is looked along at a time: another's call begins anew).
+--                          On success the fourth result is the yards swum to the point and on to q.
 --                          The leg is walked first, a sample at a time, from p's surface: its samples, the
 --                          surfaces it is on in each, and how far along it leaves each (so the surface a point
 --                          of the leg is on is the leg's own, and the sample a line to it ends in is one of
@@ -103,11 +106,11 @@
 --                          sample on another surface, or was stopped past the leg) goes back to where the leg
 --                          comes into that sample; an edge that hides the leg back past p leaves p itself to
 --                          try. Each line is O(its samples); a turn-back along a wall of N samples' corners
---                          is N lines, O(N * N) samples, each call bounded by more() all the same (looks
---                          from near the ways of walks at random on the real maps, more() asked every 16
---                          samples: 164 looks in Stormwind asked it 5 times on average and 16 at most; 516 in
---                          Orgrimmar 14 on average and 480 at most, a leg of 102 yd with no point in sight,
---                          2026-12-06).
+--                          is N lines, O(N * N) samples, each call bounded by more() all the same (asked every
+--                          16 samples of the leg march, before each ray / turn-back ray, and every 16 samples
+--                          of a ray's march; looks from near the ways of walks at random on the real maps: 164
+--                          looks in Stormwind asked it 5 times on average and 16 at most; 516 in Orgrimmar 14
+--                          on average and 480 at most, a leg of 102 yd with no point in sight, 2026-12-06).
 --                          So the point is the furthest in sight wherever what stops a line stops every
 --                          line across that edge (samples of one surface each); where surfaces lie over each
 --                          other it is a point in sight, and one further along may be too.
@@ -1068,7 +1071,7 @@ local function look(W, p, a, j, more)
 	p.sent = false
 	return s
 end
-local function newPull(W, at, last, dir, cut) return { at = at, last = last, dir = dir, c = cut, seconds = 0, corners = { at }, ray = ray(W.tiles) } end
+local function newPull(W, at, last, dir, cut) return { at = at, last = last, dir = dir, c = cut, seconds = 0, corners = { at }, water = {}, ray = ray(W.tiles) } end
 -- the way's own stretch between points k and j, run and swum
 local function between(W, k, j) return abs(W.ran[j] - W.ran[k]), abs(W.swam[j] - W.swam[k]) end
 local function pullSome(W, p, more)
@@ -1104,6 +1107,7 @@ local function pullSome(W, p, more)
 		else
 			p.seconds = p.seconds + (p.run * W.sr + p.swim * W.ss) * SS
 			p.at = k + dir * p.lo
+			if p.swim > 0 then p.water[math.min(k, p.at)] = p.swim * SS end
 			p.corners[#p.corners + 1] = p.at
 			p.lo, p.hi = nil, nil
 		end
@@ -1258,11 +1262,13 @@ local function step(W, more)
 				local ux, uy = W.X1 - W.X0, W.Y1 - W.Y0
 				job.seconds = sqrt(ux * ux + uy * uy) * SS * (p.ground and W.sr or W.ss)
 				out[1], out[2] = { o = p.o }, { o = p.o }
+				if not p.ground then out[2].swim = sqrt(ux * ux + uy * uy) * SS end
 			else
 				for x = W.at + 1, m do
 					local i = corners[pull.dir < 0 and x or m + 1 - x]
 					local p = pts[i]
 					out[x] = { x = p.u * SS, y = p.v * SS, u = p.u, v = p.v, o = p.o, drop = W.was == i + 1 and p.drop or nil }
+					out[x].swim = W.was and pull.water[i]
 					W.was, W.at = i, x
 					if x % 64 == 0 and x < m and not more() then return false end
 				end
@@ -1328,18 +1334,18 @@ function T.Sight(a, b, more)
 		if n == 0 then return false, "nowhere" end
 		local u, v = b.u or b.x / SS, b.v or b.y / SS
 		R.n, R.w[1], R.wn = n, b.o, b.o and 1 or 0
-		send(R, a.c, d, X, Y, ix, iy, u, v, floor(u), floor(v))
+		send(R, a.c, d, X, Y, ix, iy, u, v, floor(u), floor(v), true)
 		S.sent = true
 	end
 	local s = march(R, more)
 	if s == nil then return nil end
 	S.sent = false
-	return s
+	return s, s and R.swim * SS or nil
 end
 
-local F = { hold = {}, set = {}, lx = {}, ly = {}, lt = {}, la = {}, ln = {}, ls = {},
+local F = { hold = {}, set = {}, lx = {}, ly = {}, lt = {}, la = {}, ln = {}, ls = {}, water = {},
 	phase = false, p = false, q = false, c = false, ax = false, ay = false, az = false, d = false, n = 0, X = 0, Y = 0,
-	ix = 0, iy = 0, pu = 0, pv = 0, eu = 0, ev = 0, k = 0, t = 0, vx = false, vy = false }
+	ix = 0, iy = 0, pu = 0, pv = 0, eu = 0, ev = 0, k = 0, last = 0, t = 0, vx = false, vy = false }
 -- the leg's sample k written down: where it is and the surfaces the leg walks there
 local function note(k, L)
 	F.lx[k], F.ly[k] = L.ix, L.iy
@@ -1381,12 +1387,14 @@ function T.Furthest(a, p, q, more)
 				L.n = standing(t, cellOf(floor(ix / 4), floor(iy / 4)), (ix % 4) * 4 + iy % 4, nil, L.set)
 			end
 			L.w[1], L.wn = q.o, q.o and 1 or 0
-			send(L, a.c, F.d, pu, pv, ix, iy, qu, qv, floor(qu), floor(qv))
+			send(L, a.c, F.d, pu, pv, ix, iy, qu, qv, floor(qu), floor(qv), true)
 			F.pu, F.pv, F.eu, F.ev, F.k, F.phase = pu, pv, qu - pu, qv - pv, 0, "leg"
 		elseif phase == "leg" then
 			-- walked a sample at a time: each sample's surfaces written down, and how far along the leg it is left
 			-- (lt). A leg these maps do not walk to its end (nor the search found so) is the part they do
 			local k = F.k
+			if k % EVERY == 0 and not more() then return nil end
+			F.water[k] = L.swim
 			note(k, L)
 			local s = march(L, more, 1)
 			if s == nil then return nil end
@@ -1394,27 +1402,35 @@ function T.Furthest(a, p, q, more)
 				F.lt[k], F.k = L.prev, k + 1
 			else
 				if s then note(k, L) end
-				F.lt[k] = L.tt
+				F.lt[k], F.last = L.tt, k
 				F.t, F.vx, F.vy, F.phase = L.tt, false, false, "aim"
 			end
 		elseif phase == "aim" then
+			if not more() then return nil end
 			-- the line from a to the leg's point at t, in the leg's sample k, on the leg's surfaces there; turned
 			-- about the corner (vx, vy), the line is the one from a through that corner, by construction
 			local k, t = F.k, F.t
 			for x = 1, F.n do R.set[x] = F.set[x] end
 			R.n, R.wn = F.n, F.ln[k]
 			for x = 1, R.wn do R.w[x] = F.ls[F.la[k] + x] end
-			local hx, hy = F.vx, F.vy
-			if not hx then hx, hy = F.pu + F.eu * t, F.pv + F.ev * t end
-			send(R, a.c, F.d, F.X, F.Y, F.ix, F.iy, hx, hy, F.lx[k], F.ly[k])
+			local hx, hy = F.pu + F.eu * t, F.pv + F.ev * t
+			send(R, a.c, F.d, F.X, F.Y, F.ix, F.iy, hx, hy, F.lx[k], F.ly[k], true)
+			if F.vx then R.dx, R.dy = F.vx - F.X, F.vy - F.Y end
 			F.phase = "look"
 		else
 			local s = march(R, more)
 			if s == nil then return nil end
 			if s then
 				F.phase = false
-				if F.vx then return F.t, F.vx * SS, F.vy * SS end
-				return F.t
+				local k, t = F.k, F.t
+				local untilHere = F.water[k]
+				local start = k > 0 and F.lt[k - 1] or 0
+				local after = k == F.last and L.swim or F.water[k + 1]
+				if after and after > untilHere then
+					untilHere = untilHere + (t - start) * sqrt(F.eu * F.eu + F.ev * F.ev)
+				end
+				local water = (R.swim + math.max(0, L.swim - untilHere)) * SS
+				return t, F.vx and F.vx * SS or nil, F.vy and F.vy * SS or nil, water
 			end
 			-- turned back to the nearer end of the edge that stopped it: where the line from a through that end
 			-- meets the leg (a + s r = p + u e), the furthest such short of t
@@ -1434,7 +1450,12 @@ function T.Furthest(a, p, q, more)
 			local k = F.k
 			if best then
 				-- (the leg's sample that point is in: the first left no sooner)
-				while k > 0 and F.lt[k - 1] >= best do k = k - 1 end
+				local lo, hi = 0, k
+				while lo < hi do
+					local mid = floor((lo + hi) / 2)
+					if F.lt[mid] < best then lo = mid + 1 else hi = mid end
+				end
+				k = lo
 				F.t, F.vx, F.vy, F.k = best, vx, vy, k
 			elseif t == 0 then
 				F.phase = false

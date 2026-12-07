@@ -10,27 +10,39 @@
 -- take its place. The bound never overstates, so the way found is the one every walk walked would give.
 -- T.Plan(from, to, now, knows, speeds) -> a job: job.Step(more) settles places and walks while more() and
 --   is true when done; then job.legs is the way, nil when none was found: { { kind, to (place), at
---   (seconds from now it ends), node, name, hops, transport, path } ... }, the first always a walk (of 0 s
---   from where the player stands at a master), kind one of
+--   (seconds from now it ends), node, name, hops, seconds (flight's), transport, path } ... }, the first
+--   always a walk (of 0 s from where the player stands at a master), kind one of
 --     walk    to the place, path its corners (T.Walk's)
 --     flight  from the master at the place before to the node (node, name its client name, hops:
---             WC.Travel.FlightsFrom's)
+--             WC.Travel.FlightsFrom's, seconds: its flight time)
 --     ride    a boat or zeppelin (transport) from its stop to the place, the wait for it included
 --     enter   into an instance at its entrance (entrances: one an instance, the client's): its inside is
 --             not counted, the same for every way in, so it never changes which way is fastest
 --   from a place in the world (the game gives none in an instance), now the server's seconds (a boat's
 --   departures), knows(node) whether the character knows the node, speeds { run, swim } (GetUnitSpeed's).
+--   job.scheduled is true when any transport has a measured timetable (so server time enters the plan).
+--   Places are ordered deterministically (node ID, then transport ID and stop) and ties break by index.
 -- A boat's or zeppelin's leg is planned only once its timetable is measured (transports[id].times:
 -- period, phase (the server's seconds a cycle began), leave (each stop's leaving, seconds into a
 -- cycle); Harvest's rides); a lift only once its place is (the server's). Until then neither is a way.
+-- T.RideArrival(from, to, time) gives the absolute arrival for boarding at or after time.
 local T = WC.Travel
 local D = T.Data
 
 local function place(e) return { c = e.c, x = e.x, y = e.y, z = e.z } end
 
+function T.RideArrival(from, to, time)
+	local tr = D.transports[from.transport]
+	local w, k = tr.times, from.stop
+	local base = w.phase + w.leave[k]
+	local leaves = base + math.ceil((time - base) / w.period) * w.period
+	return leaves + (w.leave[to.stop] - tr.stops[to.stop].wait - w.leave[k]) % w.period
+end
+
 function T.Plan(from, to, now, knows, speeds)
 	local inn = from.c ~= to.c and D.entrances[to.c]
-	local places = { from, inn and place(inn) or to }
+	local places = {}
+	local job = {}
 	local GOAL = 2
 	for n, e in pairs(D.nodes) do
 		if knows(n) then
@@ -41,6 +53,7 @@ function T.Plan(from, to, now, knows, speeds)
 	end
 	for id, tr in pairs(D.transports) do
 		if tr.times then
+			job.scheduled = true
 			for k, s in ipairs(tr.stops) do
 				local p = place(s)
 				p.transport, p.stop = id, k
@@ -48,10 +61,18 @@ function T.Plan(from, to, now, knows, speeds)
 			end
 		end
 	end
+	-- A place's index breaks ties below. Give it the same index for every ordering of the data.
+	table.sort(places, function(a, b)
+		if a.node and b.node then return a.node < b.node end
+		if a.node or b.node then return a.node ~= nil end
+		if a.transport ~= b.transport then return a.transport < b.transport end
+		return a.stop < b.stop
+	end)
+	table.insert(places, 1, inn and place(inn) or to)
+	table.insert(places, 1, from)
 	local at, leg, done = { [1] = 0 }, {}, {}
 	local open = {} -- the walks not yet walked: { from, to, t (from's), bound }
 	local fastest = math.max(speeds.run, speeds.swim)
-	local job = {}
 
 	local function reach(j, t, l)
 		if not done[j] and (not at[j] or t < at[j]) then
@@ -73,21 +94,16 @@ function T.Plan(from, to, now, knows, speeds)
 		for j, p in ipairs(places) do
 			local f = p.node and fl[p.node]
 			if f and f.seconds then
-				reach(j, t + f.seconds, { kind = "flight", from = i, node = p.node, name = D.nodes[p.node].name, hops = f.hops })
+				reach(j, t + f.seconds, { kind = "flight", from = i, node = p.node, name = D.nodes[p.node].name, hops = f.hops, seconds = f.seconds })
 			end
 		end
 	end
 	local function rides(i, t)
-		local id, k = places[i].transport, places[i].stop
+		local id = places[i].transport
 		if not id then return end
-		local tr = D.transports[id]
-		local w = tr.times
-		local base = w.phase + w.leave[k]
-		local leaves = base + math.ceil((now + t - base) / w.period) * w.period
 		for j, p in ipairs(places) do
 			if p.transport == id and j ~= i then
-				local arrive = w.leave[p.stop] - tr.stops[p.stop].wait
-				reach(j, leaves + (arrive - w.leave[k]) % w.period - now, { kind = "ride", from = i, transport = id })
+				reach(j, T.RideArrival(places[i], p, now + t) - now, { kind = "ride", from = i, transport = id })
 			end
 		end
 	end
@@ -105,7 +121,7 @@ function T.Plan(from, to, now, knows, speeds)
 				if done[o.to] then
 					table.remove(open, k)
 					if wk and wk > k then wk = wk - 1 end
-				elseif not w or o.bound < w.bound then
+				elseif not w or o.bound < w.bound or (o.bound == w.bound and (o.from < w.from or (o.from == w.from and o.to < w.to))) then
 					w, wk = o, k
 				end
 			end
@@ -124,7 +140,7 @@ function T.Plan(from, to, now, knows, speeds)
 					while j ~= 1 do
 						local l = leg[j]
 						table.insert(legs, 1, { kind = l.kind, to = places[j], at = at[j], node = l.node, name = l.name,
-							hops = l.hops, transport = l.transport, path = l.path })
+							hops = l.hops, seconds = l.seconds, transport = l.transport, path = l.path })
 						j = l.from
 					end
 					if inn then legs[#legs + 1] = { kind = "enter", to = to, at = at[GOAL] } end

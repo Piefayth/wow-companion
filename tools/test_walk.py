@@ -32,11 +32,14 @@ Each case builds tiles by hand (test_walkmaps' Flat), packs them as tools/nav/pa
      few samples (more() false) and asked again gives what one run whole does
   13. the arrow followed (addon/WowCompanion_Nav/Arrow.lua itself on test_arrow's stand-in of the game, over
      the real planner, T.Walk, T.Sight and T.Furthest): a player who walks at the point of the way in sight,
-     through a door and among walls at random, is planned for once, arrives, and at every step the needle is
+     through a door and among walls at random, gets background searches, arrives, and at every step the needle is
      turned along the line to that point, its yards never grow, and while that point stays where it was the
      needle's does; no point of the leg past it is in sight at any step (so the needle never waits at a
      corner of the way for the next to come in sight: the point slides); in slices of a few clock reads the
-     needle's points are those of a run with no limit; down a cliff by its drop
+     needle's points are those of a run with no limit, and slow multi-step background searches never overlap;
+     around a symmetric wall, ties break deterministically, walking along the symmetry line keeps the shown way,
+     crossing to the strictly shorter side replaces it once whole, and stopping on one's own feet never wipes it;
+     down a cliff by its drop
   14. a lake between two places on its shores: at run 14 and swim 4.72 the way runs round it (the swim across
      is fewer cells and slower) and takes no longer than the search's own way over the cells, at equal speeds it
      swims straight across; the search's seconds Dijkstra's both times. A wall between a waded shelf and deep
@@ -47,8 +50,9 @@ Each case builds tiles by hand (test_walkmaps' Flat), packs them as tools/nav/pa
   15. the planner's bound, on maps of ponds, walls and a terrace at random, at speeds where either is the
      faster: no way takes less than its places' straight line at the faster speed (Plan.lua walks a walk only
      while that bound could still win); the search's seconds Dijkstra's there too; the ways swim and drop
-  16. no call's work without an asking of more(): a walk over two tiles of walls not yet loaded, the Lua VM's
-     instructions counted, does no more than WORK of them between two askings (or a call's start or end and the
+  16. no call's work without an asking of more(): a walk, T.Sight and T.Furthest over two tiles of walls not
+     yet loaded, plus T.Furthest on a long leg behind a long wall (many short turn-back rays), the Lua VM's
+     instructions counted, do no more than WORK of them between two askings (or a call's start or end and the
      nearest), and one load or inflate at most (the map's three strings and each tile's are calls of their own)
   17. a goal whose sample holds the ground and a floor no walk reaches: the walk asks more() as often as one
      to the ground's own height, and as often where the ground has drops to lower ground as where it has none
@@ -164,6 +168,40 @@ def maps(flats, lua=None, bare=()):
             until done
             debug.sethook()
             return job, most, mostLoads
+        end
+        function workedSight(a, b)
+            local count, last, lastLoads, most, mostLoads = 0, 0, 0, 0, 0
+            local function mark()
+                most, mostLoads = math.max(most, count - last), math.max(mostLoads, LOADS - lastLoads)
+                last, lastLoads = count, LOADS
+            end
+            local function more() mark() return true end
+            debug.sethook(function() count = count + 100 end, "", 100)
+            local s
+            repeat
+                last, lastLoads = count, LOADS
+                s = WC.Travel.Sight(a, b, more)
+                mark()
+            until s ~= nil
+            debug.sethook()
+            return s, most, mostLoads
+        end
+        function workedFurthest(a, p, q)
+            local count, last, lastLoads, most, mostLoads = 0, 0, 0, 0, 0
+            local function mark()
+                most, mostLoads = math.max(most, count - last), math.max(mostLoads, LOADS - lastLoads)
+                last, lastLoads = count, LOADS
+            end
+            local function more() mark() return true end
+            debug.sethook(function() count = count + 100 end, "", 100)
+            local r
+            repeat
+                last, lastLoads = count, LOADS
+                r = WC.Travel.Furthest(a, p, q, more)
+                mark()
+            until r ~= nil
+            debug.sethook()
+            return r, most, mostLoads
         end""" % (RUN, SWIM, RUN, SWIM))
     return lua, lv
 
@@ -193,20 +231,20 @@ def sees(lua, a, b, why=False, on=None, every=None):
 
 def furthest(lua, a, p, q, every=None):
     """T.Furthest from world point a along the leg from p to q (a path's points), run whole (every: more() false
-    at every such asking): (t, x, y, the kilobytes it made) or False. What it made is counted over a second
+    at every such asking): (t, x, y, made, water). What it made is counted over a second
     look, the collector stopped from before the first: by then the reader's buffers are as long as the leg and
     Lua's own stack as deep as the look, and neither can have been shrunk since."""
     return lua.eval("""function(a, p, q, every)
-        local t, x, y
+        local t, x, y, water
         local n = 0
         local from, more = { c = 1, x = a[1], y = a[2] }, function() n = n + 1 return not every or n % every ~= 0 end
         collectgarbage("stop")
         repeat t = WC.Travel.Furthest(from, p, q, more) until t ~= nil
         local before = collectgarbage("count")
-        repeat t, x, y = WC.Travel.Furthest(from, p, q, more) until t ~= nil
+        repeat t, x, y, water = WC.Travel.Furthest(from, p, q, more) until t ~= nil
         local made = collectgarbage("count") - before
         collectgarbage("restart")
-        return t, x, y, made
+        return t, x, y, made, water
     end""")(lua.table_from(a), p, q, every)
 
 
@@ -220,9 +258,10 @@ def furthest_held(lua, rnd, job, a, what, exact):
             continue
         for _ in range(3):
             e = (a[0] + rnd.uniform(-12, 12), a[1] + rnd.uniform(-12, 12))
-            t, vx, vy, made = furthest(lua, e, pts[k], pts[k + 1])
+            t, vx, vy, made, water = furthest(lua, e, pts[k], pts[k + 1])
             check("%s: a look makes no table (%s KB over a leg of %.0f yd)" % (what, made, math.dist((pts[k].x, pts[k].y), (pts[k + 1].x, pts[k + 1].y))), made == 0)
-            check("%s: a look stopped every few samples is the look run whole" % what, tuple(furthest(lua, e, pts[k], pts[k + 1], every=3)[:3]) == (t, vx, vy))
+            sl = furthest(lua, e, pts[k], pts[k + 1], every=3)
+            check("%s: a look stopped every few samples is the look run whole" % what, (sl[0], sl[1], sl[2], sl[4]) == (t, vx, vy, water))
             point = lambda u: (pts[k].x + (pts[k + 1].x - pts[k].x) * u, pts[k].y + (pts[k + 1].y - pts[k].y) * u)
             if t is False:
                 if exact:
@@ -246,9 +285,10 @@ def furthest_held(lua, rnd, job, a, what, exact):
                 check("%s: a point of the leg past the furthest in sight (%s past %s, from %s)" % (what, past[:1], t, e), not past)
 
 
-def follow(flats, a, b, what, step=0.5, exact=False, slice=None):
+def follow(flats, a, b, what, step=0.5, exact=False, slice=None, bg_slice=None):
     """The arrow itself aimed at b for a player at a, who then walks at the point of the way in sight (slice: the
-    background's turns end after so many clock reads): the needle's points and the points in sight, step by step."""
+    background's turns end after so many clock reads; bg_slice: run only one search slice of bg_slice clock reads
+    per walking position so slow searches span many positions): the needle's points and the points in sight."""
     import test_arrow
     lua = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
     test_arrow.game(lua)
@@ -256,7 +296,39 @@ def follow(flats, a, b, what, step=0.5, exact=False, slice=None):
     for f in ("TravelData.lua", "Travel.lua", "Plan.lua"):
         lua.execute(open(os.path.join(travel, f), encoding="utf-8").read())
     maps(flats, lua)
-    lua.execute("local plan = WC.Travel.Plan PLANS = 0 function WC.Travel.Plan(...) PLANS = PLANS + 1 return plan(...) end")
+    lua.execute("""
+        local plan = WC.Travel.Plan
+        PLANS, OVERLAP = 0, false
+        local active = 0
+        function WC.Travel.Plan(...)
+            PLANS = PLANS + 1
+            active = active + 1
+            if active > 1 then OVERLAP = true end
+            local job = plan(...)
+            local step = job.Step
+            function job.Step(more)
+                SEARCH = true
+                local done = step(more)
+                if done then active = active - 1 end
+                return done
+            end
+            return job
+        end
+        -- One search slice per sampled position. Finish the look so its geometry can be checked
+        -- at that exact position; a slow search spans many positions, as it does in play.
+        function walking(slice)
+            for i = 1, #Jobs do
+                local job = table.remove(Jobs, 1)
+                SEARCH = false
+                local done = job(Clock + slice)
+                if SEARCH then
+                    if not done then Jobs[#Jobs + 1] = job end
+                else
+                    while not done do done = job(Clock + 1e9) end
+                end
+            end
+        end
+    """)
     lua.execute(open(os.path.join(HERE, "..", "addon", "WowCompanion_Nav", "Arrow.lua"), encoding="utf-8").read())
     G = lua.globals()
     G.Maps[3000] = lua.table_from({"cont": 1, "north0": b[0], "west0": b[1], "name": "There"})
@@ -291,7 +363,11 @@ def follow(flats, a, b, what, step=0.5, exact=False, slice=None):
         move = min(step, d)
         new = (pos[0] + (hit[0] - pos[0]) / d * move, pos[1] + (hit[1] - pos[1]) / d * move)
         P.north, P.west = new
-        frames()
+        if bg_slice is not None:
+            frame.OnUpdate(frame, step / RUN)
+            G.walking(bg_slice)
+        else:
+            frames(2)
         at2, hit2, yards2 = state()
         if at2 != new and hit2 != new and turn((at2[0] - new[0], at2[1] - new[1]), (hit2[0] - new[0], hit2[1] - new[1])) > 1e-6:
             check("%s: the needle along the line to the point in sight (at %s)" % (what, new), False)
@@ -308,7 +384,7 @@ def follow(flats, a, b, what, step=0.5, exact=False, slice=None):
         pos, at, hit, yards = new, at2, hit2, yards2
         seen.append((at, hit))
     check("%s: arrives (%.1f yd short)" % (what, math.dist(pos, b)), math.dist(pos, b) < 1e-6)
-    check("%s: planned once (%d)" % (what, G.PLANS), G.PLANS == 1)
+    check("%s: background searches while walking, never overlapping (%d, overlap=%s)" % (what, G.PLANS, G.OVERLAP), G.PLANS > 1 and not G.OVERLAP)
     return seen
 
 
@@ -439,6 +515,63 @@ def main():
     seen = follow({(31, 31): door}, a, b, "the arrow through a door one sample wide", exact=True)
     check("the arrow through a door one sample wide: in slices of three clock reads, the needle's points of a run with no limit",
           seen and follow({(31, 31): door}, a, b, "the arrow through a door one sample wide, in slices", exact=True, slice=3) == seen)
+    follow({(31, 31): door}, a, b, "the arrow through a door one sample wide, slow background search", exact=True, bg_slice=3)
+
+    # 13b: real Arrow.lua over real Walk.lua and Plan.lua: symmetric wall (deterministic tie-breaking, equal
+    # alternate keeps the shown way, strictly faster shortcut replaces it once whole, stopping on own feet keeps it)
+    sym_mid = 256 * ss
+    sym = tw.Flat(lambda x, y: 0.0).quad((256 * ss, 240 * ss, -1), (256 * ss, 272 * ss, -1), (256 * ss, 272 * ss, 6), (256 * ss, 240 * ss, 6))
+    sym_a, sym_b = (220 * ss, sym_mid), (292 * ss, sym_mid)
+    lua_sym, _ = maps({(31, 31): sym})
+    p_sym1 = path_of(walk(lua_sym, sym_a, sym_b))
+    p_sym2 = path_of(walk(lua_sym, sym_a, sym_b, every=2))
+    check("symmetric wall: T.Walk breaks ties deterministically", p_sym1 is not None and p_sym1 == p_sym2)
+    import test_arrow
+    lua_arr = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
+    test_arrow.game(lua_arr)
+    travel = os.path.join(HERE, "..", "addon", "WowCompanion_Travel")
+    for f in ("TravelData.lua", "Travel.lua", "Plan.lua"):
+        lua_arr.execute(open(os.path.join(travel, f), encoding="utf-8").read())
+    maps({(31, 31): sym}, lua_arr)
+    lua_arr.execute("local plan = WC.Travel.Plan PLANS = 0 function WC.Travel.Plan(...) PLANS = PLANS + 1 return plan(...) end")
+    lua_arr.execute(open(os.path.join(HERE, "..", "addon", "WowCompanion_Nav", "Arrow.lua"), encoding="utf-8").read())
+    GA = lua_arr.globals()
+    GA.Maps[3000] = lua_arr.table_from({"cont": 1, "north0": sym_b[0], "west0": sym_b[1], "name": "Behind"})
+    PA, frameA = GA.Player, GA.ARROW_FRAME
+    PA.cont, PA.north, PA.west, PA.speed = 1, sym_a[0], sym_a[1], 0
+
+    def settleA():
+        for _ in range(4):
+            frameA.OnUpdate(frameA, 0.016)
+            GA.RunJobs()
+
+    GA.PROVIDED.aim(3000, 0, 0, "behind")
+    settleA()
+    _, ax0, ay0 = tuple(lua_arr.eval("{ WC.Arrow.At() }").values())
+    side0 = 1 if ay0 > sym_mid else -1
+    # Step along the symmetry axis: both sides remain equal -> shown way stays on side0
+    PA.speed = 7
+    p0 = GA.PLANS
+    PA.north = sym_a[0] + 4 * ss
+    settleA()
+    _, ax1, ay1 = tuple(lua_arr.eval("{ WC.Arrow.At() }").values())
+    check("symmetric wall: equal alternate keeps shown side (plans %d)" % (GA.PLANS - p0),
+          GA.PLANS > p0 and (1 if ay1 > sym_mid else -1) == side0)
+    # Stop on one's own feet on real Walk.lua: way is not wiped
+    r_before = len(GA.ROUTES)
+    PA.north, PA.speed = sym_a[0] + 4.1 * ss, 0
+    frameA.OnUpdate(frameA, 0.016)
+    check("symmetric wall: stopping on own feet keeps shown way",
+          GA.ROUTES[len(GA.ROUTES)].lines is not False and len(GA.ROUTES) == r_before)
+    # Step onto the other side: going around the opposite end is now strictly faster -> replaces once whole
+    r_before = len(GA.ROUTES)
+    PA.speed = 7
+    PA.west = sym_mid - side0 * 14 * ss
+    settleA()
+    _, ax2, ay2 = tuple(lua_arr.eval("{ WC.Arrow.At() }").values())
+    check("symmetric wall: strictly faster side replaces shown way once",
+          (1 if ay2 > sym_mid else -1) == -side0 and len(GA.ROUTES) == r_before + 1)
+    GA.PROVIDED.release()
     # a pillar: walls round the one sample (161, 161), the second each way of its cell (40, 40)
     lo, hi = 161 * ss, 162 * ss
     pillar = tw.Flat()
@@ -724,6 +857,21 @@ def main():
     job, most, loads = lua.eval("worked")(place((60.0, 80.0)), place((TILE + 470.0, 450.0)))
     check("work between two askings: a walk over two tiles found (%s s), no more than %d instructions (%d), one load or inflate at most (%d)"
           % (job.seconds, WORK, most, loads), job.seconds is not None and most <= WORK and loads == 1)
+    # T.Sight and T.Furthest on unloaded tiles over two tiles
+    lua_s, _ = maps(flats)
+    s_ok, s_most, s_loads = lua_s.eval("workedSight")(lua_s.table(c=1, x=60.0, y=80.0), lua_s.table(x=TILE + 470.0, y=450.0))
+    check("work between two askings (T.Sight): no more than %d instructions (%d), one load or inflate at most (%d)"
+          % (WORK, s_most, s_loads), s_ok in (True, False) and s_most <= WORK and s_loads <= 1)
+    lua_f, _ = maps(flats)
+    f_ok, f_most, f_loads = lua_f.eval("workedFurthest")(lua_f.table(c=1, x=60.0, y=80.0), lua_f.table(x=100.0, y=100.0), lua_f.table(x=TILE + 400.0, y=400.0))
+    check("work between two askings (T.Furthest, two tiles): no more than %d instructions (%d), one load or inflate at most (%d)"
+          % (WORK, f_most, f_loads), f_ok is not None and f_most <= WORK and f_loads <= 1)
+    # T.Furthest on a long leg behind a long wall: exercises both the leg march and many short turn-back rays
+    long_wall = tw.Flat(lambda x, y: 0.0).quad((30, 198 * ss, -1), (480, 198 * ss, -1), (480, 198 * ss, 6), (30, 198 * ss, 6))
+    lua_w, _ = maps({(31, 31): long_wall})
+    fw_ok, fw_most, fw_loads = lua_w.eval("workedFurthest")(lua_w.table(c=1, x=260.0, y=192.5 * ss), lua_w.table(x=50.0, y=198.5 * ss), lua_w.table(x=470.0, y=198.5 * ss))
+    check("work between two askings (T.Furthest, long wall turn-backs): no sight (%s), no more than %d instructions (%d), one load or inflate at most (%d)"
+          % (fw_ok, WORK, fw_most, fw_loads), fw_ok is False and fw_most <= WORK and fw_loads <= 1)
 
     # 17: ground some yards up past x = 200 (12: down to the rest by its drops; 20: no way down), a floor 20 yards
     # over a patch of it that nothing leads to: a goal under that floor, with no height, may be on either

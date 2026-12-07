@@ -13,6 +13,8 @@ takes, which is the walking maps' (tools/test_walk.py).
   4. a loop of three stops on one continent (303) with a test timetable: from every stop to every other, at
      times before its phase and through its wrap, the way's end is the first arrival after the first
      departure counted out (or walking, when faster); with no timetable it is no way
+  5. deterministic tie-breaking: two equally fast routes through different flight nodes pick the lower node ID
+     regardless of table hash order
   6. a goal inside an instance: the way ends at its entrance, then "enter"; both in the same instance: one
      walk
 """
@@ -181,6 +183,36 @@ def main():
                 if end - now < want + 1e-6:
                     check("4 stop %d to %d at %s: no ride" % (i + 1, j + 1, now), "ride" in [l.kind for l in legs])
     lua.execute("WC.Travel.Data.transports[%d].times = nil" % tid)
+
+    # 5: deterministic tie-breaking across equal-time routes regardless of table key order
+    lua.execute("""
+        local savedNodes, savedFlights = WC.Travel.Data.nodes, WC.Travel.Data.flights
+        local picks = {}
+        for _, order in ipairs({ { 10, 20, 30, 40 }, { 40, 30, 20, 10 } }) do
+            local nd = {}
+            -- force different hash layouts with distinct dummy keys
+            for k = 1, (order[1] == 10 and 1 or 50) do nd[1000 + k] = { c = 9, x = 0, y = 0, side = "B", name = "d" } end
+            for _, id in ipairs(order) do
+                if id == 10 then nd[id] = { c = 5, x = 0, y = 0, side = "B", name = "A" }
+                elseif id == 20 then nd[id] = { c = 5, x = 100, y = 100, side = "B", name = "B1" }
+                elseif id == 30 then nd[id] = { c = 5, x = 100, y = -100, side = "B", name = "B2" }
+                else nd[id] = { c = 5, x = 200, y = 0, side = "B", name = "C" } end
+            end
+            WC.Travel.Data.nodes = nd
+            WC.Travel.Data.flights = {
+                [10] = { [20] = { seconds = 5, yards = 100 }, [30] = { seconds = 5, yards = 100 } },
+                [20] = { [40] = { seconds = 5, yards = 100 } },
+                [30] = { [40] = { seconds = 5, yards = 100 } },
+            }
+            local job = WC.Travel.Plan(place(5, 0, 0), place(5, 200, 0), 0, function(n) return n <= 40 end, { run = WALK, swim = WALK })
+            local legs = run(job)
+            picks[#picks + 1] = legs and legs[2] and legs[2].hops and legs[2].hops[1] or -1
+        end
+        WC.Travel.Data.nodes, WC.Travel.Data.flights = savedNodes, savedFlights
+        TIE_PICKS = picks
+    """)
+    picks = list(g.TIE_PICKS.values())
+    check("5 deterministic tie-breaking: %s" % picks, picks == [20, 20])
 
     # 6
     mid, e = next((int(m), e) for m, e in D.entrances.items())

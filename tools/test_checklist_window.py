@@ -1156,9 +1156,9 @@ end
 -- area is its true shape (never the circle round it); outside it the arrow points at the shape's
 -- nearest point; inside it the arrow gives way (the aim held, no
 -- point) and a line says so once, with the area's width (with no heat counted there: the old way); its
--- nameplate appearing says it is in view and, its one place reached, lets go. With heat planted in
+-- nameplate appearing says it is in view and keeps the aim. With heat planted in
 -- its area (T.Occupancy's kept answer): the arrow at the warmest square looked at UI.OCC_EMPTY times or
--- more (a tie the nearest), the line saying here and there; reaching it, then its plate, each go on
+-- more (a tie the nearest), the line saying here and there; reaching each square goes on
 -- to the next warmest; none left, its nearest ground never looked at, with the Crown handed to the arrow
 -- and the done mark by the square just gone to. At a thing of several spots (planted creature 13, spoken to at
 -- two places far apart): the nearest first, then the other once the first is reached, then let go.
@@ -1231,9 +1231,7 @@ do
 						GUIDED = (GUIDED or 0) + 1
 					end
 				end
-				-- its plate appears: in view; the places within the plates' reach reached, held only
-				-- while one lies beyond it (its own, and the never-looked ground beside it the guide
-				-- goes on to, BookTab's GD.unknown)
+				-- Seeing its plate keeps the guide at the same place.
 				local all = GD.cur.places
 				for _, pl in ipairs(all) do
 					if pl.kind == "ground" and not pl.unknown then problem("the guide to a thing holds ground not its never-looked") end
@@ -1241,11 +1239,7 @@ do
 				UNITGUIDS = { nameplate1 = "Creature-0-1-1-1-4-0000000001" }
 				GD.plate("nameplate1")
 				if not said("Four in view") then problem("the guide: its plate appeared and nothing said it is in view") end
-				local beyond = false
-				for _, pl in ipairs(all) do
-					if apartOf(pl, tx, ty) > 45 + C.Places.PLATE then beyond = true end
-				end
-				if WC.Aim.Holds("compendium") ~= beyond then problem("the guide after its plate in view: held %s, a place beyond its reach %s", tostring(WC.Aim.Holds("compendium")), tostring(beyond)) end
+				if not WC.Aim.Holds("compendium") or GD.cur.target ~= want then problem("the guide left its place on seeing a plate") end
 				UNITGUIDS = nil
 				GD.stop()
 				if t.kind == "area" then
@@ -1306,13 +1300,26 @@ do
 							if d3 < d2 then near, far = far, near end
 							h = GD.cur and GD.cur.heat
 							if not (h and h.x == near.x and h.y == near.y) then problem("the guide, its warmest square reached, did not go on to the nearest of the next warmest") end
-							-- its plate: on to the other
+							-- its plate from the previous square: the same aim until actually reached
 							UNITGUIDS = { nameplate1 = "Creature-0-1-1-1-4-0000000001" }
 							GD.plate("nameplate1")
 							frames(5)
 							UNITGUIDS = nil
 							h = GD.cur and GD.cur.heat
-							if not (h and h.x == far.x and h.y == far.y) then problem("the guide, its plate in view on a hot square, did not go on to the next warmest") end
+							if not (h and h.x == near.x and h.y == near.y) then problem("the guide skipped an unreached hot square on seeing a plate") end
+							stand(near.x, near.y)
+							-- plate while standing at the hot square: marks seenAt, never hot, even if GD.step runs before CrownJob finishes
+							local nearKey = h.k
+							UNITGUIDS = { nameplate1 = "Creature-0-1-1-1-4-0000000001" }
+							GD.plate("nameplate1")
+							UNITGUIDS = nil
+							GD.step()
+							if not GD.cur.seenAt[nearKey] or GD.cur.hot[nearKey] then
+								problem("the guide marked a hot square empty after seeing the plate there")
+							end
+							frames(5)
+							h = GD.cur and GD.cur.heat
+							if not (h and h.x == far.x and h.y == far.y) then problem("the guide did not advance after reaching the hot square") end
 							-- the last warm one reached: on to the nearest ground never looked at (5 of 5 is too few looks)
 							stand(far.x, far.y)
 							GD.step()
