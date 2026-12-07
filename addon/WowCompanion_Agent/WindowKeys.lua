@@ -461,8 +461,29 @@ for i = 1, FOOT_MOST do
 	b:SetAttribute("type", "macro")
 	b:SetAttribute("useOnKeyDown", false)
 	b:RegisterForClicks("LeftButtonUp")
+	-- A key's button that is itself a macro's (a tool page's press and its hold button) is not clicked by
+	-- this one's macro: a macro's /click of a macro button ran nothing (measured 2026-12-06: the hold
+	-- began, the mouse came up on this button, its click ran, and the hold button's release never did:
+	-- "the button just hangs on release"). This button runs that macro itself: as its own click begins
+	-- it runs the key's button's PreClick (what sets its macro for the row) and takes its text, and its
+	-- PostClick after. Out of a fight (a macro's text is set only then), as the key's button's own is.
 	b:HookScript("PreClick", function(self, _, down)
-		if down and self.hold and self.target then _G[self.target]:Click("LeftButton", true) end
+		local t = self.target and _G[self.target]
+		if not t then return end
+		if down then
+			if self.hold then t:Click("LeftButton", true) end
+			return
+		end
+		if not self.own or InCombatLockdown() then return end
+		local pre = t:GetScript("PreClick")
+		if pre then pre(t, "LeftButton", self.edge) end
+		self:SetAttribute("macrotext", t:GetAttribute("macrotext") or "")
+	end)
+	b:HookScript("PostClick", function(self, _, down)
+		local t = self.target and _G[self.target]
+		if down or not (t and self.own) then return end
+		local post = t:GetScript("PostClick")
+		if post then post(t, "LeftButton", self.edge) end
 	end)
 	b.charge = WC.Style.Charge(b, nil, true)
 	-- let go off the button no click comes: the hold is let go early (its row's light unwinds too)
@@ -549,8 +570,14 @@ function WC.Window.FootFor(window, parts)
 			end
 			local hold = part[3] and true or false
 			local down = not _G[target]:IsProtected() or SecureActionButton_ShouldUseOnKeyDown(_G[target])
-			local macro = ("/click %s LeftButton %s"):format(target, down and "true" or "")
-			if b:GetAttribute("macrotext") ~= macro then b:SetAttribute("macrotext", macro) end
+			-- a macro's button: its macro is this button's, taken as the click begins (PreClick, above)
+			b.own, b.edge = _G[target]:IsProtected() and _G[target]:GetAttribute("type") == "macro", down and true or false
+			if b.own then
+				if b:GetAttribute("macrotext") ~= "" then b:SetAttribute("macrotext", "") end
+			else
+				local macro = ("/click %s LeftButton %s"):format(target, down and "true" or "")
+				if b:GetAttribute("macrotext") ~= macro then b:SetAttribute("macrotext", macro) end
+			end
 			if b.hold ~= hold then
 				if hold then b:RegisterForClicks("LeftButtonDown", "LeftButtonUp") else b:RegisterForClicks("LeftButtonUp") end
 				b.hold = hold

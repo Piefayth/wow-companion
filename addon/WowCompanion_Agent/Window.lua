@@ -800,6 +800,10 @@ local function buildLog()
 		bar:ClearAllPoints()
 		bar:SetPoint("TOPLEFT", frame, "TOPLEFT", RIM, -RIM)
 		bar:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", -(RIM + 2 * CLOSE_PAD + CLOSE), -BAND)
+		-- under them in level too: the template keeps it high over the window (529 for the header's 521,
+		-- read live), and it took every click meant for a header's back arrow and crumbs (the player, with
+		-- the mouse, 2026-12-06)
+		bar:SetFrameLevel((frame.NineSlice or frame):GetFrameLevel())
 	end
 	-- our close button inside the header band's right end, centred in it; the
 	-- controller's back button (circle) closes a focused window by clicking its

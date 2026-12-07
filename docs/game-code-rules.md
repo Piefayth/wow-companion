@@ -49,7 +49,11 @@ release: a rule here stands without them.
   WindowKeys.lua). With the mouse a press is a button of the window's foot whose
   macro is `/click` of that button on the edge it acts on, run as the left mouse
   button comes up (SecureActionButton_OnClick acts on a mouse press's up edge
-  whatever the CVar: read in Blizzard's source, not yet measured). `ReloadUI()` is
+  whatever the CVar: measured 2026-12-06). **A macro's `/click` of a button that
+  is itself a macro's runs nothing** (the same night: the foot button's click
+  ran, the hold button's release never did): for such a button the foot button
+  takes its macro's text as its own click begins and runs it itself
+  (WindowKeys.lua). `ReloadUI()` is
   protected.
 - **A window of ours the controller can focus**: `SmartNavigation_MarkFrameFocusable`,
   an entry in `UIPanelWindows`, shown with `ShowUIPanel`, and `OnHide` calling
