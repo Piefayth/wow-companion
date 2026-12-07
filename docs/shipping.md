@@ -117,7 +117,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/requirements.txt
 - tools/taint_audit.py
 
-## Source (84)
+## Source (85)
 
 - Cargo.lock
 - Cargo.toml
@@ -152,6 +152,7 @@ and their DLLs, and the empty folders player/ and models/.
 - src/agent/engine/agy.rs
 - src/agent/engine/agy/command_answer.jsonl
 - src/agent/engine/agy/out_of_steps.jsonl
+- src/agent/engine/agy/quota.err
 - src/agent/engine/agy/resume.jsonl
 - src/agent/engine/agy/resumed_schema.jsonl
 - src/agent/engine/agy/schema.jsonl

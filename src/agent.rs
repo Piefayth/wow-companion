@@ -280,8 +280,9 @@ fn notes_age(slot: &str, notes: &std::path::Path) -> Option<String> {
 /// The system prompt's second half, written for each run: Quick's own rules,
 /// which conversation this is (its name as the player gave it, and its key),
 /// the player's profile, the conversation's notes, and where their character is.
-/// The CLI takes one file to append.
-fn appended_prompt(slot: &str, quick: Option<&std::path::Path>, setup: &str) -> io::Result<std::path::PathBuf> {
+/// The CLI takes one file to append. `seen`: whose `notes-seen` file counts the requests
+/// (the conversation's, or its thread's on another engine, engine.rs).
+fn appended_prompt(slot: &str, seen: &str, quick: Option<&std::path::Path>, setup: &str) -> io::Result<std::path::PathBuf> {
     let mut text = String::new();
     if let Some(quick) = quick {
         text.push_str(&std::fs::read_to_string(quick)?);
@@ -301,7 +302,7 @@ fn appended_prompt(slot: &str, quick: Option<&std::path::Path>, setup: &str) -> 
     text.push_str(&format!(
         "\n\n# Your notes ({}; {}; cap {} KB)\n\n",
         notes.display(),
-        notes_age(slot, &notes).unwrap_or_else(|| "never written".to_string()),
+        notes_age(seen, &notes).unwrap_or_else(|| "never written".to_string()),
         NOTES_CAP / 1024
     ));
     text.push_str(&std::fs::read_to_string(&notes).unwrap_or_else(|_| "(none yet: the file does not exist)".to_string()));
@@ -451,7 +452,7 @@ impl Session {
         if let Some(chosen) = engine::chosen(&self.slot) {
             return engine::start(self, chosen?, job, round, said, context);
         }
-        let message = self.message(said, context, self.thread.is_some())?;
+        let message = self.message(said, context, self.thread.is_some(), &self.slot.clone())?;
         let mut claude = command(&self.slot)?;
         if let Some(thread) = &self.thread {
             claude.args(["--resume", thread]);
@@ -465,7 +466,7 @@ impl Session {
         claude.arg("--system-prompt-file").arg(rules.join("rules.md")).args(["--system-prompt-snapshot", "off"]);
         let quick = self.slot == QUICK_SLOT;
         let quick_rules = rules.join("quick.md");
-        claude.arg("--append-system-prompt-file").arg(appended_prompt(&self.slot, quick.then_some(quick_rules.as_path()), &self.setup)?);
+        claude.arg("--append-system-prompt-file").arg(appended_prompt(&self.slot, &self.slot, quick.then_some(quick_rules.as_path()), &self.setup)?);
         // measured on 22 past requests replayed at each (2026-11-22): high answered
         // no better than medium and took 86 s to its 48 (median); low was no faster
         // and answered worse. Named, not left to the CLI's default.
@@ -485,8 +486,9 @@ impl Session {
 
     /// The request as its conversation is told it: the character when it changed since
     /// what this conversation was told (offered now, adopted once answered), and the topic
-    /// files changed since its last request (`resumed`: it has a thread to have read them in).
-    fn message(&mut self, said: &str, context: Option<String>, resumed: bool) -> io::Result<String> {
+    /// files changed since its last request (`resumed`: it has a thread to have read them in;
+    /// `seen`: whose `rules-seen` file dates that request, as `appended_prompt`'s).
+    fn message(&mut self, said: &str, context: Option<String>, resumed: bool, seen: &str) -> io::Result<String> {
         // a compaction is the command alone: a changed character waits for the
         // next request
         let fresh = context.filter(|context| self.seen.as_ref() != Some(context) && said != COMPACT);
@@ -497,7 +499,7 @@ impl Session {
             }
             None => said.to_string(),
         };
-        let message = match (said != COMPACT).then(|| rules_note(&self.slot, resumed)).flatten() {
+        let message = match (said != COMPACT).then(|| rules_note(seen, resumed)).flatten() {
             Some(rules) => format!("{rules}\n\n{message}"),
             None => message,
         };
@@ -522,7 +524,7 @@ impl Session {
             .arg(rules.join("think.md"))
             .args(["--system-prompt-snapshot", "off"])
             .arg("--append-system-prompt-file")
-            .arg(appended_prompt(&self.slot, None, &self.setup)?)
+            .arg(appended_prompt(&self.slot, &self.slot, None, &self.setup)?)
             .args(["--effort", "high", "--model", model, "--max-turns", TURNS])
             .args(["--output-format", "stream-json", "--verbose"])
             .args(["--json-schema", &schema()])

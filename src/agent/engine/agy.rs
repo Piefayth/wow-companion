@@ -9,8 +9,8 @@
 //! (`.agents/hooks.json`, keyed by the agent's name) from a folder given with `--add-dir`:
 //! both are written into the round's own folder (engines\<job>-<round>\), so they act on
 //! this round alone, never on a developer's agy or on an agy the agent starts (which is
-//! given no such folder); the hooks' commands name this companion's exe and take what they
-//! need as arguments, nothing from the environment (measured 2026-12-07: both read from
+//! given no such folder); the hooks' commands name the round's own copy of the companion's
+//! exe (engine.rs) and take what they need as arguments (measured 2026-12-07: both read from
 //! an `--add-dir` folder, on a fresh and a resumed conversation; `agy_for_real` runs them
 //! through the built exe). A hook that fails or outlasts its 5 s is passed over: agy went
 //! on with the turn (measured by an earlier build on 1.5.25). A PreToolUse hook must say
@@ -19,14 +19,25 @@
 //!   PowerShell: run_command; Read, Edit, Write: read_file, edit_file, write_file; Glob:
 //!   find_by_name; Grep: grep_search; WebFetch: read_url_content; WebSearch: search_web;
 //!   SendMessage: send_message; ListAgents: manage_subagents), and `finish`, which carries
-//!   the schema'd answer. agy adds manage_task beside run_command. No browser, no MCP
-//!   tool, no scheduling. An agent's tools and its body are fixed when its conversation
-//!   begins (measured: a resumed one kept both); a change to TOOLS takes a fresh thread.
-//! - Hooks: PreToolUse refuses a command started in the background (run_command's
-//!   `IsDaemon`; hook.rs `background` is the default's); PreInvocation ends the turn at
-//!   the step limit (its `invocationNum` counts from 0 in each turn, a resumed one too),
-//!   read back as out of steps; Stop holds an answer once while the notes are over
-//!   hook.rs's cap (`notes_over`).
+//!   the schema'd answer; agy adds manage_task beside run_command. The definition gives
+//!   the model these alone (measured: the first call's input fell from 9,333 tokens to
+//!   4,984, though `init` still lists agy's whole catalog), and PreToolUse refuses any
+//!   other tool too, so no browser, MCP or scheduling tool is called by the agent. An
+//!   agent's tools and its body are fixed when its conversation begins (measured: a
+//!   resumed one kept both); a change to TOOLS takes a fresh thread. Unmeasured: whether a
+//!   helper started with invoke_subagent is held to these tools and these hooks.
+//! - Hooks: PreToolUse refuses a tool outside TOOLS and a command started in the
+//!   background (run_command's `IsDaemon`; hook.rs `background` is the default's);
+//!   PreInvocation ends the turn at the step limit (its `invocationNum` counts from 0 in
+//!   each turn, a resumed one too), read back as out of steps; Stop holds an answer once
+//!   while the notes are over hook.rs's cap (`notes_over`), only when the turn ended by
+//!   answering (`terminationReason` TERMINAL_STEP_TYPE; one the step limit ended reads
+//!   TERMINAL_CUSTOM_HOOK, measured 2026-12-07).
+//! - Errors: a result that is not SUCCESS is said in agy's words, its `error`, else the
+//!   `AGY_ERROR` line agy writes to stderr (`short_error`, `status`); a quota refusal
+//!   (status RESOURCE_EXHAUSTED, code 429: "Individual quota reached ... Resets in
+//!   3h51m38s", measured on agy's stderr) is io::ErrorKind::QuotaExceeded, so the turn
+//!   after a thinking time is not started into it (requests.rs).
 //!
 //! What it does differently from `claude -p` (`DIFFERENCES`, said in the log):
 //! - No system prompt that is read afresh: an agent's body is fixed when its thread begins
@@ -38,7 +49,8 @@
 //!   one is started over by hand.
 //! - No silent-site probe before a page is read (hook.rs `fetch` is WebFetch's), no
 //!   reasoning shown as it streams, no `--effort` (agy's models carry their tier in their
-//!   name), no way to keep the player's own agy settings, rules or MCP servers out.
+//!   name). The player's own agy settings, rules and configured MCP servers are not kept
+//!   out of the process (no flag does it); its MCP tools are not the agent's (above).
 //! - The model, unless `agent_model_<conversation>` names one, is agy's own default; a
 //!   thinking time runs on the conversation's model.
 
@@ -55,6 +67,7 @@ pub(super) struct Agy;
 const AGENT: &str = "wow-companion";
 /// What the step limit's hook ends a turn with, read back as out of steps.
 const OUT_OF_STEPS: &str = "WOW_COMPANION_OUT_OF_STEPS";
+/// The agent's tools; agy adds `IMPLIED` beside run_command.
 const TOOLS: [&str; 12] = [
     "invoke_subagent",
     "run_command",
@@ -69,9 +82,10 @@ const TOOLS: [&str; 12] = [
     "manage_subagents",
     "finish",
 ];
+const IMPLIED: &str = "manage_task";
 const DIFFERENCES: &str = "the rules, profile and notes ride in every message (no system prompt read afresh), \
 so a conversation grows by them; no compaction and no size reported; no silent-site probe, no streamed \
-reasoning, no --effort; the player's own agy settings and MCP servers are not kept out (src/agent/engine/agy.rs)";
+reasoning, no --effort; the player's own agy settings and MCP servers still load (src/agent/engine/agy.rs)";
 
 const REFUSED: &str = "Refused: nothing runs in the background here. Your turn is one process that ends \
 when you answer, so a command left running is killed with it and its work is lost. Run it in the \
@@ -84,6 +98,10 @@ impl Engine for Agy {
 
     fn differences(&self) -> &'static str {
         DIFFERENCES
+    }
+
+    fn compacts(&self) -> bool {
+        false
     }
 
     fn start(&self, turn: &Turn) -> io::Result<(Command, String)> {
@@ -115,7 +133,7 @@ impl Engine for Agy {
         Ok((agy, stdin(turn)?))
     }
 
-    fn reader(&self, resumed: Option<&str>) -> Box<dyn Reader> {
+    fn reader(&self, resumed: Option<&str>, _folder: &std::path::Path) -> Box<dyn Reader> {
         Box::new(Stream { resumed: resumed.map(str::to_string), result: None, unread: Vec::new() })
     }
 
@@ -162,10 +180,13 @@ fn stdin(turn: &Turn) -> io::Result<String> {
     Ok(format!("{}\n", json!({ "event": "user", "message": { "content": text } })))
 }
 
-/// PreToolUse: a command in the background is refused; everything else goes on.
+/// PreToolUse: a tool not the agent's, and a command in the background, are refused.
 fn tool(call: &Value) -> Value {
-    let background = call.pointer("/toolCall/name").and_then(Value::as_str) == Some("run_command")
-        && call.pointer("/toolCall/args/IsDaemon").and_then(Value::as_bool) == Some(true);
+    let name = call.pointer("/toolCall/name").and_then(Value::as_str).unwrap_or_default();
+    if !TOOLS.contains(&name) && name != IMPLIED {
+        return json!({ "decision": "deny", "reason": format!("Refused: {name:?} is not one of your tools here.") });
+    }
+    let background = name == "run_command" && call.pointer("/toolCall/args/IsDaemon").and_then(Value::as_bool) == Some(true);
     if background { json!({ "decision": "deny", "reason": REFUSED }) } else { json!({ "decision": "allow" }) }
 }
 
@@ -178,11 +199,14 @@ fn invocation(call: &Value, turns: u64) -> Value {
     }
 }
 
-/// Stop: an answer is held once while the notes are over the cap (`over`: what to tell it).
+/// Stop: an answer is held once while the notes are over the cap (`over`: what to tell
+/// it); a turn that ended any other way than by answering (the step limit, an error, a
+/// cancel) is let stop.
 fn stop(call: &Value, over: Option<String>) -> Value {
+    let answered = call.get("terminationReason").and_then(Value::as_str) == Some("TERMINAL_STEP_TYPE");
     let again = call.get("continuationActive").and_then(Value::as_bool) == Some(true)
         || call.get("executionNum").and_then(Value::as_u64).is_some_and(|run| run > 0);
-    match over.filter(|_| !again) {
+    match over.filter(|_| answered && !again) {
         Some(reason) => json!({ "decision": "continue", "reason": reason }),
         None => json!({ "decision": "allow" }),
     }
@@ -221,24 +245,40 @@ impl Reader for Stream {
         let Some(result) = self.result else { return Err(io::Error::other(super::no_result("agy", ending, stderr, &self.unread))) };
         let thread = result.get("conversation_id").and_then(Value::as_str).unwrap_or_default().to_string();
         let said = |what: &str| result.get(what).and_then(Value::as_str).unwrap_or_default();
-        if result.get("status").and_then(Value::as_str) != Some("SUCCESS") {
-            if said("error") == OUT_OF_STEPS && !thread.is_empty() {
-                return Ok(Ended::OutOfSteps { thread });
-            }
-            let limit = crate::agent::memory_limit(ending).map(|limit| format!("{limit}; ")).unwrap_or_default();
-            return Err(io::Error::other(format!("{limit}agy reported an error: {} ({})", said("error").trim(), said("status"))));
+        let succeeded = result.get("status").and_then(Value::as_str) == Some("SUCCESS");
+        if !succeeded && said("error") != OUT_OF_STEPS {
+            return Err(refused(said("error"), said("status"), ending, stderr));
         }
         if thread.is_empty() || self.resumed.as_deref().is_some_and(|resumed| resumed != thread) {
             return Err(io::Error::other(format!("agy answered in conversation {thread:?}, not the one it was asked to go on ({:?})", self.resumed)));
         }
+        if !succeeded {
+            return Ok(Ended::OutOfSteps { thread: Some(thread) });
+        }
         match result.get("structured_output") {
-            Some(answer @ Value::Object(_)) => Ok(Ended::Answered { thread, answer: answer.clone() }),
+            Some(answer @ Value::Object(_)) => Ok(Ended::Answered { thread: Some(thread), answer: answer.clone(), context: None }),
             _ => Err(io::Error::other(format!("agy's answer was not the schema: {}", crate::agent::tail(said("response"))))),
         }
     }
 }
 
+/// A result that is not SUCCESS, in agy's words: its `error`, else the `AGY_ERROR` line
+/// of its stderr; a quota refusal (RESOURCE_EXHAUSTED, 429) as QuotaExceeded.
+fn refused(error: &str, status: &str, ending: Ending, stderr: &str) -> io::Error {
+    let line = stderr.lines().rev().find_map(|line| line.trim().strip_prefix("AGY_ERROR:"));
+    let detail: Value = line.and_then(|json| serde_json::from_str(json.trim()).ok()).unwrap_or_default();
+    let field = |key: &str| detail.get(key).and_then(Value::as_str).unwrap_or_default();
+    let words = [error.trim(), field("short_error"), stderr.trim()].into_iter().find(|words| !words.is_empty()).unwrap_or("nothing said");
+    let status = [field("status"), status].into_iter().find(|status| !status.is_empty()).unwrap_or("no status");
+    let quota = field("status") == "RESOURCE_EXHAUSTED" || detail.get("error_code").and_then(Value::as_u64) == Some(429);
+    let limit = crate::agent::memory_limit(ending).map(|limit| format!("{limit}; ")).unwrap_or_default();
+    let said = format!("{limit}agy reported an error: {} ({status})", crate::agent::tail(words));
+    if quota { io::Error::new(io::ErrorKind::QuotaExceeded, said) } else { io::Error::other(said) }
+}
+
 /// A line for the player about a step under way: what, not how (agent.rs `describe`).
+/// The parameters read are the ones the recorded streams show (read_file's `Path`,
+/// run_command's `CommandLine`); a step whose parameter is not there is said plainly.
 fn doing(step: &Value) -> Option<String> {
     if step.get("state").and_then(Value::as_str) != Some("ACTIVE") || step.get("step_type").and_then(Value::as_str) != Some("tool") {
         return None;
@@ -249,13 +289,14 @@ fn doing(step: &Value) -> Option<String> {
         if text.chars().count() > 70 { format!("{}...", text.chars().take(70).collect::<String>()) } else { text.to_string() }
     };
     let file = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+    let with = |plain: &str, what: String| if what.is_empty() { plain.to_string() } else { format!("{plain} {what}") };
     Some(match step.get("tool_name").and_then(Value::as_str)? {
-        "read_file" => format!("reading {}", file(get("Path"))),
-        "edit_file" | "write_file" => format!("editing {}", file(get("Path"))),
-        "grep_search" => format!("searching for {}", short(get("Query"))),
-        "find_by_name" => format!("looking for {}", short(get("Pattern"))),
-        "search_web" => format!("searching the web: {}", short(get("query"))),
-        "read_url_content" => format!("reading {}", short(get("Url").trim_start_matches("https://"))),
+        "read_file" => with("reading", file(get("Path"))),
+        "edit_file" | "write_file" => with("editing", file(get("Path"))),
+        "grep_search" => with("searching for", short(get("Query"))),
+        "find_by_name" => with("looking for", short(get("Pattern"))),
+        "search_web" => with("searching the web:", short(get("query"))),
+        "read_url_content" => with("reading", short(get("Url").trim_start_matches("https://"))),
         "run_command" => "running a command".to_string(),
         "invoke_subagent" => "asking a helper".to_string(),
         _ => return None,
@@ -268,7 +309,11 @@ mod tests {
 
     /// A recorded stream through the reader as a round's is: every line, then its end.
     fn replay(resumed: Option<&str>, stream: &str) -> (io::Result<Ended>, Vec<String>) {
-        let mut reader = Agy.reader(resumed);
+        replay_with(resumed, stream, "its stderr")
+    }
+
+    fn replay_with(resumed: Option<&str>, stream: &str, stderr: &str) -> (io::Result<Ended>, Vec<String>) {
+        let mut reader = Agy.reader(resumed, std::path::Path::new("."));
         let mut said = Vec::new();
         for line in stream.lines() {
             reader.line(line, &mut |progress| {
@@ -277,12 +322,12 @@ mod tests {
                 }
             });
         }
-        (reader.end(Ending { exit: Some(0), refused: 0 }, "its stderr"), said)
+        (reader.end(Ending { exit: Some(0), refused: 0 }, stderr), said)
     }
 
     fn answered(ended: io::Result<Ended>) -> (String, Value) {
         match ended.unwrap() {
-            Ended::Answered { thread, answer } => (thread, answer),
+            Ended::Answered { thread, answer, .. } => (thread.unwrap(), answer),
             Ended::OutOfSteps { .. } => panic!("out of steps"),
         }
     }
@@ -333,7 +378,27 @@ mod tests {
         assert_eq!(answered(answer).1, json!({ "say": "measured", "steps": [] }));
         let (limited, said) = replay(None, include_str!("agy/out_of_steps.jsonl"));
         assert_eq!(said, ["running a command"]);
-        assert!(matches!(limited.unwrap(), Ended::OutOfSteps { thread } if thread == "e684b69d-1f52-4bea-b707-0cddee69cef5"));
+        let thread = "e684b69d-1f52-4bea-b707-0cddee69cef5";
+        assert!(matches!(limited.unwrap(), Ended::OutOfSteps { thread: Some(id) } if id == thread));
+        // out of steps in another conversation than the one it was asked to go on is no answer
+        let other = replay(Some("00000000-0000-0000-0000-000000000000"), include_str!("agy/out_of_steps.jsonl")).0;
+        assert!(other.err().unwrap().to_string().contains("not the one it was asked to go on"));
+    }
+
+    /// A quota refusal is said in agy's words, from its stderr when the result says
+    /// nothing, and is QuotaExceeded (requests.rs starts no turn after a thinking time that
+    /// met one). quota.err is agy's stderr at a refusal (2026-12-06, error_id as written);
+    /// the result line is the shape agy gave the step limit's error (out_of_steps.jsonl).
+    #[test]
+    fn a_quota_refusal_is_said_and_known() {
+        let result = r#"{"event":"result","result":{"conversation_id":"c1","status":"ERROR","response":"","error":""}}"#;
+        let err = replay_with(None, result, include_str!("agy/quota.err")).0.err().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::QuotaExceeded);
+        let said = err.to_string();
+        assert!(said.starts_with("agy reported an error: RESOURCE_EXHAUSTED (code 429): Individual quota reached."), "{said}");
+        assert!(said.contains("Resets in 3h51m38s") && said.ends_with("(RESOURCE_EXHAUSTED)"), "{said}");
+        let other = replay(None, include_str!("agy/unknown.jsonl")).0.err().unwrap();
+        assert_eq!(other.kind(), io::ErrorKind::Other);
     }
 
     /// Only a command in the background is refused; an answer is held once while the
@@ -343,11 +408,21 @@ mod tests {
         let call = |daemon: bool| json!({ "toolCall": { "name": "run_command", "args": { "CommandLine": "x", "IsDaemon": daemon } } });
         assert_eq!(tool(&call(true))["decision"], "deny");
         assert_eq!(tool(&call(false))["decision"], "allow");
-        assert_eq!(tool(&json!({}))["decision"], "allow");
+        assert_eq!(tool(&json!({}))["decision"], "deny");
+        for name in ["call_mcp_tool", "open_browser_url", "schedule"] {
+            assert_eq!(tool(&json!({ "toolCall": { "name": name } }))["decision"], "deny", "{name}");
+        }
+        for name in ["finish", "manage_task", "read_file"] {
+            assert_eq!(tool(&json!({ "toolCall": { "name": name } }))["decision"], "allow", "{name}");
+        }
         let over = || Some("rewrite them".to_string());
-        assert_eq!(stop(&json!({ "executionNum": 0 }), over())["decision"], "continue");
-        assert_eq!(stop(&json!({ "executionNum": 1 }), over())["decision"], "allow");
-        assert_eq!(stop(&json!({ "executionNum": 0 }), None)["decision"], "allow");
+        let ended = |how: &str, run: u64| json!({ "terminationReason": how, "executionNum": run, "continuationActive": false });
+        assert_eq!(stop(&ended("TERMINAL_STEP_TYPE", 0), over())["decision"], "continue");
+        assert_eq!(stop(&ended("TERMINAL_STEP_TYPE", 1), over())["decision"], "allow");
+        assert_eq!(stop(&ended("TERMINAL_STEP_TYPE", 0), None)["decision"], "allow");
+        // the step limit's end (measured), and any other, is let stop
+        assert_eq!(stop(&ended("TERMINAL_CUSTOM_HOOK", 0), over())["decision"], "allow");
+        assert_eq!(stop(&json!({ "executionNum": 0 }), over())["decision"], "allow");
     }
 
     /// What a round writes to run: the definition's tools and the hooks, each this exe's.
@@ -390,11 +465,21 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         l2.setup = "SETUP".into();
         for (job, said) in [(21, "<player>hi</player>"), (22, "<player>again</player>")] {
             let run = l2.start(job, 0, said, Some(context.clone())).unwrap();
+            // the hooks call the round's own copy of the exe
+            let round = dir.join("engines").join(format!("{job}-0"));
+            let hooks = fs::read_to_string(round.join(".agents").join("hooks.json")).unwrap();
+            let own = round.join("bin").join(std::env::current_exe().unwrap().file_name().unwrap());
+            assert!(own.is_file() && hooks.contains(&own.display().to_string().replace('\\', "\\\\")), "{hooks}");
             let spoken = l2.finish(&run, |_| {}, || false).unwrap().unwrap();
-            crate::runs::finished(job);
             assert_eq!(spoken.say, "hello");
-            assert!(!dir.join("engines").join(format!("{job}-0")).exists(), "the round's folder goes once read");
+            assert!(!round.exists(), "the round's folder goes once read");
+            // a copy taking over before the answer was delivered reads the round as agy's
+            let mut other = crate::agent::Session::resumed_slot("l2");
+            assert_eq!(other.finish(&run, |_| {}, || false).unwrap().unwrap().say, "hello");
+            crate::runs::finished(job);
         }
+        // what this thread was last told is dated apart from claude's
+        assert!(dir.join("rules-seen-l2-agy.txt").exists() && !dir.join("rules-seen-l2.txt").exists());
         assert_eq!(fs::read_to_string(dir.join("thread-agy-l2.txt")).unwrap(), "c-new");
         let compact = l2.start(23, 0, crate::jobs::COMPACT, None).err().unwrap().to_string();
         assert_eq!(compact, "agy cannot compact a conversation: start it over instead");
@@ -484,8 +569,8 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             let (ended, said) = replay(None, &stream);
             println!("turns {turns}: said {said:?}; stderr {}", String::from_utf8_lossy(&out.stderr));
             match ended {
-                Ok(Ended::Answered { thread, answer }) if turns == "12" => println!("answered in {thread}: {answer}"),
-                Ok(Ended::OutOfSteps { thread }) if turns == "1" => println!("out of steps in {thread}"),
+                Ok(Ended::Answered { thread, answer, .. }) if turns == "12" => println!("answered in {thread:?}: {answer}"),
+                Ok(Ended::OutOfSteps { thread }) if turns == "1" => println!("out of steps in {thread:?}"),
                 Ok(Ended::Answered { answer, .. }) => panic!("turns {turns}: answered {answer}"),
                 Ok(Ended::OutOfSteps { .. }) => panic!("turns {turns}: out of steps"),
                 Err(err) => panic!("turns {turns}: {err}"),

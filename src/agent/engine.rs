@@ -18,19 +18,26 @@
 //!
 //! What every engine shares, here: a conversation's thread is its engine's own
 //! (`thread-<engine>[-<conversation>].txt` in the companion's folder), so switching
-//! engines starts that engine's thread and switching back resumes the old one; the
-//! request is told as the default's is (agent.rs `message`: the character when it
-//! changed, the topic files changed since), with the rules (`agent/rules.md`, Quick's
-//! `agent/quick.md`, `agent/think.md` for a thinking time) and the appended prompt (the
-//! conversation, the profile, its notes, where the character is, the setup) read afresh
-//! for every request; Claude's step limits (12 for Quick, 60 else) bound a round, which
-//! ends out of steps as the default's does; the answer is the `say` plus `steps` the game
-//! reads (agent.rs `schema` and `spoken`). Each round gets a folder of its own,
-//! `engines\<job>-<round>\`, for what its engine writes to run (configuration, hooks): it
-//! names the engine and the thread asked for, so a copy that takes over reads the round
-//! as the engine that started it; it goes once the round's answer is read, or, left by a
-//! companion that ended, once its job's run folder has gone. No engine compacts (none
-//! reports a conversation's size): a compaction asked of one is refused, saying so.
+//! engines starts that engine's thread and switching back resumes the old one; so are
+//! the dates of what that thread was last told (`rules-seen-`, `notes-seen-` with the
+//! same key). The request is told as the default's is (agent.rs `message`: the character
+//! when it changed, the topic files changed since), with the rules (`agent/rules.md`,
+//! Quick's `agent/quick.md`, `agent/think.md` for a thinking time) and the appended prompt
+//! (the conversation, the profile, its notes, where the character is, the setup) read
+//! afresh for every request; Claude's step limits (12 for Quick, 60 else) bound a round,
+//! which ends out of steps as the default's does; the answer is the `say` plus `steps` the
+//! game reads (agent.rs `schema` and `spoken`). A compaction goes to an engine that
+//! `compacts`, and is refused, saying so, by one that does not.
+//!
+//! A round's engine and the thread it was asked to go on are files in its job's run
+//! folder (`round-<n>.engine`, `round-<n>.thread`, src/runs.rs), so they last exactly as
+//! long as the run: a copy that takes over, at any point until the answer is delivered,
+//! reads the round as the engine that started it. What the engine writes to run
+//! (configuration, hooks) goes in a folder of the round's own, `engines\<job>-<round>\`,
+//! with the companion's exe linked into it (`bin\`): its hooks call that copy, which no
+//! restart's clearing of `bin` can take from under a round still running. That folder
+//! goes once the round's process has ended and been read, or, left by a companion that
+//! ended or a start that failed, once its job's run folder has gone.
 
 use std::{
     fs, io,
@@ -55,10 +62,13 @@ pub(super) trait Engine: Sync {
     fn name(&self) -> &'static str;
     /// What it does differently from `claude -p`, in a line for the log.
     fn differences(&self) -> &'static str;
+    /// Whether it compacts a conversation when asked (the message is then COMPACT).
+    fn compacts(&self) -> bool;
     /// The process for one round, and what goes on its stdin.
     fn start(&self, turn: &Turn) -> io::Result<(Command, String)>;
-    /// A reader of one round's stream; `resumed`: the thread the round was asked to go on.
-    fn reader(&self, resumed: Option<&str>) -> Box<dyn Reader>;
+    /// A reader of one round's stream: `resumed`, the thread it was asked to go on;
+    /// `folder`, the round's own, as `start` left it.
+    fn reader(&self, resumed: Option<&str>, folder: &Path) -> Box<dyn Reader>;
     /// `engine-hook <name> <args>`: what its runs call back into the companion for.
     fn hook(&self, args: &[String]) -> io::Result<()>;
 }
@@ -74,15 +84,16 @@ pub(super) struct Turn<'a> {
     pub(super) rules: &'a Path,
     /// the rest of the system prompt (agent.rs `appended_prompt`)
     pub(super) appended: &'a Path,
-    /// the request as the conversation is told it
+    /// the request as the conversation is told it (COMPACT alone for a compaction)
     pub(super) message: &'a str,
     /// a thinking time, not the conversation's own turn
     pub(super) thinking: bool,
     /// the model calls it may make before it ends out of steps
     pub(super) turns: &'a str,
-    /// the round's own folder, made empty, for what the engine writes to run
+    /// the round's own folder, for what the engine writes to run
     pub(super) folder: &'a Path,
-    /// the companion's exe, for the hooks and the agent's strip reader
+    /// the companion's exe as linked into the round's folder, for its hooks and the
+    /// agent's strip reader
     pub(super) exe: &'a Path,
 }
 
@@ -93,12 +104,14 @@ pub(super) trait Reader {
     fn end(self: Box<Self>, ending: Ending, stderr: &str) -> io::Result<Ended>;
 }
 
-/// How a round that gave something ended.
+/// How a round that gave something ended. `thread`: the thread it is in, None for an
+/// engine that keeps none; `context`: the conversation's size and its model's window,
+/// when the engine reports them.
 pub(super) enum Ended {
-    /// the schema'd answer (`say`, `steps`...), in its thread
-    Answered { thread: String, answer: Value },
+    /// the schema'd answer (`say`, `steps`...)
+    Answered { thread: Option<String>, answer: Value, context: Option<(u64, u64)> },
     /// the step limit ended it first: the work so far stands, the conversation can go on
-    OutOfSteps { thread: String },
+    OutOfSteps { thread: Option<String> },
 }
 
 /// A conversation's engine and the model asked of it.
@@ -143,19 +156,26 @@ pub(crate) fn hook(name: &str, args: &[String]) -> io::Result<()> {
     engine(name)?.hook(args)
 }
 
+/// The key of a conversation's files on an engine: `<engine>` for Main, else
+/// `<conversation>-<engine>` (agent.rs `slot_file` adds the dash).
+fn key(engine: &str, slot: &str) -> String {
+    if slot.is_empty() { engine.to_string() } else { format!("{slot}-{engine}") }
+}
+
 /// Round `round` of job `job` on the conversation's engine (agent.rs `Session::start`).
 pub(super) fn start(session: &mut Session, chosen: Chosen, job: u64, round: u32, said: &str, context: Option<String>) -> io::Result<Run> {
     let name = chosen.engine.name();
-    if said == crate::jobs::COMPACT {
+    if said == crate::jobs::COMPACT && !chosen.engine.compacts() {
         return Err(io::Error::other(format!("{name} cannot compact a conversation: start it over instead")));
     }
     let thread = thread_file(name, &session.slot).and_then(|file| fs::read_to_string(file).ok());
     let thread = thread.map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
-    let message = session.message(said, context, thread.is_some())?;
+    let seen = key(name, &session.slot);
+    let message = session.message(said, context, thread.is_some(), &seen)?;
     let rules = wow_companion_settings::home().join("agent");
     let quick = session.slot == super::QUICK_SLOT;
     let quick_rules = rules.join("quick.md");
-    let appended = super::appended_prompt(&session.slot, quick.then_some(quick_rules.as_path()), &session.setup)?;
+    let appended = super::appended_prompt(&session.slot, &seen, quick.then_some(quick_rules.as_path()), &session.setup)?;
     let turns = if quick { super::QUICK_TURNS } else { super::TURNS };
     let turn = |folder: &Path, exe: &Path| -> io::Result<(Command, String)> {
         chosen.engine.start(&Turn {
@@ -178,7 +198,8 @@ pub(super) fn start(session: &mut Session, chosen: Chosen, job: u64, round: u32,
 /// fresh thread every time, never the conversation's.
 pub(super) fn start_thinking(session: &mut Session, chosen: Chosen, job: u64, said: &str) -> io::Result<Run> {
     let rules = wow_companion_settings::home().join("agent").join("think.md");
-    let appended = super::appended_prompt(&session.slot, None, &session.setup)?;
+    let seen = key(chosen.engine.name(), &session.slot);
+    let appended = super::appended_prompt(&session.slot, &seen, None, &session.setup)?;
     let turn = |folder: &Path, exe: &Path| -> io::Result<(Command, String)> {
         chosen.engine.start(&Turn {
             slot: &session.slot,
@@ -196,7 +217,8 @@ pub(super) fn start_thinking(session: &mut Session, chosen: Chosen, job: u64, sa
     begin(chosen.engine.name(), &session.slot, job, 0, true, None, turn)
 }
 
-/// The round's folder made, the engine's process started in it (src/runs.rs).
+/// The round's markers and folder made, the engine's process started (src/runs.rs);
+/// whatever a start that failed made is taken away again.
 fn begin(
     name: &str,
     slot: &str,
@@ -206,26 +228,66 @@ fn begin(
     thread: Option<&str>,
     turn: impl FnOnce(&Path, &Path) -> io::Result<(Command, String)>,
 ) -> io::Result<Run> {
-    let all = wow_companion_settings::made_dir()?.join("engines");
-    // the job's run folder first (runs::start makes it too), so no other round's pruning
-    // below takes this round's for one whose job is over
-    fs::create_dir_all(crate::runs::folder(job)?)?;
-    // a round left by a companion that ended, whose job is over
-    for entry in fs::read_dir(&all).into_iter().flatten().flatten() {
+    let runs = crate::runs::folder(job)?;
+    let made_runs = !runs.exists();
+    let folder = round_folder(job, round)?;
+    let started = (|| {
+        // the job's run folder first (runs::start makes it too), so no other round's
+        // pruning below takes this round's folder for one whose job is over
+        fs::create_dir_all(&runs)?;
+        prune(job)?;
+        fs::write(runs.join(format!("round-{round}.engine")), name)?;
+        if let Some(thread) = thread {
+            fs::write(runs.join(format!("round-{round}.thread")), thread)?;
+        }
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder)?;
+        let exe = own_exe(&folder)?;
+        let (mut command, stdin) = turn(&folder, &exe)?;
+        // the hooks' exe finds the companion's files from the build it came from
+        let source = std::env::var_os(wow_companion_settings::SOURCE_EXE).map(PathBuf::from);
+        command.env(wow_companion_settings::SOURCE_EXE, source.map_or_else(std::env::current_exe, Ok)?);
+        crate::runs::start(job, slot, round, thinking, command, &stdin)
+    })();
+    if started.is_err() {
+        let _ = fs::remove_dir_all(&folder);
+        let _ = fs::remove_file(runs.join(format!("round-{round}.engine")));
+        let _ = fs::remove_file(runs.join(format!("round-{round}.thread")));
+        if made_runs {
+            let _ = fs::remove_dir_all(&runs);
+        }
+    }
+    started
+}
+
+/// Round folders left by a companion that ended, or by a start that failed, whose job
+/// is over (its run folder gone).
+fn prune(job: u64) -> io::Result<()> {
+    for entry in fs::read_dir(wow_companion_settings::made_dir()?.join("engines")).into_iter().flatten().flatten() {
         let left = entry.file_name().to_str().and_then(|name| name.split('-').next()?.parse::<u64>().ok());
         if left.is_some_and(|left| left != job && crate::runs::folder(left).is_ok_and(|runs| !runs.exists())) {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
-    let folder = all.join(format!("{job}-{round}"));
-    let _ = fs::remove_dir_all(&folder);
-    fs::create_dir_all(&folder)?;
-    fs::write(folder.join("engine"), name)?;
-    if let Some(thread) = thread {
-        fs::write(folder.join("thread"), thread)?;
+    Ok(())
+}
+
+/// The companion's exe and the DLLs beside it, linked into `folder\bin\` (copied where
+/// a link cannot be made, another volume): the round's own copy for its hooks.
+fn own_exe(folder: &Path) -> io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    let bin = folder.join("bin");
+    fs::create_dir_all(&bin)?;
+    let beside = exe.parent().map(|dir| fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect::<Vec<_>>());
+    let dlls = beside.unwrap_or_default().into_iter().filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll")));
+    for file in std::iter::once(exe.clone()).chain(dlls) {
+        let Some(name) = file.file_name() else { continue };
+        let to = bin.join(name);
+        if fs::hard_link(&file, &to).is_err() {
+            fs::copy(&file, &to)?;
+        }
     }
-    let (command, stdin) = turn(&folder, &std::env::current_exe()?)?;
-    crate::runs::start(job, slot, round, thinking, command, &stdin)
+    Ok(bin.join(exe.file_name().unwrap_or_default()))
 }
 
 fn round_folder(job: u64, round: u32) -> io::Result<PathBuf> {
@@ -234,7 +296,7 @@ fn round_folder(job: u64, round: u32) -> io::Result<PathBuf> {
 
 /// The engine that started this round, None for `claude -p`.
 pub(super) fn of_run(run: &Run) -> Option<&'static dyn Engine> {
-    let name = fs::read_to_string(round_folder(run.job, run.round).ok()?.join("engine")).ok()?;
+    let name = fs::read_to_string(crate::runs::folder(run.job).ok()?.join(format!("round-{}.engine", run.round))).ok()?;
     ENGINES.iter().copied().find(|engine| engine.name() == name.trim())
 }
 
@@ -249,15 +311,22 @@ pub(super) fn finish(
     leave: impl Fn() -> bool,
 ) -> io::Result<Option<Spoken>> {
     let folder = round_folder(run.job, run.round)?;
-    let resumed = fs::read_to_string(folder.join("thread")).ok();
-    let mut reader = engine.reader(resumed.as_deref());
+    let resumed = crate::runs::folder(run.job).ok().and_then(|runs| fs::read_to_string(runs.join(format!("round-{}.thread", run.round))).ok());
+    let mut reader = engine.reader(resumed.as_deref(), &folder);
     let Followed::Ended(ending) = crate::runs::follow(run, leave, |line| reader.line(line, &mut progress))? else {
         return Ok(None);
     };
     let ended = reader.end(ending, &crate::runs::complaints(run));
+    // its process is gone and read: what it ran with is no longer needed (its markers
+    // stay with the run until the answer is delivered)
     let _ = fs::remove_dir_all(&folder);
     let (thread, spoken) = match ended? {
-        Ended::Answered { thread, answer } => (thread, super::spoken(&answer)?),
+        Ended::Answered { thread, answer, context } => {
+            if context.is_some() {
+                session.context = context;
+            }
+            (thread, super::spoken(&answer)?)
+        }
         Ended::OutOfSteps { thread } => {
             (thread, Spoken { say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true })
         }
@@ -271,12 +340,13 @@ pub(super) fn finish(
         }
         return Ok(Some(spoken));
     }
-    if let Some(file) = thread_file(engine.name(), &session.slot) {
-        let _ = fs::write(file, &thread);
+    if let (Some(thread), Some(file)) = (thread, thread_file(engine.name(), &session.slot)) {
+        let _ = fs::write(file, thread);
     }
     if let Some(context) = session.offered.take() {
         session.seen = Some(context);
     }
+    session.answered = Some(std::time::Instant::now());
     Ok(Some(spoken))
 }
 

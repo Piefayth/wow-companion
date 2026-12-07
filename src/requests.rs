@@ -393,6 +393,12 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
                 };
                 println!("  ... {handoff}");
                 let _ = tell.send((handoff, true));
+                // a CLI out of its quota would refuse the turn as well: the request ends here
+                if let Err(err) = finished {
+                    if err.kind() == io::ErrorKind::QuotaExceeded {
+                        break Err(err);
+                    }
+                }
                 let next = crate::runs::after_thinking(lead)
                     .map(|said| with_brief(&slot, said))
                     .and_then(|said| session.start(lead, run.round + 1, &said, agent_context_for(addons, &slot)));
