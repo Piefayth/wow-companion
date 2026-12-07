@@ -390,9 +390,61 @@ pub fn claude() -> io::Result<PathBuf> {
 
 /// A program on PATH as the shell finds it: each folder in PATH's order, and in each
 /// the name with each extension PATHEXT lists, in its order (Windows); elsewhere the
-/// bare name.
+/// bare name. A process's PATH is a copy taken when what started it started: one
+/// installed since (on the user's PATH in the registry, as installers put it) is not in
+/// it until a new sign-in, and a companion started by the watcher, started by the tray
+/// at sign-in, did not find `agy` installed that day (2026-12-07). So the PATH the
+/// user's environment holds now (the user's own, then the machine's) is searched after
+/// the process's own.
 pub fn find_program(name: &str) -> Option<PathBuf> {
-    find_in(name, &std::env::var_os("PATH")?, std::env::var_os("PATHEXT").as_deref())
+    let pathext = std::env::var_os("PATHEXT");
+    let own = std::env::var_os("PATH").and_then(|path| find_in(name, &path, pathext.as_deref()));
+    own.or_else(|| live_path().and_then(|path| find_in(name, &path, pathext.as_deref())))
+}
+
+/// The PATH the user's environment holds now, read where Windows keeps it (the user's
+/// `Environment\Path`, then the machine's), each `%VARIABLE%` expanded; None elsewhere.
+#[cfg(windows)]
+fn live_path() -> Option<std::ffi::OsString> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegGetValueW(key: isize, subkey: *const u16, value: *const u16, flags: u32, kind: *mut u32, data: *mut std::ffi::c_void, size: *mut u32) -> i32;
+    }
+    const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+    const HKEY_LOCAL_MACHINE: isize = 0x8000_0002_u32 as i32 as isize;
+    // REG_SZ, and REG_EXPAND_SZ expanded (RegGetValueW expands it unless told not to)
+    const RRF_RT_REG_SZ: u32 = 0x0000_0002;
+    let wide = |text: &str| OsStr::new(text).encode_wide().chain([0]).collect::<Vec<u16>>();
+    let read = |key: isize, subkey: &str| -> Option<Vec<u16>> {
+        let (subkey, value) = (wide(subkey), wide("Path"));
+        let mut size = 0u32;
+        // SAFETY: a size query (null data), then a read into a buffer of that size
+        if unsafe { RegGetValueW(key, subkey.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) } != 0 {
+            return None;
+        }
+        let mut data = vec![0u16; size as usize / 2 + 1];
+        let mut size = (data.len() * 2) as u32;
+        if unsafe { RegGetValueW(key, subkey.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), data.as_mut_ptr().cast(), &mut size) } != 0 {
+            return None;
+        }
+        data.truncate(data.iter().position(|&c| c == 0).unwrap_or(data.len()));
+        Some(data)
+    };
+    let user = read(HKEY_CURRENT_USER, "Environment");
+    let machine = read(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment");
+    let mut path: Vec<u16> = Vec::new();
+    for part in [user, machine].into_iter().flatten() {
+        if !path.is_empty() {
+            path.push(u16::from(b';'));
+        }
+        path.extend(part);
+    }
+    (!path.is_empty()).then(|| std::ffi::OsString::from_wide(&path))
+}
+#[cfg(not(windows))]
+fn live_path() -> Option<std::ffi::OsString> {
+    None
 }
 
 fn find_in(name: &str, path: &OsStr, pathext: Option<&OsStr>) -> Option<PathBuf> {
@@ -506,6 +558,17 @@ mod tests {
         assert_eq!(find_in("claude", &path(&[&npm]), pathext), Some(npm.join("claude.exe")));
         assert_eq!(find_in("nothing", &path(&[&npm, &native]), pathext), None);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_live_path_is_the_registrys() {
+        // this PC's user PATH holds folders (a user PATH is set on every Windows sign-in this
+        // project runs on); the read must give at least one existing folder, expanded
+        let path = live_path().expect("the user's PATH in the registry");
+        let dirs: Vec<_> = std::env::split_paths(&path).collect();
+        assert!(dirs.iter().any(|dir| dir.is_dir()), "no folder of the live PATH exists: {path:?}");
+        assert!(!path.to_string_lossy().contains('%'), "a %VARIABLE% left unexpanded: {path:?}");
     }
 }
 
