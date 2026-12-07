@@ -385,7 +385,7 @@ WC = {
 	HasAtlas = function() return true end, Mouse = function() return false end, ChatLink = function() return false end, Pointed = function() end,
 	MarkFocusable = function(f) if f then f.focusable = true end end,
 	MarkIgnored = function(f) if f then f.ignored = true end end, RereadCursor = function() end,
-	HoldCursor = function(f) HELD = f end,
+	HoldCursor = function(f) HELD = f end, SetCursorAnchor = function(f, x, to) CURSOR_ANCHOR = { f, x, to } end,
 	AfterCombat = function(f) f() end, Use = function() end, Has = function() end,
 	AuctionMoney = function(c) return math.floor(c) .. "c" end,
 	Companion = { LOG_KEEP = 300, AddTab = function(name, fill) TAB = fill end,

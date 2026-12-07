@@ -342,6 +342,26 @@ out.slot_first = item("slots").slots.active
 pad.move(1, 0)
 out.slot_moved = item("slots").slots.active
 pad.move(-1, 0)
+-- Blizzard's cursor, where the game draws a held item, stands on the lit slot: the page's stop
+-- (scroll) is anchored to our spot, laid on the lit slot while it is in view, else on the view
+do
+	local scroll, cells = tool.page.scroll, tool.list:RowOf("slots").slots.cells
+	scroll.GetRect = function() return 0, 0, 500, 400 end
+	cells[1].GetRect = function() return 20, 200, 36, 36 end
+	cells[2].GetRect = function() return 61, 200, 36, 36 end
+	local function spot()
+		local p = tool.spot.points[1]
+		return p and ("%s %s %s %s,%s %sx%s"):format(p[1], p[2] == scroll and "scroll" or "?", p[3], tostring(p[4]), tostring(p[5]), tool.spot.w, tool.spot.h)
+	end
+	pad.move(1, 0)
+	out.spot_on_slot = spot()
+	cells[2].GetRect = function() return 61, 900, 36, 36 end
+	tool:Draw()
+	out.spot_out_of_view = tostring(tool.spot.points[1] and tool.spot.points[1][2] == scroll and #tool.spot.points)
+	out.cursor_anchor = CURSOR_ANCHOR and CURSOR_ANCHOR[1] == scroll and CURSOR_ANCHOR[3] == tool.spot and CURSOR_ANCHOR[2]
+	pad.move(-1, 0)
+	scroll.GetRect, cells[1].GetRect, cells[2].GetRect = nil, nil, nil
+end
 -- nothing held on an empty slot: nothing to press, and still a stop (the other slots act)
 out.slot_idle = tostring((prompt("PAD1"))) .. " " .. tostring(tool.list:RowOf("slots").dim) .. " " .. tostring(tool.chosen)
 TAKECALLS()
@@ -655,7 +675,9 @@ def main():
     want("composing while the Send page shows (a bag item used goes into the mail)", o["composing"], True)
     want("To steps through this account's characters", o["to"], "Crafter Two")
     want("the slots: the first lit, the d-pad walks them", (o["slot_first"], o["slot_moved"]), (1, 2))
-    want("nothing held on an empty slot: no press, still a stop", o["slot_idle"], "nil false slots")
+    want("Blizzard's cursor (the held item's place) stands on the lit slot, the whole view when it is out of it",
+         (o["cursor_anchor"], o["spot_on_slot"], o["spot_out_of_view"]), (10, "BOTTOMLEFT scroll BOTTOMLEFT 61,200 36x36", "nil"))
+    want("nothing held on an empty slot: no press, still a stop",o["slot_idle"], "nil false slots")
     want("an item held: cross puts it in the lit slot, on the page", (o["slot_words"], o["attach_call"], o["after_attach"]),
          ("Attach", "click 1", "send"))
     want("a filled slot shows its count and its item; held, cross swaps", (o["slot_filled"], o["block_filled"], o["swap_words"], o["swap_call"]),

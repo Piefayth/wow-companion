@@ -362,7 +362,7 @@ WC = {
 	Mouse = function() return false end,
 	Pointed = function() return nil end,
 	AfterCombat = function(fn) fn() end,
-	MarkFocusable = function() end, MarkIgnored = function() end, HoldCursor = function() end,
+	MarkFocusable = function() end, MarkIgnored = function() end, HoldCursor = function() end, SetCursorAnchor = function() end,
 	MarkTextScroll = function() end, RereadCursor = function() end,
 	HidePanel = function() end,
 	House = { Here = function() return "Horde" end, Cut = function() return 0.05 end, Pays = function(t) return t end },

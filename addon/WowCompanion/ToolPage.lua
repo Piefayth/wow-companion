@@ -745,6 +745,28 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- the rows in view painted for the scroll as it stands (whatever moved it: the cursor, the wheel,
 	-- the bar); a row the view no longer holds takes its tooltip with it, and the row now under a
 	-- still pointer is the one the reason reads (rows dealt anew fire no OnEnter)
+	-- Blizzard's cursor stays on the page (scroll, its one stop), and where it stands the game draws an
+	-- item held on it (picked up from bags): its anchor is our spot, set on the lit row, or on the row's
+	-- lit slot, as Blizzard's cursor stands on a bag slot (SmartNavigation's UpdateCursorPosition: its
+	-- right at the button's left, 10 in). The spot stays in the view (a cursor anchor out of it makes the
+	-- page no stop: IsButtonValid), else it is the whole view. Never drawn: the lit row is the cursor.
+	local spot = CreateFrame("Frame", nil, scroll)
+	tool.spot = spot
+	spot:SetAllPoints(scroll)
+	local function aim()
+		local row = tool.chosen and list:RowOf(tool.chosen)
+		local on = row and row:IsShown() and row or nil
+		local grid = on and on.slots
+		if grid and grid:IsShown() and grid.active and grid.cells[grid.active] then on = grid.cells[grid.active] end
+		local l, b, w, h = (on or scroll):GetRect()
+		local sl, sb, sw, sh = scroll:GetRect()
+		spot:ClearAllPoints()
+		if not (on and l and sl) then return spot:SetAllPoints(scroll) end
+		local x, y = l + w / 2, b + h / 2
+		if x < sl or x > sl + sw or y < sb or y > sb + sh then return spot:SetAllPoints(scroll) end
+		spot:SetPoint("BOTTOMLEFT", scroll, "BOTTOMLEFT", l - sl, b - sb)
+		spot:SetSize(w, h)
+	end
 	local function viewed()
 		list:View(scroll:GetVerticalScroll(), scroll:GetHeight())
 		-- the floating tooltip is its row's while any of the row is in sight (a row scrolled just out of
@@ -762,6 +784,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local over = WC.Pointed(list.painted)
 		over = over and over.entry and over.entry.key
 		if over ~= tool.hovered then hover(over and { key = over }) end
+		aim()
 	end
 	local overflow
 	scroll:HookScript("OnVerticalScroll", viewed)
@@ -1237,6 +1260,7 @@ function WC.ToolPage(p, home, name, messages, events)
 
 	WC.MarkFocusable(scroll)
 	WC.HoldCursor(scroll)
+	WC.SetCursorAnchor(scroll, 10, spot)
 	WC.MarkIgnored(content)
 	p:HookScript("OnShow", function() tool:Draw() end)
 	p:HookScript("OnSizeChanged", function() if tool.drawn then tool:Draw() end end)

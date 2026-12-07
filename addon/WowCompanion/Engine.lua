@@ -233,12 +233,12 @@ do
 		if m and InputUtil and InputUtil.IsGamepadUIEnabled() then return m end
 	end
 
-	-- the controller's cursor sits at x past frame's left edge, not its centre
-	-- (Blizzard's settings rows: SettingsListElementMixin:SetSmartNavCursorAnchor)
-	function WC.SetCursorAnchor(frame, x)
+	-- the controller's cursor, on frame, sits at x past the left edge of to (frame itself when nil), not
+	-- frame's centre (Blizzard's settings rows: SettingsListElementMixin:SetSmartNavCursorAnchor)
+	function WC.SetCursorAnchor(frame, x, to)
 		if not (frame and SmartNavigation_SetCustomCursorAnchorPointForFrame and CreateAnchor) then return end
 		later(key("anchor", frame), function()
-			SmartNavigation_SetCustomCursorAnchorPointForFrame(frame, CreateAnchor("RIGHT", frame, "LEFT", x))
+			SmartNavigation_SetCustomCursorAnchorPointForFrame(frame, CreateAnchor("RIGHT", to or frame, "LEFT", x))
 		end)
 	end
 	-- an atlas's info, nil when this build lacks it
