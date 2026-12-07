@@ -459,9 +459,11 @@ WC.Trade = {
 		if not NOLOOKS and not seconds then return { id = id, rows = {} } end
 	end,
 	-- (sent at once: it is being read until the test ends it, LOOKING = nil)
-	Look = function(id, _, key)
+	-- (LOOK_ANSWER(): the house's answer, the look ended)
+	Look = function(id, done, key)
 		LOOKING = key and WC.Trade.As(key) or id
 		ASKED_LOOKS[#ASKED_LOOKS + 1] = LOOKING
+		LOOK_ANSWER = function() LOOKING, LOOK_ANSWER = nil, nil done() end
 	end,
 	Stale = function(id) STALED = id if LOOK and LOOK.id == id then LOOK = nil end end,
 	Looking = function(id) return LOOKING == id end,
@@ -1785,6 +1787,74 @@ GetTime = realTime
 LISTINGS = nil
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 tool:Home()
+-- Posts at the house: the listing beside the rows (lit, or under the pointer) has its item's exact
+-- version looked at, one look at a time; the last read stands with its age and the band says reading
+-- until the answer replaces it; a look that read nothing is asked again only by square; away, none
+do
+	if LOOK_ANSWER then LOOK_ANSWER() end -- a look of the tests before still out: answered
+	local kept = { LOOK = LOOK, NOLOOKS = NOLOOKS, mouse = WC.Mouse, open = OPEN }
+	OPEN = "Horde"
+	LISTINGS = { { auction = 7, id = 4234, key = { itemID = 4234, itemLevel = 0, itemSuffix = 7 }, units = 20, each = 185, status = "active", left = 7000 },
+		{ auction = 8, id = 2318, key = { itemID = 2318, itemLevel = 0, itemSuffix = 0 }, units = 10, each = 110, status = "active", left = 7000 },
+		{ auction = 9, id = 3820, key = { itemID = 3820, itemLevel = 0, itemSuffix = 0 }, units = 1, each = 90, status = "active", left = 7000 } }
+	ASKED_LOOKS, LOOKING, FAILED, LOOK, NOLOOKS = {}, nil, nil, nil, true
+	-- the panel's age of the house, and the band's word, as a draw leaves them
+	local function seen()
+		local real, said = tool.Lines, nil
+		tool.Lines = function(self, lines) said = lines return real(self, lines) end
+		tool:Draw()
+		tool.Lines = real
+		local age
+		for _, l in ipairs(said or {}) do if l.text == "ON THE HOUSE" then age = l.value end end
+		return ("%s %s"):format(tostring(age == "live" and "live" or age and "aged"), select(2, tool:Top().head(tool)))
+	end
+	tool.chosen = "yours"
+	tool:Draw()
+	pad.cross()
+	out.posts_entered = table.concat(ASKED_LOOKS, ",") -- the row the page opens on
+	if LOOK_ANSWER then LOOK_ANSWER() end
+	ASKED_LOOKS = {}
+	tool.chosen = "auction:7"
+	local lit = seen()
+	out.posts_lit = ("%s|%s"):format(table.concat(ASKED_LOOKS, ","), lit)
+	-- another lit while it is out: nothing more asked
+	tool.chosen = "auction:8"
+	tool:Draw()
+	tool.chosen = "auction:7"
+	out.posts_one_out = table.concat(ASKED_LOOKS, ",")
+	LOOK = { id = "4234:0:7", rows = { { each = 180, units = 5 } } }
+	if LOOK_ANSWER then LOOK_ANSWER() end
+	out.posts_answered = ("%s|%d"):format(seen(), #ASKED_LOOKS)
+	-- a look that read nothing: said in the band, not asked again by a draw; square asks
+	tool.chosen = "auction:8"
+	tool:Draw()
+	FAILED = { [2318] = { why = "LOOK 2318: the house did not answer in 5 s." } }
+	if LOOK_ANSWER then LOOK_ANSWER() end
+	local n = #ASKED_LOOKS
+	tool:Draw()
+	out.posts_failed = ("%s|%d|%s"):format(seen(), #ASKED_LOOKS - n, tostring(pad.squareLabel()))
+	pad.square()
+	out.posts_refresh = table.concat(ASKED_LOOKS, ",")
+	FAILED = nil
+	if LOOK_ANSWER then LOOK_ANSWER() end
+	-- with the mouse, the listing under the pointer
+	WC.Mouse = function() return true end
+	HOVER = tool.list:RowOf("auction:9")
+	tool.hovered = "auction:9"
+	tool:Draw()
+	out.posts_hover = ("%s|%s"):format(tostring(ASKED_LOOKS[#ASKED_LOOKS]), seen())
+	if LOOK_ANSWER then LOOK_ANSWER() end
+	HOVER, tool.hovered, WC.Mouse = nil, nil, kept.mouse
+	-- away: nothing asked
+	OPEN = nil
+	n = #ASKED_LOOKS
+	tool.chosen = "auction:9"
+	tool:Draw()
+	out.posts_away = #ASKED_LOOKS - n
+	OPEN = kept.open
+	LOOK, NOLOOKS, LISTINGS = kept.LOOK, kept.NOLOOKS, nil
+	tool:Home()
+end
 -- the shelves are levels: the classes, then a class's kinds where it has more than one (a level with
 -- one group is passed over: Armor's one belt opens as its items), then the items by name; away from
 -- the house, the read's alone
@@ -3551,6 +3621,15 @@ def main():
     want("a tap cancels nothing", o["cancel_tapped"], 0)
     want("held its time, the release cancels", o["cancel_held"], "cancel 7")
     want("one cancel a hold", o["cancel_once"], 1)
+    want("Posts: the page opens with its first row's item asked", bool(o["posts_entered"]), True)
+    want("Posts at the house: the lit listing's exact version asked; the last read with its age, the band reading",
+         o["posts_lit"], "4234:0:7|aged reading")
+    want("Posts: no second look while one is out", o["posts_one_out"], "4234:0:7")
+    want("Posts: the answer replaces the read, nothing asked again", o["posts_answered"], "live live|1")
+    want("Posts: a look that read nothing said, not asked again by a draw; square asks", o["posts_failed"], "aged no answer|0|Refresh")
+    want("Posts: square asks the failed look again", o["posts_refresh"], "4234:0:7,2318,2318")
+    want("Posts with the mouse: the hovered listing asked", o["posts_hover"], "3820|aged reading")
+    want("Posts away: nothing asked", o["posts_away"], 0)
     want("the hold shows on its row: holding, unwinding, rest; full, spent, rest", o["hold_seen"],
          "holding, unwind, nil, full, spent dark, nil lit")
     want("a hold that cannot be finished is let go: a fight, the page hidden, the place left; none cancels", o["hold_lost"],

@@ -14,7 +14,8 @@
 -- the rows the reason for the price: the chart with the asking price through it, the ladder, how many
 -- are ahead and how long they take to leave, the deposit and what the post pays. A gear version the
 -- read lists none of says "none up" on its row, its item's other versions a level from its Sell page. Posts is the player's
--- auctions with cancel (its cost said first); Buy is AuctionBuying.lua;
+-- auctions with cancel (its cost said first), the item of the listing beside the rows looked at live as
+-- Sell's row's is (its exact version; square asks again); Buy is AuctionBuying.lua;
 -- Errands, last, the open errands done at the house (a buy, a post, a scan), each its own press and
 -- its state or why it failed. Every place is on the tab's
 -- stack (WC.ToolPage), so the trail says where, circle says where it goes, and the cursor is the one
@@ -132,24 +133,33 @@ local function reason(id, asking, lines, bare, version, as)
 	return lines
 end
 
--- Sell ---------------------------------------------------------------------------------------
--- the house's listings of an item, asked once a row wants them and none is fresh: one look out at
--- a time (looks sent together lose answers, Trade.lua); the page draws again as it answers
+-- The house's listings of the item the cursor reads (Sell's row, a listing of yours), asked by both
+-- pages here: at the house, its look aged past fresh (T.Fresh), and no look of ours out (one at a time:
+-- looks sent together lose answers, Trade.lua); one that read nothing this visit (T.LookFailed) only
+-- when the player asks again (again: square's Refresh). The page draws again as it is asked (Sell's row,
+-- Posts' band say reading) and as it answers.
+-- key: the exact version's item key, the look kept as T.As(key); nil, the item's.
 local asked
+local function wantLook(id, key, as, again)
+	if asked or not open() or (not again and (T().Fresh(as) or T().LookFailed(as))) then return end
+	asked = as
+	T().Look(id, function()
+		asked = nil
+		if tool then tool:Later() end
+	end, key)
+	if tool then tool:Later() end
+end
+
+-- Sell ---------------------------------------------------------------------------------------
 -- a kind's look: its bag item's exact item key (the house's buy search of that version: Blizzard's Sell
 -- tab's sell search is never answered on Forever), kept as T.As(key); away, none
 local function lookOf(e)
 	if not (open() and e.bag and e.slot) then return nil, e.id end
 	return T().LookKey(e.id, ItemLocation:CreateFromBagAndSlot(e.bag, e.slot))
 end
-local function wantLook(e, again)
+local function wantSell(e, again)
 	local key, as = lookOf(e)
-	if asked or not open() or (not again and T().Fresh(as)) then return end
-	asked = as
-	T().Look(e.id, function()
-		asked = nil
-		if tool then tool:Later() end
-	end, key)
+	wantLook(e.id, key, as, again)
 end
 -- where a kind's post stands, said on the page it is pressed on (never in chat: the press is a
 -- quiet one) -> words (the press's, while a press would do something now), state (its row's own
@@ -171,7 +181,7 @@ local function postState(e, asking, chosen)
 	if posting then return nil, posting, true end
 	local _, as = lookOf(e)
 	local unread = open() and not T().Fresh(as)
-	if chosen and unread and not T().LookFailed(as) then wantLook(e) end
+	if chosen then wantSell(e) end
 	if unread and T().Looking(as) then return nil, "Reading", true end
 	local can, why = WC.AuctionCanPost(e)
 	if not can then return nil, nil, nil, why end
@@ -279,7 +289,7 @@ local function sellPlace(key)
 		if not e then return {} end
 		-- square at the house: the other sellers asked again now, what is shown kept whole until the new
 		-- look has ended
-		place.square = open() and not asked and { words = "Refresh", fn = function() wantLook(e, true) end } or nil
+		place.square = open() and not asked and { words = "Refresh", fn = function() wantSell(e, true) end } or nil
 		place.title, icon = e.name or itemName(e.id) or WAIT, C_Item.GetItemIconByID(e.id)
 		local asking = WC.AuctionAsking(key) or e.p
 		local rows = {}
@@ -457,16 +467,29 @@ SET_UP = { words = "Set up", fn = function(it) tool:Push(sellPlace(it.e.key)) en
 -- Posts -------------------------------------------------------------------------------------------
 local yours = { id = "yours", title = "Posts", empty = "None up",
 	icon = function() return [[Interface\Icons\INV_Scroll_03]] end }
+-- a listing's look: its auction's own item key, the exact version up -> key, as
+local function auctionLook(a) return a.key, a.key and T().As(a.key) or a.id end
 local function beaten(a)
-	local rungs = ladder(a.id, versionOf(a.link))
+	local rungs = ladder(a.id, versionOf(a.link), select(2, auctionLook(a)))
 	for _, r in ipairs(rungs) do
 		if not r.mine and r.each < a.each then return true end
 	end
 	return false
 end
+-- the look of the listing the panel reads (lit, or under the pointer), as its panel asked it; nil on a
+-- sold one. The band says it while it is out, or that it read nothing (square asks again)
+local reading
 function yours.head()
+	if open() and reading then
+		if asked == reading or T().Looking(reading) then return gold(), "reading" end
+		if T().LookFailed(reading) and not T().Fresh(reading) then return gold(), "no answer" end
+	end
 	return gold(), open() and "live" or "as last read"
 end
+local REFRESH = { words = "Refresh", fn = function(it)
+	local key, as = auctionLook(it.a)
+	wantLook(it.a.id, key, as, true)
+end }
 -- a sold listing's money is on its way by mail: what the sale pays (WC.House.Pays, as the Inbox counts
 -- it), and how long the house says is left
 local function pays(a) return WC.House.Pays(a.total, house()) end
@@ -490,6 +513,8 @@ function yours.items()
 				else
 					row.cant = why
 				end
+				-- square: its item's listings asked again now (the one way after a look that read nothing)
+				if not asked then row.square = REFRESH end
 			end
 			local run = (a.left and a.left < 1800) and runs.out or (beaten(a) and runs.beaten or runs.first)
 			run[#run + 1] = row
@@ -504,7 +529,10 @@ function yours.items()
 	end
 	return out
 end
+-- beside the row the panel reads (lit, or under the pointer): its listing's item asked of the house as
+-- Sell's row is (wantLook), the last read shown with its age until the answer replaces it
 function yours.panel(t, item)
+	reading = nil
 	if not (item and item.a) then return t:Lines({}) end
 	local a = item.a
 	if a.status == "sold" then
@@ -513,7 +541,10 @@ function yours.panel(t, item)
 		if a.left then lines[#lines + 1] = { text = "Left", value = span(a.left) } end
 		return t:Lines(lines)
 	end
-	local lines = reason(a.id, a.each, {}, nil, versionOf(a.link))
+	local key, as = auctionLook(a)
+	reading = as
+	wantLook(a.id, key, as)
+	local lines = reason(a.id, a.each, {}, nil, versionOf(a.link), as)
 	if a.left then lines[#lines + 1] = { text = "Left", value = span(a.left) } end
 	local cost = open() and C_AuctionHouse.GetCancelCost and C_AuctionHouse.GetCancelCost(a.auction)
 	-- the game's figure is its fee over the deposit, 0 with no bid on the auction: said only when there is one.

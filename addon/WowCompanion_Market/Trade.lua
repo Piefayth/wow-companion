@@ -484,9 +484,9 @@ posting = WC.PostModel.New({
 -- The listings, and their cancel -------------------------------------------
 
 -- the player's listings as the house last sent them (asked as it opens and after
--- each post and cancel): { auction, id, link, units, total, each, status ("active" or
--- "sold"), left (seconds) }. The house's buyoutAmount here is a unit's price while the listing is
--- active (8 Smallfish posted at 89c each read 89, 2026-12-05) and the sale's total once sold (a sold row
+-- each post and cancel): { auction, id, key (its item key: the exact version, what a look of it asks
+-- by: T.Look's key), link, units, total, each, status ("active" or "sold"), left (seconds) }. The
+-- house's buyoutAmount here is a unit's price while the listing is active (8 Smallfish posted at 89c each read 89, 2026-12-05) and the sale's total once sold (a sold row
 -- of 28 Mageweave read 11172, 3s 99c each, 2026-11-30).
 function T.Listings() return owned end
 
@@ -499,7 +499,7 @@ local function onOwned()
 			local n, raw = math.max(1, a.quantity or 1), a.buyoutAmount or 0
 			local each = sold and math.floor(raw / n) or raw
 			local total = sold and raw or raw * n
-			owned[#owned + 1] = { auction = a.auctionID, id = a.itemKey.itemID, link = a.itemLink, units = a.quantity,
+			owned[#owned + 1] = { auction = a.auctionID, id = a.itemKey.itemID, key = a.itemKey, link = a.itemLink, units = a.quantity,
 				total = total, each = each, status = sold and "sold" or "active",
 				left = a.timeLeftSeconds }
 			if sold and not find("sold", a.auctionID) then
