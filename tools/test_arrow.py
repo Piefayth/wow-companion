@@ -115,6 +115,7 @@ Player = { north = 0, west = 0, cont = 1, facing = 0, taxi = false }
 function UnitPosition() return Player.north, Player.west, 0, Player.cont end
 function GetPlayerFacing() return Player.facing end
 function UnitOnTaxi() return Player.taxi end
+function IsInInstance() return Player.instance ~= nil, Player.instance or "none" end
 Fight = false
 function InCombatLockdown() return Fight end
 function GetServerTime() return Player.time or 0 end
@@ -131,7 +132,7 @@ function RunJobs(slice)
 end
 function WC.Saved(addon, global) _G[global] = _G[global] or {} end
 function GetUnitSpeed() return Player.speed or 0, Player.run or 7, 0, 4.72 end
-Enum = { UIMapType = { Continent = 2 } }
+Enum = { UIMapType = { Continent = 2 }, FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 } }
 Listed = {} -- the open flight map's nodes
 C_TaxiMap = { GetAllTaxiNodes = function(m)
 	local out = {}
