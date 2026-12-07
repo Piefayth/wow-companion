@@ -1,14 +1,14 @@
 -- The Counter tab, the place of every service (player/research/window-information-design-2026-12-04.md,
 -- section 3; the player, 2026-12-06: "no Mail tab"): a counter, then a conveyor. Its front is doors in
 -- the order a visit goes, each with the count that says whether it needs opening: AT THE HOUSE Scan,
--- Sell, Posts, Bids, Buy; AT THE MAILBOX Inbox and Send (MailPlaces.lua); Errands. A door whose service
--- is not here is dim (the player: "services you can't use at that moment should grey out"), never
--- hidden, so the list keeps its shape; it still opens where reading is useful (Posts, Buy's reads,
--- the Inbox as last read), nothing inside pressing there. Every row that presses asks its press's own
--- question whether it can act now (WC.AuctionCanPost, WC.Trade.CanCancel, WC.Market.CanScan,
--- WC.Errands.CanPress) and is given the answer's word when it cannot (ToolPage's cant: dim, no press,
--- the word where cross is said); never a check of its own. Away the same page answers "is it worth
--- going", every number with its age. Sell is the conveyor: the rows to post, cross posts the row (the player's press, the one
+-- Sell, Posts, Bids, Buy; AT THE MAILBOX Inbox and Send (MailPlaces.lua); Errands. Doors that open
+-- to read (Sell, Posts, Bids, Buy, Inbox) stay normal and usable stops even when their service is
+-- away; doors that can do nothing (Scan away/cooling down, Send away from a mailbox, Errands when
+-- none are open) are dim and skipped, never hidden, so the list keeps its shape. Every action row
+-- that presses asks its press's own question whether it can act now (WC.AuctionCanPost,
+-- WC.Trade.CanCancel, WC.Market.CanScan, WC.Errands.CanPress) and is given the answer's word when it
+-- cannot (ToolPage's cant: dim and skipped unless the row still opens a place to read); never a
+-- check of its own. Away the same page answers "is it worth going", every number with its age. Sell is the conveyor: the rows to post, cross posts the row (the player's press, the one
 -- post path: WCAuctionPost, Trade.lua's WCAHPost), left and right move its price along the ladder of
 -- the other sellers (AuctionBuy.lua's AskPlaces), square holds a row back or puts it back, and beside
 -- the rows the reason for the price: the chart with the asking price through it, the ladder, how many
@@ -405,7 +405,11 @@ function selling.items()
 			icon = C_Item.GetItemIconByID(e.id), tip = e.link or "item:" .. e.id, e = e }
 		if e.post then
 			runs.post[#runs.post + 1] = row
-			if row.key == chosen then
+			if not open() then
+				-- away from the house: readable/configurable via its Sell page (Post inside is dim)
+				row.right = money(asking)
+				row.go = sellPlace(e.key)
+			elseif row.key == chosen then
 				-- the cursor's row: where its post stands, in its own words
 				local words, state, wait, cant = postState(e, asking, true)
 				row.right, row.wait, row.cant = state or money(asking), wait, cant
@@ -416,7 +420,7 @@ function selling.items()
 			row.square = HOLD
 			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(e, asking, dir)) end
 			row.stepWords = "Price"
-			row.more = SET_UP
+			if open() then row.more = SET_UP end
 		elseif e.unpriced then
 			-- the reads have no price for it: its Sell page is where it gets one
 			runs.unpriced[#runs.unpriced + 1] = row
@@ -482,12 +486,15 @@ function yours.items()
 		elseif a.status == "active" then
 			local row = { key = "auction:" .. a.auction, name = named(a),
 				right = money(a.each), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a }
-			-- held, never a tap (the player, 2026-12-05): the legend's ring fills, the release cancels
-			local can, why = T().CanCancel(a.auction)
-			if can then
-				row.press = { words = "Cancel", secure = true, hold = WC.HOLD, fn = function() T().Cancel(a.auction) end }
-			else
-				row.cant = why
+			-- held, never a tap (the player, 2026-12-05): the legend's ring fills, the release cancels;
+			-- away from the house the rows stay readable stops with no Cancel press
+			if open() then
+				local can, why = T().CanCancel(a.auction)
+				if can then
+					row.press = { words = "Cancel", secure = true, hold = WC.HOLD, fn = function() T().Cancel(a.auction) end }
+				else
+					row.cant = why
+				end
 			end
 			local run = (a.left and a.left < 1800) and runs.out or (beaten(a) and runs.beaten or runs.first)
 			run[#run + 1] = row
@@ -678,16 +685,16 @@ function counter.items()
 	if active > 0 then mine[#mine + 1] = ("%d up"):format(active) end
 	if sold > 0 then mine[#mine + 1] = ("%d sold"):format(sold) end
 	local w = WC.Mail.Waiting()
-	-- a door whose service is not here is dim (the player, 2026-12-06: "services you can't use at that
-	-- moment should grey out"), never hidden; it still opens where reading is useful, nothing in it
-	-- pressing there
-	local here, box = open(), WC.Mail.Open()
+	-- a door that opens to read (Sell, Posts, Bids, Buy, Inbox) is usable (not dim, a stop) even
+	-- away from its service; Scan (when it cannot scan), Send away from a mailbox, and Errands with
+	-- none open can do nothing and are dim and skipped
+	local box = WC.Mail.Open()
 	local out = { scanRow() }
 	out[1].label = "AT THE HOUSE"
 	out[#out + 1] = { key = "selling", name = "Sell", detail = #sells > 0 and table.concat(sells, ", ") or "none",
-		right = post > 0 and money(about) or nil, icon = SELLING_ICON, go = selling, dim = not here }
+		right = post > 0 and money(about) or nil, icon = SELLING_ICON, go = selling }
 	out[#out + 1] = { key = "yours", name = "Posts", detail = #mine > 0 and table.concat(mine, ", ") or "none",
-		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = not here }
+		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours }
 	-- the player's bids as the house last listed them: how many lead, how many are outbid, the gold on
 	-- those that lead
 	local leading, outbid, unseen = bidRuns()
@@ -697,7 +704,7 @@ function counter.items()
 	if #outbid > 0 then bidding[#bidding + 1] = ("%d outbid"):format(#outbid) end
 	if #unseen > 0 then bidding[#bidding + 1] = ("%d not seen"):format(#unseen) end
 	out[#out + 1] = { key = "bids", name = "Bids", detail = #bidding > 0 and table.concat(bidding, ", ") or "none",
-		right = onBids > 0 and money(onBids) or nil, icon = BID_ICON, go = bidsPlace, dim = not here }
+		right = onBids > 0 and money(onBids) or nil, icon = BID_ICON, go = bidsPlace }
 	-- its count as its siblings': what other addons offer and what errands want (a door with no line
 	-- under its name stood thinner than the rest, the player, 2026-12-05)
 	local offered, wanted, asks = 0, #X.wanted(), {}
@@ -705,17 +712,19 @@ function counter.items()
 	if offered > 0 then asks[#asks + 1] = ("%d offered"):format(offered) end
 	if wanted > 0 then asks[#asks + 1] = ("%d wanted"):format(wanted) end
 	out[#out + 1] = { key = "buying", name = "Buy", detail = #asks > 0 and table.concat(asks, ", ") or "none",
-		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = X.front, dim = not here }
+		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = X.front }
 	-- the mailbox's doors (MailPlaces.lua): the one inbox (live at a mailbox, as last read away) and Send
 	local MP = WC.MailPlaces
 	if MP then
-		out[#out + 1] = { key = "inbox", name = "Inbox", label = "AT THE MAILBOX", icon = COLLECT_ICON, go = MP.inbox, dim = not box,
+		out[#out + 1] = { key = "inbox", name = "Inbox", label = "AT THE MAILBOX", icon = COLLECT_ICON, go = MP.inbox,
 			detail = w.unknown and ("unknown   %s"):format(ago(w.asOf)) or #w.rows > 0 and ("%d waiting"):format(#w.rows) or "none",
 			right = w.money > 0 and money(w.money) or nil }
-		-- every door has its line of state: Send's is its draft, who it is to and what it carries
+		-- every door has its line of state: Send's is its active draft, who it is to and what it carries;
+		-- after our own Send succeeds (d.kept with nothing else entered), it reads "none"
 		local d, draft = WC.Mail.draft, {}
-		if d and d.to ~= "" then draft[#draft + 1] = d.to end
 		local carried = box and #WC.Mail.Attached() or 0
+		local started = d and (not d.kept or d.subject ~= "" or d.body ~= "" or d.money > 0 or carried > 0)
+		if started and d.to ~= "" then draft[#draft + 1] = d.to end
 		if carried > 0 then draft[#draft + 1] = ("%d attached"):format(carried) end
 		out[#out + 1] = { key = "send", name = "Send", icon = [[Interface\Icons\INV_Letter_17]], go = box and MP.send or nil, dim = not box,
 			detail = #draft > 0 and table.concat(draft, "   ") or "none" }
@@ -729,7 +738,7 @@ function counter.items()
 		if #list - failed > 0 then says[#says + 1] = ("%d open"):format(#list - failed) end
 		if failed > 0 then says[#says + 1] = ("%d failed"):format(failed) end
 		out[#out + 1] = { key = "errands", name = "Errands", detail = #says > 0 and table.concat(says, ", ") or "none", icon = ERRAND_ICON,
-			go = errands, dim = #list == 0, label = "ERRANDS" }
+			go = #list > 0 and errands or nil, dim = #list == 0, label = "ERRANDS" }
 	end
 	return out
 end

@@ -42,11 +42,12 @@
 --   The bus says MAIL_COMMAND as a return or a delete goes out and as the game is done with it.
 -- WC.Mail.Waiting() what the mail holds of the house's (MailModel.lua): the mailbox's own while it is
 --   open, else its last reading and what the record says came since.
--- Sending (the Counter's Send page): WC.Mail.draft { to, subject, body, money, cod }, Attached() ->
+-- Sending (the Counter's Send page): WC.Mail.draft { to, subject, body, money, cod, kept }, Attached() ->
 --   { { slot, id, name, icon, n } }, Attach(bag, slot), Detach(i), Postage(), Composing(on) (a bag item
 --   used goes into the mail while on), Characters() (this account's others), Send() a press: false, why
 --   when it cannot (CanSend); Sending() the last send's state, the bus's MAIL_SEND at each change and MAIL_SENT
---   { to, items, money, cod } as it is sent. WCMailSend(to, keep) fills the mail with stacks (below).
+--   { to, items, money, cod } as it is sent. After our own Send succeeds, the draft clears while `kept`
+--   remembers the recipient for the next mail's To field (so the Send door reads "none"). WCMailSend(to, keep) fills the mail with stacks (below).
 -- WCMailCollect(): at a mailbox, every auction invoice's money and items, and the items of this
 --   character's cancelled or expired posts.
 -- The bus says MAIL_CLOSED_ITEM(index) when the game closes the mail at that place (CLOSE_INBOX_ITEM:
@@ -335,8 +336,9 @@ function WCMailCollect() M.Collect(M.House) end
 -- the game's (ClickSendMailItemButton). SetSendMailMoney measured callable from addon code (from agent
 -- code at ForceTaint_Strong, 2026-12-06); SendMail from our own held press measured (a letter to the
 -- player's alt arrived, 2026-12-06); SetSendMailCOD not yet.
--- a fresh mail, as Blizzard's Send tab clears itself when the mailbox closes
-local function fresh(to) M.draft = { to = to or "", subject = "", body = "", money = 0, cod = false } end
+-- a fresh mail, as Blizzard's Send tab clears itself when the mailbox closes; kept remembers the
+-- recipient after our own send succeeds without showing as an active draft on the Send door
+local function fresh(to, kept) M.draft = { to = to or "", subject = "", body = "", money = 0, cod = false, kept = kept or nil } end
 fresh()
 function M.Attached()
 	local out = {}
@@ -443,8 +445,9 @@ local function sendAnswered(state, why)
 	if not (sending and sending.state == "out") then return end
 	sending.state, sending.why, sending.at = state, why, GetTime()
 	if state == "sent" then
-		-- our send's mail starts fresh; one from Blizzard's own tab leaves a draft of ours alone
-		if sending.ours then fresh(M.draft.to) end
+		-- our send's mail starts fresh (recipient remembered for the next To field, draft done); one
+		-- from Blizzard's own tab leaves a draft of ours alone
+		if sending.ours then fresh(M.draft.to, true) end
 		WC.Send("MAIL_SENT", { to = sending.to, items = sending.items, money = sending.money, cod = sending.cod })
 	end
 	WC.Send("MAIL_SEND")

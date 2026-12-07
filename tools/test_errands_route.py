@@ -103,6 +103,54 @@ return function(t)
 	out.trail = t:TrailWords()
 	out.back = prompt("PAD2")
 	out.steps, out.stops = items(t)
+	-- entering a plan skips done steps (step:1, step:2) and lands on first open step (step:3)
+	out.plan_first_chosen = t.chosen
+	-- cursor walk never stops on done/dim steps (step:1, step:2) and visits every open step
+	do
+		local visited, bad = {}, {}
+		t:Move(-10)
+		local function rec()
+			local it = t:Chosen()
+			local row = t.chosen and t.list:RowOf(t.chosen)
+			if it and (t.IsDim(it) or (row and row.dim)) then bad[#bad + 1] = t.chosen end
+			if t.chosen then visited[t.chosen] = true end
+		end
+		rec()
+		for _ = 1, 10 do pad.move(0, 1) rec() end
+		for _ = 1, 10 do pad.move(0, -1) rec() end
+		out.plan_walk_bad = table.concat(bad, ",")
+		out.plan_walk_skipped_done = not visited["step:1"] and not visited["step:2"] and visited["step:3"] and visited["step:4"] and visited["step:5"] and visited["step:6"]
+		-- done step's disabled look: desaturated & dimmed icon, GRAY_FONT_COLOR name, inert, lamp hidden
+		local r1 = t.list:RowOf("step:1")
+		local gr, gg, gb = GRAY_FONT_COLOR.r, GRAY_FONT_COLOR.g, GRAY_FONT_COLOR.b
+		local tc = r1.text.textColor
+		out.done_disabled_look = r1.dim == true and r1.inert == true and not r1.lamp:IsShown()
+			and r1.icon.desat == true and r1.icon:GetAlpha() < 0.7
+			and tc ~= nil and math.abs(tc[1] - gr) < 0.01 and math.abs(tc[2] - gg) < 0.01 and math.abs(tc[3] - gb) < 0.01
+	end
+	-- away from mailbox/AH: open steps with Guide here stay usable stops (no press, not dim),
+	-- while a step with no Where and CanPress false is dim & skipped
+	do
+		local wasOpen, wasMail = WC.Market and WC.Market.Open, WC.Mail
+		WC.Market = WC.Market or {}
+		WC.Market.Open = function() return nil end
+		WC.Mail = { Open = function() return false end }
+		STEPS[4].place.nearest = "mailbox"
+		local extra = { id = 99, step = 7, plan = "Town run", text = "Nowhere buy", place = {}, done = { bought = { [3730] = 1 } },
+			press = { label = "Buy", macro = "/run WCAHBuy(3730,1)" }, added = 0 }
+		STEPS[7] = extra
+		t:Draw()
+		local r4, r99 = t.list:RowOf("step:4"), t.list:RowOf("step:99")
+		out.away_open_step = (not r4.dim) and (t.PressOf(r4.entry) == nil) and (r4.entry.square ~= nil)
+		out.away_nowhere_step = r99.dim == true and r99.inert == true
+		t.chosen = "step:99"
+		t:Draw()
+		out.away_nowhere_skipped = t.chosen ~= "step:99"
+		STEPS[7] = nil
+		STEPS[4].place.nearest = nil
+		WC.Market.Open, WC.Mail = wasOpen, wasMail
+		t:Draw()
+	end
 	-- the cursor on the Mailbox's first step
 	t.chosen = "step:3"
 	t:Draw()
@@ -254,6 +302,12 @@ def main():
     want("the trail in a plan", o["trail"], "Plans  >  Town run")
     want("circle in a plan names the plans", o["back"], "Plans")
     want("a row a step", o["steps"], "step:1,step:2,step:3,step:4,step:5,step:6")
+    want("entering a plan skips done steps and starts on first open step", o["plan_first_chosen"], "step:3")
+    want("cursor walk on plan never stops on dim/done steps", o["plan_walk_bad"], "")
+    want("cursor walk skips done steps 1-2 and visits open steps 3-6", o["plan_walk_skipped_done"], True)
+    want("done step has whole-row disabled look (desaturated icon, GRAY_FONT_COLOR, inert, no lamp)", o["done_disabled_look"], True)
+    want("open step away from service with Guide here stays usable stop without press", o["away_open_step"], True)
+    want("step away from service with no Where is dim, inert and skipped", (o["away_nowhere_step"], o["away_nowhere_skipped"]), (True, True))
     stops = str(o["stops"]).split("|")
     if len(stops) != 5 or not all(x.startswith("big:") for x in stops) or not stops[2].startswith("big:Mailbox"):
         problems.append("a label at each of the five stops, naming it in the title face: %r" % o["stops"])

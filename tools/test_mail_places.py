@@ -123,6 +123,24 @@ WC.AuctionBuying = { tool = tool }
 local pad = PAGE.pad
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 local out = {}
+out.draw_rule = ""
+do
+	local draw = tool.Draw
+	tool.Draw = function(self, ...)
+		draw(self, ...)
+		if not self.page.scroll:IsShown() then out.draw_rule = out.draw_rule .. self:Top().id .. ":scroll-hidden " end
+		for _, row in pairs(self.list.painted) do
+			local it = row.entry
+			if it and row.shown ~= false then
+				local press, cant = self.PressOf(it), self.CantOf(it)
+				if (row.dim and press) or (cant and not it.go and not row.dim)
+					or (row.dim and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
+					out.draw_rule = out.draw_rule .. self:Top().id .. ":" .. tostring(it.key) .. " "
+				end
+			end
+		end
+	end
+end
 local function rows()
 	local t = {}
 	for _, it in ipairs(tool.items) do t[#t + 1] = it.key .. (it.label and ("[" .. it.label .. "]") or "") end
@@ -140,10 +158,11 @@ local function fit()
 	end
 end
 
--- away
+-- away: errand at mailbox is dim & skipped, waiting row is usable stop
 tool:Draw()
 out.away = rows()
 out.away_errand_press = tool.PressOf(item("errand:7")) ~= nil
+out.away_chosen = tool.chosen
 out.away_empty = tool:Top().empty
 fit()
 
@@ -220,10 +239,10 @@ fit()
 -- the errand's own button
 choose("errand:7")
 out.errand_button = pad.crossButton()
--- the COD mail's row: dim with the gold short
+-- the COD mail's row in Inbox: still opens to read and Return (not dim, a stop!) even with gold short
 GOLD = 100
 tool:Draw()
-out.cod_dim = item("mail:4:Trader Joe:Your belt").dim
+out.cod_dim = tool.list:RowOf("mail:4:Trader Joe:Your belt").dim
 GOLD = 100000
 
 -- the preview: the whole mail, its letter last
@@ -356,11 +375,43 @@ out.send_call = TAKECALLS()
 tool:Pop()
 out.composing_after = COMPOSING
 
--- The one rule (ToolPage's cant: "dim means can't act now"): for each press of the mailbox's pages,
--- a refusal planted (a word from the press's own question): its row is dim, cross is no button and no
--- press, the legend says the word, dim, in the press's place; unplanted, the press is back
+-- The one rule ("dim means can't act now", dim rows not cursor stops, whole-row disabled look):
+-- for each press of the mailbox's pages, a refusal planted: its row is dim, inert, has no press,
+-- is skipped by the cursor walk (cursor never rests on it), ignores mouse clicks and shows no hover
+-- light; unplanted, the press is back
 do
 	local faults = {}
+	local function checkWalk(tag)
+		local n = #tool.items
+		local want, visited = {}, {}
+		for _, it in ipairs(tool.items) do
+			if not tool.IsDim(it) then want[#want + 1] = it.key end
+		end
+		tool:Move(-math.max(1, n))
+		local function record()
+			if tool.chosen then
+				local it = tool:Chosen()
+				local row = tool.list:RowOf(tool.chosen)
+				if tool.IsDim(it) or (row and row.dim) then
+					faults[#faults + 1] = tag .. ": cursor landed on dim row " .. tostring(tool.chosen)
+				end
+				visited[tool.chosen] = true
+			end
+		end
+		record()
+		for _ = 1, n + 2 do pad.move(0, 1) record() end
+		for _ = 1, n + 2 do pad.move(0, -1) record() end
+		if #want == 0 then
+			if tool.chosen ~= nil then faults[#faults + 1] = tag .. ": chose " .. tostring(tool.chosen) .. " with no usable row" end
+			if not (pad.first() == tool.page.scroll and tool.page.scroll:IsShown()) then
+				faults[#faults + 1] = tag .. ": no valid shown stop for Blizzard cursor"
+			end
+		else
+			for _, k in ipairs(want) do
+				if not visited[k] then faults[#faults + 1] = tag .. ": walk missed usable row " .. k end
+			end
+		end
+	end
 	local function holds(name, key, what, word)
 		CANT[what] = word
 		choose(key)
@@ -372,22 +423,35 @@ do
 			CANT[what] = nil
 			return
 		end
-		local said, dim
-		for _, p in ipairs(pad.prompts()) do if p[1] == "PAD1" then said, dim = p[2], p.dim == true and p.cant == true end end
-		TAKECALLS()
-		pad.cross()
 		if not (row and row.dim) then faults[#faults + 1] = name .. ": its row is not dim" end
-		if tool.PressOf(it) or pad.crossButton() then faults[#faults + 1] = name .. ": its row still has a press" end
-		if TAKECALLS() ~= "" then faults[#faults + 1] = name .. ": cross acted" end
-		if not (said == word and dim) then faults[#faults + 1] = ("%s: the legend says %s, wanted %s, dim"):format(name, tostring(said), word) end
+		if tool.PressOf(it) then faults[#faults + 1] = name .. ": its row still has a press" end
+		if tool.CantOf(it) ~= word then faults[#faults + 1] = ("%s: cant is %s, wanted %s"):format(name, tostring(tool.CantOf(it)), word) end
+		if tool.chosen == key or (row and (row.chosen or row.lamp:IsShown())) then
+			faults[#faults + 1] = name .. ": cursor stayed on dim row"
+		end
+		if row and not row.inert then faults[#faults + 1] = name .. ": dim row not inert" end
+		local wasMouse = WC.Mouse
+		WC.Mouse = function() return true end
+		for _, fn in ipairs(BUS.INPUT_MODE or {}) do fn(true) end
+		if row and row.hoverLight and row.hoverLight:IsShown() then faults[#faults + 1] = name .. ": dim row has hover light" end
+		TAKECALLS()
+		local before = tool.chosen
+		if row and row.scripts.OnClick then row.scripts.OnClick(row, "LeftButton") end
+		if tool.chosen ~= before or TAKECALLS() ~= "" then faults[#faults + 1] = name .. ": mouse click on dim row acted" end
+		WC.Mouse = wasMouse
+		for _, fn in ipairs(BUS.INPUT_MODE or {}) do fn(false) end
+		checkWalk(name)
 		CANT[what] = nil
 		choose(key)
-		if not tool.PressOf(item(key)) or tool.list:RowOf(key).dim then faults[#faults + 1] = name .. ": unplanted, no press again" end
+		if not tool.PressOf(item(key)) or tool.list:RowOf(key).dim or tool.chosen ~= key then
+			faults[#faults + 1] = name .. ": unplanted, not usable again"
+		end
 	end
 	MAILOPEN, GOLD, TAKING = true, 100000, nil
 	INBOX = {}
 	for i, m in ipairs(INBOX_ALL) do INBOX[i] = m end
 	tool:Home()
+	checkWalk("inbox live")
 	holds("Take all", "all", "collect", "Busy")
 	choose("mail:7:Bank Alt:gold")
 	pad.cross()
@@ -395,22 +459,50 @@ do
 	holds("a mail's item", "item:7", "take", "Bags full")
 	holds("Return", "end", "act", "Busy")
 	tool:Home()
-	-- a COD past the gold: its item's row
+	-- a COD past the gold: Inbox mail row still opens; inside, COD attachment is dim & skipped, Return is usable
 	choose("mail:5:Trader Joe:Your belt")
 	pad.cross()
 	GOLD = 100
 	choose("item:1")
 	if not (item("item:1") and tool.list:RowOf("item:1")) then faults[#faults + 1] = "a COD past the gold: no row on " .. tool:Top().id
-	elseif not tool.list:RowOf("item:1").dim or tool.PressOf(item("item:1")) then faults[#faults + 1] = "a COD past the gold: its row lit or pressing" end
+	elseif not tool.list:RowOf("item:1").dim or tool.PressOf(item("item:1")) or tool.chosen ~= "end" then
+		faults[#faults + 1] = "a COD past the gold: attachment lit/pressing or cursor did not move to Return"
+	end
+	checkWalk("cod mail short of gold")
 	GOLD = 100000
 	tool:Home()
-	-- Send, and an item to attach
+	-- away from mailbox: errand dim & skipped, waiting row visited
+	MAILOPEN = false
+	tool:Draw()
+	checkWalk("inbox away")
+	MAILOPEN = true
+	tool:Draw()
+	-- Send: with empty draft & no attachments, how (Money/COD) and send are dim & skipped
+	ATTACHED = {}
+	WC.Mail.draft = { to = "", subject = "", body = "", money = 0, cod = false }
 	tool:Push(WC.MailPlaces.send)
+	if not (tool.list:RowOf("how").dim and tool.list:RowOf("send").dim) then
+		faults[#faults + 1] = "send empty: how and send should be dim"
+	end
+	checkWalk("send empty draft")
+	-- after typing recipient, Send becomes usable (and with attachment, how becomes usable)
+	ATTACHED = { { slot = 1, id = 2318, name = "Light Leather", n = 20, icon = 2 } }
 	WC.Mail.draft.to = "Bank Alt"
+	tool:Draw()
+	if tool.list:RowOf("how").dim or tool.list:RowOf("send").dim then
+		faults[#faults + 1] = "send ready: how and send should be usable"
+	end
 	holds("Send", "send", "send", "Busy")
+	ATTACHED = {}
+	tool:Draw()
 	choose("slots")
 	pad.cross()
 	holds("Attach", "bag:0:1", "attach", "Full")
+	-- all bag items locked (0 usable rows): cursor nil, scroll still valid shown stop
+	BAG[1].isLocked = true
+	tool:Draw()
+	checkWalk("attach all locked")
+	BAG[1].isLocked = nil
 	WC.Mail.draft.to = ""
 	tool:Home()
 	out.rule_faults = table.concat(faults, "; ")
@@ -458,6 +550,8 @@ def main():
 
     want("away: the errands done at a mailbox, then what waits as last read", o["away"], "errand:7[ERRANDS],waiting:1[SOLD]")
     want("away: an errand done at a mailbox does not press", o["away_errand_press"], False)
+    want("away: cursor skips dim errand and starts on readable waiting row", o["away_chosen"], "waiting:1")
+    want("every draw of mail pages: no dim row chosen/lit/pressing, scroll shown", o["draw_rule"], "")
     want("at a mailbox: errands, Take all, the house's by kind, then the rest", o["inbox"],
          "errand:7[ERRANDS],all,"
          "mail:1:Horde Auction House:Auction successful: Light Leather[SOLD],"
@@ -483,7 +577,7 @@ def main():
     want("beside Take all, what it takes and what it leaves", o["all_preview"],
          "TAKES|Heavy Leather[20 nil]|Stranglekelp[3 nil]|Light Leather[5 nil]|Silk Gloves[1 nil]|Money[nil 1345c]|LEAVES|Trader Joe[nil COD 500c]|Game Master[nil GM]")
     want("an errand's cross is its own button", o["errand_button"], "WCToolCrossCounter")
-    want("a COD mail is dim while the gold is short", o["cod_dim"], True)
+    want("a COD mail in Inbox still opens to read/Return (not dim)", o["cod_dim"], False)
     want("a mail's page: its sender", o["mail_title"], "Bank Alt")
     want("its rows: money, each attachment, then its end", o["mail_rows"], "money,item:2[ATTACHED],item:7,end[MAIL]")
     want("money: Take", (o["money_words"], o["money_call"]), ("Take", "take gold money"))
@@ -519,6 +613,53 @@ def main():
     want("leaving the Send page stops composing", o["composing_after"], False)
     if o["fits"]:
         problems.append("texts out of their room:\n    " + o["fits"].replace("\n", "\n    "))
+
+    # real Mail.lua: after our own Send succeeds, draft.kept is set so the Send door reads "none"
+    # while draft.to still remembers the recipient for the next mail's To field
+    ml = luagame.runtime()
+    ml.execute(r"""
+        local events
+        function CreateFrame()
+            return {
+                RegisterEvent = function(self, ev) self.evs = self.evs or {} self.evs[ev] = true end,
+                SetScript = function(self, k, fn) if k == "OnEvent" then events = fn end end,
+                Show = function() end, Hide = function() end,
+            }
+        end
+        function FIRE(ev, a) if events then events(nil, ev, a) end end
+        Enum = { PlayerInteractionType = { MailInfo = 17 } }
+        ATTACHMENTS_MAX_SEND, ATTACHMENTS_MAX_RECEIVE = 12, 12
+        MAX_COD_AMOUNT, COPPER_PER_GOLD = 10000, 10000
+        GetTime = function() return 100 end
+        time = function() return 1000 end
+        GetMoney = function() return 100000 end
+        GetInboxNumItems = function() return 0, 0 end
+        HasSendMailItem = function() return false end
+        GetSendMailPrice = function() return 30 end
+        SetSendMailCOD = function() end
+        SetSendMailMoney = function() end
+        SendMail = function() end
+        C_Mail = { IsCommandPending = function() return false end }
+        WowCompanionMarketDB = {}
+        WC = {
+            Trade = { Me = function() return "Me" end, Record = function() return {} end },
+            House = { Pays = function(t) return t end },
+            MailModel = { Read = function() return { rows = {} } end, Waiting = function() return { rows = {}, money = 0 } end },
+            Send = function() end, Say = function() end,
+        }
+    """)
+    luagame.gate(ml)
+    ml.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Mail.lua"), encoding="utf-8").read())
+    ml.execute(r"""
+        FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", Enum.PlayerInteractionType.MailInfo)
+        WC.Mail.draft.to, WC.Mail.draft.subject = "Bank Alt", "Hello"
+        local function doSend() return WC.Press("test", function() assert(WC.Mail.Send()) end) end
+        doSend()
+        FIRE("MAIL_SEND_SUCCESS")
+    """)
+    want("after our own Send succeeds: recipient kept for next To field, draft marked done (kept)",
+         (ml.eval("WC.Mail.draft.to"), ml.eval("WC.Mail.draft.subject"), ml.eval("WC.Mail.draft.kept")),
+         ("Bank Alt", "", True))
 
     # a sold item's id from its exact name, through the real item table
     items = luagame.runtime()

@@ -1111,9 +1111,10 @@ function X.BuyPlace(id, opts)
 		for i, b in ipairs(l and l.bids or {}) do
 			if ours(b.link) then
 				local band = b.left and _G["AUCTION_TIME_LEFT" .. (b.left + 1)]
+				local canBid = b.auctionID and open() and not b.mine
 				rows[#rows + 1] = { key = "bid:" .. (b.auctionID or i), name = money(b.minBid), detail = differs(b), inline = true,
 					tip = b.link or "item:" .. id, right = b.mine and "yours" or band, label = first and "BID ONLY" or nil, bidding = b,
-					go = b.auctionID and open() and not b.mine and bidPlace(b.auctionID) or nil }
+					go = canBid and bidPlace(b.auctionID) or nil, dim = not canBid or nil }
 				first = false
 			end
 		end

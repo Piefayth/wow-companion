@@ -5,8 +5,9 @@
 -- each saying its stops done of all and where the next one is; square follows a plan. A plan is its
 -- stops down a vine, a joint and a number at each (ticked and dim when done, the stop headed to lit),
 -- its steps under each (a tick when done, an open ring while not), always open; beside them the route:
--- the stops on the chosen stop's map, a joint at each, the legs between them, the player's arrow. Cross is the step's one thing (its own
--- button's macro, the errand's press, while it can act: WC.Errands.CanPress, else the row is dim and says why); square is Guide here (WC.Errands.Aim). Places on the tab's
+-- the stops on the chosen stop's map, a joint at each, the legs between them, the player's arrow. Done
+-- steps are dim and skipped; open steps are usable stops (route map and square Guide here, WC.Errands.Aim),
+-- with cross pressing their macro while WC.Errands.CanPress allows. Places on the tab's
 -- stack (WC.ToolPage): the trail says where, circle says where it goes, one cursor every press reads.
 -- The route's map art is Harvest_Checklist's MapArt when it is loaded (OptionalDeps).
 -- Tested by `python -I tools/test_errands_route.py`.
@@ -184,9 +185,14 @@ local function planPlace(plan)
 					for _, x in ipairs(s.steps) do d = d or yards(x) end
 					row.label = { text = s.name or "A stop", right = d or (s.where and "" or "place not read yet"), big = true }
 				end
-				row.press, row.cant = E.PressOf(e), select(2, E.CanPress(e))
 				if not e.doneAt and E.Where(e) then
 					row.square = { words = "Guide here", fn = function() E.Aim(e) end }
+				end
+				local press = E.PressOf(e)
+				if press then
+					local can, why = E.CanPress(e)
+					if can then row.press = press
+					elseif not row.square then row.press, row.cant = press, why end
 				end
 				out[#out + 1] = row
 			end
@@ -302,10 +308,15 @@ function front.items()
 	-- WAITING's label belongs to the first waiting plan, under the one followed
 	for _, e in ipairs(E.List()) do
 		if not e.plan then
-			local row = { key = "errand:" .. e.id, name = stepName(e), detail = E.FailedWords(e), e = e, right = yards(e), menu = menu(),
-				press = E.PressOf(e) }
+			local row = { key = "errand:" .. e.id, name = stepName(e), detail = E.FailedWords(e), e = e, right = yards(e), menu = menu() }
 			if first.standing then row.label, first.standing = "STANDING", false end
 			if E.Where(e) then row.square = { words = "Guide here", fn = function() E.Aim(e) end } end
+			local press = E.PressOf(e)
+			if press then
+				local can, why = E.CanPress(e)
+				if can then row.press = press
+				elseif not row.square then row.press, row.cant = press, why end
+			end
 			out[#out + 1] = row
 		end
 	end

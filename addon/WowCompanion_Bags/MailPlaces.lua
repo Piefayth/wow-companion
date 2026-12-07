@@ -1,8 +1,9 @@
 -- The mailbox's places on the Counter (AuctionCounter.lua: the Counter is every service's place; the
 -- player, 2026-12-06: "no Mail tab"), as Blizzard's mail window offers them (Blizzard_MailFrame), on
 -- Core's tool page (WC.ToolPage): its two doors AT THE MAILBOX, Inbox and Send. At a mailbox they are the
--- mailbox (Mailbox.lua stands the Counter in for Blizzard's window); away the doors are dim, the Inbox
--- read only (what waits as last read, and what the record says came since: WC.Mail.Waiting).
+-- mailbox (Mailbox.lua stands the Counter in for Blizzard's window); away Inbox still opens to read
+-- (normal stop: what waits as last read, and what the record says came since: WC.Mail.Waiting) while
+-- Send can do nothing and is dim and skipped.
 --   WC.MailPlaces.inbox, WC.MailPlaces.send the doors' places, pushed on the Counter's tool.
 -- The Inbox at a mailbox:
 --   ERRANDS: the open errands done at a mailbox (place nearest "mailbox") with a button, cross their own
@@ -18,7 +19,7 @@
 -- the mailbox again (WC.Mail's "Changed"), so none acts on another mail. Every row that presses asks
 -- its press's own question whether it can act now (WC.Mail.CanCollect, CanTake, CanAct, CanSend,
 -- CanAttach; an errand's, WC.Errands.CanPress) and is given the answer's word when it cannot
--- (ToolPage's cant: dim, no press, the word where cross is said). A press the game failed, or one
+-- (ToolPage's cant: dim and skipped). A press the game failed, or one
 -- refused because the mailbox changed under it, says why on its row a moment, never in chat.
 if not WC.Mail then return end
 -- the Counter's tool (AuctionCounter.lua's, WC.AuctionBuying.tool), asked where it is used: the window
@@ -284,8 +285,8 @@ local KINDS = { { "SOLD", function(m) return m.invoice == "seller" or m.invoice 
 	{ "MAIL", function() return true end } }
 local function mailRow(m)
 	local first = m.items[1]
-	local row = { key = keyOf(m), icon = first and first.icon or m.icon, m = m,
-		go = mailPlace(m), dim = m.cod > GetMoney() }
+	-- every mail in the inbox opens to read (and Return/Delete): usable stop even for a COD past the gold
+	local row = { key = keyOf(m), icon = first and first.icon or m.icon, m = m, go = mailPlace(m) }
 	-- the house's by what it carries; an outbid's refund (no item) by its sender and subject
 	if m.house and (m.name or first) then
 		row.name = itemWords(m.name or first.name, m.count or first.n)
@@ -445,7 +446,7 @@ function sendPlace.items(t)
 	local out = {}
 	-- a body takes Blizzard's 500 letters
 	local function typed(key, field)
-		return function() WC.ToolType(t, key, d[field], function(text) d[field] = text end, nil, nil, field == "body" and 500 or nil) end
+		return function() WC.ToolType(t, key, d[field], function(text) d[field] = text d.kept = nil end, nil, nil, field == "body" and 500 or nil) end
 	end
 	local alts = WC.Mail.Characters()
 	local to = { key = "to", name = d.to ~= "" and d.to or "Name", hint = d.to == "", field = true,
@@ -454,7 +455,7 @@ function sendPlace.items(t)
 		to.step = function(dir)
 			local at = 0
 			for i, n in ipairs(alts) do if n == d.to then at = i end end
-			d.to = alts[(at - 1 + dir) % #alts + 1]
+			d.to, d.kept = alts[(at - 1 + dir) % #alts + 1], nil
 		end
 	end
 	if WC.CanType() then to.press = { words = "Type", fn = typed("to", "to") } end
@@ -504,7 +505,7 @@ function sendPlace.items(t)
 	-- money, or a COD with something attached (Blizzard's radio buttons, as one row's two values)
 	local canCOD = #attached > 0 and C_Mail.IsCODEnabled()
 	if d.cod and not canCOD then d.cod = false end
-	out[#out + 1] = { key = "how", name = d.cod and "COD" or "Money", label = "MONEY", inline = true,
+	out[#out + 1] = { key = "how", name = d.cod and "COD" or "Money", label = "MONEY", inline = true, dim = not canCOD,
 		stepWords = canCOD and "Money / COD" or nil, step = canCOD and function() d.cod = not d.cod end or nil }
 	local have = d.money
 	local amount = { key = "amount", name = "Amount", right = money(have), inline = true }

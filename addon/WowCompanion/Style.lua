@@ -1156,20 +1156,38 @@ function Style.Field(owner)
 	lens:SetSize(13, 13)
 	lens:SetPoint("RIGHT", -9, 0)
 	lens:SetAtlas("common-search-magnifyingglass")
-	local shown, lit = true, false
+	local shown, lit, hasLens, dimmed = true, false, true, false
 	local function paint()
-		for _, t in ipairs(field.all) do t:SetShown(shown) end
-		for _, t in ipairs(field.lit) do t:SetShown(shown and lit) end
-		if lit then lens:SetVertexColor(1, 0.9, 0.6) else lens:SetVertexColor(1, 1, 1) end
+		for _, t in ipairs(field.all) do
+			t:SetShown(shown)
+			t:SetDesaturated(dimmed)
+		end
+		for _, t in ipairs(field.lit) do t:SetShown(shown and lit and not dimmed) end
+		local a = dimmed and 0.45 or 1
+		stone:SetAlpha(a)
+		top:SetAlpha(0.7 * a)
+		left:SetAlpha(0.7 * a)
+		for i = 4, #field.all - 1 do field.all[i]:SetAlpha(a) end
+		lens:SetAlpha(hasLens and a or 0)
+		if dimmed then lens:SetVertexColor(0.5, 0.5, 0.5)
+		elseif lit then lens:SetVertexColor(1, 0.9, 0.6)
+		else lens:SetVertexColor(1, 1, 1) end
 	end
 	function field:SetShown(on)
 		shown = on and true or false
 		paint()
 	end
 	-- the magnifier is a search's alone (a To or a Subject is typed, never searched)
-	function field:SetLens(on) lens:SetAlpha(on and 1 or 0) end
+	function field:SetLens(on)
+		hasLens = on and true or false
+		paint()
+	end
 	function field:Lit(on)
 		lit = on and true or false
+		paint()
+	end
+	function field:SetDim(on)
+		dimmed = on and true or false
 		paint()
 	end
 	paint()
@@ -1215,7 +1233,7 @@ function Style.Icon(owner, tex, icon, atlas, box)
 	if rimmed and not tex.rim then
 		tex.rim = WC.ChildFrame("Frame", owner, true)
 		tex.rim:SetAllPoints(tex)
-		Style.BarkRim(tex.rim, -ICON_RIM, -ICON_RIM, -ICON_RIM, -ICON_RIM)
+		tex.rimArt = Style.BarkRim(tex.rim, -ICON_RIM, -ICON_RIM, -ICON_RIM, -ICON_RIM)
 	end
 	if lined and not tex.line then tex.line = Style.Hairframe(owner, tex, ICON_LINE, px) end
 	if tex.rim then
@@ -1419,8 +1437,12 @@ end
 -- at the left, a value at the right, a chevron when it opens a place. Rows lie on the page's own stone:
 -- a hairline under each; the chosen one lit as the profile asks, "the same structure, only lit": a
 -- bronze wash across it, a bronze line at its top and foot, its name in gold, findable at a glance
--- (the visual critique, round 1). A dim row is quieter, never unreadable: its name in a darker
--- parchment, its icon at 70%, under the cursor too (dim says "cannot act now": lit, it still says so). A run's label is no band and no stop: its words in small gold capitals
+-- (the visual critique, round 1). A dim row reads as disabled whole-row (the player, 2026-12-06:
+-- "dim means can't act now"): its icon desaturated and dimmed, its name, detail, right-hand value,
+-- coins and chevron all greyed in WoW's disabled colour (GRAY_FONT_COLOR), its own fill and lines
+-- quieter, never a gold or lit look, and inert to the mouse (no hover light, no press); one
+-- function (applyRowDim) applies and removes it for every element a row has. A run's label is no
+-- band and no stop: its words in small gold capitals
 -- on a thin vine across the list, room above it, starting on the rows' icons' line.
 -- WC.Style.List(content, onChoose, onOpen, onMenu, onHover). A list of any length is whole: list:Lay(entries,
 -- y, gap, indent, inline, fill) lays every entry as numbers from y down (each its height from its words
@@ -1985,21 +2007,211 @@ local SLAB, SLAB_X, SLAB_PITCH, SLAB_BEADS = 76, 16, 44, 30
 local SLAB_CLOSE = 7 -- beads at their closest: the least a bead (4) and its gap
 Style.SLAB = SLAB
 
+-- WoW's disabled text colour (GRAY_FONT_COLOR), fallback Style.DIM outside the game
+local function disabledColor()
+	local g = GRAY_FONT_COLOR
+	if g and g.r then return g.r, g.g, g.b end
+	return Style.DIM[1], Style.DIM[2], Style.DIM[3]
+end
+-- inline coin icons in a row's words (Style.Money) dimmed to the disabled colour's strength;
+-- restored verbatim when the row is no longer dim
+local function dimCoins(text, gr, gg, gb)
+	if not text or not text:find("|TInterface\\MoneyFrame\\UI-", 1, true) then return text end
+	local r, g, b = math.floor(gr * 255 + 0.5), math.floor(gg * 255 + 0.5), math.floor(gb * 255 + 0.5)
+	return (text:gsub("(|TInterface\\MoneyFrame\\UI%-%a+Icon:%d+:%d+:%-?%d+:%-?%d+)|t",
+		("%%1:64:64:0:64:0:64:%d:%d:%d|t"):format(r, g, b)))
+end
+local DIM_ALPHA = 0.45
+local RULE_ALPHA, RULE_DIM_ALPHA = 0.14, 0.08
+local BAR_ALPHA, BAR_DIM_ALPHA = 0.28, 0.12
+-- One function applying and removing the whole-row disabled state across every element a Style.List
+-- row holds: icon (and its rim/line), name, detail, right-hand value, inline coins, money/number
+-- fields, slots, search field, slab, chevron, lamp, hairline, band, bar, mark, and mouse inertness.
+local function applyRowDim(row)
+	local dim = row.dim and true or false
+	local gr, gg, gb = disabledColor()
+	local on = not dim and row.chosen
+	local held = not dim and row.held or nil
+	local away = held == "spent" or held == "waiting" -- the press sent: the lamp off, the name quiet
+	-- hover & press: a dim row has no hover light, no pressed shade and no click
+	Style.Inert(row, row.wantInert or dim)
+	-- a field under the cursor is lit by its own rim (Style.Field), its word bright; a row by the lamp
+	row.lamp:SetShown(on and not row.isField and not away)
+	row.lamp:Wash(held ~= "full")
+	-- row fill and lines: hairline, alternating band, share bar, left mark
+	if dim then
+		row.rule:SetVertexColor(gr, gg, gb, RULE_DIM_ALPHA)
+		row.band:SetAlpha(DIM_ALPHA)
+		if row.barShare then row.bar:SetVertexColor(gr, gg, gb, BAR_DIM_ALPHA) end
+		if row.markColour then row.mark:SetVertexColor(gr, gg, gb, DIM_ALPHA) end
+	else
+		row.rule:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], RULE_ALPHA)
+		row.band:SetAlpha(1)
+		if row.barShare then
+			local c = row.barColour or Style.VOLUME
+			row.bar:SetVertexColor(c[1], c[2], c[3], BAR_ALPHA)
+		end
+		if row.markColour then
+			local c = row.markColour
+			row.mark:SetVertexColor(c[1], c[2], c[3], 1)
+		end
+	end
+	-- icon: desaturated and dimmed (with its line or bark rim)
+	if row.icon then
+		if dim then
+			row.icon:SetDesaturated(true)
+			row.icon:SetVertexColor(1, 1, 1, 1)
+			Style.IconAlpha(row.icon, DIM_ALPHA)
+			if row.icon.line then row.icon.line:Colour(gr, gg, gb, DIM_ALPHA) end
+			if row.icon.rimArt then for _, t in ipairs(row.icon.rimArt) do t:SetDesaturated(true) end end
+		else
+			row.icon:SetDesaturated(row.iconTint ~= nil)
+			local c = row.iconTint or { 1, 1, 1, 1 }
+			row.icon:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
+			Style.IconAlpha(row.icon, 1)
+			if row.icon.line then row.icon.line:Colour(ICON_LINE[1], ICON_LINE[2], ICON_LINE[3], ICON_LINE[4]) end
+			if row.icon.rimArt then for _, t in ipairs(row.icon.rimArt) do t:SetDesaturated(false) end end
+		end
+	end
+	-- name, detail, right-hand value, and inline coin icons
+	if dim then
+		local tName = dimCoins(row.rawName or row.text:GetText() or "", gr, gg, gb)
+		local tDetail = dimCoins(row.rawDetail or row.detail:GetText() or "", gr, gg, gb)
+		local tRight = dimCoins(row.rawRight or row.right:GetText() or "", gr, gg, gb)
+		if tName ~= row.rawName then row.text:SetText(tName) row.coinsDimmed = true end
+		if tDetail ~= row.rawDetail then row.detail:SetText(tDetail) row.coinsDimmed = true end
+		if tRight ~= row.rawRight then row.right:SetText(tRight) row.coinsDimmed = true end
+		row.text:SetTextColor(gr, gg, gb, 1)
+		row.detail:SetTextColor(gr, gg, gb, 0.8)
+		row.right:SetTextColor(gr, gg, gb, 1)
+		row.right:SetAlpha(1)
+	else
+		if row.coinsDimmed then
+			row.coinsDimmed = nil
+			if row.rawName ~= nil then row.text:SetText(row.rawName) end
+			if row.rawDetail ~= nil then row.detail:SetText(row.rawDetail) end
+			if row.rawRight ~= nil then row.right:SetText(row.rawRight) end
+		end
+		local c = row.isField and ((row.hint and not on) and Style.FIELD_HINT or Style.PARCHMENT)
+			or (row.slab and not on) and Style.NAME or on and Style.GOLD or Style.PARCHMENT
+		if held == "full" or held == "landed" then c = Style.CHARGE_WHITE end
+		row.text:SetTextColor(c[1], c[2], c[3], away and 0.55 or 1)
+		row.detail:SetTextColor(Style.CAPTION[1], Style.CAPTION[2], Style.CAPTION[3], Style.CAPTION[4])
+		row.right:SetTextColor(Style.PARCHMENT[1], Style.PARCHMENT[2], Style.PARCHMENT[3], 1)
+		row.right:SetAlpha(away and 0.55 or 1)
+	end
+	-- chevron
+	if dim then
+		row.chevron:SetDesaturated(true)
+		row.chevron:SetVertexColor(gr, gg, gb, DIM_ALPHA)
+	else
+		row.chevron:SetDesaturated(false)
+		row.chevron:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 1)
+	end
+	-- field (text / search box)
+	if row.field then
+		row.field:Lit(on and row.isField)
+		row.field:SetDim(dim)
+	end
+	-- number field
+	if row.number then
+		row.number:SetStepped(on and row.number:IsShown(), true)
+		if dim then
+			row.number.n:SetTextColor(gr, gg, gb, 1)
+			row.number.back:SetAlpha(0.5)
+			for _, t in ipairs(row.number.rimArt) do
+				t:SetDesaturated(true)
+				t:SetVertexColor(gr, gg, gb, DIM_ALPHA)
+			end
+		else
+			row.number.back:SetAlpha(1)
+			for _, t in ipairs(row.number.rimArt) do t:SetDesaturated(false) end
+			row.number:SetStepped(on and row.number:IsShown(), true)
+		end
+	end
+	-- money field (numbers, coin icons, cell fill and rim)
+	if row.money then
+		for i, cell in ipairs(row.money.cells) do
+			if dim then
+				cell:SetStepped(false, false)
+				cell.n:SetTextColor(gr, gg, gb, 1)
+				cell.back:SetAlpha(0.5)
+				if cell.icon then
+					cell.icon:SetDesaturated(true)
+					cell.icon:SetVertexColor(gr, gg, gb, DIM_ALPHA)
+				end
+				for _, t in ipairs(cell.rimArt) do
+					t:SetDesaturated(true)
+					t:SetVertexColor(gr, gg, gb, DIM_ALPHA)
+				end
+			else
+				cell.back:SetAlpha(1)
+				if cell.icon then
+					cell.icon:SetDesaturated(false)
+					cell.icon:SetVertexColor(1, 1, 1, 1)
+				end
+				for _, t in ipairs(cell.rimArt) do t:SetDesaturated(false) end
+				cell:SetStepped(i == row.moneyActive, false)
+			end
+		end
+	end
+	-- slot grid
+	if row.slots then
+		row.slots:SetAlpha(dim and DIM_ALPHA or 1)
+		for _, cell in ipairs(row.slots.cells) do
+			cell.icon:SetDesaturated(dim)
+			if dim then cell.lit:Hide() end
+		end
+	end
+	-- slab (stone fill, border sides, next text, route wires)
+	if row.slab and row.slabArt then
+		local art = row.slabArt
+		if dim then
+			art.stone:SetVertexColor(0.5, 0.5, 0.5)
+			art.next:SetTextColor(gr, gg, gb, 0.8)
+			for _, t in ipairs(art.sides) do t:SetVertexColor(gr, gg, gb, 0.3) end
+			for _, w in pairs(art.wires) do w:SetVertexColor(gr, gg, gb, DIM_ALPHA) end
+		else
+			art.stone:SetVertexColor(0.9, 0.9, 0.9)
+			art.next:SetTextColor(Style.CAPTION[1], Style.CAPTION[2], Style.CAPTION[3], Style.CAPTION[4])
+			for _, t in ipairs(art.sides) do t:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], on and 1 or 0.55) end
+			for _, w in pairs(art.wires) do w:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 0.9) end
+		end
+	end
+end
+
 function Style.List(content, onChoose, onOpen, onMenu, onHover)
 	local list = { rows = {}, painted = {}, pool = {}, tops = {}, labelTops = {}, runs = {} }
 	-- One cursor (the Counter tab's critique, 2026-12-04: a cancel then a cross cancelled another
-	-- auction): what is chosen survives by position. list:Pick(keys, key) -> the index of key among
-	-- the rows' keys in their order, else (key gone) the row now at the chosen one's last position,
-	-- the last row past the end, nil with no rows. The page is one stop for Blizzard's pointer (the
-	-- tool page holds it there), so the row lit is the only cursor and every press reads it.
-	-- list:Reset() forgets the position: a new place starts at its first row.
-	function list:Pick(keys, key)
-		local at
-		for i, k in ipairs(keys) do
-			if k == key then at = i break end
+	-- auction): what is chosen survives by position. list:Pick(keys, key, usable) -> the index of
+	-- key among the rows' keys in their order while usable(i) holds (usable nil: every row), else
+	-- the nearest usable row to key's position (or the chosen one's last position when key left),
+	-- nil when no row is usable. The page is one stop for Blizzard's pointer (the tool page holds
+	-- it there), so the row lit is the only cursor and every press reads it.
+	-- list:Reset() forgets the position: a new place starts at its first usable row.
+	function list:Pick(keys, key, usable)
+		local n = #keys
+		if n == 0 then return nil end
+		local function ok(i) return i >= 1 and i <= n and (not usable or usable(i)) end
+		local function nearest(from)
+			from = math.max(1, math.min(n, from))
+			if ok(from) then return from end
+			for d = 1, n do
+				if ok(from + d) then return from + d end
+				if ok(from - d) then return from - d end
+			end
 		end
-		if not at and #keys > 0 then
-			at = math.min(self.pickAt or 1, #keys)
+		local at
+		if key ~= nil then
+			for i, k in ipairs(keys) do
+				if k == key then
+					at = ok(i) and i or nearest(i)
+					break
+				end
+			end
+		end
+		if not at then
+			at = nearest(self.pickAt or 1)
 		end
 		if at then self.pickAt = at end
 		return at
@@ -2078,14 +2290,24 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 		row.chevron:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3])
 		row.chevron:Hide()
 		function row:SetLines(name, detail)
-			self.text:SetText(name)
-			self.detail:SetText(detail or "")
+			self.rawName, self.rawDetail = name or "", detail or ""
+			if self.dim then
+				local gr, gg, gb = disabledColor()
+				local tName, tDetail = dimCoins(self.rawName, gr, gg, gb), dimCoins(self.rawDetail, gr, gg, gb)
+				if tName ~= self.rawName or tDetail ~= self.rawDetail then self.coinsDimmed = true end
+				self.text:SetText(tName)
+				self.detail:SetText(tDetail)
+			else
+				self.text:SetText(self.rawName)
+				self.detail:SetText(self.rawDetail)
+			end
 		end
 		-- an icon at the row's left (a texture path or file ID; an atlas name when atlas), the
 		-- words moved right of it; nil takes it away
 		function row:SetIcon(icon, atlas, size, tint)
 			if icon and not self.icon then self.icon = self.face:CreateTexture(nil, "ARTWORK") end
 			self.iconSize = size or ICON
+			self.iconTint = tint
 			if self.icon then
 				self.icon:SetPoint("CENTER", self.face, "LEFT", INSET - 4 + self.iconSize / 2, 0)
 				Style.Icon(self.face, self.icon, icon, atlas, self.iconSize)
@@ -2098,12 +2320,21 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 		end
 		-- a value at the row's right (a count, a sum); nil or "" none
 		function row:SetRight(text)
-			self.right:SetText(text or "")
+			self.rawRight = text or ""
+			if self.dim then
+				local gr, gg, gb = disabledColor()
+				local tRight = dimCoins(self.rawRight, gr, gg, gb)
+				if tRight ~= self.rawRight then self.coinsDimmed = true end
+				self.right:SetText(tRight)
+			else
+				self.right:SetText(self.rawRight)
+			end
 			self.right:SetShown(text ~= nil and text ~= "")
 		end
 		-- the row's value as a money field (Style.MoneyField) in place of its right word, while it is
 		-- being set: money = { copper, active, onCell, onWheel }; nil the right word back
 		function row:SetMoney(money)
+			self.moneyActive = money and money.active or nil
 			if not money then
 				if self.money then self.money:Hide() end
 				return
@@ -2139,15 +2370,16 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 		end
 		function row:SetChevron(on) self.chevron:SetShown(on and true or false) end
 		function row:SetBar(share, colour)
-			self.barShare = share
+			self.barShare, self.barColour = share, colour
 			if share then
 				-- the chart's volume tone: a quantity is "how many", never the selection's bronze
 				local c = colour or Style.VOLUME
-				self.bar:SetVertexColor(c[1], c[2], c[3], 0.28)
+				self.bar:SetVertexColor(c[1], c[2], c[3], BAR_ALPHA)
 			end
 			self.bar:SetShown(share ~= nil)
 		end
 		function row:SetMark(colour)
+			self.markColour = colour
 			if colour then self.mark:SetVertexColor(colour[1], colour[2], colour[3], 1) end
 			self.mark:SetShown(colour ~= nil)
 		end
@@ -2277,11 +2509,15 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			self:Paint()
 		end
 		function row:SetHint(on)
-			self.hint = on and true or false
+			on = on and true or false
+			if self.hint == on then return end
+			self.hint = on
 			self:Paint()
 		end
 		function row:SetChosen(on)
-			self.chosen = on and true or false
+			on = on and true or false
+			if self.chosen == on then return end
+			self.chosen = on
 			self:Paint()
 		end
 		-- the hold on this row, its answer awaited or come (Style.Charge; the tool page's one hold)
@@ -2293,36 +2529,20 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			end)
 			self.charge:Set(hold, wait, landedAt)
 		end
-		function row:Paint()
-			local on = self.chosen
-			local held = self.held
-			local away = held == "spent" or held == "waiting" -- the press sent: the lamp off, the name quiet
-			-- a field under the cursor is lit by its own rim (Style.Field), its word bright; a row by the lamp
-			self.lamp:SetShown(on and not self.isField and not away)
-			self.lamp:Wash(held ~= "full")
-			self.right:SetAlpha(away and 0.55 or 1)
-			if self.field then self.field:Lit(on and self.isField) end
-			-- its number to set: gold between lit arrows while the row is the cursor's
-			if self.number then self.number:SetStepped(on and self.number:IsShown(), true) end
-			local c = self.isField and ((self.hint and not on) and Style.FIELD_HINT or Style.PARCHMENT)
-				or (self.dim or self.slab and not on) and Style.NAME or on and Style.GOLD or Style.PARCHMENT
-			if held == "full" or held == "landed" then c = Style.CHARGE_WHITE end
-			self.text:SetTextColor(c[1], c[2], c[3], away and 0.55 or 1)
-			if self.icon then Style.IconAlpha(self.icon, self.dim and 0.7 or 1) end
-			-- a slab's outline: full bronze under the cursor, resting dimmer
-			if self.slab then
-				for _, t in ipairs(self.slabArt.sides) do
-					t:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], on and 1 or 0.55)
-				end
-			end
+		function row:Paint() applyRowDim(self) end
+		Style.Hover(row)
+		function row:SetInert(on)
+			self.wantInert = on and true or false
+			Style.Inert(self, self.wantInert or self.dim)
 		end
 		row:SetChosen(false)
-		Style.Hover(row)
-		function row:SetInert(on) Style.Inert(self, on) end
 		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 		row:SetScript("OnEnter", function(b)
 			if not b.entry then return end
-			if not WC.Mouse() then return onChoose(b.entry, b) end
+			if not WC.Mouse() then
+				if not b.dim then onChoose(b.entry, b) end
+				return
+			end
 			if onHover then onHover(b.entry) end
 		end)
 		row:SetScript("OnLeave", function(b) if WC.Mouse() and onHover then onHover(nil) end end)
@@ -2330,7 +2550,7 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			if not b.entry then return end
 			-- shift-clicked, its link into the chat box the player has open (WC.ChatLink)
 			if button == "LeftButton" and WC.ChatLink(b.entry.tip) then return end
-			if b.inert then return end
+			if b.inert or b.dim then return end
 			onChoose(b.entry, b)
 			if button == "RightButton" then
 				if onMenu then onMenu(b.entry) end
@@ -2338,7 +2558,6 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 				onOpen(b.entry)
 			end
 		end)
-		WC.MarkFocusable(row)
 		list.rows[#list.rows + 1] = row
 		return row
 	end

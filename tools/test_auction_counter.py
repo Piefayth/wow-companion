@@ -57,7 +57,19 @@ local methods = {
 	GetStringWidth = function(s) return #(s.text or "") * 6 end,
 	GetUnboundedStringWidthForText = function(_, t) return #t * 6 end,
 	GetText = function(s) return s.text end, SetText = function(s, t) s.text = t end,
-	GetTextColor = function() return 1, 1, 1 end, GetAlpha = function(s) return s.alpha or 1 end,
+	SetTextColor = function(s, r, g, b, a)
+		local c = s.textColor
+		if not c then c = {} s.textColor = c end
+		c[1], c[2], c[3], c[4] = r, g, b, a or 1
+	end,
+	GetTextColor = function(s) local c = s.textColor if not c then return 1, 1, 1, 1 end return c[1], c[2], c[3], c[4] end,
+	SetVertexColor = function(s, r, g, b, a)
+		local c = s.vertexColor
+		if not c then c = {} s.vertexColor = c end
+		c[1], c[2], c[3], c[4] = r, g, b, a or 1
+	end,
+	SetDesaturated = function(s, on) s.desat = on and true or false end,
+	GetAlpha = function(s) return s.alpha or 1 end,
 	SetAlpha = function(s, a) s.alpha = a end,
 	GetTop = function() return 100 end, GetBottom = function() return 0 end, GetRight = function(s) return s.w end,
 	-- the pointer is over a frame and every frame it stands in
@@ -144,6 +156,7 @@ function TIP(row)
 	if GameTooltip.owner ~= row then return "not its row's" end
 	return GameTooltip.link
 end
+GRAY_FONT_COLOR = { r = 0.5, g = 0.5, b = 0.5 }
 UIParent = region()
 wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
 BreakUpLargeNumbers = function(n)
@@ -351,7 +364,8 @@ WC = {
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {} table.insert(BUS[ev], fn) end } end,
 	Send = function() end, Say = function(t) SAID = t end,
 	HasAtlas = function() return true end, Mouse = function() return false end, ChatLink = function() return false end, Pointed = function() end,
-	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
+	MarkFocusable = function(f) if f then f.focusable = true end end,
+	MarkIgnored = function(f) if f then f.ignored = true end end, RereadCursor = function() end,
 	HoldCursor = function(f) HELD = f end,
 	AfterCombat = function(f) f() end, Use = function() end, Has = function() end,
 	AuctionMoney = function(c) return math.floor(c) .. "c" end,
@@ -523,18 +537,23 @@ local tool = WC.AuctionBuying.tool
 -- the panel as tall as the window's Large size leaves it: every part of a panel has its room
 tool.detail:SetHeight(560)
 local out = {}
--- The one rule (ToolPage's cant), held at every draw of every place this walk shows: a dim row has no
--- press, and a row whose press cannot act is dim
+-- The one rule (ToolPage's cant + dim), held at every draw of every place this walk shows: a dim
+-- row has no press, is never under the cursor or lit by the lamp, is inert to the mouse, and any
+-- action row with cant and no `go` is dim; `scroll` stays shown as Blizzard's valid controller stop
 out.rule = ""
 do
 	local draw = tool.Draw
 	tool.Draw = function(self, ...)
 		draw(self, ...)
+		if not self.page.scroll:IsShown() then out.rule = out.rule .. self:Top().id .. ":scroll-hidden " end
 		for _, row in pairs(self.list.painted) do
 			local it = row.entry
 			if it and row.shown ~= false then
 				local press, cant = self.PressOf(it), self.CantOf(it)
-				if (row.dim and press) or (cant and not row.dim) then out.rule = out.rule .. self:Top().id .. ":" .. tostring(it.key) .. " " end
+				if (row.dim and press) or (cant and not it.go and not row.dim)
+					or (row.dim and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
+					out.rule = out.rule .. self:Top().id .. ":" .. tostring(it.key) .. " "
+				end
 			end
 		end
 	end
@@ -697,13 +716,23 @@ MARKS, ASK = {}, {}
 local function rowOf(key) for _, it in ipairs(tool.items) do if it.key == key then return it end end end
 NOLOOKS, ASKED_LOOKS = true, {}
 -- this visit's posts: each named as a row to post is (its name, how many; its price at its right, or
--- refused), and lit, its item in the panel (the player's photo, 2026-12-06: a posted row's link and a
--- smaller line, its tooltip floating outside the window)
+-- refused); dim so the cursor never lands on it, while hovering with the mouse shows its item in the panel
 WC.AuctionVisit = function() return { { link = "item:2318", q = 3, each = 40, ok = true }, { link = "item:4234", q = 1, each = 90, ok = false } } end
 tool.chosen = "posted:1"
 tool:Draw()
+out.posted_skipped = tool.chosen ~= "posted:1" and tool.list:RowOf("posted:1").dim == true
 out.posted = ("%s|%s|%s|%s"):format(rowOf("posted:1").name, tostring(rowOf("posted:1").detail), tostring(rowOf("posted:1").right ~= nil and rowOf("posted:1").right ~= "refused"), rowOf("posted:2").right)
-out.posted_item = ITEM()
+do
+	local wasMouse = WC.Mouse
+	WC.Mouse = function() return true end
+	HOVER = tool.list:RowOf("posted:1")
+	tool.hovered = "posted:1"
+	tool:Draw()
+	out.posted_item = ITEM()
+	HOVER, tool.hovered = nil, nil
+	WC.Mouse = wasMouse
+	tool:Draw()
+end
 -- the item block laid again with other lines: nothing of the last lay stays (a right side made for a
 -- line that had one, the next line none, stayed over the panel: the player's photo, 2026-12-06)
 do
@@ -745,8 +774,9 @@ tool:Draw()
 out.posting_right, out.posting_button = rowOf("sell:4234").right, pad.crossButton()
 tool.chosen = "sell:2318"
 tool:Draw()
-out.waiting_right, out.waiting_button = rowOf("sell:2318").right, pad.crossButton()
-out.waiting_says = prompt("PAD1")
+out.waiting_right, out.waiting_button = rowOf("sell:2318").right, tool.PressOf(rowOf("sell:2318"))
+out.waiting_says = tool.CantOf(rowOf("sell:2318"))
+out.waiting_skipped = tool.chosen ~= "sell:2318" and tool.list:RowOf("sell:2318").dim == true
 tool.chosen = "sell:4234"
 POSTING = { link = "L4234", state = "warned" }
 tool:Draw()
@@ -1321,13 +1351,20 @@ do
 	out.up_table = table.concat(t, "|")
 	out.yours_door = rowOf("yours").detail
 	-- every door has its line of state (one without stood shorter than the rest): Send's is its
-	-- draft, none, or who it is to and what it carries
+	-- draft, none, or who it is to and what it carries; after our own Send succeeds (kept = true,
+	-- recipient remembered for next mail's To field), the Send door reads "none"
 	out.send_door = rowOf("send").detail
 	local was = MAILOPEN
 	MAILOPEN, ATTACHED, WC.Mail.draft.to = true, { {}, {} }, "Ana"
 	tool:Draw()
 	out.send_draft = rowOf("send").detail
-	MAILOPEN, ATTACHED, WC.Mail.draft.to = was, nil, ""
+	ATTACHED, WC.Mail.draft.kept = {}, true
+	tool:Draw()
+	out.send_after_sent = rowOf("send").detail .. "|" .. WC.Mail.draft.to
+	ATTACHED = { {} }
+	tool:Draw()
+	out.send_after_attach = rowOf("send").detail
+	MAILOPEN, ATTACHED, WC.Mail.draft.to, WC.Mail.draft.kept = was, nil, "", nil
 	tool:Draw()
 	local bare = {}
 	for _, it in ipairs(tool.items) do if not it.detail then bare[#bare + 1] = it.key end end
@@ -1896,12 +1933,12 @@ for _, it in ipairs(tool.items) do if it.key == "item:2318" then said = it.detai
 out.house_said = said
 BROWSED[5555], BROWSED[2318] = nil, nil
 tool:Home()
--- the mailbox's doors: away dim, the Inbox still opening (read only), Send opening nothing; at a
--- mailbox both lit, each opening its place
+-- the mailbox's doors: away Inbox opens to read (normal stop), Send can do nothing (dim, no go);
+-- at a mailbox both are normal stops
 local function door(key) for _, it in ipairs(tool.items) do if it.key == key then return it end end end
 tool:Push({ id = "dummy", title = "x", items = function() return {} end })
 tool:Home()
-out.box_away = tostring(door("inbox").dim) .. "," .. tostring(door("send").dim) .. "," .. tostring(door("send").go ~= nil)
+out.box_away = tostring(tool.list:RowOf("inbox").dim) .. "," .. tostring(tool.list:RowOf("send").dim) .. "," .. tostring(door("send").go ~= nil)
 out.box_label = door("inbox").label
 tool.chosen = "inbox"
 tool:Draw()
@@ -1909,14 +1946,15 @@ pad.cross()
 out.inbox_away = tool:Top().id
 MAILOPEN = true
 tool:Home()
-out.box_here = tostring(door("inbox").dim) .. "," .. tostring(door("send").dim)
+out.box_here = tostring(tool.list:RowOf("inbox").dim) .. "," .. tostring(tool.list:RowOf("send").dim)
 tool.chosen = "send"
 tool:Draw()
 pad.cross()
 out.send_here = tool:Top().id
 MAILOPEN = false
 tool:Home()
--- away from every service a fresh Counter rests on its first door that shows something, never a dim Scan
+-- away from every service a fresh Counter rests on its first usable door (Sell), never dim Scan,
+-- and walking up/down skips dim Scan and Send while stopping on every readable door
 do
 	local was, errands = OPEN, WC.Errands
 	OPEN, WC.Errands = nil, nil
@@ -1931,9 +1969,9 @@ do
 	tool:Home()
 	tool:Draw()
 end
--- the house's doors: lit at the house, dim away
+-- the house's doors: at the house all normal; away only Scan is dim (Sell/Posts/Bids/Buy open to read)
 do
-	local function dims() local t = {} for _, k in ipairs({ "scan", "selling", "yours", "buying" }) do t[#t + 1] = tostring(tool.list:RowOf(k).dim) end return table.concat(t, ",") end
+	local function dims() local t = {} for _, k in ipairs({ "scan", "selling", "yours", "bids", "buying" }) do t[#t + 1] = tostring(tool.list:RowOf(k).dim) end return table.concat(t, ",") end
 	out.house_here = dims()
 	local was = OPEN
 	OPEN = nil
@@ -2647,42 +2685,81 @@ return out
 # first), a cancel held on its button its time; a value to step is two arrows; a right click is
 # triangle (the bus's PAGE_MENU); a row with nothing to do takes no light.
 RULE = r"""
--- The one rule (ToolPage's cant: "dim means can't act now"): for each press of the tab, each refusing
--- state planted (a word from the press's own question): its row is dim, cross is no button and no
--- press, the legend says the word, dim, in the press's place; unplanted, the press is back. And at
--- every draw of every place this walk showed (the hook at its top), no dim row had a press and no row
--- that could not act stood lit.
+-- The one rule ("dim means can't act now", whole-row disabled look, dim rows are not cursor stops,
+-- doors/rows that open to read are usable stops): for each press of the tab, each refusing state
+-- planted: an action row without `go` is dim, inert, has no press, is skipped by cursor walk (cursor
+-- moves off it to the nearest usable row, or nil with `scroll` shown if none), ignores mouse clicks
+-- and shows no hover light; unplanted, it is usable again.
 do
 	local faults = {}
+	local function itemBy(key)
+		for _, it in ipairs(tool.items) do if it.key == key then return it end end
+	end
 	local function at(key)
 		tool.chosen = key
 		tool:Draw()
-		local it = tool:Chosen()
-		local row = tool.list:RowOf(key)
-		local said, dim
-		for _, p in ipairs(pad.prompts()) do if p[1] == "PAD1" then said, dim = p[2], p.dim == true and p.cant == true end end
-		return it, row, said, dim
+		return itemBy(key), tool.list:RowOf(key)
 	end
-	-- cross pressed every way it can be: a tap, a held press let go, the secure button's macro
-	local function pressed(it)
-		local n = #PRESSED
-		if it.go == nil then pad.cross() end -- (a row that also opens a place: cross opens it)
-		HOLD_CROSS(1)
-		WCToolPress("Counter")
-		return #PRESSED - n
+	-- walk every usable row top-to-bottom and back bottom-to-top: must never stop on any dim row
+	-- and must visit every non-dim row
+	local function checkWalk(tag)
+		local n = #tool.items
+		local want, visited = {}, {}
+		for _, it in ipairs(tool.items) do
+			if not tool.IsDim(it) then want[#want + 1] = it.key end
+		end
+		tool:Move(-math.max(1, n))
+		local function record()
+			if tool.chosen then
+				local it = tool:Chosen()
+				local row = tool.list:RowOf(tool.chosen)
+				if tool.IsDim(it) or (row and row.dim) then
+					faults[#faults + 1] = tag .. ": cursor landed on dim row " .. tostring(tool.chosen)
+				end
+				visited[tool.chosen] = true
+			end
+		end
+		record()
+		for _ = 1, n + 2 do pad.move(0, 1) record() end
+		for _ = 1, n + 2 do pad.move(0, -1) record() end
+		if #want == 0 then
+			if tool.chosen ~= nil then faults[#faults + 1] = tag .. ": chose " .. tostring(tool.chosen) .. " with no usable row" end
+			if not (pad.first() == tool.page.scroll and tool.page.scroll:IsShown()) then
+				faults[#faults + 1] = tag .. ": no valid shown stop for Blizzard cursor"
+			end
+		else
+			for _, k in ipairs(want) do
+				if not visited[k] then faults[#faults + 1] = tag .. ": walk missed usable row " .. k end
+			end
+		end
 	end
 	local function holds(name, key, plant, word, unplant)
 		plant()
-		local it, row, said, dim = at(key)
+		local it, row = at(key)
 		if not it then faults[#faults + 1] = name .. ": no row " .. key return unplant() end
 		if not (row and row.dim) then faults[#faults + 1] = name .. ": its row is not dim" end
-		if tool.PressOf(it) or pad.crossButton() then faults[#faults + 1] = name .. ": its row still has a press" end
-		if pressed(it) ~= 0 then faults[#faults + 1] = name .. ": cross acted" end
-		if it.go == nil and not (said == word and dim) then faults[#faults + 1] = ("%s: the legend says %s, wanted %s, dim"):format(name, tostring(said), word) end
-		if tool.hold and not tool.hold.upAt then faults[#faults + 1] = name .. ": a hold was begun" end
+		if tool.PressOf(it) then faults[#faults + 1] = name .. ": its row still has a press" end
+		if tool.CantOf(it) ~= word then faults[#faults + 1] = ("%s: cant is %s, wanted %s"):format(name, tostring(tool.CantOf(it)), word) end
+		if tool.chosen == key or (row and (row.chosen or row.lamp:IsShown())) then
+			faults[#faults + 1] = name .. ": cursor stayed on dim row"
+		end
+		if row and not row.inert then faults[#faults + 1] = name .. ": dim row not inert" end
+		-- with mouse: no hover light, click ignored
+		local wasMouse = WC.Mouse
+		WC.Mouse = function() return true end
+		for _, fn in ipairs(BUS.INPUT_MODE or {}) do fn(true) end
+		if row and row.hoverLight and row.hoverLight:IsShown() then faults[#faults + 1] = name .. ": dim row has hover light" end
+		local n0, before = #PRESSED, tool.chosen
+		if row and row.scripts.OnClick then row.scripts.OnClick(row, "LeftButton") end
+		if tool.chosen ~= before or #PRESSED ~= n0 then faults[#faults + 1] = name .. ": mouse click on dim row acted" end
+		WC.Mouse = wasMouse
+		for _, fn in ipairs(BUS.INPUT_MODE or {}) do fn(false) end
+		checkWalk(name)
 		unplant()
 		it, row = at(key)
-		if not (it and tool.PressOf(it)) or (row and row.dim) then faults[#faults + 1] = name .. ": unplanted, no press again" end
+		if not (it and tool.PressOf(it)) or (row and row.dim) or tool.chosen ~= key then
+			faults[#faults + 1] = name .. ": unplanted, not usable again"
+		end
 	end
 	local function plant(what, word) return function() CANT[what] = word end, word, function() CANT[what] = nil end end
 	PLAN = { { key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 32, p = 185, post = true },
@@ -2697,13 +2774,37 @@ do
 	local reading, wait = WC.Market.Reading, WC.Market.ScanWait
 	holds("scan, one being read", "scan", function() WC.Market.Reading = function() return 0 end end, "Reading", function() WC.Market.Reading = reading end)
 	holds("scan, the server's wait", "scan", function() WC.Market.ScanWait = function() return 125 end end, "Wait 2:05", function() WC.Market.ScanWait = wait end)
-	-- Sell: the cursor's row, and its Sell page's Post
+	-- Counter front away from every service, and with 0 errands: readable doors stay stops, Scan/Send/Errands skipped
+	do
+		local wasOpen, wasMail, wasAt = OPEN, MAILOPEN, WC.Errands.AtHouse
+		OPEN, MAILOPEN = nil, false
+		tool:Draw()
+		checkWalk("counter away")
+		WC.Errands.AtHouse = function() return {} end
+		tool:Draw()
+		if not (tool.list:RowOf("errands").dim and tool.chosen ~= "errands") then faults[#faults + 1] = "counter: empty errands not dim" end
+		checkWalk("counter away, 0 errands")
+		MAILOPEN = true
+		tool:Draw()
+		if tool.list:RowOf("send").dim then faults[#faults + 1] = "counter: send dim at mailbox" end
+		checkWalk("counter at mailbox")
+		OPEN, MAILOPEN, WC.Errands.AtHouse = wasOpen, wasMail, wasAt
+		tool:Draw()
+	end
+	-- Sell: busy/planted at house are dim & skipped; away from house TO POST opens Sell page (normal stop),
+	-- while Post inside Sell page is dim & skipped
 	local function into(key) tool:Home() tool.chosen = key tool:Draw() pad.cross() end
 	into("selling")
 	holds("sell, planted", "sell:4234", plant("post", "Busy"))
-	holds("sell, away", "sell:4234", function() OPEN = nil end, "Not here", function() OPEN = "Horde" end)
 	holds("sell, a purchase out", "sell:4234", function() PENDING = { id = 1, n = 1, state = "sent" } end, "Busy", function() PENDING = nil end)
 	holds("sell, another post out", "sell:4234", function() POSTING = { link = "L2318", state = "sent" } end, "Busy", function() POSTING = nil end)
+	OPEN = nil
+	local awaySell, awaySellRow = at("sell:4234")
+	if not (awaySell and awaySell.go and not awaySellRow.dim and not tool.PressOf(awaySell) and tool.chosen == "sell:4234") then
+		faults[#faults + 1] = "sell, away: TO POST should open Sell page as a usable stop"
+	end
+	checkWalk("sell away")
+	OPEN = "Horde"
 	-- a row that is not the cursor's is dim with it (its question asked as it is drawn)
 	CANT.post = "Busy"
 	at("sell:4234")
@@ -2720,40 +2821,149 @@ do
 	tool:Draw()
 	pad.triangle()
 	holds("the Sell page's post, planted", "post", plant("post", "Gold"))
-	-- Posts: a cancel
+	holds("the Sell page's post, away", "post", function() OPEN = nil end, "Not here", function() OPEN = "Horde" end)
+	-- Posts: at house Cancel can be dim/skipped; away from house Posts rows are readable stops (no Cancel press)
 	into("yours")
 	holds("cancel, planted", "auction:7", plant("cancel", "Gold"))
-	holds("cancel, away", "auction:7", function() OPEN = nil end, "Not here", function() OPEN = "Horde" end)
 	holds("cancel, a purchase out", "auction:7", function() PENDING = { id = 1, n = 1, state = "sent" } end, "Busy", function() PENDING = nil end)
-	-- Buy: a commodity's Buy, a listing's, a bid
+	OPEN = nil
+	local awayPost, awayPostRow = at("auction:7")
+	if not (awayPost and not awayPostRow.dim and not tool.PressOf(awayPost) and tool.chosen == "auction:7") then
+		faults[#faults + 1] = "posts, away: active row should be a readable stop with no Cancel"
+	end
+	checkWalk("posts away")
+	OPEN = "Horde"
+	-- Buy: a commodity's Buy, a listing's, a bid; and non-commodity away (0 usable rows: valid scroll stop)
 	LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
 	tool:Home()
 	tool:Push(WC.AuctionBuying.BuyPlace(4234))
 	holds("buy, planted", "buy", plant("buy", "Busy"))
+	holds("buy, away", "buy", function() OPEN = nil end, "Not here", function() OPEN = "Horde" end)
 	holds("buy, short of gold", "buy", function() GOLD = 1 end, "Gold", function() GOLD = 100000 end)
 	holds("buy, a post out", "buy", function() POSTING = { link = "L2318", state = "sent" } end, "Busy", function() POSTING = nil end)
 	holds("buy, none up", "buy", function() LOOK.rows = {} end, "None up", function() LOOK.rows = { { each = 179, units = 12 } } end)
+	-- non-commodity away from the house: all rows dim (0 usable rows), cursor nil, scroll shown & held
+	LOOK = nil
+	OPEN = nil
+	tool:Home()
+	tool:Push(WC.AuctionBuying.BuyPlace(8888))
+	checkWalk("non-commodity buy away (all dim)")
+	if not (HELD == tool.page.scroll and tool.page.content.ignored == true) then
+		faults[#faults + 1] = "page one-stop: scroll must be held and content ignored"
+	end
+	OPEN = "Horde"
 	LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 1, auctionID = 501, link = "cinch-monkey", left = 2, minBid = 40 },
-		{ each = 120, units = 1, auctionID = 502, link = "cinch-monkey", left = 2 } }, bids = {} }
+		{ each = 120, units = 1, auctionID = 502, link = "cinch-monkey", left = 2 } },
+		bids = { { minBid = 50, auctionID = 601, link = "cinch-monkey", left = 2, mine = true },
+			{ minBid = 60, auctionID = 602, link = "cinch-monkey", left = 2 } } }
 	tool:Home()
 	tool:Push(WC.AuctionBuying.BuyPlace(9999))
+	if not tool.list:RowOf("bid:601").dim or tool.list:RowOf("bid:602").dim then
+		faults[#faults + 1] = "bid-only listing: own must be dim, other usable"
+	end
+	checkWalk("gear listings with own bid")
 	holds("a listing, planted", "listing:501", plant("buy", "Busy"))
 	holds("a listing, short of gold", "listing:501", function() GOLD = 1 end, "Gold", function() GOLD = 100000 end)
 	-- one listing being bought: every other is dim while it is out, its own row waits (never dim)
 	PENDING = { id = 9999, n = 1, state = "sent", auctionID = 501 }
-	local _, other = at("listing:502")
+	at("listing:502")
+	local other = tool.list:RowOf("listing:502")
 	local mine = tool.list:RowOf("listing:501")
-	if not other.dim or mine.dim or tool.PressOf(mine.entry) then faults[#faults + 1] = "a purchase out: the other listing lit, or its own row dim or pressing" end
+	if not other.dim or mine.dim or tool.PressOf(mine.entry) or tool.chosen == "listing:502" then
+		faults[#faults + 1] = "a purchase out: the other listing lit or chosen, or its own row dim or pressing"
+	end
 	PENDING = nil
 	at("listing:501")
 	pad.triangle()
 	holds("a bid, planted", "place", plant("buy", "Busy"))
 	holds("a bid, short of gold", "place", function() GOLD = 1 end, "Gold", function() GOLD = 100000 end)
-	-- an errand's press (the Counter's Errands): away from the house, dim; a held one in a fight
-	-- begins no hold (nothing fills for nothing) and its row says why
+	-- an errand's press (the Counter's Errands): post errand (no go) away is dim & skipped;
+	-- buy errand (has go) away or in a fight still opens BuyPlace (not dim, no press)
 	into("errands")
 	holds("an errand, away", "errand:4", function() OPEN = nil end, "Not here", function() OPEN = "Horde" end)
-	holds("a held errand in a fight", "errand:2", function() FIGHT = true end, "Fight", function() FIGHT = false end)
+	FIGHT = true
+	local buyErr, buyErrRow = at("errand:2")
+	if not (buyErr and buyErr.go and not buyErrRow.dim and not tool.PressOf(buyErr) and pad.crossButton() == nil and tool.chosen == "errand:2") then
+		faults[#faults + 1] = "a buy errand in a fight: should still open BuyPlace as a usable stop"
+	end
+	checkWalk("errands in fight")
+	FIGHT = false
+	-- Whole-row disabled look check (Style.List's applyRowDim): every element of a row greyed/desaturated
+	-- when dim (never gold/bronze), and cleanly restored when dim is removed
+	do
+		local parent = CreateFrame("Frame")
+		parent:SetSize(400, 300)
+		local l = WC.Style.List(parent, function() end, function() end)
+		local coins = WC.Style.Money(10203)
+		local entries = { { key = "a", name = "Item " .. coins, detail = "Detail " .. coins, right = coins,
+			icon = 134400, chevron = true, bar = 0.5, mark = { 1, 0.82, 0 },
+			money = { copper = 10203, active = 1 }, number = { text = "5" }, field = "search" } }
+		local function fill(row, e)
+			row:SetLines(e.name, e.detail)
+			row:SetIcon(e.icon)
+			row:SetRight(e.right)
+			row:SetChevron(true)
+			row:SetBar(e.bar)
+			row:SetMark(e.mark)
+			row:SetMoney(e.money)
+			row:SetNumber(e.number)
+			row:SetField(e.field)
+			row:SetChosen(true)
+			row:SetDim(e.dim)
+		end
+		local function eqRGB(c, r, g, b)
+			return c and math.abs(c[1] - r) < 0.01 and math.abs(c[2] - g) < 0.01 and math.abs(c[3] - b) < 0.01
+		end
+		local gr, gg, gb = GRAY_FONT_COLOR.r, GRAY_FONT_COLOR.g, GRAY_FONT_COLOR.b
+		entries[1].dim = true
+		l:Lay(entries, 0, 0, 0, false, fill, true)
+		l:View(0, 300)
+		local r = l.painted[1]
+		if not (r.icon.desat and r.icon:GetAlpha() < 0.7) then faults[#faults + 1] = "dim look: icon not desaturated and dimmed" end
+		if not eqRGB(r.text.textColor, gr, gg, gb) then faults[#faults + 1] = "dim look: name not GRAY_FONT_COLOR" end
+		if not eqRGB(r.detail.textColor, gr, gg, gb) then faults[#faults + 1] = "dim look: detail not GRAY_FONT_COLOR" end
+		if not eqRGB(r.right.textColor, gr, gg, gb) then faults[#faults + 1] = "dim look: right not GRAY_FONT_COLOR" end
+		if not (r.right.text:find(":128:128:128|t", 1, true) and r.text.text:find(":128:128:128|t", 1, true)) then
+			faults[#faults + 1] = "dim look: inline coins not dimmed"
+		end
+		if not (r.chevron.desat and eqRGB(r.chevron.vertexColor, gr, gg, gb) and (r.chevron.vertexColor[4] or 1) < 0.7) then
+			faults[#faults + 1] = "dim look: chevron not greyed and dimmed"
+		end
+		if r.lamp:IsShown() then faults[#faults + 1] = "dim look: lamp shown on dim row" end
+		if not (eqRGB(r.rule.vertexColor, gr, gg, gb) and (r.rule.vertexColor[4] or 1) < 0.14) then
+			faults[#faults + 1] = "dim look: hairline not quieter grey"
+		end
+		if r.band:GetAlpha() >= 1 then faults[#faults + 1] = "dim look: band not quieter" end
+		if not (eqRGB(r.bar.vertexColor, gr, gg, gb) and (r.bar.vertexColor[4] or 1) < 0.28) then
+			faults[#faults + 1] = "dim look: bar not quieter grey"
+		end
+		if not (eqRGB(r.mark.vertexColor, gr, gg, gb) and (r.mark.vertexColor[4] or 1) < 1) then
+			faults[#faults + 1] = "dim look: mark not quieter grey"
+		end
+		for i, c in ipairs(r.money.cells) do
+			if not (eqRGB(c.n.textColor, gr, gg, gb) and c.icon.desat and eqRGB(c.icon.vertexColor, gr, gg, gb)) then
+				faults[#faults + 1] = "dim look: money cell " .. i .. " not greyed"
+			end
+		end
+		if not (eqRGB(r.number.n.textColor, gr, gg, gb) and r.number.back:GetAlpha() < 1) then
+			faults[#faults + 1] = "dim look: number cell not greyed"
+		end
+		if not r.inert then faults[#faults + 1] = "dim look: row not inert" end
+		-- remove dim on the exact same pooled row: every element restores cleanly
+		entries[1].dim = false
+		r:SetDim(false)
+		if r.icon.desat or r.icon:GetAlpha() ~= 1 then faults[#faults + 1] = "undim look: icon did not restore" end
+		if eqRGB(r.text.textColor, gr, gg, gb) then faults[#faults + 1] = "undim look: name stayed grey" end
+		if eqRGB(r.detail.textColor, gr, gg, gb) then faults[#faults + 1] = "undim look: detail stayed grey" end
+		if eqRGB(r.right.textColor, gr, gg, gb) then faults[#faults + 1] = "undim look: right stayed grey" end
+		if r.right.text ~= coins or r.text.text ~= entries[1].name then faults[#faults + 1] = "undim look: inline coins not restored" end
+		if r.chevron.desat or eqRGB(r.chevron.vertexColor, gr, gg, gb) then faults[#faults + 1] = "undim look: chevron stayed grey" end
+		if r.band:GetAlpha() ~= 1 then faults[#faults + 1] = "undim look: band did not restore" end
+		for i, c in ipairs(r.money.cells) do
+			if c.icon.desat or eqRGB(c.icon.vertexColor, gr, gg, gb) then faults[#faults + 1] = "undim look: money coin " .. i .. " stayed grey" end
+		end
+		if r.inert then faults[#faults + 1] = "undim look: row stayed inert" end
+	end
 	-- Refresh (square) is gone while a look is out
 	LOOK = { id = 3820, commodity = true, rows = { { each = 179, units = 12 } } }
 	tool:Home()
@@ -3139,6 +3349,8 @@ def main():
     want("the Posts door counts what sold", o["yours_door"], "3 up, 1 sold")
     want("Send's door says its draft: none", o["send_door"], "none")
     want("and who it is to and what it carries", o["send_draft"], "Ana   2 attached")
+    want("after our own Send succeeds the Send door reads none though recipient is kept", o["send_after_sent"], "none|Ana")
+    want("attaching an item to the next mail shows the remembered recipient again", o["send_after_attach"], "Ana   1 attached")
     want("no door without its line of state", o["doors_bare"], "")
     want("every row's divider is an unsnapped one-pixel hairline", o["rules_snapped"], 0)
     want("the lit row's light: our art in three bands, its lines' bands a pixel a pixel", o["lamp_faults"], "")
@@ -3251,8 +3463,8 @@ def main():
     if not str(o["ready_words"]).startswith("Post for "):
         problems.append("the look in: cross says %r, wanted 'Post for <sum>'" % o["ready_words"])
     want("a post outstanding: its row says so, no press", (o["posting_right"], o["posting_button"]), ("Posting", None))
-    want("another row meanwhile cannot post: its price kept, no press, the legend says why",
-         (o["waiting_right"], o["waiting_button"], o["waiting_says"]), ("110c", None, "Busy"))
+    want("another row meanwhile cannot post: its price kept, no press, dim & skipped",
+         (o["waiting_right"], o["waiting_button"], o["waiting_says"], o["waiting_skipped"]), ("110c", None, "Busy", True))
     want("the house's warning: the row says so", o["warned_right"], "House warns")
     want("the house's warning: cross is the secure press again", o["warned_button"], "WCToolHoldCounter")
     if not str(o["warned_words"]).startswith("Post anyway for "):
@@ -3437,7 +3649,8 @@ def main():
     want("the pointer on the item's area keeps the hovered row's item; gone from it, none", o["hover_area"], "item:2318=item:2318 item:2318 nil nil")
     want("the item block laid again: nothing of the last lay stays", o["tip_relaid"], "clean")
     want("another panel laid after the item's: nothing of its block stays", o["tip_left_behind"], "clean")
-    want("a posted row lit: its item in the panel, no tooltip floating", (o["posted_item"], o["posted_floats"]), ("item:2318", "hidden"))
+    want("a posted row is dim and skipped; hovered with mouse its item shows in panel, no tooltip floating",
+         (o["posted_skipped"], o["posted_item"], o["posted_floats"]), (True, "item:2318", "hidden"))
     want("answers joined mid-sort: the sort begun again, never finished over changed items", o["join_mid_sort"], "under way, sorted 1 times")
     want("a bid-only auction's Bid page: the bid from the least the house takes, then the bid", o["bid_page"], "amount=50c,place=50c")
     want("the bid is held", o["bid_button"], "WCToolHoldCounter")
@@ -3465,13 +3678,13 @@ def main():
     want("a look that read nothing: the row says so", o["failed_right"], "No answer")
     want("a look that read nothing is not asked again at each draw", o["failed_reasked"], 0)
     want("no Refresh away from the house", o["refresh_away"], True)
-    want("away, the mailbox's doors are dim (Inbox, Send) and Send opens nothing", (o["box_away"], o["box_label"]),
-         ("true,true,false", "AT THE MAILBOX"))
+    want("away, Inbox is normal (opens to read), Send is dim and opens nothing", (o["box_away"], o["box_label"]),
+         ("false,true,false", "AT THE MAILBOX"))
     want("away, the Inbox still opens, read as last read", o["inbox_away"], "inbox")
-    want("at a mailbox both lit, Send opening its page", (o["box_here"], o["send_here"]), ("false,false", "send"))
+    want("at a mailbox both normal, Send opening its page", (o["box_here"], o["send_here"]), ("false,false", "send"))
     want("away from every service the cursor rests on a door that shows something", (o["away_cursor"] or "").split(":")[1:] + [(o["away_cursor"] or "").startswith("scan")], ["true", False])
-    want("the house's doors lit at the house, dim away", (o["house_here"], o["house_away"]),
-         ("false,false,false,false", "true,true,true,true"))
+    want("the house's doors: all normal at house; away only Scan is dim (Sell/Posts/Bids/Buy open to read)",
+         (o["house_here"], o["house_away"]), ("false,false,false,false,false", "true,false,false,false,false"))
     want("away: no secure press on Sell", o["away_button"], None)
     if o["away_words"] and str(o["away_words"]).startswith("Post"):
         problems.append("away from the house Sell still offers %r" % o["away_words"])

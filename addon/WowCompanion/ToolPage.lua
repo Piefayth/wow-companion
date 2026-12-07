@@ -57,15 +57,18 @@
 -- it does; Sell's post waits so on the house's throttle, under a second, where a row that followed
 -- the throttle would blink) },
 -- cant (a word: the row's press cannot act now. The one rule of every tool page, the player's,
--- 2026-12-06, "dim means can't act now", the same everywhere: the row is dim and has no press (cross
--- does nothing), and where its key is said the word stands in the press's place, dim: the legend's
--- cross, with the mouse a foot button that cannot be clicked. The row keeps its own value: the word
--- at its right would take Sell's and Posts' prices away from the house and turn every value on a
--- page to "Busy" for the moment a purchase is out. The page asks the press's own question for the
--- word (WC.Trade.CanBuy, WC.Mail.CanTake...), the one the press asks first, so the row and the press
--- cannot disagree. A dim row never presses, nor one whose own press is out (wait); a row that can
--- act is never dim. A press that is a macro cannot act in a fight, which the page says itself:
--- "Fight"), hint (a field's words are its hint: nothing typed yet), late (fn(item), called once, as the
+-- 2026-12-06, "dim means can't act now", the same everywhere: a row that cannot act and does not
+-- open a place to read (`go`) is dim whole-row (Style.lua: disabled look in GRAY_FONT_COLOR), has
+-- no press, is not a cursor stop (up/down skip it, and a row that becomes dim moves the cursor to
+-- the nearest usable row; a page with no usable row keeps Blizzard's cursor on `scroll`, shown at
+-- every place), and with the mouse has no hover light and no press. A door or row that still opens
+-- something to read (`go`) is usable (a stop, not dim), even when its service is away. The row
+-- keeps its own value: the word at its right would take Sell's and Posts' prices away from the
+-- house and turn every value on a page to "Busy" for the moment a purchase is out. The page asks
+-- the press's own question for the word (WC.Trade.CanBuy, WC.Mail.CanTake...), the one the press
+-- asks first, so the row and the press cannot disagree. A dim row never presses, nor one whose own
+-- press is out (wait); a row that can act is never dim. A press that is a macro cannot act in a
+-- fight, which the page says itself: "Fight"), hint (a field's words are its hint: nothing typed yet), late (fn(item), called once, as the
 -- row is first drawn or first read for a key: sets what is costly to know of it, its press, cant and
 -- wait, so a list of a hundred rows asks only for those it shows),
 -- wait (the press's answer has not come: a glint along the row), landed (it has come: what tells this
@@ -123,6 +126,14 @@ local function pressOf(it)
 	if it.dim or it.wait or cantOf(it) then return nil end
 	return it.press
 end
+-- whether a row is dim (cannot act now and is not a cursor stop): explicitly dim, or its press
+-- cannot act and it does not open a place to read
+local function isDim(it)
+	if not it then return false end
+	if it.dim then return true end
+	if cantOf(it) == nil then return false end
+	return it.go == nil
+end
 local held = S.Held -- a hold held its time, what it acts on ready
 -- seconds cross is held for a press that spends or undoes at the house: a buy, an errand's buy, a
 -- cancel (the player: the cancel 2026-12-05, every buy 2026-12-06: never a tap)
@@ -169,7 +180,7 @@ local function hideLine(f)
 end
 
 function WC.ToolPage(p, home, name, messages, events)
-	local tool = { nav = WC.Nav.New(home), name = name, items = {}, PressOf = pressOf, CantOf = cantOf }
+	local tool = { nav = WC.Nav.New(home), name = name, items = {}, PressOf = pressOf, CantOf = cantOf, IsDim = isDim }
 	tools[name] = tool
 	local BX, BY = S.BLEED_X, S.BLEED_Y
 
@@ -629,6 +640,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- pointer is the one the reason beside the rows reads (tool.hovered) until the pointer leaves
 	local list
 	local function choose(item)
+		if isDim(item) then return end
 		tool.chosen = item.key
 		tool:Draw()
 	end
@@ -706,9 +718,10 @@ function WC.ToolPage(p, home, name, messages, events)
 		row:SetSlab(it.slab)
 		row:SetBar(it.bar)
 		row:SetMark(it.mark)
-		row:SetDim(it.dim or cantOf(it) ~= nil)
+		local dim = isDim(it)
+		row:SetDim(dim)
 		row:SetHint(it.hint)
-		row:SetChosen(i == tool.chosenAt)
+		row:SetChosen(not dim and i == tool.chosenAt)
 		-- the hold on it (Style.Charge), its answer awaited (it.wait) or come (it.landed: what tells
 		-- one landing from the next, its instant noted as it is first drawn)
 		local seen = tool.landed
@@ -720,7 +733,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			end
 		end
 		row:SetHold(tool.hold and tool.hold.key == it.key and tool.hold or nil, it.wait, it.landed and seen.at or nil)
-		row:SetInert(not live(it))
+		row:SetInert(dim or not live(it))
 		tip(row)
 		row.inline = it.inline
 		if not row.tipHooked then
@@ -866,12 +879,25 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 	function tool:Move(dy)
 		local n = #self.items
-		if n == 0 then return end
+		if n == 0 or dy == 0 then return end
+		local step = dy > 0 and 1 or -1
+		local need = math.abs(dy)
 		local at
-		for i, it in ipairs(self.items) do if it.key == self.chosen then at = i end end
-		at = math.max(1, math.min(n, (at or 1) + dy))
-		self.chosen = self.items[at].key
-		self:Draw()
+		for i, it in ipairs(self.items) do if it.key == self.chosen then at = i break end end
+		local i = at and (at + step) or (step > 0 and 1 or n)
+		local best
+		while i >= 1 and i <= n do
+			if not isDim(self.items[i]) then
+				best = i
+				need = need - 1
+				if need == 0 then break end
+			end
+			i = i + step
+		end
+		if best then
+			self.chosen = self.items[best].key
+			self:Draw()
+		end
 	end
 
 	-- the header band's words: inside, the chevron, the earlier crumbs folded from the front until they
@@ -1067,22 +1093,20 @@ function WC.ToolPage(p, home, name, messages, events)
 			for i, it in ipairs(items) do keys[i] = it.key end
 			self.keysOf, self.keys = items, keys
 		end
-		-- a place entered afresh opens on its first row with work behind it (a press, a door not dim,
-		-- or a choice the d-pad changes: a ladder's rung), never a dead stop (the Counter opened on Scan
-		-- away from the house, visual critique r3; a ladder away from the house, its rungs pressing
-		-- nothing, opened on its last row, About, 2026-12-05); with none, its first door that still
-		-- shows something (a dim door that opens read only: the Counter away from every service)
+		-- a place entered afresh opens on its first usable row with work behind it (a press, a door,
+		-- or a choice the d-pad changes), else its first usable row; never a dim row. A row under the
+		-- cursor that becomes dim moves the cursor to the nearest usable row; with none, chosen is nil
+		-- and Blizzard's controller cursor stays safely on `scroll`.
+		local function usable(i) return not isDim(items[i]) end
 		if self.chosen == nil and list.pickAt == nil then
-			for _, it in ipairs(items) do
-				if pressOf(it) or (it.go and not it.dim) or it.step then self.chosen = it.key break end
-			end
-			if self.chosen == nil then
-				for _, it in ipairs(items) do
-					if it.go then self.chosen = it.key break end
+			for i, it in ipairs(items) do
+				if usable(i) and (pressOf(it) or it.go or it.step or it.edit or it.square) then
+					self.chosen = it.key
+					break
 				end
 			end
 		end
-		local at = list:Pick(keys, self.chosen)
+		local at = list:Pick(keys, self.chosen, usable)
 		self.chosen = at and keys[at] or nil
 		-- a row being set keeps the d-pad only while it is the one chosen
 		if self.editing and self.editing ~= self.chosen then self.editing = nil end
@@ -1220,6 +1244,7 @@ function WC.ToolPage(p, home, name, messages, events)
 
 	WC.MarkFocusable(scroll)
 	WC.HoldCursor(scroll)
+	WC.MarkIgnored(content)
 	p:HookScript("OnShow", function() tool:Draw() end)
 	p:HookScript("OnSizeChanged", function() if tool.drawn then tool:Draw() end end)
 	p:HookScript("OnHide", function()
