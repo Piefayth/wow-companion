@@ -66,6 +66,9 @@ local SIDE = 96   -- units: the arrow's frame, the arrowhead about 50 across (th
                   -- at its default scale, about 43). 173 pixels on the player's screen: the sheets are 256 a frame
                   -- (64 a frame, enlarged 2.7 times, was "extremely blurry", 2026-12-06)
 local WIDE = 240  -- units: the aim's words wrap past this
+local REACH = SIDE * 84 / 256 -- units: how far under its middle the arrowhead's art comes at any heading (measured on
+                  -- the sheets: 44 clear pixels at least under it in a frame of 256); the words sit just under that
+                  -- (under the frame they were 16 units lower: "a big gap", the player, 2026-12-06)
 
 local frame = CreateFrame("Frame", nil, UIParent)
 frame:SetSize(SIDE, SIDE)
@@ -140,7 +143,7 @@ function WC.Arrow.Look(name)
 end
 WC.Arrow.Look("Arrowhead")
 local words = Style.Font(frame, Style.FONT.caption, Style.PARCHMENT)
-words:SetPoint("TOP", frame, "BOTTOM", 0, -2)
+words:SetPoint("TOP", frame, "CENTER", 0, -REACH - 2)
 words:SetJustifyH("CENTER")
 local label = Style.Font(frame, Style.FONT.caption, Style.LABEL)
 label:SetPoint("TOP", words, "BOTTOM", 0, -2)
@@ -195,6 +198,7 @@ local function turn(facing)
 end
 local function ring(ways, centre)
 	turned = nil
+	words:SetPoint("TOP", frame, "CENTER", 0, -(ways and RING / 2 or REACH) - 2) -- under the Crown while it shows
 	if not ways then
 		crown:Hide()
 		return
