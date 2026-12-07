@@ -94,7 +94,6 @@ local cancel   -- { auction, id, units, total, cost, at } until the house answer
 local CANCEL_WAIT = 5 -- seconds a cancel waits on the house's answer before another may be asked
 local function cancelling() return cancel ~= nil and GetTime() - cancel.at < CANCEL_WAIT end
 local posting -- the one post path (below)
-local commodity = {} -- itemID -> whether the house sells it by quantity
 local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach)
 local listed = {}    -- auctionID -> { id, buyout } seen in a search this visit
 local owned = {}     -- the player's listings as the house last sent them
@@ -200,6 +199,8 @@ function T.CancelPurchase(why) purchase.Cancel(why) end
 -- whether a press may buy now (PurchaseModel's Can): total what it would spend, when known; auctionID
 -- the listing bought or bid on (nil: bought by its ID)
 function T.CanBuy(itemID, units, total, limit, auctionID) return purchase.Can(itemID, units, total, limit, auctionID) end
+-- whether the house sells the item by quantity (the game's answer; nil until it has said)
+function T.Commodity(itemID) return purchase.Commodity(itemID) end
 
 -- onDone(ok) when the house answers: true bought, false not, nil the house closed or it was let
 -- go. hold: the quote waits for the next press even under the limit (the Buy page's two presses).

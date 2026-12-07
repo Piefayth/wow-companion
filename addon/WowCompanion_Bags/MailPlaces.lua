@@ -554,7 +554,6 @@ function sendPlace.panel(t)
 	local d = WC.Mail.draft
 	local lines = { { text = "Postage", value = money(WC.Mail.Postage()) } }
 	if d.money > 0 then lines[#lines + 1] = { text = d.cod and "COD" or "Money", value = money(d.money) } end
-	lines[#lines + 1] = { text = "Gold", value = gold() }
 	t:Lines(lines)
 end
 

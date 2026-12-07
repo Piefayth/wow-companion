@@ -206,6 +206,14 @@ function P.New(g)
 		end
 	end
 
+	-- whether the house sells the item by quantity, the game's own answer (as the house keys it): true,
+	-- false, nil until the game has said (it asks as this is read). What a press sends, and what a
+	-- page of the item reads while it holds no look of it
+	function m.Commodity(id)
+		local info = g.ah.GetItemKeyInfo(g.ah.MakeItemKey(id))
+		if info then return info.isCommodity == true end
+	end
+
 	function m.Can(id, units, total, limit, auction)
 		if not g.open() then return false, "Not here" end
 		local b = m.buy
@@ -217,11 +225,10 @@ function P.New(g)
 		end
 		if total and total > g.gold() then return false, "Gold" end
 		if not auction then
-			-- what the item is, as the house keys it (commodity or not): nothing is sent before the game
-			-- has said (it asks as this is read)
-			local info = g.ah.GetItemKeyInfo(g.ah.MakeItemKey(id))
-			if not info then return false, "Loading" end
-			if not info.isCommodity and units ~= 1 then return false, "One at a time" end
+			-- nothing is sent before the game has said what the item is
+			local commodity = m.Commodity(id)
+			if commodity == nil then return false, "Loading" end
+			if not commodity and units ~= 1 then return false, "One at a time" end
 		end
 		return true
 	end
@@ -266,7 +273,7 @@ function P.New(g)
 			return true
 		end
 		if b then m.Cancel("another") end
-		if g.ah.GetItemKeyInfo(g.ah.MakeItemKey(id)).isCommodity then
+		if m.Commodity(id) then
 			b = new(id, n, limit, onDone, hold, "asking", expect, by)
 			step(b, "asked", { limit = limit, expect = expect })
 			g.ah.StartCommoditiesPurchase(id, n)

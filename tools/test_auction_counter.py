@@ -268,7 +268,7 @@ function ASKED(q)
 	return #t > 0 and table.concat(t, ";") or "none"
 end
 NAMES = { [2318] = "Light Leather", [4234] = "Heavy Leather", [9999] = "Bandit Cinch", [3820] = "Stranglekelp",
-	[9998] = "Plate Helm", [9997] = "Silk Gloves" }
+	[9998] = "Plate Helm", [9997] = "Silk Gloves", [8888] = "Large Knapsack" }
 -- the level an item needs; this character's level and class (the helm is plate: not for it)
 NEEDS = { [9999] = 20, [9998] = 10, [9997] = 30 }
 UnitLevel = function() return 20 end
@@ -341,6 +341,7 @@ SCAN = { taken = NOW - 600, items = {
 	[3820] = "3,300,2",
 	[9999] = "1,95,2,1001;1,110,2,1001;1,120,2,1002",
 	[9998] = "1,80,2",
+	[8888] = "2,140,2",                         -- a bag: not gear, and never bought by quantity
 	[9997] = "1,70,2",
 	[7777] = "4,400,2",                          -- not in the client's cache: named only when the game sends it
 	[9996] = "1,0,2;2,0,3",                      -- bid only: no buyout, three up
@@ -463,6 +464,13 @@ WC.Trade = {
 	-- The presses' questions, as Trade's: a refusal planted (CANT.buy, CANT.post, CANT.cancel: any word,
 	-- as any state of the model's would give), else what this stand-in's own state refuses: away, a
 	-- press of ours out, the gold
+	-- what the game says an item is: gear and the bag one at a time, the rest by quantity; KIND plants
+	-- "unknown" (the game has not said yet)
+	Commodity = function(id)
+		if KIND[id] == "unknown" then return nil end
+		if KIND[id] ~= nil then return KIND[id] end
+		return true
+	end,
 	CanBuy = function(id, units, total)
 		if CANT.buy then return false, CANT.buy end
 		if not OPEN then return false, "Not here" end
@@ -486,6 +494,7 @@ WC.Trade = {
 	Ready = function() return not THROTTLED end,
 }
 CANT = {}
+KIND = { [9999] = false, [9998] = false, [9997] = false, [9996] = false, [8888] = false }
 -- the plan's own question, as AuctionPost.lua's
 WC.AuctionCanPost = function(e)
 	if not e then return false, "Gone" end
@@ -1092,7 +1101,62 @@ HOLD_CROSS(0.3)
 out.listing_tapped = #PRESSED - g0
 HOLD_CROSS(1)
 out.pressed_listing = PRESSED[#PRESSED]
-out.listing_facts = table.concat({ tostring(shown("Alike")), tostring(shown("Grukk +1")) }, ",")
+-- An item that is neither gear nor a commodity (a bag), bought from its listings by a held press: the
+-- page is its listings whatever look it holds. The purchase drops the look (Trade's Stale) and the
+-- page reads the house again; meanwhile, and whenever a look has aged out, it showed the commodity's
+-- Quantity and Buy (the player, 2026-12-06: "sends me to a different menu while I release, and the
+-- buy executes"): what an item is was guessed from the look in hand, and with none, from its class
+do
+	local look0 = LOOK
+	LOOK = { id = 8888, commodity = false, rows = { { each = 70, units = 5, auctionID = 801, link = "knapsack", left = 2, owner = "Gretatty", owners = 4 },
+		{ each = 75, units = 1, auctionID = 802, link = "knapsack", left = 2 } }, bids = {} }
+	tool:Push(WC.AuctionBuying.BuyPlace(8888))
+	local place, before = tool:Top(), rows()
+	tool.chosen = "listing:801"
+	tool:Draw()
+	local hb = _G.WCToolHoldCounter
+	hb.scripts.PreClick(hb, "LeftButton", true)
+	BASE = BASE + 1
+	tool:Draw()
+	local held = rows()
+	hb.scripts.PreClick(hb, "LeftButton", false)
+	WCToolRelease("Counter")
+	-- the house's answer: bought, the look dropped, the page drawn again while the house is read anew
+	WC.Trade.Stale(8888)
+	RECORD = { { ev = "bought", id = 8888, units = 1, total = 70, at = NOW, auction = 801 } }
+	tool:Draw()
+	out.bag_bought = ("%s, %s then %s, the same place %s, then %s %s"):format(before, held, tostring(PRESSED[#PRESSED]),
+		tostring(tool:Top() == place), rows(), tostring(select(2, place.head())))
+	RECORD = nil
+	-- the new look in: its listings again, the one bought gone
+	LOOK = { id = 8888, commodity = false, rows = { { each = 75, units = 1, auctionID = 802, link = "knapsack", left = 2 } }, bids = {} }
+	tool:Draw()
+	out.bag_read_again = rows()
+	-- a look aged out under a hold (the page open a minute): the listings stand while the house is read
+	-- again, and the release buys the listing held; that read giving nothing, the read's prices
+	tool.chosen = "listing:802"
+	tool:Draw()
+	local n = #PRESSED
+	hb.scripts.PreClick(hb, "LeftButton", true)
+	LOOK = nil
+	tool:Draw()
+	BASE = BASE + 1
+	hb.scripts.PreClick(hb, "LeftButton", false)
+	WCToolRelease("Counter")
+	out.bag_aged = ("%s, %s"):format(rows(), tostring(PRESSED[#PRESSED]))
+	FAILED = { [8888] = { why = "no answer" } }
+	tool:Draw()
+	out.bag_aged = out.bag_aged .. ", no answer: " .. rows()
+	FAILED = nil
+	LOOK_DONE()
+	-- what the game has not said yet is never drawn as a commodity: the read's prices, no press
+	KIND[8888] = "unknown"
+	tool:Draw()
+	out.bag_unknown = rows()
+	KIND[8888] = false
+	LOOK, STALED = look0, nil
+	tool:Pop()
+end
 -- a bid: a bid-only auction's row opens its Bid page: the bid from the least the house takes, set coin
 -- by coin; the bid held as a buy is; a tap bids nothing
 do
@@ -2335,6 +2399,12 @@ do
 	out.hidden_page_tip = GameTooltip.shown and "shown" or "hidden"
 	show()
 	tool:Draw()
+	-- and a place with a panel and fewer rows shown over it (Attach's item sent, the Send page back):
+	-- the row that owned the tooltip is painted no more, and its tooltip goes with it
+	local was = TIP(tool.list:RowOf(recentKey))
+	tool:Push({ id = "short", title = "Short", items = function() return { { key = "one", name = "One" } } end })
+	out.tip_under_place = ("%s then %s"):format(tostring(was ~= "hidden"), GameTooltip.shown and "shown" or "hidden")
+	tool:Pop()
 end
 tool.chosen = "shelves"
 tool:Draw()
@@ -3348,10 +3418,16 @@ def main():
     want("live: the look's listings grouped by version", o["live_versions"], "version:1001,version:1002")
     want("live: a version's listings alone, each its own row", o["live_version_rows"], "listing:701,listing:703")
     want("the lit listing's item in the panel is its own link", o["gear_tip"], "cinch-monkey")
-    want("a listing's row: its price, its version, its time left", o["gear_row"], "95c|cinch-monkey|Long")
+    want("a listing's row: what differs, its price, how many alike, its seller, its time left; never the item named a row each",
+         o["gear_row"], "95c|x3  Grukk +1|Long")
     want("a listing: one held press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy", "WCToolHoldCounter"))
+    want("a bag's listing held and bought: its listings throughout, never a commodity's Quantity and Buy", o["bag_bought"],
+         "listing:801,listing:802, listing:801,listing:802 then listing 801 70, the same place true, then listing:802,bought reading")
+    want("the house read again: the bag's listings, the bought one gone", o["bag_read_again"], "listing:802")
+    want("a look aged out under a hold: its listings stand, the held one bought; no answer, the read's prices", o["bag_aged"],
+         "listing:802, listing 802 75, no answer: read:1")
+    want("an item the game has not named a commodity is never drawn as one", o["bag_unknown"], "read:1")
     want("a tap on a listing buys nothing", o["listing_tapped"], 0)
-    want("a listing's own facts beside it", o["listing_facts"], "true,true")
     want("the buy is that very listing", o["pressed_listing"], "listing 501 95")
     want("a posted row named as a row to post is, its price at its right", o["posted"], "Light Leather x3|nil|true|refused")
     want("the panel's parts by what they measure: long tooltips move no line and no chart, the item whole or scrolled in its own area",
@@ -3462,6 +3538,7 @@ def main():
     want("a pixel of it back in sight, the tooltip is its row's again", o["scrolled_back_tip"], o["front_tip"])
     want("scrolled far off, none", o["scrolled_far_tip"], "hidden")
     want("the page hidden: its tooltip gone", o["hidden_page_tip"], "hidden")
+    want("a place with a panel shown over the row that held the tooltip: gone", o["tip_under_place"], "true then hidden")
     want("the quantity cell's arrow clears the right word", o["qty_clear"] >= 12 + 3 + 2, True)
     want("a list made again behind its rows: no bar, never empty", o["remade"], "0 bars, 0 empty, sorted again true, rows true")
     want("another view chosen: no bar, never empty, then its rows", o["view_switch"], "0 bars, 0 empty, the new view's rows came")
