@@ -100,8 +100,8 @@ end
 --      player's an act acts. What is not wrapped: a script set on a frame agent code did not
 --      make here (WC.ChildFrame's, any existing frame, a made frame's SetScript taken off its
 --      metatable), C_Timer's other members, RunNextFrame, hooksecurefunc, EventRegistry, and
---      our own registries (WC.AfterCombat, WC.First, WC.Background, a module's On and Event),
---      which keep no mark of who registered.
+--      our own registries (WC.AfterCombat, WC.First, WC.Background, a module's On and Event,
+--      WC.Trade.Gate), which keep no mark of who registered.
 --    - Blizzard's own Lua, which agent code may call and which runs in the real environment,
 --      can do a refused thing for it: code from text (SlashCmdList's SCRIPT, a chat box's
 --      SetText("/run ...") and SendText, a popup's OnAccept), and a function of theirs that

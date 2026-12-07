@@ -51,7 +51,7 @@ WC = WC or {}
 --     straight to a timer, a script or a hook, or tail-called out of a callback: its caller is no macro's
 --     chunk and no code of ours). WC.Pressing() -> inside one: an act asks this and does nothing outside.
 -- A press is the player's only outside agent code: inside one, WC.Pressing() is false while agent code
--- runs (a module's listener on the bus), and no press opens within it.
+-- runs (a module's listener on the bus or a T.Gate a press calls), and no press opens within it.
 -- The gate is this block's locals: nothing here looks itself up through WC, every file that asks takes
 -- the function at its load (local pressing = WC.Pressing), and the sandbox refuses agent code's write
 -- of a name the gate holds (WC.Sealed), so a module that sets WC.Pressing changes nothing.
