@@ -19,11 +19,15 @@
 --                    of more than one); false for a tile with nothing; nil when it cannot tell; true
 --                    while the read, ms milliseconds a call, is not done or the maps not yet loaded
 --                    (ask again). A cell's byte is s:byte(I * C + J + 1), I cells along x, J along y.
+--                    One call with ms: a load (the maps' own: Walk.lua), or the tile's bytes inflated
+--                    and nothing else, or cells read until ms is past, the clock asked every 512.
 --   S.Reach(inst, points)  where walks get to on inst, for S.Ground: from the fixed places the
 --                    maps were built with (the client's flight and transport nodes) and from the
 --                    points ({ x, y, z, ze }: world points the player walked, z the height where
 --                    known, ze its error); a handle whose .Step(ms) works that long and says whether
---                    it is done (nil: it cannot tell now)
+--                    it is done (nil: it cannot tell now). One call with ms: a load, or a tile's
+--                    bytes inflated and nothing else, or its cells and then the drops read until ms
+--                    is past, the clock asked every 512 cells and every 64 drops.
 --   S.EGLink()       EG Link's Forever data (Compendium_EGLink, Efficient Games' players' records,
 --                    CC BY 4.0): its raw table of one string a record (Claims.lua reads it); nil when
 --                    that addon is not loaded. A claim of other players', never a record of ours.
@@ -170,6 +174,8 @@ function S.Ground(inst, x, y, reach, ms)
 			if not t then return nil end
 			job = { t = t, c = 1, i = 0, q = 0, out = {}, spread = {}, floors = {} }
 			remember(working, workOrder, WORKING, id, job)
+			-- (its bytes inflated: with a time to keep to, a call's whole work)
+			if ms then return true end
 		end
 		if not work(d, job, reach, ms) then return true end
 		working[id] = nil
@@ -181,12 +187,15 @@ end
 
 -- A point seeds the components of the floor it stood on: the cell's one floor its height allows
 -- (within ze of the floor's surfaces; every floor when it has no height). A cell where more than
--- one floor is allowed does not say which, and seeds nothing.
-local function seedTile(t, cells, into)
+-- one floor is allowed does not say which, and seeds nothing. A tile's read (job: its tile t, the
+-- next cell c, the surfaces gone through i and their heights' sum q) from job.c on, until the clock
+-- passes stop (asked every 512 cells; none: to the end): true when every cell is read.
+local function seedTile(job, cells, into, stop)
+	local t = job.t
 	local b, n, comps = t.b, t.n, t.comps
 	local zat, cat = 16388, 16388 + 3 * n
-	local i, q = 0, 0
-	for c = 1, 16384 do
+	local i, q = job.i, job.q
+	for c = job.c, 16384 do
 		local cnt = byte(b, 4 + c)
 		local want = cells[c]
 		if want and cnt > 0 then
@@ -220,7 +229,12 @@ local function seedTile(t, cells, into)
 				q = (q + byte(b, zat + i) + byte(b, zat + n + i) * 256) % 65536
 			end
 		end
+		if stop and c % 512 == 0 and c < 16384 and debugprofilestop() > stop then
+			job.c, job.i, job.q = c + 1, i, q
+			return false
+		end
 	end
+	return true
 end
 
 local reaches = 0
@@ -247,6 +261,8 @@ function S.Reach(inst, points)
 	end
 	local handle = { id = reaches, got = {} }
 	local seeds, at, failed = {}, 1, false
+	local seeding -- the tile being read for its seeds (seedTile's job)
+	local queue, head, lo -- the components come to, the one whose drops are read, the next of its drops
 	function handle.Step(ms)
 		if failed then return nil end
 		local d = maps(inst)
@@ -255,32 +271,47 @@ function S.Reach(inst, points)
 			failed = true
 			return nil
 		end
-		local start = debugprofilestop()
+		local stop = ms and debugprofilestop() + ms
 		while at <= #order do
-			local src = tileSource(d, inst, order[at])
-			if src == true then return false end
-			local t = src and unpackTile(src)
-			if t then seedTile(t, tiles[order[at]], seeds) end
-			at = at + 1
-			if ms and at <= #order and debugprofilestop() - start > ms then return false end
+			if not seeding then
+				local src = tileSource(d, inst, order[at])
+				if src == true then return false end
+				local t = src and unpackTile(src)
+				if t then
+					seeding = { t = t, c = 1, i = 0, q = 0 }
+					-- (its bytes inflated: with a time to keep to, a call's whole work)
+					if ms then return false end
+				else
+					at = at + 1
+				end
+			else
+				if not seedTile(seeding, tiles[order[at]], seeds, stop) then return false end
+				seeding, at = nil, at + 1
+			end
 		end
 		-- every component the points stand on that no walk from a fixed place gets to, and
 		-- what falls from those lead to (the drops, sorted by the component left)
-		local got, queue, head = handle.got, {}, 1
-		for _, c in ipairs(seeds) do
-			if not got[c] and byte(d.fixed, c + 1) == 0 then
-				got[c] = true
-				queue[#queue + 1] = c
+		local got = handle.got
+		if not queue then
+			queue, head = {}, 1
+			for _, c in ipairs(seeds) do
+				if not got[c] and byte(d.fixed, c + 1) == 0 then
+					got[c] = true
+					queue[#queue + 1] = c
+				end
 			end
 		end
 		local drops, count = d.dropBytes, d.dropCount
+		local read = 0
 		while head <= #queue do
 			local c = queue[head]
-			head = head + 1
-			local lo, hi = 1, count + 1
-			while lo < hi do
-				local mid = floor((lo + hi) / 2)
-				if u32(drops, 0, count, mid) < c then lo = mid + 1 else hi = mid end
+			if not lo then
+				local hi
+				lo, hi = 1, count + 1
+				while lo < hi do
+					local mid = floor((lo + hi) / 2)
+					if u32(drops, 0, count, mid) < c then lo = mid + 1 else hi = mid end
+				end
 			end
 			while lo <= count and u32(drops, 0, count, lo) == c do
 				local to = u32(drops, 4 * count, count, lo)
@@ -288,8 +319,11 @@ function S.Reach(inst, points)
 					got[to] = true
 					queue[#queue + 1] = to
 				end
-				lo = lo + 1
+				lo, read = lo + 1, read + 1
+				if stop and read % 64 == 0 and debugprofilestop() > stop then return false end
 			end
+			head, lo, read = head + 1, nil, read + 1
+			if stop and read % 64 == 0 and debugprofilestop() > stop then return false end
 		end
 		seeds, order = {}, {}
 		return true

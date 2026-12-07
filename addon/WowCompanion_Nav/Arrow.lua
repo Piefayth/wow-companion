@@ -232,11 +232,21 @@ local function known(...)
 end
 
 local shown -- the words last set, so a frame sets them only when they change
+local yardsShown, doingShown -- the whole yards and what is done at the way's end, while the words say those
 local function say(text)
+	yardsShown = nil
 	if text ~= shown then
 		shown = text
 		words:SetText(text)
 	end
+end
+-- the words for yards to go and what is done where the walk ends (none: the yards alone): written only when
+-- the whole yards or what is done changed, so a frame that changes neither makes no string
+local function sayYards(yards, doing)
+	local whole = math.floor(yards)
+	if whole == yardsShown and doing == doingShown then return end
+	say(doing and ("%d yd, %s"):format(whole, doing) or ("%d yd"):format(whole))
+	yardsShown, doingShown = whole, doing
 end
 
 local DOING = { flight = "fly to %s", ride = "board", enter = "enter" } -- what is done where the walk ends
@@ -380,80 +390,97 @@ end
 -- planned or the player is falling down the way's drop to the leg. Where the player stands on no surface of
 -- the maps nothing is written (a way not yet shown shows nothing of the way before it: the aim itself). A
 -- look that throws is over (the next place looks again).
+-- One look at a time, its state here and its work one function, so a look makes nothing (a closure, a place
+-- and a clock's closure a look, and one more a slice, were a player's every step): a (the aim) and way it
+-- looks along, here (the place looked from), cx, cy (its cell), k (the leg come to), back (a leg gone back to:
+-- its end in sight is its furthest point, not the leg after's start), stop (the slice's end). A look begun
+-- while another waits takes its place (a way has one look at a time; a newer way's is the one wanted).
+local L = { here = {} }
+local function more() return debugprofilestop() < L.stop end
+local function lookSome()
+	local a, way = L.a, L.way
+	if aim ~= a or a.way ~= way then return true end
+	local T = WC.Travel
+	local here, path, cx, cy = L.here, way.path, L.cx, L.cy
+	local k, back = L.k, L.back
+	local t, vx, vy = 0, nil, nil
+	while true do
+		local p, q = path[k], path[k + 1]
+		local f, x, y
+		if q and q.drop and cx == cellOf(p.x) and cy == cellOf(p.y) then
+			f = 1
+		elseif not q or q.drop then
+			-- the way's end, or a drop's top: only the point itself
+			f, x = T.Sight(here, p, more)
+			f = f and 0
+		else
+			f, x, y = T.Furthest(here, p, q, more)
+		end
+		if f == nil then
+			L.k, L.back = k, back
+			return false
+		end
+		if not f then
+			if x == "nowhere" then
+				way.looking = false
+				if not way.drawn and a.to then
+					a.to = nil
+					drawWay(nil)
+				end
+				return true
+			end
+			if p.drop then
+				way.looking = false
+				if falling(path[k - 1], p, cx, cy) then break end
+				if not a.planning then a.want = a.want or "again" end
+				return true
+			end
+			if k == 1 then
+				way.looking = false
+				if not a.planning then a.want = a.want or "again" end
+				return true
+			end
+			k, back = k - 1, true
+		elseif f < 1 or back then
+			t, vx, vy = f, x, y
+			break
+		else
+			k = k + 1
+		end
+		-- (a leg looked along: on to another only while the slice lasts)
+		if not more() then
+			L.k, L.back = k, back
+			return false
+		end
+	end
+	way.looking, way.k = false, k
+	local p, q = path[k], path[k + 1]
+	local to = a.to or {}
+	to.hx, to.hy, to.rest = p.x, p.y, way.rest[k]
+	if t > 0 then
+		to.hx, to.hy = p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t
+		to.rest = math.sqrt((q.x - to.hx) ^ 2 + (q.y - to.hy) ^ 2) + way.rest[k + 1]
+	end
+	to.c, to.x, to.y, to.text = way.c, vx or to.hx, vy or to.hy, way.text
+	a.to = to
+	drawWay(way, k, to.hx, to.hy)
+	return true
+end
+local function lookJob(stop)
+	L.stop = stop
+	local ok, done = pcall(lookSome)
+	if ok then return done end
+	L.way.looking = false
+	error(done, 0)
+end
 local function look(north, west, cont)
-	local a, T = aim, WC.Travel
-	local way = a.way
+	local way = aim.way
 	way.looking, way.stood = true, way.stood or {}
 	way.stood.north, way.stood.west = north, west
-	local here = { c = cont, x = north, y = west }
-	local path, k = way.path, way.k
-	local cx, cy = cellOf(north), cellOf(west)
-	local back -- a leg gone back to: its end in sight is its furthest point, not the leg after's start
-	local function work(stop)
-		if aim ~= a or a.way ~= way then return true end
-		local more = function() return debugprofilestop() < stop end
-		local t, vx, vy = 0, nil, nil
-		while true do
-			local p, q = path[k], path[k + 1]
-			local f, x, y
-			if q and q.drop and cx == cellOf(p.x) and cy == cellOf(p.y) then
-				f = 1
-			elseif not q or q.drop then
-				-- the way's end, or a drop's top: only the point itself
-				f, x = T.Sight(here, p, more)
-				if f == nil then return false end
-				f = f and 0
-			else
-				f, x, y = T.Furthest(here, p, q, more)
-				if f == nil then return false end
-			end
-			if not f then
-				if x == "nowhere" then
-					way.looking = false
-					if not way.drawn and a.to then
-						a.to = nil
-						drawWay(nil)
-					end
-					return true
-				end
-				if p.drop then
-					way.looking = false
-					if falling(path[k - 1], p, cx, cy) then break end
-					if not a.planning then a.want = a.want or "again" end
-					return true
-				end
-				if k == 1 then
-					way.looking = false
-					if not a.planning then a.want = a.want or "again" end
-					return true
-				end
-				k, back = k - 1, true
-			elseif f < 1 or back then
-				t, vx, vy = f, x, y
-				break
-			else
-				k = k + 1
-			end
-		end
-		way.looking, way.k = false, k
-		local p, q = path[k], path[k + 1]
-		local to = a.to or {}
-		to.hx, to.hy, to.rest = p.x, p.y, way.rest[k]
-		if t > 0 then
-			to.hx, to.hy = p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t
-			to.rest = math.sqrt((q.x - to.hx) ^ 2 + (q.y - to.hy) ^ 2) + way.rest[k + 1]
-		end
-		to.c, to.x, to.y, to.text = way.c, vx or to.hx, vy or to.hy, way.text
-		a.to = to
-		drawWay(way, k, to.hx, to.hy)
-		return true
-	end
-	WC.Background(function(stop)
-		local ok, done = pcall(work, stop)
-		if ok then return done end
-		way.looking = false
-		error(done, 0)
-	end)
+	L.a, L.way, L.k, L.back = aim, way, way.k, false
+	L.here.c, L.here.x, L.here.y = cont, north, west
+	L.cx, L.cy = cellOf(north), cellOf(west)
+	WC.Background(lookJob)
 end
 
 local carried, was -- moved last frame by anything but the player's own feet; the place then ({ cont, north, west }, cont nil: none)
@@ -511,7 +538,7 @@ frame:SetScript("OnUpdate", function()
 	if dn ~= 0 or dw ~= 0 then needle.Turn(math.atan2(dw, dn) - facing) end
 	crown:SetAlpha(1)
 	if crown:IsShown() then turn(facing) end
-	say(to and to.text and ("%d yd, %s"):format(yards, to.text) or ("%d yd"):format(yards))
+	sayYards(yards, to and to.text or nil)
 end)
 function WC.Arrow.At()
 	if not aim then return nil end
@@ -560,7 +587,7 @@ WC.Provide("nav", "WowCompanion_Nav", {
 		ring(nil)
 		drawWay(nil)
 		label:SetText(text or "")
-		shown = nil
+		shown, yardsShown = nil, nil
 		frame:Show()
 		return true
 	end,

@@ -36,6 +36,9 @@ Random players, facings and aims, the arrow's one frame after each:
      (the real T.Walk, T.Sight and T.Furthest under the arrow: tools/test_walk.py); stepped back so that
      no point of the leg under way is in sight: the leg before it, no new way; a look that throws is over
      and the next place looks again
+  12. a frame with nothing changed makes nothing (the collector stopped, the Lua heap after the frame what it
+     was before) and formats no string; nor does a look from a hair further on along the same leg, the whole
+     yards the same (the frame, the look's background work and the frame after)
 The stand-in's conventions are the game's as Providers/Nav.lua's world and here read them (north and west
 yards, facing 0 north growing toward the west, SetRotation counterclockwise): the test holds the arrow to
 them, not them to the game, which only the game can.
@@ -65,7 +68,12 @@ local function widget(kind)
 		SetText = function(self, t) self.text = t end, GetText = function(self) return self.text end,
 		SetRotation = function(self, r) self.rotation = r end,
 		SetVertexColor = function(self, r, g, b) self.colour = { r, g, b } end,
-		SetTexCoord = function(self, ...) self.coords = { ... } end,
+		SetTexCoord = function(self, ...)
+			-- (into the table it has: the stand-in makes nothing where the game's own widget would not)
+			local c = rawget(self, "coords") or {}
+			for i = 1, select("#", ...) do c[i] = (select(i, ...)) end
+			self.coords = c
+		end,
 		SetBlendMode = function(self, m) self.blend = m end,
 		SetShown = function(self, on) self.shown = on and true or false end,
 		SetScript = function(self, name, fn) self[name] = fn end,
@@ -613,6 +621,41 @@ def main():
     settle()
     if len(G.ROUTES) != routes or (drawn[1].pts[1].x, drawn[1].pts[1].y) != (cx + (-1100 - cx) * 0.5, cy + (30 - cy) * 0.5):
         problems.append("11 the point in sight moved along its leg: drawn anew, or not moved")
+    # 12: nothing made by a frame with nothing changed, nor by a look from a hair on along the same leg
+    made, formats = lua.eval("""function(frame)
+        local format, n = string.format, 0
+        string.format = function(...) n = n + 1 return format(...) end
+        collectgarbage()
+        collectgarbage("stop")
+        frame.OnUpdate(frame, 0.016)
+        local before = collectgarbage("count")
+        frame.OnUpdate(frame, 0.016)
+        local made = collectgarbage("count") - before
+        collectgarbage("restart")
+        string.format = format
+        return made, n
+    end""")(frame)
+    if made != 0 or formats != 0:
+        problems.append("12 a frame with nothing changed made %s KB and formatted %d strings" % (made, formats))
+    words_before = words.text
+    made, looked = lua.eval("""function(frame)
+        local function move()
+            Player.north = Player.north - 0.0001
+            frame.OnUpdate(frame, 0.016)
+            RunJobs()
+            frame.OnUpdate(frame, 0.016)
+        end
+        collectgarbage()
+        collectgarbage("stop")
+        move()
+        local before, looks = collectgarbage("count"), LOOKS
+        move()
+        local made = collectgarbage("count") - before
+        collectgarbage("restart")
+        return made, LOOKS - looks
+    end""")(frame)
+    if made != 0 or looked != 1 or words.text != words_before:
+        problems.append("12 a look from a hair on along the same leg made %s KB (%d looks, the words %r then %r)" % (made, looked, words_before, words.text))
     G.PART = None
     G.Player.north, G.Player.west, G.Player.speed = cx - 1, cy, 7  # walked there
     settle()

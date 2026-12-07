@@ -47,6 +47,14 @@ Each case builds tiles by hand (test_walkmaps' Flat), packs them as tools/nav/pa
   15. the planner's bound, on maps of ponds, walls and a terrace at random, at speeds where either is the
      faster: no way takes less than its places' straight line at the faster speed (Plan.lua walks a walk only
      while that bound could still win); the search's seconds Dijkstra's there too; the ways swim and drop
+  16. no call's work without an asking of more(): a walk over two tiles of walls not yet loaded, the Lua VM's
+     instructions counted, does no more than WORK of them between two askings (or a call's start or end and the
+     nearest), and one load or inflate at most (the map's three strings and each tile's are calls of their own)
+  17. a goal whose sample holds the ground and a floor no walk reaches: the walk asks more() as often as one
+     to the ground's own height, and as often where the ground has drops to lower ground as where it has none
+     (the walk over the map's drops stops at the first component wanted, here before its first)
+  18. a walk over two tiles while looks elsewhere read more tiles than the reader keeps, and the collector
+     runs: the walk's tiles are its own until it is done, each one's bytes inflated once
 """
 import math
 import os
@@ -70,6 +78,10 @@ except ImportError:
     from lupa import lua51
 
 RUN, SWIM = 7.0, 4.72
+# The most of the Lua VM's instructions a walk may do between two askings of more(): its largest unit of work, a
+# slice of a tile's unpacking (128 surfaces and the rest of the last one's cell; 36,100 at most over 40 walks on
+# the real maps), is well under it; a tile unpacked whole is over a million.
+WORK = 100000
 FAILS = []
 
 
@@ -83,9 +95,10 @@ def at(tx, ty):
     return (31 - ty) * TILE, (31 - tx) * TILE
 
 
-def maps(flats, lua=None):
+def maps(flats, lua=None, bare=()):
     """{(tx, ty): Flat} built, joined and packed: (the Lua state with Travel's reader and the maps loaded on
-    demand, the joined tiles). lua: a state that holds WC.Travel already (the reader joins it)."""
+    demand, the joined tiles). lua: a state that holds WC.Travel already (the reader joins it). bare: tiles
+    packed beside them that hold one surface each, the whole of their first cell (tiles to read, not to walk)."""
     built = {}
     for (tx, ty), f in flats.items():
         x0, y0 = at(tx, ty)
@@ -96,6 +109,11 @@ def maps(flats, lua=None):
                 around[du, dv] = g
         built[tx, ty] = tw.build(f, x0, y0, around=around)
     lv, whole, _ = reach.solve(built)
+    for key in bare:
+        held = np.array([0xFFFF], np.uint16)
+        lv[key] = {"cell": np.array([0], np.uint16), "z": np.array([0.0], np.float32), "kind": np.array([1], np.uint8),
+                   "comp": np.array([0], np.int32), "held": held, "along_u": pack._both(held, 0), "along_v": pack._both(held, 1),
+                   "walks": np.zeros((0, 4), np.int64), "falls": np.zeros((0, 5), np.int64)}
     tiles, head = pack.pack(lv, whole)
     addons = pack.sources(1, tiles, head)
     if lua is None:
@@ -118,8 +136,35 @@ def maps(flats, lua=None):
             local job = WC.Travel.Walk(from, to, { run = run or %r, swim = swim or %r })
             local n = 0
             while not job.Step(function() n = n + 1 return not every or n %% every ~= 0 end) do end
+            job.asked = n
             return job
-        end""" % (RUN, SWIM))
+        end
+        -- the loads and inflates counted, and a walk under a count of the VM's instructions: the job, the most
+        -- instructions between two askings of more() (or a call's start or end and the nearest), the most loads
+        -- and inflates in one such stretch
+        LOADS = 0
+        local G = WC.Travel.Game
+        local load, inflate = G.LoadAddOn, G.Inflate
+        G.LoadAddOn = function(...) LOADS = LOADS + 1 return load(...) end
+        G.Inflate = function(...) LOADS = LOADS + 1 return inflate(...) end
+        function worked(from, to)
+            local job = WC.Travel.Walk(from, to, { run = %r, swim = %r })
+            local count, last, lastLoads, most, mostLoads = 0, 0, 0, 0, 0
+            local function mark()
+                most, mostLoads = math.max(most, count - last), math.max(mostLoads, LOADS - lastLoads)
+                last, lastLoads = count, LOADS
+            end
+            local function more() mark() return true end
+            debug.sethook(function() count = count + 100 end, "", 100)
+            local done
+            repeat
+                last, lastLoads = count, LOADS
+                done = job.Step(more)
+                mark()
+            until done
+            debug.sethook()
+            return job, most, mostLoads
+        end""" % (RUN, SWIM, RUN, SWIM))
     return lua, lv
 
 
@@ -663,6 +708,66 @@ def main():
             swum += job.seconds > length(p) / run + 1e-6 if run > swim else job.seconds < length(p) / run - 1e-6
             dropped += any(q.drop for q in job.path.values())
     check("ponds: ways found, some swum and some down the terrace (%d, %d, %d)" % (found, swum, dropped), found >= 16 and swum >= 4 and dropped >= 4)
+
+    # 16: two tiles of walls, nothing of them loaded yet
+    rnd = random.Random(16)
+    flats = {(31, 31): tw.Flat(lambda x, y: 0.0), (31, 30): tw.Flat(lambda x, y: 0.0, TILE, 0.0)}
+    for (tx, ty), f in flats.items():
+        for _ in range(20):
+            x, y = (31 - ty) * TILE + rnd.uniform(20, TILE - 20), rnd.uniform(20, TILE - 20)
+            ang = rnd.uniform(0, math.pi)
+            L = rnd.uniform(20, 120)
+            dx, dy = math.cos(ang) * L / 2, math.sin(ang) * L / 2
+            f.quad((x - dx, y - dy, -1), (x + dx, y + dy, -1), (x + dx, y + dy, 6), (x - dx, y - dy, 6))
+    lua, lv = maps(flats)
+    place = lambda p: lua.table(c=1, x=p[0], y=p[1])
+    job, most, loads = lua.eval("worked")(place((60.0, 80.0)), place((TILE + 470.0, 450.0)))
+    check("work between two askings: a walk over two tiles found (%s s), no more than %d instructions (%d), one load or inflate at most (%d)"
+          % (job.seconds, WORK, most, loads), job.seconds is not None and most <= WORK and loads == 1)
+
+    # 17: ground some yards up past x = 200 (12: down to the rest by its drops; 20: no way down), a floor 20 yards
+    # over a patch of it that nothing leads to: a goal under that floor, with no height, may be on either
+    asked = []
+    for high in (12.0, 20.0):
+        roofed = tw.Flat(lambda x, y, h=high: h if x > 200.01 else 0.0).quad((300, 100, high + 20), (340, 100, high + 20), (340, 140, high + 20), (300, 140, high + 20))
+        lua, lv = maps({(31, 31): roofed})
+        a, b = (280.0, 120.0, high), (320.0, 120.0)
+        walk(lua, a, b)
+        blind, known = walk(lua, a, b), walk(lua, a, b + (high,))
+        check("a goal under a floor no walk reaches, the ground %d yards up: the way to the ground under it, more() asked as often as with the ground's height given (%s and %s)"
+              % (high, blind.asked, known.asked), blind.seconds is not None and blind.seconds == known.seconds and blind.asked == known.asked)
+        check("a goal on a floor no walk reaches: no way", walk(lua, a, b + (high + 20,)).seconds is None)
+        asked.append(blind.asked)
+    check("a goal under a floor no walk reaches: more() asked as often where the ground drops to lower ground as where it does not (%s)" % asked, asked[0] == asked[1])
+
+    # 18: twenty tiles of one surface each beside the walk's two: a look at each, at every fortieth asking of the
+    # walk's more(), fills the reader's keep with them, and the collector then runs
+    bare = [(k, 5) for k in range(20)]
+    lua, lv = maps({(31, 31): tw.Flat(lambda x, y: 1.0), (31, 30): tw.Flat(lambda x, y: 1.0, TILE, 0.0)}, bare=bare)
+    elsewhere = lua.table_from([lua.table(c=1, x=at(*key)[0] + 1.0, y=at(*key)[1] + 1.0) for key in bare])
+    job, asked, south, north = lua.eval("""function(from, to, elsewhere)
+        local G = WC.Travel.Game
+        local inflate, n, times = G.Inflate, 0, {}
+        G.Inflate = function(s) times[s] = (times[s] or 0) + 1 return inflate(s) end
+        local job = WC.Travel.Walk(from, to, { run = 7, swim = 4.72 })
+        local always = function() return true end
+        while not job.Step(function()
+            n = n + 1
+            if n % 40 == 0 then
+                for _, p in ipairs(elsewhere) do
+                    local s
+                    repeat s = WC.Travel.Sight(p, p, always) until s ~= nil
+                    assert(s == true)
+                end
+                collectgarbage()
+            end
+            return true
+        end) do end
+        local tiles = WC.Travel.Maps[1].tiles
+        return job, n, times[tiles[31 * 64 + 31]], times[tiles[30 * 64 + 31]]
+    end""")(lua.table(c=1, x=400.0, y=100.0), lua.table(c=1, x=TILE + 100.0, y=250.0), elsewhere)
+    check("a walk while looks elsewhere fill the reader's keep: found (%s s, more() asked %d times), each of its tiles inflated once (%s, %s)"
+          % (job.seconds, asked, south, north), job.seconds is not None and asked >= 80 and (south, north) == (1, 1))
 
     for f in FAILS:
         print("FAILED: " + f)

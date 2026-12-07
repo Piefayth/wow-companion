@@ -37,7 +37,8 @@ Each case builds a tile by hand (flat or sloped terrain, a hole, water, model tr
      the water under it is swum where a swimmer's head has room; a cell whose walk passes over itself holds
      two surfaces that step to each other inside it
   9. the packed data addon (tools/nav/pack.py) read back by the Compendium's Sources.lua under Lua 5.1 (needs lupa):
-     each cell's kind, spread and floors, whole and in slices; reach from the fixed places and the player's points;
+     each cell's kind, spread and floors, whole and in slices; reach from the fixed places and the player's points,
+     their tile read in slices;
      the samples, steps and drops unpacked (unpack_tile) to what was packed
 """
 import math
@@ -409,6 +410,9 @@ def packed():
             steps += 1
         what = "%d points" % len(given) + ("" if not given else " (z %s)" % given[0].z)
         check("Sources: reach from %s is %s" % (what, sorted(want)), {c for c in range(6) if R.got[c] or (c in (0, 1, 2))} == want)
+        # (a clock read is a hundredth of a millisecond here, so every asking of it ends the call: the tile's
+        # bytes inflated in one, then its 16,384 cells 512 a call: 1 and 31 calls that are not the last)
+        check("Sources: a reach with a time to keep to reads its points' tile in slices (%d calls)" % steps, steps >= (32 if given else 0))
         whole_ = S.Ground(9, x0 + 1, y0 + 1, R)
         sliced, calls = True, 0
         R2 = S.Reach(9, lua.table_from(given))
