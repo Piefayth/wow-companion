@@ -516,7 +516,9 @@ function yours.panel(t, item)
 	local lines = reason(a.id, a.each, {}, nil, versionOf(a.link))
 	if a.left then lines[#lines + 1] = { text = "Left", value = span(a.left) } end
 	local cost = open() and C_AuctionHouse.GetCancelCost and C_AuctionHouse.GetCancelCost(a.auction)
-	if cost then lines[#lines + 1] = { text = "Cancel costs", value = money(cost) } end
+	-- the game's figure is its fee over the deposit, 0 with no bid on the auction; the deposit, paid at the
+	-- post, is lost either way (the player, live: "cancel cost always shows 0")
+	if cost then lines[#lines + 1] = { text = "Cancel loses", value = cost > 0 and ("deposit, " .. money(cost)) or "deposit" } end
 	t:Lines(lines)
 end
 
