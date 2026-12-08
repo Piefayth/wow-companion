@@ -371,7 +371,12 @@ local function newTranscript(parent)
 	scroll:SetScript("OnMouseUp", function(_, button)
 		if button ~= "RightButton" then return end
 		local row = turnAtCursor(t)
-		if not row or not row.raw or #row.raw == 0 then return end
+		if not row or not row.raw or #row.raw == 0 then
+			local well = WC.Companion and WC.Companion.window and WC.Companion.window().chatWell
+			local fn = well and well:GetScript("OnMouseUp")
+			if fn then fn(well, button) end
+			return
+		end
 		local text = table.concat(row.raw, "\n")
 		WC.ConvMenu.Show({ { "Copy message", function() showCopy(text) end } }, WC.Companion.window().chatWell)
 	end)

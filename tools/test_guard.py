@@ -61,13 +61,14 @@ def main():
         p = subprocess.run(PY + ["-c", PRIORITY % HERE], capture_output=True, text=True)
         if p.stdout.split() != ["16384", "16384"]:
             fails.append("priority, the contained and its child: %r (want below normal, 16384, both)" % p.stdout.strip())
-    # every script reaches guard through its imports
+    # every script (and every test_*.py, even without __main__) reaches guard through its imports
     scripts = {}
     for path in glob.glob(os.path.join(HERE, "*.py")) + glob.glob(os.path.join(HERE, "*", "*.py")):
-        text = open(path, encoding="utf-8", errors="replace").read()
+        text = open(path, encoding="utf-8-sig", errors="replace").read()
         try:
             tree = ast.parse(text)
-        except SyntaxError:
+        except SyntaxError as err:
+            fails.append("%s failed to parse: %s" % (os.path.relpath(path, HERE), err))
             continue
         names = set()
         for node in ast.walk(tree):
@@ -75,7 +76,8 @@ def main():
                 names |= {a.name.split(".")[0] for a in node.names}
             elif isinstance(node, ast.ImportFrom) and node.module:
                 names.add(node.module.split(".")[0])
-        scripts[os.path.basename(path)[:-3]] = (path, names, "__main__" in text)
+        stem = os.path.basename(path)[:-3]
+        scripts[stem] = (path, names, "__main__" in text or stem.startswith("test_"))
     reach = {"guard"}
     grew = True
     while grew:

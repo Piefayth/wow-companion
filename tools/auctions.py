@@ -469,7 +469,11 @@ def sales_lua(cfg, now=None):
     path = os.path.join(folder, "WowCompanion_Market", "Sales.lua")
     from auction_catalogue import catalogue
     api = api_lua(cfg, now)
-    write(path, "\n".join(out) + "\n" + api + catalogue(api, saves.saved("WowCompanion_Market"), folder))
+    try:
+        cat = catalogue(api, saves.saved("WowCompanion_Market"), folder)
+    except Exception:
+        cat = ""
+    write(path, "\n".join(out) + "\n" + api + cat)
     return path, len(per)
 
 

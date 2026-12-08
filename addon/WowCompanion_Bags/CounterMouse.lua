@@ -209,24 +209,25 @@ function X.MouseControls(p, t)
 		end
 		return f
 	end
+	-- Build detail viewports and scrollbars during tab build (never lazily after window build).
+	host=WC.ChildFrame("Frame",t.detail,true)
+	host:SetAllPoints()
+	scroll,content,bar=viewport(host)
+	dock,shelf,rail=viewport(host)
+	dock:SetPoint("BOTTOMLEFT"); dock:SetPoint("BOTTOMRIGHT")
+	host:HookScript("OnHide",function()
+		for _,cell in ipairs(pool) do
+			if cell.coins then
+				for _,c in ipairs(cell.coins.cells) do c.edit:Hide() end
+			end
+		end
+	end)
+	host:Hide()
+	t.mouseDetailsScroll=host
 	-- Actions have their own bottom-anchored viewport. Text reflow and a late
 	-- chart resize only the reading area, never an existing command's position.
 	function t:MouseDetails(entries, key, drawChart)
-		if not host then
-			host=WC.ChildFrame("Frame",self.detail,true)
-			host:SetAllPoints()
-			scroll,content,bar=viewport(host)
-			dock,shelf,rail=viewport(host)
-			dock:SetPoint("BOTTOMLEFT"); dock:SetPoint("BOTTOMRIGHT")
-			host:HookScript("OnHide",function()
-				for _,cell in ipairs(pool) do
-					if cell.coins then
-						for _,c in ipairs(cell.coins.cells) do c.edit:Hide() end
-					end
-				end
-			end)
-			self.mouseDetailsScroll=host
-		end
+
 		host:Show()
 		local changed = oldKey ~= key or oldPlace ~= self:Top()
 		oldKey, oldPlace = key, self:Top()

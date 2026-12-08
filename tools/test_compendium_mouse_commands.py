@@ -51,8 +51,8 @@ c.BookRedraw(); assert(u.mapChosen.e==original)
 u.pop()
 u.push(c.BookPlaces.thing("npc:900")); frames(); nofoot()
 local b=u.rowPress
-assert(b:IsVisible() and b:GetParent().item.secure)
-local want=b:GetParent().item.secure
+assert(b:IsVisible() and b.targetRow and b.targetRow.item.secure and b:GetParent()~=b.targetRow)
+local want=b.targetRow.item.secure
 fire(b,"OnMouseDown","LeftButton"); fire(b,"PreClick","LeftButton",false)
 assert(b:GetAttribute("macrotext1")==want)
 fire(b,"PostClick"); assert(not b:GetAttribute("macrotext1"))

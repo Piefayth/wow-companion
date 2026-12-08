@@ -680,14 +680,12 @@ local function revise(inst, q, stop)
 	local old = reaches[inst]
 	local different = not ok or not old or not old.done
 	if ok and old and old.done then
-		local a,b = old.handle.got, q.probe.got
-		if a and b then
-			for k in pairs(b) do if not a[k] then different = true; break end end
-			if q.replace then
-				for k in pairs(a) do if not b[k] then different = true; break end end
-			elseif different then
-				for k in pairs(a) do b[k] = true end
-			end
+		local a,b = old.handle and old.handle.got or {}, q.probe and q.probe.got or {}
+		for k in pairs(b) do if not a[k] then different = true; break end end
+		if q.replace then
+			for k in pairs(a) do if not b[k] then different = true; break end end
+		elseif different and q.probe and q.probe.got then
+			for k in pairs(a) do b[k] = true end
 		end
 	end
 	if different then

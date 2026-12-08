@@ -34,6 +34,8 @@ local methods = {
 	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
 	SetSize = function(s, w, h) s.w, s.h = w, h end,
 	GetFrameLevel = function() return 1 end, GetEffectiveScale = function() return 1 end,
+	GetFrameStrata = function() return "MEDIUM" end,
+	GetRect = function(s) return s:GetLeft(), s:GetBottom(), s:GetWidth(), s:GetHeight() end, GetEffectiveScale = function() return 1 end,
 	SetAttribute = function(s, k, v) s.attrs = s.attrs or {} s.attrs[k] = v end,
 	GetAttribute = function(s, k) return s.attrs and s.attrs[k] end,
 	GetVerticalScroll = function() return 0 end, GetVerticalScrollRange = function() return 0 end,

@@ -298,7 +298,8 @@ local function mailRow(m, duplicate)
 	if WC.Mouse() then
 		row.mouseToken = WC.Mail.Revision()
 		row.mouseOpen = function()
-			selectedLetter = { index = m.index, token = envelope(m), revision = WC.Mail.Revision(), duplicate = duplicate }
+			selectedLetter = { index = m.index, token = envelope(m), revision = WC.Mail.Revision(), duplicate = duplicate,
+				sender = m.sender, subject = m.subject, cod = m.cod }
 		end
 	else row.go = mailPlace(m) end
 	if not m.gm and m.cod == 0 and (m.money > 0 or first) and WC.Mail.CanCollect() then
@@ -450,7 +451,16 @@ letterDetails = function(t, row)
 	local function changed()
 		t:MouseDetails({ { text = "The mailbox changed. Select the letter again." } }, row.key)
 	end
-	if not selected or selected.index ~= m.index or selected.token ~= envelope(m)
+	local env = envelope(m)
+	if selected and selected.index == m.index and not (row.duplicate and selected.revision ~= revision)
+		and selected.sender == m.sender and selected.subject == m.subject and selected.cod == m.cod then
+		if selected.token == nil and env ~= nil then
+			selected.token, selected.revision = env, revision
+		elseif selected.took then
+			selected.token, selected.revision, selected.took = env, revision, nil
+		end
+	end
+	if not selected or selected.index ~= m.index or selected.token ~= env
 		or row.duplicate and selected.revision ~= revision then return changed() end
 	local graph
 	local details = detailLines(mailLines(t, m, false, function(_, id, each)
@@ -473,7 +483,11 @@ letterDetails = function(t, row)
 	end
 	local function answered(why) if why then say(row.key, why) end end
 	if m.money > 0 then
-		action("Take " .. money(m.money), "money", select(2, WC.Mail.CanTake(m)), function(now) return WC.Mail.Take(now, nil, answered) end)
+		action("Take " .. money(m.money), "money", select(2, WC.Mail.CanTake(m)), function(now)
+			local ok, why = WC.Mail.Take(now, nil, answered)
+			if ok ~= false then selected.took = true end
+			return ok, why
+		end)
 	end
 	for _, it in ipairs(m.items) do
 		local item = it
@@ -481,7 +495,11 @@ letterDetails = function(t, row)
 		local slot = #m.items > 1 and ("#" .. it.slot .. " ") or ""
 		details[#details + 1] = { text = slot .. name }
 		action(slot .. (m.cod > 0 and ("Pay " .. money(m.cod)) or "Take item"), it.slot, select(2, WC.Mail.CanTake(m, it)),
-			function(now) return WC.Mail.Take(now, item, answered) end, name)
+			function(now)
+				local ok, why = WC.Mail.Take(now, item, answered)
+				if ok ~= false then selected.took = true end
+				return ok, why
+			end, name)
 	end
 	if not m.gm and m.cod == 0 and (#m.items > 1 or #m.items > 0 and m.money > 0) then
 		action("Take letter contents", "letter", select(2, WC.Mail.CanCollect()), WC.Mail.CollectLetter)
@@ -525,11 +543,11 @@ local slotAt = 1 -- the slot lit
 local shownItem = {} -- the panel's item: { at (the slot), tip }
 function sendPlace.head() return gold() end
 -- composing while the page shows; not once it is left or the window hidden
-local function away() WC.Mail.Composing(false) end
+local function away() WC.Mail.Composing(false); shownItem = {} end
 sendPlace.leave, sendPlace.hidden = away, away
 function sendPlace.items(t)
 	local d = WC.Mail.draft
-	if validatedDraft ~= d then validatedDraft, invalid, notice = d, {}, nil end
+	if validatedDraft ~= d then validatedDraft, invalid, notice, shownItem = d, {}, nil, {} end
 	WC.Mail.Composing(true)
 	if not WC.Mail.Open() then
 		sendPlace.empty = "No mailbox"
@@ -590,7 +608,7 @@ function sendPlace.items(t)
 	end
 	local lit, held = bySlot[slotAt], CursorHasItem()
 	-- the item shown stays through a take or a put (the slot reads empty a moment between them)
-	if lit then shownItem = { at = slotAt, tip = "item:" .. lit.id } elseif shownItem.at ~= slotAt then shownItem = {} end
+	if lit then shownItem = { at = slotAt, tip = lit.id and ("item:" .. lit.id) or nil } elseif shownItem.at ~= slotAt then shownItem = {} end
 	local words = held and (lit and "Swap" or "Attach") or lit and "Take" or nil
 	local shownSlots = {}
 	local function attachmentKey(it)

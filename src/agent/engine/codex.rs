@@ -104,12 +104,28 @@ struct Stream {
     thread: Option<String>,
     message: Option<String>,
     error: Option<String>,
+    unread: Vec<String>,
     complete: bool,
+}
+
+fn is_quota_error(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    ["rate limit", "rate_limit", "quota", "usage limit", "too many requests", "account limit", "429"]
+        .iter()
+        .any(|needle| lower.contains(needle))
 }
 
 impl Reader for Stream {
     fn line(&mut self, line: &str, progress: &mut dyn FnMut(Progress)) {
-        let Ok(event) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(event) = serde_json::from_str::<Value>(line) else {
+            if !line.trim().is_empty() {
+                if self.unread.len() == 5 {
+                    self.unread.remove(0);
+                }
+                self.unread.push(line.to_string());
+            }
+            return;
+        };
         let item = &event["item"];
         match event["type"].as_str() {
             Some("thread.started") => self.thread = event["thread_id"].as_str().map(str::to_owned),
@@ -137,11 +153,13 @@ impl Reader for Stream {
 
     fn end(self: Box<Self>, ending: Ending, stderr: &str) -> io::Result<Ended> {
         if !self.complete || ending.exit.is_some_and(|code| code != 0) {
-            let why = super::no_result("codex", ending, stderr, &[]);
-            return Err(io::Error::other(match self.error {
+            let why = super::no_result("codex", ending, stderr, &self.unread);
+            let quota = self.error.as_deref().is_some_and(is_quota_error) || is_quota_error(stderr);
+            let msg = match self.error {
                 Some(error) => format!("{why}: {error}"),
                 None => why,
-            }));
+            };
+            return Err(if quota { io::Error::new(io::ErrorKind::QuotaExceeded, msg) } else { io::Error::other(msg) });
         }
         let thread = self.thread.filter(|id| !id.is_empty()).ok_or_else(|| io::Error::other("codex omitted its thread id"))?;
         if self.resumed.as_ref().is_some_and(|expected| expected != &thread) {
@@ -175,7 +193,15 @@ mod tests {
         assert!(read("t2", complete).is_err());
         assert!(read("t1", "").is_err());
         let failed = r#"{"type":"turn.failed","error":{"message":"account limit"}}"#;
-        assert!(read("t1", failed).err().unwrap().to_string().contains("account limit"));
+        let err = read("t1", failed).err().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::QuotaExceeded);
+        assert!(err.to_string().contains("account limit"));
+        // non-JSON stdout banners are captured on failure
+        let mut reader = Codex.reader(None, Path::new("."));
+        reader.line("codex: auth token expired", &mut |_| {});
+        let banner = reader.end(Ending { exit: Some(1), refused: 0 }, "").err().unwrap();
+        assert_eq!(banner.kind(), io::ErrorKind::Other);
+        assert!(banner.to_string().contains("auth token expired"), "{banner}");
     }
 
     #[cfg(windows)]

@@ -65,7 +65,9 @@ pub(crate) fn run(addons: &Path, options: &[String]) -> io::Result<()> {
     // when a restart hands over
     let ready = || voice::READY.load(Ordering::SeqCst) && !voice::SHUTDOWN.load(Ordering::SeqCst);
     heartbeat::start(addons, ready);
-    crate::usage::start(addons, ready);
+    if agents {
+        crate::usage::start(addons, ready);
+    }
     // the same conversation as before a restart: it remembers what you were doing
     let mut main = agent::Session::resumed();
     if let Some(chosen) = options.iter().find_map(|option| option.strip_prefix("agent=")) {

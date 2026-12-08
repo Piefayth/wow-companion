@@ -31,6 +31,9 @@ def contract(addon):
 
 def catalogue(api, saved, addon):
     folder = Path(addon)
+    required = ("WowCompanion_Market/Stats.lua", "WowCompanion_Market/Market.lua", "WowCompanion_Bags/AuctionBuy.lua")
+    if not all((folder / name).is_file() for name in required):
+        return ""
     stamp = contract(folder)
     assert stamp in (folder / "WowCompanion_Market/Market.lua").read_text(encoding="utf-8-sig"), \
         "catalogue contract changed; update CATALOGUE_FORMAT in Market.lua"
@@ -41,11 +44,13 @@ def catalogue(api, saved, addon):
         function CreateFrame() return {RegisterEvent=noop,SetScript=noop} end
         WowCompanionMarketDB={}""")
     if saved:
-        L.execute(saved)
+        try:
+            L.execute(saved)
+        except Exception:
+            L.execute("WowCompanionMarketDB={}")
     L.execute(api)
-    load("WowCompanion_Market/Stats.lua")
-    load("WowCompanion_Market/Market.lua")
-    load("WowCompanion_Bags/AuctionBuy.lua")
+    for name in required:
+        load(name)
     if (folder/"WowCompanion_Items/Data.lua").is_file():
         load("WowCompanion_Items/Items.lua")
         load("WowCompanion_Items/Data.lua")

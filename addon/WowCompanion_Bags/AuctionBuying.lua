@@ -341,7 +341,11 @@ function X.MoneyRow(tool_, key, name, have, set, coin, opts)
 			end,
 			onWheel = function(i, dir)
 				coin[1] = i
-				setCoin(i, part(i) + dir)
+				local n = part(i) + dir
+				if n < 0 or (i > 1 and n > 99) then return end
+				local to = have + (n - part(i)) * WORTH[i]
+				if to < (opts.zero and 0 or 1) or (opts.below and to >= opts.below) then return end
+				setCoin(i, n)
 				tool_:Draw()
 			end }
 		if opts.direct then return row end
@@ -926,12 +930,15 @@ function X.ListingOrder(id, auctionID, limit)
 		if not r then r, why, buyout = terms() end
 		if not r then return nil, why end
 		local least = r.minBid or 0
-		local amount = bidAmount(least)
-		if not amount then return nil, "Enter whole coins; silver and copper must be 0–99." end
 		local bid = kind == "bid"
+		local amount
+		if bid then
+			if least <= 0 then return end
+			amount = bidAmount(least)
+			if not amount then return nil, "Enter whole coins; silver and copper must be 0–99." end
+			if amount < least then return nil, "Below the minimum bid" end
+		end
 		local cost = bid and amount or buyout
-		if bid and least <= 0 then return end
-		if bid and amount < least then return nil, "Below the minimum bid" end
 		local buys = not bid or buyout and amount >= buyout
 		if buys then cost = buyout end
 		if not cost then return end

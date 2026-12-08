@@ -42,7 +42,7 @@ def terrain_gradient(n,w,quads):
     size=1600/3
     cell=size/128
     u,v=(n%size)/cell,(w%size)/cell
-    i,j=int(u),int(v)
+    i,j=min(int(u),127),min(int(v),127)
     a,b=u-i,v-j
     outer,inner,there,_=quads
     if not there[i,j]: return None
@@ -96,6 +96,7 @@ def main():
     data=lua_table(text,m.end())
     fields=FIELDS
     if args.slope:
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
         import build
         data=data[-1]
         storage,_=build.setup(1)

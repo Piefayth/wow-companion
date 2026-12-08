@@ -314,4 +314,4 @@ def decode_status(text):
 def availability(i):
     """Evidence by source in the latest bake. Separate from the server definition (state)."""
     rows, at = _status()
-    return rows.get(str(int(i)), {"unknown": "no positive evidence"}), at
+    return dict(rows.get(str(int(i)), {"unknown": "no positive evidence"})), at

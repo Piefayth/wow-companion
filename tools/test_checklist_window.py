@@ -34,6 +34,7 @@ from harness_compendium import (  # noqa: E402,F401
 BANNED = re.compile(r"\b(complete|completed|done|finished)\b", re.I)
 WORDY = re.compile(r"not on this map|\bagain\b|\.\.\.|\u2026|questions in this zone|\d+ open, \d+ answered", re.I)
 
+
 # The Compendium walked as a player would (player/research/compendium-navigation-design-2026-12-04.md):
 # every place a mode opens, at the three window sizes with the controller and the default with the
 # mouse: the trail says the stack (Home none), circle's word names the place behind, headings are
@@ -232,7 +233,7 @@ local function trail(where)
 	if (page.pad.circle ~= nil) ~= (nav:Depth() > 1) then problem("%s: circle set %s at depth %d", where, tostring(page.pad.circle ~= nil), nav:Depth()) end
 end
 -- a thing's page: its sections in the design's order, a long one cut to its first rows and a door
-local ORDER = { Creature = 0, Quest = 0, ["Availability evidence"] = 0, Gives = 4, Asks = 4, ["For it"] = 5, Where = 7, Yours = 1, Price = 1, ["When it sells"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
+local ORDER = { Creature = 0, Quest = 0, Item = 0, ["Availability evidence"] = 0, ["Made from"] = 0, Gives = 4, Asks = 4, ["For it"] = 5, Where = 7, Yours = 1, Price = 1, ["When it sells"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
 	["Comes from"] = 5, ["Taught by"] = 3, ["Given by"] = 2, ["Handed in at"] = 3, ["To fill in"] = 6, In = 7, ["Seen in"] = 7,
 	["Flies to"] = 2, ["Refused to open"] = 3, Encounter = 3, Made = 5, Crafted = 5, ["Where crafted"] = 5, ["Variants seen"] = 5 }
 local doors = 0
@@ -912,9 +913,15 @@ do
 						WC.Aim.Crown = function(owner, key, ways, centre)
 							if WC.Aim.Holds(owner, key) then CROWNED = { ways = ways, centre = centre } end
 						end
+						local function waitCrown()
+							for _ = 1, 40 do
+								frames(1)
+								if not (GD.cur and GD.cur.making) then frames(1) break end
+							end
+						end
 						GD.start({ e = e4, map = MAP, name = "Four" })
 						GD.step()
-							frames(5) -- the Crown made in the background, the guide's next steps take it
+						waitCrown() -- the Crown made in the background, the guide's next steps take it
 						local h = GD.cur and GD.cur.heat
 						if not (h and h.x == picked[1].x and h.y == picked[1].y) then
 							problem("the guide in an area with heat did not aim at its warmest square")
@@ -925,7 +932,7 @@ do
 							-- reached: the next is the nearer of the two at 4 of 10, from there
 							stand(picked[1].x, picked[1].y)
 							GD.step()
-							frames(5) -- the Crown made in the background, the guide's next steps take it
+							waitCrown() -- the Crown made in the background, the guide's next steps take it
 							local d2 = (picked[2].x - picked[1].x) ^ 2 + (picked[2].y - picked[1].y) ^ 2
 							local d3 = (picked[3].x - picked[1].x) ^ 2 + (picked[3].y - picked[1].y) ^ 2
 							local near, far = picked[2], picked[3]
@@ -935,7 +942,7 @@ do
 							-- its plate from the previous square: the same aim until actually reached
 							UNITGUIDS = { nameplate1 = "Creature-0-1-1-1-4-0000000001" }
 							GD.plate("nameplate1")
-							frames(5)
+							waitCrown()
 							UNITGUIDS = nil
 							h = GD.cur and GD.cur.heat
 							if not (h and h.x == near.x and h.y == near.y) then problem("the guide skipped an unreached hot square on seeing a plate") end
@@ -949,13 +956,13 @@ do
 							if not GD.cur.seenAt[nearKey] or GD.cur.hot[nearKey] then
 								problem("the guide marked a hot square empty after seeing the plate there")
 							end
-							frames(5)
+							waitCrown()
 							h = GD.cur and GD.cur.heat
 							if not (h and h.x == far.x and h.y == far.y) then problem("the guide did not advance after reaching the hot square") end
 							-- the last warm one reached: on to the nearest ground never looked at (5 of 5 is too few looks)
 							stand(far.x, far.y)
 							GD.step()
-							frames(5) -- the Crown made in the background, the guide's next steps take it
+							waitCrown() -- the Crown made in the background, the guide's next steps take it
 							h = GD.cur and GD.cur.heat
 							if not h or h.there then problem("the guide, every warm square reached, did not go on to ground never looked at")
 							elseif not WC.Aim.Holds("compendium", "npc:4") then problem("the guide, every warm square reached, let go inside the area") end
@@ -2599,7 +2606,7 @@ do
 	MOUSE = true
 	C.BookRedraw()
 	local press = UI.rowPress
-	if not (press:IsShown() and press:GetParent().item.secure == want) then problem("mouse action not attached to the named row") end
+	if not (press:IsShown() and press.targetRow and press.targetRow.item.secure == want and press:GetParent() ~= press.targetRow) then problem("mouse action not attached off-row to the named row") end
 	if #BOOKPAGE.pad.prompts() ~= 0 or BOOKPAGE.pad.crossButton() then problem("mouse command still offered in the footer") end
 	MOUSE = false
 	C.BookRedraw()

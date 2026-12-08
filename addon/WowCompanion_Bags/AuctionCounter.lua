@@ -373,7 +373,7 @@ local function saleControls(t)
 				if e and not next(place.errors) and (not place.units or tonumber(place.units) == e.q) and saleQuote(e, each, words) == down then
 					place.sentLink, place.prior = e.link, T().Posted()
 					playerPress("Post auction", WC.AuctionPost, e.key)
-					place.notice = nil
+					place.notice, place.units = nil, nil
 				else place.notice = "Terms changed. Review the order." end
 				t:Draw()
 			end, it.retry and "retry" or it.quote)
@@ -455,7 +455,9 @@ local function sellPlace(key)
 				place.errors.units, place.units = nil, WC.Mouse() and tostring(n) or nil
 				WC.AuctionUnits(key, n)
 			end
-			rows[#rows + 1] = { key = "units", name = "Quantity", right = WC.Mouse() and ("of %d"):format(max) or ("%d of %d"):format(e.q, max),
+			rows[#rows + 1] = { key = "units", name = "Quantity",
+				right = not WC.Mouse() and ("%d of %d"):format(e.q, max) or nil,
+				detail = WC.Mouse() and ("of %d"):format(max) or nil,
 				inline = true, e = e, stepWords = "Fewer / more", step = not WC.Mouse() and step or nil,
 				number = WC.Mouse() and { text = place.units or tostring(e.q), onClick = quantity, onWheel = function(dir) step(dir); tool_:Draw() end } or nil,
 				press = not WC.Mouse() and WC.CanType() and { words = "Type", fn = quantity } or nil }
@@ -471,7 +473,7 @@ local function sellPlace(key)
 				if to == 0 then WC.AuctionBid(key, false)
 				elseif asking > 1 then WC.AuctionBid(key, math.min(to, asking - 1)) end
 			end, bidCoin, {
-				direct = WC.Mouse(), zero = WC.Mouse(), validate = WC.Mouse() and function(i, n, to)
+				direct = WC.Mouse(), zero = WC.Mouse(), below = asking, validate = WC.Mouse() and function(i, n, to)
 					return check("bid"..i, n and (i == 1 or n < 100) and to >= 0 and to < asking, "Enter a bid below the buyout, or zero for no bid.")
 				end, done = WC.Mouse() and function(i) place.errors["bid" .. i] = nil end or nil, right = bid and money(bid) or "none", stepWords = "None",
 				step = function(dir) if dir < 0 then WC.AuctionBid(key, false) end end })
@@ -762,11 +764,17 @@ local function cancelToken(a, fee)
 		return table.concat({ house(), a.auction, a.id, a.link or "", a.units, a.each, a.deposit or "?", fee }, ":")
 	end
 end
+function yours.leave() reading = nil end
 function yours.panel(t, item)
+	local was = reading
 	reading = nil
-	if not (item and item.a) then return t:Lines(WC.Mouse() and #t.items > 0 and { { text = "Select a listing." } } or {}) end
+	if not (item and item.a) then
+		if was ~= reading then t:Later() end
+		return t:Lines(WC.Mouse() and #t.items > 0 and { { text = "Select a listing." } } or {})
+	end
 	local a = item.a
 	if a.status == "sold" then
+		if was ~= reading then t:Later() end
 		local lines = { { text = "Sold", value = money(a.total) }, { text = "Cut", value = money(a.total - pays(a)) },
 			{ text = "Pays", value = money(pays(a)), kind = "title" } }
 		if a.left then lines[#lines + 1] = { text = "Left", value = span(a.left) } end
@@ -774,6 +782,7 @@ function yours.panel(t, item)
 	end
 	local key, as = auctionLook(a)
 	reading = as
+	if was ~= reading then t:Later() end
 	wantLook(a.id, key, as)
 	local cost = open() and C_AuctionHouse.GetCancelCost(a.auction)
 	local lines = {}
@@ -906,7 +915,7 @@ function errands.panel(t, item)
 	if WC.Mouse() and item then return X.ErrandDetails(t,item.e,item.key) end
 	if item then
 		local _, terms = WC.Errands.PressOf(item.e, true)
-		return t:Lines({ { text = terms } })
+		if terms then return t:Lines({ { text = terms } }) end
 	end
 	X.Preview(t, item and item.item)
 end

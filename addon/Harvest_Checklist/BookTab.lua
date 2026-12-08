@@ -2121,7 +2121,7 @@ function UI.updatePreviewTools()
 	local show = WC.Mouse() and not UI.hoverAt and kind ~= "map" and kind ~= "chart"
 	UI.previewTools:SetShown(show and UI.homeRoom)
 	local map = show and UI.pageMap()
-	local mapped = map and C.Map(map) ~= nil
+	local mapped = map and C.Map(map) and true or false
 	local width = UI.preview:GetWidth()
 	local heat = show and UI.mini:IsShown() and UI.previewSubject and E.heatKey ~= nil
 	local actions = show and (UI.previewChartable or UI.guideWords(UI.previewSubject))
@@ -2203,21 +2203,58 @@ function UI.makeMouseControls()
 		if FX.typing then FX.box:SetText("") else FX.clear() end
 	end)
 	UI.clearFind:Hide()
-	local b=CreateFrame("Button",nil,UI.scroll,"SecureActionButtonTemplate")
-	UI.rowPress=b
+	-- Keep the secure click target off the scroll rows and page: clip under UIParent
+	-- with a combat state driver, positioned in screen coordinates like ErrandsRoute/CounterMouse.
+	local clip=CreateFrame("Frame",nil,UIParent)
+	clip:SetClipsChildren(true)
+	clip:EnableMouse(false)
+	local b=CreateFrame("Button",nil,clip,"SecureActionButtonTemplate,SecureHandlerStateTemplate")
+	UI.rowPress, UI.rowPressClip = b, clip
 	b:SetAttribute("type1","macro"); b:SetAttribute("useOnKeyDown",false); b:RegisterForClicks("LeftButtonUp")
+	b:SetAttribute("_onstate-fight", [[if newstate == "combat" then self:SetAttribute("macrotext1", nil); self:Hide() end]])
+	if RegisterStateDriver then RegisterStateDriver(b,"fight","[combat] combat; free") end
 	b:Hide(); WC.MarkIgnored(b)
+	if UI.scroll:GetScript("OnMouseWheel") then
+		b:EnableMouseWheel(true)
+		b:SetScript("OnMouseWheel",function(_,d) UI.scroll:GetScript("OnMouseWheel")(UI.scroll,d) end)
+	end
 	local function command(self)
-		local row=self:GetParent()
-		if not InCombatLockdown() and WC.Mouse() and self:IsVisible() and row.item and row.item.secure
+		local row=self.targetRow
+		if not InCombatLockdown() and WC.Mouse() and self:IsVisible() and row and row.item and row.item.secure
 			and UI.painted[row.stop]==row then return nav:Top(), row.item.secure end
 	end
+	local function positionRowPress()
+		if InCombatLockdown() then return end
+		local row=b.targetRow
+		if not (row and WC.Mouse() and page and page:IsVisible() and row:IsVisible() and row.item and row.item.secure and UI.painted[row.stop]==row) then
+			b.origin=nil; b:Hide(); return
+		end
+		if UI.scroll.GetRect and row.GetRect then
+			local sx,sy,sw,sh=UI.scroll:GetRect()
+			local rx,ry,rw,rh=row:GetRect()
+			if not (sx and rx) or ry+rh<=sy or ry>=sy+sh then b.origin=nil; b:Hide(); return end
+			local k=UI.scroll:GetEffectiveScale()/UIParent:GetEffectiveScale()
+			local z,layer=row:GetFrameLevel()+4,UI.scroll:GetFrameStrata()
+			if sx~=b.sx or sy~=b.sy or sw~=b.sw or sh~=b.sh or rx~=b.rx or ry~=b.ry or rw~=b.rw or rh~=b.rh or k~=b.k or z~=b.z or layer~=b.layer then
+				b.origin=nil
+				b.sx,b.sy,b.sw,b.sh,b.rx,b.ry,b.rw,b.rh,b.k,b.z,b.layer=sx,sy,sw,sh,rx,ry,rw,rh,k,z,layer
+				clip:SetScale(k); clip:SetFrameStrata(layer); clip:SetFrameLevel(z)
+				clip:ClearAllPoints(); clip:SetPoint("BOTTOMLEFT",UIParent,"BOTTOMLEFT",sx,sy); clip:SetSize(sw,sh)
+				b:ClearAllPoints(); b:SetPoint("BOTTOMLEFT",clip,"BOTTOMLEFT",rx-sx,ry-sy); b:SetSize(rw,rh)
+			end
+		end
+		b:Show()
+	end
+	UI.positionRowPress=positionRowPress
 	b:SetScript("OnMouseDown",function(self,btn) if btn=="LeftButton" then self.origin,self.cmd=command(self) end end)
-	b:SetScript("OnEnter",function(self) UI.hover(self:GetParent().stop) end)
+	b:SetScript("OnEnter",function(self) if self.targetRow then UI.hover(self.targetRow.stop) end end)
 	b:SetScript("OnLeave",function(self) self.origin=nil; UI.hover(nil) end)
 	b:SetScript("OnHide",function(self) self.origin=nil end)
+	b:SetScript("OnUpdate",positionRowPress)
+	UI.scroll:HookScript("OnHide",function() b.origin=nil; if not InCombatLockdown() then b:Hide() end end)
 	b:HookScript("PreClick",function(self)
 		if InCombatLockdown() then return end
+		positionRowPress()
 		local ent,cmd=command(self)
 		self:SetAttribute("macrotext1",ent and ent==self.origin and cmd==self.cmd and cmd or nil)
 		self.origin=nil
@@ -2244,9 +2281,11 @@ function UI.attachRowActions()
 	if InCombatLockdown() then return end
 	local press=UI.rowPress
 	if action then
-		if press:GetParent()~=action then press:Hide(); press:SetParent(action); press:ClearAllPoints(); press:SetAllPoints(action) end
-		press:Show()
-	else press:Hide() end
+		if press.targetRow~=action then press.origin=nil; press.targetRow=action end
+		UI.positionRowPress()
+	else
+		press.origin=nil; press.targetRow=nil; press:Hide()
+	end
 end
 
 -- the page's frames: the trail in the window's header band (p.host.head, as the tool pages' header:
@@ -2494,7 +2533,7 @@ local function build(p)
 	UI.mini:SetScript("OnHide", MP.stop)
 	UI.mini:SetScript("OnMouseWheel", function(_, delta)
 		local s, x, y = E.cur, MP.point()
-		if not (x and s and nav:Top().place.kind == "map") or MP.drag then return end
+		if not (WC.Mouse() and UI.shownOn and x and s and nav:Top().place.kind == "map") or MP.drag then return end
 		local wx, wy = MP.world(x, y)
 		local fit = E.fit(s.m, s.layer, s.VW, s.VH)
 		local px = math.max(fit, math.min(math.max(fit, 16 * s.layer.layerWidth / s.m.w), s.px * 2 ^ (delta / 3)))

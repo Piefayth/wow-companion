@@ -557,6 +557,22 @@ mod tests {
                 }
             }
         }
+        // tools the companion binary itself runs via tool("<name>.py", ...)
+        for rel in files(&root.join("src")) {
+            if !rel.ends_with(".rs") {
+                continue;
+            }
+            let text = fs::read_to_string(root.join("src").join(&rel)).unwrap();
+            for (at, _) in text.match_indices("tool(\"") {
+                let rest = &text[at + 6..];
+                if let Some(end) = rest.find(".py\"") {
+                    let name = &rest[..end];
+                    if name.chars().all(word) && is_tool(name) && !wanted.iter().any(|seen| seen == name) {
+                        wanted.push(name.to_string());
+                    }
+                }
+            }
+        }
         let mut at = 0;
         while at < wanted.len() {
             let current = wanted[at].clone();

@@ -1,4 +1,4 @@
-﻿"""Exercise the real tooltip boundary, event subscriptions, search index and an already typed query."""
+"""Exercise the real tooltip boundary, event subscriptions, search index and an already typed query."""
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
