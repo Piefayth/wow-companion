@@ -5,12 +5,19 @@ own history before using historical measures, and verifies order against the cur
 """
 import base64
 from pathlib import Path
+import sys
 import zlib
-from lupa import lua51
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import game  # noqa: E402, F401
+from lupa import lua51  # noqa: E402
 
 
 def catalogue(api, saved, addon):
     folder = Path(addon)
+    required = ("WowCompanion_Market/Stats.lua", "WowCompanion_Market/Market.lua", "WowCompanion_Bags/AuctionBuy.lua")
+    if not all((folder / name).is_file() for name in required):
+        return ""
     def load(name):
         L.execute((folder / name).read_text(encoding="utf-8-sig"))
     L = lua51.LuaRuntime(unpack_returned_tuples=True)
@@ -18,11 +25,13 @@ def catalogue(api, saved, addon):
         function CreateFrame() return {RegisterEvent=noop,SetScript=noop} end
         WowCompanionMarketDB={}""")
     if saved:
-        L.execute(saved)
+        try:
+            L.execute(saved)
+        except Exception:
+            L.execute("WowCompanionMarketDB={}")
     L.execute(api)
-    load("WowCompanion_Market/Stats.lua")
-    load("WowCompanion_Market/Market.lua")
-    load("WowCompanion_Bags/AuctionBuy.lua")
+    for name in required:
+        load(name)
     if (folder/"WowCompanion_Items/Data.lua").is_file():
         load("WowCompanion_Items/Items.lua")
         load("WowCompanion_Items/Data.lua")

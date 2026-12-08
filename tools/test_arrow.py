@@ -1333,7 +1333,7 @@ def steering_replay():
         Maps[3000]={name="corner",cont=1,north0=10,west0=20}
         p.north,p.west,p.speed=0,0,7
         PROVIDED.aim(3000,0,0,"corner")
-        for i=1,30 do tick(); if WowCompanionNavTiming then break end end
+        for i=1,30 do tick(); if WowCompanionNavTiming and WowCompanionNavTiming.result then break end end
         local first=assert(WowCompanionNavTiming)
         assert(requested==1 and displayed==1)
         -- Four slices to the first path, never queued behind a regular job.

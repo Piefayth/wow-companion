@@ -36,7 +36,7 @@ return function(root, emit, edge)
 	end
 	local i=1
 	while nodes[i] do
-		local fields, n = {}, 0
+		local fields, n, emitted = {}, 0, false
 		for k,v in pairs(nodes[i]) do
 			local kr, vr = type(k) == "table", type(v) == "table" and external[v]
 			if kr or vr then
@@ -44,10 +44,10 @@ return function(root, emit, edge)
 			else
 				fields[k] = v
 				n = n + (sizes[v] or 1)
-				if n >= 512 then emit(i,fields); fields,n={},0 end
+				if n >= 512 then emit(i,fields); fields,n,emitted={},0,true end
 			end
 		end
-		emit(i,fields)
+		if not emitted or next(fields) ~= nil then emit(i,fields) end
 		i=i+1
 	end
 	return i-1

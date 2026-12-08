@@ -59,7 +59,7 @@ def main():
         local coins
         for _,r in ipairs(D) do if r.coins then coins=r end end
         assert(table.concat(coins.coins,":")=="0:0:55")
-        coins.change(3,"100"); item.panel(t); assert(action("Bid").disabled and action("Buy").disabled)
+        coins.change(3,"100"); item.panel(t); assert(action("Bid").disabled and not action("Buy").disabled)
         coins.change(2,"1"); coins.change(3,""); item.panel(t); assert(action("Bid").disabled)
         coins.change(3,"25"); item.panel(t); local silver=action("Bid 125c"); silver.run()
         assert(CALL[1]=="bid" and CALL[3]==125)

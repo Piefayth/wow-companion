@@ -1,14 +1,19 @@
 """Replay the real Conversation edit-box handlers. Optional argument: installed Window.lua."""
 from pathlib import Path
 import sys
-from lupa import lua51
-root = Path(__file__).resolve().parents[1]
-window = Path(sys.argv[1]) if len(sys.argv)>1 else root/"addon/WowCompanion_Agent/Window.lua"
-src = window.read_text(encoding="utf8")
-logic = src[src.index("local editors, box"):src.index("local column, up, down, lip = chatInsides(chatWell, messages)")]
-tabcode = src[src.index('if i == 1 then\n\t\t\ttab:HookScript("OnMouseDown"'):src.index('tab:SetFrameLevel(frame:GetFrameLevel())', src.index('self.askFrom = nil'))]
-lua = lua51.LuaRuntime()
-lua.execute(r"""
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import guard  # noqa: E402, F401
+from lupa import lua51  # noqa: E402
+
+
+def main():
+    root = Path(__file__).resolve().parents[1]
+    window = Path(sys.argv[1]) if len(sys.argv) > 1 else root / "addon/WowCompanion_Agent/Window.lua"
+    src = window.read_text(encoding="utf8")
+    logic = src[src.index("local editors, box"):src.index("local column, up, down, lip = chatInsides(chatWell, messages)")]
+    tabcode = src[src.index('if i == 1 then\n\t\t\ttab:HookScript("OnMouseDown"'):src.index('tab:SetFrameLevel(frame:GetFrameLevel())', src.index('self.askFrom = nil'))]
+    lua = lua51.LuaRuntime()
+    lua.execute(r"""
 local scripts,events={},{}
 local noop=function()end
 local mouse,menu,shift,slot=true,false,false,''
@@ -104,4 +109,8 @@ away();tab:OnMouseDown('LeftButton');focus=popup;tab:OnClick();assert(focus==pop
 away();shift=true;tab:OnMouseDown('LeftButton');tab:OnClick();assert(focus==other);shift=false
 away();menu=true;focus=nil;tab:OnMouseDown('LeftButton');tab:OnClick();assert(not focus,'menu lost keyboard');menu=false
 """)
-print("Conversation focus: open, tab, thread, native blur, outside and back, drag, popup, Escape, Enter, controller; independent drafts/history, both Tab directions, delayed and failed reads.")
+    print("Conversation focus: open, tab, thread, native blur, outside and back, drag, popup, Escape, Enter, controller; independent drafts/history, both Tab directions, delayed and failed reads.")
+
+
+if __name__ == "__main__":
+    main()

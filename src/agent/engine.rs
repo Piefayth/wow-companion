@@ -71,6 +71,10 @@ pub(super) trait Engine: Sync {
     fn reader(&self, resumed: Option<&str>, folder: &Path) -> Box<dyn Reader>;
     /// `engine-hook <name> <args>`: what its runs call back into the companion for.
     fn hook(&self, args: &[String]) -> io::Result<()>;
+    /// Called after a non-thinking round succeeds with its confirmed thread id.
+    fn committed(&self, _slot: &str, _folder: &Path, _thread: &str) {}
+    /// Called when a conversation's thread on this engine is forgotten.
+    fn forgot(&self, _slot: &str) {}
 }
 
 /// One round as an engine is asked to start it.
@@ -227,7 +231,7 @@ fn begin(
 ) -> io::Result<Run> {
     let runs = crate::runs::folder(job)?;
     let made_runs = !runs.exists();
-    let folder = if thinking { round_folder(job, round)? } else { slot_folder(slot)? };
+    let folder = if thinking { round_folder(job, round)? } else { slot_folder(name, slot)? };
     let started = (|| {
         // the job's run folder first (runs::start makes it too), so no other round's
         // pruning below takes this round's folder for one whose job is over
@@ -241,7 +245,7 @@ fn begin(
             let _ = fs::remove_dir_all(&folder);
         }
         fs::create_dir_all(&folder)?;
-        let exe = own_exe(&folder)?;
+        let exe = own_exe(&folder, job, round)?;
         let (mut command, stdin) = turn(&folder, &exe)?;
         // the hooks' exe finds the companion's files from the build it came from
         let source = std::env::var_os(wow_companion_settings::SOURCE_EXE).map(PathBuf::from);
@@ -273,35 +277,60 @@ fn prune(job: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// The companion's exe and the DLLs beside it, linked into `folder\bin\` (copied where
-/// a link cannot be made, another volume): the round's own copy for its hooks.
-fn own_exe(folder: &Path) -> io::Result<PathBuf> {
-    let exe = std::env::current_exe()?;
-    let bin = folder.join("bin");
-    fs::create_dir_all(&bin)?;
-    let beside = exe.parent().map(|dir| fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect::<Vec<_>>());
-    let dlls = beside.unwrap_or_default().into_iter().filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll")));
-    for file in std::iter::once(exe.clone()).chain(dlls) {
+/// Whether `a` and `b` already refer to the same binary build (same size and mtime).
+fn same_binary(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (fs::metadata(a), fs::metadata(b)) else { return false };
+    ma.len() == mb.len() && ma.modified().ok() == mb.modified().ok()
+}
+
+/// Link or copy `files` into `bin`, skipping entries that already match the current build.
+fn sync_bin(bin: &Path, files: &[PathBuf]) -> io::Result<()> {
+    fs::create_dir_all(bin)?;
+    for file in files {
         let Some(name) = file.file_name() else { continue };
         let to = bin.join(name);
+        if same_binary(file, &to) {
+            continue;
+        }
         let _ = fs::remove_file(&to);
-        if fs::hard_link(&file, &to).is_err() {
-            fs::copy(&file, &to)?;
+        if fs::hard_link(file, &to).is_err() {
+            fs::copy(file, &to)?;
         }
     }
-    Ok(bin.join(exe.file_name().unwrap_or_default()))
+    Ok(())
+}
+
+/// The companion's exe and the DLLs beside it, linked into `folder\bin\` (copied where
+/// a link cannot be made, another volume): the round's own copy for its hooks. Skips
+/// rewriting unchanged binaries, and falls back to a per-round `bin-<job>-<round>` if
+/// a prior hook still holds an older binary open on Windows.
+fn own_exe(folder: &Path, job: u64, round: u32) -> io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    let beside = exe.parent().map(|dir| fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect::<Vec<_>>());
+    let dlls = beside.unwrap_or_default().into_iter().filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll")));
+    let files: Vec<PathBuf> = std::iter::once(exe.clone()).chain(dlls).collect();
+    let bin = folder.join("bin");
+    let chosen = if sync_bin(&bin, &files).is_ok() {
+        bin
+    } else {
+        let alt = folder.join(format!("bin-{job}-{round}"));
+        sync_bin(&alt, &files)?;
+        alt
+    };
+    Ok(chosen.join(exe.file_name().unwrap_or_default()))
 }
 
 fn round_folder(job: u64, round: u32) -> io::Result<PathBuf> {
     Ok(wow_companion_settings::made_dir()?.join("engines").join(format!("{job}-{round}")))
 }
 
-/// Persistent per-conversation folder for non-thinking turns: an engine that
-/// persists its workspace/CWD across resumed turns breaks `run_command` if the
-/// round folder is deleted after round 0.
-fn slot_folder(slot: &str) -> io::Result<PathBuf> {
+/// Persistent per-engine, per-conversation folder for non-thinking turns: an engine that
+/// persists its workspace/CWD across resumed turns breaks `run_command` if the round
+/// folder is deleted after round 0, and including the engine name prevents collisions
+/// when a slot switches engines.
+fn slot_folder(engine: &str, slot: &str) -> io::Result<PathBuf> {
     let key = if slot.is_empty() { "main" } else { slot };
-    Ok(wow_companion_settings::made_dir()?.join("engines").join(format!("slot-{key}")))
+    Ok(wow_companion_settings::made_dir()?.join("engines").join(format!("slot-{engine}-{key}")))
 }
 
 /// The engine that started this round, None for `claude -p`.
@@ -320,7 +349,7 @@ pub(super) fn finish(
     mut progress: impl FnMut(Progress),
     leave: impl Fn() -> bool,
 ) -> io::Result<Option<Spoken>> {
-    let folder = if run.thinking { round_folder(run.job, run.round)? } else { slot_folder(&session.slot)? };
+    let folder = if run.thinking { round_folder(run.job, run.round)? } else { slot_folder(engine.name(), &session.slot)? };
     let resumed = crate::runs::folder(run.job).ok().and_then(|runs| fs::read_to_string(runs.join(format!("round-{}.thread", run.round))).ok());
     let mut reader = engine.reader(resumed.as_deref(), &folder);
     let Followed::Ended(ending) = crate::runs::follow(run, leave, |line| reader.line(line, &mut progress))? else {
@@ -351,8 +380,11 @@ pub(super) fn finish(
         }
         return Ok(Some(spoken));
     }
-    if let (Some(thread), Some(file)) = (thread, thread_file(engine.name(), &session.slot)) {
-        let _ = fs::write(file, thread);
+    if let Some(thread) = thread {
+        if let Some(file) = thread_file(engine.name(), &session.slot) {
+            let _ = fs::write(file, &thread);
+        }
+        engine.committed(&session.slot, &folder, &thread);
     }
     if let Some(context) = session.offered.take() {
         session.seen = Some(context);
@@ -368,11 +400,14 @@ pub(super) fn forgot(session: &mut Session) -> bool {
     let Some(chosen) = chosen(&session.slot) else { return false };
     session.seen = None;
     session.offered = None;
-    if let Some(file) = chosen.ok().and_then(|chosen| thread_file(chosen.engine.name(), &session.slot)) {
-        let _ = fs::remove_file(file);
-    }
-    if let Ok(folder) = slot_folder(&session.slot) {
-        let _ = fs::remove_dir_all(folder);
+    if let Ok(chosen) = chosen {
+        if let Some(file) = thread_file(chosen.engine.name(), &session.slot) {
+            let _ = fs::remove_file(file);
+        }
+        chosen.engine.forgot(&session.slot);
+        if let Ok(folder) = slot_folder(chosen.engine.name(), &session.slot) {
+            let _ = fs::remove_dir_all(folder);
+        }
     }
     true
 }

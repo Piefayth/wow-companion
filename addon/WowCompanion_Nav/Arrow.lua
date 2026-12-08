@@ -272,6 +272,7 @@ end
 local DOING = { flight = "fly to %s", ride = "board", enter = "enter", bearing = "to mapped edge" } -- what is done where the walk ends
 
 WC.Saved("WowCompanion_Nav", "WowCompanionNavKnown")
+WC.Saved("WowCompanion_Nav", "WowCompanionNavTiming")
 local function knows(n) return WowCompanionNavKnown[n] == true end
 
 -- the way on the minimap and the world map (the pins capability's route, WowCompanion_Pins' Route.lua): from
@@ -507,7 +508,7 @@ end
 
 local function reset(a)
 	a.way, a.search, a.pending, a.compare, a.continue, a.looking, a.looker, a.paint, a.bearing = nil,nil,nil,nil,nil,nil,nil,nil,nil
-	a.challenge,a.replan = nil,nil
+	a.challenge,a.replan,a.footTry = nil,nil,nil
 	clearMap()
 end
 
@@ -544,7 +545,7 @@ local function restoreCharts(nodes)
 				end
 			end
 		end
-		if grew and aim and (aim.search or aim.way or aim.none) then flightsChanged() end
+		if grew and aim and (aim.search or aim.way or aim.none or aim.bearing) then flightsChanged() end
 		return true
 	end
 	if not read() then WC.Background(read) end
@@ -932,13 +933,21 @@ end
 -- steering. It may replace the itinerary only with a currently validated first fix.
 local function compare(a,way,candidate)
 	background(a,"compare",function(more,pace)
+		if a.pending ~= candidate then return end
 		local x,y,_,c = UnitPosition("player")
-		if not known(x,y,c) or c ~= way.c or not way.x or way.ax~=x or way.ay~=y then return end
+		if a.want or a.replan or a.way ~= way or not known(x,y,c) or c ~= way.c or not way.x then
+			if a.pending == candidate then a.pending = nil end
+			return
+		end
+		if way.ax~=x or way.ay~=y then return end
 		local here = {x=x,y=y,c=c,z=way.z,o=a.foot.o}
 		local ox,oy,left,water = way.hx,way.hy,way.left,way.wet
 		local k,tx,ty,hx,hy,rest,wet = along(candidate,here,more,pace)
 		local _,run,_,swim = GetUnitSpeed("player")
-		if not known(run,swim) or run<=0 or swim<=0 then return end
+		if not known(run,swim) or run<=0 or swim<=0 then
+			if a.pending == candidate then a.pending = nil end
+			return
+		end
 		local now = GetServerTime()
 		local wins
 		if k then
@@ -952,8 +961,16 @@ local function compare(a,way,candidate)
 		end
 		local n,w,_,cont = UnitPosition("player")
 		local _,r,_,s = GetUnitSpeed("player")
-		if not known(n,w,cont,r,s) or n~=x or w~=y or cont~=c or r~=run or s~=swim or (way.dock or candidate.dock) and GetServerTime()~=now then return end
 		if a.pending ~= candidate then return end
+		if a.want or a.replan or a.way ~= way or not known(n,w,cont,r,s) or cont~=c or r~=run or s~=swim then
+			a.pending = nil
+			return
+		end
+		if n~=x or w~=y or (way.dock or candidate.dock) and GetServerTime()~=now then
+			candidate.tries = (candidate.tries or 0) + 1
+			if candidate.tries >= 4 then a.pending = nil end
+			return
+		end
 		a.pending = nil
 		if wins then
 			publish(a,candidate,here,n,w,k,tx,ty,hx,hy,rest,wet)
@@ -1083,20 +1100,26 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 			steer(a)
 		end
 		if way and not changed then sailing(a,way,north,west,run,swim) end
-		if a.pending and not a.compare and way.x then compare(a,way,a.pending) end
+		if a.pending and (a.want or a.replan or a.run~=run or a.swim~=swim or not way) then a.pending = nil end
+		if a.pending and not a.compare and way and way.x and not changed then compare(a,way,a.pending) end
 		if not (a.search or a.continue or a.pending or a.compare) then
 			local reason
 			if a.want then reason="request"
 			elseif a.replan then reason="lost route"
 			elseif a.challenge then reason="compare trips"
 			elseif waiting then
-				if a.foot.o then reason="mapped footing"
+				if a.foot.o then a.footTry=nil; reason="mapped footing"
 				elseif not a.foot.c then
-					-- Unread is not unsupported. Load only the tile under the player on service.
-					background(a,"search",function()
-						local x,y,_,c=UnitPosition("player")
-						if known(x,y,c) and c==cont then foot(a,c,x,y,{}) end
-					end,true)
+					-- Unread is not unsupported. Load only the tile under the player on service,
+					-- at most once per cell so an unavailable walk part never spins per frame.
+					local tryKey = ("%d:%d:%d"):format(cont, math.floor(north / 32), math.floor(west / 32))
+					if a.footTry ~= tryKey then
+						a.footTry = tryKey
+						background(a,"search",function()
+							local x,y,_,c=UnitPosition("player")
+							if known(x,y,c) and c==cont then foot(a,c,x,y,{}) end
+						end,true)
+					end
 				end
 			elseif a.run~=run or a.swim~=swim then reason="speed"
 			elseif stopped and not way and a.none and a.x and WC.Travel and WC.Travel.SAMPLE and
@@ -1214,14 +1237,36 @@ frame:SetScript("OnEvent", function(_, event)
 		m = info.parentMapID
 	end
 	local grew
-	-- a node listed Unreachable is one Blizzard's flight map hides (FM_FlightPathDataProvider): not
-	-- flown to from here. Every one was saved as known, and the arrow sent the player to a master for a
-	-- flight to Cenarion Hold they did not have (the player, 2026-12-07); each map opened corrects the list.
-	for _, n in ipairs(m and C_TaxiMap.GetAllTaxiNodes(m) or {}) do
+	-- A node listed Unreachable is either undiscovered OR a genuinely known node in a
+	-- disconnected graph component (Blizzard's FM_FlightPathDataProvider marks both Unreachable).
+	-- Always record Current/Reachable as known; only clear a previously-known Unreachable node
+	-- if the flight graph directly connects it to a node reachable from this master (proving
+	-- it would have been Reachable if actually discovered).
+	local list = m and C_TaxiMap.GetAllTaxiNodes(m) or {}
+	local reachable, unreachable = {}, {}
+	for _, n in ipairs(list) do
 		if known(n.nodeID, n.state) then
-			local can = n.state == Enum.FlightPathState.Current or n.state == Enum.FlightPathState.Reachable or nil
-			if WowCompanionNavKnown[n.nodeID] ~= can then
-				WowCompanionNavKnown[n.nodeID], grew = can, true
+			if n.state == Enum.FlightPathState.Current or n.state == Enum.FlightPathState.Reachable then
+				reachable[n.nodeID] = true
+				if WowCompanionNavKnown[n.nodeID] ~= true then
+					WowCompanionNavKnown[n.nodeID], grew = true, true
+				end
+			elseif WowCompanionNavKnown[n.nodeID] then
+				unreachable[n.nodeID] = true
+			end
+		end
+	end
+	local flights = WC.Travel and WC.Travel.Data and WC.Travel.Data.flights
+	if flights and next(unreachable) then
+		for id in pairs(unreachable) do
+			local linked = false
+			for from in pairs(reachable) do
+				if (flights[from] and flights[from][id]) or (flights[id] and flights[id][from]) then
+					linked = true; break
+				end
+			end
+			if linked then
+				WowCompanionNavKnown[id], grew = nil, true
 			end
 		end
 	end

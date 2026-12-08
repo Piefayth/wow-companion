@@ -5,15 +5,18 @@ from collections import defaultdict
 from pathlib import Path
 import re
 import os
+import sys
 import time
 
-import auctions
-import harvest
-import itemdb
-import gamedata
-import market
-import recipes
-from data import eglink
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
+import auctions  # noqa: E402
+import eglink  # noqa: E402
+import harvest  # noqa: E402
+import itemdb  # noqa: E402
+import gamedata  # noqa: E402
+import market  # noqa: E402
+import recipes  # noqa: E402
 
 def derive(seen, crafts):
     rows = {i: dict(e) for i, e in seen.items()}

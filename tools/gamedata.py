@@ -57,7 +57,7 @@ def game_build():
 
 def bake_build():
     """A published catalog targets an active installed wowf build, never a remote latest."""
-    path = os.path.join(os.path.dirname(game.need()), ".build.info")
+    path = os.path.join(os.path.dirname(os.path.normpath(game.need())), ".build.info")
     with open(path, encoding="utf-8-sig") as f:
         keys = [c.partition("!")[0] for c in next(f).rstrip().split("|")]
         rows = [dict(zip(keys, line.rstrip().split("|"))) for line in f]

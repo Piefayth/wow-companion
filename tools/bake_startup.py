@@ -13,7 +13,6 @@ import sys
 import zlib
 from pathlib import Path
 from time import perf_counter
-import cbor2
 import luagame
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,7 +38,7 @@ def contract():
     reader, n = re.subn(r'(seed.format ~= ")[0-9a-f]{64}(")', r'\1VERSION\2',
                         (C/"Seed.lua").read_text(encoding="utf-8-sig"))
     assert n == 1
-    h.update(reader.encode()+b"\0"+(ROOT/"tools/startup_graph.lua").read_text().encode())
+    h.update(reader.encode()+b"\0"+(ROOT/"tools/startup_graph.lua").read_text(encoding="utf-8").encode())
     return h.hexdigest()
 
 
@@ -189,8 +188,9 @@ def verify(L, seed_source, source, original):
 
 
 def write(args):
+    import cbor2
     stamp = contract()
-    assert stamp in (C/"Seed.lua").read_text(), "fold contract changed; update Seed.lua and regenerate the checkpoint"
+    assert stamp in (C/"Seed.lua").read_text(encoding="utf-8-sig"), "fold contract changed; update Seed.lua and regenerate the checkpoint"
     L = luagame.runtime()
     g = L.globals()
     L.execute("Harvest={}; HarvestChecklist={}; Enum={UIMapType={Zone=3}}")
@@ -208,6 +208,7 @@ def write(args):
     if args.capture:
         capture(L,args.answers)
     maps = {}
+    build = locale = None
     for line in args.answers.read_text(encoding="utf-8-sig").splitlines():
         fields = line.split()
         if not fields:
@@ -224,6 +225,8 @@ def write(args):
             key = fields[1]+":"+fields[2]
             g.ZONES[key] = False if k=="f" else L.table_from(dict(zip(
                 ("map","x0","x1","y0","y1"),[int(fields[3]),*map(float,fields[4:])])))
+    if not build or not locale:
+        raise ValueError("Missing 'client BUILD LOCALE' line in map answers")
     L.execute("""local R=HarvestChecklist.Game
         function R.MapInfo(id) return assert(MAPS[id],"missing map "..tostring(id)) end
         function R.MapSize(id) local r=R.MapInfo(id); return r.w,r.h end""")
@@ -251,7 +254,7 @@ def write(args):
         end end
         return out end""")(args.map)
     nodes, links = Pages("nodes"), Pages("links")
-    n = L.execute((ROOT/"tools/startup_graph.lua").read_text())(snapshot,nodes.emit,links.emit)
+    n = L.execute((ROOT/"tools/startup_graph.lua").read_text(encoding="utf-8"))(snapshot,nodes.emit,links.emit)
     nodes.flush(); links.flush()
     chunks = dict(g.HarvestDB.chunks.items())
     keys = sorted(chunks)

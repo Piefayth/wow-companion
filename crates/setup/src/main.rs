@@ -94,9 +94,8 @@ struct Setup {
     meter: Meter,
     /// Claude Code's `claude` command, None when it is not on PATH
     claude: Option<Claude>,
-    /// Optional extra agent CLIs (`codex`, `agy`) on PATH
-    codex: Option<ExtraCli>,
-    agy: Option<ExtraCli>,
+    /// Optional extra agent CLIs (`codex`, `agy`) on PATH, probed off the UI thread
+    extra_clis: Arc<Mutex<ExtraClis>>,
     /// alias -> None while checking, Some(Ok) usable, Some(Err(why)) not
     agents: Arc<Mutex<Vec<(&'static str, Option<Result<(), String>>)>>>,
     /// output of doctor or the last save
@@ -193,8 +192,7 @@ impl Setup {
             mics: Vec::new(),
             meter: Meter::default(),
             claude: Claude::find(),
-            codex: ExtraCli::find("codex", Some(&["login", "status"])),
-            agy: ExtraCli::find("agy", None),
+            extra_clis: probe_extra_clis(),
             agents: Arc::new(Mutex::new(AGENT_MODELS.iter().map(|(alias, ..)| (*alias, None)).collect())),
             report: Arc::default(),
             talk: Arc::default(),
@@ -781,50 +779,60 @@ impl Setup {
                 ui.label(RichText::new("Other agent CLIs (optional)").strong().size(13.0));
                 if ui.small_button("Look again").clicked() {
                     self.claude = Claude::find();
-                    self.codex = ExtraCli::find("codex", Some(&["login", "status"]));
-                    self.agy = ExtraCli::find("agy", None);
+                    self.extra_clis = probe_extra_clis();
                 }
             });
-            match &self.codex {
-                None => {
-                    ui.label(
-                        RichText::new("Codex (GPT): not found on PATH. Install with `npm i -g @openai/codex`, run `codex login`, then click Look again.")
-                            .small()
-                            .color(look::MUTED),
-                    );
+            let (probing, codex, agy) = {
+                let state = self.extra_clis.lock().unwrap();
+                (state.probing, state.codex.clone(), state.agy.clone())
+            };
+            let named = |base: &str, version: &str| {
+                if version.is_empty() { base.to_string() } else { format!("{base} {version}") }
+            };
+            if probing {
+                ui.label(RichText::new("Checking for optional agent CLIs...").small().color(look::MUTED));
+            } else {
+                match &codex {
+                    None => {
+                        ui.label(
+                            RichText::new("Codex (GPT): not found on PATH. Install with `npm i -g @openai/codex`, run `codex login`, then click Look again.")
+                                .small()
+                                .color(look::MUTED),
+                        );
+                    }
+                    Some(cli) if cli.signed_in == Some(false) => {
+                        ui.colored_label(
+                            look::BAD,
+                            format!(
+                                "{} ({}) is signed out: run `codex login` in a terminal, then click Look again.",
+                                named("Codex (GPT)", &cli.version),
+                                cli.program.display()
+                            ),
+                        );
+                    }
+                    Some(cli) => {
+                        ui.label(
+                            RichText::new(format!("{}: {} (ready)", named("Codex (GPT)", &cli.version), cli.program.display()))
+                                .small()
+                                .color(look::GOOD),
+                        );
+                    }
                 }
-                Some(cli) if cli.signed_in == Some(false) => {
-                    ui.colored_label(
-                        look::BAD,
-                        format!(
-                            "Codex (GPT) {} ({}) is signed out: run `codex login` in a terminal, then click Look again.",
-                            cli.version,
-                            cli.program.display()
-                        ),
-                    );
-                }
-                Some(cli) => {
-                    ui.label(
-                        RichText::new(format!("Codex (GPT) {}: {} (ready)", cli.version, cli.program.display()))
-                            .small()
-                            .color(look::GOOD),
-                    );
-                }
-            }
-            match &self.agy {
-                None => {
-                    ui.label(
-                        RichText::new("Agy (Gemini): not found on PATH. Install the Antigravity CLI (`agy`) and sign in, then click Look again.")
-                            .small()
-                            .color(look::MUTED),
-                    );
-                }
-                Some(cli) => {
-                    ui.label(
-                        RichText::new(format!("Agy (Gemini) {}: {} (found)", cli.version, cli.program.display()))
-                            .small()
-                            .color(look::GOOD),
-                    );
+                match &agy {
+                    None => {
+                        ui.label(
+                            RichText::new("Agy (Gemini): not found on PATH. Install the Antigravity CLI (`agy`) and sign in, then click Look again.")
+                                .small()
+                                .color(look::MUTED),
+                        );
+                    }
+                    Some(cli) => {
+                        ui.label(
+                            RichText::new(format!("{}: {} (found)", named("Agy (Gemini)", &cli.version), cli.program.display()))
+                                .small()
+                                .color(look::GOOD),
+                        );
+                    }
                 }
             }
             ui.label(
@@ -1726,10 +1734,33 @@ impl Claude {
 
 /// An optional extra agent CLI (`codex`, `agy`) on PATH, its version, and whether
 /// a local auth check succeeded (None when no local check is run).
+#[derive(Clone)]
 struct ExtraCli {
     program: PathBuf,
     version: String,
     signed_in: Option<bool>,
+}
+
+#[derive(Default)]
+struct ExtraClis {
+    probing: bool,
+    codex: Option<ExtraCli>,
+    agy: Option<ExtraCli>,
+}
+
+fn probe_extra_clis() -> Arc<Mutex<ExtraClis>> {
+    let state = Arc::new(Mutex::new(ExtraClis { probing: true, codex: None, agy: None }));
+    let slot = Arc::clone(&state);
+    thread::spawn(move || {
+        let codex = ExtraCli::find("codex", Some(&["login", "status"]));
+        let agy = ExtraCli::find("agy", None);
+        if let Ok(mut guard) = slot.lock() {
+            guard.codex = codex;
+            guard.agy = agy;
+            guard.probing = false;
+        }
+    });
+    state
 }
 
 impl ExtraCli {

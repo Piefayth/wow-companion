@@ -3041,7 +3041,10 @@ do
 	holds("a bid, short of gold", "place", function() GOLD = 1 end, "Gold", function() GOLD = 100000 end)
 	-- Neither an absent auctioneer nor combat can turn an errand into a shopping shortcut.
 	into("errands")
+	local wasCount = C_Item.GetItemCount
+	C_Item.GetItemCount = function(id) return id == 2318 and 3 or wasCount(id) end
 	holds("an errand, away", "errand:4", function() OPEN = nil end, "Not here", function() OPEN = "Horde" end)
+	C_Item.GetItemCount = wasCount
 	FIGHT = true
 	local buyErr = at("errand:2")
 	assert(not buyErr.go and not tool.PressOf(buyErr),"fight armed a buy or redirected to the shop")
@@ -3548,6 +3551,8 @@ tool:Home()
 click("errands")
 LOOK, NOLOOKS, LOOKING=nil,true,nil
 before=#PRESSED
+local savedCount = C_Item.GetItemCount
+C_Item.GetItemCount = function(id) return id == 2318 and 3 or savedCount(id) end
 click("errand:4")
 assert(LOOKING and #PRESSED==before, "cold post must read, not post")
 NOLOOKS=nil
@@ -3559,6 +3564,7 @@ assert(#PRESSED==before,"changed deposit submitted")
 tool:Draw();post=errandButton("Post")
 down(post);release(post)
 assert(#PRESSED==before+1 and PRESSED[#PRESSED]=="L2318:3:100:2" and PRESSING==4,"one click on the repriced post")
+C_Item.GetItemCount = savedCount
 -- A custom errand has no unrestricted item order. Its existing macro is armed
 -- only on the matching physical release, never when the row or button appears.
 do

@@ -192,7 +192,8 @@ return function(t)
 		e.done.posted, e.press = {item=2318,count=3,got=1}, {macro="/run WCAHPost(2318,3,100,2)"}
 		local warm, reads, sent = false, 0, 0
 		local trade = WC.Trade
-		local quote, post = trade.PostQuote, trade.Post
+		local quote, post, getCount = trade.PostQuote, trade.Post, C_Item.GetItemCount
+		C_Item.GetItemCount = function(id) return id == 2318 and 2 or getCount(id) end
 		trade.PostQuote = function(_,_,_,_,read)
 			if warm then return "Ready", 23, "L2318" end
 			if read then reads = reads+1 end
@@ -216,7 +217,7 @@ return function(t)
 		end
 		gesture(.1); assert(sent==0)
 		gesture(1); assert(sent==1)
-		trade.PostQuote,trade.Post=quote,post
+		trade.PostQuote,trade.Post,C_Item.GetItemCount=quote,post,getCount
 		e.done.posted,e.press=nil,nil
 		t:Draw()
 	end

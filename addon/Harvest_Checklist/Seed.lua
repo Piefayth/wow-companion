@@ -3,7 +3,7 @@ local C = HarvestChecklist
 function C.SeedReader(queue, before, mark)
 	local seed = C.StartupSeed
 	C.StartupSeed = nil
-	if not HarvestDB or type(seed) ~= "table" or seed.format ~= "ff95d77d0d66beeac62d5f83071a66af95fb46ac60d67a6e8e037df5eaba94a6" or seed.install ~= HarvestDB.install or type(seed.cut) ~= "number" or seed.cut > before
+	if not HarvestDB or type(seed) ~= "table" or seed.format ~= "9414bee6d32ad98cc0783026e2411a483be497cf9a803256cb6c72172e804caf" or seed.install ~= HarvestDB.install or type(seed.cut) ~= "number" or seed.cut > before
 		or select(2, GetBuildInfo()) ~= seed.build or GetLocale() ~= seed.locale then return end
 	local spent, stage = nil, "prefix"
 	local function phase(name) stage = name; mark(name) end

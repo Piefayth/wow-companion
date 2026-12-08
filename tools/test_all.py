@@ -12,6 +12,7 @@ A check that cannot run here is skipped with its reason said (a missing package,
 UI source not cloned, no cargo), never silently; a skip is not a pass and the line says so.
 The exit code is 1 when any check failed. The release workflow runs this before it builds.
 """
+import ast
 import concurrent.futures
 import glob
 import importlib.util
@@ -33,18 +34,48 @@ TOTAL_GB = 8  # every check together (each at most guard.PROCESS_GB)
 NEEDS = {"lupa": "lupa", "numpy": "numpy", "scipy": "scipy"}
 
 
-def missing(path):
-    """The packages a Python file imports that this Python lacks."""
-    text = open(path, encoding="utf-8", errors="replace").read()
-    out = []
-    for module in NEEDS:
-        if (f"import {module}" in text or f"from {module}" in text) and importlib.util.find_spec(module) is None:
-            out.append(NEEDS[module])
-    if ("import test_walk" in text or "from test_walk" in text):
-        for module in ("numpy", "scipy"):
-            if module not in out and importlib.util.find_spec(module) is None:
-                out.append(module)
-    return out
+def _module_imports(path, cache={}):
+    if path not in cache:
+        names = set()
+        try:
+            tree = ast.parse(open(path, encoding="utf-8-sig", errors="replace").read())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for a in node.names:
+                        names.add(a.name.split(".")[0])
+                        if "." in a.name:
+                            names.add(a.name)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    names.add(node.module.split(".")[0])
+                    names.add(node.module)
+        except (OSError, SyntaxError):
+            pass
+        cache[path] = names
+    return cache[path]
+
+
+def transitive_imports(path):
+    """All module names transitively imported by a Python file across local tools/ modules."""
+    seen, seen_paths, queue = set(), set(), [os.path.abspath(path)]
+    while queue:
+        cur = queue.pop()
+        if cur in seen_paths:
+            continue
+        seen_paths.add(cur)
+        for name in _module_imports(cur):
+            seen.add(name)
+            rel = name.replace(".", os.sep) + ".py"
+            for base in (HERE, os.path.join(HERE, "data"), os.path.join(HERE, "nav")):
+                cand = os.path.join(base, rel)
+                if os.path.isfile(cand) and cand not in seen_paths:
+                    queue.append(cand)
+    return seen
+
+
+def missing(path, imports=None):
+    """The packages a Python file transitively imports that this Python lacks."""
+    imps = transitive_imports(path) if imports is None else imports
+    return [NEEDS[m] for m in NEEDS if m in imps and importlib.util.find_spec(m) is None]
 
 
 def checks():
@@ -55,10 +86,11 @@ def checks():
         name = os.path.basename(path)[:-3]
         if name == "test_all":  # this runner itself
             continue
-        lacks = missing(path)
+        imps = transitive_imports(path)
+        lacks = missing(path, imps)
         why = lacks and "needs " + ", ".join(lacks)
         # the game's stand-ins know its frames' methods from Blizzard's UI source
-        if not why and not game.UI_SOURCE and "import luagame" in open(path, encoding="utf-8", errors="replace").read():
+        if not why and not game.UI_SOURCE and "luagame" in imps:
             why = game.UI_SOURCE_MISSING
         out.append((name, py + [path], why))
     out.append(("luacheck", py + [os.path.join(HERE, "luacheck.py")], None))

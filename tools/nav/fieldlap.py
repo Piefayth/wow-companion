@@ -1,4 +1,4 @@
-"""Read Pietra's saved joint field lap; archive immutable raw evidence and a portable CSV.
+"""Read a saved joint field lap; archive immutable raw evidence and a portable CSV.
     python -I tools/nav/fieldlap.py [path to WowCompanion_Preferences.lua] [--out directory]
 Reports sampled HUD availability and disagreement, not passability or a parity verdict.
 """
@@ -42,7 +42,7 @@ def terrain_gradient(n,w,quads):
     size=1600/3
     cell=size/128
     u,v=(n%size)/cell,(w%size)/cell
-    i,j=int(u),int(v)
+    i,j=min(int(u),127),min(int(v),127)
     a,b=u-i,v-j
     outer,inner,there,_=quads
     if not there[i,j]: return None
@@ -86,8 +86,8 @@ def main():
     parser.add_argument('--out',type=Path,default=Path(game.HOME)/'fieldlaps')
     parser.add_argument('--slope',action='store_true',help='latest slope trial, with actual client terrain (developer Python)')
     args=parser.parse_args()
-    saves=[args.save] if args.save else list(Path(game.need()).glob('WTF/Account/*/*/Pietra-Fayth/SavedVariables/WowCompanion_Preferences.lua'))
-    if not saves: sys.exit('No saved Pietra lap yet. Reload or log out after the walk.')
+    saves=[args.save] if args.save else list(Path(game.need()).glob('WTF/Account/*/*/*/SavedVariables/WowCompanion_Preferences.lua'))
+    if not saves: sys.exit('No saved field lap yet. Reload or log out after the walk.')
     raw=max(saves,key=lambda p:p.stat().st_mtime).read_bytes()
     text=raw.decode('utf-8-sig')
     key='WCSlopeLog' if args.slope else 'WCLapLog'
@@ -96,6 +96,7 @@ def main():
     data=lua_table(text,m.end())
     fields=FIELDS
     if args.slope:
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
         import build
         data=data[-1]
         storage,_=build.setup(1)

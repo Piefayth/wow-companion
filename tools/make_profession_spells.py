@@ -139,15 +139,15 @@ def main():
                 indexes[index].setdefault(i, []).append(spell)
         indexes["LineRecipes"].setdefault(spells[spell], []).append(spell)
         if spell in witnesses:
-            fields.append(json.dumps("; ".join(sorted(witnesses[spell]))))
+            fields.append(json.dumps("; ".join(sorted(witnesses[spell])), ensure_ascii=False))
         rows.append("\t[%d] = {%s}," % (spell, ",".join(fields)))
     rows.append("}")
     if set(official) - retained:
         raise ValueError("Missing official recipe identity; review for this build")
-    rows.append("HarvestChecklist.RecipeNoticeSource = " + json.dumps(notices["source"]))
+    rows.append("HarvestChecklist.RecipeNoticeSource = " + json.dumps(notices["source"], ensure_ascii=False))
     rows.append("HarvestChecklist.RecipeNotices = {")
     for spell,r in sorted(official.items()):
-        rows.append("\t[%d] = {%s}," % (spell, ",".join(json.dumps(v) for v in (r["date"],r.get("lesson")) if v)))
+        rows.append("\t[%d] = {%s}," % (spell, ",".join(json.dumps(v, ensure_ascii=False) for v in (r["date"],r.get("lesson")) if v)))
     rows.append("}")
     indexes.update(RecipePatterns=teachers, RecipeTrainers={s:sorted(trainers[s]) for s in sorted(retained) if trainers.get(s)})
     for key, index in indexes.items():

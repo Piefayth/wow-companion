@@ -53,24 +53,46 @@ def claude(exe):
     out = run(exe, "-p", "--no-session-persistence", "--strict-mcp-config", "--verbose", "--input-format",
               "stream-json", "--output-format", "stream-json", data=json.dumps(req) + "\n")
     for line in out.splitlines():
-        msg = json.loads(line)
-        if msg.get("type") == "control_response" and msg["response"].get("request_id") == "quota":
-            limits = msg["response"].get("response", {}).get("rate_limits") or {}
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(msg, dict) or msg.get("type") != "control_response":
+            continue
+        resp = msg.get("response")
+        if isinstance(resp, dict) and resp.get("request_id") == "quota":
+            inner = resp.get("response") if isinstance(resp.get("response"), dict) else {}
+            limits = inner.get("rate_limits") if isinstance(inner.get("rate_limits"), dict) else {}
             result = {}
             for key, k in (("five", "five_hour"), ("week", "seven_day")):
-                w = limits.get(k) or {}
+                w = limits.get(k)
+                if not isinstance(w, dict):
+                    w = {}
                 result[key] = left(w.get("utilization"))
                 result[key + "Reset"] = epoch(w.get("resets_at"))
             return result
     return {}
 
 
+def resolve_codex_exe(exe):
+    path = Path(exe)
+    if path.suffix.lower() != ".cmd":
+        return exe
+    base = path.parent / "node_modules"
+    for pattern in (
+        "@openai/codex/node_modules/@openai/codex-win32-*/vendor/*/bin/codex.exe",
+        "@openai/codex-win32-*/vendor/*/bin/codex.exe",
+    ):
+        found = next(base.glob(pattern), None)
+        if found:
+            return str(found)
+    return exe
+
+
 def codex(exe):
     # npm on Windows installs a .cmd launcher. Use its native executable so EOF
     # and the deadline close this read-only RPC session, not just the launcher.
-    if Path(exe).suffix.lower() == ".cmd":
-        root = Path(exe).parent / "node_modules/@openai/codex"
-        exe, = root.glob("node_modules/@openai/codex-win32-*/vendor/*/bin/codex.exe")
+    exe = resolve_codex_exe(exe)
     with subprocess.Popen([exe, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, encoding="utf-8",
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
@@ -82,20 +104,30 @@ def codex(exe):
         def rpc(i, method, params):
             send(dict(method=method, id=i, params=params))
             for line in proc.stdout:
-                msg = json.loads(line)
-                if msg.get("id") == i:
-                    return msg["result"]
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(msg, dict) and msg.get("id") == i:
+                    res = msg.get("result")
+                    if not isinstance(res, dict):
+                        raise ValueError("RPC returned non-object result")
+                    return res
             raise ValueError("RPC ended")
         try:
             home = rpc(1, "initialize", {"clientInfo": {"name": "wow-companion", "version": "1"}})["codexHome"]
             send({"method": "initialized"})
-            limits = rpc(2, "account/rateLimits/read", {})["rateLimits"]
+            limits = rpc(2, "account/rateLimits/read", {}).get("rateLimits")
+            if not isinstance(limits, dict):
+                limits = {}
         finally:
             timer.cancel()
             proc.kill()
     result = {}
-    for w in [limits.get("primary"), limits.get("secondary")]:
-        key = {300: "five", 10080: "week"}.get((w or {}).get("windowDurationMins"))
+    for w in (limits.get("primary"), limits.get("secondary")):
+        if not isinstance(w, dict):
+            continue
+        key = {300: "five", 10080: "week"}.get(w.get("windowDurationMins"))
         if key:
             result[key] = left(w.get("usedPercent"))
             result[key + "Reset"] = epoch(w.get("resetsAt"))
@@ -187,9 +219,16 @@ def agy_context(sessions, thread_file):
 
 
 def agy(exe):
-    groups = json.loads(run(exe, "usage", "--json"))["command"]["data"]["groups"]
-    return {b["id"]: (percent(b["remaining_fraction"] * 100), epoch(b.get("reset_time"))) for g in groups for b in g["buckets"]
-            if type(b.get("remaining_fraction")) in (float, int)}
+    doc = json.loads(run(exe, "usage", "--json"))
+    groups = (((doc if isinstance(doc, dict) else {}).get("command") or {}).get("data") or {}).get("groups") or []
+    out = {}
+    for g in groups:
+        if not isinstance(g, dict):
+            continue
+        for b in g.get("buckets") or []:
+            if isinstance(b, dict) and b.get("id") and type(b.get("remaining_fraction")) in (float, int):
+                out[b["id"]] = (percent(b["remaining_fraction"] * 100), epoch(b.get("reset_time")))
+    return out
 
 
 def collect(directory, slots, programs):
@@ -203,7 +242,7 @@ def collect(directory, slots, programs):
             data = reader(programs[engine])
             if engine == "codex":
                 data, sessions = data
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as err:
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError) as err:
             print(f"quota: {engine}: {type(err).__name__}", file=sys.stderr)
             data = None
             if engine == "codex":
@@ -211,10 +250,11 @@ def collect(directory, slots, programs):
         for slot, model in picked:
             vals = (data or {}).copy()
             if engine == "agy":
-                pool = {"gemini": "gemini", "claude": "3p", "gpt": "3p"}.get(model.partition("-")[0])
+                prefix = (model or "").strip().lower().partition("-")[0]
+                pool = {"": "gemini", "gemini": "gemini", "claude": "3p", "gpt": "3p"}.get(prefix)
                 vals = {}
                 for k, suffix in (("five", "5h"), ("week", "weekly")):
-                    if bucket := (data or {}).get(f"{pool}-{suffix}"):
+                    if pool and (bucket := (data or {}).get(f"{pool}-{suffix}")):
                         vals[k], vals[k + "Reset"] = bucket
             if engine in ("agy", "codex") and sessions is not None:
                 suffix = "" if slot == "main" else "-" + slot

@@ -1869,6 +1869,7 @@ function Style.SlotGrid(parent)
 		local function press(terms)
 			disarm()
 			if terms and terms == token() then grid.onCell(i) end
+			if c:IsMouseOver() then c.drop = token() end
 		end
 		c:SetScript("OnClick", function(_, button) if button == "LeftButton" then press(c.down) end end)
 		c:RegisterForDrag("LeftButton")

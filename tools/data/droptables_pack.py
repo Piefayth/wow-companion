@@ -103,12 +103,14 @@ def reduce(shared, beta_mobs):
         unplaced = {}
         for mp, n in (source.get("maps") or {}).items():
             if not (source.get("cells") or {}).get(mp):
-                if n <= 0 or maps.get(mp, 0) < n:
+                if n <= 0 or maps.get(mp, 0) + 1e-6 < n:
                     raise ValueError(f"{npc}: beta map {mp} count inconsistent with pinned aggregate")
                 unplaced[mp] = n
-                maps[mp] -= n
-                if not maps[mp]:
+                rem = maps[mp] - n
+                if rem <= 1e-6:
                     del maps[mp]
+                else:
+                    maps[mp] = rem
         beta = round(corpses(frm[BETA])) if BETA in frm else 0
         total = round(sum(corpses(v) for v in frm.values()))
         mobs[npc] = "\t".join([str(m.get("minLevel", "")), str(m.get("maxLevel", "")),

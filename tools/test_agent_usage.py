@@ -69,6 +69,68 @@ class UsageTest(unittest.TestCase):
         for value in (None, "", 0, "not a timestamp", "2026-12-13"):
             self.assertIsNone(u.epoch(value))
 
+    def test_agy_default_and_mixed_case_model_pool(self):
+        slots = [("main", "agy", ""), ("l1", "agy", "Gemini-4-Neon-High"), ("l2", "agy", "Claude-Opus")]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            with patch.object(u, "agy", return_value={"gemini-5h": (80, 111), "gemini-weekly": (60, 222), "3p-5h": (40, 333)}):
+                rows = {r["slot"]: r for r in u.collect(path, slots, dict.fromkeys(("codex", "agy", "claude"), "cli"))}
+        self.assertEqual((rows[""]["five"], rows[""]["week"]), (80, 60))
+        self.assertEqual((rows["l1"]["five"], rows["l1"]["week"]), (80, 60))
+        self.assertEqual(rows["l2"]["five"], 40)
+
+    def test_real_parsers_handle_non_json_and_nulls(self):
+        claude_stdout = "\n".join([
+            "warning: non-json banner",
+            "null",
+            json.dumps({"type": "control_response", "response": None}),
+            json.dumps({
+                "type": "control_response",
+                "response": {
+                    "request_id": "quota",
+                    "response": {
+                        "rate_limits": {
+                            "five_hour": {"utilization": 25.4, "resets_at": "2026-12-13T19:41:37Z"},
+                            "seven_day": None,
+                        }
+                    },
+                },
+            }),
+        ])
+        with patch.object(u, "run", return_value=claude_stdout):
+            got = u.claude("claude")
+        self.assertEqual(got["five"], 75)
+        self.assertEqual(got["fiveReset"], u.epoch("2026-12-13T19:41:37Z"))
+        self.assertIsNone(got["week"])
+
+        agy_stdout = json.dumps({
+            "command": {
+                "data": {
+                    "groups": [
+                        {"buckets": [
+                            {"id": "gemini-5h", "remaining_fraction": 0.42, "reset_time": "2026-12-13T19:41:37Z"},
+                            {"id": "bad", "remaining_fraction": None},
+                        ]},
+                        None,
+                    ]
+                }
+            }
+        })
+        with patch.object(u, "run", return_value=agy_stdout):
+            buckets = u.agy("agy")
+        self.assertEqual(buckets["gemini-5h"], (42, u.epoch("2026-12-13T19:41:37Z")))
+        self.assertNotIn("bad", buckets)
+
+    def test_hoisted_codex_cmd_resolution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cmd = root / "codex.cmd"
+            cmd.write_text("@echo off\n", encoding="utf-8")
+            hoisted = root / "node_modules/@openai/codex-win32-x64/vendor/x86_64/bin/codex.exe"
+            hoisted.parent.mkdir(parents=True)
+            hoisted.write_bytes(b"MZ")
+            self.assertEqual(Path(u.resolve_codex_exe(str(cmd))), hoisted)
+
 
 if __name__ == "__main__":
     unittest.main()
