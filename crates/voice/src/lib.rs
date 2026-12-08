@@ -16,14 +16,13 @@ use std::{
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::TryRecvError,
-        Arc, Mutex,
+        Mutex,
     },
     thread,
     time::{Duration, Instant},
 };
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+use whisper_rs::{WhisperContext, WhisperContextParameters};
 
 use wow_companion_pad::{self as pad, Pad};
 

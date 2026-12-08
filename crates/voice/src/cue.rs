@@ -1,6 +1,8 @@
 //! The audible cues (off by default: feedback is rumble).
 
-use super::*;
+use std::{io, thread, time::Duration};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 // A sine wave at full scale is far louder than music at the same nominal level, and
 // a headset in hands-free mode has its own gain on top. Start very quiet; `volume=`

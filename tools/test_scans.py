@@ -15,6 +15,11 @@ import shutil
 import sys
 import tempfile
 
+# keep game.PACKAGES from the real LOCALAPPDATA in reach before redirecting LOCALAPPDATA to a temp dir
+_real_packages = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "python", "%d.%d" % sys.version_info[:2])
+if os.path.isdir(_real_packages) and _real_packages not in sys.path:
+    sys.path.append(_real_packages)
+
 HOME = tempfile.mkdtemp(prefix="wc-scans-")
 os.environ["LOCALAPPDATA"] = HOME
 os.environ.pop("WC_MARKET_AS_OF", None)

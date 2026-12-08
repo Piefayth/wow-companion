@@ -1,8 +1,11 @@
 //! Whisper: the prompt, a clip's transcription, and its echoes and phantoms.
 
-use super::*;
+use std::{io, time::Duration};
 
-pub(crate) const WHISPER_RATE: u32 = 16_000;
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+
+use crate::mic::WHISPER_RATE;
+
 // below this there is no speech, just the click of the chord being released
 pub(crate) const MINIMUM_CLIP: Duration = Duration::from_millis(250);
 // Whisper has never heard of Hearthstone or Shadowstep and will cheerfully write

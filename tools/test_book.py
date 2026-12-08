@@ -66,10 +66,10 @@ import re
 import random
 import sys
 
-from lupa import lua51
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import game  # noqa: E402, F401
+from lupa import lua51  # noqa: E402
 import harness_checklist as tc  # noqa: E402 (the record generator, plain, to_lua)
 
 ADDON = os.path.join(HERE, "..", "addon", "Harvest_Checklist")

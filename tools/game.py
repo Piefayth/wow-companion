@@ -32,7 +32,10 @@ import os
 import re
 import sys
 
-import guard  # noqa: F401 (every tool contained: a memory limit and below-normal priority)
+_TOOLS = os.path.dirname(os.path.abspath(__file__))
+if _TOOLS not in sys.path:
+    sys.path.insert(0, _TOOLS)
+import guard  # noqa: E402, F401 (every tool contained: a memory limit and below-normal priority)
 
 HOME = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
 SETTINGS = os.path.join(HOME, "settings.toml")
@@ -207,7 +210,8 @@ def lacking():
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "requirements.txt")
     wanted = [line.strip() for line in open(path, encoding="utf-8") if line.strip() and not line.startswith("#")]
     out = []
-    for name in wanted:
+    for spec in wanted:
+        name = re.split(r"[<>=!~;\s\[]", spec, 1)[0]
         try:
             importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:

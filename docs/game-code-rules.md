@@ -2,9 +2,9 @@
 
 Every addon and module of ours, and every `lua` step an agent writes, follows these.
 Measured in this game, each with its date; the whole taint model is in
-`docs/taint-model.md`. The stories (`docs/history.md`), proposals, modules, tests and
-Simple Controller addons named below are in the source repository only, not in a
-release: a rule here stands without them.
+`docs/taint-model.md`. The stories (`docs/history.md`), proposals, modules, tests,
+`tools/check_deps.py` and Simple Controller addons named below are in the source
+repository only, not in a release: a rule here stands without them.
 
 - **Never write Lua state into Blizzard's frames (fields, scripts, functions),
   open their windows from code, or replace their globals.** That taints them, and

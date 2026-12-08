@@ -21,10 +21,16 @@ foreach ($file in $shipped) {
         '^integrations/' { "Integrations" }
         '^docs/' { "Docs" }
         '^tools/' { "Tools" }
-        '^(src|crates)/|^Cargo\.(toml|lock)$' { "Source" }
+        '^(src|crates)/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$' { "Source" }
         default { "Other" }
     }
     $groups[$group] += $file
+}
+
+function Sort-Ordinal([string[]] $Items) {
+    $copy = [string[]]@($Items)
+    [Array]::Sort($copy, [System.StringComparer]::Ordinal)
+    $copy
 }
 
 $lines = [System.Collections.Generic.List[string]]::new()
@@ -37,7 +43,7 @@ $lines.Add("and their DLLs, and the empty folders player/ and models/.")
 $lines.Add("")
 $lines.Add("## Addons ($($addons.Count))")
 $lines.Add("")
-foreach ($name in $addons.Keys | Sort-Object -CaseSensitive) {
+foreach ($name in Sort-Ordinal @($addons.Keys)) {
     $notes = Get-Content -Encoding UTF8 (Join-Path $root "addon\$name\$name.toc") |
         Where-Object { $_.StartsWith("## Notes:") } | ForEach-Object { $_.Substring("## Notes:".Length).Trim() }
     $count = $addons[$name]
@@ -47,6 +53,6 @@ foreach ($group in $groups.Keys) {
     $lines.Add("")
     $lines.Add("## $group ($($groups[$group].Count))")
     $lines.Add("")
-    foreach ($file in $groups[$group]) { $lines.Add("- $file") }
+    foreach ($file in Sort-Ordinal $groups[$group]) { $lines.Add("- $file") }
 }
 [System.IO.File]::WriteAllText($Out, ($lines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))

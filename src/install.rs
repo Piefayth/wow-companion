@@ -377,19 +377,22 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
-    /// The release script runs only when a release is made, so a mistake in it
-    /// waits there unseen: parse it.
+    /// The release scripts run only when a release is made, so a mistake in them
+    /// waits there unseen: parse every packaging/*.ps1 script.
     #[cfg(windows)]
     #[test]
     fn the_release_script_parses() {
-        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging").join("package.ps1");
-        let check = format!(
-            "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('{}', [ref]$null, [ref]$e); \
-             if ($e) {{ $e | ForEach-Object {{ $_.Message }}; exit 1 }}",
-            script.display()
-        );
-        let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &check]).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging");
+        for name in ["addons.ps1", "shipped.ps1", "index.ps1", "package.ps1"] {
+            let script = dir.join(name);
+            let check = format!(
+                "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('{}', [ref]$null, [ref]$e); \
+                 if ($e) {{ $e | ForEach-Object {{ $_.Message }}; exit 1 }}",
+                script.display()
+            );
+            let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &check]).output().unwrap();
+            assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stdout));
+        }
     }
 
     /// The build id changes with any byte or name of the installed files and with
@@ -485,8 +488,9 @@ mod tests {
         );
     }
 
-    /// Every tool the agents' rules name (`<name>.py` in agent/ and integrations/), and
-    /// every tool one of those imports, ships.
+    /// Every tool the agents' rules name (`<name>.py` in agent/ and integrations/), every
+    /// tool the companion or setup window runs (`src/` and `crates/`), and every tool any
+    /// of those imports (including `tools/data/*.py` and multi-module imports), ships.
     #[cfg(windows)]
     #[test]
     fn the_release_ships_every_tool_the_agents_run() {
@@ -502,7 +506,13 @@ mod tests {
         let tools = root.join("tools");
         let is_tool = |name: &str| !name.is_empty() && tools.join(format!("{name}.py")).is_file();
         let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let path_char = |c: char| word(c) || c == '/';
         let mut wanted: Vec<String> = Vec::new();
+        let add = |wanted: &mut Vec<String>, name: &str| {
+            if is_tool(name) && !wanted.iter().any(|seen| seen == name) {
+                wanted.push(name.to_string());
+            }
+        };
         for dir in ["agent", "integrations"] {
             for entry in fs::read_dir(root.join(dir)).unwrap().flatten() {
                 let text = fs::read_to_string(entry.path()).unwrap();
@@ -510,31 +520,80 @@ mod tests {
                     if text[at + 3..].starts_with(word) {
                         continue;
                     }
-                    let start = text[..at].rfind(|c: char| !word(c)).map_or(0, |i| i + 1);
-                    let name = &text[start..at];
-                    if is_tool(name) && !wanted.iter().any(|seen| seen == name) {
-                        wanted.push(name.to_string());
+                    let start = text[..at].rfind(|c: char| !path_char(c)).map_or(0, |i| i + 1);
+                    let candidate = text[start..at].strip_prefix("tools/").unwrap_or(&text[start..at]);
+                    add(&mut wanted, candidate);
+                }
+            }
+        }
+        // scan Rust runtime code (src/ and crates/, skipping // comments and #[cfg(test)] blocks)
+        // for quoted tool filenames passed to tool("..."), tools/..., or .join("...py")
+        let mut rs_dirs = vec![root.join("src")];
+        for entry in fs::read_dir(root.join("crates")).unwrap().flatten() {
+            let src = entry.path().join("src");
+            if src.is_dir() {
+                rs_dirs.push(src);
+            }
+        }
+        while let Some(dir) = rs_dirs.pop() {
+            for entry in fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    rs_dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = fs::read_to_string(&path).unwrap();
+                    let body = text.split("#[cfg(test)]").next().unwrap_or(&text);
+                    for line in body.lines() {
+                        let code = line.split("//").next().unwrap_or(line);
+                        for (at, _) in code.match_indices(".py\"") {
+                            let before = &code[..at];
+                            if let Some(q) = before.rfind('"') {
+                                let raw = &before[q + 1..];
+                                let candidate = raw.strip_prefix("tools/").unwrap_or(raw);
+                                add(&mut wanted, candidate);
+                            }
+                        }
                     }
                 }
             }
         }
         let mut at = 0;
         while at < wanted.len() {
-            let source = fs::read_to_string(tools.join(format!("{}.py", wanted[at]))).unwrap();
+            let current = wanted[at].clone();
+            let current_dir = current.rsplit_once('/').map(|(d, _)| d);
+            let source = fs::read_to_string(tools.join(format!("{current}.py"))).unwrap();
             for line in source.lines().map(str::trim_start) {
-                let module = line
-                    .strip_prefix("import ")
-                    .or_else(|| line.strip_prefix("from ").filter(|rest| rest.contains(" import ")))
-                    .and_then(|rest| rest.split(|c: char| !word(c)).next())
-                    .unwrap_or_default();
-                if is_tool(module) && !wanted.iter().any(|seen| seen == module) {
-                    wanted.push(module.to_string());
+                let line = line.split('#').next().unwrap_or(line).trim();
+                if let Some(rest) = line.strip_prefix("import ") {
+                    for part in rest.split(',') {
+                        let item = part.trim().split_whitespace().next().unwrap_or_default().replace('.', "/");
+                        if is_tool(&item) {
+                            add(&mut wanted, &item);
+                        } else if let Some(dir) = current_dir {
+                            add(&mut wanted, &format!("{dir}/{item}"));
+                        }
+                    }
+                } else if let Some(rest) = line.strip_prefix("from ") {
+                    if let Some((pkg, imported)) = rest.split_once(" import ") {
+                        let pkg_path = pkg.trim().replace('.', "/");
+                        if is_tool(&pkg_path) {
+                            add(&mut wanted, &pkg_path);
+                        } else if let Some(dir) = current_dir {
+                            add(&mut wanted, &format!("{dir}/{pkg_path}"));
+                        }
+                        for part in imported.split(',') {
+                            let sym = part.trim().split_whitespace().next().unwrap_or_default();
+                            if !sym.is_empty() && sym.chars().all(word) {
+                                add(&mut wanted, &format!("{pkg_path}/{sym}"));
+                            }
+                        }
+                    }
                 }
             }
             at += 1;
         }
         let missing: Vec<&String> = wanted.iter().filter(|name| !shipped.contains(&format!("tools/{name}.py"))).collect();
-        assert!(missing.is_empty(), "the agents run these tools, which do not ship: {missing:?}");
+        assert!(missing.is_empty(), "the agents or companion run these tools, which do not ship: {missing:?}");
     }
 
     /// Every file under `dir`, relative to it, sorted.

@@ -1,7 +1,9 @@
 """Replay the real Conversation edit-box handlers. Optional argument: installed Window.lua."""
 from pathlib import Path
 import sys
-from lupa import lua51
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import game  # noqa: E402, F401
+from lupa import lua51  # noqa: E402
 root = Path(__file__).resolve().parents[1]
 window = Path(sys.argv[1]) if len(sys.argv)>1 else root/"addon/WowCompanion_Agent/Window.lua"
 src = window.read_text(encoding="utf8")

@@ -1,6 +1,20 @@
 //! The microphone: opening it, capturing a clip, healing a stalled stream, and the device-listing tools.
 
-use super::*;
+use std::{
+    io,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+
+use crate::cue::chime;
+
+pub(crate) const WHISPER_RATE: u32 = 16_000;
 
 // RMS of a clip with nobody talking; speech sits well above it. Printed with every
 // clip, so it can be tuned from the log rather than guessed.

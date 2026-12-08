@@ -13,19 +13,21 @@ Three graphs:
     at all (its API is); the declared graph among ours has no cycle; a declared addon of ours
     that nothing reads is a dependency we could cleanly have without. Other authors' addons
     read (Polestar, DungeonNav...) must be declared too (OptionalDeps).
-  Rust (src/*.rs): the module graph (`crate::x` paths and use trees); a glob of the crate root or
-    of a module of ours hides it, so one fails; a cycle not in the known list fails, so the
-    cycles there are only ever the intrinsic ones listed.
-  tools (tools/*.py): the import graph among our tools has no cycle; a tool importing another
-    only for its constants (names in capitals) could own them, and is reported.
+  Rust (src/ and crates/*/src/): the module graph (`crate::x` paths and use trees); a top-level
+    glob (`use super::*`, `use crate::*`, `use x::*` in main.rs) hides it, so one fails; a cycle
+    not in the known list fails.
+  tools (tools/*.py, tools/data/*.py, tools/nav/*.py): the AST import graph among our tools has
+    no cycle; a tool importing another only for its constants (names in capitals) could own them,
+    and is reported.
 
-Known violations are listed once, in tools/deps_known.txt, each with the stage of the code
-review's plan (player/research/code-review-2026-12-04.md) that removes it: a new one fails, and
-a listed one that is gone fails too until its line is deleted, so the list only shrinks.
+Known violations are listed once, in tools/deps_known.txt: a new one fails, and a listed one
+that is gone fails too until its line is deleted, so the list only shrinks.
 """
+import ast
 import glob
 import os
 import re
+import subprocess
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
@@ -91,6 +93,18 @@ def _read_lua_source(path, addon_name, rel):
         return fh.read(), False
 
 
+def _tracked_addon_files():
+    """Set of git-tracked paths under addon/ (forward-slashed), or None outside a git checkout."""
+    try:
+        p = subprocess.run(
+            ["git", "-C", ROOT, "ls-files", "--", "addon"],
+            capture_output=True, text=True, encoding="utf-8", check=True,
+        )
+        return {line.strip().replace("\\", "/") for line in p.stdout.splitlines() if line.strip()}
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
 def toc(folder):
     path = os.path.join(folder, os.path.basename(folder) + ".toc")
     fields, files = {}, []
@@ -106,17 +120,26 @@ def toc(folder):
 
 def addons():
     """{name: {deps, optional, saves, files: {path: stripped source}, string_deps, sends, listens}}"""
+    tracked = _tracked_addon_files()
     out = {}
     for folder in sorted(glob.glob(os.path.join(ROOT, "addon", "*"))):
         name = os.path.basename(folder)
+        toc_rel = f"addon/{name}/{name}.toc"
+        if tracked is not None and toc_rel not in tracked:
+            continue
         if not os.path.exists(os.path.join(folder, name + ".toc")):
             continue
         fields, listed = toc(folder)
         files = {}
         string_deps, sends, listens = set(), set(), set()
         for rel in listed:
+            if not rel.endswith(".lua"):
+                continue
+            repo_rel = f"addon/{name}/{rel}"
+            if tracked is not None and repo_rel not in tracked:
+                continue
             path = os.path.join(folder, rel)
-            if rel.endswith(".lua") and os.path.exists(path):
+            if os.path.exists(path):
                 raw, is_pack = _read_lua_source(path, name, rel)
                 files[rel] = strip_lua(raw)
                 if not is_pack:
@@ -199,7 +222,7 @@ def addon_violations(parts):
                     continue
                 seen.add(word)
                 if any(word in parts[o]["saves"] for o in own):
-                    out.append(f"save {name} -> {'/'.join(sorted(own))} ({word})")
+                    out.append(f"save {name}/{rel} -> {'/'.join(sorted(own))} ({word})")
                 for o in own:
                     used[name].add(o)
                 if not own & declared:
@@ -267,82 +290,118 @@ def cycles(graph):
     return sorted(out)
 
 
-def rust():
-    """Each module's uses of another: `crate::x` in a path or a use tree (`use crate::{x::y, z}`).
-    A glob of the crate root or of a module of ours (`use super::*` outside a nested module,
-    `use crate::*`, `use x::*` in main.rs) hides what is used, so it is a violation. A module's
-    tests (`#[cfg(test)] mod`) are not the program: what they reach is no edge. Nothing but
-    modules is reached through the crate root (`crate::x` names a module). A module's own
-    submodules (`src/<module>/**/*.rs`) are part of it: what they reach, it reaches."""
+def _strip_rust_tests(text):
+    text = re.sub(r"//[^\n]*", "", text)
+    while (m := re.search(r"#\[cfg\(test\)\]\s*mod \w+ \{", text)):
+        depth, i = 1, m.end()
+        while depth and i < len(text):
+            depth += {"{": 1, "}": -1}.get(text[i], 0)
+            i += 1
+        text = text[:m.start()] + text[i:]
+    return text
+
+
+def _rust_crate(src_dir, prefix="", check_root=False):
     def read(p):
         return open(p, encoding="utf-8", errors="replace").read()
     mods = {os.path.basename(p)[:-3]: "\n".join([read(p)] + [read(sub) for sub in sorted(
-                glob.glob(os.path.join(ROOT, "src", os.path.basename(p)[:-3], "**", "*.rs"), recursive=True))])
-            for p in glob.glob(os.path.join(ROOT, "src", "*.rs"))}
+                glob.glob(os.path.join(src_dir, os.path.basename(p)[:-3], "**", "*.rs"), recursive=True))])
+            for p in glob.glob(os.path.join(src_dir, "*.rs"))}
     graph, out = {}, []
-    for name, text in mods.items():
-        text = re.sub(r"//[^\n]*", "", text)
-        while (m := re.search(r"#\[cfg\(test\)\]\s*mod \w+ \{", text)):
-            depth, i = 1, m.end()
-            while depth:
-                depth += {"{": 1, "}": -1}.get(text[i], 0)
-                i += 1
-            text = text[:m.start()] + text[i:]
+    for name, raw in mods.items():
+        text = _strip_rust_tests(raw)
         refs = set(re.findall(rf"\bcrate::({IDENT})", text))
         for m in re.finditer(r"\bcrate::\{", text):
             # the tree's first level: what stands before each of its commas, nested braces skipped
             depth, i, level = 1, m.end(), ""
-            while depth:
+            while depth and i < len(text):
                 c = text[i]
                 depth += {"{": 1, "}": -1}.get(c, 0)
                 if depth == 1 and c != "}":
                     level += c
                 i += 1
             refs |= set(re.findall(rf"(?:^|,)\s*({IDENT})", level))
-        graph[name] = {r for r in refs if r in mods and r != name and r != "main"}
-        # the crate root holds only `main` and the module list: an item of it reached from
-        # a module is an edge no graph shows
-        for r in sorted(refs - set(mods)):
-            out.append(f"root rust {name} -> crate::{r}")
+        graph[name] = {r for r in refs if r in mods and r != name and r not in ("main", "lib")}
+        label = f"{prefix}{name}"
+        if check_root:
+            # the crate root holds only `main` and the module list: an item of it reached from
+            # a module is an edge no graph shows
+            for r in sorted(refs - set(mods)):
+                out.append(f"root rust {label} -> crate::{r}")
         if re.search(r"^use (super|crate)::\*;", text, re.M) or (
                 name == "main" and any(m in mods for m in re.findall(rf"^use ({IDENT})::\*;", text, re.M))):
-            out.append(f"glob rust {name}")
-    return [f"cycle rust {' -> '.join(c)}" for c in cycles(graph)] + sorted(out), graph
+            out.append(f"glob rust {label}")
+    cyc_prefix = f"cycle rust {prefix.rstrip('/')}: " if prefix else "cycle rust "
+    return [f"{cyc_prefix}{' -> '.join(c)}" for c in cycles(graph)] + sorted(out), graph
+
+
+def rust():
+    """Each module's uses of another across src/ and crates/*/src/: `crate::x` in a path or use
+    tree (`use crate::{x::y, z}`). A top-level glob (`use super::*`, `use crate::*`, `use x::*`
+    in main.rs) hides what is used, so it fails. `#[cfg(test)] mod` blocks are excluded."""
+    out, graph = _rust_crate(os.path.join(ROOT, "src"), check_root=True)
+    for crate_src in sorted(glob.glob(os.path.join(ROOT, "crates", "*", "src"))):
+        crate = os.path.basename(os.path.dirname(crate_src))
+        c_out, c_graph = _rust_crate(crate_src, prefix=f"{crate}/", check_root=False)
+        out.extend(c_out)
+        for mod, edges in c_graph.items():
+            graph[f"{crate}/{mod}"] = {f"{crate}/{e}" for e in edges}
+    return out, graph
 
 
 def tools():
+    """Import graph across tools/*.py, tools/data/*.py and tools/nav/*.py via Python's AST
+    (so aliased imports like `import gamedata as gd` and package imports are seen accurately)."""
     paths = {}
     for p in glob.glob(os.path.join(HERE, "*.py")):
         paths[os.path.basename(p)[:-3]] = p
-    for sub in ("nav", "data"):
+    for sub in ("data", "nav"):
         for p in glob.glob(os.path.join(HERE, sub, "*.py")):
             paths[f"{sub}/{os.path.basename(p)[:-3]}"] = p
-    # Bare basename -> canonical key (no collisions across tools/, tools/nav/, tools/data/)
-    by_base = {k.split("/")[-1]: k for k in paths}
+
+    def resolve(mod_name, current_dir):
+        slash = mod_name.replace(".", "/")
+        if slash in paths:
+            return slash
+        if current_dir and f"{current_dir}/{slash}" in paths:
+            return f"{current_dir}/{slash}"
+        return None
     graph, only_constants = {}, []
     for name, path in paths.items():
-        text = open(path, encoding="utf-8", errors="replace").read()
+        current_dir = name.rsplit("/", 1)[0] if "/" in name else None
+        source = open(path, encoding="utf-8-sig", errors="replace").read()
+        tree = ast.parse(source, filename=path)
         imported = set()
+        direct_aliases = {}  # target_mod -> set of local bound names from `import mod [as alias]`
         from_imported = set()
-        for m in re.finditer(r"^\s*(?:import\s+([\w., ]+)|from\s+([\w.]+)\s+import)", text, re.M):
-            if m.group(1):
-                for part in m.group(1).split(","):
-                    mod = part.strip().split()[0].split(".")[-1]
-                    target = by_base.get(mod)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    target = resolve(alias.name, current_dir)
                     if target and target != name:
                         imported.add(target)
-            else:
-                mod = m.group(2).split(".")[-1]
-                target = by_base.get(mod)
-                if target and target != name:
-                    imported.add(target)
-                    from_imported.add(target)
+                        bound = alias.asname or alias.name.split(".")[0]
+                        direct_aliases.setdefault(target, set()).add(bound)
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                base = resolve(node.module, current_dir)
+                if base and base != name:
+                    imported.add(base)
+                    from_imported.add(base)
+                for alias in node.names:
+                    if alias.name == "*":
+                        continue
+                    sub_target = resolve(f"{node.module}.{alias.name}", current_dir)
+                    if sub_target and sub_target != name:
+                        imported.add(sub_target)
+                        from_imported.add(sub_target)
         graph[name] = imported
         for mod in imported - {"game"}:  # game.py is the one owner of paths and settings
             if mod in from_imported:
                 continue
-            base = mod.split("/")[-1]
-            attrs = set(re.findall(rf"\b{base}\.(\w+)", text))
+            aliases = direct_aliases.get(mod, set())
+            attrs = set()
+            for bound in aliases:
+                attrs |= set(re.findall(rf"\b{re.escape(bound)}\.(\w+)", source))
             if attrs and all(a.isupper() for a in attrs):
                 only_constants.append(f"constants {name} -> {mod} ({', '.join(sorted(attrs))})")
     return [f"cycle tools {' -> '.join(c)}" for c in cycles(graph)] + sorted(only_constants), graph

@@ -6,7 +6,7 @@ function Get-CompanionAddons([string] $Suite) {
     function Get-TocValues([string] $Name, [string] $Field) {
         $toc = Join-Path $Suite "$Name\$Name.toc"
         if (-not (Test-Path $toc)) { return @() }
-        foreach ($line in Get-Content $toc) {
+        foreach ($line in Get-Content -Encoding UTF8 $toc) {
             if ($line.StartsWith("## ${Field}:")) {
                 $line.Substring("## ${Field}:".Length).Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ }
             }
@@ -22,5 +22,7 @@ function Get-CompanionAddons([string] $Suite) {
             if (-not $wanted.Contains($dep)) { $wanted.Add($dep) }
         }
     }
-    $wanted | Sort-Object -CaseSensitive
+    $sorted = $wanted.ToArray()
+    [Array]::Sort($sorted, [System.StringComparer]::Ordinal)
+    $sorted
 }

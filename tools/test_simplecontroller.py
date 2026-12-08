@@ -27,9 +27,10 @@ import os
 import random
 import sys
 
-from lupa import lua51
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402, F401
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
+from lupa import lua51  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL = os.path.join(HERE, "..", "addon", "SimpleController_Bars", "Model.lua")

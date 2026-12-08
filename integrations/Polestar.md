@@ -6,7 +6,7 @@ Polestar's (its own guide still has it).
 
 **Never read its databases** (the player, 2026-12-05): its Codex, quest database, NPC data,
 guides' places and gear weights carry private servers' databases untagged, the data this
-project bans (CLAUDE.md). No
+project bans (see `CLAUDE.md` in the source repository). No
 `Polestar.Codex`, no `Polestar.Nav.nearby`, no `Polestar.Rares`, no `Polestar.Gear`, no
 guide step's goals, no `Polestar.Nav.GetTravelData()`. Where a thing stands, who sells or
 drops an item and the nearest service are the Compendium's (`WC.Use('itemSource')`,
@@ -16,7 +16,7 @@ What is used:
 - **Its planner's times**, `WC.Use('nav').travel(...)` and `.jumps()` (Errands' routes):
   flagged, not cleared. The planner places its lifts, portals, class teleports and inns
   from private servers' databases (Polestar's THIRD_PARTY.md); the player has not ruled on
-  it yet (docs/PLAN.md).
+  it yet (tracked in `docs/PLAN.md` in the source repository).
 - **The route the player is on**, live: `WC.Use("guide").current()` (title, step, steps,
   stepTitle) and `.upcoming(n)`; under it, `Polestar.Engine`'s `GetGuide()`,
   `GetStepIndex()`, `GetStepCount()`. Titles only: never a step's places. Read them in a
