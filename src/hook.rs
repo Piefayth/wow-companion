@@ -54,10 +54,10 @@ pub(crate) fn background() -> io::Result<()> {
 pub(crate) fn fetch() -> io::Result<()> {
     let call = tool_call()?;
     let Some(url) = call.pointer("/tool_input/url").and_then(serde_json::Value::as_str) else { return Ok(()) };
-    let Ok(probe) = Command::new("curl")
-        .args(["-s", "-o", "NUL", "-L", "--ssl-no-revoke", "-r", "0-0", "--max-time", FETCH_PROBE])
-        .args(["-A", "Claude-User (+https://support.anthropic.com/)", "-w", "%{http_code}", url])
-        .output()
+    let mut cmd = Command::new("curl");
+    cmd.args(["-s", "-o", "NUL", "-L", "--ssl-no-revoke", "-r", "0-0", "--max-time", FETCH_PROBE])
+        .args(["-A", "Claude-User (+https://support.anthropic.com/)", "-w", "%{http_code}", url]);
+    let Ok(probe) = wow_companion_settings::platform::hide_window(&mut cmd).output()
     else {
         return Ok(());
     };

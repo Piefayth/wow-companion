@@ -114,6 +114,7 @@ fn git(dir: &Path, args: &[&str]) -> io::Result<String> {
 /// ending conversion), and the commits are the companion's own.
 fn git_status(dir: &Path, args: &[&str]) -> io::Result<Output> {
     let mut command = Command::new("git");
+    wow_companion_settings::platform::hide_window(&mut command);
     command
         .arg("-C")
         .arg(dir)

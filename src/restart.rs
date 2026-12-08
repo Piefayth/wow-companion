@@ -112,11 +112,11 @@ pub(crate) fn watch_for_restart(args: Vec<String>) {
         let Ok(dir) = wow_companion_settings::made_dir() else { continue };
         let flag = dir.join(format!("ready-{}.flag", std::process::id()));
         let _ = fs::remove_file(&flag);
-        if let Err(err) = std::process::Command::new(&next)
-            .args(&args)
+        let mut cmd = std::process::Command::new(&next);
+        cmd.args(&args)
             .env(wow_companion_settings::SOURCE_EXE, &source)
-            .env("WOW_COMPANION_READY_FILE", &flag)
-            .spawn()
+            .env("WOW_COMPANION_READY_FILE", &flag);
+        if let Err(err) = wow_companion_settings::platform::hide_window(&mut cmd).spawn()
         {
             eprintln!("  restart failed, still running the old build: {err}");
             continue;
