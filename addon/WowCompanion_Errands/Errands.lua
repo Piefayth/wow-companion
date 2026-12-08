@@ -914,9 +914,6 @@ function E.BuyOffer(e, w, opts, read, retry)
 		if stock < 1 then
 			return nil, ("0 of %d available%s"):format(n, cap and (" at or below " .. WC.Style.Money(cap) .. " each") or "")
 		end
-		if stock < n and not e.done.bought.partial then
-			return nil, ("%d of %d available%s"):format(stock, n, cap and (" at or below " .. WC.Style.Money(cap) .. " each") or "")
-		end
 		n = math.min(n, stock)
 		local quote = t.Quote(id, n, e.id)
 		local pending = t.Pending()

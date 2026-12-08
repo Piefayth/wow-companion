@@ -3004,6 +3004,7 @@ click("errand:2")
 out.errand_review=tool:Top().id
 assert(#PRESSED==before and tool:Top().id=="errands","selecting an errand navigated or spent")
 LOOK={id=4234,commodity=true,rows={{each=179,units=12}}}
+ANSWER_ITEM(4234)
 tool:Draw()
 local function errandButton(label)
 	for _,r in ipairs(REGIONS) do if type(r.action)=="table" and r.action.label==label and r:IsVisible() then return r end end

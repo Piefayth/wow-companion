@@ -1324,8 +1324,8 @@ local function buyPlace(id, n, limit)
 		return vp
 	end
 	place.items = function(tool)
-		place.square = open() and not T().LookingItem(id) and refresh or nil
 		local l, scan, keptOnly = state()
+		place.square = open() and not T().LookingItem(id) and refresh or nil
 		place.title = itemName(id) or place.title
 		local pend = T().Pending()
 		local mine = pend and not pend.by and pend.id == id and pend or nil

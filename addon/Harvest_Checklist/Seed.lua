@@ -5,7 +5,7 @@ function C.SeedReader(queue, before, mark)
 	C.StartupSeed = nil
 	local _, initChunks, install
 	if Harvest and Harvest.Chunks then _, initChunks, install = Harvest.Chunks() end
-	if not initChunks or type(seed) ~= "table" or seed.format ~= "09a83c848d9506be518c451b670f669f7d59af8e0e194e5f59dfb99969e1367d" or seed.install ~= install or type(seed.cut) ~= "number" or seed.cut > before
+	if not initChunks or type(seed) ~= "table" or seed.format ~= "9cc54a621043de5cf928ce1a7885d4bcfdac738ad24287ee0fecde252d61bbc2" or seed.install ~= install or type(seed.cut) ~= "number" or seed.cut > before
 		or select(2, GetBuildInfo()) ~= seed.build or GetLocale() ~= seed.locale then return end
 	local spent, stage = nil, "prefix"
 	local function phase(name) stage = name; mark(name) end

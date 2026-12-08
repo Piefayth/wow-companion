@@ -43,7 +43,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import luagame  # noqa: E402 (Lua 5.1 as the client runs it, and the stand-ins' strict names)
-import test_checklist_window as tcw  # noqa: E402 (the stand-in of the game's frames)
+from harness_compendium import ADDON, CORE, FILES, GAME, HIDEABLE, SECRETS  # noqa: E402 (the stand-in of the game's frames)
 
 ROOT = os.path.join(HERE, "..")
 
@@ -896,7 +896,7 @@ def chunks():
 # what the replay's last pass hides (tcw.SECRETS): the game's answers a battleground or an instance
 # keeps secret that leave the map a map (names, titles, quest states, a creature's tooltip, the
 # player's class and side), with a creature's tooltip missing its second line besides
-HIDDEN = [n for n in tcw.HIDEABLE if not n.startswith(("C_Map.", "C_MapExplorationInfo.", "C_CVar.", "C_Texture.", "C_GamePad.", "GetPlayerFacing"))]
+HIDDEN = [n for n in HIDEABLE if not n.startswith(("C_Map.", "C_MapExplorationInfo.", "C_CVar.", "C_Texture.", "C_GamePad.", "GetPlayerFacing"))]
 
 
 # what Market.lua needs of Core and the game to read its history (none of its trading)
@@ -980,18 +980,18 @@ def run(texts, character, map_, x, y, preread, hide=(), market=None):
     g = lua.globals()
     g.MAP, g.CHILD, g.PARENT, g.NEIGHBOUR, g.MW, g.MH = map_, -9, -1, -77, 1400.0, 933.0
     g.SEED = 1
-    lua.execute(tcw.GAME)
+    lua.execute(GAME)
     g.HIDE = lua.table_from({n: True for n in hide})
     g.TIPS = "one" if hide else "whole"
-    lua.execute(tcw.SECRETS)
+    lua.execute(SECRETS)
     g.CLOCK = lambda: luagame.cpu_ms() / 1000  # the work done, never the wall clock
     g.PX, g.PY = x, y
     lua.execute(SETUP)
     walking(lua, map_)
-    engine = open(os.path.join(tcw.CORE, "Engine.lua"), encoding="utf-8").read()
+    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
     lua.execute(re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine).group(0))
     for name in ("Background.lua", "Style.lua", "Nav.lua", "Chart.lua", "Aim.lua"):
-        lua.execute(open(os.path.join(tcw.CORE, name), encoding="utf-8").read())
+        lua.execute(open(os.path.join(CORE, name), encoding="utf-8").read())
     lua.execute("WC.Problem = WC.Problem or function(text) error(text, 0) end")  # a job that throws: a failure here
     lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
     g.NOW = 1797000000
@@ -1005,10 +1005,10 @@ def run(texts, character, map_, x, y, preread, hide=(), market=None):
             for line in open(os.path.join(data, name + ".toc"), encoding="utf-8"):
                 if line.strip().endswith(".lua"):
                     lua.execute(open(os.path.join(data, line.strip()), encoding="utf-8").read())
-    for name in tcw.FILES:
+    for name in FILES:
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
-        lua.execute(open(os.path.join(tcw.ADDON, name), encoding="utf-8").read())
+        lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
     if market:
         # the house's real reads: Market's saved scans and Blizzard's snapshots, read by Market.lua
         saved, sales, faction = market

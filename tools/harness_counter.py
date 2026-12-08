@@ -459,7 +459,7 @@ WC.Trade = {
 		LOOK_ANSWER = function() LOOKING, LOOK_ANSWER = nil, nil done() end
 	end,
 	Stale = function(id) STALED = id if LOOK and LOOK.id == id then LOOK = nil end end,
-	Looking = function(id) return LOOKING == id end,
+	Looking = function(id) if id == nil then return LOOKING ~= nil end return LOOKING == id end,
 	LookKey = function(id, loc)
 		local key = C_AuctionHouse.GetItemKeyFromItem(loc)
 		if key then return key, WC.Trade.As(key) end
@@ -477,7 +477,7 @@ WC.Trade = {
         table.insert(itemReplies[id], done)
     end,
 	FreshItem = function(id, seconds) return WC.Trade.Fresh(id, seconds) end,
-	LookingItem = function(id) return LOOKING == id end,
+	LookingItem = function(id) return LOOKING == id or (itemReplies[id] ~= nil and #itemReplies[id] > 0) end,
 	FailedItem = function(id) return FAILED and FAILED[id] end,
 	-- the house asked what it lists (a kind's place entered, Find's words let go of), and its answers
 	Browse = function(q) BROWSES[#BROWSES + 1] = q end,

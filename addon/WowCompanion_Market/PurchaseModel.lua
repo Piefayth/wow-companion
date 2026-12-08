@@ -223,7 +223,7 @@ function P.New(g)
 	local function can(id, units, total, limit, auction, pressed, opts)
 		if not g.open() then return false, "Not here" end
 		local b = m.buy
-		if (b and b.state == "sent") or (g.busy and g.busy()) then return false, BUSY end
+		if (b and b.state == "sent") or (g.busy and g.busy()) or not g.ah.IsThrottledMessageSystemReady() then return false, BUSY end
 		if b and (b.state == "asking" or b.state == "looking") and g.clock() - b.at < ASKING then return false, BUSY end
 		if opts then
 			if opts.mine then return false, opts.mineLabel or "Yours" end

@@ -35,7 +35,7 @@ def main():
     L = lua51.LuaRuntime(unpack_returned_tuples=True)
     L.execute(api + out)
     cat = L.globals().WowCompanionMarketAPI.houses.Horde.catalogue
-    assert cat.version == 1
+    assert cat.format == auction_catalogue.contract(addon)
     blocks = list(cat.blocks.values())
     assert len(blocks) == 1
     decoded = zlib.decompress(base64.b64decode(blocks[0])).decode("ascii")

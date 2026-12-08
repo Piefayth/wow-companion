@@ -138,7 +138,13 @@ pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
     for (cli_key, label_key) in ENGINE_KEYS {
         if let Some(cli) = file.get(cli_key) {
             settings = settings.text(cli_key, cli);
-            if let Some(label) = crate::agent::engine::label(cli) {
+            let label = match cli {
+                "claude" => Some("Claude"),
+                "codex" => Some("Codex"),
+                "agy" => Some("Antigravity"),
+                _ => None,
+            };
+            if let Some(label) = label {
                 settings = settings.text(label_key, label);
             }
         }

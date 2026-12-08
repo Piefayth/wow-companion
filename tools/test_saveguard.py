@@ -77,9 +77,8 @@ unpack = unpack or table.unpack
 def save_block():
     text = open(ENGINE, encoding="utf-8").read()
     start = text.index("\t-- An addon's own saved table")
-    end = text.index("\tfunction WC.Saved(addon, global, shrink)")
-    end = text.index("\n\tend\n", end) + len("\n\tend\n")
-    return "do\n" + text[start:end] + "end\n"
+    end = text.index("\nend\n", start)
+    return "do\n" + text[start:end] + "\nend\n"
 
 
 def serialize(name, value):

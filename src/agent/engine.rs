@@ -393,7 +393,6 @@ pub(super) fn finish(
     if let (Some(thread), Some(file)) = (thread.as_deref(), thread_file(engine.name(), &session.slot)) {
         let _ = fs::write(file, thread);
     }
-    }
     engine.committed(&session.slot, &folder, thread.as_deref());
     if let Some(context) = session.offered.take() {
         session.seen = Some(context);
@@ -417,7 +416,6 @@ pub(super) fn forgot(session: &mut Session) -> bool {
         if let Ok(folder) = slot_folder(chosen.engine.name(), &session.slot) {
             let _ = fs::remove_dir_all(folder);
         }
-    }
     }
     true
 }

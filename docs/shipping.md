@@ -88,8 +88,10 @@ and their DLLs, and the empty folders player/ and models/.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (30)
+## Tools (32)
 
+- tools/agent_usage.py
+- tools/auction_catalogue.py
 - tools/auctions.py
 - tools/audit.py
 - tools/chatshot.py
@@ -121,7 +123,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/scans.py
 - tools/taint_audit.py
 
-## Source (87)
+## Source (88)
 
 - Cargo.lock
 - Cargo.toml
@@ -151,6 +153,7 @@ and their DLLs, and the empty folders player/ and models/.
 - crates/voice/src/mic.rs
 - crates/voice/src/stream.rs
 - crates/voice/src/transcribe.rs
+- rust-toolchain.toml
 - src/agent.rs
 - src/agent/engine.rs
 - src/agent/engine/agy.rs
@@ -211,13 +214,11 @@ and their DLLs, and the empty folders player/ and models/.
 - src/voice_events.rs
 - src/watcher.rs
 
-## Other (8)
+## Other (6)
 
 - CONTRIBUTING.md
 - LICENSE
 - README.md
 - assets/sample.wav
 - build.rs
-- think/r2/daily/foh.lua
-- think/r2/daily/foh_add.lua
 - player/profile.template.md

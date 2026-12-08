@@ -158,7 +158,8 @@ local function frame(map, box)
 	E.target = { map = map, m = m, layer = layer, VW = VW, VH = VH, cx = cx, cy = cy, px = px }
 	if camera and E.cur and sameMap then
 		E.cur = E.target
-	elseif E.cur and sameMap and E.cur.VW == VW and E.cur.VH == VH and E.cur.layer == layer then
+	elseif E.cur and sameMap and E.cur.VW == VW and E.cur.layer == layer then
+		E.cur.VH = VH
 		E.frame:SetScript("OnUpdate", E.step)
 	else
 		E.cur = { map = map, m = m, layer = layer, VW = VW, VH = VH, cx = cx, cy = cy, px = E.target.px }

@@ -138,7 +138,7 @@ end
 -- Posts' band say reading) and as it answers.
 -- key: the exact version's item key, the look kept as T.As(key); nil, the item's.
 local function wantLook(id, key, as, again)
-	if not open() or T().Looking(as) or (not again and (T().Fresh(as) or T().LookFailed(as))) then return end
+	if not open() or T().Looking() or (not again and (T().Fresh(as) or T().LookFailed(as))) then return end
 	T().Look(id, function()
 		if tool then tool:Later() end
 	end, key)

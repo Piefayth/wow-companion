@@ -2226,7 +2226,7 @@ function UI.makeMouseControls()
 	local function positionRowPress()
 		if InCombatLockdown() then return end
 		local row=b.targetRow
-		if not (row and WC.Mouse() and page and page:IsVisible() and row:IsVisible() and row.item and row.item.secure and UI.painted[row.stop]==row) then
+		if not (row and WC.Mouse() and bs.page and bs.page:IsVisible() and row:IsVisible() and row.item and row.item.secure and UI.painted[row.stop]==row) then
 			b.origin=nil; b:Hide(); return
 		end
 		if UI.scroll.GetRect and row.GetRect then

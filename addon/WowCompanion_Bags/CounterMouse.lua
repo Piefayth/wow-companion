@@ -58,7 +58,6 @@ local function commandSurface(t, marker, scroll)
 			self:SetAttribute("macrotext1",nil)
 			if btn=="LeftButton" and down and self:IsVisible() and valid() and self.marker.token==down then
 				local action=self.marker.action
-				if action.hold and action.hold > 0 and (not at or GetTime() - at < action.hold) then return end
 				if action.errandMacro then
 					local press=action.errandMacro()
 					if press and press.macro then

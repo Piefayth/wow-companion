@@ -554,7 +554,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         for (job, said) in [(21, "<player>hi</player>"), (22, "<player>again</player>")] {
             let run = l2.start(job, 0, said, Some(context.clone())).unwrap();
             // the hooks call the slot's own copy of the exe
-            let round = dir.join("engines").join("slot-l2");
+            let round = dir.join("engines").join("slot-agy-l2");
             let hooks = fs::read_to_string(round.join(".agents").join("hooks.json")).unwrap();
             let own = round.join("bin").join(std::env::current_exe().unwrap().file_name().unwrap());
             assert!(own.is_file() && hooks.contains(&own.display().to_string().replace('\\', "\\\\")), "{hooks}");
@@ -584,7 +584,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         l2.forget();
         assert!(!dir.join("thread-agy-l2.txt").exists());
         assert!(!dir.join("agy-sent-l2.txt").exists(), "forgetting removes the prompt-dedup stamp");
-        assert!(!dir.join("engines").join("slot-l2").exists());
+        assert!(!dir.join("engines").join("slot-agy-l2").exists());
         assert_eq!(fs::read_to_string(dir.join("thread-l2.txt")).unwrap(), "claude-thread", "claude's thread is kept");
         println!("<<<DRIVEN>>>");
     }
@@ -614,7 +614,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             .collect();
         assert_eq!(add_dirs.len(), 2);
         assert_eq!(add_dirs[0].trim_end_matches('\\'), own.home.display().to_string());
-        assert!(add_dirs[1].ends_with(r"engines\slot-l2"));
+        assert!(add_dirs[1].ends_with(r"engines\slot-agy-l2"));
         assert_eq!(seen[0]["cwd"].as_str().unwrap().trim_end_matches('\\'), own.home.display().to_string());
         let told = |at: usize| -> String {
             let line: Value = serde_json::from_str(seen[at]["stdin"].as_str().unwrap()).unwrap();

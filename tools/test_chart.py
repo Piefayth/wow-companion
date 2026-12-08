@@ -25,7 +25,7 @@ def main():
     src = open(os.path.join(ROOT, "addon", "WowCompanion", "Chart.lua"), encoding="utf-8").read()
     lua.execute(src)
     book = open(os.path.join(ROOT, "addon", "Harvest_Checklist", "BookMarket.lua"), encoding="utf8").read()
-    lua.execute("bs={} MK={} nav={Top=function() return top end} money=tostring Src={Market=function() return WC.Market end, Trade=function() return WC.Trade end}\nlocal listDirty = false\nfunction LIST_DIRTY() return listDirty end\nfunction CLEAR_DIRTY() listDirty = false end\n" +
+    lua.execute("bs={listDirty=false} MK={} nav={Top=function() return top end} money=tostring Src={Market=function() return WC.Market end, Trade=function() return WC.Trade end}\nfunction LIST_DIRTY() return bs.listDirty end\nfunction CLEAR_DIRTY() bs.listDirty = false end\n" +
                 book[book.index("function MK.house()"):book.index("function MK.houses")])
     lua.execute("""
         local house, pending = "Horde", {}
