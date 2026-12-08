@@ -720,7 +720,7 @@ local function plan(a, height, reason)
 		a.x, a.y, a.c, a.run, a.swim = x, y, c, run, swim
 		local job, issued
 		local function search(more, pace)
-			job = job or T.Plan({ c = c, x = x, y = y, z = z, o=o }, { c = a.cont, x = a.north, y = a.west },
+			job = job or T.Plan({ c = c, x = a.foot.sx or x, y = a.foot.sy or y, z = z, o=o }, { c = a.cont, x = a.north, y = a.west },
 				now, knows, { run = run, swim = swim }, a.walked, UnitFactionGroup("player"), availableJumps(T))
 			while true do
 				local done = job.Step(more)
@@ -1089,6 +1089,7 @@ steer = function(a, urgent)
 		local dst=a.proof
 		dst.n=nil
 		here.o=foot(a,c,x,y)
+		if a.foot.sx then x, y = a.foot.sx, a.foot.sy; here.x, here.y = x, y end
 		if way.guides and not here.o and (a.foot.n or 0)>1 then return end
 		local _,_,_,_,prior,joined=onWalk(way,x,y,here.o)
 		local k,tx,ty,hx,hy,rest,wet = along(way,here,more,pace,dst,joined)
