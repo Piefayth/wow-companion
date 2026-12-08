@@ -718,9 +718,10 @@ function R.New(g)
 			if o and o.bids then endBids(o.bids, "the auction house closed first") end
 			if b then endBids(b, "the auction house closed first") end
 			dropBrowse(q, "the auction house closed first")
-			wipe(failed)
 			wipe(browsingItem)
 			for as in pairs(looking) do endLook(as, ("LOOK %s: the auction house closed first."):format(tostring(as))) end
+			wipe(failed)
+			wipe(itemFailed)
 			wipe(waiting)
 			wipe(browsed)
 			wipe(listed)

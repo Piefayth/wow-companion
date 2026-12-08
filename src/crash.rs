@@ -92,9 +92,8 @@ pub(crate) fn after_start(addons: &Path) {
             "The companion stopped unexpectedly and is running again. What happened is in {}.",
             crashes.display()
         );
-        if post(addons, crate::message::Line::new("", "error", &text)).is_ok() {
-            let _ = fs::write(&seen, size.to_string());
-        }
+        post(addons, crate::message::Line::new("", "error", &text));
+        let _ = fs::write(&seen, size.to_string());
     } else if size < known {
         let _ = fs::write(&seen, size.to_string());
     }
@@ -103,19 +102,19 @@ pub(crate) fn after_start(addons: &Path) {
 /// The run of job `run` failed: the conversation's running jobs end failed and
 /// the game is told, unless a cancel ended them first (then the failure is only
 /// the kill, and is dropped).
-pub(crate) fn failed(addons: &Path, slot: &str, run: u64, err: io::Error) -> io::Result<bool> {
+pub(crate) fn failed(addons: &Path, slot: &str, run: u64, err: io::Error) -> bool {
     let ended = jobs::finish(slot, crate::message::State::Failed);
     if ended.is_empty() {
         crate::runs::finished(run);
         println!("  ended by a cancel");
-        return Ok(false);
+        return false;
     }
     crate::runs::failed(run, slot, &err.to_string());
     crate::runs::finished(run);
     eprintln!("  not delivered: {err}");
     let line = Line::new(slot, "error", &format!("That request failed: {err}")).job(run, crate::message::State::Failed).ended(ended);
-    post(addons, line)?;
-    Ok(false)
+    post(addons, line);
+    false
 }
 
 

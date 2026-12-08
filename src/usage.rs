@@ -98,7 +98,8 @@ pub(crate) fn start(addons: &Path, ready: fn() -> bool) {
                         next = Instant::now() + Duration::from_secs(180);
                     }
                     if let Some(ref msg) = report {
-                        if sent.as_ref() != Some(&session) && ready() && crate::channel::send(&addons, msg).is_ok() {
+                        if sent.as_ref() != Some(&session) && ready() {
+                            crate::channel::send(&addons, msg);
                             sent = Some(session);
                         }
                     }

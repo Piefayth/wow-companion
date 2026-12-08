@@ -17,7 +17,7 @@ use crate::{
     jobs::{self, Sender},
     lifecycle::{leaving, InFlight, Waiting},
     message::{Line, Out, State},
-    requests::{ask, look_after_reload, run_queued, stop_looking, tell_failure},
+    requests::{ask, look_after_reload, run_queued, stop_looking},
     runs,
 };
 
@@ -137,12 +137,7 @@ impl Companion {
 /// `said`: the request as the agent is given it; `line`: its line for the
 /// window, unless a queued one already shows it.
 fn answer(addons: &Path, session: &mut agent::Session, slot: &str, said: &str, line: Option<&str>, job: u64) {
-    match ask(addons, session, said, line, job) {
-        Ok(true) if slot.is_empty() => look_after_reload(),
-        Ok(_) => {}
-        Err(err) => {
-            eprintln!("  not delivered: {err}");
-            tell_failure(addons, slot, &err);
-        }
+    if ask(addons, session, said, line, job) && slot.is_empty() {
+        look_after_reload();
     }
 }

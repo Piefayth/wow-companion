@@ -424,7 +424,7 @@ fn serve_one(addons: &Path, slot: &str, what: &Ask, seconds: f64) -> Result<Vec<
     let id = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_nanos()).unwrap_or_default().to_string();
     let waiter = reads_dir().and_then(|dir| Waiter::register(&dir, &id)).map_err(|err| err.to_string())?;
     let msg = what.message(slot, &id);
-    channel::send(addons, &msg).map_err(|err| format!("the ask could not be sent: {err}"))?;
+    channel::send(addons, &msg);
     waiter.wait(seconds).map_err(|why| match msg.kind() {
         Some("look") => format!("no answer in {seconds:.0} s ({why}): WowCompanion_Market answers it, with WowCompanion_Link loaded"),
         _ => format!("no strip in {seconds:.0} s ({why}): the code must call WowCompanion_Strip.Send by that name (a Lua error, or a fight it waits out, is said at once)"),

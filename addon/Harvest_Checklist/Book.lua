@@ -814,28 +814,11 @@ byKind.loot = function(b, rec, time, character, kind)
 	end
 	return "object", rec.id
 end
-byKind.object = function(b, rec, time, character, kind)
+byKind.object = function(b, rec, time)
 	if rec.src ~= "object" or not rec.id then return nil end
 	local e = entry(b, nil, rec.id)
 	seen(e, rec, time)
 	point(e, rec, time)
-	if kind == "loot" and rec.window == "fish" then
-		e.fish = true
-	elseif kind == "loot" then
-		e.opened = e.opened + 1
-		if GATHER[rec.window] then latest(e, timesOf(e), "gather", GATHER[rec.window], time) end
-		-- live, a table; read back, Harvest's "id:n,id:n" text
-		if type(rec.items) == "table" then
-			for item, n in pairs(rec.items) do
-				if type(item) == "number" and type(n) == "number" then e.gave[item] = (e.gave[item] or 0) + n end
-			end
-		elseif type(rec.items) == "string" then
-			for item, n in rec.items:gmatch("(%d+):(%d+)") do
-				item = tonumber(item)
-				e.gave[item] = (e.gave[item] or 0) + tonumber(n)
-			end
-		end
-	end
 	return "object", rec.id
 end
 -- the record kinds B.Add reads: its handlers' (and its facts', B.FACTS, which are its vendor's and

@@ -669,28 +669,37 @@ end
 -- The squares any of the shapes holds, as one shape (nil with none): a roaming creature's hundreds
 -- of patches drawn, measured and walked as the one place they make
 function G.Union(shapes, pace)
-	local heat = G.Heat(shapes, pace)
-	if not heat then return nil end
-	local rows, lo, hi, count = {}, nil, nil, 0
-	for j, row in pairs(heat.rows) do
-		local out = {}
-		for q = 1, #row, 3 do
-			local n = #out
-			if n > 0 and row[q] <= out[n] + 1 then
-				out[n] = math.max(out[n], row[q + 1])
-			else
-				out[n + 1], out[n + 2] = row[q], row[q + 1]
+	local spans, step, lo, hi = {}, nil, nil, nil
+	local ops = 0
+	for _, s in ipairs(shapes or {}) do
+		if s and s.rows then
+			step = step or s.step
+			for j, row in pairs(s.rows) do
+				local list = spans[j]
+				if not list then list = {}; spans[j] = list end
+				for k = 1, #row, 2 do
+					list[#list + 1] = { row[k], row[k + 1] }
+					ops = ops + 1
+					if pace and ops % 256 == 0 then pace() end
+				end
 			end
 		end
+	end
+	if not step then return nil end
+	local rows, count = {}, 0
+	for j, list in pairs(spans) do
+		local out = runs(list)
 		if #out > 0 then
 			rows[j] = out
 			for k = 1, #out, 2 do count = count + out[k + 1] - out[k] + 1 end
 			if not lo or j < lo then lo = j end
 			if not hi or j > hi then hi = j end
 		end
+		ops = ops + 1
+		if pace and ops % 256 == 0 then pace() end
 	end
 	if count == 0 then return nil end
-	return { step = heat.step, rows = rows, j0 = lo, j1 = hi, n = count }
+	return { step = step, rows = rows, j0 = lo, j1 = hi, n = count }
 end
 -- The edge of shape s as closed lines { { x1, y1, x2, y2, ... }, ... } (yards), round every square
 -- of it, never through one (the player, 2026-12-04: the inside and the heat map spilled past an

@@ -403,7 +403,6 @@ local function sandbox(run)
 				__newindex = function(_, name, v)
 					if readOnly then error(("%s is the game's: companion code never writes into it"):format(path), 2) end
 					if value == WC and sealed(name) then error(("WC.%s is Core's gate: companion code never replaces it"):format(name), 2) end
-					if value == WC and sealed(name) then error(("WC.%s is Core's gate: companion code never replaces it"):format(name), 2) end
 					value[name] = v
 				end,
 			})

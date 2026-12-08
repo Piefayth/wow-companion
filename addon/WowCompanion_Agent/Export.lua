@@ -498,9 +498,7 @@ section("modules", function(line)
 	table.sort(stored)
 	for _, name in ipairs(stored) do
 		local _, lines = tostring(all[name].code):gsub(newline, "")
-		local m = WC.Get and WC.Get(name)
-		local needs = m and m.missing and (", needs " .. table.concat(m.missing, ", ")) or ""
-		line(("%s: player/modules/%s.lua (%d lines%s)"):format(name, name, lines, needs))
+		line(("%s: player/modules/%s.lua (%d lines)"):format(name, name, lines))
 	end
 	if #stored == 0 then
 		line("none")

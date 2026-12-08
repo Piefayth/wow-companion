@@ -54,7 +54,6 @@
 local P = {}
 WC.PostModel = P
 
-local RANK = { sent = 1, warned = 2, confirmed = 3, multisell = 4, ended = 5 }
 local BUSY = "Busy"
 
 -- the price against the cheapest listing of anyone else, from a look
@@ -88,15 +87,9 @@ function P.New(g)
 		return g.note("post", t)
 	end
 
-	local function advance(p, state)
-		if RANK[state] <= RANK[p.state] then return false end
-		p.state = state
-		return true
-	end
-
 	-- why: a failure's, in few words
 	local function finish(p, how, said, why)
-		advance(p, "ended")
+		p.state = "ended"
 		p.how = how
 		if m.post == p then m.post = nil end
 		m.last = p
@@ -128,7 +121,8 @@ function P.New(g)
 	end
 
 	local function warned(p)
-		if not advance(p, "warned") then return end
+		if p.state ~= "sent" then return end
+		p.state = "warned"
 		g.send("AUCTION_POST")
 		say(("The house warns before posting %s: %s Press the same post again to post it anyway."):format(
 			p.link, g.warning()))
@@ -231,7 +225,7 @@ function P.New(g)
 		end
 		local p = r.confirm
 		if p then
-			advance(p, "confirmed")
+			p.state = "confirmed"
 			step(p, "confirmed")
 			if p.commodity then g.ah.ConfirmPostCommodity(p.loc, p.length, p.units, p.each)
 			else g.ah.ConfirmPostItem(p.loc, p.length, p.units, p.bid, p.each) end
@@ -264,7 +258,7 @@ function P.New(g)
 		if commodity then needs = g.ah.PostCommodity(loc, length, units, each)
 		else needs = g.ah.PostItem(loc, length, units, bid, each) end -- the bid and the buyout are per unit
 		if needs and m.post == p then
-			step(p, "warned", { by = "return" })
+			step(p, "warned", { via = "return" })
 			warned(p)
 		end
 	end
@@ -294,7 +288,7 @@ function P.New(g)
 			warned(p)
 		elseif event == "AUCTION_MULTISELL_START" then
 			step(p, "event", { event = event, count = a })
-			advance(p, "multisell")
+			p.state = "multisell"
 			p.total = a
 		elseif event == "AUCTION_MULTISELL_UPDATE" then
 			step(p, "event", { event = event, count = a, of = b }) -- auctions made of how many

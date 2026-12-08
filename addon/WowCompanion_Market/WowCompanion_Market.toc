@@ -11,7 +11,6 @@ Price.lua
 Coins.lua
 PostModel.lua
 PurchaseModel.lua
-MailModel.lua
 ReadModel.lua
 Trade.lua
 Mail.lua

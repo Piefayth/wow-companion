@@ -368,7 +368,6 @@ WC = {
 	House = { Here = function() return "Horde" end, Cut = function() return 0.05 end, Pays = function(t) return t end },
 	Stats = { Middle = function() return 0 end },
 	Trade = { Me = function() return "Me" end, Record = function() return {} end, Mine = function() return {}, {} end },
-	MailModel = { Read = function() return { rows = {} } end, Waiting = function() return { rows = {}, money = 0 } end },
 	Conversations = { list = { "", "l1", "l2", "r1", "r2", "quick" },
 		Label = function(k) return k == "" and "Main" or ("Conv " .. k) end, Wire = function(k) return k end },
 	Pad = { Chord = function(k) return k == "" and { "PADSOCIAL" } or { "PAD" .. k } end },

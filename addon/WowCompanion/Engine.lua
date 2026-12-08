@@ -492,20 +492,6 @@ do
 		end
 		local function go()
 			if m.enabled or m.retired then return end
-			-- wants = { "nav" }: say what is missing instead of failing quietly;
-			-- the module still runs (it may do less), and WC.Use answers nil
-			m.missing = nil
-			for _, cap in ipairs(m.wants or {}) do
-				if not WC.Use(cap) then
-					m.missing = m.missing or {}
-					m.missing[#m.missing + 1] = cap
-				end
-			end
-			if m.missing then
-				local needs = {}
-				for _, cap in ipairs(m.missing) do needs[#needs + 1] = WC.CapabilityNeeds[cap] or ("a provider of " .. cap) end
-				WC.Safely("a module's needs", WC.Board.Post, "", ("%s needs %s"):format(m.name, table.concat(needs, " and ")))
-			end
 			m.enabled = true
 			if m.Enable then
 				local ok, err = pcall(m.Enable, m)
@@ -555,12 +541,11 @@ do
 		return m
 	end
 
-	function WC.Get(name) return mods[name] end
 	-- name, enabled, for /wc and the agents
 	function WC.List()
 		local out = {}
 		for _, name in ipairs(order) do
-			out[#out + 1] = { name = name, enabled = mods[name].enabled and true or false, missing = mods[name].missing }
+			out[#out + 1] = { name = name, enabled = mods[name].enabled and true or false }
 		end
 		return out
 	end
@@ -593,15 +578,6 @@ do
 	-- Best first: WowCompanionDB.capabilities[cap] when it names a loaded
 	-- provider, then rank (higher first). Built-ins rank 0.
 	local providers = {}            -- capability -> { { name, impl, addon, rank } }
-	-- what to tell the player when a module wants a capability nothing provides
-	WC.CapabilityNeeds = {
-		price = "WowCompanion_Market (prices from the house's reads)",
-		nav = "WoW Companion: Navigation (the arrow), or Harvest: Compendium for places",
-		gear = "a gear addon (such as GearQuest Forever)",
-		itemSource = "Harvest: Compendium (what Harvest and other players recorded)",
-		guide = "a levelling guide addon (such as Polestar)",
-		pins = "a map addon (such as Polestar); our own minimap pins work without one",
-	}
 	function WC.Provide(cap, name, impl, opts)
 		opts = opts or {}
 		local list = providers[cap] or {}

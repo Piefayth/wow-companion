@@ -920,7 +920,6 @@ def main():
         WC = {
             Trade = { Me = function() return "Me" end, Record = function() return {} end },
             House = { Pays = function(t) return t end },
-            MailModel = { Read = function() return { rows = {} } end, Waiting = function() return { rows = {}, money = 0 } end },
             Send = function() end, Say = function() end,
         }
     """)

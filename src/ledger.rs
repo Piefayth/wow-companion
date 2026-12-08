@@ -239,14 +239,13 @@ struct Store {
 
 /// Where the ledger is published, given at `open` by what sits above it: the inbox
 /// rewritten with its mail after each change, and a problem said as a line of the
-/// main conversation.
+/// main conversation. Breaks the `channel -> inbox -> ledger` module cycle.
 #[derive(Clone, Copy)]
 pub(crate) struct Outlet {
     pub(crate) rewrite: fn(&Path, fn() -> (Vec<Msg>, Vec<Msg>)) -> io::Result<()>,
-    pub(crate) post: fn(&Path, Line) -> io::Result<()>,
+    pub(crate) post: fn(&Path, Line),
 }
 
-/// The open ledger's outlet; none when there is no ledger.
 fn outlet() -> Option<Outlet> {
     LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map(|store| store.outlet)
 }
@@ -344,7 +343,7 @@ fn publish(addons: &Path) -> Vec<String> {
 fn say(addons: &Path, news: Vec<String>) {
     let Some(outlet) = outlet() else { return };
     for text in news {
-        let _ = (outlet.post)(addons, Line::new("", "error", &format!("The companion's ledger: {text}")));
+        (outlet.post)(addons, Line::new("", "error", &format!("The companion's ledger: {text}")));
     }
 }
 

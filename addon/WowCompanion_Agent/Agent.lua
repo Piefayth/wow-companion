@@ -513,15 +513,8 @@ end)
 
 -- what WowCompanion_Link and the other addons say on the bus
 local bus = WC.Module("Agent")
--- the Companion button (Core's Tap.lua): a tap closes the open window first;
--- else it opens the window
-WC.Tap.Answer(10, function()
-	if windowOpen() then toggleWindow() return true end
-end)
-WC.Tap.Answer(30, function()
-	toggleWindow()
-	return true
-end)
+-- the Companion button (Core's Tap.lua): a tap toggles the window
+WC.Tap.handler = toggleWindow
 -- a hold is talking: the board's talking row and, with the window open, the
 -- conversation's tab (renderPending) follow the pick each frame (the
 -- companion's rule, Pad.lua's latch), and go when the key is let go

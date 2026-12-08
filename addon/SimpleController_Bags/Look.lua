@@ -383,7 +383,7 @@ local function build()
 	end
 	local HDR = 16
 	function f:Layout()
-		if InCombatLockdown() and #self.order > 0 then self.layoutOwed = true self:Paint() return end
+		if InCombatLockdown() then self.layoutOwed = true self:Paint() return end
 		for _, b in pairs(buttons) do b:Hide() end
 		for _, h in pairs(headers) do h:Hide() end
 		for _, c in pairs(cells) do c:Hide() end
@@ -474,7 +474,8 @@ local function build()
 				b:SetPoint("TOPLEFT", self, "TOPLEFT", self.gridX + (c - 1) * (SIZE + GAP), -r.y)
 				b:Show()
 				self.order[#self.order + 1] = b
-				B.Ignore(b, b:IsExtended())
+				if b:IsExtended() then SmartNavigation_MarkFrameIgnored(b) -- rules: ok guarded by InCombatLockdown at top of Layout
+				else SmartNavigation_ClearIgnoreStatus(b) end -- rules: ok guarded by InCombatLockdown at top of Layout
 			end
 		end
 		-- each title as wide as the room to the next title in its row

@@ -153,29 +153,9 @@ fn prune(folder: &Path, kind: impl Fn(&str) -> bool) {
 /// table, and nothing else writes it, so it only ever grows unless the addon
 /// loaded empty. Read at the table's top level only (the game writes nested
 /// tables without indentation, so depth is counted, strings skipped).
-pub(crate) fn loads(save: &str) -> Option<u64> {
-    let start = save.find("WowCompanionLinkDB = {")? + "WowCompanionLinkDB = {".len();
-    let bytes = save.as_bytes();
-    let (mut at, mut depth) = (start, 1usize);
-    while at < bytes.len() && depth > 0 {
-        match bytes[at] {
-            b'"' => {
-                at += 1;
-                while at < bytes.len() && bytes[at] != b'"' {
-                    at += if bytes[at] == b'\\' { 2 } else { 1 };
-                }
-            }
-            b'{' => depth += 1,
-            b'}' => depth -= 1,
-            b'[' if depth == 1 && save[at..].starts_with("[\"loads\"] = ") => {
-                let digits = &save[at + "[\"loads\"] = ".len()..];
-                return digits.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok();
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    None
+fn loads(save: &str) -> Option<u64> {
+    let n = crate::savedvars::global(save, "WowCompanionLinkDB")?.get("loads")?.number()?;
+    (n >= 0.0 && n.fract() == 0.0).then_some(n as u64)
 }
 
 /// Why `now` is a reset of `before`, if it is: the addon's load count went
@@ -211,8 +191,11 @@ pub(crate) fn restore(addons: &Path, chosen: Option<&Path>) -> io::Result<()> {
             // oldest first, so max_by_key keeps the newest of equal counts
             texts
                 .iter()
-                .filter(|(_, text)| crate::savedvars::globals(text).is_ok())
-                .filter_map(|(path, text)| loads(text).map(|count| (count, path)))
+                .filter_map(|(path, text)| {
+                    let parsed = crate::savedvars::globals(text).ok()?;
+                    let n = parsed.iter().find(|(k, _)| k == "WowCompanionLinkDB")?.1.get("loads")?.number()?;
+                    (n >= 0.0 && n.fract() == 0.0).then_some((n as u64, path))
+                })
                 .max_by_key(|(count, _)| *count)
                 .map(|(_, path)| path.clone())
                 .ok_or_else(|| {

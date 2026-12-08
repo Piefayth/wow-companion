@@ -596,18 +596,11 @@ function M.Letters()
 end
 local function keepReading()
 	if loading() then return end
-	local inbox, more = M.Inbox()
+	local shown, total = GetInboxNumItems()
 	local letters = {}
-	for i, m in ipairs(inbox) do
-		letters[i] = { sender = m.sender, subject = m.subject, read = m.read, icon = m.icon }
-	end
+	for i = 1, shown do letters[i] = header(i) end
 	WowCompanionMarketDB.mailSeen = WowCompanionMarketDB.mailSeen or {}
-	WowCompanionMarketDB.mailSeen[me()] = { at = time(), rows = WC.MailModel.Read(inbox).rows, letters = letters, more = more }
-end
-function M.Waiting()
-	local db = WowCompanionMarketDB
-	return WC.MailModel.Waiting(open and not loading() and (M.Inbox()) or nil, WC.Trade.Record(), (db.mailSeen or {})[me()],
-		M.OpenedAt(), WC.House.Pays)
+	WowCompanionMarketDB.mailSeen[me()] = { at = time(), letters = letters, more = math.max(0, (total or shown) - shown) }
 end
 
 local f = CreateFrame("Frame")

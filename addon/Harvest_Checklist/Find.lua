@@ -59,7 +59,6 @@ local function less(a, b)
 	end
 	return #a < #b
 end
-F.Less = less
 
 -- the first index of sorted whose word is not before w (#sorted + 1 when none)
 local function first(sorted, w)
@@ -80,12 +79,10 @@ local function addWord(ix, w, key)
 		ix.words[w] = keys
 		table.insert(ix.sorted, first(ix.sorted, w), w)
 	end
-	keys[key] = (keys[key] or 0) + 1
+	keys[key] = true
 end
 local function dropWord(ix, w, key)
 	local keys = ix.words[w]
-	keys[key] = keys[key] - 1
-	if keys[key] > 0 then return end
 	keys[key] = nil
 	if next(keys) then return end
 	ix.words[w] = nil
@@ -95,8 +92,8 @@ end
 function F.Remove(ix, key)
 	local e = ix.entries[key]
 	if not e then return end
-	for w, n in pairs(e.has) do
-		for _ = 1, n do dropWord(ix, w, key) end
+	for w in pairs(e.has) do
+		dropWord(ix, w, key)
 	end
 	ix.entries[key] = nil
 end
@@ -111,11 +108,9 @@ function F.Set(ix, key, fields)
 			local words = F.Words(text)
 			if #words > 0 then
 				e.texts[#e.texts + 1] = { field = field, text = text, words = words }
-				local once = {}
 				for _, w in ipairs(words) do
-					if not once[w] then
-						once[w] = true
-						e.has[w] = (e.has[w] or 0) + 1
+					if not e.has[w] then
+						e.has[w] = true
 						addWord(ix, w, key)
 					end
 				end

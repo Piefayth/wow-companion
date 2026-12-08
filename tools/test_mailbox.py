@@ -25,7 +25,7 @@ import luagame  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MARKET = os.path.join(ROOT, "addon", "WowCompanion_Market")
-FILES = ("Coins.lua", "PostModel.lua", "PurchaseModel.lua", "MailModel.lua", "ReadModel.lua", "Trade.lua", "Mail.lua")
+FILES = ("Coins.lua", "PostModel.lua", "PurchaseModel.lua", "ReadModel.lua", "Trade.lua", "Mail.lua")
 
 GAME = r"""
 FRAMES = {}
@@ -284,7 +284,7 @@ local seen = (WowCompanionMarketDB.mailSeen or {})["Tester Realm"]
 out.readAtShow = seen ~= nil and seen.at ~= nil
 FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", MAIL)
 out.hidden = open()
-out.knownAfter = WC.Mail.Waiting().unknown ~= true
+out.knownAfter = select(3, WC.Mail.Letters()) ~= nil
 FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", OTHER)
 out.otherShown = open()
 FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", MAIL)

@@ -74,9 +74,10 @@ function N.Fold(names, fits)
 	if n <= 2 or fits(texts(all)) then return all end
 	local function fold(k) return { text = ("%d more"):format(k), fold = k } end
 	-- the first, the fold, the parent and the current
-	local folded = { all[1], fold(n - 3), all[n - 1], all[n] }
-	if n == 3 then folded = all end
-	if fits(texts(folded)) then return folded end
+	if n > 3 then
+		local folded = { all[1], fold(n - 3), all[n - 1], all[n] }
+		if fits(texts(folded)) then return folded end
+	end
 	-- the parent folded too: the first, the fold, the current
 	return { all[1], fold(n - 2), all[n] }
 end

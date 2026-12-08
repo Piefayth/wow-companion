@@ -81,9 +81,7 @@ fn end_processes(pids: &[u32]) {
 /// changed anything: the game waits on this to resolve its "cancelling...".
 fn tell_states(addons: &Path, slot: &str, ids: &[u64]) {
     let message = Msg::new("stopped").text("slot", slot).list("list", jobs::get(ids).iter().map(|job| job_entry(job.id, &job.slot, job.state)).collect());
-    if let Err(err) = send(addons, &message) {
-        eprintln!("  telling the game failed: {err}");
-    }
+    send(addons, &message);
 }
 
 /// One message's Cancel or Send now (the game names the job). Cancel ends it
@@ -110,9 +108,7 @@ pub(crate) fn cancel_request(addons: &Path, slot: &str, req: u64, send_now: bool
         // the press was read: the game stops drawing it again now, not when the
         // next run starts seconds later (a redraw is only for a missed capture)
         let ack = Msg::new("ack").text("verb", "now").text("slot", slot).int("job", req);
-        if let Err(err) = send(addons, &ack) {
-            eprintln!("  telling the game failed: {err}");
-        }
+        send(addons, &ack);
         return;
     }
     let done = jobs::cancel(&[req]);
@@ -164,16 +160,12 @@ pub(crate) fn watch_commands(
     // the game shows one strip at a time and draws the next once this one is
     // read (Strip.lua), so every strip is answered at once
     let ack = |key: &str| {
-        if let Err(err) = crate::channel::send(addons, &crate::message::Msg::new("read").text("key", key)) {
-            eprintln!("  strip {key}: the read was not delivered: {err}");
-        }
+        crate::channel::send(addons, &crate::message::Msg::new("read").text("key", key));
     };
     // the settings page's answer (src/settings_page.rs), if a command has one
     let page = |status: Option<crate::message::Msg>| {
         if let Some(status) = status {
-            if let Err(err) = crate::channel::send(addons, &status) {
-                eprintln!("  settings page: not delivered: {err}");
-            }
+            crate::channel::send(addons, &status);
         }
     };
     crate::strip::serve(ack, |line| {
@@ -234,13 +226,13 @@ fn started(slot: &str, id: u64) -> Msg {
 /// the agent is given it, framed by its senders (crate::jobs::Sender). `line`: its
 /// line for the window, None when a queued line already shows it. `lead`: the
 /// request's job, queued or already running (a run taken from the queue).
-pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line: Option<&str>, lead: u64) -> io::Result<bool> {
+pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line: Option<&str>, lead: u64) -> bool {
     println!("asking: {said}");
     // a panic on this thread ends this job failed (src/crash.rs)
     let _working = crate::crash::working_on(lead);
     if let Err(state) = jobs::advance(lead, crate::message::State::Running) {
         println!("  dropped: {} before it started", state.name());
-        return Ok(false);
+        return false;
     }
     // start the agent before announcing ourselves: the announcement costs a bell
     // wait, the agent costs several seconds, and they may as well run together
@@ -281,20 +273,14 @@ pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line:
         end_processes(&[run.pid]);
         crate::runs::finished(lead);
         println!("  cancelled before it started");
-        return Ok(false);
+        return false;
     }
     // a queued request already showed its words; now it only starts thinking.
-    // The agent is already running: an announcement that can't go out (the game
-    // closed) must not end the request, or the agent works on unheard and its
-    // reply is lost
-    let announced = match line {
+    match line {
         Some(line) => post(addons, Line::new(&session.slot, "you", line).pending("thinking").job(lead, crate::message::State::Running)),
         // a `started` progress is never dropped on a busy channel: it is what
         // ends the queued mark on the request's line
         None => send(addons, &started(&session.slot, lead)),
-    };
-    if let Err(err) = announced {
-        println!("  not announced ({err}); the request goes on");
     }
     follow(addons, session, lead, run)
 }
@@ -302,7 +288,7 @@ pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line:
 /// Follow the run led by job `lead` to its answer and deliver it: a run this copy
 /// started, or one a companion left going (src/runs.rs). Returns whether the
 /// agent wants to look at the results before it is done.
-pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run: crate::runs::Run) -> io::Result<bool> {
+pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run: crate::runs::Run) -> bool {
     let _following = Following::start();
     let answer = {
         // Progress goes to the window, newest only, every PROGRESS_EVERY at most:
@@ -327,9 +313,8 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
                     }
                     if sent < PROGRESS_LIMIT {
                         let progress = Msg::new("progress").text("text", &latest).text("slot", &slot).int("job", lead);
-                        if send(&addons, &progress).is_ok() {
-                            sent += 1;
-                        }
+                        send(&addons, &progress);
+                        sent += 1;
                     }
                 }
             })
@@ -367,7 +352,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
             let finished = match session.finish(&run, &mut progress, leaving) {
                 Ok(None) => {
                     println!("  left to the next companion: its agent goes on");
-                    return Ok(false);
+                    return false;
                 }
                 Ok(Some(answer)) => Ok(answer),
                 Err(err) => Err(err),
@@ -376,7 +361,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
             if jobs::interrupted(&slot) {
                 println!("  interrupted: the next run takes it");
                 crate::runs::finished(lead);
-                return Ok(false);
+                return false;
             }
             if jobs::state(lead).is_some_and(crate::message::State::ended) {
                 break Err(io::Error::other("stopped"));
@@ -457,7 +442,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
     };
     // nothing goes out from a copy that is leaving: the next one follows the
     // finished run and delivers it
-    let Some(_delivering) = Delivering::begin() else { return Ok(false) };
+    let Some(_delivering) = Delivering::begin() else { return false };
     voice::mark("agent answered");
     println!("claude: {}", answer.say);
     // modules go into the player's data before they go into the game (src/modules.rs)
@@ -472,7 +457,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
     if ended.is_empty() {
         crate::runs::finished(lead);
         println!("  cancelled while answering: reply dropped");
-        return Ok(false);
+        return false;
     }
     // One message, not two: the reply and the action it describes arrive together,
     // so there is no second bell and no two-second gap between reading the answer
@@ -487,27 +472,25 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
         .job(lead, crate::message::State::Answered)
         .ended(ended)
         .steps(answer.inbox.clone());
-    post(addons, reply)?;
+    post(addons, reply);
     // the reply is in the ledger: the run is done with
     crate::runs::finished(lead);
     // asked to start over: the next request begins a new conversation
     if answer.fresh {
         println!("  this conversation starts over");
         session.forget();
-        return Ok(false);
+        return false;
     }
     if answer.look {
         println!("  waiting for the reload to look at the results");
     }
-    Ok(answer.look)
+    answer.look
 }
 
 /// A conversation started over: the game empties its chat and shows its
 /// context as empty.
 fn started_over(addons: &Path, slot: &str) {
-    if let Err(err) = send(addons, &Msg::new("context").text("slot", slot).flag("fresh", true)) {
-        eprintln!("  [{slot}] start over not delivered: {err}");
-    }
+    send(addons, &Msg::new("context").text("slot", slot).flag("fresh", true));
 }
 
 /// The agent's answer to `spoken`, sent nowhere. `keep`, a folder: the run's
@@ -550,14 +533,6 @@ pub(crate) fn think(addons: &Path, spoken: &str, keep: Option<&Path>) -> io::Res
         fs::write(keep.join("answer.json"), serde_json::to_string_pretty(&json)?)?;
     }
     Ok(())
-}
-
-/// A request that failed says so in its conversation, and stops the spinner: a
-/// console line nobody is watching is how a stuck-looking agent happens.
-pub(crate) fn tell_failure(addons: &Path, slot: &str, err: &io::Error) {
-    if let Err(also) = post(addons, Line::new(slot, "error", &format!("That request failed: {err}"))) {
-        eprintln!("  and telling the game failed too: {also}");
-    }
 }
 
 /// The turn after a thinking time: its request with the brief the thinking left in

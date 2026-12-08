@@ -45,8 +45,6 @@
 local P = {}
 WC.PurchaseModel = P
 
-local RANK = { looking = 1, asking = 1, priced = 2, sent = 3, ended = 4 }
-
 -- The player's bids, from the record (pure: its lines in, nothing asked of the game). A bid's end
 -- comes only from what names its auction, never from an auction's absence in a list (the house's
 -- list of bids answers whoever asked, with nothing saying whose answer it is: a bid it lacks may be
@@ -171,15 +169,10 @@ function P.New(g)
 		g.say(("%s: %s."):format(g.name(id), why))
 		if why ~= BUSY then failed(by, why) end
 	end
-	local function advance(b, state)
-		if RANK[state] <= RANK[b.state] then return false end
-		b.state = state
-		return true
-	end
 	-- ok: true bought, false not (why: in few words), nil the house closed or the player let it go
 	local function finish(b, how, ok, said, why, fields)
 		if m.buy ~= b then return end
-		advance(b, "ended")
+		b.state = "ended"
 		fields = fields or {}
 		if ok == false then fields.why = why end
 		step(b, how, fields)
@@ -266,7 +259,7 @@ function P.New(g)
 		end
 		-- sent only into a ready house (listings and commodity confirmations alike)
 		if not g.ah.IsThrottledMessageSystemReady() then return refused(b.by, b.id, BUSY) end
-		if not advance(b, "sent") then return end
+		b.state = "sent"
 		step(b, "sent", { total = b.total, auction = b.auctionID })
 		if b.auctionID then g.ah.PlaceBid(b.auctionID, b.total) else g.ah.ConfirmCommoditiesPurchase(b.id, b.n) end
 		g.send("AH_BUY")
@@ -317,7 +310,7 @@ function P.New(g)
 					("cheapest %s, limit %s"):format(g.coins(best.each), g.coins(b.limit)))
 			end
 			b.auctionID, b.total, b.link = best.auctionID, best.each, best.link
-			advance(b, "priced")
+			b.state = "priced"
 			step(b, "quoted", { total = b.total, auction = b.auctionID, link = b.link })
 			g.say(("%s for %s. Press again to buy."):format(b.link or g.name(b.id), g.coins(b.total)))
 			g.send("AH_BUY")
@@ -411,7 +404,7 @@ function P.New(g)
 				return true
 			end
 			b.total = total
-			advance(b, "priced")
+			b.state = "priced"
 			step(b, "quoted", { total = total })
 			if b.expect and total <= b.expect then
 				confirm(b)

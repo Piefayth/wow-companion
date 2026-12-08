@@ -5,7 +5,7 @@
 //! left queued are queued again, and the jobs it left with no run end, each with a line.
 //! Then what serves the game starts.
 
-use std::{fs, io, path::Path, thread, time::Duration};
+use std::{fs, path::Path, thread, time::Duration};
 
 use wow_companion_voice as voice;
 
@@ -19,7 +19,7 @@ use crate::{
     lifecycle::{self, InFlight},
     market,
     message::{Line, State},
-    requests::{follow, look_after_reload, tell_failure, watch_commands, watch_for_looks},
+    requests::{follow, look_after_reload, watch_commands, watch_for_looks},
     runs, session, strip,
     typed::{typed_dir, typed_request},
 };
@@ -40,7 +40,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) {
         let addons = addons.clone();
         thread::spawn(move || {
             for line in recovered {
-                let _ = send_line_now(&addons, line);
+                send_line_now(&addons, line);
             }
             crash::after_start(&addons);
         });
@@ -68,13 +68,8 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) {
             let slot = run.slot.clone();
             let mut held = session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let _ = took.send(());
-            match follow(&addons, &mut held, run.job, run) {
-                Ok(true) if slot.is_empty() => look_after_reload(),
-                Ok(_) => {}
-                Err(err) => {
-                    eprintln!("  not delivered: {err}");
-                    tell_failure(&addons, &slot, &err);
-                }
+            if follow(&addons, &mut held, run.job, run) && slot.is_empty() {
+                look_after_reload();
             }
         });
     }
@@ -185,9 +180,8 @@ fn keep_saves(addons: &Path) {
 
 /// A line the ledger has numbered already (the ones it made at the start):
 /// sent live if the game runs; it is in the mailbox either way.
-fn send_line_now(addons: &Path, line: Line) -> io::Result<()> {
+fn send_line_now(addons: &Path, line: Line) {
     if crate::game::running() {
-        send(addons, &line.msg(false))?;
+        send(addons, &line.msg(false));
     }
-    Ok(())
 }

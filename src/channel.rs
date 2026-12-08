@@ -88,19 +88,17 @@ fn enqueue(addons: &Path, item: Pending) {
 /// is in the inbox, which the game takes at its next load. With no ledger
 /// there is no conversation (the agents are off): the line is a notice, which
 /// the Link addon shows on its own.
-pub(crate) fn post(addons: &Path, line: Line) -> io::Result<()> {
+pub(crate) fn post(addons: &Path, line: Line) {
     match crate::ledger::number(addons, line) {
         Ok(line) => enqueue(addons, Pending::Line(line)),
         Err(line) => enqueue(addons, Pending::Now(Msg::new("notice").text("text", &line.text))),
     }
-    Ok(())
 }
 
 /// A message about now (progress, a stop's answer, steps of chat): lost when
 /// the game is closed, since nothing would read it.
-pub(crate) fn send(addons: &Path, msg: &Msg) -> io::Result<()> {
+pub(crate) fn send(addons: &Path, msg: &Msg) {
     enqueue(addons, Pending::Now(msg.clone()));
-    Ok(())
 }
 
 /// Messages handed to the courier and not yet sent: an exit waits for none
@@ -119,12 +117,9 @@ pub(crate) fn start_courier(addons: &Path) {
     let addons = addons.to_path_buf();
     thread::spawn(move || {
         for message in waiting {
-            let sent = match message {
+            match message {
                 Out::Line(line) => post(&addons, line),
                 Out::Now(msg) => send(&addons, &msg),
-            };
-            if let Err(err) = sent {
-                eprintln!("  not delivered: {err}");
             }
             COURIER.fetch_sub(1, Ordering::SeqCst);
         }

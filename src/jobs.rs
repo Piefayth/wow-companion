@@ -87,6 +87,11 @@ pub(crate) fn mirror_to(mirror: fn(Vec<(u64, String, State)>)) {
 /// table touches a file or the inbox's lock (a send holds that for seconds, and
 /// the voice loop calls in here: the pad stalled behind a send, the code review
 /// 2026-12-04, 1.1).
+fn read<R>(f: impl FnOnce(&BTreeMap<u64, Job>) -> R) -> R {
+    let jobs = JOBS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    f(&jobs)
+}
+
 fn with<R>(f: impl FnOnce(&mut BTreeMap<u64, Job>) -> R) -> R {
     let mut jobs = JOBS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let before: BTreeMap<u64, State> = jobs.values().map(|job| (job.id, job.state)).collect();
@@ -116,19 +121,17 @@ fn write_changes() {
     loop {
         let (table, audit) = {
             let mut written = WRITTEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            while written.table.is_none() && written.audit.is_empty() {
+            while written.table.is_none() {
                 written = WROTE.wait(written).unwrap_or_else(|poisoned| poisoned.into_inner());
             }
-            (written.table.take(), std::mem::take(&mut written.audit))
+            (written.table.take().unwrap(), std::mem::take(&mut written.audit))
         };
         for (slot, line) in audit {
             crate::audit::note("job", &slot, &line);
         }
-        if let Some(table) = table {
-            let mirror = *MIRROR.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some(mirror) = mirror {
-                mirror(table);
-            }
+        let mirror = *MIRROR.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(mirror) = mirror {
+            mirror(table);
         }
     }
 }
@@ -334,11 +337,11 @@ pub(crate) fn finish(slot: &str, to: State) -> Vec<(u64, String, State)> {
 
 /// Whether a conversation has a job not yet ended (heard, queued or running).
 pub(crate) fn busy(slot: &str) -> bool {
-    with(|jobs| jobs.values().any(|job| job.slot == slot && !job.state.ended()))
+    read(|jobs| jobs.values().any(|job| job.slot == slot && !job.state.ended()))
 }
 
 pub(crate) fn state(id: u64) -> Option<State> {
-    with(|jobs| jobs.get(&id).map(|job| job.state))
+    read(|jobs| jobs.get(&id).map(|job| job.state))
 }
 
 /// Take every queued job of this conversation as one run, in order, led by
@@ -401,12 +404,12 @@ pub(crate) fn interrupt(slot: &str) -> Vec<u32> {
 /// Whether the conversation's run was interrupted (its jobs wait for the next
 /// run): its thread ends without an answer or a failure.
 pub(crate) fn interrupted(slot: &str) -> bool {
-    with(|jobs| jobs.values().any(|job| job.slot == slot && job.state == State::Running && job.interrupted))
+    read(|jobs| jobs.values().any(|job| job.slot == slot && job.state == State::Running && job.interrupted))
 }
 
 /// The oldest job Send now interrupted, to lead the run that takes them.
 pub(crate) fn first_interrupted(slot: &str) -> Option<u64> {
-    with(|jobs| jobs.values().find(|job| job.slot == slot && job.state == State::Running && job.interrupted).map(|job| job.id))
+    read(|jobs| jobs.values().find(|job| job.slot == slot && job.state == State::Running && job.interrupted).map(|job| job.id))
 }
 
 /// The agent process now running the conversation. Returns false when its jobs
@@ -482,7 +485,7 @@ pub(crate) fn take_withdrawn(slot: &str) -> Vec<String> {
 }
 
 pub(crate) fn get(ids: &[u64]) -> Vec<Job> {
-    with(|jobs| ids.iter().filter_map(|id| jobs.get(id).cloned()).collect())
+    read(|jobs| ids.iter().filter_map(|id| jobs.get(id).cloned()).collect())
 }
 
 /// Who a request's words are from, carried with them from where they enter (the
