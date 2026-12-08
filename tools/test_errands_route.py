@@ -192,7 +192,8 @@ return function(t)
 		e.done.posted, e.press = {item=2318,count=3,got=1}, {macro="/run WCAHPost(2318,3,100,2)"}
 		local warm, reads, sent = false, 0, 0
 		local trade = WC.Trade
-		local quote, post = trade.PostQuote, trade.Post
+		local quote, post, itemCount = trade.PostQuote, trade.Post, C_Item.GetItemCount
+		C_Item.GetItemCount = function(id) return id == 2318 and 5 or 0 end
 		trade.PostQuote = function(_,_,_,_,read)
 			if warm then return "Ready", 23, "L2318" end
 			if read then reads = reads+1 end
@@ -216,7 +217,7 @@ return function(t)
 		end
 		gesture(.1); assert(sent==0)
 		gesture(1); assert(sent==1)
-		trade.PostQuote,trade.Post=quote,post
+		trade.PostQuote,trade.Post,C_Item.GetItemCount=quote,post,itemCount
 		e.done.posted,e.press=nil,nil
 		t:Draw()
 	end
@@ -301,13 +302,8 @@ def load():
     if not child:
         sys.exit("WC.ChildFrame not found in Engine.lua")
     lua.execute(child.group(0))
-    # Errands' own words for a failed press and its press as a row takes it
-    errands = open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua"), encoding="utf-8").read()
-    for name in ("BuyOffer", "PostOffer", "FailedWhy", "FailedWords", "Wanted", "BuyOptions", "PressOf", "CanPress"):
-        fn = re.search(r"(?ms)^function E\.%s\(.*?^end$" % name, errands)
-        if not fn:
-            sys.exit("E.%s not found in Errands.lua" % name)
-        lua.execute("local E, reading = WC.Errands, {} " + fn.group(0))
+    # Errands' own words for a failed press and its press as a row takes it (shared module upvalues)
+    luagame.errands_offers(lua)
     for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
                  os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"),
                  os.path.join(ROOT, "addon", "WowCompanion_Errands", "ErrandsRoute.lua")):

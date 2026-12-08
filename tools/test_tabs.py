@@ -12,9 +12,9 @@ import os
 import re
 import sys
 
-from lupa import lua51
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
+import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SRC = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Window.lua")
@@ -138,7 +138,7 @@ def scrolls():
     after reopening, 2026-12-04: 718 down a plan of 11 rows, then a shorter list, the view past its
     end). Every scroll of ours with a bar is ScrollBar.Build's, so the rule lives there; the window's
     other scroll, the Compendium's, keeps its own offset in range (UI.setScroll)."""
-    lua = lua51.LuaRuntime()
+    lua = luagame.runtime(unpack_returned_tuples=False)
     lua.execute(STAND_IN)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion", "ScrollBar.lua"), encoding="utf-8").read())
     lua.execute("WC.ScrollBar.Build(CreateFrame(), SCROLL, 0, 1)")
@@ -185,7 +185,7 @@ def main():
         "local TABS_X = ", "local TAB_GAP, TAB_PAD, TAB_MAX = "))
     lay = re.search(r"(?ms)^local function tabLay\(.*?^end$", text).group(0)
     sizes = [int(w) for w, _ in re.findall(r"\{ (\d+), (\d+) \}", re.search(r"local SIZES = \{(.*?)\n", text).group(1))]
-    lua = lua51.LuaRuntime()
+    lua = luagame.runtime(unpack_returned_tuples=False)
     lua.execute(consts + "\n" + lay + "\nTABLAY = tabLay\nGAP, PAD, X = TAB_GAP, TAB_PAD, TABS_X")
     tablay, pad, x = lua.eval("TABLAY"), lua.eval("PAD"), lua.eval("X")
     sets = [["Chat", "Settings", "Compendium", "Counter", "Errands"],

@@ -27,6 +27,7 @@ $Docs = @(
 # packages the setup window installs for them (tools/requirements.txt); the art
 # makers, the tests, the replays and evals, and the trials are the developers'
 $Tools = @(
+    "tools/auction_catalogue.py",
     "tools/auctions.py",
     "tools/audit.py",
     "tools/chatshot.py",

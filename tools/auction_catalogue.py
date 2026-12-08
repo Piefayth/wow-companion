@@ -6,6 +6,7 @@ own history before using historical measures, and verifies order against the cur
 import base64
 from pathlib import Path
 import zlib
+import game  # noqa: F401 (puts game.PACKAGES on sys.path before third-party imports)
 from lupa import lua51
 
 

@@ -1,10 +1,18 @@
 """Exercise the private passive recorder in Lua 5.1, including the real HUD observation.
 python -I tools/test_arrow_incidents.py
 """
-import sys,time
+import re,sys,time
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-import luagame,test_arrow as ar
+import game,luagame,test_arrow as ar
+SRC=Path(game.DATA)/"addons"/"WowCompanion_Preferences"/"ArrowIncidents.lua"
+if not SRC.is_file():
+    print(f"SKIP: private addon absent ({SRC})")
+    sys.exit(0)
+src_text=SRC.read_text(encoding="utf-8")
+m=re.search(r'first~="([^"]+)"\s+or\s+\w+~="([^"]+)"',src_text)
+assert m,"character gate not found in ArrowIncidents.lua"
+ALLOW_FIRST,ALLOW_LAST=m.group(1),m.group(2)
 L=luagame.runtime()
 ar.game(L)
 L.execute(Path(ar.ARROW).read_bytes())
@@ -13,15 +21,16 @@ ARROW_FRAME.IsVisible=ARROW_FRAME.IsShown
 ARROW_FRAME.GetEffectiveAlpha=function(s) return s.alpha end
 ARROW_FRAME.HookScript=function(_,k,fn) hooks[k]=fn end
 function wipe(t) for k in pairs(t) do t[k]=nil end end
-hooks={};SlashCmdList={}; first='Bank'
-function UnitName() return first,'Fayth' end
+hooks={};SlashCmdList={}; first='Other'; last='Tester'
+function UnitName() return first,last end
 WC.Module=function() M={Event=function(_,k,f) events[k]=f end};return M end;events={}
 Maps[3000]={name='lab',cont=1,north0=100,west0=200};Fight=true
 """)
-L.execute((Path(ar.ARROW).resolve().parents[2]/'player/addons/WowCompanion_Preferences/ArrowIncidents.lua').read_bytes())
+L.execute(src_text)
+L.globals().ALLOW_FIRST,L.globals().ALLOW_LAST=ALLOW_FIRST,ALLOW_LAST
 L.execute("""
 M:Enable();events.PLAYER_LOGIN();assert(not hooks.OnUpdate and not WCArrowIncidents)
-first='Pietra';events.PLAYER_LOGIN()
+first,last=ALLOW_FIRST,ALLOW_LAST;events.PLAYER_LOGIN()
 PROVIDED.aim(3000,0,0,'real');ARROW_FRAME:OnUpdate(.2)
 local id,name,why,blank,r=WC.Arrow.Observation()
 assert(id and name=='real' and not why and r[2]=='planning' and r[3] and r[6]==0)

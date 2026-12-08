@@ -133,7 +133,7 @@ local function isDim(it)
 	if it.dim then return true end
 	if it.keep then return false end
 	if cantOf(it) == nil then return false end
-	return it.go == nil and it.square == nil
+	return it.go == nil
 end
 local held = S.Held -- a hold held its time, what it acts on ready
 -- seconds cross is held for a press that spends or undoes at the house: a buy, an errand's buy, a

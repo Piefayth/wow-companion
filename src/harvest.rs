@@ -66,6 +66,36 @@ fn numbered(table: Option<&Lua>) -> Vec<(f64, &Lua)> {
 
 #[cfg(test)]
 mod tests {
+    /// Synthetic SavedVariables fixture that always runs (including CI without a local game):
+    /// copies both bare-list and explicitly keyed chunks once byte-for-byte, skips on repeat,
+    /// and rejects an invalid install id.
+    #[test]
+    fn copies_synthetic_chunks_once() {
+        let base = std::env::temp_dir().join(format!("harvest-synth-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let save = base.join("Harvest.lua");
+        let store = base.join("store");
+        let lua = r#"HarvestDB = {
+    ["install"] = "abc123",
+    ["chunks"] = {
+        "line1\nline2",
+        [5] = "chunk five\twith tabs",
+    },
+}
+"#;
+        std::fs::write(&save, lua).unwrap();
+        assert_eq!(super::copy(&save, &store), Ok(2));
+        assert_eq!(super::copy(&save, &store), Ok(0));
+        assert_eq!(std::fs::read_to_string(store.join("abc123").join("1.txt")).unwrap(), "line1\nline2");
+        assert_eq!(std::fs::read_to_string(store.join("abc123").join("5.txt")).unwrap(), "chunk five\twith tabs");
+
+        let bad = base.join("Bad.lua");
+        std::fs::write(&bad, "HarvestDB = { [\"install\"] = \"../escape\", [\"chunks\"] = { \"x\" } }\n").unwrap();
+        assert!(super::copy(&bad, &store).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// The real save, when this PC has one: every chunk copied once, byte for byte as
     /// the save's decoded text, and a second run copies nothing.
     #[test]

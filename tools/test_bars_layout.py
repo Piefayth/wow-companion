@@ -1,8 +1,10 @@
 """Edit Mode notifications must settle even when the controller UI isn't built."""
 from pathlib import Path
-from lupa.lua51 import LuaRuntime
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import luagame
 
-lua = LuaRuntime()
+lua = luagame.runtime(unpack_returned_tuples=False)
 lua.execute("""
 CB={BARS={'left'},placed={left=true}}
 Enum={EditModeSystem={GamepadMainActionBar=3},EditModeGamepadMainActionBarSetting={ShowButtonPrompts=4},

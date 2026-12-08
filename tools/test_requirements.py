@@ -15,8 +15,11 @@ TOOLS = os.path.join(ROOT, "tools")
 sys.path.insert(0, TOOLS)
 import game  # noqa: E402, F401  (the packages in reach, to name their distributions)
 
-# the tools and their data importers (tools/data, which farm.py puts on its path)
-OWN = {name[:-3] for folder in (TOOLS, os.path.join(TOOLS, "data")) for name in os.listdir(folder) if name.endswith(".py")}
+# the tools, their subpackages (tools/data), and their data importers (tools/data, which farm.py puts on its path)
+OWN = (
+    {name[:-3] for folder in (TOOLS, os.path.join(TOOLS, "data")) for name in os.listdir(folder) if name.endswith(".py")}
+    | {name for name in os.listdir(TOOLS) if os.path.isdir(os.path.join(TOOLS, name)) and not name.startswith((".", "__"))}
+)
 
 
 def tree(tool):

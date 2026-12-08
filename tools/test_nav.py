@@ -18,9 +18,9 @@ import os
 import random
 import sys
 
-from lupa import lua51
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
+import luagame  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -29,7 +29,7 @@ def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
     rnd = random.Random(seed)
-    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua = luagame.runtime()
     lua.execute("WC = {}")
     with open(os.path.join(ROOT, "addon", "WowCompanion", "Nav.lua"), encoding="utf-8") as f:
         lua.execute(f.read())

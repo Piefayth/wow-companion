@@ -1,11 +1,13 @@
 """Exercise the conversation footer's actual hover/repaint handlers under Lua 5.1."""
 from pathlib import Path
-from lupa.lua51 import LuaRuntime
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import luagame
 
 src = (Path(__file__).resolve().parents[1]/"addon/WowCompanion_Agent/Window.lua").read_text()
 start = src.index("frame.usageMeters = meters")
 chunk = src[src.index("local bars = {}", start):src.index("-- The transcript sits", start)]
-lua = LuaRuntime()
+lua = luagame.runtime(unpack_returned_tuples=False)
 lua.execute("""
 local function noop() end
 local function widget()

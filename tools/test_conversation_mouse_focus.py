@@ -1,13 +1,14 @@
 """Replay the real Conversation edit-box handlers. Optional argument: installed Window.lua."""
 from pathlib import Path
 import sys
-from lupa import lua51
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import luagame
 root = Path(__file__).resolve().parents[1]
 window = Path(sys.argv[1]) if len(sys.argv)>1 else root/"addon/WowCompanion_Agent/Window.lua"
 src = window.read_text(encoding="utf8")
 logic = src[src.index("local editors, box"):src.index("local column, up, down, lip = chatInsides(chatWell, messages)")]
 tabcode = src[src.index('if i == 1 then\n\t\t\ttab:HookScript("OnMouseDown"'):src.index('tab:SetFrameLevel(frame:GetFrameLevel())', src.index('self.askFrom = nil'))]
-lua = lua51.LuaRuntime()
+lua = luagame.runtime(unpack_returned_tuples=False)
 lua.execute(r"""
 local scripts,events={},{}
 local noop=function()end

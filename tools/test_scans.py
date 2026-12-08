@@ -198,10 +198,10 @@ def check_reads():
     history keeps beside each time; a scan recorded before the history kept counts says none. Every
     hourly read the PC keeps is listed, whether or not its prices are still given to the game.
     Read through the real Market.lua (WC.Market.Reads), as the Counter tab's Scan panel reads it."""
-    from lupa import lua51
+    import luagame
     now = T0 + 19 * H + 600
     text = auctions.api_lua(auctions.settings(), now=now)
-    lua = lua51.LuaRuntime()
+    lua = luagame.runtime(unpack_returned_tuples=False)
     lua.execute(MARKET_STANDIN)
     # the game's own history: two scans older than every snapshot, the first from before counts were kept
     lua.execute("WowCompanionMarketDB = { history = { Horde = { times = { %d, %d }, listed = { [%d] = 41 }, items = {} } } }"

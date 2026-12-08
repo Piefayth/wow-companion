@@ -7,12 +7,11 @@ from pathlib import Path
 import sys, time, math
 R=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(R/'tools'))
-import test_walk as w,test_arrow as ar
-from lupa import lua51
+import test_walk as w,test_arrow as ar,luagame
 ss=w.TILE/512;lo=241*ss;hi=242*ss
 flat=w.tw.Flat().quad((300.,-5,0),(300.,lo,0),(300.,lo,5),(300.,-5,5)).quad((300.,hi,0),(300.,w.TILE+5,0),(300.,w.TILE+5,5),(300.,hi,5))
 flat.quad((100,100,20),(140,100,20),(140,140,20),(100,140,20))
-L=lua51.LuaRuntime(encoding="latin1",unpack_returned_tuples=True);ar.game(L)
+L=luagame.runtime(encoding="latin1");ar.game(L)
 for f in ('TravelData','Travel','Plan'):L.execute((R/'addon/WowCompanion_Travel'/(f+'.lua')).read_bytes())
 w.maps({(31,31):flat},L)
 L.execute((R/'addon/WowCompanion_Nav/Arrow.lua').read_bytes())

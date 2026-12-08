@@ -12,8 +12,19 @@ def main():
     engine = (Path(CORE) / "Engine.lua").read_text(encoding="utf-8")
     lua.execute(re.search(r"(?ms)^(\s*)function WC\.Pointed\(.*?^\1end$", engine)[0])
     keys = (Path(CORE).parent / "WowCompanion_Agent" / "WindowKeys.lua").read_text(encoding="utf-8")
-    lua.execute("WC.Window={}\n"+re.search(r"(?ms)^local function page\(w\).*?^end$", keys)[0]+"\n"+
-                re.search(r"(?ms)^function WC\.Window\.KeyPrompts\(w\).*?^end$", keys)[0])
+    lua.execute("""
+WC.Window = WC.Window or {}
+WC.Perf = WC.Perf or { Wrap = function(_, fn) return fn end }
+WC.Companion = WC.Companion or {}
+WC.Companion.window = WC.Companion.window or function() return nil end
+WC.FocusArt = WC.FocusArt or { Sync = function() end }
+WC.Pad = WC.Pad or { State = function() return nil, {} end }
+WC.IsFocused = WC.IsFocused or function() return false end
+WC.AimCursor = WC.AimCursor or function() end
+WC.Focus = WC.Focus or function() end
+WC.Mouse = function() return true end
+""")
+    lua.execute(keys)
     lua.execute("""
 local mouse = true
 WC.Mouse = function() return mouse end
@@ -27,6 +38,11 @@ for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 tick()
 local t=TOOL
 assert(#WC.Window.KeyPrompts({currentTab=3,pages={[3]=PAGE}})==0, "mouse footer duplicated Errands controls")
+assert(#WC.Window.KeyPrompts({currentTab=1,pages={[3]=PAGE}})>0, "chat tab lost its prompts")
+mouse = false
+local padPrompts = WC.Window.KeyPrompts({currentTab=3,pages={[3]=PAGE}})
+assert(#padPrompts > 0, "controller mode lost Errands prompts")
+mouse = true
 local function row(key) return assert(t.list:RowOf(key), key) end
 local function lamps(expected)
     local found=0
@@ -142,7 +158,7 @@ fight=false;mode(true)
 -- An unchanged fixed post has one named commit; any altered quote must be reviewed.
 local ep,can=E.PressOf,E.CanPress
 local price,acted=40,0
-STEPS[4].done.posted={item=7}
+STEPS[4].done.posted={item=7,count=1}
 local function quote()
     return {words="Post",expect=tostring(price),secure=true,hold=.8,fn=function() assert(WC.Pressing());acted=acted+1 end},tostring(price)
 end

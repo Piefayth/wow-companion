@@ -34,14 +34,24 @@ function ANSWER(rows)
 	if done then done(rows or { { auctionID = 77, each = 900, units = 1, mine = false } }) end
 end
 GOLD, CLOCK, HELD, COMMODITY, OPEN, BY = 100000, 0, 10, true, true, nil
-local function log(name, ...) CALLS[#CALLS + 1] = { name = name, a = ... } end
+local function log(name, a, total)
+	local b = M and M.Pending()
+	CALLS[#CALLS + 1] = {
+		name = name,
+		a = a,
+		total = total ~= nil and total or (b and b.total),
+		gold = GOLD,
+		ready = READY,
+		open = OPEN,
+	}
+end
 local ah = {}
 function ah.MakeItemKey(id) return { itemID = id } end
 function ah.GetItemKeyInfo(key) if not UNKNOWN then return { isCommodity = COMMODITY } end end
 function ah.StartCommoditiesPurchase(id, n) log("Start", id) end
 function ah.ConfirmCommoditiesPurchase(id, n) log("Confirm", id) end
 function ah.CancelCommoditiesPurchase() log("Cancel") end
-function ah.PlaceBid(auction, total) log("Bid", auction) BID_SUMS[#BID_SUMS + 1] = total end
+function ah.PlaceBid(auction, total) log("Bid", auction, total) BID_SUMS[#BID_SUMS + 1] = total end
 BID_SUMS, READY = {}, true
 function ah.IsThrottledMessageSystemReady() return READY end
 function ah.GetQuoteDurationRemaining() return HELD end
@@ -125,9 +135,22 @@ def invariants(lua, where):
         if t.get("ev") == "bought":
             prior = [x for x in rec[:i] if x.get("ev") == "buy" and x["step"] == "sent"]
             check("%s: a bought record with no press sent before it" % where, bool(prior))
+    # 2: nothing is confirmed or bid past the gold, unpriced, with the house closed, or (for Bid) unready
+    raw_calls = g.CALLS
+    for i in range(1, len(raw_calls) + 1):
+        c = raw_calls[i]
+        if c.name in ("Confirm", "Bid"):
+            check("%s: %s sent unpriced" % (where, c.name), c.total is not None)
+            if c.total is not None:
+                check("%s: %s sent past the gold (%s > %s)" % (where, c.name, c.total, c.gold), c.total <= c.gold)
+            check("%s: %s sent with the house closed" % (where, c.name), bool(c.open))
+            if c.name == "Bid":
+                check("%s: Bid sent while throttle unready" % where, bool(c.ready))
     b = g.M.Pending()
     if b is not None and b.state == "sent":
-        check("%s: sent past the gold" % where, (b.total or 0) <= g.GOLD or True)
+        check("%s: sent with no total" % where, b.total is not None)
+        if b.total is not None:
+            check("%s: sent past the gold" % where, b.total <= g.GOLD)
 
 
 def failures(lua):
@@ -605,24 +628,41 @@ def schedule(rng):
     for step in range(rng.randint(1, 25)):
         g.CLOCK = g.CLOCK + rng.choice([0, 1, 6])
         g.HELD = rng.choice([0, 5, 10])
-        k = rng.randrange(10)
+        k = rng.randrange(13)
         # the question and the press agree (m.Can, the press's first line): a press it refuses sends
-        # nothing and leaves the purchase as it was; one it allows does something
+        # nothing and leaves the purchase as it was; one it allows does something (unless throttle unready for listing/bid)
         before, was = len(calls(lua)), g.M.Pending()
         if k == 0:
             n, limit, expect = rng.choice([5, 10]), rng.choice([None, 100, 1000]), rng.choice([None, 900, 200000])
             can = first(g.M.Can(4234, n, g.M.Quote(4234, n) or expect, limit))
+            was_listing = was is not None and was.auctionID is not None
             g.M.Buy(4234, n, limit, None, rng.random() < 0.6, expect)
         elif k == 1:
             auction, buyout = rng.choice([501, 502]), rng.choice([900, 9500])
             can = first(g.M.Can(6539, 1, buyout, buyout, auction))
+            was_listing = True
             g.M.BuyListing(auction, buyout, 6539)
+        elif k == 10:
+            auction, amount, buyout = rng.choice([501, 502]), rng.choice([400, 900]), 1200
+            can = first(g.M.Can(6539, 1, amount, amount, auction))
+            was_listing = True
+            g.M.Bid(auction, amount, 6539, buyout)
         elif k == 9:
             g.BUSY = rng.random() < 0.5
-        if k < 2:
+        elif k == 11:
+            g.READY = rng.random() < 0.7
+        elif k == 12:
+            g.OPEN = False
+            g.M.Buy(4234, 5, 1000, None, True, 900)
+            g.M.BuyListing(501, 900, 6539)
+            g.M.Bid(501, 400, 6539, 900)
+            check("schedule: a press sent while house closed", len(calls(lua)) == before)
+            g.OPEN = True
+        if k in (0, 1, 10):
             sent = len(calls(lua)) - before
             if can:
-                check("the question said a press may buy and the press did nothing", sent > 0)
+                check("the question said a press may buy and the press did nothing",
+                      sent > 0 or (was_listing and not g.READY))
             else:
                 check("the question refused a press that sent something", sent == 0 and lua.eval("function(a, b) return a == b end")(g.M.Pending(), was))
         if k == 2:
@@ -630,21 +670,15 @@ def schedule(rng):
         elif k == 3:
             g.M.Tick()
         elif k == 4:
-            g.M.Event("COMMODITY_PRICE_UPDATED", 4234, rng.choice([450, 900, 20000]))
+            g.M.Event("COMMODITY_PRICE_UPDATED", rng.choice([90, 180, 4000, 4234]), rng.choice([450, 900, 20000]))
         elif k == 5:
             g.M.Event(rng.choice(["COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "COMMODITY_PRICE_UNAVAILABLE"]))
         elif k == 6:
-            g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", rng.choice([501, 502, 77]))
+            g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", rng.choice([501, 502, 77, 999]))
         elif k == 7:
             g.ANSWER()
         elif k == 8:
             g.M.Event(rng.choice(["AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_CLOSED"]), 3)
-        b = g.M.Pending()
-        # 2: a sent press was never past the gold or unpriced
-        for c in calls(lua):
-            pass
-        if b is not None and b.state == "sent":
-            check("sent with no total", b.total is not None)
         invariants(lua, "schedule step %d" % step)
         if problems:
             return

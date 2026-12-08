@@ -9,9 +9,9 @@ items' records (the player, 2026-12-06).
 import os
 import sys
 
-from lupa import lua51
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
+import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 STANDIN = r"""
@@ -135,7 +135,7 @@ return out
 
 
 def main():
-    lua = lua51.LuaRuntime()
+    lua = luagame.runtime(unpack_returned_tuples=False)
     lua.execute(STANDIN)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Market.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Price.lua"), encoding="utf-8").read())

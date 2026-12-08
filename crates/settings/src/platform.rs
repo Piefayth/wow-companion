@@ -851,12 +851,12 @@ mod live {
 
     #[test]
     fn a_process_that_exited_is_seen_to_have_exited() {
-        let mut child = std::process::Command::new("ping")
-            .args(["-n", "2", "127.0.0.1"])
+        let mut child = std::process::Command::new("python")
+            .args(["-I", "-c", "import time; time.sleep(0.3)"])
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        let held = super::Process::find("PING.EXE").expect("ping is running");
+        let held = super::Process::open(child.id()).expect("child is running");
         assert!(held.running());
         child.wait().unwrap();
         assert!(!held.running());
@@ -866,7 +866,11 @@ mod live {
     /// starter let go of its own: a crash's NTSTATUS whole.
     #[test]
     fn a_held_process_says_how_it_exited() {
-        let mut child = std::process::Command::new("cmd").args(["/c", "ping -n 2 127.0.0.1 >nul & exit -1073741571"]).spawn().unwrap();
+        let mut child = std::process::Command::new("python")
+            .args(["-I", "-c", "import ctypes, time; time.sleep(0.3); ctypes.windll.kernel32.ExitProcess(0xC00000FD)"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
         let held = super::Process::open(child.id()).expect("it runs");
         assert_eq!(held.exit_code(), None, "it still runs");
         child.wait().unwrap();

@@ -2201,8 +2201,11 @@ do
 	e.press.macro="/run WCAHBuy(4234,5,105)"
 	local p,terms=E.PressOf(e)
 	assert(p and terms:find("3 x",1,true) and terms:find("cap "..WC.Style.Money(315).." total",1,true) and p.expect:find(":3:311:105:"),"exact remaining book and cap")
-	LOOK.rows[2].each=106; assert(not E.PressOf(e),"over-cap depth enabled")
-	LOOK.rows[2].each=105
+	LOOK.rows[2].each=106
+	local p_part,t_part=E.PressOf(e)
+	assert(p_part and t_part:find("1 of 3 x",1,true) and p_part.expect:find(":1:101:105:"),"partial under-cap depth not offered")
+	LOOK.rows[1].each=106; assert(not E.PressOf(e),"over-cap depth enabled")
+	LOOK.rows[1].each=101; LOOK.rows[2].each=105
 	PENDING={id=4234,n=3,state="priced",total=319}; assert(not E.PressOf(e),"higher server quote ignored cap")
 	PENDING={id=4234,n=3,state="asking"}; assert(not E.PressOf(e),"outstanding request armed twice");PENDING=nil
 	local old=#PRESSED
@@ -3041,7 +3044,10 @@ do
 	holds("a bid, short of gold", "place", function() GOLD = 1 end, "Gold", function() GOLD = 100000 end)
 	-- Neither an absent auctioneer nor combat can turn an errand into a shopping shortcut.
 	into("errands")
+	local savedItemCount = C_Item.GetItemCount
+	C_Item.GetItemCount = function(id) return id == 2318 and 10 or 0 end
 	holds("an errand, away", "errand:4", function() OPEN = nil end, "Not here", function() OPEN = "Horde" end)
+	C_Item.GetItemCount = savedItemCount
 	FIGHT = true
 	local buyErr = at("errand:2")
 	assert(not buyErr.go and not tool.PressOf(buyErr),"fight armed a buy or redirected to the shop")
@@ -3548,6 +3554,8 @@ tool:Home()
 click("errands")
 LOOK, NOLOOKS, LOOKING=nil,true,nil
 before=#PRESSED
+local savedItemCount = C_Item.GetItemCount
+C_Item.GetItemCount = function(id) return id == 2318 and 10 or 0 end
 click("errand:4")
 assert(LOOKING and #PRESSED==before, "cold post must read, not post")
 NOLOOKS=nil
@@ -3559,6 +3567,7 @@ assert(#PRESSED==before,"changed deposit submitted")
 tool:Draw();post=errandButton("Post")
 down(post);release(post)
 assert(#PRESSED==before+1 and PRESSED[#PRESSED]=="L2318:3:100:2" and PRESSING==4,"one click on the repriced post")
+C_Item.GetItemCount = savedItemCount
 -- A custom errand has no unrestricted item order. Its existing macro is armed
 -- only on the matching physical release, never when the row or button appears.
 do
@@ -3622,7 +3631,6 @@ def main():
     lua.execute(pointed.group(0))
     # the errands Buy reads: a bought errand of each shape, a list of items and one item with a
     # count, read by Errands' own functions (a list-only reader threw on the one-item one, 2026-12-05)
-    errands = open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua"), encoding="utf-8").read()
     lua.execute("local E = {} WC.Errands = E "
                 "local fixtures = { { id = 1, text = 'a list', done = { bought = { items = { 2318, 2319 }, got = { [2318] = true } } } }, "
                 "{ id = 2, text = 'one item', done = { bought = { item = 4234, count = 5, got = 2 } }, press = { label = 'Buy', macro = '/run WCAHBuy(4234, 3)' } }, "
@@ -3630,11 +3638,7 @@ def main():
                 "press = { label = 'Post', macro = '/run WCAHPost(2318,3,100,2)' } }, "
                 "{ id = 3, text = 'no purchase', done = { visit = { npc = 5 } } } } function E.List() return fixtures end "
                 "function E.Get(id) for _,e in ipairs(E.List()) do if e.id == id then return e end end end function E.Pressing(e) PRESSING = e.id end")
-    for name in ("BuyOffer", "PostOffer", "BuyOptions", "Wanted", "BoughtOf", "FailedWhy", "FailedWords", "PressOf", "CanPress", "AtHouse", "Progress"):
-        fn = re.search(r"(?ms)^function E\.%s\(.*?^end$" % name, errands)
-        if not fn:
-            sys.exit("E.%s not found in Errands.lua" % name)
-        lua.execute("local E, reading = WC.Errands, {} " + fn.group(0))
+    luagame.errands_offers(lua)
     trade = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Trade.lua"), encoding="utf-8").read()
     quote = re.search(r"(?ms)^function T\.PostQuote\(.*?^end$", trade).group(0)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "PostModel.lua"), encoding="utf-8").read())

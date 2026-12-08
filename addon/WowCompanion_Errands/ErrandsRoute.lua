@@ -76,13 +76,18 @@ end
 -- The controller still gets its original step press and skip/guide rules.
 local function stepActions(row, e)
 	if e.doneAt then return end
-	row.keep = true
 	local pr = E.Progress and E.Progress(e)
 	if pr and pr.got and pr.got > 0 and pr.of and pr.of > 0 then
 		row.right = ("%d/%d"):format(pr.got, pr.of)
 	end
-	if E.Where(e) then row.square = { words = "Guide here", fn = function() E.Aim(e) end } end
-	if WC.Mouse() then return end
+	if E.Where(e) then
+		row.square = { words = "Guide here", fn = function() E.Aim(e) end }
+		row.keep = true
+	end
+	if WC.Mouse() then
+		row.keep = true
+		return
+	end
 	local can, why = E.CanPress(e)
 	if can then row.press = E.PressOf(e) elseif why then row.cant = why end
 end

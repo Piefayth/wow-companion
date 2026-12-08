@@ -4038,7 +4038,7 @@ local function homeItems(ent)
 		right = nearest and ("%d   %s"):format(nHere, yards(nd)) or ("%d%s"):format(nHere, so) }
 	out[#out + 1] = { key = "home:todo", name = "To do", go = P.list("todo", nil, "To do"), icon = [[Interface\Icons\INV_Misc_Note_01]], right = ("%d%s"):format(todo, so) }
 	out[#out + 1] = { heading = "Everywhere", key = "head:everywhere" }
-	out[#out + 1] = { key = "home:professions", name = "Professions", right = "", atlas = "Profession", go = P.list("recipes", nil, "Professions") }
+	out[#out + 1] = { key = "home:professions", name = "Professions", right = "", icon = [[Interface\Icons\Trade_Engineering]], go = P.list("recipes", nil, "Professions") }
 	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), icon = [[Interface\Icons\INV_Misc_Map02]], right = "" }
 	if WC.Market then
 		local latest = WC.Market.Latest(WC.Market.Home())
