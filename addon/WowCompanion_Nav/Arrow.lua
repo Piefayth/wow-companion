@@ -1290,11 +1290,15 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 						a.footTry = tryKey
 						background(a,"search",function()
 							local hold = {}
-							for _ = 1, 3 do
+							for _ = 1, 10 do
 								local x,y,_,c=UnitPosition("player")
 								if not (known(x,y,c) and c==cont) then return end
-								foot(a,c,x,y,hold)
-								if a.foot.c then return end
+								local d = WC.Travel and WC.Travel.WalkMaps and WC.Travel.WalkMaps(c)
+								if d == nil then return end
+								if d ~= true then
+									foot(a,c,x,y,hold)
+									if a.foot.c then return end
+								end
 								coroutine.yield()
 							end
 						end,true)

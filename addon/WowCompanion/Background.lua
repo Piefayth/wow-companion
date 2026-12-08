@@ -24,7 +24,7 @@ local function serve(q, stop, target)
 		last = job
 		if job == target then served = true end
 		local ok, done
-		if WC.Perf and WC.Perf.Call then ok, done = WC.Perf.Call("bg " .. (names[job] or "?"), pcall, job, stop)
+		if WC.Perf and WC.Perf.Call then ok, done = WC.Perf.Call("bg " .. (names[job] or "?"), job, stop)
 		else ok, done = pcall(job, stop) end
 		if not ok then problem(job, done) end
 		if not ok or done then
@@ -54,7 +54,7 @@ runner:SetScript("OnUpdate", function(self)
 		for _, fn in ipairs(fns) do
 			last = fn
 			local ok, err
-			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. (names[fn] or "?"), pcall, fn)
+			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. (names[fn] or "?"), fn)
 			else ok, err = pcall(fn) end
 			if not ok then problem(fn, err) end
 		end
