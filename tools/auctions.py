@@ -76,7 +76,8 @@ from collections import Counter, defaultdict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 import itemdb  # noqa: E402
-import market  # noqa: E402
+import saves  # noqa: E402
+from scan_math import MED_H  # noqa: E402
 
 BASE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
 DIR = os.path.join(BASE, "api")
@@ -366,7 +367,7 @@ def prune():
     for house in os.listdir(os.path.join(DIR, "snap")) if os.path.isdir(os.path.join(DIR, "snap")) else []:
         kept = snaps(int(house))
         for first, path in kept:
-            if kept[-1][0] - first > market.MED_H * 3600 or now - first > KEEP_DAYS * 86400:
+            if kept[-1][0] - first > MED_H * 3600 or now - first > KEEP_DAYS * 86400:
                 held += not discard(path)
     hist = os.path.join(DIR, "hist")
     for house in os.listdir(hist) if os.path.isdir(hist) else []:
@@ -468,7 +469,7 @@ def sales_lua(cfg, now=None):
     path = os.path.join(folder, "WowCompanion_Market", "Sales.lua")
     from auction_catalogue import catalogue
     api = api_lua(cfg, now)
-    write(path, "\n".join(out) + "\n" + api + catalogue(api, market.saved("WowCompanion_Market"), folder))
+    write(path, "\n".join(out) + "\n" + api + catalogue(api, saves.saved("WowCompanion_Market"), folder))
     return path, len(per)
 
 
@@ -540,7 +541,7 @@ def game_newest():
     Market's saved variables as of the game's last save. The game takes Blizzard's
     records only after its own, so only those are written (Horde, scanned in the game,
     needs few)."""
-    text = market.saved("WowCompanion_Market") or ""
+    text = saves.saved("WowCompanion_Market") or ""
     out = {}
     at = text.find('["history"] = {')
     if at < 0:

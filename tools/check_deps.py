@@ -4,6 +4,7 @@ separation clean, no cyclic dependencies, no dependencies that we could cleanly 
 
     python -I tools/check_deps.py           check; exit 1 on a violation not in the known list
     python -I tools/check_deps.py --graph   also print the addons', Rust modules' and tools' graphs
+    python -I tools/check_deps.py --bus     also report cross-addon WC.Send -> :On bus directions
 
 Three graphs:
   addons (addon/*): an addon reads another's globals (its own globals, a WC.<Name> table it
@@ -44,12 +45,50 @@ THEIRS = {
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 
 
-TOKENS = re.compile(r"""--\[(=*)\[.*?\]\1\]|--[^\n]*|\[(=*)\[.*?\]\2\]|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", re.S)
+TOKENS = re.compile(
+    r"""--\[(=*)\[.*?\]\1\]|--[^\n]*|\[(=*)\[.*?\]\2\]|"[^"\\\n]*(?:\\.[^"\\\n]*)*"|'[^'\\\n]*(?:\\.[^'\\\n]*)*'""",
+    re.S,
+)
+COMMENTS = re.compile(r"""--\[(=*)\[.*?\]\1\]|--[^\n]*""", re.S)
+ADDON_LOAD_CALL = re.compile(r"""\b(?:IsAddOnLoaded|LoadAddOn)\s*\(\s*["']([^"']+)["']\s*\)""")
+BUS_SEND = re.compile(r"""\b(?:WC\.Send|g\.send)\s*\(\s*["']([^"']+)["']""")
+BUS_LISTEN = re.compile(r""":On\s*\(\s*["']([^"']+)["']""")
+THEIR_ADDONS = set(THEIRS.values())
 
 
 def strip_lua(text):
     """Lua source without comments and string contents (so names in them are not reads)."""
     return TOKENS.sub(lambda m: "" if m.group(0).startswith("--") else '""', text)
+
+
+def _is_data_pack(addon_name, rel):
+    """Generated pure-data packs (megabytes of packed literals) whose header lines carry all refs."""
+    if addon_name.startswith("WowCompanion_Walk") and rel in ("Map.lua", "Tiles.lua"):
+        return True
+    if addon_name.startswith("Compendium_") and rel.startswith("Data_"):
+        return True
+    if addon_name == "WowCompanion_Items" and rel in ("Data.lua", "Availability.lua"):
+        return True
+    return False
+
+
+def _read_lua_source(path, addon_name, rel):
+    """Read raw Lua source; for megabyte generated data packs, inspect only the header prefix."""
+    if _is_data_pack(addon_name, rel):
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            head = []
+            for _ in range(5):
+                line = fh.readline(1024)
+                if not line:
+                    break
+                # Truncate huge single-line string literals (e.g. Map.lua's reach="eNr...")
+                eq_q = re.search(r'=\s*(?:"|\[=+\[)', line)
+                if eq_q and len(line) >= 256:
+                    line = line[:eq_q.start()] + '= ""\n'
+                head.append(line)
+            return "".join(head), True
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        return fh.read(), False
 
 
 def toc(folder):
@@ -66,7 +105,7 @@ def toc(folder):
 
 
 def addons():
-    """{name: {deps, optional, saves, files: {path: stripped source}}}"""
+    """{name: {deps, optional, saves, files: {path: stripped source}, string_deps, sends, listens}}"""
     out = {}
     for folder in sorted(glob.glob(os.path.join(ROOT, "addon", "*"))):
         name = os.path.basename(folder)
@@ -74,15 +113,28 @@ def addons():
             continue
         fields, listed = toc(folder)
         files = {}
+        string_deps, sends, listens = set(), set(), set()
         for rel in listed:
             path = os.path.join(folder, rel)
             if rel.endswith(".lua") and os.path.exists(path):
-                files[rel] = strip_lua(open(path, encoding="utf-8", errors="replace").read())
+                raw, is_pack = _read_lua_source(path, name, rel)
+                files[rel] = strip_lua(raw)
+                if not is_pack:
+                    nocom = COMMENTS.sub("", raw)
+                    for m in ADDON_LOAD_CALL.finditer(nocom):
+                        string_deps.add(m.group(1))
+                    for m in BUS_SEND.finditer(nocom):
+                        sends.add(m.group(1))
+                    for m in BUS_LISTEN.finditer(nocom):
+                        listens.add(m.group(1))
         out[name] = {
             "deps": set(fields.get("Dependencies", []) + fields.get("RequiredDeps", [])),
             "optional": set(fields.get("OptionalDeps", [])),
             "saves": set(fields.get("SavedVariables", []) + fields.get("SavedVariablesPerCharacter", [])),
             "files": files,
+            "string_deps": string_deps,
+            "sends": sends,
+            "listens": listens,
         }
     return out
 
@@ -152,16 +204,26 @@ def addon_violations(parts):
                     used[name].add(o)
                 if not own & declared:
                     out.append(f"undeclared {name} -> {'/'.join(sorted(own))} ({word})")
+            seen_sub = set()
             for m in re.finditer(rf"\bWC\.({IDENT})", text):
                 sub = m.group(1)
                 own = subs.get(sub)
-                if not own or name in own or sub in seen:
+                if not own or name in own or sub in seen_sub:
                     continue
-                seen.add(sub)
+                seen_sub.add(sub)
                 for o in own:
                     used[name].add(o)
                 if not own & declared:
                     out.append(f"undeclared {name} -> {'/'.join(sorted(own))} (WC.{sub})")
+        for target in sorted(a["string_deps"]):
+            if target == name:
+                continue
+            if target in parts:
+                used[name].add(target)
+                if target not in declared:
+                    out.append(f"undeclared {name} -> {target} (IsAddOnLoaded/LoadAddOn)")
+            elif target in THEIR_ADDONS and target not in declared:
+                out.append(f"undeclared {name} -> {target} (IsAddOnLoaded/LoadAddOn)")
     for name, a in parts.items():
         for dep in sorted((a["deps"] | a["optional"]) & set(parts)):
             if dep not in used[name]:
@@ -249,23 +311,80 @@ def rust():
 
 
 def tools():
-    paths = {os.path.basename(p)[:-3]: p for p in glob.glob(os.path.join(HERE, "*.py"))}
+    paths = {}
+    for p in glob.glob(os.path.join(HERE, "*.py")):
+        paths[os.path.basename(p)[:-3]] = p
+    for sub in ("nav", "data"):
+        for p in glob.glob(os.path.join(HERE, sub, "*.py")):
+            paths[f"{sub}/{os.path.basename(p)[:-3]}"] = p
+    # Bare basename -> canonical key (no collisions across tools/, tools/nav/, tools/data/)
+    by_base = {k.split("/")[-1]: k for k in paths}
     graph, only_constants = {}, []
     for name, path in paths.items():
         text = open(path, encoding="utf-8", errors="replace").read()
         imported = set()
-        for m in re.finditer(r"^\s*(?:import\s+([\w, ]+)|from\s+(\w+)\s+import)", text, re.M):
-            for mod in (m.group(1) or m.group(2)).replace(" ", "").split(","):
-                if mod in paths and mod != name:
-                    imported.add(mod)
+        from_imported = set()
+        for m in re.finditer(r"^\s*(?:import\s+([\w., ]+)|from\s+([\w.]+)\s+import)", text, re.M):
+            if m.group(1):
+                for part in m.group(1).split(","):
+                    mod = part.strip().split()[0].split(".")[-1]
+                    target = by_base.get(mod)
+                    if target and target != name:
+                        imported.add(target)
+            else:
+                mod = m.group(2).split(".")[-1]
+                target = by_base.get(mod)
+                if target and target != name:
+                    imported.add(target)
+                    from_imported.add(target)
         graph[name] = imported
         for mod in imported - {"game"}:  # game.py is the one owner of paths and settings
-            if re.search(rf"^\s*from\s+{mod}\s+import", text, re.M):
+            if mod in from_imported:
                 continue
-            attrs = set(re.findall(rf"\b{mod}\.(\w+)", text))
+            base = mod.split("/")[-1]
+            attrs = set(re.findall(rf"\b{base}\.(\w+)", text))
             if attrs and all(a.isupper() for a in attrs):
                 only_constants.append(f"constants {name} -> {mod} ({', '.join(sorted(attrs))})")
     return [f"cycle tools {' -> '.join(c)}" for c in cycles(graph)] + sorted(only_constants), graph
+
+
+def bus_report(parts, addon_graph):
+    """Cross-addon WC.Send -> :On edges, flagging reverse-direction (against .toc) and cyclic edges."""
+    # Reachability in declared .toc graph (a -> b means a depends on b)
+    def reaches(src, dst):
+        seen, stack = set(), [src]
+        while stack:
+            cur = stack.pop()
+            for nxt in addon_graph.get(cur, ()):
+                if nxt == dst:
+                    return True
+                if nxt not in seen:
+                    seen.add(nxt)
+                    stack.append(nxt)
+        return False
+
+    senders, listeners = {}, {}
+    for name, a in parts.items():
+        for msg in a["sends"]:
+            senders.setdefault(msg, set()).add(name)
+        for msg in a["listens"]:
+            listeners.setdefault(msg, set()).add(name)
+
+    edges, bus_graph = [], {}
+    for msg in sorted(set(senders) & set(listeners)):
+        for s in sorted(senders[msg]):
+            for l in sorted(listeners[msg]):
+                if s == l:
+                    continue
+                bus_graph.setdefault(s, set()).add(l)
+                direction = "ok"
+                if reaches(s, l):
+                    direction = "REVERSE (sender depends on listener)"
+                elif not reaches(l, s):
+                    direction = "UNDECLARED (neither depends on the other)"
+                edges.append((msg, s, l, direction))
+    bus_cycles = cycles(bus_graph)
+    return edges, bus_cycles
 
 
 def main():
@@ -288,6 +407,14 @@ def main():
             for k in sorted(graph):
                 if graph[k]:
                     print(f"  {k} -> {', '.join(sorted(graph[k]))}")
+    if "--bus" in sys.argv:
+        edges, bus_cycles = bus_report(parts, addon_graph)
+        print("== bus (cross-addon WC.Send -> :On)")
+        for msg, s, l, direction in edges:
+            tag = "" if direction == "ok" else f"  [{direction}]"
+            print(f"  {msg}: {s} -> {l}{tag}")
+        for c in bus_cycles:
+            print("  CYCLE: " + " -> ".join(c))
     print(f"deps: {len(found)} known violations ({len(found_addons)} addons, {len(found_rust)} rust, "
           f"{len(found_tools)} tools), {len(new)} new, {len(gone)} fixed but still listed")
     for line in new:

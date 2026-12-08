@@ -10,10 +10,10 @@ and their DLLs, and the empty folders player/ and models/.
 - `Compendium_DropTables` (5 files): What Forever Drop Tables' players' corpses held on World of Warcraft: Forever (drops, coin, skinning, where they were killed), for the Compendium. Data from Forever Drop Tables contributors (https://github.com/valcheffnet/DropTables), CC BY-SA 4.0.
 - `Compendium_EGLink` (15 files): What EG Link players recorded on World of Warcraft: Forever (vendors, trainers, quest givers, creatures, loot counts, flight masters), for the Compendium. Data from Efficient Games (https://efficient.games), CC BY 4.0.
 - `Harvest` (33 files): Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk and its height, what vendors sell, trainers teach, quest givers offer and hand-ins ask and reward, the other windows NPCs and objects open, the recipes each character knows, their cooldowns and what crafting makes, each character's quests and their progress, level, experience, professions' ranks and standings, the layer, instance and group changes, the boss encounters, and what the map marks beyond sight (rares, treasures, quest givers, flight masters and their routes, points of interest, graveyards, dungeon entrances) and how you travel (flights taken, teleports, rides on boats and zeppelins, your speeds, where you bound your Hearthstone), as IDs and numbers only. Options > AddOns > Harvest.
-- `Harvest_Checklist` (21 files): What Harvest saw, browsed in the Companion window's Compendium tab: what is near, what there is to do, every zone, a search, each thing's page, and the map with the ground never walked under its fog.
-- `WowCompanion` (100 files): The shared engine of the WoW Companion addons: modules, settings, the Blizzard look, the controller's focus helpers, capabilities, the board.
+- `Harvest_Checklist` (26 files): What Harvest saw, browsed in the Companion window's Compendium tab: what is near, what there is to do, every zone, a search, each thing's page, and the map with the ground never walked under its fog.
+- `WowCompanion` (101 files): The shared engine of the WoW Companion addons: modules, settings, the Blizzard look, the controller's focus helpers, capabilities, the board.
 - `WowCompanion_Agent` (61 files): The agents' half: the Companion window, conversations, the export, agent code and modules.
-- `WowCompanion_Bags` (13 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room; the Counter tab, every service's place, standing in for the auction house and the mailbox.
+- `WowCompanion_Bags` (14 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room; the Counter tab, every service's place, standing in for the auction house and the mailbox.
 - `WowCompanion_Errands` (6 files): Your to-do list, added by the agents, ticked off by the game.
 - `WowCompanion_Items` (4 files): Every item of the game by its name, quality and the level it needs, as the game and its server give them, so the companion's pages name an item at once instead of asking the server for each.
 - `WowCompanion_Link` (9 files): The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.
@@ -88,7 +88,7 @@ and their DLLs, and the empty folders player/ and models/.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (27)
+## Tools (30)
 
 - tools/auctions.py
 - tools/audit.py
@@ -116,9 +116,12 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/plan.py
 - tools/recipes.py
 - tools/requirements.txt
+- tools/saves.py
+- tools/scan_math.py
+- tools/scans.py
 - tools/taint_audit.py
 
-## Source (86)
+## Source (87)
 
 - Cargo.lock
 - Cargo.toml
@@ -203,15 +206,18 @@ and their DLLs, and the empty folders player/ and models/.
 - src/takeover.rs
 - src/tray.rs
 - src/typed.rs
+- src/usage.rs
 - src/video.rs
 - src/voice_events.rs
 - src/watcher.rs
 
-## Other (6)
+## Other (8)
 
 - CONTRIBUTING.md
 - LICENSE
 - README.md
 - assets/sample.wav
 - build.rs
+- think/r2/daily/foh.lua
+- think/r2/daily/foh_add.lua
 - player/profile.template.md

@@ -29,7 +29,7 @@ def contract():
         h.update((ADD/name).read_text(encoding="utf-8-sig").encode()+b"\0")
     # The tab does not run at bake time. Bind its checkpoint consumers, not its
     # drawing code; game-dependent zone projections are also rechecked on restore.
-    tab = (C/"BookTab.lua").read_text(encoding="utf-8-sig")
+    tab = (C/"BookFind.lua").read_text(encoding="utf-8-sig")
     for declaration in ("function FX.wide(", "function FX.zoneOf(", "local function onZone(", "function C.RestoreBook("):
         start = tab.index("\n"+declaration)+1
         end = tab.index("\nend\n",start)+5
@@ -201,6 +201,8 @@ def write(args):
         CreateFrame=function() return {SetScript=noop,RegisterEvent=noop} end
         WC={Background=function(fn) while not fn(math.huge) do end end}
         Harvest.On=noop; debugprofilestop=CPU_MS; GetTime=function() return CPU_MS()/1000 end
+        Harvest.Chunks=function() return HarvestDB and HarvestDB.seq or 0, HarvestDB and HarvestDB.chunks, HarvestDB and HarvestDB.install end
+        Harvest.CharacterID=function() return HarvestCharacterDB and HarvestCharacterDB.id or "?" end
         geterrorhandler=function() return error end
         GetServerTime=function() error("historical input lacks its clock") end
         HarvestChecklist.Game={CVar=function() return nil end}

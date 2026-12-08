@@ -24,8 +24,8 @@ def main():
     lua.execute("WC = { Style = {} }")
     src = open(os.path.join(ROOT, "addon", "WowCompanion", "Chart.lua"), encoding="utf-8").read()
     lua.execute(src)
-    book = open(os.path.join(ROOT, "addon", "Harvest_Checklist", "BookTab.lua"), encoding="utf8").read()
-    lua.execute("MK={}; nav={Top=function() return top end}; money=tostring\n" +
+    book = open(os.path.join(ROOT, "addon", "Harvest_Checklist", "BookMarket.lua"), encoding="utf8").read()
+    lua.execute("bs={}; MK={}; nav={Top=function() return top end}; money=tostring; Src={Market=function() return WC.Market end, Trade=function() return WC.Trade end}\n" +
                 book[book.index("function MK.priceVisit"):book.index("function MK.houses")])
     lua.execute("""
         local house, pending = "Horde", {}

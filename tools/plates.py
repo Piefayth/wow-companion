@@ -130,12 +130,12 @@ def saves():
 
 
 def load(path):
-    import market
+    from saves import lua_table
     text = open(path, encoding="utf-8").read()
     at = text.find("HarvestPlateProbeDB = {")
     if at < 0:
         return {"runs": []}
-    db = market.lua_table(text, text.index("{", at))
+    db = lua_table(text, text.index("{", at))
     db["runs"] = as_list(db.get("runs"))
     return db
 

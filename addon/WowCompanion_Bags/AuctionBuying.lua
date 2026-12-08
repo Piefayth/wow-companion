@@ -95,6 +95,7 @@ function X.Lists()
 	local place = tool and tool:Top()
 	if place and (place.lists or (place == X.front and X.query ~= "")) then tool:Later() end
 end
+if WC.StartupDeclare then WC.StartupDeclare("Auction orders published", "Auction names settled") end
 local function catalogueMark()
 	if WC.StartupMark and cat.at and cat.orders and cat.orders.named == #cat.named and cat.orders.live == cat.live then
 		WC.StartupMark("Auction orders published", cat.at)

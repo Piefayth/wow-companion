@@ -99,7 +99,7 @@ WC.Provide("itemSource", "Compendium", {
 		local ci = C.Claims.Item(item)
 		for _, npc in ipairs(ci and ci.vendors or {}) do add({ type = "vendor", npc = npc }) end
 		-- the corpses of ours that held it (Loot's tallies), then EG Link's, then Drop Tables'
-		local D = WC.LootData
+		local D = C.Sources.Loot()
 		for id in pairs(book().npcs) do
 			local corpses = D and D.Corpses and D.Corpses(id)
 			local d = corpses and corpses.items[item]

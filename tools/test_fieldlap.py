@@ -5,7 +5,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import luagame
 from nav.fieldlap import report
 R=Path(__file__).resolve().parents[1]
-import test_arrow as ar
+import harness_arrow as ar
 L=luagame.runtime()
 # Exercise the actual producer in the same VM as the checkpoint and its frame sampler.
 ar.game(L); L.execute((R/'addon/WowCompanion_Nav/Arrow.lua').read_bytes())

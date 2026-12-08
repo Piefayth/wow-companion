@@ -20,7 +20,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
-import test_reads  # noqa: E402 (its stand-in of the house, for a purchase through the real reads)
+import harness_reads  # noqa: E402 (its stand-in of the house, for a purchase through the real reads)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "PurchaseModel.lua"), encoding="utf-8").read()
@@ -347,7 +347,7 @@ def scenarios():
     check("a bid past the gold: nothing sent", calls(lua) == [])
 
     # a purchase by item ID through the real reads: every version, its cheapest quoted by its own link
-    lua, S = test_reads.fresh_world()
+    lua, S = harness_reads.fresh_world()
     g = lua.globals()
     g.S_AH, g.S_M = S.ah, S.m
     lua.execute(MODEL)
@@ -483,7 +483,7 @@ def scenarios():
 
     # Bank's #881: the displayed book cannot survive a refused quote or failed confirmation.
     for quote in (20, 35):
-        lua, S = test_reads.fresh_world()
+        lua, S = harness_reads.fresh_world()
         S.look(2589)
         S.commodity(2589, lua.table(lua.table(25, 10)), True)
         S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)

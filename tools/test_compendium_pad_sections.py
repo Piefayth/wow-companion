@@ -4,7 +4,7 @@ The frame stand-in does not resolve anchor sizes. Set the actual list viewport e
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_checklist_window import setup
+from harness_compendium import setup
 
 
 def run(height):

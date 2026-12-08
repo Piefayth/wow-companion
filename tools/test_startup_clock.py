@@ -17,6 +17,11 @@ function fire(e,name) if frame.events[e] then frame:OnEvent(e,name) end end
 """)
 lua.execute((root / "addon/WowCompanion/Startup.lua").read_text())
 lua.execute("""
+WC.StartupDeclare("Journal folded", "Pack claims ready", "Item and recipe index ready",
+ "Map/index awaiting zone data", "Map and index warm", "Search answered", "Walk map complete",
+ "Auction orders published", "Auction names settled", "Route requested", "Route direction displayed")
+WC.StartupWatch({start="PLAYER_ENTERING_WORLD", stop="Map and index warm", cutoff="Map/index awaiting zone data",
+ label="World to map/index", cutoffLabel="World to map/index waiting"})
 fire("ADDON_LOADED","Other"); assert(frame.events.ADDON_LOADED)
 t=99.125; fire("ADDON_LOADED","WowCompanion")
 t=100; fire("PLAYER_LOGIN"); fire("PLAYER_ENTERING_WORLD")
@@ -34,16 +39,26 @@ for _,v in ipairs({"4 frame intervals; over 16.7/33.3/50 ms: 3/2/1; worst 60.0 m
 # A withheld zone may never arrive. Stop sampling frames without converting that wait into readiness.
 lua.execute((root / "addon/WowCompanion/Startup.lua").read_text())
 lua.execute("""
+WC.StartupDeclare("Map/index awaiting zone data", "Map and index warm")
+WC.StartupWatch({start="PLAYER_ENTERING_WORLD", stop="Map and index warm", cutoff="Map/index awaiting zone data",
+ label="World to map/index", cutoffLabel="World to map/index waiting"})
 t=101;fire("PLAYER_ENTERING_WORLD");WC.StartupMark("Map/index awaiting zone data",3)
 t=101.02;frame:OnUpdate();assert(not frame.OnUpdate)
 assert(WC.StartupText():find("Map and index warm: not observed",1,true))
 WC.StartupMark("Map and index warm",7)
 assert(WC.StartupText():find("World to map/index waiting: 1 frame intervals",1,true))
 """)
+# Without any registered watch, Core does not sample frames or hardcode downstream addons.
+lua.execute((root / "addon/WowCompanion/Startup.lua").read_text())
+lua.execute("""
+t=200; fire("PLAYER_ENTERING_WORLD")
+assert(not frame.OnUpdate)
+assert(not WC.StartupText():find("World to map/index", 1, true))
+""")
 print("One monotonic run; no fabricated first uses; first observed time retained")
 # No observed creatures, while recipe data still needs indexing: an empty place/entry
 # queue must not park the hidden book between its claims and static-data phases.
-import test_checklist_window as book
+import harness_compendium as book
 game, _ = book.setup(71309, chunks=[])
 print(game.execute("""
 local c=HarvestChecklist

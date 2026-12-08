@@ -23,7 +23,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
-import test_auction_counter as counter  # noqa: E402 (its stand-in of the game and the window's widths)
+import harness_counter as counter  # noqa: E402 (its stand-in of the game and the window's widths)
 
 ROOT = counter.ROOT
 CORE, BAGS = counter.CORE, counter.BAGS

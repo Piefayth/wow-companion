@@ -42,6 +42,7 @@
 --   nav.crown(ways, centre) -> true            ways as T.Crown's, centre "done" or nil; nil ways: none
 --   WC.Arrow.At() -> c, x, y                   the point the needle turns to (the strip's reads, the tests)
 local Style = WC.Style
+if WC.StartupDeclare then WC.StartupDeclare("Route requested", "Route direction displayed") end
 local ART = [[Interface\AddOns\WowCompanion_Nav\Art\]]
 local LOOKS = { Arrowhead = true, Broad = true }
 local FRAMES, VERSION = 64, 4 -- tools/make_arrow_art.py's FRAMES, HEAD_VERSION

@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_walk as w
-import test_arrow as ar
+import harness_arrow as ar
 from lupa import lua51
 
 def main():

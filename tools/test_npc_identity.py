@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-import test_checklist_window as b
+import harness_compendium as b
 
 def main():
     lua,_=b.setup(71309,chunks=[],packs=True)

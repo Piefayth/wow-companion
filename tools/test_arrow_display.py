@@ -9,7 +9,7 @@ import math
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-import test_arrow as ar
+import harness_arrow as ar
 import luagame
 
 L=luagame.runtime()

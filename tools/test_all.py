@@ -44,6 +44,8 @@ def missing(path):
         for module in ("numpy", "scipy"):
             if module not in out and importlib.util.find_spec(module) is None:
                 out.append(module)
+    if "harness_" in text and "lupa" not in out and importlib.util.find_spec("lupa") is None:
+        out.append("lupa")
     return out
 
 
@@ -58,7 +60,8 @@ def checks():
         lacks = missing(path)
         why = lacks and "needs " + ", ".join(lacks)
         # the game's stand-ins know its frames' methods from Blizzard's UI source
-        if not why and not game.UI_SOURCE and "import luagame" in open(path, encoding="utf-8", errors="replace").read():
+        text = open(path, encoding="utf-8", errors="replace").read()
+        if not why and not game.UI_SOURCE and ("import luagame" in text or "harness_" in text):
             why = game.UI_SOURCE_MISSING
         out.append((name, py + [path], why))
     out.append(("luacheck", py + [os.path.join(HERE, "luacheck.py")], None))

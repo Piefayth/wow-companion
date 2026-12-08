@@ -20,5 +20,10 @@ Creatures.lua
 Book.lua
 Find.lua
 MapArt.lua
+BookFind.lua
+BookMarket.lua
+BookModels.lua
+BookMap.lua
+BookGuide.lua
 BookTab.lua
 Provide.lua

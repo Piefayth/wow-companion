@@ -292,9 +292,9 @@ def follow(flats, a, b, what, step=0.5, exact=False, slice=None, bg_slice=None):
     """The arrow itself aimed at b for a player at a, who then walks at the point of the way in sight (slice: the
     background's turns end after so many clock reads; bg_slice: run only one search slice of bg_slice clock reads
     per walking position so slow searches span many positions): the needle's points and the points in sight."""
-    import test_arrow
+    import harness_arrow
     lua = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
-    test_arrow.game(lua)
+    harness_arrow.game(lua)
     travel = os.path.join(HERE, "..", "addon", "WowCompanion_Travel")
     for f in ("TravelData.lua", "Travel.lua", "Plan.lua"):
         lua.execute(open(os.path.join(travel, f), encoding="utf-8").read())
@@ -546,9 +546,9 @@ def main():
     p_sym1 = path_of(walk(lua_sym, sym_a, sym_b))
     p_sym2 = path_of(walk(lua_sym, sym_a, sym_b, every=2))
     check("symmetric wall: T.Walk breaks ties deterministically", p_sym1 is not None and p_sym1 == p_sym2)
-    import test_arrow
+    import harness_arrow
     lua_arr = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
-    test_arrow.game(lua_arr)
+    harness_arrow.game(lua_arr)
     travel = os.path.join(HERE, "..", "addon", "WowCompanion_Travel")
     for f in ("TravelData.lua", "Travel.lua", "Plan.lua"):
         lua_arr.execute(open(os.path.join(travel, f), encoding="utf-8").read())

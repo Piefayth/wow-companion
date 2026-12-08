@@ -44,8 +44,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import luagame  # noqa: E402
-import test_checklist as tc  # noqa: E402
-import test_checklist_window as tw  # noqa: E402
+import harness_checklist as tc  # noqa: E402
+import harness_compendium as tw  # noqa: E402
 
 ROOT = os.path.join(HERE, "..")
 HARVEST = os.path.join(ROOT, "addon", "Harvest")
@@ -59,7 +59,7 @@ MAP = tw.MAP
 # onZone), whose reads are no reader's.
 PROXY = r"""
 READ, ASKED, QUIET = {}, {}, 0
-local ROUTING = { ["Checklist.lua:take"] = true, ["BookTab.lua:onZone"] = true }
+local ROUTING = { ["Checklist.lua:take"] = true, ["BookFind.lua:onZone"] = true }
 local RAW, PATH = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
 local rawpairs, rawnext = pairs, next
 local function key(k) return type(k) == "number" and "#" or tostring(k) end

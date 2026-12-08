@@ -235,8 +235,10 @@ taker:SetScript("OnEvent", function(self, _, addon)
 	self:UnregisterEvent("ADDON_LOADED")
 	WC.Problems()
 end)
--- poster(slot, text, opts): set by WowCompanion_Agent (its conversation rows)
+-- poster(slot, text, opts): registered by WowCompanion_Agent (its conversation rows)
+local poster
+function WC.Board.SetPoster(fn) poster = fn end
 function WC.Board.Post(slot, text, opts)
-	if WC.Board.poster then return WC.Board.poster(slot, text, opts) end
+	if poster then return poster(slot, text, opts) end
 	if text then WC.Say(text) end
 end

@@ -74,6 +74,10 @@ function S.ItemName(id)
 	local d = WowCompanionItems
 	if type(d) == "table" and type(d.Get) == "function" then return (d.Get(id)) end
 end
+function S.ItemAvailability(id)
+	local d = WowCompanionItems
+	if type(d) == "table" and type(d.Availability) == "function" then return d.Availability(id) end
+end
 
 local function emptyIterator() end
 function S.ItemNames()
@@ -81,6 +85,15 @@ function S.ItemNames()
 end
 function S.ItemEvidenceRows()
 	return WowCompanionItems and WowCompanionItems.EvidenceRows() or emptyIterator
+end
+function S.Market() return WC and WC.Market or nil end
+function S.Trade() return WC and WC.Trade or nil end
+function S.Loot() return WC and WC.LootData or nil end
+function S.Companion() return WC and WC.Companion or nil end
+function S.OnKeyboardClosed(fn)
+	if SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
+		SimpleControllerKeyboard.OnClosed(fn)
+	end
 end
 
 local byte, char, floor, concat = string.byte, string.char, math.floor, table.concat

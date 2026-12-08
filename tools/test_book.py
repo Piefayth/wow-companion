@@ -70,7 +70,7 @@ from lupa import lua51
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import test_checklist as tc  # noqa: E402 (the record generator, plain, to_lua)
+import harness_checklist as tc  # noqa: E402 (the record generator, plain, to_lua)
 
 ADDON = os.path.join(HERE, "..", "addon", "Harvest_Checklist")
 FIND_FIELDS = ["name", "title", "service", "ware", "lesson", "drop", "gave", "quest", "zone"]

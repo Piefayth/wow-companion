@@ -1,0 +1,93 @@
+"""Pure auction-scan constants and math shared across auctions.py, journal.py, and market.py.
+
+Zero I/O or tool dependencies beyond guard.py: operates strictly on in-memory scan dicts.
+"""
+import os
+import sys
+from collections import Counter, defaultdict
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guard  # noqa: E402,F401
+
+# MED_H: the hours before the newest scan read scan by scan (medians, buyers), and so how
+# long auctions.py keeps Blizzard's snapshots
+DIP, RATE, MED_H, MIN_SEEN, PAIR_MAX = 0.2, 100, 48, 5, 12 * 3600
+CUT = {"Neutral": 0.15}
+
+
+def levels(rows):
+    """[(each copper, units)] cheapest first."""
+    d = defaultdict(int)
+    for n, buyout, _ in rows:
+        if n > 0 and buyout > 0:
+            d[round(buyout / n)] += n
+    return sorted(d.items())
+
+
+def rows_of(scan, good):
+    """A good's listings in a scan: an item ID, every version of it; (item ID, bonuses),
+    one version of a weapon or armour, read only from scans marked `versions` (gear
+    rows carry their bonuses there; "" is the version with none)."""
+    if isinstance(good, tuple):
+        return scan["versions"].get(good, [])
+    return scan["items"].get(good, [])
+
+
+def goods(scan):
+    """{good: rows} for a scan: each item by its ID, except an item with versions in
+    this scan, which is one entry per version instead."""
+    out = {item: rows for item, rows in scan["items"].items()}
+    for (item, bonuses), rows in scan["versions"].items():
+        out.pop(item, None)
+        out[(item, bonuses)] = rows
+    return out
+
+
+def gone(a, b):
+    """{item: (units, copper)} that left between scan a and the later scan b."""
+    gap = b["taken"] - a["taken"]
+    out = {}
+    for item, rows in a["items"].items():
+        still = Counter((n, buyout) for n, buyout, _ in b["items"].get(item, []))
+        units, copper = 0, 0.0
+        for n, buyout, band in rows:
+            if n <= 0 or buyout <= 0:
+                continue
+            if still[(n, buyout)] > 0:
+                still[(n, buyout)] -= 1
+            elif a["bands"].get(band - 1, 0) > gap:
+                units, copper = units + n, copper + buyout
+        if units:
+            out[item] = (units, copper)
+    return out
+
+
+def buyers(a, b, item):
+    """The eligible units of item that left between a and b at or under the
+    cheapest unit still listed (a cheapest-first house sells the cheap ones first,
+    so a dearer unit gone was cancelled), less reposts; None when nothing of it
+    stayed to compare with."""
+    gap = b["taken"] - a["taken"]
+    still = Counter((n, bo) for n, bo, _ in rows_of(b, item) if n > 0 and bo > 0)
+    stayed, left = [], []
+    for n, bo, band in rows_of(a, item):
+        if n <= 0 or bo <= 0:
+            continue
+        if still[(n, bo)] > 0:
+            still[(n, bo)] -= 1
+            stayed.append(bo / n)
+        elif a["bands"].get(band - 1, 0) > gap:
+            left.append((bo / n, n))
+    if not stayed:
+        return None
+    s = min(stayed)
+    # a stack of the same count listed anew at another price is a repost, not a sale
+    # (the research's NR rule: it took the dip backtest from 32.1 g to 20.1 g)
+    new = Counter(n for (n, bo), c in still.items() for _ in range(c))
+    sold = 0
+    for each, n in sorted(left):
+        if new[n] > 0:
+            new[n] -= 1
+        elif each <= s + 0.5:
+            sold += n
+    return sold

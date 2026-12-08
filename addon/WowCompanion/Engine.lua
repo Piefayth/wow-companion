@@ -812,6 +812,29 @@ do
 		table.insert(files[addon].globals, global)
 		files[addon].shrink = shrink or files[addon].shrink
 	end
+	-- Legacy agent-module tables formerly stored in WowCompanionDB.mods (migrated once by
+	-- WowCompanion_Agent/ModuleSaves.lua, preserving its two-phase _moved /reload guard;
+	-- Core's Problems stays for Board.lua and PriceChart is discarded).
+	function WC.LegacyMods()
+		local old = WowCompanionDB and WowCompanionDB.mods
+		if not old then return nil end
+		old.PriceChart = nil
+		if next(old) == nil then
+			WowCompanionDB.mods = nil
+			return nil
+		end
+		local out = {}
+		for name, db in pairs(old) do
+			if name ~= "Problems" then out[name] = db end
+		end
+		return next(out) and out or nil
+	end
+	function WC.ClearLegacyMod(name)
+		local old = WowCompanionDB and WowCompanionDB.mods
+		if not old or name == "Problems" then return end
+		old[name] = nil
+		if next(old) == nil then WowCompanionDB.mods = nil end
+	end
 end
 
 -- Which auction house the NPC being talked to runs (the player's faction's, or

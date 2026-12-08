@@ -2,7 +2,7 @@
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_checklist_window import setup
+from harness_compendium import setup
 
 if __name__ == "__main__":
     lua,_=setup(17,plant=True,claims=True)

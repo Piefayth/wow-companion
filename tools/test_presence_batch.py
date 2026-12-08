@@ -115,7 +115,7 @@ def main():
     assert c.RecipeNoticeSource.endswith("/24315281")
     # A fresh live lesson is usable before the next bake; neither a shipped pattern
     # nor a publisher statement on its own changes the gameplay default.
-    import test_checklist_window as window
+    import harness_compendium as window
     w, _ = window.setup(71309, plant=True, claims=True)
     w.execute("""local c=HarvestChecklist;local b=c.BookStores().book;local m=c.BookM
         local s=987654;c.Recipes[s]={"Test",{},{}}

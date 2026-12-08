@@ -274,4 +274,10 @@ if SimpleControllerBags then
 			if c then return c[1], c[2], c[3] end
 		end,
 	}
+	if WC.Perf and WC.Perf.Context then
+		WC.Perf.Context("bags", function()
+			local b = SimpleControllerBags.frame
+			return b and b:IsShown()
+		end)
+	end
 end

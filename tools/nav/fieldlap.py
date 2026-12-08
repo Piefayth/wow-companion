@@ -6,7 +6,7 @@ from pathlib import Path
 import argparse, csv, hashlib, math, re, statistics, sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import game
-from market import lua_table
+from saves import lua_table
 
 FIELDS="seconds leg continent north west height facing speed companion_state companion_angle polestar_state polestar_angle max_frame_seconds".split()
 

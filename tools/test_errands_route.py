@@ -26,49 +26,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
-from test_auction_counter import GAME, page_widths  # noqa: E402
-
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-CORE = os.path.join(ROOT, "addon", "WowCompanion")
-
-ERRANDS = r"""
-C_Map = { GetPlayerMapPosition = function() return { x = 0.5, y = 0.6 } end }
-GetPlayerFacing = function() return 1 end
-InCombatLockdown = function() return false end
-HarvestChecklist = { MapArt = { New = function() return {
-	Draw = function() return { layerWidth = 1002, layerHeight = 668 } end, Layout = function() end, Shade = function() end } end } }
-local function place(name, map, x, y, npc) return { name = name, map = map, x = x, y = y, npc = npc } end
-local A, B, C, D, F = place("Smith", 1454, 40, 50, 1), place("Innkeeper", 1454, 45, 55, 2), place("Mailbox", 1454, 52, 60, 3),
-	place("Auction house", 1454, 60, 48, 4), place("Trak'gen", 1411, 30, 30, 5)
-STEPS = {}
-for i, s in ipairs({ { A, true }, { B, true }, { C }, { C }, { D }, { F } }) do
-	STEPS[i] = { id = i, step = i, plan = "Town run", text = ("Step %d at %s"):format(i, s[1].name),
-		place = { npc = s[1].npc }, at = s[1], done = {}, doneAt = s[2] and 1 or nil, added = 0 }
-end
-STEPS[4].press = { label = "Collect 3 sales", macro = "/run WCMailCollect()" }
-STEPS[5].press = { label = "Buy 200 Big Bear Meat", macro = "/run WCAHBuy(3730, 200, 149)" }
-STEPS[5].failed = { why = "200 quoted at 1s77c each, limit 1s49c", at = 0 }
-STANDING = { id = 9, text = "Scan the Orgrimmar house", place = { nearest = "auction" }, at = D, done = {}, added = 1 }
-AIMED = nil
-function RegisterStateDriver(button, name, condition)
-	assert(name=="fight" and condition=="[combat] combat; free")
-	ERRAND_ACTION=button
-end
--- the bus as Engine.lua's: a message to every listener
-WC.Send = function(msg, ...) for _, fn in ipairs(BUS[msg] or {}) do fn(...) end end
-WC.Errands = {
-	Plan = function(name) return name == "Town run" and STEPS or {} end,
-	List = function()
-		local out = {}
-		for _, e in ipairs(STEPS) do if not e.doneAt then out[#out + 1] = e end end
-		out[#out + 1] = STANDING
-		return out
-	end,
-	Where = function(e) return e.at end, Measured = function(id) return { yards = 35 * id } end,
-	Store = function() return { following = "Town run" } end, Aim = function(e) AIMED = e.id return true end,
-	Pressing = function(e) PRESSING = e.id end,
-}
-"""
+from harness_counter import GAME, page_widths  # noqa: E402,F401
+from harness_errands import CORE, ERRANDS, ROOT, load  # noqa: E402,F401
 
 WALK = r"""
 TAB(PAGE)
@@ -287,36 +246,6 @@ for i, row in pairs(t.list.painted) do if i == t.chosenAt then lit[#lit + 1] = r
 out.lit = table.concat(lit, ",")
 return out
 """
-
-
-def load():
-    lua = luagame.runtime()
-    luagame.strict(lua)
-    lua.execute(GAME)
-    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "ReadModel.lua"), encoding="utf-8").read())
-    luagame.gate(lua)
-    lua.execute(ERRANDS)
-    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
-    child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
-    if not child:
-        sys.exit("WC.ChildFrame not found in Engine.lua")
-    lua.execute(child.group(0))
-    # Errands' own words for a failed press and its press as a row takes it
-    errands = open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua"), encoding="utf-8").read()
-    for name in ("BuyOffer", "PostOffer", "FailedWhy", "FailedWords", "Wanted", "BuyOptions", "PressOf", "CanPress"):
-        fn = re.search(r"(?ms)^function E\.%s\(.*?^end$" % name, errands)
-        if not fn:
-            sys.exit("E.%s not found in Errands.lua" % name)
-        lua.execute("local E, reading = WC.Errands, {} " + fn.group(0))
-    for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
-                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"),
-                 os.path.join(ROOT, "addon", "WowCompanion_Errands", "ErrandsRoute.lua")):
-        lua.execute(open(path, encoding="utf-8").read())
-    # the ToolPage's tool: WC.ToolPage is wrapped to keep what it returns
-    lua.execute("local make = WC.ToolPage function WC.ToolPage(...) TOOL = make(...) return TOOL end")
-    lua.execute("PAGE = CreateFrame('Frame') PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
-    lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
-    return lua
 
 
 def shown_up(r):

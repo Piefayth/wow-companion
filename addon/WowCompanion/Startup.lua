@@ -1,50 +1,100 @@
 -- First observed milestones of this UI run; never initiate work to obtain a timing.
 -- First use includes time the player spent before asking. It isn't boot readiness.
+-- Downstream addons declare their own milestones (WC.StartupDeclare) and optional
+-- frame-interval watch cohorts (WC.StartupWatch) so Core names no leaf addon.
 WC = WC or {}
 local clock = GetTimePreciseSec
 local start, marks = clock(), {}
+local order = { "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD" }
+local declared = { ADDON_LOADED = true, PLAYER_LOGIN = true, PLAYER_ENTERING_WORLD = true }
+
+function WC.StartupDeclare(...)
+	for i = 1, select("#", ...) do
+		local key = select(i, ...)
+		if key and not declared[key] then
+			declared[key] = true
+			order[#order + 1] = key
+		end
+	end
+end
+
 function WC.StartupMark(key, detail)
+	if not declared[key] then WC.StartupDeclare(key) end
 	if not marks[key] then marks[key] = { clock() - start, detail } end
 end
--- Frame intervals, not addon charge: keep the whole world-entry to map/index cohort,
--- including its last frame. If only unavailable data remains, close and label this
--- cohort without reporting readiness or timing frames for the rest of the session.
-local frames, late, long, stalled, worst, previous = 0, 0, 0, 0, 0
-local cutoff
-local function sample(self)
-	local now = clock()
-	local ms = (now - previous) * 1000
-	previous, frames = now, frames + 1
-	if ms > 1000/60 then late = late + 1 end
-	if ms > 1000/30 then long = long + 1 end
-	if ms > 50 then stalled = stalled + 1 end
-	worst = math.max(worst, ms)
-	if marks["Map/index awaiting zone data"] and not marks["Map and index warm"] then cutoff = "World to map/index waiting" end
-	if cutoff or marks["Map and index warm"] then self:SetScript("OnUpdate", nil) end
-end
+
+-- Frame intervals, not addon charge: each registered watch keeps the whole cohort from
+-- its start event until its stop milestone, including its last frame. If its cutoff
+-- milestone lands first, close and label this cohort without reporting readiness or
+-- timing frames for the rest of the session.
+local watches = {}
 local events = CreateFrame("Frame")
+local function sample(self)
+	local now, active = clock(), false
+	for _, w in ipairs(watches) do
+		if w.running then
+			local ms = (now - w.previous) * 1000
+			w.previous, w.frames = now, w.frames + 1
+			if ms > 1000/60 then w.late = w.late + 1 end
+			if ms > 1000/30 then w.long = w.long + 1 end
+			if ms > 50 then w.stalled = w.stalled + 1 end
+			w.worst = math.max(w.worst, ms)
+			if w.cutoffKey and marks[w.cutoffKey] and not marks[w.stopKey] then w.cutoff = w.cutoffLabel end
+			if w.cutoff or marks[w.stopKey] then
+				w.running = false
+			else
+				active = true
+			end
+		end
+	end
+	if not active then self:SetScript("OnUpdate", nil) end
+end
+
+local function armWatch(w)
+	if w.previous or w.cutoff or marks[w.stopKey] then return end
+	w.previous = clock()
+	w.running = true
+	events:SetScript("OnUpdate", sample)
+end
+
+function WC.StartupWatch(opts)
+	if type(opts) ~= "table" or not opts.start or not opts.stop then return end
+	local w = {
+		startEvent = opts.start,
+		stopKey = opts.stop,
+		cutoffKey = opts.cutoff,
+		label = opts.label or opts.stop,
+		cutoffLabel = opts.cutoffLabel or (opts.label and (opts.label .. " waiting") or (opts.stop .. " waiting")),
+		frames = 0, late = 0, long = 0, stalled = 0, worst = 0,
+		running = false,
+	}
+	watches[#watches + 1] = w
+	if marks[w.startEvent] then armWatch(w) end
+end
+
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("ADDON_LOADED")
 events:SetScript("OnEvent", function(self, event, name)
 	if event == "ADDON_LOADED" and name ~= "WowCompanion" then return end
 	WC.StartupMark(event)
-	if event == "PLAYER_ENTERING_WORLD" and C_AddOns.IsAddOnLoaded("Harvest_Checklist") then
-		previous = clock()
-		self:SetScript("OnUpdate", sample)
+	for _, w in ipairs(watches) do
+		if w.startEvent == event then armWatch(w) end
 	end
 	self:UnregisterEvent(event)
 end)
+
 function WC.StartupText()
 	local out = { ("Core first file @ %.3f; elapsed seconds, first observation only"):format(start) }
-	for _, key in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "Journal folded",
-		"Pack claims ready", "Item and recipe index ready", "Map/index awaiting zone data", "Map and index warm", "Search answered", "Walk map complete", "Auction orders published",
-		"Auction names settled", "Route requested", "Route direction displayed" }) do
+	for _, key in ipairs(order) do
 		local m = marks[key]
 		out[#out + 1] = key .. ": " .. (m and ("%.3f%s"):format(m[1], m[2] and (" | " .. m[2]) or "") or "not observed")
 	end
-	if previous then
-		out[#out+1] = ("%s: %d frame intervals; over 16.7/33.3/50 ms: %d/%d/%d; worst %.1f ms"):format(cutoff or "World to map/index", frames, late, long, stalled, worst)
+	for _, w in ipairs(watches) do
+		if w.previous then
+			out[#out + 1] = ("%s: %d frame intervals; over 16.7/33.3/50 ms: %d/%d/%d; worst %.1f ms"):format(
+				w.cutoff or w.label, w.frames, w.late, w.long, w.stalled, w.worst)
+		end
 	end
 	return table.concat(out, "\n")
 end

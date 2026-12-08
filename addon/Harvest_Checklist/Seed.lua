@@ -3,14 +3,16 @@ local C = HarvestChecklist
 function C.SeedReader(queue, before, mark)
 	local seed = C.StartupSeed
 	C.StartupSeed = nil
-	if not HarvestDB or type(seed) ~= "table" or seed.format ~= "ff95d77d0d66beeac62d5f83071a66af95fb46ac60d67a6e8e037df5eaba94a6" or seed.install ~= HarvestDB.install or type(seed.cut) ~= "number" or seed.cut > before
+	local _, initChunks, install
+	if Harvest and Harvest.Chunks then _, initChunks, install = Harvest.Chunks() end
+	if not initChunks or type(seed) ~= "table" or seed.format ~= "09a83c848d9506be518c451b670f669f7d59af8e0e194e5f59dfb99969e1367d" or seed.install ~= install or type(seed.cut) ~= "number" or seed.cut > before
 		or select(2, GetBuildInfo()) ~= seed.build or GetLocale() ~= seed.locale then return end
 	local spent, stage = nil, "prefix"
 	local function phase(name) stage = name; mark(name) end
 	local function pause() if spent() then coroutine.yield() end end
 	local function hydrate()
 		local manifest = C.Game.SeedPage(seed.keys)
-		local keys, chunks, checked = manifest[1], HarvestDB.chunks, {}
+		local keys, chunks, checked = manifest[1], initChunks, {}
 		if #seed.nodes ~= manifest[2] or #seed.links ~= manifest[3] then error("incomplete checkpoint") end
 		local first = #queue
 		for _, n in ipairs(keys) do
@@ -69,7 +71,8 @@ function C.SeedReader(queue, before, mark)
 		-- A privacy edit can replace an earlier verified string between slices.
 		-- Compare references to the actual immutable bytes, including removed/new keys.
 		local count=0
-		for k,v in pairs(HarvestDB.chunks) do
+		local _, liveChunks = Harvest.Chunks()
+		for k,v in pairs(liveChunks or {}) do
 			if k<=seed.cut then
 				if checked[k]~=v then return end
 				count=count+1

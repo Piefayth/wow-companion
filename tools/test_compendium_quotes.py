@@ -2,7 +2,7 @@
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_checklist_window as window
+import harness_compendium as window
 
 
 def world():

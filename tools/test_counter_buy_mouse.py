@@ -4,7 +4,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import luagame
-from test_auction_counter import BAGS, CORE, GAME
+from harness_counter import BAGS, CORE, GAME
 
 
 def main():

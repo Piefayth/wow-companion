@@ -46,12 +46,23 @@ do
 		return WowCompanionDB.perf
 	end
 
+	local contexts = {}
+	-- Other addons register spike context tags (name, fn() -> bool) so Core reads none of them.
+	function P.Context(name, fn)
+		for _, c in ipairs(contexts) do
+			if c.name == name then c.fn = fn return end
+		end
+		contexts[#contexts + 1] = { name = name, fn = fn }
+	end
+
 	local function context()
 		local bits = {}
 		if InCombatLockdown() then bits[#bits + 1] = "combat" end
 		if WorldMapFrame and WorldMapFrame:IsShown() then bits[#bits + 1] = "map" end
-		local b = SimpleControllerBags and SimpleControllerBags.frame
-		if b and b:IsShown() then bits[#bits + 1] = "bags" end
+		for _, c in ipairs(contexts) do
+			local ok, on = pcall(c.fn)
+			if ok and on then bits[#bits + 1] = c.name end
+		end
 		return table.concat(bits, ",")
 	end
 

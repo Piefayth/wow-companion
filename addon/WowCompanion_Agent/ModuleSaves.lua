@@ -50,27 +50,22 @@ loader:RegisterEvent("ADDON_LOADED")
 loader:SetScript("OnEvent", function(self, _, addon)
 	if addon ~= "WowCompanion_Agent" then return end
 	self:UnregisterEvent("ADDON_LOADED")
-	-- once: what Core's save held for the modules (WowCompanionDB.mods) copied here, marked
-	-- _moved; the old copy is deleted only when this save has come back from disk with the
-	-- mark (whether a /reload reads a SavedVariables entry new to the .toc is unmeasured: if
-	-- not, the copy is made again and nothing is lost). Core's problems are taken by their own
-	-- owner; the old price chart's settings went with that chart (the Compendium's Chart keeps
-	-- none). Until docs/PLAN.md's removal.
-	local old = WowCompanionDB and WowCompanionDB.mods
+	-- once: what Core's save held for the modules (via WC.LegacyMods) copied here, marked
+	-- _moved; the old copy is cleared (WC.ClearLegacyMod) only when this save has come back
+	-- from disk with the mark (whether a /reload reads a SavedVariables entry new to the .toc
+	-- is unmeasured: if not, the copy is made again and nothing is lost). Core's Problems is
+	-- left to Board.lua and the old price chart's settings are discarded by Core.
+	local old = WC.LegacyMods and WC.LegacyMods()
 	if old then
-		old.PriceChart = nil
 		local back = WowCompanionModulesDB._moved
 		for name, db in pairs(old) do
-			if name ~= "Problems" then
-				if back then
-					old[name] = nil
-				elseif WowCompanionModulesDB[name] == nil then
-					WowCompanionModulesDB[name] = db
-				end
+			if back then
+				WC.ClearLegacyMod(name)
+			elseif WowCompanionModulesDB[name] == nil then
+				WowCompanionModulesDB[name] = db
 			end
 		end
 		WowCompanionModulesDB._moved = true
-		if next(old) == nil then WowCompanionDB.mods = nil end
 	end
 	for name, db in pairs(asked) do
 		for k, v in pairs(WowCompanionModulesDB[name] or {}) do db[k] = v end

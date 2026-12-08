@@ -34,168 +34,42 @@ Names are tools/items.py's. A scan and a snapshot of one
 house within a minute are counted once (`_once`); a scan's items are read when a tool
 first asks for them.
 """
-import glob
 import os
-import re
 import sys
-from collections import Counter, defaultdict
+import time
+from collections import defaultdict
 
 # journal.py and game.py beside it, under -I too (which leaves the script's folder off the path)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import auctions  # noqa: E402
 import game  # noqa: E402
 import itemdb  # noqa: E402
-
-MARKET = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "market")
-# the market as it stood at a moment (seconds), for a replay of a past wake: no scan
-# taken after it exists, and nothing of the live game is read
-AS_OF = int(os.environ["WC_MARKET_AS_OF"]) if os.environ.get("WC_MARKET_AS_OF") else None
-
-
-def now():
-    import time
-    return AS_OF or int(time.time())
-
-
-def scan_tables(text):
-    """Each scan's table in a save, by brace depth under ["scans"]."""
-    start = text.find('["scans"]')
-    if start < 0:
-        return []
-    depth, cur, out = 0, None, []
-    for m in TOKENS.finditer(text, text.index("{", start)):
-        c = m.group()
-        if c == "{":
-            depth += 1
-            if depth == 2:
-                cur = m.start()
-        elif c == "}":
-            if depth == 2:
-                out.append(text[cur:m.end()])
-            depth -= 1
-            if depth == 0:
-                break
-    return out
-
-
-# a string (its braces are not the table's) or a brace
-TOKENS = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[{}]')
-
-
-def bands_of(table):
-    """{band: fewest seconds left}; Lua writes keys 1..3 bare, then [0] = ..."""
-    m = re.search(r'\["bands"\] = \{(.*?)\}', table, re.S)
-    out, pos = {}, 1
-    for line in (m.group(1) if m else "").split("\n"):
-        line = line.strip().rstrip(",")
-        if not line:
-            continue
-        keyed = re.match(r"\[(\d+)\] = (-?\d+)", line)
-        if keyed:
-            out[int(keyed.group(1))] = int(keyed.group(2))
-        else:
-            out[pos] = int(line)
-            pos += 1
-    return out
-
-
-_SCANS = {}
-
-
-class Scan(dict):
-    """A scan: house, taken and bands at once; its items and versions read the first time
-    either is asked for, so a tool pays only for the scans it reads."""
-
-    def __init__(self, read, **known):
-        super().__init__(known)
-        self.read = read
-
-    def __missing__(self, key):
-        if key not in ("items", "versions") or not self.read:
-            raise KeyError(key)
-        self["items"], self["versions"] = self.read()
-        self.read = None
-        return self[key]
-
-
-def scans(since=0):
-    """Every scan, once each, by id: the game's (Market.lua's, archived), and Blizzard's
-    snapshots (tools/auctions.py, ids `api:...`) where its client is set. With `since`
-    (seconds), only the saves made after it (each is named by its time): every scan
-    taken after it, and the ones before it those saves still held; and the snapshots
-    from it on. Read once a run."""
-    if since not in _SCANS:
-        import auctions
-        found = _read_scans(since)
-        for sid, house, taken, bands, read in auctions.scans(since, AS_OF):
-            found[sid] = Scan(read, house=house, taken=taken, bands=bands)
-        _SCANS[since] = _once(found)
-    return _SCANS[since]
-
-
-def _once(found):
-    """Each scan once: the archive holds some twice under ids from two naming schemes,
-    taken seconds apart (such as 'Some Realm PvE Alliance@1700000001' and '...005'),
-    which counted them twice in every median; a scan of the game's and a snapshot of
-    Blizzard's can be as close. The later of two of a house within a minute is kept."""
-    keep = {}
-    for sid, s in sorted(found.items(), key=lambda kv: kv[1]["taken"]):
-        twin = next((k for k, t in keep.items() if t["house"] == s["house"] and abs(t["taken"] - s["taken"]) <= 60), None)
-        if twin:
-            del keep[twin]
-        keep[sid] = s
-    return keep
-
-
-def _read_scans(since):
-    found = {}
-    for path in sorted(glob.glob(os.path.join(MARKET, "*.lua"))):
-        if int(os.path.basename(path)[:-4]) < since:
-            continue
-        for table in scan_tables(open(path, encoding="utf-8").read()):
-            sid = re.search(r'\["id"\] = "([^"]+)"', table).group(1)
-            if sid in found:
-                continue
-            taken = int(re.search(r'\["taken"\] = (\d+)', table).group(1))
-            if AS_OF and taken > AS_OF:
-                continue
-            found[sid] = Scan(lambda table=table: _items(table), house=sid.split("@")[0].split(" ")[-1],
-                              taken=taken, bands=bands_of(table))
-    return found
-
-
-def _items(table):
-    """(items, versions) of a scan's table."""
-    items, versions = {}, {}
-    marked = re.search(r'\["versions"\] = 1', table)
-    body = re.search(r'\["items"\] = \{(.*)\}', table, re.S)
-    for m in re.finditer(r'\[(\d+)\] = "([^"]*)"', body.group(1) if body else ""):
-        item = int(m.group(1))
-        rows = [f for f in (r.split(",") for r in m.group(2).split(";")) if len(f) >= 3]
-        items[item] = [(int(f[0]), float(f[1]), int(f[2])) for f in rows]
-        if marked and any(len(f) > 3 for f in rows):
-            for f in rows:
-                versions.setdefault((item, f[3] if len(f) > 3 else ""), []).append(
-                    (int(f[0]), float(f[1]), int(f[2])))
-    return items, versions
-
-
-def gone(a, b):
-    """{item: (units, copper)} that left between scan a and the later scan b."""
-    gap = b["taken"] - a["taken"]
-    out = {}
-    for item, rows in a["items"].items():
-        still = Counter((n, buyout) for n, buyout, _ in b["items"].get(item, []))
-        units, copper = 0, 0.0
-        for n, buyout, band in rows:
-            if n <= 0 or buyout <= 0:
-                continue
-            if still[(n, buyout)] > 0:
-                still[(n, buyout)] -= 1
-            elif a["bands"].get(band - 1, 0) > gap:
-                units, copper = units + n, copper + buyout
-        if units:
-            out[item] = (units, copper)
-    return out
+import journal  # noqa: E402
+from saves import LUA_TOKENS, lua_table, records, saved  # noqa: E402,F401
+from scan_math import (  # noqa: E402,F401
+    CUT,
+    DIP,
+    MED_H,
+    MIN_SEEN,
+    PAIR_MAX,
+    RATE,
+    buyers,
+    gone,
+    goods,
+    levels,
+    rows_of,
+)
+from scans import (  # noqa: E402,F401
+    AS_OF,
+    MARKET,
+    TOKENS,
+    Scan,
+    _SCANS,
+    bands_of,
+    now,
+    scan_tables,
+    scans,
+)
 
 
 def last_two():
@@ -245,71 +119,6 @@ def gaps(n=20):
     for _, item, hp, hu, ap, au in rows[:n]:
         way = "Alliance -> Horde" if ap < hp else "Horde -> Alliance"
         print(f"   {itemdb.name(item) or item}: Horde {game.money(hp)} each x{hu}, Alliance {game.money(ap)} each x{au} ({way})")
-
-
-# MED_H: the hours before the newest scan read scan by scan (medians, buyers), and so how
-# long auctions.py keeps Blizzard's snapshots
-DIP, RATE, MED_H, MIN_SEEN, PAIR_MAX = 0.2, 100, 48, 5, 12 * 3600
-CUT = {"Neutral": 0.15}
-
-
-def levels(rows):
-    """[(each copper, units)] cheapest first."""
-    d = defaultdict(int)
-    for n, buyout, _ in rows:
-        if n > 0 and buyout > 0:
-            d[round(buyout / n)] += n
-    return sorted(d.items())
-
-
-def rows_of(scan, good):
-    """A good's listings in a scan: an item ID, every version of it; (item ID, bonuses),
-    one version of a weapon or armour, read only from scans marked `versions` (gear
-    rows carry their bonuses there; "" is the version with none)."""
-    if isinstance(good, tuple):
-        return scan["versions"].get(good, [])
-    return scan["items"].get(good, [])
-
-
-def goods(scan):
-    """{good: rows} for a scan: each item by its ID, except an item with versions in
-    this scan, which is one entry per version instead."""
-    out = {item: rows for item, rows in scan["items"].items()}
-    for (item, bonuses), rows in scan["versions"].items():
-        out.pop(item, None)
-        out[(item, bonuses)] = rows
-    return out
-
-
-def buyers(a, b, item):
-    """The eligible units of item that left between a and b at or under the
-    cheapest unit still listed (a cheapest-first house sells the cheap ones first,
-    so a dearer unit gone was cancelled), less reposts; None when nothing of it
-    stayed to compare with."""
-    gap = b["taken"] - a["taken"]
-    still = Counter((n, bo) for n, bo, _ in rows_of(b, item) if n > 0 and bo > 0)
-    stayed, left = [], []
-    for n, bo, band in rows_of(a, item):
-        if n <= 0 or bo <= 0:
-            continue
-        if still[(n, bo)] > 0:
-            still[(n, bo)] -= 1
-            stayed.append(bo / n)
-        elif a["bands"].get(band - 1, 0) > gap:
-            left.append((bo / n, n))
-    if not stayed:
-        return None
-    s = min(stayed)
-    # a stack of the same count listed anew at another price is a repost, not a sale
-    # (the research's NR rule: it took the dip backtest from 32.1 g to 20.1 g)
-    new = Counter(n for (n, bo), c in still.items() for _ in range(c))
-    sold = 0
-    for each, n in sorted(left):
-        if new[n] > 0:
-            new[n] -= 1
-        elif each <= s + 0.5:
-            sold += n
-    return sold
 
 
 def dips(house=None):
@@ -412,7 +221,6 @@ def board(house=None):
                 if recent:
                     floors48[item].append(lv[0][0])
     stack = {item for s in week for item, rows in goods(s).items() if any(r[0] > 1 for r in rows)}
-    import auctions
     hid = auctions.house_of(house)
     api, api_hours = auctions.demand(hid, 24) if hid else ({}, 0)
     path = os.path.join(os.path.dirname(MARKET), f"board-{house.lower()}-{last['taken']}.tsv")
@@ -458,7 +266,6 @@ def history(wanted, house=None, last=30):
     now = lst[-1]
     day = lambda t: time.strftime("%d %H:%M", time.localtime(t))
     print(f"{house}: {len(lst)} scans from {day(lst[0]['taken'])}; newest {day(now['taken'])}")
-    import auctions
     hid = auctions.house_of(house)
     api, api_hours = auctions.demand(hid, 24) if hid else ({}, 0)
     for w in wanted:
@@ -489,80 +296,14 @@ def history(wanted, house=None, last=30):
                               else f"{k} {v}" for k, v in got.items()) + f" (python -I tools/auctions.py gone {item})")
 
 
-def saved(addon):
-    """The newest account's save of an addon (`<addon>.lua` in WTF), as text, or None."""
-    client = game.client()
-    if not client:
-        return None
-    paths = glob.glob(os.path.join(client, "WTF", "Account", "*", "SavedVariables", addon + ".lua"))
-    if not paths:
-        return None
-    return open(max(paths, key=os.path.getmtime), encoding="utf-8").read()
-
-
-# a Lua literal's tokens as the game writes a save: strings, numbers, keys, braces
-LUA_TOKENS = re.compile(r'--[^\n]*|"([^"\\]*(?:\\.[^"\\]*)*)"|(-?\d+(?:\.\d+)?(?:e[-+]?\d+)?)|\[|\]|=|,|\{|\}|true|false|nil', re.I)
-
-
-def lua_table(text, at):
-    """The table literal whose `{` is at text[at], as Python (dicts; a list where the keys
-    are 1..n), and where it ended."""
-    toks = LUA_TOKENS.finditer(text, at)
-
-    def value(m):
-        t = m.group()
-        if t == "{":
-            return table()
-        if m.group(1) is not None:
-            return re.sub(r"\\(.)", lambda e: {"n": "\n", "t": "\t"}.get(e.group(1), e.group(1)), m.group(1))
-        if m.group(2) is not None:
-            return float(t) if any(c in t for c in ".eE") else int(t)
-        return {"true": True, "false": False}.get(t)
-
-    def table():
-        out, n = {}, 0
-        for m in toks:
-            t = m.group()
-            if t == "}":
-                break
-            if t == "," or t.startswith("--"):
-                continue
-            if t == "[":
-                key = value(next(toks))
-                next(toks)  # ]
-                next(toks)  # =
-                out[key] = value(next(toks))
-            else:
-                n += 1
-                out[n] = value(m)
-        if out and all(isinstance(k, int) for k in out) and sorted(out) == list(range(1, len(out) + 1)):
-            return [out[k] for k in range(1, len(out) + 1)]
-        return out
-
-    next(toks)  # the opening brace
-    return table()
-
-
-def records(text):
-    """Every character's trade record in the Market save (Trade.lua), as one list oldest first."""
-    start = text.find('["trades"] = {')
-    if start < 0:
-        return []
-    every = lua_table(text, text.index("{", start))
-    rows = (t for who in every.values() for t in (who.values() if isinstance(who, dict) else who))
-    return sorted((t for t in rows if isinstance(t, dict)), key=lambda t: t.get("at", 0))
-
-
 def visit(of=None):
     """What a visit opens from, for the trading conversation's wake: its predictions now due,
     scored against the scans and the trade record (tools/journal.py), and the conversation's own
     journal. Nothing here picks what to look at next: the tools are there to run."""
-    import journal
     of = of or os.environ.get("WOW_COMPANION_SLOT")
     if not of:
         sys.exit("visit whose journal? name the conversation (visit <conversation>), or run it in one")
     if AS_OF:
-        import time
         print(f"A replay as of {time.strftime('%m-%d %H:%M', time.localtime(AS_OF))}: the scans up to then.")
     journal.show(of)
 

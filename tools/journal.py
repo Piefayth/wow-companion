@@ -49,7 +49,9 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 import itemdb  # noqa: E402
-import market  # noqa: E402
+import saves  # noqa: E402
+import scan_math  # noqa: E402
+import scans  # noqa: E402
 
 OPS = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b,
        ">=": lambda a, b: a >= b, "==": lambda a, b: a == b}
@@ -123,33 +125,33 @@ def item_id(word):
 
 
 def hours_or_time(h):
-    return int(market.now() + float(h) * 3600)
+    return int(scans.now() + float(h) * 3600)
 
 
 # Scoring ---------------------------------------------------------------------
 
 def home_scans():
-    return sorted((s for s in market.scans().values() if s["house"] == game.house()), key=lambda s: s["taken"])
+    return sorted((s for s in scans.scans().values() if s["house"] == game.house()), key=lambda s: s["taken"])
 
 
-def settle(claim, made, by, scans, record):
+def settle(claim, made, by, scan_list, record):
     """(value, whether a scan or the record can settle it yet)."""
     kind, item, op, number = claim_of(claim)
     item = item_id(item)
-    after = [s for s in scans if s["taken"] >= by]
+    after = [s for s in scan_list if s["taken"] >= by]
     if not after:
         return None, False
-    window = [s for s in scans if made < s["taken"] <= after[0]["taken"]]
+    window = [s for s in scan_list if made < s["taken"] <= after[0]["taken"]]
     if kind in ("floor", "listed"):
-        lv = market.levels(after[0]["items"].get(item, []))
+        lv = scan_math.levels(after[0]["items"].get(item, []))
         value = (lv[0][0] if lv else None) if kind == "floor" else sum(n for _, n in lv)
     elif kind in ("minfloor", "maxfloor"):
-        floors = [market.levels(s["items"].get(item, []))[0][0] for s in window if market.levels(s["items"].get(item, []))]
+        floors = [scan_math.levels(s["items"].get(item, []))[0][0] for s in window if scan_math.levels(s["items"].get(item, []))]
         value = (min if kind == "minfloor" else max)(floors) if floors else None
     elif kind == "buyers":
-        pairs = [(a, b) for a, b in zip(window, window[1:]) if 600 < b["taken"] - a["taken"] <= market.PAIR_MAX]
+        pairs = [(a, b) for a, b in zip(window, window[1:]) if 600 < b["taken"] - a["taken"] <= scan_math.PAIR_MAX]
         hours = sum(b["taken"] - a["taken"] for a, b in pairs) / 3600
-        value = sum(market.buyers(a, b, item) or 0 for a, b in pairs) / hours * 24 if hours else None
+        value = sum(scan_math.buyers(a, b, item) or 0 for a, b in pairs) / hours * 24 if hours else None
     else:
         # seen as sold on the house, or paid by invoice, whichever is more:
         # a commodity auction bought in several purchases shows as sold only once
@@ -168,29 +170,29 @@ def resolve(of, record=None):
     that moment."""
     j = load(of)
     due = [(k, p) for k, p in j["predictions"].items()
-           if p.get("outcome") is None and not p.get("void") and not p.get("withdrawn") and p["by"] <= market.now()]
+           if p.get("outcome") is None and not p.get("void") and not p.get("withdrawn") and p["by"] <= scans.now()]
     if not due:
         print("nothing due")
         return
-    scans = home_scans()
-    if record is None and not market.AS_OF:
-        record = market.records(market.saved("WowCompanion_Market") or "")
+    scan_list = home_scans()
+    if record is None and not scans.AS_OF:
+        record = saves.records(saves.saved("WowCompanion_Market") or "")
     for key, p in due:
         if record is None and claim_of(p["claim"])[0] == "sold":
             print(f"{key}: no trade record of this moment to settle it by")
             continue
-        value, ready = settle(p["claim"], p["made"], p["by"], scans, record)
+        value, ready = settle(p["claim"], p["made"], p["by"], scan_list, record)
         if not ready:
             print(f"{key}: waiting for a scan after {time.strftime('%m-%d %H:%M', time.localtime(p['by']))}")
             continue
         kind, _, op, number = claim_of(p["claim"])
         if value is None:
             # nothing to measure (not listed then, no scan pairs in the window): no score
-            p.update(void="the scans give no value for it", resolved=market.now())
+            p.update(void="the scans give no value for it", resolved=scans.now())
             print(f"{key} {p['claim']}: no value in the scans: void, not scored")
             continue
         happened = OPS[op](value, number)
-        p.update(outcome=happened, value=round(value, 1), resolved=market.now(),
+        p.update(outcome=happened, value=round(value, 1), resolved=scans.now(),
                  brier=round((p["p"] - (1 if happened else 0)) ** 2, 4))
         print(f"{key} {p['claim']}: {said(kind, value)} -> {'true' if happened else 'false'} (said {p['p']:.0%}; Brier {p['brier']})")
     save(of, j)
@@ -304,7 +306,7 @@ def main(argv):
     a = ap.parse_args(argv)
     if not a.of:
         sys.exit("whose journal? name the conversation (--of l1, main, ...), or run it in one")
-    now = market.now()
+    now = scans.now()
     if a.cmd == "show":
         return show(a.of)
     if a.cmd == "resolve":

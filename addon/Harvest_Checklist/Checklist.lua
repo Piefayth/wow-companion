@@ -23,6 +23,19 @@
 local C = HarvestChecklist
 local G = C.Grid
 local R = C.Game -- every read of the game's (Game.lua)
+if WC and WC.StartupDeclare then
+	WC.StartupDeclare("Journal folded", "Pack claims ready", "Item and recipe index ready",
+		"Map/index awaiting zone data", "Map and index warm", "Search answered", "Walk map complete")
+end
+if WC and WC.StartupWatch then
+	WC.StartupWatch({
+		start = "PLAYER_ENTERING_WORLD",
+		stop = "Map and index warm",
+		cutoff = "Map/index awaiting zone data",
+		label = "World to map/index",
+		cutoffLabel = "World to map/index waiting",
+	})
+end
 
 local whole = {}    -- uiMapID -> { [cell] = time }: walked, first seen with every creature's plate showing (G.Visit)
 local visited = {}  -- uiMapID -> { [cell] = missing }: partial visits, before masking
@@ -265,8 +278,12 @@ local function tick()
 end
 -- Until the closed prefix has been restored or replayed, keep the actual appended lines
 -- in arrival order. They belong after the prefix, even if a new chunk closes during the read.
-local before = HarvestDB and HarvestDB.seq or 0
-local pending = HarvestDB and next(HarvestDB.chunks or {}) and {} or nil
+local function harvestChunks()
+	if Harvest and Harvest.Chunks then return Harvest.Chunks() end
+	return 0, nil, nil
+end
+local before, initChunks = harvestChunks()
+local pending = initChunks and next(initChunks) and {} or nil
 local liveScope, liveWhose
 local liveHead = { current = true }
 local function fold(rec, time)
@@ -339,7 +356,8 @@ function C.Read()
 	local function inputs()
 		local queue = {}
 		total = 0
-		for n, text in pairs(HarvestDB and HarvestDB.chunks or {}) do
+		local _, chunks = harvestChunks()
+		for n, text in pairs(chunks or {}) do
 			if n <= before then queue[#queue+1]=n; total=total+#text end
 		end
 		table.sort(queue,function(a,b) return a>b end)
@@ -379,8 +397,9 @@ function C.Read()
 				whole, visited, points, lifted, clear, stamps = snap.whole, snap.visited, snap.points, snap.lifted, snap.clear, snap.stamps
 				scope = lastScope
 				log.restored = 0
+				local _, chunks = harvestChunks()
 				while queue[#queue] and queue[#queue] <= cut do
-					done = done + #HarvestDB.chunks[table.remove(queue)]
+					done = done + #chunks[table.remove(queue)]
 					log.restored = log.restored + 1
 				end
 			else
@@ -390,7 +409,8 @@ function C.Read()
 		if read or #queue>0 then mark(log.restored and "suffix" or "cold fold") end
 		while (read or #queue > 0) and not spent() do
 			if not read then
-				local text = HarvestDB.chunks[table.remove(queue)]
+				local _, chunks = harvestChunks()
+				local text = chunks[table.remove(queue)]
 				read, at = C.Records.Reader(text, KINDS)
 				size, chunk, whose, indoors, stream = #text, nil, nil, nil, path()
 			end

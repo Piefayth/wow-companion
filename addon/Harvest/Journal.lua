@@ -163,6 +163,19 @@ function H.Kept()
 	return bytes
 end
 
+-- Closed journal chunks for readers (Harvest_Checklist): seq, chunks table, install ID.
+-- Callers treat the returned chunks table as read-only and never read HarvestDB directly.
+function H.Chunks()
+	local d = HarvestDB
+	if not d then return 0, nil, nil end
+	return d.seq or 0, d.chunks, d.install
+end
+
+-- This character's random journal ID (never a character name), or "?" before load.
+function H.CharacterID()
+	return HarvestCharacterDB and HarvestCharacterDB.id or "?"
+end
+
 local function id()
 	local out = {}
 	for i = 1, 8 do out[i] = ("%04x"):format(math.random(0, 65535)) end

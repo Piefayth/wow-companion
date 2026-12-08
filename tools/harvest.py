@@ -68,7 +68,7 @@ from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
-import market  # noqa: E402
+import saves  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
@@ -369,11 +369,11 @@ def journal():
     """(HarvestDB as Python, its chunks in order) from the newest save: the chunks the
     companion copied (src/harvest.rs, %LOCALAPPDATA%\\wow-companion\\harvest\\<install>),
     and the save's own not copied yet; (None, []) without a save."""
-    text = market.saved("Harvest")
+    text = saves.saved("Harvest")
     at = text.find("HarvestDB = {") if text else -1
     if at < 0:
         return None, []
-    db = market.lua_table(text, text.index("{", at))
+    db = saves.lua_table(text, text.index("{", at))
     chunks = db.get("chunks") or {}
     if isinstance(chunks, list):
         chunks = dict(enumerate(chunks, 1))
@@ -909,12 +909,12 @@ def print_compare(recs):
     journal's (equal while Loot is fed by Harvest alone); and each item's share of the
     corpses opened, the journal's beside Loot's over all its time (its item tallies
     carry no times), quest items from its quest tally."""
-    text = market.saved("WowCompanion_Loot")
+    text = saves.saved("WowCompanion_Loot")
     at = text.find("WowCompanionLootDB = {") if text else -1
     if at < 0:
         print("no WowCompanion_Loot save to compare with")
         return
-    db = market.lua_table(text, text.index("{", at))
+    db = saves.lua_table(text, text.index("{", at))
     mobs = db.get("mobs") or {}
     since = min((r["at"] for r in recs if r["at"] is not None), default=None)
     logged = Counter()
@@ -1184,7 +1184,7 @@ def characters():
         text = open(path, encoding="utf-8").read()
         at = text.find("HarvestCharacterDB = {")
         if at >= 0:
-            ident = market.lua_table(text, text.index("{", at)).get("id")
+            ident = saves.lua_table(text, text.index("{", at)).get("id")
             if ident:
                 out[ident] = os.path.basename(os.path.dirname(os.path.dirname(path)))
     return out
