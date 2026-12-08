@@ -1,7 +1,7 @@
 # WoW Companion
 
 Makes World of Warcraft: Forever playable with a controller (or keyboard and mouse), through a
-collection of small addons, including agentic integrations (only Claude today)
+collection of small addons, including agentic integrations (Claude Code, with optional Codex and Antigravity CLI support)
 and streaming dictation.
 
 ## You need
@@ -30,7 +30,7 @@ install writes.
 ## Update
 
 Quit the companion (its tray icon, Quit), unzip the new release, run its
-`wow-companion-setup.exe`, install the addons again from there, then Start. In the game, `/reload`.
+`wow-companion-setup.exe`, install the addons again from there, then Start. In the game, `/reload` (or fully restart the game if the install output says new addon folders were added).
 
 ## Settings
 

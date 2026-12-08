@@ -40,6 +40,10 @@ def missing(path):
     for module in NEEDS:
         if (f"import {module}" in text or f"from {module}" in text) and importlib.util.find_spec(module) is None:
             out.append(NEEDS[module])
+    if ("import test_walk" in text or "from test_walk" in text):
+        for module in ("numpy", "scipy"):
+            if module not in out and importlib.util.find_spec(module) is None:
+                out.append(module)
     return out
 
 
