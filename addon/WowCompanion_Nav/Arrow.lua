@@ -945,6 +945,14 @@ local function paint(a, way, k, hx, hy)
 	if not WC.Has("pins","route") then return end
 	if way.drawn == k then
 		way.from.x, way.from.y = hx,hy
+	elseif way.later and hx and hy then
+		local from = { x = hx, y = hy }
+		local pts = { from }
+		for i = k + 1, #way.path do pts[#pts + 1] = way.path[i] end
+		local lines = { { c = way.c, kind = "walk", from = true, pts = pts } }
+		for _, l in ipairs(way.later) do lines[#lines + 1] = l end
+		way.from, way.drawn, way.line = from, k, lines[1]
+		WC.Use("pins").route(lines, way.marks)
 	else
 		if way.from then way.from.x, way.from.y = hx, hy end
 		if not a.paint then
