@@ -63,7 +63,7 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
             }
             let now = (stamp.clone(), !wow_companion_voice::MIC_GONE.load(Ordering::Relaxed), wow_companion_voice::APPLIED.load(Ordering::SeqCst), mics.clone(), settings_mtime);
             if told.as_ref() != Some(&now) {
-                crate::channel::send(&addons, &crate::settings_page::status(now.1, &now.3));
+                crate::channel::send(&addons, &crate::settings_page::status(now.1, &now.3, crate::agent::engine::label));
                 told = Some(now);
             }
             if !beat {

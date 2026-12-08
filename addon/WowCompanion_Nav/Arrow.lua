@@ -839,7 +839,7 @@ target = function(w,x,y,o,feet)
 		local tx,ty,hx,hy,left=exact(w,x,y,o)
 		if tx and x==w.ax and y==w.ay then return tx,ty,hx,hy,left,w.k end
 		local nx,ny,jx,jy,rest,j=onWalk(w,x,y,o)
-		if nx and (not tx or rest<left) then return nx,ny,jx,jy,rest,j end
+		if nx and (not tx or rest + 0.5 < left) then return nx,ny,jx,jy,rest,j end
 		if tx then return tx,ty,hx,hy,left,w.k end
 	end
 	if feet and WC.Travel and WC.Travel.NearJoin then
@@ -862,7 +862,9 @@ local function paint(a, way, k, hx, hy)
 	if not WC.Has("pins","route") then return end
 	if way.drawn == k then
 		way.from.x, way.from.y = hx,hy
-	elseif not a.paint then
+	else
+		if way.from then way.from.x, way.from.y = hx, hy end
+		if not a.paint then
 		background(a, "paint", function(_, pace)
 			if not way.later then way.later, way.marks = laterLegs(way, pace) end
 			repeat
@@ -884,6 +886,7 @@ local function paint(a, way, k, hx, hy)
 				end
 			until false
 		end)
+		end
 	end
 end
 
@@ -1178,7 +1181,7 @@ local function compare(a,way,candidate)
 				elseif candidate.untimed ~= way.untimed then wins = not candidate.untimed
 				else
 					local old = cost(way,x,y,ox,oy,left,water,run,swim,now,pace)
-					wins = cost(candidate,x,y,hx,hy,rest,wet,run,swim,now,pace) < old
+					wins = cost(candidate,x,y,hx,hy,rest,wet,run,swim,now,pace) + 0.2 < old
 				end
 			end
 			local field
@@ -1209,7 +1212,7 @@ local function compare(a,way,candidate)
 					if gap == oldgap and candidate.untimed == way.untimed then
 						local old = cost(way,n,w,cox,coy,cleft,cwater,r,s,now,pace)
 						local candLeft = rest + math.sqrt((chx-hx)^2+(chy-hy)^2)
-						wins = cost(candidate,n,w,chx,chy,candLeft,wet,r,s,now,pace) < old
+						wins = cost(candidate,n,w,chx,chy,candLeft,wet,r,s,now,pace) + 0.2 < old
 					end
 				end
 				a.pending = nil
@@ -1446,13 +1449,13 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		-- Replacing a lost route is not permission to aim through the map to its final pin.
 		needle.Rest(true)
 		crown:SetAlpha(0)
-		say("Planning route...")
+		say(InCombatLockdown() and "Waiting for combat..." or "Planning route...")
 		return
 	end
 	if not (here and known(facing) and cont == c) then
 		needle.Rest(false)
 		crown:SetAlpha(0)
-		say(here and cont ~= c and (none or "Planning route...") or aim.where)
+		say(here and cont ~= c and (none or (InCombatLockdown() and "Waiting for combat..." or "Planning route...")) or aim.where)
 		if here and cont ~= c and none then timed(none) end
 		return
 	end

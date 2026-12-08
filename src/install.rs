@@ -382,6 +382,13 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_release_script_parses() {
+        #[cfg(windows)]
+        fn powershell() -> std::process::Command {
+            use std::os::windows::process::CommandExt;
+            let mut cmd = std::process::Command::new("powershell");
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            cmd
+        }
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging");
         for name in ["addons.ps1", "shipped.ps1", "index.ps1", "package.ps1"] {
             let script = dir.join(name);
@@ -390,7 +397,7 @@ mod tests {
                  if ($e) {{ $e | ForEach-Object {{ $_.Message }}; exit 1 }}",
                 script.display()
             );
-            let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &check]).output().unwrap();
+            let out = powershell().args(["-NoProfile", "-Command", &check]).output().unwrap();
             assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stdout));
         }
     }
@@ -458,7 +465,8 @@ mod tests {
             root.join("packaging").join("addons.ps1").display(),
             root.join("addon").display()
         );
-        let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().unwrap();
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("powershell").creation_flags(0x0800_0000).args(["-NoProfile", "-Command", &script]).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let mut shipped: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect();
         shipped.sort();
@@ -471,7 +479,9 @@ mod tests {
     fn the_shipping_index_is_current() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let fresh = std::env::temp_dir().join(format!("wc-shipping-{}.md", std::process::id()));
+        use std::os::windows::process::CommandExt;
         let out = std::process::Command::new("powershell")
+            .creation_flags(0x0800_0000)
             .args(["-NoProfile", "-File"])
             .arg(root.join("packaging").join("index.ps1"))
             .arg("-Out")
@@ -500,11 +510,12 @@ mod tests {
             root.join("packaging").join("shipped.ps1").display(),
             root.display()
         );
-        let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().unwrap();
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("powershell").creation_flags(0x0800_0000).args(["-NoProfile", "-Command", &script]).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let shipped: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(|line| line.trim().to_string()).collect();
         let tools = root.join("tools");
-        let is_tool = |name: &str| !name.is_empty() && tools.join(format!("{name}.py")).is_file();
+        let is_tool = |name: &str| !name.is_empty() && !name.starts_with('/') && tools.join(format!("{name}.py")).is_file();
         let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
         let path_char = |c: char| word(c) || c == '/';
         let mut wanted: Vec<String> = Vec::new();

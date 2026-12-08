@@ -110,7 +110,7 @@ fn now() -> Running {
 /// as WoW names joined with `+`, and the names the player gave conversations) with the mics Windows lists (`mics`), and the
 /// key being set while the page waits for its press. Sent again when the mics
 /// listed change (heartbeat.rs).
-pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
+pub(crate) fn status(mic: bool, mics: &[String], engine_label: fn(&str) -> Option<&'static str>) -> Msg {
     let running = now();
     let mut settings = Msg::table();
     for (key, bound) in &running.keys {
@@ -138,13 +138,7 @@ pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
     for (cli_key, label_key) in ENGINE_KEYS {
         if let Some(cli) = file.get(cli_key) {
             settings = settings.text(cli_key, cli);
-            let label = match cli {
-                "claude" => Some("Claude"),
-                "codex" => Some("Codex"),
-                "agy" => Some("Antigravity"),
-                _ => None,
-            };
-            if let Some(label) = label {
+            if let Some(label) = engine_label(cli) {
                 settings = settings.text(label_key, label);
             }
         }
@@ -157,28 +151,28 @@ pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
 }
 
 /// `status` as it stands now.
-fn current() -> Msg {
-    status(!voice::MIC_GONE.load(std::sync::atomic::Ordering::Relaxed), &voice::input_names())
+fn current(engine_label: fn(&str) -> Option<&'static str>) -> Msg {
+    status(!voice::MIC_GONE.load(std::sync::atomic::Ordering::Relaxed), &voice::input_names(), engine_label)
 }
 
 /// `status` with what went wrong in the row of `key`: `bind` or `set`.
-fn refuse(field: &'static str, key: &str, why: &str) -> Msg {
+fn refuse(field: &'static str, key: &str, why: &str, engine_label: fn(&str) -> Option<&'static str>) -> Msg {
     println!("  settings page: {field} {key} refused: {why}");
-    current().msg(field, Msg::table().text("key", key).text("error", why))
+    current(engine_label).msg(field, Msg::table().text("key", key).text("error", why))
 }
 
 /// `bind <key> start|cancel|<NAME>+...`: a key set by pressing its buttons (a
 /// pad's, the keyboard's or the mouse's) on the page, every button that went
 /// down named as WoW names it. Returns the `status` to send the page, if any.
-pub(crate) fn bind(key: &str, what: &str) -> Option<Msg> {
+pub(crate) fn bind(key: &str, what: &str, engine_label: fn(&str) -> Option<&'static str>) -> Option<Msg> {
     let Some(key) = pad::KEYS.iter().find(|each| **each == key).copied() else {
-        return Some(refuse("bind", key, "The companion has no such button."));
+        return Some(refuse("bind", key, "The companion has no such button.", engine_label));
     };
     match what {
         "start" => {
             *voice::BINDING.lock().unwrap() = Some(voice::Binding { key: key.to_string(), since: Instant::now(), pressed: Vec::new() });
             println!("  settings page: waiting for the {key} press");
-            Some(current())
+            Some(current(engine_label))
         }
         "cancel" => {
             let mut binding = voice::BINDING.lock().unwrap();
@@ -194,7 +188,7 @@ pub(crate) fn bind(key: &str, what: &str) -> Option<Msg> {
                     Some(each) if each.key == key => each.pressed,
                     other => {
                         *binding = other;
-                        return Some(refuse("bind", key, "The companion was not waiting for that press. Try again."));
+                        return Some(refuse("bind", key, "The companion was not waiting for that press. Try again.", engine_label));
                     }
                 }
             };
@@ -213,8 +207,8 @@ pub(crate) fn bind(key: &str, what: &str) -> Option<Msg> {
                 bound(key, pad::Bound { presses, names })
             };
             Some(match result {
-                Ok(()) => current(),
-                Err(why) => refuse("bind", key, &why),
+                Ok(()) => current(engine_label),
+                Err(why) => refuse("bind", key, &why, engine_label),
             })
         }
     }
@@ -322,7 +316,7 @@ mod tests {
 
 /// `set <key> <value>`: feedback, the speech engine, the mic or a conversation's name.
 /// Returns the `status` to send the page, if any.
-pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
+pub(crate) fn set(key: &str, value: &str, engine_label: fn(&str) -> Option<&'static str>) -> Option<Msg> {
     let value = value.trim();
     let running = now();
     let result = match key {
@@ -344,8 +338,8 @@ pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
         _ => Err(format!("{key} cannot be {value:?}.")),
     };
     match result {
-        Err(why) => Some(refuse("set", key, &why)),
-        Ok(()) if key.starts_with("name_") => Some(current()),
+        Err(why) => Some(refuse("set", key, &why, engine_label)),
+        Ok(()) if key.starts_with("name_") => Some(current(engine_label)),
         Ok(()) => None,
     }
 }

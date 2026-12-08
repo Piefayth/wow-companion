@@ -203,11 +203,11 @@ pub(crate) fn watch_commands(
             ["WCCMD", _nonce, "video", words @ ..] => {
                 let _ = crate::video::send(&words.join(" "));
             }
-            ["WCCMD", _nonce, "bind", key, what] => page(crate::settings_page::bind(key, what)),
+            ["WCCMD", _nonce, "bind", key, what] => page(crate::settings_page::bind(key, what, crate::agent::engine::label)),
             // the value is the rest of the line as drawn (a mic's name has spaces)
             ["WCCMD", _nonce, "set", key, ..] => {
                 let value = line.splitn(5, ' ').nth(4).unwrap_or_default();
-                page(crate::settings_page::set(key, value));
+                page(crate::settings_page::set(key, value, crate::agent::engine::label));
             }
             _ => {}
         }
