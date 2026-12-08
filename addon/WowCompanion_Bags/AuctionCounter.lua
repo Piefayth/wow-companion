@@ -265,12 +265,13 @@ local function versionsPlace(key)
 		local e = planEntry(key)
 		local rows = {}
 		for _, v in ipairs(e and otherVersions(e) or {}) do
+			local pick = function()
+				WC.AuctionAsking(key, v.cheapest)
+				tool_:Pop()
+			end
 			rows[#rows + 1] = { key = "version:" .. v.bonus, name = versionName(e.id, v.bonus), right = money(v.cheapest),
 				detail = ("%s up"):format(WC.Style.Count(v.count)), inline = true, tip = B.VersionLink(e.id, v.bonus),
-				press = { words = "Price", fn = function()
-					WC.AuctionAsking(key, v.cheapest)
-					tool_:Pop()
-				end } }
+				mouseOpen = pick, press = { words = "Price", fn = pick } }
 		end
 		return rows
 	end
@@ -338,6 +339,24 @@ local function saleControls(t)
 					end
 				end)
 			end, place.id)
+		elseif it.key == "ladder" then
+			seen.ladderUp = true
+			bind("ladderUp", it, i, "Higher", function()
+				WC.AuctionAsking(it.e.key, it.hi)
+				for j = 1, 3 do place.errors["price" .. j] = nil end
+				place.notice = nil
+				t:Draw()
+			end, it.hi and (place.id .. ":hi:" .. it.hi) or nil)
+			seen.ladderDown = true
+			bind("ladderDown", it, i, "Lower", function()
+				WC.AuctionAsking(it.e.key, it.lo)
+				for j = 1, 3 do place.errors["price" .. j] = nil end
+				place.notice = nil
+				t:Draw()
+			end, it.lo and (place.id .. ":lo:" .. it.lo) or nil)
+			local up = mouseSale.ladderUp
+			mouseSale.ladderDown:ClearAllPoints()
+			mouseSale.ladderDown:SetPoint("RIGHT", up, "LEFT", -6, 0)
 		elseif it.key == "refresh" then
 			seen.refresh = true
 			bind("refresh", it, i, "Refresh", function() wantSell(it.e, true); t:Draw() end, place.id)
@@ -403,7 +422,8 @@ local function sellPlace(key)
 		-- the price (X.MoneyRow): along the other sellers with left and right; pressed, set coin by coin
 		local have = asking or 0
 		local price = X.MoneyRow(tool_, "price", WC.Mouse() and "Unit price" or "Price", have, function(to) WC.AuctionAsking(key, to) end, coin, {
-			direct = WC.Mouse(), validate = WC.Mouse() and priceCheck, right = asking and money(asking) or "none", stepWords = "Price",
+			direct = WC.Mouse(), validate = WC.Mouse() and priceCheck, done = WC.Mouse() and function(i) place.errors["price" .. i] = nil end or nil,
+			right = asking and money(asking) or "none", stepWords = "Price",
 			step = function(dir)
 				local to = stepPrice(e, have, dir)
 				if to > 0 then WC.AuctionAsking(key, to) end
@@ -411,6 +431,14 @@ local function sellPlace(key)
 		if WC.Mouse() then price.label, price.name, price.minHeight, price.money.active = "Unit price", "", 32, nil end
 		price.e = e
 		rows[#rows + 1] = price
+		if WC.Mouse() then
+			local lo, hi = stepPrice(e, have, -1), stepPrice(e, have, 1)
+			lo = (lo > 0 and lo ~= have) and lo or nil
+			hi = (hi > 0 and hi ~= have) and hi or nil
+			if lo or hi then
+				rows[#rows + 1] = { key = "ladder", name = "Step price", inline = true, minHeight = 32, e = e, lo = lo, hi = hi }
+			end
+		end
 		local max = e.max or e.q
 		if WC.Mouse() or max > 1 then
 			local function quantity()
@@ -448,7 +476,7 @@ local function sellPlace(key)
 			end, bidCoin, {
 				direct = WC.Mouse(), zero = WC.Mouse(), validate = WC.Mouse() and function(i, n, to)
 					return check("bid"..i, n and (i == 1 or n < 100) and to >= 0 and to < asking, "Enter a bid below the buyout, or zero for no bid.")
-				end, right = bid and money(bid) or "none", stepWords = "None",
+				end, done = WC.Mouse() and function(i) place.errors["bid" .. i] = nil end or nil, right = bid and money(bid) or "none", stepWords = "None",
 				step = function(dir) if dir < 0 then WC.AuctionBid(key, false) end end })
 			if WC.Mouse() then start.label, start.name, start.minHeight, start.money.active = { text = "Starting bid", right = "0 for none" }, "", 32, nil end
 			start.e = e
@@ -466,7 +494,17 @@ local function sellPlace(key)
 			rows[#rows + 1] = { key = "total", name = "Total buyout", right = asking and money(asking * e.q) or "No price", inline = true }
 			local words, state, wait, cant
 			if e.post then words, state, wait, cant = postState(e, asking, true)
-			else cant = e.why or select(2, WC.AuctionCanPost(e)) end
+			else
+				if open() then
+					local _, as = lookOf(e)
+					if not T().Fresh(as) then
+						wantSell(e)
+						if T().LookFailed(as) and not T().Looking(as) then state = "No answer"
+						else state, wait = "Reading", true end
+					end
+				end
+				cant = e.why or select(2, WC.AuctionCanPost(e))
+			end
 			if place.units and (not place.units:match("^%d+$") or tonumber(place.units) ~= e.q) then
 				place.errors.units = ("Enter a quantity from 1 to %d."):format(max)
 			end
@@ -481,7 +519,7 @@ local function sellPlace(key)
 			post.name, post.minHeight = "", 32
 			post.submit = state == "House warns" and "Post anyway" or "Post"
 			if state == "No answer" then post.retry = true; post.submit = "Retry listings" end
-			if not cant and (not state or state == "House warns") and open() and not asked then
+			if (not state or state == "House warns") and open() and not asked then
 				rows[#rows + 1] = { key = "refresh", e = e, inline = true, name = "Listings" }
 			end
 			if not e.blocked and not e.unpriced then
@@ -1285,8 +1323,12 @@ if WC.Companion and WC.Companion.AddTab then
 		if WC.Companion.Opens then
 			WC.Companion.Opens("selling", function(key, came)
 				tool:Linked(came, selling)
-				tool.chosen = key and ("sell:" .. tostring(key)) or nil
-				tool:Draw()
+				if WC.Mouse() and key and planEntry(key) then
+					tool:Push(sellPlace(key))
+				else
+					tool.chosen = key and ("sell:" .. tostring(key)) or nil
+					tool:Draw()
+				end
 				WC.Companion.ShowTab("Counter")
 			end)
 			WC.Companion.Opens("buy", function(id, came)

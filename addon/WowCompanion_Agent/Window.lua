@@ -589,8 +589,13 @@ local function buildTabs(frame, messages)
 			hit = hit:GetParent()
 		end
 	end
+	local inCombat = false
+	local function fighting()
+		return inCombat or frame.inCombat or (InCombatLockdown and InCombatLockdown())
+			or (UnitAffectingCombat and UnitAffectingCombat("player"))
+	end
 	local function focusAsk(previous)
-		if not (WC.Mouse() and box:IsVisible()) or IsModifierKeyDown() or WC.ConvMenu.Open() then return end
+		if fighting() or not (WC.Mouse() and box:IsVisible()) or IsModifierKeyDown() or WC.ConvMenu.Open() then return end
 		local focus = GetCurrentKeyBoardFocus()
 		if focus ~= box and (not focus or focus == previous) then box:SetFocus() end
 	end
@@ -602,7 +607,7 @@ local function buildTabs(frame, messages)
 		box = editors[slot] or editor(slot)
 		editors[slot] = box
 		box:Show()
-		if typing and box:IsVisible() and not GetCurrentKeyBoardFocus() then box:SetFocus() end
+		if typing and not fighting() and box:IsVisible() and not GetCurrentKeyBoardFocus() then box:SetFocus() end
 	end
 	frame.selectAsk(WowCompanion_ViewSlot())
 	local down, before
@@ -618,6 +623,15 @@ local function buildTabs(frame, messages)
 		if box:HasFocus() then box:ClearFocus() end
 	end)
 	askWell:SetScript("OnEvent", function(self, event, button)
+		if event == "PLAYER_REGEN_DISABLED" then
+			inCombat = true
+			down, before = nil, nil
+			if box and box:HasFocus() then box:ClearFocus() end
+			return
+		elseif event == "PLAYER_REGEN_ENABLED" then
+			inCombat = false
+			return
+		end
 		if button ~= "LeftButton" then return end
 		local hit = WC.Mouse() and GetMouseFoci()[1]
 		if event == "GLOBAL_MOUSE_DOWN" then
@@ -629,10 +643,12 @@ local function buildTabs(frame, messages)
 			down, before = nil, nil
 		end
 	end)
+	askWell:RegisterEvent("PLAYER_REGEN_DISABLED")
+	askWell:RegisterEvent("PLAYER_REGEN_ENABLED")
 	function frame.placeAsk()
-		local mouse = WC.Mouse()
-		askWell:SetShown(mouse and (frame.currentTab or 1) == 1)
 		WC.AfterCombat(function()
+			local mouse = WC.Mouse()
+			askWell:SetShown(mouse and (frame.currentTab or 1) == 1)
 			chatWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT + (mouse and ASK_H + GAP or 0))
 		end)
 	end
@@ -947,29 +963,40 @@ local function buildLog()
 		-- the mouse, 2026-12-06)
 		bar:SetFrameLevel((frame.NineSlice or frame):GetFrameLevel())
 	end
-	-- our close button inside the header band's right end, centred in it; the
-	-- controller's back button (circle) closes a focused window by clicking its
-	-- frame.CloseButton (SmartNavigation:AttemptClose), out of a fight (in one,
-	-- WindowKeys binds circle). The gamepad template hides it whenever the pad
-	-- comes on; the mouse still wants it, so it comes back.
+	local least, own
+	-- our close button inside the header band's right end, centred in it; a
+	-- SecureHandlerClickTemplate button so clicking X closes the protected window
+	-- both in and out of a fight (out of a fight SmartNavigation:AttemptClose
+	-- clicks frame.CloseButton on circle; in one, WindowKeys binds circle).
+	-- The gamepad template hides it whenever the pad comes on; the mouse still
+	-- wants it, so it comes back.
 	if frame.CloseButton then
-		local close = frame.CloseButton
-		close:SetSize(CLOSE, CLOSE)
-		close:ClearAllPoints()
-		close:SetPoint("TOPRIGHT", -(RIM + CLOSE_PAD), -(RIM + BAND - CLOSE) / 2)
-		close:SetNormalTexture(ART:format("Close", "Normal"))
-		close:SetPushedTexture(ART:format("Close", "Pushed"))
-		close:SetDisabledTexture(ART:format("Close", "Disabled"))
-		close:SetHighlightTexture(ART:format("Close", "Highlight"), "ADD")
-		close:SetScript("OnClick", function() WC.HidePanel(frame) end)
-		hooksecurefunc(close, "Hide", function(self) if not InCombatLockdown() then self:Show() end end)
+		WC.MarkIgnored(frame.CloseButton)
+		frame.CloseButton:Hide()
 	end
+	local madeClose, close = pcall(CreateFrame, "Button", nil, frame, "SecureHandlerClickTemplate")
+	if not madeClose or not close then close = CreateFrame("Button", nil, frame) end
+	frame.CloseButton = close
+	close:SetFrameLevel((frame.NineSlice or frame):GetFrameLevel() + 2)
+	close:SetSize(CLOSE, CLOSE)
+	close:ClearAllPoints()
+	close:SetPoint("TOPRIGHT", -(RIM + CLOSE_PAD), -(RIM + BAND - CLOSE) / 2)
+	close:SetNormalTexture(ART:format("Close", "Normal"))
+	close:SetPushedTexture(ART:format("Close", "Pushed"))
+	close:SetDisabledTexture(ART:format("Close", "Disabled"))
+	close:SetHighlightTexture(ART:format("Close", "Highlight"), "ADD")
+	if madeClose then
+		close:SetAttribute("_onclick", [[ self:GetParent():Hide() ]])
+	else
+		close:SetScript("OnClick", function() WC.HidePanel(frame) end)
+	end
+	hooksecurefunc(close, "Hide", function(self) if not InCombatLockdown() then self:Show() end end)
 	-- the title bar is the drag handle, so a drag inside the transcript stays free
 	frame:SetMovable(true)
 	if bar then
 		bar:EnableMouse(true)
 		bar:RegisterForDrag("LeftButton")
-		bar:SetScript("OnDragStart", function() if not InCombatLockdown() then frame:StartMoving() end end)
+		bar:SetScript("OnDragStart", function() if not InCombatLockdown() and not least then frame:StartMoving() end end)
 		bar:SetScript("OnDragStop", function()
 			frame:StopMovingOrSizing()
 			-- dropped on whole pixels, as the tabs are laid (a half-pixel window seams their art)
@@ -1044,12 +1071,26 @@ local function buildLog()
 	-- also ends in a click, which is why the size at mouse-down is compared.
 	local SIZES = { { 560, 340 }, { 760, 520 }, { 980, 700 } }
 	local sizeBefore
+	local function cover()
+		if not least or InCombatLockdown() then return end
+		local k = frame:GetScale()
+		local minW, minH = math.max(320, math.ceil(least[1] / k)), math.max(180, math.ceil(least[2] / k))
+		if frame.SetResizeBounds then frame:SetResizeBounds(minW, minH) end
+		local w, h = frame:GetWidth(), frame:GetHeight()
+		local nw, nh = math.max(w, minW), math.max(h, minH)
+		if nw == w and nh == h then return end
+		own = own or { w, h }
+		frame:SetSize(nw, nh)
+	end
 	grip:SetScript("OnMouseDown", function()
 		if InCombatLockdown() then return end
 		sizeBefore = frame:GetWidth() .. "x" .. frame:GetHeight()
 		frame:StartSizing("BOTTOMRIGHT")
 	end)
-	grip:SetScript("OnMouseUp", function() frame:StopMovingOrSizing() end)
+	grip:SetScript("OnMouseUp", function()
+		frame:StopMovingOrSizing()
+		cover()
+	end)
 	grip:SetScript("OnClick", function()
 		if sizeBefore and sizeBefore ~= frame:GetWidth() .. "x" .. frame:GetHeight() then
 			sizeBefore = nil
@@ -1066,20 +1107,11 @@ local function buildLog()
 	-- frame, so the mouse never reaches it; WowCompanion_Bags' StandIn.lua): frame.AtLeast(w, h)
 	-- in UIParent's units, frame.AtLeast() gives the player's own size back. A size the player picks
 	-- meanwhile is theirs to go back to.
-	local least, own
-	local function cover()
-		if not least or InCombatLockdown() then return end
-		local k = frame:GetScale()
-		local w, h = frame:GetWidth(), frame:GetHeight()
-		local nw, nh = math.max(w, math.ceil(least[1] / k)), math.max(h, math.ceil(least[2] / k))
-		if nw == w and nh == h then return end
-		own = own or { w, h }
-		frame:SetSize(nw, nh)
-	end
 	function frame.AtLeast(w, h)
 		if InCombatLockdown() then return end
 		least = w and { w, h } or nil
 		if least then return cover() end
+		if frame.SetResizeBounds then frame:SetResizeBounds(320, 180) end
 		if own then frame:SetSize(own[1], own[2]) end
 		own = nil
 	end

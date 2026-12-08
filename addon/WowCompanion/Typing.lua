@@ -44,8 +44,11 @@ for _, box in ipairs({ line, area }) do
 	box:SetScript("OnUpdate", function(self)
 		if not (typing and typing.box == self) then return end
 		local row = typing.row
-		if not (row and row:IsVisible() and row.entry and row.entry.key == typing.key and typing.place == typing.tool:Top()) then letGo() end
+		if not (row and row:IsVisible() and row.entry and row.entry.key == typing.key and typing.place == typing.tool:Top()
+			and (not typing.cell or typing.cell:IsVisible())) then letGo() end
 	end)
+	box:RegisterEvent("PLAYER_REGEN_DISABLED")
+	box:SetScript("OnEvent", function() letGo() end)
 end
 -- Enter lets the line go; in an area it is a new line
 line:SetScript("OnEnterPressed", letGo)

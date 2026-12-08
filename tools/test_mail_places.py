@@ -872,8 +872,8 @@ def main():
          (o["block_taken"], o["block_put"], o["block_other"]), ("item:2318", "item:4234", "nil"))
     want("with the mouse a click or a drop on a slot is its press; none while dim",
          (o["mouse_click"], o["mouse_drop"], o["mouse_dim"]), ("click 3 3", "click 3", ""))
-    want("postage and COD as the attachments change", (o["cod_on"], o["panel_attached"], o["panel_none"]),
-         (True, "Postage=60c|COD=5c", "Postage=30c|Money=5c Money"))
+    want("postage and COD as the attachments change (removing last COD attachment zeroes money safely)", (o["cod_on"], o["panel_attached"], o["panel_none"]),
+         (True, "Postage=60c|COD=5c", "Postage=30c Money"))
     # the list-style attaching (an Attach place of bag items) is gone whole: its place, its model
     # calls and the notes that named it
     for base in ("addon", "tools"):

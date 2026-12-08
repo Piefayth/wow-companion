@@ -324,7 +324,7 @@ function X.MoneyRow(tool_, key, name, have, set, coin, opts)
 				local n = tonumber(text)
 				if n and n >= 0 and n == math.floor(n) then setCoin(i, n) end
 			end
-		end, function(r) return r.money and r.money.cells[i] end)
+		end, function(r) return r.money and r.money.cells[i] end, opts.done and function() opts.done(i) end or nil)
 	end
 	if opts.direct or tool_.editing == key then
 		row.money = { copper = have, active = coin[1],
@@ -1087,7 +1087,9 @@ local function buyPlace(id, n, limit)
 		end)
 	end
 	local function commodityOrder(l, book, got)
-		local units = quantityText and quantityText:match("^%d+$") and tonumber(quantityText) or (not quantityText and n)
+		local mouse = WC.Mouse()
+		local units = mouse and quantityText and quantityText:match("^%d+$") and tonumber(quantityText)
+			or ((not mouse or not quantityText) and n)
 		if not book then l, got = live(id), bought() end
 		if got then return nil, "Bought " .. WC.Style.Count(got.units or 1) .. " for " .. money(got.total) end
 		if not open() then return nil, "Not here" end
@@ -1102,7 +1104,8 @@ local function buyPlace(id, n, limit)
 		if p and p.state ~= "priced" then return nil, p.state == "sent" and "Buying" or "Waiting for quote" end
 		total = quote or total
 		local ok, why = T().CanBuy(id, units, total, limit)
-		if not ok or not T().Ready() then return nil, why or "Auction house busy" end
+		if not ok then return nil, why end
+		if mouse and not T().Ready() then return nil, "Auction house busy" end
 		return table.concat({house(), id, units, total, limit or "", quote and "quote" or "book"}, "|"),
 			nil, units, total
 	end
@@ -1129,8 +1132,9 @@ local function buyPlace(id, n, limit)
 		local bp = bidPlaces[auctionID]
 		if bp then return bp end
 		local coin = { 3 }
+		local mouseOrder
 		bp = { id = "bid:" .. auctionID, title = "Bid", head = place.head, leave = place.leave, hidden = place.hidden,
-			icon = place.icon, empty = "Gone: sold or ended" }
+			icon = place.icon, empty = "Gone: sold or ended", mouseHeader = place.mouseHeader }
 		-- the auction's own item (its link, a version's), under the panel's facts
 		function bp.tip()
 			local a = auctionOf(auctionID)
@@ -1143,7 +1147,8 @@ local function buyPlace(id, n, limit)
 			bp.title = a.link or itemName(id) or WAIT
 			local least = a.minBid or 0
 			local amount = math.max(least, bidAmounts[auctionID] or least)
-			local rows = { X.MoneyRow(tool_, "amount", "Bid", amount, function(to) bidAmounts[auctionID] = math.max(least, to) end, coin) }
+			local rows = { X.MoneyRow(tool_, "amount", "Bid", amount, function(to) bidAmounts[auctionID] = math.max(least, to) end, coin,
+				WC.Mouse() and { direct = true } or nil) }
 			local pend = T().Pending()
 			local sending = pend and pend.auctionID == auctionID and pend.state == "sent"
 			local outright = buyout and amount >= buyout
@@ -1172,6 +1177,10 @@ local function buyPlace(id, n, limit)
 			return rows
 		end
 		function bp.panel(t)
+			if WC.Mouse() then
+				mouseOrder = mouseOrder or X.ListingOrder(id, auctionID, limit)
+				return mouseOrder(t)
+			end
 			local a, buyout = auctionOf(auctionID)
 			local lines = {}
 			if a then
@@ -1280,7 +1289,8 @@ local function buyPlace(id, n, limit)
 		local vp = versionPlaces[bonus]
 		if vp then return vp end
 		vp = { id = "buy:" .. id .. ":" .. bonus, title = WAIT, head = place.head, leave = place.leave, hidden = place.hidden,
-			icon = place.icon, panel = function(tool_, item) return place.panel(tool_, item) end,
+			icon = place.icon, mouseInspect = true, mouseHeader = place.mouseHeader,
+			panel = function(tool_, item) return place.panel(tool_, item) end,
 			tip = function() return B.VersionLink(id, bonus) end }
 		function vp.items()
 			vp.square = open() and not looking[id] and refresh or nil
@@ -1343,6 +1353,7 @@ local function buyPlace(id, n, limit)
 			return rows
 		end
 		-- a commodity: how many, and the buy
+		if not WC.Mouse() then quantityText = nil end
 		local rungs = l and l.rows or B.FromScan(scan and scan.items[id])
 		selectedOrder = nil
 		local up, total, reach = WC.ReadModel.CommodityOrder(rungs, n, limit)
@@ -1391,15 +1402,18 @@ local function buyPlace(id, n, limit)
 		-- Kept listings can be drawn, never authorized. Both inputs recheck the same order at release.
 		local token, why, units, sum = commodityOrder(not keptOnly and l or nil, rungs, got)
 		local function commit()
-			if token and commodityOrder() == token then T().Buy(id, units, limit, nil, true, sum) end
+			if token and T().Ready() and commodityOrder() == token then T().Buy(id, units, limit, nil, true, sum) end
 		end
 		if not got and not WC.Mouse() then
-			buy.press = { words = "Buy", secure = true, hold = WC.HOLD, expect = token, fn = commit }
+			buy.press = { words = "Buy", secure = true, hold = WC.HOLD, expect = token, ready = T().Ready, fn = commit }
 			buy.cant = why
 		end
 		if WC.Mouse() then
-			rows[2] = { key = "total", name = "Order total", right = sum and money(sum) or why, detail = units and WC.Style.Count(units) .. " units" }
-			if limit then rows[3] = {key = "limit", name = "Order cap", right = money(limit * n)} end
+			local right = got and buy.right or (mine and buy.right) or (sum and money(sum)) or why
+			local detail = (quoted and ("%d s quote"):format(C_AuctionHouse.GetQuoteDurationRemaining()))
+				or (units and WC.Style.Count(units) .. " units")
+			rows[2] = { key = "total", name = "Order total", right = right, detail = detail, wait = buy.wait, landed = buy.landed }
+			if limit then rows[3] = { key = "limit", name = "Order cap", right = money(limit * (units or n)) } end
 			commodityAction = { label = sum and ("Buy %s for %s"):format(WC.Style.Count(units), money(sum)) or "Buy", token = token, disabled = why, run = commit }
 		else rows[2] = buy end
 		place.rungs, place.reach = rungs, reach

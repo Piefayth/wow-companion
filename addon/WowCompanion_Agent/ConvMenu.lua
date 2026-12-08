@@ -123,6 +123,7 @@ local keys = CreateFrame("Frame", "WCConvMenuKeys", UIParent)
 local held, source
 local function stopHold()
 	if held then held.charge:Set(nil) end
+	legend:Hold(nil)
 	held, source = nil, nil
 end
 
@@ -168,6 +169,7 @@ local function pick(input, down)
 			held, source = b, input
 			b.charge = b.charge or WC.Style.Charge(b)
 			b.charge:Set({ at = GetTime(), need = entry.hold })
+			legend:Hold(entry.hold)
 			return
 		end
 		if held ~= b or source ~= input then return end
@@ -269,13 +271,17 @@ local function show(list, row)
 	end
 	paint()
 	menu:Show()
-	SetOverrideBindingClick(keys, true, "PADDUP", "WCConvMenuUp")
-	SetOverrideBindingClick(keys, true, "PADDDOWN", "WCConvMenuDown")
-	SetOverrideBindingClick(keys, true, "PAD1", "WCConvMenuPick")
-	for _, key in ipairs({ "PAD2", "PAD3", "PAD4", "PADDLEFT", "PADDRIGHT" }) do
-		SetOverrideBindingClick(keys, true, key, "WCConvMenuBack")
+	ClearOverrideBindings(keys)
+	if not mouse then
+		SetOverrideBindingClick(keys, true, "PADDUP", "WCConvMenuUp")
+		SetOverrideBindingClick(keys, true, "PADDDOWN", "WCConvMenuDown")
+		SetOverrideBindingClick(keys, true, "PAD1", "WCConvMenuPick")
+		for _, key in ipairs({ "PAD2", "PAD3", "PAD4", "PADDLEFT", "PADDRIGHT" }) do
+			SetOverrideBindingClick(keys, true, key, "WCConvMenuBack")
+		end
 	end
 end
+WC.Module("ConvMenu"):On("INPUT_MODE", function() if menu:IsShown() then close() end end)
 
 -- the window closing takes the menu with it
 local function follow()

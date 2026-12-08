@@ -372,12 +372,14 @@ keys:SetScript("OnEvent", function(_, event)
 	local w = window()
 	if event == "PLAYER_REGEN_ENABLED" then
 		if not w then return end
+		w.inCombat = false
 		ClearOverrideBindings(w)
 		for _, tab in ipairs(w.Tabs) do tab:SetAlpha(1) end
 		return
 	end
 	bind(nil)
 	if not w then return end
+	w.inCombat = true
 	w.SelectTab(1)
 	for i, tab in ipairs(w.Tabs) do tab:SetAlpha(i == 1 and 1 or DIM_TAB) end
 	if not WC.IsFocused(w) then return end
@@ -405,7 +407,8 @@ tabKeys:SetScript("OnUpdate", WC.Perf.Wrap("Window tab keys", function(_, elapse
 	if sinceCheck < 0.1 then return end
 	sinceCheck = 0
 	local w = window()
-	bindTab(WC.Mouse() and w and w:IsShown() and w:IsMouseOver() and true or false)
+	local pad = currentPad()
+	bindTab(WC.Mouse() and w and w:IsShown() and w:IsMouseOver() and pad and pad.step and true or false)
 end))
 tabKeys:RegisterEvent("PLAYER_REGEN_DISABLED")
 tabKeys:SetScript("OnEvent", function()
@@ -484,7 +487,7 @@ for i = 1, FOOT_MOST do
 	end)
 	b:HookScript("PostClick", function(self, _, down)
 		local t = self.target and _G[self.target]
-		if down or not (t and self.own) then return end
+		if down or not (t and self.own) or InCombatLockdown() then return end
 		local post = t:GetScript("PostClick")
 		if post then post(t, "LeftButton", self.edge) end
 	end)

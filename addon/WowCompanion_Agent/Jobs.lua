@@ -478,8 +478,16 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 		-- its keys, never the keys of the tab the fight found open
 		local legend = frame and tab ~= 0 and frame.jobsLegend
 		if legend then
-			local parts = WC.Mouse() and {} or inOrder(WC.Window.KeyPrompts(frame))
-			legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, frame:GetWidth() - 37 - (WC.Style.HEAD_PAD + 6))))
+			local parts = {}
+			if not WC.Mouse() then
+				parts = WC.Window.KeyPrompts(frame)
+				parts[#parts + 1] = { "PAD2", "Close" }
+				parts = inOrder(parts)
+			end
+			local meters = frame.usageMeters
+			local taken = meters and meters:IsShown() and (meters:GetWidth() + 4) or 0
+			local room = frame:GetWidth() - 37 - (WC.Style.HEAD_PAD + 6) - taken
+			legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, room)))
 			legend.foot:SetShown(#parts > 0)
 		end
 		return
@@ -572,7 +580,7 @@ keyOwner:SetScript("OnEvent", function()
 	-- the window a fight leaves (WindowKeys.lua)
 	local window = WC.Companion.window()
 	if window and WC.Mouse() then
-		WC.Window.Foot(window, WC.Window.FootFor(window, inOrder(chatParts(WC.Offer.Waiting() ~= nil, true, false))))
+		WC.Window.Foot(window, WC.Window.FootFor(window, inOrder(chatParts(false, true, false))))
 	end
 end)
 

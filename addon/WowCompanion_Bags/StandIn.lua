@@ -121,12 +121,37 @@ function WC.StandIn(def)
 		WC.OutOfCycle(theirs)
 	end
 
+	local function prime() if def.frame() and not standing then seen(false) end end
+
+	-- combat while standing in: drop stand-in and reveal Blizzard's frame so closing ours
+	-- in a fight never closes their place, then resume standing in once combat ends
+	local combat = CreateFrame("Frame")
+	combat:RegisterEvent("PLAYER_REGEN_DISABLED")
+	combat:SetScript("OnEvent", function()
+		pointerSeen()
+		if not standing then return end
+		local wasOpened = opened
+		standing, asked = false, false
+		seen(true)
+		WC.AfterCombat(function()
+			local theirs = def.frame()
+			if theirs and theirs:IsShown() and def.open() then
+				local ok, err = pcall(standIn)
+				if standing and wasOpened then opened = true end
+				if theirs:IsShown() and not standing then seen(true) end
+				if not ok then geterrorhandler()(err) end
+			else
+				place(nil)
+				prime()
+			end
+		end)
+	end)
+
 	-- Theirs is unseen before it is ever shown, so it never draws a frame before ours stands in (on the
 	-- first opening after a reload it did: the player, 2026-12-06, "I thought we found a trick before").
 	-- The bags' trick (Simple Controller: Bags' Open.lua): the animation is a frame of ours, so it plays
 	-- while theirs is hidden and leaves its alpha at 0; it is played as their frame exists (at load, or as
 	-- their load-on-demand addon loads) and again as ours gives way at each closing.
-	local function prime() if def.frame() and not standing then seen(false) end end
 	if def.frame() then
 		prime()
 	else

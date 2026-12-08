@@ -25,14 +25,24 @@ function B.Open(f)
 	local blizz = ContainerFrameCombinedBags
 	if not blizz then return end
 
-	local g = CreateFrame("Frame"):CreateAnimationGroup()
-	local a = g:CreateAnimation("Alpha")
-	a:SetFromAlpha(1)
-	a:SetToAlpha(0)
-	a:SetDuration(0.01)
-	a:SetTarget(blizz)
-	g:SetToFinalAlpha(true)
-	g:Play()
+	local fade = {}
+	for key, to in pairs({ unseen = 0, seen = 1 }) do
+		local g = CreateFrame("Frame"):CreateAnimationGroup()
+		local a = g:CreateAnimation("Alpha")
+		a:SetFromAlpha(to)
+		a:SetToAlpha(to)
+		a:SetDuration(0.01)
+		a:SetTarget(blizz)
+		g:SetToFinalAlpha(true)
+		fade[key] = g
+	end
+	local function blizzSeen(on)
+		fade[on and "unseen" or "seen"]:Stop()
+		fade[on and "seen" or "unseen"]:Play()
+	end
+	local function padActive()
+		return InputUtil and InputUtil.IsGamepadUIEnabled() and true or false
+	end
 
 	local close = CreateFrame("Button", "SimpleControllerBagsClose", f, "SecureHandlerClickTemplate")
 	close:SetAttribute("_onclick", [[ self:GetParent():Hide() ]])
@@ -106,7 +116,18 @@ function B.Open(f)
 	RegisterStateDriver(clock, "tick", "0")
 	SecureHandlerSetFrameRef(rider, "bags", f)
 	SecureHandlerSetFrameRef(rider, "clock", clock)
+	local function syncMode()
+		local on = padActive()
+		rider:SetAttribute("padMode", on)
+		blizzSeen(not on)
+		if not on and f:IsShown() then f:Hide() end
+	end
+	syncMode()
+	local mode = CreateFrame("Frame")
+	mode:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")
+	mode:SetScript("OnEvent", function() SimpleController.AfterCombat(syncMode) end)
 	rider:SetAttribute("_onshow", [[
+		if not self:GetAttribute("padMode") then return end
 		local clock = self:GetFrameRef("clock")
 		local bags = self:GetFrameRef("bags")
 		for i = 1, self:GetAttribute("openers") or 0 do
@@ -176,7 +197,7 @@ function B.Open(f)
 	-- closing leaves ours open. Held past the targeting, they are the pair again (kept).
 	-- Out of a fight only (a protected frame's attributes); in one it toggles.
 	rider:HookScript("OnShow", function()
-		if InCombatLockdown() or not (f:IsShown() and SpellCanTargetItem()) then return end
+		if InCombatLockdown() or not rider:GetAttribute("padMode") or not (f:IsShown() and SpellCanTargetItem()) then return end
 		rider:SetAttribute("held", true)
 		C_Timer.After(0, function()
 			local m = GamepadMode and GamepadMode.FrameControlsManager

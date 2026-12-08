@@ -103,5 +103,22 @@ away();tab:OnMouseDown('LeftButton');tab:OnClick();assert(box:HasFocus(),'real t
 away();tab:OnMouseDown('LeftButton');focus=popup;tab:OnClick();assert(focus==popup,'tab stole popup editor')
 away();shift=true;tab:OnMouseDown('LeftButton');tab:OnClick();assert(focus==other);shift=false
 away();menu=true;focus=nil;tab:OnMouseDown('LeftButton');tab:OnClick();assert(not focus,'menu lost keyboard');menu=false
+-- Combat guards: entering combat blurs Ask; tab switch / show / click / slot switch in combat never steals focus;
+-- placeAsk defers both askWell:SetShown and chatWell:SetPoint through AfterCombat.
+local combat, defer, queued = false, false, {}
+InCombatLockdown = function() return combat end
+WC.AfterCombat = function(fn) if defer then queued[#queued + 1] = fn else fn() end end
+frame.SelectTab(2); frame.SelectTab(1); assert(box:HasFocus())
+edge('PLAYER_REGEN_DISABLED'); assert(not box:HasFocus(),'combat start kept Ask focused')
+frame.inCombat = true
+frame.SelectTab(2); frame.SelectTab(1); assert(not box:HasFocus(),'combat tab switch stole focus')
+combat = true
+click(blank); assert(not box:HasFocus(),'mid-combat click stole focus')
+selectSlot('l1'); assert(not box:HasFocus(),'mid-combat slot switch stole focus')
+defer = true; mouse = false; frame.placeAsk()
+assert(askWell.shown == true, 'placeAsk toggled askWell synchronously during combat')
+combat = false; frame.inCombat = false; edge('PLAYER_REGEN_ENABLED')
+for _, fn in ipairs(queued) do fn() end
+assert(askWell.shown == false, 'deferred placeAsk did not apply after combat')
 """)
-print("Conversation focus: open, tab, thread, native blur, outside and back, drag, popup, Escape, Enter, controller; independent drafts/history, both Tab directions, delayed and failed reads.")
+print("Conversation focus: open, tab, thread, native blur, outside and back, drag, popup, Escape, Enter, controller, combat guards; independent drafts/history, both Tab directions, delayed and failed reads.")

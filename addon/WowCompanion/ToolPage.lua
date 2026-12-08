@@ -169,7 +169,7 @@ local function lineParts(parent)
 	f.mark:SetWidth(2)
 	f.icon = parent:CreateTexture(nil, "ARTWORK")
 	f.owner = parent
-	f.vine = CreateFrame("Frame", nil, parent)
+	f.vine = WC.ChildFrame("Frame", parent, true)
 	f.vine:SetHeight(16)
 	S.VineLine(f.vine, "Thin", false, true, true)
 	return f
@@ -732,8 +732,11 @@ function WC.ToolPage(p, home, name, messages, events)
 		row:SetSlots(it.slots, i == tool.chosenAt)
 		row:SetSlab(it.slab)
 		row:SetBar(it.bar)
-		row:SetMark(it.mark)
 		local dim = isDim(it)
+		local top = tool.nav:Top()
+		local place = top.place
+		local selected = WC.Mouse() and not dim and (top.inspected == it.key or (place.mouseSelected and place.mouseSelected(it)))
+		row:SetMark(it.mark or (selected and S.GOLD or nil))
 		row:SetDim(dim)
 		row:SetHint(it.hint)
 		row:SetChosen(not WC.Mouse() and not dim and i == tool.chosenAt)
@@ -1407,6 +1410,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		if msg == "INPUT_MODE" then redrawMode = true else bus:On(msg, function() tool:Later() end) end
 	end
 	bus:On("INPUT_MODE", function(mouse)
+		tool:LetGo(nil)
 		if not scroll:IsVisible() then return end
 		if redrawMode then tool:Later() end
 		pointedLamp = nil
