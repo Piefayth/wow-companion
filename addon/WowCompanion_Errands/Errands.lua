@@ -885,6 +885,30 @@ function E.PostOffer(e, read, retry)
 			trade.Post(link, n, each, length)
 		end }, words
 end
+-- The most of `wanted` the listings (cheapest first) sell within `cap` a unit on average, and their total:
+-- an order's cap is WCAHBuy's limit, the mean (PurchaseModel: total <= limit * units), so a dearer unit
+-- may come along with cheaper ones (2026-12-08: counted unit by unit, a cap of 2s95c on a mean of 2s94c
+-- offered 4 of 200). Without a cap, every unit listed.
+local function underCap(rows, wanted, cap)
+	if not cap then
+		local stock, cost = WC.ReadModel.CommodityOrder(rows, wanted)
+		return stock, cost
+	end
+	local units, cost = 0, 0
+	for _, r in ipairs(rows) do
+		if units >= wanted then break end
+		if not r.mine then
+			local take = math.min(r.units, wanted - units)
+			if r.each > cap then
+				take = math.min(take, math.floor((cap * units - cost) / (r.each - cap)))
+			end
+			if take < 1 then break end
+			units, cost = units + take, cost + take * r.each
+			if take < r.units and units < wanted then break end
+		end
+	end
+	return units, cost
+end
 -- Read only the selected order. Build the action from live listings, never from a scan.
 function E.BuyOffer(e, w, opts, read, retry)
 	local t, id, n, cap = WC.Trade, w.id, opts.units, opts.limit
@@ -910,9 +934,9 @@ function E.BuyOffer(e, w, opts, read, retry)
 	local auction, total, link
 	local want = n
 	if l.commodity then
-		local stock, cost = WC.ReadModel.CommodityOrder(l.rows, n, cap)
+		local stock, cost = underCap(l.rows, n, cap)
 		if stock < 1 then
-			return nil, ("0 of %d available%s"):format(n, cap and (" at or below " .. WC.Style.Money(cap) .. " each") or "")
+			return nil, ("0 of %d available%s"):format(n, cap and (" at a mean of " .. WC.Style.Money(cap) .. " or less") or "")
 		end
 		n = math.min(n, stock)
 		local quote = t.Quote(id, n, e.id)
@@ -934,7 +958,9 @@ function E.BuyOffer(e, w, opts, read, retry)
 		local now = E.Get(e.id) == e and E.PressOf(e)
 		if not now or now.expect ~= token or not t.Ready() then return end
 		E.Pressing(e)
-		if auction then t.BuyListing(auction, total, id) else t.Buy(id, n, cap, nil, true, total) end
+		-- the order's cap is the player's terms: a quote within it buys on this same hold, a dearer one
+		-- fails at once (held for a second press, it ran out unseen: 2026-12-08, Heavy Leather 2c over the read)
+		if auction then t.BuyListing(auction, total, id) else t.Buy(id, n, cap, nil, cap == nil, total) end
 	end }, terms
 end
 function E.PressOf(e, read, retry)
