@@ -161,8 +161,13 @@ def build():
                 and not r["MapName_lang"].startswith("<unused>"):
             entrances[int(r["ID"])] = {"c": int(r["CorpseMapID"]), "x": float(r["Corpse_0"]), "y": float(r["Corpse_1"]),
                                        "name": r["MapName_lang"]}
+    pois = {}
+    for r in gamedata.table("AreaPOI"):
+        if r["ContinentID"] in ("0", "1") and r["Name_lang"]:
+            pois[int(r["ID"])] = {"c": int(r["ContinentID"]), "x": float(r["Pos_0"]), "y": float(r["Pos_1"]),
+                                  "z": float(r["Pos_2"]), "name": r["Name_lang"]}
     return {"build": gamedata.game_build(), "speed": round(speed, 2), "nodes": nodes, "flights": flights, "transports": transports, "lifts": lifts,
-            "entrances": entrances}
+            "entrances": entrances, "pois": pois}
 
 
 CREDIT = """WoW Companion: Travel, its data
@@ -218,6 +223,9 @@ def lua(d):
     out.append("},\nentrances = {")
     for m, e in sorted(d["entrances"].items()):
         out.append("[%d]={c=%d,x=%s,y=%s,name=%s}," % (m, e["c"], _num(e["x"]), _num(e["y"]), _str(e["name"])))
+    out.append("},\npois = {")
+    for i, p in sorted(d["pois"].items()):
+        out.append("[%d]={c=%d,x=%s,y=%s,z=%s,name=%s}," % (i, p["c"], _num(p["x"]), _num(p["y"]), _num(p["z"]), _str(p["name"])))
     out.append("},\n}\n")
     return "\n".join(out)
 

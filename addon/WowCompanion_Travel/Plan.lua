@@ -20,7 +20,7 @@ function T.RideArrival(from, to, time)
 	return leaves + (w.leave[to.stop] - tr.stops[to.stop].wait - w.leave[k]) % w.period
 end
 
-local function search(from, to, now, knows, speeds, kept, side, untimed, incumbent)
+local function search(from, to, now, knows, speeds, kept, side, untimed, incumbent, jumps)
 	local inn = from.c ~= to.c and D.entrances[to.c]
 	local speed = ("%.17g/%.17g"):format(speeds.run,speeds.swim)
 
@@ -51,12 +51,23 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			end
 		end
 	end
+	for k, jp in ipairs(jumps or {}) do
+		if jp.c and jp.x and jp.y then
+			local p = place(jp, "j" .. k)
+			p.jump, p.jumpIndex, p.name = jp, k, jp.name
+			places[#places + 1] = p
+		end
+	end
 	-- A place's index breaks ties below. Give it the same index for every ordering of the data.
 	table.sort(places, function(a, b)
 		if a.node and b.node then return a.node < b.node end
 		if a.node or b.node then return a.node ~= nil end
-		if a.transport ~= b.transport then return a.transport < b.transport end
-		return a.stop < b.stop
+		if a.transport and b.transport then
+			if a.transport ~= b.transport then return a.transport < b.transport end
+			return a.stop < b.stop
+		end
+		if a.transport or b.transport then return a.transport ~= nil end
+		return (a.jumpIndex or 0) < (b.jumpIndex or 0)
 	end)
 	table.insert(places, 1, inn and place(inn, "in") or place(to, "to"))
 	table.insert(places, 1, from)
@@ -93,7 +104,8 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					local fl = b.node and flightsOf(i)
 					local f = fl and fl[b.node]
 					local t = math.min(a.c == b.c and straight(a,b) or math.huge,
-						f and f.seconds or math.huge, a.transport and a.transport == b.transport and 0 or math.huge)
+						f and f.seconds or math.huge, a.transport and a.transport == b.transport and 0 or math.huge,
+						i == 1 and b.jump and (b.jump.cast or 10) or math.huge)
 					if best + t < (h[i] or math.huge) then h[i] = best + t end
 				end
 			end
@@ -231,6 +243,14 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 				-- The settled arrival can do everything the foot state can, at no greater cost.
 				if s == i or not done[i] then
 					if s == i then walks(i, t) end
+					if s == 1 then
+						for j, p in ipairs(places) do
+							if p.jump and h[j] then
+								local cast = p.jump.cast or 10
+								reach(j, t + cast, { kind = "jump", from = 1, name = p.jump.name, seconds = cast })
+							end
+						end
+					end
 					flights(s, i, t)
 					rides(s, i, t)
 				end
@@ -241,9 +261,9 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	return job
 end
 
-function T.Plan(from,to,now,knows,speeds,kept,side)
+function T.Plan(from,to,now,knows,speeds,kept,side,jumps)
 	kept = kept or {}
-	local function pass(all,gap) return search(from,to,now,knows,speeds,kept,side,all,gap) end
+	local function pass(all,gap) return search(from,to,now,knows,speeds,kept,side,all,gap,jumps) end
 	local current = pass(false)
 	local job = {scheduled=current.scheduled}
 	function job.Step(more)

@@ -270,7 +270,76 @@ local function sayYards(yards, doing)
 	yardsShown, doingShown = whole, doing
 end
 
-local DOING = { flight = "fly to %s", ride = "board", enter = "enter", bearing = "to mapped edge" } -- what is done where the walk ends
+local DOING = { flight = "fly to %s", ride = "board", enter = "enter", bearing = "to mapped edge", jump = "cast %s" } -- what is done where the walk ends
+
+local TELEPORTS = {
+	{ spell = 18960, name = "Teleport: Moonglade", place = "Nighthaven", cast = 10 },
+	{ spell = 3567,  name = "Teleport: Orgrimmar", place = "Orgrimmar",  cast = 10, reagent = 17031 },
+	{ spell = 3563,  name = "Teleport: Undercity", place = "Undercity",  cast = 10, reagent = 17031 },
+	{ spell = 3566,  name = "Teleport: Thunder Bluff", place = "Thunder Bluff", cast = 10, reagent = 17031 },
+	{ spell = 3561,  name = "Teleport: Stormwind", place = "Stormwind",  cast = 10, reagent = 17031 },
+	{ spell = 3562,  name = "Teleport: Ironforge", place = "Ironforge",  cast = 10, reagent = 17031 },
+	{ spell = 3565,  name = "Teleport: Darnassus", place = "Darnassus",  cast = 10, reagent = 17031 },
+}
+local function spellReady(id)
+	if not (IsSpellKnown and IsSpellKnown(id)) then return false end
+	if C_Spell and C_Spell.GetSpellCooldown then
+		local info = C_Spell.GetSpellCooldown(id)
+		return not info or not info.startTime or info.startTime == 0 or (info.duration or 0) <= 2
+	end
+	if GetSpellCooldown then
+		local start, dur = GetSpellCooldown(id)
+		return not start or start == 0 or (dur or 0) <= 2
+	end
+	return true
+end
+local function itemCount(id)
+	if C_Item and C_Item.GetItemCount then return C_Item.GetItemCount(id) or 0 end
+	if GetItemCount then return GetItemCount(id) or 0 end
+	return 0
+end
+local function itemReady(id)
+	if itemCount(id) < 1 then return false end
+	if C_Container and C_Container.GetItemCooldown then
+		local start, dur = C_Container.GetItemCooldown(id)
+		return not start or start == 0 or (dur or 0) <= 2
+	end
+	return true
+end
+local function bindPlace(T, side)
+	local loc = GetBindLocation and GetBindLocation()
+	if not loc or loc == "" then return nil end
+	local b = WowCompanionNavBind
+	if type(b) == "table" and b.name == loc and b.c and b.x and b.y then
+		return { c = b.c, x = b.x, y = b.y, z = b.z, name = loc }
+	end
+	return T.ResolvePlace and T.ResolvePlace(loc, side) or nil
+end
+local function availableJumps(T)
+	local out = {}
+	local faction = UnitFactionGroup and UnitFactionGroup("player")
+	local side = faction == "Alliance" and "A" or faction == "Horde" and "H" or nil
+	local inn = bindPlace(T, side)
+	if inn then
+		if itemReady(6948) then
+			out[#out + 1] = { name = "Hearthstone", cast = 10, c = inn.c, x = inn.x, y = inn.y, z = inn.z }
+		end
+		if spellReady(556) then
+			out[#out + 1] = { name = "Astral Recall", cast = 10, c = inn.c, x = inn.x, y = inn.y, z = inn.z }
+		end
+	end
+	if T.ResolvePlace then
+		for _, tp in ipairs(TELEPORTS) do
+			if spellReady(tp.spell) and (not tp.reagent or itemCount(tp.reagent) > 0) then
+				local p = T.ResolvePlace(tp.place, side) or (tp.spell == 18960 and T.ResolvePlace("Moonglade", side))
+				if p then
+					out[#out + 1] = { name = tp.name, cast = tp.cast, c = p.c, x = p.x, y = p.y, z = p.z }
+				end
+			end
+		end
+	end
+	return #out > 0 and out or nil
+end
 
 WC.Saved("WowCompanion_Nav", "WowCompanionNavKnown")
 WC.Saved("WowCompanion_Nav", "WowCompanionNavTiming")
@@ -287,8 +356,9 @@ local function knows(n) return WowCompanionNavKnown[n] == true end
 local function laterLegs(way, pace)
 	local D = WC.Travel.Data
 	local lines, marks = {}, {}
-	local prev = way.legs[way.walks].to
-	for k = way.walks + 1, #way.legs do
+	local prev = way.walks > 0 and way.legs[way.walks].to or (way.legs[1] and way.legs[1].to)
+	if not prev then return lines, marks end
+	for k = (way.walks > 0 and way.walks + 1 or 2), #way.legs do
 		pace()
 		local l = way.legs[k]
 		if l.kind == "walk" then
@@ -398,7 +468,7 @@ local function distance(x, y, p) return math.sqrt((x - p.x) ^ 2 + (y - p.y) ^ 2)
 -- The initial uninterrupted walk and its suffix lengths. Later walks keep their two terrain lengths
 -- too: all can be priced at either speed without a second path search.
 local function wayOf(legs, cont, now, pace)
-	local way = { legs = legs, c = cont, path = {}, rest = {}, water = {}, k = 1 }
+	local way = { legs = legs, c = cont, path = {}, rest = {}, water = {}, k = 1, walks = 0 }
 	for i, l in ipairs(legs) do
 		pace()
 		if l.kind == "ride" and not l.at then way.untimed = true end
@@ -423,12 +493,14 @@ local function wayOf(legs, cont, now, pace)
 		end
 	end
 	local path = way.path
-	way.rest[#path], way.water[#path] = 0, 0
-	for i = #path - 1, 1, -1 do
-		pace()
-		local p, q = path[i], path[i + 1]
-		way.rest[i] = distance(p.x, p.y, q) + way.rest[i + 1]
-		way.water[i] = (q.swim or 0) + way.water[i + 1]
+	if #path > 0 then
+		way.rest[#path], way.water[#path] = 0, 0
+		for i = #path - 1, 1, -1 do
+			pace()
+			local p, q = path[i], path[i + 1]
+			way.rest[i] = distance(p.x, p.y, q) + way.rest[i + 1]
+			way.water[i] = (q.swim or 0) + way.water[i + 1]
+		end
 	end
 	-- Only a different sailing changes the incumbent timetable. Do not run a
 	-- whole search every server second just because a timetable exists.
@@ -443,7 +515,7 @@ local function wayOf(legs, cont, now, pace)
 			end
 			break
 		elseif l.kind == "walk" then dry,wet = dry+l.yards-l.swim,wet+l.swim
-		elseif l.kind == "flight" then fixed = fixed+l.seconds end
+		elseif l.kind == "flight" or l.kind == "jump" then fixed = fixed+l.seconds end
 	end
 	local last = legs[#legs]
 	if last.kind == "bearing" then
@@ -628,7 +700,7 @@ local function plan(a, height, reason)
 		local job, issued
 		local function search(more, pace)
 			job = job or T.Plan({ c = c, x = x, y = y, z = z, o=o }, { c = a.cont, x = a.north, y = a.west },
-				now, knows, { run = run, swim = swim }, a.walked, UnitFactionGroup("player"))
+				now, knows, { run = run, swim = swim }, a.walked, UnitFactionGroup("player"), availableJumps(T))
 			while true do
 				local done = job.Step(more)
 				if job.legs and job.legs ~= issued then
@@ -1334,6 +1406,13 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	local hx,hy,left,mapK
 	local c, n, w = aim.cont, aim.north, aim.west
 	if to then
+		if to.walks == 0 then
+			needle.Rest(false)
+			crown:SetAlpha(0)
+			say(to.text or "cast")
+			timed("first direction")
+			return
+		end
 		c = to.c
 		if here and cont == c then n,w,hx,hy,left,mapK = target(to,north,west,to.o,aim.foot) else n = nil end
 		if not n then

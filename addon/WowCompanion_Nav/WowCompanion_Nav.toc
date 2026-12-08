@@ -4,7 +4,7 @@
 ## Group: WowCompanion
 ## Dependencies: WowCompanion
 ## OptionalDeps: WowCompanion_Travel, Harvest
-## SavedVariablesPerCharacter: WowCompanionNavKnown, WowCompanionNavTiming
+## SavedVariablesPerCharacter: WowCompanionNavKnown, WowCompanionNavTiming, WowCompanionNavBind
 ## Author: WoW Companion
 
 Arrow.lua

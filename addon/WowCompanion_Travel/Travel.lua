@@ -135,3 +135,29 @@ function T.Flight(from, to, knows)
 	if not f then return nil end
 	return f.seconds, f.hops, f.yards
 end
+
+-- Resolve a bind location or city name (from GetBindLocation() or a teleport spell)
+-- against the client's own AreaPOI and TaxiNodes tables: -> { c, x, y, z, name } | nil.
+function T.ResolvePlace(name, side)
+	if type(name) ~= "string" or name == "" then return nil end
+	local want = name:lower()
+	local D = T.Data
+	if not D then return nil end
+	local fallback
+	for _, n in pairs(D.nodes or {}) do
+		local nm = n.name and n.name:lower()
+		local short = nm and nm:match("^([^,]+)")
+		if nm == want or short == want then
+			if not side or not n.side or n.side == "B" or n.side == side then
+				return { c = n.c, x = n.x, y = n.y, z = n.z, name = n.name }
+			end
+			fallback = fallback or { c = n.c, x = n.x, y = n.y, z = n.z, name = n.name }
+		end
+	end
+	for _, p in pairs(D.pois or {}) do
+		if p.name and p.name:lower() == want then
+			return { c = p.c, x = p.x, y = p.y, z = p.z, name = p.name }
+		end
+	end
+	return fallback
+end
