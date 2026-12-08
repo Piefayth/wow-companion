@@ -632,6 +632,58 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let _ = fs::remove_dir_all(&own.root);
     }
 
+    /// Real `agy.exe --version` and `agy.exe usage --json` run cleanly on the
+    /// hidden Win32 desktop (`WowCompanionHidden`) with stdout captured and zero
+    /// visible windows on the user's desktop.
+    #[cfg(windows)]
+    #[test]
+    fn agy_runs_on_hidden_desktop_without_windows() {
+        let Some(agy) = wow_companion_settings::platform::find_program("agy") else {
+            return;
+        };
+        const GB: u64 = 1 << 30;
+        let dir = std::env::temp_dir().join(format!("wc-hidden-agy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let in_path = dir.join("in.txt");
+        fs::write(&in_path, b"").unwrap();
+        for (name, args, expect) in [
+            ("version", vec!["--version"], "."),
+            ("usage", vec!["usage", "--json"], "\"command\""),
+        ] {
+            let out_path = dir.join(format!("{name}.out"));
+            let err_path = dir.join(format!("{name}.err"));
+            let mut cmd = Command::new(&agy);
+            cmd.args(&args);
+            let stdin = fs::File::open(&in_path).unwrap();
+            let stdout = fs::File::create(&out_path).unwrap();
+            let stderr = fs::File::create(&err_path).unwrap();
+            let (pid, _tree) = wow_companion_settings::platform::Contained::spawn_hidden(
+                &cmd,
+                &stdin,
+                &stdout,
+                &stderr,
+                0x0800_0000 | 0x0000_0200,
+                2 * GB,
+                4 * GB,
+            )
+            .expect("spawn_hidden agy");
+            drop((stdin, stdout, stderr));
+            let proc = wow_companion_settings::platform::Process::open(pid).expect("process handle");
+            for _ in 0..300 {
+                if !proc.running() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            assert!(!proc.running(), "agy {name} timed out");
+            assert_eq!(proc.exit_code(), Some(0), "agy {name} stderr: {}", fs::read_to_string(&err_path).unwrap_or_default());
+            let out = fs::read_to_string(&out_path).unwrap();
+            assert!(out.contains(expect), "agy {name} unexpected stdout: {out:?}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// Two real rounds of agy as the companion starts them, its hooks this checkout's built
     /// exe: one that answers after a command, and the same with a step limit of one, which
     /// ends out of steps. Costs agy quota, so run by hand: `WC_AGY_EXE=<target\debug\

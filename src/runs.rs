@@ -29,7 +29,7 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Command,
     sync::Arc,
     thread,
     time::Duration,
@@ -101,19 +101,20 @@ fn stream(job: u64, round: u32) -> io::Result<PathBuf> {
 /// Start `agent` as round `round` of job `job`, detached and contained: `prompt`
 /// as its stdin, its stream and complaints to files. It keeps a console of its
 /// own, hidden, so the shells it starts open no window over the game.
-pub(crate) fn start(job: u64, slot: &str, round: u32, thinking: bool, mut agent: Command, prompt: &str) -> io::Result<Run> {
+pub(crate) fn start(job: u64, slot: &str, round: u32, thinking: bool, agent: Command, prompt: &str) -> io::Result<Run> {
     let dir = folder(job)?;
     fs::create_dir_all(&dir)?;
     let asked = dir.join(format!("round-{round}.prompt"));
     fs::write(&asked, prompt)?;
-    agent
-        .stdin(Stdio::from(File::open(&asked)?))
-        .stdout(Stdio::from(File::create(stream(job, round)?)?))
-        .stderr(Stdio::from(File::create(dir.join(format!("round-{round}.err")))?));
-    // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP; the tree's priority is below
-    // normal: the game keeps the CPU it wants
-    let (child, tree) = Contained::spawn(&mut agent, 0x0800_0000 | 0x0000_0200, EACH_GB << 30, TOTAL_GB << 30)?;
-    let pid = child.id();
+    let stdin = File::open(&asked)?;
+    let stdout = File::create(stream(job, round)?)?;
+    let stderr = File::create(dir.join(format!("round-{round}.err")))?;
+    // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP on a hidden Win32 desktop
+    // (`WowCompanionHidden`); the tree's priority is below normal so the game
+    // keeps the CPU it wants, and neither the agent nor any descendant it spawns
+    // (even with CREATE_NEW_CONSOLE / AllocConsole) can show a window or steal
+    // focus from the game.
+    let (pid, tree) = Contained::spawn_hidden(&agent, &stdin, &stdout, &stderr, 0x0800_0000 | 0x0000_0200, EACH_GB << 30, TOTAL_GB << 30)?;
     // the process was just made: if it is gone already, started is 0 and the
     // follower finds it ended, which it is
     let process = Process::open(pid).map(Arc::new);

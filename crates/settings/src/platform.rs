@@ -596,6 +596,23 @@ impl Contained {
         contain::spawn(command, flags, each, total)
     }
 
+    /// Start `command` inside a new contained tree on a hidden Win32 desktop
+    /// (`WowCompanionHidden`), with its stdio wired to `stdin`, `stdout`, and
+    /// `stderr`. Neither the process nor any descendant it spawns (even with
+    /// `CREATE_NEW_CONSOLE` or `AllocConsole`) can show a window on the user's
+    /// desktop or steal focus from the game. Returns the child's PID and tree.
+    pub fn spawn_hidden(
+        command: &Command,
+        stdin: &std::fs::File,
+        stdout: &std::fs::File,
+        stderr: &std::fs::File,
+        flags: u32,
+        each: u64,
+        total: u64,
+    ) -> io::Result<(u32, Contained)> {
+        contain::spawn_hidden(command, stdin, stdout, stderr, flags, each, total)
+    }
+
     /// The port lent into the first process, as `lent()` said, taken back by
     /// another copy; None once that process is gone.
     pub fn reclaim(pid: u32, lent: u64) -> Option<Contained> {
@@ -611,6 +628,11 @@ impl Contained {
     pub fn memory_refused(&self) -> u32 {
         let new = contain::drain(self.port);
         self.hits.fetch_add(new, std::sync::atomic::Ordering::Relaxed) + new
+    }
+
+    /// End every process in this contained tree.
+    pub fn terminate(&self) {
+        contain::terminate(self.job);
     }
 }
 
@@ -687,10 +709,71 @@ mod contain {
         fn Thread32Next(snapshot: isize, entry: *mut ThreadEntry) -> i32;
         fn OpenThread(access: u32, inherit: i32, thread: u32) -> isize;
         fn ResumeThread(thread: isize) -> u32;
+        fn TerminateProcess(process: isize, exit_code: u32) -> i32;
+        fn TerminateJobObject(job: isize, exit_code: u32) -> i32;
         fn CloseHandle(handle: isize) -> i32;
+        fn CreateProcessW(
+            application_name: *const u16,
+            command_line: *mut u16,
+            process_attributes: *const c_void,
+            thread_attributes: *const c_void,
+            inherit_handles: i32,
+            creation_flags: u32,
+            environment: *const c_void,
+            current_directory: *const u16,
+            startup_info: *const StartupInfoW,
+            process_info: *mut ProcessInformation,
+        ) -> i32;
+    }
+
+    #[repr(C)]
+    struct StartupInfoW {
+        cb: u32,
+        lp_reserved: *mut u16,
+        lp_desktop: *mut u16,
+        lp_title: *mut u16,
+        dw_x: u32,
+        dw_y: u32,
+        dw_x_size: u32,
+        dw_y_size: u32,
+        dw_x_count_chars: u32,
+        dw_y_count_chars: u32,
+        dw_fill_attribute: u32,
+        dw_flags: u32,
+        w_show_window: u16,
+        cb_reserved2: u16,
+        lp_reserved2: *mut u8,
+        h_std_input: isize,
+        h_std_output: isize,
+        h_std_error: isize,
+    }
+
+    #[repr(C)]
+    struct ProcessInformation {
+        h_process: isize,
+        h_thread: isize,
+        dw_process_id: u32,
+        dw_thread_id: u32,
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn CreateDesktopW(
+            desktop: *const u16,
+            device: *const u16,
+            devmode: *const c_void,
+            flags: u32,
+            access: u32,
+            security: *const c_void,
+        ) -> isize;
     }
 
     const CREATE_SUSPENDED: u32 = 0x4;
+    const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
+    const STARTF_USESHOWWINDOW: u32 = 0x0000_0001;
+    const STARTF_USESTDHANDLES: u32 = 0x0000_0100;
+    const SW_HIDE: u16 = 0;
+    const DESKTOP_ALL_ACCESS: u32 = 0x000F_01FF;
     const PROCESS_MEMORY: u32 = 0x100;
     const JOB_MEMORY: u32 = 0x200;
     const PRIORITY_CLASS: u32 = 0x20;
@@ -751,6 +834,244 @@ mod contain {
         }
     }
 
+    /// Lazily create (or open) the process-wide hidden desktop `WowCompanionHidden`.
+    /// Its handle stays open for the lifetime of this process so the desktop remains
+    /// valid for every child spawned onto it.
+    fn hidden_desktop() -> Option<&'static [u16]> {
+        use std::sync::OnceLock;
+        static DESKTOP: OnceLock<Option<(isize, Vec<u16>)>> = OnceLock::new();
+        DESKTOP
+            .get_or_init(|| {
+                let name: Vec<u16> = "WowCompanionHidden".encode_utf16().chain([0]).collect();
+                // SAFETY: NUL-terminated desktop name; handle is intentionally kept open for process lifetime.
+                let handle = unsafe {
+                    CreateDesktopW(name.as_ptr(), std::ptr::null(), std::ptr::null(), 0, DESKTOP_ALL_ACCESS, std::ptr::null())
+                };
+                (handle != 0).then_some((handle, name))
+            })
+            .as_ref()
+            .map(|(_, name)| name.as_slice())
+    }
+
+    /// Quote one argument per Windows `CommandLineToArgvW` rules.
+    fn push_arg(out: &mut Vec<u16>, arg: &std::ffi::OsStr) {
+        use std::os::windows::ffi::OsStrExt;
+        let units: Vec<u16> = arg.encode_wide().collect();
+        let needs_quote = units.is_empty() || units.iter().any(|&c| c == b' ' as u16 || c == b'\t' as u16 || c == b'"' as u16);
+        if !needs_quote {
+            out.extend_from_slice(&units);
+            return;
+        }
+        out.push(b'"' as u16);
+        let mut slashes = 0usize;
+        for &c in &units {
+            if c == b'\\' as u16 {
+                slashes += 1;
+            } else if c == b'"' as u16 {
+                for _ in 0..(slashes * 2 + 1) {
+                    out.push(b'\\' as u16);
+                }
+                slashes = 0;
+                out.push(b'"' as u16);
+            } else {
+                for _ in 0..slashes {
+                    out.push(b'\\' as u16);
+                }
+                slashes = 0;
+                out.push(c);
+            }
+        }
+        for _ in 0..(slashes * 2) {
+            out.push(b'\\' as u16);
+        }
+        out.push(b'"' as u16);
+    }
+
+    /// Build a NUL-terminated UTF-16 command line for `CreateProcessW`.
+    fn build_cmdline(command: &Command) -> (Option<Vec<u16>>, Vec<u16>) {
+        use std::os::windows::ffi::OsStrExt;
+        let program = command.get_program();
+        let is_batch = std::path::Path::new(program)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+        let mut raw: Vec<u16> = Vec::new();
+        push_arg(&mut raw, program);
+        for arg in command.get_args() {
+            raw.push(b' ' as u16);
+            push_arg(&mut raw, arg);
+        }
+        let mut cmdline: Vec<u16> = Vec::new();
+        if is_batch {
+            // CreateProcessW invokes cmd.exe natively when lpApplicationName is NULL.
+            // Escape cmd.exe metacharacters wherever cmd.exe considers us outside quotes
+            // (cmd.exe does not treat `\"` as an escaped quote, so every `"` toggles its state).
+            let mut in_quotes = false;
+            for c in raw {
+                if c == b'"' as u16 {
+                    in_quotes = !in_quotes;
+                    cmdline.push(c);
+                } else if !in_quotes && matches!(c as u8, b'&' | b'|' | b'<' | b'>' | b'(' | b')' | b'^') && c < 128 {
+                    // cmd.exe parses once on /c and a second time when expanding %* in the .cmd file
+                    cmdline.push(b'^' as u16);
+                    cmdline.push(b'^' as u16);
+                    cmdline.push(b'^' as u16);
+                    cmdline.push(c);
+                } else {
+                    cmdline.push(c);
+                }
+            }
+        } else {
+            cmdline = raw;
+        }
+        cmdline.push(0);
+        // For .cmd/.bat, pass lpApplicationName = NULL so CreateProcessW invokes cmd.exe natively.
+        let app = (!is_batch && std::path::Path::new(program).is_file())
+            .then(|| program.encode_wide().chain([0]).collect());
+        (app, cmdline)
+    }
+
+    /// Build a double-NUL-terminated UTF-16 environment block (`CREATE_UNICODE_ENVIRONMENT`)
+    /// merging the current process environment with `command.get_envs()`.
+    fn build_env(command: &Command) -> Vec<u16> {
+        use std::collections::BTreeMap;
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStrExt;
+        let mut map: BTreeMap<String, (OsString, OsString)> = BTreeMap::new();
+        for (k, v) in std::env::vars_os() {
+            map.insert(k.to_string_lossy().to_ascii_uppercase(), (k, v));
+        }
+        for (k, v) in command.get_envs() {
+            let upper = k.to_string_lossy().to_ascii_uppercase();
+            match v {
+                Some(val) => {
+                    map.insert(upper, (k.to_os_string(), val.to_os_string()));
+                }
+                None => {
+                    map.remove(&upper);
+                }
+            }
+        }
+        let mut block: Vec<u16> = Vec::new();
+        for (_, (k, v)) in map {
+            block.extend(k.encode_wide());
+            block.push(b'=' as u16);
+            block.extend(v.encode_wide());
+            block.push(0);
+        }
+        block.push(0);
+        block
+    }
+
+    fn dup_inheritable(file: &std::fs::File) -> io::Result<isize> {
+        let mut out = 0isize;
+        // SAFETY: duplicating a valid open File handle into the current process as inheritable.
+        let ok = unsafe {
+            let me = GetCurrentProcess();
+            DuplicateHandle(me, file.as_raw_handle() as isize, me, &mut out, 0, 1, DUPLICATE_SAME_ACCESS)
+        };
+        if ok == 0 { Err(last("duplicate stdio handle")) } else { Ok(out) }
+    }
+
+    pub fn spawn_hidden(
+        command: &Command,
+        stdin: &std::fs::File,
+        stdout: &std::fs::File,
+        stderr: &std::fs::File,
+        flags: u32,
+        each: u64,
+        total: u64,
+    ) -> io::Result<(u32, Contained)> {
+        use std::os::windows::ffi::OsStrExt;
+        // SAFETY: every Win32 handle created here is either owned by the returned Contained
+        // or explicitly closed before returning (including on every error path).
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job == 0 {
+                return Err(last("no job object"));
+            }
+            let port = CreateIoCompletionPort(-1, 0, 0, 1);
+            let mut tree = Contained { job, port, lent: 0, hits: Default::default() };
+            if port == 0 {
+                return Err(last("no completion port"));
+            }
+            let mut limits = Extended::default();
+            limits.basic.flags = PROCESS_MEMORY | JOB_MEMORY | PRIORITY_CLASS;
+            limits.basic.priority_class = BELOW_NORMAL;
+            limits.process_memory = each as usize;
+            limits.job_memory = total as usize;
+            if SetInformationJobObject(job, EXTENDED_LIMITS, (&limits as *const Extended).cast(), size_of::<Extended>() as u32) == 0 {
+                return Err(last("the job's limits refused"));
+            }
+            let info = PortInfo { key: std::ptr::null_mut(), port };
+            if SetInformationJobObject(job, COMPLETION_PORT, (&info as *const PortInfo).cast(), size_of::<PortInfo>() as u32) == 0 {
+                return Err(last("the job's port refused"));
+            }
+
+            let h_in = dup_inheritable(stdin)?;
+            let h_out = match dup_inheritable(stdout) {
+                Ok(h) => h,
+                Err(e) => { CloseHandle(h_in); return Err(e); }
+            };
+            let h_err = match dup_inheritable(stderr) {
+                Ok(h) => h,
+                Err(e) => { CloseHandle(h_in); CloseHandle(h_out); return Err(e); }
+            };
+
+            let (app, mut cmdline) = build_cmdline(command);
+            let env = build_env(command);
+            let cwd: Option<Vec<u16>> = command.get_current_dir().map(|p| p.as_os_str().encode_wide().chain([0]).collect());
+            let mut desktop_buf: Option<Vec<u16>> = hidden_desktop().map(|s| s.to_vec());
+
+            let mut si: StartupInfoW = std::mem::zeroed();
+            si.cb = size_of::<StartupInfoW>() as u32;
+            si.dw_flags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+            si.w_show_window = SW_HIDE;
+            si.h_std_input = h_in;
+            si.h_std_output = h_out;
+            si.h_std_error = h_err;
+            if let Some(ref mut d) = desktop_buf {
+                si.lp_desktop = d.as_mut_ptr();
+            }
+
+            let mut pi: ProcessInformation = std::mem::zeroed();
+            let created = CreateProcessW(
+                app.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+                cmdline.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+                flags | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                env.as_ptr().cast(),
+                cwd.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+                &si,
+                &mut pi,
+            );
+            CloseHandle(h_in);
+            CloseHandle(h_out);
+            CloseHandle(h_err);
+            if created == 0 {
+                return Err(last("CreateProcessW failed"));
+            }
+
+            let mut lent = 0isize;
+            let held = AssignProcessToJobObject(job, pi.h_process) != 0
+                && DuplicateHandle(GetCurrentProcess(), port, pi.h_process, &mut lent, 0, 0, DUPLICATE_SAME_ACCESS) != 0;
+            if !held {
+                let err = last("not put in its job");
+                TerminateProcess(pi.h_process, 1);
+                CloseHandle(pi.h_thread);
+                CloseHandle(pi.h_process);
+                return Err(err);
+            }
+            tree.lent = lent as u64;
+            ResumeThread(pi.h_thread);
+            CloseHandle(pi.h_thread);
+            CloseHandle(pi.h_process);
+            Ok((pi.dw_process_id, tree))
+        }
+    }
+
     /// Let every thread of process `pid` run (it was made suspended).
     fn resume(pid: u32) {
         // SAFETY: a thread snapshot walked with a sized entry; each thread opened
@@ -806,6 +1127,15 @@ mod contain {
         }
     }
 
+    pub fn terminate(job: isize) {
+        if job != 0 {
+            // SAFETY: valid job handle owned by Contained
+            unsafe {
+                TerminateJobObject(job, 1);
+            }
+        }
+    }
+
     pub fn close(job: isize, port: isize) {
         // SAFETY: each handle is closed once, by its Contained's drop
         unsafe {
@@ -826,12 +1156,24 @@ mod contain {
     pub fn spawn(_command: &mut Command, _flags: u32, _each: u64, _total: u64) -> io::Result<(std::process::Child, Contained)> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "not supported on this platform yet (Windows only for now)"))
     }
+    pub fn spawn_hidden(
+        _command: &Command,
+        _stdin: &std::fs::File,
+        _stdout: &std::fs::File,
+        _stderr: &std::fs::File,
+        _flags: u32,
+        _each: u64,
+        _total: u64,
+    ) -> io::Result<(u32, Contained)> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "not supported on this platform yet (Windows only for now)"))
+    }
     pub fn reclaim(_pid: u32, _lent: u64) -> Option<Contained> {
         None
     }
     pub fn drain(_port: isize) -> u32 {
         0
     }
+    pub fn terminate(_job: isize) {}
     pub fn close(_job: isize, _port: isize) {}
 }
 
@@ -896,5 +1238,64 @@ mod live {
         // counts what happened after the first let go
         assert!(taken.expect("taken back while it ran").memory_refused() >= 1);
         assert_eq!(tree.memory_refused(), 0, "each refusal is counted once, by whoever reads the port");
+    }
+
+    /// A process started with `Contained::spawn_hidden` runs on the hidden Win32
+    /// desktop (`WowCompanionHidden`), inherits its stdio files, and any child it
+    /// spawns (even with CREATE_NEW_CONSOLE) inherits the same hidden desktop.
+    #[cfg(windows)]
+    #[test]
+    fn spawn_hidden_runs_on_hidden_desktop_with_stdio() {
+        const MB: u64 = 1 << 20;
+        let dir = std::env::temp_dir().join(format!("wc-hidden-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let in_path = dir.join("in.txt");
+        let out_path = dir.join("out.txt");
+        let err_path = dir.join("err.txt");
+        std::fs::write(&in_path, "ping-from-stdin\n").unwrap();
+        let script = r#"
+import ctypes, sys
+u32 = ctypes.windll.user32
+k32 = ctypes.windll.kernel32
+hdesk = u32.GetThreadDesktop(k32.GetCurrentThreadId())
+buf = ctypes.create_unicode_buffer(128)
+needed = ctypes.c_uint(0)
+u32.GetUserObjectInformationW(hdesk, 2, buf, ctypes.sizeof(buf), ctypes.byref(needed))
+print(f"desktop={buf.value}")
+print(f"stdin={sys.stdin.read().strip()}")
+print("err-ok", file=sys.stderr)
+"#;
+        let mut command = std::process::Command::new("python");
+        command.args(["-I", "-c", script]);
+        let stdin = std::fs::File::open(&in_path).unwrap();
+        let stdout = std::fs::File::create(&out_path).unwrap();
+        let stderr = std::fs::File::create(&err_path).unwrap();
+        let (pid, _tree) = super::Contained::spawn_hidden(
+            &command,
+            &stdin,
+            &stdout,
+            &stderr,
+            0x0800_0000 | 0x0000_0200,
+            256 * MB,
+            512 * MB,
+        )
+        .expect("spawn_hidden");
+        drop((stdin, stdout, stderr));
+        let proc = super::Process::open(pid).expect("process handle");
+        for _ in 0..100 {
+            if !proc.running() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!proc.running(), "child should have exited");
+        assert_eq!(proc.exit_code(), Some(0));
+        let out = std::fs::read_to_string(&out_path).unwrap();
+        let err = std::fs::read_to_string(&err_path).unwrap();
+        assert!(out.contains("desktop=WowCompanionHidden"), "expected hidden desktop, got: {out:?}");
+        assert!(out.contains("stdin=ping-from-stdin"), "expected stdin passthrough, got: {out:?}");
+        assert!(err.contains("err-ok"), "expected stderr passthrough, got: {err:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -2,9 +2,7 @@
 //! once per configured provider, independently of the voice/channel heartbeat.
 use std::{
     fs,
-    io::Read as _,
     path::Path,
-    process::Stdio,
     sync::atomic::Ordering,
     thread,
     time::{Duration, Instant},
@@ -23,40 +21,38 @@ fn snapshot() -> Option<Msg> {
         (s, cfg.get(&format!("agent_cli_{s}")).unwrap_or("claude"),
             cfg.get(&format!("agent_model_{s}")).unwrap_or(""))
     }).collect();
-    cmd.arg(Settings::path()?.parent()?).arg(serde_json::to_string(&slots).ok()?);
+    let state_dir = Settings::path()?.parent()?.to_path_buf();
+    cmd.arg(&state_dir).arg(serde_json::to_string(&slots).ok()?);
     for engine in ["claude", "codex", "agy"] {
         cmd.arg(platform::find_program(engine).unwrap_or_default());
     }
-    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
-    let mut stdout_pipe = child.stdout.take()?;
-    let mut stderr_pipe = child.stderr.take()?;
-    let read_out = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout_pipe.read_to_end(&mut buf);
-        buf
-    });
-    let read_err = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut buf);
-        buf
-    });
+    let tmp = std::env::temp_dir().join(format!("wc-usage-{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp);
+    let (in_p, out_p, err_p) = (tmp.join("in"), tmp.join("out"), tmp.join("err"));
+    let _ = fs::write(&in_p, b"");
+    let stdin = fs::File::open(&in_p).ok()?;
+    let stdout_f = fs::File::create(&out_p).ok()?;
+    let stderr_f = fs::File::create(&err_p).ok()?;
+    const GB: u64 = 1 << 30;
+    let (pid, tree) = platform::Contained::spawn_hidden(&cmd, &stdin, &stdout_f, &stderr_f, 0x0800_0000 | 0x0000_0200, 2 * GB, 4 * GB).ok()?;
+    drop((stdin, stdout_f, stderr_f));
+    let proc = platform::Process::open(pid)?;
     let deadline = Instant::now() + SNAPSHOT_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() >= deadline || wow_companion_voice::SHUTDOWN.load(Ordering::SeqCst) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(100)),
-            Err(_) => break None,
+    let ok = loop {
+        if !proc.running() {
+            break proc.exit_code() == Some(0);
         }
+        if Instant::now() >= deadline || wow_companion_voice::SHUTDOWN.load(Ordering::SeqCst) {
+            tree.terminate();
+            break false;
+        }
+        thread::sleep(Duration::from_millis(100));
     };
-    let stdout = read_out.join().unwrap_or_default();
-    let stderr = read_err.join().unwrap_or_default();
+    let stdout = fs::read(&out_p).unwrap_or_default();
+    let stderr = fs::read(&err_p).unwrap_or_default();
+    let _ = fs::remove_dir_all(&tmp);
     if !stderr.is_empty() { eprint!("{}", String::from_utf8_lossy(&stderr)); }
-    if !status.is_some_and(|s| s.success()) { return None; }
+    if !ok { return None; }
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&stdout).ok()?;
     let rows = rows.iter().filter_map(|row| {
         let mut msg = Msg::table().text("slot", row["slot"].as_str()?).text("engine", row["engine"].as_str()?);
