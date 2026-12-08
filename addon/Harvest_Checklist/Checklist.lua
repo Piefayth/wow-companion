@@ -148,12 +148,42 @@ local function see(map, x, y, plates, time, z, ze)
 	local shown, draft = terrain[map], drafting[map]
 	points[map] = points[map] or {}
 	local here = G.Cell(m, x / 1000 * m.w, y / 1000 * m.h)
-	-- Prefer a point with a height; among equally informative points keep the earliest time.
-	local was = here and points[map][here]
-	if here and (not was or (z and not was.z) or ((z ~= nil) == (was.z ~= nil) and time and was.t and time < was.t)) then
-		points[map][here] = { x = x, y = y, z = z, ze = ze, t = time }
-		if not was or x ~= was.x or y ~= was.y or z ~= was.z or ze ~= was.ze then
-			changedSeed(map, m, points[map][here], was)
+	-- Prefer points with a height, retaining one earliest seed per distinct floor band (>2 yd) in each cell.
+	if here then
+		local entry = points[map][here]
+		local list = entry and (entry.x and { entry } or entry) or nil
+		if entry and entry.x then points[map][here] = list end
+		local pt = { x = x, y = y, z = z, ze = ze, t = time }
+		if not list then
+			points[map][here] = { pt }
+			changedSeed(map, m, pt, nil)
+		elseif z == nil then
+			if #list == 1 and list[1].z == nil then
+				local was = list[1]
+				if time and was.t and time < was.t then
+					list[1] = pt
+					if x ~= was.x or y ~= was.y or ze ~= was.ze then changedSeed(map, m, pt, was) end
+				end
+			end
+		elseif #list == 1 and list[1].z == nil then
+			local was = list[1]
+			list[1] = pt
+			changedSeed(map, m, pt, was)
+		else
+			local idx
+			for i = 1, #list do
+				if list[i].z and math.abs(list[i].z - z) <= 2 then idx = i; break end
+			end
+			if idx then
+				local was = list[idx]
+				if time and was.t and time < was.t then
+					list[idx] = pt
+					if x ~= was.x or y ~= was.y or z ~= was.z or ze ~= was.ze then changedSeed(map, m, pt, was) end
+				end
+			else
+				list[#list + 1] = pt
+				changedSeed(map, m, pt, nil)
+			end
 		end
 	end
 	local changed = false
@@ -501,8 +531,14 @@ local function seedsOn(inst)
 		local m = C.Map(map)
 		local i, top, left = R.MapOrigin(map)
 		if m and i == inst then
-			for _, p in pairs(cells) do
-				out[#out + 1] = { x = top - p.y * m.h / 1000, y = left - p.x * m.w / 1000, z = p.z, ze = p.ze }
+			for _, entry in pairs(cells) do
+				if entry.x then
+					out[#out + 1] = { x = top - entry.y * m.h / 1000, y = left - entry.x * m.w / 1000, z = entry.z, ze = entry.ze }
+				else
+					for _, p in ipairs(entry) do
+						out[#out + 1] = { x = top - p.y * m.h / 1000, y = left - p.x * m.w / 1000, z = p.z, ze = p.ze }
+					end
+				end
 			end
 		end
 	end
@@ -625,11 +661,13 @@ local function revise(inst, q, stop)
 	local different = not ok or not old or not old.done
 	if ok and old and old.done then
 		local a,b = old.handle.got, q.probe.got
-		for k in pairs(b) do if not a[k] then different = true; break end end
-		if q.replace then
-			for k in pairs(a) do if not b[k] then different = true; break end end
-		elseif different then
-			for k in pairs(a) do b[k] = true end
+		if a and b then
+			for k in pairs(b) do if not a[k] then different = true; break end end
+			if q.replace then
+				for k in pairs(a) do if not b[k] then different = true; break end end
+			elseif different then
+				for k in pairs(a) do b[k] = true end
+			end
 		end
 	end
 	if different then
@@ -723,7 +761,9 @@ function C.Ground(map, east, south, ms)
 	if s == nil then return true end
 	if x0 and cs and n then list[#list + 1] = { type(s) == "string" and s or false, x0, y0, cs, n } end
 	if type(s) ~= "string" then return false end
-	return s:byte(math.floor((x - x0) / cs) * n + math.floor((y - y0) / cs) + 1) == 1
+	local i = math.min(n - 1, math.max(0, math.floor((x - x0) / cs)))
+	local j = math.min(n - 1, math.max(0, math.floor((y - y0) / cs)))
+	return s:byte(i * n + j + 1) == 1
 end
 
 -- map's cells with no ground to ask about, { [cell] = "none" (no ground or water) |

@@ -508,6 +508,9 @@ def walking_cost():
             end
             return job
         end
+        local cor = WC.Travel.Corridor
+        local corCount = 0
+        function WC.Travel.Corridor(...) corCount = corCount + 1; return cor(...) end
         function measure(id)
             local dest = WC.Travel.Data.nodes[id]
             Maps[3000] = { cont=dest.c, north0=dest.x, west0=dest.y, name=dest.name }
@@ -523,7 +526,9 @@ def walking_cost():
                 if ROUTES[#ROUTES].lines then break end
             end
             assert(ROUTES[#ROUTES].lines, dest.name .. ": no initial way")
-            local initial, total, ended = cpu, 0, finished
+            local initial, total, ended, cor0 = cpu, 0, finished, corCount
+            local bgTurns, bgDone = 0, false
+            WC.Background(function() bgTurns = bgTurns + 1; return bgDone end)
             p.speed = 7
             for i=1, 60 do
                 local hit = ROUTES[#ROUTES].lines[1].pts[1]
@@ -535,7 +540,11 @@ def walking_cost():
                 frame()
                 total = total + CPU_MS() - t
             end
+            bgDone = true
+            frame()
             assert(started == ended and finished == ended and ARROW_FRAME:IsShown(), "on-path steps started a trip search")
+            assert(corCount == cor0, dest.name .. ": redundant T.Corridor rebuilds while walking: " .. (corCount - cor0))
+            assert(bgTurns >= 50, dest.name .. ": normal WC.Background job starved: " .. bgTurns .. "/60")
             local ms, count = cpu - initial, finished - ended
             -- Stopping on one's own feet (speed 7 -> 0 with one final step) must never wipe the way
             local hit = ROUTES[#ROUTES].lines[1].pts[1]
@@ -556,6 +565,42 @@ def walking_cost():
         ms, total, count = g.measure(node)
         print("%s: %.1f ms search, %.1f ms total nav, %d completed plans per simulated walking second"
               % (g.WC.Travel.Data.nodes[node].name, ms, total, count))
+        assert total < 20.0, "%s: nav CPU %.1f ms >= 20 ms/sec" % (g.WC.Travel.Data.nodes[node].name, total)
+
+    # Durotar leg 11 (916.7 yd): bounded corridor + post-publish guides keep blank frames <= 2 and memory low.
+    lua.execute("""
+        local T, p, runner = WC.Travel, Player, Made[#Made]
+        local org = T.Data.nodes[23]
+        Maps[3001] = { cont=1, north0=330, west0=-4700, name="coast" }
+        p.cont, p.north, p.west, p.speed = 1, org.x+30, org.y+20, 0
+        ARROW_FRAME.IsVisible = ARROW_FRAME.IsShown
+        ARROW_FRAME.GetEffectiveAlpha = function(self) return self.alpha end
+        PROVIDED.aim(3001, 0, 0, "coast")
+        local a; for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=="aim" then a=v;break end end
+        for i=1,1200 do
+            if runner:IsShown() then runner:OnUpdate(1/60) end
+            ARROW_FRAME:OnUpdate(1/60)
+            if a.way and a.way.x then break end
+        end
+        assert(a.way and a.way.x and #a.way.path >= 12)
+        local leg11 = a.way.path[11]
+        local warm = {}; T.Foot(warm, 1, leg11.x, leg11.y, nil, {})
+        collectgarbage()
+        local mem0 = collectgarbage("count")
+        p.north, p.west, p.speed = leg11.x, leg11.y, 7
+        a.way.k = 11
+        local blank = 0
+        for i=1,40 do
+            if runner:IsShown() then runner:OnUpdate(1/60) end
+            ARROW_FRAME:OnUpdate(1/60)
+            if not select(3, WC.Arrow.Display()) then blank = blank + 1 end
+        end
+        collectgarbage()
+        local memDelta = collectgarbage("count") - mem0
+        assert(blank <= 2, "Durotar leg 11 blanked for " .. blank .. " frames")
+        assert(memDelta < 500, "Durotar leg 11 allocated " .. memDelta .. " KB")
+        PROVIDED.release()
+    """)
 
     # Durotar, 7 Dec: two actual stopped-needle poses. The full ray walks
     # a grid vertex; the reusable field must accept the same portal order.
@@ -1479,8 +1524,213 @@ def chart_replay():
     charts(lua)
 
 
+def moving_compare():
+    """Real WoW load order (runner before Arrow): a yielding compare() while moving at mount speed
+    must not live-lock a.pending, must adopt the faster route, and must carry a corridor field."""
+    lua = luagame.runtime()
+    game(lua)
+    lua.execute(open(os.path.join(HERE, "..", "addon", "WowCompanion", "Background.lua"), encoding="utf8").read())
+    lua.execute(open(ARROW, encoding="utf8").read())
+    lua.execute(r"""
+        local runner = Made[1]
+        local p = Player
+        p.cont, p.north, p.west, p.speed, p.run = 1, 0, 0, 7, 7
+        Maps[3000] = { name = "Mount", cont = 1, north0 = 200, west0 = 0 }
+        debugprofilestop = function() Clock = Clock + 0.1; return Clock end
+        debugstack = function() return "moving_compare" end
+        WC.Problem = error
+        local goal = { x = 200, y = 0, c = 1, o = 0 }
+        local slow = { { kind = "walk", to = goal, path = { { x = 0, y = 0, o = 0 }, { x = 100, y = 40, o = 0 }, goal } } }
+        local fast = { { kind = "walk", to = goal, path = { { x = 0, y = 0, o = 0 }, { x = 100, y = 2, o = 0 }, goal } } }
+        local plans, yieldOnce, fieldBuilt, lastQ = 0, true, 0, nil
+        WC.Travel = {
+            Data = { nodes = {} }, CELL = 4, SAMPLE = 1, APRON = 32, NO_FOOTING = "no mapped footing here",
+            Foot = function(f, c, x, y) f.c, f.n, f.o = c, 1, 0; return 0 end,
+            LegCorridor = function() return nil end,
+            JoinProof = function(dst) dst.n = 1; dst[1] = 0; dst.ix = lastQ.x; dst.iy = lastQ.y; dst.u = lastQ.x; dst.v = lastQ.y end,
+            Corridor = function(h, dst)
+                fieldBuilt = fieldBuilt + 1
+                local tx, ty = dst.u, dst.v
+                return function(x, y, o) if o == 0 then return tx, ty, tx, ty end end
+            end,
+            Sight = function(a, b) return b ~= goal end,
+            Furthest = function(a, pp, q)
+                -- Force compare()'s along() on the faster candidate to yield once across a moving frame.
+                if q.y == 2 and yieldOnce then yieldOnce = false; return nil end
+                if q == goal then return false end
+                lastQ = q
+                return 1
+            end,
+            Plan = function()
+                plans = plans + 1
+                local legs = plans == 1 and slow or fast
+                return { Step = function() return true end, legs = legs }
+            end,
+        }
+        PROVIDED.aim(3000, 0, 0, "Mount")
+        local _, _, _, arrow = WC.Arrow.Display()
+        arrow.IsVisible = arrow.IsShown
+        arrow.GetEffectiveAlpha = function(self) return self.alpha end
+        local a; for i = 1, 60 do local k, v = debug.getupvalue(WC.Arrow.Display, i); if k == "aim" then a = v; break end end
+        local function tick()
+            if runner:IsShown() then runner:OnUpdate(1/60) end
+            arrow:OnUpdate(1/60)
+        end
+        for i = 1, 10 do tick() end
+        assert(a.way and a.way.y == 40, "initial slow route not active")
+        -- Mount up and keep moving non-collinearly every frame while compare() yields.
+        p.run, p.speed = 11.2, 11.2
+        local swapped
+        for i = 1, 30 do
+            p.north, p.west = p.north + 11.2 / 60, p.west + 0.02
+            tick()
+            if a.way and a.way.y == 2 then
+                swapped = i
+                assert(a.pending == nil, "a.pending stayed stuck after swap")
+                assert(a.way.field ~= nil, "swapped route lacked corridor field")
+                -- Next non-collinear moving frame must NOT blank.
+                p.north, p.west = p.north + 11.2 / 60, p.west + 0.05
+                tick()
+                assert(select(3, WC.Arrow.Display()) ~= nil, "non-collinear step after compare swap blanked")
+                break
+            end
+        end
+        assert(swapped, "yielding compare() live-locked while moving")
+        PROVIDED.release()
+    """)
+
+
+def recovery_and_paint():
+    """Verify PLAYER_ENTERING_WORLD clears loading, moving 'no way' retries without stopping,
+    aborted paint() retries on stationary frames, steering gaps detach line.from, and Errands/Route finish() skips dead errands."""
+    lua = luagame.runtime()
+    game(lua)
+    lua.execute(open(ARROW, encoding="utf8").read())
+    lua.execute(r"""
+        local p = Player
+        p.cont, p.north, p.west, p.speed, p.run = 1, 0, 0, 7, 7
+        Maps[3000] = { name = "Rec", cont = 1, north0 = 50, west0 = 0 }
+        ARROW_FRAME.IsVisible = ARROW_FRAME.IsShown
+        ARROW_FRAME.GetEffectiveAlpha = function(self) return self.alpha end
+        local goal = { x = 50, y = 0, c = 1, o = 0 }
+        local plans, allowWay, sightOk = 0, false, true
+        WC.Travel = {
+            Data = { nodes = {} }, CELL = 4, SAMPLE = 1, APRON = 32, NO_FOOTING = "no mapped footing here",
+            Foot = function(f, c) f.c, f.n, f.o = c, 1, 0; return 0 end,
+            LegCorridor = function() return nil end,
+            Sight = function() return sightOk end,
+            Furthest = function() return sightOk and 1 or false end,
+            Plan = function()
+                plans = plans + 1
+                if not allowWay then return { Step = function() return true end } end
+                return { Step = function() return true end, legs = { { kind = "walk", to = goal, path = { { x = p.north, y = p.west, o = 0 }, goal } } } }
+            end,
+        }
+        local function tick(dt)
+            ARROW_FRAME:OnUpdate(dt or 1/60)
+            RunJobs()
+        end
+        PROVIDED.aim(3000, 0, 0, "Rec")
+        for i = 1, 4 do tick() end
+        local a; for i = 1, 60 do local k, v = debug.getupvalue(WC.Arrow.Display, i); if k == "aim" then a = v; break end end
+        assert(a.none == "no way" and plans == 1)
+        -- 1. Moving onto another sample without stopping retries after rate-limit cooldown
+        allowWay = true
+        p.north = 2
+        for i = 1, 4 do tick(0.5) end
+        assert(plans == 2 and a.way and a.way.x == 50, "moving 'no way' did not recover without stopping")
+        -- 2. Steering gap detaches line.from; re-acquiring restores line.from
+        assert(a.way.line and a.way.line.from == true)
+        p.west = 5 -- step off the ray so target() returns nil
+        ARROW_FRAME:OnUpdate(1/60)
+        assert(a.way.line.from == false, "steering gap left player-origin map line attached")
+        p.west = 0
+        tick()
+        assert(a.way.line.from == true, "re-acquiring target did not re-attach player-origin map line")
+        -- 3. Aborted paint() clears way.mapK so stationary frames retry and paint
+        local beforeRoutes = #ROUTES
+        a.way.drawn, a.way.mapK = nil, nil
+        -- Queue paint while target is valid, then transiently break target before paint runs
+        ARROW_FRAME:OnUpdate(1/60)
+        p.west = 5
+        RunJobs() -- paint aborts at target() check and clears way.mapK
+        assert(a.way.mapK == nil and #ROUTES == beforeRoutes)
+        p.west = 0 -- stationary on route again
+        tick()
+        assert(#ROUTES > beforeRoutes and a.way.drawn == a.way.k, "aborted paint() stayed wedged on stationary frames")
+        -- 4. PLAYER_LEAVING_WORLD -> PLAYER_ENTERING_WORLD without LOADING_SCREEN_DISABLED clears loading
+        local pBefore = plans
+        ARROW_FRAME:OnEvent("PLAYER_LEAVING_WORLD")
+        tick()
+        assert(not a.way)
+        ARROW_FRAME:OnEvent("PLAYER_ENTERING_WORLD")
+        for i = 1, 4 do tick() end
+        assert(plans > pBefore and a.way, "PLAYER_ENTERING_WORLD left loading latched true")
+        PROVIDED.release()
+    """)
+
+    # 5. Errands/Route.lua finish() skips completed or deleted errands instead of mutating or aiming them
+    elua = luagame.runtime()
+    elua.execute(r"""
+        local frame
+        CreateFrame = function()
+            frame = { shown = false, Show = function(s) s.shown = true end, Hide = function(s) s.shown = false end,
+                SetScript = function(s, k, fn) s[k] = fn end }
+            return frame
+        end
+        GetTime = function() return 100 end
+        time = function() return 100 end
+        C_Map = { GetBestMapForUnit = function() return 1 end, GetPlayerMapPosition = function() return { x = 0, y = 0 } end }
+        local store = {}
+        local aimed
+        local e1 = { id = 1, plan = "P", text = "done mid-poll", place = { npc = 1 }, at = { map = 1, x = 1, y = 1 } }
+        local e2 = { id = 2, plan = "P", text = "deleted mid-poll", place = { npc = 2 }, at = { map = 1, x = 2, y = 2 } }
+        local e3 = { id = 3, plan = "P", text = "still open", place = { npc = 3 }, at = { map = 1, x = 3, y = 3 } }
+        local byId = { [1] = e1, [2] = e2, [3] = e3 }
+        WC = {
+            Say = function() end, Problem = error,
+            Use = function(cap)
+                if cap == "nav" then return { travel = function() return 10 end } end
+            end,
+            Errands = {
+                Plan = function() return { e1, e2, e3 } end,
+                Spots = function(e) return { { map = 1, x = e.id * 10, y = 10, name = "S" .. e.id } } end,
+                Here = function() return { map = 1, x = 0, y = 0 } end,
+                Get = function(id) return byId[id] end,
+                Store = function() return store end,
+                Changed = function() end,
+                Aim = function(e) aimed = e end,
+                MinutesText = function() return "1m" end,
+            },
+        }
+        _G.ROUTE_FRAME = function() return frame end
+        _G.TEST_E = { e1, e2, e3, byId }
+        _G.GET_AIMED = function() return aimed end
+    """)
+    elua.execute(open(os.path.join(HERE, "..", "addon", "WowCompanion_Errands", "Route.lua"), encoding="utf8").read())
+    elua.execute(r"""
+        assert(WC.Errands.Route("P"))
+        local f = ROUTE_FRAME()
+        -- Run 1 poll tick, then complete e1 and delete e2 mid-poll!
+        f.OnUpdate(f, 0.016)
+        TEST_E[1].doneAt = 99
+        TEST_E[4][2] = nil
+        for i = 1, 200 do
+            if not f.shown then break end
+            f.OnUpdate(f, 0.016)
+        end
+        assert(not f.shown, "errands asker did not finish")
+        assert(GET_AIMED() == TEST_E[3], "finish() aimed a completed or deleted errand")
+        assert(TEST_E[1].at.x == 1 and TEST_E[1].step == nil, "finish() mutated a completed errand")
+        assert(TEST_E[2].at.x == 2 and TEST_E[2].step == nil, "finish() mutated a deleted errand")
+        assert(TEST_E[3].step == 1 and TEST_E[3].at.x == 30, "finish() did not update the remaining live errand")
+    """)
+
+
 if __name__ == "__main__":
     route_reentry()
     steering_replay()
+    moving_compare()
+    recovery_and_paint()
     chart_replay()
     main()

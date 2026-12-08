@@ -137,31 +137,42 @@ local function finish()
 			#j.noway > 0 and (" (none to " .. table.concat(j.noway, ", ") .. ")") or ""))
 		return
 	end
-	local legs, seq, isLoose = {}, {}, {}
+	local function live(e) return E.Get(e.id) == e and not e.doneAt end
+	local legs, seq, isLoose, firstOpen = {}, {}, {}, nil
 	for _, o in ipairs(order) do
 		local node = j.nodes[o.stop]
 		local errands = j.groups[j.G[o.stop]]
+		local open = {}
 		for _, e in ipairs(errands) do
-			seq[#seq + 1] = e
-			e.at = { map = node.map, x = node.x, y = node.y, name = node.name }
+			if live(e) then
+				open[#open + 1] = e
+				seq[#seq + 1] = e
+				e.at = { map = node.map, x = node.x, y = node.y, name = node.name }
+			end
 		end
-		local text = errands[1].text
-		if #errands > 1 then text = ("%s (and %d more there)"):format(text, #errands - 1) end
-		legs[#legs + 1] = { text = text, where = node.name,
-			jump = o.jump and j.J[o.jump].name, seconds = o.seconds }
+		if #open > 0 then
+			firstOpen = firstOpen or open[1]
+			local text = open[1].text
+			if #open > 1 then text = ("%s (and %d more there)"):format(text, #open - 1) end
+			legs[#legs + 1] = { text = text, where = node.name,
+				jump = o.jump and j.J[o.jump].name, seconds = o.seconds }
+		end
 	end
 	-- each step with no place goes after the last thing it needs, behind the
 	-- placeless ones already there, so they keep the plan's order
 	for _, e in ipairs(j.loose) do
-		local at = 0
-		for i, x in ipairs(seq) do
-			for _, id in ipairs(e.needs or {}) do if x.id == id then at = math.max(at, i) end end
+		if live(e) then
+			local at = 0
+			for i, x in ipairs(seq) do
+				for _, id in ipairs(e.needs or {}) do if x.id == id then at = math.max(at, i) end end
+			end
+			at = at + 1
+			while seq[at] and isLoose[seq[at].id] do at = at + 1 end
+			table.insert(seq, at, e)
+			isLoose[e.id] = true
 		end
-		at = at + 1
-		while seq[at] and isLoose[seq[at].id] do at = at + 1 end
-		table.insert(seq, at, e)
-		isLoose[e.id] = true
 	end
+	if #seq == 0 then return end
 	for i, e in ipairs(seq) do e.step = i end
 	-- every leg the solve was given is kept with it, so an order that looks wrong
 	-- is checked against the times it came from
@@ -178,8 +189,8 @@ local function finish()
 	E.Store().routes[j.plan] = { at = time(), legs = legs, total = total, given = given, stops = at,
 		from = ("%d %.1f,%.1f"):format(j.here.map, j.here.x, j.here.y) }
 	E.Changed()
-	E.Aim(j.groups[j.G[order[1].stop]][1])
-	if j.say then WC.Say(("%s: %d stops, about %s."):format(j.plan, n, E.MinutesText(total))) end
+	if firstOpen then E.Aim(firstOpen) end
+	if j.say then WC.Say(("%s: %d stops, about %s."):format(j.plan, #legs, E.MinutesText(total))) end
 end
 
 

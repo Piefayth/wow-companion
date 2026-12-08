@@ -75,8 +75,19 @@ def main():
  local plans=PLANS
  for i=1,100 do Player.north=x+i*.1;Player.time=i;update() end
  assert(PLANS==plans and #Jobs==0 and ROUTES[#ROUTES].lines[1].kind=='bearing' and ROUTES[#ROUTES].lines[1].from)
+ -- Lateral offset along y=100 (0.52 yd off edge.y=99.48) and past-midpoint step both transition cleanly to bearing.
+ for _,pos in ipairs({{x, 100}, {x + 0.1, y}, {x + 1.5, 100}}) do
+  PROVIDED.release()
+  Player.north,Player.west,Player.speed=LOW.x,LOW.y,7
+  PROVIDED.aim(3000,0,0,'cliff')
+  update(); update()
+  Player.north,Player.west=pos[1],pos[2]; update(); update()
+  local _,bx,by=WC.Arrow.At()
+  assert(bx==HIGH.x and by==HIGH.y, 'missed bearing transition at '..pos[1]..','..pos[2])
+  assert(words(math.floor(((bx-pos[1])^2+(by-pos[2])^2)^.5)..' yd, unmapped'),'bearing words after lateral/past-edge')
+ end
  """)
- print('PASS directed cliff, disconnected pin, nearest independent walks, missing continent, known flight, measured ride/cache, arrow follows edge then bearing for 100 moving frames')
+ print('PASS directed cliff, disconnected pin, nearest independent walks, missing continent, known flight, measured ride/cache, arrow follows edge then bearing (including lateral/past-midpoint) for 100 moving frames')
 
 
 def footing():
@@ -155,8 +166,14 @@ def footing():
         replies[2](20)
         for i=1,120 do tick(.02);if ROUTES[#ROUTES].lines then break end end
         assert(#from==6 and from[6].o==1 and pin[6].x==125 and ROUTES[#ROUTES].lines)
+
+        -- Hitch resilience: moving 3 samples (3.1 yd) in one tick on the stacked upper deck preserves floor identity.
+        local hf={}
+        assert(T.Foot(hf,1,115,120,20)==1)
+        assert(T.Foot(hf,1,118.1,120)==1,"3-sample hitch dropped stacked floor identity")
+        assert(hf.pin~=nil,"active foot tile was not pinned against LRU eviction")
     """)
-    print("PASS moving footing recovery: cold tile, combat, idle negative, ambiguous floor, obsolete work and same-map destination")
+    print("PASS moving footing recovery: cold tile, combat, idle negative, ambiguous floor, hitch resilience, obsolete work and same-map destination")
 
 
 def shipped():

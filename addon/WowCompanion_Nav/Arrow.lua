@@ -459,15 +459,19 @@ local function prepareGuides(way, here, more)
 	if not way.guides then return end
 	local T=WC.Travel
 	local u,v=math.floor(here.x/T.SAMPLE),math.floor(here.y/T.SAMPLE)
-	for k=1,#way.path-1 do
-		local p,q=way.path[k],way.path[k+1]
-		if way.guides[k]==nil and not q.drop and q.o then
-			local x,y=math.floor(p.x/T.SAMPLE),math.floor(p.y/T.SAMPLE)
-			local i,j=math.floor(q.x/T.SAMPLE),math.floor(q.y/T.SAMPLE)
-			if u>=math.min(x,i)-T.APRON and u<=math.max(x,i)+T.APRON and
-				v>=math.min(y,j)-T.APRON and v<=math.max(y,j)+T.APRON then
-				way.guides[k]=T.LegCorridor(way.c,p,q,more,coroutine.yield) or false
-			end
+	local k=way.k<#way.path and way.k or (#way.path-1)
+	if k<1 then return end
+	local p,q=way.path[k],way.path[k+1]
+	if q.drop or not q.o then return end
+	local x,y=math.floor(p.x/T.SAMPLE),math.floor(p.y/T.SAMPLE)
+	local i,j=math.floor(q.x/T.SAMPLE),math.floor(q.y/T.SAMPLE)
+	local pad=math.min(16,T.APRON)
+	if u>=math.min(x,i)-pad and u<=math.max(x,i)+pad and
+		v>=math.min(y,j)-pad and v<=math.max(y,j)+pad then
+		local g=way.guides[k]
+		local longLeg=math.max(math.abs(i-x),math.abs(j-y))>96
+		if g==nil or (longLeg and g and here.o and not g(here.x,here.y,here.o)) then
+			way.guides[k]=T.LegCorridor(way.c,p,q,more,coroutine.yield,here) or false
 		end
 	end
 end
@@ -477,15 +481,31 @@ local function foot(a,c,x,y,hold)
 	if T and T.Foot then return T.Foot(a.foot,c,x,y,(x==a.zx and y==a.zy) and a.z or nil,hold) end
 end
 
+local function warmGuides(a,way)
+	if not way or not way.guides or a.guideJob then return end
+	background(a,"guideJob",function(more)
+		if a.way~=way then return end
+		local x,y,_,c=UnitPosition("player")
+		if not known(x,y,c) or c~=way.c then return end
+		prepareGuides(way,{x=x,y=y,c=c,o=foot(a,c,x,y)},more)
+	end,false)
+end
+
 -- A loaded sample with zero surfaces cannot supply a walk origin. This says
 -- nothing about the rest of a mapped itinerary; an unread tile is different.
+-- A directed drop crosses unmapped cliff-face samples between top and landing.
+local falling
 local function unmapped(way,f)
-	return way and way.guides and f and f.c==way.c and f.n==0
+	if not (way and way.guides and f and f.c==way.c and f.n==0) then return false end
+	local p=way.path[way.k]
+	if p and p.drop and way.path[way.k-1] and falling(way.path[way.k-1],p,f.ix,f.iy) then return false end
+	return true
 end
 
 -- Single-flight floor request. A busy height reader hasn't accepted the request.
 local function resolveFloor(a,c)
 	if not Harvest or not Harvest.Height then return end
+	if a.floorWait and a.floorWait>0 then return end
 	local query=a.floorQuery
 	if not query then
 		query={}
@@ -496,18 +516,25 @@ local function resolveFloor(a,c)
 			if z and known(x,y,inst) and inst==c then
 				a.z,a.zx,a.zy=z,x,y
 				foot(a,c,x,y)
+				if a.foot.o then return end
 			end
+			a.floorQuery=nil
+			a.floorWait=0.25
 		end
 	end
 	if query.ask then
-		local _,why=Harvest.Height(query.ask)
-		if why~="busy" then query.ask=nil end
+		local ok,why=Harvest.Height(query.ask)
+		if ok then query.ask=nil
+		elseif why~="busy" then
+			a.floorQuery=nil
+			a.floorWait=0.25
+		end
 	end
 end
 
 local function reset(a)
-	a.way, a.search, a.pending, a.compare, a.continue, a.looking, a.looker, a.paint, a.bearing = nil,nil,nil,nil,nil,nil,nil,nil,nil
-	a.challenge,a.replan = nil,nil
+	a.way, a.search, a.pending, a.compare, a.continue, a.looking, a.looker, a.lookingUrgent, a.paint, a.bearing = nil,nil,nil,nil,nil,nil,nil,nil,nil,nil
+	a.guideJob,a.fieldJob,a.challenge,a.replan,a.retryWait = nil,nil,nil,nil,nil
 	clearMap()
 end
 
@@ -598,9 +625,9 @@ local function plan(a, height, reason)
 					local n,w,_,inst=UnitPosition("player")
 					local old=a.replan
 					if not a.way or old and old==a.way and known(n,w,inst) and inst==c and not target(old,n,w,foot(a,c,n,w),a.foot) then
-						a.looking,a.looker,a.paint,a.replan=nil,nil,nil,nil
-						a.way, a.none = way, nil
-						steer(a)
+						a.looking,a.looker,a.lookingUrgent,a.paint,a.guideJob,a.fieldJob,a.replan=nil,nil,nil,nil,nil,nil,nil
+						a.way, a.none, a.retryWait = way, nil, nil
+						steer(a, true)
 						if not done then background(a, "continue", search) end
 						return
 					end
@@ -623,12 +650,21 @@ local function plan(a, height, reason)
 	end
 	phase(a, "height")
 	local H = Harvest
-	if not (height and H and H.Height and H.Height(go)) then go(nil) end
+	if height and H and H.Height then
+		local ok, why = H.Height(go)
+		if ok then return end
+		if why == "busy" and not a.foot.o and (a.foot.n or 0) > 1 then
+			a.search = nil
+			if not a.replan then a.want = true end
+			return
+		end
+	end
+	go(nil)
 end
 
 local function sample(v) return math.floor(v / WC.Travel.SAMPLE) end
 -- The directed drop crosses one row or column of terrain samples, not whole cells.
-local function falling(p, q, cx, cy)
+falling = function(p, q, cx, cy)
 	local px, py, qx, qy = sample(p.x), sample(p.y), sample(q.x), sample(q.y)
 	return (cx == px and cx == qx and (cy - py) * (cy - qy) <= 0) or (cy == py and cy == qy and (cx - px) * (cx - qx) <= 0)
 end
@@ -663,6 +699,10 @@ local function exact(w,x,y,o)
 	if w.field then
 		local tx,ty,hx,hy=w.field(x,y,o)
 		if tx then return tx,ty,hx,hy,w.left+math.sqrt((hx-w.hx)^2+(hy-w.hy)^2) end
+	end
+	local p=w.path[w.k]
+	if p and p.drop and w.path[w.k-1] and falling(w.path[w.k-1],p,sample(x),sample(y)) then
+		return w.x,w.y,w.hx,w.hy,w.left
 	end
 	if (not w.guides or w.originO and o==w.originO and sample(w.ax)==sample(x) and sample(w.ay)==sample(y)) and crossing(w.ax,w.ay,w.x,w.y,x,y) and
 		(x-w.ax)*dy==(y-w.ay)*dx then return w.x,w.y,w.hx,w.hy,w.left end
@@ -727,9 +767,12 @@ local function paint(a, way, k, hx, hy)
 				for _,l in ipairs(way.later) do pace(); lines[#lines+1] = l end
 				if k == way.mapK then
 					local x,y,_,c = UnitPosition("player")
-					if not known(x,y,c) or c ~= way.c or not target(way,x,y,foot(a,c,x,y),a.foot) then return end
+					if not known(x,y,c) or c ~= way.c or not target(way,x,y,foot(a,c,x,y),a.foot) then
+						way.mapK = nil
+						return
+					end
 					from.x, from.y = way.mapX,way.mapY
-					way.from, way.drawn = from, k
+					way.from, way.drawn, way.line = from, k, lines[1]
 					WC.Use("pins").route(lines, way.marks)
 					return
 				end
@@ -782,10 +825,11 @@ local function along(way, here, more, pace, dst, joined)
 				missed = nil
 				if k < 1 then return end
 			end
-		elseif f < 1 or back then
+		elseif f < 1 or back or (q and not q.drop and distance(here.x, here.y, q) > 400) then
 			local hx, hy, rest, wet = p.x, p.y, way.rest[k], way.water[k]
 			if q and not q.drop then
-				hx, hy = p.x + (q.x - p.x) * f, p.y + (q.y - p.y) * f
+				if f == 1 then hx, hy = q.x, q.y
+				else hx, hy = p.x + (q.x - p.x) * f, p.y + (q.y - p.y) * f end
 				rest, wet = distance(hx, hy, q) + way.rest[k + 1], way.water[k + 1]
 			end
 			-- A fully visible endpoint is the next leg's start in either search direction.
@@ -821,13 +865,20 @@ end
 
 -- Install one validated fix atomically; this is the only writer of the needle's
 -- geometry. A better itinerary cannot blank the incumbent while it is evaluated.
-local function publish(a,way,here,n,w,k,tx,ty,hx,hy,rest,wet,field)
+local function publish(a,way,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dstO)
 	local x,y = here.x,here.y
+	local liveMatch
 	if n~=x or w~=y then
 		local dx,dy=tx-x,ty-y
-		if (tx-n)*dx+(ty-w)*dy<=0 or not ((field and field(n,w,a.foot.o)) or
-			(not way.guides or here.o and here.o==a.foot.o and sample(x)==sample(n) and sample(y)==sample(w)) and
-			(n-x)*dy==(w-y)*dx and crossing(x,y,tx,ty,n,w)) then return end
+		if (tx-n)*dx+(ty-w)*dy<=0 then return end
+		if field and field(n,w,a.foot.o) then
+			-- certified by field
+		elseif way.guides and WC.Travel.ResidentSight and WC.Travel.ResidentSight(a.foot,way.c,n,w,tx,ty,dstO) then
+			liveMatch = true
+		elseif not ((not way.guides or here.o and here.o==a.foot.o and sample(x)==sample(n) and sample(y)==sample(w)) and
+			(n-x)*dy==(w-y)*dx and crossing(x,y,tx,ty,n,w)) then
+			return
+		end
 	end
 	if way.x then
 		-- Test for a departure only AFTER proving a rejoin. Crossing the
@@ -839,44 +890,80 @@ local function publish(a,way,here,n,w,k,tx,ty,hx,hy,rest,wet,field)
 			way.away = false
 		elseif not way.away and (x~=way.hx or y~=way.hy)
 			and not crossing(way.ax,way.ay,way.hx,way.hy,x,y) then
-			way.away,a.challenge = true,true
+			local rx,ry = way.hx-way.ax, way.hy-way.ay
+			local r2 = rx*rx+ry*ry
+			local ss = WC.Travel.SAMPLE
+			if not (way.field and way.field(x,y,here.o))
+				or r2 == 0 or ((x-way.ax)*ry-(y-way.ay)*rx)^2 > r2*ss*ss then
+				way.away,a.challenge = true,true
+			end
 		end
 	end
-	if a.way ~= way then a.way,a.paint = way,nil end
-	a.hadWalk=true
-	way.field,way.originO,way.o=field,here.o,a.foot.o
-	way.k,way.x,way.y,way.ax,way.ay = k,tx,ty,x,y
+	if a.way ~= way then a.way,a.paint,a.guideJob,a.fieldJob = way,nil,nil,nil end
+	a.hadWalk,a.retryWait=true,nil
+	way.field,way.o=field,a.foot.o
+	if liveMatch then
+		way.originO,way.ax,way.ay = a.foot.o,n,w
+	else
+		way.originO,way.ax,way.ay = here.o,x,y
+	end
+	if WC.Travel and WC.Travel.SAMPLE then way.steerX,way.steerY = sample(n),sample(w) end
+	way.k,way.x,way.y = k,tx,ty
 	way.hx,way.hy,way.left,way.wet,way.z = hx,hy,rest,wet,here.z
 	if way.dock and n==x and w==y then
 		local _,run,_,swim = GetUnitSpeed("player")
 		sailing(a,way,n,w,run,swim)
 	end
 	paint(a,way)
+	warmGuides(a,way)
 end
 
 -- An initial mapped edge is usable, but not necessarily FINAL: the planner
 -- can still be testing an untimed crossing to a closer endpoint.
-local function finishBearing(a,n,w)
+local function finishBearing(a,n,w,noGround)
 	local way = a.way
-	if not (way and way.bearing and way.x and way.k==#way.path)
+	if not (way and way.bearing and way.x)
 		or a.search or a.continue or a.pending then return end
-	local edge = way.path[way.k]
-	if sample(n)==sample(edge.x) and sample(w)==sample(edge.y) and target(way,n,w,way.o) then
-		local pin = way.bearing
+	local last = #way.path
+	if way.k < last - 1 then return end
+	local edge, pin = way.path[last], way.bearing
+	local ss = WC.Travel and WC.Travel.SAMPLE or 1
+	local dEdge = distance(n, w, edge)
+	local past = (n - edge.x) * (pin.x - edge.x) + (w - edge.y) * (pin.y - edge.y) >= 0
+	local near = way.k == last and dEdge <= 2 * ss and (past or target(way, n, w, way.o, a.foot))
+	local steppedOff = noGround and (dEdge <= 4 * ss or (past and dEdge <= 8 * ss))
+	if near or steppedOff then
 		reset(a)
 		a.bearing = pin
 		if WC.Has("pins","route") then WC.Use("pins").route({{c=pin.c,kind="bearing",from=true,pts={pin}}}) end
 	end
 end
 
+local function certified(w,x,y,o)
+	if not w.guides then return false end
+	if w.field and w.x then
+		local dx,dy=w.x-w.ax,w.y-w.ay
+		if (w.x-x)*dx+(w.y-y)*dy>0 and w.field(x,y,o) then return true end
+	end
+	return onWalk(w,x,y,o)~=nil
+end
+
 -- One immutable origin per look, taken when served, not when queued. A look may
 -- yield. Its ray certificate is checked by every consumer against live position.
-steer = function(a)
-	if a.looking then return end
+steer = function(a, urgent)
+	if urgent == nil then urgent = true end
+	if a.looking then
+		if urgent and not a.lookingUrgent then
+			a.looking, a.looker, a.lookingUrgent = nil, nil, nil
+		else
+			return
+		end
+	end
 	a.here.c = nil -- queued; the origin is read only on service
+	a.lookingUrgent = urgent
 	if a.looker then
 		a.looking = a.looker
-		WC.Background(a.looker, nil, true)
+		WC.Background(a.looker, nil, urgent)
 		return
 	end
 	a.looker = background(a, "looking", function(more,pace)
@@ -888,7 +975,6 @@ steer = function(a)
 		dst.n=nil
 		here.o=foot(a,c,x,y)
 		if way.guides and not here.o and (a.foot.n or 0)>1 then return end
-		prepareGuides(way,here,more)
 		local _,_,_,_,prior,joined=onWalk(way,x,y,here.o)
 		local k,tx,ty,hx,hy,rest,wet = along(way,here,more,pace,dst,joined)
 		local field
@@ -896,8 +982,19 @@ steer = function(a)
 			-- A corridor to an earlier leg isn't a certificate for this
 			-- better join. Keep the better join across changing poses, too.
 			if not prior or rest<prior then
-				if way.field and k==way.k and hx==way.hx and hy==way.hy and way.field(x,y,here.o) then field=way.field
-				else field=WC.Travel.Corridor(here,dst,more,coroutine.yield) end
+				if way.field and k==way.k and math.abs(hx-way.hx)<=1e-2 and math.abs(hy-way.hy)<=1e-2 and way.field(x,y,here.o) then
+					field=way.field
+					hx,hy,rest=way.hx,way.hy,way.left
+				else
+					local span=math.max(math.abs(dst.ix-sample(x)),math.abs(dst.iy-sample(y)))
+					if span<=96 or target(way,x,y,here.o) then
+						field=WC.Travel.Corridor(here,dst,more,coroutine.yield)
+					else
+						-- On a blank long open-world leg (>96 samples) publish immediately,
+						-- then build the bounded corridor chunk asynchronously.
+						field=nil
+					end
+				end
 			end
 		end
 		local n,w,_,cont = UnitPosition("player")
@@ -914,7 +1011,7 @@ steer = function(a)
 			if not nextWay and way.x and not atStart then
 				a.search,a.continue,a.compare,a.challenge=nil,nil,nil,nil
 				a.replan=way
-				a.paint,way.drawn,way.mapK=nil,nil,nil
+				a.paint,way.drawn,way.mapK,way.line=nil,nil,nil,nil
 				clearMap()
 				return
 			end
@@ -924,50 +1021,103 @@ steer = function(a)
 			else a.want,a.none = true,nil end
 			return
 		end
-		publish(a,way,here,n,w,k,tx,ty,hx,hy,rest,wet,field)
-	end, true, true)
+		publish(a,way,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dst.n==1 and dst[1] or nil)
+		if not field and dst.n==1 and (not prior or rest<prior) and a.way==way and not a.fieldJob then
+			local fHere={x=x,y=y,c=c,o=here.o}
+			local fDst={u=dst.u,v=dst.v,ix=dst.ix,iy=dst.iy,dx=dst.dx,dy=dst.dy,n=1,dst[1]}
+			background(a,"fieldJob",function(fMore)
+				if a.way~=way then return end
+				local f=WC.Travel.Corridor(fHere,fDst,fMore,coroutine.yield)
+				if f and a.way==way and way.k==k and math.abs(way.hx-hx)<1 and math.abs(way.hy-hy)<1 then
+					way.field=f
+				end
+			end,false)
+		end
+	end, urgent, true)
 end
 
 -- A comparison is ordinary work, and shares no mutable player position with
 -- steering. It may replace the itinerary only with a currently validated first fix.
 local function compare(a,way,candidate)
 	background(a,"compare",function(more,pace)
-		local x,y,_,c = UnitPosition("player")
-		if not known(x,y,c) or c ~= way.c or not way.x or way.ax~=x or way.ay~=y then return end
-		local here = {x=x,y=y,c=c,z=way.z,o=a.foot.o}
-		local ox,oy,left,water = way.hx,way.hy,way.left,way.wet
-		local k,tx,ty,hx,hy,rest,wet = along(candidate,here,more,pace)
-		local _,run,_,swim = GetUnitSpeed("player")
-		if not known(run,swim) or run<=0 or swim<=0 then return end
-		local now = GetServerTime()
-		local wins
-		if k then
-			local gap, oldgap = candidate.gap or 0, way.gap or 0
-			if gap ~= oldgap then wins = gap < oldgap
-			elseif candidate.untimed ~= way.untimed then wins = not candidate.untimed
-			else
-				local old = cost(way,x,y,ox,oy,left,water,run,swim,now,pace)
-				wins = cost(candidate,x,y,hx,hy,rest,wet,run,swim,now,pace) < old
+		for _=1,2 do
+			if a.pending ~= candidate or a.way ~= way then return end
+			local x,y,_,c = UnitPosition("player")
+			if not known(x,y,c) or not way.x then return end
+			if c ~= way.c then a.pending = nil; return end
+			local o = foot(a,c,x,y)
+			local _,_,ox,oy,left,wk = target(way,x,y,o,a.foot)
+			if not ox then return end
+			local water = (x==way.ax and y==way.ay or wk==way.k) and way.wet or (way.water[wk] or 0)
+			local here = {x=x,y=y,c=c,z=(x==a.zx and y==a.zy) and a.z or way.z,o=o}
+			local dst = {}
+			local k,tx,ty,hx,hy,rest,wet = along(candidate,here,more,pace,dst)
+			local _,run,_,swim = GetUnitSpeed("player")
+			if not known(run,swim) or run<=0 or swim<=0 then return end
+			local now = GetServerTime()
+			local wins
+			if k then
+				local gap, oldgap = candidate.gap or 0, way.gap or 0
+				if gap ~= oldgap then wins = gap < oldgap
+				elseif candidate.untimed ~= way.untimed then wins = not candidate.untimed
+				else
+					local old = cost(way,x,y,ox,oy,left,water,run,swim,now,pace)
+					wins = cost(candidate,x,y,hx,hy,rest,wet,run,swim,now,pace) < old
+				end
+			end
+			local field
+			if wins and k and dst.n==1 and WC.Travel.Corridor then
+				field = WC.Travel.Corridor(here,dst,more,coroutine.yield)
+			end
+			local n,w,_,cont = UnitPosition("player")
+			local _,r,_,s = GetUnitSpeed("player")
+			if a.pending ~= candidate or a.way ~= way then return end
+			if not known(n,w,cont,r,s) then return end
+			if cont~=c or r~=run or s~=swim or (way.dock or candidate.dock) and GetServerTime()~=now then
+				a.pending = nil
+				return
+			end
+			if not wins then
+				a.pending = nil
+				return
+			end
+			local fo = foot(a,c,n,w)
+			local moved = n~=x or w~=y
+			local dstO = dst.n==1 and dst[1] or nil
+			if moved and field and field(n,w,fo) then
+				local _,_,cox,coy,cleft,cwk = target(way,n,w,fo,a.foot)
+				if cox then
+					local _,_,chx,chy = field(n,w,fo)
+					local cwater = (n==way.ax and w==way.ay or cwk==way.k) and way.wet or (way.water[cwk] or 0)
+					local gap, oldgap = candidate.gap or 0, way.gap or 0
+					if gap == oldgap and candidate.untimed == way.untimed then
+						local old = cost(way,n,w,cox,coy,cleft,cwater,r,s,now,pace)
+						local candLeft = rest + math.sqrt((chx-hx)^2+(chy-hy)^2)
+						wins = cost(candidate,n,w,chx,chy,candLeft,wet,r,s,now,pace) < old
+					end
+				end
+				a.pending = nil
+				if wins then
+					publish(a,candidate,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dstO)
+				end
+				return
+			elseif not moved or (candidate.guides and WC.Travel.ResidentSight and WC.Travel.ResidentSight(a.foot,candidate.c,n,w,tx,ty,dstO)) then
+				a.pending = nil
+				publish(a,candidate,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dstO)
+				return
 			end
 		end
-		local n,w,_,cont = UnitPosition("player")
-		local _,r,_,s = GetUnitSpeed("player")
-		if not known(n,w,cont,r,s) or n~=x or w~=y or cont~=c or r~=run or s~=swim or (way.dock or candidate.dock) and GetServerTime()~=now then return end
-		if a.pending ~= candidate then return end
-		a.pending = nil
-		if wins then
-			publish(a,candidate,here,n,w,k,tx,ty,hx,hy,rest,wet)
-		end
+		if a.pending == candidate then a.pending = nil end
 	end)
 end
 
-local loading = false -- between LOADING_SCREEN_ENABLED / PLAYER_LEAVING_WORLD and LOADING_SCREEN_DISABLED
+local loading, entered = false, false -- between LOADING_SCREEN_ENABLED / PLAYER_LEAVING_WORLD and LOADING_SCREEN_DISABLED / PLAYER_ENTERING_WORLD
 local carried, was -- moved last frame by anything but the player's own feet; the place and own speed then ({ cont, north, west, speed }, cont nil: none)
 was = {}
 -- Neither loading nor movement identifies a vessel. Keep the conditional landing
 -- instruction until the next plan answers; never infer boarding from a clock.
 local function carriedAway()
-	aim.foot.c,aim.foot.o,aim.z,aim.floorQuery=nil,nil,nil,nil
+	aim.foot.c,aim.foot.o,aim.foot.pin,aim.foot.pin2,aim.z,aim.floorQuery,aim.floorWait=nil,nil,nil,nil,nil,nil,nil
 	discarded(aim, loading and "loading" or "carried or position lost")
 	if aim.way then aim.crossing = aim.way.crossing end
 	if aim.way or aim.bearing or aim.search or aim.pending then reset(aim) end
@@ -1011,6 +1161,10 @@ end
 frame:SetScript("OnUpdate", function(_,elapsed)
 	local north, west, _, cont = UnitPosition("player")
 	local here = known(north, west, cont)
+	if loading and entered and here then loading, entered = false, false end
+	local dt = elapsed or 0.016
+	if aim.floorWait then aim.floorWait = aim.floorWait - dt; if aim.floorWait <= 0 then aim.floorWait = nil end end
+	if aim.retryWait then aim.retryWait = aim.retryWait - dt; if aim.retryWait <= 0 then aim.retryWait = nil end end
 	local speed, run, _, swim = GetUnitSpeed("player")
 	local speedKnown = known(speed)
 	if aim.steering then aim.steering.frames=aim.steering.frames+1 end
@@ -1061,28 +1215,37 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 			aim.way.o,aim.way.ambiguous=o,not o and (aim.foot.n or 0)>1
 		end
 		if (aim.way or waiting) and not o and (aim.foot.n or 0)>1 then
-			if canRoute then resolveFloor(aim,cont) end
-		else aim.floorQuery=nil end
+			if canRoute then
+				resolveFloor(aim,cont)
+				if aim.way and aim.foot.o then aim.way.o,aim.way.ambiguous=aim.foot.o,false end
+			end
+		else aim.floorQuery,aim.floorWait=nil,nil end
 	end
 	local noGround=unmapped(aim.way,aim.foot)
+	if canRoute then finishBearing(aim,north,west,noGround) end
 	canRoute=canRoute and not noGround
-	if canRoute then finishBearing(aim,north,west) end
 	if canRoute and not aim.bearing then
 		local a,way = aim,aim.way
 		local changed = way and (way.ax ~= north or way.ay ~= west)
 		if way and speedKnown and speed==0 then way.away=false end
 
+		local cert = way and certified(way,north,west,way.o)
 		if way and changed and not way.ambiguous then
-			-- A suspended look that began on the old ray need not finish after
-			-- leaving that ray. The replacement starts outside it, so continuous
-			-- movement cannot restart the replacement at each new coordinate.
-			local origin = a.here
-			if a.looking and origin.c and target(way,origin.x,origin.y,origin.o) and not target(way,north,west,way.o) then
-				a.looking,a.looker = nil,nil
+			local nearHit = way.hx and ((north - way.hx)^2 + (west - way.hy)^2) <= 4
+			if not cert or nearHit then
+				-- A suspended look that began on the old ray need not finish after
+				-- leaving that ray. The replacement starts outside it, so continuous
+				-- movement cannot restart the replacement at each new coordinate.
+				local origin = a.here
+				if not cert and a.looking and origin.c and target(way,origin.x,origin.y,origin.o) and not target(way,north,west,way.o) then
+					a.looking,a.looker,a.lookingUrgent = nil,nil,nil
+				end
+				steer(a, true)
+			elseif way.k < #way.path and ((north - way.ax)^2 + (west - way.ay)^2) >= 0.1225 then
+				steer(a, false)
 			end
-			steer(a)
 		end
-		if way and not changed then sailing(a,way,north,west,run,swim) end
+		if way and way.x and (not changed or cert) then sailing(a,way,north,west,run,swim) end
 		if a.pending and not a.compare and way.x then compare(a,way,a.pending) end
 		if not (a.search or a.continue or a.pending or a.compare) then
 			local reason
@@ -1099,8 +1262,11 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 					end,true)
 				end
 			elseif a.run~=run or a.swim~=swim then reason="speed"
-			elseif stopped and not way and a.none and a.x and WC.Travel and WC.Travel.SAMPLE and
-				(sample(north)~=sample(a.x) or sample(west)~=sample(a.y)) then reason="position" end
+			elseif not way and a.none and a.x and WC.Travel and WC.Travel.SAMPLE and
+				(sample(north)~=sample(a.x) or sample(west)~=sample(a.y)) and (stopped or not a.retryWait) then
+				reason="position"
+				if not stopped then a.retryWait = 1 end
+			end
 			if reason then
 				local height = a.want or a.replan and not a.foot.o
 				a.want,a.challenge = nil,nil
@@ -1128,6 +1294,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		c = to.c
 		if here and cont == c then n,w,hx,hy,left,mapK = target(to,north,west,to.o,aim.foot) else n = nil end
 		if not n then
+			if to.line and to.line.from then to.line.from = false end
 			needle.Rest(here and cont==c)
 			crown:SetAlpha(0)
 			local why = noGround and WC.Travel.NO_FOOTING or to.ambiguous and "Need your floor" or "Finding direction..."
@@ -1153,7 +1320,8 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	local dn, dw = n - north, w - west
 	local yards
 	if to then
-		if to.mapK~=mapK or to.mapX~=hx or to.mapY~=hy then paint(aim,to,mapK,hx,hy) end
+		if to.line and not to.line.from then to.line.from = true end
+		if to.mapK~=mapK or to.mapX~=hx or to.mapY~=hy or (to.drawn~=mapK and not aim.paint) then paint(aim,to,mapK,hx,hy) end
 		yards = math.sqrt((hx-north)^2+(hy-west)^2)+left
 	else
 		yards = math.sqrt(dn * dn + dw * dw)
@@ -1194,9 +1362,10 @@ frame:RegisterEvent("TAXIMAP_OPENED")
 frame:RegisterEvent("LOADING_SCREEN_ENABLED")
 frame:RegisterEvent("LOADING_SCREEN_DISABLED")
 frame:RegisterEvent("PLAYER_LEAVING_WORLD")
+frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:SetScript("OnEvent", function(_, event)
 	if event == "LOADING_SCREEN_ENABLED" or event == "PLAYER_LEAVING_WORLD" then
-		loading = true
+		loading, entered = true, false
 		if aim then
 			carried = true
 			carriedAway()
@@ -1204,7 +1373,11 @@ frame:SetScript("OnEvent", function(_, event)
 		return
 	end
 	if event == "LOADING_SCREEN_DISABLED" then
-		loading = false
+		loading, entered = false, false
+		return
+	end
+	if event == "PLAYER_ENTERING_WORLD" then
+		entered = true
 		return
 	end
 	local m = C_Map.GetBestMapForUnit("player")

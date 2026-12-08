@@ -147,7 +147,7 @@ c.Sources={HasGround=function()return true end,Reach=function(_,pts)
  handles=handles+1
  local h={id=handles,got={}}
  for _,p in ipairs(pts) do
-  if p.z==100 then h.got[2],h.got[3]=true,true elseif p.z==200 then h.got[3]=true end
+  if p.z==100 then h.got[2],h.got[3]=true,true elseif p.z==101 then h.got[3]=true elseif p.z==200 then h.got[4]=true end
  end
  h.Step=function() if fail then return nil end;return true end
  return h
@@ -158,24 +158,26 @@ end,Ground=function(_,_,_,h)
 end}
 g.Tiles=function(_,_,_,fn)fn(0,0,function()end)end
 g.Ground=function(_,_,_,h,_,_,_,_,_,_,out)
- out.best[0]=1;out.best[1]=h.got[2] and 1 or 3;out.best[2]=h.got[3] and 1 or 3
+ out.best[0]=1;out.best[1]=h.got[2] and 1 or 3;out.best[2]=h.got[3] and 1 or 3;out.best[3]=h.got[4] and 1 or 3
 end
-local function check(map,two,three)
+local function check(map,two,three,four)
  assert(c.Stores().reads[map]=="read")
- assert((not c.Off(map)[1])==two and (not c.Off(map)[2])==three)
+ assert((not c.Off(map)[1])==two and (not c.Off(map)[2])==three and (four==nil or (not c.Off(map)[3])==four))
 end
 -- The first completed map has only the fixed component. The neighboring map
 -- is suspended in its tile loop when a new island and its downhill exit appear.
 c.Walk(a);drain();check(a,false,false)
 block=true;c.Walk(b);tick();assert(c.Stores().reads[b]=="reading")
 seed(100,100,10);assert(c.Stores().reads[a]=="checking");drain()
-check(a,true,true);check(b,true,true)
+check(a,true,true,false);check(b,true,true,false)
 local rendered=rasters;seed(800,0,12);drain()
 assert(rasters==rendered,"redundant raster for a seed on known ground")
-seed(100,200,5);drain();check(a,false,true);check(b,false,true)
+-- Earlier seed on the same floor band (|101-100|<=2) replaces the band; a distinct floor (z=200) is retained alongside it.
+seed(100,101,5);drain();check(a,false,true,false);check(b,false,true,false)
+seed(100,200,8);drain();check(a,false,true,true);check(b,false,true,true)
 fail=true;seed(500,100,20);drain()
 assert(c.Stores().reads[a]=="partial" and not c.Stores().terrain[a] and not c.Stores().terrain[b])
-fail=false;c.Walk(a);c.Walk(b);drain();check(a,true,true);check(b,true,true)
+fail=false;c.Walk(a);c.Walk(b);drain();check(a,true,true,true);check(b,true,true,true)
 return handles,rasters
 """
 if __name__=='__main__':

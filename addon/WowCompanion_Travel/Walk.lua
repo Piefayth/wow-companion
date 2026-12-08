@@ -491,6 +491,10 @@ end
 -- swam. Each stretch is its two ends' distance, so a line along the samples' own rows measures whole and half
 -- samples exactly, as the way's own steps do (T.Walk's straightening compares the two).
 local function stretch(R, kind, x, y)
+	if kind == GROUND and R.timed == "swim" then
+		R.hx, R.hy = x, y
+		return
+	end
 	local ux, uy = x - R.hx, y - R.hy
 	local l = sqrt(ux * ux + uy * uy)
 	if kind == GROUND then R.run = R.run + l else R.swim = R.swim + l end
@@ -1104,7 +1108,7 @@ local function step(W, more)
 			local any = W.reach.any
 			W.reach, W.want = nil, nil
 			if not any then
-				W.stage, W.tiles = "done", nil
+				W.stage, W.tiles, W.heap, W.g, W.parent = "done", nil, nil, nil, nil
 				return true
 			end
 			local m = 2 * (abs(W.sgx - W.egx) + abs(W.sgy - W.egy))
@@ -1119,7 +1123,7 @@ local function step(W, more)
 		elseif stage == "search" then
 			if not more() then return false end
 			if W.heap.n == 0 then
-				W.stage, W.tiles = "done", nil
+				W.stage, W.tiles, W.heap, W.g, W.parent = "done", nil, nil, nil, nil
 				return true
 			end
 			local got = expand(W, more)
@@ -1283,22 +1287,21 @@ function T.Foot(f,c,x,y,z,hold)
 	if f.c==c and f.x==X and f.y==Y and f.z==z then return f.o end
 	local t=d and d.partOf and footTile(c,d,ix,iy,hold)
 	if not t then f.c,f.o,f.n=nil,nil,0;return end
+	if t~=EMPTY and t~=f.pin then f.pin2,f.pin=f.pin,t end
 	local gx,gy=floor(ix/4),floor(iy/4)
 	local row=cellOf(gx,gy)
 	local R=f.ray
-	if not R then R=ray({}); f.ray=R end
+	if not R then R=ray(nil); f.ray=R end
 	local n
-	if not z and f.c==c and f.n>0 and abs(f.ix-ix)<=1 and abs(f.iy-iy)<=1
+	if not z and f.c==c and f.n>0 and abs(f.ix-ix)<=4 and abs(f.iy-iy)<=4
 		and footTile(c,d,f.ix,f.iy) and footTile(c,d,ix,f.iy) and footTile(c,d,f.ix,iy) then
 		R.n,R.wn=f.n,0
 		send(R,c,d,f.x,f.y,f.ix,f.iy,X,Y,ix,iy,false)
-		if march(R,nil) then n=R.n end -- at most two sample edges, never a budget check
+		if march(R,nil) then n=R.n end -- at most eight sample edges (< EVERY), never loads
 	end
 	if not n then n=standing(t,row,ix%4*4+iy%4,z,R.set) end
 	f.n,f.o=n,n==1 and R.set[1] or false
 	f.c,f.ix,f.iy,f.x,f.y,f.z=c,ix,iy,X,Y,z
-	-- R holds tiles only during this short step, not the player's whole journey.
-	for id in pairs(R.hold) do R.hold[id]=nil end
 	return f.o
 end
 
@@ -1306,6 +1309,7 @@ end
 -- samples only, at most one terrain cell's width of edges on either axis.
 -- A union of possible starting floors proves "some"; steering needs "all".
 local nearbyRay=ray(nil)
+local function always() return true end
 function T.NearJoin(f,c,x,y,q)
 	local X,Y=x/SS,y/SS
 	if not (f and f.c==c and f.x==X and f.y==Y and f.n>0 and q.o) then return end
@@ -1317,6 +1321,25 @@ function T.NearJoin(f,c,x,y,q)
 		R.n,R.set[1],R.wn,R.w[1]=1,f.ray.set[k],1,q.o
 		send(R,c,T.Maps[c],X,Y,f.ix,f.iy,U,V,i,j,false)
 		if not march(R,nil) then return end
+	end
+	return true
+end
+function T.ResidentSight(f,c,x,y,tx,ty,to,limit)
+	local X,Y=x/SS,y/SS
+	if not (f and f.c==c and f.x==X and f.y==Y and f.n>0) then return end
+	local d=T.Maps[c]
+	if not d then return end
+	local U,V=tx/SS,ty/SS
+	local i,j=floor(U),floor(V)
+	local lim=limit or 48
+	if abs(i-f.ix)>lim or abs(j-f.iy)>lim then return end
+	local R=nearbyRay
+	for k=1,f.n do
+		R.n,R.set[1]=1,f.ray.set[k]
+		R.wn=to and 1 or 0
+		if to then R.w[1]=to end
+		send(R,c,d,X,Y,f.ix,f.iy,U,V,i,j,false)
+		if march(R,always)~=true then return end
 	end
 	return true
 end
@@ -1507,7 +1530,8 @@ end
 -- meet at the contiguous opening containing the leg, never through a drop.
 -- All straight lines through the ordered openings stay on that sheet.
 T.APRON=32 -- terrain samples in one ADT chunk
-local function corridor(a,dst,more,wait)
+local function corridor(a,dst,more,wait,apron,truncated)
+	local margin=apron or T.APRON
 	local X,Y,U,V=a.x/SS,a.y/SS,dst.u,dst.v
 	local dx,dy=dst.dx or U-X,dst.dy or V-Y
 	local swap=abs(U-X)<abs(V-Y)
@@ -1567,7 +1591,7 @@ local function corridor(a,dst,more,wait)
 		-- A working set of one ADT chunk on either side of the walked spine.
 		-- This bounds preprocessing only: an origin outside asks for a new
 		-- surface solve. No edge outside the proved intervals is traversed.
-		local bottom,top=l-T.APRON,h+T.APRON
+		local bottom,top=l-margin,h+margin
 		while l>bottom and extend(-1) do end
 		while h<top and extend(1) do end
 		lo[i],hi[i],ords[i]=l,h+1,row
@@ -1579,7 +1603,7 @@ local function corridor(a,dst,more,wait)
 			g0[i],g1[i]=gl,gh+1
 		end
 		near=i
-		if (start-i)*sign>=T.APRON then break end
+		if (start-i)*sign>=margin then break end
 		local before=dy>0 and low or high
 		o=row[before] and step(i,before,row[before],-sign,0)
 		j=before
@@ -1603,16 +1627,19 @@ local function corridor(a,dst,more,wait)
 		amin[k],amax[k]=l,h
 		if not more() then wait() end
 	end
+	local pinned=ctx.hold
 	local function point(x,y)
 		if swap then return y*SS,x*SS end
 		return x*SS,y*SS
 	end
 	return function(x,y,o)
+		if not pinned then return end
 		x,y=x/SS,y/SS
 		if swap then x,y=y,x end
 		local i=floor(x)
 		if not lo[i] or y<lo[i] or y>=hi[i] or o~=ords[i][floor(y)] then return end
 		local endD=(U-x)*sign
+		if truncated and (i==last or endD<=2) then return end
 		if i==last or y-V>=amin[i]*endD and y-V<=amax[i]*endD then
 			local tx,ty=point(U,V); return tx,ty,tx,ty
 		end
@@ -1667,9 +1694,50 @@ local function corridor(a,dst,more,wait)
 	end
 end
 
-function T.LegCorridor(c,p,q,more,wait)
-	local u,v=q.u or q.x/SS,q.v or q.y/SS
-	return corridor({c=c,x=p.x,y=p.y},{u=u,v=v,ix=floor(u),iy=floor(v),n=1,q.o},more,wait)
+local CORRIDOR_SPAN,CHUNK_AHEAD,CHUNK_BACK,CHUNK_APRON=96,32,8,16
+local function marchPoint(c,d,hold,px,py,po,qx,qy,dx,dy,more,wait)
+	local R=ray(hold)
+	R.n,R.set[1],R.wn=1,po,0
+	send(R,c,d,px,py,floor(px),floor(py),qx,qy,floor(qx),floor(qy),false)
+	if dx and dy then R.dx,R.dy=dx,dy end
+	local s
+	repeat
+		s=march(R,more)
+		if s==nil then wait() end
+	until s~=nil
+	if s and R.n==1 then return R.set[1],R.ix,R.iy end
+end
+function T.LegCorridor(c,p,q,more,wait,near)
+	local pu,pv=p.u or p.x/SS,p.v or p.y/SS
+	local qu,qv=q.u or q.x/SS,q.v or q.y/SS
+	local span=math.max(abs(floor(qu)-floor(pu)),abs(floor(qv)-floor(pv)))
+	if span>CORRIDOR_SPAN and near and p.o then
+		local d=T.Maps[c]
+		if not d then return end
+		local dx,dy=qu-pu,qv-pv
+		local len2=dx*dx+dy*dy
+		if len2<=0 then return end
+		local t=((near.x/SS-pu)*dx+(near.y/SS-pv)*dy)/len2
+		if t<0 then t=0 elseif t>1 then t=1 end
+		local len=sqrt(len2)
+		local t0=math.max(0,t-CHUNK_BACK/len)
+		local t1=math.min(1,t+CHUNK_AHEAD/len)
+		local hold={}
+		local su,sv,so=pu,pv,p.o
+		if t0>0 then
+			su,sv=pu+dx*t0,pv+dy*t0
+			so=marchPoint(c,d,hold,pu,pv,p.o,su,sv,dx,dy,more,wait)
+			if not so then return end
+		end
+		local eu,ev,eo,eix,eiy=qu,qv,q.o,floor(qu),floor(qv)
+		if t1<1 then
+			eu,ev=pu+dx*t1,pv+dy*t1
+			eo,eix,eiy=marchPoint(c,d,hold,su,sv,so,eu,ev,dx,dy,more,wait)
+			if not eo then return end
+		end
+		return corridor({c=c,x=su*SS,y=sv*SS},{u=eu,v=ev,ix=eix,iy=eiy,dx=dx,dy=dy,n=1,eo},more,wait,CHUNK_APRON,t1<1)
+	end
+	return corridor({c=c,x=p.x,y=p.y},{u=qu,v=qv,ix=floor(qu),iy=floor(qv),n=1,q.o},more,wait)
 end
 -- Preserve the marched direction as well as the receiving sample and
 -- surfaces. A projected join alone can round to the wrong side of its corner.
@@ -1681,6 +1749,27 @@ local function proof(dst,R)
 end
 function T.Corridor(here,dst,more,wait)
 	if dst.n then
+		local X,Y=here.x/SS,here.y/SS
+		local span=math.max(abs(dst.ix-floor(X)),abs(dst.iy-floor(Y)))
+		if span>CORRIDOR_SPAN and here.o then
+			local d=T.Maps[here.c]
+			if not d then return end
+			local dx,dy=dst.dx or dst.u-X,dst.dy or dst.v-Y
+			local swap=abs(dst.u-X)<abs(dst.v-Y)
+			local a0,b0,dm=swap and Y or X,swap and dst.v or dst.u,swap and dy or dx
+			local sign=b0>=a0 and 1 or -1
+			if dm*sign>0 then
+				local endCol=floor(a0)+sign*CHUNK_AHEAD
+				local f=(endCol+0.5-a0)/dm
+				if f>0 and f<1 then
+					local eu,ev=X+dx*f,Y+dy*f
+					local eo,eix,eiy=marchPoint(here.c,d,{},X,Y,here.o,eu,ev,dx,dy,more,wait)
+					if eo then
+						return corridor(here,{u=eu,v=ev,ix=eix,iy=eiy,dx=dx,dy=dy,n=1,eo},more,wait,CHUNK_APRON,true)
+					end
+				end
+			end
+		end
 		return corridor(here,dst,more,wait)
 	end
 end
@@ -1702,7 +1791,7 @@ function T.Sight(a, b, more)
 		if n == 0 then return false, "nowhere" end
 		local u, v = b.u or b.x / SS, b.v or b.y / SS
 		R.n, R.w[1], R.wn = n, b.o, b.o and 1 or 0
-		send(R, a.c, d, X, Y, ix, iy, u, v, floor(u), floor(v), true)
+		send(R, a.c, d, X, Y, ix, iy, u, v, floor(u), floor(v), "swim")
 		S.sent = true
 	end
 	local s = march(R, more)
@@ -1713,7 +1802,8 @@ end
 
 local F = { hold = {}, set = {}, lx = {}, ly = {}, lt = {}, la = {}, ln = {}, ls = {}, water = {},
 	phase = false, p = false, q = false, c = false, ax = false, ay = false, az = false, ao = false, d = false, n = 0, X = 0, Y = 0,
-	ix = 0, iy = 0, pu = 0, pv = 0, eu = 0, ev = 0, k = 0, last = 0, t = 0, vx = false, vy = false }
+	ix = 0, iy = 0, pu = 0, pv = 0, eu = 0, ev = 0, k = 0, last = 0, t = 0, vx = false, vy = false,
+	legP = false, legQ = false, legC = false, legD = false, legSwim = 0 }
 -- the leg's sample k written down: where it is and the surfaces the leg walks there
 local function note(k, L)
 	F.lx[k], F.ly[k] = L.ix, L.iy
@@ -1744,7 +1834,26 @@ function T.Furthest(a, p, q, more)
 				F.phase = false
 				return false, "nowhere"
 			end
-			F.d, F.n, F.X, F.Y, F.ix, F.iy, F.phase = d, n, X, Y, ix, iy, "from"
+			F.d, F.n, F.X, F.Y, F.ix, F.iy = d, n, X, Y, ix, iy
+			if F.legP == p and F.legQ == q and F.legC == a.c and F.legD == d then
+				F.k, F.t, F.vx, F.vy, F.phase = F.last, F.lt[F.last], false, false, "aim"
+			elseif q.o then
+				local qu, qv = q.u or q.x / SS, q.v or q.y / SS
+				for x = 1, n do R.set[x] = F.set[x] end
+				R.n, R.w[1], R.wn = n, q.o, 1
+				send(R, a.c, d, X, Y, ix, iy, qu, qv, floor(qu), floor(qv), "swim")
+				F.phase = "direct"
+			else
+				F.phase = "from"
+			end
+		elseif phase == "direct" then
+			local s = march(R, more)
+			if s == nil then return nil end
+			if s then
+				F.phase = false
+				return 1, nil, nil, R.swim * SS
+			end
+			F.phase = "from"
 		elseif phase == "from" then
 			-- the leg, from p on its surface (any of its sample's when it names none) to q on its own
 			local pu, pv, qu, qv = p.u or p.x / SS, p.v or p.y / SS, q.u or q.x / SS, q.v or q.y / SS
@@ -1757,7 +1866,7 @@ function T.Furthest(a, p, q, more)
 				L.n = standing(t, cellOf(floor(ix / 4), floor(iy / 4)), (ix % 4) * 4 + iy % 4, nil, L.set)
 			end
 			L.w[1], L.wn = q.o, q.o and 1 or 0
-			send(L, a.c, F.d, pu, pv, ix, iy, qu, qv, floor(qu), floor(qv), true)
+			send(L, a.c, F.d, pu, pv, ix, iy, qu, qv, floor(qu), floor(qv), "swim")
 			F.pu, F.pv, F.eu, F.ev, F.k, F.phase = pu, pv, qu - pu, qv - pv, 0, "leg"
 		elseif phase == "leg" then
 			-- walked a sample at a time: each sample's surfaces written down, and how far along the leg it is left
@@ -1773,6 +1882,7 @@ function T.Furthest(a, p, q, more)
 			else
 				if s then note(k, L) end
 				F.lt[k], F.last = L.tt, k
+				F.legP, F.legQ, F.legC, F.legD, F.legSwim = p, q, a.c, F.d, L.swim
 				F.t, F.vx, F.vy, F.phase = L.tt, false, false, "aim"
 			end
 		elseif phase == "aim" then
@@ -1784,7 +1894,7 @@ function T.Furthest(a, p, q, more)
 			R.n, R.wn = F.n, F.ln[k]
 			for x = 1, R.wn do R.w[x] = F.ls[F.la[k] + x] end
 			local hx, hy = F.pu + F.eu * t, F.pv + F.ev * t
-			send(R, a.c, F.d, F.X, F.Y, F.ix, F.iy, hx, hy, F.lx[k], F.ly[k], true)
+			send(R, a.c, F.d, F.X, F.Y, F.ix, F.iy, hx, hy, F.lx[k], F.ly[k], "swim")
 			if F.vx then R.dx, R.dy = F.vx - F.X, F.vy - F.Y end
 			F.phase = "look"
 		else
@@ -1795,11 +1905,11 @@ function T.Furthest(a, p, q, more)
 				local k, t = F.k, F.t
 				local untilHere = F.water[k]
 				local start = k > 0 and F.lt[k - 1] or 0
-				local after = k == F.last and L.swim or F.water[k + 1]
+				local after = k == F.last and F.legSwim or F.water[k + 1]
 				if after and after > untilHere then
 					untilHere = untilHere + (t - start) * sqrt(F.eu * F.eu + F.ev * F.ev)
 				end
-				local water = (R.swim + math.max(0, L.swim - untilHere)) * SS
+				local water = (R.swim + math.max(0, F.legSwim - untilHere)) * SS
 				return t, F.vx and F.vx * SS or nil, F.vy and F.vy * SS or nil, water
 			end
 			-- turned back to the nearer end of the edge that stopped it: where the line from a through that end

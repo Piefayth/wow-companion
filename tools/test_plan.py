@@ -262,6 +262,23 @@ def main():
     legs = plan(inside, place(mid, 10, 80), set())
     check("6 inside one instance: %s" % [l.kind for l in legs], [l.kind for l in legs] == ["walk"] and abs(float(legs[0].at) - 10) < 1e-6)
 
+    # 7: changing speed evicts the superseded speed bucket instead of accumulating unbounded walk caches
+    evicted = lua.eval("""function()
+        local T = WC.Travel
+        local kept = {}
+        local a, b = { c = 1, x = 0, y = 0 }, { c = 1, x = 100, y = 0 }
+        local j1 = T.Plan(a, b, 0, function() return false end, { run = 7, swim = 4.72 }, kept, "test")
+        while not j1.Step(function() return true end) do end
+        local w1 = kept.walks
+        local j2 = T.Plan(a, b, 0, function() return false end, { run = 11.2, swim = 4.72 }, kept, "test")
+        while not j2.Step(function() return true end) do end
+        local w2 = kept.walks
+        local n = 0
+        for k in pairs(kept) do if k ~= "all" and k ~= "measured" and k ~= "speed" and k ~= "walks" then n = n + 1 end end
+        return w1 ~= nil and w2 ~= nil and w1 ~= w2 and n == 0
+    end""")()
+    check("7 speed change evicts superseded walk cache bucket", bool(evicted))
+
     for f in FAILS[:20]:
         print("FAIL", f)
     if FAILS:
