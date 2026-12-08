@@ -3897,6 +3897,51 @@ function M.name(place)
 	return place.name or "List"
 end
 
+-- Going in or across (player/research/compendium-breadcrumb-audit-2026-12-08.md, rules 1 and 2, the
+-- player's pick of 2026-12-08). A level is a part of the page it is opened from: a thing's level (what
+-- it gives, how we know, taught by, a way's list, Credits), a section's "All n", the Prices, the Map.
+local LEVEL_KEYS = { known = true, learnhow = true, teachers = true, questknown = true, credits = true }
+function M.isLevel(place)
+	if place.kind == "chart" or place.kind == "map" then return true end
+	if place.kind == "list" then return place.set == "section" end
+	if place.kind ~= "thing" then return false end
+	local side = place.key:match("^(%a+):")
+	return side ~= nil and (LEVEL_KEYS[side] or M.LEVEL_SIDE[side] or M.GET_SIDE[side]) ~= nil
+end
+-- a place's own path, its parents from Home (not itself): a zone's Home > Zones, its quests' and
+-- haul's Home > Zones > the zone, a profession's line Home > Professions, its trainers Home >
+-- Profession trainers, Home's doors and a record Home alone (no parent is invented)
+function M.pathOf(place)
+	local home = P.home()
+	if place.kind == "home" then return {} end
+	if place.kind == "list" then
+		local zones = P.list("zones", nil, "Zones")
+		if place.set == "zone" then return { home, zones } end
+		if place.set == "zonequests" or place.set == "haulhere" then
+			return { home, zones, P.list("zone", place.arg, zoneName(place.arg)) }
+		end
+		if place.set == "recipes" and place.arg then return { home, P.list("recipes", nil, "Professions") } end
+		if place.set == "profession" then
+			local pick = FX.pick("profession")
+			return { home, P.list("pick", "profession", pick and pick.name or "Profession trainers") }
+		end
+	end
+	return { home }
+end
+-- a door from the page shown to a place: "in" (the trail grows) from Home, to a level of the page,
+-- from a List (not a section's) to a row of it, from a Map of a List to its pins, and to a List from
+-- its own parent; else "across" (a new trail at the place's own path)
+function M.door(from, to)
+	if from.kind == "home" or M.isLevel(to) then return "in" end
+	if to.kind == "list" then
+		local path = M.pathOf(to)
+		return path[#path] and path[#path].id == from.id and "in" or "across"
+	end
+	local list = from.kind == "map" and from.from and from.from.place or from
+	if list.kind == "home" or (list.kind == "list" and not M.isLevel(list)) then return "in" end
+	return "across"
+end
+
 
 function M.rowsOf(e)
 	local ent = nav:Top()

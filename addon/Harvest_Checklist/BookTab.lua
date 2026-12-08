@@ -13,7 +13,10 @@
 -- one section of a thing, "All 23 wares"); a Thing (one thing's page: what
 -- it does for you, what it gives, what it takes, what is still unknown; an NPC or object Harvest saw,
 -- an item, a quest); and the Map. The stack is the one truth: the trail along the top is its names
--- (the middle folded into "..." when it does not fit), the foot names where circle goes ("Nearby",
+-- since the last door that went across (to an NPC's zone, another record: a new trail at that
+-- place's own path, Home > Zones > Durotar, and the back arrow then naming where it goes, "< Grull";
+-- player/research/compendium-breadcrumb-audit-2026-12-08.md, option B)
+-- (the middle folded into "n more" when it does not fit), the foot names where circle goes ("Nearby",
 -- never "Back"), and each entry keeps its filter, the thing its cursor was on (by identity, never a
 -- row number) and its scroll, so a pop puts the page back as it was left.
 -- A list holds two things only: headings (small gold capitals over a line, never a stop, never
@@ -753,22 +756,35 @@ local function makeHead(i)
 	return f
 end
 
--- the trail's crumbs as the stack says, folded when they do not fit (Nav.Fold)
-local function drawTrail()
-	local names, at = {}, {}
-	local first = 1
-	for i = 1, nav:Depth() do if nav:Entry(i).place.kind == "tool" then first = i end end
-	for i = first, nav:Depth() do
-		local place = nav:Entry(i).place
-		if place.kind == "tool" then
-			for _, t in ipairs(place.from.trail) do names[#names + 1], at[#names + 1] = t, i end
-		else
-			names[#names + 1], at[#names + 1] = M.name(place), i
-			local item = place.kind == "thing" and tonumber(place.key:match("^item:(%d+)$"))
-			local colour = item and ITEM_QUALITY_COLORS[R.ItemQuality(item) or -1]
-			if colour then names[#names] = colour.hex .. names[#names] .. "|r" end
-		end
+-- a place's name on the trail: an item's in its quality's colour
+local function trailName(place)
+	local name = M.name(place)
+	local item = place.kind == "thing" and tonumber(place.key:match("^item:(%d+)$"))
+	local colour = item and ITEM_QUALITY_COLORS[R.ItemQuality(item) or -1]
+	return colour and (colour.hex .. name .. "|r") or name
+end
+-- the back control: the arrow, and the name of where it goes when the trail does not show it (back
+-- leaves the run, Nav.BackLeaves: "< Grull", the breadcrumb audit's rule 4), at most BACK_NAME wide
+local BACK_NAME = 140
+local function drawBack(name)
+	UI.backText:SetWidth(0)
+	UI.backText:SetText(name or "")
+	UI.backText:SetShown(name ~= nil)
+	local w = 24
+	if name then
+		local tw = math.min(BACK_NAME, UI.backText:GetStringWidth())
+		UI.backText:SetWidth(tw)
+		w = w + tw + 2
 	end
+	UI.back:SetWidth(w)
+end
+-- the trail's crumbs, the run's (Nav.Crumbs: going across starts a new trail at the place's own
+-- path), folded when they do not fit (Nav.Fold); a path crumb not on the stack opens its place across
+local function drawTrail()
+	local list = WC.Nav.Crumbs(nav, trailName)
+	local names, at = {}, {}
+	for i, c in ipairs(list) do names[i], at[i] = c.text, c.at or c.place.id end
+	local backName = UI.back:IsShown() and WC.Nav.BackLeaves(nav) and trailName(nav:Under().place) or nil
 	local indRoom = UI.indicators and UI.indicators:Draw() or 0
 	local startX = PAD + indRoom
 	-- laid out again only when its words, its room or the back button changed: a draw that leaves
@@ -781,14 +797,21 @@ local function drawTrail()
 	end
 	local countW = (count or "") ~= "" and (UI.count:GetStringWidth() + 12) or 0
 	local backW = UI.back:IsShown() and 24 or 0
+	if backName then
+		UI.measure:SetFontObject(S.FONT.caption)
+		UI.measure:SetText(backName)
+		backW = 24 + math.min(BACK_NAME, UI.measure:GetStringWidth()) + 14
+	end
 	local room = UI.trail:GetWidth() - (WC.Mouse() and not UI.homeRoom and 26 or 0) - startX - backW - S.HEAD_END - countW - 16
 	local key = table.concat(names, "\1") .. "\2" .. table.concat(at, ",") .. "\2" .. startX .. "\2" .. room .. "\2" .. tostring(UI.back:IsShown())
+		.. "\2" .. (backName or "")
 	if key == UI.trailKey then return end
 	UI.trailKey = key
 	UI.back:ClearAllPoints()
 	UI.back:SetPoint("LEFT", UI.trail, "LEFT", startX - 6, 0)
+	drawBack(backName)
 	local measure = UI.measure
-	local crumbs = WC.Nav.Fold(names, function(texts)
+	local crumbs = WC.Nav.Fold(list, function(texts)
 		local w = 0
 		for i, t in ipairs(texts) do
 			measure:SetFontObject(i == #texts and S.FONT.title or S.FONT.caption)
@@ -809,7 +832,9 @@ local function drawTrail()
 				b.text:SetPoint("LEFT")
 				b.text:SetWordWrap(false)
 				b.sep = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.caption)
-				b:SetScript("OnClick", function(self) if self.at then UI.popTo(self.at) end end)
+				b:SetScript("OnClick", function(self)
+					if self.at then UI.popTo(self.at) elseif self.place then UI.push(self.place, true) end
+				end)
 				S.Hover(b)
 				UI.crumbs[i] = b
 			end
@@ -821,7 +846,8 @@ local function drawTrail()
 			local drop = last and S.HeadLine() or S.HeadLine(S.SIZE.caption)
 			b.text:ClearAllPoints()
 			b.text:SetPoint("LEFT", 0, drop)
-			b.at = (not last) and c.at and at[c.at] or nil
+			b.at = (not last) and c.at or nil
+			b.place = (not last) and c.place or nil
 			local w = math.max(8, b.text:GetStringWidth())
 			if last and maxRight > 0 and x + w > maxRight then
 				w = math.max(20, maxRight - x)
@@ -1951,11 +1977,13 @@ end
 C.BookSlide = UI.slider -- the window test steps it
 
 -- Moving through places -------------------------------------------------------------------------
--- the top entry's memory kept (its scroll), then a push: the place cross names
-function UI.push(place)
+-- the top entry's memory kept (its scroll), then a push: the place cross names, going in or across
+-- (M.door; across forced: a path crumb's), across starting a new trail at the place's own path
+function UI.push(place, across)
 	nav:Top().scroll = UI.vscroll
 	local depth = nav:Depth()
-	nav:Push(place)
+	across = across or M.door(nav:Top().place, place) == "across"
+	nav:Push(place, across and { across = true, path = M.pathOf(place) } or nil)
 	FX.done(true)
 	UI.restoreScroll = nav:Depth() <= depth and nav:Top().scroll or 0
 	if nav:Depth() <= depth then nav:Top().reorder = true end
@@ -2444,7 +2472,13 @@ local function build(p)
 	UI.back:SetSize(24, 24)
 	UI.back:SetPoint("LEFT", UI.trail, "LEFT", PAD + UI.indicators:Room() - 6, 0)
 	local lt = UI.back:CreateTexture(nil, "ARTWORK")
-	lt:SetAllPoints()
+	lt:SetSize(24, 24)
+	lt:SetPoint("LEFT")
+	-- the name of where back goes, when the trail does not show it (drawBack)
+	UI.backText = UI.back:CreateFontString(nil, "OVERLAY", S.FONT.caption)
+	UI.backText:SetPoint("LEFT", lt, "RIGHT", 2, S.HeadLine(S.SIZE.caption))
+	UI.backText:SetWordWrap(false)
+	UI.backText:Hide()
 	lt:SetAtlas("common-icon-backarrow")
 	lt:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3])
 	S.Hover(UI.back)
@@ -2845,7 +2879,10 @@ C.BookModes[#C.BookModes + 1] = { home = true }
 -- back to the tool's tab
 function C.OpenFrom(from, key)
 	nav:Reset()
-	nav:Push(P.tool(from))
+	-- across: the trail is the tool's own (its words, the last the tool's place: M.name), then the thing
+	local path = {}
+	for i = 1, #from.trail - 1 do path[i] = from.trail[i] end
+	nav:Push(P.tool(from), { across = true, path = path })
 	nav:Push(P.thing(key))
 	UI.restoreScroll = 0
 	local Comp = Src.Companion()

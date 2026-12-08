@@ -187,12 +187,13 @@ local function want(it)
 	-- an area alone is drawn as the area, no pin at its middle; a roaming one's icon on a patch
 	return it.placed.weak and 1 or 0
 end
--- the trail says the stack: each place's name, the last in the title face (the tool pages' header), folded only into "..."
+-- the trail says the stack's run (Nav.Crumbs: going across starts a new trail at the place's own
+-- path): each place's name, the last in the title face (the tool pages' header), folded only into "n more"
 local function trail(where)
 	local got = {}
 	for _, b in ipairs(UI.crumbs) do if b.shown then got[#got + 1] = b.text.text end end
 	local names = {}
-	for i = 1, nav:Depth() do names[i] = M.name(nav:Entry(i).place) end
+	for i, c in ipairs(WC.Nav.Crumbs(nav, M.name)) do names[i] = c.text end
 	if nav:Depth() == 1 then
 		-- Home's header is its name alone, no way back
 		if #got ~= 1 or got[1] ~= names[1] then problem("%s: Home's header says %s", where, table.concat(got, " > ")) end
