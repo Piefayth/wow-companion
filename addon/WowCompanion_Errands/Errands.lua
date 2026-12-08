@@ -686,6 +686,19 @@ local function followOn(after)
 	local e = next or first
 	if e then E.Aim(e) else store().following = nil end
 end
+-- a plan's active open step: the aimed step if it is still open in this plan, else its first open step
+-- withWhere: when true, require E.Where(e) (for arrow / navigation destinations)
+function E.CurrentStep(plan, withWhere)
+	local aimed = store().aimed
+	local first
+	for _, e in ipairs(E.Plan(plan)) do
+		if not e.doneAt and (not withWhere or E.Where(e)) then
+			if aimed and e.id == aimed then return e end
+			first = first or e
+		end
+	end
+	return first
+end
 
 -- completing ---------------------------------------------------------------------------
 local function openStep(plan)
@@ -872,19 +885,24 @@ function E.PostOffer(e, read, retry)
 		end }, words
 end
 -- Read only the selected order. Build the action from live listings, never from a scan.
-local reading = {}
 function E.BuyOffer(e, w, opts, read, retry)
 	local t, id, n, cap = WC.Trade, w.id, opts.units, opts.limit
 	if InCombatLockdown() or not WC.Market.Open() then return nil, "At the auction house only" end
 	local l = t.FreshItem(id, 60)
-	local unread = l and not l.commodity and l.rows[1] and l.rows[1].auctionID and not t.Listed(l.rows[1].auctionID)
+	local target
+	if l and not l.commodity then
+		for _, r in ipairs(l.rows) do
+			if not r.mine and r.auctionID and r.each and r.each > 0 then target = r break end
+		end
+	end
+	local check = target or (l and not l.commodity and l.rows[1])
+	local unread = check and check.auctionID and not t.Listed(check.auctionID) or false
 	if not l or l.partial or unread or t.FailedItem(id) then
 		if (t.FailedItem(id) or l and l.partial and not t.LookingItem(id)) and not retry then
 			return { words = "Retry listings", fn = function() E.PressOf(e, true, true) end }, "No complete answer"
 		end
-		if read and not reading[id] and not t.LookingItem(id) then
-			reading[id] = true
-			t.LookItem(id, function() reading[id] = nil; WC.Send("AH_LOOK", id) end)
+		if read and not t.LookingItem(id) then
+			t.LookItem(id, function() WC.Send("AH_LOOK", id) end)
 		end
 		return nil, "Checking price"
 	end
@@ -901,12 +919,7 @@ function E.BuyOffer(e, w, opts, read, retry)
 		if pending and pending.state ~= "priced" then return nil, pending.state == "sent" and "Buying" or "Waiting for quote" end
 		total = quote or cost
 	else
-		for _, r in ipairs(l.rows) do
-			if not r.mine and r.auctionID and r.each and r.each > 0 then
-				auction, total, link = r.auctionID, r.each, r.link
-				break
-			end
-		end
+		if target then auction, total, link = target.auctionID, target.each, target.link end
 		if not auction then return nil, "No buyout listed" end
 		n = 1
 	end
@@ -936,18 +949,20 @@ function E.PressOf(e, read, retry)
 	return { words = e.press.label or "Do it", secure = true, macro = e.press.macro, before = function() E.Pressing(e) end,
 		hold = e.done.bought and WC.HOLD or nil }
 end
-function E.CanPress(e)
-	if (e.done.posted or e.done.bought) and InCombatLockdown() then return false, "Fight" end
+function E.CanPress(e, read, retry)
+	if e.doneAt then return false end
+	if (e.done.posted or e.done.bought or e.done.scanned or e.press) and InCombatLockdown() then return false, "Fight" end
 	if (e.done.posted or e.done.bought or e.done.scanned) and not WC.Market.Open() then return false, "Not here" end
 	if e.place and e.place.nearest == "mailbox" and not WC.Mail.Open() then return false, "Not here" end
-	local press, why = E.PressOf(e)
-	if press then return true end
+	local press, why = E.PressOf(e, read, retry)
+	if press then return true, nil, press, why end
 	if not why or why == "" then return false end
-	if why:find("^0 of ") then return false, "None under cap" end
-	if why:find("^Checking") then return false, "Checking" end
-	if why:find(" - ") then return false, why:match(" - (.+)$") end
-	if #why > 20 then return false, "Can't act" end
-	return false, why
+	local cant = why
+	if why:find("^0 of ") then cant = "None under cap"
+	elseif why:find("^Checking") then cant = "Checking"
+	elseif why:find(" - ") then cant = why:match(" - (.+)$")
+	elseif #why > 20 then cant = "Can't act" end
+	return false, cant, nil, why
 end
 -- an errand's press about to run its macro (its step's button, ErrandsRoute.lua): the auction
 -- house's press it makes is the errand's (WC.Trade.By), and a failure kept from its last press goes

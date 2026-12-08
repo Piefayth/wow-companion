@@ -155,7 +155,7 @@ function FX.zoneOf(map, x, y, cache)
 	if not (map and map > 0 and x and y) then return nil end
 	local wide = FX.wide(map)
 	if not wide then return nil, wide == nil end
-	local key = x * 100000 + y
+	local key = math.floor(x) * 100000 + math.floor(y)
 	cache = cache or zoneAt
 	local at = cache[map] or {}
 	cache[map] = at
@@ -1146,6 +1146,8 @@ end
 -- this creature on this map can invalidate its stationary geometry.
 function C.RestoreBook(b, prepared, zones)
 	book, places, zoneAt = b, prepared, zones
+	stale, restale, queued, queue, qHead, qTail, job = {}, {}, {}, {}, 1, 0, nil
+	heats, objectSpots, rowSaid, changed, touched, listDirty = {}, {}, {}, {}, {}, true
 	FX.ans, FX.nearestMemo = {}, nil
 	for _, set in ipairs({book.npcs, book.objects}) do for _, e in pairs(set) do FX.mark(e) end end
 end

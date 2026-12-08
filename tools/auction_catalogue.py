@@ -4,13 +4,31 @@ Each block belongs to just that scan. The client checks the merged times and eac
 own history before using historical measures, and verifies order against the current names.
 """
 import base64
+import hashlib
 from pathlib import Path
+import re
 import zlib
 from lupa import lua51
 
 
+def contract(addon):
+    folder = Path(addon)
+    h = hashlib.sha256()
+    market, n = re.subn(r'(CATALOGUE_FORMAT = ")[0-9a-f]{64}(")', r'\1VERSION\2',
+                        (folder / "WowCompanion_Market/Market.lua").read_text(encoding="utf-8-sig"))
+    assert n == 1, "CATALOGUE_FORMAT digest missing in Market.lua"
+    h.update(market.encode() + b"\0")
+    for rel in ("WowCompanion_Market/Stats.lua", "WowCompanion_Bags/AuctionBuy.lua"):
+        h.update((folder / rel).read_text(encoding="utf-8-sig").encode() + b"\0")
+    h.update(Path(__file__).read_text(encoding="utf-8-sig").encode() + b"\0")
+    return h.hexdigest()
+
+
 def catalogue(api, saved, addon):
     folder = Path(addon)
+    stamp = contract(folder)
+    assert stamp in (folder / "WowCompanion_Market/Market.lua").read_text(encoding="utf-8-sig"), \
+        "catalogue contract changed; update CATALOGUE_FORMAT in Market.lua"
     def load(name):
         L.execute((folder / name).read_text(encoding="utf-8-sig"))
     L = lua51.LuaRuntime(unpack_returned_tuples=True)
@@ -30,12 +48,13 @@ def catalogue(api, saved, addon):
         return '"'+base64.b64encode(zlib.compress(t.encode("ascii"), 4)).decode("ascii")+'"'
     g=L.globals()
     g.COMPRESS=pack
+    g.STAMP=stamp
     return L.execute("""local out={}; local B,M=WC.AuctionBuy,WC.Market
         for h,a in pairs(WowCompanionMarketAPI.houses) do
             local hist=WowCompanionMarketDB.history and WowCompanionMarketDB.history[h]
             local own=hist and hist.items or {}
             local c,ids={},{};for id in pairs(a.scan.items) do ids[#ids+1]=id end;table.sort(ids)
-            local t={} ;out[#out+1]="do local a=WowCompanionMarketAPI.houses."..h.." a.catalogue={version=1,times={"..table.concat(M.Times(h),",").."},blocks={"
+            out[#out+1]="do local a=WowCompanionMarketAPI.houses."..h.." a.catalogue={format=\\""..STAMP.."\\",times={"..table.concat(M.Times(h),",").."},blocks={"
             local lines,n={},0
             local function flush() if #lines>0 then out[#out+1]=COMPRESS(table.concat(lines,"\\n"))..",";lines={};n=0 end end
             local function num(v) return v and ("%.17g"):format(v) or "" end
@@ -44,7 +63,7 @@ def catalogue(api, saved, addon):
                 if WowCompanionItems then local z,_,l=WowCompanionItems.Get(id);name,level=z,l end
                 local it={id=id,up=up,low=low,normal=e and e.normal,perDay=e and e.perDay,name=name,level=level}
                 if up>0 then c[#c+1]=it end
-                local line=table.concat({id,up,num(low),num(it.normal),num(it.perDay),own[id] or ""},"\\t")
+                local line=table.concat({id,up,num(low),num(it.normal),num(it.perDay),num(e and e.days),num(e and e.sold),num(e and e.gone),own[id] or ""},"\\t")
                 if n+#line+1>48000 then flush() end
                 lines[#lines+1]=line;n=n+#line+1
             end

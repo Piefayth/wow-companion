@@ -314,10 +314,14 @@ function inbox.items()
 	local E = WC.Errands
 	if E and E.List then
 		for _, e in ipairs(E.List()) do
-			if e.place and e.place.nearest == "mailbox" and E.PressOf(e) then
-				out[#out + 1] = { key = "errand:" .. e.id, name = e.text or "A step", press = E.PressOf(e), mouseOpen = inspect, mouseToken = e.id, cant = select(2, E.CanPress(e)),
-					detail = E.FailedWords(e),
-					icon = [[Interface\Icons\INV_Misc_Note_01]], label = #out == 0 and "ERRANDS" or nil, e = e }
+			if not e.doneAt and e.place and e.place.nearest == "mailbox" then
+				local can, why, press = E.CanPress(e)
+				if can and not press then press = E.PressOf(e) end
+				if press or (why and e.press) then
+					out[#out + 1] = { key = "errand:" .. e.id, name = e.text or "A step", press = press, mouseOpen = inspect, mouseToken = e.id, cant = why,
+						detail = E.FailedWords(e),
+						icon = [[Interface\Icons\INV_Misc_Note_01]], label = #out == 0 and "ERRANDS" or nil, e = e }
+				end
 			end
 		end
 	end

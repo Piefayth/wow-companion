@@ -148,7 +148,10 @@ local function drawTracker()
 	local list, at, planShown = {}, {}, {}
 	for _, e in ipairs(E.List()) do
 		if not e.plan or not planShown[e.plan] then
-			if e.plan then planShown[e.plan] = true end
+			if e.plan then
+				planShown[e.plan] = true
+				e = (E.CurrentStep and E.CurrentStep(e.plan)) or e
+			end
 			list[#list + 1] = e
 			at[e] = #list
 		end

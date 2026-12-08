@@ -524,6 +524,37 @@ def scenarios():
           and "69c x40" in got[0])
     check("read, closed: nothing sent", calls(S).count("SendSearchQuery") == 2 and not violations(S))
 
+    # Looking / LookingItem stay true while loading, queued, and browsing equipment; Listed tracks
+    # per-visit auctions and is invalidated by Stale() and newer searches; Read/Live merge equipment versions
+    lua, S = fresh_world()
+    g = lua.globals()
+    g.HELD_DATA[2672] = False
+    S.look(2672)
+    check("looking: true while waiting on item data load", S.m.Looking(2672) is True)
+    g.S_release(2672)
+    S.look(2318)
+    check("looking: true while queued behind another query", S.m.Looking(2318) is True)
+    S.commodity(2672, lua.table(lua.table(50, 1)), True)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2672)
+    S.commodity(2318, lua.table(lua.table(60, 1)), True)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2318)
+    check("looking: false once ended", S.m.Looking(2672) is False and S.m.Looking(2318) is False)
+
+    # equipment browse: LookingItem is true during initial browse; Read & Live merge all versions; Listed prunes on Stale
+    lua, S = fresh_world()
+    S.listings(11970, lua.table(lua.table(2099, 5), lua.table(1990, 9), lua.table(1500)), True)
+    got = []
+    S.read(lua.table(11970), lambda t: got.append(t))
+    check("lookingItem: true during equipment browse", S.m.LookingItem(11970) is True)
+    S.browse(lua.table(lua.table(11970, 1, 2099, 5), lua.table(11970, 1, 1990, 9), lua.table(11970, 1, 1500)), True)
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    for suffix in (5, 9, 0):
+        S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=11970, itemLevel=0, itemSuffix=suffix))
+    check("read/live: equipment merges suffixed versions", len(got) == 1 and "1500c" in got[0] and "1990c" in got[0] and "2099c" in got[0])
+    check("listed: auction recorded after item search", S.m.Listed(1) is not None)
+    S.m.Stale(11970)
+    check("listed: Stale atomically clears listed entries for the item", S.m.Listed(1) is None)
+
 
 def schedule(rng):
     lua, S = fresh_world()

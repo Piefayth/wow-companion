@@ -121,9 +121,13 @@ pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
         settings = settings.text("mic", mic);
     }
     settings = settings.texts("engines", running.engines).texts("mics", mics.to_vec());
-    const CLI_KEYS: [&str; 6] = [
-        "agent_cli_main", "agent_cli_l1", "agent_cli_l2",
-        "agent_cli_r1", "agent_cli_r2", "agent_cli_quick",
+    const ENGINE_KEYS: [(&str, &str); 6] = [
+        ("agent_cli_main", "agent_label_main"),
+        ("agent_cli_l1", "agent_label_l1"),
+        ("agent_cli_l2", "agent_label_l2"),
+        ("agent_cli_r1", "agent_label_r1"),
+        ("agent_cli_r2", "agent_label_r2"),
+        ("agent_cli_quick", "agent_label_quick"),
     ];
     let file = Settings::load();
     for (_, key, _) in NAMES {
@@ -131,9 +135,12 @@ pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
             settings = settings.text(key, name);
         }
     }
-    for key in CLI_KEYS {
-        if let Some(cli) = file.get(key) {
-            settings = settings.text(key, cli);
+    for (cli_key, label_key) in ENGINE_KEYS {
+        if let Some(cli) = file.get(cli_key) {
+            settings = settings.text(cli_key, cli);
+            if let Some(label) = crate::agent::engine::label(cli) {
+                settings = settings.text(label_key, label);
+            }
         }
     }
     let mut msg = Msg::new("status").flag("mic", mic).msg("settings", settings);

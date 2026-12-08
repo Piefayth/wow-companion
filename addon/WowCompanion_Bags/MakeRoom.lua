@@ -11,7 +11,7 @@ local function each(item)
   if not price then return select(11, C_Item.GetItemInfo(item)) or 0 end
   local sell = price.vendor(item) or 0
   local ah = price.auction(item)
-  return math.max(sell, ah and math.floor(ah * (1 - WC.BagsEval.Cut())) or 0)
+  return math.max(sell, ah and WC.House.Pays(ah, WC.Market and WC.Market.Open and WC.Market.Open() or nil) or 0)
 end
 local function money(c) return C_CurrencyInfo and C_CurrencyInfo.GetCoinText and C_CurrencyInfo.GetCoinText(c, ' ') or (c .. 'c') end
 local function cheapest()

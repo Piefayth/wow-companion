@@ -103,8 +103,10 @@ local function event(r,k,...)
     if r.scripts[k] then r.scripts[k](r,...) end
     for _,h in ipairs(r.hooks[k] or {}) do h(r,...) end
 end
-local function clickAction()
-    event(action,"OnMouseDown","LeftButton"); event(action,"PreClick","LeftButton")
+local function clickAction(held)
+    event(action,"OnMouseDown","LeftButton")
+    if held then BASE = BASE + held end
+    event(action,"PreClick","LeftButton")
 end
 local menu
 local function node()
@@ -147,8 +149,9 @@ local function quote()
     return {words="Post",expect=tostring(price),secure=true,hold=.8,fn=function() assert(WC.Pressing());acted=acted+1 end},tostring(price)
 end
 E.PostOffer=quote;E.PressOf=quote;E.CanPress=function() return true end
-hit("step:4");event(action,"OnMouseDown","LeftButton");price=41;event(action,"PreClick","LeftButton");assert(acted==0)
-t:Draw();clickAction();assert(loadstring(action:GetAttribute("macrotext1"):sub(6)))();event(action,"PreClick","LeftButton");assert(acted==1)
+hit("step:4");event(action,"OnMouseDown","LeftButton");BASE=BASE+1;price=41;event(action,"PreClick","LeftButton");assert(acted==0)
+t:Draw();clickAction(.1);assert(not action:GetAttribute("macrotext1") and acted==0,"short click bypassed hold safety")
+clickAction(1);assert(loadstring(action:GetAttribute("macrotext1"):sub(6)))();event(action,"PreClick","LeftButton");assert(acted==1)
 event(action,"PostClick");t:Pop()
 E.PressOf,E.CanPress=ep,can
 -- Closed house: neither navigation nor spend, even on a valid shopping errand.
@@ -162,11 +165,12 @@ assert(not action:GetAttribute("macrotext1") and PRESSING==4)
 WC.Market.Open=function() return "Horde" end
 LOOK={id=3730,commodity=true,rows={{each=100,units=40},{each=120,units=200}}}
 t:Draw(); local initial=#PRESSED
-clickAction()
+clickAction(.1); assert(not action:GetAttribute("macrotext1"), "short click bypassed buy hold safety")
+clickAction(1)
 local cmd=action:GetAttribute("macrotext1")
 assert(cmd=="/run WCErrandAccept()" and #PRESSED==initial)
 LOOK.rows[2].each=121;assert(loadstring(cmd:sub(6)))();assert(#PRESSED==initial,"price changed before execution")
-event(action,"PostClick");t:Draw();clickAction()
+event(action,"PostClick");t:Draw();clickAction(1)
 cmd=action:GetAttribute("macrotext1");assert(loadstring(cmd:sub(6)))();assert(loadstring(cmd:sub(6)))()
 assert(#PRESSED==initial+1 and PRESSING==5 and PRESSED_IN[#PRESSED_IN] and t:Top().id==itinerary.id,"errand click failed, doubled or navigated")
 event(action,"PostClick");LOOK=nil;WC.Market.Open=function() return nil end

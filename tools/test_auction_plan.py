@@ -151,6 +151,16 @@ def main():
     want("a new visit: the plan's own units and lengths",
          plan().split(" | ")[1], "Leather q25 max25 post len2")
 
+    # a non-Sell post (Errand/macro) records its own units/each from PostModel and never poisons Sell's failed set
+    lua.execute('BUS.AUCTION_POST_ENDED("Leather", false, { link = "Leather", units = 3, each = 777 })')
+    want("non-Sell failed post: records exact units/each without blocking Sell",
+         lua.eval('WC.AuctionVisit()[1].q .. ":" .. WC.AuctionVisit()[1].each .. ":" .. (WC.AuctionPlan()[2].blocked or "ok")'),
+         "3:777:ok")
+    lua.execute('WCAuctionPost("Leather") BUS.AUCTION_POST_ENDED("Leather", false, { link = "Leather", units = 25, each = 100 })')
+    want("Sell failed post: blocks item for this visit and records exact units/each",
+         lua.eval('(function() local b for _, e in ipairs(WC.AuctionPlan()) do if e.key == "Leather" then b = e.blocked end end return WC.AuctionVisit()[2].q .. ":" .. WC.AuctionVisit()[2].each .. ":" .. (b or "ok") end)()'),
+         "25:100:refused this visit")
+
     for p in problems:
         print("FAIL", p)
     if problems:

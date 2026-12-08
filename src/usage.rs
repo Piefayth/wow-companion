@@ -1,16 +1,18 @@
 //! The chat footer follows the selected conversation. Account windows are read
 //! once per configured provider, independently of the voice/channel heartbeat.
-use std::{path::Path, thread, time::{Duration, Instant}};
+use std::{fs, path::Path, thread, time::{Duration, Instant}};
 use crate::message::Msg;
 use wow_companion_settings::{Settings, platform, tool};
+use wow_companion_voice::Slot;
 
 fn snapshot() -> Option<Msg> {
     let mut cmd = tool("agent_usage.py", &[]);
     let cfg = Settings::load();
-    let slots = ["main", "l1", "l2", "r1", "r2", "quick"].map(|s| {
+    let slots: Vec<(&str, &str, &str)> = Slot::CONVERSATIONS.iter().map(|slot| {
+        let s = Slot::named(slot.key());
         (s, cfg.get(&format!("agent_cli_{s}")).unwrap_or("claude"),
             cfg.get(&format!("agent_model_{s}")).unwrap_or(""))
-    });
+    }).collect();
     cmd.arg(Settings::path()?.parent()?).arg(serde_json::to_string(&slots).ok()?);
     for engine in ["claude", "codex", "agy"] {
         cmd.arg(platform::find_program(engine).unwrap_or_default());
@@ -26,6 +28,7 @@ fn snapshot() -> Option<Msg> {
         for key in ["tokens", "window", "fiveReset", "weekReset"] {
             if let Some(n) = row[key].as_u64() { msg = msg.int(key, n); }
         }
+        if row["estimated"].as_bool() == Some(true) { msg = msg.flag("estimated", true); }
         Some(msg)
     }).collect();
     Some(Msg::new("usage").list("rows", rows))
@@ -37,12 +40,20 @@ pub(crate) fn start(addons: &Path, ready: fn() -> bool) {
         let mut sent = None;
         let mut next = Instant::now();
         let mut report = Msg::new("usage").list("rows", vec![]);
+        let mut settings_mtime = None;
         loop {
             if ready() {
                 if let Some(session) = crate::session::current().filter(|s| s.game.is_some()) {
+                    let mtime = Settings::path().and_then(|p| fs::metadata(p).ok()?.modified().ok());
+                    if mtime != settings_mtime {
+                        settings_mtime = mtime;
+                        next = Instant::now();
+                    }
                     if Instant::now() >= next {
-                        report = snapshot().unwrap_or_else(|| Msg::new("usage").list("rows", vec![]));
-                        sent = None;
+                        if let Some(fresh) = snapshot() {
+                            report = fresh;
+                            sent = None;
+                        }
                         next = Instant::now() + Duration::from_secs(180);
                     }
                     if sent.as_ref() != Some(&session) && ready() && crate::channel::send(&addons, &report).is_ok() {

@@ -13,7 +13,7 @@ class UsageTest(unittest.TestCase):
     def test_missing_window_and_shared_plan(self):
         slots = [("main", "codex", ""), ("r1", "codex", ""), ("l2", "claude", ""),
                  ("quick", "agy", "gemini-4-neon-low"), ("r2", "agy", "claude-opus"),
-                 ("l1", "agy", "unknown")]
+                 ("l1", "agy", "unknown"), ("default_agy", "agy", "")]
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             with (patch.object(u, "codex", return_value=({"week": 0}, path)) as codex,
@@ -25,6 +25,7 @@ class UsageTest(unittest.TestCase):
         self.assertNotIn("five", rows["r1"])
         self.assertNotIn("l2", rows)
         self.assertEqual((rows["quick"]["five"], rows["quick"]["week"]), (0, 65))
+        self.assertEqual((rows["default_agy"]["five"], rows["default_agy"]["week"]), (0, 65))
         self.assertEqual(rows["r2"]["week"], 95)
         self.assertEqual((rows["quick"]["fiveReset"], rows["quick"]["weekReset"]), (111, 222))
         self.assertNotIn("weekReset", rows["r2"])
@@ -41,7 +42,7 @@ class UsageTest(unittest.TestCase):
                 # estimated_tokens_used=31, max_context_tokens=100; newer non-chat record.
                 db.execute("INSERT INTO gen_metadata VALUES (1, X'0A084A065204081F2064'), (2, X'3800')")
                 db.commit()
-                self.assertEqual(u.agy_context(root, ref), dict(context=69, tokens=31, window=100))
+                self.assertEqual(u.agy_context(root, ref), dict(context=69, tokens=31, window=100, estimated=True))
                 db.execute("INSERT INTO gen_metadata VALUES (3, X'0A064A045202081F')")
                 db.commit()
                 self.assertFalse(u.agy_context(root, ref))

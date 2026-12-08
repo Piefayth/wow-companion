@@ -36,7 +36,7 @@ local function commandSurface(t, marker, scroll)
 			b:SetScript("OnMouseWheel",function(_,d) scroll:GetScript("OnMouseWheel")(scroll,d) end)
 		end
 		function b:Disarm()
-			self.down,self.accept=nil,nil
+			self.down,self.downAt,self.accept=nil,nil,nil
 			if armed==self then armed=nil end
 		end
 		local function disarm() b:Disarm() end
@@ -45,16 +45,20 @@ local function commandSurface(t, marker, scroll)
 			return m and m:IsVisible() and m.action and m.token and not m.action.disabled and m.page == t:Top() and WC.Mouse() and not InCombatLockdown()
 		end
 		b.Valid=valid
-		b:HookScript("OnMouseDown",function(_,btn) b.down=btn=="LeftButton" and valid() and b.marker.token or nil end)
+		b:HookScript("OnMouseDown",function(_,btn)
+			b.down=btn=="LeftButton" and valid() and b.marker.token or nil
+			b.downAt=b.down and GetTime() or nil
+		end)
 		b:HookScript("OnLeave",disarm); b:HookScript("OnHide",disarm)
 		b:SetScript("PreClick",function(self,btn)
 			self:Position()
-			local down=self.down
+			local down,at=self.down,self.downAt
 			disarm()
 			if InCombatLockdown() then return end
 			self:SetAttribute("macrotext1",nil)
 			if btn=="LeftButton" and down and self:IsVisible() and valid() and self.marker.token==down then
 				local action=self.marker.action
+				if action.hold and action.hold > 0 and (not at or GetTime() - at < action.hold) then return end
 				if action.errandMacro then
 					local press=action.errandMacro()
 					if press and press.macro then
@@ -306,23 +310,25 @@ end
 function X.ErrandDetails(t,e,key)
 	local E = WC.Errands
 	local function current(read)
-		if E.Get(e.id)~=e or e.doneAt then return nil, "Errand no longer open" end
-		return E.PressOf(e,read)
+		if E.Get(e.id)~=e or e.doneAt then return false, "Errand no longer open" end
+		local can, why, press, terms = E.CanPress(e, read)
+		if can and not press then press, terms = E.PressOf(e, read) end
+		return can, why, press, terms
 	end
-	local press, terms = current(true)
+	local can, why, press, terms = current(true)
 	local rows={{text=e.text or "Errand"}}
 	local p=E.Progress(e)
 	if p then rows[#rows+1]={text=("%d of %d %s"):format(p.got,p.of,p.kind)} end
 	for _,v in ipairs({e.note or "",terms or "",E.FailedWords(e) or ""}) do if v~="" then rows[#rows+1]={text=v} end end
-	local can,why=E.CanPress(e)
 	if press then
 		local function exact()
-			local now=current()
-			if E.CanPress(e) and now and (not now.ready or now.ready()) and now.words==press.words
+			local ok, _, now = current()
+			if ok and now and (not now.ready or now.ready()) and now.words==press.words
 				and now.expect==press.expect and now.macro==press.macro then return now end
 		end
 		local token=table.concat({e.id,press.words,press.expect or "",press.macro or ""},"|")
-		rows[#rows+1]={label=press.words,token=token,disabled=not can and (why or "Unavailable") or press.ready and not press.ready() and "Waiting for the house",
+		rows[#rows+1]={label=press.words,token=token,hold=press.hold,
+			disabled=not can and (why or "Unavailable") or press.ready and not press.ready() and "Waiting for the auction house",
 			errandMacro=press.macro and exact or nil,run=function()
 				local now=exact()
 				if now and not now.macro and now.fn then now.fn() end

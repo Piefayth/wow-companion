@@ -105,7 +105,7 @@ function P.New(g)
 		if said then say(said) end
 		if how == "failed" then g.send("AH_PRESS_FAILED", p.by, why) end
 		if how == "created" then g.owned() end
-		g.send("AUCTION_POST_ENDED", p.link, how == "created")
+		g.send("AUCTION_POST_ENDED", p.link, how == "created", p)
 	end
 
 	-- an auction made: a multisell (an item not a commodity, more than one) makes one of
