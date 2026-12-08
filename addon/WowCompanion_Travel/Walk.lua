@@ -1302,10 +1302,11 @@ function T.Foot(f,c,x,y,z,hold)
 		send(R,c,d,f.x,f.y,f.ix,f.iy,X,Y,ix,iy,false)
 		if march(R,nil) then n=R.n end -- at most eight sample edges (< EVERY), never loads
 	end
+	local sx, sy
 	if not n then n=standing(t,row,ix%4*4+iy%4,z,R.set) end
 	if n == 0 then
 		-- Steep inclines/rocks can leave a single 1-yd sample unwalkable; snap to nearest resident walkable sample within ~4 yd.
-		local bestD, bestN, bestO
+		local bestD, bestN, bestO, bestX, bestY
 		for r = 1, 4 do
 			for dx = -r, r do
 				for dy = -r, r do
@@ -1317,7 +1318,7 @@ function T.Foot(f,c,x,y,z,hold)
 							if nn > 0 then
 								local d2 = dx * dx + dy * dy
 								if not bestD or d2 < bestD then
-									bestD, bestN, bestO = d2, nn, nn == 1 and R.set[1] or false
+									bestD, bestN, bestO, bestX, bestY = d2, nn, nn == 1 and R.set[1] or false, (nx + 0.5) * SS, (ny + 0.5) * SS
 								end
 							end
 						end
@@ -1325,13 +1326,13 @@ function T.Foot(f,c,x,y,z,hold)
 				end
 			end
 			if bestN then
-				n = bestN
+				n, sx, sy = bestN, bestX, bestY
 				if bestN == 1 then R.set[1] = bestO end
 				break
 			end
 		end
 	end
-	f.n,f.o=n,n==1 and R.set[1] or false
+	f.n,f.o,f.sx,f.sy=n,n==1 and R.set[1] or false,sx,sy
 	f.c,f.ix,f.iy,f.x,f.y,f.z=c,ix,iy,X,Y,z
 	return f.o
 end

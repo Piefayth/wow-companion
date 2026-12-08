@@ -839,6 +839,7 @@ end
 
 target = function(w,x,y,o,feet)
 	if unmapped(w,feet) then return end
+	if feet and feet.sx then x, y = feet.sx, feet.sy end
 	if o or not w.ambiguous then
 		local tx,ty,hx,hy,left=exact(w,x,y,o)
 		if tx and x==w.ax and y==w.ay then return tx,ty,hx,hy,left,w.k end
