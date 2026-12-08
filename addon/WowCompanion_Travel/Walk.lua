@@ -1264,6 +1264,250 @@ function T.Walk(from, to, speeds)
 	return job
 end
 
+-- HPA* abstract cluster entrance graph (precomputed by tools/nav/pack.py build_coarse).
+-- Lazily inflated once per continent when T.WalkCoarse or T.FindMany is called.
+local function coarseOf(d)
+	if not d or not d.coarse or d.coarse == "" then return nil end
+	if d.coarseGraph ~= nil then return d.coarseGraph or nil end
+	local b = T.Game.Inflate(d.coarse)
+	if not b or #b < 6 then d.coarseGraph = false; return nil end
+	local e = byte(b, 1) + byte(b, 2) * 256
+	local m = u32(b, 3)
+	if e == 0 then d.coarseGraph = false; return nil end
+	local at = 6
+	local function u16p(count)
+		local out = {}
+		for i = 1, count do
+			out[i] = byte(b, at + i) + byte(b, at + count + i) * 256
+		end
+		at = at + 2 * count
+		return out
+	end
+	local function i16p(count)
+		local out = {}
+		for i = 1, count do
+			local v = byte(b, at + i) + byte(b, at + count + i) * 256
+			out[i] = v >= 32768 and v - 65536 or v
+		end
+		at = at + 2 * count
+		return out
+	end
+	local cid, ex, ey = u16p(e), i16p(e), i16p(e)
+	local eu, ev, ed = u16p(m), u16p(m), u16p(m)
+	local adj, byCluster = {}, {}
+	for i = 1, e do
+		adj[i] = {}
+		local c = cid[i]
+		local list = byCluster[c]
+		if not list then list = {}; byCluster[c] = list end
+		list[#list + 1] = i
+	end
+	for i = 1, m do
+		local u, v, dist = eu[i], ev[i], ed[i]
+		if adj[u] and adj[v] then
+			local au, av = adj[u], adj[v]
+			au[#au + 1], au[#au + 2] = v, dist
+			av[#av + 1], av[#av + 2] = u, dist
+		end
+	end
+	d.coarseGraph = { n = e, cid = cid, x = ex, y = ey, adj = adj, byCluster = byCluster }
+	return d.coarseGraph
+end
+
+local function clusterOf(x, y)
+	local gx, gy = floor(x / CS), floor(y / CS)
+	local ty, tx = 31 - floor(gx / 128), 31 - floor(gy / 128)
+	if tx < 0 or tx > 63 or ty < 0 or ty > 63 then return nil end
+	return ty * 64 + tx
+end
+
+-- 1-frame (<3 ms) HPA* coarse route sketch over the abstract entrance graph.
+function T.WalkCoarse(from, to, speeds)
+	if not (from and to and from.c == to.c) then return nil end
+	local d = T.Maps[from.c]
+	local G = coarseOf(d)
+	if not G then return nil end
+	local sc, ec = clusterOf(from.x, from.y), clusterOf(to.x, to.y)
+	if not sc or not ec then return nil end
+	local fastest = speeds and math.max(speeds.run or 7, speeds.swim or 4.72) or 7
+	if sc == ec then
+		local yards = sqrt((to.x - from.x) ^ 2 + (to.y - from.y) ^ 2)
+		return { path = { { x = from.x, y = from.y }, { x = to.x, y = to.y } }, yards = yards, seconds = yards / fastest, clusters = { [sc] = true } }
+	end
+	local starts, ends = G.byCluster[sc], G.byCluster[ec]
+	if not starts or not ends then return nil end
+	local isGoal = {}
+	for i = 1, #ends do isGoal[ends[i]] = true end
+	local gx, gy = G.x, G.y
+	local g, prev, closed = {}, {}, {}
+	local hN, hK, hF = 0, {}, {}
+	local function push(node, f)
+		hN = hN + 1
+		local i = hN
+		while i > 1 do
+			local p = floor(i / 2)
+			if hF[p] <= f then break end
+			hK[i], hF[i] = hK[p], hF[p]
+			i = p
+		end
+		hK[i], hF[i] = node, f
+	end
+	local function pop()
+		if hN == 0 then return nil end
+		local top = hK[1]
+		local lk, lf = hK[hN], hF[hN]
+		hN = hN - 1
+		if hN > 0 then
+			local i = 1
+			while true do
+				local l = i * 2
+				if l > hN then break end
+				local r = l + 1
+				if r <= hN and hF[r] < hF[l] then l = r end
+				if lf <= hF[l] then break end
+				hK[i], hF[i] = hK[l], hF[l]
+				i = l
+			end
+			hK[i], hF[i] = lk, lf
+		end
+		return top
+	end
+	for i = 1, #starts do
+		local s = starts[i]
+		local d0 = sqrt((gx[s] - from.x) ^ 2 + (gy[s] - from.y) ^ 2)
+		g[s] = d0
+		push(s, d0 + sqrt((to.x - gx[s]) ^ 2 + (to.y - gy[s]) ^ 2))
+	end
+	local hit, bestYards
+	while hN > 0 do
+		local u = pop()
+		if not closed[u] then
+			closed[u] = true
+			if isGoal[u] then
+				local tot = g[u] + sqrt((to.x - gx[u]) ^ 2 + (to.y - gy[u]) ^ 2)
+				if not bestYards or tot < bestYards then hit, bestYards = u, tot end
+				break
+			end
+			local gu, adj = g[u], G.adj[u]
+			for i = 1, #adj, 2 do
+				local v, w = adj[i], adj[i + 1]
+				if not closed[v] then
+					local ng = gu + w
+					if not g[v] or ng < g[v] then
+						g[v], prev[v] = ng, u
+						push(v, ng + sqrt((to.x - gx[v]) ^ 2 + (to.y - gy[v]) ^ 2))
+					end
+				end
+			end
+		end
+	end
+	if not hit then return nil end
+	local path, clusters = { { x = to.x, y = to.y } }, { [sc] = true, [ec] = true }
+	local cur = hit
+	while cur do
+		clusters[G.cid[cur]] = true
+		path[#path + 1] = { x = gx[cur], y = gy[cur] }
+		cur = prev[cur]
+	end
+	path[#path + 1] = { x = from.x, y = from.y }
+	-- reverse in place
+	local i, j = 1, #path
+	while i < j do path[i], path[j] = path[j], path[i]; i, j = i + 1, j - 1 end
+	return { path = path, yards = bestYards, seconds = bestYards / fastest, clusters = clusters }
+end
+
+-- Single-pass reversed abstract Dijkstra from goal to price all hubs/origins on continent c.
+function T.FindMany(c, goal, origins, speeds)
+	if not (goal and origins) then return nil end
+	local d = T.Maps[c]
+	local G = coarseOf(d)
+	if not G then return nil end
+	local ec = clusterOf(goal.x, goal.y)
+	local ends = ec and G.byCluster[ec]
+	if not ends then return nil end
+	local fastest = speeds and math.max(speeds.run or 7, speeds.swim or 4.72) or 7
+	local gx, gy = G.x, G.y
+	local dist, closed = {}, {}
+	local hN, hK, hF = 0, {}, {}
+	local function push(node, f)
+		hN = hN + 1
+		local i = hN
+		while i > 1 do
+			local p = floor(i / 2)
+			if hF[p] <= f then break end
+			hK[i], hF[i] = hK[p], hF[p]
+			i = p
+		end
+		hK[i], hF[i] = node, f
+	end
+	local function pop()
+		if hN == 0 then return nil end
+		local top = hK[1]
+		local lk, lf = hK[hN], hF[hN]
+		hN = hN - 1
+		if hN > 0 then
+			local i = 1
+			while true do
+				local l = i * 2
+				if l > hN then break end
+				local r = l + 1
+				if r <= hN and hF[r] < hF[l] then l = r end
+				if lf <= hF[l] then break end
+				hK[i], hF[i] = hK[l], hF[l]
+				i = l
+			end
+			hK[i], hF[i] = lk, lf
+		end
+		return top
+	end
+	for i = 1, #ends do
+		local e = ends[i]
+		local d0 = sqrt((gx[e] - goal.x) ^ 2 + (gy[e] - goal.y) ^ 2)
+		dist[e] = d0
+		push(e, d0)
+	end
+	while hN > 0 do
+		local u = pop()
+		if not closed[u] then
+			closed[u] = true
+			local du, adj = dist[u], G.adj[u]
+			for i = 1, #adj, 2 do
+				local v, w = adj[i], adj[i + 1]
+				if not closed[v] then
+					local nd = du + w
+					if not dist[v] or nd < dist[v] then
+						dist[v] = nd
+						push(v, nd)
+					end
+				end
+			end
+		end
+	end
+	local out = {}
+	for idx, o in pairs(origins) do
+		if o.c == c then
+			local oc = clusterOf(o.x, o.y)
+			if oc == ec then
+				out[idx] = sqrt((goal.x - o.x) ^ 2 + (goal.y - o.y) ^ 2) / fastest
+			else
+				local list = oc and G.byCluster[oc]
+				if list then
+					local best
+					for k = 1, #list do
+						local e = list[k]
+						if dist[e] then
+							local tot = dist[e] + sqrt((gx[e] - o.x) ^ 2 + (gy[e] - o.y) ^ 2)
+							if not best or tot < best then best = tot end
+						end
+					end
+					if best then out[idx] = best / fastest end
+				end
+			end
+		end
+	end
+	return out
+end
+
 T.CELL, T.SAMPLE = CS, SS
 -- place a's map and the surfaces it may stand on, into out: d (nil: no maps; true: loading), how many (nil while
 -- its tile loads), its point in samples and its sample
@@ -1278,8 +1522,23 @@ local function stands(a, out, hold)
 	return d, standing(t, cellOf(gx, gy), (ix % 4) * 4 + iy % 4, a.z, out, a.o), X, Y, ix, iy
 end
 
+local function surfaceZ(t, c, ordinal)
+	if t.empty then return nil end
+	local b, n = t.b, t.n
+	local at = t.cells + 49153 + c
+	local s0, q = first(t, c), byte(b, at) + byte(b, at + 16384) * 256
+	for o = 0, byte(b, 5 + c) - 1 do
+		local s = s0 + o
+		q = (q + byte(b, 16388 + s) + byte(b, 16388 + n + s) * 256) % 65536
+		if o == ordinal then
+			return (q >= 32768 and q - 65536 or q) / 4
+		end
+	end
+end
+
 -- A render read never loads. A background reader can supply a hold to bring
 -- in the current tile. nil means unread; false means no unique standing floor.
+T.FLOOR_STEP, T.FLOOR_GRADE, T.FLOOR_DROP, T.FLOOR_KEEP = 6, 1.0, 60, 25
 local function footTile(c,d,i,j,hold)
 	return tileAt(c,d,floor(i/4),floor(j/4),hold)
 end
@@ -1289,7 +1548,7 @@ function T.Foot(f,c,x,y,z,hold)
 	local d=T.Maps[c]
 	if f.c==c and f.x==X and f.y==Y and f.z==z then return f.o end
 	local t=d and d.partOf and footTile(c,d,ix,iy,hold)
-	if not t then f.c,f.o,f.n=nil,nil,0;return end
+	if not t then f.c,f.o,f.n,f.kept=nil,nil,0,nil;return end
 	if t~=EMPTY and t~=f.pin then f.pin2,f.pin=f.pin,t end
 	local gx,gy=floor(ix/4),floor(iy/4)
 	local row=cellOf(gx,gy)
@@ -1302,8 +1561,32 @@ function T.Foot(f,c,x,y,z,hold)
 		send(R,c,d,f.x,f.y,f.ix,f.iy,X,Y,ix,iy,false)
 		if march(R,nil) then n=R.n end -- at most eight sample edges (< EVERY), never loads
 	end
-	local sx, sy
+	local sx, sy, kept
 	if not n then n=standing(t,row,ix%4*4+iy%4,z,R.set) end
+	-- 45-deg slope-vs-floor rule & cliff drop (DROP=60 yd): when multiple surfaces exist and
+	-- last known floor height f.fz is available, prefer a surface reachable by a gentle slope
+	-- (|dz| <= 6 or |dz|/dxy <= 1.0) or downward drop (0 > dz >= -60) over an overhead ledge.
+	if not z and n > 1 and f.c == c and f.fz and f.fx then
+		local dxy = sqrt((x - f.fx) ^ 2 + (y - f.fy) ^ 2)
+		local bestO, bestScore, count = nil, nil, 0
+		for k = 1, n do
+			local o = R.set[k]
+			local sz = surfaceZ(t, row, o)
+			if sz then
+				local dz = sz - f.fz
+				local slopeOk = abs(dz) <= T.FLOOR_STEP or (dxy > 0 and abs(dz) / dxy <= T.FLOOR_GRADE)
+				local dropOk = dz < 0 and -dz <= T.FLOOR_DROP
+				if slopeOk or dropOk then
+					count = count + 1
+					local score = abs(dz)
+					if not bestScore or score < bestScore then bestO, bestScore = o, score end
+				end
+			end
+		end
+		if count == 1 and bestO then
+			n, R.set[1] = 1, bestO
+		end
+	end
 	if n == 0 then
 		-- Steep inclines/rocks can leave a single 1-yd sample unwalkable; snap to nearest resident walkable sample within ~4 yd.
 		local bestD, bestN, bestO, bestX, bestY
@@ -1332,7 +1615,17 @@ function T.Foot(f,c,x,y,z,hold)
 			end
 		end
 	end
-	f.n,f.o,f.sx,f.sy=n,n==1 and R.set[1] or false,sx,sy
+	-- Cliff-edge floor persistence (KEEP=25 yd): keep last known floor across unmapped cliff edges.
+	if n == 0 and f.c == c and f.fx and f.fy and f.fz and ((x - f.fx) ^ 2 + (y - f.fy) ^ 2) <= T.FLOOR_KEEP * T.FLOOR_KEEP then
+		kept = true
+	end
+	f.n,f.o,f.sx,f.sy,f.kept=n,n==1 and R.set[1] or false,sx,sy,kept
+	if n == 1 and not sx then
+		local sz = surfaceZ(t, row, R.set[1])
+		if sz then f.fz, f.fx, f.fy = sz, x, y end
+	elseif n == 0 and not kept then
+		f.fz, f.fx, f.fy = nil, nil, nil
+	end
 	f.c,f.ix,f.iy,f.x,f.y,f.z=c,ix,iy,X,Y,z
 	return f.o
 end

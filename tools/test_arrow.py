@@ -645,7 +645,7 @@ def main():
             body's and the highlight's the same, whole (never two faded together), turned about its own
             middle by its corners' coordinates; the turn on the screen brought back to the ground's (the
             sheets see the ground at 52 degrees)."""
-            if any(t.alpha not in (None, 1) for t in layers):
+            if layers[0].alpha != layers[1].alpha or layers[0].alpha not in (None, 1, 0.65):
                 return None
 
             def frame(t, row):

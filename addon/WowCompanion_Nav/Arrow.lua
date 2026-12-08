@@ -191,17 +191,21 @@ function needle.Guide(route, bearing, facing, elapsed, alpha)
 	-- not the turn of the player. A new aim, or a fix after a gap, starts immediately.
 	if route and route==walk and worldAngle then
 		local delta=(bearing-worldAngle+math.pi)%(2*math.pi)-math.pi
-		local dt=math.min(elapsed or 0.016, 0.1)
-		local e=math.exp(-SPRING_W*dt)
-		local x=-delta
 		local v=worldVel or 0
-		local nx=(x+(v+SPRING_W*x)*dt)*e
-		local nv=(v-SPRING_W*(v+SPRING_W*x)*dt)*e
-		if math.abs(nx)<1e-4 and math.abs(nv)<1e-3 then
+		if math.abs(delta)<=0.25 and math.abs(v)<=0.5 then
 			worldVel=0
 		else
-			bearing=bearing+nx
-			worldVel=nv
+			local dt=math.min(elapsed or 0.016, 0.1)
+			local e=math.exp(-SPRING_W*dt)
+			local x=-delta
+			local nx=(x+(v+SPRING_W*x)*dt)*e
+			local nv=(v-SPRING_W*(v+SPRING_W*x)*dt)*e
+			if math.abs(nx)<1e-4 and math.abs(nv)<1e-3 then
+				worldVel=0
+			else
+				bearing=bearing+nx
+				worldVel=nv
+			end
 		end
 	else
 		worldVel=0
@@ -628,6 +632,7 @@ end
 local falling
 local function unmapped(way,f)
 	if not (way and way.guides and f and f.c==way.c and f.n==0) then return false end
+	if f.kept and not way.bearing then return false end
 	local p=way.path[way.k]
 	if p and p.drop and way.path[way.k-1] and falling(way.path[way.k-1],p,f.ix,f.iy) then return false end
 	return true
@@ -708,6 +713,58 @@ local function restoreCharts(nodes)
 	if not read() then WC.Background(read) end
 end
 
+local OPEN_GROUND, SIGHT_AHEAD, SIGHT_HOLD, CATCH_DZ = 100, 150, 12, 10
+-- Late-path catch-up (Follow.Catch): when an async replan finishes while the player
+-- kept moving, project them forward onto the new path (within CATCH_DZ Z tolerance)
+-- so the arrow never points behind them.
+local function catchUp(way, n, w, fz)
+	local path = way.path
+	if not path or #path < 2 then return end
+	local bestJ, bestD2 = nil, 25 * 25
+	for j = 1, #path - 1 do
+		local p, q = path[j], path[j + 1]
+		if q.drop then break end
+		if not (fz and p.z and math.abs(p.z - fz) > CATCH_DZ) then
+			local dx, dy = q.x - p.x, q.y - p.y
+			local len2 = dx * dx + dy * dy
+			local t = len2 > 0 and math.max(0, math.min(1, ((n - p.x) * dx + (w - p.y) * dy) / len2)) or 0
+			local px, py = p.x + dx * t, p.y + dy * t
+			local d2 = (n - px) ^ 2 + (w - py) ^ 2
+			if d2 <= bestD2 then bestJ, bestD2 = j, d2 end
+		end
+	end
+	if bestJ and bestJ > way.k then way.k = bestJ end
+end
+
+-- Open-ground Sight lookahead: before triggering a replan on corridor departure
+-- (up to OPEN_GROUND=100 yd off-path), check T.Sight to candidate points up to
+-- SIGHT_AHEAD=150 yd ahead along the current path (with SIGHT_HOLD=12 yd hysteresis).
+local function sightLookahead(way, here, more, pace)
+	local T, path = WC.Travel, way.path
+	if not (T and T.Sight and path and #path >= 2) then return end
+	local k = way.k or 1
+	local cur = path[k]
+	if not cur or distance(here.x, here.y, cur) > OPEN_GROUND then return end
+	local ahead = 0
+	for j = k + 1, #path do
+		local prev, pt = path[j - 1], path[j]
+		if pt.drop then break end
+		ahead = ahead + distance(prev.x, prev.y, pt)
+		if ahead > SIGHT_AHEAD then break end
+		if distance(here.x, here.y, pt) > 1 then
+			local seen, wet
+			repeat
+				seen, wet = T.Sight(here, pt, more)
+				if seen == nil then coroutine.yield() end
+			until seen ~= nil
+			if seen then
+				return j, pt.x, pt.y, pt.x, pt.y, way.rest[j] or 0, (wet or 0) + (way.water[j] or 0)
+			end
+		end
+		pace()
+	end
+end
+
 local steer, target
 local function plan(a, height, reason)
 	phase(a, "setup")
@@ -756,6 +813,7 @@ local function plan(a, height, reason)
 					local n,w,_,inst=UnitPosition("player")
 					local old=a.replan
 					if not a.way or old and old==a.way and known(n,w,inst) and inst==c and not target(old,n,w,foot(a,c,n,w),a.foot) then
+						if known(n,w,inst) and inst==c and (n~=x or w~=y) then catchUp(way, n, w, a.foot.fz) end
 						a.looking,a.looker,a.lookingUrgent,a.paint,a.guideJob,a.fieldJob,a.replan=nil,nil,nil,nil,nil,nil,nil
 						a.way, a.none, a.retryWait = way, nil, nil
 						steer(a, true)
@@ -1039,6 +1097,7 @@ local function publish(a,way,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dstO)
 		end
 	end
 	if a.way ~= way then a.way,a.paint,a.guideJob,a.fieldJob = way,nil,nil,nil end
+	if WC.Rush then WC.Rush(false) end
 	a.hadWalk,a.retryWait=true,nil
 	way.field,way.o=field,a.foot.o
 	if liveMatch then
@@ -1118,6 +1177,11 @@ steer = function(a, urgent)
 		if way.guides and not here.o and (a.foot.n or 0)>1 then return end
 		local _,_,_,_,prior,joined=onWalk(way,x,y,here.o)
 		local k,tx,ty,hx,hy,rest,wet = along(way,here,more,pace,dst,joined)
+		local sighted
+		if not k then
+			k,tx,ty,hx,hy,rest,wet = sightLookahead(way,here,more,pace)
+			if k then sighted = true end
+		end
 		local field
 		if k and dst.n then
 			-- A corridor to an earlier leg isn't a certificate for this
@@ -1140,6 +1204,9 @@ steer = function(a, urgent)
 		if unmapped(way,a.foot) then return end
 		if not k then
 			if target(way,n,w,way.o,a.foot) and (x~=n or y~=w or way.guides and way.o) then return end
+			-- SIGHT_HOLD hysteresis: suppress replan within 12 yd of last sighted position.
+			if way.sighted and way.sightX and ((n - way.sightX) ^ 2 + (w - way.sightY) ^ 2) <= SIGHT_HOLD * SIGHT_HOLD then return end
+			way.sighted = nil
 			if a.replan==way then return end
 			local nextWay = a.pending
 			local atStart=x==n and y==w and way.startX==n and way.startY==w and way.startO==here.o
@@ -1173,6 +1240,12 @@ steer = function(a, urgent)
 			if unmapped(way,a.foot) then return end
 		end
 		publish(a,way,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dstO)
+		if sighted then
+			way.sighted, way.sightX, way.sightY = true, n, w
+			way.away, a.challenge = false, nil
+		else
+			way.sighted = nil
+		end
 		if not field and dst.n==1 and (not prior or rest<prior) and a.way==way and not a.fieldJob then
 			local fHere={x=x,y=y,c=c,o=here.o}
 			local fDst={u=dst.u,v=dst.v,ix=dst.ix,iy=dst.iy,dx=dst.dx,dy=dst.dy,n=1,dst[1]}
@@ -1467,7 +1540,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		end
 		c = to.c
 		if here and cont == c then n,w,hx,hy,left,mapK = target(to,north,west,to.o,aim.foot) else n = nil end
-		if not n and here and cont == c and not noGround and not to.ambiguous and to.rest and to.path and #to.path > 0 then
+		if not n and not to.x and here and cont == c and not noGround and not to.ambiguous and to.rest and to.path and #to.path > 0 then
 			local qi = math.min((to.k or 1) + 1, #to.path)
 			local q = to.path[qi]
 			if q then n, w, hx, hy, left, mapK = q.x, q.y, q.x, q.y, to.rest[qi] or 0, math.max(1, qi - 1) end
@@ -1506,7 +1579,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		yards = math.sqrt(dn * dn + dw * dw)
 	end
 	if dn ~= 0 or dw ~= 0 then
-		needle.Guide(to and aim,math.atan2(dw,dn),facing,elapsed,to and 1 or 0.65)
+		needle.Guide(to,math.atan2(dw,dn),facing,elapsed,to and 1 or 0.65)
 	else needle.Rest(to) end
 	crown:SetAlpha(1)
 	if crown:IsShown() then turn(facing) end
@@ -1624,6 +1697,7 @@ function WC.Arrow.Observation()
 end
 
 local function release()
+	if WC.Rush then WC.Rush(false) end
 	needle.Rest(false)
 	aim, carried, was.cont, was.speed = nil, nil, nil, nil
 	ring(nil)
@@ -1643,6 +1717,7 @@ WC.Provide("nav", "WowCompanion_Nav", {
 		local info = C_Map.GetMapInfo(map)
 		local start = GetTimePreciseSec()
 		needle.Rest(false)
+		if WC.Rush then WC.Rush(true) end
 		aim = { trace = { started=start, since=start, phase="awaiting plan", wall={}, slices={}, discards={}, starts={}, discardedWork=0, attempts=0, frames=0, maxGap=0 }, cont = cont, north = north, west = west, where = info and info.name or "", want = true, here = {}, foot = {}, proof = {}, walked = {} }
 		if WC.StartupMark then WC.StartupMark("Route requested") end
 		ring(nil)

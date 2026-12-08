@@ -4,6 +4,8 @@
 -- slice. The ordinary round-robin cursor is preserved while it waits. A callback runs
 -- at most once per frame, even when it yields before the deadline.
 WC.SLICE = 3
+local RUSH_SLICE, RUSH_MS, FRAME_MS, MIN_SLICE = 6, 2000, 16.67, 0.5
+local rushUntil, lastStart, lastSpent
 local urgent, jobs, queued = {turn=1}, {turn=1}, {}
 local first, firstSet = {}, {}
 local jobsFirst = false -- the draws ran first last time both wanted the frame: the jobs' turn now
@@ -37,8 +39,18 @@ local function serve(q, stop, target)
 	end
 	return served, last
 end
+local function headroom(start)
+	local cap = (rushUntil and start < rushUntil) and math.max(WC.SLICE, RUSH_SLICE) or WC.SLICE
+	if rushUntil and start >= rushUntil then rushUntil = nil end
+	if not lastStart then return cap end
+	local dt = start - lastStart
+	if dt <= 17.5 or dt >= 100 then return cap end
+	return math.max(MIN_SLICE, math.min(cap, cap * (FRAME_MS / dt)))
+end
 runner:SetScript("OnUpdate", function(self)
 	local start = debugprofilestop()
+	local slice = headroom(start)
+	lastStart = start
 	local target, tally = watched, counts
 	local served, last
 	local fight = InCombatLockdown()
@@ -60,16 +72,19 @@ runner:SetScript("OnUpdate", function(self)
 		end
 	end
 	if #urgent == 0 and #jobs == 0 then
+		lastSpent = debugprofilestop() - start
 		if #first == 0 then self:Hide() end
 		return
 	end
 	if fight then
+		lastSpent = debugprofilestop() - start
 		if tally then tally.combat = (tally.combat or 0) + 1 end
 		return
 	end
-	local stop = start + WC.SLICE
+	local stop = start + slice
 	local hi, hlast = serve(urgent, stop, target)
 	local lo, llast = serve(jobs, stop, target)
+	lastSpent = debugprofilestop() - start
 	served, last = hi or lo, llast or hlast or last
 	if tally then
 		local key = served and "ran" or (last and names[last]) or "frame setup"
@@ -82,6 +97,9 @@ function WC.First(fn)
 	firstSet[fn] = true
 	first[#first + 1] = fn
 	runner:Show()
+end
+function WC.Rush(on)
+	rushUntil = on and (debugprofilestop() + RUSH_MS) or nil
 end
 function WC.Background(job, frameCounts, direction)
 	local q = direction and urgent or jobs

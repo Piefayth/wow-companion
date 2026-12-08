@@ -90,7 +90,14 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		if n and not flight[i] then flight[i] = T.FlightsFrom(n, knows) end
 		return flight[i]
 	end
+	local coarseToGoal, coarseReady
 	local function prepare(more)
+		if not coarseReady then
+			coarseReady = true
+			if T.FindMany then
+				coarseToGoal = T.FindMany(places[GOAL].c, places[GOAL], places, speeds)
+			end
+		end
 		while more() do
 			local j, best
 			for i, v in pairs(h) do
@@ -103,7 +110,11 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 				if not used[i] then
 					local fl = b.node and flightsOf(i)
 					local f = fl and fl[b.node]
-					local t = math.min(a.c == b.c and straight(a,b) or math.huge,
+					local walkEst = a.c == b.c and straight(a, b) or math.huge
+					if j == GOAL and coarseToGoal and coarseToGoal[i] and walkEst < math.huge then
+						walkEst = math.max(walkEst, coarseToGoal[i])
+					end
+					local t = math.min(walkEst,
 						f and f.seconds or math.huge, a.transport and a.transport == b.transport and 0 or math.huge,
 						i == 1 and b.jump and ((b.jump.ready or 0) + (b.jump.cast or 10)) or math.huge)
 					if best + t < (h[i] or math.huge) then h[i] = best + t end
