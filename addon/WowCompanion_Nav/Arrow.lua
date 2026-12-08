@@ -978,6 +978,7 @@ end
 -- from its top to its landing. Return the needle, yards and swimming yards for this position.
 local function along(way, here, more, pace, dst, joined)
 	local T, path, k = WC.Travel, way.path, math.max(way.k,joined or way.k)
+	if not path[k] then return end
 	local cx, cy = sample(here.x), sample(here.y)
 	-- If the player passed the ray's turn, try the furthest subsequent leg
 	-- that actually traverses their sample. This selects a question for the
