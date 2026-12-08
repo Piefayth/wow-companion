@@ -1264,8 +1264,14 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 					if a.footTry ~= tryKey then
 						a.footTry = tryKey
 						background(a,"search",function()
-							local x,y,_,c=UnitPosition("player")
-							if known(x,y,c) and c==cont then foot(a,c,x,y,{}) end
+							local hold = {}
+							for _ = 1, 3 do
+								local x,y,_,c=UnitPosition("player")
+								if not (known(x,y,c) and c==cont) then return end
+								foot(a,c,x,y,hold)
+								if a.foot.c then return end
+								coroutine.yield()
+							end
 						end,true)
 					end
 				end
