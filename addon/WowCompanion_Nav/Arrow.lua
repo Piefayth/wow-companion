@@ -192,20 +192,16 @@ function needle.Guide(route, bearing, facing, elapsed, alpha)
 	if route and route==walk and worldAngle then
 		local delta=(bearing-worldAngle+math.pi)%(2*math.pi)-math.pi
 		local v=worldVel or 0
-		if math.abs(delta)<=0.25 and math.abs(v)<=0.5 then
+		local dt=math.min(elapsed or 0.016, 0.1)
+		local e=math.exp(-SPRING_W*dt)
+		local x=-delta
+		local nx=(x+(v+SPRING_W*x)*dt)*e
+		local nv=(v-SPRING_W*(v+SPRING_W*x)*dt)*e
+		if math.abs(nx)<1e-4 and math.abs(nv)<1e-3 then
 			worldVel=0
 		else
-			local dt=math.min(elapsed or 0.016, 0.1)
-			local e=math.exp(-SPRING_W*dt)
-			local x=-delta
-			local nx=(x+(v+SPRING_W*x)*dt)*e
-			local nv=(v-SPRING_W*(v+SPRING_W*x)*dt)*e
-			if math.abs(nx)<1e-4 and math.abs(nv)<1e-3 then
-				worldVel=0
-			else
-				bearing=bearing+nx
-				worldVel=nv
-			end
+			bearing=bearing+nx
+			worldVel=nv
 		end
 	else
 		worldVel=0
