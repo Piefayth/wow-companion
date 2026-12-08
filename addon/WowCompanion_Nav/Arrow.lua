@@ -1214,7 +1214,7 @@ steer = function(a, urgent)
 			if a.replan==way then return end
 			if a.foot.sx or (IsFalling and IsFalling()) then return end
 			local nextWay = a.pending
-			if not nextWay and not way.x then return end
+			if not nextWay and not way.x and way.startX and ((n - way.startX) ^ 2 + (w - way.startY) ^ 2) <= 400 then return end
 			-- Don't replan for a tiny bump/incline when still within 20 yd of the current leg.
 			if way.path and #way.path >= 2 then
 				local pk = way.k or 1
