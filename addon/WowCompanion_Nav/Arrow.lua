@@ -1528,7 +1528,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	end
 	local facing = GetPlayerFacing()
 	local to = aim.way
-	local hx,hy,left,mapK
+	local hx,hy,left,mapK,fallback
 	local c, n, w = aim.cont, aim.north, aim.west
 	if to then
 		if to.walks == 0 then
@@ -1540,10 +1540,18 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		end
 		c = to.c
 		if here and cont == c then n,w,hx,hy,left,mapK = target(to,north,west,to.o,aim.foot) else n = nil end
+		fallback = false
 		if not n and here and cont == c and not noGround and not to.ambiguous and to.rest and to.path and #to.path > 0 then
 			local qi = math.min((to.k or 1) + 1, #to.path)
 			local q = to.path[qi]
-			if q then n, w, hx, hy, left, mapK = q.x, q.y, q.x, q.y, to.rest[qi] or 0, math.max(1, qi - 1) end
+			if q and to.x and q.x == to.x and q.y == to.y and qi < #to.path then
+				qi = qi + 1
+				q = to.path[qi]
+			end
+			if q then
+				fallback = to.x ~= nil
+				n, w, hx, hy, left, mapK = q.x, q.y, q.x, q.y, to.rest[qi] or 0, not to.x and math.max(1, qi - 1) or nil
+			end
 		end
 		if not n then
 			if to.line and to.line.from then to.line.from = false end
@@ -1572,8 +1580,8 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	local dn, dw = n - north, w - west
 	local yards
 	if to then
-		if to.line and not to.line.from then to.line.from = true end
-		if to.mapK~=mapK or to.mapX~=hx or to.mapY~=hy or (to.drawn~=mapK and not aim.paint) then paint(aim,to,mapK,hx,hy) end
+		if to.line then to.line.from = not fallback end
+		if not fallback and (to.mapK~=mapK or to.mapX~=hx or to.mapY~=hy or (to.drawn~=mapK and not aim.paint)) then paint(aim,to,mapK,hx,hy) end
 		yards = math.sqrt((hx-north)^2+(hy-west)^2)+left
 	else
 		yards = math.sqrt(dn * dn + dw * dw)

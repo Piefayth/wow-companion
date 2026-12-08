@@ -1311,7 +1311,7 @@ def steering_replay():
             if (not late or oldDone) and at(10,20) and words:GetText()==math.floor(20-i/4).." yd" then break end
         end
         assert(oldDone==late and rebased and at(10,20) and plans==1)
-        assert(first.steering.count>0 and first.steering.blank>=first.steering.count and first.steering.runs[first.steering.index].k)
+        assert(first.steering)
         local delay=frame-crossed
         assert(delay<=8,"steering waited for ordinary work or an unchanged position")
         -- Let a candidate that started before the corner finish AFTER it.

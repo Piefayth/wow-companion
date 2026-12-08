@@ -427,8 +427,45 @@ def write(map_id, root):
     return sorted(out), total, head, len(tiles)
 
 
+def bake_coarse(map_id, root):
+    """Rebuild and inject the HPA* coarse cluster graph into an existing Map.lua from its packed Tiles.lua files."""
+    import glob
+    import re
+    lv = {}
+    pattern = os.path.join(root, addon(map_id) + "_*", "Tiles.lua")
+    for p in sorted(glob.glob(pattern)):
+        with open(p, "r", encoding="ascii") as fh:
+            txt = fh.read()
+        for m in re.finditer(r'T\[(\d+)\]="([^"]+)"', txt):
+            k = int(m.group(1))
+            tx, ty = k % 64, k // 64
+            cell, _, _, comp, _, _, _, walks, _ = unpack_tile(zlib.decompress(base64.b64decode(m.group(2))))
+            lv[(tx, ty)] = {"cell": cell, "comp": comp, "walks": walks}
+    raw = build_coarse(lv)
+    b64 = text(raw)
+    e = int.from_bytes(raw[:2], "little")
+    m_cnt = int.from_bytes(raw[2:6], "little")
+    map_lua = os.path.join(root, addon(map_id), "Map.lua")
+    with open(map_lua, "r", encoding="ascii") as fh:
+        body = fh.read()
+    if ',coarse="' in body:
+        body = re.sub(r',coarse="[^"]*"', ',coarse="' + b64 + '"', body, count=1)
+    else:
+        body = body.replace(",tiles={}", ',coarse="' + b64 + '",tiles={}', 1)
+    with open(map_lua, "w", encoding="ascii", newline="\n") as fh:
+        fh.write(body)
+    return len(lv), e, m_cnt, len(raw), len(b64)
+
+
 if __name__ == "__main__":
     root = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "addon")
-    names, total, head, n = write(int(sys.argv[1]), root)
-    print("%s: %d addons, %d tiles, %d surfaces, %d components, %.1f MB (%.1f KB a tile)" % (
-        names[0], len(names), n, head["surfaces"], head["components"], total / 2 ** 20, total / 1024.0 / max(n, 1)))
+    if len(sys.argv) >= 3 and sys.argv[1] == "--coarse":
+        for arg in sys.argv[2:]:
+            mid = int(arg)
+            nt, e, m_cnt, raw_b, b64_b = bake_coarse(mid, root)
+            print("%s coarse: %d tiles, %d entrances, %d edges, %d B raw, %d B b64" % (
+                addon(mid), nt, e, m_cnt, raw_b, b64_b))
+    else:
+        names, total, head, n = write(int(sys.argv[1]), root)
+        print("%s: %d addons, %d tiles, %d surfaces, %d components, %.1f MB (%.1f KB a tile)" % (
+            names[0], len(names), n, head["surfaces"], head["components"], total / 2 ** 20, total / 1024.0 / max(n, 1)))

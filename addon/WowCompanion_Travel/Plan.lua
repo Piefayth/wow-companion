@@ -93,6 +93,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	local coarseToGoal, coarseReady
 	local function prepare(more)
 		if not coarseReady then
+			if T.WalkMaps and T.WalkMaps(places[GOAL].c) == true then return false end
 			coarseReady = true
 			if T.FindMany then
 				coarseToGoal = T.FindMany(places[GOAL].c, places[GOAL], places, speeds)
