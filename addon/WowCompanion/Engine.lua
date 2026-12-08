@@ -163,7 +163,7 @@ do
 	-- worked with the mouse: a button to click where the controller has a key and its
 	-- glyph. INPUT_MODE(mouse) goes out on a change.
 	function WC.Mouse()
-		return C_InputInterfaceStyle.GetCurrentStyle() == Enum.InputDeviceInterfaceType.Mkb
+		return WC.mousePreview == true or C_InputInterfaceStyle.GetCurrentStyle() == Enum.InputDeviceInterfaceType.Mkb
 	end
 	-- A shift-click on a thing's row (Blizzard's CHATLINK modifier) puts its link in the chat box the
 	-- player has open, as Blizzard's item buttons do; with none open, nothing (our code never opens
@@ -194,7 +194,36 @@ do
 	end
 	local mode = CreateFrame("Frame")
 	mode:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")
-	mode:SetScript("OnEvent", function() WC.Send("INPUT_MODE", WC.Mouse()) end)
+	-- A look at mouse mode with the controller on (the player, 2026-12-08: they want to see mouse
+	-- mode in game, not offline drawings): WC.mousePreview, which WC.Mouse() honours, turned on and
+	-- off by /wc mousepreview (WowCompanion_Link). No key, never saved (a reload ends it), turned on
+	-- only out of a fight, and ended as one begins. The game's interface style is never set: the
+	-- controller's own pointer and focus stay Blizzard's. Known side effects while it is on: the Ask
+	-- box takes the keyboard on the Chat tab (Window.lua focusAsk), Tab over the window is bound to
+	-- the next view (WindowKeys.lua bindTab), the pad glyphs go and the controller's cursor lights no
+	-- row (the mouse's selection does). Both the keyboard and Tab are let go as it ends (their
+	-- INPUT_MODE handlers, and PLAYER_REGEN_DISABLED's in a fight).
+	-- WC.MousePreview(on) -> whether it is now as asked
+	function WC.MousePreview(on)
+		on = on and true or nil
+		if on and InCombatLockdown() then return false end
+		if WC.mousePreview == on then return true end
+		local was = WC.Mouse()
+		WC.mousePreview = on
+		if WC.Mouse() ~= was then WC.Send("INPUT_MODE", WC.Mouse()) end
+		return true
+	end
+	mode:RegisterEvent("PLAYER_REGEN_DISABLED")
+	mode:SetScript("OnEvent", function(_, event)
+		if event == "PLAYER_REGEN_DISABLED" then
+			if WC.mousePreview then
+				WC.MousePreview(false)
+				if WC.Say then WC.Say("Companion: mouse preview off (a fight began)") end
+			end
+			return
+		end
+		WC.Send("INPUT_MODE", WC.Mouse())
+	end)
 
 	-- The controller's focus API, for the whole addon. SmartNavigation's
 	-- SecureHelper wraps these: called by addon code in a fight they do nothing

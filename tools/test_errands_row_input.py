@@ -51,7 +51,12 @@ local function lamps(expected)
             assert(b.entry.key==expected, ("unexpected lamp: %s (wanted %s)"):format(b.entry.key,tostring(expected)))
             found=found+1
         end
-        assert(not (b.hoverLight and b.hoverLight:IsShown()), "yellow art: "..b.entry.key)
+        -- the hover is the faint washed bronze (Style.RowHover), never gold or the lamp (2026-12-08)
+        local h=b.hoverLight
+        assert(h, "row without a hover light: "..b.entry.key)
+        local c=h.vertexColor
+        assert(c and c[1]==WC.Style.ROW_HOVER[1] and c[2]==WC.Style.ROW_HOVER[2] and c[3]==WC.Style.ROW_HOVER[3], "hover not the washed bronze: "..b.entry.key)
+        assert((h.alpha or 1)<=0.35, "hover light too strong: "..b.entry.key)
     end
     assert(found==(expected and 1 or 0), "lamp missing: "..tostring(expected))
 end
@@ -66,14 +71,16 @@ local function mode(value)
 end
 local plan,standing="plan:Town run","errand:9"
 lamps(nil)
-point(row(plan)); lamps(plan)
-assert(row(plan).slabArt.sides[1].vertexColor[4]==1, "hover didn't light the plan slab border")
+-- hover lights faintly (the HIGHLIGHT layer, shown with the mouse) and never takes the lamp
+point(row(plan)); lamps(nil)
+assert(row(plan).hoverLight:IsShown(), "no hover light with the mouse")
+assert(row(plan).slabArt.sides[1].vertexColor[4]<1, "hover lit the plan slab as a selection")
 for i=1,3 do tick() end
-lamps(plan)
+lamps(nil)
 mode(false); lamps(t.chosen)
-mode(true); lamps(plan)
-point(row(standing)); lamps(standing)
-assert(row(plan).slabArt.sides[1].vertexColor[4]<1, "old plan slab still lit")
+assert(not row(plan).hoverLight:IsShown(), "hover light shown with the controller")
+mode(true); lamps(nil)
+point(row(standing)); lamps(nil)
 assert(t:Top().id=="plans" and not AIMED, "hover navigated or aimed")
 point(t.detail); lamps(nil); t:Draw(); lamps(nil)
 mode(false); lamps(t.chosen)
@@ -84,21 +91,33 @@ point(nil); lamps(nil)
 local done=row("step:1")
 point(done); lamps(nil)
 assert(done.dim and done.inert, "completed step accepts input")
-for _,key in ipairs({"step:3","step:4"}) do point(row(key)); lamps(key) end
-t:Draw(); lamps("step:4")
+assert(not done.hoverLight:IsShown(), "completed step lights under the pointer")
+for _,key in ipairs({"step:3","step:4"}) do point(row(key)); lamps(nil) end
+t:Draw(); lamps(nil)
 assert(not PRESSING and not AIMED, "hovering on a step took an action")
 point(t.detail); lamps(nil)
 mode(false); lamps(t.chosen)
 PAGE.pad.move(0,1); lamps(t.chosen)
 assert(not t:Chosen().dim, "pad cursor on completed step")
 mode(true); lamps(nil)
-
 -- Exercise actual page handlers, not a simulated footer. No real auction or mail requests.
 local E=WC.Errands
 E.Get=function(id) return id==9 and STANDING or STEPS[id] end
 local store={following="Town run"}
 E.Store=function() return store end
 E.SetTracker=function(shown) store.trackerHidden=not shown end
+-- a click selects: the lamp stays on it while the pointer is on other rows or the panel, and the
+-- panel stays its; a second click keeps it selected (no click-again-to-deselect)
+local function click(key) local r=row(key); point(r); r.scripts.OnClick(r,"LeftButton") end
+click("step:4"); lamps("step:4")
+point(row("step:3")); t:Draw(); lamps("step:4")
+assert(ERRAND_ACTION.errand==STEPS[4], "hover changed the selected errand's panel")
+point(t.detail); lamps("step:4")
+click("step:4"); lamps("step:4")
+assert(ERRAND_ACTION.errand==STEPS[4], "a second click deselected")
+click("step:3"); lamps("step:3")
+click("step:3"); lamps("step:3") -- a step with nothing to press: the old toggle's case
+assert(not PRESSING and not AIMED, "selecting a step took an action")
 local function hit(k,btn)
     local r=row(k); r.scripts.OnClick(r,btn or "LeftButton")
 end

@@ -653,7 +653,12 @@ local function buildTabs(frame, messages)
 		end)
 	end
 	chatWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
-	WC.Module("RequestBox"):On("INPUT_MODE", frame.placeAsk)
+	WC.Module("RequestBox"):On("INPUT_MODE", function()
+		-- the keyboard given back at once as the mouse goes (a mouse preview ending, Engine.lua),
+		-- whether or not the Ask well's hiding must wait out a fight
+		if not WC.Mouse() and box and box:HasFocus() then box:ClearFocus() end
+		frame.placeAsk()
+	end)
 	local column, up, down, lip = chatInsides(chatWell, messages)
 	for _, part in ipairs({ column, up, down, lip }) do table.insert(frame.chatParts, part) end
 	-- the d-pad scrolls the chat (WindowKeys.lua): the arrows are the mouse's

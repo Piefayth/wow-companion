@@ -637,17 +637,10 @@ function WC.ToolPage(p, home, name, messages, events)
 
 	-- Mouse pages handle the object actually clicked. Other pages retain their door and menu behavior.
 	local list
-	-- Inspection and transaction selection can persist. The row lamp cannot: in
-	-- mouse mode it belongs to the pointed action, not its container or the last click.
-	local pointedLamp
-	local function lampAt(row)
-		if not WC.Mouse() then return end
-		local it = row and row.entry
-		local target = it and not row.inert and not (it.slots or it.money or it.number) and row or nil
-		if pointedLamp and pointedLamp ~= target then pointedLamp:SetChosen(false) end
-		if target then target:SetChosen(true) end
-		pointedLamp = target
-	end
+	-- With the mouse the row lamp is the selection's (the row clicked: top.inspected, a place's
+	-- mouseSelected), lit while the pointer is anywhere; the row under the pointer has only the faint
+	-- hover (Style.RowHover), Blizzard's model (the player, 2026-12-08). The lamp on the pointed row
+	-- read as a yellow hover and moved off the row acted on as the pointer went to its buttons.
 	local function choose(item)
 		if isDim(item) then return end
 		tool.chosen = item.key
@@ -658,7 +651,6 @@ function WC.ToolPage(p, home, name, messages, events)
 		if item.go and not pressOf(item) then tool:Push(item.go) end
 	end
 	local function hover(item)
-		lampAt(item and list:RowOf(item.key))
 		-- the pointer gone from a row and still on the body (the gap beside the rows, the panel, the
 		-- item's area): the row last pointed at stays the one read, until another is or it leaves
 		if not item and body:IsMouseOver() then return end
@@ -718,6 +710,26 @@ function WC.ToolPage(p, home, name, messages, events)
 		if WC.Mouse() and p.mouseRows and p.mouseRows.active then return p.mouseRows.active(it) end
 		return (pressOf(it) or it.go or it.step or it.edit or it.square or it.more or it.menu) ~= nil
 	end
+	-- A row's lamp: the controller's cursor, or the mouse's selection (the row clicked on a place that
+	-- inspects, a place's mouseSelected). A grid of slots or a field is lit by its own parts: no
+	-- lamp, and no hover light either.
+	local function lampRow(row, it, i)
+		local dim = row.dim or isDim(it)
+		local field = (it.slots or it.money or it.number) and true or false
+		if WC.Mouse() then
+			local top = tool.nav:Top()
+			local place = top.place
+			local selected = not dim and not field
+				and (top.inspected == it.key or (place.mouseSelected and place.mouseSelected(it)))
+			row:SetChosen(selected)
+		else
+			row:SetChosen(not dim and i == tool.chosenAt)
+		end
+		-- the light as the row now stands, at every paint (cheap; a row made before a change of input
+		-- is right at its next paint whatever told it)
+		row.noHover = field
+		S.HoverRefresh(row)
+	end
 	-- a row given the content of item i as it comes into view (Style.List paints only those)
 	local function fillRow(row, it, i)
 		settled(it)
@@ -733,13 +745,11 @@ function WC.ToolPage(p, home, name, messages, events)
 		row:SetSlab(it.slab)
 		row:SetBar(it.bar)
 		local dim = isDim(it)
-		local top = tool.nav:Top()
-		local place = top.place
-		local selected = WC.Mouse() and not dim and (top.inspected == it.key or (place.mouseSelected and place.mouseSelected(it)))
-		row:SetMark(it.mark or (selected and S.GOLD or nil))
+		-- the mark is the row's own (bought through, yours); the selection is lit, never marked
+		row:SetMark(it.mark)
 		row:SetDim(dim)
 		row:SetHint(it.hint)
-		row:SetChosen(not WC.Mouse() and not dim and i == tool.chosenAt)
+		lampRow(row, it, i)
 		-- the hold on it (Style.Charge), its answer awaited (it.wait) or come (it.landed: what tells
 		-- one landing from the next, its instant noted as it is first drawn)
 		local seen = tool.landed
@@ -800,7 +810,6 @@ function WC.ToolPage(p, home, name, messages, events)
 		local owner = tipRow()
 		if owner and not list:Seen(owner) then GameTooltip:Hide() end
 		local over = WC.Pointed(list.painted)
-		lampAt(over)
 		over = over and over.entry and over.entry.key
 		if over ~= tool.hovered then hover(over and { key = over }) end
 		aim()
@@ -1198,7 +1207,9 @@ function WC.ToolPage(p, home, name, messages, events)
 				for _, it in ipairs(items) do if it.key == inspected then shown = it break end end
 				if not shown then self.nav:Top().inspected = nil end
 			end
-		elseif self.hovered and WC.Mouse() then
+		-- a place whose rows are selected with the mouse (place.mouseSelected) shows the row clicked
+		-- whatever the pointer is over: hover never changes its panel (the player, 2026-12-08)
+		elseif self.hovered and WC.Mouse() and not place.mouseSelected then
 			for _, it in ipairs(items) do if it.key == self.hovered then shown = it break end end
 		end
 		-- its item: the row's, else the place's own; its lines read once, before the panel is laid
@@ -1409,16 +1420,14 @@ function WC.ToolPage(p, home, name, messages, events)
 	for _, msg in ipairs(messages or {}) do
 		if msg == "INPUT_MODE" then redrawMode = true else bus:On(msg, function() tool:Later() end) end
 	end
-	bus:On("INPUT_MODE", function(mouse)
+	bus:On("INPUT_MODE", function()
 		tool:LetGo(nil)
 		if not scroll:IsVisible() then return end
 		if redrawMode then tool:Later() end
-		pointedLamp = nil
 		for i, row in pairs(list.painted) do
-			row:SetChosen(not mouse and not row.dim and i == tool.chosenAt)
+			lampRow(row, row.entry, i)
 			if row.entry.slots or row.entry.money or row.entry.number then row:Paint() end
 		end
-		if mouse then lampAt(WC.Pointed(list.painted)) end
 	end)
 	for _, ev in ipairs(events or {}) do ticker:RegisterEvent(ev) end
 	ticker:SetScript("OnEvent", function() tool:Later() end)

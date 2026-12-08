@@ -2670,8 +2670,10 @@ local function probe(key, lit)
 	local chosen,place,n=tool.chosen,tool:Top(),#PRESSED
 	HOVER=r; r.scripts.OnEnter(r); tool:Draw()
 	for _,v in pairs(tool.list.painted) do
-		assert(not v.hoverLight and (not not v.chosen)==(v==r and lit), "wrong lamp: "..key)
+		-- hover takes only the faint light (Style.RowHover), never the lamp (the player, 2026-12-08)
+		assert(not v.chosen and v.hoverLight, "wrong lamp: "..key)
 	end
+	assert(r.hoverLight:IsShown()==lit, "hover light: "..key)
 	HOVER=nil; r.scripts.OnLeave(r)
 	assert(not r.chosen and chosen==tool.chosen and place==tool:Top() and n==#PRESSED,key)
 end
@@ -2725,9 +2727,9 @@ end
 local post=saleButton("post")
 -- Only the control acts: resting over its row must not paint a second target.
 local terms=tool.list:RowOf("length")
-assert(terms and not terms.chosen and not terms.hoverLight,"mouse form inherited the controller cursor")
+assert(terms and not terms.chosen and not terms.hoverLight:IsShown(),"mouse form inherited the controller cursor")
 HOVER=terms; terms.scripts.OnEnter(terms)
-assert(not terms.chosen and not terms.hoverLight,"mouse lamp on static form row")
+assert(not terms.chosen and not terms.hoverLight:IsShown(),"mouse lamp on static form row")
 assert(not cell("price").money.active,"mouse coin field retained a controller cursor")
 HOVER=nil; terms.scripts.OnLeave(terms)
 assert(post.token and not out.sell_foot:find("Post"),"prepared sale needs a local commit, not a footer hold")
@@ -2810,13 +2812,13 @@ HOVER = hover
 hover.scripts.OnEnter(hover)
 tool:Draw()
 local selected = tool.list:RowOf("sell:2318")
-assert(hover.chosen and not selected.chosen and not hover.hoverLight,"Sell must light only the pointed door, with its pad art")
+assert(not hover.chosen and not selected.chosen and hover.hoverLight:IsShown(),"Sell's pointed row takes the faint hover light, never the lamp")
 WC.Mouse=function() return false end
 for _,fn in ipairs(BUS.INPUT_MODE) do fn(false) end
 assert(selected.chosen and not hover.chosen,"controller cursor was not restored")
 WC.Mouse=function() return true end
 for i=#BUS.INPUT_MODE,1,-1 do BUS.INPUT_MODE[i](true) end
-assert(not selected.chosen and hover.chosen and not hover.hoverLight,"input switch brought back a second light")
+assert(not selected.chosen and not hover.chosen and hover.hoverLight:IsShown(),"input switch brought back a second light")
 out.hover_panel = read .. " " .. tool.chosen
 HOVER = tool.body
 hover.scripts.OnLeave(hover)
@@ -2940,7 +2942,7 @@ out.gear_dragged = #PRESSED - n0
 clickOrder(named)
 out.gear_bought = PRESSED[#PRESSED]
 local mine = tool.list:RowOf("listing:503")
-out.mine_inert = ("%s %s"):format(tostring(mine.inert), tostring(not not mine.hoverLight))
+out.mine_inert = ("%s %s"):format(tostring(mine.inert), tostring(mine.hoverLight:IsShown()))
 do
 	LOOK.rows[1].minBid=42
 	click("listing:501")

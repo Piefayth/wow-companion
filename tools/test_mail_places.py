@@ -244,7 +244,8 @@ do
 	local was=WC.Mouse; WC.Mouse=function() return true end
 	local chosen=tool.chosen
 	local b=assert(tool.list:RowOf("mail:6:Bank Alt:gold")); HOVER=b; b.scripts.OnEnter(b); tool:Draw()
-	assert(b.chosen and not b.hoverLight and tool.chosen==chosen)
+	-- hover takes the faint light alone (Style.RowHover), never the lamp or the selection (2026-12-08)
+	assert(not b.chosen and b.hoverLight:IsShown() and tool.chosen==chosen)
 	HOVER=nil; b.scripts.OnLeave(b); assert(not b.chosen)
 	WC.Mouse=was; tool:Draw()
 end
@@ -478,7 +479,7 @@ do
 	local cell = grid.cells[3]
 	local wrapper=tool.list:RowOf("slots")
 	HOVER=grid.cells[1]; HOVER.scripts.OnEnter(HOVER); tool:Draw()
-	assert(grid.cells[1].lit:IsShown() and not wrapper.chosen and not wrapper.hoverLight)
+	assert(grid.cells[1].lit:IsShown() and not wrapper.chosen and not wrapper.hoverLight:IsShown())
 	HOVER=cell; grid.cells[1].scripts.OnLeave(grid.cells[1]); ON_CURSOR=false; cell.scripts.OnEnter(cell)
 	assert(not cell.lit:IsShown() and not grid.cells[1].lit:IsShown(),"empty slot has no action")
 	ON_CURSOR=true; tool:Draw(); assert(cell.lit:IsShown() and not wrapper.chosen,"drop target only")

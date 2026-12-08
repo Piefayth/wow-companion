@@ -399,6 +399,18 @@ SlashCmdList.WOWCOMPANION = function(command)
 	table.sort(words)
 	say(table.concat(words, ", "))
 end
+-- /wc mousepreview: our windows worked as with the mouse while the controller stays on, and again
+-- to end it (WC.MousePreview, Engine.lua: its side effects there). A slash command, never a key
+-- (the player's terms: no new binding); a fight ends it, a reload too.
+slash.mousepreview = function()
+	local on = not WC.mousePreview
+	if not WC.MousePreview(on) then return say("mouse preview starts out of a fight") end
+	if not on then return say("mouse preview off") end
+	if C_InputInterfaceStyle.GetCurrentStyle() == Enum.InputDeviceInterfaceType.Mkb then
+		return say("mouse preview on (the game is in mouse mode already); /wc mousepreview again ends it")
+	end
+	say("mouse preview on: the windows as with the mouse; /wc mousepreview again, or a fight, ends it")
+end
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")

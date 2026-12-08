@@ -606,11 +606,9 @@ local function mouseControls(p)
 		open = function(it)
 			if it.go then tool:Push(it.go)
 			elseif it.e and E.Get(it.e.id) == it.e and not it.e.doneAt then
-				if selected == it.e and selectedPlace == tool:Top() and not (it.e.press or it.e.done.bought) then
-					selected, selectedPlace = nil, nil
-				else
-					selected, selectedPlace = it.e, tool:Top()
-				end
+				-- a click selects, and clicking it again keeps it selected: no Blizzard list
+				-- deselects on a second click (the player, 2026-12-08)
+				selected, selectedPlace = it.e, tool:Top()
 				tool:Draw()
 			end
 		end,

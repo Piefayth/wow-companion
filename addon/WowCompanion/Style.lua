@@ -586,6 +586,38 @@ function Style.Hover(button, region, path, alpha)
 	pressedShade(button, region, path)
 	return t
 end
+-- whether a button's hover light shows: with the mouse, on a button that responds and takes one
+local function lightOn(owner) return WC.Mouse() and not owner.inert and not owner.noHover end
+-- A list row's hover with the mouse: Blizzard's model (the player, 2026-12-08): a click selects a
+-- row and the selection keeps the strong lit art (the lamp) while the pointer is elsewhere; another
+-- row under the pointer is only lit faintly. The lamp under the pointer read as a yellow ("piss
+-- colour"). This is Blizzard's own row highlight (the auction house's item list:
+-- auctionhouse-ui-row-highlight, additive; the chat options' list highlight where the atlas is
+-- missing) tinted the window's washed bronze at a low strength, in the HIGHLIGHT layer the game draws
+-- while the pointer is over the button. Never shown with the controller (its cursor locks the
+-- highlight of the button it is on, and lights its row with the lamp). A row that is no target (a
+-- grid of slots, a field with its own rim) sets button.noHover and calls Style.HoverRefresh.
+-- Style.RowHover(button, region) -> the texture (button.hoverLight).
+Style.ROW_HOVER = { 0.78, 0.66, 0.45, 0.28 } -- the bronze (Style.BRONZE) and its strength
+local ROW_HOVER_ATLAS = "auctionhouse-ui-row-highlight"
+function Style.RowHover(button, region)
+	local t = button:CreateTexture(nil, "HIGHLIGHT")
+	if WC.HasAtlas(ROW_HOVER_ATLAS) then t:SetAtlas(ROW_HOVER_ATLAS) else t:SetTexture([[Interface\Buttons\UI-Listbox-Highlight2]]) end
+	t:SetBlendMode("ADD")
+	local c = Style.ROW_HOVER
+	t:SetVertexColor(c[1], c[2], c[3])
+	t:SetAlpha(c[4])
+	t:ClearAllPoints()
+	t:SetAllPoints(region or button)
+	t.owner, button.hoverLight = button, t
+	t:SetShown(lightOn(button))
+	hovers[#hovers + 1] = t
+	return t
+end
+-- the hover light shown again as the button now stands (after button.noHover changed)
+function Style.HoverRefresh(button)
+	if button.hoverLight then button.hoverLight:SetShown(lightOn(button)) end
+end
 -- Style.Inert(button, on): a button that does nothing now (a list's row with nothing to do) has no
 -- hover light and no pressed shade, as Blizzard's lists light only what responds
 function Style.Inert(button, on)
@@ -593,12 +625,12 @@ function Style.Inert(button, on)
 	if button.inert == on then return end
 	button.inert = on
 	local light, shade = button.hoverLight, button.hoverShade
-	if light then light:SetShown(WC.Mouse() and not button.inert) end
+	if light then light:SetShown(lightOn(button)) end
 	if shade then shade:SetAlpha(WC.Mouse() and not button.inert and PRESSED or 0) end
 end
 local styleMod = WC.Module("Style")
 styleMod:On("INPUT_MODE", function(mouse)
-	for _, t in ipairs(hovers) do t:SetShown(mouse and not t.owner.inert) end
+	for _, t in ipairs(hovers) do t:SetShown(mouse and lightOn(t.owner)) end
 	for _, p in ipairs(pressed) do p:SetAlpha(mouse and not p.owner.inert and PRESSED or 0) end
 end)
 
@@ -1470,6 +1502,8 @@ end
 -- the field several lines tall (Style.AREA_LINES, its words wrapping), row:SetSlots(slots,
 -- chosen) a grid of item slots in place of its words (Style.SlotGrid); row.face for the caller's own
 -- marks; row:SetInert(on) a row that does nothing (no light under the pointer, a click ignored);
+-- row.noHover, then Style.HoverRefresh(row): a row that responds but takes no hover light (a grid
+-- of slots, a field: their own parts light);
 -- row:SetHold(hold, wait, landedAt) the hold on it and its answer (Style.Charge);
 -- row.entry what the callbacks are given. list.painted[i] is entry i's row while it is painted,
 -- list:RowOf(key) the painted row of the entry with that key. onChoose(entry) is the row being chosen:
@@ -2678,6 +2712,9 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 		end
 		function row:Paint() applyRowDim(self) end
 		pressedShade(row)
+		-- with the mouse: the faint hover (Style.RowHover); the lamp is the selection's (the caller's
+		-- SetChosen), lit while the pointer is on it or anywhere else
+		Style.RowHover(row)
 		function row:SetInert(on)
 			self.wantInert = on and true or false
 			Style.Inert(self, self.wantInert or self.dim)

@@ -390,9 +390,11 @@ function UI.factRows(rows, y)
 	return y
 end
 
--- Only the active input owns the row lamp and its preview.
+-- Only the active input owns the row lamp and its preview: the controller's cursor, or the row the
+-- mouse clicked (UI.pickAt, kept by its key as the entry's picked). Hover never changes the preview
+-- (the player, 2026-12-08: Blizzard's model, a click selects and the details follow the selection).
 function UI.litStop()
-	if WC.Mouse() then return UI.hoverAt end
+	if WC.Mouse() then return UI.pickAt end
 	return UI.sel
 end
 local function previewContents()
@@ -624,6 +626,8 @@ local function makeRow(i)
 	if WC.HasAtlas(ART.mark) then b.dot:SetAtlas(ART.mark) end
 	b:SetPushedTexture([[Interface\Buttons\WHITE8X8]])
 	b:GetPushedTexture():SetVertexColor(0, 0, 0, 0.35)
+	-- with the mouse, the faint hover every list's rows have (Style.RowHover); the lamp is the selection's
+	S.RowHover(b)
 	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	b:SetScript("OnMouseDown",function(self,button)
 		if button=="RightButton" then
@@ -654,7 +658,17 @@ local function makeRow(i)
 			if valid then UI.rowMenu(self) end
 			return
 		end
+		-- with the mouse a record is selected (UI.selects), opened from its chevron
+		if WC.Mouse() and UI.selects(self.item) and not UI.onChevron(self) then return UI.pick(self.stop) end
 		UI.cross(self.stop)
+	end)
+	-- a double-click opens the record its first click selected (the game runs this in place of
+	-- OnClick for the second click); never a door's, whose first click already opened its place
+	-- and left another row under the pointer
+	b:SetScript("OnDoubleClick", function(self, button)
+		if button ~= "LeftButton" or not WC.Mouse() or not self.stop then return end
+		local it = self.item
+		if self.stop == UI.pickAt and it and it.key == nav:Top().picked and UI.selects(it) then UI.cross(self.stop) end
 	end)
 	UI.rowPool[i] = b
 	return b
@@ -1298,6 +1312,12 @@ function UI.paintItem(it, s, nh, nr)
 	UI.paintRow(b, it)
 	-- Where's text under the name (a row of values' own words at its right are none)
 	if b.under and b.shownRight ~= b.under then b.shownRight = b.under b.right:SetText(b.under) end
+	-- no hover light on a row that is no stop (a fact read, never a button) or on the field (its rim)
+	local still = (not s.stop or it.box) and true or false
+	if b.noHover ~= still then
+		b.noHover = still
+		S.HoverRefresh(b)
+	end
 	UI.setLit(b, s.stop and s.stop == UI.litStop())
 	b:Show()
 	if s.stop then UI.painted[s.stop] = b end
@@ -1617,7 +1637,7 @@ local function draw()
 	UI.dark:SetShown(not (onMap or onChart))
 	if onMap or onChart then UI.previewTools:Hide(); UI.expand:Hide() end
 	if onChart then
-		UI.stops, UI.sel, UI.hoverAt = {}, 0, nil
+		UI.stops, UI.sel, UI.hoverAt, UI.pickAt = {}, 0, nil, nil
 		UI.rowTip(nil)
 		for _, b in ipairs(UI.rowPool) do b:Hide() end
 		for _, h in ipairs(UI.headPool) do h:Hide() end
@@ -1631,7 +1651,7 @@ local function draw()
 	end
 	if onMap then
 		UI.chart:Hide()
-		UI.stops, UI.sel, UI.hoverAt = {}, 0, nil
+		UI.stops, UI.sel, UI.hoverAt, UI.pickAt = {}, 0, nil, nil
 		UI.rowTip(nil)
 		for _, b in ipairs(UI.rowPool) do b:Hide() end
 		for _, h in ipairs(UI.headPool) do h:Hide() end
@@ -1669,6 +1689,14 @@ local function draw()
 	end
 	local pointed = UI.pointerRow()
 	UI.hoverAt = pointed and pointed.stop
+	-- the mouse's selection found again by its key (a redraw, a return to this entry); a key not
+	-- among the rows now leaves none selected, and is kept for the rows laid later
+	UI.pickAt = nil
+	if mouse and ent.picked then
+		for i, idx in ipairs(UI.stops) do
+			if model.items[idx].key == ent.picked then UI.pickAt = i break end
+		end
+	end
 	ent.taken = nil
 	local lit = UI.litStop()
 	for stop, b in pairs(UI.painted) do UI.setLit(b, stop == lit) end
@@ -1772,16 +1800,48 @@ function UI.rowTip(row)
 	else GameTooltip:SetHyperlink(("quest:%d"):format(id)) end
 	GameTooltip:Show()
 end
--- Enter/leave and recycled rows both transfer the same lamp.
+-- The row under the pointer: its tooltip, and its faint hover light (the row's own HIGHLIGHT,
+-- Style.RowHover). The lamp and the preview stay the selection's (UI.pick).
 function UI.hover(i)
 	UI.rowTip(rowOf(i))
-	if UI.hoverAt == i then return end
-	local was = UI.hoverAt
 	UI.hoverAt = i
+end
+-- With the mouse a click on a record selects it: the lamp stays on it and the preview shows it
+-- while the pointer is anywhere else. i nil: nothing selected.
+function UI.pick(i)
 	if not WC.Mouse() then return end
-	if rowOf(was) then UI.setLit(rowOf(was), false) end
-	if rowOf(i) then UI.setLit(rowOf(i), true) end
+	local it = i and UI.items[UI.stops[i] or 0]
+	if not it then i = nil end
+	local was = rowOf(UI.pickAt)
+	if was then UI.setLit(was, false) end
+	UI.pickAt = i
+	nav:Top().picked = it and it.key or nil
+	local b = rowOf(i)
+	if b then UI.setLit(b, true) end
 	drawPreview()
+end
+-- Which mouse click a row takes: a record with a preview of its own (a thing, a place, a recipe, an
+-- item) is selected by a click and opened from its chevron or by a double-click, as Blizzard's
+-- master/detail lists select (the Mount Journal, the Quest Log): one click on the name opening the
+-- record left its preview unseeable once hover no longer drove it. A row that is only a door (a
+-- category, a Home tile, a link to another tab), one with its own action (it.act: Show on map,
+-- Search) and the search field keep their single click, so nothing that opened on a click before
+-- now needs two (the player, 2026-12-08: "rows that are doors still open on click").
+function UI.selects(it)
+	if not it or it.act or it.box or it.tile or it.secure then return false end
+	local go = it.go
+	if not go then return true end
+	if go.kind == "link" then return false end
+	local recipe = go.key and go.key:match("^recipe:%d+$")
+	return (it.e or it.map or it.zone or recipe or it.item or (it.link and it.link.item)) and true or false
+end
+-- whether the pointer is on the row's chevron (its right end, where the chevron and its margin lie)
+local CHEVRON_HIT = 32
+function UI.onChevron(b)
+	if not (b.chev and b.chev:IsShown()) then return false end
+	local right, scale = b:GetRight(), b:GetEffectiveScale()
+	if not (right and scale and scale > 0) then return false end
+	return GetCursorPosition() / scale >= right - CHEVRON_HIT
 end
 function UI.choose(i)
 	if WC.Mouse() or i < 0 or i > #UI.stops then return end
@@ -2116,9 +2176,9 @@ function UI.pageMap()
 end
 function UI.updatePreviewTools()
 	local kind = nav:Top().place.kind
-	-- A hovering row has a read-only preview and its own right-click menu.
-	-- Only stable page content has controls across the gutter.
-	local show = WC.Mouse() and not UI.hoverAt and kind ~= "map" and kind ~= "chart"
+	-- The preview is the selection's (UI.pick), never the hovered row's, so its tools stay while
+	-- the pointer crosses the list on its way to them (they hid on every hover before 2026-12-08).
+	local show = WC.Mouse() and kind ~= "map" and kind ~= "chart"
 	UI.previewTools:SetShown(show and UI.homeRoom)
 	local map = show and UI.pageMap()
 	local mapped = map and C.Map(map) and true or false
@@ -2214,6 +2274,8 @@ function UI.makeMouseControls()
 	b:SetAttribute("_onstate-fight", [[if newstate == "combat" then self:SetAttribute("macrotext1", nil); self:Hide() end]])
 	if RegisterStateDriver then RegisterStateDriver(b,"fight","[combat] combat; free") end
 	b:Hide(); WC.MarkIgnored(b)
+	-- it lies over its row and takes the pointer: the row's faint hover is drawn on it
+	S.RowHover(b)
 	if UI.scroll:GetScript("OnMouseWheel") then
 		b:EnableMouseWheel(true)
 		b:SetScript("OnMouseWheel",function(_,d) UI.scroll:GetScript("OnMouseWheel")(UI.scroll,d) end)

@@ -418,6 +418,10 @@ end)
 
 WC.Module("WindowKeys"):On("INPUT_MODE", function()
 	for _, g in ipairs(glyphs) do g:SetAlpha(glyphAlpha()) end
+	-- Tab given back at once as the mouse goes (a mouse preview ending, Engine.lua: the controller's
+	-- hidden pointer may still rest on the window), not at the next check; in a fight
+	-- PLAYER_REGEN_DISABLED has already cleared it
+	if not WC.Mouse() then bindTab(false) end
 end)
 
 -- the legend's prompts ({ key, words, hold }, Style.Legend) for what these keys do on the page in
