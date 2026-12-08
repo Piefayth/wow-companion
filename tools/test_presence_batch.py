@@ -183,6 +183,92 @@ def main():
         local it={item=159,name="x"};m.itemHitFill(it);assert(it.right~="" and not it.unseen, it.right)
         it={item=424242,name="x"};m.itemHitFill(it);assert(it.right=="no known source" and it.unseen)
     """)
+    # A recipe's page (the design's "Recipe pages", the player's picks of 2026-12-08): Learn it, Make it,
+    # Makes, How we know last. Wolfshead Helm (10621): no trainer, no pattern, so "Who teaches it: not
+    # known."; its materials each at the house's newest price and their total, "at least" while one is
+    # missing; its rows' words the first way to learn it, never the witness phrases.
+    w.execute(r"""local c=HarvestChecklist;local m=c.BookM
+        local s=10621
+        local function sec(spell,label) for _,x in ipairs(m.recipeSections(spell)) do if x.label==label then return x end end end
+        local function notes(x) local t={} for _,r in ipairs(x.rows) do if r.note then t[#t+1]=r.note end end return table.concat(t,"|") end
+        local labels={} for _,x in ipairs(m.recipeSections(s)) do labels[#labels+1]=x.label end
+        assert(table.concat(labels,",")=="Learn it,Make it,Makes,How we know", table.concat(labels,","))
+        assert(notes(sec(s,"Learn it"))=="Who teaches it: not known.|No trainer has been seen offering it, and the game lists no pattern for it.", notes(sec(s,"Learn it")))
+        assert(m.learnShort(s)=="teacher not known" and m.recipeRow(s).right=="teacher not known", m.learnShort(s))
+        local latest=WC.Market.Latest
+        local listed={[4304]="10,5930,1",[8368]="2,2000,1",[8146]="8,4000,1",[8343]="4,7200,1",[8172]="2,2284,1",[8345]="43,1488211,4"}
+        WC.Market.Latest=function(h) return {taken=(NOW or 0)-60,items=listed} end
+        local mk=sec(s,"Make it")
+        -- 18*593 + 2*1000 + 8*500 + 4*1800 + 2*1142 = 26158 copper, about 2g 62s
+        assert(notes(mk)=="Materials about "..c.Game.Coins(26200), notes(mk))
+        assert(mk.rows[1].key=="item:4304" and mk.rows[1].right=="x18   "..c.Game.Coins(593).." each", mk.rows[1].right)
+        local makes=sec(s,"Makes").rows[1]
+        assert(makes.key=="item:8345" and makes.go.key=="item:8345" and makes.right=="43 at the house from "..c.Game.Coins(34609), makes.right)
+        -- one material's price missing: said on its row, the total at least the rest
+        listed[8172]=nil
+        mk=sec(s,"Make it")
+        local cured;for _,r in ipairs(mk.rows) do if r.key=="item:8172" then cured=r end end
+        local _,slate=m.itemWayShort(8172)
+        assert(cured.right==(slate and "x2   no known way to get it" or "x2   price not known"), cured.right)
+        assert(notes(mk)=="Materials at least "..c.Game.Coins(23800), notes(mk))
+        WC.Market.Latest=latest
+        -- How we know: plain sentences, a door from the page's last row
+        local how=sec(s,"How we know").rows[1]
+        assert(how.go.key=="learnhow:"..s and m.thingName(how.go.key)=="Wolfshead Helm: how we know")
+        local recs=m.sectionsOf(how.go.key)[1]
+        assert(recs.label=="Records" and #recs.rows>0)
+        for _,r in ipairs(recs.rows) do assert(r.note and not r.note:find("^Cast by a player") and not r.note:find("^Trainer offered"), r.note) end
+        -- a witnessed recipe's row: its first way to learn, never the phrases
+        for spell,r in pairs(c.Recipes) do
+            if r[4] then
+                local right=m.recipeRow(spell).right
+                assert(not right:find("Cast by a player",1,true) and not right:find("Trainer offered",1,true) and not right:find("Known by a player",1,true), right)
+            end
+        end
+    """)
+    # Pattern: Centaur Hoofwarmers (274491), as other players' records hold it (the real data packs): two
+    # sellers asking different prices, so the line that says why is not known; the recipe it teaches and
+    # Blizzard's fix of learning from it, named and dated; the recipe's Learn it the pattern and its sellers.
+    w2, _ = window.setup(71309, plant=True, packs=True)
+    root = pack.parent / "WowCompanion_Items"
+    for name in ("Items.lua", "Data.lua"):
+        w2.execute((root / name).read_text(encoding="utf-8-sig"))
+    w2.execute(r"""local c=HarvestChecklist;local m=c.BookM
+        BOOKPAGE:Show(); BOOKPAGE:GetScript("OnShow")(BOOKPAGE)
+        for _=1,400 do
+            if c.Ready() then break end
+            for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
+            local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+        end
+        assert(c.Ready(), "the journal is read")
+        local id,s=274491,1294289
+        local get=m.getItSection(id,m.itemWaySections(id))
+        local sellers,differ={},nil
+        for _,r in ipairs(get.rows) do
+            if r.key:find("^get:sell:npc:") then sellers[#sellers+1]=r.right end
+            if r.key=="get:sell:differ" then differ=r.note end
+        end
+        assert(#sellers==2 and sellers[1]~=sellers[2] and sellers[1]:find("^%d+ ") and sellers[2]:find("^%d+ "), table.concat(sellers,"|"))
+        assert(differ=="Why the two prices differ: not known.", tostring(differ))
+        for _,r in ipairs(get.rows) do assert(not (r.right or ""):find("on sale",1,true), r.right) end
+        local t=m.teachesSection(id)
+        assert(t and t.label=="Teaches" and t.rows[1].key=="recipe:"..s, t and t.rows[1].key)
+        assert(t.rows[#t.rows].note=="Blizzard fixed learning from this pattern on 23 Nov.", t.rows[#t.rows].note)
+        local labels={} for _,x in ipairs(m.itemSections(id)) do labels[#labels+1]=x.label end
+        assert(table.concat(labels,","):find("Teaches",1,true), table.concat(labels,","))
+        local learn=m.recipeSections(s)[1]
+        local keys,notes={},{}
+        for _,r in ipairs(learn.rows) do keys[#keys+1]=r.key if r.note then notes[#notes+1]=r.note end end
+        local k=table.concat(keys,",")
+        assert(learn.label=="Learn it" and k:find("learn:pattern:"..id,1,true) and k:find("learn:sell:"..id..":253139",1,true)
+            and k:find("learn:sell:"..id..":253140",1,true), k)
+        assert(table.concat(notes,"|")=="Why the two prices differ: not known.|Blizzard fixed learning from this pattern on 23 Nov.", table.concat(notes,"|"))
+        assert(m.learnShort(s):find("^pattern, ") and m.learnShort(s)~="pattern, seller not known", m.learnShort(s))
+        -- materials priced or said not known, the total said either way
+        local mk=m.recipeSections(s)[2]
+        assert(mk.label=="Make it" and mk.rows[#mk.rows].note:find("^Materials "), mk.rows[#mk.rows].note)
+    """)
+    print("recipe pages: Wolfshead Helm's teacher not known and material total; Centaur Hoofwarmers' two sellers")
     if len(sys.argv) > 1:
         d = Path(sys.argv[1])
         casts = {int(s) for s in json.loads((d/"casts.json").read_bytes())["hits"]}

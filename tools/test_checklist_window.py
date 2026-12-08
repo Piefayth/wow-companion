@@ -234,7 +234,7 @@ local function trail(where)
 	if (page.pad.circle ~= nil) ~= (nav:Depth() > 1) then problem("%s: circle set %s at depth %d", where, tostring(page.pad.circle ~= nil), nav:Depth()) end
 end
 -- a thing's page: its sections in the design's order, a long one cut to its first rows and a door
-local ORDER = { Creature = 0, Quest = 0, Item = 0, ["Get it"] = 0, ["How we know"] = 9, Records = 0, Credits = 9, ["Made from"] = 0, Gives = 4, Asks = 4, ["For it"] = 5, Where = 7, Yours = 1, Price = 1, ["When it sells"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
+local ORDER = { Creature = 0, Quest = 0, Item = 0, ["Get it"] = 0, ["Learn it"] = 0, ["Make it"] = 1, Makes = 2, ["How we know"] = 9, Records = 0, Credits = 9, ["Made from"] = 0, Gives = 4, Asks = 4, ["For it"] = 5, Where = 7, Yours = 1, Price = 1, ["When it sells"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
 	["Comes from"] = 5, ["Taught by"] = 3, ["Given by"] = 2, ["Handed in at"] = 3, ["To fill in"] = 6, In = 7, ["Seen in"] = 7,
 	["Flies to"] = 2, ["Refused to open"] = 3, Encounter = 3, Made = 5, Crafted = 5, ["Where crafted"] = 5, ["Variants seen"] = 5 }
 local doors = 0

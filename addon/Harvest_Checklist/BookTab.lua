@@ -409,9 +409,13 @@ local function previewContents()
 		if UI.previewRule then UI.previewRule:Hide() end
 		for _, f in ipairs(UI.facts) do f:Hide() end
 		local rows = { { it.name, R.SkillLineName(C.ProfessionSpells[spell]) or "Recipe" }, more = "Open recipe for full details" }
+		-- the recipe page's Learn it, Make it and Makes, a note's words on a line of their own; How we
+		-- know is the page's door, not the peek's
 		for _, section in ipairs(M.recipeSections(spell)) do
-			rows[#rows + 1] = { "|cffffd100" .. section.label .. "|r", "" }
-			for _, r in ipairs(section.rows) do rows[#rows + 1] = { r.name, r.right } end
+			if not section.how then
+				rows[#rows + 1] = { "|cffffd100" .. section.label .. "|r", section.right or "" }
+				for _, r in ipairs(section.rows) do rows[#rows + 1] = { r.note or r.name, r.note and "" or r.right } end
+			end
 		end
 		UI.factRows(rows, -4)
 		return
