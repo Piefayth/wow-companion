@@ -1120,7 +1120,7 @@ steer = function(a, urgent)
 			local atStart=x==n and y==w and way.startX==n and way.startY==w and way.startO==here.o
 			-- A local miss asks for a replacement; it doesn't disprove the itinerary
 			-- at the next position. Only target() can put its needle back on screen.
-			if not nextWay and way.x and not atStart and not a.foot.sx then
+			if not nextWay and way.x and not atStart and not a.foot.sx and not (IsFalling and IsFalling()) then
 				a.search,a.continue,a.compare,a.challenge=nil,nil,nil,nil
 				a.replan=way
 				a.paint,way.drawn,way.mapK,way.line=nil,nil,nil,nil
