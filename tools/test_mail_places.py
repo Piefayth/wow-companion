@@ -782,18 +782,13 @@ def main():
     lua.execute(child.group(0))
     lua.execute(re.search(r"(?ms)^(\s*)function WC\.Pointed\(.*?^\1end$", engine)[0])
     # the errands: one done at a mailbox with a button, one elsewhere, one at a mailbox done; their
-    # press and failed words are Errands' own (E.PressOf, E.FailedWords)
-    errands = open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua"), encoding="utf-8").read()
+    # press and failed words are Errands' own (shared module upvalues, including PostOffer/BuyOffer/Wanted)
     lua.execute("local E = {} WC.Errands = E function E.Pressing() end "
                 "function E.List() return { "
                 "{ id = 7, text = 'Collect 3 sales', done = {}, place = { nearest = 'mailbox' }, press = { label = 'Collect', macro = '/run WCMailCollect()' } }, "
                 "{ id = 8, text = 'Buy leather', done = {}, place = { nearest = 'auction' }, press = { label = 'Buy', macro = '/run WCAHBuy(1)' } }, "
                 "{ id = 9, text = 'Done one', done = {}, doneAt = 1, place = { nearest = 'mailbox' }, press = { label = 'x', macro = '/run x()' } } } end")
-    for name in ("PressOf", "CanPress", "FailedWhy", "FailedWords"):
-        fn = re.search(r"(?ms)^function E\.%s\(.*?^end$" % name, errands)
-        if not fn:
-            sys.exit("E.%s not found in Errands.lua" % name)
-        lua.execute("local E = WC.Errands " + fn.group(0))
+    luagame.errands_offers(lua)
     for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
                  os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "Typing.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),

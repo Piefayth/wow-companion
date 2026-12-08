@@ -29,8 +29,9 @@ FILES = ("Coins.lua", "PostModel.lua", "PurchaseModel.lua", "MailModel.lua", "Re
 
 GAME = r"""
 FRAMES = {}
+local FRAME_MT = { __index = function(_, k) if Widget(k) then return function() end end Unknown(k) end }
 function CreateFrame()
-	local f = { events = {}, scripts = {}, shown = true }
+	local f = setmetatable({ events = {}, scripts = {}, shown = true }, FRAME_MT)
 	function f:RegisterEvent(e) self.events[e] = true end
 	function f:UnregisterEvent(e) self.events[e] = nil end
 	function f:SetScript(k, fn) self.scripts[k] = fn end
@@ -113,6 +114,7 @@ function TakeInboxMoney(i)
 		MONEY = MONEY + m.money
 		m.money = 0
 		for k, x in ipairs(INBOX) do if x == m then emptied(k) end end
+		FIRE("MAIL_INBOX_UPDATE")
 	end
 end
 function TakeInboxItem(i, slot)
@@ -127,6 +129,7 @@ function TakeInboxItem(i, slot)
 		BAGS[it.id] = (BAGS[it.id] or 0) + it.n
 		m.items[slot] = nil
 		for k, x in ipairs(INBOX) do if x == m then emptied(k) end end
+		FIRE("MAIL_INBOX_UPDATE")
 	end
 end
 function ReturnInboxItem(i) call("return " .. INBOX[i].subject) end
@@ -474,6 +477,7 @@ def gate_holds():
     for way in WAYS:
         # each way on a house and a mailbox of its own: what one call left never decides the next way's
         lua = luagame.runtime()
+        luagame.strict(lua)
         lua.execute(GAME)
         luagame.gate(lua)
         lua.globals().REFUSED = lua.table_from({m: True for m in members})
@@ -490,6 +494,7 @@ def gate_holds():
 
 def main():
     lua = luagame.runtime()
+    luagame.strict(lua)
     lua.execute(GAME)
     luagame.gate(lua)
     for name in FILES:
@@ -617,6 +622,33 @@ end""")
     run("FILL() WowCompanionMarketDB.trades = {} local m = WC.Mail.Inbox()[4] WC.Mail.Take(m, m.items[1]) FIRE('MAIL_FAILED', 999) TICK(5)")
     want("a failure naming another item leaves this take landed", "buyer 5504 x20" in lua.eval("COLLECTED()"), True)
     calls()
+    # a MAIL_FAILED naming the matching in-flight item while IsCommandPending() is still true
+    run("""
+        FILL() WowCompanionMarketDB.trades = {}
+        local m = WC.Mail.Inbox()[4]
+        WC.Mail.Take(m, m.items[1])
+        assert(C_Mail.IsCommandPending())
+        FIRE('MAIL_FAILED', 5504)
+        PENDING = nil
+        TICK(5)
+    """)
+    want("matching-item MAIL_FAILED while pending: not noted", lua.eval("COLLECTED()"), "")
+    calls()
+    # shifted CLOSE_INBOX_ITEM: an earlier envelope closes (a < l.index), shifting l.index, then the shifted index
+    # closes; Mail.lua conservatively refuses to credit a shifted close as this take's receipt (Mail.lua:659-660)
+    run("""
+        FILL() WowCompanionMarketDB.trades = {}
+        local m = WC.Mail.Inbox()[4]
+        WC.Mail.Take(m, m.items[1])
+        PENDING = nil
+        table.remove(INBOX, 1)
+        FIRE('CLOSE_INBOX_ITEM', 1)
+        table.remove(INBOX, 3)
+        FIRE('CLOSE_INBOX_ITEM', 3)
+        TICK(5)
+    """)
+    want("shifted CLOSE_INBOX_ITEM: conservative refusal (not falsely credited)", lua.eval("COLLECTED()"), "")
+    calls()
     # an item the record owes, taken from a mail that is not the house's, is noted (as a return)
     run("FILL() WowCompanionMarketDB.trades = { ['Tester Realm'] = { { ev = 'bought', id = 9, units = 3, at = 0 } } } "
         "WC.Mail.Collect() TICK(40)")
@@ -686,6 +718,18 @@ end""")
     # WCMailCollect: the house's alone
     run("FILL() WowCompanionMarketDB.trades = {} WCMailCollect() TICK(40)")
     want("WCMailCollect takes the house's mail alone", calls(), "money Auction successful: Dew | item Auction won: Tangy:5504")
+    # WCMailCollect with COD and GM envelopes BEFORE a free-money house envelope when FREE == 0
+    run("FILL() FREE = 0 INBOX = { INBOX[2], INBOX[3], INBOX[1], INBOX[4], INBOX[5] } WCMailCollect() TICK(40)")
+    want("WCMailCollect with COD/GM before house money and full bags", calls(), "money Auction successful: Dew")
+    # WCMailCollect with FAILS and SILENT item refusals
+    run("FILL() WowCompanionMarketDB.trades = {} FAILS[5504] = true WCMailCollect() TICK(40)")
+    out = calls()
+    want("WCMailCollect with FAILS refusal: asked once, house money still taken", (out.count("item Auction won: Tangy:5504"), "money Auction successful: Dew" in out), (1, True))
+    want("WCMailCollect with FAILS refusal: refused item not noted", "5504" in lua.eval("COLLECTED()"), False)
+    run("FILL() WowCompanionMarketDB.trades = {} SILENT[5504] = true WCMailCollect() TICK(60)")
+    out = calls()
+    want("WCMailCollect with SILENT refusal: asked once, job ends", (out.count("item Auction won: Tangy:5504"), lua.eval("WC.Mail.Taking() == nil")), (1, True))
+    want("WCMailCollect with SILENT refusal: refused item not noted", "5504" in lua.eval("COLLECTED()"), False)
     # an outbid's refund is the house's to collect (a bid's gold back, no invoice in it), noted as it lands
     run("FILL() WowCompanionMarketDB.trades = {} table.insert(INBOX, { sender = 'House', system = true, subject = 'Outbid on Tangy', money = 250 }) "
         "WCMailCollect() TICK(40)")
@@ -826,6 +870,8 @@ end""")
             asked = lua.eval("ASK('%s')" % press)
             if press in refused:
                 want("%s: the question for %s" % (name, press), asked, refused[press])
+            else:
+                want("%s: the question for %s" % (name, press), asked, "yes")
             if asked != "yes":
                 want("%s: the press %s the question refused sent" % (name, press), lua.eval("PRESS('%s')" % press), "")
         lua.execute("AGREE_END()")

@@ -135,15 +135,23 @@ def charts(lua):
 
 def guide_arrival(lua):
     """Drive BookTab's guide through its nameplate event, with the real nav provider as its aim."""
-    book = os.path.join(os.path.dirname(HERE), "addon", "Harvest_Checklist", "BookGuide.lua")
+    hc = os.path.join(os.path.dirname(HERE), "addon", "Harvest_Checklist")
+    lua.execute("HarvestChecklist = HarvestChecklist or {}")
+    for mod in ("Grid.lua", "Places.lua"):
+        lua.execute(open(os.path.join(hc, mod), encoding="utf-8").read())
+    book = os.path.join(hc, "BookGuide.lua")
     source = open(book, encoding="utf-8").read()
     guide = source[source.index("local GD = "):source.index("C.BookGuide = GD")]
     lua.execute("""
         local C = { Map = function() return { w = 1000, h = 1000 } end }
-        local T, G = { WINDOW = 11.6, PLATE = 5.9 }, { SETTING = 45 }
+        local T, G = HarvestChecklist.Places, HarvestChecklist.Grid
         local B = { Apart = function() return {} end }
-        local R = { UnitNpc = function() return 7 end, CVar = function() return "45" end }
+        local R = { UnitNpc = function() return 7 end, CVar = function() return tostring(G.SETTING) end }
         local FX = { during = function() end }
+        local UI = { OCC_EMPTY = 10, tiersFor = function() return nil end }
+        local function keyOf(e) return e and e.npc and ("npc:" .. e.npc) or "" end
+        local function nameOf(e) return e and e.name or "trainer" end
+        local function placeOf() return nil end
         local x = 40
         local function player() return 3000, x, 100 end
         local held

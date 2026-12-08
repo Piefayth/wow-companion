@@ -68,8 +68,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import game  # noqa: E402, F401
-from lupa import lua51  # noqa: E402
+import luagame  # noqa: E402
 import harness_checklist as tc  # noqa: E402 (the record generator, plain, to_lua)
 
 ADDON = os.path.join(HERE, "..", "addon", "Harvest_Checklist")
@@ -326,7 +325,7 @@ def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
     rnd = random.Random(seed)
-    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua = luagame.runtime()
     lua.execute("Harvest = {}")
     M = lua.execute(open(MODEL, encoding="utf-8").read())
     Rec = lua.execute(open(os.path.join(ADDON, "Records.lua"), encoding="utf-8").read())

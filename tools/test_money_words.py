@@ -135,8 +135,8 @@ def check_files(name, one, other, failures):
 
 def check_formatters(failures):
     import game
-    from lupa import luajit21
-    lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+    import luagame
+    lua = luagame.runtime()
     lua.execute("WC = {} date = os.date")
     lua.execute(open(os.path.join(os.path.dirname(TOOLS), "addon", "WowCompanion_Market", "Coins.lua"),
                      encoding="utf-8").read())

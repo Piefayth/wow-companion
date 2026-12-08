@@ -20,9 +20,8 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import game  # noqa: E402, F401
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
-from lupa import lua51  # noqa: E402
+import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 ENGINE = os.path.join(ROOT, "addon", "WowCompanion", "Engine.lua")
@@ -33,16 +32,35 @@ WC = {}
 PROBLEMS = {}
 function WC.Problem(text) PROBLEMS[#PROBLEMS + 1] = text end
 FRAMES = {}
+LISTENERS = {}
 function CreateFrame()
 	local f = { events = {}, scripts = {} }
-	function f:RegisterEvent(e) self.events[e] = true end
-	function f:UnregisterEvent(e) self.events[e] = nil end
+	function f:RegisterEvent(e)
+		if self.events[e] then return end
+		self.events[e] = true
+		LISTENERS[e] = LISTENERS[e] or {}
+		LISTENERS[e][#LISTENERS[e] + 1] = self
+	end
+	function f:UnregisterEvent(e)
+		if not self.events[e] then return end
+		self.events[e] = nil
+		local list = LISTENERS[e]
+		if list then
+			for i = 1, #list do
+				if list[i] == self then table.remove(list, i) break end
+			end
+		end
+	end
 	function f:SetScript(k, fn) self.scripts[k] = fn end
 	FRAMES[#FRAMES + 1] = f
 	return f
 end
 function FIRE(event, ...)
-	for _, f in ipairs(FRAMES) do
+	local list = LISTENERS[event]
+	if not list then return end
+	local snap = {}
+	for i = 1, #list do snap[i] = list[i] end
+	for _, f in ipairs(snap) do
 		if f.events[event] and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
 	end
 end
@@ -59,8 +77,9 @@ unpack = unpack or table.unpack
 def save_block():
     text = open(ENGINE, encoding="utf-8").read()
     start = text.index("\t-- An addon's own saved table")
-    end = text.index("\nend\n", start)
-    return "do\n" + text[start:end] + "\nend\n"
+    end = text.index("\tfunction WC.Saved(addon, global, shrink)")
+    end = text.index("\n\tend\n", end) + len("\n\tend\n")
+    return "do\n" + text[start:end] + "end\n"
 
 
 def serialize(name, value):
@@ -94,7 +113,7 @@ def serialize(name, value):
 
 
 def fresh():
-    lua = lua51.LuaRuntime()
+    lua = luagame.runtime(unpack_returned_tuples=False)
     lua.execute(GAME)
     lua.execute(save_block())
     return lua
@@ -173,8 +192,24 @@ def main():
             print("2: next load, save came back:", came_back)
             problems += 1
 
-    # 3. the guard at logout
+    # 3. the guard at logout (including PLAYER_LOGOUT re-registration order after module pack handlers)
     lua.execute("""
+		LOGOUT_ORDER = {}
+		local packer = CreateFrame()
+		packer:RegisterEvent("PLAYER_LOGOUT")
+		packer:SetScript("OnEvent", function()
+			LOGOUT_ORDER[#LOGOUT_ORDER + 1] = "packer"
+			local packed = {}
+			for i = 1, WC.SAVE_SAFE + 10 do packed[i] = 2000000 + i end
+			WowCompanionModulesDB.LatePacker = { packed = packed }
+		end)
+		-- wrap guardFrame's OnEvent to record when it runs relative to packer
+		local guardFrame = FRAMES[1]
+		local guardOnEvent = guardFrame.scripts.OnEvent
+		guardFrame:SetScript("OnEvent", function(self, event, ...)
+			if event == "PLAYER_LOGOUT" then LOGOUT_ORDER[#LOGOUT_ORDER + 1] = "guard" end
+			return guardOnEvent(self, event, ...)
+		end)
 		local big = {}
 		for i = 1, WC.SAVE_SAFE + 10 do big[i] = 1000000 + i end
 		WowCompanionModulesDB.Hoarder = { queue = big }
@@ -182,10 +217,12 @@ def main():
 		FIRE("PLAYER_LOGOUT")
 	""")
     checks = {
+        "guard ran after module packer on PLAYER_LOGOUT": "table.concat(LOGOUT_ORDER, ',') == 'packer,guard'",
+        "the late packer's oversized data dropped": "WowCompanionModulesDB.LatePacker == nil",
         "the hoarder's data dropped": "WowCompanionModulesDB.Hoarder == nil",
         "the small module kept": "WowCompanionModulesDB.Kept ~= nil",
         "the conversations kept": "WowCompanionAgentDB.conv == 'hello'",
-        "a problem names it": "PROBLEMS[1] and PROBLEMS[1]:find('Hoarder') ~= nil",
+        "a problem names it": "PROBLEMS[1] and (PROBLEMS[1]:find('Hoarder') ~= nil or PROBLEMS[1]:find('LatePacker') ~= nil)",
         "the save now fits": "WC.SaveConstants('WowCompanionAgentDB', 'WowCompanionModulesDB') <= WC.SAVE_SAFE",
     }
     for what, expr in checks.items():

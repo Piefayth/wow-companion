@@ -6,10 +6,10 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_walk as w
 import harness_arrow as ar
-from lupa import lua51
+import luagame
 
 def main():
- L=lua51.LuaRuntime(encoding="latin1",unpack_returned_tuples=True)
+ L=luagame.runtime(encoding="latin1")
  ar.game(L)
  for f in ('TravelData','Travel','Plan'): L.execute(open('addon/WowCompanion_Travel/'+f+'.lua',encoding='utf8').read())
  w.maps({(31,31):w.tw.Flat(lambda x,y:12. if x>200.01 else 0.)},L)
@@ -81,7 +81,7 @@ def main():
 
 def footing():
     """A missing tile, a cold mapped tile, and two distinct floors over the same XY."""
-    L = lua51.LuaRuntime(encoding="latin1", unpack_returned_tuples=True)
+    L = luagame.runtime(encoding="latin1")
     ar.game(L)
     for f in ('TravelData', 'Travel', 'Plan'):
         L.execute(Path('addon/WowCompanion_Travel', f+'.lua').read_bytes())
@@ -163,7 +163,7 @@ def shipped():
     import base64
     import zlib
     root = Path("addon")
-    lua = lua51.LuaRuntime(encoding="latin1", unpack_returned_tuples=True)
+    lua = luagame.runtime(encoding="latin1")
     lua.execute("WC={}")
     for name in ("TravelData", "Travel", "Walk", "Plan"):
         lua.execute((root / "WowCompanion_Travel" / (name + ".lua")).read_bytes())

@@ -291,11 +291,7 @@ def packed():
     import base64
     import random
     import zlib
-    try:
-        from lupa import lua51
-    except ImportError:
-        import game  # noqa: F401  (puts this PC's packages on the path)
-        from lupa import lua51
+    import luagame
     import pack
     rnd = random.Random(7)
     # components 0..5: 0 holds a fixed place, 1 is dropped to from 0, 2 from 1; 3 and 4 nothing reaches, 3 drops to 4
@@ -335,7 +331,7 @@ def packed():
         check("pack: a tile's steps and drops unpack to what went in",
               len(walks) == len(t["walks"]) and len(falls) == len(t["falls"])
               and (np.unique(walks, axis=0) == t["walks"]).all() and (np.unique(falls, axis=0) == t["falls"]).all())
-    lua = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
+    lua = luagame.runtime(encoding="latin-1")
     wrap = lua.eval("function(f) return function(...) return f(...) end end")
     inflate = wrap(lambda s: zlib.decompress(base64.b64decode(s)).decode("latin-1"))
     lua.execute("InCombatLockdown = function() return false end local t = 0 debugprofilestop = function() t = t + 0.01 return t end")
@@ -361,7 +357,7 @@ def packed():
     check("pack: the map's addon and its parts load on demand and need Travel",
           "## LoadOnDemand: 1" in main and "## Dependencies: WowCompanion, WowCompanion_Travel\n" in main and len(addons) >= 2
           and all("## Dependencies: WowCompanion, WowCompanion_Travel\n" in files[0][1] for name, files in addons.items()))
-    lost = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
+    lost = luagame.runtime(encoding="latin-1")
     lost.execute("InCombatLockdown = function() return false end HarvestChecklist = { Game = { AddOnExists = function() return true end, "
                  "LoadAddOn = function() TRIED = (TRIED or 0) + 1 return false end } }")
     S2 = lost.execute(open(os.path.join(root, "Harvest_Checklist", "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")

@@ -89,8 +89,9 @@ def _thread_cpu_ms():
 cpu_ms = _thread_cpu_ms()
 
 
-def runtime():
-    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+def runtime(**kw):
+    kw.setdefault("unpack_returned_tuples", True)
+    lua = lua51.LuaRuntime(**kw)
     lua.execute(CLIENT)
     lua.globals().CPU_MS = cpu_ms
     return lua
@@ -135,6 +136,17 @@ def gate(lua):
     lua.execute("WC = WC or {} " + block.group(1))
 
 
+def errands_offers(lua):
+    """Errands' offer/press helpers (Errands.lua's block between its markers: E.Wanted through
+    E.CanPress) loaded as one chunk so sibling functions share the real module-level `E` and
+    `reading` upvalues."""
+    errands = open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua"), encoding="utf-8").read()
+    block = re.search(r"(?s)-- offers >>>.*?\n(.*?)-- <<< offers", errands)
+    if not block:
+        raise SystemExit("Errands.lua's offers block (between its markers) was not found")
+    lua.execute("WC = WC or {} WC.Errands = WC.Errands or {} local E = WC.Errands\n" + block.group(1))
+
+
 def _ui_source():
     """Blizzard's UI source (game.UI_SOURCE); without it no stand-in knows a widget method, so a test
     stops here saying so, never later on the first method its frames are asked for."""
@@ -147,7 +159,7 @@ def _known():
     names = set()
     sig = os.path.join(ROOT, "docs", "api-1.60.1-signatures.txt")
     for line in open(sig, encoding="utf-8", errors="replace"):
-        m = re.match(r"(?:[A-Za-z_][A-Za-z0-9_]*:)?([A-Za-z_][A-Za-z0-9_]*)\(", line)
+        m = re.match(r"^[A-Za-z_][A-Za-z0-9_]*:([A-Za-z_][A-Za-z0-9_]*)\(", line)
         if m:
             names.add(m.group(1))
     for path in glob.glob(os.path.join(_ui_source(), "Interface", "**", "*.lua"), recursive=True):

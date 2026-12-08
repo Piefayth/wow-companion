@@ -777,6 +777,7 @@ function E.HaveOf(c)
 	return n, next
 end
 
+-- offers >>>
 -- what a buy errand still wants, each item with how many: a list buy's items not yet bought or
 -- held (one each), else the one item's count less what was bought since it was added; none for another
 function E.Wanted(e)
@@ -949,6 +950,7 @@ function E.CanPress(e)
 	if #why > 20 then return false, "Can't act" end
 	return false, why
 end
+-- <<< offers
 -- an errand's press about to run its macro (its step's button, ErrandsRoute.lua): the auction
 -- house's press it makes is the errand's (WC.Trade.By), and a failure kept from its last press goes
 function E.Pressing(e)

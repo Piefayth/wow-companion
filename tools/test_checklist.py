@@ -656,7 +656,7 @@ def stacked(rnd, run, check):
     lua.execute("""return function(ground) local S = HarvestChecklist.Sources
         S.HasGround = function() return true end
         S.Ground = function(...) return ground(...) end
-        S.Reach = function() return { Step = function() return true end } end end""")(ground)
+        S.Reach = function() return { got = {}, Step = function() return true end } end end""")(ground)
     Cl = g.HarvestChecklist
     Cl.Read()
     g.RUN()
@@ -669,7 +669,7 @@ def stacked(rnd, run, check):
     if run == 0:
         # A failed reach cannot publish a complete unrestricted map. A later
         # request after recovery must use a new handle and pass the ordinary oracle.
-        src=Cl.Sources; good=src.Reach;src.Reach=lua.eval("function() return {Step=function() return nil end} end")
+        src=Cl.Sources; good=src.Reach;src.Reach=lua.eval("function() return {got={},Step=function() return nil end} end")
         Cl.Walk(7);g.RUN()
         check(Cl.LoadLog.terrain.partial and not list(Cl.Off(7).keys()), "unknown reach published terrain")
         src.Reach=good

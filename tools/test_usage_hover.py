@@ -2,13 +2,12 @@
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import game  # noqa: E402, F401
-from lupa.lua51 import LuaRuntime  # noqa: E402
+import luagame
 
 src = (Path(__file__).resolve().parents[1]/"addon/WowCompanion_Agent/Window.lua").read_text()
 start = src.index("frame.usageMeters = meters")
 chunk = src[src.index("local bars = {}", start):src.index("-- The transcript sits", start)]
-lua = LuaRuntime()
+lua = luagame.runtime(unpack_returned_tuples=False)
 lua.execute("""
 local function noop() end
 local function widget()

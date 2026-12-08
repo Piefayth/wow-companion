@@ -2,10 +2,9 @@
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import game  # noqa: E402, F401
-from lupa.lua51 import LuaRuntime  # noqa: E402
+import luagame
 
-lua = LuaRuntime()
+lua = luagame.runtime(unpack_returned_tuples=False)
 lua.execute("""
 CB={BARS={'left'},placed={left=true}}
 Enum={EditModeSystem={GamepadMainActionBar=3},EditModeGamepadMainActionBarSetting={ShowButtonPrompts=4},

@@ -28,16 +28,15 @@ import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import game  # noqa: E402, F401
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
-from lupa import lua51  # noqa: E402
+import luagame  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL = os.path.join(HERE, "..", "addon", "SimpleController_Bars", "Model.lua")
 KEYS = os.path.join(HERE, "..", "addon", "SimpleController", "Keys.lua")
 PRESSABLE = ["PADLSHOULDER", "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER", "PADPADDLE1", "PADPADDLE2"]
 
-lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+lua = luagame.runtime()
 lua.execute("""
 GetBindingText = function(k) return k end
 strlen, strsub, strfind = string.len, string.sub, string.find

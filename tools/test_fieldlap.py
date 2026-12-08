@@ -1,10 +1,20 @@
 """Exercise the installed field-lap code against two HUDs in Lua 5.1; no input to the client."""
 from pathlib import Path
+import re
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+import game
 import luagame
 from nav.fieldlap import report
 R=Path(__file__).resolve().parents[1]
+SRC=Path(game.DATA)/"addons"/"WowCompanion_Preferences"/"FieldLap.lua"
+if not SRC.is_file():
+    print(f"SKIP: private addon absent ({SRC})")
+    sys.exit(0)
+src_text=SRC.read_text(encoding="utf-8")
+m=re.search(r'first~="([^"]+)"\s+or\s+\w+~="([^"]+)"',src_text)
+assert m,"character gate not found in FieldLap.lua"
+ALLOW_FIRST,ALLOW_LAST=m.group(1),m.group(2)
 import harness_arrow as ar
 L=luagame.runtime()
 # Exercise the actual producer in the same VM as the checkpoint and its frame sampler.
@@ -15,7 +25,7 @@ Fight=true; PROVIDED.aim(3010,0,0,"slope fixture")
 realObservation=WC.Arrow.Observation
 """)
 L.execute("""
-t=0; first='Bank'; last='Fayth'; n=50.10244152*100;w=68.65806612*100
+t=0; first='Other'; last='Tester'; n=50.10244152*100;w=68.65806612*100
 function unit(x) return x end
 WC={Module=function() mod={Event=function(self,k,f) events[k]=f end};return mod end, Say=function(s) msg=s end}
 events={};providers={};function WC.Provide(k,n,o) providers[n]=o end
@@ -47,12 +57,13 @@ Polestar={Get=function(k) return k=='nav.arrow' end,ArrowHidden=function() retur
  API={Active=function() return who~=nil,who end, Navigate=function(owner,_,x,y) who=owner;px=x;py=y;return true end,
  Cancel=function(owner) if owner==who then who=nil end end}}}
 """)
-for f in ['addon/WowCompanion/Providers/Nav.lua','player/addons/WowCompanion_Preferences/FieldLap.lua']:
-    L.execute((R/f).read_bytes())
+L.execute((R/'addon/WowCompanion/Providers/Nav.lua').read_bytes())
+L.execute(src_text)
+L.globals().ALLOW_FIRST,L.globals().ALLOW_LAST=ALLOW_FIRST,ALLOW_LAST
 L.execute("""
 mod:Enable();events.PLAYER_LOGIN();assert(not WC.FieldLap)
-first='Pietra';last='Banka';events.PLAYER_LOGIN();assert(not WC.FieldLap)
-last='Fayth';events.PLAYER_LOGIN();assert(WC.FieldLap)
+first=ALLOW_FIRST;last='WrongLast';events.PLAYER_LOGIN();assert(not WC.FieldLap)
+last=ALLOW_LAST;events.PLAYER_LOGIN();assert(WC.FieldLap)
 who='player';WC.FieldLap();assert(not WCLapLog and who=='player');who=nil
 token={};WC.FieldLap();assert(not WCLapLog and token);token=nil
 local start=n;n=0;WC.FieldLap();assert(token and not WCLapLog and not who);local staging=token;WC.FieldLap();assert(token==staging);WC.FieldLap('stop');assert(not token);n=0;WC.FieldLap();n=start
@@ -70,10 +81,9 @@ assert(WCLapLog.result=='destination replaced' and who=='new user aim' and token
 d=L.globals().saved
 rows,out=report(dict(schema=d.schema,result=d.result,rows=list(d.rows.values()),events=list(d.events.values())))
 assert len(rows)==8 and len(out)==17 and sum('no visible needle 1/2' in s for s in out)==4,out
-print('PASS Bank / Pietra Banka excluded; all four identical endpoint pairs, stale ownership, player marks, hidden angles, refusal, cleanup and report.')
+print('PASS alternate characters excluded; all four identical endpoint pairs, stale ownership, player marks, hidden angles, refusal, cleanup and report.')
 # Run the actual Compass paint and timing code too; At() would do extra work and report an unpainted bearing.
-from lupa import lua51
-A=lua51.LuaRuntime(encoding="latin1",unpack_returned_tuples=True)
+A=luagame.runtime()
 ar.game(A);A.execute((R/'addon/WowCompanion_Nav/Arrow.lua').read_bytes())
 A.execute("""
 function LOAD_TRAVEL() end

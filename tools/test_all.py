@@ -14,10 +14,12 @@ UI source not cloned, no cargo), never silently; a skip is not a pass and the li
 The exit code is 1 when any check failed (or was skipped under --strict). The release workflow
 runs this with --cargo-cpu --strict before it builds.
 """
+import ast
 import concurrent.futures
 import glob
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -36,20 +38,57 @@ NEEDS = {"lupa": "lupa", "PIL": "Pillow", "numpy": "numpy", "scipy": "scipy"}
 KNOWN_FLAGS = {"--no-cargo", "--cargo-cpu", "--strict"}
 
 
+_IMPORTS = {}
+
+
+def _local_deps(path):
+    """Transitive (external_modules, needs_ui_source, private_addons) for a tools/*.py file."""
+    path = os.path.abspath(path)
+    if path in _IMPORTS:
+        return _IMPORTS[path]
+    seen = set()
+    ext = set()
+    ui_source = False
+    private = []
+
+    def walk(p):
+        nonlocal ui_source
+        p = os.path.abspath(p)
+        if p in seen or not os.path.isfile(p):
+            return
+        seen.add(p)
+        text = open(p, encoding="utf-8", errors="replace").read()
+        for m in re.findall(r'Path\(game\.DATA\)\s*/\s*"addons"\s*/\s*"([^"]+)"\s*/\s*"([^"]+)"', text):
+            private.append(os.path.join(game.DATA, "addons", m[0], m[1]))
+        if re.search(r"\bluagame\.(strict|known|widget)\b", text):
+            ui_source = True
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return
+        mods = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    mods.add(a.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                mods.add(node.module.split(".")[0])
+        for mod in mods:
+            if mod in NEEDS:
+                ext.add(mod)
+            local = os.path.join(HERE, mod + ".py")
+            if os.path.isfile(local):
+                walk(local)
+
+    walk(path)
+    _IMPORTS[path] = (ext, ui_source, private)
+    return _IMPORTS[path]
+
+
 def missing(path):
-    """The packages a Python file imports that this Python lacks."""
-    text = open(path, encoding="utf-8", errors="replace").read()
-    out = []
-    for module in NEEDS:
-        if (f"import {module}" in text or f"from {module}" in text) and importlib.util.find_spec(module) is None:
-            out.append(NEEDS[module])
-    if ("import test_walk" in text or "from test_walk" in text):
-        for module in ("numpy", "scipy"):
-            if module not in out and importlib.util.find_spec(module) is None:
-                out.append(module)
-    if "harness_" in text and "lupa" not in out and importlib.util.find_spec("lupa") is None:
-        out.append("lupa")
-    return out
+    """The packages a Python file (or its local tools/ imports) needs that this Python lacks."""
+    ext, _, _ = _local_deps(path)
+    return [NEEDS[m] for m in NEEDS if m in ext and importlib.util.find_spec(m) is None]
 
 
 def checks(cargo_cpu=False):
@@ -62,10 +101,13 @@ def checks(cargo_cpu=False):
             continue
         lacks = missing(path)
         why = lacks and "needs " + ", ".join(lacks)
-        # the game's stand-ins know its frames' methods from Blizzard's UI source
-        text = open(path, encoding="utf-8", errors="replace").read()
-        if not why and not game.UI_SOURCE and ("import luagame" in text or "harness_" in text):
+        _, needs_ui, private = _local_deps(path)
+        if not why and needs_ui and not game.UI_SOURCE:
             why = game.UI_SOURCE_MISSING
+        if not why and private:
+            absent = [p for p in private if not os.path.isfile(p)]
+            if absent:
+                why = f"private addon absent ({os.path.basename(absent[0])})"
         out.append((name, py + [path], why))
     luacheck_path = os.path.join(HERE, "luacheck.py")
     luacheck_lacks = missing(luacheck_path)
@@ -82,7 +124,7 @@ def checks(cargo_cpu=False):
     )
     out.append(("cargo test", argv, None if cargo else "cargo is not installed"))
     setup_argv = py + [os.path.join(HERE, "cargo.py"), "test", "--manifest-path",
-                       os.path.join("crates", "setup", "Cargo.toml"), "--locked", "--quiet"]
+                       os.path.join(ROOT, "crates", "setup", "Cargo.toml"), "--locked", "--quiet"]
     out.append(("cargo test (setup)", setup_argv, None if cargo else "cargo is not installed"))
     return out
 

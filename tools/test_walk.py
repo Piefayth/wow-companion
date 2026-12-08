@@ -75,11 +75,7 @@ import reach  # noqa: E402
 import test_walkmaps as tw  # noqa: E402
 from geometry import TILE, UNIT  # noqa: E402
 
-try:
-    from lupa import lua51
-except ImportError:
-    import game  # noqa: F401  (puts this PC's packages on the path)
-    from lupa import lua51
+import luagame  # noqa: E402
 
 RUN, SWIM = 7.0, 4.72
 # Upper bound on VM instructions between yields. Direct tile directory access must not grow with tile size.
@@ -119,7 +115,7 @@ def maps(flats, lua=None, bare=()):
     tiles, head = pack.pack(lv, whole)
     addons = pack.sources(1, tiles, head)
     if lua is None:
-        lua = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
+        lua = luagame.runtime(encoding="latin-1")
         lua.execute("WC = { Travel = {} }")
     wrap = lua.eval("function(f) return function(...) return f(...) end end")
     import base64
@@ -293,7 +289,7 @@ def follow(flats, a, b, what, step=0.5, exact=False, slice=None, bg_slice=None):
     background's turns end after so many clock reads; bg_slice: run only one search slice of bg_slice clock reads
     per walking position so slow searches span many positions): the needle's points and the points in sight."""
     import harness_arrow
-    lua = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
+    lua = luagame.runtime(encoding="latin-1")
     harness_arrow.game(lua)
     travel = os.path.join(HERE, "..", "addon", "WowCompanion_Travel")
     for f in ("TravelData.lua", "Travel.lua", "Plan.lua"):
@@ -471,7 +467,7 @@ def crosses(p, q, a, b):
 def main():
     # Calibrate the actual hot-look meter: recursion with no allocations is
     # zero across stack depths, a table on every call is always detected.
-    control=lua51.LuaRuntime(unpack_returned_tuples=True)
+    control=luagame.runtime()
     control.execute("""WC={Travel={}}
         local function descend(n)
             if n==0 then return 1,2,3,4 end
@@ -547,7 +543,7 @@ def main():
     p_sym2 = path_of(walk(lua_sym, sym_a, sym_b, every=2))
     check("symmetric wall: T.Walk breaks ties deterministically", p_sym1 is not None and p_sym1 == p_sym2)
     import harness_arrow
-    lua_arr = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
+    lua_arr = luagame.runtime(encoding="latin-1")
     harness_arrow.game(lua_arr)
     travel = os.path.join(HERE, "..", "addon", "WowCompanion_Travel")
     for f in ("TravelData.lua", "Travel.lua", "Plan.lua"):

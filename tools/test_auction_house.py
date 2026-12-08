@@ -41,7 +41,17 @@ FIGHT, OPEN, FRAMES, EVENTS, LOADS = false, nil, 0, nil, {}
 -- an addon loaded: every load watch still registered hears it
 function LOADED() for _, l in ipairs(LOADS) do if l.f.load then l.fn(l.f, "ADDON_LOADED") end end end
 InCombatLockdown = function() return FIGHT end
-C_Timer = { After = function(_, fn) fn() end }
+TIMERS = {}
+C_Timer = { After = function(_, fn) TIMERS[#TIMERS + 1] = fn end }
+function FLUSH()
+	while #TIMERS > 0 do
+		local run = TIMERS
+		TIMERS = {}
+		for _, fn in ipairs(run) do fn() end
+	end
+end
+ERRORS = {}
+geterrorhandler = function() return function(e) ERRORS[#ERRORS + 1] = tostring(e) end end
 C_AuctionHouse = { CloseAuctionHouse = function() log("CloseAuctionHouse") end }
 C_Item = { UnlockItem = function(loc) log("unlock " .. loc.name) end, GetItemLink = function(loc) return loc.name end }
 -- their Sell tab's two forms: what each holds (a location of theirs, made at each hand-over)
@@ -112,12 +122,13 @@ WC = {
 	AfterCombat = function(fn) if FIGHT then owed[#owed + 1] = fn else fn() end end,
 	Use = function() return { kind = function(link) return "kind:" .. link end } end,
 }
-function LOCKED() EVENTS(nil, "ITEM_LOCK_CHANGED") end
-function HOUSE(open)
+function LOCKED() EVENTS(nil, "ITEM_LOCK_CHANGED") FLUSH() end
+function HOUSE(open, defer)
 	OPEN = open and "Horde" or nil
 	THEIRS.shown = open
 	AuctionHouseFrame = THEIRS
 	EVENTS(nil, open and "AUCTION_HOUSE_SHOW" or "AUCTION_HOUSE_CLOSED")
+	if not defer then FLUSH() end
 end
 """
 
@@ -219,9 +230,49 @@ def main():
 
     # theirs shown with the place not open to us: ours does not stand in, and theirs is seen, never an
     # unseen window holding the place open
-    lua.execute("OPEN = nil THEIRS.shown = true EVENTS(nil, 'AUCTION_HOUSE_SHOW')")
+    lua.execute("OPEN = nil THEIRS.shown = true EVENTS(nil, 'AUCTION_HOUSE_SHOW') FLUSH()")
     want("the place not open to us: theirs seen, the pointer given back", take(), "unseen Pointer | given back Pointer | seen AuctionHouseFrame")
-    lua.execute("THEIRS.shown = false EVENTS(nil, 'AUCTION_HOUSE_CLOSED')")
+    lua.execute("THEIRS.shown = false EVENTS(nil, 'AUCTION_HOUSE_CLOSED') FLUSH()")
+    take()
+
+    # async C_Timer.After(0) race orderings (StandIn.lua:145-163)
+    # 1. house closes BEFORE the After(0) callback runs: pointer restored, never stands in
+    lua.execute("HOUSE(true, true)")
+    want("deferred open before tick: pointer hidden, not stood in yet", take(), "unseen Pointer")
+    lua.execute("HOUSE(false, true) FLUSH()")
+    want("house closed before After(0) tick: pointer given back, no stand-in", take(), "unseen AuctionHouseFrame | given back Pointer")
+
+    # 2. combat starts BETWEEN Opened() and After(0): theirs shown, pointer given back, stands in after combat
+    lua.execute("HOUSE(true, true)")
+    take()
+    lua.execute("FIGHT = true FLUSH()")
+    want("combat before After(0) tick: theirs seen and pointer given back", take(), "seen AuctionHouseFrame | given back Pointer")
+    lua.execute("FIGHT_ENDS()")
+    want("fight ends after deferred combat open: ours stands in", take(),
+         OPENED.replace("hook OnHide | ", "").replace("unseen Pointer | ", "").replace(" | given back Pointer", ""))
+    lua.execute("HOUSE(false)")
+    take()
+
+    # 3. close then reopen BEFORE first After(0) fires: duplicate timer callback does not double-stand-in
+    lua.execute("HOUSE(true, true) HOUSE(false, true) HOUSE(true, true) FLUSH()")
+    want("close-then-reopen before After(0): stands in once cleanly", take(),
+         "unseen Pointer | unseen AuctionHouseFrame | " + OPENED.replace("hook OnHide | ", "").replace("unseen Pointer | ", ""))
+    lua.execute("HOUSE(false)")
+    take()
+
+    # 4. error inside standIn(): Blizzard's frame restored to seen, pointer given back, error reported
+    lua.execute("""
+        ERRORS = {}
+        local realAtLeast = WINDOW.AtLeast
+        WINDOW.AtLeast = function() error("standIn boom") end
+        HOUSE(true)
+        WINDOW.AtLeast = realAtLeast
+    """)
+    want("error in standIn: pointer restored and Blizzard frame made seen", take(),
+         "unseen Pointer | attr xoffset -832 | attr width 1 | given back Pointer | seen AuctionHouseFrame")
+    want("error in standIn: reported to error handler",
+         lua.eval("#ERRORS == 1 and ERRORS[1]:find('standIn boom', 1, true) ~= nil"), True)
+    lua.execute("HOUSE(false)")
     take()
 
     # the mailbox on the same helper
@@ -235,9 +286,10 @@ Enum = { PlayerInteractionType = { MailInfo = 17, Banker = 8 } }
 function CloseMail() LOG[#LOG + 1] = "CloseMail" end
 MailFrame = { name = "MailFrame", shown = false, IsShown = function(s) return s.shown end,
 	GetWidth = function() return 384 end, GetHeight = function() return 512 end, GetScale = function() return 1 end }
-function MAILBOX(open, kind)
+function MAILBOX(open, kind, defer)
 	MAILOPEN, MailFrame.shown = open, open
 	EVENTS(nil, open and "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" or "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", kind or 17)
+	if not defer then FLUSH() end
 end""")
     for f in MAILBOX:
         lua.execute(open(f, encoding="utf-8").read())
