@@ -222,7 +222,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					while j ~= 1 do
 						local l = leg[j]
 						table.insert(legs, 1, { kind = l.kind, to = places[placeOf(j)], node = l.node, name = l.name,
-							hops = l.hops, seconds = l.seconds, transport = l.transport, path = l.path })
+							hops = l.hops, seconds = l.seconds, transport = l.transport, path = l.path, wait = l.wait, icon = l.icon })
 						j = l.from
 					end
 					if places[GOAL].key ~= pin.key then legs[#legs+1] = {kind="bearing", to=pin}
@@ -248,7 +248,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 							if p.jump and h[j] then
 								local wait = p.jump.ready or 0
 								local cast = p.jump.cast or 10
-								reach(j, t + wait + cast, { kind = "jump", from = 1, name = p.jump.name, seconds = wait + cast, wait = wait > 0 and wait or nil })
+								reach(j, t + wait + cast, { kind = "jump", from = 1, name = p.jump.name, icon = p.jump.icon, seconds = wait + cast, wait = wait > 0 and wait or nil })
 							end
 						end
 					end

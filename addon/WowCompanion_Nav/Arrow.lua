@@ -270,7 +270,7 @@ local function sayYards(yards, doing)
 	yardsShown, doingShown = whole, doing
 end
 
-local DOING = { flight = "fly to %s", ride = "board", enter = "enter", bearing = "to mapped edge", jump = "cast %s" } -- what is done where the walk ends
+local DOING = { flight = "fly to %s", ride = "board", enter = "enter", bearing = "to mapped edge", jump = "Cast %s" } -- what is done where the walk ends
 
 local TELEPORTS = {
 	{ spell = 18960, name = "Teleport: Moonglade", place = "Nighthaven", cast = 10 },
@@ -335,11 +335,13 @@ local function availableJumps(T)
 	if inn then
 		local hw = itemWait(6948)
 		if hw then
-			out[#out + 1] = { name = "Hearthstone", cast = 10, ready = hw, c = inn.c, x = inn.x, y = inn.y, z = inn.z }
+			local icon = C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(6948)
+			out[#out + 1] = { name = "Hearthstone", cast = 10, ready = hw, icon = icon, c = inn.c, x = inn.x, y = inn.y, z = inn.z }
 		end
 		local aw = spellWait(556)
 		if aw then
-			out[#out + 1] = { name = "Astral Recall", cast = 10, ready = aw, c = inn.c, x = inn.x, y = inn.y, z = inn.z }
+			local icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(556)
+			out[#out + 1] = { name = "Astral Recall", cast = 10, ready = aw, icon = icon, c = inn.c, x = inn.x, y = inn.y, z = inn.z }
 		end
 	end
 	if T.ResolvePlace then
@@ -348,7 +350,8 @@ local function availableJumps(T)
 			if tw then
 				local p = T.ResolvePlace(tp.place, side) or (tp.spell == 18960 and T.ResolvePlace("Moonglade", side))
 				if p then
-					out[#out + 1] = { name = tp.name, cast = tp.cast, ready = tw, c = p.c, x = p.x, y = p.y, z = p.z }
+					local icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(tp.spell)
+					out[#out + 1] = { name = tp.name, cast = tp.cast, ready = tw, icon = icon, c = p.c, x = p.x, y = p.y, z = p.z }
 				end
 			end
 		end
@@ -501,8 +504,9 @@ local function wayOf(legs, cont, now, pace)
 			l.yards, l.swim = yards, swim
 		elseif not way.text then
 			way.text = DOING[l.kind]:format(l.name or "")
-			if l.kind == "jump" and l.wait and l.wait > 0 then
-				way.text = ("wait %s; %s"):format(formatWait(l.wait), way.text)
+			if l.kind == "jump" then
+				local prefix = l.icon and ("|T%s:16:16:0:0|t "):format(tostring(l.icon)) or ""
+				way.text = prefix .. (l.wait and l.wait > 0 and ("Wait %s; %s"):format(formatWait(l.wait), way.text) or way.text)
 			elseif l.kind == "ride" and l.to.name then
 				way.text = "wait; board " .. WC.Travel.Data.transports[l.transport].vessel .. " to " .. l.to.name
 				way.crossing = "If aboard, leave when docked at " .. l.to.name
@@ -1023,7 +1027,8 @@ local function publish(a,way,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dstO)
 		local _,run,_,swim = GetUnitSpeed("player")
 		sailing(a,way,n,w,run,swim)
 	end
-	paint(a,way)
+	local _,_,mhx,mhy,_,mk = target(way,n,w,way.o,a.foot)
+	paint(a,way,mk,mhx,mhy)
 	warmGuides(a,way)
 end
 
@@ -1126,7 +1131,7 @@ steer = function(a, urgent)
 			else a.want,a.none = true,nil end
 			return
 		end
-		if k == way.k and prior and rest >= prior and way.x and onWalk(way, n, w, way.o) then
+		if prior and rest >= prior and way.x and onWalk(way, n, w, way.o) then
 			way.ax, way.ay = n, w
 			warmGuides(a, way)
 			return
