@@ -80,6 +80,66 @@ Fight=true;WC.Travel=nil;Harvest=nil;PROVIDED.release()
 """)
 print("PASS: a busy height reader accepted one retry, no duplicate in-flight probe; ordinal zero recovered.")
 
+L.execute("""
+-- 1. Interrupted height probe (cb(nil)) clears floorQuery and recovers after short backoff
+trip()
+local a;for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
+a.want=nil;a.run=7;a.swim=4.72
+local calls,cb=0,nil
+WC.Travel={Foot=function(f,c,x,y,z) f.n=z and 1 or 2; f.o=z and 0 or false;return f.o end}
+Harvest={Height=function(fn) calls=calls+1; cb=fn; return true end}
+Fight=false
+ARROW_FRAME:OnUpdate(1/60)
+assert(calls==1 and cb and a.way.ambiguous)
+cb(nil) -- interrupted by combat / tracking change
+for i=1,20 do ARROW_FRAME:OnUpdate(1/60) end
+assert(calls==2 and cb,'cb(nil) wedged resolveFloor permanently')
+cb(25)
+ARROW_FRAME:OnUpdate(1/60)
+assert(a.way.o==0 and not a.way.ambiguous)
+PROVIDED.release()
+
+-- 2. Transient non-busy rejection ("tracked.Corpse") does not wedge resolveFloor permanently
+trip()
+for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
+a.want=nil;a.run=7;a.swim=4.72
+local corpse=true; calls,cb=0,nil
+Harvest={Height=function(fn)
+ calls=calls+1
+ if corpse then return false,'tracked.Corpse' end
+ cb=fn; return true
+end}
+ARROW_FRAME:OnUpdate(1/60)
+assert(calls==1 and a.way.ambiguous)
+corpse=false
+for i=1,20 do ARROW_FRAME:OnUpdate(1/60) end
+assert(calls==2 and cb,'tracked.Corpse wedged resolveFloor permanently')
+cb(25)
+ARROW_FRAME:OnUpdate(1/60)
+assert(a.way.o==0 and not a.way.ambiguous)
+PROVIDED.release()
+
+-- 3. Initial plan() retries instead of calling go(nil) when Harvest.Height is busy on ambiguous sample
+local planned=0
+WC.Travel={Data={nodes={}},
+ Foot=function(f,c,x,y,z) f.c=c; f.n=z and 1 or 2; f.o=z and 0 or false; return f.o end,
+ Plan=function(from) planned=planned+1; assert(from.z==25,'planned blindly with nil height while busy'); return {Step=function() return true end} end}
+local busy=true; calls=0
+Harvest={Height=function(fn)
+ calls=calls+1
+ if busy then return false,'busy' end
+ fn(25); return true
+end}
+PROVIDED.aim(3000,0,0,'ambig')
+ARROW_FRAME:OnUpdate(1/60); RunJobs()
+assert(planned==0 and calls==1,'busy height on ambiguous initial plan fell back to go(nil)')
+busy=false
+ARROW_FRAME:OnUpdate(1/60); RunJobs()
+assert(planned==1 and calls==2)
+Fight=true;WC.Travel=nil;Harvest=nil;PROVIDED.release()
+""")
+print("PASS: resolveFloor recovers from cb(nil) and tracked.Corpse; initial plan retries busy height on ambiguous sample.")
+
 if len(sys.argv)>1:
     with open(sys.argv[1],newline="",encoding="utf-8") as f: rows=list(csv.DictReader(f))
     for hz in (30,60,144):

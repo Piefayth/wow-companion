@@ -18,6 +18,14 @@
 local COLOURS = { bearing = { 0.75, 0.70, 0.63 }, walk = { 1, 0.82, 0 }, flight = { 0.55, 0.78, 1 }, ride = { 0.45, 0.85, 0.7 } }
 local LATER = 0.45 -- the alpha of the legs after the one under way
 local route = { lines = nil, marks = nil, version = 0 }
+local secret = issecretvalue or function() return false end
+local function known(...)
+	for i = 1, select("#", ...) do
+		local v = select(i, ...)
+		if v == nil or secret(v) then return false end
+	end
+	return true
+end
 
 -- a pool of segments (outline and core) and marks on a frame
 local function pool(frame)
@@ -100,19 +108,35 @@ end
 
 -- The minimap
 do
-	local layer, p, ticker
+	local layer, p, drawn
 	local NOMARKS = {}
 	local function draw()
 		local lines = route.lines
+		if not lines then p.hideFrom(1, 1); drawn = nil; return end
+		if Minimap.IsVisible and not Minimap:IsVisible() then drawn = nil; return end
 		local pn, pw, _, hc = UnitPosition("player")
 		local yards = C_Minimap and C_Minimap.GetViewRadius and C_Minimap.GetViewRadius()
 		local half = Minimap:GetWidth() / 2
-		if not (lines and pn and yards and yards > 0 and half > 0) then p.hideFrom(1, 1) return end
+		if not (known(pn, pw, hc) and yards and yards > 0 and half > 0) then p.hideFrom(1, 1); drawn = nil; return end
 		local scale = half / yards
 		-- (a turning minimap with no facing to turn by shows no way, never one unturned)
 		local rotate = GetCVar("rotateMinimap") == "1"
-		local facing = rotate and GetPlayerFacing() or 0
-		if rotate and not GetPlayerFacing() then p.hideFrom(1, 1) return end
+		local facing = 0
+		if rotate then
+			facing = GetPlayerFacing()
+			if not known(facing) then p.hideFrom(1, 1); drawn = nil; return end
+		end
+		local l1 = lines[1]
+		local l1from = l1 and l1.from or false
+		local p1 = l1 and l1.pts and l1.pts[1]
+		local fx, fy = p1 and p1.x, p1 and p1.y
+		if drawn and drawn.version == route.version and drawn.pn == pn and drawn.pw == pw and drawn.hc == hc
+			and drawn.yards == yards and drawn.half == half and drawn.rotate == rotate and drawn.facing == facing
+			and drawn.fx == fx and drawn.fy == fy and drawn.l1from == l1from then return end
+		drawn = drawn or {}
+		drawn.version, drawn.pn, drawn.pw, drawn.hc = route.version, pn, pw, hc
+		drawn.yards, drawn.half, drawn.rotate, drawn.facing = yards, half, rotate, facing
+		drawn.fx, drawn.fy, drawn.l1from = fx, fy, l1from
 		local on = WCPins.OnMinimap
 		local r = half - 2
 		local n, k = 0, 0
@@ -148,15 +172,19 @@ do
 	local function tick()
 		local ok, err = pcall(draw)
 		WCPins.routeError = not ok and tostring(err) or nil
-		if not ok then p.hideFrom(1, 1) end
+		if not ok then p.hideFrom(1, 1); drawn = nil end
 	end
-	-- a new way (or none) drawn at once, then at each tick while there is one
+	-- a new way (or none) drawn at once, then on dirty frames while there is one
 	function route.minimap()
-		if ticker then ticker:Cancel() ticker = nil end
+		drawn = nil
 		if not layer then return end
-		if not route.lines then p.hideFrom(1, 1) return end
+		if not route.lines then
+			layer:SetScript("OnUpdate", nil)
+			p.hideFrom(1, 1)
+			return
+		end
 		tick()
-		ticker = C_Timer.NewTicker(0.05, tick)
+		layer:SetScript("OnUpdate", tick)
 	end
 	-- the layer made once, at login, with no parent and parented after (WC.ChildFrame: a frame made with
 	-- one runs SmartNavigation's hook)
@@ -191,26 +219,45 @@ do
 			return
 		end
 		local shown = map:GetMapID()
-		-- each point placed once a map and a way
+		-- each point placed once a map and a way; unchanged later legs and marks keep their map projections
 		if not placed or placed.map ~= shown or placed.version ~= route.version then
-			placed = { map = shown, version = route.version, lines = {}, marks = {} }
+			local prevLines = placed and placed.map == shown and placed.byLine or nil
+			local prevMarks = placed and placed.map == shown and placed.byMarks or nil
+			placed = { map = shown, version = route.version, lines = {}, marks = {}, byLine = {}, byMarks = {} }
 			for i, line in ipairs(lines) do
-				local list = {}
-				for j, pt in ipairs(line.pts) do
-					local x, y = place(line.c, pt.x, pt.y, shown)
-					list[j] = x and { x, y } or false
+				local list = line.later and prevLines and prevLines[line]
+				if not list then
+					list = {}
+					for j, pt in ipairs(line.pts) do
+						local x, y = place(line.c, pt.x, pt.y, shown)
+						list[j] = x and { x, y } or false
+					end
+					if line.pts[1] then list.x, list.y = line.pts[1].x, line.pts[1].y end
 				end
-				if line.pts[1] then list.x, list.y = line.pts[1].x, line.pts[1].y end
+				list.from = line.from or false
+				if line.later then placed.byLine[line] = list end
 				placed.lines[i] = list
 			end
-			for i, m in ipairs(route.marks or {}) do
-				local x, y = place(m.c, m.x, m.y, shown)
-				placed.marks[i] = x and { x, y } or false
+			if route.marks and prevMarks and prevMarks[route.marks] then
+				placed.marks = prevMarks[route.marks]
+				placed.byMarks[route.marks] = placed.marks
+			else
+				for i, m in ipairs(route.marks or {}) do
+					local x, y = place(m.c, m.x, m.y, shown)
+					placed.marks[i] = x and { x, y } or false
+				end
+				if route.marks then placed.byMarks[route.marks] = placed.marks end
 			end
 		end
-		-- a line from the player: its first point where its owner has it now
+		-- a line from the player: its first point where its owner has it now, and whether it is attached
 		for i, line in ipairs(lines) do
-			local pt, list = line.from and line.pts[1], placed.lines[i]
+			local list = placed.lines[i]
+			local fromNow = line.from or false
+			if list.from ~= fromNow then
+				list.from = fromNow
+				drawn = nil
+			end
+			local pt = line.from and line.pts[1]
 			if pt and (list.x ~= pt.x or list.y ~= pt.y) then
 				list.x, list.y = pt.x, pt.y
 				local x, y = place(line.c, pt.x, pt.y, shown)
@@ -224,6 +271,7 @@ do
 		if not scale or scale <= 0 then scale = 1 end
 		-- the player's place, where a line from them begins
 		local pn, pw, _, hc = UnitPosition("player")
+		if not known(pn, pw, hc) then pn, pw, hc = nil, nil, nil end
 		here = here or {}
 		if here.n ~= pn or here.w ~= pw or here.c ~= hc or here.map ~= shown then
 			here.n, here.w, here.c, here.map, here.x, here.y = pn, pw, hc, shown, nil, nil

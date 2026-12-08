@@ -27,8 +27,10 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	local slot = untimed and "all" or "measured"
 	kept[slot] = kept[slot] or {}
 	local memo = kept[slot]
-	kept[speed] = kept[speed] or {}
-	kept = kept[speed]
+	if kept.speed ~= speed then
+		kept.speed, kept.walks = speed, {}
+	end
+	kept = kept.walks
 	local places = {}
 	local job = {}
 	local GOAL = 2

@@ -37,6 +37,7 @@ local function widget(kind, parent)
     function m.Show(self) self.shown = true end
     function m.Hide(self) self.shown = false end
     function m.IsShown(self) return self.shown end
+    function m.IsVisible(self) return self.visible == nil and self.shown or self.visible end
     function m.SetColorTexture(self, r, g, b, a) self.colour = { r, g, b, a } end
     function m.SetVertexColor(self, r, g, b, a) self.vertex = { r, g, b, a } end
     function m.SetAlpha(self, a) self.alpha = a end
@@ -76,6 +77,7 @@ function GetCVar() return ROTATE end
 function GetPlayerFacing() return FACING end
 TICK = nil
 C_Timer = { NewTicker = function(_, fn) TICK = fn return { Cancel = function() if TICK == fn then TICK = nil end end } end }
+issecretvalue = function(v) return type(v) == "table" and v.secret end
 PLAYER = { 0, 0, 1 }
 function UnitPosition() if not PLAYER then error("hidden") end return PLAYER[1], PLAYER[2], 0, PLAYER[3] end
 WCPins = {}
@@ -131,8 +133,12 @@ def main():
     away = {"c": 1, "kind": "walk", "later": True, "pts": pts((500, 500), (600, 600))}
     other = {"c": 2, "kind": "walk", "pts": pts((0, 0), (10, 0))}
     G.WCPins.Route(table([walk, later, away, other]), table([{"c": 1, "x": 50, "y": -100}, {"c": 1, "x": 900, "y": 0}]))
-    G.TICK()
     mini = lua.eval("frameOf")(G.Minimap)
+    def tick_mini():
+        fn = G.rawget(mini, "OnUpdate")
+        if fn:
+            fn(mini, 0.016)
+    tick_mini()
     cores, edges = shown(mini)
     want = [((0, 0), (0, 50 * scale)), ((0, 50 * scale), (100 * scale, 50 * scale))]
     got = [ends(l) for l in cores]
@@ -155,7 +161,7 @@ def main():
     G.ROTATE, G.FACING = "1", 0.5
     ahead = {"c": 1, "kind": "walk", "from": True, "pts": pts((60 * math.cos(0.5), 60 * math.sin(0.5)))}
     G.WCPins.Route(table([ahead]), None)
-    G.TICK()
+    tick_mini()
     cores, _ = shown(mini)
     if len(cores) != 1 or max(abs(a - b) for a, b in zip(ends(cores[0])[1], (0, 60 * scale))) > 1e-9:
         problems.append("1 a rotating minimap: ahead not up: %s" % [ends(l) for l in cores])
@@ -212,12 +218,12 @@ def main():
     # the player's place hidden (the read throws): the way hidden on both maps until it is not
     player, G.PLAYER = G.PLAYER, None
     world.OnUpdate(world, 0.2)
-    G.TICK()
+    tick_mini()
     if shown(world)[0] or shown(mini)[0] or list(lua.eval("marksOf")(world, 4.5).values()):
         problems.append("3 a draw that threw left the way drawn")
     G.PLAYER = player
     world.OnUpdate(world, 0.2)
-    G.TICK()
+    tick_mini()
     if len(shown(world)[0]) != 4 or len(shown(mini)[0]) != 3:
         problems.append("3 the way not drawn again after a draw that threw")
     # the first point of the line from the player moved in place (the point of the way in sight slides): both
@@ -226,7 +232,7 @@ def main():
     first.x, first.y = 40, -20
     placed = G.PLACED
     world.OnUpdate(world, 0.2)
-    G.TICK()
+    tick_mini()
     if (wpos(0, 0), wpos(40, -20)) not in [ends(l) for l in shown(world)[0]] or (wpos(40, -20), wpos(50, -100)) not in [ends(l) for l in shown(world)[0]]:
         problems.append("3 the first point moved in place: the world map not drawn to it")
     if G.PLACED - placed != 1:
@@ -235,7 +241,7 @@ def main():
         problems.append("3 the first point moved in place: the minimap not drawn to it: %s" % [ends(l) for l in shown(mini)[0]])
     first.x, first.y = 50, 0
     world.OnUpdate(world, 0.2)
-    G.TICK()
+    tick_mini()
     # the player moved: the segment from them follows
     G.PLAYER = lua.table_from([20, 10, 1])
     world.OnUpdate(world, 0.2)
@@ -280,15 +286,70 @@ def main():
     if len(shown(world)[0]) != 3:
         problems.append("5 the map opened again: the way not drawn at its first frame: %d" % len(shown(world)[0]))
     G.ROTATE, G.FACING = "1", None
-    G.TICK()
+    tick_mini()
     if shown(mini)[0]:
         problems.append("5 a turning minimap with no facing: the way drawn")
     G.ROTATE, G.FACING = "0", 0
 
+    # 6: minimap dirty check (idle tick does zero draws), hidden minimap skipped, secret values do not throw
+    #    and keep non-player world map legs visible, and unchanged laterLegs/marks reuse world-map projections
+    later_tbl = lua.table_from(later)
+    marks_tbl = table([{"c": 1, "x": 50, "y": -100}])
+    walk1 = lua.table_from({"c": 1, "kind": "walk", "from": True, "pts": pts((50, 0), (50, -100))})
+    walk2 = lua.table_from({"c": 1, "kind": "walk", "from": True, "pts": pts((50, -50), (50, -100))})
+    G.WCPins.Route(lua.table_from([walk1, later_tbl]), marks_tbl)
+    world.OnUpdate(world, 0.2)
+    tick_mini()
+    idle_draws = G.DRAWS
+    tick_mini()
+    tick_mini()
+    if G.DRAWS != idle_draws:
+        problems.append("6 idle minimap ticks drew %d times" % (G.DRAWS - idle_draws))
+    # advancing walk leg reuses laterLegs and marks projections on world map (only walk2's 2 pts placed)
+    placed_before = G.PLACED
+    G.WCPins.Route(lua.table_from([walk2, later_tbl]), marks_tbl)
+    world.OnUpdate(world, 0.2)
+    if G.PLACED - placed_before != 2:
+        problems.append("6 walk leg advance re-projected laterLegs/marks: %d placed" % (G.PLACED - placed_before))
+    # detaching line.from hides player-origin segment without dropping the rest
+    walk2["from"] = False
+    tick_mini()
+    world.OnUpdate(world, 0.2)
+    if (wpos(0, 0), wpos(50, -50)) in [ends(l) for l in shown(world)[0]] or len(shown(world)[0]) != 2:
+        problems.append("6 detaching line.from did not drop player segment cleanly: %s" % [ends(l) for l in shown(world)[0]])
+    walk2["from"] = True
+    tick_mini()
+    world.OnUpdate(world, 0.2)
+    # secret values in UnitPosition / GetPlayerFacing must not throw or hide non-player world-map legs
+    secret_val = lua.table_from({"secret": True})
+    saved_player = G.PLAYER
+    G.PLAYER = lua.table_from([secret_val, secret_val, 1])
+    tick_mini()
+    world.OnUpdate(world, 0.2)
+    if G.WCPins.routeError or G.WCPins.routeMapError:
+        problems.append("6 secret UnitPosition threw: %s / %s" % (G.WCPins.routeError, G.WCPins.routeMapError))
+    if shown(mini)[0] or len(shown(world)[0]) != 2:
+        problems.append("6 secret UnitPosition did not hide minimap or keep non-player world legs: %d / %d" % (len(shown(mini)[0]), len(shown(world)[0])))
+    G.PLAYER = saved_player
+    G.ROTATE, G.FACING = "1", secret_val
+    tick_mini()
+    if G.WCPins.routeError or shown(mini)[0]:
+        problems.append("6 secret GetPlayerFacing threw or drew: %s" % G.WCPins.routeError)
+    G.ROTATE, G.FACING = "0", 0
+    tick_mini()
+    G.Minimap.visible = False
+    G.PLAYER = lua.table_from([10, 10, 1])
+    hidden_draws = G.DRAWS
+    tick_mini()
+    if G.DRAWS != hidden_draws:
+        problems.append("6 hidden minimap still drew: %d" % (G.DRAWS - hidden_draws))
+    G.Minimap.visible = True
+    G.PLAYER = lua.table_from([0, 0, 1])
+
     # 4: no way
     G.WCPins.Route(None, None)
     world.OnUpdate(world, 0.2)
-    if (G.TICK is not None or shown(mini)[0] or shown(world)[0] or list(lua.eval("marksOf")(mini, 7).values())
+    if (G.rawget(mini, "OnUpdate") is not None or shown(mini)[0] or shown(world)[0] or list(lua.eval("marksOf")(mini, 7).values())
             or any(t.shown and t.at for t in G.TEXTURES.values() if t.parent == world)):
         problems.append("4 no way, yet drawn")
 

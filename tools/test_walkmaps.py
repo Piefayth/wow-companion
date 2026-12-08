@@ -374,8 +374,8 @@ def packed():
     check("Sources: the map's addon and one part loaded, one at a time", loads == ["WowCompanion_Travel", "WowCompanion_Walk9", "WowCompanion_Walk9_1"])
     check("Sources: no tile where none was packed", S.Ground(9, x0 - 1, y0 + 1) is False)
 
-    def at(cell):
-        return x0 + (cell // 128 + 0.5) * TILE / 128, y0 + (cell % 128 + 0.5) * TILE / 128
+    def at(cell, sk=10):
+        return x0 + (cell // 128 + (sk // 4 + 0.5) / 4) * TILE / 128, y0 + (cell % 128 + (sk % 4 + 0.5) / 4) * TILE / 128
 
     def floors_of(cell):
         a, b = np.searchsorted(mine["cell"], [cell, cell + 1])
@@ -387,14 +387,29 @@ def packed():
                 out.append([k])
         return out
 
-    # a cell of one floor, all of component 3; one of two floors, its top floor all 5; one of two floors both 5
-    one = next(c for c in range(16384) if len(floors_of(c)) == 1 and all(mine["comp"][k] == 3 for k in floors_of(c)[0]))
-    two = next(c for c in range(16384) if len(floors_of(c)) == 2 and all(mine["comp"][k] == 5 for k in floors_of(c)[1])
-               and all(mine["comp"][k] != 5 for k in floors_of(c)[0]))
+    def held_sample(ks):
+        mask = 0xFFFF
+        for k in ks:
+            mask &= int(mine["held"][k])
+        for sk in range(16):
+            if (mask >> sk) & 1:
+                return sk
+        return None
+
+    # a cell of one floor, all of component 3; one of two floors sharing a sample, its top floor all 5
+    one, one_sk = next((c, held_sample(floors_of(c)[0])) for c in range(16384)
+                       if len(floors_of(c)) == 1 and all(mine["comp"][k] == 3 for k in floors_of(c)[0])
+                       and held_sample(floors_of(c)[0]) is not None)
+    two, two_sk = next((c, held_sample(floors_of(c)[0] + floors_of(c)[1])) for c in range(16384)
+                       if len(floors_of(c)) == 2 and all(mine["comp"][k] == 5 for k in floors_of(c)[1])
+                       and all(mine["comp"][k] != 5 for k in floors_of(c)[0])
+                       and held_sample(floors_of(c)[0] + floors_of(c)[1]) is not None)
     top = float(mine["z"][floors_of(two)[1][0]])
 
-    def point(cell, z=None, ze=None):
-        x, y = at(cell)
+    def point(cell, z=None, ze=None, sk=None):
+        if sk is None:
+            sk = one_sk if cell == one else two_sk if cell == two else 10
+        x, y = at(cell, sk)
         return lua.table(x=x, y=y, z=z, ze=ze)
 
     cases = (([], {0, 1, 2}), ([point(one)], {0, 1, 2, 3, 4}), ([point(two)], {0, 1, 2}),
@@ -461,6 +476,36 @@ def packed():
                 ok = False
                 break
         check("Sources: Ground with reach from %s says each cell's kind, spread and floors" % what, ok)
+
+    # Fine-sample reachability (no cross-wall leak inside a 4.17 yd cell) & exact tile-seam agreement (x=0, y=0)
+    seam_cells = np.array([0, 0, 1], np.uint16)
+    seam_lv = {(31, 31): {
+        "cell": seam_cells,
+        "z": np.array([10.0, 10.0, 10.0], np.float32),
+        "kind": np.array([1, 1, 1], np.uint8),
+        "comp": np.array([1, 2, 0], np.int32),
+        "reach": np.array([0, 0, 1], np.uint8),
+        "held": np.array([0x00FF, 0xFF00, 0xFFFF], np.uint16),  # room A: samples 0..7, room B: samples 8..15
+        "along_u": np.array([0, 0, 0], np.int64),
+        "along_v": np.array([0, 0, 0], np.int64),
+        "walks": np.empty((0, 4), np.int64),
+        "falls": np.empty((0, 5), np.int64),
+    }}
+    seam_whole = {"comps": 3, "reach": np.array([1, 0, 0], np.uint8), "drops": np.empty((0, 2), np.int32)}
+    seam_tiles, seam_head = pack.pack(seam_lv, seam_whole)
+    seam_addons = pack.sources(11, seam_tiles, seam_head)
+    addons.update(seam_addons)
+    # Query exact seam (x=0, y=0): half-open tile (31, 31), cell 0, sample 0 (room A only)
+    sg = True
+    while sg is True:
+        sg = S.Ground(11, 0.0, 0.0)
+    check("Sources: exact seam (0, 0) lands on tile (31, 31) with x0=0, y0=0",
+          isinstance(sg, tuple) and sg[1] == 0.0 and sg[2] == 0.0 and sg[0].encode("latin-1")[0] == 1)
+    sr = S.Reach(11, lua.table_from([lua.table(x=0.0, y=0.0, z=10.0, ze=0.5)]))
+    while sr.Step(None) is False:
+        pass
+    check("Sources: fine-sample seeding at (0, 0) seeds room A (comp 1) without leaking across intra-cell wall to room B (comp 2)",
+          bool(sr.got[1]) and not bool(sr.got[2]))
 
 
 def main():

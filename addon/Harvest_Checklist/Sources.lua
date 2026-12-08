@@ -100,7 +100,19 @@ local byte, char, floor, concat = string.byte, string.char, math.floor, table.co
 local TILE = 1600 / 3
 local C = 128
 local CS = TILE / C
+local SS = CS / 4
 local FLOOR = 2 -- yards: a cell's surfaces closer than this are one floor
+local P2 = { [0] = 1, 2, 4, 8, 16, 32, 64, 128 }
+-- Half-open tile/cell/sample indexing matching Walk.lua (31 - floor(gx / 128)).
+local function tileCell(x, y)
+	local ix, iy = floor(x / SS), floor(y / SS)
+	local gx, gy = floor(ix / 4), floor(iy / 4)
+	return 31 - floor(gy / C), 31 - floor(gx / C), gx % C, gy % C, (ix % 4) * 4 + iy % 4
+end
+local function holds(b, hat, n, k, sk)
+	if sk < 8 then return floor(byte(b, hat + k) / P2[sk]) % 2 == 1 end
+	return floor(byte(b, hat + k + n) / P2[sk - 8]) % 2 == 1
+end
 
 -- The maps of inst: its table, true while they cannot be read yet (Travel or the map's addon loaded,
 -- its map-wide part unpacked: each a call of its own, never in a fight), nil when none are installed
@@ -181,7 +193,7 @@ end
 function S.Ground(inst, x, y, reach, ms)
 	local d = maps(inst)
 	if d == nil or d == true then return d end
-	local tx, ty = floor(32 - y / TILE), floor(32 - x / TILE)
+	local tx, ty = tileCell(x, y)
 	if tx < 0 or tx > 63 or ty < 0 or ty > 63 then return false end
 	local src = tileSource(d, inst, ty * 64 + tx)
 	if type(src) ~= "string" then return src end
@@ -216,7 +228,7 @@ local function seedReader(t, cells, into)
 	local expected = 16390 + 15*n + 4*#t.comps + 2*(u32(b,tail,1,1)+u32(b,tail+4,1,1))
 		+ 5*u32(b,tail+8,1,1) + 3*u32(b,tail+12,1,1)
 	if dir ~= expected then return end
-	local zat, cat = 16388, 16388 + 3*n
+	local zat, cat, hat = 16388, 16388 + 3*n, 16390 + 5*n + 4*#t.comps
 	local cell, want = next(cells)
 	local point = 1
 	return function(stop)
@@ -229,25 +241,36 @@ local function seedReader(t, cells, into)
 				local before = byte(b,a+49152) + 256*byte(b,a+65536)
 				while point <= #want do
 					local p, q = want[point], before
+					local sk = p.sk
 					local lo, prev, band, from, last
-					for k = first, first + cnt do
-						local h
-						if k < first + cnt then
-							q = (q + byte(b,zat+k) + byte(b,zat+n+k)*256) % 65536
-							h = (q >= 32768 and q-65536 or q) / 4
-						end
-						if prev and (not h or h-prev > FLOOR) then
-							if not p.z or (p.z >= lo-p.ze and p.z <= prev+p.ze) then
-								if from then from = nil; break end -- ambiguous floors
-								from, last = band, k-1
+					local held, nh = {}, 0
+					for k = first, first + cnt - 1 do
+						q = (q + byte(b,zat+k) + byte(b,zat+n+k)*256) % 65536
+						if not sk or holds(b, hat, n, k, sk) then
+							local h = (q >= 32768 and q-65536 or q) / 4
+							nh = nh + 1
+							held[nh] = k
+							if prev and h - prev > FLOOR then
+								if not p.z or (p.z >= lo-p.ze and p.z <= prev+p.ze) then
+									if from then from, band = nil, nil; break end -- ambiguous floors
+									from, last = band, nh - 1
+								end
+								band = nil
 							end
-							band = nil
+							if not band then band, lo = nh, h end
+							prev = h
 						end
-						if not band then band, lo = k, h end
-						prev = h
+					end
+					if band and prev then
+						if not p.z or (p.z >= lo-p.ze and p.z <= prev+p.ze) then
+							if from then from = nil else from, last = band, nh end
+						end
 					end
 					if from then
-						for k = from, last do into[#into+1] = t.comps[byte(b,cat+k) + 256*byte(b,cat+n+k) + 1] end
+						for idx = from, last do
+							local k = held[idx]
+							into[#into+1] = t.comps[byte(b,cat+k) + 256*byte(b,cat+n+k) + 1]
+						end
 					end
 					point = point + 1
 					if stop and debugprofilestop() >= stop then return false end
@@ -268,10 +291,9 @@ function S.Reach(inst, points)
 	-- the points by tile and cell
 	local tiles, order = {}, {}
 	for _, p in ipairs(points) do
-		local tx, ty = floor(32 - p.y / TILE), floor(32 - p.x / TILE)
+		local tx, ty, I, J, sk = tileCell(p.x, p.y)
 		if tx >= 0 and tx < 64 and ty >= 0 and ty < 64 then
 			local key = ty * 64 + tx
-			local I, J = floor((p.x - (31 - ty) * TILE) / CS), floor((p.y - (31 - tx) * TILE) / CS)
 			local cells = tiles[key]
 			if not cells then
 				cells = {}
@@ -280,7 +302,7 @@ function S.Reach(inst, points)
 			end
 			local cell = I * C + J + 1
 			cells[cell] = cells[cell] or {}
-			table.insert(cells[cell], { z = p.z, ze = p.ze or 0 })
+			table.insert(cells[cell], { z = p.z, ze = p.ze or 0, sk = sk })
 		end
 	end
 	local handle = { id = reaches, got = {} }
