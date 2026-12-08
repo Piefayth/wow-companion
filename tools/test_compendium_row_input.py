@@ -18,8 +18,9 @@ for i=1,100 do
     for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
     local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
 end
--- the lamp (b.isLit) is the controller's cursor or the mouse's selection; every row has the faint
--- hover light (Style.RowHover), never the lamp under the pointer (the player, 2026-12-08)
+-- the lamp (b.isLit) is the controller's cursor or the record the mouse last hovered (its preview's);
+-- every row has the faint hover light (Style.RowHover) (the player, 2026-12-08: hover previews, a
+-- click goes in)
 local function expect(stop)
     for i,b in pairs(u.painted) do
         assert(b.isLit == (i == stop), ("unexpected lamp at %d, wanted %s"):format(i,tostring(stop)))
@@ -30,53 +31,32 @@ end
 u.choose(2); expect(2)
 MOUSE=true; C.BookRedraw()
 expect(nil); assert(u.sel==0 and not p.pad.crossButton() and not p.pad.squareLabel())
-local a,b=u.painted[1],u.painted[2]
 local function enter(r) pointed=r; r:GetScript("OnEnter")(r) end
 local function leave(r) pointed=nil; r:GetScript("OnLeave")(r) end
 local function click(r) pointed=r; r:GetScript("OnClick")(r,"LeftButton") end
--- hover: the faint light alone (no lamp, no selection, the preview unchanged)
-local before=u.previewSubject
-enter(a); expect(nil); assert(u.sel==0 and u.previewSubject==before, "hover changed the preview")
-enter(b); a:GetScript("OnLeave")(a); expect(nil)
-leave(b); expect(nil)
-pointed=a; u.paint(); expect(nil) -- stationary pointer after rows are dealt
-pointed=nil
--- a click on a record selects it: the lamp and the preview stay its while the pointer is elsewhere
-local rec
-for i,r in pairs(u.painted) do
-    if u.selects(r.item) and r.item.go and (not rec or i<rec.stop) then rec=r end
-end
-assert(rec, "no record row to select")
-local depth=C.BookNav:Depth()
-click(rec); expect(rec.stop)
-assert(C.BookNav:Depth()==depth, "a click on a record opened it instead of selecting it")
-local picked=u.previewSubject
-local other=(rec==a) and b or a
-enter(other); expect(rec.stop); assert(u.previewSubject==picked, "hover replaced the selection's preview")
-leave(other); expect(rec.stop)
-click(rec); expect(rec.stop) -- a second click keeps it (no click-again-to-deselect)
-C.BookRedraw(); expect(rec.stop); assert(u.sel==0, "the mouse's selection moved the pad cursor")
+local recs={}
+for i,r in pairs(u.painted) do if u.selects(r.item) and r.item.go then recs[#recs+1]=r end end
+table.sort(recs,function(x,y) return x.stop<y.stop end)
+assert(#recs>=2, "fewer than two record rows")
+local rec,other=recs[1],recs[2]
+-- hover on a record previews it; leaving the list keeps it, so the preview's tools can be reached
+enter(rec); expect(rec.stop); local first=u.previewSubject
+enter(other); rec:GetScript("OnLeave")(rec); expect(other.stop)
+assert(u.previewSubject~=first or first==nil, "hover did not move the preview")
+leave(other); expect(other.stop)
+C.BookRedraw(); expect(other.stop); assert(u.sel==0, "the mouse's preview moved the pad cursor")
 if u.most()>0 then
     u.setScroll(u.most()); local scroll=u.vscroll
     C.BookRedraw(); assert(u.vscroll==scroll, "mouse redraw snapped to a cursor")
     u.setScroll(0); C.BookRedraw()
 end
 MOUSE=false; C.BookRedraw(); expect(2); assert(u.sel==2)
-MOUSE=true; C.BookRedraw(); expect(rec.stop)
--- a double-click opens the record its first click selected; its chevron opens it with one
+MOUSE=true; C.BookRedraw(); expect(other.stop)
+-- one click on a record opens it
+local depth=C.BookNav:Depth()
 rec=u.painted[rec.stop]
-rec:GetScript("OnDoubleClick")(rec,"LeftButton")
-assert(C.BookNav:Depth()==depth+1, "double-click did not open the selected record")
-u.pop(); C.BookRedraw()
-rec=u.painted[rec.stop]
-local getRight=rec.GetRight
-rec.GetRight=function() return 400 end
-GetCursorPosition=function() return 390, 0 end
-rec.chev:Show()
 click(rec)
-assert(C.BookNav:Depth()==depth+1, "a click on the chevron did not open the record")
-rec.GetRight=getRight
-GetCursorPosition=function() return 0, 0 end
+assert(C.BookNav:Depth()==depth+1, "a click on a record did not open it")
 u.pop(); C.BookRedraw()
 MOUSE=true; C.BookMode(#C.BookModes); C.BookRedraw(); expect(nil)
 local field,tile
@@ -102,4 +82,4 @@ local dest=tile.item.go
 tile:GetScript("OnClick")(tile,"LeftButton")
 assert(C.BookNav:Top().place.id==dest.id,"click did not open pointed destination")
 """)
-    print("Compendium rows: hover light, click selects, selection kept, double-click and chevron open, pad, field, tile door, redraw and scroll passed.")
+    print("Compendium rows: hover light, hover previews and is kept, click opens, pad, field, tile door, redraw and scroll passed.")

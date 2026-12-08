@@ -391,8 +391,7 @@ function UI.factRows(rows, y)
 end
 
 -- Only the active input owns the row lamp and its preview: the controller's cursor, or the row the
--- mouse clicked (UI.pickAt, kept by its key as the entry's picked). Hover never changes the preview
--- (the player, 2026-12-08: Blizzard's model, a click selects and the details follow the selection).
+-- mouse last hovered (UI.pickAt, kept by its key as the entry's picked; UI.hover), which a click opens.
 function UI.litStop()
 	if WC.Mouse() then return UI.pickAt end
 	return UI.sel
@@ -658,17 +657,9 @@ local function makeRow(i)
 			if valid then UI.rowMenu(self) end
 			return
 		end
-		-- with the mouse a record is selected (UI.selects), opened from its chevron
-		if WC.Mouse() and UI.selects(self.item) and not UI.onChevron(self) then return UI.pick(self.stop) end
+		-- a click goes in: the preview is the hovered record's (UI.hover), so one kind of click opens
+		-- every row (the player, 2026-12-08: select-then-chevron was two kinds of click on one row)
 		UI.cross(self.stop)
-	end)
-	-- a double-click opens the record its first click selected (the game runs this in place of
-	-- OnClick for the second click); never a door's, whose first click already opened its place
-	-- and left another row under the pointer
-	b:SetScript("OnDoubleClick", function(self, button)
-		if button ~= "LeftButton" or not WC.Mouse() or not self.stop then return end
-		local it = self.item
-		if self.stop == UI.pickAt and it and it.key == nav:Top().picked and UI.selects(it) then UI.cross(self.stop) end
 	end)
 	UI.rowPool[i] = b
 	return b
@@ -1800,11 +1791,15 @@ function UI.rowTip(row)
 	else GameTooltip:SetHyperlink(("quest:%d"):format(id)) end
 	GameTooltip:Show()
 end
--- The row under the pointer: its tooltip, and its faint hover light (the row's own HIGHLIGHT,
--- Style.RowHover). The lamp and the preview stay the selection's (UI.pick).
+-- The row under the pointer: its tooltip, its faint hover light (Style.RowHover), and, for a
+-- record, the preview (UI.pick). The Compendium's preview is a peek and a click goes in (the
+-- player, 2026-12-08: the side panel cannot hold the whole record, so hover shows the preview and
+-- a click opens it; Counter and Errands, whose details hold everything, select on click). Leaving
+-- the list keeps the last one previewed, so the pointer can reach the preview's tools.
 function UI.hover(i)
 	UI.rowTip(rowOf(i))
 	UI.hoverAt = i
+	if i and WC.Mouse() and UI.selects(UI.items[UI.stops[i] or 0]) and i ~= UI.pickAt then UI.pick(i) end
 end
 -- With the mouse a click on a record selects it: the lamp stays on it and the preview shows it
 -- while the pointer is anywhere else. i nil: nothing selected.
