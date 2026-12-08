@@ -964,33 +964,23 @@ local function buildLog()
 		bar:SetFrameLevel((frame.NineSlice or frame):GetFrameLevel())
 	end
 	local least, own
-	-- our close button inside the header band's right end, centred in it; a
-	-- SecureHandlerClickTemplate button so clicking X closes the protected window
-	-- both in and out of a fight (out of a fight SmartNavigation:AttemptClose
-	-- clicks frame.CloseButton on circle; in one, WindowKeys binds circle).
-	-- The gamepad template hides it whenever the pad comes on; the mouse still
-	-- wants it, so it comes back.
+	-- our close button inside the header band's right end, centred in it; the
+	-- controller's back button (circle) closes a focused window by clicking its
+	-- frame.CloseButton (SmartNavigation:AttemptClose), out of a fight (in one,
+	-- WindowKeys binds circle). The gamepad template hides it whenever the pad
+	-- comes on; the mouse still wants it, so it comes back.
 	if frame.CloseButton then
-		WC.MarkIgnored(frame.CloseButton)
-		frame.CloseButton:Hide()
-	end
-	local madeClose, close = pcall(CreateFrame, "Button", nil, frame, "SecureHandlerClickTemplate")
-	if not madeClose or not close then close = CreateFrame("Button", nil, frame) end
-	frame.CloseButton = close
-	close:SetFrameLevel((frame.NineSlice or frame):GetFrameLevel() + 2)
-	close:SetSize(CLOSE, CLOSE)
-	close:ClearAllPoints()
-	close:SetPoint("TOPRIGHT", -(RIM + CLOSE_PAD), -(RIM + BAND - CLOSE) / 2)
-	close:SetNormalTexture(ART:format("Close", "Normal"))
-	close:SetPushedTexture(ART:format("Close", "Pushed"))
-	close:SetDisabledTexture(ART:format("Close", "Disabled"))
-	close:SetHighlightTexture(ART:format("Close", "Highlight"), "ADD")
-	if madeClose then
-		close:SetAttribute("_onclick", [[ self:GetParent():Hide() ]])
-	else
+		local close = frame.CloseButton
+		close:SetSize(CLOSE, CLOSE)
+		close:ClearAllPoints()
+		close:SetPoint("TOPRIGHT", -(RIM + CLOSE_PAD), -(RIM + BAND - CLOSE) / 2)
+		close:SetNormalTexture(ART:format("Close", "Normal"))
+		close:SetPushedTexture(ART:format("Close", "Pushed"))
+		close:SetDisabledTexture(ART:format("Close", "Disabled"))
+		close:SetHighlightTexture(ART:format("Close", "Highlight"), "ADD")
 		close:SetScript("OnClick", function() WC.HidePanel(frame) end)
+		hooksecurefunc(close, "Hide", function(self) if not InCombatLockdown() then self:Show() end end)
 	end
-	hooksecurefunc(close, "Hide", function(self) if not InCombatLockdown() then self:Show() end end)
 	-- the title bar is the drag handle, so a drag inside the transcript stays free
 	frame:SetMovable(true)
 	if bar then

@@ -193,7 +193,10 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 						w.job = kept[key]
 					end
 				end
-				if not w.job.Step(more) then return false end
+				if not w.job.Step(more) then
+					if w.job.bound then w.bound = math.max(w.bound, w.t + w.job.bound + h[w.to]) end
+					return false
+				end
 				table.remove(open, wk)
 				if w.job.seconds then
 					reach(w.to + N, w.t + w.job.seconds, { kind = "walk", from = w.from, seconds = w.job.seconds, path = w.job.path })

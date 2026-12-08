@@ -1127,7 +1127,10 @@ local function step(W, more)
 				return true
 			end
 			local got = expand(W, more)
-			if got == nil then return false end
+			if got == nil then
+				if W.heap.n > 0 then job.bound = W.heap[0][2] / 1.4142135623731 end
+				return false
+			end
 			if got ~= true then
 				job.searched = nodeOf(W.g, got)
 				W.path, W.fall, W.heap, W.g, W.stage = { got }, {}, nil, nil, "trace"

@@ -421,10 +421,8 @@ def test_static_invariants():
     jobs = open(os.path.join(AGENT, "Jobs.lua"), encoding="utf-8").read()
     assert 'chatParts(false, true, false)' in jobs
     assert '{ "PAD2", "Close" }' in jobs
-    # Action 5 & 7: SecureHandlerClickTemplate CloseButton, drag lock while least set, cover() on grip OnMouseUp
+    # Action 7: drag lock while least set, cover() on grip OnMouseUp
     win = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
-    assert 'SecureHandlerClickTemplate' in win
-    assert 'self:GetParent():Hide()' in win
     assert 'if not InCombatLockdown() and not least then frame:StartMoving() end' in win
     # Action 8: Typing checks cell visibility, ToolPage calls LetGo on INPUT_MODE
     typing = open(os.path.join(CORE, "Typing.lua"), encoding="utf-8").read()

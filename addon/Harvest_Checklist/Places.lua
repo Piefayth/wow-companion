@@ -148,12 +148,13 @@ end
 -- a sighting of creature npc no life names: lo to hi yards from the record's place
 local function sight(f, npc, rec, lo, hi, scope)
 	if not (npc and rec.map and rec.x and rec.y) then return false end
-	if T.PlaceDirty then T.PlaceDirty(npc, rec.map) end
 	local maps = f.sights[npc] or {}
 	f.sights[npc] = maps
 	local s = maps[rec.map] or { has = {} }
 	maps[rec.map] = s
-	return bound(s, s.has, rec, lo, hi, roundedIn(f, scope))
+	local added = bound(s, s.has, rec, lo, hi, roundedIn(f, scope))
+	if added and T.PlaceDirty then T.PlaceDirty(npc, rec.map) end
+	return added
 end
 -- the life of one creature on the record's map, as scope (the UI session) numbers it: its GUID's
 -- where a life line named one (one GUID across reloads is one life), seen at time t; and whether

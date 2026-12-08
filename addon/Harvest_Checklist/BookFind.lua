@@ -1113,8 +1113,6 @@ function T.PlaceDirty(id, map)
 	end
 	if places[key] ~= nil then
 		stale[key] = true
-		local e = book.npcs[id]
-		if e then restale[key] = { e = e, map = map, key = key } end
 	end
 end
 
@@ -1461,13 +1459,12 @@ do
 		-- first use of the hidden tab's slice; both keep the same deadline.
 		local indexFirst = bs.frameNo % 2 == 0
 		if indexFirst then FX.work() end
-		bs.resolve()
 		bs.solve()
 		if not indexFirst then FX.work() end
 		local log = C.LoadLog.warm
 		if log and not log.ended then log.frames = log.frames + 1 end
 		-- Empty queues between claim/item/recipe phases are not a finished index.
-		if FX.built and not job and not next(restale) and qHead > qTail and FX.qh > FX.qt then
+		if FX.built and not job and qHead > qTail and FX.qh > FX.qt then
 			if log and not log.ended then
 				if C.LoadLog.pendingClaimZones == 0 then
 					log.ended = GetTime()

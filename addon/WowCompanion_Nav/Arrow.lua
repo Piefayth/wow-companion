@@ -173,7 +173,7 @@ function needle.Rest(onRoute)
 	needle.Visible(false)
 end
 function needle.Guide(route, bearing, facing, elapsed)
-	seat(route)
+	seat(false)
 	-- Animate the turn of the hand, not the turn of the player. A new aim,
 	-- or a fix after a gap, starts at its own bearing rather than the old one.
 	if route and route==walk and worldAngle~=bearing then
@@ -457,23 +457,34 @@ end
 -- Prepare only corridors that can contain this source sample. This box is
 -- the exact outer bound of the builder's one-chunk apron, not permission to
 -- follow a route: the surface and every portal are still required at display.
+local function warmLeg(way, idx, here, u, v, pad, T, more)
+	local p, q = way.path[idx], way.path[idx + 1]
+	if not q or q.drop or not q.o then return end
+	local x, y = math.floor(p.x / T.SAMPLE), math.floor(p.y / T.SAMPLE)
+	local i, j = math.floor(q.x / T.SAMPLE), math.floor(q.y / T.SAMPLE)
+	if u >= math.min(x, i) - pad and u <= math.max(x, i) + pad and
+		v >= math.min(y, j) - pad and v <= math.max(y, j) + pad then
+		local g = way.guides[idx]
+		local longLeg = math.max(math.abs(i - x), math.abs(j - y)) > 96
+		if g == nil or (longLeg and g and here.o and not g(here.x, here.y, here.o)) then
+			way.guides[idx] = T.LegCorridor(way.c, p, q, more, coroutine.yield, here) or false
+		end
+	end
+end
+
 local function prepareGuides(way, here, more)
 	if not way.guides then return end
-	local T=WC.Travel
-	local u,v=math.floor(here.x/T.SAMPLE),math.floor(here.y/T.SAMPLE)
-	local k=way.k<#way.path and way.k or (#way.path-1)
-	if k<1 then return end
-	local p,q=way.path[k],way.path[k+1]
-	if q.drop or not q.o then return end
-	local x,y=math.floor(p.x/T.SAMPLE),math.floor(p.y/T.SAMPLE)
-	local i,j=math.floor(q.x/T.SAMPLE),math.floor(q.y/T.SAMPLE)
-	local pad=math.min(16,T.APRON)
-	if u>=math.min(x,i)-pad and u<=math.max(x,i)+pad and
-		v>=math.min(y,j)-pad and v<=math.max(y,j)+pad then
-		local g=way.guides[k]
-		local longLeg=math.max(math.abs(i-x),math.abs(j-y))>96
-		if g==nil or (longLeg and g and here.o and not g(here.x,here.y,here.o)) then
-			way.guides[k]=T.LegCorridor(way.c,p,q,more,coroutine.yield,here) or false
+	local T = WC.Travel
+	local u, v = math.floor(here.x / T.SAMPLE), math.floor(here.y / T.SAMPLE)
+	local k = way.k < #way.path and way.k or (#way.path - 1)
+	if k < 1 then return end
+	local pad = math.min(16, T.APRON)
+	warmLeg(way, k, here, u, v, pad, T, more)
+	if k + 1 < #way.path then
+		local q = way.path[k + 1]
+		local qi, qj = math.floor(q.x / T.SAMPLE), math.floor(q.y / T.SAMPLE)
+		if math.abs(u - qi) <= pad and math.abs(v - qj) <= pad then
+			warmLeg(way, k + 1, here, u, v, pad, T, more)
 		end
 	end
 end
@@ -742,11 +753,15 @@ target = function(w,x,y,o,feet)
 		if nx and (not tx or rest<left) then return nx,ny,jx,jy,rest,j end
 		if tx then return tx,ty,hx,hy,left,w.k end
 	end
-	local k=w.k
-	local p,q=w.path[k],w.path[k+1]
-	if feet and q and not q.drop and (q.x-x)*(q.x-p.x)+(q.y-y)*(q.y-p.y)>0
-		and WC.Travel.NearJoin and WC.Travel.NearJoin(feet,w.c,x,y,q) then
-		return q.x,q.y,q.x,q.y,w.rest[k+1],k
+	if feet and WC.Travel and WC.Travel.NearJoin then
+		for j = w.k, math.min(w.k + 1, #w.path - 1) do
+			local p, q = w.path[j], w.path[j + 1]
+			if q.drop then break end
+			if (q.x - x) * (q.x - p.x) + (q.y - y) * (q.y - p.y) > 0
+				and WC.Travel.NearJoin(feet, w.c, x, y, q) then
+				return q.x, q.y, q.x, q.y, w.rest[j + 1], j
+			end
+		end
 	end
 end
 
@@ -991,10 +1006,6 @@ steer = function(a, urgent)
 					local span=math.max(math.abs(dst.ix-sample(x)),math.abs(dst.iy-sample(y)))
 					if span<=96 or target(way,x,y,here.o) then
 						field=WC.Travel.Corridor(here,dst,more,coroutine.yield)
-					else
-						-- On a blank long open-world leg (>96 samples) publish immediately,
-						-- then build the bounded corridor chunk asynchronously.
-						field=nil
 					end
 				end
 			end
@@ -1023,7 +1034,21 @@ steer = function(a, urgent)
 			else a.want,a.none = true,nil end
 			return
 		end
-		publish(a,way,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dst.n==1 and dst[1] or nil)
+		if k == way.k and prior and rest >= prior and way.x and onWalk(way, n, w, way.o) then
+			way.ax, way.ay = n, w
+			warmGuides(a, way)
+			return
+		end
+		local dstO = dst.n==1 and dst[1] or nil
+		if not field and dst.n and (not prior or rest<prior) and (n~=x or w~=y)
+			and not (way.guides and WC.Travel.ResidentSight and WC.Travel.ResidentSight(a.foot,way.c,n,w,tx,ty,dstO)) then
+			field = WC.Travel.Corridor(here,dst,more,coroutine.yield)
+			n,w,_,cont = UnitPosition("player")
+			if not known(n,w,cont) or cont ~= c then return end
+			way.o=foot(a,c,n,w)
+			if unmapped(way,a.foot) then return end
+		end
+		publish(a,way,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dstO)
 		if not field and dst.n==1 and (not prior or rest<prior) and a.way==way and not a.fieldJob then
 			local fHere={x=x,y=y,c=c,o=here.o}
 			local fDst={u=dst.u,v=dst.v,ix=dst.ix,iy=dst.iy,dx=dst.dx,dy=dst.dy,n=1,dst[1]}

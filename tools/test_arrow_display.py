@@ -37,7 +37,7 @@ function draw(b,f,dt)
  w.hx,w.hy=w.x,w.y
  Player.facing=f;ARROW_FRAME:OnUpdate(dt)
  local _,m,a=WC.Arrow.Display()
- assert(m=='route' and socket:IsShown() and ((a~=nil)==(b~=nil)))
+ assert(m=='route' and (socket:IsShown()==(b==nil)) and ((a~=nil)==(b~=nil)))
  return a
 end
 function replan()
