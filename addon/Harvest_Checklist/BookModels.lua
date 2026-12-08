@@ -803,7 +803,7 @@ local function mobRows(s)
 	for _, d in ipairs(s.drops or {}) do
 		local n, over = d.n, d.of or of
 		local lo, hi = interval(n, over)
-		rows[#rows + 1] = itemRow(d.id, pct(n / math.max(1, over)), { whyLines = {
+		rows[#rows + 1] = itemRow(d.id, pct(n / math.max(1, over)), { n = n, whyLines = {
 			("%s, between %s and %s"):format(pct(n / math.max(1, over)), pct(lo), pct(hi)),
 			("%d of %d"):format(n, over),
 			(d.each or 0) > 0 and ("Each %s now"):format(money(d.each)) or nil } })
@@ -882,160 +882,7 @@ M.NO_TYPE = 10
 function M.typeName(e)
 	return e.ctype and e.ctype ~= M.NO_TYPE and R.CreatureTypeName(e.ctype) or nil
 end
-function M.sections(e)
-	local out = {}
-	local function section(label, right, rows, cols) if #rows > 0 then out[#out + 1] = { label = label, right = right or "", rows = rows, cols = cols } end end
-	local rows = e.npc and M.creatureRows(e) or {}
-	local target = e.npc and M.targetMacro(e.npc)
-	if target then table.insert(rows, 1, { key = "target", name = "Target and mark", secure = target }) end
-	section("Creature", nil, rows)
-	rows = {}
-	for _, what in ipairs(B.Services(e)) do
-		if SERVICE[what] then rows[#rows + 1] = { key = "svc:" .. what, name = SERVICE[what], right = e.windows[what] and ("used %s"):format(day(e.windows[what])) or "offered", atlas = "chatballon" } end
-	end
-	if B.Fact(e, "repair") then rows[#rows + 1] = { key = "svc:repair", name = "Repairs your gear", right = "", atlas = REPAIR_ATLAS } end
-	section("Services", nil, rows)
-	local flies, flyCols, other = M.flightRows(e)
-	section("Flies to" .. (other and M.ANOTHER or ""), tostring(#flies), flies, flyCols)
-	if e.vendor then
-		rows = {}
-		if not e.vendor.whole then rows[1] = { key = "vendor:unread", name = "Some wares went unread", right = "", dim = true } end
-		-- a ware only ever seen on sale during a holiday says so (the vendor's own times aside)
-		local facts, mine = C.Facts(), e.npc and T.When(C.Facts(), "npc:" .. e.npc)
-		for _, w in ipairs(e.vendor.rows) do
-			local stock = (w.stock and w.stock >= 0) and ("%d left"):format(w.stock) or nil
-			local only = e.npc and w.item and not mine and T.When(facts, ("ware:%s:%s"):format(e.npc, w.item))
-			local when
-			if only then
-				local names = {}
-				for id in pairs(only) do names[#names + 1] = R.HolidayName(id) or "a holiday" end
-				table.sort(names)
-				when = "during " .. table.concat(names, " or ")
-			end
-			-- whether it could be bought then (the reading character's), and whether it starts a quest
-			rows[#rows + 1] = itemRow(w.item, join({ price(w), stock, when, w.purchasable == false and "not buyable then" or nil,
-				w.queststart and "starts a quest" or nil }, "  "))
-		end
-		if #e.vendor.rows == 0 then rows[#rows + 1] = { key = "vendor:none", name = e.vendor.whole and "Sells nothing" or "Its wares went unread", right = "", dim = true } end
-		section("Sells", tostring(#e.vendor.rows), rows)
-	end
-	if e.trainer then
-		rows = {}
-		if not e.trainer.whole then
-			local why = (e.trainer.filtered and "A filter hid some lessons") or (e.trainer.hid and "Some lessons were hidden") or "Whether a filter hid some is not known"
-			rows[1] = { key = "trainer:partial", name = why, right = "", dim = true }
-		end
-		-- each lesson's values: what it needs, its cost, and whether the character playing knows its spell
-		-- (the game's answer; no column where the game says nothing). A profession's recipe says nothing:
-		-- measured 2026-12-05 through the strip on a character with no profession, C_SpellBook.IsSpellKnown,
-		-- IsPlayerSpell and C_TradeSkillUI.GetRecipeInfo's learned were all false for ten recipe spells
-		-- (true there: it knows none) and both true for a spell of its spellbook; which answers truly for a
-		-- recipe a character knows is not measured yet, so no recipe gets a value
-		local lessons = {}
-		for _, w in ipairs(e.trainer.rows) do
-			local need = (w.rank and w.rank > 0 and ("rank %d"):format(w.rank)) or (w.level and w.level > 0 and ("level %d"):format(w.level)) or ""
-			local cost = (w.cost or 0) > 0 and (B.Fact(e, "trainerType") == TRAINER.pet and plural(w.cost, "point", "points") or money(w.cost)) or ""
-			local known
-			if w.spell and not (C.ProfessionSpells or {})[w.spell] then known = R.SpellKnown(w.spell) end
-			known = known == true and "Yes" or known == false and "No" or ""
-			if w.item then
-				lessons[#lessons + 1] = itemRow(w.item, "", { cols = { need, cost, "" } })
-			elseif w.spell then
-				lessons[#lessons + 1] = { key = "spell:" .. w.spell, name = R.SpellName(w.spell) or "A spell the game has not sent yet",
-					icon = R.SpellIcon(w.spell) or NO_ICON, right = "", cols = { need, cost, known }, link = { spell = w.spell } }
-			end
-		end
-		local cols = M.columns({ "Needs", "Cost", "Known" }, lessons)
-		for _, r in ipairs(lessons) do rows[#rows + 1] = r end
-		section("Teaches", tostring(#e.trainer.rows), rows, cols)
-	end
-	-- the game's errors at it (Harvest's balk lines, IDs and numbers only): each the game's own text of
-	-- the error, its blank the number it carried and a blank it carried nothing for shown as "…"; how
-	-- many times
-	if e.balks then
-		rows = {}
-		for err, f in pairs(e.balks) do
-			local words = R.GameText(err)
-			words = words and words:gsub("%%[sd]", f.need and tostring(f.need) or "…")
-			rows[#rows + 1] = { key = "balk:" .. err, name = words or "…", right = "", cols = { tostring(f.n) } }
-		end
-		table.sort(rows, function(a, b) return a.key < b.key end)
-		section("Errors here", nil, rows, { "Times" })
-	end
-	-- the boss encounters it was in (Harvest's encounter lines): each one's fights, those won, its
-	-- difficulties by the game's names and the group's size last
-	-- (each by the client's name of the encounter, Encounters.lua; a difficulty the game does not name, none)
-	for id, f in pairs(e.encounters or {}) do
-		rows = { { key = "enc:fought", name = "Fought", right = tostring(f.n) }, { key = "enc:won", name = "Won", right = tostring(f.won) } }
-		local ds = {}
-		for d, n in pairs(f.difficulty) do
-			local name = R.DifficultyName(d)
-			if name then ds[#ds + 1] = name .. (n > 1 and (" x%d"):format(n) or "") end
-		end
-		table.sort(ds)
-		if #ds > 0 then rows[#rows + 1] = { key = "enc:difficulty", name = "Difficulty", right = table.concat(ds, ", ") } end
-		if f.size then rows[#rows + 1] = { key = "enc:size", name = "Group", right = tostring(f.size) } end
-		section((C.Encounters or {})[id] or "Encounter", nil, rows)
-	end
-	local qs, state = questsOf(e), {}
-	for _, q in ipairs(qs) do state[q] = questState(e, q) end
-	table.sort(qs, function(a, b)
-		local sa, sb = QUEST_ORDER[state[a]], QUEST_ORDER[state[b]]
-		if sa ~= sb then return sa < sb end
-		return a < b
-	end)
-	rows = {}
-	for _, q in ipairs(qs) do
-		local s = state[q]
-		local by = e.handins[q]
-		local done = s == "done" and by and by[me()]
-		rows[#rows + 1] = { key = "quest:" .. q, name = questTitle(q) or "A quest the game has not sent yet", atlas = ICONS[s] or ART.quest,
-			right = done and ("turned in %s"):format(day(done)) or QUEST_WORDS[s], link = { quest = q }, go = P.thing("quest:" .. q) }
-	end
-	section("Quests", nil, rows)
-	if e.npc then
-		for _, ms in ipairs(M.mobSections(e.npc)) do section(ms.label, ms.right, ms.rows) end
-	elseif e.object and Src.Loot() and Src.Loot().Node and Src.Loot().Node(e.object) then
-		local D = Src.Loot()
-		local o = D.Node(e.object)
-		local drops = D.Drops(o.i, o.n)
-		section(NODE_VERB[o.kind] or "Gave", ("of %d"):format(o.n), mobRows({ times = o.n, coin = (o.c or 0) / o.n, drops = drops }))
-	elseif next(e.gave) then
-		rows = {}
-		local gave = {}
-		for id in pairs(e.gave) do gave[#gave + 1] = id end
-		table.sort(gave, function(a, b) return e.gave[a] > e.gave[b] or (e.gave[a] == e.gave[b] and a < b) end)
-		for _, id in ipairs(gave) do rows[#rows + 1] = itemRow(id, ("%d in all"):format(e.gave[id])) end
-		section("Gave", e.opened == 1 and "opened once" or ("opened %d times"):format(e.opened), rows)
-	end
-	for _, cs in ipairs(M.claimSections(e)) do section(cs.label, cs.right, cs.rows, cs.cols) end
-	rows = {}
-	for _, g in ipairs(gapsOf(e)) do rows[#rows + 1] = { key = "gap:" .. g.words, name = g.words, right = "?", aimHere = true } end
-	local looted = e.npc and select(4, M.killWorth(e.npc))
-	if looted and looted > 0 then
-		rows[#rows + 1] = { key = "gap:rare", name = ("%s looted: a drop rarer than %s may not have shown yet"):format(plural(looted, "corpse", "corpses"),
-			pct(unseenUnder(looted))), right = "?", aimHere = true }
-	end
-	section("To fill in", nil, rows)
-	-- the zones it was seen in: each a door to that zone's list
-	rows = {}
-	local zs = {}
-	for m, t in pairs(e.maps) do if not isWide(m) then zs[#zs + 1] = { m = m, t = t } end end
-	table.sort(zs, function(a, b) return a.t > b.t end)
-	for _, z in ipairs(zs) do
-		rows[#rows + 1] = { key = "zone:" .. z.m, name = zoneName(z.m), right = day(z.t), go = P.list("zone", z.m, zoneName(z.m)), atlas = "poi-town", map = z.m }
-	end
-	section(#rows == 1 and "In" or "Seen in", nil, rows)
-	return out
-end
 
--- What other players recorded of entry e (Claims.lua), each section under a label saying whose it
--- is, never mixed into ours: services and quests ours lack; their read of its shop or lessons where
--- we have none, and where we have a whole read of ours, each of their wares we confirm or not; what
--- its windows gave them by each way (M.claimLootSections), their counts beside ours, never a rate
--- confirmed; the source last, with
--- its build, how many players' files, and the file's link.
-local CLAIM = " (others)"
 local DT = " (Drop Tables)"
 -- Keep positionless beta reports in source details, not in the book's live zone list.
 function M.dropSourceRows(dt, prefix)
@@ -1196,8 +1043,10 @@ M.LOOT_COLS = { "Looted", "A kill", "Each" }
 -- (M.each). A quest item of a |quest key (M.questItems) is under its quest's own section, by that
 -- quest's counts, never the key's, which mix every quest's kills. Ways the words cannot tell apart (two
 -- ranks of one spell) are one section, their windows added (and then no share a kill: each key's
--- corpses are its own). Returns the sections and the build of the first
-function M.claimLootSections(side, id, base)
+-- corpses are its own). Each item row carries n, its windows; each label ends in suffix (whose: ""
+-- where the page says it once, M.EG where How we know shows each record apart). Returns the sections
+-- and the build of the first
+function M.claimLootSections(side, id, base, suffix)
 	local by, order, build = {}, {}, nil
 	local function way(label)
 		local w = by[label]
@@ -1258,147 +1107,13 @@ function M.claimLootSections(side, id, base)
 		local rows = {}
 		if w.keys == 1 then for _, r in ipairs(w.corpses) do rows[#rows + 1] = r end end
 		for _, item in ipairs(items) do
-			rows[#rows + 1] = itemRow(item, "", { dim = true, cols = { ("%d of %d"):format(w.drops[item], w.windows),
+			rows[#rows + 1] = itemRow(item, "", { dim = true, n = w.drops[item], cols = { ("%d of %d"):format(w.drops[item], w.windows),
 				M.perKill(not w.flagged[item] and share or nil, w.drops[item], w.windows),
 				M.each(w.counted[item], w.units[item]) } })
 		end
-		if #rows > 0 then out[#out + 1] = { label = label .. CLAIM, right = "", cols = M.columns(M.LOOT_COLS, rows), rows = rows } end
+		if #rows > 0 then out[#out + 1] = { label = label .. (suffix or ""), right = "", cols = M.columns(M.LOOT_COLS, rows), rows = rows } end
 	end
 	return out, build
-end
-function M.claimSections(e)
-	local c = e.claims
-	local out = {}
-	if not c then return out end
-	local CL = C.Claims
-	local function section(label, right, rows) if #rows > 0 then out[#out + 1] = { label = label, right = right or "", rows = rows } end end
-	-- what it is, as theirs say where ours do not: its levels, classification and creature type, and
-	-- the side it is for (EG Link's); Drop Tables' levels go with its own counts (M.dropSourceRows)
-	local rows = {}
-	if e.npc then
-		if c.lo and not e.level then
-			rows[#rows + 1] = { key = "ccr:level", name = "Level", right = c.hi and c.hi ~= c.lo and ("%d-%d"):format(c.lo, c.hi) or tostring(c.lo), dim = true }
-		end
-		-- each where our row shows nothing of it (its type the client's name of it, the pack's)
-		if CLASS[c.class or ""] and not CLASS[e.class or ""] then rows[#rows + 1] = { key = "ccr:class", name = "Kind", right = CLASS[c.class], dim = true } end
-		if c.ctype and not M.typeName(e) then rows[#rows + 1] = { key = "ccr:type", name = "Type", right = c.ctype, dim = true } end
-		if M.SIDE[c.side or ""] then rows[#rows + 1] = { key = "ccr:side", name = "Side", right = M.SIDE[c.side], dim = true } end
-	end
-	section("Creature" .. CLAIM, nil, rows)
-	rows = {}
-	for what in pairs(c.windows or {}) do
-		if SERVICE[what] and not e.windows[what] and not (e.gossip and e.gossip[what]) then
-			rows[#rows + 1] = { key = "csvc:" .. what, name = SERVICE[what], right = "others", atlas = "chatballon", dim = true }
-		end
-	end
-	if c.repairs and B.Fact(e, "repair") == nil then rows[#rows + 1] = { key = "csvc:repair", name = "Repairs your gear", right = "others", atlas = REPAIR_ATLAS, dim = true } end
-	table.sort(rows, function(a, b) return a.key < b.key end)
-	section("Services" .. CLAIM, nil, rows)
-	local own = M.standingWith(e.npc)
-	local v = e.npc and CL.Vendor(e.npc)
-	if v then
-		rows = {}
-		local ours = {}
-		if e.vendor and e.vendor.whole then for _, w in ipairs(e.vendor.rows) do if w.item then ours[w.item] = true end end end
-		local confirmed = 0
-		for _, w in ipairs(v.rows) do
-			if w.item then
-				local mine = e.vendor and e.vendor.whole and (ours[w.item] and "confirmed" or "not in your read")
-				if mine == "confirmed" then confirmed = confirmed + 1 end
-				local r = itemRow(w.item, join({ mine or M.wareCost(w, own), M.wareStock(w) }, "  "))
-				r.dim = mine ~= "confirmed"
-				rows[#rows + 1] = r
-			end
-		end
-		section("Sells" .. CLAIM, e.vendor and e.vendor.whole and ("%d of %d in your read"):format(confirmed, #v.rows) or tostring(#v.rows), rows)
-	end
-	local t = e.npc and not e.trainer and CL.Trainer(e.npc)
-	if t then
-		rows = {}
-		for _, w in ipairs(t.rows) do
-			-- its needs: a level and a skill's rank, each it has ("level 34  Poisons 1"); a skill the
-			-- game does not name, its rank alone ("rank 1")
-			local need = join({ w.level and w.level > 0 and ("level %d"):format(w.level) or nil,
-				w.rank and w.rank > 0 and ("%s %d"):format(w.skill and R.SkillLineName(w.skill) or "rank", w.rank) or nil }, "  ")
-			rows[#rows + 1] = { key = "cspell:" .. (w.spell or 0), name = R.SpellName(w.spell) or "A spell the game has not sent yet",
-				icon = R.SpellIcon(w.spell) or NO_ICON, right = join({ need, M.prices(w.cost, own) }, "  "), link = { spell = w.spell }, dim = true }
-		end
-		section("Teaches" .. CLAIM, tostring(#t.rows), rows)
-	end
-	rows = {}
-	local qs = {}
-	for q in pairs(c.offers or {}) do if not e.offers[q] then qs[#qs + 1] = { q = q, w = "gives" } end end
-	for q in pairs(c.takes or {}) do if not e.handins[q] then qs[#qs + 1] = { q = q, w = "takes" } end end
-	table.sort(qs, function(a, b) return a.q < b.q or (a.q == b.q and a.w < b.w) end)
-	for _, it in ipairs(qs) do
-		rows[#rows + 1] = { key = "cquest:" .. it.q .. it.w, name = questTitle(it.q) or "A quest the game has not sent yet",
-			atlas = it.w == "takes" and ART.ready or ART.quest, right = it.w, link = { quest = it.q }, go = P.thing("quest:" .. it.q), dim = true }
-	end
-	section("Quests" .. CLAIM, nil, rows)
-	for _, s2 in ipairs(M.claimLootSections(e.npc and "npc" or "object", e.npc or e.object, e.npc and "Drops" or "Gave")) do out[#out + 1] = s2 end
-	-- Drop Tables' counts of its corpses: each item's corpses of those opened, skinning's of those
-	-- skinned; a section of its own under its own name, never added to EG Link's
-	local dt = c.drops
-	if dt and (dt.opened > 0 or (dt.skinned or 0) > 0) then
-		local function counts(label, list, of, title, share, top)
-			rows = top or {}
-			table.sort(list, function(a, b) return a.drops > b.drops or (a.drops == b.drops and a.item < b.item) end)
-			for _, it in ipairs(list) do
-				rows[#rows + 1] = itemRow(it.item, "", { dim = true,
-					cols = { ("%d of %d"):format(it.drops, of), M.perKill(share, it.drops, of), M.each(it.drops, it.qty) } })
-			end
-			if #rows > 0 then out[#out + 1] = { label = label .. DT, right = "", cols = M.columns({ title, "A kill", "Each" }, rows), rows = rows } end
-		end
-		-- its corpses and coin over the drops; skinning's windows are the skinned, no share a kill
-		-- solo and in groups apart, a group's no share a kill (its corpses' share unknown)
-		if dt.solo.opened > 0 then counts("Drops", dt.solo.items, dt.solo.opened, "Opened", M.dropShare(dt), M.dropCorpseRows(dt)) end
-		local g = M.dropGroups(dt)
-		if g.opened > 0 then
-			counts("Drops, in groups", g.items, g.opened, "Opened", nil, { { key = "cdt:groups", name = "Corpses", right = tostring(g.kills), dim = true } })
-		end
-		if (dt.skinned or 0) > 0 then counts("Skinned", dt.skins, dt.skinned, "Skinned") end
-		out[#out + 1] = { label = "Source" .. DT, right = "", rows = M.dropSourceRows(dt, "cdt") }
-	end
-	local node = e.npc and CL.Flight(e.npc)
-	if node then
-		rows = {}
-		for _, r in ipairs(CL.Routes(node) or {}) do
-			local master = CL.Master(r.to)
-			local time = r.seconds and ("%d:%02d"):format(math.floor(r.seconds / 60), r.seconds % 60) or nil
-			local words = join({ M.prices(r.cost, own), time, #r.hops > 2 and plural(#r.hops - 2, "stop", "stops") or nil }, "  ")
-			local row = master and M.claimThingRow({ npc = master }, words)
-				or { key = "cflight:" .. r.to, name = M.nodeName(r.to) or "A flight point not named", right = words, dim = true, unseen = true }
-			row.key = "cflight:" .. r.to
-			rows[#rows + 1] = row
-		end
-		table.sort(rows, function(a, b) return (a.name or "") < (b.name or "") or (a.name == b.name and a.key < b.key) end)
-		section("Flies to" .. CLAIM, tostring(#rows), rows)
-	end
-	local src = c.build and CL.Source(c.build, "npcs")
-	if src and #out > 0 or (src and e.unseen) then
-		-- the record's, then each read of its own (its shop, its lessons, each way it gave, its routes):
-		-- the build and how many players' files each came from, the credits last
-		local rows = M.sourceRows(c.build, c.sources, "npcs", "csrc")
-		local credits = table.remove(rows)
-		local function read(key, name, build, sources)
-			local s = build and CL.Source(build, "npcs")
-			rows[#rows + 1] = { key = "csrc:" .. key, name = name, right = "", dim = true,
-				cols = { sources and ("%d+"):format(sources) or "", s and s.build or "" } }
-		end
-		if v then read("shop", "Shop", v.build, v.sources) end
-		local lessons = e.npc and CL.Trainer(e.npc)
-		if lessons then read("lessons", "Lessons", lessons.build, lessons.sources) end
-		for _, key in ipairs(CL.LootOf(e.npc and "npc" or "object", e.npc or e.object)) do
-			local l = CL.Loot(key)
-			if l then read("loot:" .. key, (l.spell and verb(R.SpellName(l.spell) or "Gathered") or (e.npc and "Drops" or "Gave")) .. M.lootWay(l), l.build, l.sources) end
-		end
-		for _, r in ipairs(node and CL.Routes(node) or {}) do
-			read("route:" .. r.to, "Route to " .. (M.nodeName(r.to) or (CL.Master(r.to) and C.NpcName(CL.Master(r.to))) or "a flight point not named"), r.build, r.sources)
-		end
-		rows[#rows + 1] = credits
-		out[#out + 1] = { label = "Source", right = "", rows = rows, cols = { "Players", "Build" } }
-	end
-	return out
 end
 
 -- The Credits page: every source the Compendium reads besides Harvest, its licence, the line it asks
@@ -2524,6 +2239,523 @@ function M.waySections(id, way)
 	return out
 end
 
+-- An NPC's or an object's page (the design of 2026-12-08, player/research/presence-user-first-2026-12-08.md,
+-- and its review's NPC rows, presence-ux-review-2026-12-08.md section 1): whom to visit, where, for
+-- what, and what can be had from it. Where it is first (its zones, each a door; the preview's map as
+-- before), then what it is for: Sells, Teaches, Services, Flies to, Quests, then what it drops (by
+-- name while few, else one door row to the list a level down; no rates). The player's records and
+-- other players' are one list each, never told apart by a label: a ware other players saw that the
+-- player's own last whole look at the shop did not show goes last, in the unseen slate, "Not on sale
+-- when you looked". What it is (its levels, its type, the press that targets it), what went wrong
+-- there and its fights follow, then what a visit would answer, and How we know last: a door to where
+-- each fact came from, with its dates, builds and how many players' files (M.thingHowSections)
+function M.sections(e)
+	local out = {}
+	local function section(label, right, rows, cols) if #rows > 0 then out[#out + 1] = { label = label, right = right or "", rows = rows, cols = cols } end end
+	section("Where", nil, M.whereRows(e))
+	local rows, cols, n = M.sellRows(e)
+	section("Sells", n and tostring(n) or nil, rows)
+	rows, cols, n = M.teachRows(e)
+	section("Teaches", n and tostring(n) or nil, rows, cols)
+	section("Services", nil, M.serviceRows(e))
+	local flies, flyCols, other = M.flightRows(e)
+	if #flies == 0 then flies, flyCols, other = M.claimFlightRows(e), nil, false end
+	section("Flies to" .. (other and M.ANOTHER or ""), tostring(#flies), flies, flyCols)
+	section("Quests", nil, M.questRowsOf(e))
+	local loot = M.lootSection(e)
+	if loot then out[#out + 1] = loot end
+	-- what it is: our read of it, theirs where ours says nothing
+	rows = e.npc and M.creatureRows(e) or {}
+	for _, r in ipairs(M.claimCreatureRows(e)) do rows[#rows + 1] = r end
+	local target = e.npc and M.targetMacro(e.npc)
+	if target then table.insert(rows, 1, { key = "target", name = "Target and mark", secure = target }) end
+	section("Creature", nil, rows)
+	-- the game's errors at it (Harvest's balk lines, IDs and numbers only): each the game's own text of
+	-- the error, its blank the number it carried and a blank it carried nothing for shown as "…"; how
+	-- many times
+	if e.balks then
+		rows = {}
+		for err, f in pairs(e.balks) do
+			local words = R.GameText(err)
+			words = words and words:gsub("%%[sd]", f.need and tostring(f.need) or "…")
+			rows[#rows + 1] = { key = "balk:" .. err, name = words or "…", right = "", cols = { tostring(f.n) } }
+		end
+		table.sort(rows, function(a, b) return a.key < b.key end)
+		section("Errors here", nil, rows, { "Times" })
+	end
+	-- the boss encounters it was in (Harvest's encounter lines): each one's fights, those won, its
+	-- difficulties by the game's names and the group's size last
+	-- (each by the client's name of the encounter, Encounters.lua; a difficulty the game does not name, none)
+	for id, f in pairs(e.encounters or {}) do
+		rows = { { key = "enc:fought", name = "Fought", right = tostring(f.n) }, { key = "enc:won", name = "Won", right = tostring(f.won) } }
+		local ds = {}
+		for d, k in pairs(f.difficulty) do
+			local name = R.DifficultyName(d)
+			if name then ds[#ds + 1] = name .. (k > 1 and (" x%d"):format(k) or "") end
+		end
+		table.sort(ds)
+		if #ds > 0 then rows[#rows + 1] = { key = "enc:difficulty", name = "Difficulty", right = table.concat(ds, ", ") } end
+		if f.size then rows[#rows + 1] = { key = "enc:size", name = "Group", right = tostring(f.size) } end
+		section((C.Encounters or {})[id] or "Encounter", nil, rows)
+	end
+	rows = {}
+	for _, g in ipairs(gapsOf(e)) do rows[#rows + 1] = { key = "gap:" .. g.words, name = g.words, right = "?", aimHere = true } end
+	local looted = e.npc and select(4, M.killWorth(e.npc))
+	if looted and looted > 0 then
+		rows[#rows + 1] = { key = "gap:rare", name = ("%s looted: a drop rarer than %s may not have shown yet"):format(plural(looted, "corpse", "corpses"),
+			pct(unseenUnder(looted))), right = "?", aimHere = true }
+	end
+	section("To fill in", nil, rows)
+	out[#out + 1] = M.thingHowDoor(e)
+	return out
+end
+
+-- the level keys of a thing's page: its drops' list and its How we know ("npcloot:12", "objectknown:3")
+local function levelKey(e, what) return (e.npc and "npc" or "object") .. what .. ":" .. (e.npc or e.object) end
+M.LEVEL_SIDE = { npcloot = "loot", objectloot = "loot", npcknown = "known", objectknown = "known" }
+-- the key of the thing a level is of ("npcloot", 12 -> "npc:12")
+function M.levelOwner(side, id) return (side:gsub("loot$", ""):gsub("known$", "")) .. ":" .. id end
+
+-- Where: the zones it stands in (the player's records; other players' for one only they saw), the
+-- newest first, each a door to that zone's list. No dates: when it was last seen there is How we know's
+function M.whereRows(e)
+	local rows, zs = {}, {}
+	for m, t in pairs(e.maps) do if not isWide(m) then zs[#zs + 1] = { m = m, t = t } end end
+	table.sort(zs, function(a, b) return a.t > b.t or (a.t == b.t and a.m < b.m) end)
+	for _, z in ipairs(zs) do
+		rows[#rows + 1] = { key = "zone:" .. z.m, name = zoneName(z.m), right = "", go = P.list("zone", z.m, zoneName(z.m)), atlas = "poi-town", map = z.m }
+	end
+	return rows
+end
+
+-- Sells: the wares of the player's own read of its shop (each its price, stock, a holiday it alone was
+-- seen on sale in, whether it could be bought then, whether it starts a quest), then other players'
+-- wares that read lacks: with no whole read of the player's, as theirs (their price at this character's
+-- standing, their stock); after a whole read of the player's, last and in the unseen slate, "Not on
+-- sale when you looked". What went unread is said at the foot. Returns the rows, nil, and how many
+-- wares; nothing when neither read it
+function M.sellRows(e)
+	local mine = e.vendor
+	local v = e.npc and C.Claims.Vendor(e.npc)
+	if not (mine or v) then return {}, nil, nil end
+	local rows, ours, n = {}, {}, 0
+	if mine then
+		-- a ware only ever seen on sale during a holiday says so (the vendor's own times aside)
+		local facts, holiday = C.Facts(), e.npc and T.When(C.Facts(), "npc:" .. e.npc)
+		for _, w in ipairs(mine.rows) do
+			local stock = (w.stock and w.stock >= 0) and ("%d left"):format(w.stock) or nil
+			local only = e.npc and w.item and not holiday and T.When(facts, ("ware:%s:%s"):format(e.npc, w.item))
+			local when
+			if only then
+				local hols = {}
+				for id in pairs(only) do hols[#hols + 1] = R.HolidayName(id) or "a holiday" end
+				table.sort(hols)
+				when = "during " .. table.concat(hols, " or ")
+			end
+			if w.item then ours[w.item] = true end
+			-- whether it could be bought then (the reading character's), and whether it starts a quest
+			rows[#rows + 1] = itemRow(w.item, join({ price(w), stock, when, w.purchasable == false and "not buyable then" or nil,
+				w.queststart and "starts a quest" or nil }, "  "))
+			n = n + 1
+		end
+	end
+	if v then
+		local own, gone = M.standingWith(e.npc), {}
+		for _, w in ipairs(v.rows) do
+			if w.item and not ours[w.item] then
+				ours[w.item] = true
+				if mine and mine.whole then
+					gone[#gone + 1] = itemRow(w.item, "Not on sale when you looked", { unseen = true })
+				else
+					rows[#rows + 1] = itemRow(w.item, join({ M.wareCost(w, own), M.wareStock(w) }, "  "))
+					n = n + 1
+				end
+			end
+		end
+		for _, r in ipairs(gone) do rows[#rows + 1] = r end
+	end
+	if mine and not mine.whole then
+		rows[#rows + 1] = { key = "vendor:unread", note = n > 0 and "Some of its wares went unread when you looked." or "Its wares went unread when you looked." }
+	elseif #rows == 0 then
+		rows[#rows + 1] = { key = "vendor:none", note = "It had nothing on sale when you looked." }
+	end
+	return rows, nil, n
+end
+
+-- Teaches: the player's own read of its lessons (each what it needs, its cost, and whether the
+-- character playing knows its spell: the game's answer; no column where the game says nothing), else
+-- other players' (their needs, their price at this character's standing). A read with a filter on says
+-- so at the foot. Returns the rows, their columns and how many lessons; nothing when neither read them
+function M.teachRows(e)
+	local rows = {}
+	if e.trainer then
+		-- A profession's recipe says nothing of being known: measured 2026-12-05 through the strip on a
+		-- character with no profession, C_SpellBook.IsSpellKnown, IsPlayerSpell and C_TradeSkillUI.
+		-- GetRecipeInfo's learned were all false for ten recipe spells (true there: it knows none) and
+		-- both true for a spell of its spellbook; which answers truly for a recipe a character knows is
+		-- not measured yet, so no recipe gets a value
+		for _, w in ipairs(e.trainer.rows) do
+			local need = (w.rank and w.rank > 0 and ("rank %d"):format(w.rank)) or (w.level and w.level > 0 and ("level %d"):format(w.level)) or ""
+			local cost = (w.cost or 0) > 0 and (B.Fact(e, "trainerType") == TRAINER.pet and plural(w.cost, "point", "points") or money(w.cost)) or ""
+			local known
+			if w.spell and not (C.ProfessionSpells or {})[w.spell] then known = R.SpellKnown(w.spell) end
+			known = known == true and "Yes" or known == false and "No" or ""
+			if w.item then
+				rows[#rows + 1] = itemRow(w.item, "", { cols = { need, cost, "" } })
+			elseif w.spell then
+				rows[#rows + 1] = { key = "spell:" .. w.spell, name = R.SpellName(w.spell) or "A spell the game has not sent yet",
+					icon = R.SpellIcon(w.spell) or NO_ICON, right = "", cols = { need, cost, known }, link = { spell = w.spell } }
+			end
+		end
+		local cols = M.columns({ "Needs", "Cost", "Known" }, rows)
+		if not e.trainer.whole then
+			local why = (e.trainer.filtered and "A filter hid some lessons when you looked.") or (e.trainer.hid and "Some lessons were hidden when you looked.")
+				or "Whether a filter hid some lessons when you looked is not known."
+			rows[#rows + 1] = { key = "trainer:partial", note = why }
+		end
+		return rows, cols, #e.trainer.rows
+	end
+	local t = e.npc and C.Claims.Trainer(e.npc)
+	if not t then return rows, nil, nil end
+	local own = M.standingWith(e.npc)
+	for _, w in ipairs(t.rows) do
+		-- its needs: a level and a skill's rank, each it has ("level 34  Poisons 1"); a skill the
+		-- game does not name, its rank alone ("rank 1")
+		local need = join({ w.level and w.level > 0 and ("level %d"):format(w.level) or nil,
+			w.rank and w.rank > 0 and ("%s %d"):format(w.skill and R.SkillLineName(w.skill) or "rank", w.rank) or nil }, "  ")
+		rows[#rows + 1] = { key = "cspell:" .. (w.spell or 0), name = R.SpellName(w.spell) or "A spell the game has not sent yet",
+			icon = R.SpellIcon(w.spell) or NO_ICON, right = join({ need, M.prices(w.cost, own) }, "  "), link = { spell = w.spell } }
+	end
+	return rows, nil, #t.rows
+end
+
+-- Services: what it offers (its windows and gossip, the player's and other players'), and repairs.
+-- No "used" dates: those are How we know's
+function M.serviceRows(e)
+	local rows = {}
+	for _, what in ipairs(B.Services(e)) do
+		if SERVICE[what] then rows[#rows + 1] = { key = "svc:" .. what, name = SERVICE[what], right = "", atlas = "chatballon" } end
+	end
+	local repairs = B.Fact(e, "repair")
+	if repairs or (repairs == nil and e.claims and e.claims.repairs) then
+		rows[#rows + 1] = { key = "svc:repair", name = "Repairs your gear", right = "", atlas = REPAIR_ATLAS }
+	end
+	return rows
+end
+
+-- Flies to, by other players' records (a flight master whose map none of the player's characters
+-- read): each route's far end (its master named), its price at this character's standing, time, stops
+function M.claimFlightRows(e)
+	local rows = {}
+	local CL = C.Claims
+	local node = e.npc and CL.Flight(e.npc)
+	if not node then return rows end
+	local own = M.standingWith(e.npc)
+	for _, r in ipairs(CL.Routes(node) or {}) do
+		local master = CL.Master(r.to)
+		local time = r.seconds and ("%d:%02d"):format(math.floor(r.seconds / 60), r.seconds % 60) or nil
+		local words = join({ M.prices(r.cost, own), time, #r.hops > 2 and plural(#r.hops - 2, "stop", "stops") or nil }, "  ")
+		local row = master and M.claimThingRow({ npc = master }, words)
+			or { key = "cflight:" .. r.to, name = M.nodeName(r.to) or "A flight point not named", right = words, dim = true, unseen = true }
+		row.key = "cflight:" .. r.to
+		rows[#rows + 1] = row
+	end
+	table.sort(rows, function(a, b) return (a.name or "") < (b.name or "") or (a.name == b.name and a.key < b.key) end)
+	return rows
+end
+
+-- Quests: what to hand in and take there first (the player's own lists of it), then the quests other
+-- players' records say it gives or takes that the player's lists lack
+function M.questRowsOf(e)
+	local qs, state = questsOf(e), {}
+	for _, q in ipairs(qs) do state[q] = questState(e, q) end
+	table.sort(qs, function(a, b)
+		local sa, sb = QUEST_ORDER[state[a]], QUEST_ORDER[state[b]]
+		if sa ~= sb then return sa < sb end
+		return a < b
+	end)
+	local rows = {}
+	for _, q in ipairs(qs) do
+		local s = state[q]
+		local by = e.handins[q]
+		local done = s == "done" and by and by[me()]
+		rows[#rows + 1] = { key = "quest:" .. q, name = questTitle(q) or "A quest the game has not sent yet", atlas = ICONS[s] or ART.quest,
+			right = done and ("turned in %s"):format(day(done)) or QUEST_WORDS[s], link = { quest = q }, go = P.thing("quest:" .. q) }
+	end
+	local c = e.claims
+	if not c then return rows end
+	local theirs = {}
+	for q in pairs(c.offers or {}) do if not e.offers[q] then theirs[#theirs + 1] = { q = q, w = "gives" } end end
+	for q in pairs(c.takes or {}) do if not e.handins[q] then theirs[#theirs + 1] = { q = q, w = "takes" } end end
+	table.sort(theirs, function(a, b) return a.q < b.q or (a.q == b.q and a.w < b.w) end)
+	for _, it in ipairs(theirs) do
+		rows[#rows + 1] = { key = "cquest:" .. it.q .. it.w, name = questTitle(it.q) or M.questLabel(it.q),
+			atlas = it.w == "takes" and ART.ready or ART.quest, right = it.w == "takes" and "hand-in here" or "starts here",
+			link = { quest = it.q }, go = P.thing("quest:" .. it.q) }
+	end
+	return rows
+end
+
+-- What it is, as other players' records say where the player's read says nothing: its levels,
+-- classification and creature type, the side it is for (EG Link's); Drop Tables' levels where no
+-- other read has any
+function M.claimCreatureRows(e)
+	local rows = {}
+	local c = e.claims
+	if not (c and e.npc) then return rows end
+	if c.lo and not e.level then
+		rows[#rows + 1] = { key = "ccr:level", name = "Level", right = c.hi and c.hi ~= c.lo and ("%d-%d"):format(c.lo, c.hi) or tostring(c.lo) }
+	elseif not e.level and c.drops and c.drops.lo then
+		local dt = c.drops
+		rows[#rows + 1] = { key = "ccr:level", name = "Level", right = dt.hi and dt.hi ~= dt.lo and ("%d-%d"):format(dt.lo, dt.hi) or tostring(dt.lo) }
+	end
+	-- each where our row shows nothing of it (its type the client's name of it, the pack's)
+	if CLASS[c.class or ""] and not CLASS[e.class or ""] then rows[#rows + 1] = { key = "ccr:class", name = "Kind", right = CLASS[c.class] } end
+	if c.ctype and not M.typeName(e) then rows[#rows + 1] = { key = "ccr:type", name = "Type", right = c.ctype } end
+	if M.SIDE[c.side or ""] then rows[#rows + 1] = { key = "ccr:side", name = "Side", right = M.SIDE[c.side] } end
+	return rows
+end
+
+-- The count sections of what its windows gave, every record's apart (the evidence How we know
+-- shows): the player's own loot (Loot's tallies, a node's, an object's windows), other players' (EG
+-- Link's, M.claimLootSections), Forever Drop Tables' corpses. Each item row carries n, how many times
+-- it came. Labels name whose: " (your loot)", " (EG Link)", " (Drop Tables)"
+M.OURS, M.EG = " (your loot)", " (EG Link)"
+function M.lootCountSections(e)
+	local out = {}
+	if e.npc then
+		for _, ms in ipairs(M.mobSections(e.npc)) do out[#out + 1] = { label = ms.label .. M.OURS, right = ms.right, rows = ms.rows } end
+	elseif e.object and Src.Loot() and Src.Loot().Node and Src.Loot().Node(e.object) then
+		local D = Src.Loot()
+		local o = D.Node(e.object)
+		out[#out + 1] = { label = (NODE_VERB[o.kind] or "Gave") .. M.OURS, right = ("of %d"):format(o.n),
+			rows = mobRows({ times = o.n, coin = (o.c or 0) / o.n, drops = D.Drops(o.i, o.n) }) }
+	elseif next(e.gave or {}) then
+		local rows, gave = {}, {}
+		for id in pairs(e.gave) do gave[#gave + 1] = id end
+		table.sort(gave, function(a, b) return e.gave[a] > e.gave[b] or (e.gave[a] == e.gave[b] and a < b) end)
+		for _, id in ipairs(gave) do rows[#rows + 1] = itemRow(id, ("%d in all"):format(e.gave[id]), { n = e.gave[id] }) end
+		out[#out + 1] = { label = "Gave" .. M.OURS, right = e.opened == 1 and "opened once" or ("opened %d times"):format(e.opened), rows = rows }
+	end
+	if e.claims then
+		for _, s in ipairs(M.claimLootSections(e.npc and "npc" or "object", e.npc or e.object, e.npc and "Drops" or "Gave", M.EG)) do out[#out + 1] = s end
+		-- Drop Tables' counts of its corpses: each item's corpses of those opened, skinning's of those
+		-- skinned; solo and in groups apart, a group's no share a kill (its corpses' share unknown)
+		local dt = e.claims.drops
+		if dt and (dt.opened > 0 or (dt.skinned or 0) > 0) then
+			local function counts(label, list, of, title, share, top)
+				local rows = top or {}
+				table.sort(list, function(a, b) return a.drops > b.drops or (a.drops == b.drops and a.item < b.item) end)
+				for _, it in ipairs(list) do
+					rows[#rows + 1] = itemRow(it.item, "", { dim = true, n = it.drops,
+						cols = { ("%d of %d"):format(it.drops, of), M.perKill(share, it.drops, of), M.each(it.drops, it.qty) } })
+				end
+				if #rows > 0 then out[#out + 1] = { label = label .. DT, right = "", cols = M.columns({ title, "A kill", "Each" }, rows), rows = rows } end
+			end
+			if dt.solo.opened > 0 then counts("Drops", dt.solo.items, dt.solo.opened, "Opened", M.dropShare(dt), M.dropCorpseRows(dt)) end
+			local g = M.dropGroups(dt)
+			if g.opened > 0 then
+				counts("Drops, in groups", g.items, g.opened, "Opened", nil, { { key = "cdt:groups", name = "Corpses", right = tostring(g.kills), dim = true } })
+			end
+			if (dt.skinned or 0) > 0 then counts("Skinned", dt.skins, dt.skinned, "Skinned") end
+		end
+	end
+	return out
+end
+
+-- The ways a thing gives items, every record's put together: { [way] = { { id, name, n (the most any
+-- one record counted), quest (the quests it came for alone, when it came on one only) } } }, each
+-- way's items most often given first. A count section's way is its words' (M.wayOfVerb: Skinned,
+-- Mined...); a group's corpses and a quest's drops are the corpse's own way
+local LOOT_LIST = { drop = "Drops", skin = "Skinned", pick = "Pickpocketed", mine = "Mined", herb = "Herbs gathered", open = "Opened", fish = "Fished", inside = "Contains" }
+M.LOOT_LIST = LOOT_LIST
+function M.lootWays(e)
+	local by, at = {}, {}
+	local base = e.npc and "drop" or "open"
+	for _, s in ipairs(M.lootCountSections(e)) do
+		local words = s.label:gsub(" %b()$", "")
+		local way = M.wayOfVerb(words, base)
+		local quest = words:match(", on its quest, for (.+)$") or (words:find(", on its quest") and true) or nil
+		by[way], at[way] = by[way] or {}, at[way] or {}
+		for _, r in ipairs(s.rows) do
+			local id = r.link and r.link.item
+			if id then
+				local t = at[way][id]
+				if not t then
+					t = { id = id, name = r.name, n = 0, quests = {}, plain = false }
+					at[way][id], by[way][#by[way] + 1] = t, t
+				end
+				t.n = math.max(t.n, r.n or 0)
+				if quest then t.quests[#t.quests + 1] = quest else t.plain = true end
+			end
+		end
+	end
+	for way, list in pairs(by) do
+		if #list == 0 then by[way] = nil end
+		table.sort(list, function(a, b) return a.n > b.n or (a.n == b.n and a.id < b.id) end)
+	end
+	return by
+end
+-- an item a way gives as a row: its name, how many times it came ("3 seen"; no rate), the quest it
+-- came on alone
+local function lootRow(t, counted)
+	local only
+	if not t.plain then
+		local named
+		for _, q in ipairs(t.quests) do if q ~= true then named = q end end
+		only = named and ("only on %s"):format(named) or "only on a quest"
+	end
+	return itemRow(t.id, join({ counted and t.n > 0 and ("%d seen"):format(t.n) or nil, only }, "  "))
+end
+-- the page's Drops (a creature's; an object's Gives): its corpse's items by name while few, else one
+-- door row to their list; each other way (skinning, pickpockets, mining, herbs) one door row to the same
+-- list, named as an item's page names the way. nil when nothing is known to come from it
+M.FEW = 3
+function M.lootSection(e)
+	local by = M.lootWays(e)
+	if not next(by) then return nil end
+	local go = P.thing(levelKey(e, "loot"))
+	local first = e.npc and "drop" or nil
+	if not first then
+		for _, w in ipairs({ "open", "mine", "herb", "fish", "inside", "skin", "pick", "drop" }) do if by[w] then first = w break end end
+	end
+	local rows = {}
+	local list = by[first] or {}
+	if #list > 0 and #list <= M.FEW then
+		for _, t in ipairs(list) do rows[#rows + 1] = lootRow(t, false) end
+	elseif #list > M.FEW then
+		rows[#rows + 1] = { key = "loot:" .. first, name = ("%d items"):format(#list), right = names(list, 2), atlas = "poi-town", go = go }
+	end
+	for _, g in ipairs(M.GET) do
+		local l = g.way ~= first and by[g.way]
+		if l then
+			rows[#rows + 1] = { key = "loot:" .. g.way, name = g.one or LOOT_LIST[g.way] or g.list, right = names(l, 2), atlas = "poi-town", go = go }
+		end
+	end
+	if #rows == 0 then return nil end
+	return { label = e.npc and "Drops" or "Gives", right = "", rows = rows }
+end
+-- the level behind it: every way's items, most often given first, each with how many times it came
+function M.lootLevelSections(e)
+	local out, by = {}, M.lootWays(e)
+	for _, w in ipairs({ "drop", "open", "skin", "pick", "mine", "herb", "fish", "inside" }) do
+		if by[w] then
+			local rows = {}
+			for _, t in ipairs(by[w]) do rows[#rows + 1] = lootRow(t, true) end
+			out[#out + 1] = { label = LOOT_LIST[w], right = tostring(#rows), rows = rows }
+		end
+	end
+	return out
+end
+
+-- How we know: the thing's page's last row, a door to where its facts came from
+function M.thingHowDoor(e)
+	local from = {}
+	if not e.unseen then from[#from + 1] = "your play" end
+	local c = e.claims
+	if c and (c.build or (e.npc and (C.Claims.Vendor(e.npc) or C.Claims.Trainer(e.npc))) or #C.Claims.LootOf(e.npc and "npc" or "object", e.npc or e.object) > 0) then
+		from[#from + 1] = "other players' records"
+	end
+	if c and c.drops then from[#from + 1] = "Drop Tables' counts" end
+	local words = "Where these facts come from"
+	if #from == 1 then words = "From " .. from[1]
+	elseif #from > 1 then words = ("From %s and %s"):format(table.concat(from, ", ", 1, #from - 1), from[#from]) end
+	return { label = "How we know", right = "", how = true, rows = { { key = "how", name = words, right = "", atlas = "poi-town", go = P.thing(levelKey(e, "known")) } } }
+end
+-- a day as the item page says one: "4 Dec"
+local function dayWords(t)
+	if not (t and t > 0) then return nil end
+	return tonumber(date("%d", t)) .. date(" %b", t)
+end
+-- other players' read as words: "Efficient Games, game build 1.60.1.71139, 3 or more players' files"
+local function egWords(build, sources, dataset)
+	local s = C.Claims.Source(build, dataset or "npcs")
+	return join({ s and s.name or "EG Link", "game build " .. tostring(s and s.build or "not known"),
+		sources and ("%d or more players' files"):format(sources) or nil }, ", ")
+end
+-- The How we know level of a thing: plain sentences of where its facts came from (when the player
+-- last saw it and where, what they read of it and when, what other players' records hold of it and
+-- from which game build and how many players' files, what Drop Tables counted), then the counts its
+-- windows gave each record (M.lootCountSections) and the credits
+function M.thingHowSections(e)
+	local rows = {}
+	local function say(key, words) rows[#rows + 1] = { key = "nhow:" .. key, note = words } end
+	local CL, c = C.Claims, e.claims
+	if e.unseen then
+		say("place", "You have not visited it. Where it stands is where other players' records put it.")
+	else
+		local newest, at
+		for m, t in pairs(e.maps) do if not isWide(m) and (t or 0) > 0 and (not at or t > at) then newest, at = m, t end end
+		if newest then say("place", ("You last saw it in %s on %s."):format(zoneName(newest), dayWords(at)))
+		else say("place", "Where you saw it was not recorded.") end
+	end
+	local used = {}
+	for what, t in pairs(e.windows or {}) do
+		if SERVICE[what] and (t or 0) > 0 then used[#used + 1] = { what = what, t = t } end
+	end
+	table.sort(used, function(a, b) return a.what < b.what end)
+	for _, u in ipairs(used) do say("used:" .. u.what, ("You first used it as %s on %s."):format(SERVICE[u.what]:lower(), dayWords(u.t))) end
+	if e.vendor then
+		say("shop", ("You read its shop on %s%s."):format(dayWords(e.vendor.time) or "a day not recorded", e.vendor.whole and ", every ware" or ", in part"))
+	end
+	local v = e.npc and CL.Vendor(e.npc)
+	if v then
+		say("theirshop", ("Other players read its shop (%s)."):format(egWords(v.build, v.sources)))
+		if e.vendor and e.vendor.whole then
+			local ours, gone = {}, 0
+			for _, w in ipairs(e.vendor.rows) do if w.item then ours[w.item] = true end end
+			for _, w in ipairs(v.rows) do if w.item and not ours[w.item] then gone = gone + 1 end end
+			if gone > 0 then
+				say("gone", ("%s other players saw on sale here %s not on sale when you looked; why is not known."):format(
+					plural(gone, "ware", "wares"), gone == 1 and "was" or "were"))
+			end
+		end
+	end
+	if e.trainer then
+		say("lessons", ("You read its lessons on %s%s."):format(dayWords(e.trainer.time) or "a day not recorded", e.trainer.whole and "" or ", in part"))
+	end
+	local lessons = e.npc and CL.Trainer(e.npc)
+	if lessons then say("theirlessons", ("Other players read its lessons (%s)."):format(egWords(lessons.build, lessons.sources))) end
+	local looted = e.npc and select(4, M.killWorth(e.npc))
+	if looted and looted > 0 then say("looted", ("You looted %s of its corpses."):format(looted == 1 and "one" or tostring(looted))) end
+	local said = {}
+	for _, key in ipairs(CL.LootOf(e.npc and "npc" or "object", e.npc or e.object)) do
+		local l = CL.Loot(key)
+		if l then
+			local words = egWords(l.build, l.sources)
+			if not said[words] then
+				said[words] = true
+				say("theirloot:" .. key, ("Other players looted it (%s)."):format(words))
+			end
+		end
+	end
+	local dt = c and c.drops
+	if dt and (dt.corpses or 0) > 0 then
+		say("dt", ("%s counted %s%s."):format((C.Claims.DropSource() or {}).name or "Drop Tables", plural(dt.corpses, "corpse", "corpses"),
+			dt.beta > 0 and (", %d of them on the beta"):format(dt.beta) or ""))
+		for _, r in ipairs(dt.betaReports or {}) do
+			say("dtbeta:" .. r.map, ("On the beta, %s killed on map %d, with no place recorded."):format(
+				r.kills == 1 and "one was" or (r.kills .. " were"), r.map))
+		end
+	end
+	local node = e.npc and CL.Flight(e.npc)
+	if node then
+		local seen = {}
+		for _, r in ipairs(CL.Routes(node) or {}) do
+			local words = egWords(r.build, r.sources)
+			if not seen[words] then
+				seen[words] = true
+				say("routes:" .. r.to, ("Other players flew its routes (%s)."):format(words))
+			end
+		end
+	end
+	if c and c.build then say("record", ("Other players recorded it (%s)."):format(egWords(c.build, c.sources))) end
+	local out = { { label = "Records", right = "", rows = rows } }
+	for _, s in ipairs(M.lootCountSections(e)) do out[#out + 1] = s end
+	out[#out + 1] = { label = "Credits", right = "", rows = { { key = "nhow:credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" } } }
+	return out
+end
+
 -- a loot key's side (Claims.Loot's) as the way an item came from it
 M.LOOT_FROM = { npc = "Dropped by", object = "Comes from", item = "Contained in", fishing = "Fished in" }
 -- What other players recorded of item id (Claims.lua's item index): who sells it (the price at the
@@ -2537,7 +2769,7 @@ function M.claimItemSections(id)
 	local function section(label, rows, titles, way)
 		if #rows == 0 then return end
 		table.sort(rows, byDistance)
-		out[#out + 1] = { label = label .. CLAIM, right = tostring(#rows), rows = rows, cols = titles and M.columns(titles, rows), way = way }
+		out[#out + 1] = { label = label .. M.EG, right = tostring(#rows), rows = rows, cols = titles and M.columns(titles, rows), way = way }
 	end
 	-- each seller's read its own Source row: the seller, how many players' files, its build
 	local sells, reads, builds = {}, {}, {}
@@ -2787,8 +3019,50 @@ function M.questSections(q)
 	for _, r in ipairs(M.placeRows("q:area:", Q and Q.areas or {}, "Quest area", ART.log)) do rows[#rows + 1] = r end
 	for _, r in ipairs(M.placeRows("q:offer:", Q and Q.lines or {}, "Offered", ART.quest)) do rows[#rows + 1] = r end
 	section("Where", rows)
-	for _, s2 in ipairs(M.claimQuestSections(q, gives, takes)) do out[#out + 1] = s2 end
+	-- other players' records, each in the page's section of its name (an item ours lists already
+	-- once), the page's order kept; where they came from is How we know's
+	local at = {}
+	for i, s2 in ipairs(out) do at[s2.label] = i end
+	local theirs = M.claimQuestSections(q, gives, takes)
+	for _, s2 in ipairs(theirs) do
+		local ours = at[s2.label] and out[at[s2.label]]
+		if ours then
+			local have = {}
+			for _, r in ipairs(ours.rows) do if r.link and r.link.item then have[r.link.item] = true end end
+			for _, r in ipairs(s2.rows) do
+				if not (r.link and r.link.item and have[r.link.item]) then ours.rows[#ours.rows + 1] = r end
+			end
+			if tonumber(ours.right) then ours.right = tostring(#ours.rows) end
+		else
+			out[#out + 1] = s2
+		end
+	end
+	local ORDER = { Quest = 1, ["Given by"] = 2, ["Handed in at"] = 3, Gives = 4, Asks = 5, ["For it"] = 6, Where = 7 }
+	for i, s2 in ipairs(out) do s2.at = i end
+	table.sort(out, function(a, b)
+		local x, y = ORDER[a.label] or 8, ORDER[b.label] or 8
+		if x ~= y then return x < y end
+		return a.at < b.at
+	end)
+	if Q or #theirs > 0 then
+		local words = join({ Q and "your play" or nil, #theirs > 0 and "other players' records" or nil }, " and ")
+		out[#out + 1] = { label = "How we know", right = "", how = true, rows = { { key = "how", name = "From " .. words, right = "", atlas = "poi-town",
+			go = P.thing("questknown:" .. q) } } }
+	end
 	return out
+end
+-- The How we know level of quest q: where its facts came from, in plain sentences, and the credits
+function M.questHowSections(q)
+	local rows = {}
+	local Q = B.Quest(bs.book, q)
+	if Q then rows[#rows + 1] = { key = "qhow:yours", note = "What your characters took, did and handed in comes from your play." } end
+	local c = C.Claims.Quest(q)
+	local s = c and C.Claims.Source(c.build, "quests.enUS")
+	if s then
+		rows[#rows + 1] = { key = "qhow:theirs", note = ("Other players' records of it come from %s, game build %s."):format(s.name, tostring(s.build or "not known")) }
+	end
+	return { { label = "Records", right = "", rows = rows },
+		{ label = "Credits", right = "", rows = { { key = "qhow:credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" } } } }
 end
 
 -- a character's newest of a table of reads keyed by character (Book's): this character's, else the
@@ -3011,55 +3285,54 @@ function M.sourceRows(build, sources, dataset, prefix)
 	rows[#rows + 1] = { key = prefix .. ":credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" }
 	return rows
 end
--- What other players recorded of quest q (Claims.lua), under labels saying whose: its levels and
--- the quests before and after it, what it asks (each objective's thing and count), what it gives,
--- who gives and takes it where ours lack them; the source last
+-- What other players recorded of quest q (Claims.lua), each section under the label of the page's own
+-- it joins (M.questSections): its levels and the quests before and after it, what it asks (each
+-- objective's thing and count), what it gives, who gives and takes it where ours lack them
 M.OBJ = { monster = "Kill", item = "Bring", object = "Use", gameobject = "Use", event = "Do", reputation = "Reach", money = "Pay" }
 function M.claimQuestSections(q, gives, takes)
 	local out = {}
 	local c = C.Claims.Quest(q)
 	if not c then return out end
-	local CLAIM = " (others)"
 	local rows = {}
-	if c.level then rows[#rows + 1] = { key = "cq:level", name = "Level", right = c.minLevel and c.minLevel ~= c.level and ("%d, taken from %d"):format(c.level, c.minLevel) or tostring(c.level), dim = true } end
+	if c.level then rows[#rows + 1] = { key = "cq:level", name = "Level", right = c.minLevel and c.minLevel ~= c.level and ("%d, taken from %d"):format(c.level, c.minLevel) or tostring(c.level) } end
 	-- its log zone (the game's name of the area), whether it is for this character's race (when it is for
 	-- some races only), its experience (the pack's, from the client's QuestXP)
-	if c.zone then rows[#rows + 1] = { key = "cq:zone", name = "Log zone", right = R.AreaName(c.zone) or ("Area %d"):format(c.zone), dim = true } end
+	if c.zone then rows[#rows + 1] = { key = "cq:zone", name = "Log zone", right = R.AreaName(c.zone) or ("Area %d"):format(c.zone) } end
 	if c.races and c.races ~= "*" then
 		local ours = C.Claims.ForRace(c.races, R.PlayerRace())
-		rows[#rows + 1] = { key = "cq:race", name = "Race", right = ours and "yours" or ours == false and "not yours" or "some races", dim = true }
+		rows[#rows + 1] = { key = "cq:race", name = "Race", right = ours and "yours" or ours == false and "not yours" or "some races" }
 	end
-	if c.xp then rows[#rows + 1] = { key = "cq:xp", name = "Experience", right = tostring(c.xp), dim = true } end
-	if M.SIDE[c.side or ""] then rows[#rows + 1] = { key = "cq:side", name = "Side", right = M.SIDE[c.side], dim = true } end
+	if c.xp then rows[#rows + 1] = { key = "cq:xp", name = "Experience", right = tostring(c.xp) } end
+	if M.SIDE[c.side or ""] then rows[#rows + 1] = { key = "cq:side", name = "Side", right = M.SIDE[c.side] } end
 	for _, pq in ipairs(c.prev) do
 		rows[#rows + 1] = { key = "cq:prev:" .. pq, name = questTitle(pq) or "A quest the game has not sent yet", right = "before it",
-			atlas = ART.quest, link = { quest = pq }, go = P.thing("quest:" .. pq), dim = true }
+			atlas = ART.quest, link = { quest = pq }, go = P.thing("quest:" .. pq) }
 	end
 	if c.next then
 		rows[#rows + 1] = { key = "cq:next", name = questTitle(c.next) or "A quest the game has not sent yet", right = "after it",
-			atlas = ART.quest, link = { quest = c.next }, go = P.thing("quest:" .. c.next), dim = true }
+			atlas = ART.quest, link = { quest = c.next }, go = P.thing("quest:" .. c.next) }
 	end
-	if #rows > 0 then out[#out + 1] = { label = "Quest" .. CLAIM, right = "", rows = rows } end
+	if #rows > 0 then out[#out + 1] = { label = "Quest", right = "", rows = rows } end
 	rows = {}
 	for i, o in ipairs(c.objectives) do
 		local verb = M.OBJ[o.kind] or "Do"
 		local n = o.amount and o.amount > 1 and (" x%d"):format(o.amount) or ""
 		if o.kind == "item" and o.id then
-			rows[#rows + 1] = itemRow(o.id, verb .. n, { dim = true, key = "cq:obj:" .. i })
+			rows[#rows + 1] = itemRow(o.id, verb .. n, { key = "cq:obj:" .. i })
 		elseif (o.kind == "monster" or o.kind == "object" or o.kind == "gameobject") and o.id then
 			local r = M.claimThingRow(o.kind == "monster" and { npc = o.id } or { object = o.id }, verb .. n)
-			r.key, r.dim = "cq:obj:" .. i, true
+			r.key = "cq:obj:" .. i
 			rows[#rows + 1] = r
 		else
-			rows[#rows + 1] = { key = "cq:obj:" .. i, name = ("%s %s"):format(verb, o.kind ~= "" and o.kind or "something"), right = n, dim = true }
+			rows[#rows + 1] = { key = "cq:obj:" .. i, name = ("%s %s"):format(verb, o.kind ~= "" and o.kind or "something"), right = n }
 		end
 	end
-	if #rows > 0 then out[#out + 1] = { label = "Asks" .. CLAIM, right = tostring(#rows), rows = rows } end
+	if #rows > 0 then out[#out + 1] = { label = "Asks", right = tostring(#rows), rows = rows } end
 	rows = {}
-	for _, it in ipairs(c.items) do rows[#rows + 1] = itemRow(it.item, it.count > 1 and ("x%d"):format(it.count) or "", { dim = true, key = "cq:item:" .. it.item }) end
-	for _, it in ipairs(c.choices) do rows[#rows + 1] = itemRow(it.item, join({ "a choice", it.count > 1 and ("x%d"):format(it.count) or nil }, "  "), { dim = true, key = "cq:choice:" .. it.item }) end
-	if c.money and c.money > 0 then rows[#rows + 1] = { key = "cq:money", name = "Coin", right = money(c.money), icon = COIN_ICON, dim = true } end
-	if #rows > 0 then out[#out + 1] = { label = "Gives" .. CLAIM, right = "", rows = rows } end
+	for _, it in ipairs(c.items) do rows[#rows + 1] = itemRow(it.item, it.count > 1 and ("x%d"):format(it.count) or "", { key = "cq:item:" .. it.item }) end
+	for _, it in ipairs(c.choices) do rows[#rows + 1] = itemRow(it.item, join({ "a choice", it.count > 1 and ("x%d"):format(it.count) or nil }, "  "), { key = "cq:choice:" .. it.item }) end
+	if c.money and c.money > 0 then rows[#rows + 1] = { key = "cq:money", name = "Coin", right = money(c.money), icon = COIN_ICON } end
+	if #rows > 0 then out[#out + 1] = { label = "Gives", right = "", rows = rows } end
 	local function others(list, ours, label)
 		local have = {}
 		for _, r in ipairs(ours) do if r.e then have[keyOf(r.e)] = true end end
@@ -3069,11 +3342,10 @@ function M.claimQuestSections(q, gives, takes)
 			if not have[key] then rs[#rs + 1] = M.claimThingRow(t) end
 		end
 		table.sort(rs, byDistance)
-		if #rs > 0 then out[#out + 1] = { label = label .. CLAIM, right = tostring(#rs), rows = rs } end
+		if #rs > 0 then out[#out + 1] = { label = label, right = tostring(#rs), rows = rs } end
 	end
 	others(c.givers, gives, "Given by")
 	others(c.enders, takes, "Handed in at")
-	if #out > 0 then out[#out + 1] = { label = "Source", right = "", rows = M.sourceRows(c.build, nil, "quests.enUS", "cq") } end
 	return out
 end
 
@@ -3091,6 +3363,12 @@ function M.thingName(key)
 	if side == "quest" then return questTitle(id) or "A quest" end
 	if side == "recipe" then return C.Recipes[id][1] end
 	if side == "credits" then return "Credits" end
+	if side == "questknown" then return ("%s: how we know"):format(questTitle(id) or "A quest") end
+	if M.LEVEL_SIDE[side] then
+		local te = FX.entryOf(M.levelOwner(side, id))
+		local named = te and nameOf(te) or "This"
+		return ("%s: %s"):format(named, M.LEVEL_SIDE[side] == "loot" and "what it gives" or "how we know")
+	end
 	if side == "known" then return ("%s: how we know"):format(R.ItemName(id) or "An item") end
 	if side == "learnhow" then return ("%s: how we know"):format(C.Recipes[id][1]) end
 	if side == "teachers" then return ("%s: taught by"):format(C.Recipes[id][1]) end
@@ -3104,6 +3382,12 @@ function M.sectionsOf(key)
 	if side == "quest" then return M.questSections(id) end
 	if side == "recipe" then return M.recipeSections(id) end
 	if side == "credits" then return M.creditSections() end
+	if side == "questknown" then return M.questHowSections(id) end
+	if M.LEVEL_SIDE[side] then
+		local te = FX.entryOf(M.levelOwner(side, id))
+		if not te then return {} end
+		return M.LEVEL_SIDE[side] == "loot" and M.lootLevelSections(te) or M.thingHowSections(te)
+	end
 	if side == "known" then return M.howSections(id) end
 	if side == "learnhow" then return M.recipeHowSections(id) end
 	if side == "teachers" then return M.teacherSections(id) end
@@ -3320,11 +3604,11 @@ function M.of(ent)
 		-- the quests other players' records put in this zone, their first SHOW and a door to all
 		local qs = M.zoneQuestRows(place.arg)
 		if #qs > 0 then
-			items[#items + 1] = { heading = "Quests logged here (others)", right = tostring(#qs), key = "head:zq" }
+			items[#items + 1] = { heading = "Quests logged here", right = tostring(#qs), key = "head:zq" }
 			for i, r in ipairs(qs) do
 				if i > SHOW and #qs > SHOW + 1 then
 					items[#items + 1] = { key = "all:zq", name = ("All %d"):format(#qs), right = "",
-						go = P.list("zonequests", place.arg, ("%s: quests (others)"):format(zoneName(place.arg))) }
+						go = P.list("zonequests", place.arg, ("%s: quests"):format(zoneName(place.arg))) }
 					break
 				end
 				items[#items + 1] = r

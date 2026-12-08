@@ -237,12 +237,24 @@ end
 local ORDER = { Creature = 0, Quest = 0, Item = 0, ["Get it"] = 0, ["Learn it"] = 0, ["Make it"] = 1, Makes = 2, ["How we know"] = 9, Records = 0, Credits = 9, ["Made from"] = 0, Gives = 4, Asks = 4, ["For it"] = 5, Where = 7, Yours = 1, Price = 1, ["When it sells"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
 	["Comes from"] = 5, ["Taught by"] = 3, ["Given by"] = 2, ["Handed in at"] = 3, ["To fill in"] = 6, In = 7, ["Seen in"] = 7,
 	["Flies to"] = 2, ["Refused to open"] = 3, Encounter = 3, Made = 5, Crafted = 5, ["Where crafted"] = 5, ["Variants seen"] = 5 }
+-- an NPC's or object's page (the design of 2026-12-08): where it is first, what it is for, what it
+-- drops, what it is, what a visit would answer, How we know last
+local THING_ORDER = { Where = 0, Sells = 1, Teaches = 2, Services = 3, ["Flies to"] = 4, Quests = 5, Drops = 6, Gives = 6, Creature = 7,
+	["Errors here"] = 8, Encounter = 8, ["To fill in"] = 8, ["How we know"] = 9 }
+-- a level's evidence sections name whose ("Drops (EG Link)"); the sections of a thing's How we know
+local LEVEL_ORDER = { Records = 0, Credits = 9 }
 local doors = 0
 local function thingPage(where)
 	local was = 0
+	local key = nav:Top().place.key or ""
+	local order = (key:find("^npc:") or key:find("^object:")) and THING_ORDER or (key:find("known:") and LEVEL_ORDER) or ORDER
 	for i, it in ipairs(UI.items) do
 		if it.heading then
-			local r = ORDER[(it.heading:gsub(" %(another character%)$", ""))]
+			local r = order[(it.heading:gsub(" %(another character%)$", ""))]
+			if order == LEVEL_ORDER and not r then r = 5 end
+			if order == THING_ORDER and not r then
+				for _, name in pairs(C.Encounters or {}) do if name == it.heading then r = 8 end end
+			end
 			-- what it gives by each way, and a group's kills (the window design, 2.4)
 			for _, give in ipairs({ "^Skinned", "^Herbs gathered", "^Mined", "^Pickpocketed", "^In a group$", "^While a quest", " from$" }) do
 				if not r and it.heading:find(give) then r = 5 end
@@ -422,6 +434,25 @@ end
 if tallest <= WC.Style.CHIP_H then problem("narrow 200: no list's chips took a second line (%d tall)", tallest) end
 size(740, 400)
 if depthSeen < 2 then problem("no place deeper than a list was reached") end
+-- a creature's and an object's How we know (where its loot's counts went, the design of 2026-12-08:
+-- the page names what it drops, its counts and rates a level down): the cursor down every row, the
+-- preview drawn for each (a rate's interval)
+do
+	local facts, picks = C.BookFacts(), {}
+	for id, e in pairs(facts.npcs) do
+		if not e.unseen and id % 2 == 0 and M.killWorth(id) and (not picks.npc or id < picks.npc) then picks.npc = id end
+	end
+	for id, e in pairs(facts.objects) do
+		if not e.unseen and #M.lootCountSections(e) > 0 and (not picks.object or id < picks.object) then picks.object = id end
+	end
+	for side, id in pairs(picks) do
+		UI.push(C.BookPlaces.thing(side .. "known:" .. id))
+		frames(1)
+		thingPage(side .. "known:" .. id)
+		for i = 1, #UI.stops do UI.choose(i) frames(1) end
+		while nav:Depth() > 1 do UI.pop() end
+	end
+end
 -- Home: the doors and the needs' tiles; across the tiles left and right, the doors up and down
 C.BookMode(#C.BookModes)
 frames(1)
@@ -1622,30 +1653,58 @@ end
 for i, b in pairs(UI.painted) do
 	if b.item and b.item.key == "npc:8" and math.abs((b.icon.alpha or 1) - 1) > 0.01 then problem("a seen vendor's icon at alpha %s", tostring(b.icon.alpha)) end
 end
--- pages: theirs under a label saying so, the source last; ours confirmed or not
+-- pages (the design of 2026-12-08): one list a section, ours and other players' never told apart by
+-- a label ("(others)" nowhere); where each came from How we know's, the page's last row
 local function section(key, label)
 	for _, sec in ipairs(M.sectionsOf(key)) do if sec.label == label then return sec end end
 end
-local sells = section("npc:900", "Sells (others)")
-if not sells then problem("the claimed vendor's page has no Sells (others)") end
-local src = section("npc:900", "Source")
--- the source's name whole (its build a row of its own: joined, the name was cut), then the door to
--- Credits (where its link is): never a URL as a row
-if not (src and src.rows[1].name == "Efficient Games" and src.rows[2].name == "Build" and src.rows[#src.rows].name == "Credits") then
-	problem("the claimed vendor's source: %s", src and (src.rows[1].name .. " | " .. src.rows[2].name) or "none")
+for _, key in ipairs({ "npc:900", "npc:901", "npc:8", "object:903", "quest:777", "quest:778", "getsell:159", "getdrop:159", "getopen:159", "item:2589" }) do
+	for _, sec in ipairs(M.sectionsOf(key)) do
+		if sec.label:find("(others)", 1, true) or sec.label == "Source" then problem("%s: a section %q", key, sec.label) end
+	end
 end
+local sells = section("npc:900", "Sells")
+if not sells then problem("the claimed vendor's page has no Sells") end
+-- How we know last, a door to its level: plain sentences of whose records, the game build and how
+-- many players' files, the Credits last (where the source's link is): never a URL as a row
+local page900 = M.sectionsOf("npc:900")
+local how = page900[#page900]
+if not (how and how.label == "How we know" and how.rows[1].go and how.rows[1].go.key == "npcknown:900") then
+	problem("the claimed vendor's page ends in %s", how and how.label or "nothing")
+end
+local known900 = M.sectionsOf("npcknown:900")
+local said900 = {}
+for _, r in ipairs(known900[1] and known900[1].rows or {}) do said900[#said900 + 1] = r.note or "" end
+said900 = table.concat(said900, " / ")
+for _, want in ipairs({ "You have not visited it.", "Other players read its shop (Efficient Games, game build 1.60.1.71139, 3 or more players' files).",
+	"Other players flew its routes (Efficient Games, game build 1.60.1.71139, 2 or more players' files)." }) do
+	if not said900:find(want, 1, true) then problem("the claimed vendor's How we know lacks %q: %s", want, said900) end
+end
+if not (known900[#known900] and known900[#known900].label == "Credits" and known900[#known900].rows[1].go) then problem("the claimed vendor's How we know has no Credits last") end
+if M.thingName("npcknown:900") ~= M.thingName("npc:900") .. ": how we know" then problem("the claimed vendor's How we know is called %s", M.thingName("npcknown:900")) end
 local gapped = false
-for _, sec in ipairs(M.sectionsOf("npc:900")) do
-	for _, r in ipairs(sec.rows) do if r.name == "Not seen yet" then gapped = true end end
+for _, sec in ipairs(page900) do
+	for _, r in ipairs(sec.rows) do if r.name == "Not visited yet" then gapped = true end end
 end
 if not gapped then problem("the claimed vendor's page has no visit to do") end
-local theirs = section("npc:8", "Sells (others)")
-local confirmed, missing = 0, 0
+-- the seen vendor (a whole read of ours; other players saw one ware more): ours first, theirs our read
+-- lacks last in the unseen slate, "Not on sale when you looked"; the count ours; no "in your read"
+local theirs = section("npc:8", "Sells")
+local last = theirs and theirs.rows[#theirs.rows]
+local gone = 0
 for _, r in ipairs(theirs and theirs.rows or {}) do
-	if r.right == "confirmed" then confirmed = confirmed + 1 elseif (r.right or ""):find("not in your read", 1, true) then missing = missing + 1 end
+	if r.right == "Not on sale when you looked" then gone = gone + 1 end
+	if (r.right or ""):find("in your read", 1, true) or (r.right or ""):find("confirmed", 1, true) then problem("the seen vendor's ware says %q", r.right) end
 end
-if not (theirs and confirmed == 1 and missing == 1 and theirs.right == "1 of 2 in your read") then
-	problem("the seen vendor's Sells (others): %s, %d confirmed, %d not in our read", theirs and theirs.right or "none", confirmed, missing)
+if not (theirs and gone == 1 and last and last.unseen and last.right == "Not on sale when you looked" and theirs.right == tostring(#theirs.rows - 1)) then
+	problem("the seen vendor's Sells: %s rows, count %s, %d not on sale, last %s", theirs and #theirs.rows or 0, theirs and theirs.right or "none", gone,
+		last and tostring(last.right) or "none")
+end
+local said8 = {}
+for _, r in ipairs(M.sectionsOf("npcknown:8")[1].rows) do said8[#said8 + 1] = r.note or "" end
+said8 = table.concat(said8, " / ")
+if not said8:find("1 ware other players saw on sale here was not on sale when you looked; why is not known.", 1, true) then
+	problem("the seen vendor's How we know: %s", said8)
 end
 local credits = M.sectionsOf("credits:1")
 if not (credits[1] and credits[1].label:find("Efficient Games", 1, true) and credits[1].rows[1].name:find("CC BY 4.0", 1, true)) then
@@ -1671,24 +1730,28 @@ local function rowsOf(key, label)
 	for _, r in ipairs(sec and sec.rows or {}) do out[#out + 1] = (r.key or "?") .. "=" .. (r.cols and table.concat(r.cols, "|") or r.right or "") end
 	return sec, table.concat(out, ",")
 end
-local asks, asked = rowsOf("quest:777", "Asks (others)")
-if not (asks and #asks.rows == 2 and asked:find("Kill x3", 1, true) and asked:find("Bring x2", 1, true)) then problem("quest 777's Asks (others): %s", asked) end
-local gives, given = rowsOf("quest:777", "Gives (others)")
-if not (gives and given:find("item:2589", 1, true) and given:find("cq:money", 1, true)) then problem("quest 777's Gives (others): %s", given) end
-local by, byWords = rowsOf("quest:777", "Given by (others)")
-if not (by and byWords:find("npc:900", 1, true)) then problem("quest 777's Given by (others): %s", byWords) end
-local at, atWords = rowsOf("quest:777", "Handed in at (others)")
-if not (at and atWords:find("npc:8", 1, true)) then problem("quest 777's Handed in at (others): %s", atWords) end
-local chain, chained = rowsOf("quest:777", "Quest (others)")
-if not (chain and chained:find("cq:next=after it", 1, true)) then problem("quest 777's Quest (others): %s", chained) end
-local _, before = rowsOf("quest:778", "Quest (others)")
-if not before:find("cq:prev:777=before it", 1, true) then problem("quest 778's Quest (others): %s", before) end
-if not section("quest:777", "Source") then problem("quest 777's page has no Source") end
--- an item: who sells it and what dropped it, theirs, each with its sample
-local sold, soldWords = rowsOf("getsell:159", "Sold by (others)")
-if not (sold and soldWords:find("npc:900", 1, true)) then problem("item 159's Sold by (others): %s", soldWords) end
-local dropped, dropWords = rowsOf("getdrop:159", "Dropped by (others)")
-if not (dropped and dropWords:find("2 of 5|", 1, true)) then problem("item 159's Dropped by (others): %s", dropWords) end
+local asks, asked = rowsOf("quest:777", "Asks")
+if not (asks and #asks.rows == 2 and asked:find("Kill x3", 1, true) and asked:find("Bring x2", 1, true)) then problem("quest 777's Asks: %s", asked) end
+local gives, given = rowsOf("quest:777", "Gives")
+if not (gives and given:find("item:2589", 1, true) and given:find("cq:money", 1, true)) then problem("quest 777's Gives: %s", given) end
+local by, byWords = rowsOf("quest:777", "Given by")
+if not (by and byWords:find("npc:900", 1, true)) then problem("quest 777's Given by: %s", byWords) end
+local at, atWords = rowsOf("quest:777", "Handed in at")
+if not (at and atWords:find("npc:8", 1, true)) then problem("quest 777's Handed in at: %s", atWords) end
+local chain, chained = rowsOf("quest:777", "Quest")
+if not (chain and chained:find("cq:next=after it", 1, true)) then problem("quest 777's Quest: %s", chained) end
+local _, before = rowsOf("quest:778", "Quest")
+if not before:find("cq:prev:777=before it", 1, true) then problem("quest 778's Quest: %s", before) end
+local q777 = M.sectionsOf("quest:777")
+if not (q777[#q777].label == "How we know" and q777[#q777].rows[1].go.key == "questknown:777") then problem("quest 777's page ends in %s", q777[#q777].label) end
+local qsaid = M.sectionsOf("questknown:777")[1].rows
+if not (qsaid[#qsaid] and (qsaid[#qsaid].note or ""):find("Efficient Games", 1, true)) then problem("quest 777's How we know names no source") end
+-- an item: who sells it and what dropped it, theirs, each with its sample (a way's level's evidence
+-- names whose)
+local sold, soldWords = rowsOf("getsell:159", "Sold by (EG Link)")
+if not (sold and soldWords:find("npc:900", 1, true)) then problem("item 159's Sold by (EG Link): %s", soldWords) end
+local dropped, dropWords = rowsOf("getdrop:159", "Dropped by (EG Link)")
+if not (dropped and dropWords:find("2 of 5|", 1, true)) then problem("item 159's Dropped by (EG Link): %s", dropWords) end
 -- prices: this character's standing's first, plain, every other by its standing's name, each for its
 -- stack; with no standing of this character's (or no price at it), every one named
 local cost = { [4] = 30, [5] = 27, [6] = 25 }
@@ -1709,7 +1772,7 @@ local _, ours = rowsOf("npc:8", "Sells")
 if not ours:find("item:200=5c for 5", 1, true) then problem("the seen vendor's Sells: a ware of five %s", ours) end
 if not ours:find("item:201=6c  not buyable then  starts a quest", 1, true) then problem("the seen vendor's Sells, a ware not buyable that starts a quest: %s", ours) end
 -- others' ware: what it costs besides coin and its stock
-local _, theirWares = rowsOf("npc:900", "Sells (others)")
+local _, theirWares = rowsOf("npc:900", "Sells")
 if not theirWares:find("Honored 25c for 5  2 Claimed Clam Bag  10 Honor  3 unnamed  1 unnamed  limited, at most 7", 1, true) then problem("the claimed vendor's ware, its costs and stock: %s", theirWares) end
 -- an item only others' records name is found by its name, a row to its own page (Drop Tables' too)
 local FX = C.BookFind
@@ -1750,17 +1813,26 @@ frames(1)
 -- the claimed vendor's prices, all named (no standing of ours) and each for its stack of five; its
 -- lessons' needs, a level and a rank each by its skill line's name, a line the game does not name
 -- its rank alone; its black market a service; a zone's fishing a way of its own, Luremaster's apart
-local _, wares = rowsOf("npc:900", "Sells (others)")
-if not wares:find("=Neutral 30c for 5  Friendly 27c for 5  Honored 25c for 5", 1, true) then problem("the claimed vendor's Sells (others) prices: %s", wares) end
-local _, lessons = rowsOf("npc:900", "Teaches (others)")
-if not lessons:find("cspell:2153=Leatherworking 15  Friendly 50c", 1, true) then problem("the claimed vendor's Teaches (others): %s", lessons) end
-if not lessons:find("cspell:2094=level 34  rank 1", 1, true) then problem("the claimed vendor's Teaches (others), a level and a rank: %s", lessons) end
-local _, lured = rowsOf("getfish:159", "Fished in, Luremaster 2 (others)")
-if not (lured .. ","):find("ci:fishing:" .. MAP .. "|luremaster:2=1 of 3,", 1, true) then problem("item 159's Fished in, Luremaster 2 (others): %s", lured) end
-local _, services = rowsOf("npc:900", "Services (others)")
-if not services:find("csvc:blackMarketAuctioneer", 1, true) then problem("the claimed vendor's Services (others): %s", services) end
-local _, fished = rowsOf("getfish:159", "Fished in (others)")
-if not (fished .. ","):find("ci:fishing:" .. MAP .. "=2 of 6,", 1, true) then problem("item 159's Fished in (others): %s", fished) end
+local _, wares = rowsOf("npc:900", "Sells")
+if not wares:find("=Neutral 30c for 5  Friendly 27c for 5  Honored 25c for 5", 1, true) then problem("the claimed vendor's Sells prices: %s", wares) end
+-- a trainer only other players read: its lessons, each its needs and its prices, in the page's one
+-- Teaches, never dimmed
+local taught, lessons = rowsOf("npc:900", "Teaches")
+if not lessons:find("cspell:2153=Leatherworking 15  Friendly 50c", 1, true) then problem("the claimed vendor's Teaches: %s", lessons) end
+if not lessons:find("cspell:2094=level 34  rank 1", 1, true) then problem("the claimed vendor's Teaches, a level and a rank: %s", lessons) end
+for _, r in ipairs(taught and taught.rows or {}) do if r.dim then problem("the claimed vendor's lesson %s dimmed", r.key) end end
+if not (taught and taught.right == tostring(#taught.rows)) then problem("the claimed vendor's Teaches counts %s", taught and taught.right or "none") end
+-- the page's order: where it is, then what it is for, How we know last
+local order900 = {}
+for _, s in ipairs(M.sectionsOf("npc:900")) do order900[#order900 + 1] = s.label end
+order900 = table.concat(order900, ",")
+if not order900:find("^Where,Sells,Teaches,Services,Flies to,") or not order900:find(",How we know$") then problem("the claimed vendor's sections: %s", order900) end
+local _, lured = rowsOf("getfish:159", "Fished in, Luremaster 2 (EG Link)")
+if not (lured .. ","):find("ci:fishing:" .. MAP .. "|luremaster:2=1 of 3,", 1, true) then problem("item 159's Fished in, Luremaster 2 (EG Link): %s", lured) end
+local _, services = rowsOf("npc:900", "Services")
+if not services:find("svc:blackMarketAuctioneer", 1, true) then problem("the claimed vendor's Services: %s", services) end
+local _, fished = rowsOf("getfish:159", "Fished in (EG Link)")
+if not (fished .. ","):find("ci:fishing:" .. MAP .. "=2 of 6,", 1, true) then problem("item 159's Fished in (EG Link): %s", fished) end
 -- our quests: what quest 1 gave (its turn-in's coin and experience over its window's) and took; the
 -- creature quest 3's tooltip named, where its objective ticked and its area; quest 5's kind and line
 local _, gave = rowsOf("quest:1", "Gives")
@@ -1793,21 +1865,20 @@ if ours3 ~= "cr:level=5,cr:type=Humanoid,cr:uclass=Warrior,cr:pvp=flagged" then 
 -- a type or class the game does not name: no row, never its number (its first row Target and mark,
 -- the game naming it)
 local _, ours4 = rowsOf("npc:4", "Creature")
-if ours4 ~= "target=,cr:level=5" then problem("creature 4's Creature, its type and class unnamed: %s", ours4) end
+-- (other players' type after ours where the game names none; nothing of theirs where ours says it)
+if ours4 ~= "target=,cr:level=5,ccr:type=Beast" then problem("creature 4's Creature, its type and class unnamed: %s", ours4) end
 -- type 10 ("Not specified") is no row; theirs only where our row shows nothing
 local _, ours6 = rowsOf("npc:6", "Creature")
 if ours6 ~= "cr:level=5" then problem("creature 6's Creature, of type 10: %s", ours6) end
-local _, theirs3 = rowsOf("npc:3", "Creature (others)")
+local _, theirs3 = rowsOf("npc:3", "Creature")
 if theirs3:find("ccr:type", 1, true) then problem("creature 3's type named by us, theirs shown too: %s", theirs3) end
-local _, theirs4 = rowsOf("npc:4", "Creature (others)")
+local _, theirs4 = rowsOf("npc:4", "Creature")
 if not theirs4:find("ccr:type=Beast", 1, true) then problem("creature 4's type unnamed by the game, theirs not shown: %s", theirs4) end
-local _, wolf = rowsOf("npc:901", "Creature (others)")
-if wolf ~= "ccr:level=10-12,ccr:class=elite,ccr:type=Beast" then problem("the claimed wolf's Creature (others): %s", wolf) end
-local _, vend = rowsOf("npc:900", "Creature (others)")
-if not vend:find("ccr:side=Horde", 1, true) then problem("the claimed vendor's Creature (others): %s", vend) end
-local _, dtLevel = rowsOf("npc:901", "Source (Drop Tables)")
-if not dtLevel:find("cdt:level=10-12", 1, true) then problem("the wolf's Source (Drop Tables): %s", dtLevel) end
-local _, side7 = rowsOf("quest:777", "Quest (others)")
+local _, wolf = rowsOf("npc:901", "Creature")
+if not wolf:find("ccr:level=10-12,ccr:class=elite,ccr:type=Beast", 1, true) then problem("the claimed wolf's Creature: %s", wolf) end
+local _, vend = rowsOf("npc:900", "Creature")
+if not vend:find("ccr:side=Horde", 1, true) then problem("the claimed vendor's Creature: %s", vend) end
+local _, side7 = rowsOf("quest:777", "Quest")
 if not side7:find("cq:side=Horde", 1, true) then problem("quest 777's side: %s", side7) end
 -- Home's Profession trainers, a level: each profession some profession trainer teaches (ours: its
 -- lessons' spells' line; theirs: the pack's line of their lessons' need, named by the game), a door to
@@ -1859,11 +1930,11 @@ if gave1:find("108", 1, true) or not gave1:find("q:coin=160c", 1, true) then pro
 B.Add(book, { kind = "handin", src = "npc", id = 2, quest = 9, coin = 50, xp = 300 }, NOW + 50, "c2")
 local nine = section("quest:9", "Gives")
 if not (nine and nine.right == "another character" and #nine.rows == 2) then problem("quest 9's Gives, another character's: %s", tostring(nine and nine.right)) end
-local _, theirs = rowsOf("quest:777", "Quest (others)")
+local _, theirs = rowsOf("quest:777", "Quest")
 for _, want in ipairs({ "cq:zone=Durotar", "cq:race=yours", "cq:xp=1450" }) do
-	if not theirs:find(want, 1, true) then problem("quest 777's Quest (others) lacks %s: %s", want, theirs) end
+	if not theirs:find(want, 1, true) then problem("quest 777's Quest lacks %s: %s", want, theirs) end
 end
-local _, theirs8 = rowsOf("quest:778", "Quest (others)")
+local _, theirs8 = rowsOf("quest:778", "Quest")
 if not theirs8:find("cq:race=not yours", 1, true) then problem("quest 778, for Skyborne alone: %s", theirs8) end
 local sky = C.Claims.Quest(778).races
 if C.Claims.ForRace(sky, 95) ~= true or C.Claims.ForRace(sky, 2) ~= false or C.Claims.ForRace("*", 33) ~= true then
@@ -1877,24 +1948,24 @@ for i, r in ipairs(M.zoneQuestRows(MAP)) do if i <= 2 then zq[#zq + 1] = r.key .
 if table.concat(zq, ",") ~= "quest:1000=,quest:1001=" then problem("the zone's quests by level: %s", table.concat(zq, ",")) end
 local named = {}
 for _, r in ipairs(M.zoneQuestRows(MAP)) do if r.quest == 777 or r.quest == 778 then named[#named + 1] = r.key .. "=" .. r.right end end
-if table.concat(named, ",") ~= "quest:777=level 12,quest:778=level 13  Durotar  Alliance" then problem("the zone's quests (others): %s", table.concat(named, ",")) end
+if table.concat(named, ",") ~= "quest:777=level 12,quest:778=level 13  Durotar  Alliance" then problem("the zone's quests logged here: %s", table.concat(named, ",")) end
 UI.push(C.BookPlaces.list("zone", MAP, "Test Zone"))
 frames(2)
 local headed = false
 for _, it in ipairs(UI.items) do if it.key == "head:zq" then headed = true end end
-if not headed then problem("the zone's list has no Quests logged here (others) heading") end
-UI.push(C.BookPlaces.list("zonequests", MAP, "Test Zone: quests (others)"))
+if not headed then problem("the zone's list has no Quests logged here heading") end
+UI.push(C.BookPlaces.list("zonequests", MAP, "Test Zone: quests"))
 frames(2)
 if QUEST_ASKS > 60 then problem("a zone's %d quests asked the game for %d titles at once", #M.zoneQuestRows(MAP), QUEST_ASKS) end
 while C.BookNav:Depth() > 1 do UI.pop() end
 local clam = book.objects[903]
 if not (clam and clam.unseen) then problem("the claimed clam 903: %s", tostring(clam and clam.unseen)) end
-local _, opened = rowsOf("getopen:159", "Comes from (others)")
-if not (opened:find("ci:object:903", 1, true) and opened:find("ci:object:904", 1, true)) then problem("item 159's Comes from (others): %s", opened) end
--- each thing's own page holds every way its windows gave (a creature's group corpses, an object's, a
--- container's), as the item's page names them
-for _, want in ipairs({ { "npc:901", "Drops (others)", "item:159=2 of 5" }, { "npc:901", "Drops, in groups (others)", "item:159=1 of 3" },
-	{ "object:903", "Gave (others)", "item:159=1 of 7" }, { "item:2589", "Contains (others)", "item:159=4 of 4" } }) do
+local _, opened = rowsOf("getopen:159", "Comes from (EG Link)")
+if not (opened:find("ci:object:903", 1, true) and opened:find("ci:object:904", 1, true)) then problem("item 159's Comes from (EG Link): %s", opened) end
+-- each thing's How we know holds every way its windows gave (a creature's group corpses, an object's),
+-- each record's apart, as the item's page names them; a container's on its page
+for _, want in ipairs({ { "npcknown:901", "Drops (EG Link)", "item:159=2 of 5" }, { "npcknown:901", "Drops, in groups (EG Link)", "item:159=1 of 3" },
+	{ "objectknown:903", "Gave (EG Link)", "item:159=1 of 7" }, { "item:2589", "Contains", "item:159=4 of 4" } }) do
 	local _, words = rowsOf(want[1], want[2])
 	if not words:find(want[3], 1, true) then problem("%s's %s: %s", want[1], want[2], words) end
 end
@@ -2013,8 +2084,8 @@ for _, r in ipairs((section("item:159", "To fill in") or { rows = {} }).rows) do
 end
 -- others' sellers: the seller's name, then the price at this character's standing (none: lowest to
 -- highest), never every standing's (they are on the seller's page)
-local _, soldTerse = rowsOf("getsell:159", "Sold by (others)")
-if not soldTerse:find("npc:900=25c to 30c for 5", 1, true) then problem("item 159's Sold by (others), its price at the standing: %s", soldTerse) end
+local _, soldTerse = rowsOf("getsell:159", "Sold by (EG Link)")
+if not soldTerse:find("npc:900=25c to 30c for 5", 1, true) then problem("item 159's Sold by (EG Link), its price at the standing: %s", soldTerse) end
 -- a source's build only when known, never "?" (item 99999 only others sold: its source the vendor's)
 -- (item 99999, sold by two reads of two builds: each seller's read its own row, never the first's as the
 -- item's)
@@ -2081,7 +2152,7 @@ local function checkCols(b, s, where)
 end
 for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
 	sized(size[1], size[2])
-	for _, key in ipairs({ "item:159", "item:99999", "npc:900", "npc:901" }) do
+	for _, key in ipairs({ "item:159", "item:99999", "npc:900", "npc:901", "npcknown:901" }) do
 		while C.BookNav:Depth() > 1 do UI.pop() end
 		UI.push(C.BookPlaces.thing(key))
 		frames(2)
@@ -2122,7 +2193,7 @@ for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
 			UI.setScroll(UI.vscroll + UI.viewH())
 		end
 		if checked == 0 then problem("%s painted no rows", where) end
-		if key == "npc:901" and colRows == 0 then problem("%s painted no row of values in columns", where) end
+		if key == "npcknown:901" and colRows == 0 then problem("%s painted no row of values in columns", where) end
 	end
 end
 -- a long creature name and a long zone at the smallest size: Where goes under the name, or the
@@ -2130,7 +2201,7 @@ end
 sized(530, 254)
 do
 	local keptItems = UI.items
-	UI.items = { { heading = "Dropped by (others)", key = "head:long", cols = { "Looted", "A kill", "Each", "Where" } },
+	UI.items = { { heading = "Dropped by (EG Link)", key = "head:long", cols = { "Looted", "A kill", "Each", "Where" } },
 		{ key = "long:1", name = "Thunderhead Hippogryph", cols = { "12 of 120", "33%", "2.5", "The Southern Barrens of the Farthest East" } },
 		{ key = "long:2", name = "Supercalifragilisticexpialidocious Brute", cols = { "1 of 2", "50%", "", "Durotar" } } }
 	UI.layRows()
@@ -2417,14 +2488,10 @@ while C.BookNav:Depth() > 1 do UI.pop() end
 if table.concat(fished, ",") ~= "#Fished at|Catches,fisharea:99=An area the game has not named|1,fisharea:14=Durotar|3" then
 	problem("the zone's catches by area: %s", table.concat(fished, ","))
 end
-local _, reads = rowsOf("npc:900", "Source")
-for _, want in ipairs({ "csrc:shop=3+|1.60.1.71139", "csrc:route:6=2+|1.60.1.71139" }) do
-	if not reads:find(want, 1, true) then problem("the claimed vendor's reads lack %s: %s", want, reads) end
-end
 end
 -- a flight master: where they flew from its node, the master at the other end named
-local flies, flown = rowsOf("npc:900", "Flies to (others)")
-if not (flies and #flies.rows == 1 and flown:find("cflight:6", 1, true) and flown:find("1:35", 1, true)) then problem("the claimed vendor's Flies to (others): %s", flown) end
+local flies, flown = rowsOf("npc:900", "Flies to")
+if not (flies and #flies.rows == 1 and flown:find("cflight:6", 1, true) and flown:find("1:35", 1, true)) then problem("the claimed vendor's Flies to: %s", flown) end
 -- a seen thing: where other players saw it, hints beside its own places
 if #C.BookFind.othersAt(s8, MAP) ~= 1 then problem("the seen vendor's others' places: %d, want 1", #C.BookFind.othersAt(s8, MAP)) end
 -- Drop Tables' counts: their own sections beside EG Link's, the beta's share said, never summed
@@ -2433,43 +2500,43 @@ if #C.BookFind.othersAt(s8, MAP) ~= 1 then problem("the seen vendor's others' pl
 -- item by its own quest's counts, never the key's; Drop Tables' with loot from its solo kills, groups
 -- apart, its coin a kill; nothing a kill where no kills are counted
 local function sec(key, label) local s = section(key, label) return s and table.concat(s.cols or {}, "|") or "none" end
-local _, theirDrops = rowsOf("npc:901", "Drops (others)")
+local _, theirDrops = rowsOf("npcknown:901", "Drops (EG Link)")
 for _, want in ipairs({ "ckills:npc:901=9 of 11", "cunknown:npc:901=1", "item:159=2 of 5|33%|3" }) do
 	if not theirDrops:find(want, 1, true) then problem("the wolf's Drops (others) lack %s: %s", want, theirDrops) end
 end
-if sec("npc:901", "Drops (others)") ~= "Looted|A kill|Each" then problem("the wolf's Drops (others) columns: %s", sec("npc:901", "Drops (others)")) end
-local _, groupDrops = rowsOf("npc:901", "Drops, in groups (others)")
+if sec("npcknown:901", "Drops (EG Link)") ~= "Looted|A kill|Each" then problem("the wolf's Drops (others) columns: %s", sec("npcknown:901", "Drops (EG Link)")) end
+local _, groupDrops = rowsOf("npcknown:901", "Drops, in groups (EG Link)")
 for _, want in ipairs({ "ckills:npc:901|group=3", "item:159=1 of 3|27%" }) do
 	if not groupDrops:find(want, 1, true) then problem("the wolf's Drops, in groups (others) lack %s: %s", want, groupDrops) end
 end
-local _, onQuest = rowsOf("npc:901", "Drops, on its quest (others)")
+local _, onQuest = rowsOf("npcknown:901", "Drops, on its quest (EG Link)")
 if onQuest:find("item:159", 1, true) or not onQuest:find("item:2934=5 of 20|25%", 1, true) then
 	problem("the wolf's Drops, on its quest (others): its quest item by the key's mixed counts, or its other drop missing: %s", onQuest)
 end
 local forQuest
-for _, s in ipairs(M.sectionsOf("npc:901")) do
+for _, s in ipairs(M.sectionsOf("npcknown:901")) do
 	if s.label:find("^Drops, on its quest, for ") then
 		for _, r in ipairs(s.rows) do if r.key == "item:159" then forQuest = table.concat(r.cols, "|") end end
 	end
 end
 if forQuest ~= "3 of 4|60%" then problem("the wolf's quest item by its quest's own counts: %s", tostring(forQuest)) end
-local _, byWords2 = rowsOf("getdrop:159", "Dropped by (others)")
-if not byWords2:find("ci:npc:901=2 of 5|33%|3|", 1, true) then problem("item 159's Dropped by (others): %s", byWords2) end
+local _, byWords2 = rowsOf("getdrop:159", "Dropped by (EG Link)")
+if not byWords2:find("ci:npc:901=2 of 5|33%|3|", 1, true) then problem("item 159's Dropped by (EG Link): %s", byWords2) end
 local qBy
 for _, s in ipairs(M.sectionsOf("getdrop:159")) do
 	if s.label:find("^Dropped by, on its quest, for ") then qBy = select(2, rowsOf("getdrop:159", s.label)) end
 end
 if not (qBy and qBy:find("ci:npc:901|quest|q777=3 of 4|60%", 1, true)) then problem("item 159's Dropped by its quest: %s", tostring(qBy)) end
-local _, fromWords = rowsOf("getopen:159", "Comes from (others)")
+local _, fromWords = rowsOf("getopen:159", "Comes from (EG Link)")
 if fromWords:find("%%") or not fromWords:find("ci:object:904=3 of 3|2|", 1, true) then
-	problem("item 159's Comes from (others), no kills there, a shared slot's units uncounted: %s", fromWords)
+	problem("item 159's Comes from (EG Link), no kills there, a shared slot's units uncounted: %s", fromWords)
 end
 -- Drop Tables' solo kills throughout (with loot, coin, looted, a kill), its groups' apart with no share
-local _, dtDrops = rowsOf("npc:901", "Drops (Drop Tables)")
+local _, dtDrops = rowsOf("npcknown:901", "Drops (Drop Tables)")
 for _, want in ipairs({ "cdt:kills=6 of 7", "cdt:coin=6c", "cdt:withcoin=5 of 6", "item:159=2 of 6|29%|2" }) do
 	if not dtDrops:find(want, 1, true) then problem("the wolf's Drops (Drop Tables) lack %s: %s", want, dtDrops) end
 end
-local _, dtGroups = rowsOf("npc:901", "Drops, in groups (Drop Tables)")
+local _, dtGroups = rowsOf("npcknown:901", "Drops, in groups (Drop Tables)")
 if not (dtGroups:find("cdt:groups=3", 1, true) and (dtGroups .. ","):find("item:159=1 of 2|2,", 1, true)) then
 	problem("the wolf's Drops, in groups (Drop Tables): %s", dtGroups)
 end
@@ -2479,12 +2546,12 @@ local _, dtByGroups = rowsOf("getdrop:159", "Dropped by, in groups (Drop Tables)
 if not dtByGroups:find("cdt:groups:901=1 of 2|2|", 1, true) then problem("item 159's Dropped by, in groups (Drop Tables): %s", dtByGroups) end
 -- a quest item by EG Link's flag with no quest's own counts: no share a kill, never the key's mixed one
 local flagged
-for _, r in ipairs((section("npc:901", "Drops, on its quest (others)") or { rows = {} }).rows) do
+for _, r in ipairs((section("npcknown:901", "Drops, on its quest (EG Link)") or { rows = {} }).rows) do
 	if r.key == "item:3000" then flagged = r.cols end
 end
 if not (flagged and flagged[1] == "2 of 20" and flagged[2] == "") then problem("the quest-flagged item 3000: %s", flagged and table.concat(flagged, "|") or "none") end
 -- values, never phrases (others', Drop Tables' and our own counts)
-for _, key in ipairs({ "npc:901", "item:159" }) do
+for _, key in ipairs({ "npc:901", "item:159", "npcknown:901", "npcloot:901" }) do
 	for _, s in ipairs(M.sectionsOf(key)) do
 		for _, r in ipairs(s.rows) do
 			local words = (r.right or "") .. " " .. table.concat(r.cols or {}, " ")
@@ -2495,8 +2562,26 @@ for _, key in ipairs({ "npc:901", "item:159" }) do
 	end
 end
 if not dtDrops:find("=2 of 6", 1, true) then problem("the wolf's Drops (Drop Tables): %s", dtDrops) end
-local _, dtSrc = rowsOf("npc:901", "Source (Drop Tables)")
-if not dtSrc:find("cdt:beta=2 of 10 corpses", 1, true) then problem("the wolf's Source (Drop Tables): %s", dtSrc) end
+local wolfSaid = {}
+for _, r in ipairs(M.sectionsOf("npcknown:901")[1].rows) do wolfSaid[#wolfSaid + 1] = r.note or "" end
+wolfSaid = table.concat(wolfSaid, " / ")
+if not wolfSaid:find("counted 10 corpses, 2 of them on the beta.", 1, true) then problem("the wolf's How we know of Drop Tables: %s", wolfSaid) end
+-- the wolf's page: what it drops by name while few, else one door row to their list a level down
+-- (every way's items, most often first, no rates); never a rate on the page
+local wolfDrops = section("npc:901", "Drops")
+local listed = M.sectionsOf("npcloot:901")
+local many = listed[1] and listed[1].label == "Drops" and #listed[1].rows or 0
+if not wolfDrops then problem("the wolf's page has no Drops")
+elseif many > M.FEW then
+	local door = wolfDrops.rows[1]
+	if not (door.name == ("%d items"):format(many) and door.go and door.go.key == "npcloot:901" and (door.right or ""):find("…", 1, true)) then
+		problem("the wolf's %d drops: %s %s", many, tostring(door.name), tostring(door.right))
+	end
+elseif #wolfDrops.rows < many then problem("the wolf's %d drops shown as %d rows", many, #wolfDrops.rows) end
+for _, s in ipairs(M.sectionsOf("npc:901")) do
+	for _, r in ipairs(s.rows) do if (r.right or ""):find("%", 1, true) then problem("the wolf's %s row %s gives a rate: %s", s.label, tostring(r.key), r.right) end end
+end
+if M.thingName("npcloot:901") ~= M.thingName("npc:901") .. ": what it gives" then problem("the wolf's drops' level is called %s", M.thingName("npcloot:901")) end
 local only = book.npcs[902]
 if not (only and only.unseen and B.KindOf(only) == "creature") then problem("Drop Tables' creature 902: unseen %s", tostring(only and only.unseen)) end
 local oit = only and M.thingRow(only, MAP, true, 500, 500)

@@ -1050,7 +1050,7 @@ function B.Gaps(e, title)
 	if e.unseen then
 		local kind = B.KindOf(e)
 		if kind and kind ~= "creature" and kind ~= "object" then
-			out[1] = { key = "unseen", words = "Not seen yet" }
+			out[1] = { key = "unseen", words = "Not visited yet" }
 		end
 		return out
 	end
@@ -1080,7 +1080,7 @@ function B.Gaps(e, title)
 end
 
 -- a gap in a row's few words (B.Gaps' keys)
-local GAP_SHORT = { unseen = "not seen yet", talk = "never spoken to", sells = "shop not read", teaches = "lessons not read", quests = "quests not read",
+local GAP_SHORT = { unseen = "not visited yet", talk = "never spoken to", sells = "shop not read", teaches = "lessons not read", quests = "quests not read",
 	place = "place not recorded" }
 -- To do's sections, in the order it shows them: what a visit, a kill or a walk would answer
 B.TODO = {
