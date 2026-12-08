@@ -742,7 +742,7 @@ local function plan(a, height, reason)
 				if done then
 					if a.replan and a.replan==a.way then
 						local n,w,_,inst=UnitPosition("player")
-						if not (job.reason and job.reason==T.NO_FOOTING) and not a.pending and n==x and w==y and inst==c and foot(a,c,n,w)==o
+						if not (job.reason and job.reason==T.NO_FOOTING) and not a.foot.sx and not a.pending and n==x and w==y and inst==c and foot(a,c,n,w)==o
 							and not target(a.way,n,w,o,a.foot) then reset(a) end
 						a.replan=nil
 					end
@@ -1120,7 +1120,7 @@ steer = function(a, urgent)
 			local atStart=x==n and y==w and way.startX==n and way.startY==w and way.startO==here.o
 			-- A local miss asks for a replacement; it doesn't disprove the itinerary
 			-- at the next position. Only target() can put its needle back on screen.
-			if not nextWay and way.x and not atStart then
+			if not nextWay and way.x and not atStart and not a.foot.sx then
 				a.search,a.continue,a.compare,a.challenge=nil,nil,nil,nil
 				a.replan=way
 				a.paint,way.drawn,way.mapK,way.line=nil,nil,nil,nil
