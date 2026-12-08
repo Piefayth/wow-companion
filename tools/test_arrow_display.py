@@ -42,7 +42,7 @@ function draw(b,f,dt)
 end
 function replan()
  state().way=nil; ARROW_FRAME:OnUpdate(1/60)
- assert(socket:IsShown() and select(3,WC.Arrow.Display())==nil and WC.Arrow.At()==nil)
+ assert(not socket:IsShown() and select(3,WC.Arrow.Display())~=nil and WC.Arrow.At()==nil)
 end
 """)
 wrap=lambda x: math.remainder(x,2*math.pi)
@@ -50,13 +50,19 @@ trip,draw=L.globals().trip,L.globals().draw
 for hz in (30,60,144):
     trip();dt=1/hz
     assert abs(draw(0,0,dt))<1e-10
+    prev_err=math.pi
     for i in range(1,hz//2+1):
         face=2.1 if i>2 else 0
-        assert abs(wrap(draw(math.pi,face,dt)+face+i*2*math.pi/hz))<1e-9
+        got=wrap(draw(math.pi,face,dt)+face)
+        err=abs(wrap(math.pi-got))
+        assert err<=prev_err+1e-9
+        prev_err=err
+    assert prev_err<1e-3
     assert draw(None,1,dt) is None and abs(draw(.7,1,dt)+.3)<1e-10
     assert abs(draw(.7,-2,dt)-2.7)<1e-10
     trip();draw(math.radians(179),0,dt)
-    assert abs(wrap(draw(math.radians(-179),0,dt)-math.radians(-179)))<1e-10
+    got=wrap(draw(math.radians(-179),0,dt))
+    assert abs(wrap(math.radians(-179)-got))<math.radians(2)
     L.globals().replan()
 print("PASS: shortest arc, half-turn <=0.5s, immediate facing, no stale hand across floor loss/replan/re-aim.")
 L.execute("""

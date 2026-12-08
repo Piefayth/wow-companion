@@ -162,24 +162,49 @@ socket:SetPoint("CENTER")
 socket:SetTexture([[Interface\Buttons\UI-RadioButton]])
 socket:SetTexCoord(0,0.25,0,1)
 socket:Hide()
-local walk, worldAngle, seated
+local walk, worldAngle, worldVel, seated
+local SPRING_W = 24 -- critically damped spring angular frequency (rad/s)
+local function setAlpha(a)
+	for _, l in ipairs(layers) do l.tex:SetAlpha(a) end
+end
 local function seat(route)
 	local on=not not route
 	if seated~=on then socket:SetShown(on); seated=on end
 end
 function needle.Rest(onRoute)
-	walk,worldAngle=nil,nil
+	walk,worldAngle,worldVel=nil,nil,0
 	seat(onRoute)
 	needle.Visible(false)
 end
-function needle.Guide(route, bearing, facing, elapsed)
+function needle.Hold(facing)
+	if not worldAngle then return false end
 	seat(false)
-	-- Animate the turn of the hand, not the turn of the player. A new aim,
-	-- or a fix after a gap, starts at its own bearing rather than the old one.
-	if route and route==walk and worldAngle~=bearing then
+	setAlpha(0.65)
+	needle.Visible(true)
+	needle.Turn(worldAngle - facing)
+	return true
+end
+function needle.Guide(route, bearing, facing, elapsed, alpha)
+	seat(false)
+	setAlpha(alpha or 1)
+	-- Animate the turn of the hand with a critically damped spring on world bearing,
+	-- not the turn of the player. A new aim, or a fix after a gap, starts immediately.
+	if route and route==walk and worldAngle then
 		local delta=(bearing-worldAngle+math.pi)%(2*math.pi)-math.pi
-		local step=2*math.pi*elapsed
-		if math.abs(delta)>step then bearing=worldAngle+(delta<0 and -step or step) end
+		local dt=math.min(elapsed or 0.016, 0.1)
+		local e=math.exp(-SPRING_W*dt)
+		local x=-delta
+		local v=worldVel or 0
+		local nx=(x+(v+SPRING_W*x)*dt)*e
+		local nv=(v-SPRING_W*(v+SPRING_W*x)*dt)*e
+		if math.abs(nx)<1e-4 and math.abs(nv)<1e-3 then
+			worldVel=0
+		else
+			bearing=bearing+nx
+			worldVel=nv
+		end
+	else
+		worldVel=0
 	end
 	walk,worldAngle=route,bearing
 	needle.Visible(true)
@@ -1458,8 +1483,8 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		end
 	elseif aim.bearing then c,n,w=aim.bearing.c,aim.bearing.x,aim.bearing.y
 	elseif aim.hadWalk and here and cont==c and not aim.none then
-		-- Replacing a lost route is not permission to aim through the map to its final pin.
-		needle.Rest(true)
+		-- Retain the last valid bearing (dimmed) while replanning instead of blanking the arrow.
+		if not (known(facing) and needle.Hold(facing)) then needle.Rest(true) end
 		crown:SetAlpha(0)
 		say(InCombatLockdown() and "Waiting for combat..." or "Planning route...")
 		return
@@ -1481,7 +1506,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		yards = math.sqrt(dn * dn + dw * dw)
 	end
 	if dn ~= 0 or dw ~= 0 then
-		needle.Guide(to and aim,math.atan2(dw,dn),facing,elapsed)
+		needle.Guide(to and aim,math.atan2(dw,dn),facing,elapsed,to and 1 or 0.65)
 	else needle.Rest(to) end
 	crown:SetAlpha(1)
 	if crown:IsShown() then turn(facing) end
