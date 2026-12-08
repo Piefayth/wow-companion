@@ -1209,7 +1209,7 @@ steer = function(a, urgent)
 			local nextWay = a.pending
 			if not nextWay and not way.x then return end
 			-- Don't replan for a tiny bump/incline when still within 20 yd of the current leg.
-			if not nextWay and way.path and #way.path >= 2 then
+			if way.path and #way.path >= 2 then
 				local pk = way.k or 1
 				local p1, p2 = way.path[pk], way.path[math.min(pk + 1, #way.path)]
 				if p1 and p2 then

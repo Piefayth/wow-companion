@@ -1588,9 +1588,9 @@ function T.Foot(f,c,x,y,z,hold)
 		end
 	end
 	if n == 0 then
-		-- Steep inclines/rocks can leave a single 1-yd sample unwalkable; snap to nearest resident walkable sample within ~4 yd.
+		-- Steep inclines/rocks can leave a 1-yd sample unwalkable; snap to nearest resident walkable sample within ~8 yd.
 		local bestD, bestN, bestO, bestX, bestY
-		for r = 1, 4 do
+		for r = 1, 8 do
 			for dx = -r, r do
 				for dy = -r, r do
 					if abs(dx) == r or abs(dy) == r then
