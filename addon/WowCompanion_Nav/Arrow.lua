@@ -667,7 +667,6 @@ end
 local function reset(a)
 	a.way, a.search, a.pending, a.compare, a.continue, a.looking, a.looker, a.lookingUrgent, a.paint, a.bearing = nil,nil,nil,nil,nil,nil,nil,nil,nil,nil
 	a.guideJob,a.fieldJob,a.challenge,a.replan,a.retryWait,a.footTry = nil,nil,nil,nil,nil,nil
-	clearMap()
 end
 
 local function flightsChanged()
