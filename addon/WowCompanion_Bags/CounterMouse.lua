@@ -158,6 +158,7 @@ function X.MouseControls(p, t)
 			local a = WC.Mouse() and place.mouseHeader and place.mouseHeader(t)
 			if not a then head:Hide(); return 0 end
 			set(head, a, place)
+			if type(a.disabled) == "string" and a.disabled ~= "" then head:SetLabel(a.disabled) end
 			commandSurface(t,head,head.clip)
 			return head:GetWidth() + 12
 		end,
@@ -183,7 +184,7 @@ function X.MouseControls(p, t)
 		local f=S.MoneyField(content)
 		for i,c in ipairs(f.cells) do
 			local index=i
-			local b=CreateFrame("EditBox",nil,c)
+			local b=WC.ChildFrame("EditBox",UIParent,true)
 			c.edit=b
 			b:SetFontObject(_G[S.FONT.row]); b:SetJustifyH("RIGHT"); b:SetAutoFocus(false)
 			b:SetPoint("LEFT",c,"LEFT",4,0); b:SetPoint("RIGHT",c.icon,"LEFT",-4,0); b:SetHeight(24)
@@ -196,10 +197,16 @@ function X.MouseControls(p, t)
 			b:SetScript("OnHide",function(self) self:ClearFocus() end)
 			b:SetScript("OnEnter",function() c:SetStepped(false,false,true) end)
 			b:SetScript("OnLeave",function() c:SetStepped(false,false,false) end)
+			b:SetScript("OnUpdate",function(self) if not c:IsVisible() then self:Hide() end end)
+			c:HookScript("OnHide",function() b:Hide() end)
+			b:Hide()
 			c.n:Hide()
 			WC.MarkIgnored(b)
 		end
-		f.onCell=function(i) f.cells[i].edit:SetFocus() end
+		f.onCell=function(i)
+			local b=f.cells[i].edit
+			if b:IsShown() then b:SetFocus() end
+		end
 		return f
 	end
 	-- Actions have their own bottom-anchored viewport. Text reflow and a late
@@ -211,6 +218,13 @@ function X.MouseControls(p, t)
 			scroll,content,bar=viewport(host)
 			dock,shelf,rail=viewport(host)
 			dock:SetPoint("BOTTOMLEFT"); dock:SetPoint("BOTTOMRIGHT")
+			host:HookScript("OnHide",function()
+				for _,cell in ipairs(pool) do
+					if cell.coins then
+						for _,c in ipairs(cell.coins.cells) do c.edit:Hide() end
+					end
+				end
+			end)
 			self.mouseDetailsScroll=host
 		end
 		host:Show()
@@ -288,13 +302,20 @@ function X.MouseControls(p, t)
 					cell.coins,f.change=f,a.change
 					local scale=math.min(1, width/f:GetWidth())
 					f:SetScale(scale); f:ClearAllPoints(); f:SetPoint("TOPLEFT",0,-y/scale); f:Show()
+					local eff = f:GetEffectiveScale() / UIParent:GetEffectiveScale()
+					local strata, lvl = scroll:GetFrameStrata(), f:GetFrameLevel() + 4
 					for j,c in ipairs(f.cells) do
-						if changed then c.edit:ClearFocus() end
+						local b = c.edit
+						b:SetScale(eff); b:SetFrameStrata(strata); b:SetFrameLevel(lvl); b:Show()
+						if changed then b:ClearFocus() end
 						local value=tostring(a.coins[j])
-						if c.edit:GetText()~=value then c.edit:SetText(value) end
+						if b:GetText()~=value then b:SetText(value) end
 					end
 					y = y + 36
-				elseif cell.coins then cell.coins:Hide() end
+				elseif cell.coins then
+					cell.coins:Hide()
+					for _,c in ipairs(cell.coins.cells) do c.edit:Hide() end
+				end
 			end
 			content:SetSize(width, math.max(1,y))
 			return y

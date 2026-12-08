@@ -81,7 +81,7 @@ function Style.Legend(foot, left, right)
 	local function holdGlyph(key, x)
 		if not holdTried then
 			holdTried = true
-			local ok, f = pcall(CreateFrame, "Frame", nil, foot, "InputIconTextureFrameTemplate")
+			local ok, f = pcall(WC.ChildFrame, "Frame", foot, true, nil, "InputIconTextureFrameTemplate")
 			if ok and f and f.SetInputKey and f.SetIsHoldAction and f.BeginHold then
 				f:SetSize(LEGEND.box, LEGEND.box)
 				holdIcon = f
@@ -2691,25 +2691,24 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 		end)
 		row:HookScript("OnHide",forget)
 		row:SetScript("OnEnter", function(b)
-			if not b.entry then return end
-			if not WC.Mouse() then
-				if not b.dim then onChoose(b.entry, b) end
-				return
-			end
+			if not b.entry or not WC.Mouse() then return end
 			if onHover then onHover(b.entry) end
 		end)
 		row:SetScript("OnLeave", function(b) forget(b); if WC.Mouse() and onHover then onHover(nil) end end)
 		row:SetScript("OnClick", function(b, button)
 			local item = b.entry
 			if not item then return end
+			-- shift-clicked, its link into the chat box the player has open (WC.ChatLink)
+			if button == "LeftButton" and WC.ChatLink and WC.ChatLink(item.tip) then
+				forget(b)
+				return
+			end
 			if list.clickContext and WC.Mouse() then
 				local same = b.downPage == list.clickContext() and b.downKey == item.key
 					and b.downTerms == item.mouseToken and b.downButton == button
 				forget(b)
 				if not same then return end
 			end
-			-- shift-clicked, its link into the chat box the player has open (WC.ChatLink)
-			if button == "LeftButton" and WC.ChatLink(item.tip) then return end
 			if b.inert or b.dim then return end
 			onChoose(item, b)
 			if button == "RightButton" then

@@ -70,6 +70,8 @@ local function cancelBind()
 	stopCapture()
 	refresh()
 end
+capture:RegisterEvent("PLAYER_REGEN_DISABLED")
+capture:SetScript("OnEvent", function() cancelBind() end)
 -- what WoW binds the button to, by Key Bindings' name, when that is not our talk tap
 local function takenBy(name)
 	local action = GetBindingAction(name)
@@ -249,11 +251,15 @@ bus:On("COMPANION_STATUS", function(inbox)
 	end
 	-- collecting: the press can be taken now
 	if bindKey and inbox.binding == bindKey then
-		waiting = true
-		capture:EnableGamePadButton(true)
-		capture:EnableKeyboard(true)
-		capture:SetPropagateKeyboardInput(false)
-		capture:EnableMouse(true)
+		if InCombatLockdown() then
+			cancelBind()
+		else
+			waiting = true
+			capture:EnableGamePadButton(true)
+			capture:EnableKeyboard(true)
+			capture:SetPropagateKeyboardInput(false)
+			capture:EnableMouse(true)
+		end
 	end
 	for _, field in ipairs({ "bind", "set" }) do
 		local answer = inbox[field]

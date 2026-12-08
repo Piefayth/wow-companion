@@ -26,13 +26,16 @@ end
 box:SetScript("OnEnterPressed", function() finish(true) end)
 box:SetScript("OnEscapePressed", function() finish(false) end)
 box:HookScript("OnEditFocusLost", function() finish(false) end)
+box:RegisterEvent("PLAYER_REGEN_DISABLED")
+box:SetScript("OnEvent", function() finish(false) end)
 
 -- whether Rename can be offered now: typing needs a keyboard, real or the controller's
 function WC.Companion.CanRename()
-	return WC.Mouse() or SimpleControllerKeyboard ~= nil
+	return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil)
 end
 
 function WC.Companion.Rename(slot)
+	if InCombatLockdown() then return end
 	local window = WC.Companion.built()
 	-- on the title for the conversation in view, else on its name at the right
 	local tab = window and window.convButtons and (slot == WowCompanion_ViewSlot() and window.convTitle or window.convButtons[slot])

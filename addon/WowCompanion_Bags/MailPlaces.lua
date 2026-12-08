@@ -182,6 +182,7 @@ local function current(place)
 	local now = WC.Mail.Open() and WC.Mail.Inbox()[first.index]
 	if now and now.sender == first.sender and now.subject == first.subject then return now end
 end
+local letterDetails
 local function mailPlace(first)
 	local place = { id = keyOf(first), title = first.house and first.name or first.sender or "Mail", layout = "split",
 		icon = function() return first.icon end }
@@ -235,6 +236,12 @@ local function mailPlace(first)
 	function place.panel(t)
 		local m = current(place)
 		if not m then return t:Lines({}) end
+		if WC.Mouse() then
+			local rev = WC.Mail.Revision()
+			local tok = envelope(m)
+			selectedLetter = { index = m.index, token = tok, revision = rev }
+			return letterDetails(t, { key = place.id, m = m })
+		end
 		t:Lines(mailLines(t, m))
 	end
 	return place
@@ -318,7 +325,8 @@ function inbox.items()
 				local can, why, press = E.CanPress(e)
 				if can and not press then press = E.PressOf(e) end
 				if press or (why and e.press) then
-					out[#out + 1] = { key = "errand:" .. e.id, name = e.text or "A step", press = press, mouseOpen = inspect, mouseToken = e.id, cant = why,
+					out[#out + 1] = { key = "errand:" .. e.id, name = e.text or "A step", press = press, mouseOpen = inspect, mouseToken = e.id,
+						cant = not WC.Mouse() and why or nil, keep = WC.Mouse() or nil,
 						detail = E.FailedWords(e),
 						icon = [[Interface\Icons\INV_Misc_Note_01]], label = #out == 0 and "ERRANDS" or nil, e = e }
 				end
@@ -358,7 +366,7 @@ function inbox.items()
 	out[#out + 1] = { key = "all", name = "Take all", icon = MAIL_ICON, wait = taking ~= nil or nil,
 		detail = taking and ("Taking   %d"):format(taking.took) or (cant == "Loading mail" and cant or detail),
 		right = coins > 0 and money(coins) or nil, cant = cant,
-		press = { words = "Take all", fn = collect }, mouseOpen = collect,
+		press = { words = "Take all", fn = collect }, mouseOpen = inspect, collect = collect,
 		mouseToken = table.concat({ revision, things, coins, cant or "", tostring(full), tostring(missing) }, ":"),
 		mails = mails, full = full, unshown = more, missing = missing }
 	local runs, names = {}, {}
@@ -436,7 +444,7 @@ local function detailLines(lines)
 	end
 	return details
 end
-local function letterDetails(t, row)
+letterDetails = function(t, row)
 	local m = row.m
 	local selected, revision = selectedLetter, WC.Mail.Revision()
 	local function changed()
@@ -493,7 +501,11 @@ function inbox.panel(t, item)
 	if WC.Mouse() then
 		if m then return letterDetails(t, item) end
 		if item and item.e then return WC.AuctionBuying.ErrandDetails(t, item.e, item.key) end
-		if item and item.key == "all" then return t:MouseDetails(detailLines(takeAllLines(item)), item.key) end
+		if item and item.key == "all" then
+			local details = detailLines(takeAllLines(item))
+			details[#details + 1] = { label = "Take all", token = item.mouseToken, disabled = item.cant, run = item.collect }
+			return t:MouseDetails(details, item.key)
+		end
 		return t:MouseDetails({ { text = WC.Mail.Open() and "Select a letter to read it." or inbox.summary() } }, "inbox")
 	end
 	if item and item.key == "all" then return t:Lines(takeAllLines(item)) end
@@ -625,7 +637,11 @@ function sendPlace.items(t)
 	local canCOD = #attached > 0 and C_Mail.IsCODEnabled()
 	if d.cod and not canCOD then
 		d.cod = false
-		if WC.Mouse() then d.money = 0; notice = "No COD attachment. No money will be sent." end
+		if d.money > 0 then
+			d.money = 0
+			notice = "No COD attachment. No money will be sent."
+			say("send:send", notice)
+		end
 	end
 	local how = { key = "how", name = d.cod and "COD" or "Money", label = "MONEY", inline = true, dim = not canCOD, mouseToken = d,
 		stepWords = canCOD and "Money / COD" or nil, step = canCOD and function() d.cod = not d.cod end or nil }
@@ -644,7 +660,7 @@ function sendPlace.items(t)
 	end
 	out[#out + 1] = how
 	local amount = WC.AuctionBuying.MoneyRow(t, "amount", "Amount", d.money, function(n) d.money, notice = n, nil end, coin, {
-		zero = true, direct = WC.Mouse(), validate = WC.Mouse() and function(i, n, total)
+		zero = true, direct = WC.Mouse(), done = WC.Mouse() and function(i) invalid[i] = nil end or nil, validate = WC.Mouse() and function(i, n, total)
 			local ok = n and n >= 0 and (i == 1 or n < 100) and total and total < 2^53
 			invalid[i] = not ok or nil
 			return ok

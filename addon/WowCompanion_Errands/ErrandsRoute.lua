@@ -219,7 +219,8 @@ end
 -- A plan --------------------------------------------------------------------------------------------
 local spine = { joints = {}, runs = {} }
 local function planPlace(plan)
-	local place = { id = "plan:" .. plan, title = plan, indent = SPINE, empty = "All done" }
+	local place = { id = "plan:" .. plan, title = plan, planName = plan, indent = SPINE, empty = "All done",
+		mouseSelected = function(it) return selected and it.e == selected end }
 	function place.head() return stopsDone(stopsOf(plan)) end
 	function place.items()
 		local stops = stopsOf(plan)
@@ -312,7 +313,8 @@ end
 -- The plans: rows across the page, each its stops done of all and where the next is; what the row is
 -- written under the rows ------------------------------------------------------------------------------
 local front = { id = "plans", title = "Plans", empty = "No plans",
-	icon = function() return "Waypoint-MapPin-Untracked", true end }
+	icon = function() return "Waypoint-MapPin-Untracked", true end,
+	mouseSelected = function(it) return selected and it.e == selected end }
 local function plans()
 	local order, seen = {}, {}
 	for _, e in ipairs(E.List()) do
@@ -410,6 +412,28 @@ local function mouseControls(p)
 	tracker:SetPoint("RIGHT", tool.head, "RIGHT", -S.HEAD_END, 0)
 	WC.MarkIgnored(tracker)
 	tracker:SetScript("OnClick", function() E.SetTracker(not not E.Store().trackerHidden); tool:Draw() end)
+	local guide = S.Button(tool.head)
+	WC.MarkIgnored(guide)
+	guide:SetLabel("Guide here")
+	guide:SetScript("OnClick", function()
+		if selected and E.Get(selected.id) == selected and not selected.doneAt and E.Where(selected) then
+			E.Aim(selected)
+			tool:Draw()
+		end
+	end)
+	guide:Hide()
+	local follow = S.Button(tool.head)
+	WC.MarkIgnored(follow)
+	follow:SetLabel("Follow plan")
+	follow:SetScript("OnClick", function()
+		local plan = tool:Top().planName
+		local dest = plan and nextDestination(plan)
+		if dest then
+			E.Aim(dest)
+			tool:Draw()
+		end
+	end)
+	follow:Hide()
 
 	-- The scroll content stays unprotected. Its marker locates a separate, clipped
 	-- hardware surface in screen coordinates; neither secure parent nor anchor touches the page.
@@ -553,15 +577,40 @@ local function mouseControls(p)
 	end
 	p.mouseRows = {
 		header = function()
-			tracker:SetShown(WC.Mouse())
-			if not WC.Mouse() then return 0 end
+			if not WC.Mouse() then
+				tracker:Hide(); guide:Hide(); follow:Hide()
+				return 0
+			end
+			tracker:Show()
 			tracker:SetLabel(E.Store().trackerHidden and "Show tracker" or "Hide tracker")
-			return tracker:GetWidth()+12
+			local used = tracker:GetWidth() + 12
+			local anchor = tracker
+			local showGuide = selected and selectedPlace == tool:Top() and E.Get(selected.id) == selected and not selected.doneAt and E.Where(selected)
+			guide:SetShown(not not showGuide)
+			if showGuide then
+				guide:ClearAllPoints()
+				guide:SetPoint("RIGHT", anchor, "LEFT", -6, 0)
+				used = used + guide:GetWidth() + 6
+				anchor = guide
+			end
+			local plan = tool:Top().planName
+			local showFollow = plan and following() ~= plan and nextDestination(plan)
+			follow:SetShown(not not showFollow)
+			if showFollow then
+				follow:ClearAllPoints()
+				follow:SetPoint("RIGHT", anchor, "LEFT", -6, 0)
+				used = used + follow:GetWidth() + 6
+			end
+			return used
 		end,
 		open = function(it)
 			if it.go then tool:Push(it.go)
 			elseif it.e and E.Get(it.e.id) == it.e and not it.e.doneAt then
-				selected, selectedPlace = it.e, tool:Top()
+				if selected == it.e and selectedPlace == tool:Top() and not (it.e.press or it.e.done.bought) then
+					selected, selectedPlace = nil, nil
+				else
+					selected, selectedPlace = it.e, tool:Top()
+				end
 				tool:Draw()
 			end
 		end,
