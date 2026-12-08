@@ -1441,6 +1441,11 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		end
 		c = to.c
 		if here and cont == c then n,w,hx,hy,left,mapK = target(to,north,west,to.o,aim.foot) else n = nil end
+		if not n and here and cont == c and not noGround and not to.ambiguous and to.x then
+			local qi = math.min((to.k or 1) + 1, #to.path)
+			local q = to.path[qi]
+			if q then n, w, hx, hy, left, mapK = q.x, q.y, q.x, q.y, to.rest[qi] or 0, math.max(1, qi - 1) end
+		end
 		if not n then
 			if to.line and to.line.from then to.line.from = false end
 			needle.Rest(here and cont==c)
