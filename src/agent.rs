@@ -142,7 +142,8 @@ pub struct Spoken {
 pub struct Session {
     /// the `--model` to ask for; empty means DEFAULT_MODEL
     pub model: String,
-    /// the thinking time's `--model` (`think` in settings.toml); empty means `model`
+    /// the thinking time's `--model`: settings.toml's `think_<conversation>` (`think_main` for
+    /// Main), each conversation's own; empty means `model`
     pub thinking: String,
     thread: Option<String>,
     /// the context this thread has already been told of
@@ -401,7 +402,11 @@ impl Session {
             .and_then(|file| std::fs::read_to_string(file).ok())
             .map(|text| text.trim().to_string())
             .filter(|text| !text.is_empty());
-        Session { model: String::new(), thinking: String::new(), thread, seen: None, offered: None, context: None, answered: None, setup: String::new(), slot: slot.to_string() }
+        // each conversation's own thinking model: a model chosen for one (the player keeps Fable for
+        // the trading conversation's thinking alone, 2026-12-08) is no other's
+        let key = if slot.is_empty() { "main" } else { slot };
+        let thinking = wow_companion_settings::Settings::load().get(&format!("think_{key}")).unwrap_or_default().to_string();
+        Session { model: String::new(), thinking, thread, seen: None, offered: None, context: None, answered: None, setup: String::new(), slot: slot.to_string() }
     }
 
     /// Whether to compact it now, in the background: idle IDLE_COMPACT since its

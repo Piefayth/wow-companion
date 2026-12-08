@@ -73,10 +73,6 @@ pub(crate) fn run(addons: &Path, options: &[String]) -> io::Result<()> {
     if let Some(chosen) = options.iter().find_map(|option| option.strip_prefix("agent=")) {
         main.model = chosen.to_string();
     }
-    // the thinking time's model, `think` in settings.toml (read as `scan_watch` is)
-    if let Some(chosen) = Settings::load().get("think") {
-        main.thinking = chosen.to_string();
-    }
     if agents {
         println!("agent: claude -p --model {}", if main.model.is_empty() { agent::DEFAULT_MODEL } else { &main.model });
         if !main.thinking.is_empty() {

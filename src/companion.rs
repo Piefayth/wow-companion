@@ -26,15 +26,16 @@ use crate::{
 pub(crate) struct Companion {
     pub(crate) addons: PathBuf,
     sessions: Arc<Mutex<HashMap<String, Arc<Mutex<agent::Session>>>>>,
-    /// The main session's model, thinking model and setup, copied while nothing
-    /// holds it: it is held for a whole request, so locking it to make a
-    /// conversation would leave the voice loop waiting until that request finishes.
-    base: Arc<(String, String, String)>,
+    /// The main session's model and setup, copied while nothing holds it: it is
+    /// held for a whole request, so locking it to make a conversation would leave
+    /// the voice loop waiting until that request finishes. (A conversation's
+    /// thinking model is its own: `Session::resumed_slot`.)
+    base: Arc<(String, String)>,
 }
 
 impl Companion {
     pub(crate) fn new(addons: &Path, main: agent::Session) -> Companion {
-        let base = Arc::new((main.model.clone(), main.thinking.clone(), main.setup.clone()));
+        let base = Arc::new((main.model.clone(), main.setup.clone()));
         let sessions = HashMap::from([(String::new(), Arc::new(Mutex::new(main)))]);
         Companion { addons: addons.to_path_buf(), sessions: Arc::new(Mutex::new(sessions)), base }
     }
@@ -46,8 +47,8 @@ impl Companion {
             return Arc::clone(found);
         }
         let mut fresh = agent::Session::resumed_slot(slot);
-        let (model, thinking, setup) = &*self.base;
-        (fresh.model, fresh.thinking, fresh.setup) = (model.clone(), thinking.clone(), setup.clone());
+        let (model, setup) = &*self.base;
+        (fresh.model, fresh.setup) = (model.clone(), setup.clone());
         let fresh = Arc::new(Mutex::new(fresh));
         map.insert(slot.to_string(), Arc::clone(&fresh));
         fresh
