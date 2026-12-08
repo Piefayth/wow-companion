@@ -89,13 +89,16 @@ local T = WC.Trade -- begun by Coins.lua
 -- Core's gate, taken at load (Engine.lua)
 local press, pressing, agentCode = WC.Press, WC.Pressing, WC.AgentCode
 
-local house
+local fallbackHouse -- only used in standalone tests when Market.lua is not loaded
+local function openHouse()
+	if WC.Market and WC.Market.Open then return WC.Market.Open() end
+	return fallbackHouse
+end
 local cancel   -- { auction, id, units, total, cost, at } until the house answers
 local CANCEL_WAIT = 5 -- seconds a cancel waits on the house's answer before another may be asked
 local function cancelling() return cancel ~= nil and GetTime() - cancel.at < CANCEL_WAIT end
 local posting -- the one post path (below)
 local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach)
-local listed = {}    -- auctionID -> { id, buyout } seen in a search this visit
 local owned = {}     -- the player's listings as the house last sent them
 local reads -- the reads of the house (below): every query of ours goes out through their pump
 function T.AskOwned() reads.Owned() end
@@ -115,7 +118,7 @@ local function trades(who)
 	return db.trades[who]
 end
 local function note(ev, t)
-	t.ev, t.at, t.house = ev, time(), house
+	t.ev, t.at, t.house = ev, time(), openHouse()
 	table.insert(trades(), t)
 	return t
 end
@@ -150,7 +153,7 @@ local purchase = WC.PurchaseModel.New({
 	stale = function(id) reads.Stale(id) end,
 	ah = C_AuctionHouse, clock = GetTime, gold = GetMoney, name = name, coins = money, by = pressedBy,
 	players = pressing, agent = agentCode,
-	open = function() return house ~= nil end,
+	open = function() return openHouse() ~= nil end,
 	bidPlaced = function() return Enum.AuctionHouseNotification and Enum.AuctionHouseNotification.BidPlaced end,
 	busy = function() return posting.Sending() or cancelling() end,
 	note = function(ev, t)
@@ -199,7 +202,7 @@ function T.Quote(itemID, units, by) return purchase.Quote(itemID, units, by) end
 function T.CancelPurchase(why) purchase.Cancel(why) end
 -- whether a press may buy now (PurchaseModel's Can): total what it would spend, when known; auctionID
 -- the listing bought or bid on (nil: bought by its ID)
-function T.CanBuy(itemID, units, total, limit, auctionID) return purchase.Can(itemID, units, total, limit, auctionID) end
+function T.CanBuy(itemID, units, total, limit, auctionID, opts) return purchase.Can(itemID, units, total, limit, auctionID, opts) end
 -- whether the house sells the item by quantity (the game's answer; nil until it has said)
 function T.Commodity(itemID) return purchase.Commodity(itemID) end
 
@@ -214,13 +217,25 @@ end
 -- the next buys it; one not listed, or failed, is passed over until the house closes.
 -- Owned: in this character's bags or bank, or bought since its mailbox was last open
 -- (a purchase waits in the mail).
-local function owns(id)
+function T.Owns(id)
 	if C_Item.GetItemCount(id, true) > 0 then return true end
 	local mailAt = WC.Mail.OpenedAt() or 0
 	for _, t in ipairs(trades()) do
 		if t.ev == "bought" and t.id == id and t.at >= mailAt then return true end
 	end
 	return false
+end
+local function listErrandFor(ids)
+	local E = WC.Errands
+	if not (E and E.List and E.Wanted) then return nil end
+	for _, e in ipairs(E.List()) do
+		local c = e.done and e.done.bought
+		if c and c.items and #c.items == #ids then
+			local same = true
+			for i = 1, #ids do if c.items[i] ~= ids[i] then same = false break end end
+			if same then return e end
+		end
+	end
 end
 -- one listing at its buyout (its auction ID from a look this visit): a press; the answer is
 -- AUCTION_HOUSE_PURCHASE_COMPLETED, or the house's refusal (T.Refusal)
@@ -237,7 +252,7 @@ end
 -- did not have: a buyout went out as a bid of that sum and was recorded a bid). The page reads the
 -- house again first (T.Listed).
 function T.Bid(auctionID, amount, itemID)
-	local l = listed[auctionID]
+	local l = reads.Listed(auctionID)
 	if not l then return WC.Say("Bid: the house's listing of it was not read this visit; read it again.") end
 	return purchase.Bid(auctionID, amount, itemID, l.buyout)
 end
@@ -245,28 +260,24 @@ end
 function T.BuyEach(ids)
 	local b = purchase.Pending()
 	if b and b.total and b.n == 1 and tContains(ids, b.id) then return T.Buy(b.id, 1) end
+	local err = listErrandFor(ids)
+	if err then
+		for _, w in ipairs(WC.Errands.Wanted(err)) do
+			if not skipped[w.id] then return T.Buy(w.id, 1, nil, function(ok) if not ok then skipped[w.id] = true end end) end
+		end
+		return WC.Say("Nothing left to buy: you have one of each, or the rest are not listed.")
+	end
 	for _, id in ipairs(ids) do
-		if not skipped[id] and not owns(id) then return T.Buy(id, 1, nil, function(ok) if not ok then skipped[id] = true end end) end
+		if not skipped[id] and not T.Owns(id) then return T.Buy(id, 1, nil, function(ok) if not ok then skipped[id] = true end end) end
 	end
 	WC.Say("Nothing left to buy: you have one of each, or the rest are not listed.")
 end
 
 local function onBuyEvent(event, a, b)
-	if event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_ADDED" then
-		local key = a
-		for i = 1, C_AuctionHouse.GetNumItemSearchResults(key) do
-			local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
-			-- its buyout, nil for an auction with none (the game says 0 or nothing)
-			if r and r.auctionID then
-				listed[r.auctionID] = { id = key.itemID, buyout = (r.buyoutAmount or 0) > 0 and r.buyoutAmount or nil }
-			end
-		end
-	end
 	local ours = purchase.Event(event, a, b)
 	if event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
 		-- a listing seen this visit bought by Blizzard's window (ours is the purchase's own record)
-		local l = listed[a]
-		listed[a] = nil
+		local l = reads.Unlist(a)
 		if l and l.buyout and not ours then bought(l.id, 1, l.buyout, false, a) end
 	end
 end
@@ -286,7 +297,7 @@ end)
 -- (`wow-companion strip --look <id> ...`: the `look` message, below).
 reads = WC.ReadModel.New({
 	ah = C_AuctionHouse, order = Enum.AuctionHouseSortOrder, agent = agentCode,
-	house = function() return house end,
+	house = openHouse,
 	home = function() return UnitFactionGroup("player") end,
 	looks = function(h)
 		local db = WowCompanionMarketDB
@@ -363,24 +374,26 @@ function T.OpenBids(who)
 end
 -- whether this visit's search read that auction (its buyout known as the house holds it now): a press
 -- on it acts on nothing read before the house was opened
-function T.Listed(auctionID) return listed[auctionID] ~= nil end
+function T.Listed(auctionID) return reads.Listed(auctionID) ~= nil end
 -- Blizzard's own window asks of at most this many auctions (MaxNumActiveBidsTracked)
 local BIDS_ASKED = 100
 function T.AskBids()
-	if not house then return end
+	local h = openHouse()
+	if not h then return end
 	local ids = {}
 	local rows = WC.PurchaseModel.OpenBids(trades(), time(), bidsListOf())
 	-- the newest first, when there are more than the house is asked of
 	for i = #rows, 1, -1 do
 		local o = rows[i]
-		if o.house == house and not o.over and #ids < BIDS_ASKED then ids[#ids + 1] = o.auction end
+		if o.house == h and not o.over and #ids < BIDS_ASKED then ids[#ids + 1] = o.auction end
 	end
 	reads.Bids(ids)
 end
 -- a list of the player's bids kept (ours asked, or Blizzard's own): what it names ended is noted
 local function onBidsList()
-	if not house then return end
-	local ends = WC.PurchaseModel.BidEnds(trades(), reads.BidsRead(house), house)
+	local h = openHouse()
+	if not h then return end
+	local ends = WC.PurchaseModel.BidEnds(trades(), reads.BidsRead(h), h)
 	for _, e in ipairs(ends) do note("bidEnd", e) end
 	if #ends > 0 then WC.Send("AH_BIDS") end
 end
@@ -417,7 +430,7 @@ if WC.Link then
 		reads.Read(ids, function(text)
 			WowCompanion_Strip.Send(("WCREQ %s\n%s"):format(tostring(inbox.key), text), 8)
 		end)
-		return ("look: %d item(s)%s"):format(#ids, house and "" or ", the house closed")
+		return ("look: %d item(s)%s"):format(#ids, openHouse() and "" or ", the house closed")
 	end)
 end
 
@@ -460,7 +473,7 @@ end
 posting = WC.PostModel.New({
 	ah = C_AuctionHouse, status = Enum.ItemCommodityStatus, find = inBags, coins = money, now = time, by = pressedBy,
 	players = pressing,
-	open = function() return house ~= nil end,
+	open = function() return openHouse() ~= nil end,
 	busy = function() return purchase.Sending() or cancelling() end,
 	looking = function(id, loc) return T.Looking(select(2, T.LookKey(id, loc))) end,
 	gold = GetMoney,
@@ -511,17 +524,18 @@ local function onOwned()
 		end
 	end
 	-- The owned list omits deposits. Only a post receipt for this exact auction can supply one.
+	local h = openHouse()
 	if next(active) then
 		for _, r in ipairs(trades()) do
 			local a = r.auction and active[r.auction]
-			if a and r.ev == "posted" and r.house == house and r.id == a.id then a.deposit = r.deposit end
+			if a and r.ev == "posted" and r.house == h and r.id == a.id then a.deposit = r.deposit end
 		end
 	end
 end
 
 -- whether a press may cancel that listing now: true, nil, the listing, its cost | false, why
 function T.CanCancel(auctionID)
-	if not house then return false, "Not here" end
+	if not openHouse() then return false, "Not here" end
 	if cancelling() or purchase.Sending() or posting.Sending() then return false, "Busy" end
 	local a
 	for _, x in ipairs(owned) do if x.auction == auctionID then a = x end end
@@ -630,7 +644,7 @@ function T.Text(n, who)
 		return ("No trade record for %s (records: %s)."):format(who, table.concat(known, ", "))
 	end
 	local here = who == me()
-	local lines = { here and ("%s: %s, house %s"):format(who, money(GetMoney()), house or "closed")
+	local lines = { here and ("%s: %s, house %s"):format(who, money(GetMoney()), openHouse() or "closed")
 		or ("%s (not logged in: gold and listings unknown here)"):format(who), "== listings ==" }
 	for _, a in ipairs(here and owned or {}) do
 		lines[#lines + 1] = ("%d %s x%d at %s each, %s%s"):format(a.auction, name(a.id), a.units or 0, money(a.each),
@@ -730,7 +744,7 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	local answered = posting.Event(event, a, b)
 	if event == "UI_ERROR_MESSAGE" or event == "CHAT_MSG_SYSTEM" then return end
 	if event == "AUCTION_HOUSE_SHOW" then
-		house = WC.House.Here()
+		fallbackHouse = WC.House.Here()
 		reads.Event(event)
 		-- the player's auctions and bids asked, each in its turn (the reads' pump)
 		T.AskOwned()
@@ -738,9 +752,8 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		purchase.Event("AUCTION_HOUSE_CLOSED")
 		reads.Event(event)
-		house, cancel = nil, nil
+		fallbackHouse, cancel = nil, nil
 		wipe(skipped)
-		wipe(listed)
 	elseif event == "PLAYER_LOGIN" or event == "PLAYER_MONEY" then
 		-- each character's gold at every change, read from another character and on the PC;
 		-- GetMoney() at PLAYER_LOGOUT answered 0 for every character (2026-12-02)

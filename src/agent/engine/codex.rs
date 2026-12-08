@@ -18,6 +18,10 @@ impl Engine for Codex {
         "codex"
     }
 
+    fn label(&self) -> &'static str {
+        "Codex"
+    }
+
     fn differences(&self) -> &'static str {
         "uses the player's Codex configuration and full-access tools; automatic compaction only, no model-call limit or companion tool/notes hooks"
     }

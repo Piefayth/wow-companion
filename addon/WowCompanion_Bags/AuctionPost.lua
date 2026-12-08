@@ -29,7 +29,11 @@
 
 local E = WC.BagsEval
 local press = WC.Press -- Core's gate, taken at load (Engine.lua)
-local open = false
+local fallbackOpen = false -- only used in isolated tests without Market.lua
+local function isOpen()
+	if WC.Market and WC.Market.Open then return WC.Market.Open() ~= nil end
+	return fallbackOpen
+end
 local failed = {} -- kind -> true: refused this visit, passed over
 local posted = {} -- kind -> true: posted this visit
 -- this visit's posts as they ended, newest last: { link, q, each, ok } (Sell's POSTED THIS VISIT);
@@ -64,15 +68,20 @@ function WC.AuctionAsking(key, each)
 	if each then asking[key] = each end
 	return asking[key]
 end
-local sent = {} -- the post outstanding: { link, q, each }
+local sellPending = nil -- link of an active post initiated by WC.AuctionPost
 
 local M = WC.Module("AuctionPost")
-M:On("AUCTION_POST_ENDED", function(link, ok)
+M:On("AUCTION_POST_ENDED", function(link, ok, post)
 	local price = WC.Use("price")
 	local key = price and price.kind(link)
+	local fromSell = sellPending ~= nil and (sellPending == link or (post and post.link == sellPending))
+	sellPending = nil
 	if not key then return end
-	if ok then posted[key] = true else failed[key] = true end
-	visit[#visit + 1] = { link = link, q = sent.q, each = sent.each, ok = ok and true or false }
+	post = post or (WC.Trade and WC.Trade.Posted and WC.Trade.Posted())
+	local q = post and post.units or nil
+	local each = post and post.each or nil
+	if ok then posted[key] = true elseif fromSell then failed[key] = true end
+	visit[#visit + 1] = { link = link, q = q, each = each, ok = ok and true or false }
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
 
@@ -84,11 +93,11 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("AUCTION_HOUSE_SHOW")
 events:RegisterEvent("AUCTION_HOUSE_CLOSED")
 events:SetScript("OnEvent", function(_, event)
-	open = event == "AUCTION_HOUSE_SHOW"
-	E.house = open and WC.House.Here() or nil
+	fallbackOpen = event == "AUCTION_HOUSE_SHOW"
+	sellPending = nil
 	wipe(failed)
 	wipe(posted)
-	if open then wipe(visit) wipe(asking) wipe(marks) wipe(units) wipe(lasts) wipe(bids) end
+	if fallbackOpen then wipe(visit) wipe(asking) wipe(marks) wipe(units) wipe(lasts) wipe(bids) end
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
 
@@ -97,7 +106,7 @@ end)
 -- yet counts for every version, by item ID
 local function listed(price)
 	local up = CopyTable(posted)
-	if not open then return up end
+	if not isOpen() then return up end
 	for _, a in ipairs(WC.Trade.Listings()) do
 		if a.status == "active" then up[a.link and price.kind(a.link) or a.id] = true end
 	end
@@ -116,7 +125,9 @@ local function whyNot(e, verdict, reason)
 	-- the rule's first test that fails (E.Worth): a vendor paying more, the margin over the vendor,
 	-- then the least gain; each its own words (a price short of the margin was called "vendor pays
 	-- more" though the house paid more, 2026-12-05)
-	local r, net = E.Rule(), e.p * (1 - E.Cut())
+	local r = E.Rule()
+	local h = E.House and E.House() or (WC.Market and WC.Market.Open and WC.Market.Open() or nil)
+	local net = WC.House.Pays and WC.House.Pays(e.p, h) or math.floor(e.p * (1 - E.Cut()))
 	local lines = { { text = "Nets at the house", value = money(net) }, { text = "A vendor pays", value = money(e.v) } }
 	if net <= e.v then return "vendor pays more", lines end
 	if net < r.margin * e.v then return ("under +%d%%"):format(math.floor((r.margin - 1) * 100 + 0.5)), lines end
@@ -135,6 +146,7 @@ end
 -- worth (the rule passes) }
 function WC.AuctionPlan()
 	local price = WC.Use("price")
+	local open = isOpen()
 	local up, byKey, plan = listed(price), {}, {}
 	for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
@@ -246,7 +258,7 @@ function WC.AuctionPost(key)
 	end
 	local ok, why, each, bid = WC.AuctionCanPost(e)
 	if not ok then return WC.Say(("Post: %s."):format(e and ("%s: %s"):format(e.link, why) or why)) end
-	sent = { link = e.link, q = e.q, each = each }
+	sellPending = e.link
 	-- quiet: the page it is pressed on says each state of the post itself (WC.Trade.Posting)
 	WC.Trade.Post(e.link, e.q, each, e.length, true, bid)
 end

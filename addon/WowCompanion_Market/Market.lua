@@ -502,6 +502,8 @@ end
 -- Scans(house): the scans of it still kept (KEEP), oldest first.
 -- Each reads Blizzard's snapshots with the game's scans (historyOf): Latest(house, own)
 -- the game's alone with own.
+-- A seed lives only in its snapshot, bound to the reducer contract digest.
+local CATALOGUE_FORMAT = "148a20e846e915621774d78e876de748d88d166ef8243c147607294726d7c71d"
 WC.Market = {
 	MIN_DAYS = 1,
 	LISTING = LISTING,
@@ -557,7 +559,7 @@ WC.Market = {
 	CatalogueView = historyOf,
 	CatalogueSeed = function(h, scan)
 		local a = api(h)
-		if a and a.scan == scan and a.catalogue and a.catalogue.version == 1 then return a.catalogue end
+		if a and a.scan == scan and a.catalogue and a.catalogue.format == CATALOGUE_FORMAT then return a.catalogue end
 	end,
 	CatalogueBlock = function(h, bytes)
 		local a = api(h)
@@ -572,10 +574,19 @@ WC.Market = {
 		end
 		local rows = {}
 		for line in raw:gmatch("[^\n]+") do
-			local id, up, low, normal, rate, witness = line:match("^(%d+)\t(%d+)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)$")
+			local id, up, low, normal, rate, days, sold, gone, witness =
+				line:match("^(%d+)\t(%d+)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)$")
 			id = assert(tonumber(id))
-			rows[#rows+1] = {id=id, up=tonumber(up), low=tonumber(low), normal=tonumber(normal), perDay=tonumber(rate),
-				verified=seed.valid and (view and view.mine[id] or "") == witness}
+			local nNormal, nRate, nDays, nSold, nGone = tonumber(normal), tonumber(rate), tonumber(days), tonumber(sold), tonumber(gone)
+			local verified = seed.valid and (view and view.mine[id] or "") == witness
+			if verified and view and view.evidence[id] == nil then
+				if nDays then
+					view.evidence[id] = { days = nDays, normal = nNormal, sold = nSold, gone = nGone, perDay = nRate }
+				else
+					view.evidence[id] = false
+				end
+			end
+			rows[#rows+1] = {id=id, up=tonumber(up), low=tonumber(low), normal=nNormal, perDay=nRate, verified=verified}
 		end
 		return rows
 	end,

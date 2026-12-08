@@ -153,6 +153,7 @@ local function joinBrowsed()
 	end
 	if changed then
 		cat.live = cat.live + 1
+		cat.seed = nil
 		-- a sort under way read the items as they were: begun again on them as they are (its comparisons
 		-- across the change would disagree, and an item's cheapest may now be none)
 		sorting = nil
@@ -223,8 +224,12 @@ local function sortSome(stop)
 						local it = cat.items[ids[k]]
 						if not it or keep and not keep(it) or k > 1 and not cmp(cat.items[ids[k-1]],it) then j.miss = true; break end
 					end
-					if not j.miss then s.orders[j.key] = ids end
-				else j.miss = true end
+					if not j.miss then s.orders[j.key] = ids
+					elseif cat.seed then cat.seed[j.key] = nil end
+				else
+					j.miss = true
+					if cat.seed then cat.seed[j.key] = nil end
+				end
 			end
 			if not s.orders[j.key] then
 				if not j.job then
@@ -847,14 +852,11 @@ function X.Preview(tool, id)
 end
 
 -- One item's Buy page ---------------------------------------------------------------------------
-local looking = {} -- id -> true while a look is out
 -- the house asked for an item's listings, once while a look of it is out
 -- (every version's: Trade's LookItem, each version's key as a browse listed it)
 local function ask(id)
-	if not open() or looking[id] then return end
-	looking[id] = true
+	if not open() or T().LookingItem(id) then return end
 	T().LookItem(id, function()
-		looking[id] = nil
 		if X.tool then X.tool:Later() end
 	end)
 end
@@ -935,9 +937,9 @@ function X.ListingOrder(id, auctionID, limit)
 		if not cost then return end
 		local p = T().Pending()
 		why = r.mine and "Your listing" or (not buys and r.bidder and r.bidder == UnitGUID("player")) and "Already highest bidder"
-			or limit and cost > limit and "Over limit" or p and "Purchase pending"
+			or (p and p.state ~= "priced") and "Purchase pending"
 			or not T().Listed(auctionID) and "Refresh listings" or not T().Ready() and "Auction house busy"
-			or select(2, T().CanBuy(id, 1, cost, buys and cost or amount, auctionID))
+			or select(2, T().CanBuy(id, 1, cost, limit, auctionID))
 		local label = (buys and "Buy for " or "Bid ") .. money(cost)
 		if why then return nil, why, label end
 		local token = table.concat({ house(), id, auctionID, r.link or "", r.units or 1, buyout or 0, r.bid or 0,
@@ -952,7 +954,7 @@ function X.ListingOrder(id, auctionID, limit)
 		if not r then
 			entries[#entries + 1] = { text = why }
 			if open() then entries[#entries + 1] = { label = "Refresh listings", token = key .. ":" .. house(),
-				disabled = (looking[id] or T().LookingItem(id)) and "Reading" or nil, run = function() ask(id) end } end
+				disabled = T().LookingItem(id) and "Reading" or nil, run = function() ask(id) end } end
 			return t:MouseDetails(entries, key)
 		end
 		entries[#entries + 1] = { text = r.link or itemName(id) or WAIT }
@@ -993,7 +995,7 @@ function X.ListingOrder(id, auctionID, limit)
 		end
 		t:MouseDetails(entries, key, function()
 			local reads = history(house(), id)
-			if open() and not looking[id] and not T().FailedItem(id) then WC.ChartQuote(reads, T().FreshItem(id, 60), house(), id) end
+			if open() and not T().LookingItem(id) and not T().FailedItem(id) then WC.ChartQuote(reads, T().FreshItem(id, 60), house(), id) end
 			t:ShowChart(#reads > 0)
 			if #reads > 0 then t.chart:Plot(reads, buyout or r.minBid, nil, 14 * 86400, time(), false) end
 		end)
@@ -1036,7 +1038,7 @@ local function buyPlace(id, n, limit)
 		local l, scan, again = state()
 		local gold = money(GetMoney())
 		-- the house being read over the listings shown: they stand, the band says it is reading
-		if looking[id] or T().LookingItem(id) or again then return gold, "reading" end
+		if T().LookingItem(id) or again then return gold, "reading" end
 		if open() and T().FailedItem(id) then return gold, "no answer" end
 		if l then return gold, "live" end
 		return gold, ago(scan and scan.taken)
@@ -1068,7 +1070,7 @@ local function buyPlace(id, n, limit)
 	place.mouseInspect = true
 	place.mouseHeader = function()
 		if open() then return { label = T().FailedItem(id) and "Retry listings" or "Refresh", token = house() .. ":" .. id,
-			disabled = (looking[id] or T().LookingItem(id)) and "Reading" or nil, run = refresh.fn } end
+			disabled = T().LookingItem(id) and "Reading" or nil, run = refresh.fn } end
 	end
 	local function inspect(row)
 		local a = row.listing or row.bidding
@@ -1157,7 +1159,7 @@ local function buyPlace(id, n, limit)
 			-- held on the sum shown as the hold began (expect), let go once the house takes a message
 			press.press = { words = outright and "Buy" or "Bid", secure = true, hold = WC.HOLD, expect = cost, ready = T().Ready,
 				fn = function() T().Bid(auctionID, amount, id) end }
-			press.cant = highest and "Yours" or least == 0 and "No bids" or select(2, T().CanBuy(id, 1, cost, cost, auctionID))
+			press.cant = highest and "Yours" or least == 0 and "No bids" or select(2, T().CanBuy(id, 1, cost, limit, auctionID))
 			-- the auction as this visit's search read it, or no bid: one kept from before the house was
 			-- opened is read again first
 			-- (a look that read nothing is asked again only by Refresh, square, never at every draw)
@@ -1220,7 +1222,15 @@ local function buyPlace(id, n, limit)
 				elseif r.auctionID then
 					row.press = { words = "Buy", secure = true, hold = WC.HOLD, expect = r.each, ready = T().Ready,
 						fn = function() T().BuyListing(r.auctionID, r.each, id) end }
-					row.cant = r.mine and "Yours" or limit and r.each > limit and "Over limit" or select(2, T().CanBuy(id, 1, r.each, r.each, r.auctionID))
+					row.cant = r.mine and "Yours" or select(2, T().CanBuy(id, 1, r.each, limit, r.auctionID))
+					if not row.cant and not T().Listed(r.auctionID) then
+						if T().FailedItem(id) and not T().LookingItem(id) then
+							row.cant = "No answer"
+						else
+							row.cant = "Reading"
+							ask(id)
+						end
+					end
 				end
 				-- a listing that also takes bids: triangle is its Bid page
 				if not mouse and (r.minBid or 0) > 0 and r.auctionID and not r.mine and open() then row.more = BID end
@@ -1284,7 +1294,7 @@ local function buyPlace(id, n, limit)
 			icon = place.icon, panel = function(tool_, item) return place.panel(tool_, item) end,
 			tip = function() return B.VersionLink(id, bonus) end }
 		function vp.items()
-			vp.square = open() and not looking[id] and refresh or nil
+			vp.square = open() and not T().LookingItem(id) and refresh or nil
 			vp.title = X.VersionName(id, bonus)
 			local l, scan = state()
 			local pend = T().Pending()
@@ -1297,7 +1307,7 @@ local function buyPlace(id, n, limit)
 		return vp
 	end
 	place.items = function(tool)
-		place.square = open() and not looking[id] and refresh or nil
+		place.square = open() and not T().LookingItem(id) and refresh or nil
 		local l, scan, keptOnly = state()
 		place.title = itemName(id) or place.title
 		local pend = T().Pending()
@@ -1376,7 +1386,7 @@ local function buyPlace(id, n, limit)
 			step = function(dir) set(n + dir) end, stepWords = "Fewer / more",
 			press = canType() and { words = "Type", fn = typeIt } or nil }
 		local buy = { key = "buy", name = "Buy", inline = true, right = waiting or (up < n and (up == 0 and "None up" or "Not enough listed") or money(total)) }
-		local quoted = mine and mine.state == "priced" and mine.n == n and mine.total
+		local quoted = mine and T().Quote(id, n)
 		if got then
 			buy.right = ("Bought %s   %s"):format(WC.Style.Count(got.units or 1), money(got.total))
 			buy.landed = got.at
@@ -1413,7 +1423,7 @@ local function buyPlace(id, n, limit)
 		end
 		local quote = live(id)
 		local lines, reads = {}, history(house(), id)
-		if not looking[id] and not T().FailedItem(id) then WC.ChartQuote(reads, quote, house(), id) end
+		if not T().LookingItem(id) and not T().FailedItem(id) then WC.ChartQuote(reads, quote, house(), id) end
 		tool:ShowChart(#reads > 0)
 		if item and item.listing then
 			-- a listing: its price on the chart, and what is its own

@@ -220,11 +220,19 @@ function P.New(g)
 	-- pressed: the press itself asks, and another addon's gate may refuse it then (told why as any
 	-- refusal); a page's question (m.Can) never asks the gate: no addon's rule shows on our pages
 	-- (the player, 2026-12-06: their trading agent's plans greyed every listing on its character)
-	local function can(id, units, total, limit, auction, pressed)
+	local function can(id, units, total, limit, auction, pressed, opts)
 		if not g.open() then return false, "Not here" end
 		local b = m.buy
 		if (b and b.state == "sent") or (g.busy and g.busy()) then return false, BUSY end
 		if b and (b.state == "asking" or b.state == "looking") and g.clock() - b.at < ASKING then return false, BUSY end
+		if opts then
+			if opts.mine then return false, opts.mineLabel or "Yours" end
+			if opts.highest then return false, opts.highestLabel or "Yours" end
+			if opts.isBid then
+				if (opts.minBid or 0) <= 0 then return false, "No bids" end
+				if total and total < opts.minBid then return false, "Below the minimum bid" end
+			end
+		end
 		if pressed and g.gate then
 			local ok, why = g.gate(id, units, limit)
 			if not ok then return false, why end
@@ -239,7 +247,7 @@ function P.New(g)
 		end
 		return true
 	end
-	function m.Can(id, units, total, limit, auction) return can(id, units, total, limit, auction, false) end
+	function m.Can(id, units, total, limit, auction, opts) return can(id, units, total, limit, auction, false, opts) end
 
 	local function new(id, n, limit, onDone, hold, state, expect, by)
 		m.serial = m.serial + 1
@@ -256,8 +264,8 @@ function P.New(g)
 			return refuse(b.by, ("%s costs %s; you have %s."):format(g.name(b.id), g.coins(b.total), g.coins(g.gold())),
 				("costs %s, you have %s"):format(g.coins(b.total), g.coins(g.gold())))
 		end
-		-- a listing's buy (the second press of a looked-for item): into a ready house alone
-		if b.auctionID and not g.ah.IsThrottledMessageSystemReady() then return refused(b.by, b.id, BUSY) end
+		-- sent only into a ready house (listings and commodity confirmations alike)
+		if not g.ah.IsThrottledMessageSystemReady() then return refused(b.by, b.id, BUSY) end
 		if not advance(b, "sent") then return end
 		step(b, "sent", { total = b.total, auction = b.auctionID })
 		if b.auctionID then g.ah.PlaceBid(b.auctionID, b.total) else g.ah.ConfirmCommoditiesPurchase(b.id, b.n) end
@@ -282,6 +290,7 @@ function P.New(g)
 		end
 		if b then m.Cancel("another") end
 		if m.Commodity(id) then
+			if not g.ah.IsThrottledMessageSystemReady() then return refused(by, id, BUSY) end
 			b = new(id, n, limit, onDone, hold, "asking", expect, by)
 			step(b, "asked", { limit = limit, expect = expect })
 			g.ah.StartCommoditiesPurchase(id, n)

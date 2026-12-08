@@ -54,7 +54,7 @@
 //! - The model, unless `agent_model_<conversation>` names one, is agy's own default; a
 //!   thinking time runs on the conversation's model.
 
-use std::{fs, io, io::Read as _, process::Command};
+use std::{fs, io, io::Read as _, path::{Path, PathBuf}, process::Command};
 
 use serde_json::{json, Value};
 
@@ -94,6 +94,10 @@ foreground; work that must outlive your turn goes to a detached process (agent/r
 impl Engine for Agy {
     fn name(&self) -> &'static str {
         "agy"
+    }
+
+    fn label(&self) -> &'static str {
+        "Gemini"
     }
 
     fn differences(&self) -> &'static str {
@@ -155,6 +159,27 @@ impl Engine for Agy {
         println!("{answer}");
         Ok(())
     }
+
+    fn committed(&self, slot: &str, folder: &Path, thread: Option<&str>) {
+        let Some(thread) = thread else { return };
+        let pending = folder.join("sent-pending.txt");
+        let Ok(hashes) = fs::read_to_string(&pending) else { return };
+        let _ = fs::remove_file(&pending);
+        if let Some(path) = stamp_path(slot) {
+            let _ = fs::write(path, format!("{thread}\n{hashes}"));
+        }
+    }
+
+    fn forgot(&self, slot: &str) {
+        if let Some(path) = stamp_path(slot) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+fn stamp_path(slot: &str) -> Option<PathBuf> {
+    let slot = wow_companion_voice::Slot::named(slot);
+    wow_companion_settings::made_dir().ok().map(|d| d.join(format!("agy-sent-{slot}.txt")))
 }
 
 /// The agent's definition: its tools, nothing else (its body would be fixed for the thread).
@@ -201,35 +226,31 @@ fn stable_appended(text: &str) -> String {
 
 /// The round's text as agy's one stdin line. On a fresh conversation, sends the full
 /// rules and appended context; on resumed turns, only resends whichever block actually
-/// changed (tracked by hash per slot/thread) so the thread does not grow by ~12k tokens
-/// on every turn.
+/// changed (tracked by hash per slot/thread, committed only after the round succeeds) so
+/// the thread does not grow by ~12k tokens on every turn. Ephemeral thinking rounds never
+/// read or touch the conversation's hash stamp.
 fn stdin(turn: &Turn) -> io::Result<String> {
     let rules = fs::read_to_string(turn.rules)?;
     let appended = fs::read_to_string(turn.appended)?;
-    let rules_h = hash_hex(rules.trim_end());
-    let appended_h = hash_hex(&stable_appended(appended.trim_end()));
-
-    let slot = wow_companion_voice::Slot::named(turn.slot);
-    let stamp_path = wow_companion_settings::made_dir().ok().map(|d| d.join(format!("agy-sent-{slot}.txt")));
     let mut send_rules = true;
     let mut send_appended = true;
 
-    if let (Some(thread), Some(path)) = (turn.thread, &stamp_path) {
-        if let Ok(prev) = fs::read_to_string(path) {
-            let mut lines = prev.lines();
-            let prev_thread = lines.next().unwrap_or("");
-            let prev_rules = lines.next().unwrap_or("");
-            let prev_appended = lines.next().unwrap_or("");
-            if prev_thread == "fresh" || prev_thread == thread {
-                send_rules = prev_rules != rules_h;
-                send_appended = prev_appended != appended_h;
+    if !turn.thinking {
+        let rules_h = hash_hex(rules.trim_end());
+        let appended_h = hash_hex(&stable_appended(appended.trim_end()));
+        if let (Some(thread), Some(path)) = (turn.thread, stamp_path(turn.slot)) {
+            if let Ok(prev) = fs::read_to_string(path) {
+                let mut lines = prev.lines();
+                let prev_thread = lines.next().unwrap_or("");
+                let prev_rules = lines.next().unwrap_or("");
+                let prev_appended = lines.next().unwrap_or("");
+                if prev_thread == thread {
+                    send_rules = prev_rules != rules_h;
+                    send_appended = prev_appended != appended_h;
+                }
             }
         }
-    }
-
-    if let Some(path) = &stamp_path {
-        let tag = turn.thread.unwrap_or("fresh");
-        let _ = fs::write(path, format!("{tag}\n{rules_h}\n{appended_h}\n"));
+        let _ = fs::write(turn.folder.join("sent-pending.txt"), format!("{rules_h}\n{appended_h}\n"));
     }
 
     let mut sys = Vec::new();
@@ -545,13 +566,24 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             assert_eq!(other.finish(&run, |_| {}, || false).unwrap().unwrap().say, "hello");
             crate::runs::finished(job);
         }
+        // a thinking round with changed appended setup must not poison the conversation's stamp
+        l2.setup = "SETUP-CHANGED".into();
+        let think = l2.start_thinking(220, "<companion>ponder</companion>").unwrap();
+        assert_eq!(l2.finish(&think, |_| {}, || false).unwrap().unwrap().say, "hello");
+        crate::runs::finished(220);
+        // the next resumed conversation turn MUST still receive the updated appended block
+        let run = l2.start(221, 0, "<player>after-think</player>", Some(context.clone())).unwrap();
+        assert_eq!(l2.finish(&run, |_| {}, || false).unwrap().unwrap().say, "hello");
+        crate::runs::finished(221);
         // what this thread was last told is dated apart from claude's
         assert!(dir.join("rules-seen-l2-agy.txt").exists() && !dir.join("rules-seen-l2.txt").exists());
+        assert!(dir.join("agy-sent-l2.txt").exists());
         assert_eq!(fs::read_to_string(dir.join("thread-agy-l2.txt")).unwrap(), "c-new");
         let compact = l2.start(23, 0, crate::jobs::COMPACT, None).err().unwrap().to_string();
         assert_eq!(compact, "agy cannot compact a conversation: start it over instead");
         l2.forget();
         assert!(!dir.join("thread-agy-l2.txt").exists());
+        assert!(!dir.join("agy-sent-l2.txt").exists(), "forgetting removes the prompt-dedup stamp");
         assert!(!dir.join("engines").join("slot-l2").exists());
         assert_eq!(fs::read_to_string(dir.join("thread-l2.txt")).unwrap(), "claude-thread", "claude's thread is kept");
         println!("<<<DRIVEN>>>");
@@ -569,7 +601,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let printed = String::from_utf8_lossy(&out.stdout);
         assert!(printed.contains("<<<DRIVEN>>>"), "{printed}\n{}", String::from_utf8_lossy(&out.stderr));
         let seen: Vec<Value> = fs::read_to_string(own.bin.join("seen.jsonl")).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-        assert_eq!(seen.len(), 2);
+        assert_eq!(seen.len(), 4);
         let argv = |at: usize| -> Vec<String> { seen[at]["argv"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap().to_string()).collect() };
         let after = |at: usize, flag: &str| argv(at).iter().position(|arg| arg == flag).map(|i| argv(at)[i + 1].clone());
         assert_eq!(after(0, "--model").as_deref(), Some("m1"));
@@ -594,6 +626,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         assert!(!told(1).contains("<system>"), "unchanged rules and profile are not resent on resumed turns");
         assert!(told(0).contains("<character>\n") && told(0).ends_with("<player>hi</player>"));
         assert!(!told(1).contains("<character>\n") && told(1).ends_with("<player>again</player>"), "the character told once");
+        assert!(told(2).contains("SETUP-CHANGED"), "thinking round gets the updated appended context");
+        assert!(told(3).contains("SETUP-CHANGED") && !told(3).contains(rules.trim_end()),
+            "resumed turn after thinking resends changed appended context without resending unchanged rules");
         let _ = fs::remove_dir_all(&own.root);
     }
 

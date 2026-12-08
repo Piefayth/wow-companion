@@ -30,9 +30,17 @@ def contract():
     # The tab does not run at bake time. Bind its checkpoint consumers, not its
     # drawing code; game-dependent zone projections are also rechecked on restore.
     tab = (C/"BookFind.lua").read_text(encoding="utf-8-sig")
-    for declaration in ("function FX.wide(", "function FX.zoneOf(", "local function onZone(", "function C.RestoreBook("):
+    for declaration, closing in (
+        ("function FX.wide(", "\nend\n"),
+        ("function FX.zoneOf(", "\nend\n"),
+        ("local function onZone(", "\nend\n"),
+        ("local function store(", "\nend\n"),
+        ("local function prepare(", "\nend\n"),
+        ("C.OnRecord(", "\nend, B.RECORD_KINDS)\n"),
+        ("function C.RestoreBook(", "\nend\n"),
+    ):
         start = tab.index("\n"+declaration)+1
-        end = tab.index("\nend\n",start)+5
+        end = tab.index(closing, start)+len(closing)
         h.update(tab[start:end].encode()+b"\0")
     h.update(Path(__file__).read_text(encoding="utf-8-sig").encode()+b"\0")
     # Bind the decoding contract too, excluding only its own embedded digest.
@@ -245,7 +253,7 @@ def write(args):
     snapshot = L.eval("""function(map)
         local c=HarvestChecklist;local t=c.Places
         local s=c.Stores();local e=t.Stores()
-        local out={book=BOOK,facts=s.facts,events=e.events,serial=e.serial,places={}}
+        local out={book=BOOK,facts=s.facts,events=e.events,serial=e.serial,held=c.LoadLog.read.held,places={}}
         for _,k in ipairs({"whole","visited","points","lifted","clear","stamps"}) do out[k]=s[k] end
         for id,v in pairs(BOOK.npcs) do if v.maps[map] then
             local p=t.Places(s.facts,map,assert(c.Map(map)),id);c.Book.Drawn(p);if p.apart then c.Grid.Fill(p.apart) end

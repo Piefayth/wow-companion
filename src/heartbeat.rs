@@ -10,10 +10,11 @@
 //! The bells follow bells.rs: `ring` and `silence`, never deleted.
 
 use std::{
+    fs,
     path::{Path, PathBuf},
     sync::atomic::Ordering,
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Seconds between swaps; Status.lua calls it down after three missed swaps.
@@ -39,11 +40,12 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
         // and when Wow.exe started, so a fresh launch, which saves nothing, is a
         // new one too; told while the game was closed, it is told again once the
         // game runs
-        let mut told: Option<(Option<String>, bool, usize, Vec<String>)> = None;
+        let mut told: Option<(Option<String>, bool, usize, Vec<String>, Option<SystemTime>)> = None;
         // the mics are looked up at each beat (listing them is slow); the session
         // is the watcher's (session.rs)
         let mut stamp = None;
         let mut mics = Vec::new();
+        let mut settings_mtime = None;
         let mut beat_at = Instant::now();
         loop {
             // nothing until this copy has taken over (the ledger, the channel)
@@ -56,8 +58,10 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
             if beat {
                 stamp = crate::session::current().map(|session| session.key());
                 mics = wow_companion_voice::input_names();
+                settings_mtime = wow_companion_settings::Settings::path()
+                    .and_then(|path| fs::metadata(path).ok()?.modified().ok());
             }
-            let now = (stamp.clone(), !wow_companion_voice::MIC_GONE.load(Ordering::Relaxed), wow_companion_voice::APPLIED.load(Ordering::SeqCst), mics.clone());
+            let now = (stamp.clone(), !wow_companion_voice::MIC_GONE.load(Ordering::Relaxed), wow_companion_voice::APPLIED.load(Ordering::SeqCst), mics.clone(), settings_mtime);
             if told.as_ref() != Some(&now) {
                 if crate::channel::send(&addons, &crate::settings_page::status(now.1, &now.3)).is_ok() {
                     told = Some(now);

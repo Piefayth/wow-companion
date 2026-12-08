@@ -108,7 +108,7 @@ function FX.zoneOf(map, x, y, cache)
 	if not (map and map > 0 and x and y) then return nil end
 	local wide = FX.wide(map)
 	if not wide then return nil, wide == nil end
-	local key = x * 100000 + y
+	local key = math.floor(x) * 100000 + math.floor(y)
 	cache = cache or zoneAt
 	local at = cache[map] or {}
 	cache[map] = at

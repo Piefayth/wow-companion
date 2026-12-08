@@ -20,8 +20,12 @@ local function yards(e)
 	local m = E.Measured(e.id)
 	return m and m.yards and S.Yards(m.yards) or nil
 end
--- a step's place, as a key: steps at one place in a row are one stop
+-- a step's place, as a key: steps at one resolved spot (e.at, matching Route.lua) or place in a row are one stop
 local function placeKey(e)
+	local w = e.at
+	if w and w.map and w.x and w.y then
+		return ("at:%d:%.2f:%.2f"):format(w.map, w.x, w.y)
+	end
 	local p = e.place or {}
 	if p.npc then return "npc:" .. p.npc end
 	if p.object then return "object:" .. p.object end
@@ -46,11 +50,18 @@ local function stopsOf(plan)
 	end
 	return stops
 end
-local function headedTo(stops)
+local function headedTo(stops, plan)
+	local cur = plan and E.CurrentStep and E.CurrentStep(plan)
+	if cur then
+		for _, s in ipairs(stops) do
+			for _, e in ipairs(s.steps) do if e == cur then return s end end
+		end
+	end
 	for _, s in ipairs(stops) do if not s.done then return s end end
 end
 local function following() return E.Store().following end
 local function nextDestination(plan)
+	if E.CurrentStep then return E.CurrentStep(plan, true) end
 	for _, e in ipairs(E.Plan(plan)) do
 		if not e.doneAt and E.Where(e) then return e end
 	end
@@ -88,8 +99,8 @@ local function stepActions(row, e)
 		row.keep = true
 		return
 	end
-	local can, why = E.CanPress(e)
-	if can then row.press = E.PressOf(e) elseif why then row.cant = why end
+	local can, why, press = E.CanPress(e)
+	if can then row.press = press or E.PressOf(e) elseif why then row.cant = why end
 end
 
 -- A stop's joint, on the vine and on the route alike: Style.lua's (S.Joint), the stop headed to lit
@@ -143,7 +154,7 @@ local function drawRoute(stops, chosen, to)
 	f:Show()
 	local w = math.max(40, tool.detailWidth - 8)
 	local height = math.floor(w * MAP_SHAPE + 0.5)
-	if selected and selected.press then height = math.min(height, math.max(1, tool.detail:GetHeight()/2)) end
+	if selected and (selected.press or selected.done.bought) then height = math.min(height, math.max(1, tool.detail:GetHeight()/2)) end
 	f:SetHeight(height)
 	local h = f:GetHeight()
 	local layer = route.art and route.art:Draw(map)
@@ -212,7 +223,7 @@ local function planPlace(plan)
 	function place.head() return stopsDone(stopsOf(plan)) end
 	function place.items()
 		local stops = stopsOf(plan)
-		local to = headedTo(stops)
+		local to = headedTo(stops, plan)
 		local out = {}
 		for _, s in ipairs(stops) do
 			for i, e in ipairs(s.steps) do
@@ -320,7 +331,7 @@ function front.items()
 	-- a plan: a slab (Style.lua's), its route small along its foot and what comes next
 	local function planRow(plan)
 		local stops = stopsOf(plan)
-		local to = headedTo(stops)
+		local to = headedTo(stops, plan)
 		local d = to and yards(to.steps[1])
 		local states, done = {}, 0
 		for i, s in ipairs(stops) do
@@ -362,7 +373,7 @@ function front.panel(t, item)
 	local lines = {}
 	if item and item.plan then
 		local stops = stopsOf(item.plan)
-		local to = headedTo(stops)
+		local to = headedTo(stops, item.plan)
 		local shown = drawRoute(stops, to, to)
 		t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
 		if to then
@@ -430,12 +441,14 @@ local function mouseControls(p)
 	action:SetAttribute("_onstate-fight", [[if newstate == "combat" then self:SetAttribute("macrotext1", nil); self:Hide() end]])
 	RegisterStateDriver(action, "fight", "[combat] combat; free")
 	action:Hide()
-	local down
+	local down, downAt
 	local function record()
 		local e = selected
 		if not (e and tool:Top()==selectedPlace and E.Get(e.id) == e and not e.doneAt and p:IsVisible() and WC.Mouse()
-			and not InCombatLockdown() and E.CanPress(e)) then return end
-		local press = E.PressOf(e)
+			and not InCombatLockdown()) then return end
+		local can, _, press = E.CanPress(e)
+		if not can then return end
+		press = press or E.PressOf(e)
 		if press and (not press.ready or press.ready()) then return e, press end
 	end
 	local function matches(e, press)
@@ -445,17 +458,19 @@ local function mouseControls(p)
 	action:HookScript("OnMouseDown", function(_, btn)
 		local e, press = record()
 		down = btn == "LeftButton" and matches(e, press) and e or nil
+		downAt = down and GetTime() or nil
 	end)
-	local function disarm() down, accept = nil, nil end
+	local function disarm() down, downAt, accept = nil, nil, nil end
 	action:HookScript("OnLeave", disarm)
 	action:HookScript("OnHide", disarm)
 	action:HookScript("PreClick", function(self, btn)
-		local start = down
-		down = nil
+		local start, at = down, downAt
+		down, downAt = nil, nil
 		if InCombatLockdown() then return end
 		self:SetAttribute("macrotext1", nil)
 		local e, press = record()
 		if not (btn == "LeftButton" and start and start == e and matches(e, press)) then return end
+		if press.hold and press.hold > 0 and (not at or GetTime() - at < press.hold) then return end
 		if press.before then press.before() end
 		if press.macro then self:SetAttribute("macrotext1", press.macro)
 		elseif press.secure then
@@ -503,10 +518,9 @@ local function mouseControls(p)
 			if not InCombatLockdown() then action:Hide() end
 			return false
 		end
-		local press, terms = E.PressOf(e, true)
-		local can, why = E.CanPress(e)
-		if InCombatLockdown() then can, why = false, "In combat"
-		elseif press and press.ready and not press.ready() then can, why = false, "Waiting for the auction house" end
+		local can, why, press, terms = E.CanPress(e, true)
+		if can and not press then press, terms = E.PressOf(e, true) end
+		if can and press and press.ready and not press.ready() then can, why = false, "Waiting for the auction house" end
 		local label = press and press.words or (e.press and e.press.label) or "Buy"
 		local parts = {stepName(e)}
 		local where = E.Where(e)

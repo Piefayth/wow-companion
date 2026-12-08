@@ -183,7 +183,10 @@ def agy_context(sessions, thread_file):
             window = _field(start or b"", 10, 2)
             used = _field(window or b"", 1, 0)  # estimated_tokens_used
             cap = _field(window or b"", 4, 0)   # max_context_tokens
-            return context_counts(used, cap)
+            counts = context_counts(used, cap)
+            if counts:
+                counts["estimated"] = True
+            return counts
 
 
 def agy(exe):
@@ -211,7 +214,7 @@ def collect(directory, slots, programs):
         for slot, model in picked:
             vals = (data or {}).copy()
             if engine == "agy":
-                pool = {"gemini": "gemini", "claude": "3p", "gpt": "3p"}.get(model.partition("-")[0])
+                pool = {"": "gemini", "gemini": "gemini", "claude": "3p", "gpt": "3p"}.get(model.strip().partition("-")[0])
                 vals = {}
                 for k, suffix in (("five", "5h"), ("week", "weekly")):
                     if bucket := (data or {}).get(f"{pool}-{suffix}"):

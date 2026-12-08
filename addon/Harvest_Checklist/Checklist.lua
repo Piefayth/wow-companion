@@ -425,7 +425,7 @@ function C.Read()
 				C.RestorePlaces(snap.facts, snap.events, snap.serial)
 				C.RestoreBook(snap.book, snap.places, snap.zones)
 				whole, visited, points, lifted, clear, stamps = snap.whole, snap.visited, snap.points, snap.lifted, snap.clear, snap.stamps
-				scope = lastScope
+				scope, held = lastScope, snap.held
 				log.restored = 0
 				local _, chunks = harvestChunks()
 				while queue[#queue] and queue[#queue] <= cut do
@@ -451,7 +451,7 @@ function C.Read()
 			end
 		end
 		if read or #queue > 0 then return false end
-		log.scope = scope
+		log.scope, log.held = scope, held
 		if pending then
 			mark("live drain")
 			while drained < #pending do

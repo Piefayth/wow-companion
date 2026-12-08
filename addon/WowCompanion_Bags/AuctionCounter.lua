@@ -137,12 +137,9 @@ end
 -- when the player asks again (again: square's Refresh). The page draws again as it is asked (Sell's row,
 -- Posts' band say reading) and as it answers.
 -- key: the exact version's item key, the look kept as T.As(key); nil, the item's.
-local asked
 local function wantLook(id, key, as, again)
-	if asked or not open() or (not again and (T().Fresh(as) or T().LookFailed(as))) then return end
-	asked = as
+	if not open() or T().Looking(as) or (not again and (T().Fresh(as) or T().LookFailed(as))) then return end
 	T().Look(id, function()
-		asked = nil
 		if tool then tool:Later() end
 	end, key)
 	if tool then tool:Later() end
@@ -239,7 +236,7 @@ local function sellPanel(t, e)
 	if e.up then lines[#lines + 1] = { text = "One up already", kind = "dim" } end
 	if e.deposit then lines[#lines + 1] = { text = "Deposit", value = money(e.deposit) } end
 	if asking and (e.post or e.unpriced) then
-		lines[#lines + 1] = { text = "You get", value = money(asking * e.q * (1 - (Mk().Cut(house()) or 0.05))) }
+		lines[#lines + 1] = { text = "You get", value = money(WC.House.Pays(asking * e.q, house())) }
 	end
 	t:Lines(lines)
 end
@@ -665,7 +662,7 @@ end
 local reading
 function yours.head()
 	if open() and reading then
-		if asked == reading or T().Looking(reading) then return gold(), "reading" end
+		if T().Looking(reading) then return gold(), "reading" end
 		if T().LookFailed(reading) and not T().Fresh(reading) then return gold(), "no answer" end
 	end
 	return gold(), open() and "live" or "as last read"
@@ -707,7 +704,7 @@ function yours.items()
 					row.cant = why
 				end
 				-- square: its item's listings asked again now (the one way after a look that read nothing)
-				if not asked then row.square = REFRESH end
+				if not T().Looking(select(2, auctionLook(a))) then row.square = REFRESH end
 			end
 			local run = (a.left and a.left < 1800) and runs.out or (beaten(a) and runs.beaten or runs.first)
 			run[#run + 1] = row
@@ -859,7 +856,10 @@ function errands.items()
 		local row = { key = "errand:" .. e.id, name = e.text or WAIT, detail = WC.Errands.FailedWords(e) or progressWords(p),
 			icon = C_Item.GetItemIconByID(p.item), tip = "item:" .. p.item, item = p.item, e = e }
 		if WC.Mouse() then row.mouseOpen = inspect
-		else row.press, row.cant = WC.Errands.PressOf(e), select(2, WC.Errands.CanPress(e)) end
+		else
+			local can, why, press = WC.Errands.CanPress(e)
+			row.press, row.cant = can and (press or WC.Errands.PressOf(e)) or nil, why
+		end
 		out[#out + 1] = row
 	end
 	return out

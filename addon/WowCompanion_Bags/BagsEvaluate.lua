@@ -64,7 +64,8 @@ end
 -- the open house's (E.house), away from one the player's faction's. The player's
 -- terms (E.Rule(), the settings page's Auction rows), kept in
 -- WowCompanionBagsDB.auction; length: the game's auction length, 1 to 3.
-function E.Cut() return WC.House.Cut(E.house) end
+function E.House() return WC.Market and WC.Market.Open and WC.Market.Open() or E.house end
+function E.Cut() return WC.House.Cut(E.House()) end
 local RULE = { margin = 1.25, gain = 200, length = 1 }
 function E.Rule()
 	local db = WowCompanionBagsDB
@@ -75,7 +76,7 @@ function E.Rule()
 end
 function E.Worth(p, v, q)
 	local r = E.Rule()
-	local net = p * (1 - E.Cut())
+	local net = WC.House.Pays(p, E.House())
 	return net >= r.margin * v and q * (net - v) >= r.gain
 end
 

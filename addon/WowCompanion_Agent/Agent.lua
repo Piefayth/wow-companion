@@ -179,17 +179,20 @@ local function contextSet()
 	WowCompanionAgentDB.contextSize = WowCompanionAgentDB.contextSize or {}
 	return WowCompanionAgentDB.contextSize
 end
-local ENGINE_LABELS = { claude = "Claude", agy = "Gemini", codex = "Codex" }
 local function engineOf(slot)
 	local settings = WC.Link and WC.Link.Settings and WC.Link.Settings()
 	local wire = WC.Conversations and WC.Conversations.Wire(slot) or "main"
-	local e = settings and (settings["agent_cli_" .. wire] or settings["agent_engine_" .. wire])
+	local e = settings and settings["agent_cli_" .. wire]
 	if type(e) == "string" and e ~= "" then return e end
 	return "claude"
 end
 local function engineLabel(slot)
+	local settings = WC.Link and WC.Link.Settings and WC.Link.Settings()
+	local wire = WC.Conversations and WC.Conversations.Wire(slot) or "main"
+	local label = settings and settings["agent_label_" .. wire]
+	if type(label) == "string" and label ~= "" then return label end
 	local e = engineOf(slot)
-	return ENGINE_LABELS[e] or (e:sub(1, 1):upper() .. e:sub(2))
+	return e:sub(1, 1):upper() .. e:sub(2)
 end
 local quotas, quotaAt = {}, 0
 local function paintConversations()
@@ -229,7 +232,7 @@ local function paintConversations()
 		end
 	end
 	frame.usageMeters:Paint(context, quota and quota.five, quota and quota.week, tokens, window,
-		quota and quota.fiveReset, quota and quota.weekReset, engine == "agy")
+		quota and quota.fiveReset, quota and quota.weekReset, quota and quota.estimated)
 	-- each message's panel, with its Cancel and Send now (Jobs.lua)
 	if WC.Jobs then WC.Jobs.Refresh() end
 end
@@ -595,7 +598,7 @@ WC.Companion = {
 	clear = function(slot) clearConversation(slot) end,
 	-- a compaction is running in the conversation (the `context` message)
 	compacting = function(slot) local c = contextSet()[slot or ""] return c and c.compacting or false end,
-	-- which engine is configured for a conversation ("claude", "agy", "codex", ...; default "claude")
+	-- which engine is configured for a conversation (default "claude")
 	engine = engineOf,
 	engineLabel = engineLabel,
 }

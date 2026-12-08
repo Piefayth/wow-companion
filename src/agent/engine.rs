@@ -5,8 +5,8 @@
 //! `claude -p`, untouched: `Session`'s start, thinking time and forget hand over to this
 //! module only when the conversation names an engine, and its finish only for a round an
 //! engine started; `the_default_slot_runs_claude_exactly_as_before` holds the default to
-//! what it was. Settings are read once a process: a change is taken at the companion's
-//! next start (`restart`). What each engine does differently from `claude -p` is its
+//! what it was. Settings are read per turn so edits to settings.toml take effect without
+//! restarting. What each engine does differently from `claude -p` is its
 //! module's header, and the log says it when a conversation first runs on it. The
 //! `agent=` option, `think` and `reflect`'s models are `claude -p`'s: a conversation on
 //! an engine runs on its `agent_model_`, its thinking time too.
@@ -42,7 +42,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Mutex, OnceLock},
+    sync::Mutex,
 };
 
 use serde_json::Value;
@@ -60,6 +60,8 @@ const ENGINES: &[&dyn Engine] = &[&agy::Agy, &codex::Codex];
 pub(super) trait Engine: Sync {
     /// Its name in settings.toml and in its files.
     fn name(&self) -> &'static str;
+    /// Its display label in the game UI.
+    fn label(&self) -> &'static str;
     /// What it does differently from `claude -p`, in a line for the log.
     fn differences(&self) -> &'static str;
     /// Whether it compacts a conversation when asked (the message is then COMPACT).
@@ -71,6 +73,10 @@ pub(super) trait Engine: Sync {
     fn reader(&self, resumed: Option<&str>, folder: &Path) -> Box<dyn Reader>;
     /// `engine-hook <name> <args>`: what its runs call back into the companion for.
     fn hook(&self, args: &[String]) -> io::Result<()>;
+    /// Called after a non-thinking round succeeds (Answered or OutOfSteps).
+    fn committed(&self, _slot: &str, _folder: &Path, _thread: Option<&str>) {}
+    /// Called when a conversation's thread on this engine is forgotten.
+    fn forgot(&self, _slot: &str) {}
 }
 
 /// One round as an engine is asked to start it.
@@ -123,8 +129,8 @@ pub(super) struct Chosen {
 /// The engine conversation `slot` is set to, None for `claude -p`; an error when
 /// settings.toml names one there is none of.
 pub(super) fn chosen(slot: &str) -> Option<io::Result<Chosen>> {
-    static SETTINGS: OnceLock<Settings> = OnceLock::new();
-    let chosen = chosen_in(SETTINGS.get_or_init(Settings::load), slot);
+    let settings = Settings::load();
+    let chosen = chosen_in(&settings, slot);
     if let Some(Ok(chosen)) = &chosen {
         // what it does differently, once a process for each engine
         static SAID: Mutex<Vec<&str>> = Mutex::new(Vec::new());
@@ -149,6 +155,14 @@ fn engine(name: &str) -> io::Result<&'static dyn Engine> {
         let known: Vec<&str> = ENGINES.iter().map(|engine| engine.name()).collect();
         io::Error::other(format!("there is no agent CLI {name:?}: the names are claude, {}", known.join(", ")))
     })
+}
+
+/// Display label for a configured engine name, if known.
+pub(crate) fn label(name: &str) -> Option<&'static str> {
+    if name == "claude" {
+        return Some("Claude");
+    }
+    ENGINES.iter().copied().find(|engine| engine.name() == name).map(Engine::label)
 }
 
 /// `engine-hook <engine> <args>`.
@@ -351,9 +365,10 @@ pub(super) fn finish(
         }
         return Ok(Some(spoken));
     }
-    if let (Some(thread), Some(file)) = (thread, thread_file(engine.name(), &session.slot)) {
+    if let (Some(thread), Some(file)) = (thread.as_deref(), thread_file(engine.name(), &session.slot)) {
         let _ = fs::write(file, thread);
     }
+    engine.committed(&session.slot, &folder, thread.as_deref());
     if let Some(context) = session.offered.take() {
         session.seen = Some(context);
     }
@@ -368,8 +383,11 @@ pub(super) fn forgot(session: &mut Session) -> bool {
     let Some(chosen) = chosen(&session.slot) else { return false };
     session.seen = None;
     session.offered = None;
-    if let Some(file) = chosen.ok().and_then(|chosen| thread_file(chosen.engine.name(), &session.slot)) {
-        let _ = fs::remove_file(file);
+    if let Ok(chosen) = chosen {
+        if let Some(file) = thread_file(chosen.engine.name(), &session.slot) {
+            let _ = fs::remove_file(file);
+        }
+        chosen.engine.forgot(&session.slot);
     }
     if let Ok(folder) = slot_folder(&session.slot) {
         let _ = fs::remove_dir_all(folder);
@@ -576,7 +594,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     #[test]
     fn nothing_outside_its_module_names_an_engine() {
         let home = wow_companion_settings::home();
-        let listed = std::process::Command::new("git").args(["ls-files", "src", "crates", "agent", "tools", "packaging", "CLAUDE.md", "Cargo.toml"]).current_dir(&home).output().unwrap();
+        let listed = std::process::Command::new("git").args(["ls-files", "src", "crates", "agent", "tools", "packaging", "addon/WowCompanion_Agent", "CLAUDE.md", "Cargo.toml"]).current_dir(&home).output().unwrap();
         let files = String::from_utf8_lossy(&listed.stdout).to_string();
         assert!(files.contains("src/agent/engine.rs"), "git listed no files: {files}");
         for engine in super::ENGINES {
