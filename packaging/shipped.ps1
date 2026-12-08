@@ -27,6 +27,8 @@ $Docs = @(
 # packages the setup window installs for them (tools/requirements.txt); the art
 # makers, the tests, the replays and evals, and the trials are the developers'
 $Tools = @(
+    "tools/agent_usage.py",
+    "tools/auction_catalogue.py",
     "tools/auctions.py",
     "tools/audit.py",
     "tools/chatshot.py",
@@ -56,21 +58,37 @@ $Tools = @(
     "tools/taint_audit.py"
 )
 
+# tracked root/build files explicitly allowlisted to ship alongside src/ and crates/
+$RootFiles = @(
+    "CONTRIBUTING.md",
+    "Cargo.lock",
+    "Cargo.toml",
+    "LICENSE",
+    "README.md",
+    "assets/sample.wav",
+    "build.rs",
+    "rust-toolchain.toml"
+)
+
+$ProfileTemplate = "packaging/profile.template.md"
+
 function Get-ShippedFiles([string] $Root) {
     $addons = @(Get-CompanionAddons (Join-Path $Root "addon"))
     $tracked = @(git -C $Root ls-files)
     if ($LASTEXITCODE -ne 0) { throw "git ls-files failed: run this in a checkout of the repo" }
-    foreach ($listed in $Docs + $Tools) {
+    foreach ($listed in $Docs + $Tools + $RootFiles + @($ProfileTemplate)) {
         if ($listed -notin $tracked) { throw "$listed is listed to ship but git does not track it" }
     }
     foreach ($file in $tracked) {
-        if ($file -match '^(packaging|\.github)/' -or $file -in ".gitignore", "CLAUDE.md") { continue }
-        if ($file -match '^addon/([^/]+)/' -and $Matches[1] -notin $addons) { continue }
-        if ($file -match '^docs/' -and $file -notin $Docs) { continue }
-        if ($file -match '^tools/' -and $file -notin $Tools) { continue }
+        $include = ($file -match '^addon/([^/]+)/' -and $Matches[1] -in $addons) -or
+                   ($file -match '^(agent|integrations|src|crates)/') -or
+                   ($file -in $Docs) -or
+                   ($file -in $Tools) -or
+                   ($file -in $RootFiles)
+        if (-not $include) { continue }
         [pscustomobject]@{ From = $file; To = $file }
     }
     # only the template: unzipping an update over an install must not overwrite the
     # profile the agent keeps (the companion makes profile.md from it when missing)
-    [pscustomobject]@{ From = "packaging/profile.template.md"; To = "player/profile.template.md" }
+    [pscustomobject]@{ From = $ProfileTemplate; To = "player/profile.template.md" }
 }

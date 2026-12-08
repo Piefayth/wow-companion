@@ -41,12 +41,18 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Python packages the tools need
-        run: python -m pip install -r tools/requirements.txt
-      - name: Blizzard's UI source for this build (the game-code checkers read it)
-        run: git clone --depth 1 -b forever https://github.com/Gethe/wow-ui-source docs/wow-ui-source
+      - name: Python packages the tools and tests need
+        run: python -m pip install -r tools/requirements-dev.txt
+      - name: Blizzard's UI source for this build (pinned commit; the game-code checkers read it)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force docs/wow-ui-source | Out-Null
+          git -C docs/wow-ui-source init
+          git -C docs/wow-ui-source remote add origin https://github.com/Gethe/wow-ui-source
+          git -C docs/wow-ui-source fetch --depth 1 origin e52e9b10ac9a55e7e3a7956f407da0872bf8a922
+          git -C docs/wow-ui-source checkout FETCH_HEAD
       - name: Every check
-        run: python -I tools/test_all.py --cargo-cpu
+        run: python -I tools/test_all.py --cargo-cpu --strict
 
   windows:
     needs: test
@@ -64,15 +70,15 @@ jobs:
       # deep inside the build tree, and under target/vulkan/release/build/... the
       # paths passed Windows' 260-character limit (MSBuild FTK1011, run 42807670697).
       - name: Build (Vulkan)
-        run: cargo build --release --no-default-features --features vulkan
+        run: cargo build --release --locked --no-default-features --features vulkan
         env:
           CARGO_TARGET_DIR: C:/tv
       - name: Build (CPU fallback)
-        run: cargo build --release --no-default-features
+        run: cargo build --release --locked --no-default-features
         env:
           CARGO_TARGET_DIR: C:/tc
       - name: Build (setup window)
-        run: cargo build --release
+        run: cargo build --release --locked
         working-directory: crates/setup
         env:
           CARGO_TARGET_DIR: C:/ts
@@ -84,19 +90,38 @@ jobs:
           -CpuExe C:/tc/release/wow-companion.exe
           -Setup C:/ts/release/wow-companion-setup.exe
           -Name wow-companion-windows
+      - name: Verify archive and write checksums
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead("dist/wow-companion-windows.zip")
+          try {
+            $entries = @($zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
+            foreach ($need in "wow-companion.exe", "wow-companion-setup.exe", "wow-companion-cpu.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "player/profile.template.md", "tools/game.py", "tools/agent_usage.py", "tools/auction_catalogue.py") {
+              if ($need -notin $entries) { throw "archive missing expected entry: $need" }
+            }
+          } finally { $zip.Dispose() }
+          $hash = (Get-FileHash -Algorithm SHA256 dist/wow-companion-windows.zip).Hash.ToLowerInvariant()
+          "$hash  wow-companion-windows.zip" | Set-Content -Encoding UTF8 -NoNewline dist/SHA256SUMS.txt
+          Add-Content -Encoding UTF8 dist/SHA256SUMS.txt ""
       - uses: actions/upload-artifact@v7
         with:
           name: wow-companion-windows
-          path: dist/wow-companion-windows.zip
+          path: |
+            dist/wow-companion-windows.zip
+            dist/SHA256SUMS.txt
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/wow-companion-windows.zip
+          files: |
+            dist/wow-companion-windows.zip
+            dist/SHA256SUMS.txt
           # a tag with a suffix (v0.1.0-test, v0.2.0-rc1) is a pre-release
           prerelease: ${{ contains(github.ref_name, '-') }}
 
   cuda:
+    needs: test
     if: github.event_name == 'workflow_dispatch' && inputs.cuda
     # windows-2022, not latest: windows-latest has Visual Studio 18, which the CUDA
     # installer's Visual Studio integration does not reach ("No CUDA toolset
@@ -117,16 +142,16 @@ jobs:
       # and RTX 20 (7.5), RTX 30 (8.6), RTX 40 (8.9), RTX 50 (12.0). The plain
       # "120" adds PTX too, which the driver compiles for any later card.
       - name: Build (CUDA, GTX 10 to RTX 50)
-        run: cargo build --release
+        run: cargo build --release --locked
         env:
           CUDAARCHS: "61-real;75-real;86-real;89-real;120"
           CARGO_TARGET_DIR: C:/tg
       - name: Build (CPU fallback)
-        run: cargo build --release --no-default-features
+        run: cargo build --release --locked --no-default-features
         env:
           CARGO_TARGET_DIR: C:/tc
       - name: Build (setup window)
-        run: cargo build --release
+        run: cargo build --release --locked
         working-directory: crates/setup
         env:
           CARGO_TARGET_DIR: C:/ts
@@ -140,7 +165,23 @@ jobs:
             -Setup C:/ts/release/wow-companion-setup.exe `
             -Extra (Join-Path $bin "cudart64_12.dll"), (Join-Path $bin "cublas64_12.dll"), (Join-Path $bin "cublasLt64_12.dll") `
             -Name wow-companion-windows-cuda
+      - name: Verify archive and write checksums
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead("dist/wow-companion-windows-cuda.zip")
+          try {
+            $entries = @($zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
+            foreach ($need in "wow-companion.exe", "wow-companion-setup.exe", "wow-companion-cpu.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll", "player/profile.template.md", "tools/game.py") {
+              if ($need -notin $entries) { throw "archive missing expected entry: $need" }
+            }
+          } finally { $zip.Dispose() }
+          $hash = (Get-FileHash -Algorithm SHA256 dist/wow-companion-windows-cuda.zip).Hash.ToLowerInvariant()
+          "$hash  wow-companion-windows-cuda.zip" | Set-Content -Encoding UTF8 -NoNewline dist/SHA256SUMS-cuda.txt
+          Add-Content -Encoding UTF8 dist/SHA256SUMS-cuda.txt ""
       - uses: actions/upload-artifact@v7
         with:
           name: wow-companion-windows-cuda
-          path: dist/wow-companion-windows-cuda.zip
+          path: |
+            dist/wow-companion-windows-cuda.zip
+            dist/SHA256SUMS-cuda.txt

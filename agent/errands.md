@@ -73,7 +73,7 @@ is Guide here: it aims the arrow there and on to each next open step as one comp
 (`WC.Errands.Aim(e)`); Square on a plan in the tab's front follows that plan.
 A step bought at the auction house: `done={bought={item=id,count=n}}` (done when the
 house confirms all `n`, before the mail comes; add `partial=true` for opportunistic buys
-like the trading fund that complete as soon as any available quantity up to `n` is bought),
+that complete as soon as any available quantity up to `n` is bought),
 `press={label='Buy 20 Heavy Leather',
 macro='/run WCAHBuy(4234, 20)'}`; a `WCAHBuyEach` list step:
 `done={bought={items={id,...}}}`, done when each is bought or held (its list, never its

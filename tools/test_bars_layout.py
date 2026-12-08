@@ -1,6 +1,9 @@
 """Edit Mode notifications must settle even when the controller UI isn't built."""
 from pathlib import Path
-from lupa.lua51 import LuaRuntime
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import game  # noqa: E402, F401
+from lupa.lua51 import LuaRuntime  # noqa: E402
 
 lua = LuaRuntime()
 lua.execute("""

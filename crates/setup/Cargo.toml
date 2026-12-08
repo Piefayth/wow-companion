@@ -2,6 +2,7 @@
 name = "wow-companion-setup"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
 publish = false
 
 # The setup window: a binary of its own, so a GUI library never touches the

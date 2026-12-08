@@ -15,3 +15,7 @@ addon/WowCompanion_Agent/Shots/
 addon/WowCompanion_Market/Sales.lua
 # the build stamp, written by `install` into the installed Link only (src/install.rs)
 addon/WowCompanion_Link/Build.lua
+
+# local agent workspace and personal scratch folders (never tracked or shipped)
+.claude/
+think/

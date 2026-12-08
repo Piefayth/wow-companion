@@ -6,11 +6,13 @@ TOTAL_GB together, so a check that leaks stops alone with its memory limit said.
     python -I tools/test_all.py            everything
     python -I tools/test_all.py --no-cargo the Python and Lua checks only (seconds, not a build)
     python -I tools/test_all.py --cargo-cpu cargo test without the default (GPU) features: CI
+    python -I tools/test_all.py --strict   fail (exit 1) when any check is skipped: CI
     python -I tools/test_all.py name ...   only the checks whose names contain a word given
 
 A check that cannot run here is skipped with its reason said (a missing package, Blizzard's
 UI source not cloned, no cargo), never silently; a skip is not a pass and the line says so.
-The exit code is 1 when any check failed. The release workflow runs this before it builds.
+The exit code is 1 when any check failed (or was skipped under --strict). The release workflow
+runs this with --cargo-cpu --strict before it builds.
 """
 import concurrent.futures
 import glob
@@ -30,7 +32,8 @@ import guard  # noqa: E402
 SIDE_BY_SIDE = 3  # checks at once: the player's game keeps the rest of the machine
 TOTAL_GB = 8  # every check together (each at most guard.PROCESS_GB)
 # what a suite imports that may be missing (pip): the suite is skipped without it
-NEEDS = {"lupa": "lupa", "numpy": "numpy", "scipy": "scipy"}
+NEEDS = {"lupa": "lupa", "PIL": "Pillow", "numpy": "numpy", "scipy": "scipy"}
+KNOWN_FLAGS = {"--no-cargo", "--cargo-cpu", "--strict"}
 
 
 def missing(path):
@@ -47,7 +50,7 @@ def missing(path):
     return out
 
 
-def checks():
+def checks(cargo_cpu=False):
     """[(name, argv, why it is skipped or None)]"""
     py = [sys.executable, "-I"]
     out = []
@@ -61,7 +64,9 @@ def checks():
         if not why and not game.UI_SOURCE and "import luagame" in open(path, encoding="utf-8", errors="replace").read():
             why = game.UI_SOURCE_MISSING
         out.append((name, py + [path], why))
-    out.append(("luacheck", py + [os.path.join(HERE, "luacheck.py")], None))
+    luacheck_path = os.path.join(HERE, "luacheck.py")
+    luacheck_lacks = missing(luacheck_path)
+    out.append(("luacheck", py + [luacheck_path], luacheck_lacks and "needs " + ", ".join(luacheck_lacks)))
     for name in ("luaglobals", "luarules"):
         why = None if game.UI_SOURCE else game.UI_SOURCE_MISSING
         out.append((name, py + [os.path.join(HERE, name + ".py")], why))
@@ -69,15 +74,23 @@ def checks():
                 None if game.UI_SOURCE else game.UI_SOURCE_MISSING))
     out.append(("deps", py + [os.path.join(HERE, "check_deps.py")], None))
     cargo = shutil.which("cargo")
-    argv = py + [os.path.join(HERE, "cargo.py"), "test", "--workspace", "--quiet"] + (["--no-default-features"] if "--cargo-cpu" in sys.argv else [])
+    argv = py + [os.path.join(HERE, "cargo.py"), "test", "--workspace", "--locked", "--quiet"] + (
+        ["--no-default-features"] if cargo_cpu else []
+    )
     out.append(("cargo test", argv, None if cargo else "cargo is not installed"))
+    setup_argv = py + [os.path.join(HERE, "cargo.py"), "test", "--manifest-path",
+                       os.path.join("crates", "setup", "Cargo.toml"), "--locked", "--quiet"]
+    out.append(("cargo test (setup)", setup_argv, None if cargo else "cargo is not installed"))
     return out
 
 
 def run(argv):
     start = time.perf_counter()
+    env = dict(os.environ)
+    env.pop("WOW_COMPANION_SOURCE_EXE", None)
+    env.pop("WOW_COMPANION_WATCH_SOURCE", None)
     try:
-        p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        p = subprocess.run(argv, cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=900)
         ok, text = p.returncode == 0, (p.stdout + p.stderr)
     except subprocess.TimeoutExpired:
@@ -86,11 +99,15 @@ def run(argv):
 
 
 def main():
+    flags = {a for a in sys.argv[1:] if a.startswith("--")}
+    unknown = sorted(flags - KNOWN_FLAGS)
+    if unknown:
+        sys.exit(f"unknown option(s): {', '.join(unknown)} (known: {', '.join(sorted(KNOWN_FLAGS))})")
     guard.contain(total_gb=TOTAL_GB)
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    todo = [c for c in checks() if not args or any(a in c[0] for a in args)]
-    if "--no-cargo" in sys.argv:
-        todo = [c for c in todo if c[0] != "cargo test"]
+    todo = [c for c in checks(cargo_cpu="--cargo-cpu" in flags) if not args or any(a in c[0] for a in args)]
+    if "--no-cargo" in flags:
+        todo = [c for c in todo if not c[0].startswith("cargo test")]
     start = time.perf_counter()
     results = {}
     with concurrent.futures.ThreadPoolExecutor(SIDE_BY_SIDE) as pool:
@@ -114,7 +131,9 @@ def main():
     skipped = sum(1 for s, _, _ in results.values() if s == "skip")
     print(f"{len(results) - failed - skipped} passed, {failed} failed, {skipped} skipped, "
           f"{time.perf_counter() - start:.1f} s wall")
-    sys.exit(1 if failed else 0)
+    if failed or ("--strict" in flags and skipped):
+        sys.exit(1)
+    sys.exit(0)
 
 
 if __name__ == "__main__":

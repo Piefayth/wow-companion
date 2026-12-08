@@ -38,12 +38,19 @@ from `player/profile.template.md` (`packaging/profile.template.md` in the reposi
 2. Find what changed: `git diff --no-index --stat <release folder>\addon addon` (and
    the same for `agent`, `tools`, `integrations`, `src`). Copy only the files of this
    change into the clone, at the same paths. One change per branch.
-3. Check it:
+3. Check it (clean-checkout prerequisites on Windows: Rust ≥ 1.85 via `rust-toolchain.toml`,
+   MSVC C++ Build Tools, `cmake`, LLVM with `LIBCLANG_PATH=C:\Program Files\LLVM\bin` for
+   `whisper-rs-sys`, Python ≥ 3.10 with `python -m pip install -r tools/requirements-dev.txt`,
+   and Vulkan SDK `1.3.296.0` only for `--features vulkan`; the first build also fetches
+   prebuilt `sherpa-onnx` DLLs):
    - Lua: `python -I tools/luacheck.py <file>`, `python -I tools/luaglobals.py`,
      `python -I tools/luarules.py` (they need Blizzard's UI source:
      `git clone --depth 1 -b forever https://github.com/Gethe/wow-ui-source docs/wow-ui-source`).
-   - Rust: `cargo test --workspace` (building needs the Rust toolchain; the CUDA build
-     also `CUDAARCHS`, but `cargo build --no-default-features` builds without a GPU backend).
+   - Rust (CPU, no GPU toolkit needed): `cargo test --workspace --no-default-features --locked`
+     and `cargo test --manifest-path crates/setup/Cargo.toml --locked` (default features enable
+     CUDA, which also needs the CUDA Toolkit and `CUDAARCHS`).
+   - Everything at once: `python -I tools/test_all.py --cargo-cpu` (add `--strict` to fail on
+     any skipped check, as CI does).
    - Every rule in `docs/game-code-rules.md` holds for game code; a change that breaks
      one is not taken, however well it works.
    - Remove what the change replaces, in the same change: the old path, its settings,

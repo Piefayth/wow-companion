@@ -1,9 +1,10 @@
-# Known violations of module separation (tools/check_deps.py), each with the stage of the code
-# review's plan (player/research/code-review-2026-12-04.md, section 9) that removes it. A new
-# violation fails the test net; a line here whose violation is gone fails too until deleted.
-save Harvest_Checklist -> Harvest (HarvestCharacterDB)  # stage 3: read through Harvest (Harvest.Chunks), never its save
-save Harvest_Checklist -> Harvest (HarvestDB)  # stage 3: Harvest.Chunks(); the journal folded, the save not re-read
-save WowCompanion_Agent -> WowCompanion (WowCompanionDB)  # stage 3: WC.Saved owns each key; the Agent asks Core
-undeclared WowCompanion -> SimpleController_Bags (SimpleControllerBags)  # stage 5: Perf's context told by a registry, Core reads no addon of the suite
-unused WowCompanion_Mailbox -> WowCompanion_Link  # not a violation: the generated Mail.lua (gitignored, the PC writes it) calls Link; the checker cannot read it
-cycle tools auctions -> journal -> market  # stage 5: saves.py and fmt.py take what each borrows (lazy imports in market.visit)
+# Known violations of module separation (tools/check_deps.py). A new violation fails
+# the test net; a line here whose violation is gone fails too until deleted.
+save Harvest_Checklist/BookTab.lua -> Harvest (HarvestCharacterDB)  # read through Harvest (Harvest.Chunks), never its save
+save Harvest_Checklist/Checklist.lua -> Harvest (HarvestDB)  # read through Harvest.Chunks(); never re-read the save directly
+save Harvest_Checklist/Seed.lua -> Harvest (HarvestDB)  # read through Harvest API rather than HarvestDB directly
+save WowCompanion_Agent/ModuleSaves.lua -> WowCompanion (WowCompanionDB)  # WC.Saved owns each key; the Agent asks Core
+undeclared WowCompanion -> SimpleController_Bags (SimpleControllerBags)  # Perf's context told by a registry, Core reads no addon of the suite
+unused WowCompanion_Mailbox -> WowCompanion_Link  # not a violation: the generated Mail.lua (gitignored, the PC writes it) calls Link; the checker reads tracked files only
+cycle tools auctions -> journal -> market  # saves.py and fmt.py take what each borrows (lazy imports in market.visit)
+constants book_replay -> test_checklist_window (ADDON, CORE, FILES, GAME, HIDEABLE, SECRETS)  # replay shares test_checklist_window's Lua stand-in harness constants

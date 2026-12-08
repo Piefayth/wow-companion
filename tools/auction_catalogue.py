@@ -4,9 +4,14 @@ Each block belongs to just that scan. The client checks the merged times and eac
 own history before using historical measures, and verifies order against the current names.
 """
 import base64
+import os
 from pathlib import Path
+import sys
 import zlib
-from lupa import lua51
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402, F401  (puts game.PACKAGES in reach before lupa)
+from lupa import lua51  # noqa: E402
 
 
 def catalogue(api, saved, addon):

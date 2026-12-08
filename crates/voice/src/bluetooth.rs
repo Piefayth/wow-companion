@@ -1,6 +1,10 @@
 //! The Bluetooth voice link's reconnect, as Sound settings' Connect does it.
 
-use super::*;
+use std::io;
+
+use cpal::traits::DeviceTrait;
+
+use crate::mic::find_input;
 
 /// Ask the mic's audio endpoint (`endpoint`, its Windows endpoint ID) to reconnect
 /// its Bluetooth link, the way the Sound control panel's "Connect" does:

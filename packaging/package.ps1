@@ -1,16 +1,26 @@
 # Assemble a release folder and zip from built exes.
 # Usage: powershell -File packaging/package.ps1 -Exe <wow-companion.exe> -Setup <wow-companion-setup.exe>
-#          [-CpuExe <cpu build>] [-Extra <dll>...] -Name <zip name without .zip> [-Out <dir>]
+#          [-CpuExe <cpu build>] [-Extra <dll>...] -Name <zip name without .zip> [-Out <dir>] [-AllowDirty]
 param(
     [Parameter(Mandatory)] [string] $Exe,
     [Parameter(Mandatory)] [string] $Setup,
     [string] $CpuExe,
     [string[]] $Extra = @(),
     [Parameter(Mandatory)] [string] $Name,
-    [string] $Out = "dist"
+    [string] $Out = "dist",
+    [switch] $AllowDirty
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+
+if (-not $AllowDirty) {
+    $dirty = @(git -C $root status --porcelain --untracked-files=no)
+    if ($LASTEXITCODE -ne 0) { throw "git status failed: run this in a checkout of the repo" }
+    if ($dirty.Count -gt 0) {
+        throw "refusing to package a dirty working tree (pass -AllowDirty to override):`n$($dirty -join "`n")"
+    }
+}
+
 $stage = Join-Path $Out $Name
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null
@@ -20,11 +30,32 @@ Copy-Item $Setup (Join-Path $stage "wow-companion-setup.exe")
 if ($CpuExe) { Copy-Item $CpuExe (Join-Path $stage "wow-companion-cpu.exe") }
 foreach ($file in $Extra) { Copy-Item $file $stage }
 # the streaming engine's libraries (sherpa-onnx, ONNX Runtime): the build puts
-# them beside the exe, and the exe cannot start without them. Both builds use
-# the same ones.
-$dlls = @(Get-ChildItem (Split-Path -Parent $Exe) -Filter *.dll)
-if ($dlls.Count -eq 0) { throw "no DLLs beside ${Exe}: the streaming engine's libraries are missing from the build" }
-$dlls | Copy-Item -Destination $stage
+# them beside the exe, and the exe cannot start without them. Allowlisted so
+# stray DLLs in a developer's target/ folder never leak into a release.
+$requiredDlls = @("sherpa-onnx-c-api.dll", "onnxruntime.dll")
+$companionDlls = @("sherpa-onnx-cxx-api.dll", "onnxruntime_providers_shared.dll")
+$exeDir = Split-Path -Parent $Exe
+foreach ($dll in $requiredDlls) {
+    $src = Join-Path $exeDir $dll
+    if (-not (Test-Path $src -PathType Leaf)) {
+        throw "required DLL missing beside ${Exe}: $dll"
+    }
+    Copy-Item $src $stage
+}
+foreach ($dll in $companionDlls) {
+    $src = Join-Path $exeDir $dll
+    if (Test-Path $src -PathType Leaf) {
+        Copy-Item $src $stage
+    }
+}
+if ($CpuExe) {
+    $cpuDir = Split-Path -Parent $CpuExe
+    foreach ($dll in $requiredDlls) {
+        if (-not (Test-Path (Join-Path $cpuDir $dll) -PathType Leaf)) {
+            throw "required DLL missing beside CPU build ${CpuExe}: $dll"
+        }
+    }
+}
 
 # what the repository gives (shipped.ps1, which docs/shipping.md lists)
 . (Join-Path $PSScriptRoot "shipped.ps1")

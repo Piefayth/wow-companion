@@ -1,0 +1,38 @@
+# Continuous verification on main and pull requests: runs the full strict test
+# gate (Python suites, Lua checkers, dependency checker, workspace & setup cargo tests).
+name: ci
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Python packages the tools and tests need
+        run: python -m pip install -r tools/requirements-dev.txt
+      - name: Blizzard's UI source for this build (pinned commit; the game-code checkers read it)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force docs/wow-ui-source | Out-Null
+          git -C docs/wow-ui-source init
+          git -C docs/wow-ui-source remote add origin https://github.com/Gethe/wow-ui-source
+          git -C docs/wow-ui-source fetch --depth 1 origin e52e9b10ac9a55e7e3a7956f407da0872bf8a922
+          git -C docs/wow-ui-source checkout FETCH_HEAD
+      - name: Every check
+        run: python -I tools/test_all.py --cargo-cpu --strict

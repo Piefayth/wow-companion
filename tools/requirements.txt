@@ -1,4 +1,4 @@
 # What the shipped tools import beyond Python's standard library: the setup window
 # installs these.
-lupa
-Pillow
+lupa>=2.6,<3
+Pillow>=11,<13
