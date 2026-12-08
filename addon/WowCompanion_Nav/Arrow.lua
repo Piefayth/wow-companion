@@ -1213,7 +1213,6 @@ steer = function(a, urgent)
 				a.search,a.continue,a.compare,a.challenge=nil,nil,nil,nil
 				a.replan=way
 				a.paint,way.drawn,way.mapK,way.line=nil,nil,nil,nil
-				clearMap()
 				return
 			end
 			reset(a)
