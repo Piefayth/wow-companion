@@ -94,6 +94,9 @@ struct Setup {
     meter: Meter,
     /// Claude Code's `claude` command, None when it is not on PATH
     claude: Option<Claude>,
+    /// Optional extra agent CLIs (`codex`, `agy`) on PATH
+    codex: Option<ExtraCli>,
+    agy: Option<ExtraCli>,
     /// alias -> None while checking, Some(Ok) usable, Some(Err(why)) not
     agents: Arc<Mutex<Vec<(&'static str, Option<Result<(), String>>)>>>,
     /// output of doctor or the last save
@@ -190,6 +193,8 @@ impl Setup {
             mics: Vec::new(),
             meter: Meter::default(),
             claude: Claude::find(),
+            codex: ExtraCli::find("codex", Some(&["login", "status"])),
+            agy: ExtraCli::find("agy", None),
             agents: Arc::new(Mutex::new(AGENT_MODELS.iter().map(|(alias, ..)| (*alias, None)).collect())),
             report: Arc::default(),
             talk: Arc::default(),
@@ -702,7 +707,7 @@ impl Setup {
         look::card(ui, 5, "Agent", status, |ui| {
             ui.label(
                 RichText::new(
-                    "The agents are Claude Code, Anthropic's command-line program (its `claude` command), on your own Claude subscription.                      Only they need it: with the agent Off, everything you say goes to the chat box and nothing needs Claude.",
+                    "The agents are Claude Code, Anthropic's command-line program (its `claude` command), on your own Claude subscription. Only they need it: with the agent Off, everything you say goes to the chat box and nothing needs Claude.",
                 )
                 .color(look::MUTED),
             );
@@ -771,6 +776,62 @@ impl Setup {
                 "The agent runs on your PC with full permissions, so it can write and install addons (it always asks first)."
             };
             ui.label(RichText::new(note).small().color(look::MUTED));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Other agent CLIs (optional)").strong().size(13.0));
+                if ui.small_button("Look again").clicked() {
+                    self.claude = Claude::find();
+                    self.codex = ExtraCli::find("codex", Some(&["login", "status"]));
+                    self.agy = ExtraCli::find("agy", None);
+                }
+            });
+            match &self.codex {
+                None => {
+                    ui.label(
+                        RichText::new("Codex (GPT): not found on PATH. Install with `npm i -g @openai/codex`, run `codex login`, then click Look again.")
+                            .small()
+                            .color(look::MUTED),
+                    );
+                }
+                Some(cli) if cli.signed_in == Some(false) => {
+                    ui.colored_label(
+                        look::BAD,
+                        format!(
+                            "Codex (GPT) {} ({}) is signed out: run `codex login` in a terminal, then click Look again.",
+                            cli.version,
+                            cli.program.display()
+                        ),
+                    );
+                }
+                Some(cli) => {
+                    ui.label(
+                        RichText::new(format!("Codex (GPT) {}: {} (ready)", cli.version, cli.program.display()))
+                            .small()
+                            .color(look::GOOD),
+                    );
+                }
+            }
+            match &self.agy {
+                None => {
+                    ui.label(
+                        RichText::new("Agy (Gemini): not found on PATH. Install the Antigravity CLI (`agy`) and sign in, then click Look again.")
+                            .small()
+                            .color(look::MUTED),
+                    );
+                }
+                Some(cli) => {
+                    ui.label(
+                        RichText::new(format!("Agy (Gemini) {}: {} (found)", cli.version, cli.program.display()))
+                            .small()
+                            .color(look::GOOD),
+                    );
+                }
+            }
+            ui.label(
+                RichText::new("Ask an agent (or edit settings.toml) to assign a conversation to `codex` or `agy`.")
+                    .small()
+                    .color(look::MUTED),
+            );
         });
     }
 
@@ -1055,7 +1116,7 @@ impl Setup {
                 Some(Ok(out)) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
                 Some(Ok(out)) => format!(
                     "{}{}
-The install did not finish: the line above says why. Close the game if it holds a file,                      or if access was denied, give your account write access to that folder; then Install again.",
+The install did not finish: the line above says why. Close the game if it holds a file, or if access was denied, give your account write access to that folder; then Install again.",
                     String::from_utf8_lossy(&out.stdout),
                     String::from_utf8_lossy(&out.stderr)
                 ),
@@ -1660,6 +1721,27 @@ impl Claude {
             .and_then(|out| serde_json::from_slice::<serde_json::Value>(&out.stdout).ok())
             .and_then(|status| status["loggedIn"].as_bool());
         Some(Claude { program, version, signed_in })
+    }
+}
+
+/// An optional extra agent CLI (`codex`, `agy`) on PATH, its version, and whether
+/// a local auth check succeeded (None when no local check is run).
+struct ExtraCli {
+    program: PathBuf,
+    version: String,
+    signed_in: Option<bool>,
+}
+
+impl ExtraCli {
+    fn find(name: &str, auth_args: Option<&[&str]>) -> Option<ExtraCli> {
+        let program = platform::find_program(name)?;
+        let run = |args: &[&str]| Command::new(&program).args(args).creation_flags(NO_WINDOW).output().ok();
+        let version = run(&["--version"])
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .unwrap_or_default();
+        let signed_in = auth_args.and_then(|args| run(args).map(|out| out.status.success()));
+        Some(ExtraCli { program, version, signed_in })
     }
 }
 

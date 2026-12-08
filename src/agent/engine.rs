@@ -24,7 +24,7 @@
 //! when it changed, the topic files changed since), with the rules (`agent/rules.md`,
 //! `agent/think.md` for a thinking time) and the appended prompt (the conversation, the
 //! profile, its notes, where the character is, the setup) read afresh for every request;
-//! Claude's step limit (60) bounds a round, which ends out of steps as the default's does; the answer is the `say` plus `steps` the
+//! engines that support a model-call limit get Claude's budget (60). The answer is the `say` plus `steps` the
 //! game reads (agent.rs `schema` and `spoken`). A compaction goes to an engine that
 //! `compacts`, and is refused, saying so, by one that does not.
 //!
@@ -53,7 +53,8 @@ use crate::runs::{Ending, Followed, Run};
 
 // Every engine: its module and its entry.
 mod agy;
-const ENGINES: &[&dyn Engine] = &[&agy::Agy];
+mod codex;
+const ENGINES: &[&dyn Engine] = &[&agy::Agy, &codex::Codex];
 
 /// An agent CLI the companion can run a conversation on.
 pub(super) trait Engine: Sync {
@@ -226,7 +227,7 @@ fn begin(
 ) -> io::Result<Run> {
     let runs = crate::runs::folder(job)?;
     let made_runs = !runs.exists();
-    let folder = round_folder(job, round)?;
+    let folder = if thinking { round_folder(job, round)? } else { slot_folder(slot)? };
     let started = (|| {
         // the job's run folder first (runs::start makes it too), so no other round's
         // pruning below takes this round's folder for one whose job is over
@@ -236,7 +237,9 @@ fn begin(
         if let Some(thread) = thread {
             fs::write(runs.join(format!("round-{round}.thread")), thread)?;
         }
-        let _ = fs::remove_dir_all(&folder);
+        if thinking {
+            let _ = fs::remove_dir_all(&folder);
+        }
         fs::create_dir_all(&folder)?;
         let exe = own_exe(&folder)?;
         let (mut command, stdin) = turn(&folder, &exe)?;
@@ -246,7 +249,9 @@ fn begin(
         crate::runs::start(job, slot, round, thinking, command, &stdin)
     })();
     if started.is_err() {
-        let _ = fs::remove_dir_all(&folder);
+        if thinking {
+            let _ = fs::remove_dir_all(&folder);
+        }
         let _ = fs::remove_file(runs.join(format!("round-{round}.engine")));
         let _ = fs::remove_file(runs.join(format!("round-{round}.thread")));
         if made_runs {
@@ -279,6 +284,7 @@ fn own_exe(folder: &Path) -> io::Result<PathBuf> {
     for file in std::iter::once(exe.clone()).chain(dlls) {
         let Some(name) = file.file_name() else { continue };
         let to = bin.join(name);
+        let _ = fs::remove_file(&to);
         if fs::hard_link(&file, &to).is_err() {
             fs::copy(&file, &to)?;
         }
@@ -288,6 +294,14 @@ fn own_exe(folder: &Path) -> io::Result<PathBuf> {
 
 fn round_folder(job: u64, round: u32) -> io::Result<PathBuf> {
     Ok(wow_companion_settings::made_dir()?.join("engines").join(format!("{job}-{round}")))
+}
+
+/// Persistent per-conversation folder for non-thinking turns: an engine that
+/// persists its workspace/CWD across resumed turns breaks `run_command` if the
+/// round folder is deleted after round 0.
+fn slot_folder(slot: &str) -> io::Result<PathBuf> {
+    let key = if slot.is_empty() { "main" } else { slot };
+    Ok(wow_companion_settings::made_dir()?.join("engines").join(format!("slot-{key}")))
 }
 
 /// The engine that started this round, None for `claude -p`.
@@ -306,16 +320,17 @@ pub(super) fn finish(
     mut progress: impl FnMut(Progress),
     leave: impl Fn() -> bool,
 ) -> io::Result<Option<Spoken>> {
-    let folder = round_folder(run.job, run.round)?;
+    let folder = if run.thinking { round_folder(run.job, run.round)? } else { slot_folder(&session.slot)? };
     let resumed = crate::runs::folder(run.job).ok().and_then(|runs| fs::read_to_string(runs.join(format!("round-{}.thread", run.round))).ok());
     let mut reader = engine.reader(resumed.as_deref(), &folder);
     let Followed::Ended(ending) = crate::runs::follow(run, leave, |line| reader.line(line, &mut progress))? else {
         return Ok(None);
     };
     let ended = reader.end(ending, &crate::runs::complaints(run));
-    // its process is gone and read: what it ran with is no longer needed (its markers
-    // stay with the run until the answer is delivered)
-    let _ = fs::remove_dir_all(&folder);
+    // thinking rounds are one-shot; conversation folders stay alive across resumed turns
+    if run.thinking {
+        let _ = fs::remove_dir_all(&folder);
+    }
     let (thread, spoken) = match ended? {
         Ended::Answered { thread, answer, context } => {
             if context.is_some() {
@@ -355,6 +370,9 @@ pub(super) fn forgot(session: &mut Session) -> bool {
     session.offered = None;
     if let Some(file) = chosen.ok().and_then(|chosen| thread_file(chosen.engine.name(), &session.slot)) {
         let _ = fs::remove_file(file);
+    }
+    if let Ok(folder) = slot_folder(&session.slot) {
+        let _ = fs::remove_dir_all(folder);
     }
     true
 }
@@ -466,7 +484,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         for rules in ["rules.md", "think.md"] {
             std::fs::copy(wow_companion_settings::home().join("agent").join(rules), own.home.join("agent").join(rules)).unwrap();
         }
-        let path = std::env::join_paths([own.bin.clone(), node.parent().unwrap().to_path_buf()]).unwrap();
+        // A CUDA test binary also needs the toolkit's runtime DLLs to start.
+        let cuda = std::env::var_os("CUDA_PATH").map(|dir| std::path::PathBuf::from(dir).join("bin"));
+        let path = std::env::join_paths([own.bin.clone(), node.parent().unwrap().to_path_buf()].into_iter().chain(cuda)).unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
         child.args(["--exact", test, "--ignored", "--nocapture", "--test-threads", "1"]);
         for (key, _) in std::env::vars_os() {
@@ -569,7 +589,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                 })
             };
             for file in files.lines() {
-                if file.starts_with(&format!("src/agent/engine/{name}")) {
+                if file.starts_with(&format!("src/agent/engine/{name}"))
+                    || matches!(file, "crates/setup/src/main.rs" | "src/usage.rs" | "tools/agent_usage.py" | "tools/test_agent_usage.py")
+                {
                     continue;
                 }
                 let Ok(text) = std::fs::read_to_string(home.join(file)) else { continue };

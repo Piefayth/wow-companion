@@ -121,10 +121,19 @@ pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
         settings = settings.text("mic", mic);
     }
     settings = settings.texts("engines", running.engines).texts("mics", mics.to_vec());
+    const CLI_KEYS: [&str; 6] = [
+        "agent_cli_main", "agent_cli_l1", "agent_cli_l2",
+        "agent_cli_r1", "agent_cli_r2", "agent_cli_quick",
+    ];
     let file = Settings::load();
     for (_, key, _) in NAMES {
         if let Some(name) = file.get(key) {
             settings = settings.text(key, name);
+        }
+    }
+    for key in CLI_KEYS {
+        if let Some(cli) = file.get(key) {
+            settings = settings.text(key, cli);
         }
     }
     let mut msg = Msg::new("status").flag("mic", mic).msg("settings", settings);

@@ -112,8 +112,13 @@ impl Engine for Agy {
         fs::write(agents.join("agents").join(format!("{AGENT}.md")), definition())?;
         fs::write(agents.join("hooks.json"), hooks(&turn.exe.display().to_string(), turn.slot, turn.turns).to_string())?;
         let mut agy = Command::new(program);
-        agy.current_dir(wow_companion_settings::home())
+        let home = wow_companion_settings::home();
+        // home() as the first --add-dir so agy sets Command Working Directory to it, not to
+        // turn.folder (which is deleted after the round and breaks run_command on resumed turns)
+        agy.current_dir(&home)
             .args(["--input-format", "stream-json", "--output-format", "stream-json"])
+            .arg("--add-dir")
+            .arg(&home)
             .arg("--add-dir")
             .arg(turn.folder)
             .args(["--agent", AGENT])
@@ -465,14 +470,14 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         l2.setup = "SETUP".into();
         for (job, said) in [(21, "<player>hi</player>"), (22, "<player>again</player>")] {
             let run = l2.start(job, 0, said, Some(context.clone())).unwrap();
-            // the hooks call the round's own copy of the exe
-            let round = dir.join("engines").join(format!("{job}-0"));
+            // the hooks call the slot's own copy of the exe
+            let round = dir.join("engines").join("slot-l2");
             let hooks = fs::read_to_string(round.join(".agents").join("hooks.json")).unwrap();
             let own = round.join("bin").join(std::env::current_exe().unwrap().file_name().unwrap());
             assert!(own.is_file() && hooks.contains(&own.display().to_string().replace('\\', "\\\\")), "{hooks}");
             let spoken = l2.finish(&run, |_| {}, || false).unwrap().unwrap();
             assert_eq!(spoken.say, "hello");
-            assert!(!round.exists(), "the round's folder goes once read");
+            assert!(round.exists(), "the slot's folder stays alive across resumed turns");
             // a copy taking over before the answer was delivered reads the round as agy's
             let mut other = crate::agent::Session::resumed_slot("l2");
             assert_eq!(other.finish(&run, |_| {}, || false).unwrap().unwrap().say, "hello");
@@ -485,6 +490,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         assert_eq!(compact, "agy cannot compact a conversation: start it over instead");
         l2.forget();
         assert!(!dir.join("thread-agy-l2.txt").exists());
+        assert!(!dir.join("engines").join("slot-l2").exists());
         assert_eq!(fs::read_to_string(dir.join("thread-l2.txt")).unwrap(), "claude-thread", "claude's thread is kept");
         println!("<<<DRIVEN>>>");
     }
@@ -508,7 +514,13 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         assert_eq!(after(0, "--agent").as_deref(), Some(AGENT));
         assert_eq!(after(0, "--conversation"), None);
         assert_eq!(after(1, "--conversation").as_deref(), Some("c-new"));
-        assert!(after(0, "--add-dir").unwrap().ends_with(r"engines\21-0"));
+        let add_dirs: Vec<String> = argv(0)
+            .windows(2)
+            .filter_map(|w| (w[0] == "--add-dir").then(|| w[1].clone()))
+            .collect();
+        assert_eq!(add_dirs.len(), 2);
+        assert_eq!(add_dirs[0].trim_end_matches('\\'), own.home.display().to_string());
+        assert!(add_dirs[1].ends_with(r"engines\slot-l2"));
         assert_eq!(seen[0]["cwd"].as_str().unwrap().trim_end_matches('\\'), own.home.display().to_string());
         let told = |at: usize| -> String {
             let line: Value = serde_json::from_str(seen[at]["stdin"].as_str().unwrap()).unwrap();
