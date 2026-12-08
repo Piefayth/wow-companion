@@ -21,7 +21,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gamedata  # noqa: E402
-import items  # noqa: E402
+import itemdb  # noqa: E402
 
 OUT = os.path.join(HERE, "..", "addon", "Harvest", "Summons.lua")
 
@@ -32,7 +32,7 @@ def summons():
     for r in gamedata.table("SpellEffect"):
         effects[int(r["SpellID"])].append(r)
     todo = [int(r["Spell"]) for r in gamedata.table("SkillLineAbility")]
-    todo += [int(r["SpellID"]) for _, r in items.effects() if int(r["SpellID"] or 0)]
+    todo += [int(r["SpellID"]) for _, r in itemdb.effects() if int(r["SpellID"] or 0)]
     player, out = set(), set()
     while todo:
         spell = todo.pop()

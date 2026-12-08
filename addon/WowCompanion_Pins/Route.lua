@@ -1,13 +1,13 @@
 -- The way on the minimap and the world map: the arrow's planned route (WowCompanion_Nav sets it through
 -- the pins capability's route), drawn as lines of our own over each map, never written into Blizzard's
 -- (as Pins.lua's pins: one frame of ours over the minimap, one on the world map's canvas).
---   WCPins.Route(lines, marks)  lines { { c (continent), kind ("walk", "flight", "ride"), later (a leg after
+--   WCPins.Route(lines, marks)  lines { { c (continent), kind ("walk", "flight", "ride", "bearing"), later (a leg after
 --     the one under way), from (it begins where the player stands), pts { { x, y }, ... } } } in world yards
 --     (x north, y west, as UnitPosition), marks { { c, x, y } } where the way changes (a flight master, a
 --     boat's stop); nil lines: none. The first point of a line from the player may be moved by its owner
 --     (the point of the way in sight, sliding along it): both maps read it as it is
 -- Each segment is a dark outline under a coloured core: walks gold, flights sky blue, boats and zeppelins
--- sea green, the legs after the one under way fainter. On the minimap (one frame of ours over it, its
+-- sea green, unmapped bearings grey, the legs after the one under way fainter. On the minimap (one frame of ours over it, its
 -- level + 4, under Pins.lua's pins) a segment is cut at its round edge and drawn only on the player's
 -- continent, twenty times a second while there is a way, turned with a rotating minimap as the pins are
 -- (WCPins.OnMinimap); on the world map (a frame on its canvas, just under its points of interest) each
@@ -15,7 +15,7 @@
 -- both its ends are on it, its width kept on screen as the canvas zooms, drawn again only when the map,
 -- the way, the canvas or the player's place on it changes. A draw that throws (a place the game hides) hides
 -- the way on that map until one does not.
-local COLOURS = { walk = { 1, 0.82, 0 }, flight = { 0.55, 0.78, 1 }, ride = { 0.45, 0.85, 0.7 } }
+local COLOURS = { bearing = { 0.75, 0.70, 0.63 }, walk = { 1, 0.82, 0 }, flight = { 0.55, 0.78, 1 }, ride = { 0.45, 0.85, 0.7 } }
 local LATER = 0.45 -- the alpha of the legs after the one under way
 local route = { lines = nil, marks = nil, version = 0 }
 

@@ -48,6 +48,25 @@ local D = WowCompanionNavData
 local T = { Data = D }
 WC.Travel = T
 
+-- Shore anchors, not vehicle origins. Harvest's on-foot tracks across these
+-- services (Unix times below), on the dry dock/platform floor of build 71309.
+-- The neutral boat is also named by the client's Ratchet sign, object 165549;
+-- Blizzard's game manual identifies it as neutral and the zeppelins as Horde.
+local function dock(c,x,y,z,name) return {c=c,x=x,y=y,z=z,name=name} end
+local tr = D.transports
+tr[241].vessel, tr[241].side, tr[241].docks = "boat", "Both", { -- 1796194598 -> 1796195032
+	dock(1,-988.66,-3801.62,5.1,"Ratchet"),
+	dock(0,-14287.05,555.33,8.8,"Booty Bay"),
+}
+tr[285].vessel, tr[285].side, tr[285].docks = "zeppelin", "Horde", { -- 1796349844 -> 1796349996
+	dock(0,-12432.24,217.12,31.4,"Grom'gol"),
+	dock(1,1353.61,-4643.26,53.4,"Orgrimmar"),
+}
+tr[302].vessel, tr[302].side, tr[302].docks = "zeppelin", "Horde", { -- 1796520858 -> 1796521123
+	dock(1,1326.65,-4649.70,54,"Orgrimmar"),
+	dock(0,2070.39,287.66,98.3,"Undercity"),
+}
+
 local function dist(a, b)
 	return math.sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2 + (a[3] - b[3]) ^ 2)
 end

@@ -1,0 +1,154 @@
+"""Startup diagnostics: a late first use is not a successful boot, nor a repeated login a new boot."""
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import luagame
+
+root = Path(__file__).resolve().parents[1]
+lua = luagame.runtime()
+lua.execute("""
+t = 99; GetTimePreciseSec=function() return t end
+frame={events={}}; CreateFrame=function() return frame end
+function frame:RegisterEvent(e) self.events[e]=true end
+function frame:UnregisterEvent(e) self.events[e]=nil end
+C_AddOns={IsAddOnLoaded=function() return true end}
+function frame:SetScript(k,f) self[k]=f end
+function fire(e,name) if frame.events[e] then frame:OnEvent(e,name) end end
+""")
+lua.execute((root / "addon/WowCompanion/Startup.lua").read_text())
+lua.execute("""
+fire("ADDON_LOADED","Other"); assert(frame.events.ADDON_LOADED)
+t=99.125; fire("ADDON_LOADED","WowCompanion")
+t=100; fire("PLAYER_LOGIN"); fire("PLAYER_ENTERING_WORLD")
+t=400; fire("PLAYER_ENTERING_WORLD"); WC.StartupMark("Search answered",3)
+t=500; WC.StartupMark("Search answered",9)
+t=100.01;frame:OnUpdate()
+t=100.03;frame:OnUpdate()
+t=100.07;frame:OnUpdate()
+WC.StartupMark("Map and index warm",1411)
+t=100.13;frame:OnUpdate()
+assert(not frame.OnUpdate)
+local s=WC.StartupText()
+for _,v in ipairs({"4 frame intervals; over 16.7/33.3/50 ms: 3/2/1; worst 60.0 ms","ADDON_LOADED: 0.125","PLAYER_ENTERING_WORLD: 1.000","Search answered: 301.000 | 3","Walk map complete: not observed","Route requested: not observed","Route direction displayed: not observed"}) do assert(s:find(v,1,true),v) end
+""")
+# A withheld zone may never arrive. Stop sampling frames without converting that wait into readiness.
+lua.execute((root / "addon/WowCompanion/Startup.lua").read_text())
+lua.execute("""
+t=101;fire("PLAYER_ENTERING_WORLD");WC.StartupMark("Map/index awaiting zone data",3)
+t=101.02;frame:OnUpdate();assert(not frame.OnUpdate)
+assert(WC.StartupText():find("Map and index warm: not observed",1,true))
+WC.StartupMark("Map and index warm",7)
+assert(WC.StartupText():find("World to map/index waiting: 1 frame intervals",1,true))
+""")
+print("One monotonic run; no fabricated first uses; first observed time retained")
+# No observed creatures, while recipe data still needs indexing: an empty place/entry
+# queue must not park the hidden book between its claims and static-data phases.
+import test_checklist_window as book
+game, _ = book.setup(71309, chunks=[])
+print(game.execute("""
+local c=HarvestChecklist
+local warmed=false
+WC.StartupMark=function(k)
+ if k=="Map and index warm" then
+  assert(c.BookFind.claimsDone and c.BookFind.namesDone and c.BookFind.built)
+  for id,r in pairs(c.Recipes) do assert(c.BookFind.ix.entries["recipe:"..id],r[1]) end
+  warmed=true
+ end
+end
+c.Read()
+for i=1,12000 do
+ for _,f in ipairs(FRAMES) do if f:IsShown() and f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.05) end end
+ if warmed then return "Empty journal, closed Compendium: all index phases completed in "..i.." simulated frames" end
+end
+error("Background stopped before full warm")
+"""))
+
+# Sparse membership is derived, not evidence. Every full-pack answer must still
+# match a fresh scan, including while another record has invalidated a row.
+game, _ = book.setup(71309, chunks=[], packs=True)
+print(game.execute("""
+local c=HarvestChecklist; local f,b,m=c.BookFind,c.Book,c.BookM
+c.Read()
+for i=1,60000 do
+ for _,g in ipairs(FRAMES) do if g:IsShown() and g.scripts.OnUpdate then g.scripts.OnUpdate(g,.05) end end
+ if f.built then break end
+end
+assert(f.built)
+local matches,entries=0,0
+for _,set in ipairs({c.BookStores().book.npcs,c.BookStores().book.objects}) do
+ for _,e in pairs(set) do
+  entries=entries+1
+  for _,p in ipairs(f.PICKS) do
+   local want="no"
+   if p.services then
+    for _,svc in ipairs(b.Services(e)) do if p.services[svc] then want="yes" end end
+   elseif b.Holds(e,p.of) then
+    local v=b.Fact(e,p.fact); if v==nil then v=b.Claimed(e,p.fact) end
+    want=v==nil and "unchecked" or v==p.want and "yes" or "no"
+   end
+   if want~="no" then matches=matches+1 end
+   assert((f.ans[e] and f.ans[e][p.key] or "no")==want,p.key)
+  end
+ end
+end
+local bk=c.BookStores().book
+local id=887777
+local claim={windows={merchant=true},offers={},takes={}}
+local e=b.Claim(bk,"npc",id,claim)
+local initial=m.nearestAll().repair
+local function changed(plus,unknown)
+ f.mark(e);local got=m.nearestAll().repair
+ assert(got.all==initial.all+plus and got.unchecked==initial.unchecked+unknown,"stale at unchanged player position")
+end
+changed(0,1);claim.repairs=true;changed(1,0);claim.repairs=false;changed(0,0)
+e.facts={repair=true};changed(1,0);e.facts.repair=nil;claim.windows.merchant=nil;changed(0,0)
+local rows=c.Sources.EGLink().npc
+for i,value in ipairs({"0","1",""}) do
+ local key=id+i; assert(rows[key]==nil)
+ local fs={}; for col=1,17 do fs[col]="" end; fs[12]=value
+ rows[key]=table.concat(fs,string.char(9))
+ local r=c.Claims.Npc(key).repairs
+ assert((i==1 and r==false) or (i==2 and r==true) or (i==3 and r==nil),"repair tri-state")
+ rows[key]=nil
+end
+local oldInfo,oldSize=c.Game.MapInfo,c.Game.MapSize
+c.Game.MapInfo=function() return nil end; c.Game.MapSize=function() return 0,0 end
+assert(not c.Map(id))
+c.Game.MapInfo=function() return {mapType=Enum.UIMapType.Zone} end
+assert(not c.Map(id))
+c.Game.MapSize=function() return 900,700 end; assert(c.Map(id).w==900)
+c.Game.MapInfo,c.Game.MapSize=oldInfo,oldSize
+return ("Full pack: %d entries, %d non-no answers agree with fresh scan; unknown/yes/no, service removal and late map info passed"):format(entries,matches)
+"""))
+
+# The false exits of a yielding decoder and the final live drain are both work.
+# Advance a deterministic clock only inside the work being attributed.
+game,_=book.setup(71309,chunks=[""])
+print(game.execute(r'''
+local c=HarvestChecklist
+local now,job=0
+debugprofilestop=function()return now end
+GetTime=function()return now/1000 end
+WC.Background=function(fn)if not job then job=fn end end
+c.SeedReader=function(_,_,mark)
+ local calls=0
+ return function()
+  mark("page decode");now=now+2;calls=calls+1
+  if calls==3 then return true end
+ end
+end
+local line=c.Records.Line
+c.Records.Line=function(...) now=now+3;return line(...) end
+local count=0;c.OnSeen(function()count=count+1;now=now+1 end)
+c.Read()
+HARVEST_ON({kind="session",time=12345,start="reload",character="me",schema=18},true)
+for _=1,3 do now=now+10;job(now+2) end
+assert(not c.Ready() and count==0)
+now=now+10;assert(job(now+10) and c.Ready())
+local r=c.LoadLog.read
+assert(r.wallMS==50 and r.work==10 and r.waitMS==40 and r.frames==4 and r.yields==3)
+assert(r.phases["page decode"].ms==6 and r.phases["page decode"].yields==2)
+local sum=0;for _,p in pairs(r.phases) do sum=sum+p.waitMS end;assert(sum==r.waitMS and r.phases["page decode"].waitMS==20 and r.phases["page decode"].maxSliceMS==2)
+assert(r.phases["live drain"].ms==3 and r.phases.publish.ms==1 and r.maxMS==4)
+return "Yielded restore, fallback, live drain and publication all accounted; waits disjoint"
+'''))

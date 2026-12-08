@@ -115,6 +115,7 @@ end
 -- a service of e's: a window of ours, a gossip option of ours, or one other players opened (claims)
 local function claimed(e, what) return e.claims ~= nil and e.claims.windows[what] ~= nil end
 local function offers(e, what) return (e.windows[what] or (e.gossip and e.gossip[what]) or claimed(e, what)) and true or false end
+B.Offers = offers
 local function vendor(e) return e.npc and (e.vendor or offers(e, "merchant")) and true or false end
 local function trainer(e) return e.npc ~= nil and (e.trainer ~= nil or offers(e, "trainer")) end
 local function giver(e)
@@ -176,6 +177,17 @@ function B.OfferedTo(e, q, character)
 	return by ~= nil and by[character or "?"] == "offer"
 end
 
+-- Use a plain record: folding and a restored observation have identical fields.
+function B.OnZone(rec, z)
+	if not z then return rec end
+	local out = {}
+	for k,v in pairs(rec) do out[k] = v end
+	out.map = z.map
+	out.x = (rec.x / 1000 - z.x0) / (z.x1 - z.x0) * 1000
+	out.y = (rec.y / 1000 - z.y0) / (z.y1 - z.y0) * 1000
+	return out
+end
+
 function B.Facts()
 	return { npcs = {}, objects = {}, quests = {} }
 end
@@ -217,7 +229,8 @@ function B.Claim(b, kind, id, c)
 	end
 	e.claims = c
 	if e.unseen then
-		for _, pts in ipairs({ c.points or {}, c.died or {}, c.near or {}, c.drops and c.drops.maps or {} }) do
+		e.maps = {}
+		for _, pts in ipairs({ c.points or {}, c.died or {}, c.near or {}, c.drops and c.drops.maps or {}, c.drops and c.drops.cells or {} }) do
 			for map in pairs(pts) do e.maps[map] = e.maps[map] or 0 end
 		end
 	end
@@ -512,7 +525,19 @@ byKind.vendor = function(b, rec, time, character, kind)
 	fact(e, rec, time)
 	return "npc", rec.npc
 end
-byKind.trainer = byKind.vendor
+byKind.trainer = function(b, rec, time, character, kind)
+	if rec.npc then
+		b.trainerSpells = b.trainerSpells or {}
+		for _, row in ipairs(rec.rows or {}) do
+			if row.spell then
+				local tutors = b.trainerSpells[row.spell] or {}
+				b.trainerSpells[row.spell] = tutors
+				tutors[rec.npc] = true
+			end
+		end
+	end
+	return byKind.vendor(b, rec, time, character, kind)
+end
 byKind.offer = function(b, rec, time, character, kind)
 	local e, side = giverOf(b, rec)
 	if not e then return nil end

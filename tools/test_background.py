@@ -20,6 +20,7 @@ import luagame  # noqa: E402
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
 SETUP = r"""
+debug = nil -- the WoW client does not ship the desktop debug library
 CLOCK, FIGHT = 0, false
 debugprofilestop = function() CLOCK = CLOCK + 0.1 return CLOCK end
 InCombatLockdown = function() return FIGHT end
@@ -87,14 +88,34 @@ local function job(stop)
 	if did then worked = worked + 1 end
 	return false
 end
-WC.Background(job)
+local counts = {}
+WC.Background(job, counts)
+FIGHT = true
+frame()
+FIGHT = false
 for _ = 1, frames do
 	WC.First(long)
 	local t = CLOCK
 	frame()
 	worst = math.max(worst, CLOCK - t)
 end
+assert(counts.ran == worked and counts.combat == 1)
+local missed = 0
+for k, n in pairs(counts) do if k ~= "ran" and k ~= "combat" then missed = missed + n end end
+assert(missed == frames - worked and missed > 0)
 out.turnsWorked, out.turnsDrawn, out.turnsWorst = worked, drawn, worst
+-- The ordinary cursor survives an urgent request, duplicate registration and
+-- a throwing foreground callback. Both queues still obey the combat gate.
+local seq = {}
+local function urgent(stop) seq[#seq+1]="direction"; CLOCK=stop; return true end
+WC.Background(urgent,nil,true)
+WC.Background(urgent)
+WC.Background(function() error("bad direction") end,nil,true)
+local before=worked
+FIGHT=true; frame(); FIGHT=false
+assert(#seq==0 and worked==before)
+frame(); assert(#seq==1 and worked==before and WC.SLICE==3)
+frame(); assert(#seq==1 and worked==before+1 and PROBLEMS[#PROBLEMS]:match("bad direction"))
 return out
 """
 

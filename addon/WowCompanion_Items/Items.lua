@@ -15,8 +15,9 @@ WowCompanionItems = { data = "" }
 
 local find, sub, floor = string.find, string.sub, math.floor
 
-local named = {} -- a name -> its ids, asked once
+local named, namedData = {}, nil
 function WowCompanionItems.Named(name)
+	if namedData ~= WowCompanionItems.data then named, namedData = {}, WowCompanionItems.data end
 	if named[name] then return named[name] end
 	local s, out, at = WowCompanionItems.data, {}, 1
 	local field = "\t" .. name .. "\t"
@@ -34,8 +35,7 @@ function WowCompanionItems.Named(name)
 	return out
 end
 
-function WowCompanionItems.Get(id)
-	local s = WowCompanionItems.data
+local function lookup(s, id)
 	-- the item's line, if any, starts within [lo, hi]
 	local lo, hi = 1, #s
 	while lo <= hi do
@@ -50,8 +50,7 @@ function WowCompanionItems.Get(id)
 			local key = tonumber(sub(s, start, tab - 1))
 			if key == id then
 				local stop = find(s, "\n", tab, true) or #s + 1
-				local name, quality, level = sub(s, tab + 1, stop - 1):match("^([^\t]*)\t([^\t]*)\t([^\t]*)$")
-				return name, tonumber(quality), tonumber(level)
+				return sub(s, tab + 1, stop - 1)
 			elseif key < id then
 				lo = start + 1
 			else
@@ -60,4 +59,39 @@ function WowCompanionItems.Get(id)
 		end
 	end
 	return nil
+end
+
+-- Streaming joins for the Compendium index; no catalog tables at addon load.
+function WowCompanionItems.Names()
+	return WowCompanionItems.data:gmatch("\n(%d+)\t([^\n\t]*)")
+end
+function WowCompanionItems.EvidenceRows()
+	return (WowCompanionItems.evidence or ""):gmatch("\n(%d+)\t([^\n\t]*)")
+end
+
+function WowCompanionItems.Get(id)
+	local row = lookup(WowCompanionItems.data, id)
+	if row then
+		local name, quality, level = row:match("^([^\t]*)\t([^\t]*)\t([^\t]*)$")
+		return name, tonumber(quality), tonumber(level)
+	end
+end
+
+-- Only materialize rows a page actually reads; replacing the pack retires its answers.
+local evidenceData, reads
+function WowCompanionItems.Availability(id)
+	local data = WowCompanionItems.evidence
+	if not data then return nil, nil, "Evidence not loaded" end
+	if evidenceData ~= data then evidenceData, reads = data, {} end
+	local hit = reads[id]
+	if hit == nil then
+		local row = lookup(data, id)
+		if row then
+			local summary, facts = row:match("^([^\t]+)(.+)$")
+			hit = {summary, facts:gsub("\t[%w:-]+=", "\t"):sub(2)}
+		else hit = false end
+		reads[id] = hit
+	end
+	if hit then return hit[2], WowCompanionItems.baked, hit[1] end
+	return nil, WowCompanionItems.baked, "Unconfirmed"
 end

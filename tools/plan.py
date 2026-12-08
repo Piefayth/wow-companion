@@ -45,7 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gamedata as gd  # noqa: E402
 import game  # noqa: E402
 import harvest  # noqa: E402
-import items  # noqa: E402
+import itemdb  # noqa: E402
 import market  # noqa: E402
 import recipes  # noqa: E402
 
@@ -85,20 +85,20 @@ class Data:
             if rec and r["Effect"] == "24" and r["EffectItemType"] != "0":
                 rec["makes"] = r["EffectItemType"]
         self.patterns = {}  # spell -> [pattern item]
-        for item, e in items.effects():
+        for item, e in itemdb.effects():
             if item is not None and e["TriggerType"] == "6" and e["SpellID"] in self.recipes:
                 self.patterns.setdefault(e["SpellID"], []).append(str(item))
 
     def name(self, item):
-        return items.name(item) or "item " + item
+        return itemdb.name(item) or "item " + item
 
     def sells(self, item):
-        it = items.get(item)
+        it = itemdb.get(item)
         return it.sell if it else None
 
     def need(self, item):
         """The skill rank the item needs (0: none); None when no source says."""
-        it = items.get(item)
+        it = itemdb.get(item)
         return it.skill_rank if it else None
 
     def find(self, what):
@@ -290,7 +290,7 @@ def main(argv):
     for g in goals:
         every_item.update(data.patterns.get(g, []))
         every_item.add(data.recipes[g]["makes"] or "0")
-    crate_ids = [c for c in WAYLAID if items.name(c)]
+    crate_ids = [c for c in WAYLAID if itemdb.name(c)]
     every_item.update(str(c) for c in crate_ids)
     every_item.update(str(c) for c in SEALED)
     st = read_state(data, list(data.recipes), sorted(every_item - {"0"}), crate_ids)
@@ -333,7 +333,7 @@ def main(argv):
         learn.append(entry)
     # one goal per slot: a set's lower piece for a slot it also makes higher is left out
     def item_of(e):
-        return items.get(e["rec"]["makes"] or 0)
+        return itemdb.get(e["rec"]["makes"] or 0)
 
     for e in list(learn):
         made = item_of(e)
@@ -358,7 +358,7 @@ def main(argv):
     if short:
         best = None
         for c in crate_ids:
-            r = items.get(c)
+            r = itemdb.get(c)
             tier = next((t for t in TIERS if t in r.name), None)
             colour = r.quality
             sealed = tier and 248765 + 5 * (colour - 1) + TIERS.index(tier)
@@ -372,7 +372,7 @@ def main(argv):
             if price is None:
                 continue
             for n, what in st["bundles"].get(c, []):
-                item = str(next(iter(items.named(what)), "")) or None
+                item = str(next(iter(itemdb.named(what)), "")) or None
                 fill = item and book.cost(item, n * count)
                 if fill is None or not item:
                     continue
@@ -382,7 +382,7 @@ def main(argv):
             sys.exit("%d Favor short and no Waylaid crate is priceable on the %s house" % (short, game.house()))
         _, c, item, n, per, measured = best
         count = -(-short // per)
-        r = items.get(c)
+        r = itemdb.get(c)
         sealed = str(248765 + 5 * (r.quality - 1) + TIERS.index(next(t for t in TIERS if t in r.name)))
         # crates already filled count, then crates already held
         filled = min(count, st["have"].get(sealed, 0))

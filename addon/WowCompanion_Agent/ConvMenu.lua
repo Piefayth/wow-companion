@@ -24,6 +24,10 @@ local JOIN = 18 -- a joint's reach past the window's rim, out and up: RIM + JOIN
 local DRAWER = [[Interface\AddOns\WowCompanion_Agent\Art\Drawer-%s-26]] -- make_frame_art.py's DRAWER_VERSION
 local menu = CreateFrame("Frame", "WCConvMenu", UIParent)
 menu:Hide()
+local catcher = CreateFrame("Frame", nil, UIParent)
+catcher:SetAllPoints(UIParent)
+catcher:EnableMouse(true)
+catcher:Hide()
 local function piece(name, layer, sub)
 	local t = menu:CreateTexture(nil, layer or "BORDER", nil, sub)
 	t:SetTexture(DRAWER:format(name), "CLAMP", "CLAMP")
@@ -49,10 +53,22 @@ local function joint(name, v, s, rimRows, farRows)
 	side:SetPoint(v .. "RIGHT", menu, v .. "LEFT", RIM, s * JOIN)
 	bend:SetPoint(other .. "LEFT", corner, v .. "RIGHT")
 	bend:SetPoint(v .. "RIGHT", menu, v .. "LEFT", RIM + JOIN, s * JOIN)
-	return foot
+	return foot, corner, side, bend
 end
-local topFoot = joint("TopJoin", "TOP", 1, { 1 - F, 1 }, { 0, 1 - F })
-local bottomFoot = joint("BottomJoin", "BOTTOM", -1, { 0, F }, { F, 1 })
+local topFoot, topCorner, topSide, topBend = joint("TopJoin", "TOP", 1, { 1 - F, 1 }, { 0, 1 - F })
+local bottomFoot, bottomCorner, bottomSide, bottomBend = joint("BottomJoin", "BOTTOM", -1, { 0, F }, { F, 1 })
+local tl, bl = piece("TopRightCorner"), piece("BottomRightCorner")
+tl:SetTexCoord(1, 0, 0, 1)
+tl:SetSize(RIM, RIM)
+tl:SetPoint("TOPLEFT")
+bl:SetTexCoord(1, 0, 0, 1)
+bl:SetSize(RIM, RIM)
+bl:SetPoint("BOTTOMLEFT")
+local leftEdge = piece("RightEdge")
+leftEdge:SetTexCoord(1, 0, 0, 1)
+leftEdge:SetPoint("TOPLEFT", tl, "BOTTOMLEFT")
+leftEdge:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT")
+for _, t in ipairs({ tl, bl, leftEdge }) do t:Hide() end
 local tr, br = piece("TopRightCorner"), piece("BottomRightCorner")
 tr:SetSize(RIM, RIM)
 tr:SetPoint("TOPRIGHT")
@@ -86,26 +102,44 @@ legendFoot:SetPoint("RIGHT", menu, "BOTTOMRIGHT", -RIM - PAD - 2, RIM + (FOOT - 
 local legend = WC.Style.Legend(legendFoot, 0, 0)
 -- the legend's band under its rule, with the controller only; its height
 local function foot(on)
-	for _, t in ipairs({ ruleRight, rightLow, rule, band, legendFoot }) do t:SetShown(on) end
+	for _, t in ipairs({ ruleRight, rightLow, rule, band, legendFoot, topFoot, topCorner, topSide, topBend, bottomFoot, bottomCorner, bottomSide, bottomBend }) do t:SetShown(on) end
+	for _, t in ipairs({ tl, bl, leftEdge }) do t:SetShown(not on) end
+	top:ClearAllPoints()
+	top:SetPoint("TOPLEFT", on and topFoot or tl, "TOPRIGHT")
+	top:SetPoint("BOTTOMRIGHT", tr, "BOTTOMLEFT")
+	bottom:ClearAllPoints()
+	bottom:SetPoint("BOTTOMLEFT", on and bottomFoot or bl, "BOTTOMRIGHT")
+	bottom:SetPoint("TOPRIGHT", br, "TOPLEFT")
 	right:ClearAllPoints()
 	right:SetPoint("TOPLEFT", tr, "BOTTOMLEFT")
 	right:SetPoint("BOTTOMRIGHT", on and ruleRight or br, "TOPRIGHT")
 	body:ClearAllPoints()
-	body:SetPoint("TOPLEFT", RIM, -1) -- under the top rim: the elbow's inner edge rises
+	body:SetPoint("TOPLEFT", RIM, on and -1 or -RIM) -- under the top rim: the elbow's inner edge rises when docked
 	if on then body:SetPoint("BOTTOMRIGHT", rule, "TOPRIGHT") else body:SetPoint("BOTTOMRIGHT", -RIM, RIM) end
 	return on and FOOT or 0
 end
 menu.rows = {}
 local keys = CreateFrame("Frame", "WCConvMenuKeys", UIParent)
+local held, source
+local function stopHold()
+	if held then held.charge:Set(nil) end
+	held, source = nil, nil
+end
 
 local function close()
+	stopHold()
+	catcher:Hide()
 	menu:Hide()
 	if not InCombatLockdown() then ClearOverrideBindings(keys) end
 end
+catcher:SetScript("OnMouseDown", close)
 menu:RegisterEvent("PLAYER_REGEN_DISABLED")
 menu:SetScript("OnEvent", close)
 
 local function paint()
+	stopHold()
+	local entry = menu.list[menu.sel]
+	legendFoot:SetWidth(math.max(1, legend:Set({ { "PAD1", entry.hold and entry[1] or "Select", entry.hold ~= nil }, { "PAD2", "Back" } })))
 	for i, row in ipairs(menu.rows) do
 		local entry = menu.list[i]
 		row:SetText(entry and entry[1] or "")
@@ -124,11 +158,29 @@ local function plainButton(name, fn)
 end
 plainButton("WCConvMenuUp", function() menu.sel = menu.sel > 1 and menu.sel - 1 or #menu.list paint() end)
 plainButton("WCConvMenuDown", function() menu.sel = menu.sel < #menu.list and menu.sel + 1 or 1 paint() end)
-plainButton("WCConvMenuPick", function()
+local function pick(input, down)
 	local entry = menu.list[menu.sel]
+	if not entry then return end
+	if entry.hold then
+		local b = menu.hits[menu.sel]
+		if down then
+			if held then return end
+			held, source = b, input
+			b.charge = b.charge or WC.Style.Charge(b)
+			b.charge:Set({ at = GetTime(), need = entry.hold })
+			return
+		end
+		if held ~= b or source ~= input then return end
+		local full = WC.Style.Held(b.charge.hold, GetTime())
+		stopHold()
+		if not full then return end
+	elseif not down then return end
 	close()
-	if entry then entry[2]() end
-end)
+	entry[2]()
+end
+local pickButton = CreateFrame("Button", "WCConvMenuPick", UIParent)
+pickButton:RegisterForClicks("AnyDown", "AnyUp")
+pickButton:SetScript("OnClick", function(_, _, down) pick("pad", down) end)
 plainButton("WCConvMenuBack", close)
 
 -- a row under the mouse is the one chosen; a click picks it, a right click
@@ -145,10 +197,14 @@ local function hit(i)
 		menu.sel = i
 		paint()
 	end)
+	b:SetScript("OnMouseDown", function(_, button)
+		if button == "LeftButton" and menu.sel == i and menu.list[i].hold then pick("mouse", true) end
+	end)
+	b:SetScript("OnLeave", function() if held == b and source == "mouse" then stopHold() end end)
 	b:SetScript("OnClick", function(_, button)
 		if button == "RightButton" then return close() end
 		menu.sel = i
-		_G.WCConvMenuPick:Click()
+		pick("mouse", not menu.list[i].hold)
 	end)
 end
 
@@ -187,18 +243,27 @@ local function show(list, row)
 	end
 	menu:SetSize(math.max(W, wide), RIM + PAD + #menu.list * ROW + PAD + footH + RIM)
 	menu:SetScale(window:GetEffectiveScale() / UIParent:GetEffectiveScale())
-	-- over the window: its joints lie over the window's rim
-	menu:SetFrameStrata(window:GetFrameStrata())
-	menu:SetFrameLevel(window:GetFrameLevel() + 30)
+	-- over the window (its NineSlice sits at 500+); in mouse mode float above everything with an outside click-catcher
+	if mouse then
+		catcher:SetFrameStrata("FULLSCREEN_DIALOG")
+		catcher:SetFrameLevel(10)
+		catcher:Show()
+		menu:SetFrameStrata("FULLSCREEN_DIALOG")
+		menu:SetFrameLevel(20)
+	else
+		catcher:Hide()
+		local topLevel = math.max(window:GetFrameLevel(), window.NineSlice and window.NineSlice:GetFrameLevel() or 0)
+		menu:SetFrameStrata(window:GetFrameStrata())
+		menu:SetFrameLevel(topLevel + 30)
+	end
 	menu:ClearAllPoints()
 	if mouse then
-		-- with the mouse, on the window's rim level with the pointer (where the right click was),
-		-- held within the window's height so its joints stay on the rim (the menu's scale is the
-		-- window's: one unit for both)
-		local y = (select(2, GetCursorPosition()) - window:GetTop() * window:GetEffectiveScale()) / menu:GetEffectiveScale()
-		y = math.max(menu:GetHeight() - window:GetHeight(), math.min(0, y + RIM + PAD))
-		menu:SetPoint("TOPLEFT", window, "TOPRIGHT", -RIM, y)
+		local cx, cy = GetCursorPosition()
+		local scale = menu:GetEffectiveScale()
+		menu:SetClampedToScreen(true)
+		menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", cx / scale, cy / scale)
 	else
+		menu:SetClampedToScreen(false)
 		menu:SetPoint("LEFT", window, "RIGHT", -RIM, 0)
 		menu:SetPoint("TOP", row, "TOP", 0, RIM + PAD)
 	end
@@ -228,6 +293,8 @@ plainButton("WCConvMore", function()
 	local name = WC.Conversations.Label(slot)
 	local list = {}
 	if WC.Jobs.Sendable() then list[1] = { "Send queued now", WC.Jobs.SendNow } end
+	local last = WC.Transcript.LastMessage and WC.Transcript.LastMessage(frame.messages)
+	if last then list[#list + 1] = { "Copy last message", function() WC.Transcript.CopyText(last) end } end
 	for _, entry in ipairs(WC.Transcript.LinksInView(frame.messages.scroll)) do list[#list + 1] = entry end
 	list[#list + 1] = { "Clear chat", function()
 		WC.Companion.clear(slot)

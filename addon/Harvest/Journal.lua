@@ -56,16 +56,16 @@ local M = H.Model
 local SCHEMA = 27
 local CHUNK = 900 -- seconds a chunk stays open
 
--- fn(rec, written) for every record Harvest makes, Record on or off: written whether the journal
+-- fn(rec, written, line) gets the actual appended bytes, not a second sample of the clock, for every record Harvest makes, Record on or off: written whether the journal
 -- holds it (Record on), so a reader of the journal (Harvest_Checklist, which folds only written ones:
 -- its read next session folds the same) and a live tally of play (Loot's, which counts every one)
 -- each take what they are for
 local subscribers = {}
 function H.On(fn) subscribers[#subscribers + 1] = fn end
 
-local function tell(rec, written)
+local function tell(rec, written, line)
 	for _, fn in ipairs(subscribers) do
-		local ok, err = pcall(fn, rec, written)
+		local ok, err = pcall(fn, rec, written, line)
 		if not ok then geterrorhandler()(err) end
 	end
 end
@@ -122,7 +122,7 @@ local function open(now)
 	start, lines = now, {}
 	local rec = session()
 	lines[1] = M.Line(rec, 0)
-	tell(rec, true)
+	tell(rec, true, lines[1])
 	M.Expire(H.model, now)
 end
 
@@ -138,7 +138,7 @@ function H.Write(rec)
 		if not lines then open(now) end
 		lines[#lines + 1] = M.Line(rec, now - start)
 	end
-	tell(rec, HarvestDB.on == true)
+	tell(rec, HarvestDB.on == true, HarvestDB.on and lines[#lines] or nil)
 	return HarvestDB.on
 end
 

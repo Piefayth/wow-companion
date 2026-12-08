@@ -21,10 +21,10 @@ os.environ.pop("WC_MARKET_AS_OF", None)
 os.environ.pop("WOW_COMPANION_SLOT", None)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auctions  # noqa: E402
-import items  # noqa: E402
+import itemdb  # noqa: E402
 import market  # noqa: E402
 
-items.every = lambda: {}  # the made-up market's items are named by none: names are not under test here
+itemdb.every = lambda: {}  # the made-up market's items are named by none: names are not under test here
 
 BASE = os.path.join(HOME, "wow-companion")
 H = 3600

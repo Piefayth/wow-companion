@@ -63,7 +63,7 @@ reloads; the Errands tab's menu has the same switch.
 errand with `plan='<name>'`, `step=n` (`after='<plan>'` when it waits on another plan:
 plans list in that order, never alphabetical or by when made), and, where the step is a
 press, `press={label=, macro=}`. The Errands tab shows the plan as a route, its stops in
-order with their steps under each, and Cross there does the chosen step's press (as many
+order with their steps under each, and a standard buy reads live listings on selection and shows the remaining quantity and total on the errand itself (hold Buy there on controller, click Buy with mouse); a fixed-price post loads its listings on selection, shows its terms, and commits on one hold. Use one literal four-argument WCAHPost call per post errand, not a compound collect-or-post macro. For other steps Cross does the chosen step's press (as many
 times as it takes) until the step completes; nothing is lost on a reload. An auction
 house press made there that fails (a quote over its limit, the house's refusal, a post
 refused) leaves the errand open with why, `failed={why=,at=}`, shown on the step and in
@@ -72,7 +72,9 @@ refused) leaves the errand open with why, `failed={why=,at=}`, shown on the step
 is Guide here: it aims the arrow there and on to each next open step as one completes
 (`WC.Errands.Aim(e)`); Square on a plan in the tab's front follows that plan.
 A step bought at the auction house: `done={bought={item=id,count=n}}` (done when the
-house confirms it, before the mail comes), `press={label='Buy 20 Heavy Leather',
+house confirms all `n`, before the mail comes; add `partial=true` for opportunistic buys
+like the trading fund that complete as soon as any available quantity up to `n` is bought),
+`press={label='Buy 20 Heavy Leather',
 macro='/run WCAHBuy(4234, 20)'}`; a `WCAHBuyEach` list step:
 `done={bought={items={id,...}}}`, done when each is bought or held (its list, never its
 last item alone); carrying a list out of the mail: `done={have={items={id,...}}}` (each in

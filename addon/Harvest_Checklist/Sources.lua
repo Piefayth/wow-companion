@@ -27,7 +27,7 @@
 --                    known, ze its error); a handle whose .Step(ms) works that long and says whether
 --                    it is done (nil: it cannot tell now). One call with ms: a load, or a tile's
 --                    bytes inflated and nothing else, or its cells and then the drops read until ms
---                    is past, the clock asked every 512 cells and every 64 drops.
+--                    is past, the clock asked between recorded points and every 64 drops.
 --   S.EGLink()       EG Link's Forever data (Compendium_EGLink, Efficient Games' players' records,
 --                    CC BY 4.0): its raw table of one string a record (Claims.lua reads it); nil when
 --                    that addon is not loaded. A claim of other players', never a record of ours.
@@ -73,6 +73,14 @@ end
 function S.ItemName(id)
 	local d = WowCompanionItems
 	if type(d) == "table" and type(d.Get) == "function" then return (d.Get(id)) end
+end
+
+local function emptyIterator() end
+function S.ItemNames()
+	return WowCompanionItems and WowCompanionItems.Names() or emptyIterator
+end
+function S.ItemEvidenceRows()
+	return WowCompanionItems and WowCompanionItems.EvidenceRows() or emptyIterator
 end
 
 local byte, char, floor, concat = string.byte, string.char, math.floor, table.concat
@@ -185,56 +193,59 @@ function S.Ground(inst, x, y, reach, ms)
 	return job.s, x0, y0, CS, C, job.spreadBytes, job.floors
 end
 
--- A point seeds the components of the floor it stood on: the cell's one floor its height allows
--- (within ze of the floor's surfaces; every floor when it has no height). A cell where more than
--- one floor is allowed does not say which, and seeds nothing. A tile's read (job: its tile t, the
--- next cell c, the surfaces gone through i and their heights' sum q) from job.c on, until the clock
--- passes stop (asked every 512 cells; none: to the end): true when every cell is read.
-local function seedTile(job, cells, into, stop)
-	local t = job.t
-	local b, n, comps = t.b, t.n, t.comps
-	local zat, cat = 16388, 16388 + 3 * n
-	local i, q = job.i, job.q
-	for c = job.c, 16384 do
-		local cnt = byte(b, 4 + c)
-		local want = cells[c]
-		if want and cnt > 0 then
-			local hs, cs = {}, {}
-			for k = 1, cnt do
-				i = i + 1
-				q = (q + byte(b, zat + i) + byte(b, zat + n + i) * 256) % 65536
-				hs[k] = (q >= 32768 and q - 65536 or q) / 4
-				cs[k] = comps[byte(b, cat + i) + byte(b, cat + n + i) * 256 + 1]
-			end
-			for _, p in ipairs(want) do
-				local first, last, from = nil, nil, 1
-				local ok = true
-				for k = 1, cnt + 1 do
-					if k > cnt or (k > 1 and hs[k] - hs[k - 1] > FLOOR) then
-						-- the floor of surfaces from .. k - 1
-						if not p.z or (p.z >= hs[from] - p.ze and p.z <= hs[k - 1] + p.ze) then
-							if first then ok = false end
-							first, last = from, k - 1
+-- A recorded point can seed just one floor. The pack's cell directory gives its
+-- first surface and the preceding height; cells without points need no decoding.
+local function seedReader(t, cells, into)
+	local b, n = t.b, t.n
+	local tail = #b - 16
+	local dir = tail - 16*n - 5*16384
+	if dir < 16390 + 15*n + 4*#t.comps then return end
+	local expected = 16390 + 15*n + 4*#t.comps + 2*(u32(b,tail,1,1)+u32(b,tail+4,1,1))
+		+ 5*u32(b,tail+8,1,1) + 3*u32(b,tail+12,1,1)
+	if dir ~= expected then return end
+	local zat, cat = 16388, 16388 + 3*n
+	local cell, want = next(cells)
+	local point = 1
+	return function(stop)
+		while cell do
+			local cnt = cell >= 1 and cell <= 16384 and byte(b, 4 + cell) or 0
+			if cnt > 0 then
+				local a = dir + cell
+				local first = byte(b,a) + 256*byte(b,a+16384) + 65536*byte(b,a+32768)
+				if first < 1 or first+cnt-1 > n then return nil end
+				local before = byte(b,a+49152) + 256*byte(b,a+65536)
+				while point <= #want do
+					local p, q = want[point], before
+					local lo, prev, band, from, last
+					for k = first, first + cnt do
+						local h
+						if k < first + cnt then
+							q = (q + byte(b,zat+k) + byte(b,zat+n+k)*256) % 65536
+							h = (q >= 32768 and q-65536 or q) / 4
 						end
-						from = k
+						if prev and (not h or h-prev > FLOOR) then
+							if not p.z or (p.z >= lo-p.ze and p.z <= prev+p.ze) then
+								if from then from = nil; break end -- ambiguous floors
+								from, last = band, k-1
+							end
+							band = nil
+						end
+						if not band then band, lo = k, h end
+						prev = h
 					end
-				end
-				if ok and first then
-					for k = first, last do into[#into + 1] = cs[k] end
+					if from then
+						for k = from, last do into[#into+1] = t.comps[byte(b,cat+k) + 256*byte(b,cat+n+k) + 1] end
+					end
+					point = point + 1
+					if stop and debugprofilestop() >= stop then return false end
 				end
 			end
-		else
-			for _ = 1, cnt do
-				i = i + 1
-				q = (q + byte(b, zat + i) + byte(b, zat + n + i) * 256) % 65536
-			end
+			cell, want = next(cells, cell)
+			point = 1
+			if stop and cell and debugprofilestop() >= stop then return false end
 		end
-		if stop and c % 512 == 0 and c < 16384 and debugprofilestop() > stop then
-			job.c, job.i, job.q = c + 1, i, q
-			return false
-		end
+		return true
 	end
-	return true
 end
 
 local reaches = 0
@@ -261,7 +272,7 @@ function S.Reach(inst, points)
 	end
 	local handle = { id = reaches, got = {} }
 	local seeds, at, failed = {}, 1, false
-	local seeding -- the tile being read for its seeds (seedTile's job)
+	local seeding -- resumes at the next recorded point
 	local queue, head, lo -- the components come to, the one whose drops are read, the next of its drops
 	function handle.Step(ms)
 		if failed then return nil end
@@ -278,14 +289,20 @@ function S.Reach(inst, points)
 				if src == true then return false end
 				local t = src and unpackTile(src)
 				if t then
-					seeding = { t = t, c = 1, i = 0, q = 0 }
+					seeding = seedReader(t, tiles[order[at]], seeds)
+					if not seeding then failed = true; return nil end
 					-- (its bytes inflated: with a time to keep to, a call's whole work)
 					if ms then return false end
-				else
+				elseif src == false then -- a known empty tile cannot seed any floor
 					at = at + 1
+				else
+					failed = true
+					return nil
 				end
 			else
-				if not seedTile(seeding, tiles[order[at]], seeds, stop) then return false end
+				local done = seeding(stop)
+				if done == nil then failed = true; return nil end
+				if not done then return false end
 				seeding, at = nil, at + 1
 			end
 		end
@@ -325,7 +342,7 @@ function S.Reach(inst, points)
 			head, lo, read = head + 1, nil, read + 1
 			if stop and read % 64 == 0 and debugprofilestop() > stop then return false end
 		end
-		seeds, order = {}, {}
+		seeds, tiles, order = {}, {}, {}
 		return true
 	end
 	return handle

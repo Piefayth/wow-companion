@@ -1,0 +1,63 @@
+"""Walk mixed action/fact pages with the real Compendium layout, redraw and pad handlers."""
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_checklist_window import setup
+
+if __name__ == "__main__":
+    lua, _ = setup(17, plant=True)
+    lua.execute(r"""
+local C,p=HarvestChecklist,BOOKPAGE
+local u,n=C.BookUI,C.BookNav
+MOUSE=false; p:Show(); p:GetScript("OnShow")(p)
+C.BookMode(1); u.scroll:SetHeight(100)
+local items,pressed={},0
+local function facts(count)
+    for i=1,count do local id=#items+1
+        items[id]={key="fact:"..id,name="Plain fact "..id,right="A value"}
+    end
+end
+local function action(key)
+    items[#items+1]={key=key,name=key,act=function() pressed=pressed+1 end}
+end
+facts(8); action("first"); facts(15); action("second"); facts(10)
+C.BookM.of=function() return {items=items} end
+local ent=n:Top()
+ent.row,ent.cursor,u.restoreScroll=1,nil,0
+C.BookRedraw()
+assert(u.sel==0 and u.vscroll==0 and #u.stops==2,"opening page skipped leading material")
+local seen={}
+local function state()
+    if u.sel~=0 then
+        local slot=u.slotOf[u.sel]
+        assert(slot.top+slot.h>u.vscroll and slot.top<u.vscroll+u.viewH(),"focused action is offscreen")
+        seen[u.items[u.stops[u.sel]].key]=true
+    else
+        local before=pressed
+        p.pad.cross(); assert(pressed==before and not p.pad.crossButton(),"an invisible action could fire")
+    end
+end
+local function walk(dir,goal)
+    for i=1,200 do
+        if u.vscroll==goal then return end
+        local at,sel=u.vscroll,u.sel
+        p.pad.move(0,dir); state()
+        assert(u.vscroll~=at or u.sel~=sel,"d-pad stuck")
+        assert(math.abs(u.vscroll-at)<=u.viewH(),"skipped a screen of text")
+        local scroll, cursor=u.vscroll,u.sel
+        C.BookRedraw(); state()
+        assert(u.vscroll==scroll and u.sel==cursor,("refresh lost reading position: %d/%d -> %d/%d"):format(scroll,cursor,u.vscroll,u.sel))
+    end
+    error("never reached the edge")
+end
+walk(1,u.most()); assert(u.sel==0 and seen.first and seen.second)
+seen={}; walk(-1,0); assert(u.sel==0 and seen.first and seen.second)
+u.choose(1); local before=pressed
+u.setScroll(u.most()); assert(not u.padStop())
+p.pad.cross(); assert(pressed==before and not p.pad.crossButton(),"refresh/scroll could activate a clipped action")
+ent.row,ent.cursor,u.restoreScroll=0,nil,0
+items={}; facts(20); C.BookRedraw()
+assert(#u.stops==0)
+walk(1,u.most()); walk(-1,0)
+""")
+    print("Pad: leading, intervening, trailing and all-passive text readable both ways; no offscreen activation; redraw retains position.")

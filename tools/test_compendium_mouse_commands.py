@@ -1,0 +1,66 @@
+"""Exercise the Compendium's mouse commands on the actual page; never run a gameplay action."""
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_checklist_window import setup
+
+if __name__ == "__main__":
+    lua,_=setup(17,plant=True,claims=True)
+    lua.execute(r"""
+local c,p=HarvestChecklist,BOOKPAGE
+local u,n=c.BookUI,c.BookNav
+MOUSE=true
+p:Show(); p:GetScript("OnShow")(p)
+local function frames()
+    for i=1,120 do
+        for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
+        local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+    end
+end
+local function nofoot() assert(#p.pad.prompts()==0 and not p.pad.squareLabel() and not p.pad.crossButton(),"mouse pad action leaked") end
+local function fire(b,ev,...) b:GetScript(ev)(b,...) end
+local menu
+MenuUtil={CreateContextMenu=function(_,build)
+    menu={}
+    build(nil,{CreateButton=function(_,name,fn) menu[name]=fn end,CreateRadio=function() end})
+end}
+c.BookMode(#c.BookModes); frames(); nofoot()
+local field
+for _,r in pairs(u.painted) do if r.item.box then field=r end end
+assert(field)
+fire(field,"OnClick","LeftButton")
+local fx=c.BookStores().find
+fx.box:SetText("wolf"); fire(fx.box,"OnTextChanged")
+assert(u.clearFind:IsVisible() and u.clearFind:GetParent()==field)
+fire(u.clearFind,"OnClick"); fire(fx.box,"OnTextChanged"); fire(fx.box,"OnEnterPressed")
+assert(fx.query=="" and not u.clearFind:IsShown())
+c.BookMode(1); frames(); nofoot()
+u.shift:SetSize(270,100); u.lay(); u.drawShown()
+assert(not u.homeRoom and not u.preview:IsShown() and not u.previewTools:IsVisible())
+assert(u.expand:IsVisible(), "narrow list lost header expand")
+fire(u.expand,"OnClick"); assert(n:Top().place.kind=="map" and u.mini:IsVisible(),"narrow map failed")
+u.pop(); u.shift:SetSize(690,360); u.lay(); u.drawShown()
+local row
+for _,r in pairs(u.painted) do if r.item.e and r.item.map and r.item.placed then row=r; break end end
+assert(row); local original,map=row.item.e,row.item.map
+fire(row,"OnMouseDown","RightButton"); fire(row,"OnClick","RightButton"); local show=assert(menu["Show on map"])
+local old=row.item; row.item={key="unrelated"}; show(); assert(n:Top().place.kind~="map"); row.item=old
+fire(row,"OnMouseDown","RightButton"); fire(row,"OnClick","RightButton"); menu["Show on map"](); nofoot()
+assert(n:Top().place.map==map and u.mapChosen.e==original,"wrong expanded subject")
+c.BookRedraw(); assert(u.mapChosen.e==original)
+u.pop()
+u.push(c.BookPlaces.thing("npc:900")); frames(); nofoot()
+local b=u.rowPress
+assert(b:IsVisible() and b:GetParent().item.secure)
+local want=b:GetParent().item.secure
+fire(b,"OnMouseDown","LeftButton"); fire(b,"PreClick","LeftButton",false)
+assert(b:GetAttribute("macrotext1")==want)
+fire(b,"PostClick"); assert(not b:GetAttribute("macrotext1"))
+fire(b,"OnMouseDown","LeftButton"); fire(b,"OnLeave"); fire(b,"PreClick"); assert(not b:GetAttribute("macrotext1"))
+fire(b,"OnMouseDown","LeftButton"); local oldPage=n:Top()
+u.pop(); u.push(c.BookPlaces.thing("npc:8")); frames()
+fire(b,"PreClick"); assert(not b:GetAttribute("macrotext1"),"retargeted secure press")
+u.push(c.BookPlaces.chart(101)); nofoot()
+MOUSE=false; c.BookRedraw(); assert(#p.pad.prompts()>0,"pad legend gone"); MOUSE=true
+""")
+    print("Home/list/record/map/chart footer-free; search, stable map subject, cancelled/recycled/direct secure intent and controller legend passed.")

@@ -75,7 +75,7 @@ from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
-import items  # noqa: E402
+import itemdb  # noqa: E402
 import market  # noqa: E402
 
 BASE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
@@ -466,7 +466,9 @@ def sales_lua(cfg, now=None):
         out.append(f"[{item}] = {{ {cells} }},")
     out.append("}, hours = { " + ", ".join(f"{h:.1f}" for h in covered) + " } }")
     path = os.path.join(folder, "WowCompanion_Market", "Sales.lua")
-    write(path, "\n".join(out) + "\n" + api_lua(cfg, now))
+    from auction_catalogue import catalogue
+    api = api_lua(cfg, now)
+    write(path, "\n".join(out) + "\n" + api + catalogue(api, market.saved("WowCompanion_Market"), folder))
     return path, len(per)
 
 
@@ -711,13 +713,13 @@ def gone(wanted, house=None, hours=24):
     print(f"{house} ({hid}): the last {hours} h; a day = over the {covered:.1f} h of snapshot pairs spanning under "
           f"{LEAST['LONG'] // 3600} h (`demand`); the units below are of every pair")
     for w in wanted:
-        item = int(w) if w.isdigit() else (items.named(w) or [None])[0]
+        item = int(w) if w.isdigit() else (itemdb.named(w) or [None])[0]
         if item is None:
             print(f"== {w}: no item by that name")
             continue
         mine = [x for x in rows if x[5][1] == item]
         commodity = next((x[7] for x in mine if x[7] is not None), None)
-        print(f"== {items.name(item) or item} ({item})" + {True: ", a commodity", False: ", not a commodity (bought by pick)",
+        print(f"== {itemdb.name(item) or item} ({item})" + {True: ", a commodity", False: ", not a commodity (bought by pick)",
                                                        None: ""}[commodity])
         if not mine:
             print("   nothing left")

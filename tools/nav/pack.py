@@ -43,6 +43,9 @@ along u or v exactly when a step here says so.
               uint8 the ordinal of the surface landed on, in the cell of the sample landed on. A step goes both
               ways and is kept once, by the surface of its lower sample; a drop goes one way, kept by the surface
               it leaves.
+    directory  first surface (one-based, 3 planes) and preceding height (2 planes) per cell; then the
+              zero-based prefix offsets for u, v, drops and inside lists (4 planes each) per surface;
+              four little-endian uint32 totals (u, v, inside, drops).
 The map's part: reach (a byte a component: 2 walked to from a fixed place, 1 by a drop only, 0 not) and drops
 (pairs of uint32 as planes: a component a fall leaves, the one it lands in), each zlib then base64.
 Strings are zlib (C_EncodingUtil.DecompressString's) in base64 (DecodeBase64's).
@@ -107,13 +110,35 @@ def tile_bytes(cell, z, kind, comp, held, along_u, along_v, walks, falls):
         raise ValueError("more than 255 steps of a kind from one surface")
     if len(falls) and (falls[:, 3].min() < 1 or falls[:, 3].max() > 16):
         raise ValueError("a drop over more than 16 samples")
-    return b"".join([
+    return with_directory(b"".join([
         np.uint32(n).tobytes(), counts.astype(np.uint8).tobytes(), planes(dz, 2), kind.astype(np.uint8).tobytes(),
         planes(local, 2), np.uint16(len(comps)).tobytes(), planes(comps, 4), planes(held, 2), planes(_both(held, 0) ^ along_u, 2), planes(_both(held, 1) ^ along_v, 2)]
         + [c.astype(np.uint8).tobytes() for c in each]
         + [part for way, w in enumerate(over) for part in (w[:, 2].astype(np.uint8).tobytes(), _edge(w[:, 3], way).astype(np.uint8).tobytes())]
         + [pair[:, 1].astype(np.uint8).tobytes(), planes(both[:, 0], 2), planes(both[:, 1], 2),
-           (falls[:, 1] * 16 + falls[:, 3] - 1).astype(np.uint8).tobytes(), falls[:, 2].astype(np.uint8).tobytes(), falls[:, 4].astype(np.uint8).tobytes()])
+           (falls[:, 1] * 16 + falls[:, 3] - 1).astype(np.uint8).tobytes(), falls[:, 2].astype(np.uint8).tobytes(), falls[:, 4].astype(np.uint8).tobytes()]))
+
+
+def with_directory(body):
+    """Direct addresses for random access. Planes compress without building any indexes in Lua."""
+    n = int.from_bytes(body[:4], "little")
+    lengths = np.frombuffer(body, np.uint8, 16384, 4)
+    first = np.r_[0, np.cumsum(lengths, dtype=np.int64)]
+    if first[-1] != n:
+        raise ValueError("surface count mismatch")
+    dz = np.frombuffer(body, np.uint8, 2*n, 16388).reshape(2, n).astype(np.int64)
+    height = np.r_[0, np.cumsum(dz[0] + 256*dz[1])][first[:-1]]
+    at = 16388 + 5*n
+    at += 2 + 4*int.from_bytes(body[at:at+2], "little") + 6*n
+    counts = np.frombuffer(body, np.uint8, 4*n, at).reshape(4, n)
+    offsets = np.zeros((4, n+1), dtype=np.uint32)
+    np.cumsum(counts, axis=1, out=offsets[:, 1:])
+    u, v, inside, falls = map(int, offsets[:, -1])
+    if at + 4*n + 2*u + 2*v + 5*inside + 3*falls != len(body):
+        raise ValueError("edge count mismatch")
+    return b"".join([body, planes(first[:-1]+1, 4)[:3*16384], planes(height, 2),
+                     *(planes(offsets[i, :-1], 4) for i in (0, 1, 3, 2)),
+                     offsets[:, -1].astype("<u4").tobytes()])
 
 
 def unpack_tile(b):
@@ -150,8 +175,8 @@ def unpack_tile(b):
         walks.append(rows[spots > 0])
     count = int(each[3].sum())
     way, spot, ordinal = take(count), take(count), take(count)
-    if at != len(b):
-        raise ValueError("a tile's bytes do not end where its steps do")
+    if with_directory(b[:at]) != b:
+        raise ValueError("tile directory disagrees with its surface or step counts")
     falls = np.stack([np.repeat(np.arange(n), each[3]), way // 16, spot, way % 16 + 1, ordinal], 1)
     return np.repeat(np.arange(16384), counts), q / 4.0, kind, comps[local], held, along_u, along_v, np.concatenate(walks), falls
 
@@ -225,14 +250,53 @@ def sources(map_id, tiles, head):
     return out
 
 
+def site_index(map_id, tiles, root):
+    """Sample -> (surface heights, components) on the footing of fixed travel places.
+    Made from the same packed tiles as this map, after component renumbering. A moved
+    dock outside these samples simply goes through the ordinary terrain query."""
+    import math
+    from pathlib import Path
+    from lupa import lua51
+
+    lua = lua51.LuaRuntime(encoding="utf8")
+    lua.execute("WC={}")
+    folder = Path(root) / "WowCompanion_Travel"
+    for name in ("TravelData.lua", "Travel.lua"):
+        lua.execute((folder / name).read_bytes())
+    data = lua.globals().WC.Travel.Data
+    sites = list(data.nodes.values())
+    for tr in data.transports.values():
+        if tr.docks:
+            sites.extend(tr.docks.values())
+    groups = {}
+    for p in sites:
+        if p.c == map_id:
+            x, y = (math.floor(v / ((1600 / 3) / 512)) for v in (p.x, p.y))
+            groups.setdefault((31-y//512, 31-x//512), set()).add((x,y))
+    rows = []
+    for tile, samples in sorted(groups.items()):
+        src = tiles.get(tile)
+        if src:
+            cell, z, _, comp, held, *_ = unpack_tile(zlib.decompress(base64.b64decode(src)))
+        for x,y in sorted(samples):
+            c = (x//4 % 128)*128 + y//4 % 128
+            k = (x%4)*4 + y%4
+            floors = np.flatnonzero((cell == c) & ((held >> k) & 1)) if src else ()
+            values = ",".join("%g,%d" % (z[i],comp[i]) for i in floors)
+            rows.append("[%d]={%s}," % ((x+16384)*32768+y+16384,values))
+    return "WC.Travel.Maps[%d].sites={\n%s\n}\n" % (map_id, "\n".join(rows))
+
+
 def write(map_id, root):
     tiles, head = pack(*reach.joined(map_id))
+    out = sources(map_id, tiles, head)
+    name, body = out[addon(map_id)][1]
+    out[addon(map_id)][1] = name, body + site_index(map_id, tiles, root)
     for name in os.listdir(root):
         if name == addon(map_id) or name.startswith(addon(map_id) + "_"):
             for f in os.listdir(os.path.join(root, name)):
                 os.remove(os.path.join(root, name, f))
             os.rmdir(os.path.join(root, name))
-    out = sources(map_id, tiles, head)
     total = 0
     for name, files in out.items():
         os.makedirs(os.path.join(root, name))

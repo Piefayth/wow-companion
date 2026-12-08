@@ -12,6 +12,8 @@ Sources.lua
 Claims.lua
 ProfessionSpells.lua
 Encounters.lua
+Seed.lua
+SeedData.lua
 Checklist.lua
 Places.lua
 Creatures.lua

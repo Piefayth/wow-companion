@@ -1,0 +1,102 @@
+"""Exercise the actual HUD each frame. Optional argument: archived fieldlaps/.../poses.csv.
+
+The recording contains sampled bearings, not intermediate frames or altitude. Replay
+each recorded target as a held input and interpolate player facing on its shortest arc.
+This tests presentation, not whether a different solver would find more directions.
+"""
+import csv
+import math
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import test_arrow as ar
+import luagame
+
+L=luagame.runtime()
+ar.game(L)
+L.execute(Path(ar.ARROW).read_bytes())
+L.execute("""
+Fight=true;Player.speed=7
+Maps[3000]={name="lab",cont=1,north0=100,west0=200}
+WC.Has=function() return false end
+ARROW_FRAME.IsVisible=ARROW_FRAME.IsShown
+ARROW_FRAME.GetEffectiveAlpha=function(self) return self.alpha end
+local socket=Made[#Made]
+local function state()
+ for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then return v end end
+end
+function trip()
+ PROVIDED.aim(3000,0,0,'lap')
+ assert(not socket:IsShown() and not select(3,WC.Arrow.Display()))
+ state().way={k=1,path={{x=0,y=0}},c=1,ax=0,ay=0,left=0}
+ state().hadWalk=true
+end
+function draw(b,f,dt)
+ local w=state().way
+ w.x,w.y=b and math.cos(b)*20,b and math.sin(b)*20
+ w.hx,w.hy=w.x,w.y
+ Player.facing=f;ARROW_FRAME:OnUpdate(dt)
+ local _,m,a=WC.Arrow.Display()
+ assert(m=='route' and socket:IsShown() and ((a~=nil)==(b~=nil)))
+ return a
+end
+function replan()
+ state().way=nil; ARROW_FRAME:OnUpdate(1/60)
+ assert(socket:IsShown() and select(3,WC.Arrow.Display())==nil and WC.Arrow.At()==nil)
+end
+""")
+wrap=lambda x: math.remainder(x,2*math.pi)
+trip,draw=L.globals().trip,L.globals().draw
+for hz in (30,60,144):
+    trip();dt=1/hz
+    assert abs(draw(0,0,dt))<1e-10
+    for i in range(1,hz//2+1):
+        face=2.1 if i>2 else 0
+        assert abs(wrap(draw(math.pi,face,dt)+face+i*2*math.pi/hz))<1e-9
+    assert draw(None,1,dt) is None and abs(draw(.7,1,dt)+.3)<1e-10
+    assert abs(draw(.7,-2,dt)-2.7)<1e-10
+    trip();draw(math.radians(179),0,dt)
+    assert abs(wrap(draw(math.radians(-179),0,dt)-math.radians(-179)))<1e-10
+    L.globals().replan()
+print("PASS: shortest arc, half-turn <=0.5s, immediate facing, no stale hand across floor loss/replan/re-aim.")
+L.execute("""
+trip()
+local a;for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
+a.want=nil;a.run=7;a.swim=4.72
+local tries,finish=0,nil
+WC.Travel={Foot=function(f,c,x,y,z) f.n=z and 1 or 2; f.o=z and 0 or false;return f.o end}
+Harvest={Height=function(cb)
+ tries=tries+1
+ if tries==1 then return false,'busy' end
+ assert(not finish,'second height probe started');finish=cb;return true
+end}
+Fight=false
+for i=1,6 do ARROW_FRAME:OnUpdate(1/60) end
+assert(tries==2 and finish and a.way.ambiguous)
+finish(30)
+ARROW_FRAME:OnUpdate(1/60)
+assert(a.way.o==0 and not a.way.ambiguous and tries==2)
+Fight=true;WC.Travel=nil;Harvest=nil;PROVIDED.release()
+""")
+print("PASS: a busy height reader accepted one retry, no duplicate in-flight probe; ordinal zero recovered.")
+
+if len(sys.argv)>1:
+    with open(sys.argv[1],newline="",encoding="utf-8") as f: rows=list(csv.DictReader(f))
+    for hz in (30,60,144):
+        prev=None; old=[];new=[];gaps=0
+        for r in rows:
+            leg,t,f=int(r['leg']),float(r['seconds']),float(r['facing'])
+            a=float(r['companion_angle']) if r['companion_state']=='route' and r['companion_angle']!='-' else None
+            if r['companion_state']=='route' and a is None:gaps+=1
+            moving=float(r['speed'])>0 and r['polestar_state']=='travel' and r['polestar_angle']!='-'
+            if prev is None or leg!=prev[0]:trip();prev=None
+            span=t-prev[1] if prev else 1/hz
+            count=max(1,round(span*hz))
+            face0=prev[2] if prev else f
+            for j in range(1,count+1):
+                h=draw(None if a is None else a+f,face0+wrap(f-face0)*j/count,span/count)
+            if prev and moving and prev[5] and a is not None and prev[3] is not None and span<=.16 and abs(wrap(f-prev[2]))<=math.radians(10):
+                old.append(abs(math.degrees(wrap(a-prev[3]))))
+                new.append(abs(math.degrees(wrap(h-prev[4]))))
+            prev=(leg,t,f,a,h,moving)
+        print(f"{hz} Hz, {len(old)} matched intervals, >90 deg: {sum(i>90 for i in old)} -> {sum(i>90 for i in new)}; max {max(old):.1f} -> {max(new):.1f} deg; {gaps} absent sampled inputs left non-directional.")

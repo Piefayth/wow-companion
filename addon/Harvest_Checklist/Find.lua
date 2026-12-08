@@ -102,11 +102,12 @@ function F.Remove(ix, key)
 end
 
 -- entry key's fields now: { [field] = { text, ... } }, each field one of F.FIELDS
+local noTexts = {}
 function F.Set(ix, key, fields)
 	F.Remove(ix, key)
 	local e = { texts = {}, has = {} }
 	for _, field in ipairs(F.FIELDS) do
-		for _, text in ipairs(fields[field] or {}) do
+		for _, text in ipairs(fields[field] or noTexts) do
 			local words = F.Words(text)
 			if #words > 0 then
 				e.texts[#e.texts + 1] = { field = field, text = text, words = words }
@@ -122,6 +123,32 @@ function F.Set(ix, key, fields)
 		end
 	end
 	ix.entries[key] = e
+end
+
+-- The catalog belongs to the installed packs, not an account's journal. Build
+-- it once from the current inputs, and publish after the complete name pass.
+function F.Catalogue(ids, recipes, names, pace)
+	local ix = F.New()
+	local function put(key, name)
+		F.Set(ix, key, {name={name}})
+	end
+	for spell,r in pairs(recipes) do
+		put("recipe:"..spell,r[1])
+		for side=2,3 do for i=1,#r[side],2 do local id=r[side][i]; ids[id]=ids[id] or true end end
+		if pace then pace() end
+	end
+	for id,name in names do
+		local n=tonumber(id)
+		if ids[n] then put("item:"..id,name); ids[n]=nil end
+		if pace then pace() end
+	end
+	for id,source in pairs(ids) do
+		if source=="witnessed" then
+			put("item:"..id, "Item "..id)
+			if pace then pace() end
+		end
+	end
+	return ix
 end
 
 -- the keys of entries with a word that has prefix p: { [key] = true }

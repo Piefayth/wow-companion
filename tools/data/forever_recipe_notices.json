@@ -1,0 +1,70 @@
+{
+  "product": "wowf",
+  "source": "https://worldofwarcraft.blizzard.com/en-us/news/24315281",
+  "snapshot_sha256": "4a22bf03b3c1dd43351136fdca471013ef32b64aaad10b937daa9d238c464ca9",
+  "recipes": [
+    {
+      "spell": 6499,
+      "name": "Boiled Clams",
+      "date": "2026-11-23"
+    },
+    {
+      "spell": 6500,
+      "name": "Goblin Deviled Clams",
+      "date": "2026-11-23"
+    },
+    {
+      "spell": 6501,
+      "name": "Clam Chowder",
+      "date": "2026-11-23"
+    },
+    {
+      "spell": 7213,
+      "name": "Giant Clam Scorcho",
+      "date": "2026-11-23"
+    },
+    {
+      "spell": 20626,
+      "name": "Undermine Clam Chowder",
+      "date": "2026-11-23"
+    },
+    {
+      "spell": 1250158,
+      "name": "Clam Linguine",
+      "date": "2026-11-23"
+    },
+    {
+      "spell": 1266893,
+      "name": "SAF-T Tabs",
+      "date": "2026-12-01"
+    },
+    {
+      "spell": 1266906,
+      "name": "SAF-T Copper Bomb",
+      "date": "2026-12-01"
+    },
+    {
+      "spell": 12716,
+      "name": "Goblin Mortar",
+      "date": "2026-11-23"
+    },
+    {
+      "spell": 13240,
+      "name": "The Mortar: Reloaded",
+      "date": "2026-11-23",
+      "lesson": "Blizzard says this is learned with Goblin Mortar."
+    },
+    {
+      "spell": 9957,
+      "name": "Orcish War Leggings",
+      "date": "2026-11-17",
+      "lesson": "Blizzard says The Old Ways awards the recipe item; Sumi offers a replacement after completion."
+    },
+    {
+      "spell": 1294289,
+      "name": "Centaur Hoofwarmers",
+      "date": "2026-11-23",
+      "lesson": "Blizzard fixed learning from the pattern."
+    }
+  ]
+}

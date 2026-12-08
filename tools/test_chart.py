@@ -24,6 +24,38 @@ def main():
     lua.execute("WC = { Style = {} }")
     src = open(os.path.join(ROOT, "addon", "WowCompanion", "Chart.lua"), encoding="utf-8").read()
     lua.execute(src)
+    book = open(os.path.join(ROOT, "addon", "Harvest_Checklist", "BookTab.lua"), encoding="utf8").read()
+    lua.execute("MK={}; nav={Top=function() return top end}; money=tostring\n" +
+                book[book.index("function MK.priceVisit"):book.index("function MK.houses")])
+    lua.execute("""
+        local house, pending = "Horde", {}
+        WC.Market={Open=function() return house end}
+        WC.Trade={LookItem=function(id, done) pending[#pending+1]=done end}
+        local a={place={kind="thing",key="item:1"}}
+        local b={place={kind="thing",key="item:2"}}
+        top=a; MK.priceVisit(a); MK.priceVisit(a); MK.priceVisit(a,true)
+        assert(MK.visit.wait and #pending==1)
+        top=b; MK.priceVisit(b)
+        pending[1]({house=house,id=1,at=10,rows={{each=100}}})
+        assert(MK.visit.wait and MK.visit.id==2)
+        pending[2](nil,"timeout"); assert(not MK.visit.wait and MK.quoteWords(MK.visit)=="No current quote")
+        MK.priceVisit(b,true); assert(#pending==3)
+        pending[3]({house=house,id=2,at=11,full=true,total=0,rows={}})
+        assert(MK.quoteWords(MK.visit)=="None listed")
+        MK.priceVisit(b,true)
+        local look={id=2,at=12,house=house,rows={{each=30}},total=4}
+        pending[4](look); assert(MK.visit.look==look)
+        local reads={{t=9,low=20,gone=2}}
+        WC.ChartQuote(reads,look,"Neutral",2); WC.ChartQuote(reads,look,house,1); assert(#reads==1)
+        WC.ChartQuote(reads,look,house,2); WC.ChartQuote(reads,look,house,2)
+        assert(#reads==2 and reads[2].t==12 and reads[2].low==30 and reads[2].live and not reads[2].gone)
+        house=nil; MK.priceVisit(b); assert(not MK.visit and #pending==4)
+        house="Neutral"; MK.priceVisit(b);pending[5](look);assert(not MK.visit.look)
+        house=nil; MK.house=function() return "Horde" end;top={place={kind="chart",item=2}}
+        MK.priceVisit(top);assert(top.place.house=="Horde")
+        house="Neutral";MK.priceVisit(top);assert(not MK.visit and #pending==5)
+        top.place.house=house;MK.priceVisit(top);assert(MK.visit.wait and #pending==6)
+    """)
     layout = lua.eval("WC.ChartLayout")
     problems = []
     # an axis label is a number and one of the game's own coin letters, never a made-up unit ("12kg"

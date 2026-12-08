@@ -13,56 +13,107 @@ T.Sizes(C.Map)
 T.Floor(function(map, x, y) return C.Ground(map, x, y, 1) end)
 -- what Harvest's records say of where creatures stood: the Compendium's places (T.Places) read them
 function C.Facts() return facts end
+function C.RestorePlaces(f, ev, serial)
+	facts = f
+	T.RestoreEvents(ev, serial)
+end
 C.OnRecord(function(rec, time, _, reach, scope, events) T.Add(facts, rec, time, scope, reach, events) end, T.KINDS)
 
--- A creature's name as the game's own cache has it (the tooltip of its unit link), else EG Link's
--- players' record of it (Claims.lua), else its ID; a name found is kept, and one not found is not looked up
--- again for RETRY seconds (a list drawn twice a second asked the tooltip for every unnamed row).
--- Its title is the same tooltip's second line ("Stable Master", "Leatherworking Supplies": this
--- client's creature cache holds one for 59 of 62 vendors seen, the critique's sixth round; read
--- as Questie reads it, player/research/data-harvest/fields.md; unconfirmed in game): a plain line
--- (the tooltip's line type None), never the level line (the game's own TOOLTIP_UNIT_LEVEL words).
--- What the game or a player's record says of the creature, never a database's.
-local names, titles = {}, {}
-local own = {} -- id -> true: its name is the game's own (its tooltip), not a player's record
-local missed = {} -- id -> the server's time a lookup last found no name: asked again after RETRY
-local RETRY = 5
-local LEVEL = type(TOOLTIP_UNIT_LEVEL) == "string" and TOOLTIP_UNIT_LEVEL:match("^(.-)%%") or "Level"
--- a line of the creature's tooltip (Game.lua's: its text nil when hidden or empty) as a title: a
--- plain line (type 0 or none), never the level line
-local function plainLine(line)
-	local text = line and line.text
-	if not text or (line.type and line.type ~= 0) then return nil end
-	if LEVEL ~= "" and text:sub(1, #LEVEL) == LEVEL then return nil end
-	return text
+-- Only a tooltip can supply a game name. Packed labels are display fallbacks
+-- read separately, never a successful tooltip lookup or a target macro's name.
+local records, instances, waiting = {}, {}, {}
+local indexed, revision, scheduled, cursor, remaining, limit = {}, 0, 0, 1, 0, 0
+local refresh
+-- Without a handle the game cannot identify a late tooltip. Keep only these
+-- incomplete reads in a FIFO; one retry per five seconds, not a sweep.
+local head, tail, due
+local function retry()
+	local delay=due-GetTime()
+	if delay>0 then C_Timer.After(delay,retry); return end
+	due=nil
+	local r=head
+	if r then waiting[r]=true; WC.Background(refresh) end
 end
--- a name the game hides (in a battleground or an instance) is not known yet: asked again after RETRY
-local function look(id)
-	if names[id] then return true end
-	if missed[id] and GetServerTime() - missed[id] < RETRY then return false end
-	local lines = R.CreatureTooltip(id)
-	local name = lines[1] and lines[1].text
-	if name then
-		names[id], titles[id], own[id] = name, plainLine(lines[2]) or false, true
-		return true
+local function read(r)
+	local seen=r.revision~=nil
+	local n,t,h,complete=R.CreatureIdentity(r.id)
+	local changed=n~=r.name or t~=r.title
+	if r.handle then instances[r.handle]=nil end
+	if h then instances[h]=r end
+	r.name,r.title,r.handle,r.revision,r.complete=n,t,h,revision,complete
+	waiting[r]=nil
+	if r==head or r.prev then
+		if r.prev then r.prev.after=r.after else head=r.after end
+		if r.after then r.after.prev=r.prev else tail=r.prev end
+		r.prev,r.after=nil,nil
 	end
-	local c = C.Claims.Npc(id)
-	name = c and c.name
-	if name then
-		names[id] = name
-		return true
+	if not h and not complete then
+		if tail then tail.after=r else head=r end
+		r.prev,tail=tail,r
 	end
-	missed[id] = GetServerTime()
-	return false
+	if head and not due then due=GetTime()+5; C_Timer.After(5,retry) end
+	if seen and changed then C.NpcChanged(r.id) end
 end
-function C.NpcName(id)
-	return look(id) and names[id] or "Creature " .. id
+local function record(id)
+	local r=records[id]
+	if not r then r={id=id}; records[id]=r end
+	if r.revision~=revision or waiting[r] then read(r) end
+	return r
 end
--- whether the game has named it (C.NpcName's words are then its name, not a stand-in)
-function C.NpcNamed(id) return look(id) end
--- its name as this game's client has it (its tooltip), never a player's record of it; nil while unknown
-function C.NpcGameName(id) return look(id) and own[id] and names[id] or nil end
--- its title as the game gives it; nil with none (or none known yet)
-function C.NpcTitle(id)
-	return look(id) and titles[id] or nil
+-- A general notification has no NPC key. Direct consumers validate on demand.
+-- Only an actual text query needs to validate the index: a former nonmatch
+-- can now match. Keep its cursor across invalidations and bound the pass to
+-- the preexisting subscriptions. Newly indexed rows already read this revision.
+function C.NpcIndexReady()
+	if scheduled~=revision then
+		limit=#indexed; remaining=limit; scheduled=revision
+		if limit>0 then cursor=(cursor-1)%limit+1; WC.Background(refresh) end
+	end
+	return remaining==0
+end
+refresh=function(deadline)
+	repeat
+		local r=next(waiting)
+		if r then read(r)
+		elseif remaining>0 then
+			r=indexed[cursor]; cursor=cursor%limit+1; remaining=remaining-1
+			if r.revision~=revision then read(r) end
+		else return true end
+	until debugprofilestop()>=deadline
+end
+function C.NpcUpdate(event,arg)
+	local r
+	if event=="TOOLTIP_DATA_UPDATE" then
+		local h=R.TooltipUpdate(arg)
+		if h==true then
+			revision=revision+1
+			if C.BookFind.asked() then C.NpcIndexReady() end
+			return
+		end
+		r=instances[h]
+	else
+		r=records[R.UnitNpc(arg)]
+		if event=="NAME_PLATE_UNIT_ADDED" and r and r.complete then return end
+	end
+	if r and not waiting[r] then waiting[r]=true; WC.Background(refresh) end
+end
+function C.NpcLabel(id,claim,knownOnly)
+	local r=records[id]
+	if r or not knownOnly then
+		local n=record(id).name
+		if n then return n end
+	end
+	claim=claim or C.Claims.Npc(id)
+	return claim and claim.name
+end
+function C.NpcName(id) return C.NpcLabel(id) or "Creature "..id end
+function C.NpcNamed(id) return C.NpcLabel(id) ~= nil end
+function C.NpcGameName(id) return record(id).name end
+function C.NpcTitle(id) return record(id).title end
+-- Search subscribes only rows it indexes, not the rest of the packed bestiary.
+function C.NpcFields(id,claim)
+	local r=record(id)
+	if not r.indexed then r.indexed=true; indexed[#indexed+1]=r end
+	claim=claim or C.Claims.Npc(id)
+	return r.name or (claim and claim.name), r.title or (claim and claim.title)
 end

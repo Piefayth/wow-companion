@@ -1,0 +1,148 @@
+"""Compendium quote timelines on the real item page and History; simulated read-only house."""
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_checklist_window as window
+
+
+def world():
+    # The widget fixture normally drops bus registrations. Retain this tab's actual handlers.
+    game = window.GAME
+    try:
+        window.GAME += """
+        EVENTS={}
+        local module=WC.Module
+        WC.Module=function(name,...)
+            if name=="Compendium" then return {On=function(_,msg,fn) EVENTS[msg]=fn end} end
+            return module(name,...)
+        end
+        """
+        lua, _ = window.setup(17, plant=True)
+    finally:
+        window.GAME = game
+    lua.execute(r"""
+C,p=HarvestChecklist,BOOKPAGE
+u,n,MK=C.BookUI,C.BookNav,C.BookM.market
+HOUSE, pending, archived = "Horde", {}, {}
+WC.Market.Open=function() return HOUSE end
+WC.Trade={LookItem=function(id,done) pending[#pending+1]={id=id, house=HOUSE, done=done} end}
+WC.Market.Series=function(h,id) return h=="Horde" and id==102 and archived or {} end
+WC.Companion.CanOpen=function(to) return to=="buy" end
+p:Show(); p:GetScript("OnShow")(p)
+function item(id) u.push(C.BookPlaces.thing("item:"..id)) end
+function row(key)
+    for i,r in ipairs(u.items) do if r.key==key then return r,u.slots[i] end end
+end
+function shape()
+    local rows={}
+    for i,r in ipairs(u.items) do rows[i]=r.key.."@"..u.slots[i].top..":"..u.slots[i].h end
+    return table.concat(rows," ")
+end
+function answer(req,at,each,total,full)
+    req.done({id=req.id, house=req.house, at=at, full=full,total=total,
+        rows=each and {{each=each,units=total}} or {}})
+end
+function chart(id) u.push(C.BookPlaces.chart(id,HOUSE)) end
+local plot=u.chart.Plot
+function u.chart:Plot(reads,line,cursor,...)
+    actual,point=reads,cursor
+    return plot(self,reads,line,cursor,...)
+end
+""")
+    return lua
+
+
+if __name__ == "__main__":
+    for mouse, width in ((False,360),(True,360),(False,560),(True,760)):
+        lua=world()
+        lua.globals().MOUSE, lua.globals().WIDTH=mouse,width
+        lua.execute(r"""
+u.shift:SetSize(WIDTH,360);u.lay()
+item(101); item(102); local req=pending[#pending]
+assert(#pending==2 and req.id==102)
+local fixed=shape()
+if not MOUSE then local _,s=row("price:history"); u.choose(s.stop) end
+local function stable()
+    C.BookRedraw(); assert(shape()==fixed,"quote moved item rows")
+    if not MOUSE then assert(u.items[u.stops[u.sel]].key=="price:history","completion stole selection") end
+end
+answer(pending[1],NOW,99,1,true); stable()
+assert(MK.visit.wait and not MK.visit.look)
+local function state(words)
+    local r,s=row("price:quote"); assert(r and r.note==words and not s.stop,words)
+    assert(row("price:history").go.item==102 and row("price:now").go.arg==102)
+end
+state("Reading listings")
+local t=NOW; answer(req,t,25,6,true); stable();state("25c each")
+local stamp="Checked "..date("%b %d, %H:%M:%S",t)
+assert(row("head:Price").right==stamp)
+assert(u.facts[1]:GetText()==stamp..": 25c each")
+local reload=row("price:refresh").act
+reload();stable();state("Reading listings");assert(not row("price:refresh").act)
+assert(#pending==3); local changed=pending[3]
+reload();assert(#pending==3,"old action reissued request")
+changed.done(nil,"timeout");stable();state("No current quote")
+assert(row("head:Price").right~=stamp)
+local function retry() row("price:refresh").act();return pending[#pending] end
+answer(retry(),t,nil,0,true);stable();state("None listed")
+answer(retry(),t,nil,nil,true);stable();state("No buyout seen")
+answer(retry(),t,nil,0,false);stable();state("No buyout seen")
+answer(retry(),t,nil,4,true);stable();state("No buyout")
+retry().done({id=102,house=HOUSE,at=t,total=0,partial=true,rows={}});stable();state("No current quote")
+local abandoned=retry();chart(102)
+answer(abandoned,t,90,1,true); assert(MK.visit.wait)
+local latest=pending[#pending]
+archived[1]={taken=t,low=80,gone=5}
+answer(latest,t,35,3,true);C.BookRedraw()
+assert(u.facts[1]:GetText()==stamp..": 35c each",u.facts[1]:GetText())
+assert(#actual==2 and actual[1].low==80 and actual[2].low==35 and actual[2].live)
+assert(not actual[2].gone and #archived==1 and archived[1].gone==5 and not archived[1].live)
+local lay=WC.ChartLayout(actual,t-50,t+50,nil,200,120,28)
+local last=actual[2]
+WC.ChartQuote(actual,MK.visit.look,HOUSE,102)
+assert(#actual==2 and actual[2]==last,"duplicate same second/price")
+assert(#lay.dots==2 and lay.dots[1].x==lay.dots[2].x and lay.dots[1].y~=lay.dots[2].y and #lay.bars==1)
+local stats=u.facts[MOUSE and 2 or 3]:GetText()
+assert(stats:match("low 80c") and stats:match("high 80c") and stats:match("1 read$"),stats)
+if MOUSE then
+    local plot
+    for _,frame in ipairs(FRAMES) do
+        if frame:GetParent()==u.chart and frame:GetScript("OnSizeChanged") then plot=frame;break end
+    end
+    plot:SetSize(200,120)
+    local pointed,x,y
+    GetCursorPosition=function() return x,y end
+    u.chart:Inspect(function(_,r) pointed=r end)
+    u.chart:Plot(actual,nil,nil,100,t+50,false)
+    for i,d in ipairs(lay.dots) do
+        x,y=plot:GetLeft()+d.x,plot:GetBottom()+d.y
+        plot:GetScript("OnEnter")(plot)
+        assert(pointed==actual[i],"same-second tooltip hit the other price")
+    end
+else
+    n:Top().read=2;C.BookRedraw()
+    assert(point==actual[2] and u.facts[2]:GetText():match("^Listing buyout"))
+    n:Top().read=1;C.BookRedraw()
+    assert(point==actual[1] and u.facts[2]:GetText():find("5 left",1,true))
+end
+-- The market changed after our check. A redraw is not another observation.
+local count=#pending
+NOW=NOW+86400
+archived[2]={taken=NOW,low=91,gone=0}
+for _,event in ipairs({"MARKET_SCAN","AH_BOUGHT","AUCTION_POSTED"}) do
+    if event=="MARKET_SCAN" then EVENTS[event]({house=HOUSE,taken=NOW})
+    elseif event=="AH_BOUGHT" then EVENTS[event](102,1)
+    else EVENTS[event](77,102,1,2) end
+    C.BookRedraw()
+    assert(u.facts[1]:GetText()==stamp..": 35c each" and #pending==count)
+    assert(#actual==2 and actual[#actual].low==91)
+end
+-- Explicit refresh, house switch, then late answers; neither a check nor navigation buys.
+MK.priceVisit(n:Top(),true);local old=pending[#pending]
+n:Top().place.house="Neutral";C.BookRedraw();assert(not MK.visit)
+HOUSE="Neutral";C.BookRedraw();local other=pending[#pending]
+answer(old,NOW,3,1,true);assert(MK.visit.wait)
+answer(other,NOW,48,1,true);C.BookRedraw()
+assert(#actual==1 and actual[1].low==48 and u.facts[1]:GetText():match("48c each$"))
+""")
+    print("Dated quote, equal-time points, fixed item rows, partial/empty/error, late selection/house: passed.")

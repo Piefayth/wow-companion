@@ -14,8 +14,8 @@ Cache/ADB/<locale>/DBCache.bin (`hotfixes`), each row in its table's layout for 
 https://github.com/wowdev/WoWDBDefs at the commit DBD_COMMIT pins, fetched once a table into
 gamedata\\dbd\\<commit>\\; a version no layout there names stops, and the pin is moved by hand).
 
-Items are tools/items.py's: `table` refuses an item table (Item, ItemSparse, any Item*) to every
-caller but items.py, so every item question goes there. Crafts are tools/recipes.py's.
+Items are tools/itemdb.py's: `table` refuses an item table (Item, ItemSparse, any Item*) to every
+caller but itemdb.py, so every item question goes there. Crafts are tools/recipes.py's.
 
 What the client does not hold is the server's: which NPC trains, sells or drops a thing.
 Those come from what was seen: Harvest's journal (tools/harvest.py), other players' records
@@ -55,13 +55,30 @@ def game_build():
         return json.loads(get("https://wago.tools/api/builds"))["wowf"][0]["version"]
 
 
+def bake_build():
+    """A published catalog targets an active installed wowf build, never a remote latest."""
+    path = os.path.join(os.path.dirname(game.need()), ".build.info")
+    with open(path, encoding="utf-8-sig") as f:
+        keys = [c.partition("!")[0] for c in next(f).rstrip().split("|")]
+        rows = [dict(zip(keys, line.rstrip().split("|"))) for line in f]
+    active = {r["Version"] for r in rows if r.get("Product") == "wowf" and r.get("Active") == "1"}
+    with open(os.path.join(HOME, "character.txt"), encoding="utf8") as f:
+        m = re.search(r"client (\d+\.\d+\.\d+) build (\d+)", f.read(400))
+    if not m or active != {".".join(m.groups())}:
+        raise ValueError(f"Forever install and game export disagree: {active}, {m and m.groups()}")
+    target = active.pop()
+    if BUILD and BUILD != target:
+        raise ValueError(f"Already loaded tables for {BUILD}, not {target}")
+    return target
+
+
 BUILD = None
 
 
 def table(name, locale=None):
     """A client table's rows; locale ("koKR"...) its text in that language, else enUS. An item table
-    is items.py's alone (its caller's file is asked)."""
-    if name.startswith("Item") and os.path.basename(sys._getframe(1).f_globals.get("__file__", "")) != "items.py":
+    is itemdb.py's alone (its caller's file is asked)."""
+    if name.startswith("Item") and os.path.basename(sys._getframe(1).f_globals.get("__file__", "")) != "itemdb.py":
         raise PermissionError("%s is an item table: ask tools/items.py" % name)
     global BUILD
     BUILD = BUILD or game_build()

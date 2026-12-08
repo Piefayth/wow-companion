@@ -240,11 +240,16 @@ refresh = function()
 		local text = ("%s%s  %ds"):format(doing, dots, WC.Jobs.Age(entry.since))
 		local status = model:WorkStatus(view)
 		if status then text = WORDS[status] end
+		local label = WC.Companion.engineLabel and WC.Companion.engineLabel(view) or "Claude"
 		if not live then
-			live = transcript0:AddLive("|cffffd100Claude|r" .. stamp, text)
-			live.slot, live.ids = view, {}
+			live = transcript0:AddLive("|cffffd100" .. label .. "|r" .. stamp, text)
+			live.slot, live.ids, live.label = view, {}, label
 			transcript0.live = live
 		else
+			if live.label ~= label and live.head and live.head.fs then
+				live.label = label
+				live.head.fs:SetText("|cffffd100" .. label .. "|r" .. stamp)
+			end
 			live.line.fs:SetText(text)
 		end
 		live.held = live.held or {}
@@ -487,8 +492,9 @@ end)
 local function chatParts(offered, focused, menu)
 	local parts = {}
 	if offered then parts[#parts + 1] = { "PADLSTICK", WC.Offer.Waiting(), button = WC.Offer.BUTTON } end
-	if focused and newest() then parts[#parts + 1] = { "PAD3", "Cancel newest", button = "WCJobsCancelKey" } end
-	if menu then parts[#parts + 1] = { "PAD4", "Menu", button = WC.ConvMenu.BUTTON } end
+	-- with the mouse, messages have inline cancel/send icons and conversation names right-click for the menu
+	if focused and newest() then parts[#parts + 1] = { "PAD3", "Cancel newest", button = "WCJobsCancelKey", shown = true } end
+	if menu then parts[#parts + 1] = { "PAD4", "Menu", button = WC.ConvMenu.BUTTON, shown = true } end
 	return parts
 end
 keysUpdate = function()
@@ -534,10 +540,8 @@ keysUpdate = function()
 		WC.Window.Foot(window, WC.Window.FootFor(window, mouse and parts or {}))
 		if mouse then parts = {} end
 		local legend = window.jobsLegend
-		-- its room: the foot strip from the context's words (the Chat tab's, at the left) to
-		-- the size grip
-		local context = window.contextText
-		local taken = context and context:IsShown() and (context:GetStringWidth() + 16) or 0
+		local meters = window.usageMeters
+		local taken = meters and meters:IsShown() and (meters:GetWidth() + 4) or 0
 		local room = window:GetWidth() - 37 - (WC.Style.HEAD_PAD + 6) - taken
 		legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, room)))
 		legend.foot:SetShown(#parts > 0)

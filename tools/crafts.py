@@ -50,7 +50,7 @@ import auctions  # noqa: E402
 import farm  # noqa: E402
 import game  # noqa: E402
 import harvest  # noqa: E402
-import items  # noqa: E402
+import itemdb  # noqa: E402
 import market  # noqa: E402
 import recipes  # noqa: E402
 
@@ -102,7 +102,7 @@ def reagent_cost(reagents, book, shops):
             total, price, where = None, None, "?"
         if total is not None:
             total += price
-        parts.append("%s x%g %s%s" % (items.name(item) or item, n, "" if price is None else game.money(price) + " ", where))
+        parts.append("%s x%g %s%s" % (itemdb.name(item) or item, n, "" if price is None else game.money(price) + " ", where))
     return total, "; ".join(parts)
 
 
@@ -164,14 +164,14 @@ def rows(house):
 def row_of(c, book, dem, covered, shops, trainers, cut):
     """A craft's row: gamedata's craft priced on book {item: [(each, units)]}, its product's
     demand from dem (`demand`) over `covered` hours, vendors' shops (`vendors`), the house's cut."""
-    how = ["item %s (%s)" % (i, items.name(i) or "?") for i in c["taught"]]
+    how = ["item %s (%s)" % (i, itemdb.name(i) or "?") for i in c["taught"]]
     taught = [(npc, t[int(c["spell"])]["rank"]) for npc, t in sorted(trainers.items()) if int(c["spell"]) in t]
     how += ["trainer npc %d (rank %s)" % t for t in taught]
     ranks = [rank for _, rank in taught if rank is not None]
     if c["acquire"] == "1":
         how.append("with the profession")
     if c["used"]:
-        how.append("using item %s (%s)" % (c["used"], items.name(c["used"]) or "?"))
+        how.append("using item %s (%s)" % (c["used"], itemdb.name(c["used"]) or "?"))
     cost, inputs = reagent_cost(c["reagents"], book, shops)
     row = dict(spell=c["spell"], name=c["name"], skill=c["skill"] or ("item" if c["used"] else ""),
                used=c["used"], learn=c["learn"] if c["learn"] is not None else min(ranks, default=None), yellow=c["yellow"], grey=c["grey"], how="; ".join(how) or "none seen",
@@ -180,7 +180,7 @@ def row_of(c, book, dem, covered, shops, trainers, cut):
     if c["makes"]:
         (item, qty), = c["makes"]
         lv = book.get(int(item), [])
-        row.update(makes=item, makes_name=items.name(item) or "?", qty=qty,
+        row.update(makes=item, makes_name=itemdb.name(item) or "?", qty=qty,
                    out_floor_copper=lv[0][0] if lv else None, out_listed=sum(n for _, n in lv),
                    **auctions.demand_row(dem.get(int(item)), covered))
         if cost is not None and lv:

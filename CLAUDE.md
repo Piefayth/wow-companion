@@ -77,6 +77,7 @@ The PC side:
 - `crates/setup`: the setup window: hardware, speech models, Python packages, auction data, start with Windows (`crates/setup/src/main.rs`)
 - `src/main.rs`: the module list and `main`, which hands every command to `commands.rs`
 - `src/run.rs`: `run`, the companion itself: the list of what it starts, in order
+- `src/usage.rs`: periodic context and account-quota usage snapshots sent to the chat footer
 - `src/companion.rs`: the `Companion` every request is begun through: the conversations' sessions, a request's thread
 - `src/takeover.rs`: taking over from the last companion: the ledger opened, its runs followed, what serves the game started
 - `src/voice_events.rs`: the voice loop's events turned into jobs and messages, never waiting on a request

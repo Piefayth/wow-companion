@@ -404,14 +404,21 @@ function G.Shape(cons, x, y, r, pace)
 	local need = math.max(math.floor((x + r) / S) - i0, math.floor((y + r) / S) - j0) + 1
 	local size = 1
 	while size < need do size = size * 2 end
-	local spans, n = {}, 0
+	-- Children visit the left half before the right half of each row.
+	-- Emit final runs directly; these spans are already ordered and disjoint.
+	local rows, lo, hi, count, n = {}, nil, nil, 0, 0
 	local function add(j, a, b)
-		local row = spans[j]
+		local row = rows[j]
 		if not row then
-			row = {}
-			spans[j] = row
+			rows[j] = { a, b }
+			if not lo or j < lo then lo = j end
+			if not hi or j > hi then hi = j end
+		elseif row[#row] + 1 == a then
+			row[#row] = b
+		else
+			row[#row + 1], row[#row + 2] = a, b
 		end
-		row[#row + 1] = { a, b }
+		count = count + b - a + 1
 	end
 	local function go(ci, cj, cs, part)
 		if pace then
@@ -436,14 +443,6 @@ function G.Shape(cons, x, y, r, pace)
 		go(ci + h, cj + h, h, inner)
 	end
 	go(i0, j0, size, cons)
-	local rows, lo, hi, count = {}, nil, nil, 0
-	for j, row in pairs(spans) do
-		local r = runs(row)
-		rows[j] = r
-		for k = 1, #r, 2 do count = count + r[k + 1] - r[k] + 1 end
-		if not lo or j < lo then lo = j end
-		if not hi or j > hi then hi = j end
-	end
 	if count == 0 then return nil end
 	return { step = S, rows = rows, j0 = lo, j1 = hi, n = count }
 end
@@ -1057,67 +1056,64 @@ function G.Tiles(m, top, left, fn)
 	end
 end
 
--- What one tile of the walking maps holds in map m's cells (its top left at world top, left):
--- s its C * C cells of cs yards, a byte each (Sources.Ground: 1 ground, 2 water swum, 3 none a
--- walk from where players are gets to), cell i along x and j along y from the tile's corner x0,
--- y0 at byte i * C + j + 1, and spread a byte each, the yards between its highest and lowest
--- surface. into.ground[cell], into.water[cell], into.missed[cell] = true for each cell of m a
--- tile cell of value 1, 2 or 3 overlaps, and into.levels[cell] = true for each one a ground or
--- water cell whose surfaces lie more than level yards apart overlaps. With floors ({ [byte] =
--- { z, ... } }: those surfaces' heights, when the walking maps give them), each such surface is
--- a level's patch in into.floors[cell] for each cell it overlaps: { e, s (its middle, yards east
--- and south of m's top left), z, r (half its diagonal) }, one table shared by those cells.
--- With own(east, south) (yards from m's top left; nil: the point is m's own ground, else the map
--- the game puts it on, C_Map.GetMapInfoAtPosition's, false for none), a tile cell whose middle
--- is another map's is none of m's: standing there the player is on that map, so m's path never
--- walks it. It puts into.elsewhere[cell] = that map (or false) in each cell it overlaps instead.
-local VALUES = "[\1\2\3]"
-function G.Ground(m, top, left, s, x0, y0, cs, C, spread, level, into, floors, own)
-	local rows, cols = {}, {}
-	for k = 0, C - 1 do
-		local v1, u1 = top - x0 - k * cs, left - y0 - k * cs
-		rows[2 * k + 1], rows[2 * k + 2] = span(v1 - cs, v1, m.h)
-		cols[2 * k + 1], cols[2 * k + 2] = span(u1 - cs, u1, m.w)
+-- Fold every overlapping tile sample into the displayed cell: best local class (1 ground,
+-- 2 water, 3 unreachable), otherwise its first foreign owner (false = no map). Only a
+-- local sample can improve the rank, establish stacked levels, or contribute floor patches.
+-- Ask for its owner once, at the first overlap where either answer could change the result.
+local SAMPLES = "()[\1\2\3]"
+function G.Ground(m, top, left, s, x0, y0, cs, C, spread, level, into, floors, own, pause)
+	local first, last, east = {}, {}, {}
+	for j = 1, C do
+		local u = left - y0 - (j - 1) * cs
+		first[j], last[j] = span(u - cs, u, m.w)
+		east[j] = left - y0 - (j - 0.5) * cs
 	end
-	local p = s:find(VALUES)
-	while p do
-		local i = math.floor((p - 1) / C)
-		local j = p - 1 - i * C
-		local r0, c0 = rows[2 * i + 1], cols[2 * j + 1]
-		local away
-		if r0 and c0 and own then away = own(left - y0 - (j + 0.5) * cs, top - x0 - (i + 0.5) * cs) end
-		if away ~= nil then
-			into.elsewhere = into.elsewhere or {}
-			for row = r0, rows[2 * i + 2] do
-				for col = c0, cols[2 * j + 2] do
-					local cell = row * m.cols + col
-					if into.elsewhere[cell] == nil then into.elsewhere[cell] = away end
-				end
-			end
-		elseif r0 and c0 then
+	local width, best, elsewhere, levels = m.cols, into.best, into.elsewhere, into.levels
+	local base, r0, r1, south = -C
+	for p in s:gmatch(SAMPLES) do
+		if p > base + C then
+			pause()
+			local i = math.floor((p - 1) / C)
+			base = i * C
+			local v = top - x0 - i * cs
+			r0, r1 = span(v - cs, v, m.h)
+			if r0 then r0, r1 = r0 * width, r1 * width end
+			south = top - x0 - (i + 0.5) * cs
+		end
+		local j = p - base
+		if r0 and first[j] then
 			local v = s:byte(p)
-			local set = v == 1 and into.ground or v == 2 and into.water or into.missed
 			local high = v ~= 3 and spread:byte(p) > level
-			local patches = {}
-			if high and floors and floors[p] then
-				for _, z in ipairs(floors[p]) do
-					patches[#patches + 1] = { e = left - y0 - (j + 0.5) * cs, s = top - x0 - (i + 0.5) * cs, z = z, r = cs / math.sqrt(2) }
+			local heights = high and floors and floors[p]
+			local known, away = not own
+			for row = r0, r1, width do
+				for cell = row + first[j], row + last[j] do
+					local rank = best[cell]
+					if not rank or v < rank or (high and not levels[cell]) or (heights and heights[1]) then
+						if not known then away = own(east[j], south); known = true end
+						if away == nil then
+							if not rank or v < rank then best[cell], elsewhere[cell] = v, nil end
+							if high then levels[cell] = true end
+						elseif not rank and elsewhere[cell] == nil then
+							elsewhere[cell] = away
+						end
+					end
 				end
 			end
-			if #patches > 0 then into.floors = into.floors or {} end
-			for row = r0, rows[2 * i + 2] do
-				for col = c0, cols[2 * j + 2] do
-					local cell = row * m.cols + col
-					set[cell] = true
-					if high then into.levels[cell] = true end
-					for _, patch in ipairs(patches) do
-						into.floors[cell] = into.floors[cell] or {}
-						table.insert(into.floors[cell], patch)
+			if known and away == nil and heights then
+				for _, z in ipairs(heights) do
+					local patch = { e = east[j], s = south, z = z, r = cs / math.sqrt(2) }
+					into.floors = into.floors or {}
+					for row = r0, r1, width do
+						for cell = row + first[j], row + last[j] do
+							local list = into.floors[cell] or {}
+							into.floors[cell] = list
+							list[#list + 1] = patch
+						end
 					end
 				end
 			end
 		end
-		p = s:find(VALUES, p + 1)
 	end
 end
 -- Whether the path's point x, y (thousandths of map m, as Harvest's "at" records) at height z
@@ -1129,15 +1125,9 @@ function G.Lifted(m, x, y, z, ze, reach, patch)
 	local d = math.sqrt((x * w / 1000 - patch.e) ^ 2 + (y * h / 1000 - patch.s) ^ 2 + (z - patch.z) ^ 2)
 	return d + math.sqrt(w * w + h * h) / 2000 + patch.r + (ze or 0) + 0.05 <= reach
 end
--- what cell is by what the tiles put in it (G.Ground's into): "ground" (any), else "water"
--- (swum), else "unreachable" (surfaces, none a walk gets to), else "elsewhere" (surfaces only
--- on another map), else "none"
+local KINDS = { "ground", "water", "unreachable" }
 function G.Kind(into, cell)
-	if into.ground[cell] then return "ground" end
-	if into.water[cell] then return "water" end
-	if into.missed[cell] then return "unreachable" end
-	if into.elsewhere and into.elsewhere[cell] ~= nil then return "elsewhere" end
-	return "none"
+	return KINDS[into.best[cell]] or (into.elsewhere[cell] ~= nil and "elsewhere") or "none"
 end
 
 -- The fog over row of map m's cells not in set, within its columns from..to: it fades out over

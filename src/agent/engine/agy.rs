@@ -173,15 +173,77 @@ fn hooks(exe: &str, slot: &str, turns: &str) -> Value {
     } })
 }
 
-/// The round's whole text as agy's one stdin line: the rules and the rest of the system
-/// prompt, then the request.
+/// FNV-1a 64-bit hash as hex: stable across runs, zero dependencies.
+fn hash_hex(text: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in text.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// Strip the volatile "; last rewritten ...; this is request ...)" suffix on the
+/// `# Your notes (...)` heading so unchanged notes do not bust the hash every turn.
+fn stable_appended(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            if let Some(prefix) = line.strip_prefix("# Your notes (") {
+                if let Some((path, _)) = prefix.split_once("; last rewritten ") {
+                    return format!("# Your notes ({path})");
+                }
+            }
+            line.to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The round's text as agy's one stdin line. On a fresh conversation, sends the full
+/// rules and appended context; on resumed turns, only resends whichever block actually
+/// changed (tracked by hash per slot/thread) so the thread does not grow by ~12k tokens
+/// on every turn.
 fn stdin(turn: &Turn) -> io::Result<String> {
-    let text = format!(
-        "<system>\n{}\n\n{}\n</system>\n\n{}",
-        fs::read_to_string(turn.rules)?.trim_end(),
-        fs::read_to_string(turn.appended)?.trim_end(),
-        turn.message
-    );
+    let rules = fs::read_to_string(turn.rules)?;
+    let appended = fs::read_to_string(turn.appended)?;
+    let rules_h = hash_hex(rules.trim_end());
+    let appended_h = hash_hex(&stable_appended(appended.trim_end()));
+
+    let slot = wow_companion_voice::Slot::named(turn.slot);
+    let stamp_path = wow_companion_settings::made_dir().ok().map(|d| d.join(format!("agy-sent-{slot}.txt")));
+    let mut send_rules = true;
+    let mut send_appended = true;
+
+    if let (Some(thread), Some(path)) = (turn.thread, &stamp_path) {
+        if let Ok(prev) = fs::read_to_string(path) {
+            let mut lines = prev.lines();
+            let prev_thread = lines.next().unwrap_or("");
+            let prev_rules = lines.next().unwrap_or("");
+            let prev_appended = lines.next().unwrap_or("");
+            if prev_thread == "fresh" || prev_thread == thread {
+                send_rules = prev_rules != rules_h;
+                send_appended = prev_appended != appended_h;
+            }
+        }
+    }
+
+    if let Some(path) = &stamp_path {
+        let tag = turn.thread.unwrap_or("fresh");
+        let _ = fs::write(path, format!("{tag}\n{rules_h}\n{appended_h}\n"));
+    }
+
+    let mut sys = Vec::new();
+    if send_rules {
+        sys.push(rules.trim_end());
+    }
+    if send_appended {
+        sys.push(appended.trim_end());
+    }
+    let text = if sys.is_empty() {
+        turn.message.to_string()
+    } else {
+        format!("<system>\n{}\n</system>\n\n{}", sys.join("\n\n"), turn.message)
+    };
     Ok(format!("{}\n", json!({ "event": "user", "message": { "content": text } })))
 }
 
@@ -527,10 +589,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             line["message"]["content"].as_str().unwrap().to_string()
         };
         let rules = fs::read_to_string(own.home.join("agent").join("rules.md")).unwrap();
-        for at in 0..2 {
-            assert!(told(at).starts_with(&format!("<system>\n{}", rules.trim_end())), "the rules go with every request");
-            assert!(told(at).contains("# The player's profile") && told(at).contains("SETUP"));
-        }
+        assert!(told(0).starts_with(&format!("<system>\n{}", rules.trim_end())), "the rules go on the first request");
+        assert!(told(0).contains("# The player's profile") && told(0).contains("SETUP"));
+        assert!(!told(1).contains("<system>"), "unchanged rules and profile are not resent on resumed turns");
         assert!(told(0).contains("<character>\n") && told(0).ends_with("<player>hi</player>"));
         assert!(!told(1).contains("<character>\n") && told(1).ends_with("<player>again</player>"), "the character told once");
         let _ = fs::remove_dir_all(&own.root);

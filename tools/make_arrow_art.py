@@ -98,7 +98,7 @@ HEADS = {
     "Arrowhead": dict(tip=26, wing=(16.2, -11.4), notch=-3.2, curve=2.0, shine=60, gloss=0.55),
     "Broad": dict(tip=25, wing=(18.0, -10.6), notch=-4.9, curve=1.5, shine=45, gloss=0.5),
 }
-HEAD_VERSION = 3  # 2: drawn 19% smaller, so a sideways tip and its halo stay inside the frame (MARGIN); 3: 256 a frame
+HEAD_VERSION = 4  # 2: drawn 19% smaller; 3: 256 a frame; 4: pivoted on the polygon's area centroid
 # pixels round every frame no heading draws in (2 of the design's): sampling never bleeds a neighbour
 # in, nor does a frame turned half a step about its middle (Arrow.lua: 3.6 degrees on the screen, its
 # corners 11.3 past it, into its neighbour's margin)
@@ -125,7 +125,17 @@ def _outline(look):
     bow = (mid[0], mid[1] + p["curve"])
     right = [(0, tip), a, b, bow, (0, ny)]
     left = [(-x, y) for x, y in reversed(right[1:4])]
-    return right + left
+    pts = right + left
+    # pivot on the polygon's area centroid so the arrowhead turns about its own visual centre
+    area = cy = 0.0
+    for i in range(len(pts)):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % len(pts)]
+        cr = x0 * y1 - x1 * y0
+        area += cr
+        cy += (y0 + y1) * cr
+    cy /= 3.0 * area
+    return [(x, y - cy) for x, y in pts]
 
 
 def _height(look, x, y):
@@ -178,7 +188,9 @@ def arrowhead(look, heading, size=FRAME):
     diff = np.clip(normal @ GROUND_LIGHT, 0, 1)
     p = HEADS[look]
     lit = np.clip((diff - 0.15) / 0.75, 0, 1)
-    along = np.clip((ly - p["wing"][1]) / (p["tip"] - p["wing"][1]), 0, 1)   # 0 at the tail, 1 at the tip
+    pts = _outline(look)
+    lo_y, hi_y = min(y for _, y in pts), max(y for _, y in pts)
+    along = np.clip((ly - lo_y) / (hi_y - lo_y), 0, 1)   # 0 at the tail, 1 at the tip
     rgb = SHADE_BRONZE[None, None] * (1 - lit[..., None]) + LIT_GOLD[None, None] * lit[..., None]
     rgb = rgb * (0.85 + 0.25 * along)[..., None]
     spec = np.clip(normal @ GROUND_HALF, 0, 1) ** p["shine"] * p["gloss"] * inside * (lit > 0.5)

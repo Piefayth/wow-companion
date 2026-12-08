@@ -131,8 +131,9 @@ end
 local function isDim(it)
 	if not it then return false end
 	if it.dim then return true end
+	if it.keep then return false end
 	if cantOf(it) == nil then return false end
-	return it.go == nil
+	return it.go == nil and it.square == nil
 end
 local held = S.Held -- a hold held its time, what it acts on ready
 -- seconds cross is held for a press that spends or undoes at the house: a buy, an errand's buy, a
@@ -634,27 +635,40 @@ function WC.ToolPage(p, home, name, messages, events)
 		return y
 	end
 
-	-- the rows. With the mouse a click chooses a row and opens the level or door it names (never a
-	-- press: those are the window's foot's buttons, which say what they do), a right click is triangle
-	-- (the window's, through the bus: Core reads no window of the Agent's), and the row under the
-	-- pointer is the one the reason beside the rows reads (tool.hovered) until the pointer leaves
+	-- Mouse pages handle the object actually clicked. Other pages retain their door and menu behavior.
 	local list
+	-- Inspection and transaction selection can persist. The row lamp cannot: in
+	-- mouse mode it belongs to the pointed action, not its container or the last click.
+	local pointedLamp
+	local function lampAt(row)
+		if not WC.Mouse() then return end
+		local it = row and row.entry
+		local target = it and not row.inert and not (it.slots or it.money or it.number) and row or nil
+		if pointedLamp and pointedLamp ~= target then pointedLamp:SetChosen(false) end
+		if target then target:SetChosen(true) end
+		pointedLamp = target
+	end
 	local function choose(item)
 		if isDim(item) then return end
 		tool.chosen = item.key
 		tool:Draw()
 	end
 	local function open(item)
+		if WC.Mouse() and p.mouseRows then return p.mouseRows.open(item) end
 		if item.go and not pressOf(item) then tool:Push(item.go) end
 	end
 	local function hover(item)
+		lampAt(item and list:RowOf(item.key))
 		-- the pointer gone from a row and still on the body (the gap beside the rows, the panel, the
 		-- item's area): the row last pointed at stays the one read, until another is or it leaves
 		if not item and body:IsMouseOver() then return end
 		tool.hovered = item and item.key or nil
 		tool:Later()
 	end
-	list = S.List(content, choose, open, function() WC.Send("PAGE_MENU") end, hover)
+	list = S.List(content, choose, open, function(item)
+		if WC.Mouse() and p.mouseRows then return p.mouseRows.menu(item, list:RowOf(item.key)) end
+		WC.Send("PAGE_MENU")
+	end, hover)
 	tool.list = list
 	-- a row's item (it.tip, its link) on a place with no panel: the game's own tooltip for it, on the
 	-- row the cursor lights or, with the mouse, the row under the pointer; beside the window at the
@@ -701,6 +715,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	local function chevron(it) return it.go ~= nil and not pressOf(it) and not it.slab end
 	-- a row that does something: a press, a place, a value to step, square's, triangle's, a menu
 	local function live(it)
+		if WC.Mouse() and p.mouseRows and p.mouseRows.active then return p.mouseRows.active(it) end
 		return (pressOf(it) or it.go or it.step or it.edit or it.square or it.more or it.menu) ~= nil
 	end
 	-- a row given the content of item i as it comes into view (Style.List paints only those)
@@ -721,7 +736,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local dim = isDim(it)
 		row:SetDim(dim)
 		row:SetHint(it.hint)
-		row:SetChosen(not dim and i == tool.chosenAt)
+		row:SetChosen(not WC.Mouse() and not dim and i == tool.chosenAt)
 		-- the hold on it (Style.Charge), its answer awaited (it.wait) or come (it.landed: what tells
 		-- one landing from the next, its instant noted as it is first drawn)
 		local seen = tool.landed
@@ -782,6 +797,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local owner = tipRow()
 		if owner and not list:Seen(owner) then GameTooltip:Hide() end
 		local over = WC.Pointed(list.painted)
+		lampAt(over)
 		over = over and over.entry and over.entry.key
 		if over ~= tool.hovered then hover(over and { key = over }) end
 		aim()
@@ -823,11 +839,13 @@ function WC.ToolPage(p, home, name, messages, events)
 		self:LetGo(nil)
 		local top = self.nav:Top()
 		top.cursor = self.chosen
+		if p.mouseRows and WC.Mouse() then top.scroll = scroll:GetVerticalScroll() end
 		self.nav:Push(place)
 		self.chosen, self.hovered = nil, nil
 		list:Reset()
 		if place.enter then place.enter(self) end
 		self:Draw()
+		if p.mouseRows and WC.Mouse() then scroll:SetVerticalScroll(0) end
 	end
 	-- out one place; a place another tab linked from (place.foreign: WC.Companion.Open's from) is
 	-- left for that tab: the link's back puts the player where they came from
@@ -843,6 +861,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 		self.chosen, self.hovered = self.nav:Top().cursor, nil
 		self:Draw()
+		if p.mouseRows and WC.Mouse() then scroll:SetVerticalScroll(self.nav:Top().scroll or 0) end
 		return true
 	end
 	-- a link from another tab: the place pushed with that tab's place beneath it, named in the trail
@@ -863,8 +882,11 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- a list's view chosen (place.views: { chips, chosen, pick(key) }): its rows anew, from the top
 	function tool:View(key)
 		local views = self:Top().views and self:Top().views(self)
-		if not views or key == views.chosen then return end
-		views.pick(key)
+		if not views then return end
+		if key == views.chosen then
+			if not (WC.Mouse() and views.reverse) then return end
+			views.reverse()
+		else views.pick(key) end
 		self.chosen = nil
 		list:Reset()
 		scroll:SetVerticalScroll(0)
@@ -941,8 +963,13 @@ function WC.ToolPage(p, home, name, messages, events)
 		if place.head then words, old, picture = place.head(tool) end
 		state:SetText(words or "")
 		age:SetText(old or "")
+		local actionW = p.mouseRows and p.mouseRows.header() or 0
+		if p.mouseRows then
+			state:ClearAllPoints()
+			state:SetPoint("RIGHT", head, "RIGHT", -(END + actionW), S.HeadLine(S.SIZE.row))
+		end
 		local stateW = state:GetStringWidth()
-		local taken = stateW + (stateW > 0 and 12 or 0)
+		local taken = actionW + stateW + (stateW > 0 and 12 or 0)
 		-- the place's picture (a house's banner) left of the state, the age left of that
 		mark:ClearAllPoints()
 		mark:SetPoint("CENTER", head, "RIGHT", -(END + taken + LIGHT / 2), 0)
@@ -1161,7 +1188,14 @@ function WC.ToolPage(p, home, name, messages, events)
 		local shown = at and items[at] or nil
 		-- the pointer off the body: no row is hovered (nothing says so as it goes from the gap)
 		if self.hovered and not body:IsMouseOver() then self.hovered = nil end
-		if self.hovered and WC.Mouse() then
+		if WC.Mouse() and place.mouseInspect then
+			shown = nil
+			local inspected = self.nav:Top().inspected
+			if inspected then
+				for _, it in ipairs(items) do if it.key == inspected then shown = it break end end
+				if not shown then self.nav:Top().inspected = nil end
+			end
+		elseif self.hovered and WC.Mouse() then
 			for _, it in ipairs(items) do if it.key == self.hovered then shown = it break end end
 		end
 		-- its item: the row's, else the place's own; its lines read once, before the panel is laid
@@ -1169,9 +1203,12 @@ function WC.ToolPage(p, home, name, messages, events)
 		self.itemTip = self.layout ~= "full" and item or nil
 		local tipLines = self.itemTip and S.ItemTip(self.itemTip)
 		self.itemLines = tipLines and #tipLines > 0 and tipLines or nil
+		self.mouseDetailsDrawn, self.detailReserve = nil, nil
 		if place.panel then place.panel(self, shown) else self:Lines({}) end
+		if self.mouseDetailsScroll and not self.mouseDetailsDrawn then self.mouseDetailsScroll:Hide() end
+		if self.detailAction and not self.detailReserve then self.detailAction:Hide() end
 		overflow()
-		if at then inView(at) end
+		if at and not (p.mouseRows and WC.Mouse()) then inView(at) end
 		viewed()
 	end
 
@@ -1209,7 +1246,9 @@ function WC.ToolPage(p, home, name, messages, events)
 		local h = self.hold
 		if not h or h.upAt then return false end
 		h.upAt = GetTime()
-		h.done = it ~= nil and it.key == h.key and held(h, h.upAt)
+		local p = it and pressOf(it)
+		h.done = p ~= nil and it.key == h.key and p.hold == h.need and p.words == h.words
+			and p.macro == h.macro and p.expect == h.expect and held(h, h.upAt)
 		WC.Send("LEGEND_HOLD", nil, h)
 		self:ShowHold()
 		return h.done
@@ -1238,7 +1277,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			-- a row that cannot act now begins no hold: nothing fills for nothing
 			local press = it and pressOf(it)
 			local need = press and press.hold
-			tool.hold = need and { key = it.key, at = GetTime(), need = need, words = press.words, ready = press.ready, expect = press.expect } or nil
+			tool.hold = need and { key = it.key, at = GetTime(), need = need, words = press.words, ready = press.ready, expect = press.expect, macro = press.macro } or nil
 			if need then
 				WC.Send("LEGEND_HOLD", need, tool.hold)
 				tool:ShowHold()
@@ -1363,7 +1402,20 @@ function WC.ToolPage(p, home, name, messages, events)
 	local said = nil
 	local function drawLater() if scroll:IsVisible() then tool:Draw() end end
 	local bus = WC.Module("ToolPage" .. name)
-	for _, msg in ipairs(messages or {}) do bus:On(msg, function() tool:Later() end) end
+	local redrawMode
+	for _, msg in ipairs(messages or {}) do
+		if msg == "INPUT_MODE" then redrawMode = true else bus:On(msg, function() tool:Later() end) end
+	end
+	bus:On("INPUT_MODE", function(mouse)
+		if not scroll:IsVisible() then return end
+		if redrawMode then tool:Later() end
+		pointedLamp = nil
+		for i, row in pairs(list.painted) do
+			row:SetChosen(not mouse and not row.dim and i == tool.chosenAt)
+			if row.entry.slots or row.entry.money or row.entry.number then row:Paint() end
+		end
+		if mouse then lampAt(WC.Pointed(list.painted)) end
+	end)
 	for _, ev in ipairs(events or {}) do ticker:RegisterEvent(ev) end
 	ticker:SetScript("OnEvent", function() tool:Later() end)
 	ticker:SetScript("OnUpdate", function()
@@ -1386,11 +1438,8 @@ function WCToolRelease(name)
 	if not tool then return end
 	local it = tool:Chosen()
 	local press = it and pressOf(it)
-	-- what the press said it would do as it began (press.expect: a bid's sum) is what its release does:
-	-- changed under the hold (the row drawn again: the least bid risen), the release does nothing
-	local h = tool.hold
-	local same = it and press and h and press.expect == h.expect
-	if tool:LetGo(same and it or nil) and press.hold then
+	-- LetGo checks the same identity and terms for a function as for a literal macro.
+	if tool:LetGo(it) and press.hold then
 		-- the player's press (Core's gate): what the row does acts only inside it
 		gatePress("a row's press", press.fn, it)
 		C_Timer.After(0.2, function() if tool.page.scroll:IsVisible() then tool:Draw() end end)

@@ -2,12 +2,62 @@
 -- player/research/ah-browse-buy-design-2026-12-04.md): pure, held by tools/test_auction_counter.py.
 -- AuctionBuying.lua and AuctionCounter.lua draw them; the presses are Market's (Trade.lua).
 --
--- A ladder is its rungs, cheapest first: { { each, count, mine } }, one rung a price (and owner).
--- A choice on it is { r, k }: every unit of the rungs above r and k of rung r (1..its count), what
--- the house would sell for that many (it sells cheapest first): B.ForUnits makes the choice a
--- quantity reaches, B.Sum says what it costs.
+-- A ladder uses the same cheapest-first units as a live market read.
 local B = {}
 WC.AuctionBuy = B
+
+-- The snapshot baker and the in-game catalogue use these same reductions and orders.
+function B.Stock(text)
+	local up, low = 0, nil
+	for count, buyout in (text or ""):gmatch("([^,;]+),([^,;]+),[^;]*") do
+		count, buyout = tonumber(count), tonumber(buyout)
+		if count and buyout and count > 0 and buyout >= 0 then
+			up = up + count
+			if buyout > 0 then
+				local each = math.floor(buyout / count)
+				if not low or each < low then low = each end
+			end
+		end
+	end
+	return up, low
+end
+local function byName(a, b)
+	if (a.name or "~") ~= (b.name or "~") then return (a.name or "~") < (b.name or "~") end
+	return a.id < b.id
+end
+local function bySold(a, b)
+	if (a.perDay or 0) ~= (b.perDay or 0) then return (a.perDay or 0) > (b.perDay or 0) end
+	return byName(a, b)
+end
+local function under(it) return it.normal and it.low and it.low < it.normal end
+B.Orders = {
+	{ "name", byName },
+	{ "sold", bySold },
+	-- cheapest buyout first; bid only (no buyout) last
+	{ "cheap", function(a, b)
+		local la, lb = a.low or math.huge, b.low or math.huge
+		if la ~= lb then return la < lb end
+		return byName(a, b)
+	end },
+	-- the level it needs, lowest first (one whose level the game has not sent last), then by name
+	{ "needs", function(a, b)
+		local la, lb = a.level or math.huge, b.level or math.huge
+		if la ~= lb then return la < lb end
+		return byName(a, b)
+	end },
+	-- most units up first, then by name
+	{ "up", function(a, b)
+		if a.up ~= b.up then return a.up > b.up end
+		return byName(a, b)
+	end },
+	{ "under", function(a, b)
+		local ra, rb = a.low / a.normal, b.low / b.normal
+		if ra ~= rb then return ra < rb end
+		return byName(a, b)
+	end, under },
+}
+B.Under = under
+
 
 -- the rungs of one item's listings in a read ("count,buyout,band[,bonuses];..."): each listing's
 -- price a unit, like prices together; mineAt (optional) a set of unit prices that are the player's;
@@ -22,7 +72,7 @@ function B.FromScan(raw, mineAt, version)
 		end
 	end
 	local out = {}
-	for each, count in pairs(by) do out[#out + 1] = { each = each, count = count, mine = mineAt and mineAt[each] or nil } end
+	for each, count in pairs(by) do out[#out + 1] = { each = each, units = count, mine = mineAt and mineAt[each] or nil } end
 	table.sort(out, function(a, b) return a.each < b.each end)
 	return out
 end
@@ -43,42 +93,12 @@ function B.FromLook(rows)
 	for _, r in ipairs(rows or {}) do
 		local last = out[#out]
 		if last and last.each == r.each and (last.mine or false) == (r.mine or false) then
-			last.count = last.count + r.units
+			last.units = last.units + r.units
 		else
-			out[#out + 1] = { each = r.each, count = r.units, mine = r.mine or nil }
+			out[#out + 1] = { each = r.each, units = r.units, mine = r.mine or nil }
 		end
 	end
 	return out
-end
-
--- what a choice buys: n units, total copper, the dearest unit's price
-function B.Sum(rungs, sel)
-	local n, total, dearest = 0, 0, nil
-	if not (sel and rungs[sel.r]) then return 0, 0, nil end
-	for i = 1, sel.r do
-		local take = i < sel.r and rungs[i].count or math.min(sel.k, rungs[i].count)
-		n, total, dearest = n + take, total + take * rungs[i].each, rungs[i].each
-	end
-	return n, total, dearest
-end
-
--- the choice that buys n units (the whole ladder's, or the first `last` rungs', when fewer are up)
-function B.ForUnits(rungs, n, last)
-	local top = math.min(#rungs, last or #rungs)
-	if top < 1 then return nil end
-	n = math.max(1, n or 1)
-	for i = 1, top do
-		if n <= rungs[i].count then return { r = i, k = n } end
-		n = n - rungs[i].count
-	end
-	return { r = top, k = rungs[top].count }
-end
-
--- the last rung at or under a price (a plan's limit: its buys stop there); 0 when none is
-function B.Upto(rungs, limit)
-	local last = 0
-	for i, r in ipairs(rungs) do if r.each <= limit then last = i end end
-	return last
 end
 
 -- a version's item link (bonus as B.Versions gives it, "b:b"; "" the plain one): the bonus count in
@@ -274,7 +294,7 @@ end
 function B.Ahead(rungs, each)
 	local n = 0
 	for _, r in ipairs(rungs or {}) do
-		if not r.mine and r.each <= each then n = n + r.count end
+		if not r.mine and r.each <= each then n = n + r.units end
 	end
 	return n
 end

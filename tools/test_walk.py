@@ -36,7 +36,7 @@ Each case builds tiles by hand (test_walkmaps' Flat), packs them as tools/nav/pa
      turned along the line to that point, its yards never grow, and while that point stays where it was the
      needle's does; no point of the leg past it is in sight at any step (so the needle never waits at a
      corner of the way for the next to come in sight: the point slides); in slices of a few clock reads the
-     needle's points are those of a run with no limit, and slow multi-step background searches never overlap;
+     needle's points are those of a run with no limit, and following the certified path starts no further trip searches;
      around a symmetric wall, ties break deterministically, walking along the symmetry line keeps the shown way,
      crossing to the strictly shorter side replaces it once whole, and stopping on one's own feet never wipes it;
      down a cliff by its drop
@@ -82,9 +82,7 @@ except ImportError:
     from lupa import lua51
 
 RUN, SWIM = 7.0, 4.72
-# The most of the Lua VM's instructions a walk may do between two askings of more(): its largest unit of work, a
-# slice of a tile's unpacking (128 surfaces and the rest of the last one's cell; 36,100 at most over 40 walks on
-# the real maps), is well under it; a tile unpacked whole is over a million.
+# Upper bound on VM instructions between yields. Direct tile directory access must not grow with tile size.
 WORK = 100000
 FAILS = []
 
@@ -239,10 +237,15 @@ def furthest(lua, a, p, q, every=None):
         local n = 0
         local from, more = { c = 1, x = a[1], y = a[2] }, function() n = n + 1 return not every or n % every ~= 0 end
         collectgarbage("stop")
-        repeat t = WC.Travel.Furthest(from, p, q, more) until t ~= nil
-        local before = collectgarbage("count")
-        repeat t, x, y, water = WC.Travel.Furthest(from, p, q, more) until t ~= nil
-        local made = collectgarbage("count") - before
+        -- Identical call site, live locals and result arity on warm and measured
+        -- passes. An extra local on the measured call alone can grow the Lua VM
+        -- stack even for a callee doing nothing but arithmetic.
+        local before,made
+        for pass=1,2 do
+            before=collectgarbage("count")
+            repeat t,x,y,water=WC.Travel.Furthest(from,p,q,more) until t~=nil
+            made=collectgarbage("count")-before
+        end
         collectgarbage("restart")
         return t, x, y, made, water
     end""")(lua.table_from(a), p, q, every)
@@ -366,6 +369,8 @@ def follow(flats, a, b, what, step=0.5, exact=False, slice=None, bg_slice=None):
         if bg_slice is not None:
             frame.OnUpdate(frame, step / RUN)
             G.walking(bg_slice)
+            frame.OnUpdate(frame, 0)  # present the steering turn
+            G.walking(bg_slice)  # service its separately queued map
         else:
             frames(2)
         at2, hit2, yards2 = state()
@@ -384,7 +389,7 @@ def follow(flats, a, b, what, step=0.5, exact=False, slice=None, bg_slice=None):
         pos, at, hit, yards = new, at2, hit2, yards2
         seen.append((at, hit))
     check("%s: arrives (%.1f yd short)" % (what, math.dist(pos, b)), math.dist(pos, b) < 1e-6)
-    check("%s: background searches while walking, never overlapping (%d, overlap=%s)" % (what, G.PLANS, G.OVERLAP), G.PLANS > 1 and not G.OVERLAP)
+    check("%s: no trip searches on the walked path (%d, overlap=%s)" % (what, G.PLANS, G.OVERLAP), G.PLANS == 1 and not G.OVERLAP)
     return seen
 
 
@@ -464,6 +469,21 @@ def crosses(p, q, a, b):
 
 
 def main():
+    # Calibrate the actual hot-look meter: recursion with no allocations is
+    # zero across stack depths, a table on every call is always detected.
+    control=lua51.LuaRuntime(unpack_returned_tuples=True)
+    control.execute("""WC={Travel={}}
+        local function descend(n)
+            if n==0 then return 1,2,3,4 end
+            local a,b,c,d=descend(n-1)
+            return a,b,c,d
+        end
+        WC.Travel.Furthest=function(a,n) return descend(n) end""")
+    for depth in range(25):
+        assert furthest(control,(0,0),depth,None)[3]==0
+    control.execute("WC.Travel.Furthest=function() local t={1};return t[1],2,3,4 end")
+    assert furthest(control,(0,0),1,None)[3]>0
+
     cs = TILE / 128
     # 1 and 7
     lua, lv = maps({(31, 31): tw.Flat(lambda x, y: 3.0)})

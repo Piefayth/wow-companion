@@ -86,3 +86,37 @@ WC.Provide("nav", "Polestar", {
 	if not N.EstimateTravel then return false, "no Nav.EstimateTravel" end
 	return true
 end })
+
+-- Paired field measurements read the other HUD's last paint. Nav.Sample would advance
+-- its planner. A hidden needle or a non-directional instruction has no angle.
+WC.Provide("routeWitness", "Polestar", {
+	open = function()
+		local n = nav()
+		local a, api = n and n.arrow, n and n.API
+		if not (a and a.GetMode and a.GetAngle and api and api.Active and api.Navigate and api.Cancel) then return nil end
+		local owner = "WowCompanion.FieldTrial"
+		local function ours()
+			local active, who = api.Active()
+			return active and who == owner
+		end
+		return {
+			frame = a.frame,
+			available = function()
+				if n.IsHeld() or (n.IsOverride() and not ours()) then return false, "Polestar already has a manual destination" end
+				if not Polestar.Get("nav.arrow") or Polestar.ArrowHidden() or n.HiddenWithGuide() or
+					(Polestar.Get("nav.arrowToFollower") and n.FollowerShows()) then return false, "Polestar's arrow is switched off or hidden" end
+				return true
+			end,
+			aim = function(m,x,y,t) return api.Navigate(owner,m,x/100,y/100,t) end,
+			cancel = function() return api.Cancel(owner) end,
+			owns = ours,
+			read = function()
+				local mode = a.GetMode() or "hidden"
+				if a.IsBusy() then return "busy" end
+				if (mode == "travel" or mode == "routing") and a.dial:IsVisible() and a.dial:GetEffectiveAlpha() > 0
+					and (a.body:IsShown() or a.sheet:IsShown() or a.dart:IsShown()) then return mode, a.GetAngle() end
+				return mode
+			end,
+		}
+	end,
+}, { addon = "Polestar" })

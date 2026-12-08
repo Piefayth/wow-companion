@@ -207,14 +207,14 @@ local function historyOf(h)
 	if not (own or extra) then return nil end
 	local n = own and #own.times or 0
 	local v = views[h]
-	if v and v.own == own and v.n == n then return v end
+	if v and v.own == own and v.n == n and v.api == extra then return v end
 	local last = n > 0 and own.times[n] or 0
 	local times = {}
 	for i = 1, n do times[i] = own.times[i] end
 	for _, t in ipairs(extra and extra.times or {}) do
 		if t > last then times[#times + 1] = t end
 	end
-	v = { own = own, n = n, times = times, last = last, mine = own and own.items or {},
+	v = { own = own, n = n, api = extra, times = times, last = last, mine = own and own.items or {},
 		extra = #times > n and extra.items or nil,
 		whole = extra ~= nil and extra.times[1] > last, -- every record of Blizzard's is newer: no filtering
 		evidence = {} } -- [id] = Evidence's answer, false for none
@@ -552,6 +552,32 @@ WC.Market = {
 			if s.house == h and (not best or s.taken > best.taken) then best = s end
 		end
 		return best
+	end,
+	-- A seed lives only in its snapshot. A local scan never inherits its listings.
+	CatalogueView = historyOf,
+	CatalogueSeed = function(h, scan)
+		local a = api(h)
+		if a and a.scan == scan and a.catalogue and a.catalogue.version == 1 then return a.catalogue end
+	end,
+	CatalogueBlock = function(h, bytes)
+		local a = api(h)
+		local e = C_EncodingUtil
+		local raw = e.DecompressString(e.DecodeBase64(bytes), Enum.CompressionMethod.Zlib)
+		local view = historyOf(h)
+		local seed = a.catalogue
+		if seed.view ~= view or seed.valid == nil then
+			local times = view and view.times or {}
+			seed.view, seed.valid = view, #times == #seed.times
+			for i=1,#times do if seed.times[i] ~= times[i] then seed.valid=false; break end end
+		end
+		local rows = {}
+		for line in raw:gmatch("[^\n]+") do
+			local id, up, low, normal, rate, witness = line:match("^(%d+)\t(%d+)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)$")
+			id = assert(tonumber(id))
+			rows[#rows+1] = {id=id, up=tonumber(up), low=tonumber(low), normal=tonumber(normal), perDay=tonumber(rate),
+				verified=seed.valid and (view and view.mine[id] or "") == witness}
+		end
+		return rows
 	end,
 	Evidence = function(h, id)
 		local hist = historyOf(h)

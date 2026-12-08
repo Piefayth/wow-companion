@@ -19,7 +19,8 @@
 --   Cl.Drops(id)        Drop Tables' counts of a creature: { lo, hi, kills, lootable, opened, copper,
 --                       coin (corpses with coin), solo (the same of its solo kills alone, items too), items = { { item, drops, qty } }, skinned, skins (as
 --                       items), cells = { [map] = { { x0, y0, x1, y1, kills } } } (the cells of its 50 x 50
---                       grid it was killed in, thousandths of the map), maps = { [map] = kills }, beta (its
+--                       grid it was killed in, thousandths of the map), maps = { [map] = kills },
+--                       betaReports (ordered source-map counts without a position; not current locations), beta (its
 --                       corpses counted on the Forever beta), corpses (all its sources' corpses) }
 --   Cl.Object(id), Cl.Quest(id), Cl.Vendor(id), Cl.Trainer(id), Cl.Flight(id)
 --   Cl.ItemName(id), Cl.ItemIds()   an item's name (WowCompanion_Items', through Sources); every item others' records name
@@ -89,39 +90,39 @@ local function cached(kind, id, parse, from, as)
 	return c or nil
 end
 
--- "a,b;c,d" as { { a, b }, { c, d } } of numbers
-local function rows(f)
+-- Drop Tables writes integer tuples. Decode directly into the final rows rather than
+-- allocating a second table for each item, skin and cell on the way.
+local function dropItems(field)
 	local out = {}
-	for r in (f or ""):gmatch("[^;]+") do
-		local p = {}
-		for v in r:gmatch("[^,]+") do p[#p + 1] = tonumber(v) end
-		out[#out + 1] = p
+	for id, n, qty in (field or ""):gmatch("(%d+),(%d+),(%d+)") do
+		out[#out + 1] = { item = tonumber(id), drops = tonumber(n), qty = tonumber(qty) }
 	end
 	return out
 end
 local GRID = 50 -- Drop Tables' cells a side of the map: cell c is column floor(c / 50), row c % 50
 function Cl.Drops(id)
 	return cached("mob", id, function(f)
-		local n = rows(f[3])[1] or {}
-		local function items(field)
-			local out = {}
-			for _, r in ipairs(rows(field)) do out[#out + 1] = { item = r[1], drops = r[2], qty = r[3] } end
-			return out
-		end
+		local n = {}
+		for v in f[3]:gmatch("%d+") do n[#n + 1] = tonumber(v) end
 		local cells, maps = {}, {}
-		for _, r in ipairs(rows(f[7])) do
-			local l = cells[r[1]] or {}
-			cells[r[1]] = l
-			local col, row = math.floor(r[2] / GRID), r[2] % GRID
-			l[#l + 1] = { x0 = col * 1000 / GRID, y0 = row * 1000 / GRID, x1 = (col + 1) * 1000 / GRID, y1 = (row + 1) * 1000 / GRID, kills = r[3] }
+		for map, idx, kills in (f[7] or ""):gmatch("(%d+),(%d+),(%d+)") do
+			map, idx = tonumber(map), tonumber(idx)
+			local l = cells[map] or {}
+			cells[map] = l
+			local col, row = math.floor(idx / GRID), idx % GRID
+			l[#l + 1] = { x0 = col * 1000 / GRID, y0 = row * 1000 / GRID, x1 = (col + 1) * 1000 / GRID, y1 = (row + 1) * 1000 / GRID, kills = tonumber(kills) }
 		end
-		for _, r in ipairs(rows(f[8])) do maps[r[1]] = r[2] end
-		local from = rows(f[9])[1] or {}
-		local soloItems = items(f[10])
+		for map, count in (f[8] or ""):gmatch("(%d+),(%d+)") do maps[tonumber(map)] = tonumber(count) end
+		local reports
+		if f[11] then
+			reports = {}
+			for map, kills in f[11]:gmatch("(%d+),(%d+)") do reports[#reports + 1] = { map=tonumber(map), kills=tonumber(kills) } end
+		end
+		local beta, corpses = (f[9] or ""):match("^(%d+),(%d+)$")
 		return { lo = num(f[1]), hi = num(f[2]), kills = n[1] or 0, lootable = n[2] or 0, opened = n[3] or 0, copper = n[4] or 0,
 			coin = n[5] or 0, solo = { kills = n[6] or 0, lootable = n[7] or 0, opened = n[8] or 0, copper = n[9] or 0, coin = n[10] or 0,
-				items = soloItems }, items = items(f[4]), skinned = num(f[5]), skins = items(f[6]), cells = cells, maps = maps,
-			beta = from[1] or 0, corpses = from[2] or 0 }
+				items = dropItems(f[10]) }, items = dropItems(f[4]), skinned = num(f[5]), skins = dropItems(f[6]), cells = cells, maps = maps,
+			betaReports = reports, beta = tonumber(beta) or 0, corpses = tonumber(corpses) or 0 }
 	end, dt)
 end
 
@@ -139,8 +140,9 @@ function Cl.Npc(id)
 		c = { name = f[1] ~= "" and f[1] or nil, title = f[2] ~= "" and f[2] or nil, side = f[3] ~= "" and f[3] or nil,
 			lo = num(f[4]), hi = num(f[5]), class = class and CLASS[class] or (f[6] ~= "" and f[6] or nil), ctype = f[7] ~= "" and f[7] or nil,
 			windows = set(f[8]), points = points(f[9]), offers = set(f[10]), takes = set(f[11]),
-			repairs = f[12] == "1" and true or (f[12] == "0" and false or nil), trainerType = num(f[13]),
+			trainerType = num(f[13]),
 			build = num(f[14]), sources = num(f[15]), died = points(f[16] or ""), react = react, drops = drops }
+		if f[12] == "0" or f[12] == "1" then c.repairs = f[12] == "1" end
 	elseif drops then
 		-- known to Drop Tables alone: where it died (its counts' cells), nothing of EG Link's
 		c = { windows = {}, points = {}, offers = {}, takes = {}, died = {}, react = {}, drops = drops }
@@ -358,16 +360,21 @@ end
 -- an item's name as WowCompanion_Items packs it (Sources.ItemName: the game's own, in English); nil
 -- for one it does not hold
 function Cl.ItemName(id) return HarvestChecklist.Sources.ItemName(id) end
--- every item other players' records name (their item indexes': sold, dropped, opened), unsorted, each once
-function Cl.ItemIds()
+-- Sources with item records, plus historical holdings absent from either drop/vendor index.
+function Cl.ItemIds(pace)
 	local d, t = data(), dt()
-	local out, has = {}, {}
+	local has = {}
 	for _, index in ipairs({ d and d.item or {}, t and t.item or {} }) do
 		for id in pairs(index) do
-			if not has[id] then has[id], out[#out + 1] = true, id end
+			has[id] = true
+			if pace then pace() end
 		end
 	end
-	return out
+	for id, label in HarvestChecklist.Sources.ItemEvidenceRows() do
+		if label == "Recorded in play" or label == "Seen at auction" then has[tonumber(id)] = "witnessed" end
+		if pace then pace() end
+	end
+	return has
 end
 
 function Cl.QuestsOn(map)

@@ -1,0 +1,107 @@
+"""Walk Counter's mouse order model on synthetic auction IDs; no live trade calls."""
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import luagame
+from test_auction_counter import BAGS, CORE, GAME
+
+
+def main():
+    lua = luagame.runtime()
+    luagame.strict(lua)
+    lua.execute(GAME)
+    lua.execute((Path(CORE).parent / "WowCompanion_Market" / "ReadModel.lua").read_text(encoding="utf8"))
+    lua.execute("""
+        WC.Style = { Count=tostring, Ago=tostring }
+        WC.Mouse = function() return true end
+        WC.CanType = WC.Mouse
+        WC.Market.Version = function(l) return l end
+        WC.Trade.Quote = function(id,n) return PENDING and PENDING.id==id and PENDING.n==n and PENDING.total end
+        UnitGUID = function() return "tester" end
+        local function tap(...) CALL={...} end
+        WC.Trade.Bid = function(a,n,id) tap("bid",a,n,id) end
+        WC.Trade.BuyListing = function(a,n,id) tap("buy",a,n,id) end
+        WC.Trade.Buy = function(id,n,cap,cb,hold,expect) tap("commodity",id,n,expect) end
+    """)
+    lua.execute((Path(CORE) / "Chart.lua").read_text(encoding="utf-8"))
+    for name in ("AuctionBuy.lua", "AuctionBuying.lua"):
+        lua.execute((Path(BAGS) / name).read_text(encoding="utf-8"))
+    lua.execute("""
+        local t={MouseDetails=function(_,r) D=r end,Later=function() end,Draw=function() end,
+            list={RowOf=function() return {} end}}
+        local X=WC.AuctionBuying
+        local function action(label)
+            for _,r in ipairs(D) do if r.label and r.label:find(label,1,true)==1 then return r end end
+            error("No action " .. label)
+        end
+        LOOK={id=9999,full=true,rows={{auctionID=1,link="123",each=200,minBid=50},{auctionID=2,link="124",each=200,minBid=50}}}
+        local item=X.BuyPlace(9999)
+        local rows=item.items(t)
+        assert(rows[1].versions and not rows[1].go, "variant opened a page")
+        assert(rows[3].listing.auctionID==2 and not rows[3].press and not rows[3].go)
+        function t:Top() return item end
+        local picks={}
+        MenuUtil={CreateContextMenu=function(owner,build)
+            build(nil,{CreateRadio=function(_,_,_,pick) picks[#picks+1]=pick end})
+        end}
+        rows[1].mouseOpen(rows[1],t)
+        picks[3](); local filtered=item.items(t)
+        assert(#filtered==2 and filtered[2].listing.auctionID==2, "filter did not stay with the shelf")
+        picks[1](); rows=item.items(t)
+        rows[3].mouseOpen(rows[3],t)
+        item.panel(t)
+        assert(not CALL, "selection spent")
+        local bid=action("Bid ")
+        LOOK.rows[2].minBid=55; bid.run(); assert(not CALL,"stale minimum accepted")
+        item.panel(t); action("Bid ").run(); assert(CALL[1]=="bid" and CALL[2]==2 and CALL[3]==55)
+        CALL=nil
+        local coins
+        for _,r in ipairs(D) do if r.coins then coins=r end end
+        assert(table.concat(coins.coins,":")=="0:0:55")
+        coins.change(3,"100"); item.panel(t); assert(action("Bid").disabled and action("Buy").disabled)
+        coins.change(2,"1"); coins.change(3,""); item.panel(t); assert(action("Bid").disabled)
+        coins.change(3,"25"); item.panel(t); local silver=action("Bid 125c"); silver.run()
+        assert(CALL[1]=="bid" and CALL[3]==125)
+        CALL=nil; coins.change(1,"1")
+        item.panel(t)
+        local buy=action("Buy for"); buy.run(); assert(CALL[1]=="buy" and CALL[2]==2 and CALL[3]==200)
+        CALL=nil; table.remove(LOOK.rows,2); buy.run(); assert(not CALL)
+        item.panel(t); assert(D[1].text:find("no longer") and action("Refresh listings").token)
+        local mybid=X.ListingOrder(9999,1)
+        mybid(t,"Outbid"); assert(D[1].text=="Outbid"); local same=action("Buy for"); LOOK.rows[1].each=201; same.run(); assert(not CALL)
+        LOOK={id=4234,commodity=true,rows={{each=20,units=4},{each=20,units=1,mine=true}}}
+        local stack=X.BuyPlace(4234)
+        t.MouseDetailAction=function(_,r) ACT=r end
+        t.ShowChart=function() end; t.Lines=function() end; t.LinesFit=function() return 10 end; t.chart={Plot=function() end}
+        local function draw() local rows=stack.items(t); stack.panel(t); return rows end
+        local rows=draw()
+        assert(rows[1].detail=="4 available" and ACT.label=="Buy 1 for 20c")
+        WC.ToolType=function(_,_,_,fn) fn("3") end
+        rows[1].number.onClick(); rows=draw(); assert(not CALL,"typing bought something")
+        assert(rows[1].number and ACT.label=="Buy 3 for 60c")
+        local stock = LOOK
+        LOOK=nil; rows=draw()
+        assert(ACT.disabled and rows[1].detail=="Checking stock" and rows[1].number.text=="3")
+        local blocked=ACT; blocked.run(); assert(not CALL)
+        LOOK,FAILED=stock,{[4234]={why="no answer"}}; rows=draw()
+        assert(ACT.disabled and rows[1].detail=="Read failed" and rows[1].number.text=="3")
+        LOOK,FAILED=stock,nil; rows=draw()
+        local old=ACT
+        LOOK.rows[1].units=2; old.run(); assert(not CALL,"silently bought partial quantity")
+        LOOK.rows[1].units=4; LOOK.rows[1].each=21; old.run(); assert(not CALL,"changed quote accepted")
+        draw(); ACT.run(); assert(CALL[1]=="commodity" and CALL[2]==4234 and CALL[3]==3 and CALL[4]==63)
+        CALL=nil
+        WC.ToolType=function(_,_,_,fn) fn("") end
+        rows[1].number.onClick(); draw(); ACT.run(); assert(not CALL and ACT.disabled)
+        OPEN=nil; draw(); ACT.run(); assert(not CALL)
+        X.query="cloth"
+        WC.ToolType=function(owner,key,value) assert(owner==t and key=="find" and value=="") end
+        X.front.mouseHeader(t).run()
+        assert(X.query=="")
+    """)
+    print("OK: mouse variants, exact auctions, stale terms, bid-to-buyout, commodity quantity and total")
+
+
+if __name__ == "__main__":
+    main()

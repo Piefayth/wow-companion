@@ -98,7 +98,7 @@ local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach
 local listed = {}    -- auctionID -> { id, buyout } seen in a search this visit
 local owned = {}     -- the player's listings as the house last sent them
 local reads -- the reads of the house (below): every query of ours goes out through their pump
-local function ask() if house then reads.Owned() end end
+function T.AskOwned() reads.Owned() end
 
 local function name(id) return select(2, C_Item.GetItemInfo(id)) or ("item " .. id) end
 -- never GetMoneyString: its coins are icons, which a strip read strips ("3 10" read as 3g10s)
@@ -147,6 +147,7 @@ function T.Gate(key, fn) gates[key] = fn end
 
 -- The one purchase path (PurchaseModel.lua): one purchase open at a time, every step in the record
 local purchase = WC.PurchaseModel.New({
+	stale = function(id) reads.Stale(id) end,
 	ah = C_AuctionHouse, clock = GetTime, gold = GetMoney, name = name, coins = money, by = pressedBy,
 	players = pressing, agent = agentCode,
 	open = function() return house ~= nil end,
@@ -193,7 +194,7 @@ function T.Pending() return purchase.Pending() end
 -- the house's last refusal of a purchase: { auctionID, id, err, at }
 function T.Refusal() return purchase.Refusal() end
 -- the price the house quoted for this many, while the next press would buy them
-function T.Quote(itemID, units) return purchase.Quote(itemID, units) end
+function T.Quote(itemID, units, by) return purchase.Quote(itemID, units, by) end
 -- let the purchase go (the Buy page left, circle): a held quote is cancelled at the house
 function T.CancelPurchase(why) purchase.Cancel(why) end
 -- whether a press may buy now (PurchaseModel's Can): total what it would spend, when known; auctionID
@@ -475,7 +476,7 @@ posting = WC.PostModel.New({
 	look = function(id, fn, loc) T.Look(id, fn, (T.LookKey(id, loc))) end,
 	say = function(text) WC.Say(text) end,
 	send = WC.Send,
-	owned = function() ask() end,
+	owned = T.AskOwned,
 	lengths = T.Lengths,
 	warning = function() return ((CONFIRM_AUCTION_POSTING_TEXT or ""):gsub("|n", " ")) end,
 	error = function() return ((AUCTION_POSTING_ERROR_TEXT or ""):gsub("|n", " ")) end,
@@ -492,6 +493,7 @@ function T.Listings() return owned end
 
 local function onOwned()
 	wipe(owned)
+	local active = {}
 	for i = 1, C_AuctionHouse.GetNumOwnedAuctions() do
 		local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
 		if a then
@@ -502,9 +504,17 @@ local function onOwned()
 			owned[#owned + 1] = { auction = a.auctionID, id = a.itemKey.itemID, key = a.itemKey, link = a.itemLink, units = a.quantity,
 				total = total, each = each, status = sold and "sold" or "active",
 				left = a.timeLeftSeconds }
+			if not sold then active[a.auctionID] = owned[#owned] end
 			if sold and not find("sold", a.auctionID) then
 				note("sold", { auction = a.auctionID, id = a.itemKey.itemID, units = a.quantity, total = total })
 			end
+		end
+	end
+	-- The owned list omits deposits. Only a post receipt for this exact auction can supply one.
+	if next(active) then
+		for _, r in ipairs(trades()) do
+			local a = r.auction and active[r.auction]
+			if a and r.ev == "posted" and r.house == house and r.id == a.id then a.deposit = r.deposit end
 		end
 	end
 end
@@ -543,7 +553,7 @@ local function onCancelled()
 	T.Stale(c.id)
 	WC.Say(("Cancelled %s x%d (cost %s; the deposit is lost); it comes back by mail."):format(
 		c.link or name(c.id), c.units, money(c.cost)))
-	ask()
+	T.AskOwned()
 end
 
 local function onExpired(auctionID)
@@ -673,6 +683,17 @@ function WCAHPost(item, units, each, length, quiet, bid) press("WCAHPost", T.Pos
 function T.Posting() return posting.post end
 -- whether a press of that post would do anything now (PostModel's Can)
 function T.CanPost(item, units, each, length, bid) return posting.Can(item, units, each, length, bid) end
+-- Reviewing a fixed-price order may read its exact listing, never submit it.
+function T.PostQuote(id, units, each, length, read, retry)
+	local r, why = posting.Review(id, units, each, length)
+	if not r then return why end
+	if r.confirm then return "House warns", r.confirm.deposit, r.confirm.link end
+	if r.look then return "Ready", r.deposit, r.link end
+	local key, as = T.LookKey(id, r.loc)
+	if T.LookFailed(as) and not retry then return "Retry" end
+	if read and not T.Looking(as) then T.Look(id, function() WC.Send("AH_LOOK", as) end, key) end
+	return "Reading"
+end
 -- the house takes a message now (its throttle: not ready for under a second after each message,
 -- PostModel.lua): what a post's held press waits on before it may be let go
 function T.Ready() return C_AuctionHouse.IsThrottledMessageSystemReady() end
@@ -712,7 +733,7 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		house = WC.House.Here()
 		reads.Event(event)
 		-- the player's auctions and bids asked, each in its turn (the reads' pump)
-		ask()
+		T.AskOwned()
 		T.AskBids()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		purchase.Event("AUCTION_HOUSE_CLOSED")

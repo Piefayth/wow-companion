@@ -13,7 +13,7 @@
   long string, first, last and lone ones too, and nothing for an ID between or past them; and finds
   every item of the real pack as items.py named it;
 - no other tool answers an item question itself: gamedata.table refuses an item table (Item,
-  ItemSparse, ItemSearchName, any Item*) to any caller but items.py, and a file under tools/, src/ or
+  ItemSparse, ItemSearchName, any Item*) to any caller but itemdb.py, and a file under tools/, src/ or
   crates/ other than items.py and gamedata.py that names the game's cache or the probe's save fails.
 """
 import os
@@ -24,7 +24,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gamedata  # noqa: E402
-import items  # noqa: E402
+import itemdb  # noqa: E402
 
 problems = []
 
@@ -95,7 +95,7 @@ def census():
              3: (gamedata.REFUSED, None), 5: (gamedata.SERVED, sparse("Twig of the World Tree", 3, 56588))}
     cache_item = {6: (gamedata.SERVED, {"ClassID": 12, "SubclassID": 0, "IconFileDataID": 301})}
     probe = {1: 1, 3: -1, 6: 2, 7: -2}
-    rows = items.census(shipped, item, cache, cache_item, probe)
+    rows = itemdb.census(shipped, item, cache, cache_item, probe)
     check(rows[1].state == "live" and rows[1].name == "Linen Cloth" and (rows[1].cls, rows[1].icon) == (7, 100), "live: %r" % (rows[1],))
     check(rows[2].name == "New Name" and rows[2].sell == 99, "the server's row over the shipped one: %r" % (rows[2],))
     check([rows[i].name_from for i in (2, 3, 5, 6)] == ["server", "client", "server", None], "where each name came from")
@@ -108,10 +108,10 @@ def census():
     check(t.state == "live" and t.name is None and t.quality == 2 and t.sell is None and t.cls == 12,
           "an Item row alone: the probe's quality, the server's class, its price unknown (None): %r" % (t,))
     check(rows[7].state == "silent" and rows[7].name is None and rows[7].quality is None, "silent: %r" % (rows[7],))
-    items.every = lambda: rows
-    items._BY_NAME = None
-    check(items.named("linen cloth") == [1] and items.resolve("Name") == [2] and items.resolve("12") == [12], "lookups")
-    check(items.name(9) is None and items.state(9) == "unknown", "an item no source names")
+    itemdb.every = lambda: rows
+    itemdb._BY_NAME = None
+    check(itemdb.named("linen cloth") == [1] and itemdb.resolve("Name") == [2] and itemdb.resolve("12") == [12], "lookups")
+    check(itemdb.name(9) is None and itemdb.state(9) == "unknown", "an item no source names")
 
 
 def real():
@@ -119,11 +119,11 @@ def real():
     if not gamedata.cache_path():
         print("items: no game cache here, the real rows unchecked")
         return
-    cache, _, unread = items.served(items.ITEMSPARSE, "ItemSparse", gamedata.game_build())
+    cache, _, unread = itemdb.served(itemdb.ITEMSPARSE, "ItemSparse", gamedata.game_build())
     if unread:
         print("items: " + unread + ", the real rows unchecked")
         return
-    shipped = items.shipped("ItemSparse", items.SPARSE_COLS)
+    shipped = itemdb.shipped("ItemSparse", itemdb.SPARSE_COLS)
     both = [i for i, (_, row) in cache.items() if row and i in shipped]
     wrong = [(i, cache[i][1]["Display_lang"], shipped[i]["Display_lang"]) for i in both
              if cache[i][1]["Display_lang"] != shipped[i]["Display_lang"]]
@@ -159,18 +159,18 @@ def pack_reads():
 
 
 def item_tables():
-    """gamedata.table refuses an item table to any caller but items.py (this file is one)."""
+    """gamedata.table refuses an item table to any caller but itemdb.py (this file is one)."""
     for name in ("ItemSparse", "Item", "ItemSearchName", "ItemEffect"):
         try:
             gamedata.table(name)
-            problems.append("gamedata.table(%r) answered a caller other than items.py" % name)
+            problems.append("gamedata.table(%r) answered a caller other than itemdb.py" % name)
         except PermissionError:
             pass
 
 
-# the game's cache and the probe's save: read by items.py (through gamedata's cache reader) alone
+# the game's cache and the probe's save: read by itemdb.py (through gamedata's cache reader) alone
 OWN = re.compile(r"DBCache|ItemProbe|hotfixes\(")
-ALLOWED = {os.path.join("tools", f) for f in ("items.py", "gamedata.py", "test_items.py")}
+ALLOWED = {os.path.join("tools", f) for f in ("itemdb.py", "gamedata.py", "test_items.py")}
 
 
 def no_other_source():
@@ -188,6 +188,15 @@ def no_other_source():
                                         % (os.path.relpath(path, root), n, line.strip()[:120]))
 
 
+def availability():
+    from item_availability import derive
+    r = derive({10: {"observed:ah": "listing"}}, {1: {"spell": 22, "makes": [(11, 2)]}})
+    check(r[10] == {"observed:ah": "listing"}, "market record is not a crafting witness")
+    check(set(r[11]) == {"defined:recipe"}, "recipe is not a live observation")
+    check(21409 not in r, "no item-specific phase verdict without evidence")
+
+
+availability()
 layouts()
 census()
 item_tables()

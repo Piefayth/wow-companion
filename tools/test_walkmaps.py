@@ -402,7 +402,23 @@ def packed():
         return lua.table(x=x, y=y, z=z, ze=ze)
 
     cases = (([], {0, 1, 2}), ([point(one)], {0, 1, 2, 3, 4}), ([point(two)], {0, 1, 2}),
-             ([point(two, top + 0.3, 0.5)], {0, 1, 2, 5}), ([point(two, top + 3, 0.5)], {0, 1, 2}))
+             ([point(two, top + 0.3, 0.5)], {0, 1, 2, 5}), ([point(two, top + 3, 0.5)], {0, 1, 2}),
+             ([point(two), point(two, top), point(two, top + 3, 0.5)], {0, 1, 2, 5}))
+    # A truncated tile or an impossible first-surface address is unknown, not an
+    # empty floor list. Requery after the original pack is available again.
+    travel = lua.globals().WC.Travel
+    unpack_orig = travel.UnpackTile
+    corrupt = lua.eval("""function(unpackTile, cell, shape) return function(src)
+        local t=unpackTile(src);local b=t.b
+        if shape then t.b=b:sub(1,-2) else
+            local pos=#b-16-16*t.n-81920+cell+1;t.b=b:sub(1,pos-1)..string.char(0)..b:sub(pos+1)
+            for _,off in ipairs({16384,32768}) do local k=pos+off;t.b=t.b:sub(1,k-1)..string.char(0)..t.b:sub(k+1) end
+        end;return t end end""")
+    for shape in (True, False):
+        travel.UnpackTile = corrupt(unpack_orig, one, shape)
+        broken = S.Reach(9, lua.table_from([point(one)]))
+        check("invalid seed directory is not classified", broken.Step(None) is None and broken.Step(None) is None)
+    travel.UnpackTile = unpack_orig
     for given, want in cases:
         R = S.Reach(9, lua.table_from(given))
         steps = 0
@@ -410,9 +426,10 @@ def packed():
             steps += 1
         what = "%d points" % len(given) + ("" if not given else " (z %s)" % given[0].z)
         check("Sources: reach from %s is %s" % (what, sorted(want)), {c for c in range(6) if R.got[c] or (c in (0, 1, 2))} == want)
-        # (a clock read is a hundredth of a millisecond here, so every asking of it ends the call: the tile's
-        # bytes inflated in one, then its 16,384 cells 512 a call: 1 and 31 calls that are not the last)
-        check("Sources: a reach with a time to keep to reads its points' tile in slices (%d calls)" % steps, steps >= (32 if given else 0))
+        # Under this forced deadline inflate yields once, and each recorded point
+        # yields once. One point must not cost 32 calls to scan an entire tile.
+        check("Sources: sparse reach slices (%d for %s)" % (steps, what),
+              steps == (1 + len(given) if given else 0))
         whole_ = S.Ground(9, x0 + 1, y0 + 1, R)
         sliced, calls = True, 0
         R2 = S.Reach(9, lua.table_from(given))

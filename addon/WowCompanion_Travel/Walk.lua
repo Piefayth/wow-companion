@@ -69,10 +69,10 @@
 --     (a surface's height is its nodes' mean), every one without a height: the maps cannot say which floor a
 --     place with no height is on, so a way from a sample of several floors may begin on one the player is not
 --     on. A place whose sample no surface holds, or one no walk and drop from the start reaches (the maps'
---     components), has no way. Tiles are loaded and unpacked as the walk reaches them and are its own until
+--     components), has no way. Tiles are inflated as the walk reaches them and are its own until
 --     it is done (the tiles, below). Every stage goes on from where it stopped, and between two askings of
 --     more() (or a call's start or end and the nearest) does one unit of work at most: a load; a string
---     inflated; a slice of a tile's unpacking; 64 of the map's drops; a node expanded; a layer of the way's
+--     inflated; 64 of the map's drops; a node expanded; a layer of the way's
 --     samples; 64 of its points; 16 samples of a line. On the real maps, over 40 walks between flight masters
 --     and one of Kalimdor's length, that was 36,100 of the Lua VM's instructions at most (1,394,600 when one
 --     component's drops were gone through whole; 2026-12-06), and tools/test_walk.py holds a walk to 100,000.
@@ -222,28 +222,13 @@ local SS = CS / 4
 local GROUND, WATER = 1, 2
 local P2 = { [0] = 1, 2, 4, 8, 16, 32, 64, 128 }
 
--- The tiles unpacked for walking. A tile is its bytes and, beside them, what finding a surface's lists in them
--- needs, as two strings (as numbers in tables, each surface's height among them, the 16 tiles kept after 40
--- walks on the real maps were 35.2 MB; so, 10.5 MB; 2026-12-06): cells, five bytes a cell (the index of its first surface, from 1, in three; the
--- heights' running sum before it, as the bytes keep it, in two), and offs, twelve a surface (where its lists
--- of steps along u, along v and of drops begin, four each: what the format allows is past three); oi, a table,
--- where its steps inside its cell begin, only for the few surfaces that have such. Heights and components are
--- read from the bytes where a walk's ends ask.
--- A tile lives while something holds it (tiles: every one alive, held weakly): the KEEP used last (kept; a
--- tile where the map holds nothing is no more than a mark, and takes none of their places), and
--- whatever reads across calls holds its own while it works (hold: a walk every tile it has read until it is
--- done, a look or a sight those of its lines), so nothing unpacks a tile twice while it works, however many
--- it reads (a walk of Kalimdor's length, Orgrimmar to Gadgetzan, 784,000 nodes over 83 tiles, unpacked tiles
--- 15,342 times when only the 16 used last were kept, 146 s of work outside the game; 83 times so, 8 s). KEEP
--- is a budget, not a need: what stays for the next walk or look to begin from (a plan's walks begin from the
--- same places, a look from where the last did), those 10.5 MB.
--- One call's work at most: a part's load (T.WalkTile), or a tile's bytes inflated, or a slice of unpacking
--- (128 surfaces and the rest of the last one's cell, or 512 cells with fewer).
+-- A route owns the inflated tiles it touches. Weak sharing prevents two active routes loading
+-- the same tile twice; the last KEEP remain available between routes. All lookup directories
+-- live in the packed bytes (tools/nav/pack.py), never built on a game frame.
 local KEEP = 16
 local tiles = setmetatable({}, { __mode = "v" })
 local kept, tick = {}, 0
 local EMPTY = { empty = true }
-local char, unpack, concat = string.char, unpack, table.concat
 
 -- t among the KEEP used last, the one used longest ago let go
 local function keep(t)
@@ -260,90 +245,50 @@ local function keep(t)
 	end
 end
 
--- a step of unpacking, while more() past the first: true when the tile is whole (or holds nothing: its string
--- would not inflate)
-local function unpackSome(t, more)
-	if not t.b then
-		local b = T.Game.Inflate(t.src)
-		t.src = nil
-		if not b then
-			t.empty = true
-			return true
-		end
-		local b1, b2, b3, b4 = byte(b, 1, 4)
-		local n = b1 + b2 * 256 + b3 * 65536 + b4 * 16777216
-		local m = byte(b, 16389 + 5 * n) + byte(b, 16390 + 5 * n) * 256
-		local at = 16388 + 5 * n + 2 + 4 * m
-		t.b, t.n, t.m, t.oi = b, n, m, {}
-		t.kat, t.cat, t.mat, t.hat, t.pu, t.pv = 16388 + 2 * n, 16388 + 3 * n, 16388 + 5 * n + 2, at, at + 2 * n, at + 4 * n
-		t.cu, t.cv, t.ci, t.cf, t.o = at + 6 * n, at + 7 * n, at + 8 * n, at + 9 * n, at + 10 * n
-		t.c, t.s, t.q, t.wu, t.wv, t.wi, t.f = 0, 0, 0, 0, 0, 0, 0
-		t.cb, t.ob, t.cp, t.op, t.cn, t.on = {}, {}, {}, {}, 0, 0
-		return false
-	end
-	-- the two strings' bytes gathered in cb and ob (cn and on of them so far), a string made of each 4,095 and
-	-- 4,092 (cp, op), joined at the end
-	local b, n, oi = t.b, t.n, t.oi
-	local c, s, q, wu, wv, wi, f = t.c, t.s, t.q, t.wu, t.wv, t.wi, t.f
-	local cb, ob, cp, op, cn, on = t.cb, t.ob, t.cp, t.op, t.cn, t.on
-	local cu, cv, ci, cf = t.cu, t.cv, t.ci, t.cf
-	local c0, s0 = c, s
-	while c < 16384 do
-		cb[cn + 1], cb[cn + 2], cb[cn + 3] = (s + 1) % 256, floor((s + 1) / 256) % 256, floor((s + 1) / 65536)
-		cb[cn + 4], cb[cn + 5] = q % 256, floor(q / 256)
-		cn = cn + 5
-		for _ = 1, byte(b, 5 + c) do
-			s = s + 1
-			q = (q + byte(b, 16388 + s) + byte(b, 16388 + n + s) * 256) % 65536
-			ob[on + 1], ob[on + 2], ob[on + 3], ob[on + 4] = wu % 256, floor(wu / 256) % 256, floor(wu / 65536) % 256, floor(wu / 16777216)
-			ob[on + 5], ob[on + 6], ob[on + 7], ob[on + 8] = wv % 256, floor(wv / 256) % 256, floor(wv / 65536) % 256, floor(wv / 16777216)
-			ob[on + 9], ob[on + 10], ob[on + 11], ob[on + 12] = f % 256, floor(f / 256) % 256, floor(f / 65536) % 256, floor(f / 16777216)
-			on = on + 12
-			if on == 4092 then
-				op[#op + 1] = char(unpack(ob, 1, on))
-				on = 0
-			end
-			local inside = byte(b, ci + s)
-			if inside > 0 then oi[s] = wi end
-			wu, wv, wi, f = wu + byte(b, cu + s), wv + byte(b, cv + s), wi + inside, f + byte(b, cf + s)
-		end
-		c = c + 1
-		if cn == 4095 then
-			cp[#cp + 1] = char(unpack(cb, 1, cn))
-			cn = 0
-		end
-		if (s - s0 >= 128 or c - c0 >= 512) and c < 16384 then
-			c0, s0 = c, s
-			if not more() then
-				t.c, t.s, t.q, t.wu, t.wv, t.wi, t.f, t.cn, t.on = c, s, q, wu, wv, wi, f, cn, on
-				return false
-			end
-		end
-	end
-	if cn > 0 then cp[#cp + 1] = char(unpack(cb, 1, cn)) end
-	if on > 0 then op[#op + 1] = char(unpack(ob, 1, on)) end
-	t.cells, t.offs = concat(cp), concat(op)
-	t.cb, t.ob, t.cp, t.op, t.cn, t.on = nil, nil, nil, nil, nil, nil
-	-- the lists' places: along u the ordinals (o) then their bits (ub), along v the same (vo, vb), inside the
-	-- cells the ordinals (io) and their bits along u and along v (iu, iv: two planes of wi each), the drops'
-	-- ways, samples and ordinals (fw, fs, fo)
-	t.ub, t.vo = t.o + wu, t.o + 2 * wu
-	t.vb, t.io = t.vo + wv, t.vo + 2 * wv
-	t.iu, t.iv, t.wi = t.io + wi, t.io + 3 * wi, wi
-	t.fw = t.io + 5 * wi
-	t.fs, t.fo = t.fw + f, t.fw + 2 * f
-	t.ready = true
-	return true
+local function u32(b, pos)
+	local a, c, d, e = byte(b, pos, pos + 3)
+	return a + c * 256 + d * 65536 + e * 16777216
+end
+
+local function bind(t)
+	local b = T.Game.Inflate(t.src)
+	t.src = nil
+	if not b or #b < 98326 then t.empty = true; return end
+	local n = u32(b, 1)
+	local pos = 16389 + 5 * n
+	if pos + 1 > #b then t.empty = true; return end
+	local m = byte(b, pos) + byte(b, pos + 1) * 256
+	local at = pos + 1 + 4 * m
+	local z = #b - 15
+	local u, v, i, f = u32(b,z), u32(b,z+4), u32(b,z+8), u32(b,z+12)
+	local base = at + 10*n + 2*u + 2*v + 5*i + 3*f
+	if base + 81920 + 16*n + 16 ~= #b then t.empty = true; return end
+	t.b, t.n, t.m, t.cells, t.offs = b, n, m, base, base + 81920
+	t.kat, t.cat, t.mat = 16388 + 2*n, 16388 + 3*n, pos + 1
+	t.hat, t.pu, t.pv = at, at + 2*n, at + 4*n
+	t.cu, t.cv, t.ci, t.cf, t.o = at + 6*n, at + 7*n, at + 8*n, at + 9*n, at + 10*n
+	t.ub, t.vo = t.o + u, t.o + 2*u
+	t.vb, t.io = t.vo + v, t.vo + 2*v
+	t.iu, t.iv, t.wi = t.io + i, t.io + 3*i, i
+	t.fw = t.io + 5*i
+	t.fs, t.fo = t.fw + f, t.fw + 2*f
 end
 
 -- the tile holding global cell gx, gy of inst, EMPTY where the map holds nothing there, nil while it is being
--- loaded or unpacked (ask again: one load, inflate or slice a call); hold: the caller's own tiles, held while
+-- loaded (ask again after the part loads); hold: the caller's own tiles, held while
 -- it works
-local function tileAt(inst, d, gx, gy, more, hold)
+local function tileAt(inst, d, gx, gy, hold)
 	local ty, tx = 31 - floor(gx / 128), 31 - floor(gy / 128)
 	if ty < 0 or ty > 63 or tx < 0 or tx > 63 then return EMPTY end
 	local key = ty * 64 + tx
 	local id = inst * 4096 + key
+	-- A reader without a hold never loads. An absent pack entry is known empty,
+	-- not a tile to request again on the next frame.
+	if not hold then
+		local t = tiles[id]
+		if t and (t.b or t.empty) then return t end
+		return d.partOf and byte(d.partOf,key+1)==0 and EMPTY or nil
+	end
 	local t = hold[id]
 	if not t then
 		t = tiles[id]
@@ -359,22 +304,25 @@ local function tileAt(inst, d, gx, gy, more, hold)
 	tick = tick + 1
 	t.tick = tick
 	if not t.kept then keep(t) end
-	if t.ready then return t end
-	if not unpackSome(t, more) then return nil end
+	if t.src then bind(t); return nil end
 	return t
 end
 local function wipe(t) for k in pairs(t) do t[k] = nil end end
 
 -- the index of cell c's first surface in t (from 1: its surfaces are that and the next byte(t.b, 5 + c) - 1)
 local function first(t, c)
-	local b1, b2, b3 = byte(t.cells, 5 * c + 1, 5 * c + 3)
-	return b1 + b2 * 256 + b3 * 65536
+	local at, b = t.cells + c + 1, t.b
+	local high = byte(b, at + 32768) * 256 + byte(b, at + 16384)
+	return high * 256 + byte(b, at)
 end
--- where surface s's list begins in t: its steps along u (which 1), along v (2), its drops (3)
+-- Prefix in the edge list: along u, along v, drops, or inside the cell.
 local function listAt(t, s, which)
-	local o = 12 * s + 4 * which - 15
-	local b1, b2, b3, b4 = byte(t.offs, o, o + 3)
-	return b1 + b2 * 256 + b3 * 65536 + b4 * 16777216
+	local n, b = t.n, t.b
+	local at = t.offs + 4*(which-1)*n + s
+	if which == 4 and byte(b, t.ci+s) == 0 then return end
+	local v = byte(b, at+3*n) * 256 + byte(b, at+2*n)
+	v = v * 256 + byte(b, at+n)
+	return v * 256 + byte(b, at)
 end
 
 local function cellOf(gx, gy) return (gx % 128) * 128 + gy % 128 end
@@ -420,10 +368,10 @@ local WAYS = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } } -- a drop's way: u+, v
 -- (ordinals of sample (ix, iy)'s cell) step to, into out (ordinals of that sample's cell): how many; nil while a
 -- tile is being loaded. Inside a cell: a surface's own two nodes, and the cell's steps between two surfaces
 -- (kept by the surface of the lower sample); over a cell's edge: the steps kept by the cell further back.
-local function over(inst, d, ix, iy, set, n, dx, dy, out, more, hold)
+local function over(R, ix, iy, set, n, dx, dy, out)
 	if n == 0 then return 0 end
 	local gx, gy = floor(ix / 4), floor(iy / 4)
-	local t = tileAt(inst, d, gx, gy, more, hold)
+	local t = tileAt(R.inst, R.d, gx, gy, R.hold)
 	if not t then return nil end
 	local i, j = ix % 4, iy % 4
 	local way, fwd = dx ~= 0 and 1 or 2, dx + dy > 0
@@ -443,7 +391,7 @@ local function over(inst, d, ix, iy, set, n, dx, dy, out, more, hold)
 		if fwd then
 			for x = 1, n do
 				local s = s0 + set[x]
-				local r0 = t.oi[s]
+				local r0 = listAt(t, s, 4)
 				if r0 then
 					for r = r0 + 1, r0 + byte(b, t.ci + s) do
 						if bit16(b, plane + r, wi, k) then m = add(out, m, byte(b, t.io + r)) end
@@ -453,7 +401,7 @@ local function over(inst, d, ix, iy, set, n, dx, dy, out, more, hold)
 		else
 			for o2 = 0, byte(b, 5 + c) - 1 do
 				local s = s0 + o2
-				local r0 = t.oi[s]
+				local r0 = listAt(t, s, 4)
 				if r0 then
 					for r = r0 + 1, r0 + byte(b, t.ci + s) do
 						if bit16(b, plane + r, wi, k) and among(set, n, byte(b, t.io + r)) then m = add(out, m, o2) end
@@ -477,7 +425,7 @@ local function over(inst, d, ix, iy, set, n, dx, dy, out, more, hold)
 		return m
 	end
 	local g2x, g2y = floor((ix + dx) / 4), floor((iy + dy) / 4)
-	local t2 = tileAt(inst, d, g2x, g2y, more, hold)
+	local t2 = tileAt(R.inst, R.d, g2x, g2y, R.hold)
 	if not t2 then return nil end
 	if t2.empty then return 0 end
 	b = t2.b
@@ -528,9 +476,9 @@ end
 -- what the ray's surfaces now are walked as: GROUND where one of them is ground (so where floors lie over each
 -- other and the ray may be on several, a swim under ground is measured as a run), else WATER; nil while a tile
 -- is being loaded
-local function pace(R, more)
+local function pace(R)
 	local gx, gy = floor(R.ix / 4), floor(R.iy / 4)
-	local t = tileAt(R.inst, R.d, gx, gy, more, R.hold)
+	local t = tileAt(R.inst, R.d, gx, gy, R.hold)
 	if not t then return nil end
 	if t.empty then return WATER end
 	local s0 = first(t, cellOf(gx, gy))
@@ -562,7 +510,6 @@ end
 local EVERY = 16
 local function march(R, more, limit)
 	if R.ended then return R.done end
-	local inst, d, hold = R.inst, R.d, R.hold
 	local px, py, dx, dy, sx, sy, ex, ey = R.px, R.py, R.dx, R.dy, R.sx, R.sy, R.ex, R.ey
 	local count = 0
 	while R.ix ~= ex or R.iy ~= ey do
@@ -585,13 +532,13 @@ local function march(R, more, limit)
 		R.tt = tt
 		local kind
 		if R.timed then
-			kind = pace(R, more)
+			kind = pace(R)
 			if not kind then return nil end
 		end
 		local set, n, out = R.set, R.n, R.alt
 		local m
 		if way == 1 then
-			m = over(inst, d, ix, iy, set, n, sx, 0, out, more, hold)
+			m = over(R, ix, iy, set, n, sx, 0, out)
 			if not m then return nil end
 			if m == 0 then
 				R.ax, R.ay, R.bx, R.by, R.done, R.ended = cx, iy, cx, iy + 1, false, true
@@ -599,7 +546,7 @@ local function march(R, more, limit)
 			end
 			R.ix = ix + sx
 		elseif way == 2 then
-			m = over(inst, d, ix, iy, set, n, 0, sy, out, more, hold)
+			m = over(R, ix, iy, set, n, 0, sy, out)
 			if not m then return nil end
 			if m == 0 then
 				R.ax, R.ay, R.bx, R.by, R.done, R.ended = ix, cy, ix + 1, cy, false, true
@@ -607,11 +554,11 @@ local function march(R, more, limit)
 			end
 			R.iy = iy + sy
 		else
-			local a = over(inst, d, ix, iy, set, n, sx, 0, R.s1, more, hold)
-			m = a and over(inst, d, ix + sx, iy, R.s1, a, 0, sy, out, more, hold)
+			local a = over(R, ix, iy, set, n, sx, 0, R.s1)
+			m = a and over(R, ix + sx, iy, R.s1, a, 0, sy, out)
 			if not m then return nil end
-			local b = over(inst, d, ix, iy, set, n, 0, sy, R.s2, more, hold)
-			local b2 = b and over(inst, d, ix, iy + sy, R.s2, b, sx, 0, R.s3, more, hold)
+			local b = over(R, ix, iy, set, n, 0, sy, R.s2)
+			local b2 = b and over(R, ix, iy + sy, R.s2, b, sx, 0, R.s3)
 			if not b2 then return nil end
 			for x = 1, b2 do m = add(out, m, R.s3[x]) end
 			if m == 0 then
@@ -653,7 +600,7 @@ local function march(R, more, limit)
 		return false
 	end
 	if R.timed then
-		local kind = pace(R, more)
+		local kind = pace(R)
 		if not kind then return nil end
 		stretch(R, kind, R.qx, R.qy)
 	end
@@ -711,11 +658,16 @@ end
 -- sample; of them the one nearest the place's height (a surface's height is its nodes' mean: quarter yards,
 -- each kept as its difference from the surface before it, summed here from the cell's first), every one
 -- without a height
-local function standing(t, c, k, z, out)
+local function standing(t, c, k, z, out, ordinal)
 	if t.empty then return 0 end
-	local f1, f2, f3, q1, q2 = byte(t.cells, 5 * c + 1, 5 * c + 5)
-	local s0, q = f1 + f2 * 256 + f3 * 65536, q1 + q2 * 256
+	if type(ordinal)=="number" then
+		if ordinal>=byte(t.b,5+c) or not holds(t,first(t,c)+ordinal,k) then return 0 end
+		out[1]=ordinal
+		return 1
+	end
 	local b, n = t.b, t.n
+	local at = t.cells + 49153 + c
+	local s0, q = first(t, c), byte(b, at) + byte(b, at+16384)*256
 	local m, best, least = 0, nil, nil
 	for o = 0, byte(b, 5 + c) - 1 do
 		local s = s0 + o
@@ -855,13 +807,13 @@ local function expand(W, more)
 	end
 	local gx, gy, ord = unnode(id)
 	-- its tile, and those of the cells beside it where they are other tiles'
-	local t = tileAt(inst, d, gx, gy, more, hold)
+	local t = tileAt(inst, d, gx, gy, hold)
 	if not t then return nil end
 	local i, j = gx % 128, gy % 128
 	local tu, tv, nu, nv = t, t, t, t   -- the tiles of the cells before along u and v, and after
-	if i == 0 then tu = tileAt(inst, d, gx - 1, gy, more, hold) elseif i == 127 then nu = tileAt(inst, d, gx + 1, gy, more, hold) end
+	if i == 0 then tu = tileAt(inst, d, gx - 1, gy, hold) elseif i == 127 then nu = tileAt(inst, d, gx + 1, gy, hold) end
 	if not (tu and nu) then return nil end
-	if j == 0 then tv = tileAt(inst, d, gx, gy - 1, more, hold) elseif j == 127 then nv = tileAt(inst, d, gx, gy + 1, more, hold) end
+	if j == 0 then tv = tileAt(inst, d, gx, gy - 1, hold) elseif j == 127 then nv = tileAt(inst, d, gx, gy + 1, hold) end
 	if not (tv and nv) then return nil end
 	pop(H)
 	W.job.expanded = W.job.expanded + 1
@@ -915,7 +867,7 @@ local function expand(W, more)
 	-- the cell's own steps between its surfaces: no cell further
 	if t.wi > 0 then
 		for o2 = 0, byte(b, 5 + c) - 1 do
-			local r0 = t.oi[s0 + o2]
+			local r0 = listAt(t, s0 + o2, 4)
 			if r0 then
 				for r = r0 + 1, r0 + byte(b, t.ci + s0 + o2) do
 					local o3 = byte(b, t.io + r)
@@ -952,7 +904,7 @@ end
 local function settle(W, more)
 	local inst, d, path, i = W.inst, W.d, W.path, W.layer
 	local gx, gy, ord = unnode(path[i])
-	local t = tileAt(inst, d, gx, gy, more, W.tiles)
+	local t = tileAt(inst, d, gx, gy, W.tiles)
 	if not t then return nil end
 	local c = cellOf(gx, gy)
 	local s = first(t, c) + ord
@@ -978,7 +930,7 @@ local function settle(W, more)
 	end
 	if i == 1 then return true end
 	local nx, ny, nord = unnode(path[i - 1])
-	local t2 = tileAt(inst, d, nx, ny, more, W.tiles)
+	local t2 = tileAt(inst, d, nx, ny, W.tiles)
 	if not t2 then return nil end
 	local a2 = first(t2, cellOf(nx, ny)) + nord
 	-- over to the next surface: half a sample of each
@@ -1000,7 +952,7 @@ local function settle(W, more)
 		local wi = t.wi
 		for turn = 1, 2 do
 			local a, other = turn == 1 and s or first(t, c) + nord, turn == 1 and nord or ord
-			local r0 = t.oi[a]
+			local r0 = listAt(t, a, 4)
 			for r = (r0 or 0) + 1, r0 and r0 + byte(b, t.ci + a) or 0 do
 				if byte(b, t.io + r) == other then
 					for k = 0, 15 do
@@ -1130,17 +1082,21 @@ local function step(W, more)
 			if m == true then return false end
 			W.d, W.stage = m, "ends"
 		elseif stage == "ends" then
-			local ts = tileAt(inst, W.d, W.sgx, W.sgy, more, W.tiles)
+			local ts = tileAt(inst, W.d, W.sgx, W.sgy, W.tiles)
 			if not ts then return false end
-			local te = tileAt(inst, W.d, W.egx, W.egy, more, W.tiles)
+			local te = tileAt(inst, W.d, W.egx, W.egy, W.tiles)
 			if not te then return false end
 			-- the surfaces the two places may be on (the goal's: W.goals), and their components
 			local starts, on, comps, goals, want = {}, {}, {}, {}, {}
 			local cs, ce = cellOf(W.sgx, W.sgy), cellOf(W.egx, W.egy)
-			W.nstarts = standing(ts, cs, W.sk, W.start.z, starts)
+			W.nstarts = standing(ts, cs, W.sk, W.start.z, starts, W.start.o)
 			for x = 1, W.nstarts do comps[comp(ts, first(ts, cs) + starts[x])] = true end
 			for x = 1, standing(te, ce, W.ek, W.goal.z, on) do
 				goals[on[x]], want[comp(te, first(te, ce) + on[x])] = true, true
+			end
+			if W.nstarts == 0 or not next(goals) then
+				W.stage, W.tiles = "done", nil
+				return true
 			end
 			W.starts, W.goals, W.want, W.reach, W.stage = starts, goals, want, reaching(comps, want), "reach"
 		elseif stage == "reach" then
@@ -1304,31 +1260,443 @@ end
 T.CELL, T.SAMPLE = CS, SS
 -- place a's map and the surfaces it may stand on, into out: d (nil: no maps; true: loading), how many (nil while
 -- its tile loads), its point in samples and its sample
-local function stands(a, out, more, hold)
+local function stands(a, out, hold)
 	local d = T.WalkMaps(a.c)
 	if d == nil or d == true then return d end
 	local X, Y = a.x / SS, a.y / SS
 	local ix, iy = floor(X), floor(Y)
 	local gx, gy = floor(ix / 4), floor(iy / 4)
-	local t = tileAt(a.c, d, gx, gy, more, hold)
+	local t = tileAt(a.c, d, gx, gy, hold)
 	if not t then return d end
-	return d, standing(t, cellOf(gx, gy), (ix % 4) * 4 + iy % 4, a.z, out), X, Y, ix, iy
+	return d, standing(t, cellOf(gx, gy), (ix % 4) * 4 + iy % 4, a.z, out, a.o), X, Y, ix, iy
 end
 
--- the one sight and the one furthest point being looked for: asked again of the same places, gone on with;
--- each holds the tiles its lines read (hold) until the next begins
--- (as a ray's, their fields are there from the start and never nil)
-local S = { hold = {}, sent = false, c = false, ax = false, ay = false, az = false, bx = false, by = false, bo = false }
+-- A render read never loads. A background reader can supply a hold to bring
+-- in the current tile. nil means unread; false means no unique standing floor.
+local function footTile(c,d,i,j,hold)
+	return tileAt(c,d,floor(i/4),floor(j/4),hold)
+end
+function T.Foot(f,c,x,y,z,hold)
+	local X,Y=x/SS,y/SS
+	local ix,iy=floor(X),floor(Y)
+	local d=T.Maps[c]
+	if f.c==c and f.x==X and f.y==Y and f.z==z then return f.o end
+	local t=d and d.partOf and footTile(c,d,ix,iy,hold)
+	if not t then f.c,f.o,f.n=nil,nil,0;return end
+	local gx,gy=floor(ix/4),floor(iy/4)
+	local row=cellOf(gx,gy)
+	local R=f.ray
+	if not R then R=ray({}); f.ray=R end
+	local n
+	if not z and f.c==c and f.n>0 and abs(f.ix-ix)<=1 and abs(f.iy-iy)<=1
+		and footTile(c,d,f.ix,f.iy) and footTile(c,d,ix,f.iy) and footTile(c,d,f.ix,iy) then
+		R.n,R.wn=f.n,0
+		send(R,c,d,f.x,f.y,f.ix,f.iy,X,Y,ix,iy,false)
+		if march(R,nil) then n=R.n end -- at most two sample edges, never a budget check
+	end
+	if not n then n=standing(t,row,ix%4*4+iy%4,z,R.set) end
+	f.n,f.o=n,n==1 and R.set[1] or false
+	f.c,f.ix,f.iy,f.x,f.y,f.z=c,ix,iy,X,Y,z
+	-- R holds tiles only during this short step, not the player's whole journey.
+	for id in pairs(R.hold) do R.hold[id]=nil end
+	return f.o
+end
+
+-- A pending look can still join a nearby forward waypoint. Use resident
+-- samples only, at most one terrain cell's width of edges on either axis.
+-- A union of possible starting floors proves "some"; steering needs "all".
+local nearbyRay=ray(nil)
+function T.NearJoin(f,c,x,y,q)
+	local X,Y=x/SS,y/SS
+	if not (f and f.c==c and f.x==X and f.y==Y and f.n>0 and q.o) then return end
+	local U,V=q.u or q.x/SS,q.v or q.y/SS
+	local i,j=floor(U),floor(V)
+	if abs(i-f.ix)>4 or abs(j-f.iy)>4 then return end
+	local R=nearbyRay
+	for k=1,f.n do
+		R.n,R.set[1],R.wn,R.w[1]=1,f.ray.set[k],1,q.o
+		send(R,c,T.Maps[c],X,Y,f.ix,f.iy,U,V,i,j,false)
+		if not march(R,nil) then return end
+	end
+	return true
+end
+
+-- Resolve a goal in component space before pricing a single walk. Coordinates in the
+-- nearest-point search are sample centres; exact pins retain their sub-sample coordinates.
+T.NO_FOOTING = "no mapped footing here"
+function T.Approach(places, flights, memo)
+	local budget
+	local function pace() if not budget() then coroutine.yield() end end
+	local function resolve()
+		local pin, start = places[2], places[1]
+		local function surface(p)
+			local d = T.WalkMaps(p.c)
+			while d == true do coroutine.yield(); d = T.WalkMaps(p.c) end
+			local x,y = floor(p.x/SS),floor(p.y/SS)
+			local site = d and d.sites and x>=-16384 and x<16384 and y>=-16384 and y<16384
+				and d.sites[(x+16384)*32768+y+16384]
+			if site and not p.o then
+				local set,best,least = {}
+				for i=1,#site,2 do
+					if not p.z then set[site[i+1]]=true
+					else
+						local off=abs(site[i]-p.z)
+						if not least or off<least then best,least=site[i+1],off end
+					end
+				end
+				if best then set[best]=true end
+				return set,d
+			end
+			local out, hold = {}, {}
+			while true do
+				local d, n, _, _, ix, iy = stands(p, out, hold)
+				if not d then return {} end
+				if n then
+					local set = {}
+					if n > 0 then
+						local gx, gy = floor(ix / 4), floor(iy / 4)
+						local t = tileAt(p.c, d, gx, gy, hold)
+						local s = first(t, cellOf(gx, gy))
+						for i = 1, n do set[comp(t, s + out[i])] = true end
+					end
+					return set, d
+				end
+				coroutine.yield()
+			end
+		end
+		local src, startMap = surface(start)
+		if not next(src) then return nil, startMap and T.NO_FOOTING or "no walking map here" end
+		local target, d = surface(pin)
+		if not d then return nil, "no destination walking map" end
+		local function touches(a,b)
+			for c in pairs(a) do if b[c] then return true end end
+		end
+		if start.c == pin.c and touches(src,target) then return pin end
+
+		local ids = {}
+		for c in pairs(src) do ids[#ids+1] = c end
+		table.sort(ids)
+		local sig = {start.c, table.concat(ids,","), pin.key}
+		for i=3,#places do sig[#sig+1] = places[i].key end
+		local key = table.concat(sig,":")
+		if memo.key == key then return memo.result or nil end
+		local function finish(p) memo.key, memo.result = key, p; return p end
+
+		-- Each quadrant's bound is to its closed rectangle of sample centres. Visit
+		-- nearer halves first; prune strictly worse bounds (ties use sample indices).
+		local function nearest(allowed)
+			local u,v = pin.x/SS,pin.y/SS
+			local best,bx,by,found = math.huge
+			local function visit(x,y,n,t)
+				local dx,dy = math.max(x+.5-u,0,u-(x+n-.5)),math.max(y+.5-v,0,v-(y+n-.5))
+				if dx*dx+dy*dy > best then return end
+				pace()
+				if n == 512 then
+					local gx,gy=x/4,y/4
+					local tileKey=(31-floor(gx/128))*64+31-floor(gy/128)
+					if byte(d.partOf,tileKey+1)==0 then return end
+					local hold={}
+					repeat t=tileAt(pin.c,d,gx,gy,hold); if not t then coroutine.yield() end until t
+					if t.empty then return end
+					if allowed then
+						local any
+						for i=1,t.m do
+							if allowed[T.U32(t.b,t.mat,t.m,i)] then any=true; break end
+							if i%64==0 then pace() end
+						end
+						if not any then return end
+					end
+				end
+				if n==4 then
+					local cell=cellOf(x/4,y/4)
+					for o=0,byte(t.b,5+cell)-1 do
+						local s=first(t,cell)+o
+						local c=comp(t,s)
+						if not allowed or allowed[c] then
+							for k=0,15 do
+								local ix,iy=x+floor(k/4),y+k%4
+								local q=(ix+.5-u)^2+(iy+.5-v)^2
+								if q<=best and holds(t,s,k) then
+									if q<best or ix<bx or ix==bx and iy<by then best,bx,by,found=q,ix,iy,{} end
+									if ix==bx and iy==by then found[c]=true end
+								end
+							end
+						end
+					end
+				else
+					local h=n/2
+					local ax,ay=u>=x+h and h or 0,v>=y+h and h or 0
+					visit(x+ax,y+ay,h,t); visit(x+h-ax,y+ay,h,t)
+					visit(x+ax,y+h-ay,h,t); visit(x+h-ax,y+h-ay,h,t)
+				end
+			end
+			visit(-16384,-16384,32768)
+			if bx then return {c=pin.c,x=(bx+.5)*SS,y=(by+.5)*SS,key="s"..pin.c.."/"..bx.."/"..by},found end
+		end
+		local nearestAny, comps
+		if not next(target) then
+			nearestAny,comps=nearest()
+			if not nearestAny then return finish(nil) end
+			nearestAny.closest = true -- no mapped sample, even across another service, is closer
+			if start.c==pin.c and touches(src,comps) then return finish(nearestAny) end
+		end
+
+		-- Walks leave the start or an actual transit arrival. Reaching a stop
+		-- on foot enables its service, NOT every floor under that stop.
+		local reaches, at, boarded, sets, maps = {}, {}, {}, {}, {}
+		local function seed(p,set,map)
+			if not map or not next(set) then return end
+			local r=reaches[p.c]
+			if not r then r=reaching({},{}); reaches[p.c]=r; maps[p.c]=map end
+			for c in pairs(set) do
+				if not r.got[c] then r.got[c]=true; r.queue[#r.queue+1]=c end
+			end
+		end
+		seed(start,src,T.Maps[start.c])
+		repeat
+			local changed=false
+			local r=reaches[pin.c]
+			if r and touches(r.got,target) then return finish(pin) end
+			if r and comps and touches(r.got,comps) then return finish(nearestAny) end
+			for i=3,#places do
+				pace()
+				local p=places[i]
+				r=reaches[p.c]
+				if (at[i] or r) and not sets[i] then sets[i],maps[p.c]=surface(p) end
+				if at[i]==true then
+					seed(p,sets[i],maps[p.c]); at[i]=2; changed=true
+				end
+				if not boarded[i] and (at[i] or r and touches(sets[i],r.got)) then
+					boarded[i]=true
+					local fl=p.node and flights(i)
+					for j=3,#places do
+						local q=places[j]
+						if i~=j and not at[j] and (fl and q.node and fl[q.node] and fl[q.node].seconds or p.transport and p.transport==q.transport) then
+							at[j]=true; changed=true
+						end
+					end
+				end
+			end
+			-- A dock or master on an already reached component costs no drop
+			-- closure. Expand the remaining directed drops only at a fixed point.
+			if not changed then
+				for inst,walk in pairs(reaches) do
+					if walk.queue[walk.head] then
+						while not reachSome(maps[inst],walk,{},budget) do coroutine.yield() end
+						changed=true
+					end
+				end
+				if not changed then break end
+			end
+		until false
+		local r=reaches[pin.c]
+		return finish(r and nearest(r.got))
+	end
+	local co=coroutine.create(resolve)
+	return function(more)
+		budget=more
+		local ok, p, why=coroutine.resume(co)
+		if not ok then error(p) end
+		return coroutine.status(co)=="dead",p,why
+	end
+end
+
+-- One monotone, layered corridor for a straight part of an actual walk. For
+-- each sample column the leg crosses, extend BOTH ways across real walking
+-- edges, retaining the surface ordinal in every sample. Consecutive columns
+-- meet at the contiguous opening containing the leg, never through a drop.
+-- All straight lines through the ordered openings stay on that sheet.
+T.APRON=32 -- terrain samples in one ADT chunk
+local function corridor(a,dst,more,wait)
+	local X,Y,U,V=a.x/SS,a.y/SS,dst.u,dst.v
+	local dx,dy=dst.dx or U-X,dst.dy or V-Y
+	local swap=abs(U-X)<abs(V-Y)
+	local ex,ey=dst.ix,dst.iy
+	if swap then X,Y,U,V,ex,ey,dx,dy=Y,X,V,U,ey,ex,dy,dx end
+	local sign=U>=X and 1 or -1
+	local function xy(i,j) if swap then return j,i else return i,j end end
+	local ctx={inst=a.c,d=T.Maps[a.c],hold={}}
+	local one,out,count={},{},0
+	local function step(i,j,o,di,dj,want)
+		local x,y=xy(i,j)
+		local dx,dy=xy(di,dj)
+		one[1]=o
+		local n
+		repeat
+			count=count+1
+			if count%16==0 and not more() then wait() end
+			n=over(ctx,x,y,one,1,dx,dy,out)
+			if not n then wait() end
+		until n
+		if want then return among(out,n,want) and want end
+		if n==1 then return out[1] end
+	end
+	local lo,hi,ords,g0,g1,entry={},{},{},{},{},{}
+	local start,last=floor(X),ex
+	local near=start
+	if dst.n~=1 or (last-start)*sign<0 then return end
+	local i,j,o=last,ey,dst[1]
+	while true do
+		if not more() then wait() end
+		local cross=sign>0 and i or i+1
+		local high,low=floor(Y),floor(Y)
+		if (i-start)*sign>0 then
+			-- Use the march's determinant on the actual ray. At a grid
+			-- vertex both incident rows can contain its walking portal.
+			if dx*sign<=0 then return end
+			local at=(cross-X)*dy
+			high=j
+			while ((high-Y)*dx-at)*sign>0 do high=high-1 end
+			while ((high+1-Y)*dx-at)*sign<=0 do high=high+1 end
+			local vertex=(high-Y)*dx==at
+			low=dy~=0 and vertex and high-1 or high
+			entry[i]=vertex and high or Y+at/dx
+		end
+		local row={[j]=o}
+		local l,h=j,j
+		local function extend(dj)
+			local k=dj>0 and h or l
+			local next=step(i,k,row[k],0,dj)
+			if not next then return false end
+			row[k+dj]=next
+			if dj>0 then h=k+1 else l=k-1 end
+			return true
+		end
+		while high<l do if not extend(-1) then return end end
+		while low>h do if not extend(1) then return end end
+		-- A working set of one ADT chunk on either side of the walked spine.
+		-- This bounds preprocessing only: an origin outside asks for a new
+		-- surface solve. No edge outside the proved intervals is traversed.
+		local bottom,top=l-T.APRON,h+T.APRON
+		while l>bottom and extend(-1) do end
+		while h<top and extend(1) do end
+		lo[i],hi[i],ords[i]=l,h+1,row
+		if i~=last then
+			local ni=i+sign
+			local gl,gh=j,j
+			while gl>math.max(l,lo[ni]) and step(i,gl-1,row[gl-1],sign,0,ords[ni][gl-1]) do gl=gl-1 end
+			while gh+1<math.min(h+1,hi[ni]) and step(i,gh+1,row[gh+1],sign,0,ords[ni][gh+1]) do gh=gh+1 end
+			g0[i],g1[i]=gl,gh+1
+		end
+		near=i
+		if (start-i)*sign>=T.APRON then break end
+		local before=dy>0 and low or high
+		o=row[before] and step(i,before,row[before],-sign,0)
+		j=before
+		if not o and low~=high then
+			j=low+high-before
+			o=row[j] and step(i,j,row[j],-sign,0)
+		end
+		if not o then
+			if (i-start)*sign>0 then return end
+			break
+		end
+		i=i-sign
+	end
+	local amin,amax={},{}
+	local l,h=-math.huge,math.huge
+	for k=last-sign,near,-sign do
+		local depth=(U-(sign>0 and k+1 or k))*sign
+		if depth>0 then
+			l,h=math.max(l,(g0[k]-V)/depth),math.min(h,(g1[k]-V)/depth)
+		elseif V<g0[k] or V>g1[k] then l,h=math.huge,-math.huge end
+		amin[k],amax[k]=l,h
+		if not more() then wait() end
+	end
+	local function point(x,y)
+		if swap then return y*SS,x*SS end
+		return x*SS,y*SS
+	end
+	return function(x,y,o)
+		x,y=x/SS,y/SS
+		if swap then x,y=y,x end
+		local i=floor(x)
+		if not lo[i] or y<lo[i] or y>=hi[i] or o~=ords[i][floor(y)] then return end
+		local endD=(U-x)*sign
+		if i==last or y-V>=amin[i]*endD and y-V<=amax[i]*endD then
+			local tx,ty=point(U,V); return tx,ty,tx,ty
+		end
+		-- At forward distance d the spine's lateral displacement from us is
+		-- m*d+e. All rays through the preceding gates have slope in [l,h].
+		-- Intersect l*d <= m*d+e <= h*d with this column. The furthest hit
+		-- joins the walk. When a gate clips the hit, aim at its actual
+		-- corner: rounding the projected join can point through the wall.
+		local l,h=-math.huge,math.huge
+		local lc,hc,bx,by
+		if dx*sign<=0 then return end
+		local m=dy/(dx*sign)
+		local e=Y+(x-X)*sign*m-y
+		local from=math.max(0,(X-x)*sign)
+		local jx,jy
+		for k=i,last,sign do
+			local col=(sign>0 and k+1 or k)
+			local untilD=k==last and endD or (col-x)*sign
+			local a,b,pivot,edge=from,untilD
+			if m<l then
+				local cut=e/(l-m); if cut<=b then b,pivot,edge=cut,lc,g0 end
+			elseif m>l then a=math.max(a,e/(l-m))
+			elseif e<0 then b=-1 end
+			if m>h then
+				local cut=e/(h-m); if cut<=b then b,pivot,edge=cut,hc,g1 end
+			elseif m<h then a=math.max(a,e/(h-m))
+			elseif e>0 then b=-1 end
+			if a<=b and b>0 then
+				if b==untilD then
+					if k==last then jx,jy=point(U,V)
+					else jx,jy=point(col,entry[k+sign] or Y) end
+				else jx,jy=point(x+b*sign,y+e+m*b) end
+				bx,by=nil,nil
+				if pivot then bx,by=sign>0 and pivot+1 or pivot, edge[pivot] end
+			end
+			if k==last then break end
+			if untilD>0 then
+				local low,high=(g0[k]-y)/untilD,(g1[k]-y)/untilD
+				if low>l then l,lc=low,k end
+				if high<h then h,hc=high,k end
+				if l>h then break end
+			elseif y<g0[k] or y>g1[k] then break end
+			from=math.max(from,untilD)
+		end
+		if jx then
+			if bx then
+				local tx,ty=point(bx,by)
+				return tx,ty,jx,jy
+			end
+			return jx,jy,jx,jy
+		end
+	end
+end
+
+function T.LegCorridor(c,p,q,more,wait)
+	local u,v=q.u or q.x/SS,q.v or q.y/SS
+	return corridor({c=c,x=p.x,y=p.y},{u=u,v=v,ix=floor(u),iy=floor(v),n=1,q.o},more,wait)
+end
+-- Preserve the marched direction as well as the receiving sample and
+-- surfaces. A projected join alone can round to the wrong side of its corner.
+local function proof(dst,R)
+	if not dst then return end
+	dst.dx,dst.dy=R.dx,R.dy
+	dst.u,dst.v,dst.ix,dst.iy,dst.n=R.qx,R.qy,R.ix,R.iy,R.n
+	for i=1,R.n do dst[i]=R.set[i] end
+end
+function T.Corridor(here,dst,more,wait)
+	if dst.n then
+		return corridor(here,dst,more,wait)
+	end
+end
+-- Each resumable look holds its ray and resident tiles until the next origin.
+local S = { hold = {}, sent = false, c = false, ax = false, ay = false, az = false, ao = false, bx = false, by = false, bo = false }
 S.ray = ray(S.hold)
 function T.Sight(a, b, more)
 	local az, bo = a.z or false, b.o or false
-	if not (S.sent and S.c == a.c and S.ax == a.x and S.ay == a.y and S.az == az and S.bx == b.x and S.by == b.y and S.bo == bo) then
+	if not (S.sent and S.c == a.c and S.ax == a.x and S.ay == a.y and S.az == az and S.ao == (a.o or false) and S.bx == b.x and S.by == b.y and S.bo == bo) then
+		S.ao=a.o or false
 		S.c, S.ax, S.ay, S.az, S.bx, S.by, S.bo, S.sent = a.c, a.x, a.y, az, b.x, b.y, bo, false
 		wipe(S.hold)
 	end
 	local R = S.ray
 	if not S.sent then
-		local d, n, X, Y, ix, iy = stands(a, R.set, more, S.hold)
+		local d, n, X, Y, ix, iy = stands(a, R.set, S.hold)
 		if d == nil then return false end
 		if d == true or not n then return nil end
 		if n == 0 then return false, "nowhere" end
@@ -1344,7 +1712,7 @@ function T.Sight(a, b, more)
 end
 
 local F = { hold = {}, set = {}, lx = {}, ly = {}, lt = {}, la = {}, ln = {}, ls = {}, water = {},
-	phase = false, p = false, q = false, c = false, ax = false, ay = false, az = false, d = false, n = 0, X = 0, Y = 0,
+	phase = false, p = false, q = false, c = false, ax = false, ay = false, az = false, ao = false, d = false, n = 0, X = 0, Y = 0,
 	ix = 0, iy = 0, pu = 0, pv = 0, eu = 0, ev = 0, k = 0, last = 0, t = 0, vx = false, vy = false }
 -- the leg's sample k written down: where it is and the surfaces the leg walks there
 local function note(k, L)
@@ -1354,9 +1722,11 @@ local function note(k, L)
 	for x = 1, L.n do F.ls[at + x] = L.set[x] end
 end
 F.ray, F.leg = ray(F.hold), ray(F.hold)
+function T.JoinProof(dst,sight) proof(dst,sight and S.ray or F.ray) end
 function T.Furthest(a, p, q, more)
 	local az = a.z or false
-	if not (F.phase and F.p == p and F.q == q and F.c == a.c and F.ax == a.x and F.ay == a.y and F.az == az) then
+	if not (F.phase and F.p == p and F.q == q and F.c == a.c and F.ax == a.x and F.ay == a.y and F.az == az and F.ao == (a.o or false)) then
+		F.ao=a.o or false
 		F.p, F.q, F.c, F.ax, F.ay, F.az, F.phase = p, q, a.c, a.x, a.y, az, "stand"
 		wipe(F.hold)
 	end
@@ -1364,7 +1734,7 @@ function T.Furthest(a, p, q, more)
 	while true do
 		local phase = F.phase
 		if phase == "stand" then
-			local d, n, X, Y, ix, iy = stands(a, F.set, more, F.hold)
+			local d, n, X, Y, ix, iy = stands(a, F.set, F.hold)
 			if d == nil then
 				F.phase = false
 				return false
@@ -1382,7 +1752,7 @@ function T.Furthest(a, p, q, more)
 			if p.o then
 				L.set[1], L.n = p.o, 1
 			else
-				local t = tileAt(a.c, F.d, floor(ix / 4), floor(iy / 4), more, F.hold)
+				local t = tileAt(a.c, F.d, floor(ix / 4), floor(iy / 4), F.hold)
 				if not t then return nil end
 				L.n = standing(t, cellOf(floor(ix / 4), floor(iy / 4)), (ix % 4) * 4 + iy % 4, nil, L.set)
 			end

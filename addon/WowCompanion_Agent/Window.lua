@@ -437,6 +437,81 @@ local function buildTabs(frame, messages)
 	well:SetAllPoints()
 	frame.chatParts = frame.chatParts or {}
 	table.insert(frame.chatParts, well)
+	-- Equal rails make percentages comparable; 3 * 84 + 2 * 8 fits the footer.
+	local meters = CreateFrame("Frame", nil, frame)
+	meters:SetPoint("LEFT", frame, "BOTTOMLEFT", WC.Style.HEAD_PAD + 6,
+		WC.Window.FOOT_MID + WC.Style.Line(WC.Style.SIZE.row))
+	meters:SetSize(1, 20)
+	table.insert(frame.chatParts, meters)
+	frame.usageMeters = meters
+	local bars = {}
+	local width, gap = 84, 8
+	local titles = { "Conversation context", "Five-hour usage", "Weekly usage" }
+	local function tip(bar)
+		GameTooltip:SetOwner(bar, "ANCHOR_TOPLEFT")
+		GameTooltip:SetText(titles[bar.metric])
+		if bar.metric == 1 then
+			if meters.tokens and meters.window then
+				local prefix = meters.estimated and "About " or ""
+				GameTooltip:AddLine(("%s%s of %s tokens used"):format(prefix, BreakUpLargeNumbers(meters.tokens), BreakUpLargeNumbers(meters.window)), 1, 1, 1)
+				GameTooltip:AddLine(("%s%s tokens available"):format(prefix, BreakUpLargeNumbers(math.max(0, meters.window - meters.tokens))))
+			else
+				GameTooltip:AddLine("Token counts not reported.")
+			end
+		else
+			local reset = bar.reset
+			local line = "Reset time not reported."
+			if reset then
+				line = (time() >= reset and "Last reported reset: " or "Resets: ") .. date("%a, %b %d at %H:%M", reset) .. " (local)"
+			end
+			GameTooltip:AddLine(line, 1, 1, 1)
+		end
+		GameTooltip:Show()
+	end
+	local function dismiss(bar)
+		if GameTooltip:IsOwned(bar) then GameTooltip:Hide() end
+	end
+	for i, label in ipairs({ "Ctx", "5h", "Week" }) do
+		local bar = WC.Style.Bar(meters, 5)
+		bar:SetWidth(width)
+		bar.fill:SetStatusBarColor(0.46, 0.36, 0.21)
+		local name = WC.Style.Font(bar, WC.Style.FONT.caption, { 0.93, 0.85, 0.69 })
+		name:SetPoint("LEFT", bar, "TOPLEFT", 3, 7.5)
+		name:SetText(label)
+		bar.percent = WC.Style.Font(bar, WC.Style.FONT.caption, { 1, 0.94, 0.84 })
+		bar.percent:SetPoint("RIGHT", bar, "TOPRIGHT", -3, 7.5)
+		bar.metric = i
+		bar:SetHitRectInsets(0, 0, -15, 0)
+		bar:SetScript("OnEnter", tip)
+		bar:SetScript("OnLeave", dismiss)
+		bar:SetScript("OnHide", dismiss)
+		bar:SetMouseMotionEnabled(true)
+		bar:SetMouseClickEnabled(false)
+		WC.MarkIgnored(bar)
+		bar:Hide()
+		bars[i] = bar
+	end
+	function meters:Paint(context, five, week, tokens, window, fiveReset, weekReset, estimated)
+		if self.context == context and self.five == five and self.week == week and self.tokens == tokens
+			and self.window == window and bars[2].reset == fiveReset and bars[3].reset == weekReset and self.estimated == estimated then return end
+		self.tokens, self.window, bars[2].reset, bars[3].reset, self.estimated = tokens, window, fiveReset, weekReset, estimated
+		self.context, self.five, self.week = context, five, week
+		local x = 0
+		for i, bar in ipairs(bars) do
+			local value = select(i, context, five, week)
+			bar:SetShown(value ~= nil)
+			if value then
+				bar:ClearAllPoints()
+				bar:SetPoint("BOTTOMLEFT", self, "BOTTOMLEFT", x, 0)
+				local used = 100 - value
+				bar:Value(used, 100)
+				bar.percent:SetText(("%d%%"):format(used))
+				if GameTooltip:IsOwned(bar) then tip(bar) end
+				x = x + width + gap
+			end
+		end
+		self:SetWidth(math.max(1, x - gap))
+	end
 	-- The transcript sits in a well of its own under them, with its scroll
 	-- arrows inside it; the raised frame around them keeps only the waiting line.
 	local chatWell = inset(frame)
@@ -446,11 +521,7 @@ local function buildTabs(frame, messages)
 	-- (the window under it takes the mouse already, so this takes nothing new)
 	chatWell:EnableMouse(true)
 	chatWell:SetScript("OnMouseUp", function(_, button) if button == "RightButton" then WC.Window.Menu() end end)
-	-- The request box, with the keyboard and mouse only, between the chat well and
-	-- the foot: a line typed there is a request to the conversation in view, Enter
-	-- sending it on the strip (`ask`, src/requests.rs), where it becomes the same
-	-- request a heard clip does. The box keeps the line until the companion has
-	-- read it; one it never reads (no companion) stays, and a problem says so.
+	-- One Ask well; each conversation owns its native draft, caret and history.
 	local ASK_H = 28
 	local askWell = inset(frame)
 	askWell:SetPoint("BOTTOMLEFT", RIM + GAP, RIM + FOOT)
@@ -461,45 +532,102 @@ local function buildTabs(frame, messages)
 	WC.FadeStacked(askFloor)
 	askFloor:SetPoint("TOPLEFT", FLOOR, -FLOOR)
 	askFloor:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
-	local box = CreateFrame("EditBox", "WowCompanionAskBox", askWell)
-	box:SetPoint("TOPLEFT", INSET + 6, -INSET)
-	box:SetPoint("BOTTOMRIGHT", -(INSET + 6), INSET)
-	-- the typed line in the row face, in the bronze of a control's value, not the chat font's white
-	box:SetFontObject(_G[WC.Style.FONT.row])
-	box:SetTextColor(unpack(WC.Style.BRONZE))
-	box:SetAutoFocus(false)
-	box:SetHistoryLines(32)
-	local hint = box:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
-	hint:SetPoint("LEFT")
-	hint:SetPoint("RIGHT")
-	hint:SetJustifyH("LEFT")
-	hint:SetWordWrap(false)
-	hint:SetTextColor(unpack(WC.Style.DIM))
-	hint:SetText("Ask")
-	local function paintHint() hint:SetShown(box:GetText() == "" and not box:HasFocus()) end
-	box:SetScript("OnEditFocusGained", paintHint)
-	box:SetScript("OnEditFocusLost", paintHint)
-	box:SetScript("OnTextChanged", paintHint)
-	box:SetScript("OnShow", paintHint)
-	box:SetScript("OnEscapePressed", box.ClearFocus)
-	-- Tab and Shift+Tab pick the conversation the line goes to, as Tab in
-	-- Blizzard's chat box cycles who a line goes to: the box has the keyboard,
-	-- so no key is taken from play
-	box:SetScript("OnTabPressed", function() WC.Window.StepConversation(IsShiftKeyDown() and -1 or 1) end)
-	box:SetScript("OnEnterPressed", function(self)
-		local text = strtrim(self:GetText())
-		self:ClearFocus()
-		if text == "" then return end
-		local slot = WowCompanion_ViewSlot()
-		self:AddHistoryLine(text)
-		WowCompanion_Strip.Command(("ask %s %s"):format(WC.Conversations.Wire(slot), text), function(read)
-			if read then
-				if strtrim(self:GetText()) == text then self:SetText("") end
-				return
-			end
-			WC.Problem(("%s: the companion did not take your line: is it running on the PC? The line is still in the box.")
-				:format(WC.Conversations.Label(slot)))
+	local editors, box = {}, nil
+	local function editor(slot)
+		local box = WC.ChildFrame("EditBox", askWell, true)
+		box:SetPoint("TOPLEFT", INSET + 6, -INSET)
+		box:SetPoint("BOTTOMRIGHT", -(INSET + 6), INSET)
+		box:SetFontObject(_G[WC.Style.FONT.row])
+		box:SetTextColor(unpack(WC.Style.BRONZE))
+		box:SetAutoFocus(false)
+		box:SetHistoryLines(32)
+		local hint = box:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
+		hint:SetPoint("LEFT")
+		hint:SetPoint("RIGHT")
+		hint:SetJustifyH("LEFT")
+		hint:SetWordWrap(false)
+		hint:SetTextColor(unpack(WC.Style.DIM))
+		hint:SetText("Ask")
+		local function paintHint() hint:SetShown(box:GetText() == "" and not box:HasFocus()) end
+		box:SetScript("OnEditFocusGained", paintHint)
+		box:SetScript("OnEditFocusLost", paintHint)
+		local revision = 0
+		box:SetScript("OnTextChanged", function() revision = revision + 1; paintHint() end)
+		box:SetScript("OnEscapePressed", box.ClearFocus)
+		box:SetScript("OnTabPressed", function() WC.Window.StepConversation(IsShiftKeyDown() and -1 or 1) end)
+		local sending = {}
+		box:SetScript("OnEnterPressed", function(self)
+			local sentRevision = revision
+			local text = strtrim(self:GetText())
+			if text == "" then return end
+			local request = ("ask %s %s"):format(WC.Conversations.Wire(slot), text)
+			if sending[request] then return end
+			sending[request] = true
+			self:AddHistoryLine(text)
+			WowCompanion_Strip.Command(request, function(read)
+				sending[request] = nil
+				if read then
+					if revision == sentRevision and strtrim(self:GetText()) == text then self:SetText("") end
+					return
+				end
+				WC.Problem(("%s: the companion did not take your line: is it running on the PC? Check the draft in this conversation.")
+					:format(WC.Conversations.Label(slot)))
+			end)
 		end)
+		return box
+	end
+	-- A deliberate click in the conversation resumes typing on release, after
+	-- other mouse handlers; leaving the box is never undone by a redraw.
+	local function writingSurface(hit)
+		if not hit then return end
+		if hit == frame or hit == chatWell or hit == askWell or hit == well or hit == frame.convTitle
+			or (frame.Tabs and hit == frame.Tabs[1]) then return true end
+		for _, tab in pairs(frame.convButtons or {}) do if hit == tab then return true end end
+		while hit and not hit:IsForbidden() do
+			if hit == messages.scroll or hit == messages.content then return true end
+			if hit:IsObjectType("Button") or hit:IsObjectType("EditBox") then return end
+			hit = hit:GetParent()
+		end
+	end
+	local function focusAsk(previous)
+		if not (WC.Mouse() and box:IsVisible()) or IsModifierKeyDown() or WC.ConvMenu.Open() then return end
+		local focus = GetCurrentKeyBoardFocus()
+		if focus ~= box and (not focus or focus == previous) then box:SetFocus() end
+	end
+	function frame.selectAsk(slot)
+		if box and box == editors[slot] then return end
+		local typing = box and box:HasFocus()
+		if typing then box:ClearFocus() end
+		if box then box:Hide() end
+		box = editors[slot] or editor(slot)
+		editors[slot] = box
+		box:Show()
+		if typing and box:IsVisible() and not GetCurrentKeyBoardFocus() then box:SetFocus() end
+	end
+	frame.selectAsk(WowCompanion_ViewSlot())
+	local down, before
+	askWell:SetScript("OnShow", function(self)
+		self:RegisterEvent("GLOBAL_MOUSE_DOWN")
+		self:RegisterEvent("GLOBAL_MOUSE_UP")
+		focusAsk()
+	end)
+	askWell:SetScript("OnHide", function(self)
+		down, before = nil, nil
+		self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+		self:UnregisterEvent("GLOBAL_MOUSE_UP")
+		if box:HasFocus() then box:ClearFocus() end
+	end)
+	askWell:SetScript("OnEvent", function(self, event, button)
+		if button ~= "LeftButton" then return end
+		local hit = WC.Mouse() and GetMouseFoci()[1]
+		if event == "GLOBAL_MOUSE_DOWN" then
+			down = not IsModifierKeyDown() and not WC.ConvMenu.Open() and writingSurface(hit) and hit or nil
+			before = down and GetCurrentKeyBoardFocus()
+			if not down and hit ~= box and box:HasFocus() and not IsModifierKeyDown() then box:ClearFocus() end
+		else
+			if down and down == hit then focusAsk(before) end
+			down, before = nil, nil
+		end
 	end)
 	function frame.placeAsk()
 		local mouse = WC.Mouse()
@@ -625,8 +753,20 @@ local function buildTabs(frame, messages)
 		tab.keyNext = WC.Window.KeyGlyph(tab, "PADRSHOULDER")
 		tab.keyNext:SetPoint("LEFT", tab, "RIGHT", KEY_GAP, 0)
 		-- in a fight the window is the Chat tab alone
+		if i == 1 then
+			tab:HookScript("OnMouseDown", function(self, button)
+				self.askFrom = nil
+				if button == "LeftButton" and WC.Mouse() and not IsModifierKeyDown() and not WC.ConvMenu.Open() then
+					self.askFrom = GetCurrentKeyBoardFocus()
+				end
+			end)
+		end
 		tab:SetScript("OnClick", function(self)
-			if not InCombatLockdown() then frame.SelectTab(self:GetID()) end
+			if not InCombatLockdown() then
+				frame.SelectTab(self:GetID())
+				if self:GetID() == 1 then focusAsk(self.askFrom) end
+			end
+			self.askFrom = nil
 		end)
 		tab:SetFrameLevel(frame:GetFrameLevel())
 		WC.MarkFocusable(tab)
@@ -707,6 +847,8 @@ local function buildTabs(frame, messages)
 		PanelTemplates_SetTab(frame, id)
 		for i, tab in ipairs(frame.Tabs) do
 			local chosen = i == id
+			tab:SetButtonState("NORMAL")
+			WC.Style.Inert(tab, chosen)
 			tab.plaque:SetShown(not chosen)
 			for _, t in ipairs(tab.joined) do t:SetShown(chosen) end
 			-- after PanelTemplates_SelectTab's own font and place: the name

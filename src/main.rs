@@ -7,6 +7,7 @@ mod companion;
 mod bells;
 mod doctor;
 mod heartbeat;
+mod usage;
 mod modules;
 mod data;
 mod cells;

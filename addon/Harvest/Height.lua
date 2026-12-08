@@ -23,7 +23,7 @@
 -- height.set_us, microseconds.
 --   H.Height(done)  starts a fix; done(z, ze) once it is over, z the height in yards and ze its
 --                   standard error, both nil when none was taken. false and why when none can start
---                   now: "fight", "dungeonnav", "tracked.<kind>" (what is on top is a kind a
+--                   now: "busy" (a fix is in flight), "fight", "dungeonnav", "tracked.<kind>" (what is on top is a kind a
 --                   give-back cannot set again, Enum.SuperTrackingType's name: Corpse), "unplaced" (the game gives no position: an
 --                   instance), "anchorless" (no flight master on that map), "broken" (a fix failed
 --                   with an error, or a give-back failed, this session).
@@ -183,7 +183,8 @@ frame:SetScript("OnEvent", function()
 end)
 
 function H.Height(done)
-	if broken or job then return false, "broken" end
+	if broken then return false, "broken" end
+	if job then return false, "busy" end
 	if InCombatLockdown() then return false, "fight" end
 	if DungeonNavLocator and DungeonNavLocator.IsRunning and DungeonNavLocator.IsRunning() then return false, "dungeonnav" end
 	local top = C_SuperTrack.GetHighestPrioritySuperTrackingType()

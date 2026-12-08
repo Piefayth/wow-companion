@@ -19,12 +19,8 @@ They run under Lua 5.1 (as the game's). For random maps and path points:
   7. Visit calls a seen cell whole (missing nothing) exactly under the measurements' settings
      (every plate kind, off the screen too, schema 13 on, reaching SETTING), else names each lack;
      Path never sees a point within WINDOW seconds of a burst of plate edges, and sees every other
-  6. Tiles covers every cell with the walking maps' tiles, and Ground puts a cell in ground,
-     water or missed exactly when a tile cell of that value overlaps it, and in levels exactly
-     when a ground or water one whose surfaces lie more than the level apart does; a tile cell
-     whose middle the game puts on another map (own) is none of those, only elsewhere, naming
-     that map; Kind calls a cell ground over water over unreachable over elsewhere over none;
-     with the levels' heights, each such surface is a patch of every cell it overlaps
+  6. Exhaustive overlaps give the same local rank, first foreign owner (including unknown),
+     stacked levels and ordered floor patches as Ground, across missing surfaces and mixed owners.
   11. Lifted calls a level's patch seen from a path point only when all of the patch lies within
      the reach, in 3D, of anywhere the player stood (the point's rounding, the height's error),
      and does call it seen from a point standing on it; schema 8's at line reads with its height
@@ -94,6 +90,40 @@ def to_lua(lua, v):
     return v
 
 
+def paired_samples(lua, G):
+    """Fold two neighboring samples into one display cell. Enumerate outcomes; no skipped reads in the oracle."""
+    m, nop = G.Map(4, 4), lua.eval("function() end")
+    variants = [(0, 0, None, None)] + [(v, spread, heights, owner)
+        for v in (1, 2, 3) for spread, heights in ((45, None), (46, None), (46, []), (46, [0, 7]))
+        for owner in (None, False, 77, 78)]
+    for a in variants:
+        for b in variants:
+            result = to_lua(lua, {"best": {}, "elsewhere": {}, "levels": {}})
+            samples = [a, b]
+            reads = []
+            def owner(e, so):
+                i = 0 if e > 1 else 1
+                reads.append(i)
+                return samples[i][3]
+            floors = to_lua(lua, {i+1:q[2] for i,q in enumerate(samples)})
+            G.Ground(m, 2, 2, bytes([a[0],b[0],0,0]), 0, 0, 1, 2, bytes([a[1],b[1],0,0]),
+                     45, result, floors, owner, nop)
+            local = [q for q in samples if q[0] and q[3] is None]
+            foreign = [q[3] for q in samples if q[0] and q[3] is not None]
+            kind = min((q[0] for q in local), default=4 if foreign else 5)
+            assert G.Kind(result, 0) == ("ground","water","unreachable","elsewhere","none")[kind-1], samples
+            assert result.elsewhere[0] == (foreign[0] if not local and foreign else None), samples
+            stacked = [q for q in local if q[0] in (1,2) and q[1] > 45]
+            assert bool(result.levels[0]) == bool(stacked), samples
+            patches = plain(result.floors[0]) if result.floors else []
+            assert [(p["e"],p["z"]) for p in patches] == [(1.5-i,z) for i,q in enumerate(samples)
+                    if q in stacked for z in (q[2] or [])], samples
+            if a == b == (1,45,None,None):
+                assert reads == [0], "dominated ground cannot need another map lookup"
+            if a[3] is not None and b[0]:
+                assert reads == [0,1], "no foreign sample rules out a local one later"
+
+
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
@@ -106,6 +136,7 @@ def main():
     G = lua.execute(open(GRID, encoding="utf-8").read())
     Rec = lua.execute(open(os.path.join(ADDON, "Records.lua"), encoding="utf-8").read())
     Rules = lua.execute(open(os.path.join(ADDON, "Places.lua"), encoding="utf-8").read())
+    paired_samples(lua, G)
     R, S = G.REACH, G.CELL
     problems = []
 
@@ -298,17 +329,19 @@ def main():
         spreads = [rnd.choice([0, 10, 44, 45, 46, 120, 255]) for _ in range(C * C)]
         level = 45
         sets = ("ground", "water", "missed", "levels")
-        into = lua.table_from({k: lua.table() for k in sets})
+        into = lua.table_from({k: lua.table() for k in ("best", "levels", "elsewhere")})
         given = rnd.random() < 0.5
         floors = {p: [rnd.uniform(-50, 300) for _ in range(rnd.randint(1, 3))] for p in range(1, C * C + 1) if spreads[p - 1]}
-        # with own: the game puts the ground west of a line on another map (or on none), and a
-        # walking-map cell whose middle lies there is none of this map's, only "elsewhere"
-        other, line = rnd.choice([None, 77, False]), rnd.uniform(0, w)
-        own = (lambda east, south: other if east < line else None) if other is not None else None
-        G.Ground(m, top, left, bytes(values), x0, y0, cs, C, bytes(spreads), level, into, to_lua(lua, floors) if given else None, own)
-        patches = {int(c): sorted((round(q["e"], 6), round(q["s"], 6), q["z"]) for q in plain(l)) for c, l in (into.floors or lua.table()).items()}
+        # Include neighboring territories, unknown owner and queried but unassigned points.
+        owners = [rnd.choice([None, None, 77, 78, False]) for _ in range(C * C)]
+        own = (lambda e, so: owners[int((top-x0-so)/cs)*C + int((left-y0-e)/cs)]) if run % 4 else None
+        # Suspend at every populated tile row, then compare all classifications with the independent geometric oracle.
+        paint = lua.eval("""function(...) local args={...}; local co=coroutine.create(function()
+            HarvestChecklist.Grid.Ground(unpack(args,1,14)) end); args[14]=coroutine.yield
+            repeat local ok,err=coroutine.resume(co);assert(ok,err) until coroutine.status(co)=='dead' end""")
+        paint(m, top, left, bytes(values), x0, y0, cs, C, bytes(spreads), level, into, to_lua(lua, floors) if given else None, own)
+        patches = {int(c): [(round(q["e"], 6), round(q["s"], 6), q["z"], q["r"]) for q in plain(l)] for c, l in (into.floors or lua.table()).items()}
         want_patches = {}
-        got = {k: {int(c) for c in into[k].keys()} for k in sets}
         want = {k: set() for k in sets}
         got_away = {int(c): v for c, v in (into.elsewhere or lua.table()).items()}
         want_away = {}
@@ -319,25 +352,26 @@ def main():
                     continue
                 v0, v1 = top - x0 - (i + 1) * cs, top - x0 - i * cs
                 u0, u1 = left - y0 - (j + 1) * cs, left - y0 - j * cs
-                away = own is not None and (u0 + u1) / 2 < line
+                away = owners[i * C + j] if own is not None else None
                 # every cell within a cell's side of the ground cell, each tested exactly
                 for row in range(max(0, int(v0 // S) - 1), min(rows, int(v1 // S) + 2)):
                     for col in range(max(0, int(u0 // S) - 1), min(cols, int(u1 // S) + 2)):
                         bx0, by0, bx1, by1 = box(row * cols + col)
                         if bx0 < u1 and u0 < bx1 and by0 < v1 and v0 < by1:
-                            if away:
-                                want_away[row * cols + col] = other
+                            if away is not None:
+                                want_away.setdefault(row * cols + col, away)
                                 continue
                             want[sets[v - 1]].add(row * cols + col)
                             if v != 3 and spreads[i * C + j] > level:
                                 want["levels"].add(row * cols + col)
                                 if given:
                                     want_patches.setdefault(row * cols + col, []).extend(
-                                        (round((u0 + u1) / 2, 6), round((v0 + v1) / 2, 6), z) for z in floors[i * C + j + 1])
-        for k in sets:
-            check(got[k] == want[k], "run %d: %s in %s, overlapped %s" % (run, k, sorted(got[k] - want[k])[:5], sorted(want[k] - got[k])[:5]))
-        check(got_away == want_away, "run %d: elsewhere %s, want %s" % (run, sorted(got_away.items())[:5], sorted(want_away.items())[:5]))
-        check(patches == {c: sorted(l) for c, l in want_patches.items()},
+                                        (round((u0 + u1) / 2, 6), round((v0 + v1) / 2, 6), z, cs / math.sqrt(2)) for z in floors[i * C + j + 1])
+        ranks = {c: rank for rank in (3, 2, 1) for c in want[sets[rank-1]]}
+        check(dict(into.best.items()) == ranks, "run %d: wrong local precedence" % run)
+        check(set(into.levels.keys()) == want["levels"], "run %d: wrong stacked levels" % run)
+        check(got_away == {c:v for c,v in want_away.items() if c not in ranks}, "run %d: wrong foreign owners" % run)
+        check(patches == want_patches,
               "run %d: the levels' patches %s, want %s" % (run, sorted(patches)[:5], sorted(want_patches)[:5]))
         # 11: a patch called seen lies within reach of every place the player could have stood
         reach, side = rnd.choice([30, 45]), rnd.choice([4.17, 2, 8])
@@ -445,14 +479,14 @@ function CreateFrame()
 end
 -- the frames shown that update, until none is left (the journal's read and the maps' tiles are
 -- background work: Core's runner, which hides itself once its jobs are done)
-function RUN()
+function RUN(untilFrame)
 	for _ = 1, 10000 do
 		local any = false
 		for f in pairs(frames) do
 			local fn = f.scripts.OnUpdate
 			if fn and f.shown then any = true fn(f, 0.01) end
 		end
-		if not any then return end
+		if not any or (untilFrame and untilFrame()) then return end
 	end
 end
 -- Core's background work (Background.lua), a job that throws a failure here
@@ -470,7 +504,12 @@ C_Map = { GetMapWorldSize = function() return 600, 600 end, GetMapInfo = functio
 	GetMapInfoAtPosition = function(map) return { mapID = map } end }
 local takers = {}
 Harvest.On = function(fn) takers[#takers + 1] = fn end
-function LIVE(rec, written) for _, fn in ipairs(takers) do fn(rec, written ~= false) end end
+local headTime
+function LIVE(rec, written)
+ if rec.kind == "session" then headTime = rec.time end
+ local line = Harvest.Model.Line(rec, rec.kind == "session" and 0 or GetServerTime() - (headTime or GetServerTime()))
+ for _, fn in ipairs(takers) do fn(rec, written ~= false, line) end
+end
 """
 
 
@@ -714,7 +753,7 @@ def inside(check):
 
 def stacked(rnd, run, check):
     """12: a stacked area of the zone (walking cells of two levels, LOW and LOW + 100 high), walked
-    on random levels, half in the journal and half live after the walking maps are read. Each
+    on random levels, half in the journal and half live (including during a suspended floor replay). Each
     state check 12 wants is made by a run of its own, never left to the draw: every fifth run the
     walking maps give no level's height ("unknown": drawn at random, ten runs missed it about one
     seed in nine), the next walks every walking cell of both levels ("answered": at the measured
@@ -780,8 +819,38 @@ def stacked(rnd, run, check):
     Cl = g.HarvestChecklist
     Cl.Read()
     g.RUN()
+    if run % 5 == 1:
+        # Force a deadline inside private floor replay; send live observations before
+        # it resumes. Totals and last-seen timestamps below must still match the oracle.
+        lua.execute("""local grid=HarvestChecklist.Grid;local lift=grid.Lifted;local extra=0
+            debugprofilestop=function() return CPU_MS()+extra end
+            grid.Lifted=function(...) if not HIT then HIT=true;extra=4 end;return lift(...) end""")
+    if run == 0:
+        # A failed reach cannot publish a complete unrestricted map. A later
+        # request after recovery must use a new handle and pass the ordinary oracle.
+        src=Cl.Sources; good=src.Reach;src.Reach=lua.eval("function() return {Step=function() return nil end} end")
+        Cl.Walk(7);g.RUN()
+        check(Cl.LoadLog.terrain.partial and not list(Cl.Off(7).keys()), "unknown reach published terrain")
+        src.Reach=good
+        # One unreadable tile masks *all* overlapping cells, even shared edges painted by its neighbor.
+        normal = src.Ground
+        def missing(inst, x, y, *unused):
+            i,j = math.floor(x/T),math.floor(y/T)
+            return None if i == j == 9 else (bytes([3]),i*T,j*T,T,1,bytes([0]))
+        src.Ground = missing
+        Cl.Walk(9); g.RUN()
+        m, cell = Cl.Map(9), Cl.Grid.CELL
+        expected = {c for c in range(int(m.cols*m.rows)) if (c % m.cols)*cell >= 5000-9*T
+                    or (c // m.cols)*cell >= 5000-9*T}
+        assert Cl.LoadLog.terrain.partial and dict(Cl.Off(9).items()) == dict.fromkeys(expected,"unreachable")
+        src.Ground = normal
     Cl.Walk(7)
-    g.RUN()
+    if run % 5 == 1:
+        g.RUN(lua.eval("function() return HIT end"))
+        assert g.HIT and Cl.LoadLog.terrain is None, "floor replay was not interrupted"
+        assert all(Cl.Level(7, cell) is None for cell in range(int(Cl.Map(7).cols * Cl.Map(7).rows)))
+    else:
+        g.RUN()
     # the live session's own header (as Harvest writes at login): until one, its schema is unknown
     g.LIVE(to_lua(lua, head))
     for i, r in enumerate(live):
@@ -789,6 +858,9 @@ def stacked(rnd, run, check):
         g.LIVE(to_lua(lua, r))
     g.NOW = 2000 + len(live) + 2
     g.RUN()
+    timing = Cl.LoadLog.terrain
+    check(not timing.partial and timing.waitMS >= 0 and timing.workMS >= timing.maxMS >= timing.peakMS > 0
+          and timing.peakPhase, "terrain time/phase attribution invalid")
     G, m = Cl.Grid, Cl.Map(7)
     cols = int(m.cols)
     reach = G.REACH

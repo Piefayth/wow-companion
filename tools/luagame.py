@@ -31,6 +31,11 @@ ROOT = os.path.dirname(HERE)
 
 # what the client adds to Lua 5.1 (FrameXML's environment): the string aliases and `bit`
 CLIENT = r"""
+local info = debug.getinfo
+function debugstack(level, before, after)
+	local at = info((level or 1) + 1, "Sl")
+	return at and (at.short_src .. ":" .. at.currentline) or ""
+end
 strlen, strsub, strfind, strmatch, strlower, strupper, strrep, format, gsub, strbyte, strchar =
 	string.len, string.sub, string.find, string.match, string.lower, string.upper, string.rep,
 	string.format, string.gsub, string.byte, string.char

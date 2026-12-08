@@ -51,7 +51,7 @@ answered by their tool below.
 - Is an item really in Forever, and what is it? `items.py <item>` (live, refused, silent,
   shipped-unasked; its name, quality, levels, class, prices): the client's shipped tables miss
   server hotfixes and include withheld items, so check it before naming any item to the player;
-  only `live` is in the game. In Python, `import items` (`items.get`, `.name`, `.state`, `.named`).
+  `live` means the server serves the definition, not that players can obtain it. Read the separate availability evidence before recommending it (observed means seen, not guaranteed available now; unknown is not unavailable). Rebuild from records with `items.py bake`. In Python: `items.availability(id)` returns (evidence, bake date); `.state` is the definition alone.
 - What is this item for, and what makes it? `recipes.py uses <item>`, `recipes.py makes
   <item>`; a recipe or item from the game's own tables (skill, reagents, how many it makes,
   its cooldown, what teaches it, bind, vendor price): `recipes.py recipe <name>`,

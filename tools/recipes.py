@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 import gamedata  # noqa: E402
 import harvest  # noqa: E402
-import items  # noqa: E402
+import itemdb  # noqa: E402
 
 SKILLS = {"129": "First Aid", "164": "Blacksmithing", "165": "Leatherworking", "171": "Alchemy",
           "182": "Herbalism", "185": "Cooking", "186": "Mining", "197": "Tailoring", "202": "Engineering",
@@ -69,7 +69,7 @@ def crafts():
             makes.setdefault(r["SpellID"], []).append((r["EffectItemType"], count(r)))
     cds = gamedata.cooldowns()
     taught, used = {}, {}
-    for item, e in items.effects():
+    for item, e in itemdb.effects():
         if item is None:
             continue
         if e["TriggerType"] == "6":
@@ -78,7 +78,7 @@ def crafts():
             used.setdefault(e["SpellID"], (str(item), e))
 
     def need(made):
-        ranks = [it.skill_rank for it in map(items.get, made) if it and it.skill]
+        ranks = [it.skill_rank for it in map(itemdb.get, made) if it and it.skill]
         return min(ranks) if ranks else None
 
     def craft(spell, skill, yellow, grey, acquire, item=None):
@@ -97,7 +97,7 @@ def crafts():
     for spell, (item, e) in used.items():
         if spell in CRAFTS:
             continue
-        it = items.get(item)
+        it = itemdb.get(item)
         c = craft(spell, SKILLS.get(str(it.skill)) if it else None, None, None, None, item)
         # negative charges: the item is used up after that many uses (an essence broken up)
         if int(e["Charges"]) < 0:
@@ -146,11 +146,11 @@ def craft_text(c, trainers):
 
 
 def item_name(item):
-    return "%s %s" % (item, items.name(item) or "?")
+    return "%s %s" % (item, itemdb.name(item) or "?")
 
 
 def item_line(item):
-    it = items.get(item)
+    it = itemdb.get(item)
     if not it:
         return "item %s (no source names it)" % item
     need = ", needs %s %s" % (SKILLS.get(str(it.skill), "skill %s" % it.skill), it.skill_rank) if it.skill else ""
@@ -179,7 +179,7 @@ def recipe(what):
 def related(what, side):
     """Every craft whose reagents (side "reagents": `uses`) or products ("makes") hold the item."""
     trainers = harvest.trainers(harvest.read())
-    for item in map(str, items.resolve(what)):
+    for item in map(str, itemdb.resolve(what)):
         found = [c for c in crafts().values() if any(i == item for i, _ in c[side])]
         print("### %s: crafts %s it: %d" % (item_name(item), "using" if side == "reagents" else "making", len(found)))
         for c in sorted(found, key=lambda c: (c["skill"] or "", c["learn"] or c["yellow"] or 0, c["name"])):
@@ -189,9 +189,9 @@ def related(what, side):
 def item(what):
     names = gamedata.spell_names()
     vendors = harvest.vendors(harvest.read())
-    for i in map(str, items.resolve(what)):
+    for i in map(str, itemdb.resolve(what)):
         print("== " + item_line(i))
-        for item, r in items.effects():
+        for item, r in itemdb.effects():
             if str(item) == i:
                 verb = "teaches" if r["TriggerType"] == "6" else "casts (trigger %s)" % r["TriggerType"]
                 print("%s spell %s %s" % (verb, r["SpellID"], names.get(r["SpellID"], "?")))

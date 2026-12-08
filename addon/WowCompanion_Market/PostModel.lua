@@ -214,6 +214,7 @@ function P.New(g)
 		local r, why = ready(item, units, each, length, bid)
 		return r ~= nil, why
 	end
+	m.Review = ready
 	-- a post the house has not answered (one its warning holds waits on the player, not the house)
 	function m.Sending() return m.post ~= nil and m.post.state ~= "warned" end
 

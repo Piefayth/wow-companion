@@ -44,7 +44,7 @@ for _, box in ipairs({ line, area }) do
 	box:SetScript("OnUpdate", function(self)
 		if not (typing and typing.box == self) then return end
 		local row = typing.row
-		if not (row and row:IsVisible() and row.entry and row.entry.key == typing.key) then letGo() end
+		if not (row and row:IsVisible() and row.entry and row.entry.key == typing.key and typing.place == typing.tool:Top()) then letGo() end
 	end)
 end
 -- Enter lets the line go; in an area it is a new line
@@ -54,24 +54,28 @@ if SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
 end
 function WC.CanType() return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil) end
 function WC.ToolType(tool, key, text, change, cell, done, most)
-	-- the row pressed again while it is typed into: done
-	if typing and typing.tool == tool and typing.key == key then return letGo() end
-	if not WC.CanType() or line:IsShown() or area:IsShown() then return end
+	if not WC.CanType() then return end
 	local row = tool.list:RowOf(key)
 	if not row then return end
+	local over = cell and cell(row)
+	if typing then
+		local same = typing.tool == tool and typing.place == tool:Top() and typing.key == key and typing.cell == over
+		letGo()
+		if same then return end
+	end
 	local box = row.isArea and area or line
-	typing = { tool = tool, key = key, change = change, done = done, row = row, box = box }
+	typing = { tool = tool, place = tool:Top(), key = key, change = change, done = done, row = row, box = box, cell = over }
 	-- at the page's own scale, over it
 	local page = tool.page.scroll
 	local holder = box.scroll or box
 	holder:SetScale(page:GetEffectiveScale() / UIParent:GetEffectiveScale())
 	holder:SetFrameStrata(page:GetFrameStrata())
 	holder:SetFrameLevel(page:GetFrameLevel() + 40)
-	local over = cell and cell(row)
 	if over then box:OverCell(over) else box:Over(row, row.text, 40) end
 	box:SetMaxLetters(most or 60)
 	box:SetText(text)
 	box:Open()
 	box:SetFocus()
 	box:SetCursorPosition(#text)
+	if over and WC.Mouse() then box:HighlightText() end
 end

@@ -7,7 +7,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crafts  # noqa: E402
 import gamedata as gd  # noqa: E402
-import items  # noqa: E402
+import itemdb  # noqa: E402
 import recipes  # noqa: E402
 
 
@@ -29,7 +29,7 @@ def sla(spell, line, yellow, grey, acquire="0"):
 
 
 def item(i, name, skill=0, rank=0):
-    return items.Item(int(i), "live", name, *(None,) * 8, int(skill), int(rank), None, None, None, "")
+    return itemdb.Item(int(i), "live", name, *(None,) * 8, int(skill), int(rank), None, None, None, "")
 
 
 TABLES = {
@@ -66,7 +66,7 @@ TABLES = {
 
 def check_gamedata():
     gd.table = TABLES.__getitem__
-    items.every = lambda: {it.id: it for it in TABLES["items"]}
+    itemdb.every = lambda: {it.id: it for it in TABLES["items"]}
     recipes.CRAFTS = None
     c = recipes.crafts()
     assert c["19047"]["makes"] == [("15407", 2)], c["19047"]

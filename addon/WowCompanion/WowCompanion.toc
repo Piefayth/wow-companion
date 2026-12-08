@@ -7,6 +7,7 @@
 ## Category: WoW Companion
 ## OptionalDeps: Polestar, GearQuestForever, DungeonNav, SimpleController_Keyboard
 
+Startup.lua
 Engine.lua
 Perf.lua
 Background.lua

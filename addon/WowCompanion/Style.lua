@@ -563,6 +563,17 @@ end
 -- game shows while the mouse button is down on it.
 local PRESSED = 0.35
 local hovers, pressed = {}, {}
+local function pressedShade(button, region, path)
+	button:SetPushedTexture(path or [[Interface\Buttons\WHITE8X8]])
+	local p = button:GetPushedTexture()
+	p:SetVertexColor(0, 0, 0)
+	p:ClearAllPoints()
+	p:SetAllPoints(region or button)
+	-- the game shows and hides it by the button's state; the mode sets its strength
+	p:SetAlpha(WC.Mouse() and PRESSED or 0)
+	p.owner, button.hoverShade = button, p
+	pressed[#pressed + 1] = p
+end
 function Style.Hover(button, region, path, alpha)
 	local t = button:CreateTexture(nil, "HIGHLIGHT")
 	t:SetTexture(path or [[Interface\QuestFrame\UI-QuestTitleHighlight]])
@@ -572,15 +583,7 @@ function Style.Hover(button, region, path, alpha)
 	t:SetShown(WC.Mouse())
 	t.owner, button.hoverLight = button, t
 	hovers[#hovers + 1] = t
-	button:SetPushedTexture([[Interface\Buttons\WHITE8X8]])
-	local p = button:GetPushedTexture()
-	p:SetVertexColor(0, 0, 0)
-	p:ClearAllPoints()
-	p:SetAllPoints(region or button)
-	-- the game shows and hides it by the button's state; the mode sets its strength
-	p:SetAlpha(WC.Mouse() and PRESSED or 0)
-	p.owner, button.hoverShade = button, p
-	pressed[#pressed + 1] = p
+	pressedShade(button, region, path)
 	return t
 end
 -- Style.Inert(button, on): a button that does nothing now (a list's row with nothing to do) has no
@@ -1704,12 +1707,13 @@ local MONEY_COINS = { { [[Interface\MoneyFrame\UI-GoldIcon]], 84 }, { [[Interfac
 -- one cell of a field: sunk, in the bark rim, its number at its right (before its coin when it has one)
 local FIELD_ARROW = 12 -- a stepped cell's arrow left and right of it, 3 from its side
 local function fieldCell(parent, width, icon)
-	local c = CreateFrame("Button", nil, parent)
+	local c = WC.ChildFrame("Button", parent, false)
 	c:SetSize(width, 26)
+	pressedShade(c)
 	c.back = c:CreateTexture(nil, "BACKGROUND")
 	c.back:SetAllPoints()
 	c.back:SetColorTexture(0, 0, 0, 0.45)
-	c.rim = CreateFrame("Frame", nil, c)
+	c.rim = WC.ChildFrame("Frame", c, true)
 	c.rim:SetAllPoints()
 	c.rimArt = Style.BarkRim(c.rim, -1, -1, -1, -1)
 	-- the value under the cursor (a stepped value's own state: typography.md): its number gold
@@ -1724,7 +1728,12 @@ local function fieldCell(parent, width, icon)
 		a:Hide()
 		c.arrows[i] = a
 	end
-	function c:SetStepped(on, across)
+	function c:SetStepped(on, across, pointed)
+		-- Preserve the controller value; a pointer never moves the editor's active coin.
+		if WC.Mouse() then
+			if pointed == nil then pointed = GetMouseFoci()[1] == self end
+			on = not self.inert and pointed
+		end
 		local colour = on and Style.GOLD or self.rest or Style.BRONZE
 		self.n:SetTextColor(colour[1], colour[2], colour[3])
 		for _, t in ipairs(self.rimArt) do
@@ -1764,6 +1773,9 @@ local function fieldCell(parent, width, icon)
 	else
 		c.n:SetPoint("RIGHT", -8, 0)
 	end
+	-- Enter/leave are immediate; a repaint also handles a stationary pointer after a scroll.
+	c:SetScript("OnEnter", function() if WC.Mouse() and not c.inert then c:SetStepped(false, not icon, true) end end)
+	c:SetScript("OnLeave", function() if WC.Mouse() and not c.inert then c:SetStepped(false, not icon, false) end end)
 	c:EnableMouseWheel(true)
 	return c
 end
@@ -1778,7 +1790,7 @@ function Style.NumberField(parent)
 	return c
 end
 function Style.MoneyField(parent)
-	local f = CreateFrame("Frame", nil, parent)
+	local f = WC.ChildFrame("Frame", parent, true)
 	f:SetHeight(26)
 	f.cells = {}
 	local x = 0
@@ -1821,6 +1833,11 @@ function Style.SlotGrid(parent)
 	-- made as a row is filled: no frame of a built window is made with a parent (WC.ChildFrame)
 	local grid = WC.ChildFrame("Frame", parent, true)
 	grid.cells = {}
+	local function light(c, i, pointed)
+		local on = i == grid.active
+		if WC.Mouse() then on = pointed and grid.onCell and (grid.items[i] or CursorHasItem()) end
+		c.lit:SetShown(not grid.inert and not not on)
+	end
 	local function cell(i)
 		local c = grid.cells[i]
 		if c then return c end
@@ -1841,13 +1858,32 @@ function Style.SlotGrid(parent)
 		c.lit:SetTexture([[Interface\Buttons\ButtonHilight-Square]])
 		c.lit:SetBlendMode("ADD")
 		c.lit:SetAllPoints()
-		local function press() if grid.onCell and not grid.inert then grid.onCell(i) end end
-		c:SetScript("OnClick", press)
+		local function token()
+			return grid.token and not grid.inert and c:IsVisible() and grid.token(i) or nil
+		end
+		local function disarm() c.down, c.drop = nil, nil end
+		c:SetScript("OnEnter", function() c.drop = token(); light(c, i, true) end)
+		c:SetScript("OnLeave", function() disarm(); light(c, i, false) end)
+		c:SetScript("OnHide", disarm)
+		c:SetScript("OnMouseDown", function(_, button) c.down = button == "LeftButton" and token() or nil end)
+		local function press(terms)
+			disarm()
+			if terms and terms == token() then grid.onCell(i) end
+		end
+		c:SetScript("OnClick", function(_, button) if button == "LeftButton" then press(c.down) end end)
 		c:RegisterForDrag("LeftButton")
-		c:SetScript("OnDragStart", press)
-		c:SetScript("OnReceiveDrag", press)
+		c:SetScript("OnDragStart", function() press(c.down) end)
+		c:SetScript("OnReceiveDrag", function() if CursorHasItem() then press(c.drop) end end)
 		grid.cells[i] = c
 		return c
+	end
+	function grid:Paint(dim)
+		self.inert = dim
+		local over = WC.Mouse() and GetMouseFoci()[1]
+		for i, c in ipairs(self.cells) do
+			c.icon:SetDesaturated(dim)
+			light(c, i, over == c)
+		end
 	end
 	function grid:Set(items, active)
 		self.items, self.active = items, active
@@ -1857,6 +1893,7 @@ function Style.SlotGrid(parent)
 		local items = self.items or {}
 		local a = slotsALine(self:GetWidth())
 		self.aLine = a
+		local over = WC.Mouse() and GetMouseFoci()[1]
 		for i, it in ipairs(items) do
 			local c = cell(i)
 			c:ClearAllPoints()
@@ -1864,7 +1901,7 @@ function Style.SlotGrid(parent)
 			c.icon:SetTexture(it and it.icon or nil)
 			c.icon:SetShown(it and it.icon ~= nil or false)
 			c.count:SetText(it and it.count and it.count > 1 and tostring(it.count) or "")
-			c.lit:SetShown(i == self.active)
+			light(c, i, over == c)
 			c:Show()
 		end
 		for i = #items + 1, #self.cells do self.cells[i]:Hide() end
@@ -2232,8 +2269,9 @@ local function applyRowDim(row)
 	end
 	-- number field
 	if row.number then
-		row.number:SetStepped(on and row.number:IsShown(), true)
+		Style.Inert(row.number, dim or not (row.number.onClick or row.number.onWheel))
 		if dim then
+			row.number:SetStepped(false, true)
 			row.number.n:SetTextColor(gr, gg, gb, 1)
 			row.number.back:SetAlpha(0.5)
 			for _, t in ipairs(row.number.rimArt) do
@@ -2249,6 +2287,7 @@ local function applyRowDim(row)
 	-- money field (numbers, coin icons, cell fill and rim)
 	if row.money then
 		for i, cell in ipairs(row.money.cells) do
+			Style.Inert(cell, dim or not (row.money.onCell or row.money.onWheel))
 			if dim then
 				cell:SetStepped(false, false)
 				cell.n:SetTextColor(gr, gg, gb, 1)
@@ -2275,11 +2314,7 @@ local function applyRowDim(row)
 	-- slot grid
 	if row.slots then
 		row.slots:SetAlpha(dim and DIM_ALPHA or 1)
-		row.slots.inert = dim
-		for _, cell in ipairs(row.slots.cells) do
-			cell.icon:SetDesaturated(dim)
-			if dim then cell.lit:Hide() end
-		end
+		row.slots:Paint(dim)
 	end
 	-- slab (stone fill, border sides, next text, route wires)
 	if row.slab and row.slabArt then
@@ -2466,8 +2501,7 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			self.money:Show()
 			self.right:Hide()
 		end
-		-- the row's value as a number in a field cell (Style.NumberField), before its right word
-		-- ("25" before "of 6,332"): number = { text, onClick, onWheel }; nil none
+		-- The quantity field stays put as the stock text on its left changes.
 		function row:SetNumber(number)
 			if not number then
 				if self.number then self.number:Hide() end
@@ -2477,13 +2511,7 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			self.number.onClick, self.number.onWheel = number.onClick, number.onWheel
 			self.number.n:SetText(number.text)
 			self.number:ClearAllPoints()
-			if self.right:IsShown() then
-				-- clear of the right word by the cell's right arrow (FIELD_ARROW and its gap) and a gap (the
-				-- arrow had crossed "of", the player, 2026-12-06)
-				self.number:SetPoint("RIGHT", self.face, "RIGHT", -(math.ceil(self.right:GetStringWidth()) + EDGE + FIELD_ARROW + 3 + 4), 0)
-			else
-				self.number:SetPoint("RIGHT", -8, 0)
-			end
+			self.number:SetPoint("RIGHT", self.face, "RIGHT", -(EDGE + FIELD_ARROW + 3), 0)
 			self.number:Show()
 		end
 		function row:SetChevron(on) self.chevron:SetShown(on and true or false) end
@@ -2530,7 +2558,7 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 				self.slots:SetPoint("TOPLEFT", INSET - 4, -SLOT_PAD)
 				self.slots:SetPoint("RIGHT", -INSET, 0)
 			end
-			self.slots.onCell = slots.onCell
+			self.slots.onCell, self.slots.token = slots.onCell, slots.token
 			self.slots:Set(slots.items, chosen and slots.active or nil)
 			self.slots:Show()
 		end
@@ -2648,13 +2676,20 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			self.charge:Set(hold, wait, landedAt)
 		end
 		function row:Paint() applyRowDim(self) end
-		Style.Hover(row)
+		pressedShade(row)
 		function row:SetInert(on)
 			self.wantInert = on and true or false
 			Style.Inert(self, self.wantInert or self.dim)
 		end
 		row:SetChosen(false)
 		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		local function forget(b) b.downPage, b.downKey, b.downTerms, b.downButton = nil,nil,nil,nil end
+		row:SetScript("OnMouseDown", function(b, button)
+			if list.clickContext and WC.Mouse() and b.entry and not b.inert then
+				b.downPage,b.downKey,b.downTerms,b.downButton=list.clickContext(),b.entry.key,b.entry.mouseToken,button
+			else forget(b) end
+		end)
+		row:HookScript("OnHide",forget)
 		row:SetScript("OnEnter", function(b)
 			if not b.entry then return end
 			if not WC.Mouse() then
@@ -2663,17 +2698,24 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			end
 			if onHover then onHover(b.entry) end
 		end)
-		row:SetScript("OnLeave", function(b) if WC.Mouse() and onHover then onHover(nil) end end)
+		row:SetScript("OnLeave", function(b) forget(b); if WC.Mouse() and onHover then onHover(nil) end end)
 		row:SetScript("OnClick", function(b, button)
-			if not b.entry then return end
+			local item = b.entry
+			if not item then return end
+			if list.clickContext and WC.Mouse() then
+				local same = b.downPage == list.clickContext() and b.downKey == item.key
+					and b.downTerms == item.mouseToken and b.downButton == button
+				forget(b)
+				if not same then return end
+			end
 			-- shift-clicked, its link into the chat box the player has open (WC.ChatLink)
-			if button == "LeftButton" and WC.ChatLink(b.entry.tip) then return end
+			if button == "LeftButton" and WC.ChatLink(item.tip) then return end
 			if b.inert or b.dim then return end
-			onChoose(b.entry, b)
+			onChoose(item, b)
 			if button == "RightButton" then
-				if onMenu then onMenu(b.entry) end
+				if onMenu then onMenu(item) end
 			elseif onOpen then
-				onOpen(b.entry)
+				onOpen(item)
 			end
 		end)
 		list.rows[#list.rows + 1] = row
@@ -2706,7 +2748,7 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			if detail ~= "" then h = h + GAP + high("caption", detail, room, 2) end
 		end
 		if size then h = math.max(h, size + 8) end
-		h = math.floor(h + 0.5)
+		h = math.max(e.minHeight or 0, math.floor(h + 0.5))
 		e._mw, e._mt, e._mi, e._mn, e._md, e._mr, e._mh = w, tail0, inline, e.name, e.detail, e.right, h
 		return h
 	end

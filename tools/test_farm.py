@@ -61,7 +61,7 @@ check(p["skin"]["n"] == 10 and p["skin"]["i"][200] == 11, "pooled skins: %r" % p
 
 
 def item(i, cls, sub, quality):
-    return farm.items.Item(i, "live", None, quality, *(None,) * 9, cls, sub, None, "")
+    return farm.itemdb.Item(i, "live", None, quality, *(None,) * 9, cls, sub, None, "")
 
 
 class Values:
@@ -94,7 +94,7 @@ least, by_least, _, unpriced = farm.worth(p, Unpriced(), skins=True)
 check(unpriced == [101] and "gear" in by_least and by_least["gear"] == 0 and abs(least - (each - 100)) < 1e-9,
       "an unpriced drop counts nothing and is named: %r %r" % (unpriced, by_least))
 # Values.each: the house's price, else the vendor's, else None (never 0 for unknown)
-farm.items.every = lambda: {1: item(1, 7, 5, 1)._replace(sell=5), 2: item(2, 7, 5, 1)}
+farm.itemdb.every = lambda: {1: item(1, 7, 5, 1)._replace(sell=5), 2: item(2, 7, 5, 1)}
 v = farm.Values.__new__(farm.Values)
 v.auction = {3: (40,)}
 check(v.each(1) == (5, "vendor") and v.each(2) == (None, "price unknown") and v.each(3) == (40, "auction")

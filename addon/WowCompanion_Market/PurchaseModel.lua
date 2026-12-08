@@ -185,7 +185,10 @@ function P.New(g)
 		step(b, how, fields)
 		m.buy = nil
 		if said then g.say(said) end
-		if ok == false then failed(b.by, why) end
+		if ok == false then
+			g.stale(b.id)
+			failed(b.by, why)
+		end
 		if b.onDone then b.onDone(ok) end
 		g.send("AH_BUY")
 	end
@@ -198,9 +201,9 @@ function P.New(g)
 	function m.Sending() return m.buy ~= nil and m.buy.state == "sent" end
 
 	-- the house's total for this many while the next press would buy them at it
-	function m.Quote(id, n)
+	function m.Quote(id, n, by)
 		local b = m.buy
-		if b and b.state == "priced" and b.id == id and b.n == n and b.total
+		if b and b.state == "priced" and b.id == id and b.n == n and b.by == by and b.total
 			and (b.auctionID or g.ah.GetQuoteDurationRemaining() > 0) then
 			return b.total
 		end
@@ -227,6 +230,7 @@ function P.New(g)
 			if not ok then return false, why end
 		end
 		if total and total > g.gold() then return false, "Gold" end
+		if limit and total and total > units * limit then return false, "Over limit" end
 		if not auction then
 			-- nothing is sent before the game has said what the item is
 			local commodity = m.Commodity(id)
@@ -267,12 +271,12 @@ function P.New(g)
 	function m.Buy(id, n, limit, onDone, hold, expect)
 		if not pressed(id) then return end
 		local by = g.by and g.by()
-		local quote = m.Quote(id, n)
+		local quote = m.Quote(id, n, by)
 		local ok, why = can(id, n, quote or expect, limit, nil, true)
 		if not ok then return refused(by, id, why) end
 		local b = m.buy
 		if quote then
-			b.by = by or b.by
+			if expect and quote > expect then return refused(by, id, "Price changed") end
 			confirm(b)
 			return true
 		end
@@ -391,11 +395,10 @@ function P.New(g)
 		elseif event == "COMMODITY_PRICE_UPDATED" then
 			if b.state ~= "asking" and b.state ~= "priced" then return false end
 			local total = b_
-			if b.limit and total / b.n > b.limit then
+			if b.limit and total > b.limit * b.n then
 				g.ah.CancelCommoditiesPurchase()
-				finish(b, "failed", false, ("%s x%d costs %s now (%s each), over the limit of %s each; not bought."):format(
-					g.name(b.id), b.n, g.coins(total), g.coins(total / b.n), g.coins(b.limit)),
-					("%d quoted at %s each, limit %s"):format(b.n, g.coins(total / b.n), g.coins(b.limit)), { total = total })
+				local why = ("%d for %s total, cap %s"):format(b.n, g.coins(total), g.coins(b.limit * b.n))
+				finish(b, "failed", false, ("%s: %s; not bought."):format(g.name(b.id), why), why, { total = total })
 				return true
 			end
 			b.total = total

@@ -56,7 +56,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 import gamedata as gd  # noqa: E402
-import items  # noqa: E402
+import itemdb  # noqa: E402
 import recipes  # noqa: E402
 import market  # noqa: E402
 import game  # noqa: E402
@@ -207,12 +207,12 @@ def their_totals(pack, names):
         if spell:
             if gather_line(spell, names) == "skin":
                 t["skin"]["n"] += l["windows"]
-                for item, (_, q) in l["items"].items():
+                for item, (_, q, *_) in l["items"].items():
                     t["skin"]["i"][item] += q
             continue
         t["corpses"] += l["windows"] + l["empty"]
         t["coin"] += l["copper"]
-        for item, (_, q) in l["items"].items():
+        for item, (_, q, *_) in l["items"].items():
             t["items"][item] += q
     return out
 
@@ -310,7 +310,7 @@ class Values:
     def each(self, item):
         """(copper, basis): the better of the house (when seen selling) and the vendor; None when
         neither is known (the house never seen selling it, its vendor price said by no source)."""
-        it = items.get(item)
+        it = itemdb.get(item)
         vendor = it.sell if it else None
         a = self.auction.get(item)
         if a and a[0] > (vendor or 0):
@@ -320,10 +320,10 @@ class Values:
         return vendor, "vendor" if vendor else "nothing"
 
     def item(self, item):
-        return items.get(item)
+        return itemdb.get(item)
 
     def name(self, item):
-        return items.name(item) or "item %d" % item
+        return itemdb.name(item) or "item %d" % item
 
 
 def vendors(pack=None):
@@ -652,7 +652,7 @@ def whence(pack, names):
         else:
             continue
         if n:
-            for item, (_, q) in l["items"].items():
+            for item, (_, q, *_) in l["items"].items():
                 out[item].append((how, ident, q / n))
     for npc, item, stock, _, _ in vendors(pack):
         out[item].append(("vendor", npc, stock))
@@ -682,12 +682,12 @@ def sources(args):
     spells = gd.spell_names()
     if wanted:
         what = " ".join(wanted)
-        chosen = [int(what)] if what.isdigit() else items.named(what)
+        chosen = [int(what)] if what.isdigit() else itemdb.named(what)
         if not chosen:
             sys.exit("no item named %r" % what)
         shown = 10
     else:
-        chosen = sorted((i for i in left if kind(items.get(i)) not in (None, "grey")), key=lambda i: -value[i])[:top]
+        chosen = sorted((i for i in left if kind(itemdb.get(i)) not in (None, "grey")), key=lambda i: -value[i])[:top]
         shown = 3
 
     def creature(nid):
@@ -710,7 +710,7 @@ def sources(args):
         if how == "fish":
             return maps.get(s, ("map %s" % s,))[0]
         if how == "container":
-            return items.name(s) or "item %d" % s
+            return itemdb.name(s) or "item %d" % s
         skill, yellow, grey = amount
         return "%s (%s, yellow at %s, grey at %s)" % (spells.get(s, "spell %s" % s), skill, yellow, grey)
 
@@ -721,7 +721,7 @@ def sources(args):
     print("skinned, gathered, fished and opened, and the shops they read) and the game's own recipes.")
     for item in chosen:
         units, copper, pairs = left.get(item, (0, 0.0, 0))
-        name = items.name(item) or "item %d" % item
+        name = itemdb.name(item) or "item %d" % item
         print()
         print("%s (%d): %d left in %d of %d pairs, %s%s; lowest now %s" % (
             name, item, units, pairs, len(scans) - 1, game.money(value.get(item, 0)),

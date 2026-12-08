@@ -421,7 +421,10 @@ end)
 -- view, each with the button its key clicks (keyMap's: `button`, what the foot clicks with the mouse)
 function WC.Window.KeyPrompts(w)
 	local out = {}
-	local pad = page(w) and page(w).pad
+	local shown = page(w)
+	-- A page with direct mouse rows supplies its own commands, not cloned pad keys.
+	if shown and shown.mouseRows and WC.Mouse() then return out end
+	local pad = shown and shown.pad
 	-- the chat's scroll is the mouse wheel's
 	if pad and pad.scroll then out[#out + 1] = { "DIRPADVERTICAL", "Scroll", shown = true } end
 	local label = pad and pad.squareLabel and pad.squareLabel()

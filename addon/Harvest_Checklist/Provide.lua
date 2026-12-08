@@ -63,23 +63,19 @@ local function faction(e)
 	return nil
 end
 
-local function named(id)
-	if C.NpcNamed(id) then return C.NpcName(id) end
-	local c = C.Claims.Npc(id)
-	return c and c.name or nil
-end
--- a thing's name with no game call where one is known: other players' word (things only they
--- saw), the search's index (things we saw), else the Compendium's
+-- A bulk filter can use a packed name without opening a new tooltip. Once
+-- the game has named the NPC, that is the label returned to callers.
 local function nameOf(e)
 	local key = keyOf(e)
-	return (e.unseen and e.claims and e.claims.name) or C.BookFind.nameIn(key) or C.BookM.thingName(key)
+	if e.unseen and e.npc and e.claims and e.claims.name then return C.NpcLabel(e.npc,e.claims,true) end
+	return C.BookFind.nameIn(key) or (e.unseen and e.claims and e.claims.name) or C.BookM.thingName(key)
 end
 
 WC.Provide("itemSource", "Compendium", {
 	npc = function(id)
 		local e = book().npcs[id]
 		if not e then return nil end
-		return { name = named(id), faction = faction(e), spawns = spotsOf(e) }
+		return { name = C.NpcLabel(id), faction = faction(e), spawns = spotsOf(e) }
 	end,
 	object = function(id)
 		local e = book().objects[id]
@@ -129,7 +125,7 @@ WC.Provide("itemSource", "Compendium", {
 		end
 		return #out > 0 and out or nil
 	end,
-	npcName = named,
+	npcName = C.NpcLabel,
 }, { rank = 10 })
 
 -- yards from the player to a spot on their continent, nil off it (the builtin nav's world frame)
@@ -207,6 +203,19 @@ local function zoneName(map)
 end
 
 WC.Provide("nav", "Compendium", {
+	-- This character's actual flight-master charts, once the journal is read.
+	-- Never substitute another character's chart or a world-map taxi icon.
+	flightCharts = function()
+		if not C.Ready() then return false end
+		local b, charts = book(), {}
+		for _,e in pairs(b.npcs) do
+			if e.flights then
+				local chart, other = C.BookM.mineElseNewest(e.flights)
+				if chart and not other and chart.node and chart.t then charts[#charts+1] = chart end
+			end
+		end
+		return charts
+	end,
 	nearest = function(kind, line)
 		local list = {}
 		for _, t in ipairs({ book().npcs, book().objects }) do
@@ -246,7 +255,8 @@ WC.Provide("nav", "Compendium", {
 			end
 		else
 			for id, e in pairs(kind == "object" and book().objects or book().npcs) do
-				if hasAny(rolesOf(e), q.role) and has(nameOf(e), q.name) then
+				-- A recorded name still locates its NPC; the result displays the current name.
+				if hasAny(rolesOf(e), q.role) and (has(nameOf(e), q.name) or (e.unseen and e.claims and has(e.claims.name, q.name))) then
 					local title = e.npc and (C.NpcTitle(id) or (e.claims and e.claims.title)) or nil
 					if has(title, q.title) then take(e, title) end
 				end

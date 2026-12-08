@@ -222,19 +222,25 @@ local LAYOUT = "Simple Controller"
 function CB.SetEditMode(changes)
 	if InCombatLockdown() then return "Blizzard's settings change out of combat." end
 	if EditModeManagerFrame:IsEditModeActive() then return "Close Edit Mode first." end
-	local function apply(layout)
-		for _, system in ipairs(layout.systems) do
-			if system.system == Enum.EditModeSystem.GamepadMainActionBar then
-				for _, each in ipairs(system.settings) do
-					if changes[each.setting] ~= nil then each.value = changes[each.setting] and 1 or 0 end
-				end
+	local info = C_EditMode.GetLayouts()
+	local presets = EditModePresetLayoutManager:GetCopyOfPresetLayouts()
+	local preset = presets[info.activeLayout]
+	local layout = preset or info.layouts[info.activeLayout - #presets]
+	if not layout then return end
+	-- A save itself notifies us. Only a changed persisted setting merits a write,
+	-- not the hidden frame's default value or a system absent in this layout.
+	local changed = false
+	for _, system in ipairs(layout.systems) do
+		if system.system == Enum.EditModeSystem.GamepadMainActionBar then
+			for _, each in ipairs(system.settings) do
+				local requested = changes[each.setting]
+				local value = requested and 1 or 0
+				if requested ~= nil and value ~= each.value then each.value, changed = value, true end
 			end
 		end
 	end
-	local info = C_EditMode.GetLayouts()
-	local presets = EditModePresetLayoutManager:GetCopyOfPresetLayouts()
-	if info.activeLayout > #presets then
-		apply(info.layouts[info.activeLayout - #presets])
+	if not changed then return end
+	if not preset then
 		C_EditMode.SaveLayouts(info)
 		C_EditMode.SetActiveLayout(info.activeLayout)
 		return
@@ -246,10 +252,8 @@ function CB.SetEditMode(changes)
 	if accounts >= Constants.EditModeConsts.EditModeMaxLayoutsPerType then
 		return "Edit Mode has no room for a layout of ours: delete one there."
 	end
-	local copy = presets[info.activeLayout]
-	copy.layoutType, copy.layoutName = Enum.EditModeLayoutType.Account, LAYOUT
-	apply(copy)
-	table.insert(info.layouts, at, copy)
+	layout.layoutType, layout.layoutName = Enum.EditModeLayoutType.Account, LAYOUT
+	table.insert(info.layouts, at, layout)
 	C_EditMode.SaveLayouts(info)
 	C_EditMode.OnLayoutAdded(#presets + at, true, false)
 	CB.Say(("Your Edit Mode layout was a preset, which cannot change: it is now a copy, %q."):format(LAYOUT))
@@ -269,7 +273,7 @@ end
 -- off again once not needed, as the player had them.
 function CB.Reconcile()
 	local db = SimpleControllerBarsDB
-	if not CB.placed or EditModeManagerFrame:IsEditModeActive() then return end
+	if not CB.ControllerMode() or not CB.placed or EditModeManagerFrame:IsEditModeActive() then return end
 	local problem
 	if CB.NeedsPrompts() and not promptsOn() then
 		db.hidePrompts = true

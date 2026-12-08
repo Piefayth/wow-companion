@@ -46,6 +46,7 @@ BID_SUMS, READY = {}, true
 function ah.IsThrottledMessageSystemReady() return READY end
 function ah.GetQuoteDurationRemaining() return HELD end
 G = {
+	stale = function(id) end,
 	ah = ah, clock = function() return CLOCK end, gold = function() return GOLD end, open = function() return OPEN end,
 	by = function() local b = BY BY = nil return b end,
 	busy = function() return BUSY end,
@@ -358,7 +359,7 @@ def scenarios():
             name = function(id) return "item" .. id end, coins = function(c) return c .. "c" end,
             note = function(_, t) return t end, say = function(text) SAID[#SAID + 1] = text end, send = function() end,
             search = function(id, done) S_M.LookItem(id, function(l, why) done(l and l.rows, why) end) end,
-            after = function() end })
+            stale = S_M.Stale, after = function() end })
     """)
     S.listings(11970, lua.table(lua.table(2099, 5), lua.table(1990, 9), lua.table(3000, 5)), True)
     g.M2.Buy(11970, 1)
@@ -406,9 +407,9 @@ def scenarios():
     g.M.Event("COMMODITY_PRICE_UPDATED", 3730, 35462)
     check("a quote over the limit confirmed", "Confirm" not in calls(lua))
     check("a quote over the limit not told to the step that pressed it: %r" % failures(lua),
-          failures(lua) == [(832, "200 quoted at 177c each, limit 149c")])
+          failures(lua) == [(832, "200 for 35462c total, cap 29800c")])
     check("the failed step's record has no why or by",
-          any(t.get("step") == "failed" and t.get("why") == "200 quoted at 177c each, limit 149c" and t.get("by") == 832
+          any(t.get("step") == "failed" and t.get("why") == "200 for 35462c total, cap 29800c" and t.get("by") == 832
               for t in record(lua)))
     # refused before anything is sent: the house closed, another addon's gate; told the same way
     lua = world()
@@ -469,7 +470,9 @@ def scenarios():
     check("a dearer quote was bought by itself", "Confirm" not in calls(lua))
     check("a dearer quote is not held for the next press", g.M.Quote(4234, 25) == 78)
     g.M.Buy(4234, 25, None, None, True, 75)
-    check("the next press did not buy the held quote once", calls(lua).count("Confirm") == 1)
+    check("the stale displayed sum bought a dearer quote", "Confirm" not in calls(lua))
+    g.M.Buy(4234, 25, None, None, True, 78)
+    check("the newly displayed quote was not bought once", calls(lua).count("Confirm") == 1)
     invariants(lua, "one press, a dearer quote")
     lua = world()
     g = lua.globals()
@@ -477,6 +480,46 @@ def scenarios():
     g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 76)
     check("a quote under the sum shown was not bought", calls(lua).count("Confirm") == 1)
     invariants(lua, "one press, a cheaper quote")
+
+    # Bank's #881: the displayed book cannot survive a refused quote or failed confirmation.
+    for quote in (20, 35):
+        lua, S = test_reads.fresh_world()
+        S.look(2589)
+        S.commodity(2589, lua.table(lua.table(25, 10)), True)
+        S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+        assert S.m.FreshItem(2589, 60).rows[1].each == 25
+        lua.execute(FAKE)
+        lua.globals().G.stale = S.m.Stale
+        lua.execute(DRIVER)
+        m = lua.globals().M
+        m.Buy(2589, 1, 30, None, True, 25)
+        m.Event("COMMODITY_PRICE_UPDATED", quote, quote)
+        if quote == 20:
+            assert calls(lua).count("Confirm") == 1
+            m.Event("COMMODITY_PURCHASE_FAILED")
+        else:
+            assert "Confirm" not in calls(lua)
+        check("Bank: stale 25c offer after terminal house response", S.m.FreshItem(2589, 60) is None)
+        S.look(2589)
+        S.commodity(2589, lua.table(lua.table(34, 10)), True)
+        S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+        assert S.m.FreshItem(2589, 60).rows[1].each == 34
+        assert not any(t.get("ev") == "bought" for t in record(lua))
+
+    # Switching between a matching errand and the shop cannot confirm the other order.
+    for first, second in ((881, None), (None, 881), (881, 882)):
+        lua = world()
+        g = lua.globals()
+        g.BY = first
+        g.M.Buy(2589, 1, 30, None, True, 20)
+        g.M.Event("COMMODITY_PRICE_UPDATED", 25, 25)
+        assert g.M.Quote(2589, 1, first) == 25 and g.M.Quote(2589, 1, second) is None
+        g.BY = second
+        g.M.Buy(2589, 1, 30, None, True, 25)
+        assert calls(lua) == ["Start", "Cancel", "Start"] and g.M.Pending()["by"] == second
+        g.M.Event("COMMODITY_PRICE_UPDATED", 25, 25)
+        g.M.Event("COMMODITY_PURCHASE_SUCCEEDED")
+        assert [t.get("by") for t in record(lua) if t.get("ev") == "bought"] == [second]
 
     # a quote that runs out: cancelled at the house, recorded as expired
     lua = world()

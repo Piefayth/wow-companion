@@ -1,46 +1,16 @@
--- The planner (player/research/own-navigation-plan-2026-12-05.md, stage 5): the fastest way between two
--- places in seconds, over walking, flights, boats' and zeppelins' courses and dungeon entrances. Pure: no game calls, the caller gives what the game says (tools/test_plan.py
--- holds it under Lua 5.1). A search in steps, run by the caller's background slices.
---
--- A place: { c, x, y, z }: c the continent or instance map UnitPosition says, x north and y west in yards,
--- z the height where known.
--- Walking is T.Walk's (Walk.lua: a job over the walking maps), asked only for a walk that could still be
--- the fastest: each walk from a place settled waits at its lower bound, its straight line at the faster of
--- run and swim speed (no walk is shorter or faster), and is walked when that bound is the least still open; its seconds then
--- take its place. The bound never overstates, so the way found is the one every walk walked would give.
--- A way's walks each end where something is done (a flight, a ride, an entrance, the goal): no walk goes on
--- from a place come to on foot, the walk from where that walk began being the one walk between the two
--- (one on would be T.Walk's way again with a corner where nothing is done; in Orgrimmar, the walk from its
--- master to Durotar's coast was walked beside the player's own, 550 ms of the plan's 1,170, 2026-12-07).
--- The way found is the fastest of such ways, exactly: a place's two states, below.
--- A walk between two places that are not `from` (masters, stops, the goal) is the same whoever asks it:
--- kept (the caller's table, per aim) and walked once at given speeds, a walk left part done by a plan let
--- go going on where it stopped in the next; only the walks from `from` are walked again as the player moves.
--- T.Plan(from, to, now, knows, speeds, kept) -> a job: job.Step(more) settles places and walks while more() and
---   is true when done; then job.legs is the way, nil when none was found: { { kind, to (place), at
---   (seconds from now it ends), node, name, hops, seconds (flight's), transport, path } ... }, the first
---   always a walk (of 0 s from where the player stands at a master), kind one of
---     walk    to the place, path its corners (T.Walk's)
---     flight  from the master at the place before to the node (node, name its client name, hops:
---             WC.Travel.FlightsFrom's, seconds: its flight time)
---     ride    a boat or zeppelin (transport) from its stop to the place, the wait for it included
---     enter   into an instance at its entrance (entrances: one an instance, the client's): its inside is
---             not counted, the same for every way in, so it never changes which way is fastest
---   from a place in the world (the game gives none in an instance), now the server's seconds (a boat's
---   departures), knows(node) whether the character knows the node, speeds { run, swim } (GetUnitSpeed's).
---   kept: the walks between places other than from, a table the caller keeps for plans to the same goal
---   (nil: none kept).
---   job.scheduled is true when any transport has a measured timetable (so server time enters the plan).
---   Places are ordered deterministically (node ID, then transport ID and stop) and ties break by index.
--- A boat's or zeppelin's leg is planned only once its timetable is measured (transports[id].times:
--- period, phase (the server's seconds a cycle began), leave (each stop's leaving, seconds into a
--- cycle); Harvest's rides); a lift only once its place is (the server's). Until then neither is a way.
--- T.RideArrival(from, to, time) gives the absolute arrival for boarding at or after time.
+-- Plan over standable shores, known flight masters and directed walks (Walk.lua).
+-- Choose the closest reachable endpoint. For the same endpoint prefer a fully timed
+-- itinerary; with an unmeasured crossing compare only seconds spent walking and flying.
+-- That score is not an arrival time. A measured ride uses its timetable; an untimed
+-- one has no at, nor does anything after it. Only docks supported by observed service
+-- for this faction participate; the vehicle path origin is never a boarding surface.
+-- Searches run in background slices and reuse fixed walks across both graphs and replans.
 local T = WC.Travel
 local D = T.Data
 
--- key: the place's name among the kept walks' ends
-local function place(e, key) return { c = e.c, x = e.x, y = e.y, z = e.z, key = key } end
+-- Fixed walks share a key only for the same endpoints, including floor; the approach can change under one aim.
+local function place(e, key) return { c=e.c, x=e.x, y=e.y, z=e.z,
+	key=("%s:%d/%.17g/%.17g/%s"):format(key,e.c,e.x,e.y,e.z and ("%.17g"):format(e.z) or "-") } end
 
 function T.RideArrival(from, to, time)
 	local tr = D.transports[from.transport]
@@ -50,10 +20,13 @@ function T.RideArrival(from, to, time)
 	return leaves + (w.leave[to.stop] - tr.stops[to.stop].wait - w.leave[k]) % w.period
 end
 
-function T.Plan(from, to, now, knows, speeds, kept)
+local function search(from, to, now, knows, speeds, kept, side, untimed, incumbent)
 	local inn = from.c ~= to.c and D.entrances[to.c]
-	local speed = speeds.run .. "/" .. speeds.swim
-	kept = kept or {}
+	local speed = ("%.17g/%.17g"):format(speeds.run,speeds.swim)
+
+	local slot = untimed and "all" or "measured"
+	kept[slot] = kept[slot] or {}
+	local memo = kept[slot]
 	kept[speed] = kept[speed] or {}
 	kept = kept[speed]
 	local places = {}
@@ -67,11 +40,11 @@ function T.Plan(from, to, now, knows, speeds, kept)
 		end
 	end
 	for id, tr in pairs(D.transports) do
-		if tr.times then
-			job.scheduled = true
-			for k, s in ipairs(tr.stops) do
+		if tr.docks and (tr.side and tr.side == side or tr.side == "Both" and (side == "Horde" or side == "Alliance")) then
+			if tr.times then job.scheduled = true elseif not untimed then job.unmeasured = true end
+			for k, s in ipairs((tr.times or untimed) and tr.docks or {}) do
 				local p = place(s, "t" .. id .. "." .. k)
-				p.transport, p.stop = id, k
+				p.transport, p.stop, p.name = id, k, s.name
 				places[#places + 1] = p
 			end
 		end
@@ -91,13 +64,43 @@ function T.Plan(from, to, now, knows, speeds, kept)
 	-- is always that one; T.Walk's are such but for its straightening, so the planner does not lean on it).
 	local N = #places
 	local function placeOf(s) return s > N and s - N or s end
-	local at, leg, done = { [1] = 0 }, {}, {}
+	local cost, leg, done = { [1] = 0 }, {}, {}
 	local open = {} -- the walks not yet walked: { from, to (places; from a state of its own), t (from's), bound }
 	local fastest = math.max(speeds.run, speeds.swim)
 
+	local h, used, flight = { [GOAL] = 0 }, {}, {}
+	local function straight(a, b)
+		return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) / fastest
+	end
+	local function flightsOf(i)
+		local n = places[i].node
+		if n and not flight[i] then flight[i] = T.FlightsFrom(n, knows) end
+		return flight[i]
+	end
+	local function prepare(more)
+		while more() do
+			local j, best
+			for i, v in pairs(h) do
+				if not used[i] and (not best or v < best) then j, best = i, v end
+			end
+			if not j then return true end
+			used[j] = true
+			local b = places[j]
+			for i, a in ipairs(places) do
+				if not used[i] then
+					local fl = b.node and flightsOf(i)
+					local f = fl and fl[b.node]
+					local t = math.min(a.c == b.c and straight(a,b) or math.huge,
+						f and f.seconds or math.huge, a.transport and a.transport == b.transport and 0 or math.huge)
+					if best + t < (h[i] or math.huge) then h[i] = best + t end
+				end
+			end
+		end
+	end
+
 	local function reach(s, t, l)
-		if not done[s] and (not at[s] or t < at[s]) then
-			at[s], leg[s] = t, l
+		if not done[s] and (not cost[s] or t < cost[s]) then
+			cost[s], leg[s] = t, l
 		end
 	end
 	-- a walk is to the place's state on foot, wanted while neither of its states is settled (one settled
@@ -106,15 +109,15 @@ function T.Plan(from, to, now, knows, speeds, kept)
 	local function walks(i, t)
 		local a = places[i]
 		for j, p in ipairs(places) do
-			if j ~= i and wanted(j) and p.c == a.c then
-				open[#open + 1] = { from = i, to = j, t = t, bound = t + math.sqrt((p.x - a.x) ^ 2 + (p.y - a.y) ^ 2) / fastest }
+			if h[j] and j ~= i and wanted(j) and p.c == a.c then
+				open[#open + 1] = { from = i, to = j, t = t, bound = t + straight(a,p) + h[j] }
 			end
 		end
 	end
 	local function flights(s, i, t)
 		local n = places[i].node
 		if not n then return end
-		local fl = T.FlightsFrom(n, knows)
+		local fl = flightsOf(i)
 		for j, p in ipairs(places) do
 			local f = p.node and fl[p.node]
 			if f and f.seconds then
@@ -127,18 +130,46 @@ function T.Plan(from, to, now, knows, speeds, kept)
 		if not id then return end
 		for j, p in ipairs(places) do
 			if p.transport == id and j ~= i then
-				reach(j, T.RideArrival(places[i], p, now + t) - now, { kind = "ride", from = s, transport = id })
+				local score = untimed and t or T.RideArrival(places[i], p, now + t) - now
+				reach(j, score, { kind = "ride", from = s, transport = id })
 			end
 		end
 	end
 
+	local pin = places[GOAL]
+	local resolve = T.Approach(places, flightsOf, memo)
+	local checkMaps = from.c ~= pin.c
 	function job.Step(more)
-		while more() do
-			local s, t
-			for j, v in pairs(at) do
-				if not done[j] and (not t or v < t or (v == t and j < s)) then s, t = j, v end
+		if checkMaps then
+			if not prepare(more) then return false end
+			if not h[1] then return true end
+			checkMaps=false
+		end
+		if resolve then
+			local done, goal, why = resolve(more)
+			if not done then return false end
+			if not goal then job.reason = why; return true end
+			if incumbent and (goal.x-pin.x)^2+(goal.y-pin.y)^2 >= incumbent then return true end
+			places[GOAL], resolve = goal, nil
+			if used and used[GOAL] then
+				if goal.x==pin.x and goal.y==pin.y then used=nil
+				else h,used={[GOAL]=0},{} end
 			end
-			-- the least open walk, walked when it could still arrive sooner than every state reached
+		end
+		if used then
+			if not prepare(more) then return false end
+			used = nil
+		end
+		while more() do
+			local s, t, score
+			for j, v in pairs(cost) do
+				local remain = h[placeOf(j)]
+				if remain and not done[j] then
+					local bound = v + remain
+					if not score or bound < score or (bound == score and j < s) then s, t, score = j, v, bound end
+				end
+			end
+			-- Price the least open walk when its bound beats every reached state.
 			local w, wk
 			for k = #open, 1, -1 do
 				local o = open[k]
@@ -149,7 +180,7 @@ function T.Plan(from, to, now, knows, speeds, kept)
 					w, wk = o, k
 				end
 			end
-			if w and (not t or w.bound < t) then
+			if w and (not score or w.bound < score) then
 				if not w.job then
 					local a, b = places[w.from], places[w.to]
 					if w.from == 1 then
@@ -163,7 +194,7 @@ function T.Plan(from, to, now, knows, speeds, kept)
 				if not w.job.Step(more) then return false end
 				table.remove(open, wk)
 				if w.job.seconds then
-					reach(w.to + N, w.t + w.job.seconds, { kind = "walk", from = w.from, path = w.job.path })
+					reach(w.to + N, w.t + w.job.seconds, { kind = "walk", from = w.from, seconds = w.job.seconds, path = w.job.path })
 				end
 			else
 				if not s then return true end
@@ -173,15 +204,26 @@ function T.Plan(from, to, now, knows, speeds, kept)
 					local legs, j = {}, s
 					while j ~= 1 do
 						local l = leg[j]
-						table.insert(legs, 1, { kind = l.kind, to = places[placeOf(j)], at = at[j], node = l.node, name = l.name,
+						table.insert(legs, 1, { kind = l.kind, to = places[placeOf(j)], node = l.node, name = l.name,
 							hops = l.hops, seconds = l.seconds, transport = l.transport, path = l.path })
 						j = l.from
 					end
-					if inn then legs[#legs + 1] = { kind = "enter", to = to, at = at[s] } end
+					if places[GOAL].key ~= pin.key then legs[#legs+1] = {kind="bearing", to=pin}
+					elseif inn then legs[#legs + 1] = { kind = "enter", to = to } end
+					local elapsed = 0
+					for k,l in ipairs(legs) do
+						if l.kind == "ride" then
+							if elapsed and D.transports[l.transport].times then
+								elapsed = T.RideArrival(legs[k-1].to,l.to,now+elapsed)-now
+							else elapsed = nil end
+						elseif l.kind == "bearing" then elapsed = nil
+						elseif elapsed then elapsed = elapsed + (l.seconds or 0) end
+						l.at = elapsed
+					end
 					job.legs = legs
 					return true
 				end
-				-- on foot, after its other state: that one was as soon and did all this one would
+				-- The settled arrival can do everything the foot state can, at no greater cost.
 				if s == i or not done[i] then
 					if s == i then walks(i, t) end
 					flights(s, i, t)
@@ -190,6 +232,31 @@ function T.Plan(from, to, now, knows, speeds, kept)
 			end
 		end
 		return false
+	end
+	return job
+end
+
+function T.Plan(from,to,now,knows,speeds,kept,side)
+	kept = kept or {}
+	local function pass(all,gap) return search(from,to,now,knows,speeds,kept,side,all,gap) end
+	local current = pass(false)
+	local job = {scheduled=current.scheduled}
+	function job.Step(more)
+		if not current.Step(more) then return false end
+		local legs = current.legs
+		if legs then job.legs = legs end
+		if current.unmeasured and not current.reason then
+			local last = legs and legs[#legs]
+			if not last or last.kind == "bearing" and not legs[#legs-1].to.closest then
+				local edge = last and legs[#legs-1].to
+				current = pass(true,edge and (edge.x-last.to.x)^2+(edge.y-last.to.y)^2)
+				return false
+			end
+		end
+		if not job.legs then
+			job.reason = current.reason or (from.c ~= (D.entrances[to.c] or to).c and "no verified crossing route" or nil)
+		end
+		return true
 	end
 	return job
 end

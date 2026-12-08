@@ -107,7 +107,10 @@ local now = { serial = 0 }
 -- the same at different times are two moments of a creature that moves (T.Tiers reads them)
 local events = setmetatable({}, { __mode = "k" })
 -- the events kept (a memory probe through the strip walks them)
-function T.Stores() return { events = events } end
+function T.Stores() return { events = events, serial = now.serial } end
+function T.RestoreEvents(ev, serial)
+	events, now.serial = setmetatable(ev, { __mode = "k" }), serial
+end
 local function bound(l, has, rec, lo, hi, rd)
 	local ev = events[l] or {}
 	events[l] = ev
@@ -145,6 +148,7 @@ end
 -- a sighting of creature npc no life names: lo to hi yards from the record's place
 local function sight(f, npc, rec, lo, hi, scope)
 	if not (npc and rec.map and rec.x and rec.y) then return false end
+	if T.PlaceDirty then T.PlaceDirty(npc, rec.map) end
 	local maps = f.sights[npc] or {}
 	f.sights[npc] = maps
 	local s = maps[rec.map] or { has = {} }
@@ -159,6 +163,7 @@ local function life(f, scope, n, npc, rec, t)
 	local id = ("%s:%s"):format(scope, n)
 	local key = ("%s:%s"):format(f.guids[id] or id, rec.map)
 	local l = f.lives[key]
+	if T.PlaceDirty then T.PlaceDirty(l and l.npc or npc, rec.map) end
 	if not l then
 		l = { npc = npc, map = rec.map, bounds = {}, has = {} }
 		f.lives[key] = l

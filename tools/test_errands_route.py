@@ -50,6 +50,10 @@ STEPS[5].press = { label = "Buy 200 Big Bear Meat", macro = "/run WCAHBuy(3730, 
 STEPS[5].failed = { why = "200 quoted at 1s77c each, limit 1s49c", at = 0 }
 STANDING = { id = 9, text = "Scan the Orgrimmar house", place = { nearest = "auction" }, at = D, done = {}, added = 1 }
 AIMED = nil
+function RegisterStateDriver(button, name, condition)
+	assert(name=="fight" and condition=="[combat] combat; free")
+	ERRAND_ACTION=button
+end
 -- the bus as Engine.lua's: a message to every listener
 WC.Send = function(msg, ...) for _, fn in ipairs(BUS[msg] or {}) do fn(...) end end
 WC.Errands = {
@@ -96,6 +100,15 @@ return function(t)
 	out.plan_square = t.items[1].square
 	t.chosen = "errand:9"
 	t:Draw()
+	WC.Errands.Get = function(id) return id == STANDING.id and STANDING end
+	local removed
+	WC.Errands.Remove = function(id) removed = id end
+	assert(#t.items[1].menu == 1)
+	local action = t:Chosen().menu[2]
+	assert(action[1] == "Remove errand")
+	assert(action.hold == WC.HOLD and not removed and t:Top().id == "plans")
+	action[2]()
+	assert(removed == STANDING.id and t:Top().id == "plans")
 	out.standing_square = prompt("PAD3") or (t:Chosen().square and t:Chosen().square.words)
 	t.chosen = "plan:Town run"
 	t:Draw()
@@ -136,7 +149,7 @@ return function(t)
 		WC.Market.Open = function() return nil end
 		WC.Mail = { Open = function() return false end }
 		STEPS[4].place.nearest = "mailbox"
-		local extra = { id = 99, step = 7, plan = "Town run", text = "Nowhere buy", place = {}, done = { bought = { [3730] = 1 } },
+		local extra = { id = 99, step = 7, plan = "Town run", text = "Nowhere buy", place = {}, done = { bought = { item=3730,count=1 } },
 			press = { label = "Buy", macro = "/run WCAHBuy(3730,1)" }, added = 0 }
 		STEPS[7] = extra
 		t:Draw()
@@ -173,6 +186,40 @@ return function(t)
 	out.failed_words = row and row.detail:GetText()
 	t.chosen = "step:3"
 	t:Draw()
+	-- Selecting the actual route step is the read; no preliminary key edge.
+	do
+		local e = STEPS[3]
+		e.done.posted, e.press = {item=2318,count=3,got=1}, {macro="/run WCAHPost(2318,3,100,2)"}
+		local warm, reads, sent = false, 0, 0
+		local trade = WC.Trade
+		local quote, post = trade.PostQuote, trade.Post
+		trade.PostQuote = function(_,_,_,_,read)
+			if warm then return "Ready", 23, "L2318" end
+			if read then reads = reads+1 end
+			return "Reading"
+		end
+		trade.Post = function(link,n,each,len)
+			assert(PRESSING==3 and link=="L2318" and n==2 and each==100 and len==2)
+			sent=sent+1
+		end
+		t:Draw()
+		assert(reads>0 and not pad.crossButton() and sent==0)
+		warm=true
+		t:Draw()
+		assert(pad.crossButton()=="WCToolHoldErrands")
+		local h = WCToolHoldErrands
+		local function gesture(seconds)
+			h.scripts.PreClick(h,"LeftButton",true)
+			BASE=BASE+seconds
+			h.scripts.PreClick(h,"LeftButton",false)
+			WCToolRelease("Errands")
+		end
+		gesture(.1); assert(sent==0)
+		gesture(1); assert(sent==1)
+		trade.PostQuote,trade.Post=quote,post
+		e.done.posted,e.press=nil,nil
+		t:Draw()
+	end
 	-- the rows' indent
 	local xs = {}
 	for i = 1, #t.items do
@@ -246,6 +293,7 @@ def load():
     lua = luagame.runtime()
     luagame.strict(lua)
     lua.execute(GAME)
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "ReadModel.lua"), encoding="utf-8").read())
     luagame.gate(lua)
     lua.execute(ERRANDS)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
@@ -255,11 +303,11 @@ def load():
     lua.execute(child.group(0))
     # Errands' own words for a failed press and its press as a row takes it
     errands = open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua"), encoding="utf-8").read()
-    for name in ("FailedWhy", "FailedWords", "PressOf", "CanPress"):
+    for name in ("BuyOffer", "PostOffer", "FailedWhy", "FailedWords", "Wanted", "BuyOptions", "PressOf", "CanPress"):
         fn = re.search(r"(?ms)^function E\.%s\(.*?^end$" % name, errands)
         if not fn:
             sys.exit("E.%s not found in Errands.lua" % name)
-        lua.execute("local E = WC.Errands " + fn.group(0))
+        lua.execute("local E, reading = WC.Errands, {} " + fn.group(0))
     for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
                  os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"),
                  os.path.join(ROOT, "addon", "WowCompanion_Errands", "ErrandsRoute.lua")):
@@ -283,6 +331,34 @@ def main():
     lua = load()
     walk = lua.execute(WALK)
     o = walk(lua.eval("TOOL"))
+    # Actual triangle drawer input: hold in place, abort on moving off, never commit twice.
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "ConvMenu.lua"), encoding="utf-8").read())
+    lua.execute("""
+        GetCursorPosition = function() return 0, 0 end
+        SetOverrideBindingClick, ClearOverrideBindings = function() end, function() end
+        local make=WCConvMenu.CreateFontString
+        function WCConvMenu:CreateFontString(...)
+            local f=make(self,...); f.GetUnboundedStringWidth=f.GetStringWidth; return f
+        end
+        WC.Companion.built = function() return PAGE end
+        local n = 0
+        local list = {{"Remove",function() n=n+1 end,hold=WC.HOLD},{"Guide",function() end}}
+        local function show(mouse)
+            WC.Mouse=function() return mouse end
+            WC.ConvMenu.Show(list,PAGE)
+        end
+        show(false)
+        local pick = WCConvMenuPick.scripts.OnClick
+        pick(nil,nil,true); BASE=BASE+.1; pick(nil,nil,false); assert(n==0)
+        pick(nil,nil,true); BASE=BASE+1; WCConvMenuDown:Click(); WCConvMenuUp:Click()
+        pick(nil,nil,false); assert(n==0)
+        pick(nil,nil,true); BASE=BASE+1; pick(nil,nil,false); pick(nil,nil,false); assert(n==1)
+        show(true)
+        local b = WCConvMenu.hits[1]
+        b.scripts.OnMouseDown(b,"LeftButton"); BASE=BASE+1; b.scripts.OnLeave(b)
+        b.scripts.OnClick(b,"LeftButton"); assert(n==1)
+        b.scripts.OnMouseDown(b,"LeftButton"); BASE=BASE+1; b.scripts.OnClick(b,"LeftButton"); assert(n==2)
+    """)
     problems = []
 
     def want(name, got, expect):

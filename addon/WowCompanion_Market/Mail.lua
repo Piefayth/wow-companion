@@ -10,8 +10,8 @@
 -- are the player's presses.
 --
 -- WC.Mail.Open() -> whether a mailbox is open; WC.Mail.OpenedAt() when this character's last opened.
--- WC.Mail.Inbox() -> mails, more: every mail the game shows now, in its order, and how many the server
---   has not shown yet. A mail: { index, sender, subject, icon, money, cod, days, read, gm, canDelete,
+-- WC.Mail.Inbox() -> mails, more, canLoadMore: every mail the game shows now, in its order, and how many the server
+--   has not shown yet, and whether there is room to request those. A mail: { index, sender, subject, icon, money, cod, days, read, gm, canDelete,
 --   attached (how many attachments), items = { { slot, id, n, name, icon } }, invoice ("seller", "buyer"...),
 --   name and count (the invoice's item), other, bid, deposit, cut, etaHour, etaMin (the invoice's other
 --   party, price, deposit, the house's cut and, for a sale pending, when its money comes), returned (an
@@ -24,9 +24,8 @@
 --   pick(mail, item, owed) says (item nil: its money; pick nil: everything), as Blizzard's Open All
 --   takes: COD and GM mail passed over, the next only once the last command is done (C_Mail.
 --   IsCommandPending) and 0.15 s on, a thing the game refused (MAIL_FAILED, or its mail still holding
---   it) not asked again, stopped at full bags. A take landed when the game closed its mail or the mail
---   no longer holds it: what was the house's, an errand's
---   (MailTake.lua: "taken") or an item the record owes is noted in the trade record then, never
+--   it) not asked again. With no empty bag slots only money is taken. What was the house's, an errand's
+--   (MailTake.lua: "taken") or an item the record owes is noted in the trade record, never
 --   before. onDone(why) as it ends. WC.Mail.Taking() -> the collect running ({ took }) | nil; the bus
 --   says MAIL_TAKE at each change.
 -- WC.Mail.Take(mail, item, onDone) one attachment (item nil: its money), taken inside the press that
@@ -56,7 +55,13 @@
 local M = {}
 WC.Mail = M
 
-local open = false
+local open, revision = false, 0
+-- A 0/0 before the first inbox update isn't evidence of an empty mailbox.
+local inboxUpdated = false
+local function loading()
+	local shown, total = GetInboxNumItems()
+	return shown == 0 and (not inboxUpdated or (total or 0) > 0)
+end
 local sending -- the last send: { to, items, money, cod, state = "out" | "sent" | "failed", why, at }
 local function me() return WC.Trade.Me() end
 
@@ -92,14 +97,21 @@ end
 -- Core's gate, taken at load
 local pressing = WC.Pressing
 
-local function read(i)
+local function header(i)
 	local packageIcon, stationeryIcon, sender, subject, money, cod, days, count, wasRead, _, _, canReply, isGM = GetInboxHeaderInfo(i)
 	local kind = houseKind(subject, canReply)
-	local m = { index = i, sender = sender, subject = subject, money = money or 0, cod = cod or 0, days = days,
-		read = wasRead, gm = isGM, attached = count, items = {}, returned = kind == "expired" or kind == "canceled",
+	return { index = i, sender = sender, subject = subject, money = money or 0, cod = cod or 0, days = days,
+		read = wasRead, gm = isGM, attached = count, returned = kind == "expired" or kind == "canceled",
 		houseKind = kind, house = kind ~= nil,
-		icon = (packageIcon and not isGM) and packageIcon or stationeryIcon, canDelete = InboxItemCanDelete(i) }
-	-- as Blizzard's mail window reads an invoice: its text first
+		icon = (packageIcon and not isGM) and packageIcon or stationeryIcon }
+end
+local function read(i)
+	local m = header(i)
+	m.revision = revision
+	m.canDelete = InboxItemCanDelete(i)
+	local kind, count = m.houseKind, m.attached
+	m.items = {}
+	-- Only a detailed reading needs invoice and attachment data.
 	if kind == "invoice" and select(5, GetInboxText(i)) then
 		local invoice, itemName, other, bid, _, deposit, cut, _, etaHour, etaMin, n = GetInboxInvoiceInfo(i)
 		m.invoice, m.name, m.count = invoice, itemName, n
@@ -112,13 +124,16 @@ local function read(i)
 	return m
 end
 
+function M.Revision() return revision end
 function M.Open() return open end
 function M.OpenedAt(who) return (WowCompanionMarketDB.mailAt or {})[who or me()] end
+-- Blizzard_MailFrame's InboxMixin:Update asks for the overflow only below 100 shown.
+local function canLoadMore(shown, total) return total and total > shown and shown < 100 end
 function M.Inbox()
 	local out = {}
 	local shown, total = GetInboxNumItems()
 	for i = 1, shown do out[i] = read(i) end
-	return out, math.max(0, (total or shown) - shown)
+	return out, math.max(0, (total or shown) - shown), canLoadMore(shown, total)
 end
 local texts = {} -- a mail's place -> { sender, subject, text }: asked once, never at each draw
 function M.Text(m)
@@ -157,7 +172,7 @@ end
 -- Collecting -------------------------------------------------------------------------------------
 -- Blizzard's Open All waits this long between takes, and while a command is out
 local MIN_DELAY = 0.15
-local job -- { pick, onDone, errand, took, failed = { [itemID or money key] = true }, land, refreshes, refresh, told, next }
+local job
 local loop = CreateFrame("Frame")
 loop:Hide()
 
@@ -174,7 +189,8 @@ local function moneyKey(m) return "money\0" .. tostring(m.sender) .. "\0" .. tos
 -- takes one thing of mail m (it nil: its money) and waits for its answer: what to note if it lands,
 -- and where: the mail's place and slot, read again once the command is done
 local function take(c, m, it, due)
-	local l = { index = m.index, sender = m.sender, subject = m.subject }
+	local shown, total = GetInboxNumItems()
+	local l = { index = m.index, sender = m.sender, subject = m.subject, shown = shown, total = total }
 	if not it then
 		l.key, l.rec = moneyKey(m), (m.invoice or m.houseKind == "outbid")
 			and { kind = m.invoice or "outbid", name = m.name, count = m.count, money = m.money }
@@ -189,41 +205,60 @@ local function take(c, m, it, due)
 	end
 end
 
--- the next thing to take, and takes it: true when it did
+-- A single-letter tap is not permission for another envelope at the same index.
+local function expected(letter, m)
+	if (letter.attached or 0) ~= (m.attached or 0) or letter.sender ~= m.sender or letter.subject ~= m.subject or letter.cod ~= m.cod or letter.gm ~= m.gm
+		or letter.money ~= m.money or #letter.items ~= #m.items then return false end
+	for i, it in ipairs(letter.items) do
+		local now = m.items[i]
+		if it.slot ~= now.slot or it.id ~= now.id or it.n ~= now.n then return false end
+	end
+	return true
+end
+-- A refusal belongs to the content it blocks, not the inbox.
 local function takeNext(c)
 	local due = owed()
 	local shown = GetInboxNumItems()
-	for i = 1, shown do
+	local letter = c.letter
+	if letter and (c.closed or letter.index > shown) then return end
+	local full = C_Container.CalculateTotalNumberOfFreeBagSlots() == 0
+	local blocked, refused, missing = 0, 0, false
+	for i = letter and letter.index or 1, letter and letter.index or shown do
 		local m = read(i)
-		-- Blizzard's Open All leaves GM mail to be opened by hand, and a COD to be paid by a press
+		if letter and (letter.revision ~= revision or not expected(letter, m)) then return false, "Letter changed." end
 		if not (m.gm or m.cod > 0) then
-			if m.money > 0 and not c.failed[moneyKey(m)] and c.pick(m, nil, due) then
-				take(c, m, nil, due)
-				return true
+			if m.money > 0 and c.pick(m, nil, due) then
+				if not c.failed[moneyKey(m)] then take(c, m, nil, due) return true end
+				refused = refused + 1
 			end
 			for _, it in ipairs(m.items) do
-				if not c.failed[it.id] and c.pick(m, it, due) then
-					if C_Container.CalculateTotalNumberOfFreeBagSlots() == 0 then
-						finish("Your bags are full.")
-						return false
-					end
-					take(c, m, it, due)
-					return true
+				if c.pick(m, it, due) then
+					if c.failed[it.id] then refused = refused + 1
+					elseif full then blocked = blocked + 1
+					else take(c, m, it, due) return true end
 				end
 			end
+			if (m.attached or 0) > #m.items then missing = true end
 		end
 	end
+	local left = {}
+	if blocked > 0 then left[#left + 1] = ("Bags full: %d attachment%s left."):format(blocked, blocked == 1 and "" or "s") end
+	if refused > 0 then left[#left + 1] = ("Not collected: %d refused."):format(refused) end
+	if missing then left[#left + 1] = "Attachment details still loading." end
+	return false, #left > 0 and table.concat(left, " ") or nil
 end
 
--- the last take answered, read off the mail it was taken from, as the mailbox itself shows it (never
+-- Read the last take off the mail it was taken from, as the mailbox itself shows it (never
 -- the bags' or the gold's count, which can update late): it landed when the game closed that mail
 -- (CLOSE_INBOX_ITEM: emptied), or when the mail still at its place no longer holds it. A take the game
 -- refused, whether it said MAIL_FAILED or not, or one whose mail is not where it was (not known), is
--- never noted and never asked again this collect, so Take all cannot take one thing forever. Mail the
--- server shows meanwhile comes after the shown ones, so no place before it moves.
+-- never noted and never asked again this collect. A close naming another envelope is not this take's receipt.
 local function landed(l)
 	if l.failed then return false end
 	if l.closed then return true end
+	local shown, total = GetInboxNumItems()
+	if not l.otherClosed and (shown < l.shown or total < l.total) then return true end
+	if l.shifted then return false end
 	local _, _, sender, subject, money = GetInboxHeaderInfo(l.index)
 	if sender ~= l.sender or subject ~= l.subject then return false end
 	if not l.id then return (money or 0) == 0 end
@@ -232,9 +267,26 @@ end
 local function settle(c)
 	local l = c.land
 	c.land = nil
+	if c.letter then
+		local shown, total = GetInboxNumItems()
+		if shown ~= l.shown or total ~= l.total then c.closed = true end
+		c.letter.revision = revision
+	end
 	if not landed(l) then
 		c.failed[l.key] = true
 		return false
+	end
+	if c.letter then
+		if not l.id then c.letter.money = 0
+		else
+			for i, it in ipairs(c.letter.items) do
+				if it.slot == l.slot then
+					table.remove(c.letter.items, i)
+					c.letter.attached = c.letter.attached - 1
+					break
+				end
+			end
+		end
 	end
 	c.took = c.took + 1
 	if l.rec then WC.Trade.Note("collected", l.rec) end
@@ -245,10 +297,6 @@ end
 loop:SetScript("OnUpdate", function()
 	local c = job
 	if not c then return loop:Hide() end
-	if not open then
-		-- a take not yet read back as the mailbox closed is not known to have landed, and is not noted
-		return finish("The mailbox closed.")
-	end
 	if GetTime() < c.next then return end
 	if C_Mail.IsCommandPending() then
 		c.next = GetTime() + MIN_DELAY
@@ -259,20 +307,26 @@ loop:SetScript("OnUpdate", function()
 		local landed = settle(c)
 		if c.one then return finish(not landed and "Failed" or nil) end
 	end
-	if takeNext(c) then c.refreshes = 0 return end
-	if job ~= c then return end
-	-- nothing to take in the shown mails: more past them, once the server lets us ask
-	-- (twice found nothing new: what is left is not in the mail)
+	local sent, why = takeNext(c)
+	if sent then c.checked = nil return end
+	if c.letter then return finish(why) end
 	local shown, total = GetInboxNumItems()
-	if total > shown and c.refreshes < 2 then
-		if not c.told then c.told = true WC.Say("Mail: waiting for the server to show the mail past the first 50.") end
-		if C_Mail.CanCheckInbox() and GetTime() - (c.refresh or 0) > 5 then
-			c.refresh, c.refreshes = GetTime(), c.refreshes + 1
-			CheckInbox()
+	if total > shown then
+		-- Ask once for a given unchanged page, respecting the game's own cooldown.
+		if canLoadMore(shown, total) and c.checked ~= shown then
+			local can, delay = C_Mail.CanCheckInbox()
+			if can then
+				c.checked = shown
+				CheckInbox()
+				local _, wait = C_Mail.CanCheckInbox()
+				if c.next ~= 0 and wait and wait > 0 then c.next = GetTime() + wait end
+				return
+			end
+			if delay and delay > 0 then c.next = GetTime() + delay; return end
 		end
-		return
+		why = (why and why .. " " or "") .. ("%d more not shown."):format(total - shown)
 	end
-	finish()
+	finish(why)
 end)
 
 local function sendOut() return sending ~= nil and sending.state == "out" end
@@ -296,15 +350,24 @@ end
 function M.CanCollect()
 	if not open then return false, "Not here" end
 	if job or sendOut() then return false, "Busy" end
+	if loading() then return false, "Loading mail" end
 	return true
 end
-function M.Collect(pick, onDone, errand)
+local function collect(pick, onDone, errand, letter)
 	local ok, why = M.CanCollect()
 	if not ok then return WC.Say(("Mail: %s."):format(why)) end
-	job = { pick = pick or function() return true end, onDone = onDone, errand = errand,
-		took = 0, failed = {}, refreshes = 0, next = 0 }
+	job = { letter = letter, pick = pick or function() return true end, onDone = onDone, errand = errand,
+		took = 0, failed = {}, next = 0 }
 	loop:Show()
 	WC.Send("MAIL_TAKE")
+end
+function M.Collect(pick, onDone, errand) collect(pick, onDone, errand) end
+-- Same collector and receipts as the inbox, bounded to this one letter. Never continue at
+-- a vacated index, even when the next letter looks identical.
+function M.CollectLetter(m)
+	if not open or m.revision ~= revision or m.gm or m.cod > 0 or m.index > GetInboxNumItems() then return end
+	local live = read(m.index)
+	if expected(m, live) then collect(nil, nil, nil, live) end
 end
 function M.Taking() return job and { took = job.took } or nil end
 function M.CanTake(m, it)
@@ -519,14 +582,31 @@ function M.Delete(m) return act(m, DeleteInboxItem) end
 -- What waits ---------------------------------------------------------------------------------------
 -- each reading of the open mailbox kept, this character's: what is left in it when it closes is the
 -- last one (MailModel.Waiting's seen)
+-- The Inbox lists envelopes, not auction transactions or individual attachments.
+function M.Letters()
+	if open then
+		if loading() then return end
+		local shown, total = GetInboxNumItems()
+		local letters = {}
+		for i = 1, shown do letters[i] = header(i) end
+		return letters, math.max(0, (total or shown) - shown)
+	end
+	local seen = (WowCompanionMarketDB.mailSeen or {})[me()]
+	if seen and seen.letters then return seen.letters, seen.more, seen.at end
+end
 local function keepReading()
+	if loading() then return end
 	local inbox, more = M.Inbox()
+	local letters = {}
+	for i, m in ipairs(inbox) do
+		letters[i] = { sender = m.sender, subject = m.subject, read = m.read, icon = m.icon }
+	end
 	WowCompanionMarketDB.mailSeen = WowCompanionMarketDB.mailSeen or {}
-	WowCompanionMarketDB.mailSeen[me()] = { at = time(), rows = WC.MailModel.Read(inbox).rows, more = more }
+	WowCompanionMarketDB.mailSeen[me()] = { at = time(), rows = WC.MailModel.Read(inbox).rows, letters = letters, more = more }
 end
 function M.Waiting()
 	local db = WowCompanionMarketDB
-	return WC.MailModel.Waiting(open and (M.Inbox()) or nil, WC.Trade.Record(), (db.mailSeen or {})[me()],
+	return WC.MailModel.Waiting(open and not loading() and (M.Inbox()) or nil, WC.Trade.Record(), (db.mailSeen or {})[me()],
 		M.OpenedAt(), WC.House.Pays)
 end
 
@@ -545,6 +625,9 @@ f:SetScript("OnEvent", function(_, event, a)
 		WC.Send("HEAD_INDICATORS")
 		return
 	elseif event == "MAIL_INBOX_UPDATE" then
+		revision = revision + 1
+		inboxUpdated = true
+		if job and job.checked then job.next = 0 end
 		-- the letters kept are this reading's: a mail come in moves every place
 		wipe(texts)
 		if open then keepReading() end
@@ -568,9 +651,14 @@ f:SetScript("OnEvent", function(_, event, a)
 		if l and (a == nil or a == l.id) then l.failed = true end
 		return
 	elseif event == "CLOSE_INBOX_ITEM" then
+		revision = revision + 1
 		wipe(texts)
+		if job and job.letter and a <= job.letter.index then job.closed = true end
 		local l = job and job.land
-		if l and l.index == a then l.closed = true end
+		if l then
+			if a < l.index then l.shifted = true end
+			if l.index == a and not l.shifted then l.closed = true else l.otherClosed = true end
+		end
 		WC.Send("MAIL_CLOSED_ITEM", a)
 		WC.Send("HEAD_INDICATORS")
 		return
@@ -578,12 +666,16 @@ f:SetScript("OnEvent", function(_, event, a)
 	if a ~= Enum.PlayerInteractionType.MailInfo then return end
 	open = event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW"
 	if not open then
+		revision = revision + 1
+		inboxUpdated = false
+		if job then finish("The mailbox closed.") end
 		wipe(texts)
 		-- a send out as the mailbox closes is not known to have gone; the mail starts fresh, as Blizzard's
 		sendAnswered("failed", "Mailbox closed")
 		fresh()
 	end
 	if open then
+		if GetInboxNumItems() > 0 then inboxUpdated = true end
 		-- the mailbox read as it stands now: its own update may have come before this show (it is
 		-- then the only reading of this opening, and without one what waits is "unknown")
 		keepReading()

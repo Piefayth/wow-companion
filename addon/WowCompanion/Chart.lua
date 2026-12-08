@@ -1,7 +1,7 @@
 -- One item's prices over time, one house at a time: the window's one chart part (the window
 -- design, 2.2, player/research/window-information-design-2026-12-04.md), drawn small as a page's
 -- preview and whole as the Chart level, and beside Auction's ladder. A dot is a read of the house
--- (its cheapest each, a scan or a snapshot); nothing joins two dots, since a line across the time
+-- (its cheapest each, from a scan, snapshot or listing check); nothing joins two dots, since a line across the time
 -- between reads is a price nobody saw (a read that found none listed draws no dot, so it shows as a
 -- gap). Under them, how many left at each read, on the same time axis. A price line across (an
 -- asking price, a buy price), a time cursor on a read. The range eases from one span to the next
@@ -14,13 +14,23 @@
 --   every dot and bar of a read inside [from, to]; the prices' scale from the dots in range and the
 --   line, a little room above and below; ticks at its bottom, middle and top.
 -- WC.Chart(parent) -> chart: chart:Plot(reads, line, cursor, span, now, eased) draws them, once
--- (cursor: a read's t, its dot lit and a line down through it; span: the span shown up to now, nil
+-- (cursor: the selected read, its dot lit and a line down through it; span: the span shown up to now, nil
 -- for all the reads, eased or at once; a Plot then a Range drew every chart twice, the Compendium's
 -- page pushes 7 ms, 2026-12-05); chart:Words(text) the words shown when nothing is in range.
 local S = WC.Style
 
 local PAD = 0.1 -- the share of the prices' span left above and below them
 local DOT = 6 -- a read; the newest larger and bright
+
+-- Add an observed lowest buyout to this draw, never to the scan history.
+function WC.ChartQuote(reads, look, house, id)
+	if not (look and look.house == house and look.id == id and look.at and not look.partial) then return end
+	local first = look.rows and look.rows[1]
+	local last = reads[#reads]
+	if first and first.each and first.each > 0 and (not last or last.t < look.at or (last.t == look.at and last.low ~= first.each)) then
+		reads[#reads+1] = { t = look.at, low = first.each, live = true }
+	end
+end
 
 function WC.ChartLayout(reads, from, to, line, w, h, strip)
 	local out = { dots = {}, bars = {}, ticks = {} }
@@ -42,7 +52,7 @@ function WC.ChartLayout(reads, from, to, line, w, h, strip)
 	local function y(v) return strip + (v - lo) / (hi - lo) * (h - strip) end
 	for _, r in ipairs(reads) do
 		if r.t >= from and r.t <= to then
-			if r.low then out.dots[#out.dots + 1] = { x = x(r.t), y = y(r.low), t = r.t } end
+			if r.low then out.dots[#out.dots + 1] = { x = x(r.t), y = y(r.low), t = r.t, read = r } end
 			if strip > 0 and most > 0 and (r.gone or 0) > 0 then
 				out.bars[#out.bars + 1] = { x = x(r.t), h = math.max(1, r.gone / most * (strip - 2)) }
 			end
@@ -126,10 +136,41 @@ function WC.Chart(parent)
 
 	local reads, line, cursor, say = {}, nil, nil, "No prices read yet."
 	local from, to, goal -- the range shown, and where it is going ({ from, to })
+	local visible, inspect, pointed
+	local function sample()
+		local x, y = GetCursorPosition()
+		local scale, leftEdge, bottom = plot:GetEffectiveScale(), plot:GetLeft(), plot:GetBottom()
+		local read
+		if visible and leftEdge and bottom then
+			x, y = x / scale - leftEdge, y / scale - bottom
+			for i = #visible, 1, -1 do
+				local d = visible[i]
+				if math.abs(x - d.x) <= d.radius and math.abs(y - d.y) <= d.radius then read = d.read; break end
+			end
+		end
+		if pointed ~= read then pointed = read; inspect(c, read) end
+	end
+	local function leave()
+		plot:SetScript("OnUpdate", nil)
+		if pointed then pointed = nil; inspect(c, nil) end
+	end
+	local function enter()
+		if inspect then plot:SetScript("OnUpdate", sample); sample() end
+	end
+	function c:Inspect(callback)
+		if inspect == callback then return end
+		leave()
+		inspect = callback
+		plot:EnableMouse(callback ~= nil)
+		plot:SetScript("OnEnter", callback and enter)
+		plot:SetScript("OnLeave", callback and leave)
+		plot:SetScript("OnHide", callback and leave)
+		if callback and plot:IsVisible() and plot:IsMouseOver() then enter() end
+	end
 	local draw
 	function draw()
 		for i = 1, n do pool[i]:Hide() end
-		n = 0
+		n, visible = 0, nil
 		local w, h = plot:GetWidth(), plot:GetHeight()
 		if not from or w <= 0 then return end
 		local lay = WC.ChartLayout(reads, from, to, line, w, h, STRIP)
@@ -172,11 +213,13 @@ function WC.Chart(parent)
 		end
 		local newest = lay.dots[#lay.dots]
 		for _, d in ipairs(lay.dots) do
-			local lit = (cursor and d.t == cursor) or d == newest
+			local lit = cursor == d.read or (not cursor and d == newest)
 			local size = lit and DOT + 2 or DOT
+			d.radius = size / 2
 			rect(d.x - size / 2, d.y - size / 2, size, size, lit and S.HEAD or { 0.82, 0.62, 0.36 }, 1, "OVERLAY")
-			if cursor and d.t == cursor then rect(d.x, 0, 1, h, S.HEAD, 0.5, "ARTWORK") end
+			if cursor == d.read then rect(d.x, 0, 1, h, S.HEAD, 0.5, "ARTWORK") end
 		end
+		visible = lay.dots
 	end
 	local function ease(_, dt)
 		if not goal then

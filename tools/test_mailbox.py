@@ -13,7 +13,7 @@ long shut, read live 2026-12-05) never opens it. The mailbox is read at that sho
 
 Taking, as Blizzard's Open All (MailFrame.lua's OpenAllMailMixin): every money and attachment but a
 COD's and a GM's mail, the next only once the last command is done, a take that came to nothing never
-asked again, stopped at full bags; WCMailCollect the house's alone; each take of the house's noted in
+asked again. Even with full bags, every eligible money take is attempted; WCMailCollect the house's alone; each take of the house's noted in
 the trade record once it landed, never before; one take of a COD attachment pays it. Returning and
 deleting: refused while a command is out, and for a mail no longer at its place.
 """
@@ -78,11 +78,12 @@ local function itemCount(m)
 	return n > 0 and n or nil
 end
 -- a mail emptied of what it carried, with no text of its own, goes (the house's do)
+NO_CLOSE_EVENT = false
 local function emptied(i)
 	local m = INBOX[i]
 	if m.money == 0 and not itemCount(m) then
 		table.remove(INBOX, i)
-		FIRE("CLOSE_INBOX_ITEM", i)
+		if not NO_CLOSE_EVENT then FIRE("CLOSE_INBOX_ITEM", i) end
 	end
 end
 function GetInboxNumItems() return #INBOX, #INBOX end
@@ -257,6 +258,25 @@ local open = WC.Mail.Open
 out.start = open()
 FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", MAIL)
 out.shown = open()
+-- The Counter screenshot repro: attachments are not letters; header reads leave both unopened.
+INBOX = { { sender = "A", subject = "One", items = { { id = 1, n = 2 } } }, { sender = "B", subject = "Two" } }
+FIRE("MAIL_INBOX_UPDATE")
+local letters, more = WC.Mail.Letters()
+assert(#letters == 2 and letters[2].subject == "Two" and not letters[1].read and not INBOX[1].read and more == 0)
+FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", MAIL)
+local kept, _, at = WC.Mail.Letters()
+assert(#kept == 2 and kept[1].sender == "A" and at)
+INBOX = {}
+FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", MAIL)
+assert(WC.Mail.Letters() == nil and select(2,WC.Mail.CanCollect()) == "Loading mail")
+assert(#WowCompanionMarketDB.mailSeen["Tester Realm"].letters == 2) -- cold zero did not replace the last read
+FIRE("MAIL_INBOX_UPDATE")
+assert(#WC.Mail.Letters() == 0)
+FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", MAIL)
+FIRE("MAIL_INBOX_UPDATE") -- may precede the interaction's show
+FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", MAIL)
+assert(#WC.Mail.Letters() == 0)
+
 local seen = (WowCompanionMarketDB.mailSeen or {})["Tester Realm"]
 out.readAtShow = seen ~= nil and seen.at ~= nil
 FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", MAIL)
@@ -335,6 +355,22 @@ end
 fresh()
 local problems = {}
 if WAY == "control" then
+	-- Owned auctions of identical items must not share a deposit. Only an exact post receipt
+	-- from this house is evidence; an unrecorded listing keeps its unknown amount.
+	do
+		local ah = C_AuctionHouse
+		local num, read = ah.GetNumOwnedAuctions, ah.GetOwnedAuctionInfo
+		ah.GetNumOwnedAuctions = function() return 2 end
+		ah.GetOwnedAuctionInfo = function(i) return {auctionID=i,itemKey={itemID=8},quantity=1,buyoutAmount=400,status=0} end
+		WC.Trade.Note("posted", {id=8, auction=1, deposit=11})
+		WC.Trade.Note("posted", {id=8, auction=7, deposit=12})
+		WC.Trade.Note("posted", {id=99, auction=2, deposit=99})
+		WC.Trade.Note("posted", {id=8, deposit=99})
+		house("OWNED_AUCTIONS_UPDATED")
+		local owned=WC.Trade.Listings()
+		assert(#owned==2 and owned[1].deposit==11 and owned[2].deposit==nil, "deposit assigned to the wrong auction")
+		ah.GetNumOwnedAuctions, ah.GetOwnedAuctionInfo = num, read
+	end
 	-- the same calls inside a press of the player's act, and our own code's query is sent: the walk
 	-- below reaches what it guards
 	local function pressed(what, fn, a, b, c)
@@ -534,6 +570,30 @@ end""")
     want("the collect ended", lua.eval("WC.Mail.Taking() == nil"), True)
     want("and said what it took", lua.eval("SAID[#SAID]"), "Mail: took 5.")
 
+    run("FILL() table.insert(INBOX, {sender='Alt', subject='stuff', money=100, items={}}) WC.Mail.CollectLetter(WC.Mail.Inbox()[5]) TICK(40)")
+    want("one letter only", calls(), "money stuff | item stuff:9 | item stuff:10")
+    want("following letter still there", lua.eval("#INBOX"), 5)
+
+    # unopened letters emptied by Take all do not always fire CLOSE_INBOX_ITEM in-game:
+    # shrinking the inbox still counts as landed, even across identical AH letters
+    run("NO_CLOSE_EVENT = true WowCompanionMarketDB.trades = {} INBOX = { "
+        "{ sender = 'House', system = true, subject = 'Auction won: Tangy', money = 0, invoice = { kind = 'buyer', name = 'Tangy', count = 20 }, items = { [1] = { id = 5504, n = 20 } } }, "
+        "{ sender = 'House', system = true, subject = 'Auction won: Tangy', money = 0, invoice = { kind = 'buyer', name = 'Tangy', count = 20 }, items = { [1] = { id = 5504, n = 20 } } }, "
+        "{ sender = 'House', system = true, subject = 'Auction successful: Dew', money = 950, invoice = { kind = 'seller', name = 'Dew', count = 5 } }, "
+        "} SAID = {} WC.Mail.Collect() TICK(40) NO_CLOSE_EVENT = false")
+    want("Take all without CLOSE_INBOX_ITEM takes every identical letter", calls(),
+         "item Auction won: Tangy:5504 | item Auction won: Tangy:5504 | money Auction successful: Dew")
+    want("Take all without CLOSE_INBOX_ITEM empties the inbox", lua.eval("#INBOX"), 0)
+    want("Take all without CLOSE_INBOX_ITEM notes every house take", lua.eval("COLLECTED()"),
+         "buyer 5504 x20 nil | buyer 5504 x20 nil | seller Dew x5 950")
+    want("Take all without CLOSE_INBOX_ITEM says total took", lua.eval("SAID[#SAID]"), "Mail: took 3.")
+    # CollectLetter without CLOSE_INBOX_ITEM still stops after its one letter
+    run("NO_CLOSE_EVENT = true INBOX = { "
+        "{ sender = 'Alt', subject = 'stuff', money = 100, items = {} }, "
+        "{ sender = 'Alt', subject = 'stuff', money = 100, items = {} }, "
+        "} WC.Mail.CollectLetter(WC.Mail.Inbox()[1]) TICK(40) NO_CLOSE_EVENT = false")
+    want("CollectLetter without CLOSE_INBOX_ITEM takes one letter only", (calls(), lua.eval("#INBOX")), ("money stuff", 1))
+
     # a take the game failed (MAIL_FAILED) is never asked again, and never noted
     run("FILL() WowCompanionMarketDB.trades = { ['Tester Realm'] = { { ev = 'bought', id = 9, units = 3, at = 0 } } } "
         "FAILS[9] = true WC.Mail.Collect() TICK(40)")
@@ -562,10 +622,66 @@ end""")
         "WC.Mail.Collect() TICK(40)")
     want("an owed item from another mail noted", "returned 9 x3 nil" in lua.eval("COLLECTED()"), True)
 
-    # full bags stop it
-    run("FILL() FREE = 0 SAID = {} WC.Mail.Collect() TICK(10)")
-    want("full bags: the money taken, then stopped", calls(), "money Auction successful: Dew")
-    want("full bags said", lua.eval("SAID[#SAID]"), "Mail: took 1. Your bags are full.")
+    # Both money letters, including the money on a blocked attachment's own envelope.
+    run("FILL() FREE = 0 SAID = {} WC.Mail.Collect() TICK(40)")
+    want("full bags: all free money", calls(), "money Auction successful: Dew | money stuff")
+    want("full bags: what stayed", lua.eval("SAID[#SAID]"), "Mail: took 2. Bags full: 3 attachments left.")
+
+    for reverse in (False, True):
+        run("""
+          FILL(); FREE=0
+          INBOX={{sender='Alt',subject='item',money=0,items={{id=9,n=1}}},
+                 {sender='Alt',subject='coins',money=100,items={}}, INBOX[2], INBOX[3],
+                 {sender='Alt',subject='letter',money=0,items={}}}
+          if ... then INBOX[1],INBOX[2]=INBOX[2],INBOX[1] end
+          WC.Mail.Collect(); TICK(120)
+          assert(not WC.Mail.Taking() and not PENDING and MONEY==1100 and #INBOX==4)
+          assert(INBOX[1].items[1].id==9 and INBOX[2].cod==500 and INBOX[3].gm and not INBOX[4].read)
+        """, reverse)
+        want("both orders, only the free money", calls(), "money coins")
+        want("partial completion", lua.eval("SAID[#SAID]"), "Mail: took 1. Bags full: 1 attachment left.")
+        run("WC.Mail.Collect(); TICK(120)")
+        want("blocked-only job finished without a take", (calls(), lua.eval("WC.Mail.Taking() == nil")), ("", True))
+        want("blocked-only completion", lua.eval("SAID[#SAID]"), "Mail: took 0. Bags full: 1 attachment left.")
+
+    # The first attachment consumes the last slot. The remaining cash is still free.
+    run("FILL(); FREE=1; INBOX={INBOX[4], INBOX[5], INBOX[1]}; WC.Mail.Collect(); TICK(); FREE=0; TICK(60)")
+    want("bag filled mid-job", calls(), "item Auction won: Tangy:5504 | money stuff | money Auction successful: Dew")
+    run("FILL(); FREE=0; WCMailCollect(); TICK(60)")
+    want("house filter not widened", calls(), "money Auction successful: Dew")
+    run("FILL(); FREE=0; WC.Mail.CollectLetter(WC.Mail.Inbox()[5]); TICK(60)")
+    want("letter filter not widened", calls(), "money stuff")
+    run("FILL(); WC.Mail.CollectLetter(WC.Mail.Inbox()[5]); table.insert(INBOX,5,{sender='Alt',subject='stuff',money=100,"
+        "items={{id=999,n=1}}}); FIRE('MAIL_INBOX_UPDATE'); TICK(60)")
+    want("new envelope before dispatch", calls(), "")
+    run("FILL(); WC.Mail.CollectLetter(WC.Mail.Inbox()[5]); TICK(); table.insert(INBOX,5,{sender='Alt',subject='stuff',"
+        "money=0,items={{id=777,n=1}}}); FIRE('MAIL_INBOX_UPDATE'); TICK(60)")
+    want("new envelope while awaiting reply", calls(), "money stuff")
+    run("FILL(); WC.Mail.Collect(); TICK(); FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', Enum.PlayerInteractionType.MailInfo); "
+        "FILL(); FIRE('PLAYER_INTERACTION_MANAGER_FRAME_SHOW', Enum.PlayerInteractionType.MailInfo); TICK(60)")
+    want("close and reopen between frames: no old job", (calls(), lua.eval("WC.Mail.Taking() == nil")), ("", True))
+
+    # Unrelated close while a refused take is outstanding is not a sale receipt.
+    run("FILL(); WowCompanionMarketDB.trades={}; SILENT[5504]=true; local m=WC.Mail.Inbox()[4]; WC.Mail.CollectLetter(m); "
+        "TICK(); table.remove(INBOX,1); FIRE('CLOSE_INBOX_ITEM',1); TICK(40)")
+    want("unrelated close", (calls(), lua.eval("COLLECTED()")), ("item Auction won: Tangy:5504", ""))
+
+    run("""
+        FILL(); FREE=0; INBOX={INBOX[4]}; local count, check, allowed=GetInboxNumItems,CheckInbox,C_Mail.CanCheckInbox
+        local hidden, release, checks=1,NOW+1,0
+        GetInboxNumItems=function() return #INBOX,#INBOX+hidden end
+        C_Mail.CanCheckInbox=function() return NOW>=release,math.max(0,release-NOW) end
+        CheckInbox=function() checks=checks+1; release=NOW+15 end
+        WC.Mail.Collect(); TICK(6); assert(checks==1 and WC.Mail.Taking())
+        INBOX[2]={sender='Alt',subject='page two',money=100,items={}}; hidden=0; FIRE('MAIL_INBOX_UPDATE'); TICK(100)
+        assert(checks==1 and not WC.Mail.Taking())
+        hidden=1; WC.Mail.Collect(); TICK(200)
+        assert(checks==2 and not WC.Mail.Taking() and SAID[#SAID]:find('1 more not shown',1,true))
+        for i=2,100 do INBOX[i]={sender='Alt',subject='letter',money=0,items={}} end
+        WC.Mail.Collect(); TICK(40); assert(checks==2 and not WC.Mail.Taking())
+        GetInboxNumItems,CheckInbox,C_Mail.CanCheckInbox=count,check,allowed
+    """)
+    want("overflow: collect newly revealed money without retrying blocked contents", calls(), "money page two")
 
     # WCMailCollect: the house's alone
     run("FILL() WowCompanionMarketDB.trades = {} WCMailCollect() TICK(40)")

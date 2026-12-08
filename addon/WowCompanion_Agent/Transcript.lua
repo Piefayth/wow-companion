@@ -266,6 +266,100 @@ local function markRow(transcript, row, status, grey)
 	end
 end
 
+-- A small read-only box for copying a message to the OS clipboard (WoW Lua has
+-- no clipboard API): pre-selected so Ctrl+C copies and closes it, Esc closes.
+local copyFrame, copyBox, copyText
+local function hideCopy()
+	if copyBox then copyBox:ClearFocus() end
+	if copyFrame then copyFrame:Hide() end
+end
+local function makeCopyFrame()
+	if copyFrame then return end
+	local f = CreateFrame("Frame", "WowCompanionCopyFrame", UIParent, "BackdropTemplate")
+	f:SetSize(460, 260)
+	f:SetFrameStrata("FULLSCREEN_DIALOG")
+	f:SetFrameLevel(50)
+	f:SetClampedToScreen(true)
+	f:EnableMouse(true)
+	if f.SetBackdrop then
+		f:SetBackdrop({
+			bgFile = [[Interface\DialogFrame\UI-DialogBox-Background-Dark]],
+			edgeFile = [[Interface\DialogFrame\UI-DialogBox-Border]],
+			tile = true, tileSize = 32, edgeSize = 24,
+			insets = { left = 6, right = 6, top = 6, bottom = 6 },
+		})
+	end
+	f:Hide()
+	local title = f:CreateFontString(nil, "OVERLAY", HEAD_FONT)
+	title:SetPoint("TOPLEFT", 14, -12)
+	title:SetText("Copy message  |cff888888(Ctrl+C to copy, Esc to close)|r")
+	local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+	closeBtn:SetPoint("TOPRIGHT", -4, -4)
+	closeBtn:SetScript("OnClick", hideCopy)
+	local sf = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
+	sf:SetPoint("TOPLEFT", 14, -34)
+	sf:SetPoint("BOTTOMRIGHT", -32, 14)
+	local eb = CreateFrame("EditBox", nil, sf)
+	eb:SetMultiLine(true)
+	eb:SetAutoFocus(false)
+	eb:SetFontObject(BODY_FONT)
+	eb:SetWidth(408)
+	eb:SetScript("OnEscapePressed", hideCopy)
+	eb:SetScript("OnTextChanged", function(self, userInput)
+		if userInput and copyText then
+			self:SetText(copyText)
+			self:HighlightText()
+		end
+	end)
+	eb:SetScript("OnKeyDown", function(_, key)
+		if IsControlKeyDown() and (key == "C" or key == "X") then
+			C_Timer.After(0, hideCopy)
+		end
+	end)
+	sf:SetScrollChild(eb)
+	copyFrame, copyBox = f, eb
+end
+makeCopyFrame()
+
+local function showCopy(text)
+	if not text or text == "" then return end
+	copyText = text
+	local win = WC.Companion and WC.Companion.built and WC.Companion.built()
+	copyFrame:ClearAllPoints()
+	if win and win:IsShown() then
+		copyFrame:SetPoint("CENTER", win, "CENTER", 0, 0)
+	else
+		copyFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+	end
+	copyBox:SetText(text)
+	copyFrame:Show()
+	copyBox:SetFocus()
+	copyBox:HighlightText()
+end
+
+local function turnAtCursor(t)
+	local _, cy = GetCursorPosition()
+	cy = cy / t.scroll:GetEffectiveScale()
+	for _, row in ipairs(t.rows) do
+		if row.turn and row.raw then
+			local top, bottom = row.turn:GetTop(), row.turn:GetBottom()
+			if top and bottom and cy <= top and cy >= bottom then
+				return row
+			end
+		end
+	end
+end
+
+local function lastMessage(t)
+	if not t or not t.rows then return nil end
+	for i = #t.rows, 1, -1 do
+		local row = t.rows[i]
+		if row.raw and #row.raw > 0 then
+			return table.concat(row.raw, "\n")
+		end
+	end
+end
+
 local function newTranscript(parent)
 	local scroll = CreateFrame("ScrollFrame", nil, parent)
 	local content = CreateFrame("Frame", nil, scroll)
@@ -273,6 +367,14 @@ local function newTranscript(parent)
 	scroll:SetScrollChild(content)
 	local t = setmetatable({ scroll = scroll, content = content, rows = {}, height = PAD_TOP,
 		pool = { text = {}, band = {}, turn = {}, divider = {}, link = {}, quote = {}, rule = {}, pic = {} } }, Transcript)
+	scroll:EnableMouse(true)
+	scroll:SetScript("OnMouseUp", function(_, button)
+		if button ~= "RightButton" then return end
+		local row = turnAtCursor(t)
+		if not row or not row.raw or #row.raw == 0 then return end
+		local text = table.concat(row.raw, "\n")
+		WC.ConvMenu.Show({ { "Copy message", function() showCopy(text) end } }, WC.Companion.window().chatWell)
+	end)
 	scroll:EnableMouseWheel(true)
 	scroll:SetScript("OnMouseWheel", function(self, delta)
 		local range = self:GetVerticalScrollRange()
@@ -601,15 +703,22 @@ function Transcript:Add(who, text, continued, at, job)
 		self.code = false
 		if voice then
 			local stamp = date("%H:%M", at or time())
-			local header = ("%s%s|r  |cff5c6370%s|r"):format(voice[2], voice[1], stamp)
+			local name = who == "claude" and WC.Companion and WC.Companion.engineLabel
+				and WC.Companion.engineLabel(WowCompanion_ViewSlot()) or voice[1]
+			local header = ("%s%s|r  |cff5c6370%s|r"):format(voice[2], name, stamp)
 			local row = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, who)
 			-- your own message's header carries its controls (Jobs.lua)
 			if who == "you" then row.you = true end
 			row.job = job
+			row.raw = {}
+			self.currentTurn = row
 			self.gap = 3
 		end
 	end
 	if voice then
+		if self.currentTurn and self.currentTurn.raw then
+			self.currentTurn.raw[#self.currentTurn.raw + 1] = text
+		end
 		self:Markdown(text, voice[3], voice[4], voice[5])
 	else
 		-- what a step did ("game") or a PC error about the request ("error"): small notes under the reply
@@ -675,6 +784,7 @@ end
 function Transcript:Clear()
 	for _, row in ipairs(self.rows) do release(self, row) end
 	self.turnBand = nil
+	self.currentTurn = nil
 	self.rows, self.height, self.code, self.gap = {}, PAD_TOP, false, nil
 	self.quoting, self.quoteBar = nil, nil
 	self.live = nil
@@ -691,3 +801,5 @@ WC.Transcript.ownBand = ownBand
 WC.Transcript.TURN_GAP = TURN_GAP
 WC.Transcript.markRow = markRow
 WC.Transcript.LinksInView = linksInView
+WC.Transcript.CopyText = showCopy
+WC.Transcript.LastMessage = lastMessage

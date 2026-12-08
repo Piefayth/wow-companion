@@ -1,6 +1,7 @@
 """How fast our Lua is, read live through the strip (addon/WowCompanion/Perf.lua).
 
     python -I tools/perf.py [report] [--spikes n]   per-addon times, spans, spikes
+    python -I tools/perf.py startup                 first observed milestones and journal phase costs
     python -I tools/perf.py reset                   clear the spans and spikes
     python -I tools/perf.py bench '<lua function>' [n]   time one function, n runs
 
@@ -26,12 +27,27 @@ def report(spikes):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("what", nargs="?", default="report", choices=["report", "reset", "bench"])
+    p.add_argument("what", nargs="?", default="report", choices=["report", "reset", "bench", "startup"])
     p.add_argument("fn", nargs="?")
     p.add_argument("n", nargs="?", type=int, default=20)
     p.add_argument("--spikes", type=int, default=30)
     a = p.parse_args()
-    if a.what == "reset":
+    if a.what == "startup":
+        print(send(r"""local a={WC.StartupText and WC.StartupText() or "Startup timing not loaded"}
+local log=HarvestChecklist and HarvestChecklist.LoadLog
+local r=log and log.read
+if r and r.phases then
+    a[#a+1]=string.format("Journal %s: %.1f ms elapsed to last slice; %.1f active, %.1f waiting; %d slices, %d yields, peak %.2f ms",
+        r.error and "failed" or r.ended and "ready" or "pending",r.wallMS or r.work,r.work,r.waitMS,r.frames,r.yields,r.maxMS)
+    local keys={};for phase in pairs(r.phases) do keys[#keys+1]=phase end;table.sort(keys)
+    for _,name in ipairs(keys) do local p=r.phases[name]
+        a[#a+1]=string.format("  %s: %.2f ms active, %.1f wait, %d yields, peak %.2f ms/slice",
+            name,p.ms,p.waitMS,p.yields,p.maxSliceMS)
+    end
+    if r.error or log.seedError then a[#a+1]=tostring(r.error or log.seedError) end
+end
+WowCompanion_Strip.Send(table.concat(a,string.char(10)))"""))
+    elif a.what == "reset":
         print(send("WC.Perf.Reset() WowCompanion_Strip.Send('reset')"))
     elif a.what == "bench":
         if not a.fn:

@@ -23,6 +23,7 @@ What is used:
   `lua` step through the data strip, not from Polestar's SavedVariables. **Name a guide by
   its `.title`, never its id**: ids are file slugs and can mislead. Source:
   Polestar/Core/Engine.lua.
+- **Paired walking trials only:** the optional `routeWitness.open()` adapter sets an owner-scoped manual point with Nav.API.Navigate/Cancel and observes Nav.arrow.GetAngle/GetMode and the visible needle parts. It reads no location database and never calls Nav.Sample.
 - **Its pin layers** (`WC.Use('pins')`): our points drawn on its world map and minimap.
 - Its install window, `PolestarWelcome`, opens on each new character: "the Polestar
   pop-up". `PolestarWelcome.Close:Click()` closes it as Skip install does.

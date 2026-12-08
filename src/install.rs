@@ -19,7 +19,7 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     let names = companion_addons(&suite, agents)?;
     for name in &names {
         let (source, installed) = (suite.join(&name), addons.join(&name));
-        copy_dir(&source, &installed)?;
+        copy_dir(&source, &installed, generated(&name))?;
         remove_stale(&source, &installed, generated(&name))?;
         written.push(installed);
         println!("installed {name}");
@@ -172,11 +172,12 @@ fn needs_agent(suite: &Path, name: &str) -> bool {
     name == AGENT || requires(suite, name).iter().any(|dep| dep != name && needs_agent(suite, dep))
 }
 
-/// What the PC writes into an installed addon folder, which the repo's copy
-/// never has: kept when the folder is brought in line with the repo.
+/// Locally generated roots: install a shipped template only if the root is
+/// missing. Once created, its producer owns its contents, including on update.
 fn generated(addon: &str) -> &'static [&'static str] {
     match addon {
         LINK => &["Signals", BUILD_FILE],
+        "Harvest_Checklist" => &["SeedData.lua"],
         crate::inbox::MAILBOX => &["Mail.lua"],
         // Blizzard's sales for the item tooltip, written by tools/auctions.py
         "WowCompanion_Market" => &["Sales.lua"],
@@ -303,13 +304,16 @@ fn remove_stale(source: &Path, installed: &Path, keep: &[&str]) -> io::Result<()
     walk(source, installed, true, keep)
 }
 
-pub(crate) fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+fn copy_dir(from: &Path, to: &Path, generated_roots: &[&str]) -> io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let target: PathBuf = to.join(entry.file_name());
+        if generated_roots.iter().any(|name| target.file_name() == Some(std::ffi::OsStr::new(name))) && target.try_exists()? {
+            continue;
+        }
         if entry.file_type()?.is_dir() {
-            copy_dir(&entry.path(), &target)?;
+            copy_dir(&entry.path(), &target, &[])?;
         } else {
             // write only when the bytes differ: the addon's mtime is how we tell a
             // stale UI session from a current one, so a pointless copy would lie
@@ -327,6 +331,29 @@ pub(crate) fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use wow_companion_settings::changes::Changes;
+
+    #[test]
+    fn private_checkpoint_survives_install_but_never_enters_the_release() {
+        let root = std::env::temp_dir().join(format!("wc-seed-test-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&root).unwrap();
+        let src = root.join("source");
+        let dst = root.join("installed");
+        fs::create_dir(&src).unwrap();
+        let key = "SeedData.lua";
+        let keep = generated("Harvest_Checklist");
+        fs::write(src.join(key), "-- empty").unwrap();
+        copy_dir(&src, &dst, keep).unwrap();
+        assert_eq!(fs::read(dst.join(key)).unwrap(), b"-- empty");
+        fs::write(dst.join(key), "private").unwrap();
+        copy_dir(&src, &dst, keep).unwrap();
+        assert_eq!(fs::read(dst.join(key)).unwrap(), b"private");
+        assert_eq!(fs::read(src.join(key)).unwrap(), b"-- empty");
+        fs::remove_file(src.join(key)).unwrap();
+        remove_stale(&src, &dst, keep).unwrap();
+        assert!(dst.join(key).is_file());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     /// A folder made after the game started is one it cannot load until restarted, whoever
     /// made it and whether or not this install did; one made before is a reload's.

@@ -14,6 +14,12 @@ HarvestChecklist.Game = R
 
 local secret = issecretvalue or function() return false end
 
+-- Private checkpoint blocks contain only account data already read from disk.
+function R.SeedBytes(s)
+	return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Zlib)
+end
+function R.SeedPage(s) return C_EncodingUtil.DeserializeCBOR(R.SeedBytes(s)) end
+
 -- v itself when the game shows it, else nil
 local function known(v)
 	-- asked whether it is secret first: nothing else is done with a value before that, a comparison
@@ -379,16 +385,22 @@ function R.UnitNpc(unit)
 	return guid and tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")) or nil
 end
 
--- a creature's tooltip from the game's cache, its lines in order: { text, type } (text a plain
--- string or nil when hidden or empty, type the line's kind or nil); {} when the game has none
-function R.CreatureTooltip(id)
-	local out = {}
+-- The hyperlink instance owns its update event, not the creature ID. A missing
+-- second line can still acquire a title; a visible level line isn't a title.
+local LEVEL = type(TOOLTIP_UNIT_LEVEL) == "string" and TOOLTIP_UNIT_LEVEL:match("^(.-)%%") or "Level"
+function R.CreatureIdentity(id)
 	local data = tab((ask(C_TooltipInfo.GetHyperlink, ("unit:Creature-0-0-0-0-%d-0000000000"):format(id))))
-	for i, line in ipairs(data and tab(data.lines) or {}) do
-		line = tab(line)
-		out[i] = { text = line and str(line.leftText), type = line and num(line.type) }
-	end
-	return out
+	local lines = data and tab(data.lines)
+	local a, b = lines and tab(lines[1]), lines and tab(lines[2])
+	local name, text = a and str(a.leftText), b and str(b.leftText)
+	local visible = name and text and not secret(b.type)
+	local title = visible and (not b.type or b.type == 0) and (LEVEL == "" or text:sub(1,#LEVEL) ~= LEVEL) and text
+	return name, title or nil, data and num(data.dataInstanceID), visible
+end
+-- nil denotes Blizzard's general refresh. A hidden instance is not a general refresh.
+function R.TooltipUpdate(handle)
+	if secret(handle) then return false end
+	return handle == nil or num(handle) or false
 end
 
 -- The pad's sticks: the left (walking) stick's x, y and the right (camera) stick's, 0 when centred

@@ -67,7 +67,7 @@ end
 function ah.RequestMoreBrowseResults() query("RequestMoreBrowseResults") end
 function ah.GetCommoditySearchResultsQuantity(id) local c = commodity[id] or { rows = {} } local n = 0 for _, r in ipairs(c.rows) do n = n + r[2] end return n end
 function ah.GetNumCommoditySearchResults(id) return #((commodity[id] or { rows = {} }).rows) end
-function ah.GetCommoditySearchResultInfo(id, i) local r = commodity[id].rows[i] return { unitPrice = r[1], quantity = r[2] } end
+function ah.GetCommoditySearchResultInfo(id, i) local r = commodity[id].rows[i] return { unitPrice = r[1], quantity = r[2], numOwnerItems = r[3] or 0, containsOwnerItem = (r[3] or 0) > 0 } end
 function ah.HasFullCommoditySearchResults(id) return (commodity[id] or {}).full ~= false end
 function ah.GetItemSearchResultsQuantity(key) return #answered(key) end
 function ah.GetNumItemSearchResults(key) return #answered(key) end
@@ -262,6 +262,34 @@ def bid_scenarios():
 
 def scenarios():
     bid_scenarios()
+    lua, S = fresh_world()
+    S.look(2589)
+    S.commodity(2589, lua.table(lua.table(15, 5, 5), lua.table(20, 100, 1), lua.table(22, 4)), True)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+    rows = S.m.FreshItem(2589, 60).rows
+    order = lua.globals().WC.ReadModel.CommodityOrder
+    assert order(rows, 100, 20)[:2] == (99, 1980)
+    assert order(rows, 100, None)[:2] == (103, 2002)
+    assert sum(rows[i].units for i in range(1, len(rows) + 1) if rows[i].mine) == 6
+    for old_answer in ("late", "timeout"):
+        lua, S = fresh_world()
+        first = S.look(2589)
+        S.m.Stale(2589)
+        second = S.look(2589)
+        S.commodity(2589, lua.table(lua.table(25, 10)), True)
+        if old_answer == "late":
+            S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+        else:
+            S.tick(lua.globals().WC.ReadModel.ANSWER + 0.1)
+            assert calls(S).count("SendSearchQuery") == 1  # timeout does not release the house's throttle
+            S.set("ready", True)
+            S.event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+        assert S.m.FreshItem(2589, 60) is None
+        assert calls(S).count("SendSearchQuery") == 2
+        S.commodity(2589, lua.table(lua.table(34, 10)), True)
+        S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+        assert S.m.FreshItem(2589, 60).rows[1].each == 34
+        assert S.ended[first].times == S.ended[second].times == 1
     lua, S = fresh_world()
     R = lua.globals().WC.ReadModel
 

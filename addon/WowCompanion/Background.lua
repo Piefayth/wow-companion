@@ -1,37 +1,48 @@
--- Background work, one owner and one budget a frame (a list laid on past its view, the auction
--- catalogue built and its orders sorted, a list's rows made, a search matched, the journal read, the
--- walking maps' tiles, the Compendium's places, index and readers): each a job that does
--- what it can before the clock passes the stop it is given and says whether it is done. Several
--- slicers, each with a budget of its own, together took 9 to 12 ms of one frame (2026-12-05); here
--- they take turns within WC.SLICE ms, the first job of a frame the one after the last frame's last.
--- WC.Background(job) adds job (once: a job already waiting is not added again); job(stop) -> true
--- when it has nothing left. Jobs run out of a fight only: a fight's frames are the player's. A job
--- that throws is stopped and says so, as a problem with its error (WC.Problem: in chat once, and in
--- Settings' Status), never left out silently; its owner adding it again runs it again.
--- WC.First(fn): fn runs once at the start of a frame however often it was asked before it ran, in a
--- fight too: a page's draw for what changed (ToolPage's Later). What it takes counts against the
--- frame's slice, so a draw a job's end asked for and the next slice never stack in one frame (a slice
--- and a whole shelf's draw, each in its own budget, took 7.7 to 9 ms of a frame, 2026-12-06). When
--- both want a frame they take turns: a frame that ran the draws first gives the jobs the next frame's
--- whole slice, the draws waiting for the frame after, so a page asked to draw every frame never stops
--- the jobs (a draw longer than the slice ran them 0 frames of 100) and the jobs never stop the draws.
+-- Draws and cooperative jobs spend the same 3 ms deadline. When draws and jobs both
+-- want every frame they alternate first turn; draws still run in combat, jobs never do.
+-- Within a job turn, the direction the player is waiting for gets first use of the
+-- slice. The ordinary round-robin cursor is preserved while it waits. A callback runs
+-- at most once per frame, even when it yields before the deadline.
 WC.SLICE = 3
-local jobs, turn = {}, 1
+local urgent, jobs, queued = {turn=1}, {turn=1}, {}
 local first, firstSet = {}, {}
 local jobsFirst = false -- the draws ran first last time both wanted the frame: the jobs' turn now
+-- While a measured job is queued, count each runner frame once. Missed turns are
+-- named by the last callback's registration site, not charged the time between frames.
+local watched, counts
+local names = setmetatable({}, { __mode = "k" })
 local runner = CreateFrame("Frame")
 runner:Hide()
 local function problem(fn, err)
-	local at = debug.getinfo(fn, "S")
-	WC.Problem(("Background work stopped (%s:%s): %s"):format(tostring(at and at.short_src or "?"):match("[^/\\]+$") or "?",
-		tostring(at and at.linedefined or "?"), tostring(err)))
+	WC.Problem(("Background work stopped (%s): %s"):format(names[fn], tostring(err)))
+end
+local function serve(q, stop, target)
+	local tried, served, last = 0
+	while tried < #q and debugprofilestop() < stop do
+		if q.turn > #q then q.turn = 1 end
+		local job = q[q.turn]
+		last = job
+		if job == target then served = true end
+		local ok, done = pcall(job, stop)
+		if not ok then problem(job, done) end
+		if not ok or done then
+			if watched == job then watched, counts = nil, nil end
+			queued[job] = nil
+			table.remove(q, q.turn)
+		else
+			q.turn, tried = q.turn + 1, tried + 1
+		end
+	end
+	return served, last
 end
 runner:SetScript("OnUpdate", function(self)
 	local start = debugprofilestop()
+	local target, tally = watched, counts
+	local served, last
 	local fight = InCombatLockdown()
 	-- both want the frame: the draws' turn, then the jobs'
 	local draws = #first > 0
-	if draws and #jobs > 0 and not fight then
+	if draws and (#urgent > 0 or #jobs > 0) and not fight then
 		draws = not jobsFirst
 		jobsFirst = not jobsFirst
 	end
@@ -39,37 +50,41 @@ runner:SetScript("OnUpdate", function(self)
 		local fns = first
 		first, firstSet = {}, {}
 		for _, fn in ipairs(fns) do
+			last = fn
 			local ok, err = pcall(fn)
 			if not ok then problem(fn, err) end
 		end
 	end
-	if #jobs == 0 then
+	if #urgent == 0 and #jobs == 0 then
 		if #first == 0 then self:Hide() end
 		return
 	end
-	if fight then return end
+	if fight then
+		if tally then tally.combat = (tally.combat or 0) + 1 end
+		return
+	end
 	local stop = start + WC.SLICE
-	local tried = 0
-	while #jobs > 0 and tried < #jobs and debugprofilestop() < stop do
-		if turn > #jobs then turn = 1 end
-		local job = jobs[turn]
-		local ok, done = pcall(job, stop)
-		if not ok then problem(job, done) end
-		if not ok or done then
-			table.remove(jobs, turn)
-		else
-			turn, tried = turn + 1, tried + 1
-		end
+	local hi, hlast = serve(urgent, stop, target)
+	local lo, llast = serve(jobs, stop, target)
+	served, last = hi or lo, llast or hlast or last
+	if tally then
+		local key = served and "ran" or (last and names[last]) or "frame setup"
+		tally[key] = (tally[key] or 0) + 1
 	end
 end)
 function WC.First(fn)
 	if firstSet[fn] then return end
+	names[fn] = names[fn] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown draw"
 	firstSet[fn] = true
 	first[#first + 1] = fn
 	runner:Show()
 end
-function WC.Background(job)
-	for _, j in ipairs(jobs) do if j == job then return end end
-	jobs[#jobs + 1] = job
+function WC.Background(job, frameCounts, direction)
+	local q = direction and urgent or jobs
+	if frameCounts then watched, counts = job, frameCounts end
+	if queued[job] then return end
+	queued[job] = true
+	names[job] = names[job] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown job"
+	q[#q + 1] = job
 	runner:Show()
 end

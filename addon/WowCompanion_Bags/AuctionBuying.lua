@@ -1,47 +1,6 @@
--- The Counter's Buy door and what it leads to (player/research/ah-browse-buy-design-2026-12-04.md):
--- find from what was read, buy from what is live. Its places are pushed on the Counter tab's stack
--- (AuctionCounter.lua, WC.ToolPage): the front (Find, what other addons offer (X.Offer), wanted, recent, the house's
--- shelves, under usual, most sold, bought this visit), a list of items, and one item's Buy page: a
--- buy panel (a commodity: how many, and Buy with its sum, the ladder beside them; an item: its
--- actual listings, each a row; one press buys). The rules are
--- AuctionBuy.lua's (pure); every spend is the player's press through Market's one purchase path
--- (Trade.lua's PurchaseModel: one purchase open, never sent twice, never past the gold).
--- Away from the house every screen is the same and read-only.
--- Every list is whole (Style.List makes frames only for the rows in view): a list is a walk down one
--- of the catalogue's orders (sorted a slice a frame, background work), its rows made a slice a frame.
--- A shelf's items have seven views (Style.Chips: Usable, My level, Cheapest, Level, Most up, Most sold, Name; gear
--- opens on Usable). At the house, the house is asked too (WC.Trade.Browse): every shelf's place entered
--- (a class, a kind, a slot: AuctionBuy's Filters, Blizzard's categories' filters), Find's words let go of; its answers join the catalogue as each browse ends, and the shelves are Blizzard's classes and
--- kinds whatever the read held, so a house never read is browsed as well.
--- In full (moved from CLAUDE.md, 2026-12-06): `AuctionBuying.lua` Buy (find from what was read: its
--- first row a field, cross focusing a box over it, the words' matches under it on the same page,
--- circle clearing them; matched among the catalogue's names, each asked of the game once as the read's
--- catalogue is built and filled in as it arrives (a name asked per letter matched only what the client
--- had cached: a different subset each time, 2026-12-05), a slice a frame, every match, under its kind
--- of match along the most-sold order (never sorted), narrowing from the last matches as letters are
--- added; the box living while its row is on screen; what other addons offer, wanted (errands that are
--- purchases), recent, shelves (levels: Blizzard's item classes, a class's kinds, what is worn by slot;
--- a level with one group passed over; a shelf's items with five views, `Style.Chips`: Usable
--- (`C_PlayerInfo.CanUseItem`, its class's proficiency, and no more than this level), My level (exactly
--- this level), Cheapest, Most sold, Name; gear opens on Usable), under usual, most sold, every list
--- whole (no cut: `Style.List` makes frames only for what is in view); a catalogue of the read built a
--- slice a frame, its orders (name, most sold, cheapest, under usual) sorted a slice a frame
--- (`AuctionBuy.Sorting`) and again as names arrive, each list a walk down one made a slice a frame,
--- one row an item shared by every list; buy from what is live, on a buy panel the pad and the mouse
--- use alike (the ladder as rows, a unit a press, was a controller-only trick, the player, 2026-12-05):
--- a commodity's stops are Quantity (a number in a field cell, `Style.NumberField`: left and right one
--- fewer or more, cross or a click types it) and Buy with its sum; the ladder is information beside
--- them, the rungs that many reach lit; one press buys (`WCAHPrice` with the sum shown,
--- `PurchaseModel`'s expect: a quote within it is bought by that press, a dearer one held, the row's
--- sum the house's with its seconds, the next press buying at it); an item that is not a commodity is
--- its actual listings, each a row with what differs (its price, how many alike, its seller when the
--- house gives one, time left; beside it gear against what is worn; the listings standing while the
--- house is read again, less what was bought), one press on the one chosen
--- (`WCAHBuyListing`); few words: a row whose press cannot act now is dim, why asked of the press's own
--- question (`WC.Trade.CanBuy`: not here, another press out, short of gold) and said where cross is, a
--- purchase's answer that row's own for a moment, every refusal of the house in words; a look asks the house for more rows a few batches
--- deep (`look.full`) and is dropped when a purchase, post or cancel of ours changed it
--- (`WC.Trade.Stale`), so the page asks again; away from the house read only)
+-- The Counter's catalogue and item market. Browse reads are built in bounded slices.
+-- The pad commits with its existing hold; mouse selection inspects an exact auction,
+-- and a separately labelled click accepts only the terms shown. Both use WC.Trade.
 local B = WC.AuctionBuy
 local X = {}
 WC.AuctionBuying = X
@@ -127,41 +86,6 @@ local function named(it, name, quality, level)
 	cat.named[#cat.named + 1] = it.id
 	it.namedAt = #cat.named
 end
-local function byName(a, b)
-	if (a.name or "~") ~= (b.name or "~") then return (a.name or "~") < (b.name or "~") end
-	return a.id < b.id
-end
-local function bySold(a, b)
-	if (a.perDay or 0) ~= (b.perDay or 0) then return (a.perDay or 0) > (b.perDay or 0) end
-	return byName(a, b)
-end
-local function under(it) return it.normal and it.low and it.low < it.normal end
-local ORDERS = {
-	{ "name", byName },
-	{ "sold", bySold },
-	-- cheapest buyout first; bid only (no buyout) last
-	{ "cheap", function(a, b)
-		local la, lb = a.low or math.huge, b.low or math.huge
-		if la ~= lb then return la < lb end
-		return byName(a, b)
-	end },
-	-- the level it needs, lowest first (one whose level the game has not sent last), then by name
-	{ "needs", function(a, b)
-		local la, lb = a.level or math.huge, b.level or math.huge
-		if la ~= lb then return la < lb end
-		return byName(a, b)
-	end },
-	-- most units up first, then by name
-	{ "up", function(a, b)
-		if a.up ~= b.up then return a.up > b.up end
-		return byName(a, b)
-	end },
-	{ "under", function(a, b)
-		local ra, rb = a.low / a.normal, b.low / b.normal
-		if ra ~= rb then return ra < rb end
-		return byName(a, b)
-	end, under },
-}
 local sortOrders, enter -- below: the orders sorted again; an item entered
 local sorting -- the orders being sorted: { jobs = { { key, job } }, named (the names they had), version }
 -- the place shown drawn again when it lists the catalogue's items (a list, or the front's matches):
@@ -170,6 +94,12 @@ function X.Lists()
 	local tool = X.tool
 	local place = tool and tool:Top()
 	if place and (place.lists or (place == X.front and X.query ~= "")) then tool:Later() end
+end
+local function catalogueMark()
+	if WC.StartupMark and cat.at and cat.orders and cat.orders.named == #cat.named and cat.orders.live == cat.live then
+		WC.StartupMark("Auction orders published", cat.at)
+		if cat.waiting == 0 then WC.StartupMark("Auction names settled", cat.unloadable) end
+	end
 end
 local names = CreateFrame("Frame")
 names:RegisterEvent("ITEM_DATA_LOAD_RESULT")
@@ -185,13 +115,14 @@ names:SetScript("OnEvent", function(_, _, id, success)
 	elseif success then return -- loaded but not yet readable: the game says again
 	else cat.unloadable = cat.unloadable + 1 end
 	cat.unnamed[id], cat.waiting = nil, cat.waiting - 1
+	catalogueMark()
 	sortOrders()
 	X.Lists()
 end)
 -- an item into the catalogue: what it is, its measures, its name (asked of the game when nameOf has none)
-function enter(id, up, low, h)
+function enter(id, up, low, h, row)
 	local _, _, _, slot, _, class, sub = C_Item.GetItemInfoInstant(id)
-	local ev = Mk().Evidence(h, id)
+	local ev = row and row.verified and row or Mk().Evidence(h, id)
 	local it = { id = id, up = up, low = low, class = class, sub = sub, slot = slot,
 		normal = ev and ev.normal, perDay = ev and ev.perDay }
 	cat.items[id] = it
@@ -240,17 +171,27 @@ local function startCatalogue()
 	local h = house()
 	local scan = h and Mk().Latest(h)
 	if not scan then
+		if cat.scan then
+			cat.items, cat.order, cat.named, cat.unnamed, cat.orders = {}, {}, {}, {}, nil
+			cat.scan, cat.seed, pending, sorting = nil, nil, nil, nil
+			cat.waiting, cat.unloadable, cat.live = 0, 0, 0
+			cat.version = cat.version + 1
+		end
 		cat.done, cat.at = true, nil
 		return sortOrders()
 	end
-	if cat.at == scan.taken and (cat.done or pending) then return end
+	local view = Mk().CatalogueView and Mk().CatalogueView(h)
+	if cat.scan == scan and cat.view == view and cat.house == h and (cat.done or pending) then return end
+	cat.scan, cat.house, cat.view, cat.seed, cat.live = scan, h, view, nil, 0
 	cat.at, cat.done, cat.items, cat.order, cat.n = scan.taken, false, {}, {}, 0
 	cat.unnamed, cat.waiting, cat.unloadable, cat.named, cat.version = {}, 0, 0, {}, cat.version + 1
 	cat.orders, sorting = nil, nil
 	local ids = {}
 	for id in pairs(scan.items) do ids[#ids + 1] = id end
 	table.sort(ids)
-	pending = { scan = scan, ids = ids, i = 1, h = h }
+	local seed = Mk().CatalogueSeed and Mk().CatalogueSeed(h, scan)
+	cat.seed = seed and seed.orders
+	pending = { scan = scan, ids = ids, i = 1, h = h, blocks = seed and seed.blocks, block = 1, rows = seed and {} }
 	WC.Background(build)
 end
 -- the orders sorted again: begun once the catalogue is built, and whenever names came since the last
@@ -258,7 +199,9 @@ function sortOrders()
 	if sorting or not cat.done then return end
 	if cat.orders and cat.orders.named == #cat.named and cat.orders.live == cat.live then return end
 	local jobs = {}
-	for i, o in ipairs(ORDERS) do jobs[i] = { key = o[1], o = o } end
+	for i, o in ipairs(B.Orders) do jobs[i] = { key = o[1], o = o } end
+	cat.under = 0
+	for _,it in pairs(cat.items) do if B.Under(it) then cat.under = cat.under+1 end end
 	sorting = { jobs = jobs, named = #cat.named, version = cat.version, orders = { named = #cat.named, live = cat.live } }
 	WC.Background(build)
 end
@@ -266,27 +209,44 @@ end
 local function sortSome(stop)
 	local s = sorting
 	for _, j in ipairs(s.jobs) do
-		if not j.job then
-			if debugprofilestop() >= stop then return end
-			local list, keep = {}, j.o[3]
-			for _, id in ipairs(cat.order) do
-				local it = cat.items[id]
-				if not keep or keep(it) then list[#list + 1] = it end
-			end
-			j.job = B.Sorting(list, j.o[2])
-		end
-		while not j.job.out do
-			if debugprofilestop() >= stop then return end
-			B.SortSome(j.job, 400)
-		end
 		if not s.orders[j.key] then
-			if debugprofilestop() >= stop then return end
-			local ids = {}
-			for i, it in ipairs(j.job.out) do ids[i] = it.id end
-			s.orders[j.key] = ids
+			local cmp, keep = j.o[2], j.o[3]
+			local ids = cat.seed and cat.seed[j.key]
+			if not j.job and ids and not j.miss then
+				-- A strict total order (numeric ID breaks ties), the right members and
+				-- the exact cardinality prove this permutation for today's live fields.
+				local needed = keep and cat.under or #cat.order
+				if #ids == needed then
+					for k = j.at or 1, #ids do
+						if k % 64 == 0 and debugprofilestop() >= stop then j.at = k; return end
+						local it = cat.items[ids[k]]
+						if not it or keep and not keep(it) or k > 1 and not cmp(cat.items[ids[k-1]],it) then j.miss = true; break end
+					end
+					if not j.miss then s.orders[j.key] = ids end
+				else j.miss = true end
+			end
+			if not s.orders[j.key] then
+				if not j.job then
+					if debugprofilestop() >= stop then return end
+					local list = {}
+					for _, id in ipairs(cat.order) do
+						local it = cat.items[id]
+						if not keep or keep(it) then list[#list + 1] = it end
+					end
+					j.job = B.Sorting(list, cmp)
+				end
+				while not j.job.out do
+					if debugprofilestop() >= stop then return end
+					B.SortSome(j.job, 400)
+				end
+				local sorted = {}
+				for i,it in ipairs(j.job.out) do sorted[i] = it.id end
+				s.orders[j.key] = sorted
+			end
 		end
 	end
 	sorting, cat.orders, cat.ordered = nil, s.orders, cat.ordered + 1
+	catalogueMark()
 	X.Lists()
 	sortOrders()
 end
@@ -297,21 +257,20 @@ function build(stop)
 		if sorting then sortSome(stop) end
 		return sorting == nil
 	end
+	while p.blocks and p.block <= #p.blocks do
+		if debugprofilestop() >= stop then return false end
+		local ok, rows = pcall(Mk().CatalogueBlock, p.h, p.blocks[p.block])
+		if not ok then p.rows, p.blocks, cat.seed = nil, nil, nil; break end
+		for _, row in ipairs(rows) do p.rows[row.id] = row end
+		p.block = p.block + 1
+	end
 	while p.i <= #p.ids and debugprofilestop() < stop do
 		local id = p.ids[p.i]
 		-- every unit up; the cheapest of those with a buyout (none: bid only, low nil)
-		local up, low = 0, nil
-		for count, buyout in (p.scan.items[id] or ""):gmatch("([^,;]+),([^,;]+),[^;]*") do
-			count, buyout = tonumber(count), tonumber(buyout)
-			if count and buyout and count > 0 and buyout >= 0 then
-				up = up + count
-				if buyout > 0 then
-					local each = math.floor(buyout / count)
-					if not low or each < low then low = each end
-				end
-			end
-		end
-		if up > 0 then enter(id, up, low, p.h) end
+		local row = p.rows and p.rows[id]
+		local up, low
+		if row then up, low = row.up, row.low else up, low = B.Stock(p.scan.items[id]) end
+		if up > 0 then enter(id, up, low, p.h, row) end
 		p.i = p.i + 1
 		cat.n = p.i - 1
 	end
@@ -353,16 +312,21 @@ function X.MoneyRow(tool_, key, name, have, set, coin, opts)
 	local row = { key = key, name = name, right = opts.right or money(have), inline = true }
 	local function part(i) return i == 1 and math.floor(have / 10000) or math.floor(have / WORTH[i]) % 100 end
 	local function setCoin(i, n)
-		local to = have + (n - part(i)) * WORTH[i]
-		if to >= 1 then set(to) end
+		local to = n and have + (n - part(i)) * WORTH[i]
+		if opts.validate and not opts.validate(i, n, to) then return end
+		if to and to >= (opts.zero and 0 or 1) then set(to) end
 	end
 	local function typeCoin()
-		WC.ToolType(tool_, key, "", function(text)
-			local n = tonumber(text)
-			if n and n >= 0 and n == math.floor(n) then setCoin(coin[1], n) end
-		end, function(r) return r.money and r.money.cells[coin[1]] end)
+		local i = coin[1]
+		WC.ToolType(tool_, key, opts.direct and tostring(part(i)) or "", function(text)
+			if opts.direct then setCoin(i, text:match("^%d+$") and tonumber(text))
+			else
+				local n = tonumber(text)
+				if n and n >= 0 and n == math.floor(n) then setCoin(i, n) end
+			end
+		end, function(r) return r.money and r.money.cells[i] end)
 	end
-	if tool_.editing == key then
+	if opts.direct or tool_.editing == key then
 		row.money = { copper = have, active = coin[1],
 			onCell = function(i)
 				coin[1] = i
@@ -374,6 +338,7 @@ function X.MoneyRow(tool_, key, name, have, set, coin, opts)
 				setCoin(i, part(i) + dir)
 				tool_:Draw()
 			end }
+		if opts.direct then return row end
 		row.edit = { leftRight = "Coin", upDown = "Fewer / more", move = function(dx, dy)
 			if dx ~= 0 then coin[1] = math.max(1, math.min(3, coin[1] + dx)) else setCoin(coin[1], part(coin[1]) - dy) end
 		end }
@@ -442,7 +407,9 @@ local function wanted()
 	local E = WC.Errands
 	if not E then return out end
 	for _, e in ipairs(E.List()) do
-		for _, w in ipairs(E.Wanted(e)) do out[#out + 1] = { id = w.id, units = w.units, text = e.plan or e.text } end
+		for _, w in ipairs(E.Wanted(e)) do
+			out[#out + 1] = { id = w.id, units = w.units, key = e.id, text = e.plan or e.text }
+		end
 	end
 	return out
 end
@@ -584,7 +551,9 @@ local function listPlace(id, title, set, viewed)
 	views = viewed and function()
 		local m = current()
 		if not (m and m.rows and m.items) then return nil end
-		return X.Views(view, function(key) view = key end, m.counts, reversed)
+		local views = X.Views(view, function(key) view = key end, m.counts, reversed)
+		views.reverse = reverse.fn
+		return views
 	end,
 	progress = function()
 		local m = current()
@@ -843,12 +812,17 @@ function shelfRows(id, within, depth, view, ask, reversed)
 end
 local shelvesPlace = shelfPlace("shelves", "Shelves", function(it) return it.class ~= nil end, 1, {})
 
+local function history(h, id)
+	local reads = {}
+	for _, r in ipairs(Mk().Series(h, id)) do reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
+	return reads
+end
+
 -- An item's picture: its chart over the read's top rungs
 function X.Preview(tool, id)
 	if not id then return tool:Lines({}) end
 	local h = house()
-	local reads = {}
-	for _, r in ipairs(Mk().Series(h, id)) do reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
+	local reads = history(h, id)
 	tool:ShowChart(#reads > 0)
 	if #reads > 0 then
 		tool.chart:Plot(reads, nil, nil, 14 * 86400, time(), false)
@@ -858,7 +832,7 @@ function X.Preview(tool, id)
 	-- the item itself is the panel's block (the row's tip), the one place it is named
 	local lines = {}
 	for i = 1, math.min(3, #rungs) do
-		lines[#lines + 1] = { text = ("%s   x%s"):format(money(rungs[i].each), WC.Style.Count(rungs[i].count)) }
+		lines[#lines + 1] = { text = ("%s   x%s"):format(money(rungs[i].each), WC.Style.Count(rungs[i].units)) }
 	end
 	if #rungs > 3 then lines[#lines + 1] = { text = ("%d more prices"):format(#rungs - 3), kind = "dim" } end
 	local bidOnly = B.BidOnly(scan and scan.items[id])
@@ -918,24 +892,125 @@ local MINE, BRONZE = WC.Style.GOLD, WC.Style.BRONZE_LIT -- yours; a rung bought 
 local REFUSED_NAMES = {}
 for k, v in pairs(Enum.AuctionHouseError or {}) do REFUSED_NAMES[v] = k end
 
--- One item's Buy page: a buy panel, the same for the pad and the mouse (the player, 2026-12-05: the
--- ladder as rows, a unit a press, was "a controller-only trick"). A commodity: Quantity (a number
--- in a field: left and right one fewer or more, cross types it; the mouse clicks and wheels it) and
--- Buy with its sum; the ladder is information beside them, the rungs that many reach lit. One press
--- buys: it asks the house's price and buys when it is no more than the sum shown (PurchaseModel's
--- expect); a dearer price is held, the row's sum the house's with its seconds, and the next press
--- buys at it. An item that is not a commodity: its actual listings, each a row to pick with what
--- is its own (its version, its time left), the same one press on the one chosen. Few words: the
--- sum is on the Buy row, a Buy that cannot act now is dim (WC.Trade.CanBuy), a purchase's answer the row's own for a
--- moment. opts: { units (opened at that many), limit (a plan's: the ladder stops there) }
-function X.BuyPlace(id, opts)
-	opts = opts or {}
-	local n = opts.units or 1 -- how many of a commodity
+-- A selected listing, not the row under the pointer. Both the item market and My Bids
+-- use the same quoted order; a missing auction never falls back to another of its item.
+function X.ListingOrder(id, auctionID, limit)
+	local typed
+	local function parts(copper)
+		return {tostring(math.floor(copper / 10000)), tostring(math.floor(copper / 100) % 100), tostring(copper % 100)}
+	end
+	local function bidAmount(least)
+		if not typed then return least end
+		local sum = 0
+		for i, s in ipairs(typed) do
+			local n = s:match("^%d+$") and tonumber(s)
+			if not n or (i > 1 and n > 99) then return end
+			sum = sum + n * WORTH[i]
+		end
+		-- The accepted copper amount must be exactly representable by a Lua number.
+		if sum <= 9007199254740991 then return sum end
+	end
+	local function terms()
+		local l = live(id)
+		if not l then return nil, not open() and "At the auction house only" or
+			T().FailedItem(id) and "No answer. Refresh to try again." or "Reading listings" end
+		for _, r in ipairs(l.rows or {}) do if r.auctionID == auctionID then return r, nil, r.each end end
+		for _, r in ipairs(l.bids or {}) do if r.auctionID == auctionID then return r end end
+		return nil, l.full and "This auction is no longer listed." or "This auction was not found in the current listings."
+	end
+	local function order(kind, r, buyout)
+		local why
+		if not r then r, why, buyout = terms() end
+		if not r then return nil, why end
+		local least = r.minBid or 0
+		local amount = bidAmount(least)
+		if not amount then return nil, "Enter whole coins; silver and copper must be 0–99." end
+		local bid = kind == "bid"
+		local cost = bid and amount or buyout
+		if bid and least <= 0 then return end
+		if bid and amount < least then return nil, "Below the minimum bid" end
+		local buys = not bid or buyout and amount >= buyout
+		if buys then cost = buyout end
+		if not cost then return end
+		local p = T().Pending()
+		why = r.mine and "Your listing" or (not buys and r.bidder and r.bidder == UnitGUID("player")) and "Already highest bidder"
+			or limit and cost > limit and "Over limit" or p and "Purchase pending"
+			or not T().Listed(auctionID) and "Refresh listings" or not T().Ready() and "Auction house busy"
+			or select(2, T().CanBuy(id, 1, cost, buys and cost or amount, auctionID))
+		local label = (buys and "Buy for " or "Bid ") .. money(cost)
+		if why then return nil, why, label end
+		local token = table.concat({ house(), id, auctionID, r.link or "", r.units or 1, buyout or 0, r.bid or 0,
+			least, kind, cost, limit or "" }, "|")
+		return token, nil, label, buys, cost
+	end
+	return function(t, status)
+		local key = "auction:" .. id .. ":" .. auctionID
+		local r, why, buyout = terms()
+		local entries = {}
+		if status then entries[1] = { text = status } end
+		if not r then
+			entries[#entries + 1] = { text = why }
+			if open() then entries[#entries + 1] = { label = "Refresh listings", token = key .. ":" .. house(),
+				disabled = (looking[id] or T().LookingItem(id)) and "Reading" or nil, run = function() ask(id) end } end
+			return t:MouseDetails(entries, key)
+		end
+		entries[#entries + 1] = { text = r.link or itemName(id) or WAIT }
+		if (r.units or 1) > 1 then entries[#entries + 1] = { text = "Quantity: " .. WC.Style.Count(r.units) } end
+		local band = r.left and _G["AUCTION_TIME_LEFT" .. (r.left + 1)]
+		if band then entries[#entries + 1] = { text = "Time left: " .. band } end
+		if isGear(id) then
+			local diffs, worn = against(r.link)
+			if worn and #diffs > 0 then entries[#entries + 1] = { text = table.concat(diffs, ", ") } end
+		end
+		if r.owner then entries[#entries + 1] = { text = "Seller: " .. r.owner } end
+		if r.bid then entries[#entries + 1] = { text = "High bid: " .. money(r.bid) } end
+		if buyout then entries[#entries + 1] = { text = "Buyout: " .. money(buyout) } end
+		local function action(kind, fallback)
+			local token, cant, label = order(kind, r, buyout)
+			entries[#entries + 1] = { label = label or fallback, disabled = cant, token = token, run = function()
+				local now, _, _, buys, cost = order(kind)
+				if now ~= nil and token == now then
+					if buys then T().BuyListing(auctionID, cost, id) else T().Bid(auctionID, cost, id) end
+				end
+			end }
+		end
+		local least = r.minBid or 0
+		if least > 0 and not r.mine then
+			entries[#entries + 1] = { text = "Minimum bid: " .. money(least) }
+			entries[#entries + 1] = { field = "Your bid", coins = typed or parts(least), change = function(i, s)
+				typed = typed or parts(least)
+				typed[i] = s
+				t:Later()
+			end }
+			action("bid", "Bid")
+		end
+		-- Raising a bid to the buyout already exposes the Buy action. Never show two.
+		if buyout and (r.mine or least == 0 or (bidAmount(least) or 0) < buyout) then action("buy", "Buy") end
+		local refusal = T().Refusal()
+		if refusal and refusal.id == id and refusal.at and time() - refusal.at < 60 then
+			entries[#entries + 1] = { text = B.Refused(refusal.err, REFUSED_NAMES) }
+		end
+		t:MouseDetails(entries, key, function()
+			local reads = history(house(), id)
+			if open() and not looking[id] and not T().FailedItem(id) then WC.ChartQuote(reads, T().FreshItem(id, 60), house(), id) end
+			t:ShowChart(#reads > 0)
+			if #reads > 0 then t.chart:Plot(reads, buyout or r.minBid, nil, 14 * 86400, time(), false) end
+		end)
+	end
+end
+
+-- A commodity order edits quantity beside the ladder; an item order chooses a listing.
+-- Only the controller drills into a separate bid or gear-version page.
+local function buyPlace(id, n, limit)
+	n = n or 1
+	local variant, selectedOrder, quantityText, commodityAction
 	local since = time() -- the page's own purchases are those from its opening on
 	local place = { id = "buy:" .. id, title = itemName(id) or WAIT,
 		enter = function()
 			since = time()
+			variant, selectedOrder, quantityText, commodityAction = nil, nil, nil, nil
 			remember(id)
+			ask(id)
 		end,
 		icon = function() return itemIcon(id) end,
 		-- the page is one item's: under the panel's facts wherever the row lit has no item of its own
@@ -943,7 +1018,7 @@ function X.BuyPlace(id, opts)
 		tip = function() return "item:" .. id end }
 	local function leave()
 		local p = T().Pending()
-		if p and p.id == id and p.state ~= "sent" then T().CancelPurchase("left") end
+		if p and not p.by and p.id == id and p.state ~= "sent" then T().CancelPurchase("left") end
 	end
 	place.leave, place.hidden = leave, leave
 	-- The look the page shows, and the read: the fresh look, else at the house the last one shown while
@@ -960,8 +1035,8 @@ function X.BuyPlace(id, opts)
 		local l, scan, again = state()
 		local gold = money(GetMoney())
 		-- the house being read over the listings shown: they stand, the band says it is reading
-		if again or (l and T().LookingItem(id)) then return gold, "reading" end
-		if not l and open() and T().FailedItem(id) and not T().LookingItem(id) then return gold, "no answer" end
+		if looking[id] or T().LookingItem(id) or again then return gold, "reading" end
+		if open() and T().FailedItem(id) then return gold, "no answer" end
 		if l then return gold, "live" end
 		return gold, ago(scan and scan.taken)
 	end
@@ -989,6 +1064,48 @@ function X.BuyPlace(id, opts)
 	-- square at the house: the house asked again now; the listings shown stay whole until the new look
 	-- has ended (Trade's AH_LOOK then); no square while a look is out (it would ask nothing)
 	local refresh = { words = "Refresh", fn = function() ask(id) end }
+	place.mouseInspect = true
+	place.mouseHeader = function()
+		if open() then return { label = T().FailedItem(id) and "Retry listings" or "Refresh", token = house() .. ":" .. id,
+			disabled = (looking[id] or T().LookingItem(id)) and "Reading" or nil, run = refresh.fn } end
+	end
+	local function inspect(row)
+		local a = row.listing or row.bidding
+		selectedOrder = X.ListingOrder(id, a.auctionID, limit)
+	end
+	local function chooseVariant(row, t)
+		local owner = t.list:RowOf(row.key)
+		if not owner then return end
+		MenuUtil.CreateContextMenu(owner, function(_, menu)
+			local function choice(bonus, name)
+				menu:CreateRadio(name, function() return variant == bonus end, function()
+					if t:Top() == place then variant, selectedOrder = bonus, nil; t:Draw() end
+				end)
+			end
+			choice(nil, "All versions")
+			for _, v in ipairs(row.versions) do choice(v.bonus, X.VersionName(id, v.bonus)) end
+		end)
+	end
+	local function commodityOrder(l, book, got)
+		local units = quantityText and quantityText:match("^%d+$") and tonumber(quantityText) or (not quantityText and n)
+		if not book then l, got = live(id), bought() end
+		if got then return nil, "Bought " .. WC.Style.Count(got.units or 1) .. " for " .. money(got.total) end
+		if not open() then return nil, "Not here" end
+		if T().FailedItem(id) then return nil, "No answer. Refresh to retry." end
+		if not (l and l.commodity) then return nil, "Reading listings" end
+		if not units or units < 1 then return nil, "Enter a valid quantity" end
+		book = book or l.rows
+		local count, total = WC.ReadModel.CommodityOrder(book, units, limit)
+		if count < units then return nil, limit and "Not enough at your limit" or count == 0 and "None up" or "Not enough listed" end
+		local quote = T().Quote(id, units)
+		local p = T().Pending()
+		if p and p.state ~= "priced" then return nil, p.state == "sent" and "Buying" or "Waiting for quote" end
+		total = quote or total
+		local ok, why = T().CanBuy(id, units, total, limit)
+		if not ok or not T().Ready() then return nil, why or "Auction house busy" end
+		return table.concat({house(), id, units, total, limit or "", quote and "quote" or "book"}, "|"),
+			nil, units, total
+	end
 	-- One auction's Bid page (Blizzard's bid frame): the bid, a sum set as Sell's price is (X.MoneyRow),
 	-- from the least the house takes (its minBid); then the bid itself, held as a buy is, at or over the
 	-- buyout that buyout (WCAHBid), never when the high bid is already yours or the house takes none
@@ -1087,7 +1204,7 @@ function X.BuyPlace(id, opts)
 	-- those with a buyout, then those with bids alone; with no look, the read's prices for it
 	local function listingRows(l, scan, version, mine, gone)
 		local function ours(link) return version == nil or (link and Mk().Version(link) or "") == version end
-		local rows = {}
+		local rows, mouse = {}, WC.Mouse()
 		for i, r in ipairs(l and l.rows or {}) do
 			if ours(r.link) and not gone[r.auctionID] then
 				local band = r.left and _G["AUCTION_TIME_LEFT" .. (r.left + 1)]
@@ -1096,13 +1213,16 @@ function X.BuyPlace(id, opts)
 				if mine and mine.auctionID == r.auctionID then
 					row.right = "Buying"
 					row.wait = true
+				elseif mouse then
+					row.mouseOpen = r.auctionID and not r.mine and inspect or nil
+					row.dim = r.mine or nil
 				elseif r.auctionID then
 					row.press = { words = "Buy", secure = true, hold = WC.HOLD, expect = r.each, ready = T().Ready,
 						fn = function() T().BuyListing(r.auctionID, r.each, id) end }
-					row.cant = r.mine and "Yours" or select(2, T().CanBuy(id, 1, r.each, r.each, r.auctionID))
+					row.cant = r.mine and "Yours" or limit and r.each > limit and "Over limit" or select(2, T().CanBuy(id, 1, r.each, r.each, r.auctionID))
 				end
 				-- a listing that also takes bids: triangle is its Bid page
-				if (r.minBid or 0) > 0 and r.auctionID and not r.mine and open() then row.more = BID end
+				if not mouse and (r.minBid or 0) > 0 and r.auctionID and not r.mine and open() then row.more = BID end
 				rows[#rows + 1] = row
 			end
 		end
@@ -1112,15 +1232,17 @@ function X.BuyPlace(id, opts)
 			if ours(b.link) then
 				local band = b.left and _G["AUCTION_TIME_LEFT" .. (b.left + 1)]
 				local canBid = b.auctionID and open() and not b.mine
-				rows[#rows + 1] = { key = "bid:" .. (b.auctionID or i), name = money(b.minBid), detail = differs(b), inline = true,
-					tip = b.link or "item:" .. id, right = b.mine and "yours" or band, label = first and "BID ONLY" or nil, bidding = b,
-					go = canBid and bidPlace(b.auctionID) or nil, dim = not canBid or nil }
+				local row = { key = "bid:" .. (b.auctionID or i), name = money(b.minBid), detail = differs(b), inline = true,
+					tip = b.link or "item:" .. id, right = b.mine and "yours" or band, label = first and "BID ONLY" or nil, bidding = b }
+				if mouse then row.dim, row.mouseOpen = b.mine or nil, b.auctionID and not b.mine and inspect or nil
+				else row.dim, row.go = not canBid or nil, canBid and bidPlace(b.auctionID) or nil end
+				rows[#rows + 1] = row
 				first = false
 			end
 		end
 		if not l then
 			for i, r in ipairs(B.FromScan(scan and scan.items[id], nil, version)) do
-				rows[#rows + 1] = { key = "read:" .. i, name = money(r.each), right = WC.Style.Count(r.count), dim = true,
+				rows[#rows + 1] = { key = "read:" .. i, name = money(r.each), right = WC.Style.Count(r.units), dim = true,
 					tip = version and B.VersionLink(id, version) or "item:" .. id }
 			end
 			local bidOnly = B.BidOnly(scan and scan.items[id])
@@ -1175,10 +1297,10 @@ function X.BuyPlace(id, opts)
 	end
 	place.items = function(tool)
 		place.square = open() and not looking[id] and refresh or nil
-		local l, scan = state()
+		local l, scan, keptOnly = state()
 		place.title = itemName(id) or place.title
 		local pend = T().Pending()
-		local mine = pend and pend.id == id and pend or nil
+		local mine = pend and not pend.by and pend.id == id and pend or nil
 		local got, gone = bought()
 		-- What the item is never follows the look in hand: a look says it, and with none (away, its
 		-- read given nothing) the game does (Trade's Commodity, the purchase path's own question).
@@ -1188,9 +1310,23 @@ function X.BuyPlace(id, opts)
 		local commodity
 		if l then commodity = l.commodity else commodity = T().Commodity(id) end
 		if not commodity then
+			place.rungs = nil
 			local versions = versionsOf(l, scan, gone)
 			local rows
-			if #versions > 1 then
+			if WC.Mouse() then
+				rows = listingRows(l, scan, variant, mine, gone)
+				-- Give each listing its variant without turning every suffix into a destination.
+				for _, row in ipairs(rows) do
+					local a = row.listing or row.bidding
+					if a and a.link and #versions > 1 then
+						row.detail = X.VersionName(id, Mk().Version(a.link) or "") .. (row.detail and ("   " .. row.detail) or "")
+					end
+				end
+				if #versions > 1 or variant then
+					table.insert(rows, 1, { key = "versions", name = "Version", right = variant and X.VersionName(id, variant) or "All versions",
+						versions = versions, mouseOpen = chooseVariant })
+				end
+			elseif #versions > 1 then
 				rows = {}
 				for _, v in ipairs(versions) do
 					rows[#rows + 1] = { key = "version:" .. v.bonus, name = X.VersionName(id, v.bonus), detail = ("%s up"):format(WC.Style.Count(v.count)),
@@ -1207,33 +1343,38 @@ function X.BuyPlace(id, opts)
 			return rows
 		end
 		-- a commodity: how many, and the buy
-		local rungs = l and B.FromLook(l.rows) or B.FromScan(scan and scan.items[id])
-		local last = opts.limit and B.Upto(rungs, opts.limit) or #rungs
-		local up = 0
-		for i = 1, last do up = up + rungs[i].count end
-		n = math.max(1, math.min(n, math.max(1, up)))
-		local sel = B.ForUnits(rungs, n, last)
-		local _, total = B.Sum(rungs, sel)
+		local rungs = l and l.rows or B.FromScan(scan and scan.items[id])
+		selectedOrder = nil
+		local up, total, reach = WC.ReadModel.CommodityOrder(rungs, n, limit)
+		local reason = limit and " at limit or less" or ""
+		local current = l and not keptOnly and not T().FailedItem(id)
+		local waiting = not current and (not open() and "At auction house" or T().FailedItem(id) and "Read failed" or "Checking stock")
+		local available = waiting or ("%s %s%s"):format(WC.Style.Count(up), l.full == false and "loaded" or "available", reason)
 		local function set(to)
 			if mine and mine.state ~= "sent" then T().CancelPurchase("changed") end
-			n = math.max(1, math.min(math.max(1, up), math.floor(to)))
+			n = math.max(1, current and math.min(math.max(1, up), math.floor(to)) or math.floor(to))
+			quantityText = nil
 		end
 		local function typeIt()
-			WC.ToolType(tool, "units", "", function(text)
+			WC.ToolType(tool, "units", WC.Mouse() and (quantityText or tostring(n)) or "", function(text)
 				local to = tonumber(text)
-				if to and to >= 1 then set(to) end
+				if WC.Mouse() then
+					if mine and mine.state ~= "sent" and text ~= (quantityText or tostring(n)) then T().CancelPurchase("changed") end
+					quantityText = text
+					if text:match("^%d+$") and to and to >= 1 and (not current or to <= up) then n = to end
+				elseif to and to >= 1 then set(to) end
 			end, function(row) return row.number end)
 		end
 		local rows = {}
-		rows[1] = { key = "units", name = "Quantity", inline = true, right = ("of %s"):format(WC.Style.Count(up)),
-			number = { text = WC.Style.Count(n), onClick = canType() and typeIt or nil,
+		rows[1] = { key = "units", name = "Quantity", detail = available,
+			number = { text = WC.Mouse() and quantityText or WC.Style.Count(n), onClick = canType() and typeIt or nil,
 				onWheel = function(dir)
 					set(n + dir)
 					tool:Draw()
 				end },
 			step = function(dir) set(n + dir) end, stepWords = "Fewer / more",
 			press = canType() and { words = "Type", fn = typeIt } or nil }
-		local buy = { key = "buy", name = "Buy", inline = true, right = up > 0 and money(total) or "none up" }
+		local buy = { key = "buy", name = "Buy", inline = true, right = waiting or (up < n and (up == 0 and "None up" or "Not enough listed") or money(total)) }
 		local quoted = mine and mine.state == "priced" and mine.n == n and mine.total
 		if got then
 			buy.right = ("Bought %s   %s"):format(WC.Style.Count(got.units or 1), money(got.total))
@@ -1247,21 +1388,31 @@ function X.BuyPlace(id, opts)
 		elseif mine then
 			buy.right = "Asking"
 		end
-		-- the press, while one may buy now: never with none up, nor at the house before its listings
-		-- are read; else the purchase path's own question
-		if not got then
-			buy.press = { words = "Buy", secure = true, hold = WC.HOLD, fn = function() T().Buy(id, n, opts.limit, nil, true, total) end }
-			buy.cant = up == 0 and "None up" or (open() and not l) and (T().FailedItem(id) and "No answer" or "Reading")
-				or select(2, T().CanBuy(id, n, quoted or total, opts.limit))
+		-- Kept listings can be drawn, never authorized. Both inputs recheck the same order at release.
+		local token, why, units, sum = commodityOrder(not keptOnly and l or nil, rungs, got)
+		local function commit()
+			if token and commodityOrder() == token then T().Buy(id, units, limit, nil, true, sum) end
 		end
-		rows[2] = buy
-		place.rungs, place.reach = rungs, sel and sel.r or 0
+		if not got and not WC.Mouse() then
+			buy.press = { words = "Buy", secure = true, hold = WC.HOLD, expect = token, fn = commit }
+			buy.cant = why
+		end
+		if WC.Mouse() then
+			rows[2] = { key = "total", name = "Order total", right = sum and money(sum) or why, detail = units and WC.Style.Count(units) .. " units" }
+			if limit then rows[3] = {key = "limit", name = "Order cap", right = money(limit * n)} end
+			commodityAction = { label = sum and ("Buy %s for %s"):format(WC.Style.Count(units), money(sum)) or "Buy", token = token, disabled = why, run = commit }
+		else rows[2] = buy end
+		place.rungs, place.reach = rungs, reach
 		return rows
 	end
 	place.panel = function(tool, item)
-		live(id)
-		local lines, reads = {}, {}
-		for _, r in ipairs(Mk().Series(house(), id)) do reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
+		if WC.Mouse() and selectedOrder then return selectedOrder(tool) end
+		if WC.Mouse() and place.rungs then
+			tool:MouseDetailAction(commodityAction, "commodity:" .. id)
+		end
+		local quote = live(id)
+		local lines, reads = {}, history(house(), id)
+		if not looking[id] and not T().FailedItem(id) then WC.ChartQuote(reads, quote, house(), id) end
 		tool:ShowChart(#reads > 0)
 		if item and item.listing then
 			-- a listing: its price on the chart, and what is its own
@@ -1286,11 +1437,11 @@ function X.BuyPlace(id, opts)
 			local wanted = math.min(#rungs, math.max(6, reach))
 			local shown = math.min(wanted, math.max(1, tool:LinesFit() - 2))
 			if shown < wanted then shown = math.max(1, shown - 1) end
-			for i = 1, shown do most = math.max(most, rungs[i].count) end
+			for i = 1, shown do most = math.max(most, rungs[i].units) end
 			for i = 1, shown do
 				local r = rungs[i]
-				lines[#lines + 1] = { text = money(r.each), count = "x" .. WC.Style.Count(r.count), bar = r.count / most,
-					lit = i <= reach, mark = r.mine and MINE or (i <= reach and BRONZE or nil) }
+				lines[#lines + 1] = { text = money(r.each), count = "x" .. WC.Style.Count(r.units), bar = r.units / most,
+					lit = not r.mine and i <= reach, mark = r.mine and MINE or (i <= reach and BRONZE or nil) }
 			end
 			if shown < wanted then lines[#lines + 1] = { text = ("%d more prices"):format(wanted - shown), kind = "dim" } end
 		end
@@ -1304,6 +1455,8 @@ function X.BuyPlace(id, opts)
 	return place
 end
 
+function X.BuyPlace(id) return buyPlace(id) end
+
 X.offered, X.wanted = offered, wanted -- the Counter's Buy door says them beside it
 -- The Buy front ------------------------------------------------------------------------------------
 X.front = { id = "buying", title = "Buy", layout = "full", empty = "never read",
@@ -1316,6 +1469,13 @@ X.front = { id = "buying", title = "Buy", layout = "full", empty = "never read",
 		end }
 	end,
 	icon = function() return [[Interface\Icons\INV_Misc_Bag_10]] end }
+X.front.mouseHeader = function(t)
+	if X.query ~= "" then return { label = "Clear ×", token = X.query, run = function()
+		X.query = ""
+		focus(t)
+		t:Draw()
+	end } end
+end
 function X.front.items(tool)
 	X.tool = tool
 	startCatalogue()
@@ -1330,7 +1490,8 @@ function X.front.items(tool)
 	-- the names the game has still to send, what Find cannot match yet, said on the field
 	out[#out + 1] = { key = "find", name = X.query ~= "" and X.query or "Search", hint = X.query == "", field = "search",
 		right = cat.waiting > 0 and ("%s unnamed"):format(WC.Style.Count(cat.waiting)) or nil,
-		press = canType() and { words = "Search", fn = function() focus(tool) end } or nil }
+		press = canType() and { words = "Search", fn = function() focus(tool) end } or nil,
+		mouseOpen = function(_, t) focus(t) end }
 	if X.query ~= "" then
 		if X.Reading() then return out end
 		local found = matches()
@@ -1346,13 +1507,14 @@ function X.front.items(tool)
 		for i, o in ipairs(run.rows) do
 			out[#out + 1] = { key = ("offer:%s:%d"):format(run.label, o.id), name = itemName(o.id) or WAIT,
 				detail = o.limit and ("up to %d at %s"):format(o.units, money(o.limit)) or ("up to %d"):format(o.units),
-				icon = itemIcon(o.id), tip = "item:" .. o.id, go = X.BuyPlace(o.id, { units = o.units, limit = o.limit }),
+				icon = itemIcon(o.id), tip = "item:" .. o.id, go = buyPlace(o.id, o.units, o.limit),
 				label = i == 1 and run.label or nil }
 		end
 	end
 	for i, w in ipairs(wanted()) do
-		out[#out + 1] = { key = "want:" .. w.id, name = itemName(w.id) or WAIT, detail = ("%d still wanted, for %s"):format(w.units, w.text),
-			icon = itemIcon(w.id), tip = "item:" .. w.id, go = X.BuyPlace(w.id, { units = w.units }), label = i == 1 and "WANTED" or nil }
+		out[#out + 1] = { key = "want:" .. w.key .. ":" .. w.id, name = itemName(w.id) or WAIT, detail = ("%d still wanted, for %s"):format(w.units, w.text),
+			icon = itemIcon(w.id), tip = "item:" .. w.id, go = X.BuyPlace(w.id),
+			label = i == 1 and "WANTED" or nil }
 	end
 	local r = recent()
 	for i = 1, math.min(5, #r) do

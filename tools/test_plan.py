@@ -16,7 +16,7 @@ takes, which is the walking maps' (tools/test_walk.py).
      a plan let go goes on where it stopped)
   4. a loop of three stops on one continent (303) with a test timetable: from every stop to every other, at
      times before its phase and through its wrap, the way's end is the first arrival after the first
-     departure counted out (or walking, when faster); with no timetable it is no way
+     departure counted out (or walking, when faster); an unverified service supplies no ride
   5. deterministic tie-breaking: two equally fast routes through different flight nodes pick the lower node ID
      regardless of table hash order
   6. a goal inside an instance: the way ends at its entrance, then "enter"; both in the same instance: one
@@ -70,6 +70,7 @@ def main():
             end
             return job
         end
+        WC.Travel.Approach = function(p) return function() return true,p[2] end end
         WC.Travel.Walk = walkFn
         function run(job, every)
             local n = 0
@@ -86,7 +87,7 @@ def main():
 
     def plan(a, b, known, every=None, now=0, kept=None):
         knows = lua.eval("function(set) return function(n) return set[n] == true end end")(lua.table_from({n: True for n in known}))
-        return legs_of(run(T.Plan(a, b, now, knows, lua.table(run=WALK, swim=WALK), kept), every))
+        return legs_of(run(T.Plan(a, b, now, knows, lua.table(run=WALK, swim=WALK), kept, "test"), every))
 
     def detour(a, b):
         return 1 + abs(math.sin(a[1] * 12.9898 + a[2] * 78.233 + b[1] * 3.17 + b[2] * 0.71))
@@ -186,6 +187,7 @@ def main():
     # other, at times before its phase and through its wrap, against its departures and arrivals counted out
     tid = 303
     tr = D.transports[tid]
+    tr.side, tr.docks = "test", tr.stops
     stops = [tr.stops[k] for k in range(1, len(tr.stops) + 1)]
     check("4 transport 303 is no loop of three stops on one continent", len(stops) == 3 and len({int(x.c) for x in stops}) == 1)
     pts = [(int(x.c), float(x.x), float(x.y)) for x in stops]

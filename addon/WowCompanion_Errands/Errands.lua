@@ -50,7 +50,7 @@
 --     missing), got, of (never more than of), list (one of each of several) }, nil for other kinds
 --   WC.Errands.Wanted(errand) -> what a buy still wants, { { id, units } }; {} for any other errand
 --   WC.Errands.PressOf(errand) -> its press as a tool page's row takes it ({ words, secure, macro,
---     before, hold }: its own button's macro, run as the errand's; a buy's held, WC.HOLD), nil when done
+--     before, hold } or a priced action: standard buys and fixed posts stay on the errand), nil when done
 --     or it has none
 --   WC.Errands.CanPress(errand) -> whether its press can act now: true | false, why in a word (false
 --     alone: it has no press). What it is done by says where: a buy, a post and a scan at the auction
@@ -205,6 +205,7 @@ kind("bought", {
 	end,
 	holds = function(c)
 		if c.items then return E.BoughtOf(c) == #c.items end
+		if c.partial then return (c.got or 0) > 0 end
 		return (c.got or 0) >= c.count
 	end,
 })
@@ -827,17 +828,126 @@ function E.Progress(e)
 	if not c then return nil end
 	return { kind = d.bought and "bought" or "posted", item = c.item, got = math.min(c.got or 0, c.count), of = c.count }
 end
--- cross: the errand's own button, its macro run as the errand's (E.Pressing)
-function E.PressOf(e)
-	if e.doneAt or not (e.press and e.press.macro) then return nil end
+-- Literal orders can be quoted for exactly what remains.
+-- Never reinterpret compound macros: they can carry a separate trading plan.
+function E.BuyOptions(e, w)
+	if not w then return nil end
+	if not e.press then return { units = w.units } end
+	if not e.press.macro then return nil end
+	local cmd = e.press.macro
+	local id, n, cap = cmd:match("^/run%s+WCAHBuy%(%s*(%d+)%s*,%s*(%d+)%s*,%s*(%d+)%s*%)%s*$")
+	if not id then id, n = cmd:match("^/run%s+WCAHBuy%(%s*(%d+)%s*,%s*(%d+)%s*%)%s*$") end
+	if tonumber(id) == w.id then return { units = math.min(w.units, tonumber(n)), limit = tonumber(cap) } end
+	local ids = cmd:match("^/run%s+WCAHBuyEach%(%s*{([%d,%s]+)}%s*%)%s*$")
+	if ids then
+		for v in ids:gmatch("%d+") do if tonumber(v) == w.id then return { units = 1 } end end
+	end
+end
+-- Only a literal order supplies terms we can display and bind to a hold.
+function E.PostOffer(e, read, retry)
+	local cmd = e.press and e.press.macro
+	if not cmd or not e.done.posted or e.doneAt then return end
+	local id, n, each, length = cmd:match("^/run%s+WCAHPost%(%s*(%d+)%s*,%s*(%d+)%s*,%s*(%d+)%s*,%s*(%d+)%s*%)%s*$")
+	if tonumber(id) ~= e.done.posted.item then return nil, "No fixed post terms" end
+	id, n, each, length = tonumber(id), math.min(tonumber(n), e.done.posted.count - (e.done.posted.got or 0)), tonumber(each), tonumber(length)
+	if n < 1 then return end
+	local want = n
+	local have = C_Item.GetItemCount(id) or 0
+	if have < 1 then return nil, "Not in bags" end
+	n = math.min(want, have)
+	local trade = WC.Trade
+	local state, deposit, link = trade.PostQuote(id, n, each, length, read, retry)
+	if state == "Retry" then return { words = "Retry listings", fn = function() E.PostOffer(e, true, true) end }, "No answer" end
+	if not deposit then return nil, state end
+	local qty = n < want and ("%d of %d"):format(n, want) or tostring(n)
+	local words = ("%s x %s each, %s; deposit %s"):format(qty, WC.Style.Money(each), trade.Lengths()[length], WC.Style.Money(deposit))
+	if state == "House warns" then words = words .. ". " .. ((CONFIRM_AUCTION_POSTING_TEXT or "House warning"):gsub("|n", " ")) end
+	return { words = state == "House warns" and "Post anyway" or "Post", hold = WC.HOLD, secure = true,
+		expect = table.concat({cmd, n, link, deposit, state}, ":"), ready = trade.Ready, fn = function()
+			if not e.press or e.done.posted.count - (e.done.posted.got or 0) < n then return end
+			local now, cost, item = trade.PostQuote(id, n, each, length)
+			if now ~= state or cost ~= deposit or item ~= link or e.doneAt or e.press.macro ~= cmd then return end
+			E.Pressing(e)
+			trade.Post(link, n, each, length)
+		end }, words
+end
+-- Read only the selected order. Build the action from live listings, never from a scan.
+local reading = {}
+function E.BuyOffer(e, w, opts, read, retry)
+	local t, id, n, cap = WC.Trade, w.id, opts.units, opts.limit
+	if InCombatLockdown() or not WC.Market.Open() then return nil, "At the auction house only" end
+	local l = t.FreshItem(id, 60)
+	local unread = l and not l.commodity and l.rows[1] and l.rows[1].auctionID and not t.Listed(l.rows[1].auctionID)
+	if not l or l.partial or unread or t.FailedItem(id) then
+		if (t.FailedItem(id) or l and l.partial and not t.LookingItem(id)) and not retry then
+			return { words = "Retry listings", fn = function() E.PressOf(e, true, true) end }, "No complete answer"
+		end
+		if read and not reading[id] and not t.LookingItem(id) then
+			reading[id] = true
+			t.LookItem(id, function() reading[id] = nil; WC.Send("AH_LOOK", id) end)
+		end
+		return nil, "Checking price"
+	end
+	local auction, total, link
+	local want = n
+	if l.commodity then
+		local stock, cost = WC.ReadModel.CommodityOrder(l.rows, n, cap)
+		if stock < 1 then
+			return nil, ("0 of %d available%s"):format(n, cap and (" at or below " .. WC.Style.Money(cap) .. " each") or "")
+		end
+		n = math.min(n, stock)
+		local quote = t.Quote(id, n, e.id)
+		local pending = t.Pending()
+		if pending and pending.state ~= "priced" then return nil, pending.state == "sent" and "Buying" or "Waiting for quote" end
+		total = quote or cost
+	else
+		for _, r in ipairs(l.rows) do
+			if not r.mine and r.auctionID and r.each and r.each > 0 then
+				auction, total, link = r.auctionID, r.each, r.link
+				break
+			end
+		end
+		if not auction then return nil, "No buyout listed" end
+		n = 1
+	end
+	local ok, why = t.CanBuy(id, n, total, cap, auction)
+	local qty = n < want and ("%d of %d"):format(n, want) or tostring(n)
+	local terms = ("%s x %s for %s total"):format(qty, link or C_Item.GetItemNameByID(id) or ("item " .. id), WC.Style.Money(total))
+	if cap then terms = terms .. ("; cap %s total"):format(WC.Style.Money(cap * n)) end
+	if not ok then return nil, terms .. " - " .. why end
+	local token = table.concat({WC.Market.Open(), id, n, total, cap or "", auction or ""}, ":")
+	return { words = "Buy", secure = true, hold = WC.HOLD, expect = token, ready = t.Ready, fn = function()
+		local now = E.Get(e.id) == e and E.PressOf(e)
+		if not now or now.expect ~= token or not t.Ready() then return end
+		E.Pressing(e)
+		if auction then t.BuyListing(auction, total, id) else t.Buy(id, n, cap, nil, true, total) end
+	end }, terms
+end
+function E.PressOf(e, read, retry)
+	if e.doneAt then return end
+	if e.done.posted then return E.PostOffer(e, read, retry) end
+	if e.done.bought then
+		local w = E.Wanted(e)[1]
+		if not w then return end
+		local opts = E.BuyOptions(e, w)
+		if opts then return E.BuyOffer(e, w, opts, read, retry) end
+	end
+	if not (e.press and e.press.macro) then return end
 	return { words = e.press.label or "Do it", secure = true, macro = e.press.macro, before = function() E.Pressing(e) end,
 		hold = e.done.bought and WC.HOLD or nil }
 end
 function E.CanPress(e)
-	if not E.PressOf(e) then return false end
-	if (e.done.bought or e.done.posted or e.done.scanned) and not WC.Market.Open() then return false, "Not here" end
+	if (e.done.posted or e.done.bought) and InCombatLockdown() then return false, "Fight" end
+	if (e.done.posted or e.done.bought or e.done.scanned) and not WC.Market.Open() then return false, "Not here" end
 	if e.place and e.place.nearest == "mailbox" and not WC.Mail.Open() then return false, "Not here" end
-	return true
+	local press, why = E.PressOf(e)
+	if press then return true end
+	if not why or why == "" then return false end
+	if why:find("^0 of ") then return false, "None under cap" end
+	if why:find("^Checking") then return false, "Checking" end
+	if why:find(" - ") then return false, why:match(" - (.+)$") end
+	if #why > 20 then return false, "Can't act" end
+	return false, why
 end
 -- an errand's press about to run its macro (its step's button, ErrandsRoute.lua): the auction
 -- house's press it makes is the errand's (WC.Trade.By), and a failure kept from its last press goes

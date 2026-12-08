@@ -18,6 +18,7 @@ the maps' palette is held to floors (contrast()).
 import itertools
 import multiprocessing
 import os
+from pathlib import Path
 import random
 import re
 import sys
@@ -182,6 +183,8 @@ for _, font in ipairs({ "GameFontHighlight", "GameFontHighlightSmall", "GameFont
 	_G[font] = region()
 end
 GameTooltip = region()
+function GameTooltip:SetOwner(owner) self.owner = owner end
+function GameTooltip:IsOwned(owner) return self.owner == owner end
 UIParent = region()
 C_Timer ={ After = function(_, fn) TIMERS[#TIMERS + 1] = fn end }
 date = os.date
@@ -321,7 +324,10 @@ UnitRace = function() return "Orc", "Orc", 2 end
 C_CurrencyInfo.GetCurrencyInfo = function(id) if id == 5 then return { name = "Honor", iconFileID = 1 } end end
 FACTION_STANDING_LABEL4, FACTION_STANDING_LABEL5, FACTION_STANDING_LABEL6 = "Neutral", "Friendly", "Honored"
 FACTION_STANDING_LABEL7, FACTION_STANDING_LABEL8 = "Revered", "Exalted"
-Harvest = { On = function(fn) HARVEST_ON = function(rec, written) return fn(rec, written ~= false) end end }
+local headTime
+Harvest = { On = function(fn) HARVEST_ON = function(rec, written)
+ if rec.kind == "session" then headTime = rec.time end
+ return fn(rec, written ~= false, Harvest.Model.Line(rec, rec.kind == "session" and 0 or GetServerTime() - (headTime or GetServerTime()))) end end }
 CURSOR = nil
 -- Blizzard's cursor: the button it is on, left and entered as it moves (SelectButton)
 function SELECT(b)
@@ -1574,14 +1580,8 @@ do
 		frames(2)
 	end
 end
--- The search, on Home's search row: cross makes it a box in place and focuses it, nothing more (our
--- code never calls the keyboard addon to open: a stand-in whose Edit is a problem); words written
--- into the box put their matches under the row on Home itself, no place pushed; letting the box go
--- keeps the words, circle clears them and Home's own rows come back; without the keyboard addon,
--- cross offers nothing. Each entry indexed is found by the first word of its name (and that word's
--- first two letters); every row listed is a match, in Find.lua's order; the cursor stays on the
--- search row while typing. The needs (Home's tiles): each opens on exactly what answers it, and
--- circle comes back to it.
+-- Activate Home's Search row, then check indexed words, partial names, ranked results,
+-- and return to Home's needs. Native focus and optional keyboard lifecycle have their own fixture.
 do
 	local FX, F = C.BookFind, C.Find
 	WINDOW = CreateFrame("Frame")
@@ -1591,13 +1591,13 @@ do
 	-- the words typed, then the frames their scoring takes (a slice a frame, FX.searchWork): the rows
 	-- shown meanwhile are the last search's whole, never emptied (a list scored in parts)
 	local function type_(text)
-		local before = #UI.stops
+		if not (FX.typing and FX.box:IsVisible()) then return problem("find: cannot type %q without the editor", text) end
 		FX.box:SetText(text)
 		FX.box.scripts.OnTextChanged(FX.box)
 		frames(1)
 		local n = 0
 		while FX.job and n < 400 do
-			if before > 1 and #UI.stops < 1 then problem("find: typing %q emptied the list while it was scored", text) end
+			if #UI.stops < 1 then problem("find: typing %q emptied the list while it was scored", text) end
 			frames(1)
 			n = n + 1
 		end
@@ -1609,7 +1609,7 @@ do
 	for _, ent in pairs(FX.ix.entries) do if ent.texts[1] then worded = true end end
 	for _, sz in ipairs({ { 740, 400 }, { 530, 254 } }) do
 		size(sz[1], sz[2])
-		SimpleControllerKeyboard = nil
+		SimpleControllerKeyboard = { Edit = function() error("Search opened the optional keyboard") end }
 		C.BookMode(findMode)
 		frames(1)
 		settle("find")
@@ -1617,20 +1617,9 @@ do
 		local b = box()
 		if not b then problem("%s: no search row", where) break end
 		UI.choose(b.stop)
-		for _, p in ipairs(page.pad.prompts()) do
-			if p[1] == "PAD1" then problem("%s, no keyboard: the foot offers %s on the search row", where, p[2]) end
-		end
 		page.pad.cross()
 		frames(1)
-		if FX.typing then problem("%s, no keyboard: cross typed", where) end
-		local edited
-		SimpleControllerKeyboard = { Edit = function() edited = true end }
-		frames(1)
-		UI.choose(box().stop)
-		page.pad.cross()
-		frames(1)
-		if not (FX.typing and FX.box.shown) then problem("%s: cross did not make the search row a box", where) end
-		if edited then problem("%s: our code called the keyboard addon to open", where) end
+		if not (FX.typing and FX.box:IsVisible()) then problem("%s: Cross did not open the Search editor", where) break end
 		if C.BookList() ~= "home" then problem("%s: the search pushed a place (%s)", where, tostring(C.BookList())) end
 		local tried = 0
 		for key, ent in pairs(FX.ix.entries) do
@@ -1648,14 +1637,19 @@ do
 					local prev, n = nil, 0
 					for _, idx in ipairs(UI.stops) do
 						local r = UI.items[idx]
-						if r.e then
+						if r.go then
 							n = n + 1
-							if not FX.hits[(r.e.npc and "npc:" .. r.e.npc) or "object:" .. r.e.object] then problem("%s: %s listed for %q, no match", where, r.key, q) end
+							if not FX.hits[r.go.key] then problem("%s: %s listed for %q, no match", where, r.key, q) end
 							if prev and F.Before(r, prev) then problem("%s: for %q, %s listed after %s, ranked before it", where, q, r.key, prev.key) end
 							prev = r
 						end
 					end
-					if n ~= FX.n then problem("%s: %q matched %d, %d listed", where, q, FX.n, n) end
+					if FX.n > FX.SHOWN then
+						local more
+						for _, it in ipairs(UI.items) do if it.note == ("%d more"):format(FX.n - FX.SHOWN) then more = true end end
+						if not more then problem("%s: %q omitted its remaining matches", where, q) end
+					end
+					if n ~= math.min(FX.SHOWN, FX.n) then problem("%s: %q matched %d, %d listed", where, q, FX.n, n) end
 				end
 			end
 		end
@@ -1665,7 +1659,7 @@ do
 			if FX.n ~= 0 then problem("%s: %q matched in an index of no words", where, "zz") end
 			local said0
 			for _, it in ipairs(UI.items) do if it.note == "0 matches" then said0 = true end end
-			if not said0 and #UI.stops > 1 then problem("%s: no word indexed, %q typed, and the list does not say 0 matches", where, "zz") end
+			if not said0 then problem("%s: no word indexed, %q typed, and the list does not say 0 matches", where, "zz") end
 		end
 		local kept = FX.query
 		-- the window closed with the box up: the box goes with its row, the words kept
@@ -1674,6 +1668,8 @@ do
 		if FX.typing or FX.box.shown or FX.query ~= kept then problem("%s: the box stayed, or lost the words, when the window closed", where) end
 		page.shown = true
 		frames(1)
+		page.pad.cross()
+		if not FX.typing then problem("%s: Search did not reopen for Enter", where) end
 		FX.box.scripts.OnEnterPressed(FX.box)
 		frames(1)
 		if FX.typing or FX.query ~= kept or FX.box.shown then problem("%s: letting the box go lost the words or left the box", where) end
@@ -1690,13 +1686,14 @@ do
 		frames(1)
 	end
 	if typedAt == 0 and next(FX.ix.entries) then problem("find: nothing typed") end
-	-- the mouse: a click on the search row types; Escape clears the words
+	-- Native mouse entry also works without the optional keyboard.
+	SimpleControllerKeyboard = nil
 	MOUSE = true
 	size(740, 400)
 	C.BookMode(findMode)
 	frames(1)
 	local b = box()
-	if b then
+	if not b then problem("find, mouse: no search row") else
 		b.scripts.OnClick(b, "LeftButton")
 		if not FX.typing then problem("find, mouse: a click on the search row did not type") end
 		type_("a")
@@ -2036,7 +2033,7 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False):
                 local C, T = 64, HarvestChecklist.Grid.TILE
                 return string.rep("\1", C * C), x - T / 2, y - T / 2, T / C, C, string.rep("\0", C * C)
             end,
-            Reach = function() return { Step = function() return true end } end }""")
+            Reach = function() return { got = {}, Step = function() return true end } end }""")
     elif chunks is None:
         chunks, now = journal(lua, M, rnd)
     else:
@@ -2048,6 +2045,7 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False):
     g.WCPins = lua.table()
     lua.execute(BOOK_LOOT)
     if claims:
+        lua.execute((Path(ROOT) / "addon/WowCompanion_Items/Items.lua").read_text(encoding="utf8"))
         lua.execute(CLAIMS)
     for pack in ("Compendium_EGLink", "Compendium_DropTables") if packs else ():
         with open(os.path.join(ROOT, "addon", pack, pack + ".toc"), encoding="utf-8") as toc:
@@ -2084,9 +2082,7 @@ CompendiumEGLink.vendor[900] = "i159,5,1,7,30/27/25//,i2589x2+c5x10+c6x3+i77x1\t
 -- items by their names, as WowCompanion_Items packs the game's (tools/items.py)
 -- (and 200, the seen vendor's ware "Ware 200", in their records too: a thing named by the words, and its
 -- seller selling them)
-WowCompanionItems = { Get = function(id)
-	return ({ [159] = "Claimed Cloth", [2589] = "Claimed Clam Bag", [200] = "Ware 200", [2934] = "Wolf Pelt" })[id]
-end }
+WowCompanionItems.data = "\n159\tClaimed Cloth\t\t\n200\tWare 200\t\t\n2589\tClaimed Clam Bag\t\t\n2934\tWolf Pelt\t\t\n"
 CompendiumEGLink.item[200] = "8\t"
 -- creatures 3 and 4 seen by us too: theirs a Beast (ours a Humanoid, named, and one the game names
 -- nothing for)
@@ -2597,7 +2593,23 @@ local function walk(where, depth)
 	local ok, err = pcall(frames, 1)
 	if not ok then problem("%s: %s", where, tostring(err)) return end
 	local n = #UI.stops
-	if n == 0 then problem("%s: a list with no rows", where) return end
+	if n == 0 then
+		local seen = {}
+		for _, slot in ipairs(UI.slots) do
+			UI.setScroll(slot.top)
+			for _, b in ipairs(UI.rowPool) do
+				if b:IsVisible() and not b.stop and b.item and (b.name:GetText() or "") ~= "" then seen[b.item] = true end
+			end
+			if UI.items[slot.item].heading or UI.items[slot.item].note then
+				for _, h in ipairs(UI.headPool) do
+					if h:IsVisible() and h.oy == -(slot.top - UI.vscroll) and (h.text:GetText() or "") ~= "" then seen[UI.items[slot.item]] = true end
+				end
+			end
+		end
+		if #UI.items == 0 then problem("%s: empty page", where) end
+		for _, it in ipairs(UI.items) do if not seen[it] then problem("%s: unreadable %s", where, tostring(it.key)) end end
+		return
+	end
 	for i = 1, n do
 		ok, err = pcall(UI.choose, i)
 		if ok then ok, err = pcall(frames, 1) end
@@ -2765,12 +2777,13 @@ for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
 		-- every row of the page, scrolled through
 		local seen, checked, colRows = {}, 0, 0
 		for _ = 1, 200 do
-			for _, b in pairs(UI.painted) do
+			for _, b in ipairs(UI.rowPool) do
 				local it = b.item
 				if b:IsShown() and it and not it.tile and not it.box and not seen[it] then
 					seen[it] = true
 					checked = checked + 1
-					local s = UI.slotOf[b.stop]
+					local s
+					for _, slot in ipairs(UI.slots) do if UI.items[slot.item] == it then s = slot break end end
 					local room = UI.content:GetWidth() - 40 - 28
 					local nameW, rightW = wide(b.name.text), wide(b.right.text)
 					if (b.name.text or "") == "" then problem("%s: row %s has no name: %s", where, tostring(it.key), tostring(b.right.text)) end
@@ -2810,10 +2823,12 @@ do
 		{ key = "long:2", name = "Supercalifragilisticexpialidocious Brute", cols = { "1 of 2", "50%", "", "Durotar" } } }
 	UI.layRows()
 	local n = 0
-	for _, b in pairs(UI.painted) do
+	for _, b in ipairs(UI.rowPool) do
 		if b:IsShown() and b.item and b.item.cols then
 			n = n + 1
-			checkCols(b, UI.slotOf[b.stop], "a long name and zone at 530x254")
+			local slot
+			for _, s in ipairs(UI.slots) do if UI.items[s.item] == b.item then slot = s break end end
+			checkCols(b, slot, "a long name and zone at 530x254")
 		end
 	end
 	if n ~= 2 then problem("a long name and zone at 530x254: %d rows of values drawn", n) end
@@ -2916,8 +2931,22 @@ do
 	C.BookRedraw()
 	frames(1)
 end
-local sub = C.BookEase.sub and C.BookEase.sub()
-if not (sub and sub.e) then problem("item 159's preview frames %s, not its first placed thing", sub and tostring(sub.map) or "nothing") end
+-- Pad previews the selected recipe first. With the pointer off the rows,
+-- the page's own map must frame the planted seller, not a generic map.
+do
+	local cur = UI.items[UI.stops[UI.sel] or 0]
+	if not (cur and cur.key == "recipe:6499" and not UI.mini:IsShown() and UI.zoneRows[1].label:GetText() == cur.name) then
+		problem("item 159: the first recipe has no recipe preview")
+	end
+	MOUSE = true
+	C.BookRedraw()
+	local sub = C.BookEase.sub()
+	if not (UI.mini:IsVisible() and sub and sub.e and sub.e.npc == 900 and sub.map == MAP and sub.placed and #sub.placed.spots > 0) then
+		problem("item 159: its map preview did not frame the planted seller")
+	end
+	MOUSE = false
+	C.BookRedraw()
+end
 while C.BookNav:Depth() > 1 do UI.pop() end
 -- our own flight map read: the master's page says where it flies (the master there, else the point by
 -- the game's name), each with its cost and the stops on the way, and how many it cannot reach; the
@@ -2940,6 +2969,11 @@ if table.concat((section("npc:950", "Flies to") or {}).cols or {}, "|") ~= "Cost
 B.Add(book, { kind = "flight", src = "npc", id = 951, node = 12, map = MAP, x = 400, y = 500, rows = { { node = 11, reach = 1, cost = 50, hops = "11" } } }, 5, "c2")
 local _, theirFlights = rowsOf("npc:951", "Flies to (another character)")
 if not (theirFlights or ""):find("^fl:11=50c|0") then problem("another character's flight map: %s", theirFlights) end
+do
+	local charts = {}
+	for _,f in ipairs(PROVIDED.nav.flightCharts()) do charts[f.node]=true end
+	if not charts[11] or charts[12] then problem("nav flight charts missing own or granting alt's") end
+end
 -- the zone's own lists: flight points (whether known the game's, for the character playing, where it
 -- answers), points of interest, graveyards, and the client's own dungeon entrances on the zone (the
 -- other continent's not); a list another character read says so
@@ -3260,43 +3294,15 @@ do
 	local said
 	for _, p in ipairs(BOOKPAGE.pad.prompts()) do if p[1] == "PAD1" then said = p[2] end end
 	if said ~= "Target and mark" then problem("the legend's cross on Target and mark says %s", tostring(said)) end
-	-- with the mouse: the press is the window's foot's (the legend's cross, said as with the pad), never
-	-- a click on the row, which chooses it; the pointer over another row moves the preview, never the
-	-- cursor; a right click is triangle's (the bus's PAGE_MENU); circle out is the back arrow's
-	-- (shown), never a foot button (a function of its own: the chunk is at Lua's 200 locals)
+	-- Controller binding and direct mouse hardware action are distinct; neither uses a footer proxy.
 	MOUSE = true
-	;(function()
-	local row, other
-	for _, b in pairs(UI.painted) do
-		if b.item and b.item.key == "target" then row = b elseif b.item and b.stop and not other then other = b end
-	end
-	if not (row and other) then problem("npc 900's page painted no Target and mark row") else
-		local sentWas, sent = WC.Send, {}
-		WC.Send = function(msg) sent[#sent + 1] = msg end
-		local shownWas = WCBookPress:IsShown()
-		row.scripts.OnClick(row, "LeftButton")
-		if WCBookPress:IsShown() ~= shownWas or UI.items[UI.stops[UI.sel]].key ~= "target" then
-			problem("a click on Target and mark: the cursor on %s, the press shown %s", tostring(UI.items[UI.stops[UI.sel]].key), tostring(WCBookPress:IsShown()))
-		end
-		local cross, back
-		for _, p in ipairs(BOOKPAGE.pad.prompts()) do
-			if p[1] == "PAD1" then cross = p[2] elseif p[1] == "PAD2" then back = p end
-		end
-		if cross ~= "Target and mark" or BOOKPAGE.pad.crossButton() ~= "WCBookPress" then
-			problem("with the mouse the foot's cross on Target and mark: %s, its button %s", tostring(cross), tostring(BOOKPAGE.pad.crossButton()))
-		end
-		if not (back and back.shown) then problem("with the mouse circle out is a foot button, not the back arrow's") end
-		local sel = UI.sel
-		other.scripts.OnEnter(other)
-		if UI.sel ~= sel or UI.hoverAt ~= other.stop then problem("the pointer over another row: the cursor %d (was %d), the preview's %s", UI.sel, sel, tostring(UI.hoverAt)) end
-		other.scripts.OnLeave(other)
-		if UI.hoverAt ~= nil then problem("the pointer gone from the rows, the preview still on %s", tostring(UI.hoverAt)) end
-		row.scripts.OnClick(row, "RightButton")
-		if sent[#sent] ~= "PAGE_MENU" then problem("a right click on a row: %s, not triangle's", tostring(sent[#sent])) end
-		WC.Send = sentWas
-	end
-	end)()
+	C.BookRedraw()
+	local press = UI.rowPress
+	if not (press:IsShown() and press:GetParent().item.secure == want) then problem("mouse action not attached to the named row") end
+	if #BOOKPAGE.pad.prompts() ~= 0 or BOOKPAGE.pad.crossButton() then problem("mouse command still offered in the footer") end
 	MOUSE = false
+	C.BookRedraw()
+	UI.choose(1)
 	WCBookPress:SetAttribute("macrotext", "/other")
 	InCombatLockdown = function() return true end
 	if BOOKPAGE.pad.crossButton() ~= nil or WCBookPress:GetAttribute("macrotext") ~= "/other" then problem("the press's macro set in a fight") end
@@ -3692,6 +3698,73 @@ return problems
 """
 
 
+def startup_page():
+    lua, _ = setup(20261207, plant=True, claims=True)
+    lua.execute("""
+        function startupFrame(dt)
+            for _, f in ipairs(FRAMES) do
+                if f.shown and f.scripts.OnUpdate then f.scripts.OnUpdate(f, dt) end
+            end
+            local due = TIMERS; TIMERS = {}; for _, fn in ipairs(due) do fn() end
+        end
+    """)
+    return lua
+
+
+def hidden_loading():
+    """A long map solve must neither block unrelated search records nor be starved by them."""
+    lua = startup_page()
+    return lua.execute("""
+        local c = HarvestChecklist
+        c.Read(); c.BookWork()
+        local atFirstClaim
+        for i = 1, 6000 do
+            startupFrame(1/60)
+            local fx = c.BookFind
+            if not atFirstClaim and fx.claimAt and fx.claimAt > 1 then atFirstClaim = c.BookSolves end
+            if c.LoadLog.warm and c.LoadLog.warm.ended then
+                return fx.built and atFirstClaim and atFirstClaim < c.BookSolves
+            end
+        end
+        return false
+    """)
+
+
+def cold_search():
+    """Typing before the catalog loads must not publish a false miss or require typing again."""
+    lua = startup_page()
+    return lua.execute("""
+        local c = HarvestChecklist
+        local fx = c.BookFind
+        local tried, premature, work, match = false, false, fx.searchWork, c.Find.Match
+        c.Find.Match = function(...)
+            if not fx.built then premature = true end
+            return match(...)
+        end
+        fx.searchWork = function()
+            if c.Ready() and fx.job and c.NpcIndexReady() then tried = true end
+            return work()
+        end
+        for _, r in ipairs(c.BookReaders) do
+            if r.words == "Building the search" then
+                local fill = r.work
+                r.work = function() if tried then return fill() end end
+            end
+        end
+        BOOKPAGE.shown = true; BOOKPAGE.scripts.OnShow(BOOKPAGE)
+        fx.search("claimed cloth")
+        for i = 1, 6000 do
+            startupFrame(0.05)
+            if fx.query == "claimed cloth" then
+                if premature or not tried or not fx.built or fx.want ~= fx.query then return false end
+                for _, row in ipairs(fx.top) do if row.item == 159 then return true end end
+                return false
+            end
+        end
+        return false
+    """)
+
+
 def loading(order):
     """One order of the readers let go (LOADING), in a planted world: its problems."""
     lua, _ = setup(20261204, True)
@@ -3760,6 +3833,10 @@ def main():
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
     rnd = random.Random(seed)
     problems, kinds, texts = secret_first(), set(), 0
+    if not hidden_loading():
+        problems.append("hidden tab: search made no progress alongside the map or never finished")
+    if not cold_search():
+        problems.append("cold search: typing before the index loaded did not return the recorded item")
     # the AddOns list shows the .toc's title and notes
     toc = open(os.path.join(ADDON, "Harvest_Checklist.toc"), encoding="utf-8").read()
     for line in re.findall(r"(?m)^## (?:Title|Notes): (.*)$", toc):

@@ -13,7 +13,8 @@ corpses came from the beta import (`from`), never which of its drops did.
 
 Kept: each mob's levels, its kills, lootable and opened corpses (its solo kills' apart too) and what they held (the group sizes
 added, as Drop Tables' README says to), its coin, what skinning gave, the cells of the map it was killed
-in (Drop Tables' 50 x 50 grid, kills a cell) and the kills a map. Never its names: a mob no player
+in (Drop Tables' 50 x 50 grid, kills a cell) and the kills a map. Positionless map totals
+from the pinned beta import are source details, not locations in this client. Never its names: a mob no player
 named takes the name QuestieDB has for it, and nothing in the file says which those are, so none is
 taken; the Compendium names a creature from the game's own cache, else EG Link's records.
 
@@ -59,7 +60,15 @@ def counted(items):
                     for i, v in sorted(items.items(), key=lambda kv: int(kv[0])))
 
 
-def reduce(shared):
+def beta_geography(archive, resets):
+    # build_data.py:after_reset skips pre-hotfix imports; 'from' can still
+    # include their old kills to prevent re-import. Those are not map evidence.
+    until = archive["source"]["collectedUntil"]
+    return {i: m for i, m in archive["result"]["sources"][BETA]["mobs"].items()
+            if i not in resets or until >= resets[i]["since"]}
+
+
+def reduce(shared, beta_mobs):
     """{ npc: record string }, { item: record string }"""
     mobs, dropped, skinned = {}, {}, {}
     for i, m in sorted(shared["mobs"].items(), key=lambda kv: int(kv[0])):
@@ -85,8 +94,21 @@ def reduce(shared):
         spots = ";".join("%d,%d,%d" % (int(mp), int(c), round(n))
                          for mp, cells in sorted((m.get("spots") or {}).items(), key=lambda kv: int(kv[0]))
                          for c, n in sorted(cells.items(), key=lambda kv: int(kv[0])))
-        maps = ";".join("%d,%d" % (int(mp), round(n)) for mp, n in sorted((m.get("maps") or {}).items(), key=lambda kv: int(kv[0])))
         frm = m.get("from") or {}
+        # The upstream merge sums maps, but a beta map count with no position
+        # is a source report, not a location on today's map with the same number.
+        # Subtract only that contributor: live evidence on that map stays live.
+        source = beta_mobs.get(i, {}) if BETA in frm else {}
+        maps = dict(m.get("maps") or {})
+        unplaced = {}
+        for mp, n in (source.get("maps") or {}).items():
+            if not (source.get("cells") or {}).get(mp):
+                if n <= 0 or maps.get(mp, 0) < n:
+                    raise ValueError(f"{npc}: beta map {mp} count inconsistent with pinned aggregate")
+                unplaced[mp] = n
+                maps[mp] -= n
+                if not maps[mp]:
+                    del maps[mp]
         beta = round(corpses(frm[BETA])) if BETA in frm else 0
         total = round(sum(corpses(v) for v in frm.values()))
         mobs[npc] = "\t".join([str(m.get("minLevel", "")), str(m.get("maxLevel", "")),
@@ -94,7 +116,9 @@ def reduce(shared):
                                                                    round(solo.get("kills", 0)), round(solo.get("lootable", 0)),
                                                                    round(solo.get("opened", 0)), round(smo.get("copper", 0)), round(smo.get("drops", 0))),
                                counted(items), str(round(sk.get("skinned", 0))) if sk else "", counted(sk.get("items") or {}),
-                               spots, maps, "%d,%d" % (beta, total), counted(solo.get("items") or {})])
+                               spots, map_counts(maps), "%d,%d" % (beta, total), counted(solo.get("items") or {})])
+        if unplaced:
+            mobs[npc] += "\t" + map_counts(unplaced)
         for it in items:
             dropped.setdefault(int(it), []).append(npc)
         for it in (sk.get("items") or {}):
@@ -103,6 +127,10 @@ def reduce(shared):
     for it in sorted(set(dropped) | set(skinned)):
         index[it] = "%s\t%s" % (";".join(map(str, dropped.get(it, []))), ";".join(map(str, skinned.get(it, []))))
     return mobs, index
+
+
+def map_counts(counts):
+    return ";".join("%d,%d" % (int(mp), round(n)) for mp, n in sorted(counts.items(), key=lambda kv: int(kv[0])))
 
 
 def lua_str(s):
@@ -174,7 +202,8 @@ def write(shared, mobs, index):
 
 def main(argv):
     shared = json.loads(get("data/shared.json"))
-    mobs, index = reduce(shared)
+    beta = beta_geography(json.loads(get("data/imports/blackthornes-mit.json")), json.loads(get("data/loot-resets.json"))["mobs"])
+    mobs, index = reduce(shared, beta)
     if argv[:1] == ["stats"]:
         print("mobs %d, items %d" % (len(mobs), len(index)))
         return

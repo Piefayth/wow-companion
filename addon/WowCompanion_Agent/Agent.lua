@@ -179,6 +179,19 @@ local function contextSet()
 	WowCompanionAgentDB.contextSize = WowCompanionAgentDB.contextSize or {}
 	return WowCompanionAgentDB.contextSize
 end
+local ENGINE_LABELS = { claude = "Claude", agy = "Gemini", codex = "Codex" }
+local function engineOf(slot)
+	local settings = WC.Link and WC.Link.Settings and WC.Link.Settings()
+	local wire = WC.Conversations and WC.Conversations.Wire(slot) or "main"
+	local e = settings and (settings["agent_cli_" .. wire] or settings["agent_engine_" .. wire])
+	if type(e) == "string" and e ~= "" then return e end
+	return "claude"
+end
+local function engineLabel(slot)
+	local e = engineOf(slot)
+	return ENGINE_LABELS[e] or (e:sub(1, 1):upper() .. e:sub(2))
+end
+local quotas, quotaAt = {}, 0
 local function paintConversations()
 	local frame = logWindow
 	if not (frame and frame.convButtons) then return end
@@ -203,21 +216,20 @@ local function paintConversations()
 		button.Paint(slotLabel(key), word)
 		if button.selected then button.selected:SetShown(key == viewSlot) end
 	end
-	-- the open conversation's context, in the strip under the chat at the
-	-- left, opposite the legend (Jobs.lua), in its font, flush with the chat
-	-- well's border; a Chat tab part (Window.lua)
-	if not frame.contextText then
-		frame.contextText = frame:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
-		-- on the legend's words' line, in their size, in the strip's middle with them
-		frame.contextText:SetPoint("LEFT", frame, "BOTTOMLEFT", WC.Style.HEAD_PAD + 6,
-			WC.Window.FOOT_MID + WC.Style.Line(WC.Style.SIZE.row))
-		frame.contextText:SetShown((frame.currentTab or 1) == 1)
-		table.insert(frame.chatParts, frame.contextText)
+	local engine = engineOf(viewSlot)
+	local quota = quotas[viewSlot]
+	if quota and (quota.engine ~= engine or time() - quotaAt > 300) then quota = nil end
+	local context = quota and quota.context
+	local tokens, window = quota and quota.tokens, quota and quota.window
+	if engine == "claude" then
+		local c = contextSet()[viewSlot]
+		if c and c.window and c.tokens then
+			tokens, window = c.tokens, c.window
+			context = math.max(0, 100 - math.floor(tokens / window * 100 + 0.5))
+		end
 	end
-	-- (a compaction running shows in the chat's waiting line, Jobs.lua)
-	local context = contextSet()[viewSlot]
-	frame.contextText:SetText(context and context.tokens and ("|cffb0b0b0Context %d%%|r"):format(
-		math.floor(context.tokens / context.window * 100 + 0.5)) or "")
+	frame.usageMeters:Paint(context, quota and quota.five, quota and quota.week, tokens, window,
+		quota and quota.fiveReset, quota and quota.weekReset, engine == "agy")
 	-- each message's panel, with its Cancel and Send now (Jobs.lua)
 	if WC.Jobs then WC.Jobs.Refresh() end
 end
@@ -299,11 +311,13 @@ function WowCompanion_ViewSlot() return viewSlot end
 
 function WowCompanion_SetConversation(slot)
 	viewSlot = slot or ""
+	local frame = logFrame()
+	frame.selectAsk(viewSlot)
 	setUnread(viewSlot, false)
 	-- the button follows the view: each conversation shows its own offer
 	WC.Offer.Show()
 	if renderPending then renderPending() end
-	logFrame().messages:Clear()
+	frame.messages:Clear()
 	replayLog()
 	paintConversations()
 end
@@ -391,6 +405,7 @@ function handlers.context(inbox)
 	local slot = inbox.slot or ""
 	local was = contextSet()[slot] or {}
 	if inbox.fresh then
+		if quotas[slot] then quotas[slot].context = nil end
 		WC.Companion.clear(slot)
 		contextSet()[slot] = was.window and { tokens = 0, window = was.window } or nil
 	elseif inbox.compacting then
@@ -402,6 +417,13 @@ function handlers.context(inbox)
 	end
 	paintConversations()
 	return "context"
+end
+
+function handlers.usage(inbox)
+	quotas, quotaAt = {}, time()
+	for _, row in ipairs(inbox.rows or {}) do quotas[row.slot] = row end
+	paintConversations()
+	return "usage"
 end
 
 -- The PC read a press (Send now): the window stops drawing it again.
@@ -573,4 +595,7 @@ WC.Companion = {
 	clear = function(slot) clearConversation(slot) end,
 	-- a compaction is running in the conversation (the `context` message)
 	compacting = function(slot) local c = contextSet()[slot or ""] return c and c.compacting or false end,
+	-- which engine is configured for a conversation ("claude", "agy", "codex", ...; default "claude")
+	engine = engineOf,
+	engineLabel = engineLabel,
 }

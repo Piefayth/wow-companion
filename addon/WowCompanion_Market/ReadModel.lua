@@ -54,6 +54,20 @@
 local R = {}
 WC.ReadModel = R
 
+-- Cheapest first. Stock excludes the player's units; cost covers only what can actually be filled.
+function R.CommodityOrder(rows, wanted, limit)
+	local stock, cost, reach = 0, 0, 0
+	for i, r in ipairs(rows) do
+		if limit and r.each > limit then break end
+		if not r.mine then
+			local take = math.min(r.units, wanted - stock)
+			if take > 0 then cost, reach = cost + take * r.each, i end
+			stock = stock + r.units
+		end
+	end
+	return stock, cost, reach
+end
+
 -- a look asks for the rest of its rows batch by batch, each only while the throttle is ready, until
 -- the house has sent them all; when another query of ours waits (a look, a browse) it ends at the
 -- batch it has read and that one goes out (six batches at most had cut a deep ladder short whatever
@@ -119,6 +133,9 @@ function R.New(g)
 	end
 
 	local pump
+	local function superseded(o)
+		return o and o.look and (not looking[o.look] or looking[o.look].sent ~= o)
+	end
 	-- a look read is the item's look (Fresh, Live), and the bus says AH_LOOK. A look of an item none is
 	-- held for is the item's at each batch, so a page fills batch by batch; one asked again over a look
 	-- held stands aside until it ends, the one held shown whole meanwhile (a page shrank to one batch and
@@ -164,6 +181,7 @@ function R.New(g)
 		g.after(R.ANSWER, function()
 			if out ~= o or o.token ~= token then return end
 			out = nil
+			if superseded(o) then return pump() end
 			if o.look then
 				local w = looking[o.look]
 				local l = w and w.l
@@ -187,6 +205,7 @@ function R.New(g)
 
 	function pump()
 		if not g.house() or not g.ah.IsThrottledMessageSystemReady() then return end
+		if out and out.more and superseded(out) then out = nil end
 		-- a browse with a newer one waiting ends at the batch it has read (the place it was asked for
 		-- was left), and the newer goes out
 		if out and out.browse and out.more and nextBrowse then
@@ -206,7 +225,7 @@ function R.New(g)
 		if as then
 			local w = looking[as]
 			out = { look = as, item = w.item, key = w.key }
-			w.sent = true
+			w.sent = out
 			g.ah.SendSearchQuery(w.key, { { sortOrder = g.order.Price, reverseSort = false } }, true)
 			return sent()
 		end
@@ -236,18 +255,8 @@ function R.New(g)
 	-- item's bare key, kept as its ID
 	local AGENT = "the house is asked by our pages alone: agent code asks with `strip --look`"
 	local function agents() return g.agent ~= nil and g.agent() end
-	function m.Look(id, onDone, key)
-		if agents() then return onDone("LOOK refused: " .. AGENT) end
-		if not g.house() then return onDone("LOOK closed: open the auction house first.") end
-		-- asked by its ID alone it is kept as its ID, whatever key the game makes for it: MakeItemKey gives
-		-- the item's own level once the game holds its data (12223: 5) and 0 before, and a key of level 0 the
-		-- house did not answer (2026-12-06: after a restart `strip --look` ended unanswered for items not
-		-- yet loaded, and read ones were kept as "12223:5:0", where no read by ID found them): so the key is
-		-- made once the item's data is in (g.loaded)
-		local as = key and R.As(key) or id
-		local w = looking[as]
-		if w then return table.insert(w.onDone, onDone) end
-		w = { item = id, key = key, onDone = { onDone } }
+	local function request(id, key, as, callbacks)
+		local w = { item = id, key = key, onDone = callbacks }
 		looking[as] = w
 		local function wait()
 			g.after(R.WAIT, function()
@@ -269,6 +278,20 @@ function R.New(g)
 		waiting[#waiting + 1] = as
 		wait()
 		pump()
+	end
+
+	function m.Look(id, onDone, key)
+		if agents() then return onDone("LOOK refused: " .. AGENT) end
+		if not g.house() then return onDone("LOOK closed: open the auction house first.") end
+		-- asked by its ID alone it is kept as its ID, whatever key the game makes for it: MakeItemKey gives
+		-- the item's own level once the game holds its data (12223: 5) and 0 before, and a key of level 0 the
+		-- house did not answer (2026-12-06: after a restart `strip --look` ended unanswered for items not
+		-- yet loaded, and read ones were kept as "12223:5:0", where no read by ID found them): so the key is
+		-- made once the item's data is in (g.loaded)
+		local as = key and R.As(key) or id
+		local w = looking[as]
+		if w then return table.insert(w.onDone, onDone) end
+		return request(id, key, as, {onDone})
 	end
 
 	-- several items looked at, then onDone(text): for each, what our reads hold of it (Live), after why
@@ -452,17 +475,20 @@ function R.New(g)
 	-- whether a look of it is being read now (sent, not yet ended)
 	function m.Looking(as)
 		local w = looking[as]
-		return w ~= nil and w.sent == true
+		return w ~= nil and w.sent ~= nil
 	end
 
-	-- a look is no longer what the house holds once a purchase, post or cancel of ours changed it: it
-	-- is dropped, and the page showing it asks again (a bought listing stood on the Buy page for a
-	-- minute, and a second press on it was answered "gone", 2026-12-05)
+	-- Neither a cached book nor an outstanding read predating a changed order can price its successor.
 	function m.Stale(id)
 		if not g.house() then return end
 		local looks = g.looks(g.house())
 		for as, l in pairs(looks) do
 			if as == id or type(l) == "table" and l.id == id then looks[as] = nil end
+		end
+		if out and out.item == id and out.look and not superseded(out) then
+			local as, w = out.look, looking[out.look]
+			-- Retain subscribers. Drain the old wire response before sending their new query.
+			request(id, w.key, as, w.onDone)
 		end
 	end
 	-- the newest look (as: an item ID, or a version's R.As) at the house open within `seconds` (default 180)
@@ -493,20 +519,29 @@ function R.New(g)
 	local function readLook(event, a)
 		local id, l
 		local h = g.house()
+		if superseded(out) and out.item == (type(a) == "table" and a.itemID or a) then
+			out = nil
+			return pump()
+		end
 		if event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED" then
 			id = a
 			if not (out and out.look and out.item == id) then return end
 			out.commodity = true
 			l = { id = id, house = h, at = g.now(), commodity = true, rows = {},
 				total = g.ah.GetCommoditySearchResultsQuantity(id) or 0 }
+			local function add(r, units, mine)
+				if units == 0 then return end
+				local last = l.rows[#l.rows]
+				if last and last.each == r.unitPrice and last.mine == mine then last.units = last.units + units
+				else l.rows[#l.rows + 1] = { each = r.unitPrice, units = units, mine = mine,
+					owner = r.owners and r.owners[1], owners = r.totalNumberOfOwners } end
+			end
 			for i = 1, g.ah.GetNumCommoditySearchResults(id) do
 				local r = g.ah.GetCommoditySearchResultInfo(id, i)
 				if r and r.unitPrice then
-					local last = l.rows[#l.rows]
-					local mine = (r.numOwnerItems or 0) > 0 or r.containsOwnerItem or false
-					if last and last.each == r.unitPrice and last.mine == mine then last.units = last.units + r.quantity
-					else l.rows[#l.rows + 1] = { each = r.unitPrice, units = r.quantity, mine = mine,
-						owner = r.owners and r.owners[1], owners = r.totalNumberOfOwners } end
+					local own = r.numOwnerItems or 0
+					add(r, r.quantity - own, false)
+					add(r, own, true)
 				end
 			end
 			l.full = g.ah.HasFullCommoditySearchResults(id)

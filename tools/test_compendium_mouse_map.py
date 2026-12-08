@@ -1,0 +1,123 @@
+"""Compendium map pointer: exercise the real installed handlers on deterministic frame fixtures."""
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_checklist_window import setup
+
+if __name__ == "__main__":
+    lua, _ = setup(17, plant=True)
+    lua.execute(r"""
+local C, p = HarvestChecklist, BOOKPAGE
+local u, n, stores = C.BookUI, C.BookNav, C.BookStores()
+local e = stores.ease
+MOUSE = true
+p:Show(); p.scripts.OnShow(p)
+C.BookMode(1)
+for i=1,100 do p.scripts.OnUpdate(p, 0.6) end
+local x, y = 100, 120
+local m = u.mini
+GetCursorPosition = function() return x, 300-y end
+m.IsMouseOver = function() return true end
+p.pad.triangle()
+assert(n:Top().place.kind == "map" and m:GetScript("OnUpdate"), "stationary pointer on map activation")
+local function fire(ev,arg) local f=m:GetScript(ev); assert(f, ev); f(m,arg) end
+local function eq(a,b) return math.abs(a-b)<0.00001 end
+local function world()
+    local f=u.shownOn; return (x-u.ox)*f.m.w/f.CW,(y-u.oy)*f.m.h/f.CH
+end
+-- Centre the map in both dimensions, then use deliberately nonmatching map and art aspects.
+local ent=n:Top()
+local s=e.cur
+s.layer.layerHeight=s.layer.layerWidth*0.85
+ent.camera={x=s.m.w/2,y=s.m.h/2,px=3*s.VW/s.m.w}
+u.drawMapPlace(ent)
+local wx,wy=world()
+fire("OnMouseWheel",1)
+local ax,ay=world()
+assert(eq(ax,wx) and eq(ay,wy),"zoom moved the world point under the pointer")
+fire("OnMouseDown","LeftButton"); fire("OnDragStart")
+x,y=x+17,y+13; fire("OnUpdate")
+ax,ay=world()
+assert(eq(ax,wx) and eq(ay,wy),"pan not tracking before release")
+fire("OnDragStop"); fire("OnMouseUp","LeftButton")
+assert(n:Top()==ent,"drag release activated a pin")
+x,y=x+12000,y+12000
+fire("OnDragStart"); x,y=x-13000,y-13000; fire("OnUpdate"); fire("OnDragStop")
+local ox,oy=u.ox,u.oy
+u.drawMapPlace(ent)
+assert(eq(u.ox,ox) and eq(u.oy,oy),"redraw jumped at map edge")
+x,y=110,120
+local chosen={}
+local function id(npc) return {npc=npc,maps={}} end
+local a,b=id(7),id(8)
+local f=u.shownOn
+local tw,th=world()
+local function mark(obj) return {x=tw,y=th,e=obj,size=18} end
+e.marks={mark(a),mark(a),mark(b)}; u.pinShown={true,true,true}
+for i=1,3 do
+    stores.pins[i]=stores.pins[i] or u.marks:CreateTexture()
+    stores.pins[i].SetBlendMode=function(t, mode) t.blend=mode end
+end
+u.mapSet={{e=a,key="npc:7"},{e=b,key="npc:8"}}
+u.push=function(place) chosen[#chosen+1]=place.key end
+local menu
+MenuUtil={CreateContextMenu=function(owner,build)
+    menu={}
+    build(owner,{CreateButton=function(_,name,cb) menu[#menu+1]={name=name,cb=cb} end})
+end}
+fire("OnUpdate")
+assert(stores.pins[1].blend=="ADD" and stores.pins[2].blend=="ADD","hover missed top copy")
+fire("OnMouseDown","LeftButton")
+assert(stores.pins[2].colour[1]<1,"missing pressed visual")
+x=x+30; fire("OnUpdate"); x=x-30; fire("OnUpdate")
+fire("OnMouseUp","LeftButton")
+assert(not menu and #chosen==0,"leaving a pin did not cancel")
+fire("OnMouseDown","LeftButton"); fire("OnMouseUp","LeftButton")
+assert(#menu==2 and #chosen==0,"overlap did not offer two distinct records")
+u.mapSet={u.mapSet[2]}
+menu[1].cb(); assert(#chosen==0,"stale menu picked removed record")
+menu[2].cb(); assert(chosen[1]=="npc:8","menu action chose wrong record")
+e.marks={mark(b)}
+fire("OnMouseDown","LeftButton"); e.marks={mark(a)}; fire("OnMouseUp","LeftButton")
+assert(#chosen==1,"refresh retargeted a click")
+e.marks={mark(b)}
+fire("OnMouseDown","LeftButton"); fire("OnMouseUp","LeftButton")
+assert(#chosen==2 and chosen[2]=="npc:8","single pin should open immediately")
+x=x+80;fire("OnMouseDown","LeftButton");fire("OnMouseUp","LeftButton")
+assert(#chosen==2,"empty ground activated a record")
+fire("OnLeave"); assert(not m:GetScript("OnUpdate"),"map pointer ran off map")
+-- Exercise the map's local controls as controls, not via pad aliases.
+local options
+for _,frame in ipairs(FRAMES) do
+    if frame.parent==u.mapTools and frame~=u.mapGuide and frame~=u.mapHeat then options=frame end
+end
+assert(options and options.scripts.OnClick,"map options missing")
+options.scripts.OnClick(options)
+local cmds={}
+for _,row in ipairs(menu) do cmds[row.name]=row.cb end
+local fit=cmds[(u.mapChosen or u.mapGround) and "Fit map to selection" or "Fit map"]
+assert(fit and cmds["Find unwalked ground"],"local commands missing")
+fit(); assert(not ent.camera,"fit did not return to framed selection")
+local heat=u.heat
+u.mapHeat.scripts.OnClick(u.mapHeat); assert(u.heat~=heat,"local heat button did not toggle")
+-- This fixture has a map-pin provider; with neither pins nor navigation the guide is intentionally absent.
+local oldHas,oldUse=WC.Has,WC.Use
+WC.Has=function(cap,method) return cap=="pins" and (method=="set" or method=="clear") or oldHas(cap,method) end
+WC.Use=function(cap) if cap=="pins" then return {set=function() end,clear=function() end} end return oldUse(cap) end
+-- A loaded map with unwalked cells; guide is tested independently of asynchronous journal indexing.
+C.Ready=function() return true end
+C.Clear=function() return {} end
+cmds["Find unwalked ground"]()
+assert(u.mapGround,"ground not found"); assert(u.mapGuide:IsShown(),"ground without local guide")
+local key=("ground:%d:%d"):format(ent.place.map,u.mapGround.cell)
+local guide=u.mapGuide
+local function clickGuide()
+    guide.scripts.OnMouseDown(guide,"LeftButton"); guide.scripts.OnMouseUp(guide,"LeftButton"); guide.scripts.OnClick(guide)
+end
+clickGuide(); assert(WC.Aim.Holds("compendium",key),"local guide did not aim at selected ground")
+clickGuide(); assert(not WC.Aim.Holds("compendium",key),"local guide did not stop")
+MOUSE=false
+u.drawMapPlace(ent)
+assert(not u.mapTools:IsShown(),"mouse toolbar shown in pad mode")
+""")
+    print("Map pointer: activation, anchored zoom, moving drag, edge/redraw, hover, press cancellation, overlaps, stale/single/blank targets and pad mode passed.")
