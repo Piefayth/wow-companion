@@ -281,30 +281,42 @@ local TELEPORTS = {
 	{ spell = 3562,  name = "Teleport: Ironforge", place = "Ironforge",  cast = 10, reagent = 17031 },
 	{ spell = 3565,  name = "Teleport: Darnassus", place = "Darnassus",  cast = 10, reagent = 17031 },
 }
-local function spellReady(id)
-	if not (IsSpellKnown and IsSpellKnown(id)) then return false end
+local function spellWait(id)
+	if not (IsSpellKnown and IsSpellKnown(id)) then return nil end
+	local now = GetTime()
 	if C_Spell and C_Spell.GetSpellCooldown then
 		local info = C_Spell.GetSpellCooldown(id)
-		return not info or not info.startTime or info.startTime == 0 or (info.duration or 0) <= 2
+		if not info or not info.startTime or info.startTime == 0 or (info.duration or 0) <= 2 then return 0 end
+		return math.max(0, info.startTime + info.duration - now)
 	end
 	if GetSpellCooldown then
 		local start, dur = GetSpellCooldown(id)
-		return not start or start == 0 or (dur or 0) <= 2
+		if not start or start == 0 or (dur or 0) <= 2 then return 0 end
+		return math.max(0, start + dur - now)
 	end
-	return true
+	return 0
 end
 local function itemCount(id)
 	if C_Item and C_Item.GetItemCount then return C_Item.GetItemCount(id) or 0 end
 	if GetItemCount then return GetItemCount(id) or 0 end
 	return 0
 end
-local function itemReady(id)
-	if itemCount(id) < 1 then return false end
+local function itemWait(id)
+	if itemCount(id) < 1 then return nil end
 	if C_Container and C_Container.GetItemCooldown then
 		local start, dur = C_Container.GetItemCooldown(id)
-		return not start or start == 0 or (dur or 0) <= 2
+		if not start or start == 0 or (dur or 0) <= 2 then return 0 end
+		return math.max(0, start + dur - GetTime())
 	end
-	return true
+	return 0
+end
+local function formatWait(sec)
+	sec = math.ceil(sec)
+	if sec >= 60 then
+		local m, s = math.floor(sec / 60), sec % 60
+		return s > 0 and ("%dm %ds"):format(m, s) or ("%dm"):format(m)
+	end
+	return ("%ds"):format(sec)
 end
 local function bindPlace(T, side)
 	local loc = GetBindLocation and GetBindLocation()
@@ -321,19 +333,22 @@ local function availableJumps(T)
 	local side = faction == "Alliance" and "A" or faction == "Horde" and "H" or nil
 	local inn = bindPlace(T, side)
 	if inn then
-		if itemReady(6948) then
-			out[#out + 1] = { name = "Hearthstone", cast = 10, c = inn.c, x = inn.x, y = inn.y, z = inn.z }
+		local hw = itemWait(6948)
+		if hw then
+			out[#out + 1] = { name = "Hearthstone", cast = 10, ready = hw, c = inn.c, x = inn.x, y = inn.y, z = inn.z }
 		end
-		if spellReady(556) then
-			out[#out + 1] = { name = "Astral Recall", cast = 10, c = inn.c, x = inn.x, y = inn.y, z = inn.z }
+		local aw = spellWait(556)
+		if aw then
+			out[#out + 1] = { name = "Astral Recall", cast = 10, ready = aw, c = inn.c, x = inn.x, y = inn.y, z = inn.z }
 		end
 	end
 	if T.ResolvePlace then
 		for _, tp in ipairs(TELEPORTS) do
-			if spellReady(tp.spell) and (not tp.reagent or itemCount(tp.reagent) > 0) then
+			local tw = (not tp.reagent or itemCount(tp.reagent) > 0) and spellWait(tp.spell)
+			if tw then
 				local p = T.ResolvePlace(tp.place, side) or (tp.spell == 18960 and T.ResolvePlace("Moonglade", side))
 				if p then
-					out[#out + 1] = { name = tp.name, cast = tp.cast, c = p.c, x = p.x, y = p.y, z = p.z }
+					out[#out + 1] = { name = tp.name, cast = tp.cast, ready = tw, c = p.c, x = p.x, y = p.y, z = p.z }
 				end
 			end
 		end
@@ -486,7 +501,9 @@ local function wayOf(legs, cont, now, pace)
 			l.yards, l.swim = yards, swim
 		elseif not way.text then
 			way.text = DOING[l.kind]:format(l.name or "")
-			if l.kind == "ride" and l.to.name then
+			if l.kind == "jump" and l.wait and l.wait > 0 then
+				way.text = ("wait %s; %s"):format(formatWait(l.wait), way.text)
+			elseif l.kind == "ride" and l.to.name then
 				way.text = "wait; board " .. WC.Travel.Data.transports[l.transport].vessel .. " to " .. l.to.name
 				way.crossing = "If aboard, leave when docked at " .. l.to.name
 			end

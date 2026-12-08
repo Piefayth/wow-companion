@@ -105,7 +105,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					local f = fl and fl[b.node]
 					local t = math.min(a.c == b.c and straight(a,b) or math.huge,
 						f and f.seconds or math.huge, a.transport and a.transport == b.transport and 0 or math.huge,
-						i == 1 and b.jump and (b.jump.cast or 10) or math.huge)
+						i == 1 and b.jump and ((b.jump.ready or 0) + (b.jump.cast or 10)) or math.huge)
 					if best + t < (h[i] or math.huge) then h[i] = best + t end
 				end
 			end
@@ -246,8 +246,9 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					if s == 1 then
 						for j, p in ipairs(places) do
 							if p.jump and h[j] then
+								local wait = p.jump.ready or 0
 								local cast = p.jump.cast or 10
-								reach(j, t + cast, { kind = "jump", from = 1, name = p.jump.name, seconds = cast })
+								reach(j, t + wait + cast, { kind = "jump", from = 1, name = p.jump.name, seconds = wait + cast, wait = wait > 0 and wait or nil })
 							end
 						end
 					end
