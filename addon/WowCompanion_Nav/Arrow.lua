@@ -1204,11 +1204,12 @@ steer = function(a, urgent)
 			if way.sighted and way.sightX and ((n - way.sightX) ^ 2 + (w - way.sightY) ^ 2) <= SIGHT_HOLD * SIGHT_HOLD then return end
 			way.sighted = nil
 			if a.replan==way then return end
+			if a.foot.sx or (IsFalling and IsFalling()) then return end
 			local nextWay = a.pending
 			local atStart=x==n and y==w and way.startX==n and way.startY==w and way.startO==here.o
 			-- A local miss asks for a replacement; it doesn't disprove the itinerary
 			-- at the next position. Only target() can put its needle back on screen.
-			if not nextWay and way.x and not atStart and not a.foot.sx and not (IsFalling and IsFalling()) then
+			if not nextWay and way.x and not atStart then
 				a.search,a.continue,a.compare,a.challenge=nil,nil,nil,nil
 				a.replan=way
 				a.paint,way.drawn,way.mapK,way.line=nil,nil,nil,nil
