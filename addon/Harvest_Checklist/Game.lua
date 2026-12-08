@@ -187,6 +187,21 @@ function R.ItemQuality(id) return num((ask(C_Item.GetItemQualityByID, id))) end
 function R.ItemIcon(id) return known((ask(C_Item.GetItemIconByID, id))) end
 -- the item's type, as GetItemInfoInstant's second answer ("Consumable", "Trade Goods"...)
 function R.ItemType(id) return str((select(2, ask(C_Item.GetItemInfoInstant, id)))) end
+-- an item's essentials as the game gives them, for a recipe's Makes line: { type, sub (its subtype:
+-- "Leather"), slot (its equip slot's name: "Hands"), level (the level it needs), bind (C_Item's
+-- bindType), known (the client has the item at all) }; each part nil while hidden or not yet sent
+function R.ItemBasics(id)
+	local out = {}
+	local got, itemType, sub, loc = ask(C_Item.GetItemInfoInstant, id)
+	out.known = num(got) ~= nil
+	out.type, out.sub = str(itemType), str(sub)
+	out.slot = R.GameText(str(loc))
+	local name, _, _, _, minLevel, _, _, _, _, _, _, _, _, bindType = ask(C_Item.GetItemInfo, id)
+	if str(name) then out.level, out.bind = num(minLevel), num(bindType) end
+	return out
+end
+-- a spell's description as the game words it (an enchant's effect), nil when it gives none
+function R.SpellDescription(id) return str((ask(C_Spell.GetSpellDescription, id))) end
 -- the game asked for the item's data (ITEM_DATA_LOAD_RESULT tells when it comes)
 function R.LoadItem(id) ask(C_Item.RequestLoadItemDataByID, id) end
 -- Where the character's own of an item are, the one answer every page gives (the item page's Yours,

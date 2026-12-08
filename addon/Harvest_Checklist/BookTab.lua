@@ -396,8 +396,83 @@ function UI.litStop()
 	if WC.Mouse() then return UI.pickAt end
 	return UI.sel
 end
+-- A recipe's preview (M.recipePeek; player/research/profession-catalog-design-2026-12-08.md, 2):
+-- no label/value pairs (those stacked at the narrowest width), each line one short phrase. The
+-- head: the product's picture (32) and the name in gold, its run and skill under it; the presence
+-- sentence in slate; small gold captions over their lines (parchment, in a little); the total. What
+-- the height cannot hold comes off the bottom, a caption never left without a line under it, and the
+-- cue to the record stays at the foot. One pool of words on the preview, laid again at every draw
+UI.PEEK_CUE = "Open recipe for full details"
+UI.peekLines = {}
+function UI.hidePeek()
+	for _, f in ipairs(UI.peekLines) do f:Hide() end
+	if UI.peekIcon then S.Icon(UI.preview, UI.peekIcon, nil) end
+end
+function UI.drawPeek(peek, y)
+	local PADX, GAP, ICON, INDENT = 8, 6, 32, 8
+	local W = UI.preview:GetWidth() - 8
+	local x0, room = 4 + PADX, math.max(1, W - 2 * PADX)
+	local used = 0
+	local function line(face, text, color, x, top, w)
+		used = used + 1
+		local f = UI.peekLines[used]
+		if not f then
+			f = UI.preview:CreateFontString(nil, "OVERLAY", S.FONT[face])
+			f:SetJustifyH("LEFT")
+			f:SetWordWrap(true)
+			UI.peekLines[used] = f
+		end
+		f:SetFontObject(S.FONT[face])
+		f:SetWidth(w)
+		f:SetText(text)
+		f:SetTextColor(color[1], color[2], color[3])
+		f:ClearAllPoints()
+		f:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", x, top)
+		f:Show()
+		return UI.measureText(face, text, w)
+	end
+	-- the head, always
+	UI.peekIcon = UI.peekIcon or UI.preview:CreateTexture(nil, "ARTWORK")
+	S.Icon(UI.preview, UI.peekIcon, peek.icon, false, ICON)
+	UI.peekIcon:ClearAllPoints()
+	UI.peekIcon:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", x0, y - 2)
+	local tx, tw = x0 + ICON + 8, math.max(1, room - ICON - 8)
+	local h = line("row", peek.name, S.GOLD, tx, y - 2, tw)
+	h = h + 2 + line("caption", peek.sub, S.PARCHMENT, tx, y - 4 - h, tw)
+	y = y - math.max(ICON + 2, h + 4) - GAP
+	-- the rest in order of importance, each block whole or with what lines fit under its caption
+	local blocks = {}
+	if peek.presence then blocks[#blocks + 1] = { lines = { peek.presence }, color = UI.UNSEEN } end
+	for _, p in ipairs(peek.parts) do blocks[#blocks + 1] = { caption = p.caption, lines = p.lines } end
+	if peek.total then blocks[#blocks + 1] = { lines = { peek.total } } end
+	local cueH = UI.measureText("caption", UI.PEEK_CUE, room)
+	local floor = -(UI.preview:GetHeight() - 4 - cueH - GAP)
+	local cut = false
+	for _, b in ipairs(blocks) do
+		local lx, lw = b.caption and x0 + INDENT or x0, b.caption and math.max(1, room - INDENT) or room
+		local capH = b.caption and UI.measureText("caption", b.caption, room) + 1 or 0
+		local first = UI.measureText("caption", b.lines[1], lw)
+		if y - capH - first < floor then cut = true break end
+		if b.caption then
+			line("caption", b.caption, S.GOLD, x0, y, room)
+			y = y - capH
+		end
+		for _, text in ipairs(b.lines) do
+			local lh = UI.measureText("caption", text, lw)
+			if y - lh < floor then cut = true break end
+			line("caption", text, b.color or S.PARCHMENT, lx, y, lw)
+			y = y - lh - 1
+		end
+		if cut then break end
+		y = y - GAP
+	end
+	UI.peekCut = cut
+	line("caption", UI.PEEK_CUE, UI.UNSEEN, x0, y - 2, room)
+	for i = used + 1, #UI.peekLines do UI.peekLines[i]:Hide() end
+end
 local function previewContents()
 	UI.previewSubject = nil
+	UI.hidePeek()
 	local it = UI.items[UI.stops[UI.litStop()] or 0]
 	local top = nav:Top()
 	-- Preview the same recipe from its profession, search, or an item's recipe links.
@@ -408,18 +483,12 @@ local function previewContents()
 		UI.chartShown, UI.previewChartable = nil, false
 		if UI.previewRule then UI.previewRule:Hide() end
 		for _, f in ipairs(UI.facts) do f:Hide() end
-		local rows = { { it.name, R.SkillLineName(C.ProfessionSpells[spell]) or "Recipe" }, more = "Open recipe for full details" }
-		-- the recipe page's Learn it, Make it and Makes, a note's words on a line of their own; How we
-		-- know is the page's door, not the peek's
-		for _, section in ipairs(M.recipeSections(spell)) do
-			if not section.how then
-				rows[#rows + 1] = { "|cffffd100" .. section.label .. "|r", section.right or "" }
-				for _, r in ipairs(section.rows) do rows[#rows + 1] = { r.note or r.name, r.note and "" or r.right } end
-			end
-		end
-		UI.factRows(rows, -4)
+		UI.factRows({}, -4)
+		UI.peekSpell = spell
+		UI.drawPeek(M.recipePeek(spell), -4)
 		return
 	end
+	UI.peekSpell = nil
 	if top.place.kind == "chart" then MK.priceVisit(top) end
 	local item = Src.Market() and UI.previewItem(it, top)
 	local q = MK.visit
@@ -2059,18 +2128,22 @@ bs.subjectRow = subjectRow
 -- (FX.search) and draws Home, the cursor staying on the box; circle then clears them.
 FX.box = S.FieldBox("WowCompanionFindBox")
 FX.box:SetMaxLetters(60)
+-- what the box writes into: Home's search (FX.search), or a list's own (a profession's catalog: its
+-- row's key, its words, and what takes them)
+FX.HOME = { key = "home:find", get = function() return FX.want or FX.query end, set = function(text) FX.search(text) end }
+FX.target = FX.HOME
 function FX.done(keep)
 	if not FX.typing then return end
 	FX.typing = false
 	local text = FX.box:GetText()
 	FX.box:ClearFocus()
 	FX.box:Hide()
-	FX.search(keep and text or "")
+	FX.target.set(keep and text or "")
 	if bs.page and bs.page:IsVisible() then draw() end
 end
 FX.box:SetScript("OnTextChanged", function(self)
 	if not FX.typing then return end
-	FX.search(self:GetText())
+	FX.target.set(self:GetText())
 	draw()
 end)
 FX.box:SetScript("OnEnterPressed", function() FX.done(true) end)
@@ -2081,7 +2154,7 @@ FX.box:HookScript("OnEditFocusLost", function() FX.done(true) end)
 -- box is shown (Buying's stood alone over the world when the window closed, 2026-12-05)
 FX.box:SetScript("OnUpdate", function()
 	local b = FX.boxRow
-	if not (b and b:IsVisible() and b.item and b.item.key == "home:find") then FX.done(true) end
+	if not (b and b:IsVisible() and b.item and b.item.key == FX.target.key) then FX.done(true) end
 end)
 Src.OnKeyboardClosed(function(served) if served == FX.box then FX.done(true) end end)
 -- circle at Home with words asked: the words cleared, Home's own rows back
@@ -2089,9 +2162,10 @@ function FX.clear()
 	FX.search("")
 	if bs.page and bs.page:IsVisible() then draw() end
 end
--- cross (a click) on the search row b: the box over it, typing
-function FX.type(b)
+-- cross (a click) on the search row b: the box over it, typing into target (Home's search when none)
+function FX.type(b, target)
 	if not FX.canType() or FX.typing then return end
+	FX.target = target or FX.HOME
 	local w = window()
 	local box = FX.box
 	if w then
@@ -2102,10 +2176,11 @@ function FX.type(b)
 	box:Over(b, b.name, 36)
 	FX.boxRow = b
 	FX.typing = true
-	box:SetText(FX.want or FX.query)
+	local words = FX.target.get() or ""
+	box:SetText(words)
 	box:Show()
 	box:SetFocus()
-	box:SetCursorPosition(#(FX.want or FX.query))
+	box:SetCursorPosition(#words)
 end
 
 
@@ -2259,7 +2334,7 @@ function UI.makeMouseControls()
 	end)
 	UI.heatControl:SetPoint("RIGHT",-24,0)
 	UI.clearFind=small(UI.content,nil,"common-search-clearbutton","Clear search",function()
-		if FX.typing then FX.box:SetText("") else FX.clear() end
+		if FX.typing then FX.box:SetText("") elseif UI.clearFor then UI.clearFor() end
 	end)
 	UI.clearFind:Hide()
 	-- Keep the secure click target off the scroll rows and page: clip under UIParent
@@ -2328,13 +2403,14 @@ function UI.attachRowActions()
 	local field,action
 	if WC.Mouse() then
 		for _,b in pairs(UI.painted) do
-			if b.item.box and FX.asked() then field=b elseif b.item.secure then action=b end
+			if b.item.box and b.item.asked then field=b elseif b.item.secure then action=b end
 		end
 	end
 	local x=UI.clearFind
 	local old=x:GetParent()
 	if old.field and old~=field then old.field:SetLens(true) end
 	if field then field.field:SetLens(false) end
+	UI.clearFor=field and field.item.clear or nil
 	if field then
 		if old~=field then x:SetParent(field); x:ClearAllPoints(); x:SetPoint("RIGHT",-4,0) end
 		x:Show()
@@ -2878,8 +2954,9 @@ do
 				if not it.box or FX.canType() then out[1] = { "PAD1", it.actWords or "Open" } end
 			elseif it and it.go then out[1] = { "PAD1", M.name(it.go) } end
 			local under = nav:Under()
-			out[#out + 1] = { "PAD2", under and M.name(under.place) or (FX.asked() and "Clear") or "Close",
-				shown = under ~= nil or not FX.asked() }
+			local clears = UI.model and UI.model.clear
+			out[#out + 1] = { "PAD2", (clears and "Clear") or under and M.name(under.place) or (FX.asked() and "Clear") or "Close",
+				shown = clears ~= nil or under ~= nil or not FX.asked() }
 			if UI.model and UI.model.chips then out[#out + 1] = { "DIRPADHORIZONTAL", "Kind", shown = true }
 			elseif UI.previewChartable then out[#out + 1] = { "DIRPADHORIZONTAL", UI.previewMap and "Prices" or "Map" } end
 			if nav:Top().place.kind ~= "home" then out[#out + 1] = { "PAD4", "Map" } end
@@ -2889,7 +2966,7 @@ do
 	}
 	-- circle pops while there is a place under the top; at Home it clears the words asked, else it is
 	-- the window's own
-	local function setCircle() p.pad.circle = (nav:Depth() > 1 and UI.pop) or (FX.asked() and FX.clear) or nil end
+	local function setCircle() p.pad.circle = (UI.model and UI.model.clear) or (nav:Depth() > 1 and UI.pop) or (FX.asked() and FX.clear) or nil end
 	-- while shown: the arrow and the map's framing as the player moves and turns (E.follow); the page again when a record of what it
 	-- shows came, the player's map changed, a row's distance would read differently, places it waits
 	-- on were found, or the page was sized; the work in the background's slice (UI.pageWork)

@@ -10,6 +10,11 @@ skill line, from the client's tables) is the lesson's spell's own line. Held to:
      rogue's Blind, needing Poisons, is no profession spell and not in the map)
   2. our own records, where the player's journal is here (tools/harvest.py): how many of our
      recorded lessons the map tells a profession of (said, nothing to hold: the map is the one word)
+  3. the catalog's groups and skills (player/research/profession-catalog-design-2026-12-08.md): the
+     skill a recipe needs from its lesson's rank or its pattern, never MinSkillLineRank (Rugged Armor
+     Kit 225, Turtle Scale Breastplate 185, Wicked Leather Gauntlets 235); Season of Discovery's copy
+     of Turtle Scale Breastplate in its own group (2597), ordered last; Light Armor Kit, learned with
+     the profession, 1; every recipe in a group of its profession's
 """
 import os
 import re
@@ -22,8 +27,14 @@ MAP = os.path.join(ROOT, "addon", "Harvest_Checklist", "ProfessionSpells.lua")
 TRAINERS = os.path.join(ROOT, "addon", "Compendium_EGLink", "Data_trainer1.lua")
 
 
+def block(name):
+    """the generated table HarvestChecklist.<name>'s lines, { key: value text }"""
+    m = re.search(r"^HarvestChecklist\.%s = \{\n(.*?)^\}" % name, open(MAP, encoding="utf-8").read(), re.M | re.S)
+    return {int(k): v for k, v in re.findall(r"^\t\[(\d+)\] = (.*),$", m.group(1), re.M)} if m else {}
+
+
 def shipped():
-    return {int(s): int(l) for s, l in re.findall(r"^\t\[(\d+)\] = (\d+),$", open(MAP, encoding="utf-8").read(), re.M)}
+    return {s: int(l) for s, l in block("ProfessionSpells").items()}
 
 
 def lines():
@@ -72,6 +83,26 @@ def main():
         rows = [row for rec in harvest.records(chunks) if rec["kind"] == "trainer" for row in rec.get("rows") or []]
         told = sum(1 for row in rows if row.get("spell") in spells)
         print("our records: %d lessons, %d of them a profession's by the map" % (len(rows), told))
+    # 3: the catalog's groups and skills
+    group = {s: int(v) for s, v in block("RecipeGroup").items()}
+    skill = {s: int(v) for s, v in block("RecipeSkill").items()}
+    groups = block("RecipeGroups")
+    for spell, want in ((19058, 225), (10511, 185), (19049, 235), (2152, 1)):
+        if skill.get(spell) != want:
+            problems.append("recipe %d needs skill %s, the catalog says %s" % (spell, want, skill.get(spell)))
+    if group.get(439116) != 2597 or not groups.get(2597, "").startswith('{"Season of Discovery",'):
+        problems.append("Turtle Scale Breastplate's copy 439116 is in group %s (%s), not Season of Discovery's 2597"
+                        % (group.get(439116), groups.get(group.get(439116))))
+    if group.get(10511) != 2563 or not groups.get(2563, "").startswith('{"Mail Chestguards",'):
+        problems.append("Turtle Scale Breastplate is in group %s, not Mail Chestguards" % group.get(10511))
+    last = max(int(v.strip("{}").split(",")[1]) for v in groups.values())
+    if not groups[2597].endswith(",true}") or int(groups[2597].split(",")[1]) != last:
+        problems.append("Season of Discovery's group is not the last: %s" % groups[2597])
+    recipes = set(block("Recipes"))
+    stray = sorted(s for s in group if s not in recipes or group[s] not in groups)
+    if stray:
+        problems.append("grouped spells that are no recipe, or in no group named: %s" % stray[:10])
+    print("catalog: %d of %d recipes grouped, %d with the skill they need" % (len(group), len(recipes), len(skill)))
     for p in problems:
         print("FAIL", p)
     print("profession spells: %d problems" % len(problems))

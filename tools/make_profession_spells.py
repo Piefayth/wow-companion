@@ -10,6 +10,13 @@ tools/test_profession_spells.py holds it to the client's Profession table and to
 records of what each lesson needs). The taught spell's own line: for a profession's lesson the same
 line as the skill it needs (a rogue's Blind needs Poisons, its spell is Subtlety's; neither is a
 profession, so neither is here). A spell on several profession lines is left out, and said.
+
+For the profession page's catalog (player/research/profession-catalog-design-2026-12-08.md): each
+recipe's group, Blizzard's own (the client's TradeSkillCategory, named and ordered as its window
+orders them; Season of Discovery's copies one group of their own, last), each profession's icon
+(SkillLine's), and the skill a recipe needs: a trainer lesson's rank (other players' records, our
+journal), else the rank its pattern needs to be read (the item's RequiredSkillRank), else 1 for a
+recipe learned with the profession itself, else none (the row says "?"). Never SkillLineAbility's MinSkillLineRank: 1 for every Leatherworking row.
 """
 from pathlib import Path
 import re
@@ -50,6 +57,47 @@ def profession_spells():
             by.setdefault(int(r["Spell"]), set()).add(t)
     one = {s: min(ls) for s, ls in by.items() if len(ls) == 1}
     return one, sorted(s for s, ls in by.items() if len(ls) > 1)
+
+
+def recipe_groups(retained):
+    """({ spell: category }, { category: (name, order, season) }) for the recipes kept: each spell's
+    TradeSkillCategory (its first non-zero one), the category's name and Blizzard's OrderIndex;
+    Season of Discovery's copies (a top-level category ordered 9999) named so and ordered last"""
+    cats = {int(r["ID"]): r for r in gamedata.table("TradeSkillCategory")}
+    group = {}
+    for r in gamedata.table("SkillLineAbility"):
+        spell, cat = int(r["Spell"]), int(r["TradeSkillCategoryID"] or 0)
+        if spell in retained and cat and cat in cats and spell not in group:
+            group[spell] = cat
+    groups = {}
+    for cat in sorted(set(group.values())):
+        r = cats[cat]
+        season = r["ParentTradeSkillCategoryID"] in ("", "0") and "SEASON OF DISCOVERY" in r["Name_lang"].upper()
+        groups[cat] = ("Season of Discovery" if season else r["Name_lang"], 99999 if season else int(r["OrderIndex"] or 0), season)
+    return group, groups
+
+
+def recipe_skills(retained, lessons, crafts):
+    """{ spell: skill } the recipes kept need: a trainer lesson's rank (the lowest any record says),
+    else the rank the pattern teaching it needs (recipes.crafts()' learn), else 1 for one learned with
+    the profession itself (AcquireMethod 1: Light Armor Kit), else absent"""
+    out = {}
+    for spell in retained:
+        ranks = [r for r in lessons.get(spell, ()) if r > 0]
+        if ranks:
+            out[spell] = min(ranks)
+        elif crafts[str(spell)].get("learn"):
+            out[spell] = int(crafts[str(spell)]["learn"])
+        elif crafts[str(spell)].get("acquire") == "1":
+            out[spell] = 1
+    return out
+
+
+def profession_icons():
+    """{ line: icon file ID } for the professions (SkillLine's SpellIconFileID)"""
+    lines = set(profession_lines())
+    return {int(r["ID"]): int(r["SpellIconFileID"]) for r in gamedata.table("SkillLine")
+            if int(r["ID"]) in lines and (r.get("SpellIconFileID") or "0") != "0"}
 
 
 def player_casts(logs):
@@ -96,13 +144,16 @@ def main():
         rows.append("\t[%d] = %d," % (s, spells[s]))
     rows.append("}")
     # Only sightings of this spell qualify, never an observation of its product.
-    witnesses, trainers = defaultdict(set), defaultdict(set)
+    witnesses, trainers, lessons = defaultdict(set), defaultdict(set), defaultdict(set)
     for spell in player_casts((Path(game.need()) / "Logs").glob("WoWCombatLog*.txt")):
         witnesses[spell].add("Cast by a player")
     for file in Path(OUT).parent.parent.glob("Compendium_EGLink/Data_trainer[0-9]*.lua"):
-        for npc, lessons in re.findall(r'^d\[(\d+)\]="([^\\"]*)', file.read_text(encoding="utf8"), re.M):
-            for row in filter(None, lessons.split(";")):
-                spell = int(row.split(",")[0])
+        for npc, taught in re.findall(r'^d\[(\d+)\]="([^\\"]*)', file.read_text(encoding="utf8"), re.M):
+            for row in filter(None, taught.split(";")):
+                parts = row.split(",")
+                spell = int(parts[0])
+                if len(parts) > 3 and parts[2] and parts[3].isdigit():
+                    lessons[spell].add(int(parts[3]))
                 witnesses[spell].add("Trainer offered")
                 trainers[spell].add(int(npc))
     _, chunks = harvest.journal()
@@ -113,6 +164,8 @@ def main():
                     if row.get("spell"):
                         if rec["kind"] == "trainer" and rec.get("npc"):
                             trainers[int(row["spell"])].add(int(rec["npc"]))
+                        if rec["kind"] == "trainer" and isinstance(row.get("rank"), int):
+                            lessons[int(row["spell"])].add(row["rank"])
                         witnesses[int(row["spell"])].add("Trainer offered" if rec["kind"] == "trainer" else "Known by a player")
             elif rec["kind"] == "craft" and rec.get("spell"):
                 witnesses[int(rec["spell"])].add("Cast by a player")
@@ -123,7 +176,8 @@ def main():
     assert notices["product"] == "wowf"
     official = {r["spell"]: r for r in notices["recipes"]}
     teachers, retained = {}, set()
-    for key, c in sorted(recipes.crafts().items(), key=lambda pair: (pair[1]["name"], int(pair[0]))):
+    crafts = recipes.crafts()
+    for key, c in sorted(crafts.items(), key=lambda pair: (pair[1]["name"], int(pair[0]))):
         spell = int(key)
         if spell not in spells:
             continue
@@ -149,6 +203,16 @@ def main():
     for spell,r in sorted(official.items()):
         rows.append("\t[%d] = {%s}," % (spell, ",".join(json.dumps(v, ensure_ascii=False) for v in (r["date"],r.get("lesson")) if v)))
     rows.append("}")
+    group, groups = recipe_groups(retained)
+    rows.append("HarvestChecklist.RecipeGroups = {")
+    for cat, (name, order, season) in sorted(groups.items()):
+        rows.append("	[%d] = {%s,%d%s}," % (cat, json.dumps(name, ensure_ascii=False), order, ",true" if season else ""))
+    rows.append("}")
+    for key, table in (("RecipeGroup", group), ("RecipeSkill", recipe_skills(retained, lessons, crafts)),
+                       ("ProfessionIcons", profession_icons())):
+        rows.append("HarvestChecklist.%s = {" % key)
+        rows.extend("	[%d] = %d," % (k, v) for k, v in sorted(table.items()))
+        rows.append("}")
     indexes.update(RecipePatterns=teachers, RecipeTrainers={s:sorted(trainers[s]) for s in sorted(retained) if trainers.get(s)})
     for key, index in indexes.items():
         rows.append("HarvestChecklist.%s = {" % key)

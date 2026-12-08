@@ -2323,7 +2323,7 @@ do
 		if x and x.go and x.go.key == "recipe:6499" then UI.choose(i) break end
 	end
 	local cur = UI.items[UI.stops[UI.sel] or 0]
-	if not (cur and cur.go and cur.go.key == "recipe:6499" and not UI.mini:IsShown() and UI.zoneRows[1].label:GetText() == cur.name) then
+	if not (cur and cur.go and cur.go.key == "recipe:6499" and not UI.mini:IsShown() and UI.peekSpell == 6499 and UI.peekLines[1]:GetText() == cur.name) then
 		problem("item 159: the first recipe has no recipe preview")
 	end
 	MOUSE = true
@@ -2336,6 +2336,110 @@ do
 	C.BookRedraw()
 end
 while C.BookNav:Depth() > 1 do UI.pop() end
+-- A profession's page, a catalog (player/research/profession-catalog-design-2026-12-08.md): the search
+-- box first, then Blizzard's groups as plain headings (the first titling the Skill column), rows by the
+-- skill they need; Season of Discovery's copies the last run, under All recipes alone; a material's
+-- name finds the recipes that use it ("uses X"); words only All recipes answers: one row that switches
+-- the chip; circle clears the words. The preview: captions and lines, prices still arriving said so
+-- (never "not known"), nothing important cut at the narrowest width (about 190)
+do
+	local LW = 165
+	local lwName = C.Game.SkillLineName(LW) or ("Skill " .. LW)
+	local profs = M.of({ place = C.BookPlaces.list("recipes", nil, "Professions") }).items
+	local lwRow
+	for _, it in ipairs(profs) do if it.key == "line:" .. LW then lwRow = it end end
+	if not (lwRow and lwRow.right:find("^%d+ recipes?$") and lwRow.icon) then problem("Professions: Leatherworking's row says %s", tostring(lwRow and lwRow.right)) end
+	UI.push(C.BookPlaces.list("recipes", LW, lwName))
+	frames(2)
+	local ent = C.BookNav:Top()
+	local function runs()
+		local heads, bad, last = {}, nil, nil
+		for _, it in ipairs(UI.items) do
+			if it.heading then heads[#heads + 1] = it.heading last = -1
+			elseif it.key and it.key:find("^recipe:") then
+				local n = M.recipeSkill(tonumber(it.key:match("%d+"))) or math.huge
+				if last and n < last then bad = it.name end
+				last = n
+				if not (it.icon and it.cols and it.cols[1] and it.right == "") then bad = (bad or "") .. " (row " .. it.name .. ")" end
+			end
+		end
+		return heads, bad
+	end
+	local first, second = UI.items[1], UI.items[2]
+	if not (first and first.box and first.key == "recipes:find" and first.name == "Search " .. lwName) then problem("the catalog's first row is no search box: %s", tostring(first and first.name)) end
+	if not (second and second.heading and second.cols and second.cols[1] == "Skill") then problem("the catalog's first run titles no Skill column") end
+	local heads, bad = runs()
+	if #heads < 2 or bad or table.concat(heads, "|"):find("Season of Discovery", 1, true) then
+		problem("Made or taught's runs: %s (out of order: %s)", table.concat(heads, ","), tostring(bad))
+	end
+	UI.setFilter("catalog")
+	frames(1)
+	heads, bad = runs()
+	if heads[#heads] ~= "Season of Discovery" or bad then problem("All recipes' runs: %s (out of order: %s)", table.concat(heads, ","), tostring(bad)) end
+	local turtle
+	for _, it in ipairs(UI.items) do if it.key == "recipe:10511" then turtle = it end end
+	if not (turtle and turtle.cols[1] == "185" and turtle.name == "Turtle Scale Breastplate") then problem("Turtle Scale Breastplate's row: %s", tostring(turtle and turtle.cols[1])) end
+	-- a material's name: Wicked Leather Gauntlets found by it, saying so
+	local mat = C.Recipes[19049][3][1]
+	local mname = C.Claims.ItemName(mat) or C.Game.ItemName(mat)
+	if not mname then problem("Wicked Leather Gauntlets' first material has no name here")
+	else
+		ent.find = mname
+		C.BookRedraw()
+		frames(1)
+		local wicked
+		for _, it in ipairs(UI.items) do if it.key == "recipe:19049" then wicked = it end end
+		if not (wicked and wicked.cols[1] == "uses " .. mname) then problem("searching %q: Wicked Leather Gauntlets says %s", mname, tostring(wicked and wicked.cols[1])) end
+		if not (UI.model.clear and UI.items[1].asked and UI.items[1].name == mname) then problem("the catalog's words asked: no clear for circle") end
+	end
+	-- words only All recipes answers, under Made or taught: one row that switches the chip
+	local only
+	for _, spell in ipairs(C.LineRecipes[LW]) do
+		if not M.recipeWitness(spell) then
+			local q, other = C.Recipes[spell][1]:lower(), false
+			for _, s2 in ipairs(C.LineRecipes[LW]) do if M.recipeWitness(s2) and M.recipeMatch(s2, q) then other = true break end end
+			if not other then only = C.Recipes[spell][1] break end
+		end
+	end
+	UI.setFilter("all")
+	ent.find = only or ""
+	C.BookRedraw()
+	frames(1)
+	local more = UI.items[#UI.items]
+	if not (only and more and more.key == "recipes:more" and more.name:find("^%d+ more in All recipes$") and more.act) then
+		problem("searching %q under Made or taught: no row to All recipes (%s)", tostring(only), tostring(more and more.name))
+	else
+		more.act()
+		frames(1)
+		if C.BookNav:Top().filter ~= "catalog" then problem("the row to All recipes did not switch the chip") end
+	end
+	UI.model.clear()
+	frames(1)
+	if (ent.find or "") ~= "" or UI.model.clear then problem("circle did not clear the catalog's words") end
+	-- prices still arriving: said so, never "not known"
+	local ready = C.Ready
+	C.Ready = function() return false end
+	local peek = M.recipePeek(19049)
+	local mk = M.makeItSection(19049)
+	C.Ready = ready
+	local said = {}
+	for _, r in ipairs(mk.rows) do said[#said + 1] = r.note or r.right end
+	if peek.total ~= "Checking prices…" or table.concat(said, "|"):find("not known", 1, true) or not mk.rows[#mk.rows].note:find("checking prices", 1, true) then
+		problem("prices still arriving read as unknown: %s / %s", tostring(peek.total), table.concat(said, "|"))
+	end
+	-- at the narrowest preview: the head, Makes, Learn and Needs all there, the cue at the foot
+	local pw, ph = UI.preview:GetWidth(), UI.preview:GetHeight()
+	UI.preview:SetSize(198, 320)
+	UI.drawPeek(M.recipePeek(19049), -4)
+	local texts = {}
+	for _, f in ipairs(UI.peekLines) do if f.shown ~= false and f:IsShown() then texts[#texts + 1] = f:GetText() end end
+	local all = table.concat(texts, "|")
+	for _, want in ipairs({ "Wicked Leather Gauntlets", "Makes", "Learn", "Needs", UI.PEEK_CUE }) do
+		if not all:find(want, 1, true) then problem("the preview at 190 cut %q: %s", want, all) end
+	end
+	UI.preview:SetSize(pw, ph)
+	while C.BookNav:Depth() > 1 do UI.pop() end
+end
 -- our own flight map read: the master's page says where it flies (the master there, else the point by
 -- the game's name), each with its cost and the stops on the way, and how many it cannot reach; the
 -- zone's list holds what its map showed of itself (flight points with their side and whether known,

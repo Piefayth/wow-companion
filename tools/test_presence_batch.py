@@ -191,10 +191,29 @@ def main():
         local s=10621
         local function sec(spell,label) for _,x in ipairs(m.recipeSections(spell)) do if x.label==label then return x end end end
         local function notes(x) local t={} for _,r in ipairs(x.rows) do if r.note then t[#t+1]=r.note end end return table.concat(t,"|") end
-        local labels={} for _,x in ipairs(m.recipeSections(s)) do labels[#labels+1]=x.label end
+        local labels={} for _,x in ipairs(m.recipeSections(s)) do if not x.head then labels[#labels+1]=x.label end end
         assert(table.concat(labels,",")=="Learn it,Make it,Makes,How we know", table.concat(labels,","))
+        -- the head block first, as the preview's: its run, its skill, the recipe by picture and name
+        local head=m.recipeSections(s)[1]
+        assert(head.head and head.rows[1].name=="Wolfshead Helm" and head.right:find("^skill "), head.right)
         assert(notes(sec(s,"Learn it"))=="Who teaches it: not known.|No trainer has been seen offering it, and the game lists no pattern for it.", notes(sec(s,"Learn it")))
         assert(m.learnShort(s)=="teacher not known" and m.recipeRow(s).right=="teacher not known", m.learnShort(s))
+        -- the catalog's three mocks (player/research/profession-catalog-design-2026-12-08.md, 3): each
+        -- in its run at its skill; the preview's head, then Makes, Learn, Needs and the total
+        for spell,want in pairs({[19058]={"Armor Kits",225},[19049]={"Leather Gauntlets",235},[10511]={"Mail Chestguards",185}}) do
+            local p=m.recipePeek(spell)
+            assert(p.sub==("%s · skill %d"):format(want[1],want[2]), p.sub)
+            local caps={} for _,x in ipairs(p.parts) do caps[#caps+1]=x.caption end
+            assert(table.concat(caps,",")=="Makes,Learn,Needs", spell..": "..table.concat(caps,","))
+            assert(p.total and p.total:find("^Materials") or p.total=="Checking prices…", tostring(p.total))
+            assert(m.recipeRow(spell).icon and m.skillWords(spell)==tostring(want[2]))
+        end
+        local needs=m.recipePeek(19049).parts[3].lines
+        assert(needs[1]:find("^8 ") and #needs==3, table.concat(needs,"|"))
+        -- Season of Discovery's copy: its own run, no skill recorded, nobody seen with it
+        local sod=m.recipePeek(439116)
+        assert(sod.sub=="Season of Discovery · skill ?" and sod.presence=="Nobody has been seen making or teaching it.", sod.sub)
+        assert(sod.parts[1].caption=="Makes", sod.parts[1].caption)
         local latest=WC.Market.Latest
         local listed={[4304]="10,5930,1",[8368]="2,2000,1",[8146]="8,4000,1",[8343]="4,7200,1",[8172]="2,2284,1",[8345]="43,1488211,4"}
         WC.Market.Latest=function(h) return {taken=(NOW or 0)-60,items=listed} end
@@ -256,7 +275,7 @@ def main():
         assert(t.rows[#t.rows].note=="Blizzard fixed learning from this pattern on 23 Nov.", t.rows[#t.rows].note)
         local labels={} for _,x in ipairs(m.itemSections(id)) do labels[#labels+1]=x.label end
         assert(table.concat(labels,","):find("Teaches",1,true), table.concat(labels,","))
-        local learn=m.recipeSections(s)[1]
+        local learn=m.recipeSections(s)[2]
         local keys,notes={},{}
         for _,r in ipairs(learn.rows) do keys[#keys+1]=r.key if r.note then notes[#notes+1]=r.note end end
         local k=table.concat(keys,",")
@@ -265,7 +284,7 @@ def main():
         assert(table.concat(notes,"|")=="Why the two prices differ: not known.|Blizzard fixed learning from this pattern on 23 Nov.", table.concat(notes,"|"))
         assert(m.learnShort(s):find("^pattern, ") and m.learnShort(s)~="pattern, seller not known", m.learnShort(s))
         -- materials priced or said not known, the total said either way
-        local mk=m.recipeSections(s)[2]
+        local mk=m.recipeSections(s)[3]
         assert(mk.label=="Make it" and mk.rows[#mk.rows].note:find("^Materials "), mk.rows[#mk.rows].note)
     """)
     print("recipe pages: Wolfshead Helm's teacher not known and material total; Centaur Hoofwarmers' two sellers")
