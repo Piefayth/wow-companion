@@ -1208,6 +1208,18 @@ steer = function(a, urgent)
 			if a.foot.sx or (IsFalling and IsFalling()) then return end
 			local nextWay = a.pending
 			if not nextWay and not way.x then return end
+			-- Don't replan for a tiny bump/incline when still within 20 yd of the current leg.
+			if not nextWay and way.path and #way.path >= 2 then
+				local pk = way.k or 1
+				local p1, p2 = way.path[pk], way.path[math.min(pk + 1, #way.path)]
+				if p1 and p2 then
+					local dx, dy = p2.x - p1.x, p2.y - p1.y
+					local len2 = dx * dx + dy * dy
+					local t = len2 > 0 and math.max(0, math.min(1, ((n - p1.x) * dx + (w - p1.y) * dy) / len2)) or 0
+					local qx, qy = p1.x + dx * t, p1.y + dy * t
+					if (n - qx) ^ 2 + (w - qy) ^ 2 <= 400 then return end
+				end
+			end
 			local atStart=x==n and y==w and way.startX==n and way.startY==w and way.startO==here.o
 			-- A local miss asks for a replacement; it doesn't disprove the itinerary
 			-- at the next position. Only target() can put its needle back on screen.
