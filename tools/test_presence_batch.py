@@ -128,6 +128,61 @@ def main():
         c.Game.Recipe=function()return nil end;assert(not m.recipe(s))
         c.Game.Recipe=function()return {name="now loaded"} end;assert(m.recipe(s).name=="now loaded")
     """)
+    # An item page's Get it (player/research/presence-user-first-2026-12-08.md): loading says it is
+    # checking, never "No known way"; an item nobody was seen with says so, in the design's words.
+    w.execute(r"""local c=HarvestChecklist;local m=c.BookM;local I=WowCompanionItems
+        local function rows(id) local s=m.getItSection(id,m.itemWaySections(id));assert(s.label=="Get it");return s.rows end
+        local function notes(id) local t={} for _,r in ipairs(rows(id)) do if r.note then t[#t+1]=r.note end end return table.concat(t,"|") end
+        local function keys(id) local t={} for _,r in ipairs(rows(id)) do t[#t+1]=r.key end return table.concat(t,",") end
+        c.Game.Recipe=function() return nil end;m.recipes[987654]=nil -- the stub above's schematic has no reagents
+        BOOKPAGE:Show(); BOOKPAGE:GetScript("OnShow")(BOOKPAGE)
+        for _=1,400 do
+            if c.Ready() then break end
+            for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
+            local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+        end
+        assert(c.Ready(), "the journal is read")
+        -- the evidence pack not loaded: nothing answers, so checking
+        assert(notes(424242)=="Checking what is known…", notes(424242))
+        I.baked="1.60.1.71309 / 2026-12-07 21:15"
+        I.evidence="\n25\tSeen at auction\tobserved:ah=Auction listing (house 114) 2026-12-08"
+            .."\n424243\tGame data only\tclient:recipe=Recipe in client data: 424299"
+            .."\n424244\tGame data only\tclient:quest=Listed in quest 424245 reward data (not an observed offer)\n"
+        -- the journal still read: checking, whatever the pack holds
+        local ready=c.Ready;c.Ready=function() return false end
+        assert(notes(159)=="Checking what is known…" and #rows(159)==1, notes(159))
+        assert(select(1,m.itemWayShort(424242))=="")
+        c.Ready=ready
+        -- no record at all
+        assert(notes(424242)=="No known way to get one.|The game describes this item, but nobody has been seen with one, and nothing known drops, sells, rewards or makes it.", notes(424242))
+        local short,slate=m.itemWayShort(424242);assert(short=="no known source" and slate)
+        -- a recipe only listed, its product never seen
+        assert(notes(424243):find("^No known way to get one%.|The game lists a .- recipe; nobody has been seen making it%.$"), notes(424243))
+        -- a reward only listed, its quest never seen finished: the row in slate, the doubt at the foot
+        local q;for _,r in ipairs(rows(424244)) do if r.key=="get:quest:424245" then q=r end end
+        assert(q and q.unseen and q.go and q.name:find("^Reward from "), keys(424244))
+        assert(notes(424244)=="Listed by the quest. Nobody has been seen finishing it.", notes(424244))
+        -- seen only at the auction house: where it comes from not known, said once
+        assert(keys(25)=="get:ah,get:note:1" and notes(25)=="Where it comes from: not known.", keys(25).." "..notes(25))
+        -- other players' records of 159: its seller by name and zone, a door; drops a door to their list
+        local k=keys(159)
+        assert(k:find("get:sell:npc:900",1,true) and k:find("get:drop",1,true), k)
+        for _,r in ipairs(rows(159)) do
+            assert(r.note or r.go, r.key)
+            if r.key=="get:drop" then assert(r.go.key=="getdrop:159" and r.name:find("^Drops from 2 creatures"), r.name) end
+        end
+        assert(#m.sectionsOf("getdrop:159")>0 and m.thingName("getdrop:159"):find("Dropped by$"))
+        -- the page: Get it first after the item, How we know last, no Availability evidence
+        local labels={} for _,s in ipairs(m.itemSections(159)) do labels[#labels+1]=s.label end
+        local all=table.concat(labels,",")
+        assert(not all:find("Availability evidence",1,true) and labels[#labels]=="How we know" and (labels[1]=="Get it" or labels[2]=="Get it"), all)
+        -- How we know: plain sentences and when they were gathered
+        local recs=m.sectionsOf("known:25")[1]
+        assert(recs.label=="Records" and recs.rows[1].note=="Listed at the auction house, 8 Dec." and recs.rows[2].note=="These facts were gathered on 7 Dec at 21:15, game build 1.60.1.71309.", recs.rows[1].note)
+        -- a search's item row: its first way, short; only no known source in slate
+        local it={item=159,name="x"};m.itemHitFill(it);assert(it.right~="" and not it.unseen, it.right)
+        it={item=424242,name="x"};m.itemHitFill(it);assert(it.right=="no known source" and it.unseen)
+    """)
     if len(sys.argv) > 1:
         d = Path(sys.argv[1])
         casts = {int(s) for s in json.loads((d/"casts.json").read_bytes())["hits"]}
