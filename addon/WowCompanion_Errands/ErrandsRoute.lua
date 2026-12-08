@@ -99,7 +99,7 @@ local function stepActions(row, e)
 		row.keep = true
 		return
 	end
-	local can, why, press = E.CanPress(e)
+	local can, why, press = E.CanPress(e, true) -- true: a row whose read went stale (a failed buy drops it) asks the house again, or it stays grey
 	if can then row.press = press or E.PressOf(e) elseif why then row.cant = why end
 end
 

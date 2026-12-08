@@ -904,7 +904,7 @@ function errands.items()
 			icon = C_Item.GetItemIconByID(p.item), tip = "item:" .. p.item, item = p.item, e = e }
 		if WC.Mouse() then row.mouseOpen = inspect
 		else
-			local can, why, press = WC.Errands.CanPress(e)
+			local can, why, press = WC.Errands.CanPress(e, true)
 			row.press, row.cant = can and (press or WC.Errands.PressOf(e)) or nil, why
 		end
 		out[#out + 1] = row
