@@ -1303,6 +1303,34 @@ function T.Foot(f,c,x,y,z,hold)
 		if march(R,nil) then n=R.n end -- at most eight sample edges (< EVERY), never loads
 	end
 	if not n then n=standing(t,row,ix%4*4+iy%4,z,R.set) end
+	if n == 0 then
+		-- Steep inclines/rocks can leave a single 1-yd sample unwalkable; snap to nearest resident walkable sample within ~4 yd.
+		local bestD, bestN, bestO
+		for r = 1, 4 do
+			for dx = -r, r do
+				for dy = -r, r do
+					if abs(dx) == r or abs(dy) == r then
+						local nx, ny = ix + dx, iy + dy
+						local nt = footTile(c, d, nx, ny)
+						if nt and nt ~= EMPTY then
+							local nn = standing(nt, cellOf(floor(nx / 4), floor(ny / 4)), nx % 4 * 4 + ny % 4, z, R.set)
+							if nn > 0 then
+								local d2 = dx * dx + dy * dy
+								if not bestD or d2 < bestD then
+									bestD, bestN, bestO = d2, nn, nn == 1 and R.set[1] or false
+								end
+							end
+						end
+					end
+				end
+			end
+			if bestN then
+				n = bestN
+				if bestN == 1 then R.set[1] = bestO end
+				break
+			end
+		end
+	end
 	f.n,f.o=n,n==1 and R.set[1] or false
 	f.c,f.ix,f.iy,f.x,f.y,f.z=c,ix,iy,X,Y,z
 	return f.o
