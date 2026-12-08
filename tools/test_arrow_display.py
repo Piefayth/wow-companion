@@ -146,6 +146,46 @@ Fight=true;WC.Travel=nil;Harvest=nil;PROVIDED.release()
 """)
 print("PASS: resolveFloor recovers from cb(nil) and tracked.Corpse; initial plan retries busy height on ambiguous sample.")
 
+L.execute("""
+-- 4. Minimap/map route invariants: stays visible during replan, stays attached (from=true), advances & paints in combat
+local lastLines, clears = nil, 0
+local origHas, origUse = WC.Has, WC.Use
+WC.Has = function(cap, fn) if cap == 'pins' and fn == 'route' then return true end return origHas(cap, fn) end
+WC.Use = function(cap)
+ if cap == 'pins' then
+  return { route = function(lines)
+   if lines == nil then clears = clears + 1 else lastLines = lines end
+  end }
+ end
+ return origUse(cap)
+end
+Fight = true
+WC.Travel = { SAMPLE = 1.0416666666666667 }
+Player.north, Player.west, Player.cont = 0, 0, 1
+PROVIDED.aim(3000, 100, 0, 'combat-route')
+local a; for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i); if k=='aim' then a=v; break end end
+a.way = { c = 1, k = 1, walks = 1, x = 20, y = 0, hx = 20, hy = 0, left = 80, ax = 0, ay = 0,
+ path = { {x=0,y=0}, {x=20,y=0}, {x=60,y=0}, {x=100,y=0} },
+ rest = { 100, 80, 40, 0 }, water = { 0, 0, 0, 0 }, legs = { { kind='walk', to={c=1,x=100,y=0} } } }
+a.hadWalk = true
+-- Move to first waypoint during combat: k must advance and route must paint synchronously with from=true
+Player.north, Player.west = 18, 0
+ARROW_FRAME:OnUpdate(1/60)
+assert(a.way.k == 2, 'combat did not advance way.k past passed waypoint: ' .. tostring(a.way.k))
+assert(lastLines and lastLines[1] and lastLines[1].from == true, 'minimap route not painted/attached in combat')
+assert(lastLines[1].pts[2] and lastLines[1].pts[2].x == 60, 'minimap route did not advance to next waypoint in combat')
+-- Replan must not clear the minimap route
+local clearsBefore = clears
+a.way = nil
+ARROW_FRAME:OnUpdate(1/60)
+assert(clears == clearsBefore, 'replan cleared minimap route')
+-- Explicit release DOES clear the minimap route
+PROVIDED.release()
+assert(clears == clearsBefore + 1, 'release did not clear minimap route')
+WC.Has, WC.Use, WC.Travel = origHas, origUse, nil
+""")
+print("PASS: minimap route stays visible during replan, stays attached (from=true), and advances/paints in combat.")
+
 if len(sys.argv)>1:
     with open(sys.argv[1],newline="",encoding="utf-8") as f: rows=list(csv.DictReader(f))
     for hz in (30,60,144):
