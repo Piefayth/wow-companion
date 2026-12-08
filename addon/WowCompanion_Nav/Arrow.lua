@@ -945,13 +945,16 @@ local function paint(a, way, k, hx, hy)
 	if not WC.Has("pins","route") then return end
 	if way.drawn == k then
 		way.from.x, way.from.y = hx,hy
-	elseif way.later and hx and hy then
+	elseif (way.later or InCombatLockdown()) and hx and hy then
 		local from = { x = hx, y = hy }
 		local pts = { from }
 		for i = k + 1, #way.path do pts[#pts + 1] = way.path[i] end
 		local lines = { { c = way.c, kind = "walk", from = true, pts = pts } }
-		for _, l in ipairs(way.later) do lines[#lines + 1] = l end
-		way.from, way.drawn, way.line = from, k, lines[1]
+		if way.later then
+			for _, l in ipairs(way.later) do lines[#lines + 1] = l end
+			way.drawn = k
+		end
+		way.from, way.line = from, lines[1]
 		WC.Use("pins").route(lines, way.marks)
 	else
 		if way.from then way.from.x, way.from.y = hx, hy end
@@ -1556,6 +1559,13 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 			return
 		end
 		c = to.c
+		if here and cont == c and InCombatLockdown() and to.path and #to.path >= 2 then
+			while to.k < #to.path - 1 do
+				local q = to.path[to.k + 1]
+				if not q or q.drop or (north - q.x) ^ 2 + (west - q.y) ^ 2 > 225 then break end
+				to.k = to.k + 1
+			end
+		end
 		if here and cont == c then n,w,hx,hy,left,mapK = target(to,north,west,to.o,aim.foot) else n = nil end
 		fallback = false
 		if not n and here and cont == c and not noGround and not to.ambiguous and to.rest and to.path and #to.path > 0 then
