@@ -1944,20 +1944,41 @@ out.cat_worst, out.cat_done = worst, cat.at == big.taken and cat.done
 tool:Home()
 tool:Push(WC.AuctionBuying.front)
 local typing = {}
+-- nothing claims to answer words it does not: a count said plainly ("N FOUND") is over rows every one
+-- of which the field's words match (the last words' rows and count stood under new words while they
+-- were matched, 2026-12-09)
+local claims = {}
+local function claimed(q)
+	local B = WC.AuctionBuy
+	for _, it in ipairs(tool.items) do
+		local l = it.label
+		if type(l) == "string" and l:match("^[%d,]+ FOUND$") then
+			for _, row in ipairs(tool.items) do
+				if row.key ~= "find" and not (row.name and B.Match(B.Words(row.name), B.Words(q))) then
+					claims[#claims + 1] = ("%q under %q"):format(tostring(row.name), q)
+					return
+				end
+			end
+		end
+	end
+end
 for _, q in ipairs({ "b", "bo", "bol", "bolt", "bolt o", "bolt of", "bolt of c", "bolt of cloth 10000" }) do
 	WC.AuctionBuying.query = q
 	local t = debugprofilestop()
 	draw(tool)
 	local ms = debugprofilestop() - t
 	if ms > 8 then typing[#typing + 1] = ("%q's draw %.1f ms"):format(q, ms) end
+	claimed(q)
 	-- its matching, a slice a frame, each frame within the room, until its rows are drawn
 	for f = 1, 50 do
 		t = debugprofilestop()
 		for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 		ms = debugprofilestop() - t
 		if ms > 8 then typing[#typing + 1] = ("%q's frame %d %.1f ms"):format(q, f, ms) end
+		claimed(q)
 	end
 end
+out.typing_claims = claims[1] or ""
 out.typing_slow = table.concat(typing, ", ")
 local label
 for _, it in ipairs(tool.items) do if it.label then label = it.label end end
@@ -3737,6 +3758,7 @@ def main():
     if o["typing_slow"] and timing.over("each letter typed over a whole read draws within a frame: %s" % o["typing_slow"]):
         want("each letter typed over a whole read draws within a frame", o["typing_slow"], "")
     want("the found count is the whole count", o["typing_found"], "10 FOUND")
+    want("a count said plainly is over rows the field's words match", o["typing_claims"], "")
     want("the sliced sort sorts, stable, at any size", o["sort_bad"], "")
     want("the whole read's classes, at the house Blizzard's", o["whole_classes"], "shelves:2,shelves:4,shelves:1,shelves:0,shelves:7,shelves:6,shelves:9,shelves:12,shelves:15")
     if "shelves:7:0=7,00" not in str(o["whole_kinds"]):

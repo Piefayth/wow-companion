@@ -723,12 +723,12 @@ local function find(stop)
 	if X.tool then X.tool:Later() end
 	return true
 end
--- the rows for the words typed (those shown until the new ones are matched), and whether the words'
--- own are still being matched
+-- the rows for the words typed (those shown until the new ones are matched), whether the words' own
+-- are still being matched, and the words the rows answer
 local function matches()
 	local n = #cat.named
 	if shown.query == X.query and shown.version == cat.version and shown.ordered == cat.ordered and shown.n == n then
-		return shown.rows, false
+		return shown.rows, false, shown.query
 	end
 	-- a job under way for these words runs to its end: names arriving meanwhile are the next one's
 	if not (job and job.query == X.query and job.version == cat.version and job.ordered == cat.ordered) then
@@ -739,7 +739,7 @@ local function matches()
 			only = narrows and shown.ids or nil, since = narrows and shown.n or 0 }
 		WC.Background(find)
 	end
-	return shown.rows, true
+	return shown.rows, true, shown.query
 end
 local function underSays(it)
 	return ("usual %s"):format(money(it.normal)), money(it.low)
@@ -1595,11 +1595,14 @@ function X.front.items(tool)
 		press = canType() and { words = "Search", fn = function() focus(tool) end } or nil }
 	if X.query ~= "" then
 		if X.Reading() then return out end
-		local found = matches()
+		local found, _, answers = matches()
 		-- the rows are shared with the lists: the first carries the count's label on a row of its own
-		-- standing for it
+		-- standing for it. Rows stand while new words are matched, their label naming the words they
+		-- answer (the last words' count stood plainly under the new words, 2026-12-09).
+		local label = ("%s FOUND"):format(WC.Style.Count(#found))
+		if answers ~= X.query then label = ('%s FOR "%s"'):format(label, (answers or ""):upper()) end
 		for i, row in ipairs(found) do
-			out[#out + 1] = i == 1 and setmetatable({ label = ("%s FOUND"):format(WC.Style.Count(#found)) }, { __index = row }) or row
+			out[#out + 1] = i == 1 and setmetatable({ label = label }, { __index = row }) or row
 		end
 		X.found = { rows = found, said = said, out = out }
 		return out
