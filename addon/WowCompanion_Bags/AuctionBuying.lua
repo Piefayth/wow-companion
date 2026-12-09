@@ -1020,7 +1020,7 @@ local function buyPlace(id, n, limit)
 	n = n or 1
 	local variant, orders, quantityText, commodityAction
 	local since = time() -- the page's own purchases are those from its opening on
-	local place = { id = "buy:" .. id, title = itemName(id) or WAIT,
+	local place = { id = "buy:" .. id, title = itemName(id) or WAIT, closed = function() return not open() end,
 		enter = function()
 			since = time()
 			variant, orders, quantityText, commodityAction = nil, {}, nil, nil
@@ -1499,7 +1499,7 @@ end
 
 X.offered, X.wanted = offered, wanted -- the Counter's Buy door says them beside it
 -- The Buy front ------------------------------------------------------------------------------------
-X.front = { id = "buying", title = "Buy", layout = "full", empty = "never read",
+X.front = { id = "buying", title = "Buy", layout = "full", empty = "never read", closed = function() return not open() end,
 	head = function() return money(GetMoney()), readAge() end, progress = progress,
 	clear = function(tool)
 		if X.query == "" then return end

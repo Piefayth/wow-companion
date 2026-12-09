@@ -249,6 +249,7 @@ function WC.ToolMouse(tool, p)
 	-- tool:Verbs(verbs, key): the dock for thing `key` (nil: the place's own: a form's Post). Open
 	-- first for a thing with an inside; a confirmation asked stands in their place.
 	function tool:Verbs(verbs, key)
+		self.verbsGiven = true
 		local it = self:Chosen()
 		if it and it.key == key and it.thing and it.go and self.layout ~= "full" then
 			local inside = it.go
@@ -393,8 +394,11 @@ function WC.ToolMouse(tool, p)
 	-- What a panel reads, over its verbs (the Counter's letters, listings and orders): words that wrap
 	-- and money set coin by coin, in a scroll of their own when longer than the panel.
 	-- tool:Details(entries, key, chart): entries { text } (words), { field, coins = { g, s, c },
-	-- change = fn(i, text) } (money typed), or a verb (one with a label: verbs named here replace the
-	-- row's own); chart: fn() drawing tool.chart over them, where the panel is tall enough.
+	-- change = fn(i, text) } (money typed), { field, number = { text, change = fn(text) } } (a number
+	-- typed), { field, choices = { names, chosen, pick = fn(i) } } (a dropdown), { buttons = { { label,
+	-- run }, ... } } (a form's own controls, never a spend), or a verb (one with a label: verbs named
+	-- here replace the row's own); chart: fn() drawing tool.chart over them, where the panel is tall
+	-- enough.
 	local host = WC.ChildFrame("Frame", detail, true)
 	host:SetAllPoints()
 	local scroll = WC.ChildFrame("ScrollFrame", host, true)
@@ -411,10 +415,16 @@ function WC.ToolMouse(tool, p)
 		self:SetVerticalScroll(math.max(0, math.min(self:GetVerticalScrollRange(), self:GetVerticalScroll() - d * 36)))
 	end)
 	local pool = {}
-	-- a money field typed coin by coin: an edit box over each cell, Tab to the next as Blizzard's
-	-- MoneyInputFrame does
-	local function coinField()
-		local f = S.MoneyField(content)
+	-- a field typed cell by cell: a money field's coins (Tab to the next, as Blizzard's MoneyInputFrame
+	-- does), or a number's one cell; an edit box over each cell
+	local function typedField(number)
+		local f
+		if number then
+			f = S.NumberField(content)
+			f.cells = { f }
+		else
+			f = S.MoneyField(content)
+		end
 		for i, c in ipairs(f.cells) do
 			local index = i
 			local b = WC.ChildFrame("EditBox", UIParent, true)
@@ -423,7 +433,7 @@ function WC.ToolMouse(tool, p)
 			b:SetJustifyH("RIGHT")
 			b:SetAutoFocus(false)
 			b:SetPoint("LEFT", c, "LEFT", 4, 0)
-			b:SetPoint("RIGHT", c.icon, "LEFT", -4, 0)
+			b:SetPoint("RIGHT", c.icon or c, c.icon and "LEFT" or "RIGHT", -4, 0)
 			b:SetHeight(24)
 			b:SetScript("OnTextChanged", function(self, user)
 				if user and f.change then
@@ -452,15 +462,71 @@ function WC.ToolMouse(tool, p)
 			local b = f.cells[i].edit
 			if b:IsShown() then b:SetFocus() end
 		end
+		if number then f.onClick = function() f.onCell(1) end end
 		return f
+	end
+	local function hideTyped(f)
+		f:Hide()
+		for _, c in ipairs(f.cells) do c.edit:Hide() end
 	end
 	host:HookScript("OnHide", function()
 		for _, cell in ipairs(pool) do
-			if cell.coins then
-				for _, c in ipairs(cell.coins.cells) do c.edit:Hide() end
-			end
+			if cell.coins then hideTyped(cell.coins) end
+			if cell.number then hideTyped(cell.number) end
 		end
 	end)
+	-- the typed field's boxes over its cells, at the panel's scale and over it; what they hold their
+	-- values, never set while the player is typing in one
+	local function showTyped(f, values, changed)
+		local eff = f:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		local strata, level = scroll:GetFrameStrata(), f:GetFrameLevel() + 4
+		for j, c in ipairs(f.cells) do
+			local b = c.edit
+			b:SetScale(eff)
+			b:SetFrameStrata(strata)
+			b:SetFrameLevel(level)
+			b:Show()
+			if changed then b:ClearFocus() end
+			local value = tostring(values[j])
+			if b:GetText() ~= value and not b:HasFocus() then b:SetText(value) end
+		end
+	end
+	-- a value chosen from a dropdown (its button says the one chosen), and a line of small buttons (a
+	-- form's controls: Lower to, Use a price): made as an entry first asks for them
+	local function choiceButton()
+		local b = S.Button(content)
+		WC.MarkIgnored(b)
+		b:SetScript("OnClick", function(self)
+			local c, page = self.choices, tool:Top()
+			if not (c and WC.Mouse()) then return end
+			MenuUtil.CreateContextMenu(self, function(_, m)
+				for j, words in ipairs(c.names) do
+					m:CreateRadio(words, function() return c.chosen == j end, function()
+						if tool:Top() == page and WC.Mouse() then
+							c.pick(j)
+							tool:Later()
+						end
+					end)
+				end
+			end)
+		end)
+		return b
+	end
+	local function controlButton()
+		local b = S.Button(content)
+		WC.MarkIgnored(b)
+		b:HookScript("OnMouseDown", function(self, button) self.down = button == "LeftButton" and self.control or nil end)
+		b:HookScript("OnLeave", function(self) self.down = nil end)
+		b:SetScript("OnClick", function(self, button)
+			local down = self.down
+			self.down = nil
+			if button == "LeftButton" and down and down == self.control and WC.Mouse() then
+				down.run()
+				tool:Later()
+			end
+		end)
+		return b
+	end
 	host:Hide()
 	local readKey, readPlace
 	function tool:Details(entries, key, drawChart)
@@ -515,30 +581,58 @@ function WC.ToolMouse(tool, p)
 					cell.words:Hide()
 				end
 				if a and a.coins then
-					local f = cell.coins or coinField()
+					local f = cell.coins or typedField(false)
 					cell.coins, f.change = f, a.change
 					local scale = math.min(1, width / f:GetWidth())
 					f:SetScale(scale)
 					f:ClearAllPoints()
 					f:SetPoint("TOPLEFT", 0, -y / scale)
 					f:Show()
-					local eff = f:GetEffectiveScale() / UIParent:GetEffectiveScale()
-					local strata, level = scroll:GetFrameStrata(), f:GetFrameLevel() + 4
-					for j, c in ipairs(f.cells) do
-						local b = c.edit
-						b:SetScale(eff)
-						b:SetFrameStrata(strata)
-						b:SetFrameLevel(level)
-						b:Show()
-						if changed then b:ClearFocus() end
-						local value = tostring(a.coins[j])
-						if b:GetText() ~= value then b:SetText(value) end
-					end
+					showTyped(f, a.coins, changed)
 					y = y + 36
 				elseif cell.coins then
-					cell.coins:Hide()
-					for _, c in ipairs(cell.coins.cells) do c.edit:Hide() end
+					hideTyped(cell.coins)
 				end
+				if a and a.number then
+					local f = cell.number or typedField(true)
+					cell.number = f
+					f.change = function(_, text) a.number.change(text) end
+					f:ClearAllPoints()
+					f:SetPoint("TOPLEFT", 0, -y)
+					f:Show()
+					showTyped(f, { a.number.text }, changed)
+					y = y + 36
+				elseif cell.number then
+					hideTyped(cell.number)
+				end
+				if a and a.choices then
+					local b = cell.choice or choiceButton()
+					cell.choice, b.choices = b, a.choices
+					b:SetLabel(tostring(a.choices.names[a.choices.chosen] or "Choose") .. "  v")
+					b:ClearAllPoints()
+					b:SetPoint("TOPLEFT", 8, -y)
+					b:Show()
+					y = y + b:GetHeight() + 8
+				elseif cell.choice then
+					cell.choice:Hide()
+				end
+				cell.controls = cell.controls or {}
+				local x, n = 8, 0
+				for k, c in ipairs(a and a.buttons or {}) do
+					local b = cell.controls[k] or controlButton()
+					cell.controls[k], n = b, k
+					if b.control and b.control.label ~= c.label then b.down = nil end
+					b.control = c
+					b:SetLabel(c.label)
+					b:SetWidth(math.min(b:GetWidth(), width - 16))
+					if x > 8 and x + b:GetWidth() > width then x, y = 8, y + b:GetHeight() + 6 end
+					b:ClearAllPoints()
+					b:SetPoint("TOPLEFT", x, -y)
+					b:Show()
+					x = x + b:GetWidth() + 6
+				end
+				if n > 0 then y = y + cell.controls[1]:GetHeight() + 8 end
+				for k = n + 1, #cell.controls do cell.controls[k]:Hide() end
 			end
 			content:SetSize(width, math.max(1, y))
 			return y
@@ -549,17 +643,28 @@ function WC.ToolMouse(tool, p)
 		if over then y = layout(math.max(1, full - WC.ScrollBar.ROOM)) end
 		scroll:SetVerticalScroll(changed and 0 or math.min(scroll:GetVerticalScroll(), math.max(0, y - scroll:GetHeight())))
 	end
-	-- a draw's panel begun: the selected thing's own verbs docked first, so the panel lays what it
-	-- reads over them (a panel naming its own lays them again); ended: what it did not draw hidden
+	-- a draw's panel begun: room kept at its foot for the selected thing's own verbs, so the panel lays
+	-- what it reads over them; ended: those verbs laid there unless the panel named its own, and what it
+	-- did not draw hidden
+	-- (the row's own room only kept for them first: laid before the panel, they took the buttons a press
+	-- had begun on from the verbs the panel names, and a press on changed terms went unsaid)
 	function tool:BeginPanel(shown)
-		self.detailsDrawn = nil
+		self.detailsDrawn, self.verbsGiven, self.panelShown = nil, nil, shown
 		if not WC.Mouse() or self.layout == "full" then
-			self.confirming = nil
+			self.confirming, self.rowVerbs = nil, nil
 			return self:HideVerbs()
 		end
-		self:Verbs(shown and self:RowVerbs(shown) or {}, shown and shown.key)
+		local verbs = shown and self:RowVerbs(shown) or {}
+		self.rowVerbs = verbs
+		local n = #verbs + ((shown and shown.thing and shown.go) and 1 or 0)
+		local high = n > 0 and math.min(4 + n * 36, math.max(1, math.floor(body:GetHeight() / 2))) or 0
+		detail:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, high > 0 and high + 6 or 0)
 	end
 	function tool:EndPanel()
 		if not self.detailsDrawn then host:Hide() end
+		if self.rowVerbs and not self.verbsGiven then
+			local shown = self.panelShown
+			self:Verbs(self.rowVerbs, shown and shown.key)
+		end
 	end
 end

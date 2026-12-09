@@ -825,68 +825,7 @@ local function drawTrail()
 	UI.back:ClearAllPoints()
 	UI.back:SetPoint("LEFT", UI.trail, "LEFT", startX - 6, 0)
 	drawBack(backName)
-	local measure = UI.measure
-	local crumbs = WC.Nav.Fold(list, function(texts)
-		local w = 0
-		for i, t in ipairs(texts) do
-			measure:SetFontObject(i == #texts and S.FONT.title or S.FONT.caption)
-			measure:SetText(t)
-			w = w + measure:GetStringWidth() + 18
-		end
-		return w <= room
-	end)
-	local x = startX + backW
-	local maxRight = x + room
-	for i = 1, math.max(#crumbs, #UI.crumbs) do
-		local b = UI.crumbs[i]
-		local c = crumbs[i]
-		if c then
-			if not b then
-				b = WC.ChildFrame("Button", UI.trail, true)
-				b.text = b:CreateFontString(nil, "OVERLAY", S.FONT.caption)
-				b.text:SetPoint("LEFT")
-				b.text:SetWordWrap(false)
-				b.sep = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.caption)
-				b:SetScript("OnClick", function(self)
-					if self.at then UI.popTo(self.at) elseif self.place then UI.push(self.place, true) end
-				end)
-				S.Hover(b)
-				UI.crumbs[i] = b
-			end
-			local last = i == #crumbs
-			b.text:SetFontObject(last and S.FONT.title or S.FONT.caption)
-			b.text:SetWidth(0)
-			b.text:SetText(c.text)
-			-- an earlier crumb on the title's baseline
-			local drop = last and S.HeadLine() or S.HeadLine(S.SIZE.caption)
-			b.text:ClearAllPoints()
-			b.text:SetPoint("LEFT", 0, drop)
-			b.at = (not last) and c.at or nil
-			b.place = (not last) and c.place or nil
-			local w = math.max(8, b.text:GetStringWidth())
-			if last and maxRight > 0 and x + w > maxRight then
-				w = math.max(20, maxRight - x)
-				b.text:SetWidth(w)
-			end
-			b:SetSize(w, S.HEAD_H)
-			b:ClearAllPoints()
-			b:SetPoint("LEFT", UI.trail, "LEFT", x, 0)
-			b:Show()
-			x = x + b:GetWidth()
-			if not last then
-				b.sep:SetText(">")
-				b.sep:ClearAllPoints()
-				b.sep:SetPoint("LEFT", UI.trail, "LEFT", x + 5, drop)
-				b.sep:Show()
-				x = x + 18
-			else
-				b.sep:Hide()
-			end
-		elseif b then
-			b:Hide()
-			b.sep:Hide()
-		end
-	end
+	UI.trailCrumbs:Lay(WC.Nav.Fold(list, function(texts) return UI.trailCrumbs:Fits(texts, room) end), startX + backW, room)
 end
 
 -- the chips (a List's filter, Style.Chips), the one on gold
@@ -2570,6 +2509,12 @@ local function build(p)
 	UI.count:SetPoint("RIGHT", UI.trail, "RIGHT", -S.HEAD_END, S.HeadLine(S.SIZE.row))
 	UI.measure = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.title)
 	UI.measure:Hide()
+	-- the trail's crumbs (Style.Trail): an earlier one pops back to its place, a path's place not on the
+	-- stack opens across
+	UI.trailCrumbs = S.Trail(UI.trail, function(c)
+		if c.at then UI.popTo(c.at) elseif c.place then UI.push(c.place, true) end
+	end)
+	UI.crumbs = UI.trailCrumbs.buttons
 	UI.chipBar = S.Chips(p)
 	UI.chipBar:SetPoint("TOPLEFT")
 	UI.chipBar:SetPoint("TOPRIGHT")

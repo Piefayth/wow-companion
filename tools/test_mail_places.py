@@ -166,7 +166,8 @@ do
 			if it and row.shown ~= false then
 				local press, cant = self.PressOf(it), self.CantOf(it)
 				if (row.dim and press) or (cant and not it.go and not row.dim)
-					or (row.dim and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
+					-- (a thing the mouse selects is drawn dim and still selectable: row.dimLive)
+					or (row.dim and not row.dimLive and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
 					out.draw_rule = out.draw_rule .. self:Top().id .. ":" .. tostring(it.key) .. " "
 				end
 			end
@@ -783,6 +784,11 @@ do
 	stale=button(cmd.label); fire(stale,"OnMouseDown"); fire(stale,"OnClick")
 	assert(hits==2,"a verb on the thing selected lost its press")
 	place.panel=panelWas
+	-- the mailbox left with Send open: Send goes, the page back to what it was opened from
+	tool:Home(); tool:Push(WC.MailPlaces.send); assert(tool:Top()==WC.MailPlaces.send)
+	MAILOPEN=false; tool:Draw()
+	assert(tool:Top()==WC.MailPlaces.inbox, "Send stayed open away from a mailbox")
+	MAILOPEN=true
 	tool:Home(); WC.Mouse = was
 end
 return out

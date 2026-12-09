@@ -39,7 +39,8 @@
 -- { words, fn } (circle clears something of the place's first: Buying's search words) }. A place may also
 -- have indent (room left of the rows: a spine) and decorate = fn(tool) (its own drawing over the rows,
 -- after they are laid: list.tops, list.labelTops; undecorate = fn(tool) when another place is shown),
--- and verbs = fn(tool) -> { verb, ... } (its own buttons in the header band with the mouse: ToolMouse.lua).
+-- verbs = fn(tool) -> { verb, ... } (its own buttons in the header band with the mouse: ToolMouse.lua),
+-- and closed = fn() -> whether it cannot be stood in now (its service left: the page goes back under it).
 -- An item: { key, name, detail, right, icon, atlas (icon is an atlas), label (a run's label over it),
 -- dim, tip (an item's link, or "item:<id>": while the row is lit (with the mouse, on a page with no panel, hovered), the item as the game shows
 -- it, Style.ItemTip's block, under the panel's lines in what they and the chart leave, scrolled within
@@ -216,10 +217,8 @@ function WC.ToolPage(p, home, name, messages, events)
 	back.art:SetAtlas("common-icon-backarrow")
 	back.art:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3])
 	back:SetScript("OnClick", function() tool:Pop() end)
-	local crumbs = S.Font(head, S.FONT.caption)
-	crumbs:SetWordWrap(false)
-	local title = S.Font(head, S.FONT.title)
-	title:SetWordWrap(false)
+	-- the trail (Style.Trail, the Compendium's part): an earlier crumb goes back to its place
+	local crumbs = S.Trail(head, function(c) if c.at then tool:PopTo(c.at) end end)
 	local state = S.Font(head, S.FONT.row)
 	state:SetJustifyH("RIGHT")
 	state:SetPoint("RIGHT", head, "RIGHT", -END, S.HeadLine(S.SIZE.row))
@@ -230,7 +229,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	age:SetWordWrap(false)
 	local mark = head:CreateTexture(nil, "ARTWORK")
 	local indicators = S.HeadIndicators(head, function() if tool.drawn then tool:Later() end end)
-	tool.crumbs, tool.title, tool.state, tool.age, tool.mark, tool.back, tool.indicators = crumbs, title, state, age, mark, back, indicators
+	tool.crumbs, tool.state, tool.age, tool.mark, tool.back, tool.indicators = crumbs, state, age, mark, back, indicators
 
 	-- the well's first line: a list's views (place.views)
 	local chips = S.Chips(p)
@@ -767,7 +766,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- A row's lamp: the controller's cursor, or the mouse's selection. A grid of slots or a field is
 	-- lit by its own parts: no lamp, and no hover light either.
 	local function lampRow(row, it, i)
-		local dim = row.dim or isDim(it)
+		local dim = isDim(it)
 		local field = (it.slots or it.money or it.number) and true or false
 		row:SetChosen(not dim and not field and i == tool.chosenAt)
 		-- the light as the row now stands, at every paint (cheap; a row made before a change of input
@@ -792,7 +791,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		local dim = cannotAct(it)
 		-- the mark is the row's own (bought through, yours); the selection is lit, never marked
 		row:SetMark(it.mark)
-		row:SetDim(dim)
+		-- (a thing the mouse selects is drawn dim while it cannot act now, and still takes its click)
+		row:SetDim(dim, dim and not isDim(it))
 		row:SetHint(it.hint)
 		lampRow(row, it, i)
 		-- the hold on it (Style.Charge), its answer awaited (it.wait) or come (it.landed: what tells
@@ -806,7 +806,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			end
 		end
 		row:SetHold(tool.hold and tool.hold.key == it.key and tool.hold or nil, it.wait, it.landed and seen.at or nil)
-		row:SetInert(dim or not live(it))
+		row:SetInert(isDim(it) or not live(it))
 		tip(row)
 		row.inline = it.inline
 		if not row.tipHooked then
@@ -899,6 +899,13 @@ function WC.ToolPage(p, home, name, messages, events)
 		if place.enter then place.enter(self) end
 		self:Draw()
 		if WC.Mouse() then scroll:SetVerticalScroll(0) end
+	end
+	-- back to the place at stack index i (an earlier crumb), each place out of the way left as Pop leaves
+	-- it (its leave; a link's place from another tab goes back to that tab)
+	function tool:PopTo(i)
+		while self.nav:Depth() > i do
+			if not self:Pop() then break end
+		end
 	end
 	-- out one place; a place another tab linked from (place.foreign: WC.Companion.Open's from) is
 	-- left for that tab: the link's back puts the player where they came from
@@ -1001,8 +1008,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 	end
 
-	-- the header band's words: inside, the chevron, the earlier crumbs folded from the front until they
-	-- fit, the icon and the title; the front, its title alone
+	-- the header band's words: inside, the chevron, the trail's crumbs (Style.Trail: links back, folded as the
+	-- Compendium's, WC.Nav.Fold), the title its last; the front, its title alone
 	local function header(place, reading)
 		local names = trail()
 		local n = #names
@@ -1048,29 +1055,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		local key = table.concat(names, "\1") .. "\2" .. x .. "\2" .. room
 		if key == tool.headKey then return end
 		tool.headKey = key
-		local earlier = {}
-		for i = 1, n - 1 do earlier[i] = names[i] end
-		local folded = 0
-		local function crumbText()
-			local parts = {}
-			if folded > 0 then parts[1] = ("%d more"):format(folded) end
-			for i = folded + 1, #earlier do parts[#parts + 1] = earlier[i] end
-			return #parts > 0 and (table.concat(parts, "  >  ") .. "  >  ") or ""
-		end
-		crumbs:SetText(crumbText())
-		-- no picture in the band on any page (some places had one, the tabs' roots none)
-		title:SetWidth(0)
-		title:SetText(names[n] or "")
-		while folded < #earlier and crumbs:GetStringWidth() + title:GetStringWidth() + 8 > room do
-			folded = folded + 1
-			crumbs:SetText(crumbText())
-		end
-		crumbs:ClearAllPoints()
-		crumbs:SetPoint("LEFT", head, "LEFT", x, S.HeadLine(S.SIZE.caption))
-		local after = x + crumbs:GetStringWidth()
-		title:ClearAllPoints()
-		title:SetPoint("LEFT", head, "LEFT", after, S.HeadLine())
-		title:SetWidth(math.max(20, room - (after - x)))
+		-- folded as the Compendium's (WC.Nav.Fold); no picture in the band on any page
+		crumbs:Lay(WC.Nav.Fold(names, function(texts) return crumbs:Fits(texts, room) end), x, room)
 	end
 
 	-- the page's keys for the window's legend (the controller's; the mouse's are ToolMouse.lua's verbs):
@@ -1157,6 +1143,12 @@ function WC.ToolPage(p, home, name, messages, events)
 
 	function tool:Draw()
 		if not scroll:IsVisible() then return end
+		-- a place that cannot be stood in now (place.closed(): the house or the mailbox left) is left, with
+		-- every place over it, as circle leaves them (Pop draws the place come back to)
+		for i = 2, self.nav:Depth() do
+			local closed = self.nav:Entry(i).place.closed
+			if closed and closed() then return self:PopTo(i - 1) end
+		end
 		self.drawn = true
 		local place = self:Top()
 		self.layout = place.layout or "split"

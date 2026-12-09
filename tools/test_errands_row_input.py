@@ -112,6 +112,19 @@ point(t.detail); t:Draw(); lamps(nil)
 assert(row(plan).chev and row(plan).chev:IsShown() or true)
 point(row(plan)); row(plan).scripts.OnMouseDown(row(plan),"LeftButton"); row(plan).scripts.OnClick(row(plan),"LeftButton")
 assert(t:Top().id=="plan:Town run", "one click didn't open plan")
+-- the trail's earlier crumb is a link back (the current one words alone)
+do
+    local plans, here
+    for _,b in ipairs(t.crumbs.buttons) do
+        if b.shown and b.text.text=="Plans" then plans=b end
+        if b.shown and b.text.text=="Town run" then here=b end
+    end
+    assert(plans and plans.crumb and here and not here.crumb, "the trail's crumbs: "..t:TrailWords())
+    plans.scripts.OnClick(plans,"LeftButton")
+    assert(t:Top().id=="plans", "the Plans crumb did not go back")
+    point(row(plan)); row(plan).scripts.OnMouseDown(row(plan),"LeftButton"); row(plan).scripts.OnClick(row(plan),"LeftButton")
+    assert(t:Top().id=="plan:Town run")
+end
 point(nil); lamps(nil)
 local done=row("step:1")
 point(done); lamps(nil)

@@ -179,22 +179,29 @@ function FIT(tool, pageWidth)
 		if shown ~= #views.chips then bad[#bad + 1] = ("%s at %d: %d of %d chips shown"):format(tool:TrailWords(), pageWidth, shown, #views.chips) end
 	end
 	local where = tool:TrailWords() .. " at " .. pageWidth
-	if width(tool.title) > tool.title.w then bad[#bad + 1] = ("%s: the title %q is cut"):format(where, tool.title.text) end
-	-- header left-to-right non-overlap: indicators -> back chevron -> crumbs -> title -> right state
+	-- the trail (Style.Trail): its crumbs shown, the last the title
+	local trail = {}
+	for _, cb in ipairs(tool.crumbs.buttons) do if cb.shown then trail[#trail + 1] = cb end end
+	local titleB = trail[#trail]
+	if titleB and width(titleB.text) > titleB.w + 0.5 then bad[#bad + 1] = ("%s: the title %q is cut"):format(where, titleB.text.text) end
+	-- each crumb after the one before it
+	local function xOf(f) local pt = f.points[#f.points] return pt and pt[4] or 0 end
+	for i = 2, #trail do
+		if xOf(trail[i]) < xOf(trail[i - 1]) + trail[i - 1].w then
+			bad[#bad + 1] = ("%s: crumb %d overlaps the one before"):format(where, i)
+		end
+	end
+	-- header left-to-right non-overlap: indicators -> back chevron -> crumbs -> right state
 	local indItems = tool.indicators and tool.indicators.items or {}
 	if #indItems > 0 then
 		local lastInd = indItems[#indItems]
 		local indMarkRight = lastInd.offset + lastInd.size / 2 + 3.5
-		local titlePt = tool.title.points[#tool.title.points]
-		local titleX = titlePt and titlePt[4] or 0
+		local titleX = trail[1] and xOf(trail[1]) or 0
 		if tool.back:IsShown() then
 			local backPt = tool.back.points[#tool.back.points]
 			local backX = backPt and (type(backPt[2]) == "number" and backPt[2] or backPt[4]) or 0
-			local crumbPt = tool.crumbs.points[#tool.crumbs.points]
-			local crumbX = crumbPt and crumbPt[4] or 0
 			if backX < indMarkRight then bad[#bad + 1] = ("%s: back overlaps indicators (%g < %g)"):format(where, backX, indMarkRight) end
-			if crumbX < backX + tool.back.w then bad[#bad + 1] = ("%s: crumbs overlap back (%g < %g)"):format(where, crumbX, backX + tool.back.w) end
-			if titleX < crumbX + width(tool.crumbs) then bad[#bad + 1] = ("%s: title overlaps crumbs (%g < %g)"):format(where, titleX, crumbX + width(tool.crumbs)) end
+			if titleX < backX + tool.back.w then bad[#bad + 1] = ("%s: crumbs overlap back (%g < %g)"):format(where, titleX, backX + tool.back.w) end
 		elseif titleX < indMarkRight then
 			bad[#bad + 1] = ("%s: title overlaps indicators (%g < %g)"):format(where, titleX, indMarkRight)
 		end

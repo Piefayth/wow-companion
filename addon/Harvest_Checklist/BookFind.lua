@@ -33,7 +33,7 @@ bs.SERVICE = SERVICE
 bs.REACHED = REACHED
 bs.MK = { summary = {}, qi = 1, made = {} }
 bs.M = {}
-bs.UI = { rowPool = {}, headPool = {}, crumbs = {}, facts = {}, items = {}, stops = {}, sel = 1,
+bs.UI = { rowPool = {}, headPool = {}, facts = {}, items = {}, stops = {}, sel = 1,
 	ROW_LEAD = 40, ROW_TAIL = 28, ROW_GAP = 8, ROW_PAD = 8, ROW_UNDER = 2,
 	HEAD_OPEN = 22,
 	FACTS_ROOM = 8 + 8 * 17 }

@@ -538,7 +538,7 @@ end
 -- Compose keeps Blizzard's attachment slots. Mouse edits the fields directly and sends beside
 -- the outgoing terms; the pad uses the same draft, with its usual coin editor and held Send.
 local SEND_WORDS = "Send"
-sendPlace = { id = "send", title = "Send", layout = "split" }
+sendPlace = { id = "send", title = "Send", layout = "split", closed = function() return not WC.Mail.Open() end }
 local coin = { 1 }
 local invalid, validatedDraft, notice = {}, nil, nil
 local slotAt = 1 -- the slot lit

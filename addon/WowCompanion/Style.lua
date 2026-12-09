@@ -1515,7 +1515,7 @@ end
 -- the view, list:View(at, h) (how far down the content is scrolled, the view's height), a pool of rows
 -- as many as that holds (the Compendium's lists, UI.slots: a shelf of thousands made a frame a row).
 -- fill(row, entry, i) gives a row its content as it is painted: row:SetLines(name, detail),
--- row:SetChosen(on), row:SetDim(on), row:SetHint(on) (a field's words are its hint: nothing typed),
+-- row:SetChosen(on), row:SetDim(on, live) (live: drawn dim, still clicked and lit), row:SetHint(on) (a field's words are its hint: nothing typed),
 -- row:SetIcon(icon, atlas, size, tint) (tint: { r, g, b, a } the
 -- art greyed and coloured, the window's palette over a game's green), row:SetRight(text),
 -- row:SetChevron(on), row:SetBar(share, colour) a bar behind the row as long as its share of the run
@@ -2246,11 +2246,13 @@ end
 local function applyRowDim(row)
 	local dim = row.dim and true or false
 	local gr, gg, gb = disabledColor()
-	local on = not dim and row.chosen
+	-- a dim row is no lamp, no hover and no click, unless it is dim and live (row:SetDim(on, live): a
+	-- thing the mouse selects, drawn dim while it cannot act now, still selected and lit)
+	local live = dim and row.dimLive
+	local on = (not dim or live) and row.chosen
 	local held = not dim and row.held or nil
 	local away = held == "spent" or held == "waiting" -- the press sent: the lamp off, the name quiet
-	-- hover & press: a dim row has no hover light, no pressed shade and no click
-	Style.Inert(row, row.wantInert or dim)
+	Style.Inert(row, row.wantInert or (dim and not live))
 	-- a field under the cursor is lit by its own rim (Style.Field), its word bright; a row by the lamp
 	row.lamp:SetShown(on and not row.isField and not away)
 	row.lamp:Wash(held ~= "full")
@@ -2697,8 +2699,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			for k = n + 1, #art.joints do art.joints[k]:Hide() end
 			for k, wire in pairs(art.wires) do if k > n then wire:Hide() end end
 		end
-		function row:SetDim(on)
-			self.dim = on and true or false
+		function row:SetDim(on, live)
+			self.dim, self.dimLive = on and true or false, live and true or nil
 			self:Paint()
 		end
 		function row:SetHint(on)
@@ -2729,7 +2731,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		Style.RowHover(row)
 		function row:SetInert(on)
 			self.wantInert = on and true or false
-			Style.Inert(self, self.wantInert or self.dim)
+			Style.Inert(self, self.wantInert or (self.dim and not self.dimLive))
 		end
 		row:SetChosen(false)
 		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -2755,7 +2757,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				forget(b)
 				if not same then return end
 			end
-			if b.inert or b.dim then return end
+			if b.inert or (b.dim and not b.dimLive) then return end
 			onChoose(item, b)
 			if button == "RightButton" then
 				if onMenu then onMenu(item) end
@@ -3141,6 +3143,84 @@ local BUTTON_FONT_OFF = controlFont("WowCompanionButtonFontOff", Style.DIM)
 -- is 160 x 36 with the 128 x 28 body in its middle, cut in three so the ends
 -- keep their cuts and the middle stretches.
 local BUTTON_VERSION = 1 -- make_button_art.py's VERSION
+-- A place's trail in a header band, the one part the Compendium and every tool page lay: its crumbs
+-- (WC.Nav.Fold's: { text, at | place | fold }) from x, the earlier ones Small on the title's baseline,
+-- each that names a place a link back to it (the mouse's hover light, its words lit, a click is
+-- pick(crumb)); the folded "N more" and the current one (the title face, cut to the room left) are
+-- words alone; a ">" between. Never a stop for the controller's cursor (its circle and the back
+-- arrow go back). Style.Trail(parent, pick) -> trail: trail:Fits(texts, room) whether those words
+-- fit the room; trail:Lay(crumbs, x, room); trail.buttons, each its crumb's (b.text, b.crumb).
+function Style.Trail(parent, pick)
+	local trail = { buttons = {} }
+	local measure = parent:CreateFontString(nil, "OVERLAY", Style.FONT.title)
+	measure:Hide()
+	function trail:Fits(texts, room)
+		local w = 0
+		for i, t in ipairs(texts) do
+			measure:SetFontObject(i == #texts and Style.FONT.title or Style.FONT.caption)
+			measure:SetText(t)
+			w = w + measure:GetStringWidth() + 18
+		end
+		return w <= room
+	end
+	local function crumbButton()
+		local b = WC.ChildFrame("Button", parent, true)
+		WC.MarkIgnored(b)
+		b.text = b:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
+		b.text:SetWordWrap(false)
+		b.sep = parent:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
+		b:SetScript("OnClick", function(self) if self.crumb then pick(self.crumb) end end)
+		b:SetScript("OnEnter", function(self) if self.crumb and WC.Mouse() then self.text:SetTextColor(unpack(Style.BRONZE_LIT)) end end)
+		b:SetScript("OnLeave", function(self) self.text:SetTextColor(unpack(self.colour)) end)
+		Style.Hover(b)
+		return b
+	end
+	function trail:Lay(crumbs, x, room)
+		local maxRight = x + room
+		for i = 1, math.max(#crumbs, #self.buttons) do
+			local b, c = self.buttons[i], crumbs[i]
+			if c then
+				if not b then
+					b = crumbButton()
+					self.buttons[i] = b
+				end
+				local last = i == #crumbs
+				b.text:SetFontObject(last and Style.FONT.title or Style.FONT.caption)
+				b.colour = { b.text:GetTextColor() }
+				b.text:SetWidth(0)
+				b.text:SetText(c.text)
+				local drop = last and Style.HeadLine() or Style.HeadLine(Style.SIZE.caption)
+				b.text:ClearAllPoints()
+				b.text:SetPoint("LEFT", 0, drop)
+				b.crumb = not last and (c.at or c.place) and c or nil
+				Style.Inert(b, b.crumb == nil)
+				local w = math.max(8, b.text:GetStringWidth())
+				if last and x + w > maxRight then
+					w = math.max(20, maxRight - x)
+					b.text:SetWidth(w)
+				end
+				b:SetSize(w, Style.HEAD_H)
+				b:ClearAllPoints()
+				b:SetPoint("LEFT", parent, "LEFT", x, 0)
+				b:Show()
+				x = x + w
+				if not last then
+					b.sep:SetText(">")
+					b.sep:ClearAllPoints()
+					b.sep:SetPoint("LEFT", parent, "LEFT", x + 5, drop)
+					b.sep:Show()
+					x = x + 18
+				else
+					b.sep:Hide()
+				end
+			elseif b then
+				b:Hide()
+				b.sep:Hide()
+			end
+		end
+	end
+	return trail
+end
 local BUTTON_SLICES = { { 0, 28 }, { 28, 132 }, { 132, 160 } }
 function Style.Button(parent)
 	return Style.ButtonLook(WC.ChildFrame("Button", parent, false))

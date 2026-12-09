@@ -509,6 +509,16 @@ local function leftOf(pt)
 	assert(pt and pt[1] == "LEFT", "expected LEFT anchor")
 	return type(pt[2]) == "number" and pt[2] or pt[4]
 end
+-- a tool page's trail (Style.Trail): the first crumb's left, the earlier crumbs' right end (nil with
+-- one crumb), the title's (the last crumb's) left and right end
+local function trailOf(t)
+	local shown = {}
+	for _, b in ipairs(t.crumbs.buttons) do if b.shown ~= false then shown[#shown + 1] = b end end
+	local last = shown[#shown]
+	local before = shown[#shown - 1]
+	return leftOf(shown[1].point), before and leftOf(before.point) + before:GetWidth() or nil,
+		leftOf(last.point), leftOf(last.point) + last:GetWidth()
+end
 local function centerOf(pt, W)
 	assert(pt and pt[1] == "CENTER" and pt[3] == "RIGHT", "expected CENTER-to-RIGHT anchor")
 	return W + pt[4]
@@ -559,7 +569,7 @@ for _, winW in ipairs({ 560, 760, 980 }) do
 	while counterTool.nav:Depth() > 1 do counterTool:Pop() end
 	counterTool:Draw()
 	assert(not counterTool.back:IsShown(), ("Counter root at %d: back chevron should be hidden"):format(winW))
-	local rootTitleLeft = leftOf(counterTool.title.point)
+	local _, _, rootTitleLeft = trailOf(counterTool)
 	assert(rootTitleLeft >= indMarkRight, ("Counter root at %d: title overlaps indicators (%g < %g)"):format(winW, rootTitleLeft, indMarkRight))
 	counterTool:Push(counterTool._sell)
 	counterTool:Push(counterTool._item)
@@ -568,10 +578,7 @@ for _, winW in ipairs({ 560, 760, 980 }) do
 	assert(counterTool.back:IsShown(), ("Counter deep at %d: back chevron should be shown"):format(winW))
 	local cBackLeft = leftOf(counterTool.back.point)
 	local cBackRight = cBackLeft + counterTool.back:GetWidth()
-	local cCrumbsLeft = leftOf(counterTool.crumbs.point)
-	local cCrumbsRight = cCrumbsLeft + counterTool.crumbs:GetStringWidth()
-	local cTitleLeft = leftOf(counterTool.title.point)
-	local cTitleEnd = cTitleLeft + counterTool.title:GetWidth()
+	local cCrumbsLeft, cCrumbsRight, cTitleLeft, cTitleEnd = trailOf(counterTool)
 	local goldRight = rightOf(counterTool.state.point, bandW)
 	local goldLeft = goldRight - counterTool.state:GetStringWidth()
 	local markCenter = centerOf(counterTool.mark.point, bandW)
@@ -593,17 +600,14 @@ for _, winW in ipairs({ 560, 760, 980 }) do
 	while errandsTool.nav:Depth() > 1 do errandsTool:Pop() end
 	errandsTool:Draw()
 	assert(not errandsTool.back:IsShown(), ("Errands root at %d: back chevron should be hidden"):format(winW))
-	assert(leftOf(errandsTool.title.point) >= indMarkRight, ("Errands root at %d: title overlaps indicators"):format(winW))
+	assert(select(3, trailOf(errandsTool)) >= indMarkRight, ("Errands root at %d: title overlaps indicators"):format(winW))
 	errandsTool:Push(errandsTool._plan)
 	errandsTool:Push(errandsTool._step)
 	errandsTool:Draw()
 	assert(errandsTool.back:IsShown(), ("Errands deep at %d: back chevron should be shown"):format(winW))
 	local eBackLeft = leftOf(errandsTool.back.point)
 	local eBackRight = eBackLeft + errandsTool.back:GetWidth()
-	local eCrumbsLeft = leftOf(errandsTool.crumbs.point)
-	local eCrumbsRight = eCrumbsLeft + errandsTool.crumbs:GetStringWidth()
-	local eTitleLeft = leftOf(errandsTool.title.point)
-	local eTitleEnd = eTitleLeft + errandsTool.title:GetWidth()
+	local eCrumbsLeft, eCrumbsRight, eTitleLeft, eTitleEnd = trailOf(errandsTool)
 	local eStateRight = rightOf(errandsTool.state.point, bandW)
 	local eStateLeft = eStateRight - errandsTool.state:GetStringWidth()
 	assert(eBackLeft >= indMarkRight, ("Errands at %d: back chevron overlaps indicators (%g < %g)"):format(winW, eBackLeft, indMarkRight))
