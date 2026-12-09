@@ -64,7 +64,7 @@ print(game.execute("""
 local c=HarvestChecklist
 local warmed=false
 WC.StartupMark=function(k)
- if k=="Map and index warm" then
+ if k=="Compendium warm" then
   assert(c.BookFind.claimsDone and c.BookFind.namesDone and c.BookFind.built)
   for id,r in pairs(c.Recipes) do assert(c.BookFind.ix.entries["recipe:"..id],r[1]) end
   warmed=true
