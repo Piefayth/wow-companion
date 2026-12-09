@@ -8,10 +8,13 @@ of the whole journal, table for table; and a checkpoint of another format, insta
 Each run a random journal (harness_compendium's) of at least two chunks: read whole (A); read up to a
 cut, the checkpoint written as that read ends, a live record arriving meanwhile (held, then folded after
 it) and no claim applied while it is written; then a new session's read of the whole journal from it
-(B), and one of the chunks up to the cut (folding none, writing none). A and B are compared. The
-client's encoding stands in as Lua literals (harness_compendium's GAME, luagame.ENCODING)."""
+(B), and one of the chunks up to the cut (folding none, writing none). A and B are compared. First,
+trees whose nodes end on every side of a row's and a page's end, empty tables after it, written and read
+back whole. The client's encoding stands in as Lua literals (harness_compendium's GAME,
+luagame.ENCODING)."""
 import os
 import random
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -110,10 +113,39 @@ def to_lua(lua, saved):
     return lua.table_from({k: (lua.table_from(v) if isinstance(v, list) else v) for k, v in saved.items()})
 
 
+# a node of n numbers, then empty tables and a table of one empty table, for each n of SIZES: each tree
+# read back the same (the rows after a page's end are written too)
+ENDS = r"""
+local same = loadstring(SAME)()
+for _, n in ipairs(SIZES) do
+	local big = { e1 = {}, e2 = {}, e3 = { {} } }
+	for i = 1, n do big[i] = i end
+	local tree = { big = big, after = {} }
+	local w = HarvestChecklist.Checkpoint.Writer(tree)
+	local done, out repeat done, out = w(function() return false end) until done
+	local r = HarvestChecklist.Checkpoint.Reader(out, function() end)
+	local back repeat done, back = r(function() return false end) until done
+	assert(back, HarvestChecklist.LoadLog.checkpointError)
+	local ok, err = pcall(same, tree, back)
+	if not ok then error("a node of " .. n .. " numbers: " .. err, 0) end
+end
+"""
+
+
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 6
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
     print(f"test_checkpoint: {runs} runs, seed {seed}", flush=True)
+    # node sizes near every multiple of the writer's row up to past two pages
+    source = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "addon", "Harvest_Checklist",
+                               "Checkpoint.lua"), encoding="utf-8").read()
+    page, split = (int(re.search(r"(?m)^local %s = (\d+)" % name, source).group(1)) for name in ("PAGE", "SPLIT"))
+    sizes = sorted({n for m in range(split, 2 * page + 2 * split, split) for n in range(m - 8, m + 9)})
+    ends, _ = book.setup(seed)
+    ends.execute(ENCODING)
+    ends.globals().SAME, ends.globals().SIZES = SAME, ends.table_from(sizes)
+    ends.execute(ENDS)
+    print(f"  nodes of {len(sizes)} sizes about every {split} fields, empty tables after: read back whole", flush=True)
     rnd = random.Random(seed)
     done = 0
     while done < runs:
