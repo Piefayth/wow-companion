@@ -515,9 +515,10 @@ function C.WhereNext()
 	if UI.drawShown then UI.drawShown() end
 end
 -- the shape of look w for the thing shown (sub) on its place: { shape } once made, false when there
--- is none; meanwhile the last made for the same thing and look, else nil (the map then draws as before).
--- Made in the heat map's slice ahead of the tiers and the heat (a few frames): a mover's first from where
--- it stands, made again once its tiers land (put() drops it); kept on the place until a re-solve
+-- is none; meanwhile the last made for the same thing and look, else nil (the map then draws no shape
+-- and says it works it out). Made first of the map's jobs (a few frames): a mover's first from where it
+-- stands, made again once its tiers land (put() drops it); kept on the place until a re-solve, and with
+-- it across reloads (bs.keep)
 function UI.extentFor(sub, placed, w)
 	placed.extent = placed.extent or {}
 	local kept = placed.extent[w.name]
