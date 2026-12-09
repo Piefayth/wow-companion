@@ -24,9 +24,11 @@ import harness_compendium as book  # noqa: E402
 ENCODING = r"""
 -- the checkpoint's writer of a whole tree, its tables written in any order
 function WRITER(tree)
-	local order = {}
-	for k, v in pairs(tree) do if type(v) == "table" then order[#order + 1] = k end end
-	return HarvestChecklist.Checkpoint.Writer(tree, order, function() end)
+	local plain, parts = {}, {}
+	for k, v in pairs(tree) do
+		if type(v) == "table" then parts[#parts + 1] = { k, function() return v end } else plain[k] = v end
+	end
+	return HarvestChecklist.Checkpoint.Writer(plain, parts, function() end)
 end
 -- a checkpoint's pages read back whole
 function READ(saved)
@@ -188,6 +190,9 @@ def main():
         later.execute("""local same = loadstring(SAME)()
             local a, b = READ(ALL), READ(HarvestChecklistDB.checkpoint)
             TREE(a)
+            -- (the places solved are what each session asked for: kept, never the fold)
+            assert(type(a.solved) == "table" and type(b.solved) == "table")
+            a.solved, b.solved = nil, nil
             same(a, b)
             -- claims were applied over the live book meanwhile, none into the book written
             local claimed = false

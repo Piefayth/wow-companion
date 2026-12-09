@@ -6,7 +6,7 @@ answer from the client's own tables (tools/gamedata.py's UiMap and UiMapAssignme
 parent, type, size and place in the world), so what waits on the game's maps (other players' records
 put on their zones, the walking maps) runs as in the game.
 
-    python -I tools/load_all.py [--open] [--repo] [--frames N] [--character Name-Realm] [--all] [--keep ADDON]
+    python -I tools/load_all.py [--open [nearby]] [--repo] [--frames N] [--character Name-Realm] [--all] [--keep ADDON]
 
 The game's order: each enabled addon that is not load-on-demand by folder name, what it requires
 first; for each its files, then its saved variables (the account's and the character's, from WTF),
@@ -14,7 +14,7 @@ then ADDON_LOADED. Then PLAYER_LOGIN, PLAYER_ENTERING_WORLD as a reload (Harvest
 and N frames (default 3600, a minute at 60 a second) of every shown frame's OnUpdate and the timers
 due, the game's clock 1/60 s a frame. --repo loads this checkout's addons over the installed copies
 (a change measured before it is installed). --open opens the Companion window on the Compendium tab after
-the first frame. Every file, handler and frame is timed on this thread's CPU (luagame.CPU_MS); one
+the first frame (--open nearby on its Nearby). Every file, handler and frame is timed on this thread's CPU (luagame.CPU_MS); one
 call running past WATCHDOG_MS is stopped where it stands and its stack said (a hang shows as that,
 never as a harness that never returns), and the Lua heap is said as it grows. Errors are counted per
 addon and the first few said: the stand-in answers nothing, so a nil the game would have answered
@@ -533,6 +533,8 @@ def main():
     # KEPT and read from there at the next run with it (a fold kept at logout read back, measured)
     keep = [args[i + 1] for i, a in enumerate(args) if a == "--keep"]
     want_open = "--open" in args
+    # --open nearby: on the Compendium's Nearby (the player's map's things), not Home
+    nearby = want_open and args[args.index("--open") + 1:args.index("--open") + 2] == ["nearby"]
     everything = "--all" in args
     nframes = int(args[args.index("--frames") + 1]) if "--frames" in args else 3600
     folder = game.addons()
@@ -780,7 +782,8 @@ def main():
         if want_open and i == 2:
             # the game shows the window by its state driver (secure code), which the stand-in does not run
             ms, ok = run("the Companion window opened on the Compendium", "open", lua.eval(
-                "function() WC.Tap.Fire() WC.Companion.ShowTab('Compendium') if WowCompanionLog then WowCompanionLog:Show() end end"))
+                "function() WC.Tap.Fire() WC.Companion.ShowTab('Compendium') if WowCompanionLog then WowCompanionLog:Show() end "
+                + ("local C = HarvestChecklist C.BookNav:Push(C.BookPlaces.list('nearby', nil, 'Nearby')) " if nearby else "") + "end"))
             shown = lua.eval("(function() local bs = HarvestChecklist and HarvestChecklist.BookState return bs and bs.page and bs.page:IsVisible() end)()")
             print(f"the window opened on the Compendium: {ms:.0f} ms{'' if ok else ' (failed: see errors)'}"
                   f"{'' if shown else ', its page not shown'}")
@@ -855,6 +858,10 @@ def main():
         end
         return 'the places solved: ' .. table.concat(out, ', ') .. ('; solving %.0f ms, preparing %.0f'):format(s.solve or 0, s.prepare or 0) .. (s.most and ('; the longest turn %.1f ms (%s)'):format(s.most.ms, s.most.key) or '')
     end)()"""))
+    print(lua.eval("""(function() local l = HarvestChecklist and HarvestChecklist.LoadLog
+        if not l then return '' end
+        return ('the Compendium\\'s work: claims %.0f ms, the item and recipe names %.0f ms, the entries indexed %.0f ms'):format(
+            l.claimsMS or 0, l.namesMS or 0, l.entriesMS or 0) end)()"""))
     print(f"the client's encoding and decoding, all the run (here in Lua, not ours): {g.ENCODING_MS:.0f} ms")
     print("the longest single steps:")
     for ms, what in sorted(times, reverse=True)[:12]:

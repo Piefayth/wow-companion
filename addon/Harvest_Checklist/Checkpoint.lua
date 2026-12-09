@@ -31,15 +31,14 @@ local INLINE = 256 -- fields of a table written whole in its holder's row, at mo
 local SPLIT = 512 -- fields a row holds, at most
 local STEP = 256 -- fields walked between looks at the clock
 
--- A writer of the tree root, a slice at a time: job(expired) gives true, { pages = { page, ... }, nodes }
--- when done; job() alone how far it is: the root's parts written of all. The root's own row holds its
--- plain values; each of its tables (order: their keys, every one) is a part written whole in that order,
--- its last rows packed into a page as it ends and then released(key), which ends the slice: from then on
--- that part may change (what waits on one part waits on that part alone: Checklist.lua), and the caller
--- says when the next one's turn is. Nothing of a part may change before it is released.
-function K.Writer(root, order, released)
+-- A writer of a tree, a slice at a time: job(expired) gives true, { pages = { page, ... }, nodes } when
+-- done. The root's own row is plain (its values that are no table); its tables are parts ({ key, get },
+-- in the order written): each taken (get()) as its turn comes, written whole, its last rows packed into
+-- a page as it ends and then released(key), which ends the slice: from then on that part may change
+-- (what waits on one part waits on that part alone: Checklist.lua), and the caller says when the next
+-- one's turn is. Nothing of a part may change from its turn until it is released.
+function K.Writer(plain, parts, released)
 	local spent, steps = nil, 0
-	local written = 0 -- the parts released
 	local function pause()
 		steps = steps + 1
 		if steps >= STEP then
@@ -74,16 +73,14 @@ function K.Writer(root, order, released)
 			rowsN = rowsN + n
 			if rowsN >= PAGE then pack() end
 		end
-		local plain, n = {}, 0
-		for k, v in pairs(root) do
-			if type(v) ~= "table" then plain[k], n = v, n + 1 end
-		end
+		local n = 0
+		for _ in pairs(plain) do n = n + 1 end
 		row({ 1, 0, false, plain }, n)
 		local nodes = 1
-		for _, part in ipairs(order) do
+		for _, part in ipairs(parts) do
 			-- nodes waiting: { table, id, holder's id, key }, the last first
 			nodes = nodes + 1
-			local stack = { { root[part], nodes, 1, part } }
+			local stack = { { part[2](), nodes, 1, part[1] } }
 			while #stack > 0 do
 				local t, id, holder, key = unpack(table.remove(stack))
 				local fields, size, first = {}, 0, true
@@ -108,15 +105,13 @@ function K.Writer(root, order, released)
 				if first or next(fields) ~= nil then row(first and { id, holder, key, fields } or { id, 0, false, fields }, size) end
 			end
 			if #rows > 0 then pack() end
-			written = written + 1
-			released(part)
+			released(part[1])
 			coroutine.yield() -- (the caller asks again whether the next part's turn has come)
 		end
 		out.nodes = nodes
 		return out
 	end)
 	return function(expired)
-		if not expired then return written, #order end
 		spent = expired
 		local ok, out = coroutine.resume(job)
 		if not ok then error(out, 0) end

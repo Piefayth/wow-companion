@@ -355,7 +355,8 @@ local reading, ready
 local keeping -- the checkpoint's writer while it writes (K.Writer), and its parts not yet written (holding)
 local holding = {}
 -- what the checkpoint keeps besides the ground, by name: each owner's part (Creatures.lua's places,
--- BookFind.lua's book), get() giving it as a tree, restore(part) taking it back; waited: something
+-- BookFind.lua's book and solved places), get() giving it as a tree as its turn to be written comes,
+-- restore(part) taking it back; waited: something
 -- applied over the part waits for it to be written (the book: other players' claims), so it is written
 -- first, at once, and held no longer
 local kept = {}
@@ -476,18 +477,15 @@ function C.Read()
 			-- read folded any the checkpoint lacked, written while the live records wait (pending): its
 			-- waited parts at once (C.Holding), the rest once settled(); the pages read and drawn from meanwhile
 			if pending and log.chunks > (log.restored or 0) then
-				local root = { whole = whole, visited = visited, points = points, lifted = lifted, clear = clear, scope = scope, held = held }
-				local first, rest = {}, {}
+				local parts, rest = {}, {}
 				for name, k in pairs(kept) do
-					root[name] = k.get()
-					if k.waited then first[#first + 1] = name end
+					table.insert(k.waited and parts or rest, { name, k.get })
 					holding[name] = true
 				end
-				for name, v in pairs(root) do
-					if type(v) == "table" and not (kept[name] and kept[name].waited) then rest[#rest + 1] = name end
-				end
-				for _, name in ipairs(rest) do first[#first + 1] = name end
-				write = K.Writer(root, first, function(name)
+				local ground = { whole = whole, visited = visited, points = points, lifted = lifted, clear = clear, held = held }
+				for name, t in pairs(ground) do rest[#rest + 1] = { name, function() return t end } end
+				for _, part in ipairs(rest) do parts[#parts + 1] = part end
+				write = K.Writer({ scope = scope }, parts, function(name)
 					holding[name] = nil
 					tell() -- what waited on the part waits no more (BookFind wakes on it)
 				end)
