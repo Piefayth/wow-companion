@@ -86,7 +86,8 @@ function WC.ToolType(tool, key, text, change, cell, done, most, tab)
 	holder:SetScale(page:GetEffectiveScale() / UIParent:GetEffectiveScale())
 	holder:SetFrameStrata(page:GetFrameStrata())
 	holder:SetFrameLevel(page:GetFrameLevel() + 40)
-	if over then box:OverCell(over) else box:Over(row, row.text, 40) end
+	if over then box:OverCell(over)
+	else box:Over(row, row.text, row.picker and row.picker:IsShown() and row.picker:GetWidth() + 16 or 40) end
 	box:SetMaxLetters(most or 60)
 	box:SetText(text)
 	box:Open()

@@ -243,7 +243,6 @@ local function saleFields(t, row)
 	local sale = draft(key)
 	local asking = WC.AuctionAsking(key) or e.p or 0
 	local function amount(id, name, have, set, options)
-		options.direct = WC.Mouse()
 		options.validate = function(i, n, total)
 			local ok = n and n == math.floor(n) and n >= 0 and (i == 1 or n < 100)
 				and total >= (options.zero and 0 or 1) and total < 2 ^ 53 and (not options.below or total < options.below)
@@ -268,8 +267,8 @@ local function saleFields(t, row)
 		end)
 	end
 	local function stepUnits(dir) setUnits(math.max(1, math.min(max, e.q + dir))) end
-	fields[#fields + 1] = { kind = "field", key = "units", name = "Quantity", right = ("%d of %d"):format(e.q, max),
-		number = WC.Mouse() and { text = sale.units or tostring(e.q), onClick = typeUnits, onWheel = function(dir) stepUnits(dir); t:Draw() end },
+	fields[#fields + 1] = { kind = "field", key = "units", name = "Quantity", right = ("of %d"):format(max),
+		number = { text = sale.units or tostring(e.q), onClick = typeUnits, onWheel = function(dir) stepUnits(dir); t:Draw() end },
 		stepWords = "Quantity", step = stepUnits, press = WC.CanType() and { words = "Type", fn = typeUnits } }
 	if e.commodity == false and asking > 0 then
 		local bid = WC.AuctionBid(key)
@@ -286,11 +285,8 @@ local function saleFields(t, row)
 		fields[#fields + 1] = { kind = "field", key = "version:" .. v.bonus, name = label, right = money(v.cheapest),
 			press = { words = "Use " .. money(v.cheapest), fn = function() WC.AuctionAsking(key, v.cheapest) end } }
 	end
-	-- The foot already holds the selected item's Post with the mouse.
-	if not WC.Mouse() then
-		fields[#fields + 1] = { kind = "command", key = "post", name = row.press and row.press.hold and row.press.words or "Post",
-			e = e, press = row.press and row.press.hold and row.press or nil, cant = row.cant, wait = row.wait }
-	end
+	fields[#fields + 1] = { kind = "command", key = "post", name = row.press and row.press.hold and row.press.words or "Post",
+		e = e, press = row.press and row.press.hold and row.press or nil, cant = row.cant, wait = row.wait }
 	return fields
 end
 local function setUp() tool:EnterForm() end

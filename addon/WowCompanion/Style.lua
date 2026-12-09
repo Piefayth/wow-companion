@@ -2311,7 +2311,8 @@ local function applyRowDim(row)
 	local away = held == "spent" or held == "waiting" -- the press sent: the lamp off, the name quiet
 	Style.Inert(row, row.wantInert or dim)
 	-- a field under the cursor is lit by its own rim (Style.Field), its word bright; a row by the lamp
-	row.lamp:SetShown(on and not row.isField and not away)
+	local cells = row.number and row.number:IsShown() or row.money and row.money:IsShown() or row.slots and row.slots:IsShown()
+	row.lamp:SetShown(on and not row.isField and not cells and not away)
 	row.lamp:Wash(held ~= "full")
 	-- row fill and lines: hairline, alternating band, share bar, left mark
 	if dim then
@@ -3112,6 +3113,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		-- the value and the chevron at the right; the words stop short of them
 		local tail = list.tail
 		if row.isSearch then tail = tail + 28 end
+		if row.number and row.number:IsShown() then tail = tail + row.number:GetWidth() + 2 * (FIELD_ARROW + 3) end
+		if row.picker and row.picker:IsShown() then tail = tail + row.picker:GetWidth() + 8 end
 		row.right:ClearAllPoints()
 		row.right:SetPoint("RIGHT", -tail, Style.Line(Style.SIZE.row))
 		local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0

@@ -206,7 +206,7 @@ local function letterActions(row)
 	local pay = m.cod > 0 and ("Pay " .. money(m.cod))
 	for i, it in ipairs(m.items) do
 		local slot = it.slot
-		local take = command("item:" .. slot, pay and (pay .. " ? " .. itemWords(it.name, it.n)) or ("Take " .. itemWords(it.name, it.n)),
+		local take = command("item:" .. slot, pay and (pay .. " for " .. itemWords(it.name, it.n)) or ("Take " .. itemWords(it.name, it.n)),
 			pay or "Take", select(2, WC.Mail.CanTake(m, it)), pay and true or false, function(now, answer)
 				for _, live in ipairs(now.items) do if live.slot == slot then return WC.Mail.Take(now, live, answer) end end
 			end)
@@ -391,8 +391,7 @@ function inbox.panel(t, item)
 end
 
 -- Send ---------------------------------------------------------------------------------------------
--- Compose keeps Blizzard's attachment slots. Mouse edits the fields directly and sends beside
--- the outgoing terms; the pad uses the same draft, with its usual coin editor and held Send.
+-- Compose keeps Blizzard's attachment slots.
 sendPlace = { id = "send", title = "Send", layout = "split", closed = function() return not WC.Mail.Open() end }
 local coin = { 1 }
 local invalid, validatedDraft, notice = {}, nil, nil
@@ -424,23 +423,16 @@ function sendPlace.items(t)
 	local to = { kind = "field", key = "to", name = d.to ~= "" and d.to or "Name", hint = d.to == "", field = true,
 		label = "TO", mouseToken = d, stepWords = #alts > 0 and "Yours" or nil }
 	if #alts > 0 then
-		to.step = function(dir)
-			local at = 0
-			for i, n in ipairs(alts) do if n == d.to then at = i end end
-			d.to, d.kept = alts[(at - 1 + dir) % #alts + 1], nil
+		local chosen
+		for i, name in ipairs(alts) do if name == d.to then chosen = i end end
+		local function pick(i)
+			if WC.Mail.Open() and WC.Mail.draft == d then d.to, d.kept = alts[i], nil end
 		end
+		to.choices = { label = "Yours", names = alts, chosen = chosen, pick = pick }
+		to.step = function(dir) pick(chosen and (chosen - 1 + dir) % #alts + 1 or dir > 0 and 1 or #alts) end
 	end
 	if WC.CanType() then to.press = { words = "Type", fn = typed("to", "to") } end
 	out[#out + 1] = to
-	-- with the mouse the player's characters are a dropdown under the name (the d-pad's left and right)
-	if WC.Mouse() and #alts > 0 then
-		local chosen
-		for i, n in ipairs(alts) do if n == d.to then chosen = i end end
-		out[#out + 1] = { kind = "field", key = "recipients", name = "My characters", right = chosen and alts[chosen] or nil, mouseToken = d,
-			choices = { names = alts, chosen = chosen, pick = function(i)
-				if WC.Mail.Open() and d == WC.Mail.draft then d.to, d.kept = alts[i], nil end
-			end } }
-	end
 	for _, f in ipairs({ { "subject", "SUBJECT" }, { "body", "BODY" } }) do
 		local row = { kind = "field", key = f[1], name = d[f[1]] ~= "" and d[f[1]] or "None", hint = d[f[1]] == "", field = true, label = f[2],
 			area = f[1] == "body" or nil, mouseToken = d }
@@ -464,9 +456,7 @@ function sendPlace.items(t)
 		local link = it and GetSendMailItemLink and GetSendMailItemLink(it.slot)
 		return not it and "empty" or link and it.n and (link .. "\0" .. it.n) or nil
 	end
-	if WC.Mouse() then
-		for i = 1, ATTACHMENTS_MAX_SEND do shownSlots[i] = attachmentKey(bySlot[i]) end
-	end
+	for i = 1, ATTACHMENTS_MAX_SEND do shownSlots[i] = attachmentKey(bySlot[i]) end
 	out[#out + 1] = { kind = "field", key = "slots", name = "", label = "ATTACHED", tip = shownItem.tip,
 		cant = select(2, WC.Mail.CanClick()),
 		-- a click or a drop on a slot is its press, as on Blizzard's (the row dim: its slots take no mouse)
@@ -513,14 +503,14 @@ function sendPlace.items(t)
 	local how = { kind = "field", key = "how", name = d.cod and "COD" or "Money", label = "MONEY", inline = true, dim = not canCOD, mouseToken = d,
 		stepWords = canCOD and "Money / COD" or nil, step = canCOD and function() d.cod = not d.cod end or nil }
 	-- with the mouse, Blizzard's two choices as a dropdown at the row
-	if WC.Mouse() and canCOD then
+	if canCOD then
 		how.choices = { names = { "Send money", "Cash on delivery" }, chosen = d.cod and 2 or 1, pick = function(i)
 			if WC.Mail.Open() and d == WC.Mail.draft then d.cod, notice = i == 2, nil end
 		end }
 	end
 	out[#out + 1] = how
 	local amount = WC.AuctionBuying.MoneyRow(t, "amount", "Amount", d.money, function(n) d.money, notice = n, nil end, coin, {
-		zero = true, direct = WC.Mouse(), done = WC.Mouse() and function(i) invalid[i] = nil end or nil, validate = WC.Mouse() and function(i, n, total)
+		zero = true, done = function(i) invalid[i] = nil end, validate = function(i, n, total)
 			local ok = n and n >= 0 and (i == 1 or n < 100) and total and total < 2^53
 			invalid[i] = not ok or nil
 			return ok

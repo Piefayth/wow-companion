@@ -502,7 +502,7 @@ pad.move(-1, 0)
 -- with the mouse: a click on a slot, and an item dragged onto one, are its press
 do
 	local was,held=WC.Mouse,ON_CURSOR; WC.Mouse=function() return true end
-	tool:Draw() -- mouse compose adds its recipient chooser before the attachment grid
+	tool:Draw()
 	local grid = tool.list:RowOf("slots").slots
 	local cell = grid.cells[3]
 	local wrapper=tool.list:RowOf("slots")

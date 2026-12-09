@@ -370,6 +370,7 @@ end
 local WORTH = { 10000, 100, 1 } -- a gold, a silver, a copper
 function X.MoneyRow(tool_, key, name, have, set, coin, opts)
 	opts = opts or {}
+	local direct = WC.Mouse()
 	local row = { kind = "field", key = key, name = name, right = opts.right or money(have), inline = true }
 	local function part(i) return i == 1 and math.floor(have / 10000) or math.floor(have / WORTH[i]) % 100 end
 	local function setCoin(i, n)
@@ -386,15 +387,15 @@ function X.MoneyRow(tool_, key, name, have, set, coin, opts)
 	end
 	typeCoin = function()
 		local i = coin[1]
-		WC.ToolType(tool_, key, opts.direct and tostring(part(i)) or "", function(text)
-			if opts.direct then setCoin(i, text:match("^%d+$") and tonumber(text))
+		WC.ToolType(tool_, key, direct and tostring(part(i)) or "", function(text)
+			if direct then setCoin(i, text:match("^%d+$") and tonumber(text))
 			else
 				local n = tonumber(text)
 				if n and n >= 0 and n == math.floor(n) then setCoin(i, n) end
 			end
-		end, function(r) return r.money and r.money.cells[i] end, opts.done and function() opts.done(i) end or nil, nil, opts.direct and tab or nil)
+		end, function(r) return r.money and r.money.cells[i] end, opts.done and function() opts.done(i) end or nil, nil, direct and tab or nil)
 	end
-	if opts.direct or tool_.editing == key then
+	if direct or tool_.editing == key then
 		row.money = { copper = have, active = coin[1],
 			onCell = function(i)
 				coin[1] = i
@@ -410,7 +411,7 @@ function X.MoneyRow(tool_, key, name, have, set, coin, opts)
 				setCoin(i, n)
 				tool_:Draw()
 			end }
-		if opts.direct then return row end
+		if direct then return row end
 		row.edit = { leftRight = "Coin", upDown = "Fewer / more", move = function(dx, dy)
 			if dx ~= 0 then
 				coin[1] = math.max(1, math.min(3, coin[1] + dx))
@@ -578,7 +579,7 @@ end
 -- behind the ones shown: the place shows its last rows, whichever view's, until the new ones are done,
 -- and the bar only when it has shown none yet (each
 -- remaking showed the bar: ten on one shelf as names and answers came, 2026-12-06).
--- A list with views turns round with square (Reverse): every view's order backwards, the chosen chip
+-- Reverse order turns the view backwards. The chosen chip is
 -- marked (Style.Chips' sort arrow); what an order cannot place (UNKNOWN) stays last either way.
 local function listPlace(id, title, set, viewed)
 	local kept, view, reversed = {}, viewed, false
@@ -1017,7 +1018,7 @@ function X.ListingOrder(id, auctionID)
 			local least = (current or r).minBid or 0
 			local have = amount or least
 			local field = X.MoneyRow(t, "amount", "Bid", have, function(n) amount = n end, coin, {
-				direct = WC.Mouse(), validate = function(i, n, total)
+				validate = function(i, n, total)
 					local ok = n and n >= 0 and (i == 1 or n < 100) and total <= 9007199254740991
 					errors[i] = not ok or nil
 					return ok

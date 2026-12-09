@@ -629,6 +629,20 @@ function WC.ToolPage(p, home, name, messages, events)
 		tool.chosen = item.key
 		tool:Draw()
 	end
+	local function choices(item, row)
+		local c, page, subject = item.choices, tool:Top(), tool.formSubject
+		MenuUtil.CreateContextMenu(row, function(_, menu)
+			for i, name in ipairs(c.names) do
+				menu:CreateRadio(name, function() return c.chosen == i end, function()
+					if tool:Top() == page and tool.formSubject == subject and row:IsVisible() and row.entry
+						and row.entry.key == item.key and row.entry.mouseToken == item.mouseToken and WC.Mouse() then
+						c.pick(i)
+						tool:Draw()
+					end
+				end)
+			end
+		end)
+	end
 	local function open(item, row)
 		if WC.Mouse() then
 			if item.kind == "thing" then return end
@@ -638,19 +652,7 @@ function WC.ToolPage(p, home, name, messages, events)
 					item.click(item)
 					return tool:Draw()
 				end
-				if item.choices then
-					local c, page, subject, key = item.choices, tool:Top(), tool.formSubject, item.key
-					return MenuUtil.CreateContextMenu(row or list:RowOf(key), function(_, m)
-						for j, words in ipairs(c.names) do
-							m:CreateRadio(words, function() return c.chosen == j end, function()
-								if tool:Top() == page and tool.formSubject == subject and WC.Mouse() then
-									c.pick(j)
-									tool:Draw()
-								end
-							end)
-						end
-					end)
-				end
+				if item.choices and not item.field then return choices(item, row or list:RowOf(item.key)) end
 				return tool:Press(item)
 			end
 		end
@@ -706,7 +708,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	local function lampRow(row, it, i, selected)
 		local dim = isDim(it)
 		local field = (it.slots or it.money or it.number) and true or false
-		row:SetChosen(not dim and not field and i == selected)
+		row:SetChosen(not dim and i == selected and (not field or not WC.Mouse()))
 		-- the light as the row now stands, at every paint (cheap; a row made before a change of input
 		-- is right at its next paint whatever told it)
 		row.noHover = field
@@ -723,6 +725,18 @@ function WC.ToolPage(p, home, name, messages, events)
 		row:SetNumber(it.number)
 		row:SetChevron(chevron(it))
 		row:SetField(it.field)
+		if it.field and it.choices and WC.Mouse() then
+			if not row.picker then
+				row.picker = S.Button(row.face)
+				row.picker:SetPoint("RIGHT", -8, 0)
+				WC.MarkIgnored(row.picker)
+				row.picker:SetScript("OnClick", function()
+					if WC.Mouse() and row.entry and row.entry.choices then choices(row.entry, row) end
+				end)
+			end
+			row.picker:SetLabel(it.choices.label)
+			row.picker:Show()
+		elseif row.picker then row.picker:Hide() end
 		row:SetArea(it.area)
 		row:SetSlots(it.slots, i == selected)
 		row:SetSlab(it.slab)
@@ -785,6 +799,18 @@ function WC.ToolPage(p, home, name, messages, events)
 			formList:Reset()
 			formScroll:SetVerticalScroll(0)
 		end
+		-- A terminal command already anchored in the dock is drawn there once.
+		local last = fields[#fields]
+		if last and last.kind == "command" and last.press then
+			for _, verb in ipairs(self.verbs or {}) do
+				if verb.press == last.press then
+					local visible = {}
+					for i = 1, #fields - 1 do visible[i] = fields[i] end
+					fields = visible
+					break
+				end
+			end
+		end
 		self.formSubject, self.formTitle, self.fields = subject, title, fields
 		local at = formList:Pick(fields, self.formKey, function(i) return not noStop(fields[i]) end)
 		self.formKey, self.formAt = at and fields[at].key, at
@@ -819,6 +845,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		if self.formSubject ~= self.chosen or not self.formKey then return end
 		if WC.Mouse() then
 			local first = self.fields[1]
+			if not first then return end
 			if first.money and first.money.onCell then return first.money.onCell(1) end
 			if first.number and first.number.onClick then return first.number.onClick() end
 			return
@@ -1193,6 +1220,9 @@ function WC.ToolPage(p, home, name, messages, events)
 		local waiting = showWait(place, true)
 		-- the band keeps the bar's place while it shows its end
 		local barred = waiting or progress:IsShown()
+		local mouse = WC.Mouse()
+		if mouse then self.formFocus = nil end
+		local focus = self.formFocus
 		header(place, barred)
 		local top = 0
 		local views = place.views and place.views(self)
@@ -1206,10 +1236,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- the rows as given: a draw's work is what it shows, never a walk of a long list's rows (typing over
 		-- a whole read's 7,000 matches walked them twice a letter: 8.7 to 10.2 ms, 2026-12-09)
 		local items = place.items(self) or {}
-		local mouse = WC.Mouse()
-		if mouse then self.formFocus = nil end
 		self.pageVerbs = place.verbs and place.verbs(self) or {}
-		local verbsW = self:HeadVerbs(place)
+		local verbsW = self:HeadVerbs()
 		if verbsW ~= (self.headVerbsW or 0) then
 			self.headVerbsW = verbsW
 			header(place, barred)
@@ -1271,11 +1299,11 @@ function WC.ToolPage(p, home, name, messages, events)
 		if shown then settled(shown) end
 		self:BeginPanel(shown)
 		if place.panel then place.panel(self, shown) else self:Lines({}) end
-		if self.formFocus then header(place, barred) end
 		if not self.hasForm then
 			self.formFocus, self.formSubject, self.fields = nil, nil, nil
 			formScroll:Hide()
 		end
+		if focus ~= self.formFocus then header(place, barred) end
 		overflow()
 		if at and not mouse and not self.formFocus then inView(at) end
 		viewed()
@@ -1421,7 +1449,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		end,
 		square = function()
 			local it = tool:InputRow()
-			local sq = (it and it.square) or tool:Top().square
+			local sq = it and it.square
 			if sq then
 				sq.fn(it)
 				tool:Draw()
@@ -1429,7 +1457,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		end,
 		squareLabel = function()
 			local it = tool:InputRow()
-			local sq = (it and it.square) or tool:Top().square
+			local sq = it and it.square
 			return sq and sq.words or nil
 		end,
 		menu = function()

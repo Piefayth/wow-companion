@@ -388,7 +388,7 @@ tool:Draw()
 pad.move(-1, 0)
 pad.move(-1, 0)
 out.page_units = UNITS["4234"]
-out.page_units_right = rowOf("units").right
+out.page_units_right = rowOf("units").number.text .. " " .. rowOf("units").right
 pad.move(0, 1) -- Length
 pad.move(1, 0)
 out.page_length = LASTS["4234"]

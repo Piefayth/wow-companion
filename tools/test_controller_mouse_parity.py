@@ -397,7 +397,6 @@ def test_moneyrow_done_and_errands_header():
         local coin = { 2 }
         local tool = { Draw = function() end }
         local row = WC.AuctionBuying.MoneyRow(tool, "price", "Unit price", 500, function() end, coin, {
-            direct = true,
             validate = function(i, n, to)
                 local ok = n and (i == 1 or n < 100) and to > 0
                 errs[i] = not ok or nil

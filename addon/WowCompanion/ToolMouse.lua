@@ -111,7 +111,7 @@ function WC.ToolMouse(tool, p)
 	local body, detail, head = tool.body, tool.detail, tool.head
 	local function rowAction(it, press)
 		local cant = tool.CantOf(it) or it.wait and "Waiting" or press.ready and not press.ready() and "Waiting for the auction house"
-		return { label = press.words, disabled = cant, secure = press.secure or press.hold or press.macro,
+		return { label = press.words, press = press, disabled = cant, secure = press.secure or press.hold or press.macro,
 			token = table.concat({ it.key, press.words, tostring(press.expect or ""), press.macro or "", tostring(it.mouseToken or "") }, "|"),
 			macro = press.macro, before = press.before and function() press.before(it) end,
 			run = press.fn and function() press.fn(it) end }
@@ -195,14 +195,8 @@ function WC.ToolMouse(tool, p)
 
 	-- The page's verbs at the right end of the header band.
 	local heads = {}
-	function tool:HeadVerbs(place)
-		local verbs = {}
-		if WC.Mouse() then
-			for _, v in ipairs(self.pageVerbs) do verbs[#verbs + 1] = v end
-			local sq = place.square
-			if sq then verbs[#verbs + 1] = { label = sq.words, run = function() sq.fn(nil) end } end
-
-		end
+	function tool:HeadVerbs()
+		local verbs = WC.Mouse() and self.pageVerbs or {}
 		local x = 0
 		for i, v in ipairs(verbs) do
 			local b = heads[i] or verbButton(head)
