@@ -6,6 +6,7 @@
 ## SavedVariables: WowCompanionMarketDB
 ## Group: WowCompanion
 
+HouseLog.lua
 Market.lua
 Price.lua
 Coins.lua
