@@ -883,10 +883,11 @@ end
 -- buy row turned Buy, Checking, Buy every minute with no input, each draw asking the house again). A
 -- read is asked only for the errand selected, as it is selected (E.Select), and again after its buy
 -- lands or fails (E.Reread); never by a draw or a clock: a read with no answer is asked again only by
--- a selection anew. A read holds for the visit: a commodity's hold re-quotes and checks the cap at the
--- press, a listing's buyout is the one this visit's search read (WC.Trade.Listed), a post's press reads
--- its listings itself when they are old. Its key: a buy's item ID (every version, WC.Trade.LookItem),
--- a post's "post:<item ID>" (its own version, WC.Trade.PostLook) -> { n (the order it was asked in),
+-- a selection anew. A buy's read holds for the visit: a commodity's hold re-quotes and checks the cap
+-- at the press, a listing's buyout is the one this visit's search read (WC.Trade.Listed). A post's
+-- holds while it is fresh (its press posts against a look under 3 minutes old): a selection anew asks
+-- again, and WC.Trade.PostLook asks nothing while one is. Its key: a buy's item ID (every version,
+-- WC.Trade.LookItem), a post's "post:<item ID>" (its own version) -> { n (the order it was asked in),
 -- reading, failed (no answer) }.
 local reads, asked, failedAt = {}, 0, {}
 -- the house opened or closed: a new visit, nothing read in it yet
@@ -909,11 +910,11 @@ local function house() return WC.Market.Open() and not InCombatLockdown() end
 -- again: a selection anew, which asks once more after a read that had no answer
 local function read(e, again, force)
 	if not e or e.doneAt or not house() then return end
-	local key, ask
+	local key, ask, ages
 	if e.done.posted then
 		local id, n = postTerms(e)
 		if not (id and n >= 1) then return end
-		key, ask = "post:" .. id, function(done) return WC.Trade.PostLook(id, done) end
+		key, ages, ask = "post:" .. id, true, function(done) return WC.Trade.PostLook(id, done) end
 	else
 		local w = e.done.bought and E.Wanted(e)[1]
 		if not (w and buyOptions(e, w)) then return end
@@ -923,7 +924,7 @@ local function read(e, again, force)
 		end
 	end
 	local r = reads[key]
-	if r and (r.reading or not (force or again and r.failed)) then return end
+	if r and (r.reading or not (force or again and (r.failed or ages))) then return end
 	look(key, ask)
 end
 local selected

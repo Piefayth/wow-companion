@@ -169,9 +169,10 @@ return function(t)
 		end
 		-- the house asked once a selection: draws never ask it again, answered or not (an unanswered
 		-- look was asked again at every draw, spending the house's throttle, 2026-12-09)
-		local answer
+		local answer, fresh
 		trade.PostLook = function(id, done)
 			assert(id == 2318)
+			if fresh then return false end
 			reads = reads + 1
 			answer = done
 			return true
@@ -187,9 +188,10 @@ return function(t)
 		t.chosen = "step:3" t:Draw() t:Draw()
 		assert(reads==2, "a selection anew did not ask again after no answer: " .. reads)
 		answer(false)
+		fresh = true
 		t.chosen = "step:4" t:Draw()
-		t.chosen = "step:3" t:Draw()
-		assert(reads==2, "a read answered was asked again: " .. reads)
+		t.chosen = "step:3" t:Draw() t:Draw()
+		assert(reads==2, "a fresh read was asked again: " .. reads)
 		warm=true
 		t:Draw()
 		assert(pad.crossButton()=="WCToolHoldErrands")
