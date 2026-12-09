@@ -563,7 +563,7 @@ def inside(check):
     g.NOW = 1000
     # the one background budget (Core's Background.lua) the journal's read runs on
     lua.execute(open(BACKGROUND, encoding="utf-8").read())
-    for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua"):
+    for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checkpoint.lua", "Checklist.lua"):
         lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
     Cl = g.HarvestChecklist
     Cl.Read()
@@ -650,7 +650,7 @@ def stacked(rnd, run, check):
     g.NOW = 1000
     # the one background budget (Core's Background.lua) the journal's read runs on
     lua.execute(open(BACKGROUND, encoding="utf-8").read())
-    for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua"):
+    for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checkpoint.lua", "Checklist.lua"):
         lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
     # the walking maps' stand-in in Sources.lua's place (their reader is tools/test_walkmaps.py's)
     lua.execute("""return function(ground) local S = HarvestChecklist.Sources

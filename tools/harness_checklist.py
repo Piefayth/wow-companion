@@ -58,7 +58,7 @@ function RUN(untilFrame)
 	end
 end
 -- Core's background work (Background.lua), a job that throws a failure here
-WC = { Problem = function(text) error(text, 0) end }
+WC = { Problem = function(text) error(text, 0) end, Saved = function(_, global) _G[global] = _G[global] or {} end }
 debugprofilestop = CPU_MS
 GetTime = function() return os.clock() end
 InCombatLockdown = function() return false end
@@ -72,6 +72,7 @@ C_Map = { GetMapWorldSize = function() return 600, 600 end, GetMapInfo = functio
 	GetMapInfoAtPosition = function(map) return { mapID = map } end }
 local takers = {}
 Harvest.On = function(fn) takers[#takers + 1] = fn end
+Harvest.OnEnd = function(fn) HARVEST_END = fn end
 Harvest.Chunks = function() return HarvestDB and HarvestDB.seq or 0, HarvestDB and HarvestDB.chunks, HarvestDB and HarvestDB.install end
 Harvest.CharacterID = function() return HarvestCharacterDB and HarvestCharacterDB.id or "?" end
 local headTime
@@ -142,7 +143,7 @@ def fold_world(journal, live, rnd=None):
     lua.execute(open(BACKGROUND, encoding="utf-8").read())
     if rnd:
         lua.execute("WC.SLICE = 0.05")
-    for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua", "Places.lua", "Creatures.lua"):
+    for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checkpoint.lua", "Checklist.lua", "Places.lua", "Creatures.lua"):
         lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
     lua.execute("BOOK_RULES = ...", lua.execute(open(os.path.join(ADDON, "Book.lua"), encoding="utf-8").read()))
     lua.execute("""BOOK = BOOK_RULES.Facts()

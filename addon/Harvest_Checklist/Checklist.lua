@@ -23,6 +23,8 @@
 local C = HarvestChecklist
 local G = C.Grid
 local R = C.Game -- every read of the game's (Game.lua)
+local K = C.Checkpoint
+WC.Saved("Harvest_Checklist", "HarvestChecklistDB")
 if WC and WC.StartupDeclare then
 	WC.StartupDeclare("Journal folded", "Pack claims ready", "Item and recipe index ready",
 		"Map/index awaiting zone data", "Map and index warm", "Search answered", "Walk map complete")
@@ -411,29 +413,30 @@ function C.Read()
 		walk(stream, rec, time, chunk or G.Plates(), indoors)
 		take(rec, time, whose, (chunk or G.Plates()).reach, indoors, scope, held)
 	end
-	local seed = C.SeedReader and C.SeedReader(queue, before, mark)
+	-- the fold kept at the last session's end (Checkpoint.lua), when it holds for this journal and game
+	local _, _, install = harvestChunks()
+	local saved = HarvestChecklistDB.checkpoint
+	local restore = K.Holds(saved, install, before) and K.Reader(saved, mark)
 	local drained = 0
 	local size = 0 -- the chunk in hand's bytes
 	local function work(stop)
 		local function spent() return debugprofilestop() >= stop end
-		if seed then
-			local finished, snap, cut, lastScope = seed(spent)
+		if restore then
+			local finished, snap = restore(spent)
 			if not finished then return false end
-			seed = nil
+			restore = nil
 			if snap then
-				mark("install")
+				mark("restore")
 				C.RestorePlaces(snap.facts, snap.events, snap.serial)
-				C.RestoreBook(snap.book, snap.places, snap.zones)
-				whole, visited, points, lifted, clear, stamps = snap.whole, snap.visited, snap.points, snap.lifted, snap.clear, snap.stamps
-				scope, held = lastScope, snap.held
+				C.RestoreBook(snap.book)
+				whole, visited, points, lifted, clear = snap.whole, snap.visited, snap.points, snap.lifted, snap.clear
+				scope, held = snap.scope, snap.held
 				log.restored = 0
 				local _, chunks = harvestChunks()
-				while queue[#queue] and queue[#queue] <= cut do
+				while queue[#queue] and queue[#queue] <= saved.cut do
 					done = done + #chunks[table.remove(queue)]
 					log.restored = log.restored + 1
 				end
-			else
-				mark("fallback"); queue = inputs()
 			end
 		end
 		if read or #queue>0 then mark(log.restored and "suffix" or "cold fold") end
@@ -453,6 +456,9 @@ function C.Read()
 		if read or #queue > 0 then return false end
 		log.scope, log.held = scope, held
 		if pending then
+			-- the live records held go on from where the journal's left off: a header that begins no UI
+			-- session (Record turned on) is in the read's, as the next read will have it
+			if drained == 0 then liveScope, events = scope, held end
 			mark("live drain")
 			while drained < #pending do
 				if spent() then return false end
@@ -494,6 +500,26 @@ function C.Read()
 	end)
 end
 function C.Ready() return ready end
+-- The fold kept (Checkpoint.lua) as the session ends (Harvest.OnEnd: its last chunk closed), the read
+-- done: every record folded is then in a closed chunk, so the fold is that of the chunks up to Harvest's
+-- seq. Written there and then, in one go (nothing else runs at a logout): Places' memos left out (made
+-- again when asked) and other players' claims (applied again after every read). A session that closed no
+-- chunk keeps the checkpoint it read.
+Harvest.OnEnd(function()
+	if not ready then return end
+	local seq, _, install = harvestChunks()
+	local was = HarvestChecklistDB.checkpoint
+	if K.Holds(was, install, seq) and was.cut == seq then return end
+	local start = debugprofilestop()
+	live.flush()
+	local places = C.KeptPlaces()
+	local book, omitted = C.KeptBook()
+	local saved = K.Encode({ facts = places.facts, events = places.events, serial = places.serial, book = book,
+		whole = whole, visited = visited, points = points, lifted = lifted, clear = clear, scope = liveScope, held = events }, omitted)
+	saved.format, saved.install, saved.cut, saved.build = K.FORMAT, install, seq, R.Build()
+	saved.ms = debugprofilestop() - start
+	HarvestChecklistDB.checkpoint = saved
+end)
 -- begun as the world first shows after a login or reload, not at the first look at a tab (the
 -- player, 2026-12-04: the Compendium changed beyond recognition when a read begun at its opening
 -- ended), so a tab is normally ready when opened; the same slices, never in a fight

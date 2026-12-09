@@ -4,6 +4,7 @@
 ## Dependencies: Harvest, WowCompanion, WowCompanion_Agent
 ## OptionalDeps: WowCompanion_Loot, WowCompanion_Market, Compendium_EGLink, Compendium_DropTables, WowCompanion_Items, SimpleController_Keyboard, WowCompanion_Travel
 ## Group: WowCompanion
+## SavedVariables: HarvestChecklistDB
 
 Game.lua
 Grid.lua
@@ -12,8 +13,7 @@ Sources.lua
 Claims.lua
 ProfessionSpells.lua
 Encounters.lua
-Seed.lua
-SeedData.lua
+Checkpoint.lua
 Checklist.lua
 Places.lua
 Creatures.lua

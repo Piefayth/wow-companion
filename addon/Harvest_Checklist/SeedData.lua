@@ -1,1 +1,0 @@
--- Optional account-local checkpoint. The PC baker writes only the installed copy.

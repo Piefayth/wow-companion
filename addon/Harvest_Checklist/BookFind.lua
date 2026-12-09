@@ -1096,13 +1096,23 @@ function C.NpcChanged(id)
 		C.BookWork()
 	end
 end
--- Restored answers point at the very same lives as the fold. Only a mutation to
--- this creature on this map can invalidate its stationary geometry.
-function C.RestoreBook(b, prepared, zones)
-	book, places, zoneAt = b, prepared, zones
-	bs.book, bs.places, bs.zoneAt = b, prepared, zones
+-- The book from the journal's checkpoint (Checkpoint.lua), before any claim is applied (FX.work applies
+-- them all after the read); every entry indexed again.
+function C.RestoreBook(b)
+	book, bs.book = b, b
 	FX.ans, FX.nearestMemo = {}, nil
 	for _, set in ipairs({book.npcs, book.objects}) do for _, e in pairs(set) do FX.mark(e) end end
+end
+-- The book as the journal made it, for the checkpoint: the book, and the tables other players' claims made
+-- (an entry only they know, an entry's claims) that it leaves out, never kept past the pack that made them.
+function C.KeptBook()
+	local omitted = {}
+	for _, set in ipairs({ book.npcs, book.objects }) do
+		for _, e in pairs(set) do
+			if e.unseen then omitted[e] = true elseif e.claims then omitted[e.claims] = true end
+		end
+	end
+	return book, omitted
 end
 function T.PlaceDirty(id, map)
 	local key = id .. ":" .. map

@@ -17,6 +17,11 @@ function C.RestorePlaces(f, ev, serial)
 	facts = f
 	T.RestoreEvents(ev, serial)
 end
+-- what C.RestorePlaces takes, as the journal's checkpoint keeps it (Checkpoint.lua)
+function C.KeptPlaces()
+	local s = T.Stores()
+	return { facts = T.Kept(facts), events = s.events, serial = s.serial }
+end
 C.OnRecord(function(rec, time, _, reach, scope, events) T.Add(facts, rec, time, scope, reach, events) end, T.KINDS)
 
 -- Only a tooltip can supply a game name. Packed labels are display fallbacks

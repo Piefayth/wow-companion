@@ -901,7 +901,8 @@ HIDDEN = [n for n in HIDEABLE if not n.startswith(("C_Map.", "C_MapExplorationIn
 
 # what Market.lua needs of Core and the game to read its history (none of its trading)
 MARKET_STUBS = r"""
-WC.Saved, WC.Say, WC.Send = function() end, function() end, function() end
+WC.Say, WC.Send = function() end, function() end
+function WC.Saved(_, global) _G[global] = _G[global] or {} end
 WC.House = WC.House or { Cut = function() return 0.05 end }
 hooksecurefunc = hooksecurefunc or function() end
 C_AuctionHouse = C_AuctionHouse or {}

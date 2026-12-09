@@ -145,10 +145,12 @@ local now,job=0
 debugprofilestop=function()return now end
 GetTime=function()return now/1000 end
 WC.Background=function(fn)if not job then job=fn end end
-c.SeedReader=function(_,_,mark)
+HarvestChecklistDB.checkpoint={cut=0}
+c.Checkpoint.Holds=function() return true end
+c.Checkpoint.Reader=function(_,mark)
  local calls=0
  return function()
-  mark("page decode");now=now+2;calls=calls+1
+  mark("checkpoint nodes");now=now+2;calls=calls+1
   if calls==3 then return true end
  end
 end
@@ -162,8 +164,8 @@ assert(not c.Ready() and count==0)
 now=now+10;assert(job(now+10) and c.Ready())
 local r=c.LoadLog.read
 assert(r.wallMS==50 and r.work==10 and r.waitMS==40 and r.frames==4 and r.yields==3)
-assert(r.phases["page decode"].ms==6 and r.phases["page decode"].yields==2)
-local sum=0;for _,p in pairs(r.phases) do sum=sum+p.waitMS end;assert(sum==r.waitMS and r.phases["page decode"].waitMS==20 and r.phases["page decode"].maxSliceMS==2)
+assert(r.phases["checkpoint nodes"].ms==6 and r.phases["checkpoint nodes"].yields==2)
+local sum=0;for _,p in pairs(r.phases) do sum=sum+p.waitMS end;assert(sum==r.waitMS and r.phases["checkpoint nodes"].waitMS==20 and r.phases["checkpoint nodes"].maxSliceMS==2)
 assert(r.phases["live drain"].ms==3 and r.phases.publish.ms==1 and r.maxMS==4)
-return "Yielded restore, fallback, live drain and publication all accounted; waits disjoint"
+return "Yielded restore, a refused checkpoint, live drain and publication all accounted; waits disjoint"
 '''))

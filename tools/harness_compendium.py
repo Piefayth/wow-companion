@@ -258,6 +258,7 @@ C_AddOns = {
 }
 MOUSE = false
 WC = {
+	Saved = function(_, global) _G[global] = _G[global] or {} end,
 	Mouse = function() return MOUSE end, ChatLink = function() return false end, Pointed = function() return nil end,
 	Has = function() return false end, Use = function() return {} end,
 	Provide = function(cap, _, impl) PROVIDED[cap] = impl end,
@@ -301,6 +302,7 @@ C_CreatureInfo = { GetCreatureTypeInfo = function(id) return ({ [1] = { name = "
 C_TradeSkillUI = { GetTradeSkillDisplayName = function(line) return ({ [165] = "Leatherworking", [356] = "Fishing", [185] = "Cooking" })[line] end }
 C_QuestLine = { GetQuestLineInfo = function(q, map) if q == 5 then return { questLineName = "Line A" } end end }
 UnitRace = function() return "Orc", "Orc", 2 end
+GetBuildInfo = function() return "1.60.1", "71309", "Dec 1 2026", 16001 end
 C_CurrencyInfo.GetCurrencyInfo = function(id) if id == 5 then return { name = "Honor", iconFileID = 1 } end end
 FACTION_STANDING_LABEL4, FACTION_STANDING_LABEL5, FACTION_STANDING_LABEL6 = "Neutral", "Friendly", "Honored"
 FACTION_STANDING_LABEL7, FACTION_STANDING_LABEL8 = "Revered", "Exalted"
@@ -311,6 +313,7 @@ Harvest = {
 		return fn(rec, written ~= false, Harvest.Model.Line(rec, rec.kind == "session" and 0 or GetServerTime() - (headTime or GetServerTime())))
 	end end,
 	Chunks = function() return HarvestDB and HarvestDB.seq or 0, HarvestDB and HarvestDB.chunks, HarvestDB and HarvestDB.install end,
+	OnEnd = function(fn) HARVEST_END = fn end,
 	CharacterID = function() return HarvestCharacterDB and HarvestCharacterDB.id or "?" end,
 }
 CURSOR = nil

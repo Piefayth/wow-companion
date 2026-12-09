@@ -14,11 +14,17 @@ HarvestChecklist.Game = R
 
 local secret = issecretvalue or function() return false end
 
--- Private checkpoint blocks contain only account data already read from disk.
-function R.SeedBytes(s)
-	return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Zlib)
+-- A page of the journal's checkpoint (Checkpoint.lua): a value as CBOR, compressed, as Base64 text a
+-- save holds; and back
+function R.Pack(v)
+	return C_EncodingUtil.EncodeBase64(C_EncodingUtil.CompressString(C_EncodingUtil.SerializeCBOR(v), Enum.CompressionMethod.Deflate))
 end
-function R.SeedPage(s) return C_EncodingUtil.DeserializeCBOR(R.SeedBytes(s)) end
+function R.Unpack(s)
+	return C_EncodingUtil.DeserializeCBOR(C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Deflate))
+end
+-- the game's build number and locale (what a checkpoint's answers of the game held for)
+function R.Build() return (select(2, GetBuildInfo())) end
+function R.Locale() return GetLocale() end
 
 -- v itself when the game shows it, else nil
 local function known(v)

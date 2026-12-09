@@ -88,6 +88,14 @@ function T.Facts()
 		occ = {},      -- npc:map -> { touched, n, answer }: T.Occupancy's, kept while neither grew
 	}
 end
+-- facts f as the records made them, for the journal's checkpoint (Checkpoint.lua): the same tables but
+-- the readers' memos (chance, looks, occ), which a reader makes again when it asks
+function T.Kept(f)
+	local out = {}
+	for k, v in pairs(f) do out[k] = v end
+	out.chance, out.looks, out.occ = {}, {}, {}
+	return out
+end
 -- a UI session's state as its records are folded in order (its header first)
 local function scopeOf(f, scope)
 	local sc = f.scopes[scope]
