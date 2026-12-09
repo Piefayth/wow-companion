@@ -611,4 +611,8 @@ def combined():
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    # run as the module the tools import (eglink_pack), so the Pack combined() pickles here is
+    # eglink_pack.Pack: one pickled as __main__.Pack could not be read back by any other tool (CI's
+    # test_travel, 2026-12-09: "Can't get attribute 'Pack' on <module '__main__'>")
+    import eglink_pack
+    eglink_pack.main(sys.argv[1:])
