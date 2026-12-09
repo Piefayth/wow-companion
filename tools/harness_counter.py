@@ -540,6 +540,12 @@ WC.Trade = {
 		ASKED_LOOKS[#ASKED_LOOKS + 1] = LOOKING
 		LOOK_ANSWER = function() LOOKING, LOOK_ANSWER = nil, nil done() end
 	end,
+	-- a post's look (its own version's): as one look here, failed when FAILED names the item
+	PostLook = function(id, done)
+		if not OPEN then return false end
+		WC.Trade.Look(id, function() done(FAILED ~= nil and FAILED[id] ~= nil) end)
+		return true
+	end,
 	Stale = function(id) STALED = id if LOOK and LOOK.id == id then LOOK = nil end end,
 	Looking = function(id) if id == nil then return LOOKING ~= nil end return LOOKING == id end,
 	LookKey = function(id, loc)

@@ -879,41 +879,53 @@ local function postTerms(e)
 	return tonumber(id), math.min(tonumber(n), e.done.posted.count - (e.done.posted.got or 0)), tonumber(each), tonumber(length)
 end
 
--- The house's listings of what the errands buy, read this visit (the player, 2026-12-09: a buy row
--- turned Buy, Checking, Buy every minute with no input, each draw asking the house again). A read is
--- asked only for the errand selected, as it is selected (E.Select), and again after its buy lands or
--- fails (E.Reread); never by a draw or a clock. A read holds for the visit: a commodity's hold
--- re-quotes and checks the cap at the press, a listing's buyout is the one this visit's search read
--- (WC.Trade.Listed). itemID -> { n (the order it was asked in), reading, failed (no answer) }.
+-- The house's listings of what the errands buy or post, read this visit (the player, 2026-12-09: a
+-- buy row turned Buy, Checking, Buy every minute with no input, each draw asking the house again). A
+-- read is asked only for the errand selected, as it is selected (E.Select), and again after its buy
+-- lands or fails (E.Reread); never by a draw or a clock: a read with no answer is asked again only by
+-- a selection anew. A buy's read holds for the visit: a commodity's hold re-quotes and checks the cap
+-- at the press, a listing's buyout is the one this visit's search read (WC.Trade.Listed). A post's
+-- holds while it is fresh (its press posts against a look under 3 minutes old): a selection anew asks
+-- again, and WC.Trade.PostLook asks nothing while one is. Its key: a buy's item ID (every version,
+-- WC.Trade.LookItem), a post's "post:<item ID>" (its own version) -> { n (the order it was asked in),
+-- reading, failed (no answer) }.
 local reads, asked, failedAt = {}, 0, {}
 -- the house opened or closed: a new visit, nothing read in it yet
 function E.Visit() wipe(reads) end
-local function look(id)
+-- ask(done) asks the house, done(failed) as it answers; false: nothing was asked
+local function look(key, ask)
 	asked = asked + 1
 	local r = { n = asked, reading = true }
-	reads[id] = r
-	WC.Trade.LookItem(id, function()
-		if reads[id] ~= r then return end
-		r.reading, r.failed = nil, not WC.Trade.FreshItem(id, math.huge)
-		WC.Send("AH_LOOK", id)
+	reads[key] = r
+	local sent = ask(function(failed)
+		if reads[key] ~= r then return end
+		r.reading, r.failed = nil, failed
+		WC.Send("AH_LOOK", key)
 	end)
+	if sent == false then r.reading = nil end
 	-- the pages showing it drawn again, its row glinting while it is read
-	if r.reading then WC.Send("AH_LOOK", id) end
+	if r.reading then WC.Send("AH_LOOK", key) end
 end
 local function house() return WC.Market.Open() and not InCombatLockdown() end
 -- again: a selection anew, which asks once more after a read that had no answer
 local function read(e, again, force)
 	if not e or e.doneAt or not house() then return end
+	local key, ask, ages
 	if e.done.posted then
-		local id, n, each, length = postTerms(e)
-		if id and n >= 1 then WC.Trade.PostQuote(id, n, each, length, true) end
-		return
+		local id, n = postTerms(e)
+		if not (id and n >= 1) then return end
+		key, ages, ask = "post:" .. id, true, function(done) return WC.Trade.PostLook(id, done) end
+	else
+		local w = e.done.bought and E.Wanted(e)[1]
+		if not (w and buyOptions(e, w)) then return end
+		local id = w.id
+		key, ask = id, function(done)
+			WC.Trade.LookItem(id, function() done(not WC.Trade.FreshItem(id, math.huge)) end)
+		end
 	end
-	local w = e.done.bought and E.Wanted(e)[1]
-	if not (w and buyOptions(e, w)) then return end
-	local r = reads[w.id]
-	if r and (r.reading or not (force or again and r.failed)) then return end
-	look(w.id)
+	local r = reads[key]
+	if r and (r.reading or not (force or again and (r.failed or ages))) then return end
+	look(key, ask)
 end
 local selected
 function E.Select(e)

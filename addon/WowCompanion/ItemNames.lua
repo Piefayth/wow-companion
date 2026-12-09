@@ -3,21 +3,51 @@
 -- The packed table is the game's own answer in English: on a client in English it is an item's answer,
 -- and nothing is asked; in another language it names the item at once and the game is asked for its
 -- own; for a version's link it is the plain item's name, said while the game is asked for the link's.
--- An item asked for that arrives is one notice on the bus, ITEM_ARRIVED(id, ok), so whatever shows it
--- draws again; ok false: the game said it cannot send it, and it is not asked again this session (a
--- page drawn again at each notice would ask, fail and draw every frame).
+-- What waits on an item asks for it (WC.ItemAsk: a row's name, a tooltip shown, a scan's link), and
+-- the answers are told on the bus once a frame, ITEM_ARRIVED(ids) with ids { [item ID] = ok } for every
+-- asked item answered that frame, so whatever shows one draws once however many came (a scan's burst).
+-- ok false: the game said it cannot send it, or left it unanswered (ANSWER seconds since it was asked
+-- with no answer to any ask meanwhile), and it is not asked again this session (a page drawn again at
+-- each notice would ask, fail and draw every frame); an answer that comes after that still arrives.
 --   WC.Item(item) -> name, quality, the level it needs   item an ID or a link (a version's name is its
 --                    link's); nil while nothing knows it (asked meanwhile)
 --   WC.ItemName(item) -> its name, or WC.ITEM_WAIT while it comes
---   WC.ItemAsk(item) -> false when the game has said it cannot send it; else the game asked (once, until
---                    it answers) and ITEM_ARRIVED tells when its data comes
+--   WC.ItemAsk(item) -> false when the game said it cannot send it or left it unanswered; else the game
+--                    asked (once, until it answers) and ITEM_ARRIVED tells when its data comes
 -- A name the game hides (a secret value) is unknown: none returned, nothing asked.
 WC.ITEM_WAIT = "..."
 
 local secret = issecretvalue or function() return false end
--- item ID -> { [item] = true }: what of it was asked (its ID, a version's link) and is not readable yet;
--- item ID -> true: the game said it cannot send it
+-- seconds an ask waits with the game answering nothing before it is unanswered
+local ANSWER = 10
+-- item ID -> { at, items = { [item] = true } }: what of it was asked (its ID, a version's link) and is
+-- not readable yet, and when; item ID -> true: the game said it cannot send it, or left it unanswered
 local asked, failed = {}, {}
+-- the asks in the order made ({ id, at }, due[head] to due[tail], the oldest first), when the game last
+-- answered one, and the answers this frame (id -> ok)
+local due, head, tail, heard, told = {}, 1, 0, 0, {}
+local clock = CreateFrame("Frame")
+local function tick()
+	local now = GetTime()
+	while due[head] do
+		local d = due[head]
+		local of = asked[d.id]
+		local out = of and of.at == d.at and not failed[d.id]
+		if out and (now - d.at < ANSWER or now - heard < ANSWER) then break end
+		due[head], head = nil, head + 1
+		if out then
+			failed[d.id] = true
+			if told[d.id] == nil then told[d.id] = false end
+		end
+	end
+	if next(told) then
+		local ids = told
+		told = {}
+		WC.Send("ITEM_ARRIVED", ids)
+	end
+	if not due[head] then clock:SetScript("OnUpdate", nil) end
+end
+local function wake() clock:SetScript("OnUpdate", tick) end
 
 local function idOf(item)
 	if type(item) == "number" then return item end
@@ -33,11 +63,14 @@ function WC.ItemAsk(item)
 	if not id or failed[id] then return false end
 	local of = asked[id]
 	if not of then
-		of = {}
+		of = { at = GetTime(), items = {} }
 		asked[id] = of
+		tail = tail + 1
+		due[tail] = { id = id, at = of.at }
+		wake()
 		C_Item.RequestLoadItemDataByID(id)
 	end
-	of[item] = true
+	of.items[item] = true
 	return true
 end
 
@@ -65,15 +98,17 @@ arrivals:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 arrivals:SetScript("OnEvent", function(_, _, id, ok)
 	local of = asked[id]
 	if not of then return end
+	heard = GetTime()
+	wake()
 	if not ok then
-		asked[id], failed[id] = nil, true
-		return WC.Send("ITEM_ARRIVED", id, false)
+		asked[id], failed[id], told[id] = nil, true, false
+		return
 	end
 	local came
-	for item in pairs(of) do
+	for item in pairs(of.items) do
 		local name = C_Item.GetItemInfo(item)
-		if secret(name) or name then of[item], came = nil, true end
+		if secret(name) or name then of.items[item], came = nil, true end
 	end
-	if next(of) == nil then asked[id] = nil end
-	if came then WC.Send("ITEM_ARRIVED", id, true) end
+	if next(of.items) == nil then asked[id] = nil end
+	if came then failed[id], told[id] = nil, true end
 end)

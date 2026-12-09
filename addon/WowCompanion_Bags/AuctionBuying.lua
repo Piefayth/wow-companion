@@ -79,19 +79,21 @@ local function catalogueMark()
 end
 -- an item of a catalogue's that arrived: named (again, in another language: the game's own in place of
 -- the packed one), or counted unloadable
-local function arrived(id, ok)
+local function arrived(ids)
 	local changed
-	for _, c in ipairs({ cat, nxt }) do
-		local it = c.items[id]
-		local name, quality, level = item(id)
-		if it and c.unnamed[id] then
-			changed = true
-			if name then named(c, it, name, quality, level)
-			else c.unloadable = c.unloadable + 1 end
-			c.unnamed[id], c.waiting = nil, c.waiting - 1
-		elseif it and ok and name and name ~= it.name then
-			changed = true
-			named(c, it, name, quality, level)
+	for id, ok in pairs(ids) do
+		for _, c in ipairs({ cat, nxt }) do
+			local it = c.items[id]
+			local name, quality, level = item(id)
+			if it and c.unnamed[id] then
+				changed = true
+				if name then named(c, it, name, quality, level)
+				else c.unloadable = c.unloadable + 1 end
+				c.unnamed[id], c.waiting = nil, c.waiting - 1
+			elseif it and ok and name and name ~= it.name then
+				changed = true
+				named(c, it, name, quality, level)
+			end
 		end
 	end
 	if not changed then return end -- another's item: nothing here changed

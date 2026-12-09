@@ -685,8 +685,9 @@ do
 	fire(held,"OnClick"); assert(hits==1,"unchanged anchored action lost its press")
 	-- many verbs: the dock holds half the body at most and scrolls with the wheel
 	for i=1,12 do extras[i]={"Take "..i,function() end} end
+	-- (a thing that leaves is no selection of the mouse's: the new one clicked)
 	key,chart="many",nil
-	tool:Draw()
+	tool.chosen=key; tool:Draw()
 	assert(dock:GetHeight()<=tool.body:GetHeight()/2 and dock.child:GetHeight()>dock:GetHeight())
 	dock.GetVerticalScrollRange=function() return dock.child:GetHeight()-dock:GetHeight() end
 	dock.scripts.OnMouseWheel(dock,-1)
@@ -695,6 +696,7 @@ do
 	local stale=button(cmd.words)
 	fire(stale,"OnMouseDown"); key="other"; fire(stale,"OnClick")
 	assert(hits==1,"a verb acted for a thing no longer selected")
+	tool.chosen=key; tool:Draw()
 	stale=button(cmd.words); fire(stale,"OnMouseDown"); cmd.expect="new terms"; fire(stale,"OnClick")
 	assert(hits==1 and button(cmd.words).changed,"a verb acted on changed terms, or did not say so")
 	stale=button(cmd.words); fire(stale,"OnMouseDown"); fire(stale,"OnClick")

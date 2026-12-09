@@ -1835,7 +1835,8 @@ tool:Home()
 local draws, draw = 0, tool.Draw
 tool.Draw = function(self) draws = draws + 1 return draw(self) end
 for _ = 1, 500 do
-	for _, fns in pairs(BUS) do for _, fn in ipairs(fns) do fn() end end
+	-- (ITEM_ARRIVED always carries what arrived: none here)
+	for msg, fns in pairs(BUS) do for _, fn in ipairs(fns) do fn(msg == "ITEM_ARRIVED" and {} or nil) end end
 	for _, r in ipairs(REGIONS) do
 		local on = r.scripts.OnEvent
 		if on then on(r, "AUCTION_HOUSE_SHOW") on(r, "OWNED_AUCTIONS_UPDATED") end
@@ -3258,10 +3259,13 @@ do
 	table.remove(LISTINGS, 1)
 	fire(b, "OnClick")
 	assert(#PRESSED == n0 + 1, "disappeared auction cancelled")
+	-- the auction gone, nothing is selected: its Cancel never stands on the next one unclicked (a quick
+	-- second click there cancelled it, 2026-12-09)
 	tool:Draw()
-	assert(tool.chosen == "auction:8" and verb("Cancel for 12c"), "the next auction did not inherit selection")
+	assert(tool.chosen == nil and not verb("Cancel for 12c"), "the next auction inherited the selection and its Cancel")
+	click("auction:8")
 	act(verb("Cancel for 12c"))
-	assert(#PRESSED == n0 + 2 and PRESSED[#PRESSED] == "cancel 8" and PRESSED_IN[#PRESSED_IN], "a fresh click must act on the successor")
+	assert(#PRESSED == n0 + 2 and PRESSED[#PRESSED] == "cancel 8" and PRESSED_IN[#PRESSED_IN], "a fresh click must act on the one clicked")
 end
 LISTINGS = nil
 -- Inspection never buys. Only the button on the selected listing commits,

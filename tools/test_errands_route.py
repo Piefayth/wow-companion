@@ -157,19 +157,41 @@ return function(t)
 		e.done.posted, e.press = {item=2318,count=3,got=1}, {macro="/run WCAHPost(2318,3,100,2)"}
 		local warm, reads, sent = false, 0, 0
 		local trade = WC.Trade
-		local quote, post, itemCount = trade.PostQuote, trade.Post, C_Item.GetItemCount
+		local quote, post, postLook, itemCount = trade.PostQuote, trade.Post, trade.PostLook, C_Item.GetItemCount
 		C_Item.GetItemCount = function(id) return id == 2318 and 5 or 0 end
-		trade.PostQuote = function(_,_,_,_,read)
+		trade.PostQuote = function()
 			if warm then return "Ready", 23, "L2318" end
-			if read then reads = reads+1 end
 			return "Reading"
 		end
 		trade.Post = function(link,n,each,len)
 			assert(PRESSING==3 and link=="L2318" and n==2 and each==100 and len==2)
 			sent=sent+1
 		end
+		-- the house asked once a selection: draws never ask it again, answered or not (an unanswered
+		-- look was asked again at every draw, spending the house's throttle, 2026-12-09)
+		local answer, fresh
+		trade.PostLook = function(id, done)
+			assert(id == 2318)
+			if fresh then return false end
+			reads = reads + 1
+			answer = done
+			return true
+		end
 		t:Draw()
-		assert(reads>0 and not pad.crossButton() and sent==0)
+		assert(reads==1 and not pad.crossButton() and sent==0)
+		t:Draw() t:Draw()
+		assert(reads==1, "a draw asked the house again while its look was out: " .. reads)
+		answer(true)
+		t:Draw() t:Draw()
+		assert(reads==1, "a draw asked the house again after a look with no answer: " .. reads)
+		t.chosen = "step:4" t:Draw()
+		t.chosen = "step:3" t:Draw() t:Draw()
+		assert(reads==2, "a selection anew did not ask again after no answer: " .. reads)
+		answer(false)
+		fresh = true
+		t.chosen = "step:4" t:Draw()
+		t.chosen = "step:3" t:Draw() t:Draw()
+		assert(reads==2, "a fresh read was asked again: " .. reads)
 		warm=true
 		t:Draw()
 		assert(pad.crossButton()=="WCToolHoldErrands")
@@ -182,7 +204,7 @@ return function(t)
 		end
 		gesture(.1); assert(sent==0)
 		gesture(1); assert(sent==1)
-		trade.PostQuote,trade.Post,C_Item.GetItemCount=quote,post,itemCount
+		trade.PostQuote,trade.Post,trade.PostLook,C_Item.GetItemCount=quote,post,postLook,itemCount
 		e.press = {label="Post two",macro="/run custom_post()"}
 		t:Draw()
 		assert(pad.crossButton()=="WCToolHoldErrands" and WC.Errands.State(e).press.hold==WC.HOLD)

@@ -66,6 +66,12 @@ local function sent(name, a)
 	local item
 	if name == "SendBrowseQuery" then item = type(a) == "table" and ("%q"):format(a.searchString or "") or nil
 	else item = itemOf(a) end
+	-- a send of the same kind still unanswered is retired, its answer none: what answers now is this
+	-- one's (crediting it to the older one logged this one as dropped)
+	local answers = SENDS[name]
+	for _, o in ipairs(visit.sends) do
+		if not o.answer and SENDS[o.name] == answers and (not answers.item or o.item == item) then o.retired = true end
+	end
 	local ready = C_AuctionHouse.IsThrottledMessageSystemReady() and "ready" or "busy"
 	local s = { n = #visit.sends + 1, t = GetTime() - visit.opened, name = name, item = item, ready = ready, throttle = {} }
 	visit.sends[#visit.sends + 1] = s
@@ -88,10 +94,11 @@ local function heard(event, a, b)
 	else
 		line(event .. (item and (" " .. item) or ""))
 	end
-	-- the oldest send waiting on this event is answered
+	-- the send waiting on this event is answered (one of its kind at a time: an older one is retired as
+	-- the next is made, and the house's closing ends the visit)
 	for _, s in ipairs(visit.sends) do
 		local answers = SENDS[s.name]
-		if not s.answer and (not answers.item or s.item == item) then
+		if not (s.answer or s.retired) and (not answers.item or s.item == item) then
 			for _, e in ipairs(answers) do
 				if e == event then
 					s.answer = ("%s%s +%.2f"):format(event, item and (" " .. item) or "", t - s.t)

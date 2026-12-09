@@ -692,6 +692,9 @@ function WC.ToolPage(p, home, name, messages, events)
 			GameTooltip:SetOwner(row, "ANCHOR_NONE")
 			GameTooltip:SetHyperlink(it.tip)
 			row.tipShown = it.tip
+			-- one the game has not sent ("Retrieving item information") waits on its arrival's notice
+			local id = tonumber(it.tip:match("item:(%d+)"))
+			if id and not C_Item.IsItemDataCachedByID(id) then WC.ItemAsk(it.tip) end
 		end
 		-- the band's end past the row's, in the tooltip's units (a rect not yet laid reads nil: none)
 		local bandEnd, rowEnd = head:GetRight(), row:GetRight()
@@ -1273,18 +1276,16 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- a whole read's 7,000 matches walked them twice a letter: 8.7 to 10.2 ms, 2026-12-09)
 		local items = place.items(self) or {}
 		self.items = items
-		-- a place entered afresh opens on its first usable row with work behind it (a press, a door,
-		-- or a choice the d-pad changes), else its first usable row; never a dim row. A row under the
-		-- cursor that becomes dim moves the cursor to the nearest usable row; with none, chosen is nil
-		-- and Blizzard's controller cursor stays safely on `scroll`. A door or command the cursor stood
-		-- on is no selection of the mouse's.
+		-- the controller's cursor: a place entered afresh opens on its first usable row with work behind
+		-- it (a press, a door, or a choice the d-pad changes), else its first usable row; never a dim
+		-- row. A row under the cursor that leaves or becomes dim passes it to the nearest usable row
+		-- (a run of posts by hold); with none, chosen is nil and Blizzard's controller cursor stays
+		-- safely on `scroll`. The mouse's selection is the thing clicked or nothing: one that leaves
+		-- is no selection, nor is a door or command, so a named button never stands on a thing the
+		-- player did not click (a cancelled auction's Cancel landed on the next one's).
 		local function usable(i) return not noStop(items[i]) and not (mouse and pointerLit(items[i])) end
-		if mouse and self.chosen ~= nil then
-			local i = list:Find(items, self.chosen)
-			if i and pointerLit(items[i]) then self.chosen = nil end
-		end
 		local at
-		if not mouse or self.chosen ~= nil then at = list:Pick(items, self.chosen, usable) end
+		if mouse then at = list:Keep(items, self.chosen, usable) else at = list:Pick(items, self.chosen, usable) end
 		self.chosen = at and items[at].key or nil
 		-- a row being set keeps the d-pad only while it is the one chosen
 		if self.editing and self.editing ~= (self.formFocus and self.formKey or self.chosen) then self.editing = nil end
@@ -1556,13 +1557,16 @@ function WC.ToolPage(p, home, name, messages, events)
 		if msg == "INPUT_MODE" then redrawMode = true else bus:On(msg, function() tool:Later() end) end
 	end
 	-- an item the game had not sent when it was shown (its name WC.ITEM_WAIT, "Retrieving item
-	-- information" in its tooltip) shown again as it arrives (WC.Item's notice): the place drawn again,
-	-- the tooltip set again
-	bus:On("ITEM_ARRIVED", function(id, ok)
-		if not (ok and scroll:IsVisible()) then return end
+	-- information" in its tooltip) shown again as it arrives (ItemNames' notice, once a frame): the
+	-- place drawn again, the tooltip set again
+	bus:On("ITEM_ARRIVED", function(ids)
+		if not scroll:IsVisible() then return end
+		local came
+		for _, ok in pairs(ids) do came = came or ok end
+		if not came then return end
 		tool:Later()
 		local row = tipRow()
-		if row and row.tipShown and tonumber(row.tipShown:match("item:(%d+)")) == id then
+		if row and row.tipShown and ids[tonumber(row.tipShown:match("item:(%d+)"))] then
 			row.tipShown = nil
 			tip(row)
 		end

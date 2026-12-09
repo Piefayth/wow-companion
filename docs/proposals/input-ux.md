@@ -22,9 +22,11 @@ Square never opens anything, and nothing else opens a menu.
 
 **Selecting is moving.** The controller's cursor and the mouse's selection are the same state.
 Arriving on a row with the d-pad is the same as clicking it: the row stays lit and the pane
-beside it shows it. When a row leaves (posted, bought, taken), the selection passes to the row
-that now stands in its place, in both modes. That way a run of posts or buys is one act per
-item.
+beside it shows it. When a row leaves (posted, bought, taken), the controller's cursor passes
+to the row that now stands in its place, so a run of posts or buys is one hold per item. The
+mouse's selection is cleared instead: its commit buttons sit in one place under the pane, and a
+second quick click there must never act on a thing the player did not click (a cancel landed on
+the next auction, 2026-12-09).
 
 **Each row is one of four kinds, and its kind decides its click.**
 
@@ -150,8 +152,8 @@ bottom of the pane, so Post never moves.
 
 **Counts:**
 
-- Post the whole TO POST run: 1 hold per item, or 1 click per item after the first selection,
-  because the selection passes to the next row.
+- Post the whole TO POST run: 1 hold per item (the cursor passes to the next row), or 2 clicks
+  per item (select, then Post).
 - Price one step and post: 2 inputs.
 - Set the quantity: triangle, cross, d-pad down, then left and right. With the mouse, a click
   in the field.
@@ -377,7 +379,7 @@ The pane shows the lit letter in full.
 - The Sell row: cross held posts, left and right step the price along the ladder, and Hold
   back and Set up are in triangle's menu.
 - Guide me on square in the Compendium and the Errands.
-- Selection passing to the row that takes a departed row's place.
+- The cursor passing to the row that takes a departed row's place (the controller's only).
 - The whole Settings page. Chat's Cancel icons on the job lines. Right click on a conversation
   for its menu.
 - L1 and R1 for tabs, and minus for the window.
@@ -425,7 +427,8 @@ The pane shows the lit letter in full.
   - the legend, the hold, and triangle's menu for the controller;
   - the click, the foot buttons, the header buttons, the right-click menu and the named
     confirmation for the mouse.
-- **One selection**, shared by the cursor and the mouse, passed on when a row leaves, and
+- **One selection**, shared by the cursor and the mouse, passed on when a row leaves (the
+  controller's; the mouse's is cleared), and
   kept for each level of the stack.
 - **The pane as a level.** "Set up" or "Open" moves the controller's cursor into the pane's
   rows and pushes a crumb onto the trail. Circle returns the cursor to the list, still on the
