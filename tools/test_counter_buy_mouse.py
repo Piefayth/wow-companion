@@ -24,6 +24,7 @@ def main():
         WC.Trade.BuyListing = function(a,n,id) tap("buy",a,n,id) end
         WC.Trade.Buy = function(id,n,cap,cb,hold,expect) tap("commodity",id,n,expect) end
     """)
+    lua.execute((Path(CORE) / "ItemNames.lua").read_text(encoding="utf-8"))
     lua.execute((Path(CORE) / "Chart.lua").read_text(encoding="utf-8"))
     for name in ("AuctionBuy.lua", "AuctionBuying.lua"):
         lua.execute((Path(BAGS) / name).read_text(encoding="utf-8"))

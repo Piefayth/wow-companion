@@ -103,7 +103,8 @@ local reads -- the reads of the house (below): every query of ours goes out thro
 local ah = WC.HouseLog.Wrap(C_AuctionHouse)
 function T.AskOwned() reads.Owned() end
 
-local function name(id) return select(2, C_Item.GetItemInfo(id)) or ("item " .. id) end
+-- an item for text: its link, else its name (WC.ItemName)
+local function name(id) return select(2, C_Item.GetItemInfo(id)) or WC.ItemName(id) end
 -- never GetMoneyString: its coins are icons, which a strip read strips ("3 10" read as 3g10s)
 local money = T.Coins
 local function me()

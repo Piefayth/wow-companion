@@ -23,7 +23,7 @@ local function cheapest()
         local class = select(6, C_Item.GetItemInfoInstant(info.itemID))
         if not WC.BagsEval.ForQuest(b, s, info) and class ~= 12 and class ~= 1 then
           local v = each(info.hyperlink) * (info.stackCount or 1)
-          if not best or v < best.v then best = { v = v, name = info.itemName or C_Item.GetItemInfo(info.itemID) or '?' } end
+          if not best or v < best.v then best = { v = v, name = info.itemName or WC.ItemName(info.itemID) } end
         end
       end
     end

@@ -12,66 +12,25 @@ local function ago(t) return t and WC.Style.Ago(t) or "never read" end
 X.ago = ago
 local function house() return Mk().Open() or Mk().Home() end
 local function open() return Mk().Open() ~= nil end
--- the packed answer (WowCompanion_Items: the game's own, in English) on a client in English
-local function packed(id)
-	local locale = GetLocale()
-	if WowCompanionItems and (locale == "enUS" or locale == "enGB") then return WowCompanionItems.Get(id) end
-end
--- an item's name, quality and the level it needs: the game's answer when it holds the item (asked
--- with nothing sent to the server), else the packed one, else what the game says now (its asking the
--- server for it, as an uncached item's GetItemInfo does; nil until it has sent it)
-local function nameOf(id)
-	if C_Item.IsItemDataCachedByID(id) then
-		local name, _, quality, _, level = C_Item.GetItemInfo(id)
-		if name then return name, quality, level end
-	end
-	local name, quality, level = packed(id)
-	if name then return name, quality, level end
-	local asked, _, askedQuality, _, askedLevel = C_Item.GetItemInfo(id)
-	return asked, askedQuality, askedLevel
-end
--- an item's name; one the game has not sent is asked for, and the page drawn again when it arrives (a
--- listing's stayed "..." beside its named twin until something else drew the page, 2026-12-05)
-local asked = {}
-local function itemName(id)
-	local name = nameOf(id)
-	if not name and C_Item.RequestLoadItemDataByID then
-		asked[id] = true
-		C_Item.RequestLoadItemDataByID(id)
-	end
-	return name
-end
-local WAIT = "..." -- a name the game has not sent yet
-X.itemName, X.WAIT = itemName, WAIT
+-- an item's name and what is known with it (WC.Item: the game's, else the packed one, else asked; a
+-- page showing one still to come is drawn again as it arrives, ToolPage's ITEM_ARRIVED)
+local item, itemName, WAIT = WC.Item, WC.ItemName, WC.ITEM_WAIT
 local function itemIcon(id) return C_Item.GetItemIconByID(id) end
--- a gear version's name ("Spinel Ring of the Monkey"; bonus as the reads key it, "" the plain one): the
--- game's for its link, the page drawn again when one it has not sent arrives
-local naming = {} -- itemID -> true: a version's name asked of the game
-local versionNames = CreateFrame("Frame")
-versionNames:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-versionNames:SetScript("OnEvent", function(_, _, id)
-	if naming[id] then
-		naming[id] = nil
-		if X.tool then X.tool:Later() end
-	end
-end)
-function X.VersionName(id, bonus)
-	local name = C_Item.GetItemInfo(B.VersionLink(id, bonus))
-	if not name then naming[id] = true end
-	return name or WAIT
-end
+-- a gear version's name ("Spinel Ring of the Monkey"; bonus as the reads key it, "" the plain one): its
+-- link's
+function X.VersionName(id, bonus) return itemName(B.VersionLink(id, bonus)) end
 
 -- The catalogue of the house's newest read, built a slice a frame (thousands of items: one frame
 -- would freeze): items { [id] = { id, up (units listed), low (cheapest each), class, sub, slot (what is
 -- worn: where), name, words } }, order (their IDs as entered), shelves (the kinds the shelves are laid
 -- from: [class, sub, slot] = { class, sub, slot, n items }, so a shelf counts kinds, never walks the
 -- items), and the measures read with it, evidence per item (Market.Evidence: normal, perDay). An
--- item's name (and its words, AuctionBuy.Words, what Find matches) is nameOf's: most of a read's items
+-- item's name (and its words, AuctionBuy.Words, what Find matches) is WC.Item's: most of a read's items
 -- are not in the client's cache (5,388 of 7,115 on 2026-12-05), so the packed answer names them at
--- once; an item it lacks, or every item on a client in another language, is asked of the game once as
--- the catalogue is built and filled in as it arrives (ITEM_DATA_LOAD_RESULT); unnamed holds those still
--- coming, unloadable those the game said it cannot load, named every named item's ID in the order it
--- became one (it.namedAt its place there). Find never asks the game per letter: it matched only the
+-- once; an item it lacks is asked of the game as the catalogue is built and filled in as it arrives
+-- (ITEM_ARRIVED), and on a client in another language each packed name gives way to the game's as it
+-- comes; unnamed holds those still coming, unloadable those the game said it cannot load, named every
+-- named item's ID in the order it became one, or was named again (it.namedAt its place there). Find never asks the game per letter: it matched only the
 -- names cached at that moment, a different subset each time.
 -- Built, its orders are sorted a slice a frame (B.Sorting), and again whenever names or the house's
 -- answers have come since: orders.name (by name), .sold (most sold first, then by name: Find's order
@@ -118,32 +77,30 @@ local function catalogueMark()
 		if cat.waiting == 0 then WC.StartupMark("Auction names settled", cat.unloadable) end
 	end
 end
-local names = CreateFrame("Frame")
-names:RegisterEvent("ITEM_DATA_LOAD_RESULT")
-names:SetScript("OnEvent", function(_, _, id, success)
-	if asked[id] then
-		asked[id] = nil
-		if X.tool then X.tool:Later() end
-	end
-	local ours
+-- an item of a catalogue's that arrived: named (again, in another language: the game's own in place of
+-- the packed one), or counted unloadable
+local function arrived(id, ok)
+	local changed
 	for _, c in ipairs({ cat, nxt }) do
-		if c.unnamed[id] then
-			ours = true
-			local it = c.items[id]
-			local name, quality, level = nameOf(id)
+		local it = c.items[id]
+		local name, quality, level = item(id)
+		if it and c.unnamed[id] then
+			changed = true
 			if name then named(c, it, name, quality, level)
-			elseif success then return -- loaded but not yet readable: the game says again
 			else c.unloadable = c.unloadable + 1 end
 			c.unnamed[id], c.waiting = nil, c.waiting - 1
+		elseif it and ok and name and name ~= it.name then
+			changed = true
+			named(c, it, name, quality, level)
 		end
 	end
-	if not ours then return end -- another's item: nothing here changed
+	if not changed then return end -- another's item: nothing here changed
 	catalogueMark()
 	sortOrders()
 	X.Lists()
-end)
+end
 -- an item into catalogue c: what it is, its measures, its kind on the shelves, its name (asked of the
--- game when nameOf has none)
+-- game when WC.Item has none)
 function enter(c, id, up, low, h, row)
 	local _, _, _, slot, _, class, sub = C_Item.GetItemInfoInstant(id)
 	local ev = row and row.verified and row or Mk().Evidence(h, id)
@@ -158,12 +115,10 @@ function enter(c, id, up, low, h, row)
 		c.shelves[kind] = shelf
 	end
 	shelf.n = shelf.n + 1
-	local name, quality, level = nameOf(id)
+	local name, quality, level = item(id)
 	if name then named(c, it, name, quality, level)
-	else
-		c.unnamed[id], c.waiting = true, c.waiting + 1
-		C_Item.RequestLoadItemDataByID(id)
-	end
+	elseif WC.ItemAsk(id) then c.unnamed[id], c.waiting = true, c.waiting + 1
+	else c.unloadable = c.unloadable + 1 end
 	return it
 end
 -- what the house answered this visit (Trade.Browse) over catalogue c (the one shown, or one built
@@ -528,12 +483,13 @@ end
 -- An item's row is made as its key, the catalogue's item it shows (it: the catalogue it was made from,
 -- so a row shown while a newer one takes its place still reads its own) and how it speaks (says(it) ->
 -- detail, right); its words, icon and Buy page are made when first asked, which is when it is laid or
--- drawn (a list of thousands made every row's words at once: 25 ms in a frame). A name still to come is
--- asked each time.
+-- drawn (a list of thousands made every row's words at once: 25 ms in a frame). Its name is read at
+-- each ask, never kept: one still to come, or a packed one the game's own replaces (another language),
+-- is the newest the catalogue or WC.Item has.
 local ASK = {
 	name = function(r)
 		local it = r.it
-		return (it and it.name) or itemName(r.id) or WAIT
+		return (it and it.name) or itemName(r.id)
 	end,
 	icon = function(r) return itemIcon(r.id) end,
 	tip = function(r) return "item:" .. r.id end,
@@ -545,8 +501,7 @@ local ROW = { __index = function(r, k)
 	local ask = ASK[k]
 	if not ask then return nil end
 	local v = ask(r)
-	-- a name still to come is asked again; once come, kept
-	if v ~= WAIT then rawset(r, k, v) end
+	if k ~= "name" then rawset(r, k, v) end
 	return v
 end }
 local function itemRow(id, says, it)
@@ -1074,7 +1029,7 @@ function X.ListingOrder(id, auctionID)
 				disabled = T().LookingItem(id) and "Reading" or nil, run = function() ask(id) end } end
 			return t:Details(entries, key)
 		end
-		entries[#entries + 1] = { text = r.link or itemName(id) or WAIT }
+		entries[#entries + 1] = { text = r.link or itemName(id) }
 		if (r.units or 1) > 1 then entries[#entries + 1] = { text = "Quantity: " .. WC.Style.Count(r.units) } end
 		local band = r.left and _G["AUCTION_TIME_LEFT" .. (r.left + 1)]
 		if band then entries[#entries + 1] = { text = "Time left: " .. band } end
@@ -1125,7 +1080,7 @@ local function buyPlace(id)
 	local n = 1
 	local variant, orders, quantityText, commodityAction
 	local since = time() -- the page's own purchases are those from its opening on
-	local place = { id = "buy:" .. id, title = itemName(id) or WAIT, closed = function() return not open() end,
+	local place = { id = "buy:" .. id, title = itemName(id), closed = function() return not open() end,
 		enter = function()
 			since = time()
 			variant, orders, quantityText, commodityAction = nil, {}, nil, nil
@@ -1248,7 +1203,7 @@ local function buyPlace(id)
 			bp.square = open() and refresh or nil
 			local a, buyout = auctionOf(auctionID)
 			if not a then return {} end
-			bp.title = a.link or itemName(id) or WAIT
+			bp.title = a.link or itemName(id)
 			local least = a.minBid or 0
 			local amount = math.max(least, bidAmounts[auctionID] or least)
 			local rows = { X.MoneyRow(tool_, "amount", "Bid", amount, function(to) bidAmounts[auctionID] = math.max(least, to) end, coin,
@@ -1420,7 +1375,7 @@ local function buyPlace(id)
 	place.items = function(tool)
 		local l, scan, keptOnly = state()
 		place.square = open() and not T().LookingItem(id) and refresh or nil
-		place.title = itemName(id) or place.title
+		place.title = itemName(id)
 		local pend = T().Pending()
 		local mine = pend and not pend.by and pend.id == id and pend or nil
 		local got, gone = bought()
@@ -1639,13 +1594,13 @@ function X.front.items(tool)
 		return rows
 	end
 	for i, w in ipairs(wanted()) do
-		out[#out + 1] = { key = "want:" .. w.key .. ":" .. w.id, name = itemName(w.id) or WAIT, detail = ("%d still wanted, for %s"):format(w.units, w.text),
+		out[#out + 1] = { key = "want:" .. w.key .. ":" .. w.id, name = itemName(w.id), detail = ("%d still wanted, for %s"):format(w.units, w.text),
 			icon = itemIcon(w.id), tip = "item:" .. w.id, go = X.BuyPlace(w.id),
 			label = i == 1 and "WANTED" or nil }
 	end
 	local r = recent()
 	for i = 1, math.min(5, #r) do
-		out[#out + 1] = { key = "recent:" .. r[i], name = itemName(r[i]) or WAIT, icon = itemIcon(r[i]),
+		out[#out + 1] = { key = "recent:" .. r[i], name = itemName(r[i]), icon = itemIcon(r[i]),
 			tip = "item:" .. r[i], go = X.BuyPlace(r[i]), label = i == 1 and "RECENT" or nil }
 	end
 	if #r > 5 then out[#out + 1] = { key = "recent:all", name = ("All %d recent"):format(#r), go = recentPlace } end
@@ -1660,7 +1615,7 @@ function X.front.items(tool)
 	local got = boughtThisVisit()
 	for i = 1, math.min(8, #got) do
 		local t = got[i]
-		out[#out + 1] = { key = "bought:" .. i, name = ("%s x%d"):format(itemName(t.id) or WAIT, t.units or 1), right = money(t.total),
+		out[#out + 1] = { key = "bought:" .. i, name = ("%s x%d"):format(itemName(t.id), t.units or 1), right = money(t.total),
 			icon = itemIcon(t.id), tip = "item:" .. t.id, go = X.BuyPlace(t.id), label = i == 1 and "BOUGHT THIS VISIT" or nil }
 	end
 	return out
@@ -1670,3 +1625,4 @@ end
 local M = WC.Module("AuctionBuying")
 M:On("MARKET_SCAN", function() startCatalogue() end)
 M:On("AH_BROWSED", joinBrowsed)
+M:On("ITEM_ARRIVED", arrived)

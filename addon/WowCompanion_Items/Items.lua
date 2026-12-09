@@ -1,9 +1,9 @@
 -- Every item a source names, as the game's answer would give it: written by `python -I tools/items.py
 -- pack` from the items' census (the client's shipped tables, the server's rows the client cached over
--- them, and what the server answered when asked), in the client's English. A reader takes an item's
--- name here at once instead of asking the server for it (Buying's catalogue: thousands of items, most
--- not in the client's cache); the game's own answer, when it holds one, comes first, and a client in
--- another language, or an item this holds no answer for, asks the game.
+-- them, and what the server answered when asked), in the client's English. Our pages read it through
+-- Core's WC.Item (ItemNames.lua: the game's own answer first, this next, the game asked last), the
+-- Compendium through its Sources.lua: an item's name at once instead of asking the server for it
+-- (Buying's catalogue: thousands of items, most not in the client's cache).
 --   WowCompanionItems.Get(id)   name, quality, the level it needs (nil each when none is known);
 --                               nil alone for an item no source names
 --   WowCompanionItems.Named(name) every id whose name is exactly that ({} for none), in the client's

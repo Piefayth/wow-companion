@@ -263,7 +263,7 @@ WC = {
 	Has = function() return false end, Use = function() return {} end,
 	Provide = function(cap, _, impl) PROVIDED[cap] = impl end,
 	Safely = function(_, fn, ...) return fn(...) end,
-	HasAtlas = function() return { width = 32, height = 32 } end, Module = function() return { On = function() end } end,
+	HasAtlas = function() return { width = 32, height = 32 } end, Module = function() return { On = function() end } end, Send = function() end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
 	HoldCursor = function(f) f.held = true end,
 	AimCursor = function(_, b) SELECT(b) end, MarkIgnored = function(f) f.ignored = true end, IsFocused = function() return true end,
@@ -597,6 +597,7 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False):
     lua.execute("WC.SLICE = 12")
     # a background job that throws is a problem of Core's (Board.lua): here, the test's failure
     lua.execute("WC.Problem = WC.Problem or function(text) error(text, 0) end")
+    lua.execute(open(os.path.join(CORE, "ItemNames.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Nav.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Chart.lua"), encoding="utf-8").read())

@@ -1009,7 +1009,7 @@ do
 		AUCTION_TIME_LEFT3 = "Long"
 		BIDS_READ = { at = NOW - 120, rows = {
 			{ auctionID = 503, id = 2318, bid = 90, minBid = 95, mine = false },
-			{ auctionID = 501, id = 9999, link = "cinch-owl", bid = 120, minBid = 125, buyout = 900, left = 2, mine = true },
+			{ auctionID = 501, id = 9999, link = "item:9999:cinch-owl", bid = 120, minBid = 125, buyout = 900, left = 2, mine = true },
 			{ auctionID = 504, bid = 5, mine = true },
 			{ auctionID = 502, id = 4234, bid = 300, minBid = 305, mine = true } } }
 		-- the record's open bids: one the list names (shown as the list says), one it does not (not
@@ -2094,6 +2094,31 @@ for _ = 1, 10 do
 	worstEnd = math.max(worstEnd, debugprofilestop() - t1)
 end
 out.whole_end_draw = worstEnd
+-- a draw there with the controller and with the mouse, its work counted in the Lua VM's instructions (a
+-- hundred at a time) and its time: whether the shelf's rows have chevrons is worked out as its items or
+-- the input mode change, never at a draw (with the mouse a shelf's things have none, and every draw
+-- walked its thousands of rows looking for one, 2026-12-09)
+do
+	local wasMouse, chosen = WC.Mouse, tool.chosen
+	for _, mouse in ipairs({ false, true }) do
+		WC.Mouse = function() return mouse end
+		tool:Draw()
+		local counted, most, worst = 0, 0, 0
+		for _ = 1, 10 do
+			local from = counted
+			local t1 = debugprofilestop()
+			debug.sethook(function() counted = counted + 100 end, "", 100)
+			tool:Draw()
+			debug.sethook()
+			worst = math.max(worst, debugprofilestop() - t1)
+			most = math.max(most, counted - from)
+		end
+		local with = mouse and "mouse" or "pad"
+		out["shelf_work_" .. with], out["shelf_ms_" .. with] = most, worst
+	end
+	WC.Mouse, tool.chosen = wasMouse, chosen
+	tool:Draw()
+end
 -- the panel's item on the controller's path: the lit row's at the shelf's end (an item the game has
 -- not sent: none yet), shown as it arrives
 -- (another's arrival draws nothing); a place with no items left
@@ -2313,21 +2338,39 @@ tool:Home()
 tool:Push(WC.AuctionBuying.front)
 into("sold")
 out.sold_rows = #tool.items
--- the packed answer (WowCompanion_Items) names an item the game has not sent, asking nothing; a client
--- in another language, or an item it lacks, asks the game
+-- An item's name, WC.Item's (ItemNames.lua): the game's answer where it holds the item; else the packed
+-- one (WowCompanion_Items), asking nothing on a client in English; an item it lacks asked of the game,
+-- once; in another language the packed name at once and the game asked for its own, the page shown
+-- drawn again with it as it arrives
 WowCompanionItems = { Get = function(id)
 	if id == 6666 then return "Packed Pelt", 3, 12 end
 	if id == 4234 then return "Packed Leather", 1, 1 end
 end }
--- the game's answer wins where it holds the item: 4234 is "Heavy Leather" in the game's cache
-out.packed_game_first = WC.AuctionBuying.itemName(4234)
+out.packed_game_first = WC.ItemName(4234)
 local asks0 = ASKS or 0
-out.packed_name = WC.AuctionBuying.itemName(6666)
+out.packed_name = WC.ItemName(6666)
 out.packed_asks = (ASKS or 0) - asks0
-out.packed_lacks = tostring(WC.AuctionBuying.itemName(6665))
+out.packed_lacks = WC.ItemName(6665)
+WC.ItemName(6665)
 LOCALE = "deDE"
-out.packed_locale = tostring(WC.AuctionBuying.itemName(6666))
-out.packed_asks_after = (ASKS or 0) - asks0
+do
+	local was = OPEN
+	OPEN = "Horde"
+	tool:Home()
+	tool:Push(WC.AuctionBuying.BuyPlace(6666))
+	frames(2, "packed")
+	local before = tool:Top().title
+	out.packed_asks_after = (ASKS or 0) - asks0
+	NAMES[6666] = "Gepacktes Fell"
+	for _, r in ipairs(REGIONS) do
+		if r.scripts.OnEvent and r.events and r.events.ITEM_DATA_LOAD_RESULT then r.scripts.OnEvent(r, "ITEM_DATA_LOAD_RESULT", 6666, true) end
+	end
+	frames(2, "packed arrived")
+	out.packed_locale = before .. " > " .. tool:Top().title
+	NAMES[6666] = nil
+	tool:Home()
+	OPEN = was
+end
 LOCALE, WowCompanionItems = nil, nil
 out.slow = table.concat(slow, ", ")
 out.took = table.concat(took, ", ")
@@ -3328,7 +3371,7 @@ def main():
         sys.exit("bonusesOf not found in Market.lua")
     lua.execute(bonuses.group(0) + " WC.Market.Bonuses = bonusesOf")
     lua.execute("WC.Market.Version = function(link) return WC.Market.Bonuses(link) or '' end")
-    for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
+    for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
                  os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"), os.path.join(CORE, "Typing.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
                  os.path.join(BAGS, "AuctionCounter.lua")):
@@ -3381,7 +3424,7 @@ def main():
     want("its page: the leading, then the outbid, each its item and high bid, its age in the band", o["bids_rows"],
          "bid:501[LEADING] cinch-owl 120c,bid:502 Heavy Leather 300c,bid:503[OUTBID] Light Leather 90c,bid:600[NOT SEEN] Light Leather 70c|2 min ago")
     want("beside a bid: whose it is, the least next, the buyout, the time left; its item in the block", o["bids_panel"],
-         "High bid=120c|Yours|Least bid=125c|Buyout=900c|Left=Long|cinch-owl")
+         "High bid=120c|Yours|Least bid=125c|Buyout=900c|Left=Long|item:9999:cinch-owl")
     want("beside one outbid: another's", o["bids_panel_outbid"], "High bid=90c|Another's|Least bid=95c")
     want("cross on a bid is its item's Buy page", o["bids_go"], "buy:9999")
     want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX,ERRANDS")
@@ -3812,10 +3855,11 @@ def main():
     want("the whole shelf is laid, a slice a frame", o["whole_laid"], o["whole_rows"])
     want("the game's answer wins where it holds the item", o["packed_game_first"], "Heavy Leather")
     want("the packed answer names an item at once", o["packed_name"], "Packed Pelt")
-    want("a packed name asks the game nothing", o["packed_asks"], 0)
-    want("an item the pack lacks waits on the game", o["packed_lacks"], "nil")
-    want("another language waits on the game's own", o["packed_locale"], "nil")
-    want("the two not packed asked the game, once each", o["packed_asks_after"], 2)
+    want("a packed name asks the game nothing in English", o["packed_asks"], 0)
+    want("an item the pack lacks waits on the game", o["packed_lacks"], "...")
+    want("another language: the packed name at once, drawn again with the game's as it arrives", o["packed_locale"],
+         "Packed Pelt > Gepacktes Fell")
+    want("the one the pack lacks and the one in another language asked the game, once each", o["packed_asks_after"], 2)
     if (o["whole_frames_end"] or 99) > 60:
         problems.append("a shelf of %s rows made %s row frames" % (o["whole_rows"], o["whole_frames_end"]))
     want("the cursor walks to the shelf's last row, painted", o["whole_end"], True)
@@ -3837,6 +3881,8 @@ def main():
     want("a scan kept under a list: built behind its rows, no bar, never empty, then the new read's", o["kept_behind"], "0 bars, 0 empty, the new read's rows")
     want("a list waiting on a catalogue: one bar, forward only, through the rows made, never a blank page", o["first_wait"], "0 back, 0 again, 0 blank, stages in order, rows true")
     want("a newer scan during a house's first catalogue: the bar goes on forward, then the newer read is built behind", o["newer_first"], "0 back, 0 again, the newer read shown")
+    want("a draw at the shelf's end does no work a row with the mouse (instructions past the controller's fewer than the rows)",
+         o["shelf_work_mouse"] - o["shelf_work_pad"] < o["whole_rows"], True)
     if o["whole_end_draw"] > 8 and timing.over("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"]):
         problems.append("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"])
     if o["whole_end_ms"] > 8 and timing.over("the cursor to the end of the shelf took %.1f ms" % o["whole_end_ms"]):
@@ -3846,6 +3892,8 @@ def main():
     print("Draw ms on a whole house read:", o["took"], "| catalogue's worst frame %.1f ms" % (o["cat_worst"] or 0))
     print("typing: worst", o["typing_worst"], "| a draw's instructions over 7,001 matches and over 100: pad",
           o["typing_work_whole_pad"], o["typing_work_hundred_pad"], "mouse", o["typing_work_whole_mouse"], o["typing_work_hundred_mouse"])
+    print("a draw at the end of a shelf of %d rows: pad %d instructions %.2f ms, mouse %d instructions %.2f ms" % (
+          o["whole_rows"], o["shelf_work_pad"], o["shelf_ms_pad"], o["shelf_work_mouse"], o["shelf_ms_mouse"]))
     if o["slow"]:
         if timing.over("a Draw over 8 ms on a whole house read: %s" % o["slow"]):
             problems.append("a Draw over 8 ms on a whole house read: %s" % o["slow"])

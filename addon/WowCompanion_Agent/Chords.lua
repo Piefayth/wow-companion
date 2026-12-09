@@ -1,23 +1,13 @@
 -- WowCompanion_Agent: name lookups and which chord fires which bar button, as
 -- WC.Chords. The pad itself is read by WowCompanion_Link (Pad.lua, WC.Pad).
 
--- Name lookups, asked rather than assumed: C_Spell and C_Item answer by ID, and
--- a call that errors or returns nothing reads as unknown.
+-- Name lookups, asked rather than assumed: C_Spell answers by ID, and a call that
+-- errors or returns nothing reads as unknown; an item's is WC.ItemName's.
 local function spellName(id)
 	if C_Spell and C_Spell.GetSpellInfo then
 		local ok, info = pcall(C_Spell.GetSpellInfo, id)
 		if ok and type(info) == "table" and info.name then
 			return info.name
-		end
-	end
-	return nil
-end
-
-local function itemName(id)
-	if C_Item and C_Item.GetItemInfo then
-		local ok, name = pcall(C_Item.GetItemInfo, id)
-		if ok and type(name) == "string" then
-			return name
 		end
 	end
 	return nil
@@ -69,7 +59,7 @@ local function slotText(slot)
 		named = " (" .. tostring(spellName(base) or "?") .. ")"
 		if base ~= id then named = named .. (", now %s (%s)"):format(tostring(id), tostring(spellName(id) or "?")) end
 	elseif kind == "item" then
-		named = " (" .. tostring(itemName(id) or "?") .. ")"
+		named = " (" .. WC.ItemName(id) .. ")"
 	end
 	return holds .. named .. ((subType and subType ~= "") and (" [" .. tostring(subType) .. "]") or "")
 end

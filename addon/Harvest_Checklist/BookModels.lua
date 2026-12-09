@@ -2268,7 +2268,7 @@ function M.recipeHowSections(spell)
 		rows[#rows + 1] = { key = "rhow:trainers", note = ("%s listed as teaching it, from trainers' windows you or other players opened."):format(plural(#t, "trainer is", "trainers are")) }
 	end
 	for _, item in ipairs(C.RecipePatterns[spell] or {}) do
-		rows[#rows + 1] = { key = "rhow:pattern:" .. item, note = ("The game's own data names %s as teaching it."):format(itemName(item) or C.Claims.ItemName(item) or ("item " .. item)) }
+		rows[#rows + 1] = { key = "rhow:pattern:" .. item, note = ("The game's own data names %s as teaching it."):format(itemName(item) or C.Claims.ItemName(item) or "a pattern the game has not sent yet") }
 	end
 	local said = M.noticeWords(spell)
 	if said then

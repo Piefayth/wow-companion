@@ -125,7 +125,7 @@ The PC side:
 
 The companion's addons (the WowCompanion group, installed and released):
 
-- `addon/WowCompanion/`: Core, the shared engine: modules, bus, save guard, focus helpers, capabilities, the look, tool pages, settings, the board (`Engine.lua`)
+- `addon/WowCompanion/`: Core, the shared engine: modules, bus, save guard, focus helpers, capabilities, every page's item names (`ItemNames.lua`), the look, tool pages, settings, the board (`Engine.lua`)
 - `addon/WowCompanion_Link/`: the PC bridge: the inbox's slots and bells, the talk button, dictation into chat, the data strip, the minimap status (`Link.lua`)
 - `addon/WowCompanion_Mailbox/`: holds the inbox, `Mail.lua`, which the PC writes (`src/inbox.rs`) and the game reads at every load
 - `addon/WowCompanion_Items/`: every named item's name, quality and the level it needs, packed by `tools/items.py pack` so our pages name an item at once (`WowCompanionItems.Get`) (`Items.lua`)

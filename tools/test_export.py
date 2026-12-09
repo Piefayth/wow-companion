@@ -39,6 +39,8 @@ NUM_TOTAL_EQUIPPED_BAG_SLOTS = 0
 WC = {
 	Companion = { modules = function() return {} end },
 	Safely = function(_, f) return f() end,
+	-- Core's item names (ItemNames.lua): the game's, here every item's
+	ItemName = function(id) return (C_Item.GetItemInfo(id)) end,
 }
 function GetBuildInfo() return "1.60.1", "99" end
 function HasAction(slot) return SLOTS[slot] ~= nil end

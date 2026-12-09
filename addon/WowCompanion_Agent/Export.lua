@@ -60,7 +60,7 @@ local function bagLines(line)
 		end
 	end
 	for _, e in ipairs(order) do
-		line(("%s (%d) x%d @%s%s"):format(e.name or C_Item.GetItemInfo(e.id) or "?", e.id, e.n,
+		line(("%s (%d) x%d @%s%s"):format(e.name or WC.ItemName(e.id), e.id, e.n,
 			table.concat(e.at, ","), #e.flags > 0 and (", " .. table.concat(e.flags, ", ")) or ""))
 	end
 	if #order == 0 then line("(empty)") end

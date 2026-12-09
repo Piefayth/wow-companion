@@ -950,7 +950,7 @@ function E.BuyOffer(e, w, opts, read, retry)
 	end
 	local ok, why = t.CanBuy(id, n, total, cap, auction)
 	local qty = n < want and ("%d of %d"):format(n, want) or tostring(n)
-	local terms = ("%s x %s for %s total"):format(qty, link or C_Item.GetItemNameByID(id) or ("item " .. id), WC.Style.Money(total))
+	local terms = ("%s x %s for %s total"):format(qty, link or WC.ItemName(id), WC.Style.Money(total))
 	if cap then terms = terms .. ("; cap %s total"):format(WC.Style.Money(cap * n)) end
 	if not ok then return nil, terms .. " - " .. why end
 	local token = table.concat({WC.Market.Open(), id, n, total, cap or "", auction or ""}, ":")

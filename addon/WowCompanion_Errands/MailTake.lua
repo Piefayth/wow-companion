@@ -15,7 +15,7 @@ function WCMailTake(errandID)
 	WC.Mail.Collect(function(_, it) return it ~= nil and want[it.id] and (C_Item.GetItemCount(it.id) or 0) == 0 end, function()
 		local left = {}
 		for id in pairs(want) do
-			if (C_Item.GetItemCount(id) or 0) == 0 then left[#left + 1] = C_Item.GetItemNameByID(id) or ("item " .. id) end
+			if (C_Item.GetItemCount(id) or 0) == 0 then left[#left + 1] = WC.ItemName(id) end
 		end
 		if #left > 0 then WC.Say("Not in the mail: " .. table.concat(left, ", ") .. ".") end
 		E.Changed()

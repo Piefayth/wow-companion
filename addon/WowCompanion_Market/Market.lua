@@ -330,10 +330,9 @@ local function withBonuses(row, link)
 end
 
 -- The gear whose links waited on the game's item data: read again every half
--- second, its data asked for again, until each has its link, the game says its
--- data cannot load (ITEM_DATA_LOAD_RESULT), or the house closes (then kept
--- without, counted in `unlinked`).
-local unloadable = {}
+-- second, its data asked for (WC.ItemAsk), until each has its link, the game
+-- says its data cannot load, or the house closes (then kept without, counted in
+-- `unlinked`).
 local function settle(scan)
 	if work.stage == 1 then work.stage, work.of = 2, #scan.waiting end
 	local left, unready = {}, {}
@@ -342,12 +341,9 @@ local function settle(scan)
 		local link = house and not unready[w.id] and C_AuctionHouse.GetReplicateItemLink(w.i)
 		if link then
 			add(scan, w.id, withBonuses(w.row, link))
-		elseif house and not unloadable[w.id] then
+		elseif house and WC.ItemAsk(w.id) then
 			left[#left + 1] = w
-			if not unready[w.id] then
-				unready[w.id] = true
-				C_Item.RequestLoadItemDataByID(w.id)
-			end
+			unready[w.id] = true
 		else
 			add(scan, w.id, w.row)
 			scan.unlinked = (scan.unlinked or 0) + 1
@@ -359,7 +355,6 @@ local function settle(scan)
 		C_Timer.After(0.5, function() settle(scan) end)
 	else
 		scan.waiting = nil
-		unloadable = {}
 		finish(scan)
 	end
 end
@@ -384,7 +379,7 @@ local function read(scan, from, total)
 				else
 					-- no link until the game has the item's data: asked for, read again
 					scan.waiting[#scan.waiting + 1] = { i = i, id = itemID, row = row }
-					C_Item.RequestLoadItemDataByID(itemID)
+					WC.ItemAsk(itemID)
 					row = nil
 				end
 			end
@@ -402,11 +397,8 @@ local f = CreateFrame("Frame")
 f:RegisterEvent("AUCTION_HOUSE_SHOW")
 f:RegisterEvent("AUCTION_HOUSE_CLOSED")
 f:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
-f:RegisterEvent("ITEM_DATA_LOAD_RESULT")
-f:SetScript("OnEvent", function(_, event, itemID, success)
-	if event == "ITEM_DATA_LOAD_RESULT" then
-		if not success then unloadable[itemID] = true end
-	elseif event == "AUCTION_HOUSE_SHOW" then
+f:SetScript("OnEvent", function(_, event)
+	if event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()
 		local map = C_Map.GetBestMapForUnit("player")
 		local pos = map and C_Map.GetPlayerMapPosition(map, "player")
@@ -512,7 +504,7 @@ end
 -- Each reads Blizzard's snapshots with the game's scans (historyOf): Latest(house, own)
 -- the game's alone with own.
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "3edb58ed2b1255336c70d491937f015ab805bda8d056e78017cf4acc4f33bdbe"
+local CATALOGUE_FORMAT = "1a563821aa6e0d251f15a3de41ba4055d489b76692fb51920db7773d62c97d32"
 WC.Market = {
 	MIN_DAYS = 1,
 	LISTING = LISTING,
