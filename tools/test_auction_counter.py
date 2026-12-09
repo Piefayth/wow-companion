@@ -3337,7 +3337,7 @@ local post4 = assert(verb("Post 3 for " .. WC.Style.Money(300)), "no errand Post
 fire(post4, "OnMouseDown"); POST_FEE = 24; fire(post4, "OnClick")
 assert(#PRESSED == b4, "changed deposit submitted")
 tool:Draw()
-act(verb("Post"))
+act(verb("Post 3 for " .. WC.Style.Money(300)))
 assert(#PRESSED == b4 + 1 and PRESSED[#PRESSED] == "L2318:3:100:2" and PRESSING == 4, "one click on the repriced post")
 C_Item.GetItemCount = savedItemCount
 -- A custom errand has no unrestricted item order. Its existing macro is armed
