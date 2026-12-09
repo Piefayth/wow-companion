@@ -1963,11 +1963,13 @@ local function claimed(q)
 	end
 end
 local LETTERS = { "b", "bo", "bol", "bolt", "bolt o", "bolt of", "bolt of c", "bolt of cloth 1000", "bolt of cloth 10000" }
+local worstDraw, worstFrame = 0, 0
 for _, q in ipairs(LETTERS) do
 	WC.AuctionBuying.query = q
 	local t = debugprofilestop()
 	draw(tool)
 	local ms = debugprofilestop() - t
+	worstDraw = math.max(worstDraw, ms)
 	if ms > 8 then typing[#typing + 1] = ("%q's draw %.1f ms"):format(q, ms) end
 	claimed(q)
 	-- its matching, a slice a frame, each frame within the room, until its rows are drawn
@@ -1975,6 +1977,7 @@ for _, q in ipairs(LETTERS) do
 		t = debugprofilestop()
 		for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 		ms = debugprofilestop() - t
+		worstFrame = math.max(worstFrame, ms)
 		if ms > 8 then typing[#typing + 1] = ("%q's frame %d %.1f ms"):format(q, f, ms) end
 		claimed(q)
 	end
@@ -2008,6 +2011,7 @@ for _, mouse in ipairs({ false, true }) do
 	out["typing_work_whole_" .. with], out["typing_work_hundred_" .. with] = most[7002] or -1, most[101] or -1
 end
 tool.Draw, WC.Mouse = plainDraw, wasMouse
+out.typing_worst = ("%.1f ms a letter's draw, %.1f ms a frame"):format(worstDraw, worstFrame)
 out.typing_claims = claims[1] or ""
 out.typing_slow = table.concat(typing, ", ")
 local label
@@ -3840,7 +3844,7 @@ def main():
     if (o["sold_rows"] or 0) < 7000:
         problems.append("most sold is cut: %s rows" % o["sold_rows"])
     print("Draw ms on a whole house read:", o["took"], "| catalogue's worst frame %.1f ms" % (o["cat_worst"] or 0))
-    print("typing: slow", repr(o["typing_slow"]), "| a draw's instructions over 7,001 matches and over 100: pad",
+    print("typing: worst", o["typing_worst"], "| a draw's instructions over 7,001 matches and over 100: pad",
           o["typing_work_whole_pad"], o["typing_work_hundred_pad"], "mouse", o["typing_work_whole_mouse"], o["typing_work_hundred_mouse"])
     if o["slow"]:
         if timing.over("a Draw over 8 ms on a whole house read: %s" % o["slow"]):
