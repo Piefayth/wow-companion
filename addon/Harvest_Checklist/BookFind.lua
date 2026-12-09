@@ -197,7 +197,15 @@ local function work(nextItem)
 			local m = C.Map(q.map)
 			if m then
 				stale[q.key] = nil
-				job = { q = q, co = coroutine.create(function() return prepare(T.Places(C.Facts(), q.map, m, q.e.npc, pace), pace) end) }
+				job = { q = q, co = coroutine.create(function()
+					local p = T.Places(C.Facts(), q.map, m, q.e.npc, pace)
+					-- a mover's re-solve keeps the tiers shown until its own are made (UI.tiersFor): a
+					-- new place without them blanked the blue ground at every edge while farming
+					-- (Stonelash Flayer, 2026-12-09)
+					local was = places[q.key]
+					if was and was.moved and p.moved and was.sure ~= nil then p.sure, p.weak = was.sure, was.weak end
+					return prepare(p, pace)
+				end) }
 			elseif places[q.key] == nil then
 				places[q.key] = false
 			end

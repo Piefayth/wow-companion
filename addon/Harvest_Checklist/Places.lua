@@ -575,10 +575,14 @@ byKind.edge = function(f, rec, time, scope, reach)
 	sc.sk = sc.sk or scope .. "#" .. sc.stretch
 	local ran = plate(f, sc, l, key, rec)
 	if not calm(rec) then
-		-- a disturbed creature (calm) bounds nothing, and on this stretch its looks count nothing
-		-- either (T.Occupancy): in a fight it may stand anywhere, before and after
+		-- a disturbed creature (calm) bounds nothing, and on this stretch its own looks from here on
+		-- count nothing either (T.Occupancy, l.from): in a fight it may stand anywhere after. Only this
+		-- life's: dropping every look of a stretch any life was pulled on left a whole farm unheated
+		-- (Stonelash Flayer, Silithus, 2026-12-09: 61% of the path's points, 17 of 263 kills near heat)
 		l.disturbed = l.disturbed or {}
 		l.disturbed[sc.sk] = true
+		l.from = l.from or {}
+		if not l.from[sc.sk] then l.from[sc.sk] = sc.k end
 		return wider or ran
 	end
 	-- a life its own edge read moving (Harvest's speed, schema 21: GetUnitSpeed's current speed) stood in
@@ -1008,13 +1012,6 @@ function T.Tiers(f, map, m, id, movers, pace)
 		local dy = math.max(0, ky0[k] - y, y - ky1[k])
 		return math.max(math.sqrt(dx * dx + dy * dy), math.max(0, math.sqrt((x - kcx[k]) ^ 2 + (y - kcy[k]) ^ 2) - kr[k]))
 	end
-	local disturbed = {}
-	for _, key in ipairs(f.livesOf[id] or {}) do
-		local l = f.lives[key]
-		if l.map == map then
-			for sk in pairs(l.disturbed or {}) do disturbed[sk] = true end
-		end
-	end
 	local mw, mh, eps = m.w / 1000, m.h / 1000, math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	-- one stretch's sightings (ax..ms[1..n]): each placed, then the corridors between them in a row
 	local function section(n, v)
@@ -1167,7 +1164,7 @@ function T.Tiers(f, map, m, id, movers, pace)
 			end
 		end
 		for _, sk in ipairs(order) do
-			if not disturbed[sk] then
+			if not (l.disturbed and l.disturbed[sk]) then
 				local n = 0
 				for _, e in ipairs(list) do
 					if (e.sk or "") == sk then
@@ -1256,7 +1253,8 @@ end
 -- the heat map and the guide show, never a cut of where it may stand. It was there at a look when a plate of one of its lives showed then and that life's
 -- state (Places' runs: the calm edges' interaction distances, spell ranges and the plate's reach, held
 -- round wherever the player stood until an edge changed them) puts the square's middle in its ring. A
--- stretch where a life of it was seen disturbed counts neither (in a fight it can be anywhere); a
+-- life seen disturbed is not counted there from that moment on its stretch (in a fight it can be
+-- anywhere; l.from), the stretch's other looks still count (2026-12-09); a
 -- holiday's creature only counts the looks made while its holiday was on. Counts, never a probability
 -- without its sample: { step, looks (the map's looks, f.looks[map].cells, shared by every creature),
 -- outs (the looks of the stretches it was seen disturbed on, each the map's layer of that stretch,
@@ -1482,7 +1480,6 @@ function T.Occupancy(f, map, m, id, pace, only)
 	for _, key in ipairs(f.livesOf[id] or {}) do
 		local l = f.lives[key]
 		if l.map == map and (not only or only[l]) then lives[#lives + 1] = l end
-		for sk in pairs(l.disturbed or {}) do out[sk] = true end
 		if pace then pace() end
 	end
 	local function counts(i) return P.ok[i] and not out[P.sk[i]] and (not during or T.During(during, f.holidays[P.ev[i]])) end
@@ -1536,6 +1533,7 @@ function T.Occupancy(f, map, m, id, pace, only)
 							local i = pts[q]
 							local k = P.k[i]
 							if run.to and k > run.to then break end
+							if l.from and l.from[sk] and k >= l.from[sk] then break end
 							while s + 3 <= #st and st[s + 3] < k do s = s + 3 end
 							if st[s] < k and counts(i) then
 								local r = rings[i]

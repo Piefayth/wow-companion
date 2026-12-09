@@ -444,41 +444,55 @@ function UI.heatView(hk, a, d)
 	local key = hk.npc .. ":" .. hk.map
 	local kept = a.views and a.views[k]
 	if kept ~= nil then
-		UI.heatShown = { key = key, d = k, v = kept or nil }
+		UI.heatShown = { key = key, v = kept or nil }
 		return kept or nil
 	end
 	if not bs.heatJob then
 		bs.heatJob = { key = "view:" .. key, view = true,
 			co = coroutine.create(function() return UI.occView(a, d, pace) end) }
 	end
+	-- the same creature's last, whatever ground it was held to (each re-solve draws a new ground)
 	local last = UI.heatShown
-	return last and last.key == key and last.d == k and last.v or nil
+	return last and last.key == key and last.v or nil
 end
 -- Where the creature shown may be while it moves (Places' T.Tiers), made only for it: the preview's,
 -- the Map's and the guide's subject, in the heat map's slice (first: it is what is shown), its tiers
 -- kept on its place until a re-solve (its records grew) makes a new place; its shapes' edges and fills
--- made in the same slice. Each mover costs 0.2 to 0.8 s of slices (Orgrimmar's, the real journal), so
--- made in every solve they starved the page's reader in a city (9a88965, reverted, 2026-12-05). True
--- once made (placed.sure and placed.weak then answer), nil while making.
+-- made in the same slice. Each mover costs 0.2 to 1.4 s of slices (Orgrimmar's, the real journal; a
+-- farmed Silithus creature's 1.4 s), so made in every solve they starved the page's reader in a city
+-- (9a88965, reverted, 2026-12-05). A running job for the creature is never replaced by a newer place
+-- (each edge while farming re-solved it and the blue landed only in lulls, 2026-12-09): it finishes,
+-- its answer is shown on the newest place too, and that place's own follows. True once made
+-- (placed.sure and placed.weak then answer), nil while making.
 function UI.tiersFor(e, map, placed)
 	if not (placed and placed.moved and e and e.npc) then return true end
 	if placed.tiers ~= nil then return true end
-	if not (bs.heatJob and bs.heatJob.tiers == placed) then
-		bs.heatJob = { key = "tiers:" .. e.npc .. ":" .. map, tiers = placed,
-			co = coroutine.create(function()
-				local m = C.Map(map)
-				local t = m and T.Tiers(C.Facts(), map, m, e.npc, placed.movers, pace)
-				placed.sure, placed.weak = t and t.sure, t and t.weak
-				for _, s in ipairs({ placed.sure or false, placed.weak or false }) do
-					if s then
-						G.Fill(s, pace)
-					end
-				end
-				placed.tiers = t or false
-				placed.drawn, placed.placeAt = nil, nil -- its ground drawn and its words, again with them
-				return true
-			end) }
+	local key = "tiers:" .. e.npc .. ":" .. map
+	local job = bs.heatJob
+	if job and job.key == key then
+		if job.tiers ~= placed then job.latest = placed end
+		return nil
 	end
+	local function put(p, t)
+		p.sure, p.weak = t and t.sure, t and t.weak
+		p.drawn, p.placeAt = nil, nil -- its ground drawn and its words, again with them
+	end
+	bs.heatJob = { key = key, tiers = placed,
+		co = coroutine.create(function()
+			local m = C.Map(map)
+			local t = m and T.Tiers(C.Facts(), map, m, e.npc, placed.movers, pace)
+			for _, s in ipairs({ t and t.sure or false, t and t.weak or false }) do
+				if s then
+					G.Fill(s, pace)
+				end
+			end
+			put(placed, t)
+			placed.tiers = t or false
+			-- the newer place asked meanwhile: shown with these until its own are made (tiers nil)
+			local latest = bs.heatJob and bs.heatJob.latest
+			if latest and latest ~= placed and latest.tiers == nil then put(latest, t) end
+			return true
+		end) }
 	return nil
 end
 -- the open edge of hk's creature's Weakly ground d (UI.openEdge) from its occupancy a, made in the heat map's
@@ -501,7 +515,7 @@ function UI.openFor(hk, a, d)
 		end
 	end
 	local last = UI.openShown
-	return last and last.key == key and last.d == d and last.v or nil
+	return last and last.key == key and last.v or nil
 end
 -- the layer's lines at k pixels a yard: their thickness, which the frame's scale k widens, set back
 function laid.thicken(l, k)
