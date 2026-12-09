@@ -80,7 +80,7 @@ local function namedId(name)
 end
 local function itemLine(id, name, icon, n)
 	local each = usual(id)
-	return { text = name or (id and C_Item.GetItemNameByID(id)) or "?", icon = icon or (id and C_Item.GetItemIconByID(id)) or nil,
+	return { text = name or WC.ItemName(id), icon = icon or (id and C_Item.GetItemIconByID(id)) or nil,
 		cells = { WC.Style.Count(n or 1), each and money(each * (n or 1)) or nil } }, each and each * (n or 1) or 0
 end
 -- the item's chart over the lines, the price a unit marked (Sell's part, AuctionCounter's reason)

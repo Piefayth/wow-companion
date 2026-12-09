@@ -51,7 +51,7 @@ local function spares()
       local info = C_Container.GetContainerItemInfo(b, s)
       if info and info.itemID and isBag(info.itemID) then
         list[#list + 1] = { bag = b, slot = s, id = info.itemID,
-          name = info.itemName or C_Item.GetItemInfo(info.itemID) or '?', size = sizeOf(b, s) or 0 }
+          name = info.itemName or WC.ItemName(info.itemID), size = sizeOf(b, s) or 0 }
       end
     end
   end

@@ -308,6 +308,9 @@ C_Item = {
 		if type(id) == "string" then
 			local bonus = id:match("^item:%d+:+%d+:(%d+)$")
 			if bonus then return "V" .. bonus end
+			-- a version's link with its name in it ("item:<id>:<word>": the item ID a link carries) named by its word
+			local word = id:match("^item:%d+:(%a[%w-]*)$")
+			if word then return word end
 			-- an item by "item:<id>", or a listing's own link (a test's word) named by itself
 			local plain = tonumber(id:match("^item:(%d+)$") or "")
 			if plain then return (C_Item.GetItemInfo(plain)) end
@@ -375,7 +378,8 @@ SCAN = { taken = NOW - 600, items = {
 WC = {
 	House = { Pays = function(total) return math.floor(total * 0.95) end },
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {} table.insert(BUS[ev], fn) end } end,
-	Send = function() end, Say = function(t) SAID = t end,
+	-- the bus as Engine.lua's: a message to every listener
+	Send = function(msg, ...) for _, fn in ipairs(BUS[msg] or {}) do fn(...) end end, Say = function(t) SAID = t end,
 	HasAtlas = function() return true end, Mouse = function() return false end, ChatLink = function() return false end, Pointed = function() end,
 	MarkFocusable = function(f) if f then f.focusable = true end end,
 	MarkIgnored = function(f) if f then f.ignored = true end end, RereadCursor = function() end,

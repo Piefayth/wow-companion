@@ -5,10 +5,11 @@
 ## IconTexture: Interface\Icons\UI_Chat
 ## Group: WowCompanion
 ## Category: WoW Companion
-## OptionalDeps: Polestar, GearQuestForever, DungeonNav, SimpleController_Keyboard
+## OptionalDeps: Polestar, GearQuestForever, DungeonNav, SimpleController_Keyboard, WowCompanion_Items
 
 Startup.lua
 Engine.lua
+ItemNames.lua
 Perf.lua
 Background.lua
 Style.lua

@@ -796,19 +796,6 @@ function WC.ToolPage(p, home, name, messages, events)
 			if GameTooltip:IsOwned(row) then return row end
 		end
 	end
-	-- an item the game had not sent when it was shown ("Retrieving item information") shown again as it
-	-- arrives: the panel's drawn again, the tooltip set again
-	local arrivals = CreateFrame("Frame")
-	arrivals:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-	arrivals:SetScript("OnEvent", function(_, _, id, ok)
-		-- drawn again only for an item that came (one the game cannot send would draw, ask and fail each frame)
-		if ok and tool.itemTip and tonumber(tool.itemTip:match("item:(%d+)")) == id then tool:Later() end
-		local row = tipRow()
-		if row and row.tipShown and tonumber(row.tipShown:match("item:(%d+)")) == id then
-			row.tipShown = nil
-			tip(row)
-		end
-	end)
 	-- a row opening a place has a chevron (with the mouse a door's alone: a thing's inside is its Open)
 	local function chevron(it)
 		if WC.Mouse() and isThing(it) then return false end
@@ -1510,6 +1497,18 @@ function WC.ToolPage(p, home, name, messages, events)
 	for _, msg in ipairs(messages or {}) do
 		if msg == "INPUT_MODE" then redrawMode = true else bus:On(msg, function() tool:Later() end) end
 	end
+	-- an item the game had not sent when it was shown (its name WC.ITEM_WAIT, "Retrieving item
+	-- information" in its tooltip) shown again as it arrives (WC.Item's notice): the place drawn again,
+	-- the tooltip set again
+	bus:On("ITEM_ARRIVED", function(id, ok)
+		if not (ok and scroll:IsVisible()) then return end
+		tool:Later()
+		local row = tipRow()
+		if row and row.tipShown and tonumber(row.tipShown:match("item:(%d+)")) == id then
+			row.tipShown = nil
+			tip(row)
+		end
+	end)
 	bus:On("INPUT_MODE", function()
 		tool:LetGo(nil)
 		if not scroll:IsVisible() then return end

@@ -64,17 +64,17 @@ local function objectiveLine(e)
 	local d = e.done
 	if d.have and d.have.items then
 		local n, nx = E.HaveOf(d.have)
-		return ("In bags %d/%d%s"):format(n, #d.have.items, nx and (", next " .. (C_Item.GetItemNameByID(nx) or "item")) or "")
+		return ("In bags %d/%d%s"):format(n, #d.have.items, nx and (", next " .. WC.ItemName(nx)) or "")
 	end
 	if d.have then
 		-- one of a thing is the title itself; "0/1 <its name>" only repeated and wrapped
 		if d.have.count <= 1 then return "" end
-		local name = C_Item.GetItemNameByID(d.have.item) or "item"
+		local name = WC.ItemName(d.have.item)
 		return ("%d/%d %s"):format(math.min(C_Item.GetItemCount(d.have.item) or 0, d.have.count), d.have.count, name)
 	end
 	local p = E.Progress(e)
 	if p then
-		local name = C_Item.GetItemNameByID(p.item) or "item"
+		local name = WC.ItemName(p.item)
 		local verb = p.kind == "bought" and "Bought" or "Posted"
 		if p.list then return ("%s %d/%d%s"):format(verb, p.got, p.of, p.got < p.of and (", next " .. name) or "") end
 		return ("%s %d/%d %s"):format(verb, p.got, p.of, name)
@@ -365,3 +365,4 @@ end
 local bus = WC.Module("ErrandsTracker")
 bus:On("ERRANDS_CHANGED", drawTracker)
 bus:On("ERRANDS_MEASURED", drawTracker)
+bus:On("ITEM_ARRIVED", drawTracker)

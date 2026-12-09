@@ -45,7 +45,7 @@ local function open() return Mk().Open() ~= nil end
 -- state, the place's own word before it
 local function gold() return money(GetMoney()) end
 local function house() return Mk().Open() or Mk().Home() end
-local itemName, WAIT = X.itemName, X.WAIT
+local itemName, WAIT = WC.ItemName, WC.ITEM_WAIT
 local tool
 local MINE = WC.Style.GOLD -- the player's own auction on a ladder: gold, never a colour box
 -- the doors' pictures are all icon art (Style.IconKind: a set never mixes pictures and glyphs)
@@ -298,7 +298,7 @@ local function sellPlace(key)
 		-- square at the house: the other sellers asked again now, what is shown kept whole until the new
 		-- look has ended
 		place.square = open() and not asked and { words = "Refresh", fn = function() wantSell(e, true) end } or nil
-		place.title, icon = e.name or itemName(e.id) or WAIT, C_Item.GetItemIconByID(e.id)
+		place.title, icon = e.name or itemName(e.id), C_Item.GetItemIconByID(e.id)
 		local asking = WC.AuctionAsking(key) or e.p
 		local rows = {}
 		-- the price (X.MoneyRow): along the other sellers with left and right; pressed, set coin by coin
@@ -572,7 +572,7 @@ function selling.items()
 	for _, e in ipairs(plan) do
 		local asking = WC.AuctionAsking(e.key) or e.p
 		-- a kind is a thing: with the mouse its post is set in its panel; its Sell page the controller's
-		local row = { key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id) or WAIT, e.q),
+		local row = { key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id), e.q),
 			icon = C_Item.GetItemIconByID(e.id), tip = e.link or "item:" .. e.id, e = e, thing = true }
 		if e.post then
 			runs.post[#runs.post + 1] = row
@@ -619,7 +619,7 @@ function selling.items()
 	for i, v in ipairs(WC.AuctionVisit()) do
 		local id = v.link and tonumber(v.link:match("item:(%d+)"))
 		local q = v.q or 1
-		out[#out + 1] = { key = "posted:" .. i, name = (q > 1 and "%s x%d" or "%s"):format(v.link and C_Item.GetItemInfo(v.link) or WAIT, q),
+		out[#out + 1] = { key = "posted:" .. i, name = (q > 1 and "%s x%d" or "%s"):format(itemName(v.link), q),
 			icon = id and C_Item.GetItemIconByID(id), tip = v.link, right = v.ok and money(v.each) or "refused", dim = true,
 			label = i == 1 and "POSTED THIS VISIT" or nil }
 	end
@@ -677,7 +677,7 @@ end
 -- it), and how long the house says is left
 local function pays(a) return WC.House.Pays(a.total, house()) end
 local function span(s) return s < 3600 and ("%d min"):format(math.floor(s / 60)) or ("%d h"):format(math.floor(s / 3600)) end
-local function named(a) return (a.units > 1 and "%s x%d" or "%s"):format(itemName(a.id) or WAIT, a.units) end
+local function named(a) return (a.units > 1 and "%s x%d" or "%s"):format(itemName(a.id), a.units) end
 function yours.items()
 	local runs = { beaten = {}, first = {}, out = {}, sold = {} }
 	for _, a in ipairs(T().Listings()) do
@@ -803,7 +803,7 @@ function bidsPlace.items()
 		for i, b in ipairs(run) do
 			bidPages[b.id] = bidPages[b.id] or X.BuyPlace(b.id)
 			-- its own version's name where the house gave its link (two versions of one item read alike)
-			out[#out + 1] = { key = "bid:" .. b.auctionID, name = b.link and C_Item.GetItemInfo(b.link) or itemName(b.id) or WAIT,
+			out[#out + 1] = { key = "bid:" .. b.auctionID, name = itemName(b.link or b.id),
 				right = money(b.bid or 0), icon = C_Item.GetItemIconByID(b.id), tip = b.link or "item:" .. b.id, b = b,
 				go = open() and bidPages[b.id] or nil, thing = true,
 				label = i == 1 and BID_LABEL[k] or nil }
@@ -1103,7 +1103,7 @@ local function itemTable(lines, last)
 	lines.striped, lines.cols = true, { { title = "units" }, last and { title = last } or nil }
 end
 local function itemLine(id, name, units, value)
-	return { text = name or (id and itemName(id)) or WAIT, icon = id and C_Item.GetItemIconByID(id) or nil,
+	return { text = name or itemName(id), icon = id and C_Item.GetItemIconByID(id) or nil,
 		cells = { units and WC.Style.Count(units) or nil, value } }
 end
 function behind.selling(lines)
@@ -1124,7 +1124,7 @@ function behind.selling(lines)
 		total = #posts > 1 and { text = "Total", value = money(total), kind = "title" } or nil } }
 	if #rest > 0 then
 		runs[2] = { label = "NOT TO POST", items = rest, pictured = true, line = function(e)
-			return { text = e.name or itemName(e.id) or WAIT, icon = C_Item.GetItemIconByID(e.id), value = e.why }
+			return { text = e.name or itemName(e.id), icon = C_Item.GetItemIconByID(e.id), value = e.why }
 		end }
 	end
 	layRuns(lines, runs)
@@ -1188,7 +1188,7 @@ function behind.yours(lines)
 		if shown then
 			headers = headers + 1
 			used = used + 1 + #of + (headers > 1 and gap or 0)
-			lines[#lines + 1] = { text = itemName(of.id) or WAIT, icon = C_Item.GetItemIconByID(of.id),
+			lines[#lines + 1] = { text = itemName(of.id), icon = C_Item.GetItemIconByID(of.id),
 				value = #of > 1 and money(sum) or nil, rule = headers > 1, band = false }
 			for i, p in ipairs(of) do
 				local before = ahead(of.id, p.each)
@@ -1205,7 +1205,7 @@ function behind.yours(lines)
 	for i, a in ipairs(sold) do
 		if i == 1 then lines[#lines + 1] = { text = "SOLD", value = "pays", kind = "head" } end
 		coming = coming + pays(a)
-		lines[#lines + 1] = { text = itemName(a.id) or WAIT, icon = C_Item.GetItemIconByID(a.id), rule = i > 1, band = false }
+		lines[#lines + 1] = { text = itemName(a.id), icon = C_Item.GetItemIconByID(a.id), rule = i > 1, band = false }
 		lines[#lines + 1] = { text = "", band = true, cells = { WC.Style.Count(a.units), nil, nil, money(pays(a)) } }
 	end
 	if #sold > 1 then lines[#lines + 1] = { text = "Total", value = money(coming), kind = "title" } end
@@ -1214,7 +1214,7 @@ function behind.bids(lines)
 	-- one column, the bid (an auction is one of its item)
 	lines.striped, lines.cols = true, { { title = "bid" } }
 	local function line(b)
-		return { text = b.link and C_Item.GetItemInfo(b.link) or itemName(b.id) or WAIT, icon = C_Item.GetItemIconByID(b.id), cells = { money(b.bid or 0) } }
+		return { text = itemName(b.link or b.id), icon = C_Item.GetItemIconByID(b.id), cells = { money(b.bid or 0) } }
 	end
 	local leading, outbid, unseen = bidRuns()
 	local sum = 0

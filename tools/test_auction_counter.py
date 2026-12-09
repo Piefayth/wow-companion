@@ -1009,7 +1009,7 @@ do
 		AUCTION_TIME_LEFT3 = "Long"
 		BIDS_READ = { at = NOW - 120, rows = {
 			{ auctionID = 503, id = 2318, bid = 90, minBid = 95, mine = false },
-			{ auctionID = 501, id = 9999, link = "cinch-owl", bid = 120, minBid = 125, buyout = 900, left = 2, mine = true },
+			{ auctionID = 501, id = 9999, link = "item:9999:cinch-owl", bid = 120, minBid = 125, buyout = 900, left = 2, mine = true },
 			{ auctionID = 504, bid = 5, mine = true },
 			{ auctionID = 502, id = 4234, bid = 300, minBid = 305, mine = true } } }
 		-- the record's open bids: one the list names (shown as the list says), one it does not (not
@@ -2313,21 +2313,39 @@ tool:Home()
 tool:Push(WC.AuctionBuying.front)
 into("sold")
 out.sold_rows = #tool.items
--- the packed answer (WowCompanion_Items) names an item the game has not sent, asking nothing; a client
--- in another language, or an item it lacks, asks the game
+-- An item's name, WC.Item's (ItemNames.lua): the game's answer where it holds the item; else the packed
+-- one (WowCompanion_Items), asking nothing on a client in English; an item it lacks asked of the game,
+-- once; in another language the packed name at once and the game asked for its own, the page shown
+-- drawn again with it as it arrives
 WowCompanionItems = { Get = function(id)
 	if id == 6666 then return "Packed Pelt", 3, 12 end
 	if id == 4234 then return "Packed Leather", 1, 1 end
 end }
--- the game's answer wins where it holds the item: 4234 is "Heavy Leather" in the game's cache
-out.packed_game_first = WC.AuctionBuying.itemName(4234)
+out.packed_game_first = WC.ItemName(4234)
 local asks0 = ASKS or 0
-out.packed_name = WC.AuctionBuying.itemName(6666)
+out.packed_name = WC.ItemName(6666)
 out.packed_asks = (ASKS or 0) - asks0
-out.packed_lacks = tostring(WC.AuctionBuying.itemName(6665))
+out.packed_lacks = WC.ItemName(6665)
+WC.ItemName(6665)
 LOCALE = "deDE"
-out.packed_locale = tostring(WC.AuctionBuying.itemName(6666))
-out.packed_asks_after = (ASKS or 0) - asks0
+do
+	local was = OPEN
+	OPEN = "Horde"
+	tool:Home()
+	tool:Push(WC.AuctionBuying.BuyPlace(6666))
+	frames(2, "packed")
+	local before = tool:Top().title
+	out.packed_asks_after = (ASKS or 0) - asks0
+	NAMES[6666] = "Gepacktes Fell"
+	for _, r in ipairs(REGIONS) do
+		if r.scripts.OnEvent and r.events and r.events.ITEM_DATA_LOAD_RESULT then r.scripts.OnEvent(r, "ITEM_DATA_LOAD_RESULT", 6666, true) end
+	end
+	frames(2, "packed arrived")
+	out.packed_locale = before .. " > " .. tool:Top().title
+	NAMES[6666] = nil
+	tool:Home()
+	OPEN = was
+end
 LOCALE, WowCompanionItems = nil, nil
 out.slow = table.concat(slow, ", ")
 out.took = table.concat(took, ", ")
@@ -3328,7 +3346,7 @@ def main():
         sys.exit("bonusesOf not found in Market.lua")
     lua.execute(bonuses.group(0) + " WC.Market.Bonuses = bonusesOf")
     lua.execute("WC.Market.Version = function(link) return WC.Market.Bonuses(link) or '' end")
-    for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
+    for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
                  os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"), os.path.join(CORE, "Typing.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
                  os.path.join(BAGS, "AuctionCounter.lua")):
@@ -3381,7 +3399,7 @@ def main():
     want("its page: the leading, then the outbid, each its item and high bid, its age in the band", o["bids_rows"],
          "bid:501[LEADING] cinch-owl 120c,bid:502 Heavy Leather 300c,bid:503[OUTBID] Light Leather 90c,bid:600[NOT SEEN] Light Leather 70c|2 min ago")
     want("beside a bid: whose it is, the least next, the buyout, the time left; its item in the block", o["bids_panel"],
-         "High bid=120c|Yours|Least bid=125c|Buyout=900c|Left=Long|cinch-owl")
+         "High bid=120c|Yours|Least bid=125c|Buyout=900c|Left=Long|item:9999:cinch-owl")
     want("beside one outbid: another's", o["bids_panel_outbid"], "High bid=90c|Another's|Least bid=95c")
     want("cross on a bid is its item's Buy page", o["bids_go"], "buy:9999")
     want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX,ERRANDS")
@@ -3812,10 +3830,11 @@ def main():
     want("the whole shelf is laid, a slice a frame", o["whole_laid"], o["whole_rows"])
     want("the game's answer wins where it holds the item", o["packed_game_first"], "Heavy Leather")
     want("the packed answer names an item at once", o["packed_name"], "Packed Pelt")
-    want("a packed name asks the game nothing", o["packed_asks"], 0)
-    want("an item the pack lacks waits on the game", o["packed_lacks"], "nil")
-    want("another language waits on the game's own", o["packed_locale"], "nil")
-    want("the two not packed asked the game, once each", o["packed_asks_after"], 2)
+    want("a packed name asks the game nothing in English", o["packed_asks"], 0)
+    want("an item the pack lacks waits on the game", o["packed_lacks"], "...")
+    want("another language: the packed name at once, drawn again with the game's as it arrives", o["packed_locale"],
+         "Packed Pelt > Gepacktes Fell")
+    want("the one the pack lacks and the one in another language asked the game, once each", o["packed_asks_after"], 2)
     if (o["whole_frames_end"] or 99) > 60:
         problems.append("a shelf of %s rows made %s row frames" % (o["whole_rows"], o["whole_frames_end"]))
     want("the cursor walks to the shelf's last row, painted", o["whole_end"], True)
