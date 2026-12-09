@@ -910,26 +910,30 @@ do
 	for _, it in ipairs(tool.items) do if not it.detail then bare[#bare + 1] = it.key end end
 	out.doors_bare = table.concat(bare, ",")
 	-- a row's divider is a hairline as a container's lines are: never snapped (snapped, the one
-	-- under the first door was not drawn), one pixel
+	-- under the first door was not drawn), a hairline wide
 	local snapped = 0
 	for _, row in pairs(tool.list.painted) do
 		local r = row.rule
-		if r.snapped ~= false or r.bias ~= 0 or math.abs(r:GetHeight() - WC.Style.Pixel(row)) > 1e-6 then snapped = snapped + 1 end
+		if r.snapped ~= false or r.bias ~= 0 or math.abs(r:GetHeight() - WC.Style.Snap(row, WC.Style.HAIR)) > 1e-6 then snapped = snapped + 1 end
 	end
 	out.rules_snapped = snapped
-	-- the lit row's light is our own art in three bands: its two lines' bands a pixel a pixel (8 and
-	-- 16 of the screen's, whatever the row's height), never snapped, the wash between them
+	-- the lit row's light is our own art in four bands, never snapped: its two lines 2 units each
+	-- and the wash under the foot line 2.5, each whole pixels (Style.Snap), the wash between them
 	local lit
 	for _, row in pairs(tool.list.painted) do if row.lamp:IsShown() then lit = row end end
-	local px, bands = WC.Style.Pixel(lit), lit.lamp.bands
+	local bands = lit.lamp.bands
+	local line, lift = WC.Style.Snap(lit, 2), WC.Style.Snap(lit, 2.5)
 	local faults = {}
 	for i, t in ipairs(bands) do
 		if not tostring(t.texture):find("Lamp%-3$") then faults[#faults + 1] = "band " .. i .. " is " .. tostring(t.texture) end
 		if t.snapped ~= false or t.bias ~= 0 then faults[#faults + 1] = "band " .. i .. " is snapped" end
 		if not t:IsShown() then faults[#faults + 1] = "band " .. i .. " is hidden" end
 	end
-	if math.abs(bands[1]:GetHeight() - 8 * px) > 1e-6 or math.abs(bands[3]:GetHeight() - 16 * px) > 1e-6 then
-		faults[#faults + 1] = ("the lines' bands are %s and %s, not 8 and 16 pixels"):format(bands[1]:GetHeight(), bands[3]:GetHeight())
+	if #bands ~= 4 then faults[#faults + 1] = #bands .. " bands" end
+	if math.abs(bands[1]:GetHeight() - line) > 1e-6 or math.abs(bands[3]:GetHeight() - line) > 1e-6
+		or math.abs(bands[4]:GetHeight() - lift) > 1e-6 then
+		faults[#faults + 1] = ("the lines are %s and %s and the lift %s, not %s and %s"):format(bands[1]:GetHeight(),
+			bands[3]:GetHeight(), bands[4]:GetHeight(), line, lift)
 	end
 	out.lamp_faults = table.concat(faults, "; ")
 	pad.cross()
@@ -3208,8 +3212,8 @@ def main():
     want("after our own Send succeeds the Send door reads none though recipient is kept", o["send_after_sent"], "none|Ana")
     want("attaching an item to the next mail shows the remembered recipient again", o["send_after_attach"], "Ana   1 attached")
     want("no door without its line of state", o["doors_bare"], "")
-    want("every row's divider is an unsnapped one-pixel hairline", o["rules_snapped"], 0)
-    want("the lit row's light: our art in three bands, its lines' bands a pixel a pixel", o["lamp_faults"], "")
+    want("every row's divider is an unsnapped hairline", o["rules_snapped"], 0)
+    want("the lit row's light: our art in four bands, its lines and lift whole pixels of their units", o["lamp_faults"], "")
     stretched = [os.path.relpath(os.path.join(d, f), ROOT) for d, _, fs in os.walk(os.path.join(ROOT, "addon")) for f in fs
                  if f.endswith(".lua") and '"Options_List_Active"' in open(os.path.join(d, f), encoding="utf-8", errors="replace").read()]
     want("no row of ours is lit by the game's stretched Options_List_Active", stretched, [])

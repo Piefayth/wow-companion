@@ -644,8 +644,7 @@ function Transcript:Markdown(line, r, g, b)
 		local pic = take(self.pool.pic, function() return self.content:CreateTexture(nil, "ARTWORK") end)
 		pic:SetTexture([[Interface\AddOns\WowCompanion_Agent\Shots\]] .. name, "CLAMP", "CLAMP")
 		pic:SetTexCoord(0, pw / pow2(pw), 0, ph / pow2(ph))
-		local _, screenH = GetPhysicalScreenSize()
-		local w = pw * 768 / ((screenH or 768) * self.content:GetEffectiveScale())
+		local w = pw * WC.Style.Pixel(self.content)
 		self.nextPic = { pic, w, w * ph / pw }
 		self:Row(BODY_FONT, "", 0, PARA_GAP)
 		self.gap = PARA_GAP

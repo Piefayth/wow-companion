@@ -68,7 +68,7 @@ if not f.scroll then
 			f.boxes[k][c] = S.Container(f.content)
 			local t = f.content:CreateTexture(nil, "ARTWORK")
 			t:SetColorTexture(0.2, 0.2, 0.2, 1)
-			t.lit = S.Hairframe(f.content, t, { 1, 1, 0, 1 }, S.Pixel(f.content))
+			t.lit = S.Hairframe(f.content, t, { 1, 1, 0, 1 }, true)
 			f.icons[k][c] = t
 		end
 	end
@@ -96,7 +96,7 @@ for k = 1, N do
 		box.hair:Colour(c == 1 and 1 or 0, c == 1 and 0 or 1, 0, 1)
 		t:ClearAllPoints()
 		t:SetPoint("CENTER", f.content, "TOPLEFT", 100 + (c - 1) * 30 + k * 0.11, top - 5)
-		t:SetSize(8 - 2 * S.Pixel(f.content), 8 - 2 * S.Pixel(f.content))
+		t:SetSize(8 - 2 * S.Snap(f.content, S.HAIR), 8 - 2 * S.Snap(f.content, S.HAIR))
 		t.lit:SetShown(true)
 		local row = f.rows[k][c]
 		row:ClearAllPoints()

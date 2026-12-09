@@ -667,7 +667,6 @@ function Style.Chips(parent)
 					-- the chosen chip: gold on a lit line under its word (a chip's own state)
 					b.under = b:CreateTexture(nil, "ARTWORK")
 					b.under:SetColorTexture(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.9)
-					b.under:SetHeight(2 * Style.Pixel(b))
 					b.under:SetPoint("TOPLEFT", b.text, "BOTTOMLEFT", 0, -3)
 					b.under:SetPoint("TOPRIGHT", b.text, "BOTTOMRIGHT", 0, -3)
 					b.mark = b:CreateTexture(nil, "OVERLAY")
@@ -686,6 +685,7 @@ function Style.Chips(parent)
 				local on = c.key == chosen
 				b.text:SetTextColor(unpack(on and Style.GOLD or c.dim and { 0.45, 0.43, 0.4 } or { 0.7, 0.68, 0.62 }))
 				b.under:SetShown(on)
+				b.under:SetHeight(Style.Snap(b, 1)) -- the 2 pixels approved
 				local marked = on and reversed and true or false
 				b.mark:SetShown(marked)
 				local extra = 12 + (marked and Style.CHIP_MARK + 3 or 0)
@@ -742,48 +742,65 @@ local function nine(frame, piece, l, t, r, b)
 end
 -- the bark rim round the box l, t, r, b in from frame's sides
 function Style.BarkRim(frame, l, t, r, b) return nine(frame, "Slab-Rim", l, t, r, b) end
--- One screen pixel in region's units: a line this wide is one whole pixel at every window scale
--- (a 1-unit line at the window's 1.2 was a blurred pixel and a bit)
+-- One physical pixel in region's units (the screen 768 units high at scale 1): for what stands on
+-- the screen's own pixels (a screenshot's crop, a position put on the grid); a look's size is
+-- Style.Snap's.
 function Style.Pixel(region)
 	local high = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize()) or 768
 	return 768 / high / (region.GetEffectiveScale and region:GetEffectiveScale() or 1)
 end
--- A one-pixel line of owner's to anchor across something (a row's divider, a table's rule): never
+-- A look's size, given in UI units so it scales with the window as every other size does, drawn as
+-- a whole number of physical pixels, at least one: crisp at any resolution and UI scale, its
+-- proportion kept (the player, 2026-12-08: "it should work for ARBITRARY RESOLUTION"; counted in
+-- physical pixels, the lit row's lines stood twice as thick in proportion at 1920x1080 as at
+-- 3840x2160). The looks were approved at 3840x2160 at the player's scale, about 2 pixels a unit
+-- there (a two-line row 94 px, 47 at 1920x1080), so a size approved as n pixels is n/2 units.
+-- Style.Snap(region, units) -> the size in region's units.
+function Style.Snap(region, units)
+	local px = Style.Pixel(region)
+	return math.max(1, math.floor(units / px + 0.5)) * px
+end
+-- the thinnest line, a hairline's: one pixel at 3840x2160 and anything smaller, more only past it
+Style.HAIR = 0.5
+-- A hairline of owner's to anchor across something (a row's divider, a table's rule): never
 -- snapped, as the frame's lines below and for their reason (snapped, the divider under the Counter's
--- first door was not drawn at all: the player's photo, and counted on a capture, 2026-12-06), a
--- pixel of the scale it is shown at: line:Fit() where it is laid. Style.Hairline(owner, layer, sub)
+-- first door was not drawn at all: the player's photo, and counted on a capture, 2026-12-06), its
+-- width Style.HAIR at the scale it is shown at: line:Fit() where it is laid. Style.Hairline(owner,
+-- layer, sub)
 function Style.Hairline(owner, layer, sub)
 	local line = Style.Unsnapped(owner:CreateTexture(nil, layer or "BACKGROUND", nil, sub))
 	line:SetColorTexture(1, 1, 1, 1)
-	function line:Fit() self:SetHeight(Style.Pixel(owner)) end
+	function line:Fit() self:SetHeight(Style.Snap(owner, Style.HAIR)) end
 	line:Fit()
 	return line
 end
--- A one-pixel frame round anchor, drawn by owner: Style.Hairframe(owner, anchor, colour, out) ->
--- its four lines (out: how far outside anchor); hair:Colour(r, g, b, a), hair:SetShown(on).
--- Its lines are a pixel of the scale they are shown at (measured again at every showing) and are
--- never snapped to the pixel grid. Measured on the engine (tools/hairlines.py, 2026-12-06: 24
--- containers and 24 small frames at fractional steps, inside a scroll frame at the window's
+-- A hairline frame round anchor, drawn by owner: Style.Hairframe(owner, anchor, colour, outside) ->
+-- its four lines (outside: round anchor, else inside its edges); hair:Colour(r, g, b, a),
+-- hair:SetShown(on). Its lines are Style.HAIR wide at the scale they are shown at (measured again
+-- at every showing) and are never snapped to the pixel grid. Measured on the engine
+-- (tools/hairlines.py, 2026-12-06: 24 containers and 24 small frames at fractional steps, inside a scroll frame at the window's
 -- scale, counted on a full-resolution capture): unsnapped, 192 lines of 192 are one full-strength
 -- pixel; snapped, 4 are not drawn at all and 8 are two pixels. The game rounds a snapped line's two
 -- edges on their own around a threshold, so a line whose edge falls near it comes out none or two
 -- (a container's foot missing under Collect, a top on Errands). An unsnapped one-pixel line is
 -- not soft: the game fills exactly the one row or column its middle falls in.
-function Style.Hairframe(owner, anchor, colour, out)
+local HAIR_SIDES = { { "TOPLEFT", "TOPRIGHT", -1, 1, 1, 1 }, { "BOTTOMLEFT", "BOTTOMRIGHT", -1, -1, 1, -1 },
+	{ "TOPLEFT", "BOTTOMLEFT", -1, 1, -1, -1 }, { "TOPRIGHT", "BOTTOMRIGHT", 1, 1, 1, -1 } }
+function Style.Hairframe(owner, anchor, colour, outside)
 	local hair = {}
-	out = out or 0
-	for i, side in ipairs({ { "TOPLEFT", "TOPRIGHT", -1, 1, 1, 1 }, { "BOTTOMLEFT", "BOTTOMRIGHT", -1, -1, 1, -1 },
-		{ "TOPLEFT", "BOTTOMLEFT", -1, 1, -1, -1 }, { "TOPRIGHT", "BOTTOMRIGHT", 1, 1, 1, -1 } }) do
-		local t = Style.Unsnapped(owner:CreateTexture(nil, "OVERLAY"))
-		t:SetColorTexture(1, 1, 1, 1)
-		t:SetPoint(side[1], anchor, side[1], side[3] * out, side[4] * out)
-		t:SetPoint(side[2], anchor, side[2], side[5] * out, side[6] * out)
-		hair[i] = t
+	for i = 1, 4 do
+		hair[i] = Style.Unsnapped(owner:CreateTexture(nil, "OVERLAY"))
+		hair[i]:SetColorTexture(1, 1, 1, 1)
 	end
 	local function fit()
-		local px = Style.Pixel(owner)
-		for i = 1, 4 do
-			if i <= 2 then hair[i]:SetHeight(px) else hair[i]:SetWidth(px) end
+		local w = Style.Snap(owner, Style.HAIR)
+		local out = outside and w or 0
+		for i, side in ipairs(HAIR_SIDES) do
+			local t = hair[i]
+			t:ClearAllPoints()
+			t:SetPoint(side[1], anchor, side[1], side[3] * out, side[4] * out)
+			t:SetPoint(side[2], anchor, side[2], side[5] * out, side[6] * out)
+			if i <= 2 then t:SetHeight(w) else t:SetWidth(w) end
 		end
 	end
 	fit()
@@ -805,14 +822,25 @@ end
 -- row's middle to nothing at its ends. Our own art (tools/make_lamp_art.py; the player, 2026-12-06,
 -- of round 3 beside the game's: "new highlight looks good, keep it"): it was Blizzard's
 -- Options_List_Active laid over the row, 21 pixels stretched to a two-line row's 96, its lines five
--- soft pixels ("a little stretched"). Three bands of one texture: the top line's and the foot
--- line's each a pixel a pixel at any row height (measured again at every showing, never snapped),
--- the wash between stretched. Style.Lamp(owner, sub) -> the lamp, laid over owner, hidden:
--- lamp:SetShown(on), Show, Hide, IsShown, SetAlpha(a), SetVertexColor(r, g, b), Wash(on).
-local LAMP = { art = ART .. "Lamp-3", high = 128, top = 8, foot = 16, line = 4, footIn = 5, alpha = 0.92 } -- make_lamp_art.py's bands, LINE, FOOT_IN
+-- soft pixels ("a little stretched"). Four bands of one texture, never snapped: the top line, the
+-- wash stretched between the lines, the foot line, and the wash under it, the foot line lifted off
+-- the row's foot by it. The lines and the lift are the art's texels as the player approved them at
+-- 3840x2160, a pixel each (4 and 5), taken as sizes of the look (Style.Snap: 2 and 2.5 units, whole
+-- pixels at every showing), so the lamp keeps its proportion at any resolution: counted in physical
+-- pixels they stood twice as thick at 1920x1080 ("the small row highlight is too thick"). The space
+-- between the lines stands half the lift over the row's middle at every size, as it was approved
+-- (a 16 word's body stands 0.9 units over it: Style.Line). Style.Lamp(owner, sub) -> the lamp, laid
+-- over owner, hidden: lamp:SetShown(on), Show, Hide, IsShown, SetAlpha(a), SetVertexColor(r, g, b),
+-- Wash(on).
+local LAMP = { art = ART .. "Lamp-3", high = 128, line = 4, footIn = 5, alpha = 0.92 } -- make_lamp_art.py's height, LINE, FOOT_IN
+-- the lamp's line and the foot line's lift on owner, in owner's units
+local function lampLines(owner)
+	return Style.Snap(owner, LAMP.line / 2), Style.Snap(owner, LAMP.footIn / 2)
+end
 function Style.Lamp(owner, sub)
 	local lamp, bands = { shown = false }, {}
-	for i, v in ipairs({ { 0, LAMP.top }, { LAMP.top, LAMP.high - LAMP.foot }, { LAMP.high - LAMP.foot, LAMP.high } }) do
+	local foot = LAMP.high - LAMP.footIn
+	for i, v in ipairs({ { 0, LAMP.line }, { LAMP.line, foot - LAMP.line }, { foot - LAMP.line, foot }, { foot, LAMP.high } }) do
 		local t = Style.Unsnapped(owner:CreateTexture(nil, "BACKGROUND", nil, sub or 5))
 		t:SetTexture(LAMP.art)
 		t:SetTexCoord(0, 1, v[1] / LAMP.high, v[2] / LAMP.high)
@@ -825,23 +853,18 @@ function Style.Lamp(owner, sub)
 	bands[1]:SetPoint("TOPRIGHT")
 	bands[2]:SetPoint("TOPLEFT", bands[1], "BOTTOMLEFT")
 	bands[2]:SetPoint("BOTTOMRIGHT", bands[3], "TOPRIGHT")
+	bands[3]:SetPoint("BOTTOMLEFT", bands[4], "TOPLEFT")
+	bands[3]:SetPoint("BOTTOMRIGHT", bands[4], "TOPRIGHT")
+	bands[4]:SetPoint("BOTTOMLEFT")
+	bands[4]:SetPoint("BOTTOMRIGHT")
 	local r, g, b, a = Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 1
-	-- the bands as they stand: whole, or (plain) its two lines alone, each band cut to its line's own
-	-- pixels (a band holds the wash beside its line too)
+	-- the bands as they stand at the scale shown: whole, or (plain) its two lines alone
 	local function fit()
-		local px, high = Style.Pixel(owner), LAMP.high
-		local plain = lamp.plain
-		local top = plain and LAMP.line or LAMP.top
-		bands[1]:SetTexCoord(0, 1, 0, top / high)
-		bands[1]:SetHeight(top * px)
-		local from, to = high - LAMP.foot, high
-		if plain then from, to = high - LAMP.footIn - LAMP.line, high - LAMP.footIn end
-		bands[3]:SetTexCoord(0, 1, from / high, to / high)
-		bands[3]:SetHeight((to - from) * px)
-		bands[3]:ClearAllPoints()
-		bands[3]:SetPoint("BOTTOMLEFT", 0, (high - to) * px)
-		bands[3]:SetPoint("BOTTOMRIGHT", 0, (high - to) * px)
-		for i, t in ipairs(bands) do t:SetShown(lamp.shown and not (i == 2 and plain)) end
+		local line, lift = lampLines(owner)
+		bands[1]:SetHeight(line)
+		bands[3]:SetHeight(line)
+		bands[4]:SetHeight(lift)
+		for i, t in ipairs(bands) do t:SetShown(lamp.shown and not (lamp.plain and (i == 2 or i == 4))) end
 	end
 	function lamp:SetShown(on)
 		self.shown = on and true or false
@@ -1267,8 +1290,7 @@ function Style.Icon(owner, tex, icon, atlas, box)
 		tex:SetTexture(icon)
 		if art then tex:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP) else tex:SetTexCoord(0, 1, 0, 1) end
 	end
-	local px = Style.Pixel(owner)
-	local size = box - (rimmed and 2 * ICON_RIM or lined and 2 * px or 0)
+	local size = box - (rimmed and 2 * ICON_RIM or lined and 2 * Style.Snap(owner, Style.HAIR) or 0)
 	tex:SetSize(size, size)
 	tex:Show()
 	if rimmed and not tex.rim then
@@ -1276,7 +1298,7 @@ function Style.Icon(owner, tex, icon, atlas, box)
 		tex.rim:SetAllPoints(tex)
 		tex.rimArt = Style.BarkRim(tex.rim, -ICON_RIM, -ICON_RIM, -ICON_RIM, -ICON_RIM)
 	end
-	if lined and not tex.line then tex.line = Style.Hairframe(owner, tex, ICON_LINE, px) end
+	if lined and not tex.line then tex.line = Style.Hairframe(owner, tex, ICON_LINE, true) end
 	if tex.rim then
 		tex.rim:SetShown(rimmed)
 		tex.rim:SetAlpha(tex:GetAlpha())
@@ -1683,12 +1705,13 @@ function Style.Charge(owner, onState, button)
 				if state == "waiting" then
 					-- within the owner from end to end: it comes in at the left and goes out at the right
 					-- on the lamp's lines' own pixels, inside the row's container's side lines
-					local px = Style.Pixel(owner)
+					local hair = Style.Snap(owner, Style.HAIR)
+					local line, lift = lampLines(owner)
 					local x = k * across - CHARGE.glintW
-					local from, to = math.max(px, x), math.min(owner:GetWidth() - px, x + CHARGE.glintW)
-					g:SetHeight(LAMP.line * px)
+					local from, to = math.max(hair, x), math.min(owner:GetWidth() - hair, x + CHARGE.glintW)
+					g:SetHeight(line)
 					g:ClearAllPoints()
-					g:SetPoint(i == 1 and "TOPLEFT" or "BOTTOMLEFT", owner, i == 1 and "TOPLEFT" or "BOTTOMLEFT", from, i == 1 and 0 or LAMP.footIn * px)
+					g:SetPoint(i == 1 and "TOPLEFT" or "BOTTOMLEFT", owner, i == 1 and "TOPLEFT" or "BOTTOMLEFT", from, i == 1 and 0 or lift)
 					g:SetWidth(math.max(0.01, to - from))
 				end
 			end
@@ -2043,8 +2066,7 @@ function Style.Joint(parent)
 	j.num:SetWordWrap(false)
 	j.dot:SetColorTexture(1, 1, 1, 1)
 	function j:Set(anchor, x, y, n, state, size)
-		local scale = anchor:GetEffectiveScale()
-		local p = (scale and scale > 0 and PixelUtil and PixelUtil.GetPixelToUIUnitFactor) and PixelUtil.GetPixelToUIUnitFactor() / scale or 1
+		local p = Style.Pixel(anchor)
 		local function snap(v) return math.floor(v / p + 0.5) * p end
 		local full = size == nil
 		local lit, done = state == "next", state == "done"
@@ -2199,7 +2221,7 @@ do
 				t:SetPoint("CENTER", head, "LEFT", offset, 0)
 				Style.Icon(head, t, def.icon, def.atlas and true or false, size)
 				Style.IconDim(t, not on)
-				t.lit = t.lit or Style.Hairframe(head, t, Style.GOLD, Style.Pixel(head))
+				t.lit = t.lit or Style.Hairframe(head, t, Style.GOLD, true)
 				t.lit:SetShown(on)
 				if t.line then t.line:SetShown(not on) end
 				t.mark:ClearAllPoints()

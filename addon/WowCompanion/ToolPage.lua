@@ -598,16 +598,17 @@ function WC.ToolPage(p, home, name, messages, events)
 				local banded = l.band
 				if banded == nil then banded = list.striped == true and nth % 2 == 0 end
 				if banded and kind ~= "title" then
-					local px = S.Pixel(parent)
+					local hair = S.Snap(parent, S.HAIR)
 					f.stripe:ClearAllPoints()
-					f.stripe:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + px, top)
-					f.stripe:SetSize(block - 2 * px, top - bottom)
+					f.stripe:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + hair, top)
+					f.stripe:SetSize(block - 2 * hair, top - bottom)
 					f.stripe:Show()
 				end
 				if ruled then
 					f.rule:ClearAllPoints()
 					f.rule:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + pad, top + TABLE_GAP / 2)
-					f.rule:SetSize(block - 2 * pad, S.Pixel(parent))
+					f.rule:SetWidth(block - 2 * pad)
+					f.rule:Fit()
 					f.rule:Show()
 				end
 				if l.bar then
