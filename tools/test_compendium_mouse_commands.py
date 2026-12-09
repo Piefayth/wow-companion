@@ -38,6 +38,11 @@ c.BookMode(1); frames(); nofoot()
 u.shift:SetSize(270,100); u.lay(); u.drawShown()
 assert(not u.homeRoom and not u.preview:IsShown() and not u.previewTools:IsVisible())
 assert(u.expand:IsVisible(), "narrow list lost header expand")
+local narrow
+for _,r in pairs(u.painted) do if u.selects(r.item) and r.item.go then narrow=r; break end end
+assert(narrow)
+fire(narrow,"OnClick","LeftButton")
+assert(u.verbDock:IsVisible() and u.verbButtons[1].verb.label=="Open","narrow list lost its named actions")
 fire(u.expand,"OnClick"); assert(n:Top().place.kind=="map" and u.mini:IsVisible(),"narrow map failed")
 u.pop(); u.shift:SetSize(690,360); u.lay(); u.drawShown()
 local row
@@ -51,10 +56,10 @@ c.BookRedraw(); assert(u.mapChosen.e==original)
 u.pop()
 -- a thing selected: its verbs are named buttons at the preview's foot, Open first; the same as its right click
 fire(row,"OnClick","LeftButton")
-assert(u.pickAt==row.stop and n:Top().place.kind~="map","a click on a thing did not select it")
+assert(u.sel==row.stop and n:Top().place.kind~="map","a click on a thing did not select it")
 local labels={}
 for _,v in ipairs(u.verbButtons) do if v:IsShown() then labels[#labels+1]=v.verb.label end end
-assert(labels[1]=="Open" and labels[2]=="Show on map", "the preview's verbs: "..table.concat(labels,"|"))
+assert(labels[1]=="Open" and labels[#labels]=="Show on map" and (#labels==2 or labels[2]=="Guide me"), "the preview's verbs: "..table.concat(labels,"|"))
 assert(u.verbDock:IsShown(), "no verbs under the preview")
 local open=u.verbButtons[1]
 fire(open,"OnClick","LeftButton"); assert(n:Top().place.kind~="thing" or n:Depth()==1, "a release with no press opened")

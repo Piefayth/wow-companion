@@ -318,7 +318,7 @@ WC = {
 	HasAtlas = function() return { width = 32, height = 32 } end, Module = function() return { On = function() end } end, Send = function() end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
 	HoldCursor = function(f) f.held = true end,
-	AimCursor = function(_, b) SELECT(b) end, MarkIgnored = function(f) f.ignored = true end, IsFocused = function() return true end,
+	AimCursor = function(_, b) SELECT(b) end, MarkIgnored = function(f) f.ignored = true end,
 	Perf = { Wrap = function(_, fn) return fn end },
 	Say = function(text) SAID[#SAID + 1] = text end,
 	Window = { Menu = function() end },
@@ -376,7 +376,7 @@ function SELECT(b)
 	if was and was.scripts.OnLeave then was.scripts.OnLeave(was) end
 	if b and b.scripts.OnEnter then b.scripts.OnEnter(b) end
 end
-"""
+""" + luagame.focus_lua()
 
 # The game's secret values, as it gives them in a battleground, an instance or a fight: one only
 # issecretvalue may look at; any other use (compare, join, index, arithmetic, length, call, a
@@ -446,11 +446,14 @@ TIP_SHAPES = ["whole", "one", "empty", "bare"]
 
 # the Compendium, built hidden with the window as the game builds every tab
 BUILD = r"""
-BOOKPAGE = CreateFrame("Frame")
+BOOKPAGE = CreateFrame("Frame", nil, WELL)
 BOOKPAGE.shown = false
 BOOKPAGE.host = { head = CreateFrame("Frame", nil, BOOKPAGE) }
 SHOWN[#SHOWN + 1] = TABS[1].name
 TABS[1].build(BOOKPAGE)
+function BOOK_VERB(page, name)
+	for _, entry in ipairs(page.pad.menu() or {}) do if entry[1] == name then return entry[2] end end
+end
 BUILT = true
 """
 

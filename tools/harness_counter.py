@@ -12,6 +12,78 @@ BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
 
 GAME = r"""
 REGIONS = {}
+-- Dispatch the real surface's mouse scripts, including the macro on its physical release.
+function MOUSE_EVENT(marker, event)
+	local surface = marker.surface
+	local b = surface and surface:IsVisible() and surface or marker
+	local function fire(name)
+		local f = b:GetScript(name)
+		if f then f(b, "LeftButton") end
+		for _, hook in ipairs(b.hooks[name] or {}) do hook(b, "LeftButton") end
+	end
+	if b == surface and event == "OnClick" then
+		fire("PreClick")
+		local text = b:GetAttribute("macrotext1")
+		if text and text ~= "" then assert(loadstring(assert(text:match("^/run (.+)$"))))() end
+		fire("PostClick")
+	else fire(event) end
+end
+-- Compare the controller's declarations with the controls painted for this real row.
+function CHECK_ROW_INPUT(tool, pad)
+	local it = tool:Chosen()
+	if not it or tool.formFocus or InCombatLockdown() then return end
+	local primary, secondary, more = tool.PressOf(it), pad.squareLabel(), pad.menu()
+	local key, mode = it.key, WC.Mouse
+	WC.Mouse = function() return true end
+	tool:Draw()
+	local row = assert(tool.list:RowOf(key), key)
+	assert(row.entry.kind == it.kind, "input changed the row: " .. key)
+	if it.kind == "thing" or it.kind == "field" then
+		assert(tool.chosen == key, "input changed selection: " .. key)
+	else
+		-- a door or a command is no selection of the mouse's: unlit until the pointer is on it, then lit
+		-- with the pane its own
+		assert(tool.chosen == nil and not row.chosen, "the mouse selected a " .. it.kind .. ": " .. key)
+		HOVER_ROW(tool, row, true)
+		assert(row.chosen and tool.hoverKey == key and tool.chosen == nil, "pointer on " .. key .. " not lit and shown")
+		HOVER_ROW(tool, row, false)
+		assert(not row.chosen and tool.hoverKey == nil, "pointer off " .. key .. " still lit")
+	end
+	if it.kind == "thing" then
+		assert(not (row.surface and row.surface:IsVisible()), "secure surface on thing: " .. key)
+		local labels = {}
+		for _, v in ipairs(tool.verbs or {}) do labels[v.label] = true end
+		if primary then assert(labels[primary.words], key .. " missing " .. tostring(primary.words)) end
+		if secondary then assert(labels[secondary], key .. " missing " .. secondary) end
+		if it.go then assert(labels.Open, key .. " missing Open") end
+	elseif it.kind == "command" and primary and (primary.secure or primary.hold or primary.macro) then
+		assert(row.surface and row.surface:IsVisible() and row.action.label == primary.words, "unnamed command: " .. key)
+	end
+	local menu, names = MenuUtil, {}
+	MenuUtil = { CreateContextMenu = function(_, fill)
+		fill(nil, { CreateTitle = function() end, CreateButton = function(_, label)
+			names[#names + 1] = label
+			return { SetEnabled = function() end }
+		end })
+	end }
+	tool:VerbMenu(row.entry, row)
+	MenuUtil = menu
+	assert(#more == #names, "menu length: " .. key)
+	for i, v in ipairs(more) do assert(v[1] == names[i], key .. " missing " .. v[1]) end
+	WC.Mouse = mode
+	tool.chosen = key
+	tool:Draw()
+end
+-- the pointer onto a row of the page, or off it, as the game tells it: the row's (or the secure surface
+-- over it) OnEnter or OnLeave, then the draw the page asked for
+function HOVER_ROW(tool, row, on)
+	local b = row.surface and row.surface:IsVisible() and row.surface or row
+	HOVER = on and b or nil
+	local event = on and "OnEnter" or "OnLeave"
+	if b.scripts[event] then b.scripts[event](b) end
+	for _, h in ipairs(b.hooks[event] or {}) do h(b) end
+	tool:Draw()
+end
 local Region = {}
 local function region(parent, kind)
 	local r = setmetatable({ parent = parent, kind = kind, w = 400, h = 300, text = "", shown = true, scripts = {}, hooks = {},
@@ -385,7 +457,6 @@ WC = {
 	MarkIgnored = function(f) if f then f.ignored = true end end, RereadCursor = function() end,
 	HoldCursor = function(f) HELD = f end, SetCursorAnchor = function(f, x, to) CURSOR_ANCHOR = { f, x, to } end,
 	AfterCombat = function(f) f() end, Use = function() end, Has = function() end,
-	AuctionMoney = function(c) return math.floor(c) .. "c" end,
 	Companion = { LOG_KEEP = 300, AddTab = function(name, fill) TAB = fill end,
 		Opens = function(kind, fn) OPENS = OPENS or {} OPENS[kind] = fn end, CanOpen = function() return true end,
 		Open = function() end, ShowTab = function(name) SHOWN_TAB = name end },
@@ -496,6 +567,7 @@ WC.Trade = {
 	Bids = function() return BIDS_READ end,
 	Listed = function() return NOT_LISTED ~= true end,
 	OpenBids = function() return { rows = OPEN_BIDS or {}, total = 0 } end,
+	AskOwned = function() ASKED_OWNED = (ASKED_OWNED or 0) + 1 end,
 	AskBids = function() ASKED_BIDS = (ASKED_BIDS or 0) + 1 end,
 	Pending = function() return PENDING end, Refusal = function() return nil end,
 	Quote = function(id,n)
@@ -551,7 +623,83 @@ WC.AuctionCanPost = function(e)
 	if not ok then return false, why end
 	return true
 end
-"""
+""" + luagame.focus_lua()
+
+
+def load():
+    """The Counter's tab as the game builds it: the stand-in game (GAME), Market's reads and posting,
+    Core's gate and the Counter's files, its page (PAGE) placed in the window's well, unbuilt
+    (TAB(PAGE) builds it)."""
+    lua = luagame.runtime()
+    luagame.strict(lua)
+    lua.execute(GAME)
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "ReadModel.lua"), encoding="utf-8").read())
+    luagame.gate(lua)
+    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
+    child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
+    if not child:
+        sys.exit("WC.ChildFrame not found in Engine.lua")
+    lua.execute(child.group(0))
+    pointed = re.search(r"(?ms)^(\s*)function WC\.Pointed\(.*?^\1end$", engine)
+    if not pointed:
+        sys.exit("WC.Pointed not found in Engine.lua")
+    lua.execute(pointed.group(0))
+    # the errands Buy reads: a bought errand of each shape, a list of items and one item with a
+    # count, read by Errands' own functions (a list-only reader threw on the one-item one, 2026-12-05)
+    lua.execute("local E = { Where = function() return nil end } WC.Errands = E "
+                "local fixtures = { { id = 1, text = 'a list', done = { bought = { items = { 2318, 2319 }, got = { [2318] = true } } } }, "
+                "{ id = 2, text = 'one item', done = { bought = { item = 4234, count = 5, got = 2 } }, press = { label = 'Buy', macro = '/run WCAHBuy(4234, 3)' } }, "
+                "{ id = 4, text = 'post the leather', done = { posted = { item = 2318, count = 4, got = 1 } }, failed = { why = 'house busy', at = 0 }, "
+                "press = { label = 'Post', macro = '/run WCAHPost(2318,3,100,2)' } }, "
+                "{ id = 3, text = 'no purchase', done = { visit = { npc = 5 } } } } function E.List() return fixtures end "
+                "function E.Get(id) for _,e in ipairs(E.List()) do if e.id == id then return e end end end function E.Pressing(e) PRESSING = e.id end")
+    luagame.errands_offers(lua)
+    trade = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Trade.lua"), encoding="utf-8").read()
+    quote = re.search(r"(?ms)^function T\.PostQuote\(.*?^end$", trade).group(0)
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "PostModel.lua"), encoding="utf-8").read())
+    lua.execute("""local T = WC.Trade
+        local loc = ItemLocation:CreateFromBagAndSlot(0,1)
+        local posting = WC.PostModel.New({
+            ah = {IsSellItemValid=function() return true end, GetItemCommodityStatus=function() return 2 end,
+                GetAvailablePostCount=function() return 100 end, SupportsCopperValues=function() return true end,
+                CalculateCommodityDeposit=function() return POST_FEE or 23 end, IsThrottledMessageSystemReady=T.Ready,
+                PostCommodity=function(where,len,n,each)
+                    assert(where==loc); PRESSED[#PRESSED+1]="L2318:"..n..":"..each..":"..len
+                end},
+            status={Commodity=2,Item=1}, find=function(item)
+                if item==2318 or item=="L2318" then return loc,{itemID=2318,hyperlink="L2318"} end end,
+            open=function() return OPEN end, gold=GetMoney, coins=tostring, lengths=T.Lengths,
+            fresh=function(id) return T.Fresh(id) end, now=GetTime, serial=function() return 1 end,
+            say=function() end, send=function() end, note=function() end, by=function() return PRESSING end,
+            look=function() error("the commit gesture tried to read") end
+        })
+        T.Post=posting.Press
+    """ + quote)
+    # Market's own reader of a link's version (its bonus IDs), as the game's links are read
+    market = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Market.lua"), encoding="utf-8").read()
+    bonuses = re.search(r"(?ms)^local function bonusesOf\(link\).*?^end$", market)
+    if not bonuses:
+        sys.exit("bonusesOf not found in Market.lua")
+    lua.execute(bonuses.group(0) + " WC.Market.Bonuses = bonusesOf")
+    lua.execute("WC.Market.Version = function(link) return WC.Market.Bonuses(link) or '' end")
+    for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
+                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"), os.path.join(CORE, "Typing.lua"),
+                 os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
+                 os.path.join(BAGS, "AuctionCounter.lua")):
+        lua.execute(open(path, encoding="utf-8").read())
+    # money as plain copper, the tests' words for it; Style's own with its coin art kept as STYLE_MONEY
+    lua.execute('STYLE_MONEY = WC.Style.Money WC.Style.Money = function(c) return math.floor(c) .. "c" end')
+    # Register the two service indicators (as Market.lua and Mail.lua do in game) so every FIT check
+    # and band check exercises Counter's header with both indicators present
+    lua.execute(r"""
+        WC.Style.HeadIndicator({ key = "house", order = 1, icon = [[Interface\Icons\INV_Hammer_15]],
+            state = function() return WC.Market.Open() ~= nil end })
+        WC.Style.HeadIndicator({ key = "mail", order = 2, icon = [[Interface\Icons\INV_Letter_15]],
+            state = function() return WC.Mail.Open(), (HasNewMail and HasNewMail()) and true or false end })
+    """)
+    lua.execute("PAGE = CreateFrame('Frame', nil, WELL) PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
+    lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
+    return lua
 
 
 def page_widths():

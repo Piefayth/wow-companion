@@ -1039,14 +1039,13 @@ local function buyState(e, w, opts, s)
 	if not ok and why == "Loading" then return s("Read", "Reading listings", { wait = true }) end
 	if not ok and why ~= "Busy" then return s("Blocked", CANT[why] or why) end
 	local token = table.concat({ WC.Market.Open(), id, n, total, cap or "", auction or "" }, ":")
-	return s("Do", ("%d for %s"):format(n, WC.Style.Money(total)), { press = { words = "Buy", secure = true, hold = WC.HOLD,
+	local terms = ("%d for %s"):format(n, WC.Style.Money(total))
+	return s("Do", terms, { press = { words = "Buy " .. terms, secure = true, hold = WC.HOLD,
 		expect = token, ready = t.Ready, fn = function()
 			local now = E.Get(e.id) == e and E.State(e).press
 			if not now or now.expect ~= token or not t.Ready() then return end
 			E.Pressing(e)
-			-- the order's cap is the player's terms: a quote within it buys on this same hold, a dearer one
-			-- fails at once (held for a second press, it ran out unseen: 2026-12-08, Heavy Leather 2c over the read)
-			if auction then t.BuyListing(auction, total, id) else t.Buy(id, n, cap, nil, cap == nil, total) end
+			if auction then t.BuyListing(auction, total, id) else t.Buy(id, n, cap, nil, true, total) end
 		end } })
 end
 -- A fixed post at the house: Do with its deposit, Read while the house's listings of it are read
@@ -1065,7 +1064,7 @@ local function postState(e, s)
 	-- a post that failed is posted again by its press: why, in amber, until it is
 	local words = e.failed and ("Failed: " .. e.failed.why) or ("%d × %s · dep %s"):format(n, WC.Style.Money(each), WC.Style.Money(deposit))
 	return s("Do", words, { tone = e.failed and "amber" or nil,
-		press = { words = state == "House warns" and "Post anyway" or "Post", hold = WC.HOLD, secure = true,
+		press = { words = ("%s %d for %s"):format(state == "House warns" and "Post anyway" or "Post", n, WC.Style.Money(n * each)), hold = WC.HOLD, secure = true,
 			expect = table.concat({ cmd, n, link, deposit, state }, ":"), ready = trade.Ready, fn = function()
 				if not e.press or e.done.posted.count - (e.done.posted.got or 0) < n then return end
 				local now, cost, item = trade.PostQuote(id, n, each, length)
@@ -1083,7 +1082,7 @@ end
 -- count ("3/20": how far along, nil when it counts nothing) }. Needs, the first that holds:
 --   Done     ticked, grey words
 --   Wait     "After: <step>": an errand it needs is open (needs)
---   Go       not where it is done: the place and the order's own terms; Guide here is the views' (square)
+--   Go       not where it is done: the place and the order's own terms; Guide me is the views' (square)
 --   Unread   at the house, its listings not read this visit (read as it is selected)
 --   Read     "Reading listings"
 --   Do       the terms its press acts on, in gold (a post's or a macro's press that failed: "Failed: <why>"
@@ -1096,8 +1095,7 @@ local TONE = { Done = "grey", Wait = "grey", Go = "normal", Unread = "normal", R
 function E.State(e)
 	local d = e.done
 	local verb
-	if d.bought or d.posted then verb = "Buy" end
-	if d.posted then verb = "Post" end
+	if d.bought then verb = "Buy" elseif d.posted then verb = "Post" end
 	if e.press and not buyOptions(e, E.Wanted(e)[1]) and not (d.posted and postTerms(e)) then verb = e.press.label or "Do it" end
 	local n = count(e)
 	local function s(need, words, more)
@@ -1131,10 +1129,9 @@ function E.State(e)
 		local where = E.Where(e)
 		return s("Go", where and where.name or objective(e))
 	end
-	-- a macro's press that failed is pressed again to try again (no read of ours answers for it): its
-	-- words say why, in amber, until it is
+	-- A supplied buy, post or send macro still spends, even when the house cannot quote it.
 	return s("Do", e.failed and ("Failed: " .. e.failed.why) or terms(e) or "Ready", { tone = e.failed and "amber" or nil, press = { words = e.press.label or "Do it", secure = true, macro = e.press.macro,
-		before = function() E.Pressing(e) end, hold = d.bought and WC.HOLD or nil } })
+		before = function() E.Pressing(e) end, hold = (d.bought or d.posted or d.sent) and WC.HOLD or nil } })
 end
 -- <<< offers
 -- an errand's press about to run its macro (its step's button, ErrandsRoute.lua): the auction

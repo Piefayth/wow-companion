@@ -23,7 +23,7 @@ ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "addon",
 GAME = r"""
 CALLS, FIGHT = 0, false
 InCombatLockdown = function() return FIGHT end
-local function frame(name) return { name = name, shown = true, IsShown = function(self) return self.shown end } end
+local function frame(name) return { name = name, shown = true, IsShown = function(self) return self.shown end, GetParent = function() end } end
 BAGS, OURS, OTHER = frame("bags"), frame("ours"), frame("other")
 M = { shownFrames = {}, isUIFocused = true, focusedFrame = nil }
 local function index(f) for i, x in ipairs(M.shownFrames) do if x == f then return i end end return 0 end

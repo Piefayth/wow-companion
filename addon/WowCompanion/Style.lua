@@ -563,7 +563,7 @@ end
 -- game shows while the mouse button is down on it.
 local PRESSED = 0.35
 local hovers, pressed = {}, {}
-local function pressedShade(button, region, path)
+function Style.RowPressed(button, region, path)
 	button:SetPushedTexture(path or [[Interface\Buttons\WHITE8X8]])
 	local p = button:GetPushedTexture()
 	p:SetVertexColor(0, 0, 0)
@@ -583,14 +583,15 @@ function Style.Hover(button, region, path, alpha)
 	t:SetShown(WC.Mouse())
 	t.owner, button.hoverLight = button, t
 	hovers[#hovers + 1] = t
-	pressedShade(button, region, path)
+	Style.RowPressed(button, region, path)
 	return t
 end
 -- whether a button's hover light shows: with the mouse, on a button that responds and takes one
 local function lightOn(owner) return WC.Mouse() and not owner.inert and not owner.noHover end
 -- A list row's hover with the mouse: Blizzard's model (the player, 2026-12-08): a click selects a
--- row and the selection keeps the strong lit art (the lamp) while the pointer is elsewhere; another
--- row under the pointer is only lit faintly. The lamp under the pointer read as a yellow ("piss
+-- thing and the selection keeps the strong lit art (the lamp) while the pointer is elsewhere; another
+-- thing under the pointer is only lit faintly (a door or a command under it takes the lamp: its
+-- caller sets noHover, ToolPage.lua). The lamp under the pointer read as a yellow ("piss
 -- colour"). This is Blizzard's own row highlight (the auction house's item list:
 -- auctionhouse-ui-row-highlight, additive; the chat options' list highlight where the atlas is
 -- missing) tinted the window's washed bronze at a low strength, in the HIGHLIGHT layer the game draws
@@ -1548,7 +1549,7 @@ end
 -- the view, list:View(at, h) (how far down the content is scrolled, the view's height), a pool of rows
 -- as many as that holds (the Compendium's lists, UI.slots: a shelf of thousands made a frame a row).
 -- fill(row, entry, i) gives a row its content as it is painted: row:SetLines(name, detail),
--- row:SetChosen(on), row:SetDim(on, live) (live: drawn dim, still clicked and lit), row:SetHint(on) (a field's words are its hint: nothing typed),
+-- row:SetChosen(on), row:SetDim(on), row:SetHint(on) (a field's words are its hint: nothing typed),
 -- row:SetIcon(icon, atlas, size, tint) (tint: { r, g, b, a } the
 -- art greyed and coloured, the window's palette over a game's green), row:SetRight(text),
 -- row:SetState(state) (a state row, Style.StateRow: an entry's state = { words, tone, count, away }),
@@ -1827,7 +1828,7 @@ local FIELD_ARROW = 12 -- a stepped cell's arrow left and right of it, 3 from it
 local function fieldCell(parent, width, icon)
 	local c = WC.ChildFrame("Button", parent, false)
 	c:SetSize(width, 26)
-	pressedShade(c)
+		Style.RowPressed(c)
 	c.back = c:CreateTexture(nil, "BACKGROUND")
 	c.back:SetAllPoints()
 	c.back:SetColorTexture(0, 0, 0, 0.45)
@@ -1938,7 +1939,8 @@ end
 -- the d-pad walks the slots, ToolPage's item.grid). Style.SlotGrid(parent) -> grid; grid:Set(items,
 -- active) (items: { { icon, count } or false, ... }, active the slot lit or nil); grid.onCell(i) at a
 -- click on slot i, a drag begun from it or a drop on it (Blizzard's slot takes all three as its click;
--- none while the row is dim: grid.inert);
+-- none while the row is dim, grid.inert, nor without the mouse); grid.token(i) the terms a click
+-- began on, nil while the slot takes none (read again as it ends: a click whose terms changed does nothing);
 -- grid.aLine how many it lays to a line; Style.SlotGridHeight(n, width) its height for
 -- n slots in width.
 local SLOT, SLOT_GAP, SLOT_PAD, SLOTS_A_LINE = 36, 5, 6, 7
@@ -1977,7 +1979,7 @@ function Style.SlotGrid(parent)
 		c.lit:SetBlendMode("ADD")
 		c.lit:SetAllPoints()
 		local function token()
-			return grid.token and not grid.inert and c:IsVisible() and grid.token(i) or nil
+			return grid.token and not grid.inert and WC.Mouse() and c:IsVisible() and grid.token(i) or nil
 		end
 		local function disarm() c.down, c.drop = nil, nil end
 		c:SetScript("OnEnter", function() c.drop = token(); light(c, i, true) end)
@@ -2316,15 +2318,13 @@ end
 local function applyRowDim(row)
 	local dim = row.dim and true or false
 	local gr, gg, gb = disabledColor()
-	-- a dim row is no lamp, no hover and no click, unless it is dim and live (row:SetDim(on, live): a
-	-- thing the mouse selects, drawn dim while it cannot act now, still selected and lit)
-	local live = dim and row.dimLive
-	local on = (not dim or live) and row.chosen
+	local on = not dim and row.chosen
 	local held = not dim and row.held or nil
 	local away = held == "spent" or held == "waiting" -- the press sent: the lamp off, the name quiet
-	Style.Inert(row, row.wantInert or (dim and not live))
+	Style.Inert(row, row.wantInert or dim)
 	-- a field under the cursor is lit by its own rim (Style.Field), its word bright; a row by the lamp
-	row.lamp:SetShown(on and not row.isField and not away)
+	local cells = row.number and row.number:IsShown() or row.money and row.money:IsShown() or row.slots and row.slots:IsShown()
+	row.lamp:SetShown(on and not row.isField and not cells and not away)
 	row.lamp:Wash(held ~= "full")
 	-- row fill and lines: hairline, alternating band, share bar, left mark
 	if dim then
@@ -2477,6 +2477,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- list:Reset() forgets the position: a new place starts at its first usable row.
 	function list:Find(entries, key)
 		local n = #entries
+		if n == 0 then return nil end
 		local from = math.min(n, self.pickAt or 1)
 		for d = 0, n do
 			local a, b = from + d, from - d
@@ -2819,8 +2820,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			for k = n + 1, #art.joints do art.joints[k]:Hide() end
 			for k, wire in pairs(art.wires) do if k > n then wire:Hide() end end
 		end
-		function row:SetDim(on, live)
-			self.dim, self.dimLive = on and true or false, live and true or nil
+		function row:SetDim(on)
+			self.dim = on and true or false
 			self:Paint()
 		end
 		function row:SetHint(on)
@@ -2845,23 +2846,26 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			self.charge:Set(hold, wait, landedAt)
 		end
 		function row:Paint() applyRowDim(self) end
-		pressedShade(row)
+		Style.RowPressed(row)
 		-- with the mouse: the faint hover (Style.RowHover); the lamp is the selection's (the caller's
 		-- SetChosen), lit while the pointer is on it or anywhere else
 		Style.RowHover(row)
 		function row:SetInert(on)
 			self.wantInert = on and true or false
-			Style.Inert(self, self.wantInert or (self.dim and not self.dimLive))
+			Style.Inert(self, self.wantInert or self.dim)
 		end
 		row:SetChosen(false)
 		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-		local function forget(b) b.downPage, b.downKey, b.downTerms, b.downButton = nil,nil,nil,nil end
+		local function forget(b)
+			b.downPage, b.downKey, b.downTerms, b.downButton = nil, nil, nil, nil
+		end
 		row:SetScript("OnMouseDown", function(b, button)
 			if list.clickContext and WC.Mouse() and b.entry and not b.inert then
-				b.downPage,b.downKey,b.downTerms,b.downButton=list.clickContext(),b.entry.key,b.entry.mouseToken,button
+				b.downPage, b.downKey = list.clickContext(), b.entry.key
+				b.downTerms, b.downButton = b.entry.mouseToken, button
 			else forget(b) end
 		end)
-		row:HookScript("OnHide",forget)
+		row:HookScript("OnHide", forget)
 		row:SetScript("OnLeave", forget)
 		row:SetScript("OnClick", function(b, button)
 			local item = b.entry
@@ -2877,7 +2881,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				forget(b)
 				if not same then return end
 			end
-			if b.inert or (b.dim and not b.dimLive) then return end
+			if b.inert then return end
 			onChoose(item, b)
 			if button == "RightButton" then
 				if onMenu then onMenu(item) end
@@ -3122,6 +3126,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		-- the value and the chevron at the right; the words stop short of them
 		local tail = list.tail
 		if row.isSearch then tail = tail + 28 end
+		if row.number and row.number:IsShown() then tail = tail + row.number:GetWidth() + 2 * (FIELD_ARROW + 3) end
+		if row.picker and row.picker:IsShown() then tail = tail + row.picker:GetWidth() + 8 end
 		row.right:ClearAllPoints()
 		row.right:SetPoint("RIGHT", -tail, Style.Line(Style.SIZE.row))
 		local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0

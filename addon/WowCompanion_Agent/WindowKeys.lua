@@ -13,13 +13,9 @@
 --   pad.first()                    the button the cursor goes to as the page comes up
 --   pad.menu()                     triangle: { { name, fn }, ... } for the window's
 --                                  drawer (ConvMenu.lua), level with the page's top
---   pad.triangle()                 triangle, while the page sets it: the page's own (the
---                                  Compendium's Map), never a drawer
---   pad.stick()                    R3, the right stick's click (the map's zoom mode)
 --   pad.prompts()                  the legend's { { key, words, hold }, ... } for the page's own
 --                                  keys; `cant` on one whose press cannot act now (its words
 --                                  why, dim)
-
 --   pad.circle                     circle, while the page sets it (a mode of the page's
 --                                  to leave); unset, circle is Blizzard's close
 --   pad.cross                      cross, while the page sets it (a page that is one stop for
@@ -30,8 +26,8 @@
 -- With the keyboard and mouse (WC.Mouse()) no key is bound and no pad key is said:
 -- the tabs, the views and the rows are clicked, each page's own verbs are its
 -- buttons (a tool page's: ToolMouse.lua), the chat scrolled with the wheel, a right
--- click on the chat is triangle (WC.Window.Menu); the window's foot holds only the
--- companion's offered press (below). Tab stays the game's.
+-- click on the chat is triangle (WC.Window.Menu); the Chat foot holds the
+-- offered press (Offer.lua). Tab stays the game's.
 
 local SCROLL_SPEED, SCROLL_TAP = 700, 24 -- pixels a second held, and at the press
 local MOVE_WAIT, MOVE_EVERY = 0.3, 0.05 -- a held move: seconds to its first repeat, then between
@@ -128,12 +124,10 @@ end
 pagePress("WCWindowViewPrev", function(pad) if pad.step then pad.step(-1) end end)
 pagePress("WCWindowViewNext", function(pad) if pad.step then pad.step(1) end end)
 pagePress("WCWindowSquare", function(pad) if pad.square then pad.square() end end)
-pagePress("WCWindowStick", function(pad) if pad.stick then pad.stick() end end)
 pagePress("WCWindowCircle", function(pad) if pad.circle then pad.circle() end end)
 pagePress("WCWindowCross", function(pad) if pad.cross then pad.cross() end end)
 -- the drawer at the page's top, one place whatever is chosen
 pagePress("WCWindowTriangle", function(pad)
-	if pad.triangle then return pad.triangle() end
 	local list = pad.menu and pad.menu()
 	if list and #list > 0 then WC.ConvMenu.Show(list, page(window())) end
 end)
@@ -195,9 +189,8 @@ local function keyMap(pad)
 	if not pad then return map end
 	map.PAD1 = pad.crossButton and pad.crossButton() or pad.cross and "WCWindowCross" or nil
 	map.PAD2 = pad.circle and "WCWindowCircle" or nil
-	map.PAD3 = pad.square and "WCWindowSquare" or nil
-	map.PAD4 = (pad.menu or pad.triangle) and "WCWindowTriangle" or nil
-	map.PADRSTICK = pad.stick and "WCWindowStick" or nil
+	map.PAD3 = pad.square and (not pad.squareLabel or pad.squareLabel()) and "WCWindowSquare" or nil
+	map.PAD4 = pad.menu and "WCWindowTriangle" or nil
 	if pad.move then
 		map.DIRPADHORIZONTAL = { "WCWindowMoveLeft", "WCWindowMoveRight" }
 		map.DIRPADVERTICAL = { "WCWindowMoveUp", "WCWindowMoveDown" }
@@ -401,54 +394,10 @@ function WC.Window.KeyPrompts(w)
 	local label = pad and pad.squareLabel and pad.squareLabel()
 	if label then out[#out + 1] = { "PAD3", label } end
 	local menu = pad and pad.menu and pad.menu()
-	if menu and #menu > 0 then out[#out + 1] = { "PAD4", "Menu" } end
+	if menu and #menu > 0 then out[#out + 1] = { "PAD4", "More" } end
 	for _, p in ipairs(pad and pad.prompts and pad.prompts() or {}) do out[#out + 1] = p end
 	return out
 end
 
 -- a page's right click (a list's row, Style.List's onMenu): triangle, as the window opens it
 WC.Module("WindowMenu"):On("PAGE_MENU", function() WC.Window.Menu() end)
-
--- The foot: with the keyboard and mouse the companion's offered press (Offer.lua: the one press of
--- the window's that no page holds) is a button hanging under the window (Window.lua's Foot), clicking
--- what its key clicks. The offer's button is a secure macro button, and a macro's /click of a macro
--- button runs nothing (measured 2026-12-06: "the button just hangs on release"), so this button runs
--- that macro itself: as its own click begins it runs the offer button's PreClick and takes its text,
--- and its PostClick after, on the up edge the offer acts on. Made at load (a secure frame, and never a
--- frame made with a parent once the window is built); set out of a fight.
-local press = CreateFrame("Button", "WCFootPress1", UIParent, "SecureActionButtonTemplate")
-press:Hide()
-press:SetAttribute("type", "macro")
-press:SetAttribute("useOnKeyDown", false)
-press:RegisterForClicks("LeftButtonUp")
-press:HookScript("PreClick", function(self)
-	local t = self.target and _G[self.target]
-	if not t or InCombatLockdown() then return end
-	local pre = t:GetScript("PreClick")
-	if pre then pre(t, "LeftButton", false) end
-	self:SetAttribute("macrotext", t:GetAttribute("macrotext") or "")
-end)
-press:HookScript("PostClick", function(self)
-	local t = self.target and _G[self.target]
-	if not t or InCombatLockdown() then return end
-	local post = t:GetScript("PostClick")
-	if post then post(t, "LeftButton", false) end
-end)
--- WC.Window.FootFor(window, words) -> the foot's buttons: the offer's press, said `words` (nil: none).
--- Out of a fight only.
-function WC.Window.FootFor(window, words)
-	if not words then
-		press:Hide()
-		press.target = nil
-		return {}
-	end
-	if not press.footed then
-		WC.Style.ButtonLook(press)
-		press.footed = true
-	end
-	press.target = WC.Offer.BUTTON
-	press:SetLabel(words)
-	if press:GetParent() ~= window then press:SetParent(window) end
-	press:Show()
-	return { press }
-end

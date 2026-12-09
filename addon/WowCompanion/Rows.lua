@@ -25,16 +25,21 @@ local rows = {}
 local current -- the row the left and right keys change now, or nil
 local keys = CreateFrame("Frame", "WCRowKeys", UIParent)
 
-local less = CreateFrame("Button", "WCRowLess", UIParent)
-less:SetScript("OnClick", function() if current and current.rowStep then current.rowStep(-1) end end)
-local more = CreateFrame("Button", "WCRowMore", UIParent)
-more:SetScript("OnClick", function() if current and current.rowStep then current.rowStep(1) end end)
-
 local function focused()
+	if WC.Mouse() then return end
 	for _, row in ipairs(rows) do
 		if row:IsVisible() and row:IsHighlightLocked() then return row end
 	end
 end
+
+local function step(dir)
+	local row = current
+	if row and row.rowStep and not InCombatLockdown() and not WC.Mouse() and row:IsVisible() and row:IsHighlightLocked() then row.rowStep(dir) end
+end
+local less = CreateFrame("Button", "WCRowLess", UIParent)
+less:SetScript("OnClick", function() step(-1) end)
+local more = CreateFrame("Button", "WCRowMore", UIParent)
+more:SetScript("OnClick", function() step(1) end)
 
 local function bind(row)
 	if row == current then return end
@@ -51,11 +56,6 @@ end
 -- pointer happens to be (hidden on the pad, it rests over some row, which then
 -- lit when the cursor left the page)
 local lit, entered
-local function under()
-	local row = focused()
-	if row then return row end
-	if entered and entered:IsVisible() then return entered end
-end
 local function light(row)
 	if row == lit then return end
 	if lit and lit.OnRowLit then lit.OnRowLit(false) end
@@ -68,8 +68,9 @@ keys:SetScript("OnUpdate", function(_, elapsed)
 	since = since + elapsed
 	if since < 0.05 then return end
 	since = 0
-	light(under())
-	if not InCombatLockdown() then bind(focused()) end
+	local row = focused()
+	light(row or WC.Mouse() and entered and entered:IsVisible() and entered or nil)
+	if not InCombatLockdown() then bind(row) end
 end)
 -- the bindings go before the lockdown takes them out of reach
 keys:RegisterEvent("PLAYER_REGEN_DISABLED")

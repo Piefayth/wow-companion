@@ -1,0 +1,159 @@
+"""Cross on every tool page, as the player presses it (python -I tools/test_window_cross.py; needs lupa).
+
+The real window keys (WindowKeys.lua) bind cross from the real page's pad, on a page placed in the
+window's well with the window holding the controller's focus (the game's shape: a page asked its
+focus through its parent alone was never focused, and every protected cross did nothing while the
+legend promised it, 2026-12-09). tools/window_cross.py walks every place of the Counter (at the house
+and at a mailbox) and of Errands, one row of each kind; the Compendium's creature page is walked stop
+by stop. Everywhere: a protected press binds cross to its own secure button, and what the legend
+promises for cross, cross does. Each walk must have stood on the protected kinds its page has (a walk
+that reached none of them would prove nothing).
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness_compendium  # noqa: E402
+import harness_counter  # noqa: E402
+import harness_errands  # noqa: E402
+import harness_mail  # noqa: E402
+import window_cross  # noqa: E402
+
+# the Counter at the house with something to post, bids, posts, errands that want things, and a mailbox
+COUNTER = r"""
+OPEN, MAILOPEN = "Horde", true
+PLAN = {
+	{ key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 },
+	{ key = "9", id = 9, name = "Old Boots", q = 1, p = 50, post = false, why = "keep: worn" },
+}
+LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
+LISTINGS = { { auction = 1, id = 4234, units = 10, each = 180, total = 1800, status = "active", left = 7000 },
+	{ auction = 4, id = 4234, units = 2, each = 500, total = 1000, status = "sold", left = 1500 } }
+BIDS_READ = { at = NOW - 120, rows = {
+	{ auctionID = 503, id = 2318, bid = 90, minBid = 95, mine = false },
+	{ auctionID = 501, id = 9999, link = "item:9999:cinch-owl", bid = 120, minBid = 125, buyout = 900, left = 2, mine = true } } }
+OPEN_BIDS = { { auction = 501, id = 9999, total = 120, at = NOW - 300, house = "Horde" } }
+WC.Companion.window = function() return WINDOW end
+WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE }
+TAB(PAGE)
+for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
+MISSES = {}
+CROSS_WALK(WC.AuctionBuying.tool, PAGE, "Counter", MISSES, function() if LOOK_ANSWER then LOOK_ANSWER() end end)
+return table.concat(MISSES, "\n")
+"""
+
+# the mailbox's places at a mailbox: the Inbox (letters to take, an errand done here) and Send
+MAIL = r"""
+MAILOPEN, GOLD = true, 100000
+WC.Mail.draft.to = "Bank Alt"
+local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "MAIL_TAKE", "MAIL_SEND", "ERRANDS_CHANGED" }, {})
+WC.AuctionBuying.tool = tool
+WC.Companion.window = function() return WINDOW end
+WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE }
+for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
+MISSES = {}
+CROSS_WALK(tool, PAGE, "Counter", MISSES, RUN_TIMERS)
+tool:Push(WC.MailPlaces.send)
+CROSS_WALK(tool, PAGE, "Counter", MISSES, RUN_TIMERS)
+return table.concat(MISSES, "\n")
+"""
+
+ERRANDS = r"""
+WC.Mouse = function() return false end
+WC.Companion.window = function() return WINDOW end
+WINDOW.currentTab, WINDOW.pages = 3, { [3] = PAGE }
+TAB(PAGE)
+TOOL.page.scroll:SetHeight(600)
+for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
+MISSES = {}
+CROSS_WALK(TOOL, PAGE, "Errands", MISSES)
+return table.concat(MISSES, "\n")
+"""
+
+
+# the Compendium on a creature's page (its Target and mark the player's press) and every stop of
+# it: the Compendium's pad is its own (BookTab.lua), its legend the same contract
+COMPENDIUM = r"""
+local C, p = HarvestChecklist, BOOKPAGE
+local u, P, nav = C.BookUI, C.BookPlaces, C.BookState.nav
+WC.Companion.window = function() return WINDOW end
+WINDOW.currentTab, WINDOW.pages = 2, { [2] = p }
+function WINDOW:GetAlpha() return 1 end -- the window full, as it is while focused (WindowKeys' fade)
+p:Show(); p:GetScript("OnShow")(p); C.BookMode(1)
+local function frames(n)
+	for _ = 1, n do
+		for _, f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f, 0.6) end end
+		local due = TIMERS; TIMERS = {}; for _, fn in ipairs(due) do fn() end
+	end
+end
+frames(100)
+local misses, opened = {}, nil
+local open = WC.Companion.Open
+WC.Companion.Open = function(...) opened = true if open then return open(...) end end
+u.push(P.thing("npc:4"))
+frames(20)
+local secure = false
+for i = 1, #u.stops do
+	u.choose(i)
+	frames(1)
+	CROSS_TICK()
+	local it = u.items[u.stops[u.padStop()] or 0]
+	local here = "Compendium > npc:4 > " .. tostring(it and (it.name or it.key))
+	local want = it and it.secure and "WCBookPress" or "WCWindowCross"
+	if BOUND.PAD1 ~= want then misses[#misses + 1] = here .. ": cross bound to " .. tostring(BOUND.PAD1) .. ", wanted " .. want end
+	local says
+	for _, q in ipairs(p.pad.prompts()) do if q[1] == "PAD1" and not q.dim then says = q[2] end end
+	if says and BOUND.PAD1 then
+		local b = _G[BOUND.PAD1]
+		local acted
+		local act = it.act
+		if act then it.act = function(...) acted = true return act(...) end end
+		opened = nil
+		if b:GetAttribute("type") == "macro" then
+			CROSS_SCRIPT(b, "PreClick", "LeftButton", true)
+			acted = b:GetAttribute("macrotext") == it.secure
+			secure = secure or acted
+			CROSS_SCRIPT(b, "PostClick", "LeftButton", true)
+		else
+			local top = nav:Top()
+			b.scripts.OnClick(b, "LeftButton", true)
+			frames(2)
+			acted = acted or opened or nav:Top() ~= top
+			if nav:Top() ~= top then u.pop() frames(2) end
+		end
+		it.act = act
+		if not acted then misses[#misses + 1] = here .. ": the legend says cross is " .. tostring(says) .. ", and cross did nothing" end
+	end
+end
+if not secure then misses[#misses + 1] = "Compendium > npc:4: no Target and mark pressed" end
+return table.concat(misses, "\n")
+"""
+
+
+def main():
+    # each walk, and the row shapes (WALKED: kind/press/door/field) it must have stood on
+    walks = ((harness_counter.load, COUNTER, ("[command/secure//]", "[thing/hold//]", "[command/hold//]", "[thing/fn//]")),
+             (harness_mail.load, MAIL, ("[thing/secure//]", "[thing/hold//]", "[command/hold//]", "[command/fn//]")),
+             (harness_errands.load, ERRANDS, ("[thing/secure//]",)),
+             (lambda: harness_compendium.setup(17, plant=True)[0], COMPENDIUM, ()))
+    misses = []
+    for load, walk, shapes in walks:
+        lua = load()
+        # the window's keys are the Agent's, made at its load before any tab is built (the Compendium's
+        # stand-in refuses a frame made with a parent after its tab is)
+        lua.execute("KEYS_BUILT, BUILT = BUILT, false")
+        window_cross.load(lua)
+        lua.execute("BUILT = KEYS_BUILT")
+        got = lua.execute(walk)
+        misses += [line for line in str(got or "").splitlines() if line]
+        walked = "\n".join(lua.eval("WALKED").values())
+        misses += ["no row of the shape %s walked" % shape for shape in shapes if shape not in walked]
+    if misses:
+        print("FAIL cross on the tool pages:\n  " + "\n  ".join(misses))
+        return 1
+    print("window cross: every kind of row on the Counter, the mailbox, Errands and the Compendium binds cross "
+          "and does what its legend says")
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())

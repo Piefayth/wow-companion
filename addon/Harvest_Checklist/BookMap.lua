@@ -764,7 +764,7 @@ function UI.scaleShapes(k)
 		if l.on and l.nl and l.nl > 0 and (k / l.k > laid.SPAN or l.k / k > laid.SPAN) then laid.thicken(l, k) end
 	end
 end
--- the heat map on or off (R3, or the map's Heat button)
+-- the heat map on or off (More or the map's Heat button)
 function UI.toggleHeat()
 	UI.heat = not UI.heat
 	UI.drawShown()
@@ -1140,7 +1140,7 @@ function UI.mapMove(dx, dy)
 		UI.drawMapPlace(ent)
 	end
 end
--- triangle on the Map: the nearest unwalked ground from the player (else the chosen thing)
+-- Unwalked, in the Map's More: the nearest unwalked ground from the player (else the chosen thing)
 function UI.mapUnwalked()
 	local ent = nav:Top()
 	local map = ent.place.map
@@ -1215,19 +1215,19 @@ function MP.hover(x, y)
 	end
 	GameTooltip:Show()
 end
-function MP.open(ent, id)
+function MP.select(ent, id)
 	if nav:Top() ~= ent then return end
 	for _, it in ipairs(UI.mapSet or {}) do
 		if it.e and keyOf(it.e) == id then
 			ent.cursor = it.key
 			if ent.place.from then ent.place.from.cursor = it.key end
-			UI.push(P.thing(id))
+			UI.drawMapPlace(ent)
 			return
 		end
 	end
 end
 function MP.click(ent, hits)
-	if #hits == 1 then return MP.open(ent, hits[1].id) end
+	if #hits == 1 then return MP.select(ent, hits[1].id) end
 	if #hits > 1 then
 		MenuUtil.CreateContextMenu(UI.mini, function(_, root)
 			local counts = {}
@@ -1235,7 +1235,7 @@ function MP.click(ent, hits)
 			for _, h in ipairs(hits) do
 				local label = h.name
 				if counts[label] > 1 then label = ("%s (%s)"):format(label, h.id) end
-				root:CreateButton(label, function() MP.open(ent, h.id) end)
+				root:CreateButton(label, function() MP.select(ent, h.id) end)
 			end
 		end)
 	end

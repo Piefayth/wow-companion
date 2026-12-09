@@ -18,127 +18,13 @@ Walks the jobs the tab is for:
   - every text in its room at the window's three sizes.
 """
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
-import harness_counter as counter  # noqa: E402 (its stand-in of the game and the window's widths)
+from harness_counter import ROOT  # noqa: E402
+from harness_mail import load  # noqa: E402
 
-ROOT = counter.ROOT
-CORE, BAGS = counter.CORE, counter.BAGS
-
-MAIL = r"""
-local module = WC.Module
-WC.Module = function(...)
-	local m = module(...)
-	m.Event = m.On
-	return m
-end
-GetInboxItemLink = function(index, slot) return ("inbox:%d:%d"):format(index,slot) end
-GetSendMailItemLink = function(slot)
-	for _, it in ipairs(ATTACHED) do if it.slot == slot then return it.link or ("item:" .. it.id) end end
-end
-TIMERS = {}
-C_Timer = { After = function(_, fn) TIMERS[#TIMERS + 1] = fn end }
-function RUN_TIMERS() local t = TIMERS TIMERS = {} for _, fn in ipairs(t) do fn() end end
-MAILOPEN, CALLS = false, {}
-local function call(s) CALLS[#CALLS + 1] = s end
-function TAKECALLS() local s = table.concat(CALLS, " | ") CALLS = {} return s end
-INBOX = {
-	{ sender = "Horde Auction House", subject = "Auction successful: Light Leather", money = 1045, cod = 0, days = 29.5,
-		invoice = "seller", name = "Light Leather", count = 10, house = true, items = {}, canDelete = true, icon = 1,
-		other = "Buyer Bo", bid = 1100, deposit = 20, cut = 55 },
-	{ sender = "Horde Auction House", subject = "Auction won: Heavy Leather", money = 0, cod = 0, days = 29.5,
-		invoice = "buyer", name = "Heavy Leather", count = 20, house = true, canDelete = true, icon = 1, other = "Seller Sam", bid = 4000,
-		items = { { slot = 1, id = 4234, n = 20, name = "Heavy Leather", icon = 2 } } },
-	{ sender = "Horde Auction House", subject = "Auction expired: Stranglekelp", money = 0, cod = 0, days = 29.5,
-		returned = true, house = true, canDelete = true, icon = 1,
-		items = { { slot = 1, id = 3820, n = 3, name = "Stranglekelp", icon = 3 } } },
-	{ sender = "Trader Joe", subject = "Your belt", money = 0, cod = 500, days = 2.5, canDelete = false, icon = 1,
-		items = { { slot = 1, id = 9999, n = 1, name = "Bandit Cinch", icon = 4 } } },
-	{ sender = "Game Master", subject = "Restored", money = 0, cod = 0, days = 0.5, gm = true, canDelete = false, icon = 1,
-		items = { { slot = 1, id = 9998, n = 1, name = "Plate Helm", icon = 5 } } },
-	{ sender = "Bank Alt", subject = "gold", money = 300, cod = 0, days = 30, canDelete = false, icon = 1, body = "for the auction house",
-		items = { { slot = 2, id = 2318, n = 5, name = "Light Leather", icon = 2 }, { slot = 7, id = 9997, n = 1, name = "Silk Gloves", icon = 6 } } },
-}
-FREE, MORE = 10, 0
-C_Container = C_Container or {}
-C_Container.CalculateTotalNumberOfFreeBagSlots = function() return FREE end
-INBOX_ALL = {}
-for i, m in ipairs(INBOX) do INBOX_ALL[i] = m end
-ANSWER = nil -- what WC.Mail's presses answer: nil, true; else false and this
-MAIL_REVISION = 0
-WC.Mail = {
-	Revision = function() return MAIL_REVISION end,
-	Open = function() return MAILOPEN end,
-	Inbox = function()
-		local out = {}
-		for i, m in ipairs(INBOX) do m.index = i out[i] = m end
-		return out, MORE, MORE > 0 and #out < 100
-	end,
-	Taking = function() return TAKING end,
-	-- the presses' questions, as Mail.lua's: a refusal planted (CANT.collect, take, act, send, slot:
-	-- any word), else what this stand-in's own state refuses
-	CanCollect = function() if CANT.collect then return false, CANT.collect end if not MAILOPEN then return false, "Not here" end return true end,
-	CanTake = function(m, it)
-		if CANT.take then return false, CANT.take end
-		if not MAILOPEN then return false, "Not here" end
-		if it and m.cod > GOLD then return false, "Gold" end
-		return true
-	end,
-	CanAct = function() if CANT.act then return false, CANT.act end if not MAILOPEN then return false, "Not here" end return true end,
-	CanSend = function()
-		if CANT.send then return false, CANT.send end
-		if not MAILOPEN then return false, "Not here" end
-		if WC.Mail.draft.to == "" then return false, "No name" end
-		if WC.Mail.Postage() + (WC.Mail.draft.cod and 0 or WC.Mail.draft.money) > GOLD then return false, "Gold" end
-		return true
-	end,
-	CanClick = function()
-		if CANT.slot then return false, CANT.slot end
-		if not MAILOPEN then return false, "Not here" end
-		return true
-	end,
-	CollectLetter = function(m) call("letter " .. m.index) end,
-	Collect = function(pick) call(pick and "collect some" or "collect all") end,
-	Take = function(m, it, onDone) call(("take %s %s"):format(m.subject, it and it.id or "money")) if ANSWER then return false, ANSWER end return true end,
-	Return = function(m) call("return " .. m.subject) if ANSWER then return false, ANSWER end return true end,
-	Delete = function(m) call("delete " .. m.subject) if ANSWER then return false, ANSWER end return true end,
-	draft = { to = "", subject = "", body = "", money = 0, cod = false },
-	Attached = function() return ATTACHED end,
-	-- Blizzard's click on attachment slot i (what it does with the cursor is the game's)
-	Click = function(i)
-		local ok, why = WC.Mail.CanClick()
-		if not ok then return false, why end
-		call("click " .. i)
-		return true
-	end,
-	Postage = function() return POSTAGE end,
-	Composing = function(on) COMPOSING = on end,
-	Characters = function() return { "Bank Alt", "Crafter Two" } end,
-	Send = function() call("send " .. WC.Mail.draft.to .. " " .. WC.Mail.draft.money .. (WC.Mail.draft.cod and " cod" or "")) return true end,
-	Sending = function() return nil end,
-	Letters = function() if MAILOPEN then if CANT.collect ~= "Loading mail" then return INBOX, MORE end return end return { { sender = "Bank Alt", subject = "Supplies" } }, 0, 0 end,
-	Text = function(m) m.opened = true return m.body end,
-}
-ATTACHED = {}
-CANT = {}
-POSTAGE = 30
-ON_CURSOR = false -- an item on the cursor
-CursorHasItem = function() return ON_CURSOR end
-GetCursorInfo = function() if ON_CURSOR then return "item", 2318, "item:2318" end end
-WC.Market = WC.Market or {}
-WC.Market.Open = WC.Market.Open or function() return nil end
-ATTACHMENTS_MAX_SEND = 12
-C_Mail = { IsCODEnabled = function() return true end }
-GetMoney = function() return GOLD end
--- the item table: one id for Light Leather's exact name
-WowCompanionItems = { Named = function(name) return name == "Light Leather" and { 2318 } or name == "Twin" and { 1, 2 } or {} end }
-NOW = 0
-GetTime = function() return NOW end
-GetCVarBool = function() return false end
-"""
 
 WALK = r"""
 -- the Counter's tool, as AuctionCounter.lua makes it, here with the Inbox as its home
@@ -166,9 +52,8 @@ do
 			if it and row.shown ~= false then
 				local press, cant = self.PressOf(it), self.CantOf(it)
 				-- (a state row, an errand, is never dim: only its verb greys, the player, 2026-12-09)
-				if (row.dim and press) or (cant and not it.go and not row.dim and not it.state) or (it.state and row.dim)
-					-- (a thing the mouse selects is drawn dim and still selectable: row.dimLive)
-					or (row.dim and not row.dimLive and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
+				if (row.dim and press) or (cant and it.kind ~= "thing" and not row.dim) or (it.kind == "thing" and (row.dim or row.inert))
+					or (row.dim and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
 					out.draw_rule = out.draw_rule .. self:Top().id .. ":" .. tostring(it.key) .. " "
 				end
 			end
@@ -177,14 +62,23 @@ do
 end
 local function rows()
 	local t = {}
-	for _, it in ipairs(tool.items) do t[#t + 1] = it.key .. (it.label and ("[" .. it.label .. "]") or "") end
+	for _, it in ipairs(tool.formFocus and tool.fields or tool.items) do t[#t + 1] = it.key .. (it.label and ("[" .. it.label .. "]") or "") end
 	return table.concat(t, ",")
 end
 local function prompt(key)
 	for _, p in ipairs(pad.prompts()) do if p[1] == key then return p[2] end end
 end
-local function choose(key) tool.chosen = key tool:Draw() end
-local function item(key) for _, it in ipairs(tool.items) do if it.key == key then return it end end end
+local function choose(key)
+	if tool.formFocus then tool.formKey=key else tool.chosen=key end
+	tool:Draw()
+end
+local function openLetter()
+	local menu=pad.menu()
+	assert(menu[1][1]=="Open")
+	menu[1][2]()
+	assert(tool.formFocus and tool:Top()==WC.MailPlaces.inbox)
+end
+local function item(key) for _, it in ipairs(tool.formFocus and tool.fields or tool.items) do if it.key == key then return it end end end
 local fits = {}
 local function fit()
 	for _, w in ipairs(PAGE_WIDTHS) do
@@ -259,6 +153,7 @@ do
 end
 do
 	local was=WC.Mouse; WC.Mouse=function() return true end
+	tool:Draw()
 	local chosen=tool.chosen
 	local b=assert(tool.list:RowOf("mail:6:Bank Alt:gold")); HOVER=b; if b.scripts.OnEnter then b.scripts.OnEnter(b) end; tool:Draw()
 	-- hover takes the faint light alone (Style.RowHover), never the lamp or the selection (2026-12-08)
@@ -345,12 +240,13 @@ GOLD = 100000
 -- the preview: the whole mail, its letter last
 choose("mail:6:Bank Alt:gold")
 out.preview_opened = INBOX[6].opened == true
-pad.square()
+assert(not pad.squareLabel())
+cross()
 out.letter_call = TAKECALLS()
 -- a mail with money and two attachments
 choose("mail:6:Bank Alt:gold")
-cross()
-out.mail_title = tool:Top().title
+openLetter()
+out.mail_title = tool.formTitle
 out.mail_rows = rows()
 fit()
 choose("money")
@@ -372,40 +268,42 @@ out.end_hold = item("end").press.hold
 item("end").press.fn(item("end"))
 out.end_call = TAKECALLS()
 out.after_return = tool:Top().id
+pad.circle()
 
 -- the COD mail: Pay, on the secure button; no press while the gold is short; Delete where the mail allows it
 choose("mail:4:Trader Joe:Your belt")
-cross()
+openLetter()
 choose("item:1")
 out.cod_words, out.cod_button = prompt("PAD1"), pad.crossButton()
 GOLD = 100
 tool:Draw()
-out.cod_short = tool.PressOf(item("item:1")) == nil and tool.list:RowOf("item:1").dim
+out.cod_short = tool.PressOf(item("item:1")) == nil and tool.formList:RowOf("item:1").dim
 GOLD = 100000
 tool:Pop()
 choose("mail:1:Horde Auction House:Auction successful: Light Leather")
-cross()
+openLetter()
 choose("end")
 out.sold_end = prompt("PAD1")
 
 -- the game closes a mail before the page's: the page follows its mail up one place; its own: closed
 tool:Pop()
 choose("mail:6:Bank Alt:gold")
-cross()
+openLetter()
 table.remove(INBOX, 2)
 for _, fn in ipairs(BUS.MAIL_CLOSED_ITEM or {}) do fn(2) end
 tool:Draw()
 RUN_TIMERS()
-out.followed = tool:Top().title .. " " .. rows()
+out.followed = tool.formTitle .. " " .. rows()
 for _, fn in ipairs(BUS.MAIL_CLOSED_ITEM or {}) do fn(5) end
 RUN_TIMERS()
+assert(not tool.formFocus)
 out.closed_by_game = tool:Top().id
 INBOX = INBOX_ALL
 -- the mail leaves its place with no word from the game (a mail come in at the top): its page closes
 tool:Draw()
 choose("mail:1:Horde Auction House:Auction successful: Light Leather")
-cross()
-out.before_leaving = tool:Top().title
+openLetter()
+out.before_leaving = tool.formTitle
 table.insert(INBOX, 1, { sender = "New", subject = "hi", money = 0, cod = 0, days = 30, canDelete = false, icon = 1, items = {} })
 tool:Draw()
 RUN_TIMERS()
@@ -491,7 +389,7 @@ pad.move(-1, 0)
 -- with the mouse: a click on a slot, and an item dragged onto one, are its press
 do
 	local was,held=WC.Mouse,ON_CURSOR; WC.Mouse=function() return true end
-	tool:Draw() -- mouse compose adds its recipient chooser before the attachment grid
+	tool:Draw()
 	local grid = tool.list:RowOf("slots").slots
 	local cell = grid.cells[3]
 	local wrapper=tool.list:RowOf("slots")
@@ -575,27 +473,29 @@ out.composing_after = COMPOSING
 do
 	local faults = {}
 	local function checkWalk(tag)
-		local n = #tool.items
+		local entries = tool.formFocus and tool.fields or tool.items
+		local n = #entries
 		local want, visited = {}, {}
-		for _, it in ipairs(tool.items) do
+		for _, it in ipairs(tool.formFocus and tool.fields or tool.items) do
 			if not tool.IsDim(it) then want[#want + 1] = it.key end
 		end
 		tool:Move(-math.max(1, n))
 		local function record()
-			if tool.chosen then
-				local it = tool:Chosen()
+			if tool:InputRow() then
+				local it = tool:InputRow()
 				local row = tool.list:RowOf(tool.chosen)
 				if tool.IsDim(it) then
 					faults[#faults + 1] = tag .. ": cursor landed on dim row " .. tostring(tool.chosen)
 				end
-				visited[tool.chosen] = true
+				if not visited[it.key] then CHECK_ROW_INPUT(tool, pad) end
+				visited[it.key] = true
 			end
 		end
 		record()
 		for _ = 1, n + 2 do pad.move(0, 1) record() end
 		for _ = 1, n + 2 do pad.move(0, -1) record() end
 		if #want == 0 then
-			if tool.chosen ~= nil then faults[#faults + 1] = tag .. ": chose " .. tostring(tool.chosen) .. " with no usable row" end
+			if tool:InputRow() then faults[#faults + 1] = tag .. ": chose " .. tostring(tool.chosen) .. " with no usable row" end
 			if not (pad.first() == tool.page.scroll and tool.page.scroll:IsShown()) then
 				faults[#faults + 1] = tag .. ": no valid shown stop for Blizzard cursor"
 			end
@@ -608,10 +508,10 @@ do
 	local function holds(name, key, what, word)
 		CANT[what] = word
 		choose(key)
-		local it, row = item(key), tool.list:RowOf(key)
+		local it, row = item(key), tool:FieldRow(key)
 		if not it then
 			local keys = {}
-			for _, x in ipairs(tool.items) do keys[#keys + 1] = x.key end
+			for _, x in ipairs(tool.formFocus and tool.fields or tool.items) do keys[#keys + 1] = x.key end
 			faults[#faults + 1] = name .. ": no row " .. key .. " on " .. tool:Top().id .. " (" .. table.concat(keys, ",") .. ")"
 			CANT[what] = nil
 			return
@@ -619,10 +519,11 @@ do
 		if not (row and row.dim) then faults[#faults + 1] = name .. ": its row is not dim" end
 		if tool.PressOf(it) then faults[#faults + 1] = name .. ": its row still has a press" end
 		if tool.CantOf(it) ~= word then faults[#faults + 1] = ("%s: cant is %s, wanted %s"):format(name, tostring(tool.CantOf(it)), word) end
-		if tool.chosen == key or (row and (row.chosen or row.lamp:IsShown())) then
+		if (tool.formFocus and tool.formKey or tool.chosen) == key or (row and (row.chosen or row.lamp:IsShown())) then
 			faults[#faults + 1] = name .. ": cursor stayed on dim row"
 		end
 		if row and not row.inert then faults[#faults + 1] = name .. ": dim row not inert" end
+		local form = tool.formFocus
 		local wasMouse = WC.Mouse
 		WC.Mouse = function() return true end
 		for _, fn in ipairs(BUS.INPUT_MODE or {}) do fn(true) end
@@ -633,10 +534,11 @@ do
 		if tool.chosen ~= before or TAKECALLS() ~= "" then faults[#faults + 1] = name .. ": mouse click on dim row acted" end
 		WC.Mouse = wasMouse
 		for _, fn in ipairs(BUS.INPUT_MODE or {}) do fn(false) end
+		if form then tool:EnterForm() end
 		checkWalk(name)
 		CANT[what] = nil
 		choose(key)
-		if not tool.PressOf(item(key)) or tool.list:RowOf(key).dim or tool.chosen ~= key then
+		if not tool.PressOf(item(key)) or tool:FieldRow(key).dim or (tool.formFocus and tool.formKey or tool.chosen) ~= key then
 			faults[#faults + 1] = name .. ": unplanted, not usable again"
 		end
 	end
@@ -647,18 +549,18 @@ do
 	checkWalk("inbox live")
 	holds("Take all", "all", "collect", "Busy")
 	choose("mail:7:Bank Alt:gold")
-	cross()
+	openLetter()
 	holds("a mail's money", "money", "take", "Busy")
 	holds("a mail's item", "item:7", "take", "Bags full")
 	holds("Return", "end", "act", "Busy")
 	tool:Home()
 	-- a COD past the gold: Inbox mail row still opens; inside, COD attachment is dim & skipped, Return is usable
 	choose("mail:5:Trader Joe:Your belt")
-	cross()
+	openLetter()
 	GOLD = 100
 	choose("item:1")
-	if not (item("item:1") and tool.list:RowOf("item:1")) then faults[#faults + 1] = "a COD past the gold: no row on " .. tool:Top().id
-	elseif not tool.list:RowOf("item:1").dim or tool.PressOf(item("item:1")) or tool.chosen ~= "end" then
+	if not (item("item:1") and tool.formList:RowOf("item:1")) then faults[#faults + 1] = "a COD past the gold: no row on " .. tool:Top().id
+	elseif not tool.formList:RowOf("item:1").dim or tool.PressOf(item("item:1")) or tool.formKey ~= "end" then
 		faults[#faults + 1] = "a COD past the gold: attachment lit/pressing or cursor did not move to Return"
 	end
 	checkWalk("cod mail short of gold")
@@ -717,10 +619,7 @@ do
 		error("No mouse command: " .. label)
 	end
 	-- a press on a verb's button: its own handlers, as the game calls them
-	local function fire(b, ev)
-		if b.scripts[ev] then b.scripts[ev](b, "LeftButton") end
-		for _, h in ipairs(b.hooks[ev] or {}) do h(b, "LeftButton") end
-	end
+	local fire = MOUSE_EVENT
 	local errands = WC.Errands.List
 	WC.Errands.List = function() return {} end
 	tool:Draw()
@@ -732,7 +631,7 @@ do
 	assert(TAKECALLS()=="","envelope release collected the mailbox")
 	recycled.scripts.OnMouseDown(recycled,"LeftButton")
 	MAIL_REVISION=MAIL_REVISION+1
-	for _,fn in ipairs(BUS.MAIL_INBOX_UPDATE) do fn("MAIL_INBOX_UPDATE") end
+	for _,fn in ipairs(BUS.MAIL_INBOX_UPDATE or {}) do fn("MAIL_INBOX_UPDATE") end
 	tool:Draw(); recycled.scripts.OnClick(recycled,"LeftButton")
 	assert(TAKECALLS()=="","Take all accepted old mailbox terms")
 	clickRow("mail:3:Friend One:Hello")
@@ -745,7 +644,7 @@ do
 	pay = button("Pay 500c"); fire(pay,"OnMouseDown"); fire(pay,"OnLeave"); fire(pay,"OnClick")
 	assert(TAKECALLS() == "", "drag-off paid")
 	fire(pay,"OnMouseDown"); fire(pay,"OnClick"); assert(TAKECALLS()=="take Your belt 9999","fresh COD did not take exactly its attachment")
-	local remove = button("Return letter")
+	local remove = button("Return")
 	fire(remove,"OnMouseDown")
 	for _, fn in ipairs(BUS.MAIL_CLOSED_ITEM or {}) do fn(1) end
 	fire(remove,"OnClick"); assert(TAKECALLS()=="","closed envelope retargeted")
@@ -753,39 +652,39 @@ do
 	WC.Mail.draft.to, WC.Mail.draft.subject, WC.Mail.draft.body = "Friend One", "Hello", "Test"
 	ATTACHED = {{slot=1,id=9999,n=1,name="Cinch",link="item:9999:variantA"}}
 	tool:Draw()
-	local send = button("Send mail")
+	local send = assert(tool.list:RowOf("send"))
 	fire(send,"OnMouseDown"); WC.Mail.draft.to = "Friend Two"; fire(send,"OnClick")
 	assert(TAKECALLS()=="","recipient changed under mouse")
-	tool:Draw(); send = button("Send mail"); fire(send,"OnMouseDown")
+	tool:Draw(); send = assert(tool.list:RowOf("send")); fire(send,"OnMouseDown")
 	ATTACHED[1].link="item:9999:variantB"; fire(send,"OnClick")
 	assert(TAKECALLS()=="","attachment variant changed under mouse")
-	tool:Draw(); send = button("Send mail"); fire(send,"OnMouseDown"); fire(send,"OnClick")
+	tool:Draw(); send = assert(tool.list:RowOf("send")); fire(send,"OnMouseDown"); fire(send,"OnClick")
 	assert(TAKECALLS()=="send Friend Two "..WC.Mail.draft.money..(WC.Mail.draft.cod and " cod" or ""),"fresh mail was not sent")
 	-- Late text/chart, even while pressed, cannot move the button or swap it for
 	-- a different pooled one: the verbs stand in their own dock at the panel's foot. Check the anchors:
 	-- the fixture doesn't resolve them.
 	local hits=0
-	local cmd={label="Test order",token="terms",run=function() hits=hits+1 end}
-	-- a panel of the test's own, naming its verbs (read again at each draw, as a release draws)
+	local cmd={words="Test order",expect="terms",fn=function() hits=hits+1 end}
 	local place=tool:Top()
-	local panelWas=place.panel
-	local entries,key,chart={{text="Loading"},cmd},"same",nil
-	place.panel=function(t) t:Details(entries,key,chart) end
-	tool:Draw()
-	local held=button(cmd.label)
+	local panelWas,itemsWas=place.panel,place.items
+	local entries,key,chart,extras={{text="Loading"}},"same",nil,{}
+	place.panel=function(t) t:ShowChart(chart); t:Lines(entries) end
+	place.items=function() return {{key=key,kind="thing",name="Order",press=cmd,menu=extras}} end
+	tool.chosen=key; tool:Draw()
+	local held=button(cmd.words)
 	local dock=held:GetParent():GetParent()
 	assert(dock.points[1][1]=="BOTTOMLEFT" and dock.points[2][1]=="BOTTOMRIGHT")
 	local parent,offset=held:GetParent(),held.points[1][3]
 	fire(held,"OnMouseDown")
 	local long={}
 	for i=1,40 do long[i]={text="Loaded text "..i} end
-	long[41]=cmd
-	entries,chart=long,function() tool:ShowChart(true) end
+
+	entries,chart=long,true
 	tool:Draw()
-	assert(button(cmd.label)==held and held:GetParent()==parent and held.points[1][3]==offset and dock.vs==0)
+	assert(button(cmd.words)==held and held:GetParent()==parent and held.points[1][3]==offset and dock.vs==0)
 	fire(held,"OnClick"); assert(hits==1,"unchanged anchored action lost its press")
 	-- many verbs: the dock holds half the body at most and scrolls with the wheel
-	for i=1,12 do long[#long+1]={label="Take "..i,context="Attachment "..i,token="slot"..i} end
+	for i=1,12 do extras[i]={"Take "..i,function() end} end
 	key,chart="many",nil
 	tool:Draw()
 	assert(dock:GetHeight()<=tool.body:GetHeight()/2 and dock.child:GetHeight()>dock:GetHeight())
@@ -793,14 +692,14 @@ do
 	dock.scripts.OnMouseWheel(dock,-1)
 	assert(dock:GetVerticalScroll()>0,"the dock does not scroll")
 	-- a press begun on a verb for one thing does nothing once the panel is another's, or its terms changed
-	local stale=button(cmd.label)
+	local stale=button(cmd.words)
 	fire(stale,"OnMouseDown"); key="other"; fire(stale,"OnClick")
 	assert(hits==1,"a verb acted for a thing no longer selected")
-	stale=button(cmd.label); fire(stale,"OnMouseDown"); cmd.token="new terms"; fire(stale,"OnClick")
-	assert(hits==1 and button(cmd.label).changed,"a verb acted on changed terms, or did not say so")
-	stale=button(cmd.label); fire(stale,"OnMouseDown"); fire(stale,"OnClick")
+	stale=button(cmd.words); fire(stale,"OnMouseDown"); cmd.expect="new terms"; fire(stale,"OnClick")
+	assert(hits==1 and button(cmd.words).changed,"a verb acted on changed terms, or did not say so")
+	stale=button(cmd.words); fire(stale,"OnMouseDown"); fire(stale,"OnClick")
 	assert(hits==2,"a verb on the thing selected lost its press")
-	place.panel=panelWas
+	place.panel,place.items=panelWas,itemsWas
 	-- the mailbox left with Send open: Send goes, the page back to what it was opened from
 	tool:Home(); tool:Push(WC.MailPlaces.send); assert(tool:Top()==WC.MailPlaces.send)
 	MAILOPEN=false; tool:Draw()
@@ -813,32 +712,7 @@ return out
 
 
 def main():
-    lua = luagame.runtime()
-    luagame.strict(lua)
-    lua.execute(counter.GAME)
-    lua.execute(MAIL)
-    luagame.gate(lua)
-    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
-    child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
-    if not child:
-        sys.exit("WC.ChildFrame not found in Engine.lua")
-    lua.execute(child.group(0))
-    lua.execute(re.search(r"(?ms)^(\s*)function WC\.Pointed\(.*?^\1end$", engine)[0])
-    # the errands: one done at a mailbox with a button, one elsewhere, one at a mailbox done; their
-    # state is Errands' own (WC.Errands.State: the offers block)
-    lua.execute("local E = {} WC.Errands = E function E.Pressing() end function E.Where() end function E.Get() end "
-                "function E.List() return { "
-                "{ id = 7, text = 'Collect 3 sales', done = {}, place = { nearest = 'mailbox' }, press = { label = 'Collect', macro = '/run WCMailCollect()' } }, "
-                "{ id = 8, text = 'Buy leather', done = {}, place = { nearest = 'auction' }, press = { label = 'Buy', macro = '/run WCAHBuy(1)' } }, "
-                "{ id = 9, text = 'Done one', done = {}, doneAt = 1, place = { nearest = 'mailbox' }, press = { label = 'x', macro = '/run x()' } } } end")
-    luagame.errands_offers(lua)
-    for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
-                 os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"), os.path.join(CORE, "Typing.lua"),
-                 os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
-                 os.path.join(BAGS, "MailPlaces.lua")):
-        lua.execute(open(path, encoding="utf-8").read())
-    lua.execute("PAGE = CreateFrame('Frame') PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
-    lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in counter.page_widths()))
+    lua = load()
     o = lua.execute(WALK)
     problems = []
 
@@ -858,7 +732,7 @@ def main():
          "mail:3:Horde Auction House:Auction expired: Stranglekelp[CAME BACK],"
          "mail:4:Trader Joe:Your belt[MAIL],mail:5:Game Master:Restored,mail:6:Bank Alt:gold")
     want("Take all counts what Open All takes: no COD, no GM", (o["all_right"], o["all_detail"]), ("1345c", "4 items"))
-    want("square taps take only the selected letter", o["letter_call"], "letter 6")
+    want("cross takes only the selected letter", o["letter_call"], "letter 6")
     want("Take all's press", (o["all_words"], o["all_call"]), ("Take all", "collect all"))
     want("a bought mail's side: what, how many, worth, the seller, each and paid; its chart", (o["side_bought"], o["side_bought_chart"]),
          ("BOUGHT=29 d|Units=20|Worth=3600c|Seller=Seller Sam|Each=200c|Paid=4000c", True))
@@ -878,7 +752,7 @@ def main():
          "TAKES|Heavy Leather[20 nil]|Stranglekelp[3 nil]|Light Leather[5 nil]|Silk Gloves[1 nil]|Money[nil 1345c]|LEAVES|Trader Joe[nil COD 500c]|Game Master[nil GM]")
     want("an errand's cross is its own button", o["errand_button"], "WCToolCrossCounter")
     want("a COD mail in Inbox still opens to read/Return (not dim)", o["cod_dim"], False)
-    want("a mail's page: its sender", o["mail_title"], "Bank Alt")
+    want("a mail's page: its sender", o["mail_title"], "gold")
     want("its rows: money, each attachment, then its end", o["mail_rows"], "money,item:2[ATTACHED],item:7,end[MAIL]")
     want("money: Take", (o["money_words"], o["money_call"]), ("Take", "take gold money"))
     want("an attachment taken by its own cross", o["item_call"], "take gold 9997")
@@ -886,12 +760,12 @@ def main():
     want("Return is held, on the hold button", (o["end_words"], o["end_button"], o["end_hold"]), ("Return", "WCToolHoldCounter", 0.8))
     want("Return pressed, back to the inbox", (o["end_call"], o["after_return"]), ("return gold", "inbox"))
     want("a COD's attachment is paid by its press, on the secure button", (o["cod_words"], o["cod_button"]), ("Pay 500c", "WCToolHoldCounter"))
-    want("a mail closed before the page's: the page follows its own up", o["followed"], "Bank Alt money,item:2[ATTACHED],item:7,end[MAIL]")
+    want("a mail closed before the page's: the page follows its own up", o["followed"], "gold money,item:2[ATTACHED],item:7,end[MAIL]")
     want("the game closing the page's own mail closes it", o["closed_by_game"], "inbox")
     want("no press while the gold is short", o["cod_short"], True)
     want("each press of the mailbox's pages, a refusal planted: dim, no press, why where cross is said", o["rule_faults"], "")
     want("Delete where Blizzard's would", o["sold_end"], "Delete")
-    want("a mail that left its place closes its page", (o["before_leaving"], o["left_place"]), ("Light Leather", "inbox"))
+    want("a mail that left its place closes its page", (o["before_leaving"], o["left_place"]), ("Auction successful: Light Leather", "inbox"))
     want("the preview reads the whole mail, its letter too", o["preview_opened"], True)
     want("the Send page: To, Subject, Body each labelled, the slots, Money, Amount, Send", o["send_rows"],
          "to[TO],subject[SUBJECT],body[BODY],slots[ATTACHED],how[MONEY],amount,send[SEND]")
@@ -912,7 +786,7 @@ def main():
     want("with the mouse a click or a drop on a slot is its press; none while dim",
          (o["mouse_click"], o["mouse_drop"], o["mouse_dim"]), ("click 3 3", "click 3", ""))
     want("postage and COD as the attachments change (removing last COD attachment zeroes money safely)", (o["cod_on"], o["panel_attached"], o["panel_none"]),
-         (True, "Postage=60c|COD=5c", "Postage=30c Money"))
+         (True, "Postage=60c|COD=5c", "Postage=30c|No COD attachment. No money will be sent. Money"))
     # the list-style attaching (an Attach place of bag items) is gone whole: its place, its model
     # calls and the notes that named it
     for base in ("addon", "tools"):
@@ -928,7 +802,7 @@ def main():
     want("COD with something attached", o["cod"], True)
     want("the amount set coin by coin", o["amount"], 1)
     want("Send is the player's press, held, on the secure button, its sum the postage under COD",
-         (o["send_words"], o["send_button"], o["send_right"]), ("Send", "WCToolHoldCounter", "30c"))
+         (o["send_words"], o["send_button"], o["send_right"]), ("Send for 30c", "WCToolHoldCounter", "30c"))
     want("Send sends the draft", o["send_call"], "send Crafter Two 1 cod")
     want("leaving the Send page stops composing", o["composing_after"], False)
     if o["fits"]:

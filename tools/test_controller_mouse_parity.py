@@ -1,18 +1,5 @@
-"""Regression tests for Audit 06: Controller vs Mouse parity & state machines.
-
-    python -I tools/test_controller_mouse_parity.py
-
-Covers Ranked Actions 1-10:
-  1. Rename combat teardown & guards (Rename.lua)
-  2. Offer foot button PostClick combat guard & dropped as a fight begins (WindowKeys.lua, Jobs.lua)
-  3. COD attachment removal zeroes money in controller mode (MailPlaces.lua)
-  4. Style.List OnEnter does not hijack controller selection; Shift-click links dim/inert rows (Style.lua)
-  5. Window CloseButton uses SecureHandlerClickTemplate; WCBindCapture cancels on combat (Window.lua, CompanionSettings.lua)
-  6. Transient MoneyRow validation errors clear on ToolType done/Escape (AuctionBuying.lua, AuctionCounter.lua, MailPlaces.lua)
-  7. StandIn locks drag/resize coverage and drops stand-in cleanly on combat (Window.lua, StandIn.lua)
-  8. INPUT_MODE transitions across Typing, ConvMenu, ToolPage, buyPlace, bidPlace, versionsPlace, mailPlace, versionPlace
-  9. Sell Refresh/Step price/bag-to-Sell handover, Buy throttle & mouse quote status, Inbox Take-all preview & blocked errands, ErrandsRoute Follow/Guide/clearable selection & persistent mark
- 10. Zero parented CreateFrame while drawing (ToolPage, Style.Legend, ToolMouse coinField on UIParent), no TAB taken over the window, a verb's disabled reason said, SimpleController_Bags gamepad-mode gating
+"""Check input changes, stale field editing, fight teardown, selection and protected controls
+in the Companion window, Counter, mailbox and Errands.
 """
 import os
 import re
@@ -385,19 +372,17 @@ def test_moneyrow_done_and_errands_header():
             Mouse = function() return true end,
             CanType = function() return true end,
             ToolType = function(_, _, _, ch, _, done) CHANGE_FN, DONE_FN = ch, done end,
-            AuctionBuying = {},
         }
     """)
-    src = open(os.path.join(BAGS, "AuctionBuying.lua"), encoding="utf-8").read()
+    src = open(os.path.join(CORE, "ToolPage.lua"), encoding="utf-8").read()
     m = re.search(r"(?ms)^local WORTH =.*?^end$", src)
     assert m, "MoneyRow not found"
-    lua.execute("local X = WC.AuctionBuying; local money = WC.Style.Money\n" + m.group(0))
+    lua.execute("local S = WC.Style\n" + m.group(0))
     lua.execute(r"""
         local errs = {}
         local coin = { 2 }
         local tool = { Draw = function() end }
-        local row = WC.AuctionBuying.MoneyRow(tool, "price", "Unit price", 500, function() end, coin, {
-            direct = true,
+        local row = WC.MoneyRow(tool, "price", "Unit price", 500, function() end, coin, {
             validate = function(i, n, to)
                 local ok = n and (i == 1 or n < 100) and to > 0
                 errs[i] = not ok or nil
@@ -414,26 +399,26 @@ def test_moneyrow_done_and_errands_header():
 
 
 def test_static_invariants():
-    # Action 2: PostClick combat guard & Jobs dropping Offer in combat
+    # The secure offer release is exercised in test_input_parity. Combat drops its foot.
     wk = open(os.path.join(AGENT, "WindowKeys.lua"), encoding="utf-8").read()
-    assert 'if not t or InCombatLockdown() then return end' in wk
     assert '"TAB"' not in wk
     jobs = open(os.path.join(AGENT, "Jobs.lua"), encoding="utf-8").read()
-    assert 'WC.Window.FootFor(window, nil)' in jobs
+    assert 'WC.Offer.Foot(window, nil)' in jobs
     assert '{ "PAD2", "Close" }' in jobs
     # Action 7: drag lock while least set, cover() on grip OnMouseUp
     win = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
     assert 'if not InCombatLockdown() and not least then frame:StartMoving() end' in win
     # Action 8: Typing checks cell visibility, ToolPage calls LetGo on INPUT_MODE
     typing = open(os.path.join(CORE, "Typing.lua"), encoding="utf-8").read()
-    assert 'not typing.cell or typing.cell:IsVisible()' in typing
+    assert 'not t.cell or t.cell:IsVisible()' in typing
     tp = open(os.path.join(CORE, "ToolPage.lua"), encoding="utf-8").read()
     assert 'WC.ChildFrame("Frame", parent, true)' in tp
     assert 'tool:LetGo(nil)' in tp
     # Action 10: ToolMouse's coin cells use WC.ChildFrame on UIParent (no raw CreateFrame("EditBox", nil, c))
     cm = open(os.path.join(CORE, "ToolMouse.lua"), encoding="utf-8").read()
     assert 'CreateFrame("EditBox"' not in cm
-    assert 'WC.ChildFrame("EditBox", UIParent, true)' in cm
+    assert 'WC.Style.FieldBox("WowCompanionToolBox")' in typing
+    assert 'CreateFrame("EditBox", name, UIParent)' in open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read()
     assert 'type(a.disabled) == "string"' in cm
     style = open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read()
     assert 'pcall(WC.ChildFrame, "Frame", foot, true, nil, "InputIconTextureFrameTemplate")' in style

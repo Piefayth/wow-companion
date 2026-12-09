@@ -301,7 +301,7 @@ def scenarios():
     g = lua.globals()
     g.M.Buy(13755, 200, 150, None, False, 30000)
     g.READY = False
-    g.M.Event("COMMODITY_PRICE_UPDATED", 150, 27800)
+    g.M.Event("COMMODITY_PRICE_UPDATED", 150, 30000)
     check("unready at the quote: nothing confirmed yet, no failure", "Confirm" not in calls(lua) and len(list(g.FAILED.values())) == 0)
     g.M.Buy(13755, 200, 150, None, False, 30000)
     check("a press while it waits sends nothing more", "Confirm" not in calls(lua))
@@ -315,7 +315,7 @@ def scenarios():
     g = lua.globals()
     g.M.Buy(13755, 200, 150, None, False, 30000)
     g.READY = False
-    g.M.Event("COMMODITY_PRICE_UPDATED", 150, 27800)
+    g.M.Event("COMMODITY_PRICE_UPDATED", 150, 30000)
     g.READY = True
     g.M.Tick()
     check("ready at the tick: confirmed once", calls(lua).count("Confirm") == 1)
@@ -488,8 +488,7 @@ def scenarios():
     check("the purchase did not end", g.M.Pending() is None)
     invariants(lua, "price then buy")
 
-    # the Buy page's one press (expect, the sum the page showed): a quote within it is bought by that
-    # press; a dearer one is held, bought by the next press, and never by itself
+    # The displayed total authorizes one exact quote. A change either way needs a fresh press.
     lua = world()
     g = lua.globals()
     g.M.Buy(4234, 25, None, None, True, 75)
@@ -511,10 +510,27 @@ def scenarios():
     invariants(lua, "one press, a dearer quote")
     lua = world()
     g = lua.globals()
-    g.M.Buy(4234, 25, None, None, True, 80)
+    g.M.Buy(4234, 25, 10, None, False, 80)
     g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 76)
-    check("a quote under the sum shown was not bought", calls(lua).count("Confirm") == 1)
-    invariants(lua, "one press, a cheaper quote")
+    check("changed quote under the cap spent", calls(lua) == ["Start"])
+    g.M.Buy(4234, 25, 10, None, True, 80)
+    check("old release accepted a cheaper quote", calls(lua) == ["Start"])
+    g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 80)
+    check("returning to the original price revived the press", calls(lua) == ["Start"])
+    g.M.Buy(4234, 25, 10, None, True, 80)
+    check("fresh release failed", calls(lua).count("Confirm") == 1)
+    invariants(lua, "changed quote inside the limit")
+
+    lua = world()
+    g = lua.globals()
+    g.M.Buy(4234, 25, None, None, True, 80)
+    g.READY = False
+    g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 80)
+    g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 76)
+    g.READY = True
+    g.M.Event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+    g.M.Tick()
+    check("throttle readiness spent a changed quote", calls(lua) == ["Start"])
 
     # Bank's #881: the displayed book cannot survive a refused quote or failed confirmation.
     for quote in (20, 35):
@@ -530,6 +546,8 @@ def scenarios():
         m.Buy(2589, 1, 30, None, True, 25)
         m.Event("COMMODITY_PRICE_UPDATED", quote, quote)
         if quote == 20:
+            assert "Confirm" not in calls(lua)
+            m.Buy(2589, 1, 30, None, True, quote)
             assert calls(lua).count("Confirm") == 1
             m.Event("COMMODITY_PURCHASE_FAILED")
         else:
@@ -646,7 +664,8 @@ def schedule(rng):
         before, was = len(calls(lua)), g.M.Pending()
         if k == 0:
             n, limit, expect = rng.choice([5, 10]), rng.choice([None, 100, 1000]), rng.choice([None, 900, 200000])
-            can = first(g.M.Can(4234, n, g.M.Quote(4234, n) or expect, limit))
+            quote = g.M.Quote(4234, n)
+            can = first(g.M.Can(4234, n, quote or expect, limit)) and (not quote or not expect or quote == expect)
             was_listing = was is not None and was.auctionID is not None
             g.M.Buy(4234, n, limit, None, rng.random() < 0.6, expect)
         elif k == 1:

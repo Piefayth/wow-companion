@@ -13,7 +13,6 @@
 --                                           each new aim, hold or release clears it
 --   WC.Aim.OnChange(fn)                     fn(owner, key) whenever the aim changes (nil, nil: none)
 --   WC.Aim.Can()                            whether an arrow or pins addon can aim at all
---   WC.Aim.Words(holds)                     the one pair of words for the button, by what aims
 local LAYER = "aim"
 local held -- { owner, key }
 local told = {}
@@ -25,11 +24,6 @@ local function tell()
 end
 
 function WC.Aim.Can() return WC.Has("nav", "aim") or WC.Has("pins", "set") end
-
-function WC.Aim.Words(holds)
-	if WC.Has("nav", "aim") then return holds and "Stop aiming" or "Aim here" end
-	return holds and "Clear the pin" or "Pin on the map"
-end
 
 function WC.Aim.Holds(owner, key)
 	return held ~= nil and held.owner == owner and (key == nil or held.key == key)
