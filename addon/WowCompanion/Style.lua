@@ -1063,7 +1063,7 @@ function Style.ItemTip(link)
 	lines.kind = #said > 0 and table.concat(said, "   ") or nil
 	lines.icon = (type(icon) == "number" or type(icon) == "string") and icon or nil
 	local coins = type(sell) == "number" and sell > 0 and tipText(select(2, pcall(C_CurrencyInfo.GetCoinTextureString, sell)))
-	if coins then lines[#lines + 1] = { left = "Sells for", right = coins } end
+	if coins then lines[#lines + 1] = { left = "Vendors for", right = coins } end
 	return lines
 end
 local tipProbe

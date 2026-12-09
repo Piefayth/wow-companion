@@ -144,6 +144,22 @@ end
 -- post (advised), why (when not: a few words), whyLines (the lines behind them), blocked (why the
 -- house cannot take it now), up (a copy of this item, not a commodity, is up already: said, no more),
 -- worth (the rule passes) }
+-- cheapest listing from a fresh live look of this exact item, if any (nil when none or away)
+local function livePrice(open, id, link, loc)
+	if not (open and WC.Trade and WC.Trade.LookKey and WC.Trade.Fresh) then return nil end
+	local _, as = WC.Trade.LookKey(id, loc)
+	local l = WC.Trade.Fresh(as)
+	if not (l and l.rows) then return nil end
+	local want = link and WC.Market and WC.Market.Version and WC.Market.Version(link) or nil
+	local low
+	for _, r in ipairs(l.rows) do
+		if r.each and r.each > 0 and (not want or (r.link and WC.Market.Version(r.link) or "") == want) then
+			if not low or r.each < low then low = r.each end
+		end
+	end
+	return low
+end
+
 function WC.AuctionPlan()
 	local price = WC.Use("price")
 	local open = isOpen()
@@ -163,7 +179,7 @@ function WC.AuctionPlan()
 					if e.commodity then e.q = e.q + info.stackCount end
 				elseif key then
 					do
-						local p = price.auction(info.hyperlink)
+						local p = livePrice(open, info.itemID, info.hyperlink, loc) or price.auction(info.hyperlink)
 						local got, status = false, nil
 						if open then got, status = pcall(C_AuctionHouse.GetItemCommodityStatus, loc) end
 						e = { key = key, id = info.itemID, link = info.hyperlink, name = info.itemName, bag = bag, slot = slot,

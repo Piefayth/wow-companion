@@ -175,11 +175,12 @@ local function postState(e, asking, chosen)
 	local posting = postingWords(e)
 	if posting then return nil, posting, true end
 	local _, as = lookOf(e)
-	local unread = open() and not T().Fresh(as)
+	local unread = open() and (T().Looking(as) or not T().Fresh(as))
 	if unread and not (p and p.link == e.link and p.state == "warned") then
 		if chosen then wantSell(e) end
 		if T().LookFailed(as) and not T().Looking(as) then return nil, "No answer" end
-		return nil, "Reading", true
+		if chosen or T().Looking(as) then return nil, "Reading", true end
+		return nil
 	end
 	local can, why = WC.AuctionCanPost(e)
 	if not can then return nil, nil, nil, why end
@@ -531,10 +532,21 @@ local HOLD = { words = "Hold back", fn = function(it) WC.AuctionMark(it.e.key, "
 local PUT_BACK = { words = "Put back", fn = function(it) WC.AuctionMark(it.e.key, "post") end }
 local SET_UP
 
+local lastSellKey
+local function touchSell(e)
+	if not (open() and e) then return end
+	if lastSellKey == e.key then return end
+	local _, as = lookOf(e)
+	if T().Looking(as) then lastSellKey = e.key; return end
+	if T().Looking() then return end
+	lastSellKey = e.key
+	wantSell(e, true)
+end
 -- what a door of the house says away from it
 local AWAY = "At the auction house"
 local selling = { id = "selling", title = "Sell", empty = "Nothing to sell",
-	icon = function() return SELLING_ICON end, closed = function() return not open() end }
+	icon = function() return SELLING_ICON end, closed = function() return not open() end,
+	undecorate = function() lastSellKey = nil end }
 -- the plan a draw of Sell reads: built for the band (drawn first) and handed to the rows of the same
 -- draw, which build their own when none was (one build a draw)
 local sellPlan
@@ -566,6 +578,7 @@ function selling.items()
 				row.right = money(asking)
 			elseif row.key == chosen then
 				-- the cursor's row: where its post stands, in its own words
+				touchSell(e)
 				local words, state, wait, cant = postState(e, asking, true)
 				row.right, row.wait, row.cant = state or money(asking), wait, cant
 				if words then row.press = { words = words, expect = postTerms(e, asking), secure = true, hold = WC.HOLD, ready = POST.ready, fn = postRow }
@@ -610,7 +623,11 @@ function selling.items()
 	return out
 end
 function selling.panel(t, item)
-	if not (item and item.e) then return t:Lines({}) end
+	if not (item and item.e) then
+		lastSellKey = nil
+		return t:Lines({})
+	end
+	touchSell(item.e)
 	if WC.Mouse() then return saleDetails(t, item.e) end
 	sellPanel(t, item.e)
 end
