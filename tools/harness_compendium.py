@@ -23,11 +23,43 @@ SAMPLE, WEST = 1600 / 3 / 64, 0.2
 
 GAME = r"""
 SHOWN, FRAMES, TIMERS, BUILT = {}, {}, {}, false
+-- the frames that ever had an OnUpdate, in the order made (a frame's scripts table notes it): a frame
+-- of the game (TICK) walks these, not every frame and region made
+local UPDATERS, MADE, OWNER = {}, {}, {}
+local Scripts = { __newindex = function(t, k, v)
+	rawset(t, k, v)
+	local f = OWNER[t]
+	if k ~= "OnUpdate" or v == nil or not f or UPDATERS[f] then return end
+	UPDATERS[f] = true
+	local n, at = MADE[f], #UPDATERS + 1
+	while at > 1 and MADE[UPDATERS[at - 1]] > n do at = at - 1 end
+	table.insert(UPDATERS, at, f)
+end }
 local Region = {}
 local function region(parent)
-	local r = setmetatable({ parent = parent, w = 400, h = 300, text = "", shown = true, scripts = {} }, Region)
+	local scripts = setmetatable({}, Scripts)
+	local r = setmetatable({ parent = parent, w = 400, h = 300, text = "", shown = true, scripts = scripts }, Region)
 	FRAMES[#FRAMES + 1] = r
+	MADE[r], OWNER[scripts] = #FRAMES, r
 	return r
+end
+-- a frame of the game: each frame's OnUpdate (dt), in the order the frames were made (one made or
+-- given its OnUpdate during the walk run in it when it comes after the one running), then the timers
+-- due. shown: only frames shown (their own shown, as a test's loop asked f:IsShown())
+function TICK(dt, shown)
+	local i, last = 1, 0
+	while UPDATERS[i] do
+		local f = UPDATERS[i]
+		if MADE[f] > last then
+			last = MADE[f]
+			local u = f.scripts.OnUpdate
+			if u and (not shown or f.shown) then u(f, dt) end
+		end
+		i = i + 1
+	end
+	local due = TIMERS
+	TIMERS = {}
+	for _, fn in ipairs(due) do fn() end
 end
 local PARTS = {}
 local function part(s, name)
@@ -128,11 +160,15 @@ local methods = {
 -- a secret value handed to a frame (text, texture, rotation...) is one the addon never turned
 -- into unknown (Game.lua's job): kept, and failed by the test (LEAKS)
 LEAKS = {}
-local function leak(k, ...)
+local rawtype, getmetatable, select = type, getmetatable, select
+local function leak(k, a, b, ...)
 	-- (none to leak until SECRETS has made one: a world that hides nothing makes none)
 	if not SECRET_MADE then return end
+	if rawtype(a) == "table" and getmetatable(a) == SECRET_MT then LEAKS[#LEAKS + 1] = k end
+	if rawtype(b) == "table" and getmetatable(b) == SECRET_MT then LEAKS[#LEAKS + 1] = k end
 	for i = 1, select("#", ...) do
-		if issecretvalue and issecretvalue((select(i, ...))) then LEAKS[#LEAKS + 1] = k end
+		local v = (select(i, ...))
+		if rawtype(v) == "table" and getmetatable(v) == SECRET_MT then LEAKS[#LEAKS + 1] = k end
 	end
 end
 for k, fn in pairs(methods) do
@@ -352,9 +388,11 @@ for _, k in ipairs({ "__index", "__newindex", "__call", "__concat", "__eq", "__l
 local KIND = setmetatable({}, { __mode = "k" })
 local rawtype = type
 issecretvalue = function(v) return rawtype(v) == "table" and getmetatable(v) == SECRET end
+SECRET_MT = SECRET -- (the stand-in's leak check asks it directly: a call of issecretvalue an argument was most of a world)
 type = function(v)
-	if issecretvalue(v) then return KIND[v] end
-	return rawtype(v)
+	local t = rawtype(v)
+	if t == "table" and getmetatable(v) == SECRET then return KIND[v] end
+	return t
 end
 local function hide(v)
 	if rawtype(v) == "table" then

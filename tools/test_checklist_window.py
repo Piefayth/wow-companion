@@ -51,15 +51,7 @@ local C = HarvestChecklist
 local page = BOOKPAGE
 local UI, nav, M, B = C.BookUI, C.BookNav, C.BookM, C.Book
 local function frames(n, dt)
-	for _ = 1, n do
-		for _, f in ipairs(FRAMES) do
-			local u = f.scripts.OnUpdate
-			if u then u(f, dt or 0.6) end
-		end
-		local due = TIMERS
-		TIMERS = {}
-		for _, fn in ipairs(due) do fn() end
-	end
+	for _ = 1, n do TICK(dt or 0.6) end
 end
 local problems, views = {}, {}
 local function problem(...) problems[#problems + 1] = string.format(...) end
@@ -1620,15 +1612,7 @@ local UI, M, B = C.BookUI, C.BookM, C.Book
 local problems = {}
 local function problem(...) problems[#problems + 1] = string.format(...) end
 local function frames(n)
-	for _ = 1, n do
-		for _, f in ipairs(FRAMES) do
-			local u = f.scripts.OnUpdate
-			if u then u(f, 0.6) end
-		end
-		local due = TIMERS
-		TIMERS = {}
-		for _, fn in ipairs(due) do fn() end
-	end
+	for _ = 1, n do TICK(0.6) end
 end
 BOOKPAGE.shown = true
 BOOKPAGE.scripts.OnShow(BOOKPAGE)
@@ -3071,15 +3055,7 @@ for i = 1, 240 do ids[i] = 5000 + i end
 WC.Market.Items = function() return ids end
 WC.Market.Evidence = function(h, id) return { perDay = id % 7 + 1 } end
 local function frames(n)
-	for _ = 1, n do
-		for _, f in ipairs(FRAMES) do
-			local u = f.scripts.OnUpdate
-			if u then u(f, 0.02) end
-		end
-		local due = TIMERS
-		TIMERS = {}
-		for _, fn in ipairs(due) do fn() end
-	end
+	for _ = 1, n do TICK(0.02) end
 end
 local problems = {}
 local function problem(...) problems[#problems + 1] = string.format(...) end
@@ -3270,12 +3246,7 @@ return problems
 def startup_page():
     lua, _ = setup(20261207, plant=True, claims=True)
     lua.execute("""
-        function startupFrame(dt)
-            for _, f in ipairs(FRAMES) do
-                if f.shown and f.scripts.OnUpdate then f.scripts.OnUpdate(f, dt) end
-            end
-            local due = TIMERS; TIMERS = {}; for _, fn in ipairs(due) do fn() end
-        end
+        function startupFrame(dt) TICK(dt, true) end
     """)
     return lua
 

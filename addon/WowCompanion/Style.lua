@@ -1235,21 +1235,31 @@ function Style.Field(owner)
 		elseif lit then lens:SetVertexColor(1, 0.9, 0.6)
 		else lens:SetVertexColor(1, 1, 1) end
 	end
+	-- each painted only when it changes (its textures are its own: a list's every row lit or unlit at
+	-- each paint set them all again, 700,000 calls in a window test's world)
 	function field:SetShown(on)
-		shown = on and true or false
+		on = on and true or false
+		if on == shown then return end
+		shown = on
 		paint()
 	end
 	-- the magnifier is a search's alone (a To or a Subject is typed, never searched)
 	function field:SetLens(on)
-		hasLens = on and true or false
+		on = on and true or false
+		if on == hasLens then return end
+		hasLens = on
 		paint()
 	end
 	function field:Lit(on)
-		lit = on and true or false
+		on = on and true or false
+		if on == lit then return end
+		lit = on
 		paint()
 	end
 	function field:SetDim(on)
-		dimmed = on and true or false
+		on = on and true or false
+		if on == dimmed then return end
+		dimmed = on
 		paint()
 	end
 	paint()
