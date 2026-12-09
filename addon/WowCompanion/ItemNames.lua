@@ -18,7 +18,9 @@
 WC.ITEM_WAIT = "..."
 
 local secret = issecretvalue or function() return false end
--- seconds an ask waits with the game answering nothing before it is unanswered
+-- seconds an ask waits with the game answering nothing before it is unanswered: a choice of how long a
+-- page waits, not a measured drop (the player, 2026-12-09: "10 is fine, more a UX thing than an exact
+-- second thing"; HouseLog may yet show whether the game drops these)
 local ANSWER = 10
 -- item ID -> { at, items = { [item] = true } }: what of it was asked (its ID, a version's link) and is
 -- not readable yet, and when; item ID -> true: the game said it cannot send it, or left it unanswered
