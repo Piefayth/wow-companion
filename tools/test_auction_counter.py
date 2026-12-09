@@ -1776,9 +1776,10 @@ local function second()
 	for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 1.0) end end
 end
 out.count_first = scanSays()
--- (a redraw a read asked on an earlier page is drawn first, no time passing: only the countdown counts)
+-- (a redraw a read asked on an earlier page is drawn first, no time passing: only the countdown counts;
+-- two frames, since a draw and background work queued together take turns at the frame)
 if LOOK_ANSWER then LOOK_ANSWER() end
-for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0) end end
+for _ = 1, 2 do for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0) end end end
 local cdraws, cdraw = 0, tool.Draw
 tool.Draw = function(self) cdraws = cdraws + 1 return cdraw(self) end
 WAIT = 753
@@ -2203,6 +2204,41 @@ do
 	-- their making outlasts the draw that begins it
 	out.first_wait = ("%d back, %d again, %d blank, stages %s, rows %s"):format(back, again, blank,
 		(stages == "23" or stages == "234") and "in order" or stages, tostring(#tool.items > 0))
+	OPEN = was
+	tool:Later()
+	for _ = 1, 3000 do
+		frames(1, "home")
+		if not WC.AuctionBuying.Reading() and not WC.AuctionBuying.Building() and not tool.wait and #tool.items > 0 then break end
+	end
+end
+-- a newer scan kept while a house's first catalogue is built: the bar goes on forward to the one
+-- begun, shown, then the newer one is built behind its rows (the bar began again from nothing,
+-- 2026-12-09)
+do
+	local was, older = OPEN, SCAN
+	OPEN = "Neutral"
+	tool:Later()
+	local back, again, last, ended, newer = 0, 0, nil, false, nil
+	for _ = 1, 3000 do
+		frames(1, "newer")
+		local w = tool.wait
+		if w then
+			if ended then again = again + 1 end
+			if last and w.f < last then back = back + 1 end
+			last = w.f
+			if not newer and w.f > 0 then
+				newer = { taken = SCAN.taken + 7200, items = {} }
+				for id, v in pairs(SCAN.items) do newer.items[id] = v end
+				SCAN = newer
+				for _, fn in ipairs(BUS.MARKET_SCAN or {}) do fn() end
+			end
+		elseif last then
+			ended = true
+		end
+		if ended and not WC.AuctionBuying.Building() and WC.AuctionBuying.cat.at == (newer and newer.taken) then break end
+	end
+	out.newer_first = ("%d back, %d again, %s"):format(back, again,
+		not newer and "no wait seen" or WC.AuctionBuying.cat.at == newer.taken and "the newer read shown" or "the newer read never shown")
 	OPEN = was
 	tool:Later()
 	for _ = 1, 3000 do
@@ -3734,6 +3770,7 @@ def main():
     want("another view chosen: no bar, never empty, then its rows", o["view_switch"], "0 bars, 0 empty, the new view's rows came")
     want("a scan kept under a list: built behind its rows, no bar, never empty, then the new read's", o["kept_behind"], "0 bars, 0 empty, the new read's rows")
     want("a list waiting on a catalogue: one bar, forward only, through the rows made, never a blank page", o["first_wait"], "0 back, 0 again, 0 blank, stages in order, rows true")
+    want("a newer scan during a house's first catalogue: the bar goes on forward, then the newer read is built behind", o["newer_first"], "0 back, 0 again, the newer read shown")
     if o["whole_end_draw"] > 8 and timing.over("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"]):
         problems.append("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"])
     if o["whole_end_ms"] > 8 and timing.over("the cursor to the end of the shelf took %.1f ms" % o["whole_end_ms"]):

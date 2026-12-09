@@ -230,6 +230,9 @@ local function startCatalogue()
 		return
 	end
 	if of(nxt) then return end
+	-- a house's first catalogue is waited on: a newer read is built once it is shown, behind it, never in
+	-- its place (the bar began again from nothing, 2026-12-09)
+	if not cat.done and nxt and nxt.house == h then return end
 	-- another house's catalogue stands for none of this one's: emptied, the lists wait on the bar
 	if cat.house ~= h and (cat.done or cat.scan) then
 		local version, ordered = cat.version, cat.ordered
@@ -319,6 +322,7 @@ local function sortSome(stop)
 	if c == nxt then
 		nxt, c.orders = nil, s.orders
 		publish(c)
+		startCatalogue() -- a newer read kept while it was built
 	elseif c == cat then
 		cat.orders, cat.ordered = s.orders, cat.ordered + 1
 		catalogueMark()
@@ -331,7 +335,7 @@ function build(stop)
 	local p = pending
 	if not p then
 		if sorting then sortSome(stop) end
-		return sorting == nil
+		return sorting == nil and pending == nil
 	end
 	local c = nxt
 	while p.blocks and p.block <= #p.blocks do
