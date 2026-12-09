@@ -21,6 +21,10 @@ After each random schedule runs to quiet, these must hold:
      model on the same saved tables, the mailbox replaying every line
   5. shown working exactly while the PC runs a job of the conversation, and a
      finished run's end word is the PC's: answered, failed or cancelled
+
+And one schedule by hand, the heartbeat's (`heartbeat`): while the companion is not
+heard a running job reads `away` with no progress or seconds and takes no press; heard
+again its progress shows; a job that ends while it is not heard shows its end.
 """
 import os
 import random
@@ -56,7 +60,7 @@ class Sim:
             sim.later(sim.rng.uniform(500, 2000), lambda: sim.pc_command(verb, slot, int(ident)), drop=0.25)
 
         self.deps = self.lua.table_from({"now": lambda: sim.t, "wall": lambda: 1.79e12 + sim.t,
-                                         "command": command,
+                                         "heard": lambda: True, "command": command,
                                          "store": self.lua.table(), "lines": self.lua.table(),
                                          "changed": lambda: None})
         self.m = self.model.new(self.deps)
@@ -271,7 +275,47 @@ def one(seed):
     return s.check()
 
 
+def heartbeat():
+    """The companion's heartbeat decides what a live job shows (JobsModel's Heard)."""
+    lua = luagame.runtime()
+    lua.execute("WC = {}")
+    model = lua.execute(open(MODEL, encoding="utf-8").read())
+    state = {"heard": False, "t": 0.0, "drawn": []}
+    deps = lua.table_from({"now": lambda: state["t"], "wall": lambda: 1.79e12 + state["t"],
+                           "heard": lambda: state["heard"],
+                           "command": lambda verb, slot, ident: state["drawn"].append(verb),
+                           "store": lua.table(), "lines": lua.table(), "changed": lambda: None})
+    m = model.new(deps)
+    p = []
+    job = 1_790_000_000_000
+    m.Apply(m, lua.table_from({"kind": "progress", "slot": "", "job": job, "state": "running",
+                               "text": "reading the bags", "since": 30}))
+    hearing, work = m.Work(m, "")
+    if hearing is not None or work is None or not work.away or work.text is not None or work.since is not None:
+        p.append("unheard: a running job should read away, with no words or seconds")
+    elif list(work.ids.values()) != [job]:
+        p.append(f"unheard: away holds {list(work.ids.values())}, wanted [{job}]")
+    m.CancelJob(m, job)
+    state["t"] += 20000
+    m.Tick(m)
+    if state["drawn"] or m.Job(m, job).cancel:
+        p.append(f"unheard: a cancel was taken ({state['drawn']})")
+    state["heard"] = True
+    _, work = m.Work(m, "")
+    if work is None or work.away or work.text != "reading the bags":
+        p.append("heard again: the run's progress should show")
+    state["heard"] = False
+    m.Apply(m, lua.table_from({"kind": "log", "slot": "", "job": job, "state": "answered"}))
+    _, work = m.Work(m, "")
+    if work is not None or m.EndOf(m, lua.table_from([job])) != "answered":
+        p.append("unheard: a job that ended should show its end")
+    return p
+
+
 def main():
+    problems = heartbeat()
+    for line in problems:
+        print("heartbeat:", line)
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 500
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
@@ -283,8 +327,9 @@ def main():
                 print(f"seed {seed}:")
                 for line in problems:
                     print("   ", line)
-    print(f"{runs - failed}/{runs} schedules held every invariant")
-    sys.exit(1 if failed else 0)
+    print(f"{runs - failed}/{runs} schedules held every invariant; the heartbeat's "
+          + ("failed" if problems else "held"))
+    sys.exit(1 if failed or problems else 0)
 
 
 if __name__ == "__main__":

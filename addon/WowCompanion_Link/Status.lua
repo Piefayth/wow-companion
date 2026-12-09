@@ -144,7 +144,11 @@ function WowCompanion_IsUp() return up end
 
 local function show(isUp)
 	-- the channel slows down while the game may be holding sound files (Link.lua)
-	if (up and not isUp) or (up == false and isUp) then WC.Link.Heartbeat(isUp) end
+	-- and the Agent's live jobs are shown live only while it is heard (JobsModel.lua)
+	if (up and not isUp) or (up == false and isUp) then
+		WC.Link.Heartbeat(isUp)
+		WC.Send("COMPANION_HEARD", isUp)
+	end
 	up = isUp
 	icon:SetDesaturated(not isUp)
 	if isUp and not WC.Link.Mic() then

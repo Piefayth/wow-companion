@@ -57,7 +57,8 @@ end
 -- What each conversation is doing comes from the jobs (JobsModel.lua, Work):
 -- the clip being heard, the run at work and its progress. One row per
 -- conversation on the board, its seconds in the list, the work line in the
--- window (Jobs.lua). Nothing here keeps a state of its own.
+-- window (Jobs.lua); while the companion is not heard, "waiting" with no seconds
+-- (Work's `away`). Nothing here keeps a state of its own.
 -- "chat" is not a conversation: its row says a line is waiting for the chat box
 local SLOT_ORDER = { "chat" }
 for i, slot in ipairs(WC.Conversations.list) do table.insert(SLOT_ORDER, i, slot) end
@@ -120,6 +121,8 @@ renderPending = function()
 		local line
 		if heard then
 			line = row(slot, "9ad5ff", ("hearing %ds"):format(WC.Jobs.Age(heard.since)), running and running.text)
+		elseif running and running.away then
+			line = row(slot, "9d9d9d", "waiting", WC.Jobs.AWAY)
 		elseif running then
 			line = row(slot, "ffd100", ("working %ds"):format(WC.Jobs.Age(running.since)), running.text .. dots)
 		elseif done then
@@ -211,6 +214,8 @@ local function paintConversations()
 		elseif heard then
 			-- Whisper still has this conversation's clip
 			word = "|cff9ad5ff" .. WC.Jobs.Age(heard.since) .. "s|r"
+		elseif running and running.away then
+			word = "|cff9d9d9dwaiting|r"
 		elseif running then
 			word = "|cffb0b0b0" .. WC.Jobs.Age(running.since) .. "s|r"
 		elseif unreadSet()[key] then

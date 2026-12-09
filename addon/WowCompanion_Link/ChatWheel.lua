@@ -111,14 +111,17 @@ do
 	-- While a dictation clip's job is out (named by the PC's `heard`, ended
 	-- by the chat line that carries its words or the notice that says why
 	-- none came): the tag says it is on its way, so a slow line is not given
-	-- up on and spoken again. Shown out of turn of the Say-only rule.
+	-- up on and spoken again. Shown out of turn of the Say-only rule. A live
+	-- state is the companion's only while it is heard (Status.lua's heartbeat):
+	-- unheard, the tag says so instead.
 	local waiting = _G["WCChatWaiting"] or CreateFrame("Frame", "WCChatWaiting")
 	waiting:Hide()
 	waiting.jobs = {}
 	waiting:SetScript("OnUpdate", function(self, elapsed)
 		self.t = self.t + elapsed
 		local dots = ("."):rep(math.floor(self.t * 2) % 4)
-		tag.text:SetText(("Chat: |cffffffff%s|r  transcribing%s"):format(NAMES[current()], dots))
+		local doing = WowCompanion_IsUp() and ("transcribing" .. dots) or "|cff9d9d9dcompanion not heard from|r"
+		tag.text:SetText(("Chat: |cffffffff%s|r  %s"):format(NAMES[current()], doing))
 		tag:Show()
 	end)
 	local ENDED = { answered = true, cancelled = true, failed = true }

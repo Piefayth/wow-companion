@@ -13,8 +13,14 @@
 --   whether it came in a slot or from the mailbox at load.
 -- * The window predicts only your own presses (a cancel, a send now): retried
 --   until the job moves, and settled to an honest "not confirmed" if it never does.
+-- * A live state (hearing, queued, running) and its progress are the PC's truth only
+--   while a companion is there to keep them: shown live, and pressed, only while it
+--   is heard (`heard`). Unheard (a crashed PC, a closed companion, a load before its
+--   first pulse), a conversation's live jobs are one `away` work (Work), no press is
+--   taken and no retry spent; an end still shows, being the end.
 --
--- deps: now() ms (monotonic); wall() unix ms; command(verb, slot, id);
+-- deps: now() ms (monotonic); wall() unix ms; heard() whether the companion is
+-- heard (its heartbeat, Link's Status.lua); command(verb, slot, id);
 -- audit(what, slot, detail); store (kept across
 -- reloads: its jobs); lines (kept across reloads: WowCompanionAgentDB.lines); changed().
 
@@ -132,9 +138,13 @@ end
 
 -- buttons -------------------------------------------------------------------
 
+-- whether the companion is heard: the one rule for every live state shown and every press
+function M:Heard() return self.deps.heard() and true or false end
+
+-- a press draws a command only the companion reads: none while it is not heard
 function M:CancelJob(id)
 	local job = self.jobs[id]
-	if not job or job.cancel or RANK[job.state] == 3 then return end
+	if not self:Heard() or not job or job.cancel or RANK[job.state] == 3 then return end
 	-- `asked`: the state it was cancelled from; a running job's cancel shows on
 	-- the work it stopped, an earlier one's on the message (StatusOf)
 	job.cancel, job.asked, job.unconfirmed = { tries = 1, sentAt = self.deps.now() }, job.state, nil
@@ -157,7 +167,7 @@ end
 
 function M:SendNow(id)
 	local job = self.jobs[id]
-	if not job or job.state ~= "queued" then return end
+	if not self:Heard() or not job or job.state ~= "queued" then return end
 	for _, other in pairs(self.jobs) do
 		if other.slot == job.slot and other.state == "queued" then
 			other.sending = { tries = 1, sentAt = self.deps.now(), lead = id }
@@ -167,12 +177,14 @@ function M:SendNow(id)
 	self:changed()
 end
 
--- time passing: retries, and presses that were never answered settle
+-- time passing: retries, and presses that were never answered settle; while the
+-- companion is not heard a press waits for it, neither drawn again nor settled
 function M:Tick()
 	local now = self.deps.now()
+	local heard = self:Heard()
 	local moved = false
 	for id, job in pairs(self.jobs) do
-		local intent = job.cancel
+		local intent = heard and job.cancel
 		if intent and RANK[job.state] < 3 and now - intent.sentAt >= RETRY_MS then
 			if intent.tries < TRIES then
 				intent.tries, intent.sentAt = intent.tries + 1, now
@@ -184,7 +196,7 @@ function M:Tick()
 			end
 		end
 		local s = job.sending
-		if s and not s.acked and job.state == "queued" and s.lead == id and now - s.sentAt >= RETRY_MS then
+		if heard and s and not s.acked and job.state == "queued" and s.lead == id and now - s.sentAt >= RETRY_MS then
 			if s.tries < TRIES then
 				s.tries, s.sentAt = s.tries + 1, now
 				self.deps.command("now", job.slot, id)
@@ -220,13 +232,15 @@ function M:Ordered()
 	table.sort(list, function(a, b) return a.id < b.id end)
 	return list
 end
--- the clips being heard in a conversation, oldest first
+-- the clips being heard in a conversation, oldest first; none while the companion
+-- is not heard (Work's `away` holds them)
 -- (the day of jobs kept is never sorted here: the board asks this of every
 -- conversation five times a second, and sorting them all cost 4-9 ms a paint,
 -- measured 2026-12-03)
 local function byId(a, b) return a.id < b.id end
 function M:Hearing(slot)
 	local list = {}
+	if not self:Heard() then return list end
 	slot = slot or ""
 	for _, job in pairs(self.jobs) do
 		if job.slot == slot and job.state == "hearing" then list[#list + 1] = job end
@@ -238,8 +252,21 @@ end
 -- What a conversation is doing, for the board, the list and the work line:
 -- the clip being heard longest (a job), and the work: { since, text, ids }
 -- over its running jobs (one run takes the queued ones together), or nil.
+-- While the companion is not heard: no clip, and the work is { ids, away = true }
+-- over its hearing and running jobs, with no seconds and no words.
 function M:Work(slot)
 	slot = slot or ""
+	if not self:Heard() then
+		local away
+		for _, job in pairs(self.jobs) do
+			if job.slot == slot and (job.state == "hearing" or job.state == "running") then
+				away = away or { ids = {}, away = true }
+				away.ids[#away.ids + 1] = job.id
+			end
+		end
+		if away then table.sort(away.ids) end
+		return nil, away
+	end
 	local hearing = self:Hearing(slot)[1]
 	local work, textId
 	for _, job in pairs(self.jobs) do
