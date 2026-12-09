@@ -3,7 +3,7 @@ step timed (the developers'; never run by the agents). Lua 5.1 as the client's (
 stand-in of the game: every function and frame method the client has answers (nothing, unless this
 stand-in keeps it), so what runs is our code as it runs at a reload, not the game's answers.
 
-    python -I tools/load_all.py [--open] [--repo] [--frames N] [--character Name-Realm] [--all]
+    python -I tools/load_all.py [--open] [--repo] [--frames N] [--character Name-Realm] [--all] [--keep ADDON]
 
 The game's order: each enabled addon that is not load-on-demand by folder name, what it requires
 first; for each its files, then its saved variables (the account's and the character's, from WTF),
@@ -34,6 +34,8 @@ import luagame  # noqa: E402
 WATCHDOG_MS = 3000
 # the Lua heap it may hold, MB: past it the run stops (a runaway once took the PC's memory, and the game's with it)
 HEAP_LIMIT_MB = 2500
+# where --keep keeps an addon's saves between runs (this checkout's, never the game's)
+KEPT = os.path.join(luagame.ROOT, "target", "load_all")
 OURS = re.compile(r"^(WowCompanion|Harvest|SimpleController|Compendium_)")
 
 STAND_IN = r"""
@@ -271,6 +273,34 @@ C_AddOns = over("C_AddOns", {
 	IsAddOnLoadOnDemand = function(n) return addons[n] and addons[n].lod or false end,
 	LoadAddOn = function(n) return LOADADDON(n) end,
 })
+-- the encoding the client does in C, here in Lua as Lua source (what it costs here is said apart:
+-- ENCODING_MS, the client's C not ours): a value's CBOR is its Lua literal, compressing and Base64 none
+ENCODING_MS = 0
+local function literal(v, out)
+	local t = type(v)
+	if t == "table" then
+		out[#out + 1] = "{"
+		for k, x in pairs(v) do
+			out[#out + 1] = "["
+			literal(k, out)
+			out[#out + 1] = "]="
+			literal(x, out)
+			out[#out + 1] = ","
+		end
+		out[#out + 1] = "}"
+	elseif t == "string" then out[#out + 1] = ("%q"):format(v)
+	elseif t == "number" then
+		out[#out + 1] = v ~= v and "0/0" or v == math.huge and "1/0" or v == -math.huge and "-1/0" or ("%.17g"):format(v)
+	else out[#out + 1] = tostring(v) end
+end
+local function timed(fn) return function(...) local t = CPU_MS() local a = fn(...) ENCODING_MS = ENCODING_MS + CPU_MS() - t return a end end
+local function same(s) return s end
+C_EncodingUtil = {
+	SerializeCBOR = timed(function(v) local out = { "return " } literal(v, out) return table.concat(out) end),
+	DeserializeCBOR = timed(function(s) return assert(loadstring(s))() end),
+	CompressString = same, DecompressString = same, EncodeBase64 = same, DecodeBase64 = same,
+}
+SAVE_LITERAL = function(v) local out = {} literal(v, out) return table.concat(out) end
 C_Map = over("C_Map", {
 	GetBestMapForUnit = function(u) if u == "player" then return MAP end end,
 	GetPlayerMapPosition = function(m, u) if m == MAP then return { x = PX, y = PY, GetXY = function() return PX, PY end } end end,
@@ -447,6 +477,9 @@ end
 
 def main():
     args = sys.argv[1:]
+    # --keep ADDON (again for more): that addon's saves as a logout at the end leaves them, kept in
+    # KEPT and read from there at the next run with it (a fold kept at logout read back, measured)
+    keep = [args[i + 1] for i, a in enumerate(args) if a == "--keep"]
     want_open = "--open" in args
     everything = "--all" in args
     nframes = int(args[args.index("--frames") + 1]) if "--frames" in args else 3600
@@ -528,6 +561,8 @@ def main():
         for base, vars_ in ((os.path.join(account, "SavedVariables"), a["saved"]),
                             (os.path.join(chardir, "SavedVariables"), a["perChar"])):
             path = os.path.join(base, name + ".lua")
+            if name in keep and os.path.exists(os.path.join(KEPT, name + ".lua")):
+                path = os.path.join(KEPT, name + ".lua")
             if vars_ and os.path.exists(path):
                 text = open(path, encoding="utf-8", errors="replace").read()
                 fn, err, parse = compile_text(text, "@" + path)
@@ -737,9 +772,33 @@ def main():
             print(f"  {c.ms:7.1f} ms  frame {c.frame}  {c.what}" + (f"  ({c.faults} page faults: memory first touched)" if c.faults else ""))
             for x in top[:8]:
                 print(f"           {100 * x[2] / n:5.1f}%  {x[1]}")
+    # the milestones on the game's clock (1/60 s a frame here), and the journal's read: its CPU and the
+    # frames it was spread over
+    print(lua.eval("WC and WC.StartupText and WC.StartupText() or 'no startup milestones'"))
+    print(lua.eval("""(function() local r = HarvestChecklist and HarvestChecklist.LoadLog and HarvestChecklist.LoadLog.read
+        if not r then return 'the journal was not read' end
+        local out = { ('the journal read: %s chunks, %.0f ms of work over %d frames, the longest %.1f ms'):format(
+            tostring(r.chunks), r.work or 0, r.frames or 0, r.maxMS or 0) }
+        for name, p in pairs(r.phases or {}) do out[#out + 1] = ('  %-16s %8.0f ms, its longest slice %.1f ms'):format(name, p.ms, p.maxSliceMS) end
+        return table.concat(out, '\\n') end)()"""))
     print("the longest single steps:")
     for ms, what in sorted(times, reverse=True)[:12]:
         print(f"  {ms:8.1f} ms  {what}")
+    # the session's end, as a logout: every handler of it timed, then the kept addons' saves written
+    g.ENCODING_MS = 0
+    ms = fire("PLAYER_LOGOUT")
+    print(f"PLAYER_LOGOUT {ms:.0f} ms, of which {g.ENCODING_MS:.0f} ms the client's encoding (here in Lua)")
+    for name in keep:
+        a = addons.get(name)
+        if not a:
+            continue
+        os.makedirs(KEPT, exist_ok=True)
+        with open(os.path.join(KEPT, name + ".lua"), "w", encoding="utf-8", newline="\n") as f:
+            for var in a["saved"] + a["perChar"]:
+                v = g[var]
+                if v is not None:
+                    f.write(f"{var} = {g.SAVE_LITERAL(v)}\n")
+        print(f"kept {name}'s saves: {os.path.getsize(os.path.join(KEPT, name + '.lua')) / 1e6:.1f} MB")
     hung = list(g.HUNG.values())
     for h in hung:
         print("STOPPED past %d ms: %s" % (WATCHDOG_MS, h))
