@@ -1,159 +1,126 @@
--- The journal's fold kept between sessions (the player, 2026-12-08: "the player's own journal saved
--- finished at logout and reloaded at login, so only chunks collected since are folded"), in
--- HarvestChecklistDB.checkpoint: written as the session ends (Checklist.lua, Harvest.OnEnd), and the next
--- read restores it and folds only the chunks closed after its cut.
+-- The journal's fold kept between sessions (the player, 2026-12-08: the journal "saved finished ... and
+-- reloaded at login, so only chunks collected since are folded"), in HarvestChecklistDB.checkpoint: the
+-- read writes it as it ends having folded chunks the last one lacked (Checklist.lua), a slice a frame,
+-- and the next read restores it a slice a frame and folds only the chunks closed after its cut.
 --
--- Measured on the player's journal (840 chunks, tools/load_all.py, 2026-12-08): writing it 3.6 s of Lua
--- at the logout, besides the client's encoding; restoring it 54 ms of Lua besides the client's decoding,
--- where folding the journal whole was 9.7 s. Written during play instead, a slice a frame, its walk's
--- tables of every table it meets (about 680,000) grew by doubling, and each doubling is one step of the
--- client's that no slice divides: frames of 54, 105 and 280 ms.
+-- What it keeps is a tree: every table held in one place, no table a key (Places keeps lives by their
+-- keys, Book a point once: 2026-12-09, after a graph's walk measured 3.6 s at a logout, and its tables of
+-- every table met grew by doublings no slice divides, frames of up to 280 ms). So it is written without a
+-- table of the tables walked: each table small enough (INLINE fields, all its own tables' counted) goes
+-- whole into its holder's row, for the client to write as it is; a larger one is a node of its own, its
+-- rows naming their holder's node and their key there. Rows go in pages of CBOR, deflated, as Base64
+-- (Game.lua's R.Pack): a save of a few hundred strings, far below the constants a save file may hold
+-- (WC.Saved's guard). A table held in two places would be read back as two: tools/test_checkpoint.py
+-- compares a restored fold with the whole read's, table for table, every table held once.
 --
 -- It holds for the save's install, the game's build (the cells are on the game's map sizes) and FORMAT,
 -- the shape of what the fold keeps: raise FORMAT with any change to what a record folds into (Places'
 -- facts, Book's entries, the ground's cells), and an older checkpoint is refused and the journal folded
 -- whole once. A closed chunk never changes (Harvest's Journal.lua), so the chunks up to the cut are the
 -- checkpoint's.
---
--- The fold is a graph: tables shared between owners and tables as keys (Places' events). It is written as
--- nodes, each table once by number with its plain fields, and links, each field whose key or value is a
--- table; a table with few plain fields and one owner is written inside its owner's node. Pages of them are
--- CBOR, compressed, as Base64 (Game.lua's R.Pack): a save of a few hundred strings, far below the constants
--- a save file may hold (WC.Saved's guard), each page read in a slice of its own.
 local C = HarvestChecklist
 local R = C.Game
 local K = {}
 C.Checkpoint = K
 
-K.FORMAT = 1
-local PAGE = 4096 -- plain fields a page holds, about
-local INLINE = 256 -- fields of a table written inside its owner's node, at most
-local SPLIT = 512 -- fields a node row holds, at most
+K.FORMAT = 2
+local PAGE = 1024 -- fields a page holds, about (one page is one call of the client's to encode or decode)
+local INLINE = 256 -- fields of a table written whole in its holder's row, at most
+local SPLIT = 512 -- fields a row holds, at most
+local STEP = 256 -- fields walked between looks at the clock
 
--- The pages of root's graph, leaving out every field whose value is in omitted: { nodes = { page, ... },
--- links = { page, ... }, count }
-function K.Encode(root, omitted)
-	-- each table's: how many hold it, whether it is a node, its size inline, whether linked, its fields
-	-- and its inline tables' (a page's share)
-	local counts, external, sizes, linked, whole = {}, {}, {}, {}, {}
-	local function count(t)
-		if counts[t] then counts[t] = counts[t] + 1 return end
-		counts[t] = 1
-		for k, v in pairs(t) do
-			if not omitted[v] then
-				if type(k) == "table" then count(k); counts[k] = counts[k] + 1 end
-				if type(v) == "table" then count(v) end
-			end
+-- A writer of the tree root, a slice at a time: job(expired) gives true, { pages = { page, ... }, nodes }
+-- when done. Nothing of it may change until it is done.
+function K.Writer(root)
+	local spent, steps = nil, 0
+	local function pause()
+		steps = steps + 1
+		if steps >= STEP then
+			steps = 0
+			if spent() then coroutine.yield() end
 		end
 	end
-	count(root)
-	-- a table's size inline (1 once it is a node of its own); one met again while being sized (a cycle)
-	-- has no size yet and is a node. A table with a field the client cannot write as it is (a table key, a
-	-- node, a field left out) is linked, and a node.
-	local visited = {}
-	local function size(t)
-		if visited[t] then return sizes[t] or 0 end
-		visited[t] = true
-		local n, link = 1, false
-		for k, v in pairs(t) do
-			if omitted[v] then link = true
-			else
+	local job = coroutine.create(function()
+		-- the fields of t, its tables' counted, when at most budget; nil past it
+		local function small(t, budget)
+			local n = 0
+			for _, v in pairs(t) do
+				pause()
 				n = n + 1
-				if type(k) == "table" then size(k); link = true end
 				if type(v) == "table" then
-					n = n + size(v)
-					if external[v] or not sizes[v] then link = true end
+					local m = small(v, budget - n)
+					if not m then return nil end
+					n = n + m
 				end
+				if n > budget then return nil end
+			end
+			return n
+		end
+		local out = { pages = {} }
+		local rows, rowsN = {}, 0
+		local function row(r, n)
+			rows[#rows + 1] = r
+			rowsN = rowsN + n
+			if rowsN >= PAGE then
+				out.pages[#out.pages + 1] = R.Pack(rows)
+				rows, rowsN = {}, 0
 			end
 		end
-		linked[t], whole[t] = link, n
-		external[t] = link or counts[t] > 1 or n > INLINE
-		sizes[t] = external[t] and 1 or n
-		return sizes[t]
-	end
-	size(root)
-	local out = { nodes = {}, links = {} }
-	local rows, rowsN, links, linksN = {}, 0, { {}, {}, {} }, 0
-	local function flushRows()
-		if rowsN == 0 then return end
-		out.nodes[#out.nodes + 1] = R.Pack(rows)
-		rows, rowsN = {}, 0
-	end
-	local function flushLinks()
-		if linksN == 0 then return end
-		out.links[#out.links + 1] = R.Pack(links)
-		links, linksN = { {}, {}, {} }, 0
-	end
-	local ids, nodes = { [root] = 1 }, { root }
-	local function id(t)
-		if not ids[t] then nodes[#nodes + 1] = t; ids[t] = #nodes end
-		return ids[t]
-	end
-	local function row(i, fields, n)
-		rows[#rows + 1] = { i, fields }
-		rowsN = rowsN + n
-		if rowsN >= PAGE then flushRows() end
-	end
-	local i = 1
-	while nodes[i] do
-		local t = nodes[i]
-		if not linked[t] and whole[t] <= SPLIT then
-			row(i, t, whole[t]) -- written by the client as it is
-		else
-			local fields, n, emitted = {}, 0, false
+		-- nodes waiting: { table, id, holder's id, key }, the last first
+		local stack, nodes = { { root, 1, 0, false } }, 1
+		while #stack > 0 do
+			local t, id, holder, key = unpack(table.remove(stack))
+			local fields, n, first = {}, 0, true
 			for k, v in pairs(t) do
-				if not omitted[v] then
-					local kr, vr = type(k) == "table", type(v) == "table" and external[v]
-					if kr or vr then
-						local l = links[(kr and 1 or 0) + (vr and 2 or 0)]
-						l[#l + 1], l[#l + 2], l[#l + 3] = i, kr and id(k) or k, vr and id(v) or v
-						linksN = linksN + 1 + (not vr and type(v) == "table" and sizes[v] or 0)
-						if linksN >= PAGE then flushLinks() end
-					else
-						fields[k] = v
-						n = n + (type(v) == "table" and sizes[v] or 1)
-						if n >= SPLIT then row(i, fields, n); fields, n, emitted = {}, 0, true end
+				pause()
+				local size = 1
+				if type(v) == "table" then size = small(v, INLINE) end
+				if not size then
+					nodes = nodes + 1
+					stack[#stack + 1] = { v, nodes, id, k }
+				else
+					fields[k], n = v, n + size
+					if n >= SPLIT then
+						row(first and { id, holder, key, fields } or { id, 0, false, fields }, n)
+						fields, n, first = {}, 0, false
 					end
 				end
 			end
-			if not emitted or next(fields) ~= nil then row(i, fields, n) end
+			if first or next(fields) ~= nil then row(first and { id, holder, key, fields } or { id, 0, false, fields }, n) end
 		end
-		i = i + 1
+		if rowsN > 0 then out.pages[#out.pages + 1] = R.Pack(rows) end
+		out.nodes = nodes
+		return out
+	end)
+	return function(expired)
+		spent = expired
+		local ok, out = coroutine.resume(job)
+		if not ok then error(out, 0) end
+		if coroutine.status(job) == "dead" then return true, out end
 	end
-	flushRows()
-	flushLinks()
-	out.count = i - 1
-	return out
 end
 
 -- A reader of saved pages, a slice at a time: reader(expired) gives true, root when done (root nil when
 -- the pages would not read: C.LoadLog.checkpointError says why); mark(phase) names the work in hand.
 function K.Reader(saved, mark)
 	local spent
-	local function pause() if spent() then coroutine.yield() end end
 	local job = coroutine.create(function()
 		local nodes = {}
-		mark("checkpoint nodes")
-		for _, page in ipairs(saved.nodes) do
+		mark("checkpoint read")
+		for _, page in ipairs(saved.pages) do
 			for _, r in ipairs(R.Unpack(page)) do
-				local t = nodes[r[1]]
-				if not t then nodes[r[1]] = r[2] else for k, v in pairs(r[2]) do t[k] = v end end
-			end
-			pause()
-		end
-		mark("checkpoint links")
-		for _, page in ipairs(saved.links) do
-			for mode, fields in ipairs(R.Unpack(page)) do
-				for j = 1, #fields, 3 do
-					local owner, k, v = nodes[fields[j]], fields[j + 1], fields[j + 2]
-					if mode ~= 2 then k = nodes[k] end
-					if mode ~= 1 then v = nodes[v] end
-					owner[k] = v
+				local id, holder, key, fields = r[1], r[2], r[3], r[4]
+				local t = nodes[id]
+				if t then
+					for k, v in pairs(fields) do t[k] = v end
+				else
+					nodes[id] = fields
+					if holder > 0 then nodes[holder][key] = fields end
 				end
-				pause()
 			end
+			if spent() then coroutine.yield() end
 		end
-		for n = 1, saved.count do assert(nodes[n], "a node missing") end
+		for n = 1, saved.nodes do assert(nodes[n], "a node missing") end
 		return nodes[1]
 	end)
 	return function(expired)

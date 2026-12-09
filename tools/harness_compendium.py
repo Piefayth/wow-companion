@@ -313,7 +313,6 @@ Harvest = {
 		return fn(rec, written ~= false, Harvest.Model.Line(rec, rec.kind == "session" and 0 or GetServerTime() - (headTime or GetServerTime())))
 	end end,
 	Chunks = function() return HarvestDB and HarvestDB.seq or 0, HarvestDB and HarvestDB.chunks, HarvestDB and HarvestDB.install end,
-	OnEnd = function(fn) HARVEST_END = fn end,
 	CharacterID = function() return HarvestCharacterDB and HarvestCharacterDB.id or "?" end,
 }
 CURSOR = nil
@@ -332,6 +331,9 @@ end
 # string of it) throws, as the game's do (a creature's tooltip text compared in a battleground,
 # 2026-12-04). HIDE, a world's, names the calls whose every answer is secret (each leaf of a
 # table answer); every call of the game's namespaces passes the wrapper.
+# the client's encoding (the journal's checkpoint, written as a read ends)
+GAME += luagame.ENCODING
+
 SECRETS = r"""
 local SECRET = {}
 local function throw() error("a secret value used", 2) end

@@ -273,34 +273,6 @@ C_AddOns = over("C_AddOns", {
 	IsAddOnLoadOnDemand = function(n) return addons[n] and addons[n].lod or false end,
 	LoadAddOn = function(n) return LOADADDON(n) end,
 })
--- the encoding the client does in C, here in Lua as Lua source (what it costs here is said apart:
--- ENCODING_MS, the client's C not ours): a value's CBOR is its Lua literal, compressing and Base64 none
-ENCODING_MS = 0
-local function literal(v, out)
-	local t = type(v)
-	if t == "table" then
-		out[#out + 1] = "{"
-		for k, x in pairs(v) do
-			out[#out + 1] = "["
-			literal(k, out)
-			out[#out + 1] = "]="
-			literal(x, out)
-			out[#out + 1] = ","
-		end
-		out[#out + 1] = "}"
-	elseif t == "string" then out[#out + 1] = ("%q"):format(v)
-	elseif t == "number" then
-		out[#out + 1] = v ~= v and "0/0" or v == math.huge and "1/0" or v == -math.huge and "-1/0" or ("%.17g"):format(v)
-	else out[#out + 1] = tostring(v) end
-end
-local function timed(fn) return function(...) local t = CPU_MS() local a = fn(...) ENCODING_MS = ENCODING_MS + CPU_MS() - t return a end end
-local function same(s) return s end
-C_EncodingUtil = {
-	SerializeCBOR = timed(function(v) local out = { "return " } literal(v, out) return table.concat(out) end),
-	DeserializeCBOR = timed(function(s) return assert(loadstring(s))() end),
-	CompressString = same, DecompressString = same, EncodeBase64 = same, DecodeBase64 = same,
-}
-SAVE_LITERAL = function(v) local out = {} literal(v, out) return table.concat(out) end
 C_Map = over("C_Map", {
 	GetBestMapForUnit = function(u) if u == "player" then return MAP end end,
 	GetPlayerMapPosition = function(m, u) if m == MAP then return { x = PX, y = PY, GetXY = function() return PX, PY end } end end,
@@ -540,6 +512,10 @@ def main():
     lua.execute("return function(...) " + STAND_IN + " end")(lapi, lua.table_from({k: True for k in known}),
                                                             lua.table_from(blizzard_globals()))
     lua.execute(DRIVE)
+    # the client's encoding stands in as Lua (luagame.ENCODING); the client does it in C, so every clock
+    # here (each call's, each frame's, the slices' deadline) leaves its time out, said apart instead
+    lua.execute(luagame.ENCODING)
+    lua.execute("local raw = CPU_MS CPU_MS = function() return raw() - ENCODING_MS end debugprofilestop = CPU_MS")
     run = g.RUN
     # a chunk and its error: (fn, None) or (None, error)
     compile_ = lua.eval("function(text, name) local f, e = loadstring(text, name) return { f or false, e or false } end")
@@ -780,14 +756,15 @@ def main():
         local out = { ('the journal read: %s chunks, %.0f ms of work over %d frames, the longest %.1f ms'):format(
             tostring(r.chunks), r.work or 0, r.frames or 0, r.maxMS or 0) }
         for name, p in pairs(r.phases or {}) do out[#out + 1] = ('  %-16s %8.0f ms, its longest slice %.1f ms'):format(name, p.ms, p.maxSliceMS) end
+        if r.restored then out[#out + 1] = ('  restored from the checkpoint: %d chunks'):format(r.restored) end
+        if r.kept then out[#out + 1] = ('  the checkpoint written: cut %d, %s pages, ended %s s'):format(r.kept.cut, tostring(r.kept.pages), tostring(r.kept.ended)) end
         return table.concat(out, '\\n') end)()"""))
+    print(f"the client's encoding and decoding, all the run (here in Lua, not ours): {g.ENCODING_MS:.0f} ms")
     print("the longest single steps:")
     for ms, what in sorted(times, reverse=True)[:12]:
         print(f"  {ms:8.1f} ms  {what}")
     # the session's end, as a logout: every handler of it timed, then the kept addons' saves written
-    g.ENCODING_MS = 0
-    ms = fire("PLAYER_LOGOUT")
-    print(f"PLAYER_LOGOUT {ms:.0f} ms, of which {g.ENCODING_MS:.0f} ms the client's encoding (here in Lua)")
+    print(f"PLAYER_LOGOUT {fire('PLAYER_LOGOUT'):.0f} ms")
     for name in keep:
         a = addons.get(name)
         if not a:

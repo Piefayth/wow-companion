@@ -1,14 +1,15 @@
-"""The journal's checkpoint (addon/Harvest_Checklist/Checkpoint.lua): a fold restored from it and then
-fed the chunks closed after its cut is the fold of the whole journal, table for table, every shared
-table still shared and every table key bound to the same table; and a checkpoint of another format,
-install or build is refused (the journal folded whole).
+"""The journal's checkpoint (addon/Harvest_Checklist/Checkpoint.lua): what it keeps is a tree (no table
+held twice, none a key); a fold restored from it and then fed the chunks closed after its cut is the fold
+of the whole journal, table for table; and a checkpoint of another format, install or build is refused
+(the journal folded whole).
 
     python -I tools/test_checkpoint.py [runs] [seed]
 
 Each run a random journal (harness_compendium's) of at least two chunks: read whole (A); read up to a
-cut, the checkpoint written as that session ends (Harvest.OnEnd); then a new session's read of the whole
-journal from it (B). A and B are compared. Claims planted before the checkpoint is written are left out
-of it. The client's encoding stands in as Lua literals (load_all.py's)."""
+cut, the checkpoint written as that read ends, a live record arriving meanwhile (held, then folded after
+it) and no claim applied while it is written; then a new session's read of the whole journal from it
+(B), and one of the chunks up to the cut (folding none, writing none). A and B are compared. The
+client's encoding stands in as Lua literals (luagame.ENCODING)."""
 import os
 import random
 import sys
@@ -16,25 +17,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402,F401
 import harness_compendium as book  # noqa: E402
+import luagame  # noqa: E402
 
 ENCODING = r"""
-Enum.CompressionMethod = { Deflate = 0 }
-local function literal(v, out)
-	local t = type(v)
-	if t == "table" then
-		out[#out + 1] = "{"
-		for k, x in pairs(v) do out[#out + 1] = "[" literal(k, out) out[#out + 1] = "]=" literal(x, out) out[#out + 1] = "," end
-		out[#out + 1] = "}"
-	elseif t == "string" then out[#out + 1] = ("%q"):format(v)
-	elseif t == "number" then out[#out + 1] = v ~= v and "0/0" or v == math.huge and "1/0" or v == -math.huge and "-1/0" or ("%.17g"):format(v)
-	else out[#out + 1] = tostring(v) end
-end
-local function same(s) return s end
-C_EncodingUtil = {
-	SerializeCBOR = function(v) local out = { "return " } literal(v, out) return table.concat(out) end,
-	DeserializeCBOR = function(s) return assert(loadstring(s))() end,
-	CompressString = same, DecompressString = same, EncodeBase64 = same, DecodeBase64 = same,
-}
 -- frames until done() or the limit
 function FRAMES_UNTIL(done, limit)
 	for i = 1, limit do
@@ -43,13 +28,25 @@ function FRAMES_UNTIL(done, limit)
 	end
 	error("not done in " .. limit .. " frames")
 end
--- what the fold keeps, as the checkpoint keeps it (Checklist.lua's keeper)
+-- what the fold keeps, as the checkpoint keeps it (Checklist.lua's)
 function KEPT()
-	collectgarbage("collect")
 	local c = HarvestChecklist
-	local s, p = c.Stores(), c.KeptPlaces()
-	return { facts = p.facts, events = p.events, serial = p.serial, book = c.BookStores().book,
+	local s = c.Stores()
+	return { places = { facts = c.Places.Kept(c.Facts()), serial = c.Places.Serial() }, book = c.BookStores().book,
 		whole = s.whole, visited = s.visited, points = s.points, lifted = s.lifted, clear = s.clear }
+end
+-- t a tree: no table held twice, no table a key
+function TREE(t)
+	local seen = {}
+	local function walk(x, path)
+		if seen[x] then error("a table held twice: " .. seen[x] .. " and " .. path) end
+		seen[x] = path
+		for k, v in pairs(x) do
+			if type(k) == "table" then error("a table as a key in " .. path) end
+			if type(v) == "table" then walk(v, path .. "." .. tostring(k)) end
+		end
+	end
+	walk(t, "root")
 end
 """
 
@@ -93,6 +90,7 @@ end
 def world(seed, chunks, checkpoint=None):
     """The world of harness_compendium's seed with this journal, read (from checkpoint, when given)."""
     lua, _ = book.setup(seed, chunks=chunks)
+    lua.execute(luagame.ENCODING)
     lua.execute(ENCODING)
     lua.globals().SAME = SAME
     if checkpoint is not None:
@@ -129,24 +127,25 @@ def main():
             continue
         cut = rnd.randint(1, len(chunks) - 1)
         whole = world(s, chunks)
-        # the checkpoint: the read of the chunks up to the cut, written as that session ends
+        whole.execute("TREE(KEPT())")
+        # the checkpoint: the read of the chunks up to the cut writes it as it ends
         first = world(s, chunks[:cut])
-        # other players' claims, never kept: an entry only they know, and claims on an entry of ours
-        first.execute("""local B, b = HarvestChecklist.Book, HarvestChecklist.BookStores().book
-            B.Claim(b, "npc", 990001, { points = { [MAP] = { { x = 1, y = 1 } } } })
-            for id, e in pairs(b.npcs) do if not e.unseen then B.Claim(b, "npc", id, {}) break end end""")
-        first.execute("""HARVEST_END()
-            local kept = HarvestChecklistDB.checkpoint
-            assert(kept.cut == HarvestDB.seq)
-            HARVEST_END() -- a session that closed no chunk keeps the checkpoint it has
-            assert(HarvestChecklistDB.checkpoint == kept)""")
+        first.execute("""local c = HarvestChecklist
+            HARVEST_ON({ kind = "session", time = NOW, start = "reload", character = "c1", schema = 7 }, true)
+            FRAMES_UNTIL(function() return c.LoadLog.read.kept.ended end, 200000)
+            assert(not c.Keeping() and HarvestChecklistDB.checkpoint.cut == HarvestDB.seq)""")
         saved = pages(first)
+        # a read that folds no chunk past it writes none
+        again = world(s, chunks[:cut], saved)
+        assert again.eval("HarvestChecklist.LoadLog.read.restored") == cut and again.eval("HarvestChecklist.LoadLog.read.kept") is None
         later = world(s, chunks, saved)
         restored = later.eval("HarvestChecklist.LoadLog.read.restored")
         assert restored == cut, f"seed {s}: {restored} chunks restored of the cut's {cut}"
-        # compared in one runtime: A's kept graph written whole by the checkpoint's own writer, read back
-        # in B's, and the two graphs matched there
-        whole.execute("ALL = HarvestChecklist.Checkpoint.Encode(KEPT(), {})")
+        # compared in one runtime: A's kept tree written whole by the checkpoint's own writer, read back
+        # in B's, and the two matched there
+        whole.execute("""local w = HarvestChecklist.Checkpoint.Writer(KEPT())
+            local done, out repeat done, out = w(function() return false end) until done
+            ALL = out""")
         later.globals().ALL = to_lua(later, pages_of(whole.eval("ALL")))
         later.execute("""local r = HarvestChecklist.Checkpoint.Reader(ALL, function() end)
             local done, a repeat done, a = r(function() return false end) until done

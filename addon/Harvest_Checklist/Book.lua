@@ -256,23 +256,23 @@ local function seen(e, rec, time)
 end
 
 -- where the player stood at an object: one point per whole thousandth of the map
--- a point into list l (a map's): one a whole thousandth, the earliest record's there (has: its
--- point), the list in order of place (x, then y): neither depends on the order records came in
--- (live ones fold before the journal's older ones), nor then what is made of them (B.ObjectSpots)
+-- a point into list l (a map's): one a whole thousandth, the earliest record's there (has: the whole
+-- thousandths held), the list in order of place (x, then y): neither depends on the order records came
+-- in (live ones fold before the journal's older ones), nor then what is made of them (B.ObjectSpots)
 local function keepPoint(l, x, y, time)
-	local k = math.floor(x) .. " " .. math.floor(y)
-	local was = l.has[k]
-	if was then
-		if not (time and (not was.t or time < was.t)) then return end
+	local fx, fy = math.floor(x), math.floor(y)
+	local k = fx .. " " .. fy
+	if l.has[k] then
 		for i, q in ipairs(l) do
-			if q == was then
+			if math.floor(q.x) == fx and math.floor(q.y) == fy then
+				if not (time and (not q.t or time < q.t)) then return end
 				table.remove(l, i)
 				break
 			end
 		end
 	end
 	local p = { x = x, y = y, t = time }
-	l.has[k] = p
+	l.has[k] = true
 	local at = #l + 1
 	for i, q in ipairs(l) do
 		if x < q.x or (x == q.x and y < q.y) then

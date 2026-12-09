@@ -60,28 +60,34 @@ local PATH_BUCKET = 20
 -- from there; times are the server's when the record was written.
 function T.Facts()
 	return {
-		lives = {},    -- life:map -> { npc, map, bounds = { bound, ... }, has (bound's, the ones held), first,
-		               -- last }: one creature's life (Harvest's Edges.lua), the bounds its edges and windows
-		               -- set on one map and the server's times of its first and last; life its GUID where a
-		               -- life line named one, else scope:number (scope the UI session its numbers count in)
+		lives = {},    -- life:map -> { npc, map, bounds = { bound, ... }, has (bound's, the ones held), events
+		               -- (bound's), first, last }: one creature's life (Harvest's Edges.lua), the bounds its
+		               -- edges and windows set on one map and the server's times of its first and last; life
+		               -- its GUID where a life line named one, else scope:number (scope the UI session its
+		               -- numbers count in)
 		guids = {},    -- scope:number -> the GUID Harvest's life line gave that life
-		livesOf = {},  -- npc -> { life, ... }: the same lives, by creature
+		livesOf = {},  -- npc -> { life:map, ... }: the same lives' keys, by creature
 		sights = {},   -- npc -> map -> { bound, ... }: a sighting no life names, each a creature of its own
 		               -- (a unit line not by its plate, read under trusted settings; a vendor's or trainer's list; a
 		               -- window before schema 13; a vignette the creature's own place, lo and hi 0)
 		rungs = {},    -- scope -> { [spell] = { min, max } }: the spell ranges its edges read (Harvest's rungs)
-		scopes = {},   -- scope -> { schema, trust, rounded (its places in whole thousandths), stretch, k (its path points so far), open = { [life] =
-		               -- run }, ring (its latest plate edges, for bursts), last and lastI (its last path point: its map's paths and index), pending }
+		scopes = {},   -- scope -> { schema, trust, rounded (its places in whole thousandths), stretch, k (its path points so far), open = { [life:map] =
+		               -- its run's index in the life's runs of this stretch }, ring (its latest plate edges, for bursts), lastMap and
+		               -- lastI (its last path point: its map and index in the map's paths), pending }
 		paths = {},    -- map -> { x, y, sk (scope and stretch), k, ok (trusted), rd (rounded): where the player walked, one
 		               -- array a field (a table a point made the collector's work show in the replay's
 		               -- frames), by = { [bucket] = { index, ... } }, of = { [stretch] = { index, ... } } };
 		               -- a stretch is one layer and instance between moves
+		holidays = {}, -- the sets of holidays records were written under ({ [eventID] = icon }), each once: a path
+		               -- point's and a shop read's are an index here
+		holidayAt = {}, -- a set's text (its IDs and icons in order) -> its index in holidays
 		when = {},     -- "npc:id" | "object:id" | "ware:npc:item" -> the holidays on at every sighting of it
 		               -- whose holidays are known (their intersection, { [eventID] = true }), false when
 		               -- some known sighting had none of them in common (T.When)
 		seenAt = {},   -- "npc:id" | "object:id" -> map -> { x, y, n, by = { [bucket] = { index, ... } }, has }:
 		               -- where the player stood at each sighting of it (T.When's chances outside its holidays)
-		reads = {},    -- npc -> { events, ... }: the holidays on at each read of its shop whole (T.When's for a ware)
+		reads = {},    -- npc -> { holidays, ... }: the holidays on at each read of its shop whole (an index in
+		               -- holidays; T.When's for a ware)
 		chance = {},   -- key -> { [map] = { pos, pts } } how far T.When has looked, or true once a chance was found
 		looks = {},    -- map -> { n (its path points counted), cells = { [j] = { [i] = looks } } }: T.Occupancy's
 		touched = {},  -- npc -> a count of its edges folded (T.Occupancy's answer made again when it grew)
@@ -108,26 +114,24 @@ end
 
 -- the record T.Add is adding (its serial, time, client ms, stretch), for the bounds' events
 local now = { serial = 0 }
+local heldEvents -- the holidays T.Add's record was written under (its caller's: an index in f.holidays)
+-- the serial of the last record added (the journal's checkpoint keeps it: Creatures.lua)
+function T.Serial() return now.serial end
+function T.RestoreSerial(serial) now.serial = serial end
 -- a bound of lo to hi yards from the record's place: in the list l unless one the same is
--- (has: { [its place as one number] = { [lo] = { [hi] = true } } }), true when added; rd whether the place was written in whole thousandths. Every
--- record's bounds are kept too, as one event a record for the list (events[l]: { t, ms, sk, x, y, lo,
--- hi, rd, speed }, the record's least and most), before a bound the same as one held is dropped: two
--- the same at different times are two moments of a creature that moves (T.Tiers reads them)
-local events = setmetatable({}, { __mode = "k" })
--- the events kept (a memory probe through the strip walks them)
-function T.Stores() return { events = events, serial = now.serial } end
-function T.RestoreEvents(ev, serial)
-	events, now.serial = setmetatable(ev, { __mode = "k" }), serial
-end
-local function bound(l, has, rec, lo, hi, rd)
-	local ev = events[l] or {}
-	events[l] = ev
-	local e = ev[#ev]
-	if not e or e.serial ~= now.serial then
-		ev[#ev + 1] = { serial = now.serial, t = now.t, ms = rec.ms, sk = now.sk, x = rec.x, y = rec.y,
-			lo = lo, hi = hi, rd = rd or nil, speed = rec.speed }
-	else
-		e.lo, e.hi = math.max(e.lo, lo), math.min(e.hi, hi)
+-- (has: { [its place as one number] = { lo, hi, lo, hi, ... } }, a few at a place), true when added; rd whether the place was written in whole thousandths. A
+-- life's bounds are kept too, as one event a record (ev, its life's events: { t, ms, sk, x, y, lo, hi,
+-- rd, speed }, the record's least and most), before a bound the same as one held is dropped: two the
+-- same at different times are two moments of a creature that moves (T.Tiers reads them)
+local function bound(l, has, rec, lo, hi, rd, ev)
+	if ev then
+		local e = ev[#ev]
+		if not e or e.serial ~= now.serial then
+			ev[#ev + 1] = { serial = now.serial, t = now.t, ms = rec.ms, sk = now.sk, x = rec.x, y = rec.y,
+				lo = lo, hi = hi, rd = rd or nil, speed = rec.speed }
+		else
+			e.lo, e.hi = math.max(e.lo, lo), math.min(e.hi, hi)
+		end
 	end
 	-- the place as one number (thousandths to three decimals, as seenAt's), then its distances (a
 	-- bound's text made at every bound was most of the creatures' share of the journal's read,
@@ -138,13 +142,10 @@ local function bound(l, has, rec, lo, hi, rd)
 		at = {}
 		has[q] = at
 	end
-	local his = at[lo]
-	if not his then
-		his = {}
-		at[lo] = his
+	for i = 1, #at, 2 do
+		if at[i] == lo and at[i + 1] == hi then return false end
 	end
-	if his[hi] then return false end
-	his[hi] = true
+	at[#at + 1], at[#at + 2] = lo, hi
 	l[#l + 1] = { x = rec.x, y = rec.y, lo = lo, hi = hi, rd = rd or nil }
 	return true
 end
@@ -174,24 +175,29 @@ local function life(f, scope, n, npc, rec, t)
 	local l = f.lives[key]
 	if T.PlaceDirty then T.PlaceDirty(l and l.npc or npc, rec.map) end
 	if not l then
-		l = { npc = npc, map = rec.map, bounds = {}, has = {} }
+		l = { npc = npc, map = rec.map, bounds = {}, has = {}, events = {} }
 		f.lives[key] = l
 		local of = f.livesOf[npc] or {}
 		f.livesOf[npc] = of
-		of[#of + 1] = l
+		of[#of + 1] = key
 	end
 	local wider = false
 	if t then
 		if not l.first or t < l.first then l.first, wider = t, true end
 		if not l.last or t > l.last then l.last, wider = t, true end
 	end
-	return l, wider
+	return l, wider, key
+end
+-- the run of life l (its key) open on scope sc's stretch, nil when none is
+local function openRun(sc, l, key)
+	local i = sc.open[key]
+	return i and l.runs[sc.sk][i]
 end
 -- The plate runs of a life (Harvest's in and out edges) on one scope's stretch: { from = the path
--- points before its in, to = before its out (nil while it shows), st = { k, lo, hi,
--- ... } (its states: from the path point after k on, it stood lo to hi yards from wherever the player
--- stood, each calm edge's interaction distances and spell ranges and the plate's reach, held until the
--- next edge changed them: T.Occupancy's) }
+-- points before its in, to = before its out (nil while it shows), k, lo, hi, ... (its states: from
+-- the path point after k on, it stood lo to hi yards from wherever the player stood, each calm edge's
+-- interaction distances and spell ranges and the plate's reach, held until the next edge changed them:
+-- T.Occupancy's) }
 local function runsOf(l, sk)
 	l.runs = l.runs or {}
 	local r = l.runs[sk]
@@ -203,19 +209,19 @@ local function runsOf(l, sk)
 end
 -- a plate edge in or out (ms the client's clock) of life l: its run opened or closed, and the
 -- scope's latest edges checked for a burst
-local function plate(sc, l, rec)
+local function plate(f, sc, l, key, rec)
 	local sk, run = sc.sk, nil
 	if rec.edge == "in" then
 		local list = runsOf(l, sk)
-		run = { from = sc.k, st = {} }
+		run = { from = sc.k }
 		list[#list + 1] = run
-		sc.open[l] = run
+		sc.open[key] = #list
 		l.sk = l.sk or {}
 		l.sk[sk] = true
 	elseif rec.edge == "out" then
-		run = sc.open[l]
+		run = openRun(sc, l, key)
 		if not run then return false end
-		sc.open[l] = nil
+		sc.open[key] = nil
 		run.to = sc.k
 	else
 		return false
@@ -226,7 +232,7 @@ local function plate(sc, l, rec)
 	while #ring > 0 and ring[1] < rec.ms - BURST_MS do table.remove(ring, 1) end
 	if #ring >= BURST then
 		-- culling: the path points round it untrusted (T.Occupancy's looks)
-		if sc.last then sc.last.ok[sc.lastI] = false end
+		if sc.lastMap then f.paths[sc.lastMap].ok[sc.lastI] = false end
 		sc.pending = true
 	end
 	return true
@@ -247,20 +253,20 @@ local function calm(rec)
 end
 -- a stretch ends (a layer move, an instance left or entered): the creatures in view then are gone
 -- from it, their runs closed
-local function stretch(sc, scope)
-	for _, run in pairs(sc.open) do
-		run.to = sc.k
+local function stretch(f, sc, scope)
+	for key, i in pairs(sc.open) do
+		f.lives[key].runs[sc.sk][i].to = sc.k
 	end
 	sc.open = {}
 	sc.stretch = sc.stretch + 1
 	sc.sk = scope .. "#" .. sc.stretch
-	sc.last = nil
+	sc.lastMap, sc.lastI = nil, nil
 end
 
 -- an edge's bounds go on the life being folded (T.Add's edge), without a closure an edge
 local edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi
 local function addEdge(lo, hi)
-	edgeChanged = bound(edgeLife.bounds, edgeLife.has, edgeRec, lo, hi, edgeRd) or edgeChanged
+	edgeChanged = bound(edgeLife.bounds, edgeLife.has, edgeRec, lo, hi, edgeRd, edgeLife.events) or edgeChanged
 	if lo > edgeLo then edgeLo = lo end
 	if hi < edgeHi then edgeHi = hi end
 end
@@ -356,7 +362,7 @@ local function seenWhen(f, rec, events)
 	if rec.kind == "vendor" and rec.npc and rec.rows and not rec.hid then
 		local list = f.reads[rec.npc] or {}
 		f.reads[rec.npc] = list
-		list[#list + 1] = events
+		list[#list + 1] = heldEvents
 		placed = true
 	end
 	local changed = placed
@@ -407,9 +413,9 @@ local floorOf
 function T.Floor(fn) floorOf = fn end
 -- whether path point n of P (trusted, its holidays known, none of set on) lies within REACH yards of
 -- sighting place q of at, on a map of size m
-local function outside(P, n, set)
-	local ev = P.ev[n]
-	return P.ok[n] and type(ev) == "table" and not T.During(set, ev)
+local function outside(f, P, n, set)
+	local ev = f.holidays[P.ev[n]]
+	return P.ok[n] and ev ~= nil and not T.During(set, ev)
 end
 local function near(P, n, at, q, m)
 	local dx, dy = (P.x[n] - at.x[q]) / 1000 * m.w, (P.y[n] - at.y[q]) / 1000 * m.h
@@ -427,8 +433,8 @@ local function chance(f, key, set)
 	if c == true then return true end
 	if key:sub(1, 5) == "ware:" then
 		local npc = tonumber(key:match("^ware:(%d+):"))
-		for _, ev in ipairs(f.reads[npc] or {}) do
-			if not T.During(set, ev) then
+		for _, i in ipairs(f.reads[npc] or {}) do
+			if not T.During(set, f.holidays[i]) then
 				f.chance[key] = true
 				return true
 			end
@@ -449,7 +455,7 @@ local function chance(f, key, set)
 				for i = math.floor((at.x[q] - rx) / PATH_BUCKET), math.floor((at.x[q] + rx) / PATH_BUCKET) do
 					for j = math.floor((at.y[q] - ry) / PATH_BUCKET), math.floor((at.y[q] + ry) / PATH_BUCKET) do
 						for _, n in ipairs(P.by[i .. " " .. j] or {}) do
-							if n <= done.pts and outside(P, n, set) and near(P, n, at, q, m) then
+							if n <= done.pts and outside(f, P, n, set) and near(P, n, at, q, m) then
 								f.chance[key] = true
 								return true
 							end
@@ -460,7 +466,7 @@ local function chance(f, key, set)
 			done.pos = #at.x
 			-- each new point against every place near it
 			for n = done.pts + 1, #P.x do
-				if outside(P, n, set) then
+				if outside(f, P, n, set) then
 					for i = math.floor((P.x[n] - rx) / PATH_BUCKET), math.floor((P.x[n] + rx) / PATH_BUCKET) do
 						for j = math.floor((P.y[n] - ry) / PATH_BUCKET), math.floor((P.y[n] + ry) / PATH_BUCKET) do
 							for _, q in ipairs(at.by[i .. " " .. j] or {}) do
@@ -488,13 +494,33 @@ function T.When(f, key)
 	return chance(f, key, set) and set or nil
 end
 
-local heldEvents -- the holidays T.Add's record was written under (its caller's), for the path's points
+-- the index in f.holidays of the set events (nil: unknown), each set kept once
+local texts = setmetatable({}, { __mode = "k" }) -- a set's text, made once a set
+local function holidayOf(f, events)
+	if not events then return nil end
+	local text = texts[events]
+	if not text then
+		local ids = {}
+		for id, icon in pairs(events) do ids[#ids + 1] = id .. "=" .. tostring(icon) end
+		table.sort(ids)
+		text = table.concat(ids, ",")
+		texts[events] = text
+	end
+	local i = f.holidayAt[text]
+	if not i then
+		local copy = {}
+		for id, icon in pairs(events) do copy[id] = icon end
+		i = #f.holidays + 1
+		f.holidays[i], f.holidayAt[text] = copy, i
+	end
+	return i
+end
 local add
 function T.Add(f, rec, time, scope, reach, events)
 	local sc = scope and f.scopes[scope]
 	now.serial, now.t, now.sk = now.serial + 1, time, sc and sc.sk or scope
+	heldEvents = holidayOf(f, events)
 	local when = seenWhen(f, rec, events)
-	heldEvents = events
 	local changed = add(f, rec, time, scope, reach)
 	heldEvents = nil
 	return changed or when
@@ -533,19 +559,21 @@ byKind.edge = function(f, rec, time, scope, reach)
 	if rec.loading then
 		-- no bound, but a run it ends is ended
 		local id = scope and rec.life and ("%s:%s"):format(scope, rec.life)
-		local l = id and rec.map and f.lives[("%s:%s"):format(f.guids[id] or id, rec.map)]
-		if l and sc.open[l] then
-			sc.open[l].to = sc.k
-			sc.open[l] = nil
+		local key = id and rec.map and ("%s:%s"):format(f.guids[id] or id, rec.map)
+		local l = key and f.lives[key]
+		local run = l and openRun(sc, l, key)
+		if run then
+			run.to = sc.k
+			sc.open[key] = nil
 			return true
 		end
 		return false
 	end
-	local l, wider = life(f, scope, rec.life, rec.npc, rec, time)
+	local l, wider, key = life(f, scope, rec.life, rec.npc, rec, time)
 	if not l then return false end
 	f.touched[l.npc] = (f.touched[l.npc] or 0) + 1
 	sc.sk = sc.sk or scope .. "#" .. sc.stretch
-	local ran = plate(sc, l, rec)
+	local ran = plate(f, sc, l, key, rec)
 	if not calm(rec) then
 		-- a disturbed creature (calm) bounds nothing, and on this stretch its looks count nothing
 		-- either (T.Occupancy): in a fight it may stand anywhere, before and after
@@ -576,10 +604,9 @@ byKind.edge = function(f, rec, time, scope, reach)
 	edgeLife, edgeRec = nil, nil
 	-- its state from here on while its plate shows: a ring round wherever the player stands (the
 	-- interaction distances and spell ranges are the game's from the player's own place)
-	local run = rec.edge ~= "out" and sc.open[l]
+	local run = rec.edge ~= "out" and openRun(sc, l, key)
 	if run then
-		local st = run.st
-		st[#st + 1], st[#st + 2], st[#st + 3] = sc.k, edgeLo, edgeHi
+		run[#run + 1], run[#run + 2], run[#run + 3] = sc.k, edgeLo, edgeHi
 	end
 	return edgeChanged
 end
@@ -605,7 +632,7 @@ byKind.dialog = function(f, rec, time, scope, reach)
 	if rec.src ~= "npc" then return false end
 	local l, wider = life(f, scope, rec.life, rec.id, rec, time)
 	if l then
-		return bound(l.bounds, l.has, rec, 0, T.WINDOW, roundedIn(f, scope)) or wider
+		return bound(l.bounds, l.has, rec, 0, T.WINDOW, roundedIn(f, scope), l.events) or wider
 	end
 	return sight(f, rec.id, rec, 0, T.WINDOW, scope)
 end
@@ -619,14 +646,14 @@ byKind.session = function(f, rec, time, scope, reach)
 	sc.schema, sc.trust, sc.rounded = schema, trust, schema < 14
 	sc.sk = sc.sk or scope .. "#" .. sc.stretch
 	if rec.instance ~= nil and rec.instance ~= "none" then
-		stretch(sc, scope)
+		stretch(f, sc, scope)
 		changed = true
 	end
 	return changed
 end
 byKind.layer = function(f, rec, time, scope, reach)
 	if not scope then return false end
-	stretch(scopeOf(f, scope), scope)
+	stretch(f, scopeOf(f, scope), scope)
 	return true
 end
 byKind.instance = byKind.layer
@@ -646,10 +673,10 @@ byKind.at = function(f, rec, time, scope, reach)
 	local i = #P.x + 1
 	P.x[i], P.y[i], P.sk[i], P.k[i] = rec.x, rec.y, sc.sk, sc.k
 	P.ok[i] = sc.trust and not rec.as and not sc.pending or false
-	P.ev[i] = heldEvents or false -- the holidays on as it was walked (false: unknown)
+	P.ev[i] = heldEvents or false -- the holidays on as it was walked (an index in f.holidays; false: unknown)
 	P.rd[i] = sc.rounded or false
 	sc.pending = false
-	sc.last, sc.lastI = P, i
+	sc.lastMap, sc.lastI = rec.map, i
 	local key = math.floor(rec.x / PATH_BUCKET) .. " " .. math.floor(rec.y / PATH_BUCKET)
 	local list = P.by[key] or {}
 	P.by[key] = list
@@ -807,7 +834,8 @@ function T.Places(f, map, m, id, pace)
 		places[#places + 1] = s.p
 	end
 	local mine = {}
-	for _, l in ipairs(f.livesOf[id] or {}) do
+	for _, key in ipairs(f.livesOf[id] or {}) do
+		local l = f.lives[key]
 		if l.map == map then
 			mine[#mine + 1] = l
 			if placed(l.bounds, l) then movers[#movers + 1] = l end
@@ -981,7 +1009,8 @@ function T.Tiers(f, map, m, id, movers, pace)
 		return math.max(math.sqrt(dx * dx + dy * dy), math.max(0, math.sqrt((x - kcx[k]) ^ 2 + (y - kcy[k]) ^ 2) - kr[k]))
 	end
 	local disturbed = {}
-	for _, l in ipairs(f.livesOf[id] or {}) do
+	for _, key in ipairs(f.livesOf[id] or {}) do
+		local l = f.lives[key]
 		if l.map == map then
 			for sk in pairs(l.disturbed or {}) do disturbed[sk] = true end
 		end
@@ -1122,7 +1151,7 @@ function T.Tiers(f, map, m, id, movers, pace)
 		end
 	end
 	for _, l in ipairs(movers) do
-		local list = events[l.bounds] or {}
+		local list = l.events
 		local v = 0
 		for _, e in ipairs(list) do
 			if (e.speed or 0) > v then v = e.speed end
@@ -1450,12 +1479,13 @@ function T.Occupancy(f, map, m, id, pace, only)
 	if c and c.touched == (f.touched[id] or 0) and c.n == N and c.during == during then return c.answer end
 	-- this creature's: the stretches it was seen disturbed on, and its holiday
 	local lives, out = {}, {}
-	for _, l in ipairs(f.livesOf[id] or {}) do
+	for _, key in ipairs(f.livesOf[id] or {}) do
+		local l = f.lives[key]
 		if l.map == map and (not only or only[l]) then lives[#lives + 1] = l end
 		for sk in pairs(l.disturbed or {}) do out[sk] = true end
 		if pace then pace() end
 	end
-	local function counts(i) return P.ok[i] and not out[P.sk[i]] and (not during or T.During(during, P.ev[i] or nil)) end
+	local function counts(i) return P.ok[i] and not out[P.sk[i]] and (not during or T.During(during, f.holidays[P.ev[i]])) end
 	-- the looks it does not count, taken off the map's: the stretches it was seen disturbed on, each a
 	-- layer of the map's made once for every creature (a copy each, 220 KB a creature in a city, 11 MB
 	-- in the replay, 2026-12-05); with a holiday, every look outside it besides, its own
@@ -1492,8 +1522,8 @@ function T.Occupancy(f, map, m, id, pace, only)
 			local pts = P.of[sk]
 			if pts and not out[sk] then
 				for _, run in ipairs(list) do
-					local st = run.st
-					if st and #st > 0 then
+					local st = run
+					if #st > 0 then
 						-- the first of the stretch's points after the run's start (k grows along pts)
 						local lo, hi = 1, #pts
 						while lo <= hi do

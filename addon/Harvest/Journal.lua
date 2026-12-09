@@ -163,12 +163,6 @@ function H.Kept()
 	return bytes
 end
 
--- fn() as the session ends (a logout or a reload), its last record written and its chunk closed: every
--- record this session journaled is then in a chunk up to H.Chunks()' seq (Harvest_Checklist keeps its fold
--- of them then, Checkpoint.lua)
-local ending = {}
-function H.OnEnd(fn) ending[#ending + 1] = fn end
-
 -- Closed journal chunks for readers (Harvest_Checklist): seq, chunks table, install ID.
 -- Callers treat the returned chunks table as read-only and never read HarvestDB directly.
 function H.Chunks()
@@ -228,9 +222,5 @@ frame:SetScript("OnEvent", function(_, event, a)
 	else
 		M.Expire(H.model, GetServerTime())
 		close()
-		for _, fn in ipairs(ending) do
-			local ok, err = pcall(fn)
-			if not ok then geterrorhandler()(err) end
-		end
 	end
 end)

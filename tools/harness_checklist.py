@@ -72,7 +72,6 @@ C_Map = { GetMapWorldSize = function() return 600, 600 end, GetMapInfo = functio
 	GetMapInfoAtPosition = function(map) return { mapID = map } end }
 local takers = {}
 Harvest.On = function(fn) takers[#takers + 1] = fn end
-Harvest.OnEnd = function(fn) HARVEST_END = fn end
 Harvest.Chunks = function() return HarvestDB and HarvestDB.seq or 0, HarvestDB and HarvestDB.chunks, HarvestDB and HarvestDB.install end
 Harvest.CharacterID = function() return HarvestCharacterDB and HarvestCharacterDB.id or "?" end
 local headTime
@@ -82,6 +81,8 @@ function LIVE(rec, written)
  for _, fn in ipairs(takers) do fn(rec, written ~= false, line) end
 end
 """
+# the game's build, and the client's encoding (the journal's checkpoint, written as a read ends)
+STAGE += 'GetBuildInfo = function() return "1.60.1", "71309", "Dec 1 2026", 16001 end\n' + luagame.ENCODING
 
 
 # Everything a fold holds, as text: tables by their contents (a table used as a key too), keys sorted,

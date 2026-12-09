@@ -13,15 +13,9 @@ T.Sizes(C.Map)
 T.Floor(function(map, x, y) return C.Ground(map, x, y, 1) end)
 -- what Harvest's records say of where creatures stood: the Compendium's places (T.Places) read them
 function C.Facts() return facts end
-function C.RestorePlaces(f, ev, serial)
-	facts = f
-	T.RestoreEvents(ev, serial)
-end
--- what C.RestorePlaces takes, as the journal's checkpoint keeps it (Checkpoint.lua)
-function C.KeptPlaces()
-	local s = T.Stores()
-	return { facts = T.Kept(facts), events = s.events, serial = s.serial }
-end
+-- kept by the journal's checkpoint (Checkpoint.lua)
+C.Kept("places", function() return { facts = T.Kept(facts), serial = T.Serial() } end,
+	function(p) facts = p.facts; T.RestoreSerial(p.serial) end)
 C.OnRecord(function(rec, time, _, reach, scope, events) T.Add(facts, rec, time, scope, reach, events) end, T.KINDS)
 
 -- Only a tooltip can supply a game name. Packed labels are display fallbacks

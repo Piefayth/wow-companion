@@ -26,7 +26,7 @@ local R = C.Game -- every read of the game's (Game.lua)
 local K = C.Checkpoint
 WC.Saved("Harvest_Checklist", "HarvestChecklistDB")
 if WC and WC.StartupDeclare then
-	WC.StartupDeclare("Journal folded", "Pack claims ready", "Item and recipe index ready",
+	WC.StartupDeclare("Journal folded", "Journal kept", "Pack claims ready", "Item and recipe index ready",
 		"Map/index awaiting zone data", "Map and index warm", "Search answered", "Walk map complete")
 end
 if WC and WC.StartupWatch then
@@ -351,6 +351,10 @@ end)
 -- the strip: when it began and ended, its work, its frames).
 
 local reading, ready
+-- what the checkpoint keeps besides the ground, by name: each owner's part (Creatures.lua's places,
+-- BookFind.lua's book), get() giving it as a tree, restore(part) taking it back
+local kept = {}
+function C.Kept(name, get, restore) kept[name] = { get = get, restore = restore } end
 local total, done, at = 0, 0, nil -- the journal's bytes, those of the chunks read whole, the chunk in hand's progress
 C.LoadLog = {}
 function C.ReadProgress()
@@ -413,12 +417,13 @@ function C.Read()
 		walk(stream, rec, time, chunk or G.Plates(), indoors)
 		take(rec, time, whose, (chunk or G.Plates()).reach, indoors, scope, held)
 	end
-	-- the fold kept at the last session's end (Checkpoint.lua), when it holds for this journal and game
+	-- the fold kept by an earlier read (Checkpoint.lua), when it holds for this journal and game
 	local _, _, install = harvestChunks()
 	local saved = HarvestChecklistDB.checkpoint
 	local restore = K.Holds(saved, install, before) and K.Reader(saved, mark)
 	local drained = 0
 	local size = 0 -- the chunk in hand's bytes
+	local write -- the checkpoint's writer, while it writes
 	local function work(stop)
 		local function spent() return debugprofilestop() >= stop end
 		if restore then
@@ -427,8 +432,9 @@ function C.Read()
 			restore = nil
 			if snap then
 				mark("restore")
-				C.RestorePlaces(snap.facts, snap.events, snap.serial)
-				C.RestoreBook(snap.book)
+				for name, k in pairs(kept) do
+					if snap[name] ~= nil then k.restore(snap[name]) end
+				end
 				whole, visited, points, lifted, clear = snap.whole, snap.visited, snap.points, snap.lifted, snap.clear
 				scope, held = snap.scope, snap.held
 				log.restored = 0
@@ -454,7 +460,33 @@ function C.Read()
 			end
 		end
 		if read or #queue > 0 then return false end
-		log.scope, log.held = scope, held
+		if not ready then
+			log.scope, log.held = scope, held
+			-- the fold is now that of the chunks closed before this session: kept (Checkpoint.lua) when this
+			-- read folded any the checkpoint lacked, written while the live records wait (pending) and no
+			-- claim is applied (C.Keeping); the pages read and drawn from meanwhile
+			if pending and log.chunks > (log.restored or 0) then
+				local root = { whole = whole, visited = visited, points = points, lifted = lifted, clear = clear, scope = scope, held = held }
+				for name, k in pairs(kept) do root[name] = k.get() end
+				keeping, log.kept = true, { began = GetTime(), cut = before }
+				write = K.Writer(root)
+			end
+			mark("publish")
+			ready = true
+			if WC.StartupMark then WC.StartupMark("Journal folded", log.chunks) end
+			tell()
+		end
+		if write then
+			mark("checkpoint write")
+			local finished, saved = write(spent)
+			if not finished then return false end
+			write, keeping = nil, nil
+			saved.format, saved.install, saved.cut, saved.build = K.FORMAT, install, before, R.Build()
+			HarvestChecklistDB.checkpoint = saved
+			log.kept.ended, log.kept.pages = GetTime(), #saved.pages
+			if WC.StartupMark then WC.StartupMark("Journal kept", #saved.pages) end
+			tell() -- the claims wait no more (BookFind wakes on it)
+		end
 		if pending then
 			-- the live records held go on from where the journal's left off: a header that begins no UI
 			-- session (Record turned on) is in the read's, as the next read will have it
@@ -468,10 +500,6 @@ function C.Read()
 			pending = nil
 			if live.held() > 0 then clock:SetScript("OnUpdate", tick) end
 		end
-		mark("publish")
-		ready = true
-		if WC.StartupMark then WC.StartupMark("Journal folded", log.chunks) end
-		tell()
 		return true
 	end
 	mark(nil)
@@ -500,26 +528,9 @@ function C.Read()
 	end)
 end
 function C.Ready() return ready end
--- The fold kept (Checkpoint.lua) as the session ends (Harvest.OnEnd: its last chunk closed), the read
--- done: every record folded is then in a closed chunk, so the fold is that of the chunks up to Harvest's
--- seq. Written there and then, in one go (nothing else runs at a logout): Places' memos left out (made
--- again when asked) and other players' claims (applied again after every read). A session that closed no
--- chunk keeps the checkpoint it read.
-Harvest.OnEnd(function()
-	if not ready then return end
-	local seq, _, install = harvestChunks()
-	local was = HarvestChecklistDB.checkpoint
-	if K.Holds(was, install, seq) and was.cut == seq then return end
-	local start = debugprofilestop()
-	live.flush()
-	local places = C.KeptPlaces()
-	local book, omitted = C.KeptBook()
-	local saved = K.Encode({ facts = places.facts, events = places.events, serial = places.serial, book = book,
-		whole = whole, visited = visited, points = points, lifted = lifted, clear = clear, scope = liveScope, held = events }, omitted)
-	saved.format, saved.install, saved.cut, saved.build = K.FORMAT, install, seq, R.Build()
-	saved.ms = debugprofilestop() - start
-	HarvestChecklistDB.checkpoint = saved
-end)
+local keeping
+-- whether the checkpoint is being written: the book holds still (no claim is applied) till it is
+function C.Keeping() return keeping == true end
 -- begun as the world first shows after a login or reload, not at the first look at a tab (the
 -- player, 2026-12-04: the Compendium changed beyond recognition when a read begun at its opening
 -- ended), so a tab is normally ready when opened; the same slices, never in a fight
