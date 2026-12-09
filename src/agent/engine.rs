@@ -527,26 +527,22 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         for rules in ["rules.md", "think.md"] {
             std::fs::copy(wow_companion_settings::home().join("agent").join(rules), own.home.join("agent").join(rules)).unwrap();
         }
-        // The stand-ins and node alone (the PATH's own CLIs would answer in their place), then the
-        // folders cargo put on this test's PATH inside its target folder, where the build's DLLs are
-        // (the speech libraries, build scripts' native outputs: without them the release's machine
-        // could not start the child, 0xc0000135); a CUDA test binary also needs the toolkit's DLLs.
+        // a CUDA test binary also needs the toolkit's DLLs
         let cuda = std::env::var_os("CUDA_PATH").map(|dir| std::path::PathBuf::from(dir).join("bin"));
         let exe = std::env::current_exe().unwrap();
         let target = exe.ancestors().nth(3).unwrap().to_path_buf(); // target\<profile>\deps\<exe>
-        let built: Vec<std::path::PathBuf> = std::env::var_os("PATH")
-            // compared as text, one separator, one case, no \\?\ prefix: cargo's entries mix / and \ (the release's
-            // machine: "...\build\whisper-rs-sys/3bb4...\out"), which no path comparison matched
-            .map(|p| {
-                let text = |path: &std::path::Path| path.to_string_lossy().replace('/', "\\").trim_start_matches(r"\\?\").to_lowercase();
-                let inside = text(&target) + "\\";
-                // only those holding a DLL: every folder a build script names made a PATH too long
-                // for cmd.exe to find node on (the CUDA build, dozens of CMake folders)
-                let dll = |dir: &std::path::Path| std::fs::read_dir(dir).map(|mut list| list.any(|e| e.map(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("dll"))).unwrap_or(false))).unwrap_or(false);
-                std::env::split_paths(&p).filter(|dir| text(dir).starts_with(&inside) && dll(dir)).collect()
-            })
+        // The stand-ins first (each folder is searched in PATH's order, so they answer before any
+        // real CLI), then the PATH this test was given, where its DLLs are found (on the release's
+        // machine one lives outside the build: without the PATH, 0xc0000135), less the build folders
+        // that hold no DLL (dozens of CMake folders made a PATH too long for cmd.exe to find node).
+        // Compared as text, one separator, one case, no \\?\ prefix: cargo's entries mix / and \.
+        let text = |path: &std::path::Path| path.to_string_lossy().replace('/', "\\").trim_start_matches(r"\\?\").to_lowercase();
+        let inside = text(&target) + "\\";
+        let dll = |dir: &std::path::Path| std::fs::read_dir(dir).map(|mut list| list.any(|e| e.map(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("dll"))).unwrap_or(false))).unwrap_or(false);
+        let given: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).filter(|dir| !text(dir).starts_with(&inside) || dll(dir)).collect())
             .unwrap_or_default();
-        let path = std::env::join_paths([own.bin.clone(), node.parent().unwrap().to_path_buf()].into_iter().chain(built).chain(cuda)).unwrap();
+        let path = std::env::join_paths([own.bin.clone(), node.parent().unwrap().to_path_buf()].into_iter().chain(cuda).chain(given)).unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
         child.args(["--exact", test, "--ignored", "--nocapture", "--test-threads", "1"]);
         for (key, _) in std::env::vars_os() {
