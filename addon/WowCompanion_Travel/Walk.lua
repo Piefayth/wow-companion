@@ -3,8 +3,8 @@
 -- Each map is one addon, WowCompanion_Walk<inst> (its components' reach, the drops between them, which part
 -- holds each tile), and its tiles a few more, WowCompanion_Walk<inst>_<part>, about 2 MB each: a map's addon
 -- is loaded when the map is first asked about and a part when a tile in it is, one load or one string inflated
--- a call (the caller asks again) and never a load in a fight. The Compendium reads them through these
--- (Harvest_Checklist's Sources.lua).
+-- a call (the caller asks again) and never a load in a fight. The bytes are this file's alone: the Compendium
+-- (Harvest_Checklist's Sources.lua) asks the ground through T.TileAt, T.Reach and T.GroundRead.
 --   T.Maps                 { [inst] = { reach, drops, parts, tiles } }: what the maps' addons fill
 --   T.Game                 the game as the reader asks it: AddOnExists(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not), Fight();
@@ -15,11 +15,32 @@
 --                          byte a tile); true while it is being loaded (ask again: its load, then each of
 --                          its three strings inflated, a call each; Kalimdor's drops, 2.2 MB, the longest);
 --                          nil where none is installed or it would not load
---   T.WalkTile(d, inst, key)  tile key's (ty * 64 + tx) string: false where the map holds nothing, true while
---                          its part is loaded (ask again), nil when its part would not load
---   T.UnpackTile(src)      { b (its bytes), n (surfaces), comps (the map's component of each local index) }:
---                          a tile whole for the Compendium's reads (the walk unpacks its own, in slices)
---   T.U32(s, o, count, k)  the uint32 at index k (1-based) of a list of count laid as four byte planes from o
+--   T.TileAt(x, y)         the key of the maps' tile holding world point x, y (x north, y west), and the tile's
+--                          least corner x0, y0 (yards); nil off the maps. A tile is T.CELLS cells of T.CELL a side:
+--                          cell (I, J) is I cells along x from x0 and J along y from y0, I * T.CELLS + J + 1 in
+--                          what T.GroundRead says of it
+--   T.Reach(inst, points)  where walks get to on inst: from the fixed places the maps were built with (the client's
+--                          flight and transport nodes) and from the points ({ x, y, z, ze }: world points a player
+--                          walked, z the height where known, ze its error). A point stands on one floor of its cell
+--                          (of its surfaces that hold its sample, a run each no more than FLOOR, 2 yd, under the
+--                          next): the one its height falls in, the only one when it has none, none when more
+--                          than one would do. A handle: .got (the components reached that no walk from a fixed
+--                          place gets to: the points' and what their drops lead to, the drops' walk as T.Walk's),
+--                          .id, .Step(more): true when done, false to be gone on with, nil when it cannot tell (a
+--                          tile would not load or is not the shape its directory says). Between two askings of
+--                          more(): a load, a tile's bytes inflated, a point, or 64 drops. nil where inst has
+--                          no maps
+--   T.GroundRead(inst, key, reach)  a read of tile key's cells: false where the map holds nothing there, true while
+--                          the map or the tile's part is loaded (ask again), nil when it would not load; else a job
+--                          whose .Step(more) is true when read (nil: the tile's bytes cannot be read; false: go on
+--                          with it; between two askings of more(): its bytes inflated, or 512 cells), then
+--                          .kinds (T.CELLS * T.CELLS bytes: 1 ground, 2 water swum, 0 neither: walls, slopes
+--                          steeper than the game walks, the sea the game tires you in; with reach, a T.Reach
+--                          handle done, 3 where no walk gets to any of the cell's surfaces, and only the
+--                          surfaces reached count below), .spread (as many bytes: the yards between the cell's
+--                          highest and lowest surface, at most 255) and .floors ({ [cell] = { z, ... } }: the
+--                          heights of the floors of a cell of more than one, a floor beginning where a surface
+--                          is more than FLOOR over the one under it)
 -- What walks is read at the maps' own resolution, the samples (T.SAMPLE: 1.04 yd, 4 a cell's side): a surface
 -- holds a sample at most once (its node there), and a body walks from a node to the node of the sample next
 -- along x or y exactly where the maps keep a step between the two (a surface's own, between two surfaces of a
@@ -114,7 +135,7 @@
 --                          So the point is the furthest in sight wherever what stops a line stops every
 --                          line across that edge (samples of one surface each); where surfaces lie over each
 --                          other it is a point in sight, and one further along may be too.
---   T.CELL, T.SAMPLE       the maps' cell and its sample, yards
+--   T.CELL, T.SAMPLE       the maps' cell and its sample, yards; T.CELLS a tile's cells a side
 local T = WC.Travel
 local byte = string.byte
 
@@ -178,7 +199,7 @@ function T.WalkMaps(inst)
 	return d
 end
 
-function T.WalkTile(d, inst, key)
+local function walkTile(d, inst, key)
 	local part = byte(d.partOf, key + 1)
 	if part == 0 then return false end
 	local src = d.tiles[key]
@@ -190,22 +211,8 @@ function T.WalkTile(d, inst, key)
 	return true
 end
 
-function T.UnpackTile(src)
-	local b = T.Game.Inflate(src)
-	if not b then return nil end
-	local b1, b2, b3, b4 = byte(b, 1, 4)
-	local n = b1 + b2 * 256 + b3 * 65536 + b4 * 16777216
-	local at = 16388 + 5 * n
-	local m = byte(b, at + 1) + byte(b, at + 2) * 256
-	local comps = {}
-	for k = 1, m do
-		local o = at + 2 + k
-		comps[k] = byte(b, o) + byte(b, o + m) * 256 + byte(b, o + 2 * m) * 65536 + byte(b, o + 3 * m) * 16777216
-	end
-	return { b = b, n = n, comps = comps }
-end
-
-function T.U32(s, o, count, k)
+-- the uint32 at index k (from 1) of a list of count laid as four byte planes from o
+local function planes(s, o, count, k)
 	return byte(s, o + k) + byte(s, o + count + k) * 256 + byte(s, o + 2 * count + k) * 65536 + byte(s, o + 3 * count + k) * 16777216
 end
 
@@ -264,7 +271,7 @@ local function bind(t)
 	local base = at + 10*n + 2*u + 2*v + 5*i + 3*f
 	if base + 81920 + 16*n + 16 ~= #b then t.empty = true; return end
 	t.b, t.n, t.m, t.cells, t.offs = b, n, m, base, base + 81920
-	t.kat, t.cat, t.mat = 16388 + 2*n, 16388 + 3*n, pos + 1
+	t.zat, t.kat, t.cat, t.mat = 16388, 16388 + 2*n, 16388 + 3*n, pos + 1
 	t.hat, t.pu, t.pv = at, at + 2*n, at + 4*n
 	t.cu, t.cv, t.ci, t.cf, t.o = at + 6*n, at + 7*n, at + 8*n, at + 9*n, at + 10*n
 	t.ub, t.vo = t.o + u, t.o + 2*u
@@ -293,7 +300,7 @@ local function tileAt(inst, d, gx, gy, hold)
 	if not t then
 		t = tiles[id]
 		if not t then
-			local src = T.WalkTile(d, inst, key)
+			local src = walkTile(d, inst, key)
 			if src == true then return nil end
 			t = src and { src = src } or { empty = true }
 			tiles[id] = t
@@ -314,6 +321,12 @@ local function first(t, c)
 	local at, b = t.cells + c + 1, t.b
 	local high = byte(b, at + 32768) * 256 + byte(b, at + 16384)
 	return high * 256 + byte(b, at)
+end
+-- the running height (quarter yards, mod 65536) just before cell c's first surface: each surface's height is kept as
+-- its difference from the surface before it, summed from here
+local function before(t, c)
+	local at = t.cells + 49153 + c
+	return byte(t.b, at) + byte(t.b, at + 16384) * 256
 end
 -- Prefix in the edge list: along u, along v, drops, or inside the cell.
 local function listAt(t, s, which)
@@ -617,8 +630,9 @@ end
 -- drops are sorted by the component left) 64 at most between two askings of more(); it stops at the first
 -- wanted (the search then finds which surface: all that it needs to know is that one can be come to), and
 -- goes through every component a drop leads to only when none is, which is what says there is no way.
+-- r.beyond: the components a walk from the map's fixed places gets to are left out (reached already: T.Reach).
 local function reaching(from, want)
-	local r = { got = {}, queue = {}, head = 1, any = false, at = false }
+	local r = { got = {}, queue = {}, head = 1, any = false, at = false, beyond = false }
 	for c in pairs(from) do
 		r.got[c] = true
 		r.queue[#r.queue + 1] = c
@@ -639,13 +653,13 @@ local function reachSome(d, r, want, more)
 			lo, hi = 1, cnt + 1
 			while lo < hi do
 				local mid = floor((lo + hi) / 2)
-				if T.U32(drops, 0, cnt, mid) < c then lo = mid + 1 else hi = mid end
+				if planes(drops, 0, cnt, mid) < c then lo = mid + 1 else hi = mid end
 			end
 		end
 		local stop = lo + 64
-		while lo < stop and lo <= cnt and T.U32(drops, 0, cnt, lo) == c do
-			local to = T.U32(drops, 4 * cnt, cnt, lo)
-			if not got[to] then
+		while lo < stop and lo <= cnt and planes(drops, 0, cnt, lo) == c do
+			local to = planes(drops, 4 * cnt, cnt, lo)
+			if not got[to] and not (r.beyond and byte(d.fixed, to + 1) > 0) then
 				got[to] = true
 				queue[#queue + 1] = to
 				if want[to] then r.any = true end
@@ -670,12 +684,11 @@ local function standing(t, c, k, z, out, ordinal)
 		return 1
 	end
 	local b, n = t.b, t.n
-	local at = t.cells + 49153 + c
-	local s0, q = first(t, c), byte(b, at) + byte(b, at+16384)*256
+	local s0, q = first(t, c), before(t, c)
 	local m, best, least = 0, nil, nil
 	for o = 0, byte(b, 5 + c) - 1 do
 		local s = s0 + o
-		q = (q + byte(b, 16388 + s) + byte(b, 16388 + n + s) * 256) % 65536
+		q = (q + byte(b, t.zat + s) + byte(b, t.zat + n + s) * 256) % 65536
 		if holds(t, s, k) then
 			if not z then
 				m = m + 1
@@ -691,7 +704,232 @@ local function standing(t, c, k, z, out, ordinal)
 end
 
 -- the map's component of surface s of t
-local function comp(t, s) return T.U32(t.b, t.mat, t.m, byte(t.b, t.cat + s) + byte(t.b, t.cat + t.n + s) * 256 + 1) end
+local function comp(t, s) return planes(t.b, t.mat, t.m, byte(t.b, t.cat + s) + byte(t.b, t.cat + t.n + s) * 256 + 1) end
+
+-- The ground as the Compendium asks it (T.TileAt, T.Reach, T.GroundRead) -----------------------------------------
+local char, concat = string.char, table.concat
+local TILE = CS * 128
+local FLOOR = 2 -- yards: surfaces of a cell closer than this are one floor
+local NONE = {}
+local function always() return true end
+
+-- the key of the tile holding world point x, y, its cell there and the point's sample in the cell; nil off the maps
+local function spot(x, y)
+	local ix, iy = floor(x / SS), floor(y / SS)
+	local gx, gy = floor(ix / 4), floor(iy / 4)
+	local ty, tx = 31 - floor(gx / 128), 31 - floor(gy / 128)
+	if tx < 0 or tx > 63 or ty < 0 or ty > 63 then return nil end
+	return ty * 64 + tx, cellOf(gx, gy), (ix % 4) * 4 + iy % 4
+end
+function T.TileAt(x, y)
+	local key = spot(x, y)
+	if not key then return nil end
+	return key, (31 - floor(key / 64)) * TILE, (31 - key % 64) * TILE
+end
+
+-- tile key of map d as a reader's own (not the walk's kept tiles), its bytes bound at its reader's first step:
+-- false where the map holds nothing, true while its part is loaded, nil when that would not load
+local function ownTile(d, inst, key)
+	local src = walkTile(d, inst, key)
+	if type(src) ~= "string" then return src end
+	return { src = src }
+end
+
+-- The components the recorded points of cells ({ [cell] = { { z, ze, k }, ... } }) stand on, added to into: a
+-- point stands on the surfaces of its cell that hold its sample k, a run each no more than FLOOR under the next
+-- a floor; on the floor its height z (give or take ze) falls in, when that is one floor; on its cell's only floor
+-- when it has no height; on none when more than one would do. A reader: (more) true when done, false to be gone
+-- on with (more() asked after each point), nil when the tile's cell directory is not its surfaces'.
+local function seeder(t, cells, into)
+	local b, n = t.b, t.n
+	local c, want = next(cells)
+	local point = 1
+	return function(more)
+		while c do
+			local cnt = byte(b, 5 + c)
+			if cnt > 0 then
+				local s0 = first(t, c)
+				if s0 < 1 or s0 + cnt - 1 > n then return nil end
+				while point <= #want do
+					local p, q = want[point], before(t, c)
+					local lo, prev, band, from, last
+					local held, nh = {}, 0
+					for s = s0, s0 + cnt - 1 do
+						q = (q + byte(b, t.zat + s) + byte(b, t.zat + n + s) * 256) % 65536
+						if holds(t, s, p.k) then
+							local h = (q >= 32768 and q - 65536 or q) / 4
+							nh = nh + 1
+							held[nh] = s
+							if prev and h - prev > FLOOR then
+								if not p.z or (p.z >= lo - p.ze and p.z <= prev + p.ze) then
+									if from then from, band = nil, nil; break end -- more than one floor would do
+									from, last = band, nh - 1
+								end
+								band = nil
+							end
+							if not band then band, lo = nh, h end
+							prev = h
+						end
+					end
+					if band and prev then
+						if not p.z or (p.z >= lo - p.ze and p.z <= prev + p.ze) then
+							if from then from = nil else from, last = band, nh end
+						end
+					end
+					if from then
+						for i = from, last do into[#into + 1] = comp(t, held[i]) end
+					end
+					point = point + 1
+					if not more() then return false end
+				end
+			end
+			c, want = next(cells, c)
+			point = 1
+			if c and not more() then return false end
+		end
+		return true
+	end
+end
+
+local reaches = 0
+function T.Reach(inst, points)
+	if not T.HasWalkMaps(inst) then return nil end
+	reaches = reaches + 1
+	-- the points by tile and cell
+	local tiles, order = {}, {}
+	for _, p in ipairs(points) do
+		local key, c, k = spot(p.x, p.y)
+		if key then
+			local cells = tiles[key]
+			if not cells then
+				cells = {}
+				tiles[key], order[#order + 1] = cells, key
+			end
+			local list = cells[c] or {}
+			cells[c] = list
+			list[#list + 1] = { z = p.z, ze = p.ze or 0, k = k }
+		end
+	end
+	local walk = reaching(NONE, NONE)
+	walk.beyond = true
+	local handle = { id = reaches, got = walk.got }
+	local seeds, at, t, seeding, failed = {}, 1, nil, nil, false
+	function handle.Step(more)
+		more = more or always
+		if failed then return nil end
+		local d = T.WalkMaps(inst)
+		if d == true then return false end
+		if not d then
+			failed = true
+			return nil
+		end
+		if seeds then
+			while at <= #order do
+				if not t then
+					t = ownTile(d, inst, order[at])
+					if t == true then
+						t = nil
+						return false
+					elseif t == false then -- (a tile with nothing seeds nothing)
+						t, at = nil, at + 1
+					elseif not t then
+						failed = true
+						return nil
+					end
+				elseif t.src then
+					bind(t)
+					if t.empty then
+						failed = true
+						return nil
+					end
+					seeding = seeder(t, tiles[order[at]], seeds)
+					if not more() then return false end
+				else
+					local ok = seeding(more)
+					if ok == nil then
+						failed = true
+						return nil
+					end
+					if not ok then return false end
+					t, seeding, at = nil, nil, at + 1
+				end
+			end
+			-- every component the points stand on that no walk from a fixed place gets to: the walk over the drops
+			-- goes on from those
+			for _, c in ipairs(seeds) do
+				if not walk.got[c] and byte(d.fixed, c + 1) == 0 then
+					walk.got[c] = true
+					walk.queue[#walk.queue + 1] = c
+				end
+			end
+			seeds, tiles, order = nil, nil, nil
+		end
+		return reachSome(d, walk, NONE, more)
+	end
+	return handle
+end
+
+function T.GroundRead(inst, key, reach)
+	local d = T.WalkMaps(inst)
+	if d == nil or d == true then return d end
+	local t = ownTile(d, inst, key)
+	if type(t) ~= "table" then return t end
+	local got, fixed = reach and reach.got, d.fixed
+	local job = {}
+	local c, i, q, kinds, spread, floors, comps = 1, 0, 0, {}, {}, {}, nil
+	function job.Step(more)
+		if job.kinds then return true end
+		if not t then return nil end
+		more = more or always
+		if t.src then
+			bind(t)
+			if t.empty then
+				t = nil
+				return nil
+			end
+			comps = {}
+			for k = 1, t.m do comps[k] = planes(t.b, t.mat, t.m, k) end
+			if not more() then return false end
+		end
+		local b, n, zat, kat, cat = t.b, t.n, t.zat, t.kat, t.cat
+		for cell = c, 16384 do
+			local v, lo, hi, nf, missed, list = 0, nil, nil, 0, false, nil
+			for _ = 1, byte(b, 4 + cell) do
+				i = i + 1
+				q = (q + byte(b, zat + i) + byte(b, zat + n + i) * 256) % 65536
+				local cp = got and comps[byte(b, cat + i) + byte(b, cat + n + i) * 256 + 1]
+				if cp and not got[cp] and byte(fixed, cp + 1) == 0 then
+					missed = true
+				else
+					local h = (q >= 32768 and q - 65536 or q) / 4
+					if byte(b, kat + i) == GROUND then v = 1 elseif v == 0 then v = 2 end
+					if not hi or h - hi > FLOOR then
+						nf = nf + 1
+						if nf == 2 then list = { lo, h } elseif nf > 2 then list[nf] = h end
+					end
+					lo, hi = lo or h, h
+				end
+			end
+			if v == 0 and missed then v = 3 end
+			kinds[cell] = v
+			spread[cell] = hi and hi > lo and math.min(255, floor(hi - lo)) or 0
+			if list then floors[cell] = list end
+			if cell % 512 == 0 and cell < 16384 and not more() then
+				c = cell + 1
+				return false
+			end
+		end
+		local a, s = {}, {}
+		for k = 1, 16384, 4096 do
+			a[#a + 1] = char(unpack(kinds, k, k + 4095))
+			s[#s + 1] = char(unpack(spread, k, k + 4095))
+		end
+		job.kinds, job.spread, job.floors = concat(a), concat(s), floors
+		t, kinds, spread, comps = nil, nil, nil, nil
+		return true
+	end
+	return job
+end
 
 -- The nodes open: a binary heap by f, the greater g first among equals, each entry four numbers (the node's id,
 -- f, g, and its counts: the half cells run and swum to it, as one number). H.n entries, kept 1,024 to a table
@@ -1264,7 +1502,7 @@ function T.Walk(from, to, speeds)
 	return job
 end
 
-T.CELL, T.SAMPLE = CS, SS
+T.CELL, T.SAMPLE, T.CELLS = CS, SS, 128
 -- place a's map and the surfaces it may stand on, into out: d (nil: no maps; true: loading), how many (nil while
 -- its tile loads), its point in samples and its sample
 local function stands(a, out, hold)
@@ -1281,11 +1519,10 @@ end
 local function surfaceZ(t, c, ordinal)
 	if t.empty then return nil end
 	local b, n = t.b, t.n
-	local at = t.cells + 49153 + c
-	local s0, q = first(t, c), byte(b, at) + byte(b, at + 16384) * 256
+	local s0, q = first(t, c), before(t, c)
 	for o = 0, byte(b, 5 + c) - 1 do
 		local s = s0 + o
-		q = (q + byte(b, 16388 + s) + byte(b, 16388 + n + s) * 256) % 65536
+		q = (q + byte(b, t.zat + s) + byte(b, t.zat + n + s) * 256) % 65536
 		if o == ordinal then
 			return (q >= 32768 and q - 65536 or q) / 4
 		end
@@ -1397,7 +1634,6 @@ end
 -- samples only, at most one terrain cell's width of edges on either axis.
 -- A union of possible starting floors proves "some"; steering needs "all".
 local nearbyRay=ray(nil)
-local function always() return true end
 function T.NearJoin(f,c,x,y,q)
 	local X,Y=x/SS,y/SS
 	if not (f and f.c==c and f.x==X and f.y==Y and f.n>0 and q.o) then return end
@@ -1512,7 +1748,7 @@ function T.Approach(places, flights, memo)
 					if allowed then
 						local any
 						for i=1,t.m do
-							if allowed[T.U32(t.b,t.mat,t.m,i)] then any=true; break end
+							if allowed[planes(t.b,t.mat,t.m,i)] then any=true; break end
 							if i%64==0 then pace() end
 						end
 						if not any then return end

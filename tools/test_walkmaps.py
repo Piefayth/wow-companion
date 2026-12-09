@@ -16,7 +16,7 @@ Each case builds a tile by hand (flat or sloped terrain, a hole, water, model tr
   6. water deeper than a swim is a water surface, shallow water is ground, the sea
      the game tires you in is nothing
   7. a sample's place: a tile's cell (I, J) is the ground at x0 + I cells, y0 + J cells (the corner
-     Sources.lua's Ground counts from), with the tile's rows read from the north-west
+     Travel's T.GroundRead counts from), with the tile's rows read from the north-west
   8. two tiles side by side are one walk (the samples they share are the same nodes in both); reach
      from a fixed place gets everything joined to it (walked to), and what a drop leads to, over a
      tile's edge too (by a drop only), and nothing behind a wall or up a cliff; the cell steps over an
@@ -36,10 +36,12 @@ Each case builds a tile by hand (flat or sloped terrain, a hole, water, model tr
      it, at both its ends alike, never by a swimmer from beside or beneath unless a jump from those feet, and
      the water under it is swum where a swimmer's head has room; a cell whose walk passes over itself holds
      two surfaces that step to each other inside it
-  9. the packed data addon (tools/nav/pack.py) read back by the Compendium's Sources.lua under Lua 5.1 (needs lupa):
+  9. the packed data addon (tools/nav/pack.py) read back by the Compendium's Sources.lua, through Travel's Walk.lua, under
+     Lua 5.1 (needs lupa):
      each cell's kind, spread and floors, whole and in slices; reach from the fixed places and the player's points,
      their tile read in slices;
-     the samples, steps and drops unpacked (unpack_tile) to what was packed
+     the samples, steps and drops unpacked (unpack_tile) to what was packed; on the shipped maps, tiles at random
+     read the same, whole and in slices, with no reach and the fixed places' (pack.unpack_tile's surfaces the reference)
 """
 import math
 import os
@@ -284,6 +286,34 @@ def steps_of(out):
     return lv[5, 5], read_steps(lv, (5, 5))
 
 
+def ground_says(cell, z, kind, reached, s, spread, floors):
+    """Whether Ground's answer (s, spread, floors) says of each cell what its surfaces (cell, z, kind, sorted by cell)
+    do, counting the reached ones: its kind (1 ground, 2 water only, 3 none reached, 0 none), the yards between its
+    highest and lowest, and its floors' heights where more than one (a floor where one is over 2 yd above the last)."""
+    s, spread = s.encode("latin-1"), spread.encode("latin-1")
+    if len(s) != 16384 or len(spread) != 16384:
+        return False
+    k, n = 0, len(cell)
+    for c in range(16384):
+        rows = []
+        while k < n and cell[k] == c:
+            rows.append((float(z[k]), int(kind[k]), bool(reached[k])))
+            k += 1
+        kept = [r for r in rows if r[2]]
+        v = 1 if any(kk == 1 for _, kk, _ in kept) else 2 if kept else 3 if rows else 0
+        heights = []
+        for h, _, _ in kept:
+            if not heights or h - last > 2:
+                heights.append(h)
+            last = h
+        sp = min(255, int(kept[-1][0] - kept[0][0])) if kept else 0
+        fl = floors[c + 1]
+        got = [fl[i] for i in range(1, len(fl) + 1)] if fl else None
+        if s[c] != v or spread[c] != sp or (got or None) != (heights if len(heights) > 1 else None):
+            return False
+    return True
+
+
 def packed():
     """9: what pack.py writes, Travel's Walk.lua loads and the Compendium's Sources.lua reads under Lua 5.1: random tiles' surfaces
     come back as Ground's cells (kind, spread, floors), whole and in slices; reach is the fixed places'
@@ -415,21 +445,22 @@ def packed():
     cases = (([], {0, 1, 2}), ([point(one)], {0, 1, 2, 3, 4}), ([point(two)], {0, 1, 2}),
              ([point(two, top + 0.3, 0.5)], {0, 1, 2, 5}), ([point(two, top + 3, 0.5)], {0, 1, 2}),
              ([point(two), point(two, top), point(two, top + 3, 0.5)], {0, 1, 2, 5}))
-    # A truncated tile or an impossible first-surface address is unknown, not an
-    # empty floor list. Requery after the original pack is available again.
-    travel = lua.globals().WC.Travel
-    unpack_orig = travel.UnpackTile
-    corrupt = lua.eval("""function(unpackTile, cell, shape) return function(src)
-        local t=unpackTile(src);local b=t.b
-        if shape then t.b=b:sub(1,-2) else
-            local pos=#b-16-16*t.n-81920+cell+1;t.b=b:sub(1,pos-1)..string.char(0)..b:sub(pos+1)
-            for _,off in ipairs({16384,32768}) do local k=pos+off;t.b=t.b:sub(1,k-1)..string.char(0)..t.b:sub(k+1) end
-        end;return t end end""")
+    # A truncated tile or an impossible first-surface address is unknown, not an empty floor list: the tile's
+    # bytes spoilt as they are inflated (the cell's directory entry, its first surface, made 0)
+    inflate_orig = game.Inflate
+    corrupt = lua.eval("""function(inflate, cell, shape) return function(src)
+        local b = inflate(src)
+        if not b or #b < 98326 then return b end
+        if shape then return b:sub(1, -2) end
+        local n = b:byte(1) + b:byte(2) * 256 + b:byte(3) * 65536 + b:byte(4) * 16777216
+        local pos = #b - 16 - 16 * n - 81920 + cell + 1
+        for _, off in ipairs({0, 16384, 32768}) do local k = pos + off; b = b:sub(1, k - 1) .. string.char(0) .. b:sub(k + 1) end
+        return b end end""")
     for shape in (True, False):
-        travel.UnpackTile = corrupt(unpack_orig, one, shape)
+        game.Inflate = corrupt(inflate_orig, one, shape)
         broken = S.Reach(9, lua.table_from([point(one)]))
         check("invalid seed directory is not classified", broken.Step(None) is None and broken.Step(None) is None)
-    travel.UnpackTile = unpack_orig
+    game.Inflate = inflate_orig
     for given, want in cases:
         R = S.Reach(9, lua.table_from(given))
         steps = 0
@@ -437,10 +468,10 @@ def packed():
             steps += 1
         what = "%d points" % len(given) + ("" if not given else " (z %s)" % given[0].z)
         check("Sources: reach from %s is %s" % (what, sorted(want)), {c for c in range(6) if R.got[c] or (c in (0, 1, 2))} == want)
-        # Under this forced deadline inflate yields once, and each recorded point
-        # yields once. One point must not cost 32 calls to scan an entire tile.
+        # Under this forced deadline the tile's inflate yields once, each recorded point once (one point must
+        # not cost 32 calls to scan an entire tile), and each component the drops' walk goes through once
         check("Sources: sparse reach slices (%d for %s)" % (steps, what),
-              steps == (1 + len(given) if given else 0))
+              steps == (1 + len(given) if given else 0) + len(want - {0, 1, 2}))
         whole_ = S.Ground(9, x0 + 1, y0 + 1, R)
         sliced, calls = True, 0
         R2 = S.Reach(9, lua.table_from(given))
@@ -454,27 +485,7 @@ def packed():
         check("Sources: Ground in slices is Ground whole", calls > 2 and sliced[:6] == whole_[:6] and flat(sliced[6]) == flat(whole_[6]))
         s, gx0, gy0, cs, C, spread, floors = S.Ground(9, x0 + 1, y0 + 1, R)
         check("Sources: a tile's corner, cell and count", (gx0, gy0, C) == (x0, y0, 128) and abs(cs - TILE / 128) < 1e-9)
-        s, spread = s.encode("latin-1"), spread.encode("latin-1")
-        ok = len(s) == 16384
-        k = 0
-        for cell in range(16384):
-            rows = []
-            while k < n and mine["cell"][k] == cell:
-                rows.append((float(mine["z"][k]), int(mine["kind"][k]), int(mine["comp"][k]) in want))
-                k += 1
-            kept = [r for r in rows if r[2]]
-            v = 1 if any(kk == 1 for _, kk, _ in kept) else 2 if kept else 3 if rows else 0
-            heights = []
-            for z, _, _ in kept:
-                if not heights or z - last > 2:
-                    heights.append(z)
-                last = z
-            sp = min(255, int(kept[-1][0] - kept[0][0])) if kept else 0
-            fl = floors[cell + 1]
-            got = [fl[i] for i in range(1, len(fl) + 1)] if fl else None
-            if s[cell] != v or spread[cell] != sp or (got or None) != (heights if len(heights) > 1 else None):
-                ok = False
-                break
+        ok = ground_says(mine["cell"], mine["z"], mine["kind"], np.isin(mine["comp"], sorted(want)), s, spread, floors)
         check("Sources: Ground with reach from %s says each cell's kind, spread and floors" % what, ok)
 
     # Fine-sample reachability (no cross-wall leak inside a 4.17 yd cell) & exact tile-seam agreement (x=0, y=0)
@@ -506,6 +517,61 @@ def packed():
         pass
     check("Sources: fine-sample seeding at (0, 0) seeds room A (comp 1) without leaking across intra-cell wall to room B (comp 2)",
           bool(sr.got[1]) and not bool(sr.got[2]))
+
+
+def real(each=6):
+    """9 on the shipped walking maps (addon/WowCompanion_Walk0, _1 and their parts): tiles at random read by the
+    Compendium's Sources.lua through Travel, whole and in slices, with no reach and with the reach from the fixed
+    places, held to pack.unpack_tile's surfaces."""
+    import base64
+    import random
+    import re
+    import zlib
+    import luagame
+    import pack
+    root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "addon")
+    lua = luagame.runtime(encoding="latin-1")
+    wrap = lua.eval("function(f) return function(...) return f(...) end end")
+    lua.execute("InCombatLockdown = function() return false end local t = 0 debugprofilestop = function() t = t + 0.01 return t end")
+    inflate = lambda s: zlib.decompress(base64.b64decode(s))
+
+    def load(name):
+        if name == "WowCompanion_Travel":
+            lua.execute("WC = WC or {} WC.Travel = {}")
+            lua.execute(open(os.path.join(root, "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
+            lua.globals().WC.Travel.Game = game
+        else:
+            lua.execute(text(name))
+        return True
+
+    def text(name):
+        return open(os.path.join(root, name, "Tiles.lua" if "_" in name[len("WowCompanion_Walk"):] else "Map.lua"), encoding="utf-8").read()
+    game = lua.table(Inflate=wrap(lambda s: inflate(s).decode("latin-1")), Fight=wrap(lambda: False), LoadAddOn=wrap(load),
+                     AddOnExists=wrap(lambda name: os.path.isdir(os.path.join(root, name)) or name == "WowCompanion_Travel"))
+    lua.globals().HarvestChecklist = lua.table(Game=game)
+    S = lua.execute(open(os.path.join(root, "Harvest_Checklist", "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
+    rnd = random.Random(3)
+    for inst in (0, 1):
+        head = text("WowCompanion_Walk%d" % inst)
+        fixed = np.frombuffer(inflate(re.search(r'reach="([^"]*)"', head).group(1)), np.uint8)
+        part = inflate(re.search(r'parts="([^"]*)"', head).group(1))
+        # the fixed places' reach twice: the second's reads are read anew (Sources keeps a read by its handle)
+        R, R2 = S.Reach(inst, lua.table()), S.Reach(inst, lua.table())
+        for r in (R, R2):
+            while r.Step(None) is False:   # (the map's addon loaded, its strings inflated: a call each)
+                pass
+            check("the shipped maps: map %d's reach from its fixed places" % inst, r.Step(None) is True)
+        for key in rnd.sample([k for k in range(4096) if part[k]], each):
+            src = re.search(r'T\[%d\]="([^"]*)"' % key, text("WowCompanion_Walk%d_%d" % (inst, part[key]))).group(1)
+            cell, z, kind, comp = pack.unpack_tile(inflate(src))[:4]
+            x0, y0 = (31 - key // 64) * TILE, (31 - key % 64) * TILE
+            for reach, reached, ms in ((None, np.ones(len(cell), bool), None), (R, fixed[comp] > 0, None), (R2, fixed[comp] > 0, 0.001)):
+                got = True
+                while got is True:
+                    got = S.Ground(inst, x0 + 1, y0 + 1, reach, ms)
+                check("the shipped maps: map %d's tile %d %s%s says each cell's kind, spread and floors"
+                      % (inst, key, "with the fixed places' reach" if reach else "", " in slices" if ms else ""),
+                      isinstance(got, tuple) and got[1:5] == (x0, y0, TILE / 128, 128) and ground_says(cell, z, kind, reached, got[0], got[5], got[6]))
 
 
 def main():
@@ -874,6 +940,7 @@ def main():
     kept(lv, {(5, 5): out})
 
     packed()
+    real()
     for p in problems:
         print("FAILED: " + p)
     print("walking maps: %s" % ("ok" if not problems else "%d problems" % len(problems)))

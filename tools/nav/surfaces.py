@@ -3,7 +3,7 @@
 The tile is sampled on a square grid of SUB samples a terrain quad's side (a quad is 4.17 yd, a
 "cell"; the tile 128 cells). Tile frame: u = x - the tile's least x, v = y - its least y; sample
 (i, j) stands at u = (i + 0.5) h, v = (j + 0.5) h; a cell is (i // SUB, j // SUB), numbered
-I * 128 + J: the numbering Sources.lua's Ground answers in.
+I * 128 + J: the numbering Travel's T.GroundRead answers in.
 
   1. hits: every surface over each sample: the terrain's one (none in a hole) and every model
      triangle's, each walkable or not by its slope (the game's limit: 50 degrees; cos 50 and tan 50
