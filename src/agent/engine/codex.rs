@@ -108,11 +108,24 @@ struct Stream {
     complete: bool,
 }
 
+fn has_http_429(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for (at, _) in text.match_indices("429") {
+        let left_digit = at > 0 && bytes[at - 1].is_ascii_digit();
+        let right_digit = at + 3 < bytes.len() && bytes[at + 3].is_ascii_digit();
+        if !left_digit && !right_digit {
+            return true;
+        }
+    }
+    false
+}
+
 fn is_quota_error(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    ["rate limit", "rate_limit", "quota", "usage limit", "too many requests", "account limit", "429"]
+    ["rate limit", "rate_limit", "quota", "usage limit", "too many requests", "account limit"]
         .iter()
         .any(|needle| lower.contains(needle))
+        || has_http_429(&lower)
 }
 
 impl Reader for Stream {
@@ -202,6 +215,10 @@ mod tests {
         let banner = reader.end(Ending { exit: Some(1), refused: 0 }, "").err().unwrap();
         assert_eq!(banner.kind(), io::ErrorKind::Other);
         assert!(banner.to_string().contains("auth token expired"), "{banner}");
+        // numbers containing "429" inside another integer (e.g. token counts or IDs) are not HTTP 429
+        assert!(!is_quota_error("processed 14290 tokens before exiting"));
+        assert!(is_quota_error("HTTP 429 Too Many Requests"));
+        assert!(is_quota_error("status=429"));
     }
 
     #[cfg(windows)]
