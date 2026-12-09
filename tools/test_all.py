@@ -11,8 +11,10 @@ TOTAL_GB together, so a check that leaks stops alone with its memory limit said.
 
 A check that cannot run here is skipped with its reason said (a missing package, Blizzard's
 UI source not cloned, no cargo), never silently; a skip is not a pass and the line says so.
-The exit code is 1 when any check failed (or was skipped under --strict). The release workflow
-runs this with --cargo-cpu --strict before it builds.
+Each line says the check's wall time, its CPU (its own and every process it started), its budget
+and its largest process's peak memory; the longest start first. A check whose CPU passes its budget
+(BUDGETS) is SLOW, a failure: none grows slower unseen. The exit code is 1 when any check failed (or
+was skipped under --strict). The release workflow runs this with --cargo-cpu --strict before it builds.
 """
 import ast
 import concurrent.futures
@@ -39,7 +41,20 @@ TIMEOUT_S = 900
 # reference() than REFERENCE_S has its budgets scaled up by as much. A check that needs more says why here.
 REFERENCE_S = 0.14
 DEFAULT_BUDGET_S = 10
-BUDGETS = {}
+BUDGETS = {
+    "test_checklist_window": 325,  # 46 random worlds, 24 loading orders, 4 workers
+    "test_checklist": 135,  # 300 random runs of the grid, the records and the places' solver
+    "test_auction_counter": 50,
+    "test_data_coverage": 45,
+    "luarules": 20,
+    "test_checkpoint": 20,
+    "luaglobals": 15,
+    "test_harvest": 15,
+    "test_jobs": 15,
+    "test_book": 15,
+    "test_presence_batch": 15,
+    "test_profession_spells": 15,
+}
 
 
 def budget(name):
