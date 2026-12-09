@@ -82,7 +82,7 @@ def load():
         lua.execute(open(path, encoding="utf-8").read())
     # the ToolPage's tool: WC.ToolPage is wrapped to keep what it returns
     lua.execute("local make = WC.ToolPage function WC.ToolPage(...) TOOL = make(...) return TOOL end")
-    lua.execute("PAGE = CreateFrame('Frame') PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
+    lua.execute("PAGE = CreateFrame('Frame', nil, WELL) PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
     lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
     return lua
 

@@ -21,7 +21,6 @@ WC.Companion = WC.Companion or {}
 WC.Companion.window = WC.Companion.window or function() return nil end
 WC.FocusArt = WC.FocusArt or { Sync = function() end }
 WC.Pad = WC.Pad or { State = function() return nil, {} end }
-WC.IsFocused = WC.IsFocused or function() return false end
 WC.AimCursor = WC.AimCursor or function() end
 WC.Focus = WC.Focus or function() end
 WC.Mouse = function() return true end

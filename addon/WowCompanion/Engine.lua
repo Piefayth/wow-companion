@@ -453,10 +453,17 @@ do
 			if frame:IsShown() then m:HandlePopupShown(frame) end
 		end)
 	end
-	-- read only: whether the controller's focus is on frame now
+	-- read only: whether the controller's focus is on frame now: frame is the focused window, or
+	-- shown inside it (a tab's page: its parent is the window's well, never the window)
 	function WC.IsFocused(frame)
 		local m = manager()
-		return m and m.isUIFocused and m.focusedFrame == frame and frame:IsShown() or false
+		if not (m and m.isUIFocused) then return false end
+		while frame do
+			if not frame:IsShown() then return false end
+			if frame == m.focusedFrame then return true end
+			frame = frame:GetParent()
+		end
+		return false
 	end
 	-- The controller's focus onto a shown window: FrameShown, a manager call
 	-- Blizzard wraps for insecure callers. Out of combat only, where it is refused.

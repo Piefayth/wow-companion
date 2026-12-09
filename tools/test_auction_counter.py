@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 import timing  # noqa: E402
 
-from harness_counter import BAGS, CORE, GAME, ROOT, page_widths  # noqa: E402,F401
+from harness_counter import CORE, ROOT, load  # noqa: E402
 
 WALK = r"""
 -- cross held on the chosen row for seconds, then let go: the hold button's press and its release
@@ -3396,77 +3396,11 @@ return out
 
 
 def main():
-    lua = luagame.runtime()
-    luagame.strict(lua)
-    lua.execute(GAME)
-    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "ReadModel.lua"), encoding="utf-8").read())
-    luagame.gate(lua)
-    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
-    child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
-    if not child:
-        sys.exit("WC.ChildFrame not found in Engine.lua")
-    lua.execute(child.group(0))
-    pointed = re.search(r"(?ms)^(\s*)function WC\.Pointed\(.*?^\1end$", engine)
-    if not pointed:
-        sys.exit("WC.Pointed not found in Engine.lua")
-    lua.execute(pointed.group(0))
-    # the errands Buy reads: a bought errand of each shape, a list of items and one item with a
-    # count, read by Errands' own functions (a list-only reader threw on the one-item one, 2026-12-05)
-    lua.execute("local E = { Where = function() return nil end } WC.Errands = E "
-                "local fixtures = { { id = 1, text = 'a list', done = { bought = { items = { 2318, 2319 }, got = { [2318] = true } } } }, "
-                "{ id = 2, text = 'one item', done = { bought = { item = 4234, count = 5, got = 2 } }, press = { label = 'Buy', macro = '/run WCAHBuy(4234, 3)' } }, "
-                "{ id = 4, text = 'post the leather', done = { posted = { item = 2318, count = 4, got = 1 } }, failed = { why = 'house busy', at = 0 }, "
-                "press = { label = 'Post', macro = '/run WCAHPost(2318,3,100,2)' } }, "
-                "{ id = 3, text = 'no purchase', done = { visit = { npc = 5 } } } } function E.List() return fixtures end "
-                "function E.Get(id) for _,e in ipairs(E.List()) do if e.id == id then return e end end end function E.Pressing(e) PRESSING = e.id end")
-    luagame.errands_offers(lua)
-    trade = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Trade.lua"), encoding="utf-8").read()
-    quote = re.search(r"(?ms)^function T\.PostQuote\(.*?^end$", trade).group(0)
-    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "PostModel.lua"), encoding="utf-8").read())
-    lua.execute("""local T = WC.Trade
-        local loc = ItemLocation:CreateFromBagAndSlot(0,1)
-        local posting = WC.PostModel.New({
-            ah = {IsSellItemValid=function() return true end, GetItemCommodityStatus=function() return 2 end,
-                GetAvailablePostCount=function() return 100 end, SupportsCopperValues=function() return true end,
-                CalculateCommodityDeposit=function() return POST_FEE or 23 end, IsThrottledMessageSystemReady=T.Ready,
-                PostCommodity=function(where,len,n,each)
-                    assert(where==loc); PRESSED[#PRESSED+1]="L2318:"..n..":"..each..":"..len
-                end},
-            status={Commodity=2,Item=1}, find=function(item)
-                if item==2318 or item=="L2318" then return loc,{itemID=2318,hyperlink="L2318"} end end,
-            open=function() return OPEN end, gold=GetMoney, coins=tostring, lengths=T.Lengths,
-            fresh=function(id) return T.Fresh(id) end, now=GetTime, serial=function() return 1 end,
-            say=function() end, send=function() end, note=function() end, by=function() return PRESSING end,
-            look=function() error("the commit gesture tried to read") end
-        })
-        T.Post=posting.Press
-    """ + quote)
-    # Market's own reader of a link's version (its bonus IDs), as the game's links are read
-    market = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Market.lua"), encoding="utf-8").read()
-    bonuses = re.search(r"(?ms)^local function bonusesOf\(link\).*?^end$", market)
-    if not bonuses:
-        sys.exit("bonusesOf not found in Market.lua")
-    lua.execute(bonuses.group(0) + " WC.Market.Bonuses = bonusesOf")
-    lua.execute("WC.Market.Version = function(link) return WC.Market.Bonuses(link) or '' end")
-    for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
-                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"), os.path.join(CORE, "Typing.lua"),
-                 os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
-                 os.path.join(BAGS, "AuctionCounter.lua")):
-        lua.execute(open(path, encoding="utf-8").read())
-    # Register the two service indicators (as Market.lua and Mail.lua do in game) so every FIT check
-    # and band check exercises Counter's header with both indicators present
-    lua.execute(r"""
-        WC.Style.HeadIndicator({ key = "house", order = 1, icon = [[Interface\Icons\INV_Hammer_15]],
-            state = function() return WC.Market.Open() ~= nil end })
-        WC.Style.HeadIndicator({ key = "mail", order = 2, icon = [[Interface\Icons\INV_Letter_15]],
-            state = function() return WC.Mail.Open(), (HasNewMail and HasNewMail()) and true or false end })
-    """)
-    lua.execute("PAGE = CreateFrame('Frame') PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
-    lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
+    lua = load()
     o = lua.execute(WALK.replace("\nreturn out", RULE + "\nreturn out"))
     # the window's keys and foot (WindowKeys.lua), the page the window shows
     lua.execute("WC.Window = {} "
-                "WINDOW = { currentTab = 2, pages = { [2] = PAGE } } "
+                "WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE } "
                 "WC.Companion.window = function() return WINDOW end "
                 "WC.Perf = { Wrap = function(_, fn) return fn end } "
                 "function WCAHBuy(id, n) PRESSED[#PRESSED + 1] = ('errand buy %d %d'):format(id, n) end")

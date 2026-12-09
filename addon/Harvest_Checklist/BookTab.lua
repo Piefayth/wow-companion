@@ -855,7 +855,7 @@ UI.press:RegisterForClicks("AnyDown")
 UI.press:SetAttribute("type", "macro")
 UI.press:Hide()
 local function padMacro()
-	if InCombatLockdown() or WC.Mouse() or not bs.page:IsVisible() or not WC.IsFocused(bs.page:GetParent()) then return end
+	if InCombatLockdown() or WC.Mouse() or not WC.IsFocused(bs.page) then return end
 	local it = nav:Top().place.kind ~= "map" and UI.items[UI.stops[UI.padStop()] or 0]
 	return it and it.secure or nil
 end

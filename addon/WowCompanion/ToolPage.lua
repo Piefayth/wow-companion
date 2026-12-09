@@ -96,7 +96,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	local tool = { nav = WC.Nav.New(home), name = name, items = {}, PressOf = pressOf, CantOf = cantOf, IsDim = noStop }
 	tools[name] = tool
 	function tool:PadActive()
-		return not WC.Mouse() and not InCombatLockdown() and p:IsVisible() and WC.IsFocused(p:GetParent())
+		return not WC.Mouse() and not InCombatLockdown() and WC.IsFocused(p)
 	end
 	local BX, BY = S.BLEED_X, S.BLEED_Y
 

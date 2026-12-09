@@ -338,6 +338,24 @@ def gate(lua):
     lua.execute("WC = WC or {} " + block.group(1))
 
 
+def focus_lua():
+    """Engine.lua's WC.IsFocused, the real one, on a stand-in of Blizzard's controls manager with the
+    controller's focus on WINDOW, and the window's well (WELL) a tab's page is placed in, as
+    Window.lua places it: a page's focus is asked of the page, never of a frame a stand-in calls
+    focused whatever it is given (every harness did, and cross on a secure row did nothing in game
+    while the tests passed, 2026-12-09). Lua text, run after the test's CreateFrame and UIParent."""
+    engine = open(os.path.join(ROOT, "addon", "WowCompanion", "Engine.lua"), encoding="utf-8").read()
+    parts = [re.search(r"(?ms)^(\s*)%s.*?^\1end$" % head, engine) for head in
+             (r"local function manager\(\)", r"function WC\.IsFocused\(")]
+    if not all(parts):
+        raise SystemExit("Engine.lua's manager() or WC.IsFocused was not found")
+    return "\n".join([
+        "WINDOW = CreateFrame('Frame', nil, UIParent) WELL = CreateFrame('Frame', nil, WINDOW)",
+        "GamepadMode = { FrameControlsManager = { isUIFocused = true, focusedFrame = WINDOW } }",
+        "InputUtil = { IsGamepadUIEnabled = function() return true end }",
+        "do", parts[0].group(0), parts[1].group(0), "end", ""])
+
+
 def errands_offers(lua):
     """Errands' state and offers (Errands.lua's block between its markers: E.Wanted through
     E.State, with E.Select's reads) loaded as one chunk so sibling functions share the real

@@ -75,11 +75,11 @@ assert(count == beforeFight, "fight interrupted a hold")
 fight = false
 event(button, "PreClick", "LeftButton", true)
 clock = clock + 1
-WC.IsFocused = function() return false end
+GamepadMode.FrameControlsManager.isUIFocused = false
 event(button, "PreClick", "LeftButton", false)
 macro(button, "macrotext")
 assert(count == beforeFight, "focus change spent")
-WC.IsFocused = function() return true end
+GamepadMode.FrameControlsManager.isUIFocused = true
 local menu = PAGE.pad.menu()
 assert(#menu == 1 and menu[1][1] == "Refresh")
 menu[1][2]()
