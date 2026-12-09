@@ -44,10 +44,11 @@
 -- faint light and the tooltip alone. The trail, search, chart, and map own their mouse controls.
 -- Lists that depend on where the player stands are sorted when entered and when popped back to;
 -- while looked at, distances tick in place and rows never move under the cursor: a thing new to
--- the list goes after the rows held. Loading never blocks: Home's status line (a line of its own
--- under the search, there whether or not anything is read) holds a bar saying how far the journal is
--- read, a list shows what has arrived with a last line saying how far, and its order is put right
--- once when everything has arrived, the cursor staying on its thing.
+-- the list goes after the rows held. Loading (the player, 2026-12-09: readiness per thing, the layout
+-- holding still while data arrives): a page draws what it has as soon as its own things are known, and
+-- says what it still waits on in its one status, a bar in the header band where its count stands
+-- otherwise; a list whose order waits on something (the journal, a row's place) shows no rows until it
+-- is known, then its rows in their order, which stay; Home's values are blank until known.
 -- Only Harvest's records and what the game says of a thing (a creature's title, an item's name):
 -- nothing of a database (the player: "leave db out in first pass").
 local C = HarvestChecklist
@@ -73,9 +74,9 @@ local PAD = S.HEAD_PAD -- the trail's words from the header band's left end
 -- Home's tiles: a tile's height, its least width, the gap between tiles (as many across as fit, up
 -- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
 -- the need's name (two lines' room, never cut: a word too long for its tile has a short name, p.short),
--- the nearest's distance at its foot (none while the journal is read: the status line says so)
+-- the nearest's distance at its foot (none until known: the page's status says what it waits on)
 local TILE = { h = 108, min = 92, gap = 8, most = 5, icon = 36 } -- its picture large enough for the bark rim (Style.Icon)
-local STATUS_H = 26 -- Home's status line under the search: the journal's bar while it is read, then what is known
+local STATUS_W = 240 -- the page's one status: its bar in the header band, where its count is once nothing is arriving
 
 local ARROW = C.MapArt.LOOK.arrow
 local REACTION = { "hated", "hostile", "unfriendly", "neutral", "friendly", "honored", "revered", "exalted" }
@@ -804,13 +805,14 @@ local function drawTrail()
 	local startX = PAD + indRoom
 	-- laid out again only when its words, its room or the back button changed: a draw that leaves
 	-- the trail as it was touches none of its frames (the player saw the head stutter)
-	local count = nav:Top().place.kind == "home" and FX.homeKnown
+	local count = UI.waiting and ""
+		or nav:Top().place.kind == "home" and FX.homeKnown
 		or UI.model and nav:Top().place.kind == "list" and (UI.model.right or (UI.model.count and tostring(UI.model.count))) or ""
 	if count ~= UI.countText then
 		UI.countText = count
 		UI.count:SetText(count)
 	end
-	local countW = (count or "") ~= "" and (UI.count:GetStringWidth() + 12) or 0
+	local countW = UI.waiting and (STATUS_W + 12) or (count or "") ~= "" and (UI.count:GetStringWidth() + 12) or 0
 	local backW = UI.back:IsShown() and 24 or 0
 	if backName then
 		UI.measure:SetFontObject(S.FONT.caption)
@@ -1216,9 +1218,7 @@ function UI.paintItem(it, s, nh, nr)
 	if it.heading or it.note then
 		local h = UI.headPool[nh] or makeHead(nh)
 		UI.paintBlock(h, it, s)
-		-- Home's status line: the journal's bar in it while it is read, else its words
-		local bar = it.status and UI.homeLoading
-		h.text:SetText(bar and "" or it.note or it.heading:upper())
+		h.text:SetText(it.note or it.heading:upper())
 		h.text:SetFontObject(it.note and S.FONT.caption or S.FONT.caps)
 		h.text:SetWidth(s.headWidth or 0)
 		h.text:SetPoint("BOTTOMLEFT", 8, 4 + (s.headLift or 0))
@@ -1242,12 +1242,6 @@ function UI.paintItem(it, s, nh, nr)
 		h:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
 		h:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
 		h:Show()
-		if bar then
-			UI.homeBar:ClearAllPoints()
-			UI.homeBar:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 6, y - 4)
-			UI.homeBar:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", -6, y - 4)
-			UI.homeBar:Show()
-		end
 		return
 	end
 	if it.fill then
@@ -1386,7 +1380,6 @@ function UI.paint()
 		end
 	end
 	for j = boxes + 1, #UI.boxes do UI.boxes[j]:Hide() end
-	UI.homeBar:Hide()
 	-- the first slot that may reach the window (slots are in order of their top)
 	local a, z = 1, #slots
 	while a < z do
@@ -1495,7 +1488,7 @@ local function layRows()
 			if tileCol > 0 then y = y + TILE.h + TILE.gap tileCol = 0 end
 			-- a heading that opens the list has nothing over it to stand apart from: its words level
 			-- with the preview's top (at HEAD_H the rows began 23 under the map beside them)
-			s.top, s.h = y, it.tip and UI.tipHigh(it, W) or it.bars and UI.BARS_H or it.status and STATUS_H
+			s.top, s.h = y, it.tip and UI.tipHigh(it, W) or it.bars and UI.BARS_H
 				or UI.headSize(it, s, W, i == 1 and UI.HEAD_OPEN or HEAD_H)
 			y = y + s.h
 		else
@@ -1632,15 +1625,21 @@ local function draw()
 	C.BookDraws = C.BookDraws + 1
 	bs.resolveWanted = true
 	local ent = nav:Top()
+	L.W.at(ent)
 	MK.priceVisit(ent)
 	local model = M.of(ent)
 	UI.model = model
 	UI.items = model.items
-	-- what the page shows is still arriving (its bar, or a list's last line saying so): drawn again
-	-- at each tick until it has
-	UI.arriving = model.waiting or false
-	for _, it in ipairs(model.items) do if it.note and it.key == "note" and it.note:find("^Still") then UI.arriving = true end end
-	if nav:Top().place.kind == "home" and C.BookFinding() then UI.arriving = true end
+	-- the page's one status (L): what it still waits on, its bar in the header band where its count is
+	-- otherwise (a count while its things arrive would say a number not yet known); drawn again at each
+	-- tick until nothing is
+	local words, d, t, said = L.W.state()
+	UI.waiting = words ~= nil
+	if words then UI.status:Set(d, t, ("%s  %s"):format(words, said)) end
+	UI.status:SetShown(UI.waiting)
+	UI.arriving = UI.waiting or model.waiting or false
+	L.W.log(UI.waiting)
+	if WC.StartupMark and not UI.waiting then WC.StartupMark("Shown page settled", ent.place.id) end
 	bs.listDirty = false
 	UI.relay = model.items ~= UI.laid or UI.content:GetWidth() ~= UI.laidW
 	-- rowSaid: what each entry's rows say now in the place shown (the record handler compares what
@@ -1653,19 +1652,6 @@ local function draw()
 	UI.body:ClearAllPoints()
 	UI.body:SetPoint("TOPLEFT", 0, -((model.chips and UI.chipBar:GetHeight() or 0) + 2))
 	UI.body:SetPoint("BOTTOMRIGHT")
-	L.W.log(C.BookFinding())
-	if WC.StartupMark and C.Ready() and not C.BookFinding() then WC.StartupMark("Shown page settled", ent.place.id) end
-	-- the one status (L): a list with nothing yet, the bar; Home, the bar in its status line (drawn
-	-- with the line, UI.paintItem); a list with rows says it on its last line (M.of)
-	local words, d, t, said = L.W.state()
-	if words and model.waiting then
-		UI.bar:Set(d, t, ("%s  %s"):format(words, said))
-		UI.bar:Show()
-	else
-		UI.bar:Hide()
-	end
-	UI.homeLoading = words ~= nil and ent.place.kind == "home"
-	if UI.homeLoading then UI.homeBar:Set(d, t, ("%s  %s"):format(words, said)) end
 	local onMap = ent.place.kind == "map"
 	local onChart = ent.place.kind == "chart"
 	local mode = onMap and "map" or onChart and "chart" or ent.place.kind == "home" and "home" or "list"
@@ -2508,6 +2494,11 @@ local function build(p)
 	UI.count:SetJustifyH("RIGHT")
 	UI.count:SetWordWrap(false)
 	UI.count:SetPoint("RIGHT", UI.trail, "RIGHT", -S.HEAD_END, S.HeadLine(S.SIZE.row))
+	-- the page's one status, in the count's place while the page waits (draw)
+	UI.status = S.Progress(UI.trail)
+	UI.status:SetWidth(STATUS_W)
+	UI.status:SetPoint("RIGHT", UI.trail, "RIGHT", -S.HEAD_END, 0)
+	UI.status:Hide()
 	UI.measure = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.title)
 	UI.measure:Hide()
 	-- the trail's crumbs (Style.Trail): an earlier one pops back to its place, a path's place not on the
@@ -2556,16 +2547,8 @@ local function build(p)
 		f:Hide()
 		UI.facts[i] = f
 	end
-	-- the bar while a list has nothing to show yet, and Home's in its status line (UI.paintItem places it)
-	UI.bar = S.Progress(UI.shift)
-	UI.bar:SetPoint("TOPLEFT", UI.scroll, "TOPLEFT", 10, -60)
-	UI.bar:SetPoint("TOPRIGHT", UI.scroll, "TOPRIGHT", -10, -60)
-	UI.bar:Hide()
 	UI.walkBar = S.Progress(UI.preview) -- the zone's walked share, under Home's map (UI.zoneFacts)
 	UI.walkBar:Hide()
-	UI.homeBar = S.Progress(UI.content)
-	UI.homeBar:SetHeight(STATUS_H - 8)
-	UI.homeBar:Hide()
 	-- an item's prices over time, in the preview's place or across the page (the Chart)
 	UI.chart = WC.Chart(UI.preview)
 	UI.chart:SetPoint("TOPLEFT", 2, -2)
@@ -3038,17 +3021,12 @@ do
 		local heatFirst = bs.frameNo % 2 == 0 and bs.heatJob ~= nil
 		if heatFirst and bs.heatWork() then heated = true end
 		UI.layWork()
-		-- what the shown place waits on first: a reader pending for it (the places' reader is pending
-		-- on every page, its status everyone's, so it waits on the list only for rows awaiting places)
+		-- what the shown place waits on first: a reader pending for it
 		local top = nav:Top()
-		local function waited(r)
-			if r.places then return UI.model and UI.model.needsPlaces or false end
-			return r.pending(top) and true or false
-		end
 		for pass = 1, 2 do
 			for _, r in ipairs(L.R) do
-				if r.work and (pass == 1) == waited(r) and r.work() then
-					if r.places then solved = true else bs.listDirty = true end
+				if r.work and (pass == 1) == (r.pending(top) and true or false) and r.work() then
+					if r == L.places then solved = true else bs.listDirty = true end
 				end
 			end
 		end

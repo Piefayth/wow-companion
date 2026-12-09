@@ -26,17 +26,17 @@ local R = C.Game -- every read of the game's (Game.lua)
 local K = C.Checkpoint
 WC.Saved("Harvest_Checklist", "HarvestChecklistDB")
 if WC and WC.StartupDeclare then
-	WC.StartupDeclare("Journal folded", "Journal kept", "Shown page settled", "Zone places found", "Pack claims ready",
-		"Item and recipe index ready", "Search index built", "Map/index awaiting zone data", "Map and index warm",
+	WC.StartupDeclare("Journal folded", "Journal kept", "Shown page settled", "Pack claims ready", "Zone places found",
+		"Item and recipe index ready", "Search index built", "Compendium awaiting zone data", "Compendium warm",
 		"Search answered", "Walk map complete")
 end
 if WC and WC.StartupWatch then
 	WC.StartupWatch({
 		start = "PLAYER_ENTERING_WORLD",
-		stop = "Map and index warm",
-		cutoff = "Map/index awaiting zone data",
-		label = "World to map/index",
-		cutoffLabel = "World to map/index waiting",
+		stop = "Compendium warm",
+		cutoff = "Compendium awaiting zone data",
+		label = "World to Compendium warm",
+		cutoffLabel = "World to Compendium waiting",
 	})
 end
 
@@ -352,6 +352,7 @@ end)
 -- the strip: when it began and ended, its work, its frames).
 
 local reading, ready
+local keeping -- the checkpoint's writer, while it writes (K.Writer)
 -- what the checkpoint keeps besides the ground, by name: each owner's part (Creatures.lua's places,
 -- BookFind.lua's book), get() giving it as a tree, restore(part) taking it back
 local kept = {}
@@ -469,8 +470,8 @@ function C.Read()
 			if pending and log.chunks > (log.restored or 0) then
 				local root = { whole = whole, visited = visited, points = points, lifted = lifted, clear = clear, scope = scope, held = held }
 				for name, k in pairs(kept) do root[name] = k.get() end
-				keeping, log.kept = true, { began = GetTime(), cut = before }
 				write = K.Writer(root)
+				keeping, log.kept = write, { began = GetTime(), cut = before }
 			end
 			mark("publish")
 			ready = true
@@ -529,9 +530,10 @@ function C.Read()
 	end)
 end
 function C.Ready() return ready end
-local keeping
 -- whether the checkpoint is being written: the book holds still (no claim is applied) till it is
-function C.Keeping() return keeping == true end
+function C.Keeping() return keeping ~= nil end
+-- how far it is written: the root's parts written, of all (nil while none is written)
+function C.KeepProgress() if keeping then return keeping() end end
 -- begun as the world first shows after a login or reload, not at the first look at a tab (the
 -- player, 2026-12-04: the Compendium changed beyond recognition when a read begun at its opening
 -- ended), so a tab is normally ready when opened; the same slices, never in a fight

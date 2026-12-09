@@ -30,9 +30,11 @@ local SPLIT = 512 -- fields a row holds, at most
 local STEP = 256 -- fields walked between looks at the clock
 
 -- A writer of the tree root, a slice at a time: job(expired) gives true, { pages = { page, ... }, nodes }
--- when done. Nothing of it may change until it is done.
+-- when done; job() alone how far it is: the root's parts written of those it has (each written whole
+-- before the next: the stack is last in, first out). Nothing of it may change until it is done.
 function K.Writer(root)
 	local spent, steps = nil, 0
+	local parts, least -- the root's own nodes, and the fewest nodes waiting since they were all met
 	local function pause()
 		steps = steps + 1
 		if steps >= STEP then
@@ -69,6 +71,7 @@ function K.Writer(root)
 		-- nodes waiting: { table, id, holder's id, key }, the last first
 		local stack, nodes = { { root, 1, 0, false } }, 1
 		while #stack > 0 do
+			if parts then least = math.min(least, #stack) end
 			local t, id, holder, key = unpack(table.remove(stack))
 			local fields, n, first = {}, 0, true
 			for k, v in pairs(t) do
@@ -87,12 +90,18 @@ function K.Writer(root)
 				end
 			end
 			if first or next(fields) ~= nil then row(first and { id, holder, key, fields } or { id, 0, false, fields }, n) end
+			if not parts then parts, least = #stack, #stack end
 		end
 		if rowsN > 0 then out.pages[#out.pages + 1] = R.Pack(rows) end
 		out.nodes = nodes
 		return out
 	end)
 	return function(expired)
+		if not expired then
+			if not parts then return 0, 1 end
+			if coroutine.status(job) == "dead" then return parts, parts end
+			return parts - least, parts
+		end
 		spent = expired
 		local ok, out = coroutine.resume(job)
 		if not ok then error(out, 0) end
