@@ -2988,19 +2988,25 @@ local function click(key, button)
 	row.scripts.OnMouseDown(row, button or "LeftButton")
 	row.scripts.OnClick(row, button or "LeftButton")
 end
--- A hover is visual, including after refresh. It cannot select, navigate, or submit.
-local function probe(key, lit)
+-- A hover is visual, including after refresh. It cannot select, navigate, or submit. A thing under
+-- the pointer takes only the faint light (Style.RowHover), never the lamp (the player, 2026-12-08); a
+-- door or a command takes the lamp and the pane is its own, never the faint light: it is a button, not
+-- a thing to select (the player, 2026-12-09)
+local function probe(key)
 	tool:Draw()
 	local r = assert(tool.list:RowOf(key), key)
 	local chosen, place, n = tool.chosen, tool:Top(), #PRESSED
-	HOVER = r; tool:Draw()
+	local button = r.entry.kind == "door" or r.entry.kind == "command"
+	HOVER_ROW(tool, r, true)
 	for _, v in pairs(tool.list.painted) do
-		-- hover takes only the faint light (Style.RowHover), never the lamp (the player, 2026-12-08)
-		assert(v.hoverLight and (not v.chosen or v.entry.key == chosen), "wrong lamp: " .. key)
+		assert(v.hoverLight and (not v.chosen or v.entry.key == chosen or button and v == r), "wrong lamp: " .. key)
 	end
-	assert(r.hoverLight:IsShown() == lit, "hover light: " .. key)
-	HOVER = nil; r.scripts.OnLeave(r)
+	assert(r.hoverLight:IsShown() == not button, "hover light: " .. key)
+	assert(r.chosen == (button or chosen == key), "lamp: " .. key)
+	assert(tool.hoverKey == (button and key or nil), "pane: " .. key)
+	HOVER_ROW(tool, r, false)
 	assert(chosen == tool.chosen and place == tool:Top() and n == #PRESSED, key)
+	assert(r.chosen == (chosen == key), "lamp left: " .. key)
 end
 -- every row of the place clicked: what it pressed (a door is entered and left again)
 local function clickEvery()
@@ -3028,9 +3034,9 @@ PLAN = {
 -- a door clicked is entered
 tool:Home()
 assert(#parts() == 0, "pad keys said with the mouse")
-for _, key in ipairs({ "selling", "yours", "bids", "buying", "inbox", "errands" }) do probe(key, true) end
+for _, key in ipairs({ "scan", "selling", "yours", "bids", "buying", "inbox", "errands" }) do probe(key) end
 OPEN_BIDS = { { auction = 888, id = 4234, total = 15, at = NOW, house = "Horde" } }
-click("bids"); probe("bid:888", true); tool:Pop(); OPEN_BIDS = nil
+click("bids"); probe("bid:888"); tool:Pop(); OPEN_BIDS = nil
 click("selling")
 out.door = tool:Top().id
 -- a kind is a thing: a click selects it and its post is set in the panel beside it, no Open (the
@@ -3226,7 +3232,7 @@ LISTINGS = { { auction = 7, id = 4234, units = 20, each = 185, deposit = 6, stat
 	{ auction = 8, id = 4234, units = 20, each = 185, status = "active", left = 7000 } }
 tool:Home(); click("yours")
 local n0 = #PRESSED
-probe("auction:7", true)
+probe("auction:7")
 out.yours_clicks = clickEvery()
 click("auction:7")
 out.yours_head = heads()
@@ -3264,7 +3270,7 @@ LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionI
 	{ each = 110, units = 1, auctionID = 502, link = "cinch-bear", left = 2 }, { each = 130, units = 1, auctionID = 503, link = "cinch-owl", left = 2, mine = true } } }
 tool:Home()
 tool:Push(WC.AuctionBuying.BuyPlace(9999))
-probe("listing:502", true); probe("listing:503", true)
+probe("listing:502"); probe("listing:503")
 local beforeGear = #PRESSED
 click("listing:501")
 click("listing:502")
@@ -3334,7 +3340,7 @@ assert(#menu == 1 and menu[1][1] == "Refresh" and not PAGE.pad.squareLabel())
 act(scan)
 assert(#PRESSED == b4 + 1 and PRESSED_IN[#PRESSED_IN] and #parts() == 0, "one click on Scan must scan")
 click("errands")
-probe("errand:2", true)
+probe("errand:2")
 PRESSING = nil
 b4 = #PRESSED
 click("errand:2")

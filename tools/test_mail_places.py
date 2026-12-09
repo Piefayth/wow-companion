@@ -153,6 +153,7 @@ do
 end
 do
 	local was=WC.Mouse; WC.Mouse=function() return true end
+	tool:Draw()
 	local chosen=tool.chosen
 	local b=assert(tool.list:RowOf("mail:6:Bank Alt:gold")); HOVER=b; if b.scripts.OnEnter then b.scripts.OnEnter(b) end; tool:Draw()
 	-- hover takes the faint light alone (Style.RowHover), never the lamp or the selection (2026-12-08)

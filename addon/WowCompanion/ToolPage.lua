@@ -1,6 +1,8 @@
 -- Counter and Errands use one list, one selected key per place and one visible stop for
--- Blizzard's cursor. A door enters, a thing selects, a field edits and a command acts.
--- Rows without an input kind are facts. A thing stays readable while its action is unavailable.
+-- Blizzard's cursor. Every row declares its kind: a door enters, a thing selects, a field edits and
+-- a command acts; a row without one is a fact. A thing stays readable while its action is unavailable.
+-- With the mouse only a thing is selected (a click, and it stays lit); a door or a command is lit
+-- while the pointer is on it, the pane showing what it holds, and one click goes in or acts.
 -- WC.ToolPage(page, home, name, messages, events) builds the tab. Each place supplies items,
 -- a panel and optional page verbs. Style.List paints the visible rows. ToolMouse lays the
 -- mouse controls. Controller cross reads the selected row's press or destination. Protected
@@ -45,6 +47,8 @@ local function isDim(it)
 	return it.kind ~= "thing" and (it.dim or cantOf(it) ~= nil or (it.kind == "command" and (it.wait or not it.press))) or false
 end
 local function noStop(it) return not it.kind or isDim(it) end
+-- the rows the mouse lights while the pointer is on them, never selected: a door, a command
+local function pointerLit(it) return it.kind == "door" or it.kind == "command" end
 local held = S.Held -- a hold held its time, what it acts on ready
 -- seconds cross is held for a press that spends or undoes at the house: a buy, an errand's buy, a
 -- cancel (the player: the cancel 2026-12-05, every buy 2026-12-06: never a tap)
@@ -623,7 +627,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	local function choose(item)
 		if noStop(item) then return end
 		if WC.Mouse() then
-			if item.kind == "field" then return end
+			if item.kind ~= "thing" then return end -- a field is clicked in its control, a door or command acts
 			-- each click a selection anew (tool.selection): a panel that holds what it was given at the
 			-- click (a letter's envelope) takes it again
 			tool.selection = (tool.selection or 0) + 1
@@ -706,15 +710,35 @@ function WC.ToolPage(p, home, name, messages, events)
 	local function chevron(it)
 		return it.kind == "door" and not it.slab
 	end
-	-- A row's lamp: the controller's cursor, or the mouse's selection. A grid of slots or a field is
-	-- lit by its own parts: no lamp, and no hover light either.
+	-- the door or command under the pointer (tool.hover, its row), with the mouse
+	local function pointed()
+		local row = tool.hover
+		local it = row and row.entry
+		return it and WC.Mouse() and pointerLit(it) and not noStop(it) and row:IsVisible() and it or nil
+	end
+	-- the key of the list's door or command under the pointer (a form's rows are lit, never shown)
+	function tool:Pointed()
+		local it = pointed()
+		return it and list:RowOf(it.key) == self.hover and it.key or nil
+	end
+	-- the pointer come onto a row or gone from it: a door or command it lights or leaves drawn anew
+	function tool:Hover(row, on)
+		local was = pointed()
+		if on then self.hover = row elseif self.hover == row then self.hover = nil end
+		if pointed() ~= was then self:Later() end
+	end
+	-- A row's lamp: the controller's cursor; with the mouse, the selected thing's, or the door or
+	-- command under the pointer (the lamp, never the faint hover: a door is no thing to select). A grid
+	-- of slots or a field is lit by its own parts: no lamp, and no hover light either.
 	local function lampRow(row, it, i, selected)
 		local dim = isDim(it)
+		local mouse = WC.Mouse()
 		local field = (it.slots or it.money or it.number) and true or false
-		row:SetChosen(not dim and i == selected and (not field or not WC.Mouse()))
+		local lit = i == selected and not (field and mouse) or mouse and row == tool.hover and pointerLit(it)
+		row:SetChosen(not dim and lit)
 		-- the light as the row now stands, at every paint (cheap; a row made before a change of input
 		-- is right at its next paint whatever told it)
-		row.noHover = field
+		row.noHover = field or pointerLit(it)
 		S.HoverRefresh(row)
 	end
 	-- a row given the content of item i as it comes into view (Style.List paints only those)
@@ -767,8 +791,14 @@ function WC.ToolPage(p, home, name, messages, events)
 		row.inline = it.inline
 		if not row.tipHooked then
 			row.tipHooked = true
-			row:HookScript("OnEnter", tip)
-			row:HookScript("OnLeave", function(r) if WC.Mouse() and GameTooltip:IsOwned(r) then GameTooltip:Hide() end end)
+			row:HookScript("OnEnter", function(r)
+				tip(r)
+				tool:Hover(r, true)
+			end)
+			row:HookScript("OnLeave", function(r)
+				if WC.Mouse() and GameTooltip:IsOwned(r) then GameTooltip:Hide() end
+				tool:Hover(r, false)
+			end)
 		end
 	end
 	local function fillRow(row, it, i)
@@ -908,6 +938,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- never painted again, so nothing asked it, 2026-12-06)
 		local owner = tipRow()
 		if owner and not list:Seen(owner) then GameTooltip:Hide() end
+		-- the scroll moved another row under a still pointer: the pane shows that one's
+		if tool:Pointed() ~= tool.hoverKey then tool:Later() end
 		aim()
 	end
 	local overflow
@@ -953,6 +985,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		self.chosen, self.confirming, self.formFocus = nil, nil, nil
 		list:Reset()
 		if place.enter then place.enter(self) end
+		-- the row the controller's cursor starts on (place.cursor); the mouse selects nothing until a click
+		if place.cursor and not WC.Mouse() then self.chosen = place.cursor(self) end
 		self:Draw()
 		if WC.Mouse() then scroll:SetVerticalScroll(0) end
 	end
@@ -1242,8 +1276,13 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- a place entered afresh opens on its first usable row with work behind it (a press, a door,
 		-- or a choice the d-pad changes), else its first usable row; never a dim row. A row under the
 		-- cursor that becomes dim moves the cursor to the nearest usable row; with none, chosen is nil
-		-- and Blizzard's controller cursor stays safely on `scroll`.
-		local function usable(i) return not noStop(items[i]) end
+		-- and Blizzard's controller cursor stays safely on `scroll`. A door or command the cursor stood
+		-- on is no selection of the mouse's.
+		local function usable(i) return not noStop(items[i]) and not (mouse and pointerLit(items[i])) end
+		if mouse and self.chosen ~= nil then
+			local i = list:Find(items, self.chosen)
+			if i and pointerLit(items[i]) then self.chosen = nil end
+		end
 		local at
 		if not mouse or self.chosen ~= nil then at = list:Pick(items, self.chosen, usable) end
 		self.chosen = at and items[at].key or nil
@@ -1286,8 +1325,11 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 		self:ShowChart(false)
 		self.linesTop = nil
-		-- the reason for the chosen row: the cursor's, or the mouse's selection
-		local shown = at and items[at] or nil
+		-- the reason for the chosen row: the cursor's; with the mouse, the door or command under the
+		-- pointer, else the selected thing
+		self.hoverKey = self:Pointed()
+		local overAt = self.hoverKey and list:Find(items, self.hoverKey)
+		local shown = overAt and items[overAt] or at and items[at] or nil
 		-- its item: the row's, else the place's own; its lines read once, before the panel is laid
 		local item = shown and shown.tip or place.tip and place.tip(self) or nil
 		self.itemTip = self.layout ~= "full" and item or nil

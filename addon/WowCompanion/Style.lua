@@ -589,8 +589,9 @@ end
 -- whether a button's hover light shows: with the mouse, on a button that responds and takes one
 local function lightOn(owner) return WC.Mouse() and not owner.inert and not owner.noHover end
 -- A list row's hover with the mouse: Blizzard's model (the player, 2026-12-08): a click selects a
--- row and the selection keeps the strong lit art (the lamp) while the pointer is elsewhere; another
--- row under the pointer is only lit faintly. The lamp under the pointer read as a yellow ("piss
+-- thing and the selection keeps the strong lit art (the lamp) while the pointer is elsewhere; another
+-- thing under the pointer is only lit faintly (a door or a command under it takes the lamp: its
+-- caller sets noHover, ToolPage.lua). The lamp under the pointer read as a yellow ("piss
 -- colour"). This is Blizzard's own row highlight (the auction house's item list:
 -- auctionhouse-ui-row-highlight, additive; the chat options' list highlight where the atlas is
 -- missing) tinted the window's washed bronze at a low strength, in the HIGHLIGHT layer the game draws
@@ -1928,7 +1929,8 @@ end
 -- the d-pad walks the slots, ToolPage's item.grid). Style.SlotGrid(parent) -> grid; grid:Set(items,
 -- active) (items: { { icon, count } or false, ... }, active the slot lit or nil); grid.onCell(i) at a
 -- click on slot i, a drag begun from it or a drop on it (Blizzard's slot takes all three as its click;
--- none while the row is dim: grid.inert);
+-- none while the row is dim, grid.inert, nor without the mouse); grid.token(i) the terms a click
+-- began on, nil while the slot takes none (read again as it ends: a click whose terms changed does nothing);
 -- grid.aLine how many it lays to a line; Style.SlotGridHeight(n, width) its height for
 -- n slots in width.
 local SLOT, SLOT_GAP, SLOT_PAD, SLOTS_A_LINE = 36, 5, 6, 7
@@ -1967,7 +1969,7 @@ function Style.SlotGrid(parent)
 		c.lit:SetBlendMode("ADD")
 		c.lit:SetAllPoints()
 		local function token()
-			return grid.token and not grid.inert and c:IsVisible() and grid.token(i) or nil
+			return grid.token and not grid.inert and WC.Mouse() and c:IsVisible() and grid.token(i) or nil
 		end
 		local function disarm() c.down, c.drop = nil, nil end
 		c:SetScript("OnEnter", function() c.drop = token(); light(c, i, true) end)
@@ -2465,6 +2467,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- list:Reset() forgets the position: a new place starts at its first usable row.
 	function list:Find(entries, key)
 		local n = #entries
+		if n == 0 then return nil end
 		local from = math.min(n, self.pickAt or 1)
 		for d = 0, n do
 			local a, b = from + d, from - d

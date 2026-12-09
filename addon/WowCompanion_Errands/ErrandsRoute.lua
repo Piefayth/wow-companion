@@ -210,12 +210,10 @@ end
 local spine = { joints = {}, runs = {} }
 local function planPlace(plan)
 	local place = { id = "plan:" .. plan, title = plan, planName = plan, indent = SPINE, empty = "All done" }
-	-- going in: the controller's cursor on the step headed to (done steps are stops too); the mouse
-	-- selects nothing until a click
-	function place.enter(t)
-		if WC.Mouse() then return end
+	-- going in: the controller's cursor on the step headed to (done steps are stops too)
+	function place.cursor()
 		local cur = E.CurrentStep(plan)
-		if cur then t.chosen = "step:" .. cur.id end
+		return cur and "step:" .. cur.id or nil
 	end
 	function place.verbs() return { trackerVerb() } end
 	function place.head() return stopsDone(stopsOf(plan)) end
@@ -295,7 +293,7 @@ local function planPlace(plan)
 			lines[#lines + 1] = { text = "Away", value = away(s.steps[1]) }
 			lines[#lines + 1] = open == 0 and { text = "Done" } or { text = "To do", value = tostring(open) }
 		end
-		if WC.Mouse() and item and item.e.note then lines[#lines + 1] = { text = item.e.note, wrap = true } end
+		if item and item.e.note then lines[#lines + 1] = { text = item.e.note, wrap = true } end
 		t:Lines(lines)
 	end
 	return place

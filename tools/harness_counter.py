@@ -37,7 +37,18 @@ function CHECK_ROW_INPUT(tool, pad)
 	WC.Mouse = function() return true end
 	tool:Draw()
 	local row = assert(tool.list:RowOf(key), key)
-	assert(tool.chosen == key and row.entry.kind == it.kind, "input changed selection: " .. key)
+	assert(row.entry.kind == it.kind, "input changed the row: " .. key)
+	if it.kind == "thing" or it.kind == "field" then
+		assert(tool.chosen == key, "input changed selection: " .. key)
+	else
+		-- a door or a command is no selection of the mouse's: unlit until the pointer is on it, then lit
+		-- with the pane its own
+		assert(tool.chosen == nil and not row.chosen, "the mouse selected a " .. it.kind .. ": " .. key)
+		HOVER_ROW(tool, row, true)
+		assert(row.chosen and tool.hoverKey == key and tool.chosen == nil, "pointer on " .. key .. " not lit and shown")
+		HOVER_ROW(tool, row, false)
+		assert(not row.chosen and tool.hoverKey == nil, "pointer off " .. key .. " still lit")
+	end
 	if it.kind == "thing" then
 		assert(not (row.surface and row.surface:IsVisible()), "secure surface on thing: " .. key)
 		local labels = {}
@@ -60,6 +71,17 @@ function CHECK_ROW_INPUT(tool, pad)
 	assert(#more == #names, "menu length: " .. key)
 	for i, v in ipairs(more) do assert(v[1] == names[i], key .. " missing " .. v[1]) end
 	WC.Mouse = mode
+	tool.chosen = key
+	tool:Draw()
+end
+-- the pointer onto a row of the page, or off it, as the game tells it: the row's (or the secure surface
+-- over it) OnEnter or OnLeave, then the draw the page asked for
+function HOVER_ROW(tool, row, on)
+	local b = row.surface and row.surface:IsVisible() and row.surface or row
+	HOVER = on and b or nil
+	local event = on and "OnEnter" or "OnLeave"
+	if b.scripts[event] then b.scripts[event](b) end
+	for _, h in ipairs(b.hooks[event] or {}) do h(b) end
 	tool:Draw()
 end
 local Region = {}

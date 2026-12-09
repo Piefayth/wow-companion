@@ -460,7 +460,7 @@ function sendPlace.items(t)
 		cant = select(2, WC.Mail.CanClick()),
 		-- a click or a drop on a slot is its press, as on Blizzard's (the row dim: its slots take no mouse)
 		slots = { items = items, active = slotAt, token = function(i)
-			if t:Top() ~= sendPlace or WC.Mail.draft ~= d or not WC.Mouse() or not WC.Mail.CanClick() then return end
+			if t:Top() ~= sendPlace or WC.Mail.draft ~= d or not WC.Mail.CanClick() then return end
 			local now
 			for _, it in ipairs(WC.Mail.Attached()) do if it.slot == i then now = it break end end
 			local at = attachmentKey(now)

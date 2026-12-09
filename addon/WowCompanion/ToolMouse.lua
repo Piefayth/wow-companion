@@ -1,6 +1,7 @@
--- Mouse controls for a tool page. A door opens on click. A thing selects on click and
--- shows its named actions at the foot of its pane. Fields edit in place. A command acts
--- from its row. Page verbs appear in the header and the context menu.
+-- Mouse controls for a tool page. A door or a command is lit while the pointer is on it, its pane
+-- shown, and one click goes in or acts; neither is ever selected. A thing selects on click, stays
+-- lit and shows its named actions at the foot of its pane. Fields edit in place. Page verbs appear
+-- in the header and the context menu.
 -- A secure button sits over each protected action. It checks the visible target and
 -- its terms on release and clears its macro immediately after the click.
 local S = WC.Style
@@ -17,8 +18,10 @@ local function macroSurface(tool, marker, viewport)
 		clip:EnableMouse(false)
 		local b = WC.ChildFrame("Button", clip, true, nil, "SecureActionButtonTemplate,SecureHandlerStateTemplate")
 		if marker.entry then
-			S.RowHover(b)
+			-- over a command's row: the row's lamp is its light while the pointer is on it (ToolPage)
 			S.RowPressed(b)
+			b:HookScript("OnEnter", function() tool:Hover(marker, true) end)
+			b:HookScript("OnLeave", function() tool:Hover(marker, false) end)
 			b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 			b:EnableMouseWheel(true)
 			b:SetScript("OnMouseWheel", function(_, delta) viewport:GetScript("OnMouseWheel")(viewport, delta) end)
@@ -357,12 +360,13 @@ function WC.ToolMouse(tool, p)
 		return verbs
 	end
 
-	-- a right click on a thing (already selected and drawn): its verbs that do not spend, as a menu
+	-- a right click on a row (a thing already selected and drawn; a door or command never selected):
+	-- its verbs that do not spend, then the page's, as a menu
 	function tool:VerbMenu(it, owner)
 		if not owner then return end
 		local function current()
-			local selected = self:Chosen()
-			return self:More(selected and selected.key == it.key and selected or nil)
+			local now = it.kind == "thing" and self:Chosen() or owner.entry
+			return self:More(now and now.key == it.key and now or nil)
 		end
 		local entries = current()
 		if #entries == 0 then return end

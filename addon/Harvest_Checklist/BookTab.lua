@@ -35,9 +35,11 @@
 -- The page holds one Blizzard cursor stop. Up and down walk its rows. Left and right
 -- walk tiles, change a filter or switch the preview. Cross acts or enters, circle goes
 -- back, square guides and triangle opens More.
--- With the mouse a door opens on one click. A record selects on one click and opens on
--- two. Its preview offers Open, Guide me and Show on map where available. Right-click
--- opens More. Hover shows the tooltip and leaves the selection in place.
+-- With the mouse a door, a tile or a command is lit while the pointer is on it, the preview
+-- showing it, and one click goes in or acts; it is never selected. A record selects on one
+-- click, stays lit and opens on two. Its preview offers Open, Guide me and Show on map where
+-- available. Right-click opens More. A record under the pointer shows its tooltip and leaves the
+-- selection in place.
 -- Lists that depend on where the player stands are sorted when entered and when popped back to;
 -- while looked at, distances tick in place and rows never move under the cursor: a thing new to
 -- the list goes after the rows held. Loading (the player, 2026-12-09: readiness per thing, the layout
@@ -476,7 +478,7 @@ end
 local function previewContents()
 	UI.previewSubject = nil
 	UI.hidePeek()
-	local it = UI.items[UI.stops[UI.sel] or 0]
+	local it = UI.items[UI.stops[UI.shownStop()] or 0]
 	local top = nav:Top()
 	-- Preview the same recipe from its profession, search, or an item's recipe links.
 	local spell = it and it.go and it.go.key and tonumber(it.go.key:match("^recipe:(%d+)$"))
@@ -1353,7 +1355,7 @@ function UI.paintItem(it, s, nh, nr)
 		b.noHover = still
 		S.HoverRefresh(b)
 	end
-	UI.setLit(b, s.stop and s.stop == UI.sel)
+	UI.setLit(b, s.stop and (s.stop == UI.sel or s.stop == UI.overStop()))
 	b:Show()
 	if s.stop then UI.painted[s.stop] = b end
 end
@@ -1713,7 +1715,9 @@ local function draw()
 				if model.items[idx].key == ent.cursor then want = i break end
 			end
 		end
-		if ent.cursor or visibleSlot(UI.slotOf[want], UI.restoreScroll or UI.vscroll) then
+		-- the mouse's selection is a record clicked, never a door the cursor stood on
+		if (ent.cursor or visibleSlot(UI.slotOf[want], UI.restoreScroll or UI.vscroll))
+			and (not mouse or UI.selects(model.items[UI.stops[want]])) then
 			UI.sel = want
 			ent.row, ent.cursor = want, model.items[UI.stops[want]].key
 		end
@@ -1721,8 +1725,8 @@ local function draw()
 	local pointed = UI.pointerRow()
 	UI.hoverAt = pointed and pointed.stop
 	ent.taken = nil
-	local lit = UI.sel
-	for stop, b in pairs(UI.painted) do UI.setLit(b, stop == lit) end
+	local lit, over = UI.sel, UI.overStop()
+	for stop, b in pairs(UI.painted) do UI.setLit(b, stop == lit or stop == over) end
 	if UI.restoreScroll then
 		UI.setScroll(UI.restoreScroll)
 		UI.restoreScroll = nil
@@ -1823,11 +1827,29 @@ function UI.rowTip(row)
 	else GameTooltip:SetHyperlink(("quest:%d"):format(id)) end
 	GameTooltip:Show()
 end
--- The row under the pointer: its tooltip and its faint hover light (Style.RowHover) alone; the lamp
--- and the preview stay the selection's.
+-- With the mouse, a row whose click goes in or acts (a door, a tile, a command; never the search
+-- field, whose rim is its light) takes the lamp while the pointer is on it, and the preview is its
+-- own; only a record is selected.
+function UI.pointerLit(it) return it and WC.Mouse() and not it.box and not UI.selects(it) or false end
+-- the stop under the pointer that the lamp and the preview show, if it is such a row
+function UI.overStop()
+	local i = UI.hoverAt
+	return i and UI.pointerLit(UI.items[UI.stops[i] or 0]) and i or nil
+end
+-- the stop the preview shows: the door or command under the pointer, else the selection
+function UI.shownStop() return UI.overStop() or UI.sel end
+-- The row under the pointer: its tooltip; a record only the faint hover light (Style.RowHover), a door
+-- or command the lamp and the preview.
 function UI.hover(i)
 	UI.rowTip(rowOf(i))
+	local was = UI.overStop()
 	UI.hoverAt = i
+	local now = UI.overStop()
+	if now == was then return end
+	local left, came = rowOf(was), rowOf(now)
+	if left then UI.setLit(left, was == UI.sel) end
+	if came then UI.setLit(came, true) end
+	drawPreview()
 end
 -- A record opens from its preview. A door or a row with its own command acts on one click.
 function UI.selects(it)
@@ -2199,7 +2221,7 @@ end
 function UI.rowMenu(b)
 	local it, ent = b.item, nav:Top()
 	if not it then return end
-	if b.stop and b.stop ~= UI.sel then UI.choose(b.stop) end
+	if b.stop and b.stop ~= UI.sel and UI.selects(it) then UI.choose(b.stop) end
 	local key, map, id = it.key, it.map or it.zone, it.e and keyOf(it.e)
 	local function current()
 		local r = b.item
@@ -2216,7 +2238,8 @@ function UI.layVerbs()
 	if not UI.verbDock then return end
 	local dock = UI.verbDock
 	local kind = nav:Top().place.kind
-	local stop = UI.sel
+	-- a door or command under the pointer is shown with none: its click is its act
+	local stop = not UI.overStop() and UI.sel
 	local it = WC.Mouse() and kind ~= "map" and kind ~= "chart" and stop and UI.items[UI.stops[stop] or 0]
 	local verbs = {}
 	if it then
@@ -2276,8 +2299,9 @@ function UI.pageMap()
 end
 function UI.updatePreviewTools()
 	local kind = nav:Top().place.kind
-	-- The preview is the selection's, never the hovered row's, so its tools stay while
-	-- the pointer crosses the list on its way to them (they hid on every hover before 2026-12-08).
+	-- The preview is the selection's, never a record's merely under the pointer, so its tools stay
+	-- while the pointer crosses the records on its way to them (they hid on every hover before
+	-- 2026-12-08); a door or command under the pointer shows its own.
 	local show = WC.Mouse() and kind ~= "map" and kind ~= "chart"
 	UI.previewTools:SetShown(show and UI.homeRoom)
 	local map = show and UI.pageMap()

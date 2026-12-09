@@ -28,7 +28,9 @@ item.
 
 **Each row is one of four kinds, and its kind decides its click.**
 
-- **Door**: a place you go into, marked by a chevron. Cross or one click goes in.
+- **Door**: a place you go into, marked by a chevron. Cross or one click goes in. With the mouse
+  the pointer on it lights it as the cursor does and the pane shows what is behind it; it is
+  never selected.
 - **Thing**: something with details and verbs, such as an item to sell, a listing, a letter,
   an errand or a creature. With the controller you select it by arriving on it. With the mouse a
   click selects it, and a click on a row never acts.
@@ -36,7 +38,8 @@ item.
   controller, left and right change it and cross types it. With the mouse you click or scroll
   the control itself.
 - **Command**: an act of the page itself, such as Scan, Take all, Post or Buy. Cross or one
-  click does it.
+  click does it. With the mouse it is lit and shown under the pointer as a door is, never
+  selected.
 
 **A thing's verbs are one ordered list, and both modes read it.** The first verb is cross's,
 the second is square's when the page has one, and the rest are triangle's. With the mouse, the
