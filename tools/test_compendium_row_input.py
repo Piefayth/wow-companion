@@ -78,8 +78,10 @@ for _,r in pairs(u.painted) do
 end
 assert(field and tile)
 assert(field.noHover, "the search field lights under the pointer (its rim is its light)")
-enter(field); enter(tile); assert(not (tile.ember and tile.ember[1]:IsShown()), "hover lit a tile as a selection")
-leave(tile); enter(tile)
+-- a tile is a door: the pointer on it lights it with its own lamp (Ember) and the preview is its own,
+-- never a selection (the player, 2026-12-09)
+enter(field); enter(tile); assert(tile.isLit and u.sel ~= tile.stop and u.shownStop() == tile.stop, "the pointer on a tile does not light it")
+leave(tile); assert(not tile.isLit, "a tile stays lit with the pointer gone"); enter(tile)
 local owner,tip,orig= nil,nil,tile.item.link
 GameTooltip.SetOwner=function(_,r) owner=r end
 GameTooltip.IsOwned=function(_,r) return owner==r end

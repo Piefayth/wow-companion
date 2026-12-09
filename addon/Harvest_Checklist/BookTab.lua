@@ -1715,9 +1715,9 @@ local function draw()
 				if model.items[idx].key == ent.cursor then want = i break end
 			end
 		end
-		-- the mouse's selection is a record clicked, never a door the cursor stood on
+		-- the mouse's selection is never a door, tile or command the cursor stood on
 		if (ent.cursor or visibleSlot(UI.slotOf[want], UI.restoreScroll or UI.vscroll))
-			and (not mouse or UI.selects(model.items[UI.stops[want]])) then
+			and not UI.pointerLit(model.items[UI.stops[want]]) then
 			UI.sel = want
 			ent.row, ent.cursor = want, model.items[UI.stops[want]].key
 		end
