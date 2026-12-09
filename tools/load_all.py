@@ -663,7 +663,8 @@ def main():
             # a job over 8 ms said by where it was made
             lua.execute("""
                 local add, wrapped = WC.Background, {}
-                WC.Background = function(job)
+                BGMS = {}
+                WC.Background = function(job, ...)
                     local w = wrapped[job]
                     if not w then
                         local at = debug.getinfo(job, "S")
@@ -672,13 +673,14 @@ def main():
                             local t = CPU_MS()
                             local done = job(stop)
                             local ms = CPU_MS() - t
+                            BGMS[where] = (BGMS[where] or 0) + ms
                             if COUNTING and ms > 8 then SLOW[#SLOW + 1] = { what = "background job " .. where, ms = ms, top = {}, frame = FRAMENO } end
                             if done then wrapped[job] = nil end
                             return done
                         end
                         wrapped[job] = w
                     end
-                    return add(w)
+                    return add(w, ...)
                 end""")
         t += fire("ADDON_LOADED", name)
         return t
@@ -862,6 +864,9 @@ def main():
         if not l then return '' end
         return ('the Compendium\\'s work: claims %.0f ms, the item and recipe names %.0f ms, the entries indexed %.0f ms'):format(
             l.claimsMS or 0, l.namesMS or 0, l.entriesMS or 0) end)()"""))
+    print("the background's jobs, their work in all, by where each was made:")
+    for where, ms in sorted(g.BGMS.items(), key=lambda kv: -kv[1])[:8]:
+        print(f"  {ms:8.0f} ms  {where}")
     print(f"the client's encoding and decoding, all the run (here in Lua, not ours): {g.ENCODING_MS:.0f} ms")
     print("the longest single steps:")
     for ms, what in sorted(times, reverse=True)[:12]:

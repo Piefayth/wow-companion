@@ -361,6 +361,13 @@ local holding = {}
 -- first, at once, and held no longer
 local kept = {}
 function C.Kept(name, get, restore, waited) kept[name] = { get = get, restore = restore, waited = waited } end
+-- whether a waited part is still unwritten
+local function waitedOn()
+	for name in pairs(holding) do
+		if kept[name].waited then return true end
+	end
+	return false
+end
 -- The rest of the checkpoint is the lowest of the background's work (the player, 2026-12-09: rewriting it
 -- ahead of what the page shows was a priority inversion): written once settled() (BookFind.lua: what the
 -- page shown and the player's zone wait on is done), while the live records wait (pending)
@@ -487,7 +494,7 @@ function C.Read()
 				for _, part in ipairs(rest) do parts[#parts + 1] = part end
 				write = K.Writer({ scope = scope }, parts, function(name)
 					holding[name] = nil
-					tell() -- what waited on the part waits no more (BookFind wakes on it)
+					if kept[name] and kept[name].waited then tell() end -- what waited on it waits no more (BookFind wakes on it)
 				end)
 				keeping, log.kept = write, { began = GetTime(), cut = before }
 			end
@@ -498,9 +505,7 @@ function C.Read()
 		end
 		if write then
 			-- a waited part held is written at once; the rest waits for settled()
-			local waited = false
-			for name in pairs(holding) do waited = waited or kept[name].waited end
-			if not waited and not settled() then
+			if not waitedOn() and not settled() then
 				mark("checkpoint waits")
 				return false
 			end
@@ -532,7 +537,10 @@ function C.Read()
 	mark(nil)
 	log.work = since-epoch
 	local resumePhase = "dispatch"
-	WC.Background(function(stop)
+	-- the read is the player's direction (WC.Background's first use of the slice) while what the
+	-- Compendium shows waits on it: until the journal is folded, and while a waited part is unwritten
+	local job
+	job = function(stop)
 		local start = debugprofilestop()
 		-- Attribute the gap to the suspended phase, not to CPU inside it.
 		local gap = start-since
@@ -550,9 +558,11 @@ function C.Read()
 		else
 			log.yields=log.yields+1
 			log.phases[resumePhase].yields=log.phases[resumePhase].yields+1
+			WC.Background(job, nil, not ready or waitedOn())
 		end
 		return result
-	end)
+	end
+	WC.Background(job, nil, true)
 end
 function C.Ready() return ready end
 -- whether the checkpoint's part name is still to be written (it holds still till then: no claim is

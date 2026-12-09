@@ -157,16 +157,22 @@ end
 local line=c.Records.Line
 c.Records.Line=function(...) now=now+3;return line(...) end
 local count=0;c.OnSeen(function()count=count+1;now=now+1 end)
+-- (the Compendium's work, which says when the checkpoint's rest may be written, is not run here)
+c.KeepWhen(function() return true end)
 c.Read()
 HARVEST_ON({kind="session",time=12345,start="reload",character="me",schema=18},true)
 for _=1,3 do now=now+10;job(now+2) end
 assert(not c.Ready() and count==0)
-now=now+10;assert(job(now+10) and c.Ready())
+-- the read ends; then the checkpoint's parts, a call each (a part written ends the slice), and the live drain
+local calls=0
+repeat now=now+10;calls=calls+1 until job(now+10)
+assert(c.Ready())
 local r=c.LoadLog.read
-assert(r.wallMS==51 and r.work==11 and r.waitMS==40 and r.frames==4 and r.yields==3)
+-- eight parts (the book, the places solved, the facts, the ground's five), each ending a call, the last with the drain
+assert(calls==9 and r.wallMS==131 and r.work==11 and r.waitMS==120 and r.frames==12 and r.yields==11)
 assert(r.phases["checkpoint read"].ms==6 and r.phases["checkpoint read"].yields==2)
 local sum=0;for _,p in pairs(r.phases) do sum=sum+p.waitMS end;assert(sum==r.waitMS and r.phases["checkpoint read"].waitMS==20 and r.phases["checkpoint read"].maxSliceMS==2)
--- the cold fold's chunk is kept: the checkpoint written after the publication (its tell, 1)
-assert(r.phases["live drain"].ms==3 and r.phases.publish.ms==1 and r.phases["checkpoint write"].ms==1 and r.maxMS==5)
+-- the cold fold's chunk is kept: the checkpoint written after the publication (the book's tell, 1)
+assert(r.phases["live drain"].ms==3 and r.phases.publish.ms==1 and r.phases["checkpoint write"].ms==1 and r.maxMS==3)
 return "Yielded restore, a refused checkpoint, publication, the checkpoint written and live drain all accounted; waits disjoint"
 '''))

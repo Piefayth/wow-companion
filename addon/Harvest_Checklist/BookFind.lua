@@ -792,7 +792,9 @@ L.places = { words = "Finding where things stand",
 		end
 		return d, n
 	end,
+	-- (never before the journal is read: a place solved from part of it is solved again)
 	work = function()
+		if not C.Ready() then return false end
 		local got = solve()
 		if C.BookFinding() then got = resolve() or got end
 		return got
@@ -1662,7 +1664,12 @@ do
 		end
 		return false
 	end
-	function C.BookWork() WC.Background(background) end
+	-- the player's direction while the page shown waits on something (its status shown): the slice's
+	-- first use, before other addons' work behind (the Counter's catalogue took more of the slices than
+	-- all of the Compendium's in the 20 s after a reload, tools/load_all.py, 2026-12-09)
+	function C.BookWork()
+		WC.Background(background, nil, C.Ready() and bs.page and bs.page:IsVisible() and C.BookFinding() or nil)
+	end
 	local wake = CreateFrame("Frame")
 	wake:RegisterEvent("PLAYER_ENTERING_WORLD")
 	wake:RegisterEvent("ZONE_CHANGED_NEW_AREA")
