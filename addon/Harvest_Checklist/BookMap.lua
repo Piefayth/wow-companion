@@ -570,7 +570,7 @@ function laid.lay(l)
 				local key = row[q + 2]
 				local r, g, b, al = blend(math.floor(key / (heat.top + 1)), heat.top)
 				local w = key % (heat.top + 1)
-				t:SetColorTexture(r, g, b, w > 0 and al * w / heat.top or al)
+				t:SetColorTexture(r, g, b, w > 0 and al * (LOOK.heatFloor + (1 - LOOK.heatFloor) * w / heat.top) or al)
 				t:ClearAllPoints()
 				t:SetPoint("TOPLEFT", l.frame, "TOPLEFT", row[q] * S, -j * S)
 				t:SetSize((row[q + 1] - row[q] + 1) * S, S)

@@ -33,10 +33,13 @@ A.LOOK = {
 	edge = 1.5,                             -- an edge's width, pixels
 	-- the heat map: how often a creature was there when its ground was looked at (Places.lua's
 	-- T.Occupancy), from rarely to always, blended between these; ground looked at often and never
-	-- held it faintly grey
-	heatLow = { 0.55, 0.35, 0.2, 0.35 },
-	heatHigh = { 1, 0.45, 0.1, 0.75 },
-	heatEmpty = { 0.55, 0.58, 0.62, 0.22 },
+	-- held it faintly grey. Amber to red, so it reads over the tan parchment and the orange ground
+	-- (2026-12-09: amber-orange at 9-19% vanished there and only the 22% grey showed); heatFloor is the
+	-- share of its alpha a square keeps at the fewest looks, so a square held is never fainter than grey
+	heatLow = { 1, 0.72, 0.18, 0.5 },
+	heatHigh = { 0.86, 0.08, 0.04, 0.85 },
+	heatEmpty = { 0.55, 0.58, 0.62, 0.1 },
+	heatFloor = 0.45,
 	dimAlpha = 0.9,                         -- a pin not chosen
 	dimSize = 13,                           -- its side (the chosen: the page's PIN)
 	arrow = 22,                             -- the player's arrow's side
