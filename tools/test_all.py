@@ -171,8 +171,8 @@ def main():
             print(f"{state:>6}  {took:6.1f} s  {name}")
             if state == "FAIL":
                 failed += 1
-                tail = text.strip().splitlines()[-12:]
-                print("\n".join("        " + line for line in tail))
+                # the whole of what it said: a machine we cannot reach (the release's) says why only here
+                print("\n".join("        " + line for line in text.strip().splitlines()))
     skipped = sum(1 for s, _, _ in results.values() if s == "skip")
     print(f"{len(results) - failed - skipped} passed, {failed} failed, {skipped} skipped, "
           f"{time.perf_counter() - start:.1f} s wall")

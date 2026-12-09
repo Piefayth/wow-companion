@@ -19,6 +19,7 @@
      JUMP); every lift a period and a rise; every entrance on a continent
 """
 import math
+import re
 import os
 import statistics
 import sys
@@ -63,8 +64,10 @@ def joined(paths, k):
 
 
 def main():
-    data = travel.build()
     written = open(os.path.join(NAV, "TravelData.lua"), encoding="utf-8").read()
+    # made from the build it names, whatever this machine's game (none on the release's: wago's newest)
+    gamedata.BUILD = re.search(r'^build = "([^"]+)"', written, re.M).group(1)
+    data = travel.build()
     check("1 TravelData.lua is not what tools/nav/travel.py makes now: run it", written == travel.lua(data))
     check("1 sides: Stormwind %s, Orgrimmar %s" % (data["nodes"][2]["side"], data["nodes"][23]["side"]),
           data["nodes"][2]["side"] == "A" and data["nodes"][23]["side"] == "H")

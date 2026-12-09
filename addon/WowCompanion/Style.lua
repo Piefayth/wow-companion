@@ -792,8 +792,13 @@ function Style.Hairframe(owner, anchor, colour, outside)
 		hair[i] = Style.Unsnapped(owner:CreateTexture(nil, "OVERLAY"))
 		hair[i]:SetColorTexture(1, 1, 1, 1)
 	end
+	-- laid again only when its snapped width changes (a scale or resolution change): a show at every
+	-- draw re-anchoring four lines was most of Sell's draw (2.2 ms to 6.6, 11 on the release's machine)
+	local laid
 	local function fit()
 		local w = Style.Snap(owner, Style.HAIR)
+		if w == laid then return end
+		laid = w
 		local out = outside and w or 0
 		for i, side in ipairs(HAIR_SIDES) do
 			local t = hair[i]

@@ -191,8 +191,9 @@ local function lineParts(parent)
 	S.VineLine(f.vine, "Thin", false, true, true)
 	return f
 end
+local LINE_PARTS = { "left", "right", "sum", "bar", "wash", "stripe", "mark", "vine", "rule" }
 local function hideLine(f)
-	for _, k in ipairs({ "left", "right", "sum", "bar", "wash", "stripe", "mark", "vine", "rule" }) do f[k]:Hide() end
+	for _, k in ipairs(LINE_PARTS) do f[k]:Hide() end
 	for _, c in pairs(f.cells) do c:Hide() end -- a line makes only the cells it has: the list has gaps
 	S.Icon(f.owner, f.icon)
 end
@@ -641,7 +642,9 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 		closeBox(y + 2)
 		for j = boxes + 1, #tableBoxes do tableBoxes[j]:Hide() end
-		for i = #list + 1, #pool do hideLine(pool[i]) end
+		-- the lines the last lay used past this one's, hidden (the rest are already)
+		for i = #list + 1, pool.used or #pool do hideLine(pool[i]) end
+		pool.used = #list
 		return y
 	end
 
