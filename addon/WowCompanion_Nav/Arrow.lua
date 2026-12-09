@@ -1695,7 +1695,8 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 			crown:SetAlpha(0)
 			local why = noGround and WC.Travel.NO_FOOTING or to.ambiguous and "Need your floor" or "Finding direction..."
 			if here and aim.steering then missing(aim.steering,to,north,west,cont,why,aim.looking,aim.steering.frames) end
-			say(why)
+			-- the looks are background work, which never runs in a fight: nothing finds a direction until it ends
+			say(why == "Finding direction..." and InCombatLockdown() and "Waiting for combat..." or why)
 			return
 		end
 	elseif aim.bearing then c,n,w,kind=aim.bearing.c,aim.bearing.x,aim.bearing.y,"bearing"
@@ -1734,7 +1735,9 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	else needle.Rest(to) end
 	crown:SetAlpha(1)
 	if crown:IsShown() then turn(facing) end
-	if to then sayYards(yards, to.text) else sayYards(yards, aim.bearing and "unmapped" or none or "planning") end
+	-- no way yet: "planning" while the plan can run; in a fight no background work runs (Background.lua),
+	-- so nothing plans until it ends (it said "planning" through the fight, 2026-12-09)
+	if to then sayYards(yards, to.text) else sayYards(yards, aim.bearing and "unmapped" or none or (InCombatLockdown() and "waiting for combat" or "planning")) end
 	if to or aim.bearing then timed("first direction") elseif none then timed(none) end
 end)
 function WC.Arrow.At()

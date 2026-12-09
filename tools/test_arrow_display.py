@@ -184,7 +184,25 @@ PROVIDED.release()
 assert(clears == clearsBefore + 1, 'release did not clear minimap route')
 WC.Has, WC.Use, WC.Travel = origHas, origUse, nil
 """)
-print("PASS: minimap route stays visible during replan, stays attached (from=true), and advances/paints in combat.")
+# a way with no direction proven yet: "Finding direction..." while the looks can run; in a fight no
+# background work runs, so nothing looks until it ends (it said "Finding direction..." through it, 2026-12-09)
+said = L.execute("""
+local words
+for _, m in pairs(Made) do if m.kind == "FontString" then words = words or m end end
+LOAD_TRAVEL = LOAD_TRAVEL or function() end
+local out = {}
+for _, fight in ipairs({ true, false }) do
+	Fight = fight
+	trip()
+	draw(nil, 0, 1/60)
+	out[#out + 1] = words:GetText()
+	PROVIDED.release()
+end
+Fight = true
+return table.concat(out, " | ")
+""")
+assert said == "Waiting for combat... | Finding direction...", said
+print("PASS: minimap route stays visible during replan, stays attached (from=true), and advances/paints in combat; no direction yet says why.")
 
 if len(sys.argv)>1:
     with open(sys.argv[1],newline="",encoding="utf-8") as f: rows=list(csv.DictReader(f))
