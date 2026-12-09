@@ -476,6 +476,7 @@ function UI.tiersFor(e, map, placed)
 	local function put(p, t)
 		p.sure, p.weak = t and t.sure, t and t.weak
 		p.drawn, p.placeAt = nil, nil -- its ground drawn and its words, again with them
+		p.extent = nil -- its one shape (UI.extentFor), again with them
 	end
 	bs.heatJob = { key = key, tiers = placed,
 		co = coroutine.create(function()
@@ -491,6 +492,50 @@ function UI.tiersFor(e, map, placed)
 			-- the newer place asked meanwhile: shown with these until its own are made (tiers nil)
 			local latest = bs.heatJob and bs.heatJob.latest
 			if latest and latest ~= placed and latest.tiers == nil then put(latest, t) end
+			return true
+		end) }
+	return nil
+end
+-- "Where is it" as one shape (Extent.lua; the player, 2026-12-09: the map answers where it is and, with
+-- the heat map, where most of it is, never a layout of our evidence). A trial of looks the player picks
+-- among in game (C.WhereNext, a press): 1 as before (areas, the two blue tiers, every star), else one
+-- shape over the place's drawn ground. Only the drawing changes: the solve, the tiers and the heat's
+-- ground are untouched, and the shape holds all of them (Extent's X.Extent never drops a square).
+UI.WHERE = {
+	{ name = "As before" },
+	{ name = "One shape" },
+	{ name = "Outline only", outline = true },
+	{ name = "Smoothed", close = 6 }, -- closed by a 24 yd disc (6 squares of 4 yd)
+	{ name = "With other players' records", others = 35 },
+}
+UI.where = 2
+function C.WhereNext()
+	UI.where = UI.where % #UI.WHERE + 1
+	print(("|cffd8b070Compendium map:|r %s (%d of %d)"):format(UI.WHERE[UI.where].name, UI.where, #UI.WHERE))
+	if UI.drawShown then UI.drawShown() end
+end
+-- the shape of look w for the thing shown (sub) on its place: { shape, tops } once made, nil meanwhile
+-- (the map then draws as before), false when there is none; made in the heat map's slice, after a
+-- mover's tiers (its shape holds them), kept on the place until a re-solve makes a new one
+function UI.extentFor(sub, placed, w)
+	if placed.moved and placed.tiers == nil then return nil end
+	placed.extent = placed.extent or {}
+	local kept = placed.extent[w.name]
+	if kept ~= nil then return kept end
+	local key = "extent:" .. tostring(E.thing) .. ":" .. w.name
+	if bs.heatJob and bs.heatJob.key == key and bs.heatJob.place == placed then return nil end
+	if bs.heatJob then return nil end
+	local X = C.Extent
+	bs.heatJob = { key = key, place = placed, extent = true,
+		co = coroutine.create(function()
+			local drawn = B.Drawn(placed, pace)
+			local others = w.others and not placed.claimed and FX.othersAt(sub.e, sub.map) or nil
+			local s = drawn and X.Extent(drawn, placed.spots, others and #others > 0 and others or nil, pace) or nil
+			if s and w.close then s = X.Close(s, w.close, pace) end
+			if s then G.Fill(s, pace) end
+			-- one icon to each island at least a plate's circle wide (smaller ones are its spots' own)
+			local minN = math.floor(math.pi * ((G.SETTING + T.PLATE) / G.SHAPE) ^ 2 / 4)
+			placed.extent[w.name] = s and { shape = s, tops = X.Tops(s, minN, pace) } or false
 			return true
 		end) }
 	return nil
@@ -803,13 +848,25 @@ local function drawMap(sub)
 	-- (its areas apart from its spots drawn as the one place they make: a creature of a hundred
 	-- lives is one edge, not a hundred)
 	local placed = sub.placed
-	E.shapes, E.heatKey, E.drawn, E.weak = {}, nil, nil, nil
+	E.shapes, E.heatKey, E.drawn, E.weak, E.one = {}, nil, nil, nil, nil
 	E.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
 	if placed then UI.tiersFor(sub.e, sub.map, placed) end
 	if placed then
 		if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
 		E.drawn = B.Drawn(placed)
-		if placed.apart then
+		-- the look picked (UI.WHERE): one shape for where it is, the heat map over it for where most of it is
+		local w = UI.WHERE[UI.where]
+		local one = w and w ~= UI.WHERE[1] and sub.e and UI.extentFor(sub, placed, w) or nil
+		E.one = one or nil
+		if one then
+			local f, ed = LOOK.area, LOOK.areaEdge
+			local half = placed.claimed and 0.5 or 1
+			-- the heat carries the inside when on: the fill steps back so its amber and red read
+			local fa = (f[4] or 1) * half * (UI.heat and 1 / 3 or 1)
+			if w.outline then fa = UI.heat and 0 or fa / 3 end
+			E.shapes[#E.shapes + 1] = { shape = one.shape, fill = { f[1], f[2], f[3], fa }, edge = { ed[1], ed[2], ed[3], (ed[4] or 1) * half } }
+			if placed.weak then E.weak = placed.weak end
+		elseif placed.apart then
 			-- ground other players' records put it on: the same edge and inside at half their strength
 			local fill, edge = LOOK.area, LOOK.areaEdge
 			if placed.claimed then
@@ -820,7 +877,7 @@ local function drawMap(sub)
 		end
 		-- where it may be while it moves: Weakly faint, Sure over it at full strength, two tiers,
 		-- never one outline (the player's approval of the tiers, 2026-12-05)
-		if placed.weak then
+		if placed.weak and not one then
 			-- a Weakly ground wider than one plate's circle (508 squares: the most one reading bounds)
 			-- fades by the square root of how much wider, so a district-sized one never carries the eye
 			-- (the critic, 2026-12-05: Kolark's filled most of the Valley of Honor) yet is found without
@@ -830,12 +887,19 @@ local function drawMap(sub)
 			E.shapes[#E.shapes + 1] = { shape = placed.weak, fill = { w[1], w[2], w[3], w[4] * fade } }
 			E.weak = placed.weak
 		end
-		if placed.sure then E.shapes[#E.shapes + 1] = { shape = placed.sure, fill = LOOK.roam, edge = LOOK.roamEdge } end
+		if placed.sure and not one then E.shapes[#E.shapes + 1] = { shape = placed.sure, fill = LOOK.roam, edge = LOOK.roamEdge } end
 	end
 	if placed and not sub.e then
 		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = sub.atlas or ART.quest, lit = true } end
 	end
-	if placed and sub.e then
+	if placed and sub.e and E.one then
+		-- one shape: one icon atop each of its islands (a small island keeps its spots' own), no others' stars
+		-- (their records are in its details)
+		for _, p in ipairs(E.one.tops) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
+		if #E.one.tops == 0 then
+			for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
+		end
+	elseif placed and sub.e then
 		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
 		local killed = placed.killed
 		for i = 1, killed and #killed.x or 0 do E.marks[#E.marks + 1] = { x = killed.x[i], y = killed.y[i], e = sub.e, atlas = entryAtlas(sub.e), other = true } end
@@ -848,8 +912,8 @@ local function drawMap(sub)
 			local row = s.rows[s.j0]
 			E.marks[#E.marks + 1] = { x = (row[1] + row[2] + 1) * s.step / 2, y = s.j0 * s.step, e = sub.e, atlas = entryAtlas(sub.e), lit = true }
 		end
-		if sub.e.npc then E.heatKey = { npc = sub.e.npc, map = sub.map } end
 	end
+	if placed and sub.e and sub.e.npc then E.heatKey = { npc = sub.e.npc, map = sub.map } end
 	UI.layShapes()
 	placeMarks()
 	drawArrow()

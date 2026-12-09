@@ -298,7 +298,7 @@ local function heatWork()
 		return false
 	end
 	if coroutine.status(bs.heatJob.co) ~= "dead" then return false end
-	if not (bs.heatJob.open or bs.heatJob.tiers or bs.heatJob.view) then heats[bs.heatJob.key] = h or false end
+	if not (bs.heatJob.open or bs.heatJob.tiers or bs.heatJob.view or bs.heatJob.extent) then heats[bs.heatJob.key] = h or false end
 	bs.heatJob = nil
 	return true
 end

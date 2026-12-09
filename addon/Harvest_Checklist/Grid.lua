@@ -1237,4 +1237,187 @@ function G.Nearest(m, seen, px, py, n)
 	return found
 end
 
+-- (kept in this file so a /reload loads it: a new file in the .toc needs the game restarted)
+do
+	-- One shape for "where is it" on the Compendium's creature map (the player, 2026-12-09: the map must
+	-- answer where it is and where most of it is, not lay out our evidence; the heat map answers the second).
+	-- Made from the place's own drawn ground (B.Drawn: its areas apart and where it may be while it moves,
+	-- Places' T.Tiers), never smaller than it: the patrol measures (Sure + Weakly) cannot fall, the shape
+	-- only adds its spots' discs, the holes it encloses and, by choice, a closing or others' records.
+	-- On row runs (Grid shapes); every step paced. The map's trial looks pick among them (BookMap UI.WHERE).
+	-- X.Holes(s, pace): s with every hole (ground outside it wholly enclosed by it) filled, on row runs.
+	-- X.Close(s, r, pace): morphological closing by a disc of r squares (gaps under 2r bridged).
+	-- X.Extent(placed, others, pace): Union(drawn, spot discs, others' discs), holes filled.
+	local G = HarvestChecklist.Grid
+	local X = {}
+	HarvestChecklist.Extent = X
+	local function merge(list)
+		table.sort(list, function(a, b) return a[1] < b[1] end)
+		local out = {}
+		for _, r in ipairs(list) do
+			local n = #out
+			if n > 0 and r[1] <= out[n] + 1 then
+				if r[2] > out[n] then out[n] = r[2] end
+			else out[n + 1], out[n + 2] = r[1], r[2] end
+		end
+		return out
+	end
+	local function shapeOf(rows, step)
+		local lo, hi, n = nil, nil, 0
+		for j, row in pairs(rows) do
+			if #row == 0 then rows[j] = nil else
+				for k = 1, #row, 2 do n = n + row[k + 1] - row[k] + 1 end
+				if not lo or j < lo then lo = j end
+				if not hi or j > hi then hi = j end
+			end
+		end
+		return n > 0 and { step = step, rows = rows, j0 = lo, j1 = hi, n = n } or nil
+	end
+	function X.Holes(s, pace)
+		-- the gaps between a row's runs; a gap touching the outside (no row above/below overlapping it as
+		-- ground, i.e. connected through gaps to a row's outer side or a missing row) is not a hole
+		local j0, j1 = s.j0, s.j1
+		if not j0 then for j in pairs(s.rows) do j0 = math.min(j0 or j, j); j1 = math.max(j1 or j, j) end end
+		local gaps, parent = {}, {}
+		local function find(a) while parent[a] ~= a do parent[a] = parent[parent[a]]; a = parent[a] end return a end
+		local OUT = "out"; parent[OUT] = OUT
+		local function union(a, b) a, b = find(a), find(b); if a ~= b then parent[a] = b end end
+		local id = 0
+		for j = j0, j1 do
+			local row, g = s.rows[j], {}
+			if row then
+				for k = 2, #row - 1, 2 do
+					if row[k + 1] > row[k] + 1 then
+						id = id + 1; parent[id] = id
+						g[#g + 1] = { row[k] + 1, row[k + 1] - 1, id }
+					end
+				end
+			end
+			gaps[j] = g
+			-- a row without ground is all outside: any gap next to it is outside (rows j0-1, j1+1 too)
+			local up = gaps[j - 1]
+			for _, a in ipairs(g) do
+				if j == j0 or j == j1 or not s.rows[j - 1] or not s.rows[j + 1] then union(a[3], OUT) end
+				if up then
+					for _, b in ipairs(up) do if b[1] <= a[2] and a[1] <= b[2] then union(a[3], b[3]) end end
+				end
+				-- the row above's outside (left of its first run, right of its last) touches this gap
+				local ur = s.rows[j - 1]
+				if ur and (a[1] < ur[1] or a[2] > ur[#ur]) then union(a[3], OUT) end
+				local dr = s.rows[j + 1]
+				if dr and (a[1] < dr[1] or a[2] > dr[#dr]) then union(a[3], OUT) end
+			end
+			if pace then pace() end
+		end
+		local rows = {}
+		for j, row in pairs(s.rows) do
+			local list = {}
+			for k = 1, #row, 2 do list[#list + 1] = { row[k], row[k + 1] } end
+			for _, a in ipairs(gaps[j] or {}) do if find(a[3]) ~= find(OUT) then list[#list + 1] = { a[1], a[2] } end end
+			rows[j] = merge(list)
+		end
+		return shapeOf(rows, s.step)
+	end
+	local function dilate(rows, r, pace)
+		local spans = {}
+		local ops = 0
+		for j, row in pairs(rows) do
+			for dj = -r, r do
+				local h = math.floor(math.sqrt(r * r - dj * dj))
+				local l = spans[j + dj] or {}; spans[j + dj] = l
+				for k = 1, #row, 2 do l[#l + 1] = { row[k] - h, row[k + 1] + h } end
+			end
+			ops = ops + 1; if pace and ops % 64 == 0 then pace() end
+		end
+		local out = {}
+		for j, l in pairs(spans) do out[j] = merge(l) end
+		return out
+	end
+	function X.Close(s, r, pace)
+		local d = dilate(s.rows, r, pace)
+		-- erode d by r: the complement of the dilation of d's complement within a padded box
+		local lo, hi, a, b
+		for j, row in pairs(d) do lo = math.min(lo or j, j); hi = math.max(hi or j, j); a = math.min(a or row[1], row[1]); b = math.max(b or row[#row], row[#row]) end
+		lo, hi, a, b = lo - r - 1, hi + r + 1, a - r - 1, b + r + 1
+		local comp = {}
+		for j = lo, hi do
+			local row, c, at = d[j], {}, a
+			if row then
+				for k = 1, #row, 2 do
+					if row[k] > at then c[#c + 1], c[#c + 2] = at, row[k] - 1 end
+					at = row[k + 1] + 1
+				end
+			end
+			if at <= b then c[#c + 1], c[#c + 2] = at, b end
+			comp[j] = c
+		end
+		local cd = dilate(comp, r, pace)
+		local rows = {}
+		for j, row in pairs(d) do
+			local cut, out, k = cd[j] or {}, {}, 1
+			-- row minus cut
+			for q = 1, #row, 2 do
+				local x0, x1 = row[q], row[q + 1]
+				while k <= #cut and cut[k + 1] < x0 do k = k + 2 end
+				local m = k
+				while x0 <= x1 do
+					if m > #cut or cut[m] > x1 then out[#out + 1], out[#out + 2] = x0, x1; break end
+					if cut[m] > x0 then out[#out + 1], out[#out + 2] = x0, cut[m] - 1 end
+					x0 = cut[m + 1] + 1; m = m + 2
+				end
+			end
+			rows[j] = out
+		end
+		-- closing keeps every square of s (the erosion of the dilation holds s; union for safety at the box)
+		local u = G.Union({ shapeOf(rows, s.step), s }, pace)
+		return u
+	end
+	function X.Extent(drawn, spots, others, pace)
+		local parts = { drawn }
+		local sp = {}
+		for _, p in ipairs(spots or {}) do parts[#parts + 1] = G.Discs({ p }, math.max(p.r or 0, 6)) end
+		if others and #others > 0 then parts[#parts + 1] = G.Discs(others, 35) end
+		local u = G.Union(parts, pace)
+		return u and X.Holes(u, pace)
+	end
+	-- each island of s (squares joined edge to edge, run to run) of at least minN squares: the middle of its
+	-- top run, { x, y } yards, where the thing's one icon goes
+	function X.Tops(s, minN, pace)
+		local parent, top, size = {}, {}, {}
+		local function find(a) while parent[a] ~= a do parent[a] = parent[parent[a]]; a = parent[a] end return a end
+		local prev, id = nil, 0
+		for j = s.j0, s.j1 do
+			local row, cur = s.rows[j], {}
+			if row then
+				for k = 1, #row, 2 do
+					id = id + 1
+					parent[id], size[id], top[id] = id, row[k + 1] - row[k] + 1, { j = j, a = row[k], b = row[k + 1] }
+					cur[#cur + 1] = { row[k], row[k + 1], id }
+					for _, p in ipairs(prev or {}) do
+						if p[1] <= row[k + 1] and row[k] <= p[2] then
+							local x, y = find(id), find(p[3])
+							if x ~= y then
+								-- the root keeps the higher top (the smaller j)
+								if top[x].j < top[y].j then x, y = y, x end
+								parent[x] = y
+								size[y] = size[y] + size[x]
+							end
+						end
+					end
+				end
+			end
+			prev = row and cur or nil
+			if pace then pace() end
+		end
+		local out = {}
+		for i = 1, id do
+			if parent[i] == i and size[i] >= minN then
+				local t = top[i]
+				out[#out + 1] = { x = (t.a + t.b + 1) * s.step / 2, y = t.j * s.step }
+			end
+		end
+		return out
+	end
+end
+
 return G
