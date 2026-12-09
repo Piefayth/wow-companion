@@ -32,6 +32,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
+import gamedata  # noqa: E402
 import luagame  # noqa: E402
 
 WATCHDOG_MS = 3000
@@ -248,7 +249,7 @@ UnitExists = function(u) return u == "player" end
 UnitHealth = function() return 1 end
 UnitHealthMax = function() return 1 end
 GetMoney = function() return 1000000 end
-GetBuildInfo = function() return "1.60.1", "71309", "Dec 1 2026", 16001 end
+
 GetPhysicalScreenSize = function() return 3840, 2160 end
 GetScreenWidth = function() return 1920 end
 GetScreenHeight = function() return 1080 end
@@ -592,6 +593,10 @@ def main():
     g.HUNG, g.FIRSTERR, g.GREW, g.WORK = lua.table(), lua.table(), lua.table(), lua.table()
     lua.execute("return function(...) " + STAND_IN + " end")(lapi, lua.table_from({k: True for k in known}),
                                                             lua.table_from(blizzard_globals()))
+    # the client's own build, as the saves were written by it: a fixed one made every checkpoint the
+    # Compendium kept refused here (Checkpoint.lua's K.Holds), and the journal folded whole
+    version, build = gamedata.game_build().rsplit(".", 1)
+    g.GetBuildInfo = lua.eval("function(v, b) return function() return v, b, '', 16001 end end")(version, build)
     lua.execute(DRIVE)
     # the client's encoding stands in as Lua (luagame.ENCODING); the client does it in C, so every clock
     # here (each call's, each frame's, the slices' deadline) leaves its time out, said apart instead
@@ -841,6 +846,7 @@ def main():
             tostring(r.chunks), r.work or 0, r.frames or 0, r.maxMS or 0) }
         for name, p in pairs(r.phases or {}) do out[#out + 1] = ('  %-16s %8.0f ms, its longest slice %.1f ms'):format(name, p.ms, p.maxSliceMS) end
         if r.restored then out[#out + 1] = ('  restored from the checkpoint: %d chunks'):format(r.restored) end
+        if HarvestChecklist.LoadLog.checkpointError then out[#out + 1] = '  the checkpoint refused: ' .. HarvestChecklist.LoadLog.checkpointError end
         if r.kept then out[#out + 1] = ('  the checkpoint written: cut %d, %s pages, ended %s s'):format(r.kept.cut, tostring(r.kept.pages), tostring(r.kept.ended)) end
         return table.concat(out, '\\n') end)()"""))
     print(lua.eval("""(function() local s = HarvestChecklist and HarvestChecklist.LoadLog and HarvestChecklist.LoadLog.solves
