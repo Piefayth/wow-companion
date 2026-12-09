@@ -46,9 +46,15 @@ end
 -- where a frame was made among FRAMES
 function MADEAT(f) return MADE[f] end
 -- a frame of the game: each frame's OnUpdate (dt), in the order the frames were made (one made or
--- given its OnUpdate during the walk run in it when it comes after the one running), then the timers
--- due. shown: only frames shown (their own shown, as a test's loop asked f:IsShown())
+-- given its OnUpdate during the walk run in it when it comes after the one running), then (TICK) the
+-- timers due. shown: only frames shown (their own shown, as a test's loop asked f:IsShown())
 function TICK(dt, shown)
+	UPDATE(dt, shown)
+	local due = TIMERS
+	TIMERS = {}
+	for _, fn in ipairs(due) do fn() end
+end
+function UPDATE(dt, shown)
 	local i, last = 1, 0
 	while UPDATERS[i] do
 		local f = UPDATERS[i]
@@ -59,9 +65,6 @@ function TICK(dt, shown)
 		end
 		i = i + 1
 	end
-	local due = TIMERS
-	TIMERS = {}
-	for _, fn in ipairs(due) do fn() end
 end
 local PARTS = {}
 local function part(s, name)
