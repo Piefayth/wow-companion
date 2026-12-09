@@ -540,7 +540,10 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             .map(|p| {
                 let text = |path: &std::path::Path| path.to_string_lossy().replace('/', "\\").trim_start_matches(r"\\?\").to_lowercase();
                 let inside = text(&target) + "\\";
-                std::env::split_paths(&p).filter(|dir| text(dir).starts_with(&inside)).collect()
+                // only those holding a DLL: every folder a build script names made a PATH too long
+                // for cmd.exe to find node on (the CUDA build, dozens of CMake folders)
+                let dll = |dir: &std::path::Path| std::fs::read_dir(dir).map(|mut list| list.any(|e| e.map(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("dll"))).unwrap_or(false))).unwrap_or(false);
+                std::env::split_paths(&p).filter(|dir| text(dir).starts_with(&inside) && dll(dir)).collect()
             })
             .unwrap_or_default();
         let path = std::env::join_paths([own.bin.clone(), node.parent().unwrap().to_path_buf()].into_iter().chain(built).chain(cuda)).unwrap();
