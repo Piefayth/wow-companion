@@ -15,15 +15,16 @@
 --
 -- It holds for the save's install, the game's build (the cells are on the game's map sizes) and FORMAT,
 -- the shape of what the fold keeps: raise FORMAT with any change to what a record folds into (Places'
--- facts, Book's entries, the ground's cells), and an older checkpoint is refused and the journal folded
--- whole once. A closed chunk never changes (Harvest's Journal.lua), so the chunks up to the cut are the
+-- facts, Book's entries, the ground's cells) or to how it is written (3: 2's writer left out the rows
+-- after a page's end that held only empty tables), and an older checkpoint is refused and the journal
+-- folded whole once. A closed chunk never changes (Harvest's Journal.lua), so the chunks up to the cut are the
 -- checkpoint's.
 local C = HarvestChecklist
 local R = C.Game
 local K = {}
 C.Checkpoint = K
 
-K.FORMAT = 2
+K.FORMAT = 3
 local PAGE = 1024 -- fields a page holds, about (one page is one call of the client's to encode or decode)
 local INLINE = 256 -- fields of a table written whole in its holder's row, at most
 local SPLIT = 512 -- fields a row holds, at most
@@ -74,7 +75,10 @@ function K.Writer(root)
 			for k, v in pairs(t) do
 				pause()
 				local size = 1
-				if type(v) == "table" then size = small(v, INLINE) end
+				if type(v) == "table" then
+					local m = small(v, INLINE)
+					size = m and m + 1
+				end
 				if not size then
 					nodes = nodes + 1
 					stack[#stack + 1] = { v, nodes, id, k }
@@ -88,7 +92,7 @@ function K.Writer(root)
 			end
 			if first or next(fields) ~= nil then row(first and { id, holder, key, fields } or { id, 0, false, fields }, n) end
 		end
-		if rowsN > 0 then out.pages[#out.pages + 1] = R.Pack(rows) end
+		if #rows > 0 then out.pages[#out.pages + 1] = R.Pack(rows) end
 		out.nodes = nodes
 		return out
 	end)
