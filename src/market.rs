@@ -2,8 +2,9 @@
 //! kept for good. The game keeps only the last two scans per house, enough for
 //! one comparison; each scan not kept yet is written to
 //! `%LOCALAPPDATA%\wow-companion\market\<seconds>.lua`, and the scans' ids are
-//! noted in `kept.txt` beside them. Each scan kept wakes the conversation
-//! `scan_watch` names (`tell_watcher`).
+//! noted in `kept.txt` beside them. A scan kept at a reload wakes no one (the
+//! player, 2026-12-09); Blizzard's hourly snapshot reaches `scan_watch` (`tell_watcher`):
+//! a planning session each 6 hours, a peek between.
 
 use crate::savedvars::{skip, Lua};
 use std::{fs, path::Path};
@@ -42,19 +43,68 @@ pub(crate) fn keep(addons: &Path) -> Option<Vec<String>> {
     Some(full.into_iter().map(|(id, _)| id).collect())
 }
 
-/// A conversation woken by every scan kept (`scan_watch` in settings.toml, a
-/// conversation's name): a note from `Sender::Think`, so its run begins with the
-/// conversation's thinking time on the new data, then its own turn (requests.rs `ask`).
-/// Both start from `python tools/market.py visit`: what came due, scored, and the journal;
-/// the turn is also handed the brief its thinking left (requests.rs `with_brief`).
+/// The conversation `scan_watch` names (settings.toml), on each new snapshot. A planning
+/// session when 6 hours have passed since the last one: a note from `Sender::Think`, so
+/// its run begins with the conversation's thinking time on the new data, then its own
+/// turn (requests.rs `ask`), both from `python tools/market.py visit`. Between them only
+/// the peek (the player, 2026-12-09: "always run your checks on the new scans"): the
+/// player's own `player/tools/scanpeek.py`, when there is one, prints a `WAKE <reason>`
+/// line for each thing that needs the conversation now, and only then is it told, as a
+/// plain companion note with the reasons. On its own thread: the peek takes a minute.
 pub(crate) fn tell_watcher(ids: &[String]) {
     let Some(slot) = wow_companion_settings::Settings::load().get("scan_watch").map(str::to_string) else { return };
-    let words = format!(
-        "A new auction house scan was kept: {}. `python tools/market.py visit` has your predictions due, scored, and your journal with your thinking time's brief.",
-        ids.join(", ")
-    );
-    if let Err(err) = crate::typed::tell(crate::jobs::Sender::Think, &slot, &words) {
-        eprintln!("market: scan_watch {slot}: {err}");
+    let ids = ids.join(", ");
+    std::thread::spawn(move || {
+        let stamp = wow_companion_settings::dir().map(|dir| dir.join("scan_watch_planned.txt"));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let last = stamp.as_ref().and_then(|p| fs::read_to_string(p).ok()).and_then(|t| t.trim().parse::<u64>().ok()).unwrap_or(0);
+        let (from, words) = if now.saturating_sub(last) >= PLAN_EVERY {
+            if let Some(p) = &stamp {
+                let _ = fs::write(p, now.to_string());
+            }
+            (
+                crate::jobs::Sender::Think,
+                format!("A new auction house scan was kept: {ids}. Your planning session (one each 6 hours): `python tools/market.py visit` has your predictions due, scored, and your journal with your thinking time's brief."),
+            )
+        } else {
+            let reasons = peek();
+            if reasons.is_empty() {
+                println!("  market: {ids} peeked, nothing to wake for");
+                return;
+            }
+            (
+                crate::jobs::Sender::Companion,
+                format!("A new auction house scan was kept: {ids}. The peek (no planning session for 6 hours since the last) wakes you for:\n- {}", reasons.join("\n- ")),
+            )
+        };
+        if let Err(err) = crate::typed::tell(from, &slot, &words) {
+            eprintln!("market: scan_watch {slot}: {err}");
+        }
+    });
+}
+
+/// Planning sessions at most this often (seconds); peeks between.
+const PLAN_EVERY: u64 = 6 * 3600;
+
+/// `player/tools/scanpeek.py`'s reasons to wake (its `WAKE ` lines); none without the
+/// script. A peek that fails is a reason (said), never a silent hour.
+fn peek() -> Vec<String> {
+    let script = wow_companion_settings::home().join("player").join("tools").join("scanpeek.py");
+    if !script.exists() {
+        return Vec::new();
+    }
+    let mut command = std::process::Command::new("python");
+    command.arg("-I").arg(&script).current_dir(wow_companion_settings::home());
+    wow_companion_settings::platform::background(&mut command);
+    match command.output() {
+        Ok(out) => {
+            let mut reasons: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.strip_prefix("WAKE ").map(str::to_string)).collect();
+            if !out.status.success() {
+                reasons.push(format!("the peek failed: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")));
+            }
+            reasons
+        }
+        Err(err) => vec![format!("the peek could not run: {err}")],
     }
 }
 

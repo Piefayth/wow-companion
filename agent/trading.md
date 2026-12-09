@@ -129,8 +129,11 @@ The trading character's gold plus what it holds and has listed at each floor les
 
 ## A visit
 
-Every scan kept (from any character) wakes the conversation `scan_watch` names
-(settings.toml), after its thinking time on the scan, with a companion note; `python -I
+Blizzard's hourly snapshot reaches the conversation `scan_watch` names (settings.toml):
+a planning session (thinking time, then a turn) when 6 hours have passed since the last,
+else only the peek (`player/tools/scanpeek.py`, when the player has one), which wakes the
+conversation with a plain note naming why (a buy worth a trip, a lot gone or lapsing, a
+time planned in its wake_at file) or not at all. On a planning visit, `python -I
 tools/market.py visit` gives your predictions now due, scored, and your journal with the
 brief the thinking left. Scans
 come only when the player is at the house (a Replicate scan, then the Reload). A visit is

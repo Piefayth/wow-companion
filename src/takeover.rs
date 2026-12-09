@@ -171,9 +171,11 @@ fn keep_saves(addons: &Path) {
             Ok(n) => println!("  harvest: copied {n} chunk{}", if n == 1 { "" } else { "s" }),
             Err(err) => eprintln!("  harvest: {err}"),
         }
+        // Kept, never a wake (the player, 2026-12-09): a reload after a manual scan
+        // woke Trade too often, on data older than Blizzard's hourly snapshot. Only
+        // the snapshot (auctions.rs `wake`) wakes the scan_watch conversation.
         if let Some(ids) = market::keep(addons) {
             println!("  market: kept {}", ids.join(", "));
-            market::tell_watcher(&ids);
         }
     }
 }
