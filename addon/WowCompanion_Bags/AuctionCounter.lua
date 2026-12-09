@@ -873,12 +873,12 @@ local counter = { id = "counter", title = "Counter" }
 local frontPlan = {}
 -- the Scan door's words: the server's 15 minutes counted down to the second (WC.Market.ScanWait,
 -- Market's own record of the last scan asked, across the account); whether it presses now is
--- Market's to say (CanScan)
+-- Market's to say (CanScan). A scan being read is the page's bar alone (counter.progress), never this
+-- row's words too.
 local function scanWords()
 	local own = Mk().Latest(house(), true)
 	local wait = math.ceil(Mk().ScanWait())
 	local mine = own and ago(own.taken) or "never"
-	if Mk().Reading() then return "reading" end
 	if wait > 0 then return ("%s   next in %d:%02d"):format(mine, math.floor(wait / 60), wait % 60) end
 	return mine
 end
@@ -894,10 +894,12 @@ function counter.head()
 	local any = Mk().Latest(house())
 	return gold(), not open() and (any and ago(any.taken) or "never") or nil, HOUSE_ICON[house()]
 end
--- a scan being read: how far along
+-- a scan being read: how far along, in Market's stages (its listings, its gear's links, its records);
+-- asked and not answered yet, said so on an empty bar
 function counter.progress()
-	local n, total = Mk().Reading()
-	if n then return n, total or 0, total and ("%s of %s"):format(WC.Style.Count(n), WC.Style.Count(total)) or "Scan asked" end
+	local done, total, stage, stages = Mk().Reading()
+	if done and not total then return 0, 1, "Scan asked" end
+	if done then return done, total, nil, stage, stages end
 end
 function counter.items()
 	-- Sell's rows by where they stand there: to post, with no price, held back (a door that said

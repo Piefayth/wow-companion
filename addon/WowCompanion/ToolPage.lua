@@ -28,8 +28,9 @@
 -- A place: { id, title (its crumb and its title), items = fn(tool) -> { item, ... }, layout ("full" or
 -- "split", the default), panel = fn(tool, item) (the reason: tool:Lines, tool.chart, a picture of its
 -- own above tool.linesTop), head = fn(tool) -> the band's right words, an age (Small, left of them), a picture (between them: a house's banner), icon = fn(tool) -> icon, atlas
--- (the resting slab's, when the place has no rows), progress = fn(tool) -> done, total, words (a bar in the band, left of the state, while something is
--- read), enter = fn(tool)
+-- (the resting slab's, when the place has no rows), progress = fn(tool) -> done, total, words, stage, stages (a bar
+-- in the band, left of the state, while something the place waits on is read; nil once nothing is: see tool.wait),
+-- enter = fn(tool)
 -- (pushed), leave = fn(tool) (popped or left), tip = fn(tool) -> the place's own item (a link, or
 -- "item:<id>": the page of one item, whose rows are its values; shown as a row's tip is, under the
 -- panel's lines, while the row shown has none of its own), views = fn(tool) -> { chips = { { key, name, dim } }, reversed (the
@@ -248,6 +249,42 @@ function WC.ToolPage(p, home, name, messages, events)
 	progress:SetWidth(PROGRESS_W)
 	progress:Hide()
 	tool.progress = progress
+	-- The bar is the page's one wait (the player, 2026-12-09: "double loading bars that wait on multiple
+	-- states"): a place waiting on work done in stages (a read built, then sorted, then its rows made)
+	-- says which stage of how many (stage, stages: 1, 1 unless given), and the bar spans every stage left
+	-- from the one it was first shown at this visit, each an equal share, done of total within it. So a
+	-- chain of waits is one bar that only moves forward and ends full as the last stage does, never a
+	-- second bar starting again from nothing. Words given are said on it (a wait that cannot be measured:
+	-- "Scan asked"), else how far along it is. tool.wait = { place, from, f, words } while the bar shows.
+	-- A wait that ends goes with the draw that shows what it waited for (drawn: the Draw's call), never a
+	-- frame before it: a bar gone with the rows not yet drawn was a blank page for a frame or two.
+	local waitKey
+	local function showWait(place, drawn)
+		local done, total, words, stage, stages
+		if place.progress then done, total, words, stage, stages = place.progress(tool) end
+		if done == nil then
+			if drawn then
+				tool.wait, waitKey = nil, nil
+				progress:Hide()
+			end
+			return false
+		end
+		stage, stages, total = stage or 1, stages or 1, math.max(1, total or 1)
+		local w = tool.wait
+		if not (w and w.place == place) then
+			w = { place = place, from = stage }
+			tool.wait = w
+		end
+		w.f = (stage - w.from + math.min(done, total) / total) / (stages - w.from + 1)
+		w.words = words or ("%d%%"):format(math.floor(100 * w.f))
+		local key = w.f .. "" .. w.words
+		if key ~= waitKey then
+			waitKey = key
+			progress:Set(w.f, 1, w.words)
+		end
+		progress:Show()
+		return true
+	end
 
 	-- the body: the rows' column, a thin vine, the picture column
 	local body = CreateFrame("Frame", nil, p)
@@ -1157,12 +1194,9 @@ function WC.ToolPage(p, home, name, messages, events)
 		local place = self:Top()
 		self.layout = place.layout or "split"
 		local full = self.layout == "full"
-		-- the header with a read's bar in it, then the views at the well's top
-		local done, total, said
-		if place.progress then done, total, said = place.progress(self) end
-		progress:SetShown(done ~= nil)
-		if done then progress:Set(done, total or 1, said) end
-		header(place, done ~= nil)
+		-- the header with the wait's bar in it, then the views at the well's top
+		local waiting = showWait(place, true)
+		header(place, waiting)
 		local top = 0
 		local views = place.views and place.views(self)
 		chips:SetShown(views ~= nil)
@@ -1193,7 +1227,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local verbsW = self:HeadVerbs(place, pageRows)
 		if verbsW ~= (self.headVerbsW or 0) then
 			self.headVerbsW = verbsW
-			header(place, done ~= nil)
+			header(place, waiting)
 		end
 		self.items = items
 		-- the rows' keys, kept with a list given again (a long list's draw does no work a row)
@@ -1251,7 +1285,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		self.rowsBottom = bottom
 		content:SetHeight(math.max(1, -bottom + 8))
 		-- nothing yet while the bar says how far along it is: the bar alone, never "None" under it
-		empty:SetShown(#items == 0 and done == nil)
+		empty:SetShown(#items == 0 and not waiting)
 		if #items == 0 then
 			local ic, atlas
 			local icon = place.icon
@@ -1476,7 +1510,6 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- what the draw left). While the place shown has a bar, the bar alone follows it each frame, the
 	-- rows untouched.
 	local ticker = CreateFrame("Frame")
-	local said = nil
 	local function drawLater() if scroll:IsVisible() then tool:Draw() end end
 	local bus = WC.Module("ToolPage" .. name)
 	local redrawMode
@@ -1496,13 +1529,10 @@ function WC.ToolPage(p, home, name, messages, events)
 	ticker:SetScript("OnEvent", function() tool:Later() end)
 	ticker:SetScript("OnUpdate", function()
 		if not scroll:IsVisible() then return end
-		local place = tool:Top()
-		if not (place.progress and progress:IsShown()) then return end
-		local done, total, words = place.progress(tool)
-		-- the bar done: the page drawn in the next frame's one budget (a draw here stacked on a slice)
-		if done == nil then return tool:Later() end
-		local key = ("%s/%s/%s"):format(done, total or 1, words or "")
-		if key ~= said then said = key progress:Set(done, total or 1, words) end
+		if not progress:IsShown() then return end
+		-- the wait over: the page drawn in the next frame's one budget (a draw here stacked on a slice),
+		-- the bar standing until then
+		if not showWait(tool:Top()) then return tool:Later() end
 	end)
 	function tool:Later() WC.First(drawLater) end
 	return tool
