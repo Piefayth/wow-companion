@@ -18,10 +18,14 @@ known() is read from docs/api-1.60.1-signatures.txt (Blizzard's documentation of
 functions and its widgets' methods, SimpleFrameAPI:SetScale) and, when Blizzard's UI source is
 cloned, the methods its Lua defines on frames (mixins): every name a real frame could answer.
 """
+import base64
+import codecs
 import glob
 import os
 import re
+import struct
 import time
+import zlib
 
 import game  # noqa: E402 (Blizzard's UI source, found from a worktree too; and the tools' packages)
 from lupa import lua51
@@ -89,21 +93,191 @@ def _thread_cpu_ms():
 cpu_ms = _thread_cpu_ms()
 
 
+# A Lua string is bytes, any bytes (the client's CBOR, a deflated page): handed to Python as UTF-8 where
+# it is UTF-8, its other bytes kept as lone surrogates, and back the same, so every string goes both ways
+# unchanged (lupa's strict UTF-8 refused a binary one)
+def _lua_bytes(name):
+    if name != "lua_bytes":
+        return None
+    return codecs.CodecInfo(name="lua_bytes",
+                            encode=lambda s, errors="strict": (s.encode("utf-8", "surrogateescape"), len(s)),
+                            decode=lambda b, errors="strict": (bytes(b).decode("utf-8", "surrogateescape"), len(b)))
+
+
+codecs.register(_lua_bytes)
+
+
+def _raw(s):
+    return s.encode("utf-8", "surrogateescape") if isinstance(s, str) else bytes(s)
+
+
+_WBITS = {0: -15, 1: 15, 2: 31}  # Enum.CompressionMethod's: Deflate (raw), Zlib (its header), Gzip
+
+
+def _compress(s, method=0):
+    z = zlib.compressobj(6, zlib.DEFLATED, _WBITS[int(method or 0)])
+    return z.compress(_raw(s)) + z.flush()
+
+
+def _decompress(s, method=0):
+    return zlib.decompress(_raw(s), _WBITS[int(method or 0)])
+
+
+_ESCAPE = {c: "\\%d" % c for c in range(256) if not (32 <= c < 127) or c in b'"\\'}
+
+
+def _cbor_lua(s):
+    """CBOR (the client's SerializeCBOR) as a Lua literal: an array a list, a map a table, a byte or a
+    text string a string."""
+    b = _raw(s)
+    out = []
+    put = out.append
+
+    def head(i):
+        info = b[i] & 31
+        if info < 24:
+            return info, i + 1
+        n = 1 << (info - 24)
+        return int.from_bytes(b[i + 1:i + 1 + n], "big"), i + 1 + n
+
+    def number(v):
+        if v != v:
+            put("0/0")
+        elif v in (float("inf"), float("-inf")):
+            put("1/0" if v > 0 else "-1/0")
+        else:
+            put(repr(v))
+
+    def item(i):
+        major = b[i] >> 5
+        if major == 7:
+            info = b[i] & 31
+            if info in (20, 21, 22, 23):
+                put(("false", "true", "nil", "nil")[info - 20])
+                return i + 1
+            fmt, n = {25: (">e", 2), 26: (">f", 4), 27: (">d", 8)}[info]
+            number(struct.unpack(fmt, b[i + 1:i + 1 + n])[0])
+            return i + 1 + n
+        v, i = head(i)
+        if major == 0:
+            put(str(v))
+        elif major == 1:
+            put(str(-1 - v))
+        elif major in (2, 3):
+            put('"' + "".join(_ESCAPE.get(c) or chr(c) for c in b[i:i + v]) + '"')
+            i += v
+        elif major == 4:
+            put("{")
+            for _ in range(v):
+                i = item(i)
+                put(",")
+            put("}")
+        elif major == 5:
+            put("{")
+            for _ in range(v):
+                put("[")
+                i = item(i)
+                put("]=")
+                i = item(i)
+                put(",")
+            put("}")
+        elif major == 6:
+            i = item(i)
+        return i
+    put("return ")
+    item(0)
+    return "".join(out).encode("ascii")
+
+
 def runtime(**kw):
     kw.setdefault("unpack_returned_tuples", True)
+    kw.setdefault("encoding", "lua_bytes")
     lua = lua51.LuaRuntime(**kw)
     lua.execute(CLIENT)
-    lua.globals().CPU_MS = cpu_ms
+    g = lua.globals()
+    g.CPU_MS = cpu_ms
+    # the client's encoding in C (C_EncodingUtil), done in Python's C where Python has it (ENCODING)
+    g.PY_B64ENC = lambda s: base64.b64encode(_raw(s))
+    g.PY_B64DEC = lambda s: base64.b64decode(_raw(s))
+    g.PY_COMPRESS = _compress
+    g.PY_DECOMPRESS = _decompress
+    g.PY_CBOR_LUA = _cbor_lua
     return lua
 
 
-# The game's debugstack(start, top, bottom), as it prints a stack (measured 2026-12-06 from agent code:
-# "[=code]:6: in function 'inner'", "[C]: in function 'pcall'", "[tail call]: ?"): a line a level from
-# the caller's `start`, a chunk by its name, the first `top` and last `bottom` lines.
 ENCODING = r"""
--- the encoding the client does in C (C_EncodingUtil), here in Lua as Lua source, its time said apart
--- (ENCODING_MS: the client's C, not ours): a value's CBOR is its Lua literal, compressing and Base64 none
+-- the encoding the client does in C (C_EncodingUtil), as the client does it: CBOR (encoded here in Lua,
+-- decoded by luagame's Python into a literal), deflate and Base64 (Python's zlib and base64), so a page
+-- the game wrote reads here and one written here reads in the game; its time said apart (ENCODING_MS)
 ENCODING_MS = 0
+local char, floor, frexp = string.char, math.floor, math.frexp
+local function head(major, n, out)
+	local m = major * 32
+	if n < 24 then out[#out + 1] = char(m + n)
+	elseif n < 256 then out[#out + 1] = char(m + 24, n)
+	elseif n < 65536 then out[#out + 1] = char(m + 25, floor(n / 256), n % 256)
+	elseif n < 4294967296 then
+		out[#out + 1] = char(m + 26, floor(n / 16777216), floor(n / 65536) % 256, floor(n / 256) % 256, n % 256)
+	else
+		local hi, lo = floor(n / 4294967296), n % 4294967296
+		out[#out + 1] = char(m + 27, floor(hi / 16777216), floor(hi / 65536) % 256, floor(hi / 256) % 256, hi % 256,
+			floor(lo / 16777216), floor(lo / 65536) % 256, floor(lo / 256) % 256, lo % 256)
+	end
+end
+-- v as an IEEE double, its bytes high first
+local function double(v, out)
+	local sign, e, m = 0, 0, 0
+	if v < 0 or (v == 0 and 1 / v < 0) then sign, v = 128, -v end
+	if v ~= v then e, m = 2047, 2 ^ 51
+	elseif v == math.huge then e = 2047
+	elseif v ~= 0 then
+		local f, x = frexp(v) -- v = f * 2^x, f in [0.5, 1)
+		e = x + 1022
+		if e <= 0 then m, e = f * 2 ^ (52 + e), 0 -- subnormal
+		else m = (f * 2 - 1) * 2 ^ 52 end
+	end
+	local bytes = {}
+	for i = 8, 3, -1 do bytes[i] = m % 256; m = floor(m / 256) end
+	bytes[2] = (e % 16) * 16 + m
+	bytes[1] = sign + floor(e / 16)
+	out[#out + 1] = char(0xfb, unpack(bytes))
+end
+-- a table whose keys are 1..n an array, any other a map
+local function encode(v, out)
+	local t = type(v)
+	if t == "table" then
+		local n, most = 0, 0
+		for k in pairs(v) do
+			n = n + 1
+			if most and type(k) == "number" and k >= 1 and k % 1 == 0 then most = math.max(most, k) else most = nil end
+		end
+		if n > 0 and most == n then
+			head(4, n, out)
+			for i = 1, n do encode(v[i], out) end
+		else
+			head(5, n, out)
+			for k, x in pairs(v) do encode(k, out) encode(x, out) end
+		end
+	elseif t == "string" then head(3, #v, out) out[#out + 1] = v
+	elseif t == "number" then
+		if v % 1 == 0 and v >= -9007199254740992 and v <= 9007199254740992 then
+			if v >= 0 then head(0, v, out) else head(1, -1 - v, out) end
+		else double(v, out) end
+	elseif t == "boolean" then out[#out + 1] = char(v and 0xf5 or 0xf4)
+	else out[#out + 1] = char(0xf6) end
+end
+local function timed(fn) return function(...) local t = CPU_MS() local a = fn(...) ENCODING_MS = ENCODING_MS + CPU_MS() - t return a end end
+C_EncodingUtil = {
+	SerializeCBOR = timed(function(v) local out = {} encode(v, out) return table.concat(out) end),
+	DeserializeCBOR = timed(function(s) return assert(loadstring(PY_CBOR_LUA(s)))() end),
+	CompressString = timed(function(s, method) return PY_COMPRESS(s, method) end),
+	DecompressString = timed(function(s, method) return PY_DECOMPRESS(s, method) end),
+	EncodeBase64 = timed(function(s) return PY_B64ENC(s) end),
+	DecodeBase64 = timed(function(s) return PY_B64DEC(s) end),
+}
+Enum = Enum or {}
+Enum.CompressionMethod = Enum.CompressionMethod or { Deflate = 0, Zlib = 1, Gzip = 2 }
+-- a value as a save holds it (load_all's --keep)
 local function literal(v, out)
 	local t = type(v)
 	if t == "table" then
@@ -121,20 +295,13 @@ local function literal(v, out)
 		out[#out + 1] = v ~= v and "0/0" or v == math.huge and "1/0" or v == -math.huge and "-1/0" or ("%.17g"):format(v)
 	else out[#out + 1] = tostring(v) end
 end
-local function timed(fn) return function(...) local t = CPU_MS() local a = fn(...) ENCODING_MS = ENCODING_MS + CPU_MS() - t return a end end
-local function same(s) return s end
-C_EncodingUtil = {
-	SerializeCBOR = timed(function(v) local out = { "return " } literal(v, out) return table.concat(out) end),
-	DeserializeCBOR = timed(function(s) return assert(loadstring(s))() end),
-	CompressString = same, DecompressString = same, EncodeBase64 = same, DecodeBase64 = same,
-}
-Enum = Enum or {}
-Enum.CompressionMethod = Enum.CompressionMethod or { Deflate = 0, Zlib = 1, Gzip = 2 }
--- a value as a save holds it (load_all's --keep)
 SAVE_LITERAL = function(v) local out = {} literal(v, out) return table.concat(out) end
 """
 
 
+# The game's debugstack(start, top, bottom), as it prints a stack (measured 2026-12-06 from agent code:
+# "[=code]:6: in function 'inner'", "[C]: in function 'pcall'", "[tail call]: ?"): a line a level from
+# the caller's `start`, a chunk by its name, the first `top` and last `bottom` lines.
 DEBUGSTACK = r"""
 function debugstack(start, top, bottom)
 	local lines, level = {}, (start or 1) + 1

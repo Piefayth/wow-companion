@@ -248,7 +248,7 @@ UnitExists = function(u) return u == "player" end
 UnitHealth = function() return 1 end
 UnitHealthMax = function() return 1 end
 GetMoney = function() return 1000000 end
-GetBuildInfo = function() return "1.60.1", "71309", "Dec 1 2026", 16001 end
+GetBuildInfo = function() return CLIENT_VERSION, CLIENT_BUILD, "", 16001 end
 GetPhysicalScreenSize = function() return 3840, 2160 end
 GetScreenWidth = function() return 1920 end
 GetScreenHeight = function() return 1080 end
@@ -587,6 +587,9 @@ def main():
     g.PLAYER, g.REALM = player, realm
     g.MAP, g.PX, g.PY = 1454, 0.793, 0.310
     g.UIMAPS = client_maps(lua)
+    # the installed client's version and build (what a save's answers of the game held for: a checkpoint's)
+    import gamedata
+    g.CLIENT_VERSION, _, g.CLIENT_BUILD = gamedata.game_build().rpartition(".")
     g.WATCHDOG, g.HEAPLIMIT = WATCHDOG_MS, HEAP_LIMIT_MB * 1024
     g.FAULTS = page_faults()
     g.HUNG, g.FIRSTERR, g.GREW, g.WORK = lua.table(), lua.table(), lua.table(), lua.table()
