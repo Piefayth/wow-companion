@@ -57,7 +57,7 @@ function WC.AuctionLasts(key, length)
 	if length then lasts[key] = length end
 	return lasts[key]
 end
--- the player's own marks this visit, kind -> "hold" (square on a row to post: held back) or "post"
+-- the player's own marks this visit, kind -> "hold" (Hold back in the row's menu) or "post"
 -- (cross on a held row: moved up to post, never posted by that press); a blocked kind stays blocked
 local marks = {}
 function WC.AuctionMark(key, how)

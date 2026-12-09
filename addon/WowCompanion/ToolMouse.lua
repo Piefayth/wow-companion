@@ -4,7 +4,6 @@
 -- A secure button sits over each protected action. It checks the visible target and
 -- its terms on release and clears its macro immediately after the click.
 local S = WC.Style
-local gatePress = WC.Press -- Core's gate, taken at load (Engine.lua)
 local PAGE = {} -- the owner of the header's verbs: the place, whichever thing is selected
 
 -- The secure surface a macro verb is clicked through: a clipped button of its own over the verb's
@@ -183,19 +182,14 @@ function WC.ToolMouse(tool, p)
 		b:Show()
 	end
 
-	-- a verb acted on: confirmed first when it asks, else run (one that acts at the house inside the
-	-- player's press: never a tail call, which the gate refuses)
+	-- A destructive menu entry asks for its named confirmation in the pane.
 	function tool:Act(a, owner)
-		if a.confirm and not (self.confirming and self.confirming.verb == a) then
-			self.confirming = { key = owner, verb = a }
+		if a.confirm and not a.confirmed then
+			self.confirming = { key = owner, label = a.label, terms = a.confirm }
 			return self:Draw()
 		end
 		self.confirming = nil
-		if a.token then
-			gatePress(a.label, a.run)
-		else
-			a.run()
-		end
+		a.run()
 		self:Later()
 	end
 
@@ -255,9 +249,17 @@ function WC.ToolMouse(tool, p)
 			table.insert(verbs, 1, { label = "Open", run = function() self:Push(inside) end })
 		end
 		local asked = self.confirming
-		if asked and asked.key ~= key then asked, self.confirming = nil, nil end
-		if asked then
-			verbs = { asked.verb, { label = "Cancel", run = function() self.confirming = nil end } }
+		local confirm
+		if asked and asked.key == key then
+			for _, a in ipairs(verbs) do
+				if a.label == asked.label and a.confirm == asked.terms and not a.disabled then confirm = a break end
+			end
+		end
+		if confirm then
+			confirm.confirmed = true
+			verbs = { confirm, { label = "Cancel", run = function() self.confirming = nil end } }
+		else
+			self.confirming, asked = nil, nil
 		end
 		self.verbsKey, self.verbs = key, verbs
 		local changed = lastKey ~= key or lastPlace ~= self:Top()
@@ -268,7 +270,7 @@ function WC.ToolMouse(tool, p)
 			note:SetWidth(width - 16)
 			note:ClearAllPoints()
 			note:SetPoint("TOPLEFT", 8, -y)
-			note:SetText(asked.verb.confirm)
+			note:SetText(asked.terms)
 			note:Show()
 			y = y + note:GetStringHeight() + 8
 		else
@@ -320,13 +322,24 @@ function WC.ToolMouse(tool, p)
 			elseif buttons[i].surface and not InCombatLockdown() then buttons[i].surface:Hide() end
 		end
 		-- the panel's foot over the dock: what it reads never runs under the buttons
-		detail:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, high > 0 and high + 6 or 0)
+		self.verbHeight = high > 0 and high + 6 or 0
+		detail:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, self.verbHeight + (self.formHeight or 0))
 	end
 	function tool:HideVerbs()
-		self.verbsKey, self.verbs = nil, nil
+		self.verbsKey, self.verbs, self.verbHeight = nil, nil, nil
 		dock:Hide()
 	end
 
+	local function extra(it, m)
+		return { label = m[1], run = function() m[2](it) end, hold = m.hold,
+			confirm = m.hold and ("%s: %s?"):format(m[1], it.name or "") or nil }
+	end
+	function tool:More(it)
+		local entries = {}
+		for _, m in ipairs(it and it.menu or {}) do entries[#entries + 1] = extra(it, m) end
+		for _, v in ipairs(self.pageVerbs or {}) do entries[#entries + 1] = v end
+		return entries
+	end
 	-- the row's own verbs, where its panel names none
 	function tool:RowVerbs(it)
 		local verbs = {}
@@ -341,7 +354,7 @@ function WC.ToolMouse(tool, p)
 		local sq = it.square
 		if sq then verbs[#verbs + 1] = { label = sq.words, run = function() sq.fn(it) end } end
 		for _, m in ipairs(it.menu or {}) do
-			verbs[#verbs + 1] = { label = m[1], run = function() m[2](it) end, confirm = m.hold and ("%s: %s?"):format(m[1], it.name or "") or nil }
+			if not m.form then verbs[#verbs + 1] = extra(it, m) end
 		end
 		return verbs
 	end
@@ -350,12 +363,8 @@ function WC.ToolMouse(tool, p)
 	function tool:VerbMenu(it, owner)
 		if not owner then return end
 		local function current()
-			local entries = {}
-			for _, v in ipairs(self.verbsKey == it.key and self.verbs or {}) do
-				if not (v.token or v.secure or v.disabled) then entries[#entries + 1] = v end
-			end
-			for _, v in ipairs(self.pageVerbs) do entries[#entries + 1] = v end
-			return entries
+			local selected = self:Chosen()
+			return self:More(selected and selected.key == it.key and selected or nil)
 		end
 		local entries = current()
 		if #entries == 0 then return end
@@ -643,7 +652,8 @@ function WC.ToolMouse(tool, p)
 		self.rowVerbs = verbs
 		local n = #verbs + ((shown and shown.kind == "thing" and shown.go) and 1 or 0)
 		local high = n > 0 and math.min(4 + n * 36, math.max(1, math.floor(body:GetHeight() / 2))) or 0
-		detail:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, high > 0 and high + 6 or 0)
+		self.verbHeight = high > 0 and high + 6 or 0
+		detail:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, self.verbHeight + (self.formHeight or 0))
 	end
 	function tool:EndPanel()
 		if not self.detailsDrawn then host:Hide() end

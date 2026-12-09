@@ -84,7 +84,7 @@ do
 end
 local function rows()
 	local t = {}
-	for _, it in ipairs(tool.items) do t[#t + 1] = it.key end
+	for _, it in ipairs(tool.formFocus and tool.fields or tool.items) do t[#t + 1] = it.key end
 	return table.concat(t, ",")
 end
 local function prompt(key)
@@ -206,8 +206,9 @@ out.chosen_after = tool.chosen
 local lit = {}
 for _, r in pairs(tool.list.painted) do if r.chosen then lit[#lit + 1] = r.entry.key end end
 out.lit_after = table.concat(lit, ",")
--- square holds the row back; then its cross only puts it back
-pad.square()
+-- Hold back is in More. Cross on the held stock puts it back.
+assert(not pad.squareLabel() and pad.menu()[2][1] == "Hold back")
+pad.menu()[2][2]()
 tool:Draw()
 out.held_key = MARKS["3820"]
 local heldRow
@@ -230,7 +231,7 @@ PLAN = {
 		q = 1, unpriced = true, why = "no price" },
 }
 MARKS, ASK = {}, {}
-local function rowOf(key) for _, it in ipairs(tool.items) do if it.key == key then return it end end end
+local function rowOf(key) for _, it in ipairs(tool.formFocus and tool.fields or tool.items) do if it.key == key then return it end end end
 NOLOOKS, ASKED_LOOKS = true, {}
 -- this visit's posts: each named as a row to post is (its name, how many; its price at its right, or
 -- refused); dim so the cursor never lands on it; hovering it with the mouse leaves the panel the selection's
@@ -337,10 +338,10 @@ do
 	tool:Draw()
 	pad.menu()[1][2]()
 	local keys = {}
-	for _, it in ipairs(tool.items) do keys[#keys + 1] = it.key end
-	local function bidRow() for _, it in ipairs(tool.items) do if it.key == "bid" then return it end end end
+	for _, it in ipairs(tool.fields) do keys[#keys + 1] = it.key end
+	local function bidRow() for _, it in ipairs(tool.fields) do if it.key == "bid" then return it end end end
 	local said = { table.concat(keys, ","), bidRow().right }
-	tool.chosen = "bid"
+	tool.formKey = "bid"
 	tool:Draw()
 	pad.move(1, 0)
 	said[#said + 1] = tostring(BIDS.g1) .. "=" .. bidRow().right
@@ -362,7 +363,7 @@ do
 	tool:Draw()
 	pad.menu()[1][2]()
 end
-out.sell_first = tool.chosen
+out.sell_first = tool.formKey
 pad.move(1, 0) -- the price, a place up the ladder
 out.page_up = WC.AuctionAsking("4234")
 -- the price set coin by coin: cross on Price makes its value the money field and the d-pad the row's
@@ -377,12 +378,12 @@ pad.move(0, -1)
 pad.move(1, 0)
 pad.move(0, 1)
 out.coin_steps = WC.AuctionAsking("4234")
-out.edit_stays = tool.chosen
+out.edit_stays = tool.formKey
 local depth2 = tool.nav:Depth()
 pad.circle()
 out.edit_done = (tool.editing == nil) and tool.nav:Depth() == depth2 and rowOf("price").money == nil
 out.edit_back = prompt("PAD2")
-tool.chosen = "units"
+tool.formKey = "units"
 tool:Draw()
 pad.move(-1, 0)
 pad.move(-1, 0)
@@ -413,7 +414,7 @@ local function typeCoin(text)
 	pb.scripts.OnEnterPressed(pb)
 	tool:Draw()
 end
-tool.chosen = "price"
+tool.formKey = "price"
 tool:Draw()
 pad.cross() -- Set
 out.type_words = prompt("PAD1")
@@ -439,17 +440,17 @@ do
 	tool.chosen = "sell:9999:1003"
 	tool:Draw()
 	pad.cross()
-	tool.chosen = "versions"
-	tool:Draw()
-	pad.cross()
 	local t = {}
-	for _, it in ipairs(tool.items) do t[#t + 1] = tostring(it.name) .. "=" .. tostring(it.right) end
+	for _, it in ipairs(tool.fields) do
+		if it.key:match("^version:") then t[#t + 1] = tostring(it.name) .. "=" .. tostring(it.right) end
+	end
 	out.version_panel = table.concat(t, "|")
-	tool.chosen = "version:1002"
+	tool.formKey = "version:1002"
 	tool:Draw()
 	pad.cross()
 	out.version_priced = WC.AuctionAsking("9999:1003")
-	out.version_back = tool:Top().id
+	out.version_back = tool.formSubject
+	pad.circle()
 	while tool.nav:Depth() > depth do tool:Pop() end
 	PLAN[#PLAN] = nil -- the version priced now: out of the rest of the walk
 end
@@ -474,16 +475,16 @@ tool:Draw()
 out.unpriced_button = pad.crossButton()
 pad.cross()
 out.unpriced_trail = header()
-tool.chosen = "post"
+tool.formKey = "post"
 tool:Draw()
 out.unpriced_post = pad.crossButton()
-tool.chosen = "price"
+tool.formKey = "price"
 tool:Draw()
 pad.cross() -- Set: with no price, the copper is chosen
 typeCoin("85")
 pad.circle()
 out.unpriced_typed = WC.AuctionAsking("77")
-tool.chosen = "post"
+tool.formKey = "post"
 tool:Draw()
 out.priced_post, out.priced_words = pad.crossButton(), prompt("PAD1")
 SimpleControllerKeyboard = nil
@@ -2692,7 +2693,13 @@ do
 	tool.chosen = "sell:4234"
 	tool:Draw()
 	pad.menu()[1][2]()
-	holds("the Sell page's post, planted", "post", plant("post", "Gold"))
+	CANT.post = "Gold"
+	tool:Draw()
+	local post = assert(tool.formList:RowOf("post"))
+	assert(post.dim and post.inert and tool.CantOf(post.entry) == "Gold" and not tool.PressOf(post.entry))
+	post:GetScript("OnClick")(post, "LeftButton")
+	CANT.post = nil
+	pad.circle()
 	-- Posts: at house Cancel can be dim/skipped; away from house Posts rows are readable stops (no Cancel press)
 	into("yours")
 	holds("cancel, planted", "auction:7", plant("cancel", "Gold"))
@@ -2987,11 +2994,19 @@ click("selling")
 out.door = tool:Top().id
 -- a kind is a thing: a click selects it and its post is set in the panel beside it, no Open (the
 -- player, 2026-12-08); no click on a row posts
-local realDetails = tool.Details
-local details
-tool.Details = function(self, entries, ...) details = entries return realDetails(self, entries, ...) end
-local function entry(test)
-	for _, a in ipairs(details or {}) do if test(a) then return a end end
+local function field(key) return assert(tool.formList:RowOf(key)).entry end
+local function edit(key, value, coin)
+	local f = field(key)
+	if coin then f.money.onCell(coin) else f.number.onClick() end
+	local box = WowCompanionToolBox
+	assert(box:IsShown(), key)
+	box:SetText(value)
+	box:GetScript("OnTextChanged")(box)
+	box:GetScript("OnEnterPressed")(box)
+end
+local function postButton()
+	local first = tool.verbs and tool.verbs[1]
+	return first and verb(first.label)
 end
 out.sell_clicks = clickEvery()
 click("sell:2318")
@@ -3001,11 +3016,9 @@ assert(stock.chosen and not stock.chevron:IsShown(), "a selected kind is not lit
 stock.scripts.OnDoubleClick(stock, "LeftButton")
 out.sell_double = tool:Top().id
 local function postOK()
-	local b = verb("Post")
+	local b = postButton()
 	return b and not b.action.disabled and b.action.token ~= nil
 end
-local function units() return entry(function(a) return a.number end) end
-local function priceE() return entry(function(a) return a.field == "Unit price" end) end
 -- selecting a kind reads its listings live (Sell's touchSell): its Post waits on that read
 for _ = 1, 3 do
 	if not LOOK_ANSWER then break end
@@ -3013,53 +3026,52 @@ for _ = 1, 3 do
 	tool:Draw()
 end
 -- the post's terms in the panel: quantity, unit price, duration, deposit and total; the listings under them
-assert(units() and priceE() and entry(function(a) return a.choices end)
-	and entry(function(a) return a.text and a.text:find("^Deposit") end), "the panel lacks the post's terms")
+assert(field("units").number and field("price").money and field("length").choices)
 assert(postOK(), "prepared sale has no Post: " .. verbs())
-local post = verb("Post")
+local post = postButton()
 local before = #PRESSED
 fire(post, "OnMouseDown")
 PLAN[2].deposit = 9
 fire(post, "OnClick")
-assert(#PRESSED == before and verb("Post").changed, "changed deposit accepted, or not said")
-post = verb("Post")
+assert(#PRESSED == before and postButton().changed, "changed deposit accepted, or not said")
+post = postButton()
 fire(post, "OnMouseDown"); fire(post, "OnLeave"); fire(post, "OnClick")
 assert(#PRESSED == before, "release outside accepted")
 act(post); out.sell_posted = PRESSED[#PRESSED]
 assert(#PRESSED == before + 1 and PRESSED_IN[#PRESSED_IN], "one click one gated post")
 assert(tool:Top().id == "selling", "posting left Sell")
 POSTING = { link = PLAN[2].link, state = "sent" }; tool:Draw()
-post = verb("Post")
+post = postButton()
 assert(post.action.disabled, "a sale out offered Post again")
 fire(post, "OnMouseDown"); fire(post, "OnClick")
 assert(#PRESSED == before + 1, "pending sale posted twice")
 POSTING = { link = PLAN[2].link, state = "warned" }; tool:Draw()
-assert(verb("Post anyway") and not verb("Post anyway").action.disabled, "missing separate house warning")
+assert(postButton().label:find("anyway") and not postButton().action.disabled, "missing separate house warning")
 POSTING = nil; tool:Draw()
 -- the price typed coin by coin
 local was = WC.AuctionAsking("2318")
-priceE().change(3, tostring(priceE().coins[3] + 1)); tool:Draw()
+edit("price", tostring(field("price").money.copper % 100 + 1), 3); tool:Draw()
 out.price_stepped = WC.AuctionAsking("2318") ~= was
 -- the quantity typed: what is not a quantity of the bags' never posts
 for _, bad in ipairs({ "", "abc", "1.5", "0", "999" }) do
-	units().number.change(bad)
-	if verb("Post") then fire(verb("Post"), "OnMouseDown"); fire(verb("Post"), "OnClick") end
+	edit("units", bad)
+	if postButton() then fire(postButton(), "OnMouseDown"); fire(postButton(), "OnClick") end
 	assert(#PRESSED == before + 1, "invalid edit submitted before redraw: " .. bad)
 	tool:Draw()
-	assert(not postOK() and entry(function(a) return a.text and a.text:find("^Enter a quantity") end), "invalid quantity enabled post: " .. bad)
+	assert(not postOK() and postButton().action.disabled == "Check quantity", "invalid quantity enabled post: " .. bad)
 end
 PLAN[2].max = 5
-units().number.change("8"); tool:Draw(); assert(not postOK() and units().number.text == "8", "stale editor accepted 8 of 5")
+edit("units", "8"); tool:Draw(); assert(not postOK() and field("units").number.text == "8", "stale editor accepted 8 of 5")
 PLAN[2].max = 1; tool:Draw()
-assert(units() and not postOK(), "invalid quantity lost its correction path at one")
-units().number.change("1"); tool:Draw(); assert(postOK(), "correct single unit didn't enable post")
+assert(field("units") and not postOK(), "invalid quantity lost its correction path at one")
+edit("units", "1"); tool:Draw(); assert(postOK(), "correct single unit didn't enable post")
 PLAN[2].max = 10
-units().number.change("2"); tool:Draw(); assert(postOK() and units().number.text == "2")
-priceE().change(2, "109"); tool:Draw()
-assert(not postOK() and entry(function(a) return a.text and a.text:find("^Enter a positive") end), "invalid silver enabled post")
-priceE().change(2, "7"); tool:Draw(); assert(postOK())
+edit("units", "2"); tool:Draw(); assert(postOK() and field("units").number.text == "2")
+edit("price", "109", 2); tool:Draw()
+assert(not postOK() and postButton().action.disabled == "Check price", "invalid silver enabled post")
+edit("price", "7", 2); tool:Draw(); assert(postOK())
 -- the duration: the house's choices as a dropdown
-local dur = entry(function(a) return a.choices end)
+local dur = field("length")
 assert(#dur.choices.names == 3)
 dur.choices.pick(2); assert(LASTS["2318"] == 2)
 -- the trail's crumbs are links: Counter > Buy > an item's page, the first crumb clicked goes home, each
@@ -3160,13 +3172,13 @@ do
 	local keep = PLAN
 	PLAN = { { key = "9999:1003", id = 9999, link = "item:9999::::::::::::1:1003", name = "Bandit Cinch", q = 1, p = 500, post = true, commodity = false, deposit = 7 } }
 	tool:Home(); click("selling"); click("sell:9999:1003")
-	local use = entry(function(a) return a.buttons and a.buttons[1].label:find("^Use ") end)
-	assert(use and #use.buttons == 2, "the other versions' prices are not offered in the panel")
+	local use = assert(tool.formList:RowOf("version:1002"))
+	assert(tool.formList:RowOf("version:1001") and use.entry.right == "120c")
 	local n = #PRESSED
-	for _, c in ipairs(use.buttons) do if c.label:find("^Use 120c") then c.run() end end
+	use:GetScript("OnMouseDown")(use, "LeftButton")
+	use:GetScript("OnClick")(use, "LeftButton")
 	assert(WC.AuctionAsking("9999:1003") == 120 and tool:Top().id == "selling" and #PRESSED == n)
 	tool:Home(); PLAN = keep
-	tool.Details = realDetails
 end
 -- Inspecting, hovering, and a stale fee cannot cancel. One named click cancels only the selected auction.
 LISTINGS = { { auction = 7, id = 4234, units = 20, each = 185, deposit = 6, status = "active", left = 7000 },
@@ -3584,7 +3596,7 @@ def main():
     want("Sell's rows", o["sell_rows"], "sell:4234,sell:2318,sell:3820,sell:9")
     want("a row to post: cross is the secure button", o["sell_button"], "WCToolHoldCounter")
     want("a tap posts nothing: a post is held", o["post_tapped"], 0)
-    if not str(o["sell_words"]).startswith("Post for "):
+    if o["sell_words"] != "Post 20 for 3700c":
         problems.append("a row to post: cross says %r, wanted 'Post for <sum>'" % o["sell_words"])
     want("the post press posts the row lit", o["pressed1"], "post 4234")
     want("right: the next place up the ladder (the usual band's top)", o["up"], 190)
@@ -3599,19 +3611,19 @@ def main():
     want("the row under the cursor with no look: reading, no press", (o["reading_right"], o["reading_button"]), ("Reading", None))
     want("another row says its price meanwhile", o["reading_other"], "110c")
     want("one look asked, the cursor's row's, its bag item's exact key", o["reading_asked"], "4234:7")
-    if not str(o["ready_words"]).startswith("Post for "):
+    if not re.fullmatch(r"Post [0-9]+ for [0-9]+c", str(o["ready_words"])):
         problems.append("the look in: cross says %r, wanted 'Post for <sum>'" % o["ready_words"])
     want("a post outstanding: its row says so, no press", (o["posting_right"], o["posting_button"]), ("Posting", None))
     want("another row meanwhile cannot post: its price kept, no press, drawn dim, a stop to read",
          (o["waiting_right"], o["waiting_button"], o["waiting_says"], o["waiting_readable"]), ("110c", None, "Busy", True))
     want("the house's warning: the row says so", o["warned_right"], "House warns")
     want("the house's warning: cross is the secure press again", o["warned_button"], "WCToolHoldCounter")
-    if not str(o["warned_words"]).startswith("Post anyway for "):
+    if not str(o["warned_words"]).startswith("Post 20 anyway for "):
         problems.append("the house's warning: cross says %r, wanted 'Post anyway for <sum>'" % o["warned_words"])
     want("the house throttled: no row follows it (it is not ready under a second after every message)",
          (o["busy_right"], o["busy_button"]), ("185c", "WCToolHoldCounter"))
     want("a post's hold waits on the throttle: held its time not yet Release, let go then nothing posted",
-         o["throttle_hold"], "Post for 5920c|Release|0")
+         o["throttle_hold"], "Post 32 for 5920c|Release|0")
     want("the one rule at every draw of the walk: no dim row presses, no row that cannot act is lit", o["rule"], "")
     want("each press of the tab, each refusing state planted: dim, no press, why where cross is said", o["rule_faults"], "")
     want("a press that sent nothing: why, on the panel", o["refusal_shown"], True)
@@ -3619,7 +3631,7 @@ def main():
     want("the trail in a Sell page", o["sell_trail"], "Counter  >  Sell  >  Heavy Leather")
     want("a Sell page's rows", o["sell_page"], "price,units,length,post")
     want("an item's Sell page: a Starting bid, none (right sets none); set by coin, always under the buyout; left none again", o["sell_bid"],
-         "price,bid,length,post|none|nil=none|400>499|nil=none")
+         "price,units,bid,length,post|none|nil=none|400>499|nil=none")
     want("a page of one item names its own for the panel: a kind's Sell page its bag item's link", o["sell_page_item"], "L4234")
     want("a commodity's Buy page its item", o["buy_page_item"], "item:4234")
     want("its ladder in a low panel: the far rungs one counted line", o["buy_ladder_low"], "true of 2: 2 more prices")
@@ -3639,7 +3651,7 @@ def main():
     want("left twice on Quantity", (o["page_units"], o["page_units_right"]), (18, "18 of 20"))
     want("right on Length", (o["page_length"], o["page_length_right"]), (2, "24 hours"))
     want("the Post row's cross is the secure press", o["page_post_button"], "WCToolHoldCounter")
-    if not str(o["page_post_words"]).startswith("Post for "):
+    if not re.fullmatch(r"Post [0-9]+ for [0-9]+c", str(o["page_post_words"])):
         problems.append("the Post row: cross says %r, wanted 'Post for <sum>'" % o["page_post_words"])
     want("the Post row posts its kind", o["page_pressed"], "post 4234")
     want("cross in the money field types the coin", (o["type_words"], o["type_shown"]), ("Type", True))
@@ -3696,7 +3708,7 @@ def main():
     want("a class of one kind opens as its items, gear on what this character can use", o["shelf_one"], "item:9999")
     want("with the mouse, a door clicked is entered", mo["door"], "selling")
     want("with the mouse, no click on a Sell row posts", mo["sell_clicks"], 0)
-    want("with the mouse, a click selects a kind, lit, its post set in the panel: Post and Hold back", mo["sell_chosen"], "selling sell:2318 Post|Hold back")
+    want("with the mouse, a click selects a kind, lit, its post set in the panel: Post and Hold back", mo["sell_chosen"], "selling sell:2318 Post 10 for 1100c|Hold back")
     want("a kind has no inside with the mouse: a double-click stays on Sell", mo["sell_double"], "selling")
     want("the Counter crumb goes home, the item's page left as Pop leaves it", mo["crumb_home"], "counter 1 1")
     want("the Buy crumb goes back to Buy", mo["crumb_buy"], "buying")
@@ -3704,8 +3716,8 @@ def main():
     want("with the mouse, the coin cell wheel changes its own value", mo["price_stepped"], True)
     want("with the mouse, the panel reads the selection, never the row under the pointer", mo["hover_panel"], "sell:2318 sell:2318")
     want("with the mouse, the panel reads the selection as the pointer leaves", mo["left_panel"], "sell:2318")
-    want("a kind selected: its verbs", mo["menu_opened"], "selling Post|Hold back")
-    want("a kind's right click: the same verbs that do not spend", mo["stock_menu"], "Hold back")
+    want("a kind selected: its verbs", mo["menu_opened"], "selling Post 20 for 3700c|Hold back")
+    want("a kind's right click: the same verbs that do not spend", mo["stock_menu"], "Set up|Hold back|Refresh")
     want("the item form can hold its stock back", mo["held_back_up"], "hold")
     want("a shift-click puts the row's link in the open chat box, choosing nothing", mo["shift_click"], "|Hitem:2318:0|h[Light Leather]|h sell:4234")
     want("a shift-click with no chat box open puts nothing in and selects the row", mo["shift_no_box"], "1 sell:2318")

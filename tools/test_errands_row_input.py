@@ -188,8 +188,8 @@ MenuUtil={CreateContextMenu=function(owner,fn) menu=node();fn(owner,menu) end}
 local removed
 E.Remove=function(id) removed=id end
 click("step:3","RightButton"); lamps("step:3")
-assert(menu.title==STEPS[3].text and menu["Guide here"] and menu["Remove errand"], "right click's menu")
-menu["Guide here"].fire(); assert(AIMED==3)
+assert(menu.title==STEPS[3].text and not menu["Guide here"] and menu["Remove errand"], "right click's menu")
+press(button("Guide here")); assert(AIMED==3)
 click("step:4","RightButton"); lamps("step:4")
 assert(menu["Collect 3 sales"]==nil, "a press offered in the right click's menu")
 -- removal: a named confirmation in the panel, Cancel and the verb; never a submenu

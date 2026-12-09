@@ -33,9 +33,15 @@ local function letGo()
 	if t.done then t.done() end
 	t.tool:Later()
 end
+local function current(t)
+	return t.row:IsVisible() and t.row.entry and t.row.entry.key == t.key
+		and t.place == t.tool:Top() and t.subject == t.tool.formSubject
+		and (not t.cell or t.cell:IsVisible())
+end
 for _, box in ipairs({ line, area }) do
 	box:SetScript("OnTextChanged", function(self)
 		if not (self:IsShown() and typing and typing.box == self) then return end
+		if not current(typing) then return letGo() end
 		typing.change((self:GetText() or ""):match("^%s*(.-)%s*$"))
 		typing.tool:Later()
 	end)
@@ -44,9 +50,7 @@ for _, box in ipairs({ line, area }) do
 	-- the box lives while its row does
 	box:SetScript("OnUpdate", function(self)
 		if not (typing and typing.box == self) then return end
-		local row = typing.row
-		if not (row and row:IsVisible() and row.entry and row.entry.key == typing.key and typing.place == typing.tool:Top()
-			and (not typing.cell or typing.cell:IsVisible())) then letGo() end
+		if not current(typing) then letGo() end
 	end)
 	box:RegisterEvent("PLAYER_REGEN_DISABLED")
 	box:SetScript("OnEvent", function() letGo() end)
@@ -66,16 +70,16 @@ end
 function WC.CanType() return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil) end
 function WC.ToolType(tool, key, text, change, cell, done, most, tab)
 	if not WC.CanType() then return end
-	local row = tool.list:RowOf(key)
+	local row = tool:FieldRow(key)
 	if not row then return end
 	local over = cell and cell(row)
 	if typing then
-		local same = typing.tool == tool and typing.place == tool:Top() and typing.key == key and typing.cell == over
+		local same = typing.tool == tool and typing.place == tool:Top() and typing.key == key and typing.cell == over and current(typing)
 		letGo()
 		if same then return end
 	end
 	local box = row.isArea and area or line
-	typing = { tool = tool, place = tool:Top(), key = key, change = change, done = done, tab = tab, row = row, box = box, cell = over }
+	typing = { tool = tool, place = tool:Top(), subject = tool.formSubject, key = key, change = change, done = done, tab = tab, row = row, box = box, cell = over }
 	-- at the page's own scale, over it
 	local page = tool.page.scroll
 	local holder = box.scroll or box

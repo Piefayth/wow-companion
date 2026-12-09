@@ -86,6 +86,7 @@ local function lineParts(parent)
 end
 local LINE_PARTS = { "left", "right", "sum", "bar", "wash", "stripe", "mark", "vine", "rule" }
 local function hideLine(f)
+	if f.pick then f.pick:Hide() end
 	for _, k in ipairs(LINE_PARTS) do f[k]:Hide() end
 	for _, c in pairs(f.cells) do c:Hide() end -- a line makes only the cells it has: the list has gaps
 	S.Icon(f.owner, f.icon)
@@ -538,6 +539,28 @@ function WC.ToolPage(p, home, name, messages, events)
 				end
 				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())
 				local top, bottom = y + air, y - h - air
+				if l.pick and WC.Mouse() then
+					if not f.pick then
+						local b = WC.ChildFrame("Button", parent, true)
+						WC.MarkIgnored(b)
+						S.RowHover(b)
+						b:SetScript("OnMouseDown", function(self, button)
+							self.down = button == "LeftButton" and self.key
+						end)
+						b:SetScript("OnLeave", function(self) self.down = nil end)
+						b:SetScript("OnClick", function(self, button)
+							if button == "LeftButton" and self.down == self.key and WC.Mouse() then self.run() end
+							self.down = nil
+						end)
+						f.pick = b
+					end
+					local b = f.pick
+					b.key, b.run = l.pick.key, l.pick.run
+					b:ClearAllPoints()
+					b:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
+					b:SetSize(block, top - bottom)
+					b:Show()
+				end
 				-- a striped table's every other line is banded inside the container's frame; a line
 				-- may say for itself (its `band`: a table whose rows stand under headers of their
 				-- own bands each header's rows afresh); a total never: a rule over it, as over a
@@ -593,7 +616,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 
 	-- Selection only updates the pane. The row's kind determines what its release can do.
-	local list
+	local list, formList, formScroll
 	local function choose(item)
 		if noStop(item) then return end
 		if WC.Mouse() then
@@ -602,10 +625,11 @@ function WC.ToolPage(p, home, name, messages, events)
 			-- click (a letter's envelope) takes it again
 			tool.selection = (tool.selection or 0) + 1
 		end
+		tool.formFocus = nil
 		tool.chosen = item.key
 		tool:Draw()
 	end
-	local function open(item)
+	local function open(item, row)
 		if WC.Mouse() then
 			if item.kind == "thing" then return end
 			if item.kind == "command" then return tool:Press(item) end
@@ -615,11 +639,11 @@ function WC.ToolPage(p, home, name, messages, events)
 					return tool:Draw()
 				end
 				if item.choices then
-					local c, page, key = item.choices, tool:Top(), item.key
-					return MenuUtil.CreateContextMenu(list:RowOf(key), function(_, m)
+					local c, page, subject, key = item.choices, tool:Top(), tool.formSubject, item.key
+					return MenuUtil.CreateContextMenu(row or list:RowOf(key), function(_, m)
 						for j, words in ipairs(c.names) do
 							m:CreateRadio(words, function() return c.chosen == j end, function()
-								if tool:Top() == page and WC.Mouse() then
+								if tool:Top() == page and tool.formSubject == subject and WC.Mouse() then
 									c.pick(j)
 									tool:Draw()
 								end
@@ -679,17 +703,17 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 	-- A row's lamp: the controller's cursor, or the mouse's selection. A grid of slots or a field is
 	-- lit by its own parts: no lamp, and no hover light either.
-	local function lampRow(row, it, i)
+	local function lampRow(row, it, i, selected)
 		local dim = isDim(it)
 		local field = (it.slots or it.money or it.number) and true or false
-		row:SetChosen(not dim and not field and i == tool.chosenAt)
+		row:SetChosen(not dim and not field and i == selected)
 		-- the light as the row now stands, at every paint (cheap; a row made before a change of input
 		-- is right at its next paint whatever told it)
 		row.noHover = field
 		S.HoverRefresh(row)
 	end
 	-- a row given the content of item i as it comes into view (Style.List paints only those)
-	local function fillRow(row, it, i)
+	local function paintRow(row, it, i, selected, viewport)
 		settled(it)
 		row:SetLines(it.name or "", it.detail)
 		row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
@@ -700,7 +724,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		row:SetChevron(chevron(it))
 		row:SetField(it.field)
 		row:SetArea(it.area)
-		row:SetSlots(it.slots, i == tool.chosenAt)
+		row:SetSlots(it.slots, i == selected)
 		row:SetSlab(it.slab)
 		row:SetBar(it.bar)
 		local dim = isDim(it)
@@ -708,7 +732,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		row:SetMark(it.mark)
 		row:SetDim(dim)
 		row:SetHint(it.hint)
-		lampRow(row, it, i)
+		lampRow(row, it, i, selected)
 		-- the hold on it (Style.Charge), its answer awaited (it.wait) or come (it.landed: what tells
 		-- one landing from the next, its instant noted as it is first drawn)
 		local seen = tool.landed
@@ -721,7 +745,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 		row:SetHold(tool.hold and tool.hold.key == it.key and tool.hold or nil, it.wait, it.landed and seen.at or nil)
 		row:SetInert(noStop(it))
-		tool:CommandSurface(row, it, scroll)
+		tool:CommandSurface(row, it, viewport)
 		tip(row)
 		row.inline = it.inline
 		if not row.tipHooked then
@@ -729,6 +753,90 @@ function WC.ToolPage(p, home, name, messages, events)
 			row:HookScript("OnEnter", tip)
 			row:HookScript("OnLeave", function(r) if WC.Mouse() and GameTooltip:IsOwned(r) then GameTooltip:Hide() end end)
 		end
+	end
+	local function fillRow(row, it, i)
+		paintRow(row, it, i, not tool.formFocus and tool.chosenAt, scroll)
+	end
+
+	-- A form stays beside its subject. Its fields and final command use the same row
+	-- widgets and secure surfaces as the main list. Only one list takes the pad.
+	formScroll = CreateFrame("ScrollFrame", nil, body)
+	local formContent = CreateFrame("Frame", nil, formScroll)
+	formContent:SetSize(1, 1)
+	formScroll:SetScrollChild(formContent)
+	formScroll:SetClipsChildren(true)
+	formScroll:EnableMouseWheel(true)
+	formScroll:SetScript("OnMouseWheel", function(self, delta)
+		self:SetVerticalScroll(math.max(0, math.min(self:GetVerticalScrollRange(), self:GetVerticalScroll() - delta * 30)))
+	end)
+	formScroll:Hide()
+	formList = S.List(formContent, function() end, function(it) open(it, formList:RowOf(it.key)) end)
+	formList.clickContext = function() return tool.formSubject end
+	formScroll:SetScript("OnVerticalScroll", function(self)
+		formList:View(self:GetVerticalScroll(), self:GetHeight())
+	end)
+	tool.formList = formList
+
+	function tool:Form(subject, title, fields)
+		self.hasForm = true
+		if subject ~= self.formSubject then
+			if self.formFocus then self:LetGo(nil) end
+			self.formKey, self.formFocus, self.editing = nil, nil, nil
+			formList:Reset()
+			formScroll:SetVerticalScroll(0)
+		end
+		self.formSubject, self.formTitle, self.fields = subject, title, fields
+		local at = formList:Pick(fields, self.formKey, function(i) return not noStop(fields[i]) end)
+		self.formKey, self.formAt = at and fields[at].key, at
+		if not at then self.formFocus = nil end
+		local width = math.max(1, self.detailWidth - 6)
+		formContent:SetWidth(width)
+		formList.at, formList.h = formScroll:GetVerticalScroll(), body:GetHeight()
+		formList:Lay(fields, 0, 0, nil, true, function(row, it, i)
+			paintRow(row, it, i, self.formFocus and at, formScroll)
+		end)
+		formList:Through()
+		local h = math.max(1, -formList.y + 8)
+		formContent:SetHeight(h)
+		local high = math.min(h, math.max(1, body:GetHeight() * 0.55))
+		formScroll:ClearAllPoints()
+		local foot = self.verbHeight or 0
+		formScroll:SetPoint("BOTTOMLEFT", body, "BOTTOMRIGHT", -self.detailWidth, foot)
+		formScroll:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, foot)
+		self.formHeight = high + 6
+		detail:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, foot + self.formHeight)
+		formScroll:SetHeight(high)
+		formScroll:Show()
+		if self.formFocus and at then
+			local top = formList.tops[at]
+			local pos = formScroll:GetVerticalScroll()
+			if -top.y < pos then formScroll:SetVerticalScroll(-top.y)
+			elseif -top.y + top.h > pos + high then formScroll:SetVerticalScroll(-top.y + top.h - high) end
+		end
+		return high
+	end
+	function tool:EnterForm()
+		if self.formSubject ~= self.chosen or not self.formKey then return end
+		if WC.Mouse() then
+			local first = self.fields[1]
+			if first.money and first.money.onCell then return first.money.onCell(1) end
+			if first.number and first.number.onClick then return first.number.onClick() end
+			return
+		end
+		self:LetGo(nil)
+		self.formFocus = true
+		self:Draw()
+	end
+	function tool:InputRow()
+		if self.formFocus then return self.fields and self.fields[self.formAt] end
+		return self:Chosen()
+	end
+	function tool:FieldRow(key)
+		if self.hasForm then
+			local row = formList:RowOf(key)
+			if row then return row end
+		end
+		return list:RowOf(key)
 	end
 	-- the rows in view painted for the scroll as it stands (whatever moved it: the cursor, the wheel,
 	-- the bar); a row the view no longer holds takes its tooltip with it
@@ -741,17 +849,18 @@ function WC.ToolPage(p, home, name, messages, events)
 	tool.spot = spot
 	spot:SetAllPoints(scroll)
 	local function aim()
-		local row = tool.chosen and list:RowOf(tool.chosen)
+		local row = tool.formFocus and formList:RowOf(tool.formKey) or tool.chosen and list:RowOf(tool.chosen)
 		local on = row and row:IsShown() and row or nil
 		local grid = on and on.slots
 		if grid and grid:IsShown() and grid.active and grid.cells[grid.active] then on = grid.cells[grid.active] end
 		local l, b, w, h = (on or scroll):GetRect()
-		local sl, sb, sw, sh = scroll:GetRect()
+		local view = tool.formFocus and formScroll or scroll
+		local sl, sb, sw, sh = view:GetRect()
 		spot:ClearAllPoints()
 		if not (on and l and sl) then return spot:SetAllPoints(scroll) end
 		local x, y = l + w / 2, b + h / 2
 		if x < sl or x > sl + sw or y < sb or y > sb + sh then return spot:SetAllPoints(scroll) end
-		spot:SetPoint("BOTTOMLEFT", scroll, "BOTTOMLEFT", l - sl, b - sb)
+		spot:SetPoint("BOTTOMLEFT", view, "BOTTOMLEFT", l - sl, b - sb)
 		spot:SetSize(w, h)
 	end
 	local function viewed()
@@ -801,6 +910,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	local function trail()
 		local names = {}
 		for i = 1, tool.nav:Depth() do names[i] = tool.nav:Entry(i).place.title end
+		if tool.formFocus then names[#names + 1] = tool.formTitle end
 		return names
 	end
 	function tool:TrailWords() return table.concat(trail(), "  >  ") end
@@ -809,7 +919,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local top = self.nav:Top()
 		top.cursor, top.position, top.scroll = self.chosen, list.pickAt, scroll:GetVerticalScroll()
 		self.nav:Push(place)
-		self.chosen, self.confirming = nil, nil
+		self.chosen, self.confirming, self.formFocus = nil, nil, nil
 		list:Reset()
 		if place.enter then place.enter(self) end
 		self:Draw()
@@ -818,6 +928,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- back to the place at stack index i (an earlier crumb), each place out of the way left as Pop leaves
 	-- it (its leave; a link's place from another tab goes back to that tab)
 	function tool:PopTo(i)
+		if self.formFocus then self:Pop() end
 		while self.nav:Depth() > i do
 			if not self:Pop() then break end
 		end
@@ -826,6 +937,11 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- left for that tab: the link's back puts the player where they came from
 	function tool:Pop()
 		self:LetGo(nil)
+		if self.formFocus then
+			self.formFocus, self.editing = nil, nil
+			self:Draw()
+			return true
+		end
 		local top = self:Top()
 		if not self.nav:Pop() then return false end
 		if top.leave then top.leave(self) end
@@ -898,10 +1014,11 @@ function WC.ToolPage(p, home, name, messages, events)
 		elseif y1 > at + h then scroll:SetVerticalScroll(math.max(0, y1 - h)) end
 	end
 	function tool:Move(dy)
-		local n = #self.items
+		local items = self.formFocus and self.fields or self.items
+		local n = #items
 		if n == 0 or dy == 0 then return end
 		local step = dy > 0 and 1 or -1
-		local at = self.chosen ~= nil and list:Find(self.items, self.chosen) or nil
+		local at = self.formFocus and self.formAt or self.chosenAt
 		-- the row dy on (the list's end at most), or the nearest usable one: back toward where the cursor
 		-- was first, then on. Only the rows between are asked whether they can act (a jump to a long
 		-- shelf's end asked every row on the way: 6.3 ms for 3.6)
@@ -910,16 +1027,20 @@ function WC.ToolPage(p, home, name, messages, events)
 		local best
 		local i = to
 		while i ~= from and i >= 1 and i <= n do
-			if not noStop(self.items[i]) then best = i break end
+			if not noStop(items[i]) then best = i break end
 			i = i - step
 		end
 		i = to + step
 		while not best and i >= 1 and i <= n do
-			if not noStop(self.items[i]) then best = i end
+			if not noStop(items[i]) then best = i end
 			i = i + step
 		end
 		if best then
-			self.chosen = self.items[best].key
+			if self.formFocus then
+				self.formKey = items[best].key
+			else
+				self.chosen = items[best].key
+			end
 			self:Draw()
 		end
 	end
@@ -979,7 +1100,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- cross and circle, then the d-pad's (square's and triangle's are the window's to say, from
 	-- squareLabel and menu)
 	local function prompts()
-		local out, it, place = {}, tool:Chosen(), tool:Top()
+		local out, it, place = {}, tool:InputRow(), tool:Top()
 		-- a hold held its time says so where its key is said (the player, live: "no indication on
 		-- the charging row or input prompt that it's release time"): Release, lit; let go, its
 		-- word again, dim, until the page's answer comes
@@ -1003,7 +1124,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			out[#out + 1] = { "DIRPADVERTICAL", it.edit.upDown }
 			return out
 		end
-		out[#out + 1] = { "PAD2", clear and clear.words or under and under.place.title or "Close" }
+		out[#out + 1] = { "PAD2", tool.formFocus and place.title or clear and clear.words or under and under.place.title or "Close" }
 		if it and it.step then out[#out + 1] = { "DIRPADHORIZONTAL", it.stepWords or "Change" }
 		elseif place.views then out[#out + 1] = { "DIRPADHORIZONTAL", "View" } end
 		return out
@@ -1086,6 +1207,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- a whole read's 7,000 matches walked them twice a letter: 8.7 to 10.2 ms, 2026-12-09)
 		local items = place.items(self) or {}
 		local mouse = WC.Mouse()
+		if mouse then self.formFocus = nil end
 		self.pageVerbs = place.verbs and place.verbs(self) or {}
 		local verbsW = self:HeadVerbs(place)
 		if verbsW ~= (self.headVerbsW or 0) then
@@ -1102,7 +1224,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		if not mouse or self.chosen ~= nil then at = list:Pick(items, self.chosen, usable) end
 		self.chosen = at and items[at].key or nil
 		-- a row being set keeps the d-pad only while it is the one chosen
-		if self.editing and self.editing ~= self.chosen then self.editing = nil end
+		if self.editing and self.editing ~= (self.formFocus and self.formKey or self.chosen) then self.editing = nil end
 		self.chosenAt = at
 		local of = self.chevronsOf
 		if not (of and of.items == items and of.n == #items) then
@@ -1145,11 +1267,17 @@ function WC.ToolPage(p, home, name, messages, events)
 		self.itemTip = self.layout ~= "full" and item or nil
 		local tipLines = self.itemTip and S.ItemTip(self.itemTip)
 		self.itemLines = tipLines and #tipLines > 0 and tipLines or nil
+		self.hasForm, self.formHeight = nil, nil
 		self:BeginPanel(shown)
 		if place.panel then place.panel(self, shown) else self:Lines({}) end
 		self:EndPanel()
+		if self.formFocus then header(place, barred) end
+		if not self.hasForm then
+			self.formFocus, self.formSubject, self.fields = nil, nil, nil
+			formScroll:Hide()
+		end
 		overflow()
-		if at and not mouse then inView(at) end
+		if at and not mouse and not self.formFocus then inView(at) end
 		viewed()
 	end
 
@@ -1160,7 +1288,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	b:SetAttribute("type", "macro")
 	b:SetAttribute("macrotext", ("/run WCToolPress(%q)"):format(name))
 	b:HookScript("PreClick", function()
-		local it = tool:Chosen()
+		local it = tool:InputRow()
 		local press = it and pressOf(it)
 		if press and press.before then press.before(it) end
 	end)
@@ -1178,7 +1306,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- press's own: what it acts on takes it now
 	function tool:ShowHold()
 		local h = self.hold
-		local row = h and list:RowOf(h.key)
+		local row = h and (self.formFocus and formList or list):RowOf(h.key)
 		if row then row:SetHold(h, row.entry.wait, nil) end
 	end
 	-- the hold let go on item it: true when it had lasted there, once (a release with no press, or a
@@ -1214,7 +1342,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	hb:SetAttribute("macrotext", releaseText)
 	hb:SetScript("PreClick", function(self, _, down)
 		if not down and not InCombatLockdown() then tool:Draw() end
-		local it = tool:Chosen()
+		local it = tool:InputRow()
 		if down then
 			-- a row that cannot act now begins no hold: nothing fills for nothing
 			local press = it and pressOf(it)
@@ -1254,7 +1382,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	p.pad = {
 		move = function(dx, dy)
 			-- up is -1, down 1 (WindowKeys' move keys)
-			local it = tool:Chosen()
+			local it = tool:InputRow()
 			-- a row of slots walks its own first (item.grid: false at its edge, and the rows take over)
 			if it and it.grid and it.grid(dx, dy) then return tool:Draw() end
 			-- a row being set has all four ways until circle
@@ -1274,7 +1402,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		end,
 		first = function() return scroll end,
 		crossButton = function()
-			local it = tool:Chosen()
+			local it = tool:InputRow()
 			-- a press that must be held is the hold button's, whatever it does (a fn's or a macro's)
 			local press = it and pressOf(it)
 			if not (press and (press.secure or press.macro or press.hold)) then return nil end
@@ -1288,12 +1416,11 @@ function WC.ToolPage(p, home, name, messages, events)
 			return button
 		end,
 		cross = function()
-			local it = tool:Chosen()
-			local press = it and pressOf(it)
+			local it = tool:InputRow()
 			if it then tool:Press(it) end
 		end,
 		square = function()
-			local it = tool:Chosen()
+			local it = tool:InputRow()
 			local sq = (it and it.square) or tool:Top().square
 			if sq then
 				sq.fn(it)
@@ -1301,27 +1428,21 @@ function WC.ToolPage(p, home, name, messages, events)
 			end
 		end,
 		squareLabel = function()
-			local it = tool:Chosen()
+			local it = tool:InputRow()
 			local sq = (it and it.square) or tool:Top().square
 			return sq and sq.words or nil
 		end,
 		menu = function()
-			local it = tool:Chosen()
+			local it = tool:InputRow()
 			local entries, page, key = {}, tool:Top(), it and it.key
-			for i, action in ipairs(it and it.menu or {}) do
-				entries[#entries + 1] = { action[1], function()
+			for i, v in ipairs(tool:More(it)) do
+				entries[i] = { v.label, function()
 					tool:Draw()
-					local selected = tool:Chosen()
-					local now = selected and selected.menu and selected.menu[i]
-					if tool:Top() == page and selected and selected.key == key and now and now[1] == action[1] then now[2](selected) end
-				end, hold = action.hold }
-			end
-			for i, v in ipairs(tool.pageVerbs or {}) do
-				entries[#entries + 1] = { v.label, function()
-					tool:Draw()
-					local now = tool.pageVerbs[i]
-					if tool:Top() == page and now and now.label == v.label and not now.disabled then now.run() end
-				end, off = function() return v.disabled end }
+					local selected = tool:InputRow()
+					if tool:Top() ~= page or (selected and selected.key) ~= key then return end
+					local now = tool:More(selected)[i]
+					if now and now.label == v.label and now.confirm == v.confirm and not now.disabled then now.run() end
+				end, hold = v.hold, off = function() return v.disabled end }
 			end
 			return entries
 		end,
@@ -1342,7 +1463,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local place = tool:Top()
 		local clear = place.clear and place.clear(tool)
 		if clear then return clear.fn end
-		if tool.nav:Depth() > 1 then return function() tool:Pop() end end
+		if tool.formFocus or tool.nav:Depth() > 1 then return function() tool:Pop() end end
 	end })
 	-- What changes outside a press (the page's messages and events, a look answered) asks
 	-- tool:Later(): one Draw at the start of the next frame however many asked (a scan's reading fired
@@ -1374,7 +1495,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		if not scroll:IsVisible() then return end
 		if redrawMode then tool:Later() end
 		for i, row in pairs(list.painted) do
-			lampRow(row, row.entry, i)
+			lampRow(row, row.entry, i, not tool.formFocus and tool.chosenAt)
 			if row.entry.slots or row.entry.money or row.entry.number then row:Paint() end
 		end
 	end)
@@ -1405,7 +1526,7 @@ end
 function WCToolRelease(name)
 	local tool = tools[name]
 	if not tool or WC.Mouse() or InCombatLockdown() or not tool.page.scroll:IsVisible() then return end
-	local it = tool:Chosen()
+	local it = tool:InputRow()
 	local press = it and pressOf(it)
 	-- LetGo checks the same identity and terms for a function as for a literal macro.
 	if tool:LetGo(it) and press.hold then
@@ -1418,7 +1539,7 @@ end
 function WCToolPress(name)
 	local tool = tools[name]
 	if not tool or WC.Mouse() or InCombatLockdown() or not tool.page.scroll:IsVisible() then return end
-	local it = tool:Chosen()
+	local it = tool:InputRow()
 	-- a press that must be held is the hold button's alone (WCToolRelease), never this one's
 	local press = it and pressOf(it)
 	if press and press.secure and press.fn and not press.hold then
