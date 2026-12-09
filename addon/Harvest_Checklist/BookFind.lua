@@ -1316,15 +1316,16 @@ function FX.claimWork()
 		local ids = C.Claims.Ids(FX.CLAIM_KINDS[#c.lists + 1])
 		c.lists[#c.lists + 1], c.total = ids, c.total + #ids
 	elseif c.mi < #c.marks then
-		while c.mi < #c.marks and not spent() do
+		-- (one at least a call, however little of the slice is left: each call goes on)
+		repeat
 			c.mi, c.n = c.mi + 1, c.n + 1
 			local e = c.marks[c.mi]
 			FX.mark(e)
 			FX.answersOf(e)
-		end
+		until c.mi >= #c.marks or spent()
 		if c.mi >= #c.marks then c.marks = {} end
 	else
-		while c.kind <= #c.lists and not spent() do
+		repeat
 			local ids, kind = c.lists[c.kind], FX.CLAIM_KINDS[c.kind]
 			if c.at > #ids then
 				c.kind, c.at = c.kind + 1, 1
@@ -1335,7 +1336,7 @@ function FX.claimWork()
 				local e = claim and FX.applyClaim(kind, id, claim)
 				if e and FX.ans[e] == false then FX.answersOf(e) end
 			end
-		end
+		until c.kind > #c.lists or spent()
 		if c.kind > #c.lists then
 			FX.claimsDone, c.lists = true, {}
 			bs.listDirty = true

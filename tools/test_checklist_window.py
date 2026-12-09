@@ -3155,10 +3155,13 @@ local function look(where)
 		if homeLaid and laid ~= homeLaid then problem("%s: Home's rows moved while its values arrived: %s / %s", where, homeLaid, laid) end
 		homeLaid = homeLaid or laid
 	end
-	-- the bar: never back while the same reader leads, never full for long while it still waits
+	-- the bar: never back while the same reader leads in one wait (a place shown anew is a wait of its
+	-- own: L.W.at), never full for long while it still waits
 	local b = bars[key] or { full = 0 }
 	bars[key] = b
-	if words and words == b.lead and share < b.share then problem("%s: %s's bar went back (%d to %d)", where, words, b.share, share) end
+	local wait = C.BookState.L.W.place
+	if words and words == b.lead and wait == b.wait and share < b.share then problem("%s: %s's bar went back (%d to %d)", where, words, b.share, share) end
+	b.wait = wait
 	if words and share >= 1000 then b.full = b.full + 1 else b.full = 0 end
 	if b.full > 2 then problem("%s: %s's bar full and still waiting", where, words) end
 	-- and it moves with the work it waits on: a place it asked for found, the bar on (the player,
@@ -3201,11 +3204,20 @@ end
 WINDOW = CreateFrame("Frame")
 BOOKPAGE.shown = true
 BOOKPAGE.scripts.OnShow(BOOKPAGE)
+local steps = 0
 local function step(where)
 	at = at % #turn + 1
 	C.BookMode(turn[at])
 	frames(1)
 	look(where)
+	-- and now and then a few frames on the place, one wait, its bar on
+	steps = steps + 1
+	if steps % 7 == 0 then
+		for _ = 1, 4 do
+			frames(1)
+			look(where .. ", held")
+		end
+	end
 end
 -- the bar follows the work (the player, 2026-12-05: "progress bars freeze"): while the places are
 -- let go and the journal is read, every place solved moves the bar, and a hidden page's wait ends

@@ -142,6 +142,15 @@ def main():
             local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
         end
         assert(c.Ready(), "the journal is read")
+        -- and other players' records applied, the book known (BookModels' M.known): their reader driven
+        -- on between frames too (the stand-in's clock gives it one record a frame)
+        for _=1,4000 do
+            if c.BookFind.claimsDone then break end
+            for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
+            local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+            for _=1,20 do c.BookFind.claimWork() end
+        end
+        assert(c.BookFind.claimsDone, "the book is known")
         -- the evidence pack not loaded: nothing answers, so checking
         assert(notes(424242)=="Checking what is known…", notes(424242))
         I.baked="1.60.1.71309 / 2026-12-07 21:15"
@@ -260,6 +269,15 @@ def main():
             local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
         end
         assert(c.Ready(), "the journal is read")
+        -- and other players' records applied, the book known (BookModels' M.known): their reader driven
+        -- on between frames too (the stand-in's clock gives it one record a frame)
+        for _=1,4000 do
+            if c.BookFind.claimsDone then break end
+            for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
+            local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+            for _=1,20 do c.BookFind.claimWork() end
+        end
+        assert(c.BookFind.claimsDone, "the book is known")
         local id,s=274491,1294289
         local get=m.getItSection(id,m.itemWaySections(id))
         local sellers,differ={},nil
