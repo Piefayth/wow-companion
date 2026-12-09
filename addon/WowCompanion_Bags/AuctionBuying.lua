@@ -412,7 +412,13 @@ function X.MoneyRow(tool_, key, name, have, set, coin, opts)
 			end }
 		if opts.direct then return row end
 		row.edit = { leftRight = "Coin", upDown = "Fewer / more", move = function(dx, dy)
-			if dx ~= 0 then coin[1] = math.max(1, math.min(3, coin[1] + dx)) else setCoin(coin[1], part(coin[1]) - dy) end
+			if dx ~= 0 then
+				coin[1] = math.max(1, math.min(3, coin[1] + dx))
+			else
+				local to = math.max(opts.zero and 0 or 1, have - dy * WORTH[coin[1]])
+				if opts.below then to = math.min(to, opts.below - 1) end
+				set(to)
+			end
 		end }
 		if WC.CanType() then row.press = { words = "Type", fn = typeCoin } end
 	else

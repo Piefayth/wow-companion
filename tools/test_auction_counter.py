@@ -225,7 +225,7 @@ out.put_back = MARKS["3820"]
 PLAN = {
 	{ key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 },
 	{ key = "2318", id = 2318, link = "L2318", name = "Light Leather", q = 10, p = 110, post = true, deposit = 6 },
-	{ key = "77", id = 77, link = "L77", name = "Odd Trinket", q = 1, unpriced = true, why = "no price" },
+	{ key = "77", id = 77, link = "L77", name = "Odd Trinket", q = 1, deposit = 5, unpriced = true, why = "no price" },
 	-- a gear version the read has none of (the bag's real link shape: one bonus, then a modifier)
 	{ key = "9999:1003", id = 9999, link = "item:9999::::::::60:1484:::1:1003:1:28:7569:::::", name = "Bandit Cinch of the Owl",
 		q = 1, unpriced = true, why = "no price" },
@@ -393,9 +393,8 @@ pad.move(0, 1) -- Length
 pad.move(1, 0)
 out.page_length = LASTS["4234"]
 out.page_length_right = rowOf("length").right
-pad.move(0, 1) -- Post
-if LOOK_ANSWER then LOOK_ANSWER() end -- the kind's read, asked as it was selected
-tool:Draw()
+while LOOK_ANSWER do LOOK_ANSWER() tool:Draw() end
+pad.move(0, 1) -- Post is available once the selected stock has a fresh read.
 out.page_post_button = pad.crossButton()
 out.page_post_words = prompt("PAD1")
 HOLD_CROSS(1)
@@ -491,8 +490,9 @@ SimpleControllerKeyboard = nil
 C_Timer.After = after2
 -- the frame after: the draw the typing asked for is made
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
--- back to the Counter, into Buy, a commodity's Buy page
+-- Finish the selected stock's house read before visiting Buy.
 tool:Home()
+while LOOK_ANSWER do LOOK_ANSWER() end
 tool.chosen = "buying"
 tool:Draw()
 pad.cross()
@@ -2629,8 +2629,8 @@ do
 		end
 	end
 	local function plant(what, word) return function() CANT[what] = word end, word, function() CANT[what] = nil end end
-	PLAN = { { key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 32, p = 185, post = true },
-		{ key = "2318", id = 2318, link = "L2318", name = "Light Leather", q = 15, p = 110, post = true } }
+	PLAN = { { key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 32, p = 185, post = true, deposit = 12 },
+		{ key = "2318", id = 2318, link = "L2318", name = "Light Leather", q = 15, p = 110, post = true, deposit = 6 } }
 	MARKS, ASK, UNITS, LASTS, NOLOOKS, FAILED, LOOKING, POSTING, PENDING, THROTTLED = {}, {}, {}, {}, nil, nil, nil, nil, nil, nil
 	LISTINGS = { { auction = 7, id = 4234, units = 20, each = 185, total = 3700, status = "active", left = 7000 } }
 	OPEN, GOLD = "Horde", 100000
@@ -2694,7 +2694,7 @@ do
 	tool:Draw()
 	pad.menu()[1][2]()
 	CANT.post = "Gold"
-	tool:Draw()
+	at("sell:4234")
 	local post = assert(tool.formList:RowOf("post"))
 	assert(post.dim and post.inert and tool.CantOf(post.entry) == "Gold" and not tool.PressOf(post.entry))
 	post:GetScript("OnClick")(post, "LeftButton")
@@ -3631,7 +3631,7 @@ def main():
     want("the trail in a Sell page", o["sell_trail"], "Counter  >  Sell  >  Heavy Leather")
     want("a Sell page's rows", o["sell_page"], "price,units,length,post")
     want("an item's Sell page: a Starting bid, none (right sets none); set by coin, always under the buyout; left none again", o["sell_bid"],
-         "price,units,bid,length,post|none|nil=none|400>499|nil=none")
+         "price,units,bid,length,version:1001,version:1002,post|none|nil=none|400>499|nil=none")
     want("a page of one item names its own for the panel: a kind's Sell page its bag item's link", o["sell_page_item"], "L4234")
     want("a commodity's Buy page its item", o["buy_page_item"], "item:4234")
     want("its ladder in a low panel: the far rungs one counted line", o["buy_ladder_low"], "true of 2: 2 more prices")

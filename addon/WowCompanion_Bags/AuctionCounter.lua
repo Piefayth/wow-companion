@@ -256,7 +256,7 @@ local function saleFields(t, row)
 		{ stepWords = "Price", step = row.step }) }
 	local max = e.max or e.q
 	local function setUnits(n)
-		sale.units, sale.errors.units = nil, nil
+		sale.units, sale.errors.units = tostring(n), nil
 		WC.AuctionUnits(key, n)
 	end
 	local function typeUnits()
@@ -356,7 +356,7 @@ function selling.items()
 	local runs = { post = {}, unpriced = {}, held = {} }
 	for _, e in ipairs(plan) do
 		local asking = WC.AuctionAsking(e.key) or e.p
-		-- a kind is a thing: with the mouse its post is set in its panel; its Sell page the controller's
+		-- The stock row and its form share the same post terms.
 		local row = { kind = "thing", key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id), e.q),
 			icon = C_Item.GetItemIconByID(e.id), tip = e.link or "item:" .. e.id, e = e }
 		if e.post then
@@ -365,7 +365,7 @@ function selling.items()
 			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(e, asking, dir)) end
 			row.stepWords, row.menu = "Price", SELL_MENU
 		elseif e.unpriced then
-			-- the reads have no price for it: its Sell page is where it gets one
+			-- Start on the price field when the house has no price.
 			runs.unpriced[#runs.unpriced + 1] = row
 			-- a version: none of it in the read, whatever its other versions are
 			if otherVersions(e) then row.right = "none up" end
