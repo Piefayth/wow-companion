@@ -415,6 +415,7 @@ do
 		if previous and subscriptions[previous.entry] ~= previous then return end
 		local existing = (kind == "npc" and book.npcs or book.objects)[id]
 		local e = B.Claim(book,kind,id,view)
+		FX.file(e)
 		local old = subscriptions[e]
 		if old then
 			for key,d in pairs(old.deps) do
@@ -1160,8 +1161,22 @@ function FX.entryOf(key)
 	if side == "object" then return book.objects[id] end
 end
 
+-- The book's entries by the maps they hold (Home's counts and a map's list walk a map's things, never the
+-- whole book: Home's draw walked every entry, 10 ms, tools/load_all.py, 2026-12-09), and how many entries
+-- there are. Filed as they are marked (every record's entry, every entry of a restored book: the claims'
+-- reader) and as a claim is applied; a map an entry left stays filed (its readers ask e.maps).
+FX.byMap, FX.filed, FX.entries = {}, {}, 0
+function FX.file(e)
+	if not FX.filed[e] then FX.filed[e], FX.entries = true, FX.entries + 1 end
+	for m in pairs(e.maps) do
+		local on = FX.byMap[m]
+		if not on then on = {} FX.byMap[m] = on end
+		on[e] = true
+	end
+end
 -- entry e to be indexed again, in the background (and its answers to the needs asked again)
 function FX.mark(e)
+	FX.file(e)
 	FX.nearestMemo = nil
 	FX.ans[e] = false -- a stale membership is refreshed before any read
 	local key = keyOf(e)
@@ -1186,7 +1201,7 @@ end
 -- entry first)
 C.Kept("book", function() return book end, function(b)
 	book, bs.book = b, b
-	FX.ans, FX.nearestMemo = {}, nil
+	FX.ans, FX.nearestMemo, FX.byMap, FX.filed, FX.entries = {}, nil, {}, {}, 0
 end)
 function T.PlaceDirty(id, map)
 	local key = id .. ":" .. map

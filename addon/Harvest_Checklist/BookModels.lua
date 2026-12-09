@@ -69,6 +69,9 @@ M.askedItems = bs.askedItems
 
 -- this character's standing with creature npc: its reaction to them as their newest record of it read
 -- it (Book's B.ReactionOf); nil when none of theirs did (never another's, nor other players')
+-- whether the book's things are all known: the journal read and other players' records applied (a list,
+-- a count or a section of the book's says nothing it would take back before then)
+function M.known() return C.Ready() and FX.claimsDone end
 function M.standingWith(npc)
 	local e = npc and bs.book.npcs[npc]
 	return e and B.ReactionOf(e, me()) or nil
@@ -249,12 +252,10 @@ local function onMap(ent, map, filter)
 	local pmap, px, py = player()
 	local here = map ~= nil and map == pmap
 	local items = {}
-	for _, t in ipairs({ bs.book.npcs, bs.book.objects }) do
-		for _, e in pairs(t) do
-			if e.maps[map] and B.Holds(e, filter) then items[#items + 1] = M.thingRow(e, map, here, px, py) end
-		end
+	for e in pairs(FX.byMap[map] or {}) do
+		if e.maps[map] and B.Holds(e, filter) then items[#items + 1] = M.thingRow(e, map, here, px, py) end
 	end
-	local pending = not C.Ready()
+	local pending = not M.known()
 	for _, it in ipairs(items) do pending = pending or it.pending end
 	-- none: said, never a blank well (Nearby in a battleground was an empty page)
 	if #items == 0 and not pending then return { { note = "None seen", key = "note" } }, false end
@@ -393,7 +394,7 @@ local function todoList(ent)
 			end
 		end
 	end
-	local pending = not C.Ready()
+	local pending = not M.known()
 	for _, it in ipairs(items) do pending = pending or it.pending end
 	local o = M.order(ent, items, byDistance, function(it) return it.todo end, not pending)
 	local groups = {}
@@ -452,7 +453,7 @@ local function zonesList(ent)
 		if a.here ~= b.here then return a.here == true end
 		if a.cid ~= b.cid then return a.cid > b.cid end
 		return byName(a, b)
-	end, function(it) return it.here and "here" or it.continent end, C.Ready())
+	end, function(it) return it.here and "here" or it.continent end, M.known())
 	local groups, seen = { { key = "here", name = "You are here" } }, {}
 	for _, it in ipairs(items) do
 		local g = o.group[it.key]
@@ -461,7 +462,7 @@ local function zonesList(ent)
 			groups[#groups + 1] = { key = g, name = g }
 		end
 	end
-	return M.grouped(items, o, groups), not C.Ready()
+	return M.grouped(items, o, groups), not M.known()
 end
 
 -- e's row in need p's list, nil when it neither answers nor is unchecked: an unchecked one's row
@@ -506,7 +507,7 @@ local function pickList(ent, p)
 			items[#items + 1] = M.pickRow(e, p, pmap, px, py)
 		end
 	end
-	local pending = not C.Ready()
+	local pending = not M.known()
 	for _, it in ipairs(items) do pending = pending or (not it.elsewhere and it.pending) end
 	local o = M.order(ent, items, function(a, b)
 		local ga, gb = PICK_RANK[pickGroup(a)], PICK_RANK[pickGroup(b)]
@@ -581,10 +582,10 @@ function M.professionLevel(ent)
 	end
 	table.sort(out, function(x, y) return x.name < y.name or (x.name == y.name and x.key < y.key) end)
 	if #unchecked > 0 then
-		local o = M.order(ent, unchecked, byDistance, function(it) return it.elsewhere and "uncheckedAway" or "unchecked" end, C.Ready())
+		local o = M.order(ent, unchecked, byDistance, function(it) return it.elsewhere and "uncheckedAway" or "unchecked" end, M.known())
 		for _, it in ipairs(M.grouped(unchecked, o, PICK_GROUPS)) do out[#out + 1] = it end
 	end
-	return out, not C.Ready()
+	return out, not M.known()
 end
 -- A profession's trainers (its skill line's; theirs saying so): here nearest first, then by zone
 function M.professionTrainers(ent, line)
@@ -604,8 +605,8 @@ function M.professionTrainers(ent, line)
 		if x.elsewhere ~= y.elsewhere then return not x.elsewhere end
 		if x.elsewhere and x.right ~= y.right then return x.right < y.right end
 		return byDistance(x, y)
-	end, function(it) return it.elsewhere and "away" or "here" end, C.Ready())
-	return M.grouped(items, o, PICK_GROUPS), not C.Ready()
+	end, function(it) return it.elsewhere and "away" or "here" end, M.known())
+	return M.grouped(items, o, PICK_GROUPS), not M.known()
 end
 
 
@@ -732,7 +733,7 @@ table.insert(L.R, 1, { words = "Finding matches", pending = function(ent) return
 -- (Find.lua's exact rule and order), each row saying why at its right
 local function findRows(ent, out)
 	local pmap, px, py = player()
-	if not (C.Ready() and FX.built) then return out, true end
+	if not (M.known() and FX.built) then return out, true end
 	if FX.query == "" then return out, FX.job ~= nil end
 	-- the first FX.SHOWN hits in the search's order (FX.searchWork kept them as they were scored),
 	-- each a row: a first letter matched 1,232 things on the real journal; the rest are said in a
@@ -1653,7 +1654,7 @@ M.NO_WAY = "No known way to get one."
 function M.getItSection(id, waySections)
 	local rows, notes = {}, {}
 	local sec = { label = "Get it", right = "", rows = rows }
-	if not C.Ready() then
+	if not M.known() then
 		rows[1] = { key = "get:checking", note = M.CHECKING }
 		return sec
 	end
@@ -1789,7 +1790,7 @@ end
 -- whether no source is known (the row then in the unseen slate). Cheap: the newest scan, the
 -- evidence pack's facts and other players' item index only, never the journal's every entry.
 function M.itemWayShort(id)
-	if not C.Ready() then return "", false end
+	if not M.known() then return "", false end
 	local f = M.itemFacts(id)
 	local Mk = Src.Market()
 	local house = Mk and MK.house()
@@ -1940,7 +1941,7 @@ function M.cheapestEach(id)
 	for _, s in ipairs(M.itemSellers(id)) do
 		if s.each and (not best or s.each < best) then best = s.each end
 	end
-	return best, not best and not C.Ready()
+	return best, not best and not M.known()
 end
 -- recipe spell's materials' cost: { total (copper of those priced), missing, n, unread (a price
 -- still arriving), each ({ [i] = { id, count, each, unread } }) }
@@ -2031,7 +2032,7 @@ M.LEARN_NONE = "Who teaches it: not known."
 function M.learnItSection(spell)
 	local rows = {}
 	local sec = { label = "Learn it", right = "", rows = rows }
-	if not C.Ready() then
+	if not M.known() then
 		rows[1] = { key = "learn:checking", note = M.CHECKING }
 		return sec
 	end
@@ -2171,7 +2172,7 @@ function M.recipePeek(spell)
 	-- Learn: "You know this" first (an alt may still want the source), then the first way, its place
 	-- and cost on one line
 	local learn = {}
-	if not C.Ready() then learn[1] = M.CHECKING
+	if not M.known() then learn[1] = M.CHECKING
 	else
 		local mine, other = knownBy(spell)
 		if mine then learn[#learn + 1] = "You know this" end
@@ -3673,7 +3674,7 @@ local function homeItems(ent)
 	-- applied) for the counts, and the places here for the distances and what is still to do; until
 	-- then each value is blank, never a number or a "none" not yet known (the page's status says what
 	-- it waits on, in the band)
-	local known = C.Ready() and FX.claimsDone
+	local known = M.known()
 	FX.homeKnown = nil
 	local nHere, nearest, nd, finding = 0, nil, nil, false
 	local _, px, py = player()
@@ -3682,21 +3683,17 @@ local function homeItems(ent)
 		-- the tiles' answers' places asked first (the places shown are found in the order asked): a
 		-- few things each, their tiles told before the counts of everything here
 		M.nearestAll()
-		local all = 0
-		for _, t in ipairs({ bs.book.npcs, bs.book.objects }) do
-			for _, e in pairs(t) do
-				all = all + 1
-				if pmap and e.maps[pmap] and B.Holds(e, "all") then
-					nHere = nHere + 1
-					local placed, pend = placeOf(e, pmap)
-					finding = finding or pend or false
-					local d = B.Distance(placed, px, py)
-					if d and (not nd or d < nd) then nearest, nd = e, d end
-					todo = todo + #todosOf(e, placed)
-				end
+		for e in pairs(pmap and FX.byMap[pmap] or {}) do
+			if e.maps[pmap] and B.Holds(e, "all") then
+				nHere = nHere + 1
+				local placed, pend = placeOf(e, pmap)
+				finding = finding or pend or false
+				local d = B.Distance(placed, px, py)
+				if d and (not nd or d < nd) then nearest, nd = e, d end
+				todo = todo + #todosOf(e, placed)
 			end
 		end
-		FX.homeKnown = ("%s known"):format(S.Count(all))
+		FX.homeKnown = ("%s known"):format(S.Count(FX.entries))
 	end
 	local placedHere = known and not finding
 	-- what the preview says under this map (UI.zoneFacts)
