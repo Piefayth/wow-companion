@@ -406,10 +406,10 @@ f:SetScript("OnEvent", function(_, event)
 			WowCompanionMarketDB.where = WowCompanionMarketDB.where or {}
 			WowCompanionMarketDB.where[house] = { map = map, x = pos.x * 100, y = pos.y * 100 }
 		end
-		WC.Send("HEAD_INDICATORS")
+		WC.Style.RedrawHeadIndicators()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		house, asked = nil, nil
-		WC.Send("HEAD_INDICATORS")
+		WC.Style.RedrawHeadIndicators()
 	elseif event == "REPLICATE_ITEM_LIST_UPDATE" and asked and house and not reading then
 		local total = C_AuctionHouse.GetNumReplicateItems()
 		if not total or total < 1 then return end

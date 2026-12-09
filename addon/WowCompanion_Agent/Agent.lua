@@ -169,7 +169,7 @@ end
 -- news seen or arrived: the minimap button (Link's Status.lua) hears it
 local function setUnread(slot, on)
 	unreadSet()[slot] = on or nil
-	WC.Send("UNREAD", unreadSet())
+	WC.Link.SetUnread(unreadSet())
 end
 -- how full each conversation's context is after its last answer (the PC's
 -- `context` message: tokens of window, or compacting while a compaction
@@ -464,7 +464,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		replayLog()
 		-- the list's news and the open conversation's context, as the reload left them
 		paintConversations()
-		WC.Send("UNREAD", unreadSet())
+		WC.Link.SetUnread(unreadSet())
 		-- the last reply per conversation, as it stood when the reload saved
 		WC.Safely("the board's restore", function()
 			local board = WowCompanionAgentDB.board

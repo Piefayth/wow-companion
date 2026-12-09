@@ -2205,8 +2205,8 @@ end
 -- Header service indicators at the left end of every tab's title bar (Chat, Compendium, Errands,
 -- Counter, Settings), starting at HEAD_PAD before the back chevron, title and breadcrumbs: Core
 -- owns the registry and the drawing part; service addons register their own with
--- Style.HeadIndicator({ key, icon, atlas, state = fn() -> lit, marked, order }) and send
--- HEAD_INDICATORS on the bus when their state changes. Lit shows the icon in colour with a gold
+-- Style.HeadIndicator({ key, icon, atlas, state = fn() -> lit, marked, order }) and call
+-- Style.RedrawHeadIndicators() when their state changes. Lit shows the icon in colour with a gold
 -- hairframe; dim uses Style.IconDim (desaturated, grey); marked shows Style.NEW_MARK (Blizzard's
 -- notification dot) at the icon's top right, lit or dim alike. Textures only: never a cursor stop,
 -- no hover, no click, and zero frames created while drawing.
@@ -2299,7 +2299,6 @@ do
 		bar:Draw()
 		return bar
 	end
-	styleMod:On("HEAD_INDICATORS", Style.RedrawHeadIndicators)
 end
 -- One function applying and removing the whole-row disabled state across every element a Style.List
 -- row holds: icon (and its rim/line), name, detail, right-hand value, inline coins, money/number

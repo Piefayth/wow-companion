@@ -23,10 +23,10 @@ local ICON = "Interface\\Icons\\UI_Chat"
 
 local up = false
 
--- the conversations with news not yet looked at, as the Agent announces them
--- (UNREAD on the bus); none without the Agent
+-- the conversations with news not yet looked at, as the Agent reports them
+-- (WC.Link.SetUnread); none without the Agent
 local unread = {}
-WC.Module("Status"):On("UNREAD", function(set) unread = set or {} end)
+function WC.Link.SetUnread(set) unread = set or {} end
 local function unreadNames()
 	local names = {}
 	for slot, on in pairs(unread) do

@@ -215,17 +215,9 @@ function T.Owns(id)
 	end
 	return false
 end
-local function listErrandFor(ids)
-	local E = WC.Errands
-	if not (E and E.List and E.Wanted) then return nil end
-	for _, e in ipairs(E.List()) do
-		local c = e.done and e.done.bought
-		if c and c.items and #c.items == #ids then
-			local same = true
-			for i = 1, #ids do if c.items[i] ~= ids[i] then same = false break end end
-			if same then return e end
-		end
-	end
+local function wantedForItems(ids)
+	local cap = WC.Use("errandWanted")
+	return cap and cap.forItems(ids) or nil
 end
 -- one listing at its buyout (its auction ID from a look this visit): a press; the answer is
 -- AUCTION_HOUSE_PURCHASE_COMPLETED, or the house's refusal (T.Refusal)
@@ -250,9 +242,9 @@ end
 function T.BuyEach(ids)
 	local b = purchase.Pending()
 	if b and b.total and b.n == 1 and tContains(ids, b.id) then return T.Buy(b.id, 1) end
-	local err = listErrandFor(ids)
-	if err then
-		for _, w in ipairs(WC.Errands.Wanted(err)) do
+	local wanted = wantedForItems(ids)
+	if wanted then
+		for _, w in ipairs(wanted) do
 			if not skipped[w.id] then return T.Buy(w.id, 1, nil, function(ok) if not ok then skipped[w.id] = true end end) end
 		end
 		return WC.Say("Nothing left to buy: you have one of each, or the rest are not listed.")

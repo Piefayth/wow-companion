@@ -47,6 +47,7 @@ WC = {
 	Say = function() end,
 	Safely = function(_, f) return f() end,
 	Market = { Latest = function() return nil end, Open = function() return nil end },
+	Provide = function() end,
 	Use = function(cap)
 		if cap == "nav" then
 			return {

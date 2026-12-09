@@ -49,6 +49,7 @@ WC = {
 	Say = function(s) SAID[#SAID + 1] = s end, Send = function(m) SENT[#SENT + 1] = m end, Problem = function() end,
 	Saved = function() end, Safely = function(_, f, ...) return f(...) end,
 	Module = function() return { On = function() end } end,
+	Style = quiet(), Use = function() end,
 	House = { Here = function() return "Horde" end, Cut = function() return 0.05 end,
 		Pays = function(total) return math.floor(total * 0.95) end },
 }
