@@ -535,7 +535,13 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let exe = std::env::current_exe().unwrap();
         let target = exe.ancestors().nth(3).unwrap().to_path_buf(); // target\<profile>\deps\<exe>
         let built: Vec<std::path::PathBuf> = std::env::var_os("PATH")
-            .map(|p| std::env::split_paths(&p).filter(|dir| dir.starts_with(&target)).collect())
+            // compared as text, one separator, one case, no \\?\ prefix: cargo's entries mix / and \ (the release's
+            // machine: "...\build\whisper-rs-sys/3bb4...\out"), which no path comparison matched
+            .map(|p| {
+                let text = |path: &std::path::Path| path.to_string_lossy().replace('/', "\\").trim_start_matches(r"\\?\").to_lowercase();
+                let inside = text(&target) + "\\";
+                std::env::split_paths(&p).filter(|dir| text(dir).starts_with(&inside)).collect()
+            })
             .unwrap_or_default();
         let path = std::env::join_paths([own.bin.clone(), node.parent().unwrap().to_path_buf()].into_iter().chain(built).chain(cuda)).unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
