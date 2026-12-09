@@ -199,8 +199,7 @@ function WC.ToolMouse(tool, p)
 		self:Later()
 	end
 
-	-- The page's verbs, at the header band's right end: the place's own, its square, its commands
-	-- (place.commands). -> the room they take
+	-- The page's verbs at the right end of the header band.
 	local heads = {}
 	function tool:HeadVerbs(place)
 		local verbs = {}
@@ -208,18 +207,7 @@ function WC.ToolMouse(tool, p)
 			for _, v in ipairs(self.pageVerbs) do verbs[#verbs + 1] = v end
 			local sq = place.square
 			if sq then verbs[#verbs + 1] = { label = sq.words, run = function() sq.fn(nil) end } end
-			for _, it in ipairs(place.commands and place.commands(self) or {}) do
-				local press = it.press
-				if press and press.words then
-					local cant = self.CantOf(it)
-					verbs[#verbs + 1] = { label = press.words, disabled = cant or it.wait or nil,
-						token = table.concat({ it.key, press.words, tostring(press.expect or "") }, "|"),
-						run = function()
-							local now = self.PressOf(it)
-							if now == press and now.fn then now.fn(it) end
-						end }
-				end
-			end
+
 		end
 		local x = 0
 		for i, v in ipairs(verbs) do

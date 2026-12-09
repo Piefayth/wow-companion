@@ -512,6 +512,7 @@ WC.Trade = {
 	Bids = function() return BIDS_READ end,
 	Listed = function() return NOT_LISTED ~= true end,
 	OpenBids = function() return { rows = OPEN_BIDS or {}, total = 0 } end,
+	AskOwned = function() ASKED_OWNED = (ASKED_OWNED or 0) + 1 end,
 	AskBids = function() ASKED_BIDS = (ASKED_BIDS or 0) + 1 end,
 	Pending = function() return PENDING end, Refusal = function() return nil end,
 	Quote = function(id,n)

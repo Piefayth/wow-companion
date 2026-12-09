@@ -1,10 +1,7 @@
 -- The Counter tab, the place of every service (player/research/window-information-design-2026-12-04.md,
--- section 3; the player, 2026-12-06: "no Mail tab"): a counter, then a conveyor. Its front is doors in
--- the order a visit goes, each with the count that says whether it needs opening: AT THE HOUSE Scan,
--- Sell, Posts, Bids, Buy; AT THE MAILBOX Inbox and Send (MailPlaces.lua); Errands. Doors that open
--- to read (Sell, Posts, Bids, Buy, Inbox) stay normal and usable stops even when their service is
--- away; doors that can do nothing (Scan away/cooling down, Send away from a mailbox, Errands when
--- none are open) are dim and skipped, never hidden, so the list keeps its shape. Every action row
+-- section 3). Scan is a command in both modes. Sell and Buy open at the auction house,
+-- Send at a mailbox. Posts, Bids and Inbox also open away to show their last read.
+-- Errands opens when it holds work. Refresh asks for the player's posts and bids. A row
 -- that presses asks its press's own question whether it can act now (WC.AuctionCanPost,
 -- WC.Trade.CanCancel, WC.Market.CanScan) and is given the answer's word when it cannot (ToolPage's
 -- cant: dim and skipped unless the row still opens a place to read); never a check of its own. An
@@ -867,7 +864,7 @@ local counter = { id = "counter", title = "Counter" }
 -- the auction plan as the front's draw built it (its doors are laid, then its panel: one build a draw,
 -- where the door and the panel's two runs each walked the bags and asked the house their own)
 local frontPlan = {}
--- the Scan door's words: the server's 15 minutes counted down to the second (WC.Market.ScanWait,
+-- the Scan row's words: the server's 15 minutes counted down to the second (WC.Market.ScanWait,
 -- Market's own record of the last scan asked, across the account); whether it presses now is
 -- Market's to say (CanScan). A scan being read is the page's bar alone (counter.progress), never this
 -- row's words too.
@@ -879,12 +876,12 @@ local function scanWords()
 	return mine
 end
 local SCAN = { words = "Scan", secure = true, fn = function() Mk().Scan() end }
--- a command of the page's: a row for the controller, a button in the header for the mouse (commands)
-local function scanRow()
-	return { kind = "command", key = "scan", name = "Scan", icon = [[Interface\Icons\INV_Misc_Spyglass_02]], detail = scanWords(),
-		press = SCAN, cant = select(2, Mk().CanScan()) }
+function counter.verbs()
+	return { { label = "Refresh", disabled = not open() and "At the auction house" or nil, run = function()
+		T().AskOwned()
+		T().AskBids()
+	end } }
 end
-function counter.commands() return { scanRow() } end
 function counter.head()
 	-- the house by its banner; away from it, the age of its newest read, whoever made it (that the
 	-- house is open is the band's light)
@@ -928,10 +925,10 @@ function counter.items()
 	-- an item looked up away is the Compendium's): away they are dim doors, saying where they open, as
 	-- are Scan when it cannot scan and Errands with none open (dim: no stop, no click)
 	local box, house = WC.Mail.Open(), open()
-	local out = WC.Mouse() and {} or { scanRow() }
+	local out = { { kind = "command", key = "scan", name = "Scan", label = "AT THE HOUSE",
+		icon = [[Interface\Icons\INV_Misc_Spyglass_02]], detail = scanWords(), press = SCAN, cant = select(2, Mk().CanScan()) } }
 	out[#out + 1] = { kind = "door", key = "selling", name = "Sell", detail = not house and AWAY or #sells > 0 and table.concat(sells, ", ") or "none",
 		right = house and post > 0 and money(about) or nil, icon = SELLING_ICON, go = house and selling or nil, dim = not house }
-	out[1].label = "AT THE HOUSE"
 	out[#out + 1] = { kind = "door", key = "yours", name = "Posts", detail = #mine > 0 and table.concat(mine, ", ") or "none",
 		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours }
 	-- the player's bids as the house last listed them: how many lead, how many are outbid, the gold on
@@ -1279,15 +1276,13 @@ if WC.Companion and WC.Companion.AddTab then
 end
 
 -- the countdown: once a second while the Counter shows, the Scan row's words alone (and why it
--- cannot press, the wait's seconds, for the legend); a Draw only when the door turns pressable
+-- cannot press, the wait's seconds, for the legend); a Draw only when the command becomes available
 local countdown, since = CreateFrame("Frame"), 0
 countdown:SetScript("OnUpdate", function(_, elapsed)
 	since = since + elapsed
 	if since < 1 then return end
 	since = 0
 	if not (tool and tool.page.scroll:IsVisible() and tool:Top() == counter) then return end
-	-- with the mouse Scan is the header's button, its words the wait's
-	if WC.Mouse() then return tool:Later() end
 	for _, it in ipairs(tool.items or {}) do
 		if it.key == "scan" then
 			local words = scanWords()

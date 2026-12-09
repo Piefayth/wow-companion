@@ -3267,10 +3267,10 @@ out.buy_dragged = #PRESSED - n0
 act(order)
 out.buy_bought = PRESSED[#PRESSED]
 LOOK = nil
--- the front: Scan is the header's button, not a row; a release on a row recycled under it is nothing
+-- Scan has one named command row. A recycled row cannot act on release.
 tool:Home()
 local b4 = #PRESSED
-assert(not tool.list:RowOf("scan"), "Scan is a row with the mouse")
+local scan = assert(tool.list:RowOf("scan"))
 do
 	local r = tool.list:RowOf("selling")
 	local was = r.entry
@@ -3281,8 +3281,13 @@ do
 	assert(#PRESSED == b4 and tool:Top().id == "counter", "a recycled row acted on its release")
 end
 out.front_head = heads()
-act(verb("Scan"))
-assert(#PRESSED == b4 + 1 and PRESSED_IN[#PRESSED_IN] and #parts() == 0, "scan needs only the header's click")
+local batches, bids = ASKED_OWNED or 0, ASKED_BIDS or 0
+act(verb("Refresh"))
+assert(ASKED_OWNED == batches + 1 and ASKED_BIDS == bids + 1)
+local menu = PAGE.pad.menu()
+assert(#menu == 1 and menu[1][1] == "Refresh" and not PAGE.pad.squareLabel())
+act(scan)
+assert(#PRESSED == b4 + 1 and PRESSED_IN[#PRESSED_IN] and #parts() == 0, "one click on Scan must scan")
 click("errands")
 probe("errand:2", true)
 PRESSING = nil
@@ -3709,7 +3714,7 @@ def main():
     want("a version's item string shift-clicked goes in as its link", mo["version_link"], "|Hitem:9999::1003|h[Bandit Cinch]|h")
     want("a scroll dealing another row under a still pointer leaves the panel the selection's", mo["rehover"], "sell:2318")
     want("Posts' header: Refresh", mo["yours_head"], "Refresh")
-    want("the Counter's header: Scan", mo["front_head"], "Scan")
+    want("the Counter header offers Refresh", mo["front_head"], "Refresh")
     want("with the mouse, no click on a listing of yours cancels", mo["yours_clicks"], 0)
     want("with the mouse, no click on a listing buys", mo["gear_clicks"], 0)
     want("drag-off a listing's Buy spends nothing", mo["gear_dragged"], 0)
