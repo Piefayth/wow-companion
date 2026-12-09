@@ -336,7 +336,7 @@ PanelTemplates_SetNumTabs = function(f, n) f.numTabs = n end
 PanelTemplates_SetTab = function(f, id) f.selectedTab = id end
 WowCompanionAgentDB = {}
 WowCompanionMarketDB = {}
-WowCompanion_IsUp = function() return true end
+UNHEARD = false -- WC.Link.Unheard's answer: the companion heard
 WowCompanion_Glyph = function() return "[g]" end
 WowCompanion_SetConversation = function() end
 WowCompanion_ViewSlot = function() return "" end
@@ -374,6 +374,7 @@ WC = {
 	HidePanel = function() end,
 	House = { Here = function() return "Horde" end, Cut = function() return 0.05 end, Pays = function(t) return t end },
 	Stats = { Middle = function() return 0 end },
+	Link = { Unheard = function() return UNHEARD end },
 	Trade = { Me = function() return "Me" end, Record = function() return {} end, Mine = function() return {}, {} end },
 	Conversations = { list = { "", "l1", "l2", "r1", "r2", "quick" },
 		Label = function(k) return k == "" and "Main" or ("Conv " .. k) end, Wire = function(k) return k end },
@@ -555,7 +556,7 @@ for _, winW in ipairs({ 560, 760, 980 }) do
 
 	-- Settings (longest section name + longest state "not heard from")
 	win.SelectTab(#win.pages)
-	WowCompanion_IsUp = function() return false end
+	UNHEARD = "companion not heard from"
 	WC.Send("SETTINGS_WHERE", "Companion window")
 	settingsBar.head:SetSize(bandW, 28)
 	for _, h in ipairs(settingsBar.head.hooks.OnSizeChanged or {}) do h(settingsBar.head) end

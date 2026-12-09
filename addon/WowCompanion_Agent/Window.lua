@@ -66,7 +66,7 @@ do
 		WC.SettingsPage.Add({ kind = "fact", section = "Status", order = order, label = label, text = text, value = value })
 	end
 	fact("Companion app", "Whether the companion on the PC is heard from: its heartbeat, the minimap button in colour.", function()
-		if WowCompanion_IsUp and WowCompanion_IsUp() then return S.GOOD .. "connected|r" end
+		if not WC.Link.Unheard() then return S.GOOD .. "connected|r" end
 		return S.BAD .. "not heard from|r " .. S.GREY .. "(is it running on the PC?)|r"
 	end)
 	fact("Messages", "The companion's messages this session, of the slots the game gives them; a reload resets it.", function()
@@ -401,7 +401,7 @@ local function buildTabs(frame, messages)
 		stateSince = stateSince + dt
 		if stateSince < 1 then return end
 		stateSince = 0
-		local up = WowCompanion_IsUp and WowCompanion_IsUp()
+		local up = not WC.Link.Unheard()
 		settingsState:SetText(up and WC.Style.GOOD .. "connected|r" or WC.Style.BAD .. "not heard from|r")
 		laySettingsHead()
 	end)
@@ -547,8 +547,13 @@ local function buildTabs(frame, messages)
 		hint:SetJustifyH("LEFT")
 		hint:SetWordWrap(false)
 		hint:SetTextColor(unpack(WC.Style.DIM))
-		hint:SetText("Ask")
-		local function paintHint() hint:SetShown(box:GetText() == "" and not box:HasFocus()) end
+		-- "Ask", or while the companion is not heard the words saying so (WC.Link.Unheard)
+		local function paintHint()
+			hint:SetText(WC.Link.Unheard() or "Ask")
+			hint:SetShown(box:GetText() == "" and not box:HasFocus())
+		end
+		box.paintHint = paintHint
+		paintHint()
 		box:SetScript("OnEditFocusGained", paintHint)
 		box:SetScript("OnEditFocusLost", paintHint)
 		local revision = 0
@@ -560,6 +565,10 @@ local function buildTabs(frame, messages)
 			local sentRevision = revision
 			local text = strtrim(self:GetText())
 			if text == "" then return end
+			local unheard = WC.Link.Unheard()
+			if unheard then
+				return WC.Problem(("%s: not sent, %s; the draft is kept"):format(WC.Conversations.Label(slot), unheard))
+			end
 			local request = ("ask %s %s"):format(WC.Conversations.Wire(slot), text)
 			if sending[request] then return end
 			sending[request] = true
@@ -653,11 +662,15 @@ local function buildTabs(frame, messages)
 		end)
 	end
 	chatWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
-	WC.Module("RequestBox"):On("INPUT_MODE", function()
+	local requestBox = WC.Module("RequestBox")
+	requestBox:On("INPUT_MODE", function()
 		-- the keyboard given back at once as the mouse goes (a mouse preview ending, Engine.lua),
 		-- whether or not the Ask well's hiding must wait out a fight
 		if not WC.Mouse() and box and box:HasFocus() then box:ClearFocus() end
 		frame.placeAsk()
+	end)
+	requestBox:On("COMPANION_HEARD", function()
+		for _, each in pairs(editors) do each.paintHint() end
 	end)
 	local column, up, down, lip = chatInsides(chatWell, messages)
 	for _, part in ipairs({ column, up, down, lip }) do table.insert(frame.chatParts, part) end

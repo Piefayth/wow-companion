@@ -6,6 +6,8 @@
 -- the value it asked for, and the companion's answer (an error) in its note. A
 -- command the companion never reads (it is not running: the strip gives it up)
 -- ends the row's wait with UNREAD in its note; it said "Applying..." for ever.
+-- While the companion is not heard the rows are greyed and take no change
+-- (WC.Link.Unheard, the settings page's `off`).
 --
 -- Buttons are set by pressing, as in any game's key settings: confirming a row
 -- draws `bind <key> start`; once the companion's status says it is collecting
@@ -199,7 +201,7 @@ local BUTTON_ROWS = {
 for i, def in ipairs(BUTTON_ROWS) do
 	local key, label, what = def[1], def[2], def[3]
 	WC.SettingsPage.Add({
-		kind = "key", section = SECTION, order = 100 + i, label = label,
+		kind = "key", section = SECTION, order = 100 + i, label = label, off = WC.Link.Unheard,
 		text = note(key, what),
 		button = buttonText(key),
 		onClick = function() if bindKey == key then cancelBind() else startBind(key) end end,
@@ -215,7 +217,7 @@ local function current(key)
 end
 local function valueRow(key, order, label, what, options)
 	WC.SettingsPage.Add({
-		kind = "dropdown", section = SECTION, order = order, label = label,
+		kind = "dropdown", section = SECTION, order = order, label = label, off = WC.Link.Unheard,
 		text = function()
 			local now = settings()
 			if errors[key] then return errors[key] end
@@ -264,6 +266,11 @@ valueRow("mic", 112, "Microphone", "The input the companion listens on.",
 
 -- ── the companion's answers ────────────────────────────────────────────────
 local bus = WC.Module("CompanionSettings")
+-- the companion lost: a press being collected for it ends; heard or lost, the rows greyed or not
+bus:On("COMPANION_HEARD", function(heard)
+	if not heard then cancelBind() end
+	refresh()
+end)
 bus:On("COMPANION_STATUS", function(inbox)
 	local now = type(inbox.settings) == "table" and inbox.settings or {}
 	for key, value in pairs(pending) do

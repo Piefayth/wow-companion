@@ -137,13 +137,21 @@ catcher:SetScript("OnMouseDown", close)
 menu:RegisterEvent("PLAYER_REGEN_DISABLED")
 menu:SetScript("OnEvent", close)
 
+-- an entry's `off()`: why it cannot be picked now (nil: it can), said greyed after its name
+local function offOf(entry) return entry and entry.off and entry.off() end
+local function nameOf(entry)
+	local why = offOf(entry)
+	return why and ("|cff9d9d9d%s  %s|r"):format(entry[1], why) or entry[1]
+end
 local function paint()
 	stopHold()
 	local entry = menu.list[menu.sel]
-	legendFoot:SetWidth(math.max(1, legend:Set({ { "PAD1", entry.hold and entry[1] or "Select", entry.hold ~= nil }, { "PAD2", "Back" } })))
+	local parts = { { "PAD1", entry.hold and entry[1] or "Select", entry.hold ~= nil }, { "PAD2", "Back" } }
+	if offOf(entry) then table.remove(parts, 1) end
+	legendFoot:SetWidth(math.max(1, legend:Set(parts)))
 	for i, row in ipairs(menu.rows) do
 		local entry = menu.list[i]
-		row:SetText(entry and entry[1] or "")
+		row:SetText(entry and nameOf(entry) or "")
 		row:SetShown(entry ~= nil)
 		row:SetTextColor(unpack(i == menu.sel and WC.Style.NAME_LIT or WC.Style.NAME))
 	end
@@ -161,7 +169,7 @@ plainButton("WCConvMenuUp", function() menu.sel = menu.sel > 1 and menu.sel - 1 
 plainButton("WCConvMenuDown", function() menu.sel = menu.sel < #menu.list and menu.sel + 1 or 1 paint() end)
 local function pick(input, down)
 	local entry = menu.list[menu.sel]
-	if not entry then return end
+	if not entry or offOf(entry) then return end
 	if entry.hold then
 		local b = menu.hits[menu.sel]
 		if down then
@@ -210,7 +218,7 @@ local function hit(i)
 	end)
 end
 
--- list: { { name, fn }, ... }; the drawer level with `row`, the pad its own
+-- list: { { name, fn, off = why() }, ... }; the drawer level with `row`, the pad its own
 -- until a pick or back
 local function show(list, row)
 	if InCombatLockdown() then return end
@@ -240,7 +248,7 @@ local function show(list, row)
 	local window = WC.Companion.built()
 	local wide = mouse and 0 or legendW + 2 * (RIM + PAD) + 16
 	for i, entry in ipairs(menu.list) do
-		menu.rows[i]:SetText(entry[1])
+		menu.rows[i]:SetText(nameOf(entry))
 		wide = math.max(wide, menu.rows[i]:GetUnboundedStringWidth() + 2 * (RIM + PAD) + 10)
 	end
 	menu:SetSize(math.max(W, wide), RIM + PAD + #menu.list * ROW + PAD + footH + RIM)
@@ -281,7 +289,10 @@ local function show(list, row)
 		end
 	end
 end
-WC.Module("ConvMenu"):On("INPUT_MODE", function() if menu:IsShown() then close() end end)
+local bus = WC.Module("ConvMenu")
+bus:On("INPUT_MODE", function() if menu:IsShown() then close() end end)
+-- the companion heard or lost (Link's Status.lua): its entries greyed or not, in place
+bus:On("COMPANION_HEARD", function() if menu:IsShown() then paint() end end)
 
 -- the window closing takes the menu with it
 local function follow()
@@ -306,15 +317,18 @@ plainButton("WCConvMore", function()
 		WC.Companion.clear(slot)
 		WC.Say(("%s: chat cleared"):format(name))
 	end }
-	if WC.Companion.CanRename() then list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end } end
+	-- these are the companion's to do: greyed while it is not heard
+	if WC.Companion.CanRename() then
+		list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end, off = WC.Link.Unheard }
+	end
 	list[#list + 1] = { "Compact", function()
 		WowCompanion_Strip.Command("compact " .. WC.Conversations.Wire(slot))
 		WC.Say(("%s compacts: its answer says the new size"):format(name))
-	end }
+	end, off = WC.Link.Unheard }
 	list[#list + 1] = { "Start over", function()
 		WowCompanion_Strip.Command("fresh " .. WC.Conversations.Wire(slot))
 		WC.Say(("%s starts over: chat cleared, the conversation forgotten"):format(name))
-	end }
+	end, off = WC.Link.Unheard }
 	follow()
 	show(list, frame.chatWell)
 end)

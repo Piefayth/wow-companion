@@ -6,7 +6,9 @@
 --   working: Cancel (ends the agent)
 -- The game cannot write to the PC while it runs, so a button draws a command on
 -- the data strip ("WCCMD <nonce> <verb> <slot> [job]"), which the companion
--- watches (src/strip.rs serve, src/requests.rs watch_commands).
+-- watches (src/strip.rs serve, src/requests.rs watch_commands). So while the
+-- companion is not heard (its heartbeat) every live job reads "companion not
+-- heard from", with no seconds or progress, and its buttons are greyed.
 --
 -- The PC's ledger (src/jobs.rs) is the truth: every request is a job whose id
 -- never repeats, moving one way, hearing -> queued -> running -> answered |
@@ -47,6 +49,7 @@ local function getModel()
 	model = WC.JobsModel.new({
 		now = nowMs,
 		wall = wallMs,
+		heard = function() return not WC.Link.Unheard() end,
 		command = command,
 		audit = audit,
 		store = WowCompanionAgentDB.jobModel,
@@ -64,10 +67,13 @@ end
 local RANK_LIVE = { hearing = true, queued = true, running = true }
 local refresh
 WC.Jobs = WC.Jobs or {}
+-- the companion heard again, or lost: every live line redrawn (Link's Status.lua)
+WC.Module("Jobs"):On("COMPANION_HEARD", function() if model then model:changed() end end)
 
 -- small icon buttons on the lines that already say what is going on: the
 -- game's own art, named in a tooltip; one family of flat icons from the game's
--- own common set
+-- own common set. Disabled (greyed, its tooltip saying why) while the companion
+-- that would read its command is not heard.
 local ICONS = { cancel = "common-icon-redx", now = "common-icon-forwardarrow" }
 local function icon(parent, kind, tip, onClick)
 	local b = WC.ChildFrame("Button", parent, true) -- ignored by the cursor (below)
@@ -77,9 +83,12 @@ local function icon(parent, kind, tip, onClick)
 	b:GetPushedTexture():SetVertexColor(0.7, 0.7, 0.7)
 	b:SetHighlightAtlas(ICONS[kind], "ADD")
 	b:GetHighlightTexture():SetAlpha(0.4)
+	b:SetDisabledAtlas(ICONS[kind])
+	b:GetDisabledTexture():SetDesaturated(true)
+	b:GetDisabledTexture():SetAlpha(0.4)
 	b:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip:SetText(tip)
+		GameTooltip:SetText(self:IsEnabled() and tip or WC.Link.UNHEARD)
 		GameTooltip:Show()
 	end)
 	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -234,13 +243,18 @@ refresh = function()
 		transcript0.live, live = nil, nil
 	end
 	if entry then
-		local doing = tostring(entry.text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-		-- a compaction holds the run up until it ends (Agent.lua's context)
-		if WC.Companion.compacting(view) then doing = "compacting the conversation" end
-		-- the seconds first: a line cut short keeps them, so a long doing never looks stuck
-		local text = ("%ds  %s%s"):format(WC.Jobs.Age(entry.since), doing, dots)
-		local status = model:WorkStatus(view)
-		if status then text = WORDS[status] end
+		local text
+		if entry.away then
+			text = GREY .. WC.Link.UNHEARD .. "|r"
+		else
+			local doing = tostring(entry.text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+			-- a compaction holds the run up until it ends (Agent.lua's context)
+			if WC.Companion.compacting(view) then doing = "compacting the conversation" end
+			-- the seconds first: a line cut short keeps them, so a long doing never looks stuck
+			text = ("%ds  %s%s"):format(WC.Jobs.Age(entry.since), doing, dots)
+			local status = model:WorkStatus(view)
+			if status then text = WORDS[status] end
+		end
 		local label = WC.Companion.engineLabel and WC.Companion.engineLabel(view) or "Claude"
 		if not live then
 			live = transcript0:AddLive("|cffffd100" .. label .. "|r" .. stamp, text)
@@ -329,6 +343,7 @@ refresh = function()
 	local transcript = frame.messages
 	local used = 0
 	local runningThere = WC.Jobs.Running(view)
+	local heard = model:Heard()
 	local list = model:Ordered()
 	for _, job in ipairs(list) do
 		local row = job.slot == view and job.state == "queued" and not job.cancel
@@ -344,9 +359,11 @@ refresh = function()
 			pair.x.job, pair.go.job = job, job
 			pair.x:ClearAllPoints()
 			pair.x:SetPoint("TOPRIGHT", row.fs, "TOPRIGHT", -4, 3)
+			pair.x:SetEnabled(heard)
 			pair.x:Show()
 			pair.go:ClearAllPoints()
 			pair.go:SetPoint("RIGHT", pair.x, "LEFT", -2, 0)
+			pair.go:SetEnabled(heard)
 			pair.go:SetShown(runningThere and not job.sending)
 		end
 	end
@@ -377,6 +394,7 @@ refresh = function()
 		else
 			pair.x:SetPoint("TOPRIGHT", runRow.fs, "TOPRIGHT", -4, 3)
 		end
+		pair.x:SetEnabled(heard)
 		pair.x:Show()
 		pair.go:Hide()
 	end
@@ -414,9 +432,10 @@ WC.Jobs.Model = getModel
 -- focusedFrame, read, never set): the d-pad and face buttons belong to the
 -- cursor then anyway, so nothing of the bars is taken. Set and cleared out of
 -- combat only: in a fight the window is the Chat tab's reading alone (WindowKeys.lua).
+-- None while the companion is not heard: nothing there would read the press.
 local function newest(state)
 	local view = WowCompanion_ViewSlot and WowCompanion_ViewSlot() or ""
-	if not getModel() then return end
+	if not getModel() or not model:Heard() then return end
 	local list = model:Ordered()
 	for i = #list, 1, -1 do
 		local job = list[i]
