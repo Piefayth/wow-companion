@@ -83,14 +83,11 @@ local function trackerVerb()
 	return { label = hidden and "Show tracker" or "Hide tracker", run = function() E.SetTracker(hidden and true or false) end }
 end
 local function menu(e)
-	local hidden = E.Store().trackerHidden
-	local actions = { { hidden and "Show the tracker" or "Hide the tracker", function() E.SetTracker(hidden and true or false) end, page = true } }
 	if e and not e.doneAt then
-		actions[#actions + 1] = { "Remove errand", function()
+		return { { "Remove errand", function()
 			if E.Get(e.id) == e and not e.doneAt then E.Remove(e.id) end
-		end, hold = WC.HOLD }
+		end, hold = WC.HOLD } }
 	end
-	return actions
 end
 
 -- a step's words: the errand's own text (an agent's words, never an ID of ours)
@@ -101,7 +98,6 @@ end
 -- An errand's row: a thing, always a stop, its state as WC.Errands.State says it (distance: its fixed
 -- column's words). Cross is its verb, greyed with its word when it cannot act; square guides there.
 local function stateRow(row, e, distance)
-	row.thing = true
 	local st = E.State(e)
 	row.state = { words = st.words, tone = st.tone, count = st.count, away = distance }
 	row.wait, row.cant = st.wait, st.cant
@@ -247,7 +243,7 @@ local function planPlace(plan)
 		for _, s in ipairs(stops) do
 			for i, e in ipairs(s.steps) do
 				-- a step unboxed: a tick when done, an open ring while not, both in the joints' bronze
-				local row = { key = "step:" .. e.id, name = stepName(e), e = e, stop = s, menu = menu(e),
+				local row = { kind = "thing", key = "step:" .. e.id, name = stepName(e), e = e, stop = s, menu = menu(e),
 					icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14,
 					tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 } }
 				if i == 1 then
@@ -351,9 +347,9 @@ function front.items()
 			states[i] = s.done and "done" or s == to and "next" or false
 			if s.done then done = done + 1 end
 		end
-		return { key = "plan:" .. plan, name = plan, right = ("%d of %d"):format(done, #stops), plan = plan,
+		return { kind = "door", key = "plan:" .. plan, name = plan, right = ("%d of %d"):format(done, #stops), plan = plan,
 			slab = { stops = states, next = to and (to.name or "A stop") or "Done", away = to and away(to.steps[1]) or "" },
-			go = planPlace(plan), menu = menu(), square = plan ~= fol and nextDestination(plan) and { words = "Follow", fn = function()
+			go = planPlace(plan), square = plan ~= fol and nextDestination(plan) and { words = "Follow", fn = function()
 				local e = nextDestination(plan)
 				if e then E.Aim(e) end
 			end } or nil }
@@ -371,7 +367,7 @@ function front.items()
 	-- WAITING's label belongs to the first waiting plan, under the one followed
 	for _, e in ipairs(E.List()) do
 		if not e.plan then
-			local row = { key = "errand:" .. e.id, name = stepName(e), e = e, menu = menu(e) }
+			local row = { kind = "thing", key = "errand:" .. e.id, name = stepName(e), e = e, menu = menu(e) }
 			if first.standing then row.label, first.standing = "STANDING", false end
 			stateRow(row, e, away(e))
 			out[#out + 1] = row

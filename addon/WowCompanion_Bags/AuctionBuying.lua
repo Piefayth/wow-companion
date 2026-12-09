@@ -370,7 +370,7 @@ end
 local WORTH = { 10000, 100, 1 } -- a gold, a silver, a copper
 function X.MoneyRow(tool_, key, name, have, set, coin, opts)
 	opts = opts or {}
-	local row = { key = key, name = name, right = opts.right or money(have), inline = true }
+	local row = { kind = "field", key = key, name = name, right = opts.right or money(have), inline = true }
 	local function part(i) return i == 1 and math.floor(have / 10000) or math.floor(have / WORTH[i]) % 100 end
 	local function setCoin(i, n)
 		local to = n and have + (n - part(i)) * WORTH[i]
@@ -504,8 +504,8 @@ local ROW = { __index = function(r, k)
 	if k ~= "name" then rawset(r, k, v) end
 	return v
 end }
-local function itemRow(id, says, it)
-	return setmetatable({ key = "item:" .. id, id = id, it = it, says = says, thing = true }, ROW)
+local function itemRow(id, says, it, kind)
+	return setmetatable({ kind = kind or "thing", key = "item:" .. id, id = id, it = it, says = says }, ROW)
 end
 local function upSays(it)
 	return ("%s up"):format(WC.Style.Count(it.up)), it.low and money(it.low) or "bid only"
@@ -665,7 +665,7 @@ local function focus(tool)
 end
 -- The search's field, the front's first row: one row, its words and state set at each draw (the
 -- matches under it stand as they were laid)
-local field = { key = "find", field = "search" }
+local field = { kind = "field", key = "find", field = "search" }
 local SEARCH = { words = "Search", fn = function() focus(X.tool) end }
 local function fieldRow()
 	field.name, field.hint = X.query ~= "" and X.query or "Search", X.query == ""
@@ -699,7 +699,7 @@ local function find(stop)
 		if m then
 			j.ids[id] = true
 			local b = kinds[m] or rows
-			b[#b + 1] = upRow(it)
+			b[#b + 1] = itemRow(id, upSays, it, "door")
 		end
 	end
 	while j.m <= 3 do
@@ -710,9 +710,6 @@ local function find(stop)
 		end
 		j.m, j.at = j.m + 1, 1
 	end
-	-- the first match carries the count's label (set at each draw), on a row of its own standing for it:
-	-- the rows are shared with the lists
-	if rows[2] then rows[2] = setmetatable({}, { __index = rows[2] }) end
 	shown.version, shown.ordered, shown.words, shown.query, shown.ids, shown.n = j.version, j.ordered, q, j.query, j.ids, j.n
 	shown.rows = rows
 	job = nil
@@ -878,7 +875,7 @@ function shelfRows(id, within, depth, view, ask, reversed)
 		local key = g.key
 		local below = { class = ask and ask.class, sub = ask and ask.sub, slot = ask and ask.slot }
 		if depth == 1 then below.class = key elseif depth == 2 then below.sub = key else below.slot = key end
-		rows[#rows + 1] = { key = ("%s:%s"):format(id, tostring(key)), name = g.name, right = g.n > 0 and WC.Style.Count(g.n) or nil,
+		rows[#rows + 1] = { kind = "door", key = ("%s:%s"):format(id, tostring(key)), name = g.name, right = g.n > 0 and WC.Style.Count(g.n) or nil,
 			go = shelfPlace(("%s:%s"):format(id, tostring(key)), g.name, function(it)
 				return within(it) and (level(it)) == key
 			end, depth + 1, below) }
@@ -1042,7 +1039,7 @@ function X.ListingOrder(id, auctionID)
 		if buyout then entries[#entries + 1] = { text = "Buyout: " .. money(buyout) } end
 		local function action(kind, fallback)
 			local token, cant, label = order(kind, r, buyout)
-			entries[#entries + 1] = { label = label or fallback, disabled = cant, token = token, run = function()
+			entries[#entries + 1] = { label = label or fallback, secure = true, disabled = cant, token = token, run = function()
 				local now, _, _, buys, cost = order(kind)
 				if now ~= nil and token == now then
 					if buys then T().BuyListing(auctionID, cost, id) else T().Bid(auctionID, cost, id) end
@@ -1211,7 +1208,7 @@ local function buyPlace(id)
 			local pend = T().Pending()
 			local sending = pend and pend.auctionID == auctionID and pend.state == "sent"
 			local outright = buyout and amount >= buyout
-			local press = { key = "place", name = outright and "Buy" or "Place bid", inline = true,
+			local press = { kind = "command", key = "place", name = outright and "Buy" or "Place bid", inline = true,
 				right = sending and "Bidding" or money(outright and buyout or amount), wait = sending or nil }
 			-- the bid, while one may be placed now: never over the player's own high bid, nor where the
 			-- house takes none; else the purchase path's own question
@@ -1257,7 +1254,7 @@ local function buyPlace(id)
 		bidPlaces[auctionID] = bp
 		return bp
 	end
-	local BID = { words = "Bid", fn = function(it) X.tool:Push(bidPlace(it.listing.auctionID)) end }
+	local BID = { { "Bid", function(it) X.tool:Push(bidPlace(it.listing.auctionID)) end } }
 	-- what a listing's row says beside its price: what differs between the rows of one item (the page
 	-- names the item, and a version's level its version): how many alike, its seller when the house
 	-- gives one
@@ -1276,14 +1273,13 @@ local function buyPlace(id)
 		for i, r in ipairs(l and l.rows or {}) do
 			if ours(r.link) and not gone[r.auctionID] then
 				local band = r.left and _G["AUCTION_TIME_LEFT" .. (r.left + 1)]
-				local row = { key = "listing:" .. (r.auctionID or i), name = money(r.each), detail = differs(r), inline = true,
+				local row = { kind = "thing", key = "listing:" .. (r.auctionID or i), name = money(r.each), detail = differs(r), inline = true,
 					tip = r.link or "item:" .. id, right = r.mine and "yours" or band, listing = r }
 				if mine and mine.auctionID == r.auctionID then
 					row.right = "Buying"
 					row.wait = true
 				elseif mouse then
-					row.thing = r.auctionID and not r.mine or nil
-					row.dim = r.mine or nil
+					row.cant = r.mine and "Yours" or nil
 				elseif r.auctionID then
 					row.press = { words = "Buy", secure = true, hold = WC.HOLD, expect = r.each, ready = T().Ready,
 						fn = function() T().BuyListing(r.auctionID, r.each, id) end }
@@ -1298,7 +1294,7 @@ local function buyPlace(id)
 					end
 				end
 				-- a listing that also takes bids: triangle is its Bid page
-				if not mouse and (r.minBid or 0) > 0 and r.auctionID and not r.mine and open() then row.more = BID end
+				if not mouse and (r.minBid or 0) > 0 and r.auctionID and not r.mine and open() then row.menu = BID end
 				rows[#rows + 1] = row
 			end
 		end
@@ -1308,10 +1304,10 @@ local function buyPlace(id)
 			if ours(b.link) then
 				local band = b.left and _G["AUCTION_TIME_LEFT" .. (b.left + 1)]
 				local canBid = b.auctionID and open() and not b.mine
-				local row = { key = "bid:" .. (b.auctionID or i), name = money(b.minBid), detail = differs(b), inline = true,
+				local row = { kind = "thing", key = "bid:" .. (b.auctionID or i), name = money(b.minBid), detail = differs(b), inline = true,
 					tip = b.link or "item:" .. id, right = b.mine and "yours" or band, label = first and "BID ONLY" or nil, bidding = b }
-				if mouse then row.dim, row.thing = b.mine or nil, b.auctionID and not b.mine or nil
-				else row.dim, row.go = not canBid or nil, canBid and bidPlace(b.auctionID) or nil end
+				row.cant = b.mine and "Yours" or nil
+				if not mouse and canBid then row.go = bidPlace(b.auctionID) end
 				rows[#rows + 1] = row
 				first = false
 			end
@@ -1406,13 +1402,13 @@ local function buyPlace(id)
 						names[#names + 1], bonuses[#bonuses + 1] = X.VersionName(id, v.bonus), v.bonus
 						if v.bonus == variant then chosen = #names end
 					end
-					table.insert(rows, 1, { key = "versions", name = "Version", right = names[chosen],
+					table.insert(rows, 1, { kind = "field", key = "versions", name = "Version", right = names[chosen],
 						choices = { names = names, chosen = chosen, pick = function(j) variant = bonuses[j] or nil end } })
 				end
 			elseif #versions > 1 then
 				rows = {}
 				for _, v in ipairs(versions) do
-					rows[#rows + 1] = { key = "version:" .. v.bonus, name = X.VersionName(id, v.bonus), detail = ("%s up"):format(WC.Style.Count(v.count)),
+					rows[#rows + 1] = { kind = "door", key = "version:" .. v.bonus, name = X.VersionName(id, v.bonus), detail = ("%s up"):format(WC.Style.Count(v.count)),
 						inline = true, right = v.cheapest and money(v.cheapest) or "bid only", tip = B.VersionLink(id, v.bonus), go = versionPlace(v.bonus) }
 				end
 				local bidOnly = not l and B.BidOnly(scan and scan.items[id]) or 0
@@ -1448,7 +1444,7 @@ local function buyPlace(id)
 			end, function(row) return row.number end)
 		end
 		local rows = {}
-		rows[1] = { key = "units", name = "Quantity", detail = available,
+		rows[1] = { kind = "field", key = "units", name = "Quantity", detail = available,
 			number = { text = WC.Mouse() and quantityText or WC.Style.Count(n), onClick = canType() and typeIt or nil,
 				onWheel = function(dir)
 					set(n + dir)
@@ -1456,7 +1452,7 @@ local function buyPlace(id)
 				end },
 			step = function(dir) set(n + dir) end, stepWords = "Fewer / more",
 			press = canType() and { words = "Type", fn = typeIt } or nil }
-		local buy = { key = "buy", name = "Buy", inline = true, right = waiting or (up < n and (up == 0 and "None up" or "Not enough listed") or money(total)) }
+		local buy = { kind = "command", key = "buy", name = "Buy", inline = true, right = waiting or (up < n and (up == 0 and "None up" or "Not enough listed") or money(total)) }
 		local quoted = mine and T().Quote(id, n)
 		if got then
 			buy.right = ("Bought %s   %s"):format(WC.Style.Count(got.units or 1), money(got.total))
@@ -1484,7 +1480,7 @@ local function buyPlace(id)
 			local detail = (quoted and ("%d s quote"):format(C_AuctionHouse.GetQuoteDurationRemaining()))
 				or (units and WC.Style.Count(units) .. " units")
 			rows[2] = { key = "total", name = "Order total", right = right, detail = detail, wait = buy.wait, landed = buy.landed }
-			commodityAction = { label = sum and ("Buy %s for %s"):format(WC.Style.Count(units), money(sum)) or "Buy", token = token, disabled = why, run = commit }
+			commodityAction = { label = sum and ("Buy %s for %s"):format(WC.Style.Count(units), money(sum)) or "Buy", secure = true, token = token, disabled = why, run = commit }
 		else rows[2] = buy end
 		place.rungs, place.reach = rungs, reach
 		return rows
@@ -1590,28 +1586,28 @@ function X.front.items(tool)
 		return rows
 	end
 	for i, w in ipairs(wanted()) do
-		out[#out + 1] = { key = "want:" .. w.key .. ":" .. w.id, name = itemName(w.id), detail = ("%d still wanted, for %s"):format(w.units, w.text),
+		out[#out + 1] = { kind = "door", key = "want:" .. w.key .. ":" .. w.id, name = itemName(w.id), detail = ("%d still wanted, for %s"):format(w.units, w.text),
 			icon = itemIcon(w.id), tip = "item:" .. w.id, go = X.BuyPlace(w.id),
 			label = i == 1 and "WANTED" or nil }
 	end
 	local r = recent()
 	for i = 1, math.min(5, #r) do
-		out[#out + 1] = { key = "recent:" .. r[i], name = itemName(r[i]), icon = itemIcon(r[i]),
+		out[#out + 1] = { kind = "door", key = "recent:" .. r[i], name = itemName(r[i]), icon = itemIcon(r[i]),
 			tip = "item:" .. r[i], go = X.BuyPlace(r[i]), label = i == 1 and "RECENT" or nil }
 	end
-	if #r > 5 then out[#out + 1] = { key = "recent:all", name = ("All %d recent"):format(#r), go = recentPlace } end
+	if #r > 5 then out[#out + 1] = { kind = "door", key = "recent:all", name = ("All %d recent"):format(#r), go = recentPlace } end
 	-- the house's doors, each with an icon so every name starts on one edge
-	out[#out + 1] = { key = "shelves", name = "Shelves", go = shelvesPlace, label = "THE HOUSE",
+	out[#out + 1] = { kind = "door", key = "shelves", name = "Shelves", go = shelvesPlace, label = "THE HOUSE",
 		icon = [[Interface\Icons\INV_Misc_Bag_10]] }
-	out[#out + 1] = { key = "under", name = "Under usual", go = underPlace,
+	out[#out + 1] = { kind = "door", key = "under", name = "Under usual", go = underPlace,
 		icon = [[Interface\Icons\INV_Misc_Coin_02]] }
-	out[#out + 1] = { key = "sold", name = "Most sold", go = soldPlace,
+	out[#out + 1] = { kind = "door", key = "sold", name = "Most sold", go = soldPlace,
 		icon = [[Interface\Icons\INV_Scroll_03]] }
 	-- what was bought this visit: rows as the rest are, each the door to its item
 	local got = boughtThisVisit()
 	for i = 1, math.min(8, #got) do
 		local t = got[i]
-		out[#out + 1] = { key = "bought:" .. i, name = ("%s x%d"):format(itemName(t.id), t.units or 1), right = money(t.total),
+		out[#out + 1] = { kind = "door", key = "bought:" .. i, name = ("%s x%d"):format(itemName(t.id), t.units or 1), right = money(t.total),
 			icon = itemIcon(t.id), tip = "item:" .. t.id, go = X.BuyPlace(t.id), label = i == 1 and "BOUGHT THIS VISIT" or nil }
 	end
 	return out

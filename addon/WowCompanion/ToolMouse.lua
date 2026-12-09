@@ -1,28 +1,8 @@
--- A tool page with the mouse (WC.Mouse()): one contract, the same on every tab (the player,
--- 2026-12-08; player/research/mouse-rollout-design-review-2026-12-08.md, section 4). A row is a
--- thing or a place:
---   * a place (item.go and not item.thing) is a door: one click goes in, its chevron says so;
---   * a thing (item.thing, or a row that acts: a press, square, more, a menu) is selected by a
---     click and stays lit (the lamp, tool.chosen: the controller's cursor too) while the pointer is
---     anywhere; the panel shows the selection, never the row under the pointer; a thing with an
---     inside (item.thing and item.go) opens with Open, the first of its verbs, or a double-click,
---     and where the place has no panel (layout "full") its click opens it;
---   * a field (a box to type in, money, a number, slots) is its own control: a click is its press.
--- Hover is the faint light (Style.RowHover) and the row's tooltip, nothing else.
--- The selected thing's verbs are named buttons at the bottom of the panel (tool:Verbs): the ones the
--- panel names (tool:Details, tool:Verbs), else the row's own: Open, its press, square, more and its
--- menu's entries. A press the controller holds is one click here, its terms on the panel; a menu
--- entry the controller holds (a removal) asks a named confirmation in their place (Cancel and the
--- verb). A right click on a thing selects it and offers its verbs that do not spend, as a menu.
--- The page's verbs are buttons at the header band's right end, the same place on every tab:
--- place.verbs(tool), place.square (the controller's page square: Refresh), and place.commands(tool)
--- (the rows the controller reaches as commands: the Counter's Scan, never among the mouse's rows).
--- A verb: { label, run, token (the terms it acts on, read again as the release comes: the same as
--- at the button's press, or nothing; run as the player's press, Core's gate), disabled (true, or
--- why: said beside it), macro = fn() -> press (an errand's macro, which the game takes only from a
--- secure button: set on the release), confirm = words (the named confirmation first), context =
--- words beside it }. No hold, no glyph, no stepper: those are the controller's.
--- WC.ToolMouse(tool, p) is ToolPage's, as the page is built.
+-- Mouse controls for a tool page. A door opens on click. A thing selects on click and
+-- shows its named actions at the foot of its pane. Fields edit in place. A command acts
+-- from its row. Page verbs appear in the header and the context menu.
+-- A secure button sits over each protected action. It checks the visible target and
+-- its terms on release and clears its macro immediately after the click.
 local S = WC.Style
 local gatePress = WC.Press -- Core's gate, taken at load (Engine.lua)
 local PAGE = {} -- the owner of the header's verbs: the place, whichever thing is selected
@@ -33,13 +13,21 @@ local function macroSurface(tool, marker, viewport)
 	if InCombatLockdown() then return end
 	local surface = marker.surface
 	if not surface then
-		local clip = CreateFrame("Frame", nil, UIParent)
+		local clip = WC.ChildFrame("Frame", UIParent, true)
 		clip:SetClipsChildren(true)
 		clip:EnableMouse(false)
-		local b = CreateFrame("Button", nil, clip, "SecureActionButtonTemplate,SecureHandlerStateTemplate")
-		S.ButtonLook(b)
+		local b = WC.ChildFrame("Button", clip, true, nil, "SecureActionButtonTemplate,SecureHandlerStateTemplate")
+		if marker.entry then
+			S.RowHover(b)
+			S.RowPressed(b)
+			b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+			b:EnableMouseWheel(true)
+			b:SetScript("OnMouseWheel", function(_, delta) viewport:GetScript("OnMouseWheel")(viewport, delta) end)
+		else
+			S.ButtonLook(b)
+			b:RegisterForClicks("LeftButtonUp")
+		end
 		WC.MarkIgnored(b)
-		b:RegisterForClicks("LeftButtonUp")
 		b:SetAttribute("type1", "macro")
 		b:SetAttribute("useOnKeyDown", false)
 		b:SetAttribute("_onstate-fight", [[if newstate == "combat" then self:SetAttribute("macrotext1", nil); self:Hide() end]])
@@ -48,12 +36,13 @@ local function macroSurface(tool, marker, viewport)
 		marker.surface, surface = b, b
 		local function valid()
 			local m = marker
-			return m:IsVisible() and m.action and m.action.macro and not m.action.disabled and m.page == tool:Top()
+			return m:IsVisible() and m.action and m.action.secure and not m.action.disabled and m.page == tool:Top()
 				and WC.Mouse() and not InCombatLockdown()
 		end
-		function b:Disarm() self.down = nil end
+		function b:Disarm() self.down, self.downButton = nil, nil end
 		b:HookScript("OnMouseDown", function(self, button)
-			self.down = button == "LeftButton" and valid() and (marker.token or true) or nil
+			self.down = valid() and (marker.token or true) or nil
+			self.downButton = button
 		end)
 		b:HookScript("OnLeave", b.Disarm)
 		b:HookScript("OnHide", b.Disarm)
@@ -62,20 +51,23 @@ local function macroSurface(tool, marker, viewport)
 			-- disarmed (set, below)
 			if WC.Mouse() and not InCombatLockdown() then tool:Draw() end
 			self:Position()
-			local down = self.down
-			self.down = nil
+			local down = self.downButton == button and self.down
+			self:Disarm()
 			if InCombatLockdown() then return end
 			self:SetAttribute("macrotext1", nil)
-			if button == "LeftButton" and down and self:IsVisible() and valid() and (marker.token or true) == down then
-				local press = marker.action.macro()
-				if press and press.macro then
-					if press.before then press.before() end
-					self:SetAttribute("macrotext1", press.macro)
-				end
+			if down and self:IsVisible() and valid() and (marker.token or true) == down then
+				if button == "RightButton" and marker.entry then return tool:VerbMenu(marker.entry, marker) end
+				if button ~= "LeftButton" then return end
+				local action = marker.action
+				if action.before then action.before() end
+				marker.changed = nil
+				if not action.macro then tool.clicked = action end
+				self:SetAttribute("macrotext1", action.macro or ("/run WCToolClick(%q)"):format(tool.name))
 			end
 		end)
 		b:SetScript("PostClick", function(self)
 			self.down = nil
+			tool.clicked = nil
 			if not InCombatLockdown() then self:SetAttribute("macrotext1", nil) end
 			tool:Later()
 		end)
@@ -109,7 +101,7 @@ local function macroSurface(tool, marker, viewport)
 		marker:HookScript("OnUpdate", function() b:Position() end)
 	end
 	local label = marker.action.label
-	if surface:GetText() ~= label then
+	if not marker.entry and surface:GetText() ~= label then
 		surface:SetLabel(label)
 		surface.at = nil
 	end
@@ -118,6 +110,26 @@ end
 
 function WC.ToolMouse(tool, p)
 	local body, detail, head = tool.body, tool.detail, tool.head
+	local function rowAction(it, press)
+		local cant = tool.CantOf(it) or it.wait and "Waiting" or press.ready and not press.ready() and "Waiting for the auction house"
+		return { label = press.words, disabled = cant, secure = press.secure or press.hold or press.macro,
+			token = table.concat({ it.key, press.words, tostring(press.expect or ""), press.macro or "", tostring(it.mouseToken or "") }, "|"),
+			macro = press.macro, before = press.before and function() press.before(it) end,
+			run = press.fn and function() press.fn(it) end }
+	end
+	function tool:CommandSurface(row, item, viewport)
+		local press = item.kind == "command" and WC.Mouse() and self.PressOf(item)
+		if press and (press.secure or press.macro or press.hold) then
+			local action = rowAction(item, press)
+			if row.surface and (row.page ~= self:Top() or row.token ~= action.token) then row.surface:Disarm() end
+			row.page, row.token, row.action = self:Top(), action.token, action
+			macroSurface(self, row, viewport)
+		elseif row.surface then
+			row.action = nil
+			row.surface:Disarm()
+			if not InCombatLockdown() then row.surface:Hide() end
+		end
+	end
 	-- a verb's button: acts on its release only when its press began on it with the same terms, on
 	-- the same place and thing (a refresh, a scroll or a changed price between them: nothing)
 	local function verbButton(parent)
@@ -149,7 +161,7 @@ function WC.ToolMouse(tool, p)
 			if self.down and WC.Mouse() then tool:Draw() end
 			local down, a = self.down, self.action
 			self.down = nil
-			if button ~= "LeftButton" or not a or a.macro or a.disabled or not WC.Mouse() then return end
+			if button ~= "LeftButton" or not a or a.secure or a.disabled or not WC.Mouse() then return end
 			if down ~= (self.token or true) or self.page ~= tool:Top() or (self.owner ~= PAGE and self.owner ~= tool.verbsKey) then return end
 			self.changed = nil
 			tool:Act(a, self.owner)
@@ -167,7 +179,7 @@ function WC.ToolMouse(tool, p)
 		end
 		b.page, b.owner, b.token, b.label, b.action = tool:Top(), owner, a.token, a.label, a
 		b:SetLabel(a.label)
-		b:SetEnabled(not a.disabled and not (a.macro and InCombatLockdown()))
+		b:SetEnabled(not a.disabled and not (a.secure and InCombatLockdown()))
 		b:Show()
 	end
 
@@ -193,7 +205,7 @@ function WC.ToolMouse(tool, p)
 	function tool:HeadVerbs(place)
 		local verbs = {}
 		if WC.Mouse() then
-			for _, v in ipairs(place.verbs and place.verbs(self) or {}) do verbs[#verbs + 1] = v end
+			for _, v in ipairs(self.pageVerbs) do verbs[#verbs + 1] = v end
 			local sq = place.square
 			if sq then verbs[#verbs + 1] = { label = sq.words, run = function() sq.fn(nil) end } end
 			for _, it in ipairs(place.commands and place.commands(self) or {}) do
@@ -250,7 +262,7 @@ function WC.ToolMouse(tool, p)
 	function tool:Verbs(verbs, key)
 		self.verbsGiven = true
 		local it = self:Chosen()
-		if it and it.key == key and it.thing and it.go and self.layout ~= "full" then
+		if it and it.key == key and it.kind == "thing" and it.go and self.layout ~= "full" then
 			local inside = it.go
 			table.insert(verbs, 1, { label = "Open", run = function() self:Push(inside) end })
 		end
@@ -316,7 +328,7 @@ function WC.ToolMouse(tool, p)
 		shelf:SetSize(width, y)
 		dock:SetVerticalScroll(changed and 0 or math.min(dock:GetVerticalScroll(), math.max(0, y - high)))
 		for i = 1, n do
-			if buttons[i].action.macro then macroSurface(self, buttons[i], dock)
+			if buttons[i].action.secure then macroSurface(self, buttons[i], dock)
 			elseif buttons[i].surface and not InCombatLockdown() then buttons[i].surface:Hide() end
 		end
 		-- the panel's foot over the dock: what it reads never runs under the buttons
@@ -332,60 +344,46 @@ function WC.ToolMouse(tool, p)
 		local verbs = {}
 		local press = it.press
 		if press and press.words then
-			local cant = self.CantOf(it)
-			local function now()
-				local cur = self:Chosen()
-				local p = cur and cur.key == it.key and self.PressOf(cur)
-				if p and p.words == press.words and p.expect == press.expect and p.macro == press.macro then return p, cur end
-			end
-			-- the terms the press acts on: the same at the button's press and its release, or nothing
-			local v = { label = press.words, disabled = cant or it.wait or (press.ready and not press.ready() and "Waiting for the auction house") or nil,
-				token = table.concat({ it.key, press.words, tostring(press.expect or ""), press.macro or "", tostring(it.mouseToken or "") }, "|") }
-			if press.macro then
-				v.macro = function()
-					local p = now()
-					if p and (not p.ready or p.ready()) then
-						return { macro = p.macro, before = p.before and function() p.before(it) end }
-					end
-				end
-			else
-				v.run = function()
-					local p, cur = now()
-					if p and p.fn then p.fn(cur) end
-				end
-			end
-			verbs[#verbs + 1] = v
+			verbs[#verbs + 1] = rowAction(it, press)
 		elseif self.CantOf(it) then
 			-- a press that cannot act now: why, where its button would stand (the controller's legend says
 			-- it where cross's word would)
 			verbs[#verbs + 1] = { label = self.CantOf(it), disabled = true, run = function() end }
 		end
-		local sq, more = it.square, it.more
+		local sq = it.square
 		if sq then verbs[#verbs + 1] = { label = sq.words, run = function() sq.fn(it) end } end
-		if more then verbs[#verbs + 1] = { label = more.words, run = function() more.fn(it) end } end
 		for _, m in ipairs(it.menu or {}) do
-			if not m.page then
-				verbs[#verbs + 1] = { label = m[1], run = m[2], confirm = m.hold and ("%s: %s?"):format(m[1], it.name or "") or nil }
-			end
+			verbs[#verbs + 1] = { label = m[1], run = function() m[2](it) end, confirm = m.hold and ("%s: %s?"):format(m[1], it.name or "") or nil }
 		end
 		return verbs
 	end
 
 	-- a right click on a thing (already selected and drawn): its verbs that do not spend, as a menu
 	function tool:VerbMenu(it, owner)
-		if not (owner and self.verbsKey == it.key and self.verbs) then return end
-		local entries = {}
-		for _, v in ipairs(self.verbs) do
-			if not (v.token or v.macro or v.disabled) then entries[#entries + 1] = v end
+		if not owner then return end
+		local function current()
+			local entries = {}
+			for _, v in ipairs(self.verbsKey == it.key and self.verbs or {}) do
+				if not (v.token or v.secure or v.disabled) then entries[#entries + 1] = v end
+			end
+			for _, v in ipairs(self.pageVerbs) do entries[#entries + 1] = v end
+			return entries
 		end
+		local entries = current()
 		if #entries == 0 then return end
 		local page, key = self:Top(), it.key
 		MenuUtil.CreateContextMenu(owner, function(_, m)
 			m:CreateTitle(it.name or "")
-			for _, v in ipairs(entries) do
-				m:CreateButton(v.label, function()
-					if self:Top() == page and self.chosen == key and p:IsVisible() and WC.Mouse() then self:Act(v, key) end
+			for i, v in ipairs(entries) do
+				local button = m:CreateButton(v.label, function()
+					self:Draw()
+					local now = current()[i]
+					if self:Top() == page and owner.entry and owner.entry.key == key and (it.kind ~= "thing" or self.chosen == key)
+						and p:IsVisible() and WC.Mouse() and now and now.label == v.label and not now.disabled then
+						self:Act(now, key)
+					end
 				end)
+				if v.disabled then button:SetEnabled(false) end
 			end
 		end)
 	end
@@ -653,9 +651,9 @@ function WC.ToolMouse(tool, p)
 			self.confirming, self.rowVerbs = nil, nil
 			return self:HideVerbs()
 		end
-		local verbs = shown and self:RowVerbs(shown) or {}
+		local verbs = shown and shown.kind == "thing" and self:RowVerbs(shown) or {}
 		self.rowVerbs = verbs
-		local n = #verbs + ((shown and shown.thing and shown.go) and 1 or 0)
+		local n = #verbs + ((shown and shown.kind == "thing" and shown.go) and 1 or 0)
 		local high = n > 0 and math.min(4 + n * 36, math.max(1, math.floor(body:GetHeight() / 2))) or 0
 		detail:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, high > 0 and high + 6 or 0)
 	end

@@ -41,7 +41,7 @@ def main():
         local rows=item.items(t)
         -- the version: a dropdown at the list's top, never a page; a listing: a thing selected to read
         assert(rows[1].choices and not rows[1].go, "variant opened a page")
-        assert(rows[3].listing.auctionID==2 and rows[3].thing and not rows[3].press and not rows[3].go)
+        assert(rows[3].listing.auctionID==2 and rows[3].kind == "thing" and not rows[3].press and not rows[3].go)
         function t:Top() return item end
         assert(#rows[1].choices.names==3 and rows[1].choices.chosen==1)
         rows[1].choices.pick(3); local filtered=item.items(t)

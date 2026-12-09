@@ -12,6 +12,22 @@ BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
 
 GAME = r"""
 REGIONS = {}
+-- Dispatch the real surface's mouse scripts, including the macro on its physical release.
+function MOUSE_EVENT(marker, event)
+	local surface = marker.surface
+	local b = surface and surface:IsVisible() and surface or marker
+	local function fire(name)
+		local f = b:GetScript(name)
+		if f then f(b, "LeftButton") end
+		for _, hook in ipairs(b.hooks[name] or {}) do hook(b, "LeftButton") end
+	end
+	if b == surface and event == "OnClick" then
+		fire("PreClick")
+		local text = b:GetAttribute("macrotext1")
+		if text and text ~= "" then assert(loadstring(assert(text:match("^/run (.+)$"))))() end
+		fire("PostClick")
+	else fire(event) end
+end
 local Region = {}
 local function region(parent, kind)
 	local r = setmetatable({ parent = parent, kind = kind, w = 400, h = 300, text = "", shown = true, scripts = {}, hooks = {},

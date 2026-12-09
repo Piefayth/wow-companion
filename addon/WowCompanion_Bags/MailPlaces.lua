@@ -202,9 +202,11 @@ local function mailPlace(first)
 			return {}
 		end
 		local out = {}
+		local stamp = envelope(m)
+		local terms = stamp and (stamp .. "\0" .. WC.Mail.Revision())
 		local function answered(row) return function(why) if why then say(key(row), why) end end end
 		if m.money > 0 then
-			out[#out + 1] = { key = "money", name = "Money", right = money(m.money), icon = [[Interface\Icons\INV_Misc_Coin_01]],
+			out[#out + 1] = { kind = "command", key = "money", name = "Money", right = money(m.money), icon = [[Interface\Icons\INV_Misc_Coin_01]],
 				detail = saying(key("money")), cant = select(2, WC.Mail.CanTake(m)),
 				press = { words = "Take", fn = function()
 					local ok, why = WC.Mail.Take(m, nil, answered("money"))
@@ -215,11 +217,11 @@ local function mailPlace(first)
 			local row = "item:" .. it.slot
 			-- a COD's take spends: held, as every buy at the house is (WC.HOLD), on the secure button, so
 			-- the take runs inside the player's press
-			out[#out + 1] = { key = row, name = itemWords(it.name, it.n), icon = it.icon, tip = "item:" .. it.id,
+			out[#out + 1] = { kind = "command", key = row, name = itemWords(it.name, it.n), icon = it.icon, tip = "item:" .. it.id,
 				detail = saying(key(row)), label = i == 1 and "ATTACHED" or nil, right = m.cod > 0 and money(m.cod) or nil,
-				cant = select(2, WC.Mail.CanTake(m, it)),
+				cant = select(2, WC.Mail.CanTake(m, it)) or (m.cod > 0 and not terms and "Reading"),
 				press = { words = m.cod > 0 and ("Pay %s"):format(money(m.cod)) or "Take", secure = m.cod > 0 or nil,
-					hold = m.cod > 0 and WC.HOLD or nil,
+					hold = m.cod > 0 and WC.HOLD or nil, expect = terms,
 					fn = function()
 						local ok, why = WC.Mail.Take(m, it, answered(row))
 						if not ok then say(key(row), why) end
@@ -227,9 +229,9 @@ local function mailPlace(first)
 		end
 		-- Blizzard's own word for what the mail allows: delete, or return to its sender
 		local word = m.canDelete and "Delete" or "Return"
-		out[#out + 1] = { key = "end", name = word, detail = saying(key("end")), label = "MAIL",
-			icon = [[Interface\Icons\INV_Misc_Note_02]], cant = select(2, WC.Mail.CanAct(m)),
-			press = { words = word, secure = true, hold = WC.HOLD, fn = function()
+		out[#out + 1] = { kind = "command", key = "end", name = word, detail = saying(key("end")), label = "MAIL",
+			icon = [[Interface\Icons\INV_Misc_Note_02]], cant = select(2, WC.Mail.CanAct(m)) or not terms and "Reading",
+			press = { words = word, secure = true, hold = WC.HOLD, expect = terms, fn = function()
 				local ok, why = (m.canDelete and WC.Mail.Delete or WC.Mail.Return)(m)
 				if ok then tool():Pop() else say(key("end"), why) end
 			end } }
@@ -301,7 +303,7 @@ local function mailRow(m, duplicate)
 	local first = m.items[1]
 	-- every mail in the inbox opens to read (and Return/Delete): usable stop even for a COD past the gold
 	-- a letter is a thing: with the mouse its panel holds all of it (no page of its own)
-	local row = { key = keyOf(m), icon = first and first.icon or m.icon, m = m, duplicate = duplicate, thing = true }
+	local row = { kind = "thing", key = keyOf(m), icon = first and first.icon or m.icon, m = m, duplicate = duplicate }
 	if WC.Mouse() then row.mouseToken = WC.Mail.Revision() else row.go = mailPlace(m) end
 	if not m.gm and m.cod == 0 and (m.money > 0 or first) and WC.Mail.CanCollect() then
 		row.square = { words = "Take letter", fn = function() WC.Mail.CollectLetter(m) end }
@@ -327,7 +329,7 @@ function inbox.items()
 		for _, e in ipairs(E.List()) do
 			if not e.doneAt and e.press and e.place and e.place.nearest == "mailbox" then
 				local st = E.State(e)
-				out[#out + 1] = { key = "errand:" .. e.id, name = e.text or "A step", mouseToken = e.id, thing = true, e = e,
+				out[#out + 1] = { kind = "thing", key = "errand:" .. e.id, name = e.text or "A step", mouseToken = e.id, e = e,
 					state = { words = st.words, tone = st.tone, count = st.count, away = "" }, wait = st.wait, cant = st.cant,
 					press = st.press or (st.cant and { words = st.verb }) or nil,
 					square = E.Where(e) and { words = "Guide here", fn = function() E.Aim(e) end } or nil,
@@ -339,7 +341,7 @@ function inbox.items()
 	if not WC.Mail.Open() then
 		inbox.empty = inbox.summary()
 		for i, m in ipairs(WC.Mail.Letters() or {}) do
-			out[#out + 1] = { key = "letter:" .. i, name = m.sender or "?", detail = m.subject,
+			out[#out + 1] = { kind = "thing", key = "letter:" .. i, name = m.sender or "?", detail = m.subject,
 				icon = m.icon, label = i == 1 and "LAST CHECKED" or nil }
 		end
 		return out
@@ -366,7 +368,7 @@ function inbox.items()
 	local function collect()
 		if not cant and revision == WC.Mail.Revision() and WC.Mail.CanCollect() then WC.Mail.Collect() end
 	end
-	out[#out + 1] = { key = "all", name = "Take all", icon = MAIL_ICON, wait = taking ~= nil or nil,
+	out[#out + 1] = { kind = "command", key = "all", name = "Take all", icon = MAIL_ICON, wait = taking ~= nil or nil,
 		detail = taking and ("Taking   %d"):format(taking.took) or (cant == "Loading mail" and cant or detail),
 		right = coins > 0 and money(coins) or nil, cant = cant,
 		press = { words = "Take all", fn = collect },
@@ -471,7 +473,7 @@ letterDetails = function(t, row)
 	-- Auction invoices also need to identify the actual envelope before it can be removed.
 	if m.house then table.insert(details, 1, { text = (m.sender or "?") .. ": " .. subject }) end
 	local function action(label, id, disabled, run, context)
-		details[#details + 1] = { label = label, context = context, disabled = disabled or not selected.token and "Waiting for attachment details.",
+		details[#details + 1] = { label = label, secure = true, context = context, disabled = disabled or not selected.token and "Waiting for attachment details.",
 			token = selected.token and table.concat({ selected.token, revision, id }, "\0"), run = function()
 				local now = WC.Mail.Open() and WC.Mail.Inbox()[selected.index]
 				if not selected.token or selected ~= selectedLetter or revision ~= WC.Mail.Revision() or not now or envelope(now) ~= selected.token then
@@ -551,6 +553,11 @@ function sendPlace.head() return gold() end
 -- composing while the page shows; not once it is left or the window hidden
 local function away() WC.Mail.Composing(false); shownItem = {} end
 sendPlace.leave, sendPlace.hidden = away, away
+local function sendTerms()
+	local live = WC.Mail.draft
+	return contents({ live.to, live.subject, live.body, tostring(live.cod), tostring(live.money),
+		tostring(WC.Mail.Postage()) }, WC.Mail.Attached(), GetSendMailItemLink)
+end
 function sendPlace.items(t)
 	local d = WC.Mail.draft
 	if validatedDraft ~= d then validatedDraft, invalid, notice, shownItem = d, {}, nil, {} end
@@ -565,7 +572,7 @@ function sendPlace.items(t)
 		return function() WC.ToolType(t, key, d[field], function(text) d[field] = text d.kept = nil end, nil, nil, field == "body" and 500 or nil) end
 	end
 	local alts = WC.Mail.Characters()
-	local to = { key = "to", name = d.to ~= "" and d.to or "Name", hint = d.to == "", field = true,
+	local to = { kind = "field", key = "to", name = d.to ~= "" and d.to or "Name", hint = d.to == "", field = true,
 		label = "TO", mouseToken = d, stepWords = #alts > 0 and "Yours" or nil }
 	if #alts > 0 then
 		to.step = function(dir)
@@ -580,13 +587,13 @@ function sendPlace.items(t)
 	if WC.Mouse() and #alts > 0 then
 		local chosen
 		for i, n in ipairs(alts) do if n == d.to then chosen = i end end
-		out[#out + 1] = { key = "recipients", name = "My characters", right = chosen and alts[chosen] or nil, mouseToken = d,
+		out[#out + 1] = { kind = "field", key = "recipients", name = "My characters", right = chosen and alts[chosen] or nil, mouseToken = d,
 			choices = { names = alts, chosen = chosen, pick = function(i)
 				if WC.Mail.Open() and d == WC.Mail.draft then d.to, d.kept = alts[i], nil end
 			end } }
 	end
 	for _, f in ipairs({ { "subject", "SUBJECT" }, { "body", "BODY" } }) do
-		local row = { key = f[1], name = d[f[1]] ~= "" and d[f[1]] or "None", hint = d[f[1]] == "", field = true, label = f[2],
+		local row = { kind = "field", key = f[1], name = d[f[1]] ~= "" and d[f[1]] or "None", hint = d[f[1]] == "", field = true, label = f[2],
 			area = f[1] == "body" or nil, mouseToken = d }
 		if WC.CanType() then row.press = { words = "Type", fn = typed(f[1], f[1]) } end
 		out[#out + 1] = row
@@ -611,7 +618,7 @@ function sendPlace.items(t)
 	if WC.Mouse() then
 		for i = 1, ATTACHMENTS_MAX_SEND do shownSlots[i] = attachmentKey(bySlot[i]) end
 	end
-	out[#out + 1] = { key = "slots", name = "", label = "ATTACHED", tip = shownItem.tip,
+	out[#out + 1] = { kind = "field", key = "slots", name = "", label = "ATTACHED", tip = shownItem.tip,
 		cant = select(2, WC.Mail.CanClick()),
 		-- a click or a drop on a slot is its press, as on Blizzard's (the row dim: its slots take no mouse)
 		slots = { items = items, active = slotAt, token = function(i)
@@ -654,7 +661,7 @@ function sendPlace.items(t)
 			say("send:send", notice)
 		end
 	end
-	local how = { key = "how", name = d.cod and "COD" or "Money", label = "MONEY", inline = true, dim = not canCOD, mouseToken = d,
+	local how = { kind = "field", key = "how", name = d.cod and "COD" or "Money", label = "MONEY", inline = true, dim = not canCOD, mouseToken = d,
 		stepWords = canCOD and "Money / COD" or nil, step = canCOD and function() d.cod = not d.cod end or nil }
 	-- with the mouse, Blizzard's two choices as a dropdown at the row
 	if WC.Mouse() and canCOD then
@@ -674,15 +681,16 @@ function sendPlace.items(t)
 	if WC.Mouse() then return out end
 	-- the send: the player's press; its sum what leaves the bags now (a COD's money is asked of the
 	-- receiver, never paid here)
+	local terms = sendTerms()
 	local cost = WC.Mail.Postage() + (d.cod and 0 or d.money)
 	local s = WC.Mail.Sending()
 	local state = s and GetTime() - s.at < SAID_FOR and (s.state == "out" and "Sending" or s.state == "sent" and "Sent" or s.why) or nil
-	out[#out + 1] = { key = "send", name = SEND_WORDS, right = money(cost), detail = state or saying("send:send"), label = "SEND",
+	out[#out + 1] = { kind = "command", key = "send", name = SEND_WORDS, right = money(cost), detail = state or saying("send:send"), label = "SEND",
 		-- the send out and unanswered, then answered (the row's own light for each: Style.Charge)
 		wait = s and s.state == "out" or nil, landed = state == "Sent" and s.at or nil,
-		cant = select(2, WC.Mail.CanSend()),
+		cant = select(2, WC.Mail.CanSend()) or not terms and "Reading",
 		-- held, as every spend is (WC.HOLD)
-		press = { words = SEND_WORDS, secure = true, hold = WC.HOLD, fn = function()
+		press = { words = SEND_WORDS, secure = true, hold = WC.HOLD, expect = terms, fn = function()
 			local ok, why = WC.Mail.Send()
 			if not ok then say("send:send", why) end
 		end } }
@@ -692,12 +700,8 @@ function sendPlace.panel(t)
 	local d = WC.Mail.draft
 	if WC.Mouse() then
 		if not WC.Mail.Open() then return t:Details({ { text = "Visit a mailbox to send mail." } }, nil) end
-		local function terms()
-			local live = WC.Mail.draft
-			return contents({ live.to, live.subject, live.body, tostring(live.cod), tostring(live.money),
-				tostring(WC.Mail.Postage()) }, WC.Mail.Attached(), GetSendMailItemLink)
-		end
-		local shown = terms()
+
+		local shown = sendTerms()
 		local at = WC.Mail.Attached()
 		local subject = d.subject ~= "" and d.subject or at[1] and itemWords(at[1].name, at[1].n)
 		local details = { { text = "To: " .. (d.to ~= "" and d.to or "(no recipient)") }, { text = "Subject: " .. (subject or "(no subject)") } }
@@ -710,9 +714,9 @@ function sendPlace.panel(t)
 		local state = s and (s.state == "out" and "Sending" or GetTime() - s.at < SAID_FOR and (s.state == "sent" and "Sent" or s.why))
 		local feedback = notice or state or saying("send:send")
 		if feedback then details[#details + 1] = { text = feedback } end
-		details[#details + 1] = { label = "Send mail", token = shown,
+		details[#details + 1] = { label = "Send mail", secure = true, token = shown,
 			disabled = not shown and "Waiting for attachment details." or next(invalid) and "Enter a whole coin amount; silver and copper must be 0-99." or select(2, WC.Mail.CanSend()), run = function()
-				if not shown or not WC.Mail.Open() or next(invalid) or shown ~= terms() then return say("send:send", "Draft changed. Review before sending.") end
+				if not shown or not WC.Mail.Open() or next(invalid) or shown ~= sendTerms() then return say("send:send", "Draft changed. Review before sending.") end
 				local ok, why = WC.Mail.Send()
 				if not ok then say("send:send", why) end
 			end }

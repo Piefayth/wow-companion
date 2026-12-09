@@ -1,114 +1,12 @@
--- A tool's page (Auction's, Errands'): the window's grammar the tools share with the Compendium
--- (the trail, the back prompt that names where circle goes, cross in and circle out, square as "Guide
--- me there", headings as labels that are never stops, nothing that opens or closes, a wait that says how
--- far along it is). Its header is in the window's header band (p.host.head, Window.lua: at the
--- band's left the shared service indicators Style.HeadIndicators, then inside a place a back
--- chevron, the earlier crumbs small, the place's title large, no picture; at the band's right the
--- place's state, its age and picture before it), the body fills the window's well as the place draws it ("full":
--- rows across the whole page, what they say written under them; "split": the rows 55%, a thin vine, then
--- the picture and the reason for them 45%), and its keys are said by the window's one legend
--- (pad.prompts). The scroll bar shows only when the rows overflow. tools/test_auction_counter.py and
--- test_errands_route.py hold every text to its room at the window's three sizes. A place's rows are whole however many
--- (a shelf of thousands): laid as numbers, frames only for those in view (Style.List).
--- The page is one stop for Blizzard's cursor (held there, WC.HoldCursor, so it never wanders up onto
--- the window's tabs) and walks its own: d-pad up and down along the rows, left and right the row's own
--- sideways value (Sell's price), cross the row's one thing, circle out. One cursor: the chosen row is
--- the one every press reads; a row that leaves gives the choice to the row now at its place
--- (Style.List:Pick), so a press never acts on a row other than the one lit. With the mouse the page
--- is ToolMouse.lua's contract: a click selects a thing or goes through a door, the panel follows the
--- selection, the selected thing's verbs are named buttons at the panel's foot and the page's in the
--- header band: no click on a row spends, posts, cancels or buys.
---
--- WC.ToolPage(p, home, name, messages, events) -> tool. p: the tab's page; home: the bottom place; name:
--- the tab's (its secure button, WCToolCross<name>, for presses the game takes only from a hardware
--- press: posting, bidding, cancelling, buying; its macro is /run WCToolPress("<name>")); messages: the
--- bus messages its data's owners send as it changes (ERRANDS_CHANGED, AH_BUY...), events: the game's
--- events that change it (OWNED_AUCTIONS_UPDATED...). Every one of them draws the place shown again in
--- the next frame, however many came (tool:Later), so what a page shows never waits for it to be left.
--- A place: { id, title (its crumb and its title), items = fn(tool) -> { item, ... }, layout ("full" or
--- "split", the default), panel = fn(tool, item) (the reason: tool:Lines, tool.chart, a picture of its
--- own above tool.linesTop), head = fn(tool) -> the band's right words, an age (Small, left of them), a picture (between them: a house's banner), icon = fn(tool) -> icon, atlas
--- (the resting slab's, when the place has no rows), progress = fn(tool) -> done, total, words, stage, stages (a bar
--- in the band, left of the state, while something the place waits on is read; nil once nothing is: see tool.wait),
--- enter = fn(tool)
--- (pushed), leave = fn(tool) (popped or left), tip = fn(tool) -> the place's own item (a link, or
--- "item:<id>": the page of one item, whose rows are its values; shown as a row's tip is, under the
--- panel's lines, while the row shown has none of its own), views = fn(tool) -> { chips = { { key, name, dim } }, reversed (the
--- chosen chip marked: the list turned round),
--- chosen, pick = fn(key) } (a list's ways of reading it, Style.Chips along the well's top: left and
--- right step them where the row has no sideways value of its own), empty = words when it has no rows, clear = fn(tool) ->
--- { words, fn } (circle clears something of the place's first: Buying's search words) }. A place may also
--- have indent (room left of the rows: a spine) and decorate = fn(tool) (its own drawing over the rows,
--- after they are laid: list.tops, list.labelTops; undecorate = fn(tool) when another place is shown),
--- verbs = fn(tool) -> { verb, ... } (its own buttons in the header band with the mouse: ToolMouse.lua),
--- commands = fn(tool) -> { item, ... } (the rows that are the page's commands, the Counter's Scan: the
--- controller's are among its items, the mouse's buttons in the header band, never in its items),
--- and closed = fn() -> whether it cannot be stood in now (its service left: the page goes back under it).
--- An item: { key, name, detail, right, icon, atlas (icon is an atlas), label (a run's label over it),
--- dim, tip (an item's link, or "item:<id>": while the row is lit (with the mouse, on a page with no panel, hovered), the item as the game shows
--- it, Style.ItemTip's block, under the panel's lines in what they and the chart leave, scrolled within
--- its own area when longer (tool:Lines); on a place with no panel (layout "full") the
--- game's own tooltip beside the window),
--- inline (its detail on its name's line), slab (a slab, Style.lua's row:SetSlab: a plan and its
--- route), bar (a share: a bar behind it), mark (a colour: a bar
--- down its left), field (a box to type in: true, or "search" with the magnifier), area (the field several
--- lines tall, Style.AREA_LINES: typed with WC.ToolType's area box), go = place (cross pushes it; a chevron at its right),
--- press = { words, fn, secure, macro (the press is that macro's text: an errand step's own button),
--- before (fn(item), run as the secure button is clicked, just before its macro: an errand naming itself),
--- expect (what a held press will do, a value: a bid's sum; the release does nothing when the row's
--- press no longer says the same), hold (seconds the press must be held, a fn's or a macro's: it acts on the release, its row charging
--- meanwhile and snapping to gold when it may be let go (Style.Charge), the legend's glyph
--- Blizzard's press-and-hold ring filling meanwhile; let go early, nothing; with the mouse one click on its named button),
--- ready (fn() -> whether what a hold acts on takes it now: held its time, it may be let go only once
--- it does; Sell's post waits so on the house's throttle, under a second, where a row that followed
--- the throttle would blink) },
--- cant (a word: the row's press cannot act now. The one rule of every tool page, the player's,
--- 2026-12-06, "dim means can't act now", the same everywhere: a row that cannot act and does not
--- open a place to read (`go`) is dim whole-row (Style.lua: disabled look in GRAY_FONT_COLOR), has
--- no press, is not a cursor stop (up/down skip it, and a row that becomes dim moves the cursor to
--- the nearest usable row; a page with no usable row keeps Blizzard's cursor on `scroll`, shown at
--- every place), and with the mouse has no hover light and no press. A door or row that still opens
--- something to read (`go`) is usable (a stop, not dim), even when its service is away; so, with the
--- mouse, is a thing (ToolMouse.lua), whose selection opens its panel to read. The row
--- keeps its own value: the word at its right would take Sell's and Posts' prices away from the
--- house and turn every value on a page to "Busy" for the moment a purchase is out. The page asks
--- the press's own question for the word (WC.Trade.CanBuy, WC.Mail.CanTake...), the one the press
--- asks first, so the row and the press cannot disagree. A dim row never presses, nor one whose own
--- press is out (wait); a row that can act is never dim. A press that is a macro cannot act in a
--- fight, which the page says itself: "Fight". A row with a state is the exception, below), state =
--- { words, tone, count, away } (a thing with a state, Style.StateRow's row: an errand. The player,
--- 2026-12-09: "the EXECUTION of errands should grey but the ERRAND ITSELF should basically never": it is
--- always a stop and never dim, whatever its state; its cant greys its press alone, the word the legend
--- and the mouse's disabled button say), hint (a field's words are its hint: nothing typed yet), late (fn(item), called once, as the
--- row is first drawn or first read for a key: sets what is costly to know of it, its press, cant and
--- wait, so a list of a hundred rows asks only for those it shows),
--- wait (the press's answer has not come: a glint along the row), landed (it has come: what tells this
--- landing from the last, a time; one flash), both the page's to say while it knows them,
--- slots = { items, active, onCell } (its value a grid of item slots, Style.SlotGrid, in place of its words),
--- grid = fn(dx, dy) -> moved (the d-pad's four ways walk the row's own stops first: its slots; false
--- at an edge, and the rows take the move), square = { words, fn }, step = fn(dir) (left and right), stepWords,
--- menu = { { name, fn, hold (seconds: the controller holds it; the mouse confirms it by name), page (the
--- page's, not the row's: never one of the row's verbs with the mouse, its place's verbs name it) }, ... }, thing (a thing the mouse selects to
--- read; with go, go is its inside: Open), and with the mouse alone: click = fn(item) (a form's control: its
--- click sets a value of the form, Sell's comparison price), choices = { names, chosen, pick = fn(i) } (a
--- value chosen from a dropdown at the row: Sell's length),
--- more = { words, fn } (triangle: the row's own second thing, a row whose cross
--- is taken: Sell's row posts, its Sell page is its more), number = { text, onClick, onWheel } (its
--- value a number in a field cell, Style.NumberField, before its right word), money = { copper, active, onCell,
--- onWheel } (its value as a money field, Style.MoneyField, while it is being set), edit = { move =
--- fn(dx, dy), leftRight, upDown (the legend's words) } (a row with more than one value to set: while
--- tool.editing is its key, set by tool:Edit(key) from its press, all four ways of the d-pad are
--- its own and circle is done) }.
--- tool.indicators: the shared header indicators (Style.HeadIndicators) at the band's left end.
--- tool.PressOf(item) -> its press while it can act (the one every key reads), tool.CantOf(item) -> why it cannot, in a word.
--- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
--- tool:Linked(came, place) a link from another tab: place pushed with that tab's place beneath it,
--- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
--- reason's lines (a table's line `wrap`: words that wrap, with nothing beside them; a plain line's `wrap` false: one line, cut): { cols (a table: { { title, side ("left": set from the table's left), dim }, ... }, a line's `cells` its values by column (a cell may be { words, colour }), a head's `cols` naming them on a line under it, every line one line), striped (a table: every other line of a run banded, Style.Band; a line's own `band` says for it, its `rule` puts a hairline over it,; a counted line's value is a third column), { text, value, count, kind, icon, bar, lit, mark } } (kind "head" a run's label, "title" the
--- Body face in gold, "dim" a caption, "good"/"bad" coloured; value in a column at the block's right; count
--- a ladder's line: its price, its count in a column, its bar on a track), from tool.linesTop down in the
--- picture column (under a picture of the panel's own, Errands' route); tool.chart (WC.Chart at the picture
--- column's top, over the lines, as tall as they and the item leave; tool:ShowChart(on)).
+-- Counter and Errands use one list, one selected key per place and one visible stop for
+-- Blizzard's cursor. A door enters, a thing selects, a field edits and a command acts.
+-- Rows without an input kind are facts. A thing stays readable while its action is unavailable.
+-- WC.ToolPage(page, home, name, messages, events) builds the tab. Each place supplies items,
+-- a panel and optional page verbs. Style.List paints the visible rows. ToolMouse lays the
+-- mouse controls. Controller cross reads the selected row's press or destination. Protected
+-- presses use a bound secure button, and a hold commits on release at the same terms.
+-- Push and Pop save the selection and its position. A departing row gives its place to the
+-- next usable row. The trail and circle both follow that stack.
 local S = WC.Style
 local gatePress = WC.Press -- Core's gate, taken at load (Engine.lua)
 local PROGRESS = 18 -- the bar's height, in the header band at its right end
@@ -134,7 +32,7 @@ local function cantOf(it)
 	settled(it)
 	if it.wait then return nil end -- its own press is out: the wait light says so, never the dim
 	if it.cant then return it.cant end
-	if it.press and it.press.macro and InCombatLockdown() then return "Fight" end
+	if it.press and (it.press.secure or it.press.macro) and InCombatLockdown() then return "Fight" end
 end
 -- a row's press, while it can act: the one every key, prompt and click reads
 local function pressOf(it)
@@ -142,23 +40,11 @@ local function pressOf(it)
 	if it.dim or it.wait or cantOf(it) then return nil end
 	return it.press
 end
--- whether a row is drawn dim (cannot act now, the player's rule): explicitly dim, or its press
--- cannot act and it does not open a place to read
-local function cannotAct(it)
-	if not it then return false end
-	-- a thing with a state (an errand) is always selectable and never dim: only its verb greys
-	if it.state then return false end
-	if it.dim then return true end
-	if cantOf(it) == nil then return false end
-	return it.go == nil
-end
--- whether a row is no stop: dim, except a thing, read whether or not its press can act now, with the
--- mouse and the controller alike (drawn dim all the same; its verb or the legend says why not; the
--- player, 2026-12-08: greyed in the inbox says you can't take it, "but you could see what was there")
+-- A thing is always a stop. Its verb owns any refusal. Facts have no input kind.
 local function isDim(it)
-	if it and it.thing and not it.dim then return false end
-	return cannotAct(it)
+	return it.kind ~= "thing" and (it.dim or cantOf(it) ~= nil or (it.kind == "command" and (it.wait or not it.press))) or false
 end
+local function noStop(it) return not it.kind or isDim(it) end
 local held = S.Held -- a hold held its time, what it acts on ready
 -- seconds cross is held for a press that spends or undoes at the house: a buy, an errand's buy, a
 -- cancel (the player: the cancel 2026-12-05, every buy 2026-12-06: never a tap)
@@ -206,7 +92,7 @@ local function hideLine(f)
 end
 
 function WC.ToolPage(p, home, name, messages, events)
-	local tool = { nav = WC.Nav.New(home), name = name, items = {}, PressOf = pressOf, CantOf = cantOf, IsDim = isDim }
+	local tool = { nav = WC.Nav.New(home), name = name, items = {}, PressOf = pressOf, CantOf = cantOf, IsDim = noStop }
 	tools[name] = tool
 	local BX, BY = S.BLEED_X, S.BLEED_Y
 
@@ -706,25 +592,12 @@ function WC.ToolPage(p, home, name, messages, events)
 		return y
 	end
 
-	-- With the mouse (ToolMouse.lua) a row is a field (its own control), a door (item.go, not a
-	-- thing) or a thing; a click selects a thing, lit with the lamp while the pointer is anywhere, the
-	-- row under the pointer only faintly (Style.RowHover: the lamp under the pointer read as a yellow
-	-- hover, the player, 2026-12-08). A thing's inside (item.thing and item.go) is its Open, or a
-	-- double-click; a page with no panel (layout "full") opens it on the click.
-	local function isField(it)
-		return (it.field or it.area or it.money or it.number or it.slots or it.choices or it.click) and true or false
-	end
-	local function isThing(it)
-		if isDim(it) or isField(it) then return false end
-		if it.go then return it.thing and tool.layout ~= "full" or false end
-		return (it.thing or it.press or it.square or it.more or it.menu or it.wait or it.cant) and true or false
-	end
-	tool.IsThing = isThing
+	-- Selection only updates the pane. The row's kind determines what its release can do.
 	local list
 	local function choose(item)
-		if isDim(item) then return end
+		if noStop(item) then return end
 		if WC.Mouse() then
-			if not isThing(item) then return end
+			if item.kind == "field" then return end
 			-- each click a selection anew (tool.selection): a panel that holds what it was given at the
 			-- click (a letter's envelope) takes it again
 			tool.selection = (tool.selection or 0) + 1
@@ -734,8 +607,9 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 	local function open(item)
 		if WC.Mouse() then
-			if isThing(item) then return end
-			if isField(item) then
+			if item.kind == "thing" then return end
+			if item.kind == "command" then return tool:Press(item) end
+			if item.kind == "field" then
 				if item.click then
 					item.click(item)
 					return tool:Draw()
@@ -753,9 +627,7 @@ function WC.ToolPage(p, home, name, messages, events)
 						end
 					end)
 				end
-				local press = pressOf(item)
-				if press and press.fn and not (press.secure or press.hold or press.macro) then tool:Press(item) end
-				return
+				return tool:Press(item)
 			end
 		end
 		if item.go and not pressOf(item) then tool:Push(item.go) end
@@ -767,7 +639,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- a double-click opens the thing its first click selected (never a door's: its first click already
 	-- went in, and the second fell on a row of the place it opened)
 	list.onDouble = function(item)
-		if WC.Mouse() and item.key == tool.chosen and isThing(item) and item.go then tool:Push(item.go) end
+		if WC.Mouse() and item.key == tool.chosen and item.kind == "thing" and item.go then tool:Push(item.go) end
 	end
 	-- a click acts only on the row and place its press began on (Style.List)
 	list.clickContext = function() return tool.nav:Top() end
@@ -803,15 +675,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 	-- a row opening a place has a chevron (with the mouse a door's alone: a thing's inside is its Open)
 	local function chevron(it)
-		if WC.Mouse() and isThing(it) then return false end
-		return it.go ~= nil and not pressOf(it) and not it.slab
-	end
-	-- a row that does something: a press, a place, a value to step, square's, triangle's, a menu; with
-	-- the mouse a door, a field or a thing to select
-	local function live(it)
-		if it.state then return true end -- a thing with a state is always selected to manage it
-		if WC.Mouse() then return it.go ~= nil or isField(it) or isThing(it) end
-		return (pressOf(it) or it.go or it.step or it.edit or it.square or it.more or it.menu) ~= nil
+		return it.kind == "door" and not it.slab
 	end
 	-- A row's lamp: the controller's cursor, or the mouse's selection. A grid of slots or a field is
 	-- lit by its own parts: no lamp, and no hover light either.
@@ -839,11 +703,10 @@ function WC.ToolPage(p, home, name, messages, events)
 		row:SetSlots(it.slots, i == tool.chosenAt)
 		row:SetSlab(it.slab)
 		row:SetBar(it.bar)
-		local dim = cannotAct(it)
+		local dim = isDim(it)
 		-- the mark is the row's own (bought through, yours); the selection is lit, never marked
 		row:SetMark(it.mark)
-		-- (a thing the mouse selects is drawn dim while it cannot act now, and still takes its click)
-		row:SetDim(dim, dim and not isDim(it))
+		row:SetDim(dim)
 		row:SetHint(it.hint)
 		lampRow(row, it, i)
 		-- the hold on it (Style.Charge), its answer awaited (it.wait) or come (it.landed: what tells
@@ -857,7 +720,8 @@ function WC.ToolPage(p, home, name, messages, events)
 			end
 		end
 		row:SetHold(tool.hold and tool.hold.key == it.key and tool.hold or nil, it.wait, it.landed and seen.at or nil)
-		row:SetInert(isDim(it) or not live(it))
+		row:SetInert(noStop(it))
+		tool:CommandSurface(row, it, scroll)
 		tip(row)
 		row.inline = it.inline
 		if not row.tipHooked then
@@ -943,8 +807,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	function tool:Push(place)
 		self:LetGo(nil)
 		local top = self.nav:Top()
-		top.cursor = self.chosen
-		if WC.Mouse() then top.scroll = scroll:GetVerticalScroll() end
+		top.cursor, top.position, top.scroll = self.chosen, list.pickAt, scroll:GetVerticalScroll()
 		self.nav:Push(place)
 		self.chosen, self.confirming = nil, nil
 		list:Reset()
@@ -971,7 +834,8 @@ function WC.ToolPage(p, home, name, messages, events)
 			self.nav:Pop()
 			if under.foreign.back then under.foreign.back() end
 		end
-		self.chosen, self.confirming = self.nav:Top().cursor, nil
+		local entry = self.nav:Top()
+		self.chosen, list.pickAt, self.confirming = entry.cursor, entry.position, nil
 		self:Draw()
 		if WC.Mouse() then scroll:SetVerticalScroll(self.nav:Top().scroll or 0) end
 		return true
@@ -1010,6 +874,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		item = item or self:Chosen()
 		if not item then return end
 		local press = pressOf(item)
+		if press and (press.secure or press.macro or press.hold) then return end
 		if press and press.fn then
 			press.fn(item)
 			C_Timer.After(0.2, function() if scroll:IsVisible() then tool:Draw() end end)
@@ -1045,12 +910,12 @@ function WC.ToolPage(p, home, name, messages, events)
 		local best
 		local i = to
 		while i ~= from and i >= 1 and i <= n do
-			if not isDim(self.items[i]) then best = i break end
+			if not noStop(self.items[i]) then best = i break end
 			i = i - step
 		end
 		i = to + step
 		while not best and i >= 1 and i <= n do
-			if not isDim(self.items[i]) then best = i end
+			if not noStop(self.items[i]) then best = i end
 			i = i + step
 		end
 		if best then
@@ -1141,7 +1006,6 @@ function WC.ToolPage(p, home, name, messages, events)
 		out[#out + 1] = { "PAD2", clear and clear.words or under and under.place.title or "Close" }
 		if it and it.step then out[#out + 1] = { "DIRPADHORIZONTAL", it.stepWords or "Change" }
 		elseif place.views then out[#out + 1] = { "DIRPADHORIZONTAL", "View" } end
-		if it and it.more then out[#out + 1] = { "PAD4", it.more.words } end
 		return out
 	end
 	tool.Prompts = prompts
@@ -1222,6 +1086,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- a whole read's 7,000 matches walked them twice a letter: 8.7 to 10.2 ms, 2026-12-09)
 		local items = place.items(self) or {}
 		local mouse = WC.Mouse()
+		self.pageVerbs = place.verbs and place.verbs(self) or {}
 		local verbsW = self:HeadVerbs(place)
 		if verbsW ~= (self.headVerbsW or 0) then
 			self.headVerbsW = verbsW
@@ -1232,48 +1097,18 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- or a choice the d-pad changes), else its first usable row; never a dim row. A row under the
 		-- cursor that becomes dim moves the cursor to the nearest usable row; with none, chosen is nil
 		-- and Blizzard's controller cursor stays safely on `scroll`.
-		local function usable(i) return not isDim(items[i]) end
+		local function usable(i) return not noStop(items[i]) end
 		local at
-		if mouse then
-			-- the mouse's selection is the thing clicked, while it is there: never one picked for it,
-			-- never its neighbour when it leaves (an action then acts on nothing, not on another row)
-			local i = self.chosen ~= nil and list:Find(items, self.chosen)
-			if i and isThing(items[i]) then at = i end
-			if at then list.pickAt = at else self.chosen = nil end
-		else
-			-- the cursor starts on the first row that can act; a dim thing (a stop, to read) only when none can
-			if self.chosen == nil and list.pickAt == nil then
-				for i, it in ipairs(items) do
-					if usable(i) and not cannotAct(it) and (pressOf(it) or it.go or it.step or it.edit or it.square) then
-						self.chosen = it.key
-						break
-					end
-				end
-				-- none acts: the first stop not drawn dim, else the list's own first stop
-				if self.chosen == nil then
-					for i, it in ipairs(items) do
-						if usable(i) and not cannotAct(it) then
-							self.chosen = it.key
-							break
-						end
-					end
-				end
-			end
-			at = list:Pick(items, self.chosen, usable)
-			self.chosen = at and items[at].key or nil
-		end
+		if not mouse or self.chosen ~= nil then at = list:Pick(items, self.chosen, usable) end
+		self.chosen = at and items[at].key or nil
 		-- a row being set keeps the d-pad only while it is the one chosen
 		if self.editing and self.editing ~= self.chosen then self.editing = nil end
 		self.chosenAt = at
-		-- whether any row has a chevron (every row's value then keeps its column): worked out as the rows
-		-- change (a list other than the last, as Style.List's Lay tells one), the input mode or the layout,
-		-- never at a draw (with the mouse a shelf's thousands of things have none, and every draw walked
-		-- them all looking for one, 2026-12-09)
 		local of = self.chevronsOf
-		if not (of and of.items == items and of.n == #items and of.mouse == mouse and of.layout == self.layout) then
+		if not (of and of.items == items and of.n == #items) then
 			local chevrons = false
 			for _, it in ipairs(items) do if chevron(it) then chevrons = true break end end
-			self.chevrons, self.chevronsOf = chevrons, { items = items, n = #items, mouse = mouse, layout = self.layout }
+			self.chevrons, self.chevronsOf = chevrons, { items = items, n = #items }
 		end
 		list.at, list.h = scroll:GetVerticalScroll(), scroll:GetHeight()
 		local bottom = list:Lay(items, 0, 0, place.indent, full, fillRow, self.chevrons)
@@ -1378,6 +1213,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	hb:RegisterForClicks("AnyDown", "AnyUp")
 	hb:SetAttribute("macrotext", releaseText)
 	hb:SetScript("PreClick", function(self, _, down)
+		if not down and not InCombatLockdown() then tool:Draw() end
 		local it = tool:Chosen()
 		if down then
 			-- a row that cannot act now begins no hold: nothing fills for nothing
@@ -1472,7 +1308,23 @@ function WC.ToolPage(p, home, name, messages, events)
 		end,
 		menu = function()
 			local it = tool:Chosen()
-			return it and it.menu or nil
+			local entries, page, key = {}, tool:Top(), it and it.key
+			for i, action in ipairs(it and it.menu or {}) do
+				entries[#entries + 1] = { action[1], function()
+					tool:Draw()
+					local selected = tool:Chosen()
+					local now = selected and selected.menu and selected.menu[i]
+					if tool:Top() == page and selected and selected.key == key and now and now[1] == action[1] then now[2](selected) end
+				end, hold = action.hold }
+			end
+			for i, v in ipairs(tool.pageVerbs or {}) do
+				entries[#entries + 1] = { v.label, function()
+					tool:Draw()
+					local now = tool.pageVerbs[i]
+					if tool:Top() == page and now and now.label == v.label and not now.disabled then now.run() end
+				end, off = function() return v.disabled end }
+			end
+			return entries
 		end,
 		prompts = prompts,
 	}
@@ -1480,11 +1332,6 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- words), else out while there is a place under this one; at the bottom, Blizzard's close
 	local pad = p.pad
 	setmetatable(pad, { __index = function(_, k)
-		-- triangle: the chosen row's own second thing (more), while it has one
-		if k == "triangle" then
-			local it = tool:Chosen()
-			return it and it.more and function() it.more.fn(it) end or nil
-		end
 		if k ~= "circle" then return end
 		-- a row being set: circle is done with it, the row's own keys back
 		if tool.editing then
@@ -1543,6 +1390,16 @@ function WC.ToolPage(p, home, name, messages, events)
 	end)
 	function tool:Later() WC.First(drawLater) end
 	return tool
+end
+
+-- A mouse command is armed in the named row's secure PreClick and consumed once by its macro.
+function WCToolClick(name)
+	local tool = tools[name]
+	local click = tool and tool.clicked
+	if click then
+		tool.clicked = nil
+		if WC.Mouse() and not InCombatLockdown() then gatePress(click.label, click.run) end
+	end
 end
 
 -- the hold button's release: the chosen row's thing when it was held its time, else nothing

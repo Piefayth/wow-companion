@@ -92,8 +92,8 @@ local function button(label, where)
     end
 end
 local function press(b)
-    event(b,"OnMouseDown","LeftButton")
-    event(b,"OnClick","LeftButton")
+    MOUSE_EVENT(b,"OnMouseDown")
+    MOUSE_EVENT(b,"OnClick")
     t:Draw() -- the next frame's (tool:Later)
 end
 local plan,standing="plan:Town run","errand:9"
@@ -106,10 +106,10 @@ for i=1,3 do tick() end
 lamps(nil)
 mode(false); lamps(t.chosen)
 assert(not row(plan).hoverLight:IsShown(), "hover light shown with the controller")
-mode(true); lamps(nil)
-point(row(standing)); lamps(nil)
+mode(true); lamps(plan)
+point(row(standing)); lamps(plan)
 assert(t:Top().id=="plans" and not AIMED, "hover navigated or aimed")
-point(t.detail); t:Draw(); lamps(nil)
+point(t.detail); t:Draw(); lamps(plan)
 -- a plan is a place: one click goes in, its chevron says so
 assert(row(plan).chev and row(plan).chev:IsShown() or true)
 point(row(plan)); row(plan).scripts.OnMouseDown(row(plan),"LeftButton"); row(plan).scripts.OnClick(row(plan),"LeftButton")
@@ -137,9 +137,9 @@ assert(not PRESSING and not AIMED, "hovering on a step took an action")
 mode(false); lamps(t.chosen)
 PAGE.pad.move(0,1); lamps(t.chosen)
 assert(not t:Chosen().dim, "pad cursor on completed step")
-mode(true)
--- the controller's cursor is not the mouse's selection: nothing selected until a click
-t.chosen=nil; t:Draw(); lamps(nil)
+local padChoice=t.chosen
+mode(true); t:Draw(); lamps(padChoice)
+assert(t.chosen==padChoice, "changing input lost the selected step")
 local E=WC.Errands
 E.Get=function(id) return id==9 and STANDING or STEPS[id] end
 local store={following="Town run"}
@@ -221,7 +221,7 @@ E.State=function(e)
 end
 click("step:4"); t:Draw()
 local post=button("Post"); assert(post, "no Post button: "..verbs())
-event(post,"OnMouseDown","LeftButton"); price=41; t:Draw(); event(post,"OnClick","LeftButton"); assert(acted==0, "a changed quote was posted")
+MOUSE_EVENT(post,"OnMouseDown"); price=41; t:Draw(); MOUSE_EVENT(post,"OnClick"); assert(acted==0, "a changed quote was posted")
 press(button("Post")); assert(acted==1, "one click did not post")
 E.State=es
 -- Closed house: the buy's verb greyed with its word, and it does nothing

@@ -195,7 +195,7 @@ local function keyMap(pad)
 	if not pad then return map end
 	map.PAD1 = pad.crossButton and pad.crossButton() or pad.cross and "WCWindowCross" or nil
 	map.PAD2 = pad.circle and "WCWindowCircle" or nil
-	map.PAD3 = pad.square and "WCWindowSquare" or nil
+	map.PAD3 = pad.square and (not pad.squareLabel or pad.squareLabel()) and "WCWindowSquare" or nil
 	map.PAD4 = (pad.menu or pad.triangle) and "WCWindowTriangle" or nil
 	map.PADRSTICK = pad.stick and "WCWindowStick" or nil
 	if pad.move then
@@ -401,7 +401,7 @@ function WC.Window.KeyPrompts(w)
 	local label = pad and pad.squareLabel and pad.squareLabel()
 	if label then out[#out + 1] = { "PAD3", label } end
 	local menu = pad and pad.menu and pad.menu()
-	if menu and #menu > 0 then out[#out + 1] = { "PAD4", "Menu" } end
+	if menu and #menu > 0 then out[#out + 1] = { "PAD4", "More" } end
 	for _, p in ipairs(pad and pad.prompts and pad.prompts() or {}) do out[#out + 1] = p end
 	return out
 end

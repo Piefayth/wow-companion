@@ -268,7 +268,7 @@ local function versionsPlace(key)
 				WC.AuctionAsking(key, v.cheapest)
 				tool_:Pop()
 			end
-			rows[#rows + 1] = { key = "version:" .. v.bonus, name = versionName(e.id, v.bonus), right = money(v.cheapest),
+			rows[#rows + 1] = { kind = "field", key = "version:" .. v.bonus, name = versionName(e.id, v.bonus), right = money(v.cheapest),
 				detail = ("%s up"):format(WC.Style.Count(v.count)), inline = true, tip = B.VersionLink(e.id, v.bonus),
 				press = { words = "Price", fn = pick } }
 		end
@@ -320,7 +320,7 @@ local function sellPlace(key)
 				end)
 			end
 			local function step(dir) WC.AuctionUnits(key, math.max(1, math.min(max, e.q + dir))) end
-			rows[#rows + 1] = { key = "units", name = "Quantity", right = ("%d of %d"):format(e.q, max),
+			rows[#rows + 1] = { kind = "field", key = "units", name = "Quantity", right = ("%d of %d"):format(e.q, max),
 				inline = true, e = e, stepWords = "Fewer / more", step = step,
 				press = WC.CanType() and { words = "Type", fn = quantity } or nil }
 		end
@@ -340,10 +340,10 @@ local function sellPlace(key)
 			rows[#rows + 1] = start
 		end
 		local lengths = T().Lengths()
-		rows[#rows + 1] = { key = "length", name = "Length", right = tostring(lengths[e.length] or ""):lower(), inline = true, e = e,
+		rows[#rows + 1] = { kind = "field", key = "length", name = "Length", right = tostring(lengths[e.length] or ""):lower(), inline = true, e = e,
 			stepWords = "Length",
 			step = function(dir) WC.AuctionLasts(key, math.max(1, math.min(#lengths, e.length + dir))) end }
-		local post = { key = "post", name = "Post", inline = true, e = e }
+		local post = { kind = "command", key = "post", name = "Post", inline = true, e = e }
 		if e.post then
 			local words, state, wait, cant = postState(e, asking, true)
 			post.right, post.wait, post.cant = state or money(asking * e.q), wait, cant
@@ -360,7 +360,7 @@ local function sellPlace(key)
 		local others = e.unpriced and otherVersions(e)
 		if others and #others > 0 then
 			place.versions = place.versions or versionsPlace(key)
-			rows[#rows + 1] = { key = "versions", name = "Other versions", right = tostring(#others), inline = true, e = e,
+			rows[#rows + 1] = { kind = "door", key = "versions", name = "Other versions", right = tostring(#others), inline = true, e = e,
 				go = place.versions }
 		end
 		return rows
@@ -498,7 +498,7 @@ local function saleDetails(t, e)
 	if state == "No answer" then
 		entries[#entries + 1] = { label = "Retry listings", run = function() wantSell(e, true) end }
 	else
-		entries[#entries + 1] = { label = state == "House warns" and "Post anyway" or "Post", token = quote, disabled = not quote or nil,
+		entries[#entries + 1] = { label = state == "House warns" and "Post anyway" or "Post", secure = true, token = quote, disabled = not quote or nil,
 			run = function()
 				local now = planEntry(key)
 				local each = now and (WC.AuctionAsking(now.key) or now.p)
@@ -572,8 +572,8 @@ function selling.items()
 	for _, e in ipairs(plan) do
 		local asking = WC.AuctionAsking(e.key) or e.p
 		-- a kind is a thing: with the mouse its post is set in its panel; its Sell page the controller's
-		local row = { key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id), e.q),
-			icon = C_Item.GetItemIconByID(e.id), tip = e.link or "item:" .. e.id, e = e, thing = true }
+		local row = { kind = "thing", key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id), e.q),
+			icon = C_Item.GetItemIconByID(e.id), tip = e.link or "item:" .. e.id, e = e }
 		if e.post then
 			runs.post[#runs.post + 1] = row
 			if WC.Mouse() then
@@ -592,7 +592,7 @@ function selling.items()
 			row.square = HOLD
 			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(e, asking, dir)) end
 			row.stepWords = "Price"
-			if not WC.Mouse() then row.more = SET_UP end
+			if not WC.Mouse() then row.menu = SET_UP end
 		elseif e.unpriced then
 			-- the reads have no price for it: its Sell page is where it gets one
 			runs.unpriced[#runs.unpriced + 1] = row
@@ -636,7 +636,7 @@ function selling.panel(t, item)
 end
 -- what was typed for a kind's post is the panel's while Sell is shown
 function selling.leave() sales = {} end
-SET_UP = { words = "Set up", fn = function(it) tool:Push(sellPlace(it.e.key)) end }
+SET_UP = { { "Set up", function(it) tool:Push(sellPlace(it.e.key)) end } }
 
 -- Posts -------------------------------------------------------------------------------------------
 local yours = { id = "yours", title = "Posts", empty = "None up",
@@ -678,22 +678,28 @@ end
 local function pays(a) return WC.House.Pays(a.total, house()) end
 local function span(s) return s < 3600 and ("%d min"):format(math.floor(s / 60)) or ("%d h"):format(math.floor(s / 3600)) end
 local function named(a) return (a.units > 1 and "%s x%d" or "%s"):format(itemName(a.id), a.units) end
+local function cancelToken(a, fee)
+	if a and a.status == "active" and type(fee) == "number" then
+		return table.concat({ house(), a.auction, a.id, a.link or "", a.units, a.each, a.deposit or "?", fee }, ":")
+	end
+end
 function yours.items()
 	local runs = { beaten = {}, first = {}, out = {}, sold = {} }
 	for _, a in ipairs(T().Listings()) do
 		if a.status == "sold" then
-			runs.sold[#runs.sold + 1] = { key = "auction:" .. a.auction, name = named(a), detail = a.left and span(a.left) or nil,
-				right = money(pays(a)), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a, thing = true }
+			runs.sold[#runs.sold + 1] = { kind = "thing", key = "auction:" .. a.auction, name = named(a), detail = a.left and span(a.left) or nil,
+				right = money(pays(a)), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a }
 		elseif a.status == "active" then
-			local row = { key = "auction:" .. a.auction, name = named(a),
-				right = money(a.each), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a, thing = true }
+			local row = { kind = "thing", key = "auction:" .. a.auction, name = named(a),
+				right = money(a.each), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a }
 			-- The pad's hold cancels; with the mouse the panel's Cancel auction, on the fee it shows.
 			if open() and not WC.Mouse() then
-				local can, why = T().CanCancel(a.auction)
-				if can then
-					row.press = { words = "Cancel", secure = true, hold = WC.HOLD, fn = function() T().Cancel(a.auction) end }
+				local can, why, live, fee = T().CanCancel(a.auction)
+				local terms = can and cancelToken(live, fee)
+				if terms then
+					row.press = { words = "Cancel", secure = true, hold = WC.HOLD, expect = terms, fn = function() T().Cancel(a.auction) end }
 				else
-					row.cant = why
+					row.cant = why or "Fee unavailable"
 				end
 				-- square: its item's listings asked again now (the one way after a look that read nothing)
 				if not T().Looking(select(2, auctionLook(a))) then row.square = REFRESH end
@@ -711,11 +717,7 @@ function yours.items()
 	end
 	return out
 end
-local function cancelToken(a, fee)
-	if a and a.status == "active" and type(fee) == "number" then
-		return table.concat({ house(), a.auction, a.id, a.link or "", a.units, a.each, a.deposit or "?", fee }, ":")
-	end
-end
+
 function yours.leave() reading = nil end
 function yours.panel(t, item)
 	local was = reading
@@ -741,7 +743,7 @@ function yours.panel(t, item)
 	if WC.Mouse() then
 		local token = cancelToken(a, cost)
 		local can, why = T().CanCancel(a.auction)
-		t:Verbs({ { label = "Cancel auction", token = token, disabled = not can and why or not token and "Fee unavailable" or nil, run = function()
+		t:Verbs({ { label = "Cancel auction", secure = true, token = token, disabled = not can and why or not token and "Fee unavailable" or nil, run = function()
 				local ready, _, live, fee = T().CanCancel(a.auction)
 				if ready and token and cancelToken(live, fee) == token then T().Cancel(a.auction) end
 			end } }, item.key)
@@ -803,9 +805,9 @@ function bidsPlace.items()
 		for i, b in ipairs(run) do
 			bidPages[b.id] = bidPages[b.id] or X.BuyPlace(b.id)
 			-- its own version's name where the house gave its link (two versions of one item read alike)
-			out[#out + 1] = { key = "bid:" .. b.auctionID, name = itemName(b.link or b.id),
+			out[#out + 1] = { kind = "thing", key = "bid:" .. b.auctionID, name = itemName(b.link or b.id),
 				right = money(b.bid or 0), icon = C_Item.GetItemIconByID(b.id), tip = b.link or "item:" .. b.id, b = b,
-				go = open() and bidPages[b.id] or nil, thing = true,
+				go = open() and bidPages[b.id] or nil,
 				label = i == 1 and BID_LABEL[k] or nil }
 		end
 	end
@@ -846,8 +848,8 @@ function errands.items()
 	for _, e in ipairs(houseErrands()) do
 		local p = WC.Errands.Progress(e)
 		local st = WC.Errands.State(e)
-		out[#out + 1] = { key = "errand:" .. e.id, name = e.text or WAIT, icon = C_Item.GetItemIconByID(p.item), tip = "item:" .. p.item,
-			item = p.item, e = e, thing = true, state = { words = st.words, tone = st.tone, count = st.count, away = "" },
+		out[#out + 1] = { kind = "thing", key = "errand:" .. e.id, name = e.text or WAIT, icon = C_Item.GetItemIconByID(p.item), tip = "item:" .. p.item,
+			item = p.item, e = e, state = { words = st.words, tone = st.tone, count = st.count, away = "" },
 			wait = st.wait, cant = st.cant, press = st.press or (st.cant and { words = st.verb }) or nil,
 			menu = { { "Remove errand", function() if WC.Errands.Get(e.id) == e then WC.Errands.Remove(e.id) end end, hold = WC.HOLD } } }
 	end
@@ -879,7 +881,7 @@ end
 local SCAN = { words = "Scan", secure = true, fn = function() Mk().Scan() end }
 -- a command of the page's: a row for the controller, a button in the header for the mouse (commands)
 local function scanRow()
-	return { key = "scan", name = "Scan", icon = [[Interface\Icons\INV_Misc_Spyglass_02]], detail = scanWords(),
+	return { kind = "command", key = "scan", name = "Scan", icon = [[Interface\Icons\INV_Misc_Spyglass_02]], detail = scanWords(),
 		press = SCAN, cant = select(2, Mk().CanScan()) }
 end
 function counter.commands() return { scanRow() } end
@@ -927,10 +929,10 @@ function counter.items()
 	-- are Scan when it cannot scan and Errands with none open (dim: no stop, no click)
 	local box, house = WC.Mail.Open(), open()
 	local out = WC.Mouse() and {} or { scanRow() }
-	out[#out + 1] = { key = "selling", name = "Sell", detail = not house and AWAY or #sells > 0 and table.concat(sells, ", ") or "none",
+	out[#out + 1] = { kind = "door", key = "selling", name = "Sell", detail = not house and AWAY or #sells > 0 and table.concat(sells, ", ") or "none",
 		right = house and post > 0 and money(about) or nil, icon = SELLING_ICON, go = house and selling or nil, dim = not house }
 	out[1].label = "AT THE HOUSE"
-	out[#out + 1] = { key = "yours", name = "Posts", detail = #mine > 0 and table.concat(mine, ", ") or "none",
+	out[#out + 1] = { kind = "door", key = "yours", name = "Posts", detail = #mine > 0 and table.concat(mine, ", ") or "none",
 		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours }
 	-- the player's bids as the house last listed them: how many lead, how many are outbid, the gold on
 	-- those that lead
@@ -940,17 +942,17 @@ function counter.items()
 	if #leading > 0 then bidding[#bidding + 1] = ("%d leading"):format(#leading) end
 	if #outbid > 0 then bidding[#bidding + 1] = ("%d outbid"):format(#outbid) end
 	if #unseen > 0 then bidding[#bidding + 1] = ("%d not seen"):format(#unseen) end
-	out[#out + 1] = { key = "bids", name = "Bids", detail = #bidding > 0 and table.concat(bidding, ", ") or "none",
+	out[#out + 1] = { kind = "door", key = "bids", name = "Bids", detail = #bidding > 0 and table.concat(bidding, ", ") or "none",
 		right = onBids > 0 and money(onBids) or nil, icon = BID_ICON, go = bidsPlace }
 	-- its count as its siblings': what errands want (a door with no line under its name stood thinner
 	-- than the rest, the player, 2026-12-05)
 	local wanted = #X.wanted()
-	out[#out + 1] = { key = "buying", name = "Buy", detail = not house and AWAY or wanted > 0 and ("%d wanted"):format(wanted) or "none",
+	out[#out + 1] = { kind = "door", key = "buying", name = "Buy", detail = not house and AWAY or wanted > 0 and ("%d wanted"):format(wanted) or "none",
 		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = house and X.front or nil, dim = not house }
 	-- the mailbox's doors (MailPlaces.lua): the one inbox (live at a mailbox, as last read away) and Send
 	local MP = WC.MailPlaces
 	if MP then
-		out[#out + 1] = { key = "inbox", name = "Inbox", label = "AT THE MAILBOX", icon = COLLECT_ICON, go = MP.inbox,
+		out[#out + 1] = { kind = "door", key = "inbox", name = "Inbox", label = "AT THE MAILBOX", icon = COLLECT_ICON, go = MP.inbox,
 			detail = MP.inbox.summary() }
 		-- every door has its line of state: Send's is its active draft, who it is to and what it carries;
 		-- after our own Send succeeds (d.kept with nothing else entered), it reads "none"
@@ -959,14 +961,14 @@ function counter.items()
 		local started = d and (not d.kept or d.subject ~= "" or d.body ~= "" or d.money > 0 or carried > 0)
 		if started and d.to ~= "" then draft[#draft + 1] = d.to end
 		if carried > 0 then draft[#draft + 1] = ("%d attached"):format(carried) end
-		out[#out + 1] = { key = "send", name = "Send", icon = [[Interface\Icons\INV_Letter_17]], go = box and MP.send or nil, dim = not box,
+		out[#out + 1] = { kind = "door", key = "send", name = "Send", icon = [[Interface\Icons\INV_Letter_17]], go = box and MP.send or nil, dim = not box,
 			detail = not box and "At a mailbox" or #draft > 0 and table.concat(draft, "   ") or "none" }
 	end
 	-- the errands done at the house, last (the player, 2026-12-06: "can the last option be an errands
 	-- integration?"); none without Errands
 	if WC.Errands then
 		local list = houseErrands()
-		out[#out + 1] = { key = "errands", name = "Errands", detail = #list > 0 and ("%d open"):format(#list) or "none", icon = ERRAND_ICON,
+		out[#out + 1] = { kind = "door", key = "errands", name = "Errands", detail = #list > 0 and ("%d open"):format(#list) or "none", icon = ERRAND_ICON,
 			go = #list > 0 and errands or nil, dim = #list == 0, label = "ERRANDS" }
 	end
 	return out

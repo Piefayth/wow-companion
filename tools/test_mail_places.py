@@ -166,9 +166,8 @@ do
 			if it and row.shown ~= false then
 				local press, cant = self.PressOf(it), self.CantOf(it)
 				-- (a state row, an errand, is never dim: only its verb greys, the player, 2026-12-09)
-				if (row.dim and press) or (cant and not it.go and not row.dim and not it.state) or (it.state and row.dim)
-					-- (a thing the mouse selects is drawn dim and still selectable: row.dimLive)
-					or (row.dim and not row.dimLive and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
+				if (row.dim and press) or (cant and it.kind ~= "thing" and not row.dim) or (it.kind == "thing" and (row.dim or row.inert))
+					or (row.dim and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
 					out.draw_rule = out.draw_rule .. self:Top().id .. ":" .. tostring(it.key) .. " "
 				end
 			end
@@ -717,10 +716,7 @@ do
 		error("No mouse command: " .. label)
 	end
 	-- a press on a verb's button: its own handlers, as the game calls them
-	local function fire(b, ev)
-		if b.scripts[ev] then b.scripts[ev](b, "LeftButton") end
-		for _, h in ipairs(b.hooks[ev] or {}) do h(b, "LeftButton") end
-	end
+	local fire = MOUSE_EVENT
 	local errands = WC.Errands.List
 	WC.Errands.List = function() return {} end
 	tool:Draw()

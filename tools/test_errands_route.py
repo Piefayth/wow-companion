@@ -62,8 +62,9 @@ return function(t)
 	WC.Errands.Get = function(id) return id == STANDING.id and STANDING end
 	local removed
 	WC.Errands.Remove = function(id) removed = id end
-	assert(#t.items[1].menu == 1)
-	local action = t:Chosen().menu[2]
+	local entries = pad.menu()
+	assert(#entries == 2 and entries[2][1] == "Hide tracker")
+	local action = entries[1]
 	assert(action[1] == "Remove errand")
 	assert(action.hold == WC.HOLD and not removed and t:Top().id == "plans")
 	action[2]()
