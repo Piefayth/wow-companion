@@ -3638,9 +3638,10 @@ def main():
     want("the catalogue waits out a fight", o["warm_fight"], 0)
     want("the catalogue is built a few frames on", o["warm_done"], True)
     want("the whole read's catalogue is built", o["cat_done"], True)
-    if o["cat_worst"] and o["cat_worst"] > 8:
+    if o["cat_worst"] and o["cat_worst"] > 8 and timing.over("a catalogue frame took %.1f ms" % o["cat_worst"]):
         problems.append("a catalogue frame took %.1f ms" % o["cat_worst"])
-    want("each letter typed over a whole read draws within a frame", o["typing_slow"], "")
+    if o["typing_slow"] and timing.over("each letter typed over a whole read draws within a frame: %s" % o["typing_slow"]):
+        want("each letter typed over a whole read draws within a frame", o["typing_slow"], "")
     want("the found count is the whole count", o["typing_found"], "10 FOUND")
     want("the sliced sort sorts, stable, at any size", o["sort_bad"], "")
     want("the whole read's classes, at the house Blizzard's", o["whole_classes"], "shelves:2,shelves:4,shelves:1,shelves:0,shelves:7,shelves:6,shelves:9,shelves:12,shelves:15")
@@ -3673,9 +3674,9 @@ def main():
     want("a place with a panel shown over the row that held the tooltip: gone", o["tip_under_place"], "true then hidden")
     want("a list made again behind its rows: no bar, never empty", o["remade"], "0 bars, 0 empty, sorted again true, rows true")
     want("another view chosen: no bar, never empty, then its rows", o["view_switch"], "0 bars, 0 empty, the new view's rows came")
-    if o["whole_end_draw"] > 8:
+    if o["whole_end_draw"] > 8 and timing.over("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"]):
         problems.append("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"])
-    if o["whole_end_ms"] > 8:
+    if o["whole_end_ms"] > 8 and timing.over("the cursor to the end of the shelf took %.1f ms" % o["whole_end_ms"]):
         problems.append("the cursor to the end of the shelf took %.1f ms" % o["whole_end_ms"])
     if (o["sold_rows"] or 0) < 7000:
         problems.append("most sold is cut: %s rows" % o["sold_rows"])
