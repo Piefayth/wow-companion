@@ -22,8 +22,8 @@
 --   T.Reach(inst, points)  where walks get to on inst: from the fixed places the maps were built with (the client's
 --                          flight and transport nodes) and from the points ({ x, y, z, ze }: world points a player
 --                          walked, z the height where known, ze its error). A point stands on one floor of its cell
---                          (its surfaces that hold its sample, those less than FLOOR, 2 yd, from the next one up
---                          a floor): the one its height falls in, the only one when it has none, none when more
+--                          (of its surfaces that hold its sample, a run each no more than FLOOR, 2 yd, under the
+--                          next): the one its height falls in, the only one when it has none, none when more
 --                          than one would do. A handle: .got (the components reached that no walk from a fixed
 --                          place gets to: the points' and what their drops lead to, the drops' walk as T.Walk's),
 --                          .id, .Step(more): true when done, false to be gone on with, nil when it cannot tell (a
@@ -736,8 +736,8 @@ local function ownTile(d, inst, key)
 end
 
 -- The components the recorded points of cells ({ [cell] = { { z, ze, k }, ... } }) stand on, added to into: a
--- point stands on the surfaces of its cell that hold its sample k, those within FLOOR of the next one up a
--- floor; on the floor its height z (give or take ze) falls in, when that is one floor; on its cell's only floor
+-- point stands on the surfaces of its cell that hold its sample k, a run each no more than FLOOR under the next
+-- a floor; on the floor its height z (give or take ze) falls in, when that is one floor; on its cell's only floor
 -- when it has no height; on none when more than one would do. A reader: (more) true when done, false to be gone
 -- on with (more() asked after each point), nil when the tile's cell directory is not its surfaces'.
 local function seeder(t, cells, into)
