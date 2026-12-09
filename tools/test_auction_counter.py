@@ -171,6 +171,9 @@ tool:Draw()
 pad.move(0, 1) -- down to Sell
 out.selling_prompt = prompt("PAD1")
 pad.cross()
+-- the row the cursor lands on reads its listings live (touchSell): its Post waits on the answer
+if LOOK_ANSWER then LOOK_ANSWER() end
+tool:Draw()
 out.trail = header()
 out.back = prompt("PAD2")
 out.sell_rows = rows()
@@ -264,6 +267,8 @@ out.posted_floats = GameTooltip.shown and "shown" or "hidden"
 WC.AuctionVisit = function() return {} end
 -- the row's bag item a version (its exact item key): its look is that key's (the buy search of that
 -- version), kept as its own
+-- (the read the selection above asked comes in first: one look of ours out at a time)
+if LOOK_ANSWER then LOOK_ANSWER() end
 PLAN[1].bag, PLAN[1].slot = 0, 1
 KEYS = { ["0:1"] = { itemID = 4234, itemLevel = 0, itemSuffix = 7 } }
 tool.chosen = "sell:4234"
@@ -289,6 +294,8 @@ tool:Draw()
 out.posting_right, out.posting_button = rowOf("sell:4234").right, pad.crossButton()
 tool.chosen = "sell:2318"
 tool:Draw()
+if LOOK_ANSWER then LOOK_ANSWER() end -- its own read, asked as it was selected
+tool:Draw()
 out.waiting_right, out.waiting_button = rowOf("sell:2318").right, tool.PressOf(rowOf("sell:2318"))
 out.waiting_says = tool.CantOf(rowOf("sell:2318"))
 out.waiting_skipped = tool.list:RowOf("sell:2318").dim == true and not tool.IsDim(tool.list:RowOf("sell:2318").entry)
@@ -296,6 +303,7 @@ tool.chosen = "sell:4234"
 POSTING = { link = "L4234", state = "warned" }
 tool:Draw()
 out.warned_right, out.warned_words, out.warned_button = rowOf("sell:4234").right, prompt("PAD1"), pad.crossButton()
+if LOOK_ANSWER then LOOK_ANSWER() end -- the read its selection asked
 POSTING, THROTTLED = nil, true
 tool:Draw()
 out.busy_right, out.busy_button = rowOf("sell:4234").right, pad.crossButton()
@@ -383,6 +391,8 @@ pad.move(1, 0)
 out.page_length = LASTS["4234"]
 out.page_length_right = rowOf("length").right
 pad.move(0, 1) -- Post
+if LOOK_ANSWER then LOOK_ANSWER() end -- the kind's read, asked as it was selected
+tool:Draw()
 out.page_post_button = pad.crossButton()
 out.page_post_words = prompt("PAD1")
 HOLD_CROSS(1)
@@ -1670,7 +1680,12 @@ do
 	e.press.macro="/run WCAHBuy(4234,5,105)"
 	local p,terms=E.PressOf(e)
 	assert(p and terms:find("3 x",1,true) and terms:find("cap "..WC.Style.Money(315).." total",1,true) and p.expect:find(":3:311:105:"),"exact remaining book and cap")
+	-- the cap is the mean (WCAHBuy): a dearer unit comes along while the whole stays under it
 	LOOK.rows[2].each=106
+	local p_mean,t_mean=E.PressOf(e)
+	assert(p_mean and t_mean:find("3 x",1,true) and p_mean.expect:find(":3:313:105:"),"a dearer unit under the mean cap not taken along")
+	-- past the mean, only what keeps it under: a partial fill
+	LOOK.rows[2].each=110
 	local p_part,t_part=E.PressOf(e)
 	assert(p_part and t_part:find("1 of 3 x",1,true) and p_part.expect:find(":1:101:105:"),"partial under-cap depth not offered")
 	LOOK.rows[1].each=106; assert(not E.PressOf(e),"over-cap depth enabled")
@@ -1760,6 +1775,9 @@ local function second()
 	for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 1.0) end end
 end
 out.count_first = scanSays()
+-- (a redraw a read asked on an earlier page is drawn first, no time passing: only the countdown counts)
+if LOOK_ANSWER then LOOK_ANSWER() end
+for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0) end end
 local cdraws, cdraw = 0, tool.Draw
 tool.Draw = function(self) cdraws = cdraws + 1 return cdraw(self) end
 WAIT = 753
@@ -2330,9 +2348,11 @@ do
 	local function itemBy(key)
 		for _, it in ipairs(tool.items) do if it.key == key then return it end end
 	end
+	-- the cursor put on a row, the read its selection asked answered (Sell's touchSell)
 	local function at(key)
 		tool.chosen = key
 		tool:Draw()
+		while LOOK_ANSWER do LOOK_ANSWER() tool:Draw() end
 		return itemBy(key), tool.list:RowOf(key)
 	end
 	-- walk every usable row top-to-bottom and back bottom-to-top: must never stop on a row that is no
@@ -2446,6 +2466,8 @@ do
 	OPEN = "Horde"
 	into("selling")
 	-- a row that is not the cursor's is dim with it (its question asked as it is drawn)
+	-- (the reads the selections before asked come in first: a row being read waits, it is not refused)
+	while LOOK_ANSWER do LOOK_ANSWER() tool:Draw() end
 	CANT.post = "Busy"
 	at("sell:4234")
 	if not tool.list:RowOf("sell:2318").dim then faults[#faults + 1] = "sell: a row not under the cursor stood lit while it could not post" end
@@ -2760,6 +2782,12 @@ local function postOK()
 end
 local function units() return entry(function(a) return a.number end) end
 local function priceE() return entry(function(a) return a.field == "Unit price" end) end
+-- selecting a kind reads its listings live (Sell's touchSell): its Post waits on that read
+for _ = 1, 3 do
+	if not LOOK_ANSWER then break end
+	LOOK_ANSWER()
+	tool:Draw()
+end
 -- the post's terms in the panel: quantity, unit price, duration, deposit and total; the listings under them
 assert(units() and priceE() and entry(function(a) return a.choices end)
 	and entry(function(a) return a.text and a.text:find("^Deposit") end), "the panel lacks the post's terms")

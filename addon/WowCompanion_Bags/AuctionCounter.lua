@@ -161,8 +161,9 @@ end
 -- word), wait (what the row began is out: its post, the read of its listings), cant (why a press
 -- cannot act now: the press's own question, WC.AuctionCanPost).
 -- Only the row under the cursor asks the house for its listings (a list of rows each asking would
--- send a search a row as it opened), and never again by itself once a look read nothing (No answer:
--- Refresh, or the press, asks again).
+-- send a search a row as it opened): once as it is selected, a fresh read or a failed one before it or
+-- not (touchSell), and never again by itself while it stays selected (No answer: Refresh, or the press,
+-- asks again); a row not selected waits silently.
 -- a kind's own post out, in its row's word; nil when it is not
 local function postingWords(e)
 	local p = T().Posting()
@@ -532,6 +533,8 @@ local HOLD = { words = "Hold back", fn = function(it) WC.AuctionMark(it.e.key, "
 local PUT_BACK = { words = "Put back", fn = function(it) WC.AuctionMark(it.e.key, "post") end }
 local SET_UP
 
+-- the selected kind read live once per selection (the player, 2026-12-08: a price from the house as
+-- it is now, not the scan's): lastSellKey is the kind it was asked for, cleared as Sell is left
 local lastSellKey
 local function touchSell(e)
 	if not (open() and e) then return end
