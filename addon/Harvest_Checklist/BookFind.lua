@@ -380,7 +380,9 @@ do
 	end
 
 	-- A single sleeping retry batch; one probe per unavailable map type or
-	-- point, even if thousands of entries use it. No settled-entry scan.
+	-- point, even if thousands of entries use it. No settled-entry scan. A probe's users (d.users,
+	-- entry -> its subscription) are refreshed in the order they came (d.order): a set keyed by entries
+	-- walks in their addresses' order, another each session.
 	local blocked, waiting, subscriptions = {}, {}, {}
 	local timer, running
 	C.LoadLog.pendingClaimZones = 0
@@ -393,7 +395,7 @@ do
 		local deps
 		local function need(key, m, x, y)
 			deps = deps or {}
-			deps[key] = blocked[key] or deps[key] or {map=m, x=x, y=y, users={}}
+			deps[key] = blocked[key] or deps[key] or {map=m, x=x, y=y, users={}, order={}}
 		end
 		local function wide(map)
 			if not (blocked[map] or deps and deps[map]) then
@@ -430,6 +432,7 @@ do
 			for key,d in pairs(deps) do
 				if blocked[key] then d = blocked[key]; deps[key] = d
 				else blocked[key], waiting[key] = d, d end
+				if d.users[e] == nil then d.order[#d.order + 1] = e end
 				d.users[e] = sub
 			end
 		end
@@ -466,12 +469,20 @@ do
 					if missing then waiting[k] = d
 					else
 						blocked[k] = nil
-						for e,sub in pairs(d.users) do refresh[e] = sub; pause() end
+						for _, e in ipairs(d.order) do
+							local sub = d.users[e]
+							if sub then
+								if refresh[e] == nil then refresh[#refresh + 1] = e end
+								refresh[e] = sub
+							end
+							pause()
+						end
 					end
 				end
 				pause()
 			end
-			for e,sub in pairs(refresh) do
+			for _, e in ipairs(refresh) do
+				local sub = refresh[e]
 				if subscriptions[e] == sub and FX.applyClaim(sub.kind,sub.id,sub.raw,sub,pause) then published = true end
 				pause()
 			end
@@ -1166,14 +1177,21 @@ end
 -- The book's entries by the maps they hold (Home's counts and a map's list walk a map's things, never the
 -- whole book: Home's draw walked every entry, 10 ms, tools/load_all.py, 2026-12-09), and how many entries
 -- there are. Filed as they are marked (every record's entry, every entry of a restored book: the claims'
--- reader) and as a claim is applied; a map an entry left stays filed (its readers ask e.maps).
-FX.byMap, FX.filed, FX.entries = {}, {}, 0
+-- reader) and as a claim is applied; a map an entry left stays filed (its readers ask e.maps). Each is a
+-- list in the order filed (walked with ipairs) and a set of the same entries (on[e]): a set keyed by
+-- entries alone walks in their addresses' order, another each session, and the places its walkers ask
+-- for are solved in the order asked (the window test showed a different wait from run to run)
+FX.byMap, FX.filed = {}, {}
+local function add(list, e)
+	if list[e] then return end
+	list[#list + 1], list[e] = e, true
+end
 function FX.file(e)
-	if not FX.filed[e] then FX.filed[e], FX.entries = true, FX.entries + 1 end
+	add(FX.filed, e)
 	for m in pairs(e.maps) do
 		local on = FX.byMap[m]
 		if not on then on = {} FX.byMap[m] = on end
-		on[e] = true
+		add(on, e)
 	end
 end
 -- entry e to be indexed again, in the background (and its answers to the needs asked again)
@@ -1203,7 +1221,7 @@ end
 -- entry first): a part waited on, so written first (Checklist.lua).
 C.Kept("book", function() return book end, function(b)
 	book, bs.book = b, b
-	FX.ans, FX.nearestMemo, FX.byMap, FX.filed, FX.entries = {}, nil, {}, {}, 0
+	FX.ans, FX.nearestMemo, FX.byMap, FX.filed = {}, nil, {}, {}
 end, true)
 -- The places solved, kept too (the player, 2026-12-09: Nearby once worked right off a reload, from a
 -- baked seed's places; solved anew, the zone's took 5 s of the slices, Nearby settled 43 s after it):
