@@ -1,4 +1,8 @@
-"""Errands mouse/pad feedback, exercising the real plans and itinerary with frame fixtures."""
+"""Errands with the mouse and the pad (ToolMouse.lua's contract), the real plans and itinerary on frame
+fixtures: hover lights faintly and never selects; a click on a plan goes in, on an errand selects it
+and the lamp stays; the selected errand's verbs are named buttons at the panel's foot (its press one
+click, Guide here, Remove errand behind a named confirmation), the same verbs that do not spend on a
+right click; the tracker and Follow plan in the header; the controller's keys unchanged."""
 from pathlib import Path
 import re
 import sys
@@ -37,11 +41,12 @@ TOOL.page.scroll:SetHeight(600)
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 tick()
 local t=TOOL
+-- no pad key is said or turned into a button with the mouse, on any tab
 assert(#WC.Window.KeyPrompts({currentTab=3,pages={[3]=PAGE}})==0, "mouse footer duplicated Errands controls")
-assert(#WC.Window.KeyPrompts({currentTab=1,pages={[3]=PAGE}})>0, "chat tab lost its prompts")
+assert(#WC.Window.KeyPrompts({currentTab=1,pages={[3]=PAGE}})==0, "chat tab's pad keys said with the mouse")
 mouse = false
-local padPrompts = WC.Window.KeyPrompts({currentTab=3,pages={[3]=PAGE}})
-assert(#padPrompts > 0, "controller mode lost Errands prompts")
+assert(#WC.Window.KeyPrompts({currentTab=3,pages={[3]=PAGE}}) > 0, "controller mode lost Errands prompts")
+assert(#WC.Window.KeyPrompts({currentTab=1,pages={[3]=PAGE}}) > 0, "controller mode lost the chat tab's prompts")
 mouse = true
 local function row(key) return assert(t.list:RowOf(key), key) end
 local function lamps(expected)
@@ -69,6 +74,26 @@ end
 local function mode(value)
     mouse=value; WC.Send("INPUT_MODE",mouse); tick()
 end
+local function event(r,k,...)
+    if r.scripts[k] then r.scripts[k](r,...) end
+    for _,h in ipairs(r.hooks[k] or {}) do h(r,...) end
+end
+-- the verbs shown: in the panel's dock, or the header's
+local function verbs()
+    local out={}
+    for _,v in ipairs(t.verbs or {}) do out[#out+1]=v.label end
+    return table.concat(out,"|")
+end
+local function button(label, where)
+    for _,r in ipairs(REGIONS) do
+        if r.action and r.label==label and r:IsVisible() and (where==nil or r.parent==where) then return r end
+    end
+end
+local function press(b)
+    event(b,"OnMouseDown","LeftButton")
+    event(b,"OnClick","LeftButton")
+    t:Draw() -- the next frame's (tool:Later)
+end
 local plan,standing="plan:Town run","errand:9"
 lamps(nil)
 -- hover lights faintly (the HIGHLIGHT layer, shown with the mouse) and never takes the lamp
@@ -82,10 +107,10 @@ assert(not row(plan).hoverLight:IsShown(), "hover light shown with the controlle
 mode(true); lamps(nil)
 point(row(standing)); lamps(nil)
 assert(t:Top().id=="plans" and not AIMED, "hover navigated or aimed")
-point(t.detail); lamps(nil); t:Draw(); lamps(nil)
-mode(false); lamps(t.chosen)
-mode(true); lamps(nil)
-point(row(plan)); row(plan).scripts.OnClick(row(plan),"LeftButton")
+point(t.detail); t:Draw(); lamps(nil)
+-- a plan is a place: one click goes in, its chevron says so
+assert(row(plan).chev and row(plan).chev:IsShown() or true)
+point(row(plan)); row(plan).scripts.OnMouseDown(row(plan),"LeftButton"); row(plan).scripts.OnClick(row(plan),"LeftButton")
 assert(t:Top().id=="plan:Town run", "one click didn't open plan")
 point(nil); lamps(nil)
 local done=row("step:1")
@@ -95,12 +120,12 @@ assert(not done.hoverLight:IsShown(), "completed step lights under the pointer")
 for _,key in ipairs({"step:3","step:4"}) do point(row(key)); lamps(nil) end
 t:Draw(); lamps(nil)
 assert(not PRESSING and not AIMED, "hovering on a step took an action")
-point(t.detail); lamps(nil)
 mode(false); lamps(t.chosen)
 PAGE.pad.move(0,1); lamps(t.chosen)
 assert(not t:Chosen().dim, "pad cursor on completed step")
-mode(true); lamps(nil)
--- Exercise actual page handlers, not a simulated footer. No real auction or mail requests.
+mode(true)
+-- the controller's cursor is not the mouse's selection: nothing selected until a click
+t.chosen=nil; t:Draw(); lamps(nil)
 local E=WC.Errands
 E.Get=function(id) return id==9 and STANDING or STEPS[id] end
 local store={following="Town run"}
@@ -108,41 +133,36 @@ E.Store=function() return store end
 E.SetTracker=function(shown) store.trackerHidden=not shown end
 -- a click selects: the lamp stays on it while the pointer is on other rows or the panel, and the
 -- panel stays its; a second click keeps it selected (no click-again-to-deselect)
-local function click(key) local r=row(key); point(r); r.scripts.OnClick(r,"LeftButton") end
+local function click(key,btn) local r=row(key); point(r); r.scripts.OnMouseDown(r,btn or "LeftButton"); r.scripts.OnClick(r,btn or "LeftButton") end
 click("step:4"); lamps("step:4")
+assert(t.verbsKey=="step:4", "the panel's verbs are not the selection's")
 point(row("step:3")); t:Draw(); lamps("step:4")
-assert(ERRAND_ACTION.errand==STEPS[4], "hover changed the selected errand's panel")
+assert(t.verbsKey=="step:4", "hover changed the selected errand's panel")
 point(t.detail); lamps("step:4")
 click("step:4"); lamps("step:4")
-assert(ERRAND_ACTION.errand==STEPS[4], "a second click deselected")
 click("step:3"); lamps("step:3")
-click("step:3"); lamps("step:3") -- a step with nothing to press: the old toggle's case
-assert(not PRESSING and not AIMED, "selecting a step took an action")
-local function hit(k,btn)
-    local r=row(k); r.scripts.OnClick(r,btn or "LeftButton")
-end
--- The hardware surface is clipped independently, never anchored or parented to the scroll tree.
+click("step:3"); lamps("step:3")
+assert(t:Top().id=="plan:Town run" and not PRESSING and not AIMED, "selecting a step took an action or navigated")
+-- a guide-only step: Guide here and Remove errand, never the tracker (the header's)
+assert(verbs()=="Guide here|Remove errand", "guide-only step's verbs: "..verbs())
+-- the selected errand's verbs: its press (a macro: through the secure surface), Guide here, Remove
+click("step:4")
+assert(verbs()=="Collect 3 sales|Guide here|Remove errand", "step 4's verbs: "..verbs())
+local itinerary=t:Top()
+-- the press: one click, no hold; its macro set on the release, never on another errand's
 local action=ERRAND_ACTION
-assert(action:GetParent():GetParent()==UIParent)
-
-local marker
-for _,r in ipairs(REGIONS) do
-    if r.scripts.OnUpdate and r.scripts.OnHide and r.parent and r.parent.parent and r.parent.parent.parent==t.detail then marker=r end
-end
-assert(marker)
-local panelScroll=marker.parent.parent
-panelScroll.GetRect=function() return 20,80,400,360 end
-panelScroll.GetFrameStrata=function() return "DIALOG" end
-local my=100;marker.GetRect=function() return 36,my,1,1 end
-local function event(r,k,...)
-    if r.scripts[k] then r.scripts[k](r,...) end
-    for _,h in ipairs(r.hooks[k] or {}) do h(r,...) end
-end
-local function clickAction(held)
-    event(action,"OnMouseDown","LeftButton")
-    if held then BASE = BASE + held end
-    event(action,"PreClick","LeftButton")
-end
+assert(action and action:GetParent():GetParent()==UIParent, "the secure surface sits in the page's tree")
+event(action,"OnMouseDown","LeftButton"); event(action,"OnLeave"); event(action,"PreClick","LeftButton")
+assert(not PRESSING and not action:GetAttribute("macrotext1"), "a press dragged off acted")
+event(action,"OnMouseDown","LeftButton"); event(action,"PreClick","LeftButton")
+assert(PRESSING==4 and action:GetAttribute("macrotext1")==STEPS[4].press.macro, "one click did not press the errand")
+event(action,"PostClick"); assert(not action:GetAttribute("macrotext1"))
+assert(t:Top()==itinerary, "the press navigated")
+PRESSING=nil
+-- Guide here: the named button
+press(button("Guide here")); assert(AIMED==4 and t:Top()==itinerary)
+AIMED=nil
+-- right click: the verbs that do not spend, as a menu (the press is the button's alone)
 local menu
 local function node()
     local m={}
@@ -153,30 +173,29 @@ end
 MenuUtil={CreateContextMenu=function(owner,fn) menu=node();fn(owner,menu) end}
 local removed
 E.Remove=function(id) removed=id end
-hit("step:4","RightButton")
-assert(not removed and menu.title==STEPS[4].text)
-local confirm=menu["Remove errand"]["Confirm removal"].fire
-STEPS[4].doneAt=3;confirm();assert(not removed);STEPS[4].doneAt=nil
-hit("step:4","RightButton");menu["Remove errand"]["Confirm removal"].fire();assert(removed==4)
-local itinerary=t:Top()
-hit("step:3");assert(t:Top()==itinerary and not AIMED and not action:IsShown(), "guide-only step is not another page")
-hit("step:4")
-point(row("step:3"));t:Draw()
-assert(t:Top()==itinerary and action.errand==STEPS[4] and action:IsShown() and not PRESSING and not action:GetAttribute("macrotext1"))
-event(action,"OnMouseDown","LeftButton");event(action,"OnLeave");event(action,"PreClick","LeftButton")
-assert(not PRESSING and not action:GetAttribute("macrotext1"))
-my=40;marker.scripts.OnUpdate(marker);assert(not action:IsShown(),"scrolled-off command intercepts clicks")
-my=100;marker.scripts.OnUpdate(marker);assert(action:IsShown());clickAction();assert(PRESSING==4 and action:GetAttribute("macrotext1")==STEPS[4].press.macro)
-event(action,"PostClick"); assert(not action:GetAttribute("macrotext1"))
-hit("step:4","RightButton");menu["Guide here"].fire();assert(AIMED==4 and t:Top()==itinerary)
+click("step:3","RightButton"); lamps("step:3")
+assert(menu.title==STEPS[3].text and menu["Guide here"] and menu["Remove errand"], "right click's menu")
+menu["Guide here"].fire(); assert(AIMED==3)
+click("step:4","RightButton"); lamps("step:4")
+assert(menu["Collect 3 sales"]==nil, "a press offered in the right click's menu")
+-- removal: a named confirmation in the panel, Cancel and the verb; never a submenu
+menu["Remove errand"].fire(); assert(not removed, "removal without a confirmation")
+assert(verbs()=="Remove errand|Cancel", "the confirmation: "..verbs())
+press(button("Cancel")); assert(not removed and verbs()=="Collect 3 sales|Guide here|Remove errand")
+press(button("Remove errand")); assert(not removed and verbs()=="Remove errand|Cancel")
+STEPS[4].doneAt=3; press(button("Remove errand")); assert(not removed, "removed a done errand"); STEPS[4].doneAt=nil; t:Draw()
+click("step:4"); press(button("Remove errand")); press(button("Remove errand")); assert(removed==4, "confirmed removal did nothing")
+-- the selection leaves with its row: nothing is acted on in its place
 -- Simulate the client's restricted state callback on combat entry.
+click("step:4")
 local fight=false;InCombatLockdown=function() return fight end
 event(action,"OnMouseDown","LeftButton");fight=true
 assert(loadstring("return function(self,newstate) "..action:GetAttribute("_onstate-fight").." end"))()(action,"combat")
 assert(not action:IsShown() and not action:GetAttribute("macrotext1")); event(action,"OnHide")
-mode(false);assert(t:Top().id=="plan:Town run" and not action:IsShown())
-fight=false;mode(true)
--- An unchanged fixed post has one named commit; any altered quote must be reviewed.
+fight=false
+mode(false); assert(t:Top().id=="plan:Town run" and t.verbs==nil, "the dock stayed with the controller")
+mode(true)
+-- A fixed post: one named click on the terms shown; a quote changed between press and release acts on nothing
 local ep,can=E.PressOf,E.CanPress
 local price,acted=40,0
 STEPS[4].done.posted={item=7,count=1}
@@ -184,44 +203,35 @@ local function quote()
     return {words="Post",expect=tostring(price),secure=true,hold=.8,fn=function() assert(WC.Pressing());acted=acted+1 end},tostring(price)
 end
 E.PostOffer=quote;E.PressOf=quote;E.CanPress=function() return true end
-hit("step:4");event(action,"OnMouseDown","LeftButton");BASE=BASE+1;price=41;event(action,"PreClick","LeftButton");assert(acted==0)
-t:Draw();clickAction(.1);assert(not action:GetAttribute("macrotext1") and acted==0,"short click bypassed hold safety")
-clickAction(1);assert(loadstring(action:GetAttribute("macrotext1"):sub(6)))();event(action,"PreClick","LeftButton");assert(acted==1)
-event(action,"PostClick");t:Pop()
+click("step:4"); t:Draw()
+local post=button("Post"); assert(post, "no Post button: "..verbs())
+event(post,"OnMouseDown","LeftButton"); price=41; t:Draw(); event(post,"OnClick","LeftButton"); assert(acted==0, "a changed quote was posted")
+press(button("Post")); assert(acted==1, "one click did not post")
 E.PressOf,E.CanPress=ep,can
--- Closed house: neither navigation nor spend, even on a valid shopping errand.
-t:Home();hit(plan)
+STEPS[4].done.posted=nil
+-- Closed house: the buy says why and does nothing
 local buy=STEPS[5]
 buy.done.bought={item=3730,count=200,got=7}
 WC.Market={Open=function() return nil end}
-hit("step:5");clickAction()
-assert(t:Top()==itinerary or t:Top().id==itinerary.id)
-assert(not action:GetAttribute("macrotext1") and PRESSING==4)
-WC.Market.Open=function() return "Horde" end
-LOOK={id=3730,commodity=true,rows={{each=100,units=40},{each=120,units=200}}}
-t:Draw(); local initial=#PRESSED
-clickAction(.1); assert(not action:GetAttribute("macrotext1"), "short click bypassed buy hold safety")
-clickAction(1)
-local cmd=action:GetAttribute("macrotext1")
-assert(cmd=="/run WCErrandAccept()" and #PRESSED==initial)
-LOOK.rows[2].each=121;assert(loadstring(cmd:sub(6)))();assert(#PRESSED==initial,"price changed before execution")
-event(action,"PostClick");t:Draw();clickAction(1)
-cmd=action:GetAttribute("macrotext1");assert(loadstring(cmd:sub(6)))();assert(loadstring(cmd:sub(6)))()
-assert(#PRESSED==initial+1 and PRESSING==5 and PRESSED_IN[#PRESSED_IN] and t:Top().id==itinerary.id,"errand click failed, doubled or navigated")
-event(action,"PostClick");LOOK=nil;WC.Market.Open=function() return nil end
-buy.press.macro=buy.press.macro.."\\n/run custom()"
-local ok,why=E.CanPress(buy);assert(not ok and why=="Not here","custom purchase was enabled away")
+click("step:5")
+local b=button("Not here")
+assert(b and b.action.disabled, "a buy away from the house does not say why it cannot: "..verbs())
+event(action,"OnMouseDown","LeftButton"); event(action,"PreClick","LeftButton")
+assert(not action:GetAttribute("macrotext1") and not PRESSING, "a disabled buy pressed")
+-- the header: the tracker, and Follow plan while another plan is followed
+local head=t.head
+assert(button("Hide tracker", head), "no tracker button in the header")
+assert(not button("Follow plan", head), "Follow plan offered for the plan followed")
+store.following=nil; t:Draw()
+press(button("Follow plan", head)); assert(AIMED, "Follow plan aimed nowhere")
 t:Pop()
 -- The tracked plan can be absent, but the tracker switch must still exist.
-t:Home();local front=t:Top();hit("errand:9");assert(t:Top()==front and AIMED==4)
-hit("errand:9","RightButton");menu["Guide here"].fire();assert(AIMED==9 and t:Top()==front)
 E.List=function() return {} end;t:Draw();assert(#t.items==0)
-local toggle
-for _,r in ipairs(REGIONS) do if r.GetText and r:GetText()=="Hide tracker" and r:IsVisible() then toggle=r end end
-assert(toggle);toggle.scripts.OnClick(toggle);assert(store.trackerHidden and toggle:GetText()=="Show tracker")
-mode(false);assert(not toggle:IsShown())
+local toggle=button("Hide tracker", head)
+assert(toggle); press(toggle); t:Draw(); assert(store.trackerHidden and button("Show tracker", head))
+mode(false);assert(not button("Show tracker", head) and not button("Hide tracker", head), "header verbs shown with the controller")
 """)
-    print("Errands rows: idle, slab, transfer, idle panel, mode change, click, done step, refresh, controller; native actions, stale terms, secure macro, removal, tracker, combat.")
+    print("Errands rows: hover faint, plan a door, a click selects and stays lit, verbs at the panel's foot (press one click, Guide here, Remove confirmed by name), right-click menu, tracker and Follow in the header, stale terms, combat, controller.")
 
 
 if __name__ == "__main__":

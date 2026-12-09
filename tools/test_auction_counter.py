@@ -60,7 +60,8 @@ do
 			local it = row.entry
 			if it and row.shown ~= false then
 				local press, cant = self.PressOf(it), self.CantOf(it)
-				if (row.dim and press) or (cant and not it.go and not row.dim)
+				-- (with the mouse a thing is read whether or not it can act now: it is never dim for that)
+				if (row.dim and press) or (cant and not it.go and not (it.thing and WC.Mouse()) and not row.dim)
 					or (row.dim and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
 					out.rule = out.rule .. self:Top().id .. ":" .. tostring(it.key) .. " "
 				end
@@ -226,7 +227,7 @@ MARKS, ASK = {}, {}
 local function rowOf(key) for _, it in ipairs(tool.items) do if it.key == key then return it end end end
 NOLOOKS, ASKED_LOOKS = true, {}
 -- this visit's posts: each named as a row to post is (its name, how many; its price at its right, or
--- refused); dim so the cursor never lands on it, while hovering with the mouse shows its item in the panel
+-- refused); dim so the cursor never lands on it; hovering it with the mouse leaves the panel the selection's
 WC.AuctionVisit = function() return { { link = "item:2318", q = 3, each = 40, ok = true }, { link = "item:4234", q = 1, each = 90, ok = false } } end
 tool.chosen = "posted:1"
 tool:Draw()
@@ -235,11 +236,12 @@ out.posted = ("%s|%s|%s|%s"):format(rowOf("posted:1").name, tostring(rowOf("post
 do
 	local wasMouse = WC.Mouse
 	WC.Mouse = function() return true end
-	HOVER = tool.list:RowOf("posted:1")
-	tool.hovered = "posted:1"
 	tool:Draw()
-	out.posted_item = ITEM()
-	HOVER, tool.hovered = nil, nil
+	local shown = ITEM()
+	HOVER = tool.list:RowOf("posted:1")
+	tool:Draw()
+	out.posted_item = ITEM() == shown
+	HOVER = nil
 	WC.Mouse = wasMouse
 	tool:Draw()
 end
@@ -598,7 +600,7 @@ tool:Draw()
 out.sent_right, out.sent_button = rowOf("buy").right, pad.crossButton()
 out.sent_prompt = (function()
 	for _, p in ipairs(pad.prompts()) do
-		if p[1] == "PAD1" then return p[2] .. (p.dim and " dim" or "") .. (p.shown and " shown" or "") end
+		if p[1] == "PAD1" then return p[2] .. (p.dim and " dim" or "") end
 	end
 end)()
 out.sent_light = tostring((tool.list:RowOf("buy").charge:State(GetTime() + 1))) -- a second on: past the release's own beat
@@ -1356,15 +1358,16 @@ do
 	out.posts_refresh = table.concat(ASKED_LOOKS, ",")
 	FAILED = nil
 	if LOOK_ANSWER then LOOK_ANSWER() end
-	-- A hover after switching to mouse is not a listing selection or query.
+	-- A hover with the mouse, nothing selected, is not a listing selection or query.
 	WC.Mouse = function() return true end
+	tool.chosen = nil
+	tool:Draw()
 	local beforeHover = #ASKED_LOOKS
 	HOVER = tool.list:RowOf("auction:9")
-	tool.hovered = "auction:9"
 	tool:Draw()
 	out.posts_hover = #ASKED_LOOKS - beforeHover
 	if LOOK_ANSWER then LOOK_ANSWER() end
-	HOVER, tool.hovered, WC.Mouse = nil, nil, kept.mouse
+	HOVER, WC.Mouse = nil, kept.mouse
 	-- away: nothing asked
 	OPEN = nil
 	n = #ASKED_LOOKS
@@ -1400,38 +1403,31 @@ out.shelf_items = rows()
 out.shelf_tip = ITEM()
 out.shelf_named = NAMED_AGAIN()
 out.shelf_floats = GameTooltip.shown and "shown" or "hidden"
--- with the mouse: the row under the pointer's item, and the lit row's again as the pointer leaves
+-- with the mouse: the panel is the selection's, never the row under the pointer's; an item on a shelf
+-- is a thing: a click selects it and the panel shows its item, Open (its first verb) or a double-click
+-- goes into its market
 WC.Mouse = function() return true end
-HOVER = tool.list:RowOf("item:2318")
-tool.hovered = "item:2318"
-tool:Draw()
-out.hover_tip = ITEM()
--- the pointer from the row across the gap beside the rows and onto the item's area: that row's item
--- stays all the way (to be scrolled); gone from the body, none hovered
 do
+	local chosenTip = ITEM()
 	local row = tool.list:RowOf("item:2318")
-	HOVER = tool.body
-	row.scripts.OnLeave(row)
-	tool:Draw()
-	local gap = tostring(tool.hovered) .. "=" .. tostring(ITEM())
-	HOVER = tool.itemArea
-	tool:Draw()
-	local kept = tostring(tool.hovered)
-	-- off the body from the item's area, and straight from the gap: the body says so, none hovered
-	HOVER = nil
-	tool.body.scripts.OnLeave(tool.body)
-	local left = tostring(tool.hovered)
-	tool.hovered, HOVER = "item:2318", tool.body
-	tool:Draw()
-	HOVER = nil
-	tool.body.scripts.OnLeave(tool.body)
-	out.hover_area = gap .. " " .. kept .. " " .. left .. " " .. tostring(tool.hovered)
 	HOVER = row
+	tool:Draw()
+	local hovered = ITEM()
+	row.scripts.OnMouseDown(row, "LeftButton")
+	row.scripts.OnClick(row, "LeftButton")
+	local clicked = ITEM()
+	local verbs = {}
+	for _, v in ipairs(tool.verbs or {}) do verbs[#verbs + 1] = v.label end
+	local depth = tool.nav:Depth()
+	row.scripts.OnDoubleClick(row, "LeftButton")
+	out.hover_tip = ("%s %s %s %s %s"):format(tostring(chosenTip == hovered), tostring(clicked), table.concat(verbs, "|"),
+		tostring(tool.nav:Depth() == depth + 1), tostring(tool.chosen))
+	tool:Pop()
+	HOVER = nil
+	tool:Draw()
+	out.left_tip = ITEM()
+	out.hover_area = tostring(rawget(tool, "hovered"))
 end
-tool.hovered = nil
-tool:Draw()
-HOVER = nil
-out.left_tip = ITEM()
 WC.Mouse = function() return false end
 tool:Pop()
 tool:Pop()
@@ -2648,45 +2644,61 @@ local realTime = GetTime
 CLOCK = 100
 GetTime = function() return CLOCK end
 OPEN = "Horde"
+-- With the mouse no pad key is said or turned into a button: the page's verbs are its own (ToolMouse.lua)
 local function parts() return WC.Window.KeyPrompts(WINDOW) end
-local function foot() return WC.Window.FootFor(WINDOW, parts()) end
-local function footWords()
+-- a verb's button: its own handlers, as the game calls them on a press and a release
+local function fire(b, ev)
+	if b.scripts[ev] then b.scripts[ev](b, "LeftButton") end
+	for _, h in ipairs(b.hooks[ev] or {}) do h(b, "LeftButton") end
+end
+local function verb(label)
+	for _, b in ipairs(REGIONS) do
+		if b.kind == "Button" and type(b.action) == "table" and b.action.label == label and b:IsVisible() then return b end
+	end
+end
+-- the selected thing's verbs, the panel's dock, in order
+local function verbs()
 	local t = {}
-	for _, b in ipairs(foot()) do t[#t + 1] = b:GetText() end
+	for _, v in ipairs(tool.verbs or {}) do t[#t + 1] = v.label end
 	return table.concat(t, "|")
 end
-local function crossWords()
-	for _, p in ipairs(parts()) do if p[1] == "PAD1" then return p[2] end end
+-- the page's verbs, in the header band
+local function heads()
+	local t = {}
+	for _, b in ipairs(REGIONS) do
+		if b.parent == tool.head and type(b.action) == "table" and b:IsVisible() then t[#t + 1] = b.label end
+	end
+	return table.concat(t, "|")
 end
-local function press(words, seconds)
-	for _, b in ipairs(foot()) do if b:GetText() == words and b.template then return MOUSE(b, seconds) end end
-	error("no foot press " .. tostring(words) .. " in " .. footWords())
+-- a press and a release on a verb's button (dragged off between them: nothing); the next frame drawn
+local function act(b, dragOff)
+	assert(b and b.action and not b.action.disabled and b:IsVisible(), "no available verb")
+	fire(b, "OnMouseDown")
+	if dragOff then fire(b, "OnLeave") end
+	fire(b, "OnClick")
+	tool:Draw()
 end
 local function click(key, button)
 	local row = tool.list:RowOf(key)
 	assert(row, "no row " .. key .. " painted")
-	row.scripts.OnMouseDown(row,button or "LeftButton")
+	row.scripts.OnMouseDown(row, button or "LeftButton")
 	row.scripts.OnClick(row, button or "LeftButton")
 end
 -- A hover is visual, including after refresh. It cannot select, navigate, or submit.
 local function probe(key, lit)
-	local r=assert(tool.list:RowOf(key),key)
-	local chosen,place,n=tool.chosen,tool:Top(),#PRESSED
-	HOVER=r; r.scripts.OnEnter(r); tool:Draw()
-	for _,v in pairs(tool.list.painted) do
-		-- hover takes only the faint light (Style.RowHover), never the lamp (the player, 2026-12-08)
-		assert(not v.chosen and v.hoverLight, "wrong lamp: "..key)
-	end
-	assert(r.hoverLight:IsShown()==lit, "hover light: "..key)
-	HOVER=nil; r.scripts.OnLeave(r)
-	assert(not r.chosen and chosen==tool.chosen and place==tool:Top() and n==#PRESSED,key)
-end
-local function into(key)
-	tool.chosen = key
 	tool:Draw()
-	pad.cross()
+	local r = assert(tool.list:RowOf(key), key)
+	local chosen, place, n = tool.chosen, tool:Top(), #PRESSED
+	HOVER = r; tool:Draw()
+	for _, v in pairs(tool.list.painted) do
+		-- hover takes only the faint light (Style.RowHover), never the lamp (the player, 2026-12-08)
+		assert(v.hoverLight and (not v.chosen or v.entry.key == chosen), "wrong lamp: " .. key)
+	end
+	assert(r.hoverLight:IsShown() == lit, "hover light: " .. key)
+	HOVER = nil; r.scripts.OnLeave(r)
+	assert(chosen == tool.chosen and place == tool:Top() and n == #PRESSED, key)
 end
--- every row of the place clicked: what it pressed (a row opening a place is entered and left again)
+-- every row of the place clicked: what it pressed (a door is entered and left again)
 local function clickEvery()
 	local n0, top = #PRESSED, tool:Top()
 	local keys = {}
@@ -2697,6 +2709,12 @@ local function clickEvery()
 	end
 	return #PRESSED - n0
 end
+local function node()
+	local m = { names = {} }
+	function m:CreateTitle(title) self.title = title end
+	function m:CreateButton(word, fn) self.names[#self.names + 1] = word; self[word] = fn end
+	return m
+end
 PLAN = {
 	{ key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 },
 	{ key = "2318", id = 2318, link = "|Hitem:2318:0|h[Light Leather]|h", name = "Light Leather", q = 10, p = 110, post = true, deposit = 6 },
@@ -2705,156 +2723,168 @@ PLAN = {
 }
 -- a door clicked is entered
 tool:Home()
-for _,key in ipairs({"selling","yours","bids","buying","inbox","errands"}) do probe(key,true) end
-OPEN_BIDS={{auction=888,id=4234,total=15,at=NOW,house="Horde"}}
-click("bids"); probe("bid:888",true); tool:Pop(); OPEN_BIDS=nil
+assert(#parts() == 0, "pad keys said with the mouse")
+for _, key in ipairs({ "selling", "yours", "bids", "buying", "inbox", "errands" }) do probe(key, true) end
+OPEN_BIDS = { { auction = 888, id = 4234, total = 15, at = NOW, house = "Horde" } }
+click("bids"); probe("bid:888", true); tool:Pop(); OPEN_BIDS = nil
 click("selling")
 out.door = tool:Top().id
--- Inspecting stock opens its order without submitting. Only the named button commits.
+-- a kind is a thing: a click selects it, its form is its Open (or a double-click); no click posts
 out.sell_clicks = clickEvery()
 click("sell:2318")
-out.sell_chosen = tool:Top().id
-out.sell_foot = footWords()
-local function saleButton(key)
-	for _, f in ipairs(REGIONS) do
-		if f.item and f.item.key == key and f.place == tool:Top() and f:IsShown() then return f end
-	end
-	error("missing local sale control " .. key)
-end
-local function submit(b)
-	b.scripts.OnMouseDown(b,"LeftButton")
-	b.scripts.OnClick(b,"LeftButton")
-end
-local function cell(key)
-	for _,it in ipairs(tool.items) do if it.key == key then return it end end
-end
-local post=saleButton("post")
--- Only the control acts: resting over its row must not paint a second target.
-local terms=tool.list:RowOf("length")
-assert(terms and not terms.chosen and not terms.hoverLight:IsShown(),"mouse form inherited the controller cursor")
-HOVER=terms; terms.scripts.OnEnter(terms)
-assert(not terms.chosen and not terms.hoverLight:IsShown(),"mouse lamp on static form row")
-assert(not cell("price").money.active,"mouse coin field retained a controller cursor")
-HOVER=nil; terms.scripts.OnLeave(terms)
-assert(post.token and not out.sell_foot:find("Post"),"prepared sale needs a local commit, not a footer hold")
-local before=#PRESSED
-post.scripts.OnMouseDown(post,"LeftButton")
-PLAN[2].deposit = 9
-post.scripts.OnClick(post,"LeftButton")
-assert(#PRESSED==before and cell("state") and cell("state").name, "changed deposit accepted")
-post.scripts.OnMouseDown(post,"LeftButton")
-for _,hook in ipairs(post.hooks.OnLeave or {}) do hook(post) end
-post.scripts.OnClick(post,"LeftButton")
-assert(#PRESSED==before,"release outside accepted")
-submit(post);out.sell_posted=PRESSED[#PRESSED]
-assert(#PRESSED==before+1 and PRESSED_IN[#PRESSED_IN],"one click one gated post")
-POSTING={link=PLAN[2].link,state="sent"};tool:Draw()
-submit(post);assert(#PRESSED==before+1 and not post.token,"pending sale posted twice")
-POSTING={link=PLAN[2].link,state="warned"};tool:Draw()
-assert(post:GetText()=="Post anyway" and post.token,"missing separate house warning")
-POSTING=nil;tool:Draw()
-local was = WC.AuctionAsking("2318")
-cell("price").money.onWheel(3,1)
-out.price_stepped = WC.AuctionAsking("2318") ~= was
-local edit,editOld
-local realType=WC.ToolType
-WC.ToolType=function(t,key,old,change) edit,editOld=change,old end
-cell("units").number.onClick()
-for _,bad in ipairs({"", "abc", "1.5", "0", "999"}) do
-	edit(bad)
-	submit(post)
-	assert(#PRESSED==before+1,"invalid edit submitted before redraw: "..bad)
-	tool:Draw()
-	assert(not post.token and cell("state") and cell("state").name,"invalid quantity enabled post: "..bad)
-end
-PLAN[2].max=5
-edit("8");tool:Draw();assert(not post.token and cell("units").number.text=="8","stale editor accepted 8 of 5")
-PLAN[2].max=1;tool:Draw()
-assert(cell("units").number and not post.token,"invalid quantity lost its correction path at one")
-edit("1");tool:Draw();assert(post.token,"correct single unit didn't enable post")
-PLAN[2].max=10
-edit("2");tool:Draw();assert(post.token and cell("units").number.text=="2")
-cell("price").money.onCell(2);edit("109");tool:Draw()
-assert(not post.token and cell("state") and cell("state").name,"invalid silver enabled post")
-edit("7");tool:Draw();assert(post.token)
-WC.ToolType=realType
--- Real edit box: switching coins moves focus to the clicked coin without a second click.
-local price=cell("price")
-price.money.onCell(1)
-local box=WowCompanionToolBox
-assert(box:IsShown(),"gold editor didn't open")
-price.money.onCell(3)
-assert(box:IsShown() and box.covers == tool.list:RowOf("price").money.cells[3].n,"switching coins closed editor")
-box:SetText("x");box.scripts.OnTextChanged(box)
-submit(post); assert(#PRESSED==before+1,"visible invalid copper submitted stale terms")
-box:SetText("5");box.scripts.OnTextChanged(box);box.scripts.OnEnterPressed(box);tool:Draw()
-assert(post.token,"corrected copper didn't restore Post")
-for _,w in ipairs({560,740,960}) do
-	local issues=FIT(tool,w)
-	local top=tool.list.tops
-	for i,it in ipairs(tool.items) do
-		if it.money then
-			assert(it.label and it.name=="" and tool.page.content:GetWidth() >= 216+16 and top[i].h>=26,"coin fields overlap label or clip")
-		elseif it.key=="post" then
-			assert(top[i].h>=post:GetHeight() and post:GetWidth()+16<=tool.page.content:GetWidth(),"Post doesn't fit")
-		end
-	end
-end
-local choices={}
-local oldMenu=MenuUtil
-MenuUtil={CreateContextMenu=function(owner,make) make(owner,{CreateRadio=function(_,label,isSet,fn) choices[#choices+1]=fn end}) end}
-submit(saleButton("length"));assert(#choices==3)
-choices[2](); assert(LASTS["2318"]==2)
-MenuUtil=oldMenu
+out.sell_chosen = ("%s %s %s"):format(tool:Top().id, tostring(tool.chosen), verbs())
+local stock = tool.list:RowOf("sell:2318")
+assert(stock.chosen and not stock.chevron:IsShown(), "a selected kind is not lit, or shows a door's chevron")
+stock.scripts.OnDoubleClick(stock, "LeftButton")
+out.sell_double = tool:Top().id
 tool:Pop()
--- the reason follows the row under the pointer, and the chosen one again as it leaves
+click("sell:2318")
+act(verb("Open"))
+out.sell_open = tool:Top().id
+local function cell(key)
+	for _, it in ipairs(tool.items) do if it.key == key then return it end end
+end
+local function postOK()
+	local b = verb("Post")
+	return b and not b.action.disabled and b.action.token ~= nil
+end
+-- the form: its fields, its controls; its verbs (Post, Hold back) at the panel's foot, Refresh in the header
+assert(verbs() == "Post|Hold back", "the form's verbs: " .. verbs())
+assert(heads():find("Refresh", 1, true), "no Refresh in the header: " .. heads())
+local terms = tool.list:RowOf("length")
+assert(terms and not terms.chosen, "mouse form inherited the controller cursor")
+HOVER = terms
+assert(not terms.chosen, "mouse lamp on a form's control")
+assert(not cell("price").money.active, "mouse coin field retained a controller cursor")
+HOVER = nil; terms.scripts.OnLeave(terms)
+assert(postOK(), "prepared sale has no Post")
+local post = verb("Post")
+local before = #PRESSED
+fire(post, "OnMouseDown")
+PLAN[2].deposit = 9
+fire(post, "OnClick")
+assert(#PRESSED == before and verb("Post").changed, "changed deposit accepted, or not said")
+post = verb("Post")
+fire(post, "OnMouseDown"); fire(post, "OnLeave"); fire(post, "OnClick")
+assert(#PRESSED == before, "release outside accepted")
+act(post); out.sell_posted = PRESSED[#PRESSED]
+assert(#PRESSED == before + 1 and PRESSED_IN[#PRESSED_IN], "one click one gated post")
+POSTING = { link = PLAN[2].link, state = "sent" }; tool:Draw()
+post = verb("Post")
+assert(post.action.disabled, "a sale out offered Post again")
+fire(post, "OnMouseDown"); fire(post, "OnClick")
+assert(#PRESSED == before + 1, "pending sale posted twice")
+POSTING = { link = PLAN[2].link, state = "warned" }; tool:Draw()
+assert(verb("Post anyway") and not verb("Post anyway").action.disabled, "missing separate house warning")
+POSTING = nil; tool:Draw()
+local was = WC.AuctionAsking("2318")
+cell("price").money.onWheel(3, 1)
+out.price_stepped = WC.AuctionAsking("2318") ~= was
+local edit, editOld
+local realType = WC.ToolType
+WC.ToolType = function(t, key, old, change) edit, editOld = change, old end
+cell("units").number.onClick()
+for _, bad in ipairs({ "", "abc", "1.5", "0", "999" }) do
+	edit(bad)
+	if verb("Post") then fire(verb("Post"), "OnMouseDown"); fire(verb("Post"), "OnClick") end
+	assert(#PRESSED == before + 1, "invalid edit submitted before redraw: " .. bad)
+	tool:Draw()
+	assert(not postOK() and cell("state") and cell("state").name, "invalid quantity enabled post: " .. bad)
+end
+PLAN[2].max = 5
+edit("8"); tool:Draw(); assert(not postOK() and cell("units").number.text == "8", "stale editor accepted 8 of 5")
+PLAN[2].max = 1; tool:Draw()
+assert(cell("units").number and not postOK(), "invalid quantity lost its correction path at one")
+edit("1"); tool:Draw(); assert(postOK(), "correct single unit didn't enable post")
+PLAN[2].max = 10
+edit("2"); tool:Draw(); assert(postOK() and cell("units").number.text == "2")
+cell("price").money.onCell(2); edit("109"); tool:Draw()
+assert(not postOK() and cell("state") and cell("state").name, "invalid silver enabled post")
+edit("7"); tool:Draw(); assert(postOK())
+WC.ToolType = realType
+-- Real edit box: switching coins moves focus to the clicked coin without a second click.
+local price = cell("price")
+price.money.onCell(1)
+local box = WowCompanionToolBox
+assert(box:IsShown(), "gold editor didn't open")
+price.money.onCell(3)
+assert(box:IsShown() and box.covers == tool.list:RowOf("price").money.cells[3].n, "switching coins closed editor")
+-- Tab moves on to the next coin (round from copper to gold), as Blizzard's money input
+IsShiftKeyDown = function() return false end
+box.scripts.OnTabPressed(box)
+assert(box:IsShown() and box.covers == tool.list:RowOf("price").money.cells[1].n, "Tab did not move to the next coin")
+price.money.onCell(3)
+box:SetText("x"); box.scripts.OnTextChanged(box)
+fire(verb("Post"), "OnMouseDown"); fire(verb("Post"), "OnClick")
+assert(#PRESSED == before + 1, "visible invalid copper submitted stale terms")
+box:SetText("5"); box.scripts.OnTextChanged(box); box.scripts.OnEnterPressed(box); tool:Draw()
+assert(postOK(), "corrected copper didn't restore Post")
+for _, w in ipairs({ 560, 740, 960 }) do
+	FIT(tool, w)
+	local top = tool.list.tops
+	for i, it in ipairs(tool.items) do
+		if it.money then
+			assert(it.label and it.name == "" and tool.page.content:GetWidth() >= 216 + 16 and top[i].h >= 26, "coin fields overlap label or clip")
+		end
+		assert(it.key ~= "post", "a Post row in the mouse's form")
+	end
+end
+-- the length: the house's choices as a dropdown at its row
+local choices = {}
+local oldMenu = MenuUtil
+MenuUtil = { CreateContextMenu = function(owner, make) make(owner, { CreateRadio = function(_, label, isSet, fn) choices[#choices + 1] = fn end }) end }
+click("length"); assert(#choices == 3)
+choices[2](); assert(LASTS["2318"] == 2)
+MenuUtil = oldMenu
+tool:Pop()
+-- the panel is the selection's: hovering another row leaves it be, and the selection stays lit
 local panel = tool:Top().panel
 local read
 tool:Top().panel = function(t, it) read = it and it.key return panel(t, it) end
 local hover = tool.list:RowOf("sell:3820")
 HOVER = hover
-hover.scripts.OnEnter(hover)
 tool:Draw()
 local selected = tool.list:RowOf("sell:2318")
-assert(not hover.chosen and not selected.chosen and hover.hoverLight:IsShown(),"Sell's pointed row takes the faint hover light, never the lamp")
-WC.Mouse=function() return false end
-for _,fn in ipairs(BUS.INPUT_MODE) do fn(false) end
-assert(selected.chosen and not hover.chosen,"controller cursor was not restored")
-WC.Mouse=function() return true end
-for i=#BUS.INPUT_MODE,1,-1 do BUS.INPUT_MODE[i](true) end
-assert(not selected.chosen and not hover.chosen and hover.hoverLight:IsShown(),"input switch brought back a second light")
+assert(not hover.chosen and selected.chosen and hover.hoverLight:IsShown(), "Sell's pointed row takes the faint hover light, the selection keeps the lamp")
+WC.Mouse = function() return false end
+for _, fn in ipairs(BUS.INPUT_MODE) do fn(false) end
+assert(selected.chosen and not hover.chosen, "controller cursor was not restored")
+WC.Mouse = function() return true end
+for i = #BUS.INPUT_MODE, 1, -1 do BUS.INPUT_MODE[i](true) end
+assert(selected.chosen and not hover.chosen and hover.hoverLight:IsShown(), "input switch brought back a second light")
 out.hover_panel = read .. " " .. tool.chosen
-HOVER = tool.body
-hover.scripts.OnLeave(hover)
-assert(not hover.chosen and not selected.chosen and tool.chosen == "sell:2318","leaving a Sell row must douse the lamp without moving selection")
 HOVER = nil
+hover.scripts.OnLeave(hover)
 tool:Draw()
 out.left_panel = read
--- rows dealt anew under a still pointer (a scroll) fire no OnEnter: the row now under it is read
+-- rows dealt anew under a still pointer (a scroll): the panel is still the selection's
 HOVER = tool.list:RowOf("sell:3820")
 for _, h in ipairs(tool.page.scroll.hooks.OnVerticalScroll or {}) do h(tool.page.scroll, 0) end
-local underScroll = tostring(tool.hovered)
+tool:Draw()
+out.rehover = tostring(read)
 HOVER = nil
-for _, h in ipairs(tool.page.scroll.hooks.OnVerticalScroll or {}) do h(tool.page.scroll, 0) end
-out.rehover = underScroll .. " " .. tostring(tool.hovered)
 tool:Top().panel = panel
--- Holding back is an explicit item command on the order.
+-- Holding back is a named verb of the kind's, and in its right click's menu
 click("sell:4234")
-out.menu_opened=tool:Top().id
-submit(saleButton("inclusion"))
-out.held_back_up=MARKS["4234"]
-submit(saleButton("inclusion")); assert(MARKS["4234"]=="post","Put back didn't restore the order")
-MARKS["4234"]=nil
-tool:Pop()
+out.menu_opened = ("%s %s"):format(tool:Top().id, verbs())
+local menu
+MenuUtil = { CreateContextMenu = function(owner, fn) menu = node(); fn(owner, menu) end }
+click("sell:4234", "RightButton")
+out.stock_menu = table.concat(menu.names, "|")
+MenuUtil = oldMenu
+act(verb("Hold back"))
+out.held_back_up = MARKS["4234"]
+act(verb("Put back")); assert(MARKS["4234"] == "post", "Put back didn't restore the order")
+MARKS["4234"] = nil
 -- shift held, a click puts the row's link in the chat box the player has open (Engine's WC.ChatLink,
 -- loaded here) and chooses nothing; with no box open, or no shift, nothing goes in
 local linkWas = WC.ChatLink
 WC.ChatLink = CHATLINK
-local box = { focus = true, shown = true, said = {} }
-function box:HasFocus() return self.focus end
-function box:IsVisible() return self.shown end
-function box:Insert(t) self.said[#self.said + 1] = t end
-ChatFrameUtil = { GetActiveWindow = function() return box end }
+local chat = { focus = true, shown = true, said = {} }
+function chat:HasFocus() return self.focus end
+function chat:IsVisible() return self.shown end
+function chat:Insert(t) self.said[#self.said + 1] = t end
+ChatFrameUtil = { GetActiveWindow = function() return chat end }
 C_Item.GetItemInfo = (function(real) return function(id, ...)
 	if type(id) == "number" and id == 2318 then return "Light Leather", "|Hitem:2318|h[Light Leather]|h" end
 	if id == "item:2318" then return "Light Leather", "|Hitem:2318|h[Light Leather]|h" end
@@ -2864,206 +2894,197 @@ end end)(C_Item.GetItemInfo)
 SHIFT = true
 IsModifiedClick = function(what) return what == "CHATLINK" and SHIFT end
 click("sell:2318")
-out.shift_click = (box.said[1] or "nothing") .. " " .. tool.chosen
-box.focus = false
+out.shift_click = (chat.said[1] or "nothing") .. " " .. tool.chosen
+chat.focus = false
 click("sell:2318")
-out.shift_no_box = #box.said .. " " .. tool:Top().id
-box.focus, SHIFT = true, false
-out.plain_link = tostring(WC.ChatLink("item:2318")) .. " " .. #box.said
+out.shift_no_box = #chat.said .. " " .. tool.chosen
+chat.focus, SHIFT = true, false
+out.plain_link = tostring(WC.ChatLink("item:2318")) .. " " .. #chat.said
 SHIFT = true
 WC.ChatLink("item:2318")
-out.item_link = tostring(box.said[2])
+out.item_link = tostring(chat.said[2])
 WC.ChatLink("item:9999::::::::::::1:1003")
-out.version_link = tostring(box.said[3])
+out.version_link = tostring(chat.said[3])
 SHIFT = false
 WC.ChatLink = linkWas
 -- Copy the chosen version's price while remaining in the same order; no post.
 do
-    local keep=PLAN
-    PLAN={{key="9999:1003", id=9999, link="item:9999::::::::::::1:1003", name="Bandit Cinch", q=1, p=500, post=true, commodity=false, deposit=7}}
-    tool:Home(); click("selling"); click("sell:9999:1003")
-    assert(not cell("versions") and cell("which") and cell("version:1001") and cell("version:1002"))
-    local page=tool:Top()
-    local n=#PRESSED
-    click("version:1002"); assert(WC.AuctionAsking("9999:1003")==120 and tool:Top()==page and #PRESSED==n)
-    tool:Home(); PLAN=keep
+	local keep = PLAN
+	PLAN = { { key = "9999:1003", id = 9999, link = "item:9999::::::::::::1:1003", name = "Bandit Cinch", q = 1, p = 500, post = true, commodity = false, deposit = 7 } }
+	tool:Home(); click("selling"); click("sell:9999:1003"); act(verb("Open"))
+	assert(not cell("versions") and cell("which") and cell("version:1001") and cell("version:1002"))
+	local page = tool:Top()
+	local n = #PRESSED
+	click("version:1002"); assert(WC.AuctionAsking("9999:1003") == 120 and tool:Top() == page and #PRESSED == n)
+	tool:Home(); PLAN = keep
 end
 -- Inspecting, hovering, and a stale fee cannot cancel. One named click cancels only the selected auction.
-LISTINGS = { { auction = 7, id = 4234, units = 20, each = 185, deposit=6, status = "active", left = 7000 },
-             { auction = 8, id = 4234, units = 20, each = 185, status = "active", left = 7000 } }
+LISTINGS = { { auction = 7, id = 4234, units = 20, each = 185, deposit = 6, status = "active", left = 7000 },
+	{ auction = 8, id = 4234, units = 20, each = 185, status = "active", left = 7000 } }
 tool:Home(); click("yours")
 local n0 = #PRESSED
-probe("auction:7",true)
+probe("auction:7", true)
 out.yours_clicks = clickEvery()
 click("auction:7")
+out.yours_head = heads()
 do
-    local fire=counterMouseEvent
-    local b=assert(tool.detailAction)
-    assert(b:IsShown() and b:GetText()=="Cancel auction" and not footWords():find("Cancel",1,true))
-    local get=C_AuctionHouse.GetCancelCost
-    fire(b,"OnMouseDown","LeftButton")
-    C_AuctionHouse.GetCancelCost=function() return 21 end
-    fire(b,"OnClick","LeftButton")
-    assert(#PRESSED==n0,"stale cancellation fee accepted")
-    C_AuctionHouse.GetCancelCost=get; tool:Draw()
-    fire(b,"OnMouseDown","LeftButton"); fire(b,"OnLeave"); fire(b,"OnClick","LeftButton")
-    assert(#PRESSED==n0,"dragging off cancelled a post")
-    HOVER=tool.list:RowOf("auction:8")
-    HOVER.scripts.OnEnter(HOVER); tool:Draw()
-    HOVER=nil
-    fire(b,"OnMouseDown","LeftButton"); fire(b,"OnClick","LeftButton")
-    assert(#PRESSED==n0+1 and PRESSED[#PRESSED]=="cancel 7" and PRESSED_IN[#PRESSED_IN],"cancel retargeted or not a player press")
-    fire(b,"OnMouseDown","LeftButton")
-    table.remove(LISTINGS,1)
-    fire(b,"OnClick","LeftButton")
-    assert(#PRESSED==n0+1,"disappeared auction cancelled")
+	local b = assert(verb("Cancel auction"))
+	assert(verbs() == "Cancel auction" and #parts() == 0)
+	local get = C_AuctionHouse.GetCancelCost
+	fire(b, "OnMouseDown")
+	C_AuctionHouse.GetCancelCost = function() return 21 end
+	fire(b, "OnClick")
+	assert(#PRESSED == n0, "stale cancellation fee accepted")
+	C_AuctionHouse.GetCancelCost = get; tool:Draw()
+	b = verb("Cancel auction")
+	fire(b, "OnMouseDown"); fire(b, "OnLeave"); fire(b, "OnClick")
+	assert(#PRESSED == n0, "dragging off cancelled a post")
+	HOVER = tool.list:RowOf("auction:8"); tool:Draw()
+	HOVER = nil
+	b = verb("Cancel auction")
+	act(b)
+	assert(#PRESSED == n0 + 1 and PRESSED[#PRESSED] == "cancel 7" and PRESSED_IN[#PRESSED_IN], "cancel retargeted or not a player press")
+	b = verb("Cancel auction")
+	fire(b, "OnMouseDown")
+	table.remove(LISTINGS, 1)
+	fire(b, "OnClick")
+	assert(#PRESSED == n0 + 1, "disappeared auction cancelled")
+	tool:Draw()
+	assert(tool.chosen == nil and not verb("Cancel auction"), "a vanished auction's selection moved to another")
 end
 LISTINGS = nil
 -- Inspection never buys. Only the button on the selected listing commits,
 -- on an ordinary mouse click (and not on a release dragged off the target).
-local function clickOrder(b, dragOff)
-	assert(b and b.action and not b.action.disabled and b:IsVisible(), "no available order button")
-	counterMouseEvent(b,"OnMouseDown")
-	if dragOff then counterMouseEvent(b,"OnLeave") end
-	counterMouseEvent(b,"OnClick")
-end
 LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionID = 501, link = "cinch-monkey", left = 2 },
 	{ each = 110, units = 1, auctionID = 502, link = "cinch-bear", left = 2 }, { each = 130, units = 1, auctionID = 503, link = "cinch-owl", left = 2, mine = true } } }
 tool:Home()
 tool:Push(WC.AuctionBuying.BuyPlace(9999))
-probe("listing:502",true); probe("listing:503",false)
-local beforeGear=#PRESSED
+probe("listing:502", true); probe("listing:503", false)
+local beforeGear = #PRESSED
 click("listing:501")
 click("listing:502")
-out.gear_clicks=#PRESSED-beforeGear
+out.gear_clicks = #PRESSED - beforeGear
 n0 = #PRESSED
-local named
-for _,b in ipairs(REGIONS) do
-	if type(b.action)=="table" and b.action.label=="Buy for 110c" and b:IsVisible() then named=b end
-end
-clickOrder(named,true)
+local named = verb("Buy for 110c")
+fire(named, "OnMouseDown"); fire(named, "OnLeave"); fire(named, "OnClick")
 out.gear_dragged = #PRESSED - n0
-clickOrder(named)
+act(named)
 out.gear_bought = PRESSED[#PRESSED]
 local mine = tool.list:RowOf("listing:503")
 out.mine_inert = ("%s %s"):format(tostring(mine.inert), tostring(mine.hoverLight:IsShown()))
 do
-	LOOK.rows[1].minBid=42
+	LOOK.rows[1].minBid = 42
 	click("listing:501")
 	local coins
-	for _,f in ipairs(REGIONS) do
-		if type(f.cells)=="table" and f.cells[1] and type(f.cells[1].edit)=="table" and f:IsVisible() then coins=f.cells end
+	for _, f in ipairs(REGIONS) do
+		if type(f.cells) == "table" and f.cells[1] and type(f.cells[1].edit) == "table" and f:IsVisible() then coins = f.cells end
 	end
-	assert(coins and coins[3].edit:GetText()=="42","bid not in own gold/silver/copper inputs")
-	local function typeCoin(i,text)
-		local edit=coins[i].edit
-		edit:SetText(text); edit.scripts.OnTextChanged(edit,true); tool:Draw()
-		assert(edit:GetText()==text and edit:IsVisible(),"redraw replaced the entered coin value")
+	assert(coins and coins[3].edit:GetText() == "42", "bid not in own gold/silver/copper inputs")
+	local function typeCoin(i, text)
+		local e = coins[i].edit
+		e:SetText(text); e.scripts.OnTextChanged(e, true); tool:Draw()
+		assert(e:GetText() == text and e:IsVisible(), "redraw replaced the entered coin value")
 	end
-	local function action(label)
-		for _,b in ipairs(REGIONS) do
-			if type(b.action)=="table" and b.action.label==label and b:IsVisible() then return b end
-		end
-	end
-	local before=#PRESSED
-	typeCoin(3,"125")
-	local bad=assert(action("Bid"),"missing invalid bid")
+	local b4 = #PRESSED
+	typeCoin(3, "125")
+	local bad = assert(verb("Bid"), "missing invalid bid")
 	assert(bad.action.disabled and not bad.token)
-	counterMouseEvent(bad,"OnMouseDown");counterMouseEvent(bad,"OnClick"); assert(#PRESSED==before,"invalid copper spent")
-	typeCoin(3,"65"); assert(#PRESSED==before,"editing bid submitted")
-	clickOrder(assert(action("Bid 65c")))
-	assert(#PRESSED==before+1 and PRESSED[#PRESSED]:find("501") and PRESSED_IN[#PRESSED_IN],"bid not tied to exact auction and gesture")
-	typeCoin(2,"1"); assert(action("Buy for 95c") and not action("Bid 165c"),"crossed buyout still called Bid")
+	fire(bad, "OnMouseDown"); fire(bad, "OnClick"); assert(#PRESSED == b4, "invalid copper spent")
+	typeCoin(3, "65"); assert(#PRESSED == b4, "editing bid submitted")
+	act(assert(verb("Bid 65c")))
+	assert(#PRESSED == b4 + 1 and PRESSED[#PRESSED]:find("501") and PRESSED_IN[#PRESSED_IN], "bid not tied to exact auction and gesture")
+	typeCoin(2, "1"); assert(verb("Buy for 95c") and not verb("Bid 165c"), "crossed buyout still called Bid")
+	-- a coin cell's Tab moves to the next, as Blizzard's money input does
+	IsShiftKeyDown = function() return false end
+	local focused
+	coins[2].edit.SetFocus = function(e) focused = e end
+	coins[1].edit.scripts.OnTabPressed(coins[1].edit)
+	assert(focused == coins[2].edit, "Tab did not move to the next coin")
 end
 -- Editing quantity and inspecting the total do not submit a commodity order.
 LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
 tool:Home()
 tool:Push(WC.AuctionBuying.BuyPlace(4234))
 out.buy_clicks = clickEvery()
+tool:Draw()
 n0 = #PRESSED
-clickOrder(tool.detailAction,true)
+local order = verb(tool.verbs and tool.verbs[1] and tool.verbs[1].label or "?")
+assert(order, "no commodity order: " .. verbs())
+fire(order, "OnMouseDown"); fire(order, "OnLeave"); fire(order, "OnClick")
 out.buy_dragged = #PRESSED - n0
-clickOrder(tool.detailAction)
+act(order)
 out.buy_bought = PRESSED[#PRESSED]
 LOOK = nil
--- Mouse actions are named controls, never cloned pad prompts.
-local function down(b) counterMouseEvent(b,"OnMouseDown") end
-local function release(b) counterMouseEvent(b,"OnClick") end
+-- the front: Scan is the header's button, not a row; a release on a row recycled under it is nothing
 tool:Home()
-local before=#PRESSED
+local b4 = #PRESSED
+assert(not tool.list:RowOf("scan"), "Scan is a row with the mouse")
 do
-	local r=tool.list:RowOf("selling")
-	local was=r.entry
-	r.scripts.OnMouseDown(r,"LeftButton")
-	r.entry=tool.list:RowOf("scan").entry
-	r.scripts.OnClick(r,"LeftButton")
-	r.entry=was
-	assert(#PRESSED==before,"recycled row scanned on release")
+	local r = tool.list:RowOf("selling")
+	local was = r.entry
+	r.scripts.OnMouseDown(r, "LeftButton")
+	r.entry = tool.list:RowOf("yours").entry
+	r.scripts.OnClick(r, "LeftButton")
+	r.entry = was
+	assert(#PRESSED == b4 and tool:Top().id == "counter", "a recycled row acted on its release")
 end
-click("scan")
-assert(#PRESSED==before+1 and PRESSED_IN[#PRESSED_IN] and footWords()=="", "scan needs only a row click")
+out.front_head = heads()
+act(verb("Scan"))
+assert(#PRESSED == b4 + 1 and PRESSED_IN[#PRESSED_IN] and #parts() == 0, "scan needs only the header's click")
 click("errands")
-probe("errand:2",true)
-PRESSING=nil
-before=#PRESSED
+probe("errand:2", true)
+PRESSING = nil
+b4 = #PRESSED
 click("errand:2")
-out.errand_review=tool:Top().id
-assert(#PRESSED==before and tool:Top().id=="errands","selecting an errand navigated or spent")
-LOOK={id=4234,commodity=true,rows={{each=179,units=12}}}
+out.errand_review = tool:Top().id
+assert(#PRESSED == b4 and tool:Top().id == "errands", "selecting an errand navigated or spent")
+LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 } } }
 ANSWER_ITEM(4234)
 tool:Draw()
-local function errandButton(label)
-	for _,r in ipairs(REGIONS) do if type(r.action)=="table" and r.action.label==label and r:IsVisible() then return r end end
-	error("no errand action "..label)
-end
-local buyErr=errandButton("Buy")
-down(buyErr);release(buyErr)
-out.errand_by=PRESSING
-assert(#PRESSED==before+1 and PRESSING==2,"buy once with the intended errand")
+local buyErr = assert(verb("Buy"), "no errand Buy: " .. verbs())
+act(buyErr)
+out.errand_by = PRESSING
+assert(#PRESSED == b4 + 1 and PRESSING == 2, "buy once with the intended errand")
 tool:Home()
 click("errands")
-LOOK, NOLOOKS, LOOKING=nil,true,nil
-before=#PRESSED
+LOOK, NOLOOKS, LOOKING = nil, true, nil
+b4 = #PRESSED
 local savedItemCount = C_Item.GetItemCount
 C_Item.GetItemCount = function(id) return id == 2318 and 10 or 0 end
 click("errand:4")
-assert(LOOKING and #PRESSED==before, "cold post must read, not post")
-NOLOOKS=nil
+assert(LOOKING and #PRESSED == b4, "cold post must read, not post")
+NOLOOKS = nil
 LOOK_ANSWER()
 tool:Draw()
-local post=errandButton("Post")
-down(post);POST_FEE=24;release(post)
-assert(#PRESSED==before,"changed deposit submitted")
-tool:Draw();post=errandButton("Post")
-down(post);release(post)
-assert(#PRESSED==before+1 and PRESSED[#PRESSED]=="L2318:3:100:2" and PRESSING==4,"one click on the repriced post")
+local post4 = assert(verb("Post"), "no errand Post: " .. verbs())
+fire(post4, "OnMouseDown"); POST_FEE = 24; fire(post4, "OnClick")
+assert(#PRESSED == b4, "changed deposit submitted")
+tool:Draw()
+act(verb("Post"))
+assert(#PRESSED == b4 + 1 and PRESSED[#PRESSED] == "L2318:3:100:2" and PRESSING == 4, "one click on the repriced post")
 C_Item.GetItemCount = savedItemCount
 -- A custom errand has no unrestricted item order. Its existing macro is armed
 -- only on the matching physical release, never when the row or button appears.
 do
-	local e=WC.Errands.Get(2)
-	local saved=e.press
-	e.press={label="Fixture errand",macro="/run fixture_only()"}
+	local e = WC.Errands.Get(2)
+	local saved = e.press
+	e.press = { label = "Fixture errand", macro = "/run fixture_only()" }
 	tool:Draw()
 	click("errand:2")
-	local surface
-	for _,r in ipairs(REGIONS) do if r:IsVisible() and type(r.action)=="table" and r.action.errandMacro then surface=r.surface end end
-	assert(surface and not surface:GetAttribute("macrotext1") and tool:Top().id=="errands")
-	-- Mock frames do not resolve anchors: supply the two visible rectangles.
-	surface.scroll.GetRect=function() return 10,20,180,150 end
-	surface.marker.GetRect=function() return 18,50,145,28 end
-	surface:Position()
-	local pre,post=surface.scripts.PreClick,surface.scripts.PostClick
-	down(surface.marker)
-	e.press.macro="/run changed_fixture_only()"
-	pre(surface,"LeftButton")
-	assert(not surface:GetAttribute("macrotext1"),"a different errand instruction was armed")
+	local marker = verb("Fixture errand")
+	local surface = marker and marker.surface
+	assert(surface and not surface:GetAttribute("macrotext1") and tool:Top().id == "errands", "no secure surface for the errand's macro: " .. verbs())
+	local pre, postClick = surface.scripts.PreClick, surface.scripts.PostClick
+	fire(surface, "OnMouseDown")
+	e.press.macro = "/run changed_fixture_only()"
+	pre(surface, "LeftButton")
+	assert(not surface:GetAttribute("macrotext1"), "a different errand instruction was armed")
 	tool:Draw()
-	down(surface.marker); pre(surface,"LeftButton")
-	assert(surface:GetAttribute("macrotext1")==e.press.macro and PRESSING==2)
-	post(surface)
+	fire(surface, "OnMouseDown"); pre(surface, "LeftButton")
+	assert(surface:GetAttribute("macrotext1") == e.press.macro and PRESSING == 2)
+	postClick(surface)
 	assert(not surface:GetAttribute("macrotext1"))
-	e.press=saved
+	e.press = saved
 end
 GetTime = realTime
 WC.Mouse = function() return false end
@@ -3126,9 +3147,9 @@ def main():
     lua.execute(bonuses.group(0) + " WC.Market.Bonuses = bonusesOf")
     lua.execute("WC.Market.Version = function(link) return WC.Market.Bonuses(link) or '' end")
     for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
-                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "Typing.lua"),
+                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"), os.path.join(CORE, "Typing.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
-                 os.path.join(BAGS, "CounterMouse.lua"), os.path.join(BAGS, "AuctionCounter.lua")):
+                 os.path.join(BAGS, "AuctionCounter.lua")):
         lua.execute(open(path, encoding="utf-8").read())
     # Register the two service indicators (as Market.lua and Mail.lua do in game) so every FIT check
     # and band check exercises Counter's header with both indicators present
@@ -3401,7 +3422,7 @@ def main():
     want("at full the tone covers the whole row, top to foot", o["hold_solid"], "whole")
     want("at full the lamp is its two lines alone", o["hold_lamp"], "false 4 4")
     want("full swells: from the steady tone to a third over it and back", o["hold_swell"], "1.00 1.30 1.15 1.00")
-    want("a buy sent: its key's word stays, dim, a prompt and no button", o["sent_prompt"], "Buy dim shown")
+    want("a buy sent: its key's word stays, dim", o["sent_prompt"], "Buy dim")
     want("a buy sent: its row waits", o["sent_light"], "waiting")
     want("a buy answered: its row lands, one flash", o["bought_light"], "landed moving still")
 
@@ -3411,24 +3432,30 @@ def main():
     want("a kind's items, by name", o["shelf_items"], "item:4234,item:2318")
     want("the lit search row's item is in the panel", o["shelf_tip"], "item:4234")
     want("a place with a panel floats no tooltip", o["shelf_floats"], "hidden")
-    want("with the mouse, the hovered row's item is in the panel", o["hover_tip"], "item:2318")
-    want("with the mouse, the pointer gone: the lit row's item again", o["left_tip"], "item:4234")
+    want("with the mouse, hover leaves the panel be; a click selects a shelf's item and the panel shows it; Open first; a double-click goes in",
+         o["hover_tip"], "true item:2318 Open true nil")
+    want("with the mouse, the pointer gone: the selection's item still", o["left_tip"], "item:2318")
     want("a class of one kind opens as its items, gear on what this character can use", o["shelf_one"], "item:9999")
     want("with the mouse, a door clicked is entered", mo["door"], "selling")
     want("with the mouse, no click on a Sell row posts", mo["sell_clicks"], 0)
-    want("with the mouse, a click opens the exact item order", mo["sell_chosen"], "sell:2318")
+    want("with the mouse, a click selects a kind, lit, its verbs Open and Hold back", mo["sell_chosen"], "selling sell:2318 Open|Hold back")
+    want("a double-click goes into the kind's form", mo["sell_double"], "sell:2318")
+    want("Open goes into the kind's form", mo["sell_open"], "sell:2318")
     want("the local Post button submits the prepared item", mo["sell_posted"], "post 2318")
     want("with the mouse, the coin cell wheel changes its own value", mo["price_stepped"], True)
-    want("with the mouse, the reason reads the row under the pointer", mo["hover_panel"], "sell:3820 sell:2318")
-    want("with the mouse, the reason reads the chosen row as the pointer leaves", mo["left_panel"], "sell:2318")
-    want("the stock row opens its own form", mo["menu_opened"], "sell:4234")
+    want("with the mouse, the panel reads the selection, never the row under the pointer", mo["hover_panel"], "sell:2318 sell:2318")
+    want("with the mouse, the panel reads the selection as the pointer leaves", mo["left_panel"], "sell:2318")
+    want("a kind selected: its verbs", mo["menu_opened"], "selling Open|Hold back")
+    want("a kind's right click: the same verbs", mo["stock_menu"], "Open|Hold back")
     want("the item form can hold its stock back", mo["held_back_up"], "hold")
     want("a shift-click puts the row's link in the open chat box, choosing nothing", mo["shift_click"], "|Hitem:2318:0|h[Light Leather]|h sell:4234")
-    want("a shift-click with no chat box open puts nothing in and chooses the row", mo["shift_no_box"], "1 sell:2318")
+    want("a shift-click with no chat box open puts nothing in and selects the row", mo["shift_no_box"], "1 sell:2318")
     want("with no shift a link goes nowhere", mo["plain_link"], "false 1")
     want("an item's ID shift-clicked goes in as the game's link for it", mo["item_link"], "|Hitem:2318|h[Light Leather]|h")
     want("a version's item string shift-clicked goes in as its link", mo["version_link"], "|Hitem:9999::1003|h[Bandit Cinch]|h")
-    want("the reason reads the row a scroll dealt under a still pointer, none once it is off", mo["rehover"], "sell:3820 nil")
+    want("a scroll dealing another row under a still pointer leaves the panel the selection's", mo["rehover"], "sell:2318")
+    want("Posts' header: Refresh", mo["yours_head"], "Refresh")
+    want("the Counter's header: Scan", mo["front_head"], "Scan")
     want("with the mouse, no click on a listing of yours cancels", mo["yours_clicks"], 0)
     want("with the mouse, no click on a listing buys", mo["gear_clicks"], 0)
     want("drag-off a listing's Buy spends nothing", mo["gear_dragged"], 0)
@@ -3508,11 +3535,11 @@ def main():
          o["panel_layout"], "held")
     want("the walk met an item whole, one scrolled and a panel with no room for one", o["panel_layout_seen"], "true true true")
     want("a scrolled item's place is its own: the next item begins at its top", o["item_scroll_next"], "true then 0")
-    want("the pointer on the item's area keeps the hovered row's item; gone from it, none", o["hover_area"], "item:2318=item:2318 item:2318 nil nil")
+    want("no row is hovered as the page knows it (the pointer only lights a row)", o["hover_area"], "nil")
     want("the item block laid again: nothing of the last lay stays", o["tip_relaid"], "clean")
     want("another panel laid after the item's: nothing of its block stays", o["tip_left_behind"], "clean")
-    want("a posted row is dim and skipped; hovered with mouse its item shows in panel, no tooltip floating",
-         (o["posted_skipped"], o["posted_item"], o["posted_floats"]), (True, "item:2318", "hidden"))
+    want("a posted row is dim and skipped; hovered with the mouse the panel stays the selection's, no tooltip floating",
+         (o["posted_skipped"], o["posted_item"], o["posted_floats"]), (True, True, "hidden"))
     want("answers joined mid-sort: the sort begun again, never finished over changed items", o["join_mid_sort"], "under way, sorted 1 times")
     want("a bid-only auction's Bid page: the bid from the least the house takes, then the bid", o["bid_page"], "amount=50c,place=50c")
     want("the bid is held", o["bid_button"], "WCToolHoldCounter")

@@ -18,9 +18,9 @@ for i=1,100 do
     for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
     local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
 end
--- the lamp (b.isLit) is the controller's cursor or the record the mouse last hovered (its preview's);
--- every row has the faint hover light (Style.RowHover) (the player, 2026-12-08: hover previews, a
--- click goes in)
+-- the lamp (b.isLit) is the controller's cursor or the thing the mouse selected (its preview's); every
+-- row has the faint hover light (Style.RowHover) (the player, 2026-12-08: a thing is selected by a
+-- click and stays lit, hover lights faintly; Open or a double-click goes in; a place is a door)
 local function expect(stop)
     for i,b in pairs(u.painted) do
         assert(b.isLit == (i == stop), ("unexpected lamp at %d, wanted %s"):format(i,tostring(stop)))
@@ -39,12 +39,17 @@ for i,r in pairs(u.painted) do if u.selects(r.item) and r.item.go then recs[#rec
 table.sort(recs,function(x,y) return x.stop<y.stop end)
 assert(#recs>=2, "fewer than two record rows")
 local rec,other=recs[1],recs[2]
--- hover on a record previews it; leaving the list keeps it, so the preview's tools can be reached
-enter(rec); expect(rec.stop); local first=u.previewSubject
-enter(other); rec:GetScript("OnLeave")(rec); expect(other.stop)
-assert(u.previewSubject~=first or first==nil, "hover did not move the preview")
-leave(other); expect(other.stop)
-C.BookRedraw(); expect(other.stop); assert(u.sel==0, "the mouse's preview moved the pad cursor")
+-- hover never selects nor moves the preview
+local idle=u.previewSubject
+enter(rec); expect(nil); assert(u.previewSubject==idle, "hover moved the preview")
+leave(rec)
+-- a click selects a thing: it stays lit while the pointer is elsewhere, the preview follows it
+click(rec); expect(rec.stop); local first=u.previewSubject
+enter(other); expect(rec.stop); assert(u.previewSubject==first, "hover moved the selection's preview")
+leave(other); expect(rec.stop)
+click(other); expect(other.stop)
+assert(not other.chev:IsShown(), "a thing shows a door's chevron")
+C.BookRedraw(); expect(other.stop); assert(u.sel==0, "the mouse's selection moved the pad cursor")
 if u.most()>0 then
     u.setScroll(u.most()); local scroll=u.vscroll
     C.BookRedraw(); assert(u.vscroll==scroll, "mouse redraw snapped to a cursor")
@@ -52,11 +57,14 @@ if u.most()>0 then
 end
 MOUSE=false; C.BookRedraw(); expect(2); assert(u.sel==2)
 MOUSE=true; C.BookRedraw(); expect(other.stop)
--- one click on a record opens it
+-- a click on a thing never opens it; a double-click on the one selected does
 local depth=C.BookNav:Depth()
 rec=u.painted[rec.stop]
 click(rec)
-assert(C.BookNav:Depth()==depth+1, "a click on a record did not open it")
+assert(C.BookNav:Depth()==depth, "a click on a thing opened it")
+expect(rec.stop)
+rec:GetScript("OnDoubleClick")(rec,"LeftButton")
+assert(C.BookNav:Depth()==depth+1, "a double-click on the selected thing did not open it")
 u.pop(); C.BookRedraw()
 MOUSE=true; C.BookMode(#C.BookModes); C.BookRedraw(); expect(nil)
 local field,tile
@@ -82,4 +90,4 @@ local dest=tile.item.go
 tile:GetScript("OnClick")(tile,"LeftButton")
 assert(C.BookNav:Top().place.id==dest.id,"click did not open pointed destination")
 """)
-    print("Compendium rows: hover light, hover previews and is kept, click opens, pad, field, tile door, redraw and scroll passed.")
+    print("Compendium rows: hover light alone, a click selects and stays lit, double-click opens, pad, field, tile door, redraw and scroll passed.")

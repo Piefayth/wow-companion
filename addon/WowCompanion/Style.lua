@@ -1507,7 +1507,7 @@ end
 -- function (applyRowDim) applies and removes it for every element a row has. A run's label is no
 -- band and no stop: its words in small gold capitals
 -- on a thin vine across the list, room above it, starting on the rows' icons' line.
--- WC.Style.List(content, onChoose, onOpen, onMenu, onHover). A list of any length is whole: list:Lay(entries,
+-- WC.Style.List(content, onChoose, onOpen, onMenu). A list of any length is whole: list:Lay(entries,
 -- y, gap, indent, inline, fill) lays every entry as numbers from y down (each its height from its words
 -- at the list's width, list.tops[i] and list.labelTops[i] its row's and its label's { y, h }; indent in
 -- from the left: room for a spine; inline: the detail on the name's line, as an entry's own inline
@@ -1529,10 +1529,11 @@ end
 -- row:SetHold(hold, wait, landedAt) the hold on it and its answer (Style.Charge);
 -- row.entry what the callbacks are given. list.painted[i] is entry i's row while it is painted,
 -- list:RowOf(key) the painted row of the entry with that key. onChoose(entry) is the row being chosen:
--- as the cursor arrives or, with the mouse, at a click (as Blizzard's lists select). With the mouse
--- the pointer over a row is onHover(entry), and onHover(nil) as it leaves (a page's preview of it); a
--- left click chooses, then onOpen(entry) (a level or a door it opens: navigation, never a press, which
--- is the window's foot's); a right click chooses, then onMenu(entry) (triangle's). An entry's label is a
+-- as the cursor arrives or, with the mouse, at a click (as Blizzard's lists select; the pointer over a
+-- row only lights it faintly). A left click chooses, then onOpen(entry) (a door it opens, a field's own
+-- control: never a press); a right click chooses, then onMenu(entry); the second click of a double-click
+-- is list.onDouble(entry). A click acts only on the entry, and the list.clickContext() and the terms
+-- (entry.mouseToken), its press began on. An entry's label is a
 -- label over it (never a stop, never opened or closed: the player, 2026-12-04, a group is never a row).
 local PAD, GAP, INSET = 8, 2, 12 -- the words' inset top and bottom, between the lines, from the left
 local ICON = 24 -- a row's icon
@@ -1559,8 +1560,7 @@ end
 --   landed    the page says it came: one flash that fades
 -- A refusal is the row at rest again, its words the page's. Low in strength: at twice this the wash
 -- was a khaki slab under the name (measured on a test frame).
--- Style.Charge(owner, onState, button) -> charge. owner: a row (its lamp's lines carry it) or, button,
--- a button of ours (Style.ButtonLook: its own face is lit, ChargeFace; the window's foot buttons, held with the mouse). onState(state): the
+-- Style.Charge(owner, onState) -> charge. owner: a row (its lamp's lines carry it). onState(state): the
 -- state as it changes (nil at rest), for the owner's own words. charge:Set(hold, wait, landedAt):
 -- hold = { at, need, upAt, done, ready } (GetTime's; upAt once let go, done when it had lasted; ready,
 -- optional, fn() -> whether what it acts on takes it now: held its time, a hold is "full" only once
@@ -1571,7 +1571,7 @@ local CHARGE = { wash = { 0.13, 0.092, 0.02 }, gold = { 1, 0.8, 0.32 }, glint = 
 	-- held its time: one even tone from end to end, come to by a swell (a third over it, 0.12 s up, 0.28 down)
 	steady = { 0.19, 0.14, 0.035 }, swell = 0.3, rise = 0.12, fall = 0.28 }
 Style.CHARGE_WHITE = { 1, 0.97, 0.9 } -- a name at full and landed: gold to near white
-Style.RELEASE = "Release" -- what a hold held its time says where its key is said: the legend, the foot's button (never on its row: "It should not use words", the player, 2026-12-06)
+Style.RELEASE = "Release" -- what a hold held its time says where its key is said: the legend (never on its row: "It should not use words", the player, 2026-12-06)
 -- a hold held its time and what it acts on ready for it: it may be let go
 function Style.Held(hold, now)
 	return now - hold.at >= hold.need and (hold.ready == nil or hold.ready() == true)
@@ -1586,44 +1586,40 @@ chargeDriver:SetScript("OnUpdate", function(self)
 	end
 	if not any then self:Hide() end
 end)
-function Style.Charge(owner, onState, button)
+function Style.Charge(owner, onState)
 	local charge, art = {}, nil
 	local function build()
 		art = { glints = {} }
-		if not button then
-			art.wash = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
-			art.front = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
-			art.even = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
-			for _, t in ipairs({ art.wash, art.front, art.even }) do
-				t:SetColorTexture(1, 1, 1, 1)
-				t:SetBlendMode("ADD")
-			end
-			-- the whole row, edge to edge and end to end: set in from its top and foot, the stone
-			-- showed between the tone and the row's lines, and as a notch where the lines fade at
-			-- the row's ends (the player, of the confirmed state on a capture, 2026-12-06)
-			art.wash:SetPoint("TOPLEFT")
-			art.wash:SetPoint("BOTTOMLEFT")
-			-- (inside its container's side lines, as a row's band is: over them it lit them)
-			art.even:SetPoint("TOPLEFT", 1, 0)
-			art.even:SetPoint("BOTTOMRIGHT", -1, 0)
-			art.gold, art.flash = Style.Lamp(owner, 6), Style.Lamp(owner, 7)
-			for _, t in ipairs({ art.gold, art.flash }) do t:SetVertexColor(unpack(CHARGE.gold)) end
-			for i = 1, 2 do
-				local g = owner:CreateTexture(nil, "ARTWORK")
-				g:SetColorTexture(1, 1, 1, 1)
-				g:SetBlendMode("ADD")
-				g:SetWidth(CHARGE.glintW)
-				g:SetGradient("HORIZONTAL", CreateColor(CHARGE.glint[1], CHARGE.glint[2], CHARGE.glint[3], 0),
-					CreateColor(CHARGE.glint[1], CHARGE.glint[2], CHARGE.glint[3], 0.9))
-				art.glints[i] = g
-			end
+		art.wash = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
+		art.front = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
+		art.even = owner:CreateTexture(nil, "BACKGROUND", nil, 4)
+		for _, t in ipairs({ art.wash, art.front, art.even }) do
+			t:SetColorTexture(1, 1, 1, 1)
+			t:SetBlendMode("ADD")
+		end
+		-- the whole row, edge to edge and end to end: set in from its top and foot, the stone
+		-- showed between the tone and the row's lines, and as a notch where the lines fade at
+		-- the row's ends (the player, of the confirmed state on a capture, 2026-12-06)
+		art.wash:SetPoint("TOPLEFT")
+		art.wash:SetPoint("BOTTOMLEFT")
+		-- (inside its container's side lines, as a row's band is: over them it lit them)
+		art.even:SetPoint("TOPLEFT", 1, 0)
+		art.even:SetPoint("BOTTOMRIGHT", -1, 0)
+		art.gold, art.flash = Style.Lamp(owner, 6), Style.Lamp(owner, 7)
+		for _, t in ipairs({ art.gold, art.flash }) do t:SetVertexColor(unpack(CHARGE.gold)) end
+		for i = 1, 2 do
+			local g = owner:CreateTexture(nil, "ARTWORK")
+			g:SetColorTexture(1, 1, 1, 1)
+			g:SetBlendMode("ADD")
+			g:SetWidth(CHARGE.glintW)
+			g:SetGradient("HORIZONTAL", CreateColor(CHARGE.glint[1], CHARGE.glint[2], CHARGE.glint[3], 0),
+				CreateColor(CHARGE.glint[1], CHARGE.glint[2], CHARGE.glint[3], 0.9))
+			art.glints[i] = g
 		end
 	end
 	-- the light as far as p of the owner, at strength k
 	local function light(p, k)
 		local r, g, b = unpack(CHARGE.wash)
-		-- a button's light is its own face lit (Style.ButtonLook's ChargeFace), never a box over it
-		if button then return owner:ChargeFace(p, r * k, g * k, b * k) end
 		local w = owner:GetWidth() * p
 		art.front:ClearAllPoints()
 		if w > CHARGE.soft then
@@ -1675,45 +1671,39 @@ function Style.Charge(owner, onState, button)
 		if not art then return false end
 		local holding = state == "holding" or state == "unwind"
 		local full = state == "full"
-		if holding then light(k, 1) elseif not (full and button) then light(0, 1) end
-		if art.wash and not holding then art.wash:Hide() end
+		if holding then light(k, 1) else light(0, 1) end
+		if not holding then art.wash:Hide() end
 		-- held its time: the spreading light is one even tone from end to end, come to by a swell
 		-- (the player's pick of three arrivals, 2026-12-06: "C good"; a blink of the whole row, a
 		-- crest rolling back and one running the lines were the others)
 		if full then
 			local lit = self:Swell(k)
-			if button then
-				owner:ChargeFace(1, CHARGE.steady[1] * lit, CHARGE.steady[2] * lit, CHARGE.steady[3] * lit)
-			else
-				art.even:SetVertexColor(CHARGE.steady[1] * lit, CHARGE.steady[2] * lit, CHARGE.steady[3] * lit, 1)
-			end
+			art.even:SetVertexColor(CHARGE.steady[1] * lit, CHARGE.steady[2] * lit, CHARGE.steady[3] * lit, 1)
 		end
-		if art.even then art.even:SetShown(full) end
-		if not button then
-			-- the row's own lines as the charge left them: no line added or brightened at full ("lose
-			-- the thin bright extra borders in the confirmed state", the player)
-			-- the lines' warmth while it is held goes as the tone arrives (left on, the lines stood
-			-- brighter at the row's middle than at rest: lines added, on a capture)
-			local warm = holding and 0.6 * k * k or full and 0.6 * (1 - math.min(1, k / CHARGE.rise)) or 0
-			art.gold:SetShown(warm > 0)
-			art.gold:SetAlpha(warm)
-			art.flash:SetShown(state == "landed" and k < 1)
-			if state == "landed" then art.flash:SetAlpha(math.max(0, 1 - k)) end
-			local across = owner:GetWidth() + CHARGE.glintW
-			for i, g in ipairs(art.glints) do
-				g:SetShown(state == "waiting")
-				if state == "waiting" then
-					-- within the owner from end to end: it comes in at the left and goes out at the right
-					-- on the lamp's lines' own pixels, inside the row's container's side lines
-					local hair = Style.Snap(owner, Style.HAIR)
-					local line, lift = lampLines(owner)
-					local x = k * across - CHARGE.glintW
-					local from, to = math.max(hair, x), math.min(owner:GetWidth() - hair, x + CHARGE.glintW)
-					g:SetHeight(line)
-					g:ClearAllPoints()
-					g:SetPoint(i == 1 and "TOPLEFT" or "BOTTOMLEFT", owner, i == 1 and "TOPLEFT" or "BOTTOMLEFT", from, i == 1 and 0 or lift)
-					g:SetWidth(math.max(0.01, to - from))
-				end
+		art.even:SetShown(full)
+		-- the row's own lines as the charge left them: no line added or brightened at full ("lose
+		-- the thin bright extra borders in the confirmed state", the player)
+		-- the lines' warmth while it is held goes as the tone arrives (left on, the lines stood
+		-- brighter at the row's middle than at rest: lines added, on a capture)
+		local warm = holding and 0.6 * k * k or full and 0.6 * (1 - math.min(1, k / CHARGE.rise)) or 0
+		art.gold:SetShown(warm > 0)
+		art.gold:SetAlpha(warm)
+		art.flash:SetShown(state == "landed" and k < 1)
+		if state == "landed" then art.flash:SetAlpha(math.max(0, 1 - k)) end
+		local across = owner:GetWidth() + CHARGE.glintW
+		for i, g in ipairs(art.glints) do
+			g:SetShown(state == "waiting")
+			if state == "waiting" then
+				-- within the owner from end to end: it comes in at the left and goes out at the right
+				-- on the lamp's lines' own pixels, inside the row's container's side lines
+				local hair = Style.Snap(owner, Style.HAIR)
+				local line, lift = lampLines(owner)
+				local x = k * across - CHARGE.glintW
+				local from, to = math.max(hair, x), math.min(owner:GetWidth() - hair, x + CHARGE.glintW)
+				g:SetHeight(line)
+				g:ClearAllPoints()
+				g:SetPoint(i == 1 and "TOPLEFT" or "BOTTOMLEFT", owner, i == 1 and "TOPLEFT" or "BOTTOMLEFT", from, i == 1 and 0 or lift)
+				g:SetWidth(math.max(0.01, to - from))
 			end
 		end
 		if state ~= self.state then
@@ -2390,7 +2380,7 @@ local function applyRowDim(row)
 	end
 end
 
-function Style.List(content, onChoose, onOpen, onMenu, onHover)
+function Style.List(content, onChoose, onOpen, onMenu)
 	local list = { rows = {}, painted = {}, pool = {}, tops = {}, labelTops = {}, runs = {} }
 	-- One cursor (the Counter tab's critique, 2026-12-04: a cancel then a cross cancelled another
 	-- auction): what is chosen survives by position. list:Pick(keys, key, usable) -> the index of
@@ -2750,11 +2740,7 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			else forget(b) end
 		end)
 		row:HookScript("OnHide",forget)
-		row:SetScript("OnEnter", function(b)
-			if not b.entry or not WC.Mouse() then return end
-			if onHover then onHover(b.entry) end
-		end)
-		row:SetScript("OnLeave", function(b) forget(b); if WC.Mouse() and onHover then onHover(nil) end end)
+		row:SetScript("OnLeave", forget)
 		row:SetScript("OnClick", function(b, button)
 			local item = b.entry
 			if not item then return end
@@ -2776,6 +2762,10 @@ function Style.List(content, onChoose, onOpen, onMenu, onHover)
 			elseif onOpen then
 				onOpen(item)
 			end
+		end)
+		-- the second click of a double-click (the game's, in place of OnClick): list.onDouble(item)
+		row:SetScript("OnDoubleClick", function(b, button)
+			if button == "LeftButton" and b.entry and list.onDouble and not (b.inert or b.dim) then list.onDouble(b.entry) end
 		end)
 		list.rows[#list.rows + 1] = row
 		return row
@@ -3157,10 +3147,8 @@ function Style.Button(parent)
 end
 -- Our button's look and manners on any button b (the window's foot's are secure ones, made before
 -- the window): Style.Button's. b:SetLabel(text, also): as wide as its word, or as the wider of its
--- word and `also`, a word it changes to (a held button says Release at full: "a button can't change
--- size when the text changes", the player, 2026-12-06). b:ChargeFace(p, r, g, b): the light a hold
--- fills it with (Style.Charge), its own face lit, p of that colour (0 none): the face's shape
--- inside the rim and its cut corners (Button-Charge), never a box over it.
+-- word and `also`, a word it changes to (Show heat, Hide heat: "a button can't change
+-- size when the text changes", the player, 2026-12-06).
 function Style.ButtonLook(b)
 	b:SetSize(128, 28)
 	local parts = {}
@@ -3210,36 +3198,6 @@ function Style.ButtonLook(b)
 		end
 		self:SetText(text)
 		self:SetWidth(math.max(wide, word:GetStringWidth()) + 2 * 16 + 16)
-	end
-	-- the face's light: the charge's three pieces, laid as the button's own are. The whole face
-	-- brightens as the hold goes on, p of the colour given: lit from its left as far as p, it ended
-	-- in a straight edge across the face (seen on a capture: the one line of it that was no part
-	-- of the button)
-	local light
-	function b:ChargeFace(p, red, green, blue)
-		if not light then
-			if p <= 0 then return end
-			light = {}
-			for i, cut in ipairs(BUTTON_SLICES) do
-				local t = b:CreateTexture(nil, "ARTWORK")
-				t:SetTexture(ART .. "Button-Charge-" .. BUTTON_VERSION)
-				t:SetTexCoord(cut[1] / 160, cut[2] / 160, 0, 1)
-				t:SetBlendMode("ADD")
-				t:SetPoint("TOP", 0, 4)
-				t:SetPoint("BOTTOM", 0, -4)
-				light[i] = t
-			end
-			light[1]:SetWidth(28)
-			light[1]:SetPoint("LEFT", -16, 0)
-			light[3]:SetWidth(28)
-			light[3]:SetPoint("RIGHT", 16, 0)
-			light[2]:SetPoint("LEFT", light[1], "RIGHT")
-			light[2]:SetPoint("RIGHT", light[3], "LEFT")
-		end
-		for _, t in ipairs(light) do
-			t:SetShown(p > 0)
-			t:SetVertexColor(red * p, green * p, blue * p, 1)
-		end
 	end
 	paint()
 	return b

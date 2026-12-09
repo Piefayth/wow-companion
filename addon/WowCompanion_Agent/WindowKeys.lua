@@ -17,9 +17,8 @@
 --                                  Compendium's Map), never a drawer
 --   pad.stick()                    R3, the right stick's click (the map's zoom mode)
 --   pad.prompts()                  the legend's { { key, words, hold }, ... } for the page's own
---                                  keys; `shown` on one whose mouse form is on the page already;
---                                  `cant` on one whose press cannot act now (its words why, dim):
---                                  no key clicks it, the foot's button for it cannot be clicked
+--                                  keys; `cant` on one whose press cannot act now (its words
+--                                  why, dim)
 
 --   pad.circle                     circle, while the page sets it (a mode of the page's
 --                                  to leave); unset, circle is Blizzard's close
@@ -28,11 +27,11 @@
 --                                  unset, cross is Blizzard's press of the button under its cursor
 -- L1 and R1 also pick a conversation with the talk button, so a tab changes on
 -- their release, and only when no other button (minus too) was down in the hold.
--- With the keyboard and mouse (WC.Mouse()) no key is bound: every key the legend
--- would say is a button in the window's foot clicking what the key clicks (the
--- foot, below), the tabs, the views and the rows are clicked, the chat scrolled
--- with the wheel, a right click is triangle (WC.Window.Menu), and Tab (Shift+Tab
--- back) is the d-pad's left and right while the pointer is over the window (below).
+-- With the keyboard and mouse (WC.Mouse()) no key is bound and no pad key is said:
+-- the tabs, the views and the rows are clicked, each page's own verbs are its
+-- buttons (a tool page's: ToolMouse.lua), the chat scrolled with the wheel, a right
+-- click on the chat is triangle (WC.Window.Menu); the window's foot holds only the
+-- companion's offered press (below). Tab stays the game's.
 
 local SCROLL_SPEED, SCROLL_TAP = 700, 24 -- pixels a second held, and at the press
 local MOVE_WAIT, MOVE_EVERY = 0.3, 0.05 -- a held move: seconds to its first repeat, then between
@@ -59,7 +58,7 @@ end
 local chat = { pad = {
 	step = WC.Window.StepConversation,
 	-- the conversations are clicked in the band with the mouse
-	prompts = function() return { { "DIRPADHORIZONTAL", "Conversation", shown = true } } end,
+	prompts = function() return { { "DIRPADHORIZONTAL", "Conversation" } } end,
 	scroll = function(pixels)
 		local s = window().messages.scroll
 		s:SetVerticalScroll(math.max(0, math.min(s:GetVerticalScrollRange(), s:GetVerticalScroll() + pixels)))
@@ -386,236 +385,70 @@ keys:SetScript("OnEvent", function(_, event)
 	for _, k in ipairs(FIGHT_KEYS) do SetOverrideBindingClick(w, true, k[1], k[2]) end
 end)
 
--- Tab over the window, with the keyboard and mouse: the page's next view (the
--- Chat tab's next conversation), Shift+Tab the one before, bound while the
--- pointer is over the window and out of a fight. Anywhere else, and in a fight,
--- Tab is the game's own (targeting). The request box takes Tab itself while it
--- has the keyboard (Window.lua).
-local tabKeys = CreateFrame("Frame")
-local tabBound, sinceCheck = false, 0
-local function bindTab(on)
-	if on == tabBound or InCombatLockdown() then return end
-	tabBound = on
-	ClearOverrideBindings(tabKeys)
-	if on then
-		SetOverrideBindingClick(tabKeys, true, "TAB", "WCWindowViewNext")
-		SetOverrideBindingClick(tabKeys, true, "SHIFT-TAB", "WCWindowViewPrev")
-	end
-end
-tabKeys:SetScript("OnUpdate", WC.Perf.Wrap("Window tab keys", function(_, elapsed)
-	sinceCheck = sinceCheck + elapsed
-	if sinceCheck < 0.1 then return end
-	sinceCheck = 0
-	local w = window()
-	local pad = currentPad()
-	bindTab(WC.Mouse() and w and w:IsShown() and w:IsMouseOver() and pad and pad.step and true or false)
-end))
-tabKeys:RegisterEvent("PLAYER_REGEN_DISABLED")
-tabKeys:SetScript("OnEvent", function()
-	ClearOverrideBindings(tabKeys)
-	tabBound = false
-end)
-
 WC.Module("WindowKeys"):On("INPUT_MODE", function()
 	for _, g in ipairs(glyphs) do g:SetAlpha(glyphAlpha()) end
-	-- Tab given back at once as the mouse goes (a mouse preview ending, Engine.lua: the controller's
-	-- hidden pointer may still rest on the window), not at the next check; in a fight
-	-- PLAYER_REGEN_DISABLED has already cleared it
-	if not WC.Mouse() then bindTab(false) end
 end)
 
 -- the legend's prompts ({ key, words, hold }, Style.Legend) for what these keys do on the page in
--- view, each with the button its key clicks (keyMap's: `button`, what the foot clicks with the mouse)
+-- view; none with the mouse, whose pages are clicked (no pad key is turned into a button)
 function WC.Window.KeyPrompts(w)
 	local out = {}
+	if WC.Mouse() then return out end
 	local shown = page(w)
-	-- A page with direct mouse rows supplies its own commands, not cloned pad keys.
-	if shown and shown.mouseRows and WC.Mouse() then return out end
 	local pad = shown and shown.pad
 	-- the chat's scroll is the mouse wheel's
-	if pad and pad.scroll then out[#out + 1] = { "DIRPADVERTICAL", "Scroll", shown = true } end
+	if pad and pad.scroll then out[#out + 1] = { "DIRPADVERTICAL", "Scroll" } end
 	local label = pad and pad.squareLabel and pad.squareLabel()
 	if label then out[#out + 1] = { "PAD3", label } end
 	local menu = pad and pad.menu and pad.menu()
 	if menu and #menu > 0 then out[#out + 1] = { "PAD4", "Menu" } end
 	for _, p in ipairs(pad and pad.prompts and pad.prompts() or {}) do out[#out + 1] = p end
-	local map = keyMap(pad)
-	for _, p in ipairs(out) do
-		if not p.cant then p.button = p.button or map[p[1]] end
-	end
 	return out
 end
 
 -- a page's right click (a list's row, Style.List's onMenu): triangle, as the window opens it
 WC.Module("WindowMenu"):On("PAGE_MENU", function() WC.Window.Menu() end)
 
--- The foot: with the keyboard and mouse the legend's keys are buttons hanging under the window
--- (Window.lua's Foot), each clicking what its key clicks: every prompt with a button and no mouse
--- form on the page already (`shown`), in the legend's order from the right. A press is a secure
--- button of ours, so what the game takes only from a hardware press (posting, buying, the offer's
--- macro) is the click itself: its macro is /click of the key's button on the edge that button acts
--- on (a secure one's SecureActionButton_ShouldUseOnKeyDown; ours that are not secure act on the
--- down edge, AnyDown, whatever the CVar), run as the left mouse button comes up, as Blizzard's
--- buttons act. A press that must be held is held on its button: the key's button goes down with the
--- mouse button (the hold's clock) and is let go with it, the foot button drawing the hold as its row
--- does (Style.Charge, from LEGEND_HOLD's record). A press that cannot act now (`cant`) keeps its
--- place as a button that cannot be clicked, dim, its word why. A d-pad axis (a value to step) is its words between two arrows, each the
--- key's way, held while the mouse button is (a held move repeats as the key's does). Made at load (a
--- secure frame, and never a frame made with a parent once the window is built); set out of a fight.
-local FOOT_MOST = 6
-local CANT = 0.45 -- a foot button whose press cannot act now
-local presses, steppers = {}, {}
-for i = 1, FOOT_MOST do
-	local b = CreateFrame("Button", "WCFootPress" .. i, UIParent, "SecureActionButtonTemplate")
-	b:Hide()
-	b:SetAttribute("type", "macro")
-	b:SetAttribute("useOnKeyDown", false)
-	b:RegisterForClicks("LeftButtonUp")
-	-- A key's button that is itself a macro's (a tool page's press and its hold button) is not clicked by
-	-- this one's macro: a macro's /click of a macro button ran nothing (measured 2026-12-06: the hold
-	-- began, the mouse came up on this button, its click ran, and the hold button's release never did:
-	-- "the button just hangs on release"). This button runs that macro itself: as its own click begins
-	-- it runs the key's button's PreClick (what sets its macro for the row) and takes its text, and its
-	-- PostClick after. Out of a fight (a macro's text is set only then), as the key's button's own is.
-	b:HookScript("PreClick", function(self, _, down)
-		local t = self.target and _G[self.target]
-		if not t then return end
-		if down then
-			if self.hold then t:Click("LeftButton", true) end
-			return
-		end
-		if not self.own or InCombatLockdown() then return end
-		local pre = t:GetScript("PreClick")
-		if pre then pre(t, "LeftButton", self.edge) end
-		self:SetAttribute("macrotext", t:GetAttribute("macrotext") or "")
-	end)
-	b:HookScript("PostClick", function(self, _, down)
-		local t = self.target and _G[self.target]
-		if down or not (t and self.own) or InCombatLockdown() then return end
-		local post = t:GetScript("PostClick")
-		if post then post(t, "LeftButton", self.edge) end
-	end)
-	b.charge = WC.Style.Charge(b, nil, true)
-	-- let go off the button no click comes: the hold is let go early (its row's light unwinds too)
-	b:HookScript("OnMouseUp", function(self)
-		local h = self.holding
-		if not h or h.upAt or self:IsMouseOver() then return end
-		h.upAt, h.done = GetTime(), false
-		self.charge:Set(h)
-	end)
-	presses[i] = b
-	local s = CreateFrame("Button", nil, UIParent)
-	s:Hide()
-	s.words = s:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
-	s:SetFontString(s.words)
-	s.words:SetTextColor(unpack(WC.Style.NAME))
-	s.ways = {}
-	for k = 1, 2 do
-		local a = CreateFrame("Button", nil, s)
-		a:SetSize(18, 18)
-		a.art = a:CreateTexture(nil, "ARTWORK")
-		a.art:SetAllPoints()
-		a.art:SetAtlas("uitools-icon-chevron-right")
-		a.art:SetVertexColor(unpack(WC.Style.BRONZE))
-		WC.Style.Hover(a)
-		a:SetPoint(k == 1 and "LEFT" or "RIGHT")
-		a:SetScript("OnMouseDown", function(self, button)
-			if button ~= "LeftButton" or not self.target then return end
-			self.down = self.target
-			_G[self.target]:Click("LeftButton", true)
-		end)
-		a:SetScript("OnMouseUp", function(self)
-			if not self.down then return end
-			_G[self.down]:Click("LeftButton", false)
-			self.down = nil
-		end)
-		a:SetScript("OnHide", a:GetScript("OnMouseUp"))
-		s.ways[k] = a
-	end
-	steppers[i] = s
-end
--- the one hold's record (LEGEND_HOLD's, at its press and its release) drawn on the foot button held
-WC.Module("FootHold"):On("LEGEND_HOLD", function(_, hold)
-	for _, b in ipairs(presses) do
-		if b.hold and b:IsShown() then
-			b.holding = hold
-			b.charge:Set(hold)
-		end
-	end
+-- The foot: with the keyboard and mouse the companion's offered press (Offer.lua: the one press of
+-- the window's that no page holds) is a button hanging under the window (Window.lua's Foot), clicking
+-- what its key clicks. The offer's button is a secure macro button, and a macro's /click of a macro
+-- button runs nothing (measured 2026-12-06: "the button just hangs on release"), so this button runs
+-- that macro itself: as its own click begins it runs the offer button's PreClick and takes its text,
+-- and its PostClick after, on the up edge the offer acts on. Made at load (a secure frame, and never a
+-- frame made with a parent once the window is built); set out of a fight.
+local press = CreateFrame("Button", "WCFootPress1", UIParent, "SecureActionButtonTemplate")
+press:Hide()
+press:SetAttribute("type", "macro")
+press:SetAttribute("useOnKeyDown", false)
+press:RegisterForClicks("LeftButtonUp")
+press:HookScript("PreClick", function(self)
+	local t = self.target and _G[self.target]
+	if not t or InCombatLockdown() then return end
+	local pre = t:GetScript("PreClick")
+	if pre then pre(t, "LeftButton", false) end
+	self:SetAttribute("macrotext", t:GetAttribute("macrotext") or "")
 end)
-local function placed(f, window)
-	if f:GetParent() ~= window then f:SetParent(window) end
-	f:Show()
-	return f
-end
--- WC.Window.FootFor(window, parts) -> the foot's buttons for the legend's parts (Jobs.lua's, in its
--- order), the rest hidden. Out of a fight only.
-function WC.Window.FootFor(window, parts)
-	local out, np, ns = {}, 0, 0
-	for _, part in ipairs(parts) do
-		local target = not part.shown and part.button
-		if part.cant and np < FOOT_MOST then
-			np = np + 1
-			local b = presses[np]
-			if not b.footed then
-				WC.Style.ButtonLook(b)
-				b.footed = true
-			end
-			if b:GetAttribute("macrotext") ~= "" then b:SetAttribute("macrotext", "") end
-			if b.hold then
-				b:RegisterForClicks("LeftButtonUp")
-				b.hold = false
-			end
-			b.target = nil
-			b:EnableMouse(false)
-			b:SetAlpha(CANT)
-			b:SetLabel(part[2])
-			out[#out + 1] = placed(b, window)
-		elseif type(target) == "string" and _G[target] and np < FOOT_MOST then
-			np = np + 1
-			local b = presses[np]
-			if not b.footed then
-				WC.Style.ButtonLook(b)
-				b.footed = true
-			end
-			local hold = part[3] and true or false
-			local down = not _G[target]:IsProtected() or SecureActionButton_ShouldUseOnKeyDown(_G[target])
-			-- a macro's button: its macro is this button's, taken as the click begins (PreClick, above)
-			b.own, b.edge = _G[target]:IsProtected() and _G[target]:GetAttribute("type") == "macro", down and true or false
-			if b.own then
-				if b:GetAttribute("macrotext") ~= "" then b:SetAttribute("macrotext", "") end
-			else
-				local macro = ("/click %s LeftButton %s"):format(target, down and "true" or "")
-				if b:GetAttribute("macrotext") ~= macro then b:SetAttribute("macrotext", macro) end
-			end
-			if b.hold ~= hold then
-				if hold then b:RegisterForClicks("LeftButtonDown", "LeftButtonUp") else b:RegisterForClicks("LeftButtonUp") end
-				b.hold = hold
-			end
-			b.target = target
-			b:EnableMouse(true)
-			b:SetAlpha(1)
-			-- one width whatever it says: a held one says Release at full
-			b:SetLabel(part[2], hold and (part.rest or WC.Style.RELEASE) or nil)
-			out[#out + 1] = placed(b, window)
-		elseif type(target) == "table" and ns < FOOT_MOST then
-			ns = ns + 1
-			local s = steppers[ns]
-			-- the arrows point the axis's ways: left and right, or up and down
-			local vertical = part[1] == "DIRPADVERTICAL"
-			for k, a in ipairs(s.ways) do
-				a.target = target[k]
-				a.art:SetRotation(vertical and (k == 1 and math.pi / 2 or -math.pi / 2) or (k == 1 and math.pi or 0))
-			end
-			s:SetText(part[2])
-			s:SetSize(s.words:GetStringWidth() + 2 * 24, 18)
-			out[#out + 1] = placed(s, window)
-		end
+press:HookScript("PostClick", function(self)
+	local t = self.target and _G[self.target]
+	if not t or InCombatLockdown() then return end
+	local post = t:GetScript("PostClick")
+	if post then post(t, "LeftButton", false) end
+end)
+-- WC.Window.FootFor(window, words) -> the foot's buttons: the offer's press, said `words` (nil: none).
+-- Out of a fight only.
+function WC.Window.FootFor(window, words)
+	if not words then
+		press:Hide()
+		press.target = nil
+		return {}
 	end
-	for i = np + 1, FOOT_MOST do
-		presses[i]:Hide()
-		presses[i].target = nil
+	if not press.footed then
+		WC.Style.ButtonLook(press)
+		press.footed = true
 	end
-	for i = ns + 1, FOOT_MOST do steppers[i]:Hide() end
-	return out
+	press.target = WC.Offer.BUTTON
+	press:SetLabel(words)
+	if press:GetParent() ~= window then press:SetParent(window) end
+	press:Show()
+	return { press }
 end

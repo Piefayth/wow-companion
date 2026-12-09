@@ -13,7 +13,6 @@ AuctionLength.lua
 AuctionPost.lua
 AuctionBuy.lua
 AuctionBuying.lua
-CounterMouse.lua
 AuctionCounter.lua
 StandIn.lua
 AuctionHouse.lua

@@ -4,7 +4,7 @@
 
 Covers Ranked Actions 1-10:
   1. Rename combat teardown & guards (Rename.lua)
-  2. Offer foot button PostClick combat guard & combat drop (WindowKeys.lua, Jobs.lua)
+  2. Offer foot button PostClick combat guard & dropped as a fight begins (WindowKeys.lua, Jobs.lua)
   3. COD attachment removal zeroes money in controller mode (MailPlaces.lua)
   4. Style.List OnEnter does not hijack controller selection; Shift-click links dim/inert rows (Style.lua)
   5. Window CloseButton uses SecureHandlerClickTemplate; WCBindCapture cancels on combat (Window.lua, CompanionSettings.lua)
@@ -12,7 +12,7 @@ Covers Ranked Actions 1-10:
   7. StandIn locks drag/resize coverage and drops stand-in cleanly on combat (Window.lua, StandIn.lua)
   8. INPUT_MODE transitions across Typing, ConvMenu, ToolPage, buyPlace, bidPlace, versionsPlace, mailPlace, versionPlace
   9. Sell Refresh/Step price/bag-to-Sell handover, Buy throttle & mouse quote status, Inbox Take-all preview & blocked errands, ErrandsRoute Follow/Guide/clearable selection & persistent mark
- 10. Zero parented CreateFrame while drawing (ToolPage, Style.Legend, CounterMouse coinField on UIParent), TAB restricted to pad.step, mouseHeader disabled label, SimpleController_Bags gamepad-mode gating
+ 10. Zero parented CreateFrame while drawing (ToolPage, Style.Legend, ToolMouse coinField on UIParent), no TAB taken over the window, a verb's disabled reason said, SimpleController_Bags gamepad-mode gating
 """
 import os
 import re
@@ -346,7 +346,7 @@ def test_style_typing_convmenu_and_bags_mode():
         end)
         local r = list:RowOf("a")
         SET_MOUSE(false)
-        r.scripts.OnEnter(r)
+        if r.scripts.OnEnter then r.scripts.OnEnter(r) end
         assert(chosen == 0, "Style.List OnEnter hijacked controller selection")
 
         -- Action 10: Shift-click links dim/inert Counter rows in mouse mode
@@ -416,10 +416,10 @@ def test_moneyrow_done_and_errands_header():
 def test_static_invariants():
     # Action 2: PostClick combat guard & Jobs dropping Offer in combat
     wk = open(os.path.join(AGENT, "WindowKeys.lua"), encoding="utf-8").read()
-    assert 'if down or not (t and self.own) or InCombatLockdown() then return end' in wk
-    assert 'pad and pad.step' in wk
+    assert 'if not t or InCombatLockdown() then return end' in wk
+    assert '"TAB"' not in wk
     jobs = open(os.path.join(AGENT, "Jobs.lua"), encoding="utf-8").read()
-    assert 'chatParts(false, true, false)' in jobs
+    assert 'WC.Window.FootFor(window, nil)' in jobs
     assert '{ "PAD2", "Close" }' in jobs
     # Action 7: drag lock while least set, cover() on grip OnMouseUp
     win = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
@@ -430,10 +430,10 @@ def test_static_invariants():
     tp = open(os.path.join(CORE, "ToolPage.lua"), encoding="utf-8").read()
     assert 'WC.ChildFrame("Frame", parent, true)' in tp
     assert 'tool:LetGo(nil)' in tp
-    # Action 10: CounterMouse uses WC.ChildFrame on UIParent (no raw CreateFrame("EditBox",nil,c))
-    cm = open(os.path.join(BAGS, "CounterMouse.lua"), encoding="utf-8").read()
-    assert 'CreateFrame("EditBox",nil,c)' not in cm
-    assert 'WC.ChildFrame("EditBox",UIParent,true)' in cm
+    # Action 10: ToolMouse's coin cells use WC.ChildFrame on UIParent (no raw CreateFrame("EditBox", nil, c))
+    cm = open(os.path.join(CORE, "ToolMouse.lua"), encoding="utf-8").read()
+    assert 'CreateFrame("EditBox"' not in cm
+    assert 'WC.ChildFrame("EditBox", UIParent, true)' in cm
     assert 'type(a.disabled) == "string"' in cm
     style = open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read()
     assert 'pcall(WC.ChildFrame, "Frame", foot, true, nil, "InputIconTextureFrameTemplate")' in style

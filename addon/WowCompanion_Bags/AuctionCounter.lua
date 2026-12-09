@@ -268,122 +268,21 @@ local function versionsPlace(key)
 			end
 			rows[#rows + 1] = { key = "version:" .. v.bonus, name = versionName(e.id, v.bonus), right = money(v.cheapest),
 				detail = ("%s up"):format(WC.Style.Count(v.count)), inline = true, tip = B.VersionLink(e.id, v.bonus),
-				mouseOpen = pick, press = { words = "Price", fn = pick } }
+				press = { words = "Price", fn = pick } }
 		end
 		return rows
 	end
 	return place
 end
--- The mouse sale is prepared on one item's page. Controls stay in the form as it scrolls.
--- The quote on mouse-down and the one at release must both be the one actually shown.
-local mouseSale = {}
-local playerPress = WC.Press
+-- the terms a mouse's Post acts on, as the form shows them: the same at its press and its release, or
+-- the post does nothing and says the terms changed
 local function saleQuote(e, each, words)
 	if not (words and each and e.link and open() and e.deposit ~= nil and T().Ready() and not InCombatLockdown()) then return end
 	return table.concat({ house(), e.link, postTerms(e, each), words }, "|")
 end
-local function clearSale()
-	for _, b in pairs(mouseSale) do b.down, b.item = nil, nil; b:Hide() end
-end
-local function saleControls(t)
-	local place = t:Top()
-	if not WC.Mouse() then return clearSale() end
-	local function control(k)
-		local b = mouseSale[k]
-		if not b then
-			b = WC.Style.Button(t.page.content)
-			WC.MarkIgnored(b)
-			b:HookScript("OnLeave", function(self) self.down = nil end)
-			b:HookScript("OnHide", function(self) self.down = nil end)
-			mouseSale[k] = b
-		end
-		return b
-	end
-	local function bind(k, it, i, label, fn, token)
-		local b = control(k)
-		if b.token ~= token or b.place ~= place then
-			if b.down and k == "post" and b.place == place then place.notice = "Terms changed. Review the order." end
-			b.down = nil
-		end
-		b.token, b.place, b.item = token, place, it
-		b:SetLabel(label)
-		b:SetEnabled(token ~= nil)
-		b:ClearAllPoints()
-		local top = t.list.tops[i]
-		b:SetPoint("RIGHT", t.page.content, "TOPRIGHT", -8, top.y - top.h / 2)
-		b:SetFrameLevel(t.page.content:GetFrameLevel() + 12)
-		b:SetScript("OnMouseDown", function(self, button)
-			self.down = button == "LeftButton" and self.token or nil
-		end)
-		b:SetScript("OnClick", function(self, button)
-			local down = self.down
-			self.down = nil
-			if button == "LeftButton" and down and down == self.token and t:Top() == self.place and WC.Mouse()
-				and t.page.scroll:IsVisible() and not InCombatLockdown() then fn(self, down) end
-		end)
-		b:Show()
-	end
-	local seen = {}
-	for i, it in ipairs(t.items) do
-		if it.key == "length" then
-			seen.length = true
-			bind("length", it, i, it.duration, function(button)
-				MenuUtil.CreateContextMenu(button, function(_, menu)
-					for j, text in ipairs(T().Lengths()) do
-						menu:CreateRadio(text, function() return it.e.length == j end, function()
-							if t:Top() == place then WC.AuctionLasts(it.e.key, j); t:Draw() end
-						end)
-					end
-				end)
-			end, place.id)
-		elseif it.key == "ladder" then
-			seen.ladderUp = true
-			bind("ladderUp", it, i, "Higher", function()
-				WC.AuctionAsking(it.e.key, it.hi)
-				for j = 1, 3 do place.errors["price" .. j] = nil end
-				place.notice = nil
-				t:Draw()
-			end, it.hi and (place.id .. ":hi:" .. it.hi) or nil)
-			seen.ladderDown = true
-			bind("ladderDown", it, i, "Lower", function()
-				WC.AuctionAsking(it.e.key, it.lo)
-				for j = 1, 3 do place.errors["price" .. j] = nil end
-				place.notice = nil
-				t:Draw()
-			end, it.lo and (place.id .. ":lo:" .. it.lo) or nil)
-			local up = mouseSale.ladderUp
-			mouseSale.ladderDown:ClearAllPoints()
-			mouseSale.ladderDown:SetPoint("RIGHT", up, "LEFT", -6, 0)
-		elseif it.key == "refresh" then
-			seen.refresh = true
-			bind("refresh", it, i, "Refresh", function() wantSell(it.e, true); t:Draw() end, place.id)
-		elseif it.key == "inclusion" then
-			seen.inclusion = true
-			local mark = it.e.post and "hold" or "post"
-			bind("inclusion", it, i, it.e.post and "Hold back" or "Put back", function()
-				WC.AuctionMark(it.e.key, mark); t:Draw()
-			end, place.id .. mark)
-		elseif it.key == "post" then
-			seen.post = true
-			bind("post", it, i, it.submit or "Post", function(_, down)
-				if it.retry then wantSell(it.e, true); t:Draw(); return end
-				local e = planEntry(it.e.key)
-				local each = e and (WC.AuctionAsking(e.key) or e.p)
-				local words = each and e.post and postState(e, each, false)
-				if e and not next(place.errors) and (not place.units or tonumber(place.units) == e.q) and saleQuote(e, each, words) == down then
-					place.sentLink, place.prior = e.link, T().Posted()
-					playerPress("Post auction", WC.AuctionPost, e.key)
-					place.notice, place.units = nil, nil
-				else place.notice = "Terms changed. Review the order." end
-				t:Draw()
-			end, it.retry and "retry" or it.quote)
-		end
-	end
-	for k, b in pairs(mouseSale) do if not seen[k] then b.down, b.item = nil, nil; b:Hide() end end
-end
 local function sellPlace(key)
 	local place = { id = "sell:" .. key, title = WAIT, empty = "None left in your bags", head = gold }
-	place.decorate, place.undecorate, place.errors = saleControls, clearSale, {}
+	place.errors = {}
 	local function check(field, ok, reason)
 		place.errors[field] = not ok and reason or nil
 		place.notice = nil
@@ -402,6 +301,7 @@ local function sellPlace(key)
 	end
 	function place.items(tool_)
 		local e = planEntry(key)
+		place.verbsOf = nil
 		local last = place.sentLink and T().Posted()
 		local result = last and last ~= place.prior and last.link == place.sentLink and
 			(last.how == "created" and "Posted" or last.how == "failed" and (last.said or "Post failed"))
@@ -412,7 +312,7 @@ local function sellPlace(key)
 		end
 		-- square at the house: the other sellers asked again now, what is shown kept whole until the new
 		-- look has ended
-		place.square = not WC.Mouse() and open() and not asked and { words = "Refresh", fn = function() wantSell(e, true) end } or nil
+		place.square = open() and not asked and { words = "Refresh", fn = function() wantSell(e, true) end } or nil
 		place.title, icon = e.name or itemName(e.id) or WAIT, C_Item.GetItemIconByID(e.id)
 		local asking = WC.AuctionAsking(key) or e.p
 		local rows = {}
@@ -428,12 +328,18 @@ local function sellPlace(key)
 		if WC.Mouse() then price.label, price.name, price.minHeight, price.money.active = "Unit price", "", 32, nil end
 		price.e = e
 		rows[#rows + 1] = price
+		-- with the mouse the price's steps along the other sellers are rows that set it (the d-pad's left
+		-- and right on the price)
 		if WC.Mouse() then
-			local lo, hi = stepPrice(e, have, -1), stepPrice(e, have, 1)
-			lo = (lo > 0 and lo ~= have) and lo or nil
-			hi = (hi > 0 and hi ~= have) and hi or nil
-			if lo or hi then
-				rows[#rows + 1] = { key = "ladder", name = "Step price", inline = true, minHeight = 32, e = e, lo = lo, hi = hi }
+			for _, way in ipairs({ { -1, "lower", "Lower to" }, { 1, "higher", "Higher to" } }) do
+				local to = stepPrice(e, have, way[1])
+				if to > 0 and to ~= have then
+					rows[#rows + 1] = { key = way[2], name = way[3], right = money(to), inline = true, e = e, click = function()
+						WC.AuctionAsking(key, to)
+						for j = 1, 3 do place.errors["price" .. j] = nil end
+						place.notice = nil
+					end }
+				end
 			end
 		end
 		local max = e.max or e.q
@@ -487,8 +393,10 @@ local function sellPlace(key)
 			step = function(dir) WC.AuctionLasts(key, math.max(1, math.min(#lengths, e.length + dir))) end }
 		local post = { key = "post", name = "Post", inline = true, e = e }
 		if WC.Mouse() then
+			-- its length a choice of the house's (a dropdown); the post, hold back and put back the form's
+			-- verbs (its panel's)
 			local length = rows[#rows]
-			length.duration, length.right, length.step = length.right, nil, nil
+			length.step, length.choices = nil, { names = lengths, chosen = e.length, pick = function(j) WC.AuctionLasts(key, j) end }
 			rows[#rows + 1] = { key = "deposit", name = "Deposit", right = e.deposit and money(e.deposit) or "Unknown", inline = true }
 			rows[#rows + 1] = { key = "total", name = "Total buyout", right = asking and money(asking * e.q) or "No price", inline = true }
 			local words, state, wait, cant
@@ -508,22 +416,35 @@ local function sellPlace(key)
 				place.errors.units = ("Enter a quantity from 1 to %d."):format(max)
 			end
 			local _, invalid = next(place.errors)
-			post.quote = not invalid and saleQuote(e, asking, words) or nil
-			post.name = state or cant or (InCombatLockdown() and "In combat") or (e.deposit == nil and "Waiting for deposit")
-				or (not T().Ready() and "Waiting for house") or ""
-			if invalid or place.notice or result or post.name ~= "" then
-				rows[#rows + 1] = { key = "state", name = invalid or place.notice or (post.name ~= "" and post.name) or result,
+			local quote = not invalid and saleQuote(e, asking, words) or nil
+			local stands = state or cant or (InCombatLockdown() and "In combat") or (e.deposit == nil and "Waiting for deposit")
+				or (not T().Ready() and "Waiting for house") or nil
+			if invalid or place.notice or result or stands then
+				rows[#rows + 1] = { key = "state", name = invalid or place.notice or stands or result,
 					inline = false, wait = wait, e = e }
 			end
-			post.name, post.minHeight = "", 32
-			post.submit = state == "House warns" and "Post anyway" or "Post"
-			if state == "No answer" then post.retry = true; post.submit = "Retry listings" end
-			if (not state or state == "House warns") and open() and not asked then
-				rows[#rows + 1] = { key = "refresh", e = e, inline = true, name = "Listings" }
+			-- the form's verbs: the post on the terms shown (its quote, the same at the press and the
+			-- release), the listings read again where they gave no answer, and the item held back or put back
+			local verbs = {}
+			if state == "No answer" then
+				verbs[1] = { label = "Retry listings", run = function() wantSell(e, true) end }
+			else
+				verbs[1] = { label = state == "House warns" and "Post anyway" or "Post", token = quote, disabled = not quote or nil,
+					run = function()
+						local now = planEntry(e.key)
+						local each = now and (WC.AuctionAsking(now.key) or now.p)
+						local said = each and now.post and postState(now, each, false)
+						if now and not next(place.errors) and (not place.units or tonumber(place.units) == now.q) and saleQuote(now, each, said) == quote then
+							place.sentLink, place.prior = now.link, T().Posted()
+							WC.AuctionPost(now.key)
+							place.notice, place.units = nil, nil
+						else place.notice = "Terms changed. Review the order." end
+					end }
 			end
 			if not e.blocked and not e.unpriced then
-				rows[#rows + 1] = { key = "inclusion", name = "Sell list", e = e, inline = true }
+				verbs[#verbs + 1] = { label = e.post and "Hold back" or "Put back", run = function() WC.AuctionMark(e.key, e.post and "hold" or "post") end }
 			end
+			place.verbsOf = verbs
 		elseif e.post then
 			local words, state, wait, cant = postState(e, asking, true)
 			post.right, post.wait, post.cant = state or money(asking * e.q), wait, cant
@@ -536,7 +457,7 @@ local function sellPlace(key)
 		else
 			post.detail, post.cant = e.why, select(2, WC.AuctionCanPost(e))
 		end
-		rows[#rows + 1] = post
+		if not WC.Mouse() then rows[#rows + 1] = post end
 		local others = (e.unpriced or (WC.Mouse() and e.commodity ~= true)) and otherVersions(e)
 		if others and #others > 0 then
 			if WC.Mouse() then
@@ -545,12 +466,11 @@ local function sellPlace(key)
 				for _, v in ipairs(others) do
 					rows[#rows + 1] = { key = "version:" .. v.bonus, name = versionName(e.id, v.bonus),
 						right = "Use " .. money(v.cheapest), detail = ("%s up"):format(WC.Style.Count(v.count)), inline = true,
-						tip = B.VersionLink(e.id, v.bonus), mouseOpen = function(_, t)
-							if t:Top() ~= place or not planEntry(key) then return end
+						tip = B.VersionLink(e.id, v.bonus), click = function()
+							if not planEntry(key) then return end
 							WC.AuctionAsking(key, v.cheapest)
 							for i = 1, 3 do place.errors["price"..i] = nil end
 							place.notice = nil
-							t:Draw()
 						end }
 				end
 			else
@@ -564,6 +484,7 @@ local function sellPlace(key)
 	function place.panel(t, item)
 		local e = item and item.e or planEntry(key)
 		if not e then return t:Lines({}) end
+		if WC.Mouse() and place.verbsOf then t:Verbs(place.verbsOf, nil) end
 		sellPanel(t, e)
 	end
 	return place
@@ -588,19 +509,6 @@ local SET_UP
 
 local selling = { id = "selling", title = "Sell", empty = "Nothing to sell",
 	icon = function() return SELLING_ICON end }
-local function stockMenu(row, t, owner)
-	local key, held = row.e.key, not row.e.post
-	MenuUtil.CreateContextMenu(owner, function(_, m)
-		m:CreateTitle(row.name)
-		m:CreateButton(held and "Put back" or "Hold back", function()
-			local e = planEntry(key)
-			if t:Top() ~= selling or not WC.Mouse() or not t.page.scroll:IsVisible() or not owner:IsVisible()
-				or not owner.entry or owner.entry.key ~= row.key or not e or e.blocked or e.unpriced or (not e.post) ~= held then return end
-			WC.AuctionMark(key, held and "post" or "hold")
-			t:Draw()
-		end)
-	end)
-end
 -- the plan a draw of Sell reads: built for the band (drawn first) and handed to the rows of the same
 -- draw, which build their own when none was (one build a draw)
 local sellPlan
@@ -622,9 +530,9 @@ function selling.items()
 	local chosen = tool and tool.chosen or (plan[1] and "sell:" .. plan[1].key)
 	for _, e in ipairs(plan) do
 		local asking = WC.AuctionAsking(e.key) or e.p
+		-- a kind is a thing; its Sell page its inside (the mouse's Open)
 		local row = { key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id) or WAIT, e.q),
-			icon = C_Item.GetItemIconByID(e.id), tip = e.link or "item:" .. e.id, e = e }
-		if WC.Mouse() and not e.unpriced and not e.blocked then row.mouseMenu = stockMenu end
+			icon = C_Item.GetItemIconByID(e.id), tip = e.link or "item:" .. e.id, e = e, thing = true }
 		if e.post then
 			runs.post[#runs.post + 1] = row
 			if WC.Mouse() or not open() then
@@ -643,9 +551,7 @@ function selling.items()
 			row.square = HOLD
 			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(e, asking, dir)) end
 			row.stepWords = "Price"
-			if WC.Mouse() then
-				row.step, row.stepWords, row.square = nil, nil, nil
-			elseif open() then row.more = SET_UP end
+			if open() and not row.go then row.more = SET_UP end
 		elseif e.unpriced then
 			-- the reads have no price for it: its Sell page is where it gets one
 			runs.unpriced[#runs.unpriced + 1] = row
@@ -658,8 +564,8 @@ function selling.items()
 			row.detail = e.why
 			row.inline = true
 			runs.held[#runs.held + 1] = row
-			if WC.Mouse() then row.go = sellPlace(e.key)
-			elseif e.blocked then row.cant = select(2, WC.AuctionCanPost(e)) else row.right, row.press = "held", PUT_BACK end
+			if e.blocked then row.cant = select(2, WC.AuctionCanPost(e)) else row.right, row.press = "held", PUT_BACK end
+			if WC.Mouse() then row.go = sellPlace(e.key) end
 		end
 	end
 	local out = {}
@@ -686,8 +592,7 @@ end
 SET_UP = { words = "Set up", fn = function(it) tool:Push(sellPlace(it.e.key)) end }
 
 -- Posts -------------------------------------------------------------------------------------------
-local function inspect() end -- the mouse selects the row without taking an action
-local yours = { id = "yours", title = "Posts", empty = "None up", mouseInspect = true,
+local yours = { id = "yours", title = "Posts", empty = "None up",
 	icon = function() return [[Interface\Icons\INV_Scroll_03]] end }
 -- a listing's look: its auction's own item key, the exact version up -> key, as
 local function auctionLook(a) return a.key, a.key and T().As(a.key) or a.id end
@@ -711,15 +616,15 @@ local REFRESH = { words = "Refresh", fn = function(it)
 	local key, as = auctionLook(it.a)
 	wantLook(it.a.id, key, as, true)
 end }
-function yours.mouseHeader(t)
-	return { label = "Refresh", token = house(), disabled = not open() and "Not at the auction house" or nil,
+-- the mouse's Refresh, in the header: the house's list of posts asked again, and the selected one's listings
+function yours.verbs(t)
+	return { { label = "Refresh", disabled = not open() and "Not at the auction house" or nil,
 		run = function()
 			if not open() then return end
 			T().AskOwned()
-			for _, row in ipairs(t.items) do
-				if row.key == t.nav:Top().inspected and row.a and row.a.status == "active" then REFRESH.fn(row); break end
-			end
-		end }
+			local it = t:Chosen()
+			if it and it.a and it.a.status == "active" then REFRESH.fn(it) end
+		end } }
 end
 -- a sold listing's money is on its way by mail: what the sale pays (WC.House.Pays, as the Inbox counts
 -- it), and how long the house says is left
@@ -731,11 +636,11 @@ function yours.items()
 	for _, a in ipairs(T().Listings()) do
 		if a.status == "sold" then
 			runs.sold[#runs.sold + 1] = { key = "auction:" .. a.auction, name = named(a), detail = a.left and span(a.left) or nil,
-				right = money(pays(a)), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a, mouseOpen = inspect }
+				right = money(pays(a)), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a, thing = true }
 		elseif a.status == "active" then
 			local row = { key = "auction:" .. a.auction, name = named(a),
-				right = money(a.each), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a, mouseOpen = inspect }
-			-- The pad's hold cancels. A mouse click only inspects the listing.
+				right = money(a.each), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a, thing = true }
+			-- The pad's hold cancels; with the mouse the panel's Cancel auction, on the fee it shows.
 			if open() and not WC.Mouse() then
 				local can, why = T().CanCancel(a.auction)
 				if can then
@@ -789,10 +694,10 @@ function yours.panel(t, item)
 	if WC.Mouse() then
 		local token = cancelToken(a, cost)
 		local can, why = T().CanCancel(a.auction)
-		t:MouseDetailAction({ label = "Cancel auction", token = token, disabled = not can and why or not token and "Fee unavailable" or nil, run = function()
+		t:Verbs({ { label = "Cancel auction", token = token, disabled = not can and why or not token and "Fee unavailable" or nil, run = function()
 				local ready, _, live, fee = T().CanCancel(a.auction)
 				if ready and token and cancelToken(live, fee) == token then T().Cancel(a.auction) end
-			end }, item.key)
+			end } }, item.key)
 		lines[#lines + 1] = { text = named(a), value = money(a.each) .. " each" }
 		lines[#lines + 1] = { text = "Total", value = money(a.total or a.each * a.units) }
 	end
@@ -813,10 +718,7 @@ end
 -- Beside a row: whose the high bid is, the least the next may be, the buyout, the time left, and the
 -- item itself.
 local BID_ICON = [[Interface\Icons\INV_Misc_Coin_04]]
-local bidsPlace = { id = "bids", title = "Bids", empty = "None", mouseInspect = true, icon = function() return BID_ICON end }
-function bidsPlace.mouseHeader()
-	return {label="Refresh", token=house(), disabled=not open() and "At the auction house only", run=function() if open() then T().AskBids() end end}
-end
+local bidsPlace = { id = "bids", title = "Bids", empty = "None", icon = function() return BID_ICON end }
 local function bidsRead() return T().Bids(house()) end
 -- the list's rows that name their item, the player's first; then the record's bids at this house the
 -- list does not name and that may still run (made through our press, their auction ended or outbid
@@ -844,7 +746,7 @@ function bidsPlace.head()
 	return gold(), read and ago(read.at) or "never read"
 end
 local BID_LABEL = { "LEADING", "OUTBID", "NOT SEEN" }
-local bidPages = {} -- Pad opens the item's market. Mouse inspects only the selected auction.
+local bidPages = {} -- each item's market: the controller's cross, the mouse's Open
 local bidID, bidItem, bidHouse, bidOrder
 function bidsPlace.items()
 	-- square at the house: the house's list asked again (Market's one query at a time)
@@ -852,11 +754,11 @@ function bidsPlace.items()
 	local out = {}
 	for k, run in ipairs({ bidRuns() }) do
 		for i, b in ipairs(run) do
-			if not WC.Mouse() then bidPages[b.id] = bidPages[b.id] or X.BuyPlace(b.id) end
+			bidPages[b.id] = bidPages[b.id] or X.BuyPlace(b.id)
 			-- its own version's name where the house gave its link (two versions of one item read alike)
 			out[#out + 1] = { key = "bid:" .. b.auctionID, name = b.link and C_Item.GetItemInfo(b.link) or itemName(b.id) or WAIT,
 				right = money(b.bid or 0), icon = C_Item.GetItemIconByID(b.id), tip = b.link or "item:" .. b.id, b = b,
-				go = not WC.Mouse() and bidPages[b.id] or nil, mouseOpen = inspect,
+				go = bidPages[b.id], thing = true,
 				label = i == 1 and BID_LABEL[k] or nil }
 		end
 	end
@@ -888,7 +790,7 @@ end
 -- Errands -------------------------------------------------------------------------------------------
 -- Each queue entry owns its terms and confirmation; selecting one never opens a shop page.
 local ERRAND_ICON = [[Interface\Icons\INV_Misc_Note_01]]
-local errands = { id = "errands", title = "Errands", empty = "None open", mouseInspect = true,
+local errands = { id = "errands", title = "Errands", empty = "None open",
 	icon = function() return ERRAND_ICON end }
 -- an errand's state, in its own words: "2 of 5 bought"
 local function progressWords(p)
@@ -901,18 +803,15 @@ function errands.items()
 	for _, e in ipairs(houseErrands()) do
 		local p = WC.Errands.Progress(e)
 		local row = { key = "errand:" .. e.id, name = e.text or WAIT, detail = WC.Errands.FailedWords(e) or progressWords(p),
-			icon = C_Item.GetItemIconByID(p.item), tip = "item:" .. p.item, item = p.item, e = e }
-		if WC.Mouse() then row.mouseOpen = inspect
-		else
-			local can, why, press = WC.Errands.CanPress(e, true)
-			row.press, row.cant = can and (press or WC.Errands.PressOf(e)) or nil, why
-		end
+			icon = C_Item.GetItemIconByID(p.item), tip = "item:" .. p.item, item = p.item, e = e, thing = true }
+		local can, why, press = WC.Errands.CanPress(e, true)
+		row.press, row.cant = can and (press or WC.Errands.PressOf(e)) or nil, why
 		out[#out + 1] = row
 	end
 	return out
 end
 function errands.panel(t, item)
-	if WC.Mouse() and item then return X.ErrandDetails(t,item.e,item.key) end
+	if WC.Mouse() and item then return X.ErrandDetails(t, item.e, item.key) end
 	if item then
 		local _, terms = WC.Errands.PressOf(item.e, true)
 		if terms then return t:Lines({ { text = terms } }) end
@@ -937,11 +836,10 @@ local function scanWords()
 	return mine
 end
 local SCAN = { words = "Scan", secure = true, fn = function() Mk().Scan() end }
+-- a command of the page's: a row for the controller, a button in the header for the mouse
 local function scanRow()
 	return { key = "scan", name = "Scan", icon = [[Interface\Icons\INV_Misc_Spyglass_02]], detail = scanWords(),
-		press = SCAN, cant = select(2, Mk().CanScan()), mouseOpen = function()
-			if Mk().CanScan() and not InCombatLockdown() then playerPress("Scan",SCAN.fn) end
-		end }
+		press = SCAN, cant = select(2, Mk().CanScan()), page = true }
 end
 function counter.head()
 	-- the house by its banner; away from it, the age of its newest read, whoever made it (that the
@@ -1327,7 +1225,6 @@ if WC.Companion and WC.Companion.AddTab then
 				-- (what the cursor holds: the Send slots' press, Attach, Swap or Take)
 				"MAIL_SEND_INFO_UPDATE", "CURSOR_CHANGED" })
 		X.tool = tool
-		X.MouseControls(p,tool)
 		-- a link from the Compendium's item page into Sell with the cursor on that item
 		if WC.Companion.Opens then
 			WC.Companion.Opens("selling", function(key, came)
@@ -1356,6 +1253,8 @@ countdown:SetScript("OnUpdate", function(_, elapsed)
 	if since < 1 then return end
 	since = 0
 	if not (tool and tool.page.scroll:IsVisible() and tool:Top() == counter) then return end
+	-- with the mouse Scan is the header's button, its words the wait's
+	if WC.Mouse() then return tool:Later() end
 	for _, it in ipairs(tool.items or {}) do
 		if it.key == "scan" then
 			local words = scanWords()

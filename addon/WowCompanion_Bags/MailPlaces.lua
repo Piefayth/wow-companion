@@ -29,8 +29,10 @@ local function days(d)
 end
 local function itemWords(name, n) return (n and n > 1 and "%s x%d" or "%s"):format(name or "?", n or 1) end
 local function keyOf(m) return ("mail:%d:%s:%s"):format(m.index, tostring(m.sender), tostring(m.subject)) end
-local function inspect() end -- the page records the clicked row; reading is not a command
+-- the letter the mouse selected, as it stood when it was selected (its envelope): its actions act on
+-- that letter only, never another that took its place
 local selectedLetter
+local selectedAt, selectedKey -- the click (ToolPage's tool.selection) and the row that selected it
 local function contents(parts, attachments, link)
 	for _, it in ipairs(attachments) do
 		local exact = link and link(it.slot)
@@ -263,7 +265,7 @@ WC.Module("MailPlacesClosed"):On("MAIL_CLOSED_ITEM", function(index)
 end)
 
 -- The inbox -------------------------------------------------------------------------------------------
-local inbox = { id = "inbox", title = "Inbox", layout = "split", mouseInspect = true, icon = function() return MAIL_ICON end }
+local inbox = { id = "inbox", title = "Inbox", layout = "split", icon = function() return MAIL_ICON end }
 local function inboxChanged()
 	if selectedLetter and selectedLetter.duplicate then selectedLetter = nil end
 end
@@ -294,14 +296,9 @@ local KINDS = { { "SOLD", function(m) return m.invoice == "seller" or m.invoice 
 local function mailRow(m, duplicate)
 	local first = m.items[1]
 	-- every mail in the inbox opens to read (and Return/Delete): usable stop even for a COD past the gold
-	local row = { key = keyOf(m), icon = first and first.icon or m.icon, m = m, duplicate = duplicate }
-	if WC.Mouse() then
-		row.mouseToken = WC.Mail.Revision()
-		row.mouseOpen = function()
-			selectedLetter = { index = m.index, token = envelope(m), revision = WC.Mail.Revision(), duplicate = duplicate,
-				sender = m.sender, subject = m.subject, cod = m.cod }
-		end
-	else row.go = mailPlace(m) end
+	-- a letter is a thing: with the mouse its panel holds all of it (no page of its own)
+	local row = { key = keyOf(m), icon = first and first.icon or m.icon, m = m, duplicate = duplicate, thing = true }
+	if WC.Mouse() then row.mouseToken = WC.Mail.Revision() else row.go = mailPlace(m) end
 	if not m.gm and m.cod == 0 and (m.money > 0 or first) and WC.Mail.CanCollect() then
 		row.square = { words = "Take letter", fn = function() WC.Mail.CollectLetter(m) end }
 	end
@@ -326,8 +323,8 @@ function inbox.items()
 				local can, why, press = E.CanPress(e)
 				if can and not press then press = E.PressOf(e) end
 				if press or (why and e.press) then
-					out[#out + 1] = { key = "errand:" .. e.id, name = e.text or "A step", press = press, mouseOpen = inspect, mouseToken = e.id,
-						cant = not WC.Mouse() and why or nil, keep = WC.Mouse() or nil,
+					out[#out + 1] = { key = "errand:" .. e.id, name = e.text or "A step", press = press, mouseToken = e.id,
+						cant = why, thing = true,
 						detail = E.FailedWords(e),
 						icon = [[Interface\Icons\INV_Misc_Note_01]], label = #out == 0 and "ERRANDS" or nil, e = e }
 				end
@@ -367,7 +364,7 @@ function inbox.items()
 	out[#out + 1] = { key = "all", name = "Take all", icon = MAIL_ICON, wait = taking ~= nil or nil,
 		detail = taking and ("Taking   %d"):format(taking.took) or (cant == "Loading mail" and cant or detail),
 		right = coins > 0 and money(coins) or nil, cant = cant,
-		press = { words = "Take all", fn = collect }, mouseOpen = inspect, collect = collect,
+		press = { words = "Take all", fn = collect },
 		mouseToken = table.concat({ revision, things, coins, cant or "", tostring(full), tostring(missing) }, ":"),
 		mails = mails, full = full, unshown = more, missing = missing }
 	local runs, names = {}, {}
@@ -449,7 +446,7 @@ letterDetails = function(t, row)
 	local m = row.m
 	local selected, revision = selectedLetter, WC.Mail.Revision()
 	local function changed()
-		t:MouseDetails({ { text = "The mailbox changed. Select the letter again." } }, row.key)
+		t:Details({ { text = "The mailbox changed. Select the letter again." } }, row.key)
 	end
 	local env = envelope(m)
 	if selected and selected.index == m.index and not (row.duplicate and selected.revision ~= revision)
@@ -512,19 +509,24 @@ letterDetails = function(t, row)
 	end)
 	local note = saying(row.key)
 	if note then details[#details + 1] = { text = note } end
-	t:MouseDetails(details, row.key, graph)
+	t:Details(details, row.key, graph)
 end
 function inbox.panel(t, item)
 	local m = item and item.m
 	if WC.Mouse() then
-		if m then return letterDetails(t, item) end
-		if item and item.e then return WC.AuctionBuying.ErrandDetails(t, item.e, item.key) end
-		if item and item.key == "all" then
-			local details = detailLines(takeAllLines(item))
-			details[#details + 1] = { label = "Take all", token = item.mouseToken, disabled = item.cant, run = item.collect }
-			return t:MouseDetails(details, item.key)
+		if m then
+			-- selected now (a click, again too: t.selection): the letter as it stands; a letter the
+			-- mailbox changed under its selection stays unselected until it is clicked again
+			if selectedAt ~= t.selection or selectedKey ~= item.key then
+				selectedAt, selectedKey = t.selection, item.key
+				selectedLetter = { index = m.index, token = envelope(m), revision = WC.Mail.Revision(),
+					duplicate = item.duplicate, sender = m.sender, subject = m.subject, cod = m.cod }
+			end
+			return letterDetails(t, item)
 		end
-		return t:MouseDetails({ { text = WC.Mail.Open() and "Select a letter to read it." or inbox.summary() } }, "inbox")
+		if item and item.e then return WC.AuctionBuying.ErrandDetails(t, item.e, item.key) end
+		if item and item.key == "all" then return t:Details(detailLines(takeAllLines(item)), item.key) end
+		return t:Details({ { text = WC.Mail.Open() and "Select a letter to read it." or inbox.summary() } }, nil)
 	end
 	if item and item.key == "all" then return t:Lines(takeAllLines(item)) end
 	if item and item.e then return t:Lines({ { text = item.e.text or "", kind = "title" } }) end
@@ -568,34 +570,21 @@ function sendPlace.items(t)
 			d.to, d.kept = alts[(at - 1 + dir) % #alts + 1], nil
 		end
 	end
-	if WC.CanType() then
-		to.press = { words = "Type", fn = typed("to", "to") }
-		to.mouseOpen = to.press.fn
-	end
+	if WC.CanType() then to.press = { words = "Type", fn = typed("to", "to") } end
 	out[#out + 1] = to
+	-- with the mouse the player's characters are a dropdown under the name (the d-pad's left and right)
 	if WC.Mouse() and #alts > 0 then
-		out[#out + 1] = { key = "recipients", name = "My characters", mouseToken = d, mouseOpen = function(row)
-			local anchor = t.list:RowOf(row.key)
-			if not anchor then return end
-			MenuUtil.CreateContextMenu(anchor, function(_, menu)
-				for _, name in ipairs(alts) do
-					menu:CreateRadio(name, function() return d.to == name end, function()
-						if t:Top() == sendPlace and WC.Mouse() and WC.Mail.Open() and d == WC.Mail.draft then
-							d.to, d.kept = name, nil
-							t:Draw()
-						end
-					end)
-				end
-			end)
-		end }
+		local chosen
+		for i, n in ipairs(alts) do if n == d.to then chosen = i end end
+		out[#out + 1] = { key = "recipients", name = "My characters", right = chosen and alts[chosen] or nil, mouseToken = d,
+			choices = { names = alts, chosen = chosen, pick = function(i)
+				if WC.Mail.Open() and d == WC.Mail.draft then d.to, d.kept = alts[i], nil end
+			end } }
 	end
 	for _, f in ipairs({ { "subject", "SUBJECT" }, { "body", "BODY" } }) do
 		local row = { key = f[1], name = d[f[1]] ~= "" and d[f[1]] or "None", hint = d[f[1]] == "", field = true, label = f[2],
 			area = f[1] == "body" or nil, mouseToken = d }
-		if WC.CanType() then
-			row.press = { words = "Type", fn = typed(f[1], f[1]) }
-			row.mouseOpen = row.press.fn
-		end
+		if WC.CanType() then row.press = { words = "Type", fn = typed(f[1], f[1]) } end
 		out[#out + 1] = row
 	end
 	-- the twelve slots, each a stop of the row's own
@@ -663,18 +652,11 @@ function sendPlace.items(t)
 	end
 	local how = { key = "how", name = d.cod and "COD" or "Money", label = "MONEY", inline = true, dim = not canCOD, mouseToken = d,
 		stepWords = canCOD and "Money / COD" or nil, step = canCOD and function() d.cod = not d.cod end or nil }
+	-- with the mouse, Blizzard's two choices as a dropdown at the row
 	if WC.Mouse() and canCOD then
-		how.mouseOpen = function()
-			MenuUtil.CreateContextMenu(t.list:RowOf("how"), function(_, menu)
-				for _, opt in ipairs({ { false, "Send money" }, { true, "Cash on delivery" } }) do
-					menu:CreateRadio(opt[2], function() return d.cod == opt[1] end, function()
-						if t:Top() == sendPlace and WC.Mouse() and WC.Mail.Open() and d == WC.Mail.draft then
-							d.cod, notice = opt[1], nil; t:Draw()
-						end
-					end)
-				end
-			end)
-		end
+		how.choices = { names = { "Send money", "Cash on delivery" }, chosen = d.cod and 2 or 1, pick = function(i)
+			if WC.Mail.Open() and d == WC.Mail.draft then d.cod, notice = i == 2, nil end
+		end }
 	end
 	out[#out + 1] = how
 	local amount = WC.AuctionBuying.MoneyRow(t, "amount", "Amount", d.money, function(n) d.money, notice = n, nil end, coin, {
@@ -705,7 +687,7 @@ end
 function sendPlace.panel(t)
 	local d = WC.Mail.draft
 	if WC.Mouse() then
-		if not WC.Mail.Open() then return t:MouseDetails({ { text = "Visit a mailbox to send mail." } }, "compose") end
+		if not WC.Mail.Open() then return t:Details({ { text = "Visit a mailbox to send mail." } }, nil) end
 		local function terms()
 			local live = WC.Mail.draft
 			return contents({ live.to, live.subject, live.body, tostring(live.cod), tostring(live.money),
@@ -730,7 +712,7 @@ function sendPlace.panel(t)
 				local ok, why = WC.Mail.Send()
 				if not ok then say("send:send", why) end
 			end }
-		return t:MouseDetails(details, "compose")
+		return t:Details(details, nil)
 	end
 	local lines = { { text = "Postage", value = money(WC.Mail.Postage()) } }
 	if d.money > 0 then lines[#lines + 1] = { text = d.cod and "COD" or "Money", value = money(d.money) } end

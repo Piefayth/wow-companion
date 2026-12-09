@@ -201,8 +201,12 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
   first, agreed, never an improvisation inside a tab. Words on a tool page come in three sizes
   (`Style.FONT`: title, row, caption), nothing smaller.
 - **Input mode is WoW's own** (`WC.Mouse()`: `C_InputInterfaceStyle`, read, never set). Off,
-  our windows are clicked (no pad glyphs, buttons in their foot, a right click opens the menu of
-  what it is on); the talk and chord buttons work in either mode.
+  our windows are clicked, one rule on every tab (the player, 2026-12-08; a tool page's is
+  `ToolMouse.lua`, the Compendium's `BookTab.lua`): a row is a thing or a place; a place is a door
+  (one click, its chevron); a thing is selected by a click and stays lit, hover only lights faintly,
+  its verbs are named buttons at the foot of its details (Open first where its details do not hold
+  all of it, or a double-click), the same in its right click's menu; a page's verbs in the header
+  band. No pad glyph, legend, hold or stepper; the talk and chord buttons work in either mode.
 - **The player's buttons have no names on the PC**: the companion's keys (`talk`, and each
   conversation's chord) are set by pressing them on our settings page in the game, stored as
   what was read plus WoW's names, and the held chord with the most buttons picks the

@@ -145,7 +145,7 @@ end
 -- holds the page's header (WC.Style.HEAD_H tall: the Chat tab's conversations, each other page's
 -- own words in its p.host.head; the close button at its right end), under the band's rule the one
 -- well, GAP inside the rim's inner edge, its foot leaving room for the legend's strip (FOOT,
--- Jobs.lua: every page's keys).
+-- Jobs.lua: every page's keys; with the mouse only the Chat tab's, its meters).
 -- tools/make_frame_art.py draws the window at these numbers to check them.
 local LEVEL = 20 -- the window's own frame level in its strata (over Blizzard's timer bars: below)
 local RIM, TOP = 6, 39.4 -- the rim's width; the top pieces' height (the band and its rule)
@@ -161,7 +161,7 @@ local RULE_FOOT, FOOT = 37, 32
 local WELL_TOP = RULE_FOOT + GAP
 
 -- The window's foot, with the keyboard and mouse: what the window offers to
--- press (every key the legend would say, WindowKeys.lua's foot) hangs below its bottom rim
+-- press (the companion's offered press, WindowKeys.lua's foot) hangs below its bottom rim
 -- on a drawer of the window's own make (tools/make_foot_art.py, Foot-*): the
 -- rim runs on straight across it, the drawer's own rim bends up into it at
 -- each side, inside it the header band's dark slate. Shown only while there is
@@ -412,7 +412,7 @@ local function buildTabs(frame, messages)
 	pages[2]:SetScript("OnShow", function(self) WC.SettingsPage.ShowIn(self) end)
 	-- its keys in the window's legend, as every page's: circle closes (the window's close button
 	-- with the mouse; a row's own left and right are said there while the cursor is on it, WC.RowPrompt)
-	pages[2].pad = { prompts = function() return { { "PAD2", "Close", shown = true } } end }
+	pages[2].pad = { prompts = function() return { { "PAD2", "Close" } } end }
 	WC.SettingsPage.Add({ kind = "dropdown", section = "Companion window", order = 10, label = "Window size",
 		text = "The size the Companion window opens at. Its corner grip changes it just for now.",
 		options = function() return frame.SIZE_NAMES or { "Small", "Medium", "Large" } end,
@@ -670,10 +670,17 @@ local function buildTabs(frame, messages)
 	-- each message's own panel (Jobs.lua) docks at the bottom of the chat well
 	frame.chatWell = chatWell
 
-	-- the page well, where the chat's is, for the other tabs
+	-- the page well, where the chat's is, for the other tabs; its foot down to the rim's gap with the
+	-- mouse, which has no legend under it (the Chat tab keeps the strip: its meters stand there)
 	local pageWell = inset(frame)
 	pageWell:SetPoint("TOPLEFT", RIM + GAP, -WELL_TOP)
-	pageWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
+	local function placeWell()
+		WC.AfterCombat(function()
+			pageWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + (WC.Mouse() and GAP or FOOT))
+		end)
+	end
+	placeWell()
+	WC.Module("PageWell"):On("INPUT_MODE", placeWell)
 	pageWell:Hide()
 	local function place(p)
 		p:SetParent(pageWell)

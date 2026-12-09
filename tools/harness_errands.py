@@ -65,7 +65,7 @@ def load():
     # Errands' own words for a failed press and its press as a row takes it (shared module upvalues)
     luagame.errands_offers(lua)
     for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
-                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"),
+                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"),
                  os.path.join(ROOT, "addon", "WowCompanion_Errands", "ErrandsRoute.lua")):
         lua.execute(open(path, encoding="utf-8").read())
     # the ToolPage's tool: WC.ToolPage is wrapped to keep what it returns

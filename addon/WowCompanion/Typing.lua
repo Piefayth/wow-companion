@@ -7,10 +7,11 @@
 -- addon closing on it (a focused box keeps the pad's buttons), or its row leaving the screen (the window
 -- closed, another tab or place, the row scrolled or redrawn as another, a fight's hide: it stood alone
 -- over the world when the window closed, 2026-12-05).
---   WC.ToolType(tool, key, text, change, cell, done, most) lays it over the row whose key that is,
+--   WC.ToolType(tool, key, text, change, cell, done, most, tab) lays it over the row whose key that is,
 --     holding text; change(text) at each letter, the page drawn again; cell(row) -> a money field's cell
 --     lays it over that cell instead (the coin being typed); done() as it lets go; most the letters it
---     takes (60 unless said: a mail's body takes Blizzard's 500). Over a row that is an area (its
+--     takes (60 unless said: a mail's body takes Blizzard's 500); tab(dir): Tab (Shift+Tab: -1) lets
+--     go and moves on (a money field's next coin, as Blizzard's money input). Over a row that is an area (its
 --     `area`, Style.AreaBox) the box is the area's: several lines, Enter a new line, scrolling within
 --     its height (a new line from a keyboard alone: the controller keyboard's Done lets go); it lets go
 --     at Escape, the row pressed again or the keyboard addon closing on it.
@@ -19,7 +20,7 @@
 -- The line's box is the shared field box (Style.FieldBox: no art of its own, in place of the row's word;
 -- InputBoxTemplate's border sat inside the field over its hint, "[earch", 2026-12-05); an area's,
 -- Style.AreaBox.
-local typing -- { tool, key, change, done, row, box } while a box is over a row
+local typing -- { tool, key, change, done, tab, row, box } while a box is over a row
 local line = WC.Style.FieldBox("WowCompanionToolBox")
 local area = WC.Style.AreaBox("WowCompanionToolArea")
 line.Open, line.Shut = line.Show, line.Hide
@@ -50,13 +51,20 @@ for _, box in ipairs({ line, area }) do
 	box:RegisterEvent("PLAYER_REGEN_DISABLED")
 	box:SetScript("OnEvent", function() letGo() end)
 end
--- Enter lets the line go; in an area it is a new line
+-- Enter lets the line go; in an area it is a new line. Tab moves on where the line says where to
 line:SetScript("OnEnterPressed", letGo)
+line:SetScript("OnTabPressed", function(self)
+	local t = typing
+	if not (t and t.box == self and t.tab) then return end
+	local tab = t.tab
+	letGo()
+	tab(IsShiftKeyDown() and -1 or 1)
+end)
 if SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
 	SimpleControllerKeyboard.OnClosed(function(served) if typing and served == typing.box then letGo() end end)
 end
 function WC.CanType() return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil) end
-function WC.ToolType(tool, key, text, change, cell, done, most)
+function WC.ToolType(tool, key, text, change, cell, done, most, tab)
 	if not WC.CanType() then return end
 	local row = tool.list:RowOf(key)
 	if not row then return end
@@ -67,7 +75,7 @@ function WC.ToolType(tool, key, text, change, cell, done, most)
 		if same then return end
 	end
 	local box = row.isArea and area or line
-	typing = { tool = tool, place = tool:Top(), key = key, change = change, done = done, row = row, box = box, cell = over }
+	typing = { tool = tool, place = tool:Top(), key = key, change = change, done = done, tab = tab, row = row, box = box, cell = over }
 	-- at the page's own scale, over it
 	local page = tool.page.scroll
 	local holder = box.scroll or box

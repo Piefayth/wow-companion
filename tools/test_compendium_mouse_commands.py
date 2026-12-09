@@ -22,7 +22,7 @@ local function fire(b,ev,...) b:GetScript(ev)(b,...) end
 local menu
 MenuUtil={CreateContextMenu=function(_,build)
     menu={}
-    build(nil,{CreateButton=function(_,name,fn) menu[name]=fn end,CreateRadio=function() end})
+    build(nil,{CreateButton=function(_,name,fn) menu[name]=fn end,CreateRadio=function() end,CreateTitle=function(_,t) menu.title=t end})
 end}
 c.BookMode(#c.BookModes); frames(); nofoot()
 local field
@@ -49,6 +49,21 @@ fire(row,"OnMouseDown","RightButton"); fire(row,"OnClick","RightButton"); menu["
 assert(n:Top().place.map==map and u.mapChosen.e==original,"wrong expanded subject")
 c.BookRedraw(); assert(u.mapChosen.e==original)
 u.pop()
+-- a thing selected: its verbs are named buttons at the preview's foot, Open first; the same as its right click
+fire(row,"OnClick","LeftButton")
+assert(u.pickAt==row.stop and n:Top().place.kind~="map","a click on a thing did not select it")
+local labels={}
+for _,v in ipairs(u.verbButtons) do if v:IsShown() then labels[#labels+1]=v.verb.label end end
+assert(labels[1]=="Open" and labels[2]=="Show on map", "the preview's verbs: "..table.concat(labels,"|"))
+assert(u.verbDock:IsShown(), "no verbs under the preview")
+local open=u.verbButtons[1]
+fire(open,"OnClick","LeftButton"); assert(n:Top().place.kind~="thing" or n:Depth()==1, "a release with no press opened")
+local depth=n:Depth()
+open:GetScript("OnMouseDown")(open,"LeftButton")
+for _,h in ipairs(open.hooks and open.hooks.OnMouseDown or {}) do h(open,"LeftButton") end
+fire(open,"OnClick","LeftButton")
+assert(n:Depth()==depth+1, "Open did not go into the thing")
+u.pop(); frames()
 u.push(c.BookPlaces.thing("npc:900")); frames(); nofoot()
 local b=u.rowPress
 assert(b:IsVisible() and b.targetRow and b.targetRow.item.secure and b:GetParent()~=b.targetRow)

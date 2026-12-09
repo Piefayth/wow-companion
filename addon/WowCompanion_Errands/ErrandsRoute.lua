@@ -66,10 +66,15 @@ local function nextDestination(plan)
 		if not e.doneAt and E.Where(e) then return e end
 	end
 end
--- A plan is not an errand: only an individual row offers removal.
+-- A plan is not an errand: only an individual row offers removal. The tracker is the page's (its
+-- header button with the mouse, the page's verbs; in the controller's menu of every row).
+local function trackerVerb()
+	local hidden = E.Store().trackerHidden
+	return { label = hidden and "Show tracker" or "Hide tracker", run = function() E.SetTracker(hidden and true or false) end }
+end
 local function menu(e)
 	local hidden = E.Store().trackerHidden
-	local actions = { { hidden and "Show the tracker" or "Hide the tracker", function() E.SetTracker(hidden and true or false) end } }
+	local actions = { { hidden and "Show the tracker" or "Hide the tracker", function() E.SetTracker(hidden and true or false) end, page = true } }
 	if e and not e.doneAt then
 		actions[#actions + 1] = { "Remove errand", function()
 			if E.Get(e.id) == e and not e.doneAt then E.Remove(e.id) end
@@ -83,9 +88,10 @@ local function stepName(e)
 	return e.text or "A step"
 end
 
--- A mouse click inspects even an errand that cannot currently be performed.
--- The controller still gets its original step press and skip/guide rules.
+-- An errand is a thing: with the mouse it is selected and read even when it cannot act now (its
+-- verb says why); the controller's cursor skips it then.
 local function stepActions(row, e)
+	row.thing = true
 	if e.doneAt then return end
 	local pr = E.Progress and E.Progress(e)
 	if pr and pr.got and pr.got > 0 and pr.of and pr.of > 0 then
@@ -94,10 +100,6 @@ local function stepActions(row, e)
 	if E.Where(e) then
 		row.square = { words = "Guide here", fn = function() E.Aim(e) end }
 		row.keep = true
-	end
-	if WC.Mouse() then
-		row.keep = true
-		return
 	end
 	local can, why, press = E.CanPress(e, true) -- true: a row whose read went stale (a failed buy drops it) asks the house again, or it stays grey
 	if can then row.press = press or E.PressOf(e) elseif why then row.cant = why end
@@ -138,24 +140,13 @@ local function routeFrame()
 	route.arrow:SetSize(22, 22)
 	return f
 end
--- Inline commands belong to the errand clicked, never the last row hovered.
-local selected, selectedPlace, paintCommand
-local function panelSubject(t, item)
-	local it = t:Chosen()
-	if WC.Mouse() and selected and t:Top() == selectedPlace and it and it.e == selected
-		and E.Get(selected.id) == selected and not selected.doneAt then return it end
-	selected, selectedPlace = nil, nil
-	return item
-end
 local function drawRoute(stops, chosen, to)
 	local f = routeFrame()
 	local map = chosen and chosen.where and chosen.where.map
 	if not map then f:Hide() return false end
 	f:Show()
 	local w = math.max(40, tool.detailWidth - 8)
-	local height = math.floor(w * MAP_SHAPE + 0.5)
-	if selected and (selected.press or selected.done.bought) then height = math.min(height, math.max(1, tool.detail:GetHeight()/2)) end
-	f:SetHeight(height)
+	f:SetHeight(math.floor(w * MAP_SHAPE + 0.5))
 	local h = f:GetHeight()
 	local layer = route.art and route.art:Draw(map)
 	local aw, ah = layer and layer.layerWidth or 1002, layer and layer.layerHeight or 668
@@ -219,8 +210,18 @@ end
 -- A plan --------------------------------------------------------------------------------------------
 local spine = { joints = {}, runs = {} }
 local function planPlace(plan)
-	local place = { id = "plan:" .. plan, title = plan, planName = plan, indent = SPINE, empty = "All done",
-		mouseSelected = function(it) return selected and it.e == selected end }
+	local place = { id = "plan:" .. plan, title = plan, planName = plan, indent = SPINE, empty = "All done" }
+	-- the mouse's page verbs: follow this plan, and the tracker
+	function place.verbs()
+		local dest = following() ~= plan and nextDestination(plan)
+		local out = {}
+		if dest then out[1] = { label = "Follow plan", run = function()
+			local e = nextDestination(plan)
+			if e then E.Aim(e) end
+		end } end
+		out[#out + 1] = trackerVerb()
+		return out
+	end
 	function place.head() return stopsDone(stopsOf(plan)) end
 	function place.items()
 		local stops = stopsOf(plan)
@@ -285,14 +286,13 @@ local function planPlace(plan)
 		if route.frame then route.frame:Hide() end
 	end
 	function place.panel(t, item)
-		item = panelSubject(t, item)
 		local stops = place.stops or stopsOf(plan)
 		local s = item and item.stop or place.to
 		local shown = drawRoute(stops, s, place.to)
 		local lines = {}
 		-- the lines start under the route's map
 		t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
-		if not selected and item and (item.e.done.posted or item.e.done.bought) and not item.e.doneAt then
+		if item and (item.e.done.posted or item.e.done.bought) and not item.e.doneAt then
 			local _, terms = E.PressOf(item.e, true)
 			lines[#lines + 1] = { text = terms }
 		end
@@ -304,8 +304,8 @@ local function planPlace(plan)
 			if d then lines[#lines + 1] = { text = "Away", value = d } end
 			lines[#lines + 1] = open == 0 and { text = "Done" } or { text = "To do", value = tostring(open) }
 		end
-		if selected and selected.note then lines[#lines+1] = {text=selected.note, wrap=true} end
-		if not paintCommand(t) then t:Lines(lines) end
+		if WC.Mouse() and item and item.e.note then lines[#lines + 1] = { text = item.e.note, wrap = true } end
+		t:Lines(lines)
 	end
 	return place
 end
@@ -313,8 +313,8 @@ end
 -- The plans: rows across the page, each its stops done of all and where the next is; what the row is
 -- written under the rows ------------------------------------------------------------------------------
 local front = { id = "plans", title = "Plans", empty = "No plans",
-	icon = function() return "Waypoint-MapPin-Untracked", true end,
-	mouseSelected = function(it) return selected and it.e == selected end }
+	icon = function() return "Waypoint-MapPin-Untracked", true end }
+function front.verbs() return { trackerVerb() } end
 local function plans()
 	local order, seen = {}, {}
 	for _, e in ipairs(E.List()) do
@@ -371,7 +371,6 @@ end
 -- beside the plans: the route of the plan under the cursor on its next stop's map, and that stop;
 -- a standing errand, where it is; no plans, the map of where the player stands
 function front.panel(t, item)
-	item = panelSubject(t, item)
 	local lines = {}
 	if item and item.plan then
 		local stops = stopsOf(item.plan)
@@ -388,7 +387,7 @@ function front.panel(t, item)
 		end
 	else
 		local e = item and item.e
-		if not selected and e and (e.done.posted or e.done.bought) and not e.doneAt then
+		if e and (e.done.posted or e.done.bought) and not e.doneAt then
 			local _, terms = E.PressOf(e, true)
 			lines[#lines + 1] = { text = terms }
 		end
@@ -399,242 +398,7 @@ function front.panel(t, item)
 		if e and e.note then lines[#lines + 1] = { text = e.note } end
 		if w and w.name then lines[#lines + 1] = { text = w.name } end
 	end
-	if not paintCommand(t) then t:Lines(lines) end
-end
-local accept, playerPress = nil, WC.Press
-function WCErrandAccept()
-	local confirm = accept
-	accept = nil
-	if confirm then playerPress("errand", confirm) end
-end
-local function mouseControls(p)
-	local tracker = S.Button(tool.head)
-	tracker:SetPoint("RIGHT", tool.head, "RIGHT", -S.HEAD_END, 0)
-	WC.MarkIgnored(tracker)
-	tracker:SetScript("OnClick", function() E.SetTracker(not not E.Store().trackerHidden); tool:Draw() end)
-	local guide = S.Button(tool.head)
-	WC.MarkIgnored(guide)
-	guide:SetLabel("Guide here")
-	guide:SetScript("OnClick", function()
-		if selected and E.Get(selected.id) == selected and not selected.doneAt and E.Where(selected) then
-			E.Aim(selected)
-			tool:Draw()
-		end
-	end)
-	guide:Hide()
-	local follow = S.Button(tool.head)
-	WC.MarkIgnored(follow)
-	follow:SetLabel("Follow plan")
-	follow:SetScript("OnClick", function()
-		local plan = tool:Top().planName
-		local dest = plan and nextDestination(plan)
-		if dest then
-			E.Aim(dest)
-			tool:Draw()
-		end
-	end)
-	follow:Hide()
-
-	-- The scroll content stays unprotected. Its marker locates a separate, clipped
-	-- hardware surface in screen coordinates; neither secure parent nor anchor touches the page.
-	local scroll = CreateFrame("ScrollFrame", nil, tool.detail)
-	local content = CreateFrame("Frame", nil, scroll)
-	content:SetSize(1,1)
-	scroll:SetScrollChild(content)
-	scroll:Hide()
-	scroll:EnableMouseWheel(true)
-	scroll:SetScript("OnMouseWheel", function(self,delta)
-		self:SetVerticalScroll(math.max(0,math.min(self:GetVerticalScrollRange(),self:GetVerticalScroll()-delta*32)))
-	end)
-	local words = S.Font(content, S.FONT.row)
-	words:SetPoint("TOPLEFT", 0, 0)
-	words:SetJustifyH("LEFT")
-	words:SetWordWrap(true)
-	local marker = CreateFrame("Frame", nil, content)
-	marker:SetSize(1,1)
-	marker:Hide()
-	local clip = CreateFrame("Frame", nil, UIParent)
-	clip:SetClipsChildren(true)
-	clip:EnableMouse(false)
-	local action = CreateFrame("Button", nil, clip, "SecureActionButtonTemplate,SecureHandlerStateTemplate")
-	S.ButtonLook(action)
-	WC.MarkIgnored(action)
-	action:SetAttribute("type1", "macro")
-	action:SetAttribute("useOnKeyDown", false)
-	action:RegisterForClicks("LeftButtonUp")
-	action:SetAttribute("_onstate-fight", [[if newstate == "combat" then self:SetAttribute("macrotext1", nil); self:Hide() end]])
-	RegisterStateDriver(action, "fight", "[combat] combat; free")
-	action:Hide()
-	local down, downAt
-	local function record()
-		local e = selected
-		if not (e and tool:Top()==selectedPlace and E.Get(e.id) == e and not e.doneAt and p:IsVisible() and WC.Mouse()
-			and not InCombatLockdown()) then return end
-		local can, _, press = E.CanPress(e)
-		if not can then return end
-		press = press or E.PressOf(e)
-		if press and (not press.ready or press.ready()) then return e, press end
-	end
-	local function matches(e, press)
-		return e and e == action.errand and press.words == action.words
-			and press.macro == action.cmd and press.expect == action.expect
-	end
-	action:HookScript("OnMouseDown", function(_, btn)
-		local e, press = record()
-		down = btn == "LeftButton" and matches(e, press) and e or nil
-		downAt = down and GetTime() or nil
-	end)
-	local function disarm() down, downAt, accept = nil, nil, nil end
-	action:HookScript("OnLeave", disarm)
-	action:HookScript("OnHide", disarm)
-	action:HookScript("PreClick", function(self, btn)
-		local start, at = down, downAt
-		down, downAt = nil, nil
-		if InCombatLockdown() then return end
-		self:SetAttribute("macrotext1", nil)
-		local e, press = record()
-		if not (btn == "LeftButton" and start and start == e and matches(e, press)) then return end
-		if press.hold and press.hold > 0 and (not at or GetTime() - at < press.hold) then return end
-		if press.before then press.before() end
-		if press.macro then self:SetAttribute("macrotext1", press.macro)
-		elseif press.secure then
-			accept = function()
-				local current, now = record()
-				if current == e and matches(current, now) and now.expect == press.expect then now.fn() end
-			end
-			self:SetAttribute("macrotext1", "/run WCErrandAccept()")
-		elseif press.fn then press.fn() end
-	end)
-	action:HookScript("PostClick", function(self)
-		accept = nil
-		if not InCombatLockdown() then self:SetAttribute("macrotext1", nil) end
-		tool:Later()
-	end)
-	local lx, ly, lw, lh, ax, ay, scale, level, strata
-	local function position()
-		if InCombatLockdown() then return end
-		local x,y,w,h = scroll:GetRect()
-		local left,bottom = marker:GetRect()
-		if not (x and left and p:IsVisible() and WC.Mouse() and action.errand == selected and selectedPlace == tool:Top()) then action:Hide(); return end
-		local k = scroll:GetEffectiveScale()/UIParent:GetEffectiveScale()
-		local z, layer = content:GetFrameLevel()+12, scroll:GetFrameStrata()
-		if x~=lx or y~=ly or w~=lw or h~=lh or left~=ax or bottom~=ay or k~=scale or level~=z or strata~=layer then
-			disarm()
-			lx,ly,lw,lh,ax,ay,scale,level,strata=x,y,w,h,left,bottom,k,z,layer
-			clip:SetScale(k)
-			clip:SetFrameStrata(layer)
-			clip:SetFrameLevel(z)
-			clip:ClearAllPoints()
-			clip:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
-			clip:SetSize(w,h)
-			action:ClearAllPoints()
-			action:SetPoint("LEFT",clip,"BOTTOMLEFT",left-x,bottom-y)
-		end
-		action:SetShown(bottom-y+action:GetHeight()/2 > 0 and bottom-y-action:GetHeight()/2 < h)
-	end
-	marker:SetScript("OnUpdate", position)
-	marker:SetScript("OnHide", function() disarm(); if not InCombatLockdown() then action:Hide() end end)
-	paintCommand = function(t)
-		local e = selected
-		if not (e and (e.press or e.done.bought) and WC.Mouse()) then
-			down, action.errand = nil, nil
-			scroll:Hide()
-			if not InCombatLockdown() then action:Hide() end
-			return false
-		end
-		local can, why, press, terms = E.CanPress(e, true)
-		if can and not press then press, terms = E.PressOf(e, true) end
-		if can and press and press.ready and not press.ready() then can, why = false, "Waiting for the auction house" end
-		local label = press and press.words or (e.press and e.press.label) or "Buy"
-		local parts = {stepName(e)}
-		local where = E.Where(e)
-		for _, v in ipairs({where and where.name or "", e.note or "", terms or "", E.FailedWords(e) or "", not can and why or ""}) do
-			if v ~= "" then parts[#parts+1] = v end
-		end
-		t:Lines({})
-		local width = math.max(1,t.detailWidth-8)
-		scroll:ClearAllPoints()
-		scroll:SetPoint("TOPLEFT", t.detail, "TOPLEFT", 0, t.linesTop or 0)
-		scroll:SetPoint("BOTTOMRIGHT", t.detail, "BOTTOMRIGHT", -8, 0)
-		words:SetWidth(width); words:SetText(table.concat(parts,"\n"))
-		local y = words:GetStringHeight()+8
-		content:SetSize(width,y+44)
-		if action.errand ~= e then scroll:SetVerticalScroll(0) end
-		if not matches(e, press or {}) or not can then down = nil end
-		action.errand, action.words = e, label
-		action.cmd, action.expect = press and press.macro, press and press.expect
-		scroll:Show()
-		if not InCombatLockdown() then
-			action:SetLabel(label)
-			action:SetWidth(math.min(action:GetWidth(), math.max(1,width-32)))
-			action:SetEnabled(not not (can and press))
-			marker:ClearAllPoints()
-			marker:SetPoint("BOTTOMLEFT",content,"TOPLEFT",16,-y-action:GetHeight()/2)
-			marker:Show()
-			position()
-		end
-		return true
-	end
-	p.mouseRows = {
-		header = function()
-			if not WC.Mouse() then
-				tracker:Hide(); guide:Hide(); follow:Hide()
-				return 0
-			end
-			tracker:Show()
-			tracker:SetLabel(E.Store().trackerHidden and "Show tracker" or "Hide tracker")
-			local used = tracker:GetWidth() + 12
-			local anchor = tracker
-			local showGuide = selected and selectedPlace == tool:Top() and E.Get(selected.id) == selected and not selected.doneAt and E.Where(selected)
-			guide:SetShown(not not showGuide)
-			if showGuide then
-				guide:ClearAllPoints()
-				guide:SetPoint("RIGHT", anchor, "LEFT", -6, 0)
-				used = used + guide:GetWidth() + 6
-				anchor = guide
-			end
-			local plan = tool:Top().planName
-			local showFollow = plan and following() ~= plan and nextDestination(plan)
-			follow:SetShown(not not showFollow)
-			if showFollow then
-				follow:ClearAllPoints()
-				follow:SetPoint("RIGHT", anchor, "LEFT", -6, 0)
-				used = used + follow:GetWidth() + 6
-			end
-			return used
-		end,
-		open = function(it)
-			if it.go then tool:Push(it.go)
-			elseif it.e and E.Get(it.e.id) == it.e and not it.e.doneAt then
-				-- a click selects, and clicking it again keeps it selected: no Blizzard list
-				-- deselects on a second click (the player, 2026-12-08)
-				selected, selectedPlace = it.e, tool:Top()
-				tool:Draw()
-			end
-		end,
-		menu = function(it, owner)
-			if not owner or not (it.plan or it.e) then return end
-			local page, e = tool:Top(), it.e
-			local function current()
-				return p:IsVisible() and WC.Mouse() and tool:Top() == page and owner:IsVisible()
-					and owner.entry and owner.entry.key == it.key and (not e or E.Get(e.id) == e and not e.doneAt)
-			end
-			MenuUtil.CreateContextMenu(owner, function(_, m)
-				m:CreateTitle(it.name)
-				if it.plan then
-					m:CreateButton("Open plan", function() if current() then tool:Push(it.go) end end)
-					if it.square then m:CreateButton("Follow plan", function() if current() and following() ~= it.plan then it.square.fn() end end) end
-				elseif e then
-					if E.Where(e) then m:CreateButton("Guide here", function() if current() and E.Where(e) then E.Aim(e) end end) end
-					local remove = m:CreateButton("Remove errand")
-					remove:CreateTitle(stepName(e))
-					remove:CreateButton("Confirm removal", function() if current() then E.Remove(e.id) end end)
-				end
-			end)
-		end,
-	}
-	tracker:Hide()
-	p:HookScript("OnHide", function() selected, selectedPlace, down = nil, nil, nil end)
+	t:Lines(lines)
 end
 
 WC.Companion.AddTab("Errands", function(p)
@@ -642,7 +406,6 @@ WC.Companion.AddTab("Errands", function(p)
 	-- (the house and the mailbox opening and closing change which steps can be pressed)
 	tool = WC.ToolPage(p, front, "Errands", { "INPUT_MODE", "ERRANDS_CHANGED", "ERRANDS_MEASURED", "AH_BUY", "AH_LOOK", "AUCTION_POST", "AUCTION_POST_ENDED" },
 		{ "AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" })
-	mouseControls(p)
 	routeFrame()
 	route.frame:Hide()
 end)

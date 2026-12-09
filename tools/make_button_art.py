@@ -14,11 +14,6 @@ States:
   Pushed  the face sunk a little and darker, the rim's shadow over its top,
           no shadow cast
 Unavailable is Rest, desaturated in the game.
-  Charge  no button: the face's own shape alone, white, for the light a held
-          button fills with (Style.ButtonLook's ChargeFace lays it over the
-          face, added, in the hold's colour: the light is the face lit, inside
-          the rim and its cut corners, never a box over the button; the player,
-          2026-12-06: "a random square drawn on top of our nice button")
 
 The game keeps a texture for the session under its path, so a change bumps
 VERSION (and Style.lua's BUTTON_VERSION).
@@ -92,18 +87,8 @@ def draw(state):
     return c.final()
 
 
-def charge():
-    """The face inside the rim, white: its alpha the shape a held button's light takes."""
-    c = ucanvas(W, H)
-    m = Pen(c, H).mask([cut(2 * HW + 0.4)])
-    m = ndimage.gaussian_filter(m, U * c.s * 0.12)
-    c.over(np.broadcast_to(np.array((255, 255, 255), float), c.rgb.shape), m)
-    return c.final()
-
-
 def main():
     out = {state: draw(state) for state in PALS}
-    out["Charge"] = charge()
     artout.clear(M.CORE_OUT, "Button-*.tga")
     for state, rgba in out.items():
         M.write_tga(os.path.join(M.CORE_OUT, "Button-%s-%d.tga" % (state, VERSION)), np.clip(rgba, 0, 255))

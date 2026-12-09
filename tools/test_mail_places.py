@@ -144,7 +144,6 @@ WALK = r"""
 -- the Counter's tool, as AuctionCounter.lua makes it, here with the Inbox as its home
 local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "MAIL_TAKE", "MAIL_SEND", "ERRANDS_CHANGED" }, {})
 WC.AuctionBuying.tool = tool
-WC.AuctionBuying.MouseControls(PAGE, tool)
 local pad = PAGE.pad
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 local function cross(seconds)
@@ -220,7 +219,7 @@ do
 			if why or taking then
 				assert(not tool.PressOf(it))
 				tool:Press(it)
-				it.mouseOpen()
+				for _, v in ipairs(tool:RowVerbs(it)) do assert(v.disabled, "a disabled Take all offers "..v.label) end
 				assert(TAKECALLS()=="","disabled Take all acted")
 			end
 		end
@@ -243,7 +242,7 @@ end
 do
 	local was=WC.Mouse; WC.Mouse=function() return true end
 	local chosen=tool.chosen
-	local b=assert(tool.list:RowOf("mail:6:Bank Alt:gold")); HOVER=b; b.scripts.OnEnter(b); tool:Draw()
+	local b=assert(tool.list:RowOf("mail:6:Bank Alt:gold")); HOVER=b; if b.scripts.OnEnter then b.scripts.OnEnter(b) end; tool:Draw()
 	-- hover takes the faint light alone (Style.RowHover), never the lamp or the selection (2026-12-08)
 	assert(not b.chosen and b.hoverLight:IsShown() and tool.chosen==chosen)
 	HOVER=nil; b.scripts.OnLeave(b); assert(not b.chosen)
@@ -699,7 +698,11 @@ do
 		for _, b in ipairs(REGIONS) do if b.kind == "Button" and b:IsVisible() and type(b.action) == "table" and b.action.label == label then return b end end
 		error("No mouse command: " .. label)
 	end
-	local fire=counterMouseEvent
+	-- a press on a verb's button: its own handlers, as the game calls them
+	local function fire(b, ev)
+		if b.scripts[ev] then b.scripts[ev](b, "LeftButton") end
+		for _, h in ipairs(b.hooks[ev] or {}) do h(b, "LeftButton") end
+	end
 	local errands = WC.Errands.List
 	WC.Errands.List = function() return {} end
 	tool:Draw()
@@ -740,30 +743,46 @@ do
 	assert(TAKECALLS()=="","attachment variant changed under mouse")
 	tool:Draw(); send = button("Send mail"); fire(send,"OnMouseDown"); fire(send,"OnClick")
 	assert(TAKECALLS()=="send Friend Two "..WC.Mail.draft.money..(WC.Mail.draft.cod and " cod" or ""),"fresh mail was not sent")
-	-- Late text/chart, even while pressed, cannot move the marker or swap it for
-	-- a different pooled row. Check the anchors: the fixture doesn't resolve them.
+	-- Late text/chart, even while pressed, cannot move the button or swap it for
+	-- a different pooled one: the verbs stand in their own dock at the panel's foot. Check the anchors:
+	-- the fixture doesn't resolve them.
 	local hits=0
 	local cmd={label="Test order",token="terms",run=function() hits=hits+1 end}
-	tool:MouseDetails({{text="Loading"},cmd},"same")
+	-- a panel of the test's own, naming its verbs (read again at each draw, as a release draws)
+	local place=tool:Top()
+	local panelWas=place.panel
+	local entries,key,chart={{text="Loading"},cmd},"same",nil
+	place.panel=function(t) t:Details(entries,key,chart) end
+	tool:Draw()
 	local held=button(cmd.label)
-	local dock=held.surface.scroll
+	local dock=held:GetParent():GetParent()
 	assert(dock.points[1][1]=="BOTTOMLEFT" and dock.points[2][1]=="BOTTOMRIGHT")
 	local parent,offset=held:GetParent(),held.points[1][3]
 	fire(held,"OnMouseDown")
 	local long={}
 	for i=1,40 do long[i]={text="Loaded text "..i} end
 	long[41]=cmd
-	tool:MouseDetails(long,"same",function() tool:ShowChart(true) end)
+	entries,chart=long,function() tool:ShowChart(true) end
+	tool:Draw()
 	assert(button(cmd.label)==held and held:GetParent()==parent and held.points[1][3]==offset and dock.vs==0)
 	fire(held,"OnClick"); assert(hits==1,"unchanged anchored action lost its press")
+	-- many verbs: the dock holds half the body at most and scrolls with the wheel
 	for i=1,12 do long[#long+1]={label="Take "..i,context="Attachment "..i,token="slot"..i} end
-	tool:MouseDetails(long,"many")
-	assert(dock:GetHeight()<=tool.detail:GetHeight()/2 and dock.child:GetHeight()>dock:GetHeight())
+	key,chart="many",nil
+	tool:Draw()
+	assert(dock:GetHeight()<=tool.body:GetHeight()/2 and dock.child:GetHeight()>dock:GetHeight())
 	dock.GetVerticalScrollRange=function() return dock.child:GetHeight()-dock:GetHeight() end
-	held.GetRect=function() return 0,20-dock:GetVerticalScroll(),48,28 end
-	held.surface:Position()
-	fire(held,"OnMouseDown"); held.surface.scripts.OnMouseWheel(held.surface,-1); fire(held,"OnClick")
-	assert(dock:GetVerticalScroll()>0 and hits==1,"release after scrolling used old hit target")
+	dock.scripts.OnMouseWheel(dock,-1)
+	assert(dock:GetVerticalScroll()>0,"the dock does not scroll")
+	-- a press begun on a verb for one thing does nothing once the panel is another's, or its terms changed
+	local stale=button(cmd.label)
+	fire(stale,"OnMouseDown"); key="other"; fire(stale,"OnClick")
+	assert(hits==1,"a verb acted for a thing no longer selected")
+	stale=button(cmd.label); fire(stale,"OnMouseDown"); cmd.token="new terms"; fire(stale,"OnClick")
+	assert(hits==1 and button(cmd.label).changed,"a verb acted on changed terms, or did not say so")
+	stale=button(cmd.label); fire(stale,"OnMouseDown"); fire(stale,"OnClick")
+	assert(hits==2,"a verb on the thing selected lost its press")
+	place.panel=panelWas
 	tool:Home(); WC.Mouse = was
 end
 return out
@@ -791,9 +810,9 @@ def main():
                 "{ id = 9, text = 'Done one', done = {}, doneAt = 1, place = { nearest = 'mailbox' }, press = { label = 'x', macro = '/run x()' } } } end")
     luagame.errands_offers(lua)
     for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
-                 os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "Typing.lua"),
+                 os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"), os.path.join(CORE, "Typing.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
-                 os.path.join(BAGS, "CounterMouse.lua"), os.path.join(BAGS, "MailPlaces.lua")):
+                 os.path.join(BAGS, "MailPlaces.lua")):
         lua.execute(open(path, encoding="utf-8").read())
     lua.execute("PAGE = CreateFrame('Frame') PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
     lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in counter.page_widths()))

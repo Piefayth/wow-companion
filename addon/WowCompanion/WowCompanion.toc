@@ -15,6 +15,7 @@ Style.lua
 Nav.lua
 Chart.lua
 ToolPage.lua
+ToolMouse.lua
 Typing.lua
 ScrollBar.lua
 Rows.lua

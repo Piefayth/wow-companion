@@ -2,10 +2,11 @@
 -- (## Dependencies: WowCompanion). Nothing here needs the PC. Files share
 -- nothing local: they talk through globals (WC, WowCompanion_*).
 -- Also here: WC.Mouse(), the one input-mode truth (below; off, our windows are clicked: no
--- pad glyphs or legends, the window's Menu, Cancel newest and offer are buttons in its foot,
--- a row or tab under the pointer lights (WC.Style.Hover), a right click opens the menu of
--- what it is on (WC.Window.Menu), the Chat tab has a request box, the chat wheel aims at the
--- pointer; the talk and chord buttons work in either mode); capabilities (other addons'
+-- pad glyphs or legends, no pad key turned into a button; a tool page is ToolMouse.lua's one
+-- contract (a thing is selected, a place is a door, verbs are named buttons); a row under the
+-- pointer lights faintly (WC.Style.RowHover), a right click opens the menu of what it is on, the
+-- companion's offered press hangs in the window's foot, the Chat tab has a request box, the chat
+-- wheel aims at the pointer; the talk and chord buttons work in either mode); capabilities (other addons'
 -- features behind fixed interfaces, Providers/); WC.Saved, each addon's saved table, and its
 -- guard that keeps every save file of ours loadable (below; python -I tools/test_saveguard.py).
 -- Saved: WowCompanionDB (Core's own: problems, perf spikes, the load list, capabilities).
@@ -199,10 +200,9 @@ do
 	-- off by /wc mousepreview (WowCompanion_Link). No key, never saved (a reload ends it), turned on
 	-- only out of a fight, and ended as one begins. The game's interface style is never set: the
 	-- controller's own pointer and focus stay Blizzard's. Known side effects while it is on: the Ask
-	-- box takes the keyboard on the Chat tab (Window.lua focusAsk), Tab over the window is bound to
-	-- the next view (WindowKeys.lua bindTab), the pad glyphs go and the controller's cursor lights no
-	-- row (the mouse's selection does). Both the keyboard and Tab are let go as it ends (their
-	-- INPUT_MODE handlers, and PLAYER_REGEN_DISABLED's in a fight).
+	-- box takes the keyboard on the Chat tab (Window.lua focusAsk), the pad glyphs go and the
+	-- controller's cursor lights no row (the mouse's selection does). The keyboard is let go as it
+	-- ends (its INPUT_MODE handler, and PLAYER_REGEN_DISABLED's in a fight).
 	-- WC.MousePreview(on) -> whether it is now as asked
 	function WC.MousePreview(on)
 		on = on and true or nil
