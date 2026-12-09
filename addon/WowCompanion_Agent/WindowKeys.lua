@@ -13,9 +13,6 @@
 --   pad.first()                    the button the cursor goes to as the page comes up
 --   pad.menu()                     triangle: { { name, fn }, ... } for the window's
 --                                  drawer (ConvMenu.lua), level with the page's top
---   pad.triangle()                 triangle, while the page sets it: the page's own (the
---                                  Compendium's Map), never a drawer
---   pad.stick()                    R3, the right stick's click (the map's zoom mode)
 --   pad.prompts()                  the legend's { { key, words, hold }, ... } for the page's own
 --                                  keys; `cant` on one whose press cannot act now (its words
 --                                  why, dim)
@@ -128,12 +125,10 @@ end
 pagePress("WCWindowViewPrev", function(pad) if pad.step then pad.step(-1) end end)
 pagePress("WCWindowViewNext", function(pad) if pad.step then pad.step(1) end end)
 pagePress("WCWindowSquare", function(pad) if pad.square then pad.square() end end)
-pagePress("WCWindowStick", function(pad) if pad.stick then pad.stick() end end)
 pagePress("WCWindowCircle", function(pad) if pad.circle then pad.circle() end end)
 pagePress("WCWindowCross", function(pad) if pad.cross then pad.cross() end end)
 -- the drawer at the page's top, one place whatever is chosen
 pagePress("WCWindowTriangle", function(pad)
-	if pad.triangle then return pad.triangle() end
 	local list = pad.menu and pad.menu()
 	if list and #list > 0 then WC.ConvMenu.Show(list, page(window())) end
 end)
@@ -196,8 +191,7 @@ local function keyMap(pad)
 	map.PAD1 = pad.crossButton and pad.crossButton() or pad.cross and "WCWindowCross" or nil
 	map.PAD2 = pad.circle and "WCWindowCircle" or nil
 	map.PAD3 = pad.square and (not pad.squareLabel or pad.squareLabel()) and "WCWindowSquare" or nil
-	map.PAD4 = (pad.menu or pad.triangle) and "WCWindowTriangle" or nil
-	map.PADRSTICK = pad.stick and "WCWindowStick" or nil
+	map.PAD4 = pad.menu and "WCWindowTriangle" or nil
 	if pad.move then
 		map.DIRPADHORIZONTAL = { "WCWindowMoveLeft", "WCWindowMoveRight" }
 		map.DIRPADVERTICAL = { "WCWindowMoveUp", "WCWindowMoveDown" }

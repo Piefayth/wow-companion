@@ -18,7 +18,7 @@ local x, y = 100, 120
 local m = u.mini
 GetCursorPosition = function() return x, 300-y end
 m.IsMouseOver = function() return true end
-p.pad.triangle()
+assert(BOOK_VERB(p,"Map"))()
 assert(n:Top().place.kind == "map" and m:GetScript("OnUpdate"), "stationary pointer on map activation")
 local function fire(ev,arg) local f=m:GetScript(ev); assert(f, ev); f(m,arg) end
 local function eq(a,b) return math.abs(a-b)<0.00001 end
@@ -59,6 +59,8 @@ for i=1,3 do
     stores.pins[i].SetBlendMode=function(t, mode) t.blend=mode end
 end
 u.mapSet={{e=a,key="npc:7"},{e=b,key="npc:8"}}
+local realDraw=u.drawMapPlace
+u.drawMapPlace=function(target) assert(target==ent) end
 u.push=function(place) chosen[#chosen+1]=place.key end
 local menu
 MenuUtil={CreateContextMenu=function(owner,build)
@@ -76,15 +78,17 @@ fire("OnMouseDown","LeftButton"); fire("OnMouseUp","LeftButton")
 assert(#menu==2 and #chosen==0,"overlap did not offer two distinct records")
 u.mapSet={u.mapSet[2]}
 menu[1].cb(); assert(#chosen==0,"stale menu picked removed record")
-menu[2].cb(); assert(chosen[1]=="npc:8","menu action chose wrong record")
+menu[2].cb(); assert(#chosen==0 and ent.cursor=="npc:8","menu action chose wrong record")
 e.marks={mark(b)}
 fire("OnMouseDown","LeftButton"); e.marks={mark(a)}; fire("OnMouseUp","LeftButton")
-assert(#chosen==1,"refresh retargeted a click")
+assert(#chosen==0 and ent.cursor=="npc:8","refresh retargeted a click")
 e.marks={mark(b)}
 fire("OnMouseDown","LeftButton"); fire("OnMouseUp","LeftButton")
-assert(#chosen==2 and chosen[2]=="npc:8","single pin should open immediately")
+assert(#chosen==0 and ent.cursor=="npc:8","single click should select")
+fire("OnDoubleClick","LeftButton"); assert(#chosen==1 and chosen[1]=="npc:8")
 x=x+80;fire("OnMouseDown","LeftButton");fire("OnMouseUp","LeftButton")
-assert(#chosen==2,"empty ground activated a record")
+assert(#chosen==1,"empty ground activated a record")
+u.drawMapPlace=realDraw
 fire("OnLeave"); assert(not m:GetScript("OnUpdate"),"map pointer ran off map")
 -- Exercise the map's local controls as controls, not via pad aliases.
 local options
@@ -95,8 +99,8 @@ assert(options and options.scripts.OnClick,"map options missing")
 options.scripts.OnClick(options)
 local cmds={}
 for _,row in ipairs(menu) do cmds[row.name]=row.cb end
-local fit=cmds[(u.mapChosen or u.mapGround) and "Fit map to selection" or "Fit map"]
-assert(fit and cmds["Find unwalked ground"],"local commands missing")
+local fit=cmds["Fit map"]
+assert(fit and cmds["Unwalked"],"local commands missing")
 fit(); assert(not ent.camera,"fit did not return to framed selection")
 local heat=u.heat
 u.mapHeat.scripts.OnClick(u.mapHeat); assert(u.heat~=heat,"local heat button did not toggle")
@@ -107,7 +111,7 @@ WC.Use=function(cap) if cap=="pins" then return {set=function() end,clear=functi
 -- A loaded map with unwalked cells; guide is tested independently of asynchronous journal indexing.
 C.Ready=function() return true end
 C.Clear=function() return {} end
-cmds["Find unwalked ground"]()
+cmds["Unwalked"]()
 assert(u.mapGround,"ground not found"); assert(u.mapGuide:IsShown(),"ground without local guide")
 local key=("ground:%d:%d"):format(ent.place.map,u.mapGround.cell)
 local guide=u.mapGuide

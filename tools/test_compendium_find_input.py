@@ -56,7 +56,7 @@ local function activate(b)
         -- a thing found: a click selects it, a double-click opens it (a door's one click goes in)
         b:GetScript("OnEnter")(b)
         b:GetScript("OnClick")(b,"LeftButton")
-        if b.stop and b.stop==u.pickAt then b:GetScript("OnDoubleClick")(b,"LeftButton") end
+        if b.stop and b.stop==u.sel then b:GetScript("OnDoubleClick")(b,"LeftButton") end
     else
         for i=1,8 do
             if b.isLit then break end

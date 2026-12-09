@@ -97,9 +97,9 @@ local function walk(mode,heading)
             assert(n:Depth()==depth+1 and n:Top().place.id==rows[i].go.id,"Cross opened wrong creature")
             tick();p.pad.circle();tick();check(i)
             assert(n:Depth()==depth and n:Top().filter=="all" and u.vscroll==scroll,"Back lost list position")
-            -- No pad lamp with the mouse until a click; returning to pad restores the pad's own identity.
+            -- Switching input preserves the record and scroll position.
             MOUSE=true;c.BookRedraw()
-            assert(not lamp() and not crossWords() and u.vscroll==scroll)
+            assert(lamp() and lamp().key==rows[i].key and not crossWords() and u.vscroll==scroll)
             local pointed
             for _,b in ipairs(u.rowPool) do if b:IsVisible() and b.item and b.item.key==rows[i].key then pointed=b end end
             -- a creature is a thing: a click selects it (lit, the list where it was), a double-click opens it
