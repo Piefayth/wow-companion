@@ -30,7 +30,6 @@ local CLASS = { elite = "elite", rare = "rare", rareelite = "rare elite", worldb
 bs.TRAINER, bs.NODE_WORDS, bs.CLASS = TRAINER, NODE_WORDS, CLASS
 bs.ART = ART
 bs.SERVICE = SERVICE
-bs.REACHED = REACHED
 bs.MK = { summary = {}, qi = 1, made = {} }
 bs.M = {}
 bs.UI = { rowPool = {}, headPool = {}, facts = {}, items = {}, stops = {}, sel = 1,
@@ -74,7 +73,7 @@ local heats = {} -- npc:map -> T.Occupancy's answer as last made (false: none), 
 -- counters, head and tail (never a length asked of a table with holes: Lua 5.1's # of one emptied from
 -- its head can be 0, which dropped what was left, the critique's third round). queued[key] is the best
 -- tier a key waits in: asked in a better one it is queued there too, and passed over where it was.
-local job -- the place being solved: { q = { e, map, key, tier }, co }
+local job, atOnce -- the place being solved: { q = { e, map, key, tier }, co }
 local SHOWN, NEXT, REST = 1, 2, 3
 local tiers = { { h = 1, t = 0 }, { h = 1, t = 0 }, { h = 1, t = 0 } }
 local queued = {}
@@ -216,9 +215,9 @@ local function work(nextItem)
 			if not q then return any end
 			local m = C.Map(q.map)
 			if m and q.kind then
-				-- a place made from points (bs.atOnce), paced as a creature's
+				-- a place made from points (atOnce), paced as a creature's
 				job = { q = q, phase = q.kind }
-				job.co = coroutine.create(function() bs.atOnce[q.kind].make(q.e, q.map, m, pace) end)
+				job.co = coroutine.create(function() atOnce[q.kind].make(q.e, q.map, m, pace) end)
 			elseif m then
 				stale[q.key] = nil
 				job = { q = q, phase = "solve" }
@@ -583,7 +582,7 @@ end
 -- have(e, map), its place (false: none), nil while not made; make(e, map, m, pace) makes it. An object's own spots (made
 -- again when its points there grew), and where other players' records put a thing (FX.claimPlace,
 -- its maps' few kept).
-local atOnce = {
+atOnce = {
 	object = {
 		have = function(e, map)
 			local was = objectSpots[e.object .. ":" .. map]
@@ -607,7 +606,6 @@ local atOnce = {
 		make = function(e, map, m, paced) FX.claimPlace(e, map, m, paced) end,
 	},
 }
-bs.atOnce = atOnce
 -- (waited: the page shown waits on it, L.W.awaited)
 local function made(kind, e, map, waited)
 	local key = kind .. ":" .. keyOf(e) .. ":" .. map
@@ -664,7 +662,7 @@ local function solve()
 				if queued[q.key] == q.tier then
 					queued[q.key] = nil
 					if q.kind then
-						if bs.atOnce[q.kind].have(q.e, q.map) == nil then return q end
+						if atOnce[q.kind].have(q.e, q.map) == nil then return q end
 					elseif places[q.key] == nil then return q end
 				end
 			end
@@ -1537,9 +1535,9 @@ end
 
 
 -- Shared state & pure helpers exposed on C.BookState for BookMarket, BookModels, BookMap, BookGuide, BookTab
-bs.book, bs.places, bs.stale, bs.heats = book, places, stale, heats
+bs.book, bs.stale, bs.heats = book, stale, heats
 bs.changed, bs.touched = changed, touched
-bs.tiers, bs.queued, bs.rowSaid, bs.restale, bs.zoneAt, bs.objectSpots = tiers, queued, rowSaid, restale, zoneAt, objectSpots
+bs.rowSaid = rowSaid
 bs.askedItems, bs.askedQuests = askedItems, askedQuests
 bs.FX, bs.P, bs.L, bs.nav = FX, P, L, nav
 bs.keyOf, bs.placeOf, bs.spent, bs.pace, bs.prepare = keyOf, placeOf, spent, pace, prepare
@@ -1668,8 +1666,8 @@ end
 
 -- What the tab keeps for the session, by name (a memory probe through the strip walks it)
 function C.BookStores()
-	return { book = bs.book, places = bs.places, stale = bs.stale, heats = bs.heats, tiers = bs.tiers, queued = bs.queued,
-		rowSaid = bs.rowSaid, restale = bs.restale, zoneAt = bs.zoneAt, objectSpots = bs.objectSpots, market = bs.MK,
+	return { book = bs.book, places = places, stale = bs.stale, heats = bs.heats, tiers = tiers, queued = queued,
+		rowSaid = bs.rowSaid, restale = restale, zoneAt = zoneAt, objectSpots = objectSpots, market = bs.MK,
 		fogs = bs.fogs, pins = bs.pins, shadows = bs.shadows, laid = bs.laid, find = bs.FX, ui = bs.UI, ease = bs.E,
 		loading = bs.L, changed = bs.changed, touched = bs.touched, askedItems = bs.askedItems, askedQuests = bs.askedQuests,
 		nav = bs.nav, guide = bs.GD }

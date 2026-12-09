@@ -3169,10 +3169,10 @@ local function look(where)
 	if b.full > 2 then problem("%s: %s's bar full and still waiting", where, words) end
 	-- and it moves with the work it waits on: a place it asked for found, the bar on (the player,
 	-- 2026-12-05: "progress bars freeze")
-	local found, asked = 0, 0
+	local found, asked, places = 0, 0, C.BookStores().places
 	for k in pairs(C.BookState.L.W.awaited) do
 		asked = asked + 1
-		if C.BookState.places[k] ~= nil then found = found + 1 end
+		if places[k] ~= nil then found = found + 1 end
 	end
 	if words == "Finding where things stand" and b.lead == words and asked == b.asked and found > (b.found or 0) and share <= b.share and share < 1000 then
 		problem("%s: a place it waits on found, the bar held at %d", where, share)
