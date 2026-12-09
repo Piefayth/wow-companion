@@ -1,6 +1,6 @@
 -- The Counter's catalogue and item market. Browse reads are built in bounded slices.
--- The pad commits with its existing hold; mouse selection inspects an exact auction,
--- and a separately labelled click accepts only the terms shown. Both use WC.Trade.
+-- Browse, Recent and Bought this visit share a search field. Wanted lists outstanding errand items.
+-- A held controller press or a named mouse button accepts the displayed terms through WC.Trade.
 local B = WC.AuctionBuy
 local X = {}
 WC.AuctionBuying = X
@@ -749,21 +749,12 @@ end
 local function soldSays(it)
 	return ("about %s a day"):format(WC.Style.Count(it.perDay)), it.low and money(it.low) or "bid only"
 end
-local function recentSays(it)
-	if not it then return "none up at the read" end
-	return upSays(it)
-end
 local underPlace = listPlace("under", "Under usual", function()
 	return walk("under", nil, function(it) return itemRow(it.id, underSays, it) end)
 end)
 local soldPlace = listPlace("sold", "Most sold", function()
 	return walk("sold", function(it) return (it.perDay or 0) > 0 end,
 		function(it) return itemRow(it.id, soldSays, it) end)
-end)
-local recentPlace = listPlace("recent", "Recent", function()
-	local out = {}
-	for _, id in ipairs(recent()) do out[#out + 1] = itemRow(id, recentSays, cat.items[id]) end
-	return out
 end)
 -- The shelves: the house's read by what an item is, a level a place (cross in, circle back; the
 -- player, 2026-12-04: a set to pick one of is a level, never a row that opens). Blizzard's item
@@ -1360,7 +1351,22 @@ function X.BuyPlace(id) return buyPlace(id) end
 
 X.wanted = wanted -- the Counter's Buy door says it beside it
 -- The Buy front ------------------------------------------------------------------------------------
+local wantedPlace = { id = "wanted", title = "Wanted", layout = "full", empty = "Nothing wanted" }
+function wantedPlace.items()
+	local out = {}
+	for _, w in ipairs(wanted()) do
+		out[#out + 1] = { kind = "door", key = "want:" .. w.key .. ":" .. w.id, name = itemName(w.id), detail = ("%d still wanted, for %s"):format(w.units, w.text),
+			icon = itemIcon(w.id), tip = "item:" .. w.id, go = X.BuyPlace(w.id) }
+	end
+	return out
+end
+local frontView = "browse"
+local frontViews = { { key = "browse", name = "Browse" }, { key = "recent", name = "Recent" }, { key = "bought", name = "Bought this visit" } }
 X.front = { id = "buying", title = "Buy", layout = "full", empty = "never read", closed = function() return not open() end,
+	enter = function() frontView = "browse" end,
+	views = function()
+		if X.query == "" then return { chips = frontViews, chosen = frontView, pick = function(key) frontView = key end } end
+	end,
 	head = function() return money(GetMoney()), readAge() end, progress = progress,
 	clear = function(tool)
 		if X.query == "" then return end
@@ -1370,7 +1376,7 @@ X.front = { id = "buying", title = "Buy", layout = "full", empty = "never read",
 		end }
 	end,
 	icon = function() return [[Interface\Icons\INV_Misc_Bag_10]] end }
--- with the mouse the search's words are cleared from the header (circle, the controller's)
+-- The header and More can clear the search. Circle clears it before leaving Buy.
 function X.front.verbs(t)
 	if X.query ~= "" then return { { label = "Clear search", run = function()
 		X.query = ""
@@ -1396,17 +1402,20 @@ function X.front.items(tool)
 		end
 		return rows
 	end
-	for i, w in ipairs(wanted()) do
-		out[#out + 1] = { kind = "door", key = "want:" .. w.key .. ":" .. w.id, name = itemName(w.id), detail = ("%d still wanted, for %s"):format(w.units, w.text),
-			icon = itemIcon(w.id), tip = "item:" .. w.id, go = X.BuyPlace(w.id),
-			label = i == 1 and "WANTED" or nil }
+	if frontView == "recent" then
+		for _, id in ipairs(recent()) do
+			out[#out + 1] = { kind = "door", key = "recent:" .. id, name = itemName(id), icon = itemIcon(id),
+				tip = "item:" .. id, go = X.BuyPlace(id) }
+		end
+		return out
 	end
-	local r = recent()
-	for i = 1, math.min(5, #r) do
-		out[#out + 1] = { kind = "door", key = "recent:" .. r[i], name = itemName(r[i]), icon = itemIcon(r[i]),
-			tip = "item:" .. r[i], go = X.BuyPlace(r[i]), label = i == 1 and "RECENT" or nil }
+	if frontView == "bought" then
+		for i, t in ipairs(boughtThisVisit()) do
+			out[#out + 1] = { kind = "door", key = "bought:" .. i, name = ("%s x%d"):format(itemName(t.id), t.units or 1),
+				right = money(t.total), icon = itemIcon(t.id), tip = "item:" .. t.id, go = X.BuyPlace(t.id) }
+		end
+		return out
 	end
-	if #r > 5 then out[#out + 1] = { kind = "door", key = "recent:all", name = ("All %d recent"):format(#r), go = recentPlace } end
 	-- the house's doors, each with an icon so every name starts on one edge
 	out[#out + 1] = { kind = "door", key = "shelves", name = "Shelves", go = shelvesPlace, label = "THE HOUSE",
 		icon = [[Interface\Icons\INV_Misc_Bag_10]] }
@@ -1414,13 +1423,8 @@ function X.front.items(tool)
 		icon = [[Interface\Icons\INV_Misc_Coin_02]] }
 	out[#out + 1] = { kind = "door", key = "sold", name = "Most sold", go = soldPlace,
 		icon = [[Interface\Icons\INV_Scroll_03]] }
-	-- what was bought this visit: rows as the rest are, each the door to its item
-	local got = boughtThisVisit()
-	for i = 1, math.min(8, #got) do
-		local t = got[i]
-		out[#out + 1] = { kind = "door", key = "bought:" .. i, name = ("%s x%d"):format(itemName(t.id), t.units or 1), right = money(t.total),
-			icon = itemIcon(t.id), tip = "item:" .. t.id, go = X.BuyPlace(t.id), label = i == 1 and "BOUGHT THIS VISIT" or nil }
-	end
+	out[#out + 1] = { kind = "door", key = "wanted", name = "Wanted", go = wantedPlace,
+		icon = [[Interface\Icons\INV_Misc_Note_01]] }
 	return out
 end
 -- a new read: the catalogue made again (the page in view is drawn again by the tab's own messages,

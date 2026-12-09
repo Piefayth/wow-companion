@@ -497,13 +497,19 @@ tool.chosen = "buying"
 tool:Draw()
 pad.cross()
 out.buy_trail = header()
-local front = rows()
+assert(rows() == "find,shelves,under,sold,wanted")
+pad.move(1, 0)
+assert(tool:Top().views().chosen == "recent")
+pad.move(1, 0)
+assert(tool:Top().views().chosen == "bought")
+pad.move(1, 0)
+assert(tool:Top().views().chosen == "browse")
 out.front_labels_shown = onScreen("RECENT", "THE HOUSE")
 out.front_first = tool.items[1] and tool.items[1].key
 -- A commodity's Buy page: a buy panel. Its stops are Quantity and Buy; the ladder is information
 -- beside them. Quantity steps with left and right and is typed with cross; Buy is one press, the
 -- secure one, asking the house for that many with the sum the page showed (the model buys when the
--- quote is within it)
+-- quote is identical)
 LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 }, { each = 186, units = 40 } } }
 local function shown(want)
 	for _, r in ipairs(REGIONS) do
@@ -517,6 +523,10 @@ do
 	local cmd, got, fresh = e.press.macro, e.done.bought.got, LOOK
 	e.press.macro, e.done.bought.got, LOOK = "/run WCAHBuy(4234,1,1)", 4, nil
 	tool:Draw()
+	tool.chosen = "wanted"
+	tool:Draw()
+	pad.cross()
+	assert(tool:Top().id == "wanted")
 	tool.chosen = "want:2:4234"
 	tool:Draw()
 	pad.cross()
@@ -636,6 +646,8 @@ tool:Draw()
 out.poor_dim, out.poor_button = tool.list:RowOf("buy").dim, pad.crossButton()
 GOLD = 100000
 PENDING = { id = 4234, n = 32, state = "priced", total = 5920 }
+tool:Pop()
+assert(tool:Top().id == "wanted")
 tool:Pop()
 PENDING = nil
 out.cancelled = CANCELLED
@@ -1482,7 +1494,7 @@ pad.move(1, 0)
 out.views_needs = rows()
 pad.move(1, 0)
 out.views_up = rows()
--- square turns the list round: every view's order backwards, the chips naming it
+-- Reverse order turns the list round: every view's order backwards, the chips naming it
 out.reverse_words = pad.menu()[1][1]
 pad.menu()[1][2]()
 out.views_up_back = rows()
@@ -2169,6 +2181,7 @@ tool:Move(1)
 out.again_tip = ITEM() ~= "hidden"
 tool:Home()
 tool:Push(WC.AuctionBuying.front)
+tool:View("recent")
 local recentKey
 for _, it in ipairs(tool.items) do if not recentKey and it.key:match("^recent:%d") then recentKey = it.key end end
 tool.chosen = recentKey
@@ -2210,8 +2223,10 @@ do
 	out.tip_under_place = ("%s then %s"):format(tostring(was ~= "hidden"), GameTooltip.shown and "shown" or "hidden")
 	tool:Pop()
 end
+tool:View("browse")
 tool.chosen = "shelves"
 tool:Draw()
+assert(tool:Chosen().key == "shelves" and not tool:Chosen().tip)
 out.no_item_tip = GameTooltip.shown and "shown" or "hidden"
 -- a list made again (the house's answers joined, names come) is made behind the rows shown: no bar,
 -- never an empty page, once the list has rows (ten bars on one shelf, the player, 2026-12-06)
