@@ -1279,6 +1279,7 @@ function FX.work()
 	if FX.qh > FX.qt then
 		FX.q, FX.qh, FX.qt = {}, 1, 0
 		FX.built = true
+		if WC.StartupMark then WC.StartupMark("Search index built") end
 		if FX.refreshQuery then
 			FX.refreshQuery = nil
 			local text = FX.want or FX.query
@@ -1483,6 +1484,7 @@ do
 		if not indexFirst then FX.work() end
 		local log = C.LoadLog.warm
 		if log and not log.ended then log.frames = log.frames + 1 end
+		if log and not job and qHead > qTail and WC.StartupMark then WC.StartupMark("Zone places found", log.map) end
 		-- Empty queues between claim/item/recipe phases are not a finished index.
 		if FX.built and not job and qHead > qTail and FX.qh > FX.qt then
 			if log and not log.ended then

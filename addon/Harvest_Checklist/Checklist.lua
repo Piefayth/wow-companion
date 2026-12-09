@@ -26,8 +26,9 @@ local R = C.Game -- every read of the game's (Game.lua)
 local K = C.Checkpoint
 WC.Saved("Harvest_Checklist", "HarvestChecklistDB")
 if WC and WC.StartupDeclare then
-	WC.StartupDeclare("Journal folded", "Journal kept", "Pack claims ready", "Item and recipe index ready",
-		"Map/index awaiting zone data", "Map and index warm", "Search answered", "Walk map complete")
+	WC.StartupDeclare("Journal folded", "Journal kept", "Shown page settled", "Zone places found", "Pack claims ready",
+		"Item and recipe index ready", "Search index built", "Map/index awaiting zone data", "Map and index warm",
+		"Search answered", "Walk map complete")
 end
 if WC and WC.StartupWatch then
 	WC.StartupWatch({

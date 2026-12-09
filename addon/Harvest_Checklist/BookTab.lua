@@ -1654,6 +1654,7 @@ local function draw()
 	UI.body:SetPoint("TOPLEFT", 0, -((model.chips and UI.chipBar:GetHeight() or 0) + 2))
 	UI.body:SetPoint("BOTTOMRIGHT")
 	L.W.log(C.BookFinding())
+	if WC.StartupMark and C.Ready() and not C.BookFinding() then WC.StartupMark("Shown page settled", ent.place.id) end
 	-- the one status (L): a list with nothing yet, the bar; Home, the bar in its status line (drawn
 	-- with the line, UI.paintItem); a list with rows says it on its last line (M.of)
 	local words, d, t, said = L.W.state()
