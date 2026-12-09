@@ -40,6 +40,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # the speech crate's build fetches its libraries here, beside the build: a cache that
+          # restored the build without them linked nothing (LNK1181 sherpa-onnx-c-api.lib)
+          cache-directories: target/sherpa-onnx-prebuilt
       - uses: actions/setup-python@v6
         with:
           python-version: "3.10"
@@ -63,6 +67,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # the speech crate's build fetches its libraries here, beside the build: a cache that
+          # restored the build without them linked nothing (LNK1181 sherpa-onnx-c-api.lib)
+          cache-directories: target/sherpa-onnx-prebuilt
       - name: Vulkan SDK (build only; players need just their graphics driver)
         uses: jakoch/install-vulkan-sdk-action@v1
         with:
