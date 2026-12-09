@@ -352,7 +352,7 @@ end)
 -- the strip: when it began and ended, its work, its frames).
 
 local reading, ready
-local keeping -- the checkpoint's writer while it writes (K.Writer), and its parts not yet written (holding)
+-- the checkpoint's parts not yet written
 local holding = {}
 -- what the checkpoint keeps besides the ground, by name: each owner's part (Creatures.lua's places,
 -- BookFind.lua's book and solved places), get() giving it as a tree as its turn to be written comes,
@@ -500,7 +500,7 @@ function C.Read()
 					holding[name] = nil
 					if kept[name] and kept[name].waited then tell() end -- what waited on it waits no more (BookFind wakes on it)
 				end)
-				keeping, log.kept = write, { began = GetTime(), cut = before }
+				log.kept = { began = GetTime(), cut = before }
 			end
 			mark("publish")
 			ready = true
@@ -511,7 +511,7 @@ function C.Read()
 			mark("checkpoint write")
 			local finished, saved = write(spent)
 			if not finished then return false end
-			write, keeping = nil, nil
+			write = nil
 			-- the old checkpoint is replaced only by a whole new one: a logout before this keeps the old
 			saved.format, saved.install, saved.cut, saved.build = K.FORMAT, install, before, R.Build()
 			HarvestChecklistDB.checkpoint = saved
@@ -567,8 +567,6 @@ function C.Ready() return ready end
 -- whether the checkpoint's part name is still to be written (it holds still till then: no claim is
 -- applied over the book)
 function C.Holding(name) return holding[name] == true end
--- whether the checkpoint is being written (the live records wait till it is)
-function C.Keeping() return keeping ~= nil end
 -- begun as the world first shows after a login or reload, not at the first look at a tab (the
 -- player, 2026-12-04: the Compendium changed beyond recognition when a read begun at its opening
 -- ended), so a tab is normally ready when opened; the same slices, never in a fight

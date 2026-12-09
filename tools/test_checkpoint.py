@@ -62,7 +62,7 @@ end
 # frames until the read's checkpoint is written, its cut the journal's last chunk
 KEPT_WRITTEN = """local c = HarvestChecklist
 FRAMES_UNTIL(function() return c.LoadLog.read.kept and c.LoadLog.read.kept.ended end, 200000)
-assert(not c.Keeping() and HarvestChecklistDB.checkpoint.cut == HarvestDB.seq)"""
+assert(HarvestChecklistDB.checkpoint.cut == HarvestDB.seq)"""
 
 # a and b the same graph: each table of a matched to one of b, both ways, fields equal, table keys bound
 # to the matched table
@@ -175,7 +175,7 @@ def main():
         first.execute("""local c = HarvestChecklist
             HARVEST_ON({ kind = "session", time = NOW, start = "reload", character = "c1", schema = 7 }, true)
             FRAMES_UNTIL(function() return c.LoadLog.read.kept.ended end, 200000)
-            assert(not c.Keeping() and HarvestChecklistDB.checkpoint.cut == HarvestDB.seq)""")
+            assert(HarvestChecklistDB.checkpoint.cut == HarvestDB.seq)""")
         saved = pages(first)
         # a read that folds no chunk past it writes none
         again = world(s, chunks[:cut], saved)
