@@ -234,8 +234,8 @@ fn notes_age(slot: &str, notes: &std::path::Path) -> Option<String> {
 }
 
 /// The system prompt's second half, written for each run: which conversation this
-/// is (its name as the player gave it, and its key), the player's profile, the
-/// conversation's notes, and where their character is.
+/// is (its name as the player gave it, and its key), the player's profile, their standing
+/// rules for work (`player_rules`), the conversation's notes, and where their character is.
 /// The CLI takes one file to append. `seen`: whose `notes-seen` file counts the requests
 /// (the conversation's, or its thread's on another engine, engine.rs).
 fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path::PathBuf> {
@@ -250,6 +250,10 @@ fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path:
         &std::fs::read_to_string(crate::context::profile())
             .unwrap_or_else(|_| "(none yet: player/profile.md does not exist)".to_string()),
     );
+    if let Some(rules) = player_rules().and_then(|f| std::fs::read_to_string(f).ok()) {
+        text.push_str("\n\n# The player's standing rules for work (their own Claude Code rules, ~/.claude/CLAUDE.md)\n\n");
+        text.push_str(rules.trim_end());
+    }
     let notes = notes_file(slot);
     text.push_str(&format!(
         "\n\n# Your notes ({}; {}; cap {} KB)\n\n",
@@ -269,6 +273,15 @@ fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path:
     let file = slot_file(slot, "agent-prompt", "md").ok_or_else(|| io::Error::other("no LOCALAPPDATA for the agent's prompt"))?;
     std::fs::write(&file, text)?;
     Ok(file)
+}
+
+/// The player's own rules for how work is done, which their Claude Code sessions read
+/// (`~/.claude/CLAUDE.md`, the user's memory file): every conversation is given them in its
+/// prompt, whatever engine it runs on (the player, 2026-12-09: "make sure all developer agents
+/// get my rules"). None when the file does not exist.
+fn player_rules() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
+    Some(std::path::Path::new(&home).join(".claude").join("CLAUDE.md"))
 }
 
 fn save_thread(slot: &str, thread: &str) {
@@ -302,8 +315,9 @@ fn command_of(claude: &std::path::Path, slot: &str) -> Command {
     claude.env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", AUTOCOMPACT_PCT.to_string());
     // every tool's definition up front: a dozen tools need no deferring
     claude.env("ENABLE_TOOL_SEARCH", "false");
-    // no CLAUDE.md, the repo's or the user's: they are the developers', and the
-    // agent's rules are its system prompt (game code: docs/game-code-rules.md)
+    // no CLAUDE.md loaded by the CLI: the repo's is the developers', and the agent's rules
+    // are its system prompt (game code: docs/game-code-rules.md); the user's own file
+    // reaches every engine alike through the appended prompt (player_rules)
     claude.env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1");
     // the message goes on stdin (a file, src/runs.rs)
     claude.arg("--print");

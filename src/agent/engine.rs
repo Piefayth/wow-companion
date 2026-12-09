@@ -552,6 +552,8 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             }
         }
         child.env(wow_companion_settings::SOURCE_EXE, own.home.join("wow-companion.exe"));
+        // its own user folder too: no developer's ~/.claude/CLAUDE.md in its prompts (agent.rs player_rules)
+        child.env("USERPROFILE", &own.root).env("HOME", &own.root);
         let out = child.env(OWN, "1").env("LOCALAPPDATA", &own.local).env("PATH", &path).output().unwrap();
         // a child that never ran says nothing at all: its exit code is the only word (the release's
         // machine, 2026-12-09: three of these tests failed there with empty output)
