@@ -45,9 +45,9 @@ are 6.4 and 5.1 MB.
 
 ## The reader
 
-`addon/WowCompanion_Travel/Walk.lua` loads and unpacks them; the Compendium's
-`addon/Harvest_Checklist/Sources.lua` reads all but the cell steps through it (`tools/test_walkmaps.py` holds
-both to `pack.py` under Lua 5.1):
+`addon/WowCompanion_Travel/Walk.lua` loads and unpacks them, and is the only reader of their bytes: the Compendium's
+`addon/Harvest_Checklist/Sources.lua` asks it the ground (`T.TileAt`, `T.Reach`, `T.GroundRead`; `tools/test_walkmaps.py`
+holds them to `pack.py` under Lua 5.1, on tiles made there and on the shipped maps):
 
 - the map's addon is loaded when the map is first asked about, a part when a tile in it is: one
   load a call (the caller asks again), never in a fight;

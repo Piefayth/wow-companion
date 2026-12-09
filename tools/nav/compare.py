@@ -28,7 +28,7 @@ def tile_of(x, y):
     return int(32 - y / TILE), int(32 - x / TILE)
 
 
-FLOOR = 2.0  # yards: a cell's surfaces closer than this are one floor (Sources.lua's FLOOR)
+FLOOR = 2.0  # yards: a cell's surfaces closer than this are one floor (Walk.lua's FLOOR)
 
 
 def floors(cell, z):
@@ -39,7 +39,7 @@ def floors(cell, z):
 
 
 def ours(lv, tx, ty, need=reach.DROP):
-    """A tile of ours as Sources.lua's Ground would say it: kind (128,128), count of floors (128,128), and the
+    """A tile of ours as Travel's T.GroundRead says it: kind (128,128), count of floors (128,128), and the
     surfaces' (cell, z); only what is reached at least as need says (0: everything)."""
     t = lv.get((tx, ty))
     kind = np.zeros(128 * 128, np.uint8)
