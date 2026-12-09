@@ -518,7 +518,10 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let _ = std::fs::remove_dir_all(&root);
         let own = Own { local: root.join("local"), home: root.join("home"), bin: root.join("bin"), root };
         std::fs::create_dir_all(&own.bin).unwrap();
+        // a stand-in's batch file runs node by its full path: on the release's machine the PATH is
+        // too long for cmd.exe to find a bare `node` ("'node' is not recognized")
         for (name, text) in files {
+            let text = text.strip_prefix("@node ").map_or_else(|| text.to_string(), |rest| format!("@\"{}\" {rest}", node.display()));
             std::fs::write(own.bin.join(name), text).unwrap();
         }
         std::fs::create_dir_all(&own.local).unwrap();
