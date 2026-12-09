@@ -512,7 +512,7 @@ end
 -- Each reads Blizzard's snapshots with the game's scans (historyOf): Latest(house, own)
 -- the game's alone with own.
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "882c2588ed651464d7d47a568e2560ed14860a6b062f064774971c28cebd0d60"
+local CATALOGUE_FORMAT = "3edb58ed2b1255336c70d491937f015ab805bda8d056e78017cf4acc4f33bdbe"
 WC.Market = {
 	MIN_DAYS = 1,
 	LISTING = LISTING,
@@ -538,7 +538,8 @@ WC.Market = {
 		if not ok then return nil, why end
 		asked = true
 		WowCompanionMarketDB.scanAsked = time()
-		C_AuctionHouse.ReplicateItems()
+		-- the ask recorded as it is made (HouseLog.lua)
+		WC.HouseLog.Wrap(C_AuctionHouse).ReplicateItems()
 		return true
 	end,
 	-- seconds until the server allows the next scan (0: now)

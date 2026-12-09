@@ -171,7 +171,8 @@ return out
 def main():
     lua = luagame.runtime(unpack_returned_tuples=False)
     lua.execute(STANDIN)
-    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Market.lua"), encoding="utf-8").read())
+    for name in ("HouseLog.lua", "Market.lua"):
+        lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", name), encoding="utf-8").read())
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Price.lua"), encoding="utf-8").read())
     r = lua.execute(CHECK)
     if not r.priced:

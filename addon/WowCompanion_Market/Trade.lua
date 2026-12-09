@@ -99,6 +99,8 @@ local posting -- the one post path (below)
 local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach)
 local owned = {}     -- the player's listings as the house last sent them
 local reads -- the reads of the house (below): every query of ours goes out through their pump
+-- the house as every send here makes it: each recorded (HouseLog.lua)
+local ah = WC.HouseLog.Wrap(C_AuctionHouse)
 function T.AskOwned() reads.Owned() end
 
 local function name(id) return select(2, C_Item.GetItemInfo(id)) or ("item " .. id) end
@@ -145,7 +147,7 @@ end
 -- The one purchase path (PurchaseModel.lua): one purchase open at a time, every step in the record
 local purchase = WC.PurchaseModel.New({
 	stale = function(id) reads.Stale(id) end,
-	ah = C_AuctionHouse, clock = GetTime, gold = GetMoney, name = name, coins = money, by = pressedBy,
+	ah = ah, clock = GetTime, gold = GetMoney, name = name, coins = money, by = pressedBy,
 	players = pressing, agent = agentCode,
 	open = function() return openHouse() ~= nil end,
 	bidPlaced = function() return Enum.AuctionHouseNotification and Enum.AuctionHouseNotification.BidPlaced end,
@@ -283,7 +285,7 @@ end)
 -- agent reads what they hold with WC.Trade.Live / LiveText, and asks for a look through the channel
 -- (`wow-companion strip --look <id> ...`: the `look` message, below).
 reads = WC.ReadModel.New({
-	ah = C_AuctionHouse, order = Enum.AuctionHouseSortOrder, agent = agentCode,
+	ah = ah, order = Enum.AuctionHouseSortOrder, agent = agentCode,
 	house = openHouse,
 	home = function() return UnitFactionGroup("player") end,
 	looks = function(h)
@@ -458,7 +460,7 @@ local function inBags(item)
 	end
 end
 posting = WC.PostModel.New({
-	ah = C_AuctionHouse, status = Enum.ItemCommodityStatus, find = inBags, coins = money, now = time, by = pressedBy,
+	ah = ah, status = Enum.ItemCommodityStatus, find = inBags, coins = money, now = time, by = pressedBy,
 	players = pressing,
 	open = function() return openHouse() ~= nil end,
 	busy = function() return purchase.Sending() or cancelling() end,
@@ -561,7 +563,7 @@ function T.Cancel(auctionID)
 	local ok, why, a, cost = T.CanCancel(auctionID)
 	if not ok then return WC.Say(("Cancel: %s."):format(why)) end
 	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total, cost = cost, at = GetTime() }
-	C_AuctionHouse.CancelAuction(auctionID)
+	ah.CancelAuction(auctionID)
 	WC.Send("AH_CANCEL")
 	-- unanswered, it stops holding the house's presses off: the pages told then
 	C_Timer.After(CANCEL_WAIT, function() WC.Send("AH_CANCEL") end)

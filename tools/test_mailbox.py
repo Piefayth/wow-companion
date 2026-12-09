@@ -25,7 +25,7 @@ import luagame  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MARKET = os.path.join(ROOT, "addon", "WowCompanion_Market")
-FILES = ("Coins.lua", "PostModel.lua", "PurchaseModel.lua", "ReadModel.lua", "Trade.lua", "Mail.lua")
+FILES = ("HouseLog.lua", "Coins.lua", "PostModel.lua", "PurchaseModel.lua", "ReadModel.lua", "Trade.lua", "Mail.lua")
 
 GAME = r"""
 FRAMES = {}
