@@ -1,18 +1,5 @@
-"""Regression tests for Audit 06: Controller vs Mouse parity & state machines.
-
-    python -I tools/test_controller_mouse_parity.py
-
-Covers Ranked Actions 1-10:
-  1. Rename combat teardown & guards (Rename.lua)
-  2. Offer foot button PostClick combat guard & dropped as a fight begins (WindowKeys.lua, Jobs.lua)
-  3. COD attachment removal zeroes money in controller mode (MailPlaces.lua)
-  4. Style.List OnEnter does not hijack controller selection; Shift-click links dim/inert rows (Style.lua)
-  5. Window CloseButton uses SecureHandlerClickTemplate; WCBindCapture cancels on combat (Window.lua, CompanionSettings.lua)
-  6. Transient MoneyRow validation errors clear on ToolType done/Escape (AuctionBuying.lua, AuctionCounter.lua, MailPlaces.lua)
-  7. StandIn locks drag/resize coverage and drops stand-in cleanly on combat (Window.lua, StandIn.lua)
-  8. INPUT_MODE transitions across Typing, ConvMenu, ToolPage, buyPlace, bidPlace, versionsPlace, mailPlace, versionPlace
-  9. Sell Refresh/Step price/bag-to-Sell handover, Buy throttle & mouse quote status, Inbox Take-all preview & blocked errands, ErrandsRoute Follow/Guide/clearable selection & persistent mark
- 10. Zero parented CreateFrame while drawing (ToolPage, Style.Legend, ToolMouse coinField on UIParent), no TAB taken over the window, a verb's disabled reason said, SimpleController_Bags gamepad-mode gating
+"""Check input changes, stale field editing, fight teardown, selection and protected controls
+in the Companion window, Counter, mailbox and Errands.
 """
 import os
 import re

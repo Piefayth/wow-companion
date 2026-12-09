@@ -95,6 +95,9 @@ end
 function WC.ToolPage(p, home, name, messages, events)
 	local tool = { nav = WC.Nav.New(home), name = name, items = {}, PressOf = pressOf, CantOf = cantOf, IsDim = noStop }
 	tools[name] = tool
+	function tool:PadActive()
+		return not WC.Mouse() and not InCombatLockdown() and p:IsVisible() and WC.IsFocused(p:GetParent())
+	end
 	local BX, BY = S.BLEED_X, S.BLEED_Y
 
 	-- the ground: one stone
@@ -1314,11 +1317,18 @@ function WC.ToolPage(p, home, name, messages, events)
 	local b = CreateFrame("Button", button, UIParent, "SecureActionButtonTemplate")
 	b:RegisterForClicks("AnyDown")
 	b:SetAttribute("type", "macro")
-	b:SetAttribute("macrotext", ("/run WCToolPress(%q)"):format(name))
-	b:HookScript("PreClick", function()
-		local it = tool:InputRow()
+	local pressText = ("/run WCToolPress(%q)"):format(name)
+	b:SetScript("PreClick", function(self)
+		if InCombatLockdown() then return end
+		local it = tool:PadActive() and tool:InputRow()
 		local press = it and pressOf(it)
-		if press and press.before then press.before(it) end
+		if press and not press.hold then
+			if press.before then press.before(it) end
+			self:SetAttribute("macrotext", press.macro or press.secure and pressText)
+		else self:SetAttribute("macrotext", nil) end
+	end)
+	b:SetScript("PostClick", function(self)
+		if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
 	end)
 	-- and the one for a press that must be held (press.hold, seconds: Posts' cancel, every buy). The game takes
 	-- such a call only inside a hardware event, and a hold has two: the press and the release. So it
@@ -1369,7 +1379,12 @@ function WC.ToolPage(p, home, name, messages, events)
 	hb:RegisterForClicks("AnyDown", "AnyUp")
 	hb:SetAttribute("macrotext", releaseText)
 	hb:SetScript("PreClick", function(self, _, down)
-		if not down and not InCombatLockdown() then tool:Draw() end
+		if not tool:PadActive() then
+			tool:LetGo(nil)
+			if not InCombatLockdown() then self:SetAttribute("macrotext", releaseText) end
+			return
+		end
+		if not down then tool:Draw() end
 		local it = tool:InputRow()
 		if down then
 			-- a row that cannot act now begins no hold: nothing fills for nothing
@@ -1435,12 +1450,6 @@ function WC.ToolPage(p, home, name, messages, events)
 			local press = it and pressOf(it)
 			if not (press and (press.secure or press.macro or press.hold)) then return nil end
 			if press.hold then return holdButton end
-			-- the button's macro: the step's own, else the tab's press; set only out of a fight
-			local text = press.macro or ("/run WCToolPress(%q)"):format(name)
-			if b:GetAttribute("macrotext") ~= text then
-				if InCombatLockdown() then return nil end
-				b:SetAttribute("macrotext", text)
-			end
 			return button
 		end,
 		cross = function()
@@ -1556,7 +1565,7 @@ end
 -- the hold button's release: the chosen row's thing when it was held its time, else nothing
 function WCToolRelease(name)
 	local tool = tools[name]
-	if not tool or WC.Mouse() or InCombatLockdown() or not tool.page.scroll:IsVisible() then return end
+	if not tool or not tool:PadActive() then return end
 	local it = tool:InputRow()
 	local press = it and pressOf(it)
 	-- LetGo checks the same identity and terms for a function as for a literal macro.
@@ -1569,7 +1578,7 @@ end
 -- the secure button's press: the chosen row's, on the tab named
 function WCToolPress(name)
 	local tool = tools[name]
-	if not tool or WC.Mouse() or InCombatLockdown() or not tool.page.scroll:IsVisible() then return end
+	if not tool or not tool:PadActive() then return end
 	local it = tool:InputRow()
 	-- a press that must be held is the hold button's alone (WCToolRelease), never this one's
 	local press = it and pressOf(it)

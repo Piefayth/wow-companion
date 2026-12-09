@@ -135,11 +135,14 @@ return function(t)
 	t.chosen = "step:4"
 	t:Draw()
 	out.cross_button = pad.crossButton()
-	out.macro = _G["WCToolCrossErrands"]:GetAttribute("macrotext")
 	out.cross_words = prompt("PAD1")
 	-- the button clicked: the errand named as its presser before its macro runs
 	local b = _G["WCToolCrossErrands"]
-	for _, h in ipairs(b.hooks.PreClick or {}) do h(b, "LeftButton", true) end
+	assert(not b:GetAttribute("macrotext"))
+	b:GetScript("PreClick")(b, "LeftButton", true)
+	out.macro = b:GetAttribute("macrotext")
+	b:GetScript("PostClick")(b, "LeftButton", true)
+	assert(not b:GetAttribute("macrotext"))
 	out.pressing = PRESSING
 	-- the step whose last press failed: why, on its row
 	t.chosen = "step:5"

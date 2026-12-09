@@ -17,9 +17,12 @@ local function buy()
     assert(WC.Pressing(), "purchase outside the player's press")
     count = count + 1
 end
+local guides, inspections = 0, 0
 local function items()
     local offer = { words = terms(), expect = price, secure = true, hold = WC.HOLD, fn = buy }
-    return { { kind = "thing", key = "listing", name = "Listing", press = offer },
+    return { { kind = "thing", key = "listing", name = "Listing", press = offer,
+               square = { words = "Guide me", fn = function() guides = guides + 1 end },
+               menu = { { "Inspect", function() inspections = inspections + 1 end } } },
              { kind = "command", key = "order", name = terms(), press = offer } }
 end
 local reads = 0
@@ -70,9 +73,23 @@ event(button, "PreClick", "LeftButton", false)
 macro(button, "macrotext")
 assert(count == beforeFight, "fight interrupted a hold")
 fight = false
+event(button, "PreClick", "LeftButton", true)
+clock = clock + 1
+WC.IsFocused = function() return false end
+event(button, "PreClick", "LeftButton", false)
+macro(button, "macrotext")
+assert(count == beforeFight, "focus change spent")
+WC.IsFocused = function() return true end
 local menu = PAGE.pad.menu()
 assert(#menu == 1 and menu[1][1] == "Refresh")
 menu[1][2]()
+t.chosen = "listing"
+t:Draw()
+local extras = PAGE.pad.menu()
+assert(#extras == 2 and extras[1][1] == "Inspect" and extras[2][1] == "Refresh")
+assert(PAGE.pad.squareLabel() == "Guide me")
+PAGE.pad.square()
+extras[1][2]()
 mouse = true
 t:Draw()
 local function rowClick(row, button)
@@ -84,20 +101,27 @@ local before = count
 rowClick(listing, "LeftButton")
 event(listing, "OnDoubleClick", "LeftButton")
 assert(t.chosen == "listing" and not listing.surface and count == before)
-local dock, header
+local dock, header, guide, inspect
 for _, button in ipairs(REGIONS) do
     if button.action and button:IsVisible() then
         if button.label == terms() then dock = button end
+        if button.label == "Guide me" then guide = button end
+        if button.label == "Inspect" then inspect = button end
         if button.label == "Refresh" and button.parent == t.head then header = button end
     end
 end
-assert(dock and header and #t.verbs == 1)
+assert(dock and header and guide and inspect and #t.verbs == 3)
+assert(t.verbs[1].label == terms() and t.verbs[2].label == "Guide me" and t.verbs[3].label == "Inspect")
+rowClick(guide, "LeftButton")
+rowClick(inspect, "LeftButton")
+assert(guides == 2 and inspections == 2 and count == before)
 rowClick(header, "LeftButton")
 assert(reads == 2, "Refresh must be reachable from the menu and header")
 MenuUtil = { CreateContextMenu = function(_, fill)
     local names = {}
     fill(nil, { CreateTitle = function() end, CreateButton = function(_, text) names[#names + 1] = text end })
-    assert(#names == 1 and names[1] == "Refresh", "cost appeared in the context menu")
+    assert(#names == #extras)
+    for i, name in ipairs(names) do assert(name == extras[i][1], "mouse and controller menus differ") end
 end }
 rowClick(listing, "RightButton")
 assert(count == before)

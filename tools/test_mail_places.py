@@ -600,6 +600,7 @@ do
 				if tool.IsDim(it) then
 					faults[#faults + 1] = tag .. ": cursor landed on dim row " .. tostring(tool.chosen)
 				end
+				if not visited[it.key] then CHECK_ROW_INPUT(tool, pad) end
 				visited[it.key] = true
 			end
 		end
