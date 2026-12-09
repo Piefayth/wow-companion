@@ -295,6 +295,30 @@ def scenarios():
     g.READY = True
     g.M.Bid(601, 150, 9999, None)
     check("ready again: the bid is sent", calls(lua).count("Bid") == 1)
+    # an in-terms quote met by an unready house (the moment after the ask): no Busy, no second press;
+    # it buys once the house is ready while the quote holds (2026-12-08: every errand buy took two presses)
+    lua = world()
+    g = lua.globals()
+    g.M.Buy(13755, 200, 150, None, False, 30000)
+    g.READY = False
+    g.M.Event("COMMODITY_PRICE_UPDATED", 150, 27800)
+    check("unready at the quote: nothing confirmed yet, no failure", "Confirm" not in calls(lua) and len(list(g.FAILED.values())) == 0)
+    g.M.Buy(13755, 200, 150, None, False, 30000)
+    check("a press while it waits sends nothing more", "Confirm" not in calls(lua))
+    g.READY = True
+    g.M.Event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+    check("ready: confirmed once on its own", calls(lua).count("Confirm") == 1)
+    g.M.Tick()
+    check("the tick after sends nothing more", calls(lua).count("Confirm") == 1)
+    # the same with the tick finding the house ready
+    lua = world()
+    g = lua.globals()
+    g.M.Buy(13755, 200, 150, None, False, 30000)
+    g.READY = False
+    g.M.Event("COMMODITY_PRICE_UPDATED", 150, 27800)
+    g.READY = True
+    g.M.Tick()
+    check("ready at the tick: confirmed once", calls(lua).count("Confirm") == 1)
     # a bid that is no whole sum of copper sends nothing, with a buyout to compare it with or none
     lua = world()
     g = lua.globals()

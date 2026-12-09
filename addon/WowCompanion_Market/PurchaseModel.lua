@@ -191,7 +191,7 @@ function P.New(g)
 	-- the house's last refusal of a purchase: { auctionID, id, err, at }
 	function m.Refusal() return m.refusal end
 	-- true while a press of ours waits for the house's answer (the cancel event fires on purchases too)
-	function m.Sending() return m.buy ~= nil and m.buy.state == "sent" end
+	function m.Sending() return m.buy ~= nil and (m.buy.state == "sent" or m.buy.waitReady == true) end
 
 	-- the house's total for this many while the next press would buy them at it
 	function m.Quote(id, n, by)
@@ -251,14 +251,25 @@ function P.New(g)
 		return b
 	end
 
-	-- the second press: buys what was priced, once, and never without the gold
-	local function confirm(b)
+	-- the second press: buys what was priced, once, and never without the gold.
+	-- auto: the press's own quote answered within its terms. The house is often not ready again the
+	-- moment it answers the ask, so that buy waits for the house's ready (or the next tick while the
+	-- quote holds) instead of saying Busy and wanting a second press (2026-12-08: every errand buy
+	-- needed two presses)
+	local function confirm(b, auto)
 		if b.total and b.total > g.gold() then
 			return refuse(b.by, ("%s costs %s; you have %s."):format(g.name(b.id), g.coins(b.total), g.coins(g.gold())),
 				("costs %s, you have %s"):format(g.coins(b.total), g.coins(g.gold())))
 		end
 		-- sent only into a ready house (listings and commodity confirmations alike)
-		if not g.ah.IsThrottledMessageSystemReady() then return refused(b.by, b.id, BUSY) end
+		if not g.ah.IsThrottledMessageSystemReady() then
+			if auto then
+				b.waitReady = true
+				return
+			end
+			return refused(b.by, b.id, BUSY)
+		end
+		b.waitReady = nil
 		b.state = "sent"
 		step(b, "sent", { total = b.total, auction = b.auctionID })
 		if b.auctionID then g.ah.PlaceBid(b.auctionID, b.total) else g.ah.ConfirmCommoditiesPurchase(b.id, b.n) end
@@ -372,6 +383,9 @@ function P.New(g)
 		local b = m.buy
 		if b and (b.state == "asking" or b.state == "looking") then return g.send("AH_BUY") end
 		if not (b and b.state == "priced" and not b.auctionID) then return end
+		if b.waitReady and g.ah.GetQuoteDurationRemaining() > 0 and g.ah.IsThrottledMessageSystemReady() then
+			return confirm(b, true)
+		end
 		if g.ah.GetQuoteDurationRemaining() <= 0 then
 			g.ah.CancelCommoditiesPurchase()
 			finish(b, "expired", false, ("The price of %s was no longer held: press Price again."):format(g.name(b.id)),
@@ -389,6 +403,12 @@ function P.New(g)
 			return b ~= nil
 		end
 		if not b then return false end
+		if event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
+			if b.state == "priced" and b.waitReady and not b.auctionID and g.ah.GetQuoteDurationRemaining() > 0 then
+				confirm(b, true)
+			end
+			return false
+		end
 		if event == "AUCTION_HOUSE_SHOW_ERROR" then
 			m.refusal = { auctionID = b.auctionID, id = b.id, err = a, at = g.clock() }
 			finish(b, "refused", false, ("The auction house refused %s x%d (its error %s)."):format(g.name(b.id), b.n, tostring(a)),
@@ -407,9 +427,9 @@ function P.New(g)
 			b.state = "priced"
 			step(b, "quoted", { total = total })
 			if b.expect and total <= b.expect then
-				confirm(b)
+				confirm(b, true)
 			elseif b.limit and not b.hold then
-				confirm(b)
+				confirm(b, true)
 			elseif not b.hold then
 				g.say(("%s x%d for %s. Press again to buy."):format(g.name(b.id), b.n, g.coins(total)))
 			end
