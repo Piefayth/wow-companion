@@ -217,6 +217,20 @@ do
 			local pos=tool.list.tops[2]
 			assert(tool.items[2]==it and pos and (not y or y==pos.y and h==pos.h),"Take all moved")
 			y,h=pos.y,pos.h
+			-- one status on the page: the row's words say what is still loading, never the band or the
+			-- panel too (the band and the row both said "Loading mail", the panel and the row "Loading
+			-- attachments", 2026-12-09)
+			local lines, real = {}, tool.Lines
+			tool.Lines = function(self, l) lines = l return real(self, l) end
+			tool.chosen = "all"
+			tool:Draw()
+			tool.Lines = real
+			local said = 0
+			for _, w in ipairs({ tool.age:GetText() or "", tool.state:GetText() or "", it.detail or "" }) do
+				if w:find("Loading") then said = said + 1 end
+			end
+			for _, l in ipairs(lines or {}) do if (l.text or ""):find("Loading") then said = said + 1 end end
+			assert(said <= 1, ("%d statuses say it is loading (band %q, row %q)"):format(said, tostring(tool.age:GetText()), tostring(it.detail)))
 			if why or taking then
 				assert(not tool.PressOf(it))
 				tool:Press(it)

@@ -288,7 +288,11 @@ function inbox.summary()
 	if at then return (new and "New mail; " or "") .. "Last checked " .. WC.Style.Ago(at) .. ": " .. words end
 	return words
 end
-function inbox.head() return gold(), inbox.summary() end
+-- the band's summary of what was read; mail still loading is Take all's to say, alone
+function inbox.head()
+	if WC.Mail.Open() and not WC.Mail.Letters() then return gold() end
+	return gold(), inbox.summary()
+end
 -- the runs, each mail in the first it fits, the house's first; MAIL every other
 local KINDS = { { "SOLD", function(m) return m.invoice == "seller" or m.invoice == "seller_temp_invoice" end }, { "BOUGHT", function(m) return m.invoice == "buyer" end },
 	{ "CAME BACK", function(m) return m.returned and not m.invoice end }, { "OUTBID", function(m) return m.houseKind == "outbid" end },
@@ -419,7 +423,6 @@ local function takeAllLines(row)
 		lines[#lines + 1] = { text = u.name or "?", icon = u.icon, cells = { WC.Style.Count(u.n), nil } }
 	end
 	if not row.full and cash then lines[#lines + 1] = cash end
-	if row.missing then lines[#lines + 1] = { text = "Loading attachment details", kind = "dim" } end
 	if row.unshown > 0 then lines[#lines + 1] = { text = ("%d more not shown"):format(row.unshown), kind = "dim" } end
 	if #order == 0 and coins == 0 and not row.missing then lines[#lines + 1] = { text = row.detail, kind = "dim" } end
 	for i, m in ipairs(left) do
