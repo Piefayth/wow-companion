@@ -109,7 +109,7 @@ end
 -- The house's listings of the item the cursor reads (Sell's row, a listing of yours), asked by both
 -- pages here: at the house, its look aged past fresh (T.Fresh), and no look of ours out (one at a time:
 -- looks sent together lose answers, Trade.lua); one that read nothing this visit (T.LookFailed) only
--- when the player asks again (again: square's Refresh). The page draws again as it is asked (Sell's row,
+-- when the player asks for Refresh. The page draws again as it is asked (Sell's row,
 -- Posts' band say reading) and as it answers.
 -- key: the exact version's item key, the look kept as T.As(key); nil, the item's.
 local function wantLook(id, key, as, again)
@@ -333,11 +333,9 @@ local AWAY = "At the auction house"
 local selling = { id = "selling", title = "Sell", empty = "Nothing to sell",
 	icon = function() return SELLING_ICON end, closed = function() return not open() end,
 	undecorate = function() lastSellKey = nil end }
--- the plan a draw of Sell reads: built for the band (drawn first) and handed to the rows of the same
--- draw, which build their own when none was (one build a draw)
-local sellPlan
+-- The header totals the stock already read for this draw.
+local sellPlan = {}
 function selling.head()
-	sellPlan = WC.AuctionPlan()
 	local n, total = 0, 0
 	for _, e in ipairs(sellPlan) do
 		if e.post then n, total = n + 1, total + (WC.AuctionAsking(e.key) or e.p) * e.q end
@@ -345,12 +343,11 @@ function selling.head()
 	return gold(), n > 0 and ("%d to post   %s"):format(n, money(total)) or "None to post"
 end
 function selling.items()
-	local plan = sellPlan or WC.AuctionPlan()
-	sellPlan = nil
+	sellPlan = WC.AuctionPlan()
 	-- each row under its own heading: grouped by what the heading says (the plan's order is by post,
 	-- worth and value, in which a blocked kind with no price stood among the unpriced, under NO PRICE)
 	local runs = { post = {}, unpriced = {}, held = {} }
-	for _, e in ipairs(plan) do
+	for _, e in ipairs(sellPlan) do
 		local asking = WC.AuctionAsking(e.key) or e.p
 		-- The stock row and its form share the same post terms.
 		local row = { kind = "thing", key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id), e.q),
@@ -493,7 +490,7 @@ function yours.panel(t, item)
 	reading = nil
 	if not (item and item.a) then
 		if was ~= reading then t:Later() end
-		return t:Lines(WC.Mouse() and #t.items > 0 and { { text = "Select a listing." } } or {})
+		return t:Lines(#t.items > 0 and { { text = "Select a listing." } } or {})
 	end
 	local a = item.a
 	if a.status == "sold" then
@@ -618,7 +615,11 @@ end
 -- beside the errand selected: its item and market history. Selecting it reads the house
 function errands.panel(t, item)
 	WC.Errands.Select(item and item.e)
-	X.Preview(t, item and item.item)
+	if not item then return t:Lines({}) end
+	local state = item.state
+	local lines = { { text = WC.Style.StateRow.Coloured(state.words, state.tone), value = state.count } }
+	if item.e.note then lines[#lines + 1] = { text = item.e.note, wrap = true } end
+	X.Preview(t, item.item, lines)
 end
 
 -- The Counter -------------------------------------------------------------------------------------

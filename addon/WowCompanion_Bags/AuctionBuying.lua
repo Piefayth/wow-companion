@@ -900,8 +900,9 @@ local function history(h, id)
 end
 
 -- An item's picture: its chart over the read's top rungs
-function X.Preview(tool, id)
-	if not id then return tool:Lines({}) end
+function X.Preview(tool, id, lines)
+	lines = lines or {}
+	if not id then return tool:Lines(lines) end
 	local h = house()
 	local reads = history(h, id)
 	tool:ShowChart(#reads > 0)
@@ -910,8 +911,6 @@ function X.Preview(tool, id)
 	end
 	local scan = Mk().Latest(h)
 	local rungs = B.FromScan(scan and scan.items[id])
-	-- the item itself is the panel's block (the row's tip), the one place it is named
-	local lines = {}
 	for i = 1, math.min(3, #rungs) do
 		lines[#lines + 1] = { text = ("%s   x%s"):format(money(rungs[i].each), WC.Style.Count(rungs[i].units)) }
 	end
@@ -1034,12 +1033,12 @@ end
 -- A commodity has Quantity and one Buy command. Gear has listings and a bid form beside them.
 local function buyPlace(id)
 	local n = 1
-	local variant, orders, quantityText
+	local variant, orders, quantityText, reversed
 	local since = time() -- the page's own purchases are those from its opening on
 	local place = { id = "buy:" .. id, title = itemName(id), closed = function() return not open() end,
 		enter = function()
 			since = time()
-			variant, orders, quantityText = nil, {}, nil
+			variant, orders, quantityText, reversed = nil, {}, nil, false
 			remember(id)
 			ask(id)
 		end,
@@ -1094,8 +1093,13 @@ local function buyPlace(id)
 	end
 	-- Refresh keeps the visible listings until the new look ends.
 	function place.verbs()
-		return { { label = "Refresh", disabled = not open() and "Away" or T().LookingItem(id) and "Reading" or nil,
+		local verbs = { { label = "Refresh", disabled = not open() and "Away" or T().LookingItem(id) and "Reading" or nil,
 			run = function() ask(id) end } }
+		local l = state()
+		if (l and not l.commodity) or (not l and T().Commodity(id) == false) then
+			verbs[#verbs + 1] = { label = "Reverse order", run = function() reversed = not reversed end }
+		end
+		return verbs
 	end
 	orders = {}
 	local function orderOf(a)
@@ -1138,8 +1142,15 @@ local function buyPlace(id)
 	-- those with a buyout, then those with bids alone; with no look, the read's prices for it
 	local function listingRows(l, scan, version, mine, gone)
 		local function ours(link) return version == nil or (link and Mk().Version(link) or "") == version end
+		local function ordered(rows)
+			local i, step = reversed and #rows + 1 or 0, reversed and -1 or 1
+			return function()
+				i = i + step
+				if rows[i] then return i, rows[i] end
+			end
+		end
 		local rows = {}
-		for i, r in ipairs(l and l.rows or {}) do
+		for i, r in ordered(l and l.rows or {}) do
 			if ours(r.link) and not gone[r.auctionID] then
 				local band = r.left and _G["AUCTION_TIME_LEFT" .. (r.left + 1)]
 				local row = { kind = "thing", key = "listing:" .. (r.auctionID or i), name = money(r.each), detail = differs(r), inline = true,
@@ -1157,7 +1168,7 @@ local function buyPlace(id)
 		end
 		-- the auctions with no buyout, each a row: the least the next bid may be, the high bid under it
 		local first = true
-		for i, b in ipairs(l and l.bids or {}) do
+		for i, b in ordered(l and l.bids or {}) do
 			if ours(b.link) then
 				local band = b.left and _G["AUCTION_TIME_LEFT" .. (b.left + 1)]
 				local canBid = b.auctionID and open() and not b.mine
@@ -1170,7 +1181,7 @@ local function buyPlace(id)
 			end
 		end
 		if not l then
-			for i, r in ipairs(B.FromScan(scan and scan.items[id], nil, version)) do
+			for i, r in ordered(B.FromScan(scan and scan.items[id], nil, version)) do
 				rows[#rows + 1] = { key = "read:" .. i, name = money(r.each), right = WC.Style.Count(r.units), dim = true,
 					tip = version and B.VersionLink(id, version) or "item:" .. id }
 			end

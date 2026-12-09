@@ -847,6 +847,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	function tool:EnterForm()
 		if self.formSubject ~= self.chosen or not self.formKey then return end
 		if WC.Mouse() then
+			formScroll:SetVerticalScroll(0)
 			local first = self.fields[1]
 			if not first then return end
 			if first.money and first.money.onCell then return first.money.onCell(1) end
@@ -1225,8 +1226,6 @@ function WC.ToolPage(p, home, name, messages, events)
 		local barred = waiting or progress:IsShown()
 		local mouse = WC.Mouse()
 		if mouse then self.formFocus = nil end
-		local focus = self.formFocus
-		header(place, barred)
 		local top = 0
 		local views = place.views and place.views(self)
 		chips:SetShown(views ~= nil)
@@ -1239,12 +1238,6 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- the rows as given: a draw's work is what it shows, never a walk of a long list's rows (typing over
 		-- a whole read's 7,000 matches walked them twice a letter: 8.7 to 10.2 ms, 2026-12-09)
 		local items = place.items(self) or {}
-		self.pageVerbs = place.verbs and place.verbs(self) or {}
-		local verbsW = self:HeadVerbs()
-		if verbsW ~= (self.headVerbsW or 0) then
-			self.headVerbsW = verbsW
-			header(place, barred)
-		end
 		self.items = items
 		-- a place entered afresh opens on its first usable row with work behind it (a press, a door,
 		-- or a choice the d-pad changes), else its first usable row; never a dim row. A row under the
@@ -1257,6 +1250,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- a row being set keeps the d-pad only while it is the one chosen
 		if self.editing and self.editing ~= (self.formFocus and self.formKey or self.chosen) then self.editing = nil end
 		self.chosenAt = at
+		self.pageVerbs = place.verbs and place.verbs(self) or {}
+		self.headVerbsW = self:HeadVerbs()
 		local of = self.chevronsOf
 		if not (of and of.items == items and of.n == #items) then
 			local chevrons = false
@@ -1306,7 +1301,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			self.formFocus, self.formSubject, self.fields = nil, nil, nil
 			formScroll:Hide()
 		end
-		if focus ~= self.formFocus then header(place, barred) end
+		header(place, barred)
 		overflow()
 		if at and not mouse and not self.formFocus then inView(at) end
 		viewed()

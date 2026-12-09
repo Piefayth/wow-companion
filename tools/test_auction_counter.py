@@ -429,7 +429,7 @@ typeCoin("x5")
 out.typed_bad = WC.AuctionAsking("4234")
 pad.circle()
 tool:Pop()
--- what the reads have no price for: a row of its own run, cross into its Sell page; no post until a price
+-- what the reads have no price for: a row of its own run, cross focuses its form; no post until a price
 out.unpriced_label = rowOf("sell:77").label
 out.unpriced_plain = tostring(rowOf("sell:77").detail)
 out.version_row = tostring(rowOf("sell:9999:1003").right)
@@ -685,6 +685,15 @@ out.bid_row = ("%s|%s"):format(rowOf("bid:601").name, tostring(rowOf("bid:601").
 out.gear_row = ("%s|%s|%s"):format(rowOf("listing:501").name, tostring(rowOf("listing:501").detail), tostring(rowOf("listing:501").right))
 out.gear_buy_words = prompt("PAD1")
 out.gear_button = pad.crossButton()
+do
+	local function reverse()
+		for _, v in ipairs(pad.menu()) do if v[1] == "Reverse order" then return v[2]() end end
+		error("missing Reverse order")
+	end
+	reverse()
+	assert(rows() == "listing:502,listing:501,bid:601" and tool.chosen == "listing:501" and rowOf("bid:601").label == "BID ONLY")
+	reverse()
+end
 local g0 = #PRESSED
 HOLD_CROSS(0.3)
 out.listing_tapped = #PRESSED - g0
@@ -3674,7 +3683,7 @@ def main():
     want("and goes back to the Sell page", o["version_back"], "sell:9999:1003")
     want("a gear version's ladder: that version's rungs alone", o["version_ladder"], "95cx1,110cx1")
     want("an unpriced row's cross is no secure press", o["unpriced_button"], None)
-    want("an unpriced row's cross opens its Sell page", o["unpriced_trail"], "Counter  >  Sell  >  Odd Trinket")
+    want("an unpriced row's cross focuses its pane", o["unpriced_trail"], "Counter  >  Sell  >  Odd Trinket")
     want("no post with no price", o["unpriced_post"], None)
     want("a price typed: the post is pressable", o["priced_post"], "WCToolHoldCounter")
     want("a coin typed on an unpriced kind is its price", o["unpriced_typed"], 85)

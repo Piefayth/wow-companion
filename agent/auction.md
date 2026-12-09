@@ -86,13 +86,13 @@ terms in `WC.BagsEval.Rule()`, default 1.25, 2 silver and the game's shortest le
 now: no reload. **The Companion window's Counter tab** opens on its Counter; its Sell is the same plan live
 (`WC.AuctionPlan()`: to post, held back with why, posted this visit), beside each item its price
 history, the sellers up now with the asking price standing among them, how many units are ahead of
-it and how long they take to leave. Cross there posts the row (the cursor stays, so the next is under
-the thumb), left and right move the asking price along the sellers (`WC.AuctionAsking(key)`, which
-`WCAuctionPost(key)` posts at), square holds a row back or puts it back; triangle opens the row's Sell page, where
-the player sets an exact price, how many (`WC.AuctionUnits(key)`) and how long (`WC.AuctionLasts(key)`), and where an
-item the reads have no price for (listed under NO PRICE) gets one. A post pressed there says its states on the row,
+it and how long they take to leave. Hold cross to post at the displayed terms. The next item takes the cursor.
+Left and right step the asking price along the sellers (`WC.AuctionAsking(key)`). Triangle offers
+Set up and Hold back. Set up focuses the pane's price, quantity and length. Cross on an unpriced
+item opens its form, and cross on a held item puts it back. With the mouse, select the item, edit
+the pane and click the named Post button. A post pressed there says its states on the row,
 not in chat (`WC.Trade.Posting()`, `WC.Trade.Posted()`, `WC.Trade.PostRefusal()` read them). Its Posts lists the player's auctions (beaten,
-first in line, running out; cross cancels, the cost said first), Buy what errands want (a buy
+first in line, running out; hold cross to cancel for the displayed fee), Buy what errands want (a buy
 errand's limit is its own: `WCAHBuy`'s units and mean cap), the Inbox what the mail holds of the house's: point the player there
 instead of reading it for them.
 
