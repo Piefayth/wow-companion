@@ -15,7 +15,7 @@
 local H = Harvest
 local M = H.Model
 
--- The journal's schema, by what changed in Model.lua's FIELDS and ROWS: 2 dropped unit's health and the can line; 3 vendor's
+-- Changes by journal schema (Model.Schema.version): 2 dropped unit's health and the can line; 3 vendor's
 -- filtered; 4 unit's dead, cx, cy, cd, and the back and recipes lines; 5 trainer's filtered
 -- leaves out the used filter (Trainers.lua); 6 the offer line (Offers.lua); 7 the log line
 -- in place of quest, the done, level, rep and layer lines, no quest in the header; 8 the at
@@ -53,7 +53,7 @@ local M = H.Model
 -- answered nothing on Forever); 26 the empty line's source (what the cast was aimed at: Windows.lua); 27
 -- the variant line's suffix and bonus read from the link's fields by their places (Windows.lua: empty
 -- ones were dropped before, every later field read in an earlier one's place)
-local SCHEMA = 27
+
 local CHUNK = 900 -- seconds a chunk stays open
 
 -- fn(rec, written, line) gets the actual appended bytes, not a second sample of the clock, for every record Harvest makes, Record on or off: written whether the journal
@@ -92,7 +92,7 @@ local function session()
 	local prof = {}
 	H.Professions(function(line, rank) prof[line] = rank end)
 	local rec = {
-		kind = "session", start = why, schema = SCHEMA, addon = H.VERSION, install = HarvestDB.install, character = HarvestCharacterDB.id,
+		kind = "session", start = why, schema = M.Schema.version, addon = H.VERSION, install = HarvestDB.install, character = HarvestCharacterDB.id,
 		time = GetServerTime(), build = version .. "." .. build, locale = GetLocale(),
 		faction = UnitFactionGroup("player"), race = H.Read("session.race", race), class = H.Read("session.class", class),
 		level = UnitLevel("player"), prof = prof, harvest = H.HarvestRank(),
@@ -194,7 +194,7 @@ frame:SetScript("OnEvent", function(_, event, a)
 		if a ~= "Harvest" then return end
 		HarvestDB = HarvestDB or {}
 		local d = HarvestDB
-		d.schema = SCHEMA
+		d.schema = M.Schema.version
 		d.install = d.install or id()
 		d.seq = d.seq or 0
 		d.chunks = d.chunks or {}

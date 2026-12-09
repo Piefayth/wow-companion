@@ -69,7 +69,6 @@ local function headedTo(stops, plan)
 	end
 	for _, s in ipairs(stops) do if not s.done then return s end end
 end
-local function following() return E.Store().following end
 local function nextDestination(plan)
 	if E.CurrentStep then return E.CurrentStep(plan, true) end
 	for _, e in ipairs(E.Plan(plan)) do
@@ -79,12 +78,12 @@ end
 -- A plan is not an errand: only an individual row offers removal. The tracker is the page's (its
 -- header button with the mouse, the page's verbs; in the controller's menu of every row).
 local function trackerVerb()
-	local hidden = E.Store().trackerHidden
-	return { label = hidden and "Show tracker" or "Hide tracker", run = function() E.SetTracker(hidden and true or false) end }
+	local hidden = E.TrackerHidden()
+	return { label = hidden and "Show tracker" or "Hide tracker", run = function() E.SetTracker(hidden) end }
 end
 local function menu(e)
-	local hidden = E.Store().trackerHidden
-	local actions = { { hidden and "Show the tracker" or "Hide the tracker", function() E.SetTracker(hidden and true or false) end, page = true } }
+	local hidden = E.TrackerHidden()
+	local actions = { { hidden and "Show the tracker" or "Hide the tracker", function() E.SetTracker(hidden) end, page = true } }
 	if e and not e.doneAt then
 		actions[#actions + 1] = { "Remove errand", function()
 			if E.Get(e.id) == e and not e.doneAt then E.Remove(e.id) end
@@ -230,7 +229,7 @@ local function planPlace(plan)
 	end
 	-- the mouse's page verbs: follow this plan, and the tracker
 	function place.verbs()
-		local dest = following() ~= plan and nextDestination(plan)
+		local dest = E.Following() ~= plan and nextDestination(plan)
 		local out = {}
 		if dest then out[1] = { label = "Follow plan", run = function()
 			local e = nextDestination(plan)
@@ -340,7 +339,7 @@ end
 
 function front.items()
 	local out = {}
-	local fol = following()
+	local fol = E.Following()
 	local first = { following = true, waiting = true, standing = true }
 	-- a plan: a slab (Style.lua's), its route small along its foot and what comes next
 	local function planRow(plan)

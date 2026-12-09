@@ -1,10 +1,11 @@
 -- What other addons tell the checklist, behind one small interface of our own: the only file
 -- here that names another addon. All addons of ours: the items' names (WowCompanion_Items), the
--- walking maps (WowCompanion_Travel's reader of them, Walk.lua, loaded here out of a fight; their bytes
--- are its alone), and other players' records (Compendium_EGLink, Compendium_DropTables). Where no walking
--- maps are installed (an instance map they do not cover, or no WowCompanion_Travel), the ground functions
--- answer nothing, and every cell is ground; a tile that cannot be told (a part that would not load) is
--- ground too. tools/test_checklist.py holds every other file of the addon to naming none.
+-- journal (Harvest's schema, chunks, live records and character ID), walking maps
+-- (WowCompanion_Travel's reader of them, Walk.lua, loaded here out of a fight; their bytes are its alone),
+-- and other players' records (Compendium_EGLink, Compendium_DropTables). Where no walking maps are
+-- installed (an instance map they do not cover, or no WowCompanion_Travel), the ground functions answer
+-- nothing, and every cell is ground; a tile that cannot be told (a part that would not load) is ground too.
+-- tools/test_checklist.py holds every other file of the addon to naming none.
 --   S.HasGround(inst)  whether walking maps of instance map inst are installed (while
 --                    WowCompanion_Travel is not yet loaded, whether it is)
 --   S.Ground(inst, x, y, reach, ms)  the walking maps' tile holding world point x, y (x north,
@@ -34,6 +35,11 @@
 local S = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Sources = S
+
+function S.RecordSchema() return Harvest.Model.Schema end
+function S.HarvestChunks() return Harvest.Chunks() end
+function S.OnHarvest(fn) Harvest.On(fn) end
+function S.CharacterID() return Harvest.CharacterID() end
 
 function S.EGLink()
 	local d = CompendiumEGLink

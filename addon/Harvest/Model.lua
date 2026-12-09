@@ -389,10 +389,10 @@ end
 -- nothing (before schema 12 both were "-": the Fable audit's 5; a list of IDs its writer joins as
 -- text, "id,id", is "-" when it holds none). A list (`rows`) is one row after another
 -- joined by ",", each its ROWS values joined by "/", a table among them as "id*n" pairs
--- joined by "+". tools/harvest.py reads them back by the same tables (FIELDS, ROWS there).
--- A change to them is a new schema (Journal.lua's SCHEMA, in every session header), and
--- harvest.py keeps the older schemas' fields, since the PC keeps every chunk.
-M.FIELDS = {
+-- joined by "+". The writer, the Compendium and the PC reader share this schema.
+local journalSchema = { version = 27 }
+M.Schema = journalSchema
+journalSchema.FIELDS = {
 	kill = { "k", "npc", "group", "map", "x", "y", "late" },
 	corpse = { "k", "npc", "result", "by", "tap" },
 	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing", "odd", "currencies", "taken",
@@ -447,9 +447,9 @@ M.FIELDS = {
 	events = { "events" },
 	recipes = { "line", "rank", "filtered", "rows" },
 }
--- An older schema's fields where they differ from FIELDS (Journal.lua's SCHEMA says what
+-- An older schema's fields where they differ from FIELDS (Journal.lua says what
 -- each changed): the save keeps every chunk, and a reader takes each by its header's schema
--- (none: 1). tools/harvest.py's BEFORE is the same table. A kind added (schema 6's offer)
+-- (none: 1). A kind added (schema 6's offer)
 -- changes no older line, so it is no entry here; a kind no longer written (quest, the item
 -- objectives open, until schema 7's log) is one in each schema that wrote it.
 local UNIT3 = { "via", "npc", "level", "class", "reaction", "map", "x", "y" }
@@ -464,7 +464,7 @@ local AT10 = { "map", "x", "y", "as", "z", "ze" }
 local CONTAINER10 = { "id", "copper", "items", "mixed" }
 local LOOT10 = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing" }
 local LOOT9 = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid" }
-M.BEFORE = {
+journalSchema.BEFORE = {
 	{ unit = { "via", "npc", "level", "class", "reaction", "health", "map", "x", "y" }, vendor = VENDOR2, quest = QUEST6, at = AT7, loot = LOOT9 },
 	{ unit = UNIT3, vendor = VENDOR2, quest = QUEST6, at = AT7, loot = LOOT9 },
 	{ unit = UNIT3, quest = QUEST6, at = AT7, loot = LOOT9 },
@@ -479,8 +479,8 @@ M.BEFORE = {
 -- schema 10's
 local CHANGED11 = { unit = UNIT10, loot = LOOT10, container = CONTAINER10, at = AT10, handin = HANDIN10 }
 for schema = 1, 10 do
-	M.BEFORE[schema] = M.BEFORE[schema] or {}
-	for kind, fields in pairs(CHANGED11) do M.BEFORE[schema][kind] = M.BEFORE[schema][kind] or fields end
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	for kind, fields in pairs(CHANGED11) do journalSchema.BEFORE[schema][kind] = journalSchema.BEFORE[schema][kind] or fields end
 end
 -- schema 12 changed these: every older schema with no entry of its own for one had schema 11's
 local CHANGED12 = {
@@ -493,21 +493,21 @@ local CHANGED12 = {
 	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing", "odd" },
 }
 for schema = 1, 11 do
-	M.BEFORE[schema] = M.BEFORE[schema] or {}
-	for kind, fields in pairs(CHANGED12) do M.BEFORE[schema][kind] = M.BEFORE[schema][kind] or fields end
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	for kind, fields in pairs(CHANGED12) do journalSchema.BEFORE[schema][kind] = journalSchema.BEFORE[schema][kind] or fields end
 end
 -- schema 13 changed the dialog line: every older schema had schema 12's
 for schema = 1, 12 do
-	M.BEFORE[schema] = M.BEFORE[schema] or {}
-	M.BEFORE[schema].dialog = M.BEFORE[schema].dialog or { "what", "source", "map", "x", "y" }
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	journalSchema.BEFORE[schema].dialog = journalSchema.BEFORE[schema].dialog or { "what", "source", "map", "x", "y" }
 end
 -- schema 14 changed the edge line (schema 13 wrote it first)
-M.BEFORE[13] = M.BEFORE[13] or {}
-M.BEFORE[13].edge = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms" }
+journalSchema.BEFORE[13] = journalSchema.BEFORE[13] or {}
+journalSchema.BEFORE[13].edge = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms" }
 -- schema 16 gave the vendor line repair: every older schema with no entry of its own had schema 15's
 for schema = 1, 15 do
-	M.BEFORE[schema] = M.BEFORE[schema] or {}
-	M.BEFORE[schema].vendor = M.BEFORE[schema].vendor or { "npc", "map", "x", "y", "hid", "rows", "reaction" }
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	journalSchema.BEFORE[schema].vendor = journalSchema.BEFORE[schema].vendor or { "npc", "map", "x", "y", "hid", "rows", "reaction" }
 end
 -- schema 17 changed these: every older schema with no entry of its own for one had schema 16's
 local CHANGED17 = {
@@ -518,8 +518,8 @@ local CHANGED17 = {
 	craft = { "spell", "color", "line", "rank" },
 }
 for schema = 1, 16 do
-	M.BEFORE[schema] = M.BEFORE[schema] or {}
-	for kind, fields in pairs(CHANGED17) do M.BEFORE[schema][kind] = M.BEFORE[schema][kind] or fields end
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	for kind, fields in pairs(CHANGED17) do journalSchema.BEFORE[schema][kind] = journalSchema.BEFORE[schema][kind] or fields end
 end
 -- schema 19 gave unit and edge whether the creature was disturbed (combat, target, threat; edge tap):
 -- every older schema with no entry of its own had schema 18's
@@ -527,61 +527,61 @@ local UNIT18 = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "d
 	"pvp", "uclass", "behind", "drunk", "ctype", "related", "quests" }
 local EDGE18 = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range" }
 for schema = 1, 18 do
-	M.BEFORE[schema] = M.BEFORE[schema] or {}
-	M.BEFORE[schema].unit = M.BEFORE[schema].unit or UNIT18
-	M.BEFORE[schema].edge = M.BEFORE[schema].edge or EDGE18
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	journalSchema.BEFORE[schema].unit = journalSchema.BEFORE[schema].unit or UNIT18
+	journalSchema.BEFORE[schema].edge = journalSchema.BEFORE[schema].edge or EDGE18
 end
 -- schema 20 gave unit its life (Edges.lua's number, when its plate had shown): every older schema
 -- with no entry of its own had schema 19's
 for schema = 1, 19 do
-	M.BEFORE[schema] = M.BEFORE[schema] or {}
-	M.BEFORE[schema].unit = M.BEFORE[schema].unit or { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead",
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	journalSchema.BEFORE[schema].unit = journalSchema.BEFORE[schema].unit or { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead",
 		"attack", "near", "tap", "them", "sex", "pvp", "uclass", "behind", "drunk", "ctype", "related", "quests", "combat", "target",
 		"threat" }
 end
 -- schema 21 gave edge the creature's speed and runspeed: every older schema with no entry of its own had
 -- schema 20's
 for schema = 1, 20 do
-	M.BEFORE[schema] = M.BEFORE[schema] or {}
-	M.BEFORE[schema].edge = M.BEFORE[schema].edge or { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	journalSchema.BEFORE[schema].edge = journalSchema.BEFORE[schema].edge or { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
 		"alpha", "range", "tap", "combat", "target", "threat" }
 end
 -- schema 22 gave edge mine (the player's target or a soft target): every older schema with no entry of
 -- its own had schema 21's
 for schema = 1, 21 do
-	M.BEFORE[schema] = M.BEFORE[schema] or {}
-	M.BEFORE[schema].edge = M.BEFORE[schema].edge or { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	journalSchema.BEFORE[schema].edge = journalSchema.BEFORE[schema].edge or { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
 		"alpha", "range", "tap", "combat", "target", "threat", "speed", "runspeed" }
 end
 -- schema 26 gave empty its source (what the cast was aimed at, Windows.lua): every older schema with no
 -- entry of its own had schema 25's
 for schema = 1, 25 do
-	M.BEFORE[schema] = M.BEFORE[schema] or {}
-	M.BEFORE[schema].empty = M.BEFORE[schema].empty or { "window", "map", "x", "y", "rank" }
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	journalSchema.BEFORE[schema].empty = journalSchema.BEFORE[schema].empty or { "window", "map", "x", "y", "rank" }
 end
 -- schema 27 read the variant line's suffix and bonus from the link's fields by their places: the
 -- schemas before it that wrote the line (11 to 26) read them shifted (empty fields dropped), so their
 -- two are other fields of the link, kept under names no reader takes as a suffix or a bonus
 for schema = 11, 26 do
-	M.BEFORE[schema] = M.BEFORE[schema] or {}
-	M.BEFORE[schema].variant = { "window", "source", "item", "shiftedSuffix", "shiftedBonus" }
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	journalSchema.BEFORE[schema].variant = { "window", "source", "item", "shiftedSuffix", "shiftedBonus" }
 end
 -- schema 25 wrote no entrance line (the dungeon entrances' reader answered nothing on Forever: Pois.lua):
 -- the schemas that wrote it, 17 to 24, each keep it (its rows' values, ROWS.entrance)
 for schema = 17, 24 do
-	M.BEFORE[schema] = M.BEFORE[schema] or {}
-	M.BEFORE[schema].entrance = { "map", "rows" }
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	journalSchema.BEFORE[schema].entrance = { "map", "rows" }
 end
 -- The fields (and rows' values) that are booleans, written "1" and "0": a reader turns them back
--- into true and false by this set (Records.lua; tools/harvest.py's FLAGS is the same set), never by
+-- into true and false by this set (Records.lua and tools/harvest.py), never by
 -- the word ("0" is a true value in Lua)
-M.FLAGS = {}
+journalSchema.FLAGS = {}
 for _, name in ipairs({ "tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy",
 	"pvp", "behind", "late", "loading", "purchasable", "queststart", "related", "trivial", "repeatable", "selectable", "combat",
 	"target", "mine", "mounted", "ghost" }) do
-	M.FLAGS[name] = true
+	journalSchema.FLAGS[name] = true
 end
-M.ROWS = {
+journalSchema.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies", "purchasable", "queststart" },
 	trainer = { "spell", "cost", "level", "rank", "state", "item" },
 	questline = { "quest", "line", "x", "y" },
@@ -600,7 +600,9 @@ M.ROWS = {
 	questmap = { "quest", "x", "y", "type" },
 	rungs = { "spell", "min", "max" },
 }
-local SOURCE = { npc = "n", object = "o", item = "i" }
+journalSchema.SOURCES = { n = "npc", o = "object", i = "item" }
+local sourceTag = {}
+for tag, kind in pairs(journalSchema.SOURCES) do sourceTag[kind] = tag end
 
 local function word(v)
 	if v == nil then return "-" end
@@ -626,7 +628,7 @@ local function rows(kind, list)
 	local out = {}
 	for i, row in ipairs(list) do
 		local cells = {}
-		for j, name in ipairs(M.ROWS[kind]) do cells[j] = cell(row[name]) end
+		for j, name in ipairs(journalSchema.ROWS[kind]) do cells[j] = cell(row[name]) end
 		out[i] = table.concat(cells, "/")
 	end
 	return #out > 0 and table.concat(out, ",") or "."
@@ -663,11 +665,11 @@ end
 
 function M.Line(rec, dt)
 	local out = { dt, rec.kind }
-	local fields = M.FIELDS[rec.kind]
+	local fields = journalSchema.FIELDS[rec.kind]
 	if fields then
 		for _, name in ipairs(fields) do
 			if name == "source" then
-				out[#out + 1] = rec.src and SOURCE[rec.src] .. rec.id or "-"
+				out[#out + 1] = rec.src and sourceTag[rec.src] .. rec.id or "-"
 			elseif name == "rows" then
 				out[#out + 1] = rows(rec.kind, rec.rows)
 			else

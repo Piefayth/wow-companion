@@ -44,7 +44,8 @@ WC.Errands = {
 		return out
 	end,
 	Where = function(e) return e.at end, Measured = function(id) return { yards = 35 * id } end,
-	Store = function() return { following = "Town run" } end, Aim = function(e) AIMED = e.id return true end,
+	Following = function() return "Town run" end, TrackerHidden = function() return false end,
+	Aim = function(e) AIMED = e.id return true end,
 	Pressing = function(e) PRESSING = e.id end,
 	CurrentStep = function(plan)
 		for _, e in ipairs(STEPS) do if e.plan == plan and not e.doneAt then return e end end

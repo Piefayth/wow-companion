@@ -1600,7 +1600,6 @@ def recovery_and_paint():
         GetTime = function() return 100 end
         time = function() return 100 end
         C_Map = { GetBestMapForUnit = function() return 1 end, GetPlayerMapPosition = function() return { x = 0, y = 0 } end }
-        local store = {}
         local aimed
         local e1 = { id = 1, plan = "P", text = "done mid-poll", place = { npc = 1 }, at = { map = 1, x = 1, y = 1 } }
         local e2 = { id = 2, plan = "P", text = "deleted mid-poll", place = { npc = 2 }, at = { map = 1, x = 2, y = 2 } }
@@ -1616,7 +1615,7 @@ def recovery_and_paint():
                 Spots = function(e) return { { map = 1, x = e.id * 10, y = 10, name = "S" .. e.id } } end,
                 Here = function() return { map = 1, x = 0, y = 0 } end,
                 Get = function(id) return byId[id] end,
-                Store = function() return store end,
+                MarkRouted = function() end, SaveRoute = function() end,
                 Changed = function() end,
                 Aim = function(e) aimed = e end,
                 MinutesText = function() return "1m" end,

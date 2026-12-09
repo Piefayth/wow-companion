@@ -38,6 +38,7 @@ def main():
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     lua.execute("Harvest = {}")
     lua.globals().Harvest.Model = lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(ROOT, "addon", "Harvest_Checklist", "Sources.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(ROOT, "addon", "Harvest_Checklist", "Records.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(ROOT, "addon", "Harvest_Checklist", "Book.lua"), encoding="utf-8").read())
     fold = lua.eval(r"""

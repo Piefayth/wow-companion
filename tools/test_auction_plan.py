@@ -60,11 +60,13 @@ C_AuctionHouse = {
 function WCAHPost(link, units, each, length, quiet, bid)
 	POSTS[#POSTS + 1] = ("%s x%d at %d for %d%s%s"):format(link, units, each, length, quiet and " quiet" or "", bid and (" bid " .. bid) or "")
 end
+local house
 WC = {
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = fn end } end,
 	Send = function() end, Say = function(t) SAID[#SAID + 1] = t end,
 	Style = { Money = function(c) return c .. "c" end },
-	House = { Here = function() return "Horde" end },
+	Market = { Open = function() return house end },
+	House = { Pays = function(total) return math.floor(total * 0.95) end },
 	Use = function() return {
 		kind = function(link) return link end,
 		auction = function(link) return PRICE[link] end,
@@ -74,14 +76,17 @@ WC = {
 		Verdict = function(_, slot) return BAG[slot].verdict or "auction", "why" end,
 		Worth = function(p, v) return p * 0.95 > v end,
 		Rule = function() return { margin = 1.1, gain = 0, length = 1 } end,
-		Cut = function() return 0.05 end, TITLE = {},
+		House = function() return house end, TITLE = {},
 	},
 	Trade = { Post = function(...) WCAHPost(...) end, Listings = function() return LISTINGS end, Lengths = function() return { "2 Hours", "8 Hours", "24 Hours" } end,
 		CanPost = function() return true end },
 	AuctionLength = { For = function() return 2 end },
 	SettingsPage = { Add = function() end },
 }
-function HOUSE(open) EVENTS(nil, open and "AUCTION_HOUSE_SHOW" or "AUCTION_HOUSE_CLOSED") end
+function HOUSE(open)
+	house = open and "Horde" or nil
+	EVENTS(nil, open and "AUCTION_HOUSE_SHOW" or "AUCTION_HOUSE_CLOSED")
+end
 function PLAN()
 	local out = {}
 	for _, e in ipairs(WC.AuctionPlan()) do

@@ -6,10 +6,7 @@ local R = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Records = R
 
-local M = Harvest.Model
-local SOURCE = { n = "npc", o = "object", i = "item" }
--- the booleans, written as "1" and "0": Model.lua's set of them, the one source
-local FLAGS = M.FLAGS
+local schema = HarvestChecklist.Sources.RecordSchema()
 -- lists Harvest writes as text ("id,id", "1+2"), one ID alone included
 local TEXT = { add = true, drop = true, objectives = true, creatures = true, area = true, bonus = true, shiftedBonus = true }
 
@@ -42,7 +39,7 @@ local function number(word)
 end
 local reading = {} -- name -> its reading, chosen at its first word
 local function readingOf(name)
-	local fn = TABLES[name] and tableOf or FLAGS[name] and flag or TEXT[name] and asText or number
+	local fn = TABLES[name] and tableOf or schema.FLAGS[name] and flag or TEXT[name] and asText or number
 	reading[name] = fn
 	return fn
 end
@@ -50,7 +47,7 @@ end
 -- a list's rows: { [name] = value } each, a table among them left as its text; nil when the list
 -- is unknown ("-"), never the empty list one known to hold nothing (".") is
 local function rows(kind, word)
-	local out, names = {}, M.ROWS[kind]
+	local out, names = {}, schema.ROWS[kind]
 	if word == "-" then return nil end
 	if word == "." then return out end
 	for text in word:gmatch("[^,]+") do
@@ -80,15 +77,15 @@ local function line(text, head, fn, kinds)
 		head.start, head.schema = rec.time, rec.schema or 1
 		fn(rec, head.start)
 	elseif kind and (not kinds or kinds[kind]) then
-		local older = not head.current and M.BEFORE[head.schema or 1]
-		local fields = older and older[kind] or M.FIELDS[kind]
+		local older = not head.current and schema.BEFORE[head.schema or 1]
+		local fields = older and older[kind] or schema.FIELDS[kind]
 		if not fields then return end
 		local rec, i = { kind = kind }, 0
 		for word in words do
 			i = i + 1
 			local name = fields[i]
 			if name == "source" then
-				if word ~= "-" then rec.src, rec.id = SOURCE[word:sub(1, 1)], tonumber(word:sub(2)) end
+				if word ~= "-" then rec.src, rec.id = schema.SOURCES[word:sub(1, 1)], tonumber(word:sub(2)) end
 			elseif name == "rows" then
 				rec.rows = rows(kind, word)
 			elseif name then

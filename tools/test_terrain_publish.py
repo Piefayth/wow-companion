@@ -14,7 +14,7 @@ def world(checklist=None):
     lua.execute('Harvest={};HarvestChecklist={};HarvestDB={chunks={},seq=0}')
     lua.execute((DIR.parent/"Harvest/Model.lua").read_text(encoding="utf-8-sig"))
     lua.execute(STAGE)
-    for name in ('Game','Grid','Records','Checkpoint'):
+    for name in ('Game','Grid','Sources','Records','Checkpoint'):
         lua.execute((DIR/(name+'.lua')).read_text(encoding='utf-8-sig'))
     lua.execute((checklist or DIR/'Checklist.lua').read_text(encoding='utf-8-sig')+'\nTEST_SEE,TEST_FINISH=see,finish')
     for name in ("Places","Creatures"):

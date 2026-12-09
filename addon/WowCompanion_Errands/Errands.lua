@@ -69,7 +69,28 @@ local function store()
 	WowCompanionErrandsDB[k] = WowCompanionErrandsDB[k] or { items = {} }
 	return WowCompanionErrandsDB[k]
 end
-E.Store = store
+function E.Following() return store().following end
+function E.TrackerHidden() return store().trackerHidden end
+
+function E.MarkRouted(plan)
+	local s = store()
+	s.routed = s.routed or {}
+	s.routed[plan] = true
+end
+function E.Routed(plan)
+	local routed = store().routed
+	return routed and routed[plan]
+end
+function E.SaveRoute(plan, route)
+	local s = store()
+	s.routes = s.routes or {}
+	s.routes[plan] = route
+end
+function E.RouteRecord(plan)
+	local routes = store().routes
+	return routes and routes[plan]
+end
+
 -- the account's errands, on every character
 local function account()
 	WowCompanionErrandsDB.account = WowCompanionErrandsDB.account or { items = {} }

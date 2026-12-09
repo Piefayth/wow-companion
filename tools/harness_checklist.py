@@ -1,6 +1,5 @@
 """Shared Harvest_Checklist test harness: schema, Lua conversion, STAGE, fold_world, record generators."""
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -11,8 +10,8 @@ ADDON = os.path.join(HERE, "..", "addon", "Harvest_Checklist")
 GRID = os.path.join(ADDON, "Grid.lua")
 MODEL = os.path.join(HERE, "..", "addon", "Harvest", "Model.lua")
 BACKGROUND = os.path.join(HERE, "..", "addon", "WowCompanion", "Background.lua")
-# the schema Harvest writes now, as Journal.lua states it
-SCHEMA = int(re.search(r"local SCHEMA = (\d+)", open(os.path.join(HERE, "..", "addon", "Harvest", "Journal.lua"), encoding="utf-8").read()).group(1))
+with open(MODEL, "rb") as model:
+    SCHEMA = luagame.runtime().execute(b"Harvest = {}\n" + model.read()).Schema.version
 
 
 def plain(v):
@@ -144,7 +143,7 @@ def fold_world(journal, live, rnd=None):
     lua.execute(open(BACKGROUND, encoding="utf-8").read())
     if rnd:
         lua.execute("WC.SLICE = 0.05")
-    for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checkpoint.lua", "Checklist.lua", "Places.lua", "Creatures.lua"):
+    for name in ("Game.lua", "Grid.lua", "Sources.lua", "Records.lua", "Checkpoint.lua", "Checklist.lua", "Places.lua", "Creatures.lua"):
         lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
     lua.execute("BOOK_RULES = ...", lua.execute(open(os.path.join(ADDON, "Book.lua"), encoding="utf-8").read()))
     lua.execute("""BOOK = BOOK_RULES.Facts()

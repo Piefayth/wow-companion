@@ -456,17 +456,20 @@ def fixed():
     """What does not need a schedule."""
     p = []
     lua = Lua()
-    fields = {kind: list(names.values()) for kind, names in plain(lua.M.FIELDS).items()}
+    schema = lua.M.Schema
+    if harvest.SCHEMA != schema.version or harvest.SOURCES != plain(schema.SOURCES):
+        p.append("6 the PC reader disagrees with Harvest's journal version or source tags")
+    fields = {kind: list(names.values()) for kind, names in plain(schema.FIELDS).items()}
     if fields != harvest.FIELDS:
         p.append(f"6 Model.lua's FIELDS {fields} are not harvest.py's")
     before = {int(n): {kind: list(names.values()) for kind, names in plain(kinds).items()}
-              for n, kinds in plain(lua.M.BEFORE).items()}
+              for n, kinds in plain(schema.BEFORE).items()}
     if before != harvest.BEFORE:
         p.append(f"6 Model.lua's BEFORE {before} is not harvest.py's")
-    rows = {kind: list(names.values()) for kind, names in plain(lua.M.ROWS).items()}
+    rows = {kind: list(names.values()) for kind, names in plain(schema.ROWS).items()}
     if rows != harvest.ROWS:
         p.append(f"6 Model.lua's ROWS {rows} are not harvest.py's")
-    flags = set(plain(lua.M.FLAGS))
+    flags = set(plain(schema.FLAGS))
     if flags != harvest.FLAGS:
         p.append(f"6 Model.lua's FLAGS {sorted(flags)} are not harvest.py's {sorted(harvest.FLAGS)}")
     # the lists, hand-ins and vignettes read back, rows and their tables too

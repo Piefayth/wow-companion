@@ -135,7 +135,7 @@ local function trackerIcon()
 end
 local function drawTracker()
 	tracker = tracker or buildTracker()
-	if E.Store().trackerHidden then tracker:Hide() return end
+	if E.TrackerHidden() then tracker:Hide() return end
 	-- a plan is one entry, its step to do now (the first open one, E.List's order);
 	-- plans first, then this zone's errands, then newest
 	local list, at, planShown = {}, {}, {}

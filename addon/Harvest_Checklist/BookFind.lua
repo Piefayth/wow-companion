@@ -891,7 +891,7 @@ local function questTitle(q)
 	return c and c.title or nil
 end
 
-local function me() return Harvest and Harvest.CharacterID and Harvest.CharacterID() or "?" end
+local me = Src.CharacterID
 
 -- the quests a giver's records name, in order
 local function questsOf(e)

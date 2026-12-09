@@ -637,7 +637,7 @@ do
 		end
 		return checked(p)
 	end
-	-- { { cap, provider, why }, ... } for every provider whose check failed
+	-- { { cap, provider, why }, ... } for providers whose check or method failed
 	function WC.ProviderProblems()
 		local out = {}
 		for cap, list in pairs(providers) do
@@ -668,8 +668,7 @@ do
 			if type(p.impl[method]) == "function" then return p.name end
 		end
 	end
-	-- each method asks the providers in order and returns the first answer;
-	-- a provider that errors or has no answer passes to the next
+	-- Return the first answer. Report a crash before trying the next provider.
 	local facades = setmetatable({}, { __mode = "k" })
 	function WC.Use(cap)
 		if #ranked(cap) == 0 then return nil end
@@ -680,7 +679,12 @@ do
 						local fn = p.impl[method]
 						if type(fn) == "function" then
 							local r = { pcall(fn, ...) }
-							if r[1] and r[2] ~= nil then return select(2, unpack(r)) end
+							if not r[1] then
+								p.problem = ("%s: %s"):format(method, tostring(r[2]))
+								WC.Problem(("%s/%s: %s"):format(cap, p.name, p.problem))
+							elseif r[2] ~= nil then
+								return select(2, unpack(r))
+							end
 						end
 					end
 				end
