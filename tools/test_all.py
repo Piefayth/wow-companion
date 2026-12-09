@@ -155,14 +155,26 @@ def main():
         todo = [c for c in todo if not c[0].startswith("cargo test")]
     start = time.perf_counter()
     results = {}
+    # the cargo builds one after the other, never side by side: both build the voice crate, whose build
+    # fetches the speech libraries, and two at once lost one (the release's machine, 2026-12-09:
+    # "cannot open input file 'sherpa-onnx-c-api.lib'")
+    def builds_in_turn(cargo):
+        out = []
+        for name, argv in cargo:
+            out.append((name, run(argv)))
+        return out
+
     with concurrent.futures.ThreadPoolExecutor(SIDE_BY_SIDE) as pool:
-        futures = {pool.submit(run, argv): name for name, argv, why in todo if not why}
+        cargo = [(name, argv) for name, argv, why in todo if not why and name.startswith("cargo test")]
+        futures = {pool.submit(run, argv): name for name, argv, why in todo if not why and not name.startswith("cargo test")}
+        if cargo:
+            futures[pool.submit(builds_in_turn, cargo)] = None
         for name, argv, why in todo:
             if why:
                 results[name] = ("skip", 0.0, why)
         for future in concurrent.futures.as_completed(futures):
-            ok, took, text = future.result()
-            results[futures[future]] = ("ok" if ok else "FAIL", took, text)
+            for name, (ok, took, text) in (future.result() if futures[future] is None else [(futures[future], future.result())]):
+                results[name] = ("ok" if ok else "FAIL", took, text)
     failed = 0
     for name, (state, took, text) in sorted(results.items(), key=lambda kv: -kv[1][1]):
         if state == "skip":
