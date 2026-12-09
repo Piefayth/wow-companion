@@ -34,7 +34,7 @@ import game  # noqa: E402
 
 HOME = os.path.join(os.environ.get("LOCALAPPDATA", "."), "wow-companion")
 UA = {"User-Agent": "wow-companion gamedata"}
-DBD_COMMIT = "7f300e661e8e9d7317a5558e9b1e0007359dcff9"  # wowdev/WoWDBDefs, 2026-12-05
+DBD_COMMIT = "f0cd4d4e72ffed523067b0d348b0fda934723551"  # wowdev/WoWDBDefs, 2026-12-09 (1.60.1.71346)
 DBD = "https://raw.githubusercontent.com/wowdev/WoWDBDefs/%s/definitions/%s.dbd"
 csv.field_size_limit(1 << 30)
 
