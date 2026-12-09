@@ -3679,6 +3679,9 @@ local function homeItems(ent)
 	local _, px, py = player()
 	local todo = 0
 	if known then
+		-- the tiles' answers' places asked first (the places shown are found in the order asked): a
+		-- few things each, their tiles told before the counts of everything here
+		M.nearestAll()
 		local all = 0
 		for _, t in ipairs({ bs.book.npcs, bs.book.objects }) do
 			for _, e in pairs(t) do

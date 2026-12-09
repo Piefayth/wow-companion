@@ -3123,13 +3123,14 @@ local done = {
 	end,
 	market = function() return MK.queue ~= nil and MK.qi > #MK.queue end,
 }
--- the places turned through: Find, the Market's Most sold, Nearby
+-- the places turned through: Home, the Market's Most sold, Nearby
 local turn = {}
 for i, m in ipairs(C.BookModes) do
-	if (m.set == "find") or (m.set == "market" and m.filter == "sold") or (m.set == "nearby" and m.filter == "all") then turn[#turn + 1] = i end
+	if m.home or (m.set == "market" and m.filter == "sold") or (m.set == "nearby" and m.filter == "all") then turn[#turn + 1] = i end
 end
 local everRows, at = {}, 0
 local bars = {} -- place -> { lead, share, full }: its status as last seen (each place its own wait)
+local homeLaid -- Home's rows and their tops as first drawn
 local function look(where)
 	local model, words, share = UI.model, C.BookWait()
 	for _, it in ipairs(UI.items) do
@@ -3142,7 +3143,18 @@ local function look(where)
 	if words and not UI.status.shown then problem("%s: waiting on %s, no status shown", where, words) end
 	if not words and UI.status.shown then problem("%s: a status shown with nothing arriving", where) end
 	if UI.status.shown and UI.count.shown and (UI.count.text or "") ~= "" then problem("%s: the status and a count both in the band", where) end
-	local key = nav:Top().place.set .. ":" .. tostring(nav:Top().filter)
+	local key = tostring(nav:Top().place.set or nav:Top().place.kind) .. ":" .. tostring(nav:Top().filter)
+	-- Home holds still while its values arrive: the same rows, each where it was
+	if nav:Top().place.kind == "home" and not C.BookFind.asked() then
+		local laid = {}
+		for i = 1, #UI.stops do
+			local it, slot = UI.items[UI.stops[i]], UI.slotOf[i]
+			laid[i] = tostring(it and it.key) .. "@" .. tostring(slot and slot.top)
+		end
+		laid = table.concat(laid, " ")
+		if homeLaid and laid ~= homeLaid then problem("%s: Home's rows moved while its values arrived: %s / %s", where, homeLaid, laid) end
+		homeLaid = homeLaid or laid
+	end
 	-- the bar: never back while the same reader leads, never full for long while it still waits
 	local b = bars[key] or { full = 0 }
 	bars[key] = b
@@ -3167,7 +3179,7 @@ local function look(where)
 		if it and it.key then pos[it.key] = i end
 	end
 	local was = everRows[key]
-	if was and nav:Top().place.set ~= "find" then
+	if was then
 		local last = 0
 		for _, k in ipairs(was) do
 			local p = pos[k]

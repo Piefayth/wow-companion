@@ -159,6 +159,7 @@ C.ZoneOfRecord = FX.zoneOf
 -- WC.Background's made frames of 10.8 ms, tools/load_all.py, 2026-12-05): sliceEnd is its stop,
 -- set as the Compendium's job begins (UI.work, below). A place's staleness is taken as its job
 -- starts, so a record during the job marks it stale again.
+C.LoadLog.solves = {} -- tier -> { n solved, ms }, most = { key, ms }: the places' cost (work, below)
 local sliceEnd = 0
 bs.frameNo = 0 -- the slice's stop; the Compendium job's turns, counted
 local function spent() return debugprofilestop() >= sliceEnd end
@@ -216,21 +217,31 @@ local function work(nextItem)
 			local m = C.Map(q.map)
 			if m then
 				stale[q.key] = nil
-				job = { q = q, co = coroutine.create(function()
+				job = { q = q, phase = "solve" }
+				job.co = coroutine.create(function()
 					local p = T.Places(C.Facts(), q.map, m, q.e.npc, pace)
 					-- a mover's re-solve keeps the tiers shown until its own are made (UI.tiersFor): a
 					-- new place without them blanked the blue ground at every edge while farming
 					-- (Stonelash Flayer, 2026-12-09)
 					local was = places[q.key]
 					if was and was.moved and p.moved and was.sure ~= nil then p.sure, p.weak = was.sure, was.weak end
+					job.phase = "prepare"
 					return prepare(p, pace)
-				end) }
+				end)
 			elseif places[q.key] == nil then
 				places[q.key] = false
 			end
 		end
 		if job then
+			local t0 = debugprofilestop()
 			local ok, p = coroutine.resume(job.co)
+			-- what the places cost, by tier, and the longest turn of one (C.LoadLog, for a look through the strip)
+			local ms, cost = debugprofilestop() - t0, C.LoadLog.solves
+			local t = cost[job.q.tier or 0] or { n = 0, ms = 0 }
+			cost[job.q.tier or 0], t.ms = t, t.ms + ms
+			cost[job.phase] = (cost[job.phase] or 0) + ms
+			if coroutine.status(job.co) == "dead" then t.n = t.n + 1 end
+			if ms > (cost.most and cost.most.ms or 0) then cost.most = { key = job.q.key, ms = ms } end
 			if not ok then
 				job = nil
 				geterrorhandler()(p)
@@ -1125,23 +1136,16 @@ function C.NpcChanged(id)
 	end
 end
 -- The book kept by the journal's checkpoint (Checkpoint.lua), written and restored before any claim is
--- applied (FX.work applies them all after the read, none while it is written); restored, every entry is
--- indexed again, marked a slice at a time (the player's 25,000 in one go were a frame of 14 ms,
--- tools/load_all.py, 2026-12-09), from a list made first (records go on adding entries meanwhile)
+-- applied (FX.claimWork applies them all after the read, none while it is written); restored, every
+-- entry is indexed again, marked a slice at a time before the claims are applied (the player's 25,000
+-- in one go were a frame of 14 ms, tools/load_all.py, 2026-12-09), from a list made first (records go
+-- on adding entries meanwhile)
 C.Kept("book", function() return book end, function(b)
 	book, bs.book = b, b
 	FX.ans, FX.nearestMemo = {}, nil
 	local all = {}
 	for _, set in ipairs({ book.npcs, book.objects }) do for _, e in pairs(set) do all[#all + 1] = e end end
-	local i = 0
-	WC.Background(function(stop)
-		while i < #all do
-			i = i + 1
-			FX.mark(all[i])
-			if debugprofilestop() >= stop then return false end
-		end
-		return true
-	end)
+	FX.claims.marks, FX.claims.total = all, FX.claims.total + #all
 end)
 function T.PlaceDirty(id, map)
 	local key = id .. ":" .. map
@@ -1236,10 +1240,12 @@ FX.CLAIM_KINDS = { "npc", "object" }
 -- object a source knows, an entry made unseen for one Harvest never recorded, each marked for the index
 -- (every entry a record made was marked by its record), a kind's IDs listed in a frame of their own
 -- (both kinds' at once as pairs, with every entry marked again after, were frames of 9 and 18 ms as the
--- journal read ended, tools/load_all.py, 2026-12-05). Never while the journal's checkpoint is written
--- (the book holds still). FX.claims: the kinds' IDs listed, the kind and ID in hand, and how many of
--- all are applied (the claims' reader's bar). True once all are.
-FX.claims = { lists = {}, kind = 1, at = 1, n = 0, total = 0 }
+-- journal read ended, tools/load_all.py, 2026-12-05), the restored book's entries marked first (C.Kept,
+-- below: Home's answers are of the entries marked). Never while the journal's checkpoint is written
+-- (the book holds still). FX.claims: the kinds' IDs listed, the restored entries to mark and the next,
+-- the kind and ID in hand, and how many of all are marked and applied (the claims' reader's bar). True
+-- once all are.
+FX.claims = { lists = {}, mi = 0, kind = 1, at = 1, n = 0, total = 0 }
 function FX.claimWork()
 	if FX.claimsDone then return false end
 	if not C.Ready() or C.Keeping() then return false end
@@ -1247,6 +1253,12 @@ function FX.claimWork()
 	if #c.lists < #FX.CLAIM_KINDS then
 		local ids = C.Claims.Ids(FX.CLAIM_KINDS[#c.lists + 1])
 		c.lists[#c.lists + 1], c.total = ids, c.total + #ids
+	elseif c.marks and c.mi < #c.marks then
+		while c.mi < #c.marks and not spent() do
+			c.mi, c.n = c.mi + 1, c.n + 1
+			FX.mark(c.marks[c.mi])
+		end
+		if c.mi >= #c.marks then c.marks = nil end
 	else
 		while c.kind <= #c.lists and not spent() do
 			local ids, kind = c.lists[c.kind], FX.CLAIM_KINDS[c.kind]

@@ -134,7 +134,7 @@ local M = {
 	GetStatusBarTexture = function(s) return own(s, "bar") end,
 	GetMinMaxValues = function() return 0, 1 end, GetValue = function() return 0 end,
 	IsEnabled = function() return true end, IsMouseOver = function() return false end, IsForbidden = function() return false end,
-	IsProtected = function() return false end, IsPlaying = function() return false end,
+	IsProtected = function() return false end, IsPlaying = function() return false end, IsOwned = function() return false end,
 	GetCursorPosition = function() return 0 end, HasFocus = function() return false end, GetNumber = function() return 0 end,
 	GetAtlas = function(s) return s.atlas end, SetAtlas = function(s, a) s.atlas = a end, GetTexture = function(s) return s.texture end,
 	SetTexture = function(s, t) s.texture = t end, GetID = function(s) return s.id or 0 end, SetID = function(s, i) s.id = i end,
@@ -777,7 +777,9 @@ def main():
         if want_open and i == 2:
             ms, ok = run("the Companion window opened on the Compendium", "open", lua.eval(
                 "function() WC.Tap.Fire() WC.Companion.ShowTab('Compendium') end"))
-            print(f"the window opened on the Compendium: {ms:.0f} ms{'' if ok else ' (failed: see errors)'}")
+            shown = lua.eval("(function() local bs = HarvestChecklist and HarvestChecklist.BookState return bs and bs.page and bs.page:IsVisible() end)()")
+            print(f"the window opened on the Compendium: {ms:.0f} ms{'' if ok else ' (failed: see errors)'}"
+                  f"{'' if shown else ', its page not shown'}")
         g.FRAMENO = i
         total, worst, who = tick(1 / 60)
         if lua.eval("collectgarbage('count')") > 2 * live:
@@ -840,6 +842,15 @@ def main():
         if r.restored then out[#out + 1] = ('  restored from the checkpoint: %d chunks'):format(r.restored) end
         if r.kept then out[#out + 1] = ('  the checkpoint written: cut %d, %s pages, ended %s s'):format(r.kept.cut, tostring(r.kept.pages), tostring(r.kept.ended)) end
         return table.concat(out, '\\n') end)()"""))
+    print(lua.eval("""(function() local s = HarvestChecklist and HarvestChecklist.LoadLog and HarvestChecklist.LoadLog.solves
+        if not s then return 'the places: none solved' end
+        local out = {}
+        for tier, name in ipairs({ 'shown', 'likely next', 'the rest' }) do
+            local t = s[tier]
+            if t then out[#out + 1] = ('%s %d in %.0f ms'):format(name, t.n, t.ms) end
+        end
+        return 'the places solved: ' .. table.concat(out, ', ') .. ('; solving %.0f ms, preparing %.0f'):format(s.solve or 0, s.prepare or 0) .. (s.most and ('; the longest turn %.1f ms (%s)'):format(s.most.ms, s.most.key) or '')
+    end)()"""))
     print(f"the client's encoding and decoding, all the run (here in Lua, not ours): {g.ENCODING_MS:.0f} ms")
     print("the longest single steps:")
     for ms, what in sorted(times, reverse=True)[:12]:
