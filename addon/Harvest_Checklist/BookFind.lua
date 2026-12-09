@@ -216,9 +216,9 @@ local function work(nextItem)
 			if not q then return any end
 			local m = C.Map(q.map)
 			if m and q.kind then
-				-- a place made at once (bs.atOnce): this one, then the next if the slice allows
-				bs.atOnce[q.kind].make(q.e, q.map, m)
-				changed[keyOf(q.e)], touched[keyOf(q.e)], any = true, true, true
+				-- a place made from points (bs.atOnce), paced as a creature's
+				job = { q = q, phase = q.kind }
+				job.co = coroutine.create(function() bs.atOnce[q.kind].make(q.e, q.map, m, pace) end)
 			elseif m then
 				stale[q.key] = nil
 				job = { q = q, phase = "solve" }
@@ -250,7 +250,9 @@ local function work(nextItem)
 				job = nil
 				geterrorhandler()(p)
 			elseif coroutine.status(job.co) == "dead" then
-				if store(job.q, p) then
+				if job.q.kind then
+					changed[keyOf(job.q.e)], touched[keyOf(job.q.e)], any = true, true, true
+				elseif store(job.q, p) then
 					any = true
 				end
 				job = nil
@@ -521,7 +523,7 @@ function FX.cellMiddle(cell) return { x = (cell.x0 + cell.x1) / 2, y = (cell.y0 
 -- zone shown, the one left), the rest let go (made again when asked: every map browsed kept its
 -- every unseen creature's, 33 MB once the replay had pushed every zone, 2026-12-05)
 FX.claimPlaces, FX.claimMaps, FX.CLAIM_MAPS = {}, {}, 4
-function FX.claimPlace(e, map, m)
+function FX.claimPlace(e, map, m, pace)
 	local maps = FX.claimMaps
 	if maps[1] ~= map then
 		for i = #maps, 1, -1 do
@@ -552,7 +554,7 @@ function FX.claimPlace(e, map, m)
 	local died = c and c.died and c.died[map]
 	local cells = c and c.drops and c.drops.cells[map]
 	if at then
-		place = { spots = B.ObjectSpots(yd(at), T.WINDOW), areas = {}, claimed = true }
+		place = { spots = B.ObjectSpots(yd(at), T.WINDOW, pace), areas = {}, claimed = true }
 	elseif e.unseen and (died or cells) then
 		local pts = yd(died or {})
 		local shapes = { G.Discs(pts, FX.DIED) }
@@ -561,7 +563,7 @@ function FX.claimPlace(e, map, m)
 			local mid = FX.cellMiddle(cell)
 			pts[#pts + 1] = { x = mid.x / 1000 * m.w, y = mid.y / 1000 * m.h }
 		end
-		local u = #shapes > 1 and G.Union(shapes) or shapes[1]
+		local u = #shapes > 1 and G.Union(shapes, pace) or shapes[1]
 		-- its ground is drawn as where its killers stood and its cells' middles (faint dots: their
 		-- records' facts), never a shape traced round the discs (an edge and an inside of a hundred
 		-- discs made each frame of the map's ease 15 ms on the real journal, 3 ms without); the shape
@@ -574,10 +576,10 @@ function FX.claimPlace(e, map, m)
 	kept[key] = place
 	return place or nil
 end
--- The places made at once from points, never in a draw (Home's first draw made every one of its map's
--- at once, a frame of 39 ms, tools/load_all.py, 2026-12-09): asked, one not made is queued as a
--- creature's is (placeOf says it is pending) and made a thing a turn (work). Each kind: have(e, map),
--- its place (false: none), nil while not made; make(e, map, m) makes it. An object's own spots (made
+-- The places made from points, never in a draw (Home's first draw made every one of its map's at
+-- once, a frame of 39 ms, tools/load_all.py, 2026-12-09): asked, one not made is queued as a
+-- creature's is (placeOf says it is pending) and made in the solver's slices (work). Each kind:
+-- have(e, map), its place (false: none), nil while not made; make(e, map, m, pace) makes it. An object's own spots (made
 -- again when its points there grew), and where other players' records put a thing (FX.claimPlace,
 -- its maps' few kept).
 local atOnce = {
@@ -586,11 +588,11 @@ local atOnce = {
 			local was = objectSpots[e.object .. ":" .. map]
 			if was and was.n == #e.points[map] then return was.place end
 		end,
-		make = function(e, map, m)
+		make = function(e, map, m, paced)
 			local pts = e.points[map]
 			local yd = {}
 			for i, p in ipairs(pts) do yd[i] = { x = p.x / 1000 * m.w, y = p.y / 1000 * m.h } end
-			objectSpots[e.object .. ":" .. map] = { n = #pts, place = { spots = B.ObjectSpots(yd, T.WINDOW), areas = {} } }
+			objectSpots[e.object .. ":" .. map] = { n = #pts, place = { spots = B.ObjectSpots(yd, T.WINDOW, paced), areas = {} } }
 		end,
 	},
 	claim = {
@@ -601,7 +603,7 @@ local atOnce = {
 			if was ~= nil then FX.claimPlace(e, map, C.Map(map)) end
 			return was
 		end,
-		make = function(e, map, m) FX.claimPlace(e, map, m) end,
+		make = function(e, map, m, paced) FX.claimPlace(e, map, m, paced) end,
 	},
 }
 bs.atOnce = atOnce

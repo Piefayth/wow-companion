@@ -956,8 +956,9 @@ end
 -- chain no one spot holds is several objects, each spot taken in turn: from the point with the most
 -- others still unplaced within two reaches (ties to the west, then the north: never the points' order),
 -- joined by its unplaced neighbours nearest first while their circle stays within reach. Every point is
--- within reach of its spot. Returns { { x, y, r = 0 }, ... }.
-function B.ObjectSpots(points, reach)
+-- within reach of its spot. Returns { { x, y, r = 0 }, ... }. pace, when given, called after each
+-- group and each circle asked.
+function B.ObjectSpots(points, reach, pace)
 	local G = HarvestChecklist.Grid
 	local far = (2 * reach) ^ 2
 	local function d2(a, b) return (a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 end
@@ -972,6 +973,7 @@ function B.ObjectSpots(points, reach)
 	end
 	local spots, joined = {}, {}
 	for i, a in ipairs(points) do
+		if pace then pace() end
 		if not joined[i] then
 			joined[i] = true
 			local group, n = { a }, 1
@@ -1023,6 +1025,7 @@ function B.ObjectSpots(points, reach)
 						if (h.x - cx) ^ 2 + (h.y - cy) ^ 2 <= (cr + 1e-9) ^ 2 then
 							cluster[#cluster + 1] = h
 						else
+							if pace then pace() end
 							cluster[#cluster + 1] = h
 							local nx, ny, nr = circle(cluster)
 							if nr > reach then cluster[#cluster] = nil else cx, cy, cr = nx, ny, nr end
