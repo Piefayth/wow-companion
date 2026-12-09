@@ -44,6 +44,8 @@ jobs:
           # the speech crate's build fetches its libraries here, beside the build: a cache that
           # restored the build without them linked nothing (LNK1181 sherpa-onnx-c-api.lib)
           cache-directories: target/sherpa-onnx-prebuilt
+          # caches saved before that lack them: a new key starts each afresh once
+          prefix-key: v1-sherpa
       - uses: actions/setup-python@v6
         with:
           python-version: "3.10"
@@ -71,6 +73,8 @@ jobs:
           # the speech crate's build fetches its libraries here, beside the build: a cache that
           # restored the build without them linked nothing (LNK1181 sherpa-onnx-c-api.lib)
           cache-directories: target/sherpa-onnx-prebuilt
+          # caches saved before that lack them: a new key starts each afresh once
+          prefix-key: v1-sherpa
       - name: Vulkan SDK (build only; players need just their graphics driver)
         uses: jakoch/install-vulkan-sdk-action@v1
         with:
