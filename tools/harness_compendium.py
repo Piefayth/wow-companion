@@ -677,7 +677,8 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0):
         chunks, now = journal(lua, M, rnd)
     else:
         now = 1000 + 10 * sum(len(c) for c in chunks)
-    chunks = list(chunks) + [chunks[0].split("\n")[0]] * closed
+    if closed:
+        chunks = list(chunks) + [chunks[0].split("\n")[0]] * closed
     g.NOW = now
     g.HarvestDB = lua.table_from({"on": True, "seq": len(chunks), "chunks": lua.table_from({i + 1: c for i, c in enumerate(chunks)})})
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})

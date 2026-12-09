@@ -273,7 +273,7 @@ end
 -- made once it ends: a running job is never restarted (each edge while farming re-solved the tiers'
 -- place and the blue landed only in lulls, 2026-12-09). A slot is kept while an asker (the map, the
 -- guide) still shows its subject; one no asker shows any more is let go.
-bs.RANK = { extent = 1, occupancy = 2, view = 3, tiers = 4, open = 5 }
+bs.RANK = { extent = 1, occupancy = 2, view = 3, keep = 4, tiers = 5, open = 6 }
 bs.jobs = {} -- slot -> { rank, at, askers = { [asker] = true }, run = { id, id2, co }, next = { id, id2, make } }
 local asked, subjectOf = 0, {}
 -- asker's subject now: the slots asked for any other let go of by it
@@ -1325,12 +1325,17 @@ function KEPT.pack(p)
 	for i = #out, 1, -1 do out[i][1][out[i][2]] = out[i][3] end
 	return packed
 end
--- place key kept as it stands now, the map having made something of it (BookMap.lua, as each job ends)
+-- place key kept, the map having made something of it (BookMap.lua, as each job ends): a job of its own
+-- in the map's queue (one pack, the turn of a frame's slice it begins; packed in the job that made it,
+-- it came on top of that job's slice), its own asker's (kept whatever the map shows next), packing the
+-- place as it stands when it runs
 function bs.keep(key)
-	local later, p = KEPT.later(), places[key]
-	if not (later and p) then return end
-	later.n = later.n + 1
-	later.places[key] = { n = later.n, p = KEPT.pack(p) }
+	bs.want("keep", "keep:" .. key, bs.RANK.keep, function()
+		local later, p = KEPT.later(), places[key]
+		if not (later and p) then return end
+		later.n = later.n + 1
+		later.places[key] = { n = later.n, p = KEPT.pack(p) }
+	end, places[key])
 end
 C.Kept("solved", function()
 	local later = KEPT.later()
