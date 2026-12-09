@@ -150,7 +150,7 @@ c.Checkpoint.Holds=function() return true end
 c.Checkpoint.Reader=function(_,mark)
  local calls=0
  return function()
-  mark("checkpoint nodes");now=now+2;calls=calls+1
+  mark("checkpoint read");now=now+2;calls=calls+1
   if calls==3 then return true end
  end
 end
@@ -163,9 +163,10 @@ for _=1,3 do now=now+10;job(now+2) end
 assert(not c.Ready() and count==0)
 now=now+10;assert(job(now+10) and c.Ready())
 local r=c.LoadLog.read
-assert(r.wallMS==50 and r.work==10 and r.waitMS==40 and r.frames==4 and r.yields==3)
-assert(r.phases["checkpoint nodes"].ms==6 and r.phases["checkpoint nodes"].yields==2)
-local sum=0;for _,p in pairs(r.phases) do sum=sum+p.waitMS end;assert(sum==r.waitMS and r.phases["checkpoint nodes"].waitMS==20 and r.phases["checkpoint nodes"].maxSliceMS==2)
-assert(r.phases["live drain"].ms==3 and r.phases.publish.ms==1 and r.maxMS==4)
-return "Yielded restore, a refused checkpoint, live drain and publication all accounted; waits disjoint"
+assert(r.wallMS==51 and r.work==11 and r.waitMS==40 and r.frames==4 and r.yields==3)
+assert(r.phases["checkpoint read"].ms==6 and r.phases["checkpoint read"].yields==2)
+local sum=0;for _,p in pairs(r.phases) do sum=sum+p.waitMS end;assert(sum==r.waitMS and r.phases["checkpoint read"].waitMS==20 and r.phases["checkpoint read"].maxSliceMS==2)
+-- the cold fold's chunk is kept: the checkpoint written after the publication (its tell, 1)
+assert(r.phases["live drain"].ms==3 and r.phases.publish.ms==1 and r.phases["checkpoint write"].ms==1 and r.maxMS==5)
+return "Yielded restore, a refused checkpoint, publication, the checkpoint written and live drain all accounted; waits disjoint"
 '''))

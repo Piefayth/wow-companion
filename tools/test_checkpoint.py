@@ -9,7 +9,7 @@ Each run a random journal (harness_compendium's) of at least two chunks: read wh
 cut, the checkpoint written as that read ends, a live record arriving meanwhile (held, then folded after
 it) and no claim applied while it is written; then a new session's read of the whole journal from it
 (B), and one of the chunks up to the cut (folding none, writing none). A and B are compared. The
-client's encoding stands in as Lua literals (luagame.ENCODING)."""
+client's encoding stands in as Lua literals (harness_compendium's GAME, luagame.ENCODING)."""
 import os
 import random
 import sys
@@ -17,7 +17,6 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402,F401
 import harness_compendium as book  # noqa: E402
-import luagame  # noqa: E402
 
 ENCODING = r"""
 -- frames until done() or the limit
@@ -90,7 +89,6 @@ end
 def world(seed, chunks, checkpoint=None):
     """The world of harness_compendium's seed with this journal, read (from checkpoint, when given)."""
     lua, _ = book.setup(seed, chunks=chunks)
-    lua.execute(luagame.ENCODING)
     lua.execute(ENCODING)
     lua.globals().SAME = SAME
     if checkpoint is not None:
