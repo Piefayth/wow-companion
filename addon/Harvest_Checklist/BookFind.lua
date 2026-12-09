@@ -1272,12 +1272,8 @@ end, true)
 -- each restored stale, so it answers at once and is solved again when a row asks (placeOf), as a place
 -- a record made stale is. A place is its creature's facts on a map of the game's size, solved by this
 -- code: the facts the checkpoint holds with it, the build its own, and the code's changes the solve
--- again. Taken as its turn to be written comes (the places solved by then, the page's and its zone's).
-C.Kept("solved", function()
-	local out = {}
-	for key, p in pairs(places) do out[key] = p end
-	return out
-end, function(kept)
+-- again. Written as it stands when its turn comes (the places solved by then, the page's and its zone's).
+C.Kept("solved", function() return places end, function(kept)
 	for key, p in pairs(kept) do
 		if places[key] == nil then places[key] = p end
 		stale[key] = true

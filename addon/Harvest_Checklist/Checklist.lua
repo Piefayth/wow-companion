@@ -451,6 +451,15 @@ function C.Read()
 				for name, k in pairs(kept) do
 					if snap[name] ~= nil then k.restore(snap[name]) end
 				end
+				-- the ground replaced whole: each map's stamp grows (C.ClearStamp), as a walked cell's does, so
+				-- what was laid from it while the checkpoint was read (the fog, a map's share walked) is laid
+				-- again (no terrain view is made before the read ends: readTiles)
+				local grown = {}
+				for _, t in ipairs({ clear, snap.clear }) do
+					for map in pairs(t) do
+						if not grown[map] then grown[map], stamps[map] = true, (stamps[map] or 0) + 1 end
+					end
+				end
 				whole, visited, points, lifted, clear = snap.whole, snap.visited, snap.points, snap.lifted, snap.clear
 				scope, held = snap.scope, snap.held
 				log.restored = 0
@@ -506,14 +515,23 @@ function C.Read()
 		end
 		if write then
 			mark("checkpoint write")
-			local finished, saved = write(spent)
+			local finished, saved, why = write(spent)
 			if not finished then return false end
 			write = nil
-			-- the old checkpoint is replaced only by a whole new one: a logout before this keeps the old
-			saved.format, saved.install, saved.cut, saved.build = K.FORMAT, install, before, R.Build()
-			HarvestChecklistDB.checkpoint = saved
-			log.kept.ended, log.kept.pages = GetTime(), #saved.pages
-			if WC.StartupMark then WC.StartupMark("Journal kept", #saved.pages) end
+			-- the old checkpoint is replaced only by a whole new one: a logout before this, or a write that
+			-- failed, keeps the old; a failure is said, every part released, and the read goes on
+			if saved then
+				saved.format, saved.install, saved.cut, saved.build = K.FORMAT, install, before, R.Build()
+				HarvestChecklistDB.checkpoint = saved
+				log.kept.ended, log.kept.pages = GetTime(), #saved.pages
+				if WC.StartupMark then WC.StartupMark("Journal kept", #saved.pages) end
+			else
+				log.kept.error = why
+				WC.Problem("The Compendium's checkpoint was not written (the last one kept): " .. why)
+				local waited = waitedOn()
+				for name in pairs(holding) do holding[name] = nil end
+				if waited then tell() end
+			end
 		end
 		if pending then
 			-- the live records held go on from where the journal's left off: a header that begins no UI

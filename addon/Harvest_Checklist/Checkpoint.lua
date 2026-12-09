@@ -32,11 +32,14 @@ local SPLIT = 512 -- fields a row holds, at most
 local STEP = 256 -- fields walked between looks at the clock
 
 -- A writer of a tree, a slice at a time: job(expired) gives true, { pages = { page, ... }, nodes } when
--- done. The root's own row is plain (its values that are no table); its tables are parts ({ key, get },
--- in the order written): each taken (get()) as its turn comes, written whole, its last rows packed into
--- a page as it ends and then released(key), which ends the slice (the rest of the frame to what waited
--- on it): from then on that part may change (what waits on one part waits on that part alone:
--- Checklist.lua). Nothing of a part may change from its turn until it is released.
+-- done, or true, nil, why when it could not be written (a page that would not pack). The root's own row
+-- is plain (its values that are no table); its tables are parts ({ key, get }, in the order written):
+-- each taken (get()) as its turn comes, written whole, its last rows packed into a page as it ends and
+-- then released(key), which ends the slice (the rest of the frame to what waited on it). A part may
+-- change while it is written (the map's work draws on the places solved): each of its tables is taken
+-- as it stands when the writer comes to it, its fields in one step and a small one copied whole, so no
+-- walk resumes over a table that changed between slices. What must not reach the checkpoint is held
+-- off by the part's owner until the part is released (the live records, the claims: Checklist.lua).
 function K.Writer(plain, parts, released)
 	local spent, steps = nil, 0
 	local function pause()
@@ -46,26 +49,31 @@ function K.Writer(plain, parts, released)
 			if spent() then coroutine.yield() end
 		end
 	end
-	local job = coroutine.create(function()
-		-- the fields of t, its tables' counted, when at most budget; nil past it
-		local function small(t, budget)
-			local n = 0
-			for _, v in pairs(t) do
-				pause()
-				n = n + 1
-				if type(v) == "table" then
-					local m = small(v, budget - n)
-					if not m then return nil end
-					n = n + m
-				end
-				if n > budget then return nil end
+	-- the fields of t, its tables' counted, when at most budget; nil past it (a few hundred fields at most:
+	-- never a pause)
+	local function small(t, budget)
+		local n = 0
+		for _, v in pairs(t) do
+			n = n + 1
+			if type(v) == "table" then
+				local m = small(v, budget - n)
+				if not m then return nil end
+				n = n + m
 			end
-			return n
+			if n > budget then return nil end
 		end
+		return n
+	end
+	local function copy(t)
+		local out = {}
+		for k, v in pairs(t) do out[k] = type(v) == "table" and copy(v) or v end
+		return out
+	end
+	local job = coroutine.create(function()
 		local out = { pages = {} }
 		local rows, rowsN = {}, 0
 		local function pack()
-			out.pages[#out.pages + 1] = R.Pack(rows)
+			out.pages[#out.pages + 1] = R.Pack(rows) or error("a page of the checkpoint would not pack", 0)
 			rows, rowsN = {}, 0
 		end
 		local function row(r, n)
@@ -83,9 +91,12 @@ function K.Writer(plain, parts, released)
 			local stack = { { part[2](), nodes, 1, part[1] } }
 			while #stack > 0 do
 				local t, id, holder, key = unpack(table.remove(stack))
+				local keys, values, count = {}, {}, 0
+				for k, v in pairs(t) do count = count + 1; keys[count], values[count] = k, v end
 				local fields, size, first = {}, 0, true
-				for k, v in pairs(t) do
+				for i = 1, count do
 					pause()
+					local k, v = keys[i], values[i]
 					local m = 1
 					if type(v) == "table" then
 						m = small(v, INLINE)
@@ -95,7 +106,7 @@ function K.Writer(plain, parts, released)
 						nodes = nodes + 1
 						stack[#stack + 1] = { v, nodes, id, k }
 					else
-						fields[k], size = v, size + m
+						fields[k], size = type(v) == "table" and copy(v) or v, size + m
 						if size >= SPLIT then
 							row(first and { id, holder, key, fields } or { id, 0, false, fields }, size)
 							fields, size, first = {}, 0, false
@@ -114,7 +125,7 @@ function K.Writer(plain, parts, released)
 	return function(expired)
 		spent = expired
 		local ok, out = coroutine.resume(job)
-		if not ok then error(out, 0) end
+		if not ok then return true, nil, tostring(out) end
 		if coroutine.status(job) == "dead" then return true, out end
 	end
 end
