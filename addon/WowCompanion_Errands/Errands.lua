@@ -1074,8 +1074,7 @@ local TONE = { Done = "grey", Wait = "grey", Go = "normal", Unread = "normal", R
 function E.State(e)
 	local d = e.done
 	local verb
-	if d.bought or d.posted then verb = "Buy" end
-	if d.posted then verb = "Post" end
+	if d.bought then verb = "Buy" elseif d.posted then verb = "Post" end
 	if e.press and not buyOptions(e, E.Wanted(e)[1]) and not (d.posted and postTerms(e)) then verb = e.press.label or "Do it" end
 	local n = count(e)
 	local function s(need, words, more)
@@ -1109,10 +1108,9 @@ function E.State(e)
 		local where = E.Where(e)
 		return s("Go", where and where.name or objective(e))
 	end
-	-- a macro's press that failed is pressed again to try again (no read of ours answers for it): its
-	-- words say why, in amber, until it is
+	-- A supplied buy, post or send macro still spends, even when the house cannot quote it.
 	return s("Do", e.failed and ("Failed: " .. e.failed.why) or terms(e) or "Ready", { tone = e.failed and "amber" or nil, press = { words = e.press.label or "Do it", secure = true, macro = e.press.macro,
-		before = function() E.Pressing(e) end, hold = d.bought and WC.HOLD or nil } })
+		before = function() E.Pressing(e) end, hold = (d.bought or d.posted or d.sent) and WC.HOLD or nil } })
 end
 -- <<< offers
 -- an errand's press about to run its macro (its step's button, ErrandsRoute.lua): the auction

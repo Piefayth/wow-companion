@@ -183,7 +183,13 @@ return function(t)
 		gesture(.1); assert(sent==0)
 		gesture(1); assert(sent==1)
 		trade.PostQuote,trade.Post,C_Item.GetItemCount=quote,post,itemCount
-		e.done.posted,e.press=nil,nil
+		e.press = {label="Post two",macro="/run custom_post()"}
+		t:Draw()
+		assert(pad.crossButton()=="WCToolHoldErrands" and WC.Errands.State(e).press.hold==WC.HOLD)
+		e.done.posted, e.done.sent, e.press = nil, {to="Bank",money=100}, {label="Send 100c to Bank",macro="/run custom_send()"}
+		t:Draw()
+		assert(pad.crossButton()=="WCToolHoldErrands" and WC.Errands.State(e).press.words=="Send 100c to Bank")
+		e.done.sent,e.press=nil,nil
 		t:Draw()
 	end
 	-- the rows' indent
