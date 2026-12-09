@@ -382,11 +382,8 @@ pub(super) fn finish(
         }
     };
     if run.thinking {
-        if let (Some(log), Ok(stream)) = (super::slot_file(&session.slot, "think", "log"), crate::runs::transcript(run)) {
-            use std::io::Write as _;
-            if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(log) {
-                let _ = file.write_all(format!("\n=== thinking time ({}), job {} ===\n{stream}", engine.name(), run.job).as_bytes());
-            }
+        if let Ok(stream) = crate::runs::transcript(run) {
+            super::append_thinking_log(&session.slot, run.job, Some(engine.name()), &stream);
         }
         return Ok(Some(spoken));
     }
