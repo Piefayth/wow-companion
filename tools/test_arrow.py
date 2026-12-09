@@ -1556,6 +1556,8 @@ def recovery_and_paint():
         assert(a.way.line and a.way.line.from == true)
         p.west = 5 -- step off the ray so target() returns nil
         ARROW_FRAME:OnUpdate(1/60)
+        assert(a.way.line.from == true, "a one-frame steering gap detached the map line (flicker)")
+        ARROW_FRAME:OnUpdate(0.2); ARROW_FRAME:OnUpdate(0.2)
         assert(a.way.line.from == false, "steering gap left player-origin map line attached")
         p.west = 0
         tick()

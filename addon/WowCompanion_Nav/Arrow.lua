@@ -975,6 +975,12 @@ local function headLeft(way, k, hx, hy)
 	return math.sqrt((hx - q.x) ^ 2 + (hy - q.y) ^ 2) + (way.rest[(k or way.k or 1) + 1] or 0)
 end
 local paintedWay, paintedLeft, backAt -- the head last painted, and since when one behind it has been offered
+local detachLine, detachAt -- the line whose head the needle has left, and since when
+local function detach(line, off)
+	if not off then detachLine, detachAt = nil, nil; line.from = true; return end
+	if detachLine ~= line then detachLine, detachAt = line, navClock end
+	if navClock - detachAt >= 0.35 then line.from = false end
+end
 local function paint(a, way, k, hx, hy)
 	k,hx,hy=k or way.k,hx or way.hx,hy or way.hy
 	-- The line's head steps back along the walk only when that lasts. A look's far join and the visibility
@@ -1716,7 +1722,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	end
 	local yards
 	if to then
-		if to.line then to.line.from = not fallback end
+		if to.line then detach(to.line, fallback) end
 		if not fallback and (to.mapK~=mapK or to.mapX~=hx or to.mapY~=hy or (to.drawn~=mapK and not aim.paint)) then paint(aim,to,mapK,hx,hy) end
 		yards = math.sqrt((hx-north)^2+(hy-west)^2)+left
 	else
