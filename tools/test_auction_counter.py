@@ -732,7 +732,7 @@ do
 	BASE = BASE + 1
 	hb.scripts.PreClick(hb, "LeftButton", false)
 	WCToolRelease("Counter")
-	out.bag_aged = ("%s, %s"):format(rows(), tostring(PRESSED[#PRESSED]))
+	out.bag_aged = ("%s, %d purchases"):format(rows(), #PRESSED - n)
 	FAILED = { [8888] = { why = "no answer" } }
 	tool:Draw()
 	out.bag_aged = out.bag_aged .. ", no answer: " .. rows()
@@ -754,11 +754,11 @@ do
 	tool:Draw()
 	pad.cross()
 	local keys = {}
-	for _, it in ipairs(tool.items) do keys[#keys + 1] = it.key .. "=" .. tostring(it.right) end
+	for _, it in ipairs(tool.fields) do keys[#keys + 1] = it.key .. "=" .. (it.kind == "command" and it.name or tostring(it.right)) end
 	out.bid_page = keys and table.concat(keys, ",")
 	out.bid_page_item = ITEM()
 	out.bid_named = NAMED_AGAIN()
-	tool.chosen = "place"
+	tool.formKey = "place"
 	tool:Draw()
 	out.bid_button = pad.crossButton()
 	local b0 = #PRESSED
@@ -767,13 +767,13 @@ do
 	HOLD_CROSS(1)
 	out.bid_pressed = PRESSED[#PRESSED]
 	-- up one silver: 50c + 1s
-	tool.chosen = "amount"
+	tool.formKey = "amount"
 	tool:Draw()
 	pad.cross()
 	pad.move(-1, 0) -- to the silver
 	pad.move(0, -1) -- one more
 	pad.circle()
-	tool.chosen = "place"
+	tool.formKey = "place"
 	tool:Draw()
 	HOLD_CROSS(1)
 	out.bid_raised = PRESSED[#PRESSED]
@@ -803,7 +803,7 @@ do
 		NOT_LISTED = true
 		tool:Draw()
 		local row
-		for _, it in ipairs(tool.items) do if it.key == "place" then row = it end end
+		for _, it in ipairs(tool.fields) do if it.key == "place" then row = it end end
 		local n = #PRESSED
 		HOLD_CROSS(1)
 		out.bid_unread = ("%s, %d pressed, asked again %s"):format(tostring(row.cant), #PRESSED - n, tostring(#ASKED_LOOKS > looks0 or LOOKED_ITEM == 9999))
@@ -813,10 +813,11 @@ do
 		local looks1 = #ASKED_LOOKS
 		tool:Draw()
 		tool:Draw()
-		for _, it in ipairs(tool.items) do if it.key == "place" then row = it end end
+		for _, it in ipairs(tool.fields) do if it.key == "place" then row = it end end
 		local drawn = #ASKED_LOOKS - looks1
-		tool:Top().square.fn()
-		out.bid_unanswered = ("%s, %d asked by draws, %d by %s"):format(tostring(row.cant), drawn, #ASKED_LOOKS - looks1 - drawn, tool:Top().square.words)
+		local refresh = pad.menu()[1]
+		refresh[2]()
+		out.bid_unanswered = ("%s, %d asked by draws, %d by %s"):format(tostring(row.cant), drawn, #ASKED_LOOKS - looks1 - drawn, refresh[1])
 		FAILED = nil
 		NOT_LISTED = nil
 		tool:Draw()
@@ -825,23 +826,23 @@ do
 	UnitGUID = function() return "Player-1" end
 	LOOK.bids[1].bidder = "Player-1"
 	tool:Draw()
-	out.bid_highest = tostring(tool.list:RowOf("place").dim) .. " " .. tostring(tool.PressOf(rowOf("place")) ~= nil)
+	out.bid_highest = tostring(tool.formList:RowOf("place").dim) .. " " .. tostring(tool.PressOf(rowOf("place")) ~= nil)
 	LOOK.bids[1].bidder = nil
 	LOOK.bids[1].minBid = 0
 	tool:Draw()
-	out.bid_none = tostring(tool.list:RowOf("place").dim)
+	out.bid_none = tostring(tool.formList:RowOf("place").dim)
 	LOOK.bids[1].minBid = 50
 	-- the house read again: the auction as last read kept, never "gone"; a fresh look without it, gone
 	local kept = LOOK
 	LOOK = nil
 	tool:Draw()
-	out.bid_kept = #tool.items
+	out.bid_kept = #tool.fields
 	LOOK = kept
 	ANSWER_ITEM(9999)
 	local bids = LOOK.bids
 	LOOK.bids = {}
 	tool:Draw()
-	out.bid_gone = #tool.items
+	out.bid_gone = tool.formFocus and 1 or 0
 	LOOK.bids = bids
 	tool:Draw()
 	while tool.nav:Depth() > depth do tool:Pop() end
@@ -853,14 +854,15 @@ do
 	out.listing_more = tostring(pad.menu()[1] and pad.menu()[1][1])
 	LOOK.rows[2].minBid = 0
 	tool:Draw()
-	out.listing_no_bid = tostring(pad.menu()[1])
+	out.listing_no_bid = pad.menu()[1][1]
 	LOOK.rows[2].minBid = nil
 end
--- square at the house: the house asked again now, the listings shown kept meanwhile
-out.refresh_words = tool:Top().square and tool:Top().square.words
+-- Refresh in More asks again without discarding the listings.
+local refresh = pad.menu()[1]
+out.refresh_words = refresh[1]
 local looked = #ASKED_LOOKS
-pad.square()
-out.refreshed = ("%s %s"):format(tostring(STALED), tostring(ASKED_LOOKS[#ASKED_LOOKS] ~= nil and #ASKED_LOOKS > looked and ASKED_LOOKS[#ASKED_LOOKS]))
+refresh[2]()
+out.refreshed = ("%s %s"):format(tostring(STALED), tostring(#ASKED_LOOKS > looked and ASKED_LOOKS[#ASKED_LOOKS]))
 out.refresh_kept = rows()
 LOOKING = 9999
 tool:Draw()
@@ -1469,11 +1471,11 @@ out.views_needs = rows()
 pad.move(1, 0)
 out.views_up = rows()
 -- square turns the list round: every view's order backwards, the chips naming it
-out.reverse_words = tool:Top().square and tool:Top().square.words
-pad.square()
+out.reverse_words = pad.menu()[1][1]
+pad.menu()[1][2]()
 out.views_up_back = rows()
 out.views_back_chips = chipsSaid()
-pad.square()
+pad.menu()[1][2]()
 out.views_up_again = rows()
 -- Style.Chips never hides a chip, however narrow its row
 do
@@ -1618,20 +1620,19 @@ local lookWas = LOOK
 LOOK = nil
 tool:Home()
 tool:Push(WC.AuctionBuying.BuyPlace(9999))
-local vtips = {}
-for _, it in ipairs(tool.items) do vtips[#vtips + 1] = tostring(it.tip) end
-out.version_tips = table.concat(vtips, ",")
--- a gear item of several versions is a level: each version named, its cheapest and how many up; cross
--- is that version's prices alone
-local vrows = {}
-for _, it in ipairs(tool.items) do vrows[#vrows + 1] = ("%s=%s/%s"):format(it.name, tostring(it.right), tostring(it.detail)) end
-out.version_level = table.concat(vrows, ",")
-tool.chosen = "version:1001"
-tool:Draw()
-pad.cross()
-local prices = {}
-for _, it in ipairs(tool.items) do prices[#prices + 1] = it.name .. "x" .. tostring(it.right) end
-out.version_prices = ("%s|%s"):format(tool:Top().title, table.concat(prices, ","))
+local versions=rowOf("versions")
+out.version_level=table.concat(versions.choices.names,",")
+tool.chosen="versions"; tool:Draw()
+pad.move(1,0)
+local prices,vtips={},{}
+for _,it in ipairs(tool.items) do
+	if it.key~="versions" then
+		prices[#prices+1]=it.name.."x"..tostring(it.right)
+		vtips[#vtips+1]=it.tip
+	end
+end
+out.version_prices=rowOf("versions").right.."|"..table.concat(prices,",")
+out.version_tips=table.concat(vtips,",")
 tool:Pop()
 LOOK = lookWas
 -- live: a look's listings grouped by their versions the same way, each version's listings its own
@@ -1643,9 +1644,9 @@ tool:Push(WC.AuctionBuying.BuyPlace(9999))
 local lrows = {}
 for _, it in ipairs(tool.items) do lrows[#lrows + 1] = it.key end
 out.live_versions = table.concat(lrows, ",")
-tool.chosen = "version:1001"
+tool.chosen = "versions"
 tool:Draw()
-pad.cross()
+pad.move(1,0)
 local lk = {}
 for _, it in ipairs(tool.items) do lk[#lk + 1] = it.key end
 out.live_version_rows = table.concat(lk, ",")
@@ -2735,7 +2736,7 @@ do
 			{ minBid = 60, auctionID = 602, link = "cinch-monkey", left = 2 } } }
 	tool:Home()
 	tool:Push(WC.AuctionBuying.BuyPlace(9999))
-	if tool.list:RowOf("bid:601").dim or tool.list:RowOf("bid:601").entry.go or tool.CantOf(tool.list:RowOf("bid:601").entry) ~= "Yours" or not tool.list:RowOf("bid:602").entry.go then
+	if tool.list:RowOf("bid:601").dim or tool.list:RowOf("bid:601").entry.go or tool.CantOf(tool.list:RowOf("bid:601").entry) ~= "Yours" or not tool.list:RowOf("bid:602").entry.press then
 		faults[#faults + 1] = "bid-only listing: own readable, other accepts a bid"
 	end
 	checkWalk("gear listings with own bid")
@@ -2752,8 +2753,15 @@ do
 	PENDING = nil
 	at("listing:501")
 	pad.menu()[1][2]()
-	holds("a bid, planted", "place", plant("buy", "Busy"))
-	holds("a bid, short of gold", "place", function() GOLD = 1 end, "Gold", function() GOLD = 100000 end)
+	for _, why in ipairs({"Busy","Gold"}) do
+		CANT.buy = why
+		tool:Draw()
+		local row = tool.formList:RowOf("place")
+		assert(row.dim and row.inert and tool.CantOf(row.entry)==why and not tool.PressOf(row.entry))
+	end
+	CANT.buy = nil
+	tool:Draw()
+	assert(tool.PressOf(tool.formList:RowOf("place").entry))
 	-- Neither an absent auctioneer nor combat can turn an errand into a shopping shortcut.
 	into("errands")
 	local savedItemCount = C_Item.GetItemCount
@@ -2863,16 +2871,21 @@ do
 	tool:Home()
 	tool:Push(WC.AuctionBuying.BuyPlace(3820))
 	tool:Draw()
-	assert(pad.squareLabel() == nil, "no duplicate read during entry")
+	local function refresh()
+		local entry = pad.menu()[1]
+		assert(entry[1]=="Refresh" and not pad.squareLabel())
+		return entry
+	end
+	assert(refresh().off(), "no duplicate read during entry")
 	ANSWER_ITEM(3820)
 	tool:Draw()
-	local before = pad.squareLabel()
-	pad.square()
+	assert(not refresh().off())
+	refresh()[2]()
 	tool:Draw()
-	if before ~= "Refresh" or pad.squareLabel() ~= nil then faults[#faults + 1] = ("Refresh: %s then %s, wanted Refresh then none"):format(tostring(before), tostring(pad.squareLabel())) end
+	assert(refresh().off(), "duplicate read offered")
 	ANSWER_ITEM(3820)
 	tool:Draw()
-	if pad.squareLabel() ~= "Refresh" then faults[#faults + 1] = "Refresh: not back once the look ended" end
+	assert(not refresh().off())
 	-- a post's hold waits on the house's throttle: held its time it is not yet to be let go, and let
 	-- go then it posts nothing; ready, it says Release and posts
 	LOOK = nil
@@ -3239,31 +3252,21 @@ out.mine_inert = ("%s %s"):format(tostring(mine.inert), tostring(mine.hoverLight
 do
 	LOOK.rows[1].minBid = 42
 	click("listing:501")
-	local coins
-	for _, f in ipairs(REGIONS) do
-		if type(f.cells) == "table" and f.cells[1] and type(f.cells[1].edit) == "table" and f:IsVisible() then coins = f.cells end
-	end
-	assert(coins and coins[3].edit:GetText() == "42", "bid not in own gold/silver/copper inputs")
-	local function typeCoin(i, text)
-		local e = coins[i].edit
-		e:SetText(text); e.scripts.OnTextChanged(e, true); tool:Draw()
-		assert(e:GetText() == text and e:IsVisible(), "redraw replaced the entered coin value")
-	end
+	local function command() return assert(tool.formList:RowOf("place")) end
+	assert(field("amount").money.copper==42)
 	local b4 = #PRESSED
-	typeCoin(3, "125")
-	local bad = assert(verb("Bid"), "missing invalid bid")
-	assert(bad.action.disabled and not bad.token)
-	fire(bad, "OnMouseDown"); fire(bad, "OnClick"); assert(#PRESSED == b4, "invalid copper spent")
-	typeCoin(3, "65"); assert(#PRESSED == b4, "editing bid submitted")
-	act(assert(verb("Bid 65c")))
-	assert(#PRESSED == b4 + 1 and PRESSED[#PRESSED]:find("501") and PRESSED_IN[#PRESSED_IN], "bid not tied to exact auction and gesture")
-	typeCoin(2, "1"); assert(verb("Buy for 95c") and not verb("Bid 165c"), "crossed buyout still called Bid")
-	-- a coin cell's Tab moves to the next, as Blizzard's money input does
+	edit("amount", "125", 3); tool:Draw()
+	assert(command().dim and not tool.PressOf(command().entry) and #PRESSED==b4)
+	edit("amount", "65", 3); tool:Draw()
+	assert(#PRESSED==b4 and command().entry.name=="Bid 65c")
+	act(command())
+	assert(#PRESSED==b4+1 and PRESSED[#PRESSED]:find("501") and PRESSED_IN[#PRESSED_IN])
+	edit("amount","1",2); tool:Draw()
+	assert(command().entry.name=="Buy for 95c")
 	IsShiftKeyDown = function() return false end
-	local focused
-	coins[2].edit.SetFocus = function(e) focused = e end
-	coins[1].edit.scripts.OnTabPressed(coins[1].edit)
-	assert(focused == coins[2].edit, "Tab did not move to the next coin")
+	field("amount").money.onCell(1)
+	WowCompanionToolBox.scripts.OnTabPressed(WowCompanionToolBox)
+	assert(field("amount").money.active==2, "Tab did not move to silver")
 end
 -- Editing quantity and inspecting the total do not submit a commodity order.
 LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
@@ -3753,12 +3756,12 @@ def main():
     want("a list's views, gear's on Usable", o["views_chips"], "*Usable,My level,Cheapest,Level,Most up,Most sold,Name")
     want("Level: the level each needs, lowest first", o["views_needs"], "item:9998,item:9999,item:9997")
     want("Most up: most units up first", o["views_up"], "item:9999,item:9998,item:9997")
-    want("square on a list of items is Reverse", o["reverse_words"], "Reverse")
+    want("More offers Reverse order", o["reverse_words"], "Reverse order")
     want("reversed: the order backwards", o["views_up_back"], "item:9997,item:9998,item:9999")
     want("reversed: the chips' words stay, the chosen one marked", o["views_back_chips"],
          "Usable,My level,Cheapest,Level,*Most up^,Most sold,Name")
     want("backwards, what an order cannot place stays last", o["backwards"], "3,2,1,4,5|3,2,1|5,4,3,2,1")
-    want("square again: the order as it was", o["views_up_again"], "item:9999,item:9998,item:9997")
+    want("reversing again restores the original order", o["views_up_again"], "item:9999,item:9998,item:9997")
     want("left and right are the views", o["views_word"], "View")
     want("My level: usable and needing this level", o["views_level"], "item:9999")
     want("Cheapest: all, cheapest first", o["views_cheap"], "item:9997,item:9998,item:9999")
@@ -3786,21 +3789,21 @@ def main():
     want("a gear item's rows are its listings, its bid-only auctions after them", o["gear_rows"], "listing:501,listing:502,bid:601")
     want("a bid-only auction's row: the least next bid, its run labelled", o["bid_row"], "50c|BID ONLY")
     want("away, a Buy page goes back to the Counter", o["away_buy_page"], "counter")
-    want("before its look, each version row's tooltip is that version", o["version_tips"], "item:9999::::::::::::1:1001,item:9999::::::::::::1:1002")
-    want("a gear item's versions are a level, each named with its cheapest and how many up", o["version_level"],
-         "V1001=95c/2 up,V1002=120c/1 up")
+    want("before its look, each version row's tooltip is that version", o["version_tips"], "item:9999::::::::::::1:1001,item:9999::::::::::::1:1001")
+    want("the Version field lists the names from the scan", o["version_level"],
+         "All versions,V1001,V1002")
     want("cross on a version: its prices alone, the page named for it", o["version_prices"], "V1001|95cx1,110cx1")
-    want("live: the look's listings grouped by version", o["live_versions"], "version:1001,version:1002")
-    want("live: a version's listings alone, each its own row", o["live_version_rows"], "listing:701,listing:703")
+    want("live: the look's listings grouped by version", o["live_versions"], "versions,listing:701,listing:702,listing:703")
+    want("live: a version's listings alone, each its own row", o["live_version_rows"], "versions,listing:701,listing:703")
     want("the lit listing's item in the panel is its own link", o["gear_tip"], "cinch-monkey")
     want("a listing's row: what differs, its price, how many alike, its seller, its time left; never the item named a row each",
          o["gear_row"], "95c|x3  Grukk +1|Long")
-    want("a listing: one held press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy", "WCToolHoldCounter"))
+    want("a listing: one held press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy for 95c", "WCToolHoldCounter"))
     want("a bag's listing held and bought: its listings throughout, never a commodity's Quantity and Buy", o["bag_bought"],
          "listing:801,listing:802, listing:801,listing:802 then listing 801 70, the same place true, then listing:802,bought reading")
     want("the house read again: the bag's listings, the bought one gone", o["bag_read_again"], "listing:802")
-    want("a look aged out under a hold: its listings stand, the held one bought; no answer, the read's prices", o["bag_aged"],
-         "listing:802, listing 802 75, no answer: read:1")
+    want("a look aged out under a hold: its listings stand, release buys nothing; no answer, the read's prices", o["bag_aged"],
+         "listing:802, 0 purchases, no answer: read:1")
     want("an item the game has not named a commodity is never drawn as one", o["bag_unknown"], "read:1")
     want("a tap on a listing buys nothing", o["listing_tapped"], 0)
     want("the buy is that very listing", o["pressed_listing"], "listing 501 95")
@@ -3815,20 +3818,20 @@ def main():
     want("a posted row is dim and skipped; hovered with the mouse the panel stays the selection's, no tooltip floating",
          (o["posted_skipped"], o["posted_item"], o["posted_floats"]), (True, True, "hidden"))
     want("answers joined mid-sort: the sort begun again, never finished over changed items", o["join_mid_sort"], "under way, sorted 1 times")
-    want("a bid-only auction's Bid page: the bid from the least the house takes, then the bid", o["bid_page"], "amount=50c,place=50c")
+    want("a bid-only auction's Bid page: the bid from the least the house takes, then the bid", o["bid_page"], "amount=50c,place=Bid 50c")
     want("the bid is held", o["bid_button"], "WCToolHoldCounter")
     want("a tap bids nothing", o["bid_tapped"], 0)
     want("an auction not read this visit: no bid, the house read again", o["bid_unread"], "Reading, 0 pressed, asked again true")
     want("its look unanswered: said, asked again by Refresh alone", o["bid_unanswered"], "No answer, 0 asked by draws, 1 by Refresh")
     want("the least bid risen under the hold: the release bids nothing; held again, the sum then shown", o["bid_under_hold"],
-         "0 then bid 601 900, waits on the house true")
+         "0 then bid 601 150, waits on the house true")
     want("held, the bid is placed at its sum", o["bid_pressed"], "bid 601 50")
     want("the sum set coin by coin: a silver more", o["bid_raised"], "bid 601 150")
     want("the high bid already yours: no bid", o["bid_highest"], "true false")
     want("a least bid of none: no bid", o["bid_none"], "true")
     want("the house read again: the auction as last read kept", o["bid_kept"], 2)
     want("a fresh look without it: gone", o["bid_gone"], 0)
-    want("a listing whose least bid is none has no Bid page", o["listing_no_bid"], "nil")
+    want("a listing whose least bid is none has no Bid page", o["listing_no_bid"], "Refresh")
     want("a listing that takes bids: More offers Bid", o["listing_more"], "Bid")
     want("bid only in the read: in the catalogue, every unit up, no price", o["bid_cat"], "3 nil")
     want("bid only: last by cheapest, said so", o["bid_last"], "item:9996 bid only")

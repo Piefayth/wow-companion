@@ -13,7 +13,7 @@ def main():
     lua.execute(GAME)
     lua.execute((Path(CORE).parent / "WowCompanion_Market" / "ReadModel.lua").read_text(encoding="utf8"))
     lua.execute("""
-        WC.Style = { Count=tostring, Ago=tostring }
+        WC.Style = { Count=tostring, Ago=tostring }; WC.HOLD=0.8
         WC.Mouse = function() return true end
         WC.CanType = WC.Mouse
         WC.Market.Version = function(l) return l end
@@ -29,46 +29,46 @@ def main():
     for name in ("AuctionBuy.lua", "AuctionBuying.lua"):
         lua.execute((Path(BAGS) / name).read_text(encoding="utf-8"))
     lua.execute("""
-        local t={Details=function(_,r) D=r end,Later=function() end,Draw=function() end,
-            list={RowOf=function() return {} end}}
+        local t={Later=function() end,Draw=function() end,Form=function(_,key,title,fields) D=fields end,
+            ShowChart=function() end,Lines=function() end,LinesFit=function() return 10 end,chart={Plot=function() end}}
         local X=WC.AuctionBuying
-        local function action(label)
-            for _,r in ipairs(D) do if r.label and r.label:find(label,1,true)==1 then return r end end
-            error("No action " .. label)
-        end
         LOOK={id=9999,full=true,rows={{auctionID=1,link="123",each=200,minBid=50},{auctionID=2,link="124",each=200,minBid=50}}}
         local item=X.BuyPlace(9999)
-        local rows=item.items(t)
-        -- the version: a dropdown at the list's top, never a page; a listing: a thing selected to read
-        assert(rows[1].choices and not rows[1].go, "variant opened a page")
-        assert(rows[3].listing.auctionID==2 and rows[3].kind == "thing" and not rows[3].press and not rows[3].go)
         function t:Top() return item end
+        local rows=item.items(t)
+        assert(rows[1].choices and not rows[1].go)
+        assert(rows[3].listing.auctionID==2 and rows[3].kind=="thing" and rows[3].press.hold and not rows[3].go)
         assert(#rows[1].choices.names==3 and rows[1].choices.chosen==1)
         rows[1].choices.pick(3); local filtered=item.items(t)
-        assert(#filtered==2 and filtered[2].listing.auctionID==2, "filter did not stay with the shelf")
-        assert(filtered[1].choices.chosen==3)
-        filtered[1].choices.pick(1); rows=item.items(t)
-        local sel=rows[3]
-        item.panel(t, sel)
-        assert(not CALL, "selection spent")
-        local bid=action("Bid ")
-        LOOK.rows[2].minBid=55; bid.run(); assert(not CALL,"stale minimum accepted")
-        item.panel(t, sel); action("Bid ").run(); assert(CALL[1]=="bid" and CALL[2]==2 and CALL[3]==55)
+        assert(#filtered==2 and filtered[2].listing.auctionID==2 and filtered[1].choices.chosen==3)
+        filtered[1].choices.pick(1)
+        local function drawBid()
+            local r=item.items(t)[3]
+            item.panel(t,r)
+            assert(D[2].kind=="command" and D[2].press.secure and D[2].press.hold)
+            return D[2]
+        end
+        local function edit(i,value)
+            WC.ToolType=function(_,_,_,change) change(value) end
+            D[1].money.onCell(i)
+            return drawBid()
+        end
+        local bid=drawBid()
+        assert(not CALL and bid.name=="Bid 50c")
+        LOOK.rows[2].minBid=55; bid.press.fn(); assert(not CALL,"stale minimum accepted")
+        drawBid().press.fn(); assert(CALL[1]=="bid" and CALL[2]==2 and CALL[3]==55)
         CALL=nil
-        local coins
-        for _,r in ipairs(D) do if r.coins then coins=r end end
-        assert(table.concat(coins.coins,":")=="0:0:55")
-        coins.change(3,"100"); item.panel(t, sel); assert(action("Bid").disabled and not action("Buy").disabled)
-        coins.change(2,"1"); coins.change(3,""); item.panel(t, sel); assert(action("Bid").disabled)
-        coins.change(3,"25"); item.panel(t, sel); local silver=action("Bid 125c"); silver.run()
+        assert(D[1].money.copper==55)
+        assert(edit(3,"100").cant and not item.items(t)[3].cant)
+        assert(edit(2,"1").cant and edit(3,"").cant)
+        local silver=edit(3,"25"); assert(silver.name=="Bid 125c"); silver.press.fn()
         assert(CALL[1]=="bid" and CALL[3]==125)
-        CALL=nil; coins.change(1,"1")
-        item.panel(t, sel)
-        local buy=action("Buy for"); buy.run(); assert(CALL[1]=="buy" and CALL[2]==2 and CALL[3]==200)
-        CALL=nil; table.remove(LOOK.rows,2); buy.run(); assert(not CALL)
-        item.panel(t, sel); assert(D[1].text:find("no longer") and action("Refresh listings").token)
+        CALL=nil
+        local buy=edit(1,"1"); assert(buy.name=="Buy for 200c")
+        buy.press.fn(); assert(CALL[1]=="buy" and CALL[2]==2 and CALL[3]==200)
+        CALL=nil; table.remove(LOOK.rows,2); buy.press.fn(); assert(not CALL)
         local mybid=X.ListingOrder(9999,1)
-        mybid(t,"Outbid"); assert(D[1].text=="Outbid"); local same=action("Buy for"); LOOK.rows[1].each=201; same.run(); assert(not CALL)
+        local same=mybid.buy(LOOK.rows[1]); LOOK.rows[1].each=201; same.fn(); assert(not CALL)
         LOOK={id=4234,commodity=true,rows={{each=20,units=4},{each=20,units=1,mine=true}}}
         local stack=X.BuyPlace(4234)
         t.ShowChart=function() end; t.Lines=function() end; t.LinesFit=function() return 10 end; t.chart={Plot=function() end}

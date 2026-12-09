@@ -1441,7 +1441,10 @@ function WC.ToolPage(p, home, name, messages, events)
 					local selected = tool:InputRow()
 					if tool:Top() ~= page or (selected and selected.key) ~= key then return end
 					local now = tool:More(selected)[i]
-					if now and now.label == v.label and now.confirm == v.confirm and not now.disabled then now.run() end
+					if now and now.label == v.label and now.confirm == v.confirm and not now.disabled then
+						now.run()
+						tool:Draw()
+					end
 				end, hold = v.hold, off = function() return v.disabled end }
 			end
 			return entries

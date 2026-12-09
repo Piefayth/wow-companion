@@ -600,11 +600,11 @@ function bidsPlace.panel(t, item)
 		return t:Lines({ { text = "Your bid", value = money(b.bid or 0) }, { text = "Made", value = ago(b.at) },
 			{ text = "Outcome", value = "not seen" } })
 	end
-	if WC.Mouse() and open() then
+	if open() and not b.mine then
 		if bidID ~= b.auctionID or bidItem ~= b.id or bidHouse ~= house() then
-			bidID,bidItem,bidHouse,bidOrder = b.auctionID,b.id,house(),X.ListingOrder(b.id,b.auctionID)
+			bidID, bidItem, bidHouse, bidOrder = b.auctionID, b.id, house(), X.ListingOrder(b.id, b.auctionID)
 		end
-		return bidOrder(t, (b.mine and "Leading: " or "Outbid: ") .. money(b.bid or 0))
+		bidOrder.form(t, item, b)
 	end
 	local lines = { { text = "High bid", value = money(b.bid or 0) },
 		{ text = b.mine and "Yours" or "Another's", kind = b.mine and "good" or "bad" } }
