@@ -431,7 +431,12 @@ def main():
             WC.ConvMenu.Show(list,PAGE)
         end
         show(false)
-        local pick = WCConvMenuPick.scripts.OnClick
+        local function pick(_,_,down)
+            local b=WCConvMenuPick
+            b.scripts.PreClick(b,"LeftButton",down)
+            if not down then assert(b:GetAttribute("macrotext")=="/run WCConvMenuRelease()"); WCConvMenuRelease() end
+            b.scripts.PostClick(b,"LeftButton",down)
+        end
         pick(nil,nil,true); BASE=BASE+.1; pick(nil,nil,false); assert(n==0)
         pick(nil,nil,true); BASE=BASE+1; WCConvMenuDown:Click(); WCConvMenuUp:Click()
         pick(nil,nil,false); assert(n==0)
@@ -441,6 +446,13 @@ def main():
         b.scripts.OnMouseDown(b,"LeftButton"); BASE=BASE+1; b.scripts.OnLeave(b)
         b.scripts.OnClick(b,"LeftButton"); assert(n==1)
         b.scripts.OnMouseDown(b,"LeftButton"); BASE=BASE+1; b.scripts.OnClick(b,"LeftButton"); assert(n==2)
+        list[1]={ "Return letter", function() assert(WC.Pressing()); n=n+1 end, hold=WC.HOLD, secure=true }
+        show(false); WCConvMenuRelease(); assert(n==2)
+        pick(nil,nil,true); BASE=BASE+.1; pick(nil,nil,false); assert(n==2)
+        pick(nil,nil,true); BASE=BASE+1; pick(nil,nil,false); assert(n==3)
+        WCConvMenuRelease(); assert(n==3)
+        show(false); pick(nil,nil,true); BASE=BASE+1; WC.ConvMenu.Close(); pick(nil,nil,false); assert(n==3)
+
     """)
     problems = []
 

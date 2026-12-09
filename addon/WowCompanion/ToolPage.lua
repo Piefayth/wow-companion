@@ -983,7 +983,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		self:Draw()
 	end
 	function tool:Home()
-		while self.nav:Depth() > 1 do self:Pop() end
+		self:PopTo(1)
 	end
 	-- the row's one thing: its press, else the place it goes into
 	function tool:Press(item)
@@ -1268,9 +1268,9 @@ function WC.ToolPage(p, home, name, messages, events)
 		local tipLines = self.itemTip and S.ItemTip(self.itemTip)
 		self.itemLines = tipLines and #tipLines > 0 and tipLines or nil
 		self.hasForm, self.formHeight = nil, nil
+		if shown then settled(shown) end
 		self:BeginPanel(shown)
 		if place.panel then place.panel(self, shown) else self:Lines({}) end
-		self:EndPanel()
 		if self.formFocus then header(place, barred) end
 		if not self.hasForm then
 			self.formFocus, self.formSubject, self.fields = nil, nil, nil
@@ -1441,11 +1441,11 @@ function WC.ToolPage(p, home, name, messages, events)
 					local selected = tool:InputRow()
 					if tool:Top() ~= page or (selected and selected.key) ~= key then return end
 					local now = tool:More(selected)[i]
-					if now and now.label == v.label and now.confirm == v.confirm and not now.disabled then
+					if not WC.Mouse() and scroll:IsVisible() and now and now.label == v.label and now.confirm == v.confirm and now.token == v.token and not now.disabled then
 						now.run()
 						tool:Draw()
 					end
-				end, hold = v.hold, off = function() return v.disabled end }
+				end, hold = v.hold, secure = v.secure, off = function() return v.secure and InCombatLockdown() and "Fight" or v.disabled end }
 			end
 			return entries
 		end,

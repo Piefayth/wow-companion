@@ -618,10 +618,9 @@ function errands.items()
 	end
 	return out
 end
--- beside the errand selected: its state (with the mouse, all of it), the item; selecting it reads the house
+-- beside the errand selected: its item and market history. Selecting it reads the house
 function errands.panel(t, item)
 	WC.Errands.Select(item and item.e)
-	if WC.Mouse() and item then return X.ErrandDetails(t, item.e, item.key) end
 	X.Preview(t, item and item.item)
 end
 

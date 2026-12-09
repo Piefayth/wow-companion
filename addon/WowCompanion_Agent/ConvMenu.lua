@@ -120,11 +120,12 @@ local function foot(on)
 end
 menu.rows = {}
 local keys = CreateFrame("Frame", "WCConvMenuKeys", UIParent)
-local held, source
+local gatePress = WC.Press
+local held, source, release
 local function stopHold()
 	if held then held.charge:Set(nil) end
 	legend:Hold(nil)
-	held, source = nil, nil
+	held, source, release = nil, nil, nil
 end
 
 local function close()
@@ -186,11 +187,26 @@ local function pick(input, down)
 		if not full then return end
 	elseif not down then return end
 	close()
-	entry[2]()
+	if entry.secure then
+		if input == "pad" and not WC.Mouse() and not InCombatLockdown() then release = entry end
+	else entry[2]() end
 end
-local pickButton = CreateFrame("Button", "WCConvMenuPick", UIParent)
+-- A protected menu action belongs to the bound cross button's release.
+function WCConvMenuRelease()
+	local entry = release
+	release = nil
+	if entry and not WC.Mouse() and not InCombatLockdown() then gatePress(entry[1], entry[2]) end
+end
+local pickButton = CreateFrame("Button", "WCConvMenuPick", UIParent, "SecureActionButtonTemplate")
+pickButton:SetAttribute("type", "macro")
+pickButton:SetAttribute("macrotext", "/run WCConvMenuRelease()")
+pickButton:SetAttribute("useOnKeyDown", false)
 pickButton:RegisterForClicks("AnyDown", "AnyUp")
-pickButton:SetScript("OnClick", function(_, _, down) pick("pad", down) end)
+pickButton:SetScript("PreClick", function(_, _, down)
+	release = nil
+	if menu:IsShown() and not WC.Mouse() and not InCombatLockdown() then pick("pad", down) end
+end)
+pickButton:SetScript("PostClick", function() release = nil end)
 plainButton("WCConvMenuBack", close)
 
 -- a row under the mouse is the one chosen; a click picks it, a right click
