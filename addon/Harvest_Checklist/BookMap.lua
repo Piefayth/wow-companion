@@ -436,14 +436,23 @@ end
 C.BookOpenEdge = UI.openEdge -- the replay holds it
 -- the heat map's view of occupancy a held to ground d (UI.occView), made in the heat map's slice after
 -- the occupancy (made at once, a large map's took a frame of 10 ms, 2026-12-05); nil until made
+-- While a new occupancy's view is made (the records grow as the player farms, each growth a new
+-- occupancy), the last view shown for the same creature and ground stays drawn: returning nil
+-- meanwhile blinked the heat map off and on (the player, 2026-12-09), as the open edge once did
 function UI.heatView(hk, a, d)
 	local k = d or false
+	local key = hk.npc .. ":" .. hk.map
 	local kept = a.views and a.views[k]
-	if kept ~= nil then return kept or nil end
-	if bs.heatJob then return nil end
-	bs.heatJob = { key = "view:" .. hk.npc .. ":" .. hk.map, view = true,
-		co = coroutine.create(function() return UI.occView(a, d, pace) end) }
-	return nil
+	if kept ~= nil then
+		UI.heatShown = { key = key, d = k, v = kept or nil }
+		return kept or nil
+	end
+	if not bs.heatJob then
+		bs.heatJob = { key = "view:" .. key, view = true,
+			co = coroutine.create(function() return UI.occView(a, d, pace) end) }
+	end
+	local last = UI.heatShown
+	return last and last.key == key and last.d == k and last.v or nil
 end
 -- Where the creature shown may be while it moves (Places' T.Tiers), made only for it: the preview's,
 -- the Map's and the guide's subject, in the heat map's slice (first: it is what is shown), its tiers
