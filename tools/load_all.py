@@ -775,8 +775,9 @@ def main():
     by = {}
     for i in range(1, nframes + 1):
         if want_open and i == 2:
+            # the game shows the window by its state driver (secure code), which the stand-in does not run
             ms, ok = run("the Companion window opened on the Compendium", "open", lua.eval(
-                "function() WC.Tap.Fire() WC.Companion.ShowTab('Compendium') end"))
+                "function() WC.Tap.Fire() WC.Companion.ShowTab('Compendium') if WowCompanionLog then WowCompanionLog:Show() end end"))
             shown = lua.eval("(function() local bs = HarvestChecklist and HarvestChecklist.BookState return bs and bs.page and bs.page:IsVisible() end)()")
             print(f"the window opened on the Compendium: {ms:.0f} ms{'' if ok else ' (failed: see errors)'}"
                   f"{'' if shown else ', its page not shown'}")
