@@ -436,7 +436,7 @@ end
 C.BookOpenEdge = UI.openEdge -- the replay holds it
 -- the heat map's view of occupancy a held to ground d (UI.occView) of place placed, made in the heat
 -- map's slice after the occupancy (made at once, a large map's took a frame of 10 ms, 2026-12-05); nil
--- until made. The view drawn is kept on its place (placed.heat, kept with it: bs.keep), so a place
+-- until made. The view made is kept on its place (placed.heat, kept with it: bs.keep), so a place
 -- restored after a reload draws its heat at once, as its shape (the occupancy and its view made again
 -- took 3 s of frames after every reload, 2026-12-09). While a new occupancy's view is made (the records
 -- grow as the player farms, each growth a new occupancy), the place's last stays drawn, else the last
@@ -447,14 +447,16 @@ function UI.heatView(hk, a, d, placed)
 	local key = hk.npc .. ":" .. hk.map
 	local kept = a and a.views and a.views[k]
 	if kept ~= nil then
-		if placed.heat ~= kept then
-			placed.heat = kept
-			bs.keep(key)
-		end
+		placed.heat = kept
 		UI.heatShown = { key = key, v = kept or nil }
 		return kept or nil
 	end
-	if a then bs.want("map", "view:" .. key, bs.RANK.view, function() UI.occView(a, d, pace) end, a, k) end
+	if a then
+		bs.want("map", "view:" .. key, bs.RANK.view, function()
+			placed.heat = UI.occView(a, d, pace) or false
+			bs.keep(key)
+		end, a, k)
+	end
 	if placed.heat ~= nil then return placed.heat or nil end
 	-- the same creature's last, whatever ground it was held to (each re-solve draws a new ground)
 	local last = UI.heatShown
@@ -468,7 +470,8 @@ end
 -- while its creature's are made waits as the job's next (bs.want): their answer is shown on it too until
 -- its own are made. True once made (placed.sure and placed.weak then answer), nil while making.
 function UI.tiersFor(e, map, placed, asker)
-	if not (placed and placed.moved and e and e.npc) then return true end
+	-- (a place restored without its lives, bs.keep, makes none: its re-solve brings them)
+	if not (placed and placed.moved and placed.movers and e and e.npc) then return true end
 	if placed.tiers ~= nil then return true end
 	local slot = "tiers:" .. e.npc .. ":" .. map
 	local function put(p, t)
@@ -485,7 +488,7 @@ function UI.tiersFor(e, map, placed, asker)
 			end
 		end
 		put(placed, t)
-		placed.tiers = t or false
+		placed.tiers = t ~= nil -- made (its tiers are placed.sure and placed.weak)
 		-- the newer place asked meanwhile: shown with these until its own are made (tiers nil)
 		local latest = bs.wantedNext(slot)
 		if latest and latest.tiers == nil then put(latest, t) end

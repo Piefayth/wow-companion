@@ -812,7 +812,7 @@ def main():
         end
         local stars = 0
         for _, k in ipairs(E.marks or {}) do if k.other then stars = stars + 1 end end
-        local w = bs.UI.working:IsShown() and E.work and E.work.words or nil
+        local w = bs.UI.working and bs.UI.working:IsShown() and E.work and E.work.words or nil
         return (mine > 0 and "the shape" or "no shape") .. (other > 0 and ", ANOTHER LOOK" or "") .. ", "
             .. stars .. " stars, " .. (heat > 0 and "heat drawn" or "no heat") .. (w and (", says: " .. w) or "")
     end""") if thing else None
@@ -838,9 +838,10 @@ def main():
         total, worst, who = tick(1 / 60)
         if thing and i >= 2:
             seen = watch()
-            if seen != last_seen:
-                print(f"  the map at frame {i} ({(i - 2) / 60:.2f} s after the open): {seen}; jobs: {jobs() or 'none'}")
-                last_seen = seen
+            said = f"{seen}; jobs: {jobs() or 'none'}"
+            if said != last_seen:
+                print(f"  the map at frame {i} ({(i - 2) / 60:.2f} s after the open): {said}")
+                last_seen = said
             for what in ("the shape", "heat drawn", "ANOTHER LOOK"):
                 if what in seen and what not in first:
                     first[what] = i

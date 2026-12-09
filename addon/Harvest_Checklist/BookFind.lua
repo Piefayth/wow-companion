@@ -104,11 +104,21 @@ setmetatable(places, { __index = function(t, key)
 	stale[key] = true
 	return p
 end })
--- place key as it stands now kept for the next session
+-- place key as it stands now kept for the next session: what is drawn of it, never the lives it was
+-- solved from (p.movers, its facts' own: 1.5 MB of a farmed mover's 1.9, Stonelash Flayer, 2026-12-09),
+-- which its re-solve brings back (a restored place without them makes no tiers: UI.tiersFor)
 function bs.keep(key)
 	local kept = KEPT.store()
 	local p = rawget(places, key)
-	if kept and p ~= nil then kept[key] = p and R.Pack(p) or false end
+	if not (kept and p ~= nil) then return end
+	if not p then
+		kept[key] = false
+		return
+	end
+	local movers = p.movers
+	p.movers = nil
+	kept[key] = R.Pack(p)
+	p.movers = movers
 end
 -- whether a creature that moves has no walking ground yet (Places' T.Tiers being made, none carried)
 function bs.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
