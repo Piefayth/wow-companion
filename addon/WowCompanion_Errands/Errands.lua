@@ -1024,9 +1024,7 @@ local function buyState(e, w, opts, s)
 			local now = E.Get(e.id) == e and E.State(e).press
 			if not now or now.expect ~= token or not t.Ready() then return end
 			E.Pressing(e)
-			-- the order's cap is the player's terms: a quote within it buys on this same hold, a dearer one
-			-- fails at once (held for a second press, it ran out unseen: 2026-12-08, Heavy Leather 2c over the read)
-			if auction then t.BuyListing(auction, total, id) else t.Buy(id, n, cap, nil, cap == nil, total) end
+			if auction then t.BuyListing(auction, total, id) else t.Buy(id, n, cap, nil, true, total) end
 		end } })
 end
 -- A fixed post at the house: Do with its deposit, Read while the house's listings of it are read
