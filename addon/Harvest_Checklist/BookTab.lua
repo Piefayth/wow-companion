@@ -2391,7 +2391,7 @@ function UI.makeMouseControls()
 	end)
 	UI.clearFind:Hide()
 	-- Keep the secure click target off the scroll rows and page: clip under UIParent
-	-- with a combat state driver, positioned in screen coordinates like ErrandsRoute/CounterMouse.
+	-- with a combat state driver, positioned in screen coordinates like ToolMouse's macro surfaces.
 	local clip=CreateFrame("Frame",nil,UIParent)
 	clip:SetClipsChildren(true)
 	clip:EnableMouse(false)

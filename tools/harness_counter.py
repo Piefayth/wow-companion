@@ -457,7 +457,6 @@ WC = {
 	MarkIgnored = function(f) if f then f.ignored = true end end, RereadCursor = function() end,
 	HoldCursor = function(f) HELD = f end, SetCursorAnchor = function(f, x, to) CURSOR_ANCHOR = { f, x, to } end,
 	AfterCombat = function(f) f() end, Use = function() end, Has = function() end,
-	AuctionMoney = function(c) return math.floor(c) .. "c" end,
 	Companion = { LOG_KEEP = 300, AddTab = function(name, fill) TAB = fill end,
 		Opens = function(kind, fn) OPENS = OPENS or {} OPENS[kind] = fn end, CanOpen = function() return true end,
 		Open = function() end, ShowTab = function(name) SHOWN_TAB = name end },
@@ -688,6 +687,8 @@ def load():
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
                  os.path.join(BAGS, "AuctionCounter.lua")):
         lua.execute(open(path, encoding="utf-8").read())
+    # money as plain copper, the tests' words for it; Style's own with its coin art kept as STYLE_MONEY
+    lua.execute('STYLE_MONEY = WC.Style.Money WC.Style.Money = function(c) return math.floor(c) .. "c" end')
     # Register the two service indicators (as Market.lua and Mail.lua do in game) so every FIT check
     # and band check exercises Counter's header with both indicators present
     lua.execute(r"""

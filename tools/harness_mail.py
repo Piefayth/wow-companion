@@ -149,6 +149,8 @@ def load():
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
                  os.path.join(BAGS, "MailPlaces.lua")):
         lua.execute(open(path, encoding="utf-8").read())
+    # money as plain copper, the tests' words for it; Style's own with its coin art kept as STYLE_MONEY
+    lua.execute('STYLE_MONEY = WC.Style.Money WC.Style.Money = function(c) return math.floor(c) .. "c" end')
     lua.execute("PAGE = CreateFrame('Frame', nil, WELL) PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
     lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in counter.page_widths()))
     return lua

@@ -82,7 +82,6 @@ end)
 
 -- every price of the Counter tab: money in columns (Style.lua)
 local money = WC.Style.Money
-WC.AuctionMoney = money
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("AUCTION_HOUSE_SHOW")

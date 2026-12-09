@@ -1,5 +1,6 @@
 """Walk Counter's mouse order model on synthetic auction IDs; no live trade calls."""
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -13,7 +14,7 @@ def main():
     lua.execute(GAME)
     lua.execute((Path(CORE).parent / "WowCompanion_Market" / "ReadModel.lua").read_text(encoding="utf8"))
     lua.execute("""
-        WC.Style = { Count=tostring, Ago=tostring }; WC.HOLD=0.8
+        WC.Style = { Count=tostring, Ago=tostring, Money=function(c) return math.floor(c) .. "c" end }; WC.HOLD=0.8
         WC.Mouse = function() return true end
         WC.CanType = WC.Mouse
         WC.Market.Version = function(l) return l end
@@ -25,6 +26,8 @@ def main():
         WC.Trade.Buy = function(id,n,cap,cb,hold,expect) tap("commodity",id,n,expect) end
     """)
     lua.execute((Path(CORE) / "ItemNames.lua").read_text(encoding="utf-8"))
+    # the money field, the tool page's (ToolPage.lua)
+    lua.execute("local S = WC.Style\n" + re.search(r"(?ms)^local WORTH =.*?^end$", (Path(CORE) / "ToolPage.lua").read_text(encoding="utf-8")).group(0))
     lua.execute((Path(CORE) / "Chart.lua").read_text(encoding="utf-8"))
     for name in ("AuctionBuy.lua", "AuctionBuying.lua"):
         lua.execute((Path(BAGS) / name).read_text(encoding="utf-8"))

@@ -7,7 +7,7 @@ WC.AuctionBuying = X
 
 local function T() return WC.Trade end
 local function Mk() return WC.Market end
-local function money(c) return WC.AuctionMoney(c or 0) end
+local function money(c) return WC.Style.Money(c or 0) end
 local function ago(t) return t and WC.Style.Ago(t) or "never read" end
 X.ago = ago
 local function house() return Mk().Open() or Mk().Home() end
@@ -359,78 +359,6 @@ function X.Reading()
 		end
 	end
 	return share, 1, 3, 3
-end
-
--- A sum of money to set, a row (a Sell page's price, a bid): its value on the row (opts.right, else
--- the sum), left and right its own step when it has one (opts.step, opts.stepWords); cross Sets it,
--- its three coins side by side (Style.MoneyField) and the d-pad its own until circle: left and right
--- the coin, up and down one fewer or more of it, cross types the coin's number. X.MoneyRow(tool, key,
--- name, have, set, coin, opts) -> the row; set(copper) at a change; coin a table { i } the place keeps,
--- the coin chosen
-local WORTH = { 10000, 100, 1 } -- a gold, a silver, a copper
-function X.MoneyRow(tool_, key, name, have, set, coin, opts)
-	opts = opts or {}
-	local direct = WC.Mouse()
-	local row = { kind = "field", key = key, name = name, right = opts.right or money(have), inline = true }
-	local function part(i) return i == 1 and math.floor(have / 10000) or math.floor(have / WORTH[i]) % 100 end
-	local function setCoin(i, n)
-		local to = n and have + (n - part(i)) * WORTH[i]
-		if opts.validate and not opts.validate(i, n, to) then return end
-		if to and to >= (opts.zero and 0 or 1) then set(to) end
-	end
-	local typeCoin
-	-- Tab from a coin typed directly (the mouse's): the next coin, as Blizzard's money input
-	local function tab(dir)
-		coin[1] = (coin[1] - 1 + dir) % 3 + 1
-		tool_:Draw()
-		typeCoin()
-	end
-	typeCoin = function()
-		local i = coin[1]
-		WC.ToolType(tool_, key, direct and tostring(part(i)) or "", function(text)
-			if direct then setCoin(i, text:match("^%d+$") and tonumber(text))
-			else
-				local n = tonumber(text)
-				if n and n >= 0 and n == math.floor(n) then setCoin(i, n) end
-			end
-		end, function(r) return r.money and r.money.cells[i] end, opts.done and function() opts.done(i) end or nil, nil, direct and tab or nil)
-	end
-	if direct or tool_.editing == key then
-		row.money = { copper = have, active = coin[1],
-			onCell = function(i)
-				coin[1] = i
-				tool_:Draw()
-				typeCoin()
-			end,
-			onWheel = function(i, dir)
-				coin[1] = i
-				local n = part(i) + dir
-				if n < 0 or (i > 1 and n > 99) then return end
-				local to = have + (n - part(i)) * WORTH[i]
-				if to < (opts.zero and 0 or 1) or (opts.below and to >= opts.below) then return end
-				setCoin(i, n)
-				tool_:Draw()
-			end }
-		if direct then return row end
-		row.edit = { leftRight = "Coin", upDown = "Fewer / more", move = function(dx, dy)
-			if dx ~= 0 then
-				coin[1] = math.max(1, math.min(3, coin[1] + dx))
-			else
-				local to = math.max(opts.zero and 0 or 1, have - dy * WORTH[coin[1]])
-				if opts.below then to = math.min(to, opts.below - 1) end
-				set(to)
-			end
-		end }
-		if WC.CanType() then row.press = { words = "Type", fn = typeCoin } end
-	else
-		row.step, row.stepWords = opts.step, opts.stepWords
-		row.press = { words = "Set", fn = function()
-			-- the coin the sum is counted in: its largest
-			coin[1] = have >= 10000 and 1 or have >= 100 and 2 or 3
-			tool_:Edit(key)
-		end }
-	end
-	return row
 end
 
 -- what was bought this visit (the trade record's, since the house last opened), newest first
@@ -1007,7 +935,7 @@ function X.ListingOrder(id, auctionID)
 			local current, each = listing()
 			local least = (current or r).minBid or 0
 			local have = amount or least
-			local field = X.MoneyRow(t, "amount", "Bid", have, function(n) amount = n end, coin, {
+			local field = WC.MoneyRow(t, "amount", "Bid", have, function(n) amount = n end, coin, {
 				validate = function(i, n, total)
 					local ok = n and n >= 0 and (i == 1 or n < 100) and total <= 9007199254740991
 					errors[i] = not ok or nil

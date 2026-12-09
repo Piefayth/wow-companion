@@ -11,7 +11,7 @@ local X = WC.AuctionBuying
 local ago = X.ago
 local function T() return WC.Trade end
 local function Mk() return WC.Market end
-local function money(c) return WC.AuctionMoney(c or 0) end
+local function money(c) return WC.Style.Money(c or 0) end
 local function open() return Mk().Open() ~= nil end
 -- every place's header says the player's gold, as Blizzard's window always shows it: the band's
 -- state, the place's own word before it
@@ -249,7 +249,7 @@ local function saleFields(t, row)
 			sale.errors[id .. i] = not ok and ("Check " .. name:lower()) or nil
 			return ok
 		end
-		return X.MoneyRow(t, id, name, have, set, sale[id], options)
+		return WC.MoneyRow(t, id, name, have, set, sale[id], options)
 	end
 	local fields = { amount("price", "Price", asking, function(to) WC.AuctionAsking(key, to) end,
 		{ stepWords = "Price", step = row.step }) }

@@ -1140,7 +1140,7 @@ function UI.mapMove(dx, dy)
 		UI.drawMapPlace(ent)
 	end
 end
--- triangle on the Map: the nearest unwalked ground from the player (else the chosen thing)
+-- Unwalked, in the Map's More: the nearest unwalked ground from the player (else the chosen thing)
 function UI.mapUnwalked()
 	local ent = nav:Top()
 	local map = ent.place.map

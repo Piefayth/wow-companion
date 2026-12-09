@@ -372,18 +372,17 @@ def test_moneyrow_done_and_errands_header():
             Mouse = function() return true end,
             CanType = function() return true end,
             ToolType = function(_, _, _, ch, _, done) CHANGE_FN, DONE_FN = ch, done end,
-            AuctionBuying = {},
         }
     """)
-    src = open(os.path.join(BAGS, "AuctionBuying.lua"), encoding="utf-8").read()
+    src = open(os.path.join(CORE, "ToolPage.lua"), encoding="utf-8").read()
     m = re.search(r"(?ms)^local WORTH =.*?^end$", src)
     assert m, "MoneyRow not found"
-    lua.execute("local X = WC.AuctionBuying; local money = WC.Style.Money\n" + m.group(0))
+    lua.execute("local S = WC.Style\n" + m.group(0))
     lua.execute(r"""
         local errs = {}
         local coin = { 2 }
         local tool = { Draw = function() end }
-        local row = WC.AuctionBuying.MoneyRow(tool, "price", "Unit price", 500, function() end, coin, {
+        local row = WC.MoneyRow(tool, "price", "Unit price", 500, function() end, coin, {
             validate = function(i, n, to)
                 local ok = n and (i == 1 or n < 100) and to > 0
                 errs[i] = not ok or nil

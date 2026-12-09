@@ -355,7 +355,7 @@ function WC.ToolMouse(tool, p)
 		local sq = it.square
 		if sq then verbs[#verbs + 1] = { label = sq.words, run = function() sq.fn(it) end } end
 		for _, m in ipairs(it.menu or {}) do
-			if not m.form and not m.primary then verbs[#verbs + 1] = extra(it, m) end
+			if not m.form then verbs[#verbs + 1] = extra(it, m) end
 		end
 		return verbs
 	end

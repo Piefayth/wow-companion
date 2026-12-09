@@ -8,7 +8,7 @@ local sendPlace -- the Send page (below), the Send door's
 local mailLines -- a mail as the side shows it (below)
 local MAIL_ICON = [[Interface\Icons\INV_Letter_15]]
 local SAID_FOR = 4 -- seconds a press's answer stays on its row
-local function money(c) return WC.AuctionMoney(c or 0) end
+local function money(c) return WC.Style.Money(c or 0) end
 local function gold() return money(GetMoney()) end
 
 -- a press's answer on its row, a moment
@@ -227,8 +227,9 @@ local function letterActions(row)
 		primary = command("take", "Take", "Take", why, false, WC.Mail.CollectLetter)
 	else primary = last end
 	row.fields, row.press, row.cant = fields, primary.press, primary.cant
+	-- Return or Delete in the menu unless it is the letter's cross already
 	row.menu = { { "Open", function() tool():EnterForm() end, form = true } }
-	row.menu[2] = { word, command = last, primary = primary == last }
+	if primary ~= last then row.menu[2] = { word, command = last } end
 end
 
 -- The inbox -------------------------------------------------------------------------------------------
@@ -508,7 +509,7 @@ function sendPlace.items(t)
 		end }
 	end
 	out[#out + 1] = how
-	local amount = WC.AuctionBuying.MoneyRow(t, "amount", "Amount", d.money, function(n) d.money, notice = n, nil end, coin, {
+	local amount = WC.MoneyRow(t, "amount", "Amount", d.money, function(n) d.money, notice = n, nil end, coin, {
 		zero = true, done = function(i) invalid[i] = nil end, validate = function(i, n, total)
 			local ok = n and n >= 0 and (i == 1 or n < 100) and total and total < 2^53
 			invalid[i] = not ok or nil

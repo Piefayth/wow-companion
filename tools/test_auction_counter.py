@@ -2824,7 +2824,7 @@ do
 		local parent = CreateFrame("Frame")
 		parent:SetSize(400, 300)
 		local l = WC.Style.List(parent, function() end, function() end)
-		local coins = WC.Style.Money(10203)
+		local coins = STYLE_MONEY(10203)
 		local entries = { { key = "a", name = "Item " .. coins, detail = "Detail " .. coins, right = coins,
 			icon = 134400, chevron = true, bar = 0.5, mark = { 1, 0.82, 0 },
 			money = { copper = 10203, active = 1 }, number = { text = "5" }, field = "search" } }
