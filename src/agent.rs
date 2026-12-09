@@ -250,7 +250,7 @@ fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path:
         &std::fs::read_to_string(crate::context::profile())
             .unwrap_or_else(|_| "(none yet: player/profile.md does not exist)".to_string()),
     );
-    if let Some(rules) = player_rules().and_then(|f| std::fs::read_to_string(f).ok()) {
+    if let Some(rules) = player_rules(slot).and_then(|f| std::fs::read_to_string(f).ok()) {
         text.push_str("\n\n# The player's standing rules for work (their own Claude Code rules, ~/.claude/CLAUDE.md)\n\n");
         text.push_str(rules.trim_end());
     }
@@ -276,10 +276,16 @@ fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path:
 }
 
 /// The player's own rules for how work is done, which their Claude Code sessions read
-/// (`~/.claude/CLAUDE.md`, the user's memory file): every conversation is given them in its
-/// prompt, whatever engine it runs on (the player, 2026-12-09: "make sure all developer agents
-/// get my rules"). None when the file does not exist.
-fn player_rules() -> Option<std::path::PathBuf> {
+/// (`~/.claude/CLAUDE.md`, the user's memory file), for a conversation settings.toml's
+/// `player_rules` names (a comma list of keys, `main, r1`; none unless set), on whatever engine
+/// it runs (the player, 2026-12-09: "make sure all developer agents get my rules", and "trade
+/// agent shouldn't get developer notes"). None for any other, or when the file does not exist.
+fn player_rules(slot: &str) -> Option<std::path::PathBuf> {
+    let key = wow_companion_voice::Slot::named(slot).to_string();
+    let named = wow_companion_settings::Settings::load().get("player_rules").map(|list| list.split(',').any(|k| k.trim() == key)).unwrap_or(false);
+    if !named {
+        return None;
+    }
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
     Some(std::path::Path::new(&home).join(".claude").join("CLAUDE.md"))
 }
@@ -317,7 +323,8 @@ fn command_of(claude: &std::path::Path, slot: &str) -> Command {
     claude.env("ENABLE_TOOL_SEARCH", "false");
     // no CLAUDE.md loaded by the CLI: the repo's is the developers', and the agent's rules
     // are its system prompt (game code: docs/game-code-rules.md); the user's own file
-    // reaches every engine alike through the appended prompt (player_rules)
+    // reaches the conversations settings name, on every engine alike, through the appended
+    // prompt (player_rules)
     claude.env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1");
     // the message goes on stdin (a file, src/runs.rs)
     claude.arg("--print");
