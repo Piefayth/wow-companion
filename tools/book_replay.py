@@ -933,8 +933,6 @@ def walking(lua, map_):
     """Our walking maps as the game has them (addon/WowCompanion_Walk*, loaded on demand through Travel), with the map stood on
     put where the client puts it (UiMapAssignment: its instance map, its top left and size), so the journal's
     points and the maps meet; without the client's tables, none (every square ground, as Sources says)."""
-    import base64
-    import zlib
     try:
         import gamedata
         rows = gamedata.by(gamedata.table("UiMapAssignment"), "UiMapID").get(str(map_))
@@ -962,11 +960,11 @@ def walking(lua, map_):
     g = lua.globals()
     g.C_AddOns = lua.table(GetAddOnInfo=wrap(lambda name: (name, None, None, True, None if files(name) else "MISSING")),
                            LoadAddOn=wrap(load))
-    # the stand-in's base64 is the identity and its zlib takes base64: Python's bytes never pass through Lua as text
-    g.C_EncodingUtil = lua.table(DecodeBase64=wrap(lambda s: s), DecompressString=wrap(lambda s, _=None: zlib.decompress(base64.b64decode(s))))
+    # (their tiles decoded by the stand-in's C_EncodingUtil, luagame's ENCODING: a stand-in of its own
+    # here, base64 the identity, put the journal's checkpoint, written as the read ends, out of reach:
+    # "attempt to call field 'SerializeCBOR'", every pass, 2026-12-09)
     g.WALK_MAP, g.WALK_INST, g.WALK_TOP, g.WALK_LEFT, g.WALK_W, g.WALK_H = map_, int(a["MapID"]), r[3], r[4], r[4] - r[1], r[3] - r[0]
     lua.execute("""
-        Enum.CompressionMethod = { Zlib = 1 }
         local size, pos = C_Map.GetMapWorldSize, C_Map.GetWorldPosFromMapPos
         C_Map.GetMapWorldSize = function(map) if map == WALK_MAP then return WALK_W, WALK_H end return size(map) end
         C_Map.GetWorldPosFromMapPos = function(map, p)

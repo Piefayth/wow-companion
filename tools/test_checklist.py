@@ -50,6 +50,7 @@ For random records of what Harvest saw:
      is tools/test_checklist_window.py's)
 """
 import glob
+import heapq
 import math
 import os
 import random
@@ -115,6 +116,10 @@ def main():
     lua.execute(open(os.path.join(ADDON, "Sources.lua"), encoding="utf-8").read())
     Rec = lua.execute(open(os.path.join(ADDON, "Records.lua"), encoding="utf-8").read())
     Rules = lua.execute(open(os.path.join(ADDON, "Places.lua"), encoding="utf-8").read())
+    KINDS = lua.eval("function(G, into, n) local out = {} for c = 0, n - 1 do out[c + 1] = G.Kind(into, c) end"
+                     " return table.concat(out, ',') end")
+    TILES = lua.eval("function(G, m, top, left) local out = {} G.Tiles(m, top, left, function(x, y, cells) local got = {}"
+                     " cells(function(c) got[#got + 1] = c end) out[#out + 1] = { x, y, table.concat(got, ',') } end) return out end")
     paired_samples(lua, G)
     R, S = G.REACH, G.CELL
     problems = []
@@ -200,8 +205,9 @@ def main():
             c0, r0 = int(qx // S), int(qy // S)
             seen |= {row * cols + col for row in range(r0 - 4, r0 + 5) for col in range(c0 - 4, c0 + 5)
                      if 0 <= col < cols and 0 <= row < rows}
-        everyone = sorted((math.hypot((c % cols + 0.5) * S - qx, (c // cols + 0.5) * S - qy), c)
-                          for c in range(cols * rows) if c not in seen)
+        # (the n nearest of every cell: the order sorting them all gives, without sorting them all)
+        everyone = heapq.nsmallest(n, ((math.hypot((c % cols + 0.5) * S - qx, (c // cols + 0.5) * S - qy), c)
+                                       for c in range(cols * rows) if c not in seen))
         near = G.Nearest(m, lua.table_from({c: True for c in seen}), qx, qy, n)
         got_near = [(near[i]["d"], int(near[i]["cell"])) for i in range(1, len(near) + 1)]
         check([c for _, c in got_near] == [c for _, c in everyone[:n]],
@@ -298,7 +304,10 @@ def main():
         top, left = rnd.uniform(-9000, 9000), rnd.uniform(-9000, 9000)
         covered = set()
         tiles = []
-        G.Tiles(m, top, left, lambda x, y, cells: (tiles.append((x, y)), cells(lambda c: covered.add(int(c)))))
+        # (each tile's cells gathered in Lua, a string a tile: a Python call a cell was seconds a run)
+        for tile in TILES(G, m, top, left).values():
+            tiles.append((tile[1], tile[2]))
+            covered.update(map(int, filter(None, tile[3].split(","))))
         check(covered == set(range(cols * rows)), "run %d: the tiles leave cells out" % run)
         C = rnd.choice([4, 8, 16])
         cs = T / C
@@ -373,11 +382,13 @@ def main():
                                     run, patch, px, py, pz, ze, d))
         on = G.Lifted(m, patch["e"] / w * 1000, patch["s"] / h * 1000, patch["z"], 0.02, reach, to_lua(lua, patch))
         check(on or math.sqrt(w * w + h * h) / 2000 + patch["r"] + 0.07 > reach, "run %d: a patch stood on is not lifted" % run)
+        # (every cell's kind in one call: a call a cell was most of the test's time)
+        kinds = KINDS(G, into, cols * rows).split(",")
         for c in range(cols * rows):
-            kind = G.Kind(into, c)
             want_kind = ("ground" if c in want["ground"] else "water" if c in want["water"]
                          else "unreachable" if c in want["missed"] else "elsewhere" if c in want_away else "none")
-            check(kind == want_kind, "run %d: cell %d is %s, want %s" % (run, c, kind, want_kind))
+            if kinds[c] != want_kind:
+                check(False, "run %d: cell %d is %s, want %s" % (run, c, kinds[c], want_kind))
     # 16: nothing grows from run to run (a run's facts, solves and states are dropped after it): the
     # Lua heap and the process's memory taken after the first runs and after the last
     def grown(what, first, last, lua_first=None, lua_last=None):
@@ -990,9 +1001,10 @@ def regions(lua, G, T, rnd, check):
         if reg is None:
             check(not allowed, "13 run %d: Region says no point fits, yet %s does" % (run, allowed[:1]))
             continue
+        rx, ry, rr = reg.x, reg.y, reg.r
         for x, y in allowed:
-            check(math.hypot(x - reg.x, y - reg.y) <= reg.r + 1e-6,
-                  "13 run %d: Region (%.2f, %.2f, r %.2f) loses %s" % (run, reg.x, reg.y, reg.r, (x, y)))
+            if not math.hypot(x - rx, y - ry) <= rr + 1e-6:
+                check(False, "13 run %d: Region (%.2f, %.2f, r %.2f) loses %s" % (run, rx, ry, rr, (x, y)))
         shapes(lua, G, cons_lua(cons), cons, reg, allowed, inside, rnd, check, run)
         # and no wider than the place needs: against the smallest circle round a grid of the
         # allowed points (g apart, so that circle is short of the true one by under g)
