@@ -177,7 +177,6 @@ fn needs_agent(suite: &Path, name: &str) -> bool {
 fn generated(addon: &str) -> &'static [&'static str] {
     match addon {
         LINK => &["Signals", BUILD_FILE],
-        "Harvest_Checklist" => &["SeedData.lua"],
         crate::inbox::MAILBOX => &["Mail.lua"],
         // Blizzard's sales for the item tooltip, written by tools/auctions.py
         "WowCompanion_Market" => &["Sales.lua"],
@@ -333,15 +332,15 @@ mod tests {
     use wow_companion_settings::changes::Changes;
 
     #[test]
-    fn private_checkpoint_survives_install_but_never_enters_the_release() {
-        let root = std::env::temp_dir().join(format!("wc-seed-test-{}-{}", std::process::id(),
+    fn a_generated_file_survives_install() {
+        let root = std::env::temp_dir().join(format!("wc-generated-test-{}-{}", std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir(&root).unwrap();
         let src = root.join("source");
         let dst = root.join("installed");
         fs::create_dir(&src).unwrap();
-        let key = "SeedData.lua";
-        let keep = generated("Harvest_Checklist");
+        let key = "Sales.lua";
+        let keep = generated("WowCompanion_Market");
         fs::write(src.join(key), "-- empty").unwrap();
         copy_dir(&src, &dst, keep).unwrap();
         assert_eq!(fs::read(dst.join(key)).unwrap(), b"-- empty");

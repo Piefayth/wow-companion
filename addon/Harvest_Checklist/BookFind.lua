@@ -1096,14 +1096,25 @@ function C.NpcChanged(id)
 		C.BookWork()
 	end
 end
--- Restored answers point at the very same lives as the fold. Only a mutation to
--- this creature on this map can invalidate its stationary geometry.
-function C.RestoreBook(b, prepared, zones)
-	book, places, zoneAt = b, prepared, zones
-	bs.book, bs.places, bs.zoneAt = b, prepared, zones
+-- The book kept by the journal's checkpoint (Checkpoint.lua), written and restored before any claim is
+-- applied (FX.work applies them all after the read, none while it is written); restored, every entry is
+-- indexed again, marked a slice at a time (the player's 25,000 in one go were a frame of 14 ms,
+-- tools/load_all.py, 2026-12-09), from a list made first (records go on adding entries meanwhile)
+C.Kept("book", function() return book end, function(b)
+	book, bs.book = b, b
 	FX.ans, FX.nearestMemo = {}, nil
-	for _, set in ipairs({book.npcs, book.objects}) do for _, e in pairs(set) do FX.mark(e) end end
-end
+	local all = {}
+	for _, set in ipairs({ book.npcs, book.objects }) do for _, e in pairs(set) do all[#all + 1] = e end end
+	local i = 0
+	WC.Background(function(stop)
+		while i < #all do
+			i = i + 1
+			FX.mark(all[i])
+			if debugprofilestop() >= stop then return false end
+		end
+		return true
+	end)
+end)
 function T.PlaceDirty(id, map)
 	local key = id .. ":" .. map
 	if job and job.q.key == key then
@@ -1201,6 +1212,7 @@ function FX.work()
 	-- of their own (both kinds' at once as pairs, with every entry marked again after, were frames of
 	-- 9 and 18 ms as the journal read ended, tools/load_all.py, 2026-12-05)
 	if not FX.claimsDone then
+		if C.Keeping() then return end -- the journal's checkpoint is being written: the book holds still
 		local start = debugprofilestop()
 		local kinds = FX.CLAIM_KINDS
 		FX.claimKind = FX.claimKind or 1

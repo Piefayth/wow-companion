@@ -58,7 +58,7 @@ function RUN(untilFrame)
 	end
 end
 -- Core's background work (Background.lua), a job that throws a failure here
-WC = { Problem = function(text) error(text, 0) end }
+WC = { Problem = function(text) error(text, 0) end, Saved = function(_, global) _G[global] = _G[global] or {} end }
 debugprofilestop = CPU_MS
 GetTime = function() return os.clock() end
 InCombatLockdown = function() return false end
@@ -81,6 +81,8 @@ function LIVE(rec, written)
  for _, fn in ipairs(takers) do fn(rec, written ~= false, line) end
 end
 """
+# the game's build, and the client's encoding (the journal's checkpoint, written as a read ends)
+STAGE += 'GetBuildInfo = function() return "1.60.1", "71309", "Dec 1 2026", 16001 end\n' + luagame.ENCODING
 
 
 # Everything a fold holds, as text: tables by their contents (a table used as a key too), keys sorted,
@@ -142,7 +144,7 @@ def fold_world(journal, live, rnd=None):
     lua.execute(open(BACKGROUND, encoding="utf-8").read())
     if rnd:
         lua.execute("WC.SLICE = 0.05")
-    for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua", "Places.lua", "Creatures.lua"):
+    for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checkpoint.lua", "Checklist.lua", "Places.lua", "Creatures.lua"):
         lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
     lua.execute("BOOK_RULES = ...", lua.execute(open(os.path.join(ADDON, "Book.lua"), encoding="utf-8").read()))
     lua.execute("""BOOK = BOOK_RULES.Facts()

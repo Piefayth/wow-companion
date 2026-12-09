@@ -258,6 +258,7 @@ C_AddOns = {
 }
 MOUSE = false
 WC = {
+	Saved = function(_, global) _G[global] = _G[global] or {} end,
 	Mouse = function() return MOUSE end, ChatLink = function() return false end, Pointed = function() return nil end,
 	Has = function() return false end, Use = function() return {} end,
 	Provide = function(cap, _, impl) PROVIDED[cap] = impl end,
@@ -301,6 +302,7 @@ C_CreatureInfo = { GetCreatureTypeInfo = function(id) return ({ [1] = { name = "
 C_TradeSkillUI = { GetTradeSkillDisplayName = function(line) return ({ [165] = "Leatherworking", [356] = "Fishing", [185] = "Cooking" })[line] end }
 C_QuestLine = { GetQuestLineInfo = function(q, map) if q == 5 then return { questLineName = "Line A" } end end }
 UnitRace = function() return "Orc", "Orc", 2 end
+GetBuildInfo = function() return "1.60.1", "71309", "Dec 1 2026", 16001 end
 C_CurrencyInfo.GetCurrencyInfo = function(id) if id == 5 then return { name = "Honor", iconFileID = 1 } end end
 FACTION_STANDING_LABEL4, FACTION_STANDING_LABEL5, FACTION_STANDING_LABEL6 = "Neutral", "Friendly", "Honored"
 FACTION_STANDING_LABEL7, FACTION_STANDING_LABEL8 = "Revered", "Exalted"
@@ -329,6 +331,9 @@ end
 # string of it) throws, as the game's do (a creature's tooltip text compared in a battleground,
 # 2026-12-04). HIDE, a world's, names the calls whose every answer is secret (each leaf of a
 # table answer); every call of the game's namespaces passes the wrapper.
+# the client's encoding (the journal's checkpoint, written as a read ends)
+GAME += luagame.ENCODING
+
 SECRETS = r"""
 local SECRET = {}
 local function throw() error("a secret value used", 2) end

@@ -3,7 +3,7 @@ step timed (the developers'; never run by the agents). Lua 5.1 as the client's (
 stand-in of the game: every function and frame method the client has answers (nothing, unless this
 stand-in keeps it), so what runs is our code as it runs at a reload, not the game's answers.
 
-    python -I tools/load_all.py [--open] [--repo] [--frames N] [--character Name-Realm] [--all]
+    python -I tools/load_all.py [--open] [--repo] [--frames N] [--character Name-Realm] [--all] [--keep ADDON]
 
 The game's order: each enabled addon that is not load-on-demand by folder name, what it requires
 first; for each its files, then its saved variables (the account's and the character's, from WTF),
@@ -34,6 +34,8 @@ import luagame  # noqa: E402
 WATCHDOG_MS = 3000
 # the Lua heap it may hold, MB: past it the run stops (a runaway once took the PC's memory, and the game's with it)
 HEAP_LIMIT_MB = 2500
+# where --keep keeps an addon's saves between runs (this checkout's, never the game's)
+KEPT = os.path.join(luagame.ROOT, "target", "load_all")
 OURS = re.compile(r"^(WowCompanion|Harvest|SimpleController|Compendium_)")
 
 STAND_IN = r"""
@@ -447,6 +449,9 @@ end
 
 def main():
     args = sys.argv[1:]
+    # --keep ADDON (again for more): that addon's saves as a logout at the end leaves them, kept in
+    # KEPT and read from there at the next run with it (a fold kept at logout read back, measured)
+    keep = [args[i + 1] for i, a in enumerate(args) if a == "--keep"]
     want_open = "--open" in args
     everything = "--all" in args
     nframes = int(args[args.index("--frames") + 1]) if "--frames" in args else 3600
@@ -507,6 +512,10 @@ def main():
     lua.execute("return function(...) " + STAND_IN + " end")(lapi, lua.table_from({k: True for k in known}),
                                                             lua.table_from(blizzard_globals()))
     lua.execute(DRIVE)
+    # the client's encoding stands in as Lua (luagame.ENCODING); the client does it in C, so every clock
+    # here (each call's, each frame's, the slices' deadline) leaves its time out, said apart instead
+    lua.execute(luagame.ENCODING)
+    lua.execute("local raw = CPU_MS CPU_MS = function() return raw() - ENCODING_MS end debugprofilestop = CPU_MS")
     run = g.RUN
     # a chunk and its error: (fn, None) or (None, error)
     compile_ = lua.eval("function(text, name) local f, e = loadstring(text, name) return { f or false, e or false } end")
@@ -528,6 +537,8 @@ def main():
         for base, vars_ in ((os.path.join(account, "SavedVariables"), a["saved"]),
                             (os.path.join(chardir, "SavedVariables"), a["perChar"])):
             path = os.path.join(base, name + ".lua")
+            if name in keep and os.path.exists(os.path.join(KEPT, name + ".lua")):
+                path = os.path.join(KEPT, name + ".lua")
             if vars_ and os.path.exists(path):
                 text = open(path, encoding="utf-8", errors="replace").read()
                 fn, err, parse = compile_text(text, "@" + path)
@@ -737,9 +748,34 @@ def main():
             print(f"  {c.ms:7.1f} ms  frame {c.frame}  {c.what}" + (f"  ({c.faults} page faults: memory first touched)" if c.faults else ""))
             for x in top[:8]:
                 print(f"           {100 * x[2] / n:5.1f}%  {x[1]}")
+    # the milestones on the game's clock (1/60 s a frame here), and the journal's read: its CPU and the
+    # frames it was spread over
+    print(lua.eval("WC and WC.StartupText and WC.StartupText() or 'no startup milestones'"))
+    print(lua.eval("""(function() local r = HarvestChecklist and HarvestChecklist.LoadLog and HarvestChecklist.LoadLog.read
+        if not r then return 'the journal was not read' end
+        local out = { ('the journal read: %s chunks, %.0f ms of work over %d frames, the longest %.1f ms'):format(
+            tostring(r.chunks), r.work or 0, r.frames or 0, r.maxMS or 0) }
+        for name, p in pairs(r.phases or {}) do out[#out + 1] = ('  %-16s %8.0f ms, its longest slice %.1f ms'):format(name, p.ms, p.maxSliceMS) end
+        if r.restored then out[#out + 1] = ('  restored from the checkpoint: %d chunks'):format(r.restored) end
+        if r.kept then out[#out + 1] = ('  the checkpoint written: cut %d, %s pages, ended %s s'):format(r.kept.cut, tostring(r.kept.pages), tostring(r.kept.ended)) end
+        return table.concat(out, '\\n') end)()"""))
+    print(f"the client's encoding and decoding, all the run (here in Lua, not ours): {g.ENCODING_MS:.0f} ms")
     print("the longest single steps:")
     for ms, what in sorted(times, reverse=True)[:12]:
         print(f"  {ms:8.1f} ms  {what}")
+    # the session's end, as a logout: every handler of it timed, then the kept addons' saves written
+    print(f"PLAYER_LOGOUT {fire('PLAYER_LOGOUT'):.0f} ms")
+    for name in keep:
+        a = addons.get(name)
+        if not a:
+            continue
+        os.makedirs(KEPT, exist_ok=True)
+        with open(os.path.join(KEPT, name + ".lua"), "w", encoding="utf-8", newline="\n") as f:
+            for var in a["saved"] + a["perChar"]:
+                v = g[var]
+                if v is not None:
+                    f.write(f"{var} = {g.SAVE_LITERAL(v)}\n")
+        print(f"kept {name}'s saves: {os.path.getsize(os.path.join(KEPT, name + '.lua')) / 1e6:.1f} MB")
     hung = list(g.HUNG.values())
     for h in hung:
         print("STOPPED past %d ms: %s" % (WATCHDOG_MS, h))

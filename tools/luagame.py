@@ -100,6 +100,41 @@ def runtime(**kw):
 # The game's debugstack(start, top, bottom), as it prints a stack (measured 2026-12-06 from agent code:
 # "[=code]:6: in function 'inner'", "[C]: in function 'pcall'", "[tail call]: ?"): a line a level from
 # the caller's `start`, a chunk by its name, the first `top` and last `bottom` lines.
+ENCODING = r"""
+-- the encoding the client does in C (C_EncodingUtil), here in Lua as Lua source, its time said apart
+-- (ENCODING_MS: the client's C, not ours): a value's CBOR is its Lua literal, compressing and Base64 none
+ENCODING_MS = 0
+local function literal(v, out)
+	local t = type(v)
+	if t == "table" then
+		out[#out + 1] = "{"
+		for k, x in pairs(v) do
+			out[#out + 1] = "["
+			literal(k, out)
+			out[#out + 1] = "]="
+			literal(x, out)
+			out[#out + 1] = ","
+		end
+		out[#out + 1] = "}"
+	elseif t == "string" then out[#out + 1] = ("%q"):format(v)
+	elseif t == "number" then
+		out[#out + 1] = v ~= v and "0/0" or v == math.huge and "1/0" or v == -math.huge and "-1/0" or ("%.17g"):format(v)
+	else out[#out + 1] = tostring(v) end
+end
+local function timed(fn) return function(...) local t = CPU_MS() local a = fn(...) ENCODING_MS = ENCODING_MS + CPU_MS() - t return a end end
+local function same(s) return s end
+C_EncodingUtil = {
+	SerializeCBOR = timed(function(v) local out = { "return " } literal(v, out) return table.concat(out) end),
+	DeserializeCBOR = timed(function(s) return assert(loadstring(s))() end),
+	CompressString = same, DecompressString = same, EncodeBase64 = same, DecodeBase64 = same,
+}
+Enum = Enum or {}
+Enum.CompressionMethod = Enum.CompressionMethod or { Deflate = 0, Zlib = 1, Gzip = 2 }
+-- a value as a save holds it (load_all's --keep)
+SAVE_LITERAL = function(v) local out = {} literal(v, out) return table.concat(out) end
+"""
+
+
 DEBUGSTACK = r"""
 function debugstack(start, top, bottom)
 	local lines, level = {}, (start or 1) + 1
