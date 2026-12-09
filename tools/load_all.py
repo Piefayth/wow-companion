@@ -1,7 +1,10 @@
 """Every installed addon of ours loaded as the game loads it at a /reload, on this PC's real saves, every
 step timed (the developers'; never run by the agents). Lua 5.1 as the client's (luagame), on a broad
 stand-in of the game: every function and frame method the client has answers (nothing, unless this
-stand-in keeps it), so what runs is our code as it runs at a reload, not the game's answers.
+stand-in keeps it), so what runs is our code as it runs at a reload, not the game's answers. The maps
+answer from the client's own tables (tools/gamedata.py's UiMap and UiMapAssignment: every map's name,
+parent, type, size and place in the world), so what waits on the game's maps (other players' records
+put on their zones, the walking maps) runs as in the game.
 
     python -I tools/load_all.py [--open] [--repo] [--frames N] [--character Name-Realm] [--all] [--keep ADDON]
 
@@ -203,6 +206,7 @@ function CreateFromMixins(...) return Mixin({}, ...) end
 function CreateAndInitFromMixin(m, ...) local o = Mixin({}, m) if o.Init then o:Init(...) end return o end
 function CreateColor(r, g, b, a) return { r = r, g = g, b = b, a = a, GetRGB = function() return r, g, b end, GetRGBA = function() return r, g, b, a end,
 	WrapTextInColorCode = function(_, t) return t end, GenerateHexColor = function() return "ffffffff" end } end
+function CreateVector2D(x, y) return { x = x, y = y } end
 function securecall(f, ...) if type(f) == "string" then f = _G[f] end if f then return f(...) end end
 function securecallfunction(f, ...) return f(...) end
 function secureexecuterange(t, f, ...) for k, v in pairs(t) do f(k, v, ...) end end
@@ -273,13 +277,89 @@ C_AddOns = over("C_AddOns", {
 	IsAddOnLoadOnDemand = function(n) return addons[n] and addons[n].lod or false end,
 	LoadAddOn = function(n) return LOADADDON(n) end,
 })
+-- the game's maps from the client's own tables (UIMAPS, client_maps()): each map's name, parent and
+-- type, and where its whole lies in the world (its instance and the region's corners, yards)
+rawset(Enum, "UIMapType", { Cosmic = 0, World = 1, Continent = 2, Zone = 3, Dungeon = 4, Micro = 5, Orphan = 6 })
+local function info(m)
+	local u = UIMAPS[m]
+	if u then return { mapID = m, name = u.name, mapType = u.type, parentMapID = u.parent } end
+end
+-- a point of map (0-1) in the world: its instance, x (north), y (west)
+local function world(m, x, y)
+	local u = UIMAPS[m]
+	if not (u and u.inst) then return end
+	return u.inst, u.top - y * (u.top - u.bottom), u.left - x * (u.left - u.right)
+end
+local function within(m, of)
+	local u = UIMAPS[m]
+	while u do
+		if u.parent == of then return true end
+		u = UIMAPS[u.parent]
+	end
+	return false
+end
 C_Map = over("C_Map", {
 	GetBestMapForUnit = function(u) if u == "player" then return MAP end end,
 	GetPlayerMapPosition = function(m, u) if m == MAP then return { x = PX, y = PY, GetXY = function() return PX, PY end } end end,
-	GetMapWorldSize = function(m) if m == MAP then return MW, MH end return 0, 0 end,
-	GetMapInfo = function(m) if m == MAP then return { mapID = m, name = "Orgrimmar", mapType = 3, parentMapID = 1414 } end end,
+	GetMapWorldSize = function(m)
+		local u = UIMAPS[m]
+		if u and u.inst then return u.left - u.right, u.top - u.bottom end
+		return 0, 0
+	end,
+	GetMapInfo = info,
+	GetWorldPosFromMapPos = function(m, p)
+		local inst, x, y = world(m, p.x, p.y)
+		if inst then return inst, { x = x, y = y } end
+	end,
+	-- where map lies on on (0-1 of on): both on one instance
+	GetMapRectOnMap = function(m, on)
+		local a, b = UIMAPS[m], UIMAPS[on]
+		if not (a and b and a.inst and b.inst == a.inst) then return end
+		local w, h = b.left - b.right, b.top - b.bottom
+		return (b.left - a.left) / w, (b.left - a.right) / w, (b.top - a.top) / h, (b.top - a.bottom) / h
+	end,
+	-- the map at a point of map: the smallest of the maps beneath it whose whole holds the point there
+	-- (the stand-in's reading of the client's tables), else map itself
+	GetMapInfoAtPosition = function(m, x, y)
+		local inst, wx, wy = world(m, x, y)
+		if not inst then return info(m) end
+		local best, area
+		for id, u in pairs(UIMAPS) do
+			if u.inst == inst and wx <= u.top and wx >= u.bottom and wy <= u.left and wy >= u.right and within(id, m) then
+				local a = (u.top - u.bottom) * (u.left - u.right)
+				if not area or a < area then best, area = id, a end
+			end
+		end
+		return info(best or m)
+	end,
 })
 """
+
+
+def client_maps(lua):
+    """The game's maps from the client's tables (tools/gamedata.py's UiMap and UiMapAssignment): each
+    map's name, parent and type, and the region its whole lies on (its one assignment spanning the
+    map, UiMin 0,0 to UiMax 1,1); none when the tables cannot be had."""
+    import gamedata
+    out = {}
+    try:
+        maps, whole = gamedata.table("UiMap"), gamedata.table("UiMapAssignment")
+    except (OSError, SystemExit) as e:
+        print(f"the client's map tables could not be had ({e}): no map but the one stood on answers")
+        return lua.table()
+    for r in maps:
+        out[int(r["ID"])] = {"name": r["Name_lang"], "parent": int(r["ParentUiMapID"]), "type": int(r["Type"])}
+    spans = {}
+    for a in whole:
+        if [float(a[k]) for k in ("UiMin_0", "UiMin_1", "UiMax_0", "UiMax_1")] == [0, 0, 1, 1]:
+            spans.setdefault(int(a["UiMapID"]), []).append(a)
+    for m, rows in spans.items():
+        # a map with floors has an assignment a floor: the first in the client's order stands for it
+        a = min(rows, key=lambda r: int(r["OrderIndex"]))
+        if m in out:
+            out[m].update(inst=int(a["MapID"]), bottom=float(a["Region_0"]), right=float(a["Region_1"]),
+                          top=float(a["Region_3"]), left=float(a["Region_4"]))
+    return lua.table_from({m: lua.table_from(u) for m, u in out.items()})
 
 
 def page_faults():
@@ -505,7 +585,8 @@ def main():
     g.ADDONLIST = lua.table_from(sorted(addons))
     g.LOADED = lua.table()
     g.PLAYER, g.REALM = player, realm
-    g.MAP, g.PX, g.PY, g.MW, g.MH = 1454, 0.793, 0.310, 1402.0, 935.0
+    g.MAP, g.PX, g.PY = 1454, 0.793, 0.310
+    g.UIMAPS = client_maps(lua)
     g.WATCHDOG, g.HEAPLIMIT = WATCHDOG_MS, HEAP_LIMIT_MB * 1024
     g.FAULTS = page_faults()
     g.HUNG, g.FIRSTERR, g.GREW, g.WORK = lua.table(), lua.table(), lua.table(), lua.table()
