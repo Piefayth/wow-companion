@@ -38,7 +38,7 @@ local function sample(self)
 			if ms > 1000/60 then w.late = w.late + 1 end
 			if ms > 1000/30 then w.long = w.long + 1 end
 			if ms > 50 then w.stalled = w.stalled + 1 end
-			w.worst = math.max(w.worst, ms)
+			if ms > w.worst then w.worst, w.worstAt, w.worstWhen = ms, w.frames, now - start end
 			if w.cutoffKey and marks[w.cutoffKey] and not marks[w.stopKey] then w.cutoff = w.cutoffLabel end
 			if w.cutoff or marks[w.stopKey] then
 				w.running = false
@@ -92,8 +92,10 @@ function WC.StartupText()
 	end
 	for _, w in ipairs(watches) do
 		if w.previous then
-			out[#out + 1] = ("%s: %d frame intervals; over 16.7/33.3/50 ms: %d/%d/%d; worst %.1f ms"):format(
-				w.cutoff or w.label, w.frames, w.late, w.long, w.stalled, w.worst)
+			-- which interval was the worst, and when it ended: the first runs from the start event to the first
+			-- frame drawn after it (a loading screen's tail, at PLAYER_ENTERING_WORLD)
+			out[#out + 1] = ("%s: %d frame intervals; over 16.7/33.3/50 ms: %d/%d/%d; worst %.1f ms (interval %d, ending at %.3f)"):format(
+				w.cutoff or w.label, w.frames, w.late, w.long, w.stalled, w.worst, w.worstAt or 0, w.worstWhen or 0)
 		end
 	end
 	return table.concat(out, "\n")

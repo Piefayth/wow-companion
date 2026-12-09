@@ -34,7 +34,7 @@ WC.StartupMark("Map and index warm",1411)
 t=100.13;frame:OnUpdate()
 assert(not frame.OnUpdate)
 local s=WC.StartupText()
-for _,v in ipairs({"4 frame intervals; over 16.7/33.3/50 ms: 3/2/1; worst 60.0 ms","ADDON_LOADED: 0.125","PLAYER_ENTERING_WORLD: 1.000","Search answered: 301.000 | 3","Walk map complete: not observed","Route requested: not observed","Route direction displayed: not observed"}) do assert(s:find(v,1,true),v) end
+for _,v in ipairs({"4 frame intervals; over 16.7/33.3/50 ms: 3/2/1; worst 60.0 ms (interval 4, ending at 1.130)","ADDON_LOADED: 0.125","PLAYER_ENTERING_WORLD: 1.000","Search answered: 301.000 | 3","Walk map complete: not observed","Route requested: not observed","Route direction displayed: not observed"}) do assert(s:find(v,1,true),v) end
 """)
 # A withheld zone may never arrive. Stop sampling frames without converting that wait into readiness.
 lua.execute((root / "addon/WowCompanion/Startup.lua").read_text())
