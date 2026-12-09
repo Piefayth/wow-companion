@@ -1212,6 +1212,22 @@ function Bought:Enable()
 	end)
 end
 
+-- Market's BuyEach asks for the remaining items of a matching bought-items errand through a
+-- capability so WowCompanion_Market does not depend on WowCompanion_Errands.
+WC.Provide("errandWanted", "Errands", {
+	forItems = function(ids)
+		if type(ids) ~= "table" then return nil end
+		for _, e in ipairs(E.List()) do
+			local c = e.done and e.done.bought
+			if c and c.items and #c.items == #ids then
+				local same = true
+				for i = 1, #ids do if c.items[i] ~= ids[i] then same = false break end end
+				if same then return E.Wanted(e) end
+			end
+		end
+	end,
+})
+
 -- the agents' view of the list, in the context export
 WC.Export.Section("errands", function(line)
 	line("-- the player's errands, newest first: WC.Errands.Add/Remove/Edit (rules)")

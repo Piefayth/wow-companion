@@ -964,6 +964,7 @@ def main():
         WC = {
             Trade = { Me = function() return "Me" end, Record = function() return {} end },
             House = { Pays = function(t) return t end },
+            Style = { HeadIndicator = function() end, RedrawHeadIndicators = function() end },
             Send = function() end, Say = function() end,
         }
     """)

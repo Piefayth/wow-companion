@@ -626,7 +626,7 @@ f:RegisterEvent("UPDATE_PENDING_MAIL")
 f:RegisterEvent("PLAYER_ENTERING_WORLD")
 f:SetScript("OnEvent", function(_, event, a)
 	if event == "UPDATE_PENDING_MAIL" or event == "PLAYER_ENTERING_WORLD" then
-		WC.Send("HEAD_INDICATORS")
+		WC.Style.RedrawHeadIndicators()
 		return
 	elseif event == "MAIL_INBOX_UPDATE" then
 		revision = revision + 1
@@ -635,7 +635,7 @@ f:SetScript("OnEvent", function(_, event, a)
 		-- the letters kept are this reading's: a mail come in moves every place
 		wipe(texts)
 		if open then keepReading() end
-		WC.Send("HEAD_INDICATORS")
+		WC.Style.RedrawHeadIndicators()
 		return
 	elseif event == "MAIL_SEND_SUCCESS" then
 		sendAnswered("sent")
@@ -664,7 +664,7 @@ f:SetScript("OnEvent", function(_, event, a)
 			if l.index == a and not l.shifted then l.closed = true else l.otherClosed = true end
 		end
 		WC.Send("MAIL_CLOSED_ITEM", a)
-		WC.Send("HEAD_INDICATORS")
+		WC.Style.RedrawHeadIndicators()
 		return
 	end
 	if a ~= Enum.PlayerInteractionType.MailInfo then return end
@@ -686,7 +686,7 @@ f:SetScript("OnEvent", function(_, event, a)
 		WowCompanionMarketDB.mailAt = WowCompanionMarketDB.mailAt or {}
 		WowCompanionMarketDB.mailAt[me()] = time()
 	end
-	WC.Send("HEAD_INDICATORS")
+	WC.Style.RedrawHeadIndicators()
 end)
 
 -- Mailbox indicator in every tab's header band (Core's Style.HeadIndicator): lit while at a mailbox,
