@@ -38,6 +38,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      # a release says what it brings (the player, 2026-12-09: "going forward github releases get
+      # release notes"): docs/releases/<tag>.md, its GitHub release's body, written before the tag
+      - name: The release's notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $notes = "docs/releases/${{ github.ref_name }}.md"
+          if (-not (Test-Path $notes) -or -not (Get-Content $notes -Raw).Trim()) { throw "no release notes: $notes" }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -129,6 +137,7 @@ jobs:
           files: |
             dist/wow-companion-windows.zip
             dist/SHA256SUMS.txt
+          body_path: docs/releases/${{ github.ref_name }}.md
           # a tag with a suffix (v0.1.0-test, v0.2.0-rc1) is a pre-release
           prerelease: ${{ contains(github.ref_name, '-') }}
 

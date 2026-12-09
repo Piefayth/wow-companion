@@ -29,7 +29,8 @@ looks odd, its story is there.
   fails a test); never this file or the Simple Controller suite.
 - **This repository is public**: `main` is the latest development, pushed to origin; a release
   is a tag on it (`git tag v<version>`, `git push origin v<version>`;
-  `.github/workflows/release.yml` builds it). Nothing private is ever tracked: the player's data
+  `.github/workflows/release.yml` builds it). Every release has notes, `docs/releases/v<version>.md`,
+  committed before the tag: they are its GitHub release's text, and a tag without them builds nothing. Nothing private is ever tracked: the player's data
   is `player/` (`data::tests::the_source_holds_none_of_the_players_data` fails on a tracked
   path under it or a tracked file naming one of this PC's game accounts or characters).
 - **No private-server code or data, ever** (the player's rule): nothing from a server emulator
