@@ -267,8 +267,9 @@ def main():
     # EG Link's builds, fetched and combined once a pinned commit (tools/data/eglink_pack.py), made before
     # any check so no check's budget pays for a download (test_travel on a fresh runner: 19.9 s of CPU,
     # 0.8 s with them made); when it fails, the checks that read them say so
-    ok, _, _, _, text = run([sys.executable, "-I", os.path.join(HERE, "data", "eglink_pack.py"), "combined"])
-    if not ok:
+    code, text = guard.measured([sys.executable, "-I", os.path.join(HERE, "data", "eglink_pack.py"), "combined"],
+                                cwd=ROOT, env=check_env(), timeout=TIMEOUT_S)[:2]
+    if code != 0:
         print("EG Link's builds not made:\n" + text)
     # this machine against the one the budgets were measured on (never below it: a faster one keeps them)
     measured = reference()
