@@ -237,7 +237,7 @@ def wet(flat, bed):
 def sees(lua, a, b, why=False, on=None, every=None):
     """T.Sight from world point a (with its height, when it has a third number) to b (on surface on of its cell,
     when given), run whole (every: more() false at every such asking): True or False (with its reason, why)."""
-    ok, reason = lua.eval("""function(a, b, on, every)
+    ok, reason = compiled(lua, "TestSees", """function(a, b, on, every)
         local s, why
         local n = 0
         local from, to = { c = 1, x = a[1], y = a[2], z = a[3] }, { c = 1, x = b[1], y = b[2], o = on }
@@ -247,12 +247,20 @@ def sees(lua, a, b, why=False, on=None, every=None):
     return (ok, reason) if why else ok
 
 
+def compiled(lua, name, source):
+    """source's function, compiled once a Lua state (kept there as the global name)"""
+    g = lua.globals()
+    if g[name] is None:
+        g[name] = lua.eval(source)
+    return g[name]
+
+
 def furthest(lua, a, p, q, every=None):
     """T.Furthest from world point a along the leg from p to q (a path's points), run whole (every: more() false
     at every such asking): (t, x, y, made, water). What it made is counted over a second
     look, the collector stopped from before the first: by then the reader's buffers are as long as the leg and
     Lua's own stack as deep as the look, and neither can have been shrunk since."""
-    return lua.eval("""function(a, p, q, every)
+    return compiled(lua, "TestFurthest", """function(a, p, q, every)
         local t, x, y, water
         local n = 0
         local from, more = { c = 1, x = a[1], y = a[2] }, function() n = n + 1 return not every or n % every ~= 0 end
@@ -441,24 +449,29 @@ def dijkstra_seconds(lv, a, b, run=RUN, swim=SWIM):
         total += len(lv[k]["cell"])
     src, dst, w = [], [], []
     for k in keys:
-        # each step or drop once (tw.read_steps' rows): kind (1 a drop), the surface left, the tile ended in, its surface
-        kind, a_, tx, ty, b_ = np.unique(tw.read_nodes(lv, k)[:, [0, 1, 3, 4, 5]], axis=0).T
-        c = lv[k]["cell"][a_].astype(np.int64)
-        ga = np.stack([(31 - k[1]) * 128 + c // 128, (31 - k[0]) * 128 + c % 128], 1)
-        gb, to, half_b = np.zeros((len(b_), 2), np.int64), np.zeros(len(b_), np.int64), np.zeros(len(b_))
+        # its steps and drops, each once: (kind, the surface left, the tile and surface ended on), one number each
+        n = tw.read_nodes(lv, k).astype(np.int64)
+        kind, a_, tx, ty, b_ = n[:, 0], n[:, 1], n[:, 3], n[:, 4], n[:, 5]
+        assert (a_ < 1 << 21).all() and (b_ < 1 << 21).all() and ((tx >= 0) & (tx < 64) & (ty >= 0) & (ty < 64)).all()
+        one = np.unique((((kind << 21 | a_) << 6 | tx) << 6 | ty) << 21 | b_)
+        kind, a_, tx, ty, b_ = one >> 54, one >> 33 & (1 << 21) - 1, one >> 27 & 63, one >> 21 & 63, one & (1 << 21) - 1
+        # each end's cell on the map's grid, and the half cell's seconds at its surface's speed
+        ca = lv[k]["cell"][a_].astype(np.int64)
+        ga = ((31 - k[1]) * 128 + ca // 128, (31 - k[0]) * 128 + ca % 128)
+        cb, half_b, at_b = np.zeros(len(one), np.int64), np.zeros(len(one)), np.zeros(len(one), np.int64)
         for t2 in set(zip(tx.tolist(), ty.tolist())):
             sel = (tx == t2[0]) & (ty == t2[1])
-            c = lv[t2]["cell"][b_[sel]].astype(np.int64)
-            gb[sel] = np.stack([(31 - t2[1]) * 128 + c // 128, (31 - t2[0]) * 128 + c % 128], 1)
-            to[sel] = base[t2] + b_[sel]
+            cb[sel] = lv[t2]["cell"][b_[sel]]
             half_b[sel] = cs / 2 / np.where(lv[t2]["kind"][b_[sel]] == 1, run, swim)
+            at_b[sel] = base[t2]
+        gb = ((31 - ty) * 128 + cb // 128, (31 - tx) * 128 + cb % 128)
+        cells = np.abs(ga[0] - gb[0]) + np.abs(ga[1] - gb[1])
         half_a = cs / 2 / np.where(lv[k]["kind"][a_] == 1, run, swim)
-        cells = np.abs(ga - gb).sum(1)
-        cost = np.where(kind == 1, cells * cs / run, np.where(cells > 0, half_a + half_b, 0.0))
+        cost = np.where(kind == 1, cells * cs / run, np.where(cells != 0, half_a + half_b, 0.0))
         cost[cost == 0] = 1e-12
         walk = kind == 0
-        src += [base[k] + a_, to[walk]]
-        dst += [to, base[k] + a_[walk]]
+        src += [base[k] + a_, (at_b + b_)[walk]]
+        dst += [at_b + b_, (base[k] + a_)[walk]]
         w += [cost, cost[walk]]
     src, dst, w = np.concatenate(src), np.concatenate(dst), np.concatenate(w)
     graph = coo_matrix((w, (src, dst)), shape=(total, total)).tocsr()

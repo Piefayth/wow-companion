@@ -88,7 +88,7 @@ and their DLLs, and the empty folders player/ and models/.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (32)
+## Tools (33)
 
 - tools/agent_usage.py
 - tools/auction_catalogue.py
@@ -105,6 +105,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/gamedata.py
 - tools/guard.py
 - tools/harvest.py
+- tools/inputs.py
 - tools/item_availability.py
 - tools/itemdb.py
 - tools/items.py

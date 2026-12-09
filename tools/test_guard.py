@@ -4,7 +4,7 @@
   allocating 512 MB), and this one, its parent, goes on.
 - A process started by a contained one is held by the same job, though it imports nothing of ours.
 - The priority: below normal, for the contained and for what it starts.
-- Every script of tools/ (a file with a __main__) imports guard, directly or through what it imports
+- Every script of tools/ (a file that runs as __main__) imports guard, directly or through what it imports
   of ours (game, luagame...): none runs uncontained.
 """
 import ast
@@ -77,7 +77,12 @@ def main():
             elif isinstance(node, ast.ImportFrom) and node.module:
                 names.add(node.module.split(".")[0])
         stem = os.path.basename(path)[:-3]
-        scripts[stem] = (path, names, "__main__" in text or stem.startswith("test_"))
+        # a script: a module-level `if` asking whether __name__ is "__main__" (a mention of "__main__" elsewhere is none)
+        main_ = any(isinstance(node, ast.If) and any(
+            isinstance(c, ast.Compare) and isinstance(c.left, ast.Name) and c.left.id == "__name__"
+            and any(isinstance(v, ast.Constant) and v.value == "__main__" for v in c.comparators)
+            for c in ast.walk(node.test)) for node in tree.body)
+        scripts[stem] = (path, names, main_ or stem.startswith("test_"))
     reach = {"guard"}
     grew = True
     while grew:

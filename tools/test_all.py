@@ -6,8 +6,16 @@ TOTAL_GB together, so a check that leaks stops alone with its memory limit said.
     python -I tools/test_all.py            everything
     python -I tools/test_all.py --no-cargo the Python and Lua checks only (seconds, not a build)
     python -I tools/test_all.py --cargo-cpu cargo test without the default (GPU) features: CI
-    python -I tools/test_all.py --strict   fail (exit 1) when any check is skipped: CI
+    python -I tools/test_all.py --all      every check run, none taken as unchanged
+    python -I tools/test_all.py --strict   fail (exit 1) when any check is skipped, and run all: CI
     python -I tools/test_all.py name ...   only the checks whose names contain a word given
+
+A check whose inputs are all as they were when it last passed is not run again: it is said
+"unchanged, passed at <time>" with that run's figures. Its inputs are what it read, recorded while it
+ran (tools/inputs.py: every file, folder listing, stat, import lookup, environment variable and
+registry value of every process it started), never a list written by hand; kept in the checkout's own
+target/test_all/cache.json with the interpreter and its packages. A check that failed or was SLOW,
+or one whose reads were not all recorded (a process not ours: cargo, git, powershell), always runs.
 
 A check that cannot run here is skipped with its reason said (a missing package, Blizzard's
 UI source not cloned, no cargo), never silently; a skip is not a pass and the line says so.
@@ -44,11 +52,11 @@ DEFAULT_BUDGET_S = 10
 BUDGETS = {
     "test_checklist_window": 325,  # 46 random worlds, 24 loading orders, 4 workers
     "test_checklist": 135,  # 300 random runs of the grid, the records and the places' solver
-    "test_walkmaps": 180,  # 65 tiles built by tools/nav (128 by 128 cells each), each build held to its sample steps
-    "test_walk": 130,  # 32 maps built and packed, walked in Lua, the arrow followed over them 14 times frame by frame
+    "test_walkmaps": 140,  # 63 whole tiles built (surfaces.build, 0.6 s each), each held to its samples' own steps
+    "test_walk": 140,  # 53 whole tiles built and packed, walked under Lua, the arrow followed
+    "test_approach": 22,  # a cliff tile built and packed, its approach searched under Lua
     "test_auction_counter": 50,
     "test_data_coverage": 45,
-    "test_approach": 20,
     "luarules": 20,
     "test_checkpoint": 20,
     "luaglobals": 15,
@@ -64,7 +72,8 @@ def budget(name):
     return BUDGETS.get(name, DEFAULT_BUDGET_S)
 # what a suite imports that may be missing (pip): the suite is skipped without it
 NEEDS = {"lupa": "lupa", "PIL": "Pillow", "numpy": "numpy", "scipy": "scipy"}
-KNOWN_FLAGS = {"--no-cargo", "--cargo-cpu", "--strict"}
+KNOWN_FLAGS = {"--no-cargo", "--cargo-cpu", "--strict", "--all"}
+CACHE = os.path.join(ROOT, "target", "test_all")  # this checkout's own: a worktree keeps its own
 
 
 _IMPORTS = {}
@@ -180,15 +189,68 @@ def reference():
     return max(float(p.communicate()[0]) for p in procs)
 
 
-def run(argv):
-    """(ok, wall s, CPU s or None, peak MB or None, what it said)"""
+def check_env():
+    """The environment every check is given."""
     env = dict(os.environ)
     env.pop("WOW_COMPANION_SOURCE_EXE", None)
     env.pop("WOW_COMPANION_WATCH_SOURCE", None)
-    code, text, wall, cpu, peak = guard.measured(argv, cwd=ROOT, env=env, timeout=TIMEOUT_S)
+    return env
+
+
+def environment():
+    """(the folders of the interpreter and its packages, one fingerprint of them): a read under those is
+    this fingerprint's, not hashed file by file (an extension module's load is no read Python records)."""
+    import hashlib
+    import importlib.metadata
+    dists = list(importlib.metadata.distributions())
+    roots = {os.path.normcase(os.path.abspath(p)) for p in (sys.prefix, sys.base_prefix, sys.exec_prefix)}
+    roots |= {os.path.normcase(os.path.abspath(str(d.locate_file("")))) for d in dists}
+    said = repr((sys.version, sys.executable, sorted((d.metadata["Name"] or "", d.version) for d in dists)))
+    return sorted(roots), hashlib.sha1(said.encode()).hexdigest()
+
+
+def folder_of(name):
+    return os.path.join(CACHE, "inputs", re.sub(r"[^A-Za-z0-9_.-]+", "_", name))
+
+
+def run(name, argv, roots):
+    """(ok, wall s, CPU s or None, peak MB or None, what it said, {input: fingerprint} or None, why none)"""
+    import inputs
+    folder = folder_of(name)
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder)
+    env = dict(check_env(), **{inputs.ENV: folder})
+    argv = inputs.python_child(argv)  # recorded from its first line
+    code, text, wall, cpu, peak, processes = guard.measured(argv, cwd=ROOT, env=env, timeout=TIMEOUT_S)
     if code is None:
         text += "\ntimed out after %d s" % TIMEOUT_S
-    return code == 0, wall, cpu, peak, text
+    read, why = inputs.fingerprints(folder, processes, roots, {})
+    return code == 0, wall, cpu, peak, text, read, why
+
+
+def load_cache():
+    import json
+    try:
+        with open(os.path.join(CACHE, "cache.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_cache(cache):
+    import json
+    os.makedirs(CACHE, exist_ok=True)
+    path = os.path.join(CACHE, "cache.json")
+    with open(path + ".%d" % os.getpid(), "w", encoding="utf-8") as f:
+        json.dump(cache, f)
+    os.replace(path + ".%d" % os.getpid(), path)
+
+
+def unchanged(entry, argv, fingerprint, env, memo):
+    """Whether a check's last run passed and every input it read is as it was then."""
+    import inputs
+    return bool(entry and entry.get("state") == "ok" and entry.get("inputs") is not None and entry["argv"] == argv
+                and entry["environment"] == fingerprint and inputs.changed(entry["inputs"], env, memo) is None)
 
 
 def main():
@@ -211,33 +273,44 @@ def main():
     # this machine against the one the budgets were measured on (never below it: a faster one keeps them)
     measured = reference()
     scale = max(1.0, measured / REFERENCE_S)
+    roots, fingerprint = environment()
+    cache = load_cache()
     results = {}
+    for name, argv, why in todo:
+        if why:
+            results[name] = ("skip", 0.0, None, None, why)
+    every = "--all" in flags or "--strict" in flags
+    memo, env = {}, check_env()
+    same = {name for name, argv, why in todo
+            if not why and not every and unchanged(cache.get(name), argv, fingerprint, env, memo)}
+    for name in same:
+        e = cache[name]
+        results[name] = ("same", e["wall"], e["cpu"], e["peak"], "unchanged, passed at " + e["when"])
+    ran = {}
+
+    def one(name, argv):
+        ok, wall, cpu, peak, text, read, why = run(name, argv, roots)
+        ran[name] = (argv, read, why)
+        return ok, wall, cpu, peak, text
+
     # the cargo builds one after the other, never side by side: both build the voice crate, whose build
     # fetches the speech libraries, and two at once lost one (the release's machine, 2026-12-09:
     # "cannot open input file 'sherpa-onnx-c-api.lib'")
     def builds_in_turn(cargo):
-        out = []
-        for name, argv in cargo:
-            out.append((name, run(argv)))
-        return out
+        return [(name, one(name, argv)) for name, argv in cargo]
 
     with concurrent.futures.ThreadPoolExecutor(SIDE_BY_SIDE) as pool:
-        cargo = [(name, argv) for name, argv, why in todo if not why and name.startswith("cargo test")]
-        if cargo:
-            futures = {pool.submit(builds_in_turn, cargo): None}
-        else:
-            futures = {}
+        cargo = [(name, argv) for name, argv, why in todo if not why and name not in same and name.startswith("cargo test")]
+        futures = {pool.submit(builds_in_turn, cargo): None} if cargo else {}
         # the longest first (by their budgets), so the last to finish is a short one
         for name, argv, why in sorted(todo, key=lambda c: -budget(c[0])):
-            if not why and not name.startswith("cargo test"):
-                futures[pool.submit(run, argv)] = name
-        for name, argv, why in todo:
-            if why:
-                results[name] = ("skip", 0.0, None, None, why)
+            if not why and name not in same and not name.startswith("cargo test"):
+                futures[pool.submit(one, name, argv)] = name
         for future in concurrent.futures.as_completed(futures):
             for name, (ok, wall, cpu, peak, text) in (future.result() if futures[future] is None else [(futures[future], future.result())]):
                 results[name] = ("ok" if ok else "FAIL", wall, cpu, peak, text)
     failed = 0
+    unknowable = []
     print(f"{'':>6}  {'wall':>7}  {'cpu':>7}  {'budget':>7}  {'peak':>7}")
     for name, (state, wall, cpu, peak, text) in sorted(results.items(), key=lambda kv: -(kv[1][2] or kv[1][1])):
         if state == "skip":
@@ -246,20 +319,30 @@ def main():
         # a check's CPU (its own and all it started: tools/guard.py's measured) held to its budget, so
         # none grows slower unseen; cargo's is the compiler's on what changed, held by nothing here
         held = None if name.startswith("cargo test") or cpu is None else budget(name) * scale
-        if state == "ok" and held is not None and cpu > held:
+        if state in ("ok", "same") and held is not None and cpu > held:
             state = "SLOW"
             text = (f"over its budget: {cpu:.1f} s of CPU, its budget {held:.1f} s ({budget(name):.0f} s on the "
                     f"budgets' PC, this machine {scale:.2f} times its time): make it faster, or say in BUDGETS why it "
                     f"needs more\n") + text
         print(f"{state:>6}  {wall:6.1f}s  {cpu if cpu is not None else 0:6.1f}s  "
-              f"{held if held is not None else 0:6.0f}s  {peak if peak is not None else 0:5.0f}MB  {name}")
-        if state != "ok":
+              f"{held if held is not None else 0:6.0f}s  {peak if peak is not None else 0:5.0f}MB  {name}"
+              + (f"  ({text})" if state == "same" else ""))
+        if name in ran:
+            argv, read, why = ran[name]
+            if why:
+                unknowable.append(f"{name} ({why})")
+            cache[name] = {"argv": argv, "environment": fingerprint, "state": state, "wall": wall, "cpu": cpu,
+                           "peak": peak, "when": time.strftime("%Y-%m-%d %H:%M"), "inputs": read}
+        if state not in ("ok", "same"):
             failed += 1
             # the whole of what it said: a machine we cannot reach (the release's) says why only here
             print("\n".join("        " + line for line in text.strip().splitlines()))
+    save_cache(cache)
     skipped = sum(1 for r in results.values() if r[0] == "skip")
-    print(f"{len(results) - failed - skipped} passed, {failed} failed, {skipped} skipped, "
-          f"{time.perf_counter() - start:.1f} s wall; reference {measured:.3f} s ({REFERENCE_S} s on the budgets' PC)")
+    if unknowable:
+        print("always run, their reads not all recorded: " + "; ".join(sorted(unknowable)))
+    print(f"{len(results) - failed - skipped - len(same)} passed, {len(same)} unchanged, {failed} failed, "
+          f"{skipped} skipped, {time.perf_counter() - start:.1f} s wall; reference {measured:.3f} s ({REFERENCE_S} s on the budgets' PC)")
     if failed or ("--strict" in flags and skipped):
         sys.exit(1)
     sys.exit(0)

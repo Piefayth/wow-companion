@@ -117,6 +117,13 @@ def build(tile, x0=0.0, y0=0.0, around=None, seeds=(), debug=None):
     return out
 
 
+def bits_of(n, row, bit):
+    """for each of n rows, its bits (0..15) set: the OR of 1 << bit over the row's entries"""
+    t = np.zeros((n, 16), np.int64)
+    t[row, bit] = 1
+    return t @ (1 << np.arange(16, dtype=np.int64))
+
+
 def derived(out, d):
     """The surfaces and their steps held to the samples' own, worked out again here: a cell's nodes joined by
     steps inside the cell are a piece; a node's turn is how many of its piece lie under it at its sample; a
@@ -149,9 +156,14 @@ def derived(out, d):
     o = np.flatnonzero(own)
     mine = parts(inside & (turn[wa] == turn[wb]))
     check("surfaces: each node of the tile on one, none in the margin", (sf[o] >= 0).all() and (sf[o] < n).all() and (sf[~own] == -1).all())
-    pairs = set(zip(mine[o].tolist(), sf[o].tolist()))
+    # (one surface a piece and one piece a surface, n of each: each's label the same at every node of the other)
+    p_, s_ = mine[o], sf[o]
+    to_s, to_p = np.zeros(N, np.int64), np.zeros(int(s_.max(initial=0)) + 1, np.int64)
+    named = (s_ >= 0).all()
+    if named:
+        to_s[p_], to_p[s_] = s_, p_
     check("surfaces: each a piece of its cell's nodes of one turn, joined by the steps between them",
-          len(pairs) == n == len({a for a, b in pairs}) == len({b for a, b in pairs}))
+          named and (to_s[p_] == s_).all() and (to_p[s_] == p_).all() and len(np.unique(p_)) == n == len(np.unique(s_)))
     check("surfaces: none holds a sample twice", len(np.unique(sf[o] * (E * E) + d["ns"][o])) == len(o))
     nodes = np.bincount(sf[o], minlength=n)
     zsum = np.bincount(sf[o], weights=d["nz"][o], minlength=n)
@@ -164,30 +176,27 @@ def derived(out, d):
           and np.allclose(out["z"], zsum / np.maximum(nodes, 1), atol=1e-3) and np.allclose(out["zmin"], lo, atol=1e-3)
           and np.allclose(out["zmax"], hi, atol=1e-3) and ((out["kind"] == surfaces.GROUND) == ground).all())
     check("surfaces: sorted by cell then height", (np.diff(out["cell"].astype(np.int64) * 100000 + out["z"]) >= 0).all())
-    held = np.zeros(n, np.int64)
-    np.bitwise_or.at(held, sf[o], 1 << spot[o])
-    check("surfaces: the samples each holds", (out["held"] == held).all())
+    check("surfaces: the samples each holds", (out["held"] == bits_of(n, sf[o], spot[o])).all())
     along = (d["ns"][wb] - d["ns"][wa] == 1).astype(np.int64)   # 0 along u (the next sample E on), 1 along v
     check("steps: each from a sample to the next along u or v", ((d["ns"][wb] - d["ns"][wa] == E) | (along == 1)).all())
     same = own[wa] & (sf[wa] == sf[wb])
     for w, name in ((0, "along_u"), (1, "along_v")):
-        bits = np.zeros(n, np.int64)
-        np.bitwise_or.at(bits, sf[wa[same & (along == w)]], 1 << spot[wa[same & (along == w)]])
-        check("surfaces: each one's own steps %s" % name, (out[name] == bits).all())
-
-    def as_set(a):
-        return set(map(tuple, np.round(a, 3).tolist()))
+        pick = wa[same & (along == w)]
+        check("surfaces: each one's own steps %s" % name, (out[name] == bits_of(n, sf[pick], spot[pick])).all())
 
     fa, fb = d["fa"], d["fb"]
     for what, a, b, more, pick, inner, over in (("step", wa, wb, (along, spot[wa]), own[wa] & ~same, "walk_in", "walk_over"),
                                                 ("drop", fa, fb, (d["fw"], spot[fa], d["fd"]), own[fa] & (sf[fa] != sf[fb]), "drop_in", "drop_over")):
         there, past = pick & own[b], pick & ~own[b]
-        want_in = as_set(np.stack([sf[a[there]]] + [m[there] for m in more] + [sf[b[there]]], 1))
-        if what == "step":
-            left = {}
-            for s_, way, k, to in want_in:
-                left[s_, way, to] = left.get((s_, way, to), 0) | 1 << int(k)
-            want_in = {key + (bits,) for key, bits in left.items()}
+        if what == "step":  # a row a (surface, way, surface), a bit a sample left
+            s_, way, k, to = sf[a[there]], along[there], spot[a[there]], sf[b[there]]
+            n_ = int(max(s_.max(initial=0), to.max(initial=0))) + 1
+            one = np.unique(((s_ * 2 + way) * 16 + k) * n_ + to)
+            group, at = np.unique(one // (16 * n_) * n_ + one % n_, return_inverse=True)
+            bits = np.bincount(at.ravel(), weights=2.0 ** (one // n_ % 16), minlength=len(group)).astype(np.int64)
+            want_in = set(zip((group // n_ // 2).tolist(), (group // n_ % 2).tolist(), (group % n_).tolist(), bits.tolist()))
+        else:
+            want_in = as_set(np.stack([sf[a[there]]] + [m[there] for m in more] + [sf[b[there]]], 1))
         want_over = as_set(np.stack([sf[a[past]]] + [m[past] for m in more] + [oi[b[past]], oj[b[past]], d["nz"][b[past]]], 1))
         check("steps: each %s between two of the tile's surfaces is a row, and each row is one" % what,
               as_set(out[inner]) == want_in and len(out[inner]) == len(want_in))
@@ -238,7 +247,7 @@ def read_nodes(lv, key):
 
 def read_steps(lv, key):
     """A tile's steps and drops between surfaces, each once: (kind, (tile, row), (tile, row))."""
-    rows = np.unique(read_nodes(lv, key)[:, [0, 1, 3, 4, 5]], axis=0).tolist()
+    rows = sorted(set(map(tuple, read_nodes(lv, key)[:, [0, 1, 3, 4, 5]].tolist())))
     return [("fall" if k else "walk", (key, a), ((x, y), b)) for k, a, x, y, b in rows]
 
 
@@ -252,31 +261,57 @@ def comps_at(out, I, J):
     return {int(c) for c in out["comp"][a:b]}
 
 
+def as_set(a):
+    """a table's rows as a set (to a thousandth)"""
+    return set(map(tuple, np.round(a, 3).tolist()))
+
+
+def landed(k, way, depth=1):
+    """the sample (0..15 within its cell) a step or drop from sample k ends at, way u+, v+, u-, v- for depth samples"""
+    di, dj = (WAYS[way] * np.asarray(depth)[..., None]).T
+    return (k // 4 + di) % 4 * 4 + (k % 4 + dj) % 4
+
+
 def kept(lv, built):
     """reach.solve's steps read back node by node are the builds' own: within a tile between the same surfaces'
     samples, over an edge to the neighbour's surface of its node at the margin node's sample and height (none
     kept where the map has no tile there)."""
     S = 128 * surfaces.SUB
-    nodes = {}
-    for key, b in built.items():
-        for i, j, z, _, s_ in b["band"].tolist():
-            nodes.setdefault((key, int(i), int(j)), []).append((z, int(s_)))
-    for key, b in built.items():
-        got = set(map(tuple, read_nodes(lv, key).tolist()))
-        want = set()
-        for kind, inner, over, width in ((0, "walk_in", "walk_over", 3), (1, "drop_in", "drop_over", 4)):
-            for row in b[inner].tolist():
-                di, dj = (WAYS[row[1]] * (row[3] if kind else 1)).tolist()
-                for k in [row[2]] if kind else [k for k in range(16) if row[3] >> k & 1]:
-                    want.add((kind, row[0], k, key[0], key[1], row[-1] if kind else row[2], (k // 4 + di) % 4 * 4 + (k % 4 + dj) % 4))
-            for row in b[over].tolist():
-                i, j, z = row[width:]
-                there = (key[0] - int(j // S), key[1] - int(i // S))
-                held = [s_ for z_, s_ in nodes.get((there, int(i % S), int(j % S)), ()) if abs(z_ - z) < 0.02]
-                if there in built:
-                    check("steps: a margin node is one node of its tile's band", len(held) == 1)
-                    want |= {(kind, int(row[0]), int(row[2]), there[0], there[1], h, int(i) % 4 * 4 + int(j) % 4) for h in held}
-        check("steps: those kept for a tile are the build's, node by node", got == want)
+    keys = list(built)
+    # every tile's band nodes by (tile, i, j): their heights and surfaces
+    band = [built[key]["band"] for key in keys]
+    bt = np.concatenate([np.full(len(b), t, np.int64) for t, b in enumerate(band)])
+    b = np.concatenate(band)
+    bkey = (bt * S + b[:, 0].astype(np.int64)) * S + b[:, 1].astype(np.int64)
+    by = np.argsort(bkey, kind="stable")
+    bkey, bz, bs = bkey[by], b[by, 2].astype(np.float64), b[by, 4].astype(np.int64)
+    index = {key: t for t, key in enumerate(keys)}
+    for key, out in built.items():
+        got = as_set(read_nodes(lv, key))
+        want = []
+        w = out["walk_in"].astype(np.int64)
+        r, k = np.nonzero((w[:, 3][:, None] >> np.arange(16)) & 1)
+        want.append(np.stack([np.zeros(len(r), np.int64), w[r, 0], k, np.full(len(r), key[0]), np.full(len(r), key[1]), w[r, 2],
+                              landed(k, w[r, 1])], 1))
+        d = out["drop_in"].astype(np.int64)
+        want.append(np.stack([np.ones(len(d), np.int64), d[:, 0], d[:, 2], np.full(len(d), key[0]), np.full(len(d), key[1]), d[:, 4],
+                              landed(d[:, 2], d[:, 1], d[:, 3])], 1))
+        for kind, over, width in ((0, "walk_over", 3), (1, "drop_over", 4)):
+            o = out[over]
+            i, j, z = o[:, width], o[:, width + 1], o[:, width + 2]
+            tx, ty = key[0] - np.floor_divide(j, S).astype(np.int64), key[1] - np.floor_divide(i, S).astype(np.int64)
+            t = np.array([index.get(there, -1) for there in zip(tx.tolist(), ty.tolist())], np.int64)
+            q = np.flatnonzero(t >= 0)
+            qkey = (t[q] * S + np.mod(i[q], S).astype(np.int64)) * S + np.mod(j[q], S).astype(np.int64)
+            lo, hi = np.searchsorted(bkey, qkey, "left"), np.searchsorted(bkey, qkey, "right")
+            row = np.repeat(np.arange(len(q)), hi - lo)
+            at = lo[row] + np.arange(len(row)) - np.repeat(np.cumsum(hi - lo) - (hi - lo), hi - lo)
+            match = np.abs(bz[at] - z[q][row]) < 0.02
+            check("steps: a margin node is one node of its tile's band", (np.bincount(row[match], minlength=len(q)) == 1).all())
+            row, at = q[row[match]], at[match]
+            want.append(np.stack([np.full(len(row), kind), o[row, 0].astype(np.int64), o[row, 2].astype(np.int64), tx[row], ty[row], bs[at],
+                                  i[row].astype(np.int64) % 4 * 4 + j[row].astype(np.int64) % 4], 1))
+        check("steps: those kept for a tile are the build's, node by node", got == as_set(np.concatenate(want)))
 
 
 def steps_of(out):
@@ -293,25 +328,25 @@ def ground_says(cell, z, kind, reached, s, spread, floors):
     s, spread = s.encode("latin-1"), spread.encode("latin-1")
     if len(s) != 16384 or len(spread) != 16384:
         return False
-    k, n = 0, len(cell)
-    for c in range(16384):
-        rows = []
-        while k < n and cell[k] == c:
-            rows.append((float(z[k]), int(kind[k]), bool(reached[k])))
-            k += 1
-        kept = [r for r in rows if r[2]]
-        v = 1 if any(kk == 1 for _, kk, _ in kept) else 2 if kept else 3 if rows else 0
-        heights = []
-        for h, _, _ in kept:
-            if not heights or h - last > 2:
-                heights.append(h)
-            last = h
-        sp = min(255, int(kept[-1][0] - kept[0][0])) if kept else 0
-        fl = floors[c + 1]
-        got = [fl[i] for i in range(1, len(fl) + 1)] if fl else None
-        if s[c] != v or spread[c] != sp or (got or None) != (heights if len(heights) > 1 else None):
-            return False
-    return True
+    cell, z, kind = np.asarray(cell, np.int64), np.asarray(z).astype(np.float64), np.asarray(kind)
+    reached = np.asarray(reached, bool)
+    v = np.zeros(16384, np.int64)
+    v[cell] = 3
+    kc, kz = cell[reached], z[reached]
+    v[kc] = 2
+    v[kc[kind[reached] == 1]] = 1
+    first = np.concatenate([[True], kc[1:] != kc[:-1]]) if len(kc) else np.zeros(0, bool)
+    last = np.concatenate([first[1:], [True]]) if len(kc) else first
+    sp = np.zeros(16384, np.int64)
+    sp[kc[first]] = np.minimum(255, (kz[last] - kz[first]).astype(np.int64))
+    floor = first | np.concatenate([[False], kz[1:] - kz[:-1] > 2]) if len(kc) else first
+    floors_in = np.bincount(kc[floor], minlength=16384)
+    many = floor & (floors_in[kc] > 1)
+    want = {}
+    for c, h in zip(kc[many].tolist(), kz[many].tolist()):
+        want.setdefault(c, []).append(h)
+    got = {int(c) - 1: [fl[i] for i in range(1, len(fl) + 1)] for c, fl in floors.items() if fl and len(fl)}
+    return (np.frombuffer(s, np.uint8) == v).all() and (np.frombuffer(spread, np.uint8) == sp).all() and got == want
 
 
 def packed():

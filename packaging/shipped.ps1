@@ -42,6 +42,7 @@ $Tools = @(
     "tools/gamedata.py",
     "tools/guard.py",
     "tools/harvest.py",
+    "tools/inputs.py",
     "tools/itemdb.py",
     "tools/items.py",
     "tools/item_availability.py",

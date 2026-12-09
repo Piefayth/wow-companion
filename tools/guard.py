@@ -5,6 +5,7 @@ grew one Python to 16 GB and Windows killed the desktop's compositor, the browse
 
 Imported by game.py and luagame.py, so every tool and test that uses either is contained from its
 first line; a script that imports neither imports this (tools/test_guard.py fails one that does not).
+Under test_all.py (WC_INPUTS set) it also has tools/inputs.py record what the process reads.
 
     import guard                    contained: PROCESS_GB a process, below-normal priority
     guard.contain(total_gb=8)       the same, and every process started from here sharing total_gb
@@ -134,7 +135,8 @@ def used_mb():
 def measured(argv, cwd=None, env=None, timeout=None):
     """argv run to its end, and what it cost: (exit code, None when it ran past timeout seconds and was
     stopped; its output, stdout and stderr; wall seconds; CPU seconds of it and of every process it
-    started; the most memory its largest process held, MB; None for either where it cannot be read).
+    started; the most memory its largest process held, MB; how many processes it ran, itself included;
+    None for any of the last three where it cannot be read).
     On Windows it runs in a job of its own (nested in this process's), started suspended and put in
     the job before its first instruction, so nothing it starts escapes the count; elsewhere the CPU is
     its own and its waited children's."""
@@ -148,7 +150,7 @@ def measured(argv, cwd=None, env=None, timeout=None):
         code, out = _finish(p, timeout, p.kill)
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         cpu = (after.ru_utime + after.ru_stime) - (before.ru_utime + before.ru_stime)
-        return code, out, time.perf_counter() - start, cpu, None
+        return code, out, time.perf_counter() - start, cpu, None, None
     import ctypes
     k32, ntdll, EXTENDED, ACCOUNTING = _jobs()
     job = k32.CreateJobObjectW(None, None)
@@ -161,16 +163,17 @@ def measured(argv, cwd=None, env=None, timeout=None):
     # past its time, everything it started stops with it
     code, out = _finish(p, timeout, (lambda: k32.TerminateJobObject(job, 1)) if joined else p.kill)
     wall = time.perf_counter() - start
-    cpu = peak = None
+    cpu = peak = processes = None
     if joined:
         acc, ext = ACCOUNTING(), EXTENDED()
         if k32.QueryInformationJobObject(job, 1, ctypes.byref(acc), ctypes.sizeof(acc), None):  # its basic accounting
             cpu = (acc.TotalUserTime + acc.TotalKernelTime) / 1e7
+            processes = acc.TotalProcesses
         if k32.QueryInformationJobObject(job, 9, ctypes.byref(ext), ctypes.sizeof(ext), None):  # its extended limits
             peak = ext.PeakProcessMemoryUsed / 2 ** 20
     if job:
         k32.CloseHandle(job)
-    return code, out, wall, cpu, peak
+    return code, out, wall, cpu, peak, processes
 
 
 def _finish(p, timeout, stop):
@@ -197,3 +200,6 @@ def contain(process_gb=PROCESS_GB, total_gb=None):
 
 
 contain()
+if os.environ.get("WC_INPUTS"):  # a check's process under test_all: its reads recorded (tools/inputs.py)
+    import inputs  # noqa: E402
+    inputs.record(os.environ["WC_INPUTS"])

@@ -477,9 +477,11 @@ def build(q, triangles, pools, x0, y0, sub=SUB, seeds=(), debug=None):
         return np.unique(got, axis=0).astype(np.int32), np.unique(ends, axis=0)
 
     there = lower & ~same & mine[wb]
-    pair, at = np.unique(np.stack([surface[wa[there]], along[there], surface[wb[there]]], 1), axis=0, return_inverse=True) if there.any() else (np.zeros((0, 3), np.int64), np.zeros(0, np.int64))
+    # (the rows (surface, way, surface) in order, each one number: the tile's P_ surfaces a way)
+    keys, at = np.unique((surface[wa[there]] * 2 + along[there]) * P_ + surface[wb[there]], return_inverse=True)
+    pair = np.stack([keys // P_ // 2, keys // P_ % 2, keys % P_], 1)
     left = np.zeros(len(pair), np.int64)
-    np.bitwise_or.at(left, at.ravel(), 1 << spot[wa[there]])
+    np.bitwise_or.at(left, at, 1 << spot[wa[there]])
     walk_in = np.concatenate([pair, left[:, None]], 1).astype(np.int32)
     walk_over = rows_of(lower & ~mine[wb], wa, wb, along, spot[wa])[1]
     fw = np.concatenate(drops_w) if drops_w else np.zeros(0, np.int64)
