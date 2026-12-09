@@ -257,14 +257,29 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- second bar starting again from nothing. Words given are said on it (a wait that cannot be measured:
 	-- "Scan asked"), else how far along it is. tool.wait = { place, from, f, words } while the bar shows.
 	-- A wait that ends goes with the draw that shows what it waited for (drawn: the Draw's call), never a
-	-- frame before it: a bar gone with the rows not yet drawn was a blank page for a frame or two.
-	local waitKey
+	-- frame before it: a bar gone with the rows not yet drawn was a blank page for a frame or two. Its
+	-- bar then shows its end (progress:End) and leaves the band to the age; a place left mid-wait takes
+	-- its bar with it, never shown full.
+	local waitKey, ended -- ended: the place whose bar is showing its end
+	local header, scroll
 	local function showWait(place, drawn)
 		local done, total, words, stage, stages
 		if place.progress then done, total, words, stage, stages = place.progress(tool) end
 		if done == nil then
-			if drawn then
+			local w = tool.wait
+			if drawn and w then
 				tool.wait, waitKey = nil, nil
+				if w.place == place then
+					ended = place
+					progress:End(function()
+						ended = nil
+						if scroll:IsVisible() then header(tool:Top(), tool.wait ~= nil) end
+					end)
+				else
+					progress:Hide()
+				end
+			elseif drawn and ended and ended ~= place then
+				ended = nil
 				progress:Hide()
 			end
 			return false
@@ -273,7 +288,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local w = tool.wait
 		if not (w and w.place == place) then
 			w = { place = place, from = stage }
-			tool.wait = w
+			tool.wait, ended = w, nil
 		end
 		w.f = (stage - w.from + math.min(done, total) / total) / (stages - w.from + 1)
 		w.words = words or ("%d%%"):format(math.floor(100 * w.f))
@@ -292,7 +307,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	local rows = CreateFrame("Frame", nil, body)
 	rows:SetPoint("TOPLEFT")
 	rows:SetPoint("BOTTOMLEFT")
-	local scroll = CreateFrame("ScrollFrame", nil, rows)
+	scroll = CreateFrame("ScrollFrame", nil, rows)
 	local barWell = CreateFrame("Frame", nil, rows)
 	barWell:SetPoint("TOPRIGHT", 0, 6)
 	barWell:SetPoint("BOTTOMRIGHT", 0, -8)
@@ -1051,7 +1066,7 @@ function WC.ToolPage(p, home, name, messages, events)
 
 	-- the header band's words: inside, the chevron, the trail's crumbs (Style.Trail: links back, folded as the
 	-- Compendium's, WC.Nav.Fold), the title its last; the front, its title alone
-	local function header(place, reading)
+	function header(place, reading)
 		local names = trail()
 		local n = #names
 		local inside = n > 1
@@ -1196,7 +1211,9 @@ function WC.ToolPage(p, home, name, messages, events)
 		local full = self.layout == "full"
 		-- the header with the wait's bar in it, then the views at the well's top
 		local waiting = showWait(place, true)
-		header(place, waiting)
+		-- the band keeps the bar's place while it shows its end
+		local barred = waiting or progress:IsShown()
+		header(place, barred)
 		local top = 0
 		local views = place.views and place.views(self)
 		chips:SetShown(views ~= nil)
@@ -1227,7 +1244,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local verbsW = self:HeadVerbs(place, pageRows)
 		if verbsW ~= (self.headVerbsW or 0) then
 			self.headVerbsW = verbsW
-			header(place, waiting)
+			header(place, barred)
 		end
 		self.items = items
 		-- the rows' keys, kept with a list given again (a long list's draw does no work a row)
@@ -1281,6 +1298,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local chevrons = false
 		for _, it in ipairs(items) do if chevron(it) then chevrons = true break end end
 		self.chevrons = chevrons
+		list.at, list.h = scroll:GetVerticalScroll(), scroll:GetHeight()
 		local bottom = list:Lay(items, 0, 0, place.indent, full, fillRow, chevrons)
 		self.rowsBottom = bottom
 		content:SetHeight(math.max(1, -bottom + 8))
@@ -1529,7 +1547,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	ticker:SetScript("OnEvent", function() tool:Later() end)
 	ticker:SetScript("OnUpdate", function()
 		if not scroll:IsVisible() then return end
-		if not progress:IsShown() then return end
+		if not tool.wait then return end
 		-- the wait over: the page drawn in the next frame's one budget (a draw here stacked on a slice),
 		-- the bar standing until then
 		if not showWait(tool:Top()) then return tool:Later() end

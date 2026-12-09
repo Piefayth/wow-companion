@@ -249,6 +249,18 @@ talk.onClick()
 for _, fn in ipairs(BUS.COMPANION_STATUS or {}) do fn({ binding = "talk", settings = {} }) end
 capture.scripts.OnMouseDown(capture, "MiddleButton")
 out.middle = COMMANDS[#COMMANDS]
+-- a command the companion never reads (it is not running; the strip gives it up): the row says so,
+-- never "Applying..." or "Waiting..." for ever (2026-12-09)
+feedback.set("rumble")
+local applying = feedback.text()
+if DONES[#DONES] then DONES[#DONES](false) end
+out.unread_value = applying:find("Applying", 1, true) and feedback.text() or ("never applying: " .. applying)
+local l1
+for _, r in ipairs(ROWS) do if type(r.label) == "function" and r.label() == "l1 conversation" then l1 = r end end
+l1.onClick()
+local waiting = l1.button()
+if DONES[#DONES] then DONES[#DONES](false) end
+out.unread_bind = waiting .. " then " .. l1.button() .. ": " .. l1.text()
 return out
 """
 
@@ -267,7 +279,7 @@ def main():
     o = lua.execute(CHECK)
     # Link's: the settings page's rows recorded, the companion's link and the pad stood in for
     lua.execute("ROWS = {} WC.SettingsPage.Add = function(r) ROWS[#ROWS + 1] = r end "
-                "COMMANDS = {} WowCompanion_Strip = { Command = function(c) COMMANDS[#COMMANDS + 1] = c end } "
+                "COMMANDS, DONES = {}, {} WowCompanion_Strip = { Command = function(c, done) COMMANDS[#COMMANDS + 1] = c DONES[#DONES + 1] = done or false end } "
                 "WowCompanionLinkDB = {} "
                 "WC.Link = { Settings = function() return {} end, Binding = function(n) return n end, Mic = function() return true end, "
                 "TalkKey = function() end, Heartbeat = function() end } "
@@ -300,6 +312,8 @@ def main():
     want("with a controller, rumble is offered", k["pad"], "rumble,beep,both")
     want("a mouse's sixth button is named as Key Bindings names it", k["bound"], "bind talk BUTTON6")
     want("the middle button is BUTTON3", k["middle"], "bind talk BUTTON3")
+    want("a setting the companion never read says so", k["unread_value"], "The companion did not read it.")
+    want("a button set the companion never read says so", k["unread_bind"], "Waiting... then Not set: The companion did not read it.")
     for p in problems:
         print("FAIL " + p)
     if problems:

@@ -23,7 +23,8 @@ Random players, facings and aims, the arrow's one frame after each:
      fight or with no place, planned once out of it; a newer plan's way never overwritten by an older one
      done later; landed (moved on a taxi), planned again: the aim; a departure can challenge the displayed way;
      released on a taxi and aimed after landing, one plan. While the needle points at the aim itself the
-     words say why after the yards: "planning" from the aim (in a fight too) until a plan answers, "no way"
+     words say why after the yards: "planning" from the aim until a plan answers ("waiting for combat" in a
+     fight, where nothing plans), "no way"
      when it found none, "plan failed" when its walk threw; none once
      a way is shown
   11. the way drawn (the pins capability's route): the walk from the player along the corners left, the
@@ -936,7 +937,7 @@ def main():
     G.Fight = True
     impl.aim(3000, 0, 0, "Mulgore")
     settle()
-    if not straight("planning"):
+    if not straight("waiting for combat"):
         problems.append("9 in a fight: %s" % words.text)
     G.Fight = False
     settle()

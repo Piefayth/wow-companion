@@ -237,7 +237,8 @@ refresh = function()
 		local doing = tostring(entry.text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
 		-- a compaction holds the run up until it ends (Agent.lua's context)
 		if WC.Companion.compacting(view) then doing = "compacting the conversation" end
-		local text = ("%s%s  %ds"):format(doing, dots, WC.Jobs.Age(entry.since))
+		-- the seconds first: a line cut short keeps them, so a long doing never looks stuck
+		local text = ("%ds  %s%s"):format(WC.Jobs.Age(entry.since), doing, dots)
 		local status = model:WorkStatus(view)
 		if status then text = WORDS[status] end
 		local label = WC.Companion.engineLabel and WC.Companion.engineLabel(view) or "Claude"
@@ -250,7 +251,7 @@ refresh = function()
 				live.label = label
 				live.head.fs:SetText("|cffffd100" .. label .. "|r" .. stamp)
 			end
-			live.line.fs:SetText(text)
+			transcript0:SetLive(live, text)
 		end
 		live.held = live.held or {}
 		for _, id in ipairs(entry.ids) do
@@ -259,7 +260,7 @@ refresh = function()
 	end
 	for _, job in ipairs(heard) do
 		if #items >= #ghosts then break end
-		local word = job.cancel and (GREY .. "cancelling|r") or ("hearing you%s  %ds"):format(dots, WC.Jobs.Age(job.since))
+		local word = job.cancel and (GREY .. "cancelling|r") or ("%ds  hearing you%s"):format(WC.Jobs.Age(job.since), dots)
 		items[#items + 1] = { "|cff9ad5ffYou|r" .. stamp, word, hearing = not job.cancel, job = job }
 	end
 	local base = transcript0.height or 0

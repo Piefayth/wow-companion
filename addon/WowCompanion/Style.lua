@@ -1370,16 +1370,40 @@ end
 -- Compendium's wait for the journal, a tool page's scan). Style.Progress(parent)
 -- -> bar (a frame 20 high, placed by its maker); bar:Set(done, total, words). The fill is a deep
 -- bronze, so its light words stay legible on the bright Silk fill (the player, 2026-12-04).
+-- bar:End(gone): the wait it showed is over: the bar full ("100%") for END_HOLD seconds, faded over
+-- END_FADE, then hidden and gone() called; a Set meanwhile is a new wait and keeps it. A wait whose
+-- last stage began and ended inside one draw left the bar at its last value (2/3) and hid it: its end
+-- was never seen (2026-12-09). bar.ending while it ends.
 local PROGRESS = { 0.46, 0.36, 0.21 }
+local END_HOLD, END_FADE = 0.3, 0.2
 function Style.Progress(parent)
 	local bar = Style.Bar(parent, 20, true)
 	bar.fill:SetStatusBarColor(unpack(PROGRESS))
 	local text = Style.Font(bar.over, Style.FONT.caption)
 	text:SetPoint("CENTER")
 	text:SetJustifyH("CENTER")
+	local function stop()
+		bar.ending = nil
+		bar:SetScript("OnUpdate", nil)
+		bar:SetAlpha(1)
+	end
 	function bar:Set(done, total, words)
+		stop()
 		self:Value(math.min(done, total), math.max(1, total))
 		text:SetText(words or "")
+	end
+	function bar:End(gone)
+		self:Value(1, 1)
+		text:SetText("100%")
+		local t = 0
+		self.ending = true
+		self:SetScript("OnUpdate", function(_, dt)
+			t = t + dt
+			if t < END_HOLD + END_FADE then return self:SetAlpha(math.min(1, 1 - (t - END_HOLD) / END_FADE)) end
+			stop()
+			self:Hide()
+			if gone then gone() end
+		end)
 	end
 	return bar
 end
@@ -2817,10 +2841,13 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- i) sets a row's content as it is given entry i; chevrons: whether any row has a chevron (every
 	-- row's value then keeps its column). Returns the y under what is laid.
 	-- Measuring is a row's words set on a probe, and thousands of rows new to the list (a shelf, a
-	-- search's matches) were 15 to 25 ms: a Lay lays what the view reaches (within LAY_BUDGET), the
-	-- rest as background work on the frames after (WC.Background; list.laid of #entries;
-	-- list.onGrow(y) as each slice lands), top down, so nothing laid ever moves; what the cursor
-	-- reaches is laid at once (list:Through).
+	-- search's matches) were 15 to 25 ms: a Lay lays what the view reaches, whatever it costs, and on
+	-- within LAY_BUDGET, the rest as background work on the frames after (WC.Background; list.laid of
+	-- #entries; list.onGrow(y) as each slice lands), top down, so nothing laid ever moves; what the
+	-- cursor reaches is laid at once (list:Through). The view (list.at, list.h) is its maker's to give
+	-- before a Lay. A list cut short of its view by the clock grew into the view on the frames after,
+	-- and its page's scroll bar came then: every row laid re-wrapped narrower, and at a tight clock
+	-- the bar came and went each frame (2026-12-09).
 	local LAY_BUDGET = 3
 	local layOn
 	function list:Lay(entries, y, gap, indent, inline, fill, chevrons)
@@ -2876,7 +2903,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		local i = self.laid
 		while i < n do
 			if upto and i >= upto then break end
-			if stop and debugprofilestop() > stop then break end
+			if stop and -y >= (self.at or 0) + (self.h or 0) and debugprofilestop() > stop then break end
 			if below and -y > below then break end
 			i = i + 1
 			local e = entries[i]

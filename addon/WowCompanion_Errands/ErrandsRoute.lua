@@ -20,6 +20,14 @@ local function yards(e)
 	local m = E.Measured(e.id)
 	return m and m.yards and S.Yards(m.yards) or nil
 end
+-- a stop's distance on the panel's Away line, which is laid whether it is known yet or not (it came
+-- with the first measure, seconds after the panel, and moved the lines under it, 2026-12-09): its
+-- yards; "..." until it is first measured; blank where it cannot be (another continent, an instance)
+local function away(e)
+	local m = E.Measured(e.id)
+	if not m then return "..." end
+	return m.yards and S.Yards(m.yards) or ""
+end
 -- a step's place, as a key: steps at one resolved spot (e.at, matching Route.lua) or place in a row are one stop
 local function placeKey(e)
 	local w = e.at
@@ -300,8 +308,7 @@ local function planPlace(plan)
 			lines[#lines + 1] = { text = s.name or "A stop", kind = "title" }
 			local open = 0
 			for _, e in ipairs(s.steps) do if not e.doneAt then open = open + 1 end end
-			local d = yards(s.steps[1])
-			if d then lines[#lines + 1] = { text = "Away", value = d } end
+			lines[#lines + 1] = { text = "Away", value = away(s.steps[1]) }
 			lines[#lines + 1] = open == 0 and { text = "Done" } or { text = "To do", value = tostring(open) }
 		end
 		if WC.Mouse() and item and item.e.note then lines[#lines + 1] = { text = item.e.note, wrap = true } end
@@ -379,8 +386,7 @@ function front.panel(t, item)
 		t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
 		if to then
 			lines[#lines + 1] = { text = to.name or "A stop", kind = "title" }
-			local d = yards(to.steps[1])
-			if d then lines[#lines + 1] = { text = "Away", value = d } end
+			lines[#lines + 1] = { text = "Away", value = away(to.steps[1]) }
 			local open = 0
 			for _, e in ipairs(to.steps) do if not e.doneAt then open = open + 1 end end
 			lines[#lines + 1] = { text = "To do", value = tostring(open) }

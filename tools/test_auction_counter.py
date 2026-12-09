@@ -1776,9 +1776,10 @@ local function second()
 	for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 1.0) end end
 end
 out.count_first = scanSays()
--- (a redraw a read asked on an earlier page is drawn first, no time passing: only the countdown counts)
+-- (a redraw a read asked on an earlier page is drawn first, no time passing: only the countdown counts;
+-- two frames, since a draw and background work queued together take turns at the frame)
 if LOOK_ANSWER then LOOK_ANSWER() end
-for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0) end end
+for _ = 1, 2 do for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0) end end end
 local cdraws, cdraw = 0, tool.Draw
 tool.Draw = function(self) cdraws = cdraws + 1 return cdraw(self) end
 WAIT = 753
@@ -1943,20 +1944,41 @@ out.cat_worst, out.cat_done = worst, cat.at == big.taken and cat.done
 tool:Home()
 tool:Push(WC.AuctionBuying.front)
 local typing = {}
+-- nothing claims to answer words it does not: a count said plainly ("N FOUND") is over rows every one
+-- of which the field's words match (the last words' rows and count stood under new words while they
+-- were matched, 2026-12-09)
+local claims = {}
+local function claimed(q)
+	local B = WC.AuctionBuy
+	for _, it in ipairs(tool.items) do
+		local l = it.label
+		if type(l) == "string" and l:match("^[%d,]+ FOUND$") then
+			for _, row in ipairs(tool.items) do
+				if row.key ~= "find" and not (row.name and B.Match(B.Words(row.name), B.Words(q))) then
+					claims[#claims + 1] = ("%q under %q"):format(tostring(row.name), q)
+					return
+				end
+			end
+		end
+	end
+end
 for _, q in ipairs({ "b", "bo", "bol", "bolt", "bolt o", "bolt of", "bolt of c", "bolt of cloth 10000" }) do
 	WC.AuctionBuying.query = q
 	local t = debugprofilestop()
 	draw(tool)
 	local ms = debugprofilestop() - t
 	if ms > 8 then typing[#typing + 1] = ("%q's draw %.1f ms"):format(q, ms) end
+	claimed(q)
 	-- its matching, a slice a frame, each frame within the room, until its rows are drawn
 	for f = 1, 50 do
 		t = debugprofilestop()
 		for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 		ms = debugprofilestop() - t
 		if ms > 8 then typing[#typing + 1] = ("%q's frame %d %.1f ms"):format(q, f, ms) end
+		claimed(q)
 	end
 end
+out.typing_claims = claims[1] or ""
 out.typing_slow = table.concat(typing, ", ")
 local label
 for _, it in ipairs(tool.items) do if it.label then label = it.label end end
@@ -2203,6 +2225,41 @@ do
 	-- their making outlasts the draw that begins it
 	out.first_wait = ("%d back, %d again, %d blank, stages %s, rows %s"):format(back, again, blank,
 		(stages == "23" or stages == "234") and "in order" or stages, tostring(#tool.items > 0))
+	OPEN = was
+	tool:Later()
+	for _ = 1, 3000 do
+		frames(1, "home")
+		if not WC.AuctionBuying.Reading() and not WC.AuctionBuying.Building() and not tool.wait and #tool.items > 0 then break end
+	end
+end
+-- a newer scan kept while a house's first catalogue is built: the bar goes on forward to the one
+-- begun, shown, then the newer one is built behind its rows (the bar began again from nothing,
+-- 2026-12-09)
+do
+	local was, older = OPEN, SCAN
+	OPEN = "Neutral"
+	tool:Later()
+	local back, again, last, ended, newer = 0, 0, nil, false, nil
+	for _ = 1, 3000 do
+		frames(1, "newer")
+		local w = tool.wait
+		if w then
+			if ended then again = again + 1 end
+			if last and w.f < last then back = back + 1 end
+			last = w.f
+			if not newer and w.f > 0 then
+				newer = { taken = SCAN.taken + 7200, items = {} }
+				for id, v in pairs(SCAN.items) do newer.items[id] = v end
+				SCAN = newer
+				for _, fn in ipairs(BUS.MARKET_SCAN or {}) do fn() end
+			end
+		elseif last then
+			ended = true
+		end
+		if ended and not WC.AuctionBuying.Building() and WC.AuctionBuying.cat.at == (newer and newer.taken) then break end
+	end
+	out.newer_first = ("%d back, %d again, %s"):format(back, again,
+		not newer and "no wait seen" or WC.AuctionBuying.cat.at == newer.taken and "the newer read shown" or "the newer read never shown")
 	OPEN = was
 	tool:Later()
 	for _ = 1, 3000 do
@@ -3701,6 +3758,7 @@ def main():
     if o["typing_slow"] and timing.over("each letter typed over a whole read draws within a frame: %s" % o["typing_slow"]):
         want("each letter typed over a whole read draws within a frame", o["typing_slow"], "")
     want("the found count is the whole count", o["typing_found"], "10 FOUND")
+    want("a count said plainly is over rows the field's words match", o["typing_claims"], "")
     want("the sliced sort sorts, stable, at any size", o["sort_bad"], "")
     want("the whole read's classes, at the house Blizzard's", o["whole_classes"], "shelves:2,shelves:4,shelves:1,shelves:0,shelves:7,shelves:6,shelves:9,shelves:12,shelves:15")
     if "shelves:7:0=7,00" not in str(o["whole_kinds"]):
@@ -3734,6 +3792,7 @@ def main():
     want("another view chosen: no bar, never empty, then its rows", o["view_switch"], "0 bars, 0 empty, the new view's rows came")
     want("a scan kept under a list: built behind its rows, no bar, never empty, then the new read's", o["kept_behind"], "0 bars, 0 empty, the new read's rows")
     want("a list waiting on a catalogue: one bar, forward only, through the rows made, never a blank page", o["first_wait"], "0 back, 0 again, 0 blank, stages in order, rows true")
+    want("a newer scan during a house's first catalogue: the bar goes on forward, then the newer read is built behind", o["newer_first"], "0 back, 0 again, the newer read shown")
     if o["whole_end_draw"] > 8 and timing.over("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"]):
         problems.append("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"])
     if o["whole_end_ms"] > 8 and timing.over("the cursor to the end of the shelf took %.1f ms" % o["whole_end_ms"]):
