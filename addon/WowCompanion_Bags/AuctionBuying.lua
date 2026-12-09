@@ -483,8 +483,9 @@ end
 -- An item's row is made as its key, the catalogue's item it shows (it: the catalogue it was made from,
 -- so a row shown while a newer one takes its place still reads its own) and how it speaks (says(it) ->
 -- detail, right); its words, icon and Buy page are made when first asked, which is when it is laid or
--- drawn (a list of thousands made every row's words at once: 25 ms in a frame). A name still to come is
--- asked each time.
+-- drawn (a list of thousands made every row's words at once: 25 ms in a frame). Its name is read at
+-- each ask, never kept: one still to come, or a packed one the game's own replaces (another language),
+-- is the newest the catalogue or WC.Item has.
 local ASK = {
 	name = function(r)
 		local it = r.it
@@ -500,8 +501,7 @@ local ROW = { __index = function(r, k)
 	local ask = ASK[k]
 	if not ask then return nil end
 	local v = ask(r)
-	-- a name still to come is asked again; once come, kept
-	if v ~= WAIT then rawset(r, k, v) end
+	if k ~= "name" then rawset(r, k, v) end
 	return v
 end }
 local function itemRow(id, says, it)

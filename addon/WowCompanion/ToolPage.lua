@@ -921,10 +921,11 @@ function WC.ToolPage(p, home, name, messages, events)
 
 
 	function tool:Top() return self.nav:Top().place end
+	-- the chosen row, found outward from where the list last picked (a walk from the top read a long
+	-- shelf's thousands at every draw at its end)
 	function tool:Chosen()
-		for _, it in ipairs(self.items) do
-			if it.key == self.chosen then return it end
-		end
+		local i = self.chosen ~= nil and list:Find(self.items, self.chosen)
+		return i and self.items[i] or nil
 	end
 	local function trail()
 		local names = {}
@@ -1028,8 +1029,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local n = #self.items
 		if n == 0 or dy == 0 then return end
 		local step = dy > 0 and 1 or -1
-		local at
-		for i, it in ipairs(self.items) do if it.key == self.chosen then at = i break end end
+		local at = self.chosen ~= nil and list:Find(self.items, self.chosen) or nil
 		-- the row dy on (the list's end at most), or the nearest usable one: back toward where the cursor
 		-- was first, then on. Only the rows between are asked whether they can act (a jump to a long
 		-- shelf's end asked every row on the way: 6.3 ms for 3.6)
@@ -1258,11 +1258,18 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- a row being set keeps the d-pad only while it is the one chosen
 		if self.editing and self.editing ~= self.chosen then self.editing = nil end
 		self.chosenAt = at
-		local chevrons = false
-		for _, it in ipairs(items) do if chevron(it) then chevrons = true break end end
-		self.chevrons = chevrons
+		-- whether any row has a chevron (every row's value then keeps its column): worked out as the rows
+		-- change (a list other than the last, as Style.List's Lay tells one), the input mode or the layout,
+		-- never at a draw (with the mouse a shelf's thousands of things have none, and every draw walked
+		-- them all looking for one, 2026-12-09)
+		local of = self.chevronsOf
+		if not (of and of.items == items and of.n == #items and of.mouse == mouse and of.layout == self.layout) then
+			local chevrons = false
+			for _, it in ipairs(items) do if chevron(it) then chevrons = true break end end
+			self.chevrons, self.chevronsOf = chevrons, { items = items, n = #items, mouse = mouse, layout = self.layout }
+		end
 		list.at, list.h = scroll:GetVerticalScroll(), scroll:GetHeight()
-		local bottom = list:Lay(items, 0, 0, place.indent, full, fillRow, chevrons)
+		local bottom = list:Lay(items, 0, 0, place.indent, full, fillRow, self.chevrons)
 		self.rowsBottom = bottom
 		content:SetHeight(math.max(1, -bottom + 8))
 		-- nothing yet while the bar says how far along it is: the bar alone, never "None" under it

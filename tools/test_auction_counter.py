@@ -2094,6 +2094,31 @@ for _ = 1, 10 do
 	worstEnd = math.max(worstEnd, debugprofilestop() - t1)
 end
 out.whole_end_draw = worstEnd
+-- a draw there with the controller and with the mouse, its work counted in the Lua VM's instructions (a
+-- hundred at a time) and its time: whether the shelf's rows have chevrons is worked out as its items or
+-- the input mode change, never at a draw (with the mouse a shelf's things have none, and every draw
+-- walked its thousands of rows looking for one, 2026-12-09)
+do
+	local wasMouse, chosen = WC.Mouse, tool.chosen
+	for _, mouse in ipairs({ false, true }) do
+		WC.Mouse = function() return mouse end
+		tool:Draw()
+		local counted, most, worst = 0, 0, 0
+		for _ = 1, 10 do
+			local from = counted
+			local t1 = debugprofilestop()
+			debug.sethook(function() counted = counted + 100 end, "", 100)
+			tool:Draw()
+			debug.sethook()
+			worst = math.max(worst, debugprofilestop() - t1)
+			most = math.max(most, counted - from)
+		end
+		local with = mouse and "mouse" or "pad"
+		out["shelf_work_" .. with], out["shelf_ms_" .. with] = most, worst
+	end
+	WC.Mouse, tool.chosen = wasMouse, chosen
+	tool:Draw()
+end
 -- the panel's item on the controller's path: the lit row's at the shelf's end (an item the game has
 -- not sent: none yet), shown as it arrives
 -- (another's arrival draws nothing); a place with no items left
@@ -3856,6 +3881,8 @@ def main():
     want("a scan kept under a list: built behind its rows, no bar, never empty, then the new read's", o["kept_behind"], "0 bars, 0 empty, the new read's rows")
     want("a list waiting on a catalogue: one bar, forward only, through the rows made, never a blank page", o["first_wait"], "0 back, 0 again, 0 blank, stages in order, rows true")
     want("a newer scan during a house's first catalogue: the bar goes on forward, then the newer read is built behind", o["newer_first"], "0 back, 0 again, the newer read shown")
+    want("a draw at the shelf's end does no work a row with the mouse (instructions past the controller's fewer than the rows)",
+         o["shelf_work_mouse"] - o["shelf_work_pad"] < o["whole_rows"], True)
     if o["whole_end_draw"] > 8 and timing.over("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"]):
         problems.append("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"])
     if o["whole_end_ms"] > 8 and timing.over("the cursor to the end of the shelf took %.1f ms" % o["whole_end_ms"]):
@@ -3865,6 +3892,8 @@ def main():
     print("Draw ms on a whole house read:", o["took"], "| catalogue's worst frame %.1f ms" % (o["cat_worst"] or 0))
     print("typing: worst", o["typing_worst"], "| a draw's instructions over 7,001 matches and over 100: pad",
           o["typing_work_whole_pad"], o["typing_work_hundred_pad"], "mouse", o["typing_work_whole_mouse"], o["typing_work_hundred_mouse"])
+    print("a draw at the end of a shelf of %d rows: pad %d instructions %.2f ms, mouse %d instructions %.2f ms" % (
+          o["whole_rows"], o["shelf_work_pad"], o["shelf_ms_pad"], o["shelf_work_mouse"], o["shelf_ms_mouse"]))
     if o["slow"]:
         if timing.over("a Draw over 8 ms on a whole house read: %s" % o["slow"]):
             problems.append("a Draw over 8 ms on a whole house read: %s" % o["slow"])
