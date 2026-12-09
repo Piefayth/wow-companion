@@ -892,7 +892,10 @@ local function drawMap(sub)
 	if placed and not sub.e then
 		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = sub.atlas or ART.quest, lit = true } end
 	end
-	if placed and sub.e and E.one then
+	if placed and sub.e and E.one and placed.moved then
+		-- a creature that moves: no icon at all (the player, 2026-12-09: a star on something that walks
+		-- marks nothing); the shape and the heat say where it is
+	elseif placed and sub.e and E.one then
 		-- one shape: one icon atop each of its islands (a small island keeps its spots' own), no others' stars
 		-- (their records are in its details)
 		for _, p in ipairs(E.one.tops) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
