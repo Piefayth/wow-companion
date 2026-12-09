@@ -221,8 +221,10 @@ end
 local spine = { joints = {}, runs = {} }
 local function planPlace(plan)
 	local place = { id = "plan:" .. plan, title = plan, planName = plan, indent = SPINE, empty = "All done" }
-	-- going in: the cursor on the step headed to (done steps are stops too)
+	-- going in: the controller's cursor on the step headed to (done steps are stops too); the mouse
+	-- selects nothing until a click
 	function place.enter(t)
+		if WC.Mouse() then return end
 		local cur = E.CurrentStep(plan)
 		if cur then t.chosen = "step:" .. cur.id end
 	end
