@@ -562,12 +562,12 @@ end
 -- owner (optional): this row begins a turn, on that owner's backing. Made
 -- here, before the row is placed: an appended row is placed at once, and a
 -- backing added after that stretched the turn before it instead.
-function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow)
+function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, oneLine)
 	local fs = fontString(self, font)
 	fs:SetJustifyH("LEFT")
 	fs:SetJustifyV("TOP")
-	fs:SetWordWrap(true)
-	fs:SetNonSpaceWrap(true)
+	fs:SetWordWrap(not oneLine)
+	fs:SetNonSpaceWrap(not oneLine)
 	fs:SetSpacing(LINE_SPACING)
 	if r then fs:SetTextColor(r, g, b) end
 	fs:SetText(text)
@@ -745,12 +745,15 @@ end
 -- began, like any line, and only ever changed in place. Its text updates as
 -- the work goes on; at the end it is taken away if nothing came after it
 -- (the reply takes its place), else it says how the work ended and stays.
+-- Its line is one line whatever it says (cut short with "..."): its words change as the work goes on,
+-- and a line placed at one height that wrapped onto a second ran over the waiting lines under it.
 function Transcript:AddLive(header, text)
 	local head = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, "claude")
 	self.gap = 3
-	local line = self:Row(BODY_FONT, text, 0, 2, 0.6, 0.6, 0.6)
+	local line = self:Row(BODY_FONT, text, 0, 2, 0.6, 0.6, 0.6, nil, nil, true)
 	return { head = head, line = line }
 end
+function Transcript:SetLive(live, text) live.line.fs:SetText(text) end
 -- The work entry ends with `text`. `answered`: the reply follows it, so an
 -- entry still last is taken out and the reply stands in its place; any other
 -- end (cancelled, stopped) stays, saying so.
@@ -763,7 +766,7 @@ function Transcript:EndLive(live, text, answered)
 		self.rows[n - 1] = nil
 		self:Layout()
 	else
-		live.line.fs:SetText(text)
+		self:SetLive(live, text)
 	end
 end
 
