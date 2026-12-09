@@ -185,9 +185,8 @@ local function finish()
 	local at = {}
 	for k, node in ipairs(j.nodes) do at[k] = ("%d %.1f,%.1f %s%s"):format(node.map, node.x, node.y,
 		j.groups[j.G[k]][1].text, node.name and (" at " .. node.name) or "") end
-	E.Store().routes = E.Store().routes or {}
-	E.Store().routes[j.plan] = { at = time(), legs = legs, total = total, given = given, stops = at,
-		from = ("%d %.1f,%.1f"):format(j.here.map, j.here.x, j.here.y) }
+	E.SaveRoute(j.plan, { at = time(), legs = legs, total = total, given = given, stops = at,
+		from = ("%d %.1f,%.1f"):format(j.here.map, j.here.x, j.here.y) })
 	E.Changed()
 	if firstOpen then E.Aim(firstOpen) end
 	if j.say then WC.Say(("%s: %d stops, about %s."):format(j.plan, #legs, E.MinutesText(total))) end
@@ -362,8 +361,7 @@ function E.Route(plan, quiet)
 	local pos = map and C_Map.GetPlayerMapPosition(map, "player")
 	if not pos then return nil, "the game does not place you on a map here" end
 	local here = { map = map, x = pos.x * 100, y = pos.y * 100 }
-	E.Store().routed = E.Store().routed or {}
-	E.Store().routed[plan] = true
+	E.MarkRouted(plan)
 	local asks, D = {}, {}
 	for a = 0, #nodes do
 		D[a] = {}
@@ -393,10 +391,8 @@ function E.Route(plan, quiet)
 	return true
 end
 
-function E.Routed(plan) return plan and E.Store().routed and E.Store().routed[plan] or nil end
-
 function E.RouteText(plan)
-	local r = E.Store().routes and E.Store().routes[plan]
+	local r = E.RouteRecord(plan)
 	if not r then return plan .. ": not routed" end
 	local out = { ("%s, solved %s ago: about %s"):format(plan, E.MinutesText(time() - r.at), E.MinutesText(r.total)) }
 	for i, l in ipairs(r.legs) do

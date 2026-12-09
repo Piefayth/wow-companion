@@ -112,7 +112,7 @@ or elite area above all. Follow each chain in the log forward too (a later quest
 `preAny`/`pre` names this one): a follow-up done in the plan's places is named, with
 what unlocks it.
 Name any left out, and why, in `say`. A routed plan keeps the leg times it was solved
-from (`WC.Errands.Store().routes[plan]`: `from`, `stops`, `given` "a>b seconds"): when
+from (`WC.Errands.RouteRecord(plan)`: `from`, `stops`, `given` "a>b seconds"): when
 an order looks wrong, check it against them.
 
 **Before choosing what to do (which writs, which quests), weigh where each one sends

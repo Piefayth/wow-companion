@@ -746,8 +746,7 @@ def write_errands(path, steps, data, plan, after, line):
             continue
         adds.append("{" + ",".join("%s=%s" % kv for kv in f.items()) + "}")
     # the plan's old errands go, the new ones come in with what each waits on, then the route orders them
-    lua = ("local rm = {}\nfor _, e in ipairs(WC.Errands.Store().items) do if e.plan == %s then rm[#rm+1] = e.id end end\n"
-           "for _, id in ipairs(rm) do WC.Errands.Remove(id) end\n" % lua_str(plan) +
+    lua = ("for _, e in ipairs(WC.Errands.Plan(%s)) do if not e.everyone then WC.Errands.Remove(e.id) end end\n" % lua_str(plan) +
            "local o, ids = {}, {}\nfor i, e in ipairs({\n" + ",\n".join(adds) + "\n}) do\n"
            "  if e.wait then e.needs = {} for _, k in ipairs(e.wait) do e.needs[#e.needs+1] = ids[k] end e.wait = nil end\n"
            "  local id, why = WC.Errands.Add(e)\n  ids[i] = id\n"

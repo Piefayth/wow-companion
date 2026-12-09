@@ -142,9 +142,10 @@ mode(true)
 t.chosen=nil; t:Draw(); lamps(nil)
 local E=WC.Errands
 E.Get=function(id) return id==9 and STANDING or STEPS[id] end
-local store={following="Town run"}
-E.Store=function() return store end
-E.SetTracker=function(shown) store.trackerHidden=not shown end
+local following, trackerHidden = "Town run", false
+E.Following=function() return following end
+E.TrackerHidden=function() return trackerHidden end
+E.SetTracker=function(shown) trackerHidden=not shown end
 -- a click selects: the lamp stays on it while the pointer is on other rows or the panel, and the
 -- panel stays its; a second click keeps it selected (no click-again-to-deselect)
 local function click(key,btn) local r=row(key); point(r); r.scripts.OnMouseDown(r,btn or "LeftButton"); r.scripts.OnClick(r,btn or "LeftButton") end
@@ -238,13 +239,13 @@ assert(not action:GetAttribute("macrotext1") and not PRESSING, "a disabled buy p
 local head=t.head
 assert(button("Hide tracker", head), "no tracker button in the header")
 assert(not button("Follow plan", head), "Follow plan offered for the plan followed")
-store.following=nil; t:Draw()
+following=nil; t:Draw()
 press(button("Follow plan", head)); assert(AIMED, "Follow plan aimed nowhere")
 t:Pop()
 -- The tracked plan can be absent, but the tracker switch must still exist.
 E.List=function() return {} end;t:Draw();assert(#t.items==0)
 local toggle=button("Hide tracker", head)
-assert(toggle); press(toggle); t:Draw(); assert(store.trackerHidden and button("Show tracker", head))
+assert(toggle); press(toggle); t:Draw(); assert(trackerHidden and button("Show tracker", head))
 mode(false);assert(not button("Show tracker", head) and not button("Hide tracker", head), "header verbs shown with the controller")
 """)
     print("Errands rows: hover faint, plan a door, a click selects and stays lit, verbs at the panel's foot (press one click, Guide here, Remove confirmed by name), right-click menu, tracker and Follow in the header, stale terms, combat, controller.")
