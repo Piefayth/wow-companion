@@ -273,8 +273,8 @@ local function heatOf(hk)
 		heats[key] = kept or false
 		return kept
 	end
-	-- the shown creature's tiers first (UI.tiersFor), the heat map after them
-	if bs.heatJob and bs.heatJob.tiers then return heats[key] or nil end
+	-- the shown thing's shape and creature's tiers first (UI.extentFor, UI.tiersFor), the heat map after
+	if bs.heatJob and (bs.heatJob.tiers or bs.heatJob.extent) then return heats[key] or nil end
 	if not (bs.heatJob and bs.heatJob.key == key) then
 		local m = C.Map(hk.map)
 		if not m then return nil end

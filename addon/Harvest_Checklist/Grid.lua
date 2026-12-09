@@ -1374,49 +1374,10 @@ do
 	end
 	function X.Extent(drawn, spots, others, pace)
 		local parts = { drawn }
-		local sp = {}
 		for _, p in ipairs(spots or {}) do parts[#parts + 1] = G.Discs({ p }, math.max(p.r or 0, 6)) end
 		if others and #others > 0 then parts[#parts + 1] = G.Discs(others, 35) end
 		local u = G.Union(parts, pace)
 		return u and X.Holes(u, pace)
-	end
-	-- each island of s (squares joined edge to edge, run to run) of at least minN squares: the middle of its
-	-- top run, { x, y } yards, where the thing's one icon goes
-	function X.Tops(s, minN, pace)
-		local parent, top, size = {}, {}, {}
-		local function find(a) while parent[a] ~= a do parent[a] = parent[parent[a]]; a = parent[a] end return a end
-		local prev, id = nil, 0
-		for j = s.j0, s.j1 do
-			local row, cur = s.rows[j], {}
-			if row then
-				for k = 1, #row, 2 do
-					id = id + 1
-					parent[id], size[id], top[id] = id, row[k + 1] - row[k] + 1, { j = j, a = row[k], b = row[k + 1] }
-					cur[#cur + 1] = { row[k], row[k + 1], id }
-					for _, p in ipairs(prev or {}) do
-						if p[1] <= row[k + 1] and row[k] <= p[2] then
-							local x, y = find(id), find(p[3])
-							if x ~= y then
-								-- the root keeps the higher top (the smaller j)
-								if top[x].j < top[y].j then x, y = y, x end
-								parent[x] = y
-								size[y] = size[y] + size[x]
-							end
-						end
-					end
-				end
-			end
-			prev = row and cur or nil
-			if pace then pace() end
-		end
-		local out = {}
-		for i = 1, id do
-			if parent[i] == i and size[i] >= minN then
-				local t = top[i]
-				out[#out + 1] = { x = (t.a + t.b + 1) * s.step / 2, y = t.j * s.step }
-			end
-		end
-		return out
 	end
 end
 

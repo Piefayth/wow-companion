@@ -183,6 +183,8 @@ local function lit()
 end
 local function want(it)
 	if not (it and it.e and it.map == MAP and it.placed and UI.mini.w > 10) then return nil end
+	-- the map's one-shape looks (BookMap's UI.WHERE, all but the first) mark nothing that moves
+	if it.placed.moved and UI.where ~= 1 then return 0 end
 	if #it.placed.spots > 0 then return #it.placed.spots end
 	-- an area alone is drawn as the area, no pin at its middle; a roaming one's icon on a patch
 	return it.placed.weak and 1 or 0
@@ -1233,7 +1235,9 @@ do
 					frames(1, 1 / 60)
 					local pl = C.BookPlaceOf(e7, MAP)
 					for _, w in ipairs(C.BookShapes.want or {}) do
-						if pl and pl.weak and w.layer.key == pl.weak and w.layer.done then shown = true end
+						-- its Weakly ground drawn, or the map's one shape holding it (BookMap's UI.WHERE)
+						local k = w.layer.key
+						if pl and pl.weak and w.layer.done and (k == pl.weak or (k.rows and C.Grid.ShapeWithin(pl.weak, k))) then shown = true end
 					end
 					if shown then break end
 				end

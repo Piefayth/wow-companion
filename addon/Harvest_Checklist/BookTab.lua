@@ -202,6 +202,9 @@ local function factLines(it, placed)
 	if it.map and it.map == pmap then
 		UI.previewWhere = not it.pending and whereWords(it.placed, px, py, true, true) or nil
 		out[#out + 1] = it.pending and "Finding where it stands" or UI.previewWhere
+		-- a mover's walking ground (Places' T.Tiers) takes seconds of slices: said while it is made, so
+		-- the shape drawn meanwhile (where it stands) is not read as all of it (the player, 2026-12-09)
+		if not it.pending and placed and placed.moved and placed.tiers == nil then out[#out + 1] = "Working out where it walks" end
 	elseif it.map then
 		out[#out + 1] = ("In %s"):format(zoneName(it.map))
 	else

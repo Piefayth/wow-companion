@@ -473,6 +473,8 @@ function UI.tiersFor(e, map, placed)
 		if job.tiers ~= placed then job.latest = placed end
 		return nil
 	end
+	-- the place's first shape (UI.extentFor, from where it stands) is a few frames: it finishes first
+	if job and job.extent and job.place == placed then return nil end
 	local function put(p, t)
 		p.sure, p.weak = t and t.sure, t and t.weak
 		p.drawn, p.placeAt = nil, nil -- its ground drawn and its words, again with them
@@ -514,17 +516,29 @@ function C.WhereNext()
 	WC.Say(("Compendium map: %s (%d of %d)"):format(UI.WHERE[UI.where].name, UI.where, #UI.WHERE))
 	if UI.drawShown then UI.drawShown() end
 end
--- the shape of look w for the thing shown (sub) on its place: { shape, tops } once made, nil meanwhile
--- (the map then draws as before), false when there is none; made in the heat map's slice, after a
--- mover's tiers (its shape holds them), kept on the place until a re-solve makes a new one
+-- the shape of look w for the thing shown (sub) on its place: { shape } once made, false when there
+-- is none; meanwhile the last made for the same thing and look, else nil (the map then draws as before).
+-- Made in the heat map's slice ahead of the tiers and the heat (a few frames): a mover's first from where
+-- it stands, made again once its tiers land (put() drops it); kept on the place until a re-solve
 function UI.extentFor(sub, placed, w)
-	if placed.moved and placed.tiers == nil then return nil end
 	placed.extent = placed.extent or {}
 	local kept = placed.extent[w.name]
-	if kept ~= nil then return kept end
 	local key = "extent:" .. tostring(E.thing) .. ":" .. w.name
-	if bs.heatJob and bs.heatJob.key == key and bs.heatJob.place == placed then return nil end
-	if bs.heatJob then return nil end
+	if kept ~= nil then
+		UI.extentShown = { key = key, v = kept }
+		return kept
+	end
+	-- meanwhile the last made for the same thing and look stays drawn (each re-solve while farming
+	-- made a new place, and its shape blanked for up to 10 s, 2026-12-09)
+	local last = UI.extentShown
+	last = last and last.key == key and last.v or nil
+	-- ahead of any job but its own creature's tiers (a re-solve's: seconds of work) and its own shape:
+	-- the rest is asked again after it (the first look at a farmed mover waited 18 s behind the tiers
+	-- the last row's shape gave way to, 2026-12-09)
+	local j = bs.heatJob
+	if j and ((j.extent and j.place == placed) or (j.tiers and sub.e.npc and j.key == "tiers:" .. sub.e.npc .. ":" .. sub.map)) then
+		return last
+	end
 	local X = C.Extent
 	bs.heatJob = { key = key, place = placed, extent = true,
 		co = coroutine.create(function()
@@ -533,12 +547,10 @@ function UI.extentFor(sub, placed, w)
 			local s = drawn and X.Extent(drawn, placed.spots, others and #others > 0 and others or nil, pace) or nil
 			if s and w.close then s = X.Close(s, w.close, pace) end
 			if s then G.Fill(s, pace) end
-			-- one icon to each island at least a plate's circle wide (smaller ones are its spots' own)
-			local minN = math.floor(math.pi * ((G.SETTING + T.PLATE) / G.SHAPE) ^ 2 / 4)
-			placed.extent[w.name] = s and { shape = s, tops = X.Tops(s, minN, pace) } or false
+			placed.extent[w.name] = s and { shape = s } or false
 			return true
 		end) }
-	return nil
+	return last
 end
 -- the open edge of hk's creature's Weakly ground d (UI.openEdge) from its occupancy a, made in the heat map's
 -- slice after it; while a new occupancy's is made, the last made for the same shape stays shown (one
@@ -850,13 +862,15 @@ local function drawMap(sub)
 	local placed = sub.placed
 	E.shapes, E.heatKey, E.drawn, E.weak, E.one = {}, nil, nil, nil, nil
 	E.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
-	if placed then UI.tiersFor(sub.e, sub.map, placed) end
 	if placed then
 		if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
 		E.drawn = B.Drawn(placed)
-		-- the look picked (UI.WHERE): one shape for where it is, the heat map over it for where most of it is
+		-- the look picked (UI.WHERE): one shape for where it is, the heat map over it for where most of it
+		-- is; asked before a mover's tiers, so its first shape (where it stands) is drawn in a few frames
+		-- and made again with where it walks once the tiers land (their put() drops it)
 		local w = UI.WHERE[UI.where]
 		local one = w and w ~= UI.WHERE[1] and sub.e and UI.extentFor(sub, placed, w) or nil
+		UI.tiersFor(sub.e, sub.map, placed)
 		E.one = one or nil
 		if one then
 			local f, ed = LOOK.area, LOOK.areaEdge
@@ -896,12 +910,8 @@ local function drawMap(sub)
 		-- a creature that moves: no icon at all (the player, 2026-12-09: a star on something that walks
 		-- marks nothing); the shape and the heat say where it is
 	elseif placed and sub.e and E.one then
-		-- one shape: one icon atop each of its islands (a small island keeps its spots' own), no others' stars
-		-- (their records are in its details)
-		for _, p in ipairs(E.one.tops) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
-		if #E.one.tops == 0 then
-			for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
-		end
+		-- one shape: its spots' pins, no kills' or others' stars (their records are in its details)
+		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
 	elseif placed and sub.e then
 		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
 		local killed = placed.killed
