@@ -1780,7 +1780,8 @@ local FX = C.BookFind
 while C.BookNav:Depth() > 1 do UI.pop() end
 for _, case in ipairs({ { "claimed cloth", 159 }, { "wolf pelt", 2934 } }) do
 	FX.search(case[1])
-	for _ = 1, 200 do
+	-- (the first search builds the index: the item names' catalogue, then every entry)
+	for _ = 1, 3000 do
 		frames(1)
 		if not FX.job and FX.built then break end
 	end
@@ -3044,12 +3045,16 @@ def world(seed, plant=False):
 
 # What is still arriving, said once (the player, 2026-12-04: "why is there both 'reading the
 # marketplace' and 'finding where things stand'? also as soon as the former loads, the entire list
-# of results disappears"). In a fresh world the page's readers (the journal, the search's index, the
-# places, the market: C.BookReaders) are held back and let go one at a time, in every order, while
-# the page turns between Find, the Market's Most sold (more items than a view holds) and Nearby each
-# frame: never more than one status on the page (the bar, Home's bar or a list's "Still" line), a
-# list with nothing yet waiting shows it, nothing arriving shows none, and a place that once showed
-# rows never shows none again.
+# of results disappears"; 2026-12-09: "loading bars ability to get into bad states, double loading
+# bars that wait on multiple states, and the presentation state of the layout(s) during loading"). In
+# a fresh world the page's readers (the journal, the search's index, the places, the market:
+# C.BookReaders) are held back and let go one at a time, in every order, while the page turns between
+# Find, the Market's Most sold (more items than a view holds) and Nearby each frame. The page's one
+# status is its band's bar: it names one reader, the first the place waits on; no row says a status;
+# a list held for what it waits on says so (never an empty page saying nothing); nothing arriving
+# shows none; the bar never goes back while the same reader leads, and never stands full while it
+# still waits; a place that once showed rows never shows none again, and the rows it showed stay, in
+# their order.
 LOADING = r"""
 local C = HarvestChecklist
 local UI, nav = C.BookUI, C.BookNav
@@ -3118,32 +3123,78 @@ local done = {
 	end,
 	market = function() return MK.queue ~= nil and MK.qi > #MK.queue end,
 }
--- the places turned through: Find, the Market's Most sold, Nearby
+-- the places turned through: Home, the Market's Most sold, Nearby
 local turn = {}
 for i, m in ipairs(C.BookModes) do
-	if (m.set == "find") or (m.set == "market" and m.filter == "sold") or (m.set == "nearby" and m.filter == "all") then turn[#turn + 1] = i end
+	if m.home or (m.set == "market" and m.filter == "sold") or (m.set == "nearby" and m.filter == "all") then turn[#turn + 1] = i end
 end
 local everRows, at = {}, 0
+local bars = {} -- place -> { lead, share, full }: its status as last seen (each place its own wait)
+local homeLaid -- Home's rows and their tops as first drawn
 local function look(where)
-	local model, words = UI.model, C.BookWait()
-	local said = 0
-	if UI.bar.shown then said = said + 1 end
-	if UI.homeBar.shown then said = said + 1 end
+	local model, words, share = UI.model, C.BookWait()
 	for _, it in ipairs(UI.items) do
-		if it.note and (it.note:find("^Still") or it.note:find("[Rr]eading") or it.note:find("[Ff]inding") or it.note:find("[Bb]uilding")) then said = said + 1 end
+		if it.note and (it.note:find("^Still") or it.note:find("[Rr]eading") or it.note:find("[Ff]inding") or it.note:find("[Bb]uilding")) then
+			problem("%s: a row says a status (%s)", where, it.note)
+		end
 	end
-	if said > 1 then
-		local notes = {}
-		for _, it in ipairs(UI.items) do if it.note then notes[#notes + 1] = it.note end end
-		problem("%s: %d statuses on the page at once (%s; bar %s, home %s, notes %s)", where, said, tostring(words),
-			tostring(UI.bar.shown), tostring(UI.homeBar.shown), table.concat(notes, " | "))
+	if words and words:find(",") then problem("%s: one status names more than one wait: %s", where, words) end
+	if model.waiting and not UI.status.shown then problem("%s: a list held for what it waits on says nothing", where) end
+	if words and not UI.status.shown then problem("%s: waiting on %s, no status shown", where, words) end
+	if not words and UI.status.shown then problem("%s: a status shown with nothing arriving", where) end
+	if UI.status.shown and UI.count.shown and (UI.count.text or "") ~= "" then problem("%s: the status and a count both in the band", where) end
+	local key = tostring(nav:Top().place.set or nav:Top().place.kind) .. ":" .. tostring(nav:Top().filter)
+	-- Home holds still while its values arrive: the same rows, each where it was
+	if nav:Top().place.kind == "home" and not C.BookFind.asked() then
+		local laid = {}
+		for i = 1, #UI.stops do
+			local it, slot = UI.items[UI.stops[i]], UI.slotOf[i]
+			laid[i] = tostring(it and it.key) .. "@" .. tostring(slot and slot.top)
+		end
+		laid = table.concat(laid, " ")
+		if homeLaid and laid ~= homeLaid then problem("%s: Home's rows moved while its values arrived: %s / %s", where, homeLaid, laid) end
+		homeLaid = homeLaid or laid
 	end
-	if model.waiting and words and not UI.bar.shown then problem("%s: a list with nothing yet, waiting on %s, shows no bar", where, words) end
-	if not words and said > 0 then problem("%s: a status shown with nothing arriving", where) end
-	local key = nav:Top().place.set .. ":" .. tostring(nav:Top().filter)
+	-- the bar: never back while the same reader leads in one wait (a place shown anew is a wait of its
+	-- own: L.W.at), never full for long while it still waits
+	local b = bars[key] or { full = 0 }
+	bars[key] = b
+	local wait = C.BookState.L.W.place
+	if words and words == b.lead and wait == b.wait and share < b.share then problem("%s: %s's bar went back (%d to %d)", where, words, b.share, share) end
+	b.wait = wait
+	if words and share >= 1000 then b.full = b.full + 1 else b.full = 0 end
+	if b.full > 2 then problem("%s: %s's bar full and still waiting", where, words) end
+	-- and it moves with the work it waits on: a place it asked for found, the bar on (the player,
+	-- 2026-12-05: "progress bars freeze")
+	local found, asked = 0, 0
+	for k in pairs(C.BookState.L.W.awaited) do
+		asked = asked + 1
+		if C.BookState.places[k] ~= nil then found = found + 1 end
+	end
+	if words == "Finding where things stand" and b.lead == words and asked == b.asked and found > (b.found or 0) and share <= b.share and share < 1000 then
+		problem("%s: a place it waits on found, the bar held at %d", where, share)
+	end
+	b.lead, b.share, b.found, b.asked = words, share or 0, found, asked
 	local stops = #UI.stops
 	if everRows[key] and stops == 0 then problem("%s: %s showed rows, now none", where, key) end
-	if stops > 0 then everRows[key] = true end
+	-- the rows shown stay, in their order (what arrives after goes after them, or under its heading)
+	local now, pos = {}, {}
+	for i, s in ipairs(UI.stops) do
+		local it = UI.items[s]
+		now[i] = it and it.key
+		if it and it.key then pos[it.key] = i end
+	end
+	local was = everRows[key]
+	if was then
+		local last = 0
+		for _, k in ipairs(was) do
+			local p = pos[k]
+			if not p then problem("%s: %s's row %s went", where, key, k) break end
+			if p < last then problem("%s: %s's rows moved (%s)", where, key, k) break end
+			last = p
+		end
+	end
+	if stops > 0 then everRows[key] = now end
 	-- a list's frames are what its view holds, never one a row (the Market's 7,597 made 7,597)
 	local shownRows = 0
 	for _, b in ipairs(UI.rowPool) do if b.shown then shownRows = shownRows + 1 end end
@@ -3153,26 +3204,31 @@ end
 WINDOW = CreateFrame("Frame")
 BOOKPAGE.shown = true
 BOOKPAGE.scripts.OnShow(BOOKPAGE)
+local steps = 0
 local function step(where)
 	at = at % #turn + 1
 	C.BookMode(turn[at])
 	frames(1)
 	look(where)
+	-- and now and then a few frames on the place, one wait, its bar on
+	steps = steps + 1
+	if steps % 7 == 0 then
+		for _ = 1, 4 do
+			frames(1)
+			look(where .. ", held")
+		end
+	end
 end
 -- the bar follows the work (the player, 2026-12-05: "progress bars freeze"): while the places are
 -- let go and the journal is read, every place solved moves the bar, and a hidden page's wait ends
 -- (reopened, the bar is never held at the share of the wait before)
-local stillSolves = 0
 for k, name in ipairs(ORDER) do
 	held[name] = false
 	local n = 0
 	while not done[name]() and n < 4000 do
-		local solves, _, was = C.BookSolves, C.BookWait()
+		local solves = C.BookSolves
 		step(("%s let go (%d of %d)"):format(name, k, #ORDER))
 		local words, now = C.BookWait()
-		if name == "places" and C.Ready() and words and words:find("^Finding") and C.BookSolves > solves and now == was then
-			stillSolves = stillSolves + 1
-		end
 		if name == "places" and n == 3 and C.Ready() and words then
 			BOOKPAGE.shown = false
 			BOOKPAGE.scripts.OnHide(BOOKPAGE)
@@ -3187,7 +3243,6 @@ for k, name in ipairs(ORDER) do
 	end
 	if not done[name]() then problem("%s let go: not done in 4000 frames", name) end
 end
-if stillSolves > 0 then problem("the places: %d frames solved a place and the bar did not move", stillSolves) end
 -- everything let go: each place settles with rows and no status
 for _, i in ipairs(turn) do
 	C.BookMode(i)
@@ -3228,9 +3283,9 @@ def hidden_loading():
         for i = 1, 6000 do
             startupFrame(1/60)
             local fx = c.BookFind
-            if not atFirstClaim and fx.claimAt and fx.claimAt > 1 then atFirstClaim = c.BookSolves end
-            if c.LoadLog.warm and c.LoadLog.warm.ended then
-                return fx.built and atFirstClaim and atFirstClaim < c.BookSolves
+            if not atFirstClaim and fx.claims.n > 0 then atFirstClaim = c.BookSolves end
+            if c.LoadLog.warm and c.LoadLog.warm.ended and fx.built then
+                return atFirstClaim and atFirstClaim < c.BookSolves
             end
         end
         return false
@@ -3384,7 +3439,7 @@ def main():
     for want in ("all", "vendor", "trainer", "giver", "service", "creature", "object", "todo"):
         if want not in listed:
             problems.append("the Compendium's %s list never held a row in %d worlds" % (want, worlds))
-    for p in problems[:15]:
+    for p in problems[:60]:
         print("FAIL", p)
     print("%d worlds, seed %d: %d texts drawn, %s" % (worlds, seed, texts, "ok" if not problems else "%d problems" % len(problems)))
     return 1 if problems else 0

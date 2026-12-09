@@ -1,4 +1,5 @@
-"""Planted Compendium: read the lit button and open its destination using pad callbacks.
+"""Planted Compendium: a list held while its places are found (no rows, no command, its status shown),
+then read the lit button and open its destination using pad callbacks.
 The frame stand-in does not resolve anchor sizes. Set the actual list viewport explicitly.
 """
 from pathlib import Path
@@ -34,10 +35,9 @@ end
 local function crossWords()
     for _,v in ipairs(p.pad.prompts()) do if v[1]=="PAD1" then return v[2] end end
 end
--- Gate the fixture's place input until partial rows have actually been painted.
--- This observes the three UI states regardless of how fast this producer revision is.
-local places
-for _,reader in ipairs(c.BookReaders) do if reader.places then places=reader end end
+-- Hold the places back: the list waits on them, showing no rows, its status saying so; let go, its
+-- rows show once, in their order, with nothing left waited on.
+local places=c.BookState.L.places
 local release=assert(places.work)
 places.work=function() return false end
 WINDOW=CreateFrame("Frame")
@@ -52,28 +52,21 @@ local function chrome()
 end
 local initialChrome=chrome()
 for i=1,3 do
-    assert(u.model.waiting and u.bar:IsVisible() and not lamp() and not crossWords() and not p.pad.crossButton())
+    tick()
+    assert(u.model.waiting and u.status:IsVisible() and #u.stops==0 and not lamp() and not crossWords() and not p.pad.crossButton())
     p.pad.move(0,1); p.pad.cross(); c.BookRedraw()
     assert(n:Depth()==depth and u.vscroll==0 and chrome()==initialChrome)
 end
-local chosen, pending, ready, partialTop, partialScroll
+places.work=release
+local ready
 for i=1,2000 do
-    if pending and i==pending+32 then places.work=release end
     tick()
-    if c.BookFinding() and #u.stops>1 then
-        if not pending then
-            p.pad.move(0,1)
-            chosen=assert(lamp()).key; pending=i
-            partialTop,partialScroll=u.slotOf[u.sel].top,u.vscroll
-        end
-        assert(not u.bar:IsVisible() and lamp().key==chosen,"pending selection replaced")
-        assert(u.slotOf[u.sel].top==partialTop and u.vscroll==partialScroll,"row moved before publication")
-    elseif not c.BookFinding() then
-        assert(chosen and not u.bar:IsVisible() and lamp().key==chosen,"lost selection at publication")
+    if #u.stops>0 then
+        assert(not u.model.waiting and not c.BookFinding() and not u.status:IsVisible(),"rows shown while the list waits")
         ready=i;break
     end
 end
-assert(pending and ready and chrome()==initialChrome)
+assert(ready and chrome()==initialChrome)
 local function walk(mode,heading)
     c.BookMode(mode)
     -- Expected order comes from the section's contents, not cursor/scroll state or stop indices.
@@ -125,7 +118,7 @@ local function walk(mode,heading)
 end
 local nearby=walk(1,"Farther")
 for i,m in ipairs(c.BookModes) do
-    if m.set=="todo" and m.filter=="all" then return pending,ready,nearby,walk(i,"Never killed") end
+    if m.set=="todo" and m.filter=="all" then return ready,nearby,walk(i,"Never killed") end
 end
 error("missing To do")
 """)
@@ -133,5 +126,5 @@ error("missing To do")
 
 if __name__ == "__main__":
     for h in (300, 100, 200):
-        partial, ready, nearby, todo = run(h)
-        print(f"Viewport {h}: {nearby} Nearby + {todo} To do destinations both ways; pending rows at {partial}, ready at {ready}; Cross, Back and redraw passed.")
+        ready, nearby, todo = run(h)
+        print(f"Viewport {h}: {nearby} Nearby + {todo} To do destinations both ways; rows shown once known, at {ready}; Cross, Back and redraw passed.")

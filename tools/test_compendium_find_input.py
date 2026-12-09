@@ -96,7 +96,7 @@ for i=1,6000 do
     if row("item:159") and fx.query=="claimed cloth" then break end
     pending("claimed cloth")
     assert(not row("item:159"),"published a hit for the wrong query")
-    if u.homeBar:IsVisible() then waited=waited+1 end
+    if u.status:IsVisible() then waited=waited+1 end
     tick()
 end
 assert(waited>0 and row("item:159") and fx.query=="claimed cloth","cold hit never published")

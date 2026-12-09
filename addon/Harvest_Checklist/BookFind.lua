@@ -52,6 +52,8 @@ local touched = {}
 local function keyOf(e) return (e.npc and "npc:" .. e.npc) or "object:" .. e.object end
 -- Find: the search's index (Find.lua), kept in the background from login, and the door's state
 -- (its functions are below the row rules)
+-- the wait (L.W) and the readers (L.R): below, with the places' reader
+local L = { W = { awaited = {} }, R = {} }
 local FX = { ix = C.Find.New(), dirty = {}, q = {}, qh = 1, qt = 0, built = false, waitItem = {}, waitQuest = {},
 	query = "", hits = {}, n = 0, want = "", top = {} }
 -- Where entry e stands on map: T.Places' answer for a creature, its spots (B.ObjectSpots) for an
@@ -65,15 +67,33 @@ local FX = { ix = C.Find.New(), dirty = {}, q = {}, qh = 1, qt = 0, built = fals
 -- "finding" for the rest of the session, the critique's fourth round).
 local places, stale = {}, {} -- npc:map -> prepared answer (false: none); dirty answers
 local heats = {} -- npc:map -> T.Occupancy's answer as last made (false: none), shown while it is made again
--- The queue: two counters, head and tail (never a length asked of a table with holes: Lua 5.1's
--- # of one emptied from its head can be 0, which dropped what was left, the critique's third
--- round). queued[key] is cleared in the one place an entry leaves it.
-local queue, qHead, qTail, queued = {}, 1, 0, {}
-local function enqueue(e, map, key)
-	if queued[key] then return end
-	queued[key] = true
-	qTail = qTail + 1
-	queue[qTail] = { e = e, map = map, key = key }
+-- The queue of places never solved, in tiers each emptied before the next (the player, 2026-12-09: "the
+-- whole app is lazy loaded but prefetched"): SHOWN, what the page shown asked for (placeOf); NEXT, the
+-- likely next, the things of the map the player is on (Nearby, To do and Home's tiles are of it), asked
+-- as they come to it; REST, the rest of the book, swept in once the others are empty. Each tier is two
+-- counters, head and tail (never a length asked of a table with holes: Lua 5.1's # of one emptied from
+-- its head can be 0, which dropped what was left, the critique's third round). queued[key] is the best
+-- tier a key waits in: asked in a better one it is queued there too, and passed over where it was.
+local job -- the place being solved: { q = { e, map, key, tier }, co }
+local SHOWN, NEXT, REST = 1, 2, 3
+local tiers = { { h = 1, t = 0 }, { h = 1, t = 0 }, { h = 1, t = 0 } }
+local queued = {}
+local function enqueue(e, map, key, tier, kind)
+	local was = queued[key]
+	if was and was <= tier then return end
+	queued[key] = tier
+	local l = tiers[tier]
+	l.t = l.t + 1
+	l[l.t] = { e = e, map = map, key = key, tier = tier, kind = kind }
+end
+-- whether a tier and every one before it are empty, the place in hand solved
+local function drained(tier)
+	if job then return false end
+	for i = 1, tier do
+		local l = tiers[i]
+		if l.h <= l.t then return false end
+	end
+	return true
 end
 
 -- A record redraws the list only when what a row of it would say changed (the critique's fifth
@@ -139,7 +159,7 @@ C.ZoneOfRecord = FX.zoneOf
 -- WC.Background's made frames of 10.8 ms, tools/load_all.py, 2026-12-05): sliceEnd is its stop,
 -- set as the Compendium's job begins (UI.work, below). A place's staleness is taken as its job
 -- starts, so a record during the job marks it stale again.
-local job          -- { q = { e, map, key }, co }
+C.LoadLog.solves = {} -- tier -> { n solved, ms }, most = { key, ms }: the places' cost (work, below)
 local sliceEnd = 0
 bs.frameNo = 0 -- the slice's stop; the Compendium job's turns, counted
 local function spent() return debugprofilestop() >= sliceEnd end
@@ -195,28 +215,44 @@ local function work(nextItem)
 			local q = nextItem()
 			if not q then return any end
 			local m = C.Map(q.map)
-			if m then
+			if m and q.kind then
+				-- a place made from points (bs.atOnce), paced as a creature's
+				job = { q = q, phase = q.kind }
+				job.co = coroutine.create(function() bs.atOnce[q.kind].make(q.e, q.map, m, pace) end)
+			elseif m then
 				stale[q.key] = nil
-				job = { q = q, co = coroutine.create(function()
+				job = { q = q, phase = "solve" }
+				job.co = coroutine.create(function()
 					local p = T.Places(C.Facts(), q.map, m, q.e.npc, pace)
 					-- a mover's re-solve keeps the tiers shown until its own are made (UI.tiersFor): a
 					-- new place without them blanked the blue ground at every edge while farming
 					-- (Stonelash Flayer, 2026-12-09)
 					local was = places[q.key]
 					if was and was.moved and p.moved and was.sure ~= nil then p.sure, p.weak = was.sure, was.weak end
+					job.phase = "prepare"
 					return prepare(p, pace)
-				end) }
+				end)
 			elseif places[q.key] == nil then
 				places[q.key] = false
 			end
 		end
 		if job then
+			local t0 = debugprofilestop()
 			local ok, p = coroutine.resume(job.co)
+			-- what the places cost, by tier, and the longest turn of one (C.LoadLog, for a look through the strip)
+			local ms, cost = debugprofilestop() - t0, C.LoadLog.solves
+			local t = cost[job.q.tier or 0] or { n = 0, ms = 0 }
+			cost[job.q.tier or 0], t.ms = t, t.ms + ms
+			cost[job.phase] = (cost[job.phase] or 0) + ms
+			if coroutine.status(job.co) == "dead" then t.n = t.n + 1 end
+			if ms > (cost.most and cost.most.ms or 0) then cost.most = { key = job.q.key, ms = ms } end
 			if not ok then
 				job = nil
 				geterrorhandler()(p)
 			elseif coroutine.status(job.co) == "dead" then
-				if store(job.q, p) then
+				if job.q.kind then
+					changed[keyOf(job.q.e)], touched[keyOf(job.q.e)], any = true, true, true
+				elseif store(job.q, p) then
 					any = true
 				end
 				job = nil
@@ -379,6 +415,7 @@ do
 		if previous and subscriptions[previous.entry] ~= previous then return end
 		local existing = (kind == "npc" and book.npcs or book.objects)[id]
 		local e = B.Claim(book,kind,id,view)
+		FX.file(e)
 		local old = subscriptions[e]
 		if old then
 			for key,d in pairs(old.deps) do
@@ -487,7 +524,7 @@ function FX.cellMiddle(cell) return { x = (cell.x0 + cell.x1) / 2, y = (cell.y0 
 -- zone shown, the one left), the rest let go (made again when asked: every map browsed kept its
 -- every unseen creature's, 33 MB once the replay had pushed every zone, 2026-12-05)
 FX.claimPlaces, FX.claimMaps, FX.CLAIM_MAPS = {}, {}, 4
-function FX.claimPlace(e, map, m)
+function FX.claimPlace(e, map, m, pace)
 	local maps = FX.claimMaps
 	if maps[1] ~= map then
 		for i = #maps, 1, -1 do
@@ -518,7 +555,7 @@ function FX.claimPlace(e, map, m)
 	local died = c and c.died and c.died[map]
 	local cells = c and c.drops and c.drops.cells[map]
 	if at then
-		place = { spots = B.ObjectSpots(yd(at), T.WINDOW), areas = {}, claimed = true }
+		place = { spots = B.ObjectSpots(yd(at), T.WINDOW, pace), areas = {}, claimed = true }
 	elseif e.unseen and (died or cells) then
 		local pts = yd(died or {})
 		local shapes = { G.Discs(pts, FX.DIED) }
@@ -527,7 +564,7 @@ function FX.claimPlace(e, map, m)
 			local mid = FX.cellMiddle(cell)
 			pts[#pts + 1] = { x = mid.x / 1000 * m.w, y = mid.y / 1000 * m.h }
 		end
-		local u = #shapes > 1 and G.Union(shapes) or shapes[1]
+		local u = #shapes > 1 and G.Union(shapes, pace) or shapes[1]
 		-- its ground is drawn as where its killers stood and its cells' middles (faint dots: their
 		-- records' facts), never a shape traced round the discs (an edge and an inside of a hundred
 		-- discs made each frame of the map's ease 15 ms on the real journal, 3 ms without); the shape
@@ -540,41 +577,69 @@ function FX.claimPlace(e, map, m)
 	kept[key] = place
 	return place or nil
 end
+-- The places made from points, never in a draw (Home's first draw made every one of its map's at
+-- once, a frame of 39 ms, tools/load_all.py, 2026-12-09): asked, one not made is queued as a
+-- creature's is (placeOf says it is pending) and made in the solver's slices (work). Each kind:
+-- have(e, map), its place (false: none), nil while not made; make(e, map, m, pace) makes it. An object's own spots (made
+-- again when its points there grew), and where other players' records put a thing (FX.claimPlace,
+-- its maps' few kept).
+local atOnce = {
+	object = {
+		have = function(e, map)
+			local was = objectSpots[e.object .. ":" .. map]
+			if was and was.n == #e.points[map] then return was.place end
+		end,
+		make = function(e, map, m, paced)
+			local pts = e.points[map]
+			local yd = {}
+			for i, p in ipairs(pts) do yd[i] = { x = p.x / 1000 * m.w, y = p.y / 1000 * m.h } end
+			objectSpots[e.object .. ":" .. map] = { n = #pts, place = { spots = B.ObjectSpots(yd, T.WINDOW, paced), areas = {} } }
+		end,
+	},
+	claim = {
+		have = function(e, map)
+			local kept = FX.claimPlaces[map]
+			local was = kept and kept[keyOf(e) .. (e.unseen and "" or ":seen")]
+			-- asked of the kept: its map the latest asked of (FX.claimPlace keeps the last few)
+			if was ~= nil then FX.claimPlace(e, map, C.Map(map)) end
+			return was
+		end,
+		make = function(e, map, m, paced) FX.claimPlace(e, map, m, paced) end,
+	},
+}
+bs.atOnce = atOnce
+-- (waited: the page shown waits on it, L.W.awaited)
+local function made(kind, e, map, waited)
+	local key = kind .. ":" .. keyOf(e) .. ":" .. map
+	if waited then L.W.awaited[key] = true end
+	local got = atOnce[kind].have(e, map)
+	if got ~= nil then return got or nil end
+	enqueue(e, map, key, SHOWN, kind)
+	return nil, true
+end
 -- a seen thing's place p on map, else where others opened its window there (FX.claimPlace) when p
--- holds no spot
-function FX.orClaimed(e, map, m, p)
+-- holds no spot (p meanwhile: never waited on, its row's words come when it is made)
+function FX.orClaimed(e, map, p)
 	if p and #p.spots > 0 then return p end
-	return FX.claimPlace(e, map, m) or p
+	return made("claim", e, map) or p
 end
 local function placeOf(e, map)
 	local m = map and C.Map(map)
 	if not m then return nil end
-	if e.unseen then return FX.claimPlace(e, map, m) end
-	if e.object then
-		local pts = e.points[map]
-		if not pts then return FX.claimPlace(e, map, m) end
-		local key = e.object .. ":" .. map
-		local was = objectSpots[key]
-		if was and was.n == #pts then return was.place end
-		local yd = {}
-		for i, p in ipairs(pts) do yd[i] = { x = p.x / 1000 * m.w, y = p.y / 1000 * m.h } end
-		local place = { spots = B.ObjectSpots(yd, T.WINDOW), areas = {} }
-		objectSpots[key] = { n = #pts, place = place }
-		return place
-	end
+	if e.unseen or (e.object and not e.points[map]) then return made("claim", e, map, true) end
+	if e.object then return made("object", e, map, true) end
 	local key = e.npc .. ":" .. map
 	local p = places[key]
+	-- every place the page shown asks for, found or not: its wait's share is of all of them
+	L.W.awaited[key] = true
 	if p == nil then
-		enqueue(e, map, key)
+		enqueue(e, map, key, SHOWN)
 		return nil, true
 	elseif stale[key] then
+		-- found before, and a record of it since: the old place answers while it is found again
 		restale[key] = { e = e, map = map, key = key }
-		return FX.orClaimed(e, map, m, p or nil), false, true
-	elseif job and job.q.key == key then
-		-- being solved again (its staleness taken as the job began): the old place answers, not current
-		return FX.orClaimed(e, map, m, p or nil), false, true
 	end
-	return FX.orClaimed(e, map, m, p or nil)
+	return FX.orClaimed(e, map, p or nil)
 end
 -- the stale places asked for, a slice of solving (once a draw: resolveWanted, which the background's
 -- next turn takes); true when one finished
@@ -588,17 +653,23 @@ local function resolve()
 		return nil
 	end)
 end
--- the queue of places never solved, a slice of solving a frame; true when one finished
+-- the queue of places never solved, best tier first, a slice of solving a frame; true when one finished
 local function solve()
 	return work(function()
-		while qHead <= qTail do
-			local q = queue[qHead]
-			queue[qHead] = nil
-			qHead = qHead + 1
-			queued[q.key] = nil
-			if places[q.key] == nil then return q end
+		for _, l in ipairs(tiers) do
+			while l.h <= l.t do
+				local q = l[l.h]
+				l[l.h] = nil
+				l.h = l.h + 1
+				if queued[q.key] == q.tier then
+					queued[q.key] = nil
+					if q.kind then
+						if bs.atOnce[q.kind].have(q.e, q.map) == nil then return q end
+					elseif places[q.key] == nil then return q end
+				end
+			end
+			l.h, l.t = 1, 0
 		end
-		queue, qHead, qTail = {}, 1, 0
 		return nil
 	end)
 end
@@ -664,20 +735,26 @@ C.OnRecord(function(rec, time, character)
 end, B.RECORD_KINDS)
 
 -- The wait (the player, 2026-12-04: "the loading process providing no feedback hurts"; then "why
--- is there both 'reading the marketplace' and 'finding where things stand'?"): one owner of what is
--- still arriving. Every background reader the page can wait on is registered here once (L.reader:
--- its words, whether the place shown waits on it, how far it is), and the page says ONE status from
--- them: the words of every reader it waits on, in this order, over one bar of how far the first of
--- them is (its own share, never going back while it leads). Never blocking: a list
--- shows what has arrived, the status its last line; a list with nothing yet, the bar alone. The
--- readers: the journal (its bytes read of the whole, Checklist's reader), the search's index
--- (entries indexed of those queued, while the search is shown), the places (found of those the
--- list shown asked for: L.W.awaited), the market (MK's, below). C.LoadLog.waits keeps the last 20
--- waits (what, when, how long), for a look through the strip.
-local L = { W = { awaited = {} }, R = {} }
+-- is there both 'reading the marketplace' and 'finding where things stand'?"; 2026-12-09: readiness per
+-- thing, "double loading bars that wait on multiple states" never): one owner of what is still
+-- arriving. Every background reader a page can wait on is registered here once (L.reader: its words,
+-- whether the place shown waits on it, how far it is), and the page says ONE status from them: the
+-- first in this order the place shown waits on, its words over its own bar (never going back while it
+-- leads; a reader waits only on work it can do, never on another's). The readers: the journal (its
+-- bytes read of the whole, Checklist's reader, then the checkpoint kept), other players' records
+-- (applied, of all), the travel tables, the search's index (entries indexed of those queued, while
+-- the search is asked), the places (found of those the place shown asked for, L.W.awaited), the
+-- market (MK's, BookMarket.lua). C.LoadLog.waits keeps the last 20 waits (what, when, how long), for
+-- a look through the strip.
 function L.reader(r) L.R[#L.R + 1] = r end
-L.reader({ words = "Reading your journal", pending = function() return not C.Ready() end,
+-- a place made of the book's things (every one but the Market's and a price chart)
+local function ofBook(ent) return not (ent.place.set == "market" or ent.place.kind == "chart") end
+L.reader({ words = "Reading your journal", pending = function(ent) return ofBook(ent) and not C.Ready() end,
 	progress = function() return C.ReadProgress() end })
+L.reader({ words = "Keeping your journal", pending = function(ent) return ofBook(ent) and C.Keeping() end,
+	progress = function() return C.KeepProgress() end })
+L.reader({ words = "Reading players' records", pending = function(ent) return ofBook(ent) and C.Ready() and not C.Keeping() and not FX.claimsDone end,
+	progress = function() return FX.claims.n, FX.claims.total end, work = function() return FX.claimWork() end })
 -- our own navigation's client tables (WowCompanion_Travel, load on demand): a zone's dungeon entrances
 -- and flight nodes' names wait on them; loaded as background work, out of a fight, never in a draw
 L.reader({ words = "Reading the travel tables",
@@ -687,41 +764,35 @@ L.reader({ words = "Reading the travel tables",
 		local place = nav:Top().place
 		return (place.set == "zone" or place.kind == "thing") and C.Sources.LoadTravel()
 	end })
-L.reader({ index = true, words = "Building the search", pending = function(ent) return C.Ready() and ent.place.kind == "home" and FX.asked() and (not FX.built or FX.job ~= nil) end,
-	progress = function() return FX.qh - 1, FX.qt end, work = function() FX.work() end })
-L.reader({ words = "Finding where things stand", places = true,
-	-- a place being solved, first or again: one asked for and never found, or asked for again and
-	-- not yet current
+L.reader({ index = true, words = "Building the search",
+	pending = function(ent) return ent.place.kind == "home" and FX.asked() and FX.claimsDone and not FX.built end,
+	-- (the item and recipe names' catalogue first, one step of it: its names come from an iterator of
+	-- no known length)
+	progress = function() return (FX.namesDone and 1 or 0) + FX.qh - 1, 1 + FX.qt end, work = function() FX.work() end })
+-- whether the place of a key asked (placeOf's) is found: a creature's solved, or one made at once
+local function found(k)
+	if places[k] ~= nil then return true end
+	local kind = k:match("^(%a+):")
+	if not atOnce[kind] then return false end
+	local side, id, map = k:match("^%a+:(%a+):(%d+):(%d+)$")
+	local e = side == "npc" and book.npcs[tonumber(id)] or book.objects[tonumber(id)]
+	return e ~= nil and atOnce[kind].have(e, tonumber(map)) ~= nil
+end
+L.places = { words = "Finding where things stand",
+	-- a place the place shown asked for (placeOf) and never found; one found and asked again answers
+	-- as it was meanwhile (a crowd's records keep places stale: it is never waited on)
 	pending = function()
-		if not C.Ready() then return false end
-		if job then return true end
-		for i = qHead, qTail do
-			if places[queue[i].key] == nil then return true end
-		end
-		for key in pairs(restale) do
-			if stale[key] then return true end
+		for k in pairs(L.W.awaited) do
+			if not found(k) then return true end
 		end
 		return false
 	end,
-	-- how far: of every place this wait has held (the list's asked-for places, the queue's, the stale
-	-- ones asked again, the job in hand), those solved and current. The work counted is the work
-	-- pending is true for: counting only the list's places held the bar still while the queue's were
-	-- solved (97% for seconds, the player: "progress bars freeze", 2026-12-05)
-	held = {},
-	reset = function(self) self.held = {} end,
-	progress = function(self)
-		local held = self.held
-		for k in pairs(L.W.awaited) do held[k] = true end
-		for i = qHead, qTail do
-			local q = queue[i]
-			if q and places[q.key] == nil then held[q.key] = true end
-		end
-		for k in pairs(restale) do if stale[k] then held[k] = true end end
-		if job then held[job.q.key] = true end
+	-- how far: of every place this wait has asked for, those found
+	progress = function()
 		local n, d = 0, 0
-		for k in pairs(held) do
+		for k in pairs(L.W.awaited) do
 			n = n + 1
-			if places[k] ~= nil and not stale[k] and not (job and job.q.key == k) then d = d + 1 end
+			if found(k) then d = d + 1 end
 		end
 		return d, n
 	end,
@@ -729,36 +800,43 @@ L.reader({ words = "Finding where things stand", places = true,
 		local got = solve()
 		if C.BookFinding() then got = resolve() or got end
 		return got
-	end })
--- a wait ends: nothing left arriving, or the page hidden (a wait is the page's: reopened, it starts
--- anew from what is true then, never held at the last wait's share)
+	end }
+L.reader(L.places)
+-- a wait ends: nothing left arriving, the page hidden, or another place shown (a wait is the page's:
+-- shown again, it starts anew from what is true then, never held at the last wait's share)
 function L.W.reset()
-	L.W.shown, L.W.lead = nil, nil
-	for _, r in ipairs(L.R) do if r.reset then r:reset() end end
+	L.W.shown, L.W.lead, L.W.awaited = nil, nil, {}
+end
+-- the place drawn: a wait of its own when it is not the one waited for
+function L.W.at(ent)
+	if L.W.place ~= ent then
+		L.W.place = ent
+		L.W.reset()
+	end
 end
 -- the status: its words, how far (0 to 1000 of 1000), and that as words; nil with nothing arriving
 function L.W.state()
 	local ent = nav:Top()
-	local words, lead = {}, nil
+	local lead
 	for _, r in ipairs(L.R) do
 		if r.pending(ent) then
-			words[#words + 1] = #words == 0 and r.words or (r.words:sub(1, 1):lower() .. r.words:sub(2))
-			lead = lead or r
+			lead = r
+			break
 		end
 	end
-	if #words == 0 then
-		L.W.reset()
+	if not lead then
+		L.W.shown, L.W.lead, L.W.awaited = nil, nil, {}
 		return nil
 	end
-	-- the bar is the first reader's, the one its words name first: its own share, never back while it
-	-- leads; a new leader starts from its own share. (The readers' shares averaged held the bar
-	-- still: a reader done left the average, the rest's share fell under what was shown, and "never
-	-- back" froze the bar until they caught up, the player's "progress bars freeze", 2026-12-05.)
+	-- the bar is the leader's own share, never back while it leads; a new leader is a new status,
+	-- its words and its own share. (The readers' shares averaged held the bar still: a reader done
+	-- left the average, the rest's share fell under what was shown, and "never back" froze the bar
+	-- until they caught up, the player's "progress bars freeze", 2026-12-05.)
 	local d, t = lead.progress(lead)
 	local f = (d and t and t > 0) and math.max(0, math.min(1, d / t)) or 0
 	if L.W.lead == lead then f = math.max(f, L.W.shown or 0) end
 	L.W.lead, L.W.shown = lead, f
-	return table.concat(words, ", "), math.floor(f * 1000), 1000, ("%d%%"):format(math.floor(f * 100))
+	return lead.words, math.floor(f * 1000), 1000, ("%d%%"):format(math.floor(f * 100))
 end
 C.BookWait = L.W.state
 C.BookReaders = L.R -- the window test holds readers back to finish them in every order
@@ -768,7 +846,7 @@ function L.W.log(on)
 		L.W.began = { reason = (L.W.state()), list = nav:Top().place.id, began = GetTime() }
 	elseif not on and L.W.began then
 		local w = L.W.began
-		w.ended, L.W.began, L.W.awaited = GetTime(), nil, {}
+		w.ended, L.W.began = GetTime(), nil
 		local log = C.LoadLog.waits
 		log[#log + 1] = w
 		if #log > 20 then table.remove(log, 1) end
@@ -1083,8 +1161,22 @@ function FX.entryOf(key)
 	if side == "object" then return book.objects[id] end
 end
 
+-- The book's entries by the maps they hold (Home's counts and a map's list walk a map's things, never the
+-- whole book: Home's draw walked every entry, 10 ms, tools/load_all.py, 2026-12-09), and how many entries
+-- there are. Filed as they are marked (every record's entry, every entry of a restored book: the claims'
+-- reader) and as a claim is applied; a map an entry left stays filed (its readers ask e.maps).
+FX.byMap, FX.filed, FX.entries = {}, {}, 0
+function FX.file(e)
+	if not FX.filed[e] then FX.filed[e], FX.entries = true, FX.entries + 1 end
+	for m in pairs(e.maps) do
+		local on = FX.byMap[m]
+		if not on then on = {} FX.byMap[m] = on end
+		on[e] = true
+	end
+end
 -- entry e to be indexed again, in the background (and its answers to the needs asked again)
 function FX.mark(e)
+	FX.file(e)
 	FX.nearestMemo = nil
 	FX.ans[e] = false -- a stale membership is refreshed before any read
 	local key = keyOf(e)
@@ -1105,30 +1197,18 @@ function C.NpcChanged(id)
 	end
 end
 -- The book kept by the journal's checkpoint (Checkpoint.lua), written and restored before any claim is
--- applied (FX.work applies them all after the read, none while it is written); restored, every entry is
--- indexed again, marked a slice at a time (the player's 25,000 in one go were a frame of 14 ms,
--- tools/load_all.py, 2026-12-09), from a list made first (records go on adding entries meanwhile)
+-- applied (FX.claimWork applies them all after the read, none while it is written, and marks every
+-- entry first)
 C.Kept("book", function() return book end, function(b)
 	book, bs.book = b, b
-	FX.ans, FX.nearestMemo = {}, nil
-	local all = {}
-	for _, set in ipairs({ book.npcs, book.objects }) do for _, e in pairs(set) do all[#all + 1] = e end end
-	local i = 0
-	WC.Background(function(stop)
-		while i < #all do
-			i = i + 1
-			FX.mark(all[i])
-			if debugprofilestop() >= stop then return false end
-		end
-		return true
-	end)
+	FX.ans, FX.nearestMemo, FX.byMap, FX.filed, FX.entries = {}, nil, {}, {}, 0
 end)
 function T.PlaceDirty(id, map)
 	local key = id .. ":" .. map
 	if job and job.q.key == key then
 		local q = job.q
 		job = nil
-		if places[key] == nil then enqueue(q.e, map, key) end
+		if places[key] == nil then enqueue(q.e, map, key, q.tier) end
 	end
 	if places[key] ~= nil then
 		stale[key] = true
@@ -1212,44 +1292,74 @@ function FX.searchable(e)
 	return k and not (e.unseen and (k == "creature" or k == "object"))
 end
 FX.CLAIM_KINDS = { "npc", "object" }
-function FX.work()
-	if not C.Ready() then return end
-	-- other players' claims (Claims.lua) beside the book's entries, a slice a frame: every creature
-	-- and object a source knows, an entry made unseen for one Harvest never recorded, each marked for
-	-- the index (every entry a record made was marked by its record), a kind's IDs listed in a frame
-	-- of their own (both kinds' at once as pairs, with every entry marked again after, were frames of
-	-- 9 and 18 ms as the journal read ended, tools/load_all.py, 2026-12-05)
-	if not FX.claimsDone then
-		if C.Keeping() then return end -- the journal's checkpoint is being written: the book holds still
-		local start = debugprofilestop()
-		local kinds = FX.CLAIM_KINDS
-		FX.claimKind = FX.claimKind or 1
-		local kind = kinds[FX.claimKind]
-		if not FX.claimIds then
-			FX.claimIds, FX.claimAt = C.Claims.Ids(kind), 1
-			C.LoadLog.claimsMS = (C.LoadLog.claimsMS or 0) + debugprofilestop() - start
-			return
+-- Other players' claims (Claims.lua) beside the book's entries, a slice a frame: every creature and
+-- object a source knows, an entry made unseen for one Harvest never recorded, each marked for the index
+-- (every entry a record made was marked by its record), a kind's IDs listed in a frame of their own
+-- (both kinds' at once as pairs, with every entry marked again after, were frames of 9 and 18 ms as the
+-- journal read ended, tools/load_all.py, 2026-12-05). The book's entries come first, listed in a frame
+-- and then marked for the index with what needs each answers (FX.answersOf), a slice at a time (the
+-- player's 25,000 marked in one go were a frame of 14 ms, 2026-12-09; their answers asked by Home's
+-- first draw one of 100 ms): a checkpoint's restored book was never marked by its records. Each claim
+-- applied has its answers made too. Never while the journal's checkpoint is written (the book holds
+-- still). FX.claims: the entries listed and the next, the kinds' IDs listed, the kind and ID in hand,
+-- and how many of all are done (the claims' reader's bar). True once all are.
+FX.claims = { lists = {}, mi = 0, kind = 1, at = 1, n = 0, total = 0 }
+function FX.claimWork()
+	if FX.claimsDone then return false end
+	if not C.Ready() or C.Keeping() then return false end
+	local c, start = FX.claims, debugprofilestop()
+	if not c.marks then
+		c.marks = {}
+		for _, set in ipairs({ book.npcs, book.objects }) do for _, e in pairs(set) do c.marks[#c.marks + 1] = e end end
+		c.total = c.total + #c.marks
+	elseif #c.lists < #FX.CLAIM_KINDS then
+		local ids = C.Claims.Ids(FX.CLAIM_KINDS[#c.lists + 1])
+		c.lists[#c.lists + 1], c.total = ids, c.total + #ids
+	elseif c.mi < #c.marks then
+		-- (one at least a call, however little of the slice is left: each call goes on)
+		repeat
+			c.mi, c.n = c.mi + 1, c.n + 1
+			local e = c.marks[c.mi]
+			FX.mark(e)
+			FX.answersOf(e)
+		until c.mi >= #c.marks or spent()
+		if c.mi >= #c.marks then c.marks = {} end
+	else
+		repeat
+			local ids, kind = c.lists[c.kind], FX.CLAIM_KINDS[c.kind]
+			if c.at > #ids then
+				c.kind, c.at = c.kind + 1, 1
+			else
+				local id = ids[c.at]
+				c.at, c.n = c.at + 1, c.n + 1
+				local claim = (kind == "npc" and C.Claims.Npc or C.Claims.Object)(id)
+				local e = claim and FX.applyClaim(kind, id, claim)
+				if e and FX.ans[e] == false then FX.answersOf(e) end
+			end
+		until c.kind > #c.lists or spent()
+		if c.kind > #c.lists then
+			FX.claimsDone, c.lists = true, {}
+			bs.listDirty = true
 		end
-		local ids = FX.claimIds
-		while FX.claimAt <= #ids and not spent() do
-			local id = ids[FX.claimAt]
-			FX.claimAt = FX.claimAt + 1
-			local claim = kind == "npc" and C.Claims.Npc or C.Claims.Object
-			local c = claim(id)
-			if c then FX.applyClaim(kind,id,c) end
-		end
-		C.LoadLog.claimsMS = (C.LoadLog.claimsMS or 0) + debugprofilestop() - start
-		if FX.claimAt <= #ids then return end
-		FX.claimIds = nil
-		FX.claimKind = FX.claimKind + 1
-		if FX.claimKind <= #kinds then return end
-		FX.claimsDone = true
-		bs.listDirty = true
 	end
-	if not FX.claimsMarked and C.LoadLog.pendingClaimZones == 0 then
+	C.LoadLog.claimsMS = (C.LoadLog.claimsMS or 0) + debugprofilestop() - start
+	FX.claimsPlaced()
+	return FX.claimsDone
+end
+-- whether every claim is applied and on its zone (none waiting on the game's maps, FX.retryZones)
+function FX.claimsPlaced()
+	if not FX.claimsMarked and FX.claimsDone and C.LoadLog.pendingClaimZones == 0 then
 		FX.claimsMarked = true
 		if WC.StartupMark then WC.StartupMark("Pack claims ready") end
 	end
+	return FX.claimsMarked == true
+end
+-- The index's share of the frame's slice: the item and recipe names' catalogue, then the entries
+-- marked, one at a time, until the slice is spent; built once every entry was indexed after the
+-- claims were applied.
+function FX.work()
+	if not FX.claimsDone then return end
+	FX.claimsPlaced()
 	if not FX.namesDone then
 		FX.namesJob = FX.namesJob or coroutine.wrap(function()
 			return C.Find.Catalogue(C.Claims.ItemIds(pace), C.Recipes, C.Sources.ItemNames(), pace)
@@ -1279,6 +1389,7 @@ function FX.work()
 	if FX.qh > FX.qt then
 		FX.q, FX.qh, FX.qt = {}, 1, 0
 		FX.built = true
+		if WC.StartupMark then WC.StartupMark("Search index built") end
 		if FX.refreshQuery then
 			FX.refreshQuery = nil
 			local text = FX.want or FX.query
@@ -1428,7 +1539,7 @@ end
 -- Shared state & pure helpers exposed on C.BookState for BookMarket, BookModels, BookMap, BookGuide, BookTab
 bs.book, bs.places, bs.stale, bs.heats = book, places, stale, heats
 bs.changed, bs.touched = changed, touched
-bs.queue, bs.queued, bs.rowSaid, bs.restale, bs.zoneAt, bs.objectSpots = queue, queued, rowSaid, restale, zoneAt, objectSpots
+bs.tiers, bs.queued, bs.rowSaid, bs.restale, bs.zoneAt, bs.objectSpots = tiers, queued, rowSaid, restale, zoneAt, objectSpots
 bs.askedItems, bs.askedQuests = askedItems, askedQuests
 bs.FX, bs.P, bs.L, bs.nav = FX, P, L, nav
 bs.keyOf, bs.placeOf, bs.spent, bs.pace, bs.prepare = keyOf, placeOf, spent, pace, prepare
@@ -1446,51 +1557,92 @@ C.BookFind = FX
 C.BookDuring = FX.during
 
 -- The Compendium's background work, one job of WC.Background's (its slice the frame's one budget,
--- out of a fight): while the page is shown, its readers, layers and heat map (UI.pageWork, set as
--- the page is built); while it is hidden, ready before the first look (the player, 2026-12-04):
--- once the journal is read, the places of the creatures seen on the player's map are solved, and
--- again for a map the player comes to, and the search's index built. It sleeps while nothing is
--- left; C.BookWork() wakes it.
+-- out of a fight), lazy but prefetched (the player, 2026-12-09): what the page shown waits on first,
+-- then what is likely next, then the rest. The places of the map the player comes to are queued as
+-- likely next (Nearby, To do and Home's tiles are of it), and once the places shown and likely next
+-- are found the rest of the book's are swept in, a slice of entries a turn. While the page is shown,
+-- its readers, layers and heat map (UI.pageWork, set as the page is built: the readers it waits on
+-- first); while it is hidden, other players' records (every list holds them), the likely next places
+-- and the search's index in turn, then the rest's places, ready before the first look (the player,
+-- 2026-12-04).
+-- It sleeps while nothing is left; C.BookWork() wakes it.
 do
 	local warmedMap
-	local function background(stop)
-		sliceEnd = stop
-		bs.frameNo = bs.frameNo + 1
-		if bs.page and bs.page:IsVisible() and bs.UI.pageWork then
-			bs.UI.pageWork()
-			return false -- shown, it works every frame the page is open
-		end
-		if not C.Ready() then return true end -- the journal's end wakes it (C.OnSeen, below)
+	local sweep -- the book's creatures listed for the rest's sweep, and the next of them
+	local function prefetch()
 		local map = player()
 		if map and map ~= warmedMap then
 			warmedMap = map
 			C.Walk(map)
 			local n = 0
-			for _, e in pairs(book.npcs) do
-				if e.maps[map] then
-					local _, pend = placeOf(e, map)
-					if pend then n = n + 1 end
+			if C.Map(map) then
+				for _, set in ipairs({ book.npcs, book.objects }) do
+					for _, e in pairs(set) do
+						if e.maps[map] then
+							local kind = (e.unseen or (e.object and not e.points[map])) and "claim" or e.object and "object" or nil
+							local key = kind and (kind .. ":" .. keyOf(e) .. ":" .. map) or (e.npc .. ":" .. map)
+							if kind or places[key] == nil then
+								enqueue(e, map, key, NEXT, kind)
+								n = n + 1
+							end
+						end
+					end
 				end
 			end
 			-- what a map's places cost to find in the background (C.LoadLog, for a look through the strip)
 			C.LoadLog.warm = { map = map, began = GetTime(), places = n, frames = 0 }
 		end
-		-- Neither search nor creature locations depend on the other. Alternate
-		-- first use of the hidden tab's slice; both keep the same deadline.
-		local indexFirst = bs.frameNo % 2 == 0
-		if indexFirst then FX.work() end
-		bs.solve()
-		if not indexFirst then FX.work() end
+		local log = C.LoadLog.warm
+		if log and not log.ended and drained(NEXT) then
+			log.ended = GetTime()
+			if WC.StartupMark then WC.StartupMark("Zone places found", log.map) end
+		end
+		-- the rest, once the places shown and likely next are found: a slice of the book's creatures
+		-- queued a turn (records go on adding entries meanwhile: what the list missed is asked when shown)
+		if not drained(NEXT) or (sweep and sweep.done) then return end
+		if not sweep then
+			sweep = { list = {}, i = 0 }
+			for _, e in pairs(book.npcs) do sweep.list[#sweep.list + 1] = e end
+			return
+		end
+		while sweep.i < #sweep.list and not spent() do
+			sweep.i = sweep.i + 1
+			local e = sweep.list[sweep.i]
+			for m in pairs(e.maps) do
+				local key = e.npc .. ":" .. m
+				if places[key] == nil and C.Map(m) then enqueue(e, m, key, REST) end
+			end
+		end
+		if sweep.i >= #sweep.list then sweep.done, sweep.list = true, nil end
+	end
+	-- whether everything is warm: other players' records on their zones, the search's index, and every
+	-- place found
+	local function warm()
+		return FX.claimsPlaced() and FX.built and sweep and sweep.done and drained(REST)
+	end
+	local function background(stop)
+		sliceEnd = stop
+		bs.frameNo = bs.frameNo + 1
+		if C.Ready() then prefetch() end
+		if bs.page and bs.page:IsVisible() and bs.UI.pageWork then
+			bs.UI.pageWork()
+			return false -- shown, it works every frame the page is open
+		end
+		if not C.Ready() then return true end -- the journal's end wakes it (C.OnSeen, below)
 		local log = C.LoadLog.warm
 		if log and not log.ended then log.frames = log.frames + 1 end
-		-- Empty queues between claim/item/recipe phases are not a finished index.
-		if FX.built and not job and qHead > qTail and FX.qh > FX.qt then
-			if log and not log.ended then
-				if C.LoadLog.pendingClaimZones == 0 then
-					log.ended = GetTime()
-					if WC.StartupMark then WC.StartupMark("Map and index warm", log.map) end
-				elseif WC.StartupMark then WC.StartupMark("Map/index awaiting zone data", C.LoadLog.pendingClaimZones) end
-			end
+		FX.claimWork()
+		-- the likely next places and the search's index take the slice's first use in turn (neither
+		-- starves the other: the player may look at either first); the rest's places after the index
+		if drained(NEXT) or bs.frameNo % 2 == 0 then FX.work() end
+		bs.solve()
+		FX.work()
+		if warm() then
+			if WC.StartupMark then WC.StartupMark("Compendium warm") end
+			return true
+		end
+		if FX.claimsDone and C.LoadLog.pendingClaimZones > 0 and FX.built and drained(REST) and sweep and sweep.done then
+			if WC.StartupMark then WC.StartupMark("Compendium awaiting zone data", C.LoadLog.pendingClaimZones) end
 			return true
 		end
 		return false
@@ -1516,7 +1668,7 @@ end
 
 -- What the tab keeps for the session, by name (a memory probe through the strip walks it)
 function C.BookStores()
-	return { book = bs.book, places = bs.places, stale = bs.stale, heats = bs.heats, queue = bs.queue, queued = bs.queued,
+	return { book = bs.book, places = bs.places, stale = bs.stale, heats = bs.heats, tiers = bs.tiers, queued = bs.queued,
 		rowSaid = bs.rowSaid, restale = bs.restale, zoneAt = bs.zoneAt, objectSpots = bs.objectSpots, market = bs.MK,
 		fogs = bs.fogs, pins = bs.pins, shadows = bs.shadows, laid = bs.laid, find = bs.FX, ui = bs.UI, ease = bs.E,
 		loading = bs.L, changed = bs.changed, touched = bs.touched, askedItems = bs.askedItems, askedQuests = bs.askedQuests,
