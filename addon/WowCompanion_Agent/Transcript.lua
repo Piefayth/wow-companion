@@ -232,11 +232,11 @@ local function linkButton(t)
 			GameTooltip:Show()
 		end)
 		b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-		-- a right click opens the link's own menu, as the window's menu does from its list
+		-- Right click anywhere in the transcript opens the conversation menu.
 		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 		b:SetScript("OnClick", function(self, button)
 			if not self.link then return end
-			if button == "RightButton" then return linkMenu(self) end
+			if button == "RightButton" then return WC.Window.Menu() end
 			if self.kind == "item" then WowCompanion_ShowItem(self.link) end
 		end)
 		WC.MarkIgnored(b)
@@ -337,19 +337,6 @@ local function showCopy(text)
 	copyBox:HighlightText()
 end
 
-local function turnAtCursor(t)
-	local _, cy = GetCursorPosition()
-	cy = cy / t.scroll:GetEffectiveScale()
-	for _, row in ipairs(t.rows) do
-		if row.turn and row.raw then
-			local top, bottom = row.turn:GetTop(), row.turn:GetBottom()
-			if top and bottom and cy <= top and cy >= bottom then
-				return row
-			end
-		end
-	end
-end
-
 local function lastMessage(t)
 	if not t or not t.rows then return nil end
 	for i = #t.rows, 1, -1 do
@@ -369,16 +356,7 @@ local function newTranscript(parent)
 		pool = { text = {}, band = {}, turn = {}, divider = {}, link = {}, quote = {}, rule = {}, pic = {} } }, Transcript)
 	scroll:EnableMouse(true)
 	scroll:SetScript("OnMouseUp", function(_, button)
-		if button ~= "RightButton" then return end
-		local row = turnAtCursor(t)
-		if not row or not row.raw or #row.raw == 0 then
-			local well = WC.Companion and WC.Companion.window and WC.Companion.window().chatWell
-			local fn = well and well:GetScript("OnMouseUp")
-			if fn then fn(well, button) end
-			return
-		end
-		local text = table.concat(row.raw, "\n")
-		WC.ConvMenu.Show({ { "Copy message", function() showCopy(text) end } }, WC.Companion.window().chatWell)
+		if button == "RightButton" and WC.Mouse() then WC.Window.Menu() end
 	end)
 	scroll:EnableMouseWheel(true)
 	scroll:SetScript("OnMouseWheel", function(self, delta)

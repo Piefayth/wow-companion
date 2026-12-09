@@ -16,7 +16,6 @@
 --   pad.prompts()                  the legend's { { key, words, hold }, ... } for the page's own
 --                                  keys; `cant` on one whose press cannot act now (its words
 --                                  why, dim)
-
 --   pad.circle                     circle, while the page sets it (a mode of the page's
 --                                  to leave); unset, circle is Blizzard's close
 --   pad.cross                      cross, while the page sets it (a page that is one stop for
@@ -27,8 +26,8 @@
 -- With the keyboard and mouse (WC.Mouse()) no key is bound and no pad key is said:
 -- the tabs, the views and the rows are clicked, each page's own verbs are its
 -- buttons (a tool page's: ToolMouse.lua), the chat scrolled with the wheel, a right
--- click on the chat is triangle (WC.Window.Menu); the window's foot holds only the
--- companion's offered press (below). Tab stays the game's.
+-- click on the chat is triangle (WC.Window.Menu); the Chat foot holds the
+-- offered press (Offer.lua). Tab stays the game's.
 
 local SCROLL_SPEED, SCROLL_TAP = 700, 24 -- pixels a second held, and at the press
 local MOVE_WAIT, MOVE_EVERY = 0.3, 0.05 -- a held move: seconds to its first repeat, then between
@@ -402,47 +401,3 @@ end
 
 -- a page's right click (a list's row, Style.List's onMenu): triangle, as the window opens it
 WC.Module("WindowMenu"):On("PAGE_MENU", function() WC.Window.Menu() end)
-
--- The foot: with the keyboard and mouse the companion's offered press (Offer.lua: the one press of
--- the window's that no page holds) is a button hanging under the window (Window.lua's Foot), clicking
--- what its key clicks. The offer's button is a secure macro button, and a macro's /click of a macro
--- button runs nothing (measured 2026-12-06: "the button just hangs on release"), so this button runs
--- that macro itself: as its own click begins it runs the offer button's PreClick and takes its text,
--- and its PostClick after, on the up edge the offer acts on. Made at load (a secure frame, and never a
--- frame made with a parent once the window is built); set out of a fight.
-local press = CreateFrame("Button", "WCFootPress1", UIParent, "SecureActionButtonTemplate")
-press:Hide()
-press:SetAttribute("type", "macro")
-press:SetAttribute("useOnKeyDown", false)
-press:RegisterForClicks("LeftButtonUp")
-press:HookScript("PreClick", function(self)
-	local t = self.target and _G[self.target]
-	if not t or InCombatLockdown() then return end
-	local pre = t:GetScript("PreClick")
-	if pre then pre(t, "LeftButton", false) end
-	self:SetAttribute("macrotext", t:GetAttribute("macrotext") or "")
-end)
-press:HookScript("PostClick", function(self)
-	local t = self.target and _G[self.target]
-	if not t or InCombatLockdown() then return end
-	local post = t:GetScript("PostClick")
-	if post then post(t, "LeftButton", false) end
-end)
--- WC.Window.FootFor(window, words) -> the foot's buttons: the offer's press, said `words` (nil: none).
--- Out of a fight only.
-function WC.Window.FootFor(window, words)
-	if not words then
-		press:Hide()
-		press.target = nil
-		return {}
-	end
-	if not press.footed then
-		WC.Style.ButtonLook(press)
-		press.footed = true
-	end
-	press.target = WC.Offer.BUTTON
-	press:SetLabel(words)
-	if press:GetParent() ~= window then press:SetParent(window) end
-	press:Show()
-	return { press }
-end
