@@ -547,10 +547,11 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             }
         }
         child.env(wow_companion_settings::SOURCE_EXE, own.home.join("wow-companion.exe"));
-        let out = child.env(OWN, "1").env("LOCALAPPDATA", &own.local).env("PATH", path).output().unwrap();
+        let out = child.env(OWN, "1").env("LOCALAPPDATA", &own.local).env("PATH", &path).output().unwrap();
         // a child that never ran says nothing at all: its exit code is the only word (the release's
         // machine, 2026-12-09: three of these tests failed there with empty output)
-        assert!(!out.stdout.is_empty() || !out.stderr.is_empty(), "the child {test} said nothing: {}", out.status);
+        assert!(!out.stdout.is_empty() || !out.stderr.is_empty(), "the child {test} said nothing: {}; its PATH {:?}, the folders left out {:?}", out.status, path,
+            std::env::var_os("PATH").map(|p| std::env::split_paths(&p).filter(|dir| !std::env::split_paths(&path).any(|kept| &kept == dir)).collect::<Vec<_>>()));
         (out, own)
     }
 
