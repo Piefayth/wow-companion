@@ -166,7 +166,7 @@ def build():
         if r["ContinentID"] in ("0", "1") and r["Name_lang"]:
             pois[int(r["ID"])] = {"c": int(r["ContinentID"]), "x": float(r["Pos_0"]), "y": float(r["Pos_1"]),
                                   "z": float(r["Pos_2"]), "name": r["Name_lang"]}
-    return {"build": gamedata.game_build(), "speed": round(speed, 2), "nodes": nodes, "flights": flights, "transports": transports, "lifts": lifts,
+    return {"build": gamedata.BUILD, "speed": round(speed, 2), "nodes": nodes, "flights": flights, "transports": transports, "lifts": lifts,
             "entrances": entrances, "pois": pois}
 
 
