@@ -1,7 +1,8 @@
 """Market's recorder of the house's messages (addon/WowCompanion_Market/HouseLog.lua; python -I
 tools/test_houselog.py, needs lupa), on test_market_scan.py's stand-in of the game with Market.lua's real
 scan: a scan sent into a throttle that drops it is kept with the throttle's word and no answer; a scan
-and a look sent and answered are kept with their answers (a look's of its own item alone); the scan is
+and a look sent and answered are kept with their answers (a look's of its own item alone, and of the
+latest send of its kind: one unanswered before it is retired, its answer none); the scan is
 read as before; a visit left open by a logout is kept; only the last visits are kept.
 """
 import os
@@ -69,6 +70,17 @@ FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
 FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
 FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
 FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+-- a look left unanswered, then the same look again, a look of another item between: the answer is the
+-- later one's, the first's none (it was credited to the first, and the one answered logged as dropped)
+CLOCKT = 220
+ah.SendSearchQuery({ itemID = 3000 }, {}, true)
+CLOCKT = 221
+ah.SendSearchQuery({ itemID = 4000 }, {}, true)
+CLOCKT = 225
+ah.SendSearchQuery({ itemID = 3000 }, {}, true)
+CLOCKT = 225.5
+FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", 3000)
+FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", 4000)
 FIRE("AUCTION_HOUSE_CLOSED")
 out.answered = WowCompanionMarketDB.houseLog[2]
 out.scanRead = M.Latest("Horde") ~= nil
@@ -108,7 +120,10 @@ def main():
     else:
         sends = a.sends.split("\n")
         want = ["#1 1.00 ReplicateItems ready | throttle: THROTTLED_SENT +0.00, THROTTLED_RESPONSE +0.20 | answer: REPLICATE_ITEM_LIST_UPDATE +0.20",
-                "#2 10.00 SendSearchQuery 2589 busy | throttle: THROTTLED_SENT +0.00, THROTTLED_RESPONSE +0.40 | answer: COMMODITY_SEARCH_RESULTS_UPDATED 2589 +0.40"]
+                "#2 10.00 SendSearchQuery 2589 busy | throttle: THROTTLED_SENT +0.00, THROTTLED_RESPONSE +0.40 | answer: COMMODITY_SEARCH_RESULTS_UPDATED 2589 +0.40",
+                "#3 20.00 SendSearchQuery 3000 busy | throttle: THROTTLED_SENT +0.00 | answer: none",
+                "#4 21.00 SendSearchQuery 4000 busy | throttle: THROTTLED_SENT +0.00 | answer: COMMODITY_SEARCH_RESULTS_UPDATED 4000 +4.50",
+                "#5 25.00 SendSearchQuery 3000 busy | throttle: THROTTLED_SENT +0.00 | answer: COMMODITY_SEARCH_RESULTS_UPDATED 3000 +0.50"]
         if sends != want:
             fails.append(f"the answered sends: {sends!r}")
         if "COMMODITY_SEARCH_RESULTS_UPDATED 2589 x3" not in a.lines:
