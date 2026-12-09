@@ -138,8 +138,15 @@ t:Hold(false)
 t:Layout()
 WC.Transcript.turnBand(t.content, "you")
 list:View(0, 300)
-list:Lay({ { name = "name 1", detail = "detail" }, { name = "name 2", detail = "detail" }, { name = "name 3", detail = "detail" } }, 0, 2, 0, false,
-	function(row, e) row:SetLines(e.name, e.detail) end)
+list:Lay({ { name = "name 1", detail = "detail" }, { name = "name 2", detail = "detail" }, { name = "name 3", detail = "detail" },
+	-- an errand's state row (Style.StateRow) and a plan's slab with its distance column
+	{ name = "an errand", state = { words = "17 left", tone = "amber", count = "3/20", away = "1,204 yd" } },
+	{ name = "a plan", slab = { stops = { "done", "next", false }, next = "Mailbox", away = "98 yd" } } }, 0, 2, 0, false,
+	function(row, e)
+		row:SetLines(e.name, e.detail)
+		row:SetState(e.state)
+		row:SetSlab(e.slab)
+	end)
 WC.Style.VineLine(WC.ChildFrame("Frame", t.content, true), "Thick", true, true, true)
 WC.Style.Button(t.content):SetLabel("Cancel newest")
 return MADE
