@@ -1492,7 +1492,7 @@ return problems, views
 # pays, the kind, the slot, the picture; the tooltip whole, its lines, a line, a line's left and right
 # words, its kind and its colour and a colour's parts; the coins' words): no read throws, no secret
 # is in the lines, and what was hidden is left out (no name: no item; no level: none said; no price:
-# no "Sells for").
+# no "Vendors for").
 HIDDEN_ITEM = r"""
 local problems = {}
 local S = WC.Style
@@ -1530,7 +1530,7 @@ local function has(lines, left)
 end
 C_TooltipInfo.GetHyperlink = function() return coloured() end
 local whole = read("nothing hidden")
-if not (whole[1] and whole[1].left == "Claimed Cloth" and tostring(whole.kind):find("Item Level 25", 1, true) and has(whole, "Sells for")
+if not (whole[1] and whole[1].left == "Claimed Cloth" and tostring(whole.kind):find("Item Level 25", 1, true) and has(whole, "Vendors for")
 	and whole.icon ~= nil) then
 	problems[#problems + 1] = "nothing hidden: the name, the level, the picture and the vendor's price are not all said"
 end
@@ -1554,7 +1554,7 @@ for i = 1, 11 do
 	-- a kind or a slot unknown: the tooltip's line saying them is no longer known to be the head's, and stays a line
 	if i ~= 1 and #lines ~= #whole - (i == 11 and 1 or 0) + ((i == 7 or i == 9) and 1 or 0) then problems[#problems + 1] = what .. (": %d lines of %d"):format(#lines, #whole) end
 	if i == 4 and tostring(lines.kind):find("Item Level", 1, true) then problems[#problems + 1] = what .. ": a level said" end
-	if i == 11 and has(lines, "Sells for") then problems[#problems + 1] = what .. ": a price said" end
+	if i == 11 and has(lines, "Vendors for") then problems[#problems + 1] = what .. ": a price said" end
 	if i == 10 and lines.icon ~= nil then problems[#problems + 1] = what .. ": a picture given" end
 end
 C_Item.GetItemInfo = function(id) return HIDDEN("Claimed Cloth"), HIDDEN("link"), HIDDEN(2), HIDDEN(25), HIDDEN(20), HIDDEN("Armor"), HIDDEN("Leather"),
@@ -1602,7 +1602,7 @@ for i = 1, n do
 end
 C_TooltipInfo.GetHyperlink = function() return coloured() end
 C_CurrencyInfo.GetCoinTextureString = function(c) return HIDDEN(coins(c)) end
-if has(read("the coins' words hidden"), "Sells for") then problems[#problems + 1] = "the coins' words hidden: a price said" end
+if has(read("the coins' words hidden"), "Vendors for") then problems[#problems + 1] = "the coins' words hidden: a price said" end
 C_Item.GetItemInfo, C_TooltipInfo.GetHyperlink, C_CurrencyInfo.GetCoinTextureString = info, tip, coins
 return problems
 """
@@ -2033,7 +2033,7 @@ else
 	local said = {}
 	for _, l in ipairs(block.tip) do said[#said + 1] = l.left:sub(1, 22) .. (l.right and ("=" .. l.right) or "") end
 	local want = "Claimed Cloth|Binds when equipped|+5 Agility|Requires Level 20|3 - 7 Damage=Speed 2.60|"
-		.. "Use: Restores 1000 hea|Equip: Improves your c|(3) Set: Increases dam|\"A cloth claimed from |Sells for=3129c"
+		.. "Use: Restores 1000 hea|Equip: Improves your c|(3) Set: Increases dam|\"A cloth claimed from |Vendors for=3129c"
 	if table.concat(said, "|") ~= want then problem("item 159's tooltip block: %s, want %s", table.concat(said, "|"), want) end
 	if block.tip.kind ~= "Item Level 25   Head   Leather" or block.tip.icon ~= 1 then
 		problem("item 159's head: %s, picture %s", tostring(block.tip.kind), tostring(block.tip.icon))
@@ -2670,7 +2670,7 @@ if not dtDrops:find("=2 of 6", 1, true) then problem("the wolf's Drops (Drop Tab
 local wolfSaid = {}
 for _, r in ipairs(M.sectionsOf("npcknown:901")[1].rows) do wolfSaid[#wolfSaid + 1] = r.note or "" end
 wolfSaid = table.concat(wolfSaid, " / ")
-if not wolfSaid:find("counted 10 corpses, 2 of them on the beta.", 1, true) then problem("the wolf's How we know of Drop Tables: %s", wolfSaid) end
+if not wolfSaid:find("counted 10 corpses, levels 10-12, 2 of them on the beta.", 1, true) then problem("the wolf's How we know of Drop Tables: %s", wolfSaid) end
 -- the wolf's page: what it drops by name while few, else one door row to their list a level down
 -- (every way's items, most often first, no rates); never a rate on the page
 local wolfDrops = section("npc:901", "Drops")

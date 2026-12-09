@@ -3029,22 +3029,28 @@ do
 	-- hand first (the shown creature's tiers, occupancy, view, open edge), else after the rest (a
 	-- reader busy every frame left the shown creature's tiers none: Bounty Hunter Kolark's page never
 	-- drew them in Orgrimmar, 2026-12-05); the shown thing's layers (UI.layWork: what is shown), then
-	-- each reader's slice (L: the one owner of what is arriving), the fog's margin, and the stale
+	-- each reader's slice (L: the one owner of what is arriving; those the shown place waits on first,
+	-- the rest after: the search's index built behind it starved Market's Most sold), the fog's margin, and the stale
 	-- places a draw asked for (resolveWanted). What it brought the page draws at its next tick: places
 	-- found patch their rows, anything else the list anew, a heat map made its preview
 	function UI.pageWork()
 		local heatFirst = bs.frameNo % 2 == 0 and bs.heatJob ~= nil
 		if heatFirst and bs.heatWork() then heated = true end
 		UI.layWork()
-		-- Rows waiting for positions get the slice before an unasked search.
-		local later
-		for _, r in ipairs(L.R) do
-			if r.index and UI.model and UI.model.needsPlaces then later = r
-			elseif r.work and r.work() then
-				if r.places then solved = true else bs.listDirty = true end
+		-- what the shown place waits on first: a reader pending for it (the places' reader is pending
+		-- on every page, its status everyone's, so it waits on the list only for rows awaiting places)
+		local top = nav:Top()
+		local function waited(r)
+			if r.places then return UI.model and UI.model.needsPlaces or false end
+			return r.pending(top) and true or false
+		end
+		for pass = 1, 2 do
+			for _, r in ipairs(L.R) do
+				if r.work and (pass == 1) == waited(r) and r.work() then
+					if r.places then solved = true else bs.listDirty = true end
+				end
 			end
 		end
-		if later then later.work() end
 		UI.fogMore()
 		if bs.resolveWanted then
 			bs.resolveWanted = false

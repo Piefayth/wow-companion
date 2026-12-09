@@ -889,9 +889,6 @@ function M.dropSourceRows(dt, prefix)
 	local src = C.Claims.DropSource()
 	if not src then return {} end
 	local out = { { key = prefix .. ":src", name = src.name, right = ("%d corpses"):format(dt.corpses), dim = true } }
-	if dt.lo then
-		out[#out + 1] = { key = prefix .. ":level", name = "Level", right = dt.hi and dt.hi ~= dt.lo and ("%d-%d"):format(dt.lo, dt.hi) or tostring(dt.lo), dim = true }
-	end
 	if dt.beta > 0 then
 		out[#out + 1] = { key = prefix .. ":beta", name = "Counted on the beta", right = ("%d of %d corpses"):format(dt.beta, dt.corpses), dim = true }
 	end
@@ -1493,11 +1490,9 @@ local function newer(a, b)
 	if b and (not a or a == true or b > a) then return b end
 	return a or true
 end
-local factsMemo, factsData = {}, nil
+local factsMemo = {}
 function M.itemFacts(id)
 	local evidence, batch = Src.ItemAvailability(id)
-	local data = WowCompanionItems and WowCompanionItems.evidence
-	if factsData ~= data then factsMemo, factsData = {}, data end
 	local f = factsMemo[id]
 	if f and f.evidence == evidence and f.batch == batch then return f end
 	f = { evidence = evidence, loaded = batch ~= nil, batch = batch, lines = {}, seen = false, vendors = {}, quests = {}, recipes = {} }
@@ -2865,8 +2860,9 @@ function M.thingHowSections(e)
 	end
 	local dt = c and c.drops
 	if dt and (dt.corpses or 0) > 0 then
-		say("dt", ("%s counted %s%s."):format((C.Claims.DropSource() or {}).name or "Drop Tables", plural(dt.corpses, "corpse", "corpses"),
-			dt.beta > 0 and (", %d of them on the beta"):format(dt.beta) or ""))
+		local levels = dt.lo and (dt.hi and dt.hi ~= dt.lo and (", levels %d-%d"):format(dt.lo, dt.hi) or (", level %d"):format(dt.lo)) or ""
+		say("dt", ("%s counted %s%s%s."):format((C.Claims.DropSource() or {}).name or "Drop Tables", plural(dt.corpses, "corpse", "corpses"),
+			levels, dt.beta > 0 and (", %d of them on the beta"):format(dt.beta) or ""))
 		for _, r in ipairs(dt.betaReports or {}) do
 			say("dtbeta:" .. r.map, ("On the beta, %s killed on map %d, with no place recorded."):format(
 				r.kills == 1 and "one was" or (r.kills .. " were"), r.map))

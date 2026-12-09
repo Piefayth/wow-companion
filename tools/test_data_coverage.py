@@ -776,9 +776,23 @@ end
 if not C.BookFind.claimsDone then problems[#problems + 1] = "the claims were never folded" end
 local book = C.BookFacts()
 local SRC, NAV = PROVIDED.itemSource, PROVIDED.nav
+-- a thing's page and every page of it a level down (its drops' list, How we know): a door's page reads
+-- what the thing's own page only points at
+local function drawn(key, seen)
+	if seen[key] then return end
+	seen[key] = true
+	for _, sec in ipairs(M.sectionsOf(key) or {}) do
+		for _, row in ipairs(sec.rows or {}) do
+			local go = row.go
+			if go and go.kind == "thing" and M.LEVEL_SIDE[go.key:match("^(%a+):") or ""] or go and go.kind == "thing" and go.key:match("^questknown:") then
+				drawn(go.key, seen)
+			end
+		end
+	end
+end
 for _, key in ipairs(SHOW) do
 	local ok, err = pcall(function()
-		M.sectionsOf(key)
+		drawn(key, {})
 		local side, id = key:match("^(%a+):(%d+)$")
 		id = tonumber(id)
 		local e = side == "npc" and book.npcs[id] or side == "object" and book.objects[id]

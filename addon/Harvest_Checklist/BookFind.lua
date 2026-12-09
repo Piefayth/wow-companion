@@ -679,7 +679,7 @@ L.reader({ words = "Reading the travel tables",
 		local place = nav:Top().place
 		return (place.set == "zone" or place.kind == "thing") and C.Sources.LoadTravel()
 	end })
-L.reader({ index = true, words = "Building the search", pending = function(ent) return C.Ready() and ent.place.kind == "home" and FX.asked() and not FX.built end,
+L.reader({ index = true, words = "Building the search", pending = function(ent) return C.Ready() and ent.place.kind == "home" and FX.asked() and (not FX.built or FX.job ~= nil) end,
 	progress = function() return FX.qh - 1, FX.qt end, work = function() FX.work() end })
 L.reader({ words = "Finding where things stand", places = true,
 	-- a place being solved, first or again: one asked for and never found, or asked for again and
