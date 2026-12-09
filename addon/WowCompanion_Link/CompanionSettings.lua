@@ -3,7 +3,9 @@
 -- show what its last `status` says it runs with (WC.Link.Settings()) and change
 -- them with commands on the strip (WowCompanion_Strip.Command, the Protocol
 -- there). Nothing is kept here: a row shows "applying" until a status carries
--- the value it asked for, and the companion's answer (an error) in its note.
+-- the value it asked for, and the companion's answer (an error) in its note. A
+-- command the companion never reads (it is not running: the strip gives it up)
+-- ends the row's wait with UNREAD in its note; it said "Applying..." for ever.
 --
 -- Buttons are set by pressing, as in any game's key settings: confirming a row
 -- draws `bind <key> start`; once the companion's status says it is collecting
@@ -37,8 +39,12 @@ local LET_GO = { LeftButton = true, RightButton = true, ESCAPE = true }
 -- the keys a talk key may be held with
 local MODIFIER = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true }
 
-local function command(words)
-	if WowCompanion_Strip and WowCompanion_Strip.Command then WowCompanion_Strip.Command(words) end
+local UNREAD = "The companion did not read it."
+-- unread(): the strip gave the command up unread
+local function command(words, unread)
+	if WowCompanion_Strip and WowCompanion_Strip.Command then
+		WowCompanion_Strip.Command(words, unread and function(read) if not read then unread() end end)
+	end
 end
 local function settings() return WC.Link.Settings() end
 local function refresh() if WC.SettingsPage.Refresh then WC.SettingsPage.Refresh() end end
@@ -86,7 +92,13 @@ local function startBind(key)
 	end
 	if bindKey then cancelBind() end
 	bindKey, waiting, errors[key] = key, nil, nil
-	command(("bind %s start"):format(key))
+	command(("bind %s start"):format(key), function()
+		if bindKey ~= key or waiting then return end
+		bindKey = nil
+		stopCapture()
+		errors[key] = UNREAD
+		refresh()
+	end)
 	-- the companion collects for 30 s; the row gives up with it
 	local started = GetTime()
 	capture:SetScript("OnUpdate", function()
@@ -110,7 +122,11 @@ local function finish()
 	if taken then
 		return retry(("%s is %s in Key Bindings. Unbind it there, or press another."):format(WowCompanion_Glyph(binding), taken))
 	end
-	command(("bind %s %s"):format(key, names))
+	command(("bind %s %s"):format(key, names), function()
+		if pending[key] ~= names then return end
+		pending[key], errors[key] = nil, UNREAD
+		refresh()
+	end)
 	pending[key], errors[key] = names, nil
 	bindKey, waiting = nil, nil
 	stopCapture()
@@ -214,7 +230,11 @@ local function valueRow(key, order, label, what, options)
 			-- have restarted onto the last choice yet, and going back must still ask
 			if not settings() or value == current(key) then return end
 			pending[key], errors[key] = value, nil
-			command(("set %s %s"):format(key, value))
+			command(("set %s %s"):format(key, value), function()
+				if pending[key] ~= value then return end
+				pending[key], errors[key] = nil, UNREAD
+				refresh()
+			end)
 			refresh()
 		end,
 	})
