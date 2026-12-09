@@ -200,9 +200,9 @@ local function factLines(it, placed)
 	if it.map and it.map == pmap then
 		UI.previewWhere = not it.pending and whereWords(it.placed, px, py, true, true) or nil
 		out[#out + 1] = it.pending and "Finding where it stands" or UI.previewWhere
-		-- a mover's walking ground (Places' T.Tiers) takes seconds of slices: said while it is made, so
+		-- a mover's walking ground (Places' T.Tiers) takes seconds of slices: said while none is known, so
 		-- the shape drawn meanwhile (where it stands) is not read as all of it (the player, 2026-12-09)
-		if not it.pending and placed and placed.moved and placed.tiers == nil then out[#out + 1] = "Working out where it walks" end
+		if not it.pending and placed and bs.walksUnknown(placed) then out[#out + 1] = "Working out where it walks" end
 	elseif it.map then
 		out[#out + 1] = ("In %s"):format(zoneName(it.map))
 	else
@@ -2678,6 +2678,12 @@ local function build(p)
 	rim:SetAllPoints()
 	rim:SetFrameLevel(UI.mini:GetFrameLevel() + 10)
 	S.BarkRim(rim, -3, -3, -3, -3)
+	-- what the map still works out for the thing shown (UI.drawWorking, BookMap.lua), at its foot
+	UI.working = S.Progress(UI.mini)
+	UI.working:SetPoint("BOTTOMLEFT", 8, 8)
+	UI.working:SetPoint("BOTTOMRIGHT", -8, 8)
+	UI.working:SetFrameLevel(rim:GetFrameLevel() + 1)
+	UI.working:Hide()
 	WC.MarkIgnored(UI.mini)
 	UI.mapTools = CreateFrame("Frame", nil, UI.preview)
 	UI.mapTools:SetPoint("BOTTOMLEFT", 4, 0)
@@ -3020,18 +3026,22 @@ do
 	-- on were found, or the page was sized; the work in the background's slice (UI.pageWork)
 	local since = 0
 	local solved, heated = false, false
-	-- the page's share of the background (the Compendium's job): every other turn the heat map in
-	-- hand first (the shown creature's tiers, occupancy, view, open edge), else after the rest (a
-	-- reader busy every frame left the shown creature's tiers none: Bounty Hunter Kolark's page never
-	-- drew them in Orgrimmar, 2026-12-05); the shown thing's layers (UI.layWork: what is shown), then
+	-- the page's share of the background (the Compendium's job): the map's jobs first while the shown
+	-- thing's shape or heat map is made (the player looks at them: after a reload the heat waited 50 s
+	-- behind the tiers and the readers, tools/load_all.py --thing, 2026-12-09), else every other turn
+	-- (its tiers, open edge), else after the rest (a reader busy every frame left the shown creature's
+	-- tiers none: Bounty Hunter Kolark's page never drew them in Orgrimmar, 2026-12-05), after the
+	-- shown thing's layers (UI.layWork: what is made drawn, a few ms; behind the heat's jobs a restored
+	-- shape waited 1.3 s, 2026-12-09); then
 	-- each reader's slice (L: the one owner of what is arriving; those the shown place waits on first,
 	-- the rest after: the search's index built behind it starved Market's Most sold), the fog's margin, and the stale
 	-- places a draw asked for (resolveWanted). What it brought the page draws at its next tick: places
 	-- found patch their rows, anything else the list anew, a heat map made its preview
 	function UI.pageWork()
-		local heatFirst = bs.frameNo % 2 == 0 and next(bs.jobs) ~= nil
-		if heatFirst and bs.heatWork() then heated = true end
+		local first = bs.firstRank()
+		local heatFirst = first and (first <= bs.RANK.view or bs.frameNo % 2 == 0)
 		UI.layWork()
+		if heatFirst and bs.heatWork() then heated = true end
 		-- what the shown place waits on first: a reader pending for it
 		local top = nav:Top()
 		for pass = 1, 2 do
@@ -3058,6 +3068,8 @@ do
 			heated = false
 			UI.drawShown()
 		end
+		-- (after the redraw a job's end brought, which asks the job after it: never a frame with none)
+		UI.drawWorking()
 		since = since + elapsed
 		if UI.arriving and not C.BookFinding() then since = 0.5 end
 		if since < 0.5 then return end

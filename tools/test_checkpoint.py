@@ -273,9 +273,6 @@ def main():
         later.execute("""local same = loadstring(SAME)()
             local a, b = READ(ALL), READ(HarvestChecklistDB.checkpoint)
             TREE(a)
-            -- (the places solved are what each session asked for: kept, never the fold)
-            assert(type(a.solved) == "table" and type(b.solved) == "table")
-            a.solved, b.solved = nil, nil
             same(a, b)
             -- claims applied over the live book (as soon as the book was written), none into the book written
             FRAMES_UNTIL(function() return HarvestChecklist.BookFind.claimsDone end, 200000)

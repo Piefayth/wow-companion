@@ -6,7 +6,7 @@ answer from the client's own tables (tools/gamedata.py's UiMap and UiMapAssignme
 parent, type, size and place in the world), so what waits on the game's maps (other players' records
 put on their zones, the walking maps) runs as in the game.
 
-    python -I tools/load_all.py [--open [nearby]] [--search WORDS] [--repo] [--frames N] [--character Name-Realm] [--all] [--keep ADDON]
+    python -I tools/load_all.py [--open [nearby]] [--search WORDS] [--thing KEY [--heat]] [--repo] [--frames N] [--character Name-Realm] [--all] [--keep ADDON]
 
 The game's order: each enabled addon that is not load-on-demand by folder name, what it requires
 first; for each its files, then its saved variables (the account's and the character's, from WTF),
@@ -14,7 +14,10 @@ then ADDON_LOADED. Then PLAYER_LOGIN, PLAYER_ENTERING_WORLD as a reload (Harvest
 and N frames (default 3600, a minute at 60 a second) of every shown frame's OnUpdate and the timers
 due, the game's clock 1/60 s a frame. --repo loads this checkout's addons over the installed copies
 (a change measured before it is installed). --open opens the Companion window on the Compendium tab after
-the first frame (--open nearby on its Nearby; --search WORDS on Home, those words asked). Every file, handler and frame is timed on this thread's CPU (luagame.CPU_MS); one
+the first frame (--open nearby on its Nearby; --search WORDS on Home, those words asked; --thing KEY on that
+thing's page, "npc:11737", its map watched each frame: what it draws, in the look picked or another, the stars,
+the heat map with --heat on, what it says it still works out, the frames to each; --keep Harvest_Checklist
+twice in a row is two reloads). Every file, handler and frame is timed on this thread's CPU (luagame.CPU_MS); one
 call running past WATCHDOG_MS is stopped where it stands and its stack said (a hang shows as that,
 never as a harness that never returns), and the Lua heap is said as it grows. Errors are counted per
 addon and the first few said: the stand-in answers nothing, so a nil the game would have answered
@@ -307,6 +310,10 @@ C_Map = over("C_Map", {
 		return 0, 0
 	end,
 	GetMapInfo = info,
+	-- every map's art one layer of the game's size (the art is not measured here; the maps drawn on it are)
+	GetMapArtLayers = function(m)
+		if UIMAPS[m] then return { { layerWidth = 1002, layerHeight = 668, tileWidth = 256, tileHeight = 256, minScale = 1, maxScale = 1 } } end
+	end,
 	GetWorldPosFromMapPos = function(m, p)
 		local inst, x, y = world(m, p.x, p.y)
 		if inst then return inst, { x = x, y = y } end
@@ -537,7 +544,11 @@ def main():
     nearby = want_open and args[args.index("--open") + 1:args.index("--open") + 2] == ["nearby"]
     # --search WORDS: those words asked in Home's search as the window opens
     words = args[args.index("--search") + 1] if "--search" in args else None
-    want_open = want_open or words is not None
+    # --thing KEY: on that thing's page ("npc:11737"), its map watched each frame (the map's watch, below);
+    # --heat with the heat map on, as the player turns it on
+    thing = args[args.index("--thing") + 1] if "--thing" in args else None
+    heat_on = "--heat" in args
+    want_open = want_open or words is not None or thing is not None
     everything = "--all" in args
     nframes = int(args[args.index("--frames") + 1]) if "--frames" in args else 3600
     folder = game.addons()
@@ -593,6 +604,7 @@ def main():
     g.MAP, g.PX, g.PY = 1454, 0.793, 0.310
     g.UIMAPS = client_maps(lua)
     g.SEARCH = words
+    g.THING, g.HEAT = thing, heat_on
     # the installed client's version and build (what a save's answers of the game held for: a checkpoint's)
     import gamedata
     g.CLIENT_VERSION, _, g.CLIENT_BUILD = gamedata.game_build().rpartition(".")
@@ -784,18 +796,54 @@ def main():
     live = lua.eval("collectgarbage('count')")
     gc_ms, gc_most, gc_runs = 0.0, 0.0, 0
     by = {}
+    # the shown thing's map, a frame at a time: the shapes drawn (in the look picked, else another), the
+    # stars (pins of others' records and kills), the heat map, and what the map says it still works out
+    watch = lua.eval("""function()
+        local bs = HarvestChecklist.BookState
+        local E, laid = bs.E, bs.laid
+        local mine, other, heat = 0, 0, 0
+        -- every shape the look picked has drawn for it (a shape laid while a newer one of the same look is made stays shown)
+        ONES = ONES or setmetatable({}, { __mode = "k" })
+        if E.one then ONES[E.one.shape] = true end
+        for _, l in ipairs(laid.pool) do
+            if l.on and l.kind == "fill" then
+                if ONES[l.key] then mine = mine + l.nt else other = other + l.nt end
+            elseif l.on and l.kind == "heat" then heat = heat + l.nt end
+        end
+        local stars = 0
+        for _, k in ipairs(E.marks or {}) do if k.other then stars = stars + 1 end end
+        local w = bs.UI.working:IsShown() and E.work and E.work.words or nil
+        return (mine > 0 and "the shape" or "no shape") .. (other > 0 and ", ANOTHER LOOK" or "") .. ", "
+            .. stars .. " stars, " .. (heat > 0 and "heat drawn" or "no heat") .. (w and (", says: " .. w) or "")
+    end""") if thing else None
+    # the map's jobs waiting (* the one running)
+    jobs = lua.eval("""function() local out = {} for slot, j in pairs(HarvestChecklist.BookState.jobs) do out[#out+1] = slot .. (j.run and "*" or "") end
+        table.sort(out) return table.concat(out, " ") end""")
+    last_seen, first = None, {}
     for i in range(1, nframes + 1):
         if want_open and i == 2:
             # the game shows the window by its state driver (secure code), which the stand-in does not run
             ms, ok = run("the Companion window opened on the Compendium", "open", lua.eval(
                 "function() WC.Tap.Fire() WC.Companion.ShowTab('Compendium') if WowCompanionLog then WowCompanionLog:Show() end "
                 + ("local C = HarvestChecklist C.BookNav:Push(C.BookPlaces.list('nearby', nil, 'Nearby')) " if nearby else "")
-                + ("HarvestChecklist.BookFind.search(SEARCH) " if words else "") + "end"))
+                + ("HarvestChecklist.BookFind.search(SEARCH) " if words else "")
+                # (the stand-in lays out no anchors: the preview's map given its size in the window)
+                + ("local C = HarvestChecklist C.BookState.UI.mini:SetSize(360, 240) C.BookState.UI.view:SetSize(360, 240) "
+                   "C.BookState.UI.heat = HEAT C.BookNav:Push(C.BookPlaces.thing(THING)) " if thing else "")
+                + "end"))
             shown = lua.eval("(function() local bs = HarvestChecklist and HarvestChecklist.BookState return bs and bs.page and bs.page:IsVisible() end)()")
             print(f"the window opened on the Compendium: {ms:.0f} ms{'' if ok else ' (failed: see errors)'}"
                   f"{'' if shown else ', its page not shown'}")
         g.FRAMENO = i
         total, worst, who = tick(1 / 60)
+        if thing and i >= 2:
+            seen = watch()
+            if seen != last_seen:
+                print(f"  the map at frame {i} ({(i - 2) / 60:.2f} s after the open): {seen}; jobs: {jobs() or 'none'}")
+                last_seen = seen
+            for what in ("the shape", "heat drawn", "ANOTHER LOOK"):
+                if what in seen and what not in first:
+                    first[what] = i
         if lua.eval("collectgarbage('count')") > 2 * live:
             ms, live = collect()
             gc_ms, gc_most, gc_runs = gc_ms + ms, max(gc_most, ms), gc_runs + 1
@@ -813,6 +861,10 @@ def main():
             print(f"  frame {i}: {work:.0f} ms of work so far, heap {h:.0f} MB ({h - mark:+.0f}), "
                   f"{lua.eval('#FRAMES')} frames and regions")
             mark = h
+    if thing:
+        for what in ("the shape", "heat drawn", "ANOTHER LOOK"):
+            at = first.get(what)
+            print(f"{thing}'s map: {what} " + (f"first at frame {at} ({(at - 2) / 60:.2f} s after the open)" if at else "never"))
     lua.execute("collectgarbage('restart')")
     gc.enable()
     print(f"the collector between frames: {gc_runs} collections, {gc_ms:.0f} ms in all, the longest {gc_most:.1f} ms")

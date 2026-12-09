@@ -434,20 +434,28 @@ function UI.openEdge(a, d, map, pace)
 	return open[d] or nil
 end
 C.BookOpenEdge = UI.openEdge -- the replay holds it
--- the heat map's view of occupancy a held to ground d (UI.occView), made in the heat map's slice after
--- the occupancy (made at once, a large map's took a frame of 10 ms, 2026-12-05); nil until made
--- While a new occupancy's view is made (the records grow as the player farms, each growth a new
--- occupancy), the last view shown for the same creature and ground stays drawn: returning nil
--- meanwhile blinked the heat map off and on (the player, 2026-12-09), as the open edge once did
-function UI.heatView(hk, a, d)
+-- the heat map's view of occupancy a held to ground d (UI.occView) of place placed, made in the heat
+-- map's slice after the occupancy (made at once, a large map's took a frame of 10 ms, 2026-12-05); nil
+-- until made. The view drawn is kept on its place (placed.heat, kept with it: bs.keep), so a place
+-- restored after a reload draws its heat at once, as its shape (the occupancy and its view made again
+-- took 3 s of frames after every reload, 2026-12-09). While a new occupancy's view is made (the records
+-- grow as the player farms, each growth a new occupancy), the place's last stays drawn, else the last
+-- shown for the same creature: returning nil meanwhile blinked the heat map off and on (the player,
+-- 2026-12-09), as the open edge once did. a nil while the occupancy is made
+function UI.heatView(hk, a, d, placed)
 	local k = d or false
 	local key = hk.npc .. ":" .. hk.map
-	local kept = a.views and a.views[k]
+	local kept = a and a.views and a.views[k]
 	if kept ~= nil then
+		if placed.heat ~= kept then
+			placed.heat = kept
+			bs.keep(key)
+		end
 		UI.heatShown = { key = key, v = kept or nil }
 		return kept or nil
 	end
-	bs.want("map", "view:" .. key, bs.RANK.view, function() UI.occView(a, d, pace) end, a, k)
+	if a then bs.want("map", "view:" .. key, bs.RANK.view, function() UI.occView(a, d, pace) end, a, k) end
+	if placed.heat ~= nil then return placed.heat or nil end
 	-- the same creature's last, whatever ground it was held to (each re-solve draws a new ground)
 	local last = UI.heatShown
 	return last and last.key == key and last.v or nil
@@ -466,7 +474,7 @@ function UI.tiersFor(e, map, placed, asker)
 	local function put(p, t)
 		p.sure, p.weak = t and t.sure, t and t.weak
 		p.drawn, p.placeAt = nil, nil -- its ground drawn and its words, again with them
-		p.extent = nil -- its one shape (UI.extentFor), again with them
+		p.extent, p.heat = nil, nil -- its one shape (UI.extentFor) and its heat map's view, again with them
 	end
 	bs.want(asker, slot, bs.RANK.tiers, function()
 		local m = C.Map(map)
@@ -481,6 +489,7 @@ function UI.tiersFor(e, map, placed, asker)
 		-- the newer place asked meanwhile: shown with these until its own are made (tiers nil)
 		local latest = bs.wantedNext(slot)
 		if latest and latest.tiers == nil then put(latest, t) end
+		bs.keep(e.npc .. ":" .. map)
 	end, placed)
 	return nil
 end
@@ -526,6 +535,7 @@ function UI.extentFor(sub, placed, w)
 		if s and w.close then s = X.Close(s, w.close, pace) end
 		if s then G.Fill(s, pace) end
 		placed.extent[w.name] = s and { shape = s } or false
+		if sub.e.npc then bs.keep(sub.e.npc .. ":" .. sub.map) end
 	end, placed)
 	return last
 end
@@ -694,7 +704,7 @@ function UI.layShapes()
 	-- the heat map: its occupancy, held to the ground drawn (occView), and where it moves the edge
 	-- open on ground never looked at (UI.openEdge), the heat map on or off
 	local occ = E.heatKey and f and heatOf(E.heatKey)
-	local heat = UI.heat and occ and UI.heatView(E.heatKey, occ, E.drawn) or nil
+	local heat = UI.heat and E.heatKey and f and UI.heatView(E.heatKey, occ, E.drawn, E.sub.placed) or nil
 	local open = occ and E.weak and UI.openFor(E.heatKey, occ, E.weak) or nil
 	laid.shapes, laid.heat, laid.drawn = {}, heat, E.drawn
 	local want = {}
@@ -769,6 +779,73 @@ function UI.toggleHeat()
 	UI.heat = not UI.heat
 	UI.drawShown()
 end
+-- What the map still works out for the thing shown, said in its own space (UI.working, at its foot;
+-- the player, 2026-12-09: the shape and the heat map "take ages ... no indication it is loading"): of
+-- what is not drawn yet (its shape; where a mover walks; the heat map while it is on), the map's jobs
+-- making it (bs.jobs, the map's asking: the one truth of what is being made) and its layers being laid,
+-- each a part of the wait. What is drawn and being made again (a re-solve's, the last drawn standing
+-- in) is no wait. One bar a wait (a thing shown): its share the parts done of those it has waited on,
+-- never back; its words the first part still made; ended when none is. Drawn each frame the page is
+-- (cheap: the few jobs and layers).
+UI.WORKING = { shape = "Working out where it is", walks = "Working out where it walks", heat = "Working out the heat" }
+UI.WORKING_ORDER = { "shape", "walks", "heat" }
+local PART = { extent = "shape", fill = "shape", edge = "shape", tiers = "walks" }
+function UI.mapParts()
+	local parts, onMap = {}, nav:Top().place.kind == "map"
+	local placed = E.sub and E.sub.e and E.sub.placed
+	if not (placed and UI.mini:IsShown()) then return parts end
+	local drawn = {}
+	for _, l in ipairs(laid.pool) do
+		if l.on then drawn[l.kind] = true end
+	end
+	local missing = { shape = not drawn.fill, walks = bs.walksUnknown(placed), heat = not drawn.heat }
+	local function part(kind)
+		-- the occupancy serves the heat map when it is on, else the Map's open edge; the open edge is the Map's
+		local p
+		if kind == "occupancy" then p = UI.heat and "heat" or onMap and "walks" or nil
+		elseif kind == "open" then p = onMap and "walks" or nil
+		elseif kind == "view" or kind == "heat" then p = UI.heat and "heat" or nil
+		else p = PART[kind] end
+		return p and missing[p] and p or nil
+	end
+	for slot, j in pairs(bs.jobs) do
+		local p = j.askers.map and part(slot:match("^(%a+):"))
+		if p then parts["job:" .. slot] = p end
+	end
+	for _, l in ipairs(laid.jobs or {}) do
+		local p = part(l.kind)
+		if p then parts["lay:" .. tostring(l.slot)] = p end
+	end
+	return parts
+end
+function UI.drawWorking()
+	local bar, parts = UI.working, UI.mapParts()
+	local w = E.work
+	if not (w and w.thing == E.thing) then
+		w = { thing = E.thing, seen = {}, n = 0, shown = 0 }
+		E.work = w
+	end
+	local left, said = 0, {}
+	for name, kind in pairs(parts) do
+		if not w.seen[name] then w.seen[name], w.n = true, w.n + 1 end
+		left = left + 1
+		said[kind] = true
+	end
+	if left == 0 then
+		if bar:IsShown() and not bar.ending then bar:End() end
+		E.work = nil
+		return
+	end
+	local words
+	for _, kind in ipairs(UI.WORKING_ORDER) do
+		if said[kind] then words = UI.WORKING[kind] break end
+	end
+	local f = math.max(w.shown, (w.n - left) / w.n)
+	w.shown = f
+	w.words = ("%s  %d%%"):format(words, math.floor(f * 100))
+	bar:Set(math.floor(f * 1000), 1000, w.words)
+	bar:Show()
+end
 C.BookShapes = laid -- the window test counts what is drawn
 C.BookOccView = function(a, d) return UI.occView(a, d) end -- the replay holds it to the ground drawn
 
@@ -831,7 +908,7 @@ local function drawMap(sub)
 	-- (its areas apart from its spots drawn as the one place they make: a creature of a hundred
 	-- lives is one edge, not a hundred)
 	local placed = sub.placed
-	E.shapes, E.heatKey, E.drawn, E.weak, E.one = {}, nil, nil, nil, nil
+	E.shapes, E.heatKey, E.drawn, E.weak, E.one, E.oneLook = {}, nil, nil, nil, nil, nil
 	E.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
 	bs.asking("map", E.thing)
 	if placed then
@@ -839,11 +916,16 @@ local function drawMap(sub)
 		E.drawn = B.Drawn(placed)
 		-- the look picked (UI.WHERE): one shape for where it is, the heat map over it for where most of it
 		-- is; asked before a mover's tiers, so its first shape (where it stands) is drawn in a few frames
-		-- and made again with where it walks once the tiers land (their put() drops it)
+		-- and made again with where it walks once the tiers land (their put() drops it). In a one-shape
+		-- look nothing of another look stands in while its shape is made (no areas, tiers or stars: the
+		-- player, 2026-12-09, saw the old layout and the stars first after every reload): the map draws
+		-- what it has of this look and says what it still works out (UI.drawWorking)
 		local w = UI.WHERE[UI.where]
-		local one = w and w ~= UI.WHERE[1] and sub.e and UI.extentFor(sub, placed, w) or nil
+		local oneLook = sub.e and w ~= UI.WHERE[1]
+		local one = oneLook and UI.extentFor(sub, placed, w) or nil
 		UI.tiersFor(sub.e, sub.map, placed, "map")
 		E.one = one or nil
+		if placed.weak then E.weak = placed.weak end
 		if one then
 			local f, ed = LOOK.area, LOOK.areaEdge
 			local half = placed.claimed and 0.5 or 1
@@ -851,39 +933,41 @@ local function drawMap(sub)
 			local fa = (f[4] or 1) * half * (UI.heat and 1 / 3 or 1)
 			if w.outline then fa = UI.heat and 0 or fa / 3 end
 			E.shapes[#E.shapes + 1] = { shape = one.shape, fill = { f[1], f[2], f[3], fa }, edge = { ed[1], ed[2], ed[3], (ed[4] or 1) * half } }
-			if placed.weak then E.weak = placed.weak end
-		elseif placed.apart then
-			-- ground other players' records put it on: the same edge and inside at half their strength
-			local fill, edge = LOOK.area, LOOK.areaEdge
-			if placed.claimed then
-				fill = { fill[1], fill[2], fill[3], (fill[4] or 1) / 2 }
-				edge = { edge[1], edge[2], edge[3], (edge[4] or 1) / 2 }
+		elseif not oneLook then
+			if placed.apart then
+				-- ground other players' records put it on: the same edge and inside at half their strength
+				local fill, edge = LOOK.area, LOOK.areaEdge
+				if placed.claimed then
+					fill = { fill[1], fill[2], fill[3], (fill[4] or 1) / 2 }
+					edge = { edge[1], edge[2], edge[3], (edge[4] or 1) / 2 }
+				end
+				E.shapes[#E.shapes + 1] = { shape = placed.apart, fill = fill, edge = edge }
 			end
-			E.shapes[#E.shapes + 1] = { shape = placed.apart, fill = fill, edge = edge }
+			-- where it may be while it moves: Weakly faint, Sure over it at full strength, two tiers,
+			-- never one outline (the player's approval of the tiers, 2026-12-05)
+			if placed.weak then
+				-- a Weakly ground wider than one plate's circle (508 squares: the most one reading bounds)
+				-- fades by the square root of how much wider, so a district-sized one never carries the eye
+				-- (the critic, 2026-12-05: Kolark's filled most of the Valley of Honor) yet is found without
+				-- hunting (the next critic: the orphan's read as a near-invisible haze); no edge of its own
+				local wk = LOOK.weak
+				local fade = math.min(1, math.floor(math.pi * ((G.SETTING + T.PLATE) / G.SHAPE) ^ 2) / placed.weak.n) ^ 0.5
+				E.shapes[#E.shapes + 1] = { shape = placed.weak, fill = { wk[1], wk[2], wk[3], wk[4] * fade } }
+			end
+			if placed.sure then E.shapes[#E.shapes + 1] = { shape = placed.sure, fill = LOOK.roam, edge = LOOK.roamEdge } end
 		end
-		-- where it may be while it moves: Weakly faint, Sure over it at full strength, two tiers,
-		-- never one outline (the player's approval of the tiers, 2026-12-05)
-		if placed.weak and not one then
-			-- a Weakly ground wider than one plate's circle (508 squares: the most one reading bounds)
-			-- fades by the square root of how much wider, so a district-sized one never carries the eye
-			-- (the critic, 2026-12-05: Kolark's filled most of the Valley of Honor) yet is found without
-			-- hunting (the next critic: the orphan's read as a near-invisible haze); no edge of its own
-			local w = LOOK.weak
-			local fade = math.min(1, math.floor(math.pi * ((G.SETTING + T.PLATE) / G.SHAPE) ^ 2) / placed.weak.n) ^ 0.5
-			E.shapes[#E.shapes + 1] = { shape = placed.weak, fill = { w[1], w[2], w[3], w[4] * fade } }
-			E.weak = placed.weak
-		end
-		if placed.sure and not one then E.shapes[#E.shapes + 1] = { shape = placed.sure, fill = LOOK.roam, edge = LOOK.roamEdge } end
+		E.oneLook = oneLook
 	end
 	if placed and not sub.e then
 		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = sub.atlas or ART.quest, lit = true } end
 	end
-	if placed and sub.e and E.one and placed.moved then
-		-- a creature that moves: no icon at all (the player, 2026-12-09: a star on something that walks
+	if placed and sub.e and E.oneLook then
+		-- one shape: its spots' pins, no kills' or others' stars (their records are in its details); a
+		-- creature that moves no icon at all (the player, 2026-12-09: a star on something that walks
 		-- marks nothing); the shape and the heat say where it is
-	elseif placed and sub.e and E.one then
-		-- one shape: its spots' pins, no kills' or others' stars (their records are in its details)
-		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
+		if not placed.moved then
+			for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
+		end
 	elseif placed and sub.e then
 		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
 		local killed = placed.killed

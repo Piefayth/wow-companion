@@ -352,10 +352,10 @@ local reading, ready
 -- the checkpoint's parts not yet written
 local holding = {}
 -- what the checkpoint keeps besides the ground, by name: each owner's part (Creatures.lua's places,
--- BookFind.lua's book and solved places), get() giving it as a tree as its turn to be written comes,
--- restore(part) taking it back; waited: something applied over the part waits for it to be written
--- (the book: other players' claims), so it is written first and held no longer. The others are written
--- after the ground, in the order registered (the places solved last: those solved meanwhile kept too).
+-- BookFind.lua's book), get() giving it as a tree as its turn to be written comes, restore(part) taking
+-- it back; waited: something applied over the part waits for it to be written (the book: other players'
+-- claims), so it is written first and held no longer. The others are written after the ground, in the
+-- order registered. (The places solved are kept apart, each as it is made: BookFind.lua's KEPT.)
 local kept, keptOrder = {}, {}
 function C.Kept(name, get, restore, waited)
 	kept[name] = { get = get, restore = restore, waited = waited }

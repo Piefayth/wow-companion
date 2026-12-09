@@ -65,6 +65,53 @@ local FX = { ix = C.Find.New(), dirty = {}, q = {}, qh = 1, qt = 0, built = fals
 -- count kept beside them leaked when a place was solved outside the queue: five views said
 -- "finding" for the rest of the session, the critique's fourth round).
 local places, stale = {}, {} -- npc:map -> prepared answer (false: none); dirty answers
+-- The places solved, kept one by one in HarvestChecklistDB.places (the player, 2026-12-09: Nearby once
+-- worked right off a reload; solved anew, the zone's took 5 s of the slices): each packed (R.Pack) as it
+-- is solved and again as the map adds to it (a mover's walking ground, its shape: bs.keep), so the next
+-- session draws what this one drew, whenever it was made. (Kept as a part of the journal's checkpoint,
+-- written once early in a session, a place was kept as it stood then: the shape and the walking ground
+-- made later never were, and after every reload the map drew another look until they were made again,
+-- 2026-12-09.) Restored as it is first asked for (places' __index), stale: it answers at once and is
+-- solved again when a row asks (placeOf), as a place a record made stale is (a place is its creature's
+-- facts on a map of the game's size, solved by this code: the facts may have grown since, and the
+-- code's changes solve it again). Kept for one journal (Harvest's install) and the game's build (the map
+-- sizes); FORMAT, the shape of a place: raised with it, the old ones dropped.
+local KEPT = { FORMAT = 1 }
+function KEPT.store()
+	if KEPT.kept then return KEPT.kept end
+	local db = HarvestChecklistDB
+	if type(db) ~= "table" then return nil end
+	local _, _, install = Src.HarvestChunks()
+	local k = db.places
+	if not (type(k) == "table" and k.format == KEPT.FORMAT and k.install == install and k.build == R.Build() and type(k.kept) == "table") then
+		k = { format = KEPT.FORMAT, install = install, build = R.Build(), kept = {} }
+		db.places = k
+	end
+	KEPT.kept = k.kept
+	return k.kept
+end
+setmetatable(places, { __index = function(t, key)
+	local kept = KEPT.store()
+	local packed = kept and kept[key]
+	if packed == nil then return nil end
+	local p = packed and R.Unpack(packed)
+	if packed and type(p) ~= "table" then
+		kept[key] = nil -- a pack that will not read: solved again as one never solved
+		return nil
+	end
+	p = p or false
+	rawset(t, key, p)
+	stale[key] = true
+	return p
+end })
+-- place key as it stands now kept for the next session
+function bs.keep(key)
+	local kept = KEPT.store()
+	local p = rawget(places, key)
+	if kept and p ~= nil then kept[key] = p and R.Pack(p) or false end
+end
+-- whether a creature that moves has no walking ground yet (Places' T.Tiers being made, none carried)
+function bs.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
 local heats = {} -- npc:map -> T.Occupancy's answer as last made (false: none), shown while it is made again
 -- The queue of places never solved, in tiers each emptied before the next (the player, 2026-12-09: "the
 -- whole app is lazy loaded but prefetched"): SHOWN, what the page shown asked for (placeOf); NEXT, the
@@ -186,11 +233,10 @@ local function store(q, p)
 	if #p.spots == 0 and #p.areas == 0 and not p.moved then p = false end
 	C.BookSolves = C.BookSolves + 1
 	local was = places[q.key]
-	if same(was, p) then
-		places[q.key] = p -- same row, potentially different geometry
-		return false
-	end
 	places[q.key] = p
+	bs.keep(q.key)
+	-- the same row, potentially different geometry
+	if same(was, p) then return false end
 	changed[keyOf(q.e)] = true -- its details again, with where it stands
 	touched[keyOf(q.e)] = true
 	return true
@@ -270,7 +316,7 @@ end
 -- made once it ends: a running job is never restarted (each edge while farming re-solved the tiers'
 -- place and the blue landed only in lulls, 2026-12-09). A slot is kept while an asker (the map, the
 -- guide) still shows its subject; one no asker shows any more is let go.
-bs.RANK = { extent = 1, tiers = 2, occupancy = 3, view = 4, open = 5 }
+bs.RANK = { extent = 1, occupancy = 2, view = 3, tiers = 4, open = 5 }
 bs.jobs = {} -- slot -> { rank, at, askers = { [asker] = true }, run = { id, id2, co }, next = { id, id2, make } }
 local asked, subjectOf = 0, {}
 -- asker's subject now: the slots asked for any other let go of by it
@@ -296,6 +342,14 @@ function bs.want(asker, slot, rank, make, id, id2)
 	elseif not (j.next and j.next.id == id and j.next.id2 == id2) then
 		j.next = { id = id, id2 = id2, make = make }
 	end
+end
+-- the rank of the job that runs next (nil: none)
+function bs.firstRank()
+	local r
+	for _, j in pairs(bs.jobs) do
+		if not r or j.rank < r then r = j.rank end
+	end
+	return r
 end
 -- the inputs slot is asked for after the job it runs (nil: none)
 function bs.wantedNext(slot)
@@ -1267,18 +1321,6 @@ C.Kept("book", function() return book end, function(b)
 	book, bs.book = b, b
 	FX.ans, FX.nearestMemo, FX.byMap, FX.filed = {}, nil, {}, {}
 end, true)
--- The places solved, kept too (the player, 2026-12-09: Nearby once worked right off a reload, from a
--- baked seed's places; solved anew, the zone's took 5 s of the slices, Nearby settled 43 s after it):
--- each restored stale, so it answers at once and is solved again when a row asks (placeOf), as a place
--- a record made stale is. A place is its creature's facts on a map of the game's size, solved by this
--- code: the facts the checkpoint holds with it, the build its own, and the code's changes the solve
--- again. Written as it stands when its turn comes (the places solved by then, the page's and its zone's).
-C.Kept("solved", function() return places end, function(kept)
-	for key, p in pairs(kept) do
-		if places[key] == nil then places[key] = p end
-		stale[key] = true
-	end
-end)
 function T.PlaceDirty(id, map)
 	local key = id .. ":" .. map
 	if job and job.q.key == key then
