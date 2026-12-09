@@ -65,61 +65,9 @@ local FX = { ix = C.Find.New(), dirty = {}, q = {}, qh = 1, qt = 0, built = fals
 -- count kept beside them leaked when a place was solved outside the queue: five views said
 -- "finding" for the rest of the session, the critique's fourth round).
 local places, stale = {}, {} -- npc:map -> prepared answer (false: none); dirty answers
--- The places solved, kept one by one in HarvestChecklistDB.places (the player, 2026-12-09: Nearby once
--- worked right off a reload; solved anew, the zone's took 5 s of the slices): each packed (R.Pack) as it
--- is solved and again as the map adds to it (a mover's walking ground, its shape: bs.keep), so the next
--- session draws what this one drew, whenever it was made. (Kept as a part of the journal's checkpoint,
--- written once early in a session, a place was kept as it stood then: the shape and the walking ground
--- made later never were, and after every reload the map drew another look until they were made again,
--- 2026-12-09.) Restored as it is first asked for (places' __index), stale: it answers at once and is
--- solved again when a row asks (placeOf), as a place a record made stale is (a place is its creature's
--- facts on a map of the game's size, solved by this code: the facts may have grown since, and the
--- code's changes solve it again). Kept for one journal (Harvest's install) and the game's build (the map
--- sizes); FORMAT, the shape of a place: raised with it, the old ones dropped.
+-- What the map made of a place after the checkpoint took the places (below, "solved"), kept on its own
+-- over it (KEPT.later): see there
 local KEPT = { FORMAT = 1 }
-function KEPT.store()
-	if KEPT.kept then return KEPT.kept end
-	local db = HarvestChecklistDB
-	if type(db) ~= "table" then return nil end
-	local _, _, install = Src.HarvestChunks()
-	local k = db.places
-	if not (type(k) == "table" and k.format == KEPT.FORMAT and k.install == install and k.build == R.Build() and type(k.kept) == "table") then
-		k = { format = KEPT.FORMAT, install = install, build = R.Build(), kept = {} }
-		db.places = k
-	end
-	KEPT.kept = k.kept
-	return k.kept
-end
-setmetatable(places, { __index = function(t, key)
-	local kept = KEPT.store()
-	local packed = kept and kept[key]
-	if packed == nil then return nil end
-	local p = packed and R.Unpack(packed)
-	if packed and type(p) ~= "table" then
-		kept[key] = nil -- a pack that will not read: solved again as one never solved
-		return nil
-	end
-	p = p or false
-	rawset(t, key, p)
-	stale[key] = true
-	return p
-end })
--- place key as it stands now kept for the next session: what is drawn of it, never the lives it was
--- solved from (p.movers, its facts' own: 1.5 MB of a farmed mover's 1.9, Stonelash Flayer, 2026-12-09),
--- which its re-solve brings back (a restored place without them makes no tiers: UI.tiersFor)
-function bs.keep(key)
-	local kept = KEPT.store()
-	local p = rawget(places, key)
-	if not (kept and p ~= nil) then return end
-	if not p then
-		kept[key] = false
-		return
-	end
-	local movers = p.movers
-	p.movers = nil
-	kept[key] = R.Pack(p)
-	p.movers = movers
-end
 -- whether a creature that moves has no walking ground yet (Places' T.Tiers being made, none carried)
 function bs.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
 local heats = {} -- npc:map -> T.Occupancy's answer as last made (false: none), shown while it is made again
@@ -244,7 +192,6 @@ local function store(q, p)
 	C.BookSolves = C.BookSolves + 1
 	local was = places[q.key]
 	places[q.key] = p
-	bs.keep(q.key)
 	-- the same row, potentially different geometry
 	if same(was, p) then return false end
 	changed[keyOf(q.e)] = true -- its details again, with where it stands
@@ -1331,6 +1278,85 @@ C.Kept("book", function() return book end, function(b)
 	book, bs.book = b, b
 	FX.ans, FX.nearestMemo, FX.byMap, FX.filed = {}, nil, {}, {}
 end, true)
+-- The places solved, kept too (the player, 2026-12-09: Nearby once worked right off a reload, from a
+-- baked seed's places; solved anew, the zone's took 5 s of the slices, Nearby settled 43 s after it):
+-- each restored stale, so it answers at once and is solved again when a row asks (placeOf), as a place
+-- a record made stale is. A place is its creature's facts on a map of the game's size, solved by this
+-- code: the facts the checkpoint holds with it, the build its own, and the code's changes the solve
+-- again. Written as it stands when its turn comes (the places solved by then, the page's and its zone's).
+-- What the map makes of the place it shows comes after that, seconds of slices for a mover (its shape,
+-- where it walks, its heat map's view), so a part written early in a session never held it, and after
+-- every reload the map drew another look until it was made again (the player, 2026-12-09: "the old
+-- layout for the shapes every time I /reload"). So a place the map has made them for is kept again on
+-- its own as each is made (bs.keep: HarvestChecklistDB.later, one pack a place, its seq), restored over
+-- the part, and dropped once a checkpoint holds it (a part taken after it was kept, written whole).
+-- Kept for one journal (Harvest's install), the game's build (the map sizes) and FORMAT (a place's
+-- shape: raised with it, the old ones dropped).
+function KEPT.later()
+	local db = HarvestChecklistDB
+	if type(db) ~= "table" then return nil end
+	local _, _, install = Src.HarvestChunks()
+	local k = db.later
+	if not (type(k) == "table" and k.format == KEPT.FORMAT and k.install == install and k.build == R.Build() and type(k.places) == "table") then
+		k = { format = KEPT.FORMAT, install = install, build = R.Build(), n = 0, places = {} }
+		db.later = k
+	end
+	return k
+end
+-- A place kept: what is drawn of it, never the lives it was solved from (p.movers, its facts' own: 1.5 MB
+-- of a farmed mover's 1.9, Stonelash Flayer, 2026-12-09), which its re-solve brings back (a restored
+-- place without them makes no tiers: UI.tiersFor), nor the edges and fills Grid keeps on the shapes the
+-- look picked does not draw (made again if they are drawn: the tiers' Sure alone 215 KB of the rest);
+-- its one shape's kept (p.extent), drawn at once after a reload. Each left out of the pack while it is
+-- made, and put back.
+function KEPT.pack(p)
+	local out = { { p, "movers", p.movers } }
+	local function bare(sh)
+		if type(sh) == "table" then
+			out[#out + 1], out[#out + 2] = { sh, "fill", sh.fill }, { sh, "outline", sh.outline }
+		end
+	end
+	bare(p.sure); bare(p.weak); bare(p.apart); bare(p.drawn)
+	for _, a in ipairs(p.areas or {}) do bare(a.shape) end
+	for _, a in ipairs(p.areasApart or {}) do bare(a.shape) end
+	for _, o in ipairs(out) do o[1][o[2]] = nil end
+	local packed = R.Pack(p)
+	-- (back in reverse: a shape held twice, its second entry saw it already bare)
+	for i = #out, 1, -1 do out[i][1][out[i][2]] = out[i][3] end
+	return packed
+end
+-- place key kept as it stands now, the map having made something of it (BookMap.lua, as each job ends)
+function bs.keep(key)
+	local later, p = KEPT.later(), places[key]
+	if not (later and p) then return end
+	later.n = later.n + 1
+	later.places[key] = { n = later.n, p = KEPT.pack(p) }
+end
+C.Kept("solved", function()
+	local later = KEPT.later()
+	KEPT.taken = later and later.n
+	return places
+end, function(kept)
+	for key, p in pairs(kept) do
+		if places[key] == nil then places[key] = p end
+		stale[key] = true
+	end
+	local later = KEPT.later()
+	for key, e in pairs(later and later.places or {}) do
+		local p = R.Unpack(e.p)
+		if type(p) == "table" then
+			places[key], stale[key] = p, true
+		else
+			later.places[key] = nil -- a pack that will not read: the part's place answers
+		end
+	end
+end, nil, function()
+	-- written: what the part took is the checkpoint's now
+	local later = KEPT.later()
+	for key, e in pairs(later and KEPT.taken and later.places or {}) do
+		if e.n <= KEPT.taken then later.places[key] = nil end
+	end
+end)
 function T.PlaceDirty(id, map)
 	local key = id .. ":" .. map
 	if job and job.q.key == key then

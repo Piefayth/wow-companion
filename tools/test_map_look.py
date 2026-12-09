@@ -4,9 +4,9 @@ stars first, the new shape and the heat map each taking ages with no word that t
 
     python -I tools/test_map_look.py
 
-The planted world (harness_compendium's, other players' records too), the heat map on, three sessions in a
+The planted world (harness_compendium's, other players' records too), the heat map on, four sessions in a
 row, each a reload of the one before (its saves carried over: the journal's checkpoint and the places
-kept), each opening, once the session's checkpoint is written (as the player opens it a while after a
+kept apart; the third's read of a chunk closed since writes a new checkpoint), each opening, once the session's checkpoint is written (as the player opens it a while after a
 reload), the page of creature 4 (known by an area, looked at: a shape and a heat map), of creature 7 (it
 moves: its shape grows with where it walks) and of creature 8 (it stands at a spot, no shape; other
 players' records put it there too: the old look's stars). Every frame of each page:
@@ -15,7 +15,7 @@ players' records put it there too: the old look's stars). Every frame of each pa
   - what is not drawn yet (the shape; where a mover walks; the heat) the map says it works out (a frame
     after it is asked), its bar never going back
   - its shape and its heat drawn within LIMIT frames of the page's open
-and after a reload (the second and third sessions) each is on the map at once: nothing of its shape (the
+and after a reload (every session after the first) each is on the map at once: nothing of its shape (the
 shape, where it walks) worked out again, and its shape and heat drawn within RELOADED frames of its place
 answering (the frames its layers take to lay). Prints the frames each took.
 """
@@ -112,9 +112,11 @@ def to_lua(lua, v):
     return v
 
 
-def session(saved):
-    """A session of the planted world, read from the last one's saves (none: the first)."""
-    lua, _ = book.setup(SEED, plant=True, claims=True)
+def session(saved, closed):
+    """A session of the planted world, read from the last one's saves (none: the first), the journal
+    holding closed chunks more than the planted one (each a session begun: a reload closes one, and the
+    read that folds it writes a new checkpoint)."""
+    lua, _ = book.setup(SEED, plant=True, claims=True, closed=closed)
     if saved is not None:
         lua.globals().HarvestChecklistDB = to_lua(lua, saved)
     lua.execute("""local c = HarvestChecklist
@@ -130,8 +132,11 @@ def session(saved):
 def main():
     print(f"test_map_look: seed {SEED}", flush=True)
     problems, saved = [], None
-    for n in range(3):
-        lua = session(saved)
+    # each session's closed chunks: the second a reload that writes no checkpoint (none closed since), the
+    # third one that writes one (holding what the second restored, the places kept apart dropped), the
+    # fourth restoring that
+    for n, closed in enumerate((0, 0, 1, 1)):
+        lua = session(saved, closed)
         watch = lua.execute(WATCH)
         for key, shape, heat in PAGES:
             out = watch(key, shape, heat, LIMIT, n > 0, lua.table_from(RELOADED))
@@ -139,6 +144,9 @@ def main():
                   flush=True)
             problems += [f"session {n + 1}: {p}" for p in out.problems.values()]
         saved = to_py(lua.globals().HarvestChecklistDB)
+        kept = len((saved.get("later") or {}).get("places") or {})
+        print(f"  session {n + 1}: the checkpoint {'written' if lua.eval('HarvestChecklist.LoadLog.read.kept') else 'not written'}, "
+              f"{kept} places kept apart", flush=True)
     for p in problems[:40]:
         print("  FAIL " + p)
     if problems:
