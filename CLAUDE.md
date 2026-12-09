@@ -134,7 +134,7 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/WowCompanion_Bags/`: a verdict per bag item, posting the bags, bag swap, make room, and the Counter tab, every service's place, standing in for Blizzard's auction house and mailbox (`BagsEvaluate.lua`)
 - `addon/WowCompanion_Errands/`: the errands the agents add, routed fastest, the tracker and the Errands tab (`Errands.lua`)
 - `addon/WowCompanion_Pins/`: pins on the minimap and world map; the pins and nav capabilities (`Pins.lua`)
-- `addon/WowCompanion_Nav/`: our own navigation's arrow, the nav capability's aim, pointing at the planner's waypoint (art: `tools/make_arrow_art.py`) (`Arrow.lua`)
+- `addon/WowCompanion_Nav/`: our own navigation's arrow, the nav capability's aim, pointing at the planner's waypoint (art: `tools/art/make_arrow_art.py`) (`Arrow.lua`)
 - `addon/WowCompanion_Travel/`: travel facts from the client's tables (flights, transports, lifts, entrances; `tools/nav/travel.py`), the rules a flight follows, the planner (`Plan.lua`) and the walking maps' reader (`Walk.lua`), loaded on demand (`Travel.lua`)
 - `addon/WowCompanion_Loot/`: loot tallies per creature, node, container and session from Harvest's records; tooltips (`Loot.lua`)
 - `addon/Harvest/`: a standalone journal of what play shows about the game, IDs and numbers only, in `HarvestDB` (`Core.lua`)
@@ -219,8 +219,8 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
   step writes the file (`src/modules.rs`), which regenerates the Agent's `Modules.lua`
   (gitignored) and runs it at once. The file is the only copy: deleting it removes the module
   at the next /reload.
-- **Art is drawn by tools (`tools/make_*.py`), and every round shown to the player is committed
-  before the next is drawn**: a tool clears its old textures only through `tools/artout.py`,
+- **Art is drawn by tools (`tools/art/make_*.py`), and every round shown to the player is committed
+  before the next is drawn**: a tool clears its old textures only through `tools/art/artout.py`,
   which refuses to delete anything uncommitted. One line per round goes in `docs/looks.md`
   (options, pick, commit); the looks not picked leave the working tree after the pick and are
   fetched back from that commit when wanted. A tool used only for a trial is committed with it

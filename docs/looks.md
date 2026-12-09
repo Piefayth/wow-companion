@@ -5,7 +5,7 @@ options by name, what the player picked, and the commit that holds them all.
 A look not picked is deleted from the working tree after the pick, but stays
 in that commit; to bring one back, check its files out of that commit (or its
 tool's code, and redraw). Drawing tools clear their old textures only through
-tools/artout.py, which refuses to delete anything not committed.
+tools/art/artout.py, which refuses to delete anything not committed.
 
 | date | for | options | picked | commit |
 |---|---|---|---|---|

@@ -29,11 +29,12 @@ import numpy as np
 
 import artout
 import sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_ART = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [_ART, os.path.dirname(_ART)]
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 VERSION = 2
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion", "Art")
 SUITE = os.path.join(ROOT, "addon", "SimpleController", "Art")
 SS = 4  # drawn at 4x and averaged down

@@ -32,7 +32,8 @@ import sys
 import numpy as np
 from scipy import ndimage
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_ART = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [_ART, os.path.dirname(_ART)]
 import make_scrollbar_art as sb  # noqa: E402
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 

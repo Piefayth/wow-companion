@@ -38,11 +38,12 @@ import make_tab_art as mt
 from make_frame_art import BRONZE, LINE, Layers, brushed, outward, rim_dark, rim_height, rim_metal, slate
 from make_scrollbar_art import write_tga
 import sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_ART = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [_ART, os.path.dirname(_ART)]
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 VERSION = 4
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 RIM = fa.RIM
 # Window.lua's FOOT_DEPTH, FOOT_SIDE, FOOT_INNER: the drawer's depth under the

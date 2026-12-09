@@ -355,7 +355,7 @@ def tools():
     paths = {}
     for p in glob.glob(os.path.join(HERE, "*.py")):
         paths[os.path.basename(p)[:-3]] = p
-    for sub in ("data", "nav"):
+    for sub in ("art", "data", "nav"):
         for p in glob.glob(os.path.join(HERE, sub, "*.py")):
             paths[f"{sub}/{os.path.basename(p)[:-3]}"] = p
 
