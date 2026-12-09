@@ -2,9 +2,11 @@
 inputs changed: never a list written by hand, which would be a guess that goes stale.
 
 With WC_INPUTS naming a folder, every Python process of a check records into it, one file a process,
-from when it imports guard (guard.py imports this module): test_all.py's launcher (LAUNCH) before the
-check's first line, and every process it starts that imports guard, multiprocessing's workers too. Recorded, each with the moment (perf_counter_ns, one
-clock for every process on this machine) it happened:
+from its first line: test_all.py starts the check through LAUNCH, and a recording process starts each
+Python it starts (subprocess with a list of arguments, multiprocessing's workers) through LAUNCH too.
+A process that imports guard without it (another way of starting) records from then, which counts as
+unrecorded. Recorded, each with the moment (perf_counter_ns, one clock for every process on this
+machine) it happened:
 
     F  a file read: any open for reading (io.open, os.open, a module's source or its .pyc, sqlite),
        with its size and mtime then, and Lua's (lupa: loadfile, dofile, io.open, io.lines, require)
@@ -19,8 +21,8 @@ clock for every process on this machine) it happened:
        E* the whole environment iterated
     R  a registry value read (winreg), its value's hash
     V  what cannot be recorded: a Lua popen or execute, the network
-    P  the process itself, so the reader can count them against the job's (an unrecorded process,
-       cargo, git, powershell, or a Python that never imports guard, makes the check unknowable)
+    P  the process itself, recorded from its start or late, so the reader can count them against the
+       job's (an unrecorded process, cargo, git, powershell, makes the check unknowable)
 
 fingerprints() reads a check's records back after it ends into {input: fingerprint}, or the reason
 none can be kept; changed() says which input no longer matches. Not recorded: what native code
@@ -388,11 +390,70 @@ def _lua_runtime(module):
     module.LuaRuntime = LuaRuntime
 
 
-class _LupaFinder:
-    """lupa's runtimes (lupa.lua51...) made recording as each loads"""
+def python_child(args):
+    """A Python's command line (a list) run through LAUNCH, so it records from its first line: the
+    interpreter's own flags kept, then LAUNCH, then what it runs (a script, -c code or -m module) and its
+    arguments. One that runs nothing (no script) is left as it is."""
+    i = 1
+    while i < len(args):
+        a = args[i]
+        if a in ("-c", "-m"):
+            break
+        if a in ("-X", "-W"):
+            i += 2
+        elif a.startswith("-") and a != "-":
+            i += 1
+        else:
+            break
+    if i >= len(args):
+        return args
+    return args[:i] + ["-c", LAUNCH] + args[i:]
+
+
+def _this_python(program):
+    try:
+        return os.path.normcase(os.path.abspath(os.fspath(program))) == os.path.normcase(os.path.abspath(sys.executable))
+    except TypeError:
+        return False
+
+
+def _subprocess(module):
+    """every Python started through subprocess with a list of arguments started through LAUNCH"""
+    start = module.Popen.__init__
+
+    def __init__(self, args, *more, **kw):
+        if isinstance(args, (list, tuple)) and args and not more and not kw.get("shell") and kw.get("executable") is None \
+                and _this_python(args[0]):
+            args = python_child([os.fspath(a) for a in args])
+        start(self, args, *more, **kw)
+    module.Popen.__init__ = __init__
+
+
+def _spawn(module):
+    """multiprocessing's workers started through LAUNCH"""
+    line = module.get_command_line
+
+    def get_command_line(**kw):
+        cmd = line(**kw)
+        return python_child(list(cmd)) if cmd and _this_python(cmd[0]) else cmd
+    module.get_command_line = get_command_line
+
+
+def _patch(name, module):
+    if name.startswith("lupa.lua"):
+        _lua_runtime(module)
+    elif name == "subprocess":
+        _subprocess(module)
+    elif name == "multiprocessing.spawn":
+        _spawn(module)
+
+
+class _Patching:
+    """the modules whose ways to the world are recorded (lupa's runtimes, subprocess, multiprocessing's
+    spawn) patched as each loads"""
 
     def find_spec(self, name, path, target=None):
-        if not name.startswith("lupa.lua"):
+        if not (name.startswith("lupa.lua") or name in ("subprocess", "multiprocessing.spawn")):
             return None
         for finder in sys.meta_path:
             if finder is self or not hasattr(finder, "find_spec"):
@@ -403,21 +464,22 @@ class _LupaFinder:
 
                 def exec_module(module):
                     run(module)
-                    _lua_runtime(module)
+                    _patch(name, module)
                 spec.loader.exec_module = exec_module
                 return spec
         return None
 
 
-def record(folder):
-    """Record this process's reads into folder (one file, named by its pid) from here on."""
+def record(folder, start=False):
+    """Record this process's reads into folder (one file, named by its pid) from here on; start: from its
+    first line (LAUNCH), else from now, which counts as a process unrecorded (what it did before is unknown)."""
     global _fd, _clock
     if _fd is not None:
         return
     import time
     _clock = time.perf_counter_ns
     _fd = os.open(os.path.join(folder, "%d.txt" % os.getpid()), os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0))
-    _put("P", _clock(), os.getpid(), "")
+    _put("P", _clock(), os.getpid(), "start" if start else "late")
     _seen.add(("F", _norm(os.path.join(folder, "%d.txt" % os.getpid()))))
     for module in list(sys.modules.values()):  # what this process loaded before
         f = getattr(module, "__file__", None)
@@ -429,11 +491,35 @@ def record(folder):
         acc.stat, acc.lstat = os.stat, os.lstat
     _environ()
     for name, module in list(sys.modules.items()):
-        if name.startswith("lupa.lua"):
-            _lua_runtime(module)
-    sys.meta_path.insert(0, _LupaFinder())
+        _patch(name, module)
+    sys.meta_path.insert(0, _Patching())
     _finder()
     sys.addaudithook(_hook)
+
+
+# A Python run recorded from its first line: python <flags> -c LAUNCH (<script> | -c <code> | -m <module>) <args>.
+# It adds nothing to the run (tools/ left off sys.path again, guard not imported: the child imports what it
+# would anyway).
+LAUNCH = ("import sys; sys.path.insert(0, %r); import inputs; sys.path.pop(0); inputs.launch()"
+          % os.path.dirname(os.path.abspath(__file__)))
+
+
+def launch():
+    if os.environ.get(ENV):
+        record(os.environ[ENV], start=True)
+    import runpy
+    args = sys.argv[1:]
+    if args[:1] == ["-c"]:
+        sys.argv = ["-c"] + args[2:]
+        exec(compile(args[1], "<string>", "exec"), sys.modules["__main__"].__dict__)
+    elif args[:1] == ["-m"]:
+        sys.argv = args[1:]
+        runpy.run_module(args[1], run_name="__main__", alter_sys=True)
+    else:
+        sys.argv = args
+        if not sys.flags.isolated and sys.path[:1] == [""]:  # (a script's own folder first, as python puts it)
+            sys.path[0] = os.path.dirname(os.path.abspath(args[0]))
+        runpy.run_path(args[0], run_name="__main__")
 
 
 # ---- read back, by test_all.py, after a check ends
@@ -476,7 +562,7 @@ def fingerprints(folder, processes, environment, memo):
             for line in f:
                 kind, t, what, extra = (line.rstrip("\n").split("\t", 3) + ["", "", ""])[:4]
                 if kind == "P":
-                    pids += 1
+                    pids += extra == "start"
                 elif kind == "V":
                     return None, what
                 else:
@@ -484,7 +570,7 @@ def fingerprints(folder, processes, environment, memo):
     if processes is None:
         return None, "its processes cannot be counted here"
     if pids < processes:
-        return None, "%d of its %d processes unrecorded (a program not ours, or a Python that never imports guard)" % (
+        return None, "%d of its %d processes unrecorded (a program not ours, or a Python not started through LAUNCH)" % (
             processes - pids, processes)
     rows.sort()
     written = []  # (moment, path) of what the check wrote or made
@@ -537,5 +623,3 @@ def changed(inputs, env, memo):
     return None
 
 
-if os.environ.get(ENV):
-    record(os.environ[ENV])

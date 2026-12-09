@@ -248,8 +248,13 @@ nothing defines) and `python -I tools/luarules.py` (the game-code rules below, c
 code; `rules: ok <why>` in a comment accepts a line; `--self-test` after changing a rule).
 **`python -I tools/test_all.py`** runs every check, a few side by side, each timed (every
 `tools/test_*.py`, the three Lua checkers, the dependency checker and `cargo test --workspace`;
-`--no-cargo` for under two minutes); the release workflow runs it and builds only when it passes. Each
-check's CPU is held to its budget (`BUDGETS` there): one grown slower fails, its time said.
+`--no-cargo` without the build); the release workflow runs it and builds only when it passes. Each
+check's CPU is held to its budget (`BUDGETS` there): one grown slower fails, its time said. A check
+that passed and whose every input is as it was then is not run again: its inputs are what it read,
+recorded while it ran (`tools/inputs.py`: files, listings, stats, import lookups, environment,
+registry, by every process it started), kept in the checkout's own `target/test_all/`; one whose
+reads were not all recorded (cargo, git, powershell) always runs; `--all` (and `--strict`, CI's)
+runs everything.
 **A reload of every addon of ours, off the game** (`python -I tools/load_all.py [--open]`): the
 installed addons in the game's order on this PC's real saves, then a minute of frames, each file,
 save, handler and frame timed, a call past 3 s stopped with its stack, the run stopped at 2.5 GB

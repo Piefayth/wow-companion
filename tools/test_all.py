@@ -71,9 +71,6 @@ def budget(name):
 NEEDS = {"lupa": "lupa", "PIL": "Pillow", "numpy": "numpy", "scipy": "scipy"}
 KNOWN_FLAGS = {"--no-cargo", "--cargo-cpu", "--strict", "--all"}
 CACHE = os.path.join(ROOT, "target", "test_all")  # this checkout's own: a worktree keeps its own
-# a check's script run as __main__ by a Python that imports guard first, so tools/inputs.py records it from its first line
-LAUNCH = ("import sys; sys.path.insert(0, %r); import guard, runpy; sys.argv = sys.argv[1:]; "
-          "runpy.run_path(sys.argv[0], run_name='__main__')" % HERE)
 
 
 _IMPORTS = {}
@@ -210,7 +207,7 @@ def run(name, argv, roots):
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(folder)
     env = dict(check_env(), **{inputs.ENV: folder})
-    argv = argv[:2] + ["-c", LAUNCH] + argv[2:]
+    argv = inputs.python_child(argv)  # recorded from its first line
     code, text, wall, cpu, peak, processes = guard.measured(argv, cwd=ROOT, env=env, timeout=TIMEOUT_S)
     if code is None:
         text += "\ntimed out after %d s" % TIMEOUT_S

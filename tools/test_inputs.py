@@ -3,8 +3,10 @@ check reads by every route, and a check is taken as unchanged only while all it 
 
 1. Each route of a read is recorded, in checks made here: a module imported (and the name an import looked for
    where nothing was), a file opened, one outside this checkout, a folder listed, a path stat'ed that is missing,
-   an environment variable, a registry value, and Lua's (lupa) loadfile, io.open and require; a process that
-   imports guard records too; one that does not makes the check unknowable, never unchanged.
+   an environment variable, a registry value, and Lua's (lupa) loadfile, io.open and require; a Python the
+   check starts records from its first line (what it wrote itself is no input); a process not recorded from
+   its start (a program not Python, a Python started from a command line string) makes the check unknowable,
+   never unchanged.
 2. A check reruns when, and only when, something it read changed: two checks, each reading a file of its own and
    one they share, run as test_all runs them. Changing one's file reruns that one alone; the shared file both; a
    new file in a folder only one listed, that one; a file shadowing a name one imported, that one; a new file no
@@ -60,24 +62,40 @@ lua.execute('package.path = "%(lua_dir)s/?.lua" require("required")')
 open(os.path.join(T, "made.txt"), "w").write("mine")
 open(os.path.join(T, "made.txt")).read()
 subprocess.run([sys.executable, "-I", "-c", %(child)r], check=True)
-if %(stranger)r:
-    subprocess.run([sys.executable, "-I", "-c", "pass"], check=True)
+%(stranger)s
 '''
 
 
-def routes(T, stranger):
+# a child that makes and reads its own file before anything of ours, then reads one of the check's
+CHILD = """import os, tempfile
+own = os.path.join(tempfile.mkdtemp(), "own.txt")
+open(own, "w").write("1")
+open(own).read()
+open(%r).read()
+"""
+# processes no record can be kept of: a program not Python, and a Python started from a command line
+# string (never through LAUNCH) that imports guard, so records only from then
+STRANGERS = {
+    "program": 'subprocess.run(["cmd", "/c", "exit 0"], check=True)',
+    "late": 'subprocess.run(subprocess.list2cmdline([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, %r); import guard"]), check=True)' % HERE,
+}
+
+
+def routes(T, stranger=""):
     outside = os.path.join(tempfile.gettempdir(), "wc-test-inputs-outside-%d.txt" % os.getpid())
     write(outside, "outside")
     script = os.path.join(T, "routes.py")
     write(script, ROUTES % dict(T=T, outside=outside, lua_open=os.path.join(T, "lua_opened.txt").replace("\\", "/"),
                                 lua_dir=os.path.join(T, "lua").replace("\\", "/"), stranger=stranger,
-                                child="import sys; sys.path.insert(0, %r); import guard; open(%r).read()" % (HERE, os.path.join(T, "child.txt"))))
+                                child=CHILD % os.path.join(T, "child.txt")))
     for name in ("mods/routed_module.py", "data.txt", "listed/one.txt", "chunk.lua", "lua_opened.txt", "lua/required.lua", "child.txt"):
         write(os.path.join(T, name), "return 1" if name.endswith(".lua") else "")
     roots, _ = test_all.environment()
     ok, *_, text, read, why = test_all.run("routes", [sys.executable, "-I", script], roots)
+    # read back as it was kept: each input's fingerprint now is the one kept
+    same = read is not None and inputs.changed(read, test_all.check_env(), {}) is None
     os.remove(outside)
-    return ok, text, read, why, outside
+    return ok, text, read, why, outside, same
 
 
 def main():
@@ -86,8 +104,9 @@ def main():
     os.environ["WC_TEST_INPUTS_VAR"] = "one"
     try:
         n = lambda p: os.path.normcase(os.path.abspath(p))
-        ok, text, read, why, outside = routes(os.path.join(T, "r"), False)
+        ok, text, read, why, outside, same = routes(os.path.join(T, "r"))
         check("the routes' check ran: " + text, ok)
+        check("each route's input read back as it was kept", same)
         read = read or {}
         R = os.path.join(T, "r")
         for key, what in (("F " + n(os.path.join(R, "mods", "routed_module.py")), "a module imported"),
@@ -100,13 +119,16 @@ def main():
                           ("F " + n(os.path.join(R, "chunk.lua")), "Lua's loadfile"),
                           ("F " + n(os.path.join(R, "lua_opened.txt")), "Lua's io.open"),
                           ("F " + n(os.path.join(R, "lua", "required.lua")), "Lua's require"),
-                          ("F " + n(os.path.join(R, "child.txt")), "a read by a process it started that imports guard"),
+                          ("F " + n(os.path.join(R, "child.txt")), "a read by a Python it started"),
                           ("F " + n(os.path.join(R, "routes.py")), "the check's own file")):
             check("recorded: %s (%s): %s" % (what, key, why or ""), key in read)
         check("recorded: a registry value", any(k.startswith("R ") and "CurrentBuild" in k for k in read))
         check("not an input: a file the check wrote, then read", "F " + n(os.path.join(R, "made.txt")) not in read)
-        _, _, read2, why2, _ = routes(os.path.join(T, "s"), True)
-        check("a process that records nothing makes the check unknowable: " + str(why2), read2 is None and "unrecorded" in (why2 or ""))
+        check("not an input: a file a Python it started wrote first, then read",
+              not any(k.startswith("F ") and k.endswith("own.txt") for k in read))
+        for name, code in STRANGERS.items():
+            _, text2, read2, why2, _, _ = routes(os.path.join(T, name), code)
+            check("a %s makes the check unknowable: %s %s" % (name, why2, text2), read2 is None and "unrecorded" in (why2 or ""))
 
         # two checks as test_all runs and keeps them
         C = os.path.join(T, "c")

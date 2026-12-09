@@ -5,6 +5,7 @@ grew one Python to 16 GB and Windows killed the desktop's compositor, the browse
 
 Imported by game.py and luagame.py, so every tool and test that uses either is contained from its
 first line; a script that imports neither imports this (tools/test_guard.py fails one that does not).
+Under test_all.py (WC_INPUTS set) it also has tools/inputs.py record what the process reads.
 
     import guard                    contained: PROCESS_GB a process, below-normal priority
     guard.contain(total_gb=8)       the same, and every process started from here sharing total_gb
@@ -200,4 +201,5 @@ def contain(process_gb=PROCESS_GB, total_gb=None):
 
 contain()
 if os.environ.get("WC_INPUTS"):  # a check's process under test_all: its reads recorded (tools/inputs.py)
-    import inputs  # noqa: E402,F401
+    import inputs  # noqa: E402
+    inputs.record(os.environ["WC_INPUTS"])
