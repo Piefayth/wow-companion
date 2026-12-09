@@ -553,7 +553,7 @@ out.composing_after = COMPOSING
 
 -- The one rule ("dim means can't act now", dim rows not cursor stops, whole-row disabled look):
 -- for each press of the mailbox's pages, a refusal planted: its row is dim, inert, has no press,
--- is skipped by the cursor walk (cursor never rests on it), ignores mouse clicks and shows no hover
+-- a thing still a stop the cursor reads (the player, 2026-12-08), ignores mouse clicks and shows no hover
 -- light; unplanted, the press is back
 do
 	local faults = {}
@@ -568,7 +568,7 @@ do
 			if tool.chosen then
 				local it = tool:Chosen()
 				local row = tool.list:RowOf(tool.chosen)
-				if tool.IsDim(it) or (row and row.dim) then
+				if tool.IsDim(it) then
 					faults[#faults + 1] = tag .. ": cursor landed on dim row " .. tostring(tool.chosen)
 				end
 				visited[tool.chosen] = true

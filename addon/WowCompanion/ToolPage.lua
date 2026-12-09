@@ -145,10 +145,11 @@ local function cannotAct(it)
 	if cantOf(it) == nil then return false end
 	return it.go == nil
 end
--- whether a row is no stop: dim, except a thing the mouse selects, read whether or not its press can
--- act now (drawn dim all the same; its verb says why not)
+-- whether a row is no stop: dim, except a thing, read whether or not its press can act now, with the
+-- mouse and the controller alike (drawn dim all the same; its verb or the legend says why not; the
+-- player, 2026-12-08: greyed in the inbox says you can't take it, "but you could see what was there")
 local function isDim(it)
-	if it and it.thing and not it.dim and WC.Mouse() then return false end
+	if it and it.thing and not it.dim then return false end
 	return cannotAct(it)
 end
 local held = S.Held -- a hold held its time, what it acts on ready
@@ -1216,11 +1217,21 @@ function WC.ToolPage(p, home, name, messages, events)
 			end
 			if not at then self.chosen = nil end
 		else
+			-- the cursor starts on the first row that can act; a dim thing (a stop, to read) only when none can
 			if self.chosen == nil and list.pickAt == nil then
 				for i, it in ipairs(items) do
-					if usable(i) and (pressOf(it) or it.go or it.step or it.edit or it.square) then
+					if usable(i) and not cannotAct(it) and (pressOf(it) or it.go or it.step or it.edit or it.square) then
 						self.chosen = it.key
 						break
+					end
+				end
+				-- none acts: the first stop not drawn dim, else the list's own first stop
+				if self.chosen == nil then
+					for i, it in ipairs(items) do
+						if usable(i) and not cannotAct(it) then
+							self.chosen = it.key
+							break
+						end
 					end
 				end
 			end

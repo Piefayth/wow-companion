@@ -101,7 +101,8 @@ return function(t)
 			and tc ~= nil and math.abs(tc[1] - gr) < 0.01 and math.abs(tc[2] - gg) < 0.01 and math.abs(tc[3] - gb) < 0.01
 	end
 	-- away from mailbox/AH: open steps with Guide here stay usable stops (no press, not dim),
-	-- while a step with no Where and CanPress false is dim & skipped
+	-- while a step with no Where and CanPress false is drawn dim, a stop to read, its press none (the player,
+	-- 2026-12-08: greyed things are read, not skipped)
 	do
 		local wasOpen, wasMail = WC.Market and WC.Market.Open, WC.Mail
 		WC.Market = WC.Market or {}
@@ -114,10 +115,10 @@ return function(t)
 		t:Draw()
 		local r4, r99 = t.list:RowOf("step:4"), t.list:RowOf("step:99")
 		out.away_open_step = (not r4.dim) and (t.PressOf(r4.entry) == nil) and (r4.entry.square ~= nil)
-		out.away_nowhere_step = r99.dim == true and r99.inert == true
+		out.away_nowhere_step = r99.dim == true and t.PressOf(r99.entry) == nil
 		t.chosen = "step:99"
 		t:Draw()
-		out.away_nowhere_skipped = t.chosen ~= "step:99"
+		out.away_nowhere_skipped = t.chosen == "step:99"
 		STEPS[7] = nil
 		STEPS[4].place.nearest = nil
 		WC.Market.Open, WC.Mail = wasOpen, wasMail
@@ -313,7 +314,7 @@ def main():
     want("cursor walk skips done steps 1-2 and visits open steps 3-6", o["plan_walk_skipped_done"], True)
     want("done step has whole-row disabled look (desaturated icon, GRAY_FONT_COLOR, inert, no lamp)", o["done_disabled_look"], True)
     want("open step away from service with Guide here stays usable stop without press", o["away_open_step"], True)
-    want("step away from service with no Where is dim, inert and skipped", (o["away_nowhere_step"], o["away_nowhere_skipped"]), (True, True))
+    want("step away from service with no Where is dim, pressless and a stop", (o["away_nowhere_step"], o["away_nowhere_skipped"]), (True, True))
     stops = str(o["stops"]).split("|")
     if len(stops) != 5 or not all(x.startswith("big:") for x in stops) or not stops[2].startswith("big:Mailbox"):
         problems.append("a label at each of the five stops, naming it in the title face: %r" % o["stops"])
