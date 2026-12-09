@@ -1265,7 +1265,7 @@ do
 		FX.box.scripts.OnTextChanged(FX.box)
 		frames(1)
 		local n = 0
-		while FX.job and n < 400 do
+		while (FX.job or FX.regrow or not FX.built) and n < 400 do
 			if #UI.stops < 1 then problem("find: typing %q emptied the list while it was scored", text) end
 			frames(1)
 			n = n + 1
@@ -3296,16 +3296,13 @@ def hidden_loading():
 
 
 def cold_search():
-    """Typing before the catalog loads must not publish a false miss or require typing again."""
+    """Typing before the catalog loads is answered as the index grows (a partial answer says so: the
+    count's "so far"), and the whole index's answer holds the recorded item without typing again."""
     lua = startup_page()
     return lua.execute("""
         local c = HarvestChecklist
         local fx = c.BookFind
-        local tried, premature, work, match = false, false, fx.searchWork, c.Find.Match
-        c.Find.Match = function(...)
-            if not fx.built then premature = true end
-            return match(...)
-        end
+        local tried, work = false, fx.searchWork
         fx.searchWork = function()
             if c.Ready() and fx.job and c.NpcIndexReady() then tried = true end
             return work()
@@ -3320,8 +3317,8 @@ def cold_search():
         fx.search("claimed cloth")
         for i = 1, 6000 do
             startupFrame(0.05)
-            if fx.query == "claimed cloth" then
-                if premature or not tried or not fx.built or fx.want ~= fx.query then return false end
+            if fx.query == "claimed cloth" and fx.built and not fx.job and not fx.regrow then
+                if not tried or fx.want ~= fx.query then return false end
                 for _, row in ipairs(fx.top) do if row.item == 159 then return true end end
                 return false
             end

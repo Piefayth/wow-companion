@@ -6,7 +6,7 @@ answer from the client's own tables (tools/gamedata.py's UiMap and UiMapAssignme
 parent, type, size and place in the world), so what waits on the game's maps (other players' records
 put on their zones, the walking maps) runs as in the game.
 
-    python -I tools/load_all.py [--open [nearby]] [--repo] [--frames N] [--character Name-Realm] [--all] [--keep ADDON]
+    python -I tools/load_all.py [--open [nearby]] [--search WORDS] [--repo] [--frames N] [--character Name-Realm] [--all] [--keep ADDON]
 
 The game's order: each enabled addon that is not load-on-demand by folder name, what it requires
 first; for each its files, then its saved variables (the account's and the character's, from WTF),
@@ -14,7 +14,7 @@ then ADDON_LOADED. Then PLAYER_LOGIN, PLAYER_ENTERING_WORLD as a reload (Harvest
 and N frames (default 3600, a minute at 60 a second) of every shown frame's OnUpdate and the timers
 due, the game's clock 1/60 s a frame. --repo loads this checkout's addons over the installed copies
 (a change measured before it is installed). --open opens the Companion window on the Compendium tab after
-the first frame (--open nearby on its Nearby). Every file, handler and frame is timed on this thread's CPU (luagame.CPU_MS); one
+the first frame (--open nearby on its Nearby; --search WORDS on Home, those words asked). Every file, handler and frame is timed on this thread's CPU (luagame.CPU_MS); one
 call running past WATCHDOG_MS is stopped where it stands and its stack said (a hang shows as that,
 never as a harness that never returns), and the Lua heap is said as it grows. Errors are counted per
 addon and the first few said: the stand-in answers nothing, so a nil the game would have answered
@@ -535,6 +535,9 @@ def main():
     want_open = "--open" in args
     # --open nearby: on the Compendium's Nearby (the player's map's things), not Home
     nearby = want_open and args[args.index("--open") + 1:args.index("--open") + 2] == ["nearby"]
+    # --search WORDS: those words asked in Home's search as the window opens
+    words = args[args.index("--search") + 1] if "--search" in args else None
+    want_open = want_open or words is not None
     everything = "--all" in args
     nframes = int(args[args.index("--frames") + 1]) if "--frames" in args else 3600
     folder = game.addons()
@@ -589,6 +592,7 @@ def main():
     g.PLAYER, g.REALM = player, realm
     g.MAP, g.PX, g.PY = 1454, 0.793, 0.310
     g.UIMAPS = client_maps(lua)
+    g.SEARCH = words
     # the installed client's version and build (what a save's answers of the game held for: a checkpoint's)
     import gamedata
     g.CLIENT_VERSION, _, g.CLIENT_BUILD = gamedata.game_build().rpartition(".")
@@ -785,7 +789,8 @@ def main():
             # the game shows the window by its state driver (secure code), which the stand-in does not run
             ms, ok = run("the Companion window opened on the Compendium", "open", lua.eval(
                 "function() WC.Tap.Fire() WC.Companion.ShowTab('Compendium') if WowCompanionLog then WowCompanionLog:Show() end "
-                + ("local C = HarvestChecklist C.BookNav:Push(C.BookPlaces.list('nearby', nil, 'Nearby')) " if nearby else "") + "end"))
+                + ("local C = HarvestChecklist C.BookNav:Push(C.BookPlaces.list('nearby', nil, 'Nearby')) " if nearby else "")
+                + ("HarvestChecklist.BookFind.search(SEARCH) " if words else "") + "end"))
             shown = lua.eval("(function() local bs = HarvestChecklist and HarvestChecklist.BookState return bs and bs.page and bs.page:IsVisible() end)()")
             print(f"the window opened on the Compendium: {ms:.0f} ms{'' if ok else ' (failed: see errors)'}"
                   f"{'' if shown else ', its page not shown'}")

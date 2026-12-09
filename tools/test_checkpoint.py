@@ -194,7 +194,8 @@ def main():
             assert(type(a.solved) == "table" and type(b.solved) == "table")
             a.solved, b.solved = nil, nil
             same(a, b)
-            -- claims were applied over the live book meanwhile, none into the book written
+            -- claims applied over the live book (as soon as the book was written), none into the book written
+            FRAMES_UNTIL(function() return HarvestChecklist.BookFind.claimsDone end, 200000)
             local claimed = false
             for _, set in ipairs({ HarvestChecklist.BookStores().book.npcs, HarvestChecklist.BookStores().book.objects }) do
                 for _, e in pairs(set) do claimed = claimed or e.claims ~= nil end

@@ -28,7 +28,7 @@ WC.Saved("Harvest_Checklist", "HarvestChecklistDB")
 if WC and WC.StartupDeclare then
 	WC.StartupDeclare("Journal folded", "Journal kept", "Shown page settled", "Pack claims ready", "Zone places found",
 		"Item and recipe index ready", "Search index built", "Compendium awaiting zone data", "Compendium warm",
-		"Search answered", "Walk map complete")
+		"Search first answered", "Search answered", "Walk map complete")
 end
 if WC and WC.StartupWatch then
 	WC.StartupWatch({
@@ -356,11 +356,14 @@ local keeping -- the checkpoint's writer while it writes (K.Writer), and its par
 local holding = {}
 -- what the checkpoint keeps besides the ground, by name: each owner's part (Creatures.lua's places,
 -- BookFind.lua's book and solved places), get() giving it as a tree as its turn to be written comes,
--- restore(part) taking it back; waited: something
--- applied over the part waits for it to be written (the book: other players' claims), so it is written
--- first, at once, and held no longer
-local kept = {}
-function C.Kept(name, get, restore, waited) kept[name] = { get = get, restore = restore, waited = waited } end
+-- restore(part) taking it back; waited: something applied over the part waits for it to be written
+-- (the book: other players' claims), so it is written first and held no longer. The others are written
+-- after the ground, in the order registered (the places solved last: those solved meanwhile kept too).
+local kept, keptOrder = {}, {}
+function C.Kept(name, get, restore, waited)
+	kept[name] = { get = get, restore = restore, waited = waited }
+	keptOrder[#keptOrder + 1] = name
+end
 -- whether a waited part is still unwritten
 local function waitedOn()
 	for name in pairs(holding) do
@@ -368,11 +371,9 @@ local function waitedOn()
 	end
 	return false
 end
--- The rest of the checkpoint is the lowest of the background's work (the player, 2026-12-09: rewriting it
--- ahead of what the page shows was a priority inversion): written once settled() (BookFind.lua: what the
--- page shown and the player's zone wait on is done), while the live records wait (pending)
-local settled = function() return true end
-function C.KeepWhen(fn) settled = fn end
+-- whether the page shown waits on the journal (BookFind.lua's): the read is then the player's direction
+local watched = function() return false end
+function C.ReadWatched(fn) watched = fn end
 local total, done, at = 0, 0, nil -- the journal's bytes, those of the chunks read whole, the chunk in hand's progress
 C.LoadLog = {}
 function C.ReadProgress()
@@ -481,16 +482,19 @@ function C.Read()
 		if not ready then
 			log.scope, log.held = scope, held
 			-- the fold is now that of the chunks closed before this session: kept (Checkpoint.lua) when this
-			-- read folded any the checkpoint lacked, written while the live records wait (pending): its
-			-- waited parts at once (C.Holding), the rest once settled(); the pages read and drawn from meanwhile
+			-- read folded any the checkpoint lacked, written while the live records wait (pending), its
+			-- waited parts first (C.Holding); the pages read and drawn from meanwhile. What the page shown
+			-- waits on goes first in each frame's slice (BookFind's work, the player's direction while it
+			-- waits), the write in what is left: never ahead of the page, never behind what nobody waits on
+			-- (the live records wait for it: a guide's end, a creature seen now)
 			if pending and log.chunks > (log.restored or 0) then
 				local parts, rest = {}, {}
-				for name, k in pairs(kept) do
-					table.insert(k.waited and parts or rest, { name, k.get })
+				for _, name in ipairs(keptOrder) do
+					table.insert(kept[name].waited and parts or rest, { name, kept[name].get })
 					holding[name] = true
 				end
 				local ground = { whole = whole, visited = visited, points = points, lifted = lifted, clear = clear, held = held }
-				for name, t in pairs(ground) do rest[#rest + 1] = { name, function() return t end } end
+				for name, t in pairs(ground) do parts[#parts + 1] = { name, function() return t end } end
 				for _, part in ipairs(rest) do parts[#parts + 1] = part end
 				write = K.Writer({ scope = scope }, parts, function(name)
 					holding[name] = nil
@@ -504,11 +508,6 @@ function C.Read()
 			tell()
 		end
 		if write then
-			-- a waited part held is written at once; the rest waits for settled()
-			if not waitedOn() and not settled() then
-				mark("checkpoint waits")
-				return false
-			end
 			mark("checkpoint write")
 			local finished, saved = write(spent)
 			if not finished then return false end
@@ -537,8 +536,8 @@ function C.Read()
 	mark(nil)
 	log.work = since-epoch
 	local resumePhase = "dispatch"
-	-- the read is the player's direction (WC.Background's first use of the slice) while what the
-	-- Compendium shows waits on it: until the journal is folded, and while a waited part is unwritten
+	-- the read is the player's direction (WC.Background's first use of the slice) while the page shown
+	-- waits on it (watched): until the journal is folded, and while a waited part is unwritten
 	local job
 	job = function(stop)
 		local start = debugprofilestop()
@@ -558,11 +557,11 @@ function C.Read()
 		else
 			log.yields=log.yields+1
 			log.phases[resumePhase].yields=log.phases[resumePhase].yields+1
-			WC.Background(job, nil, not ready or waitedOn())
+			WC.Background(job, nil, (not ready or waitedOn()) and watched())
 		end
 		return result
 	end
-	WC.Background(job, nil, true)
+	WC.Background(job, nil, watched())
 end
 function C.Ready() return ready end
 -- whether the checkpoint's part name is still to be written (it holds still till then: no claim is

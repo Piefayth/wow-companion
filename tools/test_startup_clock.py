@@ -157,8 +157,6 @@ end
 local line=c.Records.Line
 c.Records.Line=function(...) now=now+3;return line(...) end
 local count=0;c.OnSeen(function()count=count+1;now=now+1 end)
--- (the Compendium's work, which says when the checkpoint's rest may be written, is not run here)
-c.KeepWhen(function() return true end)
 c.Read()
 HARVEST_ON({kind="session",time=12345,start="reload",character="me",schema=18},true)
 for _=1,3 do now=now+10;job(now+2) end

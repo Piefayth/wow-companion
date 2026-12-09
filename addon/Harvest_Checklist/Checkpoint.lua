@@ -34,9 +34,9 @@ local STEP = 256 -- fields walked between looks at the clock
 -- A writer of a tree, a slice at a time: job(expired) gives true, { pages = { page, ... }, nodes } when
 -- done. The root's own row is plain (its values that are no table); its tables are parts ({ key, get },
 -- in the order written): each taken (get()) as its turn comes, written whole, its last rows packed into
--- a page as it ends and then released(key), which ends the slice: from then on that part may change
--- (what waits on one part waits on that part alone: Checklist.lua), and the caller says when the next
--- one's turn is. Nothing of a part may change from its turn until it is released.
+-- a page as it ends and then released(key), which ends the slice (the rest of the frame to what waited
+-- on it): from then on that part may change (what waits on one part waits on that part alone:
+-- Checklist.lua). Nothing of a part may change from its turn until it is released.
 function K.Writer(plain, parts, released)
 	local spent, steps = nil, 0
 	local function pause()
@@ -106,7 +106,7 @@ function K.Writer(plain, parts, released)
 			end
 			if #rows > 0 then pack() end
 			released(part[1])
-			coroutine.yield() -- (the caller asks again whether the next part's turn has come)
+			coroutine.yield()
 		end
 		out.nodes = nodes
 		return out

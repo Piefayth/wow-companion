@@ -445,7 +445,7 @@ do
 			-- An unseen ordinary creature has neither a search row nor a quick pick.
 			-- Remove an old membership too if a replacement is no longer searchable.
 			searchable = searchable or FX.ix.entries[key] or FX.ans[e] ~= nil
-			if searchable then FX.refreshQuery, FX.built, FX.job = true, false, nil end
+			if searchable then FX.built = false end
 		end
 		if searchable then FX.mark(e) end
 		arm()
@@ -747,6 +747,9 @@ end, B.RECORD_KINDS)
 function L.reader(r) L.R[#L.R + 1] = r end
 -- a place made of the book's things (every one but the Market's and a price chart)
 local function ofBook(ent) return not (ent.place.set == "market" or ent.place.kind == "chart") end
+-- the journal's read (and the book's part of the checkpoint, which the claims wait on) is the player's
+-- direction while a place of the book's is shown
+C.ReadWatched(function() return bs.page and bs.page:IsVisible() and ofBook(nav:Top()) or false end)
 L.reader({ words = "Reading your journal", pending = function(ent) return ofBook(ent) and not C.Ready() end,
 	progress = function() return C.ReadProgress() end })
 L.reader({ words = "Reading players' records", pending = function(ent) return ofBook(ent) and C.Ready() and not FX.claimsDone end,
@@ -763,8 +766,9 @@ L.reader({ words = "Reading the travel tables",
 L.reader({ index = true, words = "Building the search",
 	pending = function(ent) return ent.place.kind == "home" and FX.asked() and FX.claimsDone and not FX.built end,
 	-- (the item and recipe names' catalogue first, one step of it: its names come from an iterator of
-	-- no known length)
-	progress = function() return (FX.namesDone and 1 or 0) + FX.qh - 1, 1 + FX.qt end, work = function() FX.work() end })
+	-- no known length); the words asked are answered from what is built before more is built
+	progress = function() return (FX.namesDone and 1 or 0) + FX.qh - 1, 1 + FX.qt end,
+	work = function() FX.searchWork() FX.work() end })
 -- whether the place of a key asked (placeOf's) is found: a creature's solved, or one made at once
 local function found(k)
 	if places[k] ~= nil then return true end
@@ -1190,20 +1194,17 @@ function C.NpcChanged(id)
 	changed[keyOf(e)],bs.listDirty=true,true
 	if FX.searchable(e) or FX.ans[e]~=nil then
 		FX.mark(e)
-		FX.refreshQuery,FX.built,FX.job=true,false,nil
+		FX.built=false
 		C.BookWork()
 	end
 end
 -- The book kept by the journal's checkpoint (Checkpoint.lua), written and restored before any claim is
 -- applied (FX.claimWork applies them all after the read, none while it is written, and marks every
--- entry first): a part waited on, so written first, at once (Checklist.lua). The rest of the checkpoint
--- waits for what the page shown and the player's zone wait on: other players' records, the places
--- shown and likely next, the search's index.
+-- entry first): a part waited on, so written first (Checklist.lua).
 C.Kept("book", function() return book end, function(b)
 	book, bs.book = b, b
 	FX.ans, FX.nearestMemo, FX.byMap, FX.filed, FX.entries = {}, nil, {}, {}, 0
 end, true)
-C.KeepWhen(function() return FX.claimsDone and FX.built and drained(NEXT) end)
 -- The places solved, kept too (the player, 2026-12-09: Nearby once worked right off a reload, from a
 -- baked seed's places; solved anew, the zone's took 5 s of the slices, Nearby settled 43 s after it):
 -- each restored stale, so it answers at once and is solved again when a row asks (placeOf), as a place
@@ -1373,7 +1374,9 @@ function FX.claimsPlaced()
 end
 -- The index's share of the frame's slice: the item and recipe names' catalogue, then the entries
 -- marked, one at a time, until the slice is spent; built once every entry was indexed after the
--- claims were applied.
+-- claims were applied. Words asked meanwhile are answered from what is indexed so far (the player,
+-- 2026-12-09: "search never partially works"), and asked again whenever the index grew and the last
+-- answer is done (FX.regrow); the first answer of the whole index takes its order anew (settleOrder).
 function FX.work()
 	if not FX.claimsDone then return end
 	FX.claimsPlaced()
@@ -1385,7 +1388,7 @@ function FX.work()
 		local ix = FX.namesJob()
 		C.LoadLog.namesMS = (C.LoadLog.namesMS or 0) + debugprofilestop() - start
 		if not ix then return end
-		FX.ix, FX.namesDone, FX.namesJob = ix, true, nil
+		FX.ix, FX.namesDone, FX.namesJob, FX.regrow = ix, true, nil, true
 		if WC.StartupMark then WC.StartupMark("Item and recipe index ready") end
 	end
 	local start = not FX.built and debugprofilestop()
@@ -1401,16 +1404,27 @@ function FX.work()
 		if e and FX.searchable(e) then C.Find.Set(FX.ix, key, FX.fields(e))
 		elseif e then C.Find.Remove(FX.ix, key) end
 		if e then FX.answersOf(e) end
+		-- (a built index kept as records come asks nothing again: their rows are patched in place)
+		if start then FX.regrow = true end
 	end
 	if start then C.LoadLog.entriesMS = (C.LoadLog.entriesMS or 0) + debugprofilestop() - start end
+	local built = false
 	if FX.qh > FX.qt then
 		FX.q, FX.qh, FX.qt = {}, 1, 0
+		built = not FX.built
 		FX.built = true
-		if WC.StartupMark then WC.StartupMark("Search index built") end
-		if FX.refreshQuery then
-			FX.refreshQuery = nil
-			local text = FX.want or FX.query
-			if text and text ~= "" then FX.want=nil; FX.search(text); if FX.job then FX.job.rerank=true end end
+		if built then
+			FX.settleOrder = FX.asked() or nil
+			if WC.StartupMark then WC.StartupMark("Search index built") end
+		end
+	end
+	if FX.regrow and not FX.job then
+		FX.regrow = nil
+		local text = FX.want or FX.query
+		if text and text ~= "" then
+			FX.want = nil
+			FX.search(text)
+			if FX.job and FX.settleOrder then FX.job.rerank, FX.settleOrder = true, nil end
 		end
 	end
 end
