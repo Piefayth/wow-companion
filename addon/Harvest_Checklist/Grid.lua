@@ -874,6 +874,7 @@ function G.Outline(s, pace)
 			local pts = { sg[1], sg[2], sg[3], sg[4] }
 			local cx, cy = sg[3], sg[4]
 			while true do
+				if pace and #pts % 512 == 0 then pace() end
 				local nextSeg
 				local l = at[cx * KEY + cy]
 				if type(l) == "number" then
@@ -910,6 +911,7 @@ function G.Outline(s, pace)
 	end
 	local lines = {}
 	for li, pts in ipairs(loops) do
+		if pace then pace() end
 		local m = #pts / 2
 		local area = 0
 		for q = 1, m do
@@ -921,6 +923,7 @@ function G.Outline(s, pace)
 		local hole = false
 		for lj, other in ipairs(loops) do
 			if lj ~= li and within(px, py, other) then hole = not hole end
+			if pace and #other > 512 then pace() end
 		end
 		local orient = (area > 0 and 1 or -1) * (hole and -1 or 1)
 		-- split at the first point and the point farthest from it, each half thinned
@@ -951,7 +954,9 @@ end
 -- line of it (a line round a hole leaves the hole empty): exactly what the edge holds, each drawn
 -- as one texture with its corners moved (SetVertexOffset). Cut at every point's height; a
 -- trapezoid whose two sides run on along the same lines past a cut stays one. Made once and kept;
--- pace, when given, called after each line and each cut (a roaming creature's took 6 ms at once).
+-- pace, when given, called after each line, every 256 of its points and each cut, and through its edge's
+-- making (G.Outline: its loops chained, each line made, each hole asked; a roaming creature's took 6 ms
+-- at once, and a Silithus creature's 6.2 ms between paces, tools/load_all.py, 2026-12-09).
 function G.Fill(s, pace)
 	if s.fill then return s.fill end
 	local edges, ys = {}, {}
@@ -959,6 +964,7 @@ function G.Fill(s, pace)
 		if pace then pace() end
 		local n = #line / 2
 		for q = 1, n do
+			if pace and q % 256 == 0 then pace() end
 			local r = q % n + 1
 			local ax, ay, bx, by = line[2 * q - 1], line[2 * q], line[2 * r - 1], line[2 * r]
 			ys[#ys + 1] = ay
