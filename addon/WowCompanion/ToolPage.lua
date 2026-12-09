@@ -28,7 +28,7 @@
 -- A place: { id, title (its crumb and its title), items = fn(tool) -> { item, ... }, layout ("full" or
 -- "split", the default), panel = fn(tool, item) (the reason: tool:Lines, tool.chart, a picture of its
 -- own above tool.linesTop), head = fn(tool) -> the band's right words, an age (Small, left of them), a picture (between them: a house's banner), icon = fn(tool) -> icon, atlas
--- (the resting slab's, when the place has no rows), progress = fn(tool) -> done, total, words (a bar in the band, at its right end, while something is
+-- (the resting slab's, when the place has no rows), progress = fn(tool) -> done, total, words (a bar in the band, left of the state, while something is
 -- read), enter = fn(tool)
 -- (pushed), leave = fn(tool) (popped or left), tip = fn(tool) -> the place's own item (a link, or
 -- "item:<id>": the page of one item, whose rows are its values; shown as a row's tip is, under the
@@ -224,7 +224,8 @@ function WC.ToolPage(p, home, name, messages, events)
 	chips:SetPoint("TOPLEFT")
 	chips:SetPoint("TOPRIGHT")
 	chips:Hide()
-	-- a read's bar stands in the header band at its right end, in place of the state and its age,
+	-- a read's bar stands in the header band, left of the state (gold) and the picture (the house's
+	-- banner), in place of the age it renews (the player, 2026-12-08: gold and banner stay shown),
 	-- never in the well: a bar there took the well's top while a scan read and pushed every row down,
 	-- then back up when it ended (the player, 2026-12-08: "the layout must not move"; the header picked)
 	local progress = S.Progress(head)
@@ -978,8 +979,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- band's middle, the words' capitals with them (Style.HeadLine)
 		local words, old, picture
 		if place.head then words, old, picture = place.head(tool) end
-		-- a read under way: its bar where the state, its age and picture stand (what it renews)
-		if reading then words, old, picture = nil, nil, nil end
+		-- a read under way: its bar where the age stands (what it renews); the state and picture stay
+		if reading then old = nil end
 		state:SetText(words or "")
 		age:SetText(old or "")
 		local actionW = p.mouseRows and p.mouseRows.header() or 0
@@ -989,16 +990,16 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 		local stateW = state:GetStringWidth()
 		local taken = actionW + stateW + (stateW > 0 and 12 or 0)
-		progress:ClearAllPoints()
-		if reading then
-			progress:SetPoint("RIGHT", head, "RIGHT", -(END + actionW), 0)
-			taken = actionW + PROGRESS_W + 12
-		end
 		-- the place's picture (a house's banner) left of the state, the age left of that
 		mark:ClearAllPoints()
 		mark:SetPoint("CENTER", head, "RIGHT", -(END + taken + LIGHT / 2), 0)
 		S.Icon(head, mark, picture, false, LIGHT)
 		if picture then taken = taken + LIGHT + 10 end
+		progress:ClearAllPoints()
+		if reading then
+			progress:SetPoint("RIGHT", head, "RIGHT", -(END + taken), 0)
+			taken = taken + PROGRESS_W + 12
+		end
 		age:ClearAllPoints()
 		age:SetPoint("RIGHT", head, "RIGHT", -(END + taken), S.HeadLine(S.SIZE.caption))
 		taken = taken + (old and age:GetStringWidth() or 0)
