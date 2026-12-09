@@ -15,9 +15,8 @@
 -- entry the controller holds (a removal) asks a named confirmation in their place (Cancel and the
 -- verb). A right click on a thing selects it and offers its verbs that do not spend, as a menu.
 -- The page's verbs are buttons at the header band's right end, the same place on every tab:
--- place.verbs(tool), place.square (the controller's page square: Refresh), and the rows marked
--- item.page (a command the controller reaches as a row: the Counter's Scan), which the mouse's list
--- leaves out.
+-- place.verbs(tool), place.square (the controller's page square: Refresh), and place.commands(tool)
+-- (the rows the controller reaches as commands: the Counter's Scan, never among the mouse's rows).
 -- A verb: { label, run, token (the terms it acts on, read again as the release comes: the same as
 -- at the button's press, or nothing; run as the player's press, Core's gate), disabled (true, or
 -- why: said beside it), macro = fn() -> press (an errand's macro, which the game takes only from a
@@ -188,16 +187,16 @@ function WC.ToolMouse(tool, p)
 		self:Later()
 	end
 
-	-- The page's verbs, at the header band's right end: the place's own, its square, its rows that
-	-- are commands (item.page). -> the room they take
+	-- The page's verbs, at the header band's right end: the place's own, its square, its commands
+	-- (place.commands). -> the room they take
 	local heads = {}
-	function tool:HeadVerbs(place, pageRows)
+	function tool:HeadVerbs(place)
 		local verbs = {}
 		if WC.Mouse() then
 			for _, v in ipairs(place.verbs and place.verbs(self) or {}) do verbs[#verbs + 1] = v end
 			local sq = place.square
 			if sq then verbs[#verbs + 1] = { label = sq.words, run = function() sq.fn(nil) end } end
-			for _, it in ipairs(pageRows or {}) do
+			for _, it in ipairs(place.commands and place.commands(self) or {}) do
 				local press = it.press
 				if press and press.words then
 					local cant = self.CantOf(it)

@@ -706,6 +706,17 @@ local function focus(tool)
 		end
 	end)
 end
+-- The search's field, the front's first row: one row, its words and state set at each draw (the
+-- matches under it stand as they were laid)
+local field = { key = "find", field = "search" }
+local SEARCH = { words = "Search", fn = function() focus(X.tool) end }
+local function fieldRow()
+	field.name, field.hint = X.query ~= "" and X.query or "Search", X.query == ""
+	-- the names the game has still to send, what Find cannot match yet
+	field.right = cat.waiting > 0 and ("%s unnamed"):format(WC.Style.Count(cat.waiting)) or nil
+	field.press = canType() and SEARCH or nil
+	return field
+end
 -- The read's named items the words match, every one, in AuctionBuy's order (B.Before: the match,
 -- then most sold, then the name): a walk down the most-sold order (cat.orders.sold), each match's row
 -- put under its kind of match, so no sort is ever made of them. Matched a slice a frame (a job, the
@@ -713,35 +724,46 @@ end
 -- letter), the rows of the last words shown whole until the new ones are done, the page drawn again
 -- then. Its work is bounded by what changed: words that only narrow the last ones (B.Narrows: a
 -- letter or a word more) are matched among the last matches and the items named since (namedAt past
--- shown.n), never the whole read again.
-local shown = { version = -1, ordered = -1, words = {}, query = nil, ids = nil, n = 0, rows = {} }
+-- shown.n), never the whole read again. The job makes the page's whole list, the field first, so a
+-- draw shows it as made: the whole names' rows go straight into it, the other two kinds' are put
+-- after them in slices too (joined whole, 7,000 rows were one frame's work).
+local shown = { version = -1, ordered = -1, words = {}, query = nil, ids = nil, n = 0, rows = { field } }
 local job
 local function find(stop)
 	local j = job
 	if not j then return true end
-	local list, q, only, since = j.list, j.words, j.only, j.since
-	while j.i <= #list and debugprofilestop() < stop do
+	local list, q, only, since, rows, kinds = j.list, j.words, j.only, j.since, j.rows, j.kinds
+	while j.i <= #list do
+		if debugprofilestop() >= stop then return false end
 		local id = list[j.i]
 		j.i = j.i + 1
 		local it = cat.items[id]
 		local m = it and it.words and (not only or only[id] or (it.namedAt or 0) > since) and B.Match(it.words, q)
 		if m then
 			j.ids[id] = true
-			local b = j.kinds[m]
+			local b = kinds[m] or rows
 			b[#b + 1] = upRow(it)
 		end
 	end
-	if j.i <= #list then return false end
-	local rows = {}
-	for _, b in ipairs(j.kinds) do for _, row in ipairs(b) do rows[#rows + 1] = row end end
+	while j.m <= 3 do
+		local b = kinds[j.m]
+		for k = j.at, #b do
+			if k % 256 == 0 and debugprofilestop() >= stop then j.at = k; return false end
+			rows[#rows + 1] = b[k]
+		end
+		j.m, j.at = j.m + 1, 1
+	end
+	-- the first match carries the count's label (set at each draw), on a row of its own standing for it:
+	-- the rows are shared with the lists
+	if rows[2] then rows[2] = setmetatable({}, { __index = rows[2] }) end
 	shown.version, shown.ordered, shown.words, shown.query, shown.ids, shown.n = j.version, j.ordered, q, j.query, j.ids, j.n
 	shown.rows = rows
 	job = nil
 	if X.tool then X.tool:Later() end
 	return true
 end
--- the rows for the words typed (those shown until the new ones are matched), whether the words' own
--- are still being matched, and the words the rows answer
+-- the page's rows for the words typed (the field, then the matches of those shown until the new ones
+-- are matched), whether the words' own are still being matched, and the words the rows answer
 local function matches()
 	local n = #cat.named
 	if shown.query == X.query and shown.version == cat.version and shown.ordered == cat.ordered and shown.n == n then
@@ -752,7 +774,7 @@ local function matches()
 		local q = B.Words(X.query)
 		local narrows = shown.ids and shown.version == cat.version and B.Narrows(shown.words, q)
 		job = { query = X.query, words = q, version = cat.version, ordered = cat.ordered, n = n,
-			list = cat.orders and cat.orders.sold or {}, i = 1, ids = {}, kinds = { {}, {}, {} },
+			list = cat.orders and cat.orders.sold or {}, i = 1, ids = {}, rows = { field }, kinds = { false, {}, {} }, m = 2, at = 1,
 			only = narrows and shown.ids or nil, since = narrows and shown.n or 0 }
 		WC.Background(find)
 	end
@@ -1598,31 +1620,21 @@ end
 function X.front.items(tool)
 	X.tool = tool
 	startCatalogue()
-	local out = {}
-	-- the front with words is the same list while its matches, words and field are (a draw for each
-	-- cursor move then lays nothing again: Style.List keeps a list it was given before)
-	local said = ("%s|%d|%s"):format(X.query, cat.waiting, tostring(canType()))
-	if X.query ~= "" and not X.Reading() then
-		local found = matches()
-		if X.found and X.found.rows == found and X.found.said == said then return X.found.out end
-	end
-	-- the names the game has still to send, what Find cannot match yet, said on the field
-	out[#out + 1] = { key = "find", name = X.query ~= "" and X.query or "Search", hint = X.query == "", field = "search",
-		right = cat.waiting > 0 and ("%s unnamed"):format(WC.Style.Count(cat.waiting)) or nil,
-		press = canType() and { words = "Search", fn = function() focus(tool) end } or nil }
+	local out = { fieldRow() }
 	if X.query ~= "" then
 		if X.Reading() then return out end
-		local found, _, answers = matches()
-		-- the rows are shared with the lists: the first carries the count's label on a row of its own
-		-- standing for it. Rows stand while new words are matched, their label naming the words they
-		-- answer (the last words' count stood plainly under the new words, 2026-12-09).
-		local label = ("%s FOUND"):format(WC.Style.Count(#found))
-		if answers ~= X.query then label = ('%s FOR "%s"'):format(label, (answers or ""):upper()) end
-		for i, row in ipairs(found) do
-			out[#out + 1] = i == 1 and setmetatable({ label = label }, { __index = row }) or row
+		-- the matches' list as the job made it, the same list while they stand (a draw as a letter is
+		-- typed lays nothing again: Style.List keeps a list it was given before). Rows stand while new
+		-- words are matched, their label naming the words they answer (the last words' count stood
+		-- plainly under the new words, 2026-12-09).
+		local rows, _, answers = matches()
+		local first = rows[2]
+		if first then
+			local label = ("%s FOUND"):format(WC.Style.Count(#rows - 1))
+			if answers ~= X.query then label = ('%s FOR "%s"'):format(label, (answers or ""):upper()) end
+			first.label = label
 		end
-		X.found = { rows = found, said = said, out = out }
-		return out
+		return rows
 	end
 	for i, w in ipairs(wanted()) do
 		out[#out + 1] = { key = "want:" .. w.key .. ":" .. w.id, name = itemName(w.id) or WAIT, detail = ("%d still wanted, for %s"):format(w.units, w.text),

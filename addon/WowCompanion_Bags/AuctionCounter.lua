@@ -883,11 +883,12 @@ local function scanWords()
 	return mine
 end
 local SCAN = { words = "Scan", secure = true, fn = function() Mk().Scan() end }
--- a command of the page's: a row for the controller, a button in the header for the mouse
+-- a command of the page's: a row for the controller, a button in the header for the mouse (commands)
 local function scanRow()
 	return { key = "scan", name = "Scan", icon = [[Interface\Icons\INV_Misc_Spyglass_02]], detail = scanWords(),
-		press = SCAN, cant = select(2, Mk().CanScan()), page = true }
+		press = SCAN, cant = select(2, Mk().CanScan()) }
 end
+function counter.commands() return { scanRow() } end
 function counter.head()
 	-- the house by its banner; away from it, the age of its newest read, whoever made it (that the
 	-- house is open is the band's light)
@@ -931,10 +932,10 @@ function counter.items()
 	-- an item looked up away is the Compendium's): away they are dim doors, saying where they open, as
 	-- are Scan when it cannot scan and Errands with none open (dim: no stop, no click)
 	local box, house = WC.Mail.Open(), open()
-	local out = { scanRow() }
-	out[1].label = "AT THE HOUSE"
+	local out = WC.Mouse() and {} or { scanRow() }
 	out[#out + 1] = { key = "selling", name = "Sell", detail = not house and AWAY or #sells > 0 and table.concat(sells, ", ") or "none",
 		right = house and post > 0 and money(about) or nil, icon = SELLING_ICON, go = house and selling or nil, dim = not house }
+	out[1].label = "AT THE HOUSE"
 	out[#out + 1] = { key = "yours", name = "Posts", detail = #mine > 0 and table.concat(mine, ", ") or "none",
 		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours }
 	-- the player's bids as the house last listed them: how many lead, how many are outbid, the gold on
