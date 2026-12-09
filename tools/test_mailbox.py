@@ -50,6 +50,7 @@ WC = {
 	Saved = function() end, Safely = function(_, f, ...) return f(...) end,
 	Module = function() return { On = function() end } end,
 	Style = quiet(), Use = function() end,
+	Market = { Open = function() return nil end },
 	House = { Here = function() return "Horde" end, Cut = function() return 0.05 end,
 		Pays = function(total) return math.floor(total * 0.95) end },
 }
@@ -484,7 +485,7 @@ def gate_holds():
         lua.globals().REFUSED = lua.table_from({m: True for m in members})
         lua.globals().WAY = way
         lua.execute(GATE)
-        for name in FILES + ("Market.lua",):
+        for name in ("Market.lua",) + FILES:
             lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read())
         problems, tried = lua.execute(GATE_WALK)
         out += ["the gate: " + p for p in problems.values()]

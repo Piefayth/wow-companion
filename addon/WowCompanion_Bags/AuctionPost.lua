@@ -29,11 +29,6 @@
 
 local E = WC.BagsEval
 local press = WC.Press -- Core's gate, taken at load (Engine.lua)
-local fallbackOpen = false -- only used in isolated tests without Market.lua
-local function isOpen()
-	if WC.Market and WC.Market.Open then return WC.Market.Open() ~= nil end
-	return fallbackOpen
-end
 local failed = {} -- kind -> true: refused this visit, passed over
 local posted = {} -- kind -> true: posted this visit
 -- this visit's posts as they ended, newest last: { link, q, each, ok } (Sell's POSTED THIS VISIT);
@@ -93,20 +88,19 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("AUCTION_HOUSE_SHOW")
 events:RegisterEvent("AUCTION_HOUSE_CLOSED")
 events:SetScript("OnEvent", function(_, event)
-	fallbackOpen = event == "AUCTION_HOUSE_SHOW"
 	sellPending = nil
 	wipe(failed)
 	wipe(posted)
-	if fallbackOpen then wipe(visit) wipe(asking) wipe(marks) wipe(units) wipe(lasts) wipe(bids) end
+	if event == "AUCTION_HOUSE_SHOW" then wipe(visit) wipe(asking) wipe(marks) wipe(units) wipe(lasts) wipe(bids) end
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
 
 -- non-commodities already up: this visit's posts and the player's active
 -- auctions as the house last sent them; one whose link the house has not sent
 -- yet counts for every version, by item ID
-local function listed(price)
+local function listed(price, open)
 	local up = CopyTable(posted)
-	if not isOpen() then return up end
+	if not open then return up end
 	for _, a in ipairs(WC.Trade.Listings()) do
 		if a.status == "active" then up[a.link and price.kind(a.link) or a.id] = true end
 	end
@@ -126,8 +120,7 @@ local function whyNot(e, verdict, reason)
 	-- then the least gain; each its own words (a price short of the margin was called "vendor pays
 	-- more" though the house paid more, 2026-12-05)
 	local r = E.Rule()
-	local h = E.House and E.House() or (WC.Market and WC.Market.Open and WC.Market.Open() or nil)
-	local net = WC.House.Pays and WC.House.Pays(e.p, h) or math.floor(e.p * (1 - E.Cut()))
+	local net = WC.House.Pays(e.p, E.House())
 	local lines = { { text = "Nets at the house", value = money(net) }, { text = "A vendor pays", value = money(e.v) } }
 	if net <= e.v then return "vendor pays more", lines end
 	if net < r.margin * e.v then return ("under +%d%%"):format(math.floor((r.margin - 1) * 100 + 0.5)), lines end
@@ -162,8 +155,8 @@ end
 
 function WC.AuctionPlan()
 	local price = WC.Use("price")
-	local open = isOpen()
-	local up, byKey, plan = listed(price), {}, {}
+	local open = WC.Market.Open()
+	local up, byKey, plan = listed(price, open), {}, {}
 	for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
 			local info = C_Container.GetContainerItemInfo(bag, slot)

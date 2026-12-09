@@ -87,11 +87,7 @@ local T = WC.Trade -- begun by Coins.lua
 -- Core's gate, taken at load (Engine.lua)
 local press, pressing, agentCode = WC.Press, WC.Pressing, WC.AgentCode
 
-local fallbackHouse -- only used in standalone tests when Market.lua is not loaded
-local function openHouse()
-	if WC.Market and WC.Market.Open then return WC.Market.Open() end
-	return fallbackHouse
-end
+local openHouse = WC.Market.Open
 local cancel   -- { auction, id, units, total, cost, at } until the house answers
 local CANCEL_WAIT = 5 -- seconds a cancel waits on the house's answer before another may be asked
 local function cancelling() return cancel ~= nil and GetTime() - cancel.at < CANCEL_WAIT end
@@ -752,7 +748,6 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	local answered = posting.Event(event, a, b)
 	if event == "UI_ERROR_MESSAGE" or event == "CHAT_MSG_SYSTEM" then return end
 	if event == "AUCTION_HOUSE_SHOW" then
-		fallbackHouse = WC.House.Here()
 		reads.Event(event)
 		-- the player's auctions and bids asked, each in its turn (the reads' pump)
 		T.AskOwned()
@@ -760,7 +755,7 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		purchase.Event("AUCTION_HOUSE_CLOSED")
 		reads.Event(event)
-		fallbackHouse, cancel = nil, nil
+		cancel = nil
 		wipe(skipped)
 	elseif event == "PLAYER_LOGIN" or event == "PLAYER_MONEY" then
 		-- each character's gold at every change, read from another character and on the PC;
