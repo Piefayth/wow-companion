@@ -11,8 +11,10 @@ TOTAL_GB together, so a check that leaks stops alone with its memory limit said.
 
 A check that cannot run here is skipped with its reason said (a missing package, Blizzard's
 UI source not cloned, no cargo), never silently; a skip is not a pass and the line says so.
-The exit code is 1 when any check failed (or was skipped under --strict). The release workflow
-runs this with --cargo-cpu --strict before it builds.
+Each line says the check's wall time, its CPU (its own and every process it started), its budget
+and its largest process's peak memory; the longest start first. A check whose CPU passes its budget
+(BUDGETS) is SLOW, a failure: none grows slower unseen. The exit code is 1 when any check failed (or
+was skipped under --strict). The release workflow runs this with --cargo-cpu --strict before it builds.
 """
 import ast
 import concurrent.futures
@@ -21,7 +23,6 @@ import importlib.util
 import os
 import re
 import shutil
-import subprocess
 import sys
 import time
 
@@ -33,6 +34,31 @@ import guard  # noqa: E402
 
 SIDE_BY_SIDE = 3  # checks at once: the player's game keeps the rest of the machine
 TOTAL_GB = 8  # every check together (each at most guard.PROCESS_GB)
+TIMEOUT_S = 900
+# Each check's CPU seconds at most (its own and every process it starts), DEFAULT_BUDGET_S for one not
+# named: twice what it took on the budgets' PC (an i9-12900KF, 2026-12-09, other agents' checks running
+# beside it) and at least DEFAULT_BUDGET_S, so a check cannot quietly grow slower. A machine slower at
+# reference() than REFERENCE_S has its budgets scaled up by as much. A check that needs more says why here.
+REFERENCE_S = 0.14
+DEFAULT_BUDGET_S = 10
+BUDGETS = {
+    "test_checklist_window": 325,  # 46 random worlds, 24 loading orders, 4 workers
+    "test_checklist": 135,  # 300 random runs of the grid, the records and the places' solver
+    "test_auction_counter": 50,
+    "test_data_coverage": 45,
+    "luarules": 20,
+    "test_checkpoint": 20,
+    "luaglobals": 15,
+    "test_harvest": 15,
+    "test_jobs": 15,
+    "test_book": 15,
+    "test_presence_batch": 15,
+    "test_profession_spells": 15,
+}
+
+
+def budget(name):
+    return BUDGETS.get(name, DEFAULT_BUDGET_S)
 # what a suite imports that may be missing (pip): the suite is skipped without it
 NEEDS = {"lupa": "lupa", "PIL": "Pillow", "numpy": "numpy", "scipy": "scipy"}
 KNOWN_FLAGS = {"--no-cargo", "--cargo-cpu", "--strict"}
@@ -129,18 +155,27 @@ def checks(cargo_cpu=False):
     return out
 
 
+def reference():
+    """This machine's speed now: the CPU seconds of a fixed piece of Python work (the least of three),
+    which took REFERENCE_S on the PC the budgets were measured on."""
+    def work():
+        t = time.thread_time()
+        d = {}
+        for i in range(300000):
+            d["k%d" % (i % 5000)] = d.get("k%d" % (i % 5000), 0) + i
+        return time.thread_time() - t
+    return min(work() for _ in range(3))
+
+
 def run(argv):
-    start = time.perf_counter()
+    """(ok, wall s, CPU s or None, peak MB or None, what it said)"""
     env = dict(os.environ)
     env.pop("WOW_COMPANION_SOURCE_EXE", None)
     env.pop("WOW_COMPANION_WATCH_SOURCE", None)
-    try:
-        p = subprocess.run(argv, cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=900)
-        ok, text = p.returncode == 0, (p.stdout + p.stderr)
-    except subprocess.TimeoutExpired:
-        ok, text = False, "timed out after 900 s"
-    return ok, time.perf_counter() - start, text
+    code, text, wall, cpu, peak = guard.measured(argv, cwd=ROOT, env=env, timeout=TIMEOUT_S)
+    if code is None:
+        text += "\ntimed out after %d s" % TIMEOUT_S
+    return code == 0, wall, cpu, peak, text
 
 
 def main():
@@ -154,6 +189,8 @@ def main():
     if "--no-cargo" in flags:
         todo = [c for c in todo if not c[0].startswith("cargo test")]
     start = time.perf_counter()
+    # this machine against the one the budgets were measured on (never below it: a faster one keeps them)
+    scale = max(1.0, reference() / REFERENCE_S)
     results = {}
     # the cargo builds one after the other, never side by side: both build the voice crate, whose build
     # fetches the speech libraries, and two at once lost one (the release's machine, 2026-12-09:
@@ -166,26 +203,41 @@ def main():
 
     with concurrent.futures.ThreadPoolExecutor(SIDE_BY_SIDE) as pool:
         cargo = [(name, argv) for name, argv, why in todo if not why and name.startswith("cargo test")]
-        futures = {pool.submit(run, argv): name for name, argv, why in todo if not why and not name.startswith("cargo test")}
         if cargo:
-            futures[pool.submit(builds_in_turn, cargo)] = None
+            futures = {pool.submit(builds_in_turn, cargo): None}
+        else:
+            futures = {}
+        # the longest first (by their budgets), so the last to finish is a short one
+        for name, argv, why in sorted(todo, key=lambda c: -budget(c[0])):
+            if not why and not name.startswith("cargo test"):
+                futures[pool.submit(run, argv)] = name
         for name, argv, why in todo:
             if why:
-                results[name] = ("skip", 0.0, why)
+                results[name] = ("skip", 0.0, None, None, why)
         for future in concurrent.futures.as_completed(futures):
-            for name, (ok, took, text) in (future.result() if futures[future] is None else [(futures[future], future.result())]):
-                results[name] = ("ok" if ok else "FAIL", took, text)
+            for name, (ok, wall, cpu, peak, text) in (future.result() if futures[future] is None else [(futures[future], future.result())]):
+                results[name] = ("ok" if ok else "FAIL", wall, cpu, peak, text)
     failed = 0
-    for name, (state, took, text) in sorted(results.items(), key=lambda kv: -kv[1][1]):
+    print(f"{'':>6}  {'wall':>7}  {'cpu':>7}  {'budget':>7}  {'peak':>7}")
+    for name, (state, wall, cpu, peak, text) in sorted(results.items(), key=lambda kv: -(kv[1][2] or kv[1][1])):
         if state == "skip":
             print(f"  skip  {name}: {text}")
-        else:
-            print(f"{state:>6}  {took:6.1f} s  {name}")
-            if state == "FAIL":
-                failed += 1
-                # the whole of what it said: a machine we cannot reach (the release's) says why only here
-                print("\n".join("        " + line for line in text.strip().splitlines()))
-    skipped = sum(1 for s, _, _ in results.values() if s == "skip")
+            continue
+        # a check's CPU (its own and all it started: tools/guard.py's measured) held to its budget, so
+        # none grows slower unseen; cargo's is the compiler's on what changed, held by nothing here
+        held = None if name.startswith("cargo test") or cpu is None else budget(name) * scale
+        if state == "ok" and held is not None and cpu > held:
+            state = "SLOW"
+            text = (f"over its budget: {cpu:.1f} s of CPU, its budget {held:.1f} s ({budget(name):.0f} s on the "
+                    f"budgets' PC, this machine {scale:.2f} times its time): make it faster, or say in BUDGETS why it "
+                    f"needs more\n") + text
+        print(f"{state:>6}  {wall:6.1f}s  {cpu if cpu is not None else 0:6.1f}s  "
+              f"{held if held is not None else 0:6.0f}s  {peak if peak is not None else 0:5.0f}MB  {name}")
+        if state != "ok":
+            failed += 1
+            # the whole of what it said: a machine we cannot reach (the release's) says why only here
+            print("\n".join("        " + line for line in text.strip().splitlines()))
+    skipped = sum(1 for r in results.values() if r[0] == "skip")
     print(f"{len(results) - failed - skipped} passed, {failed} failed, {skipped} skipped, "
           f"{time.perf_counter() - start:.1f} s wall")
     if failed or ("--strict" in flags and skipped):

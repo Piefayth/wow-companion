@@ -19,7 +19,12 @@ on what the critiques found by this replay, which the planted and random worlds 
   - the preview's map frames its thing and the player (a fifth of margin), never wider
   - a thing's page opens in under 8 ms; Find finds each entry by its name, typing timed
 
-    python -I tools/book_replay.py [uiMapID x y ...] [--character ID]   (needs `pip install lupa`)
+    python -I tools/book_replay.py [uiMapID x y ...] [--character ID] [--all]   (needs `pip install lupa`)
+
+A pass is the tab opened as a session's first open finds it, the journal unread (about a minute and a
+half: the addon's own fold of the whole journal, 894 chunks on 2026-12-09); --all adds the two others,
+the journal read before the open (with the house's reads, the Market's lists) and the game's names
+hidden (a battleground's), each a pass of its own.
 
 Each map is stood on at x, y (0-1 of the map; default Orgrimmar 1454 at 0.5, 0.6). The character
 is the one with the most sessions in the journal unless named. The map stood on is placed where the
@@ -30,8 +35,7 @@ said of its cells counted; other maps' sizes are the stand-in's (5000 by 3333 yd
 Its passes run one after another, never side by side: each holds frames to 8 ms of this thread's
 CPU time, which other processes' work does not count but their contention for the caches and
 memory does (side by side, the same pass's slowest typing frame moved by 3 ms between two runs and
-failed a commit that was no slower alone, 2026-12-05). A run is about three passes' time, some
-five minutes, where side by side it was under two.
+failed a commit that was no slower alone, 2026-12-05).
 """
 import collections
 import glob
@@ -65,6 +69,23 @@ C_QuestLog.GetTitleForQuestID = function(q) return "Quest " .. q end
 C_QuestLog.ReadyForTurnIn = function() return false end
 C_QuestLog.IsOnQuest = function() return false end
 C_Item.GetItemNameByID = function(id) return "Item " .. id end
+"""
+
+# the words that say something still arrives, and the frames whose words say one (TEXTED, the
+# stand-in's SetText's watch), noted from before anything is drawn (a hidden answer is never one)
+WAITING = r"""
+WAITS = { "reading your journal", "building the search", "finding where things stand", "reading the market" }
+WAITING = {}
+function TEXTED(f, t)
+	local hit = nil
+	if type(t) == "string" and not issecretvalue(t) then
+		local low = t:lower()
+		for _, w in ipairs(WAITS) do
+			if low:find(w, 1, true) then hit = true break end
+		end
+	end
+	WAITING[f] = hit
+end
 """
 
 DRIVE = r"""
@@ -168,16 +189,18 @@ local t0 = CLOCK()
 page.scripts.OnShow(page)
 say("%s: the first draw %.1f ms", TAG, (CLOCK() - t0) * 1000)
 -- what still arrives, said on the page: the journal, the search, the places (the bar's words, a
--- list's last line, Home's bar)
-local WAITS = { "reading your journal", "building the search", "finding where things stand", "reading the market" }
+-- list's last line, Home's bar): of the frames whose words name a wait (WAITING, noted as each is
+-- set: every frame walked at every frame was most of the journal's read), the first made, shown on
+-- the page
 local function finding()
-	for _, f in ipairs(FRAMES) do
-		if f.shown and type(f.text) == "string" and inBook(f) then
-			local low = f.text:lower()
-			for _, w in ipairs(WAITS) do
-				if low:find(w, 1, true) then return w end
-			end
-		end
+	local first
+	for f in pairs(WAITING) do
+		if f.shown and inBook(f) and (not first or MADEAT(f) < MADEAT(first)) then first = f end
+	end
+	if not first then return end
+	local low = first.text:lower()
+	for _, w in ipairs(WAITS) do
+		if low:find(w, 1, true) then return w end
 	end
 end
 -- the journal read at the first open of a session (the player, 2026-12-04: "the loading process
@@ -595,17 +618,29 @@ if PREREAD then
 	end
 	-- and the edge drawn round every square of each shape drawn (G.Outline): the inside (G.Fill, the
 	-- edge's own) and the heat (the shapes' squares) never past it
-	local function inside(s, x, y)
-		local n = false
-		for _, pts in ipairs(G.Outline(s)) do
+	-- (even-odd: at height y, the x of each edge line crossing it, sorted; a point inside when an odd
+	-- number of them lie past its x. A row's crossings once, not every edge at each corner of every
+	-- square: that was a third of a replay)
+	local function crossings(outline, y)
+		local xs = {}
+		for _, pts in ipairs(outline) do
 			local m = #pts / 2
 			for q = 1, m do
 				local r = q % m + 1
 				local ax, ay, bx, by = pts[2 * q - 1], pts[2 * q], pts[2 * r - 1], pts[2 * r]
-				if (ay > y) ~= (by > y) and x < ax + (bx - ax) * (y - ay) / (by - ay) then n = not n end
+				if (ay > y) ~= (by > y) then xs[#xs + 1] = ax + (bx - ax) * (y - ay) / (by - ay) end
 			end
 		end
-		return n
+		table.sort(xs)
+		return xs
+	end
+	local function inside(xs, x)
+		local lo, hi = 1, #xs + 1 -- the first crossing past x
+		while lo < hi do
+			local mid = math.floor((lo + hi) / 2)
+			if xs[mid] > x then hi = mid else lo = mid + 1 end
+		end
+		return (#xs - lo + 1) % 2 == 1
 	end
 	local shapes, cut, segs, traps = 0, 0, 0, 0
 	for npc, e in pairs(book.npcs) do
@@ -624,11 +659,13 @@ if PREREAD then
 				for _, line in ipairs(G.Outline(s)) do segs = segs + #line / 2 end
 				traps = traps + #G.Fill(s)
 				local S, e6 = s.step, 1e-6
+				local outline = G.Outline(s)
 				for j, row in pairs(s.rows) do
+					local near, far = crossings(outline, (j + e6) * S), crossings(outline, (j + 1 - e6) * S)
 					for q = 1, #row, 2 do
 						for i = row[q], row[q + 1] do
-							for _, c in ipairs({ { e6, e6 }, { 1 - e6, e6 }, { e6, 1 - e6 }, { 1 - e6, 1 - e6 } }) do
-								if not inside(s, (i + c[1]) * S, (j + c[2]) * S) then cut = cut + 1 break end
+							for _, c in ipairs({ { e6, near }, { 1 - e6, near }, { e6, far }, { 1 - e6, far } }) do
+								if not inside(c[2], (i + c[1]) * S) then cut = cut + 1 break end
 							end
 						end
 					end
@@ -933,8 +970,6 @@ def walking(lua, map_):
     """Our walking maps as the game has them (addon/WowCompanion_Walk*, loaded on demand through Travel), with the map stood on
     put where the client puts it (UiMapAssignment: its instance map, its top left and size), so the journal's
     points and the maps meet; without the client's tables, none (every square ground, as Sources says)."""
-    import base64
-    import zlib
     try:
         import gamedata
         rows = gamedata.by(gamedata.table("UiMapAssignment"), "UiMapID").get(str(map_))
@@ -954,19 +989,25 @@ def walking(lua, map_):
             return None
         return [os.path.join(addons, name, line.strip()) for line in open(toc, encoding="utf-8") if line.strip().endswith(".lua")]
 
-    def load(name):
-        for f in files(name) or ():
-            lua.execute(open(f, encoding="ascii").read())
-        return files(name) is not None
-    wrap = lua.eval("function(f) return function(...) return f(...) end end")
+    # (the files' words handed over, run by Lua: a Python function holding the runtime, given to it, made a
+    # cycle neither collector sees, and each pass's 1.5 GB stayed until the third ran out of memory)
     g = lua.globals()
-    g.C_AddOns = lua.table(GetAddOnInfo=wrap(lambda name: (name, None, None, True, None if files(name) else "MISSING")),
-                           LoadAddOn=wrap(load))
-    # the stand-in's base64 is the identity and its zlib takes base64: Python's bytes never pass through Lua as text
-    g.C_EncodingUtil = lua.table(DecodeBase64=wrap(lambda s: s), DecompressString=wrap(lambda s, _=None: zlib.decompress(base64.b64decode(s))))
+    g.ADDON_FOUND = lambda name: files(name) is not None
+    g.ADDON_LISTED = lambda name: bool(files(name))
+    g.ADDON_FILES = lambda name: tuple(open(f, encoding="ascii").read() for f in files(name) or ())
+    lua.execute("""
+        C_AddOns = {
+            GetAddOnInfo = function(name) return name, nil, nil, true, (not ADDON_LISTED(name)) and "MISSING" or nil end,
+            LoadAddOn = function(name)
+                for _, text in ipairs({ ADDON_FILES(name) }) do assert(loadstring(text))() end
+                return ADDON_FOUND(name)
+            end,
+        }""")
+    # (their tiles decoded by the stand-in's C_EncodingUtil, luagame's ENCODING: a stand-in of its own
+    # here, base64 the identity, put the journal's checkpoint, written as the read ends, out of reach:
+    # "attempt to call field 'SerializeCBOR'", every pass, 2026-12-09)
     g.WALK_MAP, g.WALK_INST, g.WALK_TOP, g.WALK_LEFT, g.WALK_W, g.WALK_H = map_, int(a["MapID"]), r[3], r[4], r[4] - r[1], r[3] - r[0]
     lua.execute("""
-        Enum.CompressionMethod = { Zlib = 1 }
         local size, pos = C_Map.GetMapWorldSize, C_Map.GetWorldPosFromMapPos
         C_Map.GetMapWorldSize = function(map) if map == WALK_MAP then return WALK_W, WALK_H end return size(map) end
         C_Map.GetWorldPosFromMapPos = function(map, p)
@@ -988,6 +1029,7 @@ def run(texts, character, map_, x, y, preread, hide=(), market=None):
     g.CLOCK = lambda: luagame.cpu_ms() / 1000  # the work done, never the wall clock
     g.PX, g.PY = x, y
     lua.execute(SETUP)
+    lua.execute(WAITING)
     walking(lua, map_)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
     lua.execute(re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine).group(0))
@@ -1033,6 +1075,9 @@ def run(texts, character, map_, x, y, preread, hide=(), market=None):
 
 def main():
     args = sys.argv[1:]
+    every = "--all" in args
+    if every:
+        args.remove("--all")
     character = None
     if "--character" in args:
         i = args.index("--character")
@@ -1048,20 +1093,21 @@ def main():
         character = sessions.most_common(1)[0][0] if sessions else "?"
     print("%d chunks" % len(texts))
     failed = 0
-    # each pass its own Lua state, one after another (timed: see the header)
+    # each pass its own Lua state, one after another (timed: see the header), each said as it ends
     market = market_files()
+    passes = ((False, ()), (True, ()), (True, HIDDEN)) if every else ((False, ()),)
     jobs = [(texts, character, map_, x, y, preread, hide, market if (preread and not hide and k == 0) else None)
             for k, (map_, x, y) in enumerate(spots)
-            for preread, hide in ((False, ()), (True, ()), (True, HIDDEN))]
+            for preread, hide in passes]
     t = time.perf_counter()
-    results = [run(*job) for job in jobs]
-    for out, bad in results:
+    for job in jobs:
+        out, bad = run(*job)
         for line in out:
             print(line)
         for line in bad:
             print("FAIL", line)
+        print("  (%.0f s so far)" % (time.perf_counter() - t), flush=True)
         failed += len(bad)
-    print("  (%.0f s)" % (time.perf_counter() - t))
     return 1 if failed else 0
 
 

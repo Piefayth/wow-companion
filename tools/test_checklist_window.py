@@ -51,15 +51,7 @@ local C = HarvestChecklist
 local page = BOOKPAGE
 local UI, nav, M, B = C.BookUI, C.BookNav, C.BookM, C.Book
 local function frames(n, dt)
-	for _ = 1, n do
-		for _, f in ipairs(FRAMES) do
-			local u = f.scripts.OnUpdate
-			if u then u(f, dt or 0.6) end
-		end
-		local due = TIMERS
-		TIMERS = {}
-		for _, fn in ipairs(due) do fn() end
-	end
+	for _ = 1, n do TICK(dt or 0.6) end
 end
 local problems, views = {}, {}
 local function problem(...) problems[#problems + 1] = string.format(...) end
@@ -1620,15 +1612,7 @@ local UI, M, B = C.BookUI, C.BookM, C.Book
 local problems = {}
 local function problem(...) problems[#problems + 1] = string.format(...) end
 local function frames(n)
-	for _ = 1, n do
-		for _, f in ipairs(FRAMES) do
-			local u = f.scripts.OnUpdate
-			if u then u(f, 0.6) end
-		end
-		local due = TIMERS
-		TIMERS = {}
-		for _, fn in ipairs(due) do fn() end
-	end
+	for _ = 1, n do TICK(0.6) end
 end
 BOOKPAGE.shown = true
 BOOKPAGE.scripts.OnShow(BOOKPAGE)
@@ -3071,15 +3055,7 @@ for i = 1, 240 do ids[i] = 5000 + i end
 WC.Market.Items = function() return ids end
 WC.Market.Evidence = function(h, id) return { perDay = id % 7 + 1 } end
 local function frames(n)
-	for _ = 1, n do
-		for _, f in ipairs(FRAMES) do
-			local u = f.scripts.OnUpdate
-			if u then u(f, 0.02) end
-		end
-		local due = TIMERS
-		TIMERS = {}
-		for _, fn in ipairs(due) do fn() end
-	end
+	for _ = 1, n do TICK(0.02) end
 end
 local problems = {}
 local function problem(...) problems[#problems + 1] = string.format(...) end
@@ -3270,12 +3246,7 @@ return problems
 def startup_page():
     lua, _ = setup(20261207, plant=True, claims=True)
     lua.execute("""
-        function startupFrame(dt)
-            for _, f in ipairs(FRAMES) do
-                if f.shown and f.scripts.OnUpdate then f.scripts.OnUpdate(f, dt) end
-            end
-            local due = TIMERS; TIMERS = {}; for _, fn in ipairs(due) do fn() end
-        end
+        function startupFrame(dt) TICK(dt, true) end
     """)
     return lua
 
@@ -3421,6 +3392,11 @@ def main():
     # of the area gone to, inside a nearer-listed one too (the area gone to wins the tie)
     jobs += [(601491366, False), (775365019, False), (661718012, False), (258380279, False),
              (1045363872, False), (788754710, False)]
+    # and the first random world again, in a Lua state of its own: a seed draws the same words every
+    # time (Nearby's and Home's walks once asked the places in their entries' addresses' order, which
+    # differ from state to state, and the same seed failed different worlds from run to run)
+    again = len(jobs)
+    jobs.append(jobs[1])
     # and the page's readers let go in every order (LOADING)
     orders = list(itertools.permutations(["journal", "search", "places", "market"]))
     with multiprocessing.Pool(max(1, min(4, (os.cpu_count() or 2) - 1))) as pool:
@@ -3430,7 +3406,10 @@ def main():
         problems.extend(claimed.get())
         for found in waits.get():
             problems.extend(found)
-    for i, (shown, world_problems, views, count) in enumerate(results):
+    if sorted(map(str, results[again][0])) != sorted(map(str, results[1][0])) or results[again][3] != results[1][3]:
+        problems.append("world 1 drawn twice from its seed %d drew different words (%d and %d texts): a walk in an order "
+                        "that is not the seed's" % (jobs[1][0], results[1][3], results[again][3]))
+    for i, (shown, world_problems, views, count) in enumerate(results[:again]):
         listed |= views
         texts += count
         problems.extend("world %d: %s" % (i, p) for p in world_problems)

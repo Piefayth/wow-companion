@@ -252,7 +252,7 @@ local function onMap(ent, map, filter)
 	local pmap, px, py = player()
 	local here = map ~= nil and map == pmap
 	local items = {}
-	for e in pairs(FX.byMap[map] or {}) do
+	for _, e in ipairs(FX.byMap[map] or {}) do
 		if e.maps[map] and B.Holds(e, filter) then items[#items + 1] = M.thingRow(e, map, here, px, py) end
 	end
 	local pending = not M.known()
@@ -622,7 +622,9 @@ function M.nearestAll()
 	local by = {}
 	for _, p in ipairs(FX.PICKS) do by[p.key] = { here = 0, all = 0, unchecked = 0 } end
 	FX.nearestMemo = { map = pmap, x = px, y = py, by = by }
-	for e, membership in pairs(FX.ans) do
+	-- (the entries with answers, in the order filed: FX.ans keyed by entries walks in their addresses'
+	-- order, and the places asked here are solved in the order asked)
+	local function tally(e, membership)
 		local here = pmap and e.maps[pmap]
 		local placed, d, solved, finding
 		for key, a in pairs(membership or FX.answersOf(e)) do
@@ -644,6 +646,10 @@ function M.nearestAll()
 				end
 			end
 		end
+	end
+	for _, e in ipairs(FX.filed) do
+		local membership = FX.ans[e]
+		if membership ~= nil then tally(e, membership) end
 	end
 	return by
 end
@@ -3689,7 +3695,7 @@ local function homeItems(ent)
 		-- the tiles' answers' places asked first (the places shown are found in the order asked): a
 		-- few things each, their tiles told before the counts of everything here
 		M.nearestAll()
-		for e in pairs(pmap and FX.byMap[pmap] or {}) do
+		for _, e in ipairs(pmap and FX.byMap[pmap] or {}) do
 			if e.maps[pmap] and B.Holds(e, "all") then
 				nHere = nHere + 1
 				local placed, pend = placeOf(e, pmap)
@@ -3699,7 +3705,7 @@ local function homeItems(ent)
 				todo = todo + #todosOf(e, placed)
 			end
 		end
-		FX.homeKnown = ("%s known"):format(S.Count(FX.entries))
+		FX.homeKnown = ("%s known"):format(S.Count(#FX.filed))
 	end
 	local placedHere = known and not finding
 	-- what the preview says under this map (UI.zoneFacts)

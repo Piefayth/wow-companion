@@ -170,8 +170,11 @@ def check(path, ours, locked, reads=None):
             found.append((rel, index + 1, severity, rule, text))
 
     # names given to buttons made from SecureActionButtonTemplate in this file
+    # (asked only of a file naming the template: over the walking maps' megabytes of tiles it was
+    # a third of the check's time)
     secure_buttons = set(re.findall(
-        r"\b([A-Za-z_]\w*)\s*=\s*[^\n]*CreateFrame\(\s*\"Button\"[^\n]*SecureActionButtonTemplate", raw))
+        r"\b([A-Za-z_]\w*)\s*=\s*[^\n]*CreateFrame\(\s*\"Button\"[^\n]*SecureActionButtonTemplate", raw)
+        if "SecureActionButtonTemplate" in raw else ())
 
     for index, line in enumerate(lines):
         rawline = raw_lines[index] if index < len(raw_lines) else ""

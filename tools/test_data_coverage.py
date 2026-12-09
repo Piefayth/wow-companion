@@ -407,7 +407,7 @@ local line = R.Line
 R.Line = function(text, head, fn) return line(text, head, function(rec, time) fn(RECORD(rec), time) end) end
 HarvestChecklist.Read()
 for _ = 1, 100000 do
-	for _, f in ipairs(FRAMES) do local u = f.scripts.OnUpdate if u then u(f, 0.1) end end
+	UPDATE(0.1)
 	if HarvestChecklist.Ready() then break end
 end
 assert(HarvestChecklist.Ready(), "the journal was never read")
@@ -758,12 +758,7 @@ local C = HarvestChecklist
 local Cl, M, UI = C.Claims, C.BookM, C.BookUI
 local problems = {}
 local function frames(n)
-	for _ = 1, n do
-		for _, f in ipairs(FRAMES) do local u = f.scripts.OnUpdate if u then u(f, 0.1) end end
-		local due = TIMERS
-		TIMERS = {}
-		for _, fn in ipairs(due) do fn() end
-	end
+	for _ = 1, n do TICK(0.1) end
 end
 Cl.Ids = function(kind) return IDS[kind] or {} end
 C.Read()

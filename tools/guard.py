@@ -33,7 +33,8 @@ def _say_limit(kind, value, tb):
 _excepthook = sys.excepthook
 
 
-def _windows(process_gb, total_gb):
+def _jobs():
+    """kernel32, ntdll and a job's structures (JOBOBJECT_EXTENDED_LIMIT_INFORMATION, its basic accounting)."""
     import ctypes
     from ctypes import wintypes
 
@@ -51,12 +52,30 @@ def _windows(process_gb, total_gb):
                     ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
                     ("PeakJobMemoryUsed", ctypes.c_size_t)]
 
+    class ACCOUNTING(ctypes.Structure):
+        _fields_ = [("TotalUserTime", ctypes.c_int64), ("TotalKernelTime", ctypes.c_int64),
+                    ("ThisPeriodTotalUserTime", ctypes.c_int64), ("ThisPeriodTotalKernelTime", ctypes.c_int64),
+                    ("TotalPageFaultCount", wintypes.DWORD), ("TotalProcesses", wintypes.DWORD),
+                    ("ActiveProcesses", wintypes.DWORD), ("TotalTerminatedProcesses", wintypes.DWORD)]
+
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateJobObjectW.restype = wintypes.HANDLE
     k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.restype = wintypes.HANDLE
     k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    k32.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
     k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    k32.TerminateJobObject.argtypes = [wintypes.HANDLE, ctypes.c_uint]
     k32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    ntdll = ctypes.WinDLL("ntdll")
+    ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
+    return k32, ntdll, EXTENDED, ACCOUNTING
+
+
+def _windows(process_gb, total_gb):
+    import ctypes
+    k32, _, EXTENDED, _ = _jobs()
     BELOW_NORMAL = 0x4000
     PROCESS_MEMORY, JOB_MEMORY, PRIORITY_CLASS = 0x100, 0x200, 0x20
     global _job
@@ -110,6 +129,60 @@ def used_mb():
         return c.PagefileUsage / 2 ** 20
     with open("/proc/self/statm") as f:
         return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2 ** 20
+
+
+def measured(argv, cwd=None, env=None, timeout=None):
+    """argv run to its end, and what it cost: (exit code, None when it ran past timeout seconds and was
+    stopped; its output, stdout and stderr; wall seconds; CPU seconds of it and of every process it
+    started; the most memory its largest process held, MB; None for either where it cannot be read).
+    On Windows it runs in a job of its own (nested in this process's), started suspended and put in
+    the job before its first instruction, so nothing it starts escapes the count; elsewhere the CPU is
+    its own and its waited children's."""
+    import subprocess
+    import time
+    start = time.perf_counter()
+    if os.name != "nt":
+        import resource
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
+        p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        code, out = _finish(p, timeout, p.kill)
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        cpu = (after.ru_utime + after.ru_stime) - (before.ru_utime + before.ru_stime)
+        return code, out, time.perf_counter() - start, cpu, None
+    import ctypes
+    k32, ntdll, EXTENDED, ACCOUNTING = _jobs()
+    job = k32.CreateJobObjectW(None, None)
+    CREATE_SUSPENDED, ALL_ACCESS = 0x4, 0x1F0FFF
+    p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=CREATE_SUSPENDED)
+    handle = k32.OpenProcess(ALL_ACCESS, False, p.pid)
+    joined = bool(job and handle and k32.AssignProcessToJobObject(job, handle))
+    ntdll.NtResumeProcess(handle)
+    k32.CloseHandle(handle)
+    # past its time, everything it started stops with it
+    code, out = _finish(p, timeout, (lambda: k32.TerminateJobObject(job, 1)) if joined else p.kill)
+    wall = time.perf_counter() - start
+    cpu = peak = None
+    if joined:
+        acc, ext = ACCOUNTING(), EXTENDED()
+        if k32.QueryInformationJobObject(job, 1, ctypes.byref(acc), ctypes.sizeof(acc), None):  # its basic accounting
+            cpu = (acc.TotalUserTime + acc.TotalKernelTime) / 1e7
+        if k32.QueryInformationJobObject(job, 9, ctypes.byref(ext), ctypes.sizeof(ext), None):  # its extended limits
+            peak = ext.PeakProcessMemoryUsed / 2 ** 20
+    if job:
+        k32.CloseHandle(job)
+    return code, out, wall, cpu, peak
+
+
+def _finish(p, timeout, stop):
+    import subprocess
+    try:
+        out, _ = p.communicate(timeout=timeout)
+        code = p.returncode
+    except subprocess.TimeoutExpired:
+        stop()
+        out, _ = p.communicate()
+        code = None
+    return code, out.decode("utf-8", "replace")
 
 
 def contain(process_gb=PROCESS_GB, total_gb=None):

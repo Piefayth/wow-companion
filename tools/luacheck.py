@@ -24,53 +24,45 @@ COMPILE = lua51.LuaRuntime().eval(
     "function(source, name) local _, err = loadstring(source, name) return err end")
 
 
+# what strip looks for, the first at a place winning: a long comment, a long string (--[[ ]] and
+# [[ ]], with any number of =), a line comment, a short string's quote
+_TOKEN = re.compile(r"--\[(=*)\[|\[(=*)\[|--|[\"']")
+# a short string's inside: an escape (a backslash and what follows it, a line break too) or any
+# character but its quote, a backslash and a raw line break (which Lua refuses in one)
+_SHORT = {q: re.compile(r"[^%s\\\n]*(?:(?:\\.|\\\Z)[^%s\\\n]*)*" % (q, q), re.S) for q in "\"'"}
+
+
 def strip(source):
-    """The source with strings and comments blanked, and any string left open."""
+    """The source with strings and comments blanked (a long one's line breaks kept), and the line
+    of the first short string left open (None). A scan from one of _TOKEN's to the next: a
+    character at a time it was most of luarules' and luaglobals' minute."""
     out = []
     unterminated = None
-    at, line = 0, 1
-    length = len(source)
-    while at < length:
-        char = source[at]
-        if char == "\n":
-            line += 1
-            out.append(char)
-            at += 1
-            continue
-        # long comment or long string: --[[ ]] and [[ ]], with any number of =
-        long_bracket = re.compile(r"(--)?\[(=*)\[").match(source, at)
-        if long_bracket and (long_bracket.group(1) or source[at] == "["):
-            level = long_bracket.group(2)
-            close = source.find("]%s]" % level, long_bracket.end())
-            body = source[at : close + len(level) + 2] if close != -1 else source[at:]
-            line += body.count("\n")
-            out.append("\n" * body.count("\n"))
-            at += len(body)
-            continue
-        if source.startswith("--", at):
-            stop = source.find("\n", at)
+    at, length = 0, len(source)
+    while True:
+        m = _TOKEN.search(source, at)
+        if not m:
+            out.append(source[at:])
+            break
+        out.append(source[at:m.start()])
+        token = m.group(0)
+        if token[-1] == "[":
+            level = m.group(1) if m.group(1) is not None else m.group(2)
+            close = source.find("]%s]" % level, m.end())
+            stop = close + len(level) + 2 if close != -1 else length
+            out.append("\n" * source.count("\n", m.start(), stop))
+            at = stop
+        elif token == "--":
+            stop = source.find("\n", m.end())
             at = length if stop == -1 else stop
-            continue
-        if char in "\"'":
-            began, at = line, at + 1
-            while at < length:
-                if source[at] == "\\":
-                    at += 2
-                    continue
-                if source[at] == char:
-                    at += 1
-                    break
-                if source[at] == "\n":
-                    # Lua does not allow a raw newline inside a short string, so
-                    # this is the "escape arrived as a literal line break" failure
-                    unterminated = unterminated or began
-                    break
+        else:
+            at = _SHORT[token].match(source, m.end()).end()
+            if at < length and source[at] == token:
                 at += 1
-            else:
-                unterminated = unterminated or began
-            continue
-        out.append(char)
-        at += 1
+            elif unterminated is None:
+                # a raw line break, or the source's end: the "escape arrived as a literal line
+                # break" failure
+                unterminated = source.count("\n", 0, m.start()) + 1
     return "".join(out), unterminated
 
 

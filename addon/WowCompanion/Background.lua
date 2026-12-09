@@ -6,7 +6,9 @@
 WC.SLICE = 3
 local RUSH_SLICE, RUSH_MS, FRAME_MS, MIN_SLICE = 6, 2000, 16.67, 0.5
 local rushUntil, lastStart, lastSpent
-local urgent, jobs, queued, moves = {turn=1}, {turn=1}, {}, {} -- queued: job -> its queue; moves: job -> the queue it goes to
+-- queued: job -> its queue; moves: the jobs to move, in the order asked, each job -> the queue it goes to
+-- (a list: a table keyed by functions walks in their addresses' order, another each session)
+local urgent, jobs, queued, moves = {turn=1}, {turn=1}, {}, {}
 local first, firstSet = {}, {}
 local jobsFirst = false -- the draws ran first last time both wanted the frame: the jobs' turn now
 -- While a measured job is queued, count each runner frame once. Missed turns are
@@ -49,15 +51,20 @@ local function headroom(start)
 end
 runner:SetScript("OnUpdate", function(self)
 	local start = debugprofilestop()
-	for job, to in pairs(moves) do
-		local from = queued[job]
-		for i = #from, 1, -1 do
-			if from[i] == job then
-				table.remove(from, i)
-				if from.turn > i then from.turn = from.turn - 1 end
+	for i = 1, #moves do
+		local job = moves[i]
+		local to = moves[job]
+		if to then
+			local from = queued[job]
+			for k = #from, 1, -1 do
+				if from[k] == job then
+					table.remove(from, k)
+					if from.turn > k then from.turn = from.turn - 1 end
+				end
 			end
+			to[#to + 1], queued[job], moves[job] = job, to, nil
 		end
-		to[#to + 1], queued[job], moves[job] = job, to, nil
+		moves[i] = nil
 	end
 	local slice = headroom(start)
 	lastStart = start
@@ -118,7 +125,9 @@ function WC.Background(job, frameCounts, direction)
 	local q = direction and urgent or jobs
 	if frameCounts then watched, counts = job, frameCounts end
 	if queued[job] then
-		moves[job] = queued[job] ~= q and q or nil
+		local to = queued[job] ~= q and q or nil
+		if to and not moves[job] then moves[#moves + 1] = job end
+		moves[job] = to
 		return
 	end
 	queued[job] = q
