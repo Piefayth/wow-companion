@@ -508,7 +508,7 @@ UI.WHERE = {
 	{ name = "Smoothed", close = 6 }, -- closed by a 24 yd disc (6 squares of 4 yd)
 	{ name = "With other players' records", others = 35 },
 }
-UI.where = 2
+UI.where = 4
 function C.WhereNext()
 	UI.where = UI.where % #UI.WHERE + 1
 	print(("|cffd8b070Compendium map:|r %s (%d of %d)"):format(UI.WHERE[UI.where].name, UI.where, #UI.WHERE))
