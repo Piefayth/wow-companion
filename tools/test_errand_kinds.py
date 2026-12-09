@@ -46,7 +46,7 @@ WC = {
 	Trade = { By = function(who) NAMED = who end },
 	Say = function() end,
 	Safely = function(_, f) return f() end,
-	Market = { Latest = function() return nil end },
+	Market = { Latest = function() return nil end, Open = function() return nil end },
 	Use = function(cap)
 		if cap == "nav" then
 			return {

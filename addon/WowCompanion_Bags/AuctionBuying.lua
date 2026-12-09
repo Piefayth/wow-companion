@@ -1585,18 +1585,14 @@ end
 
 function X.BuyPlace(id) return buyPlace(id) end
 
--- An errand as the mouse reads it, in the Counter's errands and at the mailbox (MailPlaces.lua): what it is, how far
--- along, its note, its terms and why it cannot act now; its verbs are its row's own (ToolMouse.lua)
+-- An errand as the mouse reads it, in the Counter's errands and at the mailbox (MailPlaces.lua): what it is, its
+-- one state (WC.Errands.State: its words in their tone, how far along), its note; its verbs are its row's own
+-- (ToolMouse.lua)
 function X.ErrandDetails(t, e, key)
-	local E = WC.Errands
-	local rows = { { text = e.text or "Errand" } }
-	local p = E.Progress(e)
-	if p then rows[#rows + 1] = { text = ("%d of %d %s"):format(p.got, p.of, p.kind) } end
-	local can, why, _, terms = E.CanPress(e, true)
-	if can and not terms then terms = select(2, E.PressOf(e, true)) end
-	for _, v in ipairs({ e.note or "", terms or "", E.FailedWords(e) or "", not can and why or "" }) do
-		if v ~= "" then rows[#rows + 1] = { text = v } end
-	end
+	local st = WC.Errands.State(e)
+	local rows = { { text = e.text or "Errand" }, { text = WC.Style.StateRow.Coloured(st.words, st.tone) } }
+	if st.count then rows[#rows + 1] = { text = st.count } end
+	if e.note then rows[#rows + 1] = { text = e.note } end
 	t:Details(rows, key)
 end
 

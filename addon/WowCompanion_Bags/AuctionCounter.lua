@@ -6,9 +6,9 @@
 -- away; doors that can do nothing (Scan away/cooling down, Send away from a mailbox, Errands when
 -- none are open) are dim and skipped, never hidden, so the list keeps its shape. Every action row
 -- that presses asks its press's own question whether it can act now (WC.AuctionCanPost,
--- WC.Trade.CanCancel, WC.Market.CanScan, WC.Errands.CanPress) and is given the answer's word when it
--- cannot (ToolPage's cant: dim and skipped unless the row still opens a place to read); never a
--- check of its own. Away the same page answers "is it worth going", every number with its age. Sell is the conveyor: the rows to post, cross posts the row (the player's press, the one
+-- WC.Trade.CanCancel, WC.Market.CanScan) and is given the answer's word when it cannot (ToolPage's
+-- cant: dim and skipped unless the row still opens a place to read); never a check of its own. An
+-- errand's row says its one state (WC.Errands.State) and is never dim: only its verb greys. Away the same page answers "is it worth going", every number with its age. Sell is the conveyor: the rows to post, cross posts the row (the player's press, the one
 -- post path: WCAuctionPost, Trade.lua's WCAHPost), left and right move its price along the ladder of
 -- the other sellers (AuctionBuy.lua's AskPlaces), square holds a row back or puts it back, and beside
 -- the rows the reason for the price: the chart with the asking price through it, the ladder, how many
@@ -16,8 +16,8 @@
 -- read lists none of says "none up" on its row. Posts is the player's
 -- auctions with cancel (its cost said first), the item of the listing beside the rows looked at live as
 -- Sell's row's is (its exact version; square asks again); Buy is AuctionBuying.lua;
--- Errands, last, the open errands done at the house (a buy, a post, a scan), each its own press and
--- its state or why it failed. Every place is on the tab's
+-- Errands, last, the open errands done at the house (a buy, a post), each a state row (Style.StateRow)
+-- with its own press; selecting one is what reads the house for it. Every place is on the tab's
 -- stack (WC.ToolPage), so the trail says where, circle says where it goes, and the cursor is the one
 -- every press reads. Every row that is an item carries it (ToolPage's tip): lit or hovered, the item as
 -- the game shows it under the panel's facts, a listing's own link where the house gave one. A row's Sell page (triangle on Sell's row; cross on one the reads have no
@@ -839,30 +839,23 @@ end
 local ERRAND_ICON = [[Interface\Icons\INV_Misc_Note_01]]
 local errands = { id = "errands", title = "Errands", empty = "None open",
 	icon = function() return ERRAND_ICON end }
--- an errand's state, in its own words: "2 of 5 bought"
-local function progressWords(p)
-	return ("%d of %d %s"):format(p.got, p.of, p.kind)
-end
 local function houseErrands() return WC.Errands and WC.Errands.AtHouse() or {} end
 function errands.head() return gold(), nil, HOUSE_ICON[house()] end
 function errands.items()
 	local out = {}
 	for _, e in ipairs(houseErrands()) do
 		local p = WC.Errands.Progress(e)
-		local row = { key = "errand:" .. e.id, name = e.text or WAIT, detail = WC.Errands.FailedWords(e) or progressWords(p),
-			icon = C_Item.GetItemIconByID(p.item), tip = "item:" .. p.item, item = p.item, e = e, thing = true }
-		local can, why, press = WC.Errands.CanPress(e, true)
-		row.press, row.cant = can and (press or WC.Errands.PressOf(e)) or nil, why
-		out[#out + 1] = row
+		local st = WC.Errands.State(e)
+		out[#out + 1] = { key = "errand:" .. e.id, name = e.text or WAIT, icon = C_Item.GetItemIconByID(p.item), tip = "item:" .. p.item,
+			item = p.item, e = e, thing = true, state = { words = st.words, tone = st.tone, count = st.count, away = "" },
+			wait = st.wait, cant = st.cant, press = st.press or (st.cant and { words = st.verb }) or nil }
 	end
 	return out
 end
+-- beside the errand selected: its state (with the mouse, all of it), the item; selecting it reads the house
 function errands.panel(t, item)
+	WC.Errands.Select(item and item.e)
 	if WC.Mouse() and item then return X.ErrandDetails(t, item.e, item.key) end
-	if item then
-		local _, terms = WC.Errands.PressOf(item.e, true)
-		if terms then return t:Lines({ { text = terms } }) end
-	end
 	X.Preview(t, item and item.item)
 end
 
@@ -971,12 +964,8 @@ function counter.items()
 	-- the errands done at the house, last (the player, 2026-12-06: "can the last option be an errands
 	-- integration?"); none without Errands
 	if WC.Errands then
-		local list, failed = houseErrands(), 0
-		for _, e in ipairs(list) do if WC.Errands.FailedWhy(e) then failed = failed + 1 end end
-		local says = {}
-		if #list - failed > 0 then says[#says + 1] = ("%d open"):format(#list - failed) end
-		if failed > 0 then says[#says + 1] = ("%d failed"):format(failed) end
-		out[#out + 1] = { key = "errands", name = "Errands", detail = #says > 0 and table.concat(says, ", ") or "none", icon = ERRAND_ICON,
+		local list = houseErrands()
+		out[#out + 1] = { key = "errands", name = "Errands", detail = #list > 0 and ("%d open"):format(#list) or "none", icon = ERRAND_ICON,
 			go = #list > 0 and errands or nil, dim = #list == 0, label = "ERRANDS" }
 	end
 	return out
@@ -1244,9 +1233,9 @@ function behind.inbox(lines)
 end
 function behind.errands(lines)
 	layRuns(lines, { { label = "OPEN", items = houseErrands(), line = function(e)
-		local why = WC.Errands.FailedWhy(e)
-		-- one line an errand (its words cut where they are long: the errand's own row says them whole)
-		return { text = e.text or WAIT, value = why or progressWords(WC.Errands.Progress(e)), kind = why and "bad" or nil, wrap = false }
+		-- one line an errand, its count (its words cut where they are long: the errand's own row says
+		-- them whole, with its state)
+		return { text = e.text or WAIT, value = WC.Errands.State(e).count, wrap = false }
 	end } })
 end
 function counter.panel(t, item)

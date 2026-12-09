@@ -322,16 +322,16 @@ function inbox.items()
 	local out = {}
 	local E = WC.Errands
 	if E and E.List then
+		-- the errands done at a mailbox, each a state row (Style.StateRow) saying its one state (WC.Errands.State),
+		-- never dim: away its verb greys with its word and Guide here takes it there
 		for _, e in ipairs(E.List()) do
-			if not e.doneAt and e.place and e.place.nearest == "mailbox" then
-				local can, why, press = E.CanPress(e)
-				if can and not press then press = E.PressOf(e) end
-				if press or (why and e.press) then
-					out[#out + 1] = { key = "errand:" .. e.id, name = e.text or "A step", press = press, mouseToken = e.id,
-						cant = why, thing = true,
-						detail = E.FailedWords(e),
-						icon = [[Interface\Icons\INV_Misc_Note_01]], label = #out == 0 and "ERRANDS" or nil, e = e }
-				end
+			if not e.doneAt and e.press and e.place and e.place.nearest == "mailbox" then
+				local st = E.State(e)
+				out[#out + 1] = { key = "errand:" .. e.id, name = e.text or "A step", mouseToken = e.id, thing = true, e = e,
+					state = { words = st.words, tone = st.tone, count = st.count, away = "" }, wait = st.wait, cant = st.cant,
+					press = st.press or (st.cant and { words = st.verb }) or nil,
+					square = E.Where(e) and { words = "Guide here", fn = function() E.Aim(e) end } or nil,
+					icon = [[Interface\Icons\INV_Misc_Note_01]], label = #out == 0 and "ERRANDS" or nil }
 			end
 		end
 	end

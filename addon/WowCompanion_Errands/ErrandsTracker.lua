@@ -1,5 +1,6 @@
 -- The Errands tracker: a fixed place under the board, drawn the way Blizzard's
--- objective tracker draws a quest. Display only.
+-- objective tracker draws a quest. Display only. Its objective line is the errand's one state
+-- (WC.Errands.State: its count, then its words in their tone), as every view of it says.
 local E = WC.Errands
 
 local tracker, liveTick
@@ -57,34 +58,14 @@ local function here(e)
 end
 -- The tracker as Blizzard's objective tracker lays out a quest: an icon, the title in the tracker's
 -- title colour, then short indented "- " lines in its objective grey, one fact
--- each and never wrapped: what is left, where and how far.
-local T_TITLE, T_OBJ, T_BAD = { 1, 0.82, 0 }, { 0.8, 0.8, 0.8 }, { 1, 0.5, 0.42 }
--- what is left, always saying of what ("3/20 Wrathtail Head"), as a quest does
+-- each and never wrapped: its state, where and how far.
+local T_TITLE, T_OBJ = { 1, 0.82, 0 }, { 0.8, 0.8, 0.8 }
+-- its state as every view says it: "3/20  17 left · cap 2s 40c"
 local function objectiveLine(e)
-	local d = e.done
-	if d.have and d.have.items then
-		local n, nx = E.HaveOf(d.have)
-		return ("In bags %d/%d%s"):format(n, #d.have.items, nx and (", next " .. (C_Item.GetItemNameByID(nx) or "item")) or "")
-	end
-	if d.have then
-		-- one of a thing is the title itself; "0/1 <its name>" only repeated and wrapped
-		if d.have.count <= 1 then return "" end
-		local name = C_Item.GetItemNameByID(d.have.item) or "item"
-		return ("%d/%d %s"):format(math.min(C_Item.GetItemCount(d.have.item) or 0, d.have.count), d.have.count, name)
-	end
-	local p = E.Progress(e)
-	if p then
-		local name = C_Item.GetItemNameByID(p.item) or "item"
-		local verb = p.kind == "bought" and "Bought" or "Posted"
-		if p.list then return ("%s %d/%d%s"):format(verb, p.got, p.of, p.got < p.of and (", next " .. name) or "") end
-		return ("%s %d/%d %s"):format(verb, p.got, p.of, name)
-	end
-	if d.level then return ("Level %d/%d"):format(UnitLevel("player"), d.level) end
-	if d.skill then return ("%s %d/%d"):format(d.skill.name, E.SkillRank(d.skill.name) or 0, d.skill.rank) end
-	if d.quest then return ("Quest %d: %s"):format(d.quest.id, d.quest.state) end
-	if d.reach then return d.reach.zone and ("Reach " .. E.ZoneName(d.reach.zone)) or "Reach the spot" end
-	if d.visit then return "Talk to them" end
-	return ""
+	local st = E.State(e)
+	local words = WC.Style.StateRow.Coloured(st.words, st.tone)
+	if st.count then return st.count .. (words ~= "" and ("  " .. words) or "") end
+	return words
 end
 -- the facts about getting there, as categories (not a list item, no commas):
 -- one row of fixed columns under the objective, each a small flat glyph of
@@ -105,7 +86,19 @@ local MX = 6                          -- module origin; room for the hanging ico
 local T, RIGHT = MX + 20, MX + 260    -- title edge; module width
 local LINE_SPACING, BLOCK_SPACING, FIRST_BLOCK = 4, 10, 26 + 10
 local GLYPH, GLYPH_GAP, FACT_GAP = 14, 3, 12
-local FACT_COL = { time = 52 } -- glyph lefts, from the value column
+-- the time's column at a fixed x past the distance's widest ("99,999 yd" in the tracker's line font,
+-- measured once), never pushed along by the yards as they change; the distance (or the map's name)
+-- cut to its column
+local whereW
+local function whereWidth()
+	if not whereW then
+		local probe = tracker:CreateFontString(nil, "OVERLAY", tracker.lineFont)
+		probe:SetText("99,999 yd")
+		whereW = math.ceil(probe:GetStringWidth()) + 2
+		probe:Hide()
+	end
+	return whereW
+end
 local function facts(e)
 	local p = E.Where(e)
 	if not p then return nil end
@@ -208,10 +201,8 @@ local function drawTracker()
 		-- the objective: the dash its own string at the title's edge, as Blizzard's
 		-- line template has it, so a wrapped objective hangs under its text
 		local text = objectiveLine(e)
-		if e.plan then
-			local count = text:match("^%a* ?(%d+/%d+)")
-			text = ("%s: %s%s"):format(E.StepText(e), e.text, count and ("  " .. count) or "")
-		end
+		-- a plan's entry: its step's words before its state
+		if e.plan then text = ("%s: %s  %s"):format(E.StepText(e), e.text, text) end
 		if text ~= "" then
 			local o = bk.objs[1]
 			if not o then o = fs(T_OBJ) bk.objs[1] = o end
@@ -227,25 +218,12 @@ local function drawTracker()
 			y = y - o:GetStringHeight()
 			lines = true
 		end
-		-- what its last press failed by, until it is pressed again or done
-		if e.failed then
-			local o = bk.objs[2]
-			if not o then o = fs(T_BAD) bk.objs[2] = o end
-			y = y - LINE_SPACING
-			o:SetWidth(RIGHT - V) o:SetWordWrap(true) o:SetMaxLines(2)
-			o:SetText("Failed: " .. e.failed.why)
-			o:ClearAllPoints()
-			o:SetPoint("TOPLEFT", tracker, "TOPLEFT", V, y)
-			o:Show()
-			y = y - o:GetStringHeight()
-			lines = true
-		end
 		-- the travel facts: the first glyph takes the dash's place, as Blizzard's
-		-- check does; the rest keep their columns unless a long value pushes them on
+		-- check does; the time in its fixed column
 		local fx = facts(e)
 		if fx then
 			y = y - LINE_SPACING
-			local rowH, cursor = 0, 0
+			local rowH = 0
 			for _, key in ipairs(FACT_KEYS) do
 				if fx[key] then
 					local c = bk.cells[key]
@@ -256,8 +234,9 @@ local function drawTracker()
 						c.text:SetWidth(0)
 						bk.cells[key] = c
 					end
-					local tx = key == "where" and V
-						or math.max(V + FACT_COL[key], cursor + FACT_GAP) + GLYPH + GLYPH_GAP
+					local tx = key == "where" and V or V + whereWidth() + FACT_GAP + GLYPH + GLYPH_GAP
+					c.text:SetWidth(key == "where" and whereWidth() or 0)
+					c.text:SetWordWrap(false)
 					c.text:SetText(fx[key])
 					c.yd = nil
 					c.text:ClearAllPoints()
@@ -287,7 +266,6 @@ local function drawTracker()
 						c.glyph:Show()
 					end
 					rowH = math.max(rowH, c.text:GetStringHeight())
-					cursor = tx + c.text:GetStringWidth()
 				end
 			end
 			y = y - rowH

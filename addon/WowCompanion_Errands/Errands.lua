@@ -729,8 +729,8 @@ local function sweep()
 	return changed
 end
 local watch = CreateFrame("Frame")
--- the kinds' events, and the two after which places are looked up again
-local events = { PLAYER_LOGIN = true, ZONE_CHANGED_NEW_AREA = true }
+-- the kinds' events, the two after which places are looked up again, and the house's visits (E.Visit)
+local events = { PLAYER_LOGIN = true, ZONE_CHANGED_NEW_AREA = true, AUCTION_HOUSE_SHOW = true, AUCTION_HOUSE_CLOSED = true }
 for _, k in pairs(KIND) do
 	for ev in pairs(k.on or {}) do
 		if ev ~= "TICK" then events[ev] = true end
@@ -739,6 +739,7 @@ end
 for ev in pairs(events) do pcall(watch.RegisterEvent, watch, ev) end
 watch:SetScript("OnEvent", function(_, event)
 	if not WowCompanionErrandsDB then return end
+	if event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then return E.Visit() end
 	local ok = pcall(function()
 		tell(event)
 		if event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_LOGIN" then
@@ -864,10 +865,8 @@ end
 -- re-quotes and checks the cap at the press, a listing's buyout is the one this visit's search read
 -- (WC.Trade.Listed). itemID -> { n (the order it was asked in), reading, failed (no answer) }.
 local reads, asked, failedAt = {}, 0, {}
-local visit = CreateFrame("Frame")
-visit:RegisterEvent("AUCTION_HOUSE_SHOW")
-visit:RegisterEvent("AUCTION_HOUSE_CLOSED")
-visit:SetScript("OnEvent", function() wipe(reads) end)
+-- the house opened or closed: a new visit, nothing read in it yet
+function E.Visit() wipe(reads) end
 local function look(id)
 	asked = asked + 1
 	local r = { n = asked, reading = true }
