@@ -56,6 +56,9 @@ local READ = 6 -- ms a frame of reading a scan's listings (2,000 a frame took 23
 
 local house       -- the house open now: the player's faction, or "Neutral"
 local reading     -- a scan being read or recorded
+-- how far it is, in its three stages: 1 its listings walked, 2 the gear whose links waited on the game's
+-- item data settled, 3 its records worked out (record); done of of within the stage
+local work
 -- a scan asked for and not read yet: the list-update event fires again as the
 -- list's item data loads, the same list each time, so only the first after
 -- each ask is a scan
@@ -249,7 +252,8 @@ local function record(scan, prev, done)
 		end
 	end
 	local gap = prev and scan.taken - prev.taken
-	local function work()
+	work.stage, work.done, work.of = 3, 0, #ids
+	local function step()
 		local stop = debugprofilestop() + BUDGET
 		while #ids > 0 and debugprofilestop() < stop do
 			local id = ids[#ids]
@@ -263,14 +267,15 @@ local function record(scan, prev, done)
 				staged[id] = h.items[id] and (h.items[id] .. ";" .. r) or r
 			end
 		end
-		if #ids > 0 then return C_Timer.After(0, work) end
+		work.done = work.of - #ids
+		if #ids > 0 then return C_Timer.After(0, step) end
 		for id, text in pairs(staged) do h.items[id] = text end
 		h.times[#h.times + 1] = scan.taken
 		h.listed = h.listed or {}
 		h.listed[scan.taken] = n
 		done()
 	end
-	work()
+	step()
 end
 
 -- a scan read whole: its history worked out, then the scan kept and the history's new records joined
@@ -292,7 +297,7 @@ local function finish(scan)
 				if mine > KEEP then table.remove(db.scans, i) end
 			end
 		end
-		reading = nil
+		reading, work = nil, nil
 		views[scan.house] = nil
 		WC.Say(("Market: saved %d listings at %s."):format(scan.n, scan.house))
 		WC.Send("MARKET_SCAN", scan)
@@ -330,6 +335,7 @@ end
 -- without, counted in `unlinked`).
 local unloadable = {}
 local function settle(scan)
+	if work.stage == 1 then work.stage, work.of = 2, #scan.waiting end
 	local left, unready = {}, {}
 	for _, w in ipairs(scan.waiting) do
 		-- an item's data loads once for all its listings: one look per item
@@ -348,6 +354,7 @@ local function settle(scan)
 		end
 	end
 	scan.waiting = left
+	work.done = work.of - #left
 	if #left > 0 then
 		C_Timer.After(0.5, function() settle(scan) end)
 	else
@@ -363,6 +370,7 @@ local function read(scan, from, total)
 	for i = from, total - 1 do
 		if debugprofilestop() > stop then break end
 		last = i
+		work.done = i + 1
 		local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(i)
 		if itemID then
 			local band = C_AuctionHouse.GetReplicateItemTimeLeft(i) or -1
@@ -419,6 +427,7 @@ f:SetScript("OnEvent", function(_, event, itemID, success)
 		for band = 0, 3 do bands[band] = (C_AuctionHouse.GetTimeLeftBandInfo(band)) end
 		reading = { id = house .. "@" .. taken, house = house, taken = taken, n = 0, bands = bands,
 			items = {}, waiting = {}, versions = 1, total = total }
+		work = { stage = 1, done = 0, of = total }
 		read(reading, 0, total)
 	end
 end)
@@ -503,7 +512,7 @@ end
 -- Each reads Blizzard's snapshots with the game's scans (historyOf): Latest(house, own)
 -- the game's alone with own.
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "5198838bd5da0380c7f02e5b2c394ede5f743589ca7bc87d24e6c6522f2da07f"
+local CATALOGUE_FORMAT = "a5340cc9a30f897b6e428d781483efc6fbcaa33d2d22b412620a0e89b6b9b212"
 WC.Market = {
 	MIN_DAYS = 1,
 	LISTING = LISTING,
@@ -537,10 +546,10 @@ WC.Market = {
 		local last = WowCompanionMarketDB.scanAsked
 		return last and math.max(0, last + COOLDOWN - time()) or 0
 	end,
-	-- the scan being read: listings read and the list's whole, the house; nil when none
+	-- the scan being read: done, of, stage, stages (work's); asked and not answered yet: 0, nil; nil when none
 	Reading = function()
-		if reading then return reading.n, reading.total, reading.house end
-		if asked then return 0, nil, house end
+		if reading then return work.done, work.of, work.stage, 3 end
+		if asked then return 0, nil end
 	end,
 	Home = function() return UnitFactionGroup("player") end,
 	Neutral = function() return "Neutral" end,

@@ -1892,17 +1892,19 @@ for _, it in ipairs(tool.items) do if it.key == "shelves" then back = true end e
 out.kb_back = back or false
 SimpleControllerKeyboard, EDITED = nil, nil
 C_Timer.After = after
--- the catalogue is built ahead: a scan kept starts it with no page asking, a slice a frame, never in a fight
+-- the catalogue is built ahead: a scan kept starts it with no page asking, a slice a frame, never in a
+-- fight, behind the one shown, which it takes the place of once built
 local cat = WC.AuctionBuying.cat
+local building = WC.AuctionBuying.Building
 SCAN = { taken = NOW - 30, items = SCAN.items }
 FIGHT = true
 for _, fn in ipairs(BUS.MARKET_SCAN or {}) do fn() end
-out.warm_started = cat.at == SCAN.taken
+out.warm_started = building() ~= nil and building().at == SCAN.taken
 frame()
-out.warm_fight = cat.n
+out.warm_fight = building() and #building().order
 FIGHT = false
 for _ = 1, 5 do frame() end
-out.warm_done = cat.done
+out.warm_done = building() == nil and cat.at == SCAN.taken and cat.done
 -- a whole house read (7,000 items, a ladder each) and a big bag: every place's Draw within a frame's room
 local big = { taken = NOW - 60, items = {} }
 for id = 100000, 107000 do big.items[id] = "5,500,2;10,1100,2;20,2400,1" end
@@ -1929,13 +1931,13 @@ timed("Buy page", function() tool:Push(WC.AuctionBuying.BuyPlace(4234)) end)
 BIG = true
 for _, fn in ipairs(BUS.MARKET_SCAN or {}) do fn() end
 local worst, frames = 0, 0
-while not cat.done and frames < 5000 do
+while building() and frames < 5000 do
 	local t = debugprofilestop()
 	for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 	worst = math.max(worst, debugprofilestop() - t)
 	frames = frames + 1
 end
-out.cat_worst, out.cat_done = worst, cat.done
+out.cat_worst, out.cat_done = worst, cat.at == big.taken and cat.done
 -- typing a name letter by letter over the whole read: each letter's Draw within a frame's room, and
 -- the rows the whole ranked result (its count the whole count)
 tool:Home()
@@ -2152,6 +2154,62 @@ for _ = 1, 300 do
 	frames(1, "view")
 end
 out.view_switch = ("%d bars, %d empty, %s"):format(viewBars, viewEmpty, changed and "the new view's rows came" or "the rows never changed")
+-- a scan kept while a list shows its rows: the new read is built and sorted behind them (no bar, never
+-- an empty page), then the list is the new read's (every list emptied for a bar while the new one was
+-- built, 2026-12-09)
+do
+	local newer = { taken = SCAN.taken + 3600, items = {} }
+	for id, v in pairs(SCAN.items) do newer.items[id] = v end
+	SCAN = newer
+	for _, fn in ipairs(BUS.MARKET_SCAN or {}) do fn() end
+	local bars, emptied = 0, 0
+	for _ = 1, 3000 do
+		frames(1, "kept")
+		if tool.progress.shown then bars = bars + 1 end
+		if #tool.items == 0 then emptied = emptied + 1 end
+		if not WC.AuctionBuying.Building() and tool:Top().progress(tool) == nil and tool.items[1].it == cat.items[tool.items[1].id] then break end
+	end
+	local row = tool.items[1]
+	out.kept_behind = ("%d bars, %d empty, %s"):format(bars, emptied,
+		cat.at == newer.taken and row and row.it == cat.items[row.id] and "the new read's rows" or "the old read's rows")
+end
+-- a house with no catalogue shown (another house's stands for none of it): the list waits on one bar,
+-- from the catalogue's stages through its own rows made, only forward, never gone and back, never a
+-- blank page meanwhile (a bar for the catalogue, then one from nothing for the rows: "double loading
+-- bars", the player, 2026-12-09; and a second walk for the views' counts ran the rows' bar to its end
+-- and began it again)
+do
+	local function stage() return select(4, tool:Top().progress(tool)) end
+	local was = OPEN
+	OPEN = "Neutral"
+	tool:Later()
+	local back, again, blank, stages, last, ended = 0, 0, 0, "", nil, false
+	for _ = 1, 3000 do
+		frames(1, "first")
+		local w = tool.wait
+		if w then
+			if ended then again = again + 1 end
+			if last and w.f < last then back = back + 1 end
+			last = w.f
+			local st = stage()
+			if st and stages:sub(-1) ~= tostring(st) then stages = stages .. st end
+		else
+			if last then ended = true end
+			if #tool.items == 0 then blank = blank + 1 end
+		end
+		if ended and #tool.items > 0 and not WC.AuctionBuying.Building() then break end
+	end
+	-- the stages in order from the items entered (no seed here); the rows' own a fourth only when
+	-- their making outlasts the draw that begins it
+	out.first_wait = ("%d back, %d again, %d blank, stages %s, rows %s"):format(back, again, blank,
+		(stages == "23" or stages == "234") and "in order" or stages, tostring(#tool.items > 0))
+	OPEN = was
+	tool:Later()
+	for _ = 1, 3000 do
+		frames(1, "home")
+		if not WC.AuctionBuying.Reading() and not WC.AuctionBuying.Building() and not tool.wait and #tool.items > 0 then break end
+	end
+end
 BROWSED = {}
 out.whole_frames_end = #tool.list.rows
 tool:Home()
@@ -3673,6 +3731,8 @@ def main():
     want("a place with a panel shown over the row that held the tooltip: gone", o["tip_under_place"], "true then hidden")
     want("a list made again behind its rows: no bar, never empty", o["remade"], "0 bars, 0 empty, sorted again true, rows true")
     want("another view chosen: no bar, never empty, then its rows", o["view_switch"], "0 bars, 0 empty, the new view's rows came")
+    want("a scan kept under a list: built behind its rows, no bar, never empty, then the new read's", o["kept_behind"], "0 bars, 0 empty, the new read's rows")
+    want("a list waiting on a catalogue: one bar, forward only, through the rows made, never a blank page", o["first_wait"], "0 back, 0 again, 0 blank, stages in order, rows true")
     if o["whole_end_draw"] > 8:
         problems.append("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"])
     if o["whole_end_ms"] > 8:

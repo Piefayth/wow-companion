@@ -62,32 +62,45 @@ function X.VersionName(id, bonus)
 end
 
 -- The catalogue of the house's newest read, built a slice a frame (thousands of items: one frame
--- would freeze): { [id] = { id, up (units listed), low (cheapest each), class, sub, slot (what is
--- worn: where), name, words } }
--- and the measures read with it, evidence per item (Market.Evidence: normal, perDay). cat.done once
--- built. An item's name (and its words, AuctionBuy.Words, what Find matches) is nameOf's: most of
--- a read's items are not in the client's cache (5,388 of 7,115 on 2026-12-05), so the packed answer
--- names them at once; an item it lacks, or every item on a client in another language, is asked of the
--- game once as the catalogue is built and filled in as it arrives (ITEM_DATA_LOAD_RESULT); cat.unnamed
--- holds those still coming, cat.unloadable those the game said it cannot load, cat.named every named
--- item's ID in the order it became one (it.namedAt its place there). Find never asks the game per
--- letter: it matched only the names cached at that moment, a different subset each time.
--- Once built, the catalogue's orders are sorted a slice a frame (B.Sorting), and again whenever names
--- have arrived since (a name decides a place by name): cat.orders.name (by name), .sold (most sold
--- first, then by name: Find's order within a match), .under (furthest under usual first, of those
--- under it); cat.ordered counts the sets of orders made, what a list's rows are kept by. A list is
--- then a walk down an order, never a sort of its own.
-local cat = { at = nil, items = {}, order = {}, done = false, n = 0, unnamed = {}, waiting = 0, unloadable = 0, named = {}, version = 0,
-	orders = nil, ordered = 0, live = 0 }
+-- would freeze): items { [id] = { id, up (units listed), low (cheapest each), class, sub, slot (what is
+-- worn: where), name, words } }, order (their IDs as entered), shelves (the kinds the shelves are laid
+-- from: [class, sub, slot] = { class, sub, slot, n items }, so a shelf counts kinds, never walks the
+-- items), and the measures read with it, evidence per item (Market.Evidence: normal, perDay). An
+-- item's name (and its words, AuctionBuy.Words, what Find matches) is nameOf's: most of a read's items
+-- are not in the client's cache (5,388 of 7,115 on 2026-12-05), so the packed answer names them at
+-- once; an item it lacks, or every item on a client in another language, is asked of the game once as
+-- the catalogue is built and filled in as it arrives (ITEM_DATA_LOAD_RESULT); unnamed holds those still
+-- coming, unloadable those the game said it cannot load, named every named item's ID in the order it
+-- became one (it.namedAt its place there). Find never asks the game per letter: it matched only the
+-- names cached at that moment, a different subset each time.
+-- Built, its orders are sorted a slice a frame (B.Sorting), and again whenever names or the house's
+-- answers have come since: orders.name (by name), .sold (most sold first, then by name: Find's order
+-- within a match), .under (furthest under usual first, of those under it). A list is then a walk down
+-- an order, never a sort of its own.
+-- `cat` (X.cat) is the catalogue shown, done once it has its orders; cat.version counts the catalogues
+-- shown and cat.ordered the sets of orders made, what a list's rows are kept by. A newer read of the
+-- same house (or its history's view changed) is built and sorted behind it (`nxt`) and takes its
+-- place whole in one frame: the lists shown stand until then (a scan kept emptied every list for a bar
+-- until the new one was built, 2026-12-09). Only a house with no catalogue shown (the first, or
+-- another house) waits on the bar: cat emptied, not done.
+local function blank()
+	return { items = {}, order = {}, shelves = {}, unnamed = {}, waiting = 0, unloadable = 0, named = {}, live = 0, under = 0 }
+end
+local cat = blank()
+cat.version, cat.ordered, cat.done = 0, 0, false
 X.cat = cat
+local nxt -- the catalogue built and sorted behind the one shown
+local pending -- nxt's build: { ids, i, h, blocks, block, rows }
+-- the catalogue being built or sorted behind the one shown, while there is one
+function X.Building() return nxt end
 -- named: its words, and what is known of it with the name (the level it needs, its quality)
-local function named(it, name, quality, level)
+local function named(c, it, name, quality, level)
 	it.name, it.words, it.level, it.quality = name, B.Words(name), level, quality
-	cat.named[#cat.named + 1] = it.id
-	it.namedAt = #cat.named
+	c.named[#c.named + 1] = it.id
+	it.namedAt = #c.named
 end
 local sortOrders, enter -- below: the orders sorted again; an item entered
-local sorting -- the orders being sorted: { jobs = { { key, job } }, named (the names they had), version }
+local sorting -- the orders being sorted: { c (the catalogue), jobs = { { key, job } }, orders }
 -- the place shown drawn again when it lists the catalogue's items (a list, or the front's matches):
 -- a name or a new order changes its rows, nothing else's
 function X.Lists()
@@ -109,56 +122,71 @@ names:SetScript("OnEvent", function(_, _, id, success)
 		asked[id] = nil
 		if X.tool then X.tool:Later() end
 	end
-	if not cat.unnamed[id] then return end
-	local it = cat.items[id]
-	local name, quality, level = nameOf(id)
-	if name then named(it, name, quality, level)
-	elseif success then return -- loaded but not yet readable: the game says again
-	else cat.unloadable = cat.unloadable + 1 end
-	cat.unnamed[id], cat.waiting = nil, cat.waiting - 1
+	for _, c in ipairs({ cat, nxt }) do
+		if c.unnamed[id] then
+			local it = c.items[id]
+			local name, quality, level = nameOf(id)
+			if name then named(c, it, name, quality, level)
+			elseif success then return -- loaded but not yet readable: the game says again
+			else c.unloadable = c.unloadable + 1 end
+			c.unnamed[id], c.waiting = nil, c.waiting - 1
+		end
+	end
 	catalogueMark()
 	sortOrders()
 	X.Lists()
 end)
--- an item into the catalogue: what it is, its measures, its name (asked of the game when nameOf has none)
-function enter(id, up, low, h, row)
+-- an item into catalogue c: what it is, its measures, its kind on the shelves, its name (asked of the
+-- game when nameOf has none)
+function enter(c, id, up, low, h, row)
 	local _, _, _, slot, _, class, sub = C_Item.GetItemInfoInstant(id)
 	local ev = row and row.verified and row or Mk().Evidence(h, id)
 	local it = { id = id, up = up, low = low, class = class, sub = sub, slot = slot,
 		normal = ev and ev.normal, perDay = ev and ev.perDay }
-	cat.items[id] = it
-	cat.order[#cat.order + 1] = id
+	c.items[id] = it
+	c.order[#c.order + 1] = id
+	local kind = ("%s:%s:%s"):format(tostring(class), tostring(sub), tostring(slot))
+	local shelf = c.shelves[kind]
+	if not shelf then
+		shelf = { class = class, sub = sub, slot = slot, n = 0 }
+		c.shelves[kind] = shelf
+	end
+	shelf.n = shelf.n + 1
 	local name, quality, level = nameOf(id)
-	if name then named(it, name, quality, level)
+	if name then named(c, it, name, quality, level)
 	else
-		cat.unnamed[id], cat.waiting = true, cat.waiting + 1
+		c.unnamed[id], c.waiting = true, c.waiting + 1
 		C_Item.RequestLoadItemDataByID(id)
 	end
 	return it
 end
--- what the house answered this visit (Trade.Browse) over the read: an item's units and cheapest as
--- the house lists them now, an item the read never held entered; the orders sorted again
-local function joinBrowsed()
-	if not cat.done then return end
+-- what the house answered this visit (Trade.Browse) over catalogue c (the one shown, or one built
+-- behind as its build ends): an item's units and cheapest as the house lists them now, an item the
+-- read never held entered; the shown one's orders sorted again
+local function joinBrowsed(c)
+	c = c or cat
+	if c == cat and not cat.done then return end
 	local changed = false
 	for id, b in pairs(T().Browsed()) do
-		local it = cat.items[id]
+		local it = c.items[id]
 		-- an item with no buyout (bids alone) entered as one: up, its low nil
 		if not it then
-			it = enter(id, b.up, b.low, house())
+			it = enter(c, id, b.up, b.low, c.house or house())
 			it.live, changed = b.at, true
 		elseif it.live ~= b.at then
 			it.up, it.low, it.live, changed = b.up, b.low, b.at, true
 		end
 	end
 	if changed then
-		cat.live = cat.live + 1
-		cat.seed = nil
+		c.live = c.live + 1
+		c.seed = nil
 		-- a sort under way read the items as they were: begun again on them as they are (its comparisons
 		-- across the change would disagree, and an item's cheapest may now be none)
-		sorting = nil
-		sortOrders()
-		X.Lists()
+		if sorting and sorting.c == c then sorting = nil end
+		if c == cat then
+			sortOrders()
+			X.Lists()
+		end
 	end
 end
 X.joinBrowsed = joinBrowsed
@@ -168,67 +196,95 @@ X.joinBrowsed = joinBrowsed
 -- first slice, made inside its draw
 local BUDGET = 3
 local build
-local pending -- the read being built: { scan, ids, i }
+-- catalogue c shown in place of the last, whole, in one frame
+local function publish(c)
+	local version, ordered = cat.version, cat.ordered
+	for k in pairs(cat) do cat[k] = nil end
+	for k, v in pairs(c) do cat[k] = v end
+	cat.version, cat.ordered, cat.done = version + 1, ordered + 1, true
+	catalogueMark()
+	joinBrowsed()
+	X.Lists()
+end
 local function startCatalogue()
 	local h = house()
 	local scan = h and Mk().Latest(h)
 	if not scan then
-		if cat.scan then
-			cat.items, cat.order, cat.named, cat.unnamed, cat.orders = {}, {}, {}, {}, nil
-			cat.scan, cat.seed, pending, sorting = nil, nil, nil, nil
-			cat.waiting, cat.unloadable, cat.live = 0, 0, 0
-			cat.version = cat.version + 1
+		-- nothing read of this house: an empty catalogue, nothing to wait on
+		nxt, pending = nil, nil
+		if sorting and sorting.c ~= cat then sorting = nil end
+		if cat.scan or not cat.done then
+			local c = blank()
+			c.orders = { named = 0, live = 0 }
+			publish(c)
 		end
-		cat.done, cat.at = true, nil
-		return sortOrders()
+		return
 	end
 	local view = Mk().CatalogueView and Mk().CatalogueView(h)
-	if cat.scan == scan and cat.view == view and cat.house == h and (cat.done or pending) then return end
-	cat.scan, cat.house, cat.view, cat.seed, cat.live = scan, h, view, nil, 0
-	cat.at, cat.done, cat.items, cat.order, cat.n = scan.taken, false, {}, {}, 0
-	cat.unnamed, cat.waiting, cat.unloadable, cat.named, cat.version = {}, 0, 0, {}, cat.version + 1
-	cat.orders, sorting = nil, nil
+	local function of(c) return c and c.scan == scan and c.view == view and c.house == h end
+	if of(cat) and cat.done then
+		nxt, pending = nil, nil
+		return
+	end
+	if of(nxt) then return end
+	-- another house's catalogue stands for none of this one's: emptied, the lists wait on the bar
+	if cat.house ~= h and (cat.done or cat.scan) then
+		local version, ordered = cat.version, cat.ordered
+		for k in pairs(cat) do cat[k] = nil end
+		for k, v in pairs(blank()) do cat[k] = v end
+		cat.version, cat.ordered, cat.done = version + 1, ordered, false
+	end
+	if sorting and sorting.c ~= cat then sorting = nil end
+	nxt = blank()
+	nxt.scan, nxt.house, nxt.view, nxt.at = scan, h, view, scan.taken
 	local ids = {}
 	for id in pairs(scan.items) do ids[#ids + 1] = id end
 	table.sort(ids)
 	local seed = Mk().CatalogueSeed and Mk().CatalogueSeed(h, scan)
-	cat.seed = seed and seed.orders
-	pending = { scan = scan, ids = ids, i = 1, h = h, blocks = seed and seed.blocks, block = 1, rows = seed and {} }
+	nxt.seed = seed and seed.orders
+	pending = { ids = ids, i = 1, h = h, blocks = seed and seed.blocks, block = 1, rows = seed and {} }
 	WC.Background(build)
 end
--- the orders sorted again: begun once the catalogue is built, and whenever names came since the last
+-- the orders sorted: a catalogue built behind first (it is shown once they are), else the one shown,
+-- again, when names or the house's answers came since its last
 function sortOrders()
-	if sorting or not cat.done then return end
-	if cat.orders and cat.orders.named == #cat.named and cat.orders.live == cat.live then return end
+	if sorting then return end
+	local c = nxt and not pending and nxt or nil
+	if not c then
+		if not cat.done then return end
+		if cat.orders and cat.orders.named == #cat.named and cat.orders.live == cat.live then return end
+		c = cat
+	end
 	local jobs = {}
 	for i, o in ipairs(B.Orders) do jobs[i] = { key = o[1], o = o } end
-	cat.under = 0
-	for _,it in pairs(cat.items) do if B.Under(it) then cat.under = cat.under+1 end end
-	sorting = { jobs = jobs, named = #cat.named, version = cat.version, orders = { named = #cat.named, live = cat.live } }
+	c.under = 0
+	for _, it in pairs(c.items) do if B.Under(it) then c.under = c.under + 1 end end
+	sorting = { c = c, jobs = jobs, orders = { named = #c.named, live = c.live } }
 	WC.Background(build)
 end
 -- each order's items gathered, sorted, then read off as IDs, a step at a time within stop
 local function sortSome(stop)
 	local s = sorting
+	local c = s.c
 	for _, j in ipairs(s.jobs) do
 		if not s.orders[j.key] then
 			local cmp, keep = j.o[2], j.o[3]
-			local ids = cat.seed and cat.seed[j.key]
+			local ids = c.seed and c.seed[j.key]
 			if not j.job and ids and not j.miss then
 				-- A strict total order (numeric ID breaks ties), the right members and
 				-- the exact cardinality prove this permutation for today's live fields.
-				local needed = keep and cat.under or #cat.order
+				local needed = keep and c.under or #c.order
 				if #ids == needed then
 					for k = j.at or 1, #ids do
 						if k % 64 == 0 and debugprofilestop() >= stop then j.at = k; return end
-						local it = cat.items[ids[k]]
-						if not it or keep and not keep(it) or k > 1 and not cmp(cat.items[ids[k-1]],it) then j.miss = true; break end
+						local it = c.items[ids[k]]
+						if not it or keep and not keep(it) or k > 1 and not cmp(c.items[ids[k-1]],it) then j.miss = true; break end
 					end
 					if not j.miss then s.orders[j.key] = ids
-					elseif cat.seed then cat.seed[j.key] = nil end
+					elseif c.seed then c.seed[j.key] = nil end
 				else
 					j.miss = true
-					if cat.seed then cat.seed[j.key] = nil end
+					if c.seed then c.seed[j.key] = nil end
 				end
 			end
 			if not s.orders[j.key] then
@@ -237,9 +293,9 @@ local function sortSome(stop)
 					-- 8.6 ms on the release's machine)
 					local list = j.list or {}
 					j.list = list
-					for k = j.gathered or 1, #cat.order do
+					for k = j.gathered or 1, #c.order do
 						if k % 64 == 0 and debugprofilestop() >= stop then j.gathered = k; return end
-						local it = cat.items[cat.order[k]]
+						local it = c.items[c.order[k]]
 						if not keep or keep(it) then list[#list + 1] = it end
 					end
 					j.list, j.gathered = nil, nil
@@ -255,22 +311,29 @@ local function sortSome(stop)
 			end
 		end
 	end
-	sorting, cat.orders, cat.ordered = nil, s.orders, cat.ordered + 1
-	catalogueMark()
-	X.Lists()
+	sorting = nil
+	if c == nxt then
+		nxt, c.orders = nil, s.orders
+		publish(c)
+	elseif c == cat then
+		cat.orders, cat.ordered = s.orders, cat.ordered + 1
+		catalogueMark()
+		X.Lists()
+	end
 	sortOrders()
 end
--- the catalogue built, then its orders sorted: done when neither is left
+-- the catalogue built behind, then the orders sorted: done when neither is left
 function build(stop)
 	local p = pending
 	if not p then
 		if sorting then sortSome(stop) end
 		return sorting == nil
 	end
+	local c = nxt
 	while p.blocks and p.block <= #p.blocks do
 		if debugprofilestop() >= stop then return false end
 		local ok, rows = pcall(Mk().CatalogueBlock, p.h, p.blocks[p.block])
-		if not ok then p.rows, p.blocks, cat.seed = nil, nil, nil; break end
+		if not ok then p.rows, p.blocks, c.seed = nil, nil, nil; break end
 		for _, row in ipairs(rows) do p.rows[row.id] = row end
 		p.block = p.block + 1
 	end
@@ -279,14 +342,13 @@ function build(stop)
 		-- every unit up; the cheapest of those with a buyout (none: bid only, low nil)
 		local row = p.rows and p.rows[id]
 		local up, low
-		if row then up, low = row.up, row.low else up, low = B.Stock(p.scan.items[id]) end
-		if up > 0 then enter(id, up, low, p.h, row) end
+		if row then up, low = row.up, row.low else up, low = B.Stock(c.scan.items[id]) end
+		if up > 0 then enter(c, id, up, low, p.h, row) end
 		p.i = p.i + 1
-		cat.n = p.i - 1
 	end
 	if p.i > #p.ids then
-		pending, cat.done = nil, true
-		joinBrowsed()
+		pending = nil
+		joinBrowsed(c)
 		sortOrders()
 	end
 	return false
@@ -299,15 +361,22 @@ warm:SetScript("OnEvent", function(self)
 	self:UnregisterEvent("PLAYER_ENTERING_WORLD")
 	startCatalogue()
 end)
--- how far the catalogue is (built, then its first orders sorted), nil once it can be listed
+-- How far the catalogue a page waits on is (none shown for this house yet), in its stages: done, total,
+-- stage, 3 (1 the seed's blocks read, 2 the items entered, 3 the orders sorted; a stage with no work
+-- is passed at once); nil while one is shown (a newer one is built behind it, never waited on)
 function X.Reading()
 	startCatalogue()
-	if cat.done and cat.orders then return nil end
-	local total = pending and #pending.ids or #cat.order
-	if not cat.done then return cat.n, 2 * total end
-	local share = 0
-	for _, j in ipairs(sorting and sorting.jobs or {}) do share = share + (j.job and j.job.share or 0) / #sorting.jobs end
-	return total + math.floor(share * total), 2 * total
+	if cat.done or not nxt then return nil end
+	local p = pending
+	if p and p.blocks and p.block <= #p.blocks then return p.block - 1, #p.blocks, 1, 3 end
+	if p then return p.i - 1, #p.ids, 2, 3 end
+	local share, s = 0, sorting
+	if s and s.c == nxt then
+		for _, j in ipairs(s.jobs) do
+			share = share + (s.orders[j.key] and 1 or j.job and j.job.share or 0) / #s.jobs
+		end
+	end
+	return share, 1, 3, 3
 end
 
 -- A sum of money to set, a row (a Sell page's price, a bid): its value on the row (opts.right, else
@@ -429,19 +498,21 @@ local function buyPlace(id)
 	end
 	return place
 end
--- An item's row is made as its key and how it speaks (says(id) -> detail, right); its words, icon
--- and Buy page are made when first asked, which is when it is laid or drawn (a list of thousands
--- made every row's words at once: 25 ms in a frame). A name still to come is asked each time.
+-- An item's row is made as its key, the catalogue's item it shows (it: the catalogue it was made from,
+-- so a row shown while a newer one takes its place still reads its own) and how it speaks (says(it) ->
+-- detail, right); its words, icon and Buy page are made when first asked, which is when it is laid or
+-- drawn (a list of thousands made every row's words at once: 25 ms in a frame). A name still to come is
+-- asked each time.
 local ASK = {
 	name = function(r)
-		local it = cat.items[r.id]
+		local it = r.it
 		return (it and it.name) or itemName(r.id) or WAIT
 	end,
 	icon = function(r) return itemIcon(r.id) end,
 	tip = function(r) return "item:" .. r.id end,
 	go = function(r) return buyPlace(r.id) end,
-	detail = function(r) return (r.says(r.id)) end,
-	right = function(r) return select(2, r.says(r.id)) end,
+	detail = function(r) return (r.says(r.it)) end,
+	right = function(r) return select(2, r.says(r.it)) end,
 }
 local ROW = { __index = function(r, k)
 	local ask = ASK[k]
@@ -451,11 +522,10 @@ local ROW = { __index = function(r, k)
 	if v ~= WAIT then rawset(r, k, v) end
 	return v
 end }
-local function itemRow(id, says)
-	return setmetatable({ key = "item:" .. id, id = id, says = says, thing = true }, ROW)
+local function itemRow(id, says, it)
+	return setmetatable({ key = "item:" .. id, id = id, it = it, says = says, thing = true }, ROW)
 end
-local function upSays(id)
-	local it = cat.items[id]
+local function upSays(it)
 	return ("%s up"):format(WC.Style.Count(it.up)), it.low and money(it.low) or "bid only"
 end
 -- one row an item says "N up" with, made once a catalogue (and again when the house's answers change
@@ -466,16 +536,16 @@ local function upRow(it)
 	if upRows.version ~= cat.version or upRows.live ~= cat.live then upRows = { version = cat.version, live = cat.live } end
 	local row = upRows[it.id]
 	if not row then
-		row = itemRow(it.id, upSays)
+		row = itemRow(it.id, upSays, it)
 		upRows[it.id] = row
 	end
 	return row
 end
--- the read being built and its orders sorted, as a bar under the band
+-- the catalogue a page waits on, built and sorted (X.Reading's stages), as the band's bar; a list's own
+-- rows made after it are a fourth stage of the same bar (listPlace)
 local function progress()
-	local n, total = X.Reading()
-	-- no bar before its first step: an empty "0 of N" read as stuck (visual critique r3)
-	if n and n > 0 then return n, total, ("%d%%"):format(math.floor(100 * n / math.max(1, total))) end
+	local done, total, stage, stages = X.Reading()
+	if done then return done, total, nil, stage, stages end
 end
 -- the newest read's age, said once ("56 min ago"; "never read")
 local function readAge()
@@ -483,8 +553,8 @@ local function readAge()
 	return scan and ago(scan.taken) or "never read"
 end
 -- A list's rows are made a slice a frame (a shelf of the whole read was 10 ms in one): its set()
--- runs as a coroutine that gives way (making's slice, asked at each item it walks) when the frame's
--- BUDGET is spent, and goes on on the frames after; the place shows the bar meanwhile.
+-- runs as a coroutine that gives way (making's slice, asked at each item of the one walk it makes) when
+-- the frame's BUDGET is spent, and goes on on the frames after; the place shows the bar meanwhile.
 local making, deadline -- the rows being made: { co, rows once made, done, total }; its slice's end
 local function slice(done, total)
 	if deadline and debugprofilestop() > deadline then
@@ -556,12 +626,12 @@ local function listPlace(id, title, set, viewed)
 		if not (m and m.rows and m.items) then return nil end
 		return X.Views(view, function(key) view = key end, m.counts, reversed)
 	end,
+	-- one bar: the catalogue's three stages, then these rows made, the fourth
 	progress = function()
+		local done, total, stage = X.Reading()
+		if done then return done, total, nil, stage, 4 end
 		local m = current()
-		if m and not m.rows and (m.done or 0) > 0 then
-			return m.done, m.total, ("%d%%"):format(math.floor(100 * m.done / math.max(1, m.total)))
-		end
-		return progress()
+		if m and not m.rows then return m.done or 0, m.total or 1, nil, 4, 4 end
 	end,
 	items = function()
 		local m = current()
@@ -577,15 +647,17 @@ end
 local UNKNOWN = { needs = function(it) return it.level == nil end, name = function(it) return it.name == nil end,
 	cheap = function(it) return it.low == nil end }
 -- the items of an order (cat.orders) that keep(it) holds, as rows (row(it) makes one); reversed, the
--- placed ones from its end, what it cannot place still last (B.Backwards)
+-- placed ones from its end, what it cannot place still last (B.Backwards). keep is asked of every item
+-- of the order, once: a list's other counts are kept by it in the same walk (viewRows)
 local function walk(order, keep, row, reversed)
 	local out = {}
-	local ids = cat.orders and cat.orders[order] or {}
+	-- the catalogue as the walk began: one taking its place meanwhile is the next walk's
+	local ids, items = cat.orders and cat.orders[order] or {}, cat.items
 	local n = #ids
 	local unknown = UNKNOWN[order]
-	local at = reversed and B.Backwards(ids, unknown and function(id) return unknown(cat.items[id]) end) or nil
+	local at = reversed and B.Backwards(ids, unknown and function(id) return unknown(items[id]) end) or nil
 	for i = 1, n do
-		local it = cat.items[ids[at and at(i) or i]]
+		local it = items[ids[at and at(i) or i]]
 		if not keep or keep(it) then out[#out + 1] = row(it) end
 		slice(i, n)
 	end
@@ -661,29 +733,26 @@ local function matches()
 	end
 	return shown.rows, true
 end
-local function underSays(id)
-	local it = cat.items[id]
+local function underSays(it)
 	return ("usual %s"):format(money(it.normal)), money(it.low)
 end
-local function soldSays(id)
-	local it = cat.items[id]
+local function soldSays(it)
 	return ("about %s a day"):format(WC.Style.Count(it.perDay)), it.low and money(it.low) or "bid only"
 end
-local function recentSays(id)
-	local it = cat.items[id]
+local function recentSays(it)
 	if not it then return "none up at the read" end
-	return upSays(id)
+	return upSays(it)
 end
 local underPlace = listPlace("under", "Under usual", function()
-	return walk("under", nil, function(it) return itemRow(it.id, underSays) end)
+	return walk("under", nil, function(it) return itemRow(it.id, underSays, it) end)
 end)
 local soldPlace = listPlace("sold", "Most sold", function()
 	return walk("sold", function(it) return (it.perDay or 0) > 0 end,
-		function(it) return itemRow(it.id, soldSays) end)
+		function(it) return itemRow(it.id, soldSays, it) end)
 end)
 local recentPlace = listPlace("recent", "Recent", function()
 	local out = {}
-	for _, id in ipairs(recent()) do out[#out + 1] = itemRow(id, recentSays) end
+	for _, id in ipairs(recent()) do out[#out + 1] = itemRow(id, recentSays, cat.items[id]) end
 	return out
 end)
 -- The shelves: the house's read by what an item is, a level a place (cross in, circle back; the
@@ -719,19 +788,19 @@ function X.Views(chosen, pick, counts, reversed)
 	return { chips = chips, chosen = chosen, pick = pick, reversed = reversed }
 end
 -- a list's rows in a view: keep's items, held by the view and in its order; and how many each view
--- that holds fewer would hold (its dim)
+-- that holds fewer would hold (its dim), counted in the same walk (every view's order holds every item:
+-- a second walk for the counts made the bar run to its end, then start again, 2026-12-09)
 local function viewRows(view, keep, reversed)
 	local holds = HOLDS[view]
-	local rows = walk(ORDER_OF[view] or "name", function(it) return keep(it) and (not holds or holds(it)) end, upRow, reversed)
-	local counts = { usable = 0, level = 0 }
-	for i, id in ipairs(cat.order) do
-		local it = cat.items[id]
-		if keep(it) and usable(it) then
+	local counts, mine = { usable = 0, level = 0 }, UnitLevel("player")
+	local rows = walk(ORDER_OF[view] or "name", function(it)
+		if not keep(it) then return false end
+		if usable(it) then
 			counts.usable = counts.usable + 1
-			if it.level == UnitLevel("player") then counts.level = counts.level + 1 end
+			if it.level == mine then counts.level = counts.level + 1 end
 		end
-		slice(i, #cat.order)
-	end
+		return not holds or holds(it)
+	end, upRow, reversed)
 	return rows, true, counts
 end
 X.viewRows = viewRows
@@ -779,11 +848,12 @@ function shelfRows(id, within, depth, view, ask, reversed)
 		groups[g.key] = g
 		order[#order + 1] = g
 	end
-	for i, cid in ipairs(cat.order) do
-		slice(i, #cat.order)
-		local it = cat.items[cid]
-		if within(it) then
-			local key, name = level(it)
+	-- the kinds the catalogue holds (cat.shelves), each as many items as it counts: within and the
+	-- levels read only an item's class, kind and slot, which a kind has (a walk of every item was a bar
+	-- of its own, then the leaf's walk a second, 2026-12-09)
+	for _, kind in pairs(cat.shelves) do
+		if within(kind) then
+			local key, name = level(kind)
 			if key and key ~= "" then
 				local g = groups[key]
 				if not g then
@@ -791,7 +861,7 @@ function shelfRows(id, within, depth, view, ask, reversed)
 					groups[key] = g
 					order[#order + 1] = g
 				end
-				g.n = g.n + 1
+				g.n = g.n + kind.n
 			end
 		end
 	end

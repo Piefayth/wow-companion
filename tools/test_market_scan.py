@@ -5,6 +5,10 @@ of it the newest read (Latest) and what the history says of each item (Evidence)
 read's, and at the frame it ends they are the new one's, every item at once: Sell's rows moved to NO
 PRICE and went during a scan as Evidence was read off a history whose newest time had only some
 items' records (the player, 2026-12-06).
+And its bar (WC.Market.Reading, the Counter's): its stages in order, each from nothing to its whole,
+moving at every frame the scan's own work moves (a listing with no item, gear whose link the game
+sends late), never standing while the history is worked out (it counted listings kept, so it stopped
+short and stood through the history's frames, 2026-12-09).
 """
 import os
 import sys
@@ -41,7 +45,12 @@ C_AuctionHouse = setmetatable({
 	GetNumReplicateItems = function() return #LIST end,
 	GetTimeLeftBandInfo = function(band) return band * 1800 end,
 	GetReplicateItemTimeLeft = function() return 3 end,
-	GetReplicateItemLink = function(i) local r = LIST[i + 1] return r[4] and LINK(r[1], r[4]) or nil end,
+	-- a listing's link: gear whose data the game has not sent (r[5]: asks left) has none until then
+	GetReplicateItemLink = function(i)
+		local r = LIST[i + 1]
+		if r[5] and r[5] > 0 then r[5] = r[5] - 1 return nil end
+		return r[4] and LINK(r[1], r[4]) or nil
+	end,
 	GetReplicateItemInfo = function(i)
 		local r = LIST[i + 1]
 		return nil, nil, r[2], nil, nil, nil, nil, nil, nil, r[3], nil, nil, nil, nil, nil, nil, r[1]
@@ -54,7 +63,7 @@ local M = WC.Market
 local out = {}
 -- a whole read of 400 items to begin with
 EVENT(nil, "AUCTION_HOUSE_SHOW")
-local function scan(at, price)
+local function scan(at, price, late)
 	NOW = at
 	LIST = {}
 	for id = 1, 400 do LIST[#LIST + 1] = { id, 1, price + id } end
@@ -62,6 +71,11 @@ local function scan(at, price)
 	for id = 401, 420 do
 		LIST[#LIST + 1] = { id, 1, price + id, 1003 }
 		LIST[#LIST + 1] = { id, 1, 2 * price + id, 1004 }
+	end
+	-- the second read: listings the game names no item for, and gear whose link comes late
+	if late then
+		for _ = 1, 30 do LIST[#LIST + 1] = { nil, 1, 1 } end
+		for id = 421, 425 do LIST[#LIST + 1] = { id, 1, price + id, 1003, 3 } end
 	end
 	assert(M.Scan())
 	EVENT(nil, "REPLICATE_ITEM_LIST_UPDATE")
@@ -94,7 +108,7 @@ local function triple()
 	return table.concat(t, " ")
 end
 local was = triple()
-scan(NOW + 3600, 300)
+scan(NOW + 3600, 300, true)
 -- the history as it is saved: how many items hold a record of the new read, and whether its time is in
 local newTaken = NOW
 local function recorded()
@@ -108,7 +122,26 @@ local function recorded()
 	return n, timed
 end
 local partial = 0
+-- the bar as the Counter shows it: stage of 3, done of of within it
+local bar = { back = 0, still = 0, over = 0, stages = "" }
+local last
+local function measure()
+	local done, of, stage, stages = M.Reading()
+	if not done then return end
+	if not (stage and stages and of) then bar.unstaged = (bar.unstaged or 0) + 1 return end
+	if done > of then bar.over = bar.over + 1 end
+	local f = (stage - 1 + done / math.max(1, of)) / stages
+	if last then
+		if f < last.f then bar.back = bar.back + 1 end
+		-- standing still is honest only while the game owes the gear's links (stage 2)
+		if f == last.f and stage ~= 2 then bar.still = bar.still + 1 end
+	end
+	if not last or last.stage ~= stage then bar.stages = bar.stages .. stage end
+	last = { f = f, stage = stage }
+end
+measure()
 frameCount = frames(function()
+	measure()
 	local latest = M.Latest("Horde").taken
 	seen[latest] = (seen[latest] or 0) + 1
 	said[#said + 1] = { latest, triple() }
@@ -118,6 +151,7 @@ frameCount = frames(function()
 	if kept and not (timed and n > 0) or not kept and (timed or n > 0) then partial = partial + 1 end
 end)
 out.partial = partial
+out.bar = bar
 -- each frame the last whole read's (its newest and its history) or the new one's, never a part of each
 local now, mixed = triple(), 0
 for _, f in ipairs(said) do
@@ -152,6 +186,13 @@ def main():
         fails.append(f"{r.partial} frames held some of the new read's records, its time or the read without the others")
     if r.mixed:
         fails.append(f"{r.mixed} frames read a history part this read's, part the last")
+    b = r.bar
+    if b.unstaged:
+        fails.append(f"the bar: {b.unstaged} frames with no stage or whole")
+    if b.stages != "123":
+        fails.append(f"the bar's stages came as {b.stages!r}, not 1, 2, 3")
+    if b.back or b.over or b.still:
+        fails.append(f"the bar: {b.back} frames back, {b.over} past its whole, {b.still} standing while the work moved")
     if r.newest != 3600:
         fails.append("the second read never became the newest")
     for f in fails:
