@@ -1,15 +1,19 @@
--- A map's art as Blizzard's map canvas tiles it (Blizzard_MapCanvasDetailLayer.lua), with the
--- explored overlays the world map shows (MapExplorationDataProvider.lua; not the ones shown only
--- under the mouse), on a frame of ours: the Compendium's preview and Map
--- (BookTab.lua). A.New(parent) -> art; art:Draw(uiMapID) lays the map's pieces (its art layer,
--- or nil when it has none), art:Layout(scale) sizes and places them at scale (the frame's units
--- an art pixel), art:Cull(x0, y0, x1, y1) shows only those overlapping that part of the map (0-1),
--- art:Shade() draws them dimmer and greyer, the ground pins stand out against (the Compendium's).
+-- A map's art as Blizzard's map canvas tiles it (Blizzard_MapCanvasDetailLayer.lua), with every
+-- overlay its art has, tiled as MapExplorationDataProvider.lua tiles the explored ones but whatever
+-- the character explored (the client's tables, MapOverlays.lua: an alt that has been nowhere sees
+-- whole maps; the player, 2026-12-09), on a frame of ours: the Compendium's preview and Map
+-- (BookTab.lua), the Errands' route. The overlays lie on one sublevel in the tables' order: which of
+-- their flags is the game's isDrawOnTopLayer is unmeasured (tools/make_map_overlays.py).
+-- A.New(parent) -> art; art:Draw(uiMapID) lays the map's pieces (its art layer, or nil when it has
+-- none), art:Layout(scale) sizes and places them at scale (the frame's units an art pixel),
+-- art:Cull(x0, y0, x1, y1) shows only those overlapping that part of the map (0-1), art:Shade()
+-- draws them dimmer and greyer, the ground pins stand out against (the Compendium's).
 -- A.LOOK is the maps' one palette, each colour held to a floor by tools/test_checklist_window.py.
 local A = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.MapArt = A
 local R = HarvestChecklist.Game -- every read of the game's (Game.lua)
+local OVERLAYS = HarvestChecklist.MapOverlays -- by map art, its overlays (tools/make_map_overlays.py)
 
 -- What the maps draw over the art, one palette (the player,
 -- 2026-12-04: "the contrast of most iconography and area highlighting ... is so low that it's often
@@ -79,21 +83,23 @@ function Art:Draw(map)
 				t.rect = { col * tw, row * th, tw, th }
 			end
 		end
-		for _, o in ipairs(R.Explored(map)) do
-			local wide, tall = math.ceil(o.textureWidth / tw), math.ceil(o.textureHeight / th)
+		-- each overlay { width, height, x, y, then its files row by row }
+		for _, o in ipairs(OVERLAYS[R.MapArtID(map)] or {}) do
+			local w, h = o[1], o[2]
+			local wide, tall = math.ceil(w / tw), math.ceil(h / th)
 			for j = 1, tall do
 				for i = 1, wide do
 					-- a last piece is narrower than a tile, in a file the next power of two up
-					local pw = i < wide and tw or (o.textureWidth % tw == 0 and tw or o.textureWidth % tw)
-					local ph = j < tall and th or (o.textureHeight % th == 0 and th or o.textureHeight % th)
+					local pw = i < wide and tw or (w % tw == 0 and tw or w % tw)
+					local ph = j < tall and th or (h % th == 0 and th or h % th)
 					local fw, fh = tw, th
 					if i == wide then fw = 16 while fw < pw do fw = fw * 2 end end
 					if j == tall then fh = 16 while fh < ph do fh = fh * 2 end end
 					k = k + 1
-					local t = texture(self.overlays, k, self.parent, o.onTop and -6 or -7)
-					t:SetTexture(o.files[(j - 1) * wide + i], nil, nil, "TRILINEAR")
+					local t = texture(self.overlays, k, self.parent, -7)
+					t:SetTexture(o[4 + (j - 1) * wide + i], nil, nil, "TRILINEAR")
 					t:SetTexCoord(0, pw / fw, 0, ph / fh)
-					t.rect = { o.offsetX + tw * (i - 1), o.offsetY + th * (j - 1), pw, ph }
+					t.rect = { o[3] + tw * (i - 1), o[4] + th * (j - 1), pw, ph }
 				end
 			end
 		end

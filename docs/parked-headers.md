@@ -81,9 +81,7 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     `tools/test_sim_places.py` holds standing creatures whole and says the tiers' recall; never a database's spawn: its spawns are claims about
     a world that changes by season, quest state and phase, the player, 2026-12-03), `Creatures.lua` (the facts folded,
     `C.Facts`, and what the game calls a creature, `C.NpcName`, `C.NpcTitle`: its tooltip's lines), `Book.lua` (pure, the
-    entries the Compendium lists), `Find.lua` (the search's index), `MapArt.lua` (a map's
-    art and explored overlays on a frame of ours, shaded under the pins; `LOOK` the maps' one palette, held to floors by
-    the window test). **The Compendium tab** (`BookTab.lua`; the player, 2026-12-04: the endgame is an in-game
+    entries the Compendium lists), `Find.lua` (the search's index). **The Compendium tab** (`BookTab.lua`; the player, 2026-12-04: the endgame is an in-game
     Wowhead that discovers by itself and guides to its gaps; its navigation designed without reading this code,
     player/research/compendium-navigation-design-2026-12-04.md, the player: "go ahead w the design as long as we can
     revert if big miss": the tag `pre-compendium-nav` is the state before it): what Harvest saw and what the game says

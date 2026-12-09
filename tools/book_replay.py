@@ -896,7 +896,7 @@ def chunks():
 # what the replay's last pass hides (tcw.SECRETS): the game's answers a battleground or an instance
 # keeps secret that leave the map a map (names, titles, quest states, a creature's tooltip, the
 # player's class and side), with a creature's tooltip missing its second line besides
-HIDDEN = [n for n in HIDEABLE if not n.startswith(("C_Map.", "C_MapExplorationInfo.", "C_CVar.", "C_Texture.", "C_GamePad.", "GetPlayerFacing"))]
+HIDDEN = [n for n in HIDEABLE if not n.startswith(("C_Map.", "C_CVar.", "C_Texture.", "C_GamePad.", "GetPlayerFacing"))]
 
 
 # what Market.lua needs of Core and the game to read its history (none of its trading)
