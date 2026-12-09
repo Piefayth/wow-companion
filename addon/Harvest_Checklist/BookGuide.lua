@@ -180,6 +180,7 @@ local function nearest(g, px, py)
 end
 function GD.stop()
 	GD.cur = nil
+	bs.asking("guide", nil)
 	GD.frame:SetScript("OnUpdate", nil)
 	GD.frame:UnregisterAllEvents()
 	if WC.Aim.Holds("compendium") then WC.Aim.Release("compendium") end
@@ -199,12 +200,14 @@ function GD.step(inView)
 	if not WC.Aim.Holds("compendium", g.key) then
 		-- another page took the aim, or the player let go
 		GD.cur = nil
+		bs.asking("guide", nil)
 		GD.frame:SetScript("OnUpdate", nil)
 		GD.frame:UnregisterAllEvents()
 		return
 	end
 	-- a moving creature's tiers, once made (UI.tiersFor), its places beside its own
-	if g.placed and g.placed.moved and not g.tiersIn and UI.tiersFor(g.e, g.map, g.placed) then
+	bs.asking("guide", g.key)
+	if g.placed and g.placed.moved and not g.tiersIn and UI.tiersFor(g.e, g.map, g.placed, "guide") then
 		g.tiersIn = true
 		for _, p in ipairs(guidePlaces({ spots = {}, areas = {}, sure = g.placed.sure, weak = g.placed.weak })) do g.places[#g.places + 1] = p end
 	end

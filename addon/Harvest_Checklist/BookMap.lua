@@ -447,55 +447,41 @@ function UI.heatView(hk, a, d)
 		UI.heatShown = { key = key, v = kept or nil }
 		return kept or nil
 	end
-	if not bs.heatJob then
-		bs.heatJob = { key = "view:" .. key, view = true,
-			co = coroutine.create(function() return UI.occView(a, d, pace) end) }
-	end
+	bs.want("map", "view:" .. key, bs.RANK.view, function() UI.occView(a, d, pace) end, a, k)
 	-- the same creature's last, whatever ground it was held to (each re-solve draws a new ground)
 	local last = UI.heatShown
 	return last and last.key == key and last.v or nil
 end
--- Where the creature shown may be while it moves (Places' T.Tiers), made only for it: the preview's,
--- the Map's and the guide's subject, in the heat map's slice (first: it is what is shown), its tiers
--- kept on its place until a re-solve (its records grew) makes a new place; its shapes' edges and fills
--- made in the same slice. Each mover costs 0.2 to 1.4 s of slices (Orgrimmar's, the real journal; a
--- farmed Silithus creature's 1.4 s), so made in every solve they starved the page's reader in a city
--- (9a88965, reverted, 2026-12-05). A running job for the creature is never replaced by a newer place
--- (each edge while farming re-solved it and the blue landed only in lulls, 2026-12-09): it finishes,
--- its answer is shown on the newest place too, and that place's own follows. True once made
--- (placed.sure and placed.weak then answer), nil while making.
-function UI.tiersFor(e, map, placed)
+-- Where the creature shown may be while it moves (Places' T.Tiers), made only for it (asker's: the
+-- preview's, the Map's or the guide's subject), its tiers kept on its place until a re-solve (its records
+-- grew) makes a new place; its shapes' edges and fills made in the same job. Each mover costs 0.2 to
+-- 1.4 s of slices (Orgrimmar's, the real journal; a farmed Silithus creature's 2 s), so made in every
+-- solve they starved the page's reader in a city (9a88965, reverted, 2026-12-05). A newer place asked
+-- while its creature's are made waits as the job's next (bs.want): their answer is shown on it too until
+-- its own are made. True once made (placed.sure and placed.weak then answer), nil while making.
+function UI.tiersFor(e, map, placed, asker)
 	if not (placed and placed.moved and e and e.npc) then return true end
 	if placed.tiers ~= nil then return true end
-	local key = "tiers:" .. e.npc .. ":" .. map
-	local job = bs.heatJob
-	if job and job.key == key then
-		if job.tiers ~= placed then job.latest = placed end
-		return nil
-	end
-	-- the place's first shape (UI.extentFor, from where it stands) is a few frames: it finishes first
-	if job and job.extent and job.place == placed then return nil end
+	local slot = "tiers:" .. e.npc .. ":" .. map
 	local function put(p, t)
 		p.sure, p.weak = t and t.sure, t and t.weak
 		p.drawn, p.placeAt = nil, nil -- its ground drawn and its words, again with them
 		p.extent = nil -- its one shape (UI.extentFor), again with them
 	end
-	bs.heatJob = { key = key, tiers = placed,
-		co = coroutine.create(function()
-			local m = C.Map(map)
-			local t = m and T.Tiers(C.Facts(), map, m, e.npc, placed.movers, pace)
-			for _, s in ipairs({ t and t.sure or false, t and t.weak or false }) do
-				if s then
-					G.Fill(s, pace)
-				end
+	bs.want(asker, slot, bs.RANK.tiers, function()
+		local m = C.Map(map)
+		local t = m and T.Tiers(C.Facts(), map, m, e.npc, placed.movers, pace)
+		for _, s in ipairs({ t and t.sure or false, t and t.weak or false }) do
+			if s then
+				G.Fill(s, pace)
 			end
-			put(placed, t)
-			placed.tiers = t or false
-			-- the newer place asked meanwhile: shown with these until its own are made (tiers nil)
-			local latest = bs.heatJob and bs.heatJob.latest
-			if latest and latest ~= placed and latest.tiers == nil then put(latest, t) end
-			return true
-		end) }
+		end
+		put(placed, t)
+		placed.tiers = t or false
+		-- the newer place asked meanwhile: shown with these until its own are made (tiers nil)
+		local latest = bs.wantedNext(slot)
+		if latest and latest.tiers == nil then put(latest, t) end
+	end, placed)
 	return nil
 end
 -- "Where is it" as one shape (Extent.lua; the player, 2026-12-09: the map answers where it is and, with
@@ -532,24 +518,15 @@ function UI.extentFor(sub, placed, w)
 	-- made a new place, and its shape blanked for up to 10 s, 2026-12-09)
 	local last = UI.extentShown
 	last = last and last.key == key and last.v or nil
-	-- ahead of any job but its own creature's tiers (a re-solve's: seconds of work) and its own shape:
-	-- the rest is asked again after it (the first look at a farmed mover waited 18 s behind the tiers
-	-- the last row's shape gave way to, 2026-12-09)
-	local j = bs.heatJob
-	if j and ((j.extent and j.place == placed) or (j.tiers and sub.e.npc and j.key == "tiers:" .. sub.e.npc .. ":" .. sub.map)) then
-		return last
-	end
 	local X = C.Extent
-	bs.heatJob = { key = key, place = placed, extent = true,
-		co = coroutine.create(function()
-			local drawn = B.Drawn(placed, pace)
-			local others = w.others and not placed.claimed and FX.othersAt(sub.e, sub.map) or nil
-			local s = drawn and X.Extent(drawn, placed.spots, others and #others > 0 and others or nil, pace) or nil
-			if s and w.close then s = X.Close(s, w.close, pace) end
-			if s then G.Fill(s, pace) end
-			placed.extent[w.name] = s and { shape = s } or false
-			return true
-		end) }
+	bs.want("map", key, bs.RANK.extent, function()
+		local drawn = B.Drawn(placed, pace)
+		local others = w.others and not placed.claimed and FX.othersAt(sub.e, sub.map) or nil
+		local s = drawn and X.Extent(drawn, placed.spots, others and #others > 0 and others or nil, pace) or nil
+		if s and w.close then s = X.Close(s, w.close, pace) end
+		if s then G.Fill(s, pace) end
+		placed.extent[w.name] = s and { shape = s } or false
+	end, placed)
 	return last
 end
 -- the open edge of hk's creature's Weakly ground d (UI.openEdge) from its occupancy a, made in the heat map's
@@ -564,13 +541,7 @@ function UI.openFor(hk, a, d)
 		UI.openShown = { key = key, d = d, v = kept or nil }
 		return kept or nil
 	end
-	if not (bs.heatJob and not bs.heatJob.open) then
-		local jk = "open:" .. key
-		if not (bs.heatJob and bs.heatJob.key == jk and bs.heatJob.a == a and bs.heatJob.d == d) then
-			bs.heatJob = { key = jk, a = a, d = d, open = true,
-				co = coroutine.create(function() return UI.openEdge(a, d, hk.map, pace) end) }
-		end
-	end
+	bs.want("map", "open:" .. key, bs.RANK.open, function() UI.openEdge(a, d, hk.map, pace) end, a, d)
 	local last = UI.openShown
 	return last and last.key == key and last.v or nil
 end
@@ -862,6 +833,7 @@ local function drawMap(sub)
 	local placed = sub.placed
 	E.shapes, E.heatKey, E.drawn, E.weak, E.one = {}, nil, nil, nil, nil
 	E.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
+	bs.asking("map", E.thing)
 	if placed then
 		if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
 		E.drawn = B.Drawn(placed)
@@ -870,7 +842,7 @@ local function drawMap(sub)
 		-- and made again with where it walks once the tiers land (their put() drops it)
 		local w = UI.WHERE[UI.where]
 		local one = w and w ~= UI.WHERE[1] and sub.e and UI.extentFor(sub, placed, w) or nil
-		UI.tiersFor(sub.e, sub.map, placed)
+		UI.tiersFor(sub.e, sub.map, placed, "map")
 		E.one = one or nil
 		if one then
 			local f, ed = LOOK.area, LOOK.areaEdge

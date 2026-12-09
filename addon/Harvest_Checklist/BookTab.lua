@@ -3025,7 +3025,7 @@ do
 	-- places a draw asked for (resolveWanted). What it brought the page draws at its next tick: places
 	-- found patch their rows, anything else the list anew, a heat map made its preview
 	function UI.pageWork()
-		local heatFirst = bs.frameNo % 2 == 0 and bs.heatJob ~= nil
+		local heatFirst = bs.frameNo % 2 == 0 and next(bs.jobs) ~= nil
 		if heatFirst and bs.heatWork() then heated = true end
 		UI.layWork()
 		-- what the shown place waits on first: a reader pending for it

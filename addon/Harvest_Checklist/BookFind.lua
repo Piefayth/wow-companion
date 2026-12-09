@@ -260,12 +260,48 @@ local function work(nextItem)
 	end
 	return any
 end
--- The heat map of a creature on a map (T.Occupancy: how often it was there when each square was
--- looked at), asked of the chosen thing whenever its map is shown (its open edge, UI.openEdge, is
--- drawn with the heat map off too), made a slice a frame in what is left of the frame's slice after
--- the page's tick (heatWork; the first look at a map's path takes several); made again when its edges or the path grew, the last one shown meanwhile (the
--- live updates: never a blank between): nil until first made
-bs.heatJob = nil -- { key, co, open (the job makes an open edge, kept on its occupancy) }
+-- The map's background jobs, one queue with one rule (heatWork runs them in what is left of the
+-- frame's slice after the page's tick). A job is a slot (its kind and subject: "tiers:npc:map") made
+-- from inputs (its id: the place, the occupancy and ground); each job's body keeps its own answer.
+-- The slot of the first rank runs (equal ranks: the one asked first): the shown thing's shape, its
+-- creature's tiers, its occupancy (the heat map: how often it was there when each square was looked
+-- at), the heat map's view of it, its open edge. A lower slot is parked while a higher one runs, never
+-- dropped. A slot asked again with the inputs it runs on goes on; with new ones they wait as its next,
+-- made once it ends: a running job is never restarted (each edge while farming re-solved the tiers'
+-- place and the blue landed only in lulls, 2026-12-09). A slot is kept while an asker (the map, the
+-- guide) still shows its subject; one no asker shows any more is let go.
+bs.RANK = { extent = 1, tiers = 2, occupancy = 3, view = 4, open = 5 }
+bs.jobs = {} -- slot -> { rank, at, askers = { [asker] = true }, run = { id, id2, co }, next = { id, id2, make } }
+local asked, subjectOf = 0, {}
+-- asker's subject now: the slots asked for any other let go of by it
+function bs.asking(asker, subject)
+	if subjectOf[asker] == subject then return end
+	subjectOf[asker] = subject
+	for slot, j in pairs(bs.jobs) do
+		j.askers[asker] = nil
+		if not next(j.askers) then bs.jobs[slot] = nil end
+	end
+end
+-- slot wanted by asker at rank, made by make() from inputs id, id2
+function bs.want(asker, slot, rank, make, id, id2)
+	local j = bs.jobs[slot]
+	if not j then
+		asked = asked + 1
+		j = { rank = rank, at = asked, askers = {} }
+		bs.jobs[slot] = j
+	end
+	j.askers[asker] = true
+	if j.run and j.run.id == id and j.run.id2 == id2 then
+		j.next = nil
+	elseif not (j.next and j.next.id == id and j.next.id2 == id2) then
+		j.next = { id = id, id2 = id2, make = make }
+	end
+end
+-- the inputs slot is asked for after the job it runs (nil: none)
+function bs.wantedNext(slot)
+	local j = bs.jobs[slot]
+	return j and j.next and j.next.id
+end
 local function heatOf(hk)
 	local key = hk.npc .. ":" .. hk.map
 	local kept, fresh = T.OccupancyKept(C.Facts(), hk.map, hk.npc)
@@ -273,32 +309,36 @@ local function heatOf(hk)
 		heats[key] = kept or false
 		return kept
 	end
-	-- the shown thing's shape and creature's tiers first (UI.extentFor, UI.tiersFor), the heat map after
-	if bs.heatJob and (bs.heatJob.tiers or bs.heatJob.extent) then return heats[key] or nil end
-	if not (bs.heatJob and bs.heatJob.key == key) then
-		local m = C.Map(hk.map)
-		if not m then return nil end
-		bs.heatJob = { key = key, co = coroutine.create(function() return T.Occupancy(C.Facts(), hk.map, m, hk.npc, pace) end) }
-	end
+	local m = C.Map(hk.map)
+	if not m then return nil end
+	bs.want("map", "occupancy:" .. key, bs.RANK.occupancy, function()
+		heats[key] = T.Occupancy(C.Facts(), hk.map, m, hk.npc, pace) or false
+	end, key)
 	return heats[key] or nil
 end
--- a slice of the heat map in hand (or the tiers, open edge or view it makes), none once the frame's
--- slice is spent; true when it finished
+-- a slice of the first-ranked job, none once the frame's slice is spent; true when one finished
 local function heatWork()
-	if not bs.heatJob then return false end
 	if spent() then return false end
-	local hk, t0 = bs.heatJob.key, debugprofilestop()
-	local ok, h = coroutine.resume(bs.heatJob.co)
+	local slot, j
+	for s, o in pairs(bs.jobs) do
+		if not j or o.rank < j.rank or (o.rank == j.rank and o.at < j.at) then slot, j = s, o end
+	end
+	if not j then return false end
+	if not j.run then
+		j.run, j.next = { id = j.next.id, id2 = j.next.id2, co = coroutine.create(j.next.make) }, nil
+	end
+	local t0 = debugprofilestop()
+	local ok, err = coroutine.resume(j.run.co)
 	HW = HW or {}
-	HW[hk] = (HW[hk] or 0) + debugprofilestop() - t0
+	HW[slot] = (HW[slot] or 0) + debugprofilestop() - t0
 	if not ok then
-		bs.heatJob = nil
-		geterrorhandler()(h)
+		bs.jobs[slot] = nil
+		geterrorhandler()(err)
 		return false
 	end
-	if coroutine.status(bs.heatJob.co) ~= "dead" then return false end
-	if not (bs.heatJob.open or bs.heatJob.tiers or bs.heatJob.view or bs.heatJob.extent) then heats[bs.heatJob.key] = h or false end
-	bs.heatJob = nil
+	if coroutine.status(j.run.co) ~= "dead" then return false end
+	j.run = nil
+	if not j.next then bs.jobs[slot] = nil end
 	return true
 end
 -- the stale places rows of the list shown asked for (restale, above), the old place answering meanwhile
