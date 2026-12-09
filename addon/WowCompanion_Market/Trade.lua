@@ -700,17 +700,27 @@ function T.Posting() return posting.post end
 -- whether a press of that post would do anything now (PostModel's Can)
 function T.CanPost(item, units, each, length, bid) return posting.Can(item, units, each, length, bid) end
 -- A fixed-price order's state, never a submit: "House warns" or "Ready" with its deposit and link,
--- else why not in a word ("Reading" while its listings are read). read: its exact listing is read
--- when none is fresh (an errand selected, Errands.lua); without one its press reads first itself.
-function T.PostQuote(id, units, each, length, read)
+-- else why not in a word ("Reading" while its listings are read). Its press reads the listings first
+-- itself when none is fresh.
+function T.PostQuote(id, units, each, length)
 	local r, why = posting.Review(id, units, each, length)
 	if not r then return why end
 	if r.confirm then return "House warns", r.confirm.deposit, r.confirm.link end
-	if read and not r.look then
-		local key, as = T.LookKey(id, r.loc)
-		if not T.Looking(as) then T.Look(id, function() WC.Send("AH_LOOK", as) end, key) end
-	end
 	return "Ready", r.deposit, r.link
+end
+-- T.PostLook(id, onDone): the listings a post of the item in the bags reads (its own version's, the
+-- look its press reads: T.LookKey) asked of the house, onDone(failed) as the look ends; false when
+-- nothing was asked (the house closed, the item not in the bags, or a fresh look held)
+function T.PostLook(id, onDone)
+	local loc = openHouse() and inBags(id)
+	if not loc then return false end
+	local key, as = T.LookKey(id, loc)
+	if T.Fresh(as) then return false end
+	T.Look(id, function(_, l)
+		WC.Send("AH_LOOK", as)
+		onDone(l == nil)
+	end, key)
+	return true
 end
 -- the house takes a message now (its throttle: not ready for under a second after each message,
 -- PostModel.lua): what a post's held press waits on before it may be let go
