@@ -1181,7 +1181,7 @@ def characters():
     random ID the journal's session headers name it by."""
     out = {}
     for path in glob.glob(os.path.join(game.client() or "", "WTF", "Account", "*", "*", "*", "SavedVariables", "Harvest.lua")):
-        text = open(path, encoding="utf-8").read()
+        text = saves.read(path)
         at = text.find("HarvestCharacterDB = {")
         if at >= 0:
             ident = saves.lua_table(text, text.index("{", at)).get("id")

@@ -89,7 +89,7 @@ def main():
     saves=[args.save] if args.save else list(Path(game.need()).glob('WTF/Account/*/*/*/SavedVariables/WowCompanion_Preferences.lua'))
     if not saves: sys.exit('No saved field lap yet. Reload or log out after the walk.')
     raw=max(saves,key=lambda p:p.stat().st_mtime).read_bytes()
-    text=raw.decode('utf-8-sig')
+    text=raw.decode('utf-8-sig', errors='replace')
     key='WCSlopeLog' if args.slope else 'WCLapLog'
     m=re.search('^'+key+r'\s*=\s*(?=\{)',text,re.M)
     if not m: sys.exit('No saved run in this file.')
