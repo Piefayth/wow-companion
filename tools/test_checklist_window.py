@@ -2798,9 +2798,13 @@ do
 	frames(2)
 	for i, idx in ipairs(UI.stops) do if UI.items[idx].key == "target" then UI.choose(i) end end
 	local button = BOOKPAGE.pad.crossButton()
+	assert(not WCBookPress:GetAttribute("macrotext"))
+	WCBookPress:GetScript("PreClick")(WCBookPress)
 	if button ~= "WCBookPress" or WCBookPress:GetAttribute("macrotext") ~= want then
 		problem("cross on Target and mark clicks %s, its macro %s", tostring(button), tostring(WCBookPress:GetAttribute("macrotext")))
 	end
+	WCBookPress:GetScript("PostClick")(WCBookPress)
+	assert(not WCBookPress:GetAttribute("macrotext"))
 	local said
 	for _, p in ipairs(BOOKPAGE.pad.prompts()) do if p[1] == "PAD1" then said = p[2] end end
 	if said ~= "Target and mark" then problem("the legend's cross on Target and mark says %s", tostring(said)) end

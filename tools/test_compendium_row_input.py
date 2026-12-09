@@ -9,6 +9,11 @@ if __name__ == "__main__":
     lua.execute(r"""
 local C, p = HarvestChecklist, BOOKPAGE
 local u = C.BookUI
+local P = C.BookPlaces
+for _, key in ipairs({"quest:2", "recipe:3", "npc:4", "object:5", "item:6"}) do
+    assert(u.selects({go=P.thing(key)}), key .. " must select")
+end
+assert(not u.selects({map=17,go=P.list("zone",17)}) and not u.selects({go=P.thing("credits:1")}))
 local pointed
 WC.Pointed = function(frames)
     if MOUSE and pointed and frames[pointed.stop] == pointed then return pointed end

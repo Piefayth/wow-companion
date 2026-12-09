@@ -38,6 +38,11 @@ c.BookMode(1); frames(); nofoot()
 u.shift:SetSize(270,100); u.lay(); u.drawShown()
 assert(not u.homeRoom and not u.preview:IsShown() and not u.previewTools:IsVisible())
 assert(u.expand:IsVisible(), "narrow list lost header expand")
+local narrow
+for _,r in pairs(u.painted) do if u.selects(r.item) and r.item.go then narrow=r; break end end
+assert(narrow)
+fire(narrow,"OnClick","LeftButton")
+assert(u.verbDock:IsVisible() and u.verbButtons[1].verb.label=="Open","narrow list lost its named actions")
 fire(u.expand,"OnClick"); assert(n:Top().place.kind=="map" and u.mini:IsVisible(),"narrow map failed")
 u.pop(); u.shift:SetSize(690,360); u.lay(); u.drawShown()
 local row
