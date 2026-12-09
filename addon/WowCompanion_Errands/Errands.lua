@@ -1104,7 +1104,12 @@ function E.State(e)
 	local opts = w and buyOptions(e, w)
 	if opts then return buyState(e, w, opts, s) end
 	if d.posted and postTerms(e) then return postState(e, s) end
-	if not (e.press and e.press.macro) then return s("Blocked", d.posted and "No terms" or "Nothing to press") end
+	if not (e.press and e.press.macro) then
+		if verb then return s("Blocked", "No terms") end
+		-- here with nothing to press (a scan's reminder: the house's own Scan does it)
+		local where = E.Where(e)
+		return s("Go", where and where.name or objective(e))
+	end
 	-- a macro's press that failed is pressed again to try again (no read of ours answers for it): its
 	-- words say why, in amber, until it is
 	return s("Do", e.failed and ("Failed: " .. e.failed.why) or terms(e) or "Ready", { tone = e.failed and "amber" or nil, press = { words = e.press.label or "Do it", secure = true, macro = e.press.macro,
