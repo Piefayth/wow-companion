@@ -1,10 +1,6 @@
-"""Errands with the mouse and the pad (ToolMouse.lua's contract), the real plans and itinerary on frame
-fixtures: hover lights faintly and never selects; a click on a plan goes in, on an errand selects it
-and the lamp stays; every errand, a done one too, is selectable (the player, 2026-12-09: only the
-execution greys, never the errand); the selected errand's verbs are named buttons at the panel's foot
-(its press one click, greyed with its word when it cannot act, Guide here, Remove errand behind a named
-confirmation), the same verbs that do not spend on a right click; the tracker and Follow plan in the
-header; the controller's keys unchanged."""
+"""Exercise Errands through its real rows, named buttons, controller bindings and More menu.
+A plan selection previews its route. Open enters it and Guide me aims at its next stop.
+"""
 from pathlib import Path
 import re
 import sys
@@ -92,8 +88,8 @@ local function button(label, where)
     end
 end
 local function press(b)
-    event(b,"OnMouseDown","LeftButton")
-    event(b,"OnClick","LeftButton")
+    MOUSE_EVENT(b,"OnMouseDown")
+    MOUSE_EVENT(b,"OnClick")
     t:Draw() -- the next frame's (tool:Later)
 end
 local plan,standing="plan:Town run","errand:9"
@@ -106,14 +102,15 @@ for i=1,3 do tick() end
 lamps(nil)
 mode(false); lamps(t.chosen)
 assert(not row(plan).hoverLight:IsShown(), "hover light shown with the controller")
-mode(true); lamps(nil)
-point(row(standing)); lamps(nil)
+mode(true); lamps(plan)
+point(row(standing)); lamps(plan)
 assert(t:Top().id=="plans" and not AIMED, "hover navigated or aimed")
-point(t.detail); t:Draw(); lamps(nil)
--- a plan is a place: one click goes in, its chevron says so
-assert(row(plan).chev and row(plan).chev:IsShown() or true)
+point(t.detail); t:Draw(); lamps(plan)
+-- A plan selects on click. Its named Open and its double-click go inside.
 point(row(plan)); row(plan).scripts.OnMouseDown(row(plan),"LeftButton"); row(plan).scripts.OnClick(row(plan),"LeftButton")
-assert(t:Top().id=="plan:Town run", "one click didn't open plan")
+assert(t:Top().id=="plans" and t.chosen==plan and verbs()=="Open|Guide me")
+press(button("Open"))
+assert(t:Top().id=="plan:Town run")
 -- the trail's earlier crumb is a link back (the current one words alone)
 do
     local plans, here
@@ -125,6 +122,7 @@ do
     plans.scripts.OnClick(plans,"LeftButton")
     assert(t:Top().id=="plans", "the Plans crumb did not go back")
     point(row(plan)); row(plan).scripts.OnMouseDown(row(plan),"LeftButton"); row(plan).scripts.OnClick(row(plan),"LeftButton")
+    row(plan).scripts.OnDoubleClick(row(plan),"LeftButton")
     assert(t:Top().id=="plan:Town run")
 end
 point(nil); lamps(nil)
@@ -137,9 +135,9 @@ assert(not PRESSING and not AIMED, "hovering on a step took an action")
 mode(false); lamps(t.chosen)
 PAGE.pad.move(0,1); lamps(t.chosen)
 assert(not t:Chosen().dim, "pad cursor on completed step")
-mode(true)
--- the controller's cursor is not the mouse's selection: nothing selected until a click
-t.chosen=nil; t:Draw(); lamps(nil)
+local padChoice=t.chosen
+mode(true); t:Draw(); lamps(padChoice)
+assert(t.chosen==padChoice, "changing input lost the selected step")
 local E=WC.Errands
 E.Get=function(id) return id==9 and STANDING or STEPS[id] end
 local following, trackerHidden = "Town run", false
@@ -158,11 +156,11 @@ click("step:4"); lamps("step:4")
 click("step:3"); lamps("step:3")
 click("step:3"); lamps("step:3")
 assert(t:Top().id=="plan:Town run" and not PRESSING and not AIMED, "selecting a step took an action or navigated")
--- a guide-only step: Guide here and Remove errand, never the tracker (the header's)
-assert(verbs()=="Guide here|Remove errand", "guide-only step's verbs: "..verbs())
--- the selected errand's verbs: its press (a macro: through the secure surface), Guide here, Remove
+-- a guide-only step: Guide me and Remove errand, never the tracker (the header's)
+assert(verbs()=="Guide me|Remove errand", "guide-only step's verbs: "..verbs())
+-- the selected errand's verbs: its press (a macro: through the secure surface), Guide me, Remove
 click("step:4")
-assert(verbs()=="Collect 3 sales|Guide here|Remove errand", "step 4's verbs: "..verbs())
+assert(verbs()=="Collect 3 sales|Guide me|Remove errand", "step 4's verbs: "..verbs())
 local itinerary=t:Top()
 -- the press: one click, no hold; its macro set on the release, never on another errand's
 local action=ERRAND_ACTION
@@ -174,8 +172,8 @@ assert(PRESSING==4 and action:GetAttribute("macrotext1")==STEPS[4].press.macro, 
 event(action,"PostClick"); assert(not action:GetAttribute("macrotext1"))
 assert(t:Top()==itinerary, "the press navigated")
 PRESSING=nil
--- Guide here: the named button
-press(button("Guide here")); assert(AIMED==4 and t:Top()==itinerary)
+-- Guide me: the named button
+press(button("Guide me")); assert(AIMED==4 and t:Top()==itinerary)
 AIMED=nil
 -- right click: the verbs that do not spend, as a menu (the press is the button's alone)
 local menu
@@ -189,14 +187,14 @@ MenuUtil={CreateContextMenu=function(owner,fn) menu=node();fn(owner,menu) end}
 local removed
 E.Remove=function(id) removed=id end
 click("step:3","RightButton"); lamps("step:3")
-assert(menu.title==STEPS[3].text and menu["Guide here"] and menu["Remove errand"], "right click's menu")
-menu["Guide here"].fire(); assert(AIMED==3)
+assert(menu.title==STEPS[3].text and not menu["Guide me"] and menu["Remove errand"], "right click's menu")
+press(button("Guide me")); assert(AIMED==3)
 click("step:4","RightButton"); lamps("step:4")
 assert(menu["Collect 3 sales"]==nil, "a press offered in the right click's menu")
 -- removal: a named confirmation in the panel, Cancel and the verb; never a submenu
 menu["Remove errand"].fire(); assert(not removed, "removal without a confirmation")
 assert(verbs()=="Remove errand|Cancel", "the confirmation: "..verbs())
-press(button("Cancel")); assert(not removed and verbs()=="Collect 3 sales|Guide here|Remove errand")
+press(button("Cancel")); assert(not removed and verbs()=="Collect 3 sales|Guide me|Remove errand")
 press(button("Remove errand")); assert(not removed and verbs()=="Remove errand|Cancel")
 STEPS[4].doneAt=3; press(button("Remove errand")); assert(not removed, "removed a done errand"); STEPS[4].doneAt=nil; t:Draw()
 click("step:4"); press(button("Remove errand")); press(button("Remove errand")); assert(removed==4, "confirmed removal did nothing")
@@ -222,7 +220,7 @@ E.State=function(e)
 end
 click("step:4"); t:Draw()
 local post=button("Post"); assert(post, "no Post button: "..verbs())
-event(post,"OnMouseDown","LeftButton"); price=41; t:Draw(); event(post,"OnClick","LeftButton"); assert(acted==0, "a changed quote was posted")
+MOUSE_EVENT(post,"OnMouseDown"); price=41; t:Draw(); MOUSE_EVENT(post,"OnClick"); assert(acted==0, "a changed quote was posted")
 press(button("Post")); assert(acted==1, "one click did not post")
 E.State=es
 -- Closed house: the buy's verb greyed with its word, and it does nothing
@@ -235,20 +233,20 @@ assert(b and b.action.disabled=="Not here", "a buy away from the house does not 
 assert(not row("step:5").dim and not row("step:5").inert, "an errand whose verb cannot act is drawn dim")
 event(action,"OnMouseDown","LeftButton"); event(action,"PreClick","LeftButton")
 assert(not action:GetAttribute("macrotext1") and not PRESSING, "a disabled buy pressed")
--- the header: the tracker, and Follow plan while another plan is followed
 local head=t.head
 assert(button("Hide tracker", head), "no tracker button in the header")
-assert(not button("Follow plan", head), "Follow plan offered for the plan followed")
-following=nil; t:Draw()
-press(button("Follow plan", head)); assert(AIMED, "Follow plan aimed nowhere")
+assert(not button("Follow plan", head), "Follow plan offered in the header")
 t:Pop()
+following=nil; t:Draw()
+click(plan)
+press(button("Guide me")); assert(AIMED and t:Top().id=="plans")
 -- The tracked plan can be absent, but the tracker switch must still exist.
 E.List=function() return {} end;t:Draw();assert(#t.items==0)
 local toggle=button("Hide tracker", head)
 assert(toggle); press(toggle); t:Draw(); assert(trackerHidden and button("Show tracker", head))
 mode(false);assert(not button("Show tracker", head) and not button("Hide tracker", head), "header verbs shown with the controller")
 """)
-    print("Errands rows: hover faint, plan a door, a click selects and stays lit, verbs at the panel's foot (press one click, Guide here, Remove confirmed by name), right-click menu, tracker and Follow in the header, stale terms, combat, controller.")
+    print("Errands rows: hover faint, plan selected on click, a click selects and stays lit, verbs at the panel's foot (press one click, Guide me, Remove confirmed by name), right-click menu, tracker in the header, stale terms, combat, controller.")
 
 
 if __name__ == "__main__":

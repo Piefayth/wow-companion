@@ -400,8 +400,8 @@ WC.Companion.AddTab("Errands", function(p)
 		head = function() return "12 of 20 stops" end, items = function() return {} end }
 	local planPlace = { id = "plan:run", title = "Orgrimmar Auction & Mail Run",
 		head = function() return "12 of 20 stops" end,
-		items = function() return { { key = "st1", name = "Buy Heavy Leather", go = stepPlace } } end }
-	local home = { id = "plans", title = "Plans", items = function() return { { key = "p1", name = "Orgrimmar Auction & Mail Run", go = planPlace } } end }
+		items = function() return { { kind = "door", key = "st1", name = "Buy Heavy Leather", go = stepPlace } } end }
+	local home = { id = "plans", title = "Plans", items = function() return { { kind = "door", key = "p1", name = "Orgrimmar Auction & Mail Run", go = planPlace } } end }
 	errandsTool = WC.ToolPage(p, home, "Errands", {}, {})
 	errandsTool._plan, errandsTool._step = planPlace, stepPlace
 end)
@@ -411,13 +411,13 @@ WC.Companion.AddTab("Counter", function(p)
 		items = function() return {} end }
 	local itemPlace = { id = "sell:item", title = "Bandit Cinch of the Owl",
 		head = function() return "100g 00s 00c", "10 min ago", [[Interface\Icons\INV_BannerPVP_01]] end,
-		items = function() return { { key = "v1", name = "Other versions", go = versionsPlace } } end }
+		items = function() return { { kind = "door", key = "v1", name = "Other versions", go = versionsPlace } } end }
 	local sellPlace = { id = "sell", title = "Sell",
 		head = function() return "100g 00s 00c", "10 min ago", [[Interface\Icons\INV_BannerPVP_01]] end,
-		items = function() return { { key = "i1", name = "Bandit Cinch of the Owl", go = itemPlace } } end }
+		items = function() return { { kind = "door", key = "i1", name = "Bandit Cinch of the Owl", go = itemPlace } } end }
 	local home = { id = "counter", title = "Counter",
 		head = function() return "100g 00s 00c", "10 min ago", [[Interface\Icons\INV_BannerPVP_01]] end,
-		items = function() return { { key = "s1", name = "Sell", go = sellPlace } } end }
+		items = function() return { { kind = "door", key = "s1", name = "Sell", go = sellPlace } } end }
 	counterTool = WC.ToolPage(p, home, "Counter", {}, {})
 	counterTool._sell, counterTool._item, counterTool._versions = sellPlace, itemPlace, versionsPlace
 end)

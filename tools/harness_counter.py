@@ -12,6 +12,56 @@ BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
 
 GAME = r"""
 REGIONS = {}
+-- Dispatch the real surface's mouse scripts, including the macro on its physical release.
+function MOUSE_EVENT(marker, event)
+	local surface = marker.surface
+	local b = surface and surface:IsVisible() and surface or marker
+	local function fire(name)
+		local f = b:GetScript(name)
+		if f then f(b, "LeftButton") end
+		for _, hook in ipairs(b.hooks[name] or {}) do hook(b, "LeftButton") end
+	end
+	if b == surface and event == "OnClick" then
+		fire("PreClick")
+		local text = b:GetAttribute("macrotext1")
+		if text and text ~= "" then assert(loadstring(assert(text:match("^/run (.+)$"))))() end
+		fire("PostClick")
+	else fire(event) end
+end
+-- Compare the controller's declarations with the controls painted for this real row.
+function CHECK_ROW_INPUT(tool, pad)
+	local it = tool:Chosen()
+	if not it or tool.formFocus or InCombatLockdown() then return end
+	local primary, secondary, more = tool.PressOf(it), pad.squareLabel(), pad.menu()
+	local key, mode = it.key, WC.Mouse
+	WC.Mouse = function() return true end
+	tool:Draw()
+	local row = assert(tool.list:RowOf(key), key)
+	assert(tool.chosen == key and row.entry.kind == it.kind, "input changed selection: " .. key)
+	if it.kind == "thing" then
+		assert(not (row.surface and row.surface:IsVisible()), "secure surface on thing: " .. key)
+		local labels = {}
+		for _, v in ipairs(tool.verbs or {}) do labels[v.label] = true end
+		if primary then assert(labels[primary.words], key .. " missing " .. tostring(primary.words)) end
+		if secondary then assert(labels[secondary], key .. " missing " .. secondary) end
+		if it.go then assert(labels.Open, key .. " missing Open") end
+	elseif it.kind == "command" and primary and (primary.secure or primary.hold or primary.macro) then
+		assert(row.surface and row.surface:IsVisible() and row.action.label == primary.words, "unnamed command: " .. key)
+	end
+	local menu, names = MenuUtil, {}
+	MenuUtil = { CreateContextMenu = function(_, fill)
+		fill(nil, { CreateTitle = function() end, CreateButton = function(_, label)
+			names[#names + 1] = label
+			return { SetEnabled = function() end }
+		end })
+	end }
+	tool:VerbMenu(row.entry, row)
+	MenuUtil = menu
+	assert(#more == #names, "menu length: " .. key)
+	for i, v in ipairs(more) do assert(v[1] == names[i], key .. " missing " .. v[1]) end
+	WC.Mouse = mode
+	tool:Draw()
+end
 local Region = {}
 local function region(parent, kind)
 	local r = setmetatable({ parent = parent, kind = kind, w = 400, h = 300, text = "", shown = true, scripts = {}, hooks = {},
@@ -381,6 +431,7 @@ WC = {
 	-- the bus as Engine.lua's: a message to every listener
 	Send = function(msg, ...) for _, fn in ipairs(BUS[msg] or {}) do fn(...) end end, Say = function(t) SAID = t end,
 	HasAtlas = function() return true end, Mouse = function() return false end, ChatLink = function() return false end, Pointed = function() end,
+	IsFocused = function() return true end,
 	MarkFocusable = function(f) if f then f.focusable = true end end,
 	MarkIgnored = function(f) if f then f.ignored = true end end, RereadCursor = function() end,
 	HoldCursor = function(f) HELD = f end, SetCursorAnchor = function(f, x, to) CURSOR_ANCHOR = { f, x, to } end,
@@ -496,6 +547,7 @@ WC.Trade = {
 	Bids = function() return BIDS_READ end,
 	Listed = function() return NOT_LISTED ~= true end,
 	OpenBids = function() return { rows = OPEN_BIDS or {}, total = 0 } end,
+	AskOwned = function() ASKED_OWNED = (ASKED_OWNED or 0) + 1 end,
 	AskBids = function() ASKED_BIDS = (ASKED_BIDS or 0) + 1 end,
 	Pending = function() return PENDING end, Refusal = function() return nil end,
 	Quote = function(id,n)

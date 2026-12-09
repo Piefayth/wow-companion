@@ -208,6 +208,30 @@ if face then
 	face.scripts.OnUpdate(face)
 	out.slider = ("%s %s %s"):format(tostring(first), tostring(dragged), tostring(face.scripts.OnUpdate == nil))
 end
+-- A setting's own control and the bound pad step share its value. A retained
+-- highlight cannot keep that binding after switching input, leaving the row or entering combat.
+local setting
+for _, f in ipairs(FRAMES) do if f.rowStep then setting = f break end end
+assert(setting)
+local keys, changes, mouse, fight, locked = {}, 0, false, false, true
+local wasMouse, wasCombat = WC.Mouse, InCombatLockdown
+WC.Mouse = function() return mouse end
+InCombatLockdown = function() return fight end
+setting.IsVisible = function() return true end
+setting.IsHighlightLocked = function() return locked end
+setting.rowStep = function(dir) changes = changes + dir end
+SetOverrideBindingClick = function(_, _, k, name) keys[k] = name end
+ClearOverrideBindings = function() keys = {} end
+local function tick() WCRowKeys:GetScript("OnUpdate")(WCRowKeys, .1) end
+local function press(k) _G[keys[k]]:GetScript("OnClick")() end
+tick(); assert(keys.PADDLEFT and keys.PADDRIGHT and not keys.PAD3 and not keys.PAD4)
+press("PADDRIGHT"); press("PADDLEFT"); assert(changes == 0)
+press("PADDRIGHT"); mouse = true; press("PADDRIGHT"); assert(changes == 1)
+tick(); assert(not next(keys))
+mouse = false; tick(); locked = false; press("PADDRIGHT"); assert(changes == 1)
+locked = true; fight = true; press("PADDRIGHT"); assert(changes == 1)
+WCRowKeys:GetScript("OnEvent")(); assert(not next(keys))
+WC.Mouse, InCombatLockdown = wasMouse, wasCombat
 return out
 """
 

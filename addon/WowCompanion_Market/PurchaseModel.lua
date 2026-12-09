@@ -4,8 +4,8 @@
 -- One purchase is open at a time, its state forward only:
 --   asking -> priced -> sent -> ended     a commodity: Price n (StartCommoditiesPurchase), the
 --                                         house's quote, Buy (ConfirmCommoditiesPurchase), its answer;
---                                         with the sum the page showed (expect), a quote within it
---                                         is bought by the same press, a dearer one held
+--                                         with a displayed total, only an identical quote is bought
+--                                         by that press. A changed quote needs another press.
 --   looking -> priced -> sent -> ended    an item sold by the listing (WCAHBuy): the search (every
 --                                         version's listings, Trade's LookItem) finds its cheapest
 --                                         listing, the quote names that listing's own link, and the
@@ -269,8 +269,7 @@ function P.New(g)
 	end
 
 	-- Price n (hold: the quote waits for the next press even under a limit), or Buy what is priced.
-	-- expect (with hold): the sum the page showed for that many; a quote no more than it is bought
-	-- by this same press (the one Buy of the Buy page), a dearer one is held for the next.
+	-- An exact displayed total authorizes that quote alone, including when the house is throttled.
 	-- Returns true when something was sent.
 	function m.Buy(id, n, limit, onDone, hold, expect)
 		if not pressed(id) then return end
@@ -280,7 +279,7 @@ function P.New(g)
 		if not ok then return refused(by, id, why) end
 		local b = m.buy
 		if quote then
-			if expect and quote > expect then return refused(by, id, "Price changed") end
+			if expect and quote ~= expect then return refused(by, id, "Price changed") end
 			confirm(b)
 			return true
 		end
@@ -418,9 +417,10 @@ function P.New(g)
 			b.total = total
 			b.state = "priced"
 			step(b, "quoted", { total = total })
-			if b.expect and total <= b.expect then
-				confirm(b, true)
-			elseif b.limit and not b.hold then
+			if b.expect and total ~= b.expect then
+				b.expect, b.waitReady, b.hold = nil, nil, true
+			end
+			if b.expect or b.limit and not b.hold then
 				confirm(b, true)
 			elseif not b.hold then
 				g.say(("%s x%d for %s. Press again to buy."):format(g.name(b.id), b.n, g.coins(total)))

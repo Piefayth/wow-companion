@@ -553,18 +553,18 @@ do
 		C.BookRedraw()
 	end
 end
--- The Map: triangle on a list pushes it (the same set drawn on the ground, the trail one deeper);
+-- The Map: More on a list offers it (the same set drawn on the ground, the trail one deeper);
 -- the d-pad steps to a thing in that direction; cross opens its page, circle comes back to the Map
 -- on the same thing, circle again to the list with its cursor on that thing (one cursor); on the
--- Map triangle goes to the nearest unwalked ground, its band saying so; the fog drawn where any is
+-- Unwalked goes to the nearest unwalked ground, its band saying so; the fog drawn where any is
 do
 	C.BookMode(1)
 	frames(1)
 	settle("map")
 	local listId = nav:Top().place.id
-	page.pad.triangle()
+	assert(BOOK_VERB(page, "Map"))()
 	frames(1)
-	if nav:Top().place.kind ~= "map" then problem("triangle on Nearby did not open the Map")
+	if nav:Top().place.kind ~= "map" then problem("Nearby's Map entry did not open")
 	else
 		stopShown("the Map")
 		trail("map")
@@ -599,11 +599,11 @@ do
 			frames(1)
 			if nav:Top().place.id ~= listId then problem("circle from the Map did not go back to the list") end
 			if not (under() and under().key == key) then problem("back from the Map, the list's cursor not on %s (on %s)", key, tostring(under() and under().key)) end
-			page.pad.triangle()
+			assert(BOOK_VERB(page, "Map"))()
 			frames(1)
 		end
 		if nav:Top().place.kind == "map" then
-			page.pad.triangle()
+			assert(BOOK_VERB(page, "Unwalked"))()
 			frames(1)
 			if UI.mapGround then
 				GROUNDED = true
@@ -1080,7 +1080,7 @@ do
 end
 -- A place drawn as its true shape (the player, 2026-12-04: "a true shape with optional heat map and
 -- borders opaque but inner translucent"): the chosen creature known by an area alone (planted 4)
--- shows its shape's inside (textures) and its edge (lines, opaque), never a disc; R3 puts its heat
+-- shows its shape's inside (textures) and its edge (lines, opaque), never a disc; Heat puts its heat
 -- map over it (once made, in the solver's slice) and takes it off again
 -- every heat square laid lies in the ground drawn (the player, 2026-12-04: "sometimes the heat
 -- map is outside of the shape")
@@ -1151,16 +1151,16 @@ do
 				if l.lines[i].shown == false or (c[4] and c[4] < 0.95) then problem("an area's edge is not opaque") break end
 			end
 		end
-		local stick = page.pad.stick
-		if not stick then problem("no R3 for the heat map")
+		local heat = BOOK_VERB(page, "Heat")
+		if not heat then problem("no Heat in More")
 		else
 			-- made in what is left of a frame's slice after the page's own work: frames at the game's pace
-			stick()
+			heat()
 			for _ = 1, 600 do
 				frames(1, 1 / 60)
 				if ((SH.counts or {}).heats or 0) > 0 then break end
 			end
-			if ((SH.counts or {}).heats or 0) == 0 then problem("R3 put no heat map over planted creature 4's area") end
+			if ((SH.counts or {}).heats or 0) == 0 then problem("Heat put no heat map over planted creature 4's area") end
 			heatInside("planted creature 4")
 			-- the preview names the counts behind it: where it was most, of how many looks
 			local most = false
@@ -1173,12 +1173,10 @@ do
 					problem("the heat map's grey is not said with its counts: " .. f.text)
 				end
 			end
-			local said = false
-			for _, pr in ipairs(page.pad.prompts() or {}) do if pr[1] == "PADRSTICK" and pr[2] == "Heat off" then said = true end end
-			if not WC.Mouse() and not said then problem("the foot does not offer R3 to take the heat map off") end
-			stick()
+			assert(BOOK_VERB(page, "Heat") and not page.pad.stick)
+			heat()
 			frames(1)
-			if ((SH.counts or {}).heats or 0) ~= 0 then problem("R3 again left the heat map on") end
+			if ((SH.counts or {}).heats or 0) ~= 0 then problem("Heat again left the heat map on") end
 		end
 	elseif WEST then
 		problem("planted creature 4's area is not listed apart from a spot")
@@ -1436,7 +1434,7 @@ if WEST and not GROUNDED then problem("the Map never went to unwalked ground") e
 -- a tool's link to a thing (the window design, section 1): the trail the tool's crumbs then the
 -- thing, circle naming the tool's place and handing the player back to it, the Compendium at Home
 -- the Chart (the window design, 2.2): an item's reads across the page, the band the read under its
--- cursor and the range's statistics, left and right the time cursor, triangle the range, up and
+-- cursor and the range's statistics, left and right the time cursor, More holds Range, up and
 -- down the house, circle back to the page it came from
 if WEST then
 	nav:Reset()
@@ -1449,12 +1447,9 @@ if WEST then
 	local was = nav:Top().read
 	page.pad.move(-1, 0)
 	if nav:Top().read ~= was - 1 then problem("the Chart: left did not step the time cursor back (%s to %s)", tostring(was), tostring(nav:Top().read)) end
-	local range
-	for _, p in ipairs(page.pad.prompts()) do if p[1] == "PAD4" then range = p[2] end end
-	UI.triangle()
-	local after
-	for _, p in ipairs(page.pad.prompts()) do if p[1] == "PAD4" then after = p[2] end end
-	if not range or range == after then problem("the Chart: triangle did not change the range (%s)", tostring(range)) end
+	local range = nav:Top().range or 3
+	assert(BOOK_VERB(page, "Range"))()
+	if nav:Top().range == range then problem("Range kept the old range") end
 	page.pad.move(0, 1)
 	if nav:Top().place.house ~= "Neutral" then problem("the Chart: down went to %s, not the neutral house", tostring(nav:Top().place.house)) end
 	local none = true
@@ -2323,8 +2318,7 @@ do
 	C.BookRedraw()
 	frames(1)
 end
--- Pad previews the selected recipe. With the pointer off the rows,
--- the page's own map must frame the planted seller, not a generic map.
+-- The selected recipe survives an input change. Selecting its seller frames that seller.
 do
 	-- its first recipe (Used in, below Get it), chosen as the pad would
 	for i, at in ipairs(UI.stops) do
@@ -2337,6 +2331,11 @@ do
 	end
 	MOUSE = true
 	C.BookRedraw()
+	assert(UI.peekSpell == 6499, "changing input lost the selected recipe")
+	for i, index in ipairs(UI.stops) do
+		local row = UI.items[index]
+		if row.e and row.e.npc == 900 then UI.choose(i); break end
+	end
 	local sub = C.BookEase.sub()
 	if not (UI.mini:IsVisible() and sub and sub.e and sub.e.npc == 900 and sub.map == MAP and sub.placed and #sub.placed.spots > 0) then
 		problem("item 159: its map preview did not frame the planted seller")
@@ -2803,9 +2802,13 @@ do
 	frames(2)
 	for i, idx in ipairs(UI.stops) do if UI.items[idx].key == "target" then UI.choose(i) end end
 	local button = BOOKPAGE.pad.crossButton()
+	assert(not WCBookPress:GetAttribute("macrotext"))
+	WCBookPress:GetScript("PreClick")(WCBookPress)
 	if button ~= "WCBookPress" or WCBookPress:GetAttribute("macrotext") ~= want then
 		problem("cross on Target and mark clicks %s, its macro %s", tostring(button), tostring(WCBookPress:GetAttribute("macrotext")))
 	end
+	WCBookPress:GetScript("PostClick")(WCBookPress)
+	assert(not WCBookPress:GetAttribute("macrotext"))
 	local said
 	for _, p in ipairs(BOOKPAGE.pad.prompts()) do if p[1] == "PAD1" then said = p[2] end end
 	if said ~= "Target and mark" then problem("the legend's cross on Target and mark says %s", tostring(said)) end

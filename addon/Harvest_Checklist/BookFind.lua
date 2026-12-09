@@ -722,7 +722,11 @@ C.BookSolves = 0 -- places solved in all (the window test counts them while reco
 local P = {}
 function P.home() return { id = "home", kind = "home" } end
 function P.list(set, arg, name) return { id = "list:" .. set .. ":" .. tostring(arg or ""), kind = "list", set = set, arg = arg, name = name } end
-function P.thing(key) return { id = "thing:" .. key, kind = "thing", key = key } end
+local records = { npc = true, object = true, quest = true, item = true, recipe = true }
+function P.thing(key)
+	local subject = key:match("^([^:]+):%d+$")
+	return { id = "thing:" .. key, kind = "thing", key = key, record = records[subject] }
+end
 function P.map(from) return { id = "map:" .. from.place.id, kind = "map", from = from } end
 -- a tool's place beneath a page it linked to (the window design, section 1: "Links between tabs"):
 -- from = { key, tab (the tool's tab), trail (its crumbs: { "Counter", "Sell" }), back (puts the

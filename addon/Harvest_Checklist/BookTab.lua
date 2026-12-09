@@ -32,16 +32,12 @@
 -- selection only moving the target. Pins have no plate behind them: the art is drawn dimmer and a
 -- little greyer under them, each icon its own soft shadow, and only the chosen one is larger with a
 -- gold ring.
--- The controller: the page is one stop for Blizzard's cursor and walks its own, one meaning an
--- axis: up and down along the page's rows, left and right sideways (a List's filter chips, Home's
--- tiles), cross in (or the row's one action), circle out a level (at Home the window's own), square
--- Guide me (the one aim, WC.Aim, at the thing under the cursor), triangle the Map of what the page
--- holds. With the mouse (the one rule of every tab, the player, 2026-12-08): a row is a thing or a
--- place. A place (a category, a zone, a profession, a Home tile) is a door: one click goes in, its
--- chevron says so. A thing (a creature, an item, a recipe, a quest) is selected by a click and stays
--- lit, the preview follows the selection, and its verbs are named buttons at the preview's foot:
--- Open first (or a double-click), Show on map, Guide me; a right click offers the same. Hover is the
--- faint light and the tooltip alone. The trail, search, chart, and map own their mouse controls.
+-- The page holds one Blizzard cursor stop. Up and down walk its rows. Left and right
+-- walk tiles, change a filter or switch the preview. Cross acts or enters, circle goes
+-- back, square guides and triangle opens More.
+-- With the mouse a door opens on one click. A record selects on one click and opens on
+-- two. Its preview offers Open, Guide me and Show on map where available. Right-click
+-- opens More. Hover shows the tooltip and leaves the selection in place.
 -- Lists that depend on where the player stands are sorted when entered and when popped back to;
 -- while looked at, distances tick in place and rows never move under the cursor: a thing new to
 -- the list goes after the rows held. Loading (the player, 2026-12-09: readiness per thing, the layout
@@ -401,12 +397,6 @@ function UI.factRows(rows, y)
 	return y
 end
 
--- Only the active input owns the row lamp and its preview: the controller's cursor, or the thing the
--- mouse selected (UI.pickAt, kept by its key as the entry's picked; UI.pick).
-function UI.litStop()
-	if WC.Mouse() then return UI.pickAt end
-	return UI.sel
-end
 -- A recipe's preview (M.recipePeek; player/research/profession-catalog-design-2026-12-08.md, 2):
 -- no label/value pairs (those stacked at the narrowest width), each line one short phrase. The
 -- head: the product's picture (32) and the name in gold, its run and skill under it; the presence
@@ -486,7 +476,7 @@ end
 local function previewContents()
 	UI.previewSubject = nil
 	UI.hidePeek()
-	local it = UI.items[UI.stops[UI.litStop()] or 0]
+	local it = UI.items[UI.stops[UI.sel] or 0]
 	local top = nav:Top()
 	-- Preview the same recipe from its profession, search, or an item's recipe links.
 	local spell = it and it.go and it.go.key and tonumber(it.go.key:match("^recipe:(%d+)$"))
@@ -745,7 +735,7 @@ local function makeRow(i)
 			return
 		end
 		-- a thing is selected (its preview follows it), a place is gone into
-		if WC.Mouse() and UI.selects(self.item) then return UI.pick(self.stop) end
+		if WC.Mouse() and UI.selects(self.item) then return UI.choose(self.stop) end
 		UI.cross(self.stop)
 	end)
 	-- a double-click opens the thing its first click selected (the game runs this in place of OnClick
@@ -754,7 +744,7 @@ local function makeRow(i)
 	b:SetScript("OnDoubleClick", function(self, button)
 		if button ~= "LeftButton" or not WC.Mouse() or not self.stop then return end
 		local it = self.item
-		if self.stop == UI.pickAt and it and it.key == nav:Top().picked and UI.selects(it) and it.go then UI.cross(self.stop) end
+		if self.stop == UI.sel and it and it.key == nav:Top().cursor and UI.selects(it) and it.go then UI.cross(self.stop) end
 	end)
 	UI.rowPool[i] = b
 	return b
@@ -864,14 +854,17 @@ UI.press = CreateFrame("Button", "WCBookPress", UIParent, "SecureActionButtonTem
 UI.press:RegisterForClicks("AnyDown")
 UI.press:SetAttribute("type", "macro")
 UI.press:Hide()
--- the button's macro set to macro (out of a fight only): its name, or nil when it cannot be now
-function UI.armPress(macro)
-	if UI.press:GetAttribute("macrotext") ~= macro then
-		if InCombatLockdown() then return nil end
-		UI.press:SetAttribute("macrotext", macro)
-	end
-	return "WCBookPress"
+local function padMacro()
+	if InCombatLockdown() or WC.Mouse() or not bs.page:IsVisible() or not WC.IsFocused(bs.page:GetParent()) then return end
+	local it = nav:Top().place.kind ~= "map" and UI.items[UI.stops[UI.padStop()] or 0]
+	return it and it.secure or nil
 end
+UI.press:SetScript("PreClick", function(self)
+	if not InCombatLockdown() then self:SetAttribute("macrotext", padMacro()) end
+end)
+UI.press:SetScript("PostClick", function(self)
+	if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
+end)
 function UI.paintRow(b, it)
 	if it.wordsStale then UI.reword(it) end
 	local atlas = it.atlas and WC.HasAtlas(it.atlas) and it.atlas or nil
@@ -1344,7 +1337,7 @@ function UI.paintItem(it, s, nh, nr)
 	if not it.tile then
 		b:SetHeight(s.h)
 		-- a door's chevron; a thing's inside is its Open with the mouse, never a chevron to aim at
-		b.chev:SetShown(s.stop ~= nil and it.go ~= nil and not it.box and not (WC.Mouse() and UI.selects(it)))
+		b.chev:SetShown(s.stop ~= nil and it.go ~= nil and not it.box and not UI.selects(it))
 		b.rule:SetShown(not it.box and not s.last) -- none under its run's last row (its container's foot)
 		b.rule:Fit()
 	end
@@ -1360,7 +1353,7 @@ function UI.paintItem(it, s, nh, nr)
 		b.noHover = still
 		S.HoverRefresh(b)
 	end
-	UI.setLit(b, s.stop and s.stop == UI.litStop())
+	UI.setLit(b, s.stop and s.stop == UI.sel)
 	b:Show()
 	if s.stop then UI.painted[s.stop] = b end
 end
@@ -1586,7 +1579,7 @@ function UI.patch(keys)
 			byEntry[keyOf(it.e)], of[it.key] = of, it
 		end
 	end
-	local cursor = UI.items[UI.stops[UI.litStop()] or 0]
+	local cursor = UI.items[UI.stops[UI.sel] or 0]
 	local redraw, relay = false, false
 	for key in pairs(keys) do
 		local e = FX.entryOf(key)
@@ -1676,7 +1669,7 @@ local function draw()
 	UI.dark:SetShown(not (onMap or onChart))
 	if onMap or onChart then UI.previewTools:Hide(); UI.expand:Hide() end
 	if onChart then
-		UI.stops, UI.sel, UI.hoverAt, UI.pickAt = {}, 0, nil, nil
+		UI.stops, UI.sel, UI.hoverAt = {}, 0, nil
 		UI.rowTip(nil)
 		for _, b in ipairs(UI.rowPool) do b:Hide() end
 		for _, h in ipairs(UI.headPool) do h:Hide() end
@@ -1690,7 +1683,7 @@ local function draw()
 	end
 	if onMap then
 		UI.chart:Hide()
-		UI.stops, UI.sel, UI.hoverAt, UI.pickAt = {}, 0, nil, nil
+		UI.stops, UI.sel, UI.hoverAt = {}, 0, nil
 		UI.rowTip(nil)
 		for _, b in ipairs(UI.rowPool) do b:Hide() end
 		for _, h in ipairs(UI.headPool) do h:Hide() end
@@ -1710,11 +1703,10 @@ local function draw()
 	else
 		UI.paint()
 	end
-	-- A mouse command gets its subject from the click. Only the pad restores
-	-- a list cursor after a redraw or a return to this entry.
+	-- Restore the same record in either mode. A new mouse list starts unselected.
 	local mouse = WC.Mouse()
 	UI.sel = 0
-	if not mouse and #UI.stops > 0 and ent.row ~= 0 then
+	if (ent.cursor or not mouse) and #UI.stops > 0 and ent.row ~= 0 then
 		local want = math.max(1, math.min(ent.row or 1, #UI.stops))
 		if ent.cursor then
 			for i, idx in ipairs(UI.stops) do
@@ -1728,16 +1720,8 @@ local function draw()
 	end
 	local pointed = UI.pointerRow()
 	UI.hoverAt = pointed and pointed.stop
-	-- the mouse's selection found again by its key (a redraw, a return to this entry); a key not
-	-- among the rows now leaves none selected, and is kept for the rows laid later
-	UI.pickAt = nil
-	if mouse and ent.picked then
-		for i, idx in ipairs(UI.stops) do
-			if model.items[idx].key == ent.picked then UI.pickAt = i break end
-		end
-	end
 	ent.taken = nil
-	local lit = UI.litStop()
+	local lit = UI.sel
 	for stop, b in pairs(UI.painted) do UI.setLit(b, stop == lit) end
 	if UI.restoreScroll then
 		UI.setScroll(UI.restoreScroll)
@@ -1786,7 +1770,7 @@ function UI.wordsMoved(map, x, y)
 			end
 		end
 	end
-	local cur = UI.items[UI.stops[UI.litStop()] or 0]
+	local cur = UI.items[UI.stops[UI.sel] or 0]
 	if cur and cur.e and cur.map == map and cur.placed and UI.previewWhere and whereWords(cur.placed, x, y, true, true) ~= UI.previewWhere then return true end
 	return false
 end
@@ -1840,42 +1824,22 @@ function UI.rowTip(row)
 	GameTooltip:Show()
 end
 -- The row under the pointer: its tooltip and its faint hover light (Style.RowHover) alone; the lamp
--- and the preview stay the selection's (UI.pick).
+-- and the preview stay the selection's.
 function UI.hover(i)
 	UI.rowTip(rowOf(i))
 	UI.hoverAt = i
 end
--- With the mouse a click on a record selects it: the lamp stays on it and the preview shows it
--- while the pointer is anywhere else. i nil: nothing selected.
-function UI.pick(i)
-	if not WC.Mouse() then return end
-	local it = i and UI.items[UI.stops[i] or 0]
-	if not it then i = nil end
-	local was = rowOf(UI.pickAt)
-	if was then UI.setLit(was, false) end
-	UI.pickAt = i
-	nav:Top().picked = it and it.key or nil
-	local b = rowOf(i)
-	if b then UI.setLit(b, true) end
-	drawPreview()
-end
--- Whether a row is a thing (the mouse selects it: a creature, an item, a recipe, a quest, a place of
--- no thing's spots) or a place (a door: a category, a zone, a profession, a Home tile, a link to
--- another tab), or a row with its own act (Show on map, Search) and the search field (their click).
+-- A record opens from its preview. A door or a row with its own command acts on one click.
 function UI.selects(it)
 	if not it or it.act or it.box or it.tile or it.secure or it.zone then return false end
-	local go = it.go
-	if not go then return true end
-	if go.kind == "link" then return false end
-	local recipe = go.key and go.key:match("^recipe:%d+$")
-	return (it.e or it.map or recipe or it.item or (it.link and it.link.item)) and true or false
+	return not it.go or it.go.record == true
 end
 function UI.choose(i)
-	if WC.Mouse() or i < 0 or i > #UI.stops then return end
+	if not i or i < 0 or i > #UI.stops then return end
 	local was = rowOf(UI.sel)
 	if was then UI.setLit(was, false) end
 	UI.sel = i
-	inView(i)
+	if not WC.Mouse() then inView(i) end
 	local b = rowOf(i)
 	if b then UI.setLit(b, true) end
 	local ent = nav:Top()
@@ -2046,20 +2010,62 @@ function UI.move(dx, dy)
 end
 function UI.turnChip(dx) UI.setFilter(UI.chipBar:Turn(UI.model.chips, UI.model.chip, dx)) end
 
--- triangle: the Map of what the page holds; on the Map, the nearest unwalked ground
-function UI.triangle()
+-- More belongs to the displayed page and the selected record.
+function UI.more(it, current)
 	local ent = nav:Top()
-	if ent.place.kind == "map" then return UI.mapUnwalked() end
-	if ent.place.kind == "chart" then
-		ent.range = (ent.range or 3) % #UI.CHART_RANGES + 1
-		return drawPreview()
+	local kind = ent.place.kind
+	local entries = {}
+	local function add(label, run)
+		entries[#entries + 1] = { label, function()
+			if bs.page:IsVisible() and nav:Top() == ent then run() end
+		end }
 	end
-	if ent.place.kind == "home" then return end
-	local map = UI.mapOf(ent)
-	if not (map and C.Map(map)) then return end
-	local place = P.map(ent)
-	place.map, place.items = map, UI.items
-	UI.push(place)
+	local function heat()
+		local subject = E.heatKey
+		if subject then add("Heat", function()
+			local now = E.heatKey
+			if now and now.npc == subject.npc and now.map == subject.map then UI.toggleHeat() end
+		end) end
+	end
+	if kind == "map" then
+		add("Unwalked", UI.mapUnwalked)
+		heat()
+		add("Fit map", function() ent.camera = nil; UI.drawMapPlace(ent) end)
+	elseif kind == "chart" then
+		add("Range", function()
+			ent.range = (ent.range or 3) % #UI.CHART_RANGES + 1
+			drawPreview()
+		end)
+	else
+		if it then
+			for _, verb in ipairs(UI.verbsOf(it, current)) do
+				if verb.more then add(verb.label, verb.run) end
+			end
+		end
+		local map = kind ~= "home" and UI.mapOf(ent)
+		if map and C.Map(map) then add("Map", function()
+			local place = P.map(ent)
+			place.map, place.items = map, UI.items
+			UI.push(place)
+		end) end
+		if UI.mini:IsShown() then heat() end
+	end
+	return entries
+end
+function UI.padMenu()
+	local stop = UI.padStop()
+	local it = UI.items[UI.stops[stop] or 0]
+	local key = it and it.key
+	return UI.more(it, function()
+		local current = UI.items[UI.stops[UI.padStop()] or 0]
+		return current and current.key == key and current
+	end)
+end
+function UI.showMore(owner, entries)
+	if #entries == 0 then return end
+	MenuUtil.CreateContextMenu(owner, function(_, menu)
+		for _, entry in ipairs(entries) do menu:CreateButton(entry[1], entry[2]) end
+	end)
 end
 -- Guide me: the one aim (WC.Aim) at the thing under the cursor (a tile's: the nearest answer), else
 -- the page's thing
@@ -2158,8 +2164,7 @@ function UI.updateMapGuide()
 	end
 end
 
--- Subjects of mouse commands come from the named row or the displayed map,
--- never from a pad cursor. Keep coordinates even for a location with no NPC.
+-- Keep the selected location when its map opens, including places without a creature.
 function UI.openSubjectMap(map, r)
 	if not (map and C.Map(map)) then return end
 	local place = P.map(nav:Top())
@@ -2170,55 +2175,38 @@ function UI.openSubjectMap(map, r)
 	end
 	UI.push(place)
 end
--- A row's verbs with the mouse: Open (a thing's inside, at stop `open`), Show on map, Guide me (or
--- Stop guiding); each acts only while current() still gives the row it was offered for. The preview's
--- buttons and a right click's menu both read them.
+-- Open, Guide me and Show on map keep the subject for which they were offered.
 function UI.verbsOf(it, current, open)
 	local out = {}
 	if open then out[1] = { label = "Open", run = function() if current() then UI.cross(open) end end } end
+	local words, key, held = GD.label()
+	if words then
+		out[#out + 1] = { label = words, run = function()
+			local now, subject, active = GD.label()
+			if current() and now == words and subject == key and active == held then GD.toggle() end
+		end }
+	end
 	local map = it.map or it.zone
 	if map and C.Map(map) then
-		out[#out + 1] = { label = "Show on map", run = function()
+		out[#out + 1] = { label = "Show on map", more = true, run = function()
 			local r = current()
 			if r then UI.openSubjectMap(map, r) end
 		end }
 	end
-	local words, id, at, held = UI.guideWords(it)
-	if words then
-		out[#out + 1] = { label = words, run = function()
-			local row = current()
-			if not (row and row.e and keyOf(row.e) == id and row.map == at and WC.Aim.Can()) then return end
-			if held ~= WC.Aim.Holds("compendium", id) then return end
-			if held then GD.stop() else GD.start({ e = row.e, map = at, placed = row.placed or placeOf(row.e, at), name = nameOf(row.e) }) end
-		end }
-	end
 	return out
 end
--- a right click: a thing selected and its verbs as a menu; a door's (a zone's Show on map) too
+-- Right click selects the subject and opens its More menu.
 function UI.rowMenu(b)
 	local it, ent = b.item, nav:Top()
 	if not it then return end
-	local thing = UI.selects(it)
-	if thing and b.stop ~= UI.pickAt then UI.pick(b.stop) end
+	if b.stop and b.stop ~= UI.sel then UI.choose(b.stop) end
 	local key, map, id = it.key, it.map or it.zone, it.e and keyOf(it.e)
 	local function current()
 		local r = b.item
 		if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and b:IsVisible() and r and r.key == key
 			and (r.map or r.zone) == map and (r.e and keyOf(r.e)) == id then return r end
 	end
-	local verbs = UI.verbsOf(it, current, thing and it.go and b.stop)
-	if #verbs == 0 then return end
-	MenuUtil.CreateContextMenu(b, function(_, menu)
-		menu:CreateTitle(it.name or "")
-		for _, v in ipairs(verbs) do menu:CreateButton(v.label, v.run) end
-	end)
-end
-function UI.guideWords(r)
-	if not (r and r.e and WC.Aim.Can()) then return end
-	local id, map = keyOf(r.e), r.map
-	local held = WC.Aim.Holds("compendium", id)
-	if not held and #GD.places(r.placed or placeOf(r.e,map)) == 0 then return end
-	return WC.Has("nav","aim") and (held and "Stop guiding" or "Guide me") or WC.Aim.Words(held), id, map, held
+	UI.showMore(b, UI.more(it, current))
 end
 -- The selected thing's verbs, named buttons at the preview's foot (the preview raised over them):
 -- laid again at every preview, a press acting only on the release over the same verb of the same
@@ -2228,18 +2216,18 @@ function UI.layVerbs()
 	if not UI.verbDock then return end
 	local dock = UI.verbDock
 	local kind = nav:Top().place.kind
-	local stop = UI.pickAt
-	local it = WC.Mouse() and UI.homeRoom and kind ~= "map" and kind ~= "chart" and stop and UI.items[UI.stops[stop] or 0]
+	local stop = UI.sel
+	local it = WC.Mouse() and kind ~= "map" and kind ~= "chart" and stop and UI.items[UI.stops[stop] or 0]
 	local verbs = {}
 	if it then
 		local key, ent = it.key, nav:Top()
 		local function current()
 			local r = UI.items[UI.stops[stop] or 0]
-			if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and UI.pickAt == stop and r and r.key == key then return r end
+			if bs.page:IsVisible() and WC.Mouse() and nav:Top() == ent and UI.sel == stop and r and r.key == key then return r end
 		end
 		verbs = UI.verbsOf(it, current, it.go and stop)
 	end
-	local W = math.max(1, UI.preview:GetWidth())
+	local W = math.max(1, UI.homeRoom and UI.preview:GetWidth() or UI.shift:GetWidth() - 8)
 	local x, y = 0, 0
 	for i, v in ipairs(verbs) do
 		local b = UI.verbButtons[i]
@@ -2271,7 +2259,16 @@ function UI.layVerbs()
 	local h = #verbs > 0 and y + VERB_H + 8 or 0
 	dock:SetHeight(math.max(1, h))
 	dock:SetShown(h > 0)
-	UI.preview:SetPoint("BOTTOMRIGHT", -4, 4 + h)
+	dock:ClearAllPoints()
+	if UI.homeRoom then
+		UI.preview:SetPoint("BOTTOMRIGHT", -4, 4 + h)
+		dock:SetPoint("TOPLEFT", UI.preview, "BOTTOMLEFT", 0, -4)
+		dock:SetPoint("TOPRIGHT", UI.preview, "BOTTOMRIGHT", 0, -4)
+	else
+		dock:SetPoint("BOTTOMLEFT", UI.shift, "BOTTOMLEFT", 4, 4)
+		dock:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMRIGHT", -4, 4)
+		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", UI.shift:GetWidth() - 4, 4 + h)
+	end
 end
 function UI.pageMap()
 	local sub = UI.previewSubject
@@ -2279,7 +2276,7 @@ function UI.pageMap()
 end
 function UI.updatePreviewTools()
 	local kind = nav:Top().place.kind
-	-- The preview is the selection's (UI.pick), never the hovered row's, so its tools stay while
+	-- The preview is the selection's, never the hovered row's, so its tools stay while
 	-- the pointer crosses the list on its way to them (they hid on every hover before 2026-12-08).
 	local show = WC.Mouse() and kind ~= "map" and kind ~= "chart"
 	UI.previewTools:SetShown(show and UI.homeRoom)
@@ -2325,8 +2322,6 @@ function UI.makeMouseControls()
 	end
 	-- the selected thing's verbs under the preview (UI.layVerbs)
 	UI.verbDock = CreateFrame("Frame",nil,UI.shift)
-	UI.verbDock:SetPoint("TOPLEFT", UI.preview, "BOTTOMLEFT", 0, -4)
-	UI.verbDock:SetPoint("TOPRIGHT", UI.preview, "BOTTOMRIGHT", 0, -4)
 	UI.verbDock:Hide()
 	UI.verbButtons = {}
 	UI.previewTools = CreateFrame("Frame",nil,UI.shift)
@@ -2616,7 +2611,7 @@ local function build(p)
 		end)
 	end
 	-- the preview's map, in a bark rim
-	UI.mini = CreateFrame("Frame", nil, UI.preview)
+	UI.mini = CreateFrame("Button", nil, UI.preview)
 	UI.mini:SetPoint("TOPLEFT", 2, -2)
 	UI.mini:Hide()
 	UI.view = CreateFrame("Frame", nil, UI.mini)
@@ -2667,21 +2662,9 @@ local function build(p)
 	UI.mapTools:Hide()
 	local options = S.Button(UI.mapTools)
 	options:SetPoint("LEFT")
-	options:SetLabel("Map options")
 	WC.MarkIgnored(options)
-	options:SetScript("OnClick", function(self)
-		local ent, chosen = nav:Top(), UI.mapChosen
-		MenuUtil.CreateContextMenu(self, function(_, menu)
-			if chosen then
-				local id = keyOf(chosen.e)
-				menu:CreateButton(nameOf(chosen.e), function() MP.open(ent, id) end)
-			end
-			menu:CreateButton((chosen or UI.mapGround) and "Fit map to selection" or "Fit map", function()
-				if ent == nav:Top() then ent.camera = nil; UI.drawMapPlace(ent) end
-			end)
-			menu:CreateButton("Find unwalked ground", function() if ent == nav:Top() then UI.mapUnwalked() end end)
-		end)
-	end)
+	options:SetLabel("More")
+	options:SetScript("OnClick", function(self) UI.showMore(self, UI.more()) end)
 	UI.mapHeat = S.Button(UI.mapTools)
 	UI.mapHeat:SetPoint("LEFT", options, "RIGHT", 8, 0)
 	WC.MarkIgnored(UI.mapHeat)
@@ -2738,7 +2721,14 @@ local function build(p)
 		if MP.drag then MP.update(); MP.stop(self) end
 		if self:IsMouseOver() then self:SetScript("OnUpdate", MP.update) end
 	end)
-	UI.mini:SetScript("OnMouseUp", function(_, button)
+	UI.mini:SetScript("OnDoubleClick", function(_, button)
+		if button ~= "LeftButton" or not WC.Mouse() or nav:Top().place.kind ~= "map" then return end
+		local hits = MP.hits(MP.point())
+		if #hits == 1 and nav:Top().cursor == hits[1].id then UI.push(P.thing(hits[1].id)) end
+	end)
+	UI.mini:SetScript("OnMouseUp", function(self, button)
+		if not WC.Mouse() or nav:Top().place.kind ~= "map" then return end
+		if button == "RightButton" then return UI.showMore(self, UI.more()) end
 		if button ~= "LeftButton" then return end
 		local down, ent = MP.down, MP.ent
 		MP.down, MP.x = nil, nil
@@ -2958,15 +2948,10 @@ do
 	p.pad = {
 
 		move = function(dx, dy) UI.move(dx, dy) end,
-		triangle = function() UI.triangle() end,
-		-- R3: the chosen creature's heat map on or off
-		stick = function() if E.heatKey then UI.toggleHeat() end end,
+		menu = UI.padMenu,
 		cross = function() UI.cross() end,
 		-- a row that is the player's press (it.secure): cross clicks the page's secure button
-		crossButton = function()
-			local it = nav:Top().place.kind ~= "map" and UI.items[UI.stops[UI.padStop()] or 0]
-			return not WC.Mouse() and it and it.secure and UI.armPress(it.secure) or nil
-		end,
+		crossButton = function() return padMacro() and "WCBookPress" end,
 		square = GD.toggle,
 		squareLabel = function()
 			if not WC.Mouse() then return GD.label() end
@@ -2980,8 +2965,6 @@ do
 			if nav:Top().place.kind == "map" then
 				if UI.mapChosen then out[1] = { "PAD1", nameOf(UI.mapChosen.e) } end
 				out[#out + 1] = { "PAD2", M.name(nav:Under().place) }
-				out[#out + 1] = { "PAD4", "Unwalked" }
-				if E.heatKey then out[#out + 1] = { "PADRSTICK", UI.heat and "Heat off" or "Heat" } end
 				return out
 			end
 			if nav:Top().place.kind == "chart" then
@@ -2989,7 +2972,6 @@ do
 				if MK.visit and not MK.visit.wait then out[#out+1] = { "PAD1", "Refresh" } end
 				out[#out+1] = { "DIRPADHORIZONTAL", "Time" }
 				out[#out+1] = { "DIRPADVERTICAL", nav:Top().place.house or MK.house() or "House" }
-				out[#out+1] = { "PAD4", ("Range: %s"):format(UI.CHART_RANGES[nav:Top().range or 3][2]) }
 				return out
 			end
 			local it = UI.items[UI.stops[UI.padStop()] or 0]
@@ -3003,8 +2985,6 @@ do
 			out[#out + 1] = { "PAD2", (clears and "Clear") or under and M.name(under.place) or (FX.asked() and "Clear") or "Close" }
 			if UI.model and UI.model.chips then out[#out + 1] = { "DIRPADHORIZONTAL", "Kind" }
 			elseif UI.previewChartable then out[#out + 1] = { "DIRPADHORIZONTAL", UI.previewMap and "Prices" or "Map" } end
-			if nav:Top().place.kind ~= "home" then out[#out + 1] = { "PAD4", "Map" } end
-			if E.heatKey and UI.mini:IsShown() then out[#out + 1] = { "PADRSTICK", UI.heat and "Heat off" or "Heat" } end
 			return out
 		end,
 	}

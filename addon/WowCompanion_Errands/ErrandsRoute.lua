@@ -2,7 +2,7 @@
 -- Errands are used with the window closed: the arrow carries the stop and its next step. The tab is
 -- where a plan is read before setting out and checked off: an itinerary. Its front is the plans
 -- (FOLLOWING, the one the arrow follows; WAITING, the other plans; STANDING, errands with no plan),
--- each saying its stops done of all and where the next one is; square follows a plan. A plan is its
+-- each saying its stops done of all and where the next one is; Guide me follows the next stop. A plan is its
 -- stops down a vine, a joint and a number at each (ticked when done, the stop headed to lit), its
 -- steps under each (a tick when done, an open ring while not), always open; beside them the route:
 -- the stops on the chosen stop's map, a joint at each, the legs between them, the player's arrow. Every
@@ -10,7 +10,7 @@
 -- name and progress, its state's words in their tone and its distance, in fixed columns. An errand is
 -- always a stop and never dim, done or waiting too (the player, 2026-12-09: "you always want to be able
 -- to select it to manage it"): only its verb greys (cross, the press, with its one word why not), while
--- square (Guide here, WC.Errands.Aim) and its menu stay live. Selecting an errand is what reads the
+-- square (Guide me, WC.Errands.Aim) and its menu stay live. Selecting an errand is what reads the
 -- house for it (WC.Errands.Select). Places on the tab's stack (WC.ToolPage): the trail says where and
 -- circle says where it goes.
 -- The route's map art is Harvest_Checklist's MapArt when it is loaded (OptionalDeps).
@@ -61,19 +61,13 @@ local function stopsOf(plan)
 	return stops
 end
 local function headedTo(stops, plan)
-	local cur = plan and E.CurrentStep and E.CurrentStep(plan)
+	local cur = plan and E.CurrentStep(plan)
 	if cur then
 		for _, s in ipairs(stops) do
 			for _, e in ipairs(s.steps) do if e == cur then return s end end
 		end
 	end
 	for _, s in ipairs(stops) do if not s.done then return s end end
-end
-local function nextDestination(plan)
-	if E.CurrentStep then return E.CurrentStep(plan, true) end
-	for _, e in ipairs(E.Plan(plan)) do
-		if not e.doneAt and E.Where(e) then return e end
-	end
 end
 -- A plan is not an errand: only an individual row offers removal. The tracker is the page's (its
 -- header button with the mouse, the page's verbs; in the controller's menu of every row).
@@ -82,14 +76,11 @@ local function trackerVerb()
 	return { label = hidden and "Show tracker" or "Hide tracker", run = function() E.SetTracker(hidden) end }
 end
 local function menu(e)
-	local hidden = E.TrackerHidden()
-	local actions = { { hidden and "Show the tracker" or "Hide the tracker", function() E.SetTracker(hidden) end, page = true } }
 	if e and not e.doneAt then
-		actions[#actions + 1] = { "Remove errand", function()
+		return { { "Remove errand", function()
 			if E.Get(e.id) == e and not e.doneAt then E.Remove(e.id) end
-		end, hold = WC.HOLD }
+		end, hold = WC.HOLD } }
 	end
-	return actions
 end
 
 -- a step's words: the errand's own text (an agent's words, never an ID of ours)
@@ -100,12 +91,11 @@ end
 -- An errand's row: a thing, always a stop, its state as WC.Errands.State says it (distance: its fixed
 -- column's words). Cross is its verb, greyed with its word when it cannot act; square guides there.
 local function stateRow(row, e, distance)
-	row.thing = true
 	local st = E.State(e)
 	row.state = { words = st.words, tone = st.tone, count = st.count, away = distance }
 	row.wait, row.cant = st.wait, st.cant
 	row.press = st.press or (st.cant and { words = st.verb }) or nil
-	if not e.doneAt and E.Where(e) then row.square = { words = "Guide here", fn = function() E.Aim(e) end } end
+	if not e.doneAt and E.Where(e) then row.square = { words = "Guide me", fn = function() E.Aim(e) end } end
 end
 -- an errand's state in the panel: its words in their tone, how far along
 local function stateLines(lines, e)
@@ -227,17 +217,7 @@ local function planPlace(plan)
 		local cur = E.CurrentStep(plan)
 		if cur then t.chosen = "step:" .. cur.id end
 	end
-	-- the mouse's page verbs: follow this plan, and the tracker
-	function place.verbs()
-		local dest = E.Following() ~= plan and nextDestination(plan)
-		local out = {}
-		if dest then out[1] = { label = "Follow plan", run = function()
-			local e = nextDestination(plan)
-			if e then E.Aim(e) end
-		end } end
-		out[#out + 1] = trackerVerb()
-		return out
-	end
+	function place.verbs() return { trackerVerb() } end
 	function place.head() return stopsDone(stopsOf(plan)) end
 	function place.items()
 		local stops = stopsOf(plan)
@@ -246,7 +226,7 @@ local function planPlace(plan)
 		for _, s in ipairs(stops) do
 			for i, e in ipairs(s.steps) do
 				-- a step unboxed: a tick when done, an open ring while not, both in the joints' bronze
-				local row = { key = "step:" .. e.id, name = stepName(e), e = e, stop = s, menu = menu(e),
+				local row = { kind = "thing", key = "step:" .. e.id, name = stepName(e), e = e, stop = s, menu = menu(e),
 					icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14,
 					tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 } }
 				if i == 1 then
@@ -350,10 +330,10 @@ function front.items()
 			states[i] = s.done and "done" or s == to and "next" or false
 			if s.done then done = done + 1 end
 		end
-		return { key = "plan:" .. plan, name = plan, right = ("%d of %d"):format(done, #stops), plan = plan,
+		return { kind = "thing", key = "plan:" .. plan, name = plan, right = ("%d of %d"):format(done, #stops), plan = plan,
 			slab = { stops = states, next = to and (to.name or "A stop") or "Done", away = to and away(to.steps[1]) or "" },
-			go = planPlace(plan), menu = menu(), square = plan ~= fol and nextDestination(plan) and { words = "Follow", fn = function()
-				local e = nextDestination(plan)
+			go = planPlace(plan), square = E.CurrentStep(plan, true) and { words = "Guide me", fn = function()
+				local e = E.CurrentStep(plan, true)
 				if e then E.Aim(e) end
 			end } or nil }
 	end
@@ -370,7 +350,7 @@ function front.items()
 	-- WAITING's label belongs to the first waiting plan, under the one followed
 	for _, e in ipairs(E.List()) do
 		if not e.plan then
-			local row = { key = "errand:" .. e.id, name = stepName(e), e = e, menu = menu(e) }
+			local row = { kind = "thing", key = "errand:" .. e.id, name = stepName(e), e = e, menu = menu(e) }
 			if first.standing then row.label, first.standing = "STANDING", false end
 			stateRow(row, e, away(e))
 			out[#out + 1] = row

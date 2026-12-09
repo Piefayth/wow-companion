@@ -78,6 +78,9 @@ local page = CreateFrame("Frame")
 page.shown = false
 page.host = { head = CreateFrame("Frame", nil, page) }
 TABS[1].build(page)
+function BOOK_VERB(page, name)
+	for _, entry in ipairs(page.pad.menu() or {}) do if entry[1] == name then return entry[2] end end
+end
 BUILT = true
 local UI, nav, M = C.BookUI, C.BookNav, C.BookM
 -- the page at the default window's size
@@ -658,7 +661,7 @@ do
 	if worst > 8 then wrong("%s: a thing's page took %.1f ms to open", TAG, worst) end
 end
 -- The Map: pushed from Nearby (the fog over its unwalked cells, its things pins), stepped between
--- things with the d-pad and eased each time, then triangle to the nearest unwalked ground: each
+-- things with the d-pad and eased each time, then Unwalked for the nearest unwalked ground: each
 -- press's work, and the ease's frames, under 8 ms
 do
 	C.BookMode(modeOf["nearby:all"])
@@ -666,7 +669,7 @@ do
 	settle()
 	EASE_MS = 0
 	local t = CLOCK()
-	page.pad.triangle()
+	assert(BOOK_VERB(page, "Map"))()
 	local pushed = (CLOCK() - t) * 1000
 	local worst = 0
 	for _, d in ipairs({ { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 }, { 1, 0 }, { 1, 0 } }) do
@@ -679,7 +682,7 @@ do
 		end
 	end
 	local t3 = CLOCK()
-	page.pad.triangle()
+	assert(BOOK_VERB(page, "Unwalked"))()
 	local unwalked = (CLOCK() - t3) * 1000
 	say("  the Map: pushed in %.1f ms (%d things), a step at most %.1f ms, the nearest unwalked %.1f ms, the ease's frames at most %.2f ms",
 		pushed, #(UI.mapSet or {}), worst, unwalked, EASE_MS or 0)
