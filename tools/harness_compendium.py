@@ -225,7 +225,6 @@ C_Texture = { GetAtlasInfo = function() return nil end }
 -- STICKS, while set: { { x, y } left, { x, y } right }
 C_GamePad = { GetActiveDeviceID = function() return 0 end, GetDeviceMappedState = function() return STICKS and { sticks = STICKS } end,
 	StickIndexToConfigName = function(i) return i == 0 and "Movement" or "Camera" end }
-C_MapExplorationInfo = { GetExploredMapTextures = function() return {} end }
 local LAYER = { { layerWidth = 1002, layerHeight = 668, tileWidth = 256, tileHeight = 256, minScale = 1, maxScale = 1 } }
 -- MAP a zone, its parent a continent, and a child zone of MAP's
 C_Map = {
@@ -238,6 +237,8 @@ C_Map = {
 	end,
 	GetMapArtLayers = function(map) if map == MAP or map == CHILD or map == PARENT then return LAYER end end,
 	GetMapArtLayerTextures = function() return {} end,
+	-- Durotar's art: its overlays are the client's (MapOverlays.lua), drawn with nothing explored
+	GetMapArtID = function(map) if map == MAP or map == CHILD then return 2169 end end,
 	GetPlayerMapPosition = function(map) if map == MAP then return { x = 0.4, y = 0.6 } end end,
 	GetBestMapForUnit = function() return MAP end,
 	-- with WEST set (the planted world), MAP's ground west of it the game puts on NEIGHBOUR
@@ -369,7 +370,7 @@ local function wrap(name, fn)
 		return unpack(r, 1, n)
 	end
 end
-for _, ns in ipairs({ "C_Map", "C_Item", "C_QuestLog", "C_Spell", "C_CurrencyInfo", "C_TooltipInfo", "C_MapExplorationInfo",
+for _, ns in ipairs({ "C_Map", "C_Item", "C_QuestLog", "C_Spell", "C_CurrencyInfo", "C_TooltipInfo",
 	"C_CVar", "C_Texture", "C_GamePad", "C_TaxiMap", "C_AreaPoiInfo" }) do
 	for k, fn in pairs(_G[ns]) do
 		if type(fn) == "function" then _G[ns][k] = wrap(ns .. "." .. k, fn) end
@@ -384,7 +385,7 @@ HIDEABLE = ["C_TooltipInfo.GetHyperlink", "C_Item.GetItemInfo", "C_Item.GetItemN
             "C_QuestLog.ReadyForTurnIn", "C_QuestLog.IsOnQuest", "C_Spell.GetSpellName", "C_Spell.GetSpellTexture",
             "C_CurrencyInfo.GetCoinTextureString", "C_Map.GetPlayerMapPosition", "C_Map.GetMapInfoAtPosition",
             "C_Map.GetMapRectOnMap", "C_Map.GetWorldPosFromMapPos", "C_Map.GetMapChildrenInfo",
-            "C_Map.GetMapHighlightInfoAtPosition", "C_Map.GetMapArtLayerTextures", "C_MapExplorationInfo.GetExploredMapTextures",
+            "C_Map.GetMapHighlightInfoAtPosition", "C_Map.GetMapArtLayerTextures", "C_Map.GetMapArtID",
             "C_CVar.GetCVar", "C_Texture.GetAtlasInfo", "C_TaxiMap.GetTaxiNodesForMap", "C_AreaPoiInfo.GetAreaPOIInfo", "C_GamePad.GetDeviceMappedState", "UnitClass", "UnitFactionGroup",
             "GetPlayerFacing"]
 TIP_SHAPES = ["whole", "one", "empty", "bare"]

@@ -19,6 +19,7 @@ Places.lua
 Creatures.lua
 Book.lua
 Find.lua
+MapOverlays.lua
 MapArt.lua
 BookFind.lua
 BookMarket.lua

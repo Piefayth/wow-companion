@@ -144,21 +144,9 @@ function R.ArtTiles(map, layer)
 	for i = 1, #files do out[i] = known(files[i]) end
 	return out
 end
--- the explored overlays of map: { textureWidth, textureHeight, offsetX, offsetY, onTop, files }
--- (those shown only by the mouse left out)
-function R.Explored(map)
-	local out = {}
-	for _, o in ipairs(tab((ask(C_MapExplorationInfo.GetExploredMapTextures, map))) or {}) do
-		o = tab(o)
-		local w, h, x, y = o and num(o.textureWidth), o and num(o.textureHeight), o and num(o.offsetX), o and num(o.offsetY)
-		if w and h and x and y and not bool(o.isShownByMouseOver) then
-			local files = {}
-			for i, f in ipairs(tab(o.fileDataIDs) or {}) do files[i] = known(f) end
-			out[#out + 1] = { textureWidth = w, textureHeight = h, offsetX = x, offsetY = y, onTop = bool(o.isDrawOnTopLayer), files = files }
-		end
-	end
-	return out
-end
+-- the art map draws (C_Map.GetMapArtID: a phased version of a map draws another), nil when hidden;
+-- its overlays are the client's tables' (MapOverlays.lua)
+function R.MapArtID(map) return num((ask(C_Map.GetMapArtID, map))) end
 -- Blizzard's highlight art of the zone at x, y of map: file, atlas, px, py, tx, ty, cx, cy
 -- (nil when none or any part hidden)
 function R.Highlight(map, x, y)
