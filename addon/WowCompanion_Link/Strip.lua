@@ -8,8 +8,8 @@
 --   cell 5 on: the bytes, 3 per cell, zero padded
 -- Cells fill left to right along the bottom row, then rows upward.
 --   WowCompanion_Strip.Send(text, seconds)   a payload (a data read), queued
---   WowCompanion_Strip.Command(words, done)  a command for the companion, queued;
---                                            done(read) once it is read or gives way
+--   WowCompanion_Strip.Command(words, done)  a command for the companion, queued, none while it
+--                                            is not heard; done(read) once read or given up
 WowCompanion_Strip = WowCompanion_Strip or {}
 WC.Strip = WowCompanion_Strip
 do
@@ -112,10 +112,15 @@ do
 
 	-- A command for the companion: "WCCMD <nonce> <words>" (src/requests.rs). A
 	-- fresh nonce for every draw gets a repeated command past the companion's
-	-- same-strip dedupe; one it never reads (no companion) gives way after
-	-- COMMAND_SECONDS. done(read), when given, is told which.
+	-- same-strip dedupe; one it never reads gives way after COMMAND_SECONDS.
+	-- done(read), when given, is told which. None is drawn while the companion is
+	-- not heard (WC.Link.Unheard): done(false) at once.
 	local COMMAND_SECONDS = 2.5
 	function WowCompanion_Strip.Command(words, done)
+		if WC.Link.Unheard() then
+			if done then done(false) end
+			return
+		end
 		local nonce = ("%d%04d"):format(time(), math.random(0, 9999))
 		enqueue(("WCCMD %s %s"):format(nonce, words), nonce, COMMAND_SECONDS, done)
 	end

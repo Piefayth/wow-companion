@@ -49,7 +49,7 @@ local function getModel()
 	model = WC.JobsModel.new({
 		now = nowMs,
 		wall = wallMs,
-		heard = WowCompanion_IsUp,
+		heard = function() return not WC.Link.Unheard() end,
 		command = command,
 		audit = audit,
 		store = WowCompanionAgentDB.jobModel,
@@ -67,8 +67,6 @@ end
 local RANK_LIVE = { hearing = true, queued = true, running = true }
 local refresh
 WC.Jobs = WC.Jobs or {}
--- what a live job reads while the companion is not heard (JobsModel's `away`)
-WC.Jobs.AWAY = "companion not heard from"
 -- the companion heard again, or lost: every live line redrawn (Link's Status.lua)
 WC.Module("Jobs"):On("COMPANION_HEARD", function() if model then model:changed() end end)
 
@@ -90,7 +88,7 @@ local function icon(parent, kind, tip, onClick)
 	b:GetDisabledTexture():SetAlpha(0.4)
 	b:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip:SetText(self:IsEnabled() and tip or WC.Jobs.AWAY)
+		GameTooltip:SetText(self:IsEnabled() and tip or WC.Link.UNHEARD)
 		GameTooltip:Show()
 	end)
 	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -247,7 +245,7 @@ refresh = function()
 	if entry then
 		local text
 		if entry.away then
-			text = GREY .. WC.Jobs.AWAY .. "|r"
+			text = GREY .. WC.Link.UNHEARD .. "|r"
 		else
 			local doing = tostring(entry.text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
 			-- a compaction holds the run up until it ends (Agent.lua's context)

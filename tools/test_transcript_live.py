@@ -9,7 +9,8 @@ wrapped onto a second and ran over the waiting lines under it.
 Then JobsModel.lua and Jobs.lua draw a running job as the companion's heartbeat comes and goes (the
 player, 2026-12-09: after the PC crashed, a dead conversation went on showing its progress in game):
 not heard, its line says so with no seconds or progress and its Cancel is greyed; heard, its progress
-shows and Cancel works; a job that ends while it is not heard shows its end.
+shows and Cancel works; a job that ends while it is not heard shows its end. And Link's Strip.lua
+draws a command for the companion only while it is heard, telling the caller at once otherwise.
 """
 import os
 import re
@@ -17,7 +18,9 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
-from test_window_frames import AGENT, CORE, GAME  # noqa: E402
+from test_window_frames import AGENT, CORE, GAME, ROOT  # noqa: E402
+
+LINK = os.path.join(ROOT, "addon", "WowCompanion_Link")
 
 WRAPPING = GAME.replace(
     "GetStringHeight = function() return 12 end,",
@@ -45,16 +48,22 @@ return ("%d then %d high, %s"):format(placed, live.line.fs:GetStringHeight(), t.
 # what Jobs.lua reads of the rest of the addon and the game, stood in
 JOBS_GAME = r"""
 HEARD = false
-WowCompanion_IsUp = function() return HEARD end
 WowCompanion_ViewSlot = function() return "" end
 WowCompanionAgentDB = {}
 GetTime = function() return 100 end
 UIParent = CreateFrame("Frame")
 CANCEL = "Cancel"
 WC.Safely = function(_, fn, ...) return fn(...) end
-WC.Perf = { Call = function(_, fn, ...) return fn(...) end, Wrap = function(_, fn) return fn end }
+-- every strip drawn, by its words
+DRAWN = {}
+WC.Perf = { Call = function(name, fn, text, ...)
+	if name == "Link strip draw" then DRAWN[#DRAWN + 1] = text return true end
+	return fn(text, ...)
+end, Wrap = function(_, fn) return fn end }
+C_Timer.NewTimer = function() return { Cancel = function() end } end
 WC.Send = function() end
-WC.Link = { Audit = function() end }
+WC.Link = { Audit = function() end, Handle = function() end, UNHEARD = "companion not heard from",
+	Unheard = function() return not HEARD and "companion not heard from" or nil end }
 WC.Conversations = { Wire = function(k) return k end }
 -- every button Jobs.lua makes, to find the X on the running job's line
 BUTTONS = {}
@@ -99,6 +108,17 @@ look("unheard")
 local live = t.live
 WC.Jobs.Apply({ kind = "stopped", slot = "", job = JOB, state = "failed" })
 said[#said + 1] = "ended unheard: " .. live.line.fs:GetText()
+-- a command only the companion reads is drawn only while it is heard (Strip.lua)
+local function command()
+	local told
+	WowCompanion_Strip.Command("compact main", function(read) told = read end)
+	local drawn = DRAWN[#DRAWN] and DRAWN[#DRAWN]:match("^WCCMD %d+ (.*)$")
+	DRAWN = {}
+	return ("drawn %s, told %s"):format(tostring(drawn), tostring(told))
+end
+said[#said + 1] = "command unheard: " .. command()
+HEARD = true
+said[#said + 1] = "command heard: " .. command()
 return table.concat(said, "\n")
 """
 
@@ -107,6 +127,8 @@ HEARTBEAT_WANT = "\n".join([
     "heard: 30s  reading the bags, cancel on",
     "unheard: |cff9d9d9dcompanion not heard from|r, cancel greyed",
     "ended unheard: |cffff7777failed|r",
+    "command unheard: drawn nil, told false",
+    "command heard: drawn compact main, told nil",
 ])
 
 
@@ -138,6 +160,7 @@ def main():
         print("FAIL the work entry's line, as its doing grows: %r, wanted %r" % (got, want))
         failed += 1
     jobs = [JOBS_GAME] + [open(os.path.join(AGENT, name), encoding="utf-8").read() for name in ("JobsModel.lua", "Jobs.lua")]
+    jobs.insert(1, open(os.path.join(LINK, "Strip.lua"), encoding="utf-8").read())
     got = window(jobs).execute(HEARTBEAT)
     if got != HEARTBEAT_WANT:
         print("FAIL a running job as the heartbeat comes and goes:\n%s\nwanted:\n%s" % (got, HEARTBEAT_WANT))

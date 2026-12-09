@@ -122,7 +122,7 @@ renderPending = function()
 		if heard then
 			line = row(slot, "9ad5ff", ("hearing %ds"):format(WC.Jobs.Age(heard.since)), running and running.text)
 		elseif running and running.away then
-			line = row(slot, "9d9d9d", "waiting", WC.Jobs.AWAY)
+			line = row(slot, "9d9d9d", "waiting", WC.Link.UNHEARD)
 		elseif running then
 			line = row(slot, "ffd100", ("working %ds"):format(WC.Jobs.Age(running.since)), running.text .. dots)
 		elseif done then

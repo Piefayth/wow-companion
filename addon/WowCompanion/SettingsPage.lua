@@ -14,7 +14,9 @@
 --                                section (its name in the names well), label and text
 --                                (its note; each a string or a function giving it), order (lower
 --                                first; a section goes where its first row does),
---                                and by kind:
+--                                off() (optional: why it cannot be changed now, nil when
+--                                it can; meanwhile the row is greyed, takes no change, and
+--                                its note leads with why), and by kind:
 --                                options()/get()/set(name);
 --                                min, max, steps, get()/set(value), format(value);
 --                                button (its text, or a function giving it), onClick();
@@ -113,7 +115,8 @@ local function describe(row)
 	WC.Send("SETTINGS_WHERE", row and (row.section or "General"))
 	if row and row.text then
 		bandName:SetText(textOf(row.label))
-		bandText:SetText(textOf(row.text))
+		local why = row.off and row.off()
+		bandText:SetText(why and (WC.Style.BAD .. why .. "|r  " .. textOf(row.text)) or textOf(row.text))
 	else
 		bandName:SetText("")
 		bandText:SetText("")
@@ -214,6 +217,11 @@ local function settingRow(row, step, prompt)
 	local function name() fs:SetText(textOf(row.label)) end
 	name()
 	if type(row.label) == "function" then refreshers[#refreshers + 1] = name end
+	if row.off then
+		local function grey() r:SetAlpha(row.off() and 0.5 or 1) end
+		grey()
+		refreshers[#refreshers + 1] = grey
+	end
 	r:SetScript("OnEnter", function() describe(row) end)
 	r.OnRowFocus = function() describe(row) end
 	WC.SetCursorAnchor(r, LABEL_X - 4)
@@ -369,6 +377,11 @@ local function slider(row)
 		more:SetEnabled(v < row.max)
 	end
 	s:RegisterCallback(MinimalSliderWithSteppersMixin.Event.OnValueChanged, function(_, v)
+		-- an off row's value stays where it is
+		if row.off and row.off() then
+			if v ~= row.get() then s:SetValue(row.get()) end
+			return
+		end
 		row.set(v)
 		paint(v)
 	end, s)
@@ -689,6 +702,13 @@ page:SetScript("OnUpdate", function(_, elapsed)
 end)
 
 function Page.Add(row)
+	-- a row that is off takes no change: every way of changing it goes through these
+	if row.off then
+		for _, verb in ipairs({ "set", "onClick" }) do
+			local fn = row[verb]
+			if fn then row[verb] = function(...) if not row.off() then return fn(...) end end end
+		end
+	end
 	rows[#rows + 1] = { row = row }
 	if page:IsShown() then layout() end
 end

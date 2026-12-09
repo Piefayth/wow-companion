@@ -28,9 +28,15 @@ function WC.Conversations.Label(slot)
 end
 
 -- `name` for `slot`, through the companion; "" gives back the default. Its next
--- status carries it (COMPANION_STATUS on the bus), or why not (said here).
+-- status carries it (COMPANION_STATUS on the bus), or why not (said here), as
+-- does a command it never read.
 function WC.Conversations.Rename(slot, name)
-	WowCompanion_Strip.Command(("set name_%s %s"):format(WC.Conversations.Wire(slot), strtrim(tostring(name or ""))))
+	WowCompanion_Strip.Command(("set name_%s %s"):format(WC.Conversations.Wire(slot), strtrim(tostring(name or ""))),
+		function(read)
+			if read then return end
+			WC.Say(("%s: not renamed, %s"):format(WC.Conversations.Label(slot),
+				WC.Link.Unheard() or "the companion did not read it"))
+		end)
 end
 
 WC.Module("Conversations"):On("COMPANION_STATUS", function(inbox)
