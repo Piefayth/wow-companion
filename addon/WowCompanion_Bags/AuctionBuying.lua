@@ -1081,12 +1081,12 @@ end
 -- Only the controller drills into a separate bid or gear-version page.
 local function buyPlace(id)
 	local n = 1
-	local variant, orders, quantityText, commodityAction
+	local variant, orders, quantityText
 	local since = time() -- the page's own purchases are those from its opening on
 	local place = { id = "buy:" .. id, title = itemName(id), closed = function() return not open() end,
 		enter = function()
 			since = time()
-			variant, orders, quantityText, commodityAction = nil, {}, nil, nil
+			variant, orders, quantityText = nil, {}, nil
 			remember(id)
 			ask(id)
 		end,
@@ -1149,9 +1149,7 @@ local function buyPlace(id)
 		return orders[a.auctionID]
 	end
 	local function commodityOrder(l, book, got)
-		local mouse = WC.Mouse()
-		local units = mouse and quantityText and quantityText:match("^%d+$") and tonumber(quantityText)
-			or ((not mouse or not quantityText) and n)
+		local units = quantityText and quantityText:match("^%d+$") and tonumber(quantityText) or (not quantityText and n)
 		if not book then l, got = live(id), bought() end
 		if got then return nil, "Bought " .. WC.Style.Count(got.units or 1) .. " for " .. money(got.total) end
 		if not open() then return nil, "Not here" end
@@ -1167,7 +1165,6 @@ local function buyPlace(id)
 		total = quote or total
 		local ok, why = T().CanBuy(id, units, total)
 		if not ok then return nil, why end
-		if mouse and not T().Ready() then return nil, "Auction house busy" end
 		return table.concat({house(), id, units, total, quote and "quote" or "book"}, "|"),
 			nil, units, total
 	end
@@ -1428,7 +1425,6 @@ local function buyPlace(id)
 			return rows
 		end
 		-- a commodity: how many, and the buy
-		if not WC.Mouse() then quantityText = nil end
 		local rungs = l and l.rows or B.FromScan(scan and scan.items[id])
 		local up, total, reach = WC.ReadModel.CommodityOrder(rungs, n)
 		local current = l and not keptOnly and not T().FailedItem(id)
@@ -1440,18 +1436,16 @@ local function buyPlace(id)
 			quantityText = nil
 		end
 		local function typeIt()
-			WC.ToolType(tool, "units", WC.Mouse() and (quantityText or tostring(n)) or "", function(text)
-				local to = tonumber(text)
-				if WC.Mouse() then
-					if mine and mine.state ~= "sent" and text ~= (quantityText or tostring(n)) then T().CancelPurchase("changed") end
-					quantityText = text
-					if text:match("^%d+$") and to and to >= 1 and (not current or to <= up) then n = to end
-				elseif to and to >= 1 then set(to) end
+			WC.ToolType(tool, "units", quantityText or tostring(n), function(text)
+				if mine and mine.state ~= "sent" and text ~= (quantityText or tostring(n)) then T().CancelPurchase("changed") end
+				quantityText = text
+				local to = text:match("^%d+$") and tonumber(text)
+				if to and to >= 1 and (not current or to <= up) then n = to end
 			end, function(row) return row.number end)
 		end
 		local rows = {}
 		rows[1] = { kind = "field", key = "units", name = "Quantity", detail = available,
-			number = { text = WC.Mouse() and quantityText or WC.Style.Count(n), onClick = canType() and typeIt or nil,
+			number = { text = quantityText or WC.Style.Count(n), onClick = canType() and typeIt or nil,
 				onWheel = function(dir)
 					set(n + dir)
 					tool:Draw()
@@ -1477,24 +1471,18 @@ local function buyPlace(id)
 		local function commit()
 			if token and T().Ready() and commodityOrder() == token then T().Buy(id, units, nil, nil, true, sum) end
 		end
-		if not got and not WC.Mouse() then
-			buy.press = { words = "Buy", secure = true, hold = WC.HOLD, expect = token, ready = T().Ready, fn = commit }
+		buy.name = sum and ("Buy %s for %s"):format(WC.Style.Count(units), money(sum)) or "Buy"
+		if not got then
+			buy.press = { words = buy.name, secure = true, hold = WC.HOLD, expect = token, ready = T().Ready, fn = commit }
 			buy.cant = why
 		end
-		if WC.Mouse() then
-			local right = got and buy.right or (mine and buy.right) or (sum and money(sum)) or why
-			local detail = (quoted and ("%d s quote"):format(C_AuctionHouse.GetQuoteDurationRemaining()))
-				or (units and WC.Style.Count(units) .. " units")
-			rows[2] = { key = "total", name = "Order total", right = right, detail = detail, wait = buy.wait, landed = buy.landed }
-			commodityAction = { label = sum and ("Buy %s for %s"):format(WC.Style.Count(units), money(sum)) or "Buy", secure = true, token = token, disabled = why, run = commit }
-		else rows[2] = buy end
+		rows[2] = buy
 		place.rungs, place.reach = rungs, reach
 		return rows
 	end
 	place.panel = function(tool, item)
 		local a = WC.Mouse() and item and (item.listing or item.bidding)
 		if a and a.auctionID and not a.mine then return orderOf(a)(tool) end
-		if WC.Mouse() and place.rungs then tool:Verbs({ commodityAction }, nil) end
 		local quote = live(id)
 		local lines, reads = {}, history(house(), id)
 		if not T().LookingItem(id) and not T().FailedItem(id) then WC.ChartQuote(reads, quote, house(), id) end

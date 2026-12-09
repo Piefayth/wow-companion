@@ -3269,11 +3269,13 @@ end
 LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
 tool:Home()
 tool:Push(WC.AuctionBuying.BuyPlace(4234))
-out.buy_clicks = clickEvery()
+local beforeBuy = #PRESSED
+click("units")
+out.buy_clicks = #PRESSED - beforeBuy
 tool:Draw()
 n0 = #PRESSED
-local order = verb(tool.verbs and tool.verbs[1] and tool.verbs[1].label or "?")
-assert(order, "no commodity order: " .. verbs())
+local order = assert(tool.list:RowOf("buy"))
+assert(order.entry.name == "Buy 1 for 179c" and order.surface and #tool.verbs == 0)
 fire(order, "OnMouseDown"); fire(order, "OnLeave"); fire(order, "OnClick")
 out.buy_dragged = #PRESSED - n0
 act(order)
@@ -3732,7 +3734,7 @@ def main():
     want("drag-off a listing's Buy spends nothing", mo["gear_dragged"], 0)
     want("clicking the selected listing's Buy buys that auction", mo["gear_bought"], "listing 502 110")
     want("with the mouse, a listing of yours remains readable", mo["mine_inert"], "false true")
-    want("with the mouse, no click on a Buy page buys", mo["buy_clicks"], 0)
+    want("editing the commodity quantity spends nothing", mo["buy_clicks"], 0)
     want("drag-off the commodity Buy spends nothing", mo["buy_dragged"], 0)
     want("clicking the named commodity Buy asks the house", (mo["buy_bought"] or "")[:9], "price 423")
     want("mouse stays in the errand queue", mo["errand_review"], "errands")
@@ -3772,12 +3774,12 @@ def main():
     want("a typed quantity", o["qty_typed"], "32")
     want("the ladder beside the rows", o["ladder_shown"], "true,true,true")
     want("Buy says the sum for 32 (179 x12 and 185 x20)", o["buy_sum"], "5848c")
-    want("cross on Buy says Buy", o["price_words"], "Buy")
+    want("cross names the order", o["price_words"], "Buy 32 for 5848c")
     want("Buy is held", o["price_button"], "WCToolHoldCounter")
     want("a tap on Buy buys nothing", o["price_tapped"], 0)
     want("the press asks the house for 32 with the sum shown", o["pressed_price"], "price 4234 32 5848")
     want("the house asked more: its sum and the seconds it is held", o["held_right"], "12 s   5920c")
-    want("held: cross still buys, held", (o["buy_words"], o["quoted_button"]), ("Buy", "WCToolHoldCounter"))
+    want("held: cross still buys, held", (o["buy_words"], o["quoted_button"]), ("Buy 32 for 5920c", "WCToolHoldCounter"))
     want("sent: the row says so, no press", (o["sent_right"], o["sent_button"]), ("Buying", None))
     want("bought: the row says so, no press", (o["bought_right"], o["bought_button"]), ("Bought 32   5920c", None))
     want("short of gold: the Buy row dim, no press", (o["poor_dim"], o["poor_button"]), (True, None))

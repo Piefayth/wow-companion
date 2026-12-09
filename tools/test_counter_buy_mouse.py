@@ -71,29 +71,34 @@ def main():
         mybid(t,"Outbid"); assert(D[1].text=="Outbid"); local same=action("Buy for"); LOOK.rows[1].each=201; same.run(); assert(not CALL)
         LOOK={id=4234,commodity=true,rows={{each=20,units=4},{each=20,units=1,mine=true}}}
         local stack=X.BuyPlace(4234)
-        t.Verbs=function(_,v) ACT=v[1] end
         t.ShowChart=function() end; t.Lines=function() end; t.LinesFit=function() return 10 end; t.chart={Plot=function() end}
-        local function draw() local rows=stack.items(t); stack.panel(t); return rows end
+        local function draw()
+            local rows=stack.items(t)
+            stack.panel(t)
+            ACT=rows[2]
+            assert(ACT.kind=="command" and ACT.key=="buy" and ACT.press and ACT.press.words==ACT.name)
+            return rows
+        end
         local rows=draw()
-        assert(rows[1].detail=="4 available" and ACT.label=="Buy 1 for 20c")
+        assert(rows[1].detail=="4 available" and ACT.name=="Buy 1 for 20c")
         WC.ToolType=function(_,_,_,fn) fn("3") end
         rows[1].number.onClick(); rows=draw(); assert(not CALL,"typing bought something")
-        assert(rows[1].number and ACT.label=="Buy 3 for 60c")
+        assert(rows[1].number and ACT.name=="Buy 3 for 60c")
         local stock = LOOK
         LOOK=nil; rows=draw()
-        assert(ACT.disabled and rows[1].detail=="Checking stock" and rows[1].number.text=="3")
-        local blocked=ACT; blocked.run(); assert(not CALL)
+        assert(ACT.cant and rows[1].detail=="Checking stock" and rows[1].number.text=="3")
+        local blocked=ACT; blocked.press.fn(); assert(not CALL)
         LOOK,FAILED=stock,{[4234]={why="no answer"}}; rows=draw()
-        assert(ACT.disabled and rows[1].detail=="Read failed" and rows[1].number.text=="3")
+        assert(ACT.cant and rows[1].detail=="Read failed" and rows[1].number.text=="3")
         LOOK,FAILED=stock,nil; rows=draw()
         local old=ACT
-        LOOK.rows[1].units=2; old.run(); assert(not CALL,"silently bought partial quantity")
-        LOOK.rows[1].units=4; LOOK.rows[1].each=21; old.run(); assert(not CALL,"changed quote accepted")
-        draw(); ACT.run(); assert(CALL[1]=="commodity" and CALL[2]==4234 and CALL[3]==3 and CALL[4]==63)
+        LOOK.rows[1].units=2; old.press.fn(); assert(not CALL,"silently bought partial quantity")
+        LOOK.rows[1].units=4; LOOK.rows[1].each=21; old.press.fn(); assert(not CALL,"changed quote accepted")
+        draw(); ACT.press.fn(); assert(CALL[1]=="commodity" and CALL[2]==4234 and CALL[3]==3 and CALL[4]==63)
         CALL=nil
         WC.ToolType=function(_,_,_,fn) fn("") end
-        rows[1].number.onClick(); draw(); ACT.run(); assert(not CALL and ACT.disabled)
-        OPEN=nil; draw(); ACT.run(); assert(not CALL)
+        rows[1].number.onClick(); draw(); ACT.press.fn(); assert(not CALL and ACT.cant)
+        OPEN=nil; draw(); ACT.press.fn(); assert(not CALL)
         X.query="cloth"
         WC.ToolType=function(owner,key,value) assert(owner==t and key=="find" and value=="") end
         X.front.verbs(t)[1].run()
