@@ -66,6 +66,7 @@ frame:Hide()
 -- at once, their tips 6 pixels apart half way between: "two overlapping arrows", the player,
 -- 2026-12-06. Texture:SetRotation turns the coordinates about the whole sheet's middle, into other
 -- frames: measured.) The corners reach 11 pixels past the frame, inside its neighbour's empty margin (8 and 8).
+local navClock = 0 -- seconds of the arrow's own frames (GetTime is flat in some suites)
 local needle = {}
 local layers = {}
 -- The body's frames are 256 pixels in four sheets of sixteen, four a row (each file 1024 a side);
@@ -173,6 +174,7 @@ local function seat(route)
 end
 function needle.Rest(onRoute)
 	walk,worldAngle,worldVel=nil,nil,0
+	needle.aimed,needle.atX,needle.atY,needle.atDist,needle.toX,needle.toY,needle.kind=nil,nil,nil,nil,nil,nil,nil
 	seat(onRoute)
 	needle.Visible(false)
 end
@@ -184,13 +186,25 @@ function needle.Hold(facing)
 	needle.Turn(worldAngle - facing)
 	return true
 end
-function needle.Guide(route, bearing, facing, elapsed, alpha)
+function needle.Guide(route, bearing, facing, elapsed, alpha, x, y, dist, tx, ty)
 	seat(false)
 	setAlpha(alpha or 1)
 	-- Animate the turn of the hand with a critically damped spring on world bearing,
-	-- not the turn of the player. A new aim, or a fix after a gap, starts immediately.
+	-- not the turn of the player, nor their walking: a change of bearing no larger than their own
+	-- movement explains (its arc at the target's distance within twice the yards they moved) is shown
+	-- at once, and only what was left of an earlier turn goes on easing out. Passing a near corner the
+	-- hand would else trail it (10 degrees at mount speed two yards from a door: tools/test_nav_corridor.py).
+	-- A new aim, or a fix after a gap, starts immediately.
+	local true0, x0, y0, d0 = needle.aimed, needle.atX, needle.atY, needle.atDist
+	needle.aimed, needle.atX, needle.atY, needle.atDist, needle.toX, needle.toY = bearing, x, y, dist, tx, ty
 	if route and route==walk and worldAngle then
 		local delta=(bearing-worldAngle+math.pi)%(2*math.pi)-math.pi
+		if x and x0 and true0 and d0 then
+			local turn=math.abs((bearing-true0+math.pi)%(2*math.pi)-math.pi)
+			if turn*math.min(dist,d0) <= 2*math.sqrt((x-x0)^2+(y-y0)^2)+1e-3 then
+				delta=(true0-worldAngle+math.pi)%(2*math.pi)-math.pi
+			end
+		end
 		local v=worldVel or 0
 		local dt=math.min(elapsed or 0.016, 0.1)
 		local e=math.exp(-SPRING_W*dt)
@@ -612,13 +626,23 @@ local function foot(a,c,x,y,hold)
 	if T and T.Foot then return T.Foot(a.foot,c,x,y,(x==a.zx and y==a.zy) and a.z or nil,hold) end
 end
 
+-- Where the foot's floor is: the snapped sample when the player's own is too steep to stand on.
+-- A floor is only ever paired with this place, never with the raw position.
+local function stood(a,x,y)
+	local f=a.foot
+	if f.c and f.sx then return f.sx,f.sy end
+	return x,y
+end
+
 local function warmGuides(a,way)
 	if not way or not way.guides or a.guideJob then return end
 	background(a,"guideJob",function(more)
 		if a.way~=way then return end
 		local x,y,_,c=UnitPosition("player")
 		if not known(x,y,c) or c~=way.c then return end
-		prepareGuides(way,{x=x,y=y,c=c,o=foot(a,c,x,y)},more)
+		local o=foot(a,c,x,y)
+		x,y=stood(a,x,y)
+		prepareGuides(way,{x=x,y=y,c=c,o=o},more)
 	end,false)
 end
 
@@ -667,6 +691,8 @@ end
 local function reset(a)
 	a.way, a.search, a.pending, a.compare, a.continue, a.looking, a.looker, a.lookingUrgent, a.paint, a.bearing = nil,nil,nil,nil,nil,nil,nil,nil,nil,nil
 	a.guideJob,a.fieldJob,a.challenge,a.replan,a.retryWait,a.footTry = nil,nil,nil,nil,nil,nil
+	-- A replan keeps its way (and so its drawn route); only a way given up is wiped from the map.
+	clearMap()
 end
 
 local function flightsChanged()
@@ -791,20 +817,21 @@ local function plan(a, height, reason)
 		end
 		if z then a.z,a.zx,a.zy=z,x,y elseif x==a.zx and y==a.zy then z=a.z end
 		local o=foot(a,c,x,y)
+		local px,py=stood(a,x,y)
 		a.planZ,a.planFloor,a.planWhy=z,o,reason
 		if a.trace then local entry=a.trace.starts[a.trace.attempts];entry.x,entry.y,entry.c,entry.o,entry.z,entry.run,entry.swim=x,y,c,o,z,run,swim end
 		local now = GetServerTime()
 		a.x, a.y, a.c, a.run, a.swim = x, y, c, run, swim
 		local job, issued
 		local function search(more, pace)
-			job = job or T.Plan({ c = c, x = a.foot.sx or x, y = a.foot.sy or y, z = z, o=o }, { c = a.cont, x = a.north, y = a.west },
+			job = job or T.Plan({ c = c, x = px, y = py, z = z, o=o }, { c = a.cont, x = a.north, y = a.west },
 				now, knows, { run = run, swim = swim }, a.walked, UnitFactionGroup("player"), availableJumps(T))
 			while true do
 				local done = job.Step(more)
 				if job.legs and job.legs ~= issued then
 					issued = job.legs
 					local way = wayOf(issued, c, now, pace)
-					way.startX, way.startY,way.startO = x,y,o
+					way.startX, way.startY,way.startO = px,py,o
 					local n,w,_,inst=UnitPosition("player")
 					local old=a.replan
 					if not a.way or old and old==a.way and known(n,w,inst) and inst==c and not target(old,n,w,foot(a,c,n,w),a.foot) then
@@ -875,21 +902,21 @@ end
 -- A look proves a walk to a point ON the route. A later pose may use the
 -- same join only when the terrain's visibility field proves its own straight
 -- walk there. Never steer at the place a previous ray left the current sample.
-local function exact(w,x,y,o)
+local function exact(w,x,y,o,rx,ry)
 	if not w.x then return end
-	if x==w.ax and y==w.ay and (not w.originO or o==w.originO) then return w.x,w.y,w.hx,w.hy,w.left end
+	if x==w.ax and y==w.ay and (not w.originO or o==w.originO) then return w.x,w.y,w.hx,w.hy,w.left,"origin" end
 	local dx,dy=w.x-w.ax,w.y-w.ay
 	if (w.x-x)*dx+(w.y-y)*dy<=0 then return end
 	if w.field then
 		local tx,ty,hx,hy=w.field(x,y,o)
-		if tx then return tx,ty,hx,hy,w.left+math.sqrt((hx-w.hx)^2+(hy-w.hy)^2) end
+		if tx then return tx,ty,hx,hy,w.left+math.sqrt((hx-w.hx)^2+(hy-w.hy)^2),"field" end
 	end
 	local p=w.path[w.k]
-	if p and p.drop and w.path[w.k-1] and falling(w.path[w.k-1],p,sample(x),sample(y)) then
-		return w.x,w.y,w.hx,w.hy,w.left
+	if p and p.drop and w.path[w.k-1] and falling(w.path[w.k-1],p,sample(rx or x),sample(ry or y)) then
+		return w.x,w.y,w.hx,w.hy,w.left,"drop"
 	end
 	if (not w.guides or w.originO and o==w.originO and sample(w.ax)==sample(x) and sample(w.ay)==sample(y)) and crossing(w.ax,w.ay,w.x,w.y,x,y) and
-		(x-w.ax)*dy==(y-w.ay)*dx then return w.x,w.y,w.hx,w.hy,w.left end
+		(x-w.ax)*dy==(y-w.ay)*dx then return w.x,w.y,w.hx,w.hy,w.left,"exact" end
 end
 
 -- A compiled leg is a live position-to-turn function, not a previously
@@ -917,13 +944,15 @@ end
 
 target = function(w,x,y,o,feet)
 	if unmapped(w,feet) then return end
+	local rx,ry = x,y
 	if feet and feet.sx then x, y = feet.sx, feet.sy end
 	if o or not w.ambiguous then
-		local tx,ty,hx,hy,left=exact(w,x,y,o)
-		if tx and x==w.ax and y==w.ay then return tx,ty,hx,hy,left,w.k end
+		local tx,ty,hx,hy,left,proof=exact(w,x,y,o,rx,ry)
+		-- (an origin the looker moved without publishing proves nothing: the guide competes there)
+		if tx and x==w.ax and y==w.ay and not w.moved then return tx,ty,hx,hy,left,w.k,proof end
 		local nx,ny,jx,jy,rest,j=onWalk(w,x,y,o)
-		if nx and (not tx or rest + 0.5 < left) then return nx,ny,jx,jy,rest,j end
-		if tx then return tx,ty,hx,hy,left,w.k end
+		if nx and (not tx or rest + 0.5 < left) then return nx,ny,jx,jy,rest,j,"onWalk" end
+		if tx then return tx,ty,hx,hy,left,w.k,proof end
 	end
 	if feet and WC.Travel and WC.Travel.NearJoin then
 		for j = w.k, math.min(w.k + 1, #w.path - 1) do
@@ -931,7 +960,7 @@ target = function(w,x,y,o,feet)
 			if q.drop then break end
 			if (q.x - x) * (q.x - p.x) + (q.y - y) * (q.y - p.y) > 0
 				and WC.Travel.NearJoin(feet, w.c, x, y, q) then
-				return q.x, q.y, q.x, q.y, w.rest[j + 1], j
+				return q.x, q.y, q.x, q.y, w.rest[j + 1], j, "nearJoin"
 			end
 		end
 	end
@@ -939,11 +968,27 @@ end
 
 -- The painter coalesces changes to the current walk. A yielded suffix belongs to
 -- its way and leg, not to whoever happens to be shown when the painter gets a turn.
+-- How far along the walk is left from a head (hx,hy) joining leg k: the line's progress, to compare two heads.
+local function headLeft(way, k, hx, hy)
+	local q = way.path and way.path[(k or way.k or 1) + 1]
+	if not (q and hx and hy and way.rest) then return nil end
+	return math.sqrt((hx - q.x) ^ 2 + (hy - q.y) ^ 2) + (way.rest[(k or way.k or 1) + 1] or 0)
+end
+local paintedWay, paintedLeft, backAt -- the head last painted, and since when one behind it has been offered
 local function paint(a, way, k, hx, hy)
 	k,hx,hy=k or way.k,hx or way.hx,hy or way.hy
+	-- The line's head steps back along the walk only when that lasts. A look's far join and the visibility
+	-- field's nearer one are both proven; painting each as it came made the first segment jump 160-430 yd every
+	-- other frame (live clips 331, 333, 334, 2026-12-08). Upvalues only: a held frame makes nothing.
+	local hl = headLeft(way, k, hx, hy)
+	if hl and paintedWay == way and paintedLeft and way.drawn and hl > paintedLeft + 1 then
+		backAt = backAt or navClock
+		if navClock - backAt < 0.35 then return end
+	end
+	paintedWay, paintedLeft, backAt = way, hl, nil
 	way.mapK,way.mapX,way.mapY=k,hx,hy
 	if not WC.Has("pins","route") then return end
-	if way.drawn == k then
+	if way.drawn == k or way.fightDrawn == k and not way.later and InCombatLockdown() then
 		way.from.x, way.from.y = hx,hy
 	elseif (way.later or InCombatLockdown()) and hx and hy then
 		local from = { x = hx, y = hy }
@@ -953,7 +998,7 @@ local function paint(a, way, k, hx, hy)
 		if way.later then
 			for _, l in ipairs(way.later) do lines[#lines + 1] = l end
 			way.drawn = k
-		end
+		else way.fightDrawn = k end
 		way.from, way.line = from, lines[1]
 		WC.Use("pins").route(lines, way.marks)
 	else
@@ -1003,7 +1048,7 @@ local function along(way, here, more, pace, dst, joined)
 			pace()
 		end
 	end
-	local back,missed,dropping
+	local back,missed,dropping,hopped
 	while true do
 		local p, q = path[k], path[k + 1]
 		local f, vx, vy, water
@@ -1023,6 +1068,12 @@ local function along(way, here, more, pace, dst, joined)
 			if p.drop or vx == "nowhere" or water == "nowhere" then return end
 			if not back and q and not q.drop then
 				missed = missed or k
+				k = k+1
+			elseif not back and q and q.drop and here.o and not hopped then
+				-- The top of a drop is out of reach, but they may already stand below it (came down
+				-- another way). The leg after the landing is tried once: Furthest proves a wholly
+				-- walkable ray from their own floor to it, so no landing is guessed.
+				hopped, missed = true, nil
 				k = k+1
 			else
 				k,back = (missed or k)-1,true
@@ -1114,6 +1165,8 @@ local function publish(a,way,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dstO)
 	end
 	if WC.Travel and WC.Travel.SAMPLE then way.steerX,way.steerY = sample(n),sample(w) end
 	way.k,way.x,way.y = k,tx,ty
+	way.heldX,way.heldY,way.heldHx,way.heldHy,way.heldLeft,way.heldK,way.heldAx,way.heldAy = tx,ty,hx,hy,rest,k,n,w
+	way.moved = nil
 	way.hx,way.hy,way.left,way.wet,way.z = hx,hy,rest,wet,here.z
 	if way.dock and n==x and w==y then
 		local _,run,_,swim = GetUnitSpeed("player")
@@ -1143,6 +1196,16 @@ local function finishBearing(a,n,w,noGround)
 		a.bearing = pin
 		if WC.Has("pins","route") then WC.Use("pins").route({{c=pin.c,kind="bearing",from=true,pts={pin}}}) end
 	end
+end
+
+-- A long walk's field is one chunk of it. Within RENEW yards of the chunk's end the next
+-- chunk is asked for calmly, while this one still proves the ray the player stands on.
+local RENEW = 12
+local STALE = 8
+local function ending(w,x,y)
+	local ends = w.field and WC.Travel.CorridorEnd
+	local e = ends and ends[w.field]
+	return e and (x-e[1])^2 + (y-e[2])^2 <= RENEW*RENEW
 end
 
 local function certified(w,x,y,o)
@@ -1180,7 +1243,8 @@ steer = function(a, urgent)
 		local dst=a.proof
 		dst.n=nil
 		here.o=foot(a,c,x,y)
-		if a.foot.sx then x, y = a.foot.sx, a.foot.sy; here.x, here.y = x, y end
+		x,y=stood(a,x,y)
+		here.x,here.y=x,y
 		if way.guides and not here.o and (a.foot.n or 0)>1 then return end
 		local _,_,_,_,prior,joined=onWalk(way,x,y,here.o)
 		local k,tx,ty,hx,hy,rest,wet = along(way,here,more,pace,dst,joined)
@@ -1194,7 +1258,7 @@ steer = function(a, urgent)
 			-- A corridor to an earlier leg isn't a certificate for this
 			-- better join. Keep the better join across changing poses, too.
 			if not prior or rest<prior then
-				if way.field and k==way.k and math.abs(hx-way.hx)<=1e-2 and math.abs(hy-way.hy)<=1e-2 and way.field(x,y,here.o) then
+				if way.field and k==way.k and math.abs(hx-way.hx)<=1e-2 and math.abs(hy-way.hy)<=1e-2 and not ending(way,x,y) and way.field(x,y,here.o) then
 					field=way.field
 					hx,hy,rest=way.hx,way.hy,way.left
 				else
@@ -1209,44 +1273,42 @@ steer = function(a, urgent)
 		if not known(n,w,cont) or cont ~= c then return end
 		way.o=foot(a,c,n,w)
 		if unmapped(way,a.foot) then return end
+		n,w=stood(a,n,w)
 		if not k then
 			if target(way,n,w,way.o,a.foot) and (x~=n or y~=w or way.guides and way.o) then return end
 			-- SIGHT_HOLD hysteresis: suppress replan within 12 yd of last sighted position.
 			if way.sighted and way.sightX and ((n - way.sightX) ^ 2 + (w - way.sightY) ^ 2) <= SIGHT_HOLD * SIGHT_HOLD then return end
 			way.sighted = nil
 			if a.replan==way then return end
-			if a.foot.sx or (IsFalling and IsFalling()) then return end
-			local nextWay = a.pending
-			if not nextWay and not way.x and way.startX and ((n - way.startX) ^ 2 + (w - way.startY) ^ 2) <= 400 then return end
-			-- Don't replan for a tiny bump/incline when still within 20 yd of the current leg.
-			if way.path and #way.path >= 2 then
-				local pk = way.k or 1
-				local p1, p2 = way.path[pk], way.path[math.min(pk + 1, #way.path)]
-				if p1 and p2 then
-					local dx, dy = p2.x - p1.x, p2.y - p1.y
-					local len2 = dx * dx + dy * dy
-					local t = len2 > 0 and math.max(0, math.min(1, ((n - p1.x) * dx + (w - p1.y) * dy) / len2)) or 0
-					local qx, qy = p1.x + dx * t, p1.y + dy * t
-					if (n - qx) ^ 2 + (w - qy) ^ 2 <= 400 then return end
-				end
+			if IsFalling and IsFalling() then return end
+			local pk = way.k or 1
+			local p1, p2 = way.path and way.path[pk], way.path and way.path[math.min(pk + 1, #way.path)]
+			local nearLeg
+			if p1 and p2 then
+				local dx, dy = p2.x - p1.x, p2.y - p1.y
+				local len2 = dx * dx + dy * dy
+				local t = len2 > 0 and math.max(0, math.min(1, ((n - p1.x) * dx + (w - p1.y) * dy) / len2)) or 0
+				nearLeg = (n - p1.x - dx * t) ^ 2 + (w - p1.y - dy * t) ^ 2 <= 625
 			end
+			-- Standing on a snapped (steep) sample beside the leg: the look retries as they move; no plan.
+			if a.foot.sx and nearLeg then return end
+			if not way.x and way.startX and ((n - way.startX) ^ 2 + (w - way.startY) ^ 2) <= 400 then return end
 			local atStart=x==n and y==w and way.startX==n and way.startY==w and way.startO==here.o
-			-- A local miss asks for a replacement; it doesn't disprove the itinerary
-			-- at the next position. Only target() can put its needle back on screen.
-			if not nextWay and way.x and not atStart then
-				a.search,a.continue,a.compare,a.challenge=nil,nil,nil,nil
+			-- A local miss asks for a replacement; it doesn't disprove the itinerary, and an
+			-- unproven candidate never takes its place: the shown way stays (and stays drawn)
+			-- until a plan answers. Only target() can put its needle back on screen.
+			if not atStart then
+				a.search,a.continue,a.compare,a.challenge,a.pending=nil,nil,nil,nil,nil
 				a.replan=way
 				a.paint,way.drawn,way.mapK,way.line=nil,nil,nil,nil
 				return
 			end
 			reset(a)
-			if nextWay then a.way = nextWay
-			elseif atStart then a.none = "no way"
-			else a.want,a.none = true,nil end
+			a.none = "no way"
 			return
 		end
 		if prior and rest >= prior and way.x and onWalk(way, n, w, way.o) then
-			way.ax, way.ay = n, w
+			way.ax, way.ay, way.moved = n, w, true
 			warmGuides(a, way)
 			return
 		end
@@ -1258,6 +1320,7 @@ steer = function(a, urgent)
 			if not known(n,w,cont) or cont ~= c then return end
 			way.o=foot(a,c,n,w)
 			if unmapped(way,a.foot) then return end
+			n,w=stood(a,n,w)
 		end
 		publish(a,way,here,n,w,k,tx,ty,hx,hy,rest,wet,field,dstO)
 		if sighted then
@@ -1290,6 +1353,7 @@ local function compare(a,way,candidate)
 			if not known(x,y,c) or not way.x then return end
 			if c ~= way.c then a.pending = nil; return end
 			local o = foot(a,c,x,y)
+			x,y = stood(a,x,y)
 			local _,_,ox,oy,left,wk = target(way,x,y,o,a.foot)
 			if not ox then return end
 			local water = (x==way.ax and y==way.ay or wk==way.k) and way.wet or (way.water[wk] or 0)
@@ -1326,6 +1390,7 @@ local function compare(a,way,candidate)
 				return
 			end
 			local fo = foot(a,c,n,w)
+			n,w = stood(a,n,w)
 			local moved = n~=x or w~=y
 			local dstO = dst.n==1 and dst[1] or nil
 			if moved and field and field(n,w,fo) then
@@ -1384,7 +1449,7 @@ local function missing(g,way,x,y,c,why,looking,frame)
 	g.blank=g.blank+1
 end
 local function timed(result)
-	local t = aim.trace
+	local t = aim and aim.trace
 	if not t then return end
 	phase(aim, "finished")
 	local seconds = t.since - t.started
@@ -1403,6 +1468,10 @@ local function timed(result)
 	WC.Say(("Route: %s - %s in %.1f s"):format(label:GetText(), result, seconds))
 end
 frame:SetScript("OnUpdate", function(_,elapsed)
+	navClock = navClock + (elapsed or 0.016)
+	-- seen 2026-12-08: this ran with no aim on arriving at a guided NPC (WC.Aim.Release from another frame's
+	-- update lets the aim go and hides this frame); a frame without an aim stops here
+	if not aim then frame:Hide() return end
 	local north, west, _, cont = UnitPosition("player")
 	local here = known(north, west, cont)
 	if loading and entered and here then loading, entered = false, false end
@@ -1415,7 +1484,9 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	local moved = here and was.cont and (cont ~= was.cont or north ~= was.north or west ~= was.west)
 	local jumped = here and was.cont and cont ~= was.cont
 	local stopped = speedKnown and speed == 0 and was.speed and was.speed > 0
-	local drifting = moved and speedKnown and speed == 0 and was.speed == 0
+	local drift0 = moved and speedKnown and speed == 0 and was.speed == 0
+	if drift0 then was.drift = (was.drift or 0) + dt elseif not (speedKnown and speed == 0) then was.drift = nil end
+	local drifting = drift0 and was.drift >= 0.5
 	local _, instance = IsInInstance()
 	local hidden = instance == "pvp" or instance == "arena"
 	local now = hidden or loading or UnitOnTaxi("player") or not here or jumped or drifting
@@ -1432,6 +1503,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	-- carried (a taxi, a boat, a lift, a loading screen), the way from where the player stood is gone
 	-- (planned again when they stop being carried)
 	if now then carriedAway() end
+	if not aim then return end
 	-- hidden on a taxi, and in a battleground or arena (the aim is kept and shows again on leaving:
 	-- the player, 2026-12-07)
 	if aim.trace then
@@ -1470,10 +1542,11 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	canRoute=canRoute and not noGround
 	if canRoute and not aim.bearing then
 		local a,way = aim,aim.way
-		local changed = way and (way.ax ~= north or way.ay ~= west)
+		local sn,sw = stood(a,north,west)
+		local changed = way and (way.ax ~= sn or way.ay ~= sw)
 		if way and speedKnown and speed==0 then way.away=false end
 
-		local cert = way and certified(way,north,west,way.o)
+		local cert = way and certified(way,sn,sw,way.o)
 		if way and changed and not way.ambiguous then
 			local nearHit = way.hx and ((north - way.hx)^2 + (west - way.hy)^2) <= 4
 			if not cert or nearHit then
@@ -1481,11 +1554,11 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 				-- leaving that ray. The replacement starts outside it, so continuous
 				-- movement cannot restart the replacement at each new coordinate.
 				local origin = a.here
-				if not cert and a.looking and origin.c and target(way,origin.x,origin.y,origin.o) and not target(way,north,west,way.o) then
+				if not cert and a.looking and origin.c and target(way,origin.x,origin.y,origin.o) and not target(way,sn,sw,way.o) then
 					a.looking,a.looker,a.lookingUrgent = nil,nil,nil
 				end
 				steer(a, true)
-			elseif way.k < #way.path and ((north - way.ax)^2 + (west - way.ay)^2) >= 0.1225 then
+			elseif (way.k < #way.path or ending(way,sn,sw)) and ((sn - way.ax)^2 + (sw - way.ay)^2) >= 0.1225 then
 				steer(a, false)
 			end
 		end
@@ -1548,7 +1621,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	end
 	local facing = GetPlayerFacing()
 	local to = aim.way
-	local hx,hy,left,mapK,fallback
+	local hx,hy,left,mapK,fallback,kind
 	local c, n, w = aim.cont, aim.north, aim.west
 	if to then
 		if to.walks == 0 then
@@ -1560,14 +1633,44 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		end
 		c = to.c
 		if here and cont == c and InCombatLockdown() and to.path and #to.path >= 2 then
+			-- No look runs in a fight. With walking maps a corner counts as passed only on proof from where
+			-- they stand: a walkable ray to it on its floor and, unless they stand on it, one to the leg after it.
+			local see = WC.Travel and WC.Travel.ResidentSight
+			local sx, sy = north, west
+			if see then sx, sy = stood(aim, north, west) end
 			while to.k < #to.path - 1 do
 				local q = to.path[to.k + 1]
 				if not q or q.drop or (north - q.x) ^ 2 + (west - q.y) ^ 2 > 225 then break end
+				if see then
+					if not see(aim.foot, c, sx, sy, q.x, q.y, q.o, 16) then break end
+					if true then
+						local r = to.path[to.k + 2]
+						local dx, dy = r.x - q.x, r.y - q.y
+						local len = math.sqrt(dx * dx + dy * dy)
+						local f = len > 30 and 30 / len or 1
+						if r.drop or not see(aim.foot, c, sx, sy, q.x + dx * f, q.y + dy * f, f == 1 and r.o or nil, 48) then break end
+					end
+				end
 				to.k = to.k + 1
 			end
 		end
-		if here and cont == c then n,w,hx,hy,left,mapK = target(to,north,west,to.o,aim.foot) else n = nil end
+		if here and cont == c then n,w,hx,hy,left,mapK,kind = target(to,north,west,to.o,aim.foot) else n = nil end
 		fallback = false
+		if n then
+			to.heldX,to.heldY,to.heldHx,to.heldHy,to.heldLeft,to.heldK = n,w,hx,hy,left,to.k
+			to.heldAx,to.heldAy = stood(aim,north,west)
+		elseif here and cont == c and not noGround and not to.ambiguous and to.x and to.heldX and to.heldK == to.k and not InCombatLockdown() then
+			-- Proof lapsed (off the proven ray with no field, or the standing place moved). Until the look
+			-- answers, the last proven target holds while they stand within STALE yards of where it was
+			-- proven and it is still ahead of them; never a corner beyond it.
+			local sn, sw = stood(aim, north, west)
+			local tx, ty = to.heldX - sn, to.heldY - sw
+			if (sn - to.heldAx) ^ 2 + (sw - to.heldAy) ^ 2 <= STALE * STALE and tx * tx + ty * ty > 9
+				and (to.heldX - to.heldAx) * tx + (to.heldY - to.heldAy) * ty > 0 then
+				fallback, kind = true, "held"
+				n, w, hx, hy, left, mapK = to.heldX, to.heldY, to.heldHx, to.heldHy, to.heldLeft, nil
+			end
+		end
 		if not n and here and cont == c and not noGround and not to.ambiguous and to.rest and to.path and #to.path > 0 then
 			local qi = math.min((to.k or 1) + 1, #to.path)
 			local q = to.path[qi]
@@ -1576,7 +1679,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 				q = to.path[qi]
 			end
 			if q then
-				fallback = to.x ~= nil
+				fallback, kind = to.x ~= nil, "corner"
 				n, w, hx, hy, left, mapK = q.x, q.y, q.x, q.y, to.rest[qi] or 0, not to.x and math.max(1, qi - 1) or nil
 			end
 		end
@@ -1589,7 +1692,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 			say(why)
 			return
 		end
-	elseif aim.bearing then c,n,w=aim.bearing.c,aim.bearing.x,aim.bearing.y
+	elseif aim.bearing then c,n,w,kind=aim.bearing.c,aim.bearing.x,aim.bearing.y,"bearing"
 	elseif aim.hadWalk and here and cont==c and not aim.none then
 		-- Retain the last valid bearing (dimmed) while replanning instead of blanking the arrow.
 		if not (known(facing) and needle.Hold(facing)) then needle.Rest(true) end
@@ -1605,6 +1708,12 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		return
 	end
 	local dn, dw = n - north, w - west
+	if to then
+		-- The target was proven from where they stand on the walk map (the snapped foot when the map puts them off its
+		-- cells): the hand points from there, or a point a yard off is at any angle from the raw place, even behind.
+		local sn, sw = stood(aim, north, west)
+		if (sn ~= north or sw ~= west) and (n ~= sn or w ~= sw) then dn, dw = n - sn, w - sw end
+	end
 	local yards
 	if to then
 		if to.line then to.line.from = not fallback end
@@ -1614,7 +1723,8 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		yards = math.sqrt(dn * dn + dw * dw)
 	end
 	if dn ~= 0 or dw ~= 0 then
-		needle.Guide(to,math.atan2(dw,dn),facing,elapsed,to and 1 or 0.65)
+		needle.kind = kind
+		needle.Guide(to,math.atan2(dw,dn),facing,elapsed,to and 1 or 0.65,north,west,math.sqrt(dn*dn+dw*dw),n,w)
 	else needle.Rest(to) end
 	crown:SetAlpha(1)
 	if crown:IsShown() then turn(facing) end
@@ -1728,7 +1838,8 @@ function WC.Arrow.Observation()
 	return id,label:GetText(),issue,g and g.blank or 0,
 		{GetTimePreciseSec(),mode,hand,known(facing) and facing or nil,was.cont,
 		was.cont and was.north,was.cont and was.west,was.speed,valid and f.o,valid and f.n,
-		a.z,a.planWhy,a.c,a.x,a.y,a.planZ,a.planFloor,w and w.k,w and w.x,w and w.y,issue}
+		a.z,a.planWhy,a.c,a.x,a.y,a.planZ,a.planFloor,w and w.k,w and w.x,w and w.y,issue,
+		nil,needle.toX,needle.toY,needle.atDist,needle.kind} -- 22: the recorder's trigger
 end
 
 local function release()

@@ -578,8 +578,10 @@ def carried_stops(lua):
         P.north, P.speed = 3.1, 0 -- stop frame
         frame:OnUpdate(1/60)
         assert(ROUTES[#ROUTES].lines, "14: stop frame before boat motion counted as carried")
-        P.north, P.speed = 4.0, 0 -- moved again while speed stayed 0: carried by boat/lift!
-        frame:OnUpdate(1/60)
+        P.north, P.speed = 4.0, 0 -- moved again while speed stayed 0: a slip on a slope or a landing does this
+        frame:OnUpdate(1/60)      -- for a frame or two (clips 326 and 328, 2026-12-08), so it is not yet carried
+        assert(ROUTES[#ROUTES].lines, "14: one frame of motion with speed 0 wiped the way (a slip, not a boat)")
+        for i = 1, 31 do P.north = 4.0 + i * 0.3 frame:OnUpdate(1/60) end -- half a second of it: a boat or a lift
         assert(ROUTES[#ROUTES].lines == false, "14: boat/lift motion with speed 0 did not wipe the way")
         -- Boat stops at dock -> replans with height
         local h1 = heights
@@ -887,6 +889,9 @@ def main():
     def settle(slice=None):  # frames until nothing is left to plan or run (a place jumped to with speed 0 is
         for _ in range(4):     # carried for a frame, as the game's loading screens and landings are; a way
                                # found is looked along at the frame after)
+            step()
+            G.RunJobs(slice)
+        for _ in range(40):  # the hand eases onto a new bearing (a critically damped spring, ~0.3 s)
             step()
             G.RunJobs(slice)
 
@@ -1557,7 +1562,8 @@ def recovery_and_paint():
         assert(a.way.line.from == true, "re-acquiring target did not re-attach player-origin map line")
         -- 3. Aborted paint() clears way.mapK so stationary frames retry and paint
         local beforeRoutes = #ROUTES
-        a.way.drawn, a.way.mapK = nil, nil
+        -- (no later legs built: the paint is the background job's, not the synchronous redraw)
+        a.way.drawn, a.way.mapK, a.way.later = nil, nil, nil
         -- Queue paint while target is valid, then transiently break target before paint runs
         ARROW_FRAME:OnUpdate(1/60)
         p.west = 5

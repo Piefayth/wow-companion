@@ -188,124 +188,6 @@ def text(b):
 FIELDS = ("cell", "z", "kind", "comp", "held", "along_u", "along_v", "walks", "falls")
 
 
-def build_coarse(lv):
-    """Precompute HPA* ADT-tile border entrances and intra/inter-cluster edges.
-
-    Format (little endian, byte planes for zlib):
-      E (uint16): entrance count
-      M (uint32): edge count (undirected, stored once u < v)
-      cid (E x uint16): tile key ty * 64 + tx
-      x, y (E x int16 each): world yards (north, west)
-      u, v, dist (M x uint16 each): 1-based entrance indices and distance in yards
-    """
-    cs = (1600.0 / 3.0) / 128.0
-    entrances = []  # (cid, x, y, comp)
-    by_tile = {}    # cid -> [1-based eid, ...]
-    border_map = {}  # (tx, ty, side, comp, cell_coord) -> eid
-
-    def add_entrance(tx, ty, i_cell, j_cell, comp_id):
-        cid = ty * 64 + tx
-        gx = (31 - ty) * 128 + i_cell
-        gy = (31 - tx) * 128 + j_cell
-        wx = int(round((gx + 0.5) * cs))
-        wy = int(round((gy + 0.5) * cs))
-        wx = max(-32768, min(32767, wx))
-        wy = max(-32768, min(32767, wy))
-        eid = len(entrances) + 1
-        entrances.append((cid, wx, wy, int(comp_id)))
-        by_tile.setdefault(cid, []).append(eid)
-        return eid
-
-    edges = []  # (u, v, dist)
-    for (tx, ty), t in sorted(lv.items()):
-        if not len(t["cell"]):
-            continue
-        cells = t["cell"]
-        comps = t["comp"]
-        walks = t["walks"]
-        if not len(walks):
-            continue
-        # way 0: step along +u (I == 127 -> tile (tx, ty - 1), I == 0)
-        # way 1: step along +v (J == 127 -> tile (tx - 1, ty), J == 0)
-        for way in (0, 1):
-            w_rows = walks[walks[:, 1] == way]
-            if not len(w_rows):
-                continue
-            src_s = w_rows[:, 0]
-            src_c = cells[src_s]
-            i_c = src_c // 128
-            j_c = src_c % 128
-            mask = (i_c == 127) if way == 0 else (j_c == 127)
-            if not np.any(mask):
-                continue
-            ntx, nty = (tx, ty - 1) if way == 0 else (tx - 1, ty)
-            if (ntx, nty) not in lv:
-                continue
-            b_coords = j_c[mask] if way == 0 else i_c[mask]
-            b_comps = comps[src_s[mask]]
-            # Group by component along this border
-            for comp_id in np.unique(b_comps):
-                coords = np.sort(np.unique(b_coords[b_comps == comp_id]))
-                if not len(coords):
-                    continue
-                # Split into contiguous runs (gap > 2 cells starts a new entrance)
-                splits = np.where(np.diff(coords) > 2)[0] + 1
-                for run in np.split(coords, splits):
-                    mid = int(run[len(run) // 2])
-                    if way == 0:
-                        u = add_entrance(tx, ty, 127, mid, comp_id)
-                        v = add_entrance(ntx, nty, 0, mid, comp_id)
-                    else:
-                        u = add_entrance(tx, ty, mid, 127, comp_id)
-                        v = add_entrance(ntx, nty, mid, 0, comp_id)
-                    edges.append((u, v, max(1, int(round(cs)))))
-                    if len(entrances) >= 65530:
-                        break
-                if len(entrances) >= 65530:
-                    break
-            if len(entrances) >= 65530:
-                break
-        if len(entrances) >= 65530:
-            break
-
-    # Intra-cluster edges between entrances in the same tile & component
-    for cid, eids in by_tile.items():
-        if len(eids) < 2:
-            continue
-        by_comp = {}
-        for eid in eids:
-            by_comp.setdefault(entrances[eid - 1][3], []).append(eid)
-        for comp_eids in by_comp.values():
-            k = len(comp_eids)
-            if k < 2:
-                continue
-            for a_i in range(k):
-                u = comp_eids[a_i]
-                _, ux, uy, _ = entrances[u - 1]
-                for b_i in range(a_i + 1, k):
-                    v = comp_eids[b_i]
-                    _, vx, vy, _ = entrances[v - 1]
-                    d = int(round(np.hypot(vx - ux, vy - uy)))
-                    edges.append((min(u, v), max(u, v), max(1, min(65535, d))))
-
-    e_count = len(entrances)
-    m_count = len(edges)
-    if e_count == 0:
-        return np.uint16(0).tobytes() + np.uint32(0).tobytes()
-    arr = np.array(entrances, dtype=np.int64)
-    earr = np.array(edges, dtype=np.int64) if m_count else np.zeros((0, 3), dtype=np.int64)
-    return b"".join([
-        np.uint16(e_count).tobytes(),
-        np.uint32(m_count).tobytes(),
-        planes(arr[:, 0], 2),
-        planes(arr[:, 1] & 0xFFFF, 2),
-        planes(arr[:, 2] & 0xFFFF, 2),
-        planes(earr[:, 0], 2),
-        planes(earr[:, 1], 2),
-        planes(earr[:, 2], 2),
-    ])
-
-
 def pack(lv, whole):
     """reach.joined's answer as strings: ({(tx, ty): a tile's}, the map's part)."""
     used = np.zeros(len(whole["reach"]), bool)
@@ -319,9 +201,7 @@ def pack(lv, whole):
     drops = whole["drops"]
     drops = drops[used[drops[:, 0]] & used[drops[:, 1]]]
     out = {key: text(tile_bytes(*[number[t[k]] if k == "comp" else t[k].astype(np.int64) if k == "cell" else t[k] for k in FIELDS])) for key, t in tiles.items()}
-    coarse = build_coarse(tiles)
     head = {"reach": text(whole["reach"][used].astype(np.uint8).tobytes()), "drops": text(planes(number[drops[:, 0]], 4) + planes(number[drops[:, 1]], 4)),
-            "coarse": text(coarse),
             "components": int(used.sum()), "surfaces": int(sum(len(t["cell"]) for t in tiles.values()))}
     return out, head
 
@@ -360,8 +240,8 @@ def sources(map_id, tiles, head):
     out = {main: [(main + ".toc", toc("WoW Companion: walking maps, " + name,
                                       "Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for finding the way and the Compendium. Loaded when this map is first asked about.",
                                       "WowCompanion, WowCompanion_Travel", ["Map.lua"])),
-                  ("Map.lua", 'WC.Travel.Maps[%d]={reach="%s",drops="%s",parts="%s",coarse="%s",tiles={}}\n' % (
-                      map_id, head["reach"], head["drops"], text(which.tobytes()), head.get("coarse", "")))]}
+                  ("Map.lua", 'WC.Travel.Maps[%d]={reach="%s",drops="%s",parts="%s",tiles={}}\n' % (
+                      map_id, head["reach"], head["drops"], text(which.tobytes())))]}
     for i, part in enumerate(parts, 1):
         out[addon(map_id, i)] = [(addon(map_id, i) + ".toc", toc("WoW Companion: walking maps, %s, part %d" % (name, i),
                                                                 "A stretch of the walking maps of %s, loaded when a tile in it is first asked about." % name,
@@ -427,45 +307,8 @@ def write(map_id, root):
     return sorted(out), total, head, len(tiles)
 
 
-def bake_coarse(map_id, root):
-    """Rebuild and inject the HPA* coarse cluster graph into an existing Map.lua from its packed Tiles.lua files."""
-    import glob
-    import re
-    lv = {}
-    pattern = os.path.join(root, addon(map_id) + "_*", "Tiles.lua")
-    for p in sorted(glob.glob(pattern)):
-        with open(p, "r", encoding="ascii") as fh:
-            txt = fh.read()
-        for m in re.finditer(r'T\[(\d+)\]="([^"]+)"', txt):
-            k = int(m.group(1))
-            tx, ty = k % 64, k // 64
-            cell, _, _, comp, _, _, _, walks, _ = unpack_tile(zlib.decompress(base64.b64decode(m.group(2))))
-            lv[(tx, ty)] = {"cell": cell, "comp": comp, "walks": walks}
-    raw = build_coarse(lv)
-    b64 = text(raw)
-    e = int.from_bytes(raw[:2], "little")
-    m_cnt = int.from_bytes(raw[2:6], "little")
-    map_lua = os.path.join(root, addon(map_id), "Map.lua")
-    with open(map_lua, "r", encoding="ascii") as fh:
-        body = fh.read()
-    if ',coarse="' in body:
-        body = re.sub(r',coarse="[^"]*"', ',coarse="' + b64 + '"', body, count=1)
-    else:
-        body = body.replace(",tiles={}", ',coarse="' + b64 + '",tiles={}', 1)
-    with open(map_lua, "w", encoding="ascii", newline="\n") as fh:
-        fh.write(body)
-    return len(lv), e, m_cnt, len(raw), len(b64)
-
-
 if __name__ == "__main__":
     root = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "addon")
-    if len(sys.argv) >= 3 and sys.argv[1] == "--coarse":
-        for arg in sys.argv[2:]:
-            mid = int(arg)
-            nt, e, m_cnt, raw_b, b64_b = bake_coarse(mid, root)
-            print("%s coarse: %d tiles, %d entrances, %d edges, %d B raw, %d B b64" % (
-                addon(mid), nt, e, m_cnt, raw_b, b64_b))
-    else:
-        names, total, head, n = write(int(sys.argv[1]), root)
-        print("%s: %d addons, %d tiles, %d surfaces, %d components, %.1f MB (%.1f KB a tile)" % (
-            names[0], len(names), n, head["surfaces"], head["components"], total / 2 ** 20, total / 1024.0 / max(n, 1)))
+    names, total, head, n = write(int(sys.argv[1]), root)
+    print("%s: %d addons, %d tiles, %d surfaces, %d components, %.1f MB (%.1f KB a tile)" % (
+        names[0], len(names), n, head["surfaces"], head["components"], total / 2 ** 20, total / 1024.0 / max(n, 1)))
