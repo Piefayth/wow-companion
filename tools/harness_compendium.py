@@ -29,6 +29,14 @@ local function region(parent)
 	FRAMES[#FRAMES + 1] = r
 	return r
 end
+local PARTS = {}
+local function part(s, name)
+	local p = PARTS[s]
+	if not p then p = {} PARTS[s] = p end
+	local r = p[name]
+	if not r then r = region(s) p[name] = r end
+	return r
+end
 local methods = {
 	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
 	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
@@ -101,9 +109,11 @@ local methods = {
 	CreateLine = function(s) local l = region(s) l.line = true return l end,
 	SetVertexColor = function(s, r, g, b, a) s.colour = { r, g, b, a } end,
 	CreateAnimationGroup = function(s) return region(s) end, CreateAnimation = function(s) return region(s) end,
-	GetNormalTexture = function(s) return region(s) end, GetPushedTexture = function(s) return region(s) end,
-	GetHighlightTexture = function(s) return region(s) end, GetDisabledTexture = function(s) return region(s) end,
-	GetFontString = function(s) return region(s) end,
+	-- a button's own parts, one each, as the game's (a new region at each ask made a row's every
+	-- paint a frame: 28,000 in a world, which every walk of FRAMES then went through)
+	GetNormalTexture = function(s) return part(s, "normal") end, GetPushedTexture = function(s) return part(s, "pushed") end,
+	GetHighlightTexture = function(s) return part(s, "highlight") end, GetDisabledTexture = function(s) return part(s, "disabled") end,
+	GetFontString = function(s) return part(s, "text") end,
 	IsEnabled = function() return true end,
 	SetScript = function(s, k, fn) s.scripts[k] = fn end,
 	GetScript = function(s, k) return s.scripts[k] end,
@@ -119,6 +129,8 @@ local methods = {
 -- into unknown (Game.lua's job): kept, and failed by the test (LEAKS)
 LEAKS = {}
 local function leak(k, ...)
+	-- (none to leak until SECRETS has made one: a world that hides nothing makes none)
+	if not SECRET_MADE then return end
 	for i = 1, select("#", ...) do
 		if issecretvalue and issecretvalue((select(i, ...))) then LEAKS[#LEAKS + 1] = k end
 	end
@@ -133,23 +145,19 @@ for k, fn in pairs(methods) do
 end
 -- the events a frame hears, kept: a test delivers one to its hearers alone
 methods.RegisterEvent = function(s, e) s.events = s.events or {} s.events[e] = true end
-NOOPS = {}
--- a method of the game's (luagame.strict) this does not keep is a no-op that still checks for
--- leaked secrets; a name no frame has reads nil, so a misspelt method fails as in the game
-Region.__index = function(s, k)
-	if methods[k] then return methods[k] end
-	-- a bare widget answers the client's widget methods; a frame made from a template its mixins' too
-	if type(k) == "string" and (Widget(k) or (rawget(s, "template") and Known(k))) then
-		-- one no-op a name, made once: a closure made at each call was garbage the game's own C
-		-- methods never make, and the collector's work it caused landed in the frames timed
-		local noop = NOOPS[k]
-		if not noop then
-			noop = function(_, ...) leak(k, ...) end
-			NOOPS[k] = noop
-		end
+-- a method of the game's bare widgets (luagame.strict's Widget) this does not keep is a no-op that
+-- still checks for leaked secrets, made once a name and kept with the methods (a closure made at each
+-- call was garbage the game's own C methods never make, and the collector's work it caused landed in
+-- the frames timed); a name no frame has reads nil, so a misspelt method fails as in the game. The
+-- methods are the frames' __index itself: a function there was a call at every method a frame was asked
+setmetatable(methods, { __index = function(_, k)
+	if type(k) == "string" and Widget(k) then
+		local noop = function(_, ...) leak(k, ...) end
+		rawset(methods, k, noop)
 		return noop
 	end
-end
+end })
+Region.__index = methods
 function CreateFrame(kind, name, parent)
 	assert(not (BUILT and parent), "a frame made with a parent once the tab is built")
 	local f = region(parent)
@@ -355,6 +363,7 @@ local function hide(v)
 		return t
 	end
 	if v == nil then return nil end
+	SECRET_MADE = true
 	local s = setmetatable({}, SECRET)
 	KIND[s] = rawtype(v)
 	return s
