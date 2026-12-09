@@ -365,9 +365,9 @@ if WAY == "control" then
 		local num, read = ah.GetNumOwnedAuctions, ah.GetOwnedAuctionInfo
 		ah.GetNumOwnedAuctions = function() return 2 end
 		ah.GetOwnedAuctionInfo = function(i) return {auctionID=i,itemKey={itemID=8},quantity=1,buyoutAmount=400,status=0} end
-		WC.Trade.Note("posted", {id=8, auction=1, deposit=11})
-		WC.Trade.Note("posted", {id=8, auction=7, deposit=12})
-		WC.Trade.Note("posted", {id=99, auction=2, deposit=99})
+		WC.Trade.Note("posted", {id=8, auction=1, units=1, deposit=11})
+		WC.Trade.Note("posted", {id=8, auction=7, units=1, deposit=12})
+		WC.Trade.Note("posted", {id=99, auction=2, units=1, deposit=99})
 		WC.Trade.Note("posted", {id=8, deposit=99})
 		house("OWNED_AUCTIONS_UPDATED")
 		local owned=WC.Trade.Listings()
@@ -653,6 +653,46 @@ end""")
     run("FILL() WowCompanionMarketDB.trades = { ['Tester Realm'] = { { ev = 'bought', id = 9, units = 3, at = 0 } } } "
         "WC.Mail.Collect() TICK(40)")
     want("an owed item from another mail noted", "returned 9 x3 nil" in lua.eval("COLLECTED()"), True)
+
+    # what sold, from the player's auctions as the house lists them: a commodity's auction bought in
+    # parts is recorded in parts, each part once (one line an auction kept the first part alone: Light
+    # Feather 73 of 200, 2026-12-08); a sold row is the units whose money the house still holds
+    run("""
+        WowCompanionMarketDB.trades = { ['Tester Realm'] = { { ev = 'posted', auction = 77, id = 17056, units = 200, each = 649, at = 0 } } }
+        OWNED = {}
+        C_AuctionHouse.GetNumOwnedAuctions = function() return #OWNED end
+        C_AuctionHouse.GetOwnedAuctionInfo = function(i) return OWNED[i] end
+        function OWNED_READ(rows)
+            OWNED = {}
+            for _, r in ipairs(rows) do
+                OWNED[#OWNED + 1] = { auctionID = r[1], itemKey = { itemID = r[2] }, quantity = r[3], buyoutAmount = r[4], status = r[5] }
+            end
+            for _, f in ipairs(FRAMES) do
+                if f.events.OWNED_AUCTIONS_UPDATED and f.events.AUCTION_HOUSE_SHOW then f.scripts.OnEvent(f, 'OWNED_AUCTIONS_UPDATED') end
+            end
+        end
+        function SOLD()
+            local out = {}
+            for _, t in ipairs(WC.Trade.Record()) do
+                if t.ev == 'sold' then out[#out + 1] = ('%d:%d:%d'):format(t.auction, t.units, t.total) end
+            end
+            return table.concat(out, ' ')
+        end
+    """)
+    run("OWNED_READ({ { 77, 17056, 127, 649, 0 }, { 77, 17056, 73, 47377, 1 } })")
+    want("a part sold: its units and its price", lua.eval("SOLD()"), "77:73:47377")
+    run("OWNED_READ({ { 77, 17056, 127, 649, 0 }, { 77, 17056, 73, 47377, 1 } })")
+    want("the same list again: nothing more", lua.eval("SOLD()"), "77:73:47377")
+    # the first part's money mailed, a second part sold, and a third since that list
+    run("OWNED_READ({ { 77, 17056, 60, 649, 0 }, { 77, 17056, 40, 25960, 1 } })")
+    want("a later part: the units the listing lost since", lua.eval("SOLD()"), "77:73:47377 77:67:43483")
+    # an auction the record holds no post of: its sold rows alone prove what sold
+    run("OWNED_READ({ { 78, 2589, 5, 500, 1 } }) OWNED_READ({ { 78, 2589, 8, 800, 1 } })")
+    want("no post: the sold rows' units", lua.eval("SOLD()"), "77:73:47377 77:67:43483 78:5:500 78:3:300")
+    # a cancel took back what was listed: the rest sold
+    run("WC.Trade.Note('cancelled', { auction = 77, id = 17056, units = 50, total = 32450, cost = 0 }) "
+        "OWNED_READ({ { 77, 17056, 30, 19470, 1 } })")
+    want("cancelled: the post less what came back", lua.eval("SOLD()"), "77:73:47377 77:67:43483 78:5:500 78:3:300 77:10:6490")
 
     # a house invoice the game has not given yet is not taken from (taken, its money left no line,
     # 2026-12-08 23:47): said, and taken and noted once it is read

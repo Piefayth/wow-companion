@@ -28,7 +28,9 @@
 --             deposit (asked before posting)
 --   cancelled auction, id, units, total (the listing's, as the house gives it), cost
 --   expired   auction, id, units
---   sold      auction, id, units, total (the listing's, as the house gives it)
+--   sold      auction, id, units, total: units of that auction proven sold since its last sold line
+--             (WC.Trade.Listings: a commodity's auction sells in parts, a line a part as seen), total
+--             their price as the house's sold row gives it, else the listing's
 --   collected kind (an invoice's: buyer, seller; returned; outbid: a bid's gold back; taken for an errand), id, count, money, name,
 --             written by Mail.lua as each take lands
 --             (a seller's invoice is the sale: money after the cut, with the deposit back; a
@@ -489,9 +491,31 @@ posting = WC.PostModel.New({
 -- of 28 Mageweave read 11172, 3s 99c each, 2026-11-30).
 function T.Listings() return owned end
 
+-- Each auction's units sold, as far as the list proves them: its sold rows' units (sales whose money the
+-- house still holds), and its post's units less those still listed, or less those a cancel took back
+-- (posted = sold + listed + taken back). The record's sold lines rise to the most proven, a line each
+-- rise: one line an auction kept a commodity's first part alone (Light Feather 73 of 200, 2026-12-08)
+local function soldSince(seen)
+	local had = {}
+	for _, t in ipairs(trades()) do
+		if t.ev == "sold" then had[t.auction] = (had[t.auction] or 0) + t.units end
+	end
+	for auction, s in pairs(seen) do
+		local p, c = find("posted", auction), find("cancelled", auction)
+		local proven = s.sold
+		if p and s.listed then proven = math.max(proven, p.units - s.listed) end
+		if p and c then proven = math.max(proven, p.units - c.units) end
+		local units = proven - (had[auction] or 0)
+		if units > 0 then
+			local each = s.sold > 0 and s.soldTotal / s.sold or s.each or p.each
+			note("sold", { auction = auction, id = s.id, units = units, total = math.floor(units * each + 0.5) })
+		end
+	end
+end
+
 local function onOwned()
 	wipe(owned)
-	local active = {}
+	local active, seen = {}, {} -- seen: auctionID -> { id, sold, soldTotal, listed, each } (soldSince)
 	for i = 1, C_AuctionHouse.GetNumOwnedAuctions() do
 		local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
 		if a then
@@ -503,11 +527,13 @@ local function onOwned()
 				total = total, each = each, status = sold and "sold" or "active",
 				left = a.timeLeftSeconds }
 			if not sold then active[a.auctionID] = owned[#owned] end
-			if sold and not find("sold", a.auctionID) then
-				note("sold", { auction = a.auctionID, id = a.itemKey.itemID, units = a.quantity, total = total })
-			end
+			local s = seen[a.auctionID] or { id = a.itemKey.itemID, sold = 0, soldTotal = 0 }
+			seen[a.auctionID] = s
+			if sold then s.sold, s.soldTotal = s.sold + a.quantity, s.soldTotal + total
+			else s.listed, s.each = (s.listed or 0) + a.quantity, each end
 		end
 	end
+	soldSince(seen)
 	-- The owned list omits deposits. Only a post receipt for this exact auction can supply one.
 	local h = openHouse()
 	if next(active) then
