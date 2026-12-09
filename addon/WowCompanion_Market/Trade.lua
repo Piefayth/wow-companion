@@ -708,16 +708,18 @@ function WCAHPost(item, units, each, length, quiet, bid) press("WCAHPost", T.Pos
 function T.Posting() return posting.post end
 -- whether a press of that post would do anything now (PostModel's Can)
 function T.CanPost(item, units, each, length, bid) return posting.Can(item, units, each, length, bid) end
--- Reviewing a fixed-price order may read its exact listing, never submit it.
-function T.PostQuote(id, units, each, length, read, retry)
+-- A fixed-price order's state, never a submit: "House warns" or "Ready" with its deposit and link,
+-- else why not in a word ("Reading" while its listings are read). read: its exact listing is read
+-- when none is fresh (an errand selected, Errands.lua); without one its press reads first itself.
+function T.PostQuote(id, units, each, length, read)
 	local r, why = posting.Review(id, units, each, length)
 	if not r then return why end
 	if r.confirm then return "House warns", r.confirm.deposit, r.confirm.link end
-	if r.look then return "Ready", r.deposit, r.link end
-	local key, as = T.LookKey(id, r.loc)
-	if T.LookFailed(as) and not retry then return "Retry" end
-	if read and not T.Looking(as) then T.Look(id, function() WC.Send("AH_LOOK", as) end, key) end
-	return "Reading"
+	if read and not r.look then
+		local key, as = T.LookKey(id, r.loc)
+		if not T.Looking(as) then T.Look(id, function() WC.Send("AH_LOOK", as) end, key) end
+	end
+	return "Ready", r.deposit, r.link
 end
 -- the house takes a message now (its throttle: not ready for under a second after each message,
 -- PostModel.lua): what a post's held press waits on before it may be let go

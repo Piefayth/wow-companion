@@ -75,7 +75,11 @@
 -- the press's own question for the word (WC.Trade.CanBuy, WC.Mail.CanTake...), the one the press
 -- asks first, so the row and the press cannot disagree. A dim row never presses, nor one whose own
 -- press is out (wait); a row that can act is never dim. A press that is a macro cannot act in a
--- fight, which the page says itself: "Fight"), hint (a field's words are its hint: nothing typed yet), late (fn(item), called once, as the
+-- fight, which the page says itself: "Fight". A row with a state is the exception, below), state =
+-- { words, tone, count, away } (a thing with a state, Style.StateRow's row: an errand. The player,
+-- 2026-12-09: "the EXECUTION of errands should grey but the ERRAND ITSELF should basically never": it is
+-- always a stop and never dim, whatever its state; its cant greys its press alone, the word the legend
+-- and the mouse's disabled button say), hint (a field's words are its hint: nothing typed yet), late (fn(item), called once, as the
 -- row is first drawn or first read for a key: sets what is costly to know of it, its press, cant and
 -- wait, so a list of a hundred rows asks only for those it shows),
 -- wait (the press's answer has not come: a glint along the row), landed (it has come: what tells this
@@ -142,8 +146,9 @@ end
 -- cannot act and it does not open a place to read
 local function cannotAct(it)
 	if not it then return false end
+	-- a thing with a state (an errand) is always selectable and never dim: only its verb greys
+	if it.state then return false end
 	if it.dim then return true end
-	if it.keep then return false end
 	if cantOf(it) == nil then return false end
 	return it.go == nil
 end
@@ -837,6 +842,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		row:SetLines(it.name or "", it.detail)
 		row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
 		row:SetRight(it.right)
+		row:SetState(it.state)
 		row:SetMoney(it.money)
 		row:SetNumber(it.number)
 		row:SetChevron(chevron(it))

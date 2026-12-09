@@ -1547,6 +1547,7 @@ end
 -- row:SetChosen(on), row:SetDim(on, live) (live: drawn dim, still clicked and lit), row:SetHint(on) (a field's words are its hint: nothing typed),
 -- row:SetIcon(icon, atlas, size, tint) (tint: { r, g, b, a } the
 -- art greyed and coloured, the window's palette over a game's green), row:SetRight(text),
+-- row:SetState(state) (a state row, Style.StateRow: an entry's state = { words, tone, count, away }),
 -- row:SetChevron(on), row:SetBar(share, colour) a bar behind the row as long as its share of the run
 -- (a rung's quantity), row:SetMark(colour) a 2 wide bar down the row's left (bought through, yours),
 -- row:SetField(on) a sunk field (a box to type in; on "search": with the magnifier), row:SetArea(on)
@@ -1763,6 +1764,43 @@ local function makeLabel(content)
 	l.vine:SetHeight(16)
 	Style.VineLine(l.vine, "Thin", false, true, true)
 	return l
+end
+
+-- A thing with a state (an errand, the player, 2026-12-09: its distance re-wrapped its name as they
+-- walked): a list entry's `state` = { words, tone, count, away } makes its row a state row. Line 1 its
+-- name (the row face, up to two lines), a progress column at its right (count, "3/20"; blank when it
+-- counts nothing); line 2 one caption line, the state's words at the left in its tone's colour and the
+-- distance at the right (away: "1,204 yd", "…" until first measured, blank where none can be). Both
+-- columns are fixed widths measured once ("999/999", "99,999 yd"), so the row's height is its name's
+-- alone: a state or a distance changing never re-lays the list. A plan's slab keeps its next stop's
+-- distance (slab.away) in the same fixed column. Tones: normal (caption parchment), gold (Style.GOLD:
+-- what it does now), amber (Style.AMBER: blocked), grey (WoW's disabled colour: waiting on another
+-- step, done). A state row is never dim (row:SetDim is the page's: a state row's page never sets it).
+Style.AMBER = { 1, 0.66, 0.26 }
+Style.StateRow = { TONE = { normal = Style.CAPTION, gold = Style.GOLD, amber = Style.AMBER } }
+local stateSizes
+-- the columns' widths and the caption line's height, measured once
+function Style.StateRow.Sizes()
+	if stateSizes then return stateSizes end
+	local f = CreateFrame("Frame")
+	local row, cap = f:CreateFontString(nil, "OVERLAY", Style.FONT.row), f:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
+	row:SetText("999/999")
+	cap:SetText("99,999 yd")
+	stateSizes = { count = math.ceil(row:GetStringWidth()) + 10, away = math.ceil(cap:GetStringWidth()) + 2,
+		line = math.ceil(cap:GetStringHeight()) }
+	return stateSizes
+end
+-- a state's words coloured by its tone (grey: the disabled colour)
+function Style.StateRow.Paint(fs, tone, gr, gg, gb)
+	local c = Style.StateRow.TONE[tone]
+	if c then fs:SetTextColor(c[1], c[2], c[3], c[4] or 1) else fs:SetTextColor(gr, gg, gb, 1) end
+end
+-- a state's words in its tone, as text (a panel's line, the tracker's)
+function Style.StateRow.Coloured(words, tone)
+	local c = Style.StateRow.TONE[tone]
+	if tone == "normal" or not words or words == "" then return words or "" end
+	if not c then return Style.GREY .. words .. "|r" end
+	return ("|cff%02x%02x%02x%s|r"):format(math.floor(c[1] * 255), math.floor(c[2] * 255), math.floor(c[3] * 255), words)
 end
 
 -- The box a search field's row becomes while it is typed in (the Compendium's, Buying's): an edit
@@ -2332,6 +2370,16 @@ local function applyRowDim(row)
 		row.right:SetTextColor(Style.PARCHMENT[1], Style.PARCHMENT[2], Style.PARCHMENT[3], 1)
 		row.right:SetAlpha(away and 0.55 or 1)
 	end
+	-- a state row's columns (Style.StateRow): its count in parchment, its words in their tone, its distance
+	if row.state and row.stateWords then
+		if dim then
+			for _, fs in ipairs({ row.count, row.stateWords, row.distance }) do fs:SetTextColor(gr, gg, gb, 1) end
+		else
+			row.count:SetTextColor(Style.PARCHMENT[1], Style.PARCHMENT[2], Style.PARCHMENT[3], away and 0.55 or 1)
+			Style.StateRow.Paint(row.stateWords, row.state.tone, gr, gg, gb)
+			row.distance:SetTextColor(Style.CAPTION[1], Style.CAPTION[2], Style.CAPTION[3], Style.CAPTION[4])
+		end
+	end
 	-- chevron
 	if dim then
 		row.chevron:SetDesaturated(true)
@@ -2400,11 +2448,13 @@ local function applyRowDim(row)
 		if dim then
 			art.stone:SetVertexColor(0.5, 0.5, 0.5)
 			art.next:SetTextColor(gr, gg, gb, 0.8)
+			art.away:SetTextColor(gr, gg, gb, 0.8)
 			for _, t in ipairs(art.sides) do t:SetVertexColor(gr, gg, gb, 0.3) end
 			for _, w in pairs(art.wires) do w:SetVertexColor(gr, gg, gb, DIM_ALPHA) end
 		else
 			art.stone:SetVertexColor(0.9, 0.9, 0.9)
 			art.next:SetTextColor(Style.CAPTION[1], Style.CAPTION[2], Style.CAPTION[3], Style.CAPTION[4])
+			art.away:SetTextColor(Style.CAPTION[1], Style.CAPTION[2], Style.CAPTION[3], Style.CAPTION[4])
 			for _, t in ipairs(art.sides) do t:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], on and 1 or 0.55) end
 			for _, w in pairs(art.wires) do w:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 0.9) end
 		end
@@ -2598,6 +2648,28 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			self.number:SetPoint("RIGHT", self.face, "RIGHT", -(EDGE + FIELD_ARROW + 3), 0)
 			self.number:Show()
 		end
+		-- the row as a state row (Style.StateRow): state = { words, tone, count, away }; nil a plain row
+		function row:SetState(state)
+			self.state = state
+			if state and not self.stateWords then
+				self.count = self.face:CreateFontString(nil, "OVERLAY", Style.FONT.row)
+				self.count:SetJustifyH("RIGHT")
+				self.count:SetWordWrap(false)
+				self.stateWords = self.face:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
+				self.stateWords:SetJustifyH("LEFT")
+				self.stateWords:SetWordWrap(false)
+				self.distance = self.face:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
+				self.distance:SetJustifyH("RIGHT")
+				self.distance:SetWordWrap(false)
+			end
+			if not self.stateWords then return end
+			for _, fs in ipairs({ self.count, self.stateWords, self.distance }) do fs:SetShown(state ~= nil) end
+			if not state then return end
+			self.count:SetText(state.count or "")
+			self.stateWords:SetText(state.words or "")
+			self.distance:SetText(state.away or "")
+			self:Paint()
+		end
 		function row:SetChevron(on) self.chevron:SetShown(on and true or false) end
 		function row:SetBar(share, colour)
 			self.barShare, self.barColour = share, colour
@@ -2647,7 +2719,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			self.slots:Show()
 		end
 		-- the row as a slab: slab = { stops = { each stop's state in order: "done", "next" (the one
-		-- headed to) or false }, next = words for what comes next }, nil a plain row again
+		-- headed to) or false }, next = words for what comes next, away = its distance }, nil a plain row again
 		function row:SetSlab(slab)
 			if slab and not self.slabArt then
 				local art = { joints = {}, wires = {}, sides = {} }
@@ -2665,7 +2737,14 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				art.next = self.face:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
 				art.next:SetJustifyH("RIGHT")
 				art.next:SetWordWrap(false)
-				art.next:SetPoint("BOTTOMRIGHT", -SLAB_X, 12)
+				-- the next stop's distance in Style.StateRow's fixed column: its yards changing as the
+				-- player walks never move the words or the route beside it
+				art.away = self.face:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
+				art.away:SetJustifyH("RIGHT")
+				art.away:SetWordWrap(false)
+				art.away:SetPoint("BOTTOMRIGHT", -SLAB_X, 12)
+				art.away:SetWidth(Style.StateRow.Sizes().away)
+				art.next:SetPoint("BOTTOMRIGHT", -(SLAB_X + Style.StateRow.Sizes().away + 8), 12)
 				self.slabArt = art
 			end
 			self.slab = slab
@@ -2673,7 +2752,9 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			if not art then return end
 			art.stone:SetShown(slab ~= nil)
 			art.next:SetShown(slab ~= nil)
+			art.away:SetShown(slab ~= nil)
 			art.next:SetText(slab and slab.next or "")
+			art.away:SetText(slab and slab.away or "")
 			for _, t in ipairs(art.sides) do t:SetShown(slab ~= nil) end
 			-- a slab's name is Body, as a row's (Title, it was "pretty big" for a card in a list: the
 			-- player, 2026-12-05; Title is the band's alone)
@@ -2695,9 +2776,10 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			-- the words of what comes next give way to the route: cut to what its beads at their
 			-- closest leave (in a narrow slab long words ran over the joints: Small, 2026-12-05)
 			art.next:SetWidth(0)
-			local words = math.min(art.next:GetStringWidth(), math.max(40, w - 2 * SLAB_X - 24 - Style.JOINT - (n - 1) * SLAB_CLOSE))
+			local column = Style.StateRow.Sizes().away + 8
+			local words = math.min(art.next:GetStringWidth(), math.max(40, w - 2 * SLAB_X - column - 24 - Style.JOINT - (n - 1) * SLAB_CLOSE))
 			art.next:SetWidth(words)
-			local room = w - 2 * SLAB_X - Style.JOINT - words - 24
+			local room = w - 2 * SLAB_X - column - Style.JOINT - words - 24
 			local pitch = n > 1 and math.min(SLAB_PITCH, room / (n - 1)) or 0
 			local whole = pitch >= SLAB_BEADS or n == 1
 			local bead = math.max(4, math.min(10, pitch - 3))
@@ -2815,6 +2897,18 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		if e.slots then return Style.SlotGridHeight(#e.slots.items, w - 2 * INSET + 4) + 2 * SLOT_PAD end
 		-- a text area: always its lines tall, whatever it holds
 		if e.area then return 2 * PAD + math.ceil(Style.AREA_LINES * Style.SIZE.row * 1.25) end
+		-- a state row: its name's height and one caption line, whatever its state says
+		if e.state then
+			if e._mw == w and e._mt == tail0 and e._mn == e.name and e._mstate then return e._mh end
+			local size = e.icon and (e.iconSize or ICON) or nil
+			local z = Style.StateRow.Sizes()
+			local room = math.max(1, w - INSET - (size and size + 8 or 0) - tail0 - z.count)
+			local h = 2 * PAD + high("row", e.name or "", room, 2) + GAP + z.line
+			if size then h = math.max(h, size + 8) end
+			h = math.max(e.minHeight or 0, math.floor(h + 0.5))
+			e._mw, e._mt, e._mn, e._mstate, e._mh = w, tail0, e.name, true, h
+			return h
+		end
 		if e._mw == w and e._mt == tail0 and e._mi == inline and e._mn == e.name and e._md == e.detail and e._mr == e.right then
 			return e._mh
 		end
@@ -2835,7 +2929,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		end
 		if size then h = math.max(h, size + 8) end
 		h = math.max(e.minHeight or 0, math.floor(h + 0.5))
-		e._mw, e._mt, e._mi, e._mn, e._md, e._mr, e._mh = w, tail0, inline, e.name, e.detail, e.right, h
+		e._mw, e._mt, e._mi, e._mn, e._md, e._mr, e._mh, e._mstate = w, tail0, inline, e.name, e.detail, e.right, h, nil
 		return h
 	end
 
@@ -3001,6 +3095,27 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		end
 		local lead = INSET + (row.iconed and row.iconSize + 8 or 0)
 		row.text:ClearAllPoints()
+		if row.state then
+			-- a state row (Style.StateRow): its name and count over its words and distance, fixed columns
+			local z = Style.StateRow.Sizes()
+			local tail = list.tail
+			row.right:Hide()
+			row.detail:ClearAllPoints()
+			row.detail:SetText("")
+			row.text:SetMaxLines(2)
+			row.text:SetWidth(math.max(1, w - lead - tail - z.count))
+			row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
+			row.count:ClearAllPoints()
+			row.count:SetPoint("TOPRIGHT", row, "TOPRIGHT", -tail, -PAD + Style.Line(Style.SIZE.row))
+			row.count:SetWidth(z.count)
+			row.stateWords:ClearAllPoints()
+			row.stateWords:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
+			row.stateWords:SetWidth(math.max(1, w - lead - tail - z.away - 8))
+			row.distance:ClearAllPoints()
+			row.distance:SetPoint("TOPLEFT", row.stateWords, "TOPRIGHT", 8, 0)
+			row.distance:SetWidth(z.away)
+			return
+		end
 		-- the value and the chevron at the right; the words stop short of them
 		local tail = list.tail
 		if row.isSearch then tail = tail + 28 end

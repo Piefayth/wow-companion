@@ -46,7 +46,18 @@ WC.Errands = {
 	Where = function(e) return e.at end, Measured = function(id) return { yards = 35 * id } end,
 	Store = function() return { following = "Town run" } end, Aim = function(e) AIMED = e.id return true end,
 	Pressing = function(e) PRESSING = e.id end,
+	CurrentStep = function(plan)
+		for _, e in ipairs(STEPS) do if e.plan == plan and not e.doneAt then return e end end
+	end,
+	Get = function(id)
+		for _, e in ipairs(STEPS) do if e.id == id then return e end end
+		if STANDING.id == id then return STANDING end
+	end,
+	HaveOf = function(c) return 0, c.items[1] end, SkillRank = function() return 0 end, ZoneName = function() return "A zone" end,
 }
+WC.Market = WC.Market or {}
+WC.Market.Open = WC.Market.Open or function() return nil end
+WC.Mail = WC.Mail or { Open = function() return false end }
 """
 
 
