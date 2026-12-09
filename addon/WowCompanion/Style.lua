@@ -1533,7 +1533,8 @@ end
 -- "dim means can't act now"): its icon desaturated and dimmed, its name, detail, right-hand value,
 -- coins and chevron all greyed in WoW's disabled colour (GRAY_FONT_COLOR), its own fill and lines
 -- quieter, never a gold or lit look, and inert to the mouse (no hover light, no press); one
--- function (applyRowDim) applies and removes it for every element a row has. A run's label is no
+-- function (applyRowDim) applies and removes it for every element a row has (a state row, an errand,
+-- is never dim: Style.StateRow). A run's label is no
 -- band and no stop: its words in small gold capitals
 -- on a thin vine across the list, room above it, starting on the rows' icons' line.
 -- WC.Style.List(content, onChoose, onOpen, onMenu). A list of any length is whole: list:Lay(entries,

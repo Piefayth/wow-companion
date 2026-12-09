@@ -66,9 +66,10 @@ press, `press={label=, macro=}`. The Errands tab shows the plan as a route, its 
 order with their steps under each, and a standard buy reads live listings on selection and shows the remaining quantity and total on the errand itself (hold Buy there on controller, click Buy with mouse); a fixed-price post loads its listings on selection, shows its terms, and commits on one hold. Use one literal four-argument WCAHPost call per post errand, not a compound collect-or-post macro. For other steps Cross does the chosen step's press (as many
 times as it takes) until the step completes; nothing is lost on a reload. An auction
 house press made there that fails (a quote over its limit, the house's refusal, a post
-refused) leaves the errand open with why, `failed={why=,at=}`, shown on the step and in
-`== errands ==` as `FAILED <time>: <why>` (the trade record's step has the same `why` and
-`by=<errand id>`), until the step is pressed again or completes. Square on a step
+refused) leaves the errand open with why, `failed={why=,at=}`, in `== errands ==` as
+`FAILED <time>: <why>` (the trade record's step has the same `why` and `by=<errand id>`),
+until the step is pressed again or completes; the step's row says it until the house is read
+again for it (a buy) or it is pressed again. Square on a step
 is Guide here: it aims the arrow there and on to each next open step as one completes
 (`WC.Errands.Aim(e)`); Square on a plan in the tab's front follows that plan.
 A step bought at the auction house: `done={bought={item=id,count=n}}` (done when the
