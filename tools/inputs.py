@@ -19,6 +19,8 @@ machine) it happened:
        elsewhere in tools/ changes nothing, one that would shadow an import does)
     E  an environment variable read (os.environ, os.getenv, Lua's os.getenv), its value's hash;
        E* the whole environment iterated
+    X  an environment variable set or removed: a read after it of that variable, in that process or one
+       it started later, is the check's own, not an input
     R  a registry value read (winreg), its value's hash
     V  what cannot be recorded: a Lua popen or execute, the network
     P  the process itself, recorded from its start or late, so the reader can count them against the
@@ -269,7 +271,7 @@ class _Probe:
 
 def _environ():
     cls = type(os.environ)
-    get, contains, it = cls.__getitem__, cls.__contains__, cls.__iter__
+    get, contains, it, put, drop = cls.__getitem__, cls.__contains__, cls.__iter__, cls.__setitem__, cls.__delitem__
 
     def getitem(self, key):
         try:
@@ -294,11 +296,25 @@ def _environ():
             _put("E*", _clock(), "", env_value(_env_items(self._data.items())))
         return it(self)
 
-    cls.__getitem__, cls.__contains__, cls.__iter__ = getitem, has, iterate
+    def setitem(self, key, value):
+        if self is os.environ:
+            _put("X", _clock(), _env_key(key), "")
+        put(self, key, value)
+
+    def delitem(self, key):
+        if self is os.environ:
+            _put("X", _clock(), _env_key(key), "")
+        drop(self, key)
+
+    cls.__getitem__, cls.__contains__, cls.__iter__, cls.__setitem__, cls.__delitem__ = getitem, has, iterate, setitem, delitem
+
+
+def _env_key(key):
+    return str(key).upper() if os.name == "nt" else str(key)
 
 
 def _env(key, value):
-    key = str(key).upper() if os.name == "nt" else str(key)
+    key = _env_key(key)
     if key != ENV and ("E", key) not in _seen:  # (the record's own folder is no input)
         _seen.add(("E", key))
         _put("E", _clock(), key, env_value(value))
@@ -479,7 +495,7 @@ def record(folder, start=False):
     import time
     _clock = time.perf_counter_ns
     _fd = os.open(os.path.join(folder, "%d.txt" % os.getpid()), os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0))
-    _put("P", _clock(), os.getpid(), "start" if start else "late")
+    _put("P", _clock(), "%d %d" % (os.getpid(), os.getppid()), "start" if start else "late")
     _seen.add(("F", _norm(os.path.join(folder, "%d.txt" % os.getpid()))))
     for module in list(sys.modules.values()):  # what this process loaded before
         f = getattr(module, "__file__", None)
@@ -556,17 +572,19 @@ def fingerprints(folder, processes, environment, memo):
     "E name": value hash, "R key": value hash}, None), or (None, why they cannot be known). processes is
     the job's count of the processes the check ran (None where it cannot be counted); paths under
     environment (the interpreter and its packages) are left to the caller's fingerprint of them."""
-    rows, pids = [], 0
+    rows, pids, parent = [], 0, {}
     for name in os.listdir(folder):
+        pid = int(name.split(".")[0])
         with open(os.path.join(folder, name), encoding="utf-8", errors="surrogateescape") as f:
             for line in f:
                 kind, t, what, extra = (line.rstrip("\n").split("\t", 3) + ["", "", ""])[:4]
                 if kind == "P":
                     pids += extra == "start"
+                    parent[pid] = int(what.split()[1])
                 elif kind == "V":
                     return None, what
                 else:
-                    rows.append((int(t), kind, what, extra))
+                    rows.append((int(t), kind, what, extra, pid))
     if processes is None:
         return None, "its processes cannot be counted here"
     if pids < processes:
@@ -574,10 +592,24 @@ def fingerprints(folder, processes, environment, memo):
             processes - pids, processes)
     rows.sort()
     written = []  # (moment, path) of what the check wrote or made
+    setting = {}  # environment variable: [(moment, process)] the check set or removed it
     out = {}
-    for t, kind, what, extra in rows:
+
+    def lineage(pid):
+        """the process and those that started it, within the check"""
+        line = []
+        while pid in parent and pid not in line:
+            line.append(pid)
+            pid = parent[pid]
+        return line
+    for t, kind, what, extra, pid in rows:
         if kind == "W":
             written.append((t, what))
+            continue
+        if kind == "X":
+            setting.setdefault(what, []).append((t, pid))
+            continue
+        if kind == "E" and any(x < t and p in lineage(pid) for x, p in setting.get(what, ())):
             continue
         where = what.split("|")[0]  # (an import's lookup: folder|name)
         if kind in ("F", "S", "D", "I") and (_under(where, environment) or any(w < t and _under(where, [p]) for w, p in written)):

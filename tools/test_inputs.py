@@ -6,7 +6,7 @@ check reads by every route, and a check is taken as unchanged only while all it 
    an environment variable, a registry value, and Lua's (lupa) loadfile, io.open and require; a Python the
    check starts records from its first line (what it wrote itself is no input); a process not recorded from
    its start (a program not Python, a Python started from a command line string) makes the check unknowable,
-   never unchanged.
+   never unchanged; what the check wrote (a file, an environment variable) and then read is no input.
 2. A check reruns when, and only when, something it read changed: two checks, each reading a file of its own and
    one they share, run as test_all runs them. Changing one's file reruns that one alone; the shared file both; a
    new file in a folder only one listed, that one; a file shadowing a name one imported, that one; a new file no
@@ -61,6 +61,8 @@ lua.execute('local f = io.open("%(lua_open)s") f:read("*a") f:close()')
 lua.execute('package.path = "%(lua_dir)s/?.lua" require("required")')
 open(os.path.join(T, "made.txt"), "w").write("mine")
 open(os.path.join(T, "made.txt")).read()
+os.environ["WC_TEST_INPUTS_SET"] = "mine"
+os.environ["WC_TEST_INPUTS_SET"]
 subprocess.run([sys.executable, "-I", "-c", %(child)r], check=True)
 %(stranger)s
 '''
@@ -72,6 +74,7 @@ own = os.path.join(tempfile.mkdtemp(), "own.txt")
 open(own, "w").write("1")
 open(own).read()
 open(%r).read()
+os.environ.get("WC_TEST_INPUTS_SET")
 """
 # processes no record can be kept of: a program not Python, and a Python started from a command line
 # string (never through LAUNCH) that imports guard, so records only from then
@@ -124,6 +127,8 @@ def main():
             check("recorded: %s (%s): %s" % (what, key, why or ""), key in read)
         check("recorded: a registry value", any(k.startswith("R ") and "CurrentBuild" in k for k in read))
         check("not an input: a file the check wrote, then read", "F " + n(os.path.join(R, "made.txt")) not in read)
+        check("not an input: an environment variable the check set, read by it and by a Python it started then",
+              "E WC_TEST_INPUTS_SET" not in read)
         check("not an input: a file a Python it started wrote first, then read",
               not any(k.startswith("F ") and k.endswith("own.txt") for k in read))
         for name, code in STRANGERS.items():

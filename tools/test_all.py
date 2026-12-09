@@ -52,6 +52,9 @@ DEFAULT_BUDGET_S = 10
 BUDGETS = {
     "test_checklist_window": 325,  # 46 random worlds, 24 loading orders, 4 workers
     "test_checklist": 135,  # 300 random runs of the grid, the records and the places' solver
+    "test_walkmaps": 140,  # 63 whole tiles built (surfaces.build, 0.6 s each), each held to its samples' own steps
+    "test_walk": 140,  # 53 whole tiles built and packed, walked under Lua, the arrow followed
+    "test_approach": 22,  # a cliff tile built and packed, its approach searched under Lua
     "test_auction_counter": 50,
     "test_data_coverage": 45,
     "luarules": 20,
