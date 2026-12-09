@@ -2842,13 +2842,16 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		end
 		row:SetChosen(false)
 		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-		local function forget(b) b.downPage, b.downKey, b.downTerms, b.downButton = nil,nil,nil,nil end
+		local function forget(b)
+			b.downPage, b.downKey, b.downTerms, b.downButton = nil, nil, nil, nil
+		end
 		row:SetScript("OnMouseDown", function(b, button)
 			if list.clickContext and WC.Mouse() and b.entry and not b.inert then
-				b.downPage,b.downKey,b.downTerms,b.downButton=list.clickContext(),b.entry.key,b.entry.mouseToken,button
+				b.downPage, b.downKey = list.clickContext(), b.entry.key
+				b.downTerms, b.downButton = b.entry.mouseToken, button
 			else forget(b) end
 		end)
-		row:HookScript("OnHide",forget)
+		row:HookScript("OnHide", forget)
 		row:SetScript("OnLeave", forget)
 		row:SetScript("OnClick", function(b, button)
 			local item = b.entry

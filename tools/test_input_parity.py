@@ -58,6 +58,18 @@ for _, key in ipairs({ "listing", "order" }) do
     hold(1)
     assert(count == before + 1, "a held current quote must buy once")
 end
+local fight = false
+InCombatLockdown = function() return fight end
+hold(1, false)
+local beforeFight = count
+local button = assert(_G[PAGE.pad.crossButton()])
+event(button, "PreClick", "LeftButton", true)
+clock = clock + 1
+fight = true
+event(button, "PreClick", "LeftButton", false)
+macro(button, "macrotext")
+assert(count == beforeFight, "fight interrupted a hold")
+fight = false
 local menu = PAGE.pad.menu()
 assert(#menu == 1 and menu[1][1] == "Refresh")
 menu[1][2]()

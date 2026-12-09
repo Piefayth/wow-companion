@@ -1229,7 +1229,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 		local press = it and pressOf(it)
 		local macro = press and press.macro
-		if not macro then return end
+		if not macro or InCombatLockdown() then return end
 		local lasted = tool:LetGo(it)
 		if lasted and press.before then press.before(it) end
 		self:SetAttribute("macrotext", lasted and macro or "")
@@ -1252,7 +1252,6 @@ function WC.ToolPage(p, home, name, messages, events)
 		if place.hidden then place.hidden(tool) end
 	end)
 	p.pad = {
-
 		move = function(dx, dy)
 			-- up is -1, down 1 (WindowKeys' move keys)
 			local it = tool:Chosen()
@@ -1278,7 +1277,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			local it = tool:Chosen()
 			-- a press that must be held is the hold button's, whatever it does (a fn's or a macro's)
 			local press = it and pressOf(it)
-			if not (press and (press.secure or press.hold)) then return nil end
+			if not (press and (press.secure or press.macro or press.hold)) then return nil end
 			if press.hold then return holdButton end
 			-- the button's macro: the step's own, else the tab's press; set only out of a fight
 			local text = press.macro or ("/run WCToolPress(%q)"):format(name)
@@ -1291,7 +1290,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		cross = function()
 			local it = tool:Chosen()
 			local press = it and pressOf(it)
-			if it and not (press and (press.secure or press.hold)) then tool:Press(it) end
+			if it then tool:Press(it) end
 		end,
 		square = function()
 			local it = tool:Chosen()
@@ -1405,7 +1404,7 @@ end
 -- the hold button's release: the chosen row's thing when it was held its time, else nothing
 function WCToolRelease(name)
 	local tool = tools[name]
-	if not tool then return end
+	if not tool or WC.Mouse() or InCombatLockdown() or not tool.page.scroll:IsVisible() then return end
 	local it = tool:Chosen()
 	local press = it and pressOf(it)
 	-- LetGo checks the same identity and terms for a function as for a literal macro.
@@ -1418,7 +1417,8 @@ end
 -- the secure button's press: the chosen row's, on the tab named
 function WCToolPress(name)
 	local tool = tools[name]
-	local it = tool and tool:Chosen()
+	if not tool or WC.Mouse() or InCombatLockdown() or not tool.page.scroll:IsVisible() then return end
+	local it = tool:Chosen()
 	-- a press that must be held is the hold button's alone (WCToolRelease), never this one's
 	local press = it and pressOf(it)
 	if press and press.secure and press.fn and not press.hold then
