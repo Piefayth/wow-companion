@@ -1576,8 +1576,16 @@ function UI.patch(keys)
 	end
 	local buttons = {}
 	for _, b in ipairs(UI.rowPool) do if b:IsShown() and b.item then buttons[b.item] = b end end
-	local byKey = {}
-	for _, it in ipairs(UI.items) do if it.key then byKey[it.key] = it end end
+	-- the rows shown by their own key and by their entry's (one pass: a pass a key touched was 150 ms
+	-- in one frame as Nearby showed right off a reload, tools/load_all.py, 2026-12-09)
+	local byKey, byEntry = {}, {}
+	for _, it in ipairs(UI.items) do
+		if it.key then byKey[it.key] = it end
+		if it.e then
+			local of = byEntry[keyOf(it.e)] or {}
+			byEntry[keyOf(it.e)], of[it.key] = of, it
+		end
+	end
 	local cursor = UI.items[UI.stops[UI.litStop()] or 0]
 	local redraw, relay = false, false
 	for key in pairs(keys) do
@@ -1585,11 +1593,7 @@ function UI.patch(keys)
 		local rows = e and M.rowsOf(e)
 		if rows == nil and e then return false end
 		-- the rows it has shown and those it has now: the same keys, else the list is made again
-		local shown = {}
-		for _, it in ipairs(UI.items) do
-			if it.e and keyOf(it.e) == key then shown[it.key] = it end
-		end
-		for k in pairs(shown) do if not (rows and rows[k]) then return false end end
+		for k in pairs(byEntry[key] or {}) do if not (rows and rows[k]) then return false end end
 		for k in pairs(rows or {}) do if not byKey[k] then return false end end
 		for k, new in pairs(rows or {}) do
 			local it = byKey[k]

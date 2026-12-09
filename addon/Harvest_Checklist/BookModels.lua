@@ -657,10 +657,10 @@ end
 
 -- The search's scoring, a slice a frame (FX.search's job): each key scored (Find.lua's F.Score),
 -- its distance here or its zone elsewhere, kept if among the first FX.SHOWN; done, the hits shown.
--- Never score an incomplete index: an empty match would survive its replacement.
+-- An index still building is scored as it stands: what it adds asks the words again (FX.work's regrow).
 function FX.searchWork()
 	local job = FX.job
-	if not job or not FX.built or not C.NpcIndexReady() then return false end
+	if not job or not C.NpcIndexReady() then return false end
 	local F = C.Find
 	if not job.m then
 		if spent() then return false end
@@ -717,7 +717,10 @@ function FX.searchWork()
 		return false
 	end
 	FX.job, FX.query, FX.hits, FX.n, FX.top = nil, job.text, job.hits, job.n, top
-	if WC.StartupMark and FX.built and FX.n > 0 then WC.StartupMark("Search answered", FX.n) end
+	if WC.StartupMark and FX.n > 0 then
+		WC.StartupMark("Search first answered", FX.n)
+		if FX.built then WC.StartupMark("Search answered", FX.n) end
+	end
 	-- asked again for a new order: taken anew from these (the cursor kept on its thing), never
 	-- by the reorder flag, which would ask again
 	if job.rerank and nav:Top().place.kind == "home" then nav:Top().order = nil end
@@ -733,8 +736,10 @@ table.insert(L.R, 1, { words = "Finding matches", pending = function(ent) return
 -- (Find.lua's exact rule and order), each row saying why at its right
 local function findRows(ent, out)
 	local pmap, px, py = player()
-	if not (M.known() and FX.built) then return out, true end
-	if FX.query == "" then return out, FX.job ~= nil end
+	-- (nothing answered yet: the status in the band says what it waits on)
+	if FX.query == nil or FX.query == "" then return out, FX.job ~= nil end
+	-- the whole index answered, or what of it is built so far (said in the band, and by the count)
+	local whole = M.known() and FX.built
 	-- the first FX.SHOWN hits in the search's order (FX.searchWork kept them as they were scored),
 	-- each a row: a first letter matched 1,232 things on the real journal; the rest are said in a
 	-- line, more letters narrowing them. The order taken anew asks the search again (FX.rerank).
@@ -760,9 +765,10 @@ local function findRows(ent, out)
 	if ent.query ~= FX.query then
 		ent.query, ent.order = FX.query, nil
 	end
-	local o = M.order(ent, items, C.Find.Before, function() return "hits" end, true)
-	for _, it in ipairs(M.grouped(items, o, { { key = "hits", name = plural(FX.n, "match", "matches") } })) do out[#out + 1] = it end
-	if FX.n == 0 then out[#out + 1] = { note = "0 matches", key = "note" } end
+	local o = M.order(ent, items, C.Find.Before, function() return "hits" end, whole)
+	local count = plural(FX.n, "match", "matches") .. (whole and "" or " so far")
+	for _, it in ipairs(M.grouped(items, o, { { key = "hits", name = count } })) do out[#out + 1] = it end
+	if FX.n == 0 then out[#out + 1] = { note = whole and "0 matches" or "None so far", key = "note" } end
 	if FX.n > #FX.top then out[#out + 1] = { note = ("%d more"):format(FX.n - #FX.top), key = "note:more" } end
 	return out, false
 end

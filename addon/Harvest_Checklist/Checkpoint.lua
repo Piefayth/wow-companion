@@ -1,7 +1,8 @@
 -- The journal's fold kept between sessions (the player, 2026-12-08: the journal "saved finished ... and
 -- reloaded at login, so only chunks collected since are folded"), in HarvestChecklistDB.checkpoint: the
--- read writes it as it ends having folded chunks the last one lacked (Checklist.lua), a slice a frame,
--- and the next read restores it a slice a frame and folds only the chunks closed after its cut.
+-- read that folded chunks the last one lacked writes it (Checklist.lua), a slice a frame, the parts
+-- something waits on first and the rest as the lowest of the background's work, and the next read
+-- restores it a slice a frame and folds only the chunks closed after its cut.
 --
 -- What it keeps is a tree: every table held in one place, no table a key (Places keeps lives by their
 -- keys, Book a point once: 2026-12-09, after a graph's walk measured 3.6 s at a logout, and its tables of
@@ -30,12 +31,14 @@ local INLINE = 256 -- fields of a table written whole in its holder's row, at mo
 local SPLIT = 512 -- fields a row holds, at most
 local STEP = 256 -- fields walked between looks at the clock
 
--- A writer of the tree root, a slice at a time: job(expired) gives true, { pages = { page, ... }, nodes }
--- when done; job() alone how far it is: the root's parts written of those it has (each written whole
--- before the next: the stack is last in, first out). Nothing of it may change until it is done.
-function K.Writer(root)
+-- A writer of a tree, a slice at a time: job(expired) gives true, { pages = { page, ... }, nodes } when
+-- done. The root's own row is plain (its values that are no table); its tables are parts ({ key, get },
+-- in the order written): each taken (get()) as its turn comes, written whole, its last rows packed into
+-- a page as it ends and then released(key), which ends the slice (the rest of the frame to what waited
+-- on it): from then on that part may change (what waits on one part waits on that part alone:
+-- Checklist.lua). Nothing of a part may change from its turn until it is released.
+function K.Writer(plain, parts, released)
 	local spent, steps = nil, 0
-	local parts, least -- the root's own nodes, and the fewest nodes waiting since they were all met
 	local function pause()
 		steps = steps + 1
 		if steps >= STEP then
@@ -61,51 +64,54 @@ function K.Writer(root)
 		end
 		local out = { pages = {} }
 		local rows, rowsN = {}, 0
+		local function pack()
+			out.pages[#out.pages + 1] = R.Pack(rows)
+			rows, rowsN = {}, 0
+		end
 		local function row(r, n)
 			rows[#rows + 1] = r
 			rowsN = rowsN + n
-			if rowsN >= PAGE then
-				out.pages[#out.pages + 1] = R.Pack(rows)
-				rows, rowsN = {}, 0
-			end
+			if rowsN >= PAGE then pack() end
 		end
-		-- nodes waiting: { table, id, holder's id, key }, the last first
-		local stack, nodes = { { root, 1, 0, false } }, 1
-		while #stack > 0 do
-			if parts then least = math.min(least, #stack) end
-			local t, id, holder, key = unpack(table.remove(stack))
-			local fields, n, first = {}, 0, true
-			for k, v in pairs(t) do
-				pause()
-				local size = 1
-				if type(v) == "table" then
-					local m = small(v, INLINE)
-					size = m and m + 1
-				end
-				if not size then
-					nodes = nodes + 1
-					stack[#stack + 1] = { v, nodes, id, k }
-				else
-					fields[k], n = v, n + size
-					if n >= SPLIT then
-						row(first and { id, holder, key, fields } or { id, 0, false, fields }, n)
-						fields, n, first = {}, 0, false
+		local n = 0
+		for _ in pairs(plain) do n = n + 1 end
+		row({ 1, 0, false, plain }, n)
+		local nodes = 1
+		for _, part in ipairs(parts) do
+			-- nodes waiting: { table, id, holder's id, key }, the last first
+			nodes = nodes + 1
+			local stack = { { part[2](), nodes, 1, part[1] } }
+			while #stack > 0 do
+				local t, id, holder, key = unpack(table.remove(stack))
+				local fields, size, first = {}, 0, true
+				for k, v in pairs(t) do
+					pause()
+					local m = 1
+					if type(v) == "table" then
+						m = small(v, INLINE)
+						m = m and m + 1
+					end
+					if not m then
+						nodes = nodes + 1
+						stack[#stack + 1] = { v, nodes, id, k }
+					else
+						fields[k], size = v, size + m
+						if size >= SPLIT then
+							row(first and { id, holder, key, fields } or { id, 0, false, fields }, size)
+							fields, size, first = {}, 0, false
+						end
 					end
 				end
+				if first or next(fields) ~= nil then row(first and { id, holder, key, fields } or { id, 0, false, fields }, size) end
 			end
-			if first or next(fields) ~= nil then row(first and { id, holder, key, fields } or { id, 0, false, fields }, n) end
-			if not parts then parts, least = #stack, #stack end
+			if #rows > 0 then pack() end
+			released(part[1])
+			coroutine.yield()
 		end
-		if #rows > 0 then out.pages[#out.pages + 1] = R.Pack(rows) end
 		out.nodes = nodes
 		return out
 	end)
 	return function(expired)
-		if not expired then
-			if not parts then return 0, 1 end
-			if coroutine.status(job) == "dead" then return parts, parts end
-			return parts - least, parts
-		end
 		spent = expired
 		local ok, out = coroutine.resume(job)
 		if not ok then error(out, 0) end

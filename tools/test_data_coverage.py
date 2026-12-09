@@ -769,7 +769,7 @@ Cl.Ids = function(kind) return IDS[kind] or {} end
 C.Read()
 BOOKPAGE.shown = true
 BOOKPAGE.scripts.OnShow(BOOKPAGE)
-for _ = 1, 400 do
+for _ = 1, 4000 do
 	frames(1)
 	if C.BookFind.claimsDone and C.Ready() then break end
 end

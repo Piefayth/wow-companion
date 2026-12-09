@@ -445,7 +445,7 @@ do
 			-- An unseen ordinary creature has neither a search row nor a quick pick.
 			-- Remove an old membership too if a replacement is no longer searchable.
 			searchable = searchable or FX.ix.entries[key] or FX.ans[e] ~= nil
-			if searchable then FX.refreshQuery, FX.built, FX.job = true, false, nil end
+			if searchable then FX.built = false end
 		end
 		if searchable then FX.mark(e) end
 		arm()
@@ -739,7 +739,7 @@ end, B.RECORD_KINDS)
 -- whether the place shown waits on it, how far it is), and the page says ONE status from them: the
 -- first in this order the place shown waits on, its words over its own bar (never going back while it
 -- leads; a reader waits only on work it can do, never on another's). The readers: the journal (its
--- bytes read of the whole, Checklist's reader, then the checkpoint kept), other players' records
+-- bytes read of the whole, Checklist's reader), other players' records
 -- (applied, of all), the travel tables, the search's index (entries indexed of those queued, while
 -- the search is asked), the places (found of those the place shown asked for, L.W.awaited), the
 -- market (MK's, BookMarket.lua). C.LoadLog.waits keeps the last 20 waits (what, when, how long), for
@@ -747,11 +747,12 @@ end, B.RECORD_KINDS)
 function L.reader(r) L.R[#L.R + 1] = r end
 -- a place made of the book's things (every one but the Market's and a price chart)
 local function ofBook(ent) return not (ent.place.set == "market" or ent.place.kind == "chart") end
+-- the journal's read (and the book's part of the checkpoint, which the claims wait on) is the player's
+-- direction while a place of the book's is shown
+C.ReadWatched(function() return bs.page and bs.page:IsVisible() and ofBook(nav:Top()) or false end)
 L.reader({ words = "Reading your journal", pending = function(ent) return ofBook(ent) and not C.Ready() end,
 	progress = function() return C.ReadProgress() end })
-L.reader({ words = "Keeping your journal", pending = function(ent) return ofBook(ent) and C.Keeping() end,
-	progress = function() return C.KeepProgress() end })
-L.reader({ words = "Reading players' records", pending = function(ent) return ofBook(ent) and C.Ready() and not C.Keeping() and not FX.claimsDone end,
+L.reader({ words = "Reading players' records", pending = function(ent) return ofBook(ent) and C.Ready() and not FX.claimsDone end,
 	progress = function() return FX.claims.n, FX.claims.total end, work = function() return FX.claimWork() end })
 -- our own navigation's client tables (WowCompanion_Travel, load on demand): a zone's dungeon entrances
 -- and flight nodes' names wait on them; loaded as background work, out of a fight, never in a draw
@@ -765,8 +766,9 @@ L.reader({ words = "Reading the travel tables",
 L.reader({ index = true, words = "Building the search",
 	pending = function(ent) return ent.place.kind == "home" and FX.asked() and FX.claimsDone and not FX.built end,
 	-- (the item and recipe names' catalogue first, one step of it: its names come from an iterator of
-	-- no known length)
-	progress = function() return (FX.namesDone and 1 or 0) + FX.qh - 1, 1 + FX.qt end, work = function() FX.work() end })
+	-- no known length); the words asked are answered from what is built before more is built
+	progress = function() return (FX.namesDone and 1 or 0) + FX.qh - 1, 1 + FX.qt end,
+	work = function() FX.searchWork() FX.work() end })
 -- whether the place of a key asked (placeOf's) is found: a creature's solved, or one made at once
 local function found(k)
 	if places[k] ~= nil then return true end
@@ -794,7 +796,9 @@ L.places = { words = "Finding where things stand",
 		end
 		return d, n
 	end,
+	-- (never before the journal is read: a place solved from part of it is solved again)
 	work = function()
+		if not C.Ready() then return false end
 		local got = solve()
 		if C.BookFinding() then got = resolve() or got end
 		return got
@@ -1190,16 +1194,32 @@ function C.NpcChanged(id)
 	changed[keyOf(e)],bs.listDirty=true,true
 	if FX.searchable(e) or FX.ans[e]~=nil then
 		FX.mark(e)
-		FX.refreshQuery,FX.built,FX.job=true,false,nil
+		FX.built=false
 		C.BookWork()
 	end
 end
 -- The book kept by the journal's checkpoint (Checkpoint.lua), written and restored before any claim is
 -- applied (FX.claimWork applies them all after the read, none while it is written, and marks every
--- entry first)
+-- entry first): a part waited on, so written first (Checklist.lua).
 C.Kept("book", function() return book end, function(b)
 	book, bs.book = b, b
 	FX.ans, FX.nearestMemo, FX.byMap, FX.filed, FX.entries = {}, nil, {}, {}, 0
+end, true)
+-- The places solved, kept too (the player, 2026-12-09: Nearby once worked right off a reload, from a
+-- baked seed's places; solved anew, the zone's took 5 s of the slices, Nearby settled 43 s after it):
+-- each restored stale, so it answers at once and is solved again when a row asks (placeOf), as a place
+-- a record made stale is. A place is its creature's facts on a map of the game's size, solved by this
+-- code: the facts the checkpoint holds with it, the build its own, and the code's changes the solve
+-- again. Taken as its turn to be written comes (the places solved by then, the page's and its zone's).
+C.Kept("solved", function()
+	local out = {}
+	for key, p in pairs(places) do out[key] = p end
+	return out
+end, function(kept)
+	for key, p in pairs(kept) do
+		if places[key] == nil then places[key] = p end
+		stale[key] = true
+	end
 end)
 function T.PlaceDirty(id, map)
 	local key = id .. ":" .. map
@@ -1304,7 +1324,7 @@ FX.CLAIM_KINDS = { "npc", "object" }
 FX.claims = { lists = {}, mi = 0, kind = 1, at = 1, n = 0, total = 0 }
 function FX.claimWork()
 	if FX.claimsDone then return false end
-	if not C.Ready() or C.Keeping() then return false end
+	if not C.Ready() or C.Holding("book") then return false end
 	local c, start = FX.claims, debugprofilestop()
 	if not c.marks then
 		c.marks = {}
@@ -1354,7 +1374,9 @@ function FX.claimsPlaced()
 end
 -- The index's share of the frame's slice: the item and recipe names' catalogue, then the entries
 -- marked, one at a time, until the slice is spent; built once every entry was indexed after the
--- claims were applied.
+-- claims were applied. Words asked meanwhile are answered from what is indexed so far (the player,
+-- 2026-12-09: "search never partially works"), and asked again whenever the index grew and the last
+-- answer is done (FX.regrow); the first answer of the whole index takes its order anew (settleOrder).
 function FX.work()
 	if not FX.claimsDone then return end
 	FX.claimsPlaced()
@@ -1366,7 +1388,7 @@ function FX.work()
 		local ix = FX.namesJob()
 		C.LoadLog.namesMS = (C.LoadLog.namesMS or 0) + debugprofilestop() - start
 		if not ix then return end
-		FX.ix, FX.namesDone, FX.namesJob = ix, true, nil
+		FX.ix, FX.namesDone, FX.namesJob, FX.regrow = ix, true, nil, true
 		if WC.StartupMark then WC.StartupMark("Item and recipe index ready") end
 	end
 	local start = not FX.built and debugprofilestop()
@@ -1382,16 +1404,27 @@ function FX.work()
 		if e and FX.searchable(e) then C.Find.Set(FX.ix, key, FX.fields(e))
 		elseif e then C.Find.Remove(FX.ix, key) end
 		if e then FX.answersOf(e) end
+		-- (a built index kept as records come asks nothing again: their rows are patched in place)
+		if start then FX.regrow = true end
 	end
 	if start then C.LoadLog.entriesMS = (C.LoadLog.entriesMS or 0) + debugprofilestop() - start end
+	local built = false
 	if FX.qh > FX.qt then
 		FX.q, FX.qh, FX.qt = {}, 1, 0
+		built = not FX.built
 		FX.built = true
-		if WC.StartupMark then WC.StartupMark("Search index built") end
-		if FX.refreshQuery then
-			FX.refreshQuery = nil
-			local text = FX.want or FX.query
-			if text and text ~= "" then FX.want=nil; FX.search(text); if FX.job then FX.job.rerank=true end end
+		if built then
+			FX.settleOrder = FX.asked() or nil
+			if WC.StartupMark then WC.StartupMark("Search index built") end
+		end
+	end
+	if FX.regrow and not FX.job then
+		FX.regrow = nil
+		local text = FX.want or FX.query
+		if text and text ~= "" then
+			FX.want = nil
+			FX.search(text)
+			if FX.job and FX.settleOrder then FX.job.rerank, FX.settleOrder = true, nil end
 		end
 	end
 end
@@ -1645,7 +1678,12 @@ do
 		end
 		return false
 	end
-	function C.BookWork() WC.Background(background) end
+	-- the player's direction while the page shown waits on something (its status shown): the slice's
+	-- first use, before other addons' work behind (the Counter's catalogue took more of the slices than
+	-- all of the Compendium's in the 20 s after a reload, tools/load_all.py, 2026-12-09)
+	function C.BookWork()
+		WC.Background(background, nil, C.Ready() and bs.page and bs.page:IsVisible() and C.BookFinding() or nil)
+	end
 	local wake = CreateFrame("Frame")
 	wake:RegisterEvent("PLAYER_ENTERING_WORLD")
 	wake:RegisterEvent("ZONE_CHANGED_NEW_AREA")
