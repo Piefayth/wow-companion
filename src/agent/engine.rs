@@ -527,9 +527,13 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         for rules in ["rules.md", "think.md"] {
             std::fs::copy(wow_companion_settings::home().join("agent").join(rules), own.home.join("agent").join(rules)).unwrap();
         }
-        // A CUDA test binary also needs the toolkit's runtime DLLs to start.
+        // The stand-ins and node alone (the PATH's own CLIs would answer in their place), and the build
+        // folder above the test binary's deps, where the speech DLLs are copied (onnxruntime,
+        // sherpa-onnx: without it the release's machine could not start the child, 0xc0000135); a
+        // CUDA test binary also needs the toolkit's runtime DLLs.
         let cuda = std::env::var_os("CUDA_PATH").map(|dir| std::path::PathBuf::from(dir).join("bin"));
-        let path = std::env::join_paths([own.bin.clone(), node.parent().unwrap().to_path_buf()].into_iter().chain(cuda)).unwrap();
+        let build = std::env::current_exe().unwrap().parent().and_then(|deps| deps.parent()).map(|dir| dir.to_path_buf());
+        let path = std::env::join_paths([own.bin.clone(), node.parent().unwrap().to_path_buf()].into_iter().chain(build).chain(cuda)).unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
         child.args(["--exact", test, "--ignored", "--nocapture", "--test-threads", "1"]);
         for (key, _) in std::env::vars_os() {
