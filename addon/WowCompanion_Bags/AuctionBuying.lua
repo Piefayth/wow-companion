@@ -122,8 +122,10 @@ names:SetScript("OnEvent", function(_, _, id, success)
 		asked[id] = nil
 		if X.tool then X.tool:Later() end
 	end
+	local ours
 	for _, c in ipairs({ cat, nxt }) do
 		if c.unnamed[id] then
+			ours = true
 			local it = c.items[id]
 			local name, quality, level = nameOf(id)
 			if name then named(c, it, name, quality, level)
@@ -132,6 +134,7 @@ names:SetScript("OnEvent", function(_, _, id, success)
 			c.unnamed[id], c.waiting = nil, c.waiting - 1
 		end
 	end
+	if not ours then return end -- another's item: nothing here changed
 	catalogueMark()
 	sortOrders()
 	X.Lists()
@@ -233,6 +236,7 @@ local function startCatalogue()
 		for k in pairs(cat) do cat[k] = nil end
 		for k, v in pairs(blank()) do cat[k] = v end
 		cat.version, cat.ordered, cat.done = version + 1, ordered, false
+		sorting = nil -- its sort was the other house's
 	end
 	if sorting and sorting.c ~= cat then sorting = nil end
 	nxt = blank()
