@@ -2472,6 +2472,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- usable row to key's position (or the chosen one's last position when key left), nil when no
 	-- row is usable. The page is one stop for Blizzard's pointer (the tool page holds it there), so
 	-- the row lit is the only cursor and every press reads it.
+	-- list:Keep(entries, key, usable) -> the index of the entry whose key is key while usable(i) holds,
+	-- else nil: the mouse's selection, which is the thing clicked or nothing, never passed on.
 	-- list:Find(entries, key) -> the index of the entry whose key is key, sought outward from the
 	-- chosen one's last position (list.pickAt): a long list's draw reads as far as the key moved.
 	-- list:Reset() forgets the position: a new place starts at its first usable row.
@@ -2505,6 +2507,12 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			at = nearest(self.pickAt or 1)
 		end
 		if at then self.pickAt = at end
+		return at
+	end
+	function list:Keep(entries, key, usable)
+		local at = key ~= nil and self:Find(entries, key)
+		if not at or (usable and not usable(at)) then return nil end
+		self.pickAt = at
 		return at
 	end
 	function list:Reset()
