@@ -28,7 +28,7 @@
 -- A place: { id, title (its crumb and its title), items = fn(tool) -> { item, ... }, layout ("full" or
 -- "split", the default), panel = fn(tool, item) (the reason: tool:Lines, tool.chart, a picture of its
 -- own above tool.linesTop), head = fn(tool) -> the band's right words, an age (Small, left of them), a picture (between them: a house's banner), icon = fn(tool) -> icon, atlas
--- (the resting slab's, when the place has no rows), progress = fn(tool) -> done, total, words (a bar under the band while something is
+-- (the resting slab's, when the place has no rows), progress = fn(tool) -> done, total, words (a bar in the band, at its right end, while something is
 -- read), enter = fn(tool)
 -- (pushed), leave = fn(tool) (popped or left), tip = fn(tool) -> the place's own item (a link, or
 -- "item:<id>": the page of one item, whose rows are its values; shown as a row's tip is, under the
@@ -96,7 +96,8 @@
 -- column's top, over the lines, as tall as they and the item leave; tool:ShowChart(on)).
 local S = WC.Style
 local gatePress = WC.Press -- Core's gate, taken at load (Engine.lua)
-local PROGRESS = 18 -- the bar's height, at the well's top
+local PROGRESS = 18 -- the bar's height, in the header band at its right end
+local PROGRESS_W = 240 -- its width there
 local PAD, END = S.HEAD_PAD, S.HEAD_END -- the header's title from the band's left end, its state from the right
 local SPLIT = 0.55 -- the rows' share of a split page
 local CHART_LEAST = 110 -- the least a panel's chart is worth drawing at
@@ -217,14 +218,18 @@ function WC.ToolPage(p, home, name, messages, events)
 	local indicators = S.HeadIndicators(head, function() if tool.drawn then tool:Later() end end)
 	tool.crumbs, tool.title, tool.state, tool.age, tool.mark, tool.back, tool.indicators = crumbs, title, state, age, mark, back, indicators
 
-	-- the well's first line: a list's views (place.views), then the bar
+	-- the well's first line: a list's views (place.views)
 	local chips = S.Chips(p)
 	tool.chips = chips
 	chips:SetPoint("TOPLEFT")
 	chips:SetPoint("TOPRIGHT")
 	chips:Hide()
-	local progress = S.Progress(p)
+	-- a read's bar stands in the header band at its right end, in place of the state and its age,
+	-- never in the well: a bar there took the well's top while a scan read and pushed every row down,
+	-- then back up when it ended (the player, 2026-12-08: "the layout must not move"; the header picked)
+	local progress = S.Progress(head)
 	progress:SetHeight(PROGRESS)
+	progress:SetWidth(PROGRESS_W)
 	progress:Hide()
 	tool.progress = progress
 
@@ -964,7 +969,7 @@ function WC.ToolPage(p, home, name, messages, events)
 
 	-- the header band's words: inside, the chevron, the earlier crumbs folded from the front until they
 	-- fit, the icon and the title; the front, its title alone
-	local function header(place)
+	local function header(place, reading)
 		local names = trail()
 		local n = #names
 		local inside = n > 1
@@ -973,6 +978,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- band's middle, the words' capitals with them (Style.HeadLine)
 		local words, old, picture
 		if place.head then words, old, picture = place.head(tool) end
+		-- a read under way: its bar where the state, its age and picture stand (what it renews)
+		if reading then words, old, picture = nil, nil, nil end
 		state:SetText(words or "")
 		age:SetText(old or "")
 		local actionW = p.mouseRows and p.mouseRows.header() or 0
@@ -982,6 +989,11 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 		local stateW = state:GetStringWidth()
 		local taken = actionW + stateW + (stateW > 0 and 12 or 0)
+		progress:ClearAllPoints()
+		if reading then
+			progress:SetPoint("RIGHT", head, "RIGHT", -(END + actionW), 0)
+			taken = actionW + PROGRESS_W + 12
+		end
 		-- the place's picture (a house's banner) left of the state, the age left of that
 		mark:ClearAllPoints()
 		mark:SetPoint("CENTER", head, "RIGHT", -(END + taken + LIGHT / 2), 0)
@@ -1117,23 +1129,17 @@ function WC.ToolPage(p, home, name, messages, events)
 		local place = self:Top()
 		self.layout = place.layout or "split"
 		local full = self.layout == "full"
-		-- the header, then the bar at the well's top
-		header(place)
+		-- the header with a read's bar in it, then the views at the well's top
+		local done, total, said
+		if place.progress then done, total, said = place.progress(self) end
+		progress:SetShown(done ~= nil)
+		if done then progress:Set(done, total or 1, said) end
+		header(place, done ~= nil)
 		local top = 0
 		local views = place.views and place.views(self)
 		chips:SetShown(views ~= nil)
 		if views then
 			top = top + chips:Set(views.chips, views.chosen, function(key) tool:View(key) end, views.reversed) + 4
-		end
-		local done, total, said
-		if place.progress then done, total, said = place.progress(self) end
-		progress:SetShown(done ~= nil)
-		if done then
-			progress:ClearAllPoints()
-			progress:SetPoint("TOPLEFT", 8, -top - 4)
-			progress:SetPoint("RIGHT", -8, 0)
-			progress:Set(done, total or 1, said)
-			top = top + PROGRESS + 8
 		end
 
 		layoutBody(full, top + 6)
