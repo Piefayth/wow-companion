@@ -127,7 +127,22 @@ function WC.ToolMouse(tool, p)
 		b:HookScript("OnMouseDown", function(self, button)
 			self.down = button == "LeftButton" and self:IsEnabled() and (self.token or true) or nil
 		end)
-		b:HookScript("OnLeave", function(self) self.down = nil end)
+		-- a verb that cannot act now keeps its name, greyed; why is its tooltip (a header has no room
+		-- beside it: "Not here" stood where Scan's name belonged, the player, 2026-12-08)
+		b:SetMotionScriptsWhileDisabled(true)
+		b:HookScript("OnEnter", function(self)
+			local why = self.action and type(self.action.disabled) == "string" and self.action.disabled
+			if why and self.inHead then
+				GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+				GameTooltip:SetText(why, 1, 1, 1, 1, true)
+				GameTooltip:Show()
+				self.tipShown = true
+			end
+		end)
+		b:HookScript("OnLeave", function(self)
+			self.down = nil
+			if self.tipShown then self.tipShown = nil; GameTooltip:Hide() end
+		end)
 		b:HookScript("OnHide", function(self) self.down = nil end)
 		b:SetScript("OnClick", function(self, button)
 			-- the terms read again as the release comes: a verb whose terms changed since its press
@@ -186,7 +201,7 @@ function WC.ToolMouse(tool, p)
 				local press = it.press
 				if press and press.words then
 					local cant = self.CantOf(it)
-					verbs[#verbs + 1] = { label = cant or press.words, disabled = cant or it.wait or nil,
+					verbs[#verbs + 1] = { label = press.words, disabled = cant or it.wait or nil,
 						token = table.concat({ it.key, press.words, tostring(press.expect or "") }, "|"),
 						run = function()
 							local now = self.PressOf(it)
@@ -198,6 +213,7 @@ function WC.ToolMouse(tool, p)
 		local x = 0
 		for i, v in ipairs(verbs) do
 			local b = heads[i] or verbButton(head)
+			b.inHead = true
 			heads[i] = b
 			set(b, v, PAGE)
 			b:ClearAllPoints()
