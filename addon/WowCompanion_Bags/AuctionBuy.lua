@@ -301,16 +301,19 @@ end
 
 -- A sort done a slice at a time (the catalogue's orders: thousands of items sorted in one frame
 -- froze it): a merge sort, so a comparison that changes its mind meanwhile (a name arriving) never
--- breaks it, only leaves that item out of place until the next sort. B.Sorting(list, before) -> a
--- job on list itself, given over (the caller's own, gathered for it: copied, 7,000 items ran a
--- frame's slice over); B.SortSome(job, steps) does up to steps comparisons and says whether it is
--- done, job.out then the sorted list; job.share how far along it is (0 to 1).
-function B.Sorting(list, before)
+-- breaks it, only leaves that item out of place until the next sort. B.Sorting(list, before, spare)
+-- -> a job on list itself, given over (the caller's own, gathered for it: copied, 7,000 items ran a
+-- frame's slice over), merged through spare (a table given over, whatever it holds: a sort done's
+-- job.b, so sorts one after another make one between them, not one each); B.SortSome(job, steps)
+-- does up to steps comparisons (or clearings of what a longer spare held past the list) and says
+-- whether it is done, job.out then the sorted list and job.b the other; job.share how far along it
+-- is (0 to 1).
+function B.Sorting(list, before, spare)
 	local a = list
 	local n = #a
 	local passes = 0
 	while 2 ^ passes < n do passes = passes + 1 end
-	return { a = a, b = {}, n = n, width = 1, i = 1, before = before, passes = passes, pass = 0, share = n < 2 and 1 or 0 }
+	return { a = a, b = spare or {}, n = n, width = 1, i = 1, before = before, passes = passes, pass = 0, share = n < 2 and 1 or 0 }
 end
 function B.SortSome(job, steps)
 	local a, b, n, before = job.a, job.b, job.n, job.before
@@ -343,6 +346,12 @@ function B.SortSome(job, steps)
 			job.width, job.i, job.pass = job.width * 2, 1, job.pass + 1
 		end
 	end
-	job.out, job.share = job.a, 1
+	-- the list sorted into a spare longer than it: the spare's own past its end cleared, from the end
+	local m = #a
+	while m > n do
+		if steps <= 0 then return false end
+		a[m], m, steps = nil, m - 1, steps - 1
+	end
+	job.out, job.share = a, 1
 	return true
 end

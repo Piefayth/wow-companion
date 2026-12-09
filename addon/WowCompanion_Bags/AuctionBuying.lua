@@ -93,9 +93,12 @@ local nxt -- the catalogue built and sorted behind the one shown
 local pending -- nxt's build: { ids, i, h, blocks, block, rows }
 -- the catalogue being built or sorted behind the one shown, while there is one
 function X.Building() return nxt end
--- named: its words, and what is known of it with the name (the level it needs, its quality)
+-- named: its words, and what is known of it with the name (the level it needs, its quality); the words
+-- are the shown catalogue's for the same name (each read made a read's thousands again)
 local function named(c, it, name, quality, level)
-	it.name, it.words, it.level, it.quality = name, B.Words(name), level, quality
+	local was = cat.items[it.id]
+	local words = was and was ~= it and was.name == name and was.words or B.Words(name)
+	it.name, it.words, it.level, it.quality = name, words, level, quality
 	c.named[#c.named + 1] = it.id
 	it.namedAt = #c.named
 end
@@ -315,21 +318,20 @@ local function sortSome(stop)
 						if not keep or keep(it) then list[#list + 1] = it end
 					end
 					j.list, j.gathered = nil, nil
-					j.job = B.Sorting(list, cmp)
+					-- merged through the last order's spare: the orders make one between them
+					j.job = B.Sorting(list, cmp, s.spare)
 				end
 				while not j.job.out do
 					if debugprofilestop() >= stop then return end
 					B.SortSome(j.job, 400)
 				end
-				-- read off as IDs a slice at a time too (whole, 3.3 ms of a frame)
-				local out, sorted = j.job.out, j.sorted or {}
-				j.sorted = sorted
-				for i = #sorted + 1, #out do
-					if i % 256 == 0 and debugprofilestop() >= stop then return end
-					sorted[i] = out[i].id
+				-- read off as IDs in place, a slice at a time too (whole, 3.3 ms of a frame)
+				local out = j.job.out
+				for i = j.read or 1, #out do
+					if i % 256 == 0 and debugprofilestop() >= stop then j.read = i; return end
+					out[i] = out[i].id
 				end
-				j.sorted = nil
-				s.orders[j.key] = sorted
+				s.orders[j.key], s.spare, j.job, j.read = out, j.job.b, nil, nil
 			end
 		end
 	end
