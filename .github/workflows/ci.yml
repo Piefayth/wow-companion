@@ -41,5 +41,10 @@ jobs:
           git -C docs/wow-ui-source remote add origin https://github.com/Gethe/wow-ui-source
           git -C docs/wow-ui-source fetch --depth 1 origin e52e9b10ac9a55e7e3a7956f407da0872bf8a922
           git -C docs/wow-ui-source checkout FETCH_HEAD
+      # the outside data the tools fetch once a pinned commit (tools/data/fetch.py), kept between runs
+      - uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\wow-companion\data
+          key: data-${{ hashFiles('tools/data/*.py') }}
       - name: Every check
         run: python -I tools/test_all.py --cargo-cpu --strict

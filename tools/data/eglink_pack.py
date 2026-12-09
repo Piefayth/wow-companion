@@ -2,6 +2,7 @@
 
     python -I tools/data/eglink_pack.py          fetch (cached), reduce, write the addon's data files
     python -I tools/data/eglink_pack.py stats    what the reduction holds, written nowhere
+    python -I tools/data/eglink_pack.py combined every build combined, cached once a commit (combined())
 
 Every build of the live product is read, oldest first (eglink.py, pinned commit), and combined as
 EG Link itself combines contributions (its DATASETS.md): facts take the newest build's value, counts
@@ -564,6 +565,9 @@ def write(pack):
 
 
 def main(argv):
+    if argv[:1] == ["combined"]:
+        combined()
+        return
     pack = Pack()
     for b in eglink.builds():
         pack.add(b)

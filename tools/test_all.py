@@ -39,13 +39,16 @@ TIMEOUT_S = 900
 # named: twice what it took on the budgets' PC (an i9-12900KF, 2026-12-09, other agents' checks running
 # beside it) and at least DEFAULT_BUDGET_S, so a check cannot quietly grow slower. A machine slower at
 # reference() than REFERENCE_S has its budgets scaled up by as much. A check that needs more says why here.
-REFERENCE_S = 0.14
+REFERENCE_S = 0.145
 DEFAULT_BUDGET_S = 10
 BUDGETS = {
     "test_checklist_window": 325,  # 46 random worlds, 24 loading orders, 4 workers
     "test_checklist": 135,  # 300 random runs of the grid, the records and the places' solver
+    "test_walkmaps": 180,  # 65 tiles built by tools/nav (128 by 128 cells each), each build held to its sample steps
+    "test_walk": 130,  # 32 maps built and packed, walked in Lua, the arrow followed over them 14 times frame by frame
     "test_auction_counter": 50,
     "test_data_coverage": 45,
+    "test_approach": 20,
     "luarules": 20,
     "test_checkpoint": 20,
     "luaglobals": 15,
@@ -155,16 +158,26 @@ def checks(cargo_cpu=False):
     return out
 
 
+# a fixed piece of Python work: prints the least wall time of three runs of it
+REFERENCE_WORK = """import time
+def work():
+    t = time.perf_counter()
+    d = {}
+    for i in range(300000):
+        d["k%d" % (i % 5000)] = d.get("k%d" % (i % 5000), 0) + i
+    return time.perf_counter() - t
+print(min(work() for _ in range(3)))"""
+
+
 def reference():
-    """This machine's speed now: the CPU seconds of a fixed piece of Python work (the least of three),
-    which took REFERENCE_S on the PC the budgets were measured on."""
-    def work():
-        t = time.thread_time()
-        d = {}
-        for i in range(300000):
-            d["k%d" % (i % 5000)] = d.get("k%d" % (i % 5000), 0) + i
-        return time.thread_time() - t
-    return min(work() for _ in range(3))
+    """This machine's speed as its checks find it, in seconds: REFERENCE_WORK in SIDE_BY_SIDE processes
+    at once, as the checks run, the slowest of them (a machine of few cores shares them: CI's four vCPUs
+    ran the checks 1.1 to 1.7 times their time here while one process alone measured no slower than
+    here, 2026-12-09). Wall time: Windows counts CPU time in 15.6 ms ticks, a ninth of the work."""
+    import subprocess
+    procs = [subprocess.Popen([sys.executable, "-I", "-c", REFERENCE_WORK], stdout=subprocess.PIPE, text=True)
+             for _ in range(SIDE_BY_SIDE)]
+    return max(float(p.communicate()[0]) for p in procs)
 
 
 def run(argv):
@@ -189,8 +202,15 @@ def main():
     if "--no-cargo" in flags:
         todo = [c for c in todo if not c[0].startswith("cargo test")]
     start = time.perf_counter()
+    # EG Link's builds, fetched and combined once a pinned commit (tools/data/eglink_pack.py), made before
+    # any check so no check's budget pays for a download (test_travel on a fresh runner: 19.9 s of CPU,
+    # 0.8 s with them made); when it fails, the checks that read them say so
+    ok, _, _, _, text = run([sys.executable, "-I", os.path.join(HERE, "data", "eglink_pack.py"), "combined"])
+    if not ok:
+        print("EG Link's builds not made:\n" + text)
     # this machine against the one the budgets were measured on (never below it: a faster one keeps them)
-    scale = max(1.0, reference() / REFERENCE_S)
+    measured = reference()
+    scale = max(1.0, measured / REFERENCE_S)
     results = {}
     # the cargo builds one after the other, never side by side: both build the voice crate, whose build
     # fetches the speech libraries, and two at once lost one (the release's machine, 2026-12-09:
@@ -239,7 +259,7 @@ def main():
             print("\n".join("        " + line for line in text.strip().splitlines()))
     skipped = sum(1 for r in results.values() if r[0] == "skip")
     print(f"{len(results) - failed - skipped} passed, {failed} failed, {skipped} skipped, "
-          f"{time.perf_counter() - start:.1f} s wall")
+          f"{time.perf_counter() - start:.1f} s wall; reference {measured:.3f} s ({REFERENCE_S} s on the budgets' PC)")
     if failed or ("--strict" in flags and skipped):
         sys.exit(1)
     sys.exit(0)
