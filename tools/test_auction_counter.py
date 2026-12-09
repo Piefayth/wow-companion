@@ -1962,11 +1962,14 @@ local function claimed(q)
 		end
 	end
 end
-for _, q in ipairs({ "b", "bo", "bol", "bolt", "bolt o", "bolt of", "bolt of c", "bolt of cloth 10000" }) do
+local LETTERS = { "b", "bo", "bol", "bolt", "bolt o", "bolt of", "bolt of c", "bolt of cloth 1000", "bolt of cloth 10000" }
+local worstDraw, worstFrame = 0, 0
+for _, q in ipairs(LETTERS) do
 	WC.AuctionBuying.query = q
 	local t = debugprofilestop()
 	draw(tool)
 	local ms = debugprofilestop() - t
+	worstDraw = math.max(worstDraw, ms)
 	if ms > 8 then typing[#typing + 1] = ("%q's draw %.1f ms"):format(q, ms) end
 	claimed(q)
 	-- its matching, a slice a frame, each frame within the room, until its rows are drawn
@@ -1974,10 +1977,41 @@ for _, q in ipairs({ "b", "bo", "bol", "bolt", "bolt o", "bolt of", "bolt of c",
 		t = debugprofilestop()
 		for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 		ms = debugprofilestop() - t
+		worstFrame = math.max(worstFrame, ms)
 		if ms > 8 then typing[#typing + 1] = ("%q's frame %d %.1f ms"):format(q, f, ms) end
 		claimed(q)
 	end
 end
+-- the same letters typed again, each draw's work counted in the Lua VM's instructions (a hundred at a
+-- time), whatever the machine's speed: a draw's work is what it shows, so the most a draw over the
+-- read's 7,001 matches does is less than one instruction a row more than the most one over 100 does
+-- (each lays and paints a view's rows; a walk of the matches in a draw was 13 instructions a row)
+-- (with the controller, then with the mouse)
+local plainDraw, wasMouse = tool.Draw, WC.Mouse
+for _, mouse in ipairs({ false, true }) do
+	local most, counted = {}, 0
+	tool.Draw = function(self)
+		local from = counted
+		debug.sethook(function() counted = counted + 100 end, "", 100)
+		plainDraw(self)
+		debug.sethook()
+		local n = #self.items
+		most[n] = math.max(most[n] or 0, counted - from)
+	end
+	WC.Mouse = function() return mouse end
+	for _, q in ipairs(LETTERS) do
+		WC.AuctionBuying.query = q
+		tool:Draw()
+		for _ = 1, 50 do
+			for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
+		end
+	end
+	-- the field's row and the matches
+	local with = mouse and "mouse" or "pad"
+	out["typing_work_whole_" .. with], out["typing_work_hundred_" .. with] = most[7002] or -1, most[101] or -1
+end
+tool.Draw, WC.Mouse = plainDraw, wasMouse
+out.typing_worst = ("%.1f ms a letter's draw, %.1f ms a frame"):format(worstDraw, worstFrame)
 out.typing_claims = claims[1] or ""
 out.typing_slow = table.concat(typing, ", ")
 local label
@@ -1991,7 +2025,13 @@ do
 	for n = 0, 40 do
 		local list = {}
 		for i = 1, n do list[i] = { v = (i * 7919) % 13, i = i } end
-		local job = B.Sorting(list, function(a, b) return a.v < b.v end)
+		-- every other one merged through a spare longer than the list, holding what it held
+		local spare
+		if n % 2 == 1 then
+			spare = {}
+			for i = 1, 45 do spare[i] = { v = -1, i = -i } end
+		end
+		local job = B.Sorting(list, function(a, b) return a.v < b.v end, spare)
 		local guard = 0
 		while not B.SortSome(job, 1 + n % 5) do guard = guard + 1 if guard > 10000 then break end end
 		for i = 2, #(job.out or {}) do
@@ -3757,6 +3797,10 @@ def main():
         problems.append("a catalogue frame took %.1f ms" % o["cat_worst"])
     if o["typing_slow"] and timing.over("each letter typed over a whole read draws within a frame: %s" % o["typing_slow"]):
         want("each letter typed over a whole read draws within a frame", o["typing_slow"], "")
+    for by in ("pad", "mouse"):
+        whole, hundred = o["typing_work_whole_" + by], o["typing_work_hundred_" + by]
+        want("a letter's draw over 7,001 matches does no work a row, with the %s (instructions past the draw over 100 fewer than the rows past)" % by,
+             (whole, hundred, whole >= 0 and hundred >= 0 and whole - hundred < 7001 - 100), (whole, hundred, True))
     want("the found count is the whole count", o["typing_found"], "10 FOUND")
     want("a count said plainly is over rows the field's words match", o["typing_claims"], "")
     want("the sliced sort sorts, stable, at any size", o["sort_bad"], "")
@@ -3800,6 +3844,8 @@ def main():
     if (o["sold_rows"] or 0) < 7000:
         problems.append("most sold is cut: %s rows" % o["sold_rows"])
     print("Draw ms on a whole house read:", o["took"], "| catalogue's worst frame %.1f ms" % (o["cat_worst"] or 0))
+    print("typing: worst", o["typing_worst"], "| a draw's instructions over 7,001 matches and over 100: pad",
+          o["typing_work_whole_pad"], o["typing_work_hundred_pad"], "mouse", o["typing_work_whole_mouse"], o["typing_work_hundred_mouse"])
     if o["slow"]:
         if timing.over("a Draw over 8 ms on a whole house read: %s" % o["slow"]):
             problems.append("a Draw over 8 ms on a whole house read: %s" % o["slow"])

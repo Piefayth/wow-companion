@@ -2414,14 +2414,26 @@ end
 function Style.List(content, onChoose, onOpen, onMenu)
 	local list = { rows = {}, painted = {}, pool = {}, tops = {}, labelTops = {}, runs = {} }
 	-- One cursor (the Counter tab's critique, 2026-12-04: a cancel then a cross cancelled another
-	-- auction): what is chosen survives by position. list:Pick(keys, key, usable) -> the index of
-	-- key among the rows' keys in their order while usable(i) holds (usable nil: every row), else
-	-- the nearest usable row to key's position (or the chosen one's last position when key left),
-	-- nil when no row is usable. The page is one stop for Blizzard's pointer (the tool page holds
-	-- it there), so the row lit is the only cursor and every press reads it.
+	-- auction): what is chosen survives by position. list:Pick(entries, key, usable) -> the index of
+	-- the entry whose key is key while usable(i) holds (usable nil: every row), else the nearest
+	-- usable row to key's position (or the chosen one's last position when key left), nil when no
+	-- row is usable. The page is one stop for Blizzard's pointer (the tool page holds it there), so
+	-- the row lit is the only cursor and every press reads it.
+	-- list:Find(entries, key) -> the index of the entry whose key is key, sought outward from the
+	-- chosen one's last position (list.pickAt): a long list's draw reads as far as the key moved.
 	-- list:Reset() forgets the position: a new place starts at its first usable row.
-	function list:Pick(keys, key, usable)
-		local n = #keys
+	function list:Find(entries, key)
+		local n = #entries
+		local from = math.min(n, self.pickAt or 1)
+		for d = 0, n do
+			local a, b = from + d, from - d
+			if a > n and b < 1 then return nil end
+			if a <= n and entries[a].key == key then return a end
+			if d > 0 and b >= 1 and entries[b].key == key then return b end
+		end
+	end
+	function list:Pick(entries, key, usable)
+		local n = #entries
 		if n == 0 then return nil end
 		local function ok(i) return i >= 1 and i <= n and (not usable or usable(i)) end
 		local function nearest(from)
@@ -2432,16 +2444,10 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				if ok(from - d) then return from - d end
 			end
 		end
-		local at
-		if key ~= nil then
-			for i, k in ipairs(keys) do
-				if k == key then
-					at = ok(i) and i or nearest(i)
-					break
-				end
-			end
-		end
-		if not at then
+		local at = key ~= nil and self:Find(entries, key)
+		if at then
+			at = ok(at) and at or nearest(at)
+		else
 			at = nearest(self.pickAt or 1)
 		end
 		if at then self.pickAt = at end

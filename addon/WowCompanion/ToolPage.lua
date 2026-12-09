@@ -41,6 +41,8 @@
 -- have indent (room left of the rows: a spine) and decorate = fn(tool) (its own drawing over the rows,
 -- after they are laid: list.tops, list.labelTops; undecorate = fn(tool) when another place is shown),
 -- verbs = fn(tool) -> { verb, ... } (its own buttons in the header band with the mouse: ToolMouse.lua),
+-- commands = fn(tool) -> { item, ... } (the rows that are the page's commands, the Counter's Scan: the
+-- controller's are among its items, the mouse's buttons in the header band, never in its items),
 -- and closed = fn() -> whether it cannot be stood in now (its service left: the page goes back under it).
 -- An item: { key, name, detail, right, icon, atlas (icon is an atlas), label (a run's label over it),
 -- dim, tip (an item's link, or "item:<id>": while the row is lit (with the mouse, on a page with no panel, hovered), the item as the game shows
@@ -83,8 +85,7 @@
 -- at an edge, and the rows take the move), square = { words, fn }, step = fn(dir) (left and right), stepWords,
 -- menu = { { name, fn, hold (seconds: the controller holds it; the mouse confirms it by name), page (the
 -- page's, not the row's: never one of the row's verbs with the mouse, its place's verbs name it) }, ... }, thing (a thing the mouse selects to
--- read; with go, go is its inside: Open), page (a command of the page's: a row for the controller, a
--- header button for the mouse), and with the mouse alone: click = fn(item) (a form's control: its
+-- read; with go, go is its inside: Open), and with the mouse alone: click = fn(item) (a form's control: its
 -- click sets a value of the form, Sell's comparison price), choices = { names, chosen, pick = fn(i) } (a
 -- value chosen from a dropdown at the row: Sell's length),
 -- more = { words, fn } (triangle: the row's own second thing, a row whose cross
@@ -709,7 +710,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		return (it.field or it.area or it.money or it.number or it.slots or it.choices or it.click) and true or false
 	end
 	local function isThing(it)
-		if isDim(it) or isField(it) or it.page then return false end
+		if isDim(it) or isField(it) then return false end
 		if it.go then return it.thing and tool.layout ~= "full" or false end
 		return (it.thing or it.press or it.square or it.more or it.menu or it.wait or it.cant) and true or false
 	end
@@ -1223,37 +1224,16 @@ function WC.ToolPage(p, home, name, messages, events)
 
 		layoutBody(full, top + 6)
 		content:SetWidth(math.max(1, rows:GetWidth() - (barWell:IsShown() and WC.ScrollBar.ROOM or 0)))
-		-- the rows; with the mouse a row that is a command of the page's (item.page: the Counter's Scan)
-		-- is a button in the header band instead (ToolMouse.lua)
+		-- the rows as given: a draw's work is what it shows, never a walk of a long list's rows (typing over
+		-- a whole read's 7,000 matches walked them twice a letter: 8.7 to 10.2 ms, 2026-12-09)
 		local items = place.items(self) or {}
 		local mouse = WC.Mouse()
-		local pageRows
-		if mouse then
-			for _, it in ipairs(items) do
-				if it.page then
-					pageRows = pageRows or {}
-					pageRows[#pageRows + 1] = it
-				end
-			end
-			if pageRows then
-				local kept = {}
-				for _, it in ipairs(items) do if not it.page then kept[#kept + 1] = it end end
-				items = kept
-			end
-		end
-		local verbsW = self:HeadVerbs(place, pageRows)
+		local verbsW = self:HeadVerbs(place)
 		if verbsW ~= (self.headVerbsW or 0) then
 			self.headVerbsW = verbsW
 			header(place, barred)
 		end
 		self.items = items
-		-- the rows' keys, kept with a list given again (a long list's draw does no work a row)
-		local keys = self.keysOf == items and self.keys
-		if not keys then
-			keys = {}
-			for i, it in ipairs(items) do keys[i] = it.key end
-			self.keysOf, self.keys = items, keys
-		end
 		-- a place entered afresh opens on its first usable row with work behind it (a press, a door,
 		-- or a choice the d-pad changes), else its first usable row; never a dim row. A row under the
 		-- cursor that becomes dim moves the cursor to the nearest usable row; with none, chosen is nil
@@ -1263,13 +1243,9 @@ function WC.ToolPage(p, home, name, messages, events)
 		if mouse then
 			-- the mouse's selection is the thing clicked, while it is there: never one picked for it,
 			-- never its neighbour when it leaves (an action then acts on nothing, not on another row)
-			for i, k in ipairs(keys) do
-				if k == self.chosen then
-					if isThing(items[i]) then at = i end
-					break
-				end
-			end
-			if not at then self.chosen = nil end
+			local i = self.chosen ~= nil and list:Find(items, self.chosen)
+			if i and isThing(items[i]) then at = i end
+			if at then list.pickAt = at else self.chosen = nil end
 		else
 			-- the cursor starts on the first row that can act; a dim thing (a stop, to read) only when none can
 			if self.chosen == nil and list.pickAt == nil then
@@ -1289,8 +1265,8 @@ function WC.ToolPage(p, home, name, messages, events)
 					end
 				end
 			end
-			at = list:Pick(keys, self.chosen, usable)
-			self.chosen = at and keys[at] or nil
+			at = list:Pick(items, self.chosen, usable)
+			self.chosen = at and items[at].key or nil
 		end
 		-- a row being set keeps the d-pad only while it is the one chosen
 		if self.editing and self.editing ~= self.chosen then self.editing = nil end
