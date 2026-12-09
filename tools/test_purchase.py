@@ -347,8 +347,7 @@ def scenarios():
           [(t.get("total"), t.get("auction")) for t in rec if t.get("ev") == "bought"] == [(1000, 601)]
           and len([t for t in rec if t.get("ev") == "bid"]) == 1)
     # the house's other words that it took it: its notification BidPlaced (another notification never),
-    # the auction's purchase completed; its refusal ends it refused; a gate refuses it before anything
-    # is sent; a bid's words never end a buy sent
+    # the auction's purchase completed; its refusal ends it refused; a bid's words never end a buy sent
     lua = world()
     g = lua.globals()
     g.G.bidPlaced = lua.eval("function() return 0 end")
@@ -372,11 +371,6 @@ def scenarios():
     g.M.Event("AUCTION_HOUSE_SHOW_ERROR", 3)
     check("the house's refusal ends a bid refused",
           g.M.Pending() is None and any(t.get("step") == "refused" for t in record(lua)) and not any(t.get("ev") == "bid" for t in record(lua)))
-    lua = world()
-    g = lua.globals()
-    g.G.gate = lambda id, n, limit: (False, "no open plan")
-    g.M.Bid(601, 150, 9999, None)
-    check("a bid a gate refuses: nothing sent", calls(lua) == [])
     lua = world()
     g = lua.globals()
     g.M.BuyListing(501, 9500, 6539)
@@ -458,19 +452,13 @@ def scenarios():
     check("the failed step's record has no why or by",
           any(t.get("step") == "failed" and t.get("why") == "200 for 35462c total, cap 29800c" and t.get("by") == 832
               for t in record(lua)))
-    # refused before anything is sent: the house closed, another addon's gate; told the same way
+    # refused before anything is sent: the house closed
     lua = world()
     g = lua.globals()
     g.OPEN, g.BY = False, 833
     g.M.Buy(3730, 1, 149)
     check("a press away from the house not told: %r" % failures(lua), failures(lua) == [(833, "Not here")])
     check("a press away from the house started something", calls(lua) == [])
-    lua = world()
-    g = lua.globals()
-    g.G.gate = lambda id, n, limit: (False, "no open plan")
-    g.BY = 834
-    g.M.Buy(3730, 1, 149)
-    check("a press a gate refuses not told: %r" % failures(lua), failures(lua) == [(834, "no open plan")])
     # bought: no failure told, and the bought record names who pressed
     lua = world()
     g = lua.globals()

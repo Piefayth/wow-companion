@@ -36,8 +36,7 @@
 -- Every press here (Buy, BuyListing, Bid) is the player's: its first line asks g.players() (Core's
 -- WC.Pressing: inside a press of theirs) and does nothing outside one, whatever called it.
 -- g: players() (nil: a test's, every call a press), ah (C_AuctionHouse), open() (the house), clock() (GetTime), gold() (GetMoney: nothing is sent past it), note(ev, t) (into the record, returns t), say(text),
--- send(msg, ...) (the bus: AH_BUY at each change), name(id), coins(c), gate(id, units, limit) -> ok, why
--- (refused before anything is sent, why told; nil: anyone may buy), search(id, done) (the item's listings, every version's:
+-- send(msg, ...) (the bus: AH_BUY at each change), name(id), coins(c), search(id, done) (the item's listings, every version's:
 -- done(rows, why), rows { each, units, mine, auctionID, link } or nil with why), after(s, fn),
 -- by() (who pressed, named in this press's frame; nil: not said), busy() (another press of ours the
 -- house has not answered: a post, a cancel; nil: none such).
@@ -210,10 +209,7 @@ function P.New(g)
 		if info then return info.isCommodity == true end
 	end
 
-	-- pressed: the press itself asks, and another addon's gate may refuse it then (told why as any
-	-- refusal); a page's question (m.Can) never asks the gate: no addon's rule shows on our pages
-	-- (the player, 2026-12-06: their trading agent's plans greyed every listing on its character)
-	local function can(id, units, total, limit, auction, pressed, opts)
+	local function can(id, units, total, limit, auction, opts)
 		if not g.open() then return false, "Not here" end
 		local b = m.buy
 		if (b and b.state == "sent") or (g.busy and g.busy()) or not g.ah.IsThrottledMessageSystemReady() then return false, BUSY end
@@ -226,10 +222,6 @@ function P.New(g)
 				if total and total < opts.minBid then return false, "Below the minimum bid" end
 			end
 		end
-		if pressed and g.gate then
-			local ok, why = g.gate(id, units, limit)
-			if not ok then return false, why end
-		end
 		if total and total > g.gold() then return false, "Gold" end
 		if limit and total and total > units * limit then return false, "Over limit" end
 		if not auction then
@@ -240,7 +232,7 @@ function P.New(g)
 		end
 		return true
 	end
-	function m.Can(id, units, total, limit, auction, opts) return can(id, units, total, limit, auction, false, opts) end
+	m.Can = can
 
 	local function new(id, n, limit, onDone, hold, state, expect, by)
 		m.serial = m.serial + 1
@@ -284,7 +276,7 @@ function P.New(g)
 		if not pressed(id) then return end
 		local by = g.by and g.by()
 		local quote = m.Quote(id, n, by)
-		local ok, why = can(id, n, quote or expect, limit, nil, true)
+		local ok, why = can(id, n, quote or expect, limit)
 		if not ok then return refused(by, id, why) end
 		local b = m.buy
 		if quote then
@@ -335,7 +327,7 @@ function P.New(g)
 	function m.BuyListing(auctionID, buyout, id, by)
 		if not pressed(id) then return end
 		by = by or (g.by and g.by())
-		local ok, why = can(id, 1, buyout, buyout, auctionID, true)
+		local ok, why = can(id, 1, buyout, buyout, auctionID)
 		if not ok then return refused(by, id, why) end
 		-- sent only into a house that takes a message now (one sent into its throttle may be dropped,
 		-- and a purchase sent waits on an answer for good): the page's hold waits on it, a press that
@@ -356,7 +348,7 @@ function P.New(g)
 			return refuse(by, ("%s: %s is no bid in copper."):format(g.name(id), tostring(amount)), "no bid in copper")
 		end
 		if buyout and buyout > 0 and amount >= buyout then return m.BuyListing(auctionID, buyout, id, by) end
-		local ok, why = can(id, 1, amount, amount, auctionID, true)
+		local ok, why = can(id, 1, amount, amount, auctionID)
 		if not ok then return refused(by, id, why) end
 		if not g.ah.IsThrottledMessageSystemReady() then return refused(by, id, BUSY) end
 		if m.buy then m.Cancel("another") end

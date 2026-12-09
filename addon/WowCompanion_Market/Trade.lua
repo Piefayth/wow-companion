@@ -35,10 +35,6 @@
 --             commodity listing sold out may never show as `sold`, measured 2026-11-30)
 -- Its money fields (MONEY, below) hold copper; every text of ours says them in coins, "3s10c".
 --
--- Another addon may refuse a purchase before anything is sent: WC.Trade.Gate(key, fn), fn(itemID,
--- units, limit) -> ok, why (a key given again replaces its gate; fn nil removes it); refused, the
--- press is told why as any other refusal.
---
 -- Presses (agents offer them; the record is read with WC.Trade.Text(n, who)). Whoever runs a press's
 -- macro may name itself first, in the same frame (WC.Trade.By(who): an errand step's button, its
 -- errand's id): the press carries it as `by` into its record, AH_BOUGHT and AUCTION_POSTED, and its
@@ -144,10 +140,6 @@ local function bought(id, units, total, isCommodity, auction)
 	WC.Send("AH_BOUGHT", id, units)
 end
 
--- what may refuse a purchase before anything is sent (T.Gate), by key
-local gates = {}
-function T.Gate(key, fn) gates[key] = fn end
-
 -- The one purchase path (PurchaseModel.lua): one purchase open at a time, every step in the record
 local purchase = WC.PurchaseModel.New({
 	stale = function(id) reads.Stale(id) end,
@@ -173,13 +165,6 @@ local purchase = WC.PurchaseModel.New({
 	end,
 	say = function(text) WC.Say(text) end,
 	send = WC.Send,
-	gate = function(id, units, limit)
-		for _, fn in pairs(gates) do
-			local ok, why = fn(id, units, limit)
-			if not ok then return false, why end
-		end
-		return true
-	end,
 	-- an item's listings, every version's (the reads' LookItem: Blizzard's buy flow)
 	search = function(id, done) T.LookItem(id, function(l, why) done(l and l.rows, why) end) end,
 	after = function(s_, fn) C_Timer.After(s_, fn) end,

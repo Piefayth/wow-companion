@@ -175,7 +175,7 @@ local press, pressing, agentCode = WC.Press, WC.Pressing, WC.AgentCode
 function RAW_ACT() if pressing() then DID[#DID + 1] = "act" end end
 function ENTRY() press("ENTRY", RAW_ACT) end
 function QUERY() if not agentCode() then DID[#DID + 1] = "query" end end
--- an act that tells its listeners inside the press, as ours tell the bus (WC.Send) and T.Gate
+-- an act that tells its listeners inside the press, as ours tell the bus (WC.Send)
 HEARD = {}
 function LOUD() press("LOUD", function() RAW_ACT() for _, fn in ipairs(HEARD) do pcall(fn) end end) end
 function LOUD_MACRO() LOUD() end

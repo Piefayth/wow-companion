@@ -291,7 +291,7 @@ tool.chosen = "sell:2318"
 tool:Draw()
 out.waiting_right, out.waiting_button = rowOf("sell:2318").right, tool.PressOf(rowOf("sell:2318"))
 out.waiting_says = tool.CantOf(rowOf("sell:2318"))
-out.waiting_skipped = tool.chosen ~= "sell:2318" and tool.list:RowOf("sell:2318").dim == true
+out.waiting_skipped = tool.list:RowOf("sell:2318").dim == true and not tool.IsDim(tool.list:RowOf("sell:2318").entry)
 tool.chosen = "sell:4234"
 POSTING = { link = "L4234", state = "warned" }
 tool:Draw()
@@ -989,11 +989,6 @@ do
 		end
 		return table.concat(t, "|")
 	end
-	-- another addon's offer (X.Offer) stands over what errands want; a source with none is left out,
-	-- and one offered again replaces itself (an agent's step run twice stacks nothing)
-	WC.AuctionBuying.Offer("ON OFFER", function() return { { id = 2318, units = 9 } } end)
-	WC.AuctionBuying.Offer("NOTHING", function() return {} end)
-	WC.AuctionBuying.Offer("ON OFFER", function() return { { id = 2318, units = 4, limit = 150 } } end)
 	out.sell_table, out.buy_table, out.collect_table = tableOf("selling"), tableOf("buying"), tableOf("inbox")
 	-- the Bids door: the house's list of the player's bids as last read (a row with no item named left out)
 	do
@@ -1124,21 +1119,16 @@ do
 		-- the same part behind every door: long runs behind Buy, the Inbox and Errands, at every height,
 		-- lay no word under the panel's foot, show each run's label, and say what a cut run leaves out
 		local others = {}
-		local letters, atHouse = WC.Mail.Letters, WC.Errands.AtHouse
+		local letters, atHouse, list = WC.Mail.Letters, WC.Errands.AtHouse, WC.Errands.List
 		local many = {}
 		for i = 1, 24 do many[i] = { sender = "From", subject = "Letter " .. i } end
 		WC.Mail.Letters = function() return many, 0 end
-		WC.AuctionBuying.Offer("MANY", function()
-			local rows = {}
-			for i = 1, 12 do rows[i] = { id = 2318, units = i } end
-			return rows
-		end)
 		local errs = {}
 		-- an errand's words long enough to wrap in the panel, were they let
 		for i = 1, 12 do errs[i] = { id = 100 + i, text = ("Errand %d %s"):format(i, ("and more of it "):rep(8)), done = { bought = { item = 4234, count = 5, got = 2 } } } end
 		WRAPS = true
-		WC.Errands.AtHouse = function() return errs end
-		for _, door in ipairs({ { "buying", { "MANY", "WANTED" } }, { "inbox", { "INBOX" } }, { "errands", { "OPEN" } } }) do
+		WC.Errands.AtHouse, WC.Errands.List = function() return errs end, function() return errs end
+		for _, door in ipairs({ { "buying", { "WANTED" } }, { "inbox", { "INBOX" } }, { "errands", { "OPEN" } } }) do
 			for high = 60, 640, 20 do
 				detail:SetHeight(high)
 				tool.chosen = door[1]
@@ -1167,15 +1157,14 @@ do
 			end
 		end
 		WRAPS = nil
-		WC.Mail.Letters, WC.Errands.AtHouse = letters, atHouse
-		WC.AuctionBuying.Offer("MANY", nil)
+		WC.Mail.Letters, WC.Errands.AtHouse, WC.Errands.List = letters, atHouse, list
 		out.door_panels_seen = #others == 0 and "held" or table.concat(others, "; ", 1, math.min(6, #others))
 		detail:SetHeight(high0)
 		PLAN = kept
 		tool:Draw()
 	end
 	tool:Draw()
-	for _, it in ipairs(tool.items) do if it.key == "buying" then out.buying_door_offered = it.detail end end
+	for _, it in ipairs(tool.items) do if it.key == "buying" then out.buying_door = it.detail end end
 	local kept = LISTINGS
 	LISTINGS = {}
 	out.up_empty = panelOf("yours")
@@ -1273,9 +1262,11 @@ for _, r in ipairs(REGIONS) do
 	if p and #p == 2 and p[1][1] == "TOPLEFT" and p[1][3] == 0 and p[2][1] == "BOTTOMRIGHT" and p[2][3] == 0 then solid = "whole" end
 end
 out.hold_solid = solid
--- and the lamp is its two lines alone then, each band its line's own pixels (4), no wash beside them
+-- and the lamp is its two lines alone then, each band its line's own pixels (Style.Snap of the line's
+-- 2 units at this screen: the lamp keeps its proportion at any resolution), no wash beside them
 local lb, lpx = held.lamp.bands, WC.Style.Pixel(held)
-out.hold_lamp = ("%s %.0f %.0f"):format(tostring(lb[2]:IsShown()), lb[1]:GetHeight() / lpx, lb[3]:GetHeight() / lpx)
+local line = WC.Style.Snap(held, 2) / lpx
+out.hold_lamp = ("%s %.0f %.0f"):format(tostring(lb[2]:IsShown()), lb[1]:GetHeight() / lpx - line, lb[3]:GetHeight() / lpx - line)
 out.hold_swell = ("%.2f %.2f %.2f %.2f"):format(sw:Swell(0), sw:Swell(0.12), sw:Swell(0.26), sw:Swell(0.4))
 WCToolRelease("Counter")
 seen[#seen + 1] = tick(0.01) .. (held.lamp:IsShown() and " lit" or " dark")
@@ -2344,8 +2335,8 @@ do
 		tool:Draw()
 		return itemBy(key), tool.list:RowOf(key)
 	end
-	-- walk every usable row top-to-bottom and back bottom-to-top: must never stop on any dim row
-	-- and must visit every non-dim row
+	-- walk every usable row top-to-bottom and back bottom-to-top: must never stop on a row that is no
+	-- stop (a dim thing is one, to read: the player, 2026-12-08) and must visit every stop
 	local function checkWalk(tag)
 		local n = #tool.items
 		local want, visited = {}, {}
@@ -2356,8 +2347,7 @@ do
 		local function record()
 			if tool.chosen then
 				local it = tool:Chosen()
-				local row = tool.list:RowOf(tool.chosen)
-				if tool.IsDim(it) or (row and row.dim) then
+				if tool.IsDim(it) then
 					faults[#faults + 1] = tag .. ": cursor landed on dim row " .. tostring(tool.chosen)
 				end
 				visited[tool.chosen] = true
@@ -2384,18 +2374,21 @@ do
 		if not (row and row.dim) then faults[#faults + 1] = name .. ": its row is not dim" end
 		if tool.PressOf(it) then faults[#faults + 1] = name .. ": its row still has a press" end
 		if tool.CantOf(it) ~= word then faults[#faults + 1] = ("%s: cant is %s, wanted %s"):format(name, tostring(tool.CantOf(it)), word) end
-		if tool.chosen == key or (row and (row.chosen or row.lamp:IsShown())) then
+		-- a thing is still a stop to read (the player, 2026-12-08: greyed "but you could see what was
+		-- there"), its press none; any other row that cannot act is no stop and inert
+		local thing = it.thing and true or false
+		if not thing and (tool.chosen == key or (row and (row.chosen or row.lamp:IsShown()))) then
 			faults[#faults + 1] = name .. ": cursor stayed on dim row"
 		end
-		if row and not row.inert then faults[#faults + 1] = name .. ": dim row not inert" end
-		-- with mouse: no hover light, click ignored
+		if not thing and row and not row.inert then faults[#faults + 1] = name .. ": dim row not inert" end
+		-- with mouse: a row no stop has no hover light and ignores a click; a thing's click selects, never presses
 		local wasMouse = WC.Mouse
 		WC.Mouse = function() return true end
 		for _, fn in ipairs(BUS.INPUT_MODE or {}) do fn(true) end
-		if row and row.hoverLight and row.hoverLight:IsShown() then faults[#faults + 1] = name .. ": dim row has hover light" end
+		if not thing and row and row.hoverLight and row.hoverLight:IsShown() then faults[#faults + 1] = name .. ": dim row has hover light" end
 		local n0, before = #PRESSED, tool.chosen
 		if row and row.scripts.OnClick then row.scripts.OnClick(row, "LeftButton") end
-		if tool.chosen ~= before or #PRESSED ~= n0 then faults[#faults + 1] = name .. ": mouse click on dim row acted" end
+		if #PRESSED ~= n0 or (not thing and tool.chosen ~= before) then faults[#faults + 1] = name .. ": mouse click on dim row acted" end
 		WC.Mouse = wasMouse
 		for _, fn in ipairs(BUS.INPUT_MODE or {}) do fn(false) end
 		checkWalk(name)
@@ -3258,9 +3251,9 @@ def main():
          "sell:78[NO PRICE],sell:4234[HELD BACK] under +25%")
     want("beside Sell: the one table part (columns, pictures, cells, bands), the total on its rule", o["sell_table"],
          "striped units,asking|TO POST|@Heavy Leather[18 217602c]|@Light Leather[10 1100c]|@Odd Trinket[1 85c]|Total=218787c")
-    want("beside Buy: the same part for what another addon offers and what errands want", o["buy_table"],
-         "striped units,limit|ON OFFER|@Light Leather[4 150c]|WANTED|@...[1 nil]|@Heavy Leather[3 nil]")
-    want("the Buy door counts what is offered", o["buying_door_offered"], "1 offered, 2 wanted")
+    want("beside Buy: the same part for what errands want", o["buy_table"],
+         "striped units|WANTED|@...[1 nil]|@Heavy Leather[3 nil]")
+    want("the Buy door counts what errands want", o["buying_door"], "2 wanted")
     want("beside the Inbox: the same part for what waits in the mail", o["collect_table"],
          "striped from|INBOX|Supplies[Bank Alt nil]|Auction sold[Auction House nil]")
     # Scan's panel: today's reads each on a line (when, whose, how many items), the earlier ones by
@@ -3350,7 +3343,7 @@ def main():
     if not str(o["ready_words"]).startswith("Post for "):
         problems.append("the look in: cross says %r, wanted 'Post for <sum>'" % o["ready_words"])
     want("a post outstanding: its row says so, no press", (o["posting_right"], o["posting_button"]), ("Posting", None))
-    want("another row meanwhile cannot post: its price kept, no press, dim & skipped",
+    want("another row meanwhile cannot post: its price kept, no press, drawn dim, a stop to read",
          (o["waiting_right"], o["waiting_button"], o["waiting_says"], o["waiting_skipped"]), ("110c", None, "Busy", True))
     want("the house's warning: the row says so", o["warned_right"], "House warns")
     want("the house's warning: cross is the secure press again", o["warned_button"], "WCToolHoldCounter")
@@ -3426,7 +3419,7 @@ def main():
     want("held its time, the key's prompt says Release and the row keeps its value, no word on it; let go, the key's word is back", o["hold_cue"],
          "Release lit held, true, 1, Cancel held")
     want("at full the tone covers the whole row, top to foot", o["hold_solid"], "whole")
-    want("at full the lamp is its two lines alone", o["hold_lamp"], "false 4 4")
+    want("at full the lamp is its two lines alone", o["hold_lamp"], "false 0 0")
     want("full swells: from the steady tone to a third over it and back", o["hold_swell"], "1.00 1.30 1.15 1.00")
     want("a buy sent: its key's word stays, dim", o["sent_prompt"], "Buy dim")
     want("a buy sent: its row waits", o["sent_light"], "waiting")

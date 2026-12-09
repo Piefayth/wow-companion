@@ -400,24 +400,6 @@ local function remember(id)
 	for i = #r, 15, -1 do r[i] = nil end
 end
 
--- what other addons offer to buy (X.Offer), each source's rows under its label, in the order offered
-local offers, labels = {}, {}
--- An addon offers items to buy on the front, under its label (said as given; offered again, it
--- replaces that label's source; rows nil removes it): rows() -> { { id, units, limit (copper each,
--- the most its Buy page will pay; nil: none) } ... }, asked at each draw
-function X.Offer(label, rows)
-	if not offers[label] then labels[#labels + 1] = label end
-	offers[label] = rows
-end
--- every source's rows now: { { label, rows } ... }, a source with none left out
-local function offered()
-	local out = {}
-	for _, label in ipairs(labels) do
-		local rows = offers[label] and offers[label]()
-		if rows and #rows > 0 then out[#out + 1] = { label = label, rows = rows } end
-	end
-	return out
-end
 -- every open errand that is a purchase, with what is left of it (the shopping list)
 local function wanted()
 	local out = {}
@@ -906,7 +888,7 @@ for k, v in pairs(Enum.AuctionHouseError or {}) do REFUSED_NAMES[v] = k end
 
 -- A selected listing, not the row under the pointer. Both the item market and My Bids
 -- use the same quoted order; a missing auction never falls back to another of its item.
-function X.ListingOrder(id, auctionID, limit)
+function X.ListingOrder(id, auctionID)
 	local typed
 	local function parts(copper)
 		return {tostring(math.floor(copper / 10000)), tostring(math.floor(copper / 100) % 100), tostring(copper % 100)}
@@ -951,11 +933,11 @@ function X.ListingOrder(id, auctionID, limit)
 		why = r.mine and "Your listing" or (not buys and r.bidder and r.bidder == UnitGUID("player")) and "Already highest bidder"
 			or (p and p.state ~= "priced") and "Purchase pending"
 			or not T().Listed(auctionID) and "Refresh listings" or not T().Ready() and "Auction house busy"
-			or select(2, T().CanBuy(id, 1, cost, limit, auctionID))
+			or select(2, T().CanBuy(id, 1, cost, nil, auctionID))
 		local label = (buys and "Buy for " or "Bid ") .. money(cost)
 		if why then return nil, why, label end
 		local token = table.concat({ house(), id, auctionID, r.link or "", r.units or 1, buyout or 0, r.bid or 0,
-			least, kind, cost, limit or "" }, "|")
+			least, kind, cost }, "|")
 		return token, nil, label, buys, cost
 	end
 	return function(t, status)
@@ -1016,8 +998,8 @@ end
 
 -- A commodity order edits quantity beside the ladder; an item order chooses a listing.
 -- Only the controller drills into a separate bid or gear-version page.
-local function buyPlace(id, n, limit)
-	n = n or 1
+local function buyPlace(id)
+	local n = 1
 	local variant, orders, quantityText, commodityAction
 	local since = time() -- the page's own purchases are those from its opening on
 	local place = { id = "buy:" .. id, title = itemName(id) or WAIT, closed = function() return not open() end,
@@ -1082,7 +1064,7 @@ local function buyPlace(id, n, limit)
 	-- with the mouse, the selected listing's order (X.ListingOrder), one kept a listing while the page is
 	orders = {}
 	local function orderOf(a)
-		orders[a.auctionID] = orders[a.auctionID] or X.ListingOrder(id, a.auctionID, limit)
+		orders[a.auctionID] = orders[a.auctionID] or X.ListingOrder(id, a.auctionID)
 		return orders[a.auctionID]
 	end
 	local function commodityOrder(l, book, got)
@@ -1096,16 +1078,16 @@ local function buyPlace(id, n, limit)
 		if not (l and l.commodity) then return nil, "Reading listings" end
 		if not units or units < 1 then return nil, "Enter a valid quantity" end
 		book = book or l.rows
-		local count, total = WC.ReadModel.CommodityOrder(book, units, limit)
-		if count < units then return nil, limit and "Not enough at your limit" or count == 0 and "None up" or "Not enough listed" end
+		local count, total = WC.ReadModel.CommodityOrder(book, units)
+		if count < units then return nil, count == 0 and "None up" or "Not enough listed" end
 		local quote = T().Quote(id, units)
 		local p = T().Pending()
 		if p and p.state ~= "priced" then return nil, p.state == "sent" and "Buying" or "Waiting for quote" end
 		total = quote or total
-		local ok, why = T().CanBuy(id, units, total, limit)
+		local ok, why = T().CanBuy(id, units, total)
 		if not ok then return nil, why end
 		if mouse and not T().Ready() then return nil, "Auction house busy" end
-		return table.concat({house(), id, units, total, limit or "", quote and "quote" or "book"}, "|"),
+		return table.concat({house(), id, units, total, quote and "quote" or "book"}, "|"),
 			nil, units, total
 	end
 	-- One auction's Bid page (Blizzard's bid frame): the bid, a sum set as Sell's price is (X.MoneyRow),
@@ -1160,7 +1142,7 @@ local function buyPlace(id, n, limit)
 			-- held on the sum shown as the hold began (expect), let go once the house takes a message
 			press.press = { words = outright and "Buy" or "Bid", secure = true, hold = WC.HOLD, expect = cost, ready = T().Ready,
 				fn = function() T().Bid(auctionID, amount, id) end }
-			press.cant = highest and "Yours" or least == 0 and "No bids" or select(2, T().CanBuy(id, 1, cost, limit, auctionID))
+			press.cant = highest and "Yours" or least == 0 and "No bids" or select(2, T().CanBuy(id, 1, cost, nil, auctionID))
 			-- the auction as this visit's search read it, or no bid: one kept from before the house was
 			-- opened is read again first
 			-- (a look that read nothing is asked again only by Refresh, square, never at every draw)
@@ -1177,7 +1159,7 @@ local function buyPlace(id, n, limit)
 		end
 		function bp.panel(t)
 			if WC.Mouse() then
-				mouseOrder = mouseOrder or X.ListingOrder(id, auctionID, limit)
+				mouseOrder = mouseOrder or X.ListingOrder(id, auctionID)
 				return mouseOrder(t)
 			end
 			local a, buyout = auctionOf(auctionID)
@@ -1227,7 +1209,7 @@ local function buyPlace(id, n, limit)
 				elseif r.auctionID then
 					row.press = { words = "Buy", secure = true, hold = WC.HOLD, expect = r.each, ready = T().Ready,
 						fn = function() T().BuyListing(r.auctionID, r.each, id) end }
-					row.cant = r.mine and "Yours" or select(2, T().CanBuy(id, 1, r.each, limit, r.auctionID))
+					row.cant = r.mine and "Yours" or select(2, T().CanBuy(id, 1, r.each, nil, r.auctionID))
 					if not row.cant and not T().Listed(r.auctionID) then
 						if T().FailedItem(id) and not T().LookingItem(id) then
 							row.cant = "No answer"
@@ -1368,11 +1350,10 @@ local function buyPlace(id, n, limit)
 		-- a commodity: how many, and the buy
 		if not WC.Mouse() then quantityText = nil end
 		local rungs = l and l.rows or B.FromScan(scan and scan.items[id])
-		local up, total, reach = WC.ReadModel.CommodityOrder(rungs, n, limit)
-		local reason = limit and " at limit or less" or ""
+		local up, total, reach = WC.ReadModel.CommodityOrder(rungs, n)
 		local current = l and not keptOnly and not T().FailedItem(id)
 		local waiting = not current and (not open() and "At auction house" or T().FailedItem(id) and "Read failed" or "Checking stock")
-		local available = waiting or ("%s %s%s"):format(WC.Style.Count(up), l.full == false and "loaded" or "available", reason)
+		local available = waiting or ("%s %s"):format(WC.Style.Count(up), l.full == false and "loaded" or "available")
 		local function set(to)
 			if mine and mine.state ~= "sent" then T().CancelPurchase("changed") end
 			n = math.max(1, current and math.min(math.max(1, up), math.floor(to)) or math.floor(to))
@@ -1414,7 +1395,7 @@ local function buyPlace(id, n, limit)
 		-- Kept listings can be drawn, never authorized. Both inputs recheck the same order at release.
 		local token, why, units, sum = commodityOrder(not keptOnly and l or nil, rungs, got)
 		local function commit()
-			if token and T().Ready() and commodityOrder() == token then T().Buy(id, units, limit, nil, true, sum) end
+			if token and T().Ready() and commodityOrder() == token then T().Buy(id, units, nil, nil, true, sum) end
 		end
 		if not got and not WC.Mouse() then
 			buy.press = { words = "Buy", secure = true, hold = WC.HOLD, expect = token, ready = T().Ready, fn = commit }
@@ -1425,7 +1406,6 @@ local function buyPlace(id, n, limit)
 			local detail = (quoted and ("%d s quote"):format(C_AuctionHouse.GetQuoteDurationRemaining()))
 				or (units and WC.Style.Count(units) .. " units")
 			rows[2] = { key = "total", name = "Order total", right = right, detail = detail, wait = buy.wait, landed = buy.landed }
-			if limit then rows[3] = { key = "limit", name = "Order cap", right = money(limit * (units or n)) } end
 			commodityAction = { label = sum and ("Buy %s for %s"):format(WC.Style.Count(units), money(sum)) or "Buy", token = token, disabled = why, run = commit }
 		else rows[2] = buy end
 		place.rungs, place.reach = rungs, reach
@@ -1497,7 +1477,7 @@ function X.ErrandDetails(t, e, key)
 	t:Details(rows, key)
 end
 
-X.offered, X.wanted = offered, wanted -- the Counter's Buy door says them beside it
+X.wanted = wanted -- the Counter's Buy door says it beside it
 -- The Buy front ------------------------------------------------------------------------------------
 X.front = { id = "buying", title = "Buy", layout = "full", empty = "never read", closed = function() return not open() end,
 	head = function() return money(GetMoney()), readAge() end, progress = progress,
@@ -1541,14 +1521,6 @@ function X.front.items(tool)
 		end
 		X.found = { rows = found, said = said, out = out }
 		return out
-	end
-	for _, run in ipairs(offered()) do
-		for i, o in ipairs(run.rows) do
-			out[#out + 1] = { key = ("offer:%s:%d"):format(run.label, o.id), name = itemName(o.id) or WAIT,
-				detail = o.limit and ("up to %d at %s"):format(o.units, money(o.limit)) or ("up to %d"):format(o.units),
-				icon = itemIcon(o.id), tip = "item:" .. o.id, go = buyPlace(o.id, o.units, o.limit),
-				label = i == 1 and run.label or nil }
-		end
 	end
 	for i, w in ipairs(wanted()) do
 		out[#out + 1] = { key = "want:" .. w.key .. ":" .. w.id, name = itemName(w.id) or WAIT, detail = ("%d still wanted, for %s"):format(w.units, w.text),

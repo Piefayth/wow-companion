@@ -353,7 +353,6 @@ local function fresh()
 	local inbox = WC.Mail.Inbox()
 	cod, sold = inbox[2], inbox[1]
 	WC.Mail.draft = { to = "Friend", subject = "s", body = "", money = 0, cod = false }
-	pcall(WC.Trade.Gate, 4234, nil)
 end
 fresh()
 local problems = {}

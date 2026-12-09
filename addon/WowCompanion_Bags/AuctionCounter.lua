@@ -925,13 +925,10 @@ function counter.items()
 	if #unseen > 0 then bidding[#bidding + 1] = ("%d not seen"):format(#unseen) end
 	out[#out + 1] = { key = "bids", name = "Bids", detail = #bidding > 0 and table.concat(bidding, ", ") or "none",
 		right = onBids > 0 and money(onBids) or nil, icon = BID_ICON, go = bidsPlace }
-	-- its count as its siblings': what other addons offer and what errands want (a door with no line
-	-- under its name stood thinner than the rest, the player, 2026-12-05)
-	local offered, wanted, asks = 0, #X.wanted(), {}
-	for _, run in ipairs(X.offered()) do offered = offered + #run.rows end
-	if offered > 0 then asks[#asks + 1] = ("%d offered"):format(offered) end
-	if wanted > 0 then asks[#asks + 1] = ("%d wanted"):format(wanted) end
-	out[#out + 1] = { key = "buying", name = "Buy", detail = not house and AWAY or #asks > 0 and table.concat(asks, ", ") or "none",
+	-- its count as its siblings': what errands want (a door with no line under its name stood thinner
+	-- than the rest, the player, 2026-12-05)
+	local wanted = #X.wanted()
+	out[#out + 1] = { key = "buying", name = "Buy", detail = not house and AWAY or wanted > 0 and ("%d wanted"):format(wanted) or "none",
 		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = house and X.front or nil, dim = not house }
 	-- the mailbox's doors (MailPlaces.lua): the one inbox (live at a mailbox, as last read away) and Send
 	local MP = WC.MailPlaces
@@ -1077,10 +1074,10 @@ function behind.scan(lines)
 end
 -- A panel that lists items is one table (ToolPage's lines.cols: in a container, each line an item
 -- with its picture and name, its units and its money in columns, every other line banded, a total
--- on a rule), the same part for every door: TO POST, what addons offer, what errands want, what
--- waits in the mail. `last` names the money column. -> the line for an item.
+-- on a rule), the same part for Sell's door (TO POST) and Buy's (what errands want). `last` names
+-- the money column (nil: none). -> the line for an item.
 local function itemTable(lines, last)
-	lines.striped, lines.cols = true, { { title = "units" }, { title = last } }
+	lines.striped, lines.cols = true, { { title = "units" }, last and { title = last } or nil }
 end
 local function itemLine(id, name, units, value)
 	return { text = name or (id and itemName(id)) or WAIT, icon = id and C_Item.GetItemIconByID(id) or nil,
@@ -1206,12 +1203,9 @@ function behind.bids(lines)
 	layRuns(lines, runs)
 end
 function behind.buying(lines)
-	itemTable(lines, "limit")
-	local function line(o) return itemLine(o.id, nil, o.units, o.limit and money(o.limit) or nil) end
-	local runs = {}
-	for _, run in ipairs(X.offered()) do runs[#runs + 1] = { label = run.label, items = run.rows, pictured = true, line = line } end
-	runs[#runs + 1] = { label = "WANTED", items = X.wanted(), pictured = true, line = line }
-	layRuns(lines, runs)
+	itemTable(lines)
+	layRuns(lines, { { label = "WANTED", items = X.wanted(), pictured = true,
+		line = function(w) return itemLine(w.id, nil, w.units) end } })
 end
 function behind.inbox(lines)
 	local letters, more, at = WC.Mail.Letters()

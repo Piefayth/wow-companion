@@ -35,7 +35,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 - **Market scans** (SHIPS, `WowCompanion_Market`). Scan on the Counter tab, your press (one in 15 minutes, the server's); every listing is saved, and Market is the one source of every auction price of ours. The companion copies each scan to `%LOCALAPPDATA%\wow-companion\market\` and keeps it forever (`src/market.rs`).
 - **Prices in the Compendium** (SHIPS). An item's page: its price now, its usual band, how many leave a day, and its history as a chart; the Market list of what you hold and what moves.
-- **Trading** (SHIPS, `Trade.lua`, `agent/trading.md`). Buy, post, cancel and collect mail, each a press of yours, all in a trade record. The agent keeps a research journal (`tools/journal.py`, `player/journal-*.json`). Another addon may offer buys to the Counter's Buying (`WC.AuctionBuying.Offer`) and refuse a purchase before it is sent (`WC.Trade.Gate`).
+- **Trading** (SHIPS, `Trade.lua`, `agent/trading.md`). Buy, post, cancel and collect mail, each a press of yours, all in a trade record. The agent keeps a research journal (`tools/journal.py`, `player/journal-*.json`). What to buy, how many and at most at what mean price is an errand's (`WCAHBuy(id, units, cap)`), shown on the Counter's Buy; no other addon sits in the purchase path.
 - **Auction posting from the bags** (SHIPS, `WowCompanion_Bags`). Counter tab: what is worth posting and why; posting length from sales evidence.
 - **Scan thinking time** (SHIPS, off). With `scan_watch` set in settings.toml (no setup row), every kept scan wakes that conversation for a high-effort Claude session, then a turn.
 

@@ -92,8 +92,8 @@ the thumb), left and right move the asking price along the sellers (`WC.AuctionA
 the player sets an exact price, how many (`WC.AuctionUnits(key)`) and how long (`WC.AuctionLasts(key)`), and where an
 item the reads have no price for (listed under NO PRICE) gets one. A post pressed there says its states on the row,
 not in chat (`WC.Trade.Posting()`, `WC.Trade.Posted()`, `WC.Trade.PostRefusal()` read them). Its Posts lists the player's auctions (beaten,
-first in line, running out; cross cancels, the cost said first), Buy what other addons offer to buy
-(`WC.AuctionBuying.Offer`; cross buys up to its limit) and what errands want, the Inbox what the mail holds of the house's: point the player there
+first in line, running out; cross cancels, the cost said first), Buy what errands want (a buy
+errand's limit is its own: `WCAHBuy`'s units and mean cap), the Inbox what the mail holds of the house's: point the player there
 instead of reading it for them.
 
 **Prices in the Compendium** (the Companion window's Compendium tab): an item's page shows its
