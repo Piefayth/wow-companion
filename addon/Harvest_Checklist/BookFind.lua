@@ -739,7 +739,7 @@ end, B.RECORD_KINDS)
 -- whether the place shown waits on it, how far it is), and the page says ONE status from them: the
 -- first in this order the place shown waits on, its words over its own bar (never going back while it
 -- leads; a reader waits only on work it can do, never on another's). The readers: the journal (its
--- bytes read of the whole, Checklist's reader, then the checkpoint kept), other players' records
+-- bytes read of the whole, Checklist's reader), other players' records
 -- (applied, of all), the travel tables, the search's index (entries indexed of those queued, while
 -- the search is asked), the places (found of those the place shown asked for, L.W.awaited), the
 -- market (MK's, BookMarket.lua). C.LoadLog.waits keeps the last 20 waits (what, when, how long), for
@@ -749,9 +749,7 @@ function L.reader(r) L.R[#L.R + 1] = r end
 local function ofBook(ent) return not (ent.place.set == "market" or ent.place.kind == "chart") end
 L.reader({ words = "Reading your journal", pending = function(ent) return ofBook(ent) and not C.Ready() end,
 	progress = function() return C.ReadProgress() end })
-L.reader({ words = "Keeping your journal", pending = function(ent) return ofBook(ent) and C.Keeping() end,
-	progress = function() return C.KeepProgress() end })
-L.reader({ words = "Reading players' records", pending = function(ent) return ofBook(ent) and C.Ready() and not C.Keeping() and not FX.claimsDone end,
+L.reader({ words = "Reading players' records", pending = function(ent) return ofBook(ent) and C.Ready() and not FX.claimsDone end,
 	progress = function() return FX.claims.n, FX.claims.total end, work = function() return FX.claimWork() end })
 -- our own navigation's client tables (WowCompanion_Travel, load on demand): a zone's dungeon entrances
 -- and flight nodes' names wait on them; loaded as background work, out of a fight, never in a draw
@@ -1196,11 +1194,14 @@ function C.NpcChanged(id)
 end
 -- The book kept by the journal's checkpoint (Checkpoint.lua), written and restored before any claim is
 -- applied (FX.claimWork applies them all after the read, none while it is written, and marks every
--- entry first)
+-- entry first): a part waited on, so written first, at once (Checklist.lua). The rest of the checkpoint
+-- waits for what the page shown and the player's zone wait on: other players' records, the places
+-- shown and likely next, the search's index.
 C.Kept("book", function() return book end, function(b)
 	book, bs.book = b, b
 	FX.ans, FX.nearestMemo, FX.byMap, FX.filed, FX.entries = {}, nil, {}, {}, 0
-end)
+end, true)
+C.KeepWhen(function() return FX.claimsDone and FX.built and drained(NEXT) end)
 function T.PlaceDirty(id, map)
 	local key = id .. ":" .. map
 	if job and job.q.key == key then
@@ -1304,7 +1305,7 @@ FX.CLAIM_KINDS = { "npc", "object" }
 FX.claims = { lists = {}, mi = 0, kind = 1, at = 1, n = 0, total = 0 }
 function FX.claimWork()
 	if FX.claimsDone then return false end
-	if not C.Ready() or C.Keeping() then return false end
+	if not C.Ready() or C.Holding("book") then return false end
 	local c, start = FX.claims, debugprofilestop()
 	if not c.marks then
 		c.marks = {}

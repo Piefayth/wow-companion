@@ -352,11 +352,19 @@ end)
 -- the strip: when it began and ended, its work, its frames).
 
 local reading, ready
-local keeping -- the checkpoint's writer, while it writes (K.Writer)
+local keeping -- the checkpoint's writer while it writes (K.Writer), and its parts not yet written (holding)
+local holding = {}
 -- what the checkpoint keeps besides the ground, by name: each owner's part (Creatures.lua's places,
--- BookFind.lua's book), get() giving it as a tree, restore(part) taking it back
+-- BookFind.lua's book), get() giving it as a tree, restore(part) taking it back; waited: something
+-- applied over the part waits for it to be written (the book: other players' claims), so it is written
+-- first, at once, and held no longer
 local kept = {}
-function C.Kept(name, get, restore) kept[name] = { get = get, restore = restore } end
+function C.Kept(name, get, restore, waited) kept[name] = { get = get, restore = restore, waited = waited } end
+-- The rest of the checkpoint is the lowest of the background's work (the player, 2026-12-09: rewriting it
+-- ahead of what the page shows was a priority inversion): written once settled() (BookFind.lua: what the
+-- page shown and the player's zone wait on is done), while the live records wait (pending)
+local settled = function() return true end
+function C.KeepWhen(fn) settled = fn end
 local total, done, at = 0, 0, nil -- the journal's bytes, those of the chunks read whole, the chunk in hand's progress
 C.LoadLog = {}
 function C.ReadProgress()
@@ -465,12 +473,24 @@ function C.Read()
 		if not ready then
 			log.scope, log.held = scope, held
 			-- the fold is now that of the chunks closed before this session: kept (Checkpoint.lua) when this
-			-- read folded any the checkpoint lacked, written while the live records wait (pending) and no
-			-- claim is applied (C.Keeping); the pages read and drawn from meanwhile
+			-- read folded any the checkpoint lacked, written while the live records wait (pending): its
+			-- waited parts at once (C.Holding), the rest once settled(); the pages read and drawn from meanwhile
 			if pending and log.chunks > (log.restored or 0) then
 				local root = { whole = whole, visited = visited, points = points, lifted = lifted, clear = clear, scope = scope, held = held }
-				for name, k in pairs(kept) do root[name] = k.get() end
-				write = K.Writer(root)
+				local first, rest = {}, {}
+				for name, k in pairs(kept) do
+					root[name] = k.get()
+					if k.waited then first[#first + 1] = name end
+					holding[name] = true
+				end
+				for name, v in pairs(root) do
+					if type(v) == "table" and not (kept[name] and kept[name].waited) then rest[#rest + 1] = name end
+				end
+				for _, name in ipairs(rest) do first[#first + 1] = name end
+				write = K.Writer(root, first, function(name)
+					holding[name] = nil
+					tell() -- what waited on the part waits no more (BookFind wakes on it)
+				end)
 				keeping, log.kept = write, { began = GetTime(), cut = before }
 			end
 			mark("publish")
@@ -479,15 +499,22 @@ function C.Read()
 			tell()
 		end
 		if write then
+			-- a waited part held is written at once; the rest waits for settled()
+			local waited = false
+			for name in pairs(holding) do waited = waited or kept[name].waited end
+			if not waited and not settled() then
+				mark("checkpoint waits")
+				return false
+			end
 			mark("checkpoint write")
 			local finished, saved = write(spent)
 			if not finished then return false end
 			write, keeping = nil, nil
+			-- the old checkpoint is replaced only by a whole new one: a logout before this keeps the old
 			saved.format, saved.install, saved.cut, saved.build = K.FORMAT, install, before, R.Build()
 			HarvestChecklistDB.checkpoint = saved
 			log.kept.ended, log.kept.pages = GetTime(), #saved.pages
 			if WC.StartupMark then WC.StartupMark("Journal kept", #saved.pages) end
-			tell() -- the claims wait no more (BookFind wakes on it)
 		end
 		if pending then
 			-- the live records held go on from where the journal's left off: a header that begins no UI
@@ -530,10 +557,11 @@ function C.Read()
 	end)
 end
 function C.Ready() return ready end
--- whether the checkpoint is being written: the book holds still (no claim is applied) till it is
+-- whether the checkpoint's part name is still to be written (it holds still till then: no claim is
+-- applied over the book)
+function C.Holding(name) return holding[name] == true end
+-- whether the checkpoint is being written (the live records wait till it is)
 function C.Keeping() return keeping ~= nil end
--- how far it is written: the root's parts written, of all (nil while none is written)
-function C.KeepProgress() if keeping then return keeping() end end
 -- begun as the world first shows after a login or reload, not at the first look at a tab (the
 -- player, 2026-12-04: the Compendium changed beyond recognition when a read begun at its opening
 -- ended), so a tab is normally ready when opened; the same slices, never in a fight
