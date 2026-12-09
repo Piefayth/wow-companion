@@ -438,18 +438,16 @@ function yours.head()
 	end
 	return gold(), open() and "live" or "as last read"
 end
-local REFRESH = { words = "Refresh", fn = function(it)
-	local key, as = auctionLook(it.a)
-	wantLook(it.a.id, key, as, true)
-end }
--- the mouse's Refresh, in the header: the house's list of posts asked again, and the selected one's listings
 function yours.verbs(t)
 	return { { label = "Refresh", disabled = not open() and "Not at the auction house" or nil,
 		run = function()
 			if not open() then return end
 			T().AskOwned()
 			local it = t:Chosen()
-			if it and it.a and it.a.status == "active" then REFRESH.fn(it) end
+			if it and it.a and it.a.status == "active" then
+				local key, as = auctionLook(it.a)
+				wantLook(it.a.id, key, as, true)
+			end
 		end } }
 end
 -- a sold listing's money is on its way by mail: what the sale pays (WC.House.Pays, as the Inbox counts
@@ -471,18 +469,14 @@ function yours.items()
 		elseif a.status == "active" then
 			local row = { kind = "thing", key = "auction:" .. a.auction, name = named(a),
 				right = money(a.each), icon = C_Item.GetItemIconByID(a.id), tip = a.link or "item:" .. a.id, a = a }
-			-- The pad's hold cancels; with the mouse the panel's Cancel auction, on the fee it shows.
-			if open() and not WC.Mouse() then
-				local can, why, live, fee = T().CanCancel(a.auction)
-				local terms = can and cancelToken(live, fee)
-				if terms then
-					row.press = { words = "Cancel", secure = true, hold = WC.HOLD, expect = terms, fn = function() T().Cancel(a.auction) end }
-				else
-					row.cant = why or "Fee unavailable"
-				end
-				-- square: its item's listings asked again now (the one way after a look that read nothing)
-				if not T().Looking(select(2, auctionLook(a))) then row.square = REFRESH end
-			end
+			local can, why, live, fee = T().CanCancel(a.auction)
+			local terms = can and cancelToken(live, fee)
+			row.cant = not open() and "Away" or not terms and (why or "Fee unavailable") or nil
+			row.press = { words = fee and ("Cancel for " .. money(fee)) or "Cancel", hold = WC.HOLD, secure = true,
+				expect = terms, fn = function()
+					local ready, _, current, cost = T().CanCancel(a.auction)
+					if ready and terms and cancelToken(current, cost) == terms then T().Cancel(a.auction) end
+				end }
 			local run = (a.left and a.left < 1800) and runs.out or (beaten(a) and runs.beaten or runs.first)
 			run[#run + 1] = row
 		end
@@ -518,21 +512,11 @@ function yours.panel(t, item)
 	if was ~= reading then t:Later() end
 	wantLook(a.id, key, as)
 	local cost = open() and C_AuctionHouse.GetCancelCost(a.auction)
-	local lines = {}
-	if WC.Mouse() then
-		local token = cancelToken(a, cost)
-		local can, why = T().CanCancel(a.auction)
-		t:Verbs({ { label = "Cancel auction", secure = true, token = token, disabled = not can and why or not token and "Fee unavailable" or nil, run = function()
-				local ready, _, live, fee = T().CanCancel(a.auction)
-				if ready and token and cancelToken(live, fee) == token then T().Cancel(a.auction) end
-			end } }, item.key)
-		lines[#lines + 1] = { text = named(a), value = money(a.each) .. " each" }
-		lines[#lines + 1] = { text = "Total", value = money(a.total or a.each * a.units) }
-	end
+	local lines = { { text = "Total", value = money(a.total or a.each * a.units) } }
 	-- The cancellation fee is separate from the deposit lost; never estimate the latter.
 	if cost and cost > 0 then lines[#lines + 1] = { text = "Cancel fee", value = money(cost) } end
 	if a.deposit ~= nil then lines[#lines + 1] = { text = "Deposit forfeited", value = money(a.deposit) }
-	elseif WC.Mouse() and open() then lines[#lines + 1] = { text = "Cancelling forfeits the deposit." } end
+	elseif open() then lines[#lines + 1] = { text = "Cancelling forfeits the deposit." } end
 	reason(a.id, a.each, lines, nil, versionOf(a.link), as)
 	if a.left then lines[#lines + 1] = { text = "Left", value = span(a.left) } end
 	t:Lines(lines)
@@ -542,7 +526,7 @@ end
 -- The player's bids as the house last listed them (WC.Trade.Bids: Market asks the house as it opens
 -- and after each bid taken; away, the list as last read, its age in the band): the auctions the
 -- player's bid still leads under LEADING, those another's bid is over under OUTBID, each the item
--- with the high bid. Cross is the item's Buy page, where its auction is bid on again or bought.
+-- with the high bid. Cross on an outbid auction enters its bid form.
 -- Beside a row: whose the high bid is, the least the next may be, the buyout, the time left, and the
 -- item itself.
 local BID_ICON = [[Interface\Icons\INV_Misc_Coin_04]]
@@ -574,19 +558,19 @@ function bidsPlace.head()
 	return gold(), read and ago(read.at) or "never read"
 end
 local BID_LABEL = { "LEADING", "OUTBID", "NOT SEEN" }
-local bidPages = {} -- each item's market, at the house: the controller's cross, the mouse's Open
 local bidID, bidItem, bidHouse, bidOrder
+function bidsPlace.verbs()
+	return { { label = "Refresh", disabled = not open() and "Away" or nil, run = function() if open() then T().AskBids() end end } }
+end
 function bidsPlace.items()
-	-- square at the house: the house's list asked again (Market's one query at a time)
-	bidsPlace.square = open() and { words = "Refresh", fn = function() T().AskBids() end } or nil
 	local out = {}
 	for k, run in ipairs({ bidRuns() }) do
 		for i, b in ipairs(run) do
-			bidPages[b.id] = bidPages[b.id] or X.BuyPlace(b.id)
 			-- its own version's name where the house gave its link (two versions of one item read alike)
 			out[#out + 1] = { kind = "thing", key = "bid:" .. b.auctionID, name = itemName(b.link or b.id),
 				right = money(b.bid or 0), icon = C_Item.GetItemIconByID(b.id), tip = b.link or "item:" .. b.id, b = b,
-				go = open() and bidPages[b.id] or nil,
+				press = not b.mine and not b.unseen and { words = "Bid", fn = function() tool:EnterForm() end } or nil,
+				cant = not b.mine and not b.unseen and not open() and "Away" or nil,
 				label = i == 1 and BID_LABEL[k] or nil }
 		end
 	end

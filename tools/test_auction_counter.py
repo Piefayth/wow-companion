@@ -1047,12 +1047,13 @@ do
 		out.bids_panel_outbid = beside("bid:503")
 		out.bids_panel_unseen = beside("bid:600")
 		ASKED_BIDS = 0
-		tool:Top().square.fn()
-		out.bids_refresh = ("%s %d"):format(tool:Top().square.words, ASKED_BIDS)
-		tool.chosen = "bid:501"
+		local refresh = pad.menu()[1]
+		refresh[2]()
+		out.bids_refresh = ("%s %d"):format(refresh[1], ASKED_BIDS)
+		tool.chosen = "bid:503"
 		tool:Draw()
 		pad.cross()
-		out.bids_go = tool:Top().id
+		out.bids_go = tool.formFocus and tool.formSubject
 		tool:Home()
 		BIDS_READ, OPEN_BIDS = nil, nil
 		tool:Draw()
@@ -1370,8 +1371,10 @@ do
 	if LOOK_ANSWER then LOOK_ANSWER() end
 	local n = #ASKED_LOOKS
 	tool:Draw()
-	out.posts_failed = ("%s|%d|%s"):format(seen(), #ASKED_LOOKS - n, tostring(pad.squareLabel()))
-	pad.square()
+	assert(not pad.squareLabel())
+	local refresh = pad.menu()[1]
+	out.posts_failed = ("%s|%d|%s"):format(seen(), #ASKED_LOOKS - n, refresh[1])
+	refresh[2]()
 	out.posts_refresh = table.concat(ASKED_LOOKS, ",")
 	FAILED = nil
 	if LOOK_ANSWER then LOOK_ANSWER() end
@@ -3203,30 +3206,30 @@ out.yours_clicks = clickEvery()
 click("auction:7")
 out.yours_head = heads()
 do
-	local b = assert(verb("Cancel auction"))
-	assert(verbs() == "Cancel auction" and #parts() == 0)
+	local b = assert(verb("Cancel for 12c"))
+	assert(verbs() == "Cancel for 12c" and #parts() == 0)
 	local get = C_AuctionHouse.GetCancelCost
 	fire(b, "OnMouseDown")
 	C_AuctionHouse.GetCancelCost = function() return 21 end
 	fire(b, "OnClick")
 	assert(#PRESSED == n0, "stale cancellation fee accepted")
 	C_AuctionHouse.GetCancelCost = get; tool:Draw()
-	b = verb("Cancel auction")
+	b = verb("Cancel for 12c")
 	fire(b, "OnMouseDown"); fire(b, "OnLeave"); fire(b, "OnClick")
 	assert(#PRESSED == n0, "dragging off cancelled a post")
 	HOVER = tool.list:RowOf("auction:8"); tool:Draw()
 	HOVER = nil
-	b = verb("Cancel auction")
+	b = verb("Cancel for 12c")
 	act(b)
 	assert(#PRESSED == n0 + 1 and PRESSED[#PRESSED] == "cancel 7" and PRESSED_IN[#PRESSED_IN], "cancel retargeted or not a player press")
-	b = verb("Cancel auction")
+	b = verb("Cancel for 12c")
 	fire(b, "OnMouseDown")
 	table.remove(LISTINGS, 1)
 	fire(b, "OnClick")
 	assert(#PRESSED == n0 + 1, "disappeared auction cancelled")
 	tool:Draw()
-	assert(tool.chosen == "auction:8" and verb("Cancel auction"), "the next auction did not inherit selection")
-	act(verb("Cancel auction"))
+	assert(tool.chosen == "auction:8" and verb("Cancel for 12c"), "the next auction did not inherit selection")
+	act(verb("Cancel for 12c"))
 	assert(#PRESSED == n0 + 2 and PRESSED[#PRESSED] == "cancel 8" and PRESSED_IN[#PRESSED_IN], "a fresh click must act on the successor")
 end
 LISTINGS = nil
@@ -3475,7 +3478,7 @@ def main():
     want("beside a bid: whose it is, the least next, the buyout, the time left; its item in the block", o["bids_panel"],
          "High bid=120c|Yours|Least bid=125c|Buyout=900c|Left=Long|item:9999:cinch-owl")
     want("beside one outbid: another's", o["bids_panel_outbid"], "High bid=90c|Another's|Least bid=95c")
-    want("cross on a bid is its item's Buy page", o["bids_go"], "buy:9999")
+    want("cross enters the outbid listing's pane", o["bids_go"], "bid:503")
     want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX,ERRANDS")
     want("Errands: the house's errands, each its one state and count, never dim; the one selected read", o["errands"],
          "errand:1[Reading listings~1/2~nil~false],errand:2[3 left~2/5~nil~false],errand:4[Not in bags~1/4~nil~false]")
@@ -3590,7 +3593,7 @@ def main():
     want("the band at the mailbox: the read's age and the banner, the mailbox's light on", o["band_mail"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false true")
     want("the band at neither: both lights off", o["band_neither"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false false")
     want("Posts: the sold under their own label, what each pays, no cancel", o["yours_rows"],
-         "BEATEN:Heavy Leather x10:180c:Cancel|:Heavy Leather x4:190c:Cancel|FIRST IN LINE:Stranglekelp x5:40c:Cancel|SOLD:Heavy Leather x2:950c:nil")
+         "BEATEN:Heavy Leather x10:180c:Cancel for 12c|:Heavy Leather x4:190c:Cancel for 12c|FIRST IN LINE:Stranglekelp x5:40c:Cancel for 12c|SOLD:Heavy Leather x2:950c:nil")
     want("Sell's headings on screen", o["sell_labels_shown"], "TO POST,HELD BACK")
     want("no run of rows mixes pictures and glyphs", o["mixed"], "")
     want("Buy's headings on screen", o["front_labels_shown"], "THE HOUSE")
@@ -3675,7 +3678,7 @@ def main():
     want("a price typed: the post is pressable", o["priced_post"], "WCToolHoldCounter")
     want("a coin typed on an unpriced kind is its price", o["unpriced_typed"], 85)
     want("a cancel's cross is the hold button", o["cancel_button"], "WCToolHoldCounter")
-    want("the legend says the cancel is held", o["cancel_prompt"], "Cancel held")
+    want("the legend says the cancel is held", o["cancel_prompt"], "Cancel for 12c held")
     want("a tap cancels nothing", o["cancel_tapped"], 0)
     want("held its time, the release cancels", o["cancel_held"], "cancel 7")
     want("one cancel a hold", o["cancel_once"], 1)
@@ -3693,7 +3696,7 @@ def main():
     want("a hold that cannot be finished is let go: a fight, the page hidden, the place left; none cancels", o["hold_lost"],
          "full, unwind, nil, full, unwind nil, full, true, 0")
     want("held its time, the key's prompt says Release and the row keeps its value, no word on it; let go, the key's word is back", o["hold_cue"],
-         "Release lit held, true, 1, Cancel held")
+         "Release lit held, true, 1, Cancel for 12c held")
     want("at full the tone covers the whole row, top to foot", o["hold_solid"], "whole")
     want("at full the lamp is its two lines alone", o["hold_lamp"], "false 0 0")
     want("full swells: from the steady tone to a third over it and back", o["hold_swell"], "1.00 1.30 1.15 1.00")
