@@ -774,7 +774,9 @@ if #UI.stops > 0 then
 	if under().key ~= cur then problem("a live record moved the cursor off %s", cur) end
 end
 -- The guide (square): at a thing of one spot it lets go once the player stands within a window's
--- reach of it, and a step short of that reach it holds
+-- reach of it, and a step short of that reach it holds. A thing whose place is being found again (a
+-- record of it since: the row says the old place meanwhile, never waited on) is not one known to have
+-- one spot: its place found again may hold more
 local m = C.Map(MAP)
 local aimedOne
 for i = 1, #C.BookModes do
@@ -783,7 +785,8 @@ for i = 1, #C.BookModes do
 	settle("an aim")
 	for s, idx in ipairs(UI.stops) do
 		local r = UI.items[idx]
-		if not aimedOne and r.e and r.map == MAP and r.placed and #r.placed.spots == 1 and #C.Book.Apart(r.placed) == 0 and not r.placed.weak then aimedOne = s end
+		local current = not (r.e and r.e.npc and C.BookState.stale[r.e.npc .. ":" .. MAP])
+		if not aimedOne and current and r.e and r.map == MAP and r.placed and #r.placed.spots == 1 and #C.Book.Apart(r.placed) == 0 and not r.placed.weak then aimedOne = s end
 	end
 	if aimedOne then break end
 end
