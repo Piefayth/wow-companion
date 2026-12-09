@@ -166,8 +166,8 @@ local calls=0
 repeat now=now+10;calls=calls+1 until job(now+10)
 assert(c.Ready())
 local r=c.LoadLog.read
--- eight parts (the book, the places solved, the facts, the ground's five), each ending a call, the last with the drain
-assert(calls==9 and r.wallMS==131 and r.work==11 and r.waitMS==120 and r.frames==12 and r.yields==11)
+-- seven parts (the book, the facts, the ground's five), each ending a call, the last with the drain
+assert(calls==8 and r.wallMS==121 and r.work==11 and r.waitMS==110 and r.frames==11 and r.yields==10)
 assert(r.phases["checkpoint read"].ms==6 and r.phases["checkpoint read"].yields==2)
 local sum=0;for _,p in pairs(r.phases) do sum=sum+p.waitMS end;assert(sum==r.waitMS and r.phases["checkpoint read"].waitMS==20 and r.phases["checkpoint read"].maxSliceMS==2)
 -- the cold fold's chunk is kept: the checkpoint written after the publication (the book's tell, 1)
