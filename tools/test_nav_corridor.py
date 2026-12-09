@@ -52,7 +52,7 @@ for a,b in zip(points,points[1:]):
  for f in range(1,step+1):
   x,y=tuple(a[i]+(b[i]-a[i])*f/step for i in (0,1))
   s,tx,ty,p=g.tick(x,y);frames+=1
-  if tx is None or ' yd' not in s:blank+=1;rows.append((x,y,s,tx,ty,None));continue
+  if tx is None or ' yd' not in s:blank+=1;continue  # nothing shown: no direction to check
   # Physical aperture oracle. The live ray may point directly to an endpoint
   # THROUGH the door. It need not be aimed at the aperture from the east side.
   # The packed wall is quantized to its terrain grid plane.
@@ -63,7 +63,7 @@ for a,b in zip(points,points[1:]):
   u,v=ref[0]-x,ref[1]-y;d,e=tx-x,ty-y
   err=abs(math.degrees(math.atan2(d*v-e*u,d*u+e*v)))
   bad+=err>1e-6;maximum=max(maximum,err);back+=err>90
-  rows.append((x,y,s,tx,ty,err))
+  rows.append((x,y,tx,ty))
   assert g.hand is not None
   # The raw floor proof is not the painted hand. Check the latter too: if
   # following it at mount speed during a full half-turn could reach the wall,
@@ -76,7 +76,7 @@ if blank and timing.over("%d of 160 frames with no direction (planning on this m
  raise AssertionError((frames,blank,back))
 assert p==1, ("replanned inside the corridor",p)
 wall=round(300/ss)*ss
-for x,y,_,tx,ty,_ in rows:
+for x,y,tx,ty in rows:
     assert (tx,ty)!=(x,y), "hidden needle"
     if x<wall<tx or tx<wall<x:
         hit=y+(ty-y)*(wall-x)/(tx-x)

@@ -93,10 +93,27 @@ def at(tx, ty):
     return (31 - ty) * TILE, (31 - tx) * TILE
 
 
-def maps(flats, lua=None, bare=()):
-    """{(tx, ty): Flat} built, joined and packed: (the Lua state with Travel's reader and the maps loaded on
-    demand, the joined tiles). lua: a state that holds WC.Travel already (the reader joins it). bare: tiles
-    packed beside them that hold one surface each, the whole of their first cell (tiles to read, not to walk)."""
+PACKED = {}  # what packed() made, by its maps' content
+
+
+def packed(flats, bare=()):
+    """{(tx, ty): Flat} built, joined and packed: (the joined tiles, the data addons' files). A map whose tiles
+    are what an earlier one's were is that one's, not built again (the arrow's tests walk one map many ways)."""
+    import hashlib
+    h = hashlib.sha1(repr(sorted(bare)).encode())
+    for key in sorted(flats):
+        f = flats[key]
+        h.update(repr(key).encode())
+        for a in (f.heights, f.base, f.holes, f.has, f.liquids, f.triangles) + tuple(f.pools):
+            h.update(repr(a.shape).encode())
+            h.update(np.ascontiguousarray(a).tobytes())
+    content = h.digest()
+    if content not in PACKED:
+        PACKED[content] = _packed(flats, bare)
+    return PACKED[content]
+
+
+def _packed(flats, bare):
     built = {}
     for (tx, ty), f in flats.items():
         x0, y0 = at(tx, ty)
@@ -113,7 +130,14 @@ def maps(flats, lua=None, bare=()):
                    "comp": np.array([0], np.int32), "held": held, "along_u": pack._both(held, 0), "along_v": pack._both(held, 1),
                    "walks": np.zeros((0, 4), np.int64), "falls": np.zeros((0, 5), np.int64)}
     tiles, head = pack.pack(lv, whole)
-    addons = pack.sources(1, tiles, head)
+    return lv, pack.sources(1, tiles, head)
+
+
+def maps(flats, lua=None, bare=()):
+    """{(tx, ty): Flat} packed (packed()) and loaded: (the Lua state with Travel's reader and the maps loaded on
+    demand, the joined tiles). lua: a state that holds WC.Travel already (the reader joins it). bare: tiles
+    packed beside them that hold one surface each, the whole of their first cell (tiles to read, not to walk)."""
+    lv, addons = packed(flats, bare)
     if lua is None:
         lua = luagame.runtime(encoding="latin-1")
         lua.execute("WC = { Travel = {} }")
@@ -416,25 +440,27 @@ def dijkstra_seconds(lv, a, b, run=RUN, swim=SWIM):
         base[k] = total
         total += len(lv[k]["cell"])
     src, dst, w = [], [], []
-
-    def place(k, row):
-        c = int(lv[k]["cell"][row])
-        return (31 - k[1]) * 128 + c // 128, (31 - k[0]) * 128 + c % 128
-
-    def half(k, row):
-        return cs / 2 / (run if int(lv[k]["kind"][row]) == 1 else swim)
     for k in keys:
-        for kind, (_, a_), (t2, b_) in tw.read_steps(lv, k):
-            ga, gb = place(k, a_), place(t2, b_)
-            cells = abs(ga[0] - gb[0]) + abs(ga[1] - gb[1])
-            cost = (cells * cs / run if kind == "fall" else half(k, a_) + half(t2, b_) if cells else 0) or 1e-12
-            src.append(base[k] + a_)
-            dst.append(base[t2] + b_)
-            w.append(cost)
-            if kind == "walk":
-                src.append(base[t2] + b_)
-                dst.append(base[k] + a_)
-                w.append(cost)
+        # each step or drop once (tw.read_steps' rows): kind (1 a drop), the surface left, the tile ended in, its surface
+        kind, a_, tx, ty, b_ = np.unique(tw.read_nodes(lv, k)[:, [0, 1, 3, 4, 5]], axis=0).T
+        c = lv[k]["cell"][a_].astype(np.int64)
+        ga = np.stack([(31 - k[1]) * 128 + c // 128, (31 - k[0]) * 128 + c % 128], 1)
+        gb, to, half_b = np.zeros((len(b_), 2), np.int64), np.zeros(len(b_), np.int64), np.zeros(len(b_))
+        for t2 in set(zip(tx.tolist(), ty.tolist())):
+            sel = (tx == t2[0]) & (ty == t2[1])
+            c = lv[t2]["cell"][b_[sel]].astype(np.int64)
+            gb[sel] = np.stack([(31 - t2[1]) * 128 + c // 128, (31 - t2[0]) * 128 + c % 128], 1)
+            to[sel] = base[t2] + b_[sel]
+            half_b[sel] = cs / 2 / np.where(lv[t2]["kind"][b_[sel]] == 1, run, swim)
+        half_a = cs / 2 / np.where(lv[k]["kind"][a_] == 1, run, swim)
+        cells = np.abs(ga - gb).sum(1)
+        cost = np.where(kind == 1, cells * cs / run, np.where(cells > 0, half_a + half_b, 0.0))
+        cost[cost == 0] = 1e-12
+        walk = kind == 0
+        src += [base[k] + a_, to[walk]]
+        dst += [to, base[k] + a_[walk]]
+        w += [cost, cost[walk]]
+    src, dst, w = np.concatenate(src), np.concatenate(dst), np.concatenate(w)
     graph = coo_matrix((w, (src, dst)), shape=(total, total)).tocsr()
 
     def rows(p):
