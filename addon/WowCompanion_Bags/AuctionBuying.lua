@@ -233,12 +233,16 @@ local function sortSome(stop)
 			end
 			if not s.orders[j.key] then
 				if not j.job then
-					if debugprofilestop() >= stop then return end
-					local list = {}
-					for _, id in ipairs(cat.order) do
-						local it = cat.items[id]
+					-- the order's items gathered a slice at a time too (whole, 7,000 items made a frame of
+					-- 8.6 ms on the release's machine)
+					local list = j.list or {}
+					j.list = list
+					for k = j.gathered or 1, #cat.order do
+						if k % 64 == 0 and debugprofilestop() >= stop then j.gathered = k; return end
+						local it = cat.items[cat.order[k]]
 						if not keep or keep(it) then list[#list + 1] = it end
 					end
+					j.list, j.gathered = nil, nil
 					j.job = B.Sorting(list, cmp)
 				end
 				while not j.job.out do

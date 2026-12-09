@@ -2923,9 +2923,16 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- the rest laid on the frames after, in the frame's one budget for background work
 	function layOn(stop)
 		if not list.entries or list.laid >= #list.entries then return true end
+		local from = -(list.y or 0)
 		list:Through(nil, stop)
-		list.lo = nil
-		list:Paint()
+		-- painted again only when what was laid reaches the painted span: rows below it, or a band
+		-- growing below it, change nothing shown (a repaint at every slice ran each one 1-2 ms past
+		-- its budget, frames of 8.6 ms on the release's machine)
+		local open = list.first and list.tops[list.first]
+		if not list.hi or from <= list.hi or (open and -open.y <= list.hi) then
+			list.lo = nil
+			list:Paint()
+		end
 		if list.onGrow then list.onGrow(list.y) end
 		return list.laid >= #list.entries
 	end

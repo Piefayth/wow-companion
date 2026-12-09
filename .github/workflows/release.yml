@@ -40,7 +40,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.10"
       - name: Python packages the tools and tests need
         run: python -m pip install -r tools/requirements-dev.txt
       - name: Blizzard's UI source for this build (pinned commit; the game-code checkers read it)
