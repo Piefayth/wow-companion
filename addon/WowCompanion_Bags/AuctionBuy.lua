@@ -302,11 +302,11 @@ end
 -- A sort done a slice at a time (the catalogue's orders: thousands of items sorted in one frame
 -- froze it): a merge sort, so a comparison that changes its mind meanwhile (a name arriving) never
 -- breaks it, only leaves that item out of place until the next sort. B.Sorting(list, before) -> a
--- job on a copy of list; B.SortSome(job, steps) does up to steps comparisons and says whether it is
+-- job on list itself, given over (the caller's own, gathered for it: copied, 7,000 items ran a
+-- frame's slice over); B.SortSome(job, steps) does up to steps comparisons and says whether it is
 -- done, job.out then the sorted list; job.share how far along it is (0 to 1).
 function B.Sorting(list, before)
-	local a = {}
-	for i, v in ipairs(list) do a[i] = v end
+	local a = list
 	local n = #a
 	local passes = 0
 	while 2 ^ passes < n do passes = passes + 1 end

@@ -2952,11 +2952,11 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		if not list.entries or list.laid >= #list.entries then return true end
 		local from = -(list.y or 0)
 		list:Through(nil, stop)
-		-- painted again only when what was laid reaches the painted span: rows below it, or a band
-		-- growing below it, change nothing shown (a repaint at every slice ran each one 1-2 ms past
-		-- its budget, frames of 8.6 ms on the release's machine)
-		local open = list.first and list.tops[list.first]
-		if not list.hi or from <= list.hi or (open and -open.y <= list.hi) then
+		-- painted again only when what was laid starts within the painted span: rows below it change
+		-- nothing shown, nor does a band growing below it (its painted end was already past the span;
+		-- a scroll paints it anew). A repaint at every slice ran each 1-2 ms past its budget (frames
+		-- of 8.6 ms on the release's machine; a Buy list is one band, so it repainted every slice)
+		if not list.hi or from <= list.hi then
 			list.lo = nil
 			list:Paint()
 		end

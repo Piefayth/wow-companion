@@ -264,8 +264,6 @@ function sortOrders()
 	end
 	local jobs = {}
 	for i, o in ipairs(B.Orders) do jobs[i] = { key = o[1], o = o } end
-	c.under = 0
-	for _, it in pairs(c.items) do if B.Under(it) then c.under = c.under + 1 end end
 	sorting = { c = c, jobs = jobs, orders = { named = #c.named, live = c.live } }
 	WC.Background(build)
 end
@@ -273,6 +271,17 @@ end
 local function sortSome(stop)
 	local s = sorting
 	local c = s.c
+	-- first how many are under usual, counted a slice at a time too (all at once, 7,000 items ran the
+	-- slice over as each sort began)
+	if not s.counted then
+		local k, n = s.ci or 1, s.under or 0
+		while k <= #c.order do
+			if k % 256 == 0 and debugprofilestop() >= stop then s.ci, s.under = k, n; return end
+			if B.Under(c.items[c.order[k]]) then n = n + 1 end
+			k = k + 1
+		end
+		c.under, s.counted = n, true
+	end
 	for _, j in ipairs(s.jobs) do
 		if not s.orders[j.key] then
 			local cmp, keep = j.o[2], j.o[3]
@@ -312,8 +321,14 @@ local function sortSome(stop)
 					if debugprofilestop() >= stop then return end
 					B.SortSome(j.job, 400)
 				end
-				local sorted = {}
-				for i,it in ipairs(j.job.out) do sorted[i] = it.id end
+				-- read off as IDs a slice at a time too (whole, 3.3 ms of a frame)
+				local out, sorted = j.job.out, j.sorted or {}
+				j.sorted = sorted
+				for i = #sorted + 1, #out do
+					if i % 256 == 0 and debugprofilestop() >= stop then return end
+					sorted[i] = out[i].id
+				end
+				j.sorted = nil
 				s.orders[j.key] = sorted
 			end
 		end
@@ -354,7 +369,9 @@ function build(stop)
 		if up > 0 then enter(c, id, up, low, p.h, row) end
 		p.i = p.i + 1
 	end
-	if p.i > #p.ids then
+	-- the read's end (the house's answers joined, the orders begun) in a slice of its own when this
+	-- one is spent: run on past it, it overran the slice at the end of every build
+	if p.i > #p.ids and debugprofilestop() < stop then
 		pending = nil
 		joinBrowsed(c)
 		sortOrders()
