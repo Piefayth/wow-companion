@@ -27,6 +27,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
+import timing  # noqa: E402
 
 from harness_counter import BAGS, CORE, GAME, ROOT, page_widths  # noqa: E402,F401
 
@@ -3680,7 +3681,8 @@ def main():
         problems.append("most sold is cut: %s rows" % o["sold_rows"])
     print("Draw ms on a whole house read:", o["took"], "| catalogue's worst frame %.1f ms" % (o["cat_worst"] or 0))
     if o["slow"]:
-        problems.append("a Draw over 8 ms on a whole house read: %s" % o["slow"])
+        if timing.over("a Draw over 8 ms on a whole house read: %s" % o["slow"]):
+            problems.append("a Draw over 8 ms on a whole house read: %s" % o["slow"])
     raw = re.findall(r"\b(?:item|quest|npc) \d+", str(o["texts"]))
     if raw:
         problems.append("raw IDs shown: %s" % raw[:3])

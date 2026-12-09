@@ -68,7 +68,13 @@ def main():
     # made from the build it names, whatever this machine's game (none on the release's: wago's newest)
     gamedata.BUILD = re.search(r'^build = "([^"]+)"', written, re.M).group(1)
     data = travel.build()
-    check("1 TravelData.lua is not what tools/nav/travel.py makes now: run it", written == travel.lua(data))
+    made = travel.lua(data)
+    if written != made:
+        # where they part, so a machine we cannot reach says what differs
+        a, b = written.splitlines(), made.splitlines()
+        k = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+        print("TravelData line %d: file %r, made %r (%d lines vs %d)" % (k + 1, a[k][:200] if k < len(a) else None, b[k][:200] if k < len(b) else None, len(a), len(b)))
+    check("1 TravelData.lua is not what tools/nav/travel.py makes now: run it", written == made)
     check("1 sides: Stormwind %s, Orgrimmar %s" % (data["nodes"][2]["side"], data["nodes"][23]["side"]),
           data["nodes"][2]["side"] == "A" and data["nodes"][23]["side"] == "H")
     named = {a for a in data["flights"]} | {b for tos in data["flights"].values() for b in tos}

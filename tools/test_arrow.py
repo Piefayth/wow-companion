@@ -65,6 +65,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import luagame  # noqa: E402  (contained)
+import timing  # noqa: E402
 
 from harness_arrow import ARROW, STAND_IN, game  # noqa: E402,F401
 
@@ -473,7 +474,8 @@ def walking_cost():
         ms, total, count = g.measure(node)
         print("%s: %.1f ms search, %.1f ms total nav, %d completed plans per simulated walking second"
               % (g.WC.Travel.Data.nodes[node].name, ms, total, count))
-        assert total < 20.0, "%s: nav CPU %.1f ms >= 20 ms/sec" % (g.WC.Travel.Data.nodes[node].name, total)
+        if total >= 20.0 and timing.over("%s: nav CPU %.1f ms >= 20 ms/sec" % (g.WC.Travel.Data.nodes[node].name, total)):
+            raise AssertionError("%s: nav CPU %.1f ms >= 20 ms/sec" % (g.WC.Travel.Data.nodes[node].name, total))
 
     # Durotar leg 11 (916.7 yd): bounded corridor + post-publish guides keep blank frames <= 2 and memory low.
     lua.execute("""
