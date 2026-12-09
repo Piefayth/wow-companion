@@ -511,7 +511,7 @@ UI.WHERE = {
 UI.where = 4
 function C.WhereNext()
 	UI.where = UI.where % #UI.WHERE + 1
-	print(("|cffd8b070Compendium map:|r %s (%d of %d)"):format(UI.WHERE[UI.where].name, UI.where, #UI.WHERE))
+	WC.Say(("Compendium map: %s (%d of %d)"):format(UI.WHERE[UI.where].name, UI.where, #UI.WHERE))
 	if UI.drawShown then UI.drawShown() end
 end
 -- the shape of look w for the thing shown (sub) on its place: { shape, tops } once made, nil meanwhile
