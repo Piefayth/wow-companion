@@ -9,8 +9,12 @@ Each run a random journal (harness_compendium's) of at least two chunks: read wh
 cut, the checkpoint written after that read, a live record arriving meanwhile (held, then folded after
 it), other players' claims applied as soon as the book is written; then a new session's read of the
 whole journal from it (B), and one of the chunks up to the cut (folding none, writing none). The
-checkpoints A and B wrote are read back and compared. First, trees whose nodes end on every side of a
-row's and a page's end, empty tables after it, written and read back whole. The client's encoding is
+checkpoints A and B wrote are read back and compared, and every map whose ground the restore brought has
+its stamp grown (what was laid from the ground before is laid again). First, trees whose nodes end on every
+side of a row's and a page's end, empty tables after it, written and read back whole; a part that changes
+between the writer's slices (every key dropped and new ones added, a rehash) written as it stood, never
+"invalid key to 'next'"; and a write that fails (a page that would not pack) said once, the last
+checkpoint kept, and the read going on to fold the live records and apply the claims. The client's encoding is
 luagame.ENCODING's (CBOR, deflate and Base64, as the client's)."""
 import os
 import random
@@ -144,6 +148,77 @@ end
 """
 
 
+# a part changing between every slice of the writer: its root's keys and every large node's (pushed to be
+# walked later) dropped and as many new ones added, so a walk resumed over them would meet a key gone
+# ("invalid key to 'next'"); the tree written is the one each table was as the writer came to it
+CHANGING = r"""
+local big, larges = {}, {}
+for i = 1, 2000 do big["k" .. i] = { n = i, inner = { i, i + 1 } } end
+for i = 1, 12 do
+	local l = {}
+	for j = 1, 600 do l["f" .. j] = j end
+	big["l" .. i], larges[i] = l, l
+end
+local w = WRITER({ part = big })
+local round, done, out, why = 0
+repeat
+	done, out, why = w(function() return true end)
+	round = round + 1
+	for _, t in ipairs({ big, unpack(larges) }) do
+		local keys = {}
+		for k in pairs(t) do keys[#keys + 1] = k end
+		for _, k in ipairs(keys) do t[k] = nil end
+		for i = 1, #keys do t["r" .. round .. "_" .. i] = { n = i } end
+	end
+until done
+assert(out, why)
+assert(round > 3, "written in " .. round .. " slices")
+TREE(READ(out))
+"""
+
+# a write whose pages will not pack: said once, the last checkpoint kept, every part released, and the
+# read going on (the live record held while it wrote folded, the claims applied)
+FAILED = r"""
+local c = HarvestChecklist
+local problems = {}
+WC.Problem = function(text) problems[#problems + 1] = text end
+c.Game.Pack = function() return nil end
+local last = { format = -1, pages = {}, nodes = 0 }
+HarvestChecklistDB.checkpoint = last
+c.Read()
+HARVEST_ON({ kind = "session", time = NOW, start = "reload", character = "c1", schema = 7 }, true)
+FRAMES_UNTIL(function() return c.LoadLog.read.ended end, 200000)
+assert(#problems == 1, #problems .. " problems: " .. table.concat(problems, " / "))
+assert(problems[1]:find("would not pack"), problems[1])
+assert(c.LoadLog.read.kept.error and not c.LoadLog.read.kept.ended)
+assert(HarvestChecklistDB.checkpoint == last, "the last checkpoint replaced")
+assert(not c.Holding("book"), "the book held after a failed write")
+FRAMES_UNTIL(function() return c.BookFind.claimsDone end, 200000)
+"""
+
+
+def stamps(seed):
+    """The planted journal (it walks), its checkpoint restored by a read that folds nothing after it: every
+    map the restore brought ground to has its stamp grown, though no record walked it then."""
+    probe, _ = book.setup(seed, plant=True)
+    db = probe.globals().HarvestDB
+    chunks = [db.chunks[i] for i in range(1, db.seq + 1)]
+    first = world(seed, chunks)
+    first.execute(KEPT_WRITTEN)
+    again = world(seed, chunks, pages(first))
+    assert again.eval("HarvestChecklist.LoadLog.read.restored") == len(chunks)
+    maps = again.execute("""local c, n = HarvestChecklist, 0
+        for map, cells in pairs(c.Stores().clear) do
+            if next(cells) then
+                n = n + 1
+                assert(c.ClearStamp(map) > 0, "map " .. map .. "'s ground restored, its stamp not grown")
+            end
+        end
+        return n""")
+    assert maps > 0, "the planted journal restored no map's ground"
+    print(f"  the planted journal restored: {maps} maps' ground, each map's stamp grown", flush=True)
+
+
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 6
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
@@ -158,8 +233,10 @@ def main():
     ends.globals().SAME, ends.globals().SIZES = SAME, ends.table_from(sizes)
     ends.execute(ENDS)
     print(f"  nodes of {len(sizes)} sizes about every {split} fields, empty tables after: read back whole", flush=True)
+    ends.execute(CHANGING)
+    print("  a part changing between the writer's slices: written as it stood", flush=True)
     rnd = random.Random(seed)
-    done = 0
+    done, failed = 0, False
     while done < runs:
         s = rnd.randrange(1 << 30)
         probe, _ = book.setup(s)
@@ -180,6 +257,12 @@ def main():
         # a read that folds no chunk past it writes none
         again = world(s, chunks[:cut], saved)
         assert again.eval("HarvestChecklist.LoadLog.read.restored") == cut and again.eval("HarvestChecklist.LoadLog.read.kept") is None
+        if not failed:
+            broken, _ = book.setup(s, chunks=chunks, claims=True)
+            broken.execute(ENCODING)
+            broken.execute(FAILED)
+            failed = True
+            print(f"  seed {s}: a write that failed said once, the last checkpoint kept, the read gone on", flush=True)
         later = world(s, chunks, saved)
         restored = later.eval("HarvestChecklist.LoadLog.read.restored")
         assert restored == cut, f"seed {s}: {restored} chunks restored of the cut's {cut}"
@@ -212,6 +295,7 @@ def main():
             assert refused.eval("HarvestChecklist.LoadLog.read.restored") is None, f"a checkpoint of another {change} restored"
         done += 1
         print(f"  seed {s}: {len(chunks)} chunks, cut {cut}: the restored fold is the whole read's; other format, install, build refused", flush=True)
+    stamps(seed)
     print("test_checkpoint: ok")
 
 
