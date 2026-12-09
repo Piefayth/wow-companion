@@ -17,7 +17,8 @@ import sys
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_ART = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [_ART, os.path.dirname(_ART)]
 import artout  # noqa: E402
 import make_scrollbar_art as M  # noqa: E402
 

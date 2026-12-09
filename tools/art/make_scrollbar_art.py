@@ -17,11 +17,12 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
 import sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_ART = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [_ART, os.path.dirname(_ART)]
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 S = 16  # supersampling
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion", "Art")
 # the vine dividers are every window's (Style.lua's WC.Style.Vine), so Core's
 CORE_OUT = os.path.join(ROOT, "addon", "WowCompanion", "Art")

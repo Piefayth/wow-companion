@@ -43,10 +43,11 @@ from make_frame_art import (BRONZE, LINE, RULE, Layers, bar, brushed, fit, outwa
                             rim_metal, slate)
 from make_scrollbar_art import U, Pen, ribbon, shadow, ucanvas, write_tga
 import sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_ART = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [_ART, os.path.dirname(_ART)]
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 SLATE = os.path.join(ROOT, "addon", "WowCompanion", "Art", "%s-6.tga")  # Style.lua's STONE
 VERSION = 7

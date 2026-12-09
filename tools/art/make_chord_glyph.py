@@ -19,13 +19,14 @@ import artout
 import struct
 import numpy as np
 import sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_ART = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [_ART, os.path.dirname(_ART)]
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 
 VERSION = 6
 SIZE = 64
 OVER = 4
-OUT = os.path.join(os.path.dirname(__file__), "..", "addon", "WowCompanion", "Art")
+OUT = os.path.join(os.path.dirname(__file__), "..", "..", "addon", "WowCompanion", "Art")
 
 
 def rounded_box(x, y, cx, cy, hw, hh, r):

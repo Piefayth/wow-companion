@@ -29,12 +29,13 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_ART = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [_ART, os.path.dirname(_ART)]
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
 import artout  # noqa: E402
 
 VERSION = 3
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion", "Art")
 WIDE = 1024               # pixels along the row (a row is some 1200 on the player's screen)
 TOP, MID, FOOT = 8, 104, 16  # the bands' pixels (Style.Lamp's): the top line's, the wash's, the foot line's
