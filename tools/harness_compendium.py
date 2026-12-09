@@ -624,11 +624,12 @@ C_Container.ContainerIDToInventoryID = function(bag) return 30 + bag end
 
 
 
-def setup(seed, plant=False, claims=False, chunks=None, packs=False):
+def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0):
     """A world's game, journal and the Compendium built hidden: the Lua state, the calls it hides.
     claims: other players' records planted too (CLAIMS, as the data addon Compendium_EGLink holds
     them); chunks: the journal given (else a random one, or the planted one); packs: the real data
-    addons loaded (Compendium_EGLink, Compendium_DropTables: tools/test_data_coverage.py)."""
+    addons loaded (Compendium_EGLink, Compendium_DropTables: tools/test_data_coverage.py); closed:
+    that many chunks more, each a session begun and closed (a reload's: tools/test_map_look.py)."""
     rnd = random.Random(seed)
     lua = luagame.runtime()
     luagame.strict(lua)
@@ -676,6 +677,8 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False):
         chunks, now = journal(lua, M, rnd)
     else:
         now = 1000 + 10 * sum(len(c) for c in chunks)
+    if closed:
+        chunks = list(chunks) + [chunks[0].split("\n")[0]] * closed
     g.NOW = now
     g.HarvestDB = lua.table_from({"on": True, "seq": len(chunks), "chunks": lua.table_from({i + 1: c for i, c in enumerate(chunks)})})
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})

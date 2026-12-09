@@ -833,15 +833,16 @@ if MAP == 1454 then
 			frames(2)
 			UI.push(C.BookPlaces.thing("npc:" .. who[1]))
 			local n, work, longest = 0, 0, 0
+			-- its Weakly ground (which holds Sure) drawn, or the map's one shape holding it (BookMap's UI.WHERE)
 			local function drawn()
 				if not (placed.tiers and placed.weak) then return false end
-				local weak, sure = false, not placed.sure
+				local weak = false
 				for _, w in ipairs(SH.want) do
 					if not w.layer.done then return false end
-					if w.layer.key == placed.weak then weak = true end
-					if w.layer.key == placed.sure then sure = true end
+					local k = w.layer.key
+					if k == placed.weak or (w.layer.kind == "fill" and C.Grid.ShapeWithin(placed.weak, k)) then weak = true end
 				end
-				return weak and sure
+				return weak
 			end
 			repeat
 				local t = CLOCK()

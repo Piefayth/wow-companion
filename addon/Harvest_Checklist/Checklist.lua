@@ -356,9 +356,10 @@ local holding = {}
 -- restore(part) taking it back; waited: something applied over the part waits for it to be written
 -- (the book: other players' claims), so it is written first and held no longer. The others are written
 -- after the ground, in the order registered (the places solved last: those solved meanwhile kept too).
+-- written(), when given, once the whole checkpoint holding the part is saved.
 local kept, keptOrder = {}, {}
-function C.Kept(name, get, restore, waited)
-	kept[name] = { get = get, restore = restore, waited = waited }
+function C.Kept(name, get, restore, waited, written)
+	kept[name] = { get = get, restore = restore, waited = waited, written = written }
 	keptOrder[#keptOrder + 1] = name
 end
 -- whether a waited part is still unwritten
@@ -523,6 +524,9 @@ function C.Read()
 			if saved then
 				saved.format, saved.install, saved.cut, saved.build = K.FORMAT, install, before, R.Build()
 				HarvestChecklistDB.checkpoint = saved
+				for _, name in ipairs(keptOrder) do
+					if kept[name].written then kept[name].written() end
+				end
 				log.kept.ended, log.kept.pages = GetTime(), #saved.pages
 				if WC.StartupMark then WC.StartupMark("Journal kept", #saved.pages) end
 			else
