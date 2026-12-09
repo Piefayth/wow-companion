@@ -24,7 +24,9 @@
 --   pick(mail, item, owed) says (item nil: its money; pick nil: everything), as Blizzard's Open All
 --   takes: COD and GM mail passed over, the next only once the last command is done (C_Mail.
 --   IsCommandPending) and 0.15 s on, a thing the game refused (MAIL_FAILED, or its mail still holding
---   it) not asked again. With no empty bag slots only money is taken. What was the house's, an errand's
+--   it) not asked again. With no empty bag slots only money is taken. A house invoice whose invoice the
+--   game has not given yet (GetInboxInvoiceInfo empty, as Blizzard's window guards) is not taken from,
+--   said, until it is read: taken unread, its money left no line (2026-12-08, 23:47). What was the house's, an errand's
 --   (MailTake.lua: "taken") or an item the record owes is noted in the trade record, never
 --   before. onDone(why) as it ends. WC.Mail.Taking() -> the collect running ({ took }) | nil; the bus
 --   says MAIL_TAKE at each change.
@@ -36,7 +38,8 @@
 -- Whether a press may act now is one question beside each, asked by the page for its row and by the
 --   press as its first line, so the two cannot disagree: WC.Mail.CanCollect(), CanTake(mail, item),
 --   CanAct(mail) (Return, Delete), CanSend(), CanClick() (an attachment slot's) -> true | false, why in a word:
---   "Not here" (no mailbox), "Changed" (that mail is no longer at its place as read), "Busy" (a
+--   "Not here" (no mailbox), "Changed" (that mail is no longer at its place as read), "Loading" (a house
+--   invoice not read yet), "Busy" (a
 --   collect or a take running, a send out, a command the game has not finished), "Bags full", "Gold"...
 --   The bus says MAIL_COMMAND as a return or a delete goes out and as the game is done with it.
 -- WC.Mail.Waiting() what the mail holds of the house's (MailModel.lua): the mailbox's own while it is
@@ -205,6 +208,9 @@ local function take(c, m, it, due)
 	end
 end
 
+-- a house invoice the game has not given its invoice yet: what its take would be noted as is unknown
+local function unreadInvoice(m) return m.houseKind == "invoice" and not m.invoice end
+
 -- A single-letter tap is not permission for another envelope at the same index.
 local function expected(letter, m)
 	if (letter.attached or 0) ~= (m.attached or 0) or letter.sender ~= m.sender or letter.subject ~= m.subject or letter.cod ~= m.cod or letter.gm ~= m.gm
@@ -222,11 +228,13 @@ local function takeNext(c)
 	local letter = c.letter
 	if letter and (c.closed or letter.index > shown) then return end
 	local full = C_Container.CalculateTotalNumberOfFreeBagSlots() == 0
-	local blocked, refused, missing = 0, 0, false
+	local blocked, refused, missing, unread = 0, 0, false, 0
 	for i = letter and letter.index or 1, letter and letter.index or shown do
 		local m = read(i)
 		if letter and (letter.revision ~= revision or not expected(letter, m)) then return false, "Letter changed." end
-		if not (m.gm or m.cod > 0) then
+		if unreadInvoice(m) then
+			if m.money > 0 or (m.attached or 0) > 0 then unread = unread + 1 end
+		elseif not (m.gm or m.cod > 0) then
 			if m.money > 0 and c.pick(m, nil, due) then
 				if not c.failed[moneyKey(m)] then take(c, m, nil, due) return true end
 				refused = refused + 1
@@ -245,6 +253,7 @@ local function takeNext(c)
 	if blocked > 0 then left[#left + 1] = ("Bags full: %d attachment%s left."):format(blocked, blocked == 1 and "" or "s") end
 	if refused > 0 then left[#left + 1] = ("Not collected: %d refused."):format(refused) end
 	if missing then left[#left + 1] = "Attachment details still loading." end
+	if unread > 0 then left[#left + 1] = ("Not collected: %d invoice%s still loading."):format(unread, unread == 1 and "" or "s") end
 	return false, #left > 0 and table.concat(left, " ") or nil
 end
 
@@ -373,6 +382,7 @@ function M.Taking() return job and { took = job.took } or nil end
 function M.CanTake(m, it)
 	if not open then return false, "Not here" end
 	if not same(m) then return false, "Changed" end
+	if unreadInvoice(m) then return false, "Loading" end
 	if busy() then return false, "Busy" end
 	if it and m.cod > GetMoney() then return false, "Gold" end
 	if it and C_Container.CalculateTotalNumberOfFreeBagSlots() == 0 then return false, "Bags full" end
@@ -385,6 +395,7 @@ function M.Take(m, it, onDone)
 	-- m's (a table can answer a second read differently). A COD's take pays: the player's press, or
 	-- nothing (Core's gate)
 	local live = read(m.index)
+	if unreadInvoice(live) then return false, "Loading" end
 	if live.cod > 0 and not pressing() then return false, "Press" end
 	-- taken now, inside the press; the loop waits for the game's answer
 	job = { one = true, onDone = onDone, took = 0, failed = {}, next = GetTime() + MIN_DELAY }

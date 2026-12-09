@@ -93,13 +93,14 @@ function GetInboxHeaderInfo(i)
 	if not m then return end
 	return "pkg", "note", m.sender, m.subject, m.money, m.cod or 0, 3, itemCount(m), m.read == true, false, false, not m.system, m.gm == true
 end
+-- unloaded: the game has not given the invoice yet (Blizzard's window guards an empty invoiceType)
 function GetInboxText(i)
 	local m = INBOX[i]
 	m.read = true
 	return "text", nil, nil, nil, m.invoice ~= nil
 end
 function GetInboxInvoiceInfo(i)
-	local v = INBOX[i].invoice
+	local v = not INBOX[i].unloaded and INBOX[i].invoice
 	if v then return v.kind, v.name, v.other, v.bid, nil, v.deposit, v.cut, nil, v.etaHour, v.etaMin, v.count end
 end
 function GetInboxItem(i, slot)
@@ -652,6 +653,17 @@ end""")
     run("FILL() WowCompanionMarketDB.trades = { ['Tester Realm'] = { { ev = 'bought', id = 9, units = 3, at = 0 } } } "
         "WC.Mail.Collect() TICK(40)")
     want("an owed item from another mail noted", "returned 9 x3 nil" in lua.eval("COLLECTED()"), True)
+
+    # a house invoice the game has not given yet is not taken from (taken, its money left no line,
+    # 2026-12-08 23:47): said, and taken and noted once it is read
+    run("FILL() WowCompanionMarketDB.trades = {} INBOX[1].unloaded = true SAID = {} WC.Mail.Collect() TICK(40)")
+    want("an unread invoice: its money not taken", ("money Auction successful: Dew" in calls(), lua.eval("COLLECTED()")),
+         (False, "buyer 5504 x20 nil"))
+    want("an unread invoice: said", lua.eval("SAID[#SAID]"), "Mail: took 4. Not collected: 1 invoice still loading.")
+    want("an unread invoice: no take of it", lua.eval("select(2, WC.Mail.Take(WC.Mail.Inbox()[1]))"), "Loading")
+    run("INBOX[1].unloaded = nil WC.Mail.Collect() TICK(40)")
+    want("the invoice read: taken and noted", (calls(), lua.eval("COLLECTED()")),
+         ("money Auction successful: Dew", "buyer 5504 x20 nil | seller Dew x5 950"))
 
     # Both money letters, including the money on a blocked attachment's own envelope.
     run("FILL() FREE = 0 SAID = {} WC.Mail.Collect() TICK(40)")
