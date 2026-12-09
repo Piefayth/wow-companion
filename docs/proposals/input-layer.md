@@ -71,7 +71,7 @@ All of these were measured in this game (`docs/game-code-rules.md`):
     - A row is a thing or a place.
     - A thing is never dim; only its verb greys, with its reason word.
     - Read-only facts are not stops.
-    - On the controller, a hold confirms a spend, sale, send, cancel or destruction. On the mouse, the player clicks a named button, with a named confirmation for destruction.
+    - On the controller, a hold confirms a spend, sale, send, cancel or destruction. On the mouse, the player clicks a named button, never a timed hold. The player has since agreed (2026-12-09) that the named button showing the exact terms is the mouse's one confirmation, with no second one for destruction (section 3's confirmation rule).
     - No pad glyph, hold or stepper in mouse mode.
     - The sticks are never bound, except in the map's zoom mode.
     - The conversation's verbs are reached by right-clicking its name.
@@ -100,19 +100,22 @@ Every **entry** declares its `kind`, and nothing else decides it:
 | Kind | What it is | Rules |
 |---|---|---|
 | `place` | A door to another place. | Dim, and not a stop, while `closed()` gives a reason. |
-| `thing` | Something the player picks: an item, listing, errand, letter or creature. | Always a stop. Never dim. May have an `inside` place, `fields` (its form) and `verbs`. |
-| `field` | A value set in place. | |
+| `thing` | Something the player picks: an item, listing, errand, letter or creature. | Always a stop. Never dim. Declares its `use`, its `verbs`, and optionally `fields` (its form) and `step` (the one field the d-pad's left and right change on its row). |
+| `field` | A value set in place. | Its own use is what setting it takes: type it, or open its choices. |
 | `fact` | A line to read. | Never a stop. |
+
+A thing's **`use`** is what pressing the thing does, declared by the page, or none. A letter's use is Open, a stock item's is Post, a listing's is Buy, and a creature's is Open. A thing's **`verbs`** are everything else it can do. The **place's `verbs`** are the page's own (Scan, Refresh, Map, the tracker), declared apart from any thing's. A thing with a form declares a `Set up` verb, which goes to its fields.
 
 A **verb** is:
 
 ```
 { label, run = fn | macro = text, press (the game takes it only from the player's press),
-  weight = "spend" | "destroy" | nil, why = fn() -> word or nil (cannot act now),
-  terms = fn() -> value (must be the same at the press and the release), ready, wait }
+  cost = { spends = copper, consumes = item, sends = to whom, irreversible = true } or nil,
+  terms = fn() -> words ("Buy 17 for 39s 95c") and the value they stand for,
+  why = fn() -> word or nil (cannot act now), ready, wait }
 ```
 
-The verbs are listed in order of importance. Nothing in the model names a key, a hold, a button or a menu.
+A verb's cost is stated as facts, never as a hold, a confirmation or a weight. Nothing is inferred from a verb's place in a list or from which fields a row happens to have. Nothing in the model names a key, a hold, a button or a menu.
 
 A **field** has a kind:
 - `money` (coins),
@@ -134,27 +137,34 @@ The mode itself: `WC.Mouse()`, `WC.mousePreview` and `INPUT_MODE` move from Engi
 **The controller half:**
 - One owner for every binding, replacing WindowKeys', Jobs', ConvMenu's and Rows.lua's.
 - It holds keys only while one of our windows has the focus.
-- One cursor. The d-pad moves it through stops. Left and right step the thing's first field, or else the views.
-- The keys follow one order:
-  - **Cross** is the thing's first verb. `Open` comes first when the thing has an `inside`.
-  - **Square** is its second verb, or else the place's first verb.
-  - **Triangle** is everything else: the thing's later verbs, a generated `Set up` that opens its form as a place of field rows, then the place's verbs. One entry runs directly; several open the drawer.
+- One cursor. The d-pad moves it through stops. Left and right change the value in hand: the thing's declared `step`, or the place's views. A place with views has no stepped rows, and the parity test holds that.
+- **Every key has one meaning everywhere:**
+  - **Cross** is the thing's `use`, always. A thing with no use takes no cross, and the legend shows none. On a door it goes in, and on a field it sets the field.
+  - **Triangle** is always a menu of all the thing's verbs, its use first. It never runs anything directly, whatever the menu's length.
+  - **Square** is always a menu of the place's verbs. It never runs anything directly either.
   - **Circle** goes back.
-- `weight` becomes a hold.
+- **A verb with a cost is committed only by a hold**: cross held for the use, or cross held on its menu entry. A verb with no cost is a tap.
+- `Set up` opens the thing's form as a place of field rows, with the thing still the subject, so triangle there is the same menu.
 - The legend names every key.
-- The drawer becomes `Style.Drawer`, moved from ConvMenu into Core.
+- Both menus are `Style.Drawer`, moved from ConvMenu into Core.
 
 **The mouse half:**
-- A click selects a thing or goes through a door. A double-click opens a thing's `inside`.
+- A click selects a thing or goes through a door.
+- A double-click is the thing's use, only when that use has no cost.
 - Hover gives only the faint light and the tooltip.
-- `details` fills the panel, with the thing's `fields` as controls. Money fields Tab from coin to coin, and a choice is a dropdown.
-- The thing's verbs are named buttons at the panel's foot (`Style.VerbDock`, moved from ToolMouse). The place's verbs go in the header band, and a right click offers the same verbs as a menu.
-- A `spend` is one click on the terms shown. A `destroy` asks a named confirmation first.
-- No glyphs, holds or steppers.
+- `details` fills the panel, with the thing's `fields` as controls. Money fields Tab from coin to coin, and a choice is a dropdown. `Set up` puts the typing focus on the first field there.
+- **The buttons under the details are exactly triangle's list, in the same order** (`Style.VerbDock`, moved from ToolMouse). A right click on the thing opens the same list. **The header band holds exactly square's list.**
+- **A verb with a cost is committed only by one click on its named button, showing its exact terms** ("Buy 17 for 39s 95c"). Never from the row: neither a double-click nor the right-click menu commits a cost. Choosing a costed entry in the right-click menu only selects the thing and lights its button.
+- No hold, glyph or stepper with the mouse. The player turned down mouse holds for buying; the separate named button with its terms is the deliberate act.
+
+**The confirmation rule, and why the gestures differ.**
+- On the controller, cross is also how the player moves through the pages, and it gets pressed again and again, so a cost needs a hold.
+- On the mouse, selecting and committing are already two separate acts, so the click on the named button that shows the terms is the deliberate act.
+- In both modes, a costed verb's `terms` are read at the commit. If they changed since they were drawn (between the hold's press and its release, or between drawing the button and the click), nothing happens, and the button or legend redraws with the new terms (today's token check).
 
 **Both halves share:**
-- One `why` per verb, shown greyed beside a mouse button and dimmed in the legend.
-- One `terms` check at release.
+- One `why` per verb, shown greyed beside a mouse button and dimmed in the legend and the menus.
+- One `terms` check at commit.
 - One `details` and one form, so validation is written once.
 
 ### Protected presses, in both modes and in a fight
@@ -199,8 +209,8 @@ A pick with several things under it opens the layer's menu. The canvas's own ver
 - **Chat** is a place:
   - Its views are the conversations (ConvList).
   - Its canvas is the transcript, a reading surface the d-pad or wheel scrolls.
-  - Each running request in it is a thing with a Cancel verb, which the mouse clicks where it stands. The controller has no cursor in a reading surface, so square reaches the Cancel of the newest one, the one the chat follows.
-  - A conversation's verbs (Send queued, Rename, Clear, Compact, Start over) are the view's verbs: triangle with the controller, a right click on its name with the mouse (the profile's term).
+  - Each running request in it is a thing with a Cancel verb, which the mouse clicks where it stands. The controller has no cursor in a reading surface, so the Chat place declares "Cancel newest" among its page verbs, in square's menu.
+  - The conversation in view is the place's thing. Its verbs (Send queued, Rename, Clear, Compact, Start over) are in triangle's menu with the controller, and a right click on its name with the mouse (the profile's term).
   - Ask is a `text` field. The layer shows it where the mode has a keyboard, which is the mouse.
 - **The window's protection, its secure show and its fight rules stay where they are.** The layer adds no focus of its own.
 
@@ -223,7 +233,7 @@ The surface's clipped holder is not a visual part.
 - `isThing`, `isDim`, `cannotAct`, `live`, `chevron`, `cantOf`'s fight case, `UI.selects`, `UI.litStop`, and the two Compendium cursors.
 - `WCToolCross`, `WCToolHold`, `WCToolPress` and `WCToolRelease`; `macroSurface`; `WCBookPress` and the Compendium's row surface; `WCFootPress1`; Offer's own key button.
 - BookTab's rows, verb dock, row menu and mouse controls.
-- `sellPlace` (the generated form replaces it); the second Send form; AuctionBuying's paired order and quantity code; `X.MoneyRow`'s `direct`, `done` and `validate` options.
+- `sellPlace` (the form place the layer lays from the item's declared fields replaces it); the second Send form; AuctionBuying's paired order and quantity code; `X.MoneyRow`'s `direct`, `done` and `validate` options.
 - `scanRow` and its countdown branch.
 - Rows.lua; Jobs' `keyOwner`; ConvMenu's mouse code and its timed holds; every `page.pad`.
 - Every `WC.Mouse()` outside the layer.
@@ -238,13 +248,13 @@ The surface's clipped holder is not a visual part.
 **The order.** Each step ships with the game working and deletes what it replaces. "Live" marks the steps the player must click through in game, in both modes.
 
 1. **Kinds declared.** Every page sets `kind`, and the guessing goes. No behaviour should change. *Live, both modes, each tab:* doors dim away from the auction house and the mailbox; errands are never dim.
-2. **Verbs.** One ordered `verbs` list replaces `press`, `square`, `more`, `menu`, `commands`, the place's `verbs` and the page-written holds. Scan leaves the list. *Live, both modes:* post, buy, bid, cancel, an errand's macro step, and a fight beginning mid-hold.
+2. **Use, verbs, costs.** A thing's `use` and `verbs` and the place's `verbs`, each verb with its cost as facts, replace `press`, `square`, `more`, `menu`, `commands`, `page = true`, `hold = WC.HOLD`, `expect` and `mouseToken`. The menu entries for confirmations, and Sell's `SET_UP`, go. Scan leaves the list. *Live, both modes:* each key change listed in §5, post, buy, bid, cancel, an errand's macro step, a changed price refusing the commit, and a fight beginning mid-hold.
 3. **Fields and forms.** One form per thing, so the second copies of Sell, Send and Buy go. *Live, both modes:* post with a typed price and quantity, bid, commodity quantity, send with COD.
 4. **Presses.** InputPress.lua replaces every button in §1's secure table except the fight's. game-code-rules `:42-56` is rewritten. *Live, both modes:* the offer, a reload offer, an errand macro, Target and mark, and a fight beginning with an offer pending.
 5. **Compendium on the page host.** Rows, tiles, details and the two canvases. *Live, both modes:* Home, lists, a thing's page, the map's zoom mode with the sticks, the chart, and a fight beginning on the tab (the sticks must come back).
 6. **The window and Chat.** One key owner, `Style.Drawer`, the fight snippet built from the declaration. *Live, both modes, in and out of a fight:* tabs, conversations, cancel newest, the menu, the offer, minus in a fight.
 7. **Settings.** Rows.lua goes, and rule `:35-41`'s mechanism text is updated. *Live, both modes:* the tab and the standalone window, a dropdown, a slider, a key capture.
-8. **The guard and the cleanup.** The luarules rule. A parity test that drives every harness model through both halves and fails when a verb cannot be reached in one of them. The CLAUDE.md "Input mode" line and Engine.lua's header updated. The old mouse and parity tests are rewritten onto the layer.
+8. **The guard and the cleanup.** The luarules rule. A parity test that drives every harness model through both halves. It fails when a verb cannot be reached in one mode, when the mouse's foot list or header differs from triangle's or square's list, or when a costed verb commits by anything other than a hold (controller) or one click on its named button with its terms (mouse). The CLAUDE.md "Input mode" line and Engine.lua's header updated. The old mouse and parity tests are rewritten onto the layer.
 
 Steps 1, 2 and 4 underpin the rest. Step 6 does not depend on 5 and can go earlier.
 
@@ -253,12 +263,15 @@ Steps 1, 2 and 4 underpin the rest. Step 6 does not depend on 5 and can go earli
 - **One secure button cannot serve both modes.** A key must be bound to its button, and a click must land on the button under the pointer. A button cannot hand its macro to another, and attributes cannot be set in a fight. So the layer has two button kinds and one arming function. Pages never see the difference.
 - **No protected press on a tool page in a fight.** This is true today too: the window is Chat alone. Insecure code cannot set keys or macros mid-fight, so a fight's keys must be fixed at load in secure snippets. If a tool page ever needs a press in a fight, it needs protected rows whose keys are set by their own secure OnEnter (the bags' way), declared at load. That is outside this design, and I would not fake it.
 - **A reading surface has no controller cursor.** Things inside the transcript are reached by the controller only through the "newest" rule. That is a rule about which one, not a guess, but it is the one place where the controller reaches less than the mouse.
-- **The one key order changes some controller keys.** The profile says controller mode must not change while mouse mode is built; this design breaks that, deliberately. Each change comes from one rule replacing a page's own key choice:
-  - Counter's Scan moves from a row to square.
-  - The Sell form's Post moves from a row to square.
-  - Settings' choice opens our drawer instead of Blizzard's menu.
-  - The chart's Range may move.
+- **One meaning per key moves some controller keys.** The profile says controller mode must not change while mouse mode is built; this design breaks that, deliberately. Each change comes from a key that used to mean different things on different rows. The player sees each one in game in step 2:
+  - **Counter, the home place.** Scan stops being a row and becomes an entry in square's menu (a tap).
+  - **Sell, a stock row.** Cross still holds to Post. Hold back moves from square to triangle's menu, and Set up moves from triangle-runs-directly to triangle's menu.
+  - **The Sell form.** Post stops being a row. It is the item's use, so it sits first in triangle's menu, committed by holding cross on that entry. The form's rows are fields only.
+  - **Compendium.** Guide me moves from square to triangle's menu, because it is the thing's verb. Map moves from triangle to square's menu, because it is the page's.
+  - **Errands.** Guide here moves from square to triangle's menu. Show/Hide the tracker moves from triangle's drawer to square's menu. Remove errand stays in triangle's menu, held.
+  - **Chat.** Cancel newest moves from a direct square to an entry in square's menu.
+  - **Settings.** A choice's cross opens our drawer instead of Blizzard's menu.
 
-  The alternative, pages naming keys, is the mode knowledge this design removes. Step 2 shows each change to the player before it ships.
+  Every menu press is now one press more than a direct key was. That is the cost of a key never changing what it does.
 - **Not yet measured: the mouse on the house through a secure button.** The controller's house presses go through a secure macro (`/run`). The mouse's go through a plain click today (`ToolMouse.lua:150-157`). Step 4 sends the mouse's `press` verbs through the secure surface too, which has not been tried on the house. That is part of step 4's live test. If a plain button bound to a key turns out to carry the player's press for the house, the `/run` indirection goes as well; that has never been measured alone.
 - **Out of reach, by rule rather than by a wall.** The Simple Controller suite (its own repository, never reading Core) and DungeonNav (another author's window).
