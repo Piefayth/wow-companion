@@ -15,7 +15,7 @@ standing errand with a button of its own, and walks it with the pad:
     leg between each two, three legs for four stops;
   - a step's own button: cross is the secure button, its macro the errand's, the errand named as its
     presser as the button is clicked (E.Pressing); a press of it that failed says why on its row;
-  - square is Guide here, and nothing shows a raw ID;
+  - square is Guide me, and nothing shows a raw ID;
   - the errands changing while the tab is open (ERRANDS_CHANGED on the bus, as Errands.lua's E.Changed
     sends it): an errand added shows among the plans' rows in the next frame, a step removed leaves the
     plan's rows with the cursor on the row now at its position, all without leaving the place.
@@ -56,7 +56,7 @@ return function(t)
 	out.plan_right = t.items[1].right
 	out.plan_detail = t.items[1].slab.next .. "|" .. t.items[1].slab.away
 	out.plan_route = table.concat((function() local o = {} for i, st in ipairs(t.items[1].slab.stops) do o[i] = tostring(st) end return o end)(), ",")
-	out.plan_square = t.items[1].square
+	out.plan_square = t.items[1].square and t.items[1].square.words
 	t.chosen = "errand:9"
 	t:Draw()
 	WC.Errands.Get = function(id) return id == STANDING.id and STANDING end
@@ -104,7 +104,7 @@ return function(t)
 			and r1.stateWords:GetText() == "Done" and wc ~= nil and math.abs(wc[1] - gr) < 0.01 and math.abs(wc[3] - gb) < 0.01
 	end
 	-- away from the mailbox and the house: each errand still a live stop saying where it is done; its
-	-- verb greyed with its one word (cross's in the legend, the mouse's button), square Guide here live
+	-- verb greyed with its one word (cross's in the legend, the mouse's button), square Guide me live
 	do
 		local wasOpen, wasMail = WC.Market.Open, WC.Mail
 		WC.Market.Open = function() return nil end
@@ -352,7 +352,7 @@ LOOK = { id = 3730, commodity = true, rows = { { each = 100, units = 10 } } }
 ANSWER_ITEM(3730)
 t:Draw()
 local st = E.State(STANDING)
-out.answered = tostring(st.need) .. "|" .. tostring(st.words == ("5 for %s"):format(WC.Style.Money(500))) .. "|" .. tostring(st.tone) .. "|" .. tostring(t.PressOf(t:Chosen()) and t.PressOf(t:Chosen()).words)
+out.answered = tostring(st.need) .. "|" .. tostring(st.words == ("5 for %s"):format(WC.Style.Money(500))) .. "|" .. tostring(st.tone) .. "|" .. tostring(t.PressOf(t:Chosen()) and t.PressOf(t:Chosen()).words == "Buy 5 for " .. WC.Style.Money(500))
 t.chosen = "plan:Town run" t:Draw()
 t.chosen = "errand:9" t:Draw()
 out.reselected = asked() - n
@@ -468,8 +468,8 @@ def main():
     want("a plan says its stops done of all", o["plan_right"], "2 of 5")
     want("a plan says where the next stop is, its distance in its column", o["plan_detail"], "Mailbox|105 yd")
     want("a plan's slab draws its route: two done, the next, two to come", o["plan_route"], "done,done,next,false,false")
-    want("the plan followed has no Follow", o["plan_square"], None)
-    want("a standing errand's square", o["standing_square"], "Guide here")
+    want("the current plan guides to its next stop", o["plan_square"], "Guide me")
+    want("a standing errand's square", o["standing_square"], "Guide me")
     want("the trail in a plan", o["trail"], "Plans  >  Town run")
     want("circle in a plan names the plans", o["back"], "Plans")
     want("a row a step", o["steps"], "step:1,step:2,step:3,step:4,step:5,step:6")
@@ -477,14 +477,14 @@ def main():
     want("no errand row is dim or inert", o["plan_walk_bad"], "")
     want("the cursor walks every step, done ones too", o["plan_walk_all"], True)
     want("a done step: ticked, 'Done' in grey, the row live", o["done_look"], True)
-    want("away from the mailbox: live, says Mailbox, its verb greyed 'Not here', Guide here", o["away_mail_step"], "false|Mailbox|Not here|Guide here")
+    want("away from the mailbox: live, says Mailbox, its verb greyed 'Not here', Guide me", o["away_mail_step"], "false|Mailbox|Not here|Guide me")
     want("away from the house: a buy live, its terms, its verb greyed", o["away_buy_step"], "false|true|Not here")
     want("a blocked verb: a stop, no press, the legend's cross says why", o["away_buy_chosen"], "Not here")
     stops = str(o["stops"]).split("|")
     if len(stops) != 5 or not all(x.startswith("big:") for x in stops) or not stops[2].startswith("big:Mailbox"):
         problems.append("a label at each of the five stops, naming it in the title face: %r" % o["stops"])
-    want("square on a step is Guide here", o["square"], "Guide here")
-    want("Guide here aims at that step", o["aimed"], 3)
+    want("square on a step is Guide me", o["square"], "Guide me")
+    want("Guide me aims at that step", o["aimed"], 3)
     want("a step's own button: cross is the secure button", o["cross_button"], "WCToolCrossErrands")
     want("the button's macro is the errand's", o["macro"], "/run WCMailCollect()")
     want("cross says the step's button", o["cross_words"], "Collect 3 sales")
@@ -533,7 +533,7 @@ def main():
     want("no read from draws, the measure or frames", r["drawn"], 0)
     want("selecting the errand reads it, once", r["selected"], 1)
     want("its draws after read nothing more", r["selected_drawn"], 1)
-    want("answered: Do, its terms, gold, Buy", r["answered"], "Do|true|gold|Buy")
+    want("answered: Do, its terms, gold, Buy", r["answered"], "Do|true|gold|true")
     want("selected again in the visit: the read holds", r["reselected"], 1)
     want("a new visit: the selection read again", r["new_visit"], 2)
     want("no answer: Blocked, its word, amber, its verb greyed; nothing asked again by draws", r["no_answer"],
@@ -544,7 +544,7 @@ def main():
     want("Go", r["go"], "Go|Auction house · 3 left · cap CAP|normal|Buy|Not here")
     want("Unread", r["unread"], "Unread|3 left · cap CAP|normal|Buy|Not read")
     want("Read", r["read"], "Read|Reading listings|normal|Buy|nil|true")
-    want("Do", r["do"], "Do|3 for TOTAL|gold|Buy|nil")
+    want("Do", r["do"], "Do|3 for TOTAL|gold|Buy 3 for TOTAL|nil")
     want("Blocked: gold", r["blocked"], "Blocked|Gold|amber|Buy|Gold")
     want("Blocked: a fight", r["fight"], "Blocked|Fight|amber|Buy|Fight")
     want("Blocked: none under the cap", r["over_cap"], "Blocked|None under cap|amber|Buy|None under cap")

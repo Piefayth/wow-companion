@@ -1018,7 +1018,8 @@ local function buyState(e, w, opts, s)
 	if not ok and why == "Loading" then return s("Read", "Reading listings", { wait = true }) end
 	if not ok and why ~= "Busy" then return s("Blocked", CANT[why] or why) end
 	local token = table.concat({ WC.Market.Open(), id, n, total, cap or "", auction or "" }, ":")
-	return s("Do", ("%d for %s"):format(n, WC.Style.Money(total)), { press = { words = "Buy", secure = true, hold = WC.HOLD,
+	local terms = ("%d for %s"):format(n, WC.Style.Money(total))
+	return s("Do", terms, { press = { words = "Buy " .. terms, secure = true, hold = WC.HOLD,
 		expect = token, ready = t.Ready, fn = function()
 			local now = E.Get(e.id) == e and E.State(e).press
 			if not now or now.expect ~= token or not t.Ready() then return end
@@ -1044,7 +1045,7 @@ local function postState(e, s)
 	-- a post that failed is posted again by its press: why, in amber, until it is
 	local words = e.failed and ("Failed: " .. e.failed.why) or ("%d × %s · dep %s"):format(n, WC.Style.Money(each), WC.Style.Money(deposit))
 	return s("Do", words, { tone = e.failed and "amber" or nil,
-		press = { words = state == "House warns" and "Post anyway" or "Post", hold = WC.HOLD, secure = true,
+		press = { words = ("%s %d for %s"):format(state == "House warns" and "Post anyway" or "Post", n, WC.Style.Money(n * each)), hold = WC.HOLD, secure = true,
 			expect = table.concat({ cmd, n, link, deposit, state }, ":"), ready = trade.Ready, fn = function()
 				if not e.press or e.done.posted.count - (e.done.posted.got or 0) < n then return end
 				local now, cost, item = trade.PostQuote(id, n, each, length)
@@ -1062,7 +1063,7 @@ end
 -- count ("3/20": how far along, nil when it counts nothing) }. Needs, the first that holds:
 --   Done     ticked, grey words
 --   Wait     "After: <step>": an errand it needs is open (needs)
---   Go       not where it is done: the place and the order's own terms; Guide here is the views' (square)
+--   Go       not where it is done: the place and the order's own terms; Guide me is the views' (square)
 --   Unread   at the house, its listings not read this visit (read as it is selected)
 --   Read     "Reading listings"
 --   Do       the terms its press acts on, in gold (a post's or a macro's press that failed: "Failed: <why>"

@@ -276,14 +276,14 @@ function inbox.items()
 	local E = WC.Errands
 	if E and E.List then
 		-- the errands done at a mailbox, each a state row (Style.StateRow) saying its one state (WC.Errands.State),
-		-- never dim: away its verb greys with its word and Guide here takes it there
+		-- never dim: away its verb greys with its word and Guide me takes it there
 		for _, e in ipairs(E.List()) do
 			if not e.doneAt and e.press and e.place and e.place.nearest == "mailbox" then
 				local st = E.State(e)
 				out[#out + 1] = { kind = "thing", key = "errand:" .. e.id, name = e.text or "A step", mouseToken = e.id, e = e,
 					state = { words = st.words, tone = st.tone, count = st.count, away = "" }, wait = st.wait, cant = st.cant,
 					press = st.press or (st.cant and { words = st.verb }) or nil,
-					square = E.Where(e) and { words = "Guide here", fn = function() E.Aim(e) end } or nil,
+					square = E.Where(e) and { words = "Guide me", fn = function() E.Aim(e) end } or nil,
 					menu = { { "Remove errand", function() if E.Get(e.id) == e then E.Remove(e.id) end end, hold = WC.HOLD } },
 					icon = [[Interface\Icons\INV_Misc_Note_01]], label = #out == 0 and "ERRANDS" or nil }
 			end

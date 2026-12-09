@@ -3318,7 +3318,7 @@ assert(#PRESSED == b4 and tool:Top().id == "errands", "selecting an errand navig
 LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 } } }
 ANSWER_ITEM(4234)
 tool:Draw()
-local buyErr = assert(verb("Buy"), "no errand Buy: " .. verbs())
+local buyErr = assert(verb("Buy 3 for " .. WC.Style.Money(537)), "no errand Buy: " .. verbs())
 act(buyErr)
 out.errand_by = PRESSING
 assert(#PRESSED == b4 + 1 and PRESSING == 2, "buy once with the intended errand")
@@ -3333,7 +3333,7 @@ assert(LOOKING and #PRESSED == b4, "cold post must read, not post")
 NOLOOKS = nil
 LOOK_ANSWER()
 tool:Draw()
-local post4 = assert(verb("Post"), "no errand Post: " .. verbs())
+local post4 = assert(verb("Post 3 for " .. WC.Style.Money(300)), "no errand Post: " .. verbs())
 fire(post4, "OnMouseDown"); POST_FEE = 24; fire(post4, "OnClick")
 assert(#PRESSED == b4, "changed deposit submitted")
 tool:Draw()
@@ -3387,7 +3387,7 @@ def main():
     lua.execute(pointed.group(0))
     # the errands Buy reads: a bought errand of each shape, a list of items and one item with a
     # count, read by Errands' own functions (a list-only reader threw on the one-item one, 2026-12-05)
-    lua.execute("local E = {} WC.Errands = E "
+    lua.execute("local E = { Where = function() return nil end } WC.Errands = E "
                 "local fixtures = { { id = 1, text = 'a list', done = { bought = { items = { 2318, 2319 }, got = { [2318] = true } } } }, "
                 "{ id = 2, text = 'one item', done = { bought = { item = 4234, count = 5, got = 2 } }, press = { label = 'Buy', macro = '/run WCAHBuy(4234, 3)' } }, "
                 "{ id = 4, text = 'post the leather', done = { posted = { item = 2318, count = 4, got = 1 } }, failed = { why = 'house busy', at = 0 }, "
