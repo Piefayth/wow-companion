@@ -49,7 +49,7 @@ function chatWell:SetPoint() end
 local messages={scroll=f('ScrollFrame',frame)};messages.content=f('Frame',messages.scroll)
 frame.convButtons={side=f('Button',well)}
 local GAP,FOOT,RIM,ASK_H=1,2,3,4
-WC={ChildFrame=childFrame,Problem=function()end,Style={FONT={row="row"},DIM={},BRONZE={}},Mouse=function() return mouse end,ConvMenu={Open=function() return menu end},Module=function() return {On=function() end} end,
+WC={ChildFrame=childFrame,Link={Unheard=function() return nil end},Problem=function()end,Style={FONT={row="row"},DIM={},BRONZE={}},Mouse=function() return mouse end,ConvMenu={Open=function() return menu end},Module=function() return {On=function() end} end,
     AfterCombat=function(fn)fn()end,Conversations={Label=function(k)return k end,Wire=function(k)return k=="" and "main" or k end},Window={StepConversation=function()end}}
 GetMouseFoci=function()return {hit}end;GetCurrentKeyBoardFocus=function()return focus end
 IsModifierKeyDown=function()return shift end;IsShiftKeyDown=IsModifierKeyDown
