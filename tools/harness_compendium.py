@@ -43,6 +43,8 @@ local function region(parent)
 	MADE[r], OWNER[scripts] = #FRAMES, r
 	return r
 end
+-- where a frame was made among FRAMES
+function MADEAT(f) return MADE[f] end
 -- a frame of the game: each frame's OnUpdate (dt), in the order the frames were made (one made or
 -- given its OnUpdate during the walk run in it when it comes after the one running), then the timers
 -- due. shown: only frames shown (their own shown, as a test's loop asked f:IsShown())
@@ -107,6 +109,8 @@ local methods = {
 	SetText = function(s, t)
 		s.text = t
 		if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end
+		-- (a test's watch of the words set: book_replay's waits, without walking every frame a frame)
+		if TEXTED then TEXTED(s, t) end
 	end,
 	GetTextColor = function() return 1, 1, 1 end,
 	SetWordWrap = function(s, on) s.nowrap = not on end,

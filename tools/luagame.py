@@ -23,7 +23,6 @@ import codecs
 import glob
 import os
 import re
-import struct
 import time
 import zlib
 
@@ -123,72 +122,6 @@ def _decompress(s, method=0):
     return zlib.decompress(_raw(s), _WBITS[int(method or 0)])
 
 
-_ESCAPE = {c: "\\%d" % c for c in range(256) if not (32 <= c < 127) or c in b'"\\'}
-
-
-def _cbor_lua(s):
-    """CBOR (the client's SerializeCBOR) as a Lua literal: an array a list, a map a table, a byte or a
-    text string a string."""
-    b = _raw(s)
-    out = []
-    put = out.append
-
-    def head(i):
-        info = b[i] & 31
-        if info < 24:
-            return info, i + 1
-        n = 1 << (info - 24)
-        return int.from_bytes(b[i + 1:i + 1 + n], "big"), i + 1 + n
-
-    def number(v):
-        if v != v:
-            put("0/0")
-        elif v in (float("inf"), float("-inf")):
-            put("1/0" if v > 0 else "-1/0")
-        else:
-            put(repr(v))
-
-    def item(i):
-        major = b[i] >> 5
-        if major == 7:
-            info = b[i] & 31
-            if info in (20, 21, 22, 23):
-                put(("false", "true", "nil", "nil")[info - 20])
-                return i + 1
-            fmt, n = {25: (">e", 2), 26: (">f", 4), 27: (">d", 8)}[info]
-            number(struct.unpack(fmt, b[i + 1:i + 1 + n])[0])
-            return i + 1 + n
-        v, i = head(i)
-        if major == 0:
-            put(str(v))
-        elif major == 1:
-            put(str(-1 - v))
-        elif major in (2, 3):
-            put('"' + "".join(_ESCAPE.get(c) or chr(c) for c in b[i:i + v]) + '"')
-            i += v
-        elif major == 4:
-            put("{")
-            for _ in range(v):
-                i = item(i)
-                put(",")
-            put("}")
-        elif major == 5:
-            put("{")
-            for _ in range(v):
-                put("[")
-                i = item(i)
-                put("]=")
-                i = item(i)
-                put(",")
-            put("}")
-        elif major == 6:
-            i = item(i)
-        return i
-    put("return ")
-    item(0)
-    return "".join(out).encode("ascii")
-
-
 def runtime(**kw):
     kw.setdefault("unpack_returned_tuples", True)
     kw.setdefault("encoding", "lua_bytes")
@@ -201,31 +134,36 @@ def runtime(**kw):
     g.PY_B64DEC = lambda s: base64.b64decode(_raw(s))
     g.PY_COMPRESS = _compress
     g.PY_DECOMPRESS = _decompress
-    g.PY_CBOR_LUA = _cbor_lua
     return lua
 
 
 ENCODING = r"""
--- the encoding the client does in C (C_EncodingUtil), as the client does it: CBOR (encoded here in Lua,
--- decoded by luagame's Python into a literal), deflate and Base64 (Python's zlib and base64), so a page
+-- the encoding the client does in C (C_EncodingUtil), as the client does it: CBOR (here in Lua), deflate and
+-- Base64 (Python's zlib and base64), so a page
 -- the game wrote reads here and one written here reads in the game; its time said apart (ENCODING_MS)
 ENCODING_MS = 0
 local char, floor, frexp = string.char, math.floor, math.frexp
-local function head(major, n, out)
+-- each piece put at out[n + 1], the new n returned (a call and a length a piece were most of a checkpoint's
+-- write); a head of one byte made once
+local ONE = {}
+for b = 0, 255 do ONE[b] = char(b) end
+local function head(major, v, out, n)
 	local m = major * 32
-	if n < 24 then out[#out + 1] = char(m + n)
-	elseif n < 256 then out[#out + 1] = char(m + 24, n)
-	elseif n < 65536 then out[#out + 1] = char(m + 25, floor(n / 256), n % 256)
-	elseif n < 4294967296 then
-		out[#out + 1] = char(m + 26, floor(n / 16777216), floor(n / 65536) % 256, floor(n / 256) % 256, n % 256)
+	n = n + 1
+	if v < 24 then out[n] = ONE[m + v]
+	elseif v < 256 then out[n] = char(m + 24, v)
+	elseif v < 65536 then out[n] = char(m + 25, floor(v / 256), v % 256)
+	elseif v < 4294967296 then
+		out[n] = char(m + 26, floor(v / 16777216), floor(v / 65536) % 256, floor(v / 256) % 256, v % 256)
 	else
-		local hi, lo = floor(n / 4294967296), n % 4294967296
-		out[#out + 1] = char(m + 27, floor(hi / 16777216), floor(hi / 65536) % 256, floor(hi / 256) % 256, hi % 256,
+		local hi, lo = floor(v / 4294967296), v % 4294967296
+		out[n] = char(m + 27, floor(hi / 16777216), floor(hi / 65536) % 256, floor(hi / 256) % 256, hi % 256,
 			floor(lo / 16777216), floor(lo / 65536) % 256, floor(lo / 256) % 256, lo % 256)
 	end
+	return n
 end
 -- v as an IEEE double, its bytes high first
-local function double(v, out)
+local function double(v, out, n)
 	local sign, e, m = 0, 0, 0
 	if v < 0 or (v == 0 and 1 / v < 0) then sign, v = 128, -v end
 	if v ~= v then e, m = 2047, 2 ^ 51
@@ -240,36 +178,124 @@ local function double(v, out)
 	for i = 8, 3, -1 do bytes[i] = m % 256; m = floor(m / 256) end
 	bytes[2] = (e % 16) * 16 + m
 	bytes[1] = sign + floor(e / 16)
-	out[#out + 1] = char(0xfb, unpack(bytes))
+	n = n + 1
+	out[n] = char(0xfb, unpack(bytes))
+	return n
 end
 -- a table whose keys are 1..n an array, any other a map
-local function encode(v, out)
+local TRUE, FALSE, NIL = char(0xf5), char(0xf4), char(0xf6)
+local function encode(v, out, n)
 	local t = type(v)
 	if t == "table" then
-		local n, most = 0, 0
+		local count, most = 0, 0
 		for k in pairs(v) do
-			n = n + 1
-			if most and type(k) == "number" and k >= 1 and k % 1 == 0 then most = math.max(most, k) else most = nil end
+			count = count + 1
+			if most and type(k) == "number" and k >= 1 and k % 1 == 0 then if k > most then most = k end else most = nil end
 		end
-		if n > 0 and most == n then
-			head(4, n, out)
-			for i = 1, n do encode(v[i], out) end
+		if count > 0 and most == count then
+			n = head(4, count, out, n)
+			for i = 1, count do n = encode(v[i], out, n) end
 		else
-			head(5, n, out)
-			for k, x in pairs(v) do encode(k, out) encode(x, out) end
+			n = head(5, count, out, n)
+			for k, x in pairs(v) do n = encode(x, out, encode(k, out, n)) end
 		end
-	elseif t == "string" then head(3, #v, out) out[#out + 1] = v
+	elseif t == "string" then
+		n = head(3, #v, out, n) + 1
+		out[n] = v
 	elseif t == "number" then
 		if v % 1 == 0 and v >= -9007199254740992 and v <= 9007199254740992 then
-			if v >= 0 then head(0, v, out) else head(1, -1 - v, out) end
-		else double(v, out) end
-	elseif t == "boolean" then out[#out + 1] = char(v and 0xf5 or 0xf4)
-	else out[#out + 1] = char(0xf6) end
+			if v >= 0 then n = head(0, v, out, n) else n = head(1, -1 - v, out, n) end
+		else n = double(v, out, n) end
+	else
+		n = n + 1
+		out[n] = t == "boolean" and (v and TRUE or FALSE) or NIL
+	end
+	return n
+end
+-- CBOR read back: an array a list, a map a table, a byte or text string a string, a float the double
+-- its bits are (a Lua literal made in Python and compiled, its earlier stand-in, was most of load_all's
+-- minute: 12 s making 61 MB of literal and 5 compiling it)
+local byte, sub, ldexp, floor = string.byte, string.sub, math.ldexp, math.floor
+-- n bytes at i (at most four) as an unsigned number, high first
+local function bits(s, i, n)
+	local v = 0
+	for k = i, i + n - 1 do v = v * 256 + byte(s, k) end
+	return v
+end
+-- an IEEE float of n bytes (2, 4, 8) at i: its exponent's and mantissa's widths and the bias
+local FLOATS = { [2] = { 5, 10, 15 }, [4] = { 8, 23, 127 }, [8] = { 11, 52, 1023 } }
+local function float(s, i, n)
+	local e, m, bias = FLOATS[n][1], FLOATS[n][2], FLOATS[n][3]
+	local hi = byte(s, i)
+	local sign = hi >= 128 and -1 or 1
+	local exp, man
+	if n == 8 then
+		-- (the mantissa's 52 bits whole, exact in a double)
+		exp = (hi % 128) * 16 + floor(byte(s, i + 1) / 16)
+		man = (byte(s, i + 1) % 16) * 2 ^ 48 + bits(s, i + 2, 2) * 2 ^ 32 + bits(s, i + 4, 4)
+	else
+		local whole = bits(s, i, n)
+		exp = floor(whole / 2 ^ m) % 2 ^ e
+		man = whole % 2 ^ m
+	end
+	if exp == 2 ^ e - 1 then return man == 0 and sign / 0 or 0 / 0 end
+	if exp == 0 then return sign * ldexp(man, 1 - bias - m) end
+	return sign * ldexp(man + 2 ^ m, exp - bias - m)
+end
+local SIMPLE = { [20] = false, [21] = true }
+local function decode(s)
+	local i = 1
+	local function item()
+		local first = byte(s, i)
+		local major, info = math.floor(first / 32), first % 32
+		i = i + 1
+		if major == 7 then
+			if info >= 25 and info <= 27 then
+				local n = 2 ^ (info - 24)
+				local v = float(s, i, n)
+				i = i + n
+				return v
+			end
+			return SIMPLE[info] -- (22, 23: nil)
+		end
+		local v = info
+		if info == 27 then
+			-- (past 2^53 a double holds it rounded: its halves summed once, a negative's one added first)
+			local hi, lo = bits(s, i, 4), bits(s, i + 4, 4)
+			i = i + 8
+			if major == 1 then return -(hi * 2 ^ 32 + (lo + 1)) end
+			v = hi * 2 ^ 32 + lo
+		elseif info >= 24 then
+			local n = 2 ^ (info - 24)
+			v = bits(s, i, n)
+			i = i + n
+		end
+		if major == 0 then return v
+		elseif major == 1 then return -1 - v
+		elseif major <= 3 then
+			local str = sub(s, i, i + v - 1)
+			i = i + v
+			return str
+		elseif major == 4 then
+			local t = {}
+			for k = 1, v do t[k] = item() end
+			return t
+		elseif major == 5 then
+			local t = {}
+			for _ = 1, v do
+				local k = item()
+				t[k] = item()
+			end
+			return t
+		end
+		return item() -- a tag: the item after it is the item
+	end
+	return item()
 end
 local function timed(fn) return function(...) local t = CPU_MS() local a = fn(...) ENCODING_MS = ENCODING_MS + CPU_MS() - t return a end end
 C_EncodingUtil = {
-	SerializeCBOR = timed(function(v) local out = {} encode(v, out) return table.concat(out) end),
-	DeserializeCBOR = timed(function(s) return assert(loadstring(PY_CBOR_LUA(s)))() end),
+	SerializeCBOR = timed(function(v) local out = {} encode(v, out, 0) return table.concat(out) end),
+	DeserializeCBOR = timed(decode),
 	CompressString = timed(function(s, method) return PY_COMPRESS(s, method) end),
 	DecompressString = timed(function(s, method) return PY_DECOMPRESS(s, method) end),
 	EncodeBase64 = timed(function(s) return PY_B64ENC(s) end),
@@ -387,16 +413,54 @@ _KNOWN = []
 _WIDGET = []
 
 
+def _source_commit():
+    """The commit Blizzard's UI source is a clone of (a clone of theirs, never changed here), or None."""
+    git = os.path.join(_ui_source(), ".git")
+    try:
+        head = open(os.path.join(git, "HEAD"), encoding="utf-8").read().strip()
+        if not head.startswith("ref: "):
+            return head
+        ref = head[5:]
+        if os.path.exists(os.path.join(git, ref)):
+            return open(os.path.join(git, ref), encoding="utf-8").read().strip()
+        for line in open(os.path.join(git, "packed-refs"), encoding="utf-8"):
+            if line.rstrip().endswith(" " + ref):
+                return line.split()[0]
+    except OSError:
+        return None
+
+
+def _kept(name, make):
+    """make()'s names, kept in target/luagame under what they were read from: Blizzard's UI source's
+    commit, the signatures and this file (reading Blizzard's source cost each test's process a second,
+    thirty processes a run). A source that is no clone is read every time."""
+    import hashlib
+    commit = _source_commit()
+    if not commit:
+        return make()
+    sig = hashlib.sha1(open(os.path.abspath(__file__), "rb").read() + commit.encode())
+    sig.update(open(os.path.join(ROOT, "docs", "api-1.60.1-signatures.txt"), "rb").read())
+    path = os.path.join(ROOT, "target", "luagame", "%s-%s.txt" % (name, sig.hexdigest()))
+    if os.path.exists(path):
+        return set(open(path, encoding="utf-8").read().split())
+    names = make()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".%d" % os.getpid(), "w", encoding="utf-8") as f:
+        f.write("\n".join(sorted(names)))
+    os.replace(path + ".%d" % os.getpid(), path)
+    return names
+
+
 def widget():
     if not _WIDGET:
-        _WIDGET.append(_widget())
+        _WIDGET.append(_kept("widget", _widget))
     return _WIDGET[0]
 
 
 def known():
-    """KNOWN, read once when first asked (reading Blizzard's source costs a second)."""
+    """KNOWN, read once when first asked (its reading kept: _kept)."""
     if not _KNOWN:
-        _KNOWN.append(_known())
+        _KNOWN.append(_kept("known", _known))
     return _KNOWN[0]
 
 # Known(name) in Lua; a stand-in's __index answers an unknown name with an error naming it
