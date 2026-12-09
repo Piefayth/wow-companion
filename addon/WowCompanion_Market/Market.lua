@@ -331,8 +331,8 @@ end
 
 -- The gear whose links waited on the game's item data: read again every half
 -- second, its data asked for (WC.ItemAsk), until each has its link, the game
--- says its data cannot load, or the house closes (then kept without, counted in
--- `unlinked`).
+-- says its data cannot load or leaves the ask unanswered (WC.ItemAsk false), or
+-- the house closes (then kept without, counted in `unlinked`).
 local function settle(scan)
 	if work.stage == 1 then work.stage, work.of = 2, #scan.waiting end
 	local left, unready = {}, {}
