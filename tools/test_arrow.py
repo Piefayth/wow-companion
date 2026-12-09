@@ -150,6 +150,7 @@ def guide_arrival(lua):
         local B = { Apart = function() return {} end }
         local R = { UnitNpc = function() return 7 end, CVar = function() return tostring(G.SETTING) end }
         local FX = { during = function() end }
+        local bs = { asking = function() end }
         local UI = { OCC_EMPTY = 10, tiersFor = function() return nil end }
         local function keyOf(e) return e and e.npc and ("npc:" .. e.npc) or "" end
         local function nameOf(e) return e and e.name or "trainer" end
