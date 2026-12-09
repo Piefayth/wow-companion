@@ -60,6 +60,23 @@ def bid_scenarios():
     S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 12223)
     check("a look by ID: answered and kept as its ID: %r" % got,
           len(got) == 1 and "did not answer" not in got[0] and "never read" not in got[0] and S.store("Horde")[12223] is not None)
+    # one commodity, one look: Sell's look by a bag item's key (the item's own level in it) and a look by
+    # its ID are kept as one, so what the reads hold is the newest alone (2026-12-09: Live merged a post's
+    # look of hours before with the fresh one, "single listings", its total doubled)
+    lua, S = fresh_world()
+    S.commodity(12223, lua.table(lua.table(150, 4343)), True)
+    S.m.Look(12223, lambda *_: None, lua.table(itemID=12223, itemLevel=5, itemSuffix=0))
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 12223)
+    S.tick(3 * 3600)
+    S.commodity(12223, lua.table(lua.table(161, 6389)), True)
+    S.read(lua.table(12223), lambda text: None)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 12223)
+    live = S.m.Live(12223)[0]
+    text = S.m.LiveText(12223)
+    check(f"a commodity's looks by a bag item's key and by its ID are one ({list(S.store('Horde').keys())})",
+          list(S.store("Horde").keys()) == [12223])
+    check(f"what the reads hold of a commodity is its newest look alone ({text})",
+          live.total == 6389 and live.commodity and "by quantity" in text and "read 0 s ago" in text and "150c" not in text)
     lua, S = fresh_world()
     a = S.look(2672)
     S.bids(lua.table(501, 502))
@@ -180,7 +197,7 @@ def scenarios():
     got = S.ended[n].look
     each = sorted(got.rows[i + 1].each for i in range(len(got.rows))) if got else []
     check(f"a version's look: its own listings, by its exact key ({each})", each == [2099, 3000] and calls(S) == ["SendSearchQuery"]
-          and S.m.Fresh("11970:0:5") is not None and S.m.Fresh(11970) is None)
+          and S.m.Fresh("11970:5") is not None and S.m.Fresh(11970) is None)
     b = S.look(11970)
     S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=11970))
     got = S.ended[b].look

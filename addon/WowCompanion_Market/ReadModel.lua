@@ -34,9 +34,9 @@
 -- player's) } ... } }, the bus saying AH_BIDS. The first list in while our query is out is its
 -- answer for the pump's turn (ours goes out only into a ready throttle); what a list means for a bid
 -- never rests on whose answer it was (PurchaseModel's BidEnds reads only what a list names).
--- What was read is kept: each look in g.looks(house)[as] (as: the item ID for its bare key, else
--- "id:level:suffix"; the save, read back by Live at any time with its age), each browse's items for
--- this visit.
+-- What was read is kept: each look in g.looks(house)[as] (as: R.As, one name for one version
+-- however its key was made; the save, read back by Live at any time with its age), each browse's items
+-- for this visit.
 --
 -- look = { id, house, at, commodity, total (units listed), full (every row the house has was read),
 --   rows = { { each, units, mine, owner (a seller's name, when the house gives one), owners (how many
@@ -75,10 +75,14 @@ end
 R.ANSWER, R.WAIT = 5, 10
 local LOOK_ROWS = 15
 
--- what a look of an item key is kept as: the item ID for its bare key, else "id:level:suffix"
+-- what a look of an item key is kept as: the item ID, or "id:suffix" for a random suffix's version
+-- (Forever's only versions, Market.lua's scans). A key's level is the item's own, in the game's key by
+-- ID once its data is in and in a bag item's alike, so it names no version: kept in the name, one
+-- commodity's look by a bag item's key ("12223:5:0") and by its ID were two looks, read back merged
+-- (2026-12-09: an hours-old look beside the fresh one, its total doubled)
 function R.As(key)
-	if (key.itemLevel or 0) == 0 and (key.itemSuffix or 0) == 0 then return key.itemID end
-	return ("%d:%d:%d"):format(key.itemID, key.itemLevel or 0, key.itemSuffix or 0)
+	if (key.itemSuffix or 0) == 0 then return key.itemID end
+	return ("%d:%d"):format(key.itemID, key.itemSuffix)
 end
 
 local function ago(s)
@@ -285,11 +289,8 @@ function R.New(g)
 	function m.Look(id, onDone, key)
 		if agents() then return onDone("LOOK refused: " .. AGENT) end
 		if not g.house() then return onDone("LOOK closed: open the auction house first.") end
-		-- asked by its ID alone it is kept as its ID, whatever key the game makes for it: MakeItemKey gives
-		-- the item's own level once the game holds its data (12223: 5) and 0 before, and a key of level 0 the
-		-- house did not answer (2026-12-06: after a restart `strip --look` ended unanswered for items not
-		-- yet loaded, and read ones were kept as "12223:5:0", where no read by ID found them): so the key is
-		-- made once the item's data is in (g.loaded)
+		-- asked by its ID alone, the key is made once the item's data is in (g.loaded): before, MakeItemKey
+		-- gives level 0, which the house did not answer (2026-12-06)
 		local as = key and R.As(key) or id
 		local w = looking[as]
 		if w then return table.insert(w.onDone, onDone) end
@@ -468,29 +469,32 @@ function R.New(g)
 		end
 		looks()
 	end
-	-- the item's newest looks within `seconds`, every version's read together as each lands: one look
-	-- (its rows and bids every version's read so far, cheapest first; at its oldest; full when every one
-	-- was read whole; partial while a version has none yet), nil while none has
-	function m.FreshItem(id, seconds)
-		local vs = versions(id)
-		if #vs == 1 then return m.Fresh(vs[1].as, seconds) end
-		local out = { id = id, rows = {}, bids = {}, commodity = false, full = true, total = 0 }
-		local any = false
-		for _, v in ipairs(vs) do
-			local l = m.Fresh(v.as, seconds)
-			if not l then
-				out.partial, out.full = true, false
-			else
-				any = true
-				out.house, out.at = l.house, math.min(out.at or l.at, l.at)
+	-- several versions' looks of an item read together: their rows and bids cheapest first, at the
+	-- oldest's time, full when each was read whole; one look is itself
+	local function together(id, house, ls)
+		if #ls == 1 then return ls[1] end
+		local out = { id = id, house = house, rows = {}, bids = {}, commodity = false, full = true, total = 0 }
+		for _, l in ipairs(ls) do
+			out.at = math.min(out.at or l.at, l.at)
 			out.full, out.total = out.full and l.full, out.total + (l.total or 0)
-			for _, r in ipairs(l.rows) do out.rows[#out.rows + 1] = r end
+			for _, r in ipairs(l.rows or {}) do out.rows[#out.rows + 1] = r end
 			for _, b in ipairs(l.bids or {}) do out.bids[#out.bids + 1] = b end
-			end
 		end
-		if not any then return nil end
 		table.sort(out.rows, function(x, y) return x.each < y.each end)
 		table.sort(out.bids, function(x, y) return x.minBid < y.minBid end)
+		return out
+	end
+	-- the item's newest looks within `seconds`, every version's read together as each lands (together;
+	-- partial and not full while a version has none yet), nil while none has
+	function m.FreshItem(id, seconds)
+		local got, missing = {}, false
+		for _, v in ipairs(versions(id)) do
+			local l = m.Fresh(v.as, seconds)
+			if l then got[#got + 1] = l else missing = true end
+		end
+		if #got == 0 then return nil end
+		local out = together(id, g.house(), got)
+		if missing then out.partial, out.full = true, false end
 		return out
 	end
 	-- whether any of the item's version looks (or its initial equipment browse) is in flight
@@ -549,31 +553,15 @@ function R.New(g)
 	end
 
 	-- what our reads hold of an item at a house (default the one open, else the player's faction's),
-	-- asking the house nothing: its newest look (merging versioned equipment looks when present),
-	-- of any age, and what a browse this visit said of it
+	-- asking the house nothing: each version's newest look of any age, read together (one version's,
+	-- a commodity's, is that look alone), and what a browse this visit said of it
 	function m.Live(id, house)
 		house = house or g.house() or g.home()
-		local looks = g.looks(house)
-		local direct = looks[id]
-		local found, prefix = {}, tostring(id) .. ":"
-		for as, v in pairs(looks) do
-			if type(v) == "table" and (as == id or (type(as) == "string" and as:sub(1, #prefix) == prefix)) then
-				found[#found + 1] = v
-			end
+		local found, version = {}, "^" .. id .. ":%d+$"
+		for as, l in pairs(g.looks(house)) do
+			if as == id or type(as) == "string" and as:find(version) then found[#found + 1] = l end
 		end
-		local l = direct
-		if #found > 1 or (#found == 1 and not direct) then
-			l = { id = id, house = house, rows = {}, bids = {}, commodity = false, full = true, total = 0 }
-			for _, v in ipairs(found) do
-				l.at = math.min(l.at or v.at, v.at)
-				l.full = l.full and v.full
-				l.total = l.total + (v.total or 0)
-				for _, r in ipairs(v.rows or {}) do l.rows[#l.rows + 1] = r end
-				for _, b in ipairs(v.bids or {}) do l.bids[#l.bids + 1] = b end
-			end
-			table.sort(l.rows, function(x, y) return x.each < y.each end)
-			table.sort(l.bids, function(x, y) return x.minBid < y.minBid end)
-		end
+		local l = #found > 0 and together(id, house, found) or nil
 		return l, house == g.house() and browsed[id] or nil, house
 	end
 	function m.LiveText(id, house)

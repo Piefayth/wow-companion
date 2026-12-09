@@ -472,10 +472,7 @@ WC.Trade = {
 		if key then return key, WC.Trade.As(key) end
 		return nil, id
 	end,
-	As = function(key)
-		if (key.itemLevel or 0) == 0 and (key.itemSuffix or 0) == 0 then return key.itemID end
-		return ("%d:%d:%d"):format(key.itemID, key.itemLevel or 0, key.itemSuffix or 0)
-	end,
+	As = function(key) return WC.ReadModel.As(key) end, -- the real one (ReadModel.lua, loaded after)
 	LookFailed = function(id) return FAILED and FAILED[id] end,
 	-- an item's look, every version's: as one look here
 	LookItem = function(id, done)

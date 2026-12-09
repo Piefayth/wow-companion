@@ -279,7 +279,7 @@ out.reading_button = pad.crossButton()
 out.reading_other = rowOf("sell:2318").right
 out.reading_asked = table.concat(ASKED_LOOKS, ",")
 -- its look read nothing (the house never answered): said, never asked again at each draw; Refresh asks
-FAILED = { ["4234:0:7"] = { why = "LOOK 4234:0:7: the house did not answer in 5 s." } }
+FAILED = { ["4234:7"] = { why = "LOOK 4234:7: the house did not answer in 5 s." } }
 LOOKING = nil
 local asked1 = #ASKED_LOOKS
 tool:Draw()
@@ -1355,7 +1355,7 @@ do
 	tool:Draw()
 	tool.chosen = "auction:7"
 	out.posts_one_out = table.concat(ASKED_LOOKS, ",")
-	LOOK = { id = "4234:0:7", rows = { { each = 180, units = 5 } } }
+	LOOK = { id = "4234:7", rows = { { each = 180, units = 5 } } }
 	if LOOK_ANSWER then LOOK_ANSWER() end
 	out.posts_answered = ("%s|%d"):format(seen(), #ASKED_LOOKS)
 	-- a look that read nothing: said in the band, not asked again by a draw; square asks
@@ -3368,7 +3368,7 @@ def main():
     want("a held row's cross puts it back", o["put_back"], "post")
     want("the row under the cursor with no look: reading, no press", (o["reading_right"], o["reading_button"]), ("Reading", None))
     want("another row says its price meanwhile", o["reading_other"], "110c")
-    want("one look asked, the cursor's row's, its bag item's exact key", o["reading_asked"], "4234:0:7")
+    want("one look asked, the cursor's row's, its bag item's exact key", o["reading_asked"], "4234:7")
     if not str(o["ready_words"]).startswith("Post for "):
         problems.append("the look in: cross says %r, wanted 'Post for <sum>'" % o["ready_words"])
     want("a post outstanding: its row says so, no press", (o["posting_right"], o["posting_button"]), ("Posting", None))
@@ -3434,11 +3434,11 @@ def main():
     want("one cancel a hold", o["cancel_once"], 1)
     want("Posts: the page opens with its first row's item asked", bool(o["posts_entered"]), True)
     want("Posts at the house: the lit listing's exact version asked; the last read with its age, the band reading",
-         o["posts_lit"], "4234:0:7|aged reading")
-    want("Posts: no second look while one is out", o["posts_one_out"], "4234:0:7")
+         o["posts_lit"], "4234:7|aged reading")
+    want("Posts: no second look while one is out", o["posts_one_out"], "4234:7")
     want("Posts: the answer replaces the read, nothing asked again", o["posts_answered"], "live live|1")
     want("Posts: a look that read nothing said, not asked again by a draw; square asks", o["posts_failed"], "aged no answer|0|Refresh")
-    want("Posts: square asks the failed look again", o["posts_refresh"], "4234:0:7,2318,2318")
+    want("Posts: square asks the failed look again", o["posts_refresh"], "4234:7,2318,2318")
     want("Posts with the mouse: hover alone does not change which listing is inspected", o["posts_hover"], 0)
     want("Posts away: nothing asked", o["posts_away"], 0)
     want("the hold shows on its row: holding, unwinding, rest; full, spent, rest", o["hold_seen"],
