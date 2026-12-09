@@ -876,6 +876,8 @@ local function look(id)
 		r.reading, r.failed = nil, not WC.Trade.FreshItem(id, math.huge)
 		WC.Send("AH_LOOK", id)
 	end)
+	-- the pages showing it drawn again, its row glinting while it is read
+	if r.reading then WC.Send("AH_LOOK", id) end
 end
 local function house() return WC.Market.Open() and not InCombatLockdown() end
 -- again: a selection anew, which asks once more after a read that had no answer
@@ -999,8 +1001,9 @@ local function buyState(e, w, opts, s)
 		return s("Unread", terms(e), { cant = "Not read" })
 	end
 	local auction, total
+	-- a purchase out (this one's, or another's the house is busy with): its answer awaited, the glint
 	local pending = t.Pending()
-	if pending and pending.by == e.id and pending.state ~= "priced" then return s("Do", "Buying", { wait = true }) end
+	if pending and pending.state ~= "priced" then return s("Do", pending.by == e.id and "Buying" or "Busy", { wait = true }) end
 	if l.commodity then
 		local stock, cost = underCap(l.rows, n, cap)
 		if stock < 1 then return s("Blocked", cap and "None under cap" or "None listed") end
@@ -1038,7 +1041,9 @@ local function postState(e, s)
 	if state == "Reading" then return s("Read", "Reading listings", { wait = true }) end
 	if not deposit then return s("Blocked", state) end
 	local cmd = e.press.macro
-	return s("Do", ("%d × %s · dep %s"):format(n, WC.Style.Money(each), WC.Style.Money(deposit)), { verb = state == "House warns" and "Post anyway" or "Post",
+	-- a post that failed is posted again by its press: why, in amber, until it is
+	local words = e.failed and ("Failed: " .. e.failed.why) or ("%d × %s · dep %s"):format(n, WC.Style.Money(each), WC.Style.Money(deposit))
+	return s("Do", words, { tone = e.failed and "amber" or nil,
 		press = { words = state == "House warns" and "Post anyway" or "Post", hold = WC.HOLD, secure = true,
 			expect = table.concat({ cmd, n, link, deposit, state }, ":"), ready = trade.Ready, fn = function()
 				if not e.press or e.done.posted.count - (e.done.posted.got or 0) < n then return end
@@ -1060,8 +1065,8 @@ end
 --   Go       not where it is done: the place and the order's own terms; Guide here is the views' (square)
 --   Unread   at the house, its listings not read this visit (read as it is selected)
 --   Read     "Reading listings"
---   Do       the terms its press acts on, in gold (a macro's press that failed: "Failed: <why>" in amber,
---            its press live: pressing it again is how it is tried again)
+--   Do       the terms its press acts on, in gold (a post's or a macro's press that failed: "Failed: <why>"
+--            in amber, its press live: pressing it again is how it is tried again)
 --   Blocked  one fixed word in amber: None under cap, Gold, Not in bags, Fight, No buyout, No answer,
 --            Failed: <why> (until a read asked after it answers)
 -- The errand itself is never greyed (the player, 2026-12-09: "the EXECUTION of errands should grey but the

@@ -822,6 +822,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- a row that does something: a press, a place, a value to step, square's, triangle's, a menu; with
 	-- the mouse a door, a field or a thing to select
 	local function live(it)
+		if it.state then return true end -- a thing with a state is always selected to manage it
 		if WC.Mouse() then return it.go ~= nil or isField(it) or isThing(it) end
 		return (pressOf(it) or it.go or it.step or it.edit or it.square or it.more or it.menu) ~= nil
 	end

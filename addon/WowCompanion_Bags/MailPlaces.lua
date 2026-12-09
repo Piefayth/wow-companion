@@ -331,6 +331,7 @@ function inbox.items()
 					state = { words = st.words, tone = st.tone, count = st.count, away = "" }, wait = st.wait, cant = st.cant,
 					press = st.press or (st.cant and { words = st.verb }) or nil,
 					square = E.Where(e) and { words = "Guide here", fn = function() E.Aim(e) end } or nil,
+					menu = { { "Remove errand", function() if E.Get(e.id) == e then E.Remove(e.id) end end, hold = WC.HOLD } },
 					icon = [[Interface\Icons\INV_Misc_Note_01]], label = #out == 0 and "ERRANDS" or nil }
 			end
 		end

@@ -848,7 +848,8 @@ function errands.items()
 		local st = WC.Errands.State(e)
 		out[#out + 1] = { key = "errand:" .. e.id, name = e.text or WAIT, icon = C_Item.GetItemIconByID(p.item), tip = "item:" .. p.item,
 			item = p.item, e = e, thing = true, state = { words = st.words, tone = st.tone, count = st.count, away = "" },
-			wait = st.wait, cant = st.cant, press = st.press or (st.cant and { words = st.verb }) or nil }
+			wait = st.wait, cant = st.cant, press = st.press or (st.cant and { words = st.verb }) or nil,
+			menu = { { "Remove errand", function() if WC.Errands.Get(e.id) == e then WC.Errands.Remove(e.id) end end, hold = WC.HOLD } } }
 	end
 	return out
 end
