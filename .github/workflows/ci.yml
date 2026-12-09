@@ -24,11 +24,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          # the speech crate's build fetches its libraries here, beside the build: a cache that
-          # restored the build without them linked nothing (LNK1181 sherpa-onnx-c-api.lib)
-          cache-directories: target/sherpa-onnx-prebuilt
-          # caches saved before that lack them: a new key starts each afresh once
-          prefix-key: v1-sherpa
+          # the crates only, never the build: the speech crate's build fetches its libraries into
+          # target/sherpa-onnx-prebuilt, which the cache's clean removes before saving, so a restored
+          # build linked nothing (LNK1181 sherpa-onnx-c-api.lib)
+          cache-targets: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.10"
