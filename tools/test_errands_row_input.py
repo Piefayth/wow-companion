@@ -1,8 +1,10 @@
 """Errands with the mouse and the pad (ToolMouse.lua's contract), the real plans and itinerary on frame
 fixtures: hover lights faintly and never selects; a click on a plan goes in, on an errand selects it
-and the lamp stays; the selected errand's verbs are named buttons at the panel's foot (its press one
-click, Guide here, Remove errand behind a named confirmation), the same verbs that do not spend on a
-right click; the tracker and Follow plan in the header; the controller's keys unchanged."""
+and the lamp stays; every errand, a done one too, is selectable (the player, 2026-12-09: only the
+execution greys, never the errand); the selected errand's verbs are named buttons at the panel's foot
+(its press one click, greyed with its word when it cannot act, Guide here, Remove errand behind a named
+confirmation), the same verbs that do not spend on a right click; the tracker and Follow plan in the
+header; the controller's keys unchanged."""
 from pathlib import Path
 import re
 import sys
@@ -128,8 +130,7 @@ end
 point(nil); lamps(nil)
 local done=row("step:1")
 point(done); lamps(nil)
-assert(done.dim and done.inert, "completed step accepts input")
-assert(not done.hoverLight:IsShown(), "completed step lights under the pointer")
+assert(not done.dim and not done.inert, "a done errand is not selectable")
 for _,key in ipairs({"step:3","step:4"}) do point(row(key)); lamps(nil) end
 t:Draw(); lamps(nil)
 assert(not PRESSING and not AIMED, "hovering on a step took an action")
@@ -209,26 +210,28 @@ fight=false
 mode(false); assert(t:Top().id=="plan:Town run" and t.verbs==nil, "the dock stayed with the controller")
 mode(true)
 -- A fixed post: one named click on the terms shown; a quote changed between press and release acts on nothing
-local ep,can=E.PressOf,E.CanPress
+local es=E.State
 local price,acted=40,0
-STEPS[4].done.posted={item=7,count=1}
 local function quote()
-    return {words="Post",expect=tostring(price),secure=true,hold=.8,fn=function() assert(WC.Pressing());acted=acted+1 end},tostring(price)
+    return {words="Post",expect=tostring(price),secure=true,hold=.8,fn=function() assert(WC.Pressing());acted=acted+1 end}
 end
-E.PostOffer=quote;E.PressOf=quote;E.CanPress=function() return true end
+E.State=function(e)
+    if e==STEPS[4] then return {need="Do",words=tostring(price),tone="gold",verb="Post",press=quote()} end
+    return es(e)
+end
 click("step:4"); t:Draw()
 local post=button("Post"); assert(post, "no Post button: "..verbs())
 event(post,"OnMouseDown","LeftButton"); price=41; t:Draw(); event(post,"OnClick","LeftButton"); assert(acted==0, "a changed quote was posted")
 press(button("Post")); assert(acted==1, "one click did not post")
-E.PressOf,E.CanPress=ep,can
-STEPS[4].done.posted=nil
--- Closed house: the buy says why and does nothing
+E.State=es
+-- Closed house: the buy's verb greyed with its word, and it does nothing
 local buy=STEPS[5]
 buy.done.bought={item=3730,count=200,got=7}
 WC.Market={Open=function() return nil end}
 click("step:5")
-local b=button("Not here")
-assert(b and b.action.disabled, "a buy away from the house does not say why it cannot: "..verbs())
+local b=button("Buy")
+assert(b and b.action.disabled=="Not here", "a buy away from the house does not say why it cannot: "..verbs())
+assert(not row("step:5").dim and not row("step:5").inert, "an errand whose verb cannot act is drawn dim")
 event(action,"OnMouseDown","LeftButton"); event(action,"PreClick","LeftButton")
 assert(not action:GetAttribute("macrotext1") and not PRESSING, "a disabled buy pressed")
 -- the header: the tracker, and Follow plan while another plan is followed

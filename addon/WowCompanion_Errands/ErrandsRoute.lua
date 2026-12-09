@@ -3,12 +3,16 @@
 -- where a plan is read before setting out and checked off: an itinerary. Its front is the plans
 -- (FOLLOWING, the one the arrow follows; WAITING, the other plans; STANDING, errands with no plan),
 -- each saying its stops done of all and where the next one is; square follows a plan. A plan is its
--- stops down a vine, a joint and a number at each (ticked and dim when done, the stop headed to lit),
--- its steps under each (a tick when done, an open ring while not), always open; beside them the route:
--- the stops on the chosen stop's map, a joint at each, the legs between them, the player's arrow. Done
--- steps are dim and skipped; open steps are usable stops (route map and square Guide here, WC.Errands.Aim),
--- with cross pressing their macro while WC.Errands.CanPress allows. Places on the tab's
--- stack (WC.ToolPage): the trail says where and circle says where it goes.
+-- stops down a vine, a joint and a number at each (ticked when done, the stop headed to lit), its
+-- steps under each (a tick when done, an open ring while not), always open; beside them the route:
+-- the stops on the chosen stop's map, a joint at each, the legs between them, the player's arrow. Every
+-- errand is a state row (Style.StateRow) saying WC.Errands.State, the one state every view says: its
+-- name and progress, its state's words in their tone and its distance, in fixed columns. An errand is
+-- always a stop and never dim, done or waiting too (the player, 2026-12-09: "you always want to be able
+-- to select it to manage it"): only its verb greys (cross, the press, with its one word why not), while
+-- square (Guide here, WC.Errands.Aim) and its menu stay live. Selecting an errand is what reads the
+-- house for it (WC.Errands.Select). Places on the tab's stack (WC.ToolPage): the trail says where and
+-- circle says where it goes.
 -- The route's map art is Harvest_Checklist's MapArt when it is loaded (OptionalDeps).
 -- Tested by `python -I tools/test_errands_route.py`.
 local E = WC.Errands
@@ -16,16 +20,14 @@ local S = WC.Style
 local tool
 local SPINE = 34 -- the rows' indent: room for the vine and its joints
 
-local function yards(e)
-	local m = E.Measured(e.id)
-	return m and m.yards and S.Yards(m.yards) or nil
-end
--- a stop's distance on the panel's Away line, which is laid whether it is known yet or not (it came
--- with the first measure, seconds after the panel, and moved the lines under it, 2026-12-09): its
--- yards; "..." until it is first measured; blank where it cannot be (another continent, an instance)
+-- an errand's distance, wherever it is said (its row's fixed column, a stop's label, the panel's Away
+-- line, laid whether it is known yet or not: it came with the first measure and moved what was under
+-- it, 2026-12-09): its yards; "…" until it is first measured; blank where it cannot be (no place,
+-- another continent, an instance)
 local function away(e)
+	if not E.Where(e) then return "" end
 	local m = E.Measured(e.id)
-	if not m then return "..." end
+	if not m then return "…" end
 	return m.yards and S.Yards(m.yards) or ""
 end
 -- a step's place, as a key: steps at one resolved spot (e.at, matching Route.lua) or place in a row are one stop
@@ -96,21 +98,21 @@ local function stepName(e)
 	return e.text or "A step"
 end
 
--- An errand is a thing: with the mouse it is selected and read even when it cannot act now (its
--- verb says why); the controller's cursor skips it then.
-local function stepActions(row, e)
+-- An errand's row: a thing, always a stop, its state as WC.Errands.State says it (distance: its fixed
+-- column's words). Cross is its verb, greyed with its word when it cannot act; square guides there.
+local function stateRow(row, e, distance)
 	row.thing = true
-	if e.doneAt then return end
-	local pr = E.Progress and E.Progress(e)
-	if pr and pr.got and pr.got > 0 and pr.of and pr.of > 0 then
-		row.right = ("%d/%d"):format(pr.got, pr.of)
-	end
-	if E.Where(e) then
-		row.square = { words = "Guide here", fn = function() E.Aim(e) end }
-		row.keep = true
-	end
-	local can, why, press = E.CanPress(e, true) -- true: a row whose read went stale (a failed buy drops it) asks the house again, or it stays grey
-	if can then row.press = press or E.PressOf(e) elseif why then row.cant = why end
+	local st = E.State(e)
+	row.state = { words = st.words, tone = st.tone, count = st.count, away = distance }
+	row.wait, row.cant = st.wait, st.cant
+	row.press = st.press or (st.cant and { words = st.verb }) or nil
+	if not e.doneAt and E.Where(e) then row.square = { words = "Guide here", fn = function() E.Aim(e) end } end
+end
+-- an errand's state in the panel: its words in their tone, how far along
+local function stateLines(lines, e)
+	local st = E.State(e)
+	lines[#lines + 1] = { text = S.StateRow.Coloured(st.words, st.tone), wrap = false }
+	if st.count then lines[#lines + 1] = { text = "Progress", value = st.count } end
 end
 
 -- A stop's joint, on the vine and on the route alike: Style.lua's (S.Joint), the stop headed to lit
@@ -219,6 +221,13 @@ end
 local spine = { joints = {}, runs = {} }
 local function planPlace(plan)
 	local place = { id = "plan:" .. plan, title = plan, planName = plan, indent = SPINE, empty = "All done" }
+	-- going in: the controller's cursor on the step headed to (done steps are stops too); the mouse
+	-- selects nothing until a click
+	function place.enter(t)
+		if WC.Mouse() then return end
+		local cur = E.CurrentStep(plan)
+		if cur then t.chosen = "step:" .. cur.id end
+	end
 	-- the mouse's page verbs: follow this plan, and the tracker
 	function place.verbs()
 		local dest = following() ~= plan and nextDestination(plan)
@@ -238,17 +247,15 @@ local function planPlace(plan)
 		for _, s in ipairs(stops) do
 			for i, e in ipairs(s.steps) do
 				-- a step unboxed: a tick when done, an open ring while not, both in the joints' bronze
-				local row = { key = "step:" .. e.id, name = stepName(e), detail = E.FailedWords(e), e = e, stop = s, dim = e.doneAt ~= nil, menu = menu(e),
+				local row = { key = "step:" .. e.id, name = stepName(e), e = e, stop = s, menu = menu(e),
 					icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14,
 					tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 } }
 				if i == 1 then
 					-- the stop: in the title face, larger than its steps, its distance at its line's end
-					-- (any of its steps' measure: they stand at one place)
-					local d
-					for _, x in ipairs(s.steps) do d = d or yards(x) end
-					row.label = { text = s.name or "A stop", right = d or (s.where and "" or "place not read yet"), big = true }
+					-- (its first step's: they stand at one place); its steps' rows leave theirs blank
+					row.label = { text = s.name or "A stop", right = away(s.steps[1]), big = true }
 				end
-				stepActions(row, e)
+				stateRow(row, e, "")
 				out[#out + 1] = row
 			end
 		end
@@ -300,10 +307,8 @@ local function planPlace(plan)
 		local lines = {}
 		-- the lines start under the route's map
 		t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
-		if item and (item.e.done.posted or item.e.done.bought) and not item.e.doneAt then
-			local _, terms = E.PressOf(item.e, true)
-			lines[#lines + 1] = { text = terms }
-		end
+		E.Select(item and item.e)
+		if item then stateLines(lines, item.e) end
 		if s then
 			lines[#lines + 1] = { text = s.name or "A stop", kind = "title" }
 			local open = 0
@@ -341,14 +346,13 @@ function front.items()
 	local function planRow(plan)
 		local stops = stopsOf(plan)
 		local to = headedTo(stops, plan)
-		local d = to and yards(to.steps[1])
 		local states, done = {}, 0
 		for i, s in ipairs(stops) do
 			states[i] = s.done and "done" or s == to and "next" or false
 			if s.done then done = done + 1 end
 		end
 		return { key = "plan:" .. plan, name = plan, right = ("%d of %d"):format(done, #stops), plan = plan,
-			slab = { stops = states, next = to and ("%s%s"):format(to.name or "A stop", d and ("   " .. d) or "") or "Done" },
+			slab = { stops = states, next = to and (to.name or "A stop") or "Done", away = to and away(to.steps[1]) or "" },
 			go = planPlace(plan), menu = menu(), square = plan ~= fol and nextDestination(plan) and { words = "Follow", fn = function()
 				local e = nextDestination(plan)
 				if e then E.Aim(e) end
@@ -367,9 +371,9 @@ function front.items()
 	-- WAITING's label belongs to the first waiting plan, under the one followed
 	for _, e in ipairs(E.List()) do
 		if not e.plan then
-			local row = { key = "errand:" .. e.id, name = stepName(e), detail = E.FailedWords(e), e = e, right = yards(e), menu = menu(e) }
+			local row = { key = "errand:" .. e.id, name = stepName(e), e = e, menu = menu(e) }
 			if first.standing then row.label, first.standing = "STANDING", false end
-			stepActions(row, e)
+			stateRow(row, e, away(e))
 			out[#out + 1] = row
 		end
 	end
@@ -379,6 +383,7 @@ end
 -- a standing errand, where it is; no plans, the map of where the player stands
 function front.panel(t, item)
 	local lines = {}
+	E.Select(item and item.e)
 	if item and item.plan then
 		local stops = stopsOf(item.plan)
 		local to = headedTo(stops, item.plan)
@@ -393,10 +398,7 @@ function front.panel(t, item)
 		end
 	else
 		local e = item and item.e
-		if e and (e.done.posted or e.done.bought) and not e.doneAt then
-			local _, terms = E.PressOf(e, true)
-			lines[#lines + 1] = { text = terms }
-		end
+		if e then stateLines(lines, e) end
 		local w = e and E.Where(e)
 		local map = w and w.map or C_Map.GetBestMapForUnit("player")
 		local shown = map and drawRoute(w and { { where = w, n = 1, done = e.doneAt ~= nil } } or {}, { where = { map = map } }, nil)
@@ -408,10 +410,11 @@ function front.panel(t, item)
 end
 
 WC.Companion.AddTab("Errands", function(p)
-	-- the errands changed or were measured again: the place shown drawn again
-	-- (the house and the mailbox opening and closing change which steps can be pressed)
+	-- the errands changed or were measured again, the house read: the place shown drawn again (the house
+	-- and the mailbox opening and closing change which steps can be pressed; an item's key come, "Loading")
 	tool = WC.ToolPage(p, front, "Errands", { "INPUT_MODE", "ERRANDS_CHANGED", "ERRANDS_MEASURED", "AH_BUY", "AH_LOOK", "AUCTION_POST", "AUCTION_POST_ENDED" },
-		{ "AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" })
+		{ "AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
+			"ITEM_KEY_ITEM_INFO_RECEIVED" })
 	routeFrame()
 	route.frame:Hide()
 end)

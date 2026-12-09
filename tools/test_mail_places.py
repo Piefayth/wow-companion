@@ -165,7 +165,8 @@ do
 			local it = row.entry
 			if it and row.shown ~= false then
 				local press, cant = self.PressOf(it), self.CantOf(it)
-				if (row.dim and press) or (cant and not it.go and not row.dim)
+				-- (a state row, an errand, is never dim: only its verb greys, the player, 2026-12-09)
+				if (row.dim and press) or (cant and not it.go and not row.dim and not it.state) or (it.state and row.dim)
 					-- (a thing the mouse selects is drawn dim and still selectable: row.dimLive)
 					or (row.dim and not row.dimLive and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
 					out.draw_rule = out.draw_rule .. self:Top().id .. ":" .. tostring(it.key) .. " "
@@ -191,10 +192,12 @@ local function fit()
 	end
 end
 
--- away: errand at mailbox is dim & skipped, waiting row is usable stop
+-- away: the errand at a mailbox a live stop, its verb greyed "Not here"; the waiting rows usable stops
 tool:Draw()
 out.away = rows()
 out.away_errand_press = tool.PressOf(item("errand:7")) ~= nil
+out.away_errand_state = ("%s|%s|%s"):format(tostring(tool.list:RowOf("errand:7").dim), tostring(tool.list:RowOf("errand:7").stateWords:GetText()),
+	tostring(tool.CantOf(item("errand:7"))))
 out.away_chosen = tool.chosen
 out.away_empty = tool:Top().empty
 fit()
@@ -661,7 +664,7 @@ do
 	checkWalk("cod mail short of gold")
 	GOLD = 100000
 	tool:Home()
-	-- away from mailbox: errand dim & skipped, waiting row visited
+	-- away from mailbox: the errand and the waiting rows visited
 	MAILOPEN = false
 	tool:Draw()
 	checkWalk("inbox away")
@@ -822,8 +825,8 @@ def main():
     lua.execute(child.group(0))
     lua.execute(re.search(r"(?ms)^(\s*)function WC\.Pointed\(.*?^\1end$", engine)[0])
     # the errands: one done at a mailbox with a button, one elsewhere, one at a mailbox done; their
-    # press and failed words are Errands' own (shared module upvalues, including PostOffer/BuyOffer/Wanted)
-    lua.execute("local E = {} WC.Errands = E function E.Pressing() end "
+    # state is Errands' own (WC.Errands.State: the offers block)
+    lua.execute("local E = {} WC.Errands = E function E.Pressing() end function E.Where() end function E.Get() end "
                 "function E.List() return { "
                 "{ id = 7, text = 'Collect 3 sales', done = {}, place = { nearest = 'mailbox' }, press = { label = 'Collect', macro = '/run WCMailCollect()' } }, "
                 "{ id = 8, text = 'Buy leather', done = {}, place = { nearest = 'auction' }, press = { label = 'Buy', macro = '/run WCAHBuy(1)' } }, "
@@ -845,7 +848,8 @@ def main():
 
     want("away: the errands done at a mailbox, then what waits as last read", o["away"], "errand:7[ERRANDS],letter:1[LAST CHECKED]")
     want("away: an errand done at a mailbox does not press", o["away_errand_press"], False)
-    want("away: cursor skips dim errand and starts on readable waiting row", o["away_chosen"], "letter:1")
+    want("away: the cursor starts on the errand, a live stop", o["away_chosen"], "errand:7")
+    want("away: the errand live, saying Mailbox, its verb greyed with its word", o["away_errand_state"], "false|Mailbox|Not here")
     want("every draw of mail pages: no dim row chosen/lit/pressing, scroll shown", o["draw_rule"], "")
     want("at a mailbox: errands, Take all, the house's by kind, then the rest", o["inbox"],
          "errand:7[ERRANDS],all,"

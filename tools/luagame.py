@@ -172,9 +172,9 @@ def gate(lua):
 
 
 def errands_offers(lua):
-    """Errands' offer/press helpers (Errands.lua's block between its markers: E.Wanted through
-    E.CanPress) loaded as one chunk so sibling functions share the real module-level `E` and
-    `reading` upvalues."""
+    """Errands' state and offers (Errands.lua's block between its markers: E.Wanted through
+    E.State, with E.Select's reads) loaded as one chunk so sibling functions share the real
+    module-level `E` and its reads."""
     errands = open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua"), encoding="utf-8").read()
     block = re.search(r"(?s)-- offers >>>.*?\n(.*?)-- <<< offers", errands)
     if not block:

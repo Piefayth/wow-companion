@@ -54,7 +54,7 @@ return function(t)
 	out.front, out.front_labels = items(t)
 	out.front_back = prompt("PAD2")
 	out.plan_right = t.items[1].right
-	out.plan_detail = t.items[1].slab.next
+	out.plan_detail = t.items[1].slab.next .. "|" .. t.items[1].slab.away
 	out.plan_route = table.concat((function() local o = {} for i, st in ipairs(t.items[1].slab.stops) do o[i] = tostring(st) end return o end)(), ",")
 	out.plan_square = t.items[1].square
 	t.chosen = "errand:9"
@@ -75,37 +75,37 @@ return function(t)
 	out.trail = t:TrailWords()
 	out.back = prompt("PAD2")
 	out.steps, out.stops = items(t)
-	-- entering a plan skips done steps (step:1, step:2) and lands on first open step (step:3)
+	-- entering a plan lands on the step headed to (step:3), done steps before it
 	out.plan_first_chosen = t.chosen
-	-- cursor walk never stops on done/dim steps (step:1, step:2) and visits every open step
+	-- every errand is a stop and never dim (the player, 2026-12-09: "the ERRAND ITSELF should basically
+	-- never" grey): the cursor walks every step, done ones too
 	do
 		local visited, bad = {}, {}
 		t:Move(-10)
 		local function rec()
 			local it = t:Chosen()
 			local row = t.chosen and t.list:RowOf(t.chosen)
-			if it and (t.IsDim(it) or (row and row.dim)) then bad[#bad + 1] = t.chosen end
+			if it and (t.IsDim(it) or (row and (row.dim or row.inert))) then bad[#bad + 1] = t.chosen end
 			if t.chosen then visited[t.chosen] = true end
 		end
 		rec()
 		for _ = 1, 10 do pad.move(0, 1) rec() end
 		for _ = 1, 10 do pad.move(0, -1) rec() end
 		out.plan_walk_bad = table.concat(bad, ",")
-		out.plan_walk_skipped_done = not visited["step:1"] and not visited["step:2"] and visited["step:3"] and visited["step:4"] and visited["step:5"] and visited["step:6"]
-		-- done step's disabled look: desaturated & dimmed icon, GRAY_FONT_COLOR name, inert, lamp hidden
+		local all = true
+		for i = 1, 6 do all = all and visited["step:" .. i] == true end
+		out.plan_walk_all = all
+		-- a done step: ticked, its words "Done" in grey, the row itself live and lit like any
 		local r1 = t.list:RowOf("step:1")
 		local gr, gg, gb = GRAY_FONT_COLOR.r, GRAY_FONT_COLOR.g, GRAY_FONT_COLOR.b
-		local tc = r1.text.textColor
-		out.done_disabled_look = r1.dim == true and r1.inert == true and not r1.lamp:IsShown()
-			and r1.icon.desat == true and r1.icon:GetAlpha() < 0.7
-			and tc ~= nil and math.abs(tc[1] - gr) < 0.01 and math.abs(tc[2] - gg) < 0.01 and math.abs(tc[3] - gb) < 0.01
+		local wc = r1.stateWords.textColor
+		out.done_look = not r1.dim and not r1.inert and r1.icon.atlas == "common-icon-checkmark"
+			and r1.stateWords:GetText() == "Done" and wc ~= nil and math.abs(wc[1] - gr) < 0.01 and math.abs(wc[3] - gb) < 0.01
 	end
-	-- away from mailbox/AH: open steps with Guide here stay usable stops (no press, not dim),
-	-- while a step with no Where and CanPress false is drawn dim, a stop to read, its press none (the player,
-	-- 2026-12-08: greyed things are read, not skipped)
+	-- away from the mailbox and the house: each errand still a live stop saying where it is done; its
+	-- verb greyed with its one word (cross's in the legend, the mouse's button), square Guide here live
 	do
-		local wasOpen, wasMail = WC.Market and WC.Market.Open, WC.Mail
-		WC.Market = WC.Market or {}
+		local wasOpen, wasMail = WC.Market.Open, WC.Mail
 		WC.Market.Open = function() return nil end
 		WC.Mail = { Open = function() return false end }
 		STEPS[4].place.nearest = "mailbox"
@@ -114,11 +114,12 @@ return function(t)
 		STEPS[7] = extra
 		t:Draw()
 		local r4, r99 = t.list:RowOf("step:4"), t.list:RowOf("step:99")
-		out.away_open_step = (not r4.dim) and (t.PressOf(r4.entry) == nil) and (r4.entry.square ~= nil)
-		out.away_nowhere_step = r99.dim == true and t.PressOf(r99.entry) == nil
+		out.away_mail_step = ("%s|%s|%s|%s"):format(tostring(r4.dim), r4.stateWords:GetText(), tostring(t.CantOf(r4.entry)),
+			tostring(r4.entry.square and r4.entry.square.words))
+		out.away_buy_step = ("%s|%s|%s"):format(tostring(r99.dim), tostring(r99.stateWords:GetText() == "Auction house · 1 left"), tostring(t.CantOf(r99.entry)))
 		t.chosen = "step:99"
 		t:Draw()
-		out.away_nowhere_skipped = t.chosen == "step:99"
+		out.away_buy_chosen = t.chosen == "step:99" and t.PressOf(t:Chosen()) == nil and prompt("PAD1")
 		STEPS[7] = nil
 		STEPS[4].place.nearest = nil
 		WC.Market.Open, WC.Mail = wasOpen, wasMail
@@ -143,7 +144,7 @@ return function(t)
 	t.chosen = "step:5"
 	t:Draw()
 	local row = t.list:RowOf("step:5")
-	out.failed_words = row and row.detail:GetText()
+	out.failed_words = row and row.stateWords:GetText()
 	t.chosen = "step:3"
 	t:Draw()
 	-- Selecting the actual route step is the read; no preliminary key edge.
@@ -279,6 +280,126 @@ out.lit = table.concat(lit, ",")
 return out
 """
 
+# the distance's column is fixed: a distance from "98 yd" to "1,204 yd" changes no row's height and lays
+# no list anew, on the plans and in a plan
+DISTANCE = r"""
+TAB(PAGE)
+for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
+local t = TOOL
+local function frame() for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end end
+local relays = 0
+local relay = t.list.Relay
+t.list.Relay = function(...) relays = relays + 1 return relay(...) end
+local yards = 98
+WC.Errands.Measured = function() return { yards = yards } end
+local out = {}
+local function heights()
+	local h = {}
+	-- each row's place and height, and the room its name wraps in (the distance took it: 2026-12-09)
+	for i = 1, #t.items do
+		local row = t.list.painted[i]
+		h[i] = (t.list.tops[i] and (t.list.tops[i].y .. ":" .. t.list.tops[i].h) or "-") .. ":" .. tostring(row and row.text:GetWidth())
+	end
+	return table.concat(h, ",")
+end
+for _, where in ipairs({ "plans", "plan" }) do
+	if where == "plan" then t.chosen = "plan:Town run" t:Draw() t:Press() end
+	yards = 98
+	WC.Send("ERRANDS_MEASURED") frame()
+	-- a measure that changes nothing lays the list as every draw does (its rows are made anew): the
+	-- distance changing lays it no more than that, and no row stands anywhere else
+	local before, n, said = heights(), relays, {}
+	WC.Send("ERRANDS_MEASURED") frame()
+	local same = relays - n
+	for _, row in pairs(t.list.painted) do if row.distance then said[#said + 1] = row.distance:GetText() end end
+	n = relays
+	yards = 1204
+	WC.Send("ERRANDS_MEASURED") frame()
+	for _, row in pairs(t.list.painted) do if row.distance then said[#said + 1] = row.distance:GetText() end end
+	out[where] = (before == heights() and "same heights" or (before .. " then " .. heights())) .. "|" .. (relays - n - same) .. " more relays"
+	out[where .. "_said"] = table.concat(said, ",")
+end
+return out
+"""
+
+# the house read for an errand only as it is selected (and after its buy lands or fails): never by a
+# draw, the tab's measure, or a frame; a read holds for the visit; one with no answer is asked again by a
+# new selection; and every need's words, tone and verb
+READS = r"""
+TAB(PAGE)
+for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
+local t = TOOL
+local E = WC.Errands
+local function frame() for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end end
+local function churn()
+	for _ = 1, 5 do t:Draw() end
+	for _ = 1, 30 do WC.Send("ERRANDS_MEASURED") WC.Send("ERRANDS_CHANGED") frame() end
+end
+OPEN = "Horde"
+STANDING.done = { bought = { item = 3730, count = 5, got = 0 } }
+STANDING.press = { label = "Buy", macro = "/run WCAHBuy(3730, 5, 120)" }
+local out, asked = {}, function() return #ASKED_LOOKS end
+t.chosen = "plan:Town run" t:Draw()
+local n = asked()
+churn()
+out.drawn = asked() - n
+t.chosen = "errand:9" t:Draw()
+out.selected = asked() - n
+churn()
+out.selected_drawn = asked() - n
+LOOK = { id = 3730, commodity = true, rows = { { each = 100, units = 10 } } }
+ANSWER_ITEM(3730)
+t:Draw()
+local st = E.State(STANDING)
+out.answered = tostring(st.need) .. "|" .. tostring(st.words == ("5 for %s"):format(WC.Style.Money(500))) .. "|" .. tostring(st.tone) .. "|" .. tostring(t.PressOf(t:Chosen()) and t.PressOf(t:Chosen()).words)
+t.chosen = "plan:Town run" t:Draw()
+t.chosen = "errand:9" t:Draw()
+out.reselected = asked() - n
+-- a new visit, its read with no answer: No answer until a new selection asks again
+E.Visit()
+LOOK = nil
+t:Draw()
+out.new_visit = asked() - n
+ANSWER_ITEM(3730)
+churn()
+st = E.State(STANDING)
+out.no_answer = st.need .. "|" .. st.words .. "|" .. st.tone .. "|" .. tostring(t.CantOf(t:Chosen())) .. "|" .. (asked() - n)
+t.chosen = "plan:Town run" t:Draw()
+t.chosen = "errand:9" t:Draw()
+out.asked_again = asked() - n
+ANSWER_ITEM(3730)
+-- each need: its words, tone, verb and why not
+local function say(e)
+	local s = E.State(e)
+	return ("%s|%s|%s|%s|%s"):format(s.need, s.words, s.tone, tostring(s.verb or nil), tostring(s.cant))
+end
+local buy = { id = 50, text = "Buy meat", done = { bought = { item = 4000, count = 5, got = 2 } }, press = { label = "Buy", macro = "/run WCAHBuy(4000, 3, 120)" }, added = 0 }
+STEPS[#STEPS + 1] = buy
+out.done = say({ id = 51, text = "x", done = {}, doneAt = 1, added = 0 })
+out.wait = say({ id = 52, text = "x", done = {}, needs = { 3 }, press = { label = "Go", macro = "/run x()" }, added = 0 })
+OPEN = nil
+out.go = say(buy):gsub(WC.Style.Money(120):gsub("%p", "%%%0"), "CAP")
+OPEN = "Horde"
+out.unread = say(buy):gsub(WC.Style.Money(120):gsub("%p", "%%%0"), "CAP")
+E.Select(buy)
+out.read = say(buy) .. "|" .. tostring(E.State(buy).wait)
+LOOK = { id = 4000, commodity = true, rows = { { each = 100, units = 10 } } }
+ANSWER_ITEM(4000)
+out["do"] = say(buy):gsub(WC.Style.Money(300):gsub("%p", "%%%0"), "TOTAL")
+GOLD = 1
+out.blocked = say(buy)
+GOLD = 100000
+local fight = InCombatLockdown
+InCombatLockdown = function() return true end
+out.fight = say(buy)
+InCombatLockdown = fight
+LOOK = { id = 4000, commodity = true, rows = { { each = 200, units = 10 } } }
+out.over_cap = say(buy)
+LOOK = nil
+STEPS[#STEPS] = nil
+return out
+"""
+
 
 def shown_up(r):
     while r is not None:
@@ -332,19 +453,20 @@ def main():
     want("the plans' labels", o["front_labels"], "FOLLOWING|STANDING")
     want("circle on the plans closes the window", o["front_back"], "Close")
     want("a plan says its stops done of all", o["plan_right"], "2 of 5")
-    want("a plan says where the next stop is", o["plan_detail"], "Mailbox   105 yd")
+    want("a plan says where the next stop is, its distance in its column", o["plan_detail"], "Mailbox|105 yd")
     want("a plan's slab draws its route: two done, the next, two to come", o["plan_route"], "done,done,next,false,false")
     want("the plan followed has no Follow", o["plan_square"], None)
     want("a standing errand's square", o["standing_square"], "Guide here")
     want("the trail in a plan", o["trail"], "Plans  >  Town run")
     want("circle in a plan names the plans", o["back"], "Plans")
     want("a row a step", o["steps"], "step:1,step:2,step:3,step:4,step:5,step:6")
-    want("entering a plan skips done steps and starts on first open step", o["plan_first_chosen"], "step:3")
-    want("cursor walk on plan never stops on dim/done steps", o["plan_walk_bad"], "")
-    want("cursor walk skips done steps 1-2 and visits open steps 3-6", o["plan_walk_skipped_done"], True)
-    want("done step has whole-row disabled look (desaturated icon, GRAY_FONT_COLOR, inert, no lamp)", o["done_disabled_look"], True)
-    want("open step away from service with Guide here stays usable stop without press", o["away_open_step"], True)
-    want("step away from service with no Where is dim, pressless and a stop", (o["away_nowhere_step"], o["away_nowhere_skipped"]), (True, True))
+    want("entering a plan starts on the step headed to", o["plan_first_chosen"], "step:3")
+    want("no errand row is dim or inert", o["plan_walk_bad"], "")
+    want("the cursor walks every step, done ones too", o["plan_walk_all"], True)
+    want("a done step: ticked, 'Done' in grey, the row live", o["done_look"], True)
+    want("away from the mailbox: live, says Mailbox, its verb greyed 'Not here', Guide here", o["away_mail_step"], "false|Mailbox|Not here|Guide here")
+    want("away from the house: a buy live, its terms, its verb greyed", o["away_buy_step"], "false|true|Not here")
+    want("a blocked verb: a stop, no press, the legend's cross says why", o["away_buy_chosen"], "Not here")
     stops = str(o["stops"]).split("|")
     if len(stops) != 5 or not all(x.startswith("big:") for x in stops) or not stops[2].startswith("big:Mailbox"):
         problems.append("a label at each of the five stops, naming it in the title face: %r" % o["stops"])
@@ -389,6 +511,30 @@ def main():
     want("the plan stays shown as its step is removed", c["removed_trail"], "Plans  >  Town run")
     want("the cursor on the removed step goes to the row now at its place", c["chosen"], "step:4")
     want("that row is the one lit", c["lit"], "step:4")
+    d = load().execute(DISTANCE)
+    want("the plans: a distance from 98 yd to 1,204 yd moves no row and lays nothing anew", d["plans"], "same heights|0 more relays")
+    want("a plan: a distance from 98 yd to 1,204 yd moves no row and lays nothing anew", d["plan"], "same heights|0 more relays")
+    if "1,204 yd" not in str(d["plans_said"]) and "1204 yd" not in str(d["plans_said"]):
+        problems.append("the distance's column does not say the new distance: %r" % d["plans_said"])
+    r = load().execute(READS)
+    want("no read from draws, the measure or frames", r["drawn"], 0)
+    want("selecting the errand reads it, once", r["selected"], 1)
+    want("its draws after read nothing more", r["selected_drawn"], 1)
+    want("answered: Do, its terms, gold, Buy", r["answered"], "Do|true|gold|Buy")
+    want("selected again in the visit: the read holds", r["reselected"], 1)
+    want("a new visit: the selection read again", r["new_visit"], 2)
+    want("no answer: Blocked, its word, amber, its verb greyed; nothing asked again by draws", r["no_answer"],
+         "Blocked|No answer|amber|No answer|2")
+    want("selected anew after no answer: asked again", r["asked_again"], 3)
+    want("Done", r["done"], "Done|Done|grey|nil|nil")
+    want("Wait", r["wait"], "Wait|After: Step 3 at Mailbox|grey|nil|nil")
+    want("Go", r["go"], "Go|Auction house · 3 left · cap CAP|normal|Buy|Not here")
+    want("Unread", r["unread"], "Unread|3 left · cap CAP|normal|Buy|Not read")
+    want("Read", r["read"], "Read|Reading listings|normal|Buy|nil|true")
+    want("Do", r["do"], "Do|3 for TOTAL|gold|Buy|nil")
+    want("Blocked: gold", r["blocked"], "Blocked|Gold|amber|Buy|Gold")
+    want("Blocked: a fight", r["fight"], "Blocked|Fight|amber|Buy|Fight")
+    want("Blocked: none under the cap", r["over_cap"], "Blocked|None under cap|amber|Buy|None under cap")
     for p in problems:
         print("FAIL", p)
     if problems:
