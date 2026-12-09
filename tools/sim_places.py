@@ -265,6 +265,7 @@ def load(lua):
     lua.execute("Harvest = {} HarvestChecklist = {}")
     lua.execute(open(MODEL, encoding="utf-8").read())
     G = lua.execute(open(os.path.join(ADDON, "Grid.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(ADDON, "Sources.lua"), encoding="utf-8").read())
     Rec = lua.execute(open(os.path.join(ADDON, "Records.lua"), encoding="utf-8").read())
     T = lua.execute(open(os.path.join(ADDON, "Places.lua"), encoding="utf-8").read())
     return G, Rec, T

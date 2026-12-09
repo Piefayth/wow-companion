@@ -65,228 +65,32 @@ import re
 import sys
 import time
 from collections import Counter, defaultdict
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 import saves  # noqa: E402
+from lupa import lua51  # noqa: E402
 
-# a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
-# in the schema Journal.lua writes now
-SCHEMA = 27
-FIELDS = {
-    "kill": ["k", "npc", "group", "map", "x", "y", "late"],
-    "corpse": ["k", "npc", "result", "by", "tap"],
-    "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing", "odd", "currencies", "taken",
-             "area", "age"],
-    "empty": ["window", "map", "x", "y", "rank", "source"],
-    "variant": ["window", "source", "item", "suffix", "bonus"],
-    "container": ["id", "copper", "items", "mixed", "busy"],
-    "at": ["map", "x", "y", "as", "z", "ze", "area", "art"],
-    "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
-             "pvp", "uclass", "behind", "drunk", "ctype", "related", "quests", "combat", "target", "threat", "life"],
-    "dialog": ["what", "source", "map", "x", "y", "life"],
-    "edge": ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range", "tap", "combat", "target",
-             "threat", "speed", "runspeed", "mine"],
-    "life": ["life", "npc", "guid"],
-    "soft": ["soft", "source", "life", "map", "x", "y", "facing", "arc", "reach", "near", "combat", "target", "threat"],
-    "rungs": ["rows"],
-    "gossip": ["source", "rows"],
-    "object": ["source", "map", "x", "y"],
-    "log": ["rows"],
-    "done": ["base", "add", "drop"],
-    "level": ["level"],
-    "rep": ["base", "rows"],
-    "layer": ["map", "x", "y"],
-    "instance": ["type", "id", "difficulty"],
-    "group": ["size", "raid"],
-    "skill": ["line", "rank"],
-    "encounter": ["id", "difficulty", "size", "won", "creatures"],
-    "vendor": ["npc", "map", "x", "y", "hid", "rows", "reaction", "repair"],
-    "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows", "reaction", "type"],
-    "handin": ["quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp", "spells", "skill"],
-    "gain": ["xp", "rows", "pool", "rested"],
-    "drunk": ["degree"],
-    "turnin": ["quest", "xp", "coin"],
-    "progress": ["quest", "objective", "have", "need", "map", "x", "y"],
-    "refuse": ["quest", "error"],
-    "balk": ["source", "error", "need", "map", "x", "y"],
-    "questmap": ["map", "rows"],
-    "craft": ["spell", "color", "line", "rank", "map", "x", "y"],
-    "made": ["item", "quantity"],
-    "offer": ["source", "window", "hid", "rows"],
-    "vignette": ["vignette", "source", "type", "quest", "map", "x", "y"],
-    "questline": ["map", "rows"],
-    "taxi": ["map", "rows"],
-    "flight": ["source", "node", "map", "x", "y", "rows"],
-    "flew": ["node", "seconds", "map", "x", "y"],
-    "jump": ["spell", "ago", "load", "from", "fx", "fy", "map", "x", "y"],
-    "ride": ["inst", "rows"],
-    "speed": ["run", "swim", "mounted", "ghost", "form"],
-    "bound": ["source", "map", "x", "y", "area"],
-    "poi": ["map", "rows"],
-    "graveyard": ["map", "rows"],
-    "events": ["events"],
-    "recipes": ["line", "rank", "filtered", "rows"],
-}
-# a list's row values, as Model.lua's ROWS
-ROWS = {
-    "vendor": ["item", "price", "stack", "stock", "usable", "items", "currencies", "purchasable", "queststart"],
-    "trainer": ["spell", "cost", "level", "rank", "state", "item"],
-    "questline": ["quest", "line", "x", "y"],
-    "offer": ["quest", "state", "trivial", "frequency", "repeatable"],
-    "log": ["quest", "state", "objectives"],
-    "rep": ["faction", "reaction", "standing"],
-    "taxi": ["node", "x", "y", "faction", "known"],
-    "poi": ["poi", "x", "y", "texture", "faction", "link"],
-    "recipes": ["spell", "ready"],
-    "gossip": ["option", "icon", "override"],
-    "flight": ["node", "reach", "cost", "hops"],
-    "ride": ["t", "x", "y"],
-    "graveyard": ["graveyard", "poi", "x", "y", "selectable"],
-    "entrance": ["instance", "poi", "x", "y"],  # schemas 17 to 24's (none written since)
-    "gain": ["faction", "delta"],
-    "questmap": ["quest", "x", "y", "type"],
-    "rungs": ["spell", "min", "max"],
-}
-# An older schema's fields where they differ from FIELDS, as Model.lua's BEFORE (the test
-# compares them): the chunks copied off the save are kept forever, and each chunk is read by
-# the schema its session header names (none: 1). A kind no longer written (schema 1's "can",
-# the m5 measurement's) reads as its kind alone. Schema 5 changed a meaning, not a field: a
-# trainer's `filtered` no longer counts the used filter, so before it every list read filtered.
-# Schema 6 added a kind (offer) and changed no older line. Schema 7 wrote the log line in place
-# of quest (the item objectives open, "quest.objective" each, kept as its text) and added done,
-# level, rep and layer. Schema 8 gave the at line the player's height (z, and its standard
-# error ze, in yards: Height.lua). Schema 9 gave the unit line `attack`: whether the player could
-# attack it (UnitCanAttack). Schema 10 dropped the back line (a GUID never lives again: Model.lua),
-# added the instance and group lines (Company.lua: each change of instance, difficulty or group),
-# and the header's instance ("none" in the open world), iid, difficulty and raid; and the skill
-# line (Skills.lua: a profession's rank at each change); and the encounter line (Encounters.lua:
-# each boss encounter's end, won or not, and its bosses' creature IDs); and loot's facing (a
-# fishing catch's: the way the player faced at the cast, radians: Windows.lua). Schema 11 (the
-# audit's missing records) gave unit near, tap, them, sex, pvp and uclass; loot odd; container
-# busy; at area and art; handin rewards, choices, coin and xp; and added the empty, variant,
-# gossip, object, balk, gain, progress, refuse, questmap, craft and made lines and the header's region.
-# Schema 12 (the Fable audit) dropped unit cx, cy and cd (m19: ClosestUnitPosition never answered,
-# 0 of 3,148), and gave unit behind (a plate's unit behind the camera) and the header
-# nameplateShowEnemyMinus and nameplateShowOffscreen, and vendor and trainer reaction (the NPC's to
-# the player: what its prices are for), gain pool and rested (the rested pool before and after), and
-# kill late (made at the loot: a corpse we looted that no kill of ours named); loot currencies,
-# taken (slots already taken), area (a catch's area IDs) and age (a cast's seconds to its window);
-# unit drunk and the drunk line (the player's drunkenness, 0 to 3: a level read drunk may be wrong);
-# the turnin line (a quest handed in, its experience and copper). Schema 13 added the edge line (Edges.lua:
-# each plate's coming and going and each interaction distance crossed, with the player's place) and
-# gave dialog life (the creature's life in the UI session, as its edges name it). Schema 16 gave the
-# vendor line repair (CanMerchantRepair: whether the NPC repairs). Schema 17 (the 2026-12-04 audit)
-# gave trainer type (C_Trainer.GetTrainerType: 0 general, 2 tradeskills, 3 pet, whose cost is
-# training points) and a trainer row's item (a service whose tooltip is an item's), wrote no trainer
-# list before its services load (every earlier visit began with an empty list, which is no list),
-# and a trainer window's dialog line; unit ctype, related and quests (the quests its tooltip names);
-# vendor rows purchasable and queststart; handin spells and skill; offer rows trivial, frequency and
-# repeatable; gossip rows override; craft its place; the flight, graveyard and entrance lines; and
-# wrote an empty window whose corpse the game's answer named as that corpse's kill window, nothing in it.
-# Schema 18 added the header's events and the events line (Holidays.lua: the holidays on, by the game's
-# calendar, {event ID: icon file ID}; unknown until the calendar answers) and changed no older line.
-# Schema 19 gave unit and edge whether the creature was disturbed (below): a pulled creature's sighting
-# is where it was dragged to, never where it stands, so only an undisturbed one places it.
-UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
-UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
-QUEST6 = ["open"]
-AT7 = ["map", "x", "y", "as"]
-BACK9 = ["k", "npc"]
-LOOT9 = ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid"]
-UNIT10 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack"]
-HANDIN10 = ["quest", "source", "items", "currencies"]
-AT10 = ["map", "x", "y", "as", "z", "ze"]
-CONTAINER10 = ["id", "copper", "items", "mixed"]
-LOOT10 = ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing"]
-BEFORE = {
-    1: {"unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"],
-        "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7, "loot": LOOT9},
-    2: {"unit": UNIT3, "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7, "loot": LOOT9},
-    3: {"unit": UNIT3, "quest": QUEST6, "at": AT7, "loot": LOOT9},
-    4: {"unit": UNIT8, "quest": QUEST6, "at": AT7, "back": BACK9, "loot": LOOT9},
-    5: {"unit": UNIT8, "quest": QUEST6, "at": AT7, "back": BACK9, "loot": LOOT9},
-    6: {"unit": UNIT8, "quest": QUEST6, "at": AT7, "back": BACK9, "loot": LOOT9},
-    7: {"unit": UNIT8, "at": AT7, "back": BACK9, "loot": LOOT9},
-    8: {"unit": UNIT8, "back": BACK9, "loot": LOOT9},
-    9: {"back": BACK9, "loot": LOOT9},
-}
-# schema 11 changed these kinds: every older schema with no entry of its own for one had schema 10's
-for _schema in range(1, 11):
-    for _kind, _fields in {"unit": UNIT10, "loot": LOOT10, "container": CONTAINER10, "at": AT10, "handin": HANDIN10}.items():
-        BEFORE.setdefault(_schema, {}).setdefault(_kind, _fields)
-# schema 12 changed these: every older schema with no entry of its own for one had schema 11's
-CHANGED12 = {
-    "unit": UNIT10 + ["near", "tap", "them", "sex", "pvp", "uclass"],
-    "vendor": ["npc", "map", "x", "y", "hid", "rows"],
-    "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
-    "gain": ["xp", "rows"],
-    "kill": ["k", "npc", "group", "map", "x", "y"],
-    "loot": LOOT10 + ["odd"],
-}
-for _schema in range(1, 12):
-    for _kind, _fields in CHANGED12.items():
-        BEFORE.setdefault(_schema, {}).setdefault(_kind, _fields)
-# schema 13 changed the dialog line: every older schema had schema 12's
-for _schema in range(1, 13):
-    BEFORE.setdefault(_schema, {}).setdefault("dialog", ["what", "source", "map", "x", "y"])
-# schema 14 changed the edge line (schema 13 wrote it first)
-BEFORE.setdefault(13, {})["edge"] = ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms"]
-# schema 16 gave the vendor line repair (CanMerchantRepair): every older schema had schema 15's
-for _schema in range(1, 16):
-    BEFORE.setdefault(_schema, {}).setdefault("vendor", ["npc", "map", "x", "y", "hid", "rows", "reaction"])
-# schema 17 changed these: every older schema with no entry of its own for one had schema 16's
-CHANGED17 = {
-    "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
-             "pvp", "uclass", "behind", "drunk"],
-    "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows", "reaction"],
-    "handin": ["quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp"],
-    "craft": ["spell", "color", "line", "rank"],
-}
-for _schema in range(1, 17):
-    for _kind, _fields in CHANGED17.items():
-        BEFORE.setdefault(_schema, {}).setdefault(_kind, _fields)
-# schema 19 gave unit and edge whether the creature was disturbed: combat (UnitAffectingCombat), target
-# (it had one), threat (the player's UnitThreatSituation on it, -1 off its threat list), and edge tap;
-# every older schema with no entry of its own had schema 18's
-for _schema in range(1, 19):
-    BEFORE.setdefault(_schema, {}).setdefault("unit", CHANGED17["unit"] + ["ctype", "related", "quests"])
-    BEFORE.setdefault(_schema, {}).setdefault("edge", ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
-                                                       "alpha", "range"])
-# schema 20 gave unit its life (Edges.lua's number, when its plate had shown); every older schema with no
-# entry of its own had schema 19's
-for _schema in range(1, 20):
-    BEFORE.setdefault(_schema, {}).setdefault("unit", CHANGED17["unit"] + ["ctype", "related", "quests", "combat", "target",
-                                                                           "threat"])
-# schema 21 gave edge the creature's speed and runspeed (GetUnitSpeed, yards a second); every older
-# schema with no entry of its own had schema 20's
-for _schema in range(1, 21):
-    BEFORE.setdefault(_schema, {}).setdefault("edge", ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
-                                                       "alpha", "range", "tap", "combat", "target", "threat"])
-# schema 22 gave edge mine (the player's target or a soft target); every older schema with no entry of
-# its own had schema 21's
-for _schema in range(1, 22):
-    BEFORE.setdefault(_schema, {}).setdefault("edge", ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
-                                                       "alpha", "range", "tap", "combat", "target", "threat", "speed", "runspeed"])
-# schema 26 gave empty its source (what the cast was aimed at); every older schema with no entry of its own
-# had schema 25's
-for _schema in range(1, 26):
-    BEFORE.setdefault(_schema, {}).setdefault("empty", ["window", "map", "x", "y", "rank"])
-# schema 27 read the variant line's suffix and bonus from the link's fields by their places: the schemas
-# before it that wrote the line (11 to 26) read them shifted (empty fields dropped), kept under other names
-for _schema in range(11, 27):
-    BEFORE.setdefault(_schema, {})["variant"] = ["window", "source", "item", "shiftedSuffix", "shiftedBonus"]
-# schema 25 wrote no entrance line (its reader answered nothing on Forever): the schemas that wrote it keep it
-for _schema in range(17, 25):
-    BEFORE.setdefault(_schema, {})["entrance"] = ["map", "rows"]
+
+def _journal_schema():
+    lua = lua51.LuaRuntime()
+    lua.execute("Harvest = {}")
+    model = Path(__file__).resolve().parents[1] / "addon/Harvest/Model.lua"
+    schema = lua.execute(model.read_bytes()).Schema
+
+    def columns(kinds):
+        return {kind: [names[i] for i in range(1, len(names) + 1)] for kind, names in kinds.items()}
+
+    older = {version: columns(kinds) for version, kinds in schema.BEFORE.items()}
+    return schema.version, columns(schema.FIELDS), columns(schema.ROWS), older, set(schema.FLAGS), dict(schema.SOURCES)
+
+
+SCHEMA, FIELDS, ROWS, BEFORE, FLAGS, SOURCES = _journal_schema()
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid", "soft"}  # kept as text
-FLAGS = {"tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading",
-         "purchasable", "queststart", "related", "trivial", "repeatable", "selectable", "combat", "target", "mine",
-         "mounted", "ghost"}
 TABLES = {"items", "currencies", "rewards", "choices", "range", "events"}  # {id: n}, empty for "-"
 LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus", "shiftedBonus", "quests", "spells", "hops"}  # numbers joined by "," (a row's by "+"), empty for "-"
-SOURCES = {"n": "npc", "o": "object", "i": "item"}
 Z95, Z975 = 1.959964, 2.241403
 
 

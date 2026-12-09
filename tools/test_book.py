@@ -328,6 +328,7 @@ def main():
     lua = luagame.runtime()
     lua.execute("Harvest = {}")
     M = lua.execute(open(MODEL, encoding="utf-8").read())
+    lua.execute(open(os.path.join(ADDON, "Sources.lua"), encoding="utf-8").read())
     Rec = lua.execute(open(os.path.join(ADDON, "Records.lua"), encoding="utf-8").read())
     G = lua.execute(open(os.path.join(ADDON, "Grid.lua"), encoding="utf-8").read())
     B = lua.execute(open(os.path.join(ADDON, "Book.lua"), encoding="utf-8").read())
@@ -354,11 +355,11 @@ def main():
     shape_rnd = random.Random(seed)
     for _ in range(2000):
         r = record(shape_rnd, [100, 101], [500])
-        fields = set(M.FIELDS[r["kind"]].values()) if M.FIELDS[r["kind"]] else set()
+        fields = set(M.Schema.FIELDS[r["kind"]].values()) if M.Schema.FIELDS[r["kind"]] else set()
         extra = set(r) - fields - {"kind", "src", "id"}
         if extra:
             problems.append("a generated %s record has fields Harvest never writes: %s" % (r["kind"], sorted(extra)))
-        shape = M.ROWS[r["kind"]]
+        shape = M.Schema.ROWS[r["kind"]]
         for row in r.get("rows") or []:
             bad = set(row) - set(shape.values() if shape else [])
             if bad:

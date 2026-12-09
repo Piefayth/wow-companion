@@ -311,10 +311,7 @@ local function tick()
 end
 -- Until the closed prefix has been restored or replayed, keep the actual appended lines
 -- in arrival order. They belong after the prefix, even if a new chunk closes during the read.
-local function harvestChunks()
-	if Harvest and Harvest.Chunks then return Harvest.Chunks() end
-	return 0, nil, nil
-end
+local harvestChunks = C.Sources.HarvestChunks
 local before, initChunks = harvestChunks()
 local pending = initChunks and next(initChunks) and {} or nil
 local liveScope, liveWhose
@@ -335,7 +332,7 @@ local function fold(rec, time)
 	if not pending and live.held() > 0 then clock:SetScript("OnUpdate", tick) end
 	take(rec, time, liveWhose, plates.reach, inside, liveScope, events)
 end
-Harvest.On(function(_, written, line)
+C.Sources.OnHarvest(function(_, written, line)
 	if written then
 		if pending then pending[#pending + 1] = line else C.Records.Line(line, liveHead, fold) end
 	end

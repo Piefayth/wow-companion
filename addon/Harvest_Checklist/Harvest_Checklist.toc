@@ -8,8 +8,8 @@
 
 Game.lua
 Grid.lua
-Records.lua
 Sources.lua
+Records.lua
 Claims.lua
 ProfessionSpells.lua
 Encounters.lua

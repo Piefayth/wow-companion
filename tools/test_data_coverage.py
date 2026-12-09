@@ -176,7 +176,7 @@ def records_text(name):
 
 
 RECORDS = records_text(os.path.join("Harvest_Checklist", "Records.lua"))
-FLAGS = set()  # Model.lua's booleans (M.FLAGS), filled as the shapes are read
+FLAGS = set()  # Model.lua's booleans (M.Schema.FLAGS), filled as the shapes are read
 TEXT = set(re.findall(r"(\w+) = true", re.search(r"local TEXT = \{(.*?)\}", RECORDS, re.S).group(1)))
 
 
@@ -270,13 +270,13 @@ def harvest_shapes(lua, M):
     shapes = {}
     fields_of = {}  # (schema, kind) -> fields
     schema = tc.SCHEMA
-    for kind in M.FIELDS:
-        fields_of[(schema, kind)] = lua_list(M.FIELDS[kind])
-    for s in M.BEFORE:
-        for kind in M.BEFORE[s]:
-            fields_of[(s, kind)] = lua_list(M.BEFORE[s][kind])
-    rows = {kind: lua_list(M.ROWS[kind]) for kind in M.ROWS}
-    FLAGS.update(M.FLAGS)
+    for kind in M.Schema.FIELDS:
+        fields_of[(schema, kind)] = lua_list(M.Schema.FIELDS[kind])
+    for s in M.Schema.BEFORE:
+        for kind in M.Schema.BEFORE[s]:
+            fields_of[(s, kind)] = lua_list(M.Schema.BEFORE[s][kind])
+    rows = {kind: lua_list(M.Schema.ROWS[kind]) for kind in M.Schema.ROWS}
+    FLAGS.update(M.Schema.FLAGS)
     for (s, kind), fields in fields_of.items():
         for f in fields:
             names = ["src", "id"] if f == "source" else (["rows." + r for r in rows.get(kind, [])] if f == "rows" else [f])
@@ -333,12 +333,12 @@ def harvest_shapes(lua, M):
                         rec["rows"] = [{c: value(stream, kind + ".rows", c, True) for c in cells if c != left}
                                        for left in cells[1:]]
                     # a kind no longer written (no FIELDS now) is written in its own schema's fields
-                    gone = M.FIELDS[kind] is None
+                    gone = M.Schema.FIELDS[kind] is None
                     if gone:
-                        M.FIELDS[kind] = lua.table_from(fields)
+                        M.Schema.FIELDS[kind] = lua.table_from(fields)
                     lines.append(M.Line(tc.to_lua(lua, rec), 1 + i))
                     if gone:
-                        M.FIELDS[kind] = None
+                        M.Schema.FIELDS[kind] = None
             t += 1000
         # an older schema's line is its FIELDS where BEFORE lacks the kind: Model.lua writes the
         # current shape, so the older one is written by hand from its field list
@@ -347,7 +347,7 @@ def harvest_shapes(lua, M):
         chunks.append("\n".join(lines))
     lives = []
     for i in range(300):
-        for kind in M.FIELDS:
+        for kind in M.Schema.FIELDS:
             rec = make(rnd, kind, fields_of[(schema, kind)], rows.get(kind), True)
             for k in live.get(kind, []):
                 rec[k] = value(rnd, kind, k, True)
@@ -359,9 +359,9 @@ def older(lua, M, line, s, fields_of, rows):
     """a current line rewritten in schema s's fields: each field its own word, by name"""
     parts = line.split(" ")
     kind = parts[1]
-    if kind in ("session", "count") or (s, kind) not in fields_of or not M.FIELDS[kind]:
+    if kind in ("session", "count") or (s, kind) not in fields_of or not M.Schema.FIELDS[kind]:
         return line
-    current = lua_list(M.FIELDS[kind]) if M.FIELDS[kind] else []
+    current = lua_list(M.Schema.FIELDS[kind]) if M.Schema.FIELDS[kind] else []
     words = dict(zip(current, parts[2:]))
     rnd = random.Random(line)
     out = parts[:2]

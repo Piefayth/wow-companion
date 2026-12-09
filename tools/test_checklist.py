@@ -112,6 +112,7 @@ def main():
     lua.execute("Harvest = {}")
     M = lua.execute(open(MODEL, encoding="utf-8").read())
     G = lua.execute(open(GRID, encoding="utf-8").read())
+    lua.execute(open(os.path.join(ADDON, "Sources.lua"), encoding="utf-8").read())
     Rec = lua.execute(open(os.path.join(ADDON, "Records.lua"), encoding="utf-8").read())
     Rules = lua.execute(open(os.path.join(ADDON, "Places.lua"), encoding="utf-8").read())
     paired_samples(lua, G)
@@ -438,7 +439,7 @@ def main():
             text = strip_comments.sub("", open(path, encoding="utf-8").read())
             for other in ("WowCompanion_Walk", "CompendiumEGLink", "CompendiumDropTables", "WowCompanionItems",
                           "Polestar", "SimpleControllerKeyboard", "WC.Market", "WC.Trade", "WC.LootData",
-                          "WC.Companion", "HarvestDB", "HarvestCharacterDB"):
+                          "WC.Companion", "Harvest.", "HarvestDB", "HarvestCharacterDB"):
                 check(other not in text, "%s names %s" % (name, other))
     for p in problems:
         print("FAIL", p)
@@ -563,7 +564,7 @@ def inside(check):
     g.NOW = 1000
     # the one background budget (Core's Background.lua) the journal's read runs on
     lua.execute(open(BACKGROUND, encoding="utf-8").read())
-    for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checkpoint.lua", "Checklist.lua"):
+    for name in ("Game.lua", "Grid.lua", "Sources.lua", "Records.lua", "Checkpoint.lua", "Checklist.lua"):
         lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
     Cl = g.HarvestChecklist
     Cl.Read()
@@ -650,7 +651,7 @@ def stacked(rnd, run, check):
     g.NOW = 1000
     # the one background budget (Core's Background.lua) the journal's read runs on
     lua.execute(open(BACKGROUND, encoding="utf-8").read())
-    for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checkpoint.lua", "Checklist.lua"):
+    for name in ("Game.lua", "Grid.lua", "Sources.lua", "Records.lua", "Checkpoint.lua", "Checklist.lua"):
         lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
     # the walking maps' stand-in in Sources.lua's place (their reader is tools/test_walkmaps.py's)
     lua.execute("""return function(ground) local S = HarvestChecklist.Sources
@@ -760,10 +761,10 @@ end"""
 def check_flags(lua, M, Rec, check):
     """3: every boolean (Model.lua's FLAGS), a field or a row's value, read back as the true or false
     it was written, false never a "0" (a true value in Lua)"""
-    flags = set(plain(M.FLAGS))
-    for kind, fields in plain(M.FIELDS).items():
+    flags = set(plain(M.Schema.FLAGS))
+    for kind, fields in plain(M.Schema.FIELDS).items():
         fields = list(fields.values()) if isinstance(fields, dict) else fields
-        rows = plain(M.ROWS[kind]) if M.ROWS[kind] else []
+        rows = plain(M.Schema.ROWS[kind]) if M.Schema.ROWS[kind] else []
         rows = list(rows.values()) if isinstance(rows, dict) else rows
         cases = [(f, None) for f in fields if f in flags] + [("rows", r) for r in rows if r in flags]
         for field, row in cases:
