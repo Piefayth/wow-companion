@@ -430,14 +430,8 @@ local function decode(A)
 			list[#list + 1] = s
 		end
 		o = o + 9 * ns
-		for i = 1, K do
-			local v = 0
-			for n = 1, pts do
-				v = (v + plane2(b, o, pts, n)) % 65536
-				A.slab[(n - 1) * K + i] = v
-			end
-			o = o + 2 * pts
-		end
+		A.pts, A.olab = pts, o
+		o = o + 2 * K * pts
 		local ng = A.ng
 		local poly = 0
 		for i = 1, ng do
@@ -450,16 +444,28 @@ local function decode(A)
 			A.groups[i] = g
 		end
 		o = o + 7 * ng
-		for i = 1, K do
-			local v = 0
-			for n = 1, ng do
-				v = (v + plane2(b, o, ng, n)) % 65536
-				A.glab[(n - 1) * K + i] = v
-			end
-			o = o + 2 * ng
+		A.oglab = o
+		if o + 2 * K * ng ~= #b then return nil end
+		A.stage, A.at, A.v = "labels", 1, 0
+		return true
+	end
+	if A.stage == "labels" then
+		-- the seam points' labels, then the groups': each landmark's run of differences, DECODE a slice
+		local K, pts, ng = A.K, A.pts, A.ng
+		local total = K * (pts + ng)
+		stop = min(stop, total)
+		local v = A.v
+		for t = at, stop do
+			local lab, o, n, c = A.slab, A.olab, pts, t - 1
+			if c >= K * pts then lab, o, n, c = A.glab, A.oglab, ng, c - K * pts end
+			local i, m = floor(c / n) + 1, c % n + 1
+			if m == 1 then v = 0 end
+			v = (v + plane2(b, o + 2 * n * (i - 1), n, m)) % 65536
+			lab[(m - 1) * K + i] = v
 		end
-		if o ~= #b then return nil end
-		A.stage, A.at, A.exits, A.seen = "exits", 1, {}, {}
+		A.v = v
+		if stop < total then A.at = stop + 1 return true end
+		A.stage, A.at, A.exits, A.seen, A.v = "exits", 1, {}, {}, nil
 		return true
 	end
 	if A.stage == "exits" then
