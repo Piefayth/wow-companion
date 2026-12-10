@@ -85,7 +85,7 @@ for hz in (30,60,144):
     got=wrap(draw(math.radians(-179),0,dt))
     assert abs(wrap(math.radians(-179)-got))<math.radians(2)
     L.globals().replan()
-print("PASS: shortest arc, half-turn <=0.5s, immediate facing, the way's last point held while none is in sight, no stale hand across floor loss/replan/re-aim.")
+print("PASS: shortest arc, half-turn <=0.5s, immediate facing, the way's last bearing held while none is in sight, no stale hand across floor loss/replan/re-aim.")
 L.execute("""
 trip()
 local a;for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
