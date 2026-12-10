@@ -421,6 +421,8 @@ Style.SEAM, Style.DEEPER = 3, 0.8
 -- Bands that are a well's own ground run edge to edge, their words in by their own (the chat's
 -- turns, Settings' sections).
 Style.PANEL_PAD = 8
+-- A split page's primary column share (ToolPage's list, the Chat tab's transcript beside a side panel).
+Style.SPLIT = 0.55
 -- The window's header band, the slate band inside its rim's top on every tab (Window.lua: a page's
 -- p.host.head): HEAD_H tall; a page's header starts HEAD_PAD in from its left end, on the line a
 -- list's words start on (a well's PANEL_PAD and a row's own 12; the chat's words too), its state

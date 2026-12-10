@@ -15,6 +15,9 @@ Background.lua
 Style.lua
 Nav.lua
 Chart.lua
+Lines.lua
+MapView.lua
+LiveValue.lua
 ToolPage.lua
 ToolMouse.lua
 Typing.lua

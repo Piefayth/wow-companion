@@ -412,7 +412,8 @@ def test_static_invariants():
     typing = open(os.path.join(CORE, "Typing.lua"), encoding="utf-8").read()
     assert 'not t.cell or t.cell:IsVisible()' in typing
     tp = open(os.path.join(CORE, "ToolPage.lua"), encoding="utf-8").read()
-    assert 'WC.ChildFrame("Frame", parent, true)' in tp
+    lines_src = open(os.path.join(CORE, "Lines.lua"), encoding="utf-8").read()
+    assert 'WC.ChildFrame("Frame", parent, true)' in lines_src
     assert 'tool:LetGo(nil)' in tp
     # Action 10: ToolMouse's coin cells use WC.ChildFrame on UIParent (no raw CreateFrame("EditBox", nil, c))
     cm = open(os.path.join(CORE, "ToolMouse.lua"), encoding="utf-8").read()

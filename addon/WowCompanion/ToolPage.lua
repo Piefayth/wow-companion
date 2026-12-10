@@ -14,9 +14,8 @@ local gatePress = WC.Press -- Core's gate, taken at load (Engine.lua)
 local PROGRESS = 18 -- the bar's height, in the header band at its right end
 local PROGRESS_W = 240 -- its width there
 local PAD, END = S.HEAD_PAD, S.HEAD_END -- the header's title from the band's left end, its state from the right
-local SPLIT = 0.55 -- the rows' share of a split page
+local SPLIT = S.SPLIT -- the rows' share of a split page
 local CHART_LEAST = 110 -- the least a panel's chart is worth drawing at
-local LINE_PITCH = 24 -- a panel's line and the room under it
 local TIP_GAP = 24 -- a row's item tooltip from the header band's right end: clear of the window's border
 local ITEM_GAP = 12 -- the panel's item block under its lines
 local tools = {}
@@ -53,47 +52,6 @@ local held = S.Held -- a hold held its time, what it acts on ready
 -- seconds cross is held for a press that spends or undoes at the house: a buy, an errand's buy, a
 -- cancel (the player: the cancel 2026-12-05, every buy 2026-12-06: never a tap)
 WC.HOLD = 0.8
-
--- a line of the reason: its words at the left, its value in a column, a lit wash; a ladder's line
--- (count): its price, its count in a column of its own, then its bar on a track of its own
-local COL_GAP, TABLE_PAD = 18, 8 -- a table's columns apart; its words in from its container's edge
--- A table with columns has more air than a panel's plain lines (at their pitch its rows read
--- "a little cramped", the player's first look, 2026-12-06): TABLE_AIR over and under a row's words
--- (its band that tall), and TABLE_GAP of room over a line with a rule (a header after the first, a
--- total), the rule in the middle of it.
-local TABLE_AIR, TABLE_GAP = 5, 10
-local TABLE_PITCH = 16 + 2 * TABLE_AIR + 2
-local function lineParts(parent)
-	local f = { left = S.Font(parent, S.FONT.row), right = S.Font(parent, S.FONT.row) }
-	f.left:SetJustifyH("LEFT")
-	f.right:SetJustifyH("RIGHT")
-	f.bar = parent:CreateTexture(nil, "BACKGROUND", nil, 3)
-	f.bar:SetColorTexture(1, 1, 1, 1)
-	f.wash = parent:CreateTexture(nil, "BACKGROUND", nil, 2)
-	f.wash:SetColorTexture(1, 1, 1, 1)
-	f.stripe = S.Band(parent)
-	f.sum = S.Font(parent, S.FONT.row)
-	f.sum:SetJustifyH("RIGHT")
-	f.cells = {} -- a table line's cells, made as a table asks for them
-	f.rule = S.Hairline(parent, "BACKGROUND", 2)
-	f.rule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.3)
-	f.mark = parent:CreateTexture(nil, "ARTWORK")
-	f.mark:SetColorTexture(1, 1, 1, 1)
-	f.mark:SetWidth(2)
-	f.icon = parent:CreateTexture(nil, "ARTWORK")
-	f.owner = parent
-	f.vine = WC.ChildFrame("Frame", parent, true)
-	f.vine:SetHeight(16)
-	S.VineLine(f.vine, "Thin", false, true, true)
-	return f
-end
-local LINE_PARTS = { "left", "right", "sum", "bar", "wash", "stripe", "mark", "vine", "rule" }
-local function hideLine(f)
-	if f.pick then f.pick:Hide() end
-	for _, k in ipairs(LINE_PARTS) do f[k]:Hide() end
-	for _, c in pairs(f.cells) do c:Hide() end -- a line makes only the cells it has: the list has gaps
-	S.Icon(f.owner, f.icon)
-end
 
 function WC.ToolPage(p, home, name, messages, events)
 	local tool = { nav = WC.Nav.New(home), name = name, items = {}, PressOf = pressOf, CantOf = cantOf, IsDim = noStop }
@@ -240,27 +198,18 @@ function WC.ToolPage(p, home, name, messages, events)
 	tool.body, tool.detail, tool.divider = body, detail, divider
 	tool.page = { scroll = scroll, content = content, detail = detail, rows = rows }
 
-	-- the picture column: an optional chart on top, then lines
+	-- the picture column: an optional chart on top, then lines (Core's WC.Lines)
 	tool.chart = WC.Chart(detail)
 	tool.chart:SetPoint("TOPLEFT", 0, 0)
 	tool.chart:SetPoint("TOPRIGHT")
 	tool.chart:Hide()
-	local pool = {} -- the picture column's lines
+	local linesView = WC.Lines(detail)
+	tool.linesView = linesView
 	function tool:ShowChart(on) self.chart:SetShown(on and true or false) end
-	local probe = S.Font(detail, S.FONT.row)
-	local probeSmall = S.Font(detail, S.FONT.caption)
-	probeSmall:Hide()
-	local function wideSmall(text)
-		probeSmall:SetText(text or "")
-		return probeSmall:GetStringWidth()
+	local function layLines(self, list)
+		local y = self.linesTop or (self.chart:IsShown() and -(self.chart:GetHeight() + 12) or 0)
+		return linesView:Lay(list, self.detailWidth, y)
 	end
-	local tableBoxes = {} -- a table's containers, one a run
-	probe:Hide()
-	local function wide(text)
-		probe:SetText(text or "")
-		return probe:GetStringWidth()
-	end
-	local layLines
 	-- The panel's item (the row's lit, else the place's own: its tip), Core's block in an
 	-- area of its own under the lines. The panel's parts by what they measure, in this order: its
 	-- lines keep their room, then the chart its least; the item has what they leave, whole where
@@ -317,11 +266,11 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 	-- how many lines the panel holds at a line's pitch (a place cuts what matters least to fit:
 	-- Sell's ladder its far rungs, so what the post pays never falls off the panel)
-	function tool:LinesFit() return math.floor(detail:GetHeight() / LINE_PITCH) end
+	function tool:LinesFit() return math.floor(detail:GetHeight() / linesView.LINE_PITCH) end
 	-- the same for a table's rows, what a ruled line's room costs of one, and what a line with a
 	-- picture is of one (its picture is taller than its words)
 	function tool:TableFit()
-		return detail:GetHeight() / TABLE_PITCH, TABLE_GAP / TABLE_PITCH, (20 + 2 * TABLE_AIR + 2) / TABLE_PITCH
+		return detail:GetHeight() / linesView.TABLE_PITCH, linesView.TABLE_GAP / linesView.TABLE_PITCH, (20 + 2 * linesView.TABLE_AIR + 2) / linesView.TABLE_PITCH
 	end
 	-- how many labels (heads, each with its value, no line under any) the panel holds one under
 	-- another: a label is 16 high, the next 32 under its top
@@ -358,263 +307,6 @@ function WC.ToolPage(p, home, name, messages, events)
 			foot = foot - spare
 		end
 		layItem(self, foot, high)
-	end
-	function layLines(self, list)
-		local parent, x0 = detail, 0
-		-- the lines hang from the pane's edges (its chart's)
-		local width = tool.detailWidth
-		local y = self.linesTop or (self.chart:IsShown() and -(self.chart:GetHeight() + 12) or 0)
-		local block = width
-		-- a ladder's columns: the widest price, the widest count
-		local priceW, countW = 0, 0
-		for _, l in ipairs(list) do
-			if l.count then priceW, countW = math.max(priceW, wide(l.text)), math.max(countW, wide(l.count)) end
-		end
-		local countEnd = x0 + 10 + priceW + 16 + countW
-		-- a table (list.cols): each column as wide as its widest cell or its title, set from the
-		-- block's right; a line's words take what is left of them
-		-- A table (striped, or with columns) stands in a container, as a list's rows do (Style.lua's
-		-- rule for lists and tables), its words in from the frame, its bands inside it.
-		local cols = list.cols
-		local tabled = cols ~= nil or list.striped == true
-		local pad = tabled and TABLE_PAD or 0
-		-- each column as wide as its widest cell or its title, its figures on its right edge: a
-		-- column of the left side (units) set from the table's left, the others (money) from its
-		-- right, so the two kinds of figure stand apart with the room between them
-		local colEnd, nameEnd, wides = {}, nil, {}
-		if cols then
-			for j, c in ipairs(cols) do
-				local w = wideSmall(c.title)
-				for _, l in ipairs(list) do
-					local said = l.cells and l.cells[j]
-					if said then w = math.max(w, wide(type(said) == "table" and said[1] or said)) end
-					-- a label's own titles for the lines under it (two tables in one panel)
-					if type(l.cols) == "table" and l.cols[j] then w = math.max(w, wideSmall(l.cols[j])) end
-				end
-				wides[j] = w
-			end
-			local x = x0 + pad
-			for j, c in ipairs(cols) do
-				if c.side == "left" then
-					colEnd[j] = x + wides[j]
-					x = colEnd[j] + COL_GAP
-				end
-			end
-			x = x0 + block - pad
-			for j = #cols, 1, -1 do
-				if cols[j].side ~= "left" then
-					colEnd[j] = x
-					x = x - wides[j] - COL_GAP
-				end
-			end
-			nameEnd = x -- where a line's own words end when it has cells beside them
-		end
-		local function cell(f, j, said, y, c, small)
-			local fs = f.cells[j]
-			if not fs then
-				fs = S.Font(parent, S.FONT.row)
-				f.cells[j] = fs
-			end
-			fs:SetFontObject(small and S.FONT.caption or S.FONT.row)
-			fs:ClearAllPoints()
-			-- figures on their column's right edge; a column of words (align "left") on its left
-			local left = cols[j].align == "left"
-			fs:SetJustifyH(left and "LEFT" or "RIGHT")
-			fs:SetPoint(left and "TOPLEFT" or "TOPRIGHT", parent, "TOPLEFT", left and colEnd[j] - wides[j] or colEnd[j],
-				y - (small and S.Baseline(S.SIZE.row, S.SIZE.caption) or 0))
-			fs:SetText(said)
-			fs:SetTextColor(c[1], c[2], c[3], c[4] or 1)
-			fs:Show()
-		end
-		local boxes, boxTop = 0, nil
-		local function closeBox(bottom)
-			if not boxTop then return end
-			boxes = boxes + 1
-			tableBoxes[boxes] = tableBoxes[boxes] or S.Container(parent)
-			tableBoxes[boxes]:Set(x0, boxTop, block, boxTop - bottom)
-			boxTop = nil
-		end
-		local nth = 0 -- the line's group's place in its run, for a striped table
-		for i, l in ipairs(list) do
-			local f = pool[i]
-			if not f then
-				f = lineParts(parent)
-				pool[i] = f
-			end
-			hideLine(f)
-			local kind = l.kind
-			local h
-			if kind == "head" then
-				nth = 0
-				if boxTop then
-					closeBox(y + 2)
-					y = y - 6
-				end
-				-- a run's label: small gold capitals on a thin vine; the first level with the rows' first
-				if i > 1 then y = y - 8 end
-				f.left:SetFontObject(S.FONT.caps)
-				f.left:ClearAllPoints()
-				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y)
-				f.left:SetWidth(0)
-				f.left:SetText(l.text or "")
-				f.left:SetTextColor(S.GOLD[1], S.GOLD[2], S.GOLD[3])
-				f.left:Show()
-				-- a head's own value (an age) small at its right end, the vine between
-				local said = l.value or ""
-				f.right:SetFontObject(S.FONT.caption)
-				f.right:ClearAllPoints()
-				f.right:SetText(said)
-				f.right:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
-				f.right:SetShown(said ~= "")
-				-- beside its label with a vine between; where the pane has no room for that, under it
-				-- (at Small "ON THE HOUSE" ran into its age)
-				local under = said ~= "" and f.left:GetStringWidth() + f.right:GetStringWidth() + 40 > width
-				f.right:SetPoint("RIGHT", parent, "TOPLEFT", x0 + width, y - 8 - (under and 18 or 0))
-				f.vine:ClearAllPoints()
-				f.vine:SetPoint("LEFT", f.left, "RIGHT", 8, 0)
-				f.vine:SetPoint("RIGHT", parent, "LEFT", (said ~= "" and not under) and (x0 + width - f.right:GetStringWidth() - 8) or (x0 + width), 0)
-				f.vine:Show()
-				h = under and 34 or 16
-				-- a table's label is followed by a line naming its columns, each title over its figures
-				if cols and l.cols then
-					for j, c in ipairs(cols) do cell(f, j, type(l.cols) == "table" and (l.cols[j] or "") or c.title, y - 20, S.CAPTION, true) end
-					h = h + 20
-				end
-				if tabled then h = h + 6 end
-			else
-				-- a panel's heading ("title") is the Body face in gold: Title is the band's alone
-				local font = kind == "dim" and S.FONT.caption or S.FONT.row
-				f.left:SetFontObject(font)
-				local lead = x0 + pad + (l.count and 10 or 0)
-				local air = cols and TABLE_AIR or 3
-				local ruled = l.rule or (cols and kind == "title")
-				if ruled then y = y - TABLE_GAP end
-				if tabled and not boxTop then boxTop = y + air + 3 end
-				if l.icon then
-					f.icon:ClearAllPoints()
-					f.icon:SetPoint("CENTER", parent, "TOPLEFT", lead + 9, y - 9)
-					S.Icon(parent, f.icon, l.icon, false, 18)
-					lead = lead + 24
-				end
-				f.right:SetFontObject(S.FONT.row)
-				f.right:ClearAllPoints()
-				f.right:SetPoint("TOPRIGHT", parent, "TOPLEFT", l.count and countEnd or (x0 + block - pad), y)
-				-- a counted line's own value past its columns, at the block's right
-				if l.count and l.value then
-					f.sum:ClearAllPoints()
-					f.sum:SetPoint("TOPRIGHT", parent, "TOPLEFT", x0 + block, y)
-					f.sum:SetText(l.value)
-					f.sum:Show()
-				end
-				f.right:SetText(l.count or l.value or "")
-				local rw = l.count and (x0 + block - lead - priceW - 2)
-					or (l.value and l.value ~= "") and (f.right:GetStringWidth() + 14) or 0
-				f.left:ClearAllPoints()
-				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
-				f.left:SetWidth(math.max(40, (l.cells and (l.text or "") ~= "") and (nameEnd - lead)
-					or ((rw > 0 and block or width) - (lead - x0) - rw - pad)))
-				-- a table's line is one line (a name wrapped beside its columns put every value after
-				-- it on the wrong row) unless it asks to wrap (`wrap`: a mail's subject, its letter);
-				-- every line elsewhere wraps
-				local wraps = l.wrap ~= false and (not cols or l.wrap == true)
-				f.left:SetWordWrap(wraps)
-				f.left:SetMaxLines(wraps and 0 or 1)
-				f.left:SetText(l.text or "")
-				local c = kind == "bad" and { 1, 0.5, 0.42 } or kind == "good" and { 0.55, 0.92, 0.55 }
-					or kind == "title" and S.GOLD or nil
-				local v = (kind == "bad" or kind == "good") and c or S.PARCHMENT
-				f.right:SetTextColor(v[1], v[2], v[3])
-				f.sum:SetTextColor(v[1], v[2], v[3])
-				if c then f.left:SetTextColor(c[1], c[2], c[3])
-				elseif kind == "dim" then f.left:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
-				else f.left:SetTextColor(S.PARCHMENT[1], S.PARCHMENT[2], S.PARCHMENT[3]) end
-				f.left:Show()
-				f.right:SetShown(rw > 0)
-				-- a table line's cells: a column's figures in the row face, quieter where the column
-				-- is `dim`; a cell given as { words, colour } in its own colour
-				if l.cells then
-					for j, c in ipairs(cols) do
-						local said = l.cells[j]
-						if type(said) == "table" then cell(f, j, said[1], y, said[2])
-						elseif said then cell(f, j, said, y, c.dim and S.CAPTION or S.PARCHMENT) end
-					end
-				end
-				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())
-				local top, bottom = y + air, y - h - air
-				if l.pick and WC.Mouse() then
-					if not f.pick then
-						local b = WC.ChildFrame("Button", parent, true)
-						WC.MarkIgnored(b)
-						S.RowHover(b)
-						b:SetScript("OnMouseDown", function(self, button)
-							self.down = button == "LeftButton" and self.key
-						end)
-						b:SetScript("OnLeave", function(self) self.down = nil end)
-						b:SetScript("OnClick", function(self, button)
-							if button == "LeftButton" and self.down == self.key and WC.Mouse() then self.run() end
-							self.down = nil
-						end)
-						f.pick = b
-					end
-					local b = f.pick
-					b.key, b.run = l.pick.key, l.pick.run
-					b:ClearAllPoints()
-					b:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
-					b:SetSize(block, top - bottom)
-					b:Show()
-				end
-				-- a striped table's every other line is banded inside the container's frame; a line
-				-- may say for itself (its `band`: a table whose rows stand under headers of their
-				-- own bands each header's rows afresh); a total never: a rule over it, as over a
-				-- line that asks one (`rule`: a header after the table's first)
-				if kind ~= "title" then nth = nth + 1 end
-				local banded = l.band
-				if banded == nil then banded = list.striped == true and nth % 2 == 0 end
-				if banded and kind ~= "title" then
-					local hair = S.Snap(parent, S.HAIR)
-					f.stripe:ClearAllPoints()
-					f.stripe:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + hair, top)
-					f.stripe:SetSize(block - 2 * hair, top - bottom)
-					f.stripe:Show()
-				end
-				if ruled then
-					f.rule:ClearAllPoints()
-					f.rule:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + pad, top + TABLE_GAP / 2)
-					f.rule:SetWidth(block - 2 * pad)
-					f.rule:Fit()
-					f.rule:Show()
-				end
-				if l.bar then
-					f.bar:ClearAllPoints()
-					f.bar:SetPoint("TOPLEFT", parent, "TOPLEFT", countEnd + 12, top - 3)
-					f.bar:SetSize(math.max(2, (x0 + block - countEnd - 12) * math.min(1, l.bar)), top - bottom - 6)
-					f.bar:SetVertexColor(S.VOLUME[1], S.VOLUME[2], S.VOLUME[3], 0.28)
-					f.bar:Show()
-				end
-				if l.lit then
-					f.wash:ClearAllPoints()
-					f.wash:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
-					f.wash:SetSize(block, top - bottom)
-					f.wash:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.16)
-					f.wash:Show()
-					f.left:SetTextColor(S.GOLD[1], S.GOLD[2], S.GOLD[3])
-				end
-				if l.mark then
-					f.mark:ClearAllPoints()
-					f.mark:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
-					f.mark:SetHeight(top - bottom)
-					f.mark:SetVertexColor(l.mark[1], l.mark[2], l.mark[3], 1)
-					f.mark:Show()
-				end
-			end
-			y = y - h - (kind == "title" and 12 or (cols and kind ~= "head") and (2 * TABLE_AIR + 2) or LINE_PITCH - 16)
-		end
-		closeBox(y + 2)
-		for j = boxes + 1, #tableBoxes do tableBoxes[j]:Hide() end
-		-- the lines the last lay used past this one's, hidden (the rest are already)
-		for i = #list + 1, pool.used or #pool do hideLine(pool[i]) end
-		pool.used = #list
-		return y
 	end
 
 	-- Selection only updates the pane. The row's kind determines what its release can do.
