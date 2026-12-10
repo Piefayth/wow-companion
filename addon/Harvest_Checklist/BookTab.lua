@@ -2884,13 +2884,17 @@ local function build(p)
 		if WC.Mouse() and kind ~= "map" and kind ~= "chart" and W-LW-S.SEAM-12 < 70 then LW=W end
 		local beside = LW < W
 		UI.homeRoom = beside
+		-- the columns' tops: the body's, or with no chips over them up to where the window lets a page's
+		-- panels reach (Style.PanelReach: the header's rule in the band's looks), past the body's 2
+		local reach = S.PanelReach()
+		local top = (UI.chipBar:IsShown() or reach == 0) and 0 or reach + 2
 		UI.light:SetShown(beside)
 		UI.preview:SetShown(beside)
 		UI.dark:ClearAllPoints()
-		UI.dark:SetPoint("TOPLEFT", -S.BLEED_X, 0)
+		UI.dark:SetPoint("TOPLEFT", -S.BLEED_X, top)
 		UI.dark:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW + (beside and 0 or S.BLEED_X), -S.BLEED_Y)
 		UI.light:ClearAllPoints()
-		UI.light:SetPoint("TOPLEFT", LW + S.SEAM, 0)
+		UI.light:SetPoint("TOPLEFT", LW + S.SEAM, top)
 		UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
 		UI.scroll:ClearAllPoints()
 		UI.scroll:SetPoint("TOPLEFT", 4, -4)
@@ -2918,7 +2922,7 @@ local function build(p)
 			UI.light:Show()
 			UI.preview:Show()
 			UI.light:ClearAllPoints()
-			UI.light:SetPoint("TOPLEFT", -S.BLEED_X, 0)
+			UI.light:SetPoint("TOPLEFT", -S.BLEED_X, top)
 			UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
 			UI.preview:ClearAllPoints()
 			UI.preview:SetPoint("TOPLEFT", 4, -4)
@@ -2929,7 +2933,7 @@ local function build(p)
 		if nav:Top().place.kind == "map" then
 			-- the Map: the light stone across the page, the map over it, a two-line band at its foot
 			UI.light:ClearAllPoints()
-			UI.light:SetPoint("TOPLEFT", -S.BLEED_X, 0)
+			UI.light:SetPoint("TOPLEFT", -S.BLEED_X, top)
 			UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
 			UI.preview:ClearAllPoints()
 			UI.preview:SetPoint("TOPLEFT", 4, -4)
@@ -3211,6 +3215,7 @@ do
 	local function again() if p:IsVisible() then bs.listDirty = true end end
 	local bus = WC.Module("Compendium")
 	bus:On("INPUT_MODE", function() if p:IsVisible() then MP.stop(UI.mini); UI.lay(); draw() end end)
+	bus:On("FRAME_LOOK", function() if UI.lay then UI.lay() end end)
 	for _, msg in ipairs({ "MARKET_SCAN", "AH_BOUGHT", "AUCTION_POSTED" }) do bus:On(msg, again) end
 	local changes = CreateFrame("Frame")
 	changes:RegisterEvent("AUCTION_HOUSE_SHOW")

@@ -430,7 +430,8 @@ local SHADE = 12
 -- nesting"): 1 the page well as built; 2 no well, the header band's slate round the page, its panels
 -- directly inside; 3 that, the panels flat. The window (Window.lua) lays its page by the number; here
 -- every page's relief (its wells' shadows, rims and casts) registers as it is made and is shown by the
--- look at once (alpha: a page shows and hides its wells itself), gone in 3.
+-- look at once (alpha: a page shows and hides its wells itself), gone in 3. A change is FRAME_LOOK on
+-- the bus, for a page that lays its panels by Style.PanelReach.
 Style.FRAME_LOOKS = { "As now", "Band", "Band, flat" }
 local frameLook, reliefs = 1, {} -- reliefs: { texture, its alpha when shown }
 local function lookAlpha(r)
@@ -445,7 +446,12 @@ function Style.FrameLook() return frameLook end
 function Style.SetFrameLook(n)
 	frameLook = Style.FRAME_LOOKS[n] and n or 1
 	for _, r in ipairs(reliefs) do lookAlpha(r) end
+	WC.Send("FRAME_LOOK", frameLook)
 end
+-- how far over a page's top its panels reach where nothing of the page stands over them: as built,
+-- none (the well's floor shows over them); in the band's looks, up to the header's rule (the page
+-- stands BLEED_Y under it), so no strip of the page's rock is left there
+function Style.PanelReach() return frameLook == 1 and 0 or Style.BLEED_Y end
 -- the rock under a page's wells, out to its well's floor
 function Style.PageRock(page)
 	local rock = page:CreateTexture(nil, "BACKGROUND", nil, -2)

@@ -639,8 +639,9 @@ end
 -- 2 and 3 nothing stands between the window's band and the page's panels. The page well's own parts
 -- (its wall, its backing, its stone, its top shadow) are drawn in 1 alone; in 2 and 3 its area starts
 -- on the header's rule and ends on the band (the sides GAP in from the rim, the foot the legend's
--- strip), and the page stands its grounds' bleed inside it (flush at the top, the well clipping), so its
--- panels fill the area edge to edge; the band's slate (the header's own art) is round it, and only then.
+-- strip), and the page stands its grounds' bleed inside it, so its panels fill the area edge to edge,
+-- never clipped (SetClipsChildren on the well hid every page in game, 2026-12-09); the band's slate
+-- (the header's own art) is round it, and only then.
 do
 	local row
 	for _, r in ipairs(SETTINGS_ROWS) do if r.label == "Page frame" then row = r end end
@@ -686,7 +687,7 @@ do
 			assert(band == 5, ("%s: the band round the page shows %d of its 5 pieces"):format(name, band))
 			assert(wx == RIM + GAP and wy == -RULE_FOOT and bx == -(RIM + GAP) and by == RIM + FOOT,
 				("%s: the page's area is not the band's inside (%s, %s to %s, %s)"):format(name, wx, wy, bx, by))
-			assert(px == WC.Style.BLEED_X and py == 0 and qx == -WC.Style.BLEED_X and qy == WC.Style.BLEED_Y and well.clips,
+			assert(px == WC.Style.BLEED_X and py == -WC.Style.BLEED_Y and qx == -WC.Style.BLEED_X and qy == WC.Style.BLEED_Y and not well.clips,
 				("%s: the page's panels do not reach the band (%s, %s to %s, %s)"):format(name, px, py, qx, qy))
 		end
 	end
