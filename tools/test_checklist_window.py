@@ -323,7 +323,7 @@ local function check(where, press)
 			local litRows = 0
 			for _, b in ipairs(shown()) do if b.lit.shown then litRows = litRows + 1 end end
 			if litRows ~= 1 then problem("%s: %d rows lit", where, litRows) end
-			-- each row its own identity (luagame.ROWS)
+			-- each row its own identity (luagame.rows)
 			local twice = ROWS_ONE(UI.items, where)
 			if twice then problem("%s", twice) end
 			local w = want(under())

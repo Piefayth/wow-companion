@@ -708,7 +708,7 @@ DRAWING = false
 return "ok"
 """
 
-# every list the panel draws, held as each is laid and viewed (luagame.ROWS): its rows each their own
+# every list the panel draws, held as each is laid and viewed (luagame.rows): its rows each their own
 # identity, one of them lit
 EVERY_LIST = r"""
 ROW_PROBLEMS = {}

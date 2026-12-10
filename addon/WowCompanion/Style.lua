@@ -2851,11 +2851,11 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		row:SetChosen(false)
 		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 		local function forget(b)
-			b.downPage, b.downKey, b.downTerms, b.downButton = nil, nil, nil, nil
+			b.downPage, b.downIdent, b.downTerms, b.downButton = nil, nil, nil, nil
 		end
 		row:SetScript("OnMouseDown", function(b, button)
 			if list.clickContext and WC.Mouse() and b.entry and not b.inert then
-				b.downPage, b.downKey = list.clickContext(), b.entry.ident
+				b.downPage, b.downIdent = list.clickContext(), b.entry.ident
 				b.downTerms, b.downButton = b.entry.mouseToken, button
 			else forget(b) end
 		end)
@@ -2870,7 +2870,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				return
 			end
 			if list.clickContext and WC.Mouse() then
-				local same = b.downPage == list.clickContext() and b.downKey == item.ident
+				local same = b.downPage == list.clickContext() and b.downIdent == item.ident
 					and b.downTerms == item.mouseToken and b.downButton == button
 				forget(b)
 				if not same then return end

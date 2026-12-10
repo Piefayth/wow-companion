@@ -11,7 +11,7 @@ button, and whatever the legend promises for cross, cross does: the row's press 
 its macro is the one set), or its door goes in. A door or a form it opens is walked too, then left
 by circle. A walk on a page whose focus a stand-in fakes proves nothing: the page sits in the
 window's well, the window has the controller's focus (luagame.focus_lua). Every list drawn on the
-way holds each row its own identity and one row lit (luagame.ROWS).
+way holds each row its own identity and one row lit (luagame.rows).
 """
 import os
 
@@ -78,7 +78,7 @@ function CROSS_WALK(tool, page, name, misses, settle)
 		draw(self, ...)
 		hear(self.items)
 		hear(self.fields)
-		-- every list drawn: its rows each their own identity, one of them lit (luagame.ROWS)
+		-- every list drawn: its rows each their own identity, one of them lit (luagame.rows)
 		local where = name .. " > " .. tostring(self:Top().title)
 		for _, bad in ipairs({ ROWS_LIST(self.list, where) or false, self.hasForm and ROWS_LIST(self.formList, where .. "'s form") or false }) do
 			if bad and not said[bad] then
