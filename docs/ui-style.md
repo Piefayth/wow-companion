@@ -343,3 +343,27 @@ failed. Do not repeat these.
 - They extracted real parts (the details' lines, the stop map) and moved the pages onto them,
   deleting the old code.
 - Each conversation's panel was restored after a reload.
+
+## 13. Comparisons and agent panels (the panel challenge, 2026-12-10)
+
+An agent chooses what a panel shows; our parts decide how it looks. Every panel the player liked
+was built from the Compendium's parts, and every one he rejected ("LMFAO omg that's awful") was
+agent-written strings in fact rows: values joined with pipes, sentences breaking mid-word, every
+alt listed with zeros.
+
+- **No free words as values.** A fact is a thing (an address, drawn as its page's door with its
+  icon) or a typed value: a count, money, a percent, a date, a change (before and after, drawn
+  green or red), or none known. Labels are a few words. Explanations belong in the chat answer.
+- **Gear compares as the game compares it**: each piece its own item tooltip (`Style.ItemTip`,
+  two side by side in `WC.Lines`' tips line), what is worn beside what replaces it, and under them
+  the game's own stat changes (`C_TooltipComparison.GetItemComparisonDelta`). Never a table of
+  stats re-typed from tooltips.
+- **Weights are shown with where they came from**: each piece's weighted score, the change, then
+  the weights themselves and their source. Never a score alone.
+- **Other things compare as a table of what our records say of each** (level, kills, loot windows,
+  place, price): a column no thing has a value for is left out; each thing is also a door.
+- **Holdings are one line**: the places that hold some, each with when it was read, and the
+  places never read named. Never a row of zeros.
+- **Market values carry their house and read time**, and the house's evidence is one block
+  (`market.lines`) wherever it is shown: what left the house is never called sold.
+- The font has no arrow glyph: say "to".

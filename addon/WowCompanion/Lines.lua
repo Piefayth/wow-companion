@@ -13,7 +13,6 @@ local S = WC.Style
 
 local LINE_PITCH = 24
 local COL_GAP, TABLE_PAD = 18, 8
-local HEAD_ICON, HEAD_ICON_GAP = 16, 4
 local TABLE_AIR, TABLE_GAP = 5, 10
 local TABLE_PITCH = 16 + 2 * TABLE_AIR + 2
 local BAR_H, BAR_GAP = 10, 6
@@ -32,7 +31,6 @@ local function makeParts(parent)
 	f.sum = S.Font(parent, S.FONT.row)
 	f.sum:SetJustifyH("RIGHT")
 	f.cells = {}
-	f.cellIcons = {}
 	f.rule = S.Hairline(parent, "BACKGROUND", 2)
 	f.rule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.3)
 	f.mark = parent:CreateTexture(nil, "ARTWORK")
@@ -54,7 +52,6 @@ local function hideParts(f)
 	if f.meter then f.meter:Hide() end
 	for _, k in ipairs(LINE_PARTS) do f[k]:Hide() end
 	for _, c in pairs(f.cells) do c:Hide() end
-	for _, ic in pairs(f.cellIcons) do S.Icon(f.owner, ic) end
 	S.Icon(f.owner, f.icon)
 end
 
@@ -151,56 +148,16 @@ function WC.Lines(parent)
 		local tabled = cols ~= nil or list.striped == true
 		local pad = tabled and TABLE_PAD or 0
 
-		local colEnd, nameEnd, wides, wrappedCols = {}, nil, {}, false
+		local colEnd, nameEnd, wides = {}, nil, {}
 		if cols then
-			local leftW = 0
-			for _, l in ipairs(list) do
-				if l.cells and (l.text or "") ~= "" then
-					leftW = math.max(leftW, wide(l.text) + (l.icon and 24 or 0))
-				end
-			end
-			local rightCols, leftSum, rightSum = {}, 0, 0
 			for j, c in ipairs(cols) do
-				local iconW = c.icon and (HEAD_ICON + HEAD_ICON_GAP) or 0
-				local w = wideSmall(c.title) + iconW
+				local w = wideSmall(c.title)
 				for _, l in ipairs(list) do
 					local said = l.cells and l.cells[j]
 					if said then w = math.max(w, wide(type(said) == "table" and said[1] or said)) end
-					if type(l.cols) == "table" and l.cols[j] then w = math.max(w, wideSmall(l.cols[j]) + iconW) end
+					if type(l.cols) == "table" and l.cols[j] then w = math.max(w, wideSmall(l.cols[j])) end
 				end
 				wides[j] = w
-				if c.side == "left" then leftSum = leftSum + w + COL_GAP
-				else rightCols[#rightCols + 1] = j; rightSum = rightSum + w end
-			end
-			local inner = math.max(1, block - 2 * pad - leftSum)
-			local gaps = (leftW > 0 and #rightCols or math.max(0, #rightCols - 1)) * COL_GAP
-			local needLeft = leftW > 0 and math.min(leftW, math.max(1, math.floor((inner - gaps) * 0.34))) or 0
-			local budget = inner - gaps - needLeft
-			if list.wrap and #rightCols > 0 and rightSum > budget and budget > 0 then
-				wrappedCols = true
-				local rem, open = budget, {}
-				for _, j in ipairs(rightCols) do open[j] = true end
-				local changed = true
-				while changed do
-					changed = false
-					local count = 0
-					for _ in pairs(open) do count = count + 1 end
-					if count == 0 then break end
-					local share = math.floor(rem / count)
-					for j in pairs(open) do
-						if wides[j] <= share then
-							rem = rem - wides[j]
-							open[j] = nil
-							changed = true
-						end
-					end
-				end
-				local count = 0
-				for _ in pairs(open) do count = count + 1 end
-				if count > 0 then
-					local share = math.max(1, math.floor(rem / count))
-					for j in pairs(open) do wides[j] = share end
-				end
 			end
 			local x = x0 + pad
 			for j, c in ipairs(cols) do
@@ -219,7 +176,7 @@ function WC.Lines(parent)
 			nameEnd = x
 		end
 
-		local function cell(f, j, said, cy, c, small, icon, atlas)
+		local function cell(f, j, said, cy, c, small)
 			local fs = f.cells[j]
 			if not fs then
 				fs = S.Font(parent, S.FONT.row)
@@ -228,37 +185,12 @@ function WC.Lines(parent)
 			fs:SetFontObject(small and S.FONT.caption or S.FONT.row)
 			fs:ClearAllPoints()
 			local left = cols[j].align == "left"
-			local colStart = colEnd[j] - wides[j]
-			local iconW = icon and (HEAD_ICON + HEAD_ICON_GAP) or 0
-			local textW = math.max(1, wides[j] - iconW)
 			fs:SetJustifyH(left and "LEFT" or "RIGHT")
-			fs:SetWidth(wrappedCols and textW or 0)
-			fs:SetWordWrap(wrappedCols)
-			fs:SetMaxLines(wrappedCols and 0 or 1)
-			local textY = cy - (small and S.Baseline(S.SIZE.row, S.SIZE.caption) or 0)
-			if left then
-				fs:SetPoint("TOPLEFT", parent, "TOPLEFT", colStart + iconW, textY)
-			else
-				fs:SetPoint("TOPRIGHT", parent, "TOPLEFT", colEnd[j], textY)
-			end
+			fs:SetPoint(left and "TOPLEFT" or "TOPRIGHT", parent, "TOPLEFT", left and colEnd[j] - wides[j] or colEnd[j],
+				cy - (small and S.Baseline(S.SIZE.row, S.SIZE.caption) or 0))
 			fs:SetText(said)
 			fs:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 			fs:Show()
-			local ch = math.ceil(fs:GetStringHeight())
-			if icon then
-				local ic = f.cellIcons[j]
-				if not ic then
-					ic = parent:CreateTexture(nil, "ARTWORK")
-					f.cellIcons[j] = ic
-				end
-				ic:ClearAllPoints()
-				local ix = left and (colStart + HEAD_ICON / 2)
-					or (colEnd[j] - math.min(textW, fs:GetStringWidth()) - HEAD_ICON_GAP - HEAD_ICON / 2)
-				ic:SetPoint("CENTER", parent, "TOPLEFT", ix, cy - HEAD_ICON / 2)
-				S.Icon(parent, ic, icon, atlas or false, HEAD_ICON)
-				ch = math.max(ch, HEAD_ICON)
-			end
-			return ch
 		end
 
 		local boxCount, boxTop = 0, nil
@@ -320,12 +252,10 @@ function WC.Lines(parent)
 				f.vine:Show()
 				h = under and 34 or 16
 				if cols and l.cols then
-					local headH = 0
 					for j, c in ipairs(cols) do
-						local title = type(l.cols) == "table" and (l.cols[j] or "") or c.title
-						headH = math.max(headH, cell(f, j, title, y - 20, S.CAPTION, true, c.icon, c.atlas))
+						cell(f, j, type(l.cols) == "table" and (l.cols[j] or "") or c.title, y - 20, S.CAPTION, true)
 					end
-					h = h + 4 + math.max(16, headH)
+					h = h + 20
 				end
 				if tabled then h = h + 6 end
 			else
@@ -361,7 +291,7 @@ function WC.Lines(parent)
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
 				f.left:SetWidth(math.max(1, (l.cells and (l.text or "") ~= "") and (nameEnd - lead)
 					or (stacked and room or room - rw)))
-				local wraps = l.wrap ~= false and (not cols or l.wrap == true or (wrappedCols and l.cells ~= nil))
+				local wraps = l.wrap ~= false and (not cols or l.wrap == true)
 				f.left:SetWordWrap(wraps)
 				f.left:SetMaxLines(wraps and 0 or 1)
 				f.left:SetText(l.text or "")
@@ -375,18 +305,14 @@ function WC.Lines(parent)
 				else f.left:SetTextColor(S.PARCHMENT[1], S.PARCHMENT[2], S.PARCHMENT[3]) end
 				f.left:Show()
 				f.right:SetShown(rw > 0)
-				local cellH = 0
 				if l.cells then
 					for j, col in ipairs(cols) do
 						local said = l.cells[j]
-						if type(said) == "table" then cellH = math.max(cellH, cell(f, j, said[1], y, said[2]))
-						elseif said then
-							local cc = (kind == "bad" or kind == "good") and c or (kind == "dim" or col.dim) and S.CAPTION or S.PARCHMENT
-							cellH = math.max(cellH, cell(f, j, said, y, cc))
-						end
+						if type(said) == "table" then cell(f, j, said[1], y, said[2])
+						elseif said then cell(f, j, said, y, col.dim and S.CAPTION or S.PARCHMENT) end
 					end
 				end
-				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight(), cellH)
+				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())
 				if stacked then
 					f.right:ClearAllPoints()
 					f.right:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y - h)

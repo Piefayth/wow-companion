@@ -421,7 +421,7 @@ local function deltaOf(new, worn)
 	return out
 end
 
--- a piece's score under weights the agent gave ({ label, source, stats = { { stat, weight } } }, each
+-- a piece's score under weights the agent gave ({ source, addon, stats = { { stat, weight } } }, each
 -- stat a key of C_Item.GetItemStats): the sum of its stats times their weights, nil while the game has
 -- not sent the piece, false when it will not. Shown with the weights and where they came from, never a score alone.
 local function scoreOf(piece, weights)
@@ -442,8 +442,9 @@ local function scoreText(n)
 	if n == false then return "Not served" end
 	return n and ("%.1f"):format(n) or WC.ITEM_WAIT
 end
+local WEIGHTS_FROM = { profile = "your profile", reasoning = "the agent's reasoning" }
 local function addWeights(out, weights, rows)
-	local name = weights.label or "Weighted"
+	local name = "Weighted score"
 	for _, r in ipairs(rows) do
 		local a, b = r[1] and scoreOf(r[1], weights), r[2] and scoreOf(r[2], weights)
 		local value, kind
@@ -466,8 +467,8 @@ local function addWeights(out, weights, rows)
 		local stat = shown(_G[w.stat])
 		said[#said + 1] = ("%s %s"):format(type(stat) == "string" and stat or w.stat, ("%g"):format(w.weight))
 	end
-	out.lines[#out.lines + 1] = { text = (weights.source and ("Weights, from " .. weights.source) or "Weights") .. ": "
-		.. table.concat(said, ", "), kind = "dim" }
+	local from = weights.source == "addon" and (weights.addon or "an addon") or WEIGHTS_FROM[weights.source]
+	out.lines[#out.lines + 1] = { text = "Weights, from " .. from .. ": " .. table.concat(said, ", "), kind = "dim" }
 end
 
 local function addGearCompare(out, sec)
@@ -533,11 +534,6 @@ local COMPARE_COL = {
 	price = "AH", vendor = "Vendor", bags = "Bags", level = "Lvl", ilvl = "iLvl",
 	kills = "Kills", windows = "Windows", place = "Place", distance = "Away",
 }
-local COMPARE_ROW = {
-	price = "AH", vendor = "Vendor", bags = "Bags", level = "Level", ilvl = "Item level",
-	kills = "Kills", windows = "Loot windows", place = "Place", distance = "Distance",
-}
-
 local function compareData(rawAddr, idx, comp, mk)
 	local door = addressDoor(rawAddr, nil, nil, "cmp:" .. idx .. ":")
 	local addr = door.to or rawAddr
@@ -592,87 +588,44 @@ local function compareData(rawAddr, idx, comp, mk)
 	return { door = door, name = door.name, icon = door.icon, atlas = door.atlas, metrics = metrics }
 end
 
-local function addCompareRowsTable(out, heading, items, rows, metrics)
-	local cols = {}
-	for i, it in ipairs(items) do
-		cols[i] = { title = it.name, icon = it.icon, atlas = it.atlas, align = "left" }
-	end
-	normalizeRunIcons(cols, 1)
-	local tbl = { cols = cols, striped = true, wrap = true }
-	tbl[#tbl + 1] = { kind = "head", text = heading, cols = true }
-	for _, met in ipairs(metrics or {}) do
-		local cells, any = {}, false
-		for i, it in ipairs(items) do
-			local v = it.metrics[met]
-			if v ~= nil then any = true end
-			cells[i] = v or "—"
-		end
-		if any then tbl[#tbl + 1] = { text = COMPARE_ROW[met] or met, cells = cells } end
-	end
-	for _, r in ipairs(rows) do
-		local cells = {}
-		for i = 1, #items do
-			local v = r.values and r.values[i]
-			cells[i] = (type(v) == "string" and v ~= "") and v or "—"
-		end
-		tbl[#tbl + 1] = { text = r.key or "", cells = cells, kind = toneKind(r.tone) }
-	end
-	out.tableLines = out.tableLines or {}
-	out.tableLines[#out.tableLines + 1] = tbl
-end
-
 local function addCompare(out, sec)
 	local targets = sec.items or {}
 	if #targets == 0 then return end
+	if isGear(sec) then return addGearCompare(out, sec) end
 	local mk = cap("market")
 	local comp = cap("compendium")
-	local hasRows = sec.rows and #sec.rows > 0
-	if isGear(sec) then
-		addGearCompare(out, sec)
-		if hasRows then
-			local items = {}
-			for idx, rawAddr in ipairs(targets) do items[idx] = compareData(rawAddr, idx, comp, mk) end
-			addCompareRowsTable(out, sec.label and "DETAILS" or "COMPARE", items, sec.rows, sec.metrics)
-		end
-		return
-	end
 	local items = {}
 	for idx, rawAddr in ipairs(targets) do items[idx] = compareData(rawAddr, idx, comp, mk) end
-	local addedTable = false
-	if hasRows then
-		addCompareRowsTable(out, (sec.label or "COMPARE"):upper(), items, sec.rows, sec.metrics)
-		addedTable = true
-	else
-		local firstParsed = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targets[1])
-		local isNpc = firstParsed and (firstParsed.sub == "npc" or firstParsed.sub == "encounter")
-		local metrics = sec.metrics
-		if not metrics or #metrics == 0 then
-			metrics = isNpc and { "level", "kills", "windows", "place" } or { "price", "vendor", "bags" }
-		end
-		local kept = {}
-		for _, met in ipairs(metrics) do
-			for _, it in ipairs(items) do
-				if it.metrics[met] ~= nil then
-					kept[#kept + 1] = met
-					break
-				end
+	local firstParsed = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targets[1])
+	local isNpc = firstParsed and (firstParsed.sub == "npc" or firstParsed.sub == "encounter")
+	local metrics = sec.metrics
+	if not metrics or #metrics == 0 then
+		metrics = isNpc and { "level", "kills", "windows", "place" } or { "price", "vendor", "bags" }
+	end
+	-- a column the data fills for none of the things is left out
+	local kept = {}
+	for _, met in ipairs(metrics) do
+		for _, it in ipairs(items) do
+			if it.metrics[met] ~= nil then
+				kept[#kept + 1] = met
+				break
 			end
 		end
-		if #kept > 0 then
-			local cols = {}
-			for _, met in ipairs(kept) do cols[#cols + 1] = { title = COMPARE_COL[met] or met } end
-			local tbl = { cols = cols, striped = true, wrap = true }
-			tbl[#tbl + 1] = { kind = "head", text = (sec.label or "COMPARE"):upper(), cols = true }
-			for _, it in ipairs(items) do
-				local cells = {}
-				for j, met in ipairs(kept) do cells[j] = it.metrics[met] or "—" end
-				tbl[#tbl + 1] = { text = it.name, icon = it.icon, atlas = it.atlas, cells = cells }
-			end
-			normalizeRunIcons(tbl, 2)
-			out.tableLines = out.tableLines or {}
-			out.tableLines[#out.tableLines + 1] = tbl
-			addedTable = true
+	end
+	local addedTable = #kept > 0
+	if addedTable then
+		local cols = {}
+		for _, met in ipairs(kept) do cols[#cols + 1] = { title = COMPARE_COL[met] or met } end
+		local tbl = { cols = cols, striped = true }
+		tbl[#tbl + 1] = { kind = "head", text = (sec.label or "COMPARE"):upper(), cols = true }
+		for _, it in ipairs(items) do
+			local cells = {}
+			for j, met in ipairs(kept) do cells[j] = it.metrics[met] or "—" end
+			tbl[#tbl + 1] = { text = it.name, icon = it.icon, atlas = it.atlas, cells = cells }
 		end
+		normalizeRunIcons(tbl, 2)
+		out.tableLines = out.tableLines or {}
+		out.tableLines[#out.tableLines + 1] = tbl
 	end
 	local startIdx = #out.items + 1
 	for i, it in ipairs(items) do
@@ -818,8 +771,8 @@ local function addInventory(out, sec)
 	end
 	local value = #said > 0 and table.concat(said, ", ") or "None held"
 	if #unread > 0 then value = value .. " · never read: " .. table.concat(unread, ", ") end
-	out.lines[#out.lines + 1] = { text = sec.label or WC.ItemName(sec.item) or ("Item " .. sec.item), value = value,
-		icon = itemIcon(sec.item) }
+	if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
+	out.lines[#out.lines + 1] = { text = WC.ItemName(sec.item), value = value, icon = itemIcon(sec.item) }
 	out.hasLive = true
 end
 
@@ -874,15 +827,41 @@ local function addActions(out, sec, openInTab)
 	end
 end
 
+-- a typed fact's value as the panel says it: the agent gives the number, never the words
+local function numberWords(n)
+	return n == math.floor(n) and S.Count(n) or ("%.1f"):format(n)
+end
+local FACT = {
+	count = function(r) return numberWords(r.n) end,
+	percent = function(r) return (r.n >= 10 and "%.0f%%" or "%.1f%%"):format(r.n) end,
+	money = function(r) return S.Money(r.copper) end,
+	date = function(r) return r.at <= time() and S.Ago(r.at) or date("%b %d %H:%M", r.at) end,
+	none = function() return "None known", "dim" end,
+	change = function(r)
+		local say = r.money and S.Money or numberWords
+		local d = r.after - r.before
+		local words = say(r.before) .. " to " .. say(r.after)
+		if d ~= 0 then words = words .. " (" .. (d > 0 and "+" or "-") .. say(math.abs(d)) .. ")" end
+		return words, d > 0 and "good" or d < 0 and "bad" or nil
+	end,
+}
+-- facts: things as doors with their icons (a run under the section's heading), typed values as lines
 local function addFacts(out, sec)
-	if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
-	for _, r in ipairs(sec.rows or {}) do
-		out.lines[#out.lines + 1] = {
-			text = r.key or "",
-			value = r.value or "",
-			kind = toneKind(r.tone),
-		}
+	local heading = (sec.label or "FACTS"):upper()
+	local said, doors = false, #out.items
+	for i, r in ipairs(sec.rows or {}) do
+		if r.kind == "thing" then
+			local row = addressDoor(r.to, nil, nil, "fact:" .. i .. ":")
+			if #out.items == doors then row.label = heading end
+			out.items[#out.items + 1] = row
+		else
+			if not said and sec.label then out.lines[#out.lines + 1] = { kind = "head", text = heading } end
+			said = true
+			local value, kind = FACT[r.kind](r)
+			out.lines[#out.lines + 1] = { text = r.label, value = value, kind = kind }
+		end
 	end
+	normalizeRunIcons(out.items, doors + 1)
 end
 
 -- The reload the player is asked for, a protected press (ReloadUI): an actions button as an agent
