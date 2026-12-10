@@ -152,7 +152,15 @@ local methods = {
 	ClearAllPoints = function(s) s.pts = nil end,
 	AddLine = function(_, t) if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end end,
 	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
-	CreateTexture = function(s) return region(s) end, CreateFontString = function(s, _, _, font) local f = region(s) f.font, f.fontString, f.w = font, true, 0 return f end,
+	CreateTexture = function(s) return region(s) end,
+	CreateFontString = function(s, n, layer, font)
+		if n ~= nil and type(n) ~= "string" then error("bad argument #1 to 'CreateFontString' (string expected, got " .. type(n) .. ")", 2) end
+		if layer ~= nil and type(layer) ~= "string" then error("bad argument #2 to 'CreateFontString' (string expected, got " .. type(layer) .. ")", 2) end
+		if font ~= nil and type(font) ~= "string" then error("bad argument #3 to 'CreateFontString' (string expected, got " .. type(font) .. ")", 2) end
+		local f = region(s)
+		f.font, f.fontString, f.w = font, true, 0
+		return f
+	end,
 	CreateLine = function(s) local l = region(s) l.line = true return l end,
 	SetVertexColor = function(s, r, g, b, a) s.colour = { r, g, b, a } end,
 	CreateAnimationGroup = function(s) return region(s) end, CreateAnimation = function(s) return region(s) end,
