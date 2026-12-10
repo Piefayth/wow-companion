@@ -1,9 +1,11 @@
-"""Agent Chat side panel tests (WC.Lines, WC.MapView, WC.LiveValue, WC.PanelBuild, WC.Panel).
+"""Agent Chat side panel tests (WC.Pages, WC.Lines, WC.MapView, WC.LiveValue, WC.PanelBuild, WC.Panel).
 
 Run with: python -I tools/test_agent_panel.py (needs `pip install lupa`).
-Covers all 10 section types, controller navigation & one-cursor invariant, protected tap/hold
-macros and combat lockdown, mouse parity & verb dock, waiting Chat offer integration, reload
-persistence across conversations, icon homogeneity, and zero parented frames while drawing.
+Covers canonical WC.Pages addresses & links across Compendium/Errands/Counter/Settings/Equip,
+multi-level browsing with per-level view chips, Open-in-Tab with `from` back-links, zero talk-back
+to the agent, browsable option sub-pages & comparisons, maps, charts, plans, live values, protected
+tap/hold macros, combat lockdown, mouse parity, reload persistence, and zero parented frames while
+drawing.
 """
 import os
 import re
@@ -17,6 +19,8 @@ from harness_counter import GAME  # noqa: E402
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
 AGENT = os.path.join(ROOT, "addon", "WowCompanion_Agent")
+ERRANDS = os.path.join(ROOT, "addon", "WowCompanion_Errands")
+BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
 
 SETUP = r"""
 DRAWING = false
@@ -62,7 +66,7 @@ WC.KeptHook = WC.KeptHook or function(K, name, f, script, fn)
 	end
 end
 WC.ItemName = function(id)
-	local names = { [8170] = "Rugged Leather", [14047] = "Runecloth", [3730] = "Big Bear Meat", [12037] = "Mystery Meat" }
+	local names = { [8170] = "Rugged Leather", [14047] = "Runecloth", [3730] = "Big Bear Meat" }
 	return names[id] or ("Item " .. tostring(id))
 end
 WC.HasAtlas = function() return true end
@@ -115,16 +119,23 @@ C_QuestLog = {
 	end,
 }
 
--- Capabilities
+-- Capabilities & tab stubs
 AIMED = nil
 PINNED = nil
-OPENED_COMPENDIUM = nil
-LINK_RUNS = {}
+OPENED_TAB = nil
+SHOWN_TAB = nil
 LINK_HANDLERS = {}
 OFFER_WAITING = nil
 VIEW_SLOT = ""
 WowCompanion_ViewSlot = function() return VIEW_SLOT end
 WowCompanionAgentDB = {}
+
+-- Guard: nothing in the panel may ever invoke WowCompanion_Strip.Command!
+WowCompanion_Strip = {
+	Command = function(req)
+		error("panel must never call WowCompanion_Strip.Command: " .. tostring(req), 2)
+	end,
+}
 
 local CAPS = {
 	mapArt = {
@@ -168,29 +179,14 @@ local CAPS = {
 		zoneName = function(m) return m == 1451 and "Silithus" or ("Zone " .. tostring(m)) end,
 		zone = function(m) return { name = "Silithus", known = 120, seen = 45, walked = 0.62 } end,
 		thing = function(kind, id)
-			if kind == "item" and id == 8170 then
-				return { kind = "item", id = 8170, name = "Rugged Leather",
-					sources = {
-						{ type = "skin", npc = 11735, drops = 2, of = 55 },
-						{ type = "drop", npc = 15170, drops = 1, of = 4 },
-					} }
-			end
 			if kind == "npc" and id == 11735 then
 				return { kind = "npc", id = 11735, name = "Stonelash Scorpid", word = "Creature",
 					level = { lo = 54, hi = 55 }, kills = 12,
-					spots = { { map = 1451, x = 53.3, y = 31.3, zone = "Silithus" } },
-					drops = { { item = 8170, drops = 2, of = 55, claimed = false } } }
+					spots = { { map = 1451, x = 53.3, y = 31.3, zone = "Silithus" } } }
 			end
 			if kind == "npc" and id == 15170 then
 				return { kind = "npc", id = 15170, name = "Rutgar Glyphshaper", word = "NPC",
-					title = "Cenarion Circle", services = { "Quest" },
-					spots = { { map = 1451, x = 51.2, y = 38.9, zone = "Silithus" } },
-					quests = { { id = 9002, title = "Glyphs of Silithus", claimed = false } } }
-			end
-			if kind == "object" and id == 500 then
-				return { kind = "object", id = 500, name = "Rich Thorium Vein", gather = 186, opened = 8,
-					spots = { { map = 1451, x = 44.0, y = 28.0, zone = "Silithus" } },
-					gave = { { item = 8170, count = 3 } } }
+					spots = { { map = 1451, x = 51.2, y = 38.9, zone = "Silithus" } } }
 			end
 			if kind == "quest" and id == 9002 then
 				return { kind = "quest", id = 9002, name = "Glyphs of Silithus",
@@ -200,16 +196,11 @@ local CAPS = {
 		end,
 	},
 	errands = {
-		get = function(id) return id == 7 and { id = 7, text = "Skin scorpids", note = "North camp" } or nil end,
+		get = function(id) return id == 7 and { id = 7, plan = "Silithus", text = "Skin scorpids", item = 8170, place = { npc = 11735 }, note = "North camp" } or nil end,
 		state = function() return { words = "8 left", tone = "gold", count = "12/20" } end,
 		where = function() return { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" } end,
 		measured = function() return { yards = 184 } end,
-		plan = function(p)
-			if p == "Silithus" then
-				return { { id = 7, text = "Skin scorpids" } }
-			end
-			return {}
-		end,
+		plan = function(p) return p == "Silithus" and { { id = 7, plan = "Silithus", text = "Skin scorpids", item = 8170 } } or {} end,
 		aim = function(e) AIMED = { errand = e.id } end,
 	},
 }
@@ -222,25 +213,12 @@ WC.Conversations = {
 	Label = function(s) return s == "" and "Main" or "Addons" end,
 	Wire = function(s) return s == "" and "main" or s end,
 }
-WowCompanion_Strip = {
-	Command = function(req, cb)
-		STRIP_COMMANDS = STRIP_COMMANDS or {}
-		STRIP_COMMANDS[#STRIP_COMMANDS + 1] = req
-		if cb then cb(true) end
-	end,
-}
 WC.Link = {
 	Handle = function(kind, fn) LINK_HANDLERS[kind] = fn end,
 	Run = function(step)
-		LINK_RUNS[#LINK_RUNS + 1] = step
 		if step.kind and LINK_HANDLERS[step.kind] then return LINK_HANDLERS[step.kind](step) end
 	end,
-	Ask = function(text, slot)
-		ASKED = { text = text, slot = slot }
-		return true
-	end,
 	Current = function() return VIEW_SLOT end,
-	Unheard = function() return OFFLINE == true end,
 }
 WC.Offer = {
 	BUTTON = "WCOfferPress",
@@ -248,7 +226,29 @@ WC.Offer = {
 }
 WC.ConvMenu = { Show = function(menu) LAST_MENU = menu end }
 
--- Stand-in Companion window frame with headerBand, convWell, chatWell, askWell, footRule
+-- Errands / Market / Counter globals for real ErrandsPages.lua & CounterPages.lua!
+WC.Errands = {
+	List = function() return { { id = 7, plan = "Silithus", text = "Skin scorpids", item = 8170, place = { npc = 11735 } } } end,
+	Plan = function(p) return p == "Silithus" and { { id = 7, plan = "Silithus", text = "Skin scorpids", item = 8170, place = { npc = 11735 } } } or {} end,
+	Get = function(id) return id == 7 and { id = 7, plan = "Silithus", text = "Skin scorpids", item = 8170, place = { npc = 11735 }, note = "North camp" } or nil end,
+	Following = function() return "Silithus" end,
+	CurrentStep = function() return { id = 7, plan = "Silithus", text = "Skin scorpids" } end,
+	Where = function() return { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" } end,
+	Measured = function() return { yards = 184 } end,
+	State = function() return { words = "8 left", tone = "gold", count = "12/20" } end,
+	Select = function() end,
+	Aim = function(e) AIMED = { errand = e.id } end,
+}
+WC.Market = { Open = function() return nil end, Home = function() return "Horde" end }
+WC.Trade = {
+	Listings = function() return { { id = 8170, status = "active", each = 1500, units = 10 }, { id = 14047, status = "sold", each = 950, units = 20, payout = 18050 } } end,
+	Bids = function() return {} end,
+}
+WC.Mail = { Open = function() return false end, Letters = function() return { { subject = "Auction successful", sender = "Auction House", money = 18050, items = { { id = 14047, n = 20 } } } }, 0, NOW - 120 end }
+WC.AuctionPlan = function() return { { key = "8170", id = 8170, name = "Rugged Leather", q = 12, p = 1464, post = true } } end
+WC.AuctionBuying = { wanted = function() return { { id = 8170, units = 20 } } end }
+
+-- Stand-in Companion window frame
 WINDOW = CreateFrame("Frame", "WowCompanionLog", UIParent)
 WINDOW:SetSize(820, 560)
 WINDOW.currentTab = 1
@@ -262,55 +262,164 @@ WINDOW.messages = { Layout = function() LAYOUT_CALLS = (LAYOUT_CALLS or 0) + 1 e
 
 WC.Companion = {
 	built = function() return WINDOW end,
-	CanOpen = function(kind, key) return kind == "thing" and key ~= nil end,
-	Open = function(kind, key) OPENED_COMPENDIUM = { kind = kind, key = key } end,
+	ShowTab = function(name) SHOWN_TAB = name end,
+	CanOpen = function(kind, arg) return kind == "compendium" or kind == "thing" or kind == "errands" or kind == "counter" or kind == "chart" end,
+	Open = function(kind, arg, from) OPENED_TAB = { kind = kind, arg = arg, from = from } end,
 }
 """
 
-TESTS = r"""
--- Window build calls WC.Panel.PlaceRoom(WINDOW) before any drawing occurs.
-WC.Panel.PlaceRoom(WINDOW)
+REGISTER_STUB_COMPENDIUM = r"""
+-- Register a stub Compendium + Chart + Settings WC.Pages provider mirroring Harvest_Checklist/Provide.lua
+local S = WC.Style
+WC.Pages.SetShowTab(function(name) SHOWN_TAB = name; return true end)
+WC.Pages.Register("compendium", {
+	tab = "Compendium",
+	build = function(parsed, ctx)
+		if parsed.kind == "thing" and parsed.sub == "item" and tonumber(parsed.arg) == 8170 then
+			return {
+				address = "item:8170", title = "Rugged Leather", tab = "Compendium",
+				lines = {
+					{ kind = "head", text = "ITEM" },
+					{ text = "In bags", value = "12 (13 bank)" },
+					{ text = "Auction floor", value = S.Money(1464) },
+				},
+				items = {
+					{ kind = "door", key = "src:11735", label = "GET IT", name = "Stonelash Scorpid",
+						detail = "Silithus (53.3, 31.3)", right = "4% (2/55)", to = "npc:11735",
+						spot = { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" },
+						square = { words = "Guide me", fn = function() WC.PanelBuild.AimAt({ map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" }) end } },
+					{ kind = "door", key = "src:15170", name = "Rutgar Glyphshaper",
+						detail = "Silithus (51.2, 38.9)", right = "25% (1/4)", to = "npc:15170",
+						spot = { map = 1451, x = 51.2, y = 38.9, name = "Rutgar Glyphshaper" } },
+					{ kind = "door", key = "price:chart", label = "PRICE", name = "History", right = "2 scans", to = "chart:8170" },
+					{ kind = "door", key = "yours:sell", label = "YOURS", name = "12 in bags", to = "counter:sell:8170" },
+				},
+				hasLive = true,
+			}
+		end
+		if parsed.kind == "thing" and parsed.sub == "npc" and tonumber(parsed.arg) == 11735 then
+			return {
+				address = "npc:11735", title = "Stonelash Scorpid", tab = "Compendium",
+				map = { map = 1451, marks = { { x = 53.3, y = 31.3, atlas = "Waypoint-MapPin-Untracked", lit = true, label = "Stonelash Scorpid", key = "s1" } } },
+				placeSpot = { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" },
+				lines = { { kind = "head", text = "CREATURE" }, { text = "Level", value = "54–55" } },
+				items = {
+					{ kind = "door", key = "where:1451", label = "WHERE", name = "Silithus", to = "zone:1451" },
+					{ kind = "command", key = "tgt:11735", label = "CREATURE", name = "Target and mark",
+						press = { words = "Target and mark", macro = "/targetexact Stonelash Scorpid" } },
+					{ kind = "door", key = "drop:8170", label = "DROPS", name = "Rugged Leather", right = "4%", to = "item:8170" },
+				},
+			}
+		end
+		if parsed.kind == "thing" and parsed.sub == "npc" and tonumber(parsed.arg) == 15170 then
+			return {
+				address = "npc:15170", title = "Rutgar Glyphshaper", tab = "Compendium",
+				placeSpot = { map = 1451, x = 51.2, y = 38.9, name = "Rutgar Glyphshaper" },
+				lines = { { kind = "head", text = "NPC" } },
+				items = { { kind = "door", key = "where:1451", label = "WHERE", name = "Silithus", to = "zone:1451" } },
+			}
+		end
+		if parsed.kind == "zone" and tonumber(parsed.arg) == 1451 then
+			local filter = (ctx and ctx.viewKey) or "all"
+			local items = {
+				{ kind = "door", key = "z:11735", label = "CREATURES", name = "Stonelash Scorpid", to = "npc:11735" },
+			}
+			if filter == "vendors" then
+				items = { { kind = "door", key = "z:15170", label = "VENDORS", name = "Rutgar Glyphshaper", to = "npc:15170" } }
+			end
+			return {
+				address = "zone:1451", title = "Silithus", tab = "Compendium",
+				views = { { key = "all", name = "All" }, { key = "vendors", name = "Vendors" } },
+				viewKey = filter,
+				map = { map = 1451, marks = {} },
+				lines = { { kind = "head", text = "ZONE" }, { text = "Walked", value = "62%", progress = 0.62 } },
+				items = items,
+			}
+		end
+		return nil
+	end,
+	openTab = function(parsed, from)
+		WC.Companion.Open("compendium", parsed, from)
+		return true
+	end,
+})
+WC.Pages.Register("chart", {
+	tab = "Compendium",
+	build = function(parsed, ctx)
+		local span = (ctx and ctx.viewKey) or "7d"
+		return {
+			address = parsed.raw, title = (WC.ItemName(parsed.arg) or "Item") .. " Prices", tab = "Compendium",
+			views = { { key = "24h", name = "24h" }, { key = "7d", name = "7d" }, { key = "30d", name = "30d" } },
+			viewKey = span,
+			chart = { reads = WC.Use("market").history(parsed.arg), line = 1653, span = 7 * 86400, words = "none" },
+			lines = { { kind = "head", text = "HORDE MARKET" }, { text = "Floor", value = S.Money(1464) } },
+			items = { { kind = "door", key = "c:item", label = "ITEM", name = WC.ItemName(parsed.arg), to = "item:" .. parsed.arg } },
+			hasLive = true,
+		}
+	end,
+	openTab = function(parsed, from)
+		WC.Companion.Open("chart", { item = parsed.arg, house = parsed.sub }, from)
+		return true
+	end,
+})
+WC.Pages.Register("settings", {
+	tab = "Settings",
+	build = function(parsed)
+		return {
+			address = parsed.raw, title = parsed.arg or "Settings", tab = "Settings",
+			lines = { { kind = "head", text = "STATUS" }, { text = "Companion app", value = "connected" } },
+			items = {}, hasLive = true,
+		}
+	end,
+	openTab = function() WC.Pages.ShowTab("Settings"); return true end,
+})
+"""
 
--- 1. All 10 section types build cleanly and render with DRAWING = true (zero parented frames!)
+TESTS = r"""
+-- 0. WC.Pages.Parse & FromPlace canonical address coverage
+local p1 = WC.Pages.Parse("item:8170")
+assert(p1 and p1.domain == "compendium" and p1.kind == "thing" and p1.sub == "item" and p1.arg == "8170")
+local p2 = WC.Pages.Parse("zone:1451")
+assert(p2 and p2.domain == "compendium" and p2.kind == "zone" and p2.arg == 1451)
+local p3 = WC.Pages.Parse("plan:Silithus")
+assert(p3 and p3.domain == "errands" and p3.kind == "plan" and p3.arg == "Silithus")
+local p4 = WC.Pages.Parse("errand:7")
+assert(p4 and p4.domain == "errands" and p4.kind == "errand" and p4.arg == 7)
+local p5 = WC.Pages.Parse("selling:8170")
+assert(p5 and p5.domain == "counter" and p5.kind == "sell" and p5.arg == "8170")
+local p6 = WC.Pages.Parse("counter:posts")
+assert(p6 and p6.domain == "counter" and p6.kind == "posts")
+local p7 = WC.Pages.Parse("settings:Status")
+assert(p7 and p7.domain == "settings" and p7.kind == "section" and p7.arg == "Status")
+local p8 = WC.Pages.Parse("chart:8170:Horde")
+assert(p8 and p8.domain == "chart" and p8.arg == 8170 and p8.sub == "Horde")
+assert(WC.Pages.FromPlace({ kind = "thing", key = "npc:11735" }) == "npc:11735")
+assert(WC.Pages.FromPlace({ kind = "list", set = "zone", arg = 1451 }) == "zone:1451")
+assert(WC.Pages.FromPlace({ kind = "link", open = "buy", arg = 8170 }) == "counter:buy:8170")
+assert(WC.Pages.FromPlace({ kind = "chart", item = 8170 }) == "chart:8170")
+
+-- Window build calls WC.Panel.PlaceRoom(WINDOW) before drawing
+WC.Panel.PlaceRoom(WINDOW)
 DRAWING = true
 assert(not pcall(CreateFrame, "Frame", nil, WINDOW), "stand-in must reject parented frames while drawing")
 
-local res = WC.Link.Run({
-	kind = "panel",
-	title = "Rugged Leather",
-	views = {
-		{ label = "Summary", sections = { { type = "thing", kind = "item", id = 8170, part = "summary" } } },
-		{ label = "Prices", sections = { { type = "chart", item = 8170, span = "7d" } } },
-		{ label = "Sources", sections = { { type = "thing", kind = "item", id = 8170, part = "sources" } } },
-	},
-})
-assert(res == "panel opened: Rugged Leather", "unexpected open return: " .. tostring(res))
+-- 1. Open a direct address (`to = "item:8170"`) and browse links across 3 levels!
+local res = WC.Link.Run({ kind = "panel", to = "item:8170" })
 assert(WC.Panel.IsOpen(), "panel should be open")
 assert(not WC.Panel.Entered(), "panel should rest at Chat level until Cross")
-assert(WC.Panel.Title() == "Rugged Leather")
+assert(WC.Panel.Title() == "Rugged Leather", "resolved title should be Rugged Leather, got " .. tostring(WC.Panel.Title()))
 
--- Resting at Chat level: one cursor rule (no row chosen/lit, header trail hidden)
 local K = WC.Kept("Agent/Panel")
-assert(not K.ui.head:IsShown(), "header trail must stay hidden while resting at Chat level")
-assert(K.ui.convWell == nil or WINDOW.convWell:IsShown(), "convWell stays visible at Chat level")
+assert(not K.ui.head:IsShown(), "header trail stays hidden while resting at Chat level")
 for _, row in ipairs(K.list.rows or {}) do
-	assert(not row.chosen, "no panel row may be lit while resting at Chat level")
+	assert(not row.chosen, "one cursor rule: no panel row lit while resting at Chat level")
 end
 
--- Check Sold / day formatted with comma grouping (20,860 not 20859.6)
-local foundRate = false
-for _, ln in ipairs(K.built.lines or {}) do
-	if ln.text == "Sold / day" then
-		assert(ln.value == "20,860", "Sold / day should group thousands: got " .. tostring(ln.value))
-		foundRate = true
-	end
-end
-assert(foundRate, "Sold / day line missing")
-
--- 2. Enter panel via controller Cross
+-- Enter panel via controller Cross
 WC.Panel.Enter()
-assert(WC.Panel.Entered(), "panel should be entered")
-assert(K.ui.head:IsShown(), "header trail must show when entered")
+assert(WC.Panel.Entered())
+assert(K.ui.head:IsShown(), "header trail shows when entered")
+assert(WC.Panel.Chosen().name == "Stonelash Scorpid")
 assert(not WINDOW.convWell:IsShown(), "convWell hides while panel trail occupies header band")
 -- another tab: the Chat tab's header (its conversation tabs) is never shown there, entered or not
 WINDOW.currentTab = 2
@@ -321,212 +430,225 @@ assert(not WINDOW.convWell:IsShown(), "convWell stays hidden on another tab afte
 WINDOW.currentTab = 1
 WC.Panel.OnTab(WINDOW, 1)
 WC.Panel.Enter()
-local chosen = WC.Panel.Chosen()
-assert(chosen and chosen.name == "Stonelash Scorpid", "first source row should be chosen")
-assert(K.list.mixed == nil, "SOURCES list must not mix art and glyph icons")
+assert(WC.Panel.Chosen().name == "Stonelash Scorpid")
 
 local pad = WC.Panel.PadPage().pad
 local prompts = pad.prompts()
-assert(prompts[1][1] == "PAD1" and prompts[1][2] == "Stonelash Scorpid", "Cross should name door")
-assert(prompts[2][1] == "PAD2" and prompts[2][2] == "Chat", "Circle should name Chat")
-assert(prompts[3][1] == "DIRPADHORIZONTAL" and prompts[3][2] == "View", "D-pad H should say View")
-assert(pad.squareLabel() == "Guide me", "Square should offer Guide me")
-
--- Square guides to Stonelash Scorpid
+assert(prompts[1][1] == "PAD1" and prompts[1][2] == "Stonelash Scorpid")
+assert(prompts[2][1] == "PAD2" and prompts[2][2] == "Chat")
+assert(pad.squareLabel() == "Guide me")
 pad.square()
-assert(AIMED and AIMED.map == 1451 and math.abs(AIMED.x - 53.3) < 0.01, "Square should aim at chosen row spot")
+assert(AIMED and AIMED.map == 1451 and math.abs(AIMED.x - 53.3) < 0.01)
 
--- Move cursor down to second source
-pad.move(0, 1)
-assert(WC.Panel.Chosen().name == "Rutgar Glyphshaper", "move(0,1) should select second source")
-
--- Drill into Rutgar Glyphshaper (depth 2)
+-- Follow link: item:8170 -> npc:11735 (depth 2)
 pad.cross()
-assert(K.nav:Depth() == 2, "drilling into door should push Nav depth 2")
-assert(K.built.title == "Rutgar Glyphshaper")
-local p2 = pad.prompts()
-local circlePrompt
-for _, pr in ipairs(p2) do if pr[1] == "PAD2" then circlePrompt = pr[2] end end
-assert(circlePrompt == "Rugged Leather", "Circle at depth 2 should name parent place, got " .. tostring(circlePrompt))
+assert(K.nav:Depth() == 2 and K.built.title == "Stonelash Scorpid" and K.built.address == "npc:11735")
+assert(K.ui.mapView.frame:IsShown(), "creature page should show its map")
 
--- Circle pops back to depth 1 and restores cursor on Rutgar Glyphshaper
-pad.circle()
-assert(K.nav:Depth() == 1, "Circle should pop back to depth 1")
-assert(WC.Panel.Chosen().name == "Rutgar Glyphshaper", "cursor should restore on return")
-
--- Left/right switches view chip to Prices (chart + ladder)
+-- Follow link onward: npc:11735 -> zone:1451 (depth 3) with per-level view chips!
+assert(WC.Panel.Chosen().name == "Silithus")
+pad.cross()
+assert(K.nav:Depth() == 3 and K.built.title == "Silithus" and K.built.address == "zone:1451")
+assert(K.built.viewKey == "all" and WC.Panel.Chosen().name == "Stonelash Scorpid")
+-- Step view chip on drilled-in zone page to "vendors"!
 pad.move(1, 0)
-assert(K.built.viewKey == 2, "move(1,0) should advance to Prices view")
-assert(K.built.chart ~= nil, "Prices view should have chart")
-assert(K.ui.chart:IsShown(), "WC.Chart should be shown")
+assert(K.built.viewKey == "vendors" and WC.Panel.Chosen().name == "Rutgar Glyphshaper", "per-level chip switch on drilled page must work")
 
--- Circle at depth 1 exits to Chat without closing panel
+-- Check More menu offers "Open in Compendium" with proper `from` back-link to Chat
+local menu = pad.menu()
+local openFn
+for _, entry in ipairs(menu) do
+	if entry[1] == "Open in Compendium" then openFn = entry[2] end
+end
+assert(openFn ~= nil, "More menu must offer Open in Compendium")
+openFn()
+assert(OPENED_TAB and OPENED_TAB.kind == "compendium" and OPENED_TAB.from and OPENED_TAB.from.tab == "Chat", "OpenInTab must pass from back-link")
+assert(type(OPENED_TAB.from.back) == "function", "from.back must restore Chat")
+OPENED_TAB.from.back()
+assert(SHOWN_TAB == "Chat", "from.back must return to Chat tab")
+
+-- Circle back: depth 3 -> depth 2 -> depth 1 (restores cursor!) -> exit to Chat
 pad.circle()
-assert(not WC.Panel.Entered(), "Circle at depth 1 exits panel")
-assert(WC.Panel.IsOpen(), "panel remains open after exiting to Chat")
+assert(K.nav:Depth() == 2 and K.built.title == "Stonelash Scorpid")
+pad.circle()
+assert(K.nav:Depth() == 1 and K.built.title == "Rugged Leather" and WC.Panel.Chosen().name == "Stonelash Scorpid")
+pad.circle()
+assert(not WC.Panel.Entered() and WC.Panel.IsOpen())
 
--- 3. Map section (route + shaded areas + click pick)
-WC.Link.Run({
-	kind = "panel",
-	title = "Silithus Route",
-	sections = {
-		{
-			type = "map",
-			map = 1451,
-			route = true,
-			marks = {
-				{ kind = "npc", id = 15170, label = "Rutgar Glyphshaper" },
-				{ kind = "spot", x = 53.3, y = 31.3, label = "Stonelash Scorpids" },
-			},
-			areas = {
-				{ x0 = 48, y0 = 26, x1 = 58, y1 = 36, tone = "area" },
-				{ x = 41, y = 42, radius = 4, tone = "roam" },
-			},
-		},
-	},
-})
-WC.Panel.Enter()
-assert(K.ui.mapView.frame:IsShown(), "MapView should be shown")
-assert(K.ui.mapView.overlay ~= nil, "MapView should have dedicated overlay frame above canvas")
-assert(#K.built.items == 2 and K.built.items[1].spot.map == 1451)
-
--- 4. Compare + List (including mixed icon normalization) + Plan + Live + Facts + Object/Quest/Recipe/Zone/Equip/Errand
-WC.Link.Run({
-	kind = "panel",
-	title = "All Sections",
-	sections = {
-		{ type = "compare", kind = "item", ids = { 8170, 14047 }, metrics = { "price", "vendor", "bags" } },
-		{ type = "list", label = "MIXED", entries = {
-			{ kind = "item", id = 8170 },
-			{ kind = "npc", id = 15170 },
-			{ kind = "quest", id = 9002 },
-			{ kind = "spot", map = 1451, x = 50, y = 40, label = "Camp" },
-		} },
-		{ type = "plan", label = "PREP", steps = {
-			{ kind = "quest", id = 9001, label = "Done quest" },
-			{ kind = "item", id = 8170, need = 20, label = "Gather leather" },
-			{ kind = "spell", id = 2018 },
-			{ kind = "errand", id = 7 },
-		} },
-		{ type = "live", label = "LIVE", values = {
-			{ kind = "bag_count", id = 8170, need = 20 },
-			{ kind = "gold" },
-			{ kind = "bag_free" },
-			{ kind = "zone" },
-			{ kind = "scan_age" },
-			{ kind = "spell_cd", id = 2018 },
-			{ kind = "countdown", at = NOW + 125, label = "Buff" },
-			{ kind = "price", id = 8170 },
-		} },
-		{ type = "facts", label = "NOTES", rows = { { key = "Route", value = "North", tone = "gold" } } },
-	},
-})
-WC.Panel.Enter()
-assert(K.list.mixed == nil, "mixed art+glyph list run must normalize so Style.List never mixes icons")
-assert(K.built.tableLines and #K.built.tableLines[1] == 3, "compare table should have head + 2 item rows")
-assert(K.built.hasLive == true)
-
--- Exercise remaining thing kinds cleanly
-for _, spec in ipairs({
-	{ type = "thing", kind = "object", id = 500 },
-	{ type = "thing", kind = "quest", id = 9002 },
-	{ type = "thing", kind = "recipe", id = 2018 },
-	{ type = "thing", kind = "zone", id = 1451 },
-	{ type = "thing", kind = "equip", id = 16 },
-	{ type = "thing", kind = "errand", id = 7 },
-	{ type = "thing", kind = "plan", id = "Silithus" },
+-- 2. Cross-tab addresses: Errands (front, plan, errand), Counter (front, posts, sell, buy, inbox), Settings, Equip
+for _, check in ipairs({
+	{ addr = "errands", title = "Errands", tab = "Errands" },
+	{ addr = "plan:Silithus", title = "Silithus", tab = "Errands" },
+	{ addr = "errand:7", title = "Skin scorpids", tab = "Errands" },
+	{ addr = "counter", title = "Counter", tab = "Counter" },
+	{ addr = "counter:posts", title = "Posts", tab = "Counter" },
+	{ addr = "counter:sell:8170", title = "Sell Rugged Leather", tab = "Counter" },
+	{ addr = "counter:buy:8170", title = "Buy Rugged Leather", tab = "Counter" },
+	{ addr = "counter:inbox", title = "Inbox", tab = "Counter" },
+	{ addr = "settings:Status", title = "Status", tab = "Settings" },
+	{ addr = "equip:16", title = "Rugged Leather", tab = "Compendium" },
 }) do
-	local built = WC.PanelBuild.Build({ sections = { spec } }, 1, {})
-	assert(built and built.title and built.title ~= "", "thing kind failed to build: " .. spec.kind)
+	local page = WC.Pages.Resolve(check.addr, {})
+	assert(page and page.title == check.title and page.tab == check.tab,
+		("address %s resolved to title=%s tab=%s"):format(check.addr, tostring(page and page.title), tostring(page and page.tab)))
 end
 
--- 5. Choices + Actions (protected tap vs hold macro) + Waiting Chat Offer
+-- Follow links from Errands plan -> errand:7 -> item:8170!
+WC.Link.Run({ kind = "panel", to = "plan:Silithus" })
+WC.Panel.Enter()
+assert(K.built.title == "Silithus" and K.ui.mapView.frame:IsShown())
+pad.cross()
+assert(K.nav:Depth() == 2 and K.built.title == "Skin scorpids", "plan step opens errand detail")
+local foundItemLink = false
+for _, it in ipairs(K.built.items) do
+	if it.to == "item:8170" then foundItemLink = true end
+end
+assert(foundItemLink, "errand detail must link onward to its subject item:8170")
+
+-- 3. Browsable options (replacing choices): compare + list with inline `page` sub-page + map + plan + live + facts
+WC.Link.Run({
+	kind = "panel",
+	title = "Farming Options",
+	views = {
+		{ label = "Compare", sections = {
+			{ type = "compare", label = "COMPARE", items = { "item:8170", "item:14047" }, metrics = { "price", "vendor", "bags" } },
+			{ type = "list", label = "OPTIONS", entries = {
+				{ label = "Silithus loop", detail = "Scorpids + sandworms", page = {
+					title = "Silithus loop",
+					sections = {
+						{ type = "map", map = 1451, route = true, marks = { { to = "npc:15170" }, { x = 53.3, y = 31.3, label = "Scorpids" } },
+							areas = { { x0 = 48, y0 = 26, x1 = 58, y1 = 36, tone = "area" } } },
+						{ type = "facts", label = "NOTES", rows = { { key = "Route", value = "North", tone = "gold" } } },
+					},
+				} },
+				{ to = "plan:Silithus" },
+			} },
+		} },
+		{ label = "Prices", to = "chart:8170" },
+		{ label = "Prep", sections = {
+			{ type = "plan", label = "PREP", steps = {
+				{ to = "quest:9002" },
+				{ to = "item:8170", need = 20 },
+				{ to = "recipe:2018" },
+				{ to = "errand:7" },
+			} },
+			{ type = "live", label = "LIVE", values = {
+				{ kind = "bag_count", id = 8170, need = 20 },
+				{ kind = "gold" },
+				{ kind = "zone" },
+				{ kind = "price", id = 8170 },
+			} },
+		} },
+	},
+})
+WC.Panel.Enter()
+assert(K.built.tableLines and #K.built.tableLines[1] == 3, "compare table should have head + 2 rows")
+-- Walk to "Silithus loop" option door and press Cross -> opens inline sub-page locally!
+pad.move(0, 1)
+pad.move(0, 1)
+assert(WC.Panel.Chosen().name == "Silithus loop", "cursor should reach Silithus loop option")
+pad.cross()
+assert(K.nav:Depth() == 2 and K.built.title == "Silithus loop", "option opens inline sub-page locally")
+assert(K.ui.mapView.frame:IsShown(), "inline option sub-page renders route map")
+pad.circle()
+assert(K.nav:Depth() == 1 and WC.Panel.Chosen().name == "Silithus loop", "Circle pops back to options")
+-- Switch to Prices view (direct `to = "chart:8170"` view!)
+pad.move(1, 0)
+assert(K.built.viewKey == 2 and K.ui.chart:IsShown(), "view with `to = chart:8170` renders chart")
+-- Switch to Prep view
+pad.move(1, 0)
+assert(K.built.viewKey == 3 and K.built.hasLive == true)
+
+-- 4. Local Actions (protected tap vs hold macro, guide, pin, link, open_tab) + Waiting Chat Offer
 OFFER_WAITING = "Reload UI"
 WC.Link.Run({
 	kind = "panel",
 	title = "Actions",
 	sections = {
-		{ type = "choices", options = { { label = "Farm now", reply = "Let's farm" } } },
 		{ type = "actions", buttons = {
 			{ label = "Target Rutgar", macro = "/target Rutgar Glyphshaper" },
-			{ label = "Spend Gold", macro = "/use Hearthstone", cost = true },
-			{ label = "Open Item", open_kind = "item", open_id = 8170 },
+			{ label = "Use Hearthstone", macro = "/use Hearthstone", cost = true },
+			{ label = "Guide Rutgar", guide = { to = "npc:15170" } },
+			{ label = "Pin Camp", pin = { map = 1451, x = 51.2, y = 38.9, name = "Camp" } },
+			{ label = "Open Posts", to = "counter:posts", open_tab = true },
 		} },
 	},
 })
 WC.Panel.Enter()
-assert(WC.Panel.Chosen().name == "Farm now")
--- Tap choice sends reply through WowCompanion_Strip.Command; sent row becomes waiting/dim so cursor advances to "Target Rutgar"
-pad.cross()
-assert(STRIP_COMMANDS and STRIP_COMMANDS[#STRIP_COMMANDS] == "ask main Let's farm", "choice should send reply via WowCompanion_Strip.Command")
-assert(WC.Panel.Chosen().name == "Target Rutgar", "cursor should advance past Sent choice to Target Rutgar")
-assert(pad.crossButton() == "WCPanelPress", "macro action should bind Cross to WCPanelPress")
+assert(WC.Panel.Chosen().name == "Target Rutgar")
+assert(pad.crossButton() == "WCPanelPress")
 local btn = _G.WCPanelPress
-local pre = btn:GetScript("PreClick")
-local post = btn:GetScript("PostClick")
--- Down then Up arms macrotext for free macro
+local pre, post = btn:GetScript("PreClick"), btn:GetScript("PostClick")
 pre(btn, "LeftButton", true)
 pre(btn, "LeftButton", false)
-assert(btn:GetAttribute("macrotext") == "/target Rutgar Glyphshaper", "free macro should arm on tap")
+assert(btn:GetAttribute("macrotext") == "/target Rutgar Glyphshaper", "free macro arms on tap")
 post(btn, "LeftButton", false)
-assert(btn:GetAttribute("macrotext") == nil, "PostClick must clear macrotext")
+assert(btn:GetAttribute("macrotext") == nil)
 
--- Move to cost macro action ("Spend Gold") -> requires WC.HOLD (0.8s)
+-- Cost macro requires WC.HOLD
 pad.move(0, 1)
-assert(WC.Panel.Chosen().name == "Spend Gold")
+assert(WC.Panel.Chosen().name == "Use Hearthstone")
 pre(btn, "LeftButton", true)
-NOW = NOW + 0.3 -- too short!
+NOW = NOW + 0.3
 pre(btn, "LeftButton", false)
-assert(btn:GetAttribute("macrotext") == nil, "short tap must NOT arm cost macro")
+assert(btn:GetAttribute("macrotext") == nil, "short tap must not arm cost macro")
 pre(btn, "LeftButton", true)
-NOW = NOW + 0.9 -- held past WC.HOLD!
+NOW = NOW + 0.9
 pre(btn, "LeftButton", false)
-assert(btn:GetAttribute("macrotext") == "/use Hearthstone", "full hold must arm cost macro")
+assert(btn:GetAttribute("macrotext") == "/use Hearthstone", "full hold arms cost macro")
 post(btn, "LeftButton", false)
 
--- Move to Open Item door and check Compendium open
+-- Guide & Pin actions act locally
 pad.move(0, 1)
-assert(WC.Panel.Chosen().name == "Open Item")
 pad.cross()
-assert(OPENED_COMPENDIUM and OPENED_COMPENDIUM.key == "item:8170")
-
--- Move to waiting Chat OFFERED row -> routes crossButton to WC.Offer.BUTTON
+assert(AIMED and AIMED.map == 1451 and math.abs(AIMED.x - 51.2) < 0.01)
 pad.move(0, 1)
-assert(WC.Panel.Chosen().key == "chat:offer" and WC.Panel.Chosen().name == "Reload UI")
-assert(pad.crossButton() == "WCOfferPress", "waiting Chat Offer must route directly to WC.Offer.BUTTON")
+pad.cross()
+assert(PINNED and PINNED.map == 1451 and PINNED.label == "Pin Camp")
+
+-- Open Posts with open_tab = true opens Counter tab directly with `from`
+pad.move(0, 1)
+OPENED_TAB = nil
+pad.cross()
+assert(OPENED_TAB and OPENED_TAB.kind == "counter" and OPENED_TAB.from.tab == "Chat")
+
+-- Waiting Chat Offer routes to WC.Offer.BUTTON
+pad.move(0, 1)
+assert(WC.Panel.Chosen().key == "chat:offer" and pad.crossButton() == "WCOfferPress")
 OFFER_WAITING = nil
 
--- 6. Combat lockdown blocks panel entry and secure crossButton
+-- 5. Combat lockdown, History, Mouse parity, Local Close, Per-conversation persistence
 COMBAT = true
-assert(not WC.Panel.Entered(), "Entered() must be false in combat")
-assert(pad.crossButton() == nil, "crossButton() must return nil in combat")
+assert(not WC.Panel.Entered() and pad.crossButton() == nil)
 COMBAT = false
 
--- 7. Earlier panels history level
-assert(WC.Panel.HistoryCount() >= 3, "history should retain earlier panels")
+assert(WC.Panel.HistoryCount() >= 3)
 WC.Panel.OpenHistory()
-assert(K.built.title == "Panels" and #K.built.items >= 3, "history place should list earlier panels")
+assert(K.built.title == "Panels" and #K.built.items >= 3)
 
--- 8. Mouse parity (verb dock shown, no controller trail, sub-trail at depth > 1)
 MOUSE = true
 WC.Send("INPUT_MODE", true)
-assert(not WC.Panel.Entered(), "mouse mode must not be in controller Entered state")
-assert(K.ui.dock:IsShown(), "mouse mode must show bottom verb dock")
-assert(not K.ui.head:IsShown(), "controller header trail must stay hidden in mouse mode")
+assert(not WC.Panel.Entered() and K.ui.dock:IsShown() and not K.ui.head:IsShown())
+-- Click Close button in mouse dock: acts immediately and locally!
+local closeBtn
+for _, b in ipairs(K.ui.dockButtons) do
+	if b:IsShown() and b.action and b.action.label == "Close" then closeBtn = b end
+end
+assert(closeBtn ~= nil, "mouse dock must show Close button")
+closeBtn:GetScript("OnClick")(closeBtn)
+assert(not WC.Panel.IsOpen(), "Close button must close panel locally at once")
 MOUSE = false
 WC.Send("INPUT_MODE", false)
 
--- 9. Per-conversation scoping & reload persistence + Close
+-- Per-conversation scoping
 VIEW_SLOT = "l1"
 WC.Panel.OnConversation("l1")
-assert(not WC.Panel.IsOpen(), "conversation l1 has no panel open yet")
-WC.Link.Run({ kind = "panel", slot = "l1", title = "Addons Panel", sections = { { type = "facts", rows = { { key = "Slot", value = "l1" } } } } })
-assert(WC.Panel.IsOpen() and WC.Panel.Title() == "Addons Panel")
+assert(not WC.Panel.IsOpen())
+WC.Link.Run({ kind = "panel", slot = "l1", to = "counter:posts" })
+assert(WC.Panel.IsOpen() and WC.Panel.Title() == "Posts")
 VIEW_SLOT = ""
 WC.Panel.OnConversation("")
-assert(WC.Panel.IsOpen() and WC.Panel.Title() ~= "Addons Panel", "Main conversation retains its own panel")
-local closeRes = WC.Link.Run({ kind = "panel", close = true })
-assert(closeRes == "panel closed" and not WC.Panel.IsOpen(), "close=true closes panel cleanly")
+assert(not WC.Panel.IsOpen(), "Main stays closed while l1 has its own open panel")
 
 DRAWING = false
 return "ok"
@@ -552,10 +674,14 @@ def main():
         os.path.join(CORE, "MapView.lua"),
         os.path.join(CORE, "LiveValue.lua"),
         os.path.join(CORE, "Nav.lua"),
+        os.path.join(CORE, "Pages.lua"),
+        os.path.join(ERRANDS, "ErrandsPages.lua"),
+        os.path.join(BAGS, "CounterPages.lua"),
         os.path.join(AGENT, "PanelBuild.lua"),
         os.path.join(AGENT, "Panel.lua"),
     ):
         lua.execute(open(path, encoding="utf-8").read())
+    lua.execute(REGISTER_STUB_COMPENDIUM)
     out = lua.execute(TESTS)
     assert out == "ok", f"unexpected result: {out}"
     print("test_agent_panel: all assertions passed")

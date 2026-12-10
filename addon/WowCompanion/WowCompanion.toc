@@ -14,6 +14,7 @@ Perf.lua
 Background.lua
 Style.lua
 Nav.lua
+Pages.lua
 Chart.lua
 Lines.lua
 MapView.lua

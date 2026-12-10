@@ -1,16 +1,14 @@
--- Agent side panel view-model builder (WC.PanelBuild): turns a `panel` step spec (IDs and
--- component declarations) into a single structured place ready for Core's Style.List, WC.Lines,
--- WC.MapView, WC.Chart, Style.TipBlock and WC.LiveValue. Every game fact (names, tooltips, bag
--- counts, prices, distances, quests, errands, Harvest vs Claims provenance) is read live from
--- WoW APIs and Core capabilities, never invented from agent text.
+-- Agent side panel view-model builder (WC.PanelBuild): turns a `panel` step spec (addresses
+-- and component declarations) into a standard page description shared with WC.Pages, rendered
+-- through Core's Style.List, WC.Lines, WC.MapView, WC.Chart, Style.TipBlock and WC.LiveValue.
+-- Every control is 100% local and immediate; every game fact is read live from WoW APIs and
+-- Companion capabilities, never invented from agent text.
 local S = WC.Style
 
 WC.PanelBuild = WC.PanelBuild or {}
 local PB = WC.PanelBuild
 
 local SPAN_SEC = { ["24h"] = 86400, ["7d"] = 7 * 86400, ["30d"] = 30 * 86400, ["all"] = nil }
-local CLASS_WORD = { elite = "Elite", rare = "Rare", rareelite = "Rare Elite", worldboss = "Boss" }
-local GATHER_NAME = { [182] = "Herbalism", [186] = "Mining" }
 
 local function itemIcon(id)
 	return id and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id) or nil
@@ -72,16 +70,32 @@ local function resolvePlace(p)
 	if p.map and p.x and p.y then
 		return { map = p.map, x = p.x, y = p.y, name = p.name or spotLabel(p) }
 	end
-	local src = cap("itemSource")
-	if p.npc and src and src.npc then
-		local info = src.npc(p.npc)
-		local sp = info and info.spawns and info.spawns[1]
-		if sp then return { map = sp.map, x = sp.x, y = sp.y, name = p.name or info.name or ("NPC " .. p.npc) } end
+	local targetKind, targetId = nil, nil
+	if p.to and WC.Pages and WC.Pages.Parse then
+		local parsed = WC.Pages.Parse(p.to)
+		if parsed and parsed.domain == "compendium" and parsed.kind == "thing" then
+			targetKind, targetId = parsed.sub, tonumber(parsed.arg)
+		end
+	elseif p.npc then
+		targetKind, targetId = "npc", tonumber(p.npc)
+	elseif p.object then
+		targetKind, targetId = "object", tonumber(p.object)
 	end
-	if p.object and src and src.object then
-		local info = src.object(p.object)
-		local sp = info and info.spawns and info.spawns[1]
-		if sp then return { map = sp.map, x = sp.x, y = sp.y, name = p.name or info.name or ("Object " .. p.object) } end
+	if targetKind and targetId then
+		local src = cap("itemSource")
+		if targetKind == "npc" and src and src.npc then
+			local info = src.npc(targetId)
+			local sp = info and info.spawns and info.spawns[1]
+			if sp then return { map = sp.map, x = sp.x, y = sp.y, name = p.name or info.name or ("NPC " .. targetId) } end
+		elseif targetKind == "object" and src and src.object then
+			local info = src.object(targetId)
+			local sp = info and info.spawns and info.spawns[1]
+			if sp then return { map = sp.map, x = sp.x, y = sp.y, name = p.name or info.name or ("Object " .. targetId) } end
+		end
+		local comp = cap("compendium")
+		local info = comp and comp.thing and comp.thing(targetKind, targetId)
+		local sp = info and info.spots and info.spots[1]
+		if sp then return { map = sp.map, x = sp.x, y = sp.y, name = p.name or info.name or (targetKind .. " " .. targetId) } end
 	end
 	return nil
 end
@@ -106,24 +120,109 @@ local function pinAt(spot, label)
 end
 PB.PinAt = pinAt
 
-local function thingDoor(kind, id, label, detail, right, icon, atlas, spot, extraMenu)
-	local goPlace
-	if kind == "item" or kind == "npc" or kind == "object" or kind == "quest" or kind == "recipe" or kind == "zone" or kind == "equip" or kind == "errand" or kind == "plan" then
-		goPlace = { id = ("thing:%s:%s"):format(kind, tostring(id)), title = label,
-			spec = { title = label, sections = { { type = "thing", kind = kind, id = id } } } }
+-- Enrich a canonical Companion address into a Style.List door row using live game/Compendium/Market data.
+local function addressDoor(addr, label, detail, keyPrefix)
+	local parsed = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(addr)
+	local name, right, icon, atlas, spot = label, nil, nil, false, nil
+	local comp = cap("compendium")
+	local mk = cap("market")
+	local er = cap("errands")
+
+	if parsed then
+		if parsed.domain == "equip" then
+			local itemID = GetInventoryItemID and GetInventoryItemID("player", parsed.arg)
+			if itemID then
+				addr = "item:" .. itemID
+				parsed = WC.Pages.Parse(addr)
+			else
+				name = name or ("Slot " .. tostring(parsed.arg))
+				right = "Empty"
+			end
+		end
+		if parsed.domain == "compendium" and parsed.kind == "thing" then
+			local num = tonumber(parsed.arg)
+			if parsed.sub == "item" and num then
+				name = name or WC.ItemName(num) or ("Item " .. num)
+				icon = itemIcon(num)
+				local m = mk and mk.item and mk.item(num)
+				local bags = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(num, false) or 0
+				right = m and m.floor and S.Money(m.floor) or (bags > 0 and S.Count(bags) or "")
+			elseif (parsed.sub == "npc" or parsed.sub == "object") and num then
+				local info = comp and comp.thing and comp.thing(parsed.sub, num)
+				name = name or (info and info.name) or (parsed.sub .. " " .. num)
+				atlas, icon = true, parsed.sub == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked"
+				spot = info and info.spots and info.spots[1]
+				local yd = spot and yardsTo(spot.map, spot.x, spot.y)
+				right = yd and S.Yards(math.floor(yd + 0.5)) or ""
+				detail = detail or (spot and spotLabel(spot)) or nil
+			elseif parsed.sub == "quest" and num then
+				local lv = WC.LiveValue.Read({ kind = "quest", id = num, label = name })
+				name, right, atlas, icon = lv.label, lv.value, true, "questnormal"
+				local info = comp and comp.thing and comp.thing("quest", num)
+				spot = info and info.spots and info.spots[1]
+			elseif parsed.sub == "recipe" and num then
+				name = name or (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(num)) or ("Recipe " .. num)
+				icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(num)
+				local known = (IsSpellKnown and IsSpellKnown(num)) or (C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(num))
+				right = known and "Known" or ""
+			end
+		elseif parsed.domain == "compendium" and parsed.kind == "zone" and tonumber(parsed.arg) then
+			local z = comp and comp.zone and comp.zone(parsed.arg)
+			name = name or (z and z.name) or (C_Map and C_Map.GetMapInfo and (C_Map.GetMapInfo(parsed.arg) or {}).name) or ("Zone " .. parsed.arg)
+			right = z and z.walked and ("%d%%"):format(math.floor(z.walked * 100 + 0.5)) or ""
+			atlas, icon = true, "poi-town"
+		elseif parsed.domain == "compendium" then
+			name = name or parsed.raw
+			atlas, icon = true, "poi-town"
+		elseif parsed.domain == "chart" then
+			name = name or ((WC.ItemName(parsed.arg) or ("Item " .. parsed.arg)) .. " Prices")
+			icon = itemIcon(parsed.arg)
+			local m = mk and mk.item and mk.item(parsed.arg, parsed.sub)
+			right = m and m.floor and S.Money(m.floor) or ""
+		elseif parsed.domain == "errands" then
+			if parsed.kind == "plan" then
+				name = name or parsed.arg
+				local steps = er and er.plan and er.plan(parsed.arg) or {}
+				local done = 0
+				for _, e in ipairs(steps) do if e.doneAt then done = done + 1 end end
+				right = #steps > 0 and ("%d/%d"):format(done, #steps) or ""
+				atlas, icon = true, "Waypoint-MapPin-Untracked"
+			elseif parsed.kind == "errand" then
+				local e = er and er.get and er.get(parsed.arg)
+				local st = e and er.state and er.state(e)
+				spot = e and er.where and er.where(e)
+				name = name or (e and e.text) or ("Errand " .. parsed.arg)
+				right = st and st.words or ""
+				atlas, icon = true, "Waypoint-MapPin-Untracked"
+			else
+				name = name or "Errands"
+				atlas, icon = true, "Waypoint-MapPin-Untracked"
+			end
+		elseif parsed.domain == "counter" then
+			local titles = { front = "Counter", sell = "Sell", buy = "Buy", posts = "Posts", bids = "Bids", inbox = "Inbox", send = "Send" }
+			if (parsed.kind == "sell" or parsed.kind == "buy") and tonumber(parsed.arg) then
+				local id = tonumber(parsed.arg)
+				name = name or ((parsed.kind == "sell" and "Sell " or "Buy ") .. (WC.ItemName(id) or ("Item " .. id)))
+				icon = itemIcon(id)
+			else
+				name = name or titles[parsed.kind] or "Counter"
+				atlas, icon = true, "Auctioneer"
+			end
+		elseif parsed.domain == "settings" then
+			name = name or parsed.arg or "Settings"
+		end
 	end
+
 	local row = {
-		kind = goPlace and "door" or "thing",
-		key = ("entry:%s:%s:%s"):format(kind or "x", tostring(id or label or ""), tostring(spot and spot.x or "")),
-		name = label or tostring(id or ""),
+		kind = "door",
+		key = (keyPrefix or "link:") .. tostring(addr or name or ""),
+		name = name or tostring(addr or ""),
 		detail = detail,
 		right = right,
 		icon = icon,
 		atlas = atlas,
-		go = goPlace,
+		to = addr,
 		spot = spot,
-		openKey = (kind == "item" or kind == "npc" or kind == "object" or kind == "quest") and (kind .. ":" .. tostring(id)) or nil,
-		menu = extraMenu,
 	}
 	if spot and spot.map and spot.x and spot.y then
 		row.square = { words = "Guide me", fn = function() aimAt(spot) end }
@@ -131,315 +230,42 @@ local function thingDoor(kind, id, label, detail, right, icon, atlas, spot, extr
 	return row
 end
 
--- Build a Compendium/game entity into the target place accumulator `out`.
-local function addThing(out, sec, isPrimary)
-	local kind, id = sec.kind, sec.id
-	local num = tonumber(id)
-	local part = sec.part
-	local comp = cap("compendium")
-	local mk = cap("market")
-	local er = cap("errands")
-
-	if kind == "item" and num then
-		local name = WC.ItemName(num) or ("Item " .. num)
-		if isPrimary and not out.title then out.title = name end
-		local icon = itemIcon(num)
-		local link = C_Item and C_Item.GetItemInfo and select(2, C_Item.GetItemInfo(num)) or ("item:" .. num)
-		if not part or part == "summary" then
-			local tipLines = S.ItemTip and S.ItemTip(link)
-			if tipLines and #tipLines > 0 then
-				out.tip = { link = link, lines = tipLines }
-			end
+-- Merge a resolved WC.Pages page description into the accumulator `out`.
+local function mergePage(out, page, isPrimary)
+	if not page then return end
+	if isPrimary then
+		out.title = out.title or page.title
+		out.address = out.address or page.address
+		out.tab = out.tab or page.tab
+		if page.views and not out.views then
+			out.views = page.views
+			out.viewKey = page.viewKey
 		end
-		local bags = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(num, false) or 0
-		local total = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(num, true) or bags
-		local vendor = C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(num))
-		local m = mk and mk.item and mk.item(num)
-		if not part or part == "summary" or part == "prices" then
-			out.lines[#out.lines + 1] = { kind = "head", text = "ITEM", value = m and m.taken and S.Ago(m.taken) or nil }
-			out.lines[#out.lines + 1] = { text = "In bags", value = total > bags and ("%s (%s bank)"):format(S.Count(bags), S.Count(total - bags)) or S.Count(bags), icon = not out.tip and icon or nil }
-			if vendor and vendor > 0 and not out.tip then out.lines[#out.lines + 1] = { text = "Vendor", value = S.Money(vendor) } end
-			if m and m.floor then out.lines[#out.lines + 1] = { text = "Auction floor", value = S.Money(m.floor) } end
-			if m and m.normal then out.lines[#out.lines + 1] = { text = "Usual", value = S.Money(m.normal) } end
-			if m and m.listed and m.listed > 0 then out.lines[#out.lines + 1] = { text = "Listed", value = S.Count(m.listed) } end
-			if m and m.perDay and m.perDay > 0 then out.lines[#out.lines + 1] = { text = "Sold / day", value = formatRate(m.perDay) } end
-			out.hasLive = true
-		end
-		if part == "prices" and mk and mk.history then
-			local reads = mk.history(num)
-			out.chart = { reads = reads, line = m and m.normal or nil, span = SPAN_SEC["7d"], words = "none" }
-		end
-		if not part or part == "summary" or part == "sources" then
-			local info = comp and comp.thing and comp.thing("item", num)
-			local firstSrc = true
-			for idx, s in ipairs(info and info.sources or {}) do
-				if idx > 8 then break end
-				local npcInfo = comp and comp.thing and comp.thing("npc", s.npc)
-				local npcName = npcInfo and npcInfo.name or (cap("itemSource", "npcName") and cap("itemSource", "npcName").npcName(s.npc)) or ("NPC " .. s.npc)
-				local sp = npcInfo and npcInfo.spots and npcInfo.spots[1]
-				local right = s.type == "vendor" and "Vendor"
-					or (s.drops and s.of and s.of > 0) and ("%d%% (%d/%d)"):format(math.floor(s.drops / s.of * 100 + 0.5), s.drops, s.of)
-					or s.type
-				local row = thingDoor("npc", s.npc, npcName, sp and spotLabel(sp) or nil, right,
-					s.type == "vendor" and "crosshair_buy_32" or "vignettekill", true, sp)
-				if firstSrc then row.label, firstSrc = "SOURCES", false end
-				out.items[#out.items + 1] = row
-			end
-		end
-		if WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("thing", "item:" .. num) then
-			out.openKey = out.openKey or ("item:" .. num)
-		end
-		return
 	end
-
-	if kind == "equip" and num then
-		local link = GetInventoryItemLink and GetInventoryItemLink("player", num)
-		local itemID = GetInventoryItemID and GetInventoryItemID("player", num)
-		if itemID then
-			addThing(out, { type = "thing", kind = "item", id = itemID, part = part }, isPrimary)
-		else
-			if isPrimary and not out.title then out.title = "Slot " .. num end
-			out.lines[#out.lines + 1] = { kind = "head", text = "EQUIPPED" }
-			out.lines[#out.lines + 1] = { text = "Slot " .. num, value = link or "Empty", kind = "dim" }
-		end
-		return
+	if page.tip and not out.tip then out.tip = page.tip end
+	if page.map and not out.map then out.map = page.map end
+	if page.chart and not out.chart then out.chart = page.chart end
+	if page.placeSpot and not out.placeSpot then out.placeSpot = page.placeSpot end
+	if page.hasLive then out.hasLive = true end
+	if page.waiting then out.waiting = true end
+	for _, ln in ipairs(page.lines or {}) do out.lines[#out.lines + 1] = ln end
+	for _, tbl in ipairs(page.tableLines or {}) do
+		out.tableLines = out.tableLines or {}
+		out.tableLines[#out.tableLines + 1] = tbl
 	end
+	for _, it in ipairs(page.items or {}) do out.items[#out.items + 1] = it end
+end
 
-	if kind == "npc" and num then
-		local info = comp and comp.thing and comp.thing("npc", num)
-		local name = info and info.name or (cap("itemSource") and cap("itemSource").npcName and cap("itemSource").npcName(num)) or ("NPC " .. num)
-		if isPrimary and not out.title then out.title = name end
-		local firstSpot = info and info.spots and info.spots[1]
-		if firstSpot then
-			out.placeSpot = out.placeSpot or { map = firstSpot.map, x = firstSpot.x, y = firstSpot.y, name = name }
-			if not out.map then
-				local marks = {}
-				for i, sp in ipairs(info.spots) do
-					if sp.map == firstSpot.map then
-						marks[#marks + 1] = { x = sp.x, y = sp.y, atlas = "Waypoint-MapPin-Untracked", lit = i == 1, label = name, key = "npcspot:" .. i }
-					end
-				end
-				out.map = { map = firstSpot.map, marks = marks }
-			end
-		end
-		if info then
-			out.lines[#out.lines + 1] = { kind = "head", text = (info.word or "CREATURE"):upper(), value = info.unseen and "Others only" or nil }
-			if info.title and info.title ~= "" then out.lines[#out.lines + 1] = { text = info.title, kind = "dim" } end
-			if info.level then
-				local lv = info.level.lo == info.level.hi and tostring(info.level.lo) or ("%d–%d"):format(info.level.lo, info.level.hi)
-				if info.class and CLASS_WORD[info.class] then lv = lv .. " " .. CLASS_WORD[info.class] end
-				out.lines[#out.lines + 1] = { text = "Level", value = lv }
-			end
-			if info.services and #info.services > 0 then
-				out.lines[#out.lines + 1] = { text = "Services", value = table.concat(info.services, ", ") }
-			end
-			if firstSpot then
-				local yd = yardsTo(firstSpot.map, firstSpot.x, firstSpot.y)
-				out.lines[#out.lines + 1] = { text = "Where", value = spotLabel(firstSpot) }
-				if yd then
-					out.lines[#out.lines + 1] = { text = "Away", value = S.Yards(math.floor(yd + 0.5)) }
-					out.hasLive = true
-				end
-			end
-			if (info.kills or 0) > 0 then
-				out.lines[#out.lines + 1] = { text = "Your kills", value = S.Count(info.kills) }
-			end
-			-- Wares
-			if (not part or part == "wares" or part == "summary") and info.wares and #info.wares > 0 then
-				for i, w in ipairs(info.wares) do
-					if i > 6 then break end
-					local wname = WC.ItemName(w.item) or ("Item " .. w.item)
-					local right = w.price and S.Money(w.price) or ""
-					local row = thingDoor("item", w.item, wname, w.claimed and "Others" or nil, right, itemIcon(w.item), false)
-					if i == 1 then row.label = "WARES" end
-					out.items[#out.items + 1] = row
-				end
-			end
-			-- Quests
-			if (not part or part == "quests" or part == "summary") and info.quests and #info.quests > 0 then
-				for i, q in ipairs(info.quests) do
-					if i > 6 then break end
-					local lv = WC.LiveValue.Read({ kind = "quest", id = q.id, label = q.title })
-					local row = thingDoor("quest", q.id, lv.label, q.claimed and "Others" or nil, lv.value, "questnormal", true)
-					if i == 1 then row.label = "QUESTS" end
-					out.items[#out.items + 1] = row
-				end
-			end
-			-- Drops
-			if (not part or part == "drops" or part == "summary") and info.drops and #info.drops > 0 then
-				for i, d in ipairs(info.drops) do
-					if i > 6 then break end
-					local dname = WC.ItemName(d.item) or ("Item " .. d.item)
-					local pct = (d.of and d.of > 0) and ("%d%%"):format(math.floor(d.drops / d.of * 100 + 0.5)) or ""
-					local row = thingDoor("item", d.item, dname, d.claimed and "Others" or nil, pct, itemIcon(d.item), false)
-					if i == 1 then row.label = "DROPS" end
-					out.items[#out.items + 1] = row
-				end
-			end
-		end
-		out.openKey = out.openKey or ("npc:" .. num)
-		return
-	end
-
-	if kind == "object" and num then
-		local info = comp and comp.thing and comp.thing("object", num)
-		local name = info and info.name or ("Object " .. num)
-		if isPrimary and not out.title then out.title = name end
-		local firstSpot = info and info.spots and info.spots[1]
-		if firstSpot then
-			out.placeSpot = out.placeSpot or { map = firstSpot.map, x = firstSpot.x, y = firstSpot.y, name = name }
-			if not out.map then
-				local marks = {}
-				for i, sp in ipairs(info.spots) do
-					if sp.map == firstSpot.map then
-						marks[#marks + 1] = { x = sp.x, y = sp.y, atlas = "vignetteloot", lit = i == 1, label = name, key = "objspot:" .. i }
-					end
-				end
-				out.map = { map = firstSpot.map, marks = marks }
-			end
-		end
-		if info then
-			out.lines[#out.lines + 1] = { kind = "head", text = "OBJECT", value = info.unseen and "Others only" or nil }
-			if info.gather and GATHER_NAME[info.gather] then
-				out.lines[#out.lines + 1] = { text = "Skill", value = GATHER_NAME[info.gather] }
-			end
-			if (info.opened or 0) > 0 then
-				out.lines[#out.lines + 1] = { text = "Opened", value = S.Count(info.opened) }
-			end
-			if firstSpot then out.lines[#out.lines + 1] = { text = "Where", value = spotLabel(firstSpot) } end
-			for i, g in ipairs(info.gave or {}) do
-				if i > 6 then break end
-				local gname = WC.ItemName(g.item) or ("Item " .. g.item)
-				local row = thingDoor("item", g.item, gname, nil, S.Count(g.count), itemIcon(g.item), false)
-				if i == 1 then row.label = "GAVE" end
-				out.items[#out.items + 1] = row
-			end
-		end
-		out.openKey = out.openKey or ("object:" .. num)
-		return
-	end
-
-	if kind == "quest" and num then
-		local info = comp and comp.thing and comp.thing("quest", num)
-		local lv = WC.LiveValue.Read({ kind = "quest", id = num, label = info and info.name })
-		if isPrimary and not out.title then out.title = lv.label end
-		out.hasLive = true
-		out.lines[#out.lines + 1] = { kind = "head", text = "QUEST" }
-		out.lines[#out.lines + 1] = { text = "Status", value = lv.value, kind = lv.tone == "good" and "good" or lv.tone == "gold" and "title" or nil, progress = lv.progress }
-		if C_QuestLog and C_QuestLog.GetQuestObjectives then
-			for _, o in ipairs(C_QuestLog.GetQuestObjectives(num) or {}) do
-				if o.text and o.text ~= "" then
-					out.lines[#out.lines + 1] = { text = o.text, kind = o.finished and "good" or nil }
-				end
-			end
-		end
-		if info and info.spots and #info.spots > 0 then
-			local first = info.spots[1]
-			out.placeSpot = out.placeSpot or { map = first.map, x = first.x, y = first.y, name = first.name }
-			if not out.map then
-				local marks = {}
-				for i, sp in ipairs(info.spots) do
-					if sp.map == first.map then
-						marks[#marks + 1] = { x = sp.x, y = sp.y, atlas = sp.role == "Ends" and "questturnin" or "questnormal", lit = i == 1, label = sp.name, key = "qspot:" .. i }
-					end
-				end
-				out.map = { map = first.map, marks = marks }
-			end
-			for i, sp in ipairs(info.spots) do
-				local yd = yardsTo(sp.map, sp.x, sp.y)
-				local row = thingDoor(sp.kind, sp.id, sp.name or ("NPC " .. tostring(sp.id)), sp.role, yd and S.Yards(math.floor(yd + 0.5)) or nil,
-					sp.role == "Ends" and "questturnin" or "questnormal", true, sp)
-				if i == 1 then row.label = "GIVERS" end
-				out.items[#out.items + 1] = row
-			end
-		end
-		out.openKey = out.openKey or ("quest:" .. num)
-		return
-	end
-
-	if kind == "recipe" and num then
-		local name = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(num)) or ("Recipe " .. num)
-		local icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(num)
-		if isPrimary and not out.title then out.title = name end
-		local known = (IsSpellKnown and IsSpellKnown(num)) or (C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(num))
-		local cd = WC.LiveValue.Read({ kind = "spell_cd", id = num, label = "Cooldown" })
-		out.lines[#out.lines + 1] = { kind = "head", text = "RECIPE" }
-		out.lines[#out.lines + 1] = { text = name, value = known and "Known" or "Not learned", kind = known and "good" or "dim", icon = icon }
-		if cd.value and cd.value ~= "Ready" and cd.value ~= "…" then
-			out.lines[#out.lines + 1] = { text = "Cooldown", value = cd.value, progress = cd.progress }
-		end
-		out.hasLive = true
-		return
-	end
-
-	if kind == "zone" and num then
-		local z = comp and comp.zone and comp.zone(num)
-		local name = z and z.name or (C_Map and C_Map.GetMapInfo and (C_Map.GetMapInfo(num) or {}).name) or ("Zone " .. num)
-		if isPrimary and not out.title then out.title = name end
-		if not out.map then out.map = { map = num, marks = {} } end
-		out.lines[#out.lines + 1] = { kind = "head", text = "ZONE" }
-		if z and z.walked then
-			out.lines[#out.lines + 1] = { text = "Walked", value = ("%d%%"):format(math.floor(z.walked * 100 + 0.5)), progress = z.walked }
-		end
-		if z then
-			out.lines[#out.lines + 1] = { text = "Known", value = S.Count(z.known or 0) }
-			out.lines[#out.lines + 1] = { text = "Seen by you", value = S.Count(z.seen or 0) }
-		end
-		return
-	end
-
-	if kind == "errand" and num and er and er.get then
-		local e = er.get(num)
-		if not e then return end
-		if isPrimary and not out.title then out.title = e.text or ("Errand " .. num) end
-		local st = er.state and er.state(e)
-		local w = er.where and er.where(e)
-		if w and w.map then
-			out.placeSpot = out.placeSpot or w
-			if not out.map then
-				out.map = { map = w.map, stops = { { n = 1, x = w.x, y = w.y, done = e.doneAt ~= nil, chosen = true } } }
-			end
-		end
-		out.lines[#out.lines + 1] = { kind = "head", text = "ERRAND" }
-		if st then
-			out.lines[#out.lines + 1] = { text = S.StateRow.Coloured(st.words, st.tone), wrap = false }
-			if st.count then out.lines[#out.lines + 1] = { text = "Progress", value = st.count } end
-		end
-		if w then out.lines[#out.lines + 1] = { text = "Where", value = w.name or spotLabel(w) } end
-		if e.note then out.lines[#out.lines + 1] = { text = e.note, kind = "dim" } end
-		out.hasLive = true
-		return
-	end
-
-	if kind == "plan" and er and er.plan then
-		local planName = tostring(id or "")
-		if isPrimary and not out.title then out.title = planName end
-		local steps = er.plan(planName) or {}
-		local stops, mapID = {}, nil
-		for i, e in ipairs(steps) do
-			local st = er.state and er.state(e)
-			local w = er.where and er.where(e)
-			if w and w.map and not mapID then mapID = w.map end
-			if w and w.map == mapID then
-				stops[#stops + 1] = { n = i, x = w.x, y = w.y, done = e.doneAt ~= nil, chosen = (not e.doneAt and #stops == 0), key = "er:" .. e.id }
-			end
-			local m = er.measured and er.measured(e.id)
-			local dist = m and m.yards and S.Yards(m.yards) or ""
-			local row = {
-				kind = "thing", key = "er:" .. e.id, name = e.text or ("Step " .. i),
-				icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14,
-				tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 },
-				state = st and { words = st.words, tone = st.tone, count = st.count, away = dist } or nil,
-				press = st and st.press or nil, cant = st and st.cant or nil, wait = st and st.wait or nil,
-				spot = w,
-			}
-			if i == 1 then row.label = planName:upper() end
-			if not e.doneAt and w then row.square = { words = "Guide me", fn = function() er.aim(e) end } end
-			out.items[#out.items + 1] = row
-		end
-		if mapID and not out.map then out.map = { map = mapID, stops = stops } end
-		out.hasLive = true
-		return
+local function addPage(out, sec, isPrimary, viewKey)
+	local addr = sec.to
+	if not addr or addr == "" then return end
+	local page = WC.Pages and WC.Pages.Resolve and WC.Pages.Resolve(addr, { viewKey = isPrimary and viewKey or nil, part = sec.part })
+	if page then
+		mergePage(out, page, isPrimary)
+	else
+		if isPrimary and not out.title then out.title = addr end
+		out.lines[#out.lines + 1] = { kind = "head", text = "PAGE" }
+		out.lines[#out.lines + 1] = { text = addr, value = "Unavailable", kind = "dim" }
 	end
 end
 
@@ -452,8 +278,11 @@ local function addMap(out, sec)
 	local firstRow = true
 	for i, k in ipairs(sec.marks or {}) do
 		local x, y, name, spot = k.x, k.y, k.label, nil
-		if (not x or not y) and k.id and (k.kind == "npc" or k.kind == "object") then
-			local info = comp and comp.thing and comp.thing(k.kind, k.id)
+		local targetAddr = k.to
+		local parsed = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
+		if (not x or not y) and parsed and parsed.domain == "compendium" and parsed.kind == "thing"
+			and (parsed.sub == "npc" or parsed.sub == "object") and tonumber(parsed.arg) then
+			local info = comp and comp.thing and comp.thing(parsed.sub, tonumber(parsed.arg))
 			name = name or (info and info.name)
 			for _, sp in ipairs(info and info.spots or {}) do
 				if sp.map == mapID then x, y = sp.x, sp.y break end
@@ -462,32 +291,29 @@ local function addMap(out, sec)
 				x, y = info.spots[1].x, info.spots[1].y
 			end
 		end
-		name = name or (k.id and ((k.kind or "Spot") .. " " .. k.id)) or ("Stop " .. i)
+		name = name or targetAddr or ("Stop " .. i)
 		if x and y then
 			spot = { map = mapID, x = x, y = y, name = name }
 			out.placeSpot = out.placeSpot or spot
 			local key = "mapmark:" .. i
+			local isObj = parsed and parsed.sub == "object"
 			if isRoute then
 				stops[#stops + 1] = { n = i, x = x, y = y, chosen = i == 1, key = key, label = name }
 			else
-				marks[#marks + 1] = { x = x, y = y, atlas = k.kind == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked",
+				marks[#marks + 1] = { x = x, y = y, atlas = isObj and "vignetteloot" or "Waypoint-MapPin-Untracked",
 					lit = i == 1, key = key, label = name }
 			end
 			local yd = yardsTo(mapID, x, y)
 			local row = {
-				kind = (k.kind == "npc" or k.kind == "object") and k.id and "door" or "thing",
+				kind = targetAddr and "door" or "thing",
 				key = key, name = isRoute and ("%d. %s"):format(i, name) or name,
 				detail = k.note or ("%.1f, %.1f"):format(x, y),
 				right = yd and S.Yards(math.floor(yd + 0.5)) or "",
-				icon = k.kind == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked", atlas = true,
+				icon = isObj and "vignetteloot" or "Waypoint-MapPin-Untracked", atlas = true,
+				to = targetAddr,
 				spot = spot, mapMarkKey = key,
 				square = { words = "Guide me", fn = function() aimAt(spot) end },
 			}
-			if (k.kind == "npc" or k.kind == "object") and k.id then
-				row.go = { id = ("thing:%s:%d"):format(k.kind, k.id), title = name,
-					spec = { title = name, sections = { { type = "thing", kind = k.kind, id = k.id } } } }
-				row.openKey = k.kind .. ":" .. k.id
-			end
 			if firstRow then row.label, firstRow = sec.label or (isRoute and "ROUTE" or "MARKS"), false end
 			out.items[#out.items + 1] = row
 		end
@@ -506,6 +332,7 @@ local function addChart(out, sec)
 	local refLine = sec.line or (m and m.normal) or nil
 	out.chart = { reads = reads, line = refLine, span = span, words = "none" }
 	if not out.title then out.title = WC.ItemName(itemID) or ("Item " .. itemID) end
+	out.address = out.address or (sec.house and ("chart:" .. itemID .. ":" .. sec.house) or ("chart:" .. itemID))
 	out.lines[#out.lines + 1] = { kind = "head", text = (m and m.house and (m.house .. " MARKET") or "MARKET"):upper(),
 		value = m and m.taken and S.Ago(m.taken) or nil }
 	if m and m.floor then out.lines[#out.lines + 1] = { text = "Floor", value = S.Money(m.floor) } end
@@ -522,18 +349,18 @@ local function addChart(out, sec)
 			out.lines[#out.lines + 1] = { text = S.Money(r.each), count = S.Count(r.count), bar = r.count / maxC }
 		end
 	end
-	out.openKey = out.openKey or ("item:" .. itemID)
 end
 
 local function addCompare(out, sec)
-	local kind = sec.kind or "item"
-	local ids = sec.ids or {}
-	if #ids == 0 then return end
+	local targets = sec.items or {}
+	if #targets == 0 then return end
 	local mk = cap("market")
 	local comp = cap("compendium")
+	local firstParsed = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targets[1])
+	local isNpc = firstParsed and firstParsed.sub == "npc"
 	local metrics = sec.metrics
 	if not metrics or #metrics == 0 then
-		metrics = kind == "npc" and { "level", "distance" } or { "price", "vendor", "bags" }
+		metrics = isNpc and { "level", "distance" } or { "price", "vendor", "bags" }
 	end
 	local colTitles = { price = "AH", vendor = "Vendor", bags = "Bags", level = "Lvl", ilvl = "iLvl", distance = "Away" }
 	local cols = {}
@@ -542,14 +369,17 @@ local function addCompare(out, sec)
 	local tbl = { cols = cols, striped = true }
 	tbl[#tbl + 1] = { kind = "head", text = (sec.label or "COMPARE"):upper(), cols = true }
 
+	local startIdx = #out.items + 1
 	local firstRow = true
-	for _, rawId in ipairs(ids) do
-		local num = tonumber(rawId)
-		local name, icon, atlas, spot
+	for idx, rawAddr in ipairs(targets) do
+		local p = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(rawAddr)
+		local name, icon
 		local cells = {}
-		if (kind == "item" or kind == "equip") and num then
-			local iid = kind == "equip" and (GetInventoryItemID and GetInventoryItemID("player", num)) or num
-			name = iid and WC.ItemName(iid) or ("Item " .. tostring(num))
+		local targetAddr = rawAddr
+		if p and (p.domain == "equip" or (p.domain == "compendium" and p.kind == "thing" and p.sub == "item")) then
+			local iid = p.domain == "equip" and (GetInventoryItemID and GetInventoryItemID("player", p.arg)) or tonumber(p.arg)
+			if iid then targetAddr = "item:" .. iid end
+			name = iid and WC.ItemName(iid) or ("Slot " .. tostring(p.arg))
 			icon = iid and itemIcon(iid) or nil
 			local m = iid and mk and mk.item and mk.item(iid)
 			local vendor = iid and C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(iid))
@@ -562,14 +392,11 @@ local function addCompare(out, sec)
 				elseif met == "ilvl" or met == "level" then cells[j] = ilvl and tostring(ilvl) or "—"
 				else cells[j] = "—" end
 			end
-			local row = thingDoor("item", iid or num, name, nil, m and m.floor and S.Money(m.floor) or nil, icon, false)
-			if firstRow then row.label, firstRow = "INSPECT", false end
-			out.items[#out.items + 1] = row
-		elseif kind == "npc" and num then
+		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "npc" and tonumber(p.arg) then
+			local num = tonumber(p.arg)
 			local info = comp and comp.thing and comp.thing("npc", num)
 			name = info and info.name or ("NPC " .. num)
-			atlas = "vignettekill"
-			spot = info and info.spots and info.spots[1]
+			local spot = info and info.spots and info.spots[1]
 			local yd = spot and yardsTo(spot.map, spot.x, spot.y)
 			for j, met in ipairs(metrics) do
 				if met == "level" then
@@ -578,79 +405,69 @@ local function addCompare(out, sec)
 					cells[j] = yd and S.Yards(math.floor(yd + 0.5)) or "—"
 				else cells[j] = "—" end
 			end
-			local row = thingDoor("npc", num, name, spot and spotLabel(spot) or nil, yd and S.Yards(math.floor(yd + 0.5)) or nil, atlas, true, spot)
-			if firstRow then row.label, firstRow = "INSPECT", false end
-			out.items[#out.items + 1] = row
 		end
 		if name then
-			tbl[#tbl + 1] = { text = name, icon = not atlas and icon or nil, cells = cells }
+			tbl[#tbl + 1] = { text = name, icon = icon, cells = cells }
 		end
+		local row = addressDoor(targetAddr, name, nil, "cmp:" .. idx .. ":")
+		if firstRow then row.label, firstRow = "INSPECT", false end
+		out.items[#out.items + 1] = row
 	end
+	normalizeRunIcons(out.items, startIdx)
 	out.tableLines[#out.tableLines + 1] = tbl
 	out.hasLive = true
 end
 
-local function addList(out, sec, sendReply)
-	local comp = cap("compendium")
-	local mk = cap("market")
+local function addList(out, sec)
 	local startIdx = #out.items + 1
 	local first = true
 	for idx, e in ipairs(sec.entries or {}) do
-		local kind, id = e.kind, e.id
-		local num = tonumber(id)
-		local name, detail, right, icon, atlas, spot = e.label, e.note, nil, nil, false, nil
-		if kind == "item" and num then
-			name = name or WC.ItemName(num) or ("Item " .. num)
-			icon = itemIcon(num)
-			local m = mk and mk.item and mk.item(num)
-			local bags = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(num, false) or 0
-			right = m and m.floor and S.Money(m.floor) or (bags > 0 and S.Count(bags) or "")
-		elseif (kind == "npc" or kind == "object") and num then
-			local info = comp and comp.thing and comp.thing(kind, num)
-			name = name or (info and info.name) or (kind .. " " .. num)
-			atlas, icon = true, kind == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked"
-			spot = info and info.spots and info.spots[1]
-			local yd = spot and yardsTo(spot.map, spot.x, spot.y)
-			right = yd and S.Yards(math.floor(yd + 0.5)) or ""
-		elseif kind == "quest" and num then
-			local lv = WC.LiveValue.Read({ kind = "quest", id = num, label = name })
-			name, right, atlas, icon = lv.label, lv.value, true, "questnormal"
-		elseif kind == "spot" and e.map and e.x and e.y then
-			spot = { map = e.map, x = e.x, y = e.y, name = name or spotLabel(e) }
-			name = name or spot.name
-			local yd = yardsTo(e.map, e.x, e.y)
-			right = yd and S.Yards(math.floor(yd + 0.5)) or ""
-			atlas, icon = true, "Waypoint-MapPin-Untracked"
-		end
 		local row
 		if e.macro then
 			row = {
-				kind = "command", key = "list:" .. idx .. ":" .. (name or ""),
-				name = name or "Run", detail = e.note or e.macro, right = right, icon = icon, atlas = atlas,
-				press = { words = name or "Run", macro = e.macro, hold = e.cost and WC.HOLD or nil, cost = e.cost == true },
+				kind = "command",
+				key = "list:" .. idx .. ":" .. (e.label or e.macro),
+				name = e.label or "Run",
+				detail = e.note or e.macro,
+				press = { words = e.label or "Run", macro = e.macro, hold = e.cost and WC.HOLD or nil, cost = e.cost == true },
 			}
-		elseif e.reply then
-			local replyText = e.reply
+		elseif type(e.page) == "table" then
+			local subTitle = e.page.title or e.label or ("Option " .. idx)
 			row = {
-				kind = "command", key = "list:" .. idx .. ":" .. replyText,
-				name = name or replyText, detail = detail, right = right, icon = icon, atlas = atlas,
-				press = { words = name or "Reply", fn = function() sendReply(replyText) end },
-				cant = WC.Link and WC.Link.Unheard and WC.Link.Unheard() and "Offline" or nil,
+				kind = "door",
+				key = "list:page:" .. idx .. ":" .. subTitle,
+				name = e.label or subTitle,
+				detail = e.note or e.detail,
+				go = { id = "sub:" .. idx .. ":" .. subTitle, title = subTitle, spec = e.page },
 			}
-		else
-			row = thingDoor(kind, id, name or ("Entry " .. idx), detail, right, icon, atlas, spot)
-			row.key = "list:" .. idx .. ":" .. row.key
+		elseif e.to then
+			row = addressDoor(e.to, e.label, e.note or e.detail, "list:" .. idx .. ":")
+		elseif e.map and e.x and e.y then
+			local spot = { map = e.map, x = e.x, y = e.y, name = e.label or spotLabel(e) }
+			local yd = yardsTo(e.map, e.x, e.y)
+			row = {
+				kind = "thing",
+				key = ("list:%d:spot:%d:%.1f:%.1f"):format(idx, e.map, e.x, e.y),
+				name = e.label or spot.name,
+				detail = e.note or spotLabel(spot),
+				right = yd and S.Yards(math.floor(yd + 0.5)) or "",
+				icon = "Waypoint-MapPin-Untracked", atlas = true,
+				spot = spot,
+				square = { words = "Guide me", fn = function() aimAt(spot) end },
+			}
 		end
-		if first and sec.label then row.label, first = sec.label:upper(), false end
-		out.items[#out.items + 1] = row
+		if row then
+			if first and sec.label then row.label, first = sec.label:upper(), false end
+			out.items[#out.items + 1] = row
+		end
 	end
 	normalizeRunIcons(out.items, startIdx)
 	out.hasLive = true
 end
 
-local function addPlan(out, sec)
+local function addPlan(out, sec, isPrimary)
 	if sec.plan and sec.plan ~= "" then
-		addThing(out, { type = "thing", kind = "plan", id = sec.plan }, false)
+		addPage(out, { to = "plan:" .. sec.plan }, isPrimary)
 		return
 	end
 	local steps = sec.steps or {}
@@ -659,29 +476,34 @@ local function addPlan(out, sec)
 	for i, st in ipairs(steps) do
 		local done, statusWords, tone, countText = false, nil, "normal", nil
 		local name = st.label
+		local targetAddr = st.to
+		local p = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
 		local spot = (st.map and st.x and st.y) and { map = st.map, x = st.x, y = st.y, name = name } or nil
-		if st.kind == "quest" and tonumber(st.id) then
-			local lv = WC.LiveValue.Read({ kind = "quest", id = tonumber(st.id), label = name })
+
+		if p and p.domain == "compendium" and p.kind == "thing" and p.sub == "quest" and tonumber(p.arg) then
+			local qid = tonumber(p.arg)
+			local lv = WC.LiveValue.Read({ kind = "quest", id = qid, label = name })
 			name, done, statusWords, tone = lv.label, lv.done == true, lv.value, lv.tone or "normal"
-			local qinfo = comp and comp.thing and comp.thing("quest", tonumber(st.id))
+			local qinfo = comp and comp.thing and comp.thing("quest", qid)
 			if not spot and qinfo and qinfo.spots and qinfo.spots[1] then spot = qinfo.spots[1] end
-		elseif st.kind == "item" and tonumber(st.id) then
-			local lv = WC.LiveValue.Read({ kind = "bag_count", id = tonumber(st.id), need = st.need or 1, label = name })
+		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "item" and tonumber(p.arg) then
+			local lv = WC.LiveValue.Read({ kind = "bag_count", id = tonumber(p.arg), need = st.need or 1, label = name })
 			name, done, countText, statusWords = lv.label, lv.done == true, lv.value, lv.done and "Done" or "Collect"
 			tone = lv.done and "normal" or "gold"
-		elseif st.kind == "spell" and tonumber(st.id) then
-			local sid = tonumber(st.id)
+		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "recipe" and tonumber(p.arg) then
+			local sid = tonumber(p.arg)
 			name = name or (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(sid)) or ("Spell " .. sid)
 			done = (IsSpellKnown and IsSpellKnown(sid)) or (C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(sid)) or false
 			statusWords = done and "Done" or "Learn"
-		elseif st.kind == "errand" and tonumber(st.id) then
-			local lv = WC.LiveValue.Read({ kind = "errand", id = tonumber(st.id), label = name })
+		elseif p and p.domain == "errands" and p.kind == "errand" then
+			local lv = WC.LiveValue.Read({ kind = "errand", id = p.arg, label = name })
 			name, done, statusWords, tone = lv.label, lv.done == true, lv.value, lv.tone or "normal"
-		elseif (st.kind == "npc" or st.kind == "object") and tonumber(st.id) then
-			local info = comp and comp.thing and comp.thing(st.kind, tonumber(st.id))
-			name = name or (info and info.name) or (st.kind .. " " .. st.id)
+		elseif p and p.domain == "compendium" and p.kind == "thing" and (p.sub == "npc" or p.sub == "object") and tonumber(p.arg) then
+			local info = comp and comp.thing and comp.thing(p.sub, tonumber(p.arg))
+			name = name or (info and info.name) or targetAddr
 			if not spot and info and info.spots and info.spots[1] then spot = info.spots[1] end
 		end
+
 		name = name or ("Step " .. i)
 		local yd = spot and yardsTo(spot.map, spot.x, spot.y)
 		if spot and spot.map then
@@ -692,20 +514,17 @@ local function addPlan(out, sec)
 			end
 		end
 		local row = {
-			kind = st.macro and "command" or ((st.kind == "quest" or st.kind == "item" or st.kind == "npc" or st.kind == "object") and st.id and "door" or "thing"),
+			kind = st.macro and "command" or (targetAddr and "door" or "thing"),
 			key = "planstep:" .. i,
 			name = name, detail = st.note,
 			icon = done and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14,
 			tint = done and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 },
 			state = { words = statusWords or (done and "Done" or st.note or ""), tone = tone, count = countText, away = yd and S.Yards(math.floor(yd + 0.5)) or "" },
+			to = not st.macro and targetAddr or nil,
 			spot = spot, mapMarkKey = spot and ("planstep:" .. i) or nil,
 		}
 		if st.macro then
 			row.press = { words = name, macro = st.macro, hold = st.cost and WC.HOLD or nil, cost = st.cost == true }
-		elseif row.kind == "door" then
-			row.go = { id = ("thing:%s:%s"):format(st.kind, tostring(st.id)), title = name,
-				spec = { title = name, sections = { { type = "thing", kind = st.kind, id = st.id } } } }
-			row.openKey = st.kind .. ":" .. tostring(st.id)
 		end
 		if spot then row.square = { words = "Guide me", fn = function() aimAt(spot) end } end
 		if i == 1 then row.label = (sec.label or "PLAN"):upper() end
@@ -730,7 +549,7 @@ local function addLive(out, sec)
 	out.hasLive = true
 end
 
-local function addActions(out, sec, sendReply)
+local function addActions(out, sec, openInTab)
 	local first = true
 	for i, b in ipairs(sec.buttons or {}) do
 		local label = b.label or ("Action " .. i)
@@ -750,68 +569,20 @@ local function addActions(out, sec, sendReply)
 			row.detail = b.detail or (spot and spotLabel(spot)) or nil
 			row.press = { words = label, fn = function() pinAt(spot, label) end }
 			if not spot then row.cant = "Unknown" end
-		elseif b.open_kind and b.open_id then
-			local key = b.open_kind .. ":" .. tostring(b.open_id)
+		elseif b.to then
+			local addr = b.to
 			row.kind = "door"
-			row.openKey = key
-			row.press = { words = label, fn = function()
-				if WC.Companion and WC.Companion.Open then WC.Companion.Open("thing", key) end
-			end }
-			if not (WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("thing", key)) then row.cant = "Unavailable" end
-		elseif b.send then
-			local text = b.send
-			row.detail = b.detail or text
-			row.press = { words = label, fn = function() WC.Link.Run({ kind = "send", text = text, label = label }) end }
-		elseif b.reply then
-			local replyText = b.reply
-			row.press = { words = label, fn = function() sendReply(replyText) end }
-			if WC.Link and WC.Link.Unheard and WC.Link.Unheard() then row.cant = "Offline" end
+			if b.open_tab then
+				row.press = { words = label, fn = function() if openInTab then openInTab(addr) end end }
+				if not (WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(addr)) then row.cant = "Unavailable" end
+			else
+				row.to = addr
+				if not (WC.Pages and WC.Pages.CanResolve and WC.Pages.CanResolve(addr)) then row.cant = "Unavailable" end
+			end
 		end
 		if first then row.label, first = (sec.label or "ACTIONS"):upper(), false end
 		out.items[#out.items + 1] = row
 	end
-end
-
-local function addChoices(out, sec, sendReply, sentReply)
-	local unheard = WC.Link and WC.Link.Unheard and WC.Link.Unheard()
-	local comp = cap("compendium")
-	local startIdx = #out.items + 1
-	local first = true
-	for i, o in ipairs(sec.options or {}) do
-		local label = o.label or o.reply or ("Option " .. i)
-		local replyText = o.reply or label
-		local icon, atlas, spot, extraMenu
-		if o.kind == "item" and tonumber(o.id) then
-			icon = itemIcon(tonumber(o.id))
-		elseif (o.kind == "npc" or o.kind == "object") and tonumber(o.id) then
-			local info = comp and comp.thing and comp.thing(o.kind, tonumber(o.id))
-			spot = info and info.spots and info.spots[1]
-			icon, atlas = o.kind == "object" and "vignetteloot" or "Waypoint-MapPin-Untracked", true
-		end
-		if o.kind and o.id then
-			extraMenu = { { "Inspect", function(it)
-				if it.inspectPlace then it.inspectPlace() end
-			end } }
-		end
-		local isSent = sentReply == replyText
-		local row = {
-			kind = "command",
-			key = "choice:" .. i .. ":" .. replyText,
-			name = label,
-			detail = o.detail,
-			right = isSent and "Sent" or nil,
-			icon = icon, atlas = atlas, spot = spot,
-			wait = isSent or nil,
-			press = { words = label, fn = function() sendReply(replyText) end },
-			cant = unheard and "Offline" or nil,
-			inspectKind = o.kind, inspectId = o.id,
-			menu = extraMenu,
-		}
-		if spot then row.square = { words = "Guide me", fn = function() aimAt(spot) end } end
-		if first then row.label, first = (sec.label or "CHOOSE"):upper(), false end
-		out.items[#out.items + 1] = row
-	end
-	normalizeRunIcons(out.items, startIdx)
 end
 
 local function addFacts(out, sec)
@@ -825,10 +596,8 @@ local function addFacts(out, sec)
 	end
 end
 
-function PB.Build(spec, viewIndex, opts)
+function PB.Build(spec, viewKey, opts)
 	opts = opts or {}
-	local sendReply = opts.sendReply or function() end
-	local sentReply = opts.sentReply
 	local out = {
 		title = spec and spec.title or nil,
 		lines = {},
@@ -837,29 +606,39 @@ function PB.Build(spec, viewIndex, opts)
 	}
 	if not spec then return out end
 
-	local sections = spec.sections or {}
-	if spec.views and #spec.views > 0 then
-		local vi = math.max(1, math.min(viewIndex or 1, #spec.views))
-		out.views = {}
-		for i, v in ipairs(spec.views) do
-			out.views[i] = { key = i, name = v.label or ("View " .. i) }
+	if spec.to and (not spec.views or #spec.views == 0) and (not spec.sections or #spec.sections == 0) then
+		addPage(out, { to = spec.to, part = spec.part }, true, viewKey)
+	else
+		local sections = spec.sections or {}
+		if spec.views and #spec.views > 0 then
+			local vi = tonumber(viewKey) or 1
+			vi = math.max(1, math.min(vi, #spec.views))
+			out.views = {}
+			for i, v in ipairs(spec.views) do
+				out.views[i] = { key = i, name = v.label or ("View " .. i) }
+			end
+			out.viewKey = vi
+			local v = spec.views[vi]
+			if v.to then
+				addPage(out, { to = v.to, part = v.part }, true, nil)
+				sections = v.sections or {}
+			else
+				sections = v.sections or {}
+			end
 		end
-		out.viewKey = vi
-		sections = spec.views[vi].sections or {}
-	end
 
-	for i, sec in ipairs(sections) do
-		local ty = sec.type
-		if ty == "thing" then addThing(out, sec, i == 1)
-		elseif ty == "map" then addMap(out, sec)
-		elseif ty == "chart" then addChart(out, sec)
-		elseif ty == "list" then addList(out, sec, sendReply)
-		elseif ty == "compare" then addCompare(out, sec)
-		elseif ty == "plan" then addPlan(out, sec)
-		elseif ty == "live" then addLive(out, sec)
-		elseif ty == "actions" then addActions(out, sec, sendReply)
-		elseif ty == "choices" then addChoices(out, sec, sendReply, sentReply)
-		elseif ty == "facts" then addFacts(out, sec) end
+		for i, sec in ipairs(sections) do
+			local ty = sec.type
+			if ty == "page" then addPage(out, sec, i == 1, nil)
+			elseif ty == "map" then addMap(out, sec)
+			elseif ty == "chart" then addChart(out, sec)
+			elseif ty == "list" then addList(out, sec)
+			elseif ty == "compare" then addCompare(out, sec)
+			elseif ty == "plan" then addPlan(out, sec, i == 1)
+			elseif ty == "live" then addLive(out, sec)
+			elseif ty == "actions" then addActions(out, sec, opts.openInTab)
+			elseif ty == "facts" then addFacts(out, sec) end
+		end
 	end
 
 	-- Waiting Chat Offer (press / reload) also appears inside the panel so Cross on Chat stays
@@ -885,7 +664,7 @@ function PB.HistoryPlace(history, activeIdx, onSelect)
 	local items = {}
 	for i = #history, 1, -1 do
 		local h = history[i]
-		local title = (h.spec and h.spec.title) or "Panel"
+		local title = h.title or (h.spec and (h.spec.title or h.spec.to)) or "Panel"
 		items[#items + 1] = {
 			kind = "door",
 			key = "hist:" .. i,

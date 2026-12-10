@@ -734,6 +734,135 @@ function Page.Refresh()
 	if described then describe(described) end
 end
 
+function Page.ScrollTo(section)
+	if not section then return end
+	local want = section:lower()
+	for name, h in pairs(headers) do
+		if name:lower() == want and h.top then
+			local most = math.max(0, (content:GetHeight() or 0) - (scroll:GetHeight() or 0))
+			scroll:SetVerticalScroll(math.max(0, math.min(most, h.top)))
+			return
+		end
+	end
+end
+
+-- Expose Settings sections and rows through Core's shared WC.Pages address registry.
+if WC.Pages and WC.Pages.Register then
+	local function callText(v)
+		if type(v) == "function" then
+			local ok, out = pcall(v)
+			return ok and out or nil
+		end
+		return v
+	end
+	local function groupedSections()
+		local first, by, order = {}, {}, {}
+		for _, e in ipairs(rows) do
+			local s = sectionOf(e)
+			local ord = orderOf(e)
+			if not by[s] then
+				by[s] = {}
+				first[s] = ord
+				order[#order + 1] = s
+			else
+				first[s] = math.min(first[s], ord)
+			end
+			by[s][#by[s] + 1] = e.row
+		end
+		table.sort(order, function(a, b)
+			if first[a] ~= first[b] then return first[a] < first[b] end
+			return a < b
+		end)
+		for _, list in pairs(by) do
+			table.sort(list, function(a, b) return (a.order or 50) < (b.order or 50) end)
+		end
+		return order, by
+	end
+	local function rowValue(r)
+		if r.kind == "fact" then return callText(r.value) or "" end
+		if r.kind == "dropdown" then return callText(r.get) or "" end
+		if r.kind == "slider" then
+			local v = callText(r.get)
+			if v == nil then return "" end
+			if r.format then
+				local ok, out = pcall(r.format, v)
+				return ok and out or tostring(v)
+			end
+			return tostring(v)
+		end
+		if r.kind == "key" or r.kind == "button" then return callText(r.button) or "" end
+		return ""
+	end
+	WC.Pages.Register("settings", {
+		tab = "Settings",
+		build = function(parsed)
+			local order, by = groupedSections()
+			if parsed.kind == "front" then
+				local items = {}
+				for i, sec in ipairs(order) do
+					local row = {
+						kind = "door",
+						key = "settings:sec:" .. sec,
+						name = sec,
+						right = tostring(#by[sec]),
+						to = "settings:" .. sec,
+					}
+					if i == 1 then row.label = "SETTINGS" end
+					items[#items + 1] = row
+				end
+				return { address = "settings", title = "Settings", tab = "Settings", lines = {}, items = items, hasLive = false }
+			end
+			local want = (parsed.arg or ""):lower()
+			local matched
+			for _, sec in ipairs(order) do
+				if sec:lower() == want then matched = sec break end
+			end
+			if not matched then
+				return {
+					address = parsed.raw, title = parsed.arg or "Settings", tab = "Settings",
+					lines = { { kind = "head", text = "SETTINGS" }, { text = parsed.arg or "Section", value = "none", kind = "dim" } },
+					items = {}, hasLive = false,
+				}
+			end
+			local lines, items = { { kind = "head", text = matched:upper() } }, {}
+			local hasLive = false
+			local firstCmd = true
+			for i, r in ipairs(by[matched]) do
+				local label = callText(r.label) or ("Row " .. i)
+				local off = r.off and callText(r.off) or nil
+				if r.kind == "button" and r.onClick then
+					local row = {
+						kind = "command",
+						key = "settings:btn:" .. matched .. ":" .. i,
+						name = label,
+						detail = off or callText(r.text),
+						right = callText(r.button) or "",
+						cant = off and "Off" or nil,
+						press = { words = callText(r.button) or label, fn = r.onClick },
+					}
+					if firstCmd then row.label, firstCmd = "ACTIONS", false end
+					items[#items + 1] = row
+				else
+					local val = rowValue(r)
+					if r.kind == "fact" then hasLive = true end
+					lines[#lines + 1] = {
+						text = label,
+						value = tostring(val or ""),
+						kind = off and "dim" or nil,
+					}
+				end
+			end
+			return { address = "settings:" .. matched, title = matched, tab = "Settings", lines = lines, items = items, hasLive = hasLive }
+		end,
+		canTab = function() return true end,
+		openTab = function(parsed)
+			if not WC.Pages.ShowTab("Settings") then Page.Toggle(true) end
+			if parsed.arg then C_Timer.After(0, function() Page.ScrollTo(parsed.arg) end) end
+			return true
+		end,
+	})
+end
+
 -- frame is the page's area: its holder decides the margin
 function Page.ShowIn(frame)
 	page:SetParent(frame)

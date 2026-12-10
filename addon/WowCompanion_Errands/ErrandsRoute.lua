@@ -330,4 +330,26 @@ WC.Companion.AddTab("Errands", function(p)
 			"ITEM_KEY_ITEM_INFO_RECEIVED" })
 	routeFrame()
 	route.frame:Hide()
+	if WC.Companion.Opens then
+		WC.Companion.Opens("errands", function(parsed, came)
+			local kind = type(parsed) == "table" and parsed.kind or nil
+			local arg = type(parsed) == "table" and parsed.arg or parsed
+			if kind == "plan" and type(arg) == "string" and arg ~= "" then
+				tool:Linked(came, planPlace(arg))
+			elseif kind == "errand" and tonumber(arg) then
+				local e = E.Get(tonumber(arg))
+				if e and e.plan then
+					tool:Linked(came, planPlace(e.plan))
+					tool.chosen = "step:" .. e.id
+				else
+					tool:Home()
+					tool.chosen = "errand:" .. tostring(arg)
+				end
+				tool:Draw()
+			else
+				tool:Home()
+			end
+			WC.Companion.ShowTab("Errands")
+		end)
+	end
 end)
