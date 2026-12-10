@@ -232,7 +232,7 @@ function WC.Lines(parent)
 				local rw = l.count and (x0 + block - lead - priceW - 2)
 					or (l.value and l.value ~= "") and (f.right:GetUnboundedStringWidthForText(tostring(l.value)) + 14) or 0
 				local room = math.max(1, x0 + block - pad - lead)
-				local stacked = not cols and not l.count and rw > 0
+				local stacked = l.wrap ~= false and not cols and not l.count and rw > 0
 					and f.left:GetUnboundedStringWidthForText(l.text or "") + rw > room
 				f.left:ClearAllPoints()
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
