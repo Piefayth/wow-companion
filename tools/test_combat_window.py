@@ -101,7 +101,23 @@ function CreateColor(r, g, b, a) return { r = r, g = g, b = b, a = a or 1 } end
 function CreateAnchor(point, rel, relPoint, x, y) return { point = point, rel = rel, relPoint = relPoint, x = x or 0, y = y or 0 } end
 function PanelTemplates_SetNumTabs(f, n) f.numTabs = n end
 function PanelTemplates_SetTab() error("PanelTemplates_SetTab must not be called by Window.lua SelectTab", 2) end
-function ShowUIPanel(f) f:Show() end
+UI_PANEL_LEFT = nil
+function ShowUIPanel(f)
+	if LOCKDOWN and not SECURE_EXEC then error("ShowUIPanel in combat lockdown", 2) end
+	if f and f.name and UIPanelWindows[f.name] and UIPanelWindows[f.name].area == "left" then
+		UI_PANEL_LEFT = f
+	end
+	f:Show()
+end
+function HideUIPanel(f)
+	if not f then return end
+	if LOCKDOWN and not SECURE_EXEC then error("HideUIPanel in combat lockdown", 2) end
+	if UI_PANEL_LEFT == f then UI_PANEL_LEFT = nil end
+	f:Hide()
+end
+function CloseAllWindows()
+	if UI_PANEL_LEFT then HideUIPanel(UI_PANEL_LEFT) end
+end
 DropdownButtonMixin = { Event = { OnUpdate = "OnUpdate" } }
 MinimalSliderWithSteppersMixin = { Event = { OnValueChanged = "OnValueChanged" } }
 
@@ -220,6 +236,7 @@ local function makeHandle(frame)
 			return target and makeHandle(target) or nil
 		end,
 		GetAttribute = function(_, k) return frame:GetAttribute(k) end,
+		IsShown = function() return frame:IsShown() end,
 		IsVisible = function() return frame:IsVisible() end,
 		ClearBindings = function() BINDINGS[frame] = {} end,
 		SetBindingClick = function(_, _, key, btn)
@@ -482,7 +499,11 @@ local methods = {
 	Click = function(s, btn, down)
 		if down == nil then down = true end
 		if s.template and s.template:find("SecureHandlerClickTemplate") and s.attrs._onclick then
-			runSnippet(s, s.attrs._onclick)
+			runSnippet(s, s.attrs._onclick, {
+				button = btn or "LeftButton",
+				down = down,
+				PlayerInCombat = function() return LOCKDOWN end,
+			})
 			return
 		end
 		if s.scripts.PreClick then s.scripts.PreClick(s, btn or "LeftButton", down) end
@@ -507,6 +528,14 @@ Region.__index = function(s, k)
 end
 
 UIParent = makeRegion(nil, "Frame", "UIParent")
+-- Faithful Blizzard_UIParent/UIParent.lua:5-11 + Blizzard_Game/Shared/Game.lua:91-93:
+-- UIParent:Show() triggers UI.TopLevelParentShown -> CloseAllWindows() -> HideUIPanel(left) securely!
+UIParent:SetScript("OnShow", function()
+	EventRegistry:TriggerEvent("UI.TopLevelParentShown")
+end)
+UIParent:SetScript("OnHide", function()
+	EventRegistry:TriggerEvent("UI.TopLevelParentHidden")
+end)
 GameTooltip = makeRegion(UIParent, "Frame", "GameTooltip")
 GameTooltip.SetOwner = function() end
 GameTooltip.SetText = function() end
@@ -545,6 +574,9 @@ EventRegistry = {
 		for _, c in ipairs(s.cbs[ev] or {}) do c.fn(c.owner, ...) end
 	end,
 }
+EventRegistry:RegisterCallback("UI.TopLevelParentShown", function()
+	CloseAllWindows()
+end, "Blizzard_Game")
 
 function CreateFont(name) return makeRegion(nil, "Font", name) end
 for _, fn in ipairs({
@@ -1080,10 +1112,49 @@ assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
 assert(win.currentTab == errIdx and SmartNavigation.currentButton == win.windowStop)
 
 -- ============================================================================
--- 5. ALT-Z RAPID FLICKER IN COMBAT (Check 0 follow-up)
+-- 5. ALT-Z IN COMBAT: BOTH UIPanel (ShowUIPanel -> CloseAllWindows) & WCTalkKey PATHS
 -- ============================================================================
 local errSpotBefore = win.cursorAnchor.points[#win.cursorAnchor.points][2]
 assert(errSpotBefore and errSpotBefore ~= win, "Errands must anchor win.cursorAnchor to its spot")
+
+-- Path A: Window opened out of combat via ShowUIPanel (GetUIPanel("left") == win) -> combat -> Alt-Z twice.
+-- Blizzard_Game/Shared/Game.lua:91-93 calls CloseAllWindows() on UI.TopLevelParentShown securely in combat,
+-- hiding win cleanly with 0 trapped bindings while preserving active tab & cursorAnchor; WCTalkKey reopens it!
+LEAVE_COMBAT()
+WC.ShowPanel(win)
+START_FOCUS(win)
+win.SelectTab(errIdx)
+assert(UI_PANEL_LEFT == win and COUNT_BINDINGS(win) == 11)
+ENTER_COMBAT()
+do
+	local prev = SECURE_EXEC
+	SECURE_EXEC = true
+	UIParent:Hide()
+	assert(COUNT_BINDINGS(win) == 0, "Alt-Z #1 UIParent:Hide must clear all 11 bindings")
+	UIParent:Show() -- fires UI.TopLevelParentShown -> CloseAllWindows() -> HideUIPanel(win)
+	SECURE_EXEC = prev
+end
+assert(not win:IsShown() and UI_PANEL_LEFT == nil and COUNT_BINDINGS(win) == 0,
+	"Alt-Z #2 on ShowUIPanel-opened window closes cleanly via Blizzard CloseAllWindows with 0 bindings!")
+assert(win.currentTab == errIdx and win.cursorAnchor.points[#win.cursorAnchor.points][2] == errSpotBefore,
+	"CloseAllWindows on Alt-Z #2 must preserve active tab and cursorAnchor for reopen!")
+-- Reopen in combat via WCTalkKey (Minus tap: ticks < 2 -> window:Show(), bypassing ShowUIPanel)
+do
+	local prev = SECURE_EXEC
+	SECURE_EXEC = true
+	_G.WCTalkKey:Click("LeftButton", true)
+	_G.WCTalkKey:Click("LeftButton", false)
+	SECURE_EXEC = prev
+end
+assert(win:IsShown() and UI_PANEL_LEFT == nil, "WCTalkKey Minus tap must reopen win in combat")
+START_FOCUS(win) -- Blizzard GamepadBaseDialog_OnShow -> FrameShown -> StartFocus
+assert(COUNT_BINDINGS(win) == 11 and win.currentTab == errIdx,
+	"reopened win must restore all 11 bindings on the same Errands tab!")
+assert(win.cursorAnchor.points[#win.cursorAnchor.points][2] == errSpotBefore,
+	"reopened win must keep cursorAnchor on Errands spot!")
+
+-- Path B: Window opened via WCTalkKey in combat (UI_PANEL_LEFT == nil, as in Check 0) -> 5x Alt-Z rapid flicker.
+-- CloseAllWindows has no left panel to hide, so win stays shown and recovers all 11 bindings cleanly!
 do
 	local prev = SECURE_EXEC
 	SECURE_EXEC = true
@@ -1094,7 +1165,7 @@ do
 	end
 	SECURE_EXEC = prev
 end
-assert(COUNT_BINDINGS(win) == 11, "Alt-Z flicker recovery must restore all 11 bindings")
+assert(win:IsShown() and COUNT_BINDINGS(win) == 11, "Alt-Z flicker recovery must restore all 11 bindings")
 assert(win.currentTab == errIdx, "Alt-Z flicker must preserve active tab")
 assert(win.cursorAnchor.points[#win.cursorAnchor.points][2] == errSpotBefore,
 	"Alt-Z flicker must not clobber win.cursorAnchor!")
