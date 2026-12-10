@@ -125,6 +125,13 @@ pub(crate) fn start_courier(addons: &Path) {
             match message {
                 Out::Line(line) => post(&addons, line),
                 Out::Now(msg) => send(&addons, &msg),
+                Out::Dictation { job, words } => {
+                    let msg = match crate::ledger::checkpoint_jobs() {
+                        Ok(()) => crate::message::dictated(&words),
+                        Err(err) => Msg::new("notice").text("text", &format!("Dictation was withheld because its job could not be saved ({err}).")),
+                    };
+                    send(&addons, &msg.int("job", job).text("slot", voice::Slot::Dictation.key()).text("state", "answered"));
+                }
             }
             COURIER.fetch_sub(1, Ordering::SeqCst);
         }

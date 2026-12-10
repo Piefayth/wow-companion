@@ -231,6 +231,7 @@ impl Line {
 
 /// What the courier carries: a line (kept by the ledger) or a message about now.
 pub(crate) enum Out {
+    Dictation { job: u64, words: String },
     Line(Line),
     Now(Msg),
 }

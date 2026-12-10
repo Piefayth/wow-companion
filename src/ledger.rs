@@ -510,7 +510,7 @@ pub(crate) fn outcomes<'a, 'b>(items: impl Iterator<Item = (&'a (String, u64), O
     Ok(lines)
 }
 
-/// A cancel is acknowledged to the game only after its terminal states are durable.
+/// Record terminal job states before releasing a cancellation receipt or dictated words.
 pub(crate) fn checkpoint_jobs() -> io::Result<()> {
     let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(store) = guard.as_mut() {
