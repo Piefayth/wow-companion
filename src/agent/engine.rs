@@ -524,8 +524,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         std::fs::create_dir_all(&own.local).unwrap();
         std::fs::create_dir_all(own.home.join("addon").join("WowCompanion")).unwrap();
         std::fs::create_dir_all(own.home.join("agent")).unwrap();
-        for rules in ["rules.md", "think.md"] {
-            std::fs::copy(wow_companion_settings::home().join("agent").join(rules), own.home.join("agent").join(rules)).unwrap();
+        for topic in std::fs::read_dir(wow_companion_settings::home().join("agent")).unwrap() {
+            let topic = topic.unwrap();
+            std::fs::copy(topic.path(), own.home.join("agent").join(topic.file_name())).unwrap();
         }
         // a CUDA test binary also needs the toolkit's DLLs
         let cuda = std::env::var_os("CUDA_PATH").map(|dir| std::path::PathBuf::from(dir).join("bin"));
@@ -564,6 +565,59 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
 
     /// Set on a child `in_own_companion` runs: the ignored test does its work only then.
     pub(super) const OWN: &str = "WC_OWN_COMPANION";
+
+    #[test]
+    fn only_an_enabled_conversation_receives_the_live_edit_topic() {
+        let (out, own) = in_own_companion("agent::engine::tests::assemble_gated_requests", &[]);
+        std::fs::remove_dir_all(own.root).unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    #[ignore = "run by only_an_enabled_conversation_receives_the_live_edit_topic with isolated settings"]
+    fn assemble_gated_requests() {
+        use super::super::{DEV_LOAD_TOPIC, appended_prompt, slot_file};
+        use std::fs;
+        if std::env::var_os(OWN).is_none() { return; }
+        let home = wow_companion_settings::home();
+        let topics = home.join("agent");
+        let topic = fs::read_to_string(topics.join(DEV_LOAD_TOPIC)).unwrap();
+        let hidden = |text: &str| {
+            let lower = text.to_ascii_lowercase();
+            for term in ["dev-load", "dev_load", "hot-load", "hot load", "hotload", "preview.py"] {
+                assert!(!lower.contains(term), "unexpected {term} in {text}");
+            }
+        };
+        // Every topic and reference document supplied to agents in the release.
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for line in include_str!("../../docs/shipping.md").lines() {
+            if let Some(path) = line.strip_prefix("- ") {
+                if ["agent/", "docs/", "integrations/"].iter().any(|dir| path.starts_with(dir)) && path != format!("agent/{DEV_LOAD_TOPIC}") {
+                    hidden(&fs::read_to_string(source.join(path)).unwrap());
+                }
+            }
+        }
+        let mut settings = wow_companion_settings::Settings::default();
+        let mut session = Session::resumed_slot("");
+        for (value, enabled) in [("", false), ("on", true), ("off", false)] {
+            settings.set("dev_load_l1", "on");
+            settings.set("dev_load_main", value);
+            settings.save().unwrap();
+            fs::write(slot_file("", "rules-seen", "txt").unwrap(), "0").unwrap();
+            let request = session.message("hello", None, true, "").unwrap();
+            assert!(request.contains("agent/code.md"));
+            hidden(&request);
+            let appended = fs::read_to_string(appended_prompt("", "", "SETUP").unwrap()).unwrap();
+            for rules in ["rules.md", "think.md"] {
+                let prompt = format!("{}\n{appended}\n{request}", fs::read_to_string(topics.join(rules)).unwrap());
+                if enabled {
+                    assert_eq!(prompt.matches(&topic).count(), 1);
+                } else {
+                    hidden(&prompt);
+                }
+            }
+        }
+    }
 
     /// The records the child printed, its paths named.
     fn recorded() -> Vec<serde_json::Value> {

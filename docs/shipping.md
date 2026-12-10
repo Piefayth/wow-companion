@@ -12,7 +12,7 @@ and their DLLs, and the empty folders player/ and models/.
 - `Harvest` (33 files): Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk and its height, what vendors sell, trainers teach, quest givers offer and hand-ins ask and reward, the other windows NPCs and objects open, the recipes each character knows, their cooldowns and what crafting makes, each character's quests and their progress, level, experience, professions' ranks and standings, the layer, instance and group changes, the boss encounters, and what the map marks beyond sight (rares, treasures, quest givers, flight masters and their routes, points of interest, graveyards, dungeon entrances) and how you travel (flights taken, teleports, rides on boats and zeppelins, your speeds, where you bound your Hearthstone), as IDs and numbers only. Options > AddOns > Harvest.
 - `Harvest_Checklist` (26 files): What Harvest saw, browsed in the Companion window's Compendium tab: what is near, what there is to do, every zone, a search, each thing's page, and the map with the ground never walked under its fog.
 - `WowCompanion` (102 files): The shared engine of the WoW Companion addons: modules, settings, the Blizzard look, the controller's focus helpers, capabilities, the board.
-- `WowCompanion_Agent` (61 files): The agents' half: the Companion window, conversations, the export, agent code and modules.
+- `WowCompanion_Agent` (53 files): The agents' half: the Companion window, conversations, the export, agent code and modules.
 - `WowCompanion_Bags` (13 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room; the Counter tab, every service's place, standing in for the auction house and the mailbox.
 - `WowCompanion_Errands` (6 files): Your to-do list, added by the agents, ticked off by the game.
 - `WowCompanion_Items` (4 files): Every item of the game by its name, quality and the level it needs, as the game and its server give them, so the companion's pages name an item at once instead of asking the server for each.
@@ -56,12 +56,13 @@ and their DLLs, and the empty folders player/ and models/.
 - `WowCompanion_Walk1_8` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_9` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 
-## Agent (11)
+## Agent (12)
 
 - agent/addons.md
 - agent/auction.md
 - agent/bags.md
 - agent/code.md
+- agent/dev-load.md
 - agent/errands.md
 - agent/gear.md
 - agent/money.md
@@ -88,7 +89,7 @@ and their DLLs, and the empty folders player/ and models/.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (33)
+## Tools (36)
 
 - tools/agent_usage.py
 - tools/auction_catalogue.py
@@ -100,6 +101,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/data/eglink.py
 - tools/data/eglink_pack.py
 - tools/data/fetch.py
+- tools/dev_load_refused.txt
 - tools/farm.py
 - tools/game.py
 - tools/gamedata.py
@@ -117,11 +119,13 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/market.py
 - tools/perf.py
 - tools/plan.py
+- tools/preview.py
 - tools/recipes.py
 - tools/requirements.txt
 - tools/saves.py
 - tools/scan_math.py
 - tools/scans.py
+- tools/shot.ps1
 - tools/taint_audit.py
 
 ## Source (91)

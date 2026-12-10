@@ -165,8 +165,9 @@ fn character_note(context: &str) -> String {
     )
 }
 
-/// The topic files in agent/ (all but the core, which the system prompt rereads at every
-/// request) changed since this conversation's last request, as a line for its message;
+const DEV_LOAD_TOPIC: &str = "dev-load.md";
+
+/// The on-demand topics changed since this conversation's last request, as a line for its message;
 /// the time of this request is kept in `rules-seen-<slot>.txt`. None on a conversation's
 /// first request (nothing read yet) or when none changed. A file read earlier stays in the
 /// conversation as it was then, so an agent works from the old text until told it changed.
@@ -179,7 +180,7 @@ fn rules_note(slot: &str, resumed: bool) -> Option<String> {
     let mut changed: Vec<String> = std::fs::read_dir(wow_companion_settings::home().join("agent"))
         .ok()?
         .flatten()
-        .filter(|entry| entry.file_name() != "rules.md" && entry.path().extension().is_some_and(|ext| ext == "md"))
+        .filter(|entry| entry.file_name() != "rules.md" && entry.file_name() != DEV_LOAD_TOPIC && entry.path().extension().is_some_and(|ext| ext == "md"))
         .filter(|entry| entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at > since))
         .map(|entry| format!("agent/{}", entry.file_name().to_string_lossy()))
         .collect();
@@ -235,14 +236,15 @@ fn notes_age(slot: &str, notes: &std::path::Path) -> Option<String> {
 
 /// The system prompt's second half, written for each run: which conversation this
 /// is (its name as the player gave it, and its key), the player's profile, their standing
-/// rules for work (`player_rules`), the conversation's notes, and where their character is.
+/// rules for work (`player_rules`), its enabled tool, its notes, and where their character is.
 /// The CLI takes one file to append. `seen`: whose `notes-seen` file counts the requests
 /// (the conversation's, or its thread's on another engine, engine.rs).
 fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path::PathBuf> {
+    let settings = wow_companion_settings::Settings::load();
     let mut text = String::new();
     text.push_str(&format!(
         "# This conversation\n\n{} (key `{}`)\n\n",
-        crate::settings_page::name(slot),
+        crate::settings_page::named(&settings, slot),
         wow_companion_voice::Slot::named(&slot)
     ));
     text.push_str("# The player's profile (player/profile.md)\n\n");
@@ -250,7 +252,11 @@ fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path:
         &std::fs::read_to_string(crate::context::profile())
             .unwrap_or_else(|_| "(none yet: player/profile.md does not exist)".to_string()),
     );
-    if let Some(rules) = player_rules(slot).and_then(|f| std::fs::read_to_string(f).ok()) {
+    if crate::settings_page::dev_load(&settings, slot) {
+        text.push_str("\n\n");
+        text.push_str(&std::fs::read_to_string(wow_companion_settings::home().join("agent").join(DEV_LOAD_TOPIC))?);
+    }
+    if let Some(rules) = player_rules(&settings, slot).and_then(|f| std::fs::read_to_string(f).ok()) {
         text.push_str("\n\n# The player's standing rules for work (their own Claude Code rules, ~/.claude/CLAUDE.md)\n\n");
         text.push_str(rules.trim_end());
     }
@@ -280,9 +286,9 @@ fn appended_prompt(slot: &str, seen: &str, setup: &str) -> io::Result<std::path:
 /// `player_rules` names (a comma list of keys, `main, r1`; none unless set), on whatever engine
 /// it runs (the player, 2026-12-09: "make sure all developer agents get my rules", and "trade
 /// agent shouldn't get developer notes"). None for any other, or when the file does not exist.
-fn player_rules(slot: &str) -> Option<std::path::PathBuf> {
-    let key = wow_companion_voice::Slot::named(slot).to_string();
-    let named = wow_companion_settings::Settings::load().get("player_rules").map(|list| list.split(',').any(|k| k.trim() == key)).unwrap_or(false);
+fn player_rules(settings: &wow_companion_settings::Settings, slot: &str) -> Option<std::path::PathBuf> {
+    let key = wow_companion_voice::Slot::named(slot);
+    let named = settings.get("player_rules").is_some_and(|list| list.split(',').any(|k| k.trim() == key));
     if !named {
         return None;
     }
