@@ -1046,7 +1046,7 @@ if WC.Companion and WC.Companion.AddTab then
 				elseif kind == "send" and WC.MailPlaces and WC.MailPlaces.send and not WC.MailPlaces.send.closed() then
 					tool:Linked(came, WC.MailPlaces.send)
 				else
-					tool:Home()
+					tool:Linked(came)
 				end
 				WC.Companion.ShowTab("Counter")
 			end)

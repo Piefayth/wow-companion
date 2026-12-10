@@ -719,7 +719,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 	function tool:Linked(came, place)
 		self:Home()
-		self:Push(place, came)
+		self:Push(place or home, came)
 	end
 	-- a row with more than one value to set (item.edit) takes the d-pad until circle
 	function tool:Edit(key)
@@ -738,8 +738,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		self:Draw()
 	end
 	function tool:Home()
-		self.nav:Link(nil)
 		self:PopTo(1)
+		if self.nav.from then self.nav:Link(nil) self:Draw() end
 	end
 	-- the row's one thing: its press, else the place it goes into
 	function tool:Press(item)

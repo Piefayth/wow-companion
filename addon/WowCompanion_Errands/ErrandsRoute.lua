@@ -342,12 +342,12 @@ WC.Companion.AddTab("Errands", function(p)
 					tool:Linked(came, planPlace(e.plan))
 					tool.chosen = "step:" .. e.id
 				else
-					tool:Home()
+					tool:Linked(came)
 					tool.chosen = "errand:" .. tostring(arg)
 				end
 				tool:Draw()
 			else
-				tool:Home()
+				tool:Linked(came)
 			end
 			WC.Companion.ShowTab("Errands")
 		end)

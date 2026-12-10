@@ -39,6 +39,15 @@ TAB(PAGE)
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 MISSES = {}
 CROSS_WALK(WC.AuctionBuying.tool, PAGE, "Counter", MISSES, function() if LOOK_ANSWER then LOOK_ANSWER() end end)
+do
+	local back = 0
+	local from = { tab = "Chat", back = function() back = back + 1 end }
+	OPENS.counter({kind="front"}, from)
+	assert(WC.AuctionBuying.tool.nav:Depth() == 1, "linked root must be drawable")
+	assert(PAGE.pad.circle, "linked root has no Circle action")
+	PAGE.pad.circle()
+	assert(back == 1, "Back from the linked root lost its caller")
+end
 return table.concat(MISSES, "\n")
 """
 
@@ -73,6 +82,15 @@ TOOL:Linked(from, place); TOOL:Home()
 assert(returns == 0, "reset invoked the foreign Back callback")
 TOOL:Linked(from, place); TOOL:Pop(); assert(returns == 1)
 CROSS_WALK(TOOL, PAGE, "Errands", MISSES)
+do
+	local back = 0
+	local from = { tab = "Chat", back = function() back = back + 1 end }
+	OPENS.errands({kind="errand", arg=9}, from)
+	assert(TOOL.nav:Depth() == 1, "linked root must be drawable")
+	assert(PAGE.pad.circle, "linked root has no Circle action")
+	PAGE.pad.circle()
+	assert(back == 1, "Back from the linked root lost its caller")
+end
 return table.concat(MISSES, "\n")
 """
 
