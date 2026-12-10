@@ -164,6 +164,12 @@ local GAP = 7
 -- tools/test_tabs.py holds the clearance)
 local RULE_FOOT, FOOT = 37, 32
 local WELL_TOP = RULE_FOOT + GAP
+-- how tall the foot's gold rule stands over it in the page frame's look (Window's buildTabs): the
+-- header's rule turned over in the band's looks, none as built or where the foot's light draws its edge
+local function footRuleH()
+	local name = WC.Style.FRAME_LOOKS[WC.Style.FrameLook()]
+	return (name == "As now" or name == "Band, raised foot, no rule") and 0 or RULE_FOOT - BAND
+end
 
 -- The window's foot, with the keyboard and mouse: what the window offers to
 -- press (the companion's offered press, WindowKeys.lua's foot) hangs below its bottom rim
@@ -670,7 +676,7 @@ local function buildTabs(frame, messages)
 			local mouse = WC.Mouse()
 			local well = WC.Style.FrameLook() == 1
 			local side = well and RIM + GAP or RIM
-			local foot = RIM + FOOT + (well and 0 or RULE_FOOT - BAND)
+			local foot = RIM + FOOT + footRuleH()
 			askWell:SetShown(mouse and (frame.currentTab or 1) == 1)
 			askWell:ClearAllPoints()
 			askWell:SetPoint("BOTTOMLEFT", side, foot)
@@ -763,7 +769,8 @@ local function buildTabs(frame, messages)
 	-- wall, which faces the light, lit: Band, lit lip lays that light over the content's foot, as tall as
 	-- the top's shadow, brightest on the foot's rule and gone at its top. Band, raised foot lights the
 	-- foot instead, as a lip standing up into the light: its slate brightest under its rule, falling
-	-- off as far. Light added (ADD), no art.
+	-- off as far; Band, raised foot, no rule the same with no rule over the foot, its light the edge
+	-- (footRuleH), the content down to the foot. Light added (ADD), no art.
 	local SHADOW_H, LIT = TOP - RULE_FOOT, 0.18
 	local lipFrame = CreateFrame("Frame", nil, frame) -- over the content (the pages' and the chat's)
 	lipFrame:SetPoint("BOTTOMLEFT", footRule, "TOPLEFT")
@@ -804,7 +811,7 @@ local function buildTabs(frame, messages)
 			pageWell:ClearAllPoints()
 			local side = well and RIM + GAP or RIM
 			pageWell:SetPoint("TOPLEFT", side, -(well and WELL_TOP or RULE_FOOT))
-			pageWell:SetPoint("BOTTOMRIGHT", -side, RIM + under + (well and 0 or RULE_H))
+			pageWell:SetPoint("BOTTOMRIGHT", -side, RIM + under + footRuleH())
 			foot:SetHeight(under)
 			for _, p in pairs(pages) do place(p) end
 		end)
@@ -813,9 +820,10 @@ local function buildTabs(frame, messages)
 	-- the foot (its rule and slate) on every tab, the Chat tab's too, in the band's looks
 	local function showRing()
 		for _, t in ipairs(ring) do t:SetShown(look ~= 1) end
+		footRule:SetShown(footRuleH() > 0)
 		lipFrame:SetFrameLevel(math.max(pageWell:GetFrameLevel(), chatWell:GetFrameLevel()) + 20)
 		lipLight:SetShown(WC.Style.FRAME_LOOKS[look] == "Band, lit lip")
-		footLight:SetShown(WC.Style.FRAME_LOOKS[look] == "Band, raised foot")
+		footLight:SetShown(WC.Style.FRAME_LOOKS[look]:find("^Band, raised foot") ~= nil)
 	end
 	-- One stone over the whole page well, edge to edge inside its border, for
 	-- every tab but Chat: one texture, divided by the pages' dividers (the
