@@ -82,6 +82,9 @@ answered by their tool below.
   `audit.py --minutes 30`. How fast our Lua runs: `perf.py`. Taint: `taint_audit.py`.
 - Checking addon Lua before it ships: `luacheck.py <file>`, `luaglobals.py`,
   `luarules.py` (`code.md`).
+- Sending a bug report or suggestion to the developer (when the player has a sharing token
+  in `harvest.toml`): `feedback.py <bug|suggestion|other> <title> --body <text>` (tell the
+  player what you are sending before sending it, since it leaves their PC).
 
 ## The answer
 
