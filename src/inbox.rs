@@ -3,10 +3,17 @@
 //! session (each slot's Slot.xml names it).
 //!
 //! It holds all the game may not have applied: every batch sent this session as
-//! a numbered write, steps included (a progress line only until a newer one for
-//! its request), and every conversation line the game has not saved and every
-//! request's state (the ledger, src/ledger.rs). It is replaced whole (written
-//! beside, renamed over) at every send and every change of the ledger, so the
+//! a numbered write, steps included, and every conversation line the game has
+//! not saved and every request's state (the ledger, src/ledger.rs). A write
+//! keeps its number for the session but not what the game will never read
+//! again (`Writes::add`): a message a newer one outdates (a progress line, the
+//! last dev_load), one past its due, and every message up to an ask the game
+//! has answered, since it answers only as it applies that write. So a write's
+//! size burdens the slot loads only until the game has it (a dev_load's 31.8 MB
+//! stayed for the session, every slot load 65-70 ms, 2026-12-10).
+//!
+//! It is replaced whole (written beside, renamed over) at every send and every
+//! change of the ledger, so the
 //! game never opens half of it and never finds it empty: an empty Lua file is a
 //! Lua error in game, which opens its error window. A send then rings bell n of
 //! the session's set.
@@ -46,6 +53,16 @@ pub(crate) fn path(addons: &Path) -> PathBuf {
 /// ledger's lock, never while holding it.
 static WRITING: Mutex<()> = Mutex::new(());
 
+/// One message of a write, as the inbox keeps it.
+#[derive(Clone, Debug, PartialEq)]
+struct Kept {
+    /// What a newer message outdates it by (`message::outdated_by`).
+    outdated_by: Option<String>,
+    /// Unix seconds past which the game runs none of it (a `dev_load`'s `due`).
+    due: Option<u64>,
+    lua: String,
+}
+
 /// This session's writes; pure, so its rules are tested without files.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Writes {
@@ -55,9 +72,11 @@ struct Writes {
     actions: std::collections::BTreeSet<(String, u64)>,
     /// Its number, which the game checks (`Session::number`).
     number: u64,
-    /// Write n is `writes[n - 1]`: each message as Lua, with what a newer
-    /// message outdates it by (`message::outdated_by`).
-    writes: Vec<Vec<(Option<String>, String)>>,
+    /// Write n is `writes[n - 1]`.
+    writes: Vec<Vec<Kept>>,
+    /// The asks still unanswered (`Msg::answer`): the read each is answered
+    /// under, and the write it rode in.
+    asks: std::collections::BTreeMap<String, u32>,
 }
 
 impl Writes {
@@ -70,24 +89,46 @@ impl Writes {
         match kept {
             Some(writes) if writes.session == key => writes,
             Some(writes) if writes.number == number => {
-                Writes { session: key.to_string(), number, actions: Default::default(), writes: vec![Vec::new(); writes.writes.len()] }
+                Writes { session: key.to_string(), number, writes: vec![Vec::new(); writes.writes.len()], ..Writes::default() }
             }
             _ => Writes { session: key.to_string(), number, ..Writes::default() },
         }
     }
 
-    /// Add a batch as the next write, and return its number. A message that
-    /// outdates earlier ones (a progress line its request's, a dev_load the
-    /// last dev_load: `message::outdated_by`) leaves every earlier write.
-    fn add(&mut self, messages: &[Msg]) -> u32 {
+    /// Add a batch as the next write, at unix second `now`, and return its
+    /// number. What the game will never read again leaves the earlier writes
+    /// first, so no later slot load reads it:
+    /// - every message a newer one outdates (a progress line its request's, a
+    ///   dev_load the last dev_load: `message::outdated_by`);
+    /// - every write up to an ask's, once the PC has read the game's answer to
+    ///   it (`message::read_of`): the game draws that answer only as it runs the
+    ///   ask, so it has applied that write and every one before;
+    /// - every message past its due, which the game would not run.
+    fn add(&mut self, messages: &[Msg], now: u64) -> u32 {
         for key in messages.iter().filter_map(message::outdated_by) {
             for write in &mut self.writes {
-                write.retain(|(of, _)| of.as_ref() != Some(&key));
+                write.retain(|kept| kept.outdated_by.as_ref() != Some(&key));
             }
         }
+        for id in messages.iter().filter_map(message::read_of) {
+            if let Some(applied) = self.asks.remove(id) {
+                self.writes.iter_mut().take(applied as usize).for_each(Vec::clear);
+                self.asks.retain(|_, n| *n > applied);
+            }
+        }
+        for write in &mut self.writes {
+            write.retain(|kept| kept.due.is_none_or(|due| due >= now));
+        }
+        let n = self.writes.len() as u32 + 1;
+        self.asks.extend(messages.iter().filter_map(|msg| Some((msg.answer()?.to_string(), n))));
         self.actions.extend(messages.iter().filter_map(Msg::action_receipt));
-        self.writes.push(messages.iter().map(|msg| (message::outdated_by(msg), msg.lua())).collect());
-        self.writes.len() as u32
+        self.writes.push(
+            messages
+                .iter()
+                .map(|msg| Kept { outdated_by: message::outdated_by(msg), due: message::due(msg), lua: msg.lua() })
+                .collect(),
+        );
+        n
     }
 
     /// The whole file: the session, its last write and every write (a write
@@ -99,7 +140,7 @@ impl Writes {
             .writes
             .iter()
             .enumerate()
-            .map(|(at, write)| format!("{{ n = {}, messages = {} }}", at + 1, list(write.iter().map(|(_, lua)| lua.clone()).collect())))
+            .map(|(at, write)| format!("{{ n = {}, messages = {} }}", at + 1, list(write.iter().map(|kept| kept.lua.clone()).collect())))
             .collect();
         let written = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default();
         format!(
@@ -127,7 +168,8 @@ impl Writes {
             "session": self.session,
             "number": self.number,
             "actions": self.actions,
-            "writes": self.writes.iter().map(|write| write.iter().map(|(key, lua)| json!([key, lua])).collect::<Vec<_>>()).collect::<Vec<_>>(),
+            "asks": self.asks,
+            "writes": self.writes.iter().map(|write| write.iter().map(|kept| json!([kept.outdated_by, kept.lua, kept.due])).collect::<Vec<_>>()).collect::<Vec<_>>(),
         })
     }
 
@@ -136,11 +178,22 @@ impl Writes {
             .as_array()?
             .iter()
             .map(|write| {
-                write.as_array()?.iter().map(|message| Some((message[0].as_str().map(str::to_string), message[1].as_str()?.to_string()))).collect()
+                write
+                    .as_array()?
+                    .iter()
+                    .map(|message| Some(Kept { outdated_by: message[0].as_str().map(str::to_string), lua: message[1].as_str()?.to_string(), due: message[2].as_u64() }))
+                    .collect()
             })
             .collect::<Option<Vec<_>>>()?;
         let actions = value.get("actions").map(|v| serde_json::from_value(v.clone())).transpose().ok()?.unwrap_or_default();
-        Some(Writes { actions, session: value["session"].as_str()?.to_string(), number: value["number"].as_u64()?, writes })
+        let asks = value.get("asks").map(|v| serde_json::from_value(v.clone())).transpose().ok()?.unwrap_or_default();
+        Some(Writes {
+            actions,
+            asks,
+            session: value["session"].as_str()?.to_string(),
+            number: value["number"].as_u64()?,
+            writes,
+        })
     }
 }
 
@@ -197,7 +250,7 @@ pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
         return Err(Refused::Never(io::Error::other(format!("all {SLOTS} bells of this UI session are rung: `send reload`, or Reload in game"))));
     }
     let before = writes.clone();
-    let n = writes.add(messages);
+    let n = writes.add(messages, SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default());
     let (lines, jobs) = crate::ledger::running_mail();
     keep(&writes).map_err(Refused::Later)?;
     // the inbox never got this write: neither has the record of it
@@ -301,9 +354,9 @@ mod tests {
     #[test]
     fn writes_are_numbered_and_a_progress_line_leaves_the_earlier_writes() {
         let mut writes = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
-        assert_eq!(writes.add(&[progress(1, "reading"), Msg::new("heard").int("job", 2)]), 1);
-        assert_eq!(writes.add(&[Msg::new("progress").flag("started", true).int("job", 1)]), 2);
-        assert_eq!(writes.add(&[progress(1, "writing")]), 3);
+        assert_eq!(writes.add(&[progress(1, "reading"), Msg::new("heard").int("job", 2)], 0), 1);
+        assert_eq!(writes.add(&[Msg::new("progress").flag("started", true).int("job", 1)], 0), 2);
+        assert_eq!(writes.add(&[progress(1, "writing")], 0), 3);
         assert_eq!(
             body(&writes, &[], &[]),
             "session = 8, bell = 3, writes = { \
@@ -312,7 +365,7 @@ mod tests {
              { n = 3, messages = { { kind = \"progress\", text = \"writing\", job = 1 } } } }, lines = { }, jobs = { } }\n"
         );
         // a write left with nothing still says its number, so a gap is a loss
-        writes.add(&[progress(1, "done")]);
+        writes.add(&[progress(1, "done")], 0);
         assert!(writes.lua(&[], &[]).contains("{ n = 3, messages = { } }"));
     }
 
@@ -320,12 +373,86 @@ mod tests {
     fn a_dev_load_leaves_the_last_dev_load_alone_of_the_earlier_writes() {
         let mut writes = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
         let load = |text: &str| crate::message::dev_load(&[("WowCompanion/Style.lua".into(), text.into())], "1", 9);
-        writes.add(&[load("preview"), Msg::new("heard").int("job", 2)]);
-        writes.add(&[load("installed")]);
+        writes.add(&[load("preview"), Msg::new("heard").int("job", 2)], 0);
+        writes.add(&[load("installed")], 0);
         let lua = writes.lua(&[], &[]);
         assert!(!lua.contains("preview") && lua.contains("installed") && lua.contains("heard"), "{lua}");
         // kept as it was across a companion taking over
         assert_eq!(Writes::from_json(&writes.to_json()), Some(writes));
+    }
+
+    /// An ask's dev_load, as src/strip.rs sends one: answered under `id`, due at `due`.
+    fn ask_load(id: &str, bytes: usize, due: u64) -> Msg {
+        crate::message::dev_load(&[("WowCompanion/Style.lua".into(), "x".repeat(bytes))], id, due).answered_under(id)
+    }
+
+    #[test]
+    fn a_dev_load_leaves_the_inbox_once_the_game_answers_and_the_inbox_is_back_to_its_size() {
+        let ordinary = |writes: &mut Writes| {
+            writes.add(&[Msg::new("heard").int("job", 2)], 0);
+            writes.add(&[progress(1, "reading")], 0);
+        };
+        let mut writes = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
+        ordinary(&mut writes);
+        let baseline = writes.lua(&[], &[]).len();
+        assert_eq!(writes.add(&[ask_load("42", 1 << 20, 9)], 0), 3);
+        // until the game answers, it waits for the game's slot like any write
+        writes.add(&[Msg::new("stopped")], 0);
+        assert!(writes.lua(&[], &[]).len() > baseline + (1 << 20));
+        let unanswered = writes.clone();
+        // another strip read (a command's nonce) is no answer to it
+        writes.add(&[crate::message::read("17969287765925")], 0);
+        assert_eq!(writes.writes[..4], unanswered.writes[..]);
+        // the PC read the game's answer: the game has applied writes 1-3
+        assert_eq!(writes.add(&[crate::message::read("42")], 0), 6);
+        assert!(writes.asks.is_empty());
+        assert_eq!(
+            body(&writes, &[], &[]),
+            "session = 8, bell = 6, writes = { { n = 1, messages = { } }, { n = 2, messages = { } }, { n = 3, messages = { } }, \
+             { n = 4, messages = { { kind = \"stopped\" } } }, \
+             { n = 5, messages = { { kind = \"read\", key = \"17969287765925\" } } }, \
+             { n = 6, messages = { { kind = \"read\", key = \"42\" } } } }, lines = { }, jobs = { } }\n"
+        );
+        assert!(writes.lua(&[], &[]).len() < baseline + 300, "the inbox is back to its size, give or take three numbered writes");
+    }
+
+    #[test]
+    fn ordinary_messages_are_written_exactly_as_before_and_an_answer_keeps_what_came_after_its_ask() {
+        let sequence = [
+            vec![Msg::new("heard").int("job", 2)],
+            vec![crate::message::Line::new("l1", "claude", "Done").msg(true).msg("andThen", Msg::new("press"))],
+            vec![Msg::new("lua").text("code", "x()").int("job", 2)],
+        ];
+        let mut plain = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
+        let mut asked = plain.clone();
+        for batch in &sequence {
+            plain.add(batch, 0);
+        }
+        // the same messages with an unanswered ask between: each write as it was
+        asked.add(&sequence[0], 0);
+        asked.add(&[ask_load("42", 10, 9)], 0);
+        asked.add(&sequence[1], 0);
+        asked.add(&sequence[2], 0);
+        assert_eq!((&asked.writes[0], &asked.writes[2..]), (&plain.writes[0], &plain.writes[1..]));
+        assert_eq!(asked.actions, plain.actions, "an action's receipt is the ledger's, never the writes'");
+        // answered: the writes after the ask stay to be applied
+        asked.add(&[crate::message::read("42")], 0);
+        assert!(asked.writes[..2].iter().all(Vec::is_empty));
+        assert_eq!(&asked.writes[2..4], &plain.writes[1..]);
+        assert_eq!(asked.actions, plain.actions);
+    }
+
+    #[test]
+    fn a_dev_load_past_its_due_leaves_at_the_next_write() {
+        let mut writes = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
+        writes.add(&[ask_load("42", 10, 100), Msg::new("heard").int("job", 2)], 99);
+        writes.add(&[Msg::new("stopped")], 100);
+        assert!(writes.lua(&[], &[]).contains("dev_load"), "due at 100: still run at 100");
+        writes.add(&[Msg::new("stopped")], 101);
+        let lua = writes.lua(&[], &[]);
+        assert!(!lua.contains("dev_load") && lua.contains("heard"), "{lua}");
+        let back = Writes::from_json(&serde_json::from_slice(&serde_json::to_vec(&writes.to_json()).unwrap()).unwrap()).unwrap();
+        assert_eq!(back, writes);
     }
 
     #[test]
@@ -353,7 +480,7 @@ mod tests {
     fn sent_in(at: &Session, count: u64) -> Writes {
         let mut writes = Writes::for_session(None, &at.key(), at.number());
         for job in 1..=count {
-            writes.add(&[Msg::new("lua").text("code", "x").int("job", job)]);
+            writes.add(&[Msg::new("lua").text("code", "x").int("job", job)], 0);
         }
         writes
     }
@@ -363,7 +490,7 @@ mod tests {
         let mut writes = sent_in(&session(7, Some(100)), 0);
         for n in 1..=3 {
             let line = Msg::new("log").text("slot", "main").int("n", n);
-            writes.add(&[if n == 3 { line } else { line.msg("andThen", Msg::new("press")) }]);
+            writes.add(&[if n == 3 { line } else { line.msg("andThen", Msg::new("press")) }], 0);
         }
         let writes = Writes::from_json(&writes.to_json()).unwrap();
         let mut next = session(8, Some(100));
@@ -388,7 +515,7 @@ mod tests {
         assert_eq!((now.session.as_str(), now.number, now.writes.len(), messages(&now)), (relaunched.key().as_str(), 8, 15, 0));
         assert!(now.lua(&[], &[]).contains("session = 8, bell = 15,"), "the game takes the count and runs nothing");
         let mut next = now;
-        assert_eq!(next.add(&[Msg::new("stopped")]), 16, "the next write is one the game asks for");
+        assert_eq!(next.add(&[Msg::new("stopped")], 0), 16, "the next write is one the game asks for");
     }
 
     #[test]
@@ -422,8 +549,8 @@ mod tests {
     #[test]
     fn the_writes_survive_a_round_trip_through_their_file() {
         let mut writes = Writes { session: "7|1".into(), number: 8, ..Writes::default() };
-        writes.add(&[progress(1794631367206, "a \"quoted\"\nline"), Msg::new("stopped")]);
-        writes.add(&[]);
+        writes.add(&[progress(1794631367206, "a \"quoted\"\nline"), Msg::new("stopped")], 0);
+        writes.add(&[], 0);
         let back = Writes::from_json(&serde_json::from_slice(&serde_json::to_vec(&writes.to_json()).unwrap()).unwrap()).unwrap();
         assert_eq!(back, writes);
     }
