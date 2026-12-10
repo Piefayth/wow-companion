@@ -330,19 +330,31 @@ local function decode(A)
 			end
 		end
 		if stop < np then A.at = stop + 1 return true end
+		A.stage, A.wk, A.groups, A.glist, A.gi = "weld", nil, {}, {}, 0
+		return true
+	end
+	if A.stage == "weld" then
 		-- the weld (mesh.py's rule): open edges over the same two columns the other way round, their heights within a
-		-- climb at both ends, each the other's only such edge
-		local groups = {}
-		for k, o in pairs(edges) do
+		-- climb at both ends, each the other's only such edge; DECODE edges a slice, first grouped by their columns
+		local edges, groups, glist, vx, vz, vh = A.edges, A.groups, A.glist, A.vx, A.vz, A.vh
+		local nb, ne, bd = A.nb, A.ne, A.bd
+		local work = 0
+		while not A.grouped do
+			local k, o = next(edges, A.wk)
+			if k == nil then A.grouped = true break end
+			A.wk = k
 			local a, c = floor(k / 65536), k % 65536
 			local ka, kc = vx[a] * 1025 + vz[a], vx[c] * 1025 + vz[c]
 			local g = ka < kc and ka * 2097152 + kc or kc * 2097152 + ka
 			local list = groups[g]
-			if not list then list = {} groups[g] = list end
+			if not list then list = {} groups[g] = list glist[#glist + 1] = list end
 			list[#list + 1] = { o, a, c, ka, kc }
+			work = work + 1
+			if work >= DECODE then return true end
 		end
-		local vh = A.vh
-		for _, list in pairs(groups) do
+		while A.gi < #glist do
+			A.gi = A.gi + 1
+			local list = glist[A.gi]
 			if list[2] then
 				local only = {}
 				for x = 1, #list do
@@ -362,8 +374,12 @@ local function decode(A)
 						bd[(p - 1) * NVP + j], bd[(q - 1) * NVP + r] = nil, nil
 					end
 				end
+				work = work + #list * #list
 			end
+			work = work + 1
+			if work >= DECODE then return true end
 		end
+		A.wk, A.groups, A.glist, A.gi, A.grouped = nil, nil, nil, nil, nil
 		A.edges, A.stage, A.at, A.d0, A.d1, A.poly = nil, "drops", 1, {}, {}, 0
 		A.tx, A.tz, A.lx, A.lz, A.lk, A.lq, A.dj = {}, {}, {}, {}, {}, {}, {}
 		return true
