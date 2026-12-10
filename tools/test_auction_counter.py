@@ -2055,9 +2055,8 @@ local label
 for _, it in ipairs(tool.items) do if it.label then label = it.label end end
 out.typing_found = label
 WC.AuctionBuying.query = ""
--- the sort a slice at a time: any list, any slice, sorted and stable
+-- the sort a slice at a time (Core's): any list, any slice, sorted and stable
 do
-	local B = WC.AuctionBuy
 	local bad = {}
 	for n = 0, 40 do
 		local list = {}
@@ -2068,9 +2067,9 @@ do
 			spare = {}
 			for i = 1, 45 do spare[i] = { v = -1, i = -i } end
 		end
-		local job = B.Sorting(list, function(a, b) return a.v < b.v end, spare)
+		local job = WC.Sorting(list, function(a, b) return a.v < b.v end, spare)
 		local guard = 0
-		while not B.SortSome(job, 1 + n % 5) do guard = guard + 1 if guard > 10000 then break end end
+		while not WC.SortSome(job, 1 + n % 5) do guard = guard + 1 if guard > 10000 then break end end
 		for i = 2, #(job.out or {}) do
 			local a, b = job.out[i - 1], job.out[i]
 			if a.v > b.v or (a.v == b.v and a.i > b.i) then bad[#bad + 1] = n break end

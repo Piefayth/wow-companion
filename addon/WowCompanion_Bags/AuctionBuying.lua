@@ -32,7 +32,7 @@ function X.VersionName(id, bonus) return itemName(B.VersionLink(id, bonus)) end
 -- comes; unnamed holds those still coming, unloadable those the game said it cannot load, named every
 -- named item's ID in the order it became one, or was named again (it.namedAt its place there). Find never asks the game per letter: it matched only the
 -- names cached at that moment, a different subset each time.
--- Built, its orders are sorted a slice a frame (B.Sorting), and again whenever names or the house's
+-- Built, its orders are sorted a slice a frame (WC.Sorting), and again whenever names or the house's
 -- answers have come since: orders.name (by name), .sold (most sold first, then by name: Find's order
 -- within a match), .under (furthest under usual first, of those under it). A list is then a walk down
 -- an order, never a sort of its own.
@@ -276,11 +276,11 @@ local function sortSome(stop)
 					end
 					j.list, j.gathered = nil, nil
 					-- merged through the last order's spare: the orders make one between them
-					j.job = B.Sorting(list, cmp, s.spare)
+					j.job = WC.Sorting(list, cmp, s.spare)
 				end
 				while not j.job.out do
 					if debugprofilestop() >= stop then return end
-					B.SortSome(j.job, 400)
+					WC.SortSome(j.job, 400)
 				end
 				-- read off as IDs in place, a slice at a time too (whole, 3.3 ms of a frame)
 				local out = j.job.out

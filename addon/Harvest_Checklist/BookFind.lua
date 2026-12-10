@@ -1236,10 +1236,18 @@ end
 -- list in the order filed (walked with ipairs) and a set of the same entries (on[e]): a set keyed by
 -- entries alone walks in their addresses' order, another each session, and the places its walkers ask
 -- for are solved in the order asked (the window test showed a different wait from run to run)
-FX.byMap, FX.filed = {}, {}
+-- The same entries by the items they sell, teach or gave (an item's page's ways to get it walked every
+-- vendor's and trainer's rows of the book, 15 ms of each push into an item's page, 2026-12-09): an
+-- item's list holds every entry that ever named it, its readers ask the entry's own rows.
+FX.byMap, FX.byItem, FX.filed = {}, {}, {}
 local function add(list, e)
 	if list[e] then return end
 	list[#list + 1], list[e] = e, true
+end
+local function fileItem(id, e)
+	local of = FX.byItem[id]
+	if not of then of = {} FX.byItem[id] = of end
+	add(of, e)
 end
 function FX.file(e)
 	add(FX.filed, e)
@@ -1248,6 +1256,9 @@ function FX.file(e)
 		if not on then on = {} FX.byMap[m] = on end
 		add(on, e)
 	end
+	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do if w.item then fileItem(w.item, e) end end
+	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do if w.item then fileItem(w.item, e) end end
+	for id in pairs(e.gave or {}) do fileItem(id, e) end
 end
 -- entry e to be indexed again, in the background (and its answers to the needs asked again)
 function FX.mark(e)
@@ -1276,7 +1287,7 @@ end
 -- entry first): a part waited on, so written first (Checklist.lua).
 C.Kept("book", function() return book end, function(b)
 	book, bs.book = b, b
-	FX.ans, FX.nearestMemo, FX.byMap, FX.filed = {}, nil, {}, {}
+	FX.ans, FX.nearestMemo, FX.byMap, FX.byItem, FX.filed = {}, nil, {}, {}, {}
 end, true)
 -- The places solved, kept too (the player, 2026-12-09: Nearby once worked right off a reload, from a
 -- baked seed's places; solved anew, the zone's took 5 s of the slices, Nearby settled 43 s after it):
@@ -1731,8 +1742,10 @@ C.BookDuring = FX.during
 -- The Compendium's background work, one job of WC.Background's (its slice the frame's one budget,
 -- out of a fight), lazy but prefetched (the player, 2026-12-09): what the page shown waits on first,
 -- then what is likely next, then the rest. The places of the map the player comes to are queued as
--- likely next (Nearby, To do and Home's tiles are of it), and once the places shown and likely next
--- are found the rest of the book's are swept in, a slice of entries a turn. While the page is shown,
+-- likely next (Nearby, To do and Home's tiles are of it), with whether each was seen only during a
+-- holiday (FX.during: To do's rows say it; its first ask on a town's holiday creatures, all made as To
+-- do opened, was most of that press, 2026-12-09), and once the places shown and likely next are found
+-- the rest of the book's are swept in, a slice of entries a turn. While the page is shown,
 -- its readers, layers and heat map (UI.pageWork, set as the page is built: the readers it waits on
 -- first); while it is hidden, other players' records (every list holds them), the likely next places
 -- and the search's index in turn, then the rest's places, ready before the first look (the player,
@@ -1741,16 +1754,19 @@ C.BookDuring = FX.during
 do
 	local warmedMap
 	local sweep -- the book's creatures listed for the rest's sweep, and the next of them
+	local during = { list = {}, i = 0 } -- the player's map's things whose holidays are asked ahead, and the last asked
 	local function prefetch()
 		local map = player()
 		if map and map ~= warmedMap then
 			warmedMap = map
 			C.Walk(map)
 			local n = 0
+			during = { list = {}, i = 0 }
 			if C.Map(map) then
 				for _, set in ipairs({ book.npcs, book.objects }) do
 					for _, e in pairs(set) do
 						if e.maps[map] then
+							during.list[#during.list + 1] = e
 							local kind = (e.unseen or (e.object and not e.points[map])) and "claim" or e.object and "object" or nil
 							local key = kind and (kind .. ":" .. keyOf(e) .. ":" .. map) or (e.npc .. ":" .. map)
 							if kind or places[key] == nil then
@@ -1763,6 +1779,10 @@ do
 			end
 			-- what a map's places cost to find in the background (C.LoadLog, for a look through the strip)
 			C.LoadLog.warm = { map = map, began = GetTime(), places = n, frames = 0 }
+		end
+		while during.i < #during.list and not spent() do
+			during.i = during.i + 1
+			FX.during(during.list[during.i])
 		end
 		local log = C.LoadLog.warm
 		if log and not log.ended and drained(NEXT) then
@@ -1787,10 +1807,10 @@ do
 		end
 		if sweep.i >= #sweep.list then sweep.done, sweep.list = true, nil end
 	end
-	-- whether everything is warm: other players' records on their zones, the search's index, and every
-	-- place found
+	-- whether everything is warm: other players' records on their zones, the search's index, every
+	-- place found and the player's map's holidays asked
 	local function warm()
-		return FX.claimsPlaced() and FX.built and sweep and sweep.done and drained(REST)
+		return FX.claimsPlaced() and FX.built and sweep and sweep.done and drained(REST) and during.i >= #during.list
 	end
 	local function background(stop)
 		sliceEnd = stop
@@ -1813,7 +1833,7 @@ do
 			if WC.StartupMark then WC.StartupMark("Compendium warm") end
 			return true
 		end
-		if FX.claimsDone and C.LoadLog.pendingClaimZones > 0 and FX.built and drained(REST) and sweep and sweep.done then
+		if FX.claimsDone and C.LoadLog.pendingClaimZones > 0 and FX.built and drained(REST) and sweep and sweep.done and during.i >= #during.list then
 			if WC.StartupMark then WC.StartupMark("Compendium awaiting zone data", C.LoadLog.pendingClaimZones) end
 			return true
 		end

@@ -182,6 +182,28 @@ function D.Corpses(id)
 	if not (m and m.n + m.e > 0) then return nil end
 	return { times = m.n + m.e, items = m.i or {} }
 end
+-- the creatures whose tallies hold an item at all (their corpses, a gathering, pickpocketing, a quest's
+-- while one needed it), by ID, nothing made or priced; kept until the record changes (who gives an
+-- item was looked for in every creature's model, each made and priced: most of an item's page in the
+-- Compendium, 2026-12-09)
+function D.Givers(item)
+	return cached("givers" .. item, function()
+		local out = {}
+		for id, m in pairs(WowCompanionLootDB and WowCompanionLootDB.mobs or {}) do
+			local live = m.n + m.e > 0
+			local has = live and m.i ~= nil and m.i[item] ~= nil
+			for _, g in pairs(live and not has and m.g or {}) do
+				if g.i and g.i[item] then has = true break end
+			end
+			for _, r in pairs(live and not has and m.q or {}) do
+				if r.id == item then has = true break end
+			end
+			if has then out[#out + 1] = id end
+		end
+		table.sort(out)
+		return out
+	end)
+end
 -- the same creature's kills and corpses in a group (Loot.lua's party), apart: what a group's
 -- corpse holds for us is not what a lone kill's holds; nil with none
 function D.GroupMob(id) return mobOf("party", id) end
