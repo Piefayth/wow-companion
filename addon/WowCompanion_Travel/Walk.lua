@@ -1200,7 +1200,7 @@ local function field(W, n, f)
 	return r[o + f]
 end
 
-local function point(W, key, x, y, z, kind, a1, p1, a2, p2)
+local function point(W, key, x, y, z, kind, a1, p1, a2, p2, aux)
 	local shard = key % SHARDS
 	local idx = W.idx[shard]
 	if not idx then idx = {} W.idx[shard] = idx end
@@ -1213,8 +1213,8 @@ local function point(W, key, x, y, z, kind, a1, p1, a2, p2)
 	local row = W.P[floor(i / ROW)]
 	if not row then row = {} W.P[floor(i / ROW)] = row end
 	local o = i % ROW * STRIDE
-	row[o + X], row[o + Y], row[o + Z], row[o + KND], row[o + A1], row[o + P1], row[o + A2], row[o + P2] =
-		x, y, z, kind, a1, p1, a2, p2
+	row[o + X], row[o + Y], row[o + Z], row[o + KND], row[o + A1], row[o + P1], row[o + A2], row[o + P2], row[o + AUX] =
+		x, y, z, kind, a1, p1, a2, p2, aux
 	return n
 end
 
@@ -1284,8 +1284,9 @@ local function valued(W, A, r)
 	per[r] = out
 	return out
 end
--- the bound from a box (a point: x0 = x1, y0 = y1) in region r of A
-function hBox(W, A, r, x0, y0, x1, y1)
+-- the bound from a box (a point: x0 = x1, y0 = y1) in region r of A; with under, once it is known to be no more than
+-- under, a value no more than under (the caller takes the most of the two)
+function hBox(W, A, r, x0, y0, x1, y1, under)
 	local best = huge
 	local goals = W.gr[A.key]
 	goals = goals and goals[r]
@@ -1293,11 +1294,23 @@ function hBox(W, A, r, x0, y0, x1, y1)
 		for _, gp in ipairs(goals) do best = min(best, boxbox(x0, y0, x1, y1, gp[1], gp[2], gp[1], gp[2])) end
 	end
 	local list = valued(W, A, r)
+	if under then
+		if best <= under then return best end
+		if list[1] then
+			local d = boxbox(x0, y0, x1, y1, list[1], list[2], list[3], list[4]) + list[5]
+			if d <= under then return d end
+			if d < best then best = d end
+		end
+	end
 	for m = 1, #list, 5 do
 		local v = list[m + 4]
 		if v >= best then break end
-		local d = boxbox(x0, y0, x1, y1, list[m], list[m + 1], list[m + 2], list[m + 3]) + v
-		if d < best then best = d end
+		-- (the way to the exit compared squared, its root taken only when it is the least)
+		local dx = list[m] > x1 and list[m] - x1 or (x0 > list[m + 2] and x0 - list[m + 2] or 0)
+		local dy = list[m + 1] > y1 and list[m + 1] - y1 or (y0 > list[m + 3] and y0 - list[m + 3] or 0)
+		local room = best - v
+		local dd = dx * dx + dy * dy
+		if dd < room * room then best = sqrt(dd) + v end
 	end
 	return best
 end
@@ -1314,12 +1327,8 @@ local function estimate(W, n, row, o, get)
 	else
 		local A = get(row[o + A1])
 		if not A then return h end
-		local r = reg(A, row[o + P1])
-		if kind == LANDING then
-			v = hBox(W, A, r, landBox(A, row[o + P1]))
-		else
-			v = hBox(W, A, r, x, y, x, y)
-		end
+		-- (a landing too is a point of its polygon's region: a drop to its own region is a way there like any)
+		v = hBox(W, A, reg(A, row[o + P1]), x, y, x, y, h)
 	end
 	return max(h, v)
 end
@@ -1328,10 +1337,9 @@ local function relax(W, from, to, cost, via)
 	-- a polygon's edges may be long (its crossing points many): 64 relaxations a unit
 	W.relaxed = W.relaxed + 1
 	if W.relaxed % 64 == 0 then W.pace() end
-	local P = W.P
-	local i, j = from - 1, to - 1
-	local g = P[floor(i / ROW)][i % ROW * STRIDE + G] + cost
-	local row, o = P[floor(j / ROW)], j % ROW * STRIDE
+	local j = to - 1
+	local g = W.gn + cost
+	local row, o = W.P[floor(j / ROW)], j % ROW * STRIDE
 	local old = row[o + G]
 	if old and old <= g then return end
 	if row[o + SHUT] then return end
@@ -1353,6 +1361,7 @@ end
 -- every point of polygon p of A, relaxed from point n at the polygon's speed
 local function expandPolygon(W, n, A, p)
 	local inv = A.pw[p] and W.ss or W.sr
+	W.gn = field(W, n, G)
 	local x, y = field(W, n, X), field(W, n, Y)
 	local via = A.key * 65536 + p
 	local e, cnt, pv = (p - 1) * NVP, A.pn[p], A.pv
@@ -1372,9 +1381,7 @@ local function expandPolygon(W, n, A, p)
 			for k = 0, m - 1 do
 				local f = (k + 0.5) / m
 				local px, py = ax + (bx - ax) * f, ay + (by - ay) * f
-				local id = point(W, base * 2048 + k, px, py, (A.vh[a] + (A.vh[c] - A.vh[a]) * f) * CH, PORTAL, A.key, p, A.key, q)
-				local row, o = slot(W, id)
-				row[o + AUX] = edge
+				local id = point(W, base * 2048 + k, px, py, (A.vh[a] + (A.vh[c] - A.vh[a]) * f) * CH, PORTAL, A.key, p, A.key, q, edge)
 				if id ~= n then relax(W, n, id, sqrt((px - x) ^ 2 + (py - y) ^ 2) * inv, via) end
 			end
 		end
@@ -1671,9 +1678,9 @@ local function stepWalk(W, J)
 	while not reachSome(d, r, want, J.more) do coroutine.yield() end
 	if not r.any then W.job.reason = "no way" return end
 	W.goals = goals
-	-- the bound: the goal's regions with their goal points, and the goal's distance to each landmark: in each region
-	-- the least over its labelled exits of the way to the exit and its label (Goldenberg et al.'s bounds table), and
-	-- of several goals the most (a way to any of them is at least its distance to the landmark less theirs at most)
+	-- the bound: the goal's regions with their goal points, and the goal's distance to each landmark: the least over
+	-- its region's exits of the way to the exit and the exit's (Goldenberg et al.'s bounds table), and of several
+	-- goals the most (a way to any of them is at least its distance to the landmark less theirs at most)
 	W.K, W.cp, W.gr, W.rx = d.marks or 0, {}, {}, {}
 	for gk, gp in pairs(goals) do
 		local key, p = floor(gk / 65536), gk % 65536
@@ -1683,28 +1690,53 @@ local function stepWalk(W, J)
 		byKey[r] = byKey[r] or {}
 		byKey[r][#byKey[r] + 1] = gp
 	end
-	for i = 1, W.K do
-		local most = 0
-		for key, byKey in pairs(W.gr) do
-			local A = hold[inst * 4096 + key]
-			for r, gps in pairs(byKey) do
-				for _, gp in ipairs(gps) do
-					local best = huge
-					local list = A.exits[r] or NONE
-					for m = 1, #list, 6 do
-						local kind, ref, L = list[m + 4], list[m + 5], nil
-						if kind == 1 then L = A.slab[ref * A.K + i] elseif kind == 2 then L = A.glab[ref.lab * A.K + i] end
-						if L and L ~= UNREACHED then
-							if kind == 2 then L = L + ref.w end
-							best = min(best, boxbox(gp[1], gp[2], gp[1], gp[2], list[m], list[m + 1], list[m + 2], list[m + 3]) + L)
-						end
-					end
-					most = max(most, best)
+	local memo = {}
+	-- the way from a box in region r of A to each landmark, through the region's exits: a seam point's label, a group
+	-- into another ADT's arc and label, a group into another region here its arc and its landing box's way (memo);
+	-- each a way of the relaxed graph, so no less than the box's distance there
+	local function toMarks(A, r, x0, y0, x1, y1)
+		local out, K = {}, A.K
+		for i = 1, W.K do out[i] = huge end
+		local list = A.exits[r] or NONE
+		for m = 1, #list, 6 do
+			local kind, ref = list[m + 4], list[m + 5]
+			local d = boxbox(x0, y0, x1, y1, list[m], list[m + 1], list[m + 2], list[m + 3])
+			local sub, lab, base, add = nil, nil, 0, d
+			if kind == 1 then lab, base = A.slab, ref * K
+			elseif kind == 2 then lab, base, add = A.glab, ref.lab * K, d + ref.w
+			else
+				local key = A.id * 65536 + ref
+				sub = memo[key]
+				if not sub then
+					local q0, q1, q2, q3 = landBox(A, ref)
+					sub = toMarks(A, reg(A, ref), q0, q1, q2, q3)
+					sub.w = boxbox(list[m], list[m + 1], list[m + 2], list[m + 3], q0, q1, q2, q3)
+					memo[key] = sub
 				end
-				J.pace()
+				add = d + sub.w
+			end
+			for i = 1, W.K do
+				local L
+				if sub then L = sub[i] else L = lab[base + i] if L == UNREACHED then L = huge end end
+				if add + L < out[i] then out[i] = add + L end
+			end
+			if m % 384 == 1 then J.pace() end
+		end
+		return out
+	end
+	local most = {}
+	for i = 1, W.K do most[i] = 0 end
+	for key, byKey in pairs(W.gr) do
+		local A = hold[inst * 4096 + key]
+		for r, gps in pairs(byKey) do
+			for _, gp in ipairs(gps) do
+				local to = toMarks(A, r, gp[1], gp[2], gp[1], gp[2])
+				for i = 1, W.K do most[i] = max(most[i], to[i]) end
 			end
 		end
-		if most < huge then W.cp[i] = most end
+	end
+	for i = 1, W.K do
+		if most[i] < huge then W.cp[i] = most[i] end
 	end
 	W.goal = point(W, 4 * KIND, W.to.x, W.to.y, W.to.z, GOAL)
 	for i = 0, s.m - 1 do
