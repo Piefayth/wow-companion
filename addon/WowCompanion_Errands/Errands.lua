@@ -1379,6 +1379,19 @@ WC.Provide("errandWanted", "Errands", {
 	end,
 })
 
+WC.Provide("errands", "Errands", {
+	list = function() return E.List() end,
+	get = function(id) return E.Get(id) end,
+	plan = function(name) return E.Plan(name) end,
+	state = function(e) return E.State(e) end,
+	where = function(e) return E.Where(e) end,
+	measured = function(id) return E.Measured(id) end,
+	aim = function(e) return E.Aim(e) end,
+	add = function(spec) return E.Add(spec) end,
+	following = function() return E.Following() end,
+	currentStep = function(plan, openOnly) return E.CurrentStep(plan, openOnly) end,
+}, { rank = 10 })
+
 -- the agents' view of the list, in the context export
 WC.Export.Section("errands", function(line)
 	line("-- the player's errands, newest first: WC.Errands.Add/Remove/Edit (rules)")

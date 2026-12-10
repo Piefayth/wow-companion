@@ -283,3 +283,195 @@ WC.Provide("nav", "Compendium", {
 		return out
 	end,
 }, { rank = 10 })
+
+-- Shared map art capability for Core's WC.MapView (ErrandsRoute, Chat side panel).
+WC.Provide("mapArt", "Compendium", {
+	new = function(parent) return C.MapArt and C.MapArt.New(parent) or nil end,
+	look = C.MapArt and C.MapArt.LOOK or nil,
+	size = function(map) return C.Map and C.Map(map) or nil end,
+}, { rank = 10 })
+
+-- Structured Compendium read-only summary for Core/Agent panels (Harvest vs Claims kept apart).
+local function creatureSummary(id)
+	local b = book()
+	local e = b and b.npcs and b.npcs[id]
+	if not e then return nil end
+	local nav = worldNav()
+	local here = nav and hereOf(nav)
+	local spots = spotsOf(e)
+	for _, s in ipairs(spots) do
+		s.zone = zoneName(s.map)
+		s.yards = nav and yardsTo(nav, here, s) or nil
+	end
+	table.sort(spots, function(a, b2)
+		if (a.yards ~= nil) ~= (b2.yards ~= nil) then return a.yards ~= nil end
+		return (a.yards or 0) < (b2.yards or 0)
+	end)
+	local wares, seenWare = {}, {}
+	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do
+		if w.item and not seenWare[w.item] then
+			seenWare[w.item] = true
+			wares[#wares + 1] = { item = w.item, price = w.price, stack = w.stack, claimed = false }
+		end
+	end
+	local cv = C.Claims and C.Claims.Vendor and C.Claims.Vendor(id)
+	for _, w in ipairs(cv and cv.rows or {}) do
+		if w.item and not seenWare[w.item] then
+			seenWare[w.item] = true
+			local p
+			for st = 4, 8 do if w.cost and (w.cost[st] or 0) > 0 then p = p and math.min(p, w.cost[st]) or w.cost[st] end end
+			wares[#wares + 1] = { item = w.item, price = p, stack = w.stack, claimed = true }
+		end
+	end
+	local quests, seenQ = {}, {}
+	local function addQ(qid, role, cl)
+		if seenQ[qid] then return end
+		seenQ[qid] = true
+		quests[#quests + 1] = { id = qid, role = role, claimed = cl,
+			title = C.BookM and C.BookM.thingName("quest:" .. qid) or ("Quest " .. qid) }
+	end
+	for qid in pairs(e.offers or {}) do addQ(qid, "offer", false) end
+	for qid in pairs(e.handins or {}) do addQ(qid, "take", false) end
+	for qid in pairs(e.claims and e.claims.offers or {}) do addQ(qid, "offer", true) end
+	for qid in pairs(e.claims and e.claims.takes or {}) do addQ(qid, "take", true) end
+	local drops, seenDrop = {}, {}
+	local D = C.Sources and C.Sources.Loot and C.Sources.Loot()
+	local corpses = D and D.Corpses and D.Corpses(id)
+	if corpses and corpses.items then
+		for iid, d in pairs(corpses.items) do
+			seenDrop[iid] = true
+			drops[#drops + 1] = { item = iid, drops = d.n, of = corpses.times, claimed = false }
+		end
+	end
+	local dt = C.Claims and C.Claims.Drops and C.Claims.Drops(id)
+	for _, it in ipairs(dt and dt.items or {}) do
+		if it.item and not seenDrop[it.item] and (dt.opened or 0) > 0 then
+			seenDrop[it.item] = true
+			drops[#drops + 1] = { item = it.item, drops = it.drops, of = dt.opened, claimed = true }
+		end
+	end
+	table.sort(drops, function(a, b2)
+		local ra = (a.of and a.of > 0) and (a.drops / a.of) or 0
+		local rb = (b2.of and b2.of > 0) and (b2.drops / b2.of) or 0
+		return ra > rb
+	end)
+	local svcs = {}
+	for _, w in ipairs(B.Services(e)) do
+		svcs[#svcs + 1] = (C.BookM and C.BookM.SERVICE and C.BookM.SERVICE[w]) or w
+	end
+	if B.Fact(e, "repair") or B.Claimed(e, "repair") then svcs[#svcs + 1] = "Repair" end
+	return {
+		kind = "npc", id = id, key = "npc:" .. id,
+		name = nameOf(e) or C.NpcLabel(id) or ("NPC " .. id),
+		title = C.NpcTitle and (C.NpcTitle(id) or (e.claims and e.claims.title)) or nil,
+		word = B.Word(e),
+		unseen = e.unseen == true,
+		level = e.level,
+		class = e.class,
+		kills = e.kills or 0,
+		corpses = e.corpses or 0,
+		services = svcs,
+		spots = spots,
+		wares = wares,
+		quests = quests,
+		drops = drops,
+	}
+end
+
+local function objectSummary(id)
+	local b = book()
+	local e = b and b.objects and b.objects[id]
+	if not e then return nil end
+	local nav = worldNav()
+	local here = nav and hereOf(nav)
+	local spots = spotsOf(e)
+	for _, s in ipairs(spots) do
+		s.zone = zoneName(s.map)
+		s.yards = nav and yardsTo(nav, here, s) or nil
+	end
+	local gave = {}
+	for iid, n in pairs(e.gave or {}) do gave[#gave + 1] = { item = iid, count = n } end
+	table.sort(gave, function(a, b2) return a.count > b2.count end)
+	return {
+		kind = "object", id = id, key = "object:" .. id,
+		name = nameOf(e) or ("Object " .. id),
+		word = B.Word(e),
+		unseen = e.unseen == true,
+		opened = e.opened or 0,
+		gather = e.gather,
+		spots = spots,
+		gave = gave,
+	}
+end
+
+local function questSummary(id)
+	local b = book()
+	local givers, turnins, spots = {}, {}, {}
+	local seenG, seenT = {}, {}
+	for _, t in ipairs({ b and b.npcs or {}, b and b.objects or {} }) do
+		for _, e in pairs(t) do
+			local eid = e.npc or e.object
+			local ekind = e.npc and "npc" or "object"
+			local offers = (e.offers and e.offers[id]) or (e.claims and e.claims.offers and e.claims.offers[id])
+			local takes = B.Takes(e, id) or (e.claims and e.claims.takes and e.claims.takes[id])
+			if offers and not seenG[ekind .. ":" .. eid] then
+				seenG[ekind .. ":" .. eid] = true
+				local sp = spotsOf(e)
+				givers[#givers + 1] = { kind = ekind, id = eid, name = nameOf(e), spot = sp[1], unseen = e.unseen == true }
+				if sp[1] then spots[#spots + 1] = { map = sp[1].map, x = sp[1].x, y = sp[1].y, name = nameOf(e), kind = ekind, id = eid, role = "Starts" } end
+			end
+			if takes and not seenT[ekind .. ":" .. eid] then
+				seenT[ekind .. ":" .. eid] = true
+				local sp = spotsOf(e)
+				turnins[#turnins + 1] = { kind = ekind, id = eid, name = nameOf(e), spot = sp[1], unseen = e.unseen == true }
+				if sp[1] then spots[#spots + 1] = { map = sp[1].map, x = sp[1].x, y = sp[1].y, name = nameOf(e), kind = ekind, id = eid, role = "Ends" } end
+			end
+		end
+	end
+	return {
+		kind = "quest", id = id, key = "quest:" .. id,
+		name = R.QuestTitle(id) or (C.BookM and C.BookM.thingName("quest:" .. id)) or ("Quest " .. id),
+		givers = givers, turnins = turnins, spots = spots,
+	}
+end
+
+local function zoneSummary(mapID)
+	local b = book()
+	local count, seenCount = 0, 0
+	for _, t in ipairs({ b and b.npcs or {}, b and b.objects or {} }) do
+		for _, e in pairs(t) do
+			if e.maps and e.maps[mapID] then
+				count = count + 1
+				if not e.unseen then seenCount = seenCount + 1 end
+			end
+		end
+	end
+	local walked = C.WalkedShare and C.WalkedShare(mapID) or nil
+	return {
+		kind = "zone", id = mapID, map = mapID, key = "zone:" .. mapID,
+		name = zoneName(mapID) or ("Zone " .. mapID),
+		known = count, seen = seenCount, walked = walked,
+	}
+end
+
+WC.Provide("compendium", "Compendium", {
+	thing = function(kind, id)
+		local num = tonumber(id)
+		if kind == "npc" and num then return creatureSummary(num) end
+		if kind == "object" and num then return objectSummary(num) end
+		if kind == "quest" and num then return questSummary(num) end
+		if kind == "zone" and num then return zoneSummary(num) end
+		if kind == "item" and num then
+			local src = WC.Has("itemSource") and WC.Use("itemSource")
+			return {
+				kind = "item", id = num, key = "item:" .. num,
+				name = WC.ItemName(num) or ("Item " .. num),
+				icon = WC.ItemIcon(num),
+				sources = src and src.sources and src.sources(num) or {},
+			}
+		end
+		return nil
+	end,
+	zone = function(mapID) return tonumber(mapID) and zoneSummary(tonumber(mapID)) or nil end,
+	zoneName = zoneName,
+}, { rank = 10 })
