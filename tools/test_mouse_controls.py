@@ -264,12 +264,16 @@ out.pad = table.concat(feedback.options(), ",")
 local talk
 for _, r in ipairs(ROWS) do if r.label == "Talk button" then talk = r end end
 talk.onClick()
-for _, fn in ipairs(BUS.COMPANION_STATUS or {}) do fn({ binding = "talk", settings = {} }) end
+local firstStart = COMMANDS[#COMMANDS]
+talk.onClick()
+talk.onClick()
+assert(firstStart ~= COMMANDS[#COMMANDS], "restarting the same row must give the capture a new identity")
+for _, fn in ipairs(BUS.COMPANION_STATUS or {}) do fn({ binding = "5.2", settings = {} }) end
 local capture = _G.WCBindCapture
 capture.scripts.OnMouseDown(capture, "Button6")
 out.bound = COMMANDS[#COMMANDS]
 talk.onClick()
-for _, fn in ipairs(BUS.COMPANION_STATUS or {}) do fn({ binding = "talk", settings = {} }) end
+for _, fn in ipairs(BUS.COMPANION_STATUS or {}) do fn({ binding = "5.3", settings = {} }) end
 capture.scripts.OnMouseDown(capture, "MiddleButton")
 out.middle = COMMANDS[#COMMANDS]
 -- a command the companion never reads (it is not running; the strip gives it up): the row says so,
@@ -322,7 +326,7 @@ def main():
     # Link's: the settings page's rows recorded, the companion's link and the pad stood in for
     lua.execute("ROWS = {} WC.SettingsPage.Add = function(r) ROWS[#ROWS + 1] = r end "
                 "COMMANDS, DONES = {}, {} WowCompanion_Strip = { Command = function(c, done) COMMANDS[#COMMANDS + 1] = c DONES[#DONES + 1] = done or false end } "
-                "WowCompanionLinkDB = {} "
+                "WowCompanionLinkDB = {loads = 5} "
                 "WC.Link = { Settings = function() return {} end, Binding = function(n) return n end, Mic = function() return true end, "
                 "TalkKey = function() end, Heartbeat = function() end } "
                 "WC.Pad = { State = function() return PAD end, Chord = function() return {} end }")
@@ -351,8 +355,8 @@ def main():
     want("the AddOns entry opens the settings window and never closes it", k["addons_entry"], 1)
     want("with no controller, Talk feedback is beeps alone", k["no_pad"], "beep")
     want("with a controller, rumble is offered", k["pad"], "rumble,beep,both")
-    want("a mouse's sixth button is named as Key Bindings names it", k["bound"], "bind talk BUTTON6")
-    want("the middle button is BUTTON3", k["middle"], "bind talk BUTTON3")
+    want("a mouse's sixth button is named as Key Bindings names it", k["bound"], "bind talk 5.2 BUTTON6")
+    want("the middle button is BUTTON3", k["middle"], "bind talk 5.3 BUTTON3")
     want("a setting the companion never read says so", k["unread_value"], "The companion did not read it.")
     want("a button set the companion never read says so", k["unread_bind"], "Waiting... then Not set: The companion did not read it.")
     for p in problems:

@@ -68,6 +68,7 @@ def test_rename_and_bind_combat():
         win.convButtons = { [""] = win.convTitle }
         WowCompanion_ViewSlot = function() return "" end
         WowCompanion_Glyph = function(k) return k end
+        WowCompanionLinkDB = {loads = 7}
         COMMANDS = {}
         WowCompanion_Strip = { Command = function(c) COMMANDS[#COMMANDS + 1] = c end }
         RENAMED = 0
@@ -107,12 +108,12 @@ def test_rename_and_bind_combat():
         talk.onClick()
         assert(WCBindCapture:IsShown() and WCBindCapture.events.PLAYER_REGEN_DISABLED)
         WCBindCapture.scripts.OnEvent(WCBindCapture, "PLAYER_REGEN_DISABLED")
-        assert(not WCBindCapture:IsShown() and COMMANDS[#COMMANDS] == "bind talk cancel")
+        assert(not WCBindCapture:IsShown() and COMMANDS[#COMMANDS] == "bind talk 7.1 cancel")
         -- Late COMPANION_STATUS arriving in combat must cancel without SetPropagateKeyboardInput
         talk.onClick()
         InCombatLockdown = function() return true end
-        for _, fn in ipairs(BUS.COMPANION_STATUS or {}) do fn({ binding = "talk", settings = {} }) end
-        assert(not WCBindCapture:IsShown() and COMMANDS[#COMMANDS] == "bind talk cancel")
+        for _, fn in ipairs(BUS.COMPANION_STATUS or {}) do fn({ binding = "7.2", settings = {} }) end
+        assert(not WCBindCapture:IsShown() and COMMANDS[#COMMANDS] == "bind talk 7.2 cancel")
     """)
 
 
