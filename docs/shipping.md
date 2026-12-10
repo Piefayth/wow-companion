@@ -5,7 +5,7 @@ the rule packaging/package.ps1 copies by; never edited by hand (a test in src/in
 fails while it is out of date). Beside these files the release holds the build's exes
 and their DLLs, and the empty folders player/ and models/.
 
-## Addons (48)
+## Addons (121)
 
 - `Compendium_DropTables` (5 files): What Forever Drop Tables' players' corpses held on World of Warcraft: Forever (drops, coin, skinning, where they were killed), for the Compendium. Data from Forever Drop Tables contributors (https://github.com/valcheffnet/DropTables), CC BY-SA 4.0.
 - `Compendium_EGLink` (15 files): What EG Link players recorded on World of Warcraft: Forever (vendors, trainers, quest givers, creatures, loot counts, flight masters), for the Compendium. Data from Efficient Games (https://efficient.games), CC BY 4.0.
@@ -29,9 +29,42 @@ and their DLLs, and the empty folders player/ and models/.
 - `WowCompanion_Walk0_11` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_12` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_13` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_14` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_15` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_16` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_17` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_18` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_19` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_2` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_20` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_21` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_22` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_23` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_24` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_25` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_26` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_27` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_28` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_29` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_3` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_30` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_31` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_32` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_33` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_34` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_35` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_36` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_37` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_38` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_39` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_4` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_40` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_41` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_42` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_43` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_44` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_45` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_46` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_5` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_6` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_7` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
@@ -47,10 +80,50 @@ and their DLLs, and the empty folders player/ and models/.
 - `WowCompanion_Walk1_15` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_16` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_17` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_18` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_19` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_2` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_20` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_21` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_22` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_23` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_24` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_25` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_26` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_27` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_28` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_29` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_3` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_30` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_31` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_32` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_33` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_34` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_35` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_36` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_37` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_38` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_39` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_4` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_40` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_41` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_42` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_43` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_44` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_45` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_46` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_47` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_48` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_49` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_5` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_50` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_51` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_52` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_53` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_54` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_55` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_56` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk1_57` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_6` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_7` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_8` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
@@ -89,7 +162,7 @@ and their DLLs, and the empty folders player/ and models/.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (36)
+## Tools (37)
 
 - tools/agent_usage.py
 - tools/auction_catalogue.py
@@ -107,6 +180,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/gamedata.py
 - tools/guard.py
 - tools/harvest.py
+- tools/harvest_upload.py
 - tools/inputs.py
 - tools/item_availability.py
 - tools/itemdb.py
@@ -128,7 +202,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (92)
+## Source (93)
 
 - Cargo.lock
 - Cargo.toml
@@ -140,6 +214,7 @@ and their DLLs, and the empty folders player/ and models/.
 - crates/settings/Cargo.toml
 - crates/settings/src/blizzard.rs
 - crates/settings/src/changes.rs
+- crates/settings/src/harvest.rs
 - crates/settings/src/lib.rs
 - crates/settings/src/platform.rs
 - crates/settings/src/stream_model.rs
