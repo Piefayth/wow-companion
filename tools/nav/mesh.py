@@ -51,6 +51,7 @@ CLIMB = math.floor(bake.STEP / CH)  # voxels: Recast keeps whole voxels
 WALK, DROP = 2, 1
 GRID = 32  # cells a side of a locate bucket: 32 x 32 buckets an ADT
 LAND_REACH = bake.MAX_ERR  # cells: a landing off every polygon joins the nearest within this (contour simplification)
+OFF = 3.0  # yards: Walk.lua's OFF, a place off the mesh joins its nearest polygon within this
 
 
 class Adt:
@@ -80,6 +81,26 @@ class Adt:
             self.lo = np.where(on, v, 1 << 30).min(1)
             self.hi = np.where(on, v, -(1 << 30)).max(1)
             self._buckets()
+
+    @classmethod
+    def from_unpacked(cls, tx, ty, u):
+        """Construct an Adt's geometry for standing() from pack.unpack_tile()'s dict."""
+        self = cls.__new__(cls)
+        self.tx, self.ty = tx, ty
+        cx, cy = geometry.corner(tx, ty)
+        self.x0, self.y0 = cx - geometry.TILE, cy - geometry.TILE
+        self.base = int(u["base"])
+        self.verts = u["verts"]
+        self.poly = u["poly"]
+        self.count = (self.poly >= 0).sum(1)
+        self.m = len(self.poly)
+        if self.m:
+            v = self.verts[np.maximum(self.poly, 0)]
+            on = (self.poly >= 0)[:, :, None]
+            self.lo = np.where(on, v, 1 << 30).min(1)
+            self.hi = np.where(on, v, -(1 << 30)).max(1)
+            self._buckets()
+        return self
 
     def _weld(self):
         """Open edges joined where another polygon's open edge runs the same two columns the other way, their heights
@@ -447,6 +468,56 @@ def cells(A, polys=None):
         if len(fl) > 1:
             floors[int(c)] = fl
     return kinds, spread, floors
+
+
+def standing(M, x, y, z=None):
+    """The global polygons standing at world point x, y (Walk.lua's exact standing() rule):
+    polygons holding (x, y), chosen by vertex height range [lo - CLIMB, hi + CLIMB] and nearest
+    surface height when z is given; else the single nearest polygon within OFF yards (with the
+    same height range check when z is given)."""
+    tx, ty = 31 - math.floor(y / geometry.TILE), 31 - math.floor(x / geometry.TILE)
+    if tx < 0 or tx > 63 or ty < 0 or ty > 63:
+        return []
+    A = M.adts.get((tx, ty))
+    if A is None or not A.m:
+        return []
+    px, pz = (y - A.y0) / CS, (x - A.x0) / CS
+    held = A.holding(np.array([px]), np.array([pz]))[0]
+    if held:
+        if z is not None:
+            hz = z / CH
+            best = None
+            for q, h in held:
+                lo, hi = A.base + int(A.lo[q, 1]) - CLIMB, A.base + int(A.hi[q, 1]) + CLIMB
+                if lo <= hz <= hi:
+                    d = abs((A.base + h) - hz)
+                    if best is None or d < best[0]:
+                        best = (d, q)
+            if best is not None:
+                return [int(M.offset[M.index[tx, ty]] + best[1])]
+        else:
+            return [int(M.offset[M.index[tx, ty]] + q) for q, _ in held]
+    r = OFF / CS
+    best = None
+    for dx in (-1, 0, 1):
+        for dz in (-1, 0, 1):
+            qx, qz = px - dx * CELLS, pz - dz * CELLS
+            if (dx == 0 and dz == 0) or (-r <= qx <= CELLS + r and -r <= qz <= CELLS + r):
+                nk = (tx - dx, ty - dz)
+                B = M.adts.get(nk)
+                if B is None or not B.m:
+                    continue
+                for q, sx, sz, _ in B.nearest(qx, qz, r):
+                    if z is not None:
+                        hz = z / CH
+                        lo, hi = B.base + int(B.lo[q, 1]) - CLIMB, B.base + int(B.hi[q, 1]) + CLIMB
+                        if not (lo <= hz <= hi):
+                            continue
+                    dd = math.hypot(sx - qx, sz - qz)
+                    if dd <= r and (best is None or dd < best[0]):
+                        best = (dd, int(M.offset[M.index[nk]] + q))
+                    break
+    return [best[1]] if best is not None else []
 
 
 def locate(M, x, y, z=None):

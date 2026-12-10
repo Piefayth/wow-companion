@@ -15,7 +15,7 @@ local T = WC.Travel
 local D = T.Data
 
 -- Fixed walks share a key only for the same endpoints, including floor; the approach can change under one aim.
-local function place(e, key) return { c=e.c, x=e.x, y=e.y, z=e.z,
+local function place(e, key) return { c=e.c, x=e.x, y=e.y, z=e.z, id=key,
 	key=("%s:%d/%.17g/%.17g/%s"):format(key,e.c,e.x,e.y,e.z and ("%.17g"):format(e.z) or "-") } end
 
 function T.RideArrival(from, to, time)
@@ -80,7 +80,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		if a.transport or b.transport then return a.transport ~= nil end
 		return (a.jumpIndex or 0) < (b.jumpIndex or 0)
 	end)
-	table.insert(places, 1, inn and place(inn, "in") or place(to, "to"))
+	table.insert(places, 1, inn and place(inn, "in" .. to.c) or place(to, "to"))
 	table.insert(places, 1, from)
 	-- A place is come to in one of two ways, each settled on its own (a state: the place's index, or N more on
 	-- foot): on foot it has walks from it no more, so a way on foot there never hides a later one by air or water

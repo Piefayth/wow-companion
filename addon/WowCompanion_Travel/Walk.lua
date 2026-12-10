@@ -13,8 +13,9 @@
 -- leads one way from a ground polygon's open edge to the polygon it lands on. Polygons joined by edges and seams
 -- are a component; the map's part says which components a walk from a fixed place (the client's flight and
 -- transport nodes) gets to, and which a drop leads to from which.
---   T.Maps                 { [inst] = { reach, drops, parts, marks (the bound's landmarks), tiles } }: what the maps'
---                          addons fill
+--   T.Maps                 { [inst] = { reach, drops, parts, marks (the bound's landmarks), places (packed
+--                          standing components per fixed travel place id: { x, y, z or false, comp, ... }), tiles } }:
+--                          what the maps' addons fill
 --   T.Game                 the game as the reader asks it: AddOnExists(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not), Fight();
 --                          tools/test_walkmaps.py stands in for it
@@ -2044,10 +2045,28 @@ local function straighten(W, chain, pace)
 	return pts, items
 end
 
+-- Packed standing components for a fixed travel place (d.places[id] = { x, y, z or false, comp, ... },
+-- written offline by pack.py); verified against coordinates so stale or synthetic places fall back to standing().
+local function packedComps(d, p)
+	if not (p and p.id and d and d.places) then return nil end
+	local e = d.places[p.id]
+	if not (e and e[1] == p.x and e[2] == p.y and e[3] == (p.z or false)) then return nil end
+	local set = {}
+	for i = 4, #e do set[e[i]] = true end
+	return set
+end
+
 local function stepWalk(W, J)
 	local d = T.WalkMaps(W.inst)
 	while d == true do J.pace() d = T.WalkMaps(W.inst) end
 	if not d then W.job.reason = "no walking map here" return end
+	local pf, pt = packedComps(d, W.from), packedComps(d, W.to)
+	if pf and pt then
+		if not next(pf) or not next(pt) then W.job.reason = T.NO_FOOTING return end
+		local r = reaching(pf, pt)
+		while not reachSome(d, r, pt, J.more) do coroutine.yield() end
+		if not r.any then W.job.reason = "no way" return end
+	end
 	local inst, hold = W.inst, W.hold
 	W.inst4096 = inst * 4096
 	W.adtOf = function(key) return hold[W.inst4096 + key] end
@@ -2507,6 +2526,11 @@ function T.Approach(places, flights, memo)
 			while d == true do J.pace() d = T.WalkMaps(p.c) end
 			if not d then return {} end
 			if p.key and standsOn[p.key] then return standsOn[p.key], d end
+			local packed = packedComps(d, p)
+			if packed then
+				if p.key then standsOn[p.key] = packed end
+				return packed, d
+			end
 			local out = {}
 			local m = standing(function(key)
 				local A = need(J, p.c, d, key, hold, true)
@@ -2550,7 +2574,10 @@ function T.Approach(places, flights, memo)
 					for ty = pty - ring, pty + ring do
 						if (abs(tx - ptx) == ring or abs(ty - pty) == ring) and tx >= 0 and tx <= 63 and ty >= 0 and ty <= 63
 							and byte(d.partOf, ty * 64 + tx + 1) > 0 then
-							local A = need(J, pin.c, d, ty * 64 + tx, hold, true)
+							local ax0, ay0 = (31 - ty) * TILE, (31 - tx) * TILE
+							local adx = ax0 > pin.x and ax0 - pin.x or (pin.x > ax0 + TILE and pin.x - ax0 - TILE or 0)
+							local ady = ay0 > pin.y and ay0 - pin.y or (pin.y > ay0 + TILE and pin.y - ay0 - TILE or 0)
+							local A = (not best or adx * adx + ady * ady <= best) and need(J, pin.c, d, ty * 64 + tx, hold, true)
 							if A then
 								local px, pz = (pin.y - A.y0) / CS, (pin.x - A.x0) / CS
 								for p = 1, A.np do
