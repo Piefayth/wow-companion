@@ -829,17 +829,18 @@ end
 -- of round 3 beside the game's: "new highlight looks good, keep it"): it was Blizzard's
 -- Options_List_Active laid over the row, 21 pixels stretched to a two-line row's 96, its lines five
 -- soft pixels ("a little stretched"). Four bands of one texture, never snapped: the top line, the
--- wash stretched between the lines, the foot line, and the wash under it, the foot line lifted off
--- the row's foot by it. The lines and the lift are the art's texels as the player approved them at
--- 3840x2160, a pixel each (4 and 5), taken as sizes of the look (Style.Snap: 2 and 2.5 units, whole
--- pixels at every showing), so the lamp keeps its proportion at any resolution: counted in physical
--- pixels they stood twice as thick at 1920x1080 ("the small row highlight is too thick"). The space
--- between the lines stands half the lift over the row's middle at every size, as it was approved
--- (a 16 word's body stands 0.9 units over it: Style.Line). Style.Lamp(owner, sub) -> the lamp, laid
--- over owner, hidden: lamp:SetShown(on), Show, Hide, IsShown, SetAlpha(a), SetVertexColor(r, g, b),
--- Wash(on).
+-- wash stretched between the lines, the foot line, and the wash under it. The two lines stand on the
+-- row's own edges, where the rows' dividers are, the wash under the foot line hanging below the row
+-- (the foot line lifted off the row's foot by it stood above the divider every lamp of every list,
+-- "slightly misaligned vertically compared to the thin row-dividing border", the player, 2026-12-09).
+-- The lines and the lift are the art's texels as the player approved them at 3840x2160, a pixel each
+-- (4 and 5), taken as sizes of the look (Style.Snap: 2 and 2.5 units, whole pixels at every
+-- showing), so the lamp keeps its proportion at any resolution: counted in physical pixels they
+-- stood twice as thick at 1920x1080 ("the small row highlight is too thick"). Style.Lamp(owner, sub)
+-- -> the lamp, laid over owner, hidden: lamp:SetShown(on), Show, Hide, IsShown, SetAlpha(a),
+-- SetVertexColor(r, g, b), Wash(on).
 local LAMP = { art = ART .. "Lamp-3", high = 128, line = 4, footIn = 5, alpha = 0.92 } -- make_lamp_art.py's height, LINE, FOOT_IN
--- the lamp's line and the foot line's lift on owner, in owner's units
+-- the lamp's line and the wash under its foot line on owner, in owner's units
 local function lampLines(owner)
 	return Style.Snap(owner, LAMP.line / 2), Style.Snap(owner, LAMP.footIn / 2)
 end
@@ -859,10 +860,10 @@ function Style.Lamp(owner, sub)
 	bands[1]:SetPoint("TOPRIGHT")
 	bands[2]:SetPoint("TOPLEFT", bands[1], "BOTTOMLEFT")
 	bands[2]:SetPoint("BOTTOMRIGHT", bands[3], "TOPRIGHT")
-	bands[3]:SetPoint("BOTTOMLEFT", bands[4], "TOPLEFT")
-	bands[3]:SetPoint("BOTTOMRIGHT", bands[4], "TOPRIGHT")
-	bands[4]:SetPoint("BOTTOMLEFT")
-	bands[4]:SetPoint("BOTTOMRIGHT")
+	bands[3]:SetPoint("BOTTOMLEFT")
+	bands[3]:SetPoint("BOTTOMRIGHT")
+	bands[4]:SetPoint("TOPLEFT", bands[3], "BOTTOMLEFT")
+	bands[4]:SetPoint("TOPRIGHT", bands[3], "BOTTOMRIGHT")
 	local r, g, b, a = Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 1
 	-- the bands as they stand at the scale shown: whole, or (plain) its two lines alone
 	local function fit()
@@ -1731,12 +1732,12 @@ function Style.Charge(owner, onState)
 				-- within the owner from end to end: it comes in at the left and goes out at the right
 				-- on the lamp's lines' own pixels, inside the row's container's side lines
 				local hair = Style.Snap(owner, Style.HAIR)
-				local line, lift = lampLines(owner)
+				local line = lampLines(owner)
 				local x = k * across - CHARGE.glintW
 				local from, to = math.max(hair, x), math.min(owner:GetWidth() - hair, x + CHARGE.glintW)
 				g:SetHeight(line)
 				g:ClearAllPoints()
-				g:SetPoint(i == 1 and "TOPLEFT" or "BOTTOMLEFT", owner, i == 1 and "TOPLEFT" or "BOTTOMLEFT", from, i == 1 and 0 or lift)
+				g:SetPoint(i == 1 and "TOPLEFT" or "BOTTOMLEFT", owner, i == 1 and "TOPLEFT" or "BOTTOMLEFT", from, 0)
 				g:SetWidth(math.max(0.01, to - from))
 			end
 		end
