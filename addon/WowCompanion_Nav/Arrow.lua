@@ -314,7 +314,7 @@ local function sayYards(yards, doing)
 	yardsShown, doingShown = whole, doing
 end
 
-local DOING = { flight = "fly to %s", ride = "board", enter = "enter", bearing = "to mapped edge", jump = "Cast %s" } -- what is done where the walk ends
+local DOING = { flight = "fly to %s", ride = "board", lift = "take lift to %s", enter = "enter", bearing = "to mapped edge", jump = "Cast %s" } -- what is done where the walk ends
 
 local TELEPORTS = {
 	{ spell = 18960, name = "Teleport: Moonglade", place = "Nighthaven", cast = 10 },
@@ -451,7 +451,7 @@ local function laterLegs(way, pace)
 				if not joinAfter then pts[#pts + 1] = { x = D.nodes[hop].x, y = D.nodes[hop].y } end
 			end
 			lines[#lines + 1] = { c = prev.c, kind = "flight", later = true, pts = pts }
-		elseif l.kind == "ride" then
+		elseif l.kind == "ride" or l.kind == "lift" then
 			marks[#marks + 1] = { c = prev.c, x = prev.x, y = prev.y }
 			if l.to.c == prev.c then
 				lines[#lines + 1] = { c = prev.c, kind = "ride", later = true, pts = { { x = prev.x, y = prev.y }, { x = l.to.x, y = l.to.y } } }
@@ -620,7 +620,7 @@ local function wayOf(legs, cont, now, pace)
 			end
 			break
 		elseif l.kind == "walk" then dry,wet = dry+l.yards-l.swim,wet+l.swim
-		elseif l.kind == "flight" or l.kind == "jump" then fixed = fixed+l.seconds end
+		elseif l.kind == "flight" or l.kind == "jump" or l.kind == "lift" then fixed = fixed+l.seconds end
 	end
 	local last = legs[#legs]
 	if last.kind == "bearing" then
@@ -972,7 +972,7 @@ local function cost(way,left,wet,run,swim,now,pace)
 		local l = way.legs[i]
 		if l.kind == "walk" then seconds = seconds + (l.yards - l.swim) / run + l.swim / swim
 		elseif l.kind == "ride" and not way.untimed then seconds = WC.Travel.RideArrival(way.legs[i - 1].to, l.to, now + seconds) - now
-		elseif l.kind == "flight" then seconds = seconds + l.seconds end
+		elseif l.kind == "flight" or l.kind == "lift" then seconds = seconds + l.seconds end
 	end
 	return seconds
 end

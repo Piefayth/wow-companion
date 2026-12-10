@@ -53,8 +53,9 @@ So the neighbours are mesh.py's exactly: Walk.lua applies the rule, then the row
 it) is not packed: Walk.lua finds it when it locates a place on an ADT.
 The map's part: reach (a byte a component: 2 walked to from a fixed place, 1 by a drop only, 0 not), drops (pairs
 of uint32 as planes: a component a drop leaves, the one it lands in) and parts (a byte an ADT, 64 x ty + tx, its
-part, 0 none), each zlib then base64, and marks (the landmarks the labels are of, K). Strings are zlib (C_EncodingUtil.DecompressString's) in base64
-(DecodeBase64's).
+part, 0 none), each zlib then base64, marks (the landmarks the labels are of, K), and places (for each fixed travel
+place of places.travel(map_id), { x, y, z or false, comp, ... } so T.Approach and T.Walk read no ADT to know its
+components). Strings are zlib (C_EncodingUtil.DecompressString's) in base64 (DecodeBase64's).
 """
 import base64
 import math
@@ -66,11 +67,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bound  # noqa: E402  (imports guard)
 import mesh  # noqa: E402
 import numpy as np  # noqa: E402
+import places  # noqa: E402
 
 # bytes of strings a part's Lua file at most (an ADT larger alone in its own): a part's load cannot be cut, and begins a
-# frame of its own (Walk.lua), so it is held under the 8 ms a frame's slice asks: a 2.07 MB part took 9.6 ms to load
-# alone and 12.1 ms in a walk's heap (lupa's Lua 5.1, tools/test_walk.py 14's frames, 2026-12-10); 1 MB about 6
+# frame of its own (Walk.lua), so it is kept well under a frame's slice
 FILE = 1 << 20
+# bytes of raw data per zlib+base64 piece when a blob exceeds this: Walk.lua inflates one piece at a time so neither
+# drops (~1 MB raw) nor large city ADTs (~600 KB raw) stall a frame
+CHUNK = 64 << 10
 # two-direction landmarks of the bound (tools/nav/bound.py): K backward + K forward = 16 uint16/node
 MARKS = 8
 
@@ -294,9 +298,36 @@ def text(b):
     return base64.b64encode(zlib.compress(b, 9)).decode("ascii")
 
 
-def pack(M, K=None, log=None, B=None):
+def chunked(b, chunk=CHUNK):
+    """Compress b as one base64+zlib string if <= chunk bytes raw, else a list of chunk-sized pieces."""
+    if not chunk or len(b) <= chunk:
+        return text(b)
+    return [text(b[i:i + chunk]) for i in range(0, len(b), chunk)]
+
+
+def read_blob(v):
+    """Decompress a single base64+zlib string, Python list/tuple of strings, or 1-based Lua table of strings."""
+    if isinstance(v, str):
+        return zlib.decompress(base64.b64decode(v))
+    if isinstance(v, (list, tuple)):
+        return b"".join(zlib.decompress(base64.b64decode(s)) for s in v)
+    return b"".join(zlib.decompress(base64.b64decode(v[i])) for i in range(1, len(v) + 1))
+
+
+def _lua_blob(v):
+    if isinstance(v, str):
+        return '"%s"' % v
+    return "{" + ",".join('"%s"' % s for s in v) + "}"
+
+
+def _blob_len(v):
+    return len(v) if isinstance(v, str) else sum(len(s) + 3 for s in v)
+
+
+def pack(M, K=None, log=None, B=None, travel=None):
     """The mesh as strings: ({(tx, ty): an ADT's}, the map's part), with K landmarks (MARKS), or B's
-    (bound.labels(M, K)) when given."""
+    (bound.labels(M, K)) when given. Each fixed travel place's standing components (places.travel(M.map_id))
+    are packed in head['places'] so T.Approach reads no ADT for flight masters, docks, entrances or lifts."""
     K = MARKS if K is None else K
     B = B or bound.labels(M, K, log or (lambda s: None))
     used = np.zeros(len(M.reach), bool)
@@ -390,12 +421,19 @@ def pack(M, K=None, log=None, B=None):
             o = np.argsort(new_q)
             ipolys = new_q[o]
             ilab = fl_l[lnodes[o]]
-        out[k] = text(tile_bytes(v, P, A.area[po] == mesh.A_WATER, A.base, rows, number[M.comp[M.offset[ki] + po]],
-                                 across(A, po, turn), B.reg[ki][po], (srows, slab), (grows, glab), (ipolys, ilab), K))
+        out[k] = chunked(tile_bytes(v, P, A.area[po] == mesh.A_WATER, A.base, rows, number[M.comp[M.offset[ki] + po]],
+                                    across(A, po, turn), B.reg[ki][po], (srows, slab), (grows, glab), (ipolys, ilab), K))
+    if travel is None and getattr(M, "map_id", None) is not None:
+        travel = places.travel(M.map_id)
+    place_comps = {}
+    for pid, x, y, z in travel or ():
+        gs = mesh.standing(M, x, y, z)
+        place_comps[pid] = (x, y, z, sorted({int(number[M.comp[g]]) for g in gs}))
     keep = M.comp_drops
-    head = {"reach": text(M.reach[used].astype(np.uint8).tobytes()),
-            "drops": text(planes(number[keep[:, 0]], 4) + planes(number[keep[:, 1]], 4)),
-            "components": int(used.sum()), "polygons": int(M.offset[-1]), "marks": K}
+    head = {"reach": chunked(M.reach[used].astype(np.uint8).tobytes()),
+            "drops": chunked(planes(number[keep[:, 0]], 4) + planes(number[keep[:, 1]], 4)),
+            "components": int(used.sum()), "polygons": int(M.offset[-1]), "marks": K,
+            "places": place_comps}
     return out, head
 
 
@@ -411,30 +449,43 @@ def toc(title, notes, needs, files):
                       "## LoadOnDemand: 1", "## Dependencies: " + needs, "## Author: WoW Companion", ""] + files) + "\n"
 
 
-def sources(map_id, tiles, head):
+def _places_lua(map_id, place_comps):
+    if not place_comps:
+        return ""
+    entries = []
+    for pid, (x, y, z, comps) in sorted(place_comps.items()):
+        vals = [repr(x), repr(y), "false" if z is None else repr(z)] + [str(c) for c in comps]
+        entries.append('["%s"]={%s}' % (pid, ",".join(vals)))
+    return "WC.Travel.Maps[%d].places={%s}\n" % (map_id, ",".join(entries))
+
+
+def sources(map_id, tiles, head, file_limit=None):
     """The addons: {addon name: [(file name, text)]}: the map's (its reach, drops and which part holds each ADT)
     and its parts (the ADTs, about FILE bytes each), each loaded on demand by Travel's Walk.lua: the map's when the
     map is first asked about, a part (into the map's table) when an ADT in it is."""
+    limit = FILE if file_limit is None else file_limit
     parts, part, size = [], [], 0
     which = np.zeros(4096, np.uint8)
     for (tx, ty), s in sorted(tiles.items()):
-        if part and size + len(s) > FILE:
+        blen = _blob_len(s)
+        if part and size + blen > limit:
             parts.append(part)
             part, size = [], 0
-        part.append('T[%d]="%s"\n' % (ty * 64 + tx, s))
+        part.append('T[%d]=%s\n' % (ty * 64 + tx, _lua_blob(s)))
         which[ty * 64 + tx] = len(parts) + 1
-        size += len(s)
+        size += blen
     if part:
         parts.append(part)
     if len(parts) > 255:
         raise ValueError("more than 255 parts")
+    places_lua = _places_lua(map_id, head.get("places")) if isinstance(head.get("places"), dict) else (head.get("places_raw") or "")
     name = NAMES.get(map_id, "map %d" % map_id)
     main = addon(map_id)
     out = {main: [(main + ".toc", toc("WoW Companion: walking maps, " + name,
                                       "Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for finding the way and the Compendium. Loaded when this map is first asked about.",
                                       "WowCompanion, WowCompanion_Travel", ["Map.lua"])),
-                  ("Map.lua", 'WC.Travel.Maps[%d]={reach="%s",drops="%s",parts="%s",marks=%d,tiles={}}\n' % (
-                      map_id, head["reach"], head["drops"], text(which.tobytes()), head["marks"]))]}
+                  ("Map.lua", 'WC.Travel.Maps[%d]={reach=%s,drops=%s,parts="%s",marks=%d,tiles={}}\n%s' % (
+                      map_id, _lua_blob(head["reach"]), _lua_blob(head["drops"]), text(which.tobytes()), head["marks"], places_lua))]}
     for i, part in enumerate(parts, 1):
         out[addon(map_id, i)] = [(addon(map_id, i) + ".toc", toc("WoW Companion: walking maps, %s, part %d" % (name, i),
                                                                 "A stretch of the walking maps of %s, loaded when a tile in it is first asked about." % name,
@@ -443,9 +494,7 @@ def sources(map_id, tiles, head):
     return out
 
 
-def write(map_id, root, M=None, B=None):
-    tiles, head = pack(M or mesh.join(map_id), log=print, B=B)
-    out = sources(map_id, tiles, head)
+def _write_addons(map_id, root, out):
     for name in os.listdir(root):
         if name == addon(map_id) or name.startswith(addon(map_id) + "_"):
             for f in os.listdir(os.path.join(root, name)):
@@ -458,11 +507,117 @@ def write(map_id, root, M=None, B=None):
             with open(os.path.join(root, name, f), "w", encoding="ascii", newline="\n") as fh:
                 fh.write(body)
             total += len(body)
-    return sorted(out), total, head, len(tiles)
+    return sorted(out), total
+
+
+def write(map_id, root, M=None, B=None):
+    tiles, head = pack(M or mesh.join(map_id), log=print, B=B)
+    out = sources(map_id, tiles, head)
+    names, total = _write_addons(map_id, root, out)
+    return names, total, head, len(tiles)
+
+
+def rechunk(map_id, root, file_limit=None, chunk=CHUNK):
+    """Re-chunk blobs (CHUNK) and re-split part addons (FILE) from already-packed Map.lua + Tiles.lua."""
+    import luagame
+    main_path = os.path.join(root, addon(map_id), "Map.lua")
+    with open(main_path, "r", encoding="ascii") as fh:
+        lines = fh.readlines()
+    places_raw = "".join(lines[1:])
+    lua = luagame.runtime()
+    lua.execute("WC = { Travel = { Maps = {} } }")
+    lua.execute(lines[0])
+    m = lua.globals().WC.Travel.Maps[map_id]
+    for name in sorted(os.listdir(root)):
+        if name.startswith(addon(map_id) + "_"):
+            with open(os.path.join(root, name, "Tiles.lua"), "r", encoding="ascii") as fh:
+                lua.execute(fh.read())
+    head = {"reach": chunked(read_blob(m.reach), chunk),
+            "drops": chunked(read_blob(m.drops), chunk),
+            "marks": int(m.marks),
+            "places_raw": places_raw}
+    tiles = {}
+    for key, val in m.tiles.items():
+        k = int(key)
+        tiles[(k % 64, k // 64)] = chunked(read_blob(val), chunk)
+    out = sources(map_id, tiles, head, file_limit=file_limit)
+    names, total = _write_addons(map_id, root, out)
+    return names, total, len(tiles)
+
+
+def repack_places(map_id, root):
+    """Update only Map.lua's places table from the already-packed tiles under root (no drop/bound recomputation)."""
+    import luagame
+    main_path = os.path.join(root, addon(map_id), "Map.lua")
+    with open(main_path, "r", encoding="ascii") as fh:
+        first_line = fh.readline()
+    lua = luagame.runtime()
+    lua.execute("WC = { Travel = { Maps = {} } }")
+    lua.execute(first_line)
+    m = lua.globals().WC.Travel.Maps[map_id]
+    K = int(m.marks)
+    part_of = zlib.decompress(base64.b64decode(m.parts))
+    travel = places.travel(map_id)
+    need_keys = set()
+    for _, x, y, _ in travel:
+        tx, ty = 31 - math.floor(y / mesh.geometry.TILE), 31 - math.floor(x / mesh.geometry.TILE)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                ntx, nty = tx + dx, ty + dy
+                if 0 <= ntx <= 63 and 0 <= nty <= 63 and part_of[nty * 64 + ntx] > 0:
+                    need_keys.add((ntx, nty))
+    loaded_parts = set()
+    for tx, ty in sorted(need_keys):
+        pno = part_of[ty * 64 + tx]
+        if pno not in loaded_parts:
+            loaded_parts.add(pno)
+            pfile = os.path.join(root, addon(map_id, pno), "Tiles.lua")
+            with open(pfile, "r", encoding="ascii") as fh:
+                lua.execute(fh.read())
+    M = mesh.Mesh()
+    M.adts = {}
+    keys = []
+    comps_list = []
+    offsets = [0]
+    for tx, ty in sorted(need_keys):
+        s = m.tiles[ty * 64 + tx]
+        if not s:
+            continue
+        u = unpack_tile(read_blob(s), K)
+        A = mesh.Adt.from_unpacked(tx, ty, u)
+        M.adts[(tx, ty)] = A
+        keys.append((tx, ty))
+        comps_list.append(u["comps"])
+        offsets.append(offsets[-1] + A.m)
+    M.keys = keys
+    M.index = {k: i for i, k in enumerate(keys)}
+    M.offset = np.array(offsets, np.int64)
+    M.comp = np.concatenate(comps_list) if comps_list else np.zeros(0, np.int64)
+    place_comps = {}
+    for pid, x, y, z in travel:
+        gs = mesh.standing(M, x, y, z)
+        place_comps[pid] = (x, y, z, sorted({int(M.comp[g]) for g in gs}))
+    with open(main_path, "w", encoding="ascii", newline="\n") as fh:
+        fh.write(first_line + _places_lua(map_id, place_comps))
+    return place_comps
 
 
 if __name__ == "__main__":
     root = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "addon")
+    if "--rechunk" in sys.argv:
+        mid = int(sys.argv[1])
+        fl = None
+        if "--file-kb" in sys.argv:
+            fl = int(sys.argv[sys.argv.index("--file-kb") + 1]) << 10
+        names, total, n = rechunk(mid, root, file_limit=fl)
+        print("%s: %d addons, %d ADTs, %.2f MB" % (names[0], len(names), n, total / 2 ** 20))
+        sys.exit(0)
+    if "--places" in sys.argv:
+        mid = int(sys.argv[1])
+        pc = repack_places(mid, root)
+        empty = [k for k, v in sorted(pc.items()) if not v[3]]
+        print("%s: %d travel places packed (%d off-mesh: %s)" % (addon(mid), len(pc), len(empty), ", ".join(empty)))
+        sys.exit(0)
     if "--measure" in sys.argv:
         tiles, head = pack(mesh.join(int(sys.argv[1])))
         out = sources(int(sys.argv[1]), tiles, head)

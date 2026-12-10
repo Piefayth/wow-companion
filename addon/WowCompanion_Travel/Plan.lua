@@ -19,7 +19,7 @@ local T = WC.Travel
 local D = T.Data
 
 -- Fixed walks share a key only for the same endpoints, including floor; the approach can change under one aim.
-local function place(e, key) return { c=e.c, x=e.x, y=e.y, z=e.z,
+local function place(e, key) return { c=e.c, x=e.x, y=e.y, z=e.z, id=key,
 	key=("%s:%d/%.17g/%.17g/%s"):format(key,e.c,e.x,e.y,e.z and ("%.17g"):format(e.z) or "-") } end
 
 function T.RideArrival(from, to, time)
@@ -66,6 +66,13 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			end
 		end
 	end
+	for id, lf in pairs(D.liftLinks or {}) do
+		for k, s in ipairs(lf.stops or {}) do
+			local p = place(s, "l" .. id .. "." .. k)
+			p.lift, p.stop, p.name = id, k, s.name
+			places[#places + 1] = p
+		end
+	end
 	for k, jp in ipairs(jumps or {}) do
 		if jp.c and jp.x and jp.y then
 			local p = place(jp, "j" .. k)
@@ -82,9 +89,14 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			return a.stop < b.stop
 		end
 		if a.transport or b.transport then return a.transport ~= nil end
+		if a.lift and b.lift then
+			if a.lift ~= b.lift then return a.lift < b.lift end
+			return a.stop < b.stop
+		end
+		if a.lift or b.lift then return a.lift ~= nil end
 		return (a.jumpIndex or 0) < (b.jumpIndex or 0)
 	end)
-	table.insert(places, 1, inn and place(inn, "in") or place(to, "to"))
+	table.insert(places, 1, inn and place(inn, "in" .. to.c) or place(to, "to"))
 	table.insert(places, 1, from)
 	-- A place is come to in one of two ways, each settled on its own (a state: the place's index, or N more on
 	-- foot): on foot it has walks from it no more, so a way on foot there never hides a later one by air or water
@@ -94,6 +106,11 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	local function placeOf(s) return s > N and s - N or s end
 	local cost, leg, done = { [1] = 0 }, {}, {}
 	local open = {} -- the walks not yet walked: { from, to (places; from a state of its own), t (from's), bound }
+	local fromSrc = {} -- per-start reusable single-source search (T.WalkFrom), closed when this search finishes
+	local function closeSources()
+		for _, src in pairs(fromSrc) do src.Close() end
+		fromSrc = {}
+	end
 	local fastest = math.max(speeds.run, speeds.swim)
 
 	local h, used, flight = { [GOAL] = 0 }, {}, {}
@@ -107,12 +124,17 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	end
 	-- No coarse raise on the walk's lower bound: the HPA* graph's one entrance per border run (its
 	-- middle) priced walks up to 1.6x over the real walk, so h was not a lower bound (think 12-08).
-	local mapsReady
+	local mapsReady, flightAt = nil, 1
 	local function prepare(more)
-		if not mapsReady then
-			if T.WalkMaps and T.WalkMaps(places[GOAL].c) == true then return false end
-			mapsReady = true
+		while not mapsReady and more() do
+			if not (T.WalkMaps and T.WalkMaps(places[GOAL].c) == true) then mapsReady = true end
 		end
+		if not mapsReady then return false end
+		while flightAt <= N and more() do
+			flightsOf(flightAt)
+			flightAt = flightAt + 1
+		end
+		if flightAt <= N then return false end
 		while more() do
 			local j, best
 			for i, v in pairs(h) do
@@ -128,6 +150,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					local walkEst = a.c == b.c and straight(a, b) or math.huge
 					local t = math.min(walkEst,
 						f and f.seconds or math.huge, a.transport and a.transport == b.transport and 0 or math.huge,
+						a.lift and a.lift == b.lift and D.liftLinks[a.lift].seconds or math.huge,
 						i == 1 and b.jump and ((b.jump.ready or 0) + (b.jump.cast or 10)) or math.huge)
 					if best + t < (h[i] or math.huge) then h[i] = best + t end
 				end
@@ -172,6 +195,16 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			end
 		end
 	end
+	local function lifts(s, i, t)
+		local id = places[i].lift
+		if not id then return end
+		local sec = D.liftLinks[id].seconds
+		for j, p in ipairs(places) do
+			if p.lift == id and j ~= i then
+				reach(j, t + sec, { kind = "lift", from = s, lift = id, name = p.name, seconds = sec })
+			end
+		end
+	end
 
 	local pin = places[GOAL]
 	local resolve = T.Approach(places, flightsOf, memo)
@@ -181,6 +214,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		if i == 1 then return "start" end
 		if p.node then return "n" .. p.node end
 		if p.transport then return "t" .. p.transport .. "." .. p.stop end
+		if p.lift then return "l" .. p.lift .. "." .. p.stop end
 		if p.jump then return "j" .. p.jumpIndex end
 		if p == pin then return inn and "entrance" or "goal" end
 		return "near"
@@ -247,12 +281,18 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 				if not w.job then
 					local a, b = places[w.from], places[w.to]
 					local was
+					local function walkOf()
+						if not T.WalkFrom then return T.Walk(a, b, speeds) end
+						local src = fromSrc[w.from]
+						if not src then src = T.WalkFrom(a, speeds) fromSrc[w.from] = src end
+						return src.To(b)
+					end
 					if w.from == 1 then
-						w.job = T.Walk(a, b, speeds)
+						w.job = walkOf()
 					else
 						local key = a.key .. ">" .. b.key
 						was = kept[key]
-						kept[key] = kept[key] or T.Walk(a, b, speeds)
+						kept[key] = kept[key] or walkOf()
 						w.job = kept[key]
 					end
 					if trace then
@@ -282,7 +322,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					reach(w.to + N, w.t + w.job.seconds, { kind = "walk", from = w.from, seconds = w.job.seconds, path = w.job.path, walk = w.job })
 				end
 			else
-				if not s then settled() return true end
+				if not s then closeSources() settled() return true end
 				done[s] = true
 				local i = placeOf(s)
 				if i == GOAL then
@@ -290,7 +330,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					while j ~= 1 do
 						local l = leg[j]
 						table.insert(legs, 1, { kind = l.kind, to = places[placeOf(j)], node = l.node, name = l.name,
-							hops = l.hops, seconds = l.seconds, transport = l.transport, path = l.path, walk = l.walk, wait = l.wait, icon = l.icon })
+							hops = l.hops, seconds = l.seconds, transport = l.transport, lift = l.lift, path = l.path, walk = l.walk, wait = l.wait, icon = l.icon })
 						j = l.from
 					end
 					if places[GOAL].key ~= pin.key then legs[#legs+1] = {kind="bearing", to=pin}
@@ -307,6 +347,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					end
 					legs.seconds, legs.goal = t, places[GOAL].key
 					job.legs = legs
+					closeSources()
 					settled()
 					return true
 				end
@@ -324,6 +365,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					end
 					flights(s, i, t)
 					rides(s, i, t)
+					lifts(s, i, t)
 				end
 			end
 		end

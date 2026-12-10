@@ -407,6 +407,41 @@ def cases():
                     print("   %s -> %s: searched %.6f reference %.6f seconds %.6f" % (a, b, w["searched"], ref, w["seconds"]))
     check("6 at random: the search's seconds Dijkstra's, the way no slower than the search and not under the bound", worst == 0)
 
+    # 6b multi-target WalkFrom: sequential targets from one start match independent Walk exactly with fewer expansions
+    tris = ground(0.0) + wall(220, -20, 420, 0, 6) + slab(100, 140, 100, 140, 4.0, 3.0) + slab(300, 340, 300, 340, 12.0, 11.0)
+    M = tw.one(tris)
+    lua = lua_for(M)
+    a = (80.0, 80.0)
+    targets = [(450.0, 100.0), (440.0, 120.0), (150.0, 150.0), (320.0, 320.0, 12.0), (120.0, 120.0, 0.0), (480.0, 480.0)]
+    multi = lua.eval("""function(ax, ay, ts)
+        local T = WC.Travel
+        local src = T.WalkFrom({ c = 1, x = ax, y = ay }, { run = 7, swim = 4.72 })
+        local out = {}
+        for i = 1, #ts do
+            local t = ts[i]
+            local j = src.To({ c = 1, x = t[1], y = t[2], z = t[3] })
+            while not j.Step(function() return true end) do end
+            out[i] = { j.searched or -1, j.seconds or -1, j.expanded or 0, j.reason or "" }
+        end
+        src.Close()
+        return out
+    end""")
+    ts_lua = lua.table_from([lua.table_from(list(t)) for t in targets])
+    got = multi(a[0], a[1], ts_lua)
+    ok_m, exp_ind, exp_m = True, 0, 0
+    for i, t in enumerate(targets, 1):
+        ind = walk(lua, a, t)
+        g = got[i]
+        ms = None if g[1] < 0 else g[1]
+        exp_ind += ind["expanded"]
+        exp_m += g[3]
+        if (ms is None) != (ind["searched"] is None):
+            ok_m = False
+        elif ms is not None and abs(ms - ind["searched"]) > 1e-6:
+            ok_m = False
+    check("6b WalkFrom multi-target: exact searched seconds across reachable/closed/unreachable targets (exp %d vs %d)" % (exp_m, exp_ind),
+          ok_m and exp_m < exp_ind)
+
 
 COUNT = r"""
 return function(ax, ay, bx, by)
@@ -469,7 +504,7 @@ T.Game.AddOnExists = function(n) return n == "WowCompanion_Walk1" end
 T.Game.LoadAddOn = function() return true end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
 T.Game.Fight = function() return Fight end
-T.Data.nodes, T.Data.transports, T.Data.entrances = {}, {}, {}
+T.Data.nodes, T.Data.transports, T.Data.entrances, T.Data.liftLinks = {}, {}, {}, {}
 LOAD_TRAVEL = function() end
 WC.Problem = error""")
     return L
