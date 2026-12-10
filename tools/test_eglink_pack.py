@@ -91,7 +91,7 @@ def main():
                                            "objectives": [{"type": "item", "objectId": 700, "amount": 2}]}}},
         # a |quest key: its loot over every quest the wolf was tied to, and per quest (500 asks for 700; 501
         # asks for nothing, so its counts are not carried); 701 in a slot several sources shared
-        "loot": {"sources": {"npc:600|quest": {"windows": 5, "items": {"700": {"drops": 3, "quantity": 3},
+        "loot": {"sources": {"npc:600|quest": {"windows": 5, "positions": [{"uiMap": 1413}], "items": {"700": {"drops": 3, "quantity": 3},
                                                                       "701": {"drops": 1, "quantity": 0, "shared": 1}},
                                                "quests": {"500": {"windows": 4, "items": {"700": {"drops": 3, "quantity": 6}}},
                                                           "501": {"windows": 1, "items": {"701": {"drops": 1, "quantity": 0}}}}}},
@@ -123,6 +123,7 @@ def main():
     if len(npc) < 7 or npc[6] != "Beast":
         problems.append("a creature's type %r, want the client's name Beast" % (npc[6] if len(npc) > 6 else None))
     loot = dict(recs["loot"]).get("npc:600|quest", "").split("\t")
+    assert loot[4] == "1413"
     if loot[:2] != ["6,1,0,5", "700,3,3;701,1,0,1"]:
         problems.append("a |quest key's loot %r" % loot[:2])
     per = dict(recs["lootQuest"]).get("npc:600|quest")

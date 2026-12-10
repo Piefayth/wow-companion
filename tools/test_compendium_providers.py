@@ -19,6 +19,13 @@ def main():
         error("Missing General Angerforge's grouped Hand of Justice windows")
     """)
     lua.execute("""
+        local seen = {}
+        for _, r in ipairs(PROVIDED.itemSource.sources(271994)) do
+            if r.type == "reward" then seen[r.quest] = r.quantity end
+        end
+        for _, q in ipairs({96075, 96076, 96087, 96088}) do assert(seen[q] == 1) end
+    """)
+    lua.execute("""
         local q = PROVIDED.compendium.thing("quest", 4941)
         assert(q.prev[1] == 4903 and q.next == 4974 and q.source.build)
         local a = PROVIDED.compendium.thing("quest", 376).alsoDone

@@ -104,8 +104,7 @@ WC.Provide("itemSource", "Compendium", {
 							of = k.windows, denominator = "windows", quantity = k.got.quantity, shared = k.got.shared,
 							source = C.Claims.Source(l.build, "loot") }
 						if l.side == "fishing" then row.map = l.id else row[l.side] = l.id end
-						local e = l.side == "npc" and b.npcs[l.id] or l.side == "object" and b.objects[l.id]
-						if e then row.sourceMaps = e.maps end
+						row.windowMaps = l.maps
 						add(row)
 					end
 				end
@@ -114,6 +113,12 @@ WC.Provide("itemSource", "Compendium", {
 		for _, way in ipairs({ { ci.dropped, "drop", "items", "opened" }, { ci.skinned, "skin", "skins", "skinned" } }) do
 			for _, npc in ipairs(way[1] or {}) do
 				local dt = C.Claims.Drops(npc)
+				if dt and way[2] == "drop" then
+					for _, it in ipairs(dt.solo.items) do
+						if it.item == item then add({ type = "drop", npc = npc, group = false, drops = it.drops, quantity = it.qty,
+							of = dt.solo.opened, denominator = "opened", source = C.Claims.DropSource() }) end
+					end
+				end
 				for _, it in ipairs(dt and dt[way[3]] or {}) do
 					if it.item == item then add({ type = way[2], npc = npc, drops = it.drops, quantity = it.qty,
 						of = dt[way[4]], denominator = way[4], sourceMaps = dt.maps, source = C.Claims.DropSource() }) end

@@ -362,7 +362,7 @@ function Cl.Loot(key)
 		local side, id, rest = key:match("^(%a+):(%d+)(.*)$")
 		rest = rest or ""
 		return { deaths = tonumber(deaths) or 0, empty = tonumber(empty) or 0, unknown = tonumber(unknown) or 0,
-			windows = tonumber(windows) or 0, items = items, build = num(f[3]), sources = num(f[4]),
+			windows = tonumber(windows) or 0, items = items, maps = ids(f[5]), build = num(f[3]), sources = num(f[4]),
 			side = side, id = tonumber(id), spell = tonumber(rest:match("|spell:(%d+)") or ""), quest = rest:find("|quest") ~= nil,
 			group = rest:find("|group") ~= nil, harvest = tonumber(rest:match("|bountifulHarvest:(%d+)") or ""),
 			luremaster = tonumber(rest:match("|luremaster:(%d+)") or "") }

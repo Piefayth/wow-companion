@@ -376,6 +376,7 @@ class Pack:
                 l = self.loot.setdefault(key, {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0,
                                                  "copper": 0, "copperWindows": 0})
                 l["windows"] += v.get("windows", 0)
+                l.setdefault("maps", set()).update(p["uiMap"] for p in v.get("positions") or [] if p.get("uiMap"))
                 # coin, which the addon's records leave out: tools/farm.py's worth of a corpse
                 l["copper"] += v.get("copper", 0)
                 l["copperWindows"] += v.get("copperWindows", 0)
@@ -501,8 +502,9 @@ class Pack:
                                                                 for it, (d, n, s) in sorted(lq["items"].items()))))
             if kept:
                 out["lootQuest"].append((key, "/".join(kept)))
-            out["loot"].append((key, "%d,%d,%d,%d\t%s\t%s\t%s" % (l["deaths"], l["empty"], l["unknown"], l["windows"],
-                                                                  looted, l.get("build", ""), l.get("sources", ""))))
+            counts = "%d,%d,%d,%d" % (l["deaths"], l["empty"], l["unknown"], l["windows"])
+            maps = ";".join(map(str, sorted(l.get("maps", ()))))
+            out["loot"].append((key, "\t".join([counts, looted, str(l.get("build", "")), str(l.get("sources", "")), maps]).rstrip("\t")))
         # a thing's loot keys, each its way past the thing ("", "|group", "|spell:8613|quest"...): a
         # thing's page reads every way it gave without walking every key
         ways = {}
@@ -537,7 +539,7 @@ class Pack:
                 for reward in filter(None, rec.get(field, "").split(";")):
                     index(int(reward.split(",")[0]), 2, quest)
         for item, cols in sorted(items.items()):
-            out["item"].append((item, "\t".join(";".join(map(str, sorted(col))) for col in (cols if cols[2] else cols[:2]))))
+            out["item"].append((item, "\t".join(";".join(map(str, sorted(col))) for col in cols)))
         # the quests each map lists, by their zone (an area): its one map (area_maps); an area of
         # several stops the pack, one of none is listed on no map and said
         maps_of, on, none = area_maps(), {}, {}
@@ -628,7 +630,7 @@ def main(argv):
     print("total %.0f KB in %s" % (total / 1024, OUT))
 
 
-COMBINED_FORM = 4  # what combined() keeps: a change makes a new cache
+COMBINED_FORM = 5  # what combined() keeps: a change makes a new cache
 
 
 def combined():
