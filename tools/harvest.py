@@ -26,6 +26,7 @@
                                           crossed, in yards from where its dialog opened, and how they spread
     python -I tools/guard.py tools/harvest.py recipes [character]  the recipes each character knows per
                                           profession, its rank, and when each cooldown is ready
+    python -I tools/guard.py tools/harvest.py quest <id or title> [--blizzard]  cache links, observed order and dated personal state
     python -I tools/guard.py tools/harvest.py quests [character]   each character's completed quests and when,
                                           its level-ups, and its quest log as last read
     python -I tools/guard.py tools/harvest.py reps [character]     each character's reputation standings, and
@@ -1089,7 +1090,15 @@ def quest_lookup(query, recs, official=False):
         ids = sorted(q for q in cl.Ids("quest").values() if query.casefold() in (cl.Quest(q).title or "").casefold())
     if not ids:
         print("No matching recorded quest")
-    characters = quests(recs)
+    names, characters_seen = chosen(quests(recs), None)
+    giver_windows = defaultdict(list)
+    who = None
+    for rec in recs:
+        if rec["kind"] == "session":
+            who = rec.get("character")
+        elif rec["kind"] == "offer":
+            for offered in rec["rows"] or []:
+                giver_windows[offered["quest"]].append((names.get(who, who), rec, offered["state"]))
     for q in ids:
         row, also = cl.Quest(q), cl.AlsoDone(q)
         print(f"Quest {q}  {row.title if row and row.title else '(title unknown)'}")
@@ -1111,19 +1120,18 @@ def quest_lookup(query, recs, official=False):
                     print("Blizzard quest requirement expression:", requirements.get("quests", "none supplied"))
                 except urllib.error.URLError as error:
                     print("Blizzard quest requirements unavailable:", error.reason)
-        for who, c in characters.items():
+        for character, c in characters_seen.items():
+            who = names.get(character, character)
             if q in c["done"]:
                 print(who, "completed by" if c["done"][q] == c["base"] else "completion recorded", stamp(c["done"][q]))
+            elif c["base"] is not None:
+                print(who, "absent from recorded completion set (base", stamp(c["base"]) + ")")
+            else:
+                print(who, "completion unknown")
             if c["log_at"] is not None:
                 print(who, "log", stamp(c["log_at"]), c["log"].get(q, "absent"))
-        who = None
-        for rec in recs:
-            if rec["kind"] == "session":
-                who = rec.get("character")
-            elif rec["kind"] == "offer":
-                for offered in rec["rows"] or []:
-                    if offered["quest"] == q:
-                        print(who, stamp(rec["at"]), rec["window"], rec["src"], rec["id"], offered["state"])
+        for who, rec, state in giver_windows[q]:
+            print(who, stamp(rec["at"]), rec["window"], rec["src"], rec["id"], state)
 
 
 def print_quests(recs, who=None):
