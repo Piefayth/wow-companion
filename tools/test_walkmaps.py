@@ -173,7 +173,6 @@ local T = WC.Travel
 T.Game.AddOnExists = function(n) return MAPS_HAVE[n] == true end
 T.Game.LoadAddOn = function(n) return true end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
-T.Game.Fight = function() return false end
 MAPS_HAVE = {}
 """)
     g = lua.globals()
@@ -444,7 +443,6 @@ local T = WC.Travel
 T.Game.AddOnExists = function() return true end
 T.Game.LoadAddOn = function() return true end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
-T.Game.Fight = function() return false end
 """)
         d = lua.eval("function(m) local T = WC.Travel local d repeat d = T.WalkMaps(m) until d ~= true return d end")(m)
         check("10 map %d's part unpacked (%d components, %d component drops)" % (m, len(luagame._raw(d.fixed)), int(d.dropCount)),

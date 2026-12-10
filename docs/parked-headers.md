@@ -190,7 +190,7 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     load-on-demand data addons in the WowCompanion group needing WowCompanion_Travel: `WowCompanion_Walk<map>` (its
     components' reach, the drops between them, which part holds each ADT) and `WowCompanion_Walk<map>_<n>` (the ADTs'
     polygons, about 2 MB each). Travel's `Walk.lua` loads the map's addon when the map is first asked about and a part
-    when an ADT in it is, never in a fight; `Sources.lua` reads an ADT's cells in slices (`S.Ground`, the last 4 kept: a
+    when an ADT in it is, in a fight too (Walk.lua's header); `Sources.lua` reads an ADT's cells in slices (`S.Ground`, the last 4 kept: a
     cell holds a polygon where the polygon holds one of its 4 x 4 sample points) and seeds the reach from the player's
     walked points (`S.Reach`: a point seeds the component of the polygons its height allows, nothing where they are
     more than one), a walk over components and drops, not cells; an instance map with no maps (instances) is every
