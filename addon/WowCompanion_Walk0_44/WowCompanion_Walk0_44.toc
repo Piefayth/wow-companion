@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: WoW Companion: walking maps, the Eastern Kingdoms, part 44
+## Notes: A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+## Group: WowCompanion
+## LoadOnDemand: 1
+## Dependencies: WowCompanion, WowCompanion_Travel
+## Author: WoW Companion
+
+Tiles.lua
