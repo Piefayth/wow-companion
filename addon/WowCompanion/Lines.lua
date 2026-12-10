@@ -185,7 +185,7 @@ function WC.Lines(parent)
 				f.right:SetPoint("RIGHT", parent, "TOPLEFT", x0 + block, y - 8 - (under and 18 or 0))
 				f.vine:ClearAllPoints()
 				f.vine:SetPoint("LEFT", f.left, "RIGHT", 8, 0)
-				f.vine:SetPoint("RIGHT", parent, "LEFT", (said ~= "" and not under) and (x0 + block - f.right:GetStringWidth() - 8) or (x0 + block), 0)
+				f.vine:SetPoint("RIGHT", parent, "TOPLEFT", (said ~= "" and not under) and (x0 + block - f.right:GetStringWidth() - 8) or (x0 + block), y - 8)
 				f.vine:Show()
 				h = under and 34 or 16
 				if cols and l.cols then
@@ -258,7 +258,7 @@ function WC.Lines(parent)
 					f.meter:ClearAllPoints()
 					f.meter:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + pad, y - h - BAR_GAP)
 					f.meter:SetWidth(math.max(20, block - 2 * pad))
-					f.meter.bar:Set(math.max(0, math.min(1, l.progress)), 1)
+					f.meter.bar:Value(math.max(0, math.min(1, l.progress)), 1)
 					f.meter:Show()
 					h = h + BAR_GAP + BAR_H
 				end

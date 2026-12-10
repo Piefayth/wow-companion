@@ -32,7 +32,7 @@ local DEFAULT_LOOK = {
 }
 
 local function mapArtCap()
-	return WC.Has and WC.Has("mapArt") and WC.Use("mapArt") or nil
+	return WC.Has and WC.Has("mapArt", "new") and WC.Use("mapArt") or nil
 end
 
 function WC.MapView(parent)
@@ -118,7 +118,7 @@ function WC.MapView(parent)
 		end
 
 		local cap = mapArtCap()
-		local look = (cap and cap.look) or DEFAULT_LOOK
+		local look = (cap and cap.look and cap.look()) or DEFAULT_LOOK
 		local dimSize = look.dimSize or DIM_PIN
 		local arrowSize = look.arrow or ARROW
 		arrow:SetSize(arrowSize, arrowSize)

@@ -33,6 +33,10 @@ local function itemLabel(id, fallback)
 	return fallback or name or ("Item " .. tostring(id or ""))
 end
 
+local function itemIcon(id)
+	return id and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id) or nil
+end
+
 local function yardsTo(map, x, y)
 	if not (map and x and y and WC.Has and WC.Has("nav", "world")) then return nil end
 	local nav = WC.Use("nav")
@@ -123,7 +127,7 @@ function LV.Read(spec)
 		local have = itemID and C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID, kind == "bank_count") or 0
 		local val, prog, done = countWithNeed(have, spec.need)
 		return { label = itemLabel(itemID, label), value = val, progress = prog, done = done,
-			tone = done and "good" or nil, icon = itemID and WC.ItemIcon and WC.ItemIcon(itemID) or nil }
+			tone = done and "good" or nil, icon = itemIcon(itemID) }
 	end
 
 	if kind == "gold" then
@@ -160,7 +164,7 @@ function LV.Read(spec)
 	if kind == "item_cd" then
 		local iid = tonumber(id)
 		local name = itemLabel(iid, label)
-		local icon = iid and WC.ItemIcon and WC.ItemIcon(iid) or nil
+		local icon = itemIcon(iid)
 		if iid and C_Item and C_Item.GetItemCooldown then
 			local start, dur = C_Item.GetItemCooldown(iid)
 			if start and dur and dur > 1.5 and start > 0 then
@@ -212,7 +216,7 @@ function LV.Read(spec)
 	if kind == "distance" then
 		local map, x, y = spec.map, spec.x, spec.y
 		local name = label
-		if not map and id and WC.Has and WC.Has("itemSource") then
+		if not map and id and WC.Has and WC.Has("itemSource", "npc") then
 			local src = WC.Use("itemSource")
 			local info = src.npc and src.npc(tonumber(id))
 			if info then
@@ -234,13 +238,13 @@ function LV.Read(spec)
 
 	if kind == "price" then
 		local iid = tonumber(id)
-		local price = iid and WC.Has and WC.Has("price") and WC.Use("price").auction(iid)
+		local price = iid and WC.Has and WC.Has("price", "auction") and WC.Use("price").auction(iid)
 		return { label = itemLabel(iid, label), value = price and S.Money(price) or "…",
-			icon = iid and WC.ItemIcon and WC.ItemIcon(iid) or nil }
+			icon = itemIcon(iid) }
 	end
 
 	if kind == "scan_age" then
-		local mk = WC.Has and WC.Has("market") and WC.Use("market")
+		local mk = WC.Has and WC.Has("market", "scanAge") and WC.Use("market")
 		local age = mk and mk.scanAge and mk.scanAge(spec.house)
 		return { label = label or "Last scan", value = age and S.Ago(age) or "…" }
 	end
@@ -264,11 +268,11 @@ function LV.Read(spec)
 		local link = slotID and GetInventoryItemLink and GetInventoryItemLink("player", slotID)
 		local itemID = slotID and GetInventoryItemID and GetInventoryItemID("player", slotID)
 		return { label = label or "Equipped", value = link or (itemID and itemLabel(itemID)) or "Empty",
-			icon = itemID and WC.ItemIcon and WC.ItemIcon(itemID) or nil }
+			icon = itemIcon(itemID) }
 	end
 
 	if kind == "errand" then
-		local er = WC.Has and WC.Has("errands") and WC.Use("errands")
+		local er = WC.Has and WC.Has("errands", "get") and WC.Use("errands")
 		local e = er and er.get and er.get(tonumber(id))
 		if e then
 			local st = er.state and er.state(e)

@@ -163,7 +163,7 @@ local function ensureMouseSurface(marker, viewport)
 		b:Hide()
 		marker.surface, surface = b, b
 		local function valid()
-			return marker:IsVisible() and marker.panelMacro and not InCombatLockdown() and WC.Mouse() and P.IsOpen()
+			return marker:IsVisible() and (marker.panelMacro or marker.panelClickButton) and not InCombatLockdown() and WC.Mouse() and P.IsOpen()
 		end
 		function b:Disarm() self.down, self.downButton = nil, nil end
 		b:HookScript("OnMouseDown", function(self, button)
@@ -177,7 +177,9 @@ local function ensureMouseSurface(marker, viewport)
 			local down = self.downButton == button and self.down
 			self:Disarm()
 			if InCombatLockdown() then return end
+			self:SetAttribute("type1", "macro")
 			self:SetAttribute("macrotext1", nil)
+			self:SetAttribute("clickbutton1", nil)
 			if down and self:IsVisible() and valid() and marker.panelToken == down then
 				if button == "RightButton" and marker.entry then
 					local menu = P.RowMenu(marker.entry)
@@ -185,13 +187,22 @@ local function ensureMouseSurface(marker, viewport)
 					return
 				end
 				if button == "LeftButton" then
-					self:SetAttribute("macrotext1", marker.panelMacro)
+					if marker.panelClickButton and _G[marker.panelClickButton] then
+						self:SetAttribute("type1", "click")
+						self:SetAttribute("clickbutton1", _G[marker.panelClickButton])
+					elseif marker.panelMacro then
+						self:SetAttribute("type1", "macro")
+						self:SetAttribute("macrotext1", marker.panelMacro)
+					end
 				end
 			end
 		end)
 		b:SetScript("PostClick", function(self)
 			self.down = nil
-			if not InCombatLockdown() then self:SetAttribute("macrotext1", nil) end
+			if not InCombatLockdown() then
+				self:SetAttribute("macrotext1", nil)
+				self:SetAttribute("clickbutton1", nil)
+			end
 			C_Timer.After(0.1, draw)
 		end)
 		function b:Position()
@@ -421,8 +432,8 @@ local function ensureUI(frame)
 	content:SetSize(1, 1)
 	scroll:SetScrollChild(content)
 	local barWell = WC.ChildFrame("Frame", scrollHost, true)
-	barWell:SetPoint("TOPRIGHT", 0, 6)
-	barWell:SetPoint("BOTTOMRIGHT", 0, -8)
+	barWell:SetPoint("TOPRIGHT", 0, 0)
+	barWell:SetPoint("BOTTOMRIGHT", 0, 0)
 	barWell:SetWidth(40)
 	WC.MarkIgnored((WC.ScrollBar.Build(barWell, scroll, 0, scrollHost:GetFrameLevel())))
 	barWell:Hide()
@@ -589,11 +600,11 @@ layout = function(frame)
 	if cw and footRule and not InCombatLockdown() then
 		cw:ClearAllPoints()
 		cw:SetPoint("TOPLEFT", RIM, -RULE_FOOT)
-		cw:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", -(rightW + seam), mouse and ASK_H or 0)
+		cw:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", -(rightW + seam + 6), mouse and ASK_H or 0)
 		if askWell then
 			askWell:ClearAllPoints()
 			askWell:SetPoint("BOTTOMLEFT", footRule, "TOPLEFT")
-			askWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", -(rightW + seam), 0)
+			askWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", -(rightW + seam + 6), 0)
 		end
 		if frame.messages and frame.messages.Layout then frame.messages:Layout() end
 	end
@@ -786,7 +797,8 @@ draw = function()
 
 	local pad = S.PANEL_PAD
 	local innerW = math.max(120, (ui.width or ui.panel:GetWidth() or 300) - 2 * pad)
-	local panelH = math.max(160, ui.panel:GetHeight() or 400)
+	local rawH = ui.panel:GetHeight() or 0
+	local panelH = math.max(160, rawH > 40 and rawH or ((ui.frame:GetHeight() or 520) - RULE_FOOT - 38))
 	local y = pad
 
 	-- Top title (depth 1) or mouse sub-trail (depth > 1)
@@ -817,7 +829,8 @@ draw = function()
 		ui.chips:ClearAllPoints()
 		ui.chips:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
 		ui.chips:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
-		ui.chips:Set(built.views, built.viewKey, function(key)
+		ui.chips:SetWidth(innerW)
+		local chH = ui.chips:Set(built.views, built.viewKey, function(key)
 			slotState().view = key
 			K.chosenKey = nil
 			ui.list:Reset()
@@ -825,7 +838,7 @@ draw = function()
 			draw()
 		end)
 		ui.chips:Show()
-		y = y + S.CHIP_H + pad
+		y = y + (chH or S.CHIP_H) + pad
 	else
 		ui.chips:Hide()
 	end
@@ -868,53 +881,51 @@ draw = function()
 	ui.scrollHost:ClearAllPoints()
 	ui.scrollHost:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
 	ui.scrollHost:SetPoint("BOTTOMRIGHT", ui.panel, "BOTTOMRIGHT", -pad, pad + dockH)
-	local contentW = innerW
-	ui.content:SetWidth(contentW)
-
-	local cy = 0
-	if built.tip and built.tip.lines and #built.tip.lines > 0 then
-		ui.tipBlock:Set(built.tip.lines, 0, cy, contentW)
-		cy = cy - S.TipHeight(built.tip.lines, contentW) - 8
-	else
-		ui.tipBlock:Hide()
-	end
-
-	if built.lines and #built.lines > 0 then
-		cy = ui.lines:Lay(built.lines, contentW, cy) - 6
-	else
-		ui.lines:Hide()
-	end
-
-	if built.tableLines and built.tableLines[1] then
-		cy = ui.tableLines:Lay(built.tableLines[1], contentW, cy) - 6
-	else
-		ui.tableLines:Hide()
-	end
 
 	local litKey = activeLitKey()
 	local function fillRow(row, it)
 		local dim = isDim(it)
-		row:SetDim(dim)
 		local isLit = (litKey ~= nil and it.key == litKey)
-		row:SetChosen(isLit)
-		if mouse and pointerLit(it) and not dim then
-			row:SetScript("OnEnter", function()
-				K.hoverKey = it.key
-				draw()
+		row:SetLines(it.name or "", it.detail)
+		row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
+		row:SetRight(it.right)
+		row:SetState(it.state)
+		row:SetChevron(it.chevron and true or false)
+		row:SetBar(it.bar)
+		row:SetMark(it.mark)
+		row:SetHint(it.hint)
+		row:SetDim(dim)
+		row:SetChosen(not dim and isLit)
+		row.noHover = pointerLit(it)
+		S.HoverRefresh(row)
+		row:SetHold(K.hold and K.hold.key == it.key and K.hold or nil, it.wait, nil)
+		row:SetInert(noStop(it))
+		if not row.panelHoverHooked then
+			row.panelHoverHooked = true
+			row:HookScript("OnEnter", function(r)
+				local e = r.entry
+				if WC.Mouse() and e and pointerLit(e) and not isDim(e) then
+					K.hoverKey = e.key
+					draw()
+				end
 			end)
-			row:SetScript("OnLeave", function()
-				if K.hoverKey == it.key then K.hoverKey = nil; draw() end
+			row:HookScript("OnLeave", function(r)
+				local e = r.entry
+				if e and K.hoverKey == e.key then
+					K.hoverKey = nil
+					draw()
+				end
 			end)
-		else
-			row:SetScript("OnEnter", nil)
-			row:SetScript("OnLeave", nil)
 		end
 		local press = mouse and it.kind == "command" and pressOf(it)
-		if press and press.macro then
-			row.panelMacro, row.panelToken = press.macro, it.key .. "|" .. press.macro
+		if press and (press.macro or press.offerButton) then
+			row.panelMacro = press.macro
+			row.panelClickButton = press.offerButton
+			row.panelToken = it.key .. "|" .. tostring(press.macro or press.offerButton)
 			ensureMouseSurface(row, ui.scroll)
 		elseif row.surface and not InCombatLockdown() then
 			row.panelMacro = nil
+			row.panelClickButton = nil
 			row.surface:Disarm()
 			row.surface:Hide()
 		end
@@ -925,23 +936,47 @@ draw = function()
 		if it.kind == "door" then chevrons = true; it.chevron = true end
 	end
 
-	if #items > 0 then
-		ui.list:Lay(items, 0, cy, nil, false, fillRow, chevrons)
-		ui.list:Through()
-		cy = ui.list.y
-	else
-		ui.list:Lay({}, 0, cy, nil, false, fillRow, false)
+	local function layContent(w)
+		ui.content:SetWidth(w)
+		local cy = 0
+		if built.tip and built.tip.lines and #built.tip.lines > 0 then
+			ui.tipBlock:Set(built.tip.lines, 0, cy, w)
+			cy = cy - S.TipHeight(built.tip.lines, w) - 14
+		else
+			ui.tipBlock:Hide()
+		end
+
+		if built.lines and #built.lines > 0 then
+			cy = ui.lines:Lay(built.lines, w, cy) - 6
+		else
+			ui.lines:Hide()
+		end
+
+		if built.tableLines and built.tableLines[1] then
+			cy = ui.tableLines:Lay(built.tableLines[1], w, cy) - 6
+		else
+			ui.tableLines:Hide()
+		end
+
+		if #items > 0 then
+			ui.list:Lay(items, cy, 0, nil, false, fillRow, chevrons)
+			ui.list:Through()
+			cy = ui.list.y
+		else
+			ui.list:Lay({}, cy, 0, nil, false, fillRow, false)
+		end
+		return math.max(1, -cy + 8)
 	end
 
-	local totalH = math.max(1, -cy + 8)
-	ui.content:SetHeight(totalH)
 	local scrollH = math.max(1, ui.scroll:GetHeight() or 200)
+	local totalH = layContent(innerW)
 	local over = totalH > scrollH + 1
+	if over then
+		totalH = layContent(math.max(80, innerW - WC.ScrollBar.ROOM))
+	end
+	ui.content:SetHeight(totalH)
 	ui.fade:SetShown(over)
 	ui.barWell:SetShown(over)
-	if over then
-		ui.content:SetWidth(math.max(80, contentW - WC.ScrollBar.ROOM))
-	end
 	if chosenAt and K.entered and not mouse then inView(ui, chosenAt) end
 	ui.list:View(ui.scroll:GetVerticalScroll(), scrollH)
 end

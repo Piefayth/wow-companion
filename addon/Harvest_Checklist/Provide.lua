@@ -287,7 +287,7 @@ WC.Provide("nav", "Compendium", {
 -- Shared map art capability for Core's WC.MapView (ErrandsRoute, Chat side panel).
 WC.Provide("mapArt", "Compendium", {
 	new = function(parent) return C.MapArt and C.MapArt.New(parent) or nil end,
-	look = C.MapArt and C.MapArt.LOOK or nil,
+	look = function() return C.MapArt and C.MapArt.LOOK or nil end,
 	size = function(map) return C.Map and C.Map(map) or nil end,
 }, { rank = 10 })
 
@@ -462,11 +462,11 @@ WC.Provide("compendium", "Compendium", {
 		if kind == "quest" and num then return questSummary(num) end
 		if kind == "zone" and num then return zoneSummary(num) end
 		if kind == "item" and num then
-			local src = WC.Has("itemSource") and WC.Use("itemSource")
+			local src = WC.Has("itemSource", "sources") and WC.Use("itemSource")
 			return {
 				kind = "item", id = num, key = "item:" .. num,
 				name = WC.ItemName(num) or ("Item " .. num),
-				icon = WC.ItemIcon(num),
+				icon = R.ItemIcon(num),
 				sources = src and src.sources and src.sources(num) or {},
 			}
 		end

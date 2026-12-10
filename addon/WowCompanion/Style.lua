@@ -1263,17 +1263,17 @@ end
 local BAR_ART = ART .. "Bar-"
 local BAR_VERSION = 2
 function Style.Bar(parent, height, spark)
-	local bar = CreateFrame("Frame", nil, parent)
+	local bar = WC.ChildFrame("Frame", parent, true)
 	bar:SetHeight(height)
 	local inset, ends, cap = height * 5 / 32, height * 8 / 32, height / 2
-	local fill = CreateFrame("StatusBar", nil, bar)
+	local fill = WC.ChildFrame("StatusBar", bar, true)
 	fill:SetPoint("TOPLEFT", ends, -inset)
 	fill:SetPoint("BOTTOMRIGHT", -ends, inset)
 	fill:SetStatusBarTexture(BAR_ART .. "Fill-Silk-" .. BAR_VERSION)
 	local bed = fill:CreateTexture(nil, "BACKGROUND")
 	bed:SetAllPoints()
 	bed:SetTexture(BAR_ART .. "Bed-" .. BAR_VERSION)
-	local over = CreateFrame("Frame", nil, bar)
+	local over = WC.ChildFrame("Frame", bar, true)
 	over:SetAllPoints()
 	over:SetFrameLevel(fill:GetFrameLevel() + 2)
 	local left = over:CreateTexture(nil, "ARTWORK")

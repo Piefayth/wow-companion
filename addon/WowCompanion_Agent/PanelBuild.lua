@@ -12,8 +12,31 @@ local SPAN_SEC = { ["24h"] = 86400, ["7d"] = 7 * 86400, ["30d"] = 30 * 86400, ["
 local CLASS_WORD = { elite = "Elite", rare = "Rare", rareelite = "Rare Elite", worldboss = "Boss" }
 local GATHER_NAME = { [182] = "Herbalism", [186] = "Mining" }
 
+local function itemIcon(id)
+	return id and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id) or nil
+end
+
+local function formatRate(n)
+	return n >= 10 and S.Count(math.floor(n + 0.5)) or ("%.1f"):format(n)
+end
+
+-- Style.IconKind rule: one Style.List run never mixes rimmed art icons and bare glyphs.
+local function normalizeRunIcons(items, startIdx)
+	local hasArt, hasGlyph = false, false
+	for i = startIdx, #items do
+		local k = S.IconKind and S.IconKind(items[i].icon, items[i].atlas)
+		if k == "art" then hasArt = true elseif k == "glyph" then hasGlyph = true end
+	end
+	if hasArt and hasGlyph then
+		for i = startIdx, #items do
+			items[i].icon, items[i].atlas = nil, nil
+		end
+	end
+end
+
 local function cap(name, method)
-	if not (WC.Has and WC.Has(name, method)) then return nil end
+	if not WC.Use then return nil end
+	if method and WC.Has and not WC.Has(name, method) then return nil end
 	return WC.Use(name)
 end
 
@@ -120,7 +143,7 @@ local function addThing(out, sec, isPrimary)
 	if kind == "item" and num then
 		local name = WC.ItemName(num) or ("Item " .. num)
 		if isPrimary and not out.title then out.title = name end
-		local icon = WC.ItemIcon(num)
+		local icon = itemIcon(num)
 		local link = C_Item and C_Item.GetItemInfo and select(2, C_Item.GetItemInfo(num)) or ("item:" .. num)
 		if not part or part == "summary" then
 			local tipLines = S.ItemTip and S.ItemTip(link)
@@ -134,12 +157,12 @@ local function addThing(out, sec, isPrimary)
 		local m = mk and mk.item and mk.item(num)
 		if not part or part == "summary" or part == "prices" then
 			out.lines[#out.lines + 1] = { kind = "head", text = "ITEM", value = m and m.taken and S.Ago(m.taken) or nil }
-			out.lines[#out.lines + 1] = { text = "In bags", value = total > bags and ("%s (%s bank)"):format(S.Count(bags), S.Count(total - bags)) or S.Count(bags), icon = icon }
-			if vendor and vendor > 0 then out.lines[#out.lines + 1] = { text = "Vendor", value = S.Money(vendor) } end
+			out.lines[#out.lines + 1] = { text = "In bags", value = total > bags and ("%s (%s bank)"):format(S.Count(bags), S.Count(total - bags)) or S.Count(bags), icon = not out.tip and icon or nil }
+			if vendor and vendor > 0 and not out.tip then out.lines[#out.lines + 1] = { text = "Vendor", value = S.Money(vendor) } end
 			if m and m.floor then out.lines[#out.lines + 1] = { text = "Auction floor", value = S.Money(m.floor) } end
 			if m and m.normal then out.lines[#out.lines + 1] = { text = "Usual", value = S.Money(m.normal) } end
 			if m and m.listed and m.listed > 0 then out.lines[#out.lines + 1] = { text = "Listed", value = S.Count(m.listed) } end
-			if m and m.perDay and m.perDay > 0 then out.lines[#out.lines + 1] = { text = "Sold / day", value = ("%.1f"):format(m.perDay) } end
+			if m and m.perDay and m.perDay > 0 then out.lines[#out.lines + 1] = { text = "Sold / day", value = formatRate(m.perDay) } end
 			out.hasLive = true
 		end
 		if part == "prices" and mk and mk.history then
@@ -152,7 +175,7 @@ local function addThing(out, sec, isPrimary)
 			for idx, s in ipairs(info and info.sources or {}) do
 				if idx > 8 then break end
 				local npcInfo = comp and comp.thing and comp.thing("npc", s.npc)
-				local npcName = npcInfo and npcInfo.name or (cap("itemSource") and cap("itemSource").npcName and cap("itemSource").npcName(s.npc)) or ("NPC " .. s.npc)
+				local npcName = npcInfo and npcInfo.name or (cap("itemSource", "npcName") and cap("itemSource", "npcName").npcName(s.npc)) or ("NPC " .. s.npc)
 				local sp = npcInfo and npcInfo.spots and npcInfo.spots[1]
 				local right = s.type == "vendor" and "Vendor"
 					or (s.drops and s.of and s.of > 0) and ("%d%% (%d/%d)"):format(math.floor(s.drops / s.of * 100 + 0.5), s.drops, s.of)
@@ -227,7 +250,7 @@ local function addThing(out, sec, isPrimary)
 					if i > 6 then break end
 					local wname = WC.ItemName(w.item) or ("Item " .. w.item)
 					local right = w.price and S.Money(w.price) or ""
-					local row = thingDoor("item", w.item, wname, w.claimed and "Others" or nil, right, WC.ItemIcon(w.item), false)
+					local row = thingDoor("item", w.item, wname, w.claimed and "Others" or nil, right, itemIcon(w.item), false)
 					if i == 1 then row.label = "WARES" end
 					out.items[#out.items + 1] = row
 				end
@@ -248,7 +271,7 @@ local function addThing(out, sec, isPrimary)
 					if i > 6 then break end
 					local dname = WC.ItemName(d.item) or ("Item " .. d.item)
 					local pct = (d.of and d.of > 0) and ("%d%%"):format(math.floor(d.drops / d.of * 100 + 0.5)) or ""
-					local row = thingDoor("item", d.item, dname, d.claimed and "Others" or nil, pct, WC.ItemIcon(d.item), false)
+					local row = thingDoor("item", d.item, dname, d.claimed and "Others" or nil, pct, itemIcon(d.item), false)
 					if i == 1 then row.label = "DROPS" end
 					out.items[#out.items + 1] = row
 				end
@@ -287,7 +310,7 @@ local function addThing(out, sec, isPrimary)
 			for i, g in ipairs(info.gave or {}) do
 				if i > 6 then break end
 				local gname = WC.ItemName(g.item) or ("Item " .. g.item)
-				local row = thingDoor("item", g.item, gname, nil, S.Count(g.count), WC.ItemIcon(g.item), false)
+				local row = thingDoor("item", g.item, gname, nil, S.Count(g.count), itemIcon(g.item), false)
 				if i == 1 then row.label = "GAVE" end
 				out.items[#out.items + 1] = row
 			end
@@ -489,7 +512,7 @@ local function addChart(out, sec)
 	if m and m.normal then out.lines[#out.lines + 1] = { text = "Usual", value = S.Money(m.normal) } end
 	if m and m.sold then out.lines[#out.lines + 1] = { text = "Median sold", value = S.Money(m.sold) } end
 	if m and m.listed and m.listed > 0 then out.lines[#out.lines + 1] = { text = "Listed", value = ("%s (%d)"):format(S.Count(m.listed), m.auctions or 0) } end
-	if m and m.perDay and m.perDay > 0 then out.lines[#out.lines + 1] = { text = "Sold / day", value = ("%.1f"):format(m.perDay) } end
+	if m and m.perDay and m.perDay > 0 then out.lines[#out.lines + 1] = { text = "Sold / day", value = formatRate(m.perDay) } end
 	if m and m.ladder and #m.ladder > 0 then
 		out.lines[#out.lines + 1] = { kind = "head", text = "LADDER" }
 		local maxC = 1
@@ -527,7 +550,7 @@ local function addCompare(out, sec)
 		if (kind == "item" or kind == "equip") and num then
 			local iid = kind == "equip" and (GetInventoryItemID and GetInventoryItemID("player", num)) or num
 			name = iid and WC.ItemName(iid) or ("Item " .. tostring(num))
-			icon = iid and WC.ItemIcon(iid) or nil
+			icon = iid and itemIcon(iid) or nil
 			local m = iid and mk and mk.item and mk.item(iid)
 			local vendor = iid and C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(iid))
 			local ilvl = iid and C_Item and C_Item.GetDetailedItemLevelInfo and C_Item.GetDetailedItemLevelInfo(iid)
@@ -570,6 +593,7 @@ end
 local function addList(out, sec, sendReply)
 	local comp = cap("compendium")
 	local mk = cap("market")
+	local startIdx = #out.items + 1
 	local first = true
 	for idx, e in ipairs(sec.entries or {}) do
 		local kind, id = e.kind, e.id
@@ -577,7 +601,7 @@ local function addList(out, sec, sendReply)
 		local name, detail, right, icon, atlas, spot = e.label, e.note, nil, nil, false, nil
 		if kind == "item" and num then
 			name = name or WC.ItemName(num) or ("Item " .. num)
-			icon = WC.ItemIcon(num)
+			icon = itemIcon(num)
 			local m = mk and mk.item and mk.item(num)
 			local bags = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(num, false) or 0
 			right = m and m.floor and S.Money(m.floor) or (bags > 0 and S.Count(bags) or "")
@@ -620,6 +644,7 @@ local function addList(out, sec, sendReply)
 		if first and sec.label then row.label, first = sec.label:upper(), false end
 		out.items[#out.items + 1] = row
 	end
+	normalizeRunIcons(out.items, startIdx)
 	out.hasLive = true
 end
 
@@ -750,13 +775,14 @@ end
 local function addChoices(out, sec, sendReply, sentReply)
 	local unheard = WC.Link and WC.Link.Unheard and WC.Link.Unheard()
 	local comp = cap("compendium")
+	local startIdx = #out.items + 1
 	local first = true
 	for i, o in ipairs(sec.options or {}) do
 		local label = o.label or o.reply or ("Option " .. i)
 		local replyText = o.reply or label
 		local icon, atlas, spot, extraMenu
 		if o.kind == "item" and tonumber(o.id) then
-			icon = WC.ItemIcon(tonumber(o.id))
+			icon = itemIcon(tonumber(o.id))
 		elseif (o.kind == "npc" or o.kind == "object") and tonumber(o.id) then
 			local info = comp and comp.thing and comp.thing(o.kind, tonumber(o.id))
 			spot = info and info.spots and info.spots[1]
@@ -785,6 +811,7 @@ local function addChoices(out, sec, sendReply, sentReply)
 		if first then row.label, first = (sec.label or "CHOOSE"):upper(), false end
 		out.items[#out.items + 1] = row
 	end
+	normalizeRunIcons(out.items, startIdx)
 end
 
 local function addFacts(out, sec)
