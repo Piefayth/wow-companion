@@ -69,6 +69,7 @@ local onMap = bs.onMap
 
 local ROW_H, HEAD_H = 32, 36 -- a row, a heading (16 over its words, 8 under): the window's spacing (Style.lua's lists)
 local PAD = S.HEAD_PAD -- the trail's words from the header band's left end
+local WELL_PAD = S.PANEL_PAD -- a well's contents from its every edge
 -- Home's tiles: a tile's height, its least width, the gap between tiles (as many across as fit, up
 -- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
 -- the need's name (two lines' room, never cut: a word too long for its tile has a short name, p.short),
@@ -95,7 +96,7 @@ local function split(w) return math.floor(math.max(240, math.min(340, w * 0.55))
 -- rest; a page that leaves the rows under three tiles across has no preview, the rows all of it
 function UI.homeSplit(w)
 	local rows = w - S.SEAM - 12 - math.floor(math.max(240, math.min(360, w * 0.38)))
-	if rows < 8 + 12 + 3 * TILE.min + 2 * TILE.gap then return w end
+	if rows < 2 * WELL_PAD + 12 + 3 * TILE.min + 2 * TILE.gap then return w end
 	return rows
 end
 
@@ -1689,10 +1690,12 @@ local function layRows()
 	UI.turn(UI.filled)
 	UI.turn(UI.textMeasures)
 	local W = UI.content:GetWidth()
-	-- the grid's edges are the containers' and the field's (it stood 6 inside them)
+	-- the grid's edges are the containers' and the field's (it stood 6 inside them), its tiles sharing
+	-- the whole width (whole-unit tiles left what was over at the right: Home's list stood further from
+	-- its right edge than its left, the player, 2026-12-10)
 	local perLine = math.max(1, math.min(TILE.most, math.floor((W + TILE.gap) / (TILE.min + TILE.gap))))
 	local L = { items = UI.items, W = W, i = 0, y = 0, line = 0, tileCol = 0, tileLine = 0, perLine = perLine,
-		tileW = math.floor((W - (perLine - 1) * TILE.gap) / perLine), here = nav:Top().place.id, fonts = UI.fonts(),
+		tileW = (W - (perLine - 1) * TILE.gap) / perLine, here = nav:Top().place.id, fonts = UI.fonts(),
 		cols = UI.layCols(UI.items, W), stops = {}, slots = {},
 		slotOf = {}, lines = setmetatable({}, LINE), runs = {} }
 	useLay(L)
@@ -1821,9 +1824,9 @@ local function draw()
 	UI.back:SetShown(nav:Depth() > 1)
 	drawTrail()
 	drawChips(model)
-	-- the body under the chips
+	-- the body under the chips, Style.PANEL_PAD under them as they are under the page's top
 	UI.body:ClearAllPoints()
-	UI.body:SetPoint("TOPLEFT", 0, -((model.chips and UI.chipBar:GetHeight() or 0) + 2))
+	UI.body:SetPoint("TOPLEFT", 0, -(model.chips and UI.chipBar:GetHeight() + 2 * WELL_PAD or 0))
 	UI.body:SetPoint("BOTTOMRIGHT")
 	local onMap = ent.place.kind == "map"
 	local onChart = ent.place.kind == "chart"
@@ -2727,8 +2730,8 @@ local function build(p)
 	end)
 	UI.crumbs = UI.trailCrumbs.buttons
 	UI.chipBar = S.Chips(p)
-	UI.chipBar:SetPoint("TOPLEFT")
-	UI.chipBar:SetPoint("TOPRIGHT")
+	UI.chipBar:SetPoint("TOPLEFT", WELL_PAD, -WELL_PAD)
+	UI.chipBar:SetPoint("TOPRIGHT", -WELL_PAD, -WELL_PAD)
 	UI.body = CreateFrame("Frame", nil, p)
 	UI.body:SetPoint("TOPLEFT")
 	UI.body:SetPoint("BOTTOMRIGHT")
@@ -2736,8 +2739,8 @@ local function build(p)
 	UI.shift = CreateFrame("Frame", nil, UI.body)
 	UI.shift:SetPoint("TOPLEFT")
 	UI.shift:SetPoint("BOTTOMRIGHT")
-	UI.dark = S.Well(UI.shift, "you", S.DEEPER, true)
-	UI.light = S.Well(UI.shift, "claude", nil, false, { "Top" })
+	UI.dark = S.Well(UI.shift, "you", S.DEEPER)
+	UI.light = S.Well(UI.shift, "claude")
 	UI.scroll = CreateFrame("ScrollFrame", nil, UI.shift)
 	UI.content = CreateFrame("Frame", nil, UI.scroll)
 	UI.content:SetSize(1, 1)
@@ -2978,38 +2981,33 @@ local function build(p)
 		local kind = nav:Top().place.kind
 		-- Fit at least the View hit area and expand icon. If they do not
 		-- fit together, give that sliver back to the list; expand lives in the header.
-		if WC.Mouse() and kind ~= "map" and kind ~= "chart" and W-LW-S.SEAM-12 < 70 then LW=W end
+		if WC.Mouse() and kind ~= "map" and kind ~= "chart" and W-LW-S.SEAM-2*WELL_PAD < 70 then LW=W end
 		local beside = LW < W
 		UI.homeRoom = beside
-		-- the columns' tops: the body's, or with no chips over them up to where the window lets a page's
-		-- panels reach (Style.PanelReach: the header's rule in the band's looks), past the body's 2
-		local reach = S.PanelReach()
-		local top = (UI.chipBar:IsShown() or reach == nil) and 0 or reach + 2
-		local BX, BY = S.Bleed()
+		-- the two columns, each a well with its contents Style.PANEL_PAD in from every edge
 		UI.light:SetShown(beside)
 		UI.preview:SetShown(beside)
 		UI.dark:ClearAllPoints()
-		UI.dark:SetPoint("TOPLEFT", -BX, top)
-		UI.dark:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW + (beside and 0 or BX), -BY)
+		UI.dark:SetPoint("TOPLEFT")
+		UI.dark:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW, 0)
 		UI.light:ClearAllPoints()
-		UI.light:SetPoint("TOPLEFT", LW + S.SEAM, top)
-		UI.light:SetPoint("BOTTOMRIGHT", BX, -BY)
+		UI.light:SetPoint("TOPLEFT", LW + S.SEAM, 0)
+		UI.light:SetPoint("BOTTOMRIGHT")
 		UI.scroll:ClearAllPoints()
-		UI.scroll:SetPoint("TOPLEFT", 4, -4)
-		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW - 4, 4)
-		UI.content:SetWidth(LW - 8)
+		UI.scroll:SetPoint("TOPLEFT", WELL_PAD, -WELL_PAD)
+		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW - WELL_PAD, WELL_PAD)
+		UI.content:SetWidth(LW - 2 * WELL_PAD)
 		UI.preview:ClearAllPoints()
 		local toolsH = WC.Mouse() and 24 or 0
-		UI.preview:SetPoint("TOPLEFT", LW + S.SEAM + 8, -6 - toolsH)
-		-- in from the light well's right edge as from its left, counting what of it the page's bleed gives
-		UI.preview:SetPoint("BOTTOMRIGHT", -math.max(4, 8 - BX), 4)
-		local PW = W - LW - S.SEAM - 8 - math.max(4, 8 - BX)
+		UI.preview:SetPoint("TOPLEFT", LW + S.SEAM + WELL_PAD, -WELL_PAD - toolsH)
+		UI.preview:SetPoint("BOTTOMRIGHT", -WELL_PAD, WELL_PAD)
+		local PW = W - LW - S.SEAM - 2 * WELL_PAD
 		-- the map takes the panel's height less its lines' room (UI.FACTS_ROOM; at three fifths of its
 		-- width the panel's lower half stood empty), never taller than the art can fill at its own
 		-- shape (a map's art is 3 wide by 2 high: a taller frame showed a whole zone between bands of
 		-- bare stone); a panel too low for that keeps the old share
 		local MW = math.max(1, PW - 4)
-		UI.mini:SetSize(MW, math.max(1, math.min(math.floor(PW * 3 / 5), math.floor(H / 2)), math.min(H - 12 - toolsH - UI.FACTS_ROOM, math.floor(MW * 2 / 3))))
+		UI.mini:SetSize(MW, math.max(1, math.min(math.floor(PW * 3 / 5), math.floor(H / 2)), math.min(H - 2 * WELL_PAD - 2 - toolsH - UI.FACTS_ROOM, math.floor(MW * 2 / 3))))
 		UI.mapMax = UI.mini:GetHeight()
 		local chartMouse = nav:Top().place.kind == "chart" and WC.Mouse()
 		UI.chartHouse:SetShown(chartMouse)
@@ -3021,23 +3019,21 @@ local function build(p)
 			UI.light:Show()
 			UI.preview:Show()
 			UI.light:ClearAllPoints()
-			UI.light:SetPoint("TOPLEFT", -BX, top)
-			UI.light:SetPoint("BOTTOMRIGHT", BX, -BY)
+			UI.light:SetAllPoints()
 			UI.preview:ClearAllPoints()
-			UI.preview:SetPoint("TOPLEFT", 4, -4)
-			UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
-			UI.chart:SetSize(math.max(1, W - 12), math.max(1, H - 48 - (chartMouse and 32 or 0)))
+			UI.preview:SetPoint("TOPLEFT", WELL_PAD, -WELL_PAD)
+			UI.preview:SetPoint("BOTTOMRIGHT", -WELL_PAD, WELL_PAD)
+			UI.chart:SetSize(math.max(1, W - 2 * WELL_PAD - 4), math.max(1, H - 2 * WELL_PAD - 40 - (chartMouse and 32 or 0)))
 			if chartMouse then UI.chartFilters(nav:Top()) end
 		end
 		if nav:Top().place.kind == "map" then
 			-- the Map: the light stone across the page, the map over it, a two-line band at its foot
 			UI.light:ClearAllPoints()
-			UI.light:SetPoint("TOPLEFT", -BX, top)
-			UI.light:SetPoint("BOTTOMRIGHT", BX, -BY)
+			UI.light:SetAllPoints()
 			UI.preview:ClearAllPoints()
-			UI.preview:SetPoint("TOPLEFT", 4, -4)
-			UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
-			UI.mini:SetSize(math.max(1, W - 12), math.max(1, H - 48 - (WC.Mouse() and 32 or 0)))
+			UI.preview:SetPoint("TOPLEFT", WELL_PAD, -WELL_PAD)
+			UI.preview:SetPoint("BOTTOMRIGHT", -WELL_PAD, WELL_PAD)
+			UI.mini:SetSize(math.max(1, W - 2 * WELL_PAD - 4), math.max(1, H - 2 * WELL_PAD - 40 - (WC.Mouse() and 32 or 0)))
 		end
 		E.cur = nil
 	end
@@ -3314,7 +3310,6 @@ do
 	local function again() if p:IsVisible() then bs.listDirty = true end end
 	local bus = WC.Module("Compendium")
 	bus:On("INPUT_MODE", function() if p:IsVisible() then MP.stop(UI.mini); UI.lay(); draw() end end)
-	bus:On("FRAME_LOOK", function() if UI.lay then UI.lay() end end)
 	for _, msg in ipairs({ "MARKET_SCAN", "AH_BOUGHT", "AUCTION_POSTED" }) do bus:On(msg, again) end
 	local changes = CreateFrame("Frame")
 	changes:RegisterEvent("AUCTION_HOUSE_SHOW")

@@ -284,17 +284,18 @@ refresh = function()
 	for i, g in ipairs(ghosts) do
 		local item = items[i]
 		if item then
-			local top = y + math.floor(WC.Transcript.TURN_GAP / 2)
+			-- halfway into the gap above, as a turn's backing (Transcript.lua); the first turn at the top
+			local top = (i == 1 and not transcript0.turnBand) and 0 or y + math.floor(WC.Transcript.TURN_GAP / 2)
 			y = y + WC.Transcript.TURN_GAP
 			g.head:ClearAllPoints()
-			g.head:SetPoint("TOPLEFT", transcript0.content, "TOPLEFT", WC.Transcript.PAD_L, -y)
+			g.head:SetPoint("TOPLEFT", transcript0.content, "TOPLEFT", WC.Transcript.PAD_X, -y)
 			g.head:SetText(item[1])
 			g.head:Show()
 			g.head.y = y
 			y = y + g.head:GetStringHeight() + 3
 			g.line:ClearAllPoints()
-			g.line:SetPoint("TOPLEFT", transcript0.content, "TOPLEFT", WC.Transcript.PAD_L, -y)
-			g.line:SetWidth(math.max(50, width - WC.Transcript.PAD_L - WC.Transcript.PAD_R))
+			g.line:SetPoint("TOPLEFT", transcript0.content, "TOPLEFT", WC.Transcript.PAD_X, -y)
+			g.line:SetWidth(math.max(50, width - 2 * WC.Transcript.PAD_X))
 			g.line:SetText(item[2])
 			g.line:Show()
 			y = y + g.line:GetStringHeight()
@@ -331,7 +332,7 @@ refresh = function()
 		end
 		x.job = line.job
 		x:ClearAllPoints()
-		x:SetPoint("TOPRIGHT", transcript0.content, "TOPLEFT", width - WC.Transcript.PAD_R, -(line.head.y - 3))
+		x:SetPoint("TOPRIGHT", transcript0.content, "TOPLEFT", width - WC.Transcript.PAD_X, -(line.head.y - 3))
 		x:SetFrameLevel(transcript0.content:GetFrameLevel() + 5)
 		x:Show()
 	end

@@ -23,7 +23,9 @@ local QUOTE_IN = 20 -- a quote's text in from the line, its vine in the room
 -- The scroll frame is the chat well's transcript rect (Window.lua,
 -- docs/ui-layout.md) and the backings fill it edge to edge; the text keeps
 -- these margins inside it.
-local PAD_L, PAD_R, PAD_TOP = 16, 12, 8 -- the words start on the line the band's title does
+-- the words in from both sides (the right's past the scroll bar's room) on the line the header's
+-- title starts on, as a list's words (WC.Style.HEAD_PAD)
+local PAD_X, PAD_TOP = WC.Style.HEAD_PAD, 8
 -- The chat's words: the game's chat face for the body, as Blizzard's chat, at the window's Body
 -- size; its heads ("You 21:10") and notes at the window's Small; a reply's own headings at Title
 -- and Body in gold. Fonts of ours copied from the game's, so each keeps its colour and shadow.
@@ -383,8 +385,9 @@ function Transcript:Place(row, y, width)
 	local turnTop = y
 	y = y + (y > PAD_TOP and row.gap or 0)
 	if row.turn then
-		-- the backing starts halfway into the gap above, so turns meet edge to edge
-		local top = turnTop + math.floor((y - turnTop) / 2)
+		-- the backing starts halfway into the gap above, so turns meet edge to edge; the first at the
+		-- transcript's top, so nothing under the turns frames them
+		local top = self.turnBand and turnTop + math.floor((y - turnTop) / 2) or 0
 		row.turn:ClearAllPoints()
 		row.turn:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -top)
 		-- the backings and dividers run on under the scroll bar to the well's edge
@@ -399,31 +402,31 @@ function Transcript:Place(row, y, width)
 	end
 	local fs = row.fs
 	fs:ClearAllPoints()
-	fs:SetPoint("TOPLEFT", self.content, "TOPLEFT", PAD_L + row.indent, -y)
+	fs:SetPoint("TOPLEFT", self.content, "TOPLEFT", PAD_X + row.indent, -y)
 	local height
 	if row.words then
-		height = self:Flow(row, y, width - PAD_L - PAD_R - row.indent)
+		height = self:Flow(row, y, width - 2 * PAD_X - row.indent)
 	else
-		fs:SetWidth(width - PAD_L - PAD_R - row.indent)
+		fs:SetWidth(width - 2 * PAD_X - row.indent)
 		height = fs:GetStringHeight()
 	end
 	if row.rule then
 		row.rule:ClearAllPoints()
-		row.rule:SetPoint("LEFT", self.content, "TOPLEFT", PAD_L, -y - 8)
-		row.rule:SetPoint("RIGHT", self.content, "TOPLEFT", width - PAD_R, -y - 8)
+		row.rule:SetPoint("LEFT", self.content, "TOPLEFT", PAD_X, -y - 8)
+		row.rule:SetPoint("RIGHT", self.content, "TOPLEFT", width - PAD_X, -y - 8)
 		height = 16
 	end
 	if row.pic then
-		local w = math.min(width - PAD_L - PAD_R, row.picW)
+		local w = math.min(width - 2 * PAD_X, row.picW)
 		height = w * row.picH / row.picW
 		row.pic:ClearAllPoints()
-		row.pic:SetPoint("TOPLEFT", self.content, "TOPLEFT", PAD_L, -y)
+		row.pic:SetPoint("TOPLEFT", self.content, "TOPLEFT", PAD_X, -y)
 		row.pic:SetSize(w, height)
 	end
 	if row.quoteBar then
 		-- a quote's first line: its vine starts here and grows with the quote
 		row.quoteBar:ClearAllPoints()
-		row.quoteBar:SetPoint("TOPLEFT", self.content, "TOPLEFT", PAD_L + row.indent - QUOTE_IN + 1, -y + 1)
+		row.quoteBar:SetPoint("TOPLEFT", self.content, "TOPLEFT", PAD_X + row.indent - QUOTE_IN + 1, -y + 1)
 		self.quoteBar, self.quoteTop = row.quoteBar, y - 1
 	end
 	if row.quote and self.quoteBar then
@@ -435,8 +438,8 @@ function Transcript:Place(row, y, width)
 	end
 	if row.band then
 		row.band:ClearAllPoints()
-		row.band:SetPoint("TOPLEFT", self.content, "TOPLEFT", PAD_L + row.indent - 6, -y + 3)
-		row.band:SetPoint("TOPRIGHT", self.content, "TOPRIGHT", -(PAD_R + WC.ScrollBar.ROOM) + 6, -y + 3)
+		row.band:SetPoint("TOPLEFT", self.content, "TOPLEFT", PAD_X + row.indent - 6, -y + 3)
+		row.band:SetPoint("TOPRIGHT", self.content, "TOPRIGHT", -(PAD_X + WC.ScrollBar.ROOM) + 6, -y + 3)
 		row.band:SetHeight(height + 6)
 		height = height + 3
 	end
@@ -472,7 +475,7 @@ function Transcript:Flow(row, y, width)
 	fs:SetWidth(width)
 	fs:SetText(lines[1].text)
 	local lineHeight = fs:GetStringHeight()
-	local x0 = PAD_L + row.indent
+	local x0 = PAD_X + row.indent
 	for i, line in ipairs(lines) do
 		local top = y + (i - 1) * (lineHeight + LINE_SPACING)
 		if i > 1 then
@@ -779,7 +782,7 @@ end
 
 WC.Transcript = WC.Transcript or {}
 WC.Transcript.newTranscript = newTranscript
-WC.Transcript.PAD_L, WC.Transcript.PAD_R = PAD_L, PAD_R
+WC.Transcript.PAD_X = PAD_X
 -- the pending lines (Jobs.lua) are turns too: the same backing and divider
 WC.Transcript.turnBand = turnBand
 WC.Transcript.ownBand = ownBand

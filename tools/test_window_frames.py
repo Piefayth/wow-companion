@@ -227,7 +227,8 @@ local methods = {
 	SetTexture = function(s, t) s.texture = t end, SetAtlas = function(s, a) s.atlas = a end,
 	SetColorTexture = function(s, r, g, b, a) s.colour = { r, g, b, a } end,
 	SetPoint = function(s, ...) s.point = { ... } s.points[#s.points + 1] = { ... } end,
-	ClearAllPoints = function(s) s.point, s.points = nil, {} end,
+	ClearAllPoints = function(s) s.point, s.points, s.allPoints = nil, {}, nil end,
+	SetAllPoints = function(s, to) s.allPoints = to or true end,
 	Show = function(s)
 		s.shown = true
 		if s.scripts.OnShow then s.scripts.OnShow(s) end
@@ -297,13 +298,6 @@ function CreateFrame(kind, name, parent, template)
 		f.TitleContainer = region(f, "Frame")
 		f.CloseButton = region(f, "Button")
 		f.Bg = region(f, "Texture")
-	end
-	-- Blizzard's inset (the page well): its marble backing and its border's pieces, each a texture
-	if template == "InsetFrameTemplate" then
-		f.Bg = f:CreateTexture()
-		f.NineSlice = region(f, "Frame")
-		for _, piece in ipairs({ "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
-			"TopEdge", "BottomEdge", "LeftEdge", "RightEdge" }) do f.NineSlice[piece] = f.NineSlice:CreateTexture() end
 	end
 	return f
 end
@@ -641,176 +635,83 @@ for _, winW in ipairs({ 560, 760, 980 }) do
 	end
 end
 
--- The page frame's looks (Settings > Page frame, docs/looks.md 2026-12-09), held by the geometry, on
--- the pages and the Chat tab alike: in the band's looks nothing stands between the window's frame and
--- the page's panels or the transcript. The page well's own parts
--- (its wall, its backing, its stone, its top shadow) are drawn in 1 alone; in 2 and 3 its area starts
--- on the header's rule, meets the rim's gold border on both sides and ends on the foot's rule, the
--- header's own rule along the top of the foot's band (the header's slate), both shown then alone;
--- the page stands its grounds' bleed inside it, so its panels fill the area edge to edge, never
--- clipped (SetClipsChildren on the well hid every page in game, 2026-12-09).
+-- The page frame (docs/looks.md 2026-12-10, the player's pick of its trial), held by the geometry:
+-- nothing stands between the window's frame and the pages or the transcript. The room and the chat
+-- run from the header's rule to the foot's, border to border; the foot is the header turned over,
+-- its gold rule over its slate, on the rim; the header's art stops at its rule, and each rule casts
+-- the same shadow into the room; a page is its room, never clipped (SetClipsChildren on the room hid
+-- every page in game, 2026-12-09), its grounds reaching no further than it, so its wells' own
+-- padding is every margin (Style.PANEL_PAD).
 do
-	local row
-	for _, r in ipairs(SETTINGS_ROWS) do if r.label == "Page frame" then row = r end end
-	assert(row and row.kind == "dropdown", "no Page frame row on Settings")
-	local looks = row.options()
-	assert(#looks == 10, "Page frame offers " .. #looks .. " looks")
+	for _, r in ipairs(SETTINGS_ROWS) do assert(r.label ~= "Page frame", "Settings still offers the page frame's trial") end
 	local chat = win.chatWell
-	local function lit()
-		local n, which = 0, nil
-		for _, t in ipairs(TEXTURES) do
-			if t.shown and t.blend == "ADD" and t.gradient then n, which = n + 1, t end
-		end
-		return n, which
-	end
 	local page = win.pages[#win.pages]
-	local well = page:GetParent()
+	local room = page:GetParent()
 	local function num(pattern) return tonumber((WINDOW_SRC:match(pattern))) end
-	local RIM, GAP = num("local RIM, TOP = ([%d.]+)"), num("local GAP = ([%d.]+)")
+	local RIM, BAND = num("local RIM = ([%d.]+)"), num("local BAND = ([%d.]+)")
 	local RULE_FOOT, FOOT = num("local RULE_FOOT, FOOT = ([%d.]+)"), num("local RULE_FOOT, FOOT = [%d.]+, ([%d.]+)")
-	local TOP, BAND = num("local RIM, TOP = [%d.]+, ([%d.]+)"), num("local BAND = ([%d.]+)")
-	assert(TOP and BAND, "Window.lua's TOP or BAND not read")
-	-- a texture of the well's own: under it, not under a page
-	local function wells(t)
-		local f = t.parent
-		while f do
-			for _, p in pairs(win.pages) do if f == p then return false end end
-			if f == well then return true end
-			f = f.parent
-		end
-		return false
-	end
+	assert(RIM and BAND and RULE_FOOT and FOOT, "Window.lua's RIM, BAND, RULE_FOOT or FOOT not read")
 	local function at(f, point)
 		for _, p in ipairs(f.points) do if p[1] == point then return p[#p - 1], p[#p] end end
 	end
-	well:Show()
-	for n, name in ipairs(looks) do
-		row.set(name)
-		assert(row.get() == name, "the row did not take " .. name)
-		local drawn, band, slate, rule = 0, 0, nil, nil
-		for _, t in ipairs(TEXTURES) do
-			if wells(t) and t.shown and (t.alpha or 1) > 0 then drawn = drawn + 1 end
-			if t.shown and t.parent == win and type(t.texture) == "string" and t.texture:find("Frame%-TopEdge") then
-				band = band + 1
-				local v0, v1 = t.coords and t.coords[3], t.coords and t.coords[4]
-				if v0 and math.abs(v0 - BAND / TOP) < 1e-6 and math.abs(v1 - RULE_FOOT / TOP) < 1e-6 then rule = t else slate = t end
-			end
-		end
-		local wx, wy = at(well, "TOPLEFT")
-		local bx, by = at(well, "BOTTOMRIGHT")
-		local px, py = at(page, "TOPLEFT")
-		local qx, qy = at(page, "BOTTOMRIGHT")
-		local walls = 0
-		for _, t in ipairs(TEXTURES) do
-			if t.shown and (t == chat.Bg or t.parent == chat.NineSlice) then walls = walls + 1 end
-		end
-		-- the chat's insides: its floor and its scroll bar's column, EDGE in from a wall as built, at
-		-- the edges with none (EDGE of floor round the turns read as a frame round the conversation)
-		local floorAt, columnAt
-		for _, t in ipairs(TEXTURES) do
-			if t.parent == chat and t.shown and t.points[1] and t.points[1][1] == "TOPLEFT" and #t.points[1] == 3 then floorAt = t.points[1][2] end
-		end
-		for _, part in ipairs(win.chatParts) do
-			if part.parent == chat and part.points[1] and part.points[1][1] == "TOPRIGHT" and part.points[1][3] == -9 then columnAt = part.points[1][2] end
-		end
-		local cx, cy = at(chat, "TOPLEFT")
-		local dx, dy = at(chat, "BOTTOMRIGHT")
-		local lights = lit()
-		if n == 1 then
-			assert(drawn > 0 and band == 0, ("As now: the well draws %d, the band round it %d"):format(drawn, band))
-			assert(floorAt == WC.Style.FLOOR and columnAt and columnAt < 0, ("As now: the chat's floor at %s, its bar at %s"):format(tostring(floorAt), tostring(columnAt)))
-			assert(walls > 0 and cx == RIM + GAP and cy == -(RULE_FOOT + GAP) and dx == -(RIM + GAP) and dy == RIM + FOOT and lights == 0,
-				"As now: the chat's well moved or lost its wall")
-			assert(wy == -(RULE_FOOT + GAP) and px == WC.Style.PAGE_X and not well.clips, "As now: the well or the page moved")
-		else
-			assert(drawn == 0, ("%s: %d of the page well's textures still drawn between the band and the page"):format(name, drawn))
-			-- the foot's rule in every band look but the one whose light draws that edge, the content down to it
-			assert(floorAt == 0 and columnAt == 0, ("%s: the chat's floor at %s, its bar at %s, not at its edges"):format(name, tostring(floorAt), tostring(columnAt)))
-			local old = name == "Band, old foot"
-			local oldEdge = 0
-			for _, t in ipairs(TEXTURES) do
-				if t.shown and type(t.texture) == "string" and t.texture:find("Inset%-BottomEdge") and not wells(t) and t.parent ~= chat.NineSlice then oldEdge = oldEdge + 1 end
-			end
-			assert(oldEdge == (old and 1 or 0), ("%s: the old foot's edge shown %d times"):format(name, oldEdge))
-			local ruled = name ~= "Band, raised foot, no rule" and not old
-			local ruleH = ruled and RULE_FOOT - BAND or 0
-			assert(band == (old and 0 or ruled and 2 or 1) and (old or slate) and (rule ~= nil) == ruled,
-				("%s: the foot shows %d pieces of the header's art (its slate %s, its rule %s)"):format(name, band, tostring(slate ~= nil), tostring(rule ~= nil)))
-			if not old then
-				local _, sy = at(slate, "BOTTOMLEFT")
-				assert(sy == RIM, name .. ": the foot's slate is not on the rim")
-			end
-			if ruled then
-				local r = rule.points[1]
-				assert(r[1] == "BOTTOMLEFT" and r[2] == slate and r[3] == "TOPLEFT" and rule.h == RULE_FOOT - BAND,
-					("%s: the header's rule is not along the foot's top"):format(name))
-			end
-			assert(wx == RIM and wy == -RULE_FOOT and bx == -RIM and by == RIM + FOOT + ruleH,
-				("%s: the page's area does not run from the header's rule to the foot's, border to border (%s, %s to %s, %s)"):format(name, wx, wy, bx, by))
-			assert(walls == 0 and cx == RIM and cy == -RULE_FOOT and dx == -RIM and dy == RIM + FOOT + ruleH,
-				("%s: the transcript does not run from the header's rule to the foot's, border to border (%d walls; %s, %s to %s, %s)"):format(name, walls, cx, cy, dx, dy))
-			-- the foot's depth: a light over the content's foot on the foot's rule, or the foot lit under it
-			local count, light = lit()
-			if name == "Band, lit lip" or name:find("^Band, raised foot") then
-				assert(count == 1, ("%s: %d lights at the foot"):format(name, count))
-				local p = light.points[1]
-				if name == "Band, lit lip" then
-					assert(rule and light.parent.points[1][2] == rule and light.parent.points[1][3] == "TOPLEFT", name .. ": the light is not on the foot's rule")
-				else
-					assert(p[2] == slate and p[3] == "TOPLEFT", name .. ": the light is not on the foot's top")
-				end
-			else
-				assert(count == 0, ("%s: %d lights at the foot"):format(name, count))
-			end
-			assert(px == 0 and py == 0 and qx == 0 and qy == 0 and not well.clips,
-				("%s: the page is not its room (%s, %s to %s, %s)"):format(name, px, py, qx, qy))
-		end
-		-- every page's grounds (its rock, its stone) reach past it by its bleed: to the well's floor as
-		-- built, nowhere in the band's looks, so its panels' own padding is every margin, at the border as
-		-- at a divider (the player, 2026-12-09: "border removals ruined every layout that relied on them
-		-- for symmetry")
-		local bx, by = n == 1 and WC.Style.BLEED_X or 0, n == 1 and WC.Style.BLEED_Y or 0
-		local grounds = 0
-		for _, t in ipairs(TEXTURES) do
-			local isPage = false
-			for _, pg in pairs(win.pages) do if t.parent == pg then isPage = true end end
-			local a, b = isPage and at(t, "TOPLEFT"), isPage and at(t, "BOTTOMRIGHT")
-			if a and b and #t.points == 2 and #t.points[1] == 3 and #t.points[2] == 3 then
-				local lx, ly = at(t, "TOPLEFT")
-				local rx, ry = at(t, "BOTTOMRIGHT")
-				grounds = grounds + 1
-				assert(lx == -bx and ly == by and rx == bx and ry == -by,
-					("%s: a page's ground reaches %s, %s to %s, %s past it, not its bleed %s, %s"):format(name, lx, ly, rx, ry, bx, by))
-			end
-		end
-		assert(grounds >= 4, ("%s: %d page grounds found"):format(name, grounds))
-		-- header and foot at one depth: in Even's looks the header's art stops at its rule (its own shadow
-		-- under it cut), the pages' relief gone; Even no cue at either rule, the mirrored ones the same
-		-- cue under the header's rule and over the foot's, as tall and as strong
-		local even = name:find("^Even") ~= nil
-		local slice = win.NineSlice
-		local cut = slice.TopLeftCorner.h == RULE_FOOT and slice.TopRightCorner.h == RULE_FOOT and math.abs(slice.TopEdge.coords[4] - RULE_FOOT / TOP) < 1e-6
-		local whole = slice.TopLeftCorner.h == TOP and math.abs(slice.TopEdge.coords[4] - 1) < 1e-6
-		assert(even and cut or not even and whole, ("%s: the header's art %s at its rule"):format(name, cut and "stops" or "does not stop"))
-		local head, below = {}, {}
-		for _, t in ipairs(TEXTURES) do
-			local p = t.points[1]
-			if t.shown and t.parent ~= win and t.parent ~= slice and p and (t.alpha or 1) > 0 and type(t.texture) == "string"
-				and (t.texture:find("ShadowOverlay") or t.texture:find("Frame%-TopEdge")) then
-				if p[2] == win and p[1] == "TOPLEFT" and p[5] == -RULE_FOOT then head[#head + 1] = t
-				elseif rule and p[2] == rule and p[3] == "TOPLEFT" then below[#below + 1] = t end
-			end
-		end
-		if name == "Even, mirrored" or name == "Even, mirrored, short" then
-			assert(#head == 1 and #below == 1, ("%s: %d cues under the header's rule, %d over the foot's"):format(name, #head, #below))
-			assert(head[1].h == below[1].h and (head[1].alpha or 1) == (below[1].alpha or 1),
-				("%s: the cues differ (%s, %s tall)"):format(name, tostring(head[1].h), tostring(below[1].h)))
-		elseif even then
-			assert(#head == 0 and #below == 0, ("%s: %d cues under the header's rule, %d over the foot's"):format(name, #head, #below))
+	local function on(f, point)
+		for _, p in ipairs(f.points) do if p[1] == point then return p[2], p[3] end end
+	end
+	-- the foot: the header's art, its slate on the rim and its rule along the slate's top
+	local slate, rule = nil, nil
+	for _, t in ipairs(TEXTURES) do
+		if t.shown and t.parent == win and type(t.texture) == "string" and t.texture:find("Frame%-TopEdge") then
+			if t.coords and math.abs(t.coords[3] - BAND / RULE_FOOT) < 1e-6 and math.abs(t.coords[4] - 1) < 1e-6 then rule = t else slate = t end
 		end
 	end
-	row.set(looks[1])
+	assert(slate and rule, "the foot's slate or rule is missing")
+	local sx, sy = at(slate, "BOTTOMLEFT")
+	assert(sx == RIM and sy == RIM and slate.h == FOOT, "the foot's slate is not on the rim, the legend's height")
+	local r = rule.points[1]
+	assert(r[1] == "BOTTOMLEFT" and r[2] == slate and r[3] == "TOPLEFT" and rule.h == RULE_FOOT - BAND,
+		"the header's rule is not along the foot's top")
+	-- the room and the chat: from the header's rule, border to border, down to the foot's rule
+	for name, f in pairs({ room = room, chat = chat }) do
+		local x, y = at(f, "TOPLEFT")
+		assert(x == RIM and y == -RULE_FOOT, ("the %s does not start on the header's rule at the border (%s, %s)"):format(name, tostring(x), tostring(y)))
+		local rel, point = on(f, "BOTTOMRIGHT")
+		assert(rel == rule and point == "TOPRIGHT", ("the %s does not end on the foot's rule"):format(name))
+		assert(not f.clips, "the " .. name .. " clips")
+	end
+	for _, t in ipairs(TEXTURES) do
+		assert(not (t.parent == room and t.shown), "the room draws a texture of its own")
+	end
+	assert(page.allPoints == true, "a page is not its room")
+	-- the header's art stops at its rule; one shadow under it, the same over the foot's
+	local slice = win.NineSlice
+	assert(slice.TopLeftCorner.h == RULE_FOOT and slice.TopRightCorner.h == RULE_FOOT, "the header's art does not stop at its rule")
+	local head, below = {}, {}
+	for _, t in ipairs(TEXTURES) do
+		local p = t.points[1]
+		if t.shown and p and type(t.texture) == "string" and t.texture:find("ShadowOverlay") then
+			if p[1] == "TOPLEFT" and p[#p] == -RULE_FOOT then head[#head + 1] = t
+			elseif p[2] == rule and p[3] == "TOPLEFT" then below[#below + 1] = t end
+		end
+	end
+	assert(#head == 1 and #below == 1, ("%d shadows under the header's rule, %d over the foot's"):format(#head, #below))
+	assert(head[1].h == below[1].h and head[1].alpha == below[1].alpha, "the two rules' shadows differ")
+	-- every page's grounds (its rock, its stone) are the page's own bounds
+	local grounds = 0
+	for _, t in ipairs(TEXTURES) do
+		for _, pg in pairs(win.pages) do
+			if t.parent == pg and t.allPoints then grounds = grounds + 1 end
+		end
+		for _, pg in pairs(win.pages) do
+			if t.parent == pg and #t.points > 0 then
+				for _, p in ipairs(t.points) do
+					assert(not (p[1] == "TOPLEFT" and #p == 3 and (p[2] < 0 or p[3] > 0)), "a page's ground reaches past it")
+				end
+			end
+		end
+	end
+	assert(grounds >= 2, ("%d page grounds found"):format(grounds))
 end
+
 """
 
 

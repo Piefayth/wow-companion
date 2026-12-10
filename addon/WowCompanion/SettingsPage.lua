@@ -1,7 +1,7 @@
 -- The settings page: one column of settings rows in our window, each row one
 -- controller stop (Rows.lua: left and right change it, confirm opens a
 -- dropdown's menu or presses a button, up and down move between rows). The
--- page is three sunk wells (below): the section names down the left beside
+-- page is three wells (below): the section names down the left beside
 -- their rows; the rows from there to the right edge, name at the left,
 -- control at the edge, the chat's vine between sections; the focused
 -- row's note in the well under them, its name in gold, where Blizzard shows
@@ -63,36 +63,32 @@ page:Hide()
 -- Three wells (WC.Style.Well), as the Chat tab is made of wells: the section
 -- names down the left on the dark stone, the settings on the light stone, the
 -- focused row's note under them on the dark (its name in gold), so the note
--- has a place of its own. Out to the page well's floor; fixed while the rows scroll.
+-- has a place of its own. To the page's edges; fixed while the rows scroll.
 local FOOT, SEAM = 58, WC.Style.SEAM
-local BX, BY = WC.Style.Bleed() -- how far the wells reach past the page: set again as it changes (below)
 local band = CreateFrame("Frame", nil, page)
 onFit(function() band:SetPoint("BOTTOMLEFT", SPINE, 0) end)
 band:SetPoint("BOTTOMRIGHT", 0, 0)
 band:SetHeight(FOOT)
 WC.Style.PageRock(page)
-local function well(which, left, top, right, bottom, shade, raised, sunk)
-	local t = WC.Style.Well(page, which, shade, raised, sunk)
+local function well(which, left, top, right, bottom, shade)
+	local t = WC.Style.Well(page, which, shade)
 	t:SetPoint("TOPLEFT", left[1], left[2], left[3], top)
 	t:SetPoint("BOTTOMRIGHT", right[1], right[2], right[3], bottom)
 	return t
 end
 -- names: the left edge to the seam; settings: the seam to the right edge,
 -- down to the note's seam; the note: under the settings
--- The dark wells raised (Style.lua's Well): the settings well lies lower,
--- between them, and takes the names well's shadow down its left edge in
--- place of its own
-local names = well("you", { page, "TOPLEFT", -BX }, BY, { page, "BOTTOMLEFT", SPINE - 2 - SEAM }, -BY, WC.Style.DEEPER, true)
-local settings = well("claude", { page, "TOPLEFT", SPINE - 2 }, BY, { band, "TOPRIGHT", BX }, SEAM, nil, false, { "Top" })
-local note = well("you", { band, "TOPLEFT", -2 }, 0, { band, "BOTTOMRIGHT", BX }, -BY, WC.Style.DEEPER, true)
+local names = well("you", { page, "TOPLEFT", 0 }, 0, { page, "BOTTOMLEFT", SPINE - 2 - SEAM }, 0, WC.Style.DEEPER)
+local settings = well("claude", { page, "TOPLEFT", SPINE - 2 }, 0, { band, "TOPRIGHT", 0 }, SEAM)
+local note = well("you", { band, "TOPLEFT", -2 }, 0, { band, "BOTTOMRIGHT", 0 }, 0, WC.Style.DEEPER)
 onFit(function()
-	names:SetPoint("BOTTOMRIGHT", page, "BOTTOMLEFT", SPINE - 2 - SEAM, -BY)
-	settings:SetPoint("TOPLEFT", page, "TOPLEFT", SPINE - 2, BY)
+	names:SetPoint("BOTTOMRIGHT", page, "BOTTOMLEFT", SPINE - 2 - SEAM, 0)
+	settings:SetPoint("TOPLEFT", page, "TOPLEFT", SPINE - 2, 0)
 end)
 -- a setting's name and the note's title in LABEL; the section names in HEAD (WC.Style.Heading)
 local LABEL = WC.Style.LABEL
 local bandName = band:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
-bandName:SetPoint("TOPLEFT", 14, -10)
+bandName:SetPoint("TOPLEFT", LABEL_X, -10) -- on the rows' names' line, as far in as from the right
 bandName:SetPoint("RIGHT", -EDGE, 0)
 bandName:SetJustifyH("LEFT")
 bandName:SetTextColor(unpack(LABEL))
@@ -129,12 +125,12 @@ end
 -- well's right edge so the section bands run under the chat's scroll bar
 -- (WC.ScrollBar), the rows keeping clear of it as the turns do
 local barWell = CreateFrame("Frame", nil, page)
-barWell:SetPoint("TOPRIGHT", BX, BY)
-barWell:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", BX, SEAM)
+barWell:SetPoint("TOPRIGHT")
+barWell:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", 0, SEAM)
 barWell:SetWidth(40)
 local scroll = CreateFrame("ScrollFrame", nil, page)
-scroll:SetPoint("TOPLEFT", -BX, 0)
-scroll:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", BX, SEAM + 3)
+scroll:SetPoint("TOPLEFT")
+scroll:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", 0, SEAM + 3)
 local content = CreateFrame("Frame", nil, scroll)
 content:SetSize(1, 1)
 scroll:SetScrollChild(content)
@@ -148,7 +144,7 @@ end)
 -- the note's seam where the rows stop: their own clip, following the scroll child
 local namesClip = CreateFrame("Frame", nil, page)
 namesClip:SetClipsChildren(true)
-namesClip:SetPoint("TOPLEFT", -BX, 0)
+namesClip:SetPoint("TOPLEFT")
 onFit(function() namesClip:SetPoint("BOTTOMRIGHT", page, "BOTTOMLEFT", SPINE - 2 - SEAM, 0) end)
 local heads = CreateFrame("Frame", nil, namesClip)
 heads:SetAllPoints(content)
@@ -172,13 +168,13 @@ local seams = CreateFrame("Frame", nil, page)
 seams:SetAllPoints()
 local down = WC.Style.Spine(seams, page, SPINE - 2 - SEAM / 2)
 onFit(function()
-	down:SetPoint("TOP", page, "TOPLEFT", SPINE - 2 - SEAM / 2, BY)
-	down:SetPoint("BOTTOM", page, "BOTTOMLEFT", SPINE - 2 - SEAM / 2, -BY)
+	down:SetPoint("TOP", page, "TOPLEFT", SPINE - 2 - SEAM / 2, 0)
+	down:SetPoint("BOTTOM", page, "BOTTOMLEFT", SPINE - 2 - SEAM / 2, 0)
 end)
 local across = CreateFrame("Frame", nil, seams)
 across:SetHeight(16)
 across:SetPoint("LEFT", band, "TOPLEFT", -2 - SEAM / 2, SEAM / 2)
-across:SetPoint("RIGHT", band, "TOPRIGHT", BX, SEAM / 2)
+across:SetPoint("RIGHT", band, "TOPRIGHT", 0, SEAM / 2)
 WC.Style.VineLine(across, "Thick", false, false, true)
 WC.Style.VineJoin(across, "Thick", "TRightBigPlain", "LEFT")
 -- the section joints' frame: each joint carries its own stretch of the spine,
@@ -187,13 +183,8 @@ WC.Style.VineJoin(across, "Thick", "TRightBigPlain", "LEFT")
 -- short of the spine's covers (WC.Style.SpineCovers)
 local joins = CreateFrame("Frame", nil, seams)
 joins:SetClipsChildren(true)
-joins:SetPoint("LEFT", page, -BX, 0)
-joins:SetPoint("RIGHT", page, BX, 0)
--- the names well's shadow on the settings, over their rows, dividers and
--- joints, under the spine
-local cast = CreateFrame("Frame", nil, seams)
-cast:SetAllPoints()
-WC.Style.CastOn(cast, settings, "LEFT")
+joins:SetPoint("LEFT", page)
+joins:SetPoint("RIGHT", page)
 
 local capped = WC.Style.SpineCovers(seams, down)
 joins:SetPoint("TOP", down, 0, -WC.Style.COVER_CUT)
@@ -206,7 +197,7 @@ joins:SetPoint("BOTTOM", down, 0, WC.Style.COVER_CUT)
 -- inside is out of the cycle, as in Blizzard's Settings.
 local function settingRow(row, step, prompt)
 	local r = CreateFrame("Button", nil, content)
-	r:SetPoint("RIGHT", content, "RIGHT", -(12 + WC.ScrollBar.ROOM), 0)
+	r:SetPoint("RIGHT", content, "RIGHT", -WC.ScrollBar.ROOM, 0)
 	r:SetHeight(ROW_H)
 	local fs = r:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 	fs:SetPoint("LEFT", LABEL_X, WC.Style.Line(WC.Style.SIZE.row))
@@ -544,22 +535,20 @@ end
 -- and a divider between sections.
 local function sectionOf(e) return e.row.section or "General" end
 local function orderOf(e) return e.row.order or 50 end
--- The vines and the scroll bar above the drop shadow of whatever window shows
--- the page (the Companion's page well casts one from its top, its level + 20),
--- so the vines' joints read as joined; set on each show, as the page is moved
--- into another frame, which resets levels set before
+-- The vines and the scroll bar over the shadows of whatever window shows the page (WC.Style.OVER_SHADE),
+-- so the vines' joints read as joined; set on each show, as the page is moved into another frame,
+-- which resets levels set before
 local function lift()
 	local base = page:GetFrameLevel() + WC.Style.OVER_SHADE
-	-- the joints, the shadow over them, the spine over both
+	-- the joints, the spine over them
 	seams:SetFrameLevel(base)
 	joins:SetFrameLevel(base)
-	cast:SetFrameLevel(base + 1)
-	down:SetFrameLevel(base + 2)
+	down:SetFrameLevel(base + 1)
 	for _, h in pairs(headers) do h.join:SetFrameLevel(joins:GetFrameLevel()) end
-	across:SetFrameLevel(base + 3)
-	capped:SetFrameLevel(base + 4)
-	column:SetFrameLevel(base + 5)
-	for f, over in pairs(barLevels) do f:SetFrameLevel(base + 5 + over) end
+	across:SetFrameLevel(base + 2)
+	capped:SetFrameLevel(base + 3)
+	column:SetFrameLevel(base + 4)
+	for f, over in pairs(barLevels) do f:SetFrameLevel(base + 4 + over) end
 end
 -- the joints, outside the scroll frame, shown only while their divider is
 -- shown and inside it; a section's name only while its line is inside the rows' cut (the names
@@ -594,7 +583,7 @@ local function fit()
 		end
 	end
 	-- a row runs from the names well to the scroll bar's room; its name from LABEL_X to its control
-	local short = math.max(0, name - (w + BX - SPINE_WIDE - (12 + WC.ScrollBar.ROOM) - LABEL_X - (CONTROL_WIDE + VALUE_W + EDGE + 12)))
+	local short = math.max(0, name - (w - SPINE_WIDE - WC.ScrollBar.ROOM - LABEL_X - (CONTROL_WIDE + VALUE_W + EDGE + 12)))
 	local control = math.max(CONTROL_LEAST, CONTROL_WIDE - short)
 	short = short - (CONTROL_WIDE - control)
 	local spine = math.max(math.min(SPINE_WIDE, head + 30), SPINE_WIDE - short)
@@ -604,9 +593,9 @@ local function fit()
 end
 -- the rows running on under the page's foot fade into it (a row cut through its control read as broken)
 local fade = CreateFrame("Frame", nil, page)
-fade:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", -BX, 0)
+fade:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT")
 fade:SetHeight(24)
-onFit(function() fade:SetPoint("BOTTOMLEFT", scroll, "BOTTOMLEFT", BX + SPINE, 0) end)
+onFit(function() fade:SetPoint("BOTTOMLEFT", scroll, "BOTTOMLEFT", SPINE, 0) end)
 do
 	local art = fade:CreateTexture(nil, "OVERLAY")
 	art:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
@@ -647,7 +636,7 @@ local function layout()
 	local function close(bottom)
 		if not open then return end
 		open.band:ClearAllPoints()
-		open.band:SetPoint("TOPLEFT", content, "TOPLEFT", BX + SPINE - 2, -open.top)
+		open.band:SetPoint("TOPLEFT", content, "TOPLEFT", SPINE - 2, -open.top)
 		open.band:SetPoint("BOTTOMRIGHT", content, "TOPRIGHT", 0, -bottom)
 		open.band:SetShown(count % 2 == 0)
 	end
@@ -663,13 +652,13 @@ local function layout()
 				open = h
 				h.divider:SetShown(section ~= nil)
 				h.divider:ClearAllPoints()
-				h.divider:SetPoint("LEFT", content, "TOPLEFT", BX + SPINE - 2 - SEAM / 2, -y + GAP / 2)
+				h.divider:SetPoint("LEFT", content, "TOPLEFT", SPINE - 2 - SEAM / 2, -y + GAP / 2)
 				h.divider:SetPoint("RIGHT", content, "TOPRIGHT", 0, -y + GAP / 2)
 				section = s
 				-- on its first row's name's baseline
-				h:SetPoint("TOPRIGHT", content, "TOPLEFT", BX + SPINE - 18, -y - 12)
+				h:SetPoint("TOPRIGHT", content, "TOPLEFT", SPINE - 18, -y - 12)
 			end
-			e.frame:SetPoint("TOPLEFT", BX + SPINE, -y)
+			e.frame:SetPoint("TOPLEFT", SPINE, -y)
 			y = y + ROW_H
 		end
 	end
@@ -682,26 +671,6 @@ local function layout()
 end
 -- a page resized is fitted and laid again
 page:SetScript("OnSizeChanged", function() if page:IsShown() then layout() end end)
--- what stands by the page's bleed (WC.Style.Bleed: out to the page well's floor as built, none in the
--- page frame's band looks), set again as it changes
-WC.Style.OnBleed(function(bx, by)
-	if bx == BX and by == BY then return end
-	BX, BY = bx, by
-	names:SetPoint("TOPLEFT", page, "TOPLEFT", -BX, BY)
-	settings:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", BX, SEAM)
-	note:SetPoint("BOTTOMRIGHT", band, "BOTTOMRIGHT", BX, -BY)
-	barWell:SetPoint("TOPRIGHT", BX, BY)
-	barWell:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", BX, SEAM)
-	scroll:SetPoint("TOPLEFT", -BX, 0)
-	scroll:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", BX, SEAM + 3)
-	namesClip:SetPoint("TOPLEFT", -BX, 0)
-	across:SetPoint("RIGHT", band, "TOPRIGHT", BX, SEAM / 2)
-	joins:SetPoint("LEFT", page, -BX, 0)
-	joins:SetPoint("RIGHT", page, BX, 0)
-	fade:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", -BX, 0)
-	for _, fn in ipairs(fitted) do fn() end
-	if page:IsShown() then layout() end
-end)
 -- the facts read fresh while the page is shown: at once, then every second
 local function readFacts()
 	for _, read in ipairs(facts) do WC.Safely("a settings fact", read) end
@@ -738,10 +707,8 @@ function Page.Refresh()
 	if described then describe(described) end
 end
 
--- frame is the page's area: its holder decides the margin (the Companion
--- window's pages already sit 12 px inside their well)
+-- frame is the page's area: its holder decides the margin
 function Page.ShowIn(frame)
-	frame.raised = names
 	page:SetParent(frame)
 	page:ClearAllPoints()
 	page:SetAllPoints()
@@ -767,16 +734,14 @@ local function buildWindow()
 	-- Companion window's page well
 	local inset = f.Inset or f
 	local S = WC.Style
+	local FLOOR = 3 -- the inset's floor, under its border's inner edge, which fades out over it
 	local back = inset:CreateTexture(nil, "BACKGROUND", nil, 1)
 	S.Stone(back, "claude")
-	back:SetPoint("TOPLEFT", S.FLOOR, -S.FLOOR)
-	back:SetPoint("BOTTOMRIGHT", -S.FLOOR, S.FLOOR)
-	-- the page as far in as its wells reach past it (WC.Style.Bleed), so they reach the floor
+	back:SetPoint("TOPLEFT", FLOOR, -FLOOR)
+	back:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
 	local well = CreateFrame("Frame", nil, inset)
-	S.OnBleed(function(bx, by)
-		well:SetPoint("TOPLEFT", S.FLOOR + bx, -(S.FLOOR + by))
-		well:SetPoint("BOTTOMRIGHT", -(S.FLOOR + bx), S.FLOOR + by)
-	end)
+	well:SetPoint("TOPLEFT", FLOOR, -FLOOR)
+	well:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
 	WC.MarkFocusable(f)
 	if UIPanelWindows then
 		UIPanelWindows["WowCompanionSettings"] = { area = "left", pushable = 1, whileDead = 1, allowOtherPanels = 1 }

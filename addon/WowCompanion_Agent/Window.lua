@@ -2,8 +2,8 @@
 -- addons add theirs with WC.Companion.AddTab), Settings last showing Core's page, Status its
 -- last section. One shape for every tab (below): the header in the slate band the chosen tab
 -- joins (no window title; the Chat tab's conversations in it, ConvList.lua; each other page's
--- own words in its p.host.head), the one well under it, and under the well the one legend
--- every tab's keys go to (Jobs.lua, in one order). With the keyboard and mouse, the request
+-- own words in its p.host.head), the page's room under it, and under the room the foot with the
+-- one legend every tab's keys go to (Jobs.lua, in one order). With the keyboard and mouse, the request
 -- box under the chat: Enter draws `ask <conversation> <words>` on the strip, which the
 -- companion begins as it does a heard clip's words.
 -- What this file needs from Agent.lua comes
@@ -148,29 +148,23 @@ end
 -- The window's layout, every margin decided here (the art carries none), one shape for every tab:
 -- the rim stands on the frame's own bounds; inside its top the slate band the chosen tab joins
 -- holds the page's header (WC.Style.HEAD_H tall: the Chat tab's conversations, each other page's
--- own words in its p.host.head; the close button at its right end), under the band's rule the one
--- well, GAP inside the rim's inner edge, its foot leaving room for the legend's strip (FOOT,
--- Jobs.lua: every page's keys; with the mouse only the Chat tab's, its meters).
+-- own words in its p.host.head; the close button at its right end) over its gold rule. The foot is
+-- the band turned over: the same gold rule over the band's slate, which holds the legend (Jobs.lua:
+-- every page's keys; with the mouse only the Chat tab's, its meters: the other tabs' foot is then
+-- MOUSE_FOOT tall). Between the two rules the page's room, from the rim's gold border to the other,
+-- each rule casting the same shadow into it (the page frame's pick, docs/looks.md 2026-12-10).
 -- tools/make_frame_art.py draws the window at these numbers to check them.
 local LEVEL = 20 -- the window's own frame level in its strata (over Blizzard's timer bars: below)
-local RIM, TOP = 6, 39.4 -- the rim's width; the top pieces' height (the band and its rule)
+local RIM = 6 -- the rim's width
 local BAND = 34 -- the band's foot, where the art's rule begins (28 inside the rim: a title's
 -- ascenders and descenders Style.CLEAR from its edges)
-local GAP = 7
--- RULE_FOOT: the band's rule's foot; FOOT: the legend's strip under the well, a prompt's glyph as
--- drawn (Style.LEGEND's 18) and its Body words with at least Style.CLEAR over and under them (at 20
--- with 24 glyphs every tab's stood over the well's border and the rim; at 40 the strip was fat; at
--- 28 with Small words it looked odd beside everything TV-sized, the player, 2026-12-05;
--- tools/test_tabs.py holds the clearance)
+-- RULE_FOOT: the band's rule's foot, the top pieces' height; FOOT: the legend's slate, a prompt's
+-- glyph as drawn (Style.LEGEND's 18) and its Body words with at least Style.CLEAR over and under
+-- them (at 20 with 24 glyphs every tab's stood over the rim; at 40 the strip was fat; at 28 with
+-- Small words it looked odd beside everything TV-sized, the player, 2026-12-05; tools/test_tabs.py
+-- holds the clearance)
 local RULE_FOOT, FOOT = 37, 32
-local WELL_TOP = RULE_FOOT + GAP
--- how tall the foot's gold rule stands over it in the page frame's look (Window's buildTabs): the
--- header's rule turned over in the band's looks, none as built, where the foot's light draws its edge,
--- or under the old foot
-local NO_FOOT_RULE = { ["As now"] = true, ["Band, raised foot, no rule"] = true, ["Band, old foot"] = true }
-local function footRuleH()
-	return NO_FOOT_RULE[WC.Style.FRAME_LOOKS[WC.Style.FrameLook()]] and 0 or RULE_FOOT - BAND
-end
+local RULE_H, MOUSE_FOOT = RULE_FOOT - BAND, 7
 
 -- The window's foot, with the keyboard and mouse: what the window offers to
 -- press (the companion's offered press, WindowKeys.lua's foot) hangs below its bottom rim
@@ -255,18 +249,13 @@ end
 local TAB_FONT = nameFont("WowCompanionTabFont", NAME)
 local TAB_FONT_HL = nameFont("WowCompanionTabFontHighlight", NAME_HL)
 local TAB_FONT_LIT = nameFont("WowCompanionTabFontChosen", NAME_LIT)
-local INSET = 4 -- the wells' border, as wide as its art
--- every well's floor (its stone) starts WC.Style.FLOOR in; started at INSET,
--- the border's fade lay on the dark panel and drew a dark line along the
--- wells' inner edge (measured, 2026-11-12)
-local FLOOR = WC.Style.FLOOR
 local CLOSE, CLOSE_PAD = 14, 3 -- the close button, inside the band, CLOSE_PAD from the rim
 
--- Our own frame art (tools/make_frame_art.py) on an owner's NineSlice pieces,
--- on the owner's bounds: every piece rim wide, the top corners and edge top
--- tall, so a corner and the edge beside it share their pixels on screen.
-local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-%s-25]]
-local function dress(owner, art, rim, top)
+-- Our own frame art (tools/make_frame_art.py) on the window's NineSlice pieces, on its bounds:
+-- every piece RIM wide, the top corners and edge RULE_FOOT tall (the band and its rule), so a
+-- corner and the edge beside it share their pixels on screen.
+local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-%s-26]]
+local function dress(owner)
 	local slice = owner.NineSlice
 	if not slice then return end
 	local p = {}
@@ -274,7 +263,7 @@ local function dress(owner, art, rim, top)
 		"TopEdge", "BottomEdge", "LeftEdge", "RightEdge" }) do
 		local t = slice[name]
 		if not t then return end
-		t:SetTexture(ART:format(art, name))
+		t:SetTexture(ART:format("Frame", name))
 		t:SetTexCoord(0, 1, 0, 1)
 		t:SetHorizTile(false)
 		t:SetVertTile(false)
@@ -285,10 +274,10 @@ local function dress(owner, art, rim, top)
 	p.TopRightCorner:SetPoint("TOPRIGHT", owner)
 	p.BottomLeftCorner:SetPoint("BOTTOMLEFT", owner)
 	p.BottomRightCorner:SetPoint("BOTTOMRIGHT", owner)
-	p.TopLeftCorner:SetSize(rim, top)
-	p.TopRightCorner:SetSize(rim, top)
-	p.BottomLeftCorner:SetSize(rim, rim)
-	p.BottomRightCorner:SetSize(rim, rim)
+	p.TopLeftCorner:SetSize(RIM, RULE_FOOT)
+	p.TopRightCorner:SetSize(RIM, RULE_FOOT)
+	p.BottomLeftCorner:SetSize(RIM, RIM)
+	p.BottomRightCorner:SetSize(RIM, RIM)
 	p.TopEdge:SetPoint("TOPLEFT", p.TopLeftCorner, "TOPRIGHT")
 	p.TopEdge:SetPoint("BOTTOMRIGHT", p.TopRightCorner, "BOTTOMLEFT")
 	p.BottomEdge:SetPoint("TOPLEFT", p.BottomLeftCorner, "TOPRIGHT")
@@ -299,59 +288,16 @@ local function dress(owner, art, rim, top)
 	p.RightEdge:SetPoint("BOTTOMRIGHT", p.BottomRightCorner, "TOPRIGHT")
 end
 
--- A well: Blizzard's inset in our art. CreateFrame throws on a template this
--- build lacks, and a bare frame beats a window that fails to build.
-local function inset(parent)
-	local made, well = pcall(CreateFrame, "Frame", nil, parent, "InsetFrameTemplate")
-	if not made or not well then well = CreateFrame("Frame", nil, parent) end
-	dress(well, "Inset", INSET, INSET)
-	return well
-end
-
--- The chat well's insides (docs/ui-layout.md): inside the inset's border
--- (EDGE, its whole carved wall: the text clips there and never scrolls across
--- the wall) the transcript fills the well, and the scroll bar (Core's
--- ScrollBar.lua) stands over its right end, so each turn's stone runs on behind
--- the bar to the edge. Returns the bar's column, its arrows, the top shadow, the floor and the
--- shadow's textures (the page frame's looks lay the floor and hide the shadow).
-local function chatInsides(chatWell, messages)
-	local EDGE = INSET
-	local level = chatWell:GetFrameLevel()
-	-- the floor under the wall's foot, where the turns' stone (from EDGE) does
-	-- not reach: the darker slate, as the player's turns are
-	local floor = chatWell:CreateTexture(nil, "BACKGROUND", nil, 1)
-	WC.Style.Stone(floor, "you")
-	WC.FadeStacked(floor)
-	floor:SetPoint("TOPLEFT", FLOOR, -FLOOR)
-	floor:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
+-- The chat's insides (docs/ui-layout.md): the transcript fills the chat, its turns' stone on the
+-- window's own body, and the scroll bar (Core's ScrollBar.lua) stands over its right end, so each
+-- turn's stone runs on behind the bar to the edge. Returns the bar's column and its arrows.
+local function chatInsides(chat, messages)
+	local level = chat:GetFrameLevel()
 	messages.scroll:ClearAllPoints()
-	messages.scroll:SetPoint("TOPLEFT", chatWell, "TOPLEFT", EDGE, -EDGE)
-	messages.scroll:SetPoint("BOTTOMRIGHT", chatWell, "BOTTOMRIGHT", -EDGE, EDGE)
+	messages.scroll:SetAllPoints(chat)
 	messages.scroll:SetFrameLevel(level + 1)
 	messages.content:SetFrameLevel(level + 2)
-	local column, up, down = WC.ScrollBar.Build(chatWell, messages.scroll, EDGE, level)
-	-- A shadow cast down from the chat well's top edge, under the band's rule, so the
-	-- well reads as sunk into the panel: Blizzard's own ShadowOverlay-Top
-	-- (SharedUIPanelTemplates.xml:195), above the scrolling text and its
-	-- dividers so they slide under it. It covers the turns only, fading out
-	-- sideways as it nears the bar, so the bar stands above the chat, unshaded,
-	-- with no edge where the shadow stops.
-	local FADE = 48
-	local lip = CreateFrame("Frame", nil, chatWell)
-	lip:SetPoint("TOPLEFT", chatWell, "TOPLEFT", INSET, -INSET)
-	lip:SetPoint("TOPRIGHT", column, "TOPLEFT", -6, 0)
-	lip:SetHeight(24)
-	lip:SetFrameLevel(level + 5)
-	local shade = lip:CreateTexture(nil, "OVERLAY")
-	shade:SetTexture([[Interface\Common\ShadowOverlay-Top]])
-	shade:SetPoint("TOPLEFT")
-	shade:SetPoint("BOTTOMRIGHT", -FADE, 0)
-	local fade = lip:CreateTexture(nil, "OVERLAY")
-	fade:SetTexture([[Interface\Common\ShadowOverlay-Top]])
-	fade:SetPoint("TOPLEFT", shade, "TOPRIGHT")
-	fade:SetPoint("BOTTOMRIGHT")
-	fade:SetGradient("HORIZONTAL", CreateColor(1, 1, 1, 1), CreateColor(1, 1, 1, 0))
-	return column, up, down, lip, floor, { shade, fade }
+	return WC.ScrollBar.Build(chat, messages.scroll, 0, level)
 end
 
 local function buildTabs(frame, messages)
@@ -367,7 +313,7 @@ local function buildTabs(frame, messages)
 	-- stand a level over that, or the slate covers them
 	local over = (frame.NineSlice or frame):GetFrameLevel() + 1
 	band:SetFrameLevel(over)
-	-- every page but Chat stands in the page well (placed below, once the wells exist), its
+	-- every page but Chat stands in the page's room (placed below, once the room exists), its
 	-- header's words in a frame of its own over the band: p.host.head
 	local function page()
 		local p = CreateFrame("Frame", nil, frame)
@@ -525,28 +471,49 @@ local function buildTabs(frame, messages)
 		end
 		self:SetWidth(math.max(1, x - gap))
 	end
-	-- The transcript sits in a well of its own under them, with its scroll
-	-- arrows inside it; the raised frame around them keeps only the waiting line.
-	local chatWell = inset(frame)
+	-- The foot: the header band turned over, its gold rule (the art's rule rows) over the band's
+	-- slate (its middle rows, clear of the rim's and the rule's shadows), on the window's body under
+	-- every frame in it (the legend's too); what stands over the foot stands on its rule (placeRoom)
+	local function bandArt(v0, v1)
+		local t = frame:CreateTexture(nil, "BORDER")
+		t:SetTexture(ART:format("Frame", "TopEdge"))
+		t:SetTexCoord(0.25, 0.75, v0 / RULE_FOOT, v1 / RULE_FOOT)
+		return t
+	end
+	local foot = bandArt(14, 26)
+	foot:SetPoint("BOTTOMLEFT", RIM, RIM)
+	foot:SetPoint("BOTTOMRIGHT", -RIM, RIM)
+	foot:SetHeight(FOOT)
+	local footRule = bandArt(BAND, RULE_FOOT)
+	footRule:SetPoint("BOTTOMLEFT", foot, "TOPLEFT")
+	footRule:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT")
+	footRule:SetHeight(RULE_H)
+	-- The transcript, from the header's rule to the foot's, border to border, its scroll arrows in it
+	local chatWell = CreateFrame("Frame", nil, frame)
+	chatWell:SetPoint("TOPLEFT", RIM, -RULE_FOOT)
 	table.insert(frame.chatParts, chatWell)
 	-- with the mouse, a right click on the chat opens its menu, as triangle does
 	-- (the window under it takes the mouse already, so this takes nothing new)
 	chatWell:EnableMouse(true)
 	chatWell:SetScript("OnMouseUp", function(_, button) if button == "RightButton" then WC.Window.Menu() end end)
-	-- One Ask well; each conversation owns its native draft, caret and history.
+	-- One Ask line, with the mouse, straight under the transcript on the foot's rule, a container's
+	-- hairline between; each conversation owns its native draft, caret and history.
 	local ASK_H = 28
-	local askWell = inset(frame)
+	local askWell = CreateFrame("Frame", nil, frame)
 	askWell:SetHeight(ASK_H)
-	local askFloor = askWell:CreateTexture(nil, "BACKGROUND", nil, 1)
-	WC.Style.Stone(askFloor, "you")
-	WC.FadeStacked(askFloor)
-	askFloor:SetPoint("TOPLEFT", FLOOR, -FLOOR)
-	askFloor:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
+	askWell:SetPoint("BOTTOMLEFT", footRule, "TOPLEFT")
+	askWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT")
+	local askLine = WC.Style.Hairline(askWell, "ARTWORK")
+	askLine:SetColorTexture(WC.Style.BRONZE[1], WC.Style.BRONZE[2], WC.Style.BRONZE[3], WC.Style.CONTAINER_LINE)
+	askLine:SetPoint("TOPLEFT")
+	askLine:SetPoint("TOPRIGHT")
+
 	local editors, box = {}, nil
 	local function editor(slot)
 		local box = WC.ChildFrame("EditBox", askWell, true)
-		box:SetPoint("TOPLEFT", INSET + 6, -INSET)
-		box:SetPoint("BOTTOMRIGHT", -(INSET + 6), INSET)
+		-- its words on the transcript's line, as far in from the right, Style.CLEAR over and under
+		box:SetPoint("TOPLEFT", WC.Transcript.PAD_X, -WC.Style.CLEAR)
+		box:SetPoint("BOTTOMRIGHT", -WC.Transcript.PAD_X, WC.Style.CLEAR)
 		box:SetFontObject(_G[WC.Style.FONT.row])
 		box:SetTextColor(unpack(WC.Style.BRONZE))
 		box:SetAutoFocus(false)
@@ -664,281 +631,77 @@ local function buildTabs(frame, messages)
 	end)
 	askWell:RegisterEvent("PLAYER_REGEN_DISABLED")
 	askWell:RegisterEvent("PLAYER_REGEN_ENABLED")
-	-- the chat well and, with the mouse, the Ask well under it, by the page frame's look (below): as built,
-	-- wells GAP inside the rim and the band's rule, GAP apart; in the band's looks no wells, the transcript
-	-- from the header's rule to the rim's gold border on both sides, down to the Ask line or the foot's
-	-- rule, the Ask line straight under it, a hairline between (frame.chatLook paints their parts)
-	local askLine = WC.Style.Hairline(askWell, "ARTWORK")
-	askLine:SetColorTexture(WC.Style.BRONZE[1], WC.Style.BRONZE[2], WC.Style.BRONZE[3], WC.Style.CONTAINER_LINE)
-	askLine:SetPoint("TOPLEFT")
-	askLine:SetPoint("TOPRIGHT")
-	function frame.placeAsk()
+	-- the foot as tall as what it holds: the legend, or with the mouse the Chat tab's meters alone (the
+	-- other tabs' foot MOUSE_FOOT tall); the transcript down to it, or to the Ask line over it
+	function frame.placeRoom()
 		WC.AfterCombat(function()
-			local mouse = WC.Mouse()
-			local well = WC.Style.FrameLook() == 1
-			local side = well and RIM + GAP or RIM
-			local foot = RIM + FOOT + footRuleH()
-			askWell:SetShown(mouse and (frame.currentTab or 1) == 1)
-			askWell:ClearAllPoints()
-			askWell:SetPoint("BOTTOMLEFT", side, foot)
-			askWell:SetPoint("BOTTOMRIGHT", -side, foot)
-			askLine:SetShown(not well)
+			local mouse, chat = WC.Mouse(), (frame.currentTab or 1) == 1
+			foot:SetHeight(mouse and not chat and MOUSE_FOOT or FOOT)
+			askWell:SetShown(mouse and chat)
 			askLine:Fit()
-			chatWell:ClearAllPoints()
-			chatWell:SetPoint("TOPLEFT", side, -(well and WELL_TOP or RULE_FOOT))
-			chatWell:SetPoint("BOTTOMRIGHT", -side, foot + (mouse and ASK_H + (well and GAP or 0) or 0))
+			chatWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", 0, mouse and ASK_H or 0)
 		end)
 	end
+
 	local requestBox = WC.Module("RequestBox")
 	requestBox:On("INPUT_MODE", function()
 		-- the keyboard given back at once as the mouse goes (a mouse preview ending, Engine.lua),
-		-- whether or not the Ask well's hiding must wait out a fight
+		-- whether or not the Ask line's hiding must wait out a fight
 		if not WC.Mouse() and box and box:HasFocus() then box:ClearFocus() end
-		frame.placeAsk()
+		frame.placeRoom()
 	end)
 	requestBox:On("COMPANION_HEARD", function()
 		for _, each in pairs(editors) do each.paintHint() end
 	end)
-	local column, up, down, lip, chatFloor, lipShades = chatInsides(chatWell, messages)
-	for _, part in ipairs({ column, up, down, lip }) do table.insert(frame.chatParts, part) end
-	frame.placeAsk()
-	-- the chat's parts by the page frame's look: as built its wells' walls, the floors FLOOR inside
-	-- them and the top shadow; in the band's looks no wall and no shadow, the floors to their edges
-	local chatWalls = {}
-	for _, w in ipairs({ chatWell, askWell }) do
-		if w.Bg then chatWalls[#chatWalls + 1] = w.Bg end
-		for _, piece in pairs(w.NineSlice or {}) do
-			if type(piece) == "table" and piece.GetObjectType and piece:GetObjectType() == "Texture" then chatWalls[#chatWalls + 1] = piece end
-		end
-	end
-	-- as built the transcript and its bar stand EDGE inside the well's wall; with no wall, at its edges
-	-- (EDGE of the floor round the turns was a frame of its own round the conversation)
-	function frame.chatLook(well)
-		local edge = well and INSET or 0
-		messages.scroll:ClearAllPoints()
-		messages.scroll:SetPoint("TOPLEFT", chatWell, "TOPLEFT", edge, -edge)
-		messages.scroll:SetPoint("BOTTOMRIGHT", chatWell, "BOTTOMRIGHT", -edge, edge)
-		column:ClearAllPoints()
-		column:SetPoint("TOPRIGHT", -edge, -9)
-		column:SetPoint("BOTTOMRIGHT", -edge, 12)
-		for _, t in ipairs(chatWalls) do t:SetShown(well) end
-		for _, t in ipairs(lipShades) do t:SetShown(well) end
-		local inside = well and FLOOR or 0
-		for _, f in ipairs({ chatFloor, askFloor }) do
-			f:ClearAllPoints()
-			f:SetPoint("TOPLEFT", inside, -inside)
-			f:SetPoint("BOTTOMRIGHT", -inside, inside)
-		end
-		frame.placeAsk()
-	end
+	local column, up, down = chatInsides(chatWell, messages)
+	for _, part in ipairs({ column, up, down }) do table.insert(frame.chatParts, part) end
+	frame.placeRoom()
+
 	-- the d-pad scrolls the chat (WindowKeys.lua): the arrows are the mouse's
 	WC.MarkIgnored(up)
 	WC.MarkIgnored(down)
 	-- the conversations in the band (ConvList.lua)
 	WC.Companion.ConvList(frame, well)
 
-	-- each message's own panel (Jobs.lua) docks at the bottom of the chat well
+	-- each message's own panel (Jobs.lua) docks at the bottom of the chat
 	frame.chatWell = chatWell
 
-	-- The page frame's look, a trial the player picks from (WC.Style.FRAME_LOOKS, docs/looks.md
-	-- 2026-12-09), on Settings' row below. 1 the page well as built: a well GAP inside the rim and under
-	-- the band's rule, its carved wall, its stone, its top shadow, each page PAGE_X, PAGE_Y inside it.
-	-- 2 no well (the player: "the footer to be the smooth we use for the header"; then "skip running
-	-- flat along the sides, just have the gold border directly; and at the footer, have the gold bar we
-	-- use below the header above it"): the page's panels run from the header's rule to the rim's gold
-	-- border on both sides, and down to a foot that is the header turned over: the header's gold rule
-	-- (Frame-TopEdge's rule rows, FOOT_RULE) along its top, the header band's own slate (its flat rows,
-	-- BAND_SLATE) under it holding the legend. Each page that room, its grounds reaching no further
-	-- (Style.Bleed; Style.PanelReach for a page whose panels stop short of its top), never clipped
-	-- (SetClipsChildren on this well hid every page in it: docs/game-code-rules.md). 3 that, the panels
-	-- flat: no shadows, rims or casts (Style.SetFrameLook).
-	local look = 1
-	local BAND_SLATE = { 0.25, 0.75, 14 / TOP, 26 / TOP } -- the band's middle, clear of the rim's and the rule's shadows
-	local RULE_H = RULE_FOOT - BAND
-	local FOOT_RULE = { 0.25, 0.75, BAND / TOP, RULE_FOOT / TOP }
-	local ring = {}
-	local function header(coords)
-		local t = frame:CreateTexture(nil, "BORDER")
-		t:SetTexture(ART:format("Frame", "TopEdge"))
-		t:SetTexCoord(unpack(coords))
-		t:Hide()
-		ring[#ring + 1] = t
-		return t
-	end
-	-- on the window's body, under every frame in it (the legend's too)
-	local foot = header(BAND_SLATE)
-	foot:SetPoint("BOTTOMLEFT", RIM, RIM)
-	foot:SetPoint("BOTTOMRIGHT", -RIM, RIM)
-	local footRule = header(FOOT_RULE)
-	footRule:SetPoint("BOTTOMLEFT", foot, "TOPLEFT")
-	footRule:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT")
-	footRule:SetHeight(RULE_H)
-	-- the foot's depth, two candidates (the player: "the bottom has no depth compared to the top even
-	-- though that's the only difference"; a shadow there is not it). Lit from above, a sunk floor shows
-	-- the rim's shadow under its top edge (the header rule's, SHADOW_H tall) and at its foot the lower
-	-- wall, which faces the light, lit: Band, lit lip lays that light over the content's foot, as tall as
-	-- the top's shadow, brightest on the foot's rule and gone at its top. Band, raised foot lights the
-	-- foot instead, as a lip standing up into the light: its slate brightest under its rule, falling
-	-- off as far; Band, raised foot, no rule the same with no rule over the foot, its light the edge
-	-- (footRuleH), the content down to the foot. Light added (ADD), no art.
-	local SHADOW_H, LIT = TOP - RULE_FOOT, 0.18
-	local lipFrame = CreateFrame("Frame", nil, frame) -- over the content (the pages' and the chat's)
-	lipFrame:SetPoint("BOTTOMLEFT", footRule, "TOPLEFT")
-	lipFrame:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT")
-	lipFrame:SetHeight(SHADOW_H)
-	local lipLight = lipFrame:CreateTexture(nil, "OVERLAY")
-	lipLight:SetAllPoints()
-	lipLight:SetColorTexture(1, 1, 1, 1)
-	lipLight:SetBlendMode("ADD")
-	lipLight:SetGradient("VERTICAL", CreateColor(1, 1, 1, LIT), CreateColor(1, 1, 1, 0))
-	local footLight = frame:CreateTexture(nil, "ARTWORK")
-	footLight:SetPoint("TOPLEFT", foot, "TOPLEFT")
-	footLight:SetPoint("TOPRIGHT", foot, "TOPRIGHT")
-	footLight:SetHeight(SHADOW_H)
-	footLight:SetColorTexture(1, 1, 1, 1)
-	footLight:SetBlendMode("ADD")
-	footLight:SetGradient("VERTICAL", CreateColor(1, 1, 1, 0), CreateColor(1, 1, 1, LIT))
-	-- Band, old foot (the player: the legend strip as it was "was better than any footer tried since"):
-	-- no band under the page, the window's body (the darker textured slate) the foot as As now has it,
-	-- and over the content's foot the edge a well's foot had there, its wall's bottom edge (Inset-*)
-	local oldEdge = lipFrame:CreateTexture(nil, "OVERLAY")
-	oldEdge:SetTexture(ART:format("Inset", "BottomEdge"))
-	oldEdge:SetPoint("BOTTOMLEFT", foot, "TOPLEFT")
-	oldEdge:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT")
-	oldEdge:SetHeight(INSET)
-	-- Even (the player: the raised foot "makes the header look sunken by comparison"; header and foot at
-	-- one depth, their gold rules what marks each band from the content; "Band, flat is almost there"):
-	-- Band, flat with no cue at either rule, the header's own shadow under its rule (its art's rows under
-	-- RULE_FOOT) cut off (evenTop); Even, mirrored the same cue at both rules into the content, the
-	-- sunk wells' shadow (ShadowOverlay, SHADE tall, Style.Well's strength) under the header's rule and,
-	-- turned over, over the foot's; Even, mirrored, short the header art's own shadow rows under its rule
-	-- and turned over over the foot's. Both over the content (lipFrame), the same strength and height.
-	local SHADE, SHADE_A = 12, 0.7
-	local function shadeAt(art, coords, h, a)
-		local head, below = lipFrame:CreateTexture(nil, "OVERLAY"), lipFrame:CreateTexture(nil, "OVERLAY")
-		head:SetPoint("TOPLEFT", frame, "TOPLEFT", RIM, -RULE_FOOT)
-		head:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -RIM, -RULE_FOOT)
-		below:SetPoint("BOTTOMLEFT", footRule, "TOPLEFT")
-		below:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT")
-		for i, t in ipairs({ head, below }) do
-			t:SetTexture(art[i])
-			if coords then t:SetTexCoord(unpack(coords[i])) end
-			t:SetHeight(h)
-			t:SetAlpha(a)
-			t:Hide()
-		end
-		return { head, below }
-	end
-	local mirrored = shadeAt({ [[Interface\Common\ShadowOverlay-Top]], [[Interface\Common\ShadowOverlay-Bottom]] }, nil, SHADE, SHADE_A)
-	local edgeArt = ART:format("Frame", "TopEdge")
-	local short = shadeAt({ edgeArt, edgeArt }, { { 0.25, 0.75, RULE_FOOT / TOP, 1 }, { 0.25, 0.75, 1, RULE_FOOT / TOP } }, TOP - RULE_FOOT, 1)
-	-- the frame's top pieces down to the rule's foot (no shadow under it) or whole
-	local function evenTop(cut)
-		local slice = frame.NineSlice
-		if not (slice and slice.TopLeftCorner and slice.TopRightCorner and slice.TopEdge) then return end
-		local h = cut and RULE_FOOT or TOP
-		for _, t in ipairs({ slice.TopLeftCorner, slice.TopRightCorner, slice.TopEdge }) do t:SetTexCoord(0, 1, 0, h / TOP) end
-		slice.TopLeftCorner:SetHeight(h)
-		slice.TopRightCorner:SetHeight(h)
-	end
-
-	-- the page well, where the chat's is, for the other tabs; its foot down to the rim's gap with the
-	-- mouse, which has no legend under it (the Chat tab keeps the strip: its meters stand there)
-	local pageWell = inset(frame)
-	pageWell:Hide()
+	-- The page's room, where the chat is, for the other tabs: from the header's rule to the foot's,
+	-- border to border. Each page is the room (never clipped: SetClipsChildren here hid every page,
+	-- docs/game-code-rules.md), so its panels' own padding is every margin.
+	local room = CreateFrame("Frame", nil, frame)
+	room:SetPoint("TOPLEFT", RIM, -RULE_FOOT)
+	room:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT")
+	room:Hide()
 	local function place(p)
-		p:SetParent(pageWell)
+		p:SetParent(room)
 		-- a new parent gives its children their levels again
 		p.host.head:SetFrameLevel(over)
 		p:ClearAllPoints()
-		-- as built PAGE_X, PAGE_Y inside the well; in the band's looks the page is the room, its wells
-		-- reaching no further (Style.Bleed), so its panels' own padding is every margin
-		local well = look == 1
-		local x = well and WC.Style.PAGE_X or 0
-		local y = well and WC.Style.PAGE_Y or 0
-		p:SetPoint("TOPLEFT", x, -y)
-		p:SetPoint("BOTTOMRIGHT", -x, y)
+		p:SetAllPoints()
 	end
-	local function placeWell()
-		WC.AfterCombat(function()
-			local well = look == 1
-			local under = WC.Mouse() and GAP or FOOT
-			pageWell:ClearAllPoints()
-			local side = well and RIM + GAP or RIM
-			pageWell:SetPoint("TOPLEFT", side, -(well and WELL_TOP or RULE_FOOT))
-			pageWell:SetPoint("BOTTOMRIGHT", -side, RIM + under + footRuleH())
-			foot:SetHeight(under)
-			for _, p in pairs(pages) do place(p) end
-		end)
+	place(pages[2])
+	-- Each rule's shadow into the room (the player: header and foot at one depth, their gold rules what
+	-- marks each band from the content), the same at both: Blizzard's ShadowOverlay, SHADE tall at
+	-- SHADE_A, under the header's rule and, turned over, over the foot's; over the content (the pages'
+	-- and the chat's), under the pages' vines (WC.Style.OVER_SHADE)
+	local SHADE, SHADE_A = 12, 0.7
+	local shadows = CreateFrame("Frame", nil, frame)
+	shadows:SetAllPoints()
+	shadows:SetFrameLevel(math.max(room:GetFrameLevel(), chatWell:GetFrameLevel()) + 20)
+	local underHead = shadows:CreateTexture(nil, "OVERLAY")
+	underHead:SetTexture([[Interface\Common\ShadowOverlay-Top]])
+	underHead:SetPoint("TOPLEFT", RIM, -RULE_FOOT)
+	underHead:SetPoint("TOPRIGHT", -RIM, -RULE_FOOT)
+	local overFoot = shadows:CreateTexture(nil, "OVERLAY")
+	overFoot:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
+	overFoot:SetPoint("BOTTOMLEFT", footRule, "TOPLEFT")
+	overFoot:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT")
+	for _, t in ipairs({ underHead, overFoot }) do
+		t:SetHeight(SHADE)
+		t:SetAlpha(SHADE_A)
 	end
-	WC.Module("PageWell"):On("INPUT_MODE", placeWell)
-	-- the foot (its rule and slate) on every tab, the Chat tab's too, in the band's looks
-	local function showRing()
-		local name = WC.Style.FRAME_LOOKS[look]
-		for _, t in ipairs(ring) do t:SetShown(look ~= 1 and name ~= "Band, old foot") end
-		footRule:SetShown(footRuleH() > 0)
-		oldEdge:SetShown(name == "Band, old foot")
-		local even = name:find("^Even") ~= nil
-		evenTop(even)
-		for _, t in ipairs(mirrored) do t:SetShown(name == "Even, mirrored") end
-		for _, t in ipairs(short) do t:SetShown(name == "Even, mirrored, short") end
-		lipFrame:SetFrameLevel(math.max(pageWell:GetFrameLevel(), chatWell:GetFrameLevel()) + 20)
-		lipLight:SetShown(WC.Style.FRAME_LOOKS[look] == "Band, lit lip")
-		footLight:SetShown(WC.Style.FRAME_LOOKS[look]:find("^Band, raised foot") ~= nil)
-	end
-	-- One stone over the whole page well, edge to edge inside its border, for
-	-- every tab but Chat: one texture, divided by the pages' dividers (the
-	-- well's own backing peeked out around a smaller card).
-	local stone = pageWell:CreateTexture(nil, "BACKGROUND", nil, 1)
-	WC.Style.Stone(stone, "claude")
-	WC.FadeStacked(stone)
-	stone:SetPoint("TOPLEFT", FLOOR, -FLOOR)
-	stone:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
-	-- the same shadow as the chat well's, on every other tab, from the wall's foot
-	local pageLip = CreateFrame("Frame", nil, pageWell)
-	pageLip:SetPoint("TOPLEFT", INSET, -INSET)
-	pageLip:SetPoint("TOPRIGHT", -INSET, -INSET)
-	pageLip:SetHeight(24)
-	pageLip:SetFrameLevel(pageWell:GetFrameLevel() + 20)
-	-- over a page's raised well (p.raised, its stone, set as the page is
-	-- shown) the window's top shadow is cut
-	function frame.placeLip()
-		local p = pages[frame.currentTab or 1]
-		local raised = p and p.raised
-		pageLip:ClearAllPoints()
-		pageLip:SetPoint("TOPRIGHT", -INSET, -INSET)
-		pageLip:SetHeight(24)
-		if not raised then
-			pageLip:SetPoint("TOPLEFT", INSET, -INSET)
-			return
-		end
-		pageLip:SetPoint("TOPLEFT", raised, "TOPRIGHT", 0, FLOOR - INSET)
-	end
-	local pageShade = pageLip:CreateTexture(nil, "OVERLAY")
-	pageShade:SetTexture([[Interface\Common\ShadowOverlay-Top]])
-	pageShade:SetAllPoints()
-	-- the well's own parts, shown in look 1 alone
-	local wellParts = { pageWell.Bg, stone, pageShade }
-	for _, piece in pairs(pageWell.NineSlice or {}) do
-		if type(piece) == "table" and piece.GetObjectType and piece:GetObjectType() == "Texture" then wellParts[#wellParts + 1] = piece end
-	end
-	local function frameLook(n)
-		WC.Style.SetFrameLook(n)
-		look = WC.Style.FrameLook()
-		WowCompanionAgentDB.frameLook = look
-		for _, t in ipairs(wellParts) do t:SetShown(look == 1) end
-		showRing()
-		placeWell()
-		frame.chatLook(look == 1)
-	end
-	frameLook(WowCompanionAgentDB.frameLook or 1)
-	WC.SettingsPage.Add({ kind = "dropdown", section = "Companion window", order = 20, label = "Page frame",
-		text = "A trial: how each tab sits in the window.",
-		options = function() return WC.Style.FRAME_LOOKS end,
-		get = function() return WC.Style.FRAME_LOOKS[WC.Style.FrameLook()] end,
-		set = function(name)
-			for i, n in ipairs(WC.Style.FRAME_LOOKS) do if n == name then frameLook(i) end end
-		end })
+
 
 	-- The tabs: the idle ones slate plaques behind the window's top rim, apart
 	-- from the chat (its stone is shaded to sit back and scrolls, so no tab
@@ -1109,10 +872,9 @@ local function buildTabs(frame, messages)
 		local chat = id == 1
 		messages.scroll:SetShown(chat)
 		for _, part in ipairs(frame.chatParts or {}) do part:SetShown(chat) end
-		frame.placeAsk()
-		pageWell:SetShown(not chat)
+		frame.placeRoom()
+		room:SetShown(not chat)
 		for i, p in pairs(pages) do p:SetShown(i == id) end
-		frame.placeLip()
 		-- Blizzard's cursor never stays on a button the switch just hid: with a hidden current
 		-- button, any QUEST_LOG_UPDATE focuses the world map, unopened or not (QuestMapFrame.lua's
 		-- full update), a Lua error and the controller's cursor suspended (2026-12-05)
@@ -1157,7 +919,7 @@ local function buildLog()
 	frame:SetFrameStrata("DIALOG")
 	-- every layer of ours over Blizzard's timer bars, which share this strata at levels 1 and 2
 	-- (TimerTracker, a battleground's countdown at the screen's top: measured, ours began at 1 and
-	-- the window's rim is the template's 500, so the bar showed over our wells and under our band,
+	-- the window's rim is the template's 500, so the bar showed over our pages and under our band,
 	-- cut in two; the player, 2026-12-05). Whole, it is under the window where they overlap.
 	frame:SetFrameLevel(LEVEL)
 	-- on screen with its tabs, the chosen one standing this far over the top,
@@ -1166,12 +928,12 @@ local function buildLog()
 	frame:SetClampRectInsets(0, 0, RISE, -FOOT_DEPTH)
 	frame:Hide()
 	WC.Style.NoPortrait(frame)
-	-- our wells take the template's inset's place
+	-- our room takes the template's inset's place
 	if frame.Inset then frame.Inset:Hide() end
 	-- no title: the band says each page's own header
 	if frame.SetTitle then frame:SetTitle("") end
 	-- our border and band over the template's, on the frame's bounds
-	dress(frame, "Frame", RIM, TOP)
+	dress(frame)
 	-- The panel's body: the chat's slate, darker, so the window is one stone
 	-- trimmed in bronze; to the rim's inner edge on every side (the template
 	-- set it 7 in on the left for Blizzard's wider border, which left a strip
@@ -1425,5 +1187,5 @@ function WC.Window.Foot(window, buttons)
 end
 
 WC.Window.buildLog = buildLog
--- the middle of the strip under the wells, for the legend (Jobs.lua)
+-- the middle of the foot's slate, for the legend (Jobs.lua)
 WC.Window.FOOT_MID = RIM + FOOT / 2

@@ -102,14 +102,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		return not WC.Mouse() and not InCombatLockdown() and WC.IsFocused(p)
 	end
 
-	-- the ground: one stone, out by the page's bleed (Style.Bleed)
-	S.PageRock(p)
-	local stone = S.Well(p, "claude", nil, false, { "Top" })
-	S.OnBleed(function(bx, by)
-		stone:ClearAllPoints()
-		stone:SetPoint("TOPLEFT", -bx, by)
-		stone:SetPoint("BOTTOMRIGHT", bx, -by)
-	end)
+	-- the ground: one stone, the page's whole
+	S.Well(p, "claude"):SetAllPoints()
 	local head = p.host.head
 	tool.head = head
 
@@ -134,11 +128,12 @@ function WC.ToolPage(p, home, name, messages, events)
 	local indicators = S.HeadIndicators(head, function() if tool.drawn then tool:Later() end end)
 	tool.crumbs, tool.state, tool.age, tool.back, tool.indicators = crumbs, state, age, back, indicators
 
-	-- the well's first line: a list's views (place.views)
+	-- the page's first line: a list's views (place.views), Style.PANEL_PAD in from the page's edges
+	local WELL_PAD = S.PANEL_PAD
 	local chips = S.Chips(p)
 	tool.chips = chips
-	chips:SetPoint("TOPLEFT")
-	chips:SetPoint("TOPRIGHT")
+	chips:SetPoint("TOPLEFT", WELL_PAD, -WELL_PAD)
+	chips:SetPoint("TOPRIGHT", -WELL_PAD, -WELL_PAD)
 	chips:Hide()
 	-- a read's bar stands in the header band, left of the state (gold), in place of the age it renews
 	-- (the player, 2026-12-08: the gold stays shown),
@@ -248,7 +243,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	-- the picture column: an optional chart on top, then lines
 	tool.chart = WC.Chart(detail)
 	tool.chart:SetPoint("TOPLEFT", 0, 0)
-	tool.chart:SetPoint("TOPRIGHT", -6, 0)
+	tool.chart:SetPoint("TOPRIGHT")
 	tool.chart:Hide()
 	local pool = {} -- the picture column's lines
 	function tool:ShowChart(on) self.chart:SetShown(on and true or false) end
@@ -310,7 +305,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			itemMore:Hide()
 			return
 		end
-		local width = self.detailWidth - 6
+		local width = self.detailWidth
 		itemArea:ClearAllPoints()
 		itemArea:SetPoint("TOPLEFT", detail, "TOPLEFT", 0, y)
 		itemArea:SetSize(width, high)
@@ -348,10 +343,10 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 		local high
 		if self.itemLines then
-			local whole = S.TipHeight(self.itemLines, self.detailWidth - 6)
+			local whole = S.TipHeight(self.itemLines, self.detailWidth)
 			local gap = (#list > 0 or charted) and ITEM_GAP or 0
 			high = math.min(whole, spare - gap)
-			if high < S.TipLeast(self.itemLines, self.detailWidth - 6) then
+			if high < S.TipLeast(self.itemLines, self.detailWidth) then
 				high = nil
 			else
 				foot, spare = foot - gap, spare - gap - high
@@ -367,7 +362,7 @@ function WC.ToolPage(p, home, name, messages, events)
 	function layLines(self, list)
 		local parent, x0 = detail, 0
 		-- the lines hang from the pane's edges (its chart's)
-		local width = tool.detailWidth - 6
+		local width = tool.detailWidth
 		local y = self.linesTop or (self.chart:IsShown() and -(self.chart:GetHeight() + 12) or 0)
 		local block = width
 		-- a ladder's columns: the widest price, the widest count
@@ -851,7 +846,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		local at = formList:Pick(fields, self.formKey, function(i) return not noStop(fields[i]) end)
 		self.formKey, self.formAt = at and fields[at].key, at
 		if not at then self.formFocus = nil end
-		local width = math.max(1, self.detailWidth - 6)
+		local width = math.max(1, self.detailWidth)
 		formContent:SetWidth(width)
 		formList.at, formList.h = formScroll:GetVerticalScroll(), body:GetHeight()
 		formList:Lay(fields, 0, 0, nil, true, function(row, it, i)
@@ -1195,22 +1190,24 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 	tool.Prompts = prompts
 
-	-- the body's columns, by the place's layout
+	-- the body's columns, by the place's layout: the body Style.PANEL_PAD in from the page's edges
+	-- (top under the views), the rows, the vine PANEL_PAD past them, the pane PANEL_PAD past the vine
 	local function layoutBody(full, top)
 		body:ClearAllPoints()
-		body:SetPoint("TOPLEFT", 0, -top)
-		body:SetPoint("BOTTOMRIGHT")
-		-- widths from the page's own (the body spans it), never a frame's anchors resolved later
-		local w = p:GetWidth()
+		body:SetPoint("TOPLEFT", WELL_PAD, -(WELL_PAD + top))
+		body:SetPoint("BOTTOMRIGHT", -WELL_PAD, WELL_PAD)
+		-- widths from the page's own, never a frame's anchors resolved later
+		local w = p:GetWidth() - 2 * WELL_PAD
 		local split = full and w or math.floor(w * SPLIT)
-		tool.detailWidth = full and 0 or (w - split - 24)
+		local vine = divider:GetWidth()
+		tool.detailWidth = full and 0 or (w - split - 2 * WELL_PAD - vine)
 		rows:SetWidth(math.max(1, split))
 		divider:ClearAllPoints()
-		divider:SetPoint("TOP", body, "TOPLEFT", split + 8, 4)
-		divider:SetPoint("BOTTOM", body, "BOTTOMLEFT", split + 8, -4)
+		divider:SetPoint("TOP", body, "TOPLEFT", split + WELL_PAD + vine / 2, 4)
+		divider:SetPoint("BOTTOM", body, "BOTTOMLEFT", split + WELL_PAD + vine / 2, -4)
 		divider:SetShown(not full)
 		detail:ClearAllPoints()
-		detail:SetPoint("TOPLEFT", body, "TOPLEFT", split + 24, 0)
+		detail:SetPoint("TOPLEFT", body, "TOPLEFT", split + 2 * WELL_PAD + vine, 0)
 		detail:SetPoint("BOTTOMRIGHT")
 		detail:SetShown(not full)
 	end
@@ -1263,10 +1260,10 @@ function WC.ToolPage(p, home, name, messages, events)
 		local views = place.views and place.views(self)
 		chips:SetShown(views ~= nil)
 		if views then
-			top = top + chips:Set(views.chips, views.chosen, function(key) tool:View(key) end, views.reversed) + 4
+			top = top + chips:Set(views.chips, views.chosen, function(key) tool:View(key) end, views.reversed) + WELL_PAD
 		end
 
-		layoutBody(full, top + 6)
+		layoutBody(full, top)
 		content:SetWidth(math.max(1, rows:GetWidth() - (barWell:IsShown() and WC.ScrollBar.ROOM or 0)))
 		-- the rows as given: a draw's work is what it shows, never a walk of a long list's rows (typing over
 		-- a whole read's 7,000 matches walked them twice a letter: 8.7 to 10.2 ms, 2026-12-09)

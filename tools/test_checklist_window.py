@@ -394,7 +394,8 @@ local function chipsFit(where)
 	end
 	if shownChips ~= #UI.model.chips then problem("%s: %d of %d chips shown", where, shownChips, #UI.model.chips) end
 	local body = UI.body.pts and UI.body.pts.TOPLEFT
-	if not (body and body[2] == -(UI.chipBar:GetHeight() + 2)) then
+	-- the chips Style.PANEL_PAD under the page's top, the body as far under them
+	if not (body and body[2] == -(UI.chipBar:GetHeight() + 2 * WC.Style.PANEL_PAD)) then
 		problem("%s: the body at %s under chips %d tall", where, tostring(body and body[2]), UI.chipBar:GetHeight())
 	end
 	return UI.chipBar:GetHeight()
@@ -2508,32 +2509,23 @@ do
 		if all:find("Open", 1, true) then problem("the preview sends to Open in words: %s", all) end
 	end
 	UI.preview:SetSize(pw, ph)
-	-- In every look of the page frame each column's content stands as far from the column's outer edge
-	-- as from the divider (the player, 2026-12-09: the well's wall made up the outer margins; with it
-	-- gone the left column's content stood further from the border than from the divider): the list
-	-- column's rows and the preview each as far in from both their sides, counting what the page's
-	-- bleed (Style.Bleed) lays beyond its edge; the panels at the page's top in the band's looks
+	-- Each column's content stands Style.PANEL_PAD in from every edge of its well, at the window's
+	-- border as at the divider, at its top as at its foot (the player, 2026-12-10: Home's list stood
+	-- further from its right edge than its left)
 	local function pt(f, point) for _, q in ipairs(f.pts and { f.pts[point] } or {}) do return q[1], q[2] end end
-	for n = 1, #WC.Style.FRAME_LOOKS do
-		WC.Style.SetFrameLook(n)
-		UI.lay()
-		local bx = WC.Style.Bleed()
-		local W, LW = UI.shift:GetWidth(), UI.content:GetWidth() + 8
-		local sl = pt(UI.scroll, "TOPLEFT")
-		local dl = pt(UI.dark, "TOPLEFT")
-		local outer, inner = sl - dl, 4
-		local pl = pt(UI.preview, "TOPLEFT")
-		local pr = pt(UI.preview, "BOTTOMRIGHT")
-		local lr = pt(UI.light, "BOTTOMRIGHT")
-		local previewLeft, previewRight = pl - (LW + WC.Style.SEAM), lr - pr
-		local name = WC.Style.FRAME_LOOKS[n]
-		if n > 1 and (outer ~= inner or previewLeft ~= previewRight) then
-			problem("%s: the list's content %d from the border, %d from the divider; the preview %d and %d from its sides", name, outer, inner, previewLeft, previewRight)
-		end
-		if n == 1 and (outer ~= 4 + bx or previewRight ~= 4 + bx) then problem("As now: the columns' margins moved (%d, %d)", outer, previewRight) end
-	end
-	WC.Style.SetFrameLook(1)
+	local P = WC.Style.PANEL_PAD
 	UI.lay()
+	local LW = pt(UI.dark, "BOTTOMRIGHT")
+	local sl, st = pt(UI.scroll, "TOPLEFT")
+	local sr, sb = pt(UI.scroll, "BOTTOMRIGHT")
+	if sl ~= P or st ~= -P or LW - sr ~= P or sb ~= P or UI.content:GetWidth() ~= LW - 2 * P then
+		problem("the list's content in from its well's sides %s and %s, its top and foot %s and %s", sl, LW - sr, -st, sb)
+	end
+	local pl, ptop = pt(UI.preview, "TOPLEFT")
+	local pr, pb = pt(UI.preview, "BOTTOMRIGHT")
+	if pl - (LW + WC.Style.SEAM) ~= P or pr ~= -P or pb ~= P or ptop > -P then
+		problem("the preview in from its well's sides %s and %s, its top and foot %s and %s", pl - (LW + WC.Style.SEAM), -pr, -ptop, pb)
+	end
 	while C.BookNav:Depth() > 1 do UI.pop() end
 end
 -- our own flight map read: the master's page says where it flies (the master there, else the point by
