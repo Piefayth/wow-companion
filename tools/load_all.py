@@ -567,6 +567,23 @@ if WC.Companion and WC.Companion.AddTab then
 	WC.Companion.Opens("devcheck", function() end)
 end
 local function sorted(t) table.sort(t) return table.concat(t, " ") end
+-- the Companion window (what it draws is asked tab by tab), and whether f is in it
+function WINDOW() return WC.Companion and WC.Companion.built and WC.Companion.built() end
+-- f and every frame it is in shown (the frames' own flags, whatever a stand-in's IsVisible answers)
+function SHOWN(f)
+	while f do
+		if not rawget(f, "shown") then return false end
+		f = rawget(f, "parent")
+	end
+	return true
+end
+function INSIDE(f, w)
+	while w and f do
+		if f == w then return true end
+		f = rawget(f, "parent")
+	end
+	return false
+end
 -- a short fingerprint of a long text
 function DEVCHECK_HASH(text)
 	local a, b = 0, 0
@@ -582,7 +599,7 @@ function DEVCHECK_SIG()
 	for _, set in pairs(EVENTS) do for f in pairs(set) do if f.scripts.OnEvent then n = n + 1 end end end
 	s[#s + 1] = "events " .. n
 	n = 0
-	for f in pairs(UPDATERS) do if f.scripts.OnUpdate then n = n + 1 end end
+	for f in pairs(UPDATERS) do if f.scripts.OnUpdate and SHOWN(f) then n = n + 1 end end
 	s[#s + 1] = "updates " .. n
 	s[#s + 1] = "hooks " .. #HOOKS .. " " .. HOOKED
 	DEVCHECK_BUS = 0
@@ -690,7 +707,7 @@ def again(lua, addons, names, tick, only):
             # on (a module enables on the next frame)
             right = sig()
             shown, where = lua.eval("""(function() local n, at = 0, {}
-                for _, f in ipairs(FRAMES) do if f.born == BORN and f.kind ~= "Font" and #(rawget(f, "points") or {}) > 0 and f:IsVisible() then
+                for _, f in ipairs(FRAMES) do if f.born == BORN and f.kind ~= "Font" and #(rawget(f, "points") or {}) > 0 and SHOWN(f) and not INSIDE(f, WINDOW()) then
                     n = n + 1
                     local l = tostring(rawget(f, "label") or rawget(f, "kind"))
                     if not at[l] then at[l] = true at[#at + 1] = l end

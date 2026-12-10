@@ -32,7 +32,13 @@
 local Page = {}
 WC.SettingsPage = Page
 
-local rows = {}    -- every row added: { row = the caller's table, frame = once made }
+-- Kept across this file's second run (WC.Kept): the rows every file added, its own window and Blizzard's
+-- AddOns entry. The page itself is built anew by the run, every row's frame made again on it (below),
+-- and the page a run before built is hidden for good, the new one shown in its place.
+local K = WC.Kept("SettingsPage")
+K.rows = K.rows or {} -- every row added: { row = the caller's table, frame = once made }
+for _, e in ipairs(K.rows) do e.frame, e.failed = nil, nil end
+local rows = K.rows
 local refreshers = {} -- one per made row whose shown value can change
 local facts = {}      -- one per made fact row: its name and value read again
 local headers = {} -- section name -> its name in the names well
@@ -195,8 +201,10 @@ joins:SetPoint("BOTTOM", down, 0, WC.Style.COVER_CUT)
 -- of its name. While the cursor or the mouse is on it, its control lights
 -- (r.OnRowLit, set by each kind; Rows.lua): no shade of its own. The control
 -- inside is out of the cycle, as in Blizzard's Settings.
+local making -- the row frame being made now: hidden when its making fails (makeRows)
 local function settingRow(row, step, prompt)
 	local r = CreateFrame("Button", nil, content)
+	making = r
 	r:SetPoint("RIGHT", content, "RIGHT", -WC.ScrollBar.ROOM, 0)
 	r:SetHeight(ROW_H)
 	local fs = r:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
@@ -606,12 +614,18 @@ local function fading()
 	fade:SetShown(scroll:GetVerticalScroll() < content:GetHeight() - scroll:GetHeight() - 1)
 end
 scroll:HookScript("OnVerticalScroll", fading)
+-- (a row whose making failed is said once, its half-made frame hidden, and not made again)
 local function makeRows()
 	for _, e in ipairs(rows) do
-		if not e.frame then
+		if not e.frame and not e.failed then
+			making = nil
 			local ok, made = pcall(KINDS[e.row.kind] or button, e.row)
 			if ok then e.frame = made
-			else geterrorhandler()(("settings row %s: %s"):format(tostring(e.row.label), tostring(made))) end
+			else
+				e.failed = true
+				if making then making:Hide() end
+				geterrorhandler()(("settings row %s: %s"):format(tostring(e.row.label), tostring(made)))
+			end
 		end
 	end
 end
@@ -698,12 +712,13 @@ function Page.Add(row)
 			if fn then row[verb] = function(...) if not row.off() then return fn(...) end end end
 		end
 	end
-	-- a row added again (its section and name: its file run again, wow-companion dev-load) is the
-	-- same row, made anew from the new table; the old one's frame hidden for good
+	-- a row added again (its section and its key, else its name: its file run again, wow-companion
+	-- dev-load) is the same row, made anew from the new table; the old one's frame hidden for good.
+	-- A row whose name is a function gives a key.
 	for _, e in ipairs(rows) do
-		if e.row.section == row.section and e.row.label == row.label then
+		if e.row.section == row.section and (e.row.key or e.row.label) == (row.key or row.label) then
 			if e.frame then e.frame:Hide() end
-			e.row, e.frame = row, nil
+			e.row, e.frame, e.failed = row, nil, nil
 			if page:IsShown() then layout() end
 			return
 		end
@@ -730,7 +745,6 @@ end
 
 -- Its own window, a UI panel the controller's focus cycle reaches, in
 -- Blizzard's panel art.
-local window
 local function buildWindow()
 	local made, f = pcall(CreateFrame, "Frame", "WowCompanionSettings", UIParent, "ButtonFrameTemplate")
 	if not made or not f then f = CreateFrame("Frame", "WowCompanionSettings", UIParent) end
@@ -759,21 +773,23 @@ end
 
 -- open: open it, never close it (Blizzard's AddOns entry)
 function Page.Toggle(open)
-	if window and WC.PanelShown(window) then
-		if not open then WC.HidePanel(window) end
+	if K.window and WC.PanelShown(K.window) then
+		if not open then WC.HidePanel(K.window) end
 		return
 	end
-	window = window or buildWindow()
-	Page.ShowIn(window.well)
-	WC.ShowPanel(window)
+	K.window = K.window or buildWindow()
+	Page.ShowIn(K.window.well)
+	WC.ShowPanel(K.window)
 end
 
 -- Blizzard's Settings, AddOns: one category with one button that opens the
 -- page. Registered through Blizzard's addon API; nothing of theirs is opened
 -- or changed by our code.
-local login = CreateFrame("Frame")
-login:RegisterEvent("PLAYER_LOGIN")
-login:SetScript("OnEvent", function()
+if not K.login then
+	K.login = CreateFrame("Frame")
+	K.login:RegisterEvent("PLAYER_LOGIN")
+end
+K.login:SetScript("OnEvent", function()
 	if not (Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory) then return end
 	local canvas = CreateFrame("Frame")
 	local made, open = pcall(CreateFrame, "Button", nil, canvas, "UIPanelButtonTemplate")
@@ -788,3 +804,10 @@ login:SetScript("OnEvent", function()
 	end)
 end)
 
+-- the page a run before this one built: hidden for good, this one shown where it was
+if K.page and K.page ~= page and K.page:IsShown() then
+	local holder = K.page:GetParent()
+	K.page:Hide()
+	Page.ShowIn(holder)
+end
+K.page = page
