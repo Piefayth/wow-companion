@@ -240,8 +240,10 @@ end
 -- fields (and metatable), and the new one, which the file's own functions hold, reads and writes
 -- through to it; so whatever took the old (`local S = WC.Style`) sees the new code. A function another
 -- file took into a local at its load stays the old one. Refused in a fight or a restriction of the
--- game's (WC.Held), and run never past its due (the PC stopped waiting). Answered on the strip under
--- its key: "LOADED <files>", then each error the run raised; or "BUSY <why>".
+-- game's (WC.Held), and run never past its due (the PC stopped waiting); a file of an addon the game
+-- has not loaded is skipped. Answered on the strip under its key: "LOADED <files run>", then a line
+-- for each file skipped ("SKIPPED <file>: why") and each error the run raised ("x<count> <error>",
+-- as the game's error window counts them); or "BUSY <why>".
 local PRIVATE = setmetatable({}, {
 	__index = function() error("this file reads its addon's private table, which the game hands only to the addon's own load", 2) end,
 	__newindex = function() error("this file writes its addon's private table, which the game hands only to the addon's own load", 2) end,
@@ -281,23 +283,28 @@ local function devLoad(inbox)
 	local out, ran = {}, {}
 	for _, file in ipairs(type(inbox.files) == "table" and inbox.files or {}) do
 		local path = tostring(file.path)
-		local fn, err = loadstring(tostring(file.text), "@Interface\AddOns\\" .. (path:gsub("/", "\\")))
-		if fn then
-			local globals, ours = tablesIn(_G), tablesIn(WC)
-			local ok, raised = pcall(fn, path:match("^[^/]+"), PRIVATE)
-			keepTables(_G, globals)
-			keepTables(WC, ours)
-			err = not ok and raised or nil
+		local addon = path:match("^[^/]+")
+		if not C_AddOns.IsAddOnLoaded(addon) then
+			out[#out + 1] = ("SKIPPED %s: %s is not loaded (never run half an addon)"):format(path, addon)
+		else
+			local fn, err = loadstring(tostring(file.text), "@Interface\\AddOns\\" .. (path:gsub("/", "\\")))
+			if fn then
+				local globals, ours = tablesIn(_G), tablesIn(WC)
+				local ok, raised = pcall(fn, addon, PRIVATE)
+				keepTables(_G, globals)
+				keepTables(WC, ours)
+				err = not ok and raised or nil
+			end
+			ran[#ran + 1] = path
+			if err then out[#out + 1] = "x1 " .. tostring(err):sub(1, 600) end
 		end
-		ran[#ran + 1] = path
-		if err then out[#out + 1] = "x1 " .. tostring(err):sub(1, 600) end
 	end
 	for i = from + 1, errors and #errors or 0 do
 		out[#out + 1] = ("x%s %s"):format(tostring(errors[i].count), tostring(errors[i].message):sub(1, 600))
 	end
 	table.insert(out, 1, "LOADED " .. table.concat(ran, " "))
 	answer(table.concat(out, "\n"))
-	return ("dev_load: %d file(s), %d error(s)"):format(#ran, #out - 1)
+	return ("dev_load: %d file(s) run"):format(#ran)
 end
 -- <<< dev_load
 

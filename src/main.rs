@@ -26,6 +26,7 @@ mod savedvars;
 mod session;
 mod audit;
 mod strip;
+mod dev_load;
 #[cfg(windows)]
 mod duplication;
 #[cfg(windows)]

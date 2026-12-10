@@ -126,7 +126,7 @@ pub(crate) fn companion_addons(suite: &Path, agents: bool) -> io::Result<Vec<Str
     let mut wanted: Vec<String> = Vec::new();
     for entry in fs::read_dir(suite)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
-        let group = toc_values(suite, &name, "Group").iter().any(|group| group == ADDON);
+        let group = addon_toc_values(suite, &name, "Group").iter().any(|group| group == ADDON);
         if group && (agents || !needs_agent(suite, &name)) {
             wanted.push(name);
         }
@@ -148,8 +148,12 @@ pub(crate) fn companion_addons(suite: &Path, agents: bool) -> io::Result<Vec<Str
 }
 
 /// The comma-separated values of a `## <field>:` line in the addon's .toc.
-fn toc_values(suite: &Path, name: &str, field: &str) -> Vec<String> {
-    let toc = fs::read_to_string(suite.join(name).join(format!("{name}.toc"))).unwrap_or_default();
+fn addon_toc_values(suite: &Path, name: &str, field: &str) -> Vec<String> {
+    toc_values(&fs::read_to_string(suite.join(name).join(format!("{name}.toc"))).unwrap_or_default(), field)
+}
+
+/// The comma-separated values of a `## <field>:` line in a .toc's text.
+pub(crate) fn toc_values(toc: &str, field: &str) -> Vec<String> {
     let prefix = format!("## {field}:");
     toc.lines()
         .filter_map(|line| line.strip_prefix(prefix.as_str()))
@@ -162,8 +166,8 @@ fn toc_values(suite: &Path, name: &str, field: &str) -> Vec<String> {
 
 /// The addons `name` cannot load without.
 fn requires(suite: &Path, name: &str) -> Vec<String> {
-    let mut deps = toc_values(suite, name, "Dependencies");
-    deps.extend(toc_values(suite, name, "RequiredDeps"));
+    let mut deps = addon_toc_values(suite, name, "Dependencies");
+    deps.extend(addon_toc_values(suite, name, "RequiredDeps"));
     deps
 }
 
