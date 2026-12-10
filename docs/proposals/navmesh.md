@@ -33,7 +33,8 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 - `pack.py <map>`: the data addons, one string an ADT (its header says the bytes): the edges whose neighbour (mesh.py's
   nei) is not the shared-vertex rule's (the weld's joins, and Recast's few others: `Walk.lua` applies the rule and then
   those rows, so its adjacency is mesh.py's by construction), each polygon's region, the seams from that side with
-  their crossing points' labels, and the drops into other ADTs grouped with their landing polygons' labels.
+  their crossing points' backward and forward labels, the drops into other ADTs grouped with their landing polygons'
+  backward and forward labels, and each ADT's incoming cross-ADT landing polygons with their forward labels.
 
 ### Settings
 
@@ -62,7 +63,7 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 | OFF | 3 yd | Walk.lua | a place off the mesh joins its nearest polygon within this |
 | MOVED, ROUNDS | 1e-4 yd, 4 | Walk.lua | the shore slide stops when nothing moves, or after 4 rounds |
 | golden section | 40 steps | Walk.lua | the shore crossing's minimum, to 4e-9 of the portal |
-| MARKS (K) | 16 landmarks | pack.py | measured on walk 15 (the Barrens, 1,671 s; 2026-12-10): K 4: 1,195,328 points expanded, 78.7 s CPU; K 8: 1,152,551, 77.9 s; K 16: 497,791, 38.4 s (today's grid 39.2 s). Bytes: Kalimdor 55.7 MB, the Eastern Kingdoms 44.7 MB with K 16, under today's 58.5 and 45.6 |
+| MARKS (K) | 8 two-direction landmarks (16 `uint16`/node: 8 backward + 8 forward) | pack.py, bound.py | measured on the 41 walks (2026-12-10): Goldberg & Harrelson's `avoid` (SODA 2005 §4.3) 8x2 matches 16x1's byte budget while cutting walk 15 from 497,791 expanded to 282,501 (`10.4 s` CPU vs `17.9 s` with 16x1 on the fast loop, `38.4 s` in round 5) and total 41-walk CPU to `31.5 s` fresh / `30.3 s` one-state (vs `77.9 s` round 5, `63.1 s` today's grid). Bytes: Kalimdor `53.3 MB` (58 addons), Eastern Kingdoms `43.0 MB` (47 addons), under today's `58.5` and `45.6 MB` |
 | STALE | 8 yd | Arrow.lua | off the corridor, the last point held while the player stays this near where it was taken |
 | EDGE | 2 yd (4 and 8 off the mesh) | Arrow.lua | the bearing takes over this near the mapped edge (the old maps' 2, 4 and 8 samples) |
 
@@ -84,47 +85,94 @@ An ADT's string (pack.py's docstring says the bytes): vertices in Morton order (
 begun at its least vertex and ordered by them, a component index a polygon, a region a polygon, the drops landing in
 the ADT, then those landing in another (takeoff polygon, edge, piece, the landing cell's offset, the landing polygon),
 the edges joined otherwise than the shared-vertex rule, the seams over its borders as this side sees them (border,
-polygon, edge, the overlap's columns, the polygon across) with each crossing point's K labels, and the groups of its
-drops into other ADTs (takeoff polygon and edge, the landing ADT and polygon, the arc's yards) with their landing
-polygons' K labels. The map's part holds K (`marks`). Same addon names as the old maps; a part at most 1 MB
-(pack.py's FILE: its load cannot be cut and is held under a frame's 8 ms slice, measured 2026-12-10); the number of
-part folders is what `pack.py` prints.
+polygon, edge, the overlap's columns, the polygon across) with each crossing point's `2K` labels (`K` backward
+`d(u, L)`, `K` forward `d(L, u)`), the groups of its drops into other ADTs (takeoff polygon and edge, the landing ADT
+and polygon, the arc's yards) with their landing polygons' `2K` labels, and the ADT's distinct incoming cross-ADT
+landing polygons (`inlands`) with their `K` forward labels `d(L, q)`. The map's part holds `K` (`marks`). Same addon
+names as the old maps; a part at most 1 MB (pack.py's FILE: its load cannot be cut and is held under a frame's 8 ms
+slice, measured 2026-12-10); the number of part folders is what `pack.py` prints.
 
 ## In game (`addon/WowCompanion_Travel/Walk.lua`)
 
 - **Reading an ADT**: inflated, then read where its bytes lie as much as it can be (Detour's tiles are used in place,
   with no decoding: `dtNavMesh::addTile`); decoded in slices of DECODE items between askings of more(): vertices,
-  polygons, each vertex's edges (the shared-vertex rule's lists), each polygon's run of drops, the seams and their
-  labels, each region's exits. A polygon's neighbours and its drops' points are worked out when a search first expands
-  it; the locate grid (32 x 32 buckets of polygons by box) when a place is first located on the ADT. The seams are
-  packed on both sides, so the ADT beyond is read only when the search reaches it.
+  polygons (with `pv` zero-padded to `NVP` so triangles stay 100% dense in Lua 5.1's array part), each vertex's edges
+  built forward into dense 1-based `out`/`nxt` arrays (the shared-vertex rule's lists), each polygon's run of drops,
+  the seams, drop groups, incoming cross-ADT landing polygons, landmark-major dense label arrays (`slab`, `sflab`,
+  `glab`, `gflab`, `ilab`), and each region's exits. Hash-inserting decode stages (`joins`, `drops`, `seams`, `groups`,
+  `exits`) cap new keys per slice so Lua 5.1's incremental collector never pauses a frame. A polygon's neighbours and
+  its drops' points are worked out when a search first expands it. Walks and `T.Approach` locate start and goal by a
+  direct zero-allocation polygon scan (no locate grid built during search); `T.Locate` (called at 60 fps by the arrow)
+  builds a small dense 16 x 16 bucket index (`A.loc`) lazily on the ADT under the player only when its previous-polygon
+  cache misses, keeping steady-state per-frame locate O(1). The seams are packed on both sides, so the ADT beyond is
+  read only when the search reaches it.
 - **The search**: A* over crossing points (every CROSS yards of each portal and seam overlap), drops' landings, the
   start and goal; from a point, every point of each polygon it is in at the polygon's speed (run on ground, swim on
   water), and each drop's landing off it through its takeoff (a takeoff's one way on is its drop, so it is no point of
-  its own); the points kept in rows of 1,024, the index in 1,021 shards (no table copied or marked whole in a frame);
-  a load or an inflate begins a frame of its own. The estimate is the bound below; a point is pushed at the straight
-  line's and its bound worked out at its first pop, pushed again when more (lazy A*: Tolpin et al. 2013). A goal no
-  walk and drop from the start's components reaches has no way, before any search. `tools/test_walk.py` holds the
-  search's seconds to Dijkstra's over the same graph.
+  its own). Points are stored in chunked-4096 1-based structure-of-arrays tables (`PX..HPOS`), indexed by 1,021 hash
+  shards for seams/landings and by a per-edge contiguous cache (`W.ebase`/`W.em`) for internal portals; the open list
+  is a flat 1-based 4-ary indexed min-heap (`makeHeap`) with in-place decrease-key via `HPOS` (eliminating duplicate
+  stale pops); closed nodes (`PSHUT`) are skipped before computing `sqrt`. A load or an inflate begins a frame of its
+  own. Three exact search-space and evaluation reductions hold without changing any path cost:
+  - **Skip incoming polygon** (on `PORTAL` expansions, skipping `a1/p1` or `a2/p2` when equal to `via`): a crossing
+    point `x` reached across polygon `q = via` from parent `u` in `q` needs never re-expand `q`. Because `q` is convex
+    with uniform speed, for any point `y` of `q`, `|uy| <= |ux| + |xy|` by the triangle inequality (and for any drop off
+    `q` via takeoff `t` to landing `l`, `|ut| + |tl| <= |ux| + |xt| + |tl|`), so `u` already relaxed `y` with cost no
+    greater than `g(x) + cost(x, y)`.
+  - **Same-edge skip** (on internal portals, skipping `edge == self_edge` when `A.pw[p] == A.pw[q]`): if `x` was
+    reached across a non-shore portal edge `e` and expands into the adjacent polygon `p` of the same speed, relaxing
+    another crossing `y` on the same edge `e` costs `|xy|` on `p`; the parent `u` on the incoming same-speed convex
+    polygon `q` already relaxed `y` directly with `|uy| <= |ux| + |xy|`. Shore portals (`A.pw[p] ~= A.pw[q]`) are never
+    skipped because travelling along the faster side to another crossing on `e` can beat crossing through the slower
+    side.
+  - **Eager bound on loaded ADTs, lazy on unread ADTs**: internal portals, seams, starts, and drop landings in
+    already-loaded ADTs compute their full bound eagerly when first relaxed (avoiding lazy re-insert pops); cross-ADT
+    drop landings into unread ADTs stay lazy (Tolpin et al. 2013), pushed at straight-line distance and refined on
+    first pop so relaxation never loads an ADT.
+  - **Bucketed exit filter** (`BSUB = 16` in `hBox`): an ADT is partitioned into 16 x 16 cells $B$. For each exit $e$
+    of region $r$, its worst-case value over $B$ is $u(e) = v(e) + \max_{x \in B} \text{dist}(x, e)$ (achieved at one
+    of $B$'s four corners by convexity of Euclidean distance to a convex box). With $U = \min_e u(e)$, every $x \in B$
+    satisfies $\min_e(\text{dist}(x, e) + v(e)) \le U$, so any exit with $v(e) + \text{boxdist}(B, e) > U$ can never
+    attain the minimum for any $x \in B$ and is omitted from $B$'s cached exit list without changing `hBox(x)`.
+  - **Paced in-place heapsort** in `valued()` over dense `vals[1..ne]`: avoids Lua 5.1 `table.sort` C-boundary GC
+    bursts and guarantees worst-case $O(n \log n)$ paced sorting with zero allocations.
+  A goal no walk and drop from the start's components reaches has no way, before any search. `tools/test_walk.py` holds
+  the search's seconds to Dijkstra's over the same graph.
 - **The bound** (`tools/nav/bound.py`, consistent: the first pop of the goal is the fastest way): an ADT's polygons fall
   into regions, the strongly connected parts of its own edges and drops; inside one every way is at least its straight
-  line. The relaxed graph's nodes are the seam crossing points, the landing polygons (their box widened by LAND_REACH,
-  where every landing on them lies) and the drop groups (one edge's drops to one landing polygon of another region: the
-  edge's box); its arcs go from each entry of a region (its seam points and landing polygons) to each exit (its seam
-  points and drop groups), and from a group to its landing polygon, each the least distance between their boxes in
-  whole yards rounded down. Every way on the mesh maps to one no longer there, whatever the speeds: a distance there,
-  over the faster speed, is a lower bound on the walk's seconds. K landmarks (seam points of one strongly connected
-  part, Goldberg & Harrelson's farthest selection) and every seam point's and drop group's distance to each are packed
-  (uint16 yards; computed on the rounded-down arcs, so a label is a lower bound however the arcs were rounded). In game
-  the goal's own distance to each landmark is the least over its region's labelled exits of the way there and the
-  label (the compressed differential heuristic's bounds table, Goldenberg et al. 2011), the most of them when the goal
-  stands on several polygons; an exit's estimate is the most
-  of 0 and its label less the goal's, over the landmarks (ALT's backward bound); a group into another region of the
-  same ADT is its arc and its landing box's estimate there (the regions of an ADT form no cycle); and a point's estimate
-  is the most of its straight line to the goal and the least, over its region's exits by estimate, of the way to the
-  exit and the exit's estimate (and, in a goal's region, the way to the goal point): the portal heuristic of Goldenberg
-  et al. 2010 with landmarks in place of its stored portal distances. Each part is consistent (feasible potentials stay
-  feasible taken as max or min, Goldberg & Harrelson's Lemma 2.1), so no point is opened twice.
+  line. The relaxed graph $G'$'s nodes are the seam crossing points, the landing polygons (their box widened by
+  `LAND_REACH`, where every landing on them lies) and the drop groups (one edge's drops to one landing polygon of
+  another region: the edge's box); its arcs go from each entry of a region (its seam points and landing polygons) to
+  each exit (its seam points and drop groups), and from a group to its landing polygon, each the least distance between
+  their boxes in whole yards rounded down. Every way on the mesh maps to one no longer in $G'$, whatever the speeds: a
+  distance in $G'$, over the faster speed, is a lower bound on the walk's seconds. `K = 8` landmarks (seam points of
+  one strongly connected part, selected by Goldberg & Harrelson's `avoid`, SODA 2005 §4.3) store both backward
+  distances $d_{G'}(u, L)$ (for seam points and drop groups) and forward distances $d_{G'}(L, u)$ (for seam points and
+  landing polygons) in `uint16` yards. In game, for each goal point $g_p$ in region $r_g$:
+  - **Backward bound (`toMarks`, `W.cp`)**: an upper bound on $d_{G'}(g_p, L_i)$ is the least over $r_g$'s exits of the
+    box distance to the exit plus its backward label (recursing across intra-ADT inter-region drops on the acyclic
+    region DAG: Goldenberg et al. 2011's bounds table); for multiple goal polygons $W.\text{cp}[i] = \max_{g_p}
+    \text{toMarks}(g_p)[i]$ (omitted if any goal cannot reach $L_i$). Any node $u$ with $d_{G'}(u, L_i) =
+    \text{UNREACHED}$ cannot reach any goal (since every goal reaches $L_i$) and returns $\infty$; otherwise it
+    contributes $d_{G'}(u, L_i) - W.\text{cp}[i] \le d(u, g_p)$.
+  - **Forward bound (`fromMarks`, `W.cf`)**: a lower bound on $d(L_i, g_p)$ is the least over all entries of $r_g$ —
+    its seam points (`A.sflab`), incoming cross-ADT landing polygons (`A.ip`/`A.ilab`), and incoming intra-ADT
+    inter-region drops (recursing up the acyclic region DAG via `A.exits` kind 3) — of the entry's forward distance
+    plus the exact box distance into $g_p$; for multiple goal polygons $W.\text{cf}[i] = \min_{g_p}
+    \text{fromMarks}(g_p)[i]$ (omitted if no goal is reachable from $L_i$). For any node $u$, if $d_{G'}(L_i, u) \ne
+    \text{UNREACHED}$ it contributes $W.\text{cf}[i] - d_{G'}(L_i, u) \le d(u, g_p)$; if $d_{G'}(L_i, u) =
+    \text{UNREACHED}$, the forward term contributes `0` (never $\infty$, because a node unreachable from $L_i$, such as
+    a high ledge, can still drop down to the goal).
+  Every real path from $u$ to $g_p$ enters the goal ADT at a seam point or cross-ADT landing $e$ and follows zero or
+  more intra-ADT inter-region drops to $r_g$, so $d_{G'}(L_i, e) \le d_{G'}(L_i, u) + \text{dist}_{\text{real}}(u, e)$
+  and $W.\text{cf}[i] \le d_{G'}(L_i, e) + \text{dist}_{\text{real}}(e, g_p)$, proving $W.\text{cf}[i] - d_{G'}(L_i, u)
+  \le \text{dist}_{\text{real}}(u, g_p)$ and consistency across every arc. An exit's estimate `piLab` is the max of 0
+  and all active backward and forward landmark bounds; a group into another region of the same ADT is its arc plus its
+  landing box's estimate there; and a point's estimate is the max of its straight line to the goal and the least, over
+  its region's exits by estimate, of the way to the exit plus the exit's estimate (and, in a goal's region, the way to
+  the goal point): the portal heuristic of Goldenberg et al. 2010. Each part is consistent (feasible potentials stay
+  feasible taken as max or min, Goldberg & Harrelson's Lemma 2.1), so no point is opened twice (verified with 0
+  consistency or monotonicity violations across the 11 hardest Kalimdor walks).
 - **Straightening**: stretches between fixed points (places, takeoffs, landings, shore portals), each pulled through its
   portals by the simple stupid funnel; each shore crossing slid to where the two speeds' seconds are least; again
   until nothing moves. The way's seconds are never more than the search's.
@@ -141,9 +189,6 @@ part folders is what `pack.py` prints.
 
 ## Known limits
 
-- In one Lua state, the collector pays for a long walk's dead heap in the walks after it: walk 15 (547 MB at its
-  peak) then the others in test_walk 14's order gave walk 23 a 46-50 ms frame (lupa's Lua 5.1; with the collector
-  stopped no frame passed 12.3 ms, 2026-12-10). Only a smaller search (fewer points alive) removes it.
 - The bound sees only what crosses an ADT's border or falls between its regions: a detour inside one region (round a
   hill, a lake) is invisible to it, so walks like 3, 8 and 23 expand about as many points as the straight line did.
 
