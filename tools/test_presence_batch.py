@@ -210,7 +210,7 @@ def main():
     # journal/global claims are unfinished, settle right after local item indexing without waiting on
     # global claimsDone, and use the same carried counts and recorded bank date as the panel.
     w_early, _ = window.setup(71309, plant=True, claims=True)
-    for rel in (("WowCompanion", "Pages.lua"), ("WowCompanion", "LiveValue.lua"), ("Harvest_Checklist", "Provide.lua")):
+    for rel in (("WowCompanion", "Pages.lua"), ("Harvest_Checklist", "Provide.lua")):
         w_early.execute((pack.parent / rel[0] / rel[1]).read_text(encoding="utf-8-sig"))
     w_early.execute(r"""local c=HarvestChecklist;local m=c.BookM;local I=WowCompanionItems;local fx=c.BookFind
         I.baked="1.60.1.71309 / 2026-12-07 21:15"

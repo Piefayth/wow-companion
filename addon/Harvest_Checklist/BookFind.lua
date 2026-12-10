@@ -328,11 +328,11 @@ local function heatOf(hk)
 	return heats[key] or nil
 end
 -- a slice of the first-ranked job, none once the frame's slice is spent; true when one finished
-local function heatWork()
+local function heatWork(asker)
 	if spent() then return false end
 	local slot, j
 	for s, o in pairs(bs.jobs) do
-		if not j or o.rank < j.rank or (o.rank == j.rank and o.at < j.at) then slot, j = s, o end
+		if (not asker or o.askers[asker]) and (not j or o.rank < j.rank or (o.rank == j.rank and o.at < j.at)) then slot, j = s, o end
 	end
 	if not j then return false end
 	if not j.run then
@@ -1988,8 +1988,12 @@ do
 	local function background(stop)
 		sliceEnd = stop
 		bs.frameNo = bs.frameNo + 1
+		-- An open panel requests the same geometry jobs as the map tab. Give those jobs
+		-- their slice before unrelated indexes and queued place solves can spend it.
+		local tab = bs.page and bs.page:IsVisible() and bs.UI.pageWork
+		if not tab and C.Ready() and next(bs.jobs) then heatWork("panel") end
 		if C.Ready() then FX.localItemWork() end
-		if bs.page and bs.page:IsVisible() and bs.UI.pageWork then
+		if tab then
 			if C.Ready() then prefetch() end
 			bs.UI.pageWork()
 			return false -- shown, it works every frame the page is open
