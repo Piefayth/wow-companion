@@ -192,12 +192,14 @@ local function chatLine(line, words)
 	return ("waiting for the chat box: %q"):format(line)
 end
 
+-- (the hooks and frames below kept across this file's second run: WC.Kept)
+local K = WC.Kept("Link/Chat")
 -- lines left waiting at a reload: the board says so again once it is up
-do
-	local login = CreateFrame("Frame")
-	login:RegisterEvent("PLAYER_LOGIN")
-	login:SetScript("OnEvent", function() if #waiting() > 0 then boardRow() end end)
+if not K.login then
+	K.login = CreateFrame("Frame")
+	K.login:RegisterEvent("PLAYER_LOGIN")
 end
+K.login:SetScript("OnEvent", function() if #waiting() > 0 then boardRow() end end)
 
 -- The box opened: the oldest waiting line goes in. A post-hook on Blizzard's
 -- ActivateChat, which every way of opening chat ends in (a key, the pad's
@@ -214,9 +216,9 @@ local function waitingWhy(why)
 	WC.Board.Post("chat", ("%s waiting, not placed: %s"):format(n == 1 and "a line is" or n .. " lines are", why),
 		{ state = "waiting", keep = true })
 end
-local justPlaced -- { box, line }: until OpenChat has had its say
-hooksecurefunc(ChatFrameUtil, "ActivateChat", function(box)
-	justPlaced = nil
+-- K.justPlaced: { box, line }, until OpenChat has had its say
+WC.KeptSecureHook(K, "activate", ChatFrameUtil, "ActivateChat", function(box)
+	K.justPlaced = nil
 	if #waiting() == 0 or not (box and box.GetText and box.SetText) then return end
 	local why = refusedBecause(box)
 	if why then
@@ -225,14 +227,14 @@ hooksecurefunc(ChatFrameUtil, "ActivateChat", function(box)
 	end
 	local line = table.remove(waiting(), 1)
 	into(box, line)
-	justPlaced = { box = box, line = line }
+	K.justPlaced = { box = box, line = line }
 	boardRow()
 end)
 -- OpenChat(text) activates the box and then sets its own text (a reply's /r)
 -- on the box's next update, over ours: put the line back at the front, and say so.
-hooksecurefunc(ChatFrameUtil, "OpenChat", function(text)
-	local placed = justPlaced
-	justPlaced = nil
+WC.KeptSecureHook(K, "open", ChatFrameUtil, "OpenChat", function(text)
+	local placed = K.justPlaced
+	K.justPlaced = nil
 	if not (placed and text) then return end
 	table.insert(waiting(), 1, placed.line)
 	waitingWhy(("chat opened with its own text (%q); send or clear that, then open chat again"):format(text))
@@ -240,13 +242,11 @@ end)
 
 -- Blizzard's chat prints nothing when a Battle.net whisper cannot be delivered
 -- (the friend is offline, or appearing offline), so say it ourselves
-do
-	local undeliverable = CreateFrame("Frame")
-	undeliverable:RegisterEvent("BN_CHAT_WHISPER_UNDELIVERABLE")
-	undeliverable:SetScript("OnEvent", function()
-		WC.Problem("Battle.net could not deliver that whisper: they are offline, or appearing offline")
-	end)
-end
+K.undeliverable = K.undeliverable or CreateFrame("Frame")
+K.undeliverable:RegisterEvent("BN_CHAT_WHISPER_UNDELIVERABLE")
+K.undeliverable:SetScript("OnEvent", function()
+	WC.Problem("Battle.net could not deliver that whisper: they are offline, or appearing offline")
+end)
 
 -- the agent's `send` step: a chat line for the player to send from the chat box.
 -- Not agent code, so it goes in a fight, where a lua step waits for its end.

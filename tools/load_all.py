@@ -60,7 +60,7 @@ local function noop(k)
 end
 local function frame(kind, name, parent, template)
 	local f = setmetatable({ kind = kind or "Frame", name = name, parent = parent, w = 0, h = 0, shown = true, scripts = {},
-		attrs = {}, points = {}, children = {}, text = "", template = template, born = BORN }, Frame)
+		attrs = {}, points = {}, children = {}, _text = "", template = template, born = BORN }, Frame)
 	FRAMES[#FRAMES + 1] = f
 	if COUNTING then
 		local at = debug.getinfo(3, "Sl")
@@ -135,10 +135,10 @@ local M = {
 	CreateLine = function(s, n) return frame("Line", n, s) end,
 	CreateAnimationGroup = function(s, n) return frame("AnimationGroup", n, s) end,
 	CreateAnimation = function(s, kind, n) return frame(kind or "Animation", n, s) end,
-	GetText = function(s) return s.text end, SetText = function(s, t) s.text = t end,
-	SetFormattedText = function(s, f, ...) s.text = f:format(...) end,
-	GetStringWidth = function(s) return #tostring(s.text or "") * 6 end, GetStringHeight = function() return 12 end,
-	GetUnboundedStringWidth = function(s) return #tostring(s.text or "") * 6 end,
+	GetText = function(s) return s._text end, SetText = function(s, t) s._text = t end,
+	SetFormattedText = function(s, f, ...) s._text = f:format(...) end,
+	GetStringWidth = function(s) return #tostring(s._text or "") * 6 end, GetStringHeight = function() return 12 end,
+	GetUnboundedStringWidth = function(s) return #tostring(s._text or "") * 6 end,
 	GetLineHeight = function() return 12 end, GetNumLines = function() return 1 end,
 	GetFont = function() return "Fonts\\FRIZQT__.TTF", 12, "" end,
 	GetTextColor = function() return 1, 1, 1, 1 end, GetVertexColor = function() return 1, 1, 1, 1 end,
@@ -636,7 +636,7 @@ function DEVCHECK_SIG()
 			local drawn = {}
 			local function walk(f)
 				if not rawget(f, "shown") then return end
-				drawn[#drawn + 1] = ("%s %s %s %s %dx%d"):format(f.kind, tostring(rawget(f, "text") or ""), tostring(rawget(f, "texture") or ""),
+				drawn[#drawn + 1] = ("%s %s %s %s %dx%d"):format(f.kind, tostring(rawget(f, "_text") or ""), tostring(rawget(f, "texture") or ""),
 					tostring(rawget(f, "atlas") or ""), math.floor(tonumber(rawget(f, "w")) or 0), math.floor(tonumber(rawget(f, "h")) or 0))
 				for _, c in ipairs(rawget(f, "children") or {}) do walk(c) end
 			end
@@ -650,6 +650,17 @@ function DEVCHECK_SIG()
 		WC.Companion.AddTab("dev-load check", function() DEVCHECK_FILLED = true end)
 		s[#s + 1] = "AddTab " .. tostring(DEVCHECK_FILLED and #(w and w.Tabs or {}) == #names)
 		s[#s + 1] = "Opens " .. tostring(WC.Companion.CanOpen("devcheck"))
+	end
+	do
+		local drawn, w = {}, WINDOW()
+		for _, f in ipairs(FRAMES) do
+			if f.kind ~= "Font" and #(rawget(f, "points") or {}) > 0 and SHOWN(f) and not INSIDE(f, w) then
+				drawn[#drawn + 1] = ("%s %s %s %s"):format(f.kind, tostring(rawget(f, "_text") or ""), tostring(rawget(f, "texture") or ""),
+					tostring(rawget(f, "atlas") or ""))
+			end
+		end
+		table.sort(drawn)
+		s[#s + 1] = ("drawn outside the window: %d parts, %s"):format(#drawn, DEVCHECK_HASH(table.concat(drawn, "\n")))
 	end
 	if WC.Export and WC.Export.Sections then s[#s + 1] = "export " .. #WC.Export.Sections() end
 	if WC.SettingsPage and WC.SettingsPage.Count then s[#s + 1] = "settings rows " .. WC.SettingsPage.Count() end
@@ -706,13 +717,6 @@ def again(lua, addons, names, tick, only):
             # the listeners as the run left them, before time moves anything; the rest a few frames
             # on (a module enables on the next frame)
             right = sig()
-            shown, where = lua.eval("""(function() local n, at = 0, {}
-                for _, f in ipairs(FRAMES) do if f.born == BORN and f.kind ~= "Font" and #(rawget(f, "points") or {}) > 0 and SHOWN(f) and not INSIDE(f, WINDOW()) then
-                    n = n + 1
-                    local l = tostring(rawget(f, "label") or rawget(f, "kind"))
-                    if not at[l] then at[l] = true at[#at + 1] = l end
-                end end
-                return n, table.concat(at, " ") end)()""")
             for _ in range(3):
                 tick(1 / 60)
             later = sig()
@@ -727,15 +731,13 @@ def again(lua, addons, names, tick, only):
             errors = [line for line in said.split("\n") if line.startswith("x")]
             if errors and PRIVATE in errors[0]:
                 refused.append((file, "it uses " + PRIVATE + ", which the game hands only to the addon's own load"))
-            elif errors or now != was or shown:
+            elif errors or now != was:
                 changed = [f"{b} -> {c}" for b, c in zip(was, now) if b != c]
-                if shown:
-                    changed.append(f"{shown} frames of its second run show beside the first's ({where[:200]})")
                 why = "; ".join(([errors[0][:200]] if errors else []) + changed)
                 broken.append((file, "its second run left the session broken: " + why))
                 print(f"  BROKEN {file}: {why}")
             was = later
-    print(f"{ran} files run again: {len(broken)} broken, {len(refused)} not sendable ({PRIVATE})")
+    print(f"{ran} files run again: {len(broken)} broken, {len(refused)} not sendable")
     if not only:
         with open(REFUSED, "w", encoding="utf-8", newline="\n") as f:
             f.write("# What wow-companion dev-load refuses (src/dev_load.rs), each with why. Written by\n"
