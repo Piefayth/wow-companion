@@ -19,7 +19,8 @@ and after a reload (every session after the first) each is on the map at once: n
 shape, where it walks) worked out again, and its shape and heat drawn within RELOADED frames of its place
 answering (the frames its layers take to lay). Prints the frames each took. Then every list's map (Nearby's
 and To do's previews, each row chosen, in every look) and the panel's (Provide's mapArt): no pin of a thing
-that moves anywhere (the player, 2026-12-10: stars on the Nearby preview over a mover's area and heat).
+that moves anywhere; and while a mover's walks are worked out the bar moves with their parts (it stood at
+three quarters through them) (the player, 2026-12-10: stars on the Nearby preview over a mover's area and heat).
 """
 import os
 import sys
@@ -132,11 +133,27 @@ return function(key, hasShape, hasHeat, limit, reloaded, within)
 		local f = E.work and E.work.shown
 		if f and out.was and f < out.was then problem("%s, frame %d: the bar went back from %.2f to %.2f", key, i, out.was, f) end
 		out.was = f
+		-- while it works out where it walks, the bar moves with its parts: the share at the stage's first
+		-- frame and its last, and the longest it stood still (it stood at three quarters through all of
+		-- it, the player, 2026-12-10)
+		if working and E.work and E.work.words and E.work.words:find("^" .. UI.WORKING.walks) then
+			local w = out.walks or { from = f, frames = 0, still = 0, run = 0 }
+			out.walks = w
+			w.frames, w.to = w.frames + 1, f
+			if w.last == f then w.run = w.run + 1 else w.run = 0 end
+			w.last, w.still = f, math.max(w.still, w.run)
+		end
 		if shape and not out.shape then out.shape = i end
 		if heat and not out.heat then out.heat = i end
 		if (out.shape or not hasShape) and (out.heat or not hasHeat) and i > 60 then break end
 	end
 	out.answered = answered
+	local w = out.walks
+	if w and w.frames > 1 then
+		out.walkFrames, out.walkStill = w.frames, w.still
+		if not (w.to > w.from) then problem("%s: the bar stood at %.2f all the %d frames it worked out where it walks", key, w.from, w.frames) end
+		if 2 * w.still > w.frames then problem("%s: the bar stood still %d of the %d frames it worked out where it walks", key, w.still, w.frames) end
+	end
 	if hasShape and not out.shape then problem("%s: no shape drawn in %d frames", key, limit) end
 	if hasHeat and not out.heat then problem("%s: no heat drawn in %d frames", key, limit) end
 	if reloaded and answered then
@@ -191,7 +208,8 @@ def main():
         watch = lua.execute(WATCH)
         for key, shape, heat in PAGES:
             out = watch(key, shape, heat, LIMIT, n > 0, lua.table_from(RELOADED))
-            print(f"  session {n + 1}, {key}: its place at frame {out.answered}, its shape at {out.shape}, its heat at {out.heat}",
+            print(f"  session {n + 1}, {key}: its place at frame {out.answered}, its shape at {out.shape}, its heat at {out.heat}"
+                  + (f"; where it walks worked out over {out.walkFrames} frames, the bar still at most {out.walkStill}" if out.walkFrames else ""),
                   flush=True)
             problems += [f"session {n + 1}: {p}" for p in out.problems.values()]
         bad, movers = lua.eval("VIEWS")()

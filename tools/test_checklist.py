@@ -1057,6 +1057,29 @@ def regions(lua, G, T, rnd, check):
             check(not tiers or not tiers.sure or tiers.weak, "13 life %d: Sure ground outside Weakly's" % run)
             if run == 3 and tiers and tiers.weak:
                 held(lua, T, check, f, m, p.movers)
+            # made again after a new sighting (T.Tiers' memo: only the stretches whose sightings changed
+            # worked out again), the same as made afresh with no memo
+            a = rnd.uniform(0, 2 * math.pi)
+            rec = dict(CALM, kind="edge", edge="near", npc=9, life=1, near=15, dead=False, loading=False, map=7,
+                       x=(tx + 5 * math.cos(a)) / m.w * 1000, y=(ty + 5 * math.sin(a)) / m.h * 1000, ms=40)
+            T.Add(f, lua.table_from(rec), 42, "s", 45)
+            p = T.Places(f, 7, m, 9)
+            if p.movers:
+                nop = lua.eval("function() end")
+                again = T.Tiers(f, 7, m, 9, p.movers, nop)
+                f.tiers = None
+                fresh = T.Tiers(f, 7, m, 9, p.movers, nop)
+                same = lua.eval("""function(a, b)
+                    local function rows(s)
+                        if not s then return "" end
+                        local o = {}
+                        for j = s.j0, s.j1 do o[#o + 1] = j .. ":" .. table.concat(s.rows[j] or {}, ",") end
+                        return table.concat(o, ";")
+                    end
+                    if not a or not b then return a == b end
+                    return rows(a.sure) == rows(b.sure) and rows(a.weak) == rows(b.weak)
+                end""")
+                check(same(again, fresh), "13 life %d: the tiers made again from the memo differ from those made afresh" % run)
             continue
         check(not moved, "13 life %d: a creature that stood still is called moved" % run)
         check(len(spots) == 1 and not areas, "13 life %d: one that stood still is %d spots and %d areas, not one spot" % (run, len(spots), len(areas)))

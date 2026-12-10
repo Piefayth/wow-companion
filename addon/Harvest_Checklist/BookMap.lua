@@ -464,9 +464,10 @@ function UI.heatView(hk, a, d, placed)
 end
 -- Where the creature shown may be while it moves (Places' T.Tiers), made only for it (asker's: the
 -- preview's, the Map's or the guide's subject), its tiers kept on its place until a re-solve (its records
--- grew) makes a new place; its shapes' edges and fills made in the same job. Each mover costs 0.2 to
--- 1.4 s of slices (Orgrimmar's, the real journal; a farmed Silithus creature's 2 s), so made in every
--- solve they starved the page's reader in a city (9a88965, reverted, 2026-12-05). A newer place asked
+-- grew) makes a new place; its shapes' edges and fills made in the same job. A mover's first costs up to
+-- 4.9 s of slices (the Stonelash Flayer's 5,706 sightings in Silithus, the real journal, 2026-12-10: half
+-- of it the walking maps' tiles read once a session), again after a new sighting up to 0.4 s (T.Tiers'
+-- memo), so made in every solve they starved the page's reader in a city (9a88965, reverted, 2026-12-05). A newer place asked
 -- while its creature's are made waits as the job's next (bs.want): their answer is shown on it too until
 -- its own are made. True once made (placed.sure and placed.weak then answer), nil while making.
 function UI.tiersFor(e, map, placed, asker)
@@ -481,11 +482,12 @@ function UI.tiersFor(e, map, placed, asker)
 	end
 	bs.want(asker, slot, bs.RANK.tiers, function()
 		local m = C.Map(map)
-		local t = m and T.Tiers(C.Facts(), map, m, e.npc, placed.movers, pace)
-		for _, s in ipairs({ t and t.sure or false, t and t.weak or false }) do
-			if s then
-				G.Fill(s, pace)
-			end
+		-- its parts done of its parts (the map's bar: UI.mapParts): T.Tiers', and two more, its shapes filled
+		local job = bs.jobs[slot]
+		local t = m and T.Tiers(C.Facts(), map, m, e.npc, placed.movers, pace, function(done, total) job.parts = { done, total + 2 } end)
+		for k, s in ipairs({ t and t.sure or false, t and t.weak or false }) do
+			if s then G.Fill(s, pace) end
+			if job.parts then job.parts[1] = job.parts[2] - 2 + k end
 		end
 		put(placed, t)
 		placed.tiers = t ~= nil -- made (its tiers are placed.sure and placed.weak)
@@ -494,6 +496,10 @@ function UI.tiersFor(e, map, placed, asker)
 		if latest and latest.tiers == nil then put(latest, t) end
 		bs.keep(e.npc .. ":" .. map)
 	end, placed)
+	-- known as it is asked, so the bar counts them from the start (made known only as it ran, the bar
+	-- stood at three quarters through all of it, 2026-12-10)
+	local job = bs.jobs[slot]
+	if not job.parts then job.parts = { 0, T.TiersParts(C.Facts(), map, placed.movers) + 2 } end
 	return nil
 end
 -- "Where is it" as one shape (Extent.lua; the player, 2026-12-09: the map answers where it is and, with
@@ -794,7 +800,7 @@ end
 -- the player, 2026-12-09: the shape and the heat map "take ages ... no indication it is loading"): of
 -- what is not drawn yet (its shape; where a mover walks; the heat map while it is on), the map's jobs
 -- making it (bs.jobs, the map's asking: the one truth of what is being made) and its layers being laid,
--- each a part of the wait. What is drawn and being made again (a re-solve's, the last drawn standing
+-- each a part of the wait; a job that tells its own parts (the tiers: T.Tiers' told) counts as those. What is drawn and being made again (a re-solve's, the last drawn standing
 -- in) is no wait. One bar a wait (a thing shown): its share the parts done of those it has waited on,
 -- never back; its words the first part still made; ended when none is. Drawn each frame the page is
 -- (cheap: the few jobs and layers).
@@ -819,18 +825,23 @@ function UI.mapParts()
 		else p = PART[kind] end
 		return p and missing[p] and p or nil
 	end
+	local sizes = {}
 	for slot, j in pairs(bs.jobs) do
 		local p = j.askers.map and part(slot:match("^(%a+):"))
-		if p then parts["job:" .. slot] = p end
+		if p then
+			parts["job:" .. slot] = p
+			sizes["job:" .. slot] = j.parts
+		end
 	end
 	for _, l in ipairs(laid.jobs or {}) do
 		local p = part(l.kind)
 		if p then parts["lay:" .. tostring(l.slot)] = p end
 	end
-	return parts
+	return parts, sizes
 end
 function UI.drawWorking()
-	local bar, parts = UI.working, UI.mapParts()
+	local bar = UI.working
+	local parts, sizes = UI.mapParts()
 	local w = E.work
 	if not (w and w.thing == E.thing) then
 		w = { thing = E.thing, seen = {}, n = 0, shown = 0 }
@@ -838,8 +849,12 @@ function UI.drawWorking()
 	end
 	local left, said = 0, {}
 	for name, kind in pairs(parts) do
-		if not w.seen[name] then w.seen[name], w.n = true, w.n + 1 end
-		left = left + 1
+		-- a part of parts of its own (the tiers' sightings) counts each of them
+		local s = sizes[name]
+		local size, done = s and math.max(1, s[2]) or 1, s and s[1] or 0
+		local was = w.seen[name] or 0
+		if size > was then w.seen[name], w.n = size, w.n + size - was end
+		left = left + math.max(0, size - done)
 		said[kind] = true
 	end
 	if left == 0 then
