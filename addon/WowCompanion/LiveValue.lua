@@ -337,9 +337,14 @@ function LV.Read(spec)
 		local iid = tonumber(id)
 		local mk = iid and WC.Has("market", "item") and WC.Use("market")
 		local item = mk and mk.item(iid, spec.house)
-		return { label = itemLabel(iid, label),
-			value = item and item.floor and S.Money(item.floor) or (item and item.taken and "No listings" or "No scan"),
-			icon = itemIcon(iid) }
+		-- the house it was read at, how deep the floor is and when it was read: never a price alone
+		local value = "No scan"
+		if item and item.taken then
+			value = item.floor and ("%s · %s listed"):format(S.Money(item.floor), S.Count(item.listed)) or "No listings"
+			value = value .. " · " .. S.Ago(item.taken)
+		end
+		return { label = itemLabel(iid, label) .. (item and item.house and (" · " .. item.house) or ""),
+			value = value, icon = itemIcon(iid) }
 	end
 
 	if kind == "scan_age" then

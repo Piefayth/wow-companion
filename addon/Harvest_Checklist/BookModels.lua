@@ -3718,7 +3718,7 @@ function M.mapSections(map)
 	for i, leg in ipairs(travel.legs) do
 		local a, z = leg.from, leg.to
 		local origin, dest = endpointName(a), endpointName(z)
-		local name = origin and dest and (origin .. " → " .. dest) or origin or dest or leg.transport
+		local name = origin and dest and (origin .. " to " .. dest) or origin or dest or leg.transport
 		local r = leg.evidence
 		local seconds = r and r.seconds or leg.claim and leg.claim.seconds or leg.trackSeconds
 		local status

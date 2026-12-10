@@ -333,9 +333,21 @@ local function addChart(out, sec)
 		value = m and m.taken and S.Ago(m.taken) or nil }
 	if m and m.floor then out.lines[#out.lines + 1] = { text = "Floor", value = S.Money(m.floor) } end
 	if m and m.normal then out.lines[#out.lines + 1] = { text = "Usual", value = S.Money(m.normal) } end
-	if m and m.sold then out.lines[#out.lines + 1] = { text = "Median sold", value = S.Money(m.sold) } end
 	if m and m.listed and m.listed > 0 then out.lines[#out.lines + 1] = { text = "Listed", value = ("%s (%d)"):format(S.Count(m.listed), m.auctions or 0) } end
-	if m and m.perDay and m.perDay > 0 then out.lines[#out.lines + 1] = { text = "Sold / day", value = formatRate(m.perDay) } end
+	-- what left the house was sold, expired or cancelled: the reads never tell which
+	if m and m.gone and m.gone > 0 then
+		out.lines[#out.lines + 1] = { text = "Left the house", value = ("%s in %d d"):format(S.Count(m.gone), math.floor((m.days or 0) + 0.5)) }
+		if m.sold then out.lines[#out.lines + 1] = { text = "Left at (median)", value = S.Money(m.sold) } end
+		out.lines[#out.lines + 1] = { text = "Sold, expired or cancelled", kind = "dim" }
+	end
+	if m and m.seen and m.seen > 0 then
+		local days = {}
+		for d = 1, 7 do
+			local n = m.weekdays[d]
+			if n > 0 then days[#days + 1] = date("%a", time({ year = 2026, month = 11, day = d, hour = 12 })) .. " " .. n end
+		end
+		out.lines[#out.lines + 1] = { text = "Reads by weekday", value = table.concat(days, " · ") }
+	end
 	if m and m.ladder and #m.ladder > 0 then
 		out.lines[#out.lines + 1] = { kind = "head", text = "LADDER" }
 		local maxC = 1
@@ -453,7 +465,7 @@ local function addWeights(out, weights, rows)
 		local a, b = r[1] and scoreOf(r[1], weights), r[2] and scoreOf(r[2], weights)
 		local value, kind
 		if r[1] and r[2] and r.swap then
-			value = scoreText(a) .. " → " .. scoreText(b)
+			value = scoreText(a) .. " to " .. scoreText(b)
 			if a and b then
 				value = value .. (" (%+.1f)"):format(b - a)
 				kind = b > a and "good" or b < a and "bad" or nil

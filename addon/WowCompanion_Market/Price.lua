@@ -10,6 +10,10 @@
 -- an item with one version; a gear version unlisted has no price).
 -- kind(link): the version, as the reads key it: "<id>" or, for an item with bonus IDs (on Forever a
 -- random suffix), "<id>:<bonus>:<bonus>".
+-- The market capability: item(item, house) -> { house, taken (its newest read), floor, ladder,
+-- listed (units) and auctions in that read; normal, sold (the median price of what left), gone (units
+-- that left: sold, expired or cancelled, never told apart here), perDay, days (WC.Market.Evidence);
+-- seen (the reads that saw it) and weekdays (those reads by weekday, 1 Sunday) }, nil with no house.
 local Mk = WC.Market
 -- one listing with its bonuses: count, buyout, band, bonuses ("" when none)
 local ROW = "([^,;]+),([^,;]+),[^,;]+,?([^;]*)"
@@ -97,6 +101,13 @@ WC.Provide("market", "Market", {
 		local ev = Mk.Evidence(h, id)
 		local rungs, listed, auctions = ladderOf(latest, id, 8)
 		local floor = rungs[1] and rungs[1].each or nil
+		-- the reads that saw it, by weekday (date's wday: 1 is Sunday), so a weekday pattern is never
+		-- claimed from a day seen once
+		local weekdays, seen = { 0, 0, 0, 0, 0, 0, 0 }, 0
+		for _, r in ipairs(Mk.Series(h, id) or {}) do
+			local d = date("*t", r.taken).wday
+			weekdays[d], seen = weekdays[d] + 1, seen + 1
+		end
 		return {
 			id = id, house = h,
 			floor = floor,
@@ -109,6 +120,7 @@ WC.Provide("market", "Market", {
 			auctions = auctions,
 			taken = latest and latest.taken or nil,
 			ladder = rungs,
+			seen = seen, weekdays = weekdays,
 		}
 	end,
 	history = function(item, houseName)

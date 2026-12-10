@@ -170,7 +170,8 @@ local CAPS = {
 		item = function(id)
 			if id == 8170 then
 				return { house = "Horde", taken = NOW - 900, floor = 1464, normal = 1653, sold = 1695,
-					listed = 7368, auctions = 214, perDay = 20859.6,
+					listed = 7368, auctions = 214, perDay = 20859.6, gone = 41719, days = 2,
+					seen = 5, weekdays = { 0, 3, 0, 0, 0, 0, 2 },
 					ladder = { { each = 1464, count = 184 }, { each = 1497, count = 19 } } }
 			end
 			if id == 14047 then
@@ -646,6 +647,16 @@ assert(K.built.viewKey == 2 and K.ui.chart:IsShown(), "view with `to = chart:817
 pad.move(1, 0)
 assert(K.built.viewKey == 3 and K.built.hasLive == true)
 
+-- a price is never alone: its house, its floor's depth and when it was read; the chart says what
+-- left the house without calling it sold, and how many reads each weekday has
+local priced = WC.LiveValue.Read({ kind = "price", id = 8170, house = "Horde" })
+assert(priced.label == "Rugged Leather · Horde" and priced.value == WC.Style.Money(1464) .. " · " .. WC.Style.Count(7368) .. " listed · " .. WC.Style.Ago(NOW - 900), priced.value)
+local chartPage = WC.PanelBuild.Build({ sections = { { kind = "chart", item = 8170, house = "Horde" } } })
+local chartSays = {}
+for _, l in ipairs(chartPage.lines) do chartSays[l.text] = l.value or true end
+assert(chartSays["Left the house"] == WC.Style.Count(41719) .. " in 2 d" and chartSays["Sold, expired or cancelled"], "departures are not called sales")
+assert(chartSays["Reads by weekday"] == date("%a", time({ year = 2026, month = 11, day = 2, hour = 12 })) .. " 3 · " .. date("%a", time({ year = 2026, month = 11, day = 7, hour = 12 })) .. " 2", tostring(chartSays["Reads by weekday"]))
+
 -- 4. Local Actions (protected tap vs hold macro, guide, pin, link, open_tab) 
 WC.Link.Run({
 	kind = "panel",
@@ -1021,7 +1032,7 @@ do
 		if l.text == "Bear tank" then scored = l end
 		if l.text and l.text:find("^Weights") then weighed = l end
 	end
-	assert(scored and scored.value == "31.4 → 33.4 (+2.0)" and scored.kind == "good", "weighted scores and their change: " .. tostring(scored and scored.value))
+	assert(scored and scored.value == "31.4 to 33.4 (+2.0)" and scored.kind == "good", "weighted scores and their change: " .. tostring(scored and scored.value))
 	assert(weighed and weighed.text == "Weights, from the player's profile: Rüstung 0.1, Ausdauer 1.5", "the weights and their source are shown: " .. tostring(weighed and weighed.text))
 
 	-- Both hands swapped: a pair per slot
