@@ -139,6 +139,10 @@ def main():
     lua.eval("timers")[preview.OPEN_S]()
     lua.execute("WCPreview.restore()")
     want(g.win.shown and not g.selected and not g.setupRan, "preview used a later opening")
+    lua.execute('WCPreview = { id = "two" } SENT = {}')
+    lua.eval("timers")[preview.OPEN_S]()
+    lua.execute(preview.open_lua("Chat", "", 1, "one"))
+    want(not list(g.SENT.values()), "an expired preview replied during the next run")
 
     # preview.py reads dev-load's output
     want(preview.loaded("not sent: addon/X/X.toc: why\nLOADED WowCompanion/Style.lua\nLUA ERROR x1 e")[0] == "ran", "LOADED is ran")

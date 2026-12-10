@@ -88,10 +88,10 @@ WowCompanion_Strip.Send("FREE")
 
 OPEN = BUSY + r"""
 if time() > %(due)d then return end
-local why = busy()
-if why then WowCompanion_Strip.Send("BUSY " .. why) return end
 local P = WCPreview
 if not P or P.id ~= %(id)s then return end
+local why = busy()
+if why then WowCompanion_Strip.Send("BUSY " .. why) return end
 local after, problems = {}, {}
 local win, opening
 local function owns()
@@ -124,7 +124,8 @@ win = WC.Companion.built()
 opening = win and win.opening
 P.window = win
 local function active()
-	if P.restore and owns() then return true end
+	if not P.restore then return end
+	if owns() then return true end
 	WowCompanion_Strip.Send("BUSY preview window closed")
 end
 C_Timer.After(%(open_s)s, function()
