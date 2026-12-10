@@ -144,6 +144,9 @@ WowCompanion_Strip = {
 }
 
 local CAPS = {
+	itemSource = { npc = function(id)
+		if id == 9136 then return { name = "Sha'ni", spawns = { { map = 1451, x = 53, y = 39 } } } end
+	end },
 	mapArt = {
 		new = function()
 			return {
@@ -385,6 +388,8 @@ WC.Pages.Register("settings", {
 """
 
 TESTS = r"""
+local distance = WC.LiveValue.Read({ kind = "distance", target = "npc:9136" })
+assert(distance.label == "Sha'ni" and distance.value == WC.Style.Yards(50))
 -- 0. WC.Pages.Parse & FromPlace canonical address coverage
 local p1 = WC.Pages.Parse("item:8170")
 assert(p1 and p1.domain == "compendium" and p1.kind == "thing" and p1.sub == "item" and p1.arg == "8170")

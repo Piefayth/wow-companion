@@ -20,7 +20,7 @@ harvest:at.area harvest:at.art	deliberate: the path's area and art IDs: tools/ha
 harvest:session.addon harvest:session.build harvest:session.class harvest:session.difficulty harvest:session.faction harvest:session.group harvest:session.harvest harvest:session.iid harvest:session.install harvest:session.level harvest:session.locale harvest:session.mode harvest:session.prof harvest:session.race harvest:session.raid harvest:session.region harvest:session.xp	deliberate: the session's provenance (build, addon, character, race, class...), read by tools/harvest.py; the Compendium reads only the plate settings, schema, instance, holidays and when
 harvest:soft.*	deliberate: the soft target cone's measurement: tools/soft_cone.py
 harvest:vendor.rows.usable	deliberate: whether the reading character could use the ware: the page asks the game for the one playing
-harvest:bound.* harvest:flew.* harvest:jump.* harvest:ride.* harvest:speed.*	gap: the nav agent's (its planner reads them): the travel records (6c948785: a hearth or portal's jump, a flight flown, a ride's path, the speeds, a hearth's bind): no page shows them yet
+harvest:speed.*	gap: movement speeds have no Compendium page
 harvest:vignette.quest harvest:vignette.type harvest:vignette.vignette	gap: G8 a vignette's own ID, kind (rare, treasure) and quest: its thing is folded, the marker is not said
 eglink:object.f2 eglink:object.f2.*	gap: G15 an object's type in other players' records: a number the client gives no name for (its GameObject type), so no page can say it in the game's words; awaiting how to show it
 harvest:questmap.rows.type	deliberate: a quest pin's kind (the game's QuestPOI type): the quest's page says where its areas are, the pin's art is the game's own map's

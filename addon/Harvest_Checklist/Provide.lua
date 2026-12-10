@@ -536,6 +536,21 @@ WC.Provide("compendium", "Compendium", {
 	end,
 	zone = function(mapID) return tonumber(mapID) and zoneSummary(tonumber(mapID)) or nil end,
 	zoneName = zoneName,
+	travel = function(map)
+		map = tonumber(map)
+		if not map then return nil end
+		if C.Sources.TravelWaits() then C.Sources.LoadTravel() end
+		local facts = C.BookM.travelOn(map)
+		facts.pending = not C.Ready() or C.Sources.TravelWaits()
+		facts.walked = C.WalkedShare and C.WalkedShare(map)
+		facts.hostiles = {}
+		for id, e in pairs(book().npcs) do
+			if e.maps[map] and not e.unseen and B.Standing(e) == "hostile" then
+				facts.hostiles[#facts.hostiles + 1] = { npc = id, lastSeen = e.maps[map] }
+			end
+		end
+		return facts
+	end,
 }, { rank = 10 })
 
 -- Shared WC.Pages provider: renders Compendium's own BookModels places (things, zones, lists,

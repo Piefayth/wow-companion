@@ -44,6 +44,29 @@ def main():
         end
         assert(#npc(11098).lessons > 0)
     """)
+    lua.execute("""
+        local c, b = HarvestChecklist, HarvestChecklist.BookFacts()
+        local function add(r, t, who) c.Book.Add(b, r, t, who or "c1") end
+        add({kind="taxi", map=MAP, rows={{node=5,x=350,y=450,known=true},{node=6,x=410,y=480,known=false}}}, 50)
+        add({kind="taxi", map=MAP, rows={{node=6,x=410,y=480,known=true}}}, 60, "alt")
+        add({kind="flight",src="npc",id=900,node=5,rows={{node=6,reach=c.Game.FlightState("Unreachable")}}}, 55)
+        add({kind="flew",node=5,seconds=74,map=MAP,x=640,y=700}, 100)
+        add({kind="jump",from=MAP,fx=100,fy=200,map=MAP,x=300,y=400,spell=8690,ago=1,load=2}, 103)
+        add({kind="bound",map=MAP,x=310,y=410,src="npc",id=9}, 104)
+        add({kind="ride",inst=1,rows={{t=11,x=5,y=7},{t=2,x=10,y=12}}}, 105)
+        assert(b.travel.c1[#b.travel.c1].seconds == 9)
+        local facts = PROVIDED.compendium.travel(MAP)
+        assert(facts.bound.id == 9)
+        local found = {}
+        for _, r in ipairs(facts.legs) do
+            if r.kind == "flight" and r.from.node == 5 and r.to.node == 6 then
+                assert(r.usable == false and r.to.known == false and r.chartAt == 55)
+                found.flight = true
+            elseif r.kind == "flew" then found.flew = r.evidence.seconds == 74 and not r.to.node
+            elseif r.kind == "jump" then found.jump = r.evidence.spell == 8690 and r.from.x == 100 end
+        end
+        assert(found.flight and found.flew and found.jump)
+    """)
     import recipes
     assert len(list(recipes.seller_terms(252850))) == 2
     print("Compendium provider evidence passed")

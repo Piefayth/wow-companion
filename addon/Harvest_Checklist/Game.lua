@@ -254,7 +254,8 @@ function R.TaxiNodes(map)
 		local node = info and num(info.nodeID)
 		if node then
 			local hidden = bool(info.isUndiscovered)
-			out[node] = { name = str(info.name), known = hidden ~= nil and not hidden or nil }
+			out[node] = { name = str(info.name) }
+			if hidden ~= nil then out[node].known = not hidden end
 		end
 	end
 	return out

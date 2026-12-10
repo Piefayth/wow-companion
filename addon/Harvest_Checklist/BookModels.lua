@@ -3416,6 +3416,98 @@ function M.entrancesOn(map)
 	M.entranceMemo[map] = out
 	return out
 end
+-- Endpoints are map thousandths or world yards (inst, wx, wy). A taxi chart answers a
+-- particular origin; a node's discovery is a separate character-specific map observation.
+function M.travelOn(map)
+	local T = C.Sources.Travel()
+	local data = T and T.Data or {}
+	local b, who = bs.book, me()
+	local mine = b.travel and b.travel[who] or {}
+	local result = { legs = {}, bound = mine.bound, build = data.build, nodes = {} }
+	local inst, top, left = R.MapOrigin(map)
+	local w, h = R.MapSize(map)
+	local function on(p)
+		if not p then return end
+		if p.map == map then return p end
+		if inst and w and h and w > 0 and h > 0 and p.inst == inst and p.wx and p.wy then
+			local x, y = (left - p.wy) / w, (top - p.wx) / h
+			if x >= 0 and x <= 1 and y >= 0 and y <= 1 then return { map = map, x = x * 1000, y = y * 1000 } end
+		end
+	end
+	local nodes, chartsByNode = {}, {}
+	for _, master in pairs(b.nodes or {}) do
+		local e = b.npcs[master.npc]
+		local chart = e and e.flights and e.flights[who]
+		local old = chart and chartsByNode[chart.node]
+		if chart and chart.node and (not old or (chart.t or 0) > (old.t or 0)) then chartsByNode[chart.node] = chart end
+	end
+	for id, r in pairs(data.nodes or {}) do
+		nodes[id] = { node = id, name = r.name, side = r.side, inst = r.c, wx = r.x, wy = r.y }
+	end
+	for m, charts in pairs(b.taxis or {}) do
+		local chart = charts[who]
+		for _, r in ipairs(chart and chart.rows or {}) do
+			local n = nodes[r.node] or { node = r.node }
+			nodes[r.node] = n
+			if m == map then n.faction = r.faction end
+			if r.known ~= nil and (not n.at or chart.t and chart.t >= n.at) then n.known, n.at = r.known, chart.t end
+			if m == map and r.x and r.y then n.map, n.x, n.y = map, r.x, r.y end
+		end
+	end
+	local live = R.TaxiNodes(map)
+	for id, n in pairs(nodes) do
+		if live[id] and live[id].known ~= nil then n.known, n.at, n.live = live[id].known, nil, true end
+		if on(n) then result.nodes[id] = n end
+	end
+	local function leg(kind, a, z, evidence)
+		local start, finish = on(a), on(z)
+		if not (start or finish) then return end
+		local row = { kind = kind, from = a, to = z, start = start, finish = finish, evidence = evidence }
+		result.legs[#result.legs + 1] = row
+		return row
+	end
+	for id, n in pairs(result.nodes) do
+		local claim = {}
+		for _, r in ipairs(C.Claims.Routes(id) or {}) do claim[r.to] = r end
+		local chart = chartsByNode[id]
+		local destinations = {}
+		for to in pairs((data.flights or {})[id] or {}) do destinations[to] = true end
+		for to in pairs(claim) do destinations[to] = true end
+		if chart and chart.node == id then
+			for _, r in ipairs(chart.rows) do if r.node ~= id then destinations[r.node] = r end end
+		end
+		for to, seen in pairs(destinations) do
+			local dest = nodes[to] or { node = to }
+			local row = leg("flight", n, dest)
+			row.chart, row.chartAt = type(seen) == "table" and seen or nil, type(seen) == "table" and chart.t or nil
+			local track = data.flights and data.flights[id] and data.flights[id][to]
+			if row.chart and row.chart.reach ~= nil then
+				if row.chart.reach == R.FlightState("Reachable") then row.usable = true
+				elseif row.chart.reach == R.FlightState("Unreachable") then row.usable = false end
+			end
+			row.yards, row.trackSeconds = track and track.yards, track and track.seconds
+			row.claim = claim[to]
+			if row.claim then row.source = C.Claims.Source(row.claim.build, "flights") end
+		end
+	end
+	for id, tr in pairs(data.transports or {}) do
+		for i, dock in ipairs(tr.docks or {}) do
+			local dest = tr.docks[i % #tr.docks + 1]
+			local function endpoint(d) return { name = d.name, inst = d.c, wx = d.x, wy = d.y } end
+			local row = leg(tr.vessel, endpoint(dock), endpoint(dest))
+			if row then
+				row.transport, row.side = id, tr.side
+				local faction = R.PlayerFaction()
+				if tr.side and faction then row.sideAllows = tr.side == "Both" or tr.side == faction end
+			end
+		end
+	end
+	for _, r in ipairs(mine) do
+		leg(r.kind, r.from.node and nodes[r.from.node] or r.from, r.to, r)
+	end
+	if mine.bound then leg("bound", nil, mine.bound, mine.bound) end
+	return result
+end
 -- What the map showed of itself (Book's b.taxis, b.pois, b.graveyards) and the client's own table its
 -- dungeon entrances, each a section of places on it: its flight points (the client's name; its side;
 -- whether this character knows it, the game's answer, else this character's read, else another's, the
@@ -3473,6 +3565,22 @@ function M.mapSections(map)
 	rows = {}
 	for _, d in ipairs(M.entrancesOn(map)) do rows[#rows + 1] = place("map:door:" .. d.id, d.name or "A dungeon not named", d, {}) end
 	section("Dungeon entrances", rows, {})
+	rows = {}
+	local travel = M.travelOn(map)
+	for i, leg in ipairs(travel.legs) do
+		local a, z = leg.from, leg.to
+		local name = (a and (a.name or a.node) or "") .. " → " .. (z.name or z.node or (z.map and zoneName(z.map)) or "")
+		local r = leg.evidence
+		local seconds = r and r.seconds or leg.claim and leg.claim.seconds or leg.trackSeconds
+		local status
+		if leg.usable ~= nil then status = leg.usable and "Reachable" or "Unreachable" end
+		if not status and z.known ~= nil then status = z.known and "Discovered" or "Undiscovered" end
+		local row = place("travel:" .. i, leg.kind .. " " .. name, leg.start or leg.finish,
+			{ status or leg.side or "", seconds and ("%g s"):format(seconds) or "" }, nil, "poi-town")
+		row.travel = true
+		rows[#rows + 1] = row
+	end
+	section("Travel", rows, { "Access", "Measured" })
 	return out
 end
 -- the quests whose log zone other players' records put on map (Claims' QuestsOn; a quest's log zone,
