@@ -591,29 +591,25 @@ local function lightOn(owner) return WC.Mouse() and not owner.inert and not owne
 -- A list row's hover with the mouse: Blizzard's model (the player, 2026-12-08): a click selects a
 -- thing and the selection keeps the strong lit art (the lamp) while the pointer is elsewhere; another
 -- thing under the pointer is only lit faintly (a door or a command under it takes the lamp: its
--- caller sets noHover, ToolPage.lua). The lamp under the pointer read as a yellow ("piss
--- colour"). This is Blizzard's own row highlight (the auction house's item list:
--- auctionhouse-ui-row-highlight, additive; the chat options' list highlight where the atlas is
--- missing) tinted the window's washed bronze at a low strength, in the HIGHLIGHT layer the game draws
--- while the pointer is over the button. Never shown with the controller (its cursor locks the
--- highlight of the button it is on, and lights its row with the lamp). A row that is no target (a
--- grid of slots, a field with its own rim) sets button.noHover and calls Style.HoverRefresh.
--- Style.RowHover(button, region) -> the texture (button.hoverLight).
-Style.ROW_HOVER = { 0.78, 0.66, 0.45, 0.28 } -- the bronze (Style.BRONZE) and its strength
-local ROW_HOVER_ATLAS = "auctionhouse-ui-row-highlight"
-function Style.RowHover(button, region)
-	local t = button:CreateTexture(nil, "HIGHLIGHT")
-	if WC.HasAtlas(ROW_HOVER_ATLAS) then t:SetAtlas(ROW_HOVER_ATLAS) else t:SetTexture([[Interface\Buttons\UI-Listbox-Highlight2]]) end
-	t:SetBlendMode("ADD")
+-- caller sets noHover, ToolPage.lua). The lamp at its strength under the pointer read as a yellow
+-- ("piss colour"); the auction house's own row highlight, the faint light until 2026-12-09, was
+-- another art beside the lamp ("the thin-edged art, not the thick-edged art the other lists use", of
+-- the Errands' rows, things all: the player, 2026-12-09). So it is the lamp itself, faint: the
+-- window's washed bronze at a share of its strength, in the HIGHLIGHT layer the game draws while the
+-- pointer is over the button. Never shown with the controller (its cursor locks the highlight of the
+-- button it is on, and lights its row with the lamp). A row that is no target (a grid of slots, a
+-- field with its own rim) sets button.noHover and calls Style.HoverRefresh.
+-- Style.RowHover(button) -> the faint lamp (button.hoverLight).
+Style.ROW_HOVER = { 0.78, 0.66, 0.45, 0.28 } -- the bronze (Style.BRONZE) and its share of the lamp's strength
+function Style.RowHover(button)
+	local lamp = Style.Lamp(button, nil, "HIGHLIGHT")
 	local c = Style.ROW_HOVER
-	t:SetVertexColor(c[1], c[2], c[3])
-	t:SetAlpha(c[4])
-	t:ClearAllPoints()
-	t:SetAllPoints(region or button)
-	t.owner, button.hoverLight = button, t
-	t:SetShown(lightOn(button))
-	hovers[#hovers + 1] = t
-	return t
+	lamp:SetVertexColor(c[1], c[2], c[3])
+	lamp:SetAlpha(c[4])
+	lamp:SetShown(lightOn(button))
+	lamp.owner, button.hoverLight = button, lamp
+	hovers[#hovers + 1] = lamp
+	return lamp
 end
 -- the hover light shown again as the button now stands (after button.noHover changed)
 function Style.HoverRefresh(button)
@@ -836,19 +832,19 @@ end
 -- The lines and the lift are the art's texels as the player approved them at 3840x2160, a pixel each
 -- (4 and 5), taken as sizes of the look (Style.Snap: 2 and 2.5 units, whole pixels at every
 -- showing), so the lamp keeps its proportion at any resolution: counted in physical pixels they
--- stood twice as thick at 1920x1080 ("the small row highlight is too thick"). Style.Lamp(owner, sub)
--- -> the lamp, laid over owner, hidden: lamp:SetShown(on), Show, Hide, IsShown, SetAlpha(a),
--- SetVertexColor(r, g, b), Wash(on).
+-- stood twice as thick at 1920x1080 ("the small row highlight is too thick"). Style.Lamp(owner, sub,
+-- layer) -> the lamp, laid over owner (in its BACKGROUND, or layer: the faint hover's HIGHLIGHT),
+-- hidden: lamp:SetShown(on), Show, Hide, IsShown, SetAlpha(a), SetVertexColor(r, g, b), Wash(on).
 local LAMP = { art = ART .. "Lamp-3", high = 128, line = 4, footIn = 5, alpha = 0.92 } -- make_lamp_art.py's height, LINE, FOOT_IN
 -- the lamp's line and the wash under its foot line on owner, in owner's units
 local function lampLines(owner)
 	return Style.Snap(owner, LAMP.line / 2), Style.Snap(owner, LAMP.footIn / 2)
 end
-function Style.Lamp(owner, sub)
+function Style.Lamp(owner, sub, layer)
 	local lamp, bands = { shown = false }, {}
 	local foot = LAMP.high - LAMP.footIn
 	for i, v in ipairs({ { 0, LAMP.line }, { LAMP.line, foot - LAMP.line }, { foot - LAMP.line, foot }, { foot, LAMP.high } }) do
-		local t = Style.Unsnapped(owner:CreateTexture(nil, "BACKGROUND", nil, sub or 5))
+		local t = Style.Unsnapped(owner:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 5))
 		t:SetTexture(LAMP.art)
 		t:SetTexCoord(0, 1, v[1] / LAMP.high, v[2] / LAMP.high)
 		t:SetBlendMode("ADD")
