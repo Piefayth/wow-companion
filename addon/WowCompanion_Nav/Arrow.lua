@@ -281,13 +281,13 @@ end
 
 local shown -- the words last set, so a frame sets them only when they change
 local yardsShown, doingShown -- the whole yards and what is done at the way's end, while the words say those
--- Observe the last drawn needle without asking the walker for a new steering fix.
--- The per-trip pose record stays distinct even after its startup timer finishes.
+-- The last drawn needle, never asking the walker for a new steering fix: the aim (an identity, one an aim, to tell
+-- one aim from the next), what it shows, the needle's angle while one is painted, and the frame.
 function WC.Arrow.Display()
 	if not aim then return nil, "idle", nil, frame end
 	local mode = aim.way and "route" or aim.bearing and "unmapped" or aim.none or "planning"
 	local angle = (not aim.trace or aim.trace.frames > 0) and needle.shown and frame:IsVisible() and frame:GetEffectiveAlpha() > 0 and was or nil
-	return aim.here, mode, angle, frame
+	return aim, mode, angle, frame
 end
 
 local function say(text)
