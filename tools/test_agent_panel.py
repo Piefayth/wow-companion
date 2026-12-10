@@ -125,7 +125,6 @@ PINNED = nil
 OPENED_TAB = nil
 SHOWN_TAB = nil
 LINK_HANDLERS = {}
-OFFER_WAITING = nil
 VIEW_SLOT = ""
 WowCompanion_ViewSlot = function() return VIEW_SLOT end
 WowCompanionAgentDB = {}
@@ -220,11 +219,12 @@ WC.Link = {
 	end,
 	Current = function() return VIEW_SLOT end,
 }
-WC.Offer = {
-	BUTTON = "WCOfferPress",
-	Waiting = function() return OFFER_WAITING end,
-}
-WC.ConvMenu = { Show = function(menu) LAST_MENU = menu end }
+WC.Window = {}
+WC.Perf = { Wrap = function(_, fn) return fn end }
+WC.IsFocused = function() return true end
+WC.Say = function() end
+WC.AfterCombat = function(fn) if not COMBAT then fn() end end
+WC.ConvMenu = { Open = function() return false end, Show = function(menu, anchor) LAST_MENU, MENU_ANCHOR = menu, anchor end }
 
 -- Errands / Market / Counter globals for real ErrandsPages.lua & CounterPages.lua!
 WC.Errands = {
@@ -261,6 +261,8 @@ WINDOW.footRule = CreateFrame("Frame", nil, WINDOW)
 WINDOW.messages = { Layout = function() LAYOUT_CALLS = (LAYOUT_CALLS or 0) + 1 end }
 
 WC.Companion = {
+	remember = function() end,
+	window = function() return WINDOW end,
 	built = function() return WINDOW end,
 	ShowTab = function(name) SHOWN_TAB = name end,
 	CanOpen = function(kind, arg) return kind == "compendium" or kind == "thing" or kind == "errands" or kind == "counter" or kind == "chart" end,
@@ -432,7 +434,9 @@ WC.Panel.OnTab(WINDOW, 1)
 WC.Panel.Enter()
 assert(WC.Panel.Chosen().name == "Stonelash Scorpid")
 
-local pad = WC.Panel.PadPage().pad
+WCWindowTriangle:GetScript("OnClick")(WCWindowTriangle, "LeftButton", true)
+assert(MENU_ANCHOR == K.ui.panel and #LAST_MENU > 0, "Triangle must anchor More to the panel frame")
+local _, pad = WC.Panel.Page()
 local prompts = pad.prompts()
 assert(prompts[1][1] == "PAD1" and prompts[1][2] == "Stonelash Scorpid")
 assert(prompts[2][1] == "PAD2" and prompts[2][2] == "Chat")
@@ -559,8 +563,7 @@ assert(K.built.viewKey == 2 and K.ui.chart:IsShown(), "view with `to = chart:817
 pad.move(1, 0)
 assert(K.built.viewKey == 3 and K.built.hasLive == true)
 
--- 4. Local Actions (protected tap vs hold macro, guide, pin, link, open_tab) + Waiting Chat Offer
-OFFER_WAITING = "Reload UI"
+-- 4. Local Actions (protected tap vs hold macro, guide, pin, link, open_tab) 
 WC.Link.Run({
 	kind = "panel",
 	title = "Actions",
@@ -611,11 +614,6 @@ pad.move(0, 1)
 OPENED_TAB = nil
 pad.cross()
 assert(OPENED_TAB and OPENED_TAB.kind == "counter" and OPENED_TAB.from.tab == "Chat")
-
--- Waiting Chat Offer routes to WC.Offer.BUTTON
-pad.move(0, 1)
-assert(WC.Panel.Chosen().key == "chat:offer" and pad.crossButton() == "WCOfferPress")
-OFFER_WAITING = nil
 
 -- 5. Combat lockdown, History, Mouse parity, Local Close, Per-conversation persistence
 COMBAT = true
@@ -677,6 +675,7 @@ def main():
         os.path.join(CORE, "Pages.lua"),
         os.path.join(ERRANDS, "ErrandsPages.lua"),
         os.path.join(BAGS, "CounterPages.lua"),
+        os.path.join(AGENT, "WindowKeys.lua"),
         os.path.join(AGENT, "PanelBuild.lua"),
         os.path.join(AGENT, "Panel.lua"),
     ):

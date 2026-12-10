@@ -305,13 +305,6 @@ local function wirePressButton()
 	end)
 end
 
--- Helper to find the Chat tab's header band and convWell even on an already-built window under dev-load.
-local function headerFrames(frame)
-	local convWell = frame.convWell or (frame.convTitle and frame.convTitle:GetParent())
-	local band = frame.headerBand or (convWell and convWell:GetParent())
-	return band, convWell
-end
-
 local function findAskAndFoot(frame)
 	if frame.askWell and frame.footRule then return frame.askWell, frame.footRule end
 	local cw = frame.chatWell
@@ -359,7 +352,7 @@ local function ensureUI(frame)
 	ui.covers:SetFrameLevel(spineHost:GetFrameLevel() + 2)
 
 	-- Controller header band trail (placed in window's real header band while entered).
-	local band = headerFrames(frame)
+	local band = frame.headerBand
 	if band then
 		local head = WC.ChildFrame("Frame", band, true)
 		head:SetAllPoints()
@@ -594,9 +587,7 @@ layout = function(frame)
 	if not show then
 		ui.rock:Hide()
 		ui.spineHost:Hide()
-		if ui.head then ui.head:Hide() end
-		local _, convWell = headerFrames(frame)
-		if convWell then convWell:SetShown(chatTab) end
+		WC.Window.RefreshPage(frame)
 		hideSurfaces()
 		if cw and footRule and not InCombatLockdown() then
 			cw:ClearAllPoints()
@@ -746,13 +737,9 @@ local function layDock(ui, innerW, built)
 	return totalH > 0 and (totalH + S.PANEL_PAD) or 0
 end
 
-local function updateHeader(ui, built)
-	local band, convWell = headerFrames(ui.frame)
-	if not (ui.head and band) then return end
-	local showTrail = P.IsOpen() and (ui.frame.currentTab or 1) == 1 and K.entered and not WC.Mouse()
-	ui.head:SetShown(showTrail)
-	if convWell then convWell:SetShown((ui.frame.currentTab or 1) == 1 and not showTrail) end
-	if not showTrail then return end
+local function updateHeader(ui)
+	WC.Window.RefreshPage(ui.frame)
+	if not (ui.head and ui.head:IsShown()) then return end
 	local names = { WC.Conversations.Label(currentSlot()) }
 	if K.nav then
 		for i = 1, K.nav:Depth() do
@@ -794,7 +781,7 @@ draw = function()
 	local ui = ensureUI(frame)
 	if not ui then return end
 	if not (P.IsOpen() and (frame.currentTab or 1) == 1) then
-		updateHeader(ui, nil)
+		updateHeader(ui)
 		return
 	end
 	if not ui.rock:IsShown() then layout(frame) end
@@ -817,7 +804,7 @@ draw = function()
 	end
 
 	syncMapSelection(built)
-	updateHeader(ui, built)
+	updateHeader(ui)
 
 	local pad = S.PANEL_PAD
 	local innerW = math.max(120, (ui.width or ui.panel:GetWidth() or 300) - 2 * pad)
@@ -1199,56 +1186,54 @@ local function guideTarget()
 	return nil
 end
 
-local padPage = {
-	pad = {
-		move = function(dx, dy)
-			if dy ~= 0 then moveCursor(dy)
-			elseif dx ~= 0 then stepView(dx) end
-		end,
-		crossButton = function()
-			if InCombatLockdown() or not K.entered then return nil end
-			local it = P.Chosen()
-			local press = it and pressOf(it)
-			if not press then return nil end
-			if press.macro then return "WCPanelPress" end
-			return nil
-		end,
-		cross = function()
-			local it = P.Chosen()
-			if it then P.OnOpen(it) end
-		end,
-		circle = function() popPlace() end,
-		square = function()
-			local g = guideTarget()
-			if g and g.fn then g.fn() end
-		end,
-		squareLabel = function()
-			local g = guideTarget()
-			return g and g.words or nil
-		end,
-		menu = function() return P.RowMenu(P.Chosen()) end,
-		prompts = function()
-			local out = {}
-			local it = P.Chosen()
-			local press = it and pressOf(it)
-			if press and press.words then
-				local full = press.hold and K.hold and K.hold.key == it.key and S.Held(K.hold, GetTime())
-				out[#out + 1] = { "PAD1", full and S.RELEASE or press.words, press.hold and true or nil, lit = full or nil }
-			elseif it and it.to then
-				out[#out + 1] = { "PAD1", it.name }
-			elseif it and it.go then
-				out[#out + 1] = { "PAD1", it.go.title or it.name }
-			elseif it and cantOf(it) then
-				out[#out + 1] = { "PAD1", cantOf(it), dim = true, cant = true }
-			end
-			local under = K.nav and K.nav:Under()
-			out[#out + 1] = { "PAD2", under and (under.place.title or "Panel") or "Chat" }
-			if K.built and K.built.views and #K.built.views > 1 then
-				out[#out + 1] = { "DIRPADHORIZONTAL", "View" }
-			end
-			return out
-		end,
-	},
+local pad = {
+	move = function(dx, dy)
+		if dy ~= 0 then moveCursor(dy)
+		elseif dx ~= 0 then stepView(dx) end
+	end,
+	crossButton = function()
+		if InCombatLockdown() or not K.entered then return nil end
+		local it = P.Chosen()
+		local press = it and pressOf(it)
+		if not press then return nil end
+		if press.macro then return "WCPanelPress" end
+		return nil
+	end,
+	cross = function()
+		local it = P.Chosen()
+		if it then P.OnOpen(it) end
+	end,
+	circle = function() popPlace() end,
+	square = function()
+		local g = guideTarget()
+		if g and g.fn then g.fn() end
+	end,
+	squareLabel = function()
+		local g = guideTarget()
+		return g and g.words or nil
+	end,
+	menu = function() return P.RowMenu(P.Chosen()) end,
+	prompts = function()
+		local out = {}
+		local it = P.Chosen()
+		local press = it and pressOf(it)
+		if press and press.words then
+			local full = press.hold and K.hold and K.hold.key == it.key and S.Held(K.hold, GetTime())
+			out[#out + 1] = { "PAD1", full and S.RELEASE or press.words, press.hold and true or nil, lit = full or nil }
+		elseif it and it.to then
+			out[#out + 1] = { "PAD1", it.name }
+		elseif it and it.go then
+			out[#out + 1] = { "PAD1", it.go.title or it.name }
+		elseif it and cantOf(it) then
+			out[#out + 1] = { "PAD1", cantOf(it), dim = true, cant = true }
+		end
+		local under = K.nav and K.nav:Under()
+		out[#out + 1] = { "PAD2", under and (under.place.title or "Panel") or "Chat" }
+		if K.built and K.built.views and #K.built.views > 1 then
+			out[#out + 1] = { "DIRPADHORIZONTAL", "View" }
+		end
+		return out
+	end,
 }
 
 -- Public API -----------------------------------------------------------------
@@ -1290,8 +1275,8 @@ function P.OpenHistory()
 	openHistory()
 end
 
-function P.PadPage()
-	return padPage
+function P.Page()
+	return K.panel, pad, K.ui.head
 end
 
 function P.Contains(hit)

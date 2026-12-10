@@ -414,7 +414,7 @@ local function buildTabs(frame, messages)
 	local well = CreateFrame("Frame", nil, band)
 	well:SetAllPoints()
 	frame.chatParts = frame.chatParts or {}
-	table.insert(frame.chatParts, well)
+	frame.convWell = well
 	-- Equal rails make percentages comparable; 3 * 84 + 2 * 8 fits the footer.
 	local meters = CreateFrame("Frame", nil, frame)
 	meters:SetPoint("LEFT", frame, "BOTTOMLEFT", WC.Style.HEAD_PAD + 6,
@@ -686,7 +686,6 @@ local function buildTabs(frame, messages)
 
 	-- each message's own panel (Jobs.lua) docks at the bottom of the chat
 	frame.chatWell = chatWell
-	frame.convWell = well
 	frame.footRule = footRule
 	frame.askWell = askWell
 
@@ -909,6 +908,7 @@ local function buildTabs(frame, messages)
 		-- Blizzard's cursor never stays on a button the switch just hid: with a hidden current
 		-- button, any QUEST_LOG_UPDATE focuses the world map, unopened or not (QuestMapFrame.lua's
 		-- full update), a Lua error and the controller's cursor suspended (2026-12-05)
+		WC.Window.RefreshPage(frame)
 		WC.Window.AimPage(frame)
 	end
 	frame.pages = pages

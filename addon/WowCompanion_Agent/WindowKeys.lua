@@ -69,10 +69,19 @@ local chat = { pad = {
 local function page(w)
 	local tab = w.currentTab or 1
 	if tab == 1 then
-		if WC.Panel and WC.Panel.Entered() then return WC.Panel.PadPage() end
-		return chat
+		if WC.Panel and WC.Panel.Entered() then return WC.Panel.Page() end
+		return w.chatWell, chat.pad, w.convWell
 	end
-	return w.pages and w.pages[tab]
+	local frame = w.pages and w.pages[tab]
+	if frame then return frame, frame.pad, frame.host and frame.host.head end
+end
+
+function WC.Window.RefreshPage(w)
+	local _, _, header = page(w)
+	local previous = w.activeHeader or w.convWell
+	if previous ~= header and previous then previous:Hide() end
+	if header then header:Show() end
+	w.activeHeader = header
 end
 
 -- any button but `key`; a stick's directions are movement, not presses
@@ -86,8 +95,8 @@ local function othersDown(key)
 end
 
 local function aim(w)
-	local p = page(w)
-	WC.AimCursor(w, p and p.pad and p.pad.first and p.pad.first() or w.Tabs[w.currentTab])
+	local _, pad = page(w)
+	WC.AimCursor(w, pad and pad.first and pad.first() or w.Tabs[w.currentTab])
 	WC.FocusArt.Sync()
 end
 -- w: the window, given by its own tab switch (asking window() there rebuilt the window while it was
@@ -118,15 +127,18 @@ shoulder("WCWindowTabNext", "PADRSHOULDER", 1)
 
 local function currentPad()
 	local w = window()
-	return w and page(w) and page(w).pad
+	if w then
+		local anchor, pad = page(w)
+		return pad, anchor
+	end
 end
 
 local function pagePress(name, fn)
 	local b = _G[name] or CreateFrame("Button", name, UIParent)
 	b:RegisterForClicks("AnyDown")
 	b:SetScript("OnClick", function(_, _, down)
-		local pad = currentPad()
-		if pad and down then fn(pad) end
+		local pad, anchor = currentPad()
+		if pad and down then fn(pad, anchor) end
 	end)
 end
 pagePress("WCWindowViewPrev", function(pad) if pad.step then pad.step(-1) end end)
@@ -135,9 +147,9 @@ pagePress("WCWindowSquare", function(pad) if pad.square then pad.square() end en
 pagePress("WCWindowCircle", function(pad) if pad.circle then pad.circle() end end)
 pagePress("WCWindowCross", function(pad) if pad.cross then pad.cross() end end)
 -- the drawer at the page's top, one place whatever is chosen
-pagePress("WCWindowTriangle", function(pad)
+pagePress("WCWindowTriangle", function(pad, anchor)
 	local list = pad.menu and pad.menu()
-	if list and #list > 0 then WC.ConvMenu.Show(list, page(window())) end
+	if list and #list > 0 then WC.ConvMenu.Show(list, anchor) end
 end)
 -- The menu of the page in view, as triangle opens it: the Chat tab's (ConvMenu.lua)
 -- or the page's own. The mouse's way in: a right click on what it acts on (the
@@ -400,8 +412,7 @@ end)
 function WC.Window.KeyPrompts(w)
 	local out = {}
 	if WC.Mouse() then return out end
-	local shown = page(w)
-	local pad = shown and shown.pad
+	local _, pad = page(w)
 	-- the chat's scroll is the mouse wheel's
 	if pad and pad.scroll then out[#out + 1] = { "DIRPADVERTICAL", "Scroll" } end
 	local label = pad and pad.squareLabel and pad.squareLabel()
