@@ -980,11 +980,13 @@ draw = function()
 			ui.lines:Hide()
 		end
 
-		if built.tableLines and built.tableLines[1] then
-			cy = ui.tableLines:Lay(built.tableLines[1], w, cy) - 6
-		else
-			ui.tableLines:Hide()
+		local tables = built.tableLines or {}
+		ui.tables = ui.tables or { ui.tableLines }
+		for i, rows in ipairs(tables) do
+			ui.tables[i] = ui.tables[i] or WC.Lines(ui.content)
+			cy = ui.tables[i]:Lay(rows, w, cy) - 6
 		end
+		for i = #tables + 1, #ui.tables do ui.tables[i]:Hide() end
 
 		if #items > 0 then
 			ui.list:Lay(items, cy, 0, nil, false, fillRow, chevrons)
@@ -1361,7 +1363,9 @@ end
 
 -- Step dispatch handler: `{ kind = "panel", ... }`
 WC.Link.Handle("panel", function(inbox)
-	return P.Open(inbox, inbox and inbox.slot)
+	for _, issue in ipairs(inbox.issues or {}) do WC.Sandbox.Record("panel", issue) end
+	if inbox.issues and not (inbox.to or inbox.sections or inbox.views) then return "panel declined" end
+	return P.Open(inbox, inbox.slot)
 end)
 
 -- Live value refresh ticker + game events (only while panel is visible on Chat tab).

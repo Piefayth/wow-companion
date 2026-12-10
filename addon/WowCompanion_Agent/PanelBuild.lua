@@ -287,9 +287,6 @@ local function addMap(out, sec)
 			for _, sp in ipairs(info and info.spots or {}) do
 				if sp.map == mapID then x, y = sp.x, sp.y break end
 			end
-			if not x and info and info.spots and info.spots[1] then
-				x, y = info.spots[1].x, info.spots[1].y
-			end
 		end
 		name = name or targetAddr or ("Stop " .. i)
 		if x and y then
@@ -377,19 +374,23 @@ local function addCompare(out, sec)
 		local cells = {}
 		local targetAddr = rawAddr
 		if p and (p.domain == "equip" or (p.domain == "compendium" and p.kind == "thing" and p.sub == "item")) then
-			local iid = p.domain == "equip" and (GetInventoryItemID and GetInventoryItemID("player", p.arg)) or tonumber(p.arg)
+			local iid = tonumber(p.arg)
+			if p.domain == "equip" then iid = GetInventoryItemID and GetInventoryItemID("player", p.arg) end
 			if iid then targetAddr = "item:" .. iid end
 			name = iid and WC.ItemName(iid) or ("Slot " .. tostring(p.arg))
 			icon = iid and itemIcon(iid) or nil
 			local m = iid and mk and mk.item and mk.item(iid)
 			local vendor = iid and C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(iid))
 			local ilvl = iid and C_Item and C_Item.GetDetailedItemLevelInfo and C_Item.GetDetailedItemLevelInfo(iid)
-			local bags = iid and C_Item and C_Item.GetItemCount and C_Item.GetItemCount(iid, true) or 0
+			local bags = iid and C_Item and C_Item.GetItemCount and C_Item.GetItemCount(iid, false)
 			for j, met in ipairs(metrics) do
 				if met == "price" then cells[j] = m and m.floor and S.Money(m.floor) or "—"
 				elseif met == "vendor" then cells[j] = (vendor and vendor > 0) and S.Money(vendor) or "—"
-				elseif met == "bags" then cells[j] = S.Count(bags)
-				elseif met == "ilvl" or met == "level" then cells[j] = ilvl and tostring(ilvl) or "—"
+				elseif met == "bags" then cells[j] = bags and S.Count(bags) or "—"
+				elseif met == "ilvl" then cells[j] = ilvl and tostring(ilvl) or "—"
+				elseif met == "level" then
+					local level = iid and C_Item and C_Item.GetItemInfo and select(5, C_Item.GetItemInfo(iid))
+					cells[j] = level and tostring(level) or "—"
 				else cells[j] = "—" end
 			end
 		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "npc" and tonumber(p.arg) then
@@ -410,7 +411,7 @@ local function addCompare(out, sec)
 			tbl[#tbl + 1] = { text = name, icon = icon, cells = cells }
 		end
 		local row = addressDoor(targetAddr, name, nil, "cmp:" .. idx .. ":")
-		if firstRow then row.label, firstRow = "INSPECT", false end
+		if firstRow then row.label, firstRow = sec.label or "INSPECT", false end
 		out.items[#out.items + 1] = row
 	end
 	normalizeRunIcons(out.items, startIdx)
@@ -628,7 +629,7 @@ function PB.Build(spec, viewKey, opts)
 		end
 
 		for i, sec in ipairs(sections) do
-			local ty = sec.type
+			local ty = sec.kind
 			if ty == "page" then addPage(out, sec, i == 1, nil)
 			elseif ty == "map" then addMap(out, sec)
 			elseif ty == "chart" then addChart(out, sec)

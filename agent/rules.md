@@ -146,9 +146,10 @@ can be offered, and put it last. Each step has a `kind`:
   tab. Every control inside the panel acts locally and immediately for the player
   (browsing, navigating back, switching views, guiding, opening tabs, protected player
   presses, closing); nothing in the panel sends a message back to the agent. Set
-  `close: true` to close it; otherwise give `title` (optional) and `panel`, a JSON string
-  naming a Companion address (`{"to":"<address>"}`), a composed page
-  (`{"sections":[...]}`), or view chips (`{"views":[{"label":...,"to":...|"sections":[...]}]}`).
+  `close: true` to close it. To open a page, send an object, for example
+  `{"kind":"panel","panel":{"to":"item:8170"}}`. Inside `panel`, give an optional
+  `title` and an address (`to`), a list of `sections`, or labelled `views`
+  (each with `to` or `sections`). Rejected sections appear by index in “steps run”.
   Addresses are the same keys the Companion tabs use: `item:<id>`, `npc:<id>`,
   `object:<id>`, `quest:<id>`, `recipe:<id>`, `zone:<mapID>`, `chart:<itemID>[:<house>]`,
   `compendium` (`compendium:nearby|todo|zones|recipes[:<line>]|pick:<need>|market|haul`),
@@ -156,7 +157,7 @@ can be offered, and put it last. Each step has a `kind`:
   (`counter:sell[:<id>]|buy[:<id>]|posts|bids|inbox|send`), `settings[:<section>]`,
   `equip:<slotID>`. Every section names things by real game IDs or addresses so the addon
   reads live names, tooltips, prices, distances, quests and errands from the game and
-  Compendium. Each section is an object whose `type` names it (`{"type":"map","map":1451,...}`):
+  Compendium. Each section is an object whose `kind` names it (`{"kind":"map","map":1451,...}`):
   - `page`: `to` (any address above), optional `part` (section heading filter).
   - `map`: `map` (uiMapID), optional `route: true`, `label`, `marks` (`{ to: "npc:<id>"|"object:<id>" }` or `{ x, y, label }`, 0–100), `areas` (`{ x, y, radius }` or `{ x0, y0, x1, y1 }`, `tone: "area"|"roam"`).
   - `chart`: `item` (itemID), optional `house`, `span` (`24h`, `7d`, `30d`, `all`), `line` (copper).
@@ -164,6 +165,7 @@ can be offered, and put it last. Each step has a `kind`:
   - `compare`: optional `label`, `items` (array of addresses, e.g. `["item:8170","item:14047"]` or `["equip:16","item:19356"]`), optional `metrics` (`price`, `vendor`, `bags`, `ilvl`, `level`, `distance`).
   - `plan`: optional `label`, `plan` (existing Errands plan name) or `steps` (`to`, `need`, `map`/`x`/`y`, `label`, `note`, `macro`, `cost`); completion reads live game state.
   - `live`: optional `label`, `values` (`kind`: `bag_count`, `bank_count`, `gold`, `currency`, `spell_cd`, `item_cd`, `aura`, `quest`, `skill`, `xp`, `reputation`, `distance`, `zone`, `price`, `scan_age`, `countdown`, `bag_free`, `equipped`, `errand`; plus `id`/`need`/`target`/`map`/`x`/`y`/`house`/`label`).
+    For distance use an NPC's numeric `id` or a position (`map`, `x`, `y`). Bank counts exclude the bags.
   - `actions`: optional `label`, `buttons` (`label`, optional `detail`, `macro` + `cost` + `times` for a protected player press, `guide` `{ to | map/x/y/name }`, `pin` `{ to | map/x/y/name }`, or `to` + optional `open_tab: true`). Protected actions and spending remain the player's press (`cost: true` holds).
   - `facts`: optional `label`, `rows` (`key`, `value`, optional `tone`).
 - no steps: they asked a question, or nothing needs to change in game.

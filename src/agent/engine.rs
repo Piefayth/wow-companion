@@ -444,7 +444,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     if (/^(WOW_COMPANION|CLAUDE|ENABLE_TOOL|ANTHROPIC)/i.test(k)) env[k] = v;
   }
   const appended = after('--append-system-prompt-file');
-  process.stdout.write(JSON.stringify({ argv, cwd: process.cwd(), env, stdin,
+  process.stdout.write(JSON.stringify({ argv, settings: fs.readFileSync(after('--settings'), 'utf8'), cwd: process.cwd(), env, stdin,
     appended: appended && fs.readFileSync(appended, 'utf8') }) + '\n');
 });
 "#;

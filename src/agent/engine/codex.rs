@@ -103,6 +103,9 @@ fn reply_schema() -> io::Result<Value> {
                     .unwrap_or_default();
                 obj.insert("required".to_string(), json!(keys));
             }
+            if let Some(defs) = obj.get_mut("$defs").and_then(Value::as_object_mut) {
+                for def in defs.values_mut() { stricten(def); }
+            }
             if let Some(items) = obj.get_mut("items") {
                 stricten(items);
             }

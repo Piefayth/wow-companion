@@ -213,6 +213,7 @@ WC.Conversations = {
 	Label = function(s) return s == "" and "Main" or "Addons" end,
 	Wire = function(s) return s == "" and "main" or s end,
 }
+WC.Sandbox = { Record = function(label, detail) LAST_RECORD = { label, detail } end }
 WC.Link = {
 	Handle = function(kind, fn) LINK_HANDLERS[kind] = fn end,
 	Run = function(step)
@@ -410,6 +411,9 @@ assert(not WC.Panel.Entered(), "panel should rest at Chat level until Cross")
 assert(WC.Panel.Title() == "Rugged Leather", "resolved title should be Rugged Leather, got " .. tostring(WC.Panel.Title()))
 
 local K = WC.Kept("Agent/Panel")
+WC.Link.Run({ kind = "panel", issues = { "steps[1].panel.sections[2].kind: required" } })
+assert(WC.Panel.Title() == "Rugged Leather" and LAST_RECORD[2]:find("sections[2]", 1, true))
+assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "13")
 assert(not K.ui.head:IsShown(), "header trail stays hidden while resting at Chat level")
 for _, row in ipairs(K.list.rows or {}) do
 	assert(not row.chosen, "one cursor rule: no panel row lit while resting at Chat level")
@@ -506,19 +510,26 @@ end
 assert(foundItemLink, "errand detail must link onward to its subject item:8170")
 
 -- 3. Browsable options (replacing choices): compare + list with inline `page` sub-page + map + plan + live + facts
+WC.Link.Run({ kind = "panel", sections = {
+	{ kind = "compare", items = { "item:8170" }, metrics = { "bags", "level", "ilvl" } },
+	{ kind = "compare", items = { "equip:17" } },
+} })
+local cells = K.built.tableLines[1][2].cells
+assert(cells[1] == "12" and cells[2] == "0" and cells[3] == "50")
+assert(K.built.items[2].to == "equip:17" and K.ui.tables[2])
 WC.Link.Run({
 	kind = "panel",
 	title = "Farming Options",
 	views = {
 		{ label = "Compare", sections = {
-			{ type = "compare", label = "COMPARE", items = { "item:8170", "item:14047" }, metrics = { "price", "vendor", "bags" } },
-			{ type = "list", label = "OPTIONS", entries = {
+			{ kind = "compare", label = "COMPARE", items = { "item:8170", "item:14047" }, metrics = { "price", "vendor", "bags" } },
+			{ kind = "list", label = "OPTIONS", entries = {
 				{ label = "Silithus loop", detail = "Scorpids + sandworms", page = {
 					title = "Silithus loop",
 					sections = {
-						{ type = "map", map = 1451, route = true, marks = { { to = "npc:15170" }, { x = 53.3, y = 31.3, label = "Scorpids" } },
+						{ kind = "map", map = 1451, route = true, marks = { { to = "npc:15170" }, { x = 53.3, y = 31.3, label = "Scorpids" } },
 							areas = { { x0 = 48, y0 = 26, x1 = 58, y1 = 36, tone = "area" } } },
-						{ type = "facts", label = "NOTES", rows = { { key = "Route", value = "North", tone = "gold" } } },
+						{ kind = "facts", label = "NOTES", rows = { { key = "Route", value = "North", tone = "gold" } } },
 					},
 				} },
 				{ to = "plan:Silithus" },
@@ -526,13 +537,13 @@ WC.Link.Run({
 		} },
 		{ label = "Prices", to = "chart:8170" },
 		{ label = "Prep", sections = {
-			{ type = "plan", label = "PREP", steps = {
+			{ kind = "plan", label = "PREP", steps = {
 				{ to = "quest:9002" },
 				{ to = "item:8170", need = 20 },
 				{ to = "recipe:2018" },
 				{ to = "errand:7" },
 			} },
-			{ type = "live", label = "LIVE", values = {
+			{ kind = "live", label = "LIVE", values = {
 				{ kind = "bag_count", id = 8170, need = 20 },
 				{ kind = "gold" },
 				{ kind = "zone" },
@@ -565,7 +576,7 @@ WC.Link.Run({
 	kind = "panel",
 	title = "Actions",
 	sections = {
-		{ type = "actions", buttons = {
+		{ kind = "actions", buttons = {
 			{ label = "Target Rutgar", macro = "/target Rutgar Glyphshaper" },
 			{ label = "Use Hearthstone", macro = "/use Hearthstone", cost = true },
 			{ label = "Guide Rutgar", guide = { to = "npc:15170" } },

@@ -124,7 +124,16 @@ function LV.Read(spec)
 
 	if kind == "bag_count" or kind == "bank_count" then
 		local itemID = tonumber(id)
-		local have = itemID and C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID, kind == "bank_count") or 0
+		local count = C_Item and C_Item.GetItemCount
+		local bags = itemID and count and count(itemID, false)
+		local have = bags
+		if kind == "bank_count" and bags then
+			local total = count(itemID, true)
+			have = total and total - bags
+		end
+		if have == nil then
+			return { label = itemLabel(itemID, label), value = "Count unavailable", tone = "dim" }
+		end
 		local val, prog, done = countWithNeed(have, spec.need)
 		return { label = itemLabel(itemID, label), value = val, progress = prog, done = done,
 			tone = done and "good" or nil, icon = itemIcon(itemID) }
@@ -226,7 +235,7 @@ function LV.Read(spec)
 			end
 		end
 		local yd = yardsTo(map, x, y)
-		return { label = name or "Distance", value = yd and S.Yards(math.floor(yd + 0.5)) or "…" }
+		return { label = name or "Distance", value = yd and S.Yards(math.floor(yd + 0.5)) or "Distance unavailable" }
 	end
 
 	if kind == "zone" then
