@@ -273,6 +273,12 @@ python -I tools/preview.py Compendium --setup my-setup.lua --wait 3
     too, or ask for an install and the player's reload.
   - a file run a second time also does its load-time work a second time: frames it makes, hooks,
     events. Frames cannot be destroyed, so the old ones stay (hidden or idle) until a reload.
+  - a file that builds its state when the game's load events come (ADDON_LOADED, PLAYER_LOGIN,
+    PLAYER_ENTERING_WORLD on a frame of its own), or whose builder another file called then (the
+    window: Agent.lua builds it through Window.lua), loses that state when run again: those events
+    never come again, and its new functions read empty locals until the player's reload. Never
+    preview a change to such a file (Engine.lua, Link.lua, Agent.lua, Window.lua among them); a
+    WC.Module's Enable runs again cleanly (a name registered again disables the old one first).
 - **What is not live.** dev-load lists it as `not sent`: a .toc, an .xml, art, a file of a new
   addon folder, a file no .toc names, a removed file. Those need an install and the player's reload
   (a new folder, a restart).

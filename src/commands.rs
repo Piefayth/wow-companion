@@ -106,7 +106,7 @@ const COMMANDS: &[Command] = &[
         [worktree, flag] if flag == "--restore" => Some(crate::dev_load::command(Path::new(worktree), true)),
         _ => None,
     }),
-    command("restore-save","[file]", "the newest good copy of the save file back, game closed", |a| match a {
+    command("restore-save", "[file]", "the newest good copy of the save file back, game closed", |a| match a {
         [] | [_] => Some(addons(None).and_then(|addons| backups::restore(&addons, a.first().map(Path::new)))),
         _ => None,
     }),
