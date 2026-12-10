@@ -509,7 +509,7 @@ local function buildCurrent()
 	local isRoot = nav:Depth() == 1
 	local built
 	if place.address then
-		built = WC.Pages and WC.Pages.Resolve and WC.Pages.Resolve(place.address, { viewKey = top.filter })
+		built = WC.Pages and WC.Pages.Resolve and WC.Pages.Resolve(place.address, { viewKey = top.filter, owner = nav })
 		if not built then
 			built = {
 				address = place.address,

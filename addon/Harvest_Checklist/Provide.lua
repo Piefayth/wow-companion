@@ -742,6 +742,7 @@ if WC.Pages and WC.Pages.Register then
 			local M = C.BookM
 			local place = placeFromParsed(parsed)
 			if not (M and M.of and place) then return nil end
+			M.retainWays(ctx.owner, place)
 			local ent = { place = place, filter = ctx and ctx.viewKey or nil }
 			local model = M.of(ent)
 			if not model then return nil end

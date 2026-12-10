@@ -1250,6 +1250,7 @@ local function fileItem(id, e)
 	add(of, e)
 end
 function FX.file(e)
+	FX.sourceRevision = (FX.sourceRevision or 0) + 1
 	add(FX.filed, e)
 	for m in pairs(e.maps) do
 		local on = FX.byMap[m]
@@ -1930,6 +1931,10 @@ do
 			return false -- shown, it works every frame the page is open
 		end
 		if not C.Ready() then return true end -- the journal's end wakes it (C.OnSeen, below)
+		if C.BookM and C.BookM.waysWork then
+			local _, pending = C.BookM.waysWork()
+			if pending then return false end
+		end
 		local log = C.LoadLog.warm
 		if log and not log.ended then log.frames = log.frames + 1 end
 		FX.claimWork()

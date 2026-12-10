@@ -1399,14 +1399,11 @@ function M.lootKind(l)
 	if l.spell then return M.wayOfVerb(verb(R.SpellName(l.spell) or ""), SPELL_WAY[l.spell] or plain) end
 	return plain
 end
--- An item's ways (M.itemWaySections: every seller, every creature others' records say drop it, every
--- way ours say) made a slice at a time in the background (the Compendium's job, M.waysWork), never in
--- a press: Linen Cloth's are a thousand rows (160 ms of its page's push in the game, 2026-12-09). An
--- item's page, its ways' levels and How we know read the ways as last made for that item (nil before
--- the first: Get it says it is checking, a level waits), and each of their draws asks them made anew,
--- drawn again once made when they say anything else (the draw that shows a making asks none: w.shown).
--- Kept for the items whose pages are on the stack (a page come back to reads its own at once)
-local ways = {} -- id -> { sections, job, shown, ent }
+-- An item's sources can be a thousand rows. One sliced job serves every reader.
+-- Open navigation entries retain results. Jobs retain their inputs until completion.
+local ways = setmetatable({}, { __mode = "v" })
+local readers = setmetatable({}, { __mode = "k" })
+local pendingWays = {}
 -- whether made ways a and b say the same: each value the same, a table's by what it holds (a
 -- section's rows, a row's columns, door and place, a few levels down; an entry the same one), never
 -- what the layout wrote on a row it laid (its table's columns, whether it took two lines)
@@ -1423,18 +1420,26 @@ local function itemOf(place)
 	local side, id = tostring(place.key or place.arg or ""):match("^(%a+):(%d+)")
 	if side == "item" or side == "known" or M.GET_SIDE[side] then return tonumber(id) end
 end
-function M.itemWays(id)
-	-- (those of items no page on the stack is of let go)
-	local kept = { [id] = true }
-	for i = 1, nav:Depth() do
-		local of = itemOf(nav:Entry(i).place)
-		if of then kept[of] = true end
-	end
-	for other in pairs(ways) do if not kept[other] then ways[other] = nil end end
+function M.retainWays(owner, place)
+	local id = itemOf(place)
+	if not (owner and id) then return end
 	local w = ways[id] or {}
 	ways[id] = w
-	if w.shown and w.shown ~= C.BookDraws then w.shown = nil end
-	if not (w.job or w.shown) then
+	local held = readers[owner] or {}
+	readers[owner], held[id] = held, w
+end
+function M.itemWays(id)
+	local top = nav:Top()
+	if itemOf(top.place) == id then M.retainWays(top, top.place) end
+	local w = ways[id] or {}
+	ways[id] = w
+	if not M.known() then return w.sections end
+	local map, x, y = player()
+	local names = C.NpcRevision()
+	if not w.job and (not w.sections or w.revision ~= FX.sourceRevision or w.solves ~= C.BookSolves
+			or w.names ~= names or w.map ~= map or w.x ~= x or w.y ~= y) then
+		w.revision, w.solves, w.names, w.map, w.x, w.y = FX.sourceRevision, C.BookSolves, names, map, x, y
+		pendingWays[id] = w
 		w.job = coroutine.create(function()
 			local function pace() if spent() then coroutine.yield() end end
 			local made = M.itemWaySections(id, pace)
@@ -1442,7 +1447,7 @@ function M.itemWays(id)
 			-- wide as its widest value, every row's measured before one is drawn: Linen Cloth's 398
 			-- creatures were 11 ms of the push into their list)
 			for _, sec in ipairs(made) do
-				if sec.cols then
+				if sec.cols and bs.page then
 					for _, r in ipairs(sec.rows) do
 						pace()
 						for _, v in ipairs(r.cols or {}) do UI.measureText("caption", v, 0) end
@@ -1464,37 +1469,37 @@ function M.itemWays(id)
 			end
 			return made
 		end)
-		w.ent = nav:Top()
+		C.BookWork()
 	end
 	return w.sections
 end
 -- the jobs' slice: true once ways the page shows were made saying something else (drawn again)
 function M.waysWork()
 	local drawn, shown = false, itemOf(nav:Top().place)
-	for id, w in pairs(ways) do
+	for id, w in pairs(pendingWays) do
 		local job = w.job
 		if job and not spent() then
 			local ok, made = coroutine.resume(job)
 			if not ok then
-				w.job = nil
+				w.job, pendingWays[id] = nil, nil
 				error(made, 0)
 			end
 			if coroutine.status(job) == "dead" then
-				w.job = nil
+				w.job, pendingWays[id] = nil, nil
 				if made ~= w.sections then
-					w.sections, w.shown = made, C.BookDraws + 1
+					w.sections = made
 					drawn = drawn or id == shown
 				end
 			end
 		end
 	end
-	return drawn
+	return drawn, next(pendingWays) ~= nil
 end
 -- the page's one status while a page waits on an item's first ways (L, the readers)
 L.reader({ words = "Finding where it comes from",
 	pending = function(ent)
 		local w = ways[itemOf(ent.place) or false]
-		return w ~= nil and w.job ~= nil and w.sections == nil and w.ent == ent
+		return w ~= nil and w.job ~= nil and w.sections == nil
 	end,
 	progress = function() return 0, 1 end,
 	work = function() return M.waysWork() end })

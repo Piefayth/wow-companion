@@ -259,7 +259,7 @@ end
 local function addPage(out, sec, isPrimary, viewKey)
 	local addr = sec.to
 	if not addr or addr == "" then return end
-	local page = WC.Pages and WC.Pages.Resolve and WC.Pages.Resolve(addr, { viewKey = isPrimary and viewKey or nil, part = sec.part })
+	local page = WC.Pages and WC.Pages.Resolve and WC.Pages.Resolve(addr, { viewKey = isPrimary and viewKey or nil, part = sec.part, owner = sec })
 	if page then
 		mergePage(out, page, isPrimary)
 	else
@@ -608,7 +608,7 @@ function PB.Build(spec, viewKey, opts)
 	if not spec then return out end
 
 	if spec.to and (not spec.views or #spec.views == 0) and (not spec.sections or #spec.sections == 0) then
-		addPage(out, { to = spec.to, part = spec.part }, true, viewKey)
+		addPage(out, spec, true, viewKey)
 	else
 		local sections = spec.sections or {}
 		if spec.views and #spec.views > 0 then
@@ -621,7 +621,7 @@ function PB.Build(spec, viewKey, opts)
 			out.viewKey = vi
 			local v = spec.views[vi]
 			if v.to then
-				addPage(out, { to = v.to, part = v.part }, true, nil)
+				addPage(out, v, true, nil)
 				sections = v.sections or {}
 			else
 				sections = v.sections or {}
