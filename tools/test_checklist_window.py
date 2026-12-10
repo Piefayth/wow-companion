@@ -323,6 +323,9 @@ local function check(where, press)
 			local litRows = 0
 			for _, b in ipairs(shown()) do if b.lit.shown then litRows = litRows + 1 end end
 			if litRows ~= 1 then problem("%s: %d rows lit", where, litRows) end
+			-- each row its own identity (luagame.ROWS)
+			local twice = ROWS_ONE(UI.items, where)
+			if twice then problem("%s", twice) end
 			local w = want(under())
 			if w and lit() ~= w then problem("%s: %s chosen, %d lit pins, it stands at %d", where, under().key, lit(), w) end
 			page.pad.move(0, 1)
@@ -2995,6 +2998,46 @@ do
 		WC.Style.RemoveHeadIndicator("house")
 		WC.Style.RemoveHeadIndicator("mail")
 	end)()
+end
+-- one thing in two places of a list (an item a creature drops and is skinned for: the Chat tab's
+-- panel lit both, the player's screenshot of 2026-12-10): two rows, one lit, the cursor walking from
+-- one to the other; on the second, it stays there as a row comes above them, and through a level
+-- in and back out
+do
+	local of, place = M.of, C.BookPlaces.thing("npcloot:901")
+	local function row(key, name, way) return { key = key, name = name, way = way, go = C.BookPlaces.thing(key) } end
+	local items = { { heading = "Drops" }, row("item:159", "Claimed Cloth", "drop"), row("item:101", "Priced", "drop"),
+		{ heading = "Skinned" }, row("item:159", "Claimed Cloth", "skin") }
+	M.of = function(ent) if ent.place.id == place.id then return { items = items } end return of(ent) end
+	while C.BookNav:Depth() > 1 do UI.pop() end
+	UI.push(place)
+	frames(2)
+	local function under() return UI.items[UI.stops[UI.sel] or 0] end
+	local function lit()
+		local n = 0
+		for _, b in pairs(UI.painted) do if b.isLit then n = n + 1 end end
+		return n
+	end
+	local pad = BOOKPAGE.pad
+	while UI.sel > 1 do pad.move(0, -1) end
+	if not (under() and under().way == "drop" and lit() == 1) then problem("twice: the cursor not on the drop row alone (%d lit)", lit()) end
+	pad.move(0, 1)
+	pad.move(0, 1)
+	if not (under() and under().way == "skin" and lit() == 1) then problem("twice: the cursor not on the skinned row alone (%d lit)", lit()) end
+	items = { { heading = "Drops" }, row("item:150", "Come since", "drop"), row("item:159", "Claimed Cloth", "drop"),
+		row("item:101", "Priced", "drop"), { heading = "Skinned" }, row("item:159", "Claimed Cloth", "skin") }
+	C.BookRedraw()
+	if not (under() and under().way == "skin" and lit() == 1) then
+		problem("twice: a row come above moved the cursor off the skinned row onto %s's %s row", tostring(under() and under().key), tostring(under() and under().way))
+	end
+	pad.cross()
+	frames(2)
+	if C.BookNav:Top().place.id == place.id then problem("twice: cross on the skinned row went nowhere") end
+	UI.pop()
+	frames(2)
+	if not (under() and under().way == "skin" and lit() == 1) then problem("twice: back from the item, the cursor not on the skinned row") end
+	M.of = of
+	while C.BookNav:Depth() > 1 do UI.pop() end
 end
 return problems
 """

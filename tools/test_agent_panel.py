@@ -703,8 +703,29 @@ n, at = lit()
 assert(n == 1 and at.label == "DROPS", "and walks back up to the drop row")
 pad.circle()
 
+assert(#ROW_PROBLEMS == 0, "a list drawn with rows that are not one each:\n" .. table.concat(ROW_PROBLEMS, "\n", 1, math.min(5, #ROW_PROBLEMS)))
 DRAWING = false
 return "ok"
+"""
+
+# every list the panel draws, held as each is laid and viewed (luagame.ROWS): its rows each their own
+# identity, one of them lit
+EVERY_LIST = r"""
+ROW_PROBLEMS = {}
+local List = WC.Style.List
+WC.Style.List = function(...)
+	local list = List(...)
+	for _, name in ipairs({ "Lay", "View" }) do
+		local was = list[name]
+		list[name] = function(self, ...)
+			local out = was(self, ...)
+			local bad = ROWS_LIST(self, "the panel's " .. name)
+			if bad then ROW_PROBLEMS[#ROW_PROBLEMS + 1] = bad end
+			return out
+		end
+	end
+	return list
+end
 """
 
 
@@ -740,6 +761,9 @@ def main():
         os.path.join(AGENT, "Panel.lua"),
     ):
         lua.execute(open(path, encoding="utf-8").read())
+        if path.endswith("Style.lua"):
+            luagame.rows(lua)
+            lua.execute(EVERY_LIST)
     lua.execute(REGISTER_STUB_COMPENDIUM)
     out = lua.execute(TESTS)
     assert out == "ok", f"unexpected result: {out}"

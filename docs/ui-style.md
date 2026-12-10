@@ -45,6 +45,10 @@ mouse half is `ToolMouse.lua`. Look at an existing tab before you add anything:
 - A **row** (an item) gives `kind`, `key`, `name`, `detail`, `icon`, `right`, `press` (`words`, and
   `fn`, or `secure`/`macro`, or `hold`), `go` (the place it goes into), `cant` (one word for why not
   now), `menu`, `square`, `edit`, `step` and `tip`.
+- A row's `key` says what it shows. Its identity in the list (`ident`, given by `Style.Ident`) is
+  the key, then `key#2`, `key#3`... for the same key further down: one thing in two places of a
+  list (an item under Drops and again under Skinned) is two rows. The cursor, the lamp, a hold, a
+  click and a kept cursor hold the identity, never the key. A page never makes identities itself.
 
 The Compendium (`addon/Harvest_Checklist/BookTab.lua`) is built the same way by hand. Its header
 explains its places (Home, List, Thing, Map) and its preview pane.
@@ -145,7 +149,7 @@ why where its word would stand (`cant`, dim).
 ## 5. Levels, views, details
 
 - **Levels** are `WC.Nav` (`Nav.lua`). The stack is the one truth. The trail is its run's names, and
-  each entry keeps its cursor (by key, never by row number) and its scroll, so a pop puts the page
+  each entry keeps its cursor (by the row's identity, never by row number) and its scroll, so a pop puts the page
   back exactly as it was. A link to another tab pushes the thing with the tab's place beneath it
   (`WC.Companion.Open(kind, arg, from)`).
 - **Views** are chips across the well's top line (`place.views`). There are few of them and they are
