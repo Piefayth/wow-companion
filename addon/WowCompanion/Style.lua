@@ -400,7 +400,7 @@ end
 -- A page of ours (the Companion window's tabs, the settings window) stands
 -- PAGE_X, PAGE_Y inside its well, whose floor starts FLOOR in, under the
 -- border's inner edge, which fades out over it: a page's wells reach BLEED_X,
--- BLEED_Y past the page, to that floor.
+-- BLEED_Y past the page, to that floor (as built: Style.Bleed, by the page frame's look).
 Style.FLOOR = 3
 -- Nothing spills, nothing touches (the player, 2026-12-05): every word's and every icon's ink
 -- stands at least CLEAR, one spacing unit, inside its container's inner edge (a row, a slab, a
@@ -429,15 +429,18 @@ local SHADE = 12
 -- The page frame's looks, a trial (docs/looks.md, 2026-12-09; the player: "remove a level of
 -- nesting"): 1 the page well as built; 2 no well, the header band's rule and slate over and under the
 -- page, its panels directly inside; 3 that, the panels flat; 4 to 6 Band with the foot's depth, a lit
--- lip or a raised foot, with its rule or without; 7 Band on the old foot, the legend strip as built
--- (Window.lua). The window (Window.lua) lays its page by the number; here
--- every page's relief (its wells' shadows, rims and casts) registers as it is made and is shown by the
--- look at once (alpha: a page shows and hides its wells itself), gone in 3. A change is FRAME_LOOK on
--- the bus, for a page that lays its panels by Style.PanelReach.
-Style.FRAME_LOOKS = { "As now", "Band", "Band, flat", "Band, lit lip", "Band, raised foot", "Band, raised foot, no rule", "Band, old foot" }
-local frameLook, reliefs = 1, {} -- reliefs: { texture, its alpha when shown }
+-- lip or a raised foot, with its rule or without; 7 Band on the old foot, the legend strip as built;
+-- 8 to 10 Band, flat with header and foot at one depth, no cue at either rule or the same cue at both
+-- (Window.lua). The window (Window.lua) lays its page by the number; here every page's relief (its
+-- wells' shadows, rims and casts) registers as it is made and is shown by the look at once (alpha: a
+-- page shows and hides its wells itself), gone in the flat looks (FLAT). A change is FRAME_LOOK on the
+-- bus, for a page that lays its panels by Style.PanelReach.
+Style.FRAME_LOOKS = { "As now", "Band", "Band, flat", "Band, lit lip", "Band, raised foot", "Band, raised foot, no rule", "Band, old foot",
+	"Even", "Even, mirrored", "Even, mirrored, short" }
+local FLAT = { ["Band, flat"] = true, ["Even"] = true, ["Even, mirrored"] = true, ["Even, mirrored, short"] = true }
+local frameLook, reliefs, bleeders = 1, {}, {} -- reliefs: { texture, its alpha when shown }; bleeders: OnBleed's
 local function lookAlpha(r)
-	r[1]:SetAlpha(frameLook == 3 and 0 or r[2])
+	r[1]:SetAlpha(FLAT[Style.FRAME_LOOKS[frameLook]] and 0 or r[2])
 	return r[1]
 end
 local function relief(tex, alpha)
@@ -448,20 +451,42 @@ function Style.FrameLook() return frameLook end
 function Style.SetFrameLook(n)
 	frameLook = Style.FRAME_LOOKS[n] and n or 1
 	for _, r in ipairs(reliefs) do lookAlpha(r) end
+	local bx, by = Style.Bleed()
+	for _, fn in ipairs(bleeders) do fn(bx, by) end
 	WC.Send("FRAME_LOOK", frameLook)
 end
+-- How far a page's wells reach past the page: as built BLEED_X, BLEED_Y, out to the page well's
+-- floor; in the band's looks none, the page standing at its room's edges, so a panel's own padding is
+-- its margin at the window's border as at a divider between panels (the player, 2026-12-09: "border
+-- removals ruined every layout that relied on them for symmetry": the well's wall made up the outer
+-- margins). Style.Bleed() -> bx, by; Style.OnBleed(fn): fn(bx, by) now and at every change, for what
+-- a page anchors by it (Window.lua places the pages by it).
+function Style.Bleed()
+	if frameLook == 1 then return Style.BLEED_X, Style.BLEED_Y end
+	return 0, 0
+end
+function Style.OnBleed(fn)
+	bleeders[#bleeders + 1] = fn
+	fn(Style.Bleed())
+end
 -- how far over a page's top its panels reach where nothing of the page stands over them: as built,
--- none (the well's floor shows over them); in the band's looks, up to the header's rule (the page
--- stands BLEED_Y under it), so no strip of the page's rock is left there
-function Style.PanelReach() return frameLook == 1 and 0 or Style.BLEED_Y end
+-- not at all (nil: the well's floor shows over them); in the band's looks to the page's top, its room's
+-- top, the header's rule (its bleed, 0), so no strip of the page's rock is left there
+function Style.PanelReach()
+	if frameLook == 1 then return nil end
+	return select(2, Style.Bleed())
+end
 -- the rock under a page's wells, out to its well's floor
 function Style.PageRock(page)
 	local rock = page:CreateTexture(nil, "BACKGROUND", nil, -2)
 	rock:SetTexture([[Interface\FrameGeneral\UI-Background-Rock]], "REPEAT", "REPEAT")
 	rock:SetHorizTile(true)
 	rock:SetVertTile(true)
-	rock:SetPoint("TOPLEFT", -Style.BLEED_X, Style.BLEED_Y)
-	rock:SetPoint("BOTTOMRIGHT", Style.BLEED_X, -Style.BLEED_Y)
+	Style.OnBleed(function(bx, by)
+		rock:ClearAllPoints()
+		rock:SetPoint("TOPLEFT", -bx, by)
+		rock:SetPoint("BOTTOMRIGHT", bx, -by)
+	end)
 	return rock
 end
 -- A well of stone on page, sunk by a soft shadow inside its top and left
@@ -537,8 +562,10 @@ function Style.Spine(owner, page, x, right)
 	local side = right and "RIGHT" or "LEFT"
 	local spine = CreateFrame("Frame", nil, owner)
 	spine:SetWidth(16)
-	spine:SetPoint("TOP", page, "TOP" .. side, x, Style.BLEED_Y)
-	spine:SetPoint("BOTTOM", page, "BOTTOM" .. side, x, -Style.BLEED_Y)
+	Style.OnBleed(function(_, by)
+		spine:SetPoint("TOP", page, "TOP" .. side, x, by)
+		spine:SetPoint("BOTTOM", page, "BOTTOM" .. side, x, -by)
+	end)
 	Style.VineLine(spine, "Thick", true, true, true)
 	return spine
 end

@@ -291,6 +291,9 @@ function CreateFrame(kind, name, parent, template)
 	end
 	if template and template:find("ButtonFrameTemplate", 1, true) then
 		f.NineSlice = region(f, "Frame")
+		-- its border's pieces, each a texture (dressed in our frame art)
+		for _, piece in ipairs({ "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
+			"TopEdge", "BottomEdge", "LeftEdge", "RightEdge" }) do f.NineSlice[piece] = f.NineSlice:CreateTexture() end
 		f.TitleContainer = region(f, "Frame")
 		f.CloseButton = region(f, "Button")
 		f.Bg = region(f, "Texture")
@@ -651,7 +654,7 @@ do
 	for _, r in ipairs(SETTINGS_ROWS) do if r.label == "Page frame" then row = r end end
 	assert(row and row.kind == "dropdown", "no Page frame row on Settings")
 	local looks = row.options()
-	assert(#looks == 7, "Page frame offers " .. #looks .. " looks")
+	assert(#looks == 10, "Page frame offers " .. #looks .. " looks")
 	local chat = win.chatWell
 	local function lit()
 		local n, which = 0, nil
@@ -666,6 +669,7 @@ do
 	local RIM, GAP = num("local RIM, TOP = ([%d.]+)"), num("local GAP = ([%d.]+)")
 	local RULE_FOOT, FOOT = num("local RULE_FOOT, FOOT = ([%d.]+)"), num("local RULE_FOOT, FOOT = [%d.]+, ([%d.]+)")
 	local TOP, BAND = num("local RIM, TOP = [%d.]+, ([%d.]+)"), num("local BAND = ([%d.]+)")
+	assert(TOP and BAND, "Window.lua's TOP or BAND not read")
 	-- a texture of the well's own: under it, not under a page
 	local function wells(t)
 		local f = t.parent
@@ -686,7 +690,7 @@ do
 		local drawn, band, slate, rule = 0, 0, nil, nil
 		for _, t in ipairs(TEXTURES) do
 			if wells(t) and t.shown and (t.alpha or 1) > 0 then drawn = drawn + 1 end
-			if t.shown and type(t.texture) == "string" and t.texture:find("Frame%-TopEdge") then
+			if t.shown and t.parent == win and type(t.texture) == "string" and t.texture:find("Frame%-TopEdge") then
 				band = band + 1
 				local v0, v1 = t.coords and t.coords[3], t.coords and t.coords[4]
 				if v0 and math.abs(v0 - BAND / TOP) < 1e-6 and math.abs(v1 - RULE_FOOT / TOP) < 1e-6 then rule = t else slate = t end
@@ -758,8 +762,51 @@ do
 			else
 				assert(count == 0, ("%s: %d lights at the foot"):format(name, count))
 			end
-			assert(px == WC.Style.BLEED_X and py == -WC.Style.BLEED_Y and qx == -WC.Style.BLEED_X and qy == WC.Style.BLEED_Y and not well.clips,
-				("%s: the page's panels do not reach the band (%s, %s to %s, %s)"):format(name, px, py, qx, qy))
+			assert(px == 0 and py == 0 and qx == 0 and qy == 0 and not well.clips,
+				("%s: the page is not its room (%s, %s to %s, %s)"):format(name, px, py, qx, qy))
+		end
+		-- every page's grounds (its rock, its stone) reach past it by its bleed: to the well's floor as
+		-- built, nowhere in the band's looks, so its panels' own padding is every margin, at the border as
+		-- at a divider (the player, 2026-12-09: "border removals ruined every layout that relied on them
+		-- for symmetry")
+		local bx, by = n == 1 and WC.Style.BLEED_X or 0, n == 1 and WC.Style.BLEED_Y or 0
+		local grounds = 0
+		for _, t in ipairs(TEXTURES) do
+			local isPage = false
+			for _, pg in pairs(win.pages) do if t.parent == pg then isPage = true end end
+			local a, b = isPage and at(t, "TOPLEFT"), isPage and at(t, "BOTTOMRIGHT")
+			if a and b and #t.points == 2 and #t.points[1] == 3 and #t.points[2] == 3 then
+				local lx, ly = at(t, "TOPLEFT")
+				local rx, ry = at(t, "BOTTOMRIGHT")
+				grounds = grounds + 1
+				assert(lx == -bx and ly == by and rx == bx and ry == -by,
+					("%s: a page's ground reaches %s, %s to %s, %s past it, not its bleed %s, %s"):format(name, lx, ly, rx, ry, bx, by))
+			end
+		end
+		assert(grounds >= 4, ("%s: %d page grounds found"):format(name, grounds))
+		-- header and foot at one depth: in Even's looks the header's art stops at its rule (its own shadow
+		-- under it cut), the pages' relief gone; Even no cue at either rule, the mirrored ones the same
+		-- cue under the header's rule and over the foot's, as tall and as strong
+		local even = name:find("^Even") ~= nil
+		local slice = win.NineSlice
+		local cut = slice.TopLeftCorner.h == RULE_FOOT and slice.TopRightCorner.h == RULE_FOOT and math.abs(slice.TopEdge.coords[4] - RULE_FOOT / TOP) < 1e-6
+		local whole = slice.TopLeftCorner.h == TOP and math.abs(slice.TopEdge.coords[4] - 1) < 1e-6
+		assert(even and cut or not even and whole, ("%s: the header's art %s at its rule"):format(name, cut and "stops" or "does not stop"))
+		local head, below = {}, {}
+		for _, t in ipairs(TEXTURES) do
+			local p = t.points[1]
+			if t.shown and t.parent ~= win and t.parent ~= slice and p and (t.alpha or 1) > 0 and type(t.texture) == "string"
+				and (t.texture:find("ShadowOverlay") or t.texture:find("Frame%-TopEdge")) then
+				if p[2] == win and p[1] == "TOPLEFT" and p[5] == -RULE_FOOT then head[#head + 1] = t
+				elseif rule and p[2] == rule and p[3] == "TOPLEFT" then below[#below + 1] = t end
+			end
+		end
+		if name == "Even, mirrored" or name == "Even, mirrored, short" then
+			assert(#head == 1 and #below == 1, ("%s: %d cues under the header's rule, %d over the foot's"):format(name, #head, #below))
+			assert(head[1].h == below[1].h and (head[1].alpha or 1) == (below[1].alpha or 1),
+				("%s: the cues differ (%s, %s tall)"):format(name, tostring(head[1].h), tostring(below[1].h)))
+		elseif even then
+			assert(#head == 0 and #below == 0, ("%s: %d cues under the header's rule, %d over the foot's"):format(name, #head, #below))
 		end
 	end
 	row.set(looks[1])
