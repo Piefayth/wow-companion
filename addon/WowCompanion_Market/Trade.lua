@@ -26,7 +26,7 @@
 --             and how it ended: created, failed (why) or closed
 --   posted    post, auction, id, name, units, each, bid (its starting bid, when it has one), length (1..3),
 --             deposit (asked before posting)
---   cancelled auction, id, units, total (the listing's, as the house gives it), cost
+--   cancelled auction, id, units, total (the listing's, as the house gives it), cost, by
 --   expired   auction, id, units
 --   sold      auction, id, units, total: units of that auction proven sold since its last sold line
 --             (WC.Trade.Listings: a commodity's auction sells in parts, a line a part as seen), total
@@ -39,8 +39,8 @@
 --
 -- Presses (agents offer them; the record is read with WC.Trade.Text(n, who)). Whoever runs a press's
 -- macro may name itself first, in the same frame (WC.Trade.By(who): an errand step's button, its
--- errand's id): the press carries it as `by` into its record, AH_BOUGHT and AUCTION_POSTED, and its
--- failure, AH_PRESS_FAILED(by, why) on the bus:
+-- errand's id): the press carries it as `by` into its record, AH_BOUGHT, AUCTION_POSTED and
+-- AH_CANCELLED, and its failure, AH_PRESS_FAILED(by, why) on the bus:
 --   WCAHBuy(itemID, units, limit)  a commodity at most `limit` each: one press,
 --     the house's price confirmed only when within it; with no limit the first
 --     press shows the price and the second buys at it. Anything else: units 1,
@@ -66,7 +66,9 @@
 --     bid, copper a unit, for an item that is not a commodity: the house takes bids from it)
 --   WC.Trade.Live(itemID, house)  what our pages' reads of the house hold of an item (asks nothing);
 --     LiveText the same as text; a look now is our files' alone (ReadModel.lua, the `look` message)
---   WCAHCancel(auctionID)          one of the player's listings
+--   WCAHCancel(auctionID)          one of the player's listings; the bus says AH_CANCELLED(auction, id,
+--     units, by) as the house takes it (a cancel from Blizzard's own window is not seen: the house's
+--     AUCTION_CANCELED does not name the auction, measured 2026-11-29)
 --   WC.Trade.Bids(house) the player's bids as the house last listed them ({ at, rows }: ReadModel's;
 --     asked as the house opens and after each bid taken, our files' query alone, never agent code's);
 --     WC.Trade.OpenBids(who) -> { rows = { { auction, id, total, at, house, leading, over } }, total } from the record
@@ -81,19 +83,21 @@
 -- "Busy", "Gold"...). One press of ours is out at the house at a time (a purchase sent, a post, a
 -- cancel): the house's AUCTION_CANCELED answers a purchase and a cancel alike and its error whichever
 -- press waits, so two out could not be told apart; while one is out every other answers "Busy". The
--- bus says AH_CANCEL as a cancel goes out and is answered.
+-- bus says AH_CANCEL as a cancel goes out and is answered; WC.Trade.Cancelling() is the cancel out
+-- ({ auction, id, by }).
 
 local T = WC.Trade -- begun by Coins.lua
 -- Core's gate, taken at load (Engine.lua)
 local press, pressing, agentCode = WC.Press, WC.Pressing, WC.AgentCode
 
 local openHouse = WC.Market.Open
-local cancel   -- { auction, id, units, total, cost, at } until the house answers
+local cancel   -- { auction, id, units, total, cost, by, at } until the house answers
 local CANCEL_WAIT = 5 -- seconds a cancel waits on the house's answer before another may be asked
 local function cancelling() return cancel ~= nil and GetTime() - cancel.at < CANCEL_WAIT end
 local posting -- the one post path (below)
 local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach)
 local owned = {}     -- the player's listings as the house last sent them
+local ownedRead      -- the house has sent them since it was opened
 local reads -- the reads of the house (below): every query of ours goes out through their pump
 -- the house as every send here makes it: each recorded (HouseLog.lua)
 local ah = WC.HouseLog.Wrap(C_AuctionHouse)
@@ -506,6 +510,7 @@ end
 
 local function onOwned()
 	wipe(owned)
+	ownedRead = openHouse() ~= nil
 	local active, seen = {}, {} -- seen: auctionID -> { id, sold, soldTotal, listed, each } (soldSince)
 	for i = 1, C_AuctionHouse.GetNumOwnedAuctions() do
 		local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
@@ -535,23 +540,33 @@ local function onOwned()
 	end
 end
 
--- whether a press may cancel that listing now: true, nil, the listing, its cost | false, why
+-- whether a press may cancel that listing now: true, nil, the listing, its cost | false, why. The
+-- listing is its active row (a commodity's auction sold in part is also its sold rows, under one ID)
 function T.CanCancel(auctionID)
 	if not openHouse() then return false, "Not here" end
+	if not ownedRead then return false, "Reading" end
 	if cancelling() or purchase.Sending() or posting.Sending() then return false, "Busy" end
 	local a
-	for _, x in ipairs(owned) do if x.auction == auctionID then a = x end end
+	for _, x in ipairs(owned) do if x.auction == auctionID and x.status == "active" then a = x end end
 	if not a then return false, "Gone" end
 	if not C_AuctionHouse.CanCancelAuction(auctionID) then return false, "No cancel" end
 	local cost = C_AuctionHouse.GetCancelCost(auctionID)
 	if cost > GetMoney() then return false, "Gold" end
 	return true, nil, a, cost
 end
+function T.Cancelling() return cancelling() and cancel or nil end
+-- a press refused before anything was sent: said, and a failure of whoever pressed unless only for now
+local FOR_NOW = { Busy = true, Reading = true }
 function T.Cancel(auctionID)
+	local by = pressedBy()
 	if not pressing() then return WC.Say("Cancel: the player's press alone.") end
 	local ok, why, a, cost = T.CanCancel(auctionID)
-	if not ok then return WC.Say(("Cancel: %s."):format(why)) end
-	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total, cost = cost, at = GetTime() }
+	if not ok then
+		WC.Say(("Cancel: %s."):format(why))
+		if not FOR_NOW[why] then WC.Send("AH_PRESS_FAILED", by, why) end
+		return
+	end
+	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total, cost = cost, by = by, at = GetTime() }
 	ah.CancelAuction(auctionID)
 	WC.Send("AH_CANCEL")
 	-- unanswered, it stops holding the house's presses off: the pages told then
@@ -565,7 +580,8 @@ local function onCancelled()
 	if not c or purchase.Sending() then return end
 	cancel = nil
 	WC.Send("AH_CANCEL")
-	note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost })
+	note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost, by = c.by })
+	WC.Send("AH_CANCELLED", c.auction, c.id, c.units, c.by)
 	T.Stale(c.id)
 	WC.Say(("Cancelled %s x%d (cost %s; the deposit is lost); it comes back by mail."):format(
 		c.link or name(c.id), c.units, money(c.cost)))
@@ -759,6 +775,7 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	if event == "UI_ERROR_MESSAGE" or event == "CHAT_MSG_SYSTEM" then return end
 	if event == "AUCTION_HOUSE_SHOW" then
 		reads.Event(event)
+		ownedRead = false
 		-- the player's auctions and bids asked, each in its turn (the reads' pump)
 		T.AskOwned()
 		T.AskBids()
@@ -776,8 +793,13 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
 		-- the house's refusal answers the one press waiting: a post, a purchase, else a cancel
 		if not answered and not purchase.Event(event, a) and cancel then
+			local c = cancel
 			cancel = nil
 			WC.Send("AH_CANCEL")
+			local why = ("refused by the house (error %s)"):format(tostring(a))
+			WC.Say(("Cancel of %s x%d: %s."):format(c.link or name(c.id), c.units, why))
+			WC.Send("AH_PRESS_FAILED", c.by, why)
+			T.AskOwned()
 		end
 	elseif event == "OWNED_AUCTIONS_UPDATED" then
 		reads.Event(event)
