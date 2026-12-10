@@ -105,6 +105,7 @@ C_Container = {
 	GetItemCooldown = function() return 0, 0, 1 end,
 }
 GetTimePreciseSec = GetTime
+GetServerTime = function() return 0 end
 UnitPosition = function() return 0, 0, 0, 1 end
 CreateVector2D = function(x, y) return { x=x, y=y } end
 C_Map = {
@@ -229,7 +230,7 @@ WC.Link = {
 	Current = function() return VIEW_SLOT end,
 }
 WC.Window = {}
-WC.Perf = { Wrap = function(_, fn) return fn end }
+WC.Perf = { Wrap = function(_, fn) return fn end, Trace = function() end, Describe = function() end }
 WC.IsFocused = function() return true end
 WC.Say = function() end
 WC.AfterCombat = function(fn) if not COMBAT then fn() end end

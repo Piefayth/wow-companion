@@ -18,6 +18,9 @@
 --   T.Game                 the game as the reader asks it: AddOnExists(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not), Fight();
 --                          tools/test_walkmaps.py stands in for it
+--   T.Tracing              the plan stepping now, while it is traced (Plan.lua's: { trace, clock }), nil between: its
+--                          loads, inflates (n and ms) and decodeMs (the ADTs' reading past their inflate) are counted
+--                          into its trace
 --   T.HasWalkMaps(inst)    whether the walking maps of inst are installed
 --   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked to
 --                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; partOf: a byte an
@@ -115,6 +118,19 @@ local function fresh()
 	if running and running.worked then coroutine.yield() end
 end
 
+-- A load or an inflate, counted into the trace of the plan stepping (T.Tracing): n and ms of each kind ("load",
+-- "inflate")
+local function counted(kind, fn, arg)
+	local tr = T.Tracing
+	if not tr then return fn(arg) end
+	local t0 = tr.clock()
+	local got = fn(arg)
+	local ms = tr.clock() - t0
+	tr = tr.trace
+	tr[kind .. "s"], tr[kind .. "Ms"] = (tr[kind .. "s"] or 0) + 1, (tr[kind .. "Ms"] or 0) + ms
+	return got
+end
+
 local none = {}
 function T.HasWalkMaps(inst) return T.Maps[inst] ~= nil or (not none[inst] and T.Game.AddOnExists(name(inst))) end
 
@@ -128,7 +144,7 @@ function T.WalkMaps(inst)
 		end
 		if T.Game.Fight() then return true end
 		fresh()
-		T.Game.LoadAddOn(name(inst))
+		counted("load", T.Game.LoadAddOn, name(inst))
 		if not T.Maps[inst] then
 			none[inst] = true
 			return nil
@@ -140,13 +156,13 @@ function T.WalkMaps(inst)
 		local got
 		fresh()
 		if not d.fixed then
-			got = T.Game.Inflate(d.reach)
+			got = counted("inflate", T.Game.Inflate, d.reach)
 			d.fixed = got
 		elseif not d.dropBytes then
-			got = T.Game.Inflate(d.drops)
+			got = counted("inflate", T.Game.Inflate, d.drops)
 			d.dropBytes, d.dropCount, d.tried = got, got and #got / 8, {}
 		else
-			got = T.Game.Inflate(d.parts)
+			got = counted("inflate", T.Game.Inflate, d.parts)
 			d.partOf = got
 		end
 		if not got then
@@ -171,7 +187,7 @@ local function source(d, inst, key)
 	if d.tiles[key] then return d.tiles[key] end
 	if d.tried[part] then return nil end
 	d.tried[part] = true
-	T.Game.LoadAddOn(name(inst, part))
+	counted("load", T.Game.LoadAddOn, name(inst, part))
 	return true
 end
 
@@ -269,7 +285,7 @@ local function decode(A)
 		fresh()
 		-- (another reader may have taken this stage while this one waited for its frame)
 		if A.stage ~= "src" then return true end
-		b = T.Game.Inflate(A.src)
+		b = counted("inflate", T.Game.Inflate, A.src)
 		A.src = nil
 		if not b or #b < 30 then return nil end
 		local nv, np = u16(b, 1), u16(b, 3)
@@ -348,7 +364,7 @@ local function decode(A)
 		end
 		A.f, A.k, A.k0 = f, k, k
 		if stop < np then A.at = stop + 1 return true end
-		A.stage, A.at, A.nxt = "list", 1, {}
+		A.stage, A.at, A.nxt, A.surfaced = "list", 1, {}, true
 		return true
 	end
 	if A.stage == "list" then
@@ -651,12 +667,14 @@ end
 
 -- ADT key of inst's map d, read or being read, nil while not ready (each call does one slice of its reading: ask
 -- again), false where the map holds none, "fail" when it cannot be read. hold: the caller's own, kept while it
--- works; without one nothing is loaded or read (a frame's look)
-local function adt(inst, d, key, hold)
+-- works; without one nothing is loaded or read (a frame's look). surface: its polygons, their vertices and
+-- components are enough (A.surfaced: read so far; where a place stands and on what component, T.Approach's
+-- question); the rest of the reading waits for a walk that needs it
+local function adt(inst, d, key, hold, surface)
 	if key < 0 or key > 4095 then return false end
 	local id = inst * 4096 + key
 	local A = hold and hold[id] or adts[id]
-	if A and A.stage == "ready" then
+	if A and (A.stage == "ready" or surface and A.surfaced) then
 		tick = tick + 1
 		A.tick = tick
 		if hold then
@@ -683,7 +701,13 @@ local function adt(inst, d, key, hold)
 	tick = tick + 1
 	A.tick = tick
 	if not A.kept then keep(A) end
-	if not decode(A) then A.stage, A.b, A.src = "fail", nil, nil return "fail" end
+	-- (the first stage's inflate is counted on its own, and may wait for a frame of its own: not timed here)
+	local tr = A.stage ~= "src" and T.Tracing
+	local t0 = tr and tr.clock()
+	local ok = decode(A)
+	if tr then tr.trace.decodeMs = (tr.trace.decodeMs or 0) + tr.clock() - t0 end
+	if not ok then A.stage, A.b, A.src = "fail", nil, nil return "fail" end
+	if surface and A.surfaced then return A end
 	return nil
 end
 
@@ -1057,10 +1081,11 @@ local function job(body)
 	end
 	return task
 end
--- A of inst's map d by key, loaded and read through J's paces; false where none; nil when it cannot be read
-local function need(J, inst, d, key, hold)
+-- A of inst's map d by key, loaded and read (as far as surface asks: adt's) through J's paces; false where none;
+-- nil when it cannot be read
+local function need(J, inst, d, key, hold, surface)
 	while true do
-		local A = adt(inst, d, key, hold)
+		local A = adt(inst, d, key, hold, surface)
 		if A == "fail" then return nil end
 		if A ~= nil then return A end
 		J.pace()
@@ -2469,6 +2494,9 @@ T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf }
 -- Resolve a goal in component space before pricing a single walk: the pin when a walk from the start's components
 -- (by the places on the way: flights, transports) reaches one of its; else the nearest mapped point a walk reaches.
 T.NO_FOOTING = "no mapped footing here"
+-- the components a keyed place (a master's, a dock's, a jump's: Plan.lua's place(), its key its point and floor)
+-- stands on, read once a session: the maps do not change under it
+local standsOn = {}
 function T.Approach(places, flights, memo)
 	local J = job(function(J)
 		local hold = {}
@@ -2478,9 +2506,10 @@ function T.Approach(places, flights, memo)
 			local d = T.WalkMaps(p.c)
 			while d == true do J.pace() d = T.WalkMaps(p.c) end
 			if not d then return {} end
+			if p.key and standsOn[p.key] then return standsOn[p.key], d end
 			local out = {}
 			local m = standing(function(key)
-				local A = need(J, p.c, d, key, hold)
+				local A = need(J, p.c, d, key, hold, true)
 				if A == nil then return false end
 				return A
 			end, p.x, p.y, p.z, out, p.a, p.p, J.pace)
@@ -2489,6 +2518,7 @@ function T.Approach(places, flights, memo)
 				local A = hold[p.c * 4096 + out[4 * i + 2]]
 				set[A.pc[out[4 * i + 1]]] = true
 			end
+			if p.key and m then standsOn[p.key] = set end
 			return set, d
 		end
 		local src, startMap = surface(start)
@@ -2520,7 +2550,7 @@ function T.Approach(places, flights, memo)
 					for ty = pty - ring, pty + ring do
 						if (abs(tx - ptx) == ring or abs(ty - pty) == ring) and tx >= 0 and tx <= 63 and ty >= 0 and ty <= 63
 							and byte(d.partOf, ty * 64 + tx + 1) > 0 then
-							local A = need(J, pin.c, d, ty * 64 + tx, hold)
+							local A = need(J, pin.c, d, ty * 64 + tx, hold, true)
 							if A then
 								local px, pz = (pin.y - A.y0) / CS, (pin.x - A.x0) / CS
 								for p = 1, A.np do
@@ -2561,41 +2591,67 @@ function T.Approach(places, flights, memo)
 			end
 		end
 		seed(start, src, T.Maps[start.c])
-		repeat
-			local changed = false
-			local r = reaches[pin.c]
-			if r and touches(r.got, target) then return finish(pin) end
-			if r and comps and touches(r.got, comps) then return finish(nearestAny) end
+		-- One change at a time, the pin asked after each: a place read (its ADT loaded and read) is the work, so a place
+		-- is read only when nothing cheaper is left: boarding a place read already, then the drops from what is reached
+		-- (walked on from where they stopped, so walking them a seed at a time costs no more than at once), then the
+		-- place come to by air or water nearest the pin, then the place on a map walked nearest the start. The order
+		-- changes only how much is read before the answer: the closure, and so the answer, is the same in any order.
+		local function far(p, q) return p.c == q.c and (p.x - q.x) ^ 2 + (p.y - q.y) ^ 2 or math.huge end
+		local function step()
 			for i = 3, #places do
-				J.pace()
 				local p = places[i]
-				r = reaches[p.c]
-				if (at[i] or r) and not sets[i] then sets[i], maps[p.c] = surface(p) end
-				if at[i] == true then
-					seed(p, sets[i], maps[p.c]) at[i] = 2 changed = true
-				end
-				if not boarded[i] and (at[i] or r and touches(sets[i], r.got)) then
+				local r = reaches[p.c]
+				if sets[i] and not boarded[i] and (at[i] or r and touches(sets[i], r.got)) then
 					boarded[i] = true
 					local fl = p.node and flights(i)
 					for j = 3, #places do
 						local q = places[j]
 						if i ~= j and not at[j] and (fl and q.node and fl[q.node] and fl[q.node].seconds or p.transport and p.transport == q.transport) then
-							at[j] = true changed = true
+							at[j] = true
 						end
 					end
+					return true
 				end
 			end
-			-- a dock or master on a component reached already costs no drops; the drops are walked only at a fixed point
-			if not changed then
-				for inst, walk in pairs(reaches) do
-					if walk.queue[walk.head] then
-						while not reachSome(maps[inst], walk, {}, J.more) do coroutine.yield() end
-						changed = true
-					end
+			for inst, walk in pairs(reaches) do
+				if walk.queue[walk.head] then
+					while not reachSome(maps[inst], walk, {}, J.more) do coroutine.yield() end
+					return true
 				end
-				if not changed then break end
 			end
-		until false
+			local best, bd
+			for i = 3, #places do
+				if at[i] == true then
+					local d = far(places[i], pin)
+					if not best or d < bd then best, bd = i, d end
+				end
+			end
+			if best then
+				local p = places[best]
+				if not sets[best] then sets[best], maps[p.c] = surface(p) end
+				seed(p, sets[best], maps[p.c])
+				at[best] = 2
+				return true
+			end
+			for i = 3, #places do
+				if not sets[i] and reaches[places[i].c] then
+					local d = far(places[i], start)
+					if not best or d < bd then best, bd = i, d end
+				end
+			end
+			if best then
+				local p = places[best]
+				sets[best], maps[p.c] = surface(p)
+				return true
+			end
+			return false
+		end
+		repeat
+			local r = reaches[pin.c]
+			if r and touches(r.got, target) then return finish(pin) end
+			if r and comps and touches(r.got, comps) then return finish(nearestAny) end
+			J.pace()
+		until not step()
 		local r = reaches[pin.c]
 		return finish(r and nearest(r.got))
 	end)
