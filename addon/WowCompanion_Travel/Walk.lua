@@ -25,8 +25,8 @@
 --   T.HasWalkMaps(inst)    whether the walking maps of inst are installed
 --   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked to
 --                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; partOf: a byte an
---                          ADT); true while it is being loaded (ask again: its load, then each of its three
---                          strings inflated, a call each); nil where none is installed or it would not load
+--                          ADT); true while it is being loaded (ask again: its load, then each piece of its three
+--                          blobs inflated, a call each); nil where none is installed or it would not load
 --   T.TileAt(x, y)         the key of the ADT holding world point x, y (x north, y west) and its least corner x0,
 --                          y0 (yards); nil off the maps. For the Compendium an ADT is T.CELLS cells of T.CELL a side:
 --                          cell (I, J) is I cells along x from x0 and J along y from y0, I * T.CELLS + J + 1 in what
@@ -79,8 +79,8 @@
 --     crossing slid along its portal to where the two speeds' seconds are least (golden section), and the funnel
 --     again, until nothing moves by MOVED yards or ROUNDS rounds. Its seconds are each leg's flat length over its
 --     stretch's speed, a drop's leg run: never more than the search's.
---     Between two askings of more() a walk does one unit of work at most: a load, an ADT's string inflated, a slice
---     of its decoding (DECODE items), 64 of the map's component drops, 64 relaxations of a point's expansion, 64 of a
+--     Between two askings of more() a walk does one unit of work at most: a load, a piece (up to CHUNK raw bytes) of
+--     an ADT inflated, a slice of its decoding (DECODE items), 64 of the map's component drops, 64 relaxations of a
 --     region's exits valued, a slice of the straightening.
 --   T.Locate(c, x, y, z, was)  the polygon a body at world point x, y stands on, among ADTs read already (never a
 --                          load: a frame's read): was (a place T.Locate gave) kept while it holds the point, or
@@ -95,7 +95,7 @@
 --   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for tools/test_walkmaps.py
 --   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
 local T = WC.Travel
-local byte = string.byte
+local byte, char, concat = string.byte, string.char, table.concat
 local floor, ceil, sqrt, abs, min, max = math.floor, math.ceil, math.sqrt, math.abs, math.min, math.max
 
 T.Maps = {}
@@ -116,16 +116,26 @@ T.Game = {
 
 local function name(inst, part) return "WowCompanion_Walk" .. inst .. (part and "_" .. part or "") end
 
--- The job running (job() below), and whether it has worked since this frame's resume: a load or an inflate is a
--- unit that cannot be cut, so in a job it begins a frame of its own (fresh()), never on top of a frame's slice.
-local running
+-- The job running (job() below), and whether work has already been done in this Background frame: a load (or an
+-- unchunked inflate) cannot be cut, so in a job it begins a frame of its own (fresh()), never on top of a slice.
+local running, workedFrame
+local function sliceStart()
+	if WC.Slice then return (WC.Slice()) end
+end
+local function markWorked()
+	if running then running.worked = true end
+	workedFrame = sliceStart()
+end
 local function fresh()
-	if running and running.worked then coroutine.yield() end
+	if not running then return end
+	local s = sliceStart()
+	if running.worked or (s and workedFrame == s) or not running.more() then coroutine.yield() end
 end
 
 -- A load or an inflate, counted into the trace of the plan stepping (T.Tracing): n and ms of each kind ("load",
 -- "inflate")
 local function counted(kind, fn, arg)
+	markWorked()
 	local tr = T.Tracing
 	if not tr then return fn(arg) end
 	local t0 = tr.clock()
@@ -134,6 +144,25 @@ local function counted(kind, fn, arg)
 	tr = tr.trace
 	tr[kind .. "s"], tr[kind .. "Ms"] = (tr[kind .. "s"] or 0) + 1, (tr[kind .. "Ms"] or 0) + ms
 	return got
+end
+
+-- One piece of a chunked (table of base64+zlib strings) or whole (string) blob: returns the joined bytes when done,
+-- false when more pieces remain, or nil on corrupt data.
+local function inflateStep(holder, src)
+	if type(src) == "table" then
+		local i = (holder.inAt or 0) + 1
+		local piece = counted("inflate", T.Game.Inflate, src[i])
+		if not piece then holder.inParts, holder.inAt = nil, nil return nil end
+		local parts = holder.inParts
+		if not parts then parts = {} holder.inParts = parts end
+		parts[i] = piece
+		if i < #src then holder.inAt = i return false end
+		local out = concat(parts)
+		holder.inParts, holder.inAt = nil, nil
+		return out
+	end
+	fresh()
+	return counted("inflate", T.Game.Inflate, src)
 end
 
 local none = {}
@@ -149,6 +178,7 @@ function T.WalkMaps(inst)
 		end
 		if T.Game.Fight() then return true end
 		fresh()
+		if T.Maps[inst] then return T.Maps[inst].partOf and T.Maps[inst] or true end
 		counted("load", T.Game.LoadAddOn, name(inst))
 		if not T.Maps[inst] then
 			none[inst] = true
@@ -157,20 +187,21 @@ function T.WalkMaps(inst)
 		return true
 	end
 	if not d.partOf then
-		-- one of its three strings a call; partOf last, so the map is whole once it is there
+		-- one piece (or unchunked string) a call; partOf last, so the map is whole once it is there
+		if running and not running.more() then coroutine.yield() end
+		if d.partOf then return d end
 		local got
-		fresh()
 		if not d.fixed then
-			got = counted("inflate", T.Game.Inflate, d.reach)
-			d.fixed = got
+			got = inflateStep(d, d.reach)
+			if got and got ~= false then d.fixed = got end
 		elseif not d.dropBytes then
-			got = counted("inflate", T.Game.Inflate, d.drops)
-			d.dropBytes, d.dropCount, d.tried = got, got and #got / 8, {}
+			got = inflateStep(d, d.drops)
+			if got and got ~= false then d.dropBytes, d.dropCount, d.tried = got, #got / 8, {} end
 		else
-			got = counted("inflate", T.Game.Inflate, d.parts)
-			d.partOf = got
+			got = inflateStep(d, d.parts)
+			if got and got ~= false then d.partOf = got end
 		end
-		if not got then
+		if got == nil then
 			T.Maps[inst], none[inst] = nil, true
 			return nil
 		end
@@ -219,6 +250,8 @@ local CROSS = 8
 local OFF = 3
 local MOVED, ROUNDS = 1e-4, 4
 local DECODE = 256 -- items an ADT's decoding takes between two askings of more()
+local LSUB = 16
+local LSTEP = CELLS / LSUB -- 64 cells a locate bucket (built incrementally during "polys" decoding)
 
 -- the key of ADT (tx, ty), nil off the 64 x 64 grid (a key one more or less is the next ADT of the row only inside it)
 local function keyAt(tx, ty)
@@ -287,11 +320,19 @@ local function seamPoints(cols) return max(1, ceil(cols * CS / CROSS)) end
 local function decode(A)
 	local b = A.b
 	if A.stage == "src" then
-		fresh()
-		-- (another reader may have taken this stage while this one waited for its frame)
-		if A.stage ~= "src" then return true end
-		b = counted("inflate", T.Game.Inflate, A.src)
-		A.src = nil
+		if type(A.src) == "table" then
+			if running and not running.more() then coroutine.yield() end
+			if A.stage ~= "src" then return true end
+			b = inflateStep(A, A.src)
+			if b == false then return true end
+			A.src = nil
+		else
+			fresh()
+			-- (another reader may have taken this stage while this one waited for its frame)
+			if A.stage ~= "src" then return true end
+			b = counted("inflate", T.Game.Inflate, A.src)
+			A.src = nil
+		end
 		if not b or #b < 30 then return nil end
 		local nv, np = u16(b, 1), u16(b, 3)
 		local base = u32(b, 15)
@@ -339,13 +380,16 @@ local function decode(A)
 		A.oj = A.ol[3] + 10 * A.nl[3]
 		A.os = A.oj + 6 * A.nj
 		if A.os + 9 * A.ns > #b then return nil end
+		local loc = {}
+		for i = 1, LSUB * LSUB do loc[i] = false end
+		A.loc = loc
 		A.stage, A.at, A.f, A.k, A.k0 = "polys", 1, 0, 0, 0
 		return true
 	end
 	if A.stage == "polys" then
-		-- DECODE vertices of polygons a slice
+		-- DECODE vertices of polygons a slice, building the 16 x 16 locate grid A.loc in lockstep
 		local np = A.np
-		local pn, pw, pv, f, k = A.pn, A.pw, A.pv, A.f, A.k
+		local pn, pw, pv, vx, vz, loc, f, k = A.pn, A.pw, A.pv, A.vx, A.vz, A.loc, A.f, A.k
 		local kat, fat, oat = A.ok, A.of, A.oo
 		local total = A.others
 		stop = np
@@ -356,16 +400,32 @@ local function decode(A)
 			pn[p], pw[p] = n, kind >= 4
 			f = (f + plane2(b, fat, np, p)) % 65536
 			local e = (p - 1) * NVP
-			pv[e + 1] = f + 1
+			local v1 = f + 1
+			pv[e + 1] = v1
+			local x0, x1, z0, z1 = vx[v1], vx[v1], vz[v1], vz[v1]
 			for j = 2, n do
 				k = k + 1
 				local v = (f + plane2(b, oat, total, k)) % 65536 + 1
 				if v > A.nv then return nil end
 				pv[e + j] = v
+				local xv, zv = vx[v], vz[v]
+				if xv < x0 then x0 = xv elseif xv > x1 then x1 = xv end
+				if zv < z0 then z0 = zv elseif zv > z1 then z1 = zv end
 			end
 			-- Fill unused slots so A.pv stays 100% dense in Lua 5.1's array part (never spills to hash on triangles)
 			for j = n + 1, NVP do pv[e + j] = 0 end
 			A.pc[p] = planes(b, A.occ, A.nc, plane2(b, A.oc, np, p) + 1)
+			local bx0, bx1 = max(0, floor(x0 / LSTEP)), min(LSUB - 1, floor(x1 / LSTEP))
+			local bz0, bz1 = max(0, floor(z0 / LSTEP)), min(LSUB - 1, floor(z1 / LSTEP))
+			for bx = bx0, bx1 do
+				local row = bx * LSUB + 1
+				for bz = bz0, bz1 do
+					local idx = row + bz
+					local bucket = loc[idx]
+					if not bucket then bucket = {} loc[idx] = bucket end
+					bucket[#bucket + 1] = p
+				end
+			end
 		end
 		A.f, A.k, A.k0 = f, k, k
 		if stop < np then A.at = stop + 1 return true end
@@ -717,42 +777,8 @@ local function adt(inst, d, key, hold, surface)
 end
 
 -- Point location -------------------------------------------------------------------------------------------------
--- Walks and T.Approach locate by a direct zero-allocation scan (no locate grid built during search); T.Locate
--- (called every frame by the arrow) builds a small dense 16 x 16 bucket index A.loc lazily on the ADT under the
--- player when its previous-polygon cache misses, keeping per-frame locate O(1).
-local LSUB = 16
-local LSTEP = CELLS / LSUB -- 64 cells a locate bucket
-local function locGrid(A)
-	local g = A.loc
-	if g then return g end
-	g = {}
-	for i = 1, LSUB * LSUB do g[i] = false end
-	local np, pn, pv, vx, vz = A.np, A.pn, A.pv, A.vx, A.vz
-	for p = 1, np do
-		local e, n = (p - 1) * NVP, pn[p]
-		local v1 = pv[e + 1]
-		local x0, x1, z0, z1 = vx[v1], vx[v1], vz[v1], vz[v1]
-		for j = 2, n do
-			local v = pv[e + j]
-			local xv, zv = vx[v], vz[v]
-			if xv < x0 then x0 = xv elseif xv > x1 then x1 = xv end
-			if zv < z0 then z0 = zv elseif zv > z1 then z1 = zv end
-		end
-		local bx0, bx1 = max(0, floor(x0 / LSTEP)), min(LSUB - 1, floor(x1 / LSTEP))
-		local bz0, bz1 = max(0, floor(z0 / LSTEP)), min(LSUB - 1, floor(z1 / LSTEP))
-		for bx = bx0, bx1 do
-			local row = bx * LSUB + 1
-			for bz = bz0, bz1 do
-				local k = row + bz
-				local b = g[k]
-				if not b then b = {} g[k] = b end
-				b[#b + 1] = p
-			end
-		end
-	end
-	A.loc = g
-	return g
-end
+-- Every ADT builds its 16 x 16 locate bucket index A.loc incrementally during "polys" decoding, so T.Locate,
+-- T.Approach, T.Walk and T.Reach all query point location in O(1) without ever stalling a frame.
 -- polygon p of A's vertices' least and greatest height (voxels)
 local function heights(A, p)
 	local e, n, pv, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vh
@@ -794,37 +820,16 @@ local function holds(A, p, px, pz)
 	return true, h, lo, hi
 end
 -- the polygons of A holding point (px, pz; cells), into out (polygon, height, least, greatest four a polygon): how many
-local function holding(A, px, pz, out, pace, useLoc)
+local function holding(A, px, pz, out)
+	local g = A.loc
+	local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
+	local bz = max(0, min(LSUB - 1, floor(pz / LSTEP)))
+	local list = g[bx * LSUB + bz + 1]
+	if not list then return 0 end
 	local pn, pv, vx, vz = A.pn, A.pv, A.vx, A.vz
 	local m = 0
-	if useLoc then
-		local g = locGrid(A)
-		local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
-		local bz = max(0, min(LSUB - 1, floor(pz / LSTEP)))
-		local list = g[bx * LSUB + bz + 1]
-		if not list then return 0 end
-		for i = 1, #list do
-			local p = list[i]
-			local e, n = (p - 1) * NVP, pn[p]
-			local inside = true
-			for j = 1, n do
-				local a, c = pv[e + j], pv[e + j % n + 1]
-				if (vx[c] - vx[a]) * (pz - vz[a]) - (vz[c] - vz[a]) * (px - vx[a]) > 0 then
-					inside = false
-					break
-				end
-			end
-			if inside then
-				local _, h, lo, hi = holds(A, p, px, pz)
-				out[m + 1], out[m + 2], out[m + 3], out[m + 4] = p, h, lo, hi
-				m = m + 4
-			end
-		end
-		return m / 4
-	end
-	local np = A.np
-	for p = 1, np do
-		if pace and p % 256 == 0 then pace() end
+	for i = 1, #list do
+		local p = list[i]
 		local e, n = (p - 1) * NVP, pn[p]
 		local inside = true
 		for j = 1, n do
@@ -872,7 +877,7 @@ end
 -- the place a point stands on, from the ADTs given by get(key) -> A or not: the polygons it may be on, into out
 -- (polygon, its key, x, y four a place; x, y snapped to the polygon off it): how many, or nil, why. A place that
 -- names its polygon (a, p: ADT key and polygon, a point T.Approach found on it) stands on that one
-local function standing(get, x, y, z, out, a, p, pace, useLoc)
+local function standing(get, x, y, z, out, a, p)
 	if a then
 		local A = get(a)
 		if not A then return nil, A == false and "nowhere" or "unread" end
@@ -886,7 +891,7 @@ local function standing(get, x, y, z, out, a, p, pace, useLoc)
 	if not A then return nil, A == false and "nowhere" or "unread" end
 	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 	local cand = {}
-	local m = holding(A, px, pz, cand, pace, useLoc)
+	local m = holding(A, px, pz, cand)
 	if m > 0 then
 		if z then
 			local p = byHeight(cand, m, z / CH)
@@ -937,23 +942,16 @@ local function standing(get, x, y, z, out, a, p, pace, useLoc)
 						end
 					end
 				end
-				if useLoc then
-					local g = locGrid(B)
-					local bx0, bx1 = max(0, floor(qx0 / LSTEP)), min(LSUB - 1, floor(qx1 / LSTEP))
-					local bz0, bz1 = max(0, floor(qz0 / LSTEP)), min(LSUB - 1, floor(qz1 / LSTEP))
-					for bx = bx0, bx1 do
-						local row = bx * LSUB + 1
-						for bz = bz0, bz1 do
-							local list = g[row + bz]
-							if list then
-								for i = 1, #list do consider(list[i]) end
-							end
+				local g = B.loc
+				local bx0, bx1 = max(0, floor(qx0 / LSTEP)), min(LSUB - 1, floor(qx1 / LSTEP))
+				local bz0, bz1 = max(0, floor(qz0 / LSTEP)), min(LSUB - 1, floor(qz1 / LSTEP))
+				for bx = bx0, bx1 do
+					local row = bx * LSUB + 1
+					for bz = bz0, bz1 do
+						local list = g[row + bz]
+						if list then
+							for i = 1, #list do consider(list[i]) end
 						end
-					end
-				else
-					for q = 1, B.np do
-						if pace and q % 256 == 0 then pace() end
-						consider(q)
 					end
 				end
 			end
@@ -991,7 +989,7 @@ function T.Locate(c, x, y, z, was)
 		end
 	end
 	local out = {}
-	local m, why = standing(get, x, y, z, out, nil, nil, nil, true)
+	local m, why = standing(get, x, y, z, out)
 	if not m then return nil, why end
 	if m > 1 then return nil, "floors" end
 	return { c = c, a = out[2], p = out[1], x = out[3], y = out[4] }
@@ -1009,7 +1007,6 @@ function T.Load(c, x, y)
 end
 
 -- The ground as the Compendium asks it (T.TileAt, T.Reach, T.GroundRead) -----------------------------------------
-local char, concat = string.char, table.concat
 local FLOOR = 2 -- yards: surfaces of a cell closer than this are one floor
 local COMPENDIUM = 128 -- the Compendium's cells an ADT a side
 local NONE = {}
@@ -1069,7 +1066,7 @@ end
 local function job(body)
 	local task = { more = always }
 	function task.pace()
-		task.worked = true
+		markWorked()
 		if not task.more() then coroutine.yield() end
 	end
 	local co = coroutine.create(function() return body(task) end)
@@ -1115,7 +1112,7 @@ function T.Reach(inst, points)
 			if A == nil then return nil end
 			if A then
 				local px, pz = (p.y - A.y0) / CS, (p.x - A.x0) / CS
-				local m = holding(A, px, pz, cand, J.pace)
+				local m = holding(A, px, pz, cand)
 				local one
 				for i = 0, m - 1 do
 					local q = cand[4 * i + 1]
@@ -2206,7 +2203,7 @@ local function stepWalk(W, to, walk, J)
 	local function get(key) return need(J, inst, d, key, hold) end
 	if not W.fromComps then
 		local out = {}
-		local m, why = standing(get, W.from.x, W.from.y, W.from.z, out, W.from.a, W.from.p, J.pace)
+		local m, why = standing(get, W.from.x, W.from.y, W.from.z, out, W.from.a, W.from.p)
 		if not m then
 			W.fromFail = why == "nowhere" and T.NO_FOOTING or "unreadable"
 			walk.reason = W.fromFail
@@ -2217,7 +2214,7 @@ local function stepWalk(W, to, walk, J)
 		W.fromStands, W.fromComps = { m = m, out = out }, fromComps
 	end
 	local gout = {}
-	local gm, gwhy = standing(get, to.x, to.y, to.z, gout, to.a, to.p, J.pace)
+	local gm, gwhy = standing(get, to.x, to.y, to.z, gout, to.a, to.p)
 	if not gm then
 		walk.reason = gwhy == "nowhere" and T.NO_FOOTING or "unreadable"
 		return
@@ -2714,7 +2711,7 @@ function T.Approach(places, flights, memo)
 				local A = need(J, p.c, d, key, hold, true)
 				if A == nil then return false end
 				return A
-			end, p.x, p.y, p.z, out, p.a, p.p, J.pace)
+			end, p.x, p.y, p.z, out, p.a, p.p)
 			local set = {}
 			for i = 0, (m or 0) - 1 do
 				local A = hold[p.c * 4096 + out[4 * i + 2]]

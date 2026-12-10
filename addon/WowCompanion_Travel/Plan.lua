@@ -120,12 +120,17 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	end
 	-- No coarse raise on the walk's lower bound: the HPA* graph's one entrance per border run (its
 	-- middle) priced walks up to 1.6x over the real walk, so h was not a lower bound (think 12-08).
-	local mapsReady
+	local mapsReady, flightAt = nil, 1
 	local function prepare(more)
-		if not mapsReady then
-			if T.WalkMaps and T.WalkMaps(places[GOAL].c) == true then return false end
-			mapsReady = true
+		while not mapsReady and more() do
+			if not (T.WalkMaps and T.WalkMaps(places[GOAL].c) == true) then mapsReady = true end
 		end
+		if not mapsReady then return false end
+		while flightAt <= N and more() do
+			flightsOf(flightAt)
+			flightAt = flightAt + 1
+		end
+		if flightAt <= N then return false end
 		while more() do
 			local j, best
 			for i, v in pairs(h) do
