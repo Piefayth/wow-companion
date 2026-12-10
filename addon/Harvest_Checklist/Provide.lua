@@ -76,6 +76,51 @@ local function nameOf(e)
 	return C.BookFind.nameIn(key) or (e.unseen and e.claims and e.claims.name) or C.BookM.thingName(key)
 end
 
+-- The same samples answer both directions: what gave an item and what came from a creature.
+local function lootSamples(item, npc, ci)
+	local M, D = C.BookM, C.Sources.Loot()
+	local out = D and D.LootSamples and D.LootSamples(item, npc) or {}
+	local keys = npc and C.Claims.LootOf("npc", npc) or ci.loot
+	for _, key in ipairs(keys or {}) do
+		local l = C.Claims.Loot(key)
+		for _, it in ipairs(l and l.items or {}) do
+			if not item or it.item == item then
+				for _, k in ipairs(M.itemWindowCounts(it.item, key, l, it)) do
+					local row = { item = it.item, claimed = true, type = M.lootKind(l), key = key, group = l.group, questLoot = l.quest, quest = k.quest,
+						spell = l.spell, harvest = l.harvest, luremaster = l.luremaster, drops = k.got.drops,
+						of = k.windows, denominator = "windows", quantity = k.got.quantity, shared = k.got.shared,
+						source = C.Claims.Source(l.build, "loot") }
+					local side = l.side == "fishing" and "map" or l.side == "item" and "container" or l.side
+					row[side] = l.id
+					row.windowMaps = l.maps
+					out[#out + 1] = row
+				end
+			end
+		end
+	end
+	local function counted(id, items, of, denominator, method, group, maps)
+		for _, it in ipairs(items) do
+			if not item or it.item == item then
+				out[#out + 1] = { type = method, npc = id, item = it.item, drops = it.drops, quantity = it.qty,
+					of = of, denominator = denominator, group = group, sourceMaps = maps, claimed = true, source = C.Claims.DropSource() }
+			end
+		end
+	end
+	local one = npc and { npc }
+	for _, id in ipairs(one or ci.dropped or {}) do
+		local dt = C.Claims.Drops(id)
+		if dt then
+			counted(id, dt.solo.items, dt.solo.opened, "opened", "drop", false)
+			counted(id, dt.items, dt.opened, "opened", "drop", nil, dt.maps)
+		end
+	end
+	for _, id in ipairs(one or ci.skinned or {}) do
+		local dt = C.Claims.Drops(id)
+		if dt then counted(id, dt.skins, dt.skinned, "skinned", "skin", nil, dt.maps) end
+	end
+	return out
+end
+
 WC.Provide("itemSource", "Compendium", {
 	npc = function(id)
 		local e = entity("npc", id)
@@ -89,8 +134,7 @@ WC.Provide("itemSource", "Compendium", {
 	end,
 	sources = function(item)
 		local b, ci, M = book(), C.Claims.Item(item) or {}, C.BookM
-		local D = C.Sources.Loot()
-		local out = D and D.ItemSources and D.ItemSources(item) or {}
+		local out = lootSamples(item, nil, ci)
 		local function add(row) out[#out + 1] = row end
 		local function vendor(npc, v, source)
 			for _, w in ipairs(v and v.rows or {}) do
@@ -101,37 +145,6 @@ WC.Provide("itemSource", "Compendium", {
 		for _, npc in ipairs(ci.vendors or {}) do
 			local v = C.Claims.Vendor(npc)
 			if v then vendor(npc, v, C.Claims.Source(v.build, "vendors")) end
-		end
-		for _, key in ipairs(ci.loot or {}) do
-			local l = C.Claims.Loot(key)
-			for _, it in ipairs(l and l.items or {}) do
-				if it.item == item then
-					for _, k in ipairs(M.itemWindowCounts(item, key, l, it)) do
-						local row = { type = M.lootKind(l), key = key, group = l.group, questLoot = l.quest, quest = k.quest,
-							spell = l.spell, harvest = l.harvest, luremaster = l.luremaster, drops = k.got.drops,
-							of = k.windows, denominator = "windows", quantity = k.got.quantity, shared = k.got.shared,
-							source = C.Claims.Source(l.build, "loot") }
-						if l.side == "fishing" then row.map = l.id else row[l.side] = l.id end
-						row.windowMaps = l.maps
-						add(row)
-					end
-				end
-			end
-		end
-		for _, way in ipairs({ { ci.dropped, "drop", "items", "opened" }, { ci.skinned, "skin", "skins", "skinned" } }) do
-			for _, npc in ipairs(way[1] or {}) do
-				local dt = C.Claims.Drops(npc)
-				if dt and way[2] == "drop" then
-					for _, it in ipairs(dt.solo.items) do
-						if it.item == item then add({ type = "drop", npc = npc, group = false, drops = it.drops, quantity = it.qty,
-							of = dt.solo.opened, denominator = "opened", source = C.Claims.DropSource() }) end
-					end
-				end
-				for _, it in ipairs(dt and dt[way[3]] or {}) do
-					if it.item == item then add({ type = way[2], npc = npc, drops = it.drops, quantity = it.qty,
-						of = dt[way[4]], denominator = way[4], sourceMaps = dt.maps, source = C.Claims.DropSource() }) end
-				end
-			end
 		end
 		for quest, rec in pairs(b.quests) do
 			for who, handin in pairs(rec.handin) do
@@ -413,27 +426,6 @@ local function creatureSummary(id)
 	for qid in pairs(e.handins or {}) do addQ(qid, "take", false) end
 	for qid in pairs(e.claims and e.claims.offers or {}) do addQ(qid, "offer", true) end
 	for qid in pairs(e.claims and e.claims.takes or {}) do addQ(qid, "take", true) end
-	local drops, seenDrop = {}, {}
-	local D = C.Sources and C.Sources.Loot and C.Sources.Loot()
-	local corpses = D and D.Corpses and D.Corpses(id)
-	if corpses and corpses.items then
-		for iid, d in pairs(corpses.items) do
-			seenDrop[iid] = true
-			drops[#drops + 1] = { item = iid, drops = d.n, of = corpses.times, claimed = false }
-		end
-	end
-	local dt = C.Claims and C.Claims.Drops and C.Claims.Drops(id)
-	for _, it in ipairs(dt and dt.items or {}) do
-		if it.item and not seenDrop[it.item] and (dt.opened or 0) > 0 then
-			seenDrop[it.item] = true
-			drops[#drops + 1] = { item = it.item, drops = it.drops, of = dt.opened, claimed = true }
-		end
-	end
-	table.sort(drops, function(a, b2)
-		local ra = (a.of and a.of > 0) and (a.drops / a.of) or 0
-		local rb = (b2.of and b2.of > 0) and (b2.drops / b2.of) or 0
-		return ra > rb
-	end)
 	local svcs = {}
 	for _, w in ipairs(B.Services(e)) do
 		svcs[#svcs + 1] = (C.BookM and C.BookM.SERVICE and C.BookM.SERVICE[w]) or w
@@ -454,7 +446,7 @@ local function creatureSummary(id)
 		wares = offers("vendor", C.Claims.Vendor(id), "vendors"),
 		lessons = offers("trainer", C.Claims.Trainer(id), "trainers"),
 		quests = quests,
-		drops = drops,
+		drops = lootSamples(nil, id),
 	}
 end
 

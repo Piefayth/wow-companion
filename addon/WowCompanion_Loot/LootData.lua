@@ -178,36 +178,43 @@ function D.Corpses(id)
 	if not (m and m.n + m.e > 0) then return nil end
 	return { times = m.n + m.e, items = m.i or {} }
 end
--- Unpriced acquisition counts. Each condition keeps the denominator recorded for it.
-function D.ItemSources(item)
+-- Read unpriced counts in either direction. Each sample keeps its own conditions and denominator.
+function D.LootSamples(item, npc)
 	local d, out = WowCompanionLootDB or {}, {}
-	local function found(row, r, of, denominator)
-		if not r then return end
-		row.drops, row.quantity, row.of, row.denominator, row.source = r.n, r.q, of, denominator, "Harvest"
-		out[#out + 1] = row
+	local function found(id, r, kind, side, src, of, denominator, group, map, rank, needed)
+		if r then out[#out + 1] = { item = id, type = kind, [side] = src, of = of, denominator = denominator,
+			group = group, map = map, harvest = rank, needed = needed, drops = r.n, quantity = r.q, source = "Harvest" } end
 	end
-	local function window(t, kind, side, id, map, group)
-		found({ type = kind, [side] = id, map = map, group = group }, t.i and t.i[item], t.n, "windows")
-		for rank, tally in pairs(t.r or {}) do
-			found({ type = kind, [side] = id, map = map, group = group, harvest = rank },
-				tally.i and tally.i[item], tally.n, "windows")
+	local function tally(items, ...)
+		if not items then return end
+		if item then found(item, items[item], ...)
+		else for id, r in pairs(items) do found(id, r, ...) end end
+	end
+	local function window(t, kind, side, src, map, group)
+		tally(t.i, kind, side, src, t.n, "windows", group, map)
+		for rank, v in pairs(t.r or {}) do tally(v.i, kind, side, src, v.n, "windows", group, map, rank) end
+	end
+	local function mob(id, m, group)
+		if not m then return end
+		tally(m.i, "drop", "npc", id, m.n + m.e, "resolved corpses", group)
+		for name, r in pairs(m.q or {}) do
+			if r.id and (not item or r.id == item) then
+				found(r.id, r, "drop", "npc", id, m.w[name], "eligible corpses", group, nil, nil, name)
+			end
+		end
+		for kind, t in pairs(m.g or {}) do window(t, kind, "npc", id, nil, group) end
+		for map, kinds in pairs(m.z or {}) do
+			for kind, t in pairs(kinds) do window(t, kind == "loot" and "drop" or kind, "npc", id, map, group) end
 		end
 	end
 	for _, bucket in ipairs({ "mobs", "party" }) do
-		local group = bucket == "party"
-		for npc, m in pairs(d[bucket] or {}) do
-			found({ type = "drop", npc = npc, group = group }, m.i and m.i[item], m.n + m.e, "resolved corpses")
-			for name, r in pairs(m.q or {}) do
-				if r.id == item then found({ type = "drop", npc = npc, group = group, needed = name }, r, m.w[name], "eligible corpses") end
-			end
-			for kind, t in pairs(m.g or {}) do window(t, kind, "npc", npc, nil, group) end
-			for map, kinds in pairs(m.z or {}) do
-				for kind, t in pairs(kinds) do window(t, kind == "loot" and "drop" or kind, "npc", npc, map, group) end
-			end
-		end
+		local mobs = d[bucket] or {}
+		if npc then mob(npc, mobs[npc], bucket == "party")
+		else for id, m in pairs(mobs) do mob(id, m, bucket == "party") end end
 	end
-	for id, t in pairs(d.nodes or {}) do window(t, t.kind, "object", id) end
-	for id, t in pairs(d.containers or {}) do window(t, "inside", "item", id) end
+	if npc then return out end
+	for id, t in pairs(d.nodes or {}) do window(t, t.kind == "object" and "open" or t.kind, "object", id) end
+	for id, t in pairs(d.containers or {}) do window(t, "inside", "container", id) end
 	for map, objects in pairs(d.fish or {}) do
 		for id, t in pairs(objects) do window(t, "fish", "object", id, map) end
 	end

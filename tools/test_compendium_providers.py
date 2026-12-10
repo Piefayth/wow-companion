@@ -9,6 +9,12 @@ from harness_compendium import setup
 def main():
     lua, _ = setup(17, plant=True, packs=True)
     lua.execute("""
+        local npc = PROVIDED.compendium.thing("npc", 9033)
+        local same
+        for _, r in ipairs(npc.drops) do
+            if r.item == 11816 and r.group then same = r.drops == 2 and r.of == 4 end
+        end
+        assert(same, "General Angerforge's NPC summary lost his grouped sample")
         local sources = PROVIDED.itemSource.sources(11816)
         for _, r in ipairs(sources or {}) do
             if r.npc == 9033 and r.group and r.source.name == "Efficient Games" then
