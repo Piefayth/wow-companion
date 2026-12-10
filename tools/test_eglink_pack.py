@@ -144,6 +144,47 @@ def main():
         problems.append("an object named %r, want its enUS name" % names["object"].get(800))
     if pack.quest[500].get("title") != "Alliance errand":
         problems.append("a quest titled %r, want its enUS title" % pack.quest[500].get("title"))
+    # Gap #4: objectives (quests, completed, failed, gossip), item_uses.quests, objective id, startItemId, itemDrops
+    gap4_ds = {
+        "quests.enUS": {"quests": {"29": {"title": "Trial of the Lake", "startItemId": 15877,
+                                          "objectives": [{"type": "item", "objectId": 15883, "amount": 1, "id": 379945}],
+                                          "itemDrops": [{"itemId": 15884, "count": 2}]}}},
+        "objectives": {
+            "quests": {"29": {"1": {"type": "item", "required": 1, "gains": 3, "sources": 2,
+                                    "positions": [{"uiMap": 1450, "mapX": 0.3637, "mapY": 0.4199}]}}},
+            "completed": {"29": {"times": 2, "sources": 2,
+                                 "positions": [{"uiMap": 1450, "mapX": 0.364, "mapY": 0.42}]}},
+            "failed": {"29": {"times": 1, "sources": 1}},
+            "gossip": {"29": {"npc:10668|option:96232": {"soon": 2, "before": 1, "sources": 1}}},
+        },
+        "item_uses": {
+            "quests": {"29": {"15877": {"spellId": 19719, "uses": 4, "progressed": 3, "sources": 2,
+                                        "targets": {"npc:10668": 2, "other": 2},
+                                        "objectives": {"1": 3},
+                                        "positions": [{"uiMap": 1450, "mapX": 0.3636, "mapY": 0.4197}]}}},
+        },
+        "loot": {
+            "sources": {"npc:600|quest": {"windows": 2, "items": {"15884": {"drops": 2, "quantity": 2}},
+                                          "quests": {"29": {"windows": 2, "items": {"15884": {"drops": 2, "quantity": 2}}}}}},
+            "kills": {"npc:600|quest": {"deaths": 2, "empty": 0, "unknown": 0,
+                                        "quests": {"29": {"deaths": 2, "empty": 0, "unknown": 0}}}},
+        },
+    }
+    eglink_pack.eglink.dataset = lambda build, name: gap4_ds.get(name)
+    pack = eglink_pack.Pack()
+    pack.add("1.60.1.1")
+    recs = pack.records()
+    q29 = dict(recs["quest"])[29].split("\t")
+    if q29[6] != "item,15883,1,379945":
+        problems.append("quest objective id %r, want item,15883,1,379945" % q29[6])
+    qo29 = dict(recs["questObj"]).get(29, "").split("\t")
+    want_qo = ["15877", "15884,2", "1,item,1,3,2", "1,1450,364,420", "2,2", "1450,364,420", "1,1",
+               "n10668,96232,2,1,1", "15877,19719,4,3,2", "15877,n10668,2;15877,other,2", "15877,1,3",
+               "15877,1450,364,420", "1"]
+    if qo29 != want_qo:
+        problems.append("questObj[29] = %r, want %r" % (qo29, want_qo))
+    if "29:2,0,0,2:15884,2,2" not in dict(recs["lootQuest"]).get("npc:600|quest", ""):
+        problems.append("lootQuest missed itemDrops item 15884: %r" % dict(recs["lootQuest"]).get("npc:600|quest"))
     for p in problems:
         print("FAIL", ascii(p))
     print("eglink pack: %d problems" % len(problems))

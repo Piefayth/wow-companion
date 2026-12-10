@@ -204,6 +204,11 @@ class Pack:
         self.trainer = {}
         self.flight = {}
         self.route = {}
+        self.quest_obj = {}
+
+    def qo(self, i):
+        return self.quest_obj.setdefault(int(i), {"ticks": {}, "completed": None, "failed": None,
+                                                   "gossip": {}, "item_uses": {}, "startItem": None, "itemDrops": []})
 
     def build_index(self, b):
         if b not in self.builds:
@@ -386,18 +391,98 @@ class Pack:
                 for k in ("title", "level", "minLevel", "zoneAreaId", "nextQuestId", "raceMask"):
                     if v.get(k) is not None:
                         q[k] = v[k]
-                q["obj"] = ";".join("%s,%s,%s" % (o.get("type", o.get("typeId", "")), o.get("objectId", ""),
-                                                  o.get("amount", "")) for o in v.get("objectives") or [])
+                q["obj"] = ";".join("%s,%s,%s,%s" % (o.get("type", o.get("typeId", "")), o.get("objectId", ""),
+                                                     o.get("amount", ""), o.get("id", "")) for o in v.get("objectives") or [])
                 rw = v.get("rewards") or {}
                 q["money"] = rw.get("money", "")
                 q["xpDifficulty"], q["xpMultiplier"] = rw.get("xpDifficulty"), rw.get("xpMultiplier")
                 q["items"] = ";".join("%d,%d" % (it["itemId"], it.get("count", 1)) for it in rw.get("items") or [])
                 q["choices"] = ";".join("%d,%d" % (it["itemId"], it.get("count", 1)) for it in rw.get("choices") or [])
                 q["build"] = bi
+                if v.get("startItemId") or v.get("itemDrops"):
+                    qo = self.qo(i)
+                    if v.get("startItemId"):
+                        qo["startItem"] = int(v["startItemId"])
+                    if v.get("itemDrops"):
+                        qo["itemDrops"] = [(int(it["itemId"]), int(it.get("count", 1))) for it in v["itemDrops"]]
+                    qo["build"] = bi
+        d = eglink.dataset(b, "objectives")
+        if d:
+            for qid, objs in (d.get("quests") or {}).items():
+                qo = self.qo(qid)
+                for oi, ov in (objs or {}).items():
+                    if not str(oi).isdigit():
+                        continue
+                    t = qo["ticks"].setdefault(int(oi), {"type": "", "required": "", "gains": 0, "pts": set(), "sources": 0})
+                    if ov.get("type"):
+                        t["type"] = ov["type"]
+                    if ov.get("required") is not None:
+                        t["required"] = ov["required"]
+                    t["gains"] += ov.get("gains", 0)
+                    pts_add(t["pts"], ov.get("positions"))
+                    t["sources"] = max(t["sources"], ov.get("sources", 0))
+                qo["build"] = bi
+            for qid, cv in (d.get("completed") or {}).items():
+                qo = self.qo(qid)
+                c = qo["completed"] or {"times": 0, "pts": set(), "sources": 0}
+                qo["completed"] = c
+                c["times"] += cv.get("times", 0)
+                pts_add(c["pts"], cv.get("positions"))
+                c["sources"] = max(c["sources"], cv.get("sources", 0))
+                qo["build"] = bi
+            for qid, fv in (d.get("failed") or {}).items():
+                qo = self.qo(qid)
+                f = qo["failed"] or {"times": 0, "sources": 0}
+                qo["failed"] = f
+                f["times"] += fv.get("times", 0)
+                f["sources"] = max(f["sources"], fv.get("sources", 0))
+                qo["build"] = bi
+            for qid, gs in (d.get("gossip") or {}).items():
+                qo = self.qo(qid)
+                for choice, gv in (gs or {}).items():
+                    actor, _, opt_part = choice.partition("|option:")
+                    side, _, aid = actor.partition(":")
+                    if side not in ("npc", "object") or not aid.isdigit():
+                        continue
+                    opt = opt_part if opt_part.isdigit() else ""
+                    g = qo["gossip"].setdefault((side[0], int(aid), opt), {"soon": 0, "before": 0, "sources": 0})
+                    g["soon"] += gv.get("soon", 0)
+                    g["before"] += gv.get("before", 0)
+                    g["sources"] = max(g["sources"], gv.get("sources", 0))
+                qo["build"] = bi
+        d = eglink.dataset(b, "item_uses")
+        if d:
+            for qid, items in (d.get("quests") or {}).items():
+                qo = self.qo(qid)
+                for it, iv in (items or {}).items():
+                    if not str(it).isdigit():
+                        continue
+                    u = qo["item_uses"].setdefault(int(it), {"spell": "", "uses": 0, "progressed": 0, "targets": {},
+                                                              "objs": {}, "pts": set(), "sources": 0})
+                    if iv.get("spellId"):
+                        u["spell"] = int(iv["spellId"])
+                    u["uses"] += iv.get("uses", 0)
+                    u["progressed"] += iv.get("progressed", 0)
+                    for tk, cnt in (iv.get("targets") or {}).items():
+                        if tk.startswith("npc:") and tk[4:].isdigit():
+                            ntk = "n" + tk[4:]
+                        elif tk.startswith("object:") and tk[7:].isdigit():
+                            ntk = "o" + tk[7:]
+                        elif tk in ("none", "other"):
+                            ntk = tk
+                        else:
+                            continue
+                        u["targets"][ntk] = u["targets"].get(ntk, 0) + cnt
+                    for oi, cnt in (iv.get("objectives") or {}).items():
+                        if str(oi).isdigit():
+                            u["objs"][int(oi)] = u["objs"].get(int(oi), 0) + cnt
+                    pts_add(u["pts"], iv.get("positions"))
+                    u["sources"] = max(u["sources"], iv.get("sources", 0))
+                qo["build"] = bi
 
     def records(self):
         """kind -> [(id, string)]"""
-        out = {"npc": [], "object": [], "quest": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": [],
+        out = {"npc": [], "object": [], "quest": [], "questObj": [], "vendor": [], "trainer": [], "loot": [], "lootOf": [], "flight": [], "route": [], "item": [],
                "zoneQuests": [], "lootQuest": []}
         # who gives and takes each quest, and what comes before it: the reverse of the NPCs' and
         # objects' own lists and of each quest's next
@@ -442,7 +527,7 @@ class Pack:
             out["vendor"].append((i, "%s\t%s\t%s" % (v["rows"], v["build"], v["sources"])))
         for i, t in sorted(self.trainer.items()):
             out["trainer"].append((i, "%s\t%s\t%s" % (";".join(t["rows"][s] for s in sorted(t["rows"])), t["build"], t["sources"])))
-        # the items each quest asks for (its objectives of kind item)
+        # the items each quest asks for (its objectives of kind item, and its cache itemDrops)
         asked = {}
         for q, v in self.quest.items():
             for part in (v.get("obj") or "").split(";"):
@@ -450,6 +535,36 @@ class Pack:
                 oid = rest.partition(",")[0]
                 if kind == "item" and oid.isdigit():
                     asked.setdefault(q, set()).add(int(oid))
+        for q, qo in self.quest_obj.items():
+            for it, _ in qo["itemDrops"]:
+                asked.setdefault(q, set()).add(it)
+        for q, qo in sorted(self.quest_obj.items()):
+            if not (qo["startItem"] or qo["itemDrops"] or qo["ticks"] or qo["completed"] or qo["failed"]
+                    or qo["gossip"] or qo["item_uses"]):
+                continue
+            ticks = ";".join("%d,%s,%s,%d,%d" % (oi, clean(t["type"]), t["required"], t["gains"], t["sources"])
+                             for oi, t in sorted(qo["ticks"].items()))
+            tick_pts = ";".join("%d,%d,%d,%d" % (oi, m, x, y)
+                                for oi, t in sorted(qo["ticks"].items()) for m, x, y in sorted(t["pts"]))
+            comp = "%d,%d" % (qo["completed"]["times"], qo["completed"]["sources"]) if qo["completed"] else ""
+            comp_pts = pts_str(qo["completed"]["pts"]) if qo["completed"] else ""
+            fail = "%d,%d" % (qo["failed"]["times"], qo["failed"]["sources"]) if qo["failed"] else ""
+            gossip = ";".join("%s%d,%s,%d,%d,%d" % (sc, aid, opt, g["soon"], g["before"], g["sources"])
+                              for (sc, aid, opt), g in sorted(qo["gossip"].items()))
+            uses = ";".join("%d,%s,%d,%d,%d" % (it, u["spell"], u["uses"], u["progressed"], u["sources"])
+                            for it, u in sorted(qo["item_uses"].items()))
+            use_targets = ";".join("%d,%s,%d" % (it, tk, cnt)
+                                   for it, u in sorted(qo["item_uses"].items()) for tk, cnt in sorted(u["targets"].items()))
+            use_objs = ";".join("%d,%d,%d" % (it, oi, cnt)
+                                for it, u in sorted(qo["item_uses"].items()) for oi, cnt in sorted(u["objs"].items()))
+            use_pts = ";".join("%d,%d,%d,%d" % (it, m, x, y)
+                               for it, u in sorted(qo["item_uses"].items()) for m, x, y in sorted(u["pts"]))
+            out["questObj"].append((q, "\t".join([
+                str(qo["startItem"]) if qo["startItem"] else "",
+                ";".join("%d,%d" % (it, cnt) for it, cnt in sorted(qo["itemDrops"])),
+                ticks, tick_pts, comp, comp_pts, fail, gossip, uses, use_targets, use_objs, use_pts,
+                str(qo.get("build", "")),
+            ])))
         for key, l in sorted(self.loot.items()):
             looted = ";".join("%d,%d,%d" % (it, d, q) + (",%d,1" % s if f else (",%d" % s if s else "")) for it, (d, q, s, f) in sorted(l["items"].items()))
             # per quest: "quest:deaths,empty,unknown,windows:items" joined by "/"; only the quests that ask
@@ -586,7 +701,7 @@ def main(argv):
     print("total %.0f KB in %s" % (total / 1024, OUT))
 
 
-COMBINED_FORM = 2  # what combined() keeps: a change makes a new cache
+COMBINED_FORM = 3  # what combined() keeps: a change makes a new cache
 
 
 def combined():

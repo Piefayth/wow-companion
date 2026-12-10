@@ -611,7 +611,8 @@ return function(a, b, path) local out = {} diff(a, b, path, out) return out end
 
 # which Claims function parses which table of the packs (an ID of it its argument)
 PARSER = {
-    "eglink:npc": "Npc", "eglink:object": "Object", "eglink:quest": "Quest", "eglink:vendor": "Vendor",
+    "eglink:npc": "Npc", "eglink:object": "Object", "eglink:quest": "Quest", "eglink:questObj": "QuestObjectives",
+    "eglink:vendor": "Vendor",
     "eglink:trainer": "Trainer", "eglink:loot": "Loot", "eglink:route": "Routes", "eglink:item": "Item",
     "eglink:flight": "Flight", "eglink:lootOf": "LootOf", "eglink:builds": "Source", "eglink:zoneQuests": "QuestsOn",
     "eglink:lootQuest": "LootQuests",
@@ -619,7 +620,7 @@ PARSER = {
     "droptables:item": "Item",
 }
 # the Claims functions a consumer calls, each answer a proxy
-ANSWERS = ["Npc", "Object", "Quest", "Vendor", "Trainer", "Loot", "Drops", "Item", "Routes", "Master", "Flight", "LootOf",
+ANSWERS = ["Npc", "Object", "Quest", "QuestObjectives", "Vendor", "Trainer", "Loot", "Drops", "Item", "Routes", "Master", "Flight", "LootOf",
            "Source", "DropSource", "CREDITS", "QuestsOn", "ItemName", "ItemIds", "LootQuests"]
 
 
@@ -874,6 +875,8 @@ def things(table, id, Cl):
         out.append("npc:%s" % id)
     elif name in ("object", "quest", "item"):
         out.append("%s:%s" % (name, id))
+    elif name == "questObj":
+        out.append("quest:%s" % id)
     elif name == "route":
         for node in [id]:
             master = Cl.Master(node)

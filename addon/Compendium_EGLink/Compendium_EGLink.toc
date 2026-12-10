@@ -8,6 +8,7 @@ Data.lua
 Data_npc1.lua
 Data_object1.lua
 Data_quest1.lua
+Data_questObj1.lua
 Data_vendor1.lua
 Data_trainer1.lua
 Data_loot1.lua
