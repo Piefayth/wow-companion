@@ -68,7 +68,7 @@ local function activate(b)
             for _,v in ipairs(p.pad.prompts()) do if v[1]=="PAD1" then prompt=v[2] end end
             assert(b.field.lit[1]:IsShown() and prompt=="Search")
         end
-        p.pad.cross()
+        p.pad.crossDown()
     end
 end
 local function edit()
@@ -144,7 +144,7 @@ InCombatLockdown=function() return true end
 if MOUSE then r:GetScript("OnClick")(r,"LeftButton") else
     assert(r.isLit)
     for _,v in ipairs(p.pad.prompts()) do assert(v[1]~="PAD1") end
-    p.pad.cross()
+    p.pad.crossDown()
 end
 released(); home()
 return waited

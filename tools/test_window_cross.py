@@ -133,7 +133,7 @@ for i = 1, #u.stops do
 	for _, b in pairs(u.painted) do if b.isLit then lit = lit + 1 end end
 	local bad = ROWS_ONE(u.items, here, lit)
 	if bad then misses[#misses + 1] = bad end
-	local want = it and it.secure and "WCBookPress" or "WCWindowCross"
+	local want = "WCWinCross"
 	if BOUND.PAD1 ~= want then misses[#misses + 1] = here .. ": cross bound to " .. tostring(BOUND.PAD1) .. ", wanted " .. want end
 	local says
 	for _, q in ipairs(p.pad.prompts()) do if q[1] == "PAD1" and not q.dim then says = q[2] end end
@@ -143,18 +143,19 @@ for i = 1, #u.stops do
 		local act = it.act
 		if act then it.act = function(...) acted = true return act(...) end end
 		opened = nil
-		if b:GetAttribute("type") == "macro" then
-			CROSS_SCRIPT(b, "PreClick", "LeftButton", true)
+		local top = nav:Top()
+		CROSS_SCRIPT(b, "PreClick", "LeftButton", true)
+		CROSS_SCRIPT(b, "PostClick", "LeftButton", true)
+		CROSS_SCRIPT(b, "PreClick", "LeftButton", false)
+		if it and it.secure then
 			acted = b:GetAttribute("macrotext") == it.secure
 			secure = secure or acted
-			CROSS_SCRIPT(b, "PostClick", "LeftButton", true)
 		else
-			local top = nav:Top()
-			b.scripts.OnClick(b, "LeftButton", true)
 			frames(2)
 			acted = acted or opened or nav:Top() ~= top
 			if nav:Top() ~= top then u.pop() frames(2) end
 		end
+		CROSS_SCRIPT(b, "PostClick", "LeftButton", false)
 		it.act = act
 		if not acted then misses[#misses + 1] = here .. ": the legend says cross is " .. tostring(says) .. ", and cross did nothing" end
 	end

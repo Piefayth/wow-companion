@@ -27,19 +27,20 @@ WC.Perf = WC.Perf or { Wrap = function(_, fn) return fn end }
 WC.FocusArt = WC.FocusArt or { Sync = function() end }
 WC.Pad = WC.Pad or { State = function() return nil, {} end }
 WC.AimCursor = WC.AimCursor or function() end
+WC.Companion = WC.Companion or {}
+WC.Companion.built = function() return WINDOW end
 BOUND = {}
 ClearOverrideBindings = function() BOUND = {} end
 SetOverrideBindingClick = function(_, _, key, button) BOUND[key] = button end
 GetBindingAction = function(key) return BOUND[key] and ("CLICK " .. BOUND[key] .. ":LeftButton") or "" end
+SecureHandlerSetFrameRef = SecureHandlerSetFrameRef or function() end
+SecureHandlerWrapScript = SecureHandlerWrapScript or function() end
 """
 
 WALK = r"""
--- WindowKeys' frame: the one that binds each frame and hears a fight begin
-local KEYS
-for _, r in ipairs(REGIONS or FRAMES) do
-	if r.scripts.OnUpdate and r.events and r.events.PLAYER_REGEN_DISABLED then KEYS = r end
-end
-assert(KEYS, "WindowKeys' frame not found")
+-- WindowKeys' frame: the one that binds each frame
+local KEYS = WC.Kept and WC.Kept("Agent/WindowKeys").keys
+assert(KEYS and KEYS.scripts and KEYS.scripts.OnUpdate, "WindowKeys' frame not found")
 -- a frame passes: WindowKeys binds as the page in view says
 function CROSS_TICK() KEYS.scripts.OnUpdate(KEYS, 0.016) end
 local tick = CROSS_TICK
@@ -108,7 +109,7 @@ function CROSS_WALK(tool, page, name, misses, settle)
 			local text = b:GetAttribute("macrotext")
 			local onDown = b:GetAttribute("useOnKeyDown") ~= false
 			if text and text ~= "" and down == onDown then
-				local own = text:match("^/run (WCTool%a+%b())$")
+				local own = text:match("^/run (WCWinPress%(%))$")
 				if own then assert(loadstring(own))()
 				else acted = acted or (press and text == press.macro and "macro") or ("a macro not its press's: " .. text) end
 			end
@@ -146,7 +147,7 @@ function CROSS_WALK(tool, page, name, misses, settle)
 				local here = where .. " > " .. tostring(it.name or it.key) .. " [" .. sig .. "]"
 				WALKED[#WALKED + 1] = here .. (tool.CantOf(it) and (" cant " .. tostring(tool.CantOf(it))) or "")
 				local press = tool.PressOf(it)
-				local want = press and (press.hold and ("WCToolHold" .. name) or (press.secure or press.macro) and ("WCToolCross" .. name)) or "WCWindowCross"
+				local want = "WCWinCross"
 				if BOUND.PAD1 ~= want then
 					misses[#misses + 1] = here .. ": cross bound to " .. tostring(BOUND.PAD1) .. ", wanted " .. want
 				end

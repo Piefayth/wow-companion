@@ -1321,9 +1321,17 @@ end
 function MP.click(ent, hits)
 	if #hits == 1 then return MP.select(ent, hits[1].id) end
 	if #hits > 1 then
+		local counts = {}
+		for _, h in ipairs(hits) do counts[h.name] = (counts[h.name] or 0) + 1 end
+		if WC.InCombat() then
+			local list = {}
+			for _, h in ipairs(hits) do
+				local label = counts[h.name] > 1 and ("%s (%s)"):format(h.name, h.id) or h.name
+				list[#list + 1] = { label, function() MP.select(ent, h.id) end }
+			end
+			return WC.ShowMenu(list, UI.mini)
+		end
 		MenuUtil.CreateContextMenu(UI.mini, function(_, root)
-			local counts = {}
-			for _, h in ipairs(hits) do counts[h.name] = (counts[h.name] or 0) + 1 end
 			for _, h in ipairs(hits) do
 				local label = h.name
 				if counts[label] > 1 then label = ("%s (%s)"):format(label, h.id) end
