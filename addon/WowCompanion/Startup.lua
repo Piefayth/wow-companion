@@ -3,6 +3,7 @@
 -- Downstream addons declare their own milestones (WC.StartupDeclare) and optional
 -- frame-interval watch cohorts (WC.StartupWatch) so Core names no leaf addon.
 WC = WC or {}
+-- kept >>> (tools/luagame.py gives every test's WC this block)
 -- What a file keeps across its second run (Engine.lua's header): WC.Kept(name), the same table at
 -- every run of the file named. Here, in the first file of ours to load, so every file has it.
 WC.kept = WC.kept or {}
@@ -14,6 +15,23 @@ function WC.Kept(name)
 	end
 	return k
 end
+-- A hook a file puts at its load, put once a session: it calls the newest fn a run of the file gave
+-- under key in its kept table K. WC.KeptHook: frame:HookScript(script, fn); WC.KeptSecureHook:
+-- hooksecurefunc(t, name, fn), or hooksecurefunc(name, fn) when t is nil.
+function WC.KeptHook(K, key, frame, script, fn)
+	K.hooks = K.hooks or {}
+	if K.hooks[key] == nil then frame:HookScript(script, function(...) return K.hooks[key](...) end) end
+	K.hooks[key] = fn
+end
+function WC.KeptSecureHook(K, key, t, name, fn)
+	K.hooks = K.hooks or {}
+	if K.hooks[key] == nil then
+		local call = function(...) return K.hooks[key](...) end
+		if t then hooksecurefunc(t, name, call) else hooksecurefunc(name, call) end
+	end
+	K.hooks[key] = fn
+end
+-- <<< kept
 local clock = GetTimePreciseSec
 -- this UI run's milestones and watches, kept across this file's second run (WC.Kept)
 local K = WC.Kept("Startup")

@@ -12,7 +12,7 @@
 -- The agents' board at the top of the screen, instead of opening the window: the
 -- window only opens when the player asks for it. It cannot take the mouse or the
 -- gamepad focus, so it never gets in the way, and it shows in combat too.
-local boardFrame
+local K = WC.Kept("Board") -- kept across this file's second run (Startup.lua's WC.Kept)
 -- Styled like the game's own tooltips: tooltip background and border, a gold
 -- title over a thin divider, then one aligned row per conversation with the
 -- ready-check mark for its state. A plain notice is one wrapped string instead.
@@ -146,11 +146,11 @@ end
 
 local function toastBoard(rows, hint)
 	if not rows then
-		if boardFrame and boardFrame:IsShown() then boardFrame:Hide() end
+		if K.boardFrame and K.boardFrame:IsShown() then K.boardFrame:Hide() end
 		return
 	end
-	local toastFrame = boardFrame or buildToast()
-	boardFrame = toastFrame
+	local toastFrame = K.boardFrame or buildToast()
+	K.boardFrame = toastFrame
 	placeToast(toastFrame)
 	boardMode(toastFrame, true)
 	toastFrame.hint:SetText(hint or "")
@@ -199,7 +199,7 @@ function WC.Say(text) chat(text, 0.9, 0.9, 0.9) end
 -- a chat line once per text a session, and kept newest first in the Problems
 -- list (WC.Problems(), Settings' Status), so a line scrolled past is not lost.
 local PROBLEMS_KEPT = 30
-local told = {}
+K.told = K.told or {}
 function WC.Problem(text)
 	text = tostring(text)
 	local list = WC.Problems()
@@ -208,8 +208,8 @@ function WC.Problem(text)
 	end
 	table.insert(list, 1, { at = time(), text = text })
 	while #list > PROBLEMS_KEPT do table.remove(list) end
-	if told[text] then return end
-	told[text] = true
+	if K.told[text] then return end
+	K.told[text] = true
 	chat(text, 1, 0.47, 0.47)
 end
 -- { { at, text } }, newest first, kept through reloads (WowCompanionDB.problems; the list a
@@ -228,17 +228,18 @@ function WC.Problems()
 	return db.problems
 end
 -- taken over as Core's save is read, so the old place empties whether or not a problem comes
-local taker = CreateFrame("Frame")
-taker:RegisterEvent("ADDON_LOADED")
-taker:SetScript("OnEvent", function(self, _, addon)
+if not K.taker then
+	K.taker = CreateFrame("Frame")
+	K.taker:RegisterEvent("ADDON_LOADED")
+end
+K.taker:SetScript("OnEvent", function(self, _, addon)
 	if addon ~= "WowCompanion" then return end
 	self:UnregisterEvent("ADDON_LOADED")
 	WC.Problems()
 end)
 -- poster(slot, text, opts): registered by WowCompanion_Agent (its conversation rows)
-local poster
-function WC.Board.SetPoster(fn) poster = fn end
+function WC.Board.SetPoster(fn) K.poster = fn end
 function WC.Board.Post(slot, text, opts)
-	if poster then return poster(slot, text, opts) end
+	if K.poster then return K.poster(slot, text, opts) end
 	if text then WC.Say(text) end
 end

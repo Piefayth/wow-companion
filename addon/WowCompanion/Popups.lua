@@ -13,10 +13,12 @@ local function ours(dialog)
 	end
 end
 
-hooksecurefunc("StaticPopupSpecial_Show", function(dialog)
+-- (each hook put once a session: WC.KeptSecureHook)
+local K = WC.Kept("Popups")
+WC.KeptSecureHook(K, "show", nil, "StaticPopupSpecial_Show", function(dialog)
 	if ours(dialog) then WC.PopupShown(dialog) end
 end)
 
-hooksecurefunc("StaticPopupSpecial_Hide", function(dialog)
+WC.KeptSecureHook(K, "hide", nil, "StaticPopupSpecial_Hide", function(dialog)
 	if ours(dialog) then WC.FrameHidden(dialog) end
 end)

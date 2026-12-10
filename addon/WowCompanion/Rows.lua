@@ -21,72 +21,72 @@
 --                                     has the cursor, else nil (the mouse
 --                                     clicks the row's own control)
 
-local rows = {}
-local current -- the row the left and right keys change now, or nil
-local keys = CreateFrame("Frame", "WCRowKeys", UIParent)
+local K = WC.Kept("Rows") -- kept across this file's second run (Startup.lua's WC.Kept)
+K.rows = K.rows or {}
+-- the row the left and right keys change now, or nil
+K.keys = K.keys or CreateFrame("Frame", "WCRowKeys", UIParent)
 
 local function focused()
 	if WC.Mouse() then return end
-	for _, row in ipairs(rows) do
+	for _, row in ipairs(K.rows) do
 		if row:IsVisible() and row:IsHighlightLocked() then return row end
 	end
 end
 
 local function step(dir)
-	local row = current
+	local row = K.current
 	if row and row.rowStep and not InCombatLockdown() and not WC.Mouse() and row:IsVisible() and row:IsHighlightLocked() then row.rowStep(dir) end
 end
-local less = CreateFrame("Button", "WCRowLess", UIParent)
-less:SetScript("OnClick", function() step(-1) end)
-local more = CreateFrame("Button", "WCRowMore", UIParent)
-more:SetScript("OnClick", function() step(1) end)
+K.less = K.less or CreateFrame("Button", "WCRowLess", UIParent)
+K.less:SetScript("OnClick", function() step(-1) end)
+K.more = K.more or CreateFrame("Button", "WCRowMore", UIParent)
+K.more:SetScript("OnClick", function() step(1) end)
 
 local function bind(row)
-	if row == current then return end
-	current = row
+	if row == K.current then return end
+	K.current = row
 	if row and row.OnRowFocus then row.OnRowFocus() end
-	ClearOverrideBindings(keys)
+	ClearOverrideBindings(K.keys)
 	if row then
-		SetOverrideBindingClick(keys, true, "PADDLEFT", "WCRowLess")
-		SetOverrideBindingClick(keys, true, "PADDRIGHT", "WCRowMore")
+		SetOverrideBindingClick(K.keys, true, "PADDLEFT", "WCRowLess")
+		SetOverrideBindingClick(K.keys, true, "PADDRIGHT", "WCRowMore")
 	end
 end
 
 -- the cursor's row, else the one the mouse entered: entered, never where the
 -- pointer happens to be (hidden on the pad, it rests over some row, which then
 -- lit when the cursor left the page)
-local lit, entered
 local function light(row)
-	if row == lit then return end
-	if lit and lit.OnRowLit then lit.OnRowLit(false) end
-	lit = row
+	if row == K.lit then return end
+	if K.lit and K.lit.OnRowLit then K.lit.OnRowLit(false) end
+	K.lit = row
 	if row and row.OnRowLit then row.OnRowLit(true) end
 end
 
-local since = 0
-keys:SetScript("OnUpdate", function(_, elapsed)
-	since = since + elapsed
-	if since < 0.05 then return end
-	since = 0
+K.since = K.since or 0
+K.keys:SetScript("OnUpdate", function(_, elapsed)
+	K.since = K.since + elapsed
+	if K.since < 0.05 then return end
+	K.since = 0
 	local row = focused()
-	light(row or WC.Mouse() and entered and entered:IsVisible() and entered or nil)
+	light(row or WC.Mouse() and K.entered and K.entered:IsVisible() and K.entered or nil)
 	if not InCombatLockdown() then bind(row) end
 end)
 -- the bindings go before the lockdown takes them out of reach
-keys:RegisterEvent("PLAYER_REGEN_DISABLED")
-keys:SetScript("OnEvent", function() bind(nil) end)
+K.keys:RegisterEvent("PLAYER_REGEN_DISABLED")
+K.keys:SetScript("OnEvent", function() bind(nil) end)
 
 function WC.RowStop(button, step, prompt)
 	button.rowStep, button.rowPrompt = step, prompt
-	rows[#rows + 1] = button
-	button:HookScript("OnEnter", function(self) entered = self end)
-	button:HookScript("OnLeave", function(self) if entered == self then entered = nil end end)
+	K.rows[#K.rows + 1] = button
+	button:HookScript("OnEnter", function(self) K.entered = self end)
+	button:HookScript("OnLeave", function(self) if K.entered == self then K.entered = nil end end)
 	WC.MarkFocusable(button)
 	return button
 end
 
 function WC.RowPrompt(window)
-	local row = current
+	local row = K.current
 	if not (row and row.rowStep and window) or WC.Mouse() then return end
 	local parent = row:GetParent()
 	while parent and parent ~= window do parent = parent:GetParent() end

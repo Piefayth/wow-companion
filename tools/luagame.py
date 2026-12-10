@@ -122,17 +122,18 @@ def _decompress(s, method=0):
     return zlib.decompress(_raw(s), _WBITS[int(method or 0)])
 
 
-# Engine.lua's WC.Kept (what a file keeps across its second run) in every test's WC, the stand-ins' too:
-# a WC a test makes without one is given it as it is made
+# Startup.lua's kept block (WC.Kept, WC.KeptHook: what a file keeps across its second run) in every
+# test's WC, the stand-ins' too: a WC a test makes without it is given it as it is made
+_STARTUP = open(os.path.join(ROOT, "addon", "WowCompanion", "Startup.lua"), encoding="utf-8").read()
 KEPT = r"""
+local function kept(WC)
+%s
+end
 setmetatable(_G, { __newindex = function(t, k, v)
-	if k == "WC" and type(v) == "table" and rawget(v, "Kept") == nil then
-		local kept = {}
-		v.Kept = function(name) kept[name] = kept[name] or {} return kept[name] end
-	end
+	if k == "WC" and type(v) == "table" and rawget(v, "Kept") == nil then kept(v) end
 	rawset(t, k, v)
 end })
-"""
+""" % re.search(r"(?s)-- kept >>>.*?\n(.*?)-- <<< kept", _STARTUP).group(1)
 
 
 def runtime(**kw):
