@@ -455,8 +455,10 @@ T.Game.Fight = function() return false end
             lv = np.array([[L.vx[i + 1], L.vh[i + 1] - L.base, L.vz[i + 1]] for i in range(int(L.nv))])
             check("10 map %d ADT %d read in Lua as unpack_tile reads it" % (m, key),
                   np.array_equal(lv, u["verts"]) and int(L.np) == len(u["poly"]) and int(L.nd) == len(u["drops"]))
-            k, s, fl, n = ground_read(lua, m, key, budget=50)
-            check("10 ... its ground read in %d slices" % n, len(k) == 128 * 128 and n > 1)
+            # (a slice a pace: every read paces, its cells four times at least, however few its polygons; 50 askings
+            # a slice read a small ADT, 113 polygons, in one)
+            k, s, fl, n = ground_read(lua, m, key, budget=1)
+            check("10 ... its ground read in %d slices" % n, len(k) == 128 * 128 and n > 4)
 
 
 def main():
