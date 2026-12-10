@@ -104,8 +104,17 @@ do
 	end
 	-- text: the payload (any bytes); seconds: how long it may wait to be read once
 	-- drawn (default 3)
+	-- The reader takes the corner 256 px tall (src/cells.rs FULL_HEIGHT): 64 rows of
+	-- 256 cells, 5 of them the header. A longer strip was drawn whole and never read,
+	-- so the read timed out saying nothing arrived (2026-12-09: "steps run" was 55 KB).
+	-- Past it, the reader is told so instead, under the same key.
+	local MAX_BYTES = (64 * COLS - 5) * 3
 	function WowCompanion_Strip.Send(text, seconds)
 		text = tostring(text or "")
+		if #text > MAX_BYTES then
+			local head = text:match("^WCREQ [^\n]+\n") or ""
+			text = ("%sSTRIP TOO LONG: %d bytes, the reader takes %d. Send less: one section at a time, or a :sub of it."):format(head, #text, MAX_BYTES)
+		end
 		enqueue(text, text:match("^WCREQ ([^\n]+)\n"), seconds or 3)
 		return #text
 	end
