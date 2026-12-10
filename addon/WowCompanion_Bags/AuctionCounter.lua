@@ -1018,18 +1018,19 @@ if WC.Companion and WC.Companion.AddTab then
 				-- (what the cursor holds: the Send slots' press, Attach, Swap or Take)
 				"MAIL_SEND_INFO_UPDATE", "CURSOR_CHANGED" })
 		X.tool = tool
-		-- a link from the Compendium's item page into Sell with the cursor on that item
+		-- a link from the Compendium's item page into Sell with the cursor on that item, or into an item's
+		-- Buy page: each only while the place can be stood in (its own closed())
 		if WC.Companion.Opens then
 			WC.Companion.Opens("selling", function(key, came)
 				tool:Linked(came, selling)
 				tool.chosen = key and ("sell:" .. tostring(key)) or nil
 				tool:Draw()
 				WC.Companion.ShowTab("Counter")
-			end)
+			end, function() return not selling.closed() end)
 			WC.Companion.Opens("buy", function(id, came)
 				tool:Linked(came, X.BuyPlace(id))
 				WC.Companion.ShowTab("Counter")
-			end)
+			end, open) -- an item's Buy page stands only at the house (its closed())
 		end
 	end)
 end

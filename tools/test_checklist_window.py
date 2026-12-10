@@ -1480,17 +1480,17 @@ return problems, views
 """
 
 
-# Core's item block reads the game itself (Style.ItemTip: C_Item.GetItemInfo, the item's tooltip, a
-# sum's coins), outside the Compendium's Game.lua, by the same rule: what the game hides is unknown,
+# Core's item block reads the game itself (Style.ItemTip: C_Item.GetItemInfo, the item's tooltip),
+# outside the Compendium's Game.lua, by the same rule: what the game hides is unknown,
 # never compared, joined or indexed. Each answer hidden in turn (the name, the level, what a vendor
 # pays, the kind, the slot, the picture; the tooltip whole, its lines, a line, a line's left and right
-# words, its kind and its colour and a colour's parts; the coins' words): no read throws, no secret
+# words, its kind and its colour and a colour's parts): no read throws, no secret
 # is in the lines, and what was hidden is left out (no name: no item; no level: none said; no price:
 # no "Vendors for").
 HIDDEN_ITEM = r"""
 local problems = {}
 local S = WC.Style
-local info, tip, coins = C_Item.GetItemInfo, C_TooltipInfo.GetHyperlink, C_CurrencyInfo.GetCoinTextureString
+local info, tip = C_Item.GetItemInfo, C_TooltipInfo.GetHyperlink
 RED_FONT_COLOR = RED_FONT_COLOR or { r = 1, g = 0.125, b = 0.125 }
 -- the tooltip with colours, as the game's lines carry them (a requirement not met in its red)
 local function coloured()
@@ -1595,9 +1595,7 @@ for i = 1, n do
 	end
 end
 C_TooltipInfo.GetHyperlink = function() return coloured() end
-C_CurrencyInfo.GetCoinTextureString = function(c) return HIDDEN(coins(c)) end
-if has(read("the coins' words hidden"), "Vendors for") then problems[#problems + 1] = "the coins' words hidden: a price said" end
-C_Item.GetItemInfo, C_TooltipInfo.GetHyperlink, C_CurrencyInfo.GetCoinTextureString = info, tip, coins
+C_Item.GetItemInfo, C_TooltipInfo.GetHyperlink = info, tip
 return problems
 """
 

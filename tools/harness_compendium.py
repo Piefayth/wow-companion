@@ -104,9 +104,17 @@ local methods = {
 		return (s.w or 0) > 0 and math.min(u, s.w) or u
 	end,
 	GetUnboundedStringWidthForText = function(_, t) return #t * 6 end,
-	-- a line's own width, 6 a letter (colour codes and a letter's UTF-8 tail bytes none)
+	-- a line's own width, 6 a letter (colour codes and a letter's UTF-8 tail bytes none; a texture in
+	-- the text, |Tpath:height:width:x|t, its own width and offset, as the game draws it: a coin)
 	GetUnboundedStringWidth = function(s)
-		return #(tostring(s.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[\128-\191]", "")) * 6
+		local textures = 0
+		local words = tostring(s.text or ""):gsub("|T[^|]*|t", function(t)
+			local h, w, x = t:match("^|T[^:]*:(%d*):?(%d*):?(%-?%d*)")
+			h, w, x = tonumber(h) or 0, tonumber(w) or 0, tonumber(x) or 0
+			textures = textures + (w > 0 and w or h) + x
+			return ""
+		end)
+		return #(words:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[\128-\191]", "")) * 6 + textures
 	end,
 	GetText = function(s) return s.text end,
 	SetText = function(s, t)
@@ -348,7 +356,7 @@ C_Item = { GetItemNameByID = function(id) return id % 2 == 0 and ("Ware " .. id)
 	GetItemQualityByID = function() return 1 end, GetItemIconByID = function() return 1 end,
 	GetItemInfoInstant = function(id) return id, ({ "Consumable", "Trade Goods", "Weapon" })[id % 3 + 1] end }
 C_Spell = { GetSpellName = function(id) return "Lesson " .. id end, GetSpellTexture = function() return 1 end }
-C_CurrencyInfo = { GetCoinTextureString = function(c) return c .. "c" end }
+C_CurrencyInfo = {}
 C_CreatureInfo = { GetCreatureTypeInfo = function(id) return ({ [1] = { name = "Beast" }, [7] = { name = "Humanoid" }, [10] = { name = "Not specified" } })[id] end,
 	GetClassInfo = function(id) return id == 1 and { className = "Warrior" } or nil end }
 C_TradeSkillUI = { GetTradeSkillDisplayName = function(line) return ({ [165] = "Leatherworking", [356] = "Fishing", [185] = "Cooking" })[line] end }
@@ -437,7 +445,7 @@ for _, k in ipairs({ "UnitClass", "UnitFactionGroup", "GetPlayerFacing" }) do _G
 HIDEABLE = ["C_TooltipInfo.GetHyperlink", "C_Item.GetItemInfo", "C_Item.GetItemNameByID", "C_Item.GetItemQualityByID", "C_Item.GetItemIconByID",
             "C_Item.GetItemInfoInstant", "C_QuestLog.GetTitleForQuestID", "C_QuestLog.IsQuestFlaggedCompleted",
             "C_QuestLog.ReadyForTurnIn", "C_QuestLog.IsOnQuest", "C_Spell.GetSpellName", "C_Spell.GetSpellTexture",
-            "C_CurrencyInfo.GetCoinTextureString", "C_Map.GetPlayerMapPosition", "C_Map.GetMapInfoAtPosition",
+            "C_Map.GetPlayerMapPosition", "C_Map.GetMapInfoAtPosition",
             "C_Map.GetMapRectOnMap", "C_Map.GetWorldPosFromMapPos", "C_Map.GetMapChildrenInfo",
             "C_Map.GetMapHighlightInfoAtPosition", "C_Map.GetMapArtLayerTextures", "C_Map.GetMapArtID",
             "C_CVar.GetCVar", "C_Texture.GetAtlasInfo", "C_TaxiMap.GetTaxiNodesForMap", "C_AreaPoiInfo.GetAreaPOIInfo", "C_GamePad.GetDeviceMappedState", "UnitClass", "UnitFactionGroup",
@@ -658,6 +666,8 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0):
     lua.execute("WC.Problem = WC.Problem or function(text) error(text, 0) end")
     lua.execute(open(os.path.join(CORE, "ItemNames.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
+    # money as plain copper, the tests' words for it (as harness_counter's); Style's own kept as STYLE_MONEY
+    lua.execute('STYLE_MONEY = WC.Style.Money WC.Style.Money = function(c) return math.floor(c + 0.5) .. "c" end')
     lua.execute(open(os.path.join(CORE, "Nav.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Chart.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Aim.lua"), encoding="utf-8").read())

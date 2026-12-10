@@ -1302,7 +1302,7 @@ function M.itemSections(id)
 	if held and held.worn > 0 then yoursRows[#yoursRows + 1] = { key = "yours:worn", name = ("%d equipped"):format(held.worn), right = "", atlas = "bags-icon" } end
 	local Comp = Src.Companion()
 	if held and held.bags > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bags", name = ("%d in bags"):format(held.bags), right = "", atlas = "bags-icon",
-		go = Comp and Comp.CanOpen and Comp.CanOpen("selling") and { kind = "link", open = "selling", arg = id, name = "Sell" } or nil } end
+		go = Comp and Comp.CanOpen and Comp.CanOpen("selling", id) and { kind = "link", open = "selling", arg = id, name = "Sell" } or nil } end
 	if held and (held.bank or 0) > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bank", name = ("%d in bank"):format(held.bank), right = MK.bankAge() or "", atlas = "bags-icon" } end
 	local T = Src.Trade()
 	local up = 0
@@ -1326,7 +1326,7 @@ function M.itemSections(id)
 		-- History and the shop are destinations, independent of a pending or empty listing check.
 		if q or f.count > 0 then
 			rows[#rows + 1] = { key = "price:history", name = "History", right = plural(f.count, "scan", "scans"), go = P.chart(id, q and q.house) }
-			if (q or f.cheapest) and Comp and Comp.CanOpen and Comp.CanOpen("buy") then
+			if (q or f.cheapest) and Comp and Comp.CanOpen and Comp.CanOpen("buy", id) then
 				rows[#rows + 1] = { key = "price:now", name = "View listings", right = q and "" or ("Last scan: %s, %d up"):format(money(f.cheapest), f.up),
 					go = { kind = "link", open = "buy", arg = id, name = "Buy" } }
 			end
@@ -1681,7 +1681,7 @@ function M.getItSection(id, waySections)
 		if now.cheapest then
 			rows[#rows + 1] = { key = "get:ah", name = "Buy at the auction house", right = ("from %s · %d up"):format(money(now.cheapest), now.up),
 				atlas = "Auctioneer",
-				go = Comp and Comp.CanOpen and Comp.CanOpen("buy") and { kind = "link", open = "buy", arg = id, name = "Buy" } or P.chart(id) }
+				go = Comp and Comp.CanOpen and Comp.CanOpen("buy", id) and { kind = "link", open = "buy", arg = id, name = "Buy" } or P.chart(id) }
 		else
 			local last
 			for _, r in ipairs(Mk.Series(house, id)) do if (r.low or 0) > 0 and (not last or r.taken > last.taken) then last = r end end
