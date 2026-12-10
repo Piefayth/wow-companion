@@ -53,7 +53,7 @@ BUDGETS = {
     "test_checklist_window": 325,  # 46 random worlds, 24 loading orders, 4 workers
     "test_checklist": 135,  # 300 random runs of the grid, the records and the places' solver
     "test_walkmaps": 15,  # 20 scenes baked by rcbake and packed, read under Lua; the shipped maps' ADTs at random read (13.2 s measured 2026-12-10; was 140)
-    "test_walk": 130,  # 30 scenes baked and walked under Lua against Dijkstra's, the arrow followed, the 41 walks on Kalimdor (128.5 s measured 2026-12-10 on the unthinned drops, walk 15 70 s of it; was 125)
+    "test_walk": 135,  # 30 scenes baked and walked under Lua against Dijkstra's, the arrow followed, the 41 walks on Kalimdor (131.9 s CPU measured 2026-12-10 with the neighbour rule's pairing stage, walk 15 69 s of it; was 130)
     "test_auction_counter": 50,
     "test_data_coverage": 45,
     "luarules": 20,

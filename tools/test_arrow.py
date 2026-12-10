@@ -382,7 +382,7 @@ def walking_cost():
                 said = WORDS:GetText():match("^%d+ yd, (.*)$") or WORDS:GetText()
             end
             PROVIDED.release()
-            return nil, CPU_MS() - t, said
+            return nil, CPU_MS() - t, said, "no way in time"
         end
     """)
     g.WORDS = [w for w in g.Made.values() if w.kind == "FontString"][0]
@@ -394,7 +394,7 @@ def walking_cost():
     # No altitude: two overlapping floors at this benchmark start. Do not
     # measure a fictional first direction. The same start with a floor fix
     # must still pass every original walking and stationary timing scenario.
-    frames, _, words = g.firstWay(org.x + 30, org.y + 20, 1580, -4420, False, 6000)
+    frames, _, words, _ = g.firstWay(org.x + 30, org.y + 20, 1580, -4420, False, 6000)
     assert frames is None and words == "Need your floor", (frames, words)
     # Harvest's height is the simulated player's own (Player.z), each start's: in Orgrimmar a Harvest breadcrumb near
     # it, at (1707.015, -4294.942), measured 30.9 yd; in Stormwind (no breadcrumb there) the street's, the flight
