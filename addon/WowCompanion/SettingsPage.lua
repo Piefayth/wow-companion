@@ -730,15 +730,9 @@ local function buildWindow()
 	WC.Style.NoPortrait(f)
 	if f.SetTitle then f:SetTitle("WoW Companion settings") end
 	if f.CloseButton then f.CloseButton:SetScript("OnClick", function() WC.HidePanel(f) end) end
-	-- the light stone on the inset's floor, the page inside it, as in the
-	-- Companion window's page well
+	-- the page on the inset's floor, its wells to the floor's edges
 	local inset = f.Inset or f
-	local S = WC.Style
 	local FLOOR = 3 -- the inset's floor, under its border's inner edge, which fades out over it
-	local back = inset:CreateTexture(nil, "BACKGROUND", nil, 1)
-	S.Stone(back, "claude")
-	back:SetPoint("TOPLEFT", FLOOR, -FLOOR)
-	back:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
 	local well = CreateFrame("Frame", nil, inset)
 	well:SetPoint("TOPLEFT", FLOOR, -FLOOR)
 	well:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
