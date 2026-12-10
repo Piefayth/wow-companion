@@ -8,7 +8,7 @@ import luagame
 lua = luagame.runtime()
 lua.execute("""
 Enum = {}
-function CreateFrame() return { RegisterEvent = function() end, SetScript = function() end } end
+function CreateFrame() return setmetatable({}, { __index = function() return function() end end }) end
 function InCombatLockdown() return false end
 """)
 lua.execute((Path(luagame.ROOT) / "addon/WowCompanion/Engine.lua").read_bytes())
