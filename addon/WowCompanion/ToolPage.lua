@@ -56,7 +56,6 @@ WC.HOLD = 0.8
 
 -- a line of the reason: its words at the left, its value in a column, a lit wash; a ladder's line
 -- (count): its price, its count in a column of its own, then its bar on a track of its own
-local LIGHT = S.HEAD_IND_SIZE -- a place's picture in the header band (house banner)
 local COL_GAP, TABLE_PAD = 18, 8 -- a table's columns apart; its words in from its container's edge
 -- A table with columns has more air than a panel's plain lines (at their pitch its rows read
 -- "a little cramped", the player's first look, 2026-12-06): TABLE_AIR over and under a row's words
@@ -130,9 +129,8 @@ function WC.ToolPage(p, home, name, messages, events)
 	local age = S.Font(head, S.FONT.caption)
 	age:SetJustifyH("RIGHT")
 	age:SetWordWrap(false)
-	local mark = head:CreateTexture(nil, "ARTWORK")
 	local indicators = S.HeadIndicators(head, function() if tool.drawn then tool:Later() end end)
-	tool.crumbs, tool.state, tool.age, tool.mark, tool.back, tool.indicators = crumbs, state, age, mark, back, indicators
+	tool.crumbs, tool.state, tool.age, tool.back, tool.indicators = crumbs, state, age, back, indicators
 
 	-- the well's first line: a list's views (place.views)
 	local chips = S.Chips(p)
@@ -140,8 +138,8 @@ function WC.ToolPage(p, home, name, messages, events)
 	chips:SetPoint("TOPLEFT")
 	chips:SetPoint("TOPRIGHT")
 	chips:Hide()
-	-- a read's bar stands in the header band, left of the state (gold) and the picture (the house's
-	-- banner), in place of the age it renews (the player, 2026-12-08: gold and banner stay shown),
+	-- a read's bar stands in the header band, left of the state (gold), in place of the age it renews
+	-- (the player, 2026-12-08: the gold stays shown),
 	-- never in the well: a bar there took the well's top while a scan read and pushed every row down,
 	-- then back up when it ended (the player, 2026-12-08: "the layout must not move"; the header picked)
 	local progress = S.Progress(head)
@@ -1120,11 +1118,12 @@ function WC.ToolPage(p, home, name, messages, events)
 		local n = #names
 		local inside = n > 1
 		back:SetShown(inside)
-		-- the band's pictures (the indicators, the back chevron, the place's picture) stand on the
-		-- band's middle, the words' capitals with them (Style.HeadLine)
-		local words, old, picture
-		if place.head then words, old, picture = place.head(tool) end
-		-- a read under way: its bar where the age stands (what it renews); the state and picture stay
+		-- the band's pictures (the indicators, the back chevron) stand on the band's middle, the words'
+		-- capitals with them (Style.HeadLine); the house a page is about is the house indicator's
+		-- picture (Market's), never a picture of the place's own
+		local words, old
+		if place.head then words, old = place.head(tool) end
+		-- a read under way: its bar where the age stands (what it renews); the state stays
 		if reading then old = nil end
 		state:SetText(words or "")
 		age:SetText(old or "")
@@ -1134,11 +1133,6 @@ function WC.ToolPage(p, home, name, messages, events)
 		state:SetPoint("RIGHT", head, "RIGHT", -(END + actionW), S.HeadLine(S.SIZE.row))
 		local stateW = state:GetStringWidth()
 		local taken = actionW + stateW + (stateW > 0 and 12 or 0)
-		-- the place's picture (a house's banner) left of the state, the age left of that
-		mark:ClearAllPoints()
-		mark:SetPoint("CENTER", head, "RIGHT", -(END + taken + LIGHT / 2), 0)
-		S.Icon(head, mark, picture, false, LIGHT)
-		if picture then taken = taken + LIGHT + 10 end
 		progress:ClearAllPoints()
 		if reading then
 			progress:SetPoint("RIGHT", head, "RIGHT", -(END + taken), 0)

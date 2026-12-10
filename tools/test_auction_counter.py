@@ -1252,11 +1252,13 @@ do
 		tool:Draw()
 		local _, age, picture = tool:Top().head(tool)
 		local l = tool.indicators.items
-		return tostring(age) .. " " .. picture .. " " .. tostring(l[1].on) .. " " .. tostring(l[2].on)
+		return tostring(age) .. " " .. tostring(picture) .. " " .. tostring(l[1].tex.texture) .. " " .. tostring(l[1].on) .. " " .. tostring(l[2].on)
 	end
 	local wasOpen, wasMail = OPEN, MAILOPEN
 	OPEN, MAILOPEN = "Horde", false
 	out.band_house = band()
+	OPEN = "Neutral"
+	out.band_neutral = band()
 	OPEN, MAILOPEN = nil, true
 	out.band_mail = band()
 	OPEN, MAILOPEN = nil, false
@@ -1396,8 +1398,9 @@ LISTINGS = nil
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 tool:Home()
 -- Posts at the house: the listing beside the rows (lit, or under the pointer) has its item's exact
--- version looked at, one look at a time; the last read stands with its age and the band says reading
--- until the answer replaces it; a look that read nothing is asked again only by square; away, none
+-- version looked at, one look at a time; the last read stands and its label (ON THE HOUSE) says reading
+-- until the answer replaces it, never the band; a look that read nothing is asked again only by square;
+-- away, none
 do
 	if LOOK_ANSWER then LOOK_ANSWER() end -- a look of the tests before still out: answered
 	local kept = { LOOK = LOOK, NOLOOKS = NOLOOKS, mouse = WC.Mouse, open = OPEN }
@@ -1406,7 +1409,7 @@ do
 		{ auction = 8, id = 2318, key = { itemID = 2318, itemLevel = 0, itemSuffix = 0 }, units = 10, each = 110, status = "active", left = 7000 },
 		{ auction = 9, id = 3820, key = { itemID = 3820, itemLevel = 0, itemSuffix = 0 }, units = 1, each = 90, status = "active", left = 7000 } }
 	ASKED_LOOKS, LOOKING, FAILED, LOOK, NOLOOKS = {}, nil, nil, nil, true
-	-- the panel's age of the house, and the band's word, as a draw leaves them
+	-- the panel's word on the house (its label's), and the band's (none), as a draw leaves them
 	local function seen()
 		local real, said = tool.Lines, nil
 		tool.Lines = function(self, lines) said = lines return real(self, lines) end
@@ -1414,7 +1417,8 @@ do
 		tool.Lines = real
 		local age
 		for _, l in ipairs(said or {}) do if l.text == "ON THE HOUSE" then age = l.value end end
-		return ("%s %s"):format(tostring(age == "live" and "live" or age and "aged"), select(2, tool:Top().head(tool)))
+		local word = (age == "live" or age == "reading" or age == "no answer") and age or age and "aged"
+		return ("%s|%s"):format(tostring(word), tostring((select(2, tool:Top().head(tool)))))
 	end
 	tool.chosen = "yours"
 	tool:Draw()
@@ -3616,9 +3620,10 @@ def main():
          "<words <words >figures >figures")
     want("too short for every day: the rest one line, their reads summed, none left out", o["scan_short"], "|".join(cut(9)))
     want("today's reads filling the panel: no EARLIER begun under them", o["scan_full"], "|".join(cut(5)))
-    want("the band at the house: its banner, the house's light on", o["band_house"], "nil Interface\\Icons\\INV_BannerPVP_01 true false")
-    want("the band at the mailbox: the read's age and the banner, the mailbox's light on", o["band_mail"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false true")
-    want("the band at neither: both lights off", o["band_neither"], "10 min ago Interface\\Icons\\INV_BannerPVP_01 false false")
+    want("the band at the house: no picture of the place's own, the house light its banner, on", o["band_house"], "nil nil Interface\\Icons\\INV_BannerPVP_01 true false")
+    want("the band at the goblins' house: the house light its coin", o["band_neutral"], "nil nil Interface\\Icons\\INV_Misc_Coin_02 true false")
+    want("the band at the mailbox: the read's age, the house light the faction's banner, off; the mailbox's on", o["band_mail"], "10 min ago nil Interface\\Icons\\INV_BannerPVP_01 false true")
+    want("the band at neither: both lights off", o["band_neither"], "10 min ago nil Interface\\Icons\\INV_BannerPVP_01 false false")
     want("Posts: the sold under their own label, what each pays, no cancel", o["yours_rows"],
          "BEATEN:Heavy Leather x10:180c:Cancel for 12c|:Heavy Leather x4:190c:Cancel for 12c|FIRST IN LINE:Stranglekelp x5:40c:Cancel for 12c|SOLD:Heavy Leather x2:950c:nil")
     want("Sell's headings on screen", o["sell_labels_shown"], "TO POST,HELD BACK")
@@ -3710,11 +3715,11 @@ def main():
     want("held its time, the release cancels", o["cancel_held"], "cancel 7")
     want("one cancel a hold", o["cancel_once"], 1)
     want("Posts: the page opens with its first row's item asked", bool(o["posts_entered"]), True)
-    want("Posts at the house: the lit listing's exact version asked; the last read with its age, the band reading",
-         o["posts_lit"], "4234:7|aged reading")
+    want("Posts at the house: the lit listing's exact version asked; its label says reading, the band nothing",
+         o["posts_lit"], "4234:7|reading|nil")
     want("Posts: no second look while one is out", o["posts_one_out"], "4234:7")
-    want("Posts: the answer replaces the read, nothing asked again", o["posts_answered"], "live live|1")
-    want("Posts: a look that read nothing said, not asked again by a draw; square asks", o["posts_failed"], "aged no answer|0|Refresh")
+    want("Posts: the answer replaces the read, nothing asked again", o["posts_answered"], "live|nil|1")
+    want("Posts: a look that read nothing said, not asked again by a draw; square asks", o["posts_failed"], "no answer|nil|0|Refresh")
     want("Posts: square asks the failed look again", o["posts_refresh"], "4234:7,2318,2318")
     want("Posts with the mouse: hover alone does not change which listing is inspected", o["posts_hover"], 0)
     want("Posts away: nothing asked", o["posts_away"], 0)

@@ -697,8 +697,12 @@ function WCMarketScan()
 	end)
 end
 
--- Auction house indicator in every tab's header band (Core's Style.HeadIndicator): lit while at a house
+-- Auction house indicator in every tab's header band (Core's Style.HeadIndicator): the house the
+-- pages are about by its banner (the house open, else the player's faction's; the goblins' its coin),
+-- lit while at a house
+local BANNER = { Horde = [[Interface\Icons\INV_BannerPVP_01]], Alliance = [[Interface\Icons\INV_BannerPVP_02]],
+	Neutral = [[Interface\Icons\INV_Misc_Coin_02]] }
 if WC.Style and WC.Style.HeadIndicator then
-	WC.Style.HeadIndicator({ key = "house", order = 1, icon = [[Interface\Icons\INV_Hammer_15]],
+	WC.Style.HeadIndicator({ key = "house", order = 1, icon = function() return BANNER[WC.Market.Open() or WC.Market.Home()] end,
 		state = function() return WC.Market.Open() ~= nil end })
 end

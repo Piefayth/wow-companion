@@ -22,9 +22,6 @@ local tool
 local MINE = WC.Style.GOLD -- the player's own auction on a ladder: gold, never a colour box
 -- the doors' pictures are all icon art (Style.IconKind: a set never mixes pictures and glyphs)
 local SELLING_ICON, COLLECT_ICON = [[Interface\Icons\INV_Misc_Coin_01]], [[Interface\Icons\INV_Letter_15]]
--- a house by its faction's banner, the band's (the word "Horde" was the band's longest)
-local HOUSE_ICON = { Horde = [[Interface\Icons\INV_BannerPVP_01]], Alliance = [[Interface\Icons\INV_BannerPVP_02]],
-	Neutral = [[Interface\Icons\INV_Misc_Coin_02]] }
 
 -- a link's version (Market.Version, the one definition: its bonus IDs, "" with none); nil with no link
 local function versionOf(link) return link and Mk().Version(link) or nil end
@@ -68,6 +65,12 @@ local function reason(id, asking, lines, bare, version, as, stock)
 		tool.chart:Plot(reads, asking, nil, 14 * 86400, time(), false)
 	end
 	local rungs, age, bidOnly = ladder(id, version, as)
+	-- the look of this very item under way, or come back with nothing: said where it is about, on
+	-- the ladder's label, never in the band
+	if as and open() then
+		if T().Looking(as) then age = "reading"
+		elseif T().LookFailed(as) and not T().Fresh(as) then age = "no answer" end
+	end
 	if not bare then lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" } end
 	-- six rungs where the panel has the lines for them and the facts under them (its label, yours,
 	-- up to six facts); in a lower panel the far rungs go first, never the facts
@@ -109,8 +112,8 @@ end
 -- The house's listings of the item the cursor reads (Sell's row, a listing of yours), asked by both
 -- pages here: at the house, its look aged past fresh (T.Fresh), and no look of ours out (one at a time:
 -- looks sent together lose answers, Trade.lua); one that read nothing this visit (T.LookFailed) only
--- when the player asks for Refresh. The page draws again as it is asked (Sell's row,
--- Posts' band say reading) and as it answers.
+-- when the player asks for Refresh. The page draws again as it is asked (its ON THE HOUSE label says
+-- reading) and as it answers.
 -- key: the exact version's item key, the look kept as T.As(key); nil, the item's.
 local function wantLook(id, key, as, again)
 	if not open() or T().Looking() or (not again and (T().Fresh(as) or T().LookFailed(as))) then return end
@@ -422,15 +425,7 @@ local function beaten(a)
 	end
 	return false
 end
--- The selected active listing's latest market read.
-local reading
-function yours.head()
-	if open() and reading then
-		if T().Looking(reading) then return gold(), "reading" end
-		if T().LookFailed(reading) and not T().Fresh(reading) then return gold(), "no answer" end
-	end
-	return gold(), open() and "live" or "as last read"
-end
+function yours.head() return gold() end
 function yours.verbs(t)
 	return { { label = "Refresh", disabled = not open() and "Not at the auction house" or nil,
 		run = function()
@@ -491,25 +486,18 @@ function yours.items()
 	return out
 end
 
-function yours.leave() reading = nil end
 function yours.panel(t, item)
-	local was = reading
-	reading = nil
 	if not (item and item.a) then
-		if was ~= reading then t:Later() end
 		return t:Lines(#t.items > 0 and { { text = "Select a listing." } } or {})
 	end
 	local a = item.a
 	if a.status == "sold" then
-		if was ~= reading then t:Later() end
 		local lines = { { text = "Sold", value = money(a.total) }, { text = "Cut", value = money(a.total - pays(a)) },
 			{ text = "Pays", value = money(pays(a)), kind = "title" } }
 		if a.left then lines[#lines + 1] = { text = "Left", value = span(a.left) } end
 		return t:Lines(lines)
 	end
 	local key, as = auctionLook(a)
-	reading = as
-	if was ~= reading then t:Later() end
 	wantLook(a.id, key, as)
 	local cost = open() and C_AuctionHouse.GetCancelCost(a.auction)
 	local lines = { { text = "Total", value = money(a.total or a.each * a.units) } }
@@ -605,7 +593,7 @@ local ERRAND_ICON = [[Interface\Icons\INV_Misc_Note_01]]
 local errands = { id = "errands", title = "Errands", empty = "None open",
 	icon = function() return ERRAND_ICON end }
 local function houseErrands() return WC.Errands and WC.Errands.AtHouse() or {} end
-function errands.head() return gold(), nil, HOUSE_ICON[house()] end
+function errands.head() return gold() end
 function errands.items()
 	local out = {}
 	for _, e in ipairs(houseErrands()) do
@@ -653,10 +641,10 @@ function counter.verbs()
 	end } }
 end
 function counter.head()
-	-- the house by its banner; away from it, the age of its newest read, whoever made it (that the
-	-- house is open is the band's light)
+	-- away from the house, the age of its newest read, whoever made it (which house, and that it is
+	-- open, is the band's house light: Market's banner)
 	local any = Mk().Latest(house())
-	return gold(), not open() and (any and ago(any.taken) or "never") or nil, HOUSE_ICON[house()]
+	return gold(), not open() and (any and ago(any.taken) or "never") or nil
 end
 -- a scan being read: how far along, in Market's stages (its listings, its gear's links, its records);
 -- asked and not answered yet, said so on an empty bar
