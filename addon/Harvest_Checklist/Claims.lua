@@ -24,6 +24,7 @@
 --                       corpses counted on the Forever beta), corpses (all its sources' corpses) }
 --   Cl.Object(id), Cl.Quest(id), Cl.QuestObjectives(id), Cl.Vendor(id), Cl.Trainer(id), Cl.Flight(id)
 --   Cl.Encounter(id), Cl.Roll(key), Cl.Instance(mapId)
+--   Cl.TurnIn(questId), Cl.CreaturePay(npcId), Cl.FactionRep(factionId)
 --   Cl.BossEncounters(npcId), Cl.EncounterRolls(encId), Cl.ItemRolls(itemId), Cl.HiddenQuest(questId)
 --   Cl.ItemName(id), Cl.ItemIds()   an item's name (WowCompanion_Items', through Sources); every item others' records name
 --   Cl.QuestsOn(map)    the quests whose log zone is on map (the pack's index, from the client's tables:
@@ -82,7 +83,7 @@ end
 local CLASS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worldboss", [4] = "rare", [5] = "trivial", [6] = "minus" }
 
 local cache = { npc = {}, object = {}, quest = {}, questObj = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {}, mob = {}, lootQuest = {},
-	encounter = {}, roll = {}, instance = {} }
+	encounter = {}, roll = {}, instance = {}, turnIn = {}, creaturePay = {}, factionRep = {} }
 local function cached(kind, id, parse, from, as)
 	local c = cache[as or kind][id]
 	if c ~= nil then return c or nil end
@@ -631,6 +632,91 @@ end
 function Cl.HiddenQuest(questId)
 	ensureHiddenIndex()
 	return hiddenQ[questId]
+end
+
+-- Quest turn-in payouts (EG Link's turn_ins quests/withLegacy) and cache reward factions:
+-- { obs = { { idx, legacy, side, race, level, xp, money, maxLevel, xpDisabled, diplomat, repFrom,
+--   sources, rep = { { faction, change, to, bonus } } } },
+--   rewards = { { faction, tier, override, amount } }, build }
+function Cl.TurnIn(questId)
+	return cached("turnIn", questId, function(f)
+		local obs, byIdx = {}, {}
+		local function obsOf(idx)
+			local o = byIdx[idx]
+			if not o then
+				o = { idx = idx, rep = {} }
+				byIdx[idx] = o
+				obs[#obs + 1] = o
+			end
+			return o
+		end
+		for r in (f[1] or ""):gmatch("[^;]+") do
+			local p = {}
+			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local idx = num(p[1] or "")
+			if idx then
+				local o = obsOf(idx)
+				o.legacy = p[2] == "1"
+				o.side = p[3] ~= "" and p[3] or nil
+				o.race = p[4] ~= "" and p[4] or nil
+				o.level = num(p[5] or "")
+				o.xp = num(p[6] or "")
+				o.money = num(p[7] or "")
+				o.maxLevel = p[8] == "1"
+				o.xpDisabled = p[9] == "1"
+				o.diplomat = num(p[10] or "")
+				o.repFrom = p[11] == "e" and "event" or p[11] == "c" and "comparison" or nil
+				o.sources = num(p[12] or "") or 0
+			end
+		end
+		for r in (f[2] or ""):gmatch("[^;]+") do
+			local p = {}
+			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local idx, fid = num(p[1] or ""), num(p[2] or "")
+			if idx and fid then
+				local o = obsOf(idx)
+				o.rep[#o.rep + 1] = { faction = fid, change = num(p[3] or ""), to = num(p[4] or ""), bonus = num(p[5] or "") }
+			end
+		end
+		local rewards = {}
+		for r in (f[3] or ""):gmatch("[^;]+") do
+			local p = {}
+			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local fid = num(p[1] or "")
+			if fid then
+				rewards[#rewards + 1] = { faction = fid, tier = num(p[2] or ""), override = num(p[3] or ""), amount = num(p[4] or "") }
+			end
+		end
+		return { obs = obs, rewards = rewards, build = num(f[4] or "") }
+	end)
+end
+
+-- Creature kill reputation and XP payouts (EG Link's creatures.rep and creatures.xp):
+-- { rep = { { race, diplomat, faction, change, count } }, xp = { { charLevel, mobLevel, xp, count } }, build, sources }
+function Cl.CreaturePay(npcId)
+	return cached("creaturePay", npcId, function(f)
+		local rep, xp = {}, {}
+		for r in (f[1] or ""):gmatch("[^;]+") do
+			local p = {}
+			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local fid, chg, cnt = num(p[3] or ""), num(p[4] or ""), num(p[5] or "")
+			if fid and chg and cnt then
+				rep[#rep + 1] = { race = p[1] ~= "" and p[1] or nil, diplomat = num(p[2] or ""),
+					faction = fid, change = chg, count = cnt }
+			end
+		end
+		for cl, ml, xv, cnt in (f[2] or ""):gmatch("(%d+),(%d+),(%d+),(%d+)") do
+			xp[#xp + 1] = { charLevel = tonumber(cl), mobLevel = tonumber(ml), xp = tonumber(xv), count = tonumber(cnt) }
+		end
+		return { rep = rep, xp = xp, build = num(f[3] or ""), sources = num(f[4] or "") }
+	end)
+end
+
+-- Reverse index of quests and creatures paying reputation to factionId: { quests = { questId }, creatures = { npcId } }
+function Cl.FactionRep(factionId)
+	return cached("factionRep", factionId, function(f)
+		return { quests = ids(f[1]), creatures = ids(f[2]) }
+	end)
 end
 
 function Cl.Ids(kind)

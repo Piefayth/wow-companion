@@ -613,6 +613,7 @@ return function(a, b, path) local out = {} diff(a, b, path, out) return out end
 PARSER = {
     "eglink:npc": "Npc", "eglink:object": "Object", "eglink:quest": "Quest", "eglink:questObj": "QuestObjectives",
     "eglink:encounter": "Encounter", "eglink:roll": "Roll", "eglink:instance": "Instance",
+    "eglink:turnIn": "TurnIn", "eglink:creaturePay": "CreaturePay", "eglink:factionRep": "FactionRep",
     "eglink:vendor": "Vendor",
     "eglink:trainer": "Trainer", "eglink:loot": "Loot", "eglink:route": "Routes", "eglink:item": "Item",
     "eglink:flight": "Flight", "eglink:lootOf": "LootOf", "eglink:builds": "Source", "eglink:zoneQuests": "QuestsOn",
@@ -622,6 +623,7 @@ PARSER = {
 }
 # the Claims functions a consumer calls, each answer a proxy
 ANSWERS = ["Npc", "Object", "Quest", "QuestObjectives", "Encounter", "Roll", "Instance",
+           "TurnIn", "CreaturePay", "FactionRep",
            "Vendor", "Trainer", "Loot", "Drops", "Item", "Routes", "Master", "Flight", "LootOf",
            "Source", "DropSource", "CREDITS", "QuestsOn", "ItemName", "ItemIds", "LootQuests"]
 
@@ -877,8 +879,12 @@ def things(table, id, Cl):
         out.append("npc:%s" % id)
     elif name in ("object", "quest", "item", "encounter", "instance"):
         out.append("%s:%s" % (name, id))
-    elif name == "questObj":
+    elif name in ("questObj", "turnIn"):
         out.append("quest:%s" % id)
+    elif name == "creaturePay":
+        out.append("npc:%s" % id)
+    elif name == "factionRep":
+        out.append("faction:%s" % id)
     elif name == "roll":
         m = re.match(r"encounter:(\d+)\|", str(id))
         if m:

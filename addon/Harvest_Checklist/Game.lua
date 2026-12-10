@@ -268,6 +268,16 @@ function R.FactionName(id)
 	local data = tab((ask(C_Reputation and C_Reputation.GetFactionDataByID, id)))
 	return data and str(data.name)
 end
+-- this character's live standing with faction id (C_Reputation.GetFactionDataByID):
+-- { name, reaction, standing, min, max } or nil when unknown or hidden
+function R.FactionStanding(id)
+	local data = tab((ask(C_Reputation and C_Reputation.GetFactionDataByID, id)))
+	if not data then return nil end
+	local reaction, standing = num(data.reaction), num(data.currentStanding)
+	if not (reaction or standing) then return nil end
+	return { name = str(data.name), reaction = reaction, standing = standing,
+		min = num(data.currentReactionThreshold), max = num(data.nextReactionThreshold) }
+end
 -- a slash command's word as the game's client names it (SLASH_TARGET_EXACT1: "/targetexact"), nil when
 -- unknown
 function R.SlashWord(name) return str(_G["SLASH_" .. name .. "1"]) end

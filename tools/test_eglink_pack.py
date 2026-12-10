@@ -45,6 +45,12 @@ GAME = {
     "Map": [{"ID": "230", "MapName_lang": "Blackrock Depths"}],
     "SkillLine": [], "SkillLineAbility": [],
     "QuestXP": [{"ID": "10", **{"Difficulty_%d" % i: str(100 * (i + 1)) for i in range(10)}}],
+    "QuestFactionReward": [
+        {"ID": "1", "Difficulty_0": "0", "Difficulty_1": "10", "Difficulty_2": "25", "Difficulty_3": "50",
+         "Difficulty_4": "75", "Difficulty_5": "100", "Difficulty_6": "150", "Difficulty_7": "200", "Difficulty_8": "1", "Difficulty_9": "5"},
+        {"ID": "2", "Difficulty_0": "0", "Difficulty_1": "-50", "Difficulty_2": "-125", "Difficulty_3": "-250",
+         "Difficulty_4": "-375", "Difficulty_5": "-500", "Difficulty_6": "-750", "Difficulty_7": "-1000", "Difficulty_8": "-1", "Difficulty_9": "-5"},
+    ],
 }
 
 
@@ -219,6 +225,48 @@ def main():
     inst230 = dict(recs["instance"]).get(230, "").split("\t")
     if inst230 != ["Blackrock Depths", "236;237", "4001,3", "3802,2", "1", "2"]:
         problems.append("instance[230] = %r" % inst230)
+    # Gap #8: turn_ins (quests/withLegacy, race, level, standing/result, Diplomat, XP settings, faction, change,
+    # bonus, repFrom), creatures.rep/xp, cache reward factions, and factionRep index
+    gap8_ds = {
+        "quests.enUS": {"quests": {"8467": {
+            "title": "Feathers for Nafien", "level": 55,
+            "rewards": {"reputation": [{"factionId": 576, "tier": 3}, {"factionId": 87, "tier": -5},
+                                       {"factionId": 529, "tier": 0, "override": 7500}]},
+        }}},
+        "turn_ins": {
+            "quests": {"8467": [{"faction": "Horde", "level": 55, "race": "Scourge", "xp": 566, "money": 0,
+                                 "repFrom": "event", "sources": 2,
+                                 "rep": [{"factionId": 576, "change": 50, "to": -2785, "bonus": 5}]}]},
+            "withLegacy": {"8467": [{"faction": "Horde", "level": 60, "race": "Skyborne", "xp": 0, "money": 1200,
+                                     "maxLevel": True, "xpDisabled": True, "diplomat": 5, "repFrom": "comparison", "sources": 1,
+                                     "rep": [{"factionId": 576, "change": 55, "to": -2730}]}]},
+        },
+        "creatures": {"creatures": {"3381": {
+            "name": "Southsea Brigand", "sources": 3,
+            "rep": {"Scourge": {"470": {"5": 12}}, "Skyborne|diplomat:5": {"470": {"6": 4}}},
+            "xp": {"22:20": {"119": 2}},
+        }}},
+    }
+    eglink_pack.eglink.dataset = lambda build, name: gap8_ds.get(name)
+    pack = eglink_pack.Pack()
+    pack.add("1.60.1.1")
+    recs = pack.records()
+    ti8467 = dict(recs["turnIn"]).get(8467, "").split("\t")
+    want_ti = [
+        "1,0,H,Scourge,55,566,0,,,,e,2;2,1,H,Skyborne,60,0,1200,1,1,5,c,1",
+        "1,576,50,-2785,5;2,576,55,-2730,",
+        "576,3,,50;87,-5,,-500;529,0,7500,75",
+        "1",
+    ]
+    if ti8467 != want_ti:
+        problems.append("turnIn[8467] = %r, want %r" % (ti8467, want_ti))
+    cp3381 = dict(recs["creaturePay"]).get(3381, "").split("\t")
+    if cp3381 != ["Scourge,,470,5,12;Skyborne,5,470,6,4", "22,20,119,2", "1", "3"]:
+        problems.append("creaturePay[3381] = %r" % cp3381)
+    fr576 = dict(recs["factionRep"]).get(576)
+    fr470 = dict(recs["factionRep"]).get(470)
+    if fr576 != "8467\t" or fr470 != "\t3381":
+        problems.append("factionRep 576=%r 470=%r" % (fr576, fr470))
     for p in problems:
         print("FAIL", ascii(p))
     print("eglink pack: %d problems" % len(problems))

@@ -2552,6 +2552,26 @@ function M.sections(e)
 			end
 		end
 		section("Boss encounters" .. M.EG, nil, encRows)
+		local cp = C.Claims.CreaturePay(e.npc)
+		if cp then
+			local repRows = {}
+			for i, r in ipairs(cp.rep) do
+				local fname = R.FactionName(r.faction) or ("Faction " .. r.faction)
+				local sign = r.change >= 0 and "+" or ""
+				local cond = join({ r.race, r.diplomat and ("Diplomat " .. r.diplomat) or nil, plural(r.count, "kill", "kills") }, ", ")
+				repRows[#repRows + 1] = { key = "crep:" .. i .. ":" .. r.faction, name = fname,
+					right = ("%s%d rep  %s"):format(sign, r.change, cond), atlas = "poi-town",
+					go = P.thing("faction:" .. r.faction) }
+			end
+			section("Reputation on kill" .. M.EG, nil, repRows)
+			local xpRows = {}
+			for i, x in ipairs(cp.xp) do
+				xpRows[#xpRows + 1] = { key = "cxp:" .. i,
+					name = ("Level %d vs level %d"):format(x.charLevel, x.mobLevel),
+					right = ("%d XP (%s)"):format(x.xp, plural(x.count, "kill", "kills")) }
+			end
+			section("XP on kill" .. M.EG, nil, xpRows)
+		end
 	end
 	rows = {}
 	for _, g in ipairs(gapsOf(e)) do rows[#rows + 1] = { key = "gap:" .. g.words, name = g.words, right = "?", aimHere = true } end
@@ -3006,6 +3026,8 @@ function M.thingHowSections(e)
 		end
 	end
 	if c and c.build then say("record", ("Other players recorded it (%s)."):format(egWords(c.build, c.sources))) end
+	local cp = e.npc and CL.CreaturePay(e.npc)
+	if cp then say("pay", ("Kill reputation and XP come from %s."):format(egWords(cp.build, cp.sources, "creatures"))) end
 	local out = { { label = "Records", right = "", rows = rows } }
 	for _, s in ipairs(M.lootCountSections(e)) do out[#out + 1] = s end
 	out[#out + 1] = { label = "Credits", right = "", rows = { { key = "nhow:credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" } } }
@@ -3319,7 +3341,7 @@ function M.questSections(q)
 			out[#out + 1] = s2
 		end
 	end
-	local ORDER = { Quest = 1, ["Given by"] = 2, ["Handed in at"] = 3, Gives = 4, Asks = 5, Actions = 6, ["For it"] = 7, Where = 8 }
+	local ORDER = { Quest = 1, ["Given by"] = 2, ["Handed in at"] = 3, Gives = 4, ["Turn-in payouts"] = 5, Asks = 6, Actions = 7, ["For it"] = 8, Where = 9 }
 	for i, s2 in ipairs(out) do s2.at = i end
 	table.sort(out, function(a, b)
 		local x, y = ORDER[a.label] or 8, ORDER[b.label] or 8
@@ -3355,6 +3377,13 @@ function M.questHowSections(q)
 		if qs and (kindN > 0 or qo.startItem or #(qo.itemDrops or {}) > 0) then
 			rows[#rows + 1] = { key = "qhow:obj", note = ("Objective and item-use records come from %s."):format(egWords(qo.build, src > 0 and src or nil, "objectives")) }
 		end
+	end
+	local ti = C.Claims.TurnIn(q)
+	if ti and (#ti.obs > 0 or #ti.rewards > 0) then
+		local src = 0
+		for _, o in ipairs(ti.obs) do src = math.max(src, o.sources or 0) end
+		rows[#rows + 1] = { key = "qhow:turnin", note = ("Turn-in payout and faction reward records come from %s."):format(
+			egWords(ti.build, src > 0 and src or nil, "turn_ins")) }
 	end
 	return { { label = "Records", right = "", rows = rows },
 		{ label = "Credits", right = "", rows = { { key = "qhow:credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" } } } }
@@ -3697,11 +3726,82 @@ local function claimQuestObjectiveRows(q, c, qo, questRows, askRows, out)
 	if #actionRows > 0 then out[#out + 1] = { label = "Actions", right = tostring(#actionRows), rows = actionRows } end
 	if #whereRows > 0 then out[#out + 1] = { label = "Where", right = tostring(#whereRows), rows = whereRows } end
 end
+-- This character's standing with factionId (live C_Reputation, else Harvest/Character.lua's latest
+-- recorded standing), formatted as words ("Friendly 3500"); nil when unknown.
+function M.standingWords(factionId)
+	local live = R.FactionStanding(factionId)
+	if live then
+		local label = live.reaction and R.StandingName(live.reaction) or nil
+		return join({ label, live.standing and tostring(live.standing) or nil }, " ")
+	end
+	local rec = bs.book.reps and bs.book.reps[me()] and bs.book.reps[me()][factionId]
+	if rec then
+		local label = rec.reaction and R.StandingName(rec.reaction) or nil
+		return join({ label, rec.standing and tostring(rec.standing) or nil }, " ")
+	end
+	return nil
+end
+
+local function claimQuestTurnInRows(ti, out)
+	if not ti then return end
+	if #ti.rewards > 0 then
+		local gives
+		for _, s in ipairs(out) do if s.label == "Gives" then gives = s break end end
+		if not gives then
+			gives = { label = "Gives", right = "", rows = {} }
+			out[#out + 1] = gives
+		end
+		for i, r in ipairs(ti.rewards) do
+			local fname = R.FactionName(r.faction) or ("Faction " .. r.faction)
+			local val = r.amount and ("%s%d rep"):format(r.amount >= 0 and "+" or "", r.amount)
+				or (r.tier and ("tier %d"):format(r.tier)) or "reputation"
+			local note = r.override and ("override %d"):format(r.override) or (r.tier and ("tier %d"):format(r.tier)) or nil
+			local st = M.standingWords(r.faction)
+			gives.rows[#gives.rows + 1] = { key = "cq:rewrep:" .. i .. ":" .. r.faction, name = fname,
+				right = join({ val, note and ("(%s)"):format(note) or nil, st and ("now " .. st) or nil }, "  "),
+				atlas = "poi-town", go = P.thing("faction:" .. r.faction) }
+		end
+	end
+	if #ti.obs > 0 then
+		local prows = {}
+		for _, o in ipairs(ti.obs) do
+			local cond = join({
+				o.level and ("lvl " .. o.level) or nil,
+				o.race,
+				M.SIDE[o.side or ""],
+				o.legacy and "Legacy" or nil,
+				o.diplomat and ("Diplomat " .. o.diplomat) or nil,
+				o.maxLevel and "max level" or nil,
+				o.xpDisabled and "XP off" or nil,
+			}, ", ")
+			local pay = join({
+				o.xp and o.xp > 0 and ("%d XP"):format(o.xp) or nil,
+				o.money and o.money > 0 and money(o.money) or nil,
+				o.repFrom and ("rep via " .. o.repFrom) or nil,
+				o.sources and o.sources > 0 and ("%d+ players"):format(o.sources) or nil,
+			}, "  ")
+			prows[#prows + 1] = { key = "cq:ti:" .. o.idx, name = cond ~= "" and cond or "Turn-in", right = pay }
+			for ri, r in ipairs(o.rep) do
+				local fname = R.FactionName(r.faction) or ("Faction " .. r.faction)
+				local rwords = join({
+					r.change and ("%s%d rep"):format(r.change >= 0 and "+" or "", r.change) or nil,
+					r.bonus and ("+%d bonus"):format(r.bonus) or nil,
+					r.to and ("to %d"):format(r.to) or nil,
+				}, ", ")
+				prows[#prows + 1] = { key = "cq:tirep:" .. o.idx .. ":" .. ri .. ":" .. r.faction,
+					name = "  " .. fname, right = rwords, atlas = "poi-town", go = P.thing("faction:" .. r.faction) }
+			end
+		end
+		out[#out + 1] = { label = "Turn-in payouts", right = tostring(#ti.obs), rows = prows }
+	end
+end
+
 function M.claimQuestSections(q, gives, takes)
 	local out = {}
 	local c = C.Claims.Quest(q)
 	local qo = C.Claims.QuestObjectives(q)
-	if not (c or qo) then return out end
+	local ti = C.Claims.TurnIn(q)
+	if not (c or qo or ti) then return out end
 	local questRows = {}
 	if c then
 		if c.level then questRows[#questRows + 1] = { key = "cq:level", name = "Level", right = c.minLevel and c.minLevel ~= c.level and ("%d, taken from %d"):format(c.level, c.minLevel) or tostring(c.level) } end
@@ -3784,6 +3884,7 @@ function M.claimQuestSections(q, gives, takes)
 		addHidden(hq.offers, "Given by", "offered inside")
 		addHidden(hq.takes, "Handed in at", "turned in inside")
 	end
+	claimQuestTurnInRows(ti, out)
 	return out
 end
 
@@ -3958,6 +4059,67 @@ function M.encounterSections(encId)
 	return out
 end
 
+-- A faction's page (faction:<id>): this character's live and Harvest-recorded standing, quests
+-- paying reputation (measured turn-ins and cache rewards), and creatures paying reputation on kill.
+function M.factionSections(factionId)
+	local out = {}
+	local srows = {}
+	local live = R.FactionStanding(factionId)
+	if live then
+		local label = live.reaction and R.StandingName(live.reaction) or "Standing"
+		local range = live.min and live.max and (" (%d / %d)"):format((live.standing or 0) - live.min, live.max - live.min) or ""
+		srows[#srows + 1] = { key = "fac:live", name = "Live standing",
+			right = ("%s %s%s"):format(label, live.standing and tostring(live.standing) or "", range) }
+	end
+	local mine = bs.book.reps and bs.book.reps[me()] and bs.book.reps[me()][factionId]
+	if mine then
+		local label = mine.reaction and R.StandingName(mine.reaction) or "Standing"
+		srows[#srows + 1] = { key = "fac:mine", name = "Recorded standing",
+			right = join({ label, mine.standing and tostring(mine.standing) or nil, mine.t and dayWords(mine.t) or nil }, "  ") }
+	end
+	if #srows > 0 then out[#out + 1] = { label = "Your standing", right = "", rows = srows } end
+	local fr = C.Claims.FactionRep(factionId)
+	if fr then
+		if #fr.quests > 0 then
+			local qrows = {}
+			for _, qid in ipairs(fr.quests) do
+				local ti = C.Claims.TurnIn(qid)
+				local obsVal, listVal
+				for _, o in ipairs(ti and ti.obs or {}) do
+					for _, r in ipairs(o.rep) do
+						if r.faction == factionId and r.change then obsVal = r.change break end
+					end
+					if obsVal then break end
+				end
+				for _, r in ipairs(ti and ti.rewards or {}) do
+					if r.faction == factionId and r.amount then listVal = r.amount break end
+				end
+				local right = obsVal and ("%s%d rep (observed)"):format(obsVal >= 0 and "+" or "", obsVal)
+					or listVal and ("%s%d rep (listed)"):format(listVal >= 0 and "+" or "", listVal) or ""
+				qrows[#qrows + 1] = { key = "fac:q:" .. qid, name = questName(qid), right = right,
+					atlas = ART.quest, link = { quest = qid }, go = P.thing("quest:" .. qid) }
+			end
+			out[#out + 1] = { label = "Quests" .. M.EG, right = tostring(#qrows), rows = qrows }
+		end
+		if #fr.creatures > 0 then
+			local crows = {}
+			for _, nid in ipairs(fr.creatures) do
+				local cp = C.Claims.CreaturePay(nid)
+				local chg
+				for _, r in ipairs(cp and cp.rep or {}) do
+					if r.faction == factionId then chg = r.change break end
+				end
+				local right = chg and ("%s%d rep"):format(chg >= 0 and "+" or "", chg) or ""
+				local row = M.claimThingRow({ npc = nid }, right)
+				row.key = "fac:npc:" .. nid
+				crows[#crows + 1] = row
+			end
+			out[#out + 1] = { label = "Creatures" .. M.EG, right = tostring(#crows), rows = crows }
+		end
+	end
+	return out
+end
+
 -- a thing's key -> its entry (an NPC's or object's), item ID or quest ID
 function M.thingOf(key)
 	local side, id = key:match("^(%a+):(%d+)$")
@@ -3978,6 +4140,7 @@ function M.thingName(key)
 		local enc = C.Claims.Encounter(id)
 		return (enc and enc.name) or (C.Encounters or {})[id] or ("Encounter " .. id)
 	end
+	if side == "faction" then return R.FactionName(id) or ("Faction " .. id) end
 	if side == "recipe" then return C.Recipes[id][1] end
 	if side == "credits" then return "Credits" end
 	if side == "questknown" then return ("%s: how we know"):format(questTitle(id) or "A quest") end
@@ -3999,6 +4162,7 @@ function M.sectionsOf(key)
 	if side == "quest" then return M.questSections(id) end
 	if side == "instance" then return M.instanceSections(id) end
 	if side == "encounter" then return M.encounterSections(id) end
+	if side == "faction" then return M.factionSections(id) end
 	if side == "recipe" then return M.recipeSections(id) end
 	if side == "credits" then return M.creditSections() end
 	if side == "questknown" then return M.questHowSections(id) end

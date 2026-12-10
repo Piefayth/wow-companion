@@ -21,3 +21,6 @@ Data_lootQuest1.lua
 Data_encounter1.lua
 Data_roll1.lua
 Data_instance1.lua
+Data_turnIn1.lua
+Data_creaturePay1.lua
+Data_factionRep1.lua
