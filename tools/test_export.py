@@ -156,6 +156,28 @@ def main():
     for name in sorted(named - set(names)):
         fails.append(f'agent/*.md names WowCompanion_ExportText("{name}"), which is no section')
 
+    # equipped variant links (enchants/suffixes/bonus IDs) are preserved, bare links stay compact
+    lua.execute(r'''
+    GetInventoryItemLink = function(_, slot)
+        if slot == 3 then return "|cff0070dd|Hitem:252534:0:0:0:0:0:0:0:60:0:0:0:0|h[Prowler's Leather Shoulders]|h|r" end
+        if slot == 12 then return "|cff1eff00|Hitem:11973:0:0:0:0:0:-18:12345:60:0:0:0:0|h[Hematite Link of the Tiger]|h|r" end
+    end
+    GetInventoryItemDurability = function() return nil, nil end
+    C_Item.GetItemInfo = function(link)
+        if type(link) == "string" and link:find("11973", 1, true) then return "Hematite Link of the Tiger", link, 2, 43 end
+        if type(link) == "string" and link:find("252534", 1, true) then return "Prowler's Leather Shoulders", link, 3, 47 end
+        return "item" .. tostring(link)
+    end
+    C_Item.GetItemInfoInstant = function(link)
+        return tonumber(tostring(link):match("item:(%d+)") or link)
+    end
+    ''')
+    eq = lua.eval('WowCompanion_ExportText("equipped")')
+    if "link item:11973:0:0:0:0:0:-18:12345:60:0:0:0:0" not in eq:
+        fails.append(f"variant equipped link not preserved in equipped export:\n{eq}")
+    if "252534) ilvl 47, link" in eq:
+        fails.append(f"bare equipped item with no enchant/suffix should not emit redundant link:\n{eq}")
+
     for f in fails:
         print("FAIL", f)
     print(f"export: {len(names)} sections, {len(fails)} failed")

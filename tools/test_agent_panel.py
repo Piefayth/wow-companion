@@ -69,6 +69,8 @@ WC.ItemName = function(id)
 	local names = { [8170] = "Rugged Leather", [14047] = "Runecloth", [3730] = "Big Bear Meat" }
 	return names[id] or ("Item " .. tostring(id))
 end
+WC.Item = function(id) return ({ [8170] = "Rugged Leather", [14047] = "Runecloth", [3730] = "Big Bear Meat" })[id] end
+WC.ITEM_WAIT, EMPTY = "...", "Empty"
 WC.HasAtlas = function() return true end
 WC.FadeStacked = function(t) return t end
 WC.Send = function(msg, ...)
@@ -169,11 +171,12 @@ local CAPS = {
 	},
 	market = {
 		house = function() return "Horde" end,
-		scanAge = function() return 900 end,
+		scanAge = function() return NOW - 900 end,
 		item = function(id)
 			if id == 8170 then
 				return { house = "Horde", taken = NOW - 900, floor = 1464, normal = 1653, sold = 1695,
-					listed = 7368, auctions = 214, perDay = 20859.6,
+					listed = 7368, auctions = 214, perDay = 20859.6, gone = 41719, days = 2,
+					seen = 5, weekdays = { 0, 3, 0, 0, 0, 0, 2 },
 					ladder = { { each = 1464, count = 184 }, { each = 1497, count = 19 } } }
 			end
 			if id == 14047 then
@@ -181,11 +184,18 @@ local CAPS = {
 			end
 			return nil
 		end,
+		lines = function(id, house) return { { text = ("Market block for %d at %s"):format(id, tostring(house)) } } end,
 		history = function()
 			return { { t = NOW - 86400, low = 1500, gone = 40 }, { t = NOW - 3600, low = 1464, gone = 60 } }
 		end,
 	},
 	compendium = {
+		map = function(kind, id, map)
+			local info = WC.Use("compendium").thing(kind, id)
+			for _, spot in ipairs(info and info.spots or {}) do
+				if spot.map == map then return { name = info.name, place = spot, marks = { { x = spot.x, y = spot.y } } } end
+			end
+		end,
 		zoneName = function(m) return m == 1451 and "Silithus" or ("Zone " .. tostring(m)) end,
 		zone = function(m) return { name = "Silithus", known = 120, seen = 45, walked = 0.62 } end,
 		thing = function(kind, id)
@@ -197,6 +207,22 @@ local CAPS = {
 			if kind == "npc" and id == 15170 then
 				return { kind = "npc", id = 15170, name = "Rutgar Glyphshaper", word = "NPC",
 					spots = { { map = 1451, x = 51.2, y = 38.9, zone = "Silithus" } } }
+			end
+			if kind == "npc" and id == 9033 then
+				return { kind = "npc", id = 9033, name = "General Angerforge", word = "Creature", atlas = "vignettekill",
+					unseen = true, kills = 0, corpses = 0, spots = {},
+					claimed = { kills = 4, windows = 4, place = "Blackrock Depths" } }
+			end
+			if kind == "npc" and id == 9019 then
+				return { kind = "npc", id = 9019, name = "Emperor Dagran Thaurissan", word = "Creature", atlas = "vignettekill",
+					unseen = true, kills = 0, corpses = 0, spots = {},
+					claimed = { kills = 2, windows = 2, place = "Blackrock Depths" } }
+			end
+			if kind == "npc" and id == 99999 then
+				return { kind = "npc", id = 99999, name = "Unseen Target", word = "Creature", spots = {} }
+			end
+			if kind == "encounter" and id == 236 then
+				return { kind = "encounter", id = 236, name = "General Angerforge", kills = 4, place = "Blackrock Depths" }
 			end
 			if kind == "quest" and id == 9002 then
 				return { kind = "quest", id = 9002, name = "Glyphs of Silithus",
@@ -226,6 +252,7 @@ WC.Conversations = {
 	Label = function(s) return s == "" and "Main" or "Addons" end,
 	Wire = function(s) return s == "" and "main" or s end,
 }
+WC.Sandbox = { Record = function(label, detail) LAST_RECORD = { label, detail } end }
 WC.Link = {
 	Handle = function(kind, fn) LINK_HANDLERS[kind] = fn end,
 	Run = function(step)
@@ -425,6 +452,38 @@ assert(WC.Pages.FromPlace({ kind = "chart", item = 8170 }) == "chart:8170")
 
 -- Window build calls WC.Panel.PlaceRoom(WINDOW) before drawing
 WC.Panel.PlaceRoom(WINDOW)
+do
+	WRAPS = true
+	-- a long label and a wrapped value (a live value's words) lay without overlap at any width
+	local rows = {
+		{ text = "Recorded loot windows", value = "4/9 = 44.4% (18.9%-73.3%); 2 unlinked empty windows" },
+		{ text = "EG Link", value = "First\nSecond\nThird" }, { text = "End", value = "0" },
+	}
+	local view = WC.Lines(WINDOW)
+	local function drawn(text)
+		for _, r in ipairs(REGIONS) do
+			if r.parent == WINDOW and r.shown and r.text == text then return r end
+		end
+		error(text)
+	end
+	for _, width in ipairs({ 200, 900, 200 }) do
+		local bottom = view:Lay(rows, width, 0)
+		local label, value = drawn(rows[1].text), drawn(rows[1].value)
+		local second, last = drawn(rows[2].value), drawn(rows[3].value)
+		local y = value.points[1][5]
+		if width == 200 then
+			assert(value.points[1][1] == "TOPLEFT" and y <= -label:GetStringHeight())
+			assert(value:GetWidth() == width and value:GetStringHeight() > 12)
+		else
+			assert(value.points[1][1] == "TOPRIGHT" and y == 0)
+		end
+		assert(second.points[1][5] <= y - value:GetStringHeight())
+		assert(last.points[1][5] <= second.points[1][5] - second:GetStringHeight())
+		assert(bottom <= last.points[1][5] - last:GetStringHeight())
+	end
+	view:Hide()
+	WRAPS = false
+end
 DRAWING = true
 assert(not pcall(CreateFrame, "Frame", nil, WINDOW), "stand-in must reject parented frames while drawing")
 
@@ -435,6 +494,27 @@ assert(not WC.Panel.Entered(), "panel should rest at Chat level until Cross")
 assert(WC.Panel.Title() == "Rugged Leather", "resolved title should be Rugged Leather, got " .. tostring(WC.Panel.Title()))
 
 local K = WC.Kept("Agent/Panel")
+WC.Link.Run({ kind = "panel", issues = { "steps[1].panel.sections[2].kind: required" } })
+assert(WC.Panel.Title() == "Rugged Leather" and LAST_RECORD[2]:find("sections[2]", 1, true))
+assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11", "bag_count excludes equipped copy in slot 16")
+assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "Not recorded")
+WC.Alts = {
+	List = function() return { { name = "A", me = true, bankAt = NOW - 3600, mailAt = NOW - 120 }, { name = "B", seen = NOW } } end,
+	Count = function() return 13, { { name = "A", bank = 7, mail = 6 } } end,
+}
+WowCompanionAltsDB = { chars = { A = { transit = { { items = { [8170] = 4 }, at = NOW - 30, from = "B" } } }, B = {} } }
+local inventory = WC.LiveValue.Inventory(8170)
+assert(inventory[1].bags == 11 and inventory[1].bank == 7 and inventory[1].inbox == 2)
+assert(inventory[1].parcels[1].quantity == 4 and inventory[1].parcels[1].at == NOW - 30)
+assert(inventory[2].bags == 0 and inventory[2].bank == nil and inventory[2].inbox == nil)
+assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170, need = 10 }).value == "7 / 10 · " .. WC.Style.Ago(NOW - 3600))
+local held = WC.PanelBuild.Build({ sections = { { kind = "inventory", item = 8170 } } }).lines
+assert(#held == 1 and held[1].value == "A bags 11, A bank 7 · " .. WC.Style.Ago(NOW - 3600) .. ", A inbox 2 · " .. WC.Style.Ago(NOW - 120)
+	.. ", A mail from B 4 · " .. WC.Style.Ago(NOW - 30) .. " · never read: B bank, B inbox", "one line, nonzero places only, unread named: " .. held[1].value)
+WC.Alts, WowCompanionAltsDB = nil, nil
+assert(WC.LiveValue.Held(8170).worn == 1)
+assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11")
+assert(WC.LiveValue.HeldItems({8170})[8170].bank == 13)
 assert(not K.ui.head:IsShown(), "header trail stays hidden while resting at Chat level")
 for _, row in ipairs(K.list.rows or {}) do
 	assert(not row.chosen, "one cursor rule: no panel row lit while resting at Chat level")
@@ -534,19 +614,28 @@ end
 assert(foundItemLink, "errand detail must link onward to its subject item:8170")
 
 -- 3. Browsable options (replacing choices): compare + list with inline `page` sub-page + map + plan + live + facts
+WC.Link.Run({ kind = "panel", sections = {
+	{ kind = "compare", items = { "item:8170" }, metrics = { "bags", "level", "ilvl" } },
+	{ kind = "compare", items = { "equip:17" } },
+} })
+local cells = K.built.tableLines[1][2].cells
+assert(cells[1] == "11" and cells[2] == "0" and cells[3] == "50")
+local emptyHand
+for _, l in ipairs(K.built.lines) do if l.tips then emptyHand = l end end
+assert(emptyHand and emptyHand.tips[1].kind == EMPTY and #K.built.items == 1, "an empty worn slot is the slot's own empty tooltip, no door")
 WC.Link.Run({
 	kind = "panel",
 	title = "Farming Options",
 	views = {
 		{ label = "Compare", sections = {
-			{ type = "compare", label = "COMPARE", items = { "item:8170", "item:14047" }, metrics = { "price", "vendor", "bags" } },
-			{ type = "list", label = "OPTIONS", entries = {
+			{ kind = "compare", label = "COMPARE", items = { "item:8170", "item:14047" }, metrics = { "price", "vendor", "bags" } },
+			{ kind = "list", label = "OPTIONS", entries = {
 				{ label = "Silithus loop", detail = "Scorpids + sandworms", page = {
 					title = "Silithus loop",
 					sections = {
-						{ type = "map", map = 1451, route = true, marks = { { to = "npc:15170" }, { x = 53.3, y = 31.3, label = "Scorpids" } },
+						{ kind = "map", map = 1451, route = true, marks = { { to = "npc:15170" }, { x = 53.3, y = 31.3, label = "Scorpids" } },
 							areas = { { x0 = 48, y0 = 26, x1 = 58, y1 = 36, tone = "area" } } },
-						{ type = "facts", label = "NOTES", rows = { { key = "Route", value = "North", tone = "gold" } } },
+						{ kind = "facts", label = "NOTES", rows = { { kind = "count", label = "Stops", n = 3 } } },
 					},
 				} },
 				{ to = "plan:Silithus" },
@@ -554,13 +643,13 @@ WC.Link.Run({
 		} },
 		{ label = "Prices", to = "chart:8170" },
 		{ label = "Prep", sections = {
-			{ type = "plan", label = "PREP", steps = {
+			{ kind = "plan", label = "PREP", steps = {
 				{ to = "quest:9002" },
 				{ to = "item:8170", need = 20 },
 				{ to = "recipe:2018" },
 				{ to = "errand:7" },
 			} },
-			{ type = "live", label = "LIVE", values = {
+			{ kind = "live", label = "LIVE", values = {
 				{ kind = "bag_count", id = 8170, need = 20 },
 				{ kind = "gold" },
 				{ kind = "zone" },
@@ -587,12 +676,18 @@ assert(K.built.viewKey == 2 and K.ui.chart:IsShown(), "view with `to = chart:817
 pad.move(1, 0)
 assert(K.built.viewKey == 3 and K.built.hasLive == true)
 
+-- a price is never alone: its house, its floor's depth and when it was read
+local priced = WC.LiveValue.Read({ kind = "price", id = 8170, house = "Horde" })
+assert(priced.label == "Rugged Leather" and priced.value == WC.Style.Money(1464) .. " · " .. WC.Style.Count(7368) .. " listed · Horde " .. WC.Style.Ago(NOW - 900), priced.value)
+local chartPage = WC.PanelBuild.Build({ sections = { { kind = "chart", item = 8170, house = "Horde" } } })
+assert(chartPage.lines[1].text == "Market block for 8170 at Horde", "the chart shows the market capability's own block")
+
 -- 4. Local Actions (protected tap vs hold macro, guide, pin, link, open_tab) 
 WC.Link.Run({
 	kind = "panel",
 	title = "Actions",
 	sections = {
-		{ type = "actions", buttons = {
+		{ kind = "actions", buttons = {
 			{ label = "Target Rutgar", macro = "/target Rutgar Glyphshaper" },
 			{ label = "Use Hearthstone", macro = "/use Hearthstone", cost = true },
 			{ label = "Guide Rutgar", guide = { to = "npc:15170" } },
@@ -694,7 +789,8 @@ assert(not WC.Panel.IsOpen())
 
 C_AddOns.IsAddOnLoaded = function() return false end
 local spot = { map=1451, x=51, y=39 }
-local page = WC.PanelBuild.Build({ sections={{ type="actions", buttons={{guide=spot}, {pin=spot}} }} })
+local page = WC.PanelBuild.Build({ sections={{ kind="actions", buttons={{guide=spot}, {pin=spot}} }} })
+assert(#page.items == 2)
 for _, row in ipairs(page.items) do
 	assert(row.cant == "Unavailable" and not row.press, "an absent provider offered a coordinate action")
 end
@@ -740,6 +836,299 @@ pad.circle()
 
 assert(#ROW_PROBLEMS == 0, "a list drawn with rows that are not one each:\n" .. table.concat(ROW_PROBLEMS, "\n", 1, math.min(5, #ROW_PROBLEMS)))
 DRAWING = false
+-- A provider finishing above a selected door cannot move the cursor to another section.
+do
+	local real, ready = WC.Pages.Resolve, false
+	local row = { kind = "door", key = "source", name = "Source", to = "item:8170" }
+	local mark = { key = "source", x = 10, y = 20 }
+	local model = { items = {row}, map = {map = 1451, marks = {mark}} }
+	WC.Pages.Resolve = function(address, opts)
+		if address == "zone:1451" then return ready and model or { waiting = true } end
+		if address == "npc:11735" then return model end
+		return real(address, opts)
+	end
+	WC.Link.Run({ kind = "panel", sections = {{kind = "page", to = "zone:1451"}, {kind = "page", to = "npc:11735"}} })
+	WC.Panel.Enter()
+	assert(WC.Panel.Chosen().key == K.built.map.marks[1].key)
+	local chosen = WC.Panel.Chosen().ident
+	ready = true
+	WC.Panel.PlaceRoom(WINDOW)
+	assert(WC.Panel.Chosen().ident == chosen and K.built.items[2].ident == chosen)
+	assert(K.built.items[1].key == K.built.map.marks[1].key and K.built.items[2].key ~= K.built.map.marks[1].key)
+	pad.crossDown()
+	assert(K.built.address == "item:8170")
+	pad.circle()
+	assert(WC.Panel.Chosen().ident == chosen and row.key == "source" and mark.key == "source")
+	WC.Pages.Resolve = real
+end
+
+-- 7. Audit #7: Gear comparison (variant link preservation, live stats, weapon damage/speed,
+-- resistances, tooltip effects/enchants/red requirements, set membership & multi-piece swap deltas,
+-- honest pending/empty states, locale-independent global labels)
+do
+	local origEquipID, origEquipLink = GetInventoryItemID, GetInventoryItemLink
+	local origGetInfo, origGetDetailed, origGetStats, origGetSetInfo = C_Item.GetItemInfo, C_Item.GetDetailedItemLevelInfo, C_Item.GetItemStats, C_Item.GetItemSetInfo
+	local origTipInfo, origEnum, origAsk = C_TooltipInfo, Enum, WC.ItemAsk
+	local origGlobals = {}
+	local setGlobals = {
+		RESISTANCE0_NAME = "Rüstung", -- non-English label proves zero English-specific stat handling
+		RESISTANCE2_NAME = "Feuerwiderstand",
+		ITEM_MOD_STAMINA_SHORT = "Ausdauer",
+		ITEM_MOD_AGILITY_SHORT = "Beweglichkeit",
+		ITEM_MOD_STRENGTH_SHORT = "Stärke",
+		ITEM_MOD_INTELLECT_SHORT = "Intelligenz",
+		ITEM_MOD_CRIT_RATING_SHORT = "Kritisch",
+		ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = "Verteidigung",
+		ITEM_MOD_DAMAGE_PER_SECOND_SHORT = "DPS",
+		SHOULDERSLOT = "Schulter",
+		DAMAGE = "Schaden",
+		SPEED = "Tempo",
+		RED_FONT_COLOR = { r = 1, g = 0.125, b = 0.125 },
+	}
+	for k, v in pairs(setGlobals) do origGlobals[k] = _G[k]; _G[k] = v end
+	Enum = {
+		TooltipDataLineType = {
+			Blank = 1, GemSocket = 3, SellPrice = 11, ItemEnchantmentPermanent = 15,
+			EquipSlot = 21, ItemName = 22, Separator = 23, GemSocketEnchantment = 30,
+			FlavorText = 37, ItemSpellTriggerLearn = 38, ErrorLine = 41, UsageRequirement = 43,
+			ItemSpellTriggerOnUse = 44, ItemSpellTriggerOnEquip = 45, ItemSpellTriggerOnProc = 46,
+		},
+	}
+	local WORN_LINK = "|cff0070dd|Hitem:252534:1885:0:0:0:0:-18:0|h[Prowler's Leather Shoulders of the Bear]|h|r"
+	local WARDEN_LINK = "|cff0070dd|Hitem:252536:0:0:0:0:0:0:0|h[Warden's Leather Shoulders]|h|r"
+	local KROL_LINK = "|cffa335ee|Hitem:2244:0:0:0:0:0:0:0|h[Krol Blade]|h|r"
+	local MIRAH_LINK = "|cff0070dd|Hitem:15806:0:0:0:0:0:0:0|h[Mirah's Song]|h|r"
+	local DAL1_LINK = "|cff0070dd|Hitem:12940:0:0:0:0:0:0:0|h[Dal'Rend's Sacred Charge]|h|r"
+	local DAL2_LINK = "|cff0070dd|Hitem:12939:0:0:0:0:0:0:0|h[Dal'Rend's Tribal Guardian]|h|r"
+	local asked = {}
+	local unserved = {}
+	WC.ItemAsk = function(l) asked[#asked + 1] = l return not unserved[l] end
+
+	local equippedLinks = { [3] = WORN_LINK, [16] = KROL_LINK, [17] = MIRAH_LINK }
+	GetInventoryItemLink = function(_, slot) return equippedLinks[slot] end
+	GetInventoryItemID = function(_, slot)
+		local l = equippedLinks[slot]
+		return l and tonumber(l:match("item:(%d+)")) or nil
+	end
+	local items = {
+		["item:252534:1885:0:0:0:0:-18:0"] = {
+			info = { "Prowler's Leather Shoulders of the Bear", WORN_LINK, 3, 47, 42, "Armor", "Leather", 1, "INVTYPE_SHOULDER", 135030, 0, 4, 2, 1, 0, nil },
+			stats = { RESISTANCE0_NAME = 104, ITEM_MOD_AGILITY_SHORT = 9, ITEM_MOD_INTELLECT_SHORT = 6, ITEM_MOD_STAMINA_SHORT = 14, ITEM_MOD_STRENGTH_SHORT = 11 },
+			tip = { lines = {
+				{ leftText = "Prowler's Leather Shoulders of the Bear", type = 22 },
+				{ leftText = "Shoulder", rightText = "Leather", type = 21 },
+				{ leftText = "+7 Stamina (Enchant)", type = 15 },
+			} },
+		},
+		["item:252536"] = {
+			info = { "Warden's Leather Shoulders", WARDEN_LINK, 3, 47, 42, "Armor", "Leather", 1, "INVTYPE_SHOULDER", 135031, 0, 4, 2, 1, 0, nil },
+			stats = { RESISTANCE0_NAME = 169, ITEM_MOD_AGILITY_SHORT = 7, ITEM_MOD_STAMINA_SHORT = 11, ITEM_MOD_STRENGTH_SHORT = 9, RESISTANCE2_NAME = 10 },
+			tip = { lines = {
+				{ leftText = "Warden's Leather Shoulders", type = 22 },
+				{ leftText = "Shoulder", rightText = "Leather", type = 21 },
+				{ leftText = "Requires Level 42", type = 43, leftColor = { r = 1, g = 0.125, b = 0.125 } },
+			} },
+		},
+		["item:2244"] = {
+			info = { "Krol Blade", KROL_LINK, 4, 56, 51, "Weapon", "Sword", 1, "INVTYPE_WEAPONMAINHAND", 135275, 51857, 2, 7, 2, 0, nil },
+			stats = { ITEM_MOD_STRENGTH_SHORT = 7, ITEM_MOD_STAMINA_SHORT = 5, ITEM_MOD_CRIT_RATING_SHORT = 14, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 40.9 },
+			tip = { lines = {
+				{ leftText = "Krol Blade", type = 22 },
+				{ leftText = "Main Hand", rightText = "Sword", type = 21 },
+				{ leftText = "80 - 149 Damage", rightText = "Speed 2.80", type = 0 },
+			} },
+		},
+		["item:15806"] = {
+			info = { "Mirah's Song", MIRAH_LINK, 3, 61, 55, "Weapon", "Sword", 1, "INVTYPE_WEAPON", 135276, 52229, 2, 7, 1, 0, nil },
+			stats = { ITEM_MOD_STRENGTH_SHORT = 9, ITEM_MOD_AGILITY_SHORT = 9, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 40.0 },
+			tip = { lines = {
+				{ leftText = "Mirah's Song", type = 22 },
+				{ leftText = "One-Hand", rightText = "Sword", type = 21 },
+				{ leftText = "50 - 94 Damage", rightText = "Speed 1.80", type = 0 },
+			} },
+		},
+		["item:12940"] = {
+			info = { "Dal'Rend's Sacred Charge", DAL1_LINK, 3, 63, 58, "Weapon", "Sword", 1, "INVTYPE_WEAPONMAINHAND", 135277, 54812, 2, 7, 1, 0, 41 },
+			stats = { ITEM_MOD_STRENGTH_SHORT = 4, ITEM_MOD_CRIT_RATING_SHORT = 14, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 41.4 },
+			tip = { lines = {
+				{ leftText = "Dal'Rend's Sacred Charge", type = 22 },
+				{ leftText = "Main Hand", rightText = "Sword", type = 21 },
+				{ leftText = "81 - 151 Damage", rightText = "Speed 2.80", type = 0 },
+				{ leftText = "Dal'Rend's Arms (0/2)", type = 0 },
+				{ leftText = "  Dal'Rend's Sacred Charge", type = 0 },
+				{ leftText = "  Dal'Rend's Tribal Guardian", type = 0 },
+				{ leftText = "(2) Set: +50 Attack Power.", type = 0 },
+			} },
+		},
+		["item:12939"] = {
+			info = { "Dal'Rend's Tribal Guardian", DAL2_LINK, 3, 63, 58, "Weapon", "Sword", 1, "INVTYPE_WEAPONOFFHAND", 135278, 60363, 2, 7, 1, 0, 41 },
+			stats = { RESISTANCE0_NAME = 100, ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = 7, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 41.4 },
+			tip = { lines = {
+				{ leftText = "Dal'Rend's Tribal Guardian", type = 22 },
+				{ leftText = "Off Hand", rightText = "Sword", type = 21 },
+				{ leftText = "52 - 97 Damage", rightText = "Speed 1.80", type = 0 },
+				{ leftText = "Dal'Rend's Arms (0/2)", type = 0 },
+				{ leftText = "(2) Set: +50 Attack Power.", type = 0 },
+			} },
+		},
+	}
+	local function lookup(arg)
+		local s = type(arg) == "string" and (arg:match("|H(item:[^|]+)|h") or arg) or ("item:" .. tostring(arg))
+		return items[s] or items["item:" .. tostring(s:match("^item:(%d+)"))]
+	end
+	C_Item.GetItemInfo = function(arg)
+		local rec = lookup(arg)
+		if rec then return unpack(rec.info, 1, 16) end
+		return nil
+	end
+	C_Item.GetDetailedItemLevelInfo = function(arg)
+		local rec = lookup(arg)
+		return rec and rec.info[4] or nil
+	end
+	C_Item.GetItemStats = function(arg)
+		local rec = lookup(arg)
+		return rec and rec.stats or nil
+	end
+	C_Item.GetItemSetInfo = function(sid) return sid == 41 and "Dal'Rend's Arms" or nil end
+	C_TooltipInfo = {
+		GetInventoryItem = function(_, slot)
+			local l = equippedLinks[slot]
+			local rec = l and lookup(l)
+			return rec and rec.tip or nil
+		end,
+		GetHyperlink = function(l)
+			local rec = lookup(l)
+			return rec and rec.tip or nil
+		end,
+	}
+
+	-- Variant link parsing and preservation in WC.Pages
+	local vp = WC.Pages.Parse(WORN_LINK)
+	assert(vp and vp.sub == "item" and vp.itemID == 252534 and vp.link == "item:252534:1885:0:0:0:0:-18:0", "Pages.Parse must preserve variant item link")
+
+	-- the game's own comparison lines, as Blizzard's comparison tooltip gets them
+	local origCompare, origInstant = C_TooltipComparison, C_Item.GetItemInfoInstant
+	C_TooltipComparison = { GetItemComparisonDelta = function(new, worn)
+		local n, w = lookup(new.hyperlink), lookup(worn.hyperlink)
+		local out = {}
+		for _, k in ipairs({ "RESISTANCE0_NAME", "ITEM_MOD_STRENGTH_SHORT", "ITEM_MOD_STAMINA_SHORT" }) do
+			local d = (n.stats[k] or 0) - (w.stats[k] or 0)
+			if d ~= 0 then out[#out + 1] = ("|cff%s%+d %s|r"):format(d > 0 and "00ff00" or "ff0000", d, _G[k]) end
+		end
+		return out
+	end }
+	C_Item.GetItemInfoInstant = function(arg)
+		local rec = lookup(arg)
+		if rec then return tonumber(rec.info[2]:match("item:(%d+)")), rec.info[6], rec.info[7], rec.info[9] end
+	end
+	local function tipsOf(page)
+		local out = {}
+		for _, l in ipairs(page.lines) do if l.tips then out[#out + 1] = l end end
+		return out
+	end
+	local function says(lines, words)
+		for _, l in ipairs(lines) do if l.left == words then return l end end
+	end
+
+	-- Single-slot swap: what is worn beside what replaces it, each its own tooltip, the game's changes under them
+	local shPage = WC.PanelBuild.Build({ sections = { { kind = "compare", label = "Shoulders", current = { "equip:3" }, items = { "item:252536" } } } })
+	assert(shPage.items[1].to == "item:252534:1885:0:0:0:0:-18:0", "compare inspect door must preserve worn variant link, got " .. tostring(shPage.items[1].to))
+	assert(not shPage.tableLines and not shPage.waiting, "gear is drawn as tooltips, never a table")
+	local sh = tipsOf(shPage)
+	assert(#sh == 1, "one worn/new pair")
+	assert(sh[1].tips[1][1].left == "Prowler's Leather Shoulders of the Bear" and sh[1].tips[2][1].left == "Warden's Leather Shoulders", "worn left, new right, each by its own name")
+	assert(says(sh[1].tips[1], "+7 Stamina (Enchant)"), "the worn piece's enchant is its own tooltip's line")
+	assert(says(sh[1].tips[2], "Requires Level 42").red, "an unmet requirement stays the tooltip's red line")
+	assert(sh[1].deltaHead == ITEM_DELTA_DESCRIPTION and sh[1].deltas[1] == "|cff00ff00+65 Rüstung|r" and sh[1].deltas[2] == "|cffff0000-2 Stärke|r", "the game's own delta lines under the pair")
+
+	-- weights the agent gave: each side's score, the change, and the weights with their source
+	local wPage = WC.PanelBuild.Build({ sections = { { kind = "compare", current = { "equip:3" }, items = { "item:252536" },
+		weights = { source = "profile", stats = {
+			{ stat = "RESISTANCE0_NAME", weight = 0.1 }, { stat = "ITEM_MOD_STAMINA_SHORT", weight = 1.5 } } } } } })
+	local scored, weighed
+	for _, l in ipairs(wPage.lines) do
+		if l.text == "Weighted score" then scored = l end
+		if l.text and l.text:find("^Weights") then weighed = l end
+	end
+	assert(scored and scored.value == "31.4 to 33.4 (+2.0)" and scored.kind == "good", "weighted scores and their change: " .. tostring(scored and scored.value))
+	assert(weighed and weighed.text == "Weights, from your profile: Rüstung 0.1, Ausdauer 1.5", "the weights and their source are shown: " .. tostring(weighed and weighed.text))
+
+	-- Both hands swapped: a pair per slot
+	local pairPage = WC.PanelBuild.Build({ sections = { {
+		kind = "compare", label = "Weapons",
+		current = { "equip:16", "equip:17" },
+		items = { "item:12940", "item:12939" },
+	} } })
+	local pr = tipsOf(pairPage)
+	assert(#pr == 2 and pr[1].tips[1][1].left == "Krol Blade" and pr[2].tips[2][1].left == "Dal'Rend's Tribal Guardian", "a pair per slot")
+	assert(says(pr[1].tips[2], "(2) Set: +50 Attack Power."), "a set's bonus is the tooltip's own line")
+
+	-- Honest pending and empty states
+	equippedLinks[3] = nil
+	local pendPage = WC.PanelBuild.Build({ sections = { { kind = "compare", current = { "equip:3" }, items = { "item:999999" } } } })
+	local pd = tipsOf(pendPage)[1]
+	assert(pendPage.waiting == true and #asked > 0, "uncached item must request load and mark waiting")
+	assert(pd.tips[1].kind == EMPTY and pd.tips[2].kind == WC.ITEM_WAIT, "empty slot and loading item must be shown honestly")
+	-- an item the game cannot send (or left unanswered) ends, never pending for good
+	unserved["item:999999"] = true
+	local goneCompare = WC.PanelBuild.Build({ sections = { { kind = "compare", current = { "equip:3" }, items = { "item:999999" } } } })
+	assert(not goneCompare.waiting and tipsOf(goneCompare)[1].tips[2].kind == "Not served", "an unserved item must say so")
+	C_TooltipComparison, C_Item.GetItemInfoInstant = origCompare, origInstant
+
+	-- Restore stubs
+	GetInventoryItemID, GetInventoryItemLink = origEquipID, origEquipLink
+	C_Item.GetItemInfo, C_Item.GetDetailedItemLevelInfo, C_Item.GetItemStats, C_Item.GetItemSetInfo = origGetInfo, origGetDetailed, origGetStats, origGetSetInfo
+	C_TooltipInfo, Enum, WC.ItemAsk = origTipInfo, origEnum, origAsk
+	for k, v in pairs(origGlobals) do _G[k] = v end
+end
+
+-- 8. Per-item facts compare (items as column heads with icons, one fact per row) & real NPC compare cells
+do
+	-- Boss compare without rows: reads real kills, loot windows and place, and omits empty level column
+	local bossMetrics = WC.PanelBuild.Build({ sections = {
+		{ kind = "compare", label = "Bosses", items = { "npc:9033", "npc:9019" } },
+	} })
+	assert(bossMetrics.tableLines and #bossMetrics.tableLines == 1, "npc compare with real data must build a table")
+	local mt = bossMetrics.tableLines[1]
+	assert(#mt.cols == 3 and mt.cols[1].title == "Kills" and mt.cols[2].title == "Windows" and mt.cols[3].title == "Place",
+		"empty level column must be omitted, leaving Kills, Windows, Place")
+	assert(mt[2].text == "General Angerforge" and mt[2].cells[1] == "4" and mt[2].cells[2] == "4" and mt[2].cells[3] == "Blackrock Depths")
+	assert(mt[3].text == "Emperor Dagran Thaurissan" and mt[3].cells[1] == "2" and mt[3].cells[2] == "2" and mt[3].cells[3] == "Blackrock Depths")
+	assert(bossMetrics.items[1].label == "INSPECT" and bossMetrics.items[1].detail == "Blackrock Depths", "single heading and instance detail on boss inspect doors")
+
+	-- Open-world NPC compare keeps level, kills and place, omitting absent loot windows
+	local worldNpc = WC.PanelBuild.Build({ sections = {
+		{ kind = "compare", label = "Silithus", items = { "npc:11735", "npc:15170" } },
+	} })
+	local wt = worldNpc.tableLines[1]
+	assert(#wt.cols == 3 and wt.cols[1].title == "Lvl" and wt.cols[2].title == "Kills" and wt.cols[3].title == "Place")
+	assert(wt[2].cells[1] == "54–55" and wt[2].cells[2] == "12" and wt[2].cells[3] == "Silithus")
+	assert(wt[3].cells[1] == "—" and wt[3].cells[2] == "—" and wt[3].cells[3] == "Silithus")
+
+	-- All-empty metrics leave every column out (no empty table of dashes)
+	local emptyNpc = WC.PanelBuild.Build({ sections = {
+		{ kind = "compare", label = "Unknown", items = { "npc:99999" }, metrics = { "level", "distance" } },
+	} })
+	assert(not emptyNpc.tableLines and #emptyNpc.items == 1 and emptyNpc.items[1].label == "UNKNOWN",
+		"compare with zero populated columns must omit the empty table and keep inspect doors")
+
+	-- Typed facts: things are doors with their icons, values are formatted by the panel
+	local typed = WC.PanelBuild.Build({ sections = { { kind = "facts", label = "Bosses", rows = {
+		{ kind = "thing", to = "npc:9033" },
+		{ kind = "count", label = "Kills", n = 4 },
+		{ kind = "percent", label = "Share", n = 44.44 },
+		{ kind = "money", label = "Floor", copper = 1464 },
+		{ kind = "change", label = "Armor", before = 104, after = 169 },
+		{ kind = "change", label = "Strength", before = 11, after = 9 },
+		{ kind = "none", label = "Hand of Justice drops" },
+	} } } })
+	local said = {}
+	for _, l in ipairs(typed.lines) do if l.text then said[l.text] = l end end
+	assert(typed.items[1].to == "npc:9033" and typed.items[1].label == "BOSSES", "a thing fact is its page's door under the heading")
+	assert(said.Kills.value == "4" and said.Share.value == "44%" and said.Floor.value == WC.Style.Money(1464))
+	assert(said.Armor.value == "104 to 169 (+65)" and said.Armor.kind == "good" and said.Strength.value == "11 to 9 (-2)" and said.Strength.kind == "bad")
+	assert(said["Hand of Justice drops"].value == "None known" and said["Hand of Justice drops"].kind == "dim")
+end
 return "ok"
 """
 
@@ -764,7 +1153,7 @@ end
 """
 
 
-def main():
+def panel_runtime():
     lua = luagame.runtime()
     luagame.strict(lua)
     lua.execute(GAME)
@@ -802,6 +1191,11 @@ def main():
             luagame.rows(lua)
             lua.execute(EVERY_LIST)
     lua.execute(REGISTER_STUB_COMPENDIUM)
+    return lua
+
+
+def main():
+    lua = panel_runtime()
     out = lua.execute(TESTS)
     assert out == "ok", f"unexpected result: {out}"
     print("test_agent_panel: all assertions passed")

@@ -3,7 +3,7 @@
   "appended": "# This conversation\n\nMain (key `main`)\n\n# The player's profile (player/profile.md)\n\n(none yet: player/profile.md does not exist)\n\n# Your notes (<HOME>\\player\\notes-main.md; never written; cap 4 KB)\n\n(none yet: the file does not exist)\n\n# Their character\n\nThe game's export as of the player's last UI reload, with the Lua errors since the game launched and the integrations installed, is in <COMPANION>\\character.txt. A message that opens with <character> means it changed since your last one and says where each section is: read the sections the request needs.\n\n# Where things are\n\nSETUP\n",
   "argv": [
    "--settings",
-   "{\"autoMemoryEnabled\":false,\"hooks\":{\"PreCompact\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook precompact\",\"type\":\"command\"}]}],\"PreToolUse\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook background\",\"type\":\"command\"}],\"matcher\":\"Agent|Task|Bash|PowerShell\"},{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook fetch\",\"type\":\"command\"}],\"matcher\":\"WebFetch\"}],\"Stop\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook stop\",\"type\":\"command\"}]}]}}",
+   "<COMPANION>\\runs\\11\\hooks.json",
    "--print",
    "--dangerously-skip-permissions",
    "--tools",
@@ -23,8 +23,8 @@
    "--output-format",
    "stream-json",
    "--verbose",
-   "--json-schema",
-   "{\"additionalProperties\":false,\"properties\":{\"fresh\":{\"type\":\"boolean\"},\"look\":{\"type\":\"boolean\"},\"say\":{\"type\":\"string\"},\"steps\":{\"items\":{\"additionalProperties\":false,\"properties\":{\"body\":{\"type\":\"string\"},\"close\":{\"type\":\"boolean\"},\"code\":{\"type\":\"string\"},\"holds\":{\"type\":\"string\"},\"kind\":{\"enum\":[\"chat\",\"send\",\"macro\",\"reload\",\"bar\",\"lua\",\"module\",\"panel\"],\"type\":\"string\"},\"label\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"panel\":{\"type\":\"string\"},\"remove\":{\"type\":\"boolean\"},\"slot\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"what\":{\"enum\":[\"spell\",\"macro\",\"item\",\"empty\"],\"type\":\"string\"}},\"required\":[\"kind\"],\"type\":\"object\"},\"type\":\"array\"}},\"required\":[\"say\",\"steps\"],\"type\":\"object\"}",
+   "--input-format",
+   "stream-json",
    "--model",
    "opus",
    "--max-turns",
@@ -40,13 +40,14 @@
    "WOW_COMPANION_SLOT": "",
    "WOW_COMPANION_SOURCE_EXE": "<HOME>\\wow-companion.exe"
   },
+  "settings": "{\"autoMemoryEnabled\":false,\"hooks\":{\"PreCompact\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook precompact\",\"type\":\"command\"}]}],\"PreToolUse\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook background\",\"type\":\"command\"}],\"matcher\":\"Agent|Task|Bash|PowerShell\"},{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook fetch\",\"type\":\"command\"}],\"matcher\":\"WebFetch\"}],\"Stop\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook stop\",\"type\":\"command\"}]}]}}",
   "stdin": "<character>\nChanged since your last message: WowCompanion context, 2026-12-01 10:00:00\nSections by line: character 2-3, bags 4-5\n</character>\n\n<player>hello</player>"
  },
  {
   "appended": "# This conversation\n\nSix (key `quick`)\n\n# The player's profile (player/profile.md)\n\n(none yet: player/profile.md does not exist)\n\n# Your notes (<HOME>\\player\\notes-quick.md; never written; cap 4 KB)\n\n(none yet: the file does not exist)\n\n# Their character\n\nThe game's export as of the player's last UI reload, with the Lua errors since the game launched and the integrations installed, is in <COMPANION>\\character-quick.txt. A message that opens with <character> means it changed since your last one and says where each section is: read the sections the request needs.\n\n# Where things are\n\nSETUP\n",
   "argv": [
    "--settings",
-   "{\"autoMemoryEnabled\":false,\"hooks\":{\"PreCompact\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook precompact\",\"type\":\"command\"}]}],\"PreToolUse\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook background\",\"type\":\"command\"}],\"matcher\":\"Agent|Task|Bash|PowerShell\"},{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook fetch\",\"type\":\"command\"}],\"matcher\":\"WebFetch\"}],\"Stop\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook stop\",\"type\":\"command\"}]}]}}",
+   "<COMPANION>\\runs\\12\\hooks.json",
    "--print",
    "--dangerously-skip-permissions",
    "--tools",
@@ -68,8 +69,8 @@
    "--output-format",
    "stream-json",
    "--verbose",
-   "--json-schema",
-   "{\"additionalProperties\":false,\"properties\":{\"fresh\":{\"type\":\"boolean\"},\"look\":{\"type\":\"boolean\"},\"say\":{\"type\":\"string\"},\"steps\":{\"items\":{\"additionalProperties\":false,\"properties\":{\"body\":{\"type\":\"string\"},\"close\":{\"type\":\"boolean\"},\"code\":{\"type\":\"string\"},\"holds\":{\"type\":\"string\"},\"kind\":{\"enum\":[\"chat\",\"send\",\"macro\",\"reload\",\"bar\",\"lua\",\"module\",\"panel\"],\"type\":\"string\"},\"label\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"panel\":{\"type\":\"string\"},\"remove\":{\"type\":\"boolean\"},\"slot\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"what\":{\"enum\":[\"spell\",\"macro\",\"item\",\"empty\"],\"type\":\"string\"}},\"required\":[\"kind\"],\"type\":\"object\"},\"type\":\"array\"}},\"required\":[\"say\",\"steps\"],\"type\":\"object\"}",
+   "--input-format",
+   "stream-json",
    "--model",
    "opus",
    "--max-turns",
@@ -85,13 +86,14 @@
    "WOW_COMPANION_SLOT": "quick",
    "WOW_COMPANION_SOURCE_EXE": "<HOME>\\wow-companion.exe"
   },
+  "settings": "{\"autoMemoryEnabled\":false,\"hooks\":{\"PreCompact\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook precompact\",\"type\":\"command\"}]}],\"PreToolUse\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook background\",\"type\":\"command\"}],\"matcher\":\"Agent|Task|Bash|PowerShell\"},{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook fetch\",\"type\":\"command\"}],\"matcher\":\"WebFetch\"}],\"Stop\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook stop\",\"type\":\"command\"}]}]}}",
   "stdin": "<character>\nChanged since your last message: WowCompanion context, 2026-12-01 10:00:00\nSections by line: character 2-3, bags 4-5\n</character>\n\n<companion>carry on</companion>"
  },
  {
   "appended": "# This conversation\n\nFour (key `r1`)\n\n# The player's profile (player/profile.md)\n\n(none yet: player/profile.md does not exist)\n\n# Your notes (<HOME>\\player\\notes-r1.md; never written; cap 4 KB)\n\n(none yet: the file does not exist)\n\n# Their character\n\nThe game's export as of the player's last UI reload, with the Lua errors since the game launched and the integrations installed, is in <COMPANION>\\character-r1.txt. A message that opens with <character> means it changed since your last one and says where each section is: read the sections the request needs.\n\n# Where things are\n\nSETUP\n",
   "argv": [
    "--settings",
-   "{\"autoMemoryEnabled\":false,\"hooks\":{\"PreCompact\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook precompact\",\"type\":\"command\"}]}],\"PreToolUse\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook background\",\"type\":\"command\"}],\"matcher\":\"Agent|Task|Bash|PowerShell\"},{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook fetch\",\"type\":\"command\"}],\"matcher\":\"WebFetch\"}],\"Stop\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook stop\",\"type\":\"command\"}]}]}}",
+   "<COMPANION>\\runs\\13\\hooks.json",
    "--print",
    "--dangerously-skip-permissions",
    "--tools",
@@ -115,8 +117,8 @@
    "--output-format",
    "stream-json",
    "--verbose",
-   "--json-schema",
-   "{\"additionalProperties\":false,\"properties\":{\"fresh\":{\"type\":\"boolean\"},\"look\":{\"type\":\"boolean\"},\"say\":{\"type\":\"string\"},\"steps\":{\"items\":{\"additionalProperties\":false,\"properties\":{\"body\":{\"type\":\"string\"},\"close\":{\"type\":\"boolean\"},\"code\":{\"type\":\"string\"},\"holds\":{\"type\":\"string\"},\"kind\":{\"enum\":[\"chat\",\"send\",\"macro\",\"reload\",\"bar\",\"lua\",\"module\",\"panel\"],\"type\":\"string\"},\"label\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"panel\":{\"type\":\"string\"},\"remove\":{\"type\":\"boolean\"},\"slot\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"what\":{\"enum\":[\"spell\",\"macro\",\"item\",\"empty\"],\"type\":\"string\"}},\"required\":[\"kind\"],\"type\":\"object\"},\"type\":\"array\"}},\"required\":[\"say\",\"steps\"],\"type\":\"object\"}"
+   "--input-format",
+   "stream-json"
   ],
   "cwd": "<HOME>",
   "env": {
@@ -128,6 +130,7 @@
    "WOW_COMPANION_SLOT": "r1",
    "WOW_COMPANION_SOURCE_EXE": "<HOME>\\wow-companion.exe"
   },
+  "settings": "{\"autoMemoryEnabled\":false,\"hooks\":{\"PreCompact\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook precompact\",\"type\":\"command\"}]}],\"PreToolUse\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook background\",\"type\":\"command\"}],\"matcher\":\"Agent|Task|Bash|PowerShell\"},{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook fetch\",\"type\":\"command\"}],\"matcher\":\"WebFetch\"}],\"Stop\":[{\"hooks\":[{\"command\":\"\\\"<EXE>\\\" hook stop\",\"type\":\"command\"}]}]}}",
   "stdin": "<companion>a scan</companion>"
  }
 ]

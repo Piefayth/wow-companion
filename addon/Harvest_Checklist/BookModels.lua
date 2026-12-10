@@ -72,6 +72,16 @@ M.askedItems = bs.askedItems
 -- whether the book's things are all known: the journal read and other players' records applied (a list,
 -- a count or a section of the book's says nothing it would take back before then)
 function M.known() return C.Ready() and FX.claimsDone end
+-- a boss encounter's name: the packs', else the client's (Encounters.lua), else its bosses' (round
+-- R1's compare said "Encounter 236"), else its ID; every page that names one asks here
+function M.encounterName(id)
+	local enc = C.Claims.Encounter(id)
+	local name = enc and enc.name or C.Encounters[id]
+	if name then return name end
+	local said = {}
+	for _, npc in ipairs(enc and enc.bosses or {}) do said[#said + 1] = C.NpcLabel(npc) end
+	return #said > 0 and table.concat(said, ", ") or ("Encounter " .. id)
+end
 function M.standingWith(npc)
 	local e = npc and bs.book.npcs[npc]
 	return e and B.ReactionOf(e, me()) or nil
@@ -1294,11 +1304,11 @@ function M.itemSections(id)
 	-- (the ways as last made; none before the first: Get it says it is checking)
 	local waySections = M.itemWays(id)
 	out[#out + 1] = M.getItSection(id, waySections)
-	-- yours, each place apart (R.ItemHeld): equipped, in the bags (a door to Sell), in the bank (its
+	-- yours, each place apart: equipped, in the bags (a door to Sell), in the bank (its
 	-- age said while it is shut, MK.bankAge); the player's auctions
 	-- of it up. This character's only: another's are not the game's to say.
 	local yoursRows = {}
-	local held = R.ItemHeld(id)
+	local held = WC.LiveValue.Held(id)
 	if held and held.worn > 0 then yoursRows[#yoursRows + 1] = { key = "yours:worn", name = ("%d equipped"):format(held.worn), right = "", atlas = "bags-icon" } end
 	local Comp = Src.Companion()
 	if held and held.bags > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bags", name = ("%d in bags"):format(held.bags), right = "", atlas = "bags-icon",
@@ -1416,14 +1426,11 @@ function M.lootKind(l)
 	if l.spell then return M.wayOfVerb(verb(R.SpellName(l.spell) or ""), SPELL_WAY[l.spell] or plain) end
 	return plain
 end
--- An item's ways (M.itemWaySections: every seller, every creature others' records say drop it, every
--- way ours say) made a slice at a time in the background (the Compendium's job, M.waysWork), never in
--- a press: Linen Cloth's are a thousand rows (160 ms of its page's push in the game, 2026-12-09). An
--- item's page, its ways' levels and How we know read the ways as last made for that item (nil before
--- the first: Get it says it is checking, a level waits), and each of their draws asks them made anew,
--- drawn again once made when they say anything else (the draw that shows a making asks none: w.shown).
--- Kept for the items whose pages are on the stack (a page come back to reads its own at once)
-local ways = {} -- id -> { sections, job, shown, ent }
+-- An item's sources can be a thousand rows. One sliced job serves every reader.
+-- Open navigation entries retain results. Jobs retain their inputs until completion.
+local ways = setmetatable({}, { __mode = "v" })
+local readers = setmetatable({}, { __mode = "k" })
+local pendingWays = {}
 -- whether made ways a and b say the same: each value the same, a table's by what it holds (a
 -- section's rows, a row's columns, door and place, a few levels down; an entry the same one), never
 -- what the layout wrote on a row it laid (its table's columns, whether it took two lines)
@@ -1440,18 +1447,50 @@ local function itemOf(place)
 	local side, id = tostring(place.key or place.arg or ""):match("^(%a+):(%d+)")
 	if side == "item" or side == "known" or M.GET_SIDE[side] then return tonumber(id) end
 end
-function M.itemWays(id)
-	-- (those of items no page on the stack is of let go)
-	local kept = { [id] = true }
-	for i = 1, nav:Depth() do
-		local of = itemOf(nav:Entry(i).place)
-		if of then kept[of] = true end
-	end
-	for other in pairs(ways) do if not kept[other] then ways[other] = nil end end
+M.itemOf = itemOf
+function M.retainWays(owner, place)
+	local id = itemOf(place)
+	if not (owner and id) then return end
 	local w = ways[id] or {}
 	ways[id] = w
-	if w.shown and w.shown ~= C.BookDraws then w.shown = nil end
-	if not (w.job or w.shown) then
+	local held = readers[owner] or {}
+	readers[owner], held[id] = held, w
+end
+function M.waysPending()
+	if next(pendingWays) ~= nil then return true end
+	if C.Ready() and not FX.localItemsReady() then
+		for _, w in pairs(ways) do
+			if w.sections and w.sections.localPending then return true end
+		end
+	end
+	return false
+end
+function M.itemWays(id)
+	local top = nav:Top()
+	if itemOf(top.place) == id then M.retainWays(top, top.place) end
+	local w = ways[id] or {}
+	ways[id] = w
+	local localReady = FX.localItemsReady()
+	local itemRev = FX.itemRevision[id] or 0
+	local loot = Src.Loot()
+	local lootRevision = loot and loot.revision
+	local holdingBook = C.Holding("book")
+	local evidence = M.itemFacts(id).evidence or ""
+	local map, x, y = player()
+	local names = C.NpcRevision()
+	local cur = w.sections
+	local need = not cur
+		or w.localReady ~= localReady
+		or w.itemRev ~= itemRev or w.lootRevision ~= lootRevision
+		or w.evidence ~= evidence
+		or (cur.deferredClaim and C.Ready() and not holdingBook)
+		or (cur.pendingPlace and w.solves ~= C.BookSolves)
+		or (cur.hasNpc and w.names ~= names)
+		or (cur.hasThing and (w.map ~= map or w.x ~= x or w.y ~= y))
+	if not w.job and need then
+		w.localReady, w.itemRev, w.lootRevision, w.evidence = localReady, itemRev, lootRevision, evidence
+		w.solves, w.names, w.map, w.x, w.y = C.BookSolves, names, map, x, y
+		pendingWays[id] = w
 		w.job = coroutine.create(function()
 			local function pace() if spent() then coroutine.yield() end end
 			local made = M.itemWaySections(id, pace)
@@ -1459,7 +1498,7 @@ function M.itemWays(id)
 			-- wide as its widest value, every row's measured before one is drawn: Linen Cloth's 398
 			-- creatures were 11 ms of the push into their list)
 			for _, sec in ipairs(made) do
-				if sec.cols then
+				if sec.cols and bs.page then
 					for _, r in ipairs(sec.rows) do
 						pace()
 						for _, v in ipairs(r.cols or {}) do UI.measureText("caption", v, 0) end
@@ -1472,7 +1511,7 @@ function M.itemWays(id)
 			made.by = M.waySources(made)
 			-- (said again as it was: nothing to draw)
 			local was = w.sections
-			if was and #was == #made then
+			if was and was.localPending == made.localPending and was.deferredClaim == made.deferredClaim and #was == #made then
 				for i, sec in ipairs(made) do
 					pace()
 					if not same(sec, was[i], 8) then return made end
@@ -1481,42 +1520,45 @@ function M.itemWays(id)
 			end
 			return made
 		end)
-		w.ent = nav:Top()
+		C.BookWork()
 	end
 	return w.sections
 end
 -- the jobs' slice: true once ways the page shows were made saying something else (drawn again)
 function M.waysWork()
 	local drawn, shown = false, itemOf(nav:Top().place)
-	for id, w in pairs(ways) do
+	for id, w in pairs(pendingWays) do
 		local job = w.job
 		if job and not spent() then
 			local ok, made = coroutine.resume(job)
 			if not ok then
-				w.job = nil
+				w.job, pendingWays[id] = nil, nil
 				error(made, 0)
 			end
 			if coroutine.status(job) == "dead" then
-				w.job = nil
+				w.job, pendingWays[id] = nil, nil
 				if made ~= w.sections then
-					w.sections, w.shown = made, C.BookDraws + 1
+					w.sections = made
 					drawn = drawn or id == shown
 				end
 			end
 		end
 	end
-	return drawn
+	return drawn, next(pendingWays) ~= nil
 end
--- the page's one status while a page waits on an item's first ways (L, the readers)
-L.reader({ words = "Finding where it comes from",
+-- the page's one status while a page waits on an item's ways (L, the readers): before the journal's
+-- reader so packed per-item facts finish immediately without waiting on unrelated global work
+table.insert(L.R, 2, { words = "Finding where it comes from",
 	pending = function(ent)
 		local w = ways[itemOf(ent.place) or false]
-		return w ~= nil and w.job ~= nil and w.sections == nil and w.ent == ent
+		return w ~= nil and w.job ~= nil and (w.sections == nil or w.sections.localPending)
 	end,
 	progress = function() return 0, 1 end,
 	work = function() return M.waysWork() end })
 function M.itemWaySections(id, pace)
-	local out = {}
+	local localPending = not FX.localItemsReady()
+	local deferred = not C.Ready() or C.Holding("book")
+	local out = { localPending = localPending }
 	local function section(label, rows, way)
 		if #rows == 0 then return end
 		table.sort(rows, byDistance)
@@ -1526,15 +1568,8 @@ function M.itemWaySections(id, pace)
 	local gave = { mine = {}, herb = {}, fish = {}, open = {}, drop = {} }
 	local D = Src.Loot()
 	local thingRow = M.thingRows(pace)
-	-- the entries that ever named it (FX.byItem) and the creatures whose loot holds it (Loot's givers)
-	local of, givers = {}, {}
-	for _, e in ipairs(FX.byItem[id] or {}) do of[#of + 1] = e end
-	for _, npc in ipairs(D and D.Givers and D.Givers(id) or {}) do
-		local e = bs.book.npcs[npc]
-		givers[npc] = true
-		if e and not (FX.byItem[id] or {})[e] then of[#of + 1] = e end
-	end
-	for _, e in ipairs(of) do
+	-- the local entries that ever named it (FX.byItem) and the creatures whose loot holds it (Loot's givers)
+	for _, e in ipairs(FX.byItem[id] or {}) do
 		local function row(right, n)
 			local it = thingRow(e.npc and { npc = e.npc } or { object = e.object }, right)
 			it.src, it.n, it.cost = keyOf(e), n, right
@@ -1550,18 +1585,21 @@ function M.itemWaySections(id, pace)
 			local list = gave[e.npc and "drop" or e.fish and "fish" or GATHER_WAY[e.gather or 0] or "open"]
 			list[#list + 1] = row(("%d in all"):format(e.gave[id]), e.gave[id])
 		end
-		if e.npc and givers[e.npc] then
-			local mob = D.Mob(e.npc)
-			for i, ms in ipairs(mob and mob.sections or {}) do
-				for _, d in ipairs(ms.drops or {}) do
-					local over = d.of or ms.times
-					if d.id == id then
-						local label = verb(ms.label)
-						local way = i == 1 and drops or (ways[label] or {})
-						ways[label] = i > 1 and way or ways[label]
-						way[#way + 1] = row(("%s of %d"):format(pct(d.n / math.max(1, over)), over), d.n)
-						break
-					end
+	end
+	for _, npc in ipairs(D and D.Givers and D.Givers(id) or {}) do
+		local mob = D.Mob(npc)
+		for i, ms in ipairs(mob and mob.sections or {}) do
+			for _, d in ipairs(ms.drops or {}) do
+				local over = d.of or ms.times
+				if d.id == id then
+					local label = verb(ms.label)
+					local way = i == 1 and drops or (ways[label] or {})
+					ways[label] = i > 1 and way or ways[label]
+					local right = ("%s of %d"):format(pct(d.n / math.max(1, over)), over)
+					local it = thingRow({ npc = npc }, right)
+					it.src, it.n, it.cost = "npc:" .. npc, d.n, right
+					way[#way + 1] = it
+					break
 				end
 			end
 		end
@@ -1590,6 +1628,19 @@ function M.itemWaySections(id, pace)
 	section("Gave", gave.drop, "drop")
 	section("Taught by", teaches, nil)
 	for _, s2 in ipairs(M.claimItemSections(id, thingRow, pace)) do out[#out + 1] = s2 end
+	for _, sec in ipairs(out) do
+		for _, r in ipairs(sec.rows) do
+			if r.pending then out.pendingPlace = true end
+			if r.e then
+				out.hasThing = true
+				if r.e.npc then out.hasNpc = true end
+			elseif r.src and (r.src:find("^npc:") or r.src:find("^object:")) then
+				out.hasThing = true
+				if r.src:find("^npc:") then out.hasNpc = true end
+				if deferred then out.deferredClaim = true end
+			end
+		end
+	end
 	return out
 end
 
@@ -1763,17 +1814,18 @@ end
 
 -- Get it: one row per way, most direct first, each a door to what does it (the shop, the seller's
 -- page, the recipe, the quest, the list of creatures); read-only lines at its foot say what is not
--- known, once. While the journal is read (or the evidence pack is missing and nothing else answers)
--- it says it is checking, never "No known way".
+-- known, once. The source job and an unavailable evidence pack have distinct states.
 M.CHECKING = "Checking what is known…"
+M.CHECKING_LOCAL = "Reading your journal"
 M.NO_WAY = "No known way to get one."
 function M.getItSection(id, waySections)
 	local rows, notes = {}, {}
 	local sec = { label = "Get it", right = "", rows = rows }
-	if not (M.known() and waySections) then
-		rows[1] = { key = "get:checking", note = M.CHECKING }
+	if not waySections then
+		rows[1] = { key = "get:checking", note = M.CHECKING, pending = true }
 		return sec
 	end
+	local localPending = waySections.localPending == true
 	local f = M.itemFacts(id)
 	local Comp = Src.Companion()
 	-- the auction house: the newest scan's listings, else the last read that held one
@@ -1879,10 +1931,14 @@ function M.getItSection(id, waySections)
 	local sources = 0
 	for _, r in ipairs(rows) do if r.key ~= "get:ah" and not r.note then sources = sources + 1 end end
 	if older then rows[#rows + 1] = older end
-	-- the foot: what no record answers, once
+	-- the foot: what no record answers, once (never claim a definitive negative while local records are pending)
 	if #rows == 0 then
+		if localPending then
+			rows[1] = { key = "get:checking", note = M.CHECKING, pending = true }
+			return sec
+		end
 		if not f.loaded then
-			rows[1] = { key = "get:checking", note = M.CHECKING }
+			rows[1] = { key = "get:evidence", note = "No source recorded. The item evidence pack is unavailable." }
 			return sec
 		end
 		if f.seen then
@@ -1892,12 +1948,13 @@ function M.getItSection(id, waySections)
 			notes[#notes + 1] = listedOnly and ("The game lists a %s recipe; nobody has been seen making it."):format(listedOnly)
 				or "The game describes this item, but nobody has been seen with one, and nothing known drops, sells, rewards or makes it."
 		end
-	elseif sources == 0 then
+	elseif sources == 0 and not localPending then
 		notes[#notes + 1] = "Where it comes from: not known."
 	end
 	-- the player's own loot: history, not directions, so a line of its own
 	if f.looted and f.looted ~= true then notes[#notes + 1] = ("You looted one on %s."):format(M.dayOf(f.looted)) end
 	for i, words in ipairs(notes) do rows[#rows + 1] = { key = "get:note:" .. i, note = words } end
+	if localPending then rows[#rows + 1] = { key = "get:local", note = M.CHECKING_LOCAL, pending = true } end
 	return sec
 end
 
@@ -1906,7 +1963,7 @@ end
 -- whether no source is known (the row then in the unseen slate). Cheap: the newest scan, the
 -- evidence pack's facts and other players' item index only, never the journal's every entry.
 function M.itemWayShort(id)
-	if not M.known() then return "", false end
+	local localReady = FX.localItemsReady()
 	local f = M.itemFacts(id)
 	local Mk = Src.Market()
 	local house = Mk and MK.house()
@@ -1942,6 +1999,7 @@ function M.itemWayShort(id)
 		if v ~= true or questFinished(q) then given = true else listed = true end
 	end
 	if given then return "quest reward", false end
+	if not localReady then return "", false end
 	if listed then return "quest reward, quest not seen done", true end
 	if f.ah then return "seen at the auction house", false end
 	if f.seen then return "source not known", false end
@@ -2034,6 +2092,10 @@ function M.itemSellers(id, named)
 		end
 		out[#out + 1] = s
 	end
+	for _, e in ipairs(FX.byItem[id] or {}) do
+		local w = e.npc and e.vendor and wareIn(e.vendor.rows, id)
+		if w then add(e.npc, w, true) end
+	end
 	local f = M.itemFacts(id)
 	for _, npc in ipairs(f.vendors) do
 		local e = FX.entryOf("npc:" .. npc)
@@ -2058,7 +2120,7 @@ function M.cheapestEach(id)
 	for _, s in ipairs(M.itemSellers(id)) do
 		if s.each and (not best or s.each < best) then best = s.each end
 	end
-	return best, not best and not M.known()
+	return best, not best and not FX.localItemsReady()
 end
 -- recipe spell's materials' cost: { total (copper of those priced), missing, n, unread (a price
 -- still arriving), each ({ [i] = { id, count, each, unread } }) }
@@ -2149,8 +2211,10 @@ M.LEARN_NONE = "Who teaches it: not known."
 function M.learnItSection(spell)
 	local rows = {}
 	local sec = { label = "Learn it", right = "", rows = rows }
-	if not M.known() then
-		rows[1] = { key = "learn:checking", note = M.CHECKING }
+	-- the journal read and its own vendors indexed: the trainers and sellers others recorded are read
+	-- from their packs directly, never waiting on every claim being filed (26 s, round 21)
+	if not (C.Ready() and FX.localItemsReady()) then
+		rows[1] = { key = "learn:checking", note = M.CHECKING, pending = true }
 		return sec
 	end
 	local mine, other = knownBy(spell)
@@ -2457,13 +2521,15 @@ M.factSentence = factSentence
 -- the How we know level of item id: each fact a plain sentence, when the facts were gathered, then
 -- other players' sources (their builds, the files) and the credits
 function M.howSections(id)
+	local made = M.itemWays(id)
+	local localPending = not made or made.localPending == true
 	local out = {}
 	local f = M.itemFacts(id)
 	local rows = {}
 	for i, line in ipairs(f.lines) do rows[#rows + 1] = { key = "how:" .. i, note = factSentence(line, id) } end
 	if not f.loaded then
 		rows[#rows + 1] = { key = "how:none", note = "The evidence pack is not loaded." }
-	elseif #f.lines == 0 then
+	elseif #f.lines == 0 and not localPending then
 		rows[#rows + 1] = { key = "how:none", note = "No record of this item: no sighting, no listing, no loot." }
 	end
 	local version, when = tostring(f.batch or ""):match("^(%S+) / (%d+%-%d+%-%d+)")
@@ -2471,9 +2537,13 @@ function M.howSections(id)
 		local at = tostring(f.batch):match("(%d+:%d+)$")
 		rows[#rows + 1] = { key = "how:batch", note = ("These facts were gathered on %s%s, game build %s."):format(M.dayOf(when), at and (" at " .. at) or "", version) }
 	end
+	if not made then
+		rows[#rows + 1] = { key = "how:checking", note = M.CHECKING, pending = true }
+	elseif made.localPending then
+		rows[#rows + 1] = { key = "how:local", note = M.CHECKING_LOCAL, pending = true }
+	end
 	out[1] = { label = "Records", right = "", rows = rows }
-	local made = M.itemWays(id)
-	if not made then return nil end
+	if not made then return out end
 	local credits = false
 	for _, s in ipairs(made) do
 		if s.way == "how" then
@@ -2493,6 +2563,10 @@ function M.waySections(id, way)
 	local out = {}
 	for _, s in ipairs(made) do
 		if s.way == way then out[#out + 1] = s end
+	end
+	if made.localPending then
+		if #out == 0 then return nil end
+		out[#out + 1] = { label = "Your journal", right = "", rows = { { key = "way:local", note = M.CHECKING_LOCAL, pending = true } } }
 	end
 	return out
 end
@@ -2554,7 +2628,7 @@ function M.sections(e)
 		table.sort(ds)
 		if #ds > 0 then rows[#rows + 1] = { key = "enc:difficulty", name = "Difficulty", right = table.concat(ds, ", ") } end
 		if f.size then rows[#rows + 1] = { key = "enc:size", name = "Group", right = tostring(f.size) } end
-		section((C.Encounters or {})[id] or "Encounter", nil, rows)
+		section(M.encounterName(id), nil, rows)
 	end
 	if e.npc then
 		local encRows = {}
@@ -2562,7 +2636,7 @@ function M.sections(e)
 			local enc = C.Claims.Encounter(eid)
 			if enc then
 				local inst = enc.map and C.Claims.Instance(enc.map)
-				local ename = enc.name or (C.Encounters or {})[eid] or ("Encounter " .. eid)
+				local ename = M.encounterName(eid)
 				local right = join({ inst and inst.name or nil, ("%d/%d kills"):format(enc.kills, enc.pulls) }, "  ")
 				encRows[#encRows + 1] = { key = "cenc:" .. eid, name = ename, right = right, atlas = ATLAS.creature,
 					go = P.thing("encounter:" .. eid) }
@@ -3135,7 +3209,7 @@ function M.claimItemSections(id, thingRow, pace)
 				if it.item == id and total > 0 then
 					if rl.build then builds[rl.build] = true end
 					local enc = C.Claims.Encounter(rl.encounter)
-					local ename = (enc and enc.name) or (C.Encounters or {})[rl.encounter] or ("Encounter " .. rl.encounter)
+					local ename = M.encounterName(rl.encounter)
 					local inst = enc and enc.map and C.Claims.Instance(enc.map)
 					local th = M.thresholdName(rl.threshold)
 					local row = { key = "croll:" .. rkey, name = ename, right = "", atlas = ATLAS.creature,
@@ -3240,12 +3314,10 @@ function M.questSections(q)
 	end
 	section("Quest", rows, "")
 	local gives, takes = {}, {}
-	for _, t in ipairs({ bs.book.npcs, bs.book.objects }) do
-		for _, e in pairs(t) do
-			local here = pmap and e.maps[pmap]
-			if e.offers[q] then gives[#gives + 1] = M.thingRow(e, here and pmap or nil, here and true or false, px, py) end
-			if e.handins[q] or B.Takes(e, q) then takes[#takes + 1] = M.thingRow(e, here and pmap or nil, here and true or false, px, py) end
-		end
+	for _, e in ipairs(FX.byQuest[q] or {}) do
+		local here = pmap and e.maps[pmap]
+		if e.offers[q] then gives[#gives + 1] = M.thingRow(e, here and pmap or nil, here and true or false, px, py) end
+		if B.Takes(e, q) then takes[#takes + 1] = M.thingRow(e, here and pmap or nil, here and true or false, px, py) end
 	end
 	table.sort(gives, byDistance)
 	table.sort(takes, byDistance)
@@ -3658,7 +3730,7 @@ function M.mapSections(map)
 	for i, leg in ipairs(travel.legs) do
 		local a, z = leg.from, leg.to
 		local origin, dest = endpointName(a), endpointName(z)
-		local name = origin and dest and (origin .. " → " .. dest) or origin or dest or leg.transport
+		local name = origin and dest and (origin .. " to " .. dest) or origin or dest or leg.transport
 		local r = leg.evidence
 		local seconds = r and r.seconds or leg.claim and leg.claim.seconds or leg.trackSeconds
 		local status
@@ -3708,7 +3780,7 @@ end
 -- holds it (an unseen entry for one only they saw), else its name alone
 function M.claimThingRow(t, right, pmap, px, py)
 	local key = t.npc and ("npc:" .. t.npc) or ("object:" .. t.object)
-	local e = t.npc and bs.book.npcs[t.npc] or t.object and bs.book.objects[t.object]
+	local e = FX.entry(t.npc and "npc" or "object", t.npc or t.object)
 	if not pmap then pmap, px, py = player() end
 	if e then
 		local here = pmap and e.maps[pmap]
@@ -3978,7 +4050,10 @@ function M.claimQuestSections(q, gives, takes)
 			local rs = {}
 			for _, t in ipairs(list) do
 				local key = t.npc and ("npc:" .. t.npc) or ("object:" .. t.object)
-				if not have[key] then rs[#rs + 1] = M.claimThingRow(t) end
+				if not have[key] then
+					have[key] = true
+					rs[#rs + 1] = M.claimThingRow(t)
+				end
 			end
 			table.sort(rs, byDistance)
 			if #rs > 0 then out[#out + 1] = { label = label, right = tostring(#rs), rows = rs } end
@@ -4075,7 +4150,7 @@ function M.instanceSections(mapId)
 		local rows = {}
 		for _, eid in ipairs(comp) do
 			local enc = C.Claims.Encounter(eid)
-			local ename = (enc and enc.name) or (C.Encounters or {})[eid] or ("Encounter " .. eid)
+			local ename = M.encounterName(eid)
 			local right = enc and ("%d/%d kills, %s"):format(enc.kills, enc.pulls, plural(enc.runs, "run", "runs")) or ""
 			rows[#rows + 1] = { key = "inst:enc:" .. eid, name = ename, right = right, atlas = ATLAS.creature,
 				go = P.thing("encounter:" .. eid) }
@@ -4144,8 +4219,7 @@ function M.encounterSections(encId)
 			table.sort(sorted, function(a, b) return a.runs > b.runs or (a.runs == b.runs and a.encounter < b.encounter) end)
 			local srows = {}
 			for _, sr in ipairs(sorted) do
-				local other = C.Claims.Encounter(sr.encounter)
-				local oname = (other and other.name) or (C.Encounters or {})[sr.encounter] or ("Encounter " .. sr.encounter)
+				local oname = M.encounterName(sr.encounter)
 				srows[#srows + 1] = { key = "enc:same:" .. sr.encounter, name = oname,
 					right = ("%d of %d runs"):format(sr.runs, enc.runs), atlas = ATLAS.creature,
 					go = P.thing("encounter:" .. sr.encounter) }
@@ -4255,15 +4329,14 @@ end
 function M.thingName(key)
 	local e, side, id = M.thingOf(key)
 	if e then return nameOf(e) end
-	if side == "item" then return R.ItemName(id) or "An item" end
+	if side == "item" then return R.ItemName(id) or C.Claims.ItemName(id) or "An item" end
 	if side == "quest" then return questTitle(id) or "A quest" end
 	if side == "instance" then
 		local inst = C.Claims.Instance(id)
 		return (inst and inst.name) or ("Instance " .. id)
 	end
 	if side == "encounter" then
-		local enc = C.Claims.Encounter(id)
-		return (enc and enc.name) or (C.Encounters or {})[id] or ("Encounter " .. id)
+		return M.encounterName(id)
 	end
 	if side == "faction" then return R.FactionName(id) or ("Faction " .. id) end
 	if side == "recipe" then return C.Recipes[id][1] end
@@ -4274,10 +4347,10 @@ function M.thingName(key)
 		local named = te and nameOf(te) or "This"
 		return ("%s: %s"):format(named, M.LEVEL_SIDE[side] == "loot" and "what it gives" or "how we know")
 	end
-	if side == "known" then return ("%s: how we know"):format(R.ItemName(id) or "An item") end
+	if side == "known" then return ("%s: how we know"):format(R.ItemName(id) or C.Claims.ItemName(id) or "An item") end
 	if side == "learnhow" then return ("%s: how we know"):format(C.Recipes[id][1]) end
 	if side == "teachers" then return ("%s: taught by"):format(C.Recipes[id][1]) end
-	if M.GET_SIDE[side] then return ("%s: %s"):format(R.ItemName(id) or "An item", M.GET_LIST[M.GET_SIDE[side]]) end
+	if M.GET_SIDE[side] then return ("%s: %s"):format(R.ItemName(id) or C.Claims.ItemName(id) or "An item", M.GET_LIST[M.GET_SIDE[side]]) end
 	return "?"
 end
 function M.sectionsOf(key)
@@ -4322,7 +4395,11 @@ local function thingList(ent)
 			out[#out + 1] = r
 		end
 	end
-	if #out == 0 then out[1] = { note = "Nothing more known", key = "note" } end
+	if #out == 0 then
+		local ready = itemOf(ent.place) and FX.localItemsReady() or M.known()
+		if not ready then return out, true end
+		out[1] = { note = "Nothing more known", key = "note" }
+	end
 	return out, false
 end
 
@@ -4543,7 +4620,10 @@ function M.of(ent)
 		place.items = nil
 		return { items = items, map = true }
 	end
-	if place.kind == "thing" then return { items = thingList(ent) } end
+	if place.kind == "thing" then
+		local items, waiting = thingList(ent)
+		return { items = items, waiting = waiting }
+	end
 	if place.kind == "chart" then return { items = {}, chart = true } end
 	local set = place.set
 	local items, waiting, right

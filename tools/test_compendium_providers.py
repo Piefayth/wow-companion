@@ -15,6 +15,15 @@ def main():
             if r.item == 11816 and r.group then same = r.drops == 2 and r.of == 4 end
         end
         assert(same, "General Angerforge's NPC summary lost his grouped sample")
+        assert(npc.atlas == "vignettekill" and npc.claimed and npc.claimed.kills == 4 and npc.claimed.windows == 4 and npc.claimed.place == "Blackrock Depths",
+            "General Angerforge summary must expose real claimed kills, loot windows and instance place")
+        local emp = PROVIDED.compendium.thing("npc", 9019)
+        assert(emp and emp.claimed and emp.claimed.kills == 2 and emp.claimed.windows == 2 and emp.claimed.place == "Blackrock Depths",
+            "Emperor Dagran Thaurissan summary must expose real claimed kills, loot windows and instance place")
+        local enc = PROVIDED.compendium.thing("encounter", 236)
+        assert(enc and enc.name == "General Angerforge" and enc.kills == 4 and enc.place == "Blackrock Depths")
+        local inst = PROVIDED.compendium.thing("instance", 230)
+        assert(inst and inst.name == "Blackrock Depths")
         local sources = PROVIDED.itemSource.sources(11816)
         for _, r in ipairs(sources or {}) do
             if r.npc == 9033 and r.group and r.source.name == "Efficient Games" then

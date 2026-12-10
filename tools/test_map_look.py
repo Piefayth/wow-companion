@@ -18,7 +18,7 @@ players' records put it there too: the old look's stars). Every frame of each pa
 and after a reload (every session after the first) each is on the map at once: nothing of its shape (the
 shape, where it walks) worked out again, and its shape and heat drawn within RELOADED frames of its place
 answering (the frames its layers take to lay). Prints the frames each took. Then every list's map (Nearby's
-and To do's previews, each row chosen, in every look) and the panel's (Provide's mapArt): no pin of a thing
+and To do's previews, each row chosen, in every look) and the panel's (Provide's compendium.map): no pin of a thing
 that moves anywhere; and while a mover's walks are worked out the bar moves with their parts (it stood at
 three quarters through them) (the player, 2026-12-10: stars on the Nearby preview over a mover's area and heat).
 """
@@ -46,7 +46,7 @@ local bs = C.BookState
 local E, laid, UI = bs.E, C.BookShapes, bs.UI
 -- every map view a list draws (Nearby's and To do's previews, each row chosen in turn), in every look: no
 -- pin of a thing that moves, in the set's pins or the chosen thing's; and the panel's drawing of a mover's
--- place (Provide's mapArt) its ground alone. The problems, and how many movers were seen chosen
+-- place (Provide's compendium.map) its ground alone. The problems, and how many movers were seen chosen
 VIEWS = function()
 	local problems, movers = {}, 0
 	local function problem(...) problems[#problems + 1] = string.format(...) end
@@ -81,15 +81,17 @@ VIEWS = function()
 		end
 	end
 	UI.where = was
-	local art = PROVIDED.mapArt.shapes("npc", 7, MAP)
-	if art and art.moved then
-		local LOOK = C.MapArt.LOOK
-		for _, sh in ipairs(art.shapes) do
-			if sh.fill and sh.fill[1] == LOOK.roam[1] and sh.fill[2] == LOOK.roam[2] then problem("the panel's map draws a mover's blue tiers") end
-		end
-	else
-		problem("the panel's map: creature 7 not drawn as a thing that moves")
+	-- the panel's map of creature 7 (Provide's compendium.map, the same layers as the Compendium's): its
+	-- ground, no pin
+	local view
+	for _ = 1, LIMIT_PANEL do
+		view = PROVIDED.compendium.map("npc", 7, MAP)
+		if not view.loading then break end
+		TICK(1 / 60, true)
 	end
+	if view.loading then problem("the panel's map of creature 7 still working after %d frames", LIMIT_PANEL)
+	elseif #view.areas == 0 then problem("the panel's map: creature 7's ground not drawn")
+	elseif #view.marks > 0 then problem("the panel's map: %d pins of a thing that moves", #view.marks) end
 	return problems, movers
 end
 -- the page of key opened (the heat map on), frames until what it should draw is drawn or limit: the
@@ -205,6 +207,7 @@ def main():
     # fourth restoring that
     for n, closed in enumerate((0, 0, 1, 1)):
         lua = session(saved, closed)
+        lua.globals().LIMIT_PANEL = LIMIT
         watch = lua.execute(WATCH)
         for key, shape, heat in PAGES:
             out = watch(key, shape, heat, LIMIT, n > 0, lua.table_from(RELOADED))

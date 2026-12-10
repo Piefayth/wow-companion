@@ -49,9 +49,17 @@ answered by their tool below.
   per day of cooldown), filtered and sorted on any column: `crafts.py [--skill] [--rank]
   [--min-demand] [--known] [--sort]`.
 - Is an item really in Forever, and what is it? `items.py <item>` (live, refused, silent,
-  shipped-unasked; its name, quality, levels, class, prices): the client's shipped tables miss
-  server hotfixes and include withheld items, so check it before naming any item to the player;
-  `live` means the server serves the definition, not that players can obtain it. Read the separate availability evidence before recommending it (observed means seen, not guaranteed available now; unknown is not unavailable). Rebuild from records with `items.py bake`. In Python: `items.availability(id)` returns (evidence, bake date); `.state` is the definition alone.
+  shipped-unasked; its name, quality, levels, class, prices, plus client-table base armor,
+  stats, resistances, weapon damage/speed, set membership/bonuses and item effects; `items.py
+  compare <current...> -- <proposed...>` compares one or more pieces with stat and set-bonus
+  deltas): the client's shipped tables miss server hotfixes and include withheld items, so check
+  it before naming any item to the player; base definitions omit enchants, random suffixes and
+  bonus-list variants (read live links/tooltips for worn or variant items). `live` means the
+  server serves the definition, not that players can obtain it. Read the separate availability
+  evidence before recommending it (observed means seen, not guaranteed available now; unknown is
+  not unavailable). Rebuild from records with `items.py bake`. In Python: `items.availability(id)`
+  returns (evidence, bake date); `items.stats(id)` and `items.compare(cur, prop)` return base
+  stats/deltas with provenance and limits; `.state` is the definition alone.
 - Travel on a map: `WC.Use("compendium").travel(mapID)` returns legs with endpoints,
   this character's taxi discovery and charts, recorded durations, transport sides,
   last bind, walked share and dated hostile sightings. Map positions are thousandths,
@@ -148,26 +156,30 @@ for the rest. Each step has a `kind`:
   tab. Every control inside the panel acts locally and immediately for the player
   (browsing, navigating back, switching views, guiding, opening tabs, protected player
   presses, closing); nothing in the panel sends a message back to the agent. Set
-  `close: true` to close it; otherwise give `title` (optional) and `panel`, a JSON string
-  naming a Companion address (`{"to":"<address>"}`), a composed page
-  (`{"sections":[...]}`), or view chips (`{"views":[{"label":...,"to":...|"sections":[...]}]}`).
+  `close: true` to close it. To open a page, send an object, for example
+  `{"kind":"panel","panel":{"to":"item:8170"}}`. Inside `panel`, give an optional
+  `title` and an address (`to`), a list of `sections`, or labelled `views`
+  (each with `to` or `sections`). Rejected sections appear by index in “steps run”.
   Addresses are the same keys the Companion tabs use: `item:<id>`, `npc:<id>`,
   `object:<id>`, `quest:<id>`, `recipe:<id>`, `zone:<mapID>`, `chart:<itemID>[:<house>]`,
+  `instance:<instance map ID>` (a dungeon or raid: its entrances, wings and bosses), `encounter:<id>`
+  (a boss encounter by the client's DungeonEncounter ID: its boss, kills and loot), `faction:<id>`,
   `compendium` (`compendium:nearby|todo|zones|recipes[:<line>]|pick:<need>|market|haul`),
   `errands`, `plan:<name>`, `errand:<id>`, `counter`
   (`counter:sell[:<id>]|buy[:<id>]|posts|bids|inbox|send`), `settings[:<section>]`,
   `equip:<slotID>`. Every section names things by real game IDs or addresses so the addon
   reads live names, tooltips, prices, distances, quests and errands from the game and
-  Compendium. Each section is an object whose `type` names it (`{"type":"map","map":1451,...}`):
+  Compendium. Each section is an object whose `kind` names it (`{"kind":"map","map":1451,...}`):
   - `page`: `to` (any address above), optional `part` (section heading filter).
   - `map`: `map` (uiMapID), optional `route: true`, `label`, `marks` (`{ to: "npc:<id>"|"object:<id>" }` or `{ x, y, label }`, 0–100), `areas` (`{ x, y, radius }` or `{ x0, y0, x1, y1 }`, `tone: "area"|"roam"`).
   - `chart`: `item` (itemID), optional `house`, `span` (`24h`, `7d`, `30d`, `all`), `line` (copper).
   - `list`: optional `label`, `entries` (`{ to, label?, note? }`, `{ label, detail?, page: { title?, to?|views?|sections? } }` for browsable option sub-pages, `{ map, x, y, label?, note? }`, or `{ label, macro, cost?, note? }`).
-  - `compare`: optional `label`, `items` (array of addresses, e.g. `["item:8170","item:14047"]` or `["equip:16","item:19356"]`), optional `metrics` (`price`, `vendor`, `bags`, `ilvl`, `level`, `distance`).
-  - `plan`: optional `label`, `plan` (existing Errands plan name) or `steps` (`to`, `need`, `map`/`x`/`y`, `label`, `note`, `macro`, `cost`); completion reads live game state.
-  - `live`: optional `label`, `values` (`kind`: `bag_count`, `bank_count`, `gold`, `currency`, `spell_cd`, `item_cd`, `aura`, `quest`, `skill`, `xp`, `reputation`, `distance`, `zone`, `price`, `scan_age`, `countdown`, `bag_free`, `equipped`, `errand`; plus `id`/`need`/`target`/`map`/`x`/`y`/`house`/`label`).
+  - `compare`: optional `label`, `items` (addresses: `item:<id>`, a variant link `item:<id>:<enchant>:...`, `equip:<slot>`, `npc:<id>`, `encounter:<id>`, etc.), optional `current` (what is worn now that `items` would replace, slot by slot: `current: ["equip:16","equip:17"], items: ["item:12940","item:12939"]`). Gear is drawn as the game draws it: each piece its own tooltip, worn beside new, with the game's own stat changes under each pair. Optional `weights` (`{ source, addon?, stats: [{ stat, weight }] }`, each `stat` a key of `C_Item.GetItemStats`, e.g. `RESISTANCE0_NAME` for armor, `ITEM_MOD_STAMINA_SHORT`; `source` where they came from: `addon` (with `addon`, its folder name, when you read its saved data), `profile`, or `reasoning`, your own): the panel shows each piece's sum of stat × weight, the change, and the weights with their source. Other things draw a table of what the records say of each (optional `metrics`: `price`, `vendor`, `bags`, `ilvl`, `level`, `kills`, `windows`, `place`, `distance`; empty columns are omitted).
+  - `plan`: a checklist with one or more `steps` (`to`, `need`, `map`/`x`/`y`, `label`, `note`, `macro`, `cost`). Completion reads live game state. Open a saved plan with a `page` pointing to `plan:<name>`.
+  - `inventory`: `item` ID. One line: where the account holds it (each character's bags, bank, inbox and mail on its way, each with when it was read), and the places never read.
+  - `live`: optional `label`, `values` (`kind`: `bag_count`, `bank_count`, `gold`, `currency`, `spell_cd`, `item_cd`, `aura`, `quest`, `skill`, `xp`, `reputation`, `distance`, `zone`, `price`, `scan_age`, `countdown`, `bag_free`, `equipped`, `errand`; plus `id`/`need`/`map`/`x`/`y`/`house`/`label`; `distance` takes `target`, an `npc:`/`object:` address, or `map`/`x`/`y`; `countdown` takes `target`, a `time()` value).
   - `actions`: optional `label`, `buttons` (`label`, optional `detail`, `macro` + `cost` + `times` for a protected player press, `guide` `{ to | map/x/y/name }`, `pin` `{ to | map/x/y/name }`, or `to` + optional `open_tab: true`). Protected actions and spending remain the player's press (`cost: true` holds). Anything an addon may not do for them but a macro can express (equipping, /console settings, leaving a group, /roll) is such an action: `macro` the macro text, `label` two or three words. They see both and press it themselves, so the macro does exactly what was asked and nothing more.
-  - `facts`: optional `label`, `rows` (`key`, `value`, optional `tone`).
+  - `facts`: optional `label`, `rows`, each a typed fact the panel draws in our style (never words of yours as a value): `{ kind: "thing", to }` (an address: its page's door with its icon), `{ kind: "count"|"percent", label, n }`, `{ kind: "money", label, copper }`, `{ kind: "date", label, at }` (a `time()` value), `{ kind: "change", label, before, after, money? }` (drawn as the change, green or red), `{ kind: "none", label }` (nothing is known). Labels are a few words; what you would explain goes in `say`.
 - no steps: they asked a question, or nothing needs to change in game.
 
 **Looking.** Your steps run after your answer: what Lua printed, whether a placement

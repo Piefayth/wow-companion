@@ -115,6 +115,8 @@ impl Engine for Agy {
         fs::create_dir_all(agents.join("agents"))?;
         fs::write(agents.join("agents").join(format!("{AGENT}.md")), definition())?;
         fs::write(agents.join("hooks.json"), hooks(&turn.exe.display().to_string(), turn.slot, turn.turns).to_string())?;
+        let schema = turn.folder.join("reply.json");
+        fs::write(&schema, crate::agent::schema().to_string())?;
         let mut agy = Command::new(program);
         let home = wow_companion_settings::home();
         // home() as the first --add-dir so agy sets Command Working Directory to it, not to
@@ -128,7 +130,7 @@ impl Engine for Agy {
             .args(["--agent", AGENT])
             .arg("--dangerously-skip-permissions")
             .arg("--disable-slash-commands")
-            .args(["--json-schema", &crate::agent::schema()]);
+            .arg("--json-schema").arg(schema);
         if let Some(model) = turn.model {
             agy.args(["--model", model]);
         }

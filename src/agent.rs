@@ -6,7 +6,7 @@
 //! already files. The cost is process startup per utterance: seconds, not
 //! milliseconds, so this is a deliberate trade, not an oversight.
 //!
-//! The answer is constrained by `--json-schema` to `say` plus steps, each one of
+//! The answer is constrained by the reply schema to `say` plus steps, each one of
 //! the shapes the addon's dispatch table accepts, and anything outside that is
 //! rejected here. One of those shapes is Lua: the agent may write code, which
 //! the addon runs in a sandboxed environment out of combat, with a taint check
@@ -30,6 +30,7 @@ use crate::jobs::{Sender, COMPACT};
 use crate::{data::notes_file, hook::NOTES_CAP};
 
 pub(crate) mod engine;
+mod panel;
 mod spoken;
 mod stream;
 
@@ -305,20 +306,23 @@ fn save_thread(slot: &str, thread: &str) {
 /// The CLI for a request or a thinking session: the hooks,
 /// the companion's exe, no CLAUDE.md, every tool up front, no MCP, no
 /// prompts, the repo as its folder, the message on stdin.
-fn command() -> io::Result<Command> {
-    Ok(command_of(&wow_companion_settings::platform::claude()?))
+fn command(job: u64) -> io::Result<Command> {
+    let dir = crate::runs::folder(job)?;
+    std::fs::create_dir_all(&dir)?;
+    command_of(&wow_companion_settings::platform::claude()?, &dir)
 }
 
 /// `command` on the program `claude` (claude.exe, or an npm install's claude.cmd).
-fn command_of(claude: &std::path::Path) -> Command {
+fn command_of(claude: &std::path::Path, dir: &std::path::Path) -> io::Result<Command> {
     let mut claude = Command::new(claude);
     // the companion's own exe, for the strip reader the rules have the agent
     // start: this running copy, so a reader never locks the build itself
-    if let Ok(exe) = std::env::current_exe() {
-        // hook.rs: nothing started in the background, no fetch of a silent site
-        claude.arg("--settings").arg(crate::hook::settings(&exe));
-        claude.env("WOW_COMPANION_EXE", exe);
-    }
+    let exe = std::env::current_exe()?;
+    // Keep the run’s hooks together beside its input.
+    let settings = dir.join("hooks.json");
+    std::fs::write(&settings, crate::hook::settings(&exe))?;
+    claude.arg("--settings").arg(settings);
+    claude.env("WOW_COMPANION_EXE", exe);
     // a conversation compacts at a fifth of the window (about 200k tokens of
     // 1M) rather than near its end, where an agent works worse and every step
     // rereads it all (measured: honoured by --print on a resumed session)
@@ -347,7 +351,16 @@ fn command_of(claude: &std::path::Path) -> Command {
         // seconds with nothing but a count to show, the player 2026-12-03); `read`
         // puts the latest sentence on the progress line
         .args(["--thinking-display", "summarized", "--include-partial-messages"]);
-    claude
+    Ok(claude)
+}
+
+/// Claude's stream initialization carries the schema on stdin, including through npm's
+/// Windows batch launcher, whose expanded command line is limited to 8,191 characters.
+fn claude_input(message: &str) -> String {
+    let initialize = serde_json::json!({"type":"control_request","request_id":"init",
+        "request":{"subtype":"initialize","jsonSchema":schema()}});
+    let user = serde_json::json!({"type":"user","message":{"role":"user","content":message}});
+    format!("{initialize}\n{user}\n")
 }
 
 /// `reflect <slot> <said> [thinking model] [turn model]`: a scan's request run by hand
@@ -434,7 +447,7 @@ impl Session {
             return engine::start(self, chosen?, job, round, said, context);
         }
         let message = self.message(said, context, self.thread.is_some(), &self.slot.clone())?;
-        let mut claude = command()?;
+        let mut claude = command(job)?;
         if let Some(thread) = &self.thread {
             claude.args(["--resume", thread]);
         }
@@ -455,12 +468,12 @@ impl Session {
             // streamed, so the player sees what it is doing; the last event is
             // the same result the plain json format would have printed
             .args(["--output-format", "stream-json", "--verbose"])
-            .args(["--json-schema", &schema()])
+            .args(["--input-format", "stream-json"])
             .args(["--model", model])
             .args(["--max-turns", TURNS])
             // who writes a journal entry (tools/journal.py)
             .env(ROUND_ENV, format!("turn {model}"));
-        crate::runs::start(job, &self.slot, round, false, claude, &message)
+        crate::runs::start(job, &self.slot, round, false, claude, &claude_input(&message))
     }
 
     /// The request as its conversation is told it: the character when it changed since
@@ -497,7 +510,7 @@ impl Session {
         }
         let rules = wow_companion_settings::home().join("agent");
         let model = [&self.thinking, &self.model].into_iter().find(|m| !m.is_empty()).map_or(DEFAULT_MODEL, |m| m.as_str());
-        let mut claude = command()?;
+        let mut claude = command(job)?;
         claude
             .arg("--system-prompt-file")
             .arg(rules.join("think.md"))
@@ -506,9 +519,9 @@ impl Session {
             .arg(appended_prompt(&self.slot, &self.slot, &self.setup)?)
             .args(["--effort", "high", "--model", model, "--max-turns", TURNS])
             .args(["--output-format", "stream-json", "--verbose"])
-            .args(["--json-schema", &schema()])
+            .args(["--input-format", "stream-json"])
             .env(ROUND_ENV, format!("thinking {model}"));
-        crate::runs::start(job, &self.slot, 0, true, claude, said)
+        crate::runs::start(job, &self.slot, 0, true, claude, &claude_input(said))
     }
 
     /// Follow the run to its answer, handing each thing the agent does to
@@ -595,7 +608,7 @@ mod tests {
             endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\fake\\cli.js\" %*\r\n";
         let program = dir.join("claude.cmd");
         std::fs::write(&program, shim).unwrap();
-        let mut claude = super::command_of(&program);
+        let mut claude = super::command_of(&program, &dir).unwrap();
         // node's folder alone: cargo's test PATH outgrows the 8191 characters cmd.exe
         // expands, and cmd then finds nothing
         let node = wow_companion_settings::platform::find_program("node").expect("node on PATH");
@@ -603,10 +616,11 @@ mod tests {
         claude
             .arg("--system-prompt-file")
             .arg(r"C:\Users\A Player\AppData\Local\wow-companion\agent-prompt 100% & ^x!.md")
-            .args(["--json-schema", &super::schema()])
+            .args(["--input-format", "stream-json"])
             .args(["--model", "opus", "--tools", ""]);
         let sent: Vec<String> = claude.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
         let prompt = "Put \"Moonfire\" on the right bar.\nThen 100% of it & more ^ | <done>\n";
+        let prompt = super::claude_input(prompt);
         let mut child = claude
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())

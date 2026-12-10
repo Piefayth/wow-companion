@@ -328,11 +328,11 @@ local function heatOf(hk)
 	return heats[key] or nil
 end
 -- a slice of the first-ranked job, none once the frame's slice is spent; true when one finished
-local function heatWork()
+local function heatWork(asker)
 	if spent() then return false end
 	local slot, j
 	for s, o in pairs(bs.jobs) do
-		if not j or o.rank < j.rank or (o.rank == j.rank and o.at < j.at) then slot, j = s, o end
+		if (not asker or o.askers[asker]) and (not j or o.rank < j.rank or (o.rank == j.rank and o.at < j.at)) then slot, j = s, o end
 	end
 	if not j then return false end
 	if not j.run then
@@ -681,7 +681,9 @@ end
 -- holds no spot (p meanwhile: never waited on, its row's words come when it is made)
 function FX.orClaimed(e, map, p)
 	if p and #p.spots > 0 then return p end
-	return made("claim", e, map) or p
+	if not e.claims then return p, false end
+	local claim, pending = made("claim", e, map, not p)
+	return claim or p, not p and pending
 end
 local function placeOf(e, map)
 	local m = map and C.Map(map)
@@ -774,7 +776,7 @@ C.OnRecord(function(rec, time, character)
 	changed[key] = true
 	local e = side == "npc" and book.npcs[id] or side == "object" and book.objects[id] or nil -- a quest's: its page alone
 	if e then
-		FX.mark(e)
+		FX.mark(e, true)
 		-- a hit's row made ahead says what it said then: made again at the draw
 		for _, l in ipairs(FX.top or {}) do if l.e == e then l.base = nil end end
 		if C.Ready() then C.BookWork() end
@@ -808,12 +810,19 @@ end, B.RECORD_KINDS)
 function L.reader(r) L.R[#L.R + 1] = r end
 -- a place made of the book's things (every one but the Market's and a price chart)
 local function ofBook(ent) return not (ent.place.set == "market" or ent.place.kind == "chart") end
+local function ofItem(ent) return bs.M.itemOf ~= nil and bs.M.itemOf(ent.place) ~= nil end
 -- the journal's read (and the book's part of the checkpoint, which the claims wait on) is the player's
 -- direction while a place of the book's is shown
 C.ReadWatched(function() return bs.page and bs.page:IsVisible() and ofBook(nav:Top()) or false end)
-L.reader({ words = "Reading your journal", pending = function(ent) return ofBook(ent) and not C.Ready() end,
-	progress = function() return C.ReadProgress() end })
-L.reader({ words = "Reading players' records", pending = function(ent) return ofBook(ent) and C.Ready() and not FX.claimsDone end,
+L.reader({ words = "Reading your journal",
+	pending = function(ent) return ofBook(ent) and not FX.localItemsReady() end,
+	progress = function()
+		if not C.Ready() then return C.ReadProgress() end
+		return FX.localItemProgress()
+	end,
+	work = function() return FX.localItemWork() end })
+L.reader({ words = "Reading players' records",
+	pending = function(ent) return ofBook(ent) and not ofItem(ent) and C.Ready() and not FX.claimsDone end,
 	progress = function() return FX.claims.n, FX.claims.total end, work = function() return FX.claimWork() end })
 -- our own navigation's client tables (WowCompanion_Travel, load on demand): a zone's dungeon entrances
 -- and flight nodes' names wait on them; loaded as background work, out of a fight, never in a draw
@@ -1234,26 +1243,76 @@ end
 -- The same entries by the items they sell, teach or gave (an item's page's ways to get it walked every
 -- vendor's and trainer's rows of the book, 15 ms of each push into an item's page, 2026-12-09): an
 -- item's list holds every entry that ever named it, its readers ask the entry's own rows.
-FX.byMap, FX.byItem, FX.filed = {}, {}, {}
+FX.byMap, FX.byItem, FX.byQuest, FX.filed = {}, {}, {}, {}
+FX.itemRevision = {}
+FX.localItems = { done = true, list = nil, i = 0 }
 local function add(list, e)
 	if list[e] then return end
 	list[#list + 1], list[e] = e, true
 end
-local function fileItem(id, e)
-	local of = FX.byItem[id]
-	if not of then of = {} FX.byItem[id] = of end
+local function fileUnder(index, id, e)
+	local of = index[id]
+	if not of then of = {} index[id] = of end
 	add(of, e)
 end
-function FX.file(e)
-	add(FX.filed, e)
-	for m in pairs(e.maps) do
-		local on = FX.byMap[m]
-		if not on then on = {} FX.byMap[m] = on end
-		add(on, e)
+local function fileItem(id, e, forceRev)
+	local of = FX.byItem[id]
+	if not of then of = {} FX.byItem[id] = of end
+	local added = not of[e]
+	if added then of[#of + 1], of[e] = e, true end
+	if added or forceRev then FX.itemRevision[id] = (FX.itemRevision[id] or 0) + 1 end
+end
+function FX.fileItems(e, forceRev)
+	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do if w.item then fileItem(w.item, e, forceRev) end end
+	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do if w.item then fileItem(w.item, e, forceRev) end end
+	for id in pairs(e.gave or {}) do fileItem(id, e, forceRev) end
+end
+function FX.localItemsReady()
+	return C.Ready() == true and FX.localItems.done == true
+end
+function FX.localItemProgress()
+	local li = FX.localItems
+	if li.done then return 1, 1 end
+	if not li.list or #li.list == 0 then return 0, 1 end
+	return math.min(li.i, #li.list - 1), #li.list
+end
+-- Index local entries that sell, teach or gave items in one sliced pass after a checkpoint restore,
+-- without waiting on global claim lists, quick-pick answers, or search indexing.
+function FX.localItemWork()
+	local li = FX.localItems
+	if li.done or not C.Ready() then return false end
+	if not li.list then
+		local list = {}
+		for _, set in ipairs({ book.npcs, book.objects }) do
+			for _, e in pairs(set) do
+				if e.vendor or e.trainer or (e.gave and next(e.gave)) then
+					list[#list + 1] = e
+				end
+			end
+		end
+		li.list, li.i = list, 0
+		if #list == 0 then
+			li.done, li.list, bs.listDirty = true, nil, true
+			return true
+		end
 	end
-	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do if w.item then fileItem(w.item, e) end end
-	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do if w.item then fileItem(w.item, e) end end
-	for id in pairs(e.gave or {}) do fileItem(id, e) end
+	repeat
+		li.i = li.i + 1
+		FX.fileItems(li.list[li.i])
+	until li.i >= #li.list or spent()
+	if li.i >= #li.list then
+		li.done, li.list, bs.listDirty = true, nil, true
+		return true
+	end
+	return false
+end
+function FX.file(e, fromRecord)
+	add(FX.filed, e)
+	for m in pairs(e.maps) do fileUnder(FX.byMap, m, e) end
+	FX.fileItems(e, fromRecord)
+	for _, quests in pairs({ e.offers, e.handins, e.claims and e.claims.offers, e.claims and e.claims.takes }) do
+		for id in pairs(quests) do fileUnder(FX.byQuest, id, e) end
+	end
 	FX.recount(e)
 end
 
@@ -1363,8 +1422,8 @@ L.reader({ words = "Counting the zones",
 	-- while the page is hidden (C.BookWork), or as Zones asks (FX.zoneCounts)
 	work = function() return nav:Top().place.set == "zones" and FX.countWork() end })
 -- entry e to be indexed again, in the background (and its answers to the needs asked again)
-function FX.mark(e)
-	FX.file(e)
+function FX.mark(e, fromRecord)
+	FX.file(e, fromRecord)
 	FX.nearestMemo = nil
 	FX.ans[e] = false -- a stale membership is refreshed before any read
 	local key = keyOf(e)
@@ -1390,7 +1449,8 @@ end
 -- entry first): a part waited on, so written first (Checklist.lua).
 C.Kept("book", function() return book end, function(b)
 	book, bs.book = b, b
-	FX.ans, FX.nearestMemo, FX.byMap, FX.byItem, FX.filed = {}, nil, {}, {}, {}
+	FX.ans, FX.nearestMemo, FX.byMap, FX.byItem, FX.byQuest, FX.filed = {}, nil, {}, {}, {}, {}
+	FX.itemRevision, FX.localItems = {}, { done = false, list = nil, i = 0 }
 	zc.n, zc.marks, zc.none, zc.of, zc.due, zc.di, zc.unsure, FX.zonesCaught = {}, {}, 0, {}, {}, 0, {}, false
 end, true)
 -- The places solved, kept too (the player, 2026-12-09: Nearby once worked right off a reload, from a
@@ -1578,6 +1638,15 @@ FX.CLAIM_KINDS = { "npc", "object" }
 -- still). FX.claims: the entries listed and the next, the kinds' IDs listed, the kind and ID in hand,
 -- and how many of all are done (the claims' reader's bar). True once all are.
 FX.claims = { lists = {}, mi = 0, kind = 1, at = 1, n = 0, total = 0 }
+-- Direct addresses can read a packed record while the worldwide index is still building.
+function FX.entry(kind, id)
+	local e = (kind == "npc" and book.npcs or book.objects)[id]
+	if (not e or not e.claims) and C.Ready() and not C.Holding("book") then
+		local claim = (kind == "npc" and C.Claims.Npc or C.Claims.Object)(id)
+		if claim then return FX.applyClaim(kind, id, claim) end
+	end
+	return e
+end
 function FX.claimWork()
 	if FX.claimsDone then return false end
 	if not C.Ready() or C.Holding("book") then return false end
@@ -1919,12 +1988,28 @@ do
 	local function background(stop)
 		sliceEnd = stop
 		bs.frameNo = bs.frameNo + 1
-		if C.Ready() and not WC.InCombat() then prefetch() end
-		if bs.page and bs.page:IsVisible() and bs.UI.pageWork then
+		-- An open panel requests the same geometry jobs as the map tab. Give those jobs
+		-- their slice before unrelated indexes and queued place solves can spend it. In a fight only
+		-- the page shown works (its work alone, nothing fetched): the rest waits for the fight's end
+		local tab = bs.page and bs.page:IsVisible() and bs.UI.pageWork
+		local fight = WC.InCombat()
+		if not tab and not fight and C.Ready() and next(bs.jobs) then heatWork("panel") end
+		if C.Ready() and not fight then FX.localItemWork() end
+		if tab then
+			if C.Ready() and not fight then prefetch() end
 			bs.UI.pageWork()
 			return false -- shown, it works every frame the page is open
 		end
-		if not C.Ready() or WC.InCombat() then return true end -- the journal's end or combat end wakes it
+		if fight then return true end -- the fight's end wakes it
+		if C.BookM and C.BookM.waysWork then
+			local _, pending = C.BookM.waysWork()
+			if pending then return false end
+		end
+		if not C.Ready() then return true end -- the journal's end wakes it (C.OnSeen, below)
+		if next(restale) then resolve() end
+		if not drained(SHOWN) then solve() end
+		if next(bs.jobs) then heatWork() end
+		prefetch()
 		local log = C.LoadLog.warm
 		if log and not log.ended then log.frames = log.frames + 1 end
 		FX.claimWork()
@@ -1934,6 +2019,7 @@ do
 		if drained(NEXT) or bs.frameNo % 2 == 0 then FX.work() end
 		bs.solve()
 		FX.work()
+		if next(bs.jobs) or next(restale) then return false end
 		if warm() then
 			if WC.StartupMark then WC.StartupMark("Compendium warm") end
 			return true
@@ -1950,7 +2036,10 @@ do
 	function C.BookWork()
 		local shown = bs.page and bs.page:IsVisible() or false
 		if not C.Ready() and C.Read then C.Read() end
-		WC.Background(background, nil, C.Ready() and shown and C.BookFinding() or nil, shown)
+		local urgent = (C.Ready() and shown and C.BookFinding())
+			or (C.BookM and C.BookM.waysPending and C.BookM.waysPending())
+			or nil
+		WC.Background(background, nil, urgent, shown)
 	end
 	local wake = CreateFrame("Frame")
 	wake:RegisterEvent("PLAYER_ENTERING_WORLD")
