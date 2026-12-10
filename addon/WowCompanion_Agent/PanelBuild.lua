@@ -100,25 +100,13 @@ local function resolvePlace(p)
 	return nil
 end
 
-local function aimAt(spot)
-	if not (spot and spot.map and spot.x and spot.y) then return end
-	local nav = cap("nav", "aim")
-	if nav then
-		nav.aim(spot.map, spot.x, spot.y, spot.name or "")
-	elseif WC.Aim and WC.Aim.To then
-		WC.Aim.To(spot.map, spot.x, spot.y, spot.name or "")
-	end
-end
-PB.AimAt = aimAt
-
-local function pinAt(spot, label)
-	if not (spot and spot.map and spot.x and spot.y) then return end
+function PB.Pin(spot, label)
 	local pins = cap("pins", "set")
-	if pins then
-		pins.set("panel", { { map = spot.map, x = spot.x, y = spot.y, label = label or spot.name or "" } })
-	end
+	if not (spot and spot.map and spot.x and spot.y and pins) then return end
+	return { words = label or "Pin on map", fn = function()
+		pins.set("panel", { { map = spot.map, x = spot.x, y = spot.y, label = label or spot.name } })
+	end }
 end
-PB.PinAt = pinAt
 
 -- Enrich a canonical Companion address into a Style.List door row using live game/Compendium/Market data.
 local function addressDoor(addr, label, detail, keyPrefix)
@@ -224,9 +212,7 @@ local function addressDoor(addr, label, detail, keyPrefix)
 		to = addr,
 		spot = spot,
 	}
-	if spot and spot.map and spot.x and spot.y then
-		row.square = { words = "Guide me", fn = function() aimAt(spot) end }
-	end
+	row.square = WC.Aim.Guide("Panel", spot)
 	return row
 end
 
@@ -323,7 +309,7 @@ local function addMap(out, sec)
 				icon = isObj and "vignetteloot" or "Waypoint-MapPin-Untracked", atlas = true,
 				to = targetAddr,
 				spot = spot, mapMarkKey = key,
-				square = { words = "Guide me", fn = function() aimAt(spot) end },
+				square = WC.Aim.Guide("Panel", spot),
 			}
 			if firstRow then row.label, firstRow = sec.label or (isRoute and "ROUTE" or "MARKS"), false end
 			out.items[#out.items + 1] = row
@@ -464,7 +450,7 @@ local function addList(out, sec)
 				right = yd and S.Yards(math.floor(yd + 0.5)) or "",
 				icon = "Waypoint-MapPin-Untracked", atlas = true,
 				spot = spot,
-				square = { words = "Guide me", fn = function() aimAt(spot) end },
+				square = WC.Aim.Guide("Panel", spot),
 			}
 		end
 		if row then
@@ -537,7 +523,7 @@ local function addPlan(out, sec, isPrimary)
 		if st.macro then
 			row.press = { words = name, macro = st.macro, hold = st.cost and WC.HOLD or nil, cost = st.cost == true }
 		end
-		if spot then row.square = { words = "Guide me", fn = function() aimAt(spot) end } end
+		row.square = WC.Aim.Guide("Panel", spot)
 		if i == 1 then row.label = (sec.label or "PLAN"):upper() end
 		out.items[#out.items + 1] = row
 	end
@@ -572,14 +558,14 @@ local function addActions(out, sec, openInTab)
 			local spot = resolvePlace(b.guide)
 			row.spot = spot
 			row.detail = b.detail or (spot and spotLabel(spot)) or nil
-			row.press = { words = label, fn = function() aimAt(spot) end }
-			if not spot then row.cant = "Unknown" end
+			row.press = WC.Aim.Guide("Panel", spot, label)
+			if not row.press then row.cant = spot and "Unavailable" or "Unknown" end
 		elseif b.pin then
 			local spot = resolvePlace(b.pin)
 			row.spot = spot
 			row.detail = b.detail or (spot and spotLabel(spot)) or nil
-			row.press = { words = label, fn = function() pinAt(spot, label) end }
-			if not spot then row.cant = "Unknown" end
+			row.press = PB.Pin(spot, label)
+			if not row.press then row.cant = spot and "Unavailable" or "Unknown" end
 		elseif b.to then
 			local addr = b.to
 			row.kind = "door"

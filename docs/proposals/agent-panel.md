@@ -32,8 +32,8 @@ When an agent presents multiple options (farm routes, gear upgrades, errands, ma
 | Go back | Circle at depth > 1 / Click back arrow or `Style.Trail` crumb | Pops `WC.Nav` stack, restoring cursor, scroll, and chip | Yes |
 | History | Mouse dock `Panels (N)`, Panel/Chat `More > Earlier panels` | Pushes `Panels` history list level; pick swaps active panel | Yes |
 | Open in owning tab | Mouse dock `<Tab>`, `More > Open in <Tab>`, action `open_tab: true` | Calls `WC.Pages.OpenInTab(addr, from)` (Circle in that tab returns to Chat) | Yes |
-| Guide me | Square / Mouse dock `Guide me` / `More > Guide me` / `guide` action | Aims nav arrow (`nav.to` / `WC.Aim.To` / `errands.aim`) | Yes |
-| Pin on map | `More > Pin on map` / `pin` action | Adds pin via `pins.add` | Yes |
+| Guide me | Square / Mouse dock `Guide me` / `More > Guide me` / `guide` action | Aims nav arrow (`WC.Aim.Set` / `errands.aim`) | Yes |
+| Pin on map | `More > Pin on map` / `pin` action | Replaces the panel pin via `pins.set` | Yes |
 | Protected macro press | Cross (`WCPanelPress`, tap or `WC.HOLD`) / Mouse secure overlay | Runs `SecureActionButtonTemplate` macro on hardware press (`"Fight"` in combat) | Yes (player press) |
 | Waiting Chat Offer | Cross (`WC.Offer.BUTTON`) / Mouse secure overlay | Runs waiting `press`/`reload` offer directly | Yes (player press) |
 | Errand press | Cross / Mouse secure overlay on Errands rows | Runs errand's own `WC.Errands.State(e).press` | Yes (player press) |

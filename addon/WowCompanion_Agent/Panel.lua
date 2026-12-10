@@ -676,7 +676,8 @@ local function layDock(ui, innerW, built)
 		end
 	elseif built and built.placeSpot then
 		local spot = built.placeSpot
-		verbs[#verbs + 1] = { label = "Guide me", run = function() PB.AimAt(spot) end }
+		local guide = WC.Aim.Guide("Panel", spot)
+		if guide then verbs[#verbs + 1] = { label = guide.words, run = guide.fn } end
 	end
 	local pageAddr = built and built.address
 	if pageAddr and not (it and it.kind == "thing" and it.to) and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(pageAddr) then
@@ -1108,8 +1109,9 @@ function P.RowMenu(it)
 	if it then
 		if it.spot then
 			local spot = it.spot
-			out[#out + 1] = { "Guide me", function() PB.AimAt(spot) end }
-			out[#out + 1] = { "Pin on map", function() PB.PinAt(spot, it.name) end }
+			local guide, pin = WC.Aim.Guide("Panel", spot), PB.Pin(spot, it.name)
+			if guide then out[#out + 1] = { guide.words, guide.fn } end
+			if pin then out[#out + 1] = { "Pin on map", pin.fn } end
 		end
 		if it.to and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(it.to) then
 			local addr = it.to
@@ -1181,7 +1183,7 @@ local function guideTarget()
 	if it and it.square then return it.square end
 	if K.built and K.built.placeSpot then
 		local spot = K.built.placeSpot
-		return { words = "Guide me", fn = function() PB.AimAt(spot) end }
+		return WC.Aim.Guide("Panel", spot)
 	end
 	return nil
 end

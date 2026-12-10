@@ -546,13 +546,6 @@ if WC.Pages and WC.Pages.Register then
 		return 7 * 86400
 	end
 
-	local function aimSpot(spot)
-		if not (spot and spot.map and spot.x and spot.y) then return end
-		local nav = WC.Has("nav", "to") and WC.Use("nav")
-		if nav and nav.to then nav.to(spot.map, spot.x, spot.y, spot.name or "")
-		elseif WC.Aim and WC.Aim.To then WC.Aim.To(spot.map, spot.x, spot.y, spot.name or "") end
-	end
-
 	local function placeFromParsed(parsed)
 		local bs = C.BookState
 		local P = bs and bs.P
@@ -773,7 +766,7 @@ if WC.Pages and WC.Pages.Register then
 						row.press = { words = r.actWords or r.name, fn = r.act }
 					end
 					if spot then
-						row.square = { words = "Guide me", fn = function() aimSpot(spot) end }
+						row.square = WC.Aim.Guide("Compendium", spot)
 						if not page.placeSpot then page.placeSpot = spot end
 					end
 					if pendingLabel then row.label, pendingLabel = pendingLabel, nil end

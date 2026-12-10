@@ -718,6 +718,7 @@ do
 		if #ranked(cap) == 0 then return nil end
 		if not facades[cap] then
 			facades[cap] = setmetatable({}, { __index = function(_, method)
+				if not WC.Has(cap, method) then return end
 				return function(...)
 					for _, p in ipairs(ranked(cap)) do
 						local fn = p.impl[method]

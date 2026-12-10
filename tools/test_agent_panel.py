@@ -151,10 +151,7 @@ local CAPS = {
 	nav = {
 		here = function() return 1, 1000, 2000 end,
 		world = function(map, x, y) return 1, 1000 + (x - 50) * 10, 2000 + (y - 35) * 10 end,
-		to = function(map, x, y, name) AIMED = { map = map, x = x, y = y, name = name } end,
-	},
-	pins = {
-		add = function(map, x, y, label) PINNED = { map = map, x = x, y = y, label = label } end,
+		aim = function(map, x, y, name) AIMED = { map = map, x = x, y = y, name = name } end,
 	},
 	market = {
 		house = function() return "Horde" end,
@@ -203,10 +200,13 @@ local CAPS = {
 		aim = function(e) AIMED = { errand = e.id } end,
 	},
 }
-WC.Has = function(cap, method)
-	return CAPS[cap] and type(CAPS[cap][method]) == "function" and "Stub" or nil
-end
-WC.Use = function(cap) return CAPS[cap] end
+for cap, impl in pairs(CAPS) do WC.Provide(cap, "Fixture", impl) end
+C_AddOns = { IsAddOnLoaded = function(name) return name == "Polestar" end }
+Polestar = { Pins = { SetLayer = function(layer, pins)
+	if layer ~= "WowCompanion.aim" then
+		PINNED = { map = pins[1].map, label = pins[1].tooltip }
+	end
+end, ClearLayer = function() end } }
 WC.Conversations = {
 	list = { "", "l1" },
 	Label = function(s) return s == "" and "Main" or "Addons" end,
@@ -289,7 +289,7 @@ WC.Pages.Register("compendium", {
 					{ kind = "door", key = "src:11735", label = "GET IT", name = "Stonelash Scorpid",
 						detail = "Silithus (53.3, 31.3)", right = "4% (2/55)", to = "npc:11735",
 						spot = { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" },
-						square = { words = "Guide me", fn = function() WC.PanelBuild.AimAt({ map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" }) end } },
+						square = WC.Aim.Guide("Compendium", { map = 1451, x = 53.3, y = 31.3, name = "Stonelash Scorpid" }) },
 					{ kind = "door", key = "src:15170", name = "Rutgar Glyphshaper",
 						detail = "Silithus (51.2, 38.9)", right = "25% (1/4)", to = "npc:15170",
 						spot = { map = 1451, x = 51.2, y = 38.9, name = "Rutgar Glyphshaper" } },
@@ -662,8 +662,12 @@ def main():
     if not child:
         sys.exit("WC.ChildFrame not found in Engine.lua")
     lua.execute(child.group(0))
+    capabilities = engine[engine.index("local providers = kept"):engine.index("-- An addon's own saved table")]
+    lua.execute("local kept = function() return {} end\n" + capabilities)
     lua.execute(SETUP)
     for path in (
+        os.path.join(CORE, "Providers", "Pins.lua"),
+        os.path.join(CORE, "Aim.lua"),
         os.path.join(CORE, "Background.lua"),
         os.path.join(CORE, "Style.lua"),
         os.path.join(CORE, "ScrollBar.lua"),

@@ -25,6 +25,14 @@ end
 
 function WC.Aim.Can() return WC.Has("nav", "aim") or WC.Has("pins", "set") end
 
+-- A page can offer Guide only when this coordinate can be drawn.
+function WC.Aim.Guide(owner, spot, words)
+	if not (spot and spot.map and spot.x and spot.y and WC.Aim.Can()) then return end
+	return { words = words or "Guide me", fn = function()
+		WC.Aim.Set(owner, table.concat({ spot.map, spot.x, spot.y }, ":"), { spot }, spot.name)
+	end }
+end
+
 function WC.Aim.Holds(owner, key)
 	return held ~= nil and held.owner == owner and (key == nil or held.key == key)
 end
