@@ -229,9 +229,8 @@ def seam(A, B, ax):
             # heights in world voxels: each ADT's base differs
             za = lambda c: A.base + ah0 + (ah1 - ah0) * (c - a0) / (a1 - a0)
             zb = lambda c: B.base + bh0 + (bh1 - bh0) * (c - b0) / (b1 - b0)
-            real = lambda c: c in (a0, a1) and c in (b0, b1)
-            agree = [abs(za(c) - zb(c)) <= CLIMB for c in (lo, hi)]
-            if (real(lo) and agree[0]) or (real(hi) and agree[1]) or (not real(lo) and not real(hi) and all(agree)):
+            # one floor where they agree within a climb at both ends of the overlap (as the weld's two ends)
+            if abs(za(lo) - zb(lo)) <= CLIMB and abs(za(hi) - zb(hi)) <= CLIMB:
                 out.append((i, j, q, r, lo, hi))
     return out
 

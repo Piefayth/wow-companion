@@ -2,8 +2,8 @@
 
     python -I tools/nav/pack.py <map id> [--measure]
         joins the baked ADTs (mesh.py) and writes addon/WowCompanion_Walk<map>/ (the map's part: reach, drops
-        between components, which part holds each ADT) and addon/WowCompanion_Walk<map>_<n>/ (the ADTs, about 2 MB
-        a part), all load on demand, read by addon/WowCompanion_Travel/Walk.lua (a part when an ADT in it is first
+        between components, which part holds each ADT) and addon/WowCompanion_Walk<map>_<n>/ (the ADTs, at most
+        FILE, 1 MB, a part), all load on demand, read by addon/WowCompanion_Travel/Walk.lua (a part when an ADT in it is first
         asked), and prints what they weigh; --measure prints what they would weigh and writes nothing. Each
         addon needs WowCompanion_Travel and is in the WowCompanion group.
 
@@ -47,7 +47,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mesh  # noqa: E402  (imports guard)
 import numpy as np  # noqa: E402
 
-FILE = 2 << 20  # bytes of strings a Lua file
+# bytes of strings a part's Lua file at most (an ADT larger alone in its own): a part's load cannot be cut, and begins a
+# frame of its own (Walk.lua), so it is held under the 8 ms a frame's slice asks: a 2.07 MB part took 9.6 ms to load
+# alone and 12.1 ms in a walk's heap (lupa's Lua 5.1, tools/test_walk.py 14's frames, 2026-12-10); 1 MB about 6
+FILE = 1 << 20
 
 
 def planes(a, width):
@@ -199,7 +202,8 @@ def pack(M):
             on = li == j
             lp[on] = renumber[M.keys[j]][lpoly[on]]
         rows = np.stack([p, e, slot, cx - np.floor(tx).astype(np.int64), cz - np.floor(tz).astype(np.int64), lp], 1)
-        rows = rows[np.lexsort(rows.T[::-1])].reshape(-1, 6)
+        # (sorted; a row twice, the same drop to the same landing cell and polygon, once)
+        rows = np.unique(rows, axis=0).reshape(-1, 6)
         out[k] = text(tile_bytes(v, P, A.area[po] == mesh.A_WATER, A.base, rows,
                                  number[M.comp[M.offset[ki] + po]]))
     keep = M.comp_drops
@@ -228,12 +232,12 @@ def sources(map_id, tiles, head):
     parts, part, size = [], [], 0
     which = np.zeros(4096, np.uint8)
     for (tx, ty), s in sorted(tiles.items()):
+        if part and size + len(s) > FILE:
+            parts.append(part)
+            part, size = [], 0
         part.append('T[%d]="%s"\n' % (ty * 64 + tx, s))
         which[ty * 64 + tx] = len(parts) + 1
         size += len(s)
-        if size >= FILE:
-            parts.append(part)
-            part, size = [], 0
     if part:
         parts.append(part)
     if len(parts) > 255:

@@ -26,7 +26,7 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 - `mesh.py`: joins the ADTs: within an ADT, open edges running the same two columns whose heights agree within a
   climb at both ends, each the other's only such (Recast welds two regions' corner only within 2 voxels, and on steep ground their contours give it
   heights further apart: Thousand Needles' ramps were cut, walks 35 and 38); seams between ADTs (the edges of both on the border line, over their overlap, where their
-  heights agree within a climb at an end both have a vertex, or at both ends when they share none), drops resolved to
+  heights agree within a climb at both ends of the overlap, the weld's rule), drops resolved to
   the polygon they land on, walk components (polygons joined by edges and seams), drops between components, and reach
   from the fixed places (the client's flight and transport nodes). `mesh.surfaces` is the Compendium's cells of it.
 - `pack.py <map>`: the data addons, one string an ADT (its header says the bytes). Neighbours, seams and the polygons
@@ -55,7 +55,6 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 | STEP_OVER | 2 cells | rcbake.cpp | steep strips stepped over: the old maps' 1.04 yd sample a step was checked across |
 | drop takeoffs | an open edge cut into pieces of at most SPACING / 2 = 2.5 yd, each tried at the normal and ANGLES = 2 steps of ANGLE = 30 degrees either side | rcbake.cpp, bake.py SPACING 5 | a fall slides down steep ground, seldom along the normal (Thousand Needles' detours). Every direction, swept exactly, was measured (2026-12-10): Kalimdor 56.4 MB against 45.0, walks 35 and 38 about 1 s faster; the weld below was what they lacked |
 | WALK_OUT | 8 cells | rcbake.cpp | a takeoff walks out over walkable spans first: an open edge can lie inside the ledge |
-| kept drops | new for their polygon: takeoff SPACING (5 yd) from every kept one's, or landing more than LAND_APART = 2 yd from theirs | rcbake.cpp | one link a ledge's stretch a landing |
 | CROSS | 8 yd | Walk.lua | crossing points on a portal (the prototype's STEP8: midpoints alone went round the wrong side) |
 | OFF | 3 yd | Walk.lua | a place off the mesh joins its nearest polygon within this |
 | MOVED, ROUNDS | 1e-4 yd, 4 | Walk.lua | the shore slide stops when nothing moves, or after 4 rounds |
@@ -69,13 +68,16 @@ cuts, the bands' gap (DROP + HEIGHT).
 
 **Drop links are not thinned.** A link is redundant exactly when another way from its takeoff to its landing takes no
 longer; a walk or another link takes at least the straight line at run speed, which is what a drop takes, so only
-collinear ones would go. The pack meets its budget without thinning (below).
+collinear ones would go. Only the same link twice goes: one takeoff's directions landing in the same cell (rcbake),
+and the same row in the pack. The proximity thinning before (a link dropped near a kept one, decided before landings
+were resolved, so a link that then found no polygon could hide one that would have) is gone.
 
 ## The data (`addon/WowCompanion_Walk*`)
 
 An ADT's string: vertices in Morton order (delta coded, byte planes), polygons each begun at its least vertex and
 ordered by them, a component index a polygon, drops (takeoff polygon, edge, piece, the landing cell's offset, the
-landing polygon). Same addon names and parts as the old maps (2 MB a part); the number of part folders is what
+landing polygon). Same addon names as the old maps; a part at most 1 MB (pack.py's FILE: its load
+cannot be cut and is held under a frame's 8 ms slice, measured 2026-12-10); the number of part folders is what
 `pack.py` prints.
 
 ## In game (`addon/WowCompanion_Travel/Walk.lua`)

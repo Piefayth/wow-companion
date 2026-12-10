@@ -2,8 +2,8 @@
 -- with Recast from the game client's own terrain, buildings and models and written by tools/nav/pack.py, which
 -- says the bytes; docs/proposals/navmesh.md is the design). Each map is one addon, WowCompanion_Walk<inst> (its
 -- components' reach, the drops between them, which part holds each ADT), and its ADTs a few more,
--- WowCompanion_Walk<inst>_<part>, about 2 MB each: a map's addon is loaded when the map is first asked about and a
--- part when an ADT in it is, never in a fight. The bytes are this file's alone: the Compendium (Harvest_Checklist's
+-- WowCompanion_Walk<inst>_<part>, at most 1 MB each (pack.py's FILE): a map's addon is loaded when the map is first
+-- asked about and a part when an ADT in it is, never in a fight. The bytes are this file's alone: the Compendium (Harvest_Checklist's
 -- Sources.lua) asks the ground through T.TileAt, T.Reach and T.GroundRead.
 --
 -- The mesh. An ADT (tx, ty; key ty * 64 + tx; its least corner x0 = (31 - ty) * TILE, y0 = (31 - tx) * TILE) is
@@ -497,8 +497,7 @@ local function wy(A, v) return A.y0 + A.vx[v] * CS end
 
 -- The seams over A's border dir (1 vx = 0, 2 vx = 1024, 3 vz = 0, 4 vz = 1024) with B, the ADT beyond it, filled on
 -- whichever side lacks them. An overlap of two border edges is a seam where they are one floor (tools/nav/mesh.py's
--- seam(), the same numbers): at an end where both have a vertex their heights agree within a climb; with no such end,
--- at both ends. Its record, kept on both sides: { lo, hi (columns), k (the canonical node key's base: the ADT whose
+-- seam(), the same numbers): their heights agree within a climb at both ends of the overlap. Its record, kept on both sides: { lo, hi (columns), k (the canonical node key's base: the ADT whose
 -- line is 1024), and per side the ADT key and polygon }.
 local OPP = { 2, 1, 4, 3 }
 local function stitch(A, B, dir)
@@ -522,9 +521,7 @@ local function stitch(A, B, dir)
 			if hi > lo then
 				local function za(col) return a[4] + (a[6] - a[4]) * (col - a[3]) / (a[5] - a[3]) end
 				local function zb(col) return c[4] + (c[6] - c[4]) * (col - c[3]) / (c[5] - c[3]) end
-				local function real(col) return (col == a[3] or col == a[5]) and (col == c[3] or col == c[5]) end
-				local alo, ahi = abs(za(lo) - zb(lo)) <= CLIMB, abs(za(hi) - zb(hi)) <= CLIMB
-				if (real(lo) and alo) or (real(hi) and ahi) or (not real(lo) and not real(hi) and alo and ahi) then
+				if abs(za(lo) - zb(lo)) <= CLIMB and abs(za(hi) - zb(hi)) <= CLIMB then
 					o = o + 1
 					local s = { lo = lo, hi = hi, za0 = za(lo), za1 = za(hi), dir = hd,
 						k = ((((2 * 4096 + hiSide.key) * 65536 + a[1]) * 8 + a[2] - 1) * 64 + o) * 128,

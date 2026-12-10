@@ -48,9 +48,6 @@ static const double ANGLE = 3.14159265358979323846 / 6;  // 30 degrees between t
 // begins: a polygon's open edge can lie inside the ledge (contour simplification, specks it dropped), and the walk
 // crosses that. Proposed, for the player's approval.
 static const int WALK_OUT = 8;
-// A link is kept only when new for its polygon: its takeoff spacingCells from every kept one's, or its landing
-// more than LAND_APART yards (flat plus height) from theirs. Proposed, for the player's approval.
-static const float LAND_APART = 2.0f;
 
 struct P {
     float cs, ch, height, climb, radius, maxErr, maxEdge, swim, drop, slope, adtMinX, adtMinZ;
@@ -66,7 +63,7 @@ struct Ctx : rcContext {
 
 static bool rd(FILE* f, void* p, size_t n) { return fread(p, 1, n, f) == n; }
 
-struct Link { int poly, edge, slot, slots, take, lx, lz, ly; float tx, tz; };
+struct Link { int poly, edge, slot, slots, take, lx, lz, ly; };
 
 // Recast leaves an edge along the tile's border untessellated (its maxEdgeLen applies to walls and area edges
 // only): one edge the tile long, with heights at its ends alone. Each simplified contour edge lying on a border line
@@ -368,13 +365,12 @@ int main(int argc, char** argv) {
                                 if (tmx < tmz) { tmx += tdx; cx += stx; } else { tmz += tdz; cz += stz; }
                             }
                             if (!landed) continue;
-                            Link L{pi, j, k, slots, take, lx, lz, ly, (float)(sx - p.border), (float)(sz - p.border)};
+                            Link L{pi, j, k, slots, take, lx, lz, ly};
+                            // the same takeoff to the same landing cell by another direction is the same link
                             bool fresh = true;
                             for (size_t q = links.size(); q-- > first;) {
                                 const Link& K = links[q];
-                                const float dt = hypotf(K.tx - L.tx, K.tz - L.tz) * p.cs;
-                                const float dl = hypotf((float)(K.lx - L.lx), (float)(K.lz - L.lz)) * p.cs + fabsf((float)(K.ly - L.ly)) * p.ch;
-                                if (dt < p.spacingCells * p.cs && dl < LAND_APART) { fresh = false; break; }
+                                if (K.edge == L.edge && K.slot == L.slot && K.lx == L.lx && K.lz == L.lz && K.ly == L.ly) { fresh = false; break; }
                             }
                             if (fresh) links.push_back(L);
                         }
