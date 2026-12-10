@@ -1050,12 +1050,21 @@ def main():
     drawn = G.ROUTES[len(G.ROUTES)].lines
     if not drawn or [(p_.x, p_.y) for p_ in drawn[1].pts.values()] != [(cx, cy), (-1100, 30)]:
         problems.append("11 the way drawn from its corner on: %s" % (drawn and [(p_.x, p_.y) for p_ in drawn[1].pts.values()]))
-    # 12: nothing made by a frame with nothing changed, nor by a step on along the way (no background work either)
+    # 12: nothing made by a frame with nothing changed, nor by a step on along the way (no background work either).
+    # Each is measured after a full collection, the collector then stopped, and one frame (which interns again the
+    # strings it makes). The collection also trims Lua's stack, and a frame a few slots deeper than the one before
+    # it grew it back by doubling, which is the collector's, never the frame's (2.2 KB, or none, as the stack's
+    # size fell: with Python's hash seed, 2026-12-10): so the stack is grown back at once, past any frame's
+    # need (unpack checks the stack for every value it returns, up to the 8,000 slots Lua lets a C call ask).
+    lua.execute("""function QUIET()
+        collectgarbage()
+        collectgarbage("stop")
+        unpack({}, 1, 7900)
+    end""")
     made, formats = lua.eval("""function(frame)
         local format, n = string.format, 0
         string.format = function(...) n = n + 1 return format(...) end
-        collectgarbage()
-        collectgarbage("stop")
+        QUIET()
         frame.OnUpdate(frame, 0.016)
         local before = collectgarbage("count")
         frame.OnUpdate(frame, 0.016)
@@ -1071,9 +1080,7 @@ def main():
         Player.north = Player.north - 0.0001
         frame.OnUpdate(frame, 0.016)
         RunJobs()
-        collectgarbage()
-        collectgarbage("stop")
-        -- (a full collection shrinks Lua's stack: the step after it grows it back, which is the collector's)
+        QUIET()
         Player.north = Player.north - 0.0001
         frame.OnUpdate(frame, 0.016)
         local before, steers = collectgarbage("count"), STEERS
