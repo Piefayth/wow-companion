@@ -655,7 +655,7 @@ return "ok"
 """
 
 
-def main():
+def panel_runtime():
     lua = luagame.runtime()
     luagame.strict(lua)
     lua.execute(GAME)
@@ -682,6 +682,11 @@ def main():
     ):
         lua.execute(open(path, encoding="utf-8").read())
     lua.execute(REGISTER_STUB_COMPENDIUM)
+    return lua
+
+
+def main():
+    lua = panel_runtime()
     out = lua.execute(TESTS)
     assert out == "ok", f"unexpected result: {out}"
     print("test_agent_panel: all assertions passed")

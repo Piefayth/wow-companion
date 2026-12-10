@@ -409,6 +409,17 @@ fn field<'a>(command: &'a Value, name: &str) -> io::Result<&'a str> {
 
 #[cfg(test)]
 mod tests {
+    /// Replay an actual agent answer through the same serializer that feeds the addon.
+    #[test]
+    #[ignore = "reads WC_PANEL_ANSWER from disk"]
+    fn serialize_panel_answer() {
+        let path = std::env::var_os("WC_PANEL_ANSWER").expect("set WC_PANEL_ANSWER to an answer.json");
+        let raw = std::fs::read_to_string(path).unwrap();
+        let command = serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap();
+        let answer = super::spoken(&command).unwrap();
+        println!("INBOX {}", answer.inbox.map_or_else(|| "nil".into(), |msg| msg.lua()));
+    }
+
     /// A bar step carries what the agent believes the slot holds to the addon, which
     /// refuses a slot holding anything else (Steps.lua; tools/test_bar_step.py).
     #[test]
