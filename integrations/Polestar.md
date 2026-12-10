@@ -1,6 +1,6 @@
 # Polestar
 
-GPL: call it, never copy its code. A map, an arrow and levelling guides. The arrow our code
+GPL-3.0-or-later, as ours is: its code may be taken, its copyright and credit kept (as it credits Shortest Path Forever); never its databases or walking maps (below). A map, an arrow and levelling guides. The arrow our code
 aims is ours (`WC.Use('nav').aim(map, x, y, label)`, x, y 0-100; `.release()`: WowCompanion_Nav), never
 Polestar's (its own guide still has it).
 
