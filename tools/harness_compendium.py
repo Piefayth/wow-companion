@@ -552,8 +552,11 @@ def planted(lua, M):
          "rows": [dict({"item": 200 + i, "price": 5 + i, "stack": 5 if i == 0 else 1, "stock": -1, "usable": True},
                        **({"purchasable": False, "queststart": True} if i == 1 else {})) for i in range(30)]},
         # creature 7, two lives seen over times that overlap, each within every interaction
-        # distance of two places 38 yd apart: it moved (where it roams), at least 2 seen at once
+        # distance of two places 38 yd apart: it moved (where it roams), at least 2 seen at once; a third
+        # seen once, within every interaction distance of one place: a spot of a thing that moves (the
+        # Stonelash Flayer's, which the maps pinned as stars over its ground, 2026-12-10)
         {"kind": "life", "life": 1, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000A"},
+        {"kind": "life", "life": 3, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000C"},
         {"kind": "life", "life": 2, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000B"},
         sighted(7, 250, 300, reaction=2, attack=True),
         # profession trainers (kind 2) whose lessons are Fishing's spells (7731, 7620: ProfessionSpells.lua,
@@ -572,7 +575,7 @@ def planted(lua, M):
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 13, "map": MAP, "x": 150, "y": 850},
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 13, "map": MAP, "x": 850, "y": 150},
     ] + [dict(tc.CALM, kind="edge", edge="near", npc=7, life=life, near=15, dead=False, loading=False, map=MAP, x=x, y=y, ms=0)
-         for life, x, y in ((1, 200, 200), (2, 200, 400), (1, 300, 200), (2, 300, 400))]
+         for life, x, y in ((1, 200, 200), (2, 200, 400), (1, 300, 200), (2, 300, 400), (3, 700, 300))]
     lines = [M.Line(tc.to_lua(lua, head), 0)] + [M.Line(tc.to_lua(lua, r), 1 + i) for i, r in enumerate(recs)]
     return ["\n".join(lines)], 1000 + len(recs) + 10
 

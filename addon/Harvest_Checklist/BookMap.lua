@@ -514,6 +514,13 @@ function C.WhereNext()
 	WC.Say(("Compendium map: %s (%d of %d)"):format(UI.WHERE[UI.where].name, UI.where, #UI.WHERE))
 	if UI.drawShown then UI.drawShown() end
 end
+-- the one shape of the look picked made for placed (UI.extentFor's, kept on the place), for the other maps
+-- that draw a thing's place (Provide's mapArt); nil in the first look and until made
+function C.BookLookShape(placed)
+	local w = UI.WHERE[UI.where]
+	local kept = w ~= UI.WHERE[1] and placed.extent and placed.extent[w.name]
+	return kept and kept.shape or nil
+end
 -- the shape of look w for the thing shown (sub) on its place: { shape } once made, false when there
 -- is none; meanwhile the last made for the same thing and look, else nil (the map then draws no shape
 -- and says it works it out). Made first of the map's jobs (a few frames): a mover's first from where it
@@ -896,19 +903,19 @@ local function drawMap(sub)
 	E.sub = sub
 	E.atX, E.atY = select(2, player())
 	UI.mini:Show()
-	-- the set's pins, the chosen thing's among them (its lit ones laid over them last): the set's
-	-- part the same whichever row is chosen, so a move down the list lays only the lit pins
+	-- the set's pins (each thing's B.Pins: none for one that moves), the chosen thing's among them (its lit
+	-- ones laid over them last): the set's part the same whichever row is chosen, so a move down the list
+	-- lays only the lit pins
 	E.marks = {}
 	for _, it in ipairs(sub.set or {}) do
 		if it.e and it.map == sub.map and it.placed then
-			for _, p in ipairs(it.placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = it.e, atlas = entryAtlas(it.e), other = it.placed.claimed } end
+			for _, p in ipairs(B.Pins(it.placed)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = it.e, atlas = entryAtlas(it.e), other = it.placed.claimed } end
 		end
 	end
-	-- the chosen thing: its spots lit pins; where it may stand apart from them its true shape, an
-	-- opaque edge round a translucent inside; where it may be while it moves (Places' T.Tiers) the
-	-- same in blue, Weakly faint and Sure over it at full strength (never a pin at an area's middle,
-	-- where nothing need stand), a moving one's icon at the top of where it is Sure (else Weakly) to be;
-	-- the heat map over them when it is on (UI.heat)
+	-- the chosen thing: its pins lit (B.Pins: a thing that moves none); where it may stand apart from them
+	-- its true shape, an opaque edge round a translucent inside; where it may be while it moves (Places'
+	-- T.Tiers) the same in blue, Weakly faint and Sure over it at full strength (never a pin at an area's
+	-- middle, where nothing need stand); the heat map over them when it is on (UI.heat)
 	-- (its areas apart from its spots drawn as the one place they make: a creature of a hundred
 	-- lives is one edge, not a hundred)
 	local placed = sub.placed
@@ -965,25 +972,17 @@ local function drawMap(sub)
 	if placed and not sub.e then
 		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = sub.atlas or ART.quest, lit = true } end
 	end
-	if placed and sub.e and E.oneLook then
-		-- one shape: its spots' pins, no kills' or others' stars (their records are in its details); a
-		-- creature that moves no icon at all (the player, 2026-12-09: a star on something that walks
-		-- marks nothing); the shape and the heat say where it is
-		if not placed.moved then
-			for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
-		end
-	elseif placed and sub.e then
-		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
+	if placed and sub.e then
+		for _, p in ipairs(B.Pins(placed)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), lit = true, other = placed.claimed } end
+	end
+	-- the first look's stars of a thing that stands: where it died, and where other players saw it (a thing
+	-- placed by us), faint (their records, never its place); one shape's look has none (its records are in
+	-- its details), nor a thing that moves in any look
+	if placed and sub.e and not E.oneLook and not placed.moved then
 		local killed = placed.killed
 		for i = 1, killed and #killed.x or 0 do E.marks[#E.marks + 1] = { x = killed.x[i], y = killed.y[i], e = sub.e, atlas = entryAtlas(sub.e), other = true } end
-		-- a thing placed by us: where other players saw it too, faint (their records, never its place)
 		if not placed.claimed then
 			for _, p in ipairs(FX.othersAt(sub.e, sub.map)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, e = sub.e, atlas = entryAtlas(sub.e), other = true } end
-		end
-		if #placed.spots == 0 and (placed.sure or placed.weak) then
-			local s = placed.sure or placed.weak
-			local row = s.rows[s.j0]
-			E.marks[#E.marks + 1] = { x = (row[1] + row[2] + 1) * s.step / 2, y = s.j0 * s.step, e = sub.e, atlas = entryAtlas(sub.e), lit = true }
 		end
 	end
 	if placed and sub.e and sub.e.npc then E.heatKey = { npc = sub.e.npc, map = sub.map } end
