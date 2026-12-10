@@ -91,17 +91,19 @@ WC.Provide("itemSource", "Compendium", {
 				out[#out + 1] = s
 			end
 		end
-		for id, e in pairs(book().npcs) do
-			for _, w in ipairs(e.vendor and e.vendor.rows or {}) do
-				if w.item == item then add({ type = "vendor", npc = id }) break end
+		for _, e in ipairs(C.BookFind.byItem[item] or {}) do
+			if e.npc then
+				for _, w in ipairs(e.vendor and e.vendor.rows or {}) do
+					if w.item == item then add({ type = "vendor", npc = e.npc }) break end
+				end
 			end
 		end
 		local ci = C.Claims.Item(item)
 		for _, npc in ipairs(ci and ci.vendors or {}) do add({ type = "vendor", npc = npc }) end
 		-- the corpses of ours that held it (Loot's tallies), then EG Link's, then Drop Tables'
 		local D = C.Sources.Loot()
-		for id in pairs(book().npcs) do
-			local corpses = D and D.Corpses and D.Corpses(id)
+		for _, id in ipairs(D and D.Givers and D.Givers(item) or {}) do
+			local corpses = D.Corpses and D.Corpses(id)
 			local d = corpses and corpses.items[item]
 			if d then add({ type = "drop", npc = id, drops = d.n, of = corpses.times }) end
 		end
@@ -505,6 +507,8 @@ WC.Provide("compendium", "Compendium", {
 	end,
 	zone = function(mapID) return tonumber(mapID) and zoneSummary(tonumber(mapID)) or nil end,
 	zoneName = zoneName,
+	itemHeld = function(id) return id and R.ItemHeld(id) or nil end,
+	bankAge = function() return C.BookState and C.BookState.MK and C.BookState.MK.bankAge() or nil end,
 }, { rank = 10 })
 
 -- Shared WC.Pages provider: renders Compendium's own BookModels places (things, zones, lists,
@@ -732,7 +736,16 @@ if WC.Pages and WC.Pages.Register then
 					if pendingLabel then page.lines[#page.lines + 1] = { kind = "head", text = pendingLabel }; pendingLabel = nil end
 					if r.pending then
 						page.hasLive, page.waiting = true, true
-						page.lines[#page.lines + 1] = { loading = { words = r.note } }
+						local load = { words = r.note }
+						if r.note == C.BookM.CHECKING_LOCAL then
+							if not C.Ready() then
+								load.done, load.total = C.ReadProgress()
+								C.Read()
+							else
+								load.done, load.total = C.BookFind.localItemProgress()
+							end
+						end
+						page.lines[#page.lines + 1] = { loading = load }
 					else
 						page.lines[#page.lines + 1] = { text = r.note, kind = "dim" }
 					end
@@ -796,7 +809,7 @@ if WC.Pages and WC.Pages.Register then
 			if parsed.kind == "thing" and (parsed.sub == "npc" or parsed.sub == "object") then
 				C.BookFind.entry(parsed.sub, tonumber(parsed.arg))
 			end
-			M.retainWays(ctx.owner, place)
+			if ctx and ctx.owner then M.retainWays(ctx.owner, place) end
 			local ent = { place = place, filter = ctx and ctx.viewKey or nil }
 			local model = M.of(ent)
 			if not model then return nil end

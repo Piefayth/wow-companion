@@ -113,6 +113,48 @@ local function readAura(id, label)
 	return { label = name, value = "Active", tone = "good", done = true }
 end
 
+local function safeNum(v)
+	if issecretvalue and issecretvalue(v) then return nil end
+	return type(v) == "number" and v or nil
+end
+
+function LV.Held(itemID)
+	itemID = tonumber(itemID)
+	if not itemID then return nil end
+	if WC.Has and WC.Has("compendium", "itemHeld") then
+		local comp = WC.Use("compendium")
+		if comp and comp.itemHeld then return comp.itemHeld(itemID) end
+	end
+	local count = C_Item and C_Item.GetItemCount
+	if type(count) ~= "function" then return nil end
+	local ok, raw = pcall(count, itemID, false)
+	local held = ok and safeNum(raw) or nil
+	if not held then return nil end
+	local worn = 0
+	if GetInventoryItemID then
+		local function at(slot)
+			if not slot then return end
+			local ok2, eq = pcall(GetInventoryItemID, "player", slot)
+			if ok2 and safeNum(eq) == itemID then worn = worn + 1 end
+		end
+		for slot = 1, 19 do at(slot) end
+		local bagSlots = safeNum(NUM_TOTAL_EQUIPPED_BAG_SLOTS) or safeNum(NUM_BAG_SLOTS) or 0
+		if C_Container and C_Container.ContainerIDToInventoryID then
+			for bag = 1, bagSlots do
+				local ok3, inv = pcall(C_Container.ContainerIDToInventoryID, bag)
+				if ok3 then at(safeNum(inv)) end
+			end
+		end
+	end
+	local ok4, rawBank = pcall(count, itemID, true)
+	local withBank = ok4 and safeNum(rawBank) or nil
+	return {
+		worn = worn,
+		bags = math.max(0, held - worn),
+		bank = withBank and math.max(0, withBank - held) or nil,
+	}
+end
+
 function LV.Read(spec)
 	if type(spec) ~= "table" then return { label = "", value = "" } end
 	local kind = spec.kind
@@ -121,17 +163,17 @@ function LV.Read(spec)
 
 	if kind == "bag_count" or kind == "bank_count" then
 		local itemID = tonumber(id)
-		local count = C_Item and C_Item.GetItemCount
-		local bags = itemID and count and count(itemID, false)
-		local have = bags
-		if kind == "bank_count" and bags then
-			local total = count(itemID, true)
-			have = total and total - bags
-		end
+		local held = LV.Held(itemID)
+		local have = held and (kind == "bank_count" and held.bank or held.bags)
 		if have == nil then
-			return { label = itemLabel(itemID, label), value = "Count unavailable", tone = "dim" }
+			return { label = itemLabel(itemID, label), value = "…", tone = "dim", icon = itemIcon(itemID) }
 		end
 		local val, prog, done = countWithNeed(have, spec.need)
+		if kind == "bank_count" and WC.Has and WC.Has("compendium", "bankAge") then
+			local comp = WC.Use("compendium")
+			local age = comp and comp.bankAge and comp.bankAge()
+			if age and age ~= "" then val = ("%s · %s"):format(val, age) end
+		end
 		return { label = itemLabel(itemID, label), value = val, progress = prog, done = done,
 			tone = done and "good" or nil, icon = itemIcon(itemID) }
 	end

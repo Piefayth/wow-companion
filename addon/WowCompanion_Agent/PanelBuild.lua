@@ -145,7 +145,8 @@ local function addressDoor(addr, label, detail, keyPrefix)
 				name = name or WC.ItemName(num) or ("Item " .. num)
 				icon = itemIcon(num)
 				local m = mk and mk.item and mk.item(num)
-				local bags = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(num, false) or 0
+				local held = WC.LiveValue and WC.LiveValue.Held and WC.LiveValue.Held(num)
+				local bags = held and held.bags or 0
 				right = m and m.floor and S.Money(m.floor) or (bags > 0 and S.Count(bags) or "")
 			elseif (parsed.sub == "npc" or parsed.sub == "object") and num then
 				local info = comp and comp.thing and comp.thing(parsed.sub, num)
@@ -377,7 +378,8 @@ local function addCompare(out, sec)
 			local m = iid and mk and mk.item and mk.item(iid)
 			local vendor = iid and C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(iid))
 			local ilvl = iid and C_Item and C_Item.GetDetailedItemLevelInfo and C_Item.GetDetailedItemLevelInfo(iid)
-			local bags = iid and C_Item and C_Item.GetItemCount and C_Item.GetItemCount(iid, false)
+			local held = iid and WC.LiveValue and WC.LiveValue.Held and WC.LiveValue.Held(iid)
+			local bags = held and held.bags or nil
 			for j, met in ipairs(metrics) do
 				if met == "price" then cells[j] = m and m.floor and S.Money(m.floor) or "—"
 				elseif met == "vendor" then cells[j] = (vendor and vendor > 0) and S.Money(vendor) or "—"

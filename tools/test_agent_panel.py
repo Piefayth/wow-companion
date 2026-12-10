@@ -419,7 +419,21 @@ assert(WC.Panel.Title() == "Rugged Leather", "resolved title should be Rugged Le
 local K = WC.Kept("Agent/Panel")
 WC.Link.Run({ kind = "panel", issues = { "steps[1].panel.sections[2].kind: required" } })
 assert(WC.Panel.Title() == "Rugged Leather" and LAST_RECORD[2]:find("sections[2]", 1, true))
+assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11", "bag_count excludes equipped copy in slot 16")
 assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "13")
+-- Bank age and itemHeld shared through compendium capability
+local compCap = WC.Use("compendium")
+compCap.bankAge = function() return "3 d ago" end
+assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "13 · 3 d ago", "bank_count appends compendium bankAge")
+assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170, need = 10 }).value == "13 / 10 · 3 d ago")
+compCap.bankAge = function() return nil end
+assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "13", "bank_count omits age when open or unrecorded")
+compCap.bankAge = nil
+compCap.itemHeld = function(id) return id == 8170 and { worn = 1, bags = 9, bank = 4 } or nil end
+assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "9", "bag_count delegates to compendium.itemHeld")
+assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "4", "bank_count delegates to compendium.itemHeld")
+assert(WC.LiveValue.Read({ kind = "bag_count", id = 99999 }).value == "…", "unavailable count uses ellipsis")
+compCap.itemHeld = nil
 assert(not K.ui.head:IsShown(), "header trail stays hidden while resting at Chat level")
 for _, row in ipairs(K.list.rows or {}) do
 	assert(not row.chosen, "one cursor rule: no panel row lit while resting at Chat level")
@@ -521,7 +535,7 @@ WC.Link.Run({ kind = "panel", sections = {
 	{ kind = "compare", items = { "equip:17" } },
 } })
 local cells = K.built.tableLines[1][2].cells
-assert(cells[1] == "12" and cells[2] == "0" and cells[3] == "50")
+assert(cells[1] == "11" and cells[2] == "0" and cells[3] == "50")
 assert(K.built.items[2].to == "equip:17" and K.ui.tables[2])
 WC.Link.Run({
 	kind = "panel",
