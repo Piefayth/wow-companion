@@ -269,13 +269,15 @@ local function decode(A)
 		if A.stage ~= "src" then return true end
 		b = T.Game.Inflate(A.src)
 		A.src = nil
-		if not b or #b < 24 then return nil end
-		local nv, np, nd, nc = u16(b, 1), u16(b, 3), u32(b, 5), u16(b, 9)
-		local base = u32(b, 11)
+		if not b or #b < 28 then return nil end
+		local nv, np = u16(b, 1), u16(b, 3)
+		local base = u32(b, 13)
 		if base >= 2147483648 then base = base - 4294967296 end
-		A.b, A.nv, A.np, A.nd, A.nc, A.base = b, nv, np, nd, nc, base
-		A.nx, A.nj, A.ns, A.ng = u32(b, 15), u16(b, 19), u16(b, 21), u16(b, 23)
-		A.ov, A.ok = 24, 24 + 6 * nv
+		A.b, A.nv, A.np, A.nc, A.nj, A.ns, A.ng, A.base = b, nv, np, u16(b, 5), u16(b, 7), u16(b, 9), u16(b, 11), base
+		-- the drops' three lists: landing in the takeoff's region, in another region of the ADT, in another ADT
+		A.nl = { u32(b, 17), u32(b, 21), u32(b, 25) }
+		A.nd = A.nl[1] + A.nl[2] + A.nl[3]
+		A.ov, A.ok = 28, 28 + 6 * nv
 		A.of = A.ok + np
 		A.oo = A.of + 2 * np
 		A.vx, A.vz, A.vh, A.pn, A.pw, A.pc, A.pv = {}, {}, {}, {}, {}, {}, {}
@@ -308,9 +310,10 @@ local function decode(A)
 		A.oc = A.oo + 2 * total
 		A.occ = A.oc + 2 * np
 		A.org = A.occ + 4 * A.nc
-		A.od = A.org + 2 * np
-		A.ox = A.od + 10 * A.nd
-		A.oj = A.ox + 10 * A.nx
+		A.ol = { A.org + 2 * np }
+		A.ol[2] = A.ol[1] + 10 * A.nl[1]
+		A.ol[3] = A.ol[2] + 10 * A.nl[2]
+		A.oj = A.ol[3] + 10 * A.nl[3]
 		A.os = A.oj + 6 * A.nj
 		if A.os + 9 * A.ns > #b then return nil end
 		A.stage, A.at, A.f, A.k, A.k0 = "polys", 1, 0, 0, 0
@@ -368,39 +371,27 @@ local function decode(A)
 			if q > np or j > A.pn[q] or r > np then return nil end
 			A.jn[(q - 1) * NVP + j] = r * 8 + (r > 0 and s or 0)
 		end
-		A.stage, A.at, A.d0, A.d1, A.poly = "drops", 1, {}, {}, 0
+		A.stage, A.at, A.r0, A.r1, A.poly = "drops", 1, { {}, {}, {} }, { {}, {}, {} }, 0
 		A.tx, A.tz, A.lx, A.lz, A.lk, A.lq, A.dj = {}, {}, {}, {}, {}, {}, {}
 		return true
 	end
 	if A.stage == "drops" then
-		-- each polygon's drops, its own ADT's (k from 1) then the others' (k from nd + 1): each list's polygons in order
-		local nd, nx = A.nd, A.nx
-		local total = nd + nx
-		stop = min(stop, total)
-		local poly, d0, d1 = A.poly, A.d0, A.d1
+		-- each polygon's run in each list (r0, r1: its first and last drop), the drops numbered across the lists in turn
+		local nd = A.nd
+		stop = min(stop, nd)
+		local poly, list, first = A.poly, A.list or 1, A.first or 0
 		for k = at, stop do
-			local p
-			if k <= nd then
-				poly = (poly + plane2(b, A.od, nd, k)) % 65536
-			else
-				if k == nd + 1 then poly = 0 end
-				poly = (poly + plane2(b, A.ox, nx, k - nd)) % 65536
-			end
-			p = poly + 1
+			while k > first + A.nl[list] do first, list, poly = first + A.nl[list], list + 1, 0 end
+			poly = (poly + plane2(b, A.ol[list], A.nl[list], k - first)) % 65536
+			local p = poly + 1
 			if p > A.np then return nil end
-			if k <= nd then
-				if not d0[p] then d0[p] = k end
-				d1[p] = k
-			else
-				local c0 = A.c0 or {}
-				A.c0, A.c1 = c0, A.c1 or {}
-				if not c0[p] then c0[p] = k end
-				A.c1[p] = k
-			end
+			local r0, r1 = A.r0[list], A.r1[list]
+			if not r0[p] then r0[p] = k end
+			r1[p] = k
 		end
-		A.poly = poly
-		if stop < total then A.at = stop + 1 return true end
-		A.stage, A.at = "seams", 1
+		A.poly, A.list, A.first = poly, list, first
+		if stop < nd then A.at = stop + 1 return true end
+		A.stage, A.at, A.list, A.first = "seams", 1, nil, nil
 		return true
 	end
 	if A.stage == "seams" then
@@ -504,23 +495,20 @@ local function decode(A)
 				add(reg(A, g.p), x0, y0, x1, y1, 2, g)
 			end
 		end
-		local nd, o = A.nd, A.od
+		local nd, o = A.nl[2], A.ol[2]
 		stop = min(stop, nd)
 		local poly, seen = A.ep or 0, A.seen
 		for k = at, stop do
 			poly = (poly + plane2(b, o, nd, k)) % 65536
 			local p = poly + 1
 			local q = plane2(b, o + 8 * nd, nd, k) + 1
-			if q > A.np then return nil end
-			local r = reg(A, p)
-			if r ~= reg(A, q) then
-				local j = byte(b, o + 2 * nd + k) + 1
-				local id = ((p - 1) * NVP + j) * 65536 + q
-				if not seen[id] then
-					seen[id] = true
-					local x0, y0, x1, y1 = box(p, j)
-					add(r, x0, y0, x1, y1, 3, q)
-				end
+			local j = byte(b, o + 2 * nd + k) + 1
+			if q > A.np or p > A.np or j > A.pn[p] then return nil end
+			local id = ((p - 1) * NVP + j) * 65536 + q
+			if not seen[id] then
+				seen[id] = true
+				local x0, y0, x1, y1 = box(p, j)
+				add(reg(A, p), x0, y0, x1, y1, 3, q)
 			end
 		end
 		A.ep = poly
@@ -562,9 +550,9 @@ end
 -- lk its ADT, lq its polygon, dj the edge): true, nil when the bytes are not what they say
 local function dropsOf(A, p)
 	local b = A.b
-	for list = 1, 2 do
-		local k0, k1, o, n, base = A.d0[p], A.d1[p], A.od, A.nd, 0
-		if list == 2 then k0, k1, o, n, base = A.c0 and A.c0[p], A.c1 and A.c1[p], A.ox, A.nx, A.nd end
+	local base = 0
+	for list = 1, 3 do
+		local k0, k1, o, n = A.r0[list][p], A.r1[list][p], A.ol[list], A.nl[list]
 		if k0 and not A.lk[k0] then
 			local pv, pn, vx, vz = A.pv, A.pn, A.vx, A.vz
 			local e, cnt = (p - 1) * NVP, pn[p]
@@ -588,6 +576,7 @@ local function dropsOf(A, p)
 				A.lq[k] = plane2(b, o + 8 * n, n, i) + 1
 			end
 		end
+		base = base + n
 	end
 	return true
 end
@@ -1396,13 +1385,12 @@ local function expandPolygon(W, n, A, p)
 			end
 		end
 	end
-	if not A.pw[p] and (A.d0[p] or A.c0 and A.c0[p]) then
+	if not A.pw[p] and (A.r0[1][p] or A.r0[2][p] or A.r0[3][p]) then
 		if not dropsOf(A, p) then error("an ADT's drops are not what they say", 0) end
 		-- (a takeoff's drops are in a run: the way to it worked out once; its own ADT's, then into the others)
 		local px, py, to
-		for run = 1, 2 do
-			local k0, k1 = A.d0[p], A.d1[p]
-			if run == 2 then k0, k1 = A.c0 and A.c0[p], A.c1 and A.c1[p] end
+		for list = 1, 3 do
+			local k0, k1 = A.r0[list][p], A.r1[list][p]
 			for k = k0 or 1, k0 and k1 or 0 do
 				local tx, ty = A.x0 + A.tz[k] * CS, A.y0 + A.tx[k] * CS
 				if tx ~= px or ty ~= py then px, py, to = tx, ty, sqrt((tx - x) ^ 2 + (ty - y) ^ 2) * inv end

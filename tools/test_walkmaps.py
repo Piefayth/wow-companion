@@ -369,7 +369,7 @@ def bytes_cases(M_flat2, M_reach):
                 good = False
     check("9 every neighbour: mesh.py's, the polygon across each edge and its edge there", good)
     u = pack.unpack_tile(zlib.decompress(base64.b64decode(tiles[31, 31])), head["marks"])
-    good = len(u["drops"]) == int(L.nd) + int(L.nx) and len(u["drops"]) > 0
+    good = len(u["drops"]) == int(L.nd) and len(u["drops"]) > 0
     for i in range(npl):
         good = good and lua.globals().WC.Travel.Mesh.dropsOf(L, i + 1)
     for k, (poly, edge, slot, dx, dz, land, _) in enumerate(u["drops"], 1):
@@ -454,7 +454,7 @@ T.Game.Fight = function() return false end
             L = lua_adt(lua, m, key)
             lv = np.array([[L.vx[i + 1], L.vh[i + 1] - L.base, L.vz[i + 1]] for i in range(int(L.nv))])
             check("10 map %d ADT %d read in Lua as unpack_tile reads it" % (m, key),
-                  np.array_equal(lv, u["verts"]) and int(L.np) == len(u["poly"]) and int(L.nd) + int(L.nx) == len(u["drops"]))
+                  np.array_equal(lv, u["verts"]) and int(L.np) == len(u["poly"]) and int(L.nd) == len(u["drops"]))
             # (a slice a pace: every read paces, its cells four times at least, however few its polygons; 50 askings
             # a slice read a small ADT, 113 polygons, in one)
             k, s, fl, n = ground_read(lua, m, key, budget=1)

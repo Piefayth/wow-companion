@@ -91,7 +91,8 @@ def order(A):
 
 def tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, K):
     """An ADT's bytes: v (n,3) and P (m, NVP) as order() gives them, water (m bool), base (voxels), drops (rows:
-    takeoff polygon, edge, slot, dx, dz, landing polygon, whether it lands in another ADT; in order), comps (m) the map's
+    takeoff polygon, edge, slot, dx, dz, landing polygon, its list: 0 landing in the takeoff's region, 1 in another
+    region of the ADT, 2 in another ADT; in order), comps (m) the map's
     component numbers, nei (m, NVP, 2: the polygon across each edge and its edge there, -1 none) in order()'s numbers,
     regs (m: the polygon's region in the ADT), seams (rows: border, polygon, edge, first column, last column, the
     polygon across; in order; and their points' labels, points x K), groups (rows: polygon, edge, the landing ADT's
@@ -106,21 +107,19 @@ def tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, K):
     others = np.concatenate(others) if len(others) else np.zeros(0, np.int64)
     srows, slab = seams
     grows, glab = groups
-    d = drops[~drops[:, 6].astype(bool)]
-    x = drops[drops[:, 6].astype(bool)]
+    lists = [drops[drops[:, 6] == c] for c in range(3)]
     # the edges mesh.py joins otherwise than the shared-vertex rule does (the weld's, and Recast's few others)
     jp, jj = np.nonzero(np.any(nei != paired(P), 2))
     for n in (len(srows), len(grows), len(jp)):
         if n > 65535:
             raise ValueError("more than 65535 seams, drop groups or joins in an ADT")
-    parts = [np.array([len(v), len(P)], "<u2").tobytes(), np.array([len(d)], "<u4").tobytes(),
-             np.array([len(cu)], "<u2").tobytes(), np.array([base], "<i4").tobytes(), np.array([len(x)], "<u4").tobytes(),
-             np.array([len(jp), len(srows), len(grows)], "<u2").tobytes()]
+    parts = [np.array([len(v), len(P), len(cu), len(jp), len(srows), len(grows)], "<u2").tobytes(),
+             np.array([base], "<i4").tobytes(), np.array([len(D) for D in lists], "<u4").tobytes()]
     for c in (0, 2, 1):
         parts.append(planes(np.diff(v[:, c], prepend=0) & 0xFFFF, 2))
     parts += [kinds.astype(np.uint8).tobytes(), planes(np.diff(first, prepend=0) & 0xFFFF, 2), planes(others & 0xFFFF, 2),
               planes(local, 2), planes(cu, 4), planes(regs, 2)]
-    for D in (d, x):
+    for D in lists:
         if len(D):
             parts += [planes(np.diff(D[:, 0], prepend=0) & 0xFFFF, 2), D[:, 1].astype(np.uint8).tobytes(),
                       D[:, 2].astype(np.uint8).tobytes(), planes(D[:, 3] & 0xFFFF, 2), planes(D[:, 4] & 0xFFFF, 2),
@@ -161,15 +160,13 @@ def takeoffs(v, P, p, edge, slot):
 
 def unpack_tile(b, K):
     """An ADT's bytes read back (K labels a point): dict(verts (n,3: vx, vy, vz), poly (m, NVP; -1 past), water (m
-    bool), comps (m: the map's numbers), base, drops (rows: polygon, edge, slot, dx, dz, landing polygon, whether in
-    another ADT), nei (m, NVP, 2), regs (m), seams (rows, labels), groups (rows, labels)) as tile_bytes was given them."""
-    nv, npl = np.frombuffer(b, "<u2", 2, 0)
-    nd = int(np.frombuffer(b, "<u4", 1, 4)[0])
-    nc = int(np.frombuffer(b, "<u2", 1, 8)[0])
-    base = int(np.frombuffer(b, "<i4", 1, 10)[0])
-    nx = int(np.frombuffer(b, "<u4", 1, 14)[0])
-    nj, ns, ng = (int(c) for c in np.frombuffer(b, "<u2", 3, 18))
-    at = 24
+    bool), comps (m: the map's numbers), base, drops (rows: polygon, edge, slot, dx, dz, landing polygon, its list: 0
+    landing in the takeoff's region, 1 another region of the ADT, 2 another ADT), nei (m, NVP, 2), regs (m), seams
+    (rows, labels), groups (rows, labels)) as tile_bytes was given them."""
+    nv, npl, nc, nj, ns, ng = (int(c) for c in np.frombuffer(b, "<u2", 6, 0))
+    base = int(np.frombuffer(b, "<i4", 1, 12)[0])
+    counts = [int(c) for c in np.frombuffer(b, "<u4", 3, 16)]
+    at = 28
 
     def take(count, width=1):
         nonlocal at
@@ -195,7 +192,7 @@ def unpack_tile(b, K):
     cu = take(nc, 4)
     regs = take(int(npl), 2)
     drops = []
-    for n, cross in ((nd, 0), (nx, 1)):
+    for cross, n in enumerate(counts):
         if n:
             poly = delta(n)
             edge, slot, dx, dz = take(n), take(n), take(n, 2), take(n, 2)
@@ -321,8 +318,14 @@ def pack(M, K=None, log=None):
         for j in np.unique(li):
             on = li == j
             lp[on] = renumber[M.keys[j]][lpoly[on]]
-        rows = np.stack([li != ki, p, e, slot, cx - np.floor(tx).astype(np.int64), cz - np.floor(tz).astype(np.int64), lp], 1)
-        # (sorted, the ADT's own first; a row twice, the same drop to the same landing cell and polygon, once)
+        # which list: 0 landing in the takeoff's region, 1 in another region of the ADT, 2 in another ADT
+        lr = np.empty(len(D), np.int64)
+        for j in np.unique(li):
+            on = li == j
+            lr[on] = B.reg[j][lpoly[on]]
+        where = np.where(li != ki, 2, np.where(B.reg[ki][poly] != lr, 1, 0))
+        rows = np.stack([where, p, e, slot, cx - np.floor(tx).astype(np.int64), cz - np.floor(tz).astype(np.int64), lp], 1)
+        # (sorted, by list; a row twice, the same drop to the same landing cell and polygon, once)
         rows = np.unique(rows, axis=0).reshape(-1, 7)
         rows = np.concatenate([rows[:, 1:], rows[:, :1]], 1)
         srows, slab = [], []
