@@ -52,14 +52,16 @@ FRAMES = 60 * 120  # frames a plan may take before the replay calls it lost (two
 # headroom); the player's plan of 2026-12-10 ran at 43
 
 
-def runtime(fps):
+def runtime(fps, walk=None):
+    """The runtime, the plan replayed in it; walk: a Walk.lua of another version's in place of the checkout's"""
     lua = luagame.runtime()
     stand_in(lua)
     lua.execute(luagame.ENCODING)
     lua.globals().FPS = fps
     travel = os.path.join(ADDON, "WowCompanion_Travel")
     for name in ("TravelData.lua", "Travel.lua", "Plan.lua", "Walk.lua"):
-        lua.execute(open(os.path.join(travel, name), encoding="utf-8").read())
+        path = walk if walk and name == "Walk.lua" else os.path.join(travel, name)
+        lua.execute(open(path, encoding="utf-8").read())
     lua.execute(open(ARROW, encoding="utf-8").read())
     lua.execute("WC.Kept = function() return {} end")
     lua.execute(open(os.path.join(ADDON, "WowCompanion", "Background.lua"), encoding="utf-8").read())
@@ -87,7 +89,7 @@ WC.Problem = error
 local wall, frameCpu = 0, 0
 function debugprofilestop() return wall + CPU_MS() - frameCpu end
 function GetTimePreciseSec() return debugprofilestop() / 1000 end
-local function nextFrame()
+function NEXT_FRAME()
 	wall = math.max(wall + 1000 / FPS, debugprofilestop())
 	frameCpu = CPU_MS()
 end
@@ -115,7 +117,7 @@ function replay(r, label)
 	PROVIDED.aim(3000, 0, 0, label)
 	local worst, total = 0, 0
 	for i = 1, FRAMES do
-		nextFrame()
+		NEXT_FRAME()
 		local t = CPU_MS()
 		ARROW_FRAME:OnUpdate(1 / FPS)
 		if runner:IsShown() then runner:OnUpdate(1 / FPS) end

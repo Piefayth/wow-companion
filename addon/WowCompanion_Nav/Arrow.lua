@@ -19,12 +19,13 @@
 -- A plan proposes an itinerary (Plan.lua); its first walk is followed on the walking mesh every frame: where the
 -- player stands (Travel's T.Locate: the polygon kept from frame to frame and moved across its portals as they cross
 -- them; a height asked of Harvest when floors lie over each other there; the ground there read by a load of the arrow's
--- own whenever T.Locate finds it unread, and kept) and the funnel from there along the walk's
--- corridor (T.Steer): the needle turns to its first corner, the yards are along it and on along the path. Off the
--- corridor (a polygon the walk does not cross) the itinerary is planned again, the last point held meanwhile while
--- the player stays near where it was taken; falling (a drop leaves the mesh under them) plans nothing. A way stays shown
--- until a new one replaces it ("Finding direction..." is never said over one): off its corridor while a job answers,
--- its words are kept, the needle at rest on it. A plan's way replaces it once the player can follow it from where they stand
+-- own whenever T.Locate finds it unread, and kept) and the way on from there (T.Steer: the funnel along the walk's
+-- corridor, and past its first corner the furthest of the path's points in sight; off the corridor, the furthest in
+-- sight): the needle turns to that point, the yards are along it and on along the path. With none of the way in sight
+-- (or the ground unread) the itinerary is planned again; falling (a drop leaves the mesh under them) plans nothing. A
+-- way stays shown until a new one replaces it, its words and its needle one: the way's yards and the needle at the last
+-- point it steered to ("Finding direction..." and the planning circle are never shown over a way); a why no plan answers
+-- ("Need your floor", no footing) rests the needle under it. A plan's way replaces it once the player can follow it from where they stand
 -- (one they moved off while it was planned is planned again). A way that begins with a jump is followed from anywhere,
 -- so moving never leaves it: it is planned again once the player has moved (and waited, where its rival holds a timed
 -- ride) as far as could let the fastest way without the jump (the plan's legs.rival) make up the seconds it was behind
@@ -870,7 +871,6 @@ local function plan(a, height, reason)
 	go(nil)
 end
 
-local STALE = 8 -- yards from where the last point was taken that it is held off the corridor
 -- The needle's point on a way, from world point x, y on place at (locate's): the first corner of the funnel along the
 -- walk's corridor from there (Travel's T.Steer), the yards along it to the walk's end, the yards of those swum, the
 -- path index the corner leads on from (the corner's own when it is one of the path's, else its stretch's end's less
@@ -1250,27 +1250,25 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 		if hx then
 			n,w,kind = hx,hy,"corridor"
 			to.ci,to.k,to.hx,to.hy,to.left,to.wet = ci,mapK,hx,hy,left,wet
-			to.heldX,to.heldY,to.heldAx,to.heldAy,to.heldK = hx,hy,north,west,mapK
-		elseif here and cont == c and to.heldX and not InCombatLockdown() and (north - to.heldAx) ^ 2 + (west - to.heldAy) ^ 2 <= STALE * STALE then
-			-- off the corridor (falling, a step off the mesh, a polygon the way does not cross: planned again, out of a
-			-- fight), the last point held while they stand within STALE yards of where it was taken and it is still ahead
-			local tx, ty = to.heldX - north, to.heldY - west
-			if tx * tx + ty * ty > 9 and (to.heldX - to.heldAx) * tx + (to.heldY - to.heldAy) * ty > 0 then
-				fallback, kind = true, "held"
-				n, w, hx, hy, left, mapK = to.heldX, to.heldY, to.heldX, to.heldY, to.left, to.heldK
-			end
-		end
-		if not n then
-			if to.line and to.line.from then to.line.from = false end
-			crown:SetAlpha(0)
+		else
 			local why = footWords(aim.why)
 			if here and aim.steering then missing(aim.steering,to,north,west,cont,why,aim.steering.frames) end
-			needle.Rest(here and cont==c)
-			-- off the corridor while a job answers (a plan from here, the ground under the player read): the way stays
-			-- shown until a new one replaces it, its words kept (a fight holds the job), the needle at rest on it
-			if why == "Finding direction..." and here and cont == c then sayYards(to.left or to.rest[1], to.text)
-			else say(why) end
-			return
+			-- none of the way in sight from here (a polygon it neither crosses nor sees, the ground unread): planned again,
+			-- and shown until a new one replaces it, its words and its needle one: the last point it steered to (none yet:
+			-- its start) and the yards from there (the needle at rest was the planning circle under the way's words, the
+			-- player, 2026-12-10); a why no plan answers (no floor, no footing) at rest under that why
+			if why == "Finding direction..." and here and cont == c then
+				fallback, kind = true, "held"
+				local p1 = to.path[1]
+				n, w, left, mapK = to.hx or p1.x, to.hy or p1.y, to.left or to.rest[1], to.k
+				hx, hy = n, w
+			else
+				if to.line and to.line.from then to.line.from = false end
+				crown:SetAlpha(0)
+				needle.Rest(here and cont==c)
+				say(why)
+				return
+			end
 		end
 	elseif aim.bearing then c,n,w,kind=aim.bearing.c,aim.bearing.x,aim.bearing.y,"bearing"
 	elseif aim.hadWalk and here and cont==c and not aim.none then
@@ -1299,7 +1297,7 @@ frame:SetScript("OnUpdate", function(_,elapsed)
 	if dn ~= 0 or dw ~= 0 then
 		needle.kind = kind
 		needle.Guide(to,math.atan2(dw,dn),facing,elapsed,to and 1 or 0.65,north,west,math.sqrt(dn*dn+dw*dw),n,w)
-	else needle.Rest(to) end
+	elseif not to then needle.Rest(false) end -- (standing on a way's point: the needle as it was)
 	crown:SetAlpha(1)
 	if crown:IsShown() then turn(facing) end
 	-- no way yet: "planning" while the plan can run; in a fight no background work runs (Background.lua),
@@ -1314,6 +1312,7 @@ function WC.Arrow.At()
 		if known(n,w,c) and c == aim.way.c then
 			local x,y = target(aim.way,n,w,locate(aim,c,n,w))
 			if x then return c,x,y end
+			if needle.shown and needle.kind == "held" then return c, needle.toX, needle.toY end
 		end
 		return nil
 	end

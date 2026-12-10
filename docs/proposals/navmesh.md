@@ -64,7 +64,7 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 | MOVED, ROUNDS | 1e-4 yd, 4 | Walk.lua | the shore slide stops when nothing moves, or after 4 rounds |
 | golden section | 40 steps | Walk.lua | the shore crossing's minimum, to 4e-9 of the portal |
 | MARKS (K) | 8 two-direction landmarks (16 `uint16`/node: 8 backward + 8 forward) | pack.py, bound.py | measured on the 41 walks (2026-12-10): Goldberg & Harrelson's `avoid` (SODA 2005 §4.3) 8x2 matches 16x1's byte budget while cutting walk 15 from 497,791 expanded to 282,501 (`10.4 s` CPU vs `17.9 s` with 16x1 on the fast loop, `38.4 s` in round 5) and total 41-walk CPU to `31.5 s` fresh / `30.3 s` one-state (vs `77.9 s` round 5, `63.1 s` today's grid). Bytes: Kalimdor `53.3 MB` (58 addons), Eastern Kingdoms `43.0 MB` (47 addons), under today's `58.5` and `45.6 MB` |
-| STALE | 8 yd | Arrow.lua | off the corridor, the last point held while the player stays this near where it was taken |
+| ON | 1e-6 cells (ON2, its square) | Walk.lua T.Sight | a point counts as on an edge's line this near it: the rounding of world points carried into cells (about 1e-13 cells at these magnitudes), far under the mesh's own cell. Without it a line along a wall, from one of its corners to the next, was out of sight as often as not (Orgrimmar's streets followed at mount speed: 18 plans and never arrived, against none) |
 | EDGE | 2 yd (4 and 8 off the mesh) | Arrow.lua | the bearing takes over this near the mapped edge (the old maps' 2, 4 and 8 samples) |
 
 Derived, no choice in them: UNREACHED 65535 (a label past any map's yards: the largest is 20,170 on Kalimdor); LAND_REACH
