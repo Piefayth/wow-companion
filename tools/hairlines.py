@@ -21,7 +21,6 @@ door, the player's photo of 2026-12-06): they are Style.Hairline's now, counted 
 Needs the game on the primary screen, the companion running, WowCompanion loaded, out of a fight
 and away from the mailbox, the auction house and vendors (it shows nothing otherwise)."""
 import argparse
-import glob
 import os
 import subprocess
 import sys
@@ -30,9 +29,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
-import game  # noqa: E402,F401 (it puts the tools' packages in reach)
+import game  # noqa: E402 (it puts the tools' packages in reach)
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 N, STEP = 24, 12.37  # frames a column, units from one to the next
 AT = (40.3, 180.7)   # the test frame's corner from the screen's top left, in UIParent's units
 
@@ -133,18 +131,6 @@ $bmp.Save($args[0], [System.Drawing.Imaging.ImageFormat]::Png)
 """
 
 
-def companion():
-    """The checkout's own build when it has one (it finds the companion's files by its place), else
-    the running copy."""
-    for root in (ROOT, game.CHECKOUT):  # a worktree has no build of its own: the main checkout's
-        for build in ("release", "debug"):
-            exe = os.path.join(root, "target", build, "wow-companion.exe")
-            if os.path.exists(exe):
-                return exe
-    bins = glob.glob(os.path.join(os.environ["LOCALAPPDATA"], "wow-companion", "bin", "companion-*", "companion-*.exe"))
-    if not bins:
-        sys.exit("no companion found")
-    return max(bins, key=os.path.getmtime)
 
 
 def count(image, left, top, unit):
@@ -192,7 +178,7 @@ def main():
     args = ap.parse_args()
     from PIL import Image
     lua = " ".join(line.strip() for line in PROBE.split("\n") if line.strip())
-    said = subprocess.run([companion(), "strip", "--send", lua], capture_output=True, text=True, encoding="utf-8")
+    said = subprocess.run([game.companion(), "strip", "--send", lua], capture_output=True, text=True, encoding="utf-8")
     answer = (said.stdout + said.stderr).strip()
     if answer.endswith("BUSY") or "WAITING" in answer:
         sys.exit("not now: a fight, the mailbox, the auction house or a vendor is open (nothing was shown)")

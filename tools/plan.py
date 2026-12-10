@@ -112,15 +112,6 @@ class Data:
 
 # --- the character, live ------------------------------------------------------------------------
 
-def companion():
-    base = os.path.join(gd.HOME, "bin")
-    exes = sorted(os.path.join(base, d, f) for d in os.listdir(base) if d.startswith("companion-")
-                  for f in os.listdir(os.path.join(base, d)) if f.startswith("companion-") and f.endswith(".exe"))
-    if not exes:
-        sys.exit("no companion in " + base)
-    return exes[-1]
-
-
 STATE_LUA = r"""
 local L, spells, items, crates, npcs = %s, {%s}, {%s}, {%s}, {%s}
 local o = {}
@@ -196,7 +187,7 @@ def read_state(data, spells, items, crates):
     lua = STATE_LUA % (data.line, ",".join(spells), ",".join(items), ",".join(str(c) for c in crates), ",".join(npcs))
     out = None
     for _ in range(2):  # tooltips come back empty the first time they are asked
-        out = subprocess.run([companion(), "strip", "--send", lua, "30"], capture_output=True, text=True,
+        out = subprocess.run([game.companion(), "strip", "--send", lua, "30"], capture_output=True, text=True,
                              encoding="utf-8", timeout=60).stdout
     for line in out.splitlines():
         f = line.split(" ")

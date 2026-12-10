@@ -12,6 +12,7 @@ whose house a tool reads unless told another.
     game.DATA        # the player's data, player/: every tool's path to it starts here (from a
                      # worktree, the main checkout's, read only: a write there is refused loudly)
     game.UI_SOURCE   # Blizzard's UI source for this build (docs/wow-ui-source), or None
+    game.companion() # the companion's exe a tool runs (`strip --send` reaches the running one through it)
     game.money(31046)     # "3g10s46c": every money value a tool says, its coins named (310 is "3s10c")
     game.copper("3s10c")  # 310: money words read back, the way an agent writes them
 
@@ -66,6 +67,23 @@ UI_SOURCE = next((p for p in (os.path.join(r, "docs", "wow-ui-source") for r in 
                   if os.path.isdir(os.path.join(p, "Interface"))), None)
 UI_SOURCE_MISSING = ("Blizzard's UI source is not cloned: git clone --depth 1 -b forever "
                      "https://github.com/Gethe/wow-ui-source docs/wow-ui-source (in the main checkout)")
+
+
+def companion():
+    """The companion's exe for a tool's command (`strip --send` puts its ask through the running
+    companion, whichever exe asks): the checkout's own build, else the main checkout's (a worktree
+    builds none), else the newest running copy's."""
+    for root in (_ROOT, CHECKOUT):
+        for build in ("release", "debug"):
+            exe = os.path.join(root, "target", build, "wow-companion.exe")
+            if os.path.exists(exe):
+                return exe
+    base = os.path.join(HOME, "bin")
+    exes = [os.path.join(base, d, f) for d in (os.listdir(base) if os.path.isdir(base) else []) if d.startswith("companion-")
+            for f in os.listdir(os.path.join(base, d)) if f.startswith("companion-") and f.endswith(".exe")]
+    if not exes:
+        sys.exit("no companion found: build it, or start it once")
+    return max(exes, key=os.path.getmtime)
 
 
 def rel(path, root):

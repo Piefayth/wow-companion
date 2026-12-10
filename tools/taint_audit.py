@@ -7,27 +7,21 @@ Starts the audit, waits for it, prints each addon's count and its entries (one
 addon's when --grep matches it). --out keeps the whole list. Needs the companion
 running and WowCompanion_Agent loaded."""
 import argparse
-import glob
 import os
 import subprocess
 import sys
 import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard  # noqa: E402,F401 (contained: a memory limit, below-normal priority)
+import game  # noqa: E402 (contained, as every tool that imports it)
 
 PAGE = 6000  # characters a strip carries comfortably (measured 7.8 KB)
 
 
-def companion():
-    bins = glob.glob(os.path.join(os.environ["LOCALAPPDATA"], "wow-companion", "bin", "companion-*", "companion-*.exe"))
-    if not bins:
-        sys.exit("no running companion copy found")
-    return max(bins, key=os.path.getmtime)
 
 
 def send(lua, seconds=30):
     while True:  # agent Lua waits out a fight: ask again after it
-        out = subprocess.run([companion(), "strip", "--send", lua, str(seconds)], capture_output=True, text=True, encoding="utf-8")
+        out = subprocess.run([game.companion(), "strip", "--send", lua, str(seconds)], capture_output=True, text=True, encoding="utf-8")
         if not out.stdout.startswith("WAITING"):
             break
         print("waiting for the fight to end", file=sys.stderr)
