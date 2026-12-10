@@ -17,7 +17,7 @@ this: our code reads none of its databases (private-server data, CLAUDE.md's ban
 
 Errands, the player's to-do list (addon/WowCompanion_Errands; shown as a tracker under
 the board and the Errands tab): only when they ask. `WC.Errands.Add{ text=, note=,
-place={npc=id}, item=, done={...} }` returns id or nil and why; it refuses an
+place={npc=id}, done={...} }` returns id or nil and why; it refuses an
 errand without a `done` condition the game reports: have={item,count},
 visit={npc,kind=merchant|trainer|gossip|bank|any}, reach={zone=uiMapID} or {map,x,y,r},
 quest={id,state=accepted|complete|turnedin}, level=n, currency={id,count} (held at
@@ -57,7 +57,8 @@ character's list until it is done on any of them (log on another character, a sc
 `.SetTracker(shown)` hides the tracker (or shows it again) for this character, through
 reloads; the Errands tab's menu has the same switch.
 `.Remove(idOrText)`, `.Edit(idOrText, {text,note,place,due})` (due=false clears),
-`.List()`; the export's `== errands ==` lists them.
+`.List()`; the export's `== errands ==` lists them (a buy, post or cancel with how far
+along it is, `[done: cancelled 1/3]`).
 
 **A plan the player walks through is errands, not a string of offers**: each step one
 errand with `plan='<name>'`, `step=n` (`after='<plan>'` when it waits on another plan:
@@ -91,6 +92,14 @@ A post step: `done={posted={item=id,count=n}}` (done when that many are posted t
 `WCAHPost`), `press={label='Post 300 Tangy', macro='/run WCAHPost(5504, 300, 97, 2)'}`; a
 collect before it: `done={have={item=id,count=n}}` with `/run WCMailCollect()`, split
 in rounds when the bags hold fewer than the mail (a collect, then its post, then the next).
+A cancel step: `done={cancelled={item=id,auctions={auctionID,...}}}`, those listings of the
+player's (auction IDs from the listings in `WC.Trade.Text()` or the record's `posted` lines;
+an ID is its listing's until it is gone: a repost is a new one), done as the house takes the
+cancel of each through the step's own press (no `press` needed: it cancels the next listing
+not cancelled, for the fee the house asks, shown on the step; cancelling is the player's press
+alone, and a cancel made in Blizzard's own window is not seen). A listing that sold or expired
+meanwhile stays open saying Gone. Add refuses a listing the house last listed as another item,
+and one the record already has cancelled.
 Pins go through `WC.Use('pins').set(layer, points)`.
 
 **Stops that may be done in any order are never ordered by you**: add them as one plan, then `WC.Errands.Route(plan)` (Route.lua) orders it by

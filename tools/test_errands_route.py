@@ -212,6 +212,19 @@ return function(t)
 		t:Draw()
 		assert(pad.crossButton()=="WCToolHoldErrands" and WC.Errands.State(e).press.words=="Send 100c to Bank")
 		e.done.sent,e.press=nil,nil
+		-- a cancel step: its own press, held, cancels its next listing for the house's fee, its errand named
+		e.done.cancelled = { item = 2318, auctions = { 77 }, got = {} }
+		local listings, cancel, get, cancelled = LISTINGS, trade.Cancel, WC.Errands.Get, nil
+		LISTINGS = { { auction = 77, id = 2318, units = 3, each = 100, total = 300, status = "active" } }
+		trade.Cancel = function(a) cancelled = PRESSING == 3 and a end
+		-- (the menu's test above left Get answering the standing errand alone)
+		WC.Errands.Get = function(id) return id == e.id and e or get(id) end
+		PRESSING = nil
+		t:Draw()
+		assert(pad.crossButton()=="WCToolHoldErrands" and WC.Errands.State(e).press.words=="Cancel 3 for " .. WC.Style.Money(12))
+		gesture(.1); assert(not cancelled)
+		gesture(1); assert(cancelled == 77, "the held cancel step cancelled nothing, or not as its errand's")
+		e.done.cancelled, LISTINGS, trade.Cancel, WC.Errands.Get = nil, listings, cancel, get
 		t:Draw()
 	end
 	-- the rows' indent
