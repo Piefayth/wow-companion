@@ -52,6 +52,7 @@ function askWell:ClearAllPoints() end
 local messages={scroll=f('ScrollFrame',frame)};messages.content=f('Frame',messages.scroll)
 frame.convButtons={side=f('Button',well)}
 local GAP,FOOT,RIM,ASK_H,RULE_FOOT,BAND,WELL_TOP=1,2,3,4,5,6,7
+local function footRuleH() return 0 end
 WC={ChildFrame=childFrame,Link={Unheard=function() return nil end},Problem=function()end,Style={FONT={row="row"},DIM={},BRONZE={1,1,1},CONTAINER_LINE=0.3,FrameLook=function() return 1 end,
     Hairline=function() return {SetColorTexture=noop,SetPoint=noop,SetShown=noop,Fit=noop} end},Mouse=function() return mouse end,ConvMenu={Open=function() return menu end},Module=function() return {On=function() end} end,
     AfterCombat=function(fn)fn()end,Conversations={Label=function(k)return k end,Wire=function(k)return k=="" and "main" or k end},Window={StepConversation=function()end}}

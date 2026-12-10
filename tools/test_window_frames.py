@@ -657,7 +657,7 @@ do
 	for _, r in ipairs(SETTINGS_ROWS) do if r.label == "Page frame" then row = r end end
 	assert(row and row.kind == "dropdown", "no Page frame row on Settings")
 	local looks = row.options()
-	assert(#looks == 5, "Page frame offers " .. #looks .. " looks")
+	assert(#looks == 6, "Page frame offers " .. #looks .. " looks")
 	local chat = win.chatWell
 	local function lit()
 		local n, which = 0, nil
@@ -716,22 +716,29 @@ do
 			assert(wy == -(RULE_FOOT + GAP) and px == WC.Style.PAGE_X and not well.clips, "As now: the well or the page moved")
 		else
 			assert(drawn == 0, ("%s: %d of the page well's textures still drawn between the band and the page"):format(name, drawn))
-			assert(band == 2 and slate and rule, ("%s: the foot shows %d pieces of the header's art (its slate %s, its rule %s)"):format(name, band, tostring(slate ~= nil), tostring(rule ~= nil)))
+			-- the foot's rule in every band look but the one whose light draws that edge, the content down to it
+			local ruled = name ~= "Band, raised foot, no rule"
+			local ruleH = ruled and RULE_FOOT - BAND or 0
+			assert(band == (ruled and 2 or 1) and slate and (rule ~= nil) == ruled,
+				("%s: the foot shows %d pieces of the header's art (its slate %s, its rule %s)"):format(name, band, tostring(slate ~= nil), tostring(rule ~= nil)))
 			local _, sy = at(slate, "BOTTOMLEFT")
-			local r = rule.points[1]
-			assert(sy == RIM and r[1] == "BOTTOMLEFT" and r[2] == slate and r[3] == "TOPLEFT" and rule.h == RULE_FOOT - BAND,
-				("%s: the header's rule is not along the foot's top"):format(name))
-			assert(wx == RIM and wy == -RULE_FOOT and bx == -RIM and by == RIM + FOOT + (RULE_FOOT - BAND),
+			assert(sy == RIM, name .. ": the foot's slate is not on the rim")
+			if ruled then
+				local r = rule.points[1]
+				assert(r[1] == "BOTTOMLEFT" and r[2] == slate and r[3] == "TOPLEFT" and rule.h == RULE_FOOT - BAND,
+					("%s: the header's rule is not along the foot's top"):format(name))
+			end
+			assert(wx == RIM and wy == -RULE_FOOT and bx == -RIM and by == RIM + FOOT + ruleH,
 				("%s: the page's area does not run from the header's rule to the foot's, border to border (%s, %s to %s, %s)"):format(name, wx, wy, bx, by))
-			assert(walls == 0 and cx == RIM and cy == -RULE_FOOT and dx == -RIM and dy == RIM + FOOT + (RULE_FOOT - BAND),
+			assert(walls == 0 and cx == RIM and cy == -RULE_FOOT and dx == -RIM and dy == RIM + FOOT + ruleH,
 				("%s: the transcript does not run from the header's rule to the foot's, border to border (%d walls; %s, %s to %s, %s)"):format(name, walls, cx, cy, dx, dy))
 			-- the foot's depth: a light over the content's foot on the foot's rule, or the foot lit under it
 			local count, light = lit()
-			if name == "Band, lit lip" or name == "Band, raised foot" then
+			if name == "Band, lit lip" or name:find("^Band, raised foot") then
 				assert(count == 1, ("%s: %d lights at the foot"):format(name, count))
 				local p = light.points[1]
 				if name == "Band, lit lip" then
-					assert(light.parent.points[1][2] == rule and light.parent.points[1][3] == "TOPLEFT", name .. ": the light is not on the foot's rule")
+					assert(rule and light.parent.points[1][2] == rule and light.parent.points[1][3] == "TOPLEFT", name .. ": the light is not on the foot's rule")
 				else
 					assert(p[2] == slate and p[3] == "TOPLEFT", name .. ": the light is not on the foot's top")
 				end
